@@ -1,10 +1,4 @@
-//! `satex install`: install the packages the document needs and this
-//! machine lacks.
-//!
-//! Not part of `satex lint --fix`: installing changes the machine, so the
-//! lint only names the command. Here the command is the request, and the
-//! query runs whatever `plugins.packages` says. satex never elevates
-//! privileges: an unwritable tree is reported with the command to run.
+//! `satex install`: not part of `satex lint --fix`, as installing changes the machine. satex never elevates.
 
 use std::io::Write;
 
@@ -12,7 +6,6 @@ use super::{Context, Format, Output};
 use crate::cli::render;
 use crate::plugins::packages::{Manager, Provided, shell, tree_writable, unresolved};
 
-/// What `satex install` was asked to do.
 #[derive(Clone, Copy, Debug)]
 pub struct Options {
     pub yes: bool,
@@ -20,8 +13,6 @@ pub struct Options {
     pub usermode: bool,
 }
 
-/// One package to install: the name the document loads, and the package of
-/// the distribution that ships it.
 struct Target {
     wanted: String,
     package: String,
@@ -37,7 +28,6 @@ pub fn run(context: &Context, packages: &[String], options: Options, out: &mut i
         true => missing(context, &manager),
         false => (named(&manager, packages), Vec::new()),
     };
-    // a file the document loads that no package of the distribution ships
     if !unknown.is_empty() {
         let files = unknown.join(", ");
         let said = format!("{files}: not installed, and no package of the distribution is known to ship it");
@@ -75,7 +65,7 @@ pub fn run(context: &Context, packages: &[String], options: Options, out: &mut i
             let _ = writeln!(out, "  {} {}{note}", render::label(&target.package), shell(command));
         }
     }
-    // satex never elevates: an unwritable tree is the user's to install into.
+    // satex never elevates privileges.
     if blocked && !json {
         let _ = writeln!(out, "  {} {} cannot be written by this user", render::label("tree"), main_root(analysis));
         let _ = writeln!(
@@ -126,7 +116,6 @@ pub fn run(context: &Context, packages: &[String], options: Options, out: &mut i
     }
 }
 
-/// The tree an install writes into, for the message that says it cannot be.
 fn main_root(analysis: &crate::analysis::machine::Analysis) -> String {
     analysis
         .distribution
@@ -138,8 +127,6 @@ fn main_root(analysis: &crate::analysis::machine::Analysis) -> String {
         .unwrap_or_else(|| "the installation".into())
 }
 
-/// The packages the user named, minus those this distribution has none for.
-/// Such a name is reported, not passed to the manager.
 fn named(manager: &Manager, packages: &[String]) -> Vec<Target> {
     let mut targets = Vec::new();
     for name in packages {
@@ -152,8 +139,6 @@ fn named(manager: &Manager, packages: &[String]) -> Vec<Target> {
     targets
 }
 
-/// The packages that ship files the document loads and this machine lacks,
-/// and the files no package is known to ship (a misspelled name, or no manager to ask).
 fn missing(context: &Context, manager: &Manager) -> (Vec<Target>, Vec<String>) {
     let (mut targets, mut unknown): (Vec<Target>, Vec<String>) = (Vec::new(), Vec::new());
     for missing in unresolved(context.analysis) {
@@ -176,7 +161,7 @@ fn missing(context: &Context, manager: &Manager) -> (Vec<Target>, Vec<String>) {
     (targets, unknown)
 }
 
-/// Asks before changing the machine. Without a terminal, `--yes` must say it.
+/// Without a terminal nothing is installed unless `--yes` says so.
 fn confirm() -> Result<bool, String> {
     if !crate::util::progress::terminal(std::io::stdin()) {
         return Err("not a terminal: pass --yes to install without asking".into());

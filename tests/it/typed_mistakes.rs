@@ -1,10 +1,3 @@
-//! Everyday mistakes typed into small documents, against what pdflatex
-//! (TeX Live 2026, `-interaction=nonstopmode -file-line-error`) says: an error
-//! certain to satex is one pdflatex raises, on the line pdflatex names, and a
-//! mutant pdflatex takes without error gets no certain error. The rows come
-//! from the cex3 mutation sweep (a brace, `\\`, `&`, `$`, a line or a
-//! backslash deleted, a command cut short, an `\end` swapped).
-
 use crate::support::installed;
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
@@ -14,7 +7,6 @@ const LIST: &str = include_str!("typed_mistakes/list.tex");
 const MATH: &str = include_str!("typed_mistakes/math.tex");
 const CMD: &str = include_str!("typed_mistakes/cmd.tex");
 
-/// The lines of the certain errors the document's own text gets.
 fn error_lines(source: &str) -> Vec<u32> {
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
     let analysis = Machine::analyze(source, None, &cfg);
@@ -28,7 +20,6 @@ fn error_lines(source: &str) -> Vec<u32> {
     lines
 }
 
-/// (name, document, byte offset, text there, its replacement, pdflatex's first error line or 0 for none)
 type Row = (&'static str, &'static str, usize, &'static str, &'static str, u32);
 
 const ROWS: &[Row] = &[
@@ -62,7 +53,6 @@ const ROWS: &[Row] = &[
     ("tab_del_bs_266", TAB, 266, r"\", r"", 16),
 ];
 
-/// Each mutant's first certain error is pdflatex's first error, or there is none when pdflatex has none.
 #[test]
 fn a_typed_mistake_errs_where_pdflatex_does() {
     if !installed() {
@@ -83,24 +73,19 @@ fn a_typed_mistake_errs_where_pdflatex_does() {
     );
 }
 
-/// Text before a list's first `\item` starts a paragraph that `\par` refuses to end
-/// (latex.ltx `\@trivlist`). `\item`'s `\addvspace` puts `\par` back again and again (tex.web
-/// § 1094) until `\par@deathcycles` passes `\@m` and says "Something's wrong--perhaps a missing
-/// \item". Pinned: satex took the paragraph to end at the second inserted `\par`.
+/// latex.ltx `\@trivlist`: `\par` refuses to end a paragraph before the first `\item`.
 #[test]
 fn text_before_the_first_item_is_an_error_at_the_item() {
     if !installed() {
         return;
     }
     let doc = "\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\nitem First.\n\\item Second.\n\\end{itemize}\n\\end{document}\n";
-    // TeX Live 2026's pdflatex: line 5; older kernels also err at `\end{itemize}`.
+    // TeX Live 2026's pdflatex errs at line 5, older kernels also at `\end{itemize}`.
     let want = crate::support::pdflatex_error_lines(doc).unwrap_or_else(|| vec![5]);
     assert_eq!(error_lines(doc), want);
 }
 
-/// `\sec` is `\mathop{…}` in latex.ltx: in text TeX inserts `$` before it (tex.web § 1046),
-/// "Missing $ inserted", at the call. Pinned: library math was never checked against the mode. TeX's second one, at
-/// the paragraph's end, only closes the formula the first opened: one mistake is said once, at its cause.
+/// `\sec` is `\mathop{…}` in latex.ltx, so in text TeX inserts `$` before it (tex.web § 1046).
 #[test]
 fn a_math_operator_in_text_is_missing_its_dollar() {
     if !installed() {
@@ -110,9 +95,6 @@ fn a_math_operator_in_text_is_missing_its_dollar() {
     assert_eq!(error_lines(doc), [3]);
 }
 
-/// A footnote's text goes to an insert, away from the paragraph: a period
-/// after `\footnote{Here.}` follows the mark, not the footnote's period.
-/// Pinned: `doubled-punctuation` read `..` across the insert's end.
 #[test]
 fn a_period_after_a_footnote_ending_in_one_is_not_doubled() {
     if !installed() {
@@ -125,16 +107,12 @@ fn a_period_after_a_footnote_ending_in_one_is_not_doubled() {
     );
 }
 
-/// A misspelled package (`mmsthm` for `amsthm`) is never read, so what it defines is unknown:
-/// `\theoremstyle` after it is only maybe undefined, never a certain error (pdflatex stops at the
-/// missing file). Pinned: the cex round of 2026-11-20 found `\theoremstyle` "never defined".
 #[test]
 fn a_name_after_a_missing_package_is_only_maybe_undefined() {
     if !installed() {
         return;
     }
     let doc = "\\documentclass{article}\n\\usepackage{mmsthm}\n\\theoremstyle{plain}\n\\begin{document}\nx\n\\end{document}\n";
-    // The missing file is pdflatex's error (line 2), `\theoremstyle` none.
     assert_eq!(error_lines(doc), vec![2]);
     crate::support::assert_lint(doc, "undefined-control-sequence", 1);
 }

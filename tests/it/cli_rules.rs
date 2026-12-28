@@ -1,10 +1,6 @@
-//! The rules every `satex` command follows: where the input comes from, which `--format` applies, what goes to stderr.
-//! See doc/wiki/cli.md.
-
 use std::io::Read;
 use std::process::Stdio;
 
-/// A project folder with one root document that loads a second file.
 fn project(tag: &str) -> std::path::PathBuf {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("cli-rules-{tag}")));
     let root =
@@ -14,7 +10,6 @@ fn project(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-/// The files `query files` lists, as JSON text.
 fn files_with(dir: &std::path::Path, stdin: Stdio, args: &[&str]) -> (String, String) {
     let out = crate::support::satex()
         .args(["query", "files", "--format", "json"])
@@ -29,8 +24,6 @@ fn files_with(dir: &std::path::Path, stdin: Stdio, args: &[&str]) -> (String, St
     (stdout, stderr)
 }
 
-/// An empty stdin (`</dev/null`, as cron, CI and editors start satex) is nothing piped in: the root document is read.
-/// Bug pinned: every command analyzed an empty `<input>`, and `lint` reported "0 errors" for a project it never read.
 #[test]
 fn empty_stdin_reads_the_root() {
     if !crate::support::installed() {
@@ -42,8 +35,6 @@ fn empty_stdin_reads_the_root() {
     assert!(!stdout.contains("<input>"), "{stdout}");
 }
 
-/// The terminal names what a call takes, as the hover does. Pins the arguments shown by number:
-/// `[0][2]{3}` was read as three values of `\newcommand`, though the first is a default.
 #[test]
 fn explain_names_the_arguments_in_the_terminal() {
     if !crate::support::installed() {
@@ -65,8 +56,6 @@ fn explain_names_the_arguments_in_the_terminal() {
     assert!(text.contains(" = 0]") && !text.contains("[0]") && !text.contains("effective"), "{text}");
 }
 
-/// `explain` with an empty stdin explains in the root document, not a bare LaTeX one.
-/// Bug pinned: it said "nothing was piped in" and did not know the project's macros.
 #[test]
 fn explain_with_empty_stdin_uses_the_root() {
     if !crate::support::installed() {
@@ -85,7 +74,6 @@ fn explain_with_empty_stdin_uses_the_root() {
     assert!(!stderr.contains("smallest LaTeX document"), "{stderr}");
 }
 
-/// `-f -` names stdin, as `--request -` does: the piped text is the document.
 #[test]
 fn dash_names_stdin() {
     if !crate::support::installed() {
@@ -107,15 +95,12 @@ fn dash_names_stdin() {
     assert!(stdout.contains("<input>") && !stdout.contains("chap.tex"), "{stdout}");
 }
 
-/// Where the text comes from changes no answer. Pins rules and queries that read the document by name,
-/// which stdin has no file for. Only a fix differs, as it edits a file and piped text has none.
 #[test]
 fn a_piped_document_is_judged_as_its_file() {
     if !crate::support::installed() {
         return;
     }
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-piped"));
-    // a rule that reads the source (`table-rules`) reads the piped one too
     let table = "\\begin{tabular}{|l|}\\hline\na\\\\\\hline\nb\\\\\\hline\nc\\\\\\hline\n\\end{tabular}\n";
     let text = format!(
         "\\documentclass{{article}}\n\\begin{{document}}\n{table}Hi \\textbf{{never closed\n\nMore.\n\\end{{document}}\n"
@@ -141,8 +126,6 @@ fn a_piped_document_is_judged_as_its_file() {
     assert!(["raised-error", "table-rules"].iter().all(|code| file.to_string().contains(code)), "{file}");
 }
 
-/// Without `-f` a folder's root documents are the input and stdin is not read: an open pipe must not hold the run.
-/// Bug pinned: `(sleep 600) | satex lint` in a project waited for the pipe to close.
 #[test]
 fn an_open_stdin_never_holds_a_project() {
     if !crate::support::installed() {
@@ -157,8 +140,7 @@ fn an_open_stdin_never_holds_a_project() {
         .stderr(Stdio::null())
         .spawn()
         .unwrap();
-    // stdin stays open while the run reads the root and ends; closed after a minute, so a run that
-    // waits for it fails on its time instead of hanging the suite
+    // stdin stays open and is closed after a minute, so a run waiting for it fails instead of hanging the suite.
     let held = child.stdin.take();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_secs(60));
@@ -172,9 +154,6 @@ fn an_open_stdin_never_holds_a_project() {
     assert!(out.contains("main.tex"), "{out}");
 }
 
-/// A folder with no root reads a document piped in, and a stdin left open and silent there gets one
-/// note on stderr instead of an unexplained wait. Bug pinned: a run started from a pipe that never
-/// closes hung without a word.
 #[test]
 fn silent_stdin_gets_a_note() {
     if !crate::support::installed() {
@@ -190,7 +169,6 @@ fn silent_stdin_gets_a_note() {
         .spawn()
         .unwrap();
     let mut stderr = child.stderr.take().unwrap();
-    // the note's first byte, then close stdin
     let mut first = [0u8; 1];
     stderr.read_exact(&mut first).unwrap();
     drop(child.stdin.take());
@@ -200,8 +178,6 @@ fn silent_stdin_gets_a_note() {
     assert!(rest.contains("reading the document from stdin"), "{rest}");
 }
 
-/// `satex cache` and its subcommands never read stdin, so an open pipe does not hold them.
-/// Bug pinned: `satex cache` hung on an open stdin, and `cache show`, `prune`, `stop` said "no document named".
 #[test]
 fn cache_never_reads_stdin() {
     let dir = project("cache-stdin");
@@ -218,7 +194,6 @@ fn cache_never_reads_stdin() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        // stdin stays open while the command runs
         let held = child.stdin.take();
         let mut stderr = String::new();
         child.stderr.take().unwrap().read_to_string(&mut stderr).unwrap();
@@ -228,8 +203,6 @@ fn cache_never_reads_stdin() {
     }
 }
 
-/// Before the first run there is no cache directory: commands that look say so and end well.
-/// Bug pinned: `cache show` said "No such file or directory", with exit code 1.
 #[test]
 fn the_cache_commands_work_before_the_first_run() {
     let dir = project("cache-none");
@@ -247,8 +220,6 @@ fn the_cache_commands_work_before_the_first_run() {
     }
 }
 
-/// The one-line package cache summary is on stderr for every command that analyzes a document, not only `lint`.
-/// Bug pinned: `query`, `explain` and the others built caches silently.
 #[test]
 fn every_analysis_names_its_package_caches() {
     if !crate::support::installed() {
@@ -263,8 +234,6 @@ fn every_analysis_names_its_package_caches() {
     }
 }
 
-/// A broken satex.yaml is named once, by one path, however the run reaches it.
-/// Bug pinned: `lint -f main.tex` warned three times, under three spellings of the path.
 #[test]
 fn a_broken_config_warns_once() {
     if !crate::support::installed() {
@@ -280,12 +249,9 @@ fn a_broken_config_warns_once() {
         .unwrap();
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert_eq!(stderr.matches("ignored: invalid type").count(), 1, "{stderr}");
-    // in the words of YAML: it said `expected u64`
     assert!(stderr.contains("expected a whole number"), "{stderr}");
 }
 
-/// A setting that takes one of a few names says them, whatever else stands there.
-/// Bug pinned: `cache.background: false` said `expected a Value::Tagged enum`.
 #[test]
 fn a_setting_that_takes_a_name_says_the_names() {
     for value in ["false", "3", "nope"] {
@@ -301,8 +267,6 @@ fn a_setting_that_takes_a_name_says_the_names() {
     }
 }
 
-/// A setting of the wrong type is dropped alone, as an unknown key is, and the rest of the file applies.
-/// Bug pinned: `limits: {memory: abc, steps: 5}` threw the whole file away, `steps` with it.
 #[test]
 fn a_setting_of_the_wrong_type_is_named_and_the_rest_applies() {
     if !crate::support::installed() {
@@ -321,8 +285,6 @@ fn a_setting_of_the_wrong_type_is_named_and_the_rest_applies() {
     assert!(stderr.contains("limits.steps = 7"), "the rest of the file applies: {stderr}");
 }
 
-/// A `lint_off` naming no rule silences nothing, so a misspelling says so and offers the nearest code.
-/// Bug pinned: `lint_off: [unused-labl]` was accepted silently.
 #[test]
 fn a_misspelled_lint_off_rule_is_warned() {
     if !crate::support::installed() {
@@ -341,8 +303,6 @@ fn a_misspelled_lint_off_rule_is_warned() {
     assert!(!stderr.contains("names no rule: `unused-label`"), "{stderr}");
 }
 
-/// A memory limit under what the kernel needs cannot be kept, and Rust aborts with an allocation failure.
-/// The run says so in a sentence instead.
 #[test]
 fn a_memory_limit_too_small_to_run_is_a_sentence() {
     let dir = project("tiny-memory");
@@ -357,7 +317,6 @@ fn a_memory_limit_too_small_to_run_is_a_sentence() {
     assert!(stderr.contains("limits.memory = 1.0 MiB is too small to run"), "{stderr}");
 }
 
-/// A language client closing stdin before `initialize` gets a sentence, not "disconnected channel".
 #[test]
 fn lsp_names_a_closed_client() {
     let out = crate::support::satex().arg("lsp").stdin(Stdio::null()).output().unwrap();
@@ -365,8 +324,6 @@ fn lsp_names_a_closed_client() {
     assert!(stderr.contains("closed the connection before `initialize`"), "{stderr}");
 }
 
-/// A lint filter on a field no finding has selects nothing, so it names the fields there are.
-/// Pins `lint --filter rule=unused-label` (the rule's name is the field `code`), which printed "no findings" anyway.
 #[test]
 fn a_lint_filter_on_a_missing_field_names_the_fields() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-filter-field"));
@@ -391,9 +348,6 @@ fn a_lint_filter_on_a_missing_field_names_the_fields() {
     assert!(!ok && stderr.contains("`rule`") && stderr.contains("code"), "{stderr}");
 }
 
-/// A chapter `\input` by a document is read through that document, as the editor does. Alone, `\section`
-/// is undefined and every line an error. Pins the 47 false errors on doc/site/examples/chapter.tex: a bare `{#1}` in a
-/// sibling document must not count as naming the chapter.
 #[test]
 fn an_input_file_is_linted_through_its_root() {
     let dir = project("input-root");
@@ -419,8 +373,6 @@ fn an_input_file_is_linted_through_its_root() {
     assert!(!stdout.contains("never defined") && !stdout.contains("Missing \\begin{document}"), "{stdout}");
 }
 
-/// A slice's `filecontents*` copies are named as the document names its files, relative to its folder.
-/// Bug pinned: run from that folder, a local package's copy was also written under its absolute path, overwriting the user's file.
 #[test]
 fn a_slice_names_its_file_copies_relative_to_the_document() {
     let dir = project("slice-relative");
@@ -440,8 +392,6 @@ fn a_slice_names_its_file_copies_relative_to_the_document() {
     assert!(copies.iter().all(|l| !l.contains('/')) && copies.len() == 1, "{stdout}");
 }
 
-/// `--no-config` reads no satex.yaml, also not in the environment block `summary` ends with.
-/// Pins that block warning about a key of a file the run was told to ignore.
 #[test]
 fn summary_with_no_config_reads_no_config_file() {
     if !crate::support::installed() {
@@ -458,8 +408,6 @@ fn summary_with_no_config_reads_no_config_file() {
     assert!(!stderr.contains("no_such_key"), "{stderr}");
 }
 
-/// An empty query result must not look like a query that did not run. The note goes to stderr,
-/// and stdout stays what a program reads: nothing for a pipe, `[]` as JSON.
 #[test]
 fn a_query_without_results_says_so_beside_its_output() {
     if !crate::support::installed() {
@@ -478,8 +426,6 @@ fn a_query_without_results_says_so_beside_its_output() {
     assert!(stdout.trim() == "[]" && stderr.contains("no results"), "{stdout}{stderr}");
 }
 
-/// A renamed query must not break scripts. `keys` was `pgfkeys` up to 0.2.10, though it lists
-/// keyval and l3keys keys too: both names answer alike.
 #[test]
 fn the_keys_query_still_answers_to_its_old_name() {
     if !crate::support::installed() {
@@ -498,7 +444,6 @@ fn the_keys_query_still_answers_to_its_old_name() {
     assert_eq!(query("keys"), query("pgfkeys"));
 }
 
-/// A flag that does nothing must say so. Bug pinned: `--stats` on a command without an analysis printed nothing.
 #[test]
 fn accounting_flags_on_a_command_without_analysis_are_told() {
     let out = crate::support::satex().args(["--stats", "--timings", "completions", "bash"]).output().unwrap();
@@ -506,8 +451,6 @@ fn accounting_flags_on_a_command_without_analysis_are_told() {
     assert!(err.contains("--stats has no effect") && err.contains("--timings has no effect"), "{err}");
 }
 
-/// The reason an answer is empty is for the person, so it stays on stderr in every format.
-/// Bug pinned: `--format json` dropped the reason.
 #[test]
 fn an_empty_slice_says_why_also_in_json() {
     if !crate::support::installed() {
@@ -524,8 +467,6 @@ fn an_empty_slice_says_why_also_in_json() {
     assert_eq!(stdout.trim(), "[]", "{stdout}");
 }
 
-/// A slice is a document, so `satex slice KEY > part.tex` must not hold a note. Bug pinned: the reason a
-/// slice is empty went to stdout in the text format.
 #[test]
 fn an_empty_slice_writes_nothing_to_stdout() {
     if !crate::support::installed() {
@@ -542,7 +483,6 @@ fn an_empty_slice_writes_nothing_to_stdout() {
     assert_eq!(stdout, "");
 }
 
-/// A findings file CI uploads must exist, or the run fails. Bug pinned: a missing folder exited 0.
 #[test]
 fn lint_output_creates_its_folder_and_fails_when_it_cannot_write() {
     if !crate::support::installed() {
@@ -564,8 +504,6 @@ fn lint_output_creates_its_folder_and_fails_when_it_cannot_write() {
     assert!(!bad.status.success(), "{}", String::from_utf8_lossy(&bad.stderr));
 }
 
-/// TeX finds what kpathsea finds, and that reads a leading `~` as the home directory. Bug pinned: satex
-/// looked for a folder named `~` beside the document, and `\input{~/sub/notes}` was a file not found.
 #[test]
 fn a_name_that_begins_with_a_tilde_is_in_the_home_directory() {
     if !crate::support::installed() {
@@ -590,8 +528,6 @@ fn a_name_that_begins_with_a_tilde_is_in_the_home_directory() {
     assert!(missing(&dir), "no such file in this home directory");
 }
 
-/// Satex reads TeX. A MetaPost file named to it gets no findings and no fixes, but the word that it is not
-/// analyzed. Bug pinned: it was read as LaTeX and got `Missing \begin{document}` with a fix that breaks it.
 #[test]
 fn a_source_of_another_program_is_not_read_as_tex() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-metapost"));
@@ -606,8 +542,6 @@ fn a_source_of_another_program_is_not_read_as_tex() {
     assert_eq!(std::fs::read_to_string(dir.join("fig.mp")).unwrap(), source);
 }
 
-/// A report must not cost the user a file. Bug pinned: `--output json=main.tex` overwrote the document with
-/// exit 0, and so did a second report in the first one's place. `-` made a file named `-`.
 #[test]
 fn lint_output_spares_the_document_and_an_earlier_report() {
     if !crate::support::installed() {
@@ -635,8 +569,6 @@ fn lint_output_spares_the_document_and_an_earlier_report() {
     );
 }
 
-/// Output that could not be written is no success, and the reason goes to stderr. A reader that has seen
-/// enough (`| head`) is no fault. Pins `satex lint --format json > /dev/full`: it exited 0 and said nothing.
 #[cfg(target_os = "linux")]
 #[test]
 fn output_that_cannot_be_written_fails_the_command() {
@@ -675,8 +607,6 @@ fn output_that_cannot_be_written_fails_the_command() {
     }
 }
 
-/// `--output` to a device or pipe is written to it, never read or replaced by a file. Pins `--output json=/dev/full`,
-/// which was read without end, and a FIFO that hung the run.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_output_that_is_no_regular_file_is_only_written_to() {
@@ -695,7 +625,6 @@ fn an_output_that_is_no_regular_file_is_only_written_to() {
             .spawn()
             .unwrap()
     };
-    // bounded: a satex that reads the device would fill the memory
     let ended = |mut child: std::process::Child| {
         let mut status = None;
         crate::support::poll(std::time::Duration::from_secs(60), || {
@@ -707,7 +636,6 @@ fn an_output_that_is_no_regular_file_is_only_written_to() {
         child.stderr.take().unwrap().read_to_string(&mut said).unwrap();
         (status.and_then(|s| s.code()), said)
     };
-    // the FIFO first: the fault there is a hang, not memory
     let fifo = dir.join("report");
     assert!(std::process::Command::new("mkfifo").arg(&fifo).status().unwrap().success());
     let child = lint("report");
@@ -726,8 +654,6 @@ fn an_output_that_is_no_regular_file_is_only_written_to() {
     assert!(said.contains("/dev/full: No space left on device"), "{said}");
 }
 
-/// A chapter in its own folder is read through the document above it, as an editor reads it.
-/// Bug pinned: `satex lint -f chapters/intro.tex` found no root and reported `\section` as undefined.
 #[test]
 fn a_chapter_in_a_subfolder_is_read_through_its_root() {
     if !crate::support::installed() {
@@ -749,8 +675,6 @@ fn a_chapter_in_a_subfolder_is_read_through_its_root() {
     assert!(!stdout.contains("never defined") && !stdout.contains("begin{document}"), "{stdout}");
 }
 
-/// `satex -f t.tex` in a folder of unrelated trees (`/tmp`) analyzes `t.tex`. Bug pinned: every folder below was
-/// walked, and a vignette five folders down became the root as it had the letter `t` in braces.
 #[test]
 fn a_document_in_a_folder_below_is_no_root_by_a_word_it_has() {
     if !crate::support::installed() {
@@ -773,10 +697,6 @@ fn a_document_in_a_folder_below_is_no_root_by_a_word_it_has() {
     assert!(stdout.contains("\\\\relax"), "{stdout}");
 }
 
-/// A copy of the project in a folder below (a backup, a build copy) names the same files, yet
-/// reads its own. Bug pinned: `satex lint -f part.tex` took the copy's document as the root, which
-/// does not read this `part.tex`, and gave up on it. The root that spells the file's path from its
-/// own folder is the one that reads it.
 #[test]
 fn an_input_is_read_through_the_root_beside_it_not_through_a_copy_below() {
     if !crate::support::installed() {
@@ -802,9 +722,6 @@ fn an_input_is_read_through_the_root_beside_it_not_through_a_copy_below() {
     assert!(!stderr.contains("analyzed alone"), "{stderr}");
 }
 
-/// A chapter `\includeonly` leaves out is the one being drafted next. Read alone it has no class, so
-/// `\chapter` is undefined; read as its root reads it, it has its preamble. Bug pinned: `satex lint -f
-/// chapters/method.tex` gave 11 false findings, `\chapter` never defined among them. Its own fault is still found.
 #[test]
 fn a_chapter_includeonly_leaves_out_is_read_through_its_root() {
     if !crate::support::installed() {
@@ -827,12 +744,9 @@ fn a_chapter_includeonly_leaves_out_is_read_through_its_root() {
     assert!(stderr.contains("read as if its \\includeonly listed it"), "{stderr}");
     assert!(!stdout.contains("\\\\chapter") && !stdout.contains("begin{document}"), "{stdout}");
     assert!(stdout.contains("\\\\nosuchmacro"), "{stdout}");
-    // the root on disk is as it was
     assert_eq!(std::fs::read_to_string(dir.join("main.tex")).unwrap(), main);
 }
 
-/// `satex install` takes package names: a document given there is refused at once, naming the option that fits.
-/// Bug pinned: `satex install doc.tex` took the file for a package and read every root of the folder.
 #[test]
 fn install_refuses_a_document_for_a_package() {
     let out = crate::support::satex().args(["install", "doc.tex"]).stdin(std::process::Stdio::null()).output().unwrap();
@@ -840,8 +754,7 @@ fn install_refuses_a_document_for_a_package() {
     assert!(!out.status.success() && stderr.contains("-f doc.tex"), "{stderr}");
 }
 
-/// A file of mostly control bytes and non-UTF-8 bytes is no TeX source, but a file given by mistake.
-/// A stray NUL in a text is TeX's to report (`malformed::`). Bug pinned: a PNG was linted into 87 findings quoting its bytes.
+/// A stray NUL in a text is TeX's to report, so only mostly-binary files are refused.
 #[test]
 fn a_binary_file_is_refused() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("binary-input"));
@@ -856,7 +769,6 @@ fn a_binary_file_is_refused() {
     assert!(!out.status.success() && stderr.contains("not a text file"), "{stderr}");
 }
 
-/// What `satex lint` exits with for `source`, under `args`, in a project whose `satex.yaml` holds `yaml`.
 fn lint_exit(tag: &str, source: &str, yaml: &str, args: &[&str]) -> i32 {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("cli-exit-{tag}")));
     std::fs::write(dir.join("main.tex"), source).unwrap();
@@ -871,9 +783,6 @@ fn lint_exit(tag: &str, source: &str, yaml: &str, args: &[&str]) -> i32 {
     out.status.code().unwrap_or(-1)
 }
 
-/// A check that cannot fail a build is not one. `lint` exits 1 on an error finding, and when asked on
-/// warnings or on an incomplete run (silence from a run that stopped early proves nothing); `never` restores 0.
-/// Bug pinned: findings exited 0, so CI could not gate on them.
 #[test]
 fn lint_exits_nonzero_on_what_fail_on_names() {
     if !crate::support::installed() {
@@ -882,7 +791,6 @@ fn lint_exits_nonzero_on_what_fail_on_names() {
     let doc = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let (clean, warning, error) = (doc("Hello."), doc("See \\ref{nolabel}. \\label{unused}"), doc("\\undefinedmacro"));
     let cut = "limits:\n  steps: 200\nlint_off: [unread-document]\n";
-    // switched off by a comment: hidden from the count, whoever wrote it
     let launch = "\\immediate\\pdfobj{<</S/Launch/F(a.exe)>>}";
     let (told, hushed) = (doc(launch), doc(&format!("% satex-disable-next-line pdf-action\n{launch}")));
     let cases: [(&str, &str, &str, &[&str], i32); 15] = [
@@ -908,9 +816,6 @@ fn lint_exits_nonzero_on_what_fail_on_names() {
     assert_eq!(lint_exit("cut-incomplete", &clean, cut, &["--fail-on", "incomplete"]), 1);
 }
 
-/// Bytes that are no UTF-8 are the letters of an 8-bit encoding, which TeX reads: a Russian text in
-/// KOI8-R is mostly such bytes. Compressed data is told from it by its control bytes. Bug pinned: the text was
-/// refused as "not a text file" where pdflatex builds it.
 #[test]
 fn a_text_in_an_8_bit_encoding_is_read() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("koi8-input"));
@@ -919,7 +824,6 @@ fn a_text_in_an_8_bit_encoding_is_read() {
     let text = [b"\\documentclass{article}\n\\begin{document}\n".as_slice(), &words, b"\n\\end{document}\n"].concat();
     assert!(std::str::from_utf8(&text).is_err(), "the text is no UTF-8");
     std::fs::write(dir.join("koi8.tex"), &text).unwrap();
-    // every byte value in turn, as compressed data has them
     let noise: Vec<u8> = (0..text.len()).map(|i| (i * 167 % 256) as u8).collect();
     std::fs::write(dir.join("noise.tex"), noise).unwrap();
     let refused = |name: &str| {
@@ -935,7 +839,6 @@ fn a_text_in_an_8_bit_encoding_is_read() {
     assert!(refused("noise.tex"), "bytes of every value are no text");
 }
 
-/// `satex lint` of `file` in `dir` with `args`: stdout, stderr.
 fn lint_in(dir: &std::path::Path, file: &str, args: &[&str]) -> (String, String) {
     let out = crate::support::satex()
         .args(["lint", "-f", file, "--no-config"])
@@ -947,16 +850,11 @@ fn lint_in(dir: &std::path::Path, file: &str, args: &[&str]) -> (String, String)
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// The `unread-document` findings of a JSON lint.
 fn gaps(json: &str) -> Vec<serde_json::Value> {
     let records: Vec<serde_json::Value> = serde_json::from_str(json).unwrap_or_default();
     records.into_iter().filter(|r| r["code"] == "unread-document").collect()
 }
 
-/// The fix for an undefined command comes from probe runs that load each candidate package. A probe
-/// a limit stops says nothing of the package, and the user must see that the check is unfinished: a finding of
-/// the gap rule in JSON and SARIF, and an "incomplete" verdict under the text list. Bug pinned: a cut probe
-/// dropped its verdict silently, so "no package to load" read the same as "not checked".
 #[test]
 fn a_provider_probe_a_limit_stops_is_said_unchecked_in_every_format() {
     if !crate::support::installed() {
@@ -976,15 +874,10 @@ fn a_provider_probe_a_limit_stops_is_said_unchecked_in_every_format() {
     assert!(sarif.contains("unread-document") && sarif.contains("limits.provider_steps"), "{sarif}");
     let (text, _) = lint_in(&dir, "main.tex", &tiny);
     assert!(text.contains("incomplete") && text.contains("unchecked"), "{text}");
-    // with the default limits the probe ends: nothing unchecked, and the verdict is whole
     let (text, _) = lint_in(&dir, "main.tex", &[]);
     assert!(!text.contains("unchecked"), "{text}");
 }
 
-/// A lint of a run the document cache serves reads the same facts, so its findings are kept beside
-/// that run and served with it (a package's check took half a minute on every warm run). They stand only while
-/// every file the lint read holds: an edit, even inside a comment, lints again. Bug pinned: warm runs replayed the
-/// run in half a second and then spent the rest in the rules.
 #[test]
 fn a_served_runs_lint_is_kept_until_a_file_it_read_changes() {
     if !crate::support::installed() {
@@ -1009,10 +902,6 @@ fn a_served_runs_lint_is_kept_until_a_file_it_read_changes() {
     assert!(!stderr.contains(kept) && third.contains("undefinedtwo") && !third.contains("undefinedone"), "{third}");
 }
 
-/// Which other documents read a file is no part of the key a lint is kept under, so the offer to
-/// delete an entry of a shared `.bib` is decided when the findings are handed out, not stored with them. A second
-/// document naming the file withdraws the offer from a lint served from the cache, and removing it restores it,
-/// both without linting again. Pins a kept lint offering (or withholding) the deletion it was stored with.
 #[test]
 fn a_kept_lint_offers_a_deletion_only_while_no_other_document_reads_the_file() {
     if !crate::support::installed() {
@@ -1026,7 +915,6 @@ fn a_kept_lint_offers_a_deletion_only_while_no_other_document_reads_the_file() {
     };
     std::fs::write(dir.join("main.tex"), doc("a")).unwrap();
     std::fs::write(dir.join("refs.bib"), "@book{a, title={A}}\n@book{b, title={B}}\n").unwrap();
-    // the second document exists from the start, so no new file changes what the run is stored under
     std::fs::write(dir.join("other.tex"), doc("b").replace("{refs}", "{mine}")).unwrap();
     let kept = "findings kept from the last lint";
     let offers = |dir: &std::path::Path| {
@@ -1042,9 +930,6 @@ fn a_kept_lint_offers_a_deletion_only_while_no_other_document_reads_the_file() {
     assert_eq!(offers(&dir), (true, true), "the offer returns from the kept lint");
 }
 
-/// The readers of a file are the workspace's roots, found where `satex lint` finds roots, not just the
-/// folders beside the document. A root in a sibling folder that names the `.bib` withdraws the deletion offer;
-/// alone, the document is offered the deletion, as an unsafe fix. Pins a lookup that saw only two folders.
 #[test]
 fn a_root_in_a_sibling_folder_withdraws_the_deletion_offer() {
     if !crate::support::installed() {
@@ -1072,9 +957,6 @@ fn a_root_in_a_sibling_folder_withdraws_the_deletion_offer() {
     assert_eq!(offer(&dir), None, "a root in a sibling folder reads the file");
 }
 
-/// One rule holds for every file but the main one: a fix that deletes or rewrites text in a file another
-/// root reads is not offered, whatever its extension. A chapter two documents `\\input` keeps its unused label; a
-/// chapter only one reads is fixed; the main file's own fixes are untouched by the other root.
 #[test]
 fn a_chapter_two_roots_read_is_never_rewritten() {
     if !crate::support::installed() {
@@ -1109,9 +991,6 @@ fn a_chapter_two_roots_read_is_never_rewritten() {
     assert_eq!(offers(&dir), (false, true), "two roots read it: not rewritten; the main file still is");
 }
 
-/// A probe loads a candidate package once to see whether it defines a name; its verdict is kept whole.
-/// Storing the package's interpreted cache besides doubled the probe's cost, and as there is one such cache per
-/// package, it took the place of the document's own. Pins: no package cache of a probed package is written.
 #[test]
 fn a_provider_probe_stores_no_package_cache() {
     if !crate::support::installed() {
@@ -1138,9 +1017,6 @@ fn a_provider_probe_stores_no_package_cache() {
     assert!(!names.iter().any(|n| n.starts_with("package-xcolor")), "{names:?}");
 }
 
-/// What a package defines does not hang on the project's files, so a probe's verdict serves every document.
-/// Bug pinned: the verdict's key listed the project's files, so each new file in the folder ran every probe again
-/// (seconds per lint).
 #[test]
 fn a_provider_probe_is_kept_across_documents() {
     if !crate::support::installed() {
@@ -1169,9 +1045,6 @@ fn a_provider_probe_is_kept_across_documents() {
     assert_eq!(second.len(), first.len() + 1, "only the second document's own findings are new");
 }
 
-/// What a package defines is the same with a document open in an editor, so a server session keeps the
-/// probe's verdict for the next as a lint does. Bug pinned: an unsaved text anywhere kept every verdict from the disk,
-/// so each visit of the page paid for each probe again.
 #[test]
 fn a_provider_probe_is_kept_across_sessions() {
     use std::io::{BufRead, BufReader, Write};
@@ -1203,7 +1076,6 @@ fn a_provider_probe_is_kept_across_sessions() {
             .unwrap();
         let mut stdin = child.stdin.take().unwrap();
         let mut said = BufReader::new(child.stdout.take().unwrap()).lines().map(Result::unwrap);
-        // the array of replies ends a message
         for message in messages {
             writeln!(stdin, "{message}").unwrap();
             assert!(said.any(|line| line.starts_with('[')), "the server ended");
@@ -1218,9 +1090,6 @@ fn a_provider_probe_is_kept_across_sessions() {
     assert_eq!(kept("two"), first, "the next session asks nothing anew");
 }
 
-/// A probe's text is satex's own, so what a package defines is the same from every folder and under every
-/// project's lint settings, unless the folder has a file the package's lookups find first. Bug pinned: the verdict's
-/// key held the folder, so each new folder paid for every probe again.
 #[test]
 fn a_provider_probe_is_kept_across_folders() {
     if !crate::support::installed() {
@@ -1232,7 +1101,6 @@ fn a_provider_probe_is_kept_across_folders() {
         let names = std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
         names.filter(|n| n.starts_with("kept-")).collect::<std::collections::BTreeSet<_>>()
     };
-    // folder, files beside the document, new values kept (the lint's own is always one)
     type Row = (&'static str, &'static [(&'static str, &'static str)], Option<usize>);
     let rows: [Row; 4] = [
         ("a", &[], None),
@@ -1269,8 +1137,6 @@ fn a_provider_probe_is_kept_across_folders() {
     }
 }
 
-/// The commands that became `satex query` names still run for one release, hidden, and say on stderr
-/// what to type: scripts keep working and learn the new name. The answer is the query's.
 #[test]
 fn a_folded_command_runs_and_names_its_query() {
     let dir = project("folded-alias");
@@ -1290,8 +1156,6 @@ fn a_folded_command_runs_and_names_its_query() {
     assert!(new.stderr.is_empty(), "{}", String::from_utf8_lossy(&new.stderr));
 }
 
-/// `satex dependencies` and `satex tlver` were commands of their own: now a format of the dependency-graph
-/// query and `cache tlver`. The old names run for one release and say what replaces them.
 #[test]
 fn the_dependencies_and_tlver_commands_name_their_replacements() {
     let dir = project("folded-dependencies");
@@ -1307,9 +1171,6 @@ fn the_dependencies_and_tlver_commands_name_their_replacements() {
     assert!(!String::from_utf8_lossy(&run(&["cache", "tlver", "report"]).stderr).contains("is now"));
 }
 
-/// A small slip in what is typed still gets an answer or the next step. `--explain c015`
-/// (the number in lower case) said "no rule called", a misspelled code named no near one, and
-/// `--set lint_off+=unused-label` refused a single entry because it was not written as a list.
 #[test]
 fn small_slips_get_an_answer() {
     let explain = |code: &str| {
@@ -1327,11 +1188,6 @@ fn small_slips_get_an_answer() {
     assert!(cfg.set("limits.seconds+", "1").is_err(), "only a list takes `+`");
 }
 
-/// A place is one thing for every command that takes `--at`: a line its file has. Past the end
-/// it names nothing, and the commands say so in one sentence and fail. On a line without a construct (a
-/// comment) `explain` answers with what is in force there. Pins three answers to a line past the end
-/// (`scope` listed the document's end, `slice` an empty slice with exit 0, `explain` "nothing at"), "nothing
-/// at" for a comment line, `FILE:LINE` refused by `scope` and `slice`, and `slice --at 4 name` dropping the name.
 #[test]
 fn a_place_past_the_end_names_nothing() {
     if !crate::support::installed() {
@@ -1364,7 +1220,6 @@ fn a_place_past_the_end_names_nothing() {
     }
     let (code, _, said) = run(&["query", "scope", "--at", "chap.tex:9"]);
     assert!(code == Some(1) && said.contains("chap.tex has no line 9"), "{said}");
-    // a file's line without a column, a comment's line
     let (code, listed, said) = run(&["query", "scope", "--at", "chap.tex:1", "--format", "json"]);
     assert!(code == Some(0) && listed.contains("rootmacro"), "{said}");
     let (code, before, said) = run(&["query", "explain", "rootmacro", "--at", "2", "--format", "json"]);
@@ -1375,8 +1230,6 @@ fn a_place_past_the_end_names_nothing() {
     assert!(code == Some(2) && said.contains("cannot be used with"), "{said}");
 }
 
-/// The graph of a whole run has tens of thousands of nodes. A reader gets the document's own, each package
-/// summed into one node, and is told what that leaves out. A slice or `--all` shows more, and tools get all of it.
 #[test]
 fn the_dependency_graph_shows_the_documents_own_and_says_what_it_sums() {
     let dir = project("graph-view");
@@ -1394,7 +1247,6 @@ fn the_dependency_graph_shows_the_documents_own_and_says_what_it_sums() {
             .unwrap();
         (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned())
     };
-    // `  n12 [`, not the style line `  node [` nor an edge
     let is_node = |l: &str| l.strip_prefix("  n").is_some_and(|r| r.starts_with(|c: char| c.is_ascii_digit()));
     let nodes = |dot: &str| dot.lines().filter(|l| is_node(l) && !l.contains(" -> ")).count();
     let (ok, short) = run(&["dependencies"]);
@@ -1404,7 +1256,6 @@ fn the_dependency_graph_shows_the_documents_own_and_says_what_it_sums() {
     assert!(end == "}" && last.starts_with("  // ") && last.contains("`--all`") && !all.contains("// "), "{last}");
     assert!(short.contains("rootmacro") && short.contains("shape=folder"), "{short}");
     assert_eq!(short, run(&["query", "dependency-graph", "--format", "dot"]).1);
-    // every edge ends at a node that is drawn
     let drawn: std::collections::HashSet<&str> =
         short.lines().filter(|l| !l.contains(" -> ")).filter_map(|l| l.split_whitespace().next()).collect();
     for edge in short.lines().filter(|l| l.contains(" -> ")) {
@@ -1413,7 +1264,6 @@ fn the_dependency_graph_shows_the_documents_own_and_says_what_it_sums() {
     }
     for slice in [&["dependencies", "ownmacro"][..], &["dependencies", "--at", "3"], &["dependencies", "chap.tex"]] {
         let (ok, sliced) = run(slice);
-        // `chap.tex` is plain text: whether any node stands in it is the run's own matter
         let some = nodes(&sliced) > 0 || slice[1] == "chap.tex";
         assert!(ok && some && nodes(&sliced) < nodes(&all), "{slice:?}: {sliced}");
         assert!(sliced.contains("left out"), "{slice:?}: {sliced}");
@@ -1428,7 +1278,6 @@ fn the_dependency_graph_shows_the_documents_own_and_says_what_it_sums() {
     assert!(records(&["query", "dependency-graph", "ownmacro", "--format", "json"]).len() < whole.len());
 }
 
-/// `project` says which TeX installation the run used. `distribution`, its older name, keeps its rows.
 #[test]
 fn the_project_query_names_the_installation() {
     let dir = project("installation");

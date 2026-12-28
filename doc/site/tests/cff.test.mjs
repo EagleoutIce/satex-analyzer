@@ -1,6 +1,3 @@
-// GitHub repositories in the references import (bib.ts `identify`, `cff`, `repoEntry`): a repository URL is read from
-// its CITATION.cff, a preferred citation (the paper) before the software, else from its metadata.
-// Pins: a GitHub URL went through the generic page path and found no record (2026-12-17).
 import assert from 'node:assert/strict';
 import { test } from './harness.mjs';
 
@@ -82,7 +79,6 @@ test('the services searched as one types read their answers as candidates', () =
   const [dblp, crossref, github] = B.SEARCHES;
   const d = B.candidates(dblp, { result: { hits: { hit: [{ info: { title: 'Statically Analyzing the Dataflow of R Programs.', authors: { author: [{ text: 'Florian Sihler' }, { text: 'Matthias Tichy' }] }, year: '2025', venue: 'PACMPL', doi: '10.1145/3763087', key: 'journals/pacmpl/SihlerT25' } }] } } });
   assert.deepEqual(d[0], { title: 'Statically Analyzing the Dataflow of R Programs', who: 'Florian Sihler, Matthias Tichy', year: '2025', where: 'PACMPL', source: 'dblp', id: '10.1145/3763087' });
-  // one author is an object, not a list; no DOI: its dblp record
   const lone = B.candidates(dblp, { result: { hits: { hit: { info: { title: 'X', authors: { author: { text: 'A' } }, key: 'conf/x/A1' } } } } });
   assert.equal(lone[0].who, 'A');
   assert.equal(lone[0].id, 'https://dblp.org/rec/conf/x/A1.bib');
@@ -91,13 +87,9 @@ test('the services searched as one types read their answers as candidates', () =
   assert.equal(c[0].who, 'F S');
   const g = B.candidates(github, { items: [{ full_name: 'flowr-analysis/flowr', description: 'R analysis', owner: { login: 'flowr-analysis' }, html_url: 'https://github.com/flowr-analysis/flowr', stargazers_count: 50, pushed_at: '2026-01-01' }] });
   assert.equal(B.identify(g[0].id).repo, 'flowr-analysis/flowr');
-  // an answer of another shape gives none, never an error
   assert.deepEqual(B.candidates(dblp, { error: 'rate limit' }), []);
 });
 
-// Intuition: an imported repository's owner, name and description go into BibTeX as text, so `_ & % #` are escaped
-// as the server's RIS and CSL imports escape them (mod.rs `safe`); the URL stays as it is. Pins `{data_lab}` and
-// `R&D` imported raw, which broke the build with "Missing $ inserted" (x2 finding 3).
 test('cff: imported text escaped, URLs raw', () => {
   const bib = B.repoEntry({ name: 'my_tool', description: 'R&D for 100% of #tags, \\_ kept', owner: { login: 'data_lab' }, pushed_at: '2026-01-01', html_url: 'https://github.com/data_lab/my_tool' }, 'data_lab/my_tool');
   assert.match(bib, /author = \{\{data\\_lab\}\}/);

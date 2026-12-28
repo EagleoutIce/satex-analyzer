@@ -1,6 +1,3 @@
-//! `.dtx` and `.ins` files: satex runs docstrip itself, so what it reads of a documented source is what
-//! docstrip writes, each line standing where the source holds it.
-
 use satex::analysis::facts::Code;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -47,16 +44,13 @@ const TWO_GUARDS: &str = r"% \iffalse meta-comment
 % \fi
 ";
 
-/// The batch file that makes `two.sty` of [`TWO_GUARDS`].
 const TWO_INS: &str = "\\input docstrip\n\\generate{\\file{two.sty}{\\from{two.dtx}{package}}}\n\\endbatchfile\n";
 
-/// `cfg` reading the product `name` of a `.dtx`.
 fn reading(name: &str) -> Config {
     let base = crate::support::config();
     Config { load: Load { product: name.into(), ..base.load.clone() }, ..base }
 }
 
-/// Writes `files` into a fresh directory and returns it.
 fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let directory = scratch(name);
     for (file, text) in files {
@@ -65,13 +59,10 @@ fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     directory
 }
 
-/// A batch file that makes `{name}.sty` of `{name}.dtx` with the guard `package`.
 fn package_ins(name: &str) -> String {
     format!("\\input docstrip\n\\generate{{\\file{{{name}.sty}}{{\\from{{{name}.dtx}}{{package}}}}}}\n\\endbatchfile\n")
 }
 
-/// A `.dtx` is two programs: the package docstrip makes of it, and the documentation `latex` makes
-/// of it as written. Each is read as itself, positions in the `.dtx`.
 #[test]
 fn a_product_is_read_as_extracted_and_the_dtx_as_written() {
     if !installed() {
@@ -98,8 +89,6 @@ fn a_product_is_read_as_extracted_and_the_dtx_as_written() {
     );
 }
 
-/// Two products that define one name differently. Run as one program they clash ("already
-/// defined"); docstrip never puts them in one file.
 const RIVALS: &str = r"% \iffalse meta-comment
 %<*driver>
 \documentclass{ltxdoc}
@@ -121,7 +110,6 @@ const RIVALS: &str = r"% \iffalse meta-comment
 %    \end{macrocode}
 ";
 
-/// The findings `satex lint` gives on a `.dtx`, every product and the documentation.
 fn lint_dtx(directory: &Path, name: &str, source: &str) -> Vec<satex::queries::query::Record> {
     let file = directory.join(name);
     std::fs::write(&file, source).expect("the source");
@@ -141,8 +129,6 @@ fn products(directory: &Path, name: &str, source: &str) -> Vec<String> {
     Machine::products(&directory.join(name), source, &crate::support::config()).into_keys().collect()
 }
 
-/// A `.dtx` with a driver is a document that ends: no "ends without \end{document}". Its products
-/// are run apart, so two that define one name do not clash.
 #[test]
 fn products_are_linted_apart_and_the_driver_ends() {
     if !installed() {
@@ -157,9 +143,6 @@ fn products_are_linted_apart_and_the_driver_ends() {
     assert_eq!(products(&directory, "rivals.dtx", RIVALS), ["alpha.sty", "beta.sty"]);
 }
 
-/// A file docstrip makes that no run reads and that is no program of its own (a dvips header) is not
-/// checked, and the lint says so once; one a product reads (a `.def` the package inputs) is checked there.
-/// Pinned: such products were skipped in silence.
 #[test]
 fn a_product_nothing_reads_is_named_as_unchecked() {
     if !installed() {
@@ -182,8 +165,6 @@ fn a_product_nothing_reads_is_named_as_unchecked() {
     assert!(notes[0].contains("`hdr.pro`") && !notes[0].contains("hdr.def"), "{notes:?}");
 }
 
-/// docstrip runs what `\generate` holds, so a macro may spell `\file`, and a batch file may read
-/// back one it generated (`\batchinput`). That one is the batch program's, no product.
 #[test]
 fn a_generated_batch_file_names_the_products() {
     if !installed() {
@@ -200,8 +181,6 @@ fn a_generated_batch_file_names_the_products() {
     assert_eq!(errors(&lint_dtx(&directory, "rivals.dtx", &source)), Vec::<String>::new());
 }
 
-/// docstrip drops the documentation between two code blocks, so an argument may run on across it.
-/// Read as an empty line, the dropped line was a `\par` and ended the argument (xcolor.dtx).
 #[test]
 fn a_dropped_line_is_no_paragraph_end() {
     if !installed() {
@@ -279,9 +258,6 @@ fn an_ignored_percent_stops_being_a_comment() {
     if !installed() {
         return;
     }
-    // doc.sty makes `%` catcode 9 (`\MakePercentIgnore`), so a documentation line's
-    // leading `%` disappears rather than hiding the line. satex reads the catcode
-    // table per character it tokenizes, so the change takes effect where made.
     let cfg = crate::support::config();
     let analysis =
         Machine::analyze("\\catcode`\\%=9 %\\def\\shown{1}\n\\catcode`\\%=14 %\\def\\hidden{2}\n", None, &cfg);
@@ -289,7 +265,6 @@ fn an_ignored_percent_stops_being_a_comment() {
     assert!(definition(&analysis, "hidden").is_none(), "a comment percent still hides its line");
 }
 
-/// A batch run names each file it made and the sources it copied lines from: what an `.ins` is for.
 #[test]
 fn a_batch_file_records_what_it_generates() {
     if !installed() {
@@ -320,9 +295,6 @@ This file was generated from demo.dtx.
     assert_eq!(satex::queries::query::identity(&analysis).kind, "docstrip installation script (.ins)");
 }
 
-/// Docstrip's `\endbatchfile` ends the job in the batch file TeX was started on, so a batch file
-/// needs no document's end. Bug pinned: it was read as `\endinput`, and a batch file that tests
-/// `\documentclass` to send plain TeX away was told to append `\end{document}`.
 #[test]
 fn a_batch_file_ends_the_job_itself() {
     if !installed() {
@@ -334,8 +306,6 @@ fn a_batch_file_ends_the_job_itself() {
     assert_eq!(crate::support::diagnosed(&analysis, "missing-end"), Vec::<String>::new());
 }
 
-/// TeX started on a batch file waits at the terminal once the file ends without `\endbatchfile`,
-/// and stops where it cannot ask. Bug pinned: a batch file cut short had no finding at all.
 #[test]
 fn a_batch_file_without_its_end_never_ends_the_job() {
     if !installed() {
@@ -347,8 +317,6 @@ fn a_batch_file_without_its_end_never_ends_the_job() {
     assert!(said[0].contains("\\endbatchfile"), "{said:?}");
 }
 
-/// Docstrip loaded with `\batchfile` defined reads that file itself and then ends the job, so the
-/// old form of a batch file needs no `\endbatchfile`. Bug pinned: such a file was said to never end.
 #[test]
 fn a_batch_file_docstrip_runs_itself_ends_with_docstrip() {
     if !installed() {
@@ -357,14 +325,11 @@ fn a_batch_file_docstrip_runs_itself_ends_with_docstrip() {
     let source = "\\def\\batchfile{old.ins}\n\\input docstrip\n\\keepsilent\n";
     let analysis = analyze(&scratch("batch-old"), "old.ins", source);
     assert_eq!(crate::support::diagnosed(&analysis, "missing-end"), Vec::<String>::new());
-    // named only after the load, docstrip never ran it
     let late = "\\input docstrip\n\\def\\batchfile{late.ins}\n\\keepsilent\n";
     let analysis = analyze(&scratch("batch-late"), "late.ins", late);
     assert_eq!(crate::support::diagnosed(&analysis, "missing-end").len(), 1);
 }
 
-/// Docstrip reads a preamble as one argument up to `\endpreamble`, so a file that ends first is a
-/// runaway argument to TeX. Bug pinned: the model read on to the end of the input and said nothing.
 #[test]
 fn a_preamble_that_never_ends_is_an_error() {
     if !installed() {
@@ -376,9 +341,6 @@ fn a_preamble_that_never_ends_is_an_error() {
     assert!(raised.iter().any(|text| text.contains("File ended while scanning")), "{raised:?}");
 }
 
-/// A batch file another one runs by `\batchinput` ends only itself (docstrip's
-/// `\iftopbatchfile`), so what the outer one generates after it still counts. docstrip runs for real, so each
-/// file it makes needs its source: a `generate` names a file made of lines it read.
 #[test]
 fn a_nested_batch_file_ends_only_itself() {
     if !installed() {
@@ -401,7 +363,6 @@ fn a_nested_batch_file_ends_only_itself() {
     assert_eq!(generated, ["inner.sty", "outer.sty"]);
 }
 
-/// What docstrip itself writes, for the comparison below.
 fn unpacked(directory: &Path, dtx: &Path, options: &str) -> Option<String> {
     let name = dtx.file_stem()?.to_str()?.to_string();
     std::fs::copy(dtx, directory.join(format!("{name}.dtx"))).ok()?;
@@ -418,14 +379,11 @@ fn unpacked(directory: &Path, dtx: &Path, options: &str) -> Option<String> {
         .and_then(|()| std::fs::read_to_string(directory.join(format!("{name}.sty"))).ok())
 }
 
-/// What satex's own run of the batch file `unpack.ins` in `directory` makes as `name`.
 fn made(directory: &Path, name: &str) -> std::sync::Arc<Product> {
     let made = unpack(&directory.join("unpack.ins"), None, &crate::support::config());
     made.get(name).unwrap_or_else(|| panic!("{name} is made: {:?}", made.keys().collect::<Vec<_>>())).clone()
 }
 
-/// satex runs docstrip.tex itself, so the file it reads is the file `tex` writes, to the character. Each line
-/// knows the line of the source it was copied from: that line holds the same text.
 #[test]
 fn the_product_is_what_docstrip_writes() {
     if !installed() || satex::project::paths::which("tex").is_err() {
@@ -438,7 +396,6 @@ fn the_product_is_what_docstrip_writes() {
     }
     let directory = scratch("docstrip");
     let Some(extracted) = unpacked(&directory, &dtx, "package,ncols") else { return };
-    // `tex` wrote array.sty beside the source: satex's run must not read it back as its own.
     std::fs::remove_file(directory.join("array.sty")).expect("the file tex wrote");
     let product = made(&directory, "array.sty");
     assert_eq!(product.text, extracted, "satex writes what docstrip writes");
@@ -451,7 +408,7 @@ fn the_product_is_what_docstrip_writes() {
             continue;
         }
         let from: String = lines[line as usize - 1].chars().skip(col as usize - 1).collect();
-        // docstrip rewrites `@@` (the module's name, or one `@@` for two): such a line is no plain copy.
+        // docstrip rewrites `@@`, so such a line is no plain copy.
         if from.contains("@@") {
             continue;
         }
@@ -473,7 +430,6 @@ fn a_documented_source_defines_what_the_package_does() {
     if unpacked(&directory, &dtx, "package,ncols").is_none() {
         return;
     }
-    // `unpack.ins` makes `array.sty` of the copy: the run reads that product.
     let cfg = reading("array.sty");
     let source = std::fs::read_to_string(&dtx).expect("the documented source");
     let sty = std::fs::read_to_string(directory.join("array.sty")).expect("what docstrip wrote");
@@ -498,24 +454,17 @@ fn a_documented_source_defines_what_the_package_does() {
     for name in &in_sty {
         assert!(in_dtx.contains(name), "\\{name} is defined in the .dtx as well");
     }
-    // A definition made by the documented source itself points into the
-    // `.dtx`, at the line the code stands on.  Definitions the rollback
-    // releases bring in belong to those files, not to this one.
     let own: Vec<_> =
         from_dtx.facts.defs.iter().filter(|def| from_dtx.file_name(def.span.file).ends_with("array.dtx")).collect();
     assert!(!own.is_empty(), "the documented source defines something of its own");
     for def in own {
         let name = from_dtx.interner.name(def.name);
         let line = source.lines().nth(def.span.line as usize - 1).unwrap_or_default();
-        // A name built from characters (`\csname`, or any macro that ends in
-        // one) stands where the first of its characters that this line wrote
-        // stands: that character is part of the name.
         let written = line.chars().nth(def.span.col as usize - 1).is_some_and(|c| name.contains(c));
         assert!(line.contains(name) || written, "line {} of the .dtx defines \\{name}: {line}", def.span.line);
     }
 }
 
-/// The package of [`PRE_INS`]: it asks which version of itself is loaded, which only the preamble says.
 const PRE_DTX: &str = r"% \iffalse meta-comment
 %<*package>
 %    \begin{macrocode}
@@ -524,15 +473,10 @@ const PRE_DTX: &str = r"% \iffalse meta-comment
 %</package>
 ";
 
-/// The batch file puts `\ProvidesPackage` into the preamble the way xcolor.ins does: `\usepreamble` names a macro that
-/// spells docstrip's header and the package line, with `^^J` for a line end.
 const PRE_INS: &str = "\\input docstrip\n\\def\\version{2024/05/05}\n\
     \\def\\head{\\defaultpreamble^^J\\MetaPrefix^^J\\string\\ProvidesPackage{pre}^^J [\\version\\space v1 text]}\n\
     \\usepreamble\\head\n\\generate{\\file{pre.sty}{\\from{pre.dtx}{package}}}\n\\endbatchfile\n";
 
-/// docstrip writes the preamble before the code, and a batch file may make it code (xcolor.ins puts `\ProvidesPackage` there).
-/// Without it the product read as a package that never says which version it is, and a package checking its own date, as
-/// pstricks checks xcolor's, found it too old.
 #[test]
 fn the_preamble_of_a_product_is_part_of_it() {
     if !installed() {
@@ -544,7 +488,6 @@ fn the_preamble_of_a_product_is_part_of_it() {
     assert!(definition(&analysis, "stale").is_none());
     let line = PRE_DTX.lines().position(|l| l.contains("\\def\\recent")).expect("the line") as u32 + 1;
     assert_eq!(definition(&analysis, "recent").map(|d| d.span.line), Some(line), "the code keeps its line in the .dtx");
-    // The preamble's line stands in the batch file that spells it.
     let made = Machine::products(&directory.join("pre.dtx"), PRE_DTX, &crate::support::config());
     let product = &made["pre.sty"];
     let at = product.text.lines().position(|l| l.contains("\\ProvidesPackage")).expect("the preamble's line");
@@ -552,7 +495,6 @@ fn the_preamble_of_a_product_is_part_of_it() {
     assert!(from.ends_with("pre.ins"), "\\ProvidesPackage stands in the batch file: {from:?}");
 }
 
-/// `\preamble` text is written as comments (docstrip.tex, `\declarepreamble`), so what looks like code in it is none.
 #[test]
 fn a_written_preamble_is_comments() {
     if !installed() {
@@ -566,8 +508,6 @@ fn a_written_preamble_is_comments() {
     assert!(definition(&analysis, "stale").is_some(), "no \\ProvidesPackage: the package has no date");
 }
 
-/// A dropped line is no line at all, whatever `%` means by then: code that makes `%` an ordinary character
-/// (verbatim-like packages do) must not find one in the text between two code blocks.
 #[test]
 fn a_dropped_line_stays_nothing_when_percent_is_a_character() {
     if !installed() {
@@ -580,7 +520,6 @@ fn a_dropped_line_stays_nothing_when_percent_is_a_character() {
     assert_eq!(crate::support::body(&analysis, "kept"), "a b", "the dropped lines add no `%`");
 }
 
-/// A copy of the TeX Live source `name` with the batch file beside it, in a fresh directory. `None` where it is not installed.
 fn texlive(test: &str, name: &str, with: &[&str]) -> Option<(PathBuf, String)> {
     let found = Command::new("kpsewhich").arg(name).output().ok()?;
     let dtx = PathBuf::from(String::from_utf8_lossy(&found.stdout).trim().to_string());
@@ -592,15 +531,12 @@ fn texlive(test: &str, name: &str, with: &[&str]) -> Option<(PathBuf, String)> {
     Some((directory.join(name), source))
 }
 
-/// The error findings of the product `product` of the TeX Live source `name`.
 fn texlive_errors(test: &str, name: &str, with: &[&str], product: &str) -> Option<Vec<String>> {
     let (file, source) = texlive(test, name, with)?;
     let run = Machine::analyze(&source, Some(&file), &reading(product));
     Some(errors(&satex::linter::lint(&run)))
 }
 
-/// xcolor.ins writes `\ProvidesFile` into the preamble of its test files, and pstricks asks for a date of xcolor that
-/// the package's own preamble gives. Without the preamble, the test document read as "your xcolor.sty is too old".
 #[test]
 fn a_test_file_of_xcolor_is_dated_by_its_preamble() {
     if !installed() {
@@ -611,8 +547,6 @@ fn a_test_file_of_xcolor_is_dated_by_its_preamble() {
     assert_eq!(old, Vec::<String>::new());
 }
 
-/// Real packages as their batch files make them: a package TeX Live ships loads without an error. xcolor.ins
-/// builds its preambles from macros and reads back a batch file it generated; l3keys2e.ins is the expl3 style.
 #[test]
 fn packages_of_tex_live_load_as_docstrip_makes_them() {
     if !installed() {
@@ -627,7 +561,6 @@ fn packages_of_tex_live_load_as_docstrip_makes_them() {
     }
 }
 
-/// A package that makes `%` an ordinary character for a few lines, with documentation between them.
 const PERCENT: &str = r"% \iffalse meta-comment
 %<*driver>
 \documentclass{ltxdoc}
@@ -650,10 +583,6 @@ const PERCENT: &str = r"% \iffalse meta-comment
 % \endinput
 ";
 
-/// Docstrip writes no line at all for a line it drops, so the product never holds the
-/// documentation between two code blocks. A view that kept one line per `.dtx` line wrote a dropped one
-/// as a lone `%`, which is nothing only while `%` is a comment character. Pinned: a definite
-/// `Missing \begin{document}` at the dropped line, on a package pdflatex loads without any error.
 #[test]
 fn a_dropped_line_is_nothing_whatever_category_the_percent_sign_has() {
     if !installed() {
@@ -663,7 +592,6 @@ fn a_dropped_line_is_nothing_whatever_category_the_percent_sign_has() {
     assert_eq!(errors(&lint_dtx(&directory, "pct.dtx", PERCENT)), Vec::<String>::new());
 }
 
-/// The driver and one guarded block of package code.
 fn part(name: &str, code: &str) -> String {
     format!(
         "% \\iffalse meta-comment\n%<*driver>\n\\documentclass{{ltxdoc}}\n\\begin{{document}}\\DocInput{{{name}}}\
@@ -672,11 +600,6 @@ fn part(name: &str, code: &str) -> String {
     )
 }
 
-/// A `\file` may list several `\from`, and docstrip writes them one after the other into
-/// the one product. A product read from its first source alone lacks what the later sources define,
-/// so a name the first part only uses later (`\AtBeginDocument`) looks undefined. Pinned: a definite
-/// "`\twosecond` is never defined in this run" for `two.sty`, which pdflatex loads without error.
-/// The product is of both sources: each lists it, and a finding in the second part stands there.
 #[test]
 fn a_product_of_two_sources_is_not_judged_by_its_first() {
     if !installed() {
@@ -697,13 +620,9 @@ fn a_product_of_two_sources_is_not_judged_by_its_first() {
     );
 }
 
-/// The batch file that makes `two.sty` of two sources, one after the other.
 const TWO_FROM: &str = "\\input docstrip\n\\generate{\\file{two.sty}{\\from{two.dtx}{package}\\from{twob.dtx}{package}}}\n\
                         \\endbatchfile\n";
 
-/// A batch run stands on every file it read and every file it looked for and missed, as a stored
-/// document run does. Pinned: the process kept a run by the texts of the files it read, so a source a `\from`
-/// names that appeared later (an editor creating it beside the batch file) left the product without it.
 #[test]
 fn a_batch_run_is_run_again_once_a_source_it_missed_appears() {
     if !installed() {
@@ -720,8 +639,6 @@ fn a_batch_run_is_run_again_once_a_source_it_missed_appears() {
     assert!(second(), "the product holds the second source once it is there");
 }
 
-/// The source the run starts from need not be the first. Run from the second source, the
-/// first one is still read, so what it defines is not missing.
 #[test]
 fn the_second_source_sees_what_the_first_defines() {
     if !installed() {
@@ -733,10 +650,6 @@ fn the_second_source_sees_what_the_first_defines() {
     assert_eq!(errors(&lint_dtx(&directory, "twob.dtx", &second)), Vec::<String>::new());
 }
 
-/// A document of the project loads the package its batch file makes, and that is the whole
-/// product, not the code of the source named first. Pinned: the load of a product of several `\from`
-/// read the first source alone, so what the second defines was missing in the document. Each
-/// definition keeps its place in the source that spells it.
 #[test]
 fn a_document_loads_a_product_of_two_sources_whole() {
     if !installed() {
@@ -757,7 +670,6 @@ fn a_document_loads_a_product_of_two_sources_whole() {
     }
 }
 
-/// A `.dtx` that unpacks itself: the batch part stands in the file, no `.ins` beside it.
 const SELF: &str = r"% \iffalse meta-comment
 %<*batchfile>
 \input docstrip.tex
@@ -776,16 +688,11 @@ const SELF: &str = r"% \iffalse meta-comment
 \endinput
 ";
 
-/// The error `\selfxundefinedmacro` leaves in the findings, with its line.
 fn undefined_in_selfx(found: &[satex::queries::query::Record]) -> Option<u64> {
     let hit = found.iter().find(|r| r["message"].as_str().is_some_and(|m| m.contains("selfxundefinedmacro")))?;
     hit["line"].as_u64()
 }
 
-/// Products are what running the batch program writes, whoever holds it. A `.dtx` whose batch part
-/// stands in the file itself has no `.ins`: looking only beside it gave no product, the package code was never
-/// run, and the answer was "no findings, complete". Pinned: the package's undefined macro is found, at its line
-/// of the `.dtx`, with and without a batch file beside it.
 #[test]
 fn a_source_that_unpacks_itself_is_checked_as_its_package() {
     if !installed() {
@@ -799,9 +706,6 @@ fn a_source_that_unpacks_itself_is_checked_as_its_package() {
     assert_eq!(undefined_in_selfx(&lint_dtx(&beside, "selfx.dtx", SELF)), Some(line));
 }
 
-/// Where no batch program makes anything of a `.dtx`, its code is still read, under a named
-/// assumption the findings show: all code but the driver's is one package. Unread code must never pass as
-/// "no findings, complete".
 #[test]
 fn a_source_no_batch_file_unpacks_is_read_under_a_named_assumption() {
     if !installed() {
@@ -819,11 +723,8 @@ fn a_source_no_batch_file_unpacks_is_read_under_a_named_assumption() {
     assert!(noted, "the assumption is said: {:?}", run.facts.diagnostics);
 }
 
-/// A self-extracting source of TeX Live and a file it makes.
 const SELF_EXTRACTING: (&str, &str) = ("pdf14.dtx", "pdf14.sty");
 
-/// A source of TeX Live that unpacks itself only under plain TeX (`tex pdf14.dtx`) and typesets its documentation
-/// under LaTeX: the batch run is the plain one, so its package is made by its own batch part, not assumed.
 #[test]
 fn a_self_extracting_source_of_tex_live_makes_its_package() {
     if !installed() {
@@ -835,8 +736,6 @@ fn a_self_extracting_source_of_tex_live_makes_its_package() {
     assert!(!made[SELF_EXTRACTING.1].assumed, "the source's own batch part makes it");
 }
 
-/// A product whose profile block does not fit was linted with the base settings, so its findings
-/// silently ignored what `profiles.package` says. It is named instead.
 #[test]
 fn a_profile_that_does_not_apply_is_said() {
     if !installed() {

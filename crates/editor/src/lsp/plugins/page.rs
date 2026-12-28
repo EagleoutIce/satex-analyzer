@@ -1,10 +1,3 @@
-//! Page layout: the page geometry the run computed (`\paperwidth`, `\textwidth`, `\topmargin`, …),
-//! drawn to scale in a dialog (`views.js` `page`). It writes geometry's options, or typearea's
-//! `DIV` and `BCOR`, `\newgeometry` … `\restoregeometry` around a part of the body, and the
-//! header and footer of fancyhdr or scrlayer-scrpage, whichever the run loaded. It opens from a
-//! lens on `\documentclass` and geometry's calls, a link on their keys' hover, and on a
-//! sectioning command or a blank line.
-
 use super::super::snapshot::{self, Arg, Node, Package};
 use super::{Cx, Group, Hit, TypePlugin, call_at, span};
 use crate::analysis::machine::Analysis;
@@ -19,7 +12,6 @@ use serde_json::{Value as Json, json};
 
 pub(super) struct Page;
 
-/// The lengths of LaTeX's page model the dialog shows (clsguide, "Page layout").
 const LENGTHS: [&str; 14] = [
     "paperwidth",
     "paperheight",
@@ -36,9 +28,7 @@ const LENGTHS: [&str; 14] = [
     "hoffset",
     "voffset",
 ];
-/// geometry's calls whose keys the dialog writes.
 const SETTERS: [&str; 2] = ["geometry", "newgeometry"];
-/// The calls of the header packages, by the package that defines them.
 const HEADERS: [(&str, &[&str]); 2] = [
     ("fancyhdr", &["fancyhf", "fancyhead", "fancyfoot", "renewcommand"]),
     ("scrlayer-scrpage", &["ihead", "chead", "ohead", "ifoot", "cfoot", "ofoot"]),
@@ -53,7 +43,6 @@ impl TypePlugin for Page {
         &["lens", "hover", "view"],
         "the page geometry to scale: margins, paper, header and footer, for the document or a part"
     );
-    // the run's `\documentclass` and geometry's calls trigger it, not a type of the text
 
     fn entry(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
         let parts = Parts::of(cx.analysis, cx.doc, cx.path)?;
@@ -80,19 +69,15 @@ impl TypePlugin for Page {
     }
 }
 
-/// A call as [`call_at`] reads it: its start, groups and end.
 pub(super) type Call = (usize, Vec<Group>, usize);
 
-/// Where the main file's preamble and body are.
 pub(super) struct Parts {
-    /// The byte of `\begin{document}` and of `\end{document}`.
     pub begin: usize,
     pub end: usize,
     pub class: Option<Call>,
 }
 
 impl Parts {
-    /// The file at `path` when it holds the run's `document` environment.
     pub(super) fn of(analysis: &Analysis, doc: &Text, path: &str) -> Option<Parts> {
         let (b, e) = super::pairs(analysis, path, "document").into_iter().next()?;
         let text = doc.body();
@@ -104,14 +89,12 @@ impl Parts {
         Some(Parts { begin, end, class })
     }
 
-    /// `\usepackage[…]{geometry}`, `\geometry{…}` and `\newgeometry{…}` as written.
     fn geometry_calls(&self, text: &str) -> Vec<Call> {
         let mut out = loads(text, self.begin, "geometry");
         out.extend(SETTERS.iter().flat_map(|s| calls(text, s, 0, text.len())));
         out
     }
 
-    /// The lines the view opens on: the class, geometry's and the header's calls, sectioning commands.
     fn lines(&self, analysis: &Analysis, doc: &Text, path: &str) -> Vec<u32> {
         let text = doc.body();
         let mut calls: Vec<Call> = self.geometry_calls(text);
@@ -123,7 +106,6 @@ impl Parts {
     }
 }
 
-/// The calls of `\name` in `text[from..to]` outside comments.
 pub(super) fn calls(text: &str, name: &str, from: usize, to: usize) -> Vec<Call> {
     let cs = format!("\\{name}");
     let mut out = Vec::new();
@@ -143,7 +125,6 @@ pub(super) fn calls(text: &str, name: &str, from: usize, to: usize) -> Vec<Call>
     out
 }
 
-/// [`calls`] by a name of [`HEADERS`]: `\renewcommand` only of a rule's width.
 fn calls_of(text: &str, name: &str, from: usize, to: usize) -> Vec<Call> {
     let mut out = calls(text, name, from, to);
     if name == "renewcommand" {
@@ -152,7 +133,6 @@ fn calls_of(text: &str, name: &str, from: usize, to: usize) -> Vec<Call> {
     out
 }
 
-/// The `\usepackage` and `\RequirePackage` calls before `end` that load `package`.
 pub(super) fn loads(text: &str, end: usize, package: &str) -> Vec<Call> {
     let names = |c: &Call| c.1.iter().rfind(|g| g.open == '{').map(|g| text[g.inner.clone()].to_string());
     ["usepackage", "RequirePackage"]
@@ -162,26 +142,21 @@ pub(super) fn loads(text: &str, end: usize, package: &str) -> Vec<Call> {
         .collect()
 }
 
-/// The run's sectioning commands in the file at `path`.
 fn sections<'a>(analysis: &'a Analysis, path: &str) -> impl Iterator<Item = &'a crate::analysis::facts::Occurrence> {
     let file = super::super::type_at::file_of(analysis, path);
     analysis.facts.occurrences.iter().filter(move |o| o.kind == OccKind::Section && Some(o.span.file) == file)
 }
 
-/// The call at `at` as a snapshot node, its first argument a key list (`options`: the first
-/// `[…]`, an unwritten one when there is none).
 pub(super) fn keyed(doc: &Text, at: usize, options: bool) -> Option<Json> {
     serde_json::to_value(snapshot::read(doc, at, &[0], options)?).ok()
 }
 
-/// A new call before `\begin{document}`, its first argument an empty key list.
 fn new_call(doc: &Text, at: usize, name: &str, args: Vec<Arg>, note: Option<&str>) -> Json {
     let mut n = serde_json::to_value(Node::new_call(name, args, span(doc, at, at).start)).unwrap_or_default();
     n["note"] = json!(note);
     n
 }
 
-/// The class family the run met: `koma` with typearea, `memoir` with its layout macros, else `basic`.
 fn family(a: &Analysis) -> &'static str {
     let defined = |n: &str| a.interner.lookup(n).is_some_and(|s| !matches!(a.env.meaning(s), Meaning::Undefined));
     if loaded(a, "typearea") {
@@ -193,7 +168,6 @@ fn family(a: &Analysis) -> &'static str {
     }
 }
 
-/// The view: the run's lengths, the papers geometry defines, where each kind of edit writes.
 fn view(cx: &Cx, parts: &Parts) -> Json {
     let (a, doc) = (cx.analysis, cx.doc);
     let text = doc.body();
@@ -210,7 +184,6 @@ fn view(cx: &Cx, parts: &Parts) -> Json {
     let cfg = &cx.cfg().units;
     let line_start = |at: usize| text[..at].rfind('\n').map_or(0, |n| n + 1);
     let before_document = line_start(parts.begin);
-    // geometry: its last `\geometry` in the preamble, else its `\usepackage`, else a new load
     let geometry = loaded(a, "geometry");
     let set = calls(text, "geometry", 0, parts.begin).pop().and_then(|c| keyed(doc, c.0, false));
     let global = set.or_else(|| loads(text, parts.begin, "geometry").first().and_then(|c| keyed(doc, c.0, true)));
@@ -224,7 +197,6 @@ fn view(cx: &Cx, parts: &Parts) -> Json {
             Some("adds \\usepackage{geometry}"),
         ),
     });
-    // typearea: its options where the run loaded it, the class's when the class did
     let koma = loaded(a, "typearea")
         .then(|| {
             let own = loads(text, parts.begin, "typearea").into_iter().next().and_then(|c| keyed(doc, c.0, true));
@@ -242,7 +214,7 @@ fn view(cx: &Cx, parts: &Parts) -> Json {
         .filter_map(|o| Some(json!({ "title": o.key, "level": o.detail, "at": at_line(o.span.line)? })))
         .collect();
     let end = span(doc, line_start(parts.end), line_start(parts.end)).start;
-    // `\newgeometry` loads geometry with `pass` when the run has none: the layout elsewhere stays
+    // `pass` keeps the layout elsewhere when `\newgeometry` needs geometry loaded
     let package = (!geometry).then(|| Package { name: "geometry".into(), options: "pass".into() });
     let papers = papers(a);
     let unit = ["cm", "mm"].into_iter().find(|u| cfg.units.iter().any(|c| c == u)).unwrap_or("pt");
@@ -271,15 +243,12 @@ fn view(cx: &Cx, parts: &Parts) -> Json {
     }]})
 }
 
-/// The matter marks after which a numbering style is set; each sets its own (classes.dtx).
 const MATTERS: [&str; 4] = ["frontmatter", "mainmatter", "appendix", "backmatter"];
 
-/// Page numbering: the places it may restart (the document's start, the matter marks, the
-/// `\pagenumbering` calls as written) and whether `page` restarts with each chapter.
 fn numbering(cx: &Cx, parts: &Parts) -> Json {
     let (a, doc) = (cx.analysis, cx.doc);
     let text = doc.body();
-    // a new call goes on the line after the one it follows: a matter mark sets its own style first
+    // a new call goes a line later: a matter mark sets its own style first
     let after = |at: usize| span(doc, after_byte(text, at), after_byte(text, at)).start;
     let node = |at: usize| serde_json::to_value(snapshot::read(doc, at, &[], false)?).ok();
     let written: Vec<Json> = calls(text, "pagenumbering", parts.begin, parts.end)
@@ -291,7 +260,6 @@ fn numbering(cx: &Cx, parts: &Parts) -> Json {
         .flat_map(|m| calls(text, m, parts.begin, parts.end).into_iter().map(move |c| (m, c)))
         .map(|(m, c)| json!({ "name": m, "row": doc.pos(c.0).line, "at": after(c.2) }))
         .collect();
-    // `page` in the chapter's reset list (`\cl@chapter`), and the call that put it there
     let chapters = macro_text(a, "cl@chapter");
     let reset = calls(text, "counterwithin", 0, parts.begin)
         .into_iter()
@@ -309,19 +277,15 @@ fn numbering(cx: &Cx, parts: &Parts) -> Json {
     })
 }
 
-/// The byte after the line end at or past `at`.
 fn after_byte(text: &str, at: usize) -> usize {
     text[at..].find('\n').map_or(text.len(), |n| at + n + 1)
 }
 
-/// The value of a count register `\name` when the run ended.
 pub(super) fn count(a: &Analysis, name: &str) -> Option<i64> {
     let v = super::register_value(a, name)?;
     (v.lo == v.hi).then_some(v.lo)
 }
 
-/// The papers geometry defines (`\Gm@a4paper` is `\Gm@setsize{#1}(210,297){mm}`), in sp, from the
-/// run's macros, else from the installed `geometry.sty` (which the dialog may load).
 fn papers(a: &Analysis) -> Vec<Json> {
     let size = |paper: &str, body: &str| {
         let (size, unit) = body.split_once('(')?.1.split_once(')')?;
@@ -352,7 +316,6 @@ fn papers(a: &Analysis) -> Vec<Json> {
             })
             .collect();
     }
-    // the class's own paper options (`\ds@letterpaper` sets `\paperheight` and `\paperwidth`):
     // what a run without geometry, or a browser without its file, can still name
     for p in class_papers(a) {
         match out.iter_mut().find(|o| o["name"] == p["name"]) {
@@ -364,9 +327,6 @@ fn papers(a: &Analysis) -> Vec<Json> {
     out
 }
 
-/// The paper options the run's classes declare, read from the files it read (`\ds@⟨option⟩` is
-/// `\relax` once processed): each `\DeclareOption{⟨name⟩}{…}` that sets `\paperwidth` and
-/// `\paperheight` to written-out lengths, in sp.
 fn class_papers(a: &Analysis) -> Vec<Json> {
     let length = |body: &str, name: &str| {
         let (_, rest) = body.split_once(&format!("\\{name}"))?;
@@ -377,7 +337,6 @@ fn class_papers(a: &Analysis) -> Vec<Json> {
         };
         crate::engine::value::parse_dimen(&v.replace(' ', ""))
     };
-    // the braced group at the start of `text` (after blanks and comments), and what follows it
     let group = |text: &str| -> Option<(String, usize)> {
         let start = text.len() - text.trim_start().len();
         let rest = &text[start..];
@@ -400,7 +359,6 @@ fn class_papers(a: &Analysis) -> Vec<Json> {
     for path in classes.filter_map(|l| l.path.as_deref()) {
         let Ok(bytes) = crate::project::overlay::read_bytes(std::path::Path::new(path)) else { continue };
         let text = String::from_utf8_lossy(&bytes);
-        // comments out: a `%` ends the line's code
         let code: String = text.lines().map(|l| l.split('%').next().unwrap_or("")).collect::<Vec<_>>().join("\n");
         for (at, _) in code.match_indices("\\DeclareOption") {
             let rest = &code[at + "\\DeclareOption".len()..];
@@ -414,7 +372,6 @@ fn class_papers(a: &Analysis) -> Vec<Json> {
     out
 }
 
-/// The papers whose size is the run's `\paperwidth` × `\paperheight`, upright or turned.
 fn paper_names(a: &Analysis, papers: &[Json]) -> Vec<String> {
     let (Some(w), Some(h)) = (count(a, "paperwidth"), count(a, "paperheight")) else { return Vec::new() };
     let mut out: Vec<(bool, String)> = papers
@@ -425,15 +382,13 @@ fn paper_names(a: &Analysis, papers: &[Json]) -> Vec<String> {
         })
         .filter_map(|p| Some((p["class"] != true, p["name"].as_str()?.to_string())))
         .collect();
-    // the class's own options first: `letterpaper` before geometry's `ansiapaper` of the same size
+    // The class's own papers sort first: `letterpaper` before geometry's `ansiapaper` of the same size.
     out.sort();
     let mut out: Vec<String> = out.into_iter().map(|(_, n)| n).collect();
     out.dedup();
     out
 }
 
-/// The header and footer: the package the run loaded for them, its calls as written in the
-/// preamble, where new ones go, and what loading fancyhdr adds when none is loaded.
 fn header(cx: &Cx, parts: &Parts) -> Json {
     let (a, doc) = (cx.analysis, cx.doc);
     let text = doc.body();
@@ -456,7 +411,6 @@ fn header(cx: &Cx, parts: &Parts) -> Json {
         }
     }
     found.sort_by_key(|(at, _)| *at);
-    // after the package's load in this file, else before `\begin{document}`
     let after =
         loads(text, parts.begin, package).first().map(|c| text[c.2..].find('\n').map_or(text.len(), |n| c.2 + n + 1));
     let insert = after.unwrap_or(before_document);
@@ -470,8 +424,6 @@ fn header(cx: &Cx, parts: &Parts) -> Json {
     })
 }
 
-/// Why fancyhdr must not be offered: the run's page style is set by another system (titleps,
-/// memoir's own), seen where its head or foot text runs a macro a package defined.
 fn other_header_system(a: &Analysis) -> Option<String> {
     use crate::engine::builtins::LoadKind;
     let refuse = |who: &str| Some(format!("{who} sets the page style here: its header is not written here"));
@@ -496,9 +448,6 @@ fn other_header_system(a: &Analysis) -> Option<String> {
     })
 }
 
-/// Tagging state of the packages the dialog may load: `active` when `\DocumentMetadata` turned
-/// tagging on, each package's status in the installation's `latex-tagging-status.ltx`
-/// (`unknown` where unlisted or not looked up: no `\DocumentMetadata`).
 fn tagging(a: &Analysis) -> Json {
     use crate::analysis::tagging;
     let t = tagging::of(a);
@@ -518,14 +467,9 @@ fn tagging(a: &Analysis) -> Json {
     json!({ "active": t.is_some_and(|t| t.active() != Some(false)), "status": status })
 }
 
-/// What the page style in force at the run's end prints: `\@oddhead`, `\@evenhead`, `\@oddfoot` and
-/// `\@evenfoot`, split into left, centre and right. The kernel styles put the parts apart with `\hfil`
-/// (plain: `\hfil\thepage\hfil`); fancyhdr's are its fields. A part is `null` where the text is not
-/// known or not made that way.
 fn styles(a: &Analysis) -> Json {
     let fancy = super::styles::macro_text(a, "@oddhead").is_some_and(|t| t.contains("f@nch"));
     let field = |side: char, part: char, at: char| {
-        // `\f@nch@def` appends a `\strut` to what the document wrote
         super::styles::macro_text(a, &format!("f@nch@{side}{part}{at}"))
             .map(|t| t.trim().trim_end_matches("\\strut").trim().to_string())
     };
@@ -544,8 +488,6 @@ fn styles(a: &Analysis) -> Json {
     })
 }
 
-/// A kernel style's line split at its top-level `\hfil`s: one part is the left, two left and
-/// right, three left, centre and right. A conditional or more parts: not known.
 fn apart(text: &str) -> [Option<String>; 3] {
     let text = text.trim().trim_start_matches("\\reset@font").trim();
     if text.contains("\\if") {
@@ -565,7 +507,6 @@ fn apart(text: &str) -> [Option<String>; 3] {
                     parts.push(text[from..i].trim().to_string());
                     from = i + 5;
                 }
-                // a control symbol is its one character, of any width
                 i += 1 + if name.is_empty() {
                     text[i + 1..].chars().next().map_or(0, char::len_utf8)
                 } else {

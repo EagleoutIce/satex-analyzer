@@ -16,14 +16,12 @@ use crate::linter::Kept;
 use crate::project::config::Config;
 use crate::queries::query::Record;
 
-/// Takes the name of a run before it begins.
 type Hear = Box<dyn Fn(String)>;
 
 thread_local! {
     static HEAR: RefCell<Option<Hear>> = const { RefCell::new(None) };
 }
 
-/// `f`, with what each run of this thread is told to `hear` before it begins: a run without an end has its name out.
 pub fn telling<T>(hear: Hear, f: impl FnOnce() -> T) -> T {
     HEAR.set(Some(hear));
     let out = f();
@@ -39,17 +37,12 @@ fn tell(what: impl FnOnce() -> String) {
     });
 }
 
-/// Where `span` stands: file, line and column.
 pub fn at(analysis: &Analysis, span: Span) -> String {
     format!("{}:{}:{}", analysis.file_name(span.file), span.line, span.col)
 }
 
-/// What a run says, a line per fact: diagnostics, facts in recording order, TeX's step count
-/// ([`Analysis::tex_steps`]), what each name calls, the typeset text and the rows `satex query typeset` shows of it. Not the run's own step
-/// count: replayed kept effects leave theirs out, and which ones a run holds depends on its history.
 pub fn said(analysis: &Analysis) -> Vec<String> {
     let name = |sym| analysis.interner.name(sym).to_string();
-    // Vertices compare by what they are: numbers differ between runs that may rejoin.
     let meaning = |m: MeaningKind| match m {
         MeaningKind::Macro(id) => match analysis.graph.vertex(id) {
             Some(v) => format!("Macro({:?} {} {})", v.tag, name(v.name), at(analysis, v.span)),
@@ -96,7 +89,6 @@ fn number_in_order(lines: &mut [String]) {
         let mut parts = line.split(mark);
         let mut out = parts.next().unwrap_or_default().to_string();
         for part in parts {
-            // the interval, for a slice of a number that number's as well
             let range = part.find(|c: char| !(c.is_ascii_digit() || ".-@:".contains(c))).unwrap_or(part.len());
             out.extend([mark, &part[..range]]);
             let Some(tail) = part[range..].strip_prefix('#') else {
@@ -113,9 +105,6 @@ fn number_in_order(lines: &mut [String]) {
     }
 }
 
-/// Facts by place in the project's files, in place order: a resumed run writes the edited lines'
-/// entries into the last run's tables. Package-file facts depend on what a cache served, which other
-/// tests compare. Each graph vertex is found at its site, and sites follow the vertices the edit moved.
 fn keyed(analysis: &Analysis) -> Vec<String> {
     let facts = &analysis.facts;
     let own = |at: &Span| analysis.project_file(at.file);
@@ -137,22 +126,18 @@ fn keyed(analysis: &Analysis) -> Vec<String> {
     out
 }
 
-/// The first place `a` and `b` differ, if they do.
 pub fn first_difference(a: &[String], b: &[String]) -> Option<(usize, Option<String>, Option<String>)> {
     (0..a.len().max(b.len())).find(|&i| a.get(i) != b.get(i)).map(|i| (i, a.get(i).cloned(), b.get(i).cloned()))
 }
 
-/// How two steps that must say the same differ.
 pub fn differs(a: &Step, b: &Step) -> Option<String> {
     let show = |line: Option<String>| line.map_or("nothing".to_string(), |l| l.chars().take(SHOWN).collect());
     let (i, a, b) = first_difference(&a.said, &b.said)?;
     Some(format!("line {i}: {:?} where {:?} is right", show(a), show(b)))
 }
 
-/// Characters shown of a line that differs.
 const SHOWN: usize = 400;
 
-/// The edits that take `edits` back, once they are applied.
 pub fn inverse(edits: &[Edit]) -> Vec<Edit> {
     let shift = |e: &Edit| -> isize {
         let before = edits.iter().filter(|o| o.file == e.file && o.at < e.at);
@@ -167,7 +152,6 @@ pub fn inverse(edits: &[Edit]) -> Vec<Edit> {
     edits.iter().map(back).collect()
 }
 
-/// The edits that make `then` of `now`, one per file, the last file first.
 pub fn between(now: &Files, then: &Files) -> Vec<Edit> {
     let whole = |(name, old): (&String, &String)| {
         let new = then.get(name).filter(|new| *new != old)?.clone();
@@ -176,11 +160,9 @@ pub fn between(now: &Files, then: &Files) -> Vec<Edit> {
     now.iter().rev().filter_map(whole).collect()
 }
 
-/// `edits`, meant for the text before `done`, for the text after it. `None` where they touch.
 pub fn after(edits: &[Edit], done: &[Edit]) -> Option<Vec<Edit>> {
     let moved = |e: &Edit| {
         let mut at = e.at;
-        // each of `done` in turn, as it was applied
         for d in done.iter().filter(|d| d.file == e.file) {
             if d.at + d.old.len() < at {
                 at = at + d.new.len() - d.old.len();
@@ -193,25 +175,21 @@ pub fn after(edits: &[Edit], done: &[Edit]) -> Option<Vec<Edit>> {
     edits.iter().map(moved).collect()
 }
 
-/// A document open in an editor.
 pub struct Session<'c> {
     dir: PathBuf,
     main: String,
     disk: Files,
     states: Vec<Files>,
-    /// The texts the kept state is of.
     ran: Files,
     cfg: &'c Config,
     checkpoints: Checkpoints<'c>,
     last: Option<(Rc<Analysis>, Kept)>,
-    /// The clean run.
     pub analysis: Rc<Analysis>,
     base: Step,
     current: Step,
 }
 
 impl<'c> Session<'c> {
-    /// `doc` written to `dir` and opened.
     pub fn open(doc: &Doc, dir: &Path, cfg: &'c Config) -> std::io::Result<Session<'c>> {
         tell(|| format!("{} opened", doc.id));
         write(dir, &doc.files)?;
@@ -236,12 +214,10 @@ impl<'c> Session<'c> {
         })
     }
 
-    /// The last run.
     pub fn last(&self) -> Rc<Analysis> {
         self.last.as_ref().map_or(&self.analysis, |(a, _)| a).clone()
     }
 
-    /// What the last run says.
     pub fn said(&self) -> Step {
         self.current.clone()
     }
@@ -250,7 +226,6 @@ impl<'c> Session<'c> {
         self.states.last().unwrap_or(&self.disk)
     }
 
-    /// `f` with the texts unsaved, as the editor holds them, and the main file's.
     fn unsaved<T>(&self, files: &Files, f: impl FnOnce(&str, &Path) -> T) -> T {
         for (name, text) in files.iter().filter(|(n, t)| **n != self.main && self.disk.get(*n) != Some(t)) {
             crate::project::overlay::set(&self.dir.join(name), text.clone());
@@ -295,13 +270,10 @@ impl<'c> Session<'c> {
         made
     }
 
-    /// `path` as [`Files`] names it.
     fn name(&self, path: &str) -> String {
         named(&self.dir, path)
     }
 
-    /// The build of the texts after `edits`, stopped for a newer text at its `asks`-th question whether it is stale:
-    /// whether it was. The texts stay, the next step is that newer text.
     pub fn overtaken(&mut self, edits: &[Edit], asks: u32) -> bool {
         tell(|| format!("overtaken at question {asks}: {edits:?}"));
         let files = apply(self.now(), edits);
@@ -317,15 +289,12 @@ impl<'c> Session<'c> {
     }
 }
 
-/// `path` as [`Files`] names it, where it lies below `dir`.
 fn named(dir: &Path, path: &str) -> String {
     Path::new(path).strip_prefix(dir).map_or(path.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
-/// What a run says, with its findings and the files beside the document it looked for.
 fn step(dir: &Path, analysis: &Analysis, rows: &[Record], checkpoints: &Checkpoints) -> Step {
     let mut lines = said(analysis);
-    // How many steps TeX takes is counted, not run, where a run took a part of an earlier one.
     lines.retain(|l| !l.starts_with("steps|"));
     lines.push(page(analysis));
     lines.extend(rows.iter().map(|r| format!("finding|{}", serde_json::Value::Object(r.clone()))));
@@ -365,17 +334,12 @@ impl Runner for Session<'_> {
     }
 }
 
-/// What a [`Checked`] counted.
 #[derive(Clone, Debug, Default)]
 pub struct Tally {
     pub steps: usize,
-    /// Steps held against a fresh run.
     pub fresh: usize,
-    /// Steps that met the last run's state past the edit.
     pub met: usize,
-    /// Runs stopped for a newer text.
     pub overtaken: usize,
-    /// Steps run, and those full runs take.
     pub ran: (u64, u64),
 }
 
@@ -387,22 +351,15 @@ impl std::ops::AddAssign for Tally {
     }
 }
 
-/// A runner whose every step is held against what must be true of it (`target` of [`super::mutate::sweep`]).
-/// An undo says what the step before the edit said. One edit in `share` says what a fresh run says.
-/// A step runs no more than a full run, and for an edit of local effect no more than the lines from where it
-/// went on to where it met the last run.
+/// An undo must say what the step before the edit said. One edit in `share` is compared with a fresh run.
 pub struct Checked<R: Runner> {
     pub runner: R,
     doc: String,
     share: u64,
     seed: u64,
-    /// The mutant the next edit applies, where the caller knows it.
     pub told: Rc<RefCell<Option<Mutant>>>,
-    /// What stands applied, with what each step said.
     chain: Vec<(Mutant, Step)>,
-    /// All edits so far, those that took one back included.
     pub past: Vec<Mutant>,
-    /// Where the last step's edit stood: a second step there finds its states placed.
     place: Option<(String, u32)>,
     pub failures: Vec<Failure>,
     pub tally: Tally,
@@ -415,13 +372,11 @@ impl<R: Runner> Checked<R> {
         Checked { runner, doc: doc.to_string(), share, seed, told, chain, past, place: None, failures, tally }
     }
 
-    /// Applies `m`.
     pub fn apply(&mut self, m: &Mutant) -> Step {
         *self.told.borrow_mut() = Some(m.clone());
         self.edit(&m.edits)
     }
 
-    /// Names the run that begins: what stands applied, `next` on top.
     fn tell(&self, how: &str, next: Option<&Mutant>) {
         let steps = self.chain.iter().map(|(m, _)| m).chain(next).map(|m| format!("{} {:?}", m.place(""), m.edits));
         tell(|| format!("{} {how}: {}", self.doc, steps.collect::<Vec<_>>().join(" then ")));
@@ -432,7 +387,6 @@ impl<R: Runner> Checked<R> {
         self.failures.push(Failure { doc: self.doc.clone(), chain, kind, what });
     }
 
-    /// The step before the last edit standing.
     fn before(&self) -> &Step {
         match self.chain.len() {
             0 | 1 => self.runner.base(),
@@ -440,7 +394,6 @@ impl<R: Runner> Checked<R> {
         }
     }
 
-    /// A step says what a fresh run of the same texts says: whether it was asked.
     pub fn against_fresh(&mut self, step: &Step) -> Step {
         self.tell("run afresh", None);
         let fresh = self.runner.fresh();
@@ -451,7 +404,6 @@ impl<R: Runner> Checked<R> {
         fresh
     }
 
-    /// The bounds of a step's work. `full`: the steps per line of a full run of its texts, where counted.
     fn against_bounds(&mut self, m: &Mutant, step: &Step, full: Option<&BTreeMap<(String, u32), u64>>, again: bool) {
         let Some(w) = &step.work else { return };
         self.tally.steps += 1;
@@ -461,7 +413,6 @@ impl<R: Runner> Checked<R> {
         if w.ran > w.all {
             wrong.push(format!("ran {} of {} steps", w.ran, w.all));
         }
-        // A name renamed where it is defined and used is another name of the run: every answer names names.
         if m.class == Class::Nothing && m.edits.len() == 1 && w.stood.is_empty() {
             wrong.push(format!("an edit TeX does not see, and every rule ran again: {}", w.apart));
         }
@@ -472,10 +423,8 @@ impl<R: Runner> Checked<R> {
             wrong.push(format!("went on at line {from}, past the first changed line {at}"));
         }
         if let (Some(full), Some((file, from))) = (full, &w.resumed) {
-            // Past a stretch it only skipped, the run took the lines to the end itself.
             let met = w.met.as_ref().filter(|(f, _)| f == file && w.skipped == 0);
             let to = met.map_or(u32::MAX, |(_, line)| *line);
-            // in another file than it met: the lines of both count, which the run of one file bounds
             let between = |f: &String, line: u32| f != file || (*from..=to).contains(&line);
             let most: u64 = full.iter().filter(|((f, line), _)| between(f, *line)).map(|(_, n)| n).sum();
             if again && m.class != Class::Global && w.ran > most {
@@ -493,13 +442,11 @@ impl<R: Runner> Checked<R> {
         }
     }
 
-    /// Whether the edit `m` is one of the share held against a fresh run.
     fn picked(&self, m: &Mutant) -> bool {
         pick(self.seed ^ self.past.len() as u64, self.share, &self.doc, m)
     }
 }
 
-/// A mutant for edits nobody named.
 pub fn unnamed(op: &str, edits: &[Edit], files: &Files, class: Class) -> Mutant {
     let first = edits.iter().min_by_key(|e| (&e.file, e.at));
     let (file, at) = first.map_or((String::new(), 0), |e| (e.file.clone(), e.at));
@@ -538,7 +485,6 @@ impl<R: Runner> Runner for Checked<R> {
         }
         if let Some((m, _)) = self.chain.last().cloned() {
             let counted = Some(&was.line_steps).filter(|s| !s.is_empty());
-            // the edit placed its states
             self.against_bounds(&m, &step, counted, true);
             let edits = inverse(&m.edits);
             self.past.push(Mutant { op: format!("undo-{}", m.op), edits, ..m });
@@ -552,12 +498,11 @@ impl<R: Runner> Runner for Checked<R> {
     }
 }
 
-/// Whether `chain`, applied to a newly opened document, ends otherwise than a fresh run, and how.
 pub fn replay(doc: &Doc, files: &Files, chain: &[Mutant], dir: &Path, cfg: &Config) -> Option<String> {
     replayed(doc, files, chain, dir, cfg)?.0
 }
 
-/// [`replay`], with the steps the fresh run took. `None` where a budget cut a run: the cut need not fall alike.
+/// `None` where a budget cut a run, as the cut need not fall alike.
 fn replayed(doc: &Doc, files: &Files, chain: &[Mutant], dir: &Path, cfg: &Config) -> Option<(Option<String>, u64)> {
     let _ = std::fs::remove_dir_all(dir);
     let mut session = Session::open(&Doc { files: files.clone(), ..doc.clone() }, dir, cfg).ok()?;
@@ -576,15 +521,10 @@ fn replayed(doc: &Doc, files: &Files, chain: &[Mutant], dir: &Path, cfg: &Config
     Some((differs(&last, &session.fresh()), analysis.tex_steps()))
 }
 
-/// Steps [`reduced`] takes about at most, a try counted as runs of the whole document: per edit, the opening and the
-/// fresh one. A document of 26M steps held a test for hours.
 const REDUCING: u64 = 1_000_000_000;
 
-/// How many times the steps of the whole document a part of it may take: a part that lost a brace may loop.
 const RUNAWAY: u64 = 4;
 
-/// The smallest document and chain found that still end otherwise than a fresh run, as text to paste into a test.
-/// `None` where the chain alone does not repeat it.
 pub fn reduced(doc: &Doc, chain: &[Mutant], dir: &Path, cfg: &Config) -> Option<String> {
     let (how, steps) = replayed(doc, &doc.files, chain, dir, cfg)?;
     how?;
@@ -605,7 +545,6 @@ pub fn reduced(doc: &Doc, chain: &[Mutant], dir: &Path, cfg: &Config) -> Option<
 
 #[cfg(test)]
 mod tests {
-    /// Bug pinned: the numbers of pgf's PDF objects, all made 60 steps later in the kept run (CI, tikz/names-anchors).
     #[test]
     fn unknown_numbers_compare_by_which_are_one() {
         let said = |names: [&str; 3]| {

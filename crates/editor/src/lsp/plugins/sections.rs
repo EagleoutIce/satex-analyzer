@@ -1,8 +1,3 @@
-//! Outline code actions: move a section up or down among its level (subsections move with
-//! it, blank lines between sections stay), and inline an `\input` file (its last line end and
-//! a `%` that kept it from being a space are dropped). `\include` and `\subfile` are not
-//! offered: they set page breaks and a preamble. The playground's moves across files are in
-//! doc/site/refactor.ts.
 use super::{Cx, put, rewrite};
 use crate::engine::{builtins::LoadKind, tex::Span};
 use crate::fixed::HashSet;
@@ -12,11 +7,8 @@ use std::path::Path;
 
 pub(super) const LEVELS: [&str; 7] =
     ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
-/// What ends every section: the appendix, the bibliography, the back matter, the index.
 const STOPS: [&str; 5] = ["appendix", "backmatter", "bibliography", "printbibliography", "printindex"];
 
-/// The level of the call at the start of `call`: a heading's, or -1 for one that ends every
-/// section (also `\end{document}`, `\begin{thebibliography}`).
 fn level(call: &str) -> Option<i32> {
     let rest = call.strip_prefix('\\')?;
     let name = &rest[..rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len())];
@@ -29,24 +21,18 @@ fn level(call: &str) -> Option<i32> {
     }
 }
 
-/// Headings and section ends the run called in this file, `(byte, level)` in order, anywhere in
-/// a line. A commented
-/// or skipped one never ran.
 fn heads(text: &str, ran: &HashSet<usize>) -> Vec<(usize, i32)> {
     let mut out: Vec<(usize, i32)> = ran.iter().filter_map(|&at| Some((at, level(text.get(at..)?)?))).collect();
     out.sort();
     out
 }
 
-/// Moves of the section whose heading starts `line`: `(title, from, to, text)`, Move up and
-/// Move down where a section of its level stands before or after it.
 fn moves(text: &str, line: std::ops::Range<usize>, ran: &HashSet<usize>) -> Vec<(String, usize, usize, String)> {
     let hs = heads(text, ran);
     let Some(i) = hs.iter().position(|h| line.contains(&h.0)).filter(|&i| hs[i].1 >= 0) else { return Vec::new() };
     let lvl = hs[i].1;
     let next = |i: usize| hs[i + 1..].iter().position(|h| h.1 <= lvl).map(|k| i + 1 + k);
     let end = |i: usize| next(i).map_or(text.len(), |j| hs[j].0);
-    // sections `a` and `b` (adjacent) swapped, the blank lines after each kept where they were
     let swap = |a: usize, b: usize| {
         let (from, mid, to) = (hs[a].0, hs[b].0, end(b));
         let (a, b) = (&text[from..mid], &text[mid..to]);
@@ -66,8 +52,7 @@ fn moves(text: &str, line: std::ops::Range<usize>, ran: &HashSet<usize>) -> Vec<
     out
 }
 
-/// `body` in place of the call that reads it: last line end dropped, and a `%` before it too
-/// if `mid` (the call's line goes on).
+/// a `%` before the dropped line end goes too if the call's line goes on (`mid`)
 pub(super) fn inlined(body: &str, mid: bool) -> &str {
     let body = body.strip_suffix('\n').unwrap_or(body);
     match body.strip_suffix('%') {
@@ -86,7 +71,6 @@ pub(super) fn actions(cx: &Cx) -> Vec<CodeAction> {
         .into_iter()
         .map(|(title, from, to, now)| rewrite(cx, title, vec![put(cx.doc, from, to, now)]))
         .collect();
-    // an \input the run read on this line, and the file it read for it
     let offset = |s: &Span| (s.file == file).then(|| cx.doc.offset(Pos::new(s.line, s.col))).flatten();
     for l in cx.analysis.facts.loads.iter().filter(|l| l.kind == LoadKind::Input) {
         let Some(at) = l.call.as_ref().and_then(offset).or_else(|| offset(&l.span)).filter(|at| line.contains(at))
@@ -105,7 +89,6 @@ pub(super) fn actions(cx: &Cx) -> Vec<CodeAction> {
         else {
             continue;
         };
-        // the call's line goes on after it with more than a comment
         let after = body.get(close + 1..line.end).unwrap_or_default().trim();
         let mid = !after.is_empty() && !after.starts_with('%');
         let name = file.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -118,7 +101,6 @@ pub(super) fn actions(cx: &Cx) -> Vec<CodeAction> {
 mod tests {
     use super::*;
 
-    /// The calls of `t` a run would have made: every `\\` outside a comment.
     fn calls(t: &str) -> HashSet<usize> {
         let (mut out, mut at) = (HashSet::default(), 0);
         for l in t.split_inclusive('\n') {
@@ -128,15 +110,12 @@ mod tests {
         out
     }
 
-    /// The moves offered at `heading`'s line.
     fn at(t: &str, heading: &str, ran: &HashSet<usize>) -> Vec<(String, usize, usize, String)> {
         let b = t.find(heading).unwrap();
         let start = t[..b].rfind('\n').map_or(0, |n| n + 1);
         moves(t, start..start + t[start..].find('\n').unwrap_or(t.len() - start), ran)
     }
 
-    /// Move up swaps a section with the one before it, subsections included, and blank
-    /// lines stay put, so Move down restores the text. Pins a subsection left behind.
     #[test]
     fn moves_swap_sections_and_keep_blank_lines() {
         let t = "\\begin{document}\n\\section{A}\nA.\n\n\\section{B}\nB.\n\\subsection{B1}\nB1.\n\n\\end{document}\n";
@@ -151,17 +130,12 @@ mod tests {
         let down = at(&up, "\\section{B}", &calls(&up));
         let (_, from, to, now) = down.iter().find(|m| m.0 == "Move section down").unwrap();
         assert_eq!(format!("{}{now}{}", &up[..*from], &up[*to..]), t);
-        // a commented heading never ran; a subsection has no sibling here
         assert!(at(t, "\\subsection", &calls(t)).is_empty());
         assert!(heads("% \\section{x}\n", &calls("% \\section{x}\n")).is_empty());
-        // the run skipped section B: A has no section to change places with
         let skipped: HashSet<usize> = calls(t).into_iter().filter(|&i| i != t.find("\\section{B}").unwrap()).collect();
         assert!(at(t, "\\section{A}", &skipped).is_empty());
     }
 
-    /// A heading or section end counts wherever it stands in its line. The same outline
-    /// with each boundary after other code (`\\clearpage\\section`, `\\newpage\\appendix`) gives the
-    /// same moves. Pins Move up of C carrying B along, and a move across a mid-line `\\appendix`.
     #[test]
     fn a_heading_mid_line_is_a_boundary() {
         for lead in ["", "\\clearpage", "{}\\newpage "] {
@@ -173,13 +147,10 @@ mod tests {
             let up = format!("{}{now}{}", &t[..*from], &t[*to..]);
             let order: Vec<usize> = ["{A}", "{B}", "{C}"].iter().map(|h| up.find(h).unwrap()).collect();
             assert!(order[0] < order[2] && order[2] < order[1], "{lead:?}: {up}");
-            // C may not move down across the appendix
             assert!(!m.iter().any(|m| m.0 == "Move section down"), "{lead:?}");
         }
     }
 
-    /// Inlining an input restores its text: the `%` a call's line needs is dropped with
-    /// the file's last line end. Pins an inline that left a stray `%`.
     #[test]
     fn inlined_drops_the_last_line_end() {
         assert_eq!(inlined("Text.\n", false), "Text.");

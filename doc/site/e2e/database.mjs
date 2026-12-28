@@ -1,7 +1,3 @@
-// The Database page of a package that is analyzed while a browser shows it:
-//   node database.mjs ADDRESS PACKAGE COMMAND…
-// COMMAND makes the package's record. The page then shows it without a reload, where it was. scripts/test_texdb_e2e.py
-// starts it.
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -19,7 +15,7 @@ try {
     for (let i = 0; i < 120; i++) {
       if (test(await text())) return;
       await sleep(500);
-      await open.eval(`document.dispatchEvent(new Event('visibilitychange'))`); // as on the way back to its tab
+      await open.eval(`document.dispatchEvent(new Event('visibilitychange'))`);
     }
     assert.fail(`${what}: ${(await text()).slice(0, 600)}`);
   };

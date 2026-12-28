@@ -1,6 +1,5 @@
-//! expl3's naming conventions (interface3, "Naming functions and variables"), checked against
-//! the run: the function that made or set each variable ([`crate::analysis::facts::Facts::vars`])
-//! and whether its assignment was global. A name says what the author meant; the run says what happened.
+//! expl3's naming conventions (interface3, "Naming functions and variables"), checked against how the run
+//! set each variable ([`crate::analysis::facts::Facts::vars`]).
 
 use crate::analysis::facts::Code;
 use crate::analysis::roles::VarKind;
@@ -62,8 +61,6 @@ Fix by making it a variable (`\\l_…` or `\\g_…`) or by not changing it.",
     },
 ];
 
-/// What a function does to its variable, by its name: declare it, set it
-/// globally, or set it locally (interface3's `new`/`const`, `g…` and the rest).
 #[derive(PartialEq)]
 enum Act {
     Declare,
@@ -76,13 +73,11 @@ fn act(function: &str) -> Act {
     let verb = action.split_once('_').map_or("", |(_, v)| v);
     match verb {
         v if v == "new" || v.starts_with("const") || v.starts_with("new_") => Act::Declare,
-        // `gset`, `build_gput_right`
         v if v.split('_').any(|w| w.starts_with('g') && !w.starts_with("get")) => Act::Global,
         _ => Act::Local,
     }
 }
 
-/// The variables the user's files passed, each with its name and the function.
 fn uses(report: &Report) -> Vec<(crate::engine::tex::Span, String, VarKind, String)> {
     let a = report.analysis();
     a.facts.vars.iter().map(|v| (v.span, a.interner.cs(v.name), v.kind, a.interner.cs(v.by))).collect()

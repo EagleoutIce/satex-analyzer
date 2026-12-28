@@ -14,7 +14,7 @@ fn record() -> Option<PathBuf> {
     crate::project::paths::cache_dir().map(|d| d.join("satex-gui.trusted"))
 }
 
-/// Whether the user trusted `dir`, this very folder: one above or below was another question.
+/// Whether the user trusted `dir` itself: trusting one above or below does not count.
 pub fn known(dir: &Path) -> bool {
     let said = record().and_then(|f| crate::util::read_to_string(f).ok()).unwrap_or_default();
     let real = dir.canonicalize().ok();
@@ -26,31 +26,23 @@ pub fn folder(main: &Path) -> PathBuf {
     crate::project::paths::dir_of(&main.canonicalize().unwrap_or_else(|_| main.to_path_buf()))
 }
 
-/// Whether the user trusts the document `main`'s folder: this one ([`known`]) or every one (`compile.trust`).
 pub fn trusted(settings: &crate::project::config::Config, main: &Path) -> bool {
     settings.compile.trust || known(&folder(main))
 }
 
-/// A file a project brings that a build tool runs, or that tells one what to run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Brought {
-    /// The tool that takes it.
     pub tool: String,
     pub path: PathBuf,
 }
 
 impl Brought {
-    /// What a build says it left out.
     pub fn name(&self) -> String {
         let file = self.path.file_name().unwrap_or_default().to_string_lossy();
-        // arara's own files are its configuration, any other holds its lines
         if self.tool == "arara" && !file.ends_with(".yaml") { "arara lines".into() } else { file.into_owned() }
     }
 }
 
-/// Everything of the kind that comes with the document `main`, in the order a build meets it. The one list of it:
-/// `satex compile` leaves out what of it an untrusted folder's build would run and names it, and the lint rule
-/// `build-runs-code` judges those that can be judged, so neither knows a kind the other does not.
 pub fn brought(
     project: &crate::project::build_files::Project,
     magic: &[crate::plugins::magic::Magic],
@@ -62,7 +54,6 @@ pub fn brought(
     if magic.iter().any(|m| m.key == "arara") {
         add("arara", main.to_path_buf());
     }
-    // the names arara looks for beside the document (its manual, "Configuration file")
     let names = [".araraconfig.yaml", "araraconfig.yaml", ".arararc.yaml", "arararc.yaml"];
     names.iter().map(|n| project.root.join(n)).filter(|p| overlay::is_file(p)).for_each(|p| add("arara", p));
     // the user's own rc is no code of the project's
@@ -71,7 +62,6 @@ pub fn brought(
         add(file.tool, file.path.clone());
     }
     let job = main.file_stem().unwrap_or_default();
-    // `JOB.xdy` is what glossaries writes anew
     let mut styles: Vec<PathBuf> = overlay::names(&project.root)
         .into_iter()
         .filter(|p| p.extension().is_some_and(|e| e == "xdy") && p.file_stem() != Some(job))
@@ -85,7 +75,6 @@ pub fn brought(
     out
 }
 
-/// Records that the user trusts `dir`.
 pub fn remember(dir: &Path) -> std::io::Result<()> {
     if known(dir) {
         return Ok(());
@@ -94,7 +83,6 @@ pub fn remember(dir: &Path) -> std::io::Result<()> {
     let line = serde_json::to_string(&dir.canonicalize()?)? + "\n";
     std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;
     let mut to = crate::util::append(&file)?;
-    // one write: two satex at once do not mix their lines
     std::io::Write::write_all(&mut to, line.as_bytes())
 }
 
@@ -110,7 +98,6 @@ pub fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
         if let Ok(real) = at.canonicalize() {
             break real;
         }
-        // a dangling link: its target is not known to lie inside
         if at.symlink_metadata().is_ok() {
             return None;
         }
@@ -121,10 +108,8 @@ pub fn inside(root: &Path, path: &Path) -> Option<PathBuf> {
     real.starts_with(root.canonicalize().ok()?).then_some(real)
 }
 
-/// Where a claimed folder holds this user's [`mark`].
 const OWNER: &str = "owner";
 
-/// 128 random bits as hex, from the keys the standard library seeds from the system.
 pub fn token() -> String {
     use std::hash::{BuildHasher, Hasher};
     let half = || {
@@ -145,14 +130,12 @@ fn mark() -> String {
         return mark;
     }
     let _ = file.parent().map(std::fs::create_dir_all);
-    // whole or not at all, and the first of two satex at once wins
     let next = crate::util::temporary_for(&file);
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let wrote = options.open(&next).and_then(|mut f| std::io::Write::write_all(&mut f, made.as_bytes()));
-    // a file system without hard links: renamed
     if wrote.is_ok() && std::fs::hard_link(&next, &file).is_err() && !file.exists() {
         let _ = std::fs::rename(&next, &file);
     }
@@ -160,14 +143,11 @@ fn mark() -> String {
     read().unwrap_or(made)
 }
 
-/// `text` as a digest that only this user's satex can make: it tells one text from another in a folder others may read,
-/// and a guess at the text cannot be tried against it.
 pub fn sealed(text: &str) -> String {
     let (mark, sha) = (mark(), |t: String| crate::util::digest::sha256(t.as_bytes()));
     sha(format!("{mark}{}", sha(format!("{mark}{text}"))))
 }
 
-/// The folder of satex's own state in a project or its output folder.
 pub const STATE: &str = ".satex-build";
 
 fn linked(p: &Path) -> bool {
@@ -178,29 +158,21 @@ fn plain_file(p: &Path) -> bool {
     p.symlink_metadata().is_ok_and(|m| m.is_file())
 }
 
-/// Makes [`STATE`] in `at`, where a build of the documents in `project` writes, a folder satex may believe. What it
-/// holds decides which files a build deletes and which library an engine loads, so one satex did not make on this
-/// machine (it came with the project, or a satex before the mark made it) is not used: it goes when all in it can be
-/// made again, else it is renamed, and the new name is given. No link in the folder stays, so each write lands in it.
-/// A preamble format's link (`*.fmt`) may stay for a build under way: what it names is read-only.
 pub fn claim(project: &Path, at: &Path) -> std::io::Result<Option<PathBuf>> {
     let dir = &at.join(STATE);
     if dir.symlink_metadata().is_ok_and(|m| !m.is_dir() && !m.is_symlink()) {
-        // a file in its place: the system says so
         std::fs::create_dir(dir)?;
     }
     let (mark, owner) = (mark(), dir.join(OWNER));
     let ours = || !linked(dir) && !linked(&owner) && crate::util::read_to_string(&owner).is_ok_and(|m| m == mark);
     let mut kept = None;
     if !ours() {
-        // asked again: another build may have made it meanwhile
         if dir.symlink_metadata().is_ok() && !ours() {
             match irreplaceable(project, dir) {
                 true => kept = Some(set_aside(at, dir)?),
                 false => std::fs::remove_dir_all(dir)?,
             }
         }
-        // marked before it is in place: another build of the project never sees it without
         std::fs::create_dir_all(at)?;
         let next = crate::util::fresh_dir(dir)?;
         let made = [(OWNER, mark.as_str()), (".gitignore", "*\n")];
@@ -208,7 +180,6 @@ pub fn claim(project: &Path, at: &Path) -> std::io::Result<Option<PathBuf>> {
         let placed = wrote.try_for_each(|w| w).and_then(|()| std::fs::rename(&next, dir));
         if let Err(e) = placed {
             let _ = std::fs::remove_dir_all(&next);
-            // another build put its own there meanwhile
             if !ours() {
                 return Err(e);
             }
@@ -221,9 +192,8 @@ pub fn claim(project: &Path, at: &Path) -> std::io::Result<Option<PathBuf>> {
     Ok(kept)
 }
 
-/// Whether the unmarked folder `dir` may hold what is nowhere else. satex 0.2.5 kept the main file's text in
-/// `warm/source` while a pipe stood in the file's place: it is safe only where a file of the project holds the same
-/// bytes. A `.building` marks a build cut off ([`set_aside`]). A link points somewhere satex does not look.
+/// satex 0.2.5 kept the main file's text in `warm/source` while a pipe stood in the file's place,
+/// so it is safe only where a project file holds the same bytes.
 fn irreplaceable(project: &Path, dir: &Path) -> bool {
     let entries = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path());
     if linked(dir) || entries(dir).any(|p| p.extension().is_some_and(|e| e == "building")) {
@@ -238,9 +208,6 @@ fn irreplaceable(project: &Path, dir: &Path) -> bool {
     bytes.is_none() || !entries(project).any(same)
 }
 
-/// Renames the state folder `dir` in `at` to the first free name, and with it goes what TeX was writing when a build
-/// was cut off: a half `.aux` breaks the next build, whose passes make it anew. Moved, never deleted, and by the names
-/// TeX gives a job's own files, never by a list the folder holds.
 fn set_aside(at: &Path, dir: &Path) -> std::io::Result<PathBuf> {
     let free = |n: &u32| at.join(format!("{STATE}.old-{n}"));
     let old = (1..).map(|n| free(&n)).find(|p| p.symlink_metadata().is_err()).expect("a free number");

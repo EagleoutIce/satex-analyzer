@@ -1,22 +1,18 @@
-//! The table rules: numbers that do not line up, mixed precision, a unit in
-//! every cell, and rules booktabs sets better; tables that are fine stay
-//! quiet.
+//! The table rules: numbers that do not line up, mixed precision, a unit in every cell, and rules booktabs sets better.
+//! Tables that are fine stay quiet.
 
 use crate::support::installed;
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
 
-/// `code: message` and the group of every table finding on a document with `body`.
 fn found(name: &str, body: &str) -> Vec<(String, Option<String>)> {
     found_with(name, "", body)
 }
 
-/// [`found`] with `preamble` before `\begin{document}`.
 fn found_with(name: &str, preamble: &str, body: &str) -> Vec<(String, Option<String>)> {
     found_by(name, preamble, body, crate::support::config())
 }
 
-/// [`found_with`] under `cfg`.
 fn found_by(name: &str, preamble: &str, body: &str, cfg: Config) -> Vec<(String, Option<String>)> {
     rows_by(name, preamble, body, cfg)
         .into_iter()
@@ -27,7 +23,6 @@ fn found_by(name: &str, preamble: &str, body: &str, cfg: Config) -> Vec<(String,
         .collect()
 }
 
-/// The rows of the table rules' findings.
 fn rows_by(name: &str, preamble: &str, body: &str, cfg: Config) -> Vec<serde_json::Map<String, serde_json::Value>> {
     let directory = crate::support::tmp_root().join("satex-tables").join(format!("{name}-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -70,7 +65,6 @@ fn a_ragged_column_of_numbers_is_reported() {
             "table-rules: vertical rules and `\\hline` instead of booktabs rules: drop the `|` and use `\\toprule`, `\\midrule`, `\\bottomrule`",
         ]
     );
-    // One table: its findings share one group, at its `\begin`.
     assert!(found.iter().all(|(_, g)| g.as_deref() == Some("table@3:1")), "{found:?}");
 }
 
@@ -79,7 +73,6 @@ fn an_aligned_table_is_quiet() {
     if !installed() {
         return;
     }
-    // Integers right-aligned, decimals of one precision, a header, a span.
     let found = findings(
         "aligned",
         "\\begin{tabular}{lrr}\nName & Count & Mean \\\\\na & 5 & 1.25 \\\\\nb & 120 & 12.50 \\\\\n\\multicolumn{3}{c}{all} \\\\\nc & 13 & 3.75 \\\\\n\\end{tabular}",
@@ -87,7 +80,6 @@ fn an_aligned_table_is_quiet() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Two numbers already stand apart: a centred column of 0.92 and 1.5.
 #[test]
 fn two_numbers_make_a_column() {
     if !installed() {
@@ -102,8 +94,6 @@ fn two_numbers_make_a_column() {
     }
 }
 
-/// The hint asks only for what the document lacks. Bug pinned: it said to add booktabs to a document that
-/// loads it.
 #[test]
 fn booktabs_is_suggested_only_where_its_rules_are_missing() {
     if !installed() {
@@ -119,7 +109,6 @@ fn booktabs_is_suggested_only_where_its_rules_are_missing() {
     }
 }
 
-/// Rules matter from `lints.table-rules.rows` rows on: two rows are left alone.
 #[test]
 fn a_short_table_keeps_its_rules() {
     if !installed() {
@@ -129,12 +118,9 @@ fn a_short_table_keeps_its_rules() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// An `S` column rounds when siunitx's `round-mode` says so, globally or in the column's own
-/// options: only `none` prints numbers as written. Pins a false "prints its numbers as
-/// written" on a thesis whose `\sisetup` rounds.
 #[test]
 fn an_s_column_that_rounds_is_quiet() {
-    // siunitx 3 (it ships `siunitx-v2.sty`); TeX Live 2019 has siunitx 2.
+    // siunitx 3 ships `siunitx-v2.sty`. TeX Live 2019 has siunitx 2.
     if !crate::support::installed_file_has("siunitx-v2.sty", "") {
         return;
     }
@@ -149,12 +135,9 @@ fn an_s_column_that_rounds_is_quiet() {
     assert_eq!(precision(&found_with("s-column", siunitx, &table("lS[round-mode=places]S"))), 1);
 }
 
-/// siunitx's knowledge lives in its augmentation: with `plugins.augment` empty, `S` is an
-/// unknown type that may round, so it stays quiet, while an `l` column still mixes precisions.
-/// Pins the switch.
 #[test]
 fn an_s_column_is_not_judged_without_the_siunitx_augmentation() {
-    // siunitx 3 (it ships `siunitx-v2.sty`); TeX Live 2019 has siunitx 2.
+    // siunitx 3 ships `siunitx-v2.sty`. TeX Live 2019 has siunitx 2.
     if !crate::support::installed_file_has("siunitx-v2.sty", "") {
         return;
     }
@@ -171,7 +154,6 @@ fn an_s_column_is_not_judged_without_the_siunitx_augmentation() {
     assert!(off[0].contains("column 3"), "{off:?}");
 }
 
-/// An object is what the run made of an environment, not its name: `wraptable` is a float too.
 #[test]
 fn a_table_in_a_wrapped_float_is_grouped_by_the_float() {
     if !installed() || !crate::support::installed_file_has("wrapfig.sty", "") {

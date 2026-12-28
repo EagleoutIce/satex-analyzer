@@ -4,11 +4,9 @@ use super::*;
 use crate::analysis::facts::Code;
 use crate::engine::tex::LineState;
 
-/// Deep enough for the `\@currname`-style indirections packages use.
 const MAX_VALUE_DEPTH: u16 = 16;
 
 impl<'a> Machine<'a> {
-    /// Tokenize a string under the current catcodes, every token at `at`, so synthesized material keeps a real position.
     pub fn tokenize_at(&mut self, text: &str, at: Span) -> Vec<Token> {
         let mut tokens = self.tokenize(text);
         for token in &mut tokens {
@@ -17,7 +15,6 @@ impl<'a> Machine<'a> {
         tokens
     }
 
-    /// Text a run wrote, read as a file's text reads (unknown text and numbers in intervals), its tokens at `at`.
     pub(super) fn tokenize_written(&mut self, text: &str, at: Span) -> Vec<Token> {
         let mut mouth = Mouth::new(text, 0);
         let mut out = Vec::new();
@@ -31,9 +28,6 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// One string Lua printed, read as LuaTeX's `textoken.w` reads it. `tex.print` (`line`) makes it a line of its own,
-    /// without `\endlinechar` where it is the `last` the chunk prints (LuaTeX manual, "print"). `tex.sprint` goes on in
-    /// `state`, the line's so far, and starts none.
     pub(crate) fn tokenize_printed(&mut self, text: &str, line: bool, last: bool, state: &mut LineState) -> Vec<Token> {
         let mut mouth = match (line, last) {
             (true, false) => Mouth::new(&format!("{text}\n"), 0),
@@ -48,8 +42,6 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// One line as the engine reads it from a file: `\endlinechar` appended, the line starting in state N.
-    /// `columns`: `at` is the line's start in a file, each token stands at its column.
     pub fn tokenize_line(&mut self, text: &str, at: Span, columns: bool) -> Vec<Token> {
         let text = format!("{text}\n");
         let mut mouth = Mouth::new(&text, 0);
@@ -61,20 +53,18 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// A token the mouth read from a file, line or `\scantokens` pseudo file: written text of a known class
-    /// (`written`) reads back as that class, an unknown digit (`digit`) as [`Machine::written_digit`].
     pub(super) fn read_back(
         &mut self,
         t: Token,
         written: Option<(TextClass, bool)>,
         (digit, number): (Option<char>, Option<(i64, i64)>),
     ) -> Token {
-        // A number written in an interval (a join of runs wrote 40 and 41) is a number of its own in it, one per read.
+        // A number written in an interval (a join of runs wrote 40 and 41) is a number of its own,
+        // one per read.
         match (written, number) {
             (Some(_), Some((lo, hi))) => {
                 return self.digits_in(crate::engine::value::Num::range(lo, hi), t.span).pop().unwrap_or(t);
             }
-            // Its digits of other categories (an active `1`) spell as they read now, while few, else unknown text.
             (None, Some((lo, hi))) if hi.abs_diff(lo) < u64::from(self.cfg.limits.meaning_set) => {
                 let texts = (lo..=hi)
                     .map(|n| {
@@ -89,8 +79,8 @@ impl<'a> Machine<'a> {
             _ => {}
         }
         match (written, digit) {
-            // Digits written of an unknown number (a page in the `.aux`) are a number of their own, one per read.
-            // A name built from it (`\csname c@\page\endcsname`) is that number's name, so later lookups meet its definition.
+            // So a name built from an unknown page number (`\csname c@\page\endcsname`) meets its
+            // definition on later lookups.
             (Some((TextClass::DIGIT, true)), _) => {
                 let num = crate::engine::value::Num::range(0, crate::engine::value::MAX_INT);
                 self.digits_in(num, t.span).pop().unwrap_or(t)
@@ -101,7 +91,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Category 12: one of the digits of another category, each as it reads (tex.web § 343), or the unknown digit if still 12.
     pub(super) fn written_digit(&mut self, c: char, span: Span) -> Token {
         let digits = crate::engine::tex::unknown_number_chars(c).unwrap_or_default();
         let mut toks: Vec<Tok> = (digits.chars())
@@ -114,7 +103,6 @@ impl<'a> Machine<'a> {
         self.one_of(toks.into_iter().map(|t| Rc::from([Token::new(t, span)])).collect(), span)
     }
 
-    /// Tokenize a string under the current catcodes.
     pub fn tokenize(&mut self, text: &str) -> Vec<Token> {
         let mut mouth = Mouth::new(text, 0);
         let mut out = Vec::new();
@@ -125,12 +113,11 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// The ⟨control sequence⟩ a TeX assignment defines. `get_r_token` (tex.web § 1215) skips spaces and takes one token.
-    /// Unlike a LaTeX macro argument it never looks inside a group, so `\edef~{…}` defines nothing here.
+    /// tex.web § 1215 `get_r_token`: it never looks inside a group, so `\edef~{…}` defines nothing
+    /// here.
     pub fn read_r_token(&mut self) -> Option<Sym> {
         self.skip_spaces();
         let mut t = self.next_token()?;
-        // One of several names: a path per name.
         if let Some(members) = self.one_of_members(t)
             && let Some(names) = members
                 .iter()
@@ -167,15 +154,14 @@ impl<'a> Machine<'a> {
             _ => {
                 self.probe_scans(t, "cs");
                 self.unread(t);
-                // tex.web § 1215: the definition is of a name nothing calls.
                 self.diagnose(Code::MissingCs, t.span, "Missing control sequence inserted".into());
                 Some(self.intern(&format!("{}inaccessible", crate::engine::tex::FROZEN)))
             }
         }
     }
 
-    /// TeX defines or sets the name `sym` read at `at`: the variable of an expl3 module function where it is the first
-    /// argument of the project's last call. `\prop_get:NnN` stores into a `tl` behind it, and library names are not looked at.
+    /// For an expl3 module function it is the first argument: `\prop_get:NnN` stores into a `tl`
+    /// behind it.
     pub(crate) fn note_variable(&mut self, sym: Sym, at: Span) -> Option<crate::analysis::roles::VarKind> {
         let (by, _) = self.project_call.filter(|(_, first)| *first == at)?;
         let kind = crate::analysis::roles::VarKind::of_function(self.name(by))?;
@@ -188,9 +174,6 @@ impl<'a> Machine<'a> {
         Some(kind)
     }
 
-    /// Keeps the project's call of `sym` at `at` and where its first argument stands. `\seq_set_split:Nnn` reads none
-    /// itself but hands them on: the first is then what the file holds next, in a macro's text the token one blank
-    /// behind the name.
     pub(crate) fn note_project_call(&mut self, sym: Sym, at: Span, first: Option<Span>) {
         if !self.own_file(at.file) {
             return;
@@ -212,11 +195,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// A control sequence argument: `\foo`, or `{\foo}` as LaTeX writes it.
     pub fn read_cs(&mut self) -> Option<Sym> {
         self.skip_spaces();
         let t = self.next_token()?;
-        // `\newcommand\foo` and `\newcommand{\foo}` are the same argument.
         self.note_shape(t.span, "{}");
         match t.tok {
             Tok::Cs(sym) => Some(sym),
@@ -232,7 +213,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// An argument read for its text value: names, options, file names.
     pub fn read_text(&mut self) -> String {
         let raw = self.read_undelimited();
         let expanded = self.expand_for_value(&raw);
@@ -243,9 +223,7 @@ impl<'a> Machine<'a> {
         text_of(toks, &self.out.interner)
     }
 
-    /// Expand parameterless macros, so `\usepackage{\mypackages}` yields its text and `\edef` stores what TeX stores.
-    ///
-    /// Iterative, with one budget for the whole expansion: nesting multiplies, so a per-level cap would not bound it.
+    /// One budget for the whole expansion, since nesting multiplies.
     pub fn expand_for_value(&self, toks: &[Token]) -> Vec<Token> {
         let budget = self.cfg.limits.expansion_tokens;
         let mut out = Vec::with_capacity(toks.len());
@@ -257,7 +235,6 @@ impl<'a> Machine<'a> {
             };
             *position += 1;
             if out.len() >= budget {
-                // What is cut is unknown, not absent.
                 out.push(Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_ANY, Catcode::Other), token.span));
                 break;
             }
@@ -275,17 +252,13 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// Whether the token being executed was read from a file, not produced by an expansion.
     pub fn at_top_level(&self) -> bool {
         self.within.is_empty()
     }
 
-    /// Make `node` depend on every name the expansion of `toks` meets, expanded or left in place:
-    /// `\message{\thefoo}` reads `\thefoo` and the counter under it.
     pub fn reads_value(&mut self, node: NodeId, toks: &[Token]) {
-        // In meeting order, with a set beside it: a long walk was quadratic.
+        // In meeting order. The set beside it keeps long walks linear.
         let (mut seen, mut met): (Vec<Sym>, crate::fixed::LookupSet<Sym>) = Default::default();
-        // The names that mean `\csname`: met again, they form another name.
         let mut forming: Vec<Sym> = Vec::new();
         let mut stack: Vec<(Rc<[Token]>, u16)> = vec![(Rc::from(toks), 0)];
         while let Some((source, depth)) = stack.pop() {
@@ -298,7 +271,6 @@ impl<'a> Machine<'a> {
                 if met.contains(&sym) && !forming.contains(&sym) {
                     continue;
                 }
-                // A name formed from characters: `\csname c@foo\endcsname`.
                 let formed = match self.env.meaning(sym).prim() {
                     Some(Primitive::Csname) => {
                         if !forming.contains(&sym) {
@@ -332,7 +304,6 @@ impl<'a> Machine<'a> {
         }
         for sym in seen {
             self.reads_definition_of(node, sym);
-            // `\the\mycount` reads the register `\mycount` names.
             let storage = self.storage(sym);
             if storage != sym {
                 self.reads_definition_of(node, storage);
@@ -340,21 +311,18 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// tex.web § 405: blanks and an `=` read with expansion.
     pub fn read_equals(&mut self) {
         self.scan_optional_equals();
     }
 
-    /// Skip the text of an arm not taken (tex.web § 494): nested conditionals are counted, nothing is executed.
-    /// Stops at `\fi`, and at `\else`/`\or` unless `to_fi`. Returns the primitive that ended the skip.
-    /// `level`: the skipped conditional's frame index, where it stands or will stand. `kind`: its `\currentiftype`
-    /// while its frame is not pushed yet.
+    /// `level`: the skipped conditional's frame index. `kind`: its `\currentiftype` while the frame
+    /// is not pushed yet.
     pub fn pass_text(&mut self, to_fi: bool, at: Span, level: usize, kind: Option<i8>) -> Option<(Primitive, Span)> {
         let scanner = std::mem::replace(&mut self.scanner, Scanner::Skipping);
         let kind = kind.or_else(|| self.conds.iter().rev().find(|c| c.at == at).and_then(|c| c.kind));
         let skipping = self.scratch.skipping.replace((self.position_span().line, kind));
         let id = self.scan_begin();
-        // Past an approximation a skip may have lost its `\fi` to a call: in a scan of text it stays in that text.
+        // A lost `\fi` must not take a scan's skip out of its text.
         let body = self.scans.iter().rposition(|a| a.text).filter(|&j| !self.scans[j].list);
         let body = body.filter(|_| self.approximated || self.skip_unsure(at, level));
         let log = body.and_then(|_| self.skip_log.replace(Vec::new()));
@@ -373,8 +341,6 @@ impl<'a> Machine<'a> {
         found
     }
 
-    /// The approximations made before the test of the conditional at `span`, whose frame comes next: a skip of its text
-    /// is TeX's own while none follows ([`Machine::skip_unsure`]). The fast tier's; `conditional` does the same.
     pub(crate) fn note_test_gaps(&mut self, span: Span) {
         let now = (self.gaps_raised, self.scratch.approximations);
         let gaps = self.scratch.cond_gaps.entry((self.conds.len(), span)).or_insert(now);
@@ -383,16 +349,12 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Whether satex approximated since the test of the conditional at `at` on `level` was read: its skipped text may
-    /// then differ from TeX's. No record: unsure.
     pub(super) fn skip_unsure(&self, at: Span, level: usize) -> bool {
         let now = (self.gaps_raised, self.scratch.approximations);
         self.scratch.cond_gaps.get(&(level, at)).is_none_or(|&then| then != now)
     }
 
-    /// [`Self::pass_text`] for a conditional whose test left conditionals open above it (tex.web § 498).
-    /// tex.web § 500: while it skips, a `\fi` of one of those ends that one, and its `\or` or `\else` is passed over.
-    /// `base`: the condition stack depth before the conditional was read.
+    /// tex.web §§ 498, 500: a `\fi` of a conditional the test left open ends that one.
     pub(crate) fn pass_outer(
         &mut self,
         to_fi: bool,
@@ -414,12 +376,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Self::pass_text_in`] over the plain reads of the token list on top ([`Machine::list_run`]) up to a budget check
-    /// ([`Machine::run_room`]), or to the `\fi`, `\else` or `\or` ending the skip. `None`: none of them, the skip goes on.
     fn pass_list(&mut self, nesting: &mut CondDepth, to_fi: bool) -> Option<(Primitive, Span)> {
         let (toks, at) = self.list_run()?;
         let room = self.run_room();
-        // The reads are taken at once where the run stops.
         let (mut n, mut found) = (0, None);
         for &t in toks[at..].iter().take(room) {
             if !self.plain_read(t) || self.conditional_texts(t) {
@@ -440,8 +399,7 @@ impl<'a> Machine<'a> {
         found
     }
 
-    /// [`Machine::cond_prim`] of a token being skipped, a path per kind where a join left it several. Where nothing known
-    /// bounds its kind it is taken for no conditional, and the run says so ([`Machine::kind_open`]).
+    /// Where nothing bounds its kind it counts as no conditional, which the run reports.
     #[inline]
     fn skipped_prim(&mut self, t: Token) -> Option<Primitive> {
         let sym = self.name_of(t)?;
@@ -456,8 +414,6 @@ impl<'a> Machine<'a> {
         prim
     }
 
-    /// Whether `t`, by the name `sym`, may be a conditional, `\else`, `\or` or `\fi` (tex.web § 494) or, as unknown text,
-    /// hold one unbalanced, though no meaning known of it is one.
     pub(super) fn kind_open(&self, t: Token, sym: Sym) -> bool {
         let role = |m: &Meaning| crate::engine::env::skip_role(m) != 0;
         if self.out.interner.own(sym) && self.is_unknown_marker(sym) {
@@ -465,7 +421,6 @@ impl<'a> Machine<'a> {
                 super::explore::Nested::Open(inner) => inner.texts.iter().any(|text| !self.balanced(text)),
                 super::explore::Nested::Again => false,
                 super::explore::Nested::Deep => true,
-                // A name built from unknown text may have a known meaning.
                 super::explore::Nested::No if self.is_unknown_name(sym) && self.env.peek(sym.0).is_some() => {
                     self.env.peek(sym.0).is_some_and(|b| b.may.is_none() && matches!(b.meaning, Meaning::Unknown))
                 }
@@ -478,7 +433,6 @@ impl<'a> Machine<'a> {
         }
         match self.env.peek(sym.0) {
             Some(b) => b.may.is_none() && matches!(b.meaning, Meaning::Unknown),
-            // A name an unknown one may have been when it was defined.
             None if self.wild.is_empty() => false,
             None => {
                 let family = self.wild.meanings(self.out.interner.name(sym), self.env.sets.meanings);
@@ -487,15 +441,13 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The name whose kind is open in the texts `t` stands for, `sym` where none is named.
     fn open_name(&self, t: Token, sym: Sym) -> Sym {
         let super::explore::Nested::Open(inner) = self.one_of_nested(t) else { return sym };
         let mut held = inner.texts.iter().flat_map(|text| text.iter()).filter_map(|&x| Some((x, self.name_of(x)?)));
         held.find(|&(x, name)| self.kind_open(x, name)).map_or(sym, |(x, name)| self.open_name(x, name))
     }
 
-    /// Whether `t` stands for one of several texts, a part of a conditional in one and the kind of every name in them known.
-    /// Not a repetition: its texts have no end.
+    /// Repetitions are excluded, since their texts have no end.
     fn conditional_texts(&self, t: Token) -> bool {
         let open = |x: Token| self.name_of(x).is_some_and(|sym| self.kind_open(x, sym));
         if !t.cs().is_some_and(|sym| self.out.interner.own(sym) && self.is_unknown_marker(sym)) || !open(t) {
@@ -506,8 +458,7 @@ impl<'a> Machine<'a> {
         inner.texts.iter().all(|text| text.iter().all(|&x| known(x)))
     }
 
-    /// Skipped text holds a name of any meaning (one row per name, as every later skip rests on the same), or unknown text
-    /// or a name such text may have defined (one row for all).
+    // One row per name, since every later skip rests on the same.
     #[cold]
     pub(super) fn assume_no_conditional(&mut self, sym: Sym, span: Span) {
         self.approximated = true;
@@ -521,13 +472,12 @@ impl<'a> Machine<'a> {
         self.note_gap_with(Code::UnknownKind, sym, span, message);
     }
 
-    /// What skipped text sees of `t` (tex.web § 494): only what names a meaning, by [`Env::skip_prim`].
     pub(crate) fn cond_prim(&self, t: Token) -> Option<Primitive> {
         self.env.skip_prim(self.name_of(t)?)
     }
 
-    /// [`Machine::cond_prim`] where every meaning `t` may have agrees on it, `None` where one may open or close a
-    /// conditional and another not. What looks ahead or takes a shortcut asks this.
+    /// `None` where the meanings `t` may have disagree. Lookaheads and shortcuts must ask this, not
+    /// one meaning.
     pub(crate) fn sure_prim(&self, t: Token) -> Option<Option<Primitive>> {
         let Some(sym) = self.name_of(t) else { return Some(None) };
         let prim = self.env.skip_prim(sym);
@@ -538,7 +488,6 @@ impl<'a> Machine<'a> {
         (!open).then_some(prim)
     }
 
-    /// Whether the text a skip passed holds the `}` that ends the body scan `j`.
     fn skipped_end(&self, j: usize) -> bool {
         let mut open = self.scans[j].depth;
         self.skip_log.iter().flatten().any(|t| match t.tok {
@@ -555,9 +504,7 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// Skipping expands nothing, so it reads only the input stack or a file, and no token budget cuts it short.
-    /// `body`: the body scan it stays in. Where it passes that body's `}` and leaves the lists it began in, the scan ends
-    /// in unknown text. Without the `}`, a later macro may end the body (`\iffalse{\fi}`).
+    /// Without the `}` in the skipped text a later macro may end the body (`\iffalse{\fi}`).
     pub(super) fn pass_text_in(
         &mut self,
         to_fi: bool,
@@ -567,7 +514,6 @@ impl<'a> Machine<'a> {
     ) -> Option<(Primitive, Span)> {
         let mut nesting = CondDepth::default();
         loop {
-            // Decided once, where the skip leaves the lists.
             if let Some(scan) = body.filter(|&j| self.text_levels() < self.scans[j].base) {
                 body = None;
                 if self.skipped_end(scan) {
@@ -588,8 +534,7 @@ impl<'a> Machine<'a> {
                 continue;
             }
             let Some(t) = self.next_token() else {
-                // tex.web §§ 336, 362: a file ending inside skipped text is closed and `\fi` inserted. That ends this skip
-                // or one nested level; the rest is skipped in the file below.
+                // tex.web §§ 336, 362.
                 if !std::mem::take(&mut self.scratch.skip_ended) {
                     break;
                 }
@@ -597,8 +542,8 @@ impl<'a> Machine<'a> {
                 if nesting.feed(Some(Primitive::Fi)).is_some() {
                     return Some((Primitive::Fi, end));
                 }
-                // The conditional began in this file, which ends its level ([`Machine::balance_conditionals`]).
-                // Past an approximation its skipped levels may be none, so the skip ends with the file.
+                // Past an approximation the skipped levels may not exist, so the skip ends with the
+                // file.
                 let home = matches!(self.input.last(), Some(Frame::File { conds, .. }) if level >= *conds);
                 if home && self.skip_unsure(at, level) {
                     let name = self.out.short_name(at.file).to_string();
@@ -614,18 +559,15 @@ impl<'a> Machine<'a> {
                 self.end_input_frame();
                 continue;
             };
-            // TeX skips one of the texts, whose `\or`, `\else` and `\fi` count (tex.web § 494): a path per text.
             if self.conditional_texts(t) && self.needed(true, |m| m.split_one_of(t)) {
                 continue;
             }
             if let Some(log) = &mut self.skip_log {
                 log.push(t);
             }
-            // A skip entering another file past an approximation ends here, as if `\fi` were inserted (tex.web § 336).
-            // A marker forks the path skipping on. Without one it is a deliberate skip (comment.sty).
+            // tex.web § 336. Without a marker the skip is deliberate (comment.sty).
             if self.last_file.is_some_and(|f| f != at.file) && self.skip_unsure(at, level) {
                 self.unread(t);
-                // A library conditional skipping into the document's text is no run of it (`analysis.assume_compiles`).
                 let ends = self.may_refute(at) && self.own_file(t.span.file);
                 let name = self.out.short_name(at.file).to_string();
                 let on = if ends { "it ends there" } else { "both its end there and the skip on are analyzed" };

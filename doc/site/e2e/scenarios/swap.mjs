@@ -1,6 +1,3 @@
-// A build's pages replacing the shown ones while a person types (kinds/swap.mjs): no blank or dimmed page, no older
-// build after a newer one, no scroll, no layer gone in any frame.
-/** Three pages: sections of plain paragraphs, a macro's text (origins), a list (envs), a finding (an undefined reference). */
 const para = (i) => `Paragraph ${i} of the text carries plain words set by \\model{} over a few rows, so that a page holds several of them and an edit above moves the rows below it; as part ${i % 10 === 2 ? 'of Section~\\ref{sec:none}' : i} says.`;
 export const PAGES = `\\documentclass{article}\n\\newcommand{\\model}{TinyNet}\n\\begin{document}\n${[1, 2, 3, 4].map((s) => `\\section{Part ${s}}\\label{sec:p${s}}\n${[1, 2, 3, 4, 5, 6, 7].map((i) => para(s * 10 + i)).join('\n\n')}\n\\begin{itemize}\n\\item one item of part ${s}\n\\item another item\n\\end{itemize}`).join('\n')}\n\\end{document}\n`;
 const LAYERS = ['origins', 'envs', 'findings'], CLASSES = ['pdf-orig', 'pdf-env', 'pdf-finding'];

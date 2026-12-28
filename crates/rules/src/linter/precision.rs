@@ -94,7 +94,6 @@ narrowing the analysis with `load.packages: false` can reduce it.",
     },
 ];
 
-/// Each diagnostic of the run with one of the codes `from`, as a finding of `code`.
 fn relay(report: &mut Report, from: &[Code], code: Code) {
     let found: Vec<_> = (report.analysis.facts.diagnostics.iter())
         .filter(|d| from.contains(&d.code))
@@ -113,7 +112,6 @@ fn preamble_unknown(report: &mut Report) {
     relay(report, &[Code::PreambleUnknown], Code::PreambleUnknown);
 }
 
-/// Each part of the document the run did not read, at the place that names it or where the run stopped.
 fn unread_document(report: &mut Report) {
     relay(
         report,
@@ -126,7 +124,6 @@ fn imprecision(report: &mut Report) {
     let mut order: Vec<(crate::engine::tex::Span, Code, String)> = Vec::new();
     let mut counts: HashMap<(Code, String), usize> = HashMap::default();
     for diagnostic in &report.analysis.facts.diagnostics {
-        // an assumption (where pages break, what a skipped text writes) costs no precision
         if diagnostic.severity == crate::analysis::facts::Severity::Assumption || diagnostic.code.meaning().own_rule {
             continue;
         }

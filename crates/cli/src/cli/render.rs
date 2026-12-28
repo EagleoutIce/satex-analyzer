@@ -1,5 +1,3 @@
-//! Terminal output: aligned tables, color, and OSC 8 hyperlinks.
-
 use crate::analysis::facts::Code;
 use std::fmt::Write as _;
 use std::path::Path;
@@ -29,7 +27,6 @@ fn severity_style(value: &str) -> Style {
     }
 }
 
-/// A trace step's word tells its kind; color only marks a secondary or a doubtful one.
 pub(crate) fn step_style(step: Step) -> Style {
     match step {
         Step::OpenFile | Step::CloseFile => SECONDARY,
@@ -61,7 +58,7 @@ fn reference(record: &Record) -> &str {
     record.get("reference").and_then(Json::as_str).unwrap_or_default()
 }
 
-/// The link target of a record's place: its file as a `file://` URL. The line stays in the link text, as a `file:` URL cannot name one.
+/// a `file:` URL cannot name a line, so it stays in the link text
 fn location(record: &Record) -> String {
     let Some(Json::String(path)) = record.get("path") else { return String::new() };
     file_url(path)
@@ -87,7 +84,6 @@ fn cell(column: &str, record: &Record, links: Links) -> (String, String) {
     (text, format!("{style}{shown}{style:#}"))
 }
 
-/// The style of `text` in `column`.
 fn value_style(column: &str, text: &str) -> Style {
     match column {
         "severity" => severity_style(text),
@@ -96,11 +92,9 @@ fn value_style(column: &str, text: &str) -> Style {
     }
 }
 
-/// `text` of `column` with the link it carries, if any.
 fn linked(column: &str, text: &str, record: &Record, links: Links) -> String {
     match column {
         "file" => hyperlink(text, &location(record), links),
-        // The documentation cell carries the link, so the reference needs no column of its own.
         "documentation" => hyperlink(text, reference(record), links),
         _ => text.to_string(),
     }
@@ -135,7 +129,6 @@ const SHRINK_FIRST: [&str; 14] = [
     "path",
 ];
 
-/// Free text gives way before the columns that identify a row.
 fn shrink_rank(column: &str) -> usize {
     match column {
         "message" => SHRINK_FIRST.len(),
@@ -143,8 +136,7 @@ fn shrink_rank(column: &str) -> usize {
     }
 }
 
-/// The least a column is cut to: free text may shrink to a stub, a name or a file keeps `READABLE`
-/// characters (a line a little too long beats a name cut to a stub).
+/// a line a little too long beats a name cut to a stub
 fn floor(column: &str) -> usize {
     if SHRINK_FIRST.contains(&column) || column == "message" { MIN_COLUMN } else { READABLE }
 }
@@ -175,20 +167,15 @@ fn width(text: &str) -> usize {
     UnicodeWidthStr::width(text)
 }
 
-/// Whether `record` has something to show in `column`. Its usage line names the arguments
-/// `effective` only numbers, so that one steps back.
 fn shows(record: &Record, column: &str) -> bool {
     record.get(column).is_some_and(|v| !plain(v).is_empty()) && !(column == "effective" && record.contains_key("usage"))
 }
 
-/// The columns these records carry, in the order the table shows them.
-/// `named` are the query's own, else the usual ones.
 fn present_columns(records: &[Record], named: &[&'static str]) -> Vec<&'static str> {
     let columns = if named.is_empty() { &COLUMNS[..] } else { named };
     columns.iter().copied().filter(|c| records.iter().any(|r| shows(r, c))).collect()
 }
 
-/// For a terminal that follows links, the reference rides on the `documentation` cell instead of a column.
 fn shown_columns(records: &[Record], links: Links, named: &[&'static str]) -> Vec<&'static str> {
     let mut present = present_columns(records, named);
     if links.0 {
@@ -197,9 +184,6 @@ fn shown_columns(records: &[Record], links: Links, named: &[&'static str]) -> Ve
     present
 }
 
-/// RFC 4180: a field with a comma, quote or newline is quoted, and quotes inside are doubled.
-/// The columns a CSV or Markdown table carries: the text table's, and the `@ file:line:col` place.
-/// A table of columns the text table does not know (`compat`'s releases) carries its records' own, in their order.
 fn data_columns<'a>(records: &'a [Record], named: &[&'static str]) -> Vec<&'a str> {
     let mut present: Vec<&str> = present_columns(records, named);
     if present.is_empty() {
@@ -226,7 +210,7 @@ pub fn csv(records: &[Record], named: &[&'static str]) -> String {
     out
 }
 
-/// A GitHub-flavoured Markdown table. A pipe is escaped, and a backslash before one too (`\|`): it would unescape it.
+/// A GitHub-flavoured Markdown table. A backslash before a pipe is escaped too, or it would unescape the pipe.
 pub fn markdown(records: &[Record], named: &[&'static str]) -> String {
     let present = data_columns(records, named);
     if present.is_empty() {
@@ -242,10 +226,8 @@ pub fn markdown(records: &[Record], named: &[&'static str]) -> String {
     out
 }
 
-/// A record with the contexts it holds in, each with the error raised there.
 type Grouped = (Record, Vec<(String, Option<String>)>);
 
-/// Records that differ only in their contexts and the error raised there merge into one record with its contexts.
 fn by_context(records: &[Record]) -> Vec<Grouped> {
     let shared = |r: &Record| {
         let mut r = r.clone();
@@ -264,7 +246,6 @@ fn by_context(records: &[Record]) -> Vec<Grouped> {
             (_, None) => groups.push((record.clone(), Vec::new())),
         }
     }
-    // A context of its own is shown as the record's fields.
     groups
         .into_iter()
         .map(|(mut record, contexts)| {
@@ -283,7 +264,6 @@ fn by_context(records: &[Record]) -> Vec<Grouped> {
         .collect()
 }
 
-/// One block per record instead of a row, with nothing cut: the detail views, whose fields are too wide for a table.
 pub fn fields(records: &[Record], links: Links) -> String {
     let (mut out, records) = (String::new(), shown(records.to_vec()));
     for (index, (record, contexts)) in by_context(&records).iter().enumerate() {
@@ -296,8 +276,6 @@ pub fn fields(records: &[Record], links: Links) -> String {
             .iter()
             .copied()
             .filter(|c| *c != "name")
-            // `takes` carries it, since the two numbers only mean something
-            // side by side.
             .filter(|c| *c != "arity")
             .filter(|c| !(links.0 && *c == "reference"))
             .filter(|c| shows(record, c) || (*c == "context" && !contexts.is_empty()))
@@ -307,7 +285,6 @@ pub fn fields(records: &[Record], links: Links) -> String {
         let room = terminal_width().saturating_sub(indent).max(MIN_COLUMN);
         for column in present {
             if column == "context" && !contexts.is_empty() {
-                // Each context, and under it the first line of what it raises.
                 for (i, (context, error)) in contexts.iter().enumerate() {
                     let head = if i == 0 { column } else { "" };
                     for (line, part) in wrap(context, room).into_iter().enumerate() {
@@ -336,7 +313,6 @@ pub fn fields(records: &[Record], links: Links) -> String {
                 let shown = if line == 0 { linked(column, &part, record, links) } else { part };
                 match line {
                     0 => {
-                        // a detail view has no filter to name a field to: words, not `may_expand`
                         let head = column.replace('_', " ");
                         let _ = writeln!(out, "  {SECONDARY}{head:label$}{SECONDARY:#}  {style}{shown}{style:#}");
                     }
@@ -350,7 +326,6 @@ pub fn fields(records: &[Record], links: Links) -> String {
     out
 }
 
-/// The full path a record names, with its line, or the short name for a file not on this machine.
 fn path_of(record: &Record) -> String {
     let path = match record.get("path").and_then(Json::as_str) {
         Some(path) => std::fs::canonicalize(path).map(|p| p.display().to_string()).unwrap_or_else(|_| path.to_string()),
@@ -362,7 +337,6 @@ fn path_of(record: &Record) -> String {
     }
 }
 
-/// Breaks text into lines of at most `limit` columns, at a space if any, else inside a word.
 fn wrap(text: &str, limit: usize) -> Vec<String> {
     // Even a column narrower than one character must make progress: one character per line.
     let limit = limit.max(1);
@@ -376,7 +350,6 @@ fn wrap(text: &str, limit: usize) -> Vec<String> {
                 let used = width(&line) + usize::from(!line.is_empty());
                 match crate::util::split_at_width(word, limit.saturating_sub(used)) {
                     ("", _) if !line.is_empty() => lines.push(std::mem::take(&mut line)),
-                    // A character wider than the column gets a line of its own.
                     ("", _) => {
                         let mut rest = word.chars();
                         let first = rest.next().expect("a word wider than the column");
@@ -408,16 +381,11 @@ fn wrap(text: &str, limit: usize) -> Vec<String> {
     lines
 }
 
-/// Columns that repeat another or say least, in the order a narrow terminal
-/// gives them up.
 const DROP_FIRST: [&str; 11] =
     ["subject", "part_of", "arity", "takes", "package", "class", "by", "redefined", "context", "uses", "reference"];
 
-/// The width free text is squeezed to before a column is dropped instead.
 const READABLE: usize = 24;
 
-/// Drops [`DROP_FIRST`] columns, one at a time, until the rest fit with the
-/// free-text columns cut to [`READABLE`].
 fn drop_for_width(records: &[Record], present: &mut Vec<&'static str>, budget: usize) {
     let natural = |column: &str| {
         let cells = records.iter().filter_map(|r| r.get(column)).map(|v| width(&plain(v)));
@@ -433,11 +401,9 @@ fn drop_for_width(records: &[Record], present: &mut Vec<&'static str>, budget: u
     }
 }
 
-/// The rows a terminal shows of a long answer: a few screens.
 pub fn first_screens(mut records: Vec<Record>, hint: Option<String>) -> super::Output {
     let rows = terminal_size::terminal_size().map_or(40, |(_, terminal_size::Height(h))| usize::from(h).max(24));
     let more = records.len().saturating_sub(rows * 3);
-    // a few rows over are shown: the line saying they were left out would be as long
     if more <= rows / 2 {
         return match hint {
             Some(hint) => super::Output::Partial(records, hint),
@@ -477,7 +443,6 @@ pub fn table(records: &[Record], links: Links, named: &[&'static str]) -> String
     for (row, record) in rows.iter().zip(records) {
         for ((text, styled), slot) in row.iter().zip(&widths) {
             let cut = cell_cut(text, *slot);
-            // the last place it stands: a link names it in its address first
             let (before, after) = styled.rsplit_once(text.as_str()).unwrap_or_default();
             let pad = slot - width(&cut);
             let _ = write!(out, "{before}{cut}{after}{:pad$}  ", "");
@@ -491,7 +456,6 @@ pub fn table(records: &[Record], links: Links, named: &[&'static str]) -> String
     out
 }
 
-/// `text` within `limit` columns: a path loses its middle, so that the file it names stays, other text its end.
 fn cell_cut(text: &str, limit: usize) -> String {
     if width(text) <= limit || !text.contains('/') || text.contains(' ') || limit < MIN_COLUMN {
         return crate::util::elide(text, limit);
@@ -506,8 +470,6 @@ fn cell_cut(text: &str, limit: usize) -> String {
     format!("{head}…{tail}")
 }
 
-/// `file:line:col`, or just the file for a record with no place (a widened
-/// recursion, say, which has none).
 fn place_text(record: &Record) -> String {
     let file = field(record, "file");
     match record.get("line").and_then(Json::as_u64).filter(|line| *line > 0) {
@@ -522,10 +484,6 @@ fn place_key(record: &Record) -> (String, u64, u64) {
 
 pub(crate) use crate::util::plural;
 
-/// One finding, never cut: `place  severity  code  message`, wrapped at the
-/// terminal width rather than elided, with `fix: ...` indented below it when
-/// the rule suggests one.
-/// The shape the documentation gives a severity: ◆ error, ▲ warning, ● info, ✓ hint.
 fn severity_symbol(severity: &str) -> &'static str {
     match severity {
         "error" => "\u{25C6}",
@@ -535,15 +493,12 @@ fn severity_symbol(severity: &str) -> &'static str {
     }
 }
 
-/// The files findings point into, each read once, to show the line under a finding.
 #[derive(Default)]
 struct Sources {
     files: std::collections::HashMap<String, Option<Vec<Vec<u8>>>>,
 }
 
 impl Sources {
-    /// Line `line` of `path` as shown, and the character a [`shown`] column
-    /// stands on (0-based).
     fn line(&mut self, path: &str, line: u64, col: u64) -> Option<(String, usize)> {
         let lines = self.files.entry(path.to_string()).or_insert_with(|| {
             let bytes = crate::util::read_whole(path).ok()?;
@@ -556,8 +511,6 @@ impl Sources {
     }
 }
 
-/// How many characters from `col` (0-based) the finding marks: a control
-/// sequence, the finding's own name where it stands there, or one character.
 fn marked(line: &[char], col: usize, name: &str) -> usize {
     let rest = &line[col.min(line.len())..];
     let named: Vec<char> = name.chars().collect();
@@ -574,8 +527,6 @@ fn marked(line: &[char], col: usize, name: &str) -> usize {
     }
 }
 
-/// The source line under a finding, the marked part in the severity's color, with its number in a gutter:
-/// `  8 │ \foo`, then `    │ ^^^^`. A long line shows the part around the mark.
 fn snippet(out: &mut String, sources: &mut Sources, record: &Record, style: Style) -> Option<usize> {
     let path = record.get("path").and_then(Json::as_str)?;
     let number = record.get("line").and_then(Json::as_u64).filter(|n| *n > 0)?;
@@ -585,7 +536,6 @@ fn snippet(out: &mut String, sources: &mut Sources, record: &Record, style: Styl
     let len = marked(&chars, col, &field(record, "name"));
     let gutter = number.to_string().len();
     let room = terminal_width().saturating_sub(SNIPPET + gutter + 3).max(MIN_COLUMN * 4);
-    // The mark and what follows it get two thirds of the room, what is before it the rest.
     let [before, rest] = [&chars[..col], &chars[col..]].map(|part| part.iter().collect::<String>());
     let before = tail(&before, room - width(&rest).min(room - room / 3));
     let rest = crate::util::elide(&rest, room - width(&before));
@@ -601,12 +551,8 @@ fn snippet(out: &mut String, sources: &mut Sources, record: &Record, style: Styl
     Some(gutter)
 }
 
-/// Where a finding's source line starts.
 const SNIPPET: usize = 6;
 
-/// One finding under its rule: the place (dimmed) and the message, the
-/// source line it points at, and the fix (dimmed) with how
-/// `satex lint --fix` applies it.
 fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Links) {
     let message = field(record, "message");
     let place = place_text(record);
@@ -624,7 +570,6 @@ fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Link
         let at = format!("{}:{}:{}", plain(&place["file"]), place["line"], place["col"]);
         let _ = writeln!(out, "{:indent$}{SECONDARY}{note}: {at}{SECONDARY:#}", "");
     }
-    // The fix stands under the gutter's bar, or where the source line would.
     let bar = match snippet(out, sources, record, style) {
         Some(gutter) => SNIPPET + gutter + 1,
         None => SNIPPET,
@@ -649,12 +594,8 @@ fn finding(out: &mut String, sources: &mut Sources, record: &Record, links: Link
     }
 }
 
-/// How many findings one rule shows before the rest become a count. A rule firing on every quantity says the same
-/// thing each time; the places are for `--filter`.
 const SHOWN_PER_RULE: usize = 3;
 
-/// A section of findings, one heading per rule: its severity's shape, its
-/// code and count, then its findings.
 fn findings_section(
     out: &mut String,
     sources: &mut Sources,
@@ -681,7 +622,6 @@ fn findings_section(
         );
         let shown = if group { SHOWN_PER_RULE.min(rule.len()) } else { rule.len() };
         // An error unlike every one shown is never folded away: `raised-error` holds all of TeX's.
-        // Alike are messages that differ in quoted names and numbers only.
         let shape = |r: &&Record| {
             let message = field(r, "message");
             message.split('`').step_by(2).flat_map(str::chars).filter(|c| !c.is_ascii_digit()).collect::<String>()
@@ -703,8 +643,6 @@ fn findings_section(
     out.push('\n');
 }
 
-/// What the analysis could not resolve, one count per rule rather than per site: a widened recursion, a reached budget,
-/// or a finding the analysis may cause (an error on an approximated path, an absence in an unread part). Never a defect.
 fn precision_line(records: &[&Record]) -> String {
     let mut codes: Vec<String> = records.iter().map(|r| field(r, "code")).collect();
     codes.sort();
@@ -727,12 +665,10 @@ fn precision_line(records: &[&Record]) -> String {
     )
 }
 
-/// The counts in `parts` that are not zero, each in its color: `1 error, 2 warnings`.
 fn tally(parts: &[(usize, &str, Style)]) -> String {
     let parts: Vec<String> = parts
         .iter()
         .filter(|(n, ..)| *n > 0)
-        // the severity JSON calls `info` has no plural
         .map(|(n, word, style)| match *word {
             "info" => format!("{style}{n} {word}{style:#}"),
             _ => format!("{style}{}{style:#}", plural(*n, word)),
@@ -741,13 +677,10 @@ fn tally(parts: &[(usize, &str, Style)]) -> String {
     parts.join(&label(", "))
 }
 
-/// The rows that stand for `records` while the run goes on, on a terminal: the [`EARLY_SHOWN`] worst, and all of
-/// them while the listing is open. `waiting` are those the pass `pass` may still change.
 pub fn early_head(records: &[Record], waiting: &[Record], pass: u32) -> crate::util::progress::Headline {
     let short = early_line(records, waiting.len(), EARLY_SHOWN, "list");
     let mut full = early_line(records, waiting.len(), usize::MAX, "close");
     if !waiting.is_empty() {
-        // the same rows, under their own heading
         let rows = early_line(waiting, 0, usize::MAX, "close");
         let rows = rows.split_once('\n').map_or("", |r| r.1);
         let _ = write!(full, "\n  {}\n{rows}", label(&format!("waiting for pass {pass}:")));
@@ -755,8 +688,6 @@ pub fn early_head(records: &[Record], waiting: &[Record], pass: u32) -> crate::u
     crate::util::progress::Headline { short, full }
 }
 
-/// `  3 early findings: 1 error, 2 warnings · press l to list` and the `most` worst, one line each. With `waiting`
-/// ones the counts make room for theirs: the line fits 60 columns.
 fn early_line(records: &[Record], waiting: usize, most: usize, key: &str) -> String {
     let count = |level: &str| records.iter().filter(|r| r.get("severity").map(plain).as_deref() == Some(level)).count();
     let counts = tally(&[(count("error"), "error", ERROR), (count("warning"), "warning", WARNING)]);
@@ -779,11 +710,8 @@ fn early_line(records: &[Record], waiting: usize, most: usize, key: &str) -> Str
     terminal_safe(&out)
 }
 
-/// Findings the rows of a run going on name.
 const EARLY_SHOWN: usize = 3;
 
-/// A status line of the run for stderr: on a terminal without the `satex:` prefix and a margin
-/// like the rows of the progress, elsewhere as it is.
 pub fn report(line: &str) -> String {
     let line = &if line.starts_with("satex: ") { crate::util::message_text(line) } else { terminal_safe(line) };
     match (crate::util::progress::terminal(std::io::stderr()), line.strip_prefix("satex: ")) {
@@ -792,7 +720,6 @@ pub fn report(line: &str) -> String {
     }
 }
 
-/// `satex lint`'s text output: findings grouped by category, with build costs and unresolved cases kept apart.
 pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     let (hidden, records): (Vec<Record>, Vec<Record>) =
         shown(records.to_vec()).into_iter().partition(crate::linter::suppressed);
@@ -802,18 +729,15 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     let mut precision: Vec<&Record> = Vec::new();
     for record in records {
         match record.get("category").map(plain).as_deref() {
-            // the last line says it ([`lint_end`])
             _ if record.get("code").map(plain).as_deref() == Some(Code::PreambleUnknown.as_str()) => {}
             Some("performance") => performance.push(record),
-            // a precision error (a part never read) says the findings are not all: never withheld
+            // a part never read says the findings are not all: never withheld
             Some("precision") if record.get("severity").map(plain).as_deref() != Some("error") => {
                 precision.push(record)
             }
             _ => document.push(record),
         }
     }
-    // One section per category, most important first. Inside one: errors, then warnings, then notes, each rule in source
-    // order. The rule whose error comes first leads: the others may follow from it.
     let severity = |r: &Record| field(r, "severity");
     let weight = |r: &Record| match severity(r).as_str() {
         "error" => 0,
@@ -873,7 +797,6 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     let fixable = |applicability: &str| {
         records.iter().filter(|r| r.get("applicability").and_then(Json::as_str) == Some(applicability)).count()
     };
-    // `295 fixable (--fix, --unsafe-fixes)`
     let (safe, more) = (fixable("safe"), fixable("unsafe"));
     let keys = match (safe, more) {
         (_, 0) => "--fix",
@@ -887,7 +810,6 @@ pub fn lint(records: &[Record], links: Links, group: bool) -> String {
     out
 }
 
-/// How many security findings the document or its project hides, and which of them does.
 fn switched_off(hidden: &[Record]) -> Option<String> {
     let by = |who: &str| hidden.iter().any(|r| field(r, crate::linter::SUPPRESSED) == who);
     let who = match (by("document"), by("project")) {
@@ -901,7 +823,6 @@ fn switched_off(hidden: &[Record]) -> Option<String> {
     Some(format!("{} {is} switched off by {who}", plural(n, "security finding")))
 }
 
-/// What the document does beyond its own project, in one line for who did not write it, counted from the findings.
 fn reaches(findings: &[&Record]) -> Option<String> {
     let counted = |code: &str, says: &dyn Fn(usize) -> String| {
         let of = findings.iter().filter(|r| field(r, "code") == code).map(|r| field(r, "name"));
@@ -927,14 +848,10 @@ fn reaches(findings: &[&Record]) -> Option<String> {
     Some(format!("this document {}{and}{last}", first.join(", ")))
 }
 
-/// Whether stdout is a terminal: the findings and their summary get the look of the rows.
 fn on_terminal() -> bool {
     crate::util::progress::terminal(std::io::stdout())
 }
 
-/// Whether `lint`'s findings are all there is: `complete` when the run reached the end and the rules
-/// checked all they meant to (`records` has no gap of theirs), else which limit stopped it and where, or what
-/// it approximated or left unread.
 pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record]) -> String {
     let (weight, verdict) = verdict::coverage(analysis, unchecked(records), on_terminal());
     let style = match weight {
@@ -948,7 +865,6 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record
     }
 }
 
-/// The parts of the document the rules left unchecked: their `unread-document` gaps, not a hidden note.
 pub fn unchecked(records: &[Record]) -> usize {
     let gap = |r: &&Record| r.get("code").and_then(|v| v.as_str()) == Some(Code::UnreadDocument.as_str());
     records.iter().filter(gap).filter(|r| !crate::linter::suppressed(r)).count()
@@ -1034,8 +950,6 @@ pub fn summary(
         let _ = writeln!(out, "  {} {}", label("caches"), caches.join(", "));
     }
     if !analysis.package_caches.is_empty() {
-        // What became of each package in the end, grouped by that: a cache
-        // found stale and stored again counts as stored.
         let mut last: Vec<(&str, &str)> = Vec::new();
         for (name, _, state) in &analysis.package_caches {
             match last.iter_mut().find(|(n, _)| n == name) {
@@ -1128,16 +1042,10 @@ fn node(out: &mut String, node: &crate::queries::query::Node, prefix: &str, last
     }
 }
 
-/// The word a definition tag reads as in a sentence: LaTeX calls a macro a
-/// "command"; every other tag (`environment`, `switch`, `counter`,
-/// `length`, `option`, …) already reads as one, whatever the facts hand it.
 fn concept(tag: &str) -> &str {
     if tag == "macro" { "command" } else { tag }
 }
 
-/// "3 commands, 2 environments, 1 switch": what the document's own file
-/// defines, one clause per tag the facts recorded. Generic, so a tag with
-/// no word of its own still reads, pluralized plainly.
 fn defines_line(root: &crate::queries::query::Node) -> Option<String> {
     let parts: Vec<String> = root
         .provides
@@ -1146,12 +1054,9 @@ fn defines_line(root: &crate::queries::query::Node) -> Option<String> {
         .map(|(tag, names)| {
             let count = names.len();
             let word = concept(tag);
-            // Usage tags are recorded already plural.
             if matches!(word, "labels" | "references" | "citations" | "environments used") {
                 return format!("{count} {word}");
             }
-            // `plural`'s plain "+s" reads wrong for the two tags that need
-            // more than that.
             let irregular = match word {
                 "alias" => Some("aliases"),
                 "switch" => Some("switches"),
@@ -1166,9 +1071,6 @@ fn defines_line(root: &crate::queries::query::Node) -> Option<String> {
     (!parts.is_empty()).then(|| parts.join(", "))
 }
 
-/// How often the document's own environments (`root`'s `environment`
-/// provides) were actually opened in the main file, from the run's own
-/// `\begin{name}` occurrences, not a count of the definitions themselves.
 fn environment_uses_line(
     analysis: &crate::analysis::machine::Analysis,
     root: &crate::queries::query::Node,
@@ -1225,8 +1127,6 @@ fn contents(out: &mut String, node: &crate::queries::query::Node, prefix: &str, 
 const TIME_WIDTH: usize = 8 + 3;
 const TOKENS_WIDTH: usize = 9 + 7;
 
-/// The run's accounting as one JSON object, for `--stats-json`: what the
-/// benchmark page plots. Phase times are in milliseconds.
 pub fn stats_json(
     analysis: &crate::analysis::machine::Analysis,
     elapsed: std::time::Duration,
@@ -1242,7 +1142,6 @@ pub fn stats_json(
         .into_iter()
         .map(|(phase, took)| (phase.as_str().to_string(), Json::from((took.as_secs_f64() * 1e5).round() / 100.0)))
         .collect();
-    // Counts the segments reused whole, so partly reused ones count as rebuilt.
     let package_cache =
         |reused: bool| analysis.package_caches.iter().filter(|(_, _, state)| (state == "cached") == reused).count();
     serde_json::json!({
@@ -1274,9 +1173,8 @@ pub fn stats_json(
         },
         "exhausted": analysis.exhausted,
         "limits_hit": analysis.limits.len(),
-        // the limit that ended the run or the build early, as the last line of a lint names it
         "stopped": incomplete(analysis, unchecked),
-        // false: served from the stored run, whose per-line step counts and phases were not kept
+        // false for a stored run, which keeps no per-line step counts and phases
         "counted": analysis.hot.is_some(),
         "rules": crate::linter::rules().len(),
         "cache": {
@@ -1335,7 +1233,6 @@ pub fn timings(analysis: &crate::analysis::machine::Analysis, links: Links) -> S
         }
     }
 
-    // a file's name without its directory
     let base =
         |file| analysis.files.get(usize::from(file)).map_or("", |f| f.path.rsplit('/').next().unwrap_or_default());
     let sites = analysis.timings.top_sites(15);
@@ -1362,9 +1259,6 @@ pub fn timings(analysis: &crate::analysis::machine::Analysis, links: Links) -> S
     if rows.is_empty() {
         return out;
     }
-    // `flatten` folds repeat reads of a file, even under a different parent,
-    // into one line. A frame this run opened counts at least the token that
-    // finds its end, so zero tokens on `read` means no frame.
     let mut again: Vec<&str> = Vec::new();
     rows.retain(|(_, node)| {
         let repeat = node.tokens == 0 && matches!(node.status, "already-loaded" | "read");
@@ -1374,7 +1268,6 @@ pub fn timings(analysis: &crate::analysis::machine::Analysis, links: Links) -> S
         !repeat
     });
     let name_width = rows.iter().map(|(name, _)| width(name)).max().unwrap_or(0);
-    // Indent, name, time, tokens and the gutters between them, as the row is printed.
     let fixed = 2 + name_width + 1 + TIME_WIDTH + 2 + TOKENS_WIDTH + 2;
     let path_room = terminal_width().saturating_sub(fixed);
 
@@ -1435,8 +1328,6 @@ fn flatten<'a>(
     };
     rows.push((name, node));
     let inner = if root { String::new() } else { format!("{prefix}{}", if last { "   " } else { "│  " }) };
-    // A file read once is listed once. Repeats, in any order, are gathered
-    // into the row of the first of them.
     let mut shown: Vec<usize> = Vec::new();
     let mut repeats: Vec<&str> = Vec::new();
     for (i, child) in node.children.iter().enumerate() {
@@ -1467,7 +1358,6 @@ fn note(node: &crate::queries::query::Node) -> String {
     }
 }
 
-/// Why a file cost nothing: it was read before, or never read at all.
 fn why_empty(node: &crate::queries::query::Node) -> &'static str {
     match node.status {
         "already-loaded" => "read once, above",
@@ -1480,7 +1370,6 @@ fn why_empty(node: &crate::queries::query::Node) -> &'static str {
     }
 }
 
-/// `text` if it fits `limit` columns, else `…` and its end, which starts with no mark of a dropped character.
 fn tail(text: &str, limit: usize) -> String {
     if width(text) <= limit {
         return text.to_string();
@@ -1489,15 +1378,11 @@ fn tail(text: &str, limit: usize) -> String {
     format!("…{}", ends.find(|end| width(end) < limit).unwrap_or_default())
 }
 
-/// A path shown by its name and linked to the file itself, when the terminal
-/// takes links. The whole path otherwise.
 fn linked_file(path: &str, links: Links) -> String {
     let name = Path::new(path).file_name().and_then(|n| n.to_str()).unwrap_or(path);
     if links.0 { hyperlink(name, &file_url(path), links) } else { path.to_string() }
 }
 
-/// Where a tool outside satex looks for `path`: below the repository satex runs in (below the working
-/// directory outside one), `/` between folders. `None` for a file that is not there.
 fn repository_path(path: &str) -> Option<String> {
     static ROOT: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
     let root = ROOT.get_or_init(|| {
@@ -1515,7 +1400,6 @@ fn repository_path(path: &str) -> Option<String> {
     Some(parts.map(|c| c.as_os_str().to_string_lossy()).collect::<Vec<_>>().join("/"))
 }
 
-/// `path` as a SARIF `uri`: relative to the repository, else a `file://` URL.
 fn artifact_uri(path: &str) -> String {
     repository_path(path).map_or_else(|| file_url(path), |p| relative_uri(&p))
 }
@@ -1529,7 +1413,6 @@ fn relative_uri(path: &str) -> String {
 
 pub fn github(records: &[Record]) -> String {
     let mut out = String::new();
-    // the signs that end a command's text, and those that end one of its properties
     let data = |t: &str| t.replace('%', "%25").replace('\n', "%0A").replace('\r', "%0D");
     let property = |t: &str| data(t).replace(':', "%3A").replace(',', "%2C");
     for record in records {
@@ -1544,9 +1427,6 @@ pub fn github(records: &[Record]) -> String {
     out
 }
 
-/// `compact`: one line per finding, `file:line:col: severity code message`, nothing
-/// elided, so a pipe or a grep sees the whole message. Records without a
-/// message (not findings) keep the table.
 pub fn compact(records: &[Record], links: Links) -> String {
     if records.iter().any(|r| r.get("message").is_none()) {
         return table(records, links, &[]);
@@ -1560,9 +1440,7 @@ pub fn compact(records: &[Record], links: Links) -> String {
     out
 }
 
-/// Findings as TeX's own log reports them: a file frame `(./f.tex … )`,
-/// `! Package satex Error: …` with `l.⟨line⟩`, and `Package satex Warning:
-/// … on input line ⟨line⟩.` for the rest, which TeXstudio's log view reads.
+/// The form TeXstudio's log view reads.
 pub fn texlog(records: &[Record]) -> String {
     let mut out = String::new();
     let sources = crate::linter::fix::Sources::default();
@@ -1572,7 +1450,6 @@ pub fn texlog(records: &[Record]) -> String {
         let (path, code, message) = (text("path"), crate::linter::label(&text("code")), text("message"));
         // TeX opens a file as `(./name.tex`.
         let path = if path.starts_with(['/', '.']) { path } else { format!("./{path}") };
-        // TeX shows the line broken where it stopped: the read part after `l.⟨line⟩`, the rest below.
         let col = num(record, "col", 1).max(1) as usize - 1;
         let source = sources.get(&text("path")).map(|t| t.line(line as u32).trim_end().to_string()).unwrap_or_default();
         let cut = source.char_indices().nth(col).map_or(source.len(), |(i, _)| i);
@@ -1696,8 +1573,6 @@ fn sarif_rule(code: &str) -> Json {
     }
 }
 
-/// LSP severities (`DiagnosticSeverity`): 1 error, 2 warning, 3 information, 4 hint.
-/// A finding's severity as a CI annotation level: errors and warnings by name, else `other`.
 fn level(record: &Record, other: &'static str) -> &'static str {
     match record.get("severity").and_then(Json::as_str) {
         Some("error") => "error",
@@ -1706,10 +1581,7 @@ fn level(record: &Record, other: &'static str) -> &'static str {
     }
 }
 
-/// What the run could not follow, in a few lines: every cause with how often
-/// it happened and where it first did. `gaps.report: false` turns it off.
 pub fn gaps(analysis: &crate::analysis::machine::Analysis) -> String {
-    /// Enough to show the causes that matter without burying the answer.
     const SHOWN: usize = 5;
     let records = crate::queries::query::run(
         analysis,
@@ -1737,7 +1609,6 @@ pub fn heading(text: &str) -> String {
     format!("{STRONG}{text}{STRONG:#}")
 }
 
-/// A line under a table naming what it leaves out.
 pub fn footer(text: &str) -> String {
     label(&format!("  {text}"))
 }
@@ -1754,8 +1625,6 @@ pub fn good(text: &str) -> String {
     format!("{SUCCESS}{text}{SUCCESS:#}")
 }
 
-/// Colors one `--stats`/`-v` status line (cache, stats, hotspot, limit),
-/// keeping its text. `anstream` drops the codes where color is off.
 pub fn status(line: &str) -> String {
     let (lead, body) = line.split_at(line.len() - line.trim_start().len());
     let colored = if let Some(rest) = body.strip_prefix("satex: ") {
@@ -1808,7 +1677,6 @@ mod tests {
     use super::*;
     use crate::queries::published::fix_all;
 
-    /// Bug pinned: at 60 columns the headline of a run going on was cut inside a word.
     #[test]
     fn the_early_headline_fits_60_columns() {
         let finding = |severity: &str| {
@@ -1823,8 +1691,6 @@ mod tests {
         }
     }
 
-    /// A name or a file keeps room to be read when the row is too wide: only free text shrinks to a
-    /// stub. Pins `\c_sys_…` for a long name beside a wide body.
     #[test]
     fn identifying_columns_keep_room_when_text_shrinks() {
         let columns = ["name", "body", "file"];
@@ -1836,9 +1702,7 @@ mod tests {
         assert_eq!(widths, [24, MIN_COLUMN, 14]);
     }
 
-    /// A query over a big document returns millions of records: `shown` moves them on, it does
-    /// not copy them (a copy beside the table and its text put `query definitions` of a 100-page
-    /// thesis past 9 GB). Pinned by the text buffers keeping their address.
+    /// `query definitions` returns millions of records, so `shown` moves them. A copy took a 100-page thesis past 9 GB.
     #[test]
     fn shown_moves_records_instead_of_copying_them() {
         let records: Vec<Record> = (0..3)
@@ -1849,8 +1713,6 @@ mod tests {
         assert_eq!(at(&shown(records)), before);
     }
 
-    /// `compact` is one whole line per finding. Bug pinned: it was the wide table, which cut
-    /// the message to 24 characters even into a pipe.
     #[test]
     fn compact_keeps_the_whole_message_on_one_line() {
         let record = |v: serde_json::Value| v.as_object().unwrap().clone();
@@ -1862,7 +1724,6 @@ mod tests {
         assert_eq!(text, format!("a.tex:5:1: error raised-error {long}\n"));
     }
 
-    /// SARIF counts lines from 1, and a `:` before the first `/` would read as a scheme.
     #[test]
     fn sarif_has_no_line_0_and_no_colon_scheme() {
         let v = serde_json::json!({ "path": "s:ub/a.tex", "line": 0, "col": 0, "code": "C079", "message": "m" });
@@ -1908,7 +1769,6 @@ mod tests {
         }
     }
 
-    /// A fix of `rule` in `category` at line 0, columns `from..to`.
     fn fix(rule: &str, category: &str, from: u64, to: u64, safe: bool) -> Json {
         let pos = |c: u64| serde_json::json!({ "line": 0, "character": c });
         serde_json::json!({
@@ -1918,8 +1778,6 @@ mod tests {
         })
     }
 
-    /// A fix-all is one round of `satex lint --fix`: an overlapping fix waits for the next round,
-    /// and the title and count name only the fixes the edit applies (c5-17 said 5 and applied 4).
     #[test]
     fn fix_all_scopes_rule_category_and_file_and_drops_overlaps() {
         let actions = [
@@ -1947,8 +1805,6 @@ mod tests {
         assert!(scope("rule", "b", false).is_none(), "one fix needs no fix-all");
     }
 
-    /// A fix of several edits goes in whole or waits whole: half a fix (a load without the
-    /// command it serves) is a broken document.
     #[test]
     fn fix_all_never_applies_part_of_a_fix() {
         let mut two = fix("a", "style", 0, 2, true);
@@ -1970,7 +1826,6 @@ mod tests {
         assert!(line.contains("2 commands"), "{line}");
         assert!(line.contains("1 environment"), "{line}");
         assert!(line.contains("1 switch"), "{line}");
-        // A tag this has no special word for still reads, plainly pluralized.
         assert!(line.contains("1 bespoke"), "{line}");
     }
 
@@ -2030,13 +1885,10 @@ mod tests {
         assert!(out.contains("correctness (2)"));
         assert!(out.contains("style (1)"));
         assert!(out.contains("performance (1)"));
-        // Errors before warnings, categories in their order.
         let at = |code: &str| out.find(code).unwrap_or(usize::MAX);
         assert!(at("some-code") < at("other-code") && at("other-code") < at("style-code"));
         assert!(at("style-code") < at("perf-code"));
         assert!(out.contains("precision"));
-        // wrapped, not cut: no ellipsis, and the tail of the long message
-        // still shows up somewhere in the output.
         assert!(!out.contains('…'));
         assert!(out.contains(&long_message[long_message.len() - 10..]));
         assert!(
@@ -2063,11 +1915,9 @@ mod tests {
         let ours = format!("{STRONG}x{STRONG:#} \x1b]8;;file:///a.tex\x1b\\a.tex\x1b]8;;\x1b\\\n\tz");
         assert_eq!(terminal_safe(&ours), ours);
         assert_eq!(terminal_safe("a\x1b]0;title\x07b\x1b[2Jc\rd"), "a\u{FFFD}]0;title\u{FFFD}b\u{FFFD}[2Jc\u{FFFD}d");
-        // C1: U+009B alone is `ESC [`
         assert_eq!(terminal_safe("a\u{9b}2Jb\u{80}\u{9f}"), "a\u{FFFD}2Jb\u{FFFD}\u{FFFD}");
     }
 
-    /// Text without its terminal styles.
     fn unstyled(text: &str) -> String {
         let mut out = String::new();
         let mut chars = text.chars();
@@ -2106,7 +1956,6 @@ mod tests {
         anstream::adapter::strip_str(text).to_string()
     }
 
-    /// A row exactly as wide as the terminal is printed whole: its place counts without its colors.
     #[test]
     fn a_row_that_fits_is_not_cut() {
         let name = "x".repeat(READABLE);
@@ -2119,7 +1968,6 @@ mod tests {
         assert!(!out.contains('…'), "{} columns:\n{out}", terminal_width());
     }
 
-    /// A cut cell of wide characters is padded to its column, so the places behind the rows line up.
     #[test]
     fn cut_wide_cells_stay_aligned() {
         let long = terminal_width();
@@ -2130,7 +1978,6 @@ mod tests {
         assert!(places.iter().all(|p| *p == places[0]), "{places:?}\n{out}");
     }
 
-    /// Cutting a linked file name cuts what is shown, not the address it links to.
     #[test]
     fn a_cut_file_link_keeps_its_target() {
         let file = format!("{}.tex", "c".repeat(terminal_width()));
@@ -2141,8 +1988,6 @@ mod tests {
         assert!(visible(&out).contains('…'), "{out:?}");
     }
 
-    /// The source line under a finding fits the terminal, with its ellipses and with wide characters, and the
-    /// carets stand under the mark wherever it is.
     #[test]
     fn a_source_line_fits_the_terminal_around_the_mark() {
         let long = terminal_width() * 3;
@@ -2163,7 +2008,6 @@ mod tests {
         }
     }
 
-    /// Every cut counts what the terminal shows: an emoji's selector makes it wide, an accent of its own adds nothing.
     #[test]
     fn cuts_count_marks_with_their_character() {
         let emoji = "\u{26a0}\u{fe0f}".repeat(10);

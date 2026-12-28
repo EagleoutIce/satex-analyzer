@@ -1,5 +1,4 @@
-//! The analysis core of [SaTeX](https://eagleoutice.github.io/satex-analyzer/): the TeX engine, the abstract
-//! interpreter, its caches and what it knows of projects and installations.
+//! The analysis core of [SaTeX](https://eagleoutice.github.io/satex-analyzer/).
 
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 

@@ -6,7 +6,6 @@ use crate::queries::query::{Filter, Record};
 use satex_reports::linter as given;
 pub use satex_reports::linter::*;
 
-/// The ways into the linter for a program that never called [`install`]: each brings the rules along.
 macro_rules! with_rules {
     ($of:ident: $($(#[$doc:meta])* fn $name:ident($($arg:ident: $ty:ty),* $(,)?) -> $out:ty;)*) => {$(
         $(#[$doc])*
@@ -53,7 +52,6 @@ pub mod typography;
 pub mod units;
 pub mod xref;
 
-/// Every rule, in the order of a report.
 static RULES: &[&[Rule]] = &[
     correctness::RULES,
     expl3::RULES,
@@ -92,21 +90,17 @@ static RULES: &[&[Rule]] = &[
     texlive::RULES,
 ];
 
-/// Whether a prefix's finding of `code` may be shown to who is never told it was taken back.
 pub fn certain(code: Code) -> bool {
     settled(code) || code.meaning().placed
 }
 
-/// Gives this process its rules.
 pub fn install() {
     satex_reports::linter::install(Rules { lists: RULES });
 }
 
 with_rules! { given:
-    /// Every rule.
     fn all() -> impl Iterator<Item = &'static Rule>;
     fn explanation(code: &str) -> Option<&'static Rule>;
-    /// The findings of a finished run.
     fn lint(analysis: &Analysis) -> Vec<Record>;
     fn lint_products(analysis: &Analysis, source: &str, filter: &Filter) -> Vec<Record>;
     fn lint_settled(analysis: &Analysis) -> Vec<Record>;
@@ -117,7 +111,6 @@ with_rules! { given:
     fn rules() -> Vec<Record>;
 }
 
-/// [`satex_reports::linter::apply`], with the rules.
 pub mod apply {
     use super::{Analysis, Record};
     use crate::project::config::Config;
@@ -130,7 +123,6 @@ pub mod apply {
     }
 }
 
-/// [`satex_reports::linter::early`], with the rules.
 pub mod early {
     use super::{Analysis, Record};
     use crate::project::config::Config;
@@ -142,7 +134,6 @@ pub mod early {
     }
 }
 
-/// [`satex_reports::linter::chktex`], with the rules.
 pub mod chktex {
     use super::{Record, Rule};
     use satex_reports::linter::chktex as given;
@@ -157,8 +148,6 @@ pub mod chktex {
 #[cfg(test)]
 mod tests {
     use crate::analysis::facts::Code;
-    /// A bug in one rule must not cost the user every other finding. The rule's findings up to the
-    /// panic stand, and one finding of the gap rule names the rule and the place of the bug.
     #[test]
     fn a_rule_s_bug_is_one_finding() {
         use super::*;
@@ -198,7 +187,6 @@ mod tests {
         assert!(said[1].1.contains(file!()), "the bug's place is named: {said:?}");
     }
 
-    /// What only a rule can mean is declared on rules' codes alone.
     #[test]
     fn early_tier_names_rules() {
         super::install();
@@ -256,11 +244,7 @@ mod tests {
         }
     }
 
-    /// Whether `literal` joins clauses with `;` or `—`, outside its code
-    /// spans, HTML entities and indented code lines. A lone `—` is a
-    /// table's empty cell, not prose.
     fn joins_clauses(literal: &str) -> bool {
-        // a mark alone is code that looks for it
         if matches!(literal, "—" | ";") {
             return false;
         }
@@ -283,9 +267,6 @@ mod tests {
             })
     }
 
-    /// Every rule and query says the release that first had it, as
-    /// `major.minor.patch`, and none is newer than the next release (the
-    /// crate's version, or its next patch while that one is out).
     #[test]
     fn every_rule_and_query_has_a_valid_since() {
         super::install();
@@ -303,10 +284,6 @@ mod tests {
         }
     }
 
-    /// What satex says is short sentences: no string literal outside
-    /// tests joins clauses with `;` or `—`. A literal that is code, not
-    /// prose, says so in a `// not prose` comment on its line or the one
-    /// above.
     #[test]
     fn no_message_joins_clauses() {
         let root = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");

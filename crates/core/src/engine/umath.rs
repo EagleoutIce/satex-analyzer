@@ -1,8 +1,5 @@
-//! LuaTeX's math parameters (LuaTeX manual, "Math parameters"; texmath.h, mlist.c
-//! `fixup_math_parameters`): `\Umath⟨name⟩⟨style⟩`, the dimensions a formula is set with, per
-//! style. A math font given to a family snapshots its own into them, an assignment replaces one,
-//! both inside the group. The other engines read the same values off the fonts of families 2 and
-//! 3 as they set a formula (tex.web §§ 700-701): [`Machine::math_param`] answers for both.
+//! LuaTeX's `\Umath` parameters (LuaTeX manual, "Math parameters"). The other engines read the same values off the
+//! fonts of families 2 and 3: [`Machine::math_param`] answers for both.
 
 use crate::analysis::machine::Machine;
 use crate::code::Code;
@@ -13,7 +10,6 @@ use crate::engine::tex::{RegKind, Span};
 use crate::engine::value::{Glue, MAX_DIMEN, Scaled, Value};
 pub use satex_tex::engine::umath::*;
 
-/// The level of parameter `p` as an internal quantity.
 pub(crate) fn level(p: u8) -> RegKind {
     match usize::from(p) {
         p if p == MathParam::DegreeRaise as usize => RegKind::Count,
@@ -22,38 +18,31 @@ pub(crate) fn level(p: u8) -> RegKind {
     }
 }
 
-/// What a parameter no font and no assignment set reads as (texmath.h
-/// `undefined_math_parameter`).
 const UNSET: Scaled = MAX_DIMEN;
 
 const STYLES: u8 = 8;
 
 const TEXT: u8 = 2;
 
-/// How many parameters make an old math font of family 2 and 3 (tex.web §§ 700-701).
+/// tex.web §§ 700-701
 const SY_PARAMS: i64 = 22;
 
 const EX_PARAMS: i64 = 13;
 
-/// LuaTeX's number of a style: display 0, text 2, script 4, scriptscript 6, one more where
-/// cramped. [`crate::engine::mode::Natural`] counts from text style, `display` apart.
+/// LuaTeX's style numbers: display 0, text 2, script 4, scriptscript 6, one more where cramped.
 pub(crate) fn style_number(style: u8, display: bool) -> u8 {
     if display { style & 1 } else { style + TEXT }
 }
 
-/// The math size of style `style` (0 text, 1 script, 2 scriptscript).
 fn size_of(style: u8) -> u8 {
     (style / 2).max(1) - 1
 }
 
-/// The plain style of the size of `style`: text, script or scriptscript.
 pub(crate) fn size_style(style: u8) -> u8 {
     (style & !1).max(TEXT)
 }
 
 impl Machine<'_> {
-    /// Parameter `p` in `style`, as a formula is set with it. `None`: not known, or an unset one,
-    /// for which the engine falls back.
     pub(crate) fn math_param(&mut self, p: MathParam, style: u8) -> Option<Scaled> {
         let value = if self.out.plugins.engine.has_luatex() {
             self.math_param_value(p as u8, style)
@@ -63,7 +52,6 @@ impl Machine<'_> {
         value.as_dimen().or(value.as_int()).filter(|&v| v != UNSET)
     }
 
-    /// Whether a parameter old math fonts leave unset has a value, known or not.
     pub(crate) fn math_param_given(&mut self, p: MathParam, style: u8) -> bool {
         self.out.plugins.engine.has_luatex() && self.math_param_value(p as u8, style) != Value::Dimen(UNSET)
     }
@@ -72,7 +60,6 @@ impl Machine<'_> {
         format!("umath.{p}.{style}")
     }
 
-    /// What `\Umath…⟨style⟩` reads.
     pub(crate) fn math_param_value(&mut self, p: u8, style: u8) -> Value {
         if self.engine_unpinned("umath.") {
             return Value::Unknown;
@@ -97,7 +84,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The glue between atoms of types `left` and `right` in `style`: `None` for none at all.
     pub(crate) fn atom_space(&mut self, left: u8, right: u8, style: u8) -> Option<Value> {
         if self.out.plugins.engine.has_luatex() {
             let value = self.math_param_value(spacing(left, right), style);
@@ -111,8 +97,6 @@ impl Machine<'_> {
         Some(self.formula_param(name, read).unwrap_or(Value::Unknown))
     }
 
-    /// `\displaystyle` and its kin, read without expansion (scanning.c `scan_math_style`);
-    /// `None` where the token may be one of several.
     pub(crate) fn scan_math_style(&mut self, span: Span) -> Option<u8> {
         let token = self.next_token()?;
         let meaning = token.cs().or_else(|| self.active_cs(token)).map(|sym| self.env.meaning(sym));
@@ -128,7 +112,6 @@ impl Machine<'_> {
         }
     }
 
-    /// `\Umath…⟨style⟩⟨optional =⟩⟨dimension, number or muglue⟩`.
     pub(crate) fn assign_math_param(&mut self, p: u8, span: Span) {
         let style = self.scan_math_style(span);
         self.scan_optional_equals();
@@ -142,15 +125,11 @@ impl Machine<'_> {
             Some(s) => self.set_engine(&Self::math_param_key(p, s), value.unwrap_or(Value::Unknown), global),
             None => self.weaken_engine("umath.", global),
         }
-        // A formula is set as it ends, with what holds then: its atoms so far used the old value.
         if self.mode.meets(Modes::ANY_MATH) {
             *self.natural = None;
         }
     }
 
-    /// `\textfont`, `\scriptfont` or `\scriptscriptfont` (`size` 0 to 2) gave `family` a font:
-    /// a math font's dimensions become the parameters of the size's styles
-    /// (mlist.c `fixup_math_parameters`).
     pub(crate) fn fixup_math_params(&mut self, size: u8, family: Option<i64>, font: Option<u32>, global: bool) {
         let (Some(family), Some(font)) = (family, font) else { return self.weaken_engine("umath.", global) };
         let styles = if size == 0 { 0..4 } else { 2 * size + TEXT..2 * size + TEXT + 2 };
@@ -201,11 +180,9 @@ impl Machine<'_> {
                 Tfm::Unset => false,
             };
             let styles = match (rule, size) {
-                // The font below a size's gives the drops of that size's styles.
                 (Tfm::Drop(_), 0) => 0..0,
                 (Tfm::Drop(_), 1) => 0..4,
                 (Tfm::Drop(_), _) => 4..STYLES,
-                // "The display-size radical_vgap is done twice."
                 (Tfm::RadicalGap, 0) if family == 2 => 0..TEXT,
                 _ if !here => 0..0,
                 _ => styles.clone(),
@@ -225,8 +202,6 @@ impl Machine<'_> {
         self.set_engine(&Self::math_param_key(p as u8, style), value, global);
     }
 
-    /// The `MATH` table of a font luaotfload makes a math font: only one asked for with
-    /// `script=math` is. `Some(None)`: none. `None`: not known.
     fn opentype_math(&mut self, font: u32) -> Option<Option<std::rc::Rc<crate::engine::otf::CharMap>>> {
         if !self.font_native(font)? {
             return Some(None);
@@ -239,12 +214,11 @@ impl Machine<'_> {
         Some(map.math.is_some().then_some(map))
     }
 
-    /// The value by the fonts families 2 and 3 have now (tex.web §§ 700-701, 737-759).
+    /// tex.web §§ 700-701, 737-759
     fn tfm_math_param(&mut self, rule: Tfm, style: u8) -> Option<Value> {
         let size = size_of(style);
         let display = style < TEXT;
         let by = self.size_font(size);
-        // Without a family 3 LuaTeX reads past the null font's parameters.
         let extension = self.family_font(by, 3).is_some_and(|f| f != 0);
         let mut dimen = |family: i64, size: u8, k: u32| {
             let by = self.size_font(size);
@@ -280,9 +254,6 @@ impl Machine<'_> {
         }))
     }
 
-    /// `\scriptspace`, in LuaTeX the `\Umathspaceafterscript` of the style: the first formula
-    /// sets it to `\scriptspace` for good unless it was given (mlist.c
-    /// `finalize_math_parameters`).
     pub(crate) fn script_space(&mut self, style: u8) -> Dim {
         if self.out.plugins.engine.has_luatex() {
             match self.math_param_value(MathParam::SpaceAfterScript as u8, style) {
@@ -293,7 +264,6 @@ impl Machine<'_> {
         self.formula_param("scriptspace", Self::dimen_parameter).unwrap_or(Dim::ANY)
     }
 
-    /// A formula that holds something ends: its own `\scriptspace` counts, before the group does.
     pub(crate) fn fix_script_space(&mut self) {
         let p = MathParam::SpaceAfterScript as u8;
         if !self.out.plugins.engine.has_luatex() || self.natural.is_some_and(|n| n.tail[0] == Last::Empty) {

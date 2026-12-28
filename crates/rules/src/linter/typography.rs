@@ -89,13 +89,10 @@ Fix by loading `\\usepackage{microtype}`.",
     },
 ];
 
-/// The characters a document set in one NFSS shape: where the first one stands, and the lines they cover.
-/// No message counts them: said while the run reads on, a total would be taken back.
 #[derive(Default)]
 struct Set {
     first: Option<Span>,
     lines: HashSet<(FileId, u32)>,
-    /// Whether one of them was set in the kernel's roman family.
     kernel_roman: bool,
 }
 
@@ -110,7 +107,6 @@ fn set_in(report: &Report, view: &View, encoding: &str, family: Option<&str>) ->
         if &*font.encoding != encoding || family.is_some_and(|want| &*font.family != want) {
             continue;
         }
-        // An undecided path never proves what the reader gets.
         for span in run
             .at
             .filter(|i| view.char_at(*i) != Some(' ') && view.certain(*i) && view.is_ours(*i))
@@ -136,14 +132,12 @@ fn ot1_font_encoding(report: &mut Report) {
     else {
         return;
     };
-    // Only an accent standing where OT1 text stands is one OT1 had to build.
     let accents: Vec<_> = occurrences
         .iter_from(start)
         .filter(|o| o.kind == OccKind::Accent && ot1.lines.contains(&(o.span.file, o.span.line)))
         .collect();
     let Some(accent) = accents.first() else { return };
     let span = document_start(analysis).unwrap_or(first);
-    // an accent in an argument stands at the command that sets it: the letter written after that
     let letter = report.edits().text(accent.span.file).and_then(|(_, text)| {
         let line = text.columns(accent.span.line);
         let built = |i: &usize| match line.get(*i) {
@@ -178,7 +172,6 @@ fn ot1_font_encoding(report: &mut Report) {
 
 fn computer_modern_in_t1(report: &mut Report) {
     let analysis = report.analysis;
-    // Once lmodern is loaded, offering it again only hands `duplicate-package` a finding.
     if crate::linter::shared::loaded(analysis, "lmodern") {
         return;
     }
@@ -205,7 +198,6 @@ fn microtype_available(report: &mut Report) {
     else {
         return;
     };
-    // Either feature on (microtype or by hand) is enough, and so is an undecided value.
     let off = |name: &str| analysis.interner.lookup(name).is_none_or(|sym| analysis.env.value(sym).as_int() == Some(0));
     let justified = analysis.facts.text.justified(|i| !report.text().code(i)) as u64;
     if !(off(protrude) && off(adjust)) || justified < analysis.settings.lints.microtype_available.characters {
@@ -216,7 +208,6 @@ fn microtype_available(report: &mut Report) {
         "microtype is not loaded. Under {} it evens out the spacing and line breaks of the justified text",
         plugins.engine.as_str()
     );
-    // What a stopped run did not read may switch either on, and sets more text.
     if let Some(note) = report.unloaded("switched on") {
         return report.add_held(span, "microtype", message, &note);
     }

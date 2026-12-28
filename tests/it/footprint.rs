@@ -1,6 +1,5 @@
 //! Footprints: what loading a package or class file read and wrote, noted by the run itself
-//! (`satex::analysis::footprint`). The fixture packages under `tests/fixtures/pkg` hold one
-//! line per class of write, read and mention.
+//! (`satex::analysis::footprint`).
 
 use std::path::{Path, PathBuf};
 
@@ -8,7 +7,6 @@ use satex::analysis::footprint::{Footprint, Guard};
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Cache, Config};
 
-/// A project holding the fixture packages, with its own cache next to a seeded kernel.
 fn project(name: &str) -> PathBuf {
     let dir = crate::support::tmp_root().join(format!("satex-footprint-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -28,7 +26,6 @@ fn config(dir: &Path) -> Config {
     }
 }
 
-/// The run of a document that loads `packages`, in this order.
 fn loading(dir: &Path, packages: &[&str], cfg: &Config) -> Analysis {
     let uses: String = packages.iter().map(|p| format!("\\usepackage{{{p}}}\n")).collect();
     let source = format!("\\documentclass{{article}}\n{uses}\\begin{{document}}\nx\n\\end{{document}}\n");
@@ -41,13 +38,11 @@ fn footprint(a: &Analysis, package: &str) -> Footprint {
     Footprint::of(a, Footprint::file(a, package).unwrap_or_else(|| panic!("{package} was loaded")))
 }
 
-/// The footprint of one fixture loaded by a document.
 fn of(name: &str, package: &str) -> Footprint {
     let dir = project(name);
     footprint(&loading(&dir, &[package], &config(&dir)), package)
 }
 
-/// What two footprints differ in, entry by entry.
 fn differences(a: &Footprint, b: &Footprint) -> String {
     let rows = |f: &Footprint| {
         let mut rows: Vec<String> = f.writes.iter().map(|w| format!("{w:?}")).collect();
@@ -71,11 +66,6 @@ fn read<'a>(f: &'a Footprint, name: &str) -> Option<&'a satex::analysis::footpri
     f.reads.as_ref()?.iter().find(|(n, _)| n == name).map(|(_, parts)| parts)
 }
 
-/// Whether two packages clash on a name depends on what each knew of it when it wrote
-/// it. `\def` knows nothing (the last load wins), `\newcommand` and `\providecommand` asked whether
-/// it was defined (one errors, one skips), a `\let\old\x` before `\def\x` read its text (a patch).
-/// The run notes this itself. Bug class pinned: the class was guessed from the defining command's
-/// spelling (`by.starts_with("new")`), which no user-defined definer has.
 #[test]
 fn a_write_is_classed_by_what_the_file_had_read_of_the_name() {
     if !crate::support::installed() {
@@ -87,7 +77,6 @@ fn a_write_is_classed_by_what_the_file_had_read_of_the_name() {
     assert_eq!(guard(&f, "fpwprovide"), Some(Guard::Test));
     assert_eq!(guard(&f, "textbf"), Some(Guard::Text));
     assert_eq!(guard(&f, "fpwold"), Some(Guard::Blind));
-    // a run of the same definer: each asks about its own name, none is classed by another's read
     for name in ["fpwa", "fpwb", "fpwc", "fpwd", "fpwe", "fpwf", "fpwg", "fpwh"] {
         assert_eq!(guard(&f, name), Some(Guard::Test), "{name}");
     }
@@ -96,9 +85,6 @@ fn a_write_is_classed_by_what_the_file_had_read_of_the_name() {
     assert!(f.settled);
 }
 
-/// An assignment changes a value, not what the name is. `\parindent=0pt` writes the
-/// value blindly, and `\ifdim\parskip>0pt` reads a value the package never writes: another
-/// package that sets `\parskip` before this one changes what it does.
 #[test]
 fn values_assigned_and_tested_are_writes_and_reads_of_the_value() {
     if !crate::support::installed() {
@@ -111,9 +97,6 @@ fn values_assigned_and_tested_are_writes_and_reads_of_the_value() {
     assert!(guard(&f, "parskip").is_none());
 }
 
-/// Code a package defers runs after its load, in a state the load never saw. Its
-/// write is known (the definition stands in the package's lines), what it had read is not.
-/// A generic `cmd` hook rewrites the command it hooks: that is a write of `\footnote`.
 #[test]
 fn a_deferred_write_and_a_hooked_command_are_writes_made_later() {
     if !crate::support::installed() {
@@ -124,14 +107,9 @@ fn a_deferred_write_and_a_hooked_command_are_writes_made_later() {
     for name in ["fpwhelper", "fpwhooked", "fpwundefinedhelper", "textit"] {
         assert!(f.mentions.iter().any(|m| m == name), "{name} is mentioned: {:?}", f.mentions);
     }
-    // its own names are no mentions, and the kernel's code that ran for it is not its text
     assert!(!f.mentions.iter().any(|m| m == "fpwold" || m == "fpwblind" || m.contains('@')), "{:?}", f.mentions);
 }
 
-/// `\ProcessOptions` makes every declared option `\relax`, so the end state has none.
-/// The footprint lists what the file declared. An allocated register is counted and is no name:
-/// its number differs in every document. Bug pinned: the TeX Live index held no option at all
-/// and listed `\count286` as a name two packages both define.
 #[test]
 fn options_survive_their_processing_and_allocation_slots_are_no_names() {
     if !crate::support::installed() {
@@ -147,9 +125,6 @@ fn options_survive_their_processing_and_allocation_slots_are_no_names() {
     assert!(!f.reads.iter().flatten().any(|(name, _)| odd(name)));
 }
 
-/// What a package asks about another is a read of the name that says it is loaded
-/// (`\ver@fpwrites.sty`): its footprint holds only beside the same answer. A local definition
-/// inside a group is gone at the group's end, so a test after it reads what was there before.
 #[test]
 fn reads_of_names_the_file_never_writes_and_its_loads() {
     if !crate::support::installed() {
@@ -164,16 +139,12 @@ fn reads_of_names_the_file_never_writes_and_its_loads() {
     let loads: Vec<_> = f.loads.iter().map(|l| (l.name.as_str(), l.options.join(","))).collect();
     assert_eq!(loads, [("fpinner", "deep".to_string())]);
     assert!(!f.catcodes.is_empty(), "the active bar is a category code it leaves");
-    // the file loaded inside has its own footprint, and its names are not this file's
     assert!(guard(&f, "fpinner").is_none());
     let inner = of("reads-inner", "fpinner");
     assert_eq!(guard(&inner, "fpinner"), Some(Guard::Test));
     assert_eq!(inner.options, ["deep"]);
 }
 
-/// A cache must not change an answer. A served load hands back the record its read
-/// noted, also for a file loaded inside another, whose line a later run stores as one segment
-/// with the load.
 #[test]
 fn a_cold_run_and_served_runs_give_the_same_footprint() {
     if !crate::support::installed() {
@@ -193,11 +164,8 @@ fn a_cold_run_and_served_runs_give_the_same_footprint() {
     }
 }
 
-/// What a package reads does not depend on whether a cache was on.
-/// RED (tests/known-red.txt): a call replayed from its summary ([`satex::analysis::machine`]'s
-/// kept effects) notes the reads the call made as reads of the text, and none of its tests. A run
-/// that records a package cache replays fewer calls, so the two differ in the kernel's names
-/// (`\@pkgextension` compared by `\ifx`: a test in one, a text read in the other).
+/// RED (tests/known-red.txt): a call replayed from its summary notes the reads as reads of the text, and none of its
+/// tests.
 #[test]
 fn a_run_without_a_package_cache_gives_the_same_footprint() {
     if !crate::support::installed() {
@@ -212,8 +180,6 @@ fn a_run_without_a_package_cache_gives_the_same_footprint() {
     assert!(cold == uncached, "{}", differences(&cold, &uncached));
 }
 
-/// `satex lint mypkg.sty` runs the file alone, in a document made for it. An author
-/// must get the footprint a user's document gives the package.
 #[test]
 fn a_package_alone_has_the_footprint_it_has_in_a_document_that_loads_only_it() {
     if !crate::support::installed() {
@@ -226,9 +192,6 @@ fn a_package_alone_has_the_footprint_it_has_in_a_document_that_loads_only_it() {
         let source = std::fs::read_to_string(&path).expect("the fixture");
         let alone = Machine::analyze(&source, Some(&path), &cfg);
         let loaded = footprint(&loading(&dir, &[package], &cfg), package);
-        // What the kernel's code reads and keeps for the file (`\@currext`) depends on the state
-        // the load begins in, and alone no class was loaded: the names compared are those the
-        // file's lines spell.
         let spelled = |f: Footprint| {
             let own = |name: &str| source.contains(&format!("\\{name}"));
             let reads = f.reads.map(|r| r.into_iter().filter(|(name, _)| own(name)).collect());
@@ -242,8 +205,6 @@ fn a_package_alone_has_the_footprint_it_has_in_a_document_that_loads_only_it() {
     }
 }
 
-/// A footprint says what is absent only if the run saw everything. After a fatal
-/// stop the names seen so far are listed, and nothing may be concluded from what is missing.
 #[test]
 fn a_run_that_stops_early_settles_no_footprint() {
     if !crate::support::installed_file_has("fontspec.sty", "fontspec") {

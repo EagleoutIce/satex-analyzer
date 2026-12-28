@@ -1,9 +1,3 @@
-//! Tagging and accessibility: a manager of what a tagged PDF needs, read from the run
-//! ([`crate::analysis::tagging`]). The document record writes `\DocumentMetadata`'s `tagging`, `pdfstandard`
-//! and `lang` keys and the PDF title; a figure's record its `alt` text; a table's its header rows (via
-//! `\tagpdfsetup{table/header-rows=…}` before it). Every edit goes through the snapshot printer. Where the
-//! source is too dynamic to rewrite (options from a macro), a record says so and offers nothing.
-
 use super::super::snapshot::{self, Arg, Key, Node};
 use super::{Cx, TypePlugin, page, span};
 use crate::analysis::tagging::{self, Tagging, Val};
@@ -22,9 +16,8 @@ impl TypePlugin for Tagged {
         &["lens", "manage", "hover"],
         "PDF tagging: on or off, the standard, language and title, figures' alternative text, tables' header rows"
     );
-    // the main file's `\DocumentMetadata` triggers it, not a type of the text
     fn opened_by(&self) -> Option<(&'static [&'static str], &'static str)> {
-        // only where the document asks for PDF management: every other document would get a lens
+        // Only where the document asks for PDF management, else every document would get a lens.
         Some((&["DocumentMetadata"], TITLE))
     }
     fn manages(&self) -> Option<&'static str> {
@@ -32,7 +25,6 @@ impl TypePlugin for Tagged {
     }
     fn manage(&self, cx: &Cx) -> Option<Json> {
         let text = cx.doc.body();
-        // the main file: its `\documentclass` is where `\DocumentMetadata` goes
         let class = page::calls(text, "documentclass", 0, text.len()).into_iter().next()?;
         let file = super::super::type_at::file_of(cx.analysis, cx.path)?;
         (file == cx.analysis.main_file).then_some(())?;
@@ -40,7 +32,6 @@ impl TypePlugin for Tagged {
         let mut items = vec![document(cx, t, class.0)];
         items.extend(title(cx, t));
         let on = t.is_some_and(|t| t.active() != Some(false));
-        // `alt` is latex-lab's: ConTeXt's pictures take other keys ([`super::super::context`])
         if on && !cx.analysis.plugins.kernel.is_experimental() {
             let described = crate::linter::tagging::descriptions(cx.analysis);
             items.extend(
@@ -63,8 +54,6 @@ impl TypePlugin for Tagged {
     }
 }
 
-/// The document: `\DocumentMetadata`'s keys as a form, written into its call, or a new call above
-/// `\documentclass`; the packages the status list marks, as a table.
 pub(super) fn document(cx: &Cx, t: Option<&Tagging>, class: usize) -> Json {
     let text = cx.doc.body();
     let call = page::calls(text, "DocumentMetadata", 0, class).into_iter().next();
@@ -74,7 +63,6 @@ pub(super) fn document(cx: &Cx, t: Option<&Tagging>, class: usize) -> Json {
             Some(Node::new_call("DocumentMetadata", vec![Arg::keys('{', Vec::new())], span(cx.doc, class, class).start))
         }
     };
-    // the keys as written: a key the call writes through a macro is not offered
     let written = |k: &str| node.as_ref().and_then(|n| snapshot::list(n).iter().find(|x| x.key == k)?.value.clone());
     let on = t.is_some_and(|t| t.active() != Some(false));
     let standards = t.map(|t| t.standards.join(", ")).unwrap_or_default();
@@ -135,8 +123,6 @@ pub(super) fn document(cx: &Cx, t: Option<&Tagging>, class: usize) -> Json {
     })
 }
 
-/// The standards pdfmanagement takes: the choices its `document/metadata` keys define in the run,
-/// lower-cased as documents write them; none before a `\DocumentMetadata` ran.
 fn offered_standards(cx: &Cx) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     let names = &cx.analysis.interner;
@@ -155,8 +141,6 @@ fn offered_standards(cx: &Cx) -> Vec<String> {
     out
 }
 
-/// The PDF's title (`dc:title`): written as `\title[pdftitle=…]` where latex-lab's title code
-/// reads it, else into a `\hypersetup` the main file has; a record that says why otherwise.
 fn title(cx: &Cx, t: Option<&Tagging>) -> Option<Json> {
     let t = t?;
     let text = cx.doc.body();
@@ -193,14 +177,10 @@ fn title(cx: &Cx, t: Option<&Tagging>) -> Option<Json> {
     }))
 }
 
-/// A figure: its `alt` text in the call's options, or marked as decoration (`artifact`). In a
-/// figure with acmart's `\Description`, whose text never reaches the tagged PDF, that text is
-/// offered as the `alt` text.
 fn figure(cx: &Cx, described: &[(Span, Span, Span)], (at, end, file): (usize, usize, String)) -> Json {
     let text = cx.doc.body();
     let line = cx.doc.pos(at).line;
     let node = snapshot::read(cx.doc, at, &[0], true);
-    // options that are no plain key list (a macro of options) are left to the source
     let plain = node.as_ref().is_some_and(|n| snapshot::list(n).iter().all(|k| !k.key.contains(['\\', '{', '}'])));
     let keys = node.as_ref().map(|n| snapshot::list(n).to_vec()).unwrap_or_default();
     let has = |k: &str| keys.iter().any(|x| x.key == k);
@@ -208,7 +188,6 @@ fn figure(cx: &Cx, described: &[(Span, Span, Span)], (at, end, file): (usize, us
     let decorative = has("artifact");
     let missing = alt.as_deref().is_none_or(|a| a.trim().is_empty()) && !decorative && !has("actualtext");
     let description = missing.then(|| description(cx, described, at)).flatten();
-    // the file as the call writes it, not the path the run resolved
     let written =
         node.as_ref().and_then(|n| n.args.iter().rev().find(|a| a.open == '{')).map(|a| a.text.trim().to_string());
     let name =
@@ -220,7 +199,6 @@ fn figure(cx: &Cx, described: &[(Span, Span, Span)], (at, end, file): (usize, us
                             "placeholder": "what the figure shows", "long": true, "check": ["tex"] });
         forms.push(json!({ "title": "Save", "fields": [field], "print": snapshot::form(std::slice::from_ref(&n), &[("alt", 0, Some(0), Some("alt"))]),
                            "note": "Screen readers read this out in place of the figure." }));
-        // the call with `key` in place of its `alt`
         let with_key = |key: &str, value: Option<String>| {
             let mut d = n.clone();
             if let Some(list) = d.args.iter_mut().find_map(|a| a.keys.as_mut()) {
@@ -257,7 +235,6 @@ fn figure(cx: &Cx, described: &[(Span, Span, Span)], (at, end, file): (usize, us
     })
 }
 
-/// The text of acmart's `\Description` in the figure around byte `at`, where it is plain.
 fn description(cx: &Cx, described: &[(Span, Span, Span)], at: usize) -> Option<String> {
     use crate::linter::tagging::{description_at, plain, squeeze};
     let file = super::super::type_at::file_of(cx.analysis, cx.path)?;
@@ -269,13 +246,10 @@ fn description(cx: &Cx, described: &[(Span, Span, Span)], at: usize) -> Option<S
     plain(inner).then(|| squeeze(inner))
 }
 
-/// A table: its header rows, as `\tagpdfsetup{table/header-rows=…}` on the line before it (one already
-/// there is read and rewritten).
 fn table(cx: &Cx, (at, name): (usize, String)) -> Json {
     let text = cx.doc.body();
     let line = cx.doc.pos(at).line;
     let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    // the setup the line before writes, if it is one
     let before = text[..start.saturating_sub(1)].rfind('\n').map_or(0, |i| i + 1);
     let setup = page::calls(text, "tagpdfsetup", before, start).into_iter().next();
     let node = match &setup {

@@ -2,7 +2,6 @@
 
 use crate::engine::tex::UNKNOWN_ANY;
 
-/// One name: `family` holds its `von` part, `suffix` the `Jr` part.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Name {
     pub family: String,
@@ -10,20 +9,16 @@ pub struct Name {
     pub suffix: String,
 }
 
-/// How a `.bst` writes a name list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameStyle {
-    /// The `format.name$` template of the list's names, and of natbib's labels.
     pub format: String,
     pub label: String,
-    /// Before the last name, after its predecessors when there are three, and for `and others`.
     pub and: String,
     pub serial: String,
     pub others: String,
 }
 
 impl Default for NameStyle {
-    /// `plain.bst`'s.
     fn default() -> NameStyle {
         let s = String::from;
         NameStyle {
@@ -37,7 +32,6 @@ impl Default for NameStyle {
 }
 
 impl NameStyle {
-    /// Read from the style's name-list function; separators it does not show are unknown.
     pub(super) fn of<'a>(bodies: impl Iterator<Item = &'a str>) -> NameStyle {
         let unknown = NameStyle {
             and: UNKNOWN_ANY.to_string(),
@@ -48,7 +42,6 @@ impl NameStyle {
         let mut lists =
             bodies.filter(|b| b.contains("format.name$") && b.contains("\"others\"") && b.contains("while$"));
         let Some(body) = lists.next() else { return unknown };
-        // the odd pieces between quotes are the string literals
         let pieces: Vec<&str> = body.split('"').collect();
         let literals: Vec<(usize, &str)> = pieces.iter().enumerate().skip(1).step_by(2).map(|(i, l)| (i, *l)).collect();
         let format =
@@ -68,7 +61,6 @@ impl NameStyle {
         }
     }
 
-    /// The list `who`, each name in `template`; `more` for BibTeX's `and others`.
     pub(super) fn list(&self, who: &[Name], more: bool, template: &str) -> String {
         let mut out = String::new();
         let count = who.len() + usize::from(more);
@@ -90,11 +82,7 @@ impl NameStyle {
     }
 }
 
-/// The `Last, First and …` names of a field.
 pub fn names(value: &str) -> Vec<Name> {
-    // BibTeX splits names and their parts only outside braces: `{GCC
-    // Development Team}` is one family name, `Alexander {von Rhein}` a
-    // first name and one family part.
     split_and(value)
         .into_iter()
         .map(str::trim)
@@ -104,7 +92,6 @@ pub fn names(value: &str) -> Vec<Name> {
             match super::top_split(n, ",").as_slice() {
                 [last, first] => Name { family: owned(last), given: owned(first), suffix: String::new() },
                 [last, jr, first, ..] => Name { family: owned(last), given: owned(first), suffix: owned(jr) },
-                // `First von Last`: the family starts at the first lower-case word, else it is the last word
                 _ => {
                     let words = tokens(n);
                     let last = words.len().saturating_sub(1);
@@ -121,14 +108,12 @@ pub fn names(value: &str) -> Vec<Name> {
         .collect()
 }
 
-/// `value` split at each `and` between blanks, in any case, outside braces.
 fn split_and(value: &str) -> Vec<&str> {
     let (mut parts, mut start) = (Vec::new(), 0);
     let words = super::top_split(value, " ");
     let mut at = 0;
     for (i, w) in words.iter().enumerate() {
         if w.eq_ignore_ascii_case("and") && i > 0 && i + 1 < words.len() && at >= start {
-            // `and and`: an empty name stands between them
             parts.push(value.get(start..at - 1).unwrap_or_default());
             start = at + w.len() + 1;
         }
@@ -138,7 +123,6 @@ fn split_and(value: &str) -> Vec<&str> {
     parts
 }
 
-/// The words of a name part outside braces, each with where it starts: blanks, ties and hyphens part them.
 fn tokens(text: &str) -> Vec<(usize, &str)> {
     let (mut out, mut depth, mut start, mut escaped) = (Vec::new(), 0i32, 0, false);
     for (i, c) in text.char_indices() {
@@ -159,8 +143,6 @@ fn tokens(text: &str) -> Vec<(usize, &str)> {
     out
 }
 
-/// Whether BibTeX takes `word` for a `von` word: its first letter outside braces is lower
-/// case; a `{\` group counts by its command, or by the letter it applies to.
 fn lower(word: &str) -> bool {
     let mut depth = 0;
     for (i, c) in word.char_indices() {
@@ -186,7 +168,6 @@ fn lower(word: &str) -> bool {
     false
 }
 
-/// A family name's `von` part and the rest: the words up to the last lower-case one before the last word.
 pub(super) fn von(family: &str) -> (&str, &str) {
     let words = tokens(family);
     let Some(n) = words.iter().take(words.len().saturating_sub(1)).rposition(|w| lower(w.1)) else {
@@ -196,7 +177,6 @@ pub(super) fn von(family: &str) -> (&str, &str) {
     (family[..at].trim_end_matches(['~', '-', ' ']), &family[at..])
 }
 
-/// The characters BibTeX counts: braces none, a `{\` group one.
 fn length(text: &str) -> usize {
     let (mut n, mut depth, mut special) = (0, 0, false);
     for (i, c) in text.char_indices() {
@@ -219,7 +199,6 @@ fn length(text: &str) -> usize {
     n
 }
 
-/// A word's initial: a `{\` group whole, else its first letter past braces.
 fn initial_of(word: &str) -> &str {
     if word.starts_with("{\\") {
         return super::first_letter(word);
@@ -227,8 +206,6 @@ fn initial_of(word: &str) -> &str {
     word.char_indices().find(|c| c.1.is_alphabetic()).map_or("", |(i, c)| &word[i..i + c.len_utf8()])
 }
 
-/// The words of a part joined as `format.name$` joins them: `between` if given, else a tie
-/// after a short first word and before the last one; `.` after an initial.
 fn join(part: &str, full: bool, between: Option<&str>) -> String {
     let words = tokens(part);
     let mut out = String::new();
@@ -254,8 +231,6 @@ fn join(part: &str, full: bool, between: Option<&str>) -> String {
     out
 }
 
-/// BibTeX's `format.name$`: each `{…}` of `template` writes one part (`f`, `v`, `l`, `j`,
-/// doubled for whole words) with the text around it, and nothing for a part the name lacks.
 pub fn format_name(name: &Name, template: &str) -> String {
     let (von, last) = von(&name.family);
     let mut out = String::new();
@@ -293,7 +268,6 @@ pub fn format_name(name: &Name, template: &str) -> String {
         }
         let written = format!("{}{}", &group[..at], join(part, full, between.map(|b| b.0)));
         out.push_str(&written);
-        // a last `~` ties only a short part; `~~` always
         match after.strip_suffix('~') {
             Some(a) if !a.ends_with('~') => {
                 out.push_str(a);
@@ -311,7 +285,6 @@ pub fn format_name(name: &Name, template: &str) -> String {
 mod tests {
     use super::*;
 
-    /// What BibTeX 0.99d writes for these names.
     #[test]
     fn names_are_written_as_format_name_writes_them() {
         for (name, full, abbreviated) in [
@@ -340,7 +313,6 @@ mod tests {
 
     #[test]
     fn a_list_takes_the_separators_of_the_style() {
-        // BibTeX ties a first name of fewer than three letters
         let style = NameStyle::default();
         let who = names("Ann Doe and Bo Smith and Cy Roe");
         assert_eq!(style.list(&who[..2], false, &style.format), "Ann Doe and Bo~Smith");
@@ -354,7 +326,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A name field of any shape splits into names, and any name is formatted by any template.
     #[test]
     fn no_name_field_is_too_broken() {
         const OWN: [&str; 19] = [

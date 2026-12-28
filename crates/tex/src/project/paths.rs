@@ -1,5 +1,5 @@
-//! kpathsea search-path variables, taken from the environment, the latexmkrc or Makefile, then `paths.*` of
-//! `satex.yaml`, and expanded against the build's working directory.
+//! //! The kpathsea search-path variables, from the environment, the latexmkrc or Makefile, then
+//! `paths.*` of `satex.yaml`.
 
 use crate::fixed::HashSet;
 use std::path::{Path, PathBuf};
@@ -9,15 +9,11 @@ use crate::project::build_files::Project;
 use crate::util::url::{NATIVE, Syntax};
 pub use crate::util::url::{file_url, from_file_url};
 
-/// The kpathsea variables satex tracks.
 pub const VARIABLES: [&str; 5] = ["TEXINPUTS", "BIBINPUTS", "BSTINPUTS", "TFMFONTS", "ENCFONTS"];
 
-/// The kpathsea list separator (manual, "Path searching"): `:`, except on Windows,
-/// where it would clash with drive letters.
 pub const SEPARATOR: char = NATIVE.list;
 
 named_enum! {
-    /// Where an [`Effective`] value was read from, in the order satex tries them.
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub enum Source {
         Env => "environment",
@@ -28,30 +24,23 @@ named_enum! {
     }
 }
 
-/// One kpathsea path variable: the raw value (for `kpsewhich`'s environment, which
-/// expands `//` and `!!` itself) and the directories satex's resolver searches.
 #[derive(Clone, Debug)]
 pub struct Effective {
     pub variable: &'static str,
     pub raw: String,
     pub source: Source,
     pub dirs: Vec<PathBuf>,
-    /// `limits.search_entries` ended the search for its directories.
     pub cut: bool,
 }
 
-/// `limits.search_entries` unless set.
 pub const SEARCH_ENTRIES: u64 = 100_000;
 
-/// `limits.search_entries`, 0 for none.
 static ENTRIES: AtomicU64 = AtomicU64::new(SEARCH_ENTRIES);
 
-/// Sets `limits.search_entries`.
 pub fn set_search_entries(most: u64) {
     ENTRIES.store(most, Ordering::Relaxed);
 }
 
-/// One component of a kpathsea path value.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Component {
     /// An empty component, the compile-time default path. It adds no directory:
@@ -63,9 +52,6 @@ enum Component {
     },
 }
 
-/// Splits a kpathsea path value on [`SEPARATOR`], reading a leading `!!` and a
-/// trailing `//` off each component. `!!` has no effect: lookup always stats the
-/// candidate directly, never trusting a directory listing.
 fn parse(value: &str) -> Vec<Component> {
     parse_in(value, NATIVE)
 }
@@ -79,7 +65,6 @@ fn parse_in(value: &str, syntax: Syntax) -> Vec<Component> {
                 return Component::Default;
             }
             let raw = raw.strip_prefix("!!").unwrap_or(raw);
-            // The recursive marker is a doubled separator, and Windows writes it with either slash.
             let mut tail = raw.chars().rev();
             let recursive = tail.next().is_some_and(|c| syntax.is_separator(c))
                 && tail.next().is_some_and(|c| syntax.is_separator(c));
@@ -90,16 +75,11 @@ fn parse_in(value: &str, syntax: Syntax) -> Vec<Component> {
         .collect()
 }
 
-/// The files kpathsea's `//` finds below `directory`, sorted: links are followed, folders whose name starts with
-/// a dot are not entered (kpathsea manual, "Subdirectory expansion"). `listed` is told each folder looked in,
-/// `directory` itself also where it is none. A folder reached by links is read once below each folder of the
-/// first level: links between folders would else spell more paths than any walk ends on.
 pub fn below(directory: &Path, listed: impl FnMut(&Path)) -> Vec<PathBuf> {
     let mut all = u64::MAX;
     below_within(directory, &mut all, listed)
 }
 
-/// [`below`], ended once `left` entries were looked at.
 fn below_within(directory: &Path, left: &mut u64, mut listed: impl FnMut(&Path)) -> Vec<PathBuf> {
     if !directory.is_dir() {
         listed(directory);
@@ -128,8 +108,6 @@ fn below_within(directory: &Path, left: &mut u64, mut listed: impl FnMut(&Path))
     files
 }
 
-/// A component's directories, relative ones against `cwd`, the build's working
-/// directory (not necessarily the document's).
 fn expand(component: &Component, cwd: &Path, left: &mut u64) -> Vec<PathBuf> {
     match component {
         Component::Default => Vec::new(),
@@ -146,7 +124,6 @@ fn expand(component: &Component, cwd: &Path, left: &mut u64) -> Vec<PathBuf> {
             }
             let mut dirs = Vec::new();
             below_within(&root, left, |dir| {
-                // A folder that comes is searched too.
                 crate::project::overlay::folders(dir);
                 dirs.push(dir.to_path_buf());
             });
@@ -157,7 +134,6 @@ fn expand(component: &Component, cwd: &Path, left: &mut u64) -> Vec<PathBuf> {
 
 fn build(raw: String, source: Source, variable: &'static str, cwd: &Path) -> Effective {
     let mut seen = HashSet::default();
-    // The user's environment names what trees it wants, a project's files might name the whole disk.
     let mut left = match (source, ENTRIES.load(Ordering::Relaxed)) {
         (Source::Env, _) | (_, 0) => u64::MAX,
         (_, most) => most,
@@ -167,9 +143,6 @@ fn build(raw: String, source: Source, variable: &'static str, cwd: &Path) -> Eff
     Effective { variable, raw, source, dirs, cut: left == 0 }
 }
 
-/// `variable`'s effective value: the environment, the project's `latexmkrc`, its
-/// Makefile, then `config_value` (`paths.<variable>` in `satex.yaml`, settable with
-/// `--set`). Relative directories resolve against `cwd`.
 pub fn effective(variable: &'static str, project: &Project, config_value: &[String], cwd: &Path) -> Effective {
     if let Some(value) = crate::project::overlay::variable(variable)
         && !value.is_empty()
@@ -185,8 +158,6 @@ pub fn effective(variable: &'static str, project: &Project, config_value: &[Stri
     Effective { variable, raw: String::new(), source: Source::Unset, dirs: Vec::new(), cut: false }
 }
 
-/// The directory the build writes to, which TeX searches first for a
-/// relative name it opens (web2c `open_input`, `-output-directory`).
 #[derive(Clone, Debug)]
 pub struct OutputDir {
     pub raw: String,
@@ -194,9 +165,6 @@ pub struct OutputDir {
     pub dir: PathBuf,
 }
 
-/// The output directory: the project's build files (`$aux_dir`, `$out_dir`, an
-/// `-output-directory=` flag), then `config_value` (`paths.output_directory`).
-/// `TEXMFOUTPUT` is not read: web2c uses it only to allow writes, not to search.
 pub fn output_dir(project: &Project, config_value: &str, cwd: &Path) -> Option<OutputDir> {
     let (raw, source) = project.output_dir().or_else(|| {
         let value = config_value.trim();
@@ -206,29 +174,20 @@ pub fn output_dir(project: &Project, config_value: &str, cwd: &Path) -> Option<O
     Some(OutputDir { raw, source, dir })
 }
 
-/// Every tracked variable, resolved for `project`/`config`/`cwd`, in
-/// [`VARIABLES`] order.
 pub fn effective_all(project: &Project, config: &crate::project::config::PathsConfig, cwd: &Path) -> Vec<Effective> {
     VARIABLES.iter().map(|&variable| effective(variable, project, config.get(variable), cwd)).collect()
 }
 
-/// The resolved variables as `kpsewhich`'s environment, so its lookups use satex's
-/// search and not the shell's.
 pub fn env_vars(effective: &[Effective]) -> Vec<(String, String)> {
     effective.iter().filter(|e| e.source != Source::Unset).map(|e| (e.variable.to_string(), e.raw.clone())).collect()
 }
 
-// How often this thread asked [`within`].
 #[cfg(any(test, feature = "counts"))]
 thread_local! { pub static WITHIN: std::cell::Cell<usize> = const { std::cell::Cell::new(0) }; }
 
-/// Whether `file` lies in `dir` or below it, however written. Both are made absolute
-/// first, without resolving symlinks, so `-f main.tex` and a client's link name agree.
 pub fn within(dir: &Path, file: &Path) -> bool {
     #[cfg(any(test, feature = "counts"))]
     WITHIN.set(WITHIN.get() + 1);
-    // Absolute and without `..`, a path is already its absolute form. This is asked
-    // per document command, so it takes no cwd or copy.
     let plain = |p: &Path| p.is_absolute() && !p.components().any(|c| c == std::path::Component::ParentDir);
     if plain(dir) && plain(file) {
         return file.starts_with(dir);
@@ -257,19 +216,15 @@ pub fn within(dir: &Path, file: &Path) -> bool {
     absolute(file).starts_with(absolute(dir))
 }
 
-/// Whether `a` and `b` name one file, symlinks resolved.
 pub fn same_file(a: &Path, b: &Path) -> bool {
     a == b || std::fs::canonicalize(a).ok().zip(std::fs::canonicalize(b).ok()).is_some_and(|(a, b)| a == b)
 }
 
-/// Whether `file` lies in `dir` or below it on the disk, symlinks resolved: [`within`] goes by the names alone.
 pub fn holds(dir: &Path, file: &Path) -> bool {
     let real = |p: &Path| std::fs::canonicalize(if p.as_os_str().is_empty() { Path::new(".") } else { p }).ok();
     real(dir).zip(real(file)).is_some_and(|(dir, file)| file.starts_with(dir))
 }
 
-/// The folder of the project that `dir` is in: the repository around it, else `dir` itself, symlinks resolved. A home
-/// folder kept as a repository is no project.
 fn project_around(dir: &Path) -> Option<PathBuf> {
     let dir = std::fs::canonicalize(dir).ok()?;
     let repository = dir.ancestors().find(|d| d.join(".git").exists());
@@ -277,7 +232,6 @@ fn project_around(dir: &Path) -> Option<PathBuf> {
     Some(repository.map(Path::to_path_buf).unwrap_or(dir))
 }
 
-/// Whether `file` is of the project `main` is the root of, symlinks resolved. An unsaved document or file goes by its name.
 pub fn of_project(main: &Path, file: &Path) -> bool {
     let (Ok(main), true) = (std::fs::canonicalize(main), file.exists()) else { return within(&dir_of(main), file) };
     project_around(&dir_of(&main)).is_some_and(|home| holds(&home, file))
@@ -319,15 +273,12 @@ mod tests {
         parse_in(value, syntax).iter().map(|c| matches!(c, Component::Dir { recursive: true, .. })).collect()
     }
 
-    /// `within` answers alike for every spelling of a path: the short way for absolute
-    /// paths without `..` (3% of a thesis run went into making both absolute) and the long way agree.
     #[test]
     fn within_is_one_answer_for_every_spelling() {
         let cwd = std::env::current_dir().unwrap();
         let (dir, sub) = (cwd.join("doc"), cwd.join("doc/./seg//a.tex"));
         assert!(within(&dir, &sub) && within(Path::new("doc"), &sub) && within(&dir, Path::new("doc/seg/a.tex")));
         assert!(!within(&dir, &cwd.join("docs/a.tex")) && !within(&dir, &cwd.join("lib/a.sty")));
-        // `..` goes the long way and leaves the folder by name.
         assert!(!within(&dir, &cwd.join("doc/../lib/a.sty")) && within(&dir, &cwd.join("doc/x/../a.tex")));
         assert!(within(&cwd.join("doc/x/.."), &sub));
     }
@@ -353,7 +304,6 @@ mod tests {
     fn a_doubled_backslash_recurses_where_windows_writes_one() {
         assert_eq!(recursive(r"C:\texmf\tex\\", WINDOWS), vec![true]);
         assert_eq!(recursive(r"C:\texmf\tex", WINDOWS), vec![false]);
-        // On a Unix path a backslash is an ordinary character, so it marks nothing.
         assert_eq!(recursive(r"/texmf/tex\\", UNIX), vec![false]);
         assert_eq!(recursive("/texmf/tex//", UNIX), vec![true]);
     }
@@ -367,7 +317,6 @@ mod tests {
 
     #[test]
     fn a_trailing_separator_keeps_the_root() {
-        // Trimming the string would leave `C:`, which is relative to the drive's own cwd.
         assert_eq!(parse_in("/", UNIX), vec![Component::Dir { path: PathBuf::from("/"), recursive: false }]);
         let root = expand(&parse_in("/", UNIX)[0], Path::new("/project"), &mut { u64::MAX });
         assert_eq!(root, vec![PathBuf::from("/")]);
@@ -391,7 +340,6 @@ mod tests {
     }
 }
 
-/// No program of that name is on `PATH`.
 #[derive(Debug)]
 pub struct NotOnPath(pub String);
 
@@ -403,8 +351,6 @@ impl std::fmt::Display for NotOnPath {
 
 impl std::error::Error for NotOnPath {}
 
-/// The program `name` as the shell finds it: the first `PATH` entry that
-/// holds it as an executable file, on Windows with a `PATHEXT` extension.
 pub fn which(name: impl AsRef<std::ffi::OsStr>) -> Result<PathBuf, NotOnPath> {
     let name = Path::new(name.as_ref());
     let missing = || NotOnPath(name.display().to_string());
@@ -455,7 +401,6 @@ pub fn fix_path() {
     let all: Vec<PathBuf> = std::env::split_paths(&path).collect();
     let mut fixed: Vec<&Path> = all.iter().map(PathBuf::as_path).filter(|d| d.is_absolute()).collect();
     if fixed.is_empty() {
-        // an empty PATH is the working folder again
         fixed.push(Path::new("/"));
     }
     if fixed != all
@@ -466,9 +411,7 @@ pub fn fix_path() {
     }
 }
 
-/// The user's own latexmk settings, as latexmk looks for them.
 pub fn latexmkrc() -> Option<PathBuf> {
-    // latexmk.pl: an empty `XDG_CONFIG_HOME` names no file, an unset one `~/.config`
     let xdg = match std::env::var_os("XDG_CONFIG_HOME") {
         Some(set) => (!set.is_empty()).then(|| PathBuf::from(set)),
         None => home_dir().map(|h| h.join(".config")),
@@ -477,20 +420,15 @@ pub fn latexmkrc() -> Option<PathBuf> {
     places.into_iter().flatten().find(|f| f.is_file())
 }
 
-/// The user's home directory: `HOME`, on Windows `USERPROFILE`.
 pub fn home_dir() -> Option<PathBuf> {
     let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
     std::env::var_os(var).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
-/// Where the platform keeps a user's caches: `XDG_CACHE_HOME` or
-/// `~/.cache`, `~/Library/Caches` on macOS, `LOCALAPPDATA` on Windows.
 pub fn cache_dir() -> Option<PathBuf> {
     platform_dir("XDG_CACHE_HOME", ".cache", "Library/Caches", "LOCALAPPDATA")
 }
 
-/// Where the platform keeps a user's configuration: `XDG_CONFIG_HOME` or
-/// `~/.config`, `~/Library/Application Support` on macOS, `APPDATA` on Windows.
 pub fn config_dir() -> Option<PathBuf> {
     platform_dir("XDG_CONFIG_HOME", ".config", "Library/Application Support", "APPDATA")
 }
@@ -506,8 +444,6 @@ fn platform_dir(xdg: &str, unix: &str, macos: &str, windows: &str) -> Option<Pat
     }
 }
 
-/// The existing paths `pattern` names, `*`, `?` and `[…]` matched one
-/// component at a time, sorted.
 pub fn glob(pattern: &str) -> Vec<PathBuf> {
     let wild = |c: &str| c.contains(['*', '?', '[']);
     let mut found = vec![PathBuf::new()];
@@ -542,7 +478,6 @@ pub fn glob(pattern: &str) -> Vec<PathBuf> {
 mod broken_input {
     use super::*;
 
-    /// A path or a project file line of any spelling is read.
     #[test]
     fn no_project_text_is_too_broken() {
         for text in

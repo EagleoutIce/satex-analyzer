@@ -1,6 +1,3 @@
-// The fuzzer's runner (fuzz.mjs): seeds over documents and views, each failure printed with its seed and step list,
-// shrunk with --min. Replay one: --replay '{"doc":"hello","view":"pdf","steps":[…]}'.
-//   node doc/site/e2e/fuzz/run.mjs --port 8481 --seeds 1-10 [--docs hello,markup] [--views pdf,ts] [--n 30] [--min] [--breaks: line breaks while typing, --docs lines]
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';

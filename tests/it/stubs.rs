@@ -1,5 +1,4 @@
-//! `stubs:` in `satex.yaml`: an effect summary in place of a macro's
-//! internals, said once as an `assumption`.
+//! `stubs:` in `satex.yaml`: an effect summary in place of a macro's internals, said once as an `assumption`.
 
 use satex::analysis::facts::Code;
 use satex::analysis::facts::Severity;
@@ -106,8 +105,7 @@ fn a_typed_text_class_and_typed_sets_carry_their_type() {
     assert_eq!(crate::support::body(&a, "r"), "Y");
 }
 
-/// tex.web § 464: `\detokenize` prints letters as category 12, so no
-/// letter of typed text survives it.
+/// tex.web § 464: `\detokenize` prints letters as category 12, so no letter of typed text survives it.
 #[test]
 fn detokenized_typed_text_holds_no_letter() {
     let source = "\\edef\\r{\\expandafter\\ifcat\\expandafter a\\detokenize\\expandafter{\\stubdim}!Y\\else N\\fi}";

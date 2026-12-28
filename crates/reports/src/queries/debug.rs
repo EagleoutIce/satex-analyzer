@@ -1,11 +1,5 @@
-//! The debugger: the run's trace as records, and the walks over them that every front end shares.
-//!
-//! The core keeps one hook, [`Machine::record_with`](crate::analysis::machine::Machine::record_with): with
-//! `trace: true` it appends an [`Event`] per step to `Analysis::trace`. Everything else is here. [`Steps`] turns
-//! events into records once, and the front ends read only those records: `satex trace` prints them, the stepper
-//! (`cli::stepper`, and the line stepper of `trace -i` on a pipe) walks them, `query --request` and the language
-//! server's `satex/query` hand them to the playground, and `satex-doc` films them. A step's call nesting is its
-//! `depth`: [`calls`] and [`within`] read the calls around a step and the steps inside one.
+//! The debugger shared by all front ends: the run's trace as records ([`Steps`]) and walks over them
+//! ([`calls`], [`within`]).
 use crate::analysis::machine::{Analysis, Event, Step};
 use crate::engine::tex::{Meaning, Span, Sym};
 use crate::fixed::HashMap;
@@ -13,7 +7,6 @@ use crate::queries::query::{Record, place};
 use serde_json::{Map, Value as Json, json};
 use std::collections::BTreeSet;
 
-/// A trace record's fields, read the same way by every front end: a missing or mistyped field reads empty.
 pub trait Fields {
     fn field(&self, key: &str) -> Option<&Json>;
     fn text(&self, key: &str) -> &str {
@@ -45,7 +38,6 @@ impl<T: Fields + ?Sized> Fields for &T {
     }
 }
 
-/// The calls step `at` runs inside, outermost first: the last `expand` step of each smaller depth before it.
 pub fn calls<R: Fields>(steps: &[R], at: usize) -> Vec<usize> {
     let (mut depth, mut found) = (steps[at].num("depth"), Vec::new());
     for i in (0..at).rev() {
@@ -58,31 +50,24 @@ pub fn calls<R: Fields>(steps: &[R], at: usize) -> Vec<usize> {
     found
 }
 
-/// The steps right after `at` that its call runs: those deeper than it, up to the first that is not.
 pub fn within<R: Fields>(steps: &[R], at: usize) -> &[R] {
     let depth = steps[at].num("depth");
     let rest = &steps[at + 1..];
     &rest[..rest.iter().position(|r| r.num("depth") <= depth).unwrap_or(rest.len())]
 }
 
-/// Whether a step belongs to the document's own files, and is no bookkeeping on an internal register
-/// (`\^^Bcount188`, named by a control character) the kernel's allocators keep.
 pub fn user_code(analysis: &Analysis, event: &Event) -> bool {
     analysis.project_file(event.span.file) && !analysis.interner.name(event.name).starts_with(|c: char| c.is_control())
 }
 
-/// Each step to `keep`, with what a macro call inserts and the text a step set at its own position (`\meaning`,
-/// `\the`, a character). A run has many steps.
 pub fn steps(analysis: &Analysis, keep: impl Fn(&Event) -> bool) -> Vec<Record> {
     let steps = Steps::new(analysis);
     analysis.trace.iter().filter(|e| keep(e)).map(|e| steps.record(e)).collect()
 }
 
-/// What a step's record reads besides its event, gathered once per run.
 pub struct Steps<'a> {
     analysis: &'a Analysis,
     aliases: HashMap<String, Vec<String>>,
-    /// The text set at each place.
     set: HashMap<Span, String>,
     calls: HashMap<(Span, Sym), &'a crate::analysis::facts::Expansion>,
     defs: HashMap<crate::engine::env::NodeId, &'a crate::analysis::facts::Definition>,
@@ -105,7 +90,6 @@ impl<'a> Steps<'a> {
         }
     }
 
-    /// The paragraph so far at a step: its characters from the paragraph's start, only the end of a long one.
     fn so_far(&self, n: u32) -> String {
         const SO_FAR_CHARS: usize = 200;
         let text = &self.analysis.facts.text;
@@ -126,7 +110,6 @@ impl<'a> Steps<'a> {
         let name = match (event.name, event.kind) {
             (Sym(0), Step::OpenGroup) => "{".to_string(),
             (Sym(0), Step::CloseGroup) => "}".to_string(),
-            // a file step names the package (no backslash: it is no control sequence) or else the file
             (Sym(0), Step::OpenFile | Step::CloseFile) => analysis.short_name(event.span.file).to_string(),
             (sym, Step::OpenFile | Step::CloseFile) => analysis.interner.name(sym).to_string(),
             (sym, _) => step_name(analysis, sym),
@@ -191,14 +174,10 @@ impl<'a> Steps<'a> {
     }
 }
 
-/// What the top-level calls of `file` did, at most 8 lines: what a macro inserts and what it defines, the text a
-/// primitive sets, each conditional's outcome and each undefined command. `rows` are trace records, `source` the
-/// file's text, `shown` which of them may make a line.
 pub fn compact(rows: &[Record], file: &str, source: &str, shown: impl Fn(&Record) -> bool) -> Vec<String> {
     let lines: Vec<&str> = source.lines().collect();
     let ours: Vec<&Record> = rows.iter().filter(|r| r.text("file") == file || r.num("depth") != 0).collect();
     let short = |s: &str, n: usize| crate::util::elide(s, n + 1);
-    // The call as written: from its column to the first space.
     let written = |r: &Record| {
         let (l, c) = (r.num("line") as usize, r.field("col").and_then(Json::as_u64).unwrap_or(1) as usize);
         let text = lines.get(l.wrapping_sub(1)).and_then(|t| t.get(c.saturating_sub(1)..)).unwrap_or("");
@@ -206,7 +185,6 @@ pub fn compact(rows: &[Record], file: &str, source: &str, shown: impl Fn(&Record
     };
     let mut out: Vec<String> = Vec::new();
     for (i, r) in ours.iter().enumerate() {
-        // an error counts wherever a call of the file meets it
         let top = r.field("depth").and_then(Json::as_u64) == Some(0) || r.text("step") == "undefined";
         if r.text("file") != file || !top || !shown(r) {
             continue;
@@ -262,7 +240,6 @@ pub fn compact(rows: &[Record], file: &str, source: &str, shown: impl Fn(&Record
             out.push(entry);
         }
     }
-    // the last of these lines counts the rest
     const LINES_CAP: usize = 8;
     if out.len() > LINES_CAP {
         let more = out.len() - (LINES_CAP - 1);
@@ -272,9 +249,6 @@ pub fn compact(rows: &[Record], file: &str, source: &str, shown: impl Fn(&Record
     out
 }
 
-/// The names allocated to each register, by the register as [`step_name`] writes it (`\count188`): a
-/// `\countdef`-style name's own register, and the box of a `\chardef` constant made by an allocation macro, the
-/// macro that made such names (`\newbox` gives `\@tempboxa` its number so).
 pub(crate) fn register_aliases(analysis: &Analysis) -> HashMap<String, Vec<String>> {
     use crate::engine::tex::RegKind;
     let meaning = |sym| analysis.env.meaning(sym);
@@ -296,8 +270,6 @@ pub(crate) fn register_aliases(analysis: &Analysis) -> HashMap<String, Vec<Strin
     out
 }
 
-/// A trace step's name: a register addressed by number as TeX writes it (`\count188`), not by the slot satex keeps
-/// its value in.
 fn step_name(analysis: &Analysis, sym: Sym) -> String {
     let name = analysis.interner.name(sym);
     match name.strip_prefix(crate::analysis::machine::REGISTER_PREFIX) {

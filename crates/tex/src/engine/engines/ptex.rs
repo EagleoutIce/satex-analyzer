@@ -44,8 +44,6 @@ pub const PTEX: EngineDef = EngineDef {
                 revision: "ptexrevision",
                 banner: "\\the\\ptexminorversion|\\the\\uptexversion|\\uptexrevision|\\the\\epTeXversion",
             }),
-            // TeX Live 2026's: `\ptexversion` and `\ptexrevision`, then `\ptexminorversion`, `\uptexversion`,
-            // `\uptexrevision` and `\epTeXversion`.
             assumed: Assumed { version: 4, revision: ".2", banner: Some("1|2|.02|251130") },
         },
         ..TEX.props

@@ -1,9 +1,5 @@
-//! Magic comments that suppress findings, read from the document's own text: `% satex-disable-next-line
-//! CODE[,CODE]` suppresses the line after it, `% satex-disable-line …` (trailing on a line of code)
-//! suppresses that line, and `% satex-disable CODE…` / `% satex-enable CODE…` open and close a region.
-//! `% satex-disable-file CODE…` suppresses the whole file. Leaving off the codes means every code. A
-//! rule's number (`C012`) names it too. [`apply`] runs once, after every rule has produced its
-//! findings, so every output format and `--fix` (which relints after each round) see the same set.
+//! Magic comments that suppress findings: `% satex-disable-next-line CODE`, `-line`, `-file`, and
+//! `disable`/`enable` regions. Without codes they mean all. [`apply`] runs after every rule.
 
 use crate::analysis::facts::Code;
 use crate::linter::{Category, Rule, Severity};
@@ -28,8 +24,6 @@ nothing, since matching a finding's own code is all these comments do.
 
 Fix by correcting the code, or removing it if the rule was renamed or
 never existed.",
-    // `suppress::apply` produces the finding while it scans every magic comment for the map. A second,
-    // ordinary rule pass would repeat that scan.
     references: &[],
     fixes: &[],
     engines: &[],

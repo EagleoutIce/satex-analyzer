@@ -4,7 +4,6 @@ use std::io::Read as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// A `satex lint --watch` started in `dir`, its standard output and error read as they come.
 struct Watch {
     child: std::process::Child,
     out: Arc<Mutex<String>>,
@@ -16,7 +15,6 @@ impl Watch {
         Watch::with(dir, &["--no-config"], args)
     }
 
-    /// As [`Watch::start`], with `extra` arguments in place of `--no-config`.
     fn with(dir: &std::path::Path, extra: &[&str], args: &[&str]) -> Watch {
         let mut child = crate::support::satex()
             .args(["lint", "-f", "doc.tex", "--watch", "--set", "watch.settle_ms=20"])
@@ -44,7 +42,6 @@ impl Watch {
         Watch { child, out, err }
     }
 
-    /// Documents on standard output so far: `json` ones are lines, the others end at a form-feed line.
     fn rounds(&self, json: bool) -> Vec<String> {
         let out = self.out.lock().unwrap().clone();
         match json {
@@ -57,7 +54,6 @@ impl Watch {
         }
     }
 
-    /// Waits until `n` documents are out, and returns them.
     fn wait_rounds(&self, json: bool, n: usize) -> Vec<String> {
         let until = Instant::now() + crate::support::under_load(Duration::from_secs(180));
         loop {
@@ -70,7 +66,6 @@ impl Watch {
         }
     }
 
-    /// Ends the watch as Ctrl+C does, and gives its exit code.
     #[cfg(unix)]
     fn interrupt(&mut self) -> Option<i32> {
         // SAFETY: `kill` only sends a signal to a child of this process.
@@ -78,7 +73,6 @@ impl Watch {
         self.child.wait().ok()?.code()
     }
 
-    /// Windows has no signal to send, and satex sets no handler there: the watch only ends.
     #[cfg(not(unix))]
     fn interrupt(&mut self) -> Option<i32> {
         self.child.kill().ok()?;
@@ -103,13 +97,10 @@ fn project(tag: &str, text: &str) -> std::path::PathBuf {
     dir
 }
 
-/// The number of records of a JSON round.
 fn count(round: &str) -> usize {
     serde_json::from_str::<Vec<serde_json::Value>>(round).unwrap().len()
 }
 
-/// Each edit is a round of its own text, and Ctrl+C ends the watch with the last round's exit
-/// code. Pins a watch that lints once, or lints an edit's text twice or the text before it.
 #[test]
 fn two_edits_are_two_rounds() {
     if !crate::support::installed() {
@@ -128,8 +119,6 @@ fn two_edits_are_two_rounds() {
     assert_eq!(watch.interrupt(), Some(0), "{}", watch.err.lock().unwrap());
 }
 
-/// A file an editor deletes and writes again is one change, and a save of the same text is none.
-/// Pins a watch that lints the missing file in between, or for a touch.
 #[test]
 fn a_deleted_and_written_file_is_one_change() {
     if !crate::support::installed() {
@@ -143,7 +132,6 @@ fn a_deleted_and_written_file_is_one_change() {
     std::fs::write(dir.join("doc.tex"), &text).unwrap();
     let rounds = watch.wait_rounds(true, 2);
     assert!(count(&rounds[1]) > 0, "{rounds:?}");
-    // the same text again changes nothing; a later edit is the next round, not the one after
     std::fs::write(dir.join("doc.tex"), &text).unwrap();
     std::fs::write(dir.join("doc.tex"), doc("Fine.")).unwrap();
     let rounds = watch.wait_rounds(true, 3);
@@ -151,8 +139,6 @@ fn a_deleted_and_written_file_is_one_change() {
     assert_eq!(rounds.len(), 3, "{rounds:?}");
 }
 
-/// Each format prints one document per round: JSON, SARIF and LSP on one line, the others ended
-/// by a form feed. Pins formats that merge two rounds or split one.
 #[test]
 fn every_format_gives_one_document_per_round() {
     if !crate::support::installed() {
@@ -182,8 +168,6 @@ fn every_format_gives_one_document_per_round() {
     }
 }
 
-/// A file an `\input` reads is watched: its edit is a round. Pins a watch that waits on the
-/// main file only.
 #[test]
 fn a_changed_input_file_is_a_round() {
     if !crate::support::installed() {
@@ -199,9 +183,6 @@ fn a_changed_input_file_is_a_round() {
     assert!(count(&rounds[1]) > 0, "{rounds:?}");
 }
 
-/// `--output FORMAT=FILE` writes on every round, atomically, and leaves a file alone whose
-/// content stays. Works without `--watch` too. Pins a format written only at the end, or
-/// rewritten for the same findings.
 #[test]
 fn output_files_follow_the_rounds() {
     if !crate::support::installed() {
@@ -234,9 +215,6 @@ fn output_files_follow_the_rounds() {
     assert!(left.is_empty(), "{left:?}");
 }
 
-/// An edit during a round ends it: its findings never come out, and the next round is of the
-/// edit's text. Pins a watch that finishes the old text (a slow loop here) and shows findings the
-/// file no longer has.
 #[test]
 fn an_edit_during_a_round_ends_it() {
     if !crate::support::installed() {
@@ -245,7 +223,6 @@ fn an_edit_during_a_round_ends_it() {
     let slow = doc("\\newcount\\n\\loop\\advance\\n1 \\ifnum\\n<1000000 \\repeat \\undefinedcommand");
     let dir = project("during", &slow);
     let watch = Watch::start(&dir, &["--format", "json", "-v"]);
-    // the round is running once it has read the document
     let until = Instant::now() + crate::support::under_load(Duration::from_secs(120));
     while !watch.err.lock().unwrap().contains("doc.tex") {
         assert!(Instant::now() < until, "{}", watch.err.lock().unwrap());
@@ -259,7 +236,6 @@ fn an_edit_during_a_round_ends_it() {
     assert!(watch.err.lock().unwrap().contains("round 1"), "{}", watch.err.lock().unwrap());
 }
 
-/// Waits until standard error holds `what` `n` times.
 fn said(watch: &Watch, what: &str, n: usize) {
     let until = Instant::now() + crate::support::under_load(Duration::from_secs(120));
     while watch.err.lock().unwrap().matches(what).count() < n {
@@ -268,9 +244,6 @@ fn said(watch: &Watch, what: &str, n: usize) {
     }
 }
 
-/// A document gone between rounds is reported, and the watch goes on: its return is linted by
-/// the next round, and Ctrl+C ends with code 0. Pins a watch that ends at the error, or never
-/// notices the file again.
 #[test]
 fn a_missing_document_keeps_the_watch() {
     if !crate::support::installed() {
@@ -290,9 +263,6 @@ fn a_missing_document_keeps_the_watch() {
     assert_eq!(watch.interrupt(), Some(0));
 }
 
-/// An invalid `satex.yaml` is reported as ignored, and the next round runs without its settings.
-/// Valid again, the round after reads them. Pins a watch that keeps the old settings, or ends at
-/// a broken file.
 #[test]
 fn an_invalid_settings_file_keeps_the_watch() {
     if !crate::support::installed() {
@@ -313,9 +283,6 @@ fn an_invalid_settings_file_keeps_the_watch() {
     assert_eq!(watch.interrupt(), Some(0));
 }
 
-/// A `satex.yaml` created while the watch runs is a change like an edit of one: the next round reads
-/// it. Only settings files that existed at the start were watched, so a rule switched off in a new
-/// file stayed on until the watch was started again.
 #[test]
 fn a_settings_file_created_later_is_a_round() {
     if !crate::support::installed() {
@@ -330,8 +297,6 @@ fn a_settings_file_created_later_is_a_round() {
     assert_eq!(watch.interrupt(), Some(0));
 }
 
-/// A file read during round 1 and edited before the round ends is a round of its own: the run's
-/// record of its reads says the file moved. Pins an edit that waits for the next change.
 #[test]
 fn an_input_edited_during_the_first_round_is_a_round() {
     if !crate::support::installed() {
@@ -341,19 +306,16 @@ fn an_input_edited_during_the_first_round_is_a_round() {
     let dir = project("first", &slow);
     std::fs::write(dir.join("chap.tex"), "Fine.\n").unwrap();
     std::fs::write(dir.join("gate.tex"), "\n").unwrap();
-    // one run: a build's second run would read the edited file itself
+    // One run, since a build's second run would read the edited file itself.
     let watch = Watch::start(&dir, &["--format", "json", "-v", "--set", "limits.build_runs=1"]);
-    // `gate` follows `chap` in the document: once it is read, `chap` was
     said(&watch, "gate.tex", 1);
     std::fs::write(dir.join("chap.tex"), "Broken \\undefinedcommand.\n").unwrap();
     let rounds = watch.wait_rounds(true, 2);
-    // the loop itself has findings (`\\advance`): the edit's is the one that counts
     let told = |round: &String| round.contains("undefinedcommand");
     assert!(!told(&rounds[0]), "round 1 is of the text it read: {rounds:?}");
     assert!(told(&rounds[1]), "{rounds:?}");
 }
 
-/// A file the run looked for and did not find starts a round once it is there.
 #[test]
 fn a_file_created_later_is_a_change() {
     let dir = project("created", &doc("\\input{sub/later}"));

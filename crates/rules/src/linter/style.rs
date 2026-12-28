@@ -234,10 +234,8 @@ fn long_without_arguments(report: &mut Report) {
         let message = format!(
             "`{name}` takes no arguments but is `\\long`: `\\ifx` finds it unequal to the same text without it"
         );
-        // expl3's definers say it in their names: `\cs_new_nopar:Npn` is the one that is not `\long`.
         let by = report.analysis.interner.name(def.by);
         let nopar = by.split_once(':').map(|(f, args)| format!("{f}_nopar:{args}"));
-        // Any read of the old meaning may have seen the `\long`.
         let applicability = if index.looked_at(def) { Applicability::Unsafe } else { Applicability::Safe };
         let fix = match nopar.filter(|n| report.analysis.defined(n)) {
             Some(nopar) => Fix::new(
@@ -262,7 +260,6 @@ fn stray_space(report: &mut Report) {
     let esphack = analysis.interner.lookup("@esphack");
     let used = index.expanded();
     let par = analysis.interner.lookup("par");
-    // Macros whose text starts a paragraph (`\def\blk#1{\par…}`).
     let starts_par: crate::fixed::HashSet<crate::engine::tex::Sym> = analysis
         .facts
         .defs
@@ -286,7 +283,6 @@ fn stray_space(report: &mut Report) {
         }
         // tex.web § 347: two space tokens never sit next to each other in a replacement text.
         for (i, tok) in body.iter().enumerate() {
-            // A space of another file is text handed to the definition (a frame's body), not a line of its body.
             if !tok.is_space() || tok.span.file != def.span.file || harmless_space(body, i, par, &starts_par) {
                 continue;
             }
@@ -305,14 +301,12 @@ fn stray_space(report: &mut Report) {
                 let message = format!(
                     "stray space in `{name}`: its body ends a line without `%`, so using `{name}` {verb} a space there"
                 );
-                // A body whose `}` starts the next line closes on this one.
                 let closes = i + 1 == body.len()
                     && text.as_deref().is_some_and(|t| t.line(tok.span.line + 1).trim_start().starts_with('}'));
                 found.push((tok.span, name, message, closes));
             }
         }
     }
-    // Another space, itself no finding, beside each one: what the fix leaves between the words.
     let view = report.text();
     let stray: crate::fixed::HashSet<Span> = found.iter().map(|f| f.0).collect();
     let taken: crate::fixed::HashSet<u32> = analysis.facts.text.taken().into_iter().collect();
@@ -350,7 +344,6 @@ fn unused_label(report: &mut Report) {
         .labels()
         .iter()
         .filter(|(key, _)| !referenced.contains(*key))
-        // A key the `.aux` file names after an `\include`d part is that part's checkpoint, carried back by its own file.
         .filter(|(key, _)| !analysis.facts.written_files.contains(&format!("{key}.aux")))
         .map(|(key, o)| {
             let (span, via) = report.site(o);
@@ -359,7 +352,6 @@ fn unused_label(report: &mut Report) {
         .collect();
     for (span, via, key) in unused {
         let message = format!("label `{key}` is never referenced{}", via.as_deref().unwrap_or_default());
-        // Deleting the call would also remove its other effects.
         if via.is_some() {
             report.add(span, &key, message, Some(format!("reference `{key}`, or stop the macro writing it")));
             continue;
@@ -374,11 +366,9 @@ fn unused_label(report: &mut Report) {
     }
 }
 
-/// `\newif`'s `\xtrue` and `\xfalse` (plain.tex) typed in a group, whose switch is only tested after the group.
 fn undone_switch(report: &mut Report) {
     let analysis = report.analysis();
     let baseline = analysis.document_depth.unwrap_or(0);
-    // What `\x…` sets, where it was set in a group.
     let mut local: BTreeMap<Sym, Sym> = BTreeMap::new();
     for def in analysis.facts.defs.iter().filter(|d| d.depth > baseline && !d.global) {
         let switch = analysis.interner.name(def.name).strip_prefix("if");
@@ -393,7 +383,6 @@ fn undone_switch(report: &mut Report) {
         let Some(&switch) = local.get(&call.name).filter(|_| analysis.project_file(call.span.file)) else { continue };
         let mut tests = calls.iter().skip(i + 1).filter(|c| c.name == switch);
         let Some(test) = tests.next().filter(|t| t.depth < call.depth) else { continue };
-        // Set again before the test, or tested in some group that may be this one.
         let again = calls.iter().skip(i + 1).take_while(|c| !std::ptr::eq(*c, test));
         if tests.any(|t| t.depth >= call.depth) || again.into_iter().any(|c| local.get(&c.name) == Some(&switch)) {
             continue;
@@ -414,9 +403,7 @@ fn group_local_definition(report: &mut Report) {
         if def.depth <= baseline || def.global || def.package.is_some() {
             continue;
         }
-        // A scratch name a macro's text defines inside a group keeps the work local. Only a definition written
-        // straight in the document can be meant to outlive the group.
-        // Read before the group closes (`\begingroup\edef\x{…\endgroup…}\x`): done its work.
+        // A definition read before its group closes has done its work.
         if !def.stated || !def.spelled || report.index().used_definition(def) {
             continue;
         }
@@ -430,20 +417,12 @@ fn group_local_definition(report: &mut Report) {
     }
 }
 
-// chktex's other `Primitives` (`\catcode`, `\expandafter`, …) have no LaTeX
-// alternative, so they are reported only when `latex_alternatives` names them.
-
-/// A primitive is worth reporting only while it means the primitive: a document redefining `\count` uses its own macro.
 fn primitive_tex_command(report: &mut Report) {
     let analysis = report.analysis();
-    // The alternatives are LaTeX's: a plain TeX document has only the primitives.
     if analysis.plugins.kernel != crate::plugins::Kernel::Latex {
         return;
     }
-    // One lookup per expansion, not a table scan.
     let mut table: BTreeMap<Sym, (&str, bool)> = BTreeMap::new();
-    // chktex's warning 41 (chktexrc's `Primitives`), from `conventions.alternatives`.
-    // Configured ones come last and override.
     let conventional = analysis.settings.conventions.alternatives.iter().map(|a| (a, false));
     let configured = analysis.settings.latex_alternatives.iter().map(|a| (a, true));
     for ((primitive, alternative), set) in conventional.chain(configured) {
@@ -456,20 +435,17 @@ fn primitive_tex_command(report: &mut Report) {
     type Answer = ((CsnameRole, bool), (&'static str, Option<Sym>));
     let mut roles: Vec<Answer> = Vec::new();
     let mut interfaces: BTreeMap<Sym, String> = BTreeMap::new();
-    // One finding per place, however often a run passed it.
     let mut raised: crate::fixed::HashSet<Span> = crate::fixed::HashSet::default();
     for expansion in &analysis.facts.expansions {
         let Some(&(alternative, overridden)) = table.get(&expansion.name) else { continue };
         if raised.contains(&expansion.span) {
             continue;
         }
-        // The name's own primitive, and what it meant here: `\let\over\relax` is none, and a later definition undoes no use.
         let own = crate::engine::exec::primitive_named(analysis.plugins.engine, analysis.interner.name(expansion.name));
         let primitive = own.filter(|_| match analysis.env.meaning(expansion.name).prim() {
             Some(now) => Some(now) == own,
             None => expansion.meaning == crate::analysis::facts::MeaningKind::Primitive,
         });
-        // Package and class code uses primitives as tools (`xlistings.sty`'s `\\csname`). The advice is for the document's text.
         let code_file = matches!(
             analysis.files.get(expansion.span.file as usize).map(|f| f.kind),
             Some(crate::engine::builtins::LoadKind::Package | crate::engine::builtins::LoadKind::Class)
@@ -481,9 +457,7 @@ fn primitive_tex_command(report: &mut Report) {
             .then(|| analysis.facts.csnames.get(&expansion.span).copied())
             .flatten();
         let name = report.cs(expansion.name);
-        // The document's files read `@` as other, so a kernel `\@namedef` there breaks the line.
         let document = report.index().own(expansion.span.file);
-        // The spelled-out command expands one step later than the primitive, which an `\expandafter` chain may count on.
         let alternate = role.map(|role| {
             let found = match roles.iter().find(|(seen, _)| *seen == (role, document)) {
                 Some((_, found)) => *found,
@@ -508,7 +482,6 @@ fn primitive_tex_command(report: &mut Report) {
                 (format!("`{name}` is plain TeX, and LaTeX has no interface of its own for it"), None)
             }
             None => {
-                // A glue primitive takes the same glue as its one-command alternative: `\vskip x` is `\vspace{x}`.
                 let glue = matches!(
                     primitive,
                     Some(Primitive::Mode(ModeCmd::Vertical(Material::Glue) | ModeCmd::Horizontal(Material::Glue)))
@@ -523,8 +496,6 @@ fn primitive_tex_command(report: &mut Report) {
                 )
             }
         };
-        // Nothing to act on, as for a `\csname` whose role satex cannot tie to a replacement. A `latex_alternatives`
-        // entry naming this primitive keeps its finding even without a fix.
         if fix.is_none() && !overridden {
             continue;
         }
@@ -536,12 +507,10 @@ fn primitive_tex_command(report: &mut Report) {
     }
 }
 
-/// A call in the document of what `\DeclareOldFontCommand` made (source2e, ltfssini.dtx).
 fn old_font_command(report: &mut Report) {
     let analysis = report.analysis();
     let Some(maker) = analysis.interner.lookup("DeclareOldFontCommand") else { return };
     let mut old: BTreeSet<Sym> = BTreeSet::new();
-    // The last definition of a name counts, so a document's own `\bf` is none.
     for def in &analysis.facts.defs {
         match def.by == maker {
             true => old.insert(def.name),
@@ -586,7 +555,6 @@ fn csname_alternative(analysis: &Analysis, role: CsnameRole, document: bool) -> 
     (purpose, found)
 }
 
-/// A command, with the package the run saw define it.
 fn interface(analysis: &Analysis, sym: crate::engine::tex::Sym) -> String {
     let package = analysis
         .facts
@@ -599,27 +567,21 @@ fn interface(analysis: &Analysis, sym: crate::engine::tex::Sym) -> String {
     format!("`{}`{}", analysis.interner.cs(sym), package.unwrap_or_default())
 }
 
-/// Whether `name` is private by `lints.unused-definition.private`.
 fn looks_private(private: &[regex::Regex], name: &str) -> bool {
     let name = crate::engine::tex::bare_name(name);
     private.iter().any(|pattern| pattern.is_match(name))
 }
 
-/// A key the document sets: pgfkeys stores it as `\pgfk@/path/key/.@body` and the like.
 fn is_pgf_key(name: &str) -> bool {
     name.starts_with("\\pgfk@")
 }
 
-/// The names replacement texts hold, expanded or not: a library read alone calls none of its commands.
 struct NamedByText {
-    /// Reached over the call graph from the names given.
     reached: crate::fixed::LookupSet<Sym>,
-    /// Names built from pieces: `\csname foo@#1\endcsname`, `\use:c { __foo_#1:n }`.
     built: regex::RegexSet,
 }
 
 impl NamedByText {
-    /// What the texts of every name outside `reportable` name, and of every name those name.
     fn of<'a>(
         analysis: &Analysis,
         reportable: &crate::fixed::LookupSet<Sym>,
@@ -628,7 +590,6 @@ impl NamedByText {
         let graph = &analysis.calls;
         let built = texts.filter_map(|def| def.mac.as_deref()).flat_map(|m| built_names(analysis, &m.replacement_text));
         let built = regex::RegexSet::new(built).unwrap_or_else(|_| regex::RegexSet::empty());
-        // A macro's name inside its own definition is no use, even where the definer's plumbing keeps it (`\reserved@a`).
         let mut sites: crate::fixed::HashMap<Sym, Vec<Span>> = crate::fixed::HashMap::default();
         for def in &analysis.facts.defs {
             sites.entry(def.name).or_default().push(def.span);
@@ -640,16 +601,13 @@ impl NamedByText {
             let mut written = text.iter().flat_map(|t| t.iter()).filter(|t| t.cs() == Some(name)).peekable();
             written.peek().is_some() && written.all(|t| defined(&t.span))
         };
-        // A name a text builds is used as an outside name is.
         let outside = |name: &Sym| !reportable.contains(name) || built.is_match(analysis.interner.name(*name));
         let mut reached = crate::fixed::LookupSet::default();
-        // Only a name that may be reported is worth a step. A format's texts name one only where it knows the name.
         let mut wanted = vec![false; graph.len()];
         reportable.iter().filter_map(|&name| graph.get(name)).for_each(|i| wanted[i] = true);
         let known = wanted[..graph.base().names().len()].contains(&true);
         let holders = (0..graph.len()).filter(|&i| known || graph.changed(i));
         let mut work: Vec<usize> = holders.filter(|&i| !wanted[i] || outside(&graph.name(i))).collect();
-        // A copy (`\cs_new_eq:NN \mod_public:n \__mod_private:n`) is used where its source is.
         use crate::analysis::graph::{EdgeKind, VertexTag};
         for def in analysis.facts.defs.iter().filter(|def| outside(&def.name)) {
             let copied =
@@ -672,8 +630,6 @@ impl NamedByText {
     }
 }
 
-/// The names `text` builds, each as a regex: between `\csname` and `\endcsname`, or an expl3 `c` argument
-/// (interface3, "The naming scheme"). A character stands for itself, a parameter or command for any text.
 fn built_names(analysis: &Analysis, text: &[Token]) -> Vec<String> {
     let prim = |t: &Token| t.cs().and_then(|cs| analysis.env.meaning(cs).prim());
     let pattern = |name: &[Token]| {
@@ -704,7 +660,6 @@ fn built_names(analysis: &Analysis, text: &[Token]) -> Vec<String> {
             continue;
         };
         let mut at = 0;
-        // `p` and `w` take text no signature describes, so what follows them is not counted.
         for kind in signature.chars().take_while(|k| !matches!(k, 'p' | 'w')) {
             let Some(first) = rest.get(at) else { break };
             let argument = match first.tok {
@@ -743,10 +698,8 @@ fn unused_definition(report: &mut Report) {
     let private: Vec<regex::Regex> = rule.private.iter().filter_map(|p| regex::Regex::new(p).ok()).collect();
     let read: BTreeSet<Sym> =
         analysis.facts.defs.iter().filter(|def| index.used_definition(def)).map(|def| def.name).collect();
-    // Reportable: own macros no run read, and a library's private ones only.
     let mut candidates = Vec::new();
     for def in &analysis.facts.defs {
-        // A name one call defines for another, whose text calls it (ltcmd's `\fd code`), implements that name.
         if def.tag != "macro"
             || read.contains(&def.name)
             || index.implements_sibling(def)
@@ -756,7 +709,6 @@ fn unused_definition(report: &mut Report) {
             continue;
         }
         let name = report.cs(def.name);
-        // An internal `@` name of a package or class is its implementation, often built with `\csname`.
         let file = analysis.files.get(usize::from(def.span.file));
         if name.contains('@')
             && report.edits().text(def.span.file).is_some()
@@ -783,14 +735,12 @@ fn unused_definition(report: &mut Report) {
         candidates.push((def, name));
     }
     report.absent("used");
-    // The document, a hook or a library may use every other name, so the names in its text count as used.
     if candidates.is_empty() {
         return;
     }
     let reportable: crate::fixed::LookupSet<Sym> = candidates.iter().map(|(def, _)| def.name).collect();
     let own = || analysis.facts.defs.iter().filter(|def| index.own_definition(def));
     let named = NamedByText::of(analysis, &reportable, own());
-    // A file that only defines and sets no text (`stats.tex`, numbers a script writes) gives one finding for its names.
     let data_files = crate::linter::shared::definition_files(analysis, &report.edits());
     let mut data: BTreeMap<crate::engine::tex::FileId, Vec<(&crate::analysis::facts::Definition, String)>> =
         BTreeMap::new();
@@ -834,10 +784,8 @@ fn dead_definition(report: &mut Report) {
         .facts
         .defs
         .iter()
-        // A name package code builds per call (`\\cite`'s keys, a sankey node's flags) is no definition the document wrote.
         .filter(|def| def.certain && def.stated && def.spelled && def.mac.is_some() && index.own_definition(def))
         .collect();
-    // Grouped by name, as the report is ordered. Only a name defined twice can have an unread definition.
     written.sort_by_key(|def| def.name);
     for sites in written.chunk_by(|a, b| a.name == b.name) {
         let name = sites[0].name;
@@ -846,8 +794,6 @@ fn dead_definition(report: &mut Report) {
             // Whatever reads the first definition reads it before the second replaces it.
             // A `\providecommand`-family definition is a fallback that yields on purpose.
             let fallback = analysis.interner.name(first.by).starts_with("provide");
-            // A name declared, then defined: the document wrote no text for it (`\newcommand\x{}`, `\tl_new:N`, and
-            // `\seq_new:N`, whose variables start with a text of expl3's; xparse's names only the command itself).
             let declared = first
                 .mac
                 .as_ref()
@@ -861,7 +807,6 @@ fn dead_definition(report: &mut Report) {
                 continue;
             }
             let rendered = analysis.interner.cs(name);
-            // Only a `\def` redefines what came before. A `\newcommand` or `\renewcommand` after the deleted one would change what it does.
             let applicability = match analysis.env.meaning(second.by).prim() {
                 Some(Primitive::Def { .. }) => Applicability::Safe,
                 _ => Applicability::Unsafe,

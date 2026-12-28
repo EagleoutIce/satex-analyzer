@@ -48,7 +48,6 @@ fn unknown_language(report: &mut Report) {
     };
     let line_of = |text: &str, n: u32| text.lines().nth(n.saturating_sub(1) as usize).map(String::from);
     let slots = &analysis.facts.slots;
-    // each key, by the slot the run formed from its name, whose value it formed a driver from
     let mut keys: HashSet<(String, String)> = HashSet::default();
     let typed = analysis.facts.types.iter().filter(|(_, t)| **t == Ty::Key(KeyKind::Language));
     for (s, _) in typed {
@@ -85,8 +84,6 @@ fn unknown_language(report: &mut Report) {
     }
 }
 
-/// The bytes of a key's value written at the start of `value`: up to a `,`, `]` or `}` outside
-/// its groups (a dialect's `[…]`).
 fn end_of_value(value: &str) -> usize {
     let mut depth = 0i32;
     for (i, c) in value.char_indices() {

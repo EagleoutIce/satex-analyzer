@@ -80,18 +80,15 @@ only where the other package is absent.",
     },
 ];
 
-/// The releases of `set` as `2019, 2020`.
 fn years(db: &dyn TlDb, set: &[usize]) -> String {
     set.iter().map(|&i| db.versions()[i].year.to_string()).collect::<Vec<_>>().join(", ")
 }
 
-/// What a row with a definite no in `set` says, `None` when it has none.
 pub fn message(db: &dyn TlDb, row: &Row, set: VerSet) -> Option<String> {
     let index: Vec<usize> = (0..row.cells.len()).filter(|&i| set.has(i)).collect();
     let no: Vec<usize> = index.iter().copied().filter(|&i| row.cells[i] == Avail::No).collect();
     let (&first, &last) = (no.first()?, no.last()?);
     let yes = |i: Option<&usize>| i.copied().filter(|&i| row.cells[i] == Avail::Yes);
-    // the release right after the last no, or right before the first, has it: a boundary
     let after =
         yes(index.iter().find(|&&i| i > last)).filter(|_| no.len() == index.iter().take_while(|&&i| i <= last).count());
     let before =
@@ -112,7 +109,6 @@ pub fn message(db: &dyn TlDb, row: &Row, set: VerSet) -> Option<String> {
     })
 }
 
-/// The rows some release of `set` cannot answer for, and those releases.
 pub fn unverified(rows: &[Row], set: VerSet) -> (Vec<&Row>, Vec<usize>) {
     let open = |r: &Row| (0..r.cells.len()).filter(|&i| set.has(i) && r.cells[i] == Avail::Unknown).collect::<Vec<_>>();
     let rows: Vec<&Row> = rows.iter().filter(|r| !open(r).is_empty()).collect();
@@ -140,7 +136,6 @@ fn compat(report: &mut Report) {
     }
 }
 
-/// The rule against `db`: what [`compat`] does once the database is open.
 pub fn run_with(report: &mut Report, db: &dyn TlDb) {
     let analysis = report.analysis();
     let set = match selected(analysis, db) {
@@ -170,7 +165,6 @@ pub fn run_with(report: &mut Report, db: &dyn TlDb) {
     }
 }
 
-/// A finding of `texlive-name-clash`, for the rule and its tests.
 pub struct Clash {
     pub span: Span,
     pub name: String,
@@ -178,8 +172,6 @@ pub struct Clash {
     pub message: String,
 }
 
-/// The names the analyzed package or class introduces on its own path, first definition each:
-/// spelled in its main file, certain, new to the run, no option.
 fn introduced(analysis: &Analysis) -> Vec<&crate::analysis::facts::Definition> {
     let mut seen = HashSet::new();
     let first = analysis
@@ -187,13 +179,11 @@ fn introduced(analysis: &Analysis) -> Vec<&crate::analysis::facts::Definition> {
         .defs
         .iter()
         .filter(|d| d.span.file == analysis.main_file && d.spelled && d.tag != "option" && seen.insert(d.name));
-    // what the format or another file of the run may have defined is no name of the package's own
     let kernel = |s: Sym| analysis.kernel.as_ref().is_some_and(|k| k.is_defined(s));
     let elsewhere: HashSet<Sym> =
         analysis.facts.defs.iter().filter(|d| d.span.file != analysis.main_file).map(|d| d.name).collect();
     let new = |d: &&crate::analysis::facts::Definition| !d.redefines && !kernel(d.name) && !elsewhere.contains(&d.name);
     let names: Vec<_> = first.filter(|d| d.certain && d.stated).filter(new).collect();
-    // `\endX` beside `\X`: one environment
     let ours: HashSet<Sym> = names.iter().map(|d| d.name).collect();
     let half = |d: &&crate::analysis::facts::Definition| {
         let cs = analysis.interner.name(d.name);
@@ -202,7 +192,6 @@ fn introduced(analysis: &Analysis) -> Vec<&crate::analysis::facts::Definition> {
     names.iter().filter(|d| !half(d)).copied().collect()
 }
 
-/// The clashes of the analyzed package or class with the files of `db`, `None` without a database.
 pub fn clashes(analysis: &Analysis, db: Option<&dyn TlDb>) -> Vec<Clash> {
     use crate::linter::shared::{Guard as Definer, guard};
     let names = introduced(analysis);
@@ -222,7 +211,6 @@ pub fn clashes(analysis: &Analysis, db: Option<&dyn TlDb>) -> Vec<Clash> {
     let mut out = Vec::new();
     for def in &names {
         let cs = analysis.interner.cs(def.name);
-        // per other file: its flags and the selected releases holding the name
         let mut others: Vec<(String, u8, VerSet)> = Vec::new();
         for f in db.name(&cs).iter().filter(|f| stem(&f.provider.file) != own) {
             let present = f.presence.present.and(set);
@@ -274,7 +262,6 @@ pub fn clashes(analysis: &Analysis, db: Option<&dyn TlDb>) -> Vec<Clash> {
             message: format!("{what} is also defined by {files}: {why}"),
         });
     }
-    // a release with unsettled files may hold more definers than the database names
     let open: Vec<usize> = set
         .iter()
         .filter(|&i| db.runs().get(i).is_none_or(|r| !r.partial.is_empty() || !r.failed.is_empty() || r.unrun > 0))

@@ -1,13 +1,9 @@
-// TikZ nodes from the PDF (pdfedit.ts `satexTikzMove`): snapping a drag, moving a node and back, its text, shape,
-// draw/fill and an edge's tip and label rewritten. Seeded properties beside the fixtures of views.test.mjs.
 import assert from 'node:assert/strict';
 import { test, rng } from './harness.mjs';
 
 const T = self.satexTikzMove;
 const box = (l, t, w = 20, h = 10) => ({ l, t, r: l + w, d: t + h });
 
-// Intuition: a snap pulls a drag at most the tolerance on each axis, and with nothing in reach leaves it as dragged.
-// Pins a snap that pulled from beyond the tolerance.
 test('snap: never more than the tolerance, nothing in reach no pull', () => {
   const R = rng(71);
   for (let k = 0; k < 500; k++) {
@@ -20,8 +16,6 @@ test('snap: never more than the tolerance, nothing in reach no pull', () => {
   }
 });
 
-// Intuition: a node at a point moved by a distance on the grid and back is where it was, its units kept.
-// Pins drags that wrote `1.7999999` or turned `2cm` into `2`.
 test('move: there and back gives the text again', () => {
   const R = rng(72), pic = { scale: 1, x: 1, y: 1 }, nums = ['0', '1', '1.5', '-2', '2cm', '10mm', '0.25', '3.05'];
   for (let k = 0; k < 300; k++) {
@@ -35,7 +29,6 @@ test('move: there and back gives the text again', () => {
   }
 });
 
-// Intuition: a node placed relative to another gets shifts that add up; there and back the shifts go again.
 test('move: a placed node\'s shifts add up and go at zero', () => {
   const R = rng(73), pic = { scale: 1, x: 1, y: 1 };
   for (let k = 0; k < 100; k++) {
@@ -46,8 +39,6 @@ test('move: a placed node\'s shifts add up and go at zero', () => {
   }
 });
 
-// Intuition: the context menu's rewrites read back as what they set: a shape picked is the node's shape, draw and fill
-// flipped twice are as they were, a tip set is the path's tip, a text set is the node's text.
 test('rewrites read back: shape, draw/fill, tip, text', () => {
   const pic = { scale: 1, x: 1, y: 1, node: [] }, wrap = (s) => `\\begin{tikzpicture}\n${s}\n\\end{tikzpicture}`;
   for (const start of ['\\node (a) {A};', '\\node[circle, red] (a) {A};', '\\node[rounded corners=2pt, draw] (a) {A};', '\\node[shape=diamond] (a) {A};']) {
@@ -74,9 +65,6 @@ test('rewrites read back: shape, draw/fill, tip, text', () => {
   }
 });
 
-// Intuition: the grid of a picture is drawn from its origin, which a node at its own point gives (no `at`, or an
-// `at` of numbers). Bug pinned: a node turned or scaled stopped counting, so a picture whose only such node was
-// rotated drew no grid at all, and its grid button did nothing.
 test('origin: a turned or scaled node stays at its point, a placed or shifted one does not', () => {
   const pic = (o) => `\\begin{tikzpicture}\n\\node${o} (a) {A};\n\\node (b) [right of=a] {B};\n\\end{tikzpicture}`;
   for (const o of ['', '[rotate=90]', '[scale=2]', '[draw, label=above:x]']) assert.equal(T.nodes(pic(o))[0].plain, true, o);

@@ -3,13 +3,9 @@
 //! § 7.2 lexical conventions, § 8.4.2 graphics state operators, § 14.6
 //! marked content, § 8.11 optional content).
 
-/// What a payload is, by the primitive that carried it and, for a `\special`, by
-/// the `pdf:` command it starts with (dvipdfmx manual, "PDF specials").
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Payload<'a> {
-    /// Operators placed in the page's content stream.
     Content(&'a str),
-    /// An object, a dictionary entry or page resources.
     Object(&'a str),
     Other,
 }
@@ -37,17 +33,11 @@ pub fn classify<'a>(detail: &str, text: &'a str) -> Payload<'a> {
     }
 }
 
-/// An operator that opens or closes a nesting in a content stream.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operator {
-    /// `BMC`, or `BDC` with the property it names: `/OC /name BDC` refers to
-    /// an optional content group through the page's `/Properties`.
     BeginMarked { operator: &'static str, optional_content: Option<String> },
-    /// `EMC`.
     EndMarked,
-    /// `q`.
     Save,
-    /// `Q`.
     Restore,
 }
 
@@ -65,7 +55,6 @@ impl Operator {
         matches!(self, Operator::BeginMarked { .. } | Operator::Save)
     }
 
-    /// The operator that closes what this one opens.
     pub fn closer(&self) -> &'static str {
         match self {
             Operator::BeginMarked { .. } | Operator::EndMarked => "EMC",
@@ -78,7 +67,6 @@ impl Operator {
 enum Lexeme {
     Name(String),
     Word(String),
-    /// A string, `(…)` or `<…>`, as text.
     Text(String),
     Other,
     DictOpen,
@@ -99,7 +87,6 @@ fn push(bytes: &mut Vec<u8>, c: char) {
     bytes.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
 }
 
-/// The text of a string's bytes: UTF-16 after its mark (§ 7.9.2.2), else as they are.
 fn string(bytes: &[u8]) -> String {
     match bytes.strip_prefix(b"\xFE\xFF") {
         Some(wide) => {
@@ -177,7 +164,6 @@ fn lex(text: &str) -> Vec<Lexeme> {
                         break;
                     }
                     chars.next();
-                    // `#6A` is `j` (§ 7.3.5)
                     let mut code = chars.clone();
                     match (c, code.next().and_then(hex), code.next().and_then(hex)) {
                         ('#', Some(high), Some(low)) => {
@@ -206,23 +192,16 @@ fn lex(text: &str) -> Vec<Lexeme> {
     out
 }
 
-/// What a PDF does beyond showing pages, jumping in itself and opening web pages (PDF 32000, § 12.6.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {
-    /// Starts a program or opens a file with its program.
     Launch(String),
     JavaScript,
-    /// Sends form fields to an address.
     Submit(String),
-    /// Reads form fields from a file.
     Import(String),
-    /// Opens a file of the reader's machine, or one on another machine by its path.
     Open(String),
-    /// Holds a file, by its name.
     Embeds(String),
 }
 
-/// What the dictionary around `at` holds, all of `lexemes` where none is.
 fn dictionary(lexemes: &[Lexeme], at: usize) -> &[Lexeme] {
     let edge = |from: Vec<usize>, outer: Lexeme, inner: Lexeme| {
         let mut depth = 0usize;
@@ -241,10 +220,8 @@ fn dictionary(lexemes: &[Lexeme], at: usize) -> &[Lexeme] {
     &lexemes[start..end]
 }
 
-/// The actions in the PDF object, annotation or pdfmark `object`, in order.
 pub fn actions(object: &str) -> Vec<Action> {
     let lexemes = lex(object);
-    // the text of one of `keys` in the dictionary around `at`, a file specification in it included
     let text_of = |at: usize, keys: &[&str]| {
         let pairs = dictionary(&lexemes, at).windows(2).find_map(|pair| match pair {
             [Lexeme::Name(key), Lexeme::Text(text)] if keys.contains(&key.as_str()) => Some(text.clone()),
@@ -252,7 +229,6 @@ pub fn actions(object: &str) -> Vec<Action> {
         });
         pairs.unwrap_or_default()
     };
-    // a path from the root, a share, a `file:` address
     let local = |target: &str| {
         let start = target.trim_start().to_ascii_lowercase();
         start.starts_with("file:") || start.starts_with("\\\\")
@@ -283,8 +259,6 @@ pub fn actions(object: &str) -> Vec<Action> {
     out
 }
 
-/// The nesting operators of a content stream, in order.  An operator stands
-/// after its operands; a word inside a dictionary or array is an operand.
 pub fn operators(content: &str) -> Vec<Operator> {
     let mut out = Vec::new();
     let mut depth = 0usize;
@@ -319,7 +293,6 @@ fn is_number(word: &str) -> bool {
     word.parse::<f64>().is_ok() || matches!(word, "true" | "false" | "null" | "R")
 }
 
-/// `/OC /name BDC`: the tag and the property are the two operands.
 fn optional_content(operands: &[Lexeme]) -> Option<String> {
     match operands {
         [.., Lexeme::Name(tag), Lexeme::Name(property)] if tag == "OC" => Some(property.clone()),
@@ -327,7 +300,6 @@ fn optional_content(operands: &[Lexeme]) -> Option<String> {
     }
 }
 
-/// Every name an object mentions: a `/Properties` entry among them.
 pub fn names(object: &str) -> Vec<String> {
     lex(object)
         .into_iter()
@@ -338,8 +310,6 @@ pub fn names(object: &str) -> Vec<String> {
         .collect()
 }
 
-/// Whether `object` is a structure element that shows a figure and says nothing of it: neither `/Alt` nor `/ActualText`
-/// (ISO 32000-2 § 14.9.3).
 pub fn silent_figure(object: &str) -> bool {
     let names = names(object);
     let holds = |key: &str, value: &str| names.windows(2).any(|pair| pair[0] == key && pair[1] == value);
@@ -352,7 +322,6 @@ pub fn silent_figure(object: &str) -> bool {
 mod broken_input {
     use super::*;
 
-    /// PDF text a document writes itself is lexed to its end, however its strings are nested.
     #[test]
     fn no_pdf_text_is_too_broken() {
         const OWN: [&str; 16] =

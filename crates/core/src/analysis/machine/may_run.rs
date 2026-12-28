@@ -1,5 +1,4 @@
 //! What code may do that no path runs: code a join made unknown ([`Machine::may_run`]) and text a cut drops
-//! ([`Machine::may_run_dropped`]).
 
 use super::explore::Closing;
 use super::*;
@@ -9,78 +8,55 @@ use crate::engine::tex::{ParamItem, RegKind};
 use crate::engine::value::Value;
 use std::borrow::Cow;
 
-/// The register `tex.count[key]` names: `None` where the text does not tell.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LuaKey {
     Name(String),
     Number(i64),
 }
 
-/// What Lua sets through `tex`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum LuaSet {
     Register(RegKind, Option<LuaKey>),
     Parameter(String),
-    /// A code table, `None` for the catcodes.
     Codes(Option<CodeTable>),
 }
 
-/// A code table, `None` where not known, and the character and value set there.
 type CodeSet = (Option<CodeTable>, (Option<char>, Option<i64>));
-/// A macro's text: by its name, or by its tokens with the arguments put in.
 type Body = (Option<Sym>, Vec<Tok>);
 
-/// What code may do.
 #[derive(Default)]
 struct Effects {
-    /// Undefined names it defines.
     fresh: Vec<Sym>,
-    /// Undefined names in the text itself, no target there: a command before one may define it.
+    /// A command before one may define it.
     handed: Vec<Sym>,
-    /// Those that run if the text does, as no call before may take them: an error, unless the text defines them.
     run: Vec<Sym>,
-    /// Names it gives a new meaning, whose meaning that is (`\let`), and whether it outlives the group.
     redefined: Vec<(Sym, Option<Sym>, bool)>,
     regs: Vec<(Sym, RegKind)>,
-    /// Registers of a kind whose number is not known.
     kinds: Vec<RegKind>,
     boxes: Vec<Option<i64>>,
-    /// Names of fonts it loads.
     fonts: Vec<Sym>,
     params: Vec<(Sym, bool)>,
     codes: Vec<CodeSet>,
-    /// `\let` targets and sources, in the order met: a call of the one may run the other.
     lets: Vec<(Sym, Sym)>,
-    /// Names the texts read so far call.
     called: HashSet<Sym>,
-    /// How many `lets` bound a name in `called`. Only these change what a text already read may do.
     rebound: usize,
-    /// The texts followed: `rebound` then, the groups open before and after.
     seen: HashMap<Body, (usize, i64, i64)>,
-    /// The macros asked for by [`Machine::defines_ahead`], and whether the call showed their arguments.
     ahead: HashMap<(Sym, bool), bool>,
-    /// The macros asked for by [`Machine::waits_for`], and the delimiter.
     waits: HashMap<(Sym, Tok), bool>,
-    /// The text is expanded before it runs: no `\noexpand` is left, and an undecided test may have ended the scan, so
-    /// each arm counts.
+    /// Expanded before it runs, so no `\noexpand` is left, and an undecided test may have ended the
+    /// scan, so each arm counts.
     expanded: bool,
-    /// It raises an error.
     raises: bool,
-    /// Macros past the depth followed, or a target not known.
     deeper: bool,
-    /// Tokens still read.
     left: usize,
 }
 
 impl Effects {
-    /// The groups open after `body`, read before with no more than `grouped` open, and no `\let` since of a name it may
-    /// call.
     fn met(&self, body: &Body, grouped: i64) -> Option<i64> {
         let &(rebound, before, after) = self.seen.get(body)?;
         (rebound == self.rebound && before <= grouped).then(|| after + (grouped - before))
     }
 
-    /// A write of register `n` of `kind`, `None` where the number is not known.
     fn register(&mut self, m: &mut Machine, kind: RegKind, n: Option<i64>) {
         match (kind, n) {
             (RegKind::Box, n) => self.boxes.push(n),
@@ -90,13 +66,10 @@ impl Effects {
     }
 }
 
-/// A text to read: how many macros deep it stands, and how many groups its code opened around it, below 0 where it
-/// closed some it did not open.
 struct Code {
     text: Rc<[Token]>,
     level: u8,
     grouped: i64,
-    /// Its first `{` begins a group, not an argument.
     begins: bool,
 }
 
@@ -104,7 +77,7 @@ fn assignable(kind: RegKind) -> bool {
     matches!(kind, RegKind::Count | RegKind::Dimen | RegKind::Skip | RegKind::MuSkip | RegKind::Toks)
 }
 
-/// Any value of its kind: `\advance` leaves no number in the word unreached (tex.web § 1238).
+/// `\advance` leaves no number in the word unreached (tex.web § 1238).
 fn top(kind: RegKind) -> Value {
     use crate::engine::value::{Num, Quantity, WORD_MAX, WORD_MIN};
     let num = Num::range(WORD_MIN, WORD_MAX);
@@ -120,7 +93,6 @@ impl<'a> Machine<'a> {
         t.and_then(|t| t.cs()).and_then(|cs| self.env.meaning(cs).prim())
     }
 
-    /// Whether the next name after `sym` is its target.
     fn defines_next(&self, sym: Sym) -> bool {
         matches!(
             self.env.meaning(sym).prim(),
@@ -134,12 +106,9 @@ impl<'a> Machine<'a> {
         )
     }
 
-    /// Unknown text that may hold code runs: what that code may do is done, over-approximated. A
-    /// name it, or a macro it reaches, may define that has no meaning yet may now have one: a
-    /// fresh name, as for a `\def` of an unknown name. One with a meaning may have the new one too. A
-    /// register, box, parameter, font, catcode or code it may touch may now hold any value of its
-    /// kind. Past the depth followed that is an assumption, and an error the text itself raises is a gap.
-    /// `texts` is code known in order, `named` names known in no order.
+    /// Over-approximates what unknown code may do: names it may define, or redefine, and anything
+    /// it may set then hold any value of their kind. Past the depth followed that is an assumption.
+    /// `texts` is code known in order, `named` names in no order.
     pub(crate) fn may_run(&mut self, by: Sym, named: &[Sym], texts: &[&[Token]], span: Span) {
         let texts = texts.iter().map(|t| Code { text: Rc::from(*t), level: 0, grouped: 0, begins: true }).collect();
         let mut effects = self.effects_of(named, texts, (false, false), span);
@@ -147,29 +116,23 @@ impl<'a> Machine<'a> {
         self.join_effects(effects, by, "code a join made unknown", span);
     }
 
-    /// A cut drops `text`, code TeX reads on in: what it may do is done, as if it ran ([`Machine::may_run`]). Every
-    /// cut comes here: in silence it would claim that the text assigns nothing. `groups`: how many the cut closed that
-    /// the text itself would have closed, so its local assignments up to there are gone with them. A name in `but` is
-    /// left to the caller.
+    /// Every cut comes here, or it would claim that the dropped text assigns nothing.
     pub(super) fn may_run_dropped(&mut self, text: &[Token], groups: usize, but: &[Sym], span: Span) {
         if text.is_empty() || self.halted {
             return;
         }
-        // An expansion assigns nothing: what it dropped runs where its text does, too.
+        // An expansion assigns nothing: what it dropped also runs where its text does.
         let end = self.expanded_to(text);
         if end > 0 {
             self.scratch.dropped_text.extend_from_slice(&text[..end]);
             self.dropped_runs(&text[..end], groups, but, true, span);
         }
-        // The `}` between closes the expanded text, no group.
         let rest = text.get(end + usize::from(end > 0 || self.scans.iter().any(|s| s.text))..).unwrap_or_default();
         if !rest.is_empty() {
             self.dropped_runs(rest, groups, but, false, span);
         }
     }
 
-    /// How many tokens of `text`, dropped where the run stands, belong to a text being expanded: all in a list expanded
-    /// to its own end, else up to the `}` that closes the outermost body (tex.web § 477).
     fn expanded_to(&self, text: &[Token]) -> usize {
         let mut open = 0;
         for scan in self.scans.iter().filter(|s| s.text) {
@@ -192,15 +155,13 @@ impl<'a> Machine<'a> {
         text.len()
     }
 
-    /// The unknown text ([`Unk::Code`]) an expanded text goes on with stands for what a cut dropped there
-    /// ([`Machine::may_run_dropped`]).
     pub(super) fn keep_dropped_text(&mut self) {
         let text = std::mem::take(&mut self.scratch.dropped_text);
         self.may_stand_for(vec![text]);
     }
 
-    /// Unknown text that may hold control sequences may be any of `texts`, wherever it runs. They are state, in the slot
-    /// [`Machine::cut_texts`]: a join of paths, a kept call and a package cache treat them as such.
+    /// Kept in state (the slot [`Machine::cut_texts`]), so joins, kept calls and package caches
+    /// treat it as state.
     pub(crate) fn may_stand_for(&mut self, texts: Vec<Vec<Token>>) {
         let code = |text: &Vec<Token>| text.iter().any(|t| t.cs().is_some());
         let texts: Vec<_> = texts.into_iter().filter(code).collect();
@@ -222,7 +183,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// What unknown text that may hold control sequences may be ([`Machine::may_stand_for`]). Each ends in the slot's name.
     pub(crate) fn cut_texts(&self) -> Vec<Vec<Token>> {
         let meaning = self.env.observed_meaning(self.cut_texts);
         let may = self.env.slot(self.cut_texts).and_then(|b| b.may.clone());
@@ -237,8 +197,6 @@ impl<'a> Machine<'a> {
         texts
     }
 
-    /// Whether `sym`, of unknown meaning, may stand for control sequences no list names: its type says so, or a join
-    /// left it none.
     pub(crate) fn may_be_code(&self, sym: Sym) -> bool {
         self.typed_shape(Token::new(Tok::Cs(sym), Span::default()))
             .map_or(self.env.slot(sym).is_none_or(|b| b.may.is_none()), |(class, ..)| {
@@ -246,7 +204,6 @@ impl<'a> Machine<'a> {
             })
     }
 
-    /// The unknown text for `texts`, which no type covers: code where one of them may be.
     pub(crate) fn unknown_of(&mut self, texts: &[&[Token]], span: Span) -> Token {
         let own = |t: &Token| t.cs().filter(|&cs| self.out.interner.own(cs));
         let direct = |t: &Token| own(t).is_some_and(|cs| self.may_be_code(cs));
@@ -256,8 +213,6 @@ impl<'a> Machine<'a> {
         self.unknown_text(if code { Unk::Code } else { Unk::Any }, span)
     }
 
-    /// What `cs`, of unknown meaning, may do before `rest`: each macro a join left it one of, and what cuts dropped where
-    /// it may be that ([`Machine::may_stand_for`]). Returns the groups open after it, as [`Machine::follow`].
     fn unknown_effects(
         &mut self,
         (cs, rest): (Sym, &[Token]),
@@ -284,8 +239,8 @@ impl<'a> Machine<'a> {
         left
     }
 
-    /// [`Machine::unknown_effects`] of the cut texts. All unknown text shares them, so they are read as one macro, by the
-    /// name of their slot: once, not at each unknown token of a text that is itself one of them.
+    /// All unknown text shares the cut texts, so they are read once as one macro, not at each
+    /// unknown token of a text that is itself one of them.
     fn cut_text_effects(&mut self, (level, grouped): (u8, i64), dropped: bool, fx: &mut Effects, span: Span) -> i64 {
         let slot: Body = (Some(self.cut_texts), Vec::new());
         if let Some(after) = fx.met(&slot, grouped) {
@@ -297,7 +252,6 @@ impl<'a> Machine<'a> {
         }
         let rebound = fx.rebound;
         fx.seen.insert(slot.clone(), (rebound, grouped, grouped));
-        // Its text was cut while TeX expanded it.
         let was = std::mem::replace(&mut fx.expanded, true);
         let mut left = grouped;
         for text in self.cut_texts() {
@@ -308,7 +262,6 @@ impl<'a> Machine<'a> {
         left
     }
 
-    /// [`Machine::follow`] of a text unknown text may be, met at `level`.
     fn text_effects(
         &mut self,
         text: Rc<[Token]>,
@@ -325,7 +278,6 @@ impl<'a> Machine<'a> {
         self.follow(body, text, (level + 1, grouped), dropped, fx, span)
     }
 
-    /// Lua that did not run to its end may have set these: each holds any value of its kind from here on.
     pub(crate) fn lua_may_have_set(&mut self, sets: &[LuaSet], by: Sym, span: Span) {
         if sets.is_empty() {
             return;
@@ -342,12 +294,10 @@ impl<'a> Machine<'a> {
                             let reg = self.storage(sym);
                             fx.regs.push((reg, k));
                         }
-                        // `\newbox` makes a `\chardef`.
                         Meaning::Register(RegKind::Char, n) if *kind == RegKind::Box => {
                             fx.boxes.push(Some(i64::from(n)));
                         }
                         Meaning::Unknown => fx.register(self, *kind, None),
-                        // LuaTeX: "incorrect register".
                         _ => {}
                     }
                 }
@@ -363,14 +313,12 @@ impl<'a> Machine<'a> {
         self.join_effects(fx, by, "Lua that did not run to its end", span);
     }
 
-    /// Unknown text that may hold control sequences runs at `span`: what a cut dropped from it may run.
     pub(super) fn cut_texts_run(&mut self, span: Span) {
         for text in self.cut_texts() {
             self.dropped_runs(&text, 0, &[], true, span);
         }
     }
 
-    /// [`Machine::may_run_dropped`] of text that runs, `expanded` before it does.
     fn dropped_runs(&mut self, text: &[Token], groups: usize, but: &[Sym], expanded: bool, span: Span) {
         let grouped = i64::try_from(groups).unwrap_or(i64::MAX);
         let mut texts = Vec::new();
@@ -390,8 +338,6 @@ impl<'a> Machine<'a> {
         self.join_effects(effects, self.unknown, "text a cut dropped", span);
     }
 
-    /// A cut drops the call of `sym` with the arguments it read ([`Machine::may_run_dropped`]). Where the call around
-    /// it ends by its learned effect, it is the start of the text that drops: the groups it stands in close with it.
     pub(super) fn may_run_call(&mut self, sym: Sym, arguments: &[Vec<Token>], span: Span) {
         if self.guard_seen.call_cut.is_some() {
             let brace = |c, cat| Token::new(Tok::Chr(c, cat), span);
@@ -408,7 +354,6 @@ impl<'a> Machine<'a> {
         self.may_run(sym, &[sym], &texts, span);
     }
 
-    /// Pops the list on top and adds what it had left to read to `dropped`, in reading order.
     pub(super) fn drop_list(&mut self, dropped: &mut Vec<Token>) {
         match self.input.last() {
             Some(Frame::Tokens { toks, pos, .. }) => dropped.extend_from_slice(toks.get(*pos..).unwrap_or_default()),
@@ -425,10 +370,7 @@ impl<'a> Machine<'a> {
         (dropped, expanded): (bool, bool),
         span: Span,
     ) -> Effects {
-        // The code reached is read up to this many tokens.
         let mut fx = Effects { left: self.cfg.limits.expansion_tokens, expanded, ..Effects::default() };
-        // The text's own names come in no order: with a defining command
-        // among them, each may be what it defines.
         let defines = named.iter().any(|&cs| self.defines_next(cs));
         for &cs in named {
             match self.env.meaning(cs) {
@@ -450,9 +392,8 @@ impl<'a> Machine<'a> {
         fx
     }
 
-    /// Reads the text of a macro called at `level` macros deep with `grouped` groups open around it, once for each
-    /// number of them, and again after a `\let` of a name read as a call before. Returns the groups open after it, never
-    /// more: a call may not get that far.
+    /// A text is read once per number of groups open around it, and again after a `\let` of a name
+    /// read as a call before.
     fn follow(
         &mut self,
         body: Body,
@@ -472,7 +413,6 @@ impl<'a> Machine<'a> {
         after
     }
 
-    /// What a call of `cs`, bound to `m`, does before `rest`: the groups open after it, and the tokens it takes.
     fn call_effects(
         &mut self,
         (cs, m): (Sym, &MacroDef),
@@ -500,42 +440,27 @@ impl<'a> Machine<'a> {
         (self.follow(body, text, (level + 1, grouped), dropped, fx, span), taken)
     }
 
-    /// Adds to `fx` what `code` may do, the macros it calls where it calls them. Returns the groups open after it.
     fn code_effects(&mut self, code: Code, dropped: bool, fx: &mut Effects, span: Span) -> i64 {
         let Code { text, level, mut grouped, begins } = code;
         self.env.walked.add(text.len());
         let text = self.named_csnames(&text, span);
-        // A register numbered in the text, and whether it is written.
         let (mut defines, mut numbered) = (false, None::<(RegKind, Option<i64>, bool)>);
-        // A definition inside a group the text opens and closes is gone when it ends; a `\global`
-        // one is not.
+        // tex.web § 281: a local definition in a closed group is gone.
         let (mut global, mut definer) = (false, None::<Primitive>);
-        // The open braces: a group's as `None`. An argument's or a definition's text may run later or never, so the
-        // groups it closes count and those it opens do not: the count at its `{`.
+        // An argument's or definition's text may run later or never, so the groups it closes count
+        // and those it opens do not.
         let mut braces: Vec<Option<i64>> = Vec::new();
-        // The braces of texts TeX expands and does not run (tex.web § 477): the body of an `\edef`, the text of a
-        // `\write`. `expands`: such a command waits for its `{`.
         let (mut expanded, mut expands) = (Vec::<usize>::new(), false);
-        // The open conditionals: the groups open before, and the fewest an arm left open, one not written too.
         let mut conds: Vec<(i64, i64)> = Vec::new();
-        // A quantity here is read, not assigned: the value after a target (`\escapechar\m@ne`), the
-        // operand of `\the`, a test or an expression, and after a test's relation.
+        // A quantity here is read, not assigned, so the names in it are no targets.
         let (mut operand, mut test) = (false, false);
-        // The delimiters a macro called here reads up to, never code: how many braces are open there, and the call.
         let mut delimiters: Vec<(Tok, usize, usize)> = Vec::new();
-        // The last macro called, until a delimiter ends what it reads.
         let mut caller = None::<Sym>;
-        // How many tokens a test still compares, how many of them unexpanded, and where a `\let`'s source stands: names
-        // there do not run.
         let (mut compared, mut source_at) = ((0u8, 0u8), None::<usize>);
-        // `\read⟨number⟩to` waits for its target.
         let mut reading = false;
-        // An arm TeX skips ends here.
         let mut past = 0;
-        // The parameter text of a definition ends here.
         let mut header = 0;
-        // A name before `args` is a call's argument. `taken`: any may be, as a call read before may take more than
-        // its text shows, in dropped text the one the cut ended.
+        // In dropped text any name before `args` may be taken by the call the cut ended.
         let (mut args, mut taken) = (0, dropped);
         for (i, t) in text.iter().enumerate() {
             if fx.left == 0 {
@@ -547,12 +472,11 @@ impl<'a> Machine<'a> {
             }
             let meaning = t.cs().map(|cs| self.env.meaning(cs));
             let prim = meaning.as_ref().and_then(|m| m.prim());
-            // It only puts its token off: a definer before it still takes the next name.
             if prim == Some(Primitive::ExpandAfter) {
                 continue;
             }
-            // In expanded text it hands the next token on as it is (§ 367): `\edef\x{\def\noexpand\y{}}` names `\y`.
-            // In text that runs, the definer before it gives `\noexpand` itself a meaning.
+            // tex.web § 367: in expanded text it hands the next token on, so
+            // `\edef\x{\def\noexpand\y{}}` names `\y`.
             if prim == Some(Primitive::NoExpand) && (fx.expanded || !expanded.is_empty()) {
                 continue;
             }
@@ -570,7 +494,6 @@ impl<'a> Machine<'a> {
                             fx.register(self, kind, Some(n));
                         }
                     }
-                    // `\count\z@`: a `\chardef` constant names one; else any.
                     (_, None) => {
                         match (kept(), &meaning) {
                             (true, Some(Meaning::Register(RegKind::Char, n))) => {
@@ -581,7 +504,6 @@ impl<'a> Machine<'a> {
                         }
                         numbered = None;
                         operand = write;
-                        // A register naming the number is read.
                         if matches!(meaning, Some(Meaning::Register(..))) {
                             continue;
                         }
@@ -596,7 +518,6 @@ impl<'a> Machine<'a> {
                     let group = match before {
                         None => begins,
                         Some(Token { tok: Tok::Chr(_, Catcode::Begin), .. }) => braces.last() == Some(&None),
-                        // A command that takes no argument (`\hbox{`).
                         _ => self.prim_at(before).is_some_and(|p| {
                             !expandable(p) && !matches!(p, Primitive::Def { .. } | Primitive::Let { .. })
                         }),
@@ -624,8 +545,6 @@ impl<'a> Machine<'a> {
                 Tok::Chr(..) => (operand, test) = (false, false),
                 _ => {}
             }
-            // A definer's target is the next token, spaces aside: a character there names
-            // no known name, a parameter one the call hands over.
             let (Some(cs), Some(meaning)) = (t.cs(), meaning) else {
                 if !t.is_space() {
                     fx.deeper |= definer.take().is_some() && matches!(t.tok, Tok::Param(_));
@@ -635,14 +554,12 @@ impl<'a> Machine<'a> {
                 }
                 continue;
             };
-            // The call behind it may wait for its own still: it stands in an argument of the one that ends here.
             if let Some(n) = delimiters.iter().rposition(|&(tok, at, _)| tok == t.tok && at >= braces.len()) {
                 let ended = delimiters.split_off(n);
                 delimiters.extend(ended.iter().filter(|d| d.2 != ended[0].2));
                 (definer, caller) = (None, None);
                 continue;
             }
-            // A copy of `\let` as a separator: what the last call expands to reads up to it.
             if definer.is_none()
                 && self.defines_next(cs)
                 && let Some(by) = caller
@@ -652,7 +569,6 @@ impl<'a> Machine<'a> {
                 caller = None;
                 continue;
             }
-            // A `\let`'s source is copied, not obeyed.
             expands |= source_at != Some(i)
                 && matches!(
                     prim,
@@ -672,7 +588,6 @@ impl<'a> Machine<'a> {
                         *least = (*least).min(grouped);
                         grouped = *before;
                     }
-                    // The arm the dropped text stands in ends here: TeX skips the others.
                     None => match (self.arm_end(&text[i + 1..]))
                         .filter(|_| dropped && !fx.expanded && level == 0 && braces.is_empty())
                     {
@@ -687,15 +602,12 @@ impl<'a> Machine<'a> {
                 }
                 _ => {}
             }
-            // `\read⟨number⟩to⟨name⟩`: the name after the `o`.
             if reading && matches!(before, Some(Token { tok: Tok::Chr('o', _), .. })) {
                 (reading, defines, definer) = (false, true, Some(Primitive::Read));
             }
-            // `\ifx` and `\ifdefined` look at a name, a `\let` copies one: no call.
             let mut called = compared.1 == 0 && source_at != Some(i) && i >= header;
             if let Some(how) = definer.take() {
                 called = false;
-                // `\gdef`, `\xdef`, `\global\let` outlive the group.
                 let out = matches!(how, Primitive::Def { global: true, .. } | Primitive::Let { global: true, .. })
                     || std::mem::take(&mut global);
                 let rest = &text[i + 1..];
@@ -704,7 +616,6 @@ impl<'a> Machine<'a> {
                     header = i + 1 + body.unwrap_or(rest.len());
                 }
                 if let Primitive::Let { future, .. } = how {
-                    // `\futurelet\x\look\y`: `\look` runs, and the copy is of what follows.
                     let at = rest.iter().position(|t| !matches!(t.tok, Tok::Chr('=' | ' ', _)));
                     let put_off = i > 0 && self.prim_at(text.get(i - 1)) == Some(Primitive::ExpandAfter);
                     source_at = at.map(|n| i + 1 + n).filter(|_| !future && !put_off);
@@ -731,7 +642,6 @@ impl<'a> Machine<'a> {
             if matches!(prim, Some(Primitive::Prefix(Prefix::Global))) {
                 global = true;
             }
-            // A parameter or code set in a group the code opens is put back.
             let kept = |global: &mut bool| grouped <= 0 || std::mem::take(global);
             let sized = prim == Some(Primitive::Special(Special::BoxDimen));
             let quantity = sized
@@ -742,7 +652,6 @@ impl<'a> Machine<'a> {
             if let (true, Some(Primitive::Register(kind))) = (read, prim) {
                 numbered = Some((kind, None, false));
             }
-            // A target's value follows it; a read operand ends one.
             (operand, test) = match prim {
                 _ if quantity => (!read, test),
                 Some(Primitive::If(_)) => (true, true),
@@ -751,14 +660,12 @@ impl<'a> Machine<'a> {
                 }
                 _ => (false, false),
             };
-            // `\aftergroup` puts its token behind the group.
             let after = self.prim_at(before) == Some(Primitive::Defer(Deferred::Group));
             let inside = grouped - i64::from(after);
             let mut left = grouped;
             if called {
                 fx.called.insert(cs);
             }
-            // What a `\let` read before may have bound the name to runs here.
             let copies = fx.lets.iter().filter(|l| called && l.0 == cs).map(|l| l.1);
             for source in copies.collect::<Vec<_>>() {
                 match self.env.meaning(source) {
@@ -776,7 +683,6 @@ impl<'a> Machine<'a> {
                 Meaning::Undefined if defines => fx.fresh.push(cs),
                 Meaning::Undefined if level == 0 && compared.0 == 0 && called => {
                     fx.handed.push(cs);
-                    // Not in an argument or the text of a definition.
                     if !taken && i >= args && braces.iter().all(Option::is_none) {
                         fx.run.push(cs);
                     }
@@ -841,7 +747,6 @@ impl<'a> Machine<'a> {
                 _ => {}
             }
             grouped = left;
-            // `\expandafter\ifx\x`: `\x` runs.
             let put_off = i > 0 && self.prim_at(text.get(i - 1)) == Some(Primitive::ExpandAfter);
             compared = match prim {
                 Some(Primitive::If(Cond::Defined)) => (1, u8::from(!put_off)),
@@ -850,8 +755,8 @@ impl<'a> Machine<'a> {
                 _ => (compared.0.saturating_sub(1), compared.1.saturating_sub(1)),
             };
             defines = self.defines_next(cs);
-            // After `\expandafter` the token past it expands first (`\expandafter\__int_sep:\int_value:w`,
-            // a separator that is `\let`): that token is no target. In a chain (`\expandafter\def\expandafter\x`) it is.
+            // After `\expandafter` the token past it expands first
+            // (`\expandafter\__int_sep:\int_value:w`), so it is no target.
             let deferred = i > 0
                 && self.prim_at(text.get(i - 1)) == Some(Primitive::ExpandAfter)
                 && self.prim_at(text.get(i + 1)) != Some(Primitive::ExpandAfter)
@@ -863,8 +768,7 @@ impl<'a> Machine<'a> {
         grouped
     }
 
-    /// The character and value `\catcode`/`\lccode` set in the text after them, as far as written out there. A value
-    /// is one only where no digit can follow it: `=1\x` may go on.
+    /// A value counts only where no digit can follow it, since `=1\x` may go on.
     fn code_target(&self, text: &[Token]) -> (Option<char>, Option<i64>) {
         let toks: Vec<Tok> = text.iter().map(|t| t.tok).take(24).collect();
         let spaces = |at: &mut usize| *at += toks[*at..].iter().take_while(|t| matches!(t, Tok::Chr(' ', _))).count();
@@ -885,7 +789,6 @@ impl<'a> Machine<'a> {
         };
         let mut at = 0;
         spaces(&mut at);
-        // `\count@=11`: the register before the `=` holds the number.
         let named =
             matches!(toks.get(at), Some(Tok::Cs(sym)) if matches!(self.env.meaning(*sym), Meaning::Register(..)));
         let ch = match (toks.get(at), toks.get(at + 1)) {
@@ -916,7 +819,6 @@ impl<'a> Machine<'a> {
         (ch, value)
     }
 
-    /// Whether a call of `m` may take what stands behind its arguments: its text ends in one of them, or calls more.
     fn call_reads_on(&self, m: &MacroDef) -> bool {
         let calls = |t: &Token| match t.cs() {
             Some(cs) => matches!(self.env.meaning(cs), Meaning::Macro(_) | Meaning::Unknown),
@@ -926,7 +828,6 @@ impl<'a> Machine<'a> {
             || m.replacement_text.iter().any(calls)
     }
 
-    /// How many tokens of `text` stand before the `\fi` of the conditional it stands in, `None` where that is open.
     fn arm_end(&self, text: &[Token]) -> Option<usize> {
         let mut depth = 0usize;
         for (n, &t) in text.iter().enumerate() {
@@ -940,7 +841,6 @@ impl<'a> Machine<'a> {
         None
     }
 
-    /// The name a command that looks ahead may take from `text`: alone or in braces, a star before it aside.
     fn name_ahead(&self, text: &[Token]) -> Option<Sym> {
         let mut rest = text.iter().filter(|t| !t.is_space()).skip_while(|t| t.tok == Tok::Chr('*', Catcode::Other));
         let first = rest.next()?;
@@ -954,9 +854,8 @@ impl<'a> Machine<'a> {
         name.cs().filter(|&s| !matches!(self.env.meaning(s), Meaning::Primitive(_)))
     }
 
-    /// What the call at `at` in `text` reads. An `\expandafter` chain it stands in (`\expandafter\a\expandafter{\b}`)
-    /// is gone by then. What the token the chain expands first gives stays inside the braces open there: with none
-    /// open, nothing past it is known.
+    /// What the token an `\expandafter` chain expands first gives stays inside the braces open
+    /// there. With none open, nothing past it is known.
     fn read_by_call<'t>(&self, text: &'t [Token], at: usize) -> Cow<'t, [Token]> {
         let puts_off = |i: usize| self.prim_at(text.get(i)) == Some(Primitive::ExpandAfter);
         if at == 0 || !puts_off(at - 1) {
@@ -977,7 +876,6 @@ impl<'a> Machine<'a> {
         Cow::Owned(out)
     }
 
-    /// Whether a macro at most `limits.may_run_depth` below `sym` reads up to `delimiter`.
     fn waits_for(&self, sym: Sym, delimiter: Tok, left: &mut usize) -> bool {
         let mut seen = HashSet::from_iter([sym]);
         let mut queue = std::collections::VecDeque::from([(sym, 0u8)]);
@@ -998,22 +896,16 @@ impl<'a> Machine<'a> {
         false
     }
 
-    /// Whether `sym` reaches a look at the next token (`\futurelet`) and a definition of a name it takes from behind
-    /// the call (`\def#1`): that name (`\renewcommand*\x`) may be the one, though no argument shows it. `shown`: the
-    /// call's own arguments stand before that name.
-    ///
-    /// The look stands at most `limits.may_run_depth` macros below, as `\renewcommand`'s does, and the definition as
-    /// many below that. Nearly every macro reaches both somewhere, over an error message. The report on macros past the
-    /// depth speaks for those.
+    /// `\renewcommand*\x` defines `\x` through a `\futurelet` and `\def#1`, though no argument
+    /// shows it. Nearly every macro reaches both somewhere in an error message, so the depth is
+    /// bounded by `limits.may_run_depth`.
     fn defines_ahead(&self, sym: Sym, shown: bool, left: &mut usize) -> bool {
         const ANY: u16 = u16::MAX;
         let near = self.limits.may_run_depth;
         let (mut looks, mut takes) = (false, false);
-        // The macros reached, each with the parameters (a bit each) that may hold text from behind the call.
         let first = (sym, if shown { 0 } else { ANY });
         let mut seen: HashSet<(Sym, u16)> = HashSet::default();
         seen.insert(first);
-        // Breadth first, so a macro counts at its least depth.
         let mut queue = std::collections::VecDeque::from([(first, 0u8)]);
         while let Some(((sym, behind), depth)) = queue.pop_front() {
             let far = if looks { near.saturating_mul(2) } else { near };
@@ -1022,7 +914,6 @@ impl<'a> Machine<'a> {
             }
             let Meaning::Macro(m) = self.env.meaning(sym) else { continue };
             let from_behind = |t: &Token| matches!(t.tok, Tok::Param(n) if behind & (1u16 << n.min(15)) != 0);
-            // A definer waits for its target. `true`: an `\expandafter` expands that first.
             let mut definer = None::<bool>;
             let text: &[Token] = &m.replacement_text;
             self.env.walked.add(text.len());
@@ -1066,7 +957,6 @@ impl<'a> Machine<'a> {
         false
     }
 
-    /// Joins what code may do into the state, and says so.
     fn join_effects(&mut self, mut fx: Effects, by: Sym, what: &str, span: Span) {
         fx.fresh.sort_unstable();
         fx.fresh.dedup();
@@ -1074,7 +964,6 @@ impl<'a> Machine<'a> {
         fx.handed.sort_unstable();
         fx.handed.dedup();
         fx.handed.retain(|name| !fx.fresh.contains(name));
-        // The code may give a `\let`'s source a new meaning too: then the copy's is not known.
         let written: HashSet<Sym> = (fx.redefined.iter().map(|r| r.0)).chain(fx.fresh.iter().copied()).collect();
         let mut redefined: Vec<(Sym, Meaning, bool)> = Vec::new();
         for &(name, source, global) in &fx.redefined {
@@ -1094,8 +983,7 @@ impl<'a> Machine<'a> {
             self.env.may_define(name);
         }
         for (name, new, global) in &redefined {
-            // Joined where it stands: a group's end puts back what the group saved. A global one reaches past the
-            // groups.
+            // Joined where it stands, so a group's end puts back what the group saved.
             let new = Binding::builtin(new.clone());
             let mark = self.env.assignments;
             let joined = join_slot(self.env.slot_at(name.0), Some(new), self.env.sets);
@@ -1168,9 +1056,6 @@ impl<'a> Machine<'a> {
         );
     }
 
-    /// `text` with each `\csname…\endcsname` of characters as the name it builds, for
-    /// [`Machine::may_run`]. One a definition names that holds more is a name of unknown text
-    /// around the known characters.
     fn named_csnames(&mut self, text: &Rc<[Token]>, span: Span) -> Rc<[Token]> {
         let prim = |m: &Self, t: &Token| t.cs().and_then(|cs| m.env.meaning(cs).prim());
         if !text.iter().any(|t| prim(self, t) == Some(Primitive::Csname)) {
@@ -1196,7 +1081,6 @@ impl<'a> Machine<'a> {
                 .rev()
                 .find(|u| prim(self, u) != Some(Primitive::ExpandAfter))
                 .is_some_and(|u| matches!(prim(self, u), Some(Primitive::Def { .. } | Primitive::Let { .. })));
-            // `\expandafter\def\csname…`, `\expandafter\let\expandafter\x\csname…`: they put off to build this name.
             if defined || chars.is_some() {
                 let mut at = out.len();
                 while at > 0 {
@@ -1228,7 +1112,6 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// The arguments a call of `m` takes from `text`, where they stand there whole, and how many tokens they are.
 fn arguments_in(m: &MacroDef, text: &[Token]) -> Option<(Vec<Vec<Token>>, usize)> {
     if m.arg_spec.is_some() || m.parameter_text.brace_end || m.parameter_text.arity == 0 {
         return None;
@@ -1249,7 +1132,6 @@ fn arguments_in(m: &MacroDef, text: &[Token]) -> Option<(Vec<Vec<Token>>, usize)
             at += text[at..].iter().take_while(|t| t.is_space()).count();
         }
         let (from, mut depth) = (at, 0usize);
-        // Whether the argument is one group, whose braces go (tex.web § 393).
         let mut one = true;
         loop {
             let ended = match ends.is_empty() {

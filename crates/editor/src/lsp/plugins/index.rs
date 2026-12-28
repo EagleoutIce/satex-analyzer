@@ -1,9 +1,3 @@
-//! Index terms: each term a written index line carried in the run (`\index{graph!directed}`
-//! writes `\indexentry`), one record per entry path, sorted as makeindex sorts.
-//! Each edit changes its level's text and sort key in every call below it, and
-//! the page format or cross reference of its own calls, or deletes them. A new
-//! call goes at the cursor.
-
 use super::{Cx, Hit, TypePlugin, call_at, edit_of, put};
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::engine::builtins::OccKind;
@@ -49,7 +43,6 @@ impl TypePlugin for Index {
         if uses.is_empty() {
             return None;
         }
-        // every path a use names, its parents too
         let mut paths: Vec<Vec<String>> = Vec::new();
         for u in &uses {
             for n in 1..=u.key.levels.len() {
@@ -61,7 +54,6 @@ impl TypePlugin for Index {
         }
         paths.sort_by_key(|p| p.iter().map(|l| sort_of(l).to_lowercase()).collect::<Vec<_>>());
         let items: Vec<Json> = paths.iter().map(|p| record(cx, &uses, p)).collect();
-        // a new call: like the document's own, at the cursor
         let head = uses.iter().find_map(|u| u.head.clone()).unwrap_or_else(|| "index".into());
         let level = |n: &str, more: bool| json!({ "name": n, "value": "", "placeholder": n, "check": ["index", "balanced"], "more": more });
         let term =
@@ -83,7 +75,6 @@ impl TypePlugin for Index {
     }
 }
 
-/// One level of an index key: all of it and its text after a sort key's `@`, as byte ranges.
 #[derive(Clone)]
 struct Level {
     whole: Range<usize>,
@@ -96,14 +87,12 @@ impl Level {
     }
 }
 
-/// A key: its levels and the page's encapsulator after `|`.
 struct Key {
     levels: Vec<Level>,
     encap: Option<Range<usize>>,
 }
 
-/// makeindex's reading of a key: `!` separates levels, `@` a sort key, `|` starts the
-/// encapsulator; `"` quotes the next character, braces hide all three.
+/// makeindex: `!` separates levels, `@` a sort key, `|` the encapsulator, `"` quotes, braces hide all three.
 fn parse(key: &str) -> Key {
     let (mut levels, mut start, mut at, mut depth, mut quoted) = (Vec::new(), 0, None, 0i32, false);
     let mut encap = None;
@@ -134,13 +123,10 @@ fn parse(key: &str) -> Key {
     Key { levels, encap }
 }
 
-/// A level as makeindex sorts it: its sort key, else its text.
 fn sort_of(level: &str) -> &str {
     level.split_once('@').map_or(level, |(s, _)| s)
 }
 
-/// An index call: its key, where the key's bytes stand in the open file, its command and
-/// line, and its file.
 struct Use {
     raw: String,
     key: Key,
@@ -152,13 +138,11 @@ struct Use {
 }
 
 impl Use {
-    /// Its first `n` levels as written.
     fn path(&self, n: usize) -> Vec<String> {
         self.key.levels[..n].iter().map(|l| self.raw[l.whole.clone()].to_string()).collect()
     }
 }
 
-/// Every index call of the run, read from the open file's text where it stands there.
 fn uses(cx: &Cx) -> Vec<Use> {
     let occ = &cx.analysis.facts.occurrences;
     let text = cx.doc.body();
@@ -193,7 +177,6 @@ fn record(cx: &Cx, uses: &[Use], path: &[String]) -> Json {
         json!({ "name": "entry", "value": text, "check": ["required", "index", "balanced"] }),
         json!({ "name": "sort", "value": sort, "placeholder": "sort key (optional)", "check": ["index", "balanced"] }),
     ];
-    // the level in every call below it: sort key and text
     let mut edits: Vec<_> = below
         .iter()
         .filter(|u| here(u))
@@ -203,7 +186,6 @@ fn record(cx: &Cx, uses: &[Use], path: &[String]) -> Json {
             put(cx.doc, at + l.whole.start, at + l.whole.end, "${?sort}${sort}@${/sort}${entry}")
         })
         .collect();
-    // its own calls' page format and cross reference: when they agree
     let encaps: Vec<(&Use, &str)> =
         own.iter().map(|u| (*u, u.key.encap.as_ref().map_or("", |e| &u.raw[e.clone()]))).collect();
     let see =

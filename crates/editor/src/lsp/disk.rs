@@ -1,7 +1,3 @@
-//! What results stand on besides the open texts: the files runs and rules read or looked for,
-//! the `satex.yaml` in effect, and what the project's folders hold, each recorded as found.
-//! [`Engine::look`] asks the disk again. A change makes results stale, whoever made it.
-
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -12,22 +8,16 @@ use crate::plugins::discovery;
 use crate::project::config::{Config, Profile};
 use crate::project::overlay::{self, Read};
 
-/// Settings for a file and its text, as `satex lint -f` makes them (`None`: the server's own),
-/// and the files they came from.
 pub type Configure = Box<dyn Fn(Option<(&Path, &str)>) -> Result<(Config, Vec<PathBuf>), String> + Send>;
 
-/// The settings a root runs under, and what they stand on.
 pub(super) struct Settings {
     pub cfg: &'static Config,
-    /// What the text says the file is: it picks the `profiles` block.
     profile: Option<Profile>,
     reads: Vec<Read>,
-    /// Faults in the files, as they were reported.
     faults: Vec<String>,
 }
 
 impl Settings {
-    /// Settings nobody read yet: they never hold.
     pub fn unread(cfg: &'static Config) -> Settings {
         Settings { cfg, profile: None, reads: Vec::new(), faults: Vec::new() }
     }
@@ -37,9 +27,7 @@ impl Settings {
     }
 }
 
-/// What a project folder holds, as discovery and the rules that list folders see it.
 pub(super) struct Around {
-    /// The folders and files discovery reads. A moved one gets a new [`Self::key`].
     marks: Vec<(PathBuf, Mark)>,
     key: u64,
 }
@@ -47,12 +35,11 @@ pub(super) struct Around {
 impl Around {
     fn of(dir: &Path, cfg: &Config) -> Around {
         let (watched, names) = discovery::surroundings(dir, cfg);
-        // Marked before reading, so a change in between shows at the next look.
+        // Marks are taken before reading, so a change in between shows at the next look.
         let marks = watched.into_iter().map(|p| (Mark::of(&p), p)).map(|(m, p)| (p, m)).collect();
         let mut hasher = std::hash::DefaultHasher::new();
         names.hash(&mut hasher);
         format!("{:?}", crate::project::build_files::Project::discover_with(dir, &cfg.l3build)).hash(&mut hasher);
-        // Its other files are in `names`, which leaves out what a build or SaTeX writes.
         let found = discovery::scan_with(dir, cfg.limits.walkers(), cfg);
         format!("{:?}", discovery::Discovery { others: Vec::new(), ..found }).hash(&mut hasher);
         Around { marks, key: hasher.finish() }
@@ -60,7 +47,6 @@ impl Around {
 }
 
 impl Engine {
-    /// The settings `root` with the text `source` runs under: those `satex lint` of it has.
     pub(super) fn settings_of(&mut self, root: &Path, source: &str) -> &'static Config {
         let key = canonical(root);
         let profile = Some(Profile::detect(Some(root), source));
@@ -74,7 +60,6 @@ impl Engine {
         cfg
     }
 
-    /// The settings read again. Ones that do not read leave `last` in effect.
     fn read_settings(&mut self, at: Option<(&Path, &str)>, last: &'static Config) -> Settings {
         let dir = match at {
             Some((path, _)) => crate::project::paths::dir_of(path),
@@ -93,7 +78,7 @@ impl Engine {
                 last
             }
         };
-        // an editor shows no server's stderr: each fault is told when it appears, not again while it stands
+        // an editor shows no server stderr, so each fault is reported when it appears
         let known = |f: &String| std::iter::once(&self.own).chain(self.settings.values()).any(|s| s.faults.contains(f));
         for fault in faults.iter().filter(|f| !known(f)) {
             let message = fault.strip_prefix("satex: ").unwrap_or(fault);
@@ -101,22 +86,18 @@ impl Engine {
             self.notify_now(lsp_server::Notification::new("window/showMessage".into(), params));
         }
         if !std::ptr::eq(cfg, last) {
-            // a rule turned off by a prompt is in the file now, or was turned on again there
             self.silenced.clear();
         }
         Settings { cfg, profile: None, reads, faults }
     }
 
-    /// `cfg` as the runs hold it: equal settings are one, so they compare by address and
-    /// settings changed back and forth take no more memory.
+    /// Equal settings are one value, so runs compare them by address.
     pub(super) fn settled_on(&mut self, mut cfg: Config) -> &'static Config {
-        // Completion reads the key family an argument feeds off the calls.
         cfg.record_arguments = true;
         let text = serde_json::to_string(&cfg).unwrap_or_default();
         self.configs.entry(text).or_insert_with(|| Box::leak(Box::new(cfg)))
     }
 
-    /// The folder in which the roots of the file at `path` are searched.
     pub(super) fn searched(&self, path: &Path) -> PathBuf {
         match crate::project::paths::within(&self.root, path) {
             true => self.root.clone(),
@@ -124,7 +105,6 @@ impl Engine {
         }
     }
 
-    /// Records what `dir` holds, before a run reads it.
     pub(super) fn survey(&mut self, dir: PathBuf) {
         if !self.around.contains_key(&dir) {
             let around = Around::of(&dir, self.cfg);
@@ -132,9 +112,7 @@ impl Engine {
         }
     }
 
-    /// Compares what results stand on with the disk. Documents whose results no longer stand run next.
-    /// The installation is asked only when `idle`, never on a key's way to its run, and takes at most a
-    /// hundredth of the time: a tree without an `ls-R` has a look per folder.
+    /// The installation is asked only when `idle`, as a tree without an `ls-R` costs a look per folder.
     pub(super) fn look(&mut self, idle: bool) {
         self.unlooked = false;
         let clock = std::time::Instant::now();
@@ -145,7 +123,6 @@ impl Engine {
             self.own = self.read_settings(None, self.cfg);
             self.cfg = self.own.cfg;
         }
-        // the roots whose run does not stand any more
         let mut stale: HashSet<PathBuf> = HashSet::new();
         let runs: Vec<(PathBuf, PathBuf, &'static Config)> = (self.runs.iter())
             .map(|(key, run)| (key.clone(), run.analysis.file_name(run.analysis.main_file).into(), run.cfg))
@@ -153,7 +130,6 @@ impl Engine {
         for (key, root, cfg) in runs {
             let source = overlay::peek(&root).unwrap_or_default();
             let run = &self.runs[&key];
-            // Already marked stale: waits for its run.
             let holds = run.outside.as_ref().is_none_or(|o| o.iter().all(Read::holds));
             let installation = &run.analysis.distribution.installation;
             let stands = !trees
@@ -177,7 +153,6 @@ impl Engine {
             })
             .collect();
         self.around.retain(|dir, _| places.iter().any(|(_, dirs, ..)| dirs.contains(dir)));
-        // Folders whose contents changed, and those where only a file's text moved.
         let (mut moved, mut touched) = (HashSet::new(), HashSet::new());
         for dir in places.iter().flat_map(|(_, dirs, ..)| dirs).collect::<HashSet<_>>() {
             let Some(around) = self.around.get(dir) else {
@@ -188,7 +163,6 @@ impl Engine {
             if moves.is_empty() {
                 continue;
             }
-            // A folder's mark says only that a name came or went, which the key covers.
             if moves.iter().any(|p| !p.is_dir()) {
                 touched.insert(dir.clone());
             }
@@ -202,13 +176,10 @@ impl Engine {
             let has = |set: &HashSet<PathBuf>| dirs.iter().any(|d| set.contains(d));
             if has(&moved) {
                 stale.extend(root.clone());
-                // a file that came or went may be none of the older run's reads ([`Engine::past`] is asked for
-                // those, the installation and the settings)
                 if let Some(root) = &root {
                     self.past.remove(root);
                 }
             }
-            // A document reading an input is asked again where that input's text moved.
             let again = root.is_some_and(|r| stale.contains(&r)) || input && has(&touched);
             if again && !self.dirty.contains(&uri) {
                 self.dirty.push(uri);
@@ -229,7 +200,6 @@ impl Engine {
 mod tests {
     use super::*;
 
-    /// A file the build writes leaves the folder as it was, so the runs stand; a new graphic does not.
     #[test]
     fn a_file_the_build_writes_changes_nothing_a_run_stands_on() {
         let name = format!("../../target/scratch/around-{}", std::process::id());

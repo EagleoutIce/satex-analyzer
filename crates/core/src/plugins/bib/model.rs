@@ -1,7 +1,5 @@
-//! A document's bibliography style model: entry types, fields, what each type reads and
-//! requires, datatypes, aliases and constants. Read from the `.bst` the document names,
-//! else from biblatex's `blx-dm.def` and `biblatex.def`. Datatypes always come from
-//! `blx-dm.def`: a `.bst` declares none.
+//! A document's bibliography style model, read from its `.bst`, else from biblatex's `blx-dm.def` and `biblatex.def`.
+//! Datatypes always come from `blx-dm.def`.
 
 use std::path::{Path, PathBuf};
 
@@ -11,57 +9,31 @@ use crate::engine::builtins::OccKind;
 use crate::engine::tex::uncommented_text as uncommented;
 use crate::util::kpathsea::Format;
 
-/// The entry types and fields of a style.
 #[derive(Default, Clone, Debug)]
 pub struct Model {
-    /// How the style writes name lists.
     pub names: NameStyle,
     pub types: Vec<String>,
     pub fields: Vec<String>,
-    /// Per entry type, the fields the style reads of it, in its order.
     pub of_type: Vec<(String, Vec<String>)>,
-    /// Per entry type, what it requires: each item a field or its alternatives (`author`, `editor`).
     pub required: Vec<(String, Vec<Vec<String>>)>,
-    /// Per field, its datatype: `name`, `date`, `datepart`, `range`, `integer`, `uri`,
-    /// `verbatim`, `entrykey`, `key`, `list` (a literal list), `literal`.
     pub datatypes: Vec<(String, String)>,
-    /// `(BibTeX field, biblatex field)` and `(type, type)` pairs biber renames on reading.
     pub aliases: Vec<(String, String)>,
     pub type_aliases: Vec<(String, String)>,
-    /// `(type, field)`: the fields biber sets itself on reading a type (`type` of a `@phdthesis`).
     pub type_sets: Vec<(String, String)>,
-    /// Per entry type, the requirements that hold only without `crossref`: a `.bst` checks
-    /// them in its `crossref missing$` branch.
     pub uncrossed: Vec<(String, Vec<Vec<String>>)>,
-    /// The constants the style predefines (`MACRO {jan} {"January"}`) and their text.
     pub macros: Vec<(String, String)>,
-    /// The fields the style reads of every entry type: a `.bst`'s sorting and labels,
-    /// biblatex's untyped `\DeclareDatamodelEntryfields`.
     pub common: Vec<String>,
-    /// Every function a `.bst` defines: BibTeX calls the one an entry's type names.
     pub defined: Vec<String>,
-    /// Per entry type, the field sets the style takes one of only (`either.or.check`).
     pub exclusive: Vec<(String, Vec<Vec<String>>)>,
-    /// A `.bst`'s order: whether it sorts (`SORT`), and the entry types whose title it sets in
-    /// sentence case (`title "t" change.case$` in what the type calls).
     pub sorts: bool,
     pub sentence_case: Vec<String>,
-    /// Per field, what its value must be beyond its datatype: `isbn`, `issn`, `ismn`, or
-    /// `pattern` with its regular expression (biblatex's data constraints).
     pub checks: Vec<(String, String, String)>,
-    /// biblatex's `\DeclareDataInheritance`s, what a `crossref` child takes from its parent.
     pub inherit: Vec<Inherit>,
-    /// Who reads the databases: biber against biblatex's data model, or BibTeX with a `.bst`.
-    /// Neither while the document names no style.
     pub biblatex: bool,
     pub bibtex: bool,
-    /// Whether the document or its style rewrites entries on the way in (a source map,
-    /// inheritance rules of its own): what biber then sees is not what the database says.
     pub custom: bool,
 }
 
-/// One `\DeclareDataInheritance`: between which types, which fields arrive renamed
-/// (`title` as `booktitle`), which not at all. `*` is every type.
 #[derive(Default, Clone, Debug)]
 pub struct Inherit {
     pub parents: Vec<String>,
@@ -71,40 +43,33 @@ pub struct Inherit {
 }
 
 impl Model {
-    /// `key` as the style's reader compares keys: BibTeX folds case, biber does not.
     pub fn key(&self, key: &str) -> String {
         if self.biblatex { key.to_string() } else { key.to_ascii_lowercase() }
     }
-    /// The keys `e` answers to: its own, and with biber its `ids` (biblatex manual § 2.2.3).
+    /// tex.web § 2.2.3
     pub fn names<'a>(&self, e: &'a super::Entry) -> impl Iterator<Item = &'a str> + use<'a> {
         let ids = super::field(e, &["ids"]).filter(|_| self.biblatex).into_iter();
         std::iter::once(e.key.as_str())
             .chain(ids.flat_map(|v| v.split(',')).map(str::trim).filter(move |k| !k.is_empty() && *k != e.key))
     }
-    /// The fields `kind` reads, none for an unknown type.
     pub fn fields_of(&self, kind: &str) -> &[String] {
         self.of_type.iter().find(|t| t.0 == kind).map(|t| t.1.as_slice()).unwrap_or_default()
     }
     pub fn required_of(&self, kind: &str) -> &[Vec<String>] {
         self.required.iter().find(|t| t.0 == kind).map(|t| t.1.as_slice()).unwrap_or_default()
     }
-    /// A field's datatype, through its alias; `literal` when the model names none.
     pub fn datatype(&self, field: &str) -> &str {
         let target = self.aliases.iter().find(|a| a.0 == field).map_or(field, |a| a.1.as_str());
         let of = |f: &str| self.datatypes.iter().find(|d| d.0 == f).map(|d| d.1.as_str());
         of(field).or_else(|| of(target)).unwrap_or("literal")
     }
-    /// The type the style reads `kind` as: itself, or what biber renames it to (`phdthesis` → `thesis`).
     pub fn kind<'a>(&'a self, kind: &'a str) -> &'a str {
         let known = self.types.iter().any(|t| t == kind);
         self.type_aliases.iter().find(|t| t.0 == kind && !known).map_or(kind, |t| t.1.as_str())
     }
-    /// The name biber reads `field` under (`journal` as `journaltitle`); BibTeX renames nothing.
     pub fn read_as<'a>(&'a self, field: &'a str) -> &'a str {
         self.aliases.iter().find(|a| self.biblatex && a.0 == field).map_or(field, |a| a.1.as_str())
     }
-    /// Whether the style reads `field` of `kind`. biber reads a date as its parts: `urldate`
-    /// where the type has `urlyear`.
     pub fn reads(&self, kind: &str, field: &str) -> bool {
         let target = self.read_as(field);
         let year = target.strip_suffix("date").filter(|_| self.datatype(target) == "date").map(|p| format!("{p}year"));
@@ -112,8 +77,6 @@ impl Model {
         let mut read = self.fields_of(self.kind(kind)).iter().chain(&self.common);
         read.any(|f| f == field || f == target)
     }
-    /// The names under which a `kind` child receives its `parent` type's `field` through
-    /// `crossref`: its own name unless a declaration renames or withholds it.
     pub fn inherited(&self, parent: &str, kind: &str, field: &str) -> Vec<String> {
         let holds = |types: &[String], t: &str| types.iter().any(|x| x == t || x == "*");
         let (parent, kind) = (self.kind(parent), self.kind(kind));
@@ -125,7 +88,6 @@ impl Model {
         }
         to
     }
-    /// The name `field` has in the other dialect (`journal` ↔ `journaltitle`).
     pub fn alias(&self, field: &str) -> Option<&str> {
         let a = self.aliases.iter();
         a.clone()
@@ -135,7 +97,6 @@ impl Model {
     }
 }
 
-/// The model of the document's style: the `\bibliographystyle`'s `.bst`, else biblatex's.
 pub fn of(analysis: &Analysis, path: &str) -> Model {
     let read = |file: Option<PathBuf>| file.and_then(|f| crate::project::overlay::read_to_string(&f).ok());
     let roots = &analysis.distribution.roots;
@@ -148,12 +109,10 @@ pub fn of(analysis: &Analysis, path: &str) -> Model {
             let dm = biblatex.and_then(|l| l.path.as_deref()).and_then(|p| Path::new(p).parent());
             let mut m = read(dm.map(|d| d.join("blx-dm.def"))).map(|t| datamodel(&t)).unwrap_or_default();
             m.macros = read(style_file(analysis, path, "plain.bst", None)).map(|t| bst(&t).macros).unwrap_or_default();
-            // biber reads the databases unless the `.aux` names a `.bst` (`backend=bibtex`)
             m.biblatex = biblatex.is_some() && style.is_none();
             m
         }
     };
-    // biber predefines the month constants; `biblatex.bst` defines none.
     if analysis.facts.loads.iter().any(|l| l.name == "biblatex")
         && let Some(months) = read(style_file(analysis, path, "plain.bst", None)).map(|t| bst(&t).macros)
     {
@@ -163,7 +122,6 @@ pub fn of(analysis: &Analysis, path: &str) -> Model {
             }
         }
     }
-    // Datatypes and aliases come from the installed biblatex, whatever the style.
     if model.datatypes.is_empty()
         && let Some(text) = installed("blx-dm.def")
     {
@@ -181,7 +139,6 @@ pub fn of(analysis: &Analysis, path: &str) -> Model {
         _ => false,
     };
     model.custom = model.biblatex && analysis.facts.expansions.iter().any(rewrites);
-    // a style's own additions to the data model (`apa.dbx`)
     for file in analysis.files.iter().filter(|f| model.biblatex && f.path.ends_with(".dbx")) {
         if let Some(more) = read(Some(PathBuf::from(&file.path))).map(|t| datamodel(&t)) {
             model.types.extend(more.types);
@@ -196,7 +153,6 @@ pub fn of(analysis: &Analysis, path: &str) -> Model {
     model
 }
 
-/// `list` added to what `kind` has in `to`.
 fn extend<T>(to: &mut Vec<(String, Vec<T>)>, kind: &str, list: Vec<T>) {
     match to.iter_mut().find(|t| t.0 == kind) {
         Some(t) => t.1.extend(list),
@@ -204,7 +160,6 @@ fn extend<T>(to: &mut Vec<(String, Vec<T>)>, kind: &str, list: Vec<T>) {
     }
 }
 
-/// The style file `file`: beside the document, in `shipped`, on BSTINPUTS, else installed.
 pub fn style_file(analysis: &Analysis, path: &str, file: &str, shipped: Option<PathBuf>) -> Option<PathBuf> {
     let dirs = crate::project::paths::effective(
         "BSTINPUTS",
@@ -224,7 +179,6 @@ pub fn style_file(analysis: &Analysis, path: &str, file: &str, shipped: Option<P
     })
 }
 
-/// The braced group opening at the first `{` of `text`, and the rest after it.
 pub(crate) fn group(text: &str) -> Option<(&str, &str)> {
     let open = text.find('{')?;
     let mut depth = 0;
@@ -241,9 +195,6 @@ pub(crate) fn group(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// A `.bst`: the fields its `ENTRY` lists, the entry types (the functions that start a
-/// bibitem), the fields each reads (itself or through the functions it calls), those it
-/// checks (`"author" output.check`, `"author and editor"` for either), and its `MACRO`s.
 pub fn bst(text: &str) -> Model {
     let text = uncommented(text);
     let fields: Vec<String> = text
@@ -295,7 +246,6 @@ pub fn bst(text: &str) -> Model {
             }
         }
         of_type.push((t.clone(), out));
-        // `"a and b" either.or.check` in what the type calls: exactly one of the pair.
         let mut either: Vec<Vec<String>> = Vec::new();
         for (_, body) in bodies.iter().filter(|b| seen.iter().any(|s| s == b.0)) {
             for (at, _) in body.match_indices("either.or.check") {
@@ -312,12 +262,9 @@ pub fn bst(text: &str) -> Model {
             sentence_case.push(t.clone());
         }
         reached.extend(seen);
-        // `"x" output.check` in the type's own body: x is required, `"x and y"` either
         let body = bodies.iter().find(|b| b.0 == *t).map_or("", |b| b.1);
         let (mut needs, mut bare): (Vec<Vec<String>>, Vec<Vec<String>>) = (Vec::new(), Vec::new());
         for (at, _) in body.match_indices("output.check") {
-            // A check in a branch is no requirement (ACM's editor where the author is empty),
-            // except on the no-`crossref` branch: an entry with `crossref` inherits its fields.
             let (mut open, mut quoted): (Vec<bool>, bool) = (Vec::new(), false);
             for (i, c) in body[..at].char_indices() {
                 match c {
@@ -331,8 +278,6 @@ pub fn bst(text: &str) -> Model {
             let Some(q) = body[..at].trim_end().strip_suffix('"') else { continue };
             let Some(open) = q.rfind('"') else { continue };
             let names: Vec<String> = q[open + 1..].split(" and ").map(|n| n.trim().to_string()).collect();
-            // `"a and b"` states the alternative itself. A field checked in both arms of an
-            // `if$` (plain's `year`) is required.
             let again = body.matches(&format!("\"{}\" output.check", names[0])).count() > 1;
             if branch && names.len() == 1 && !again {
                 continue;
@@ -345,7 +290,6 @@ pub fn bst(text: &str) -> Model {
         required.push((t.clone(), needs));
         uncrossed.push((t.clone(), bare));
     }
-    // what no entry function reaches reads its fields of every type: sorting, labels
     let mut common = Vec::new();
     for (_, body) in bodies.iter().filter(|b| !reached.iter().any(|r| r == b.0)) {
         common.extend(words(body).into_iter().filter(|w| fields.contains(w)));
@@ -369,8 +313,6 @@ pub fn bst(text: &str) -> Model {
     }
 }
 
-/// biblatex's `blx-dm.def`: the entry types and fields it declares, the fields per type, the
-/// mandatory constraints and the datatypes.
 pub fn datamodel(text: &str) -> Model {
     let text = uncommented(text);
     let mut model = Model::default();
@@ -408,7 +350,6 @@ pub fn datamodel(text: &str) -> Model {
             }
         }
     }
-    // the date parts (`year`, `month`) biblatex declares through lists of its own
     for list in ["\\def\\blx@notnulldateparts", "\\def\\blx@nullokdateparts"] {
         if let Some((parts, _)) = text.split(list).nth(1).and_then(group) {
             model.datatypes.extend(names(parts).into_iter().map(|n| (n, "datepart".to_string())));
@@ -423,7 +364,6 @@ pub fn datamodel(text: &str) -> Model {
         let fields = names(list);
         kinds.split(',').for_each(|kind| extend(&mut model.of_type, kind.trim(), fields.clone()));
     }
-    // `\DeclareDatamodelConstraints[types]{\constraint[type=mandatory]{…}}`: fields, or alternatives
     for part in text.split("\\DeclareDatamodelConstraints").skip(1) {
         let part = part.trim_start();
         let (kinds, rest) = match part.strip_prefix('[') {
@@ -431,7 +371,6 @@ pub fn datamodel(text: &str) -> Model {
             None => (model.types.clone(), part),
         };
         let Some((body, _)) = group(rest) else { continue };
-        // `\constraint[type=data, datatype=isbn]{\constraintfield{isbn}}`, of every type
         for c in body.split("\\constraint[type=data").skip(1).filter(|_| !part.starts_with('[')) {
             let Some((opts, _)) = c.split_once("]{") else { continue };
             let Some(kind) = opts.split("datatype=").nth(1).map(|k| k.split(',').next().unwrap_or_default().trim())
@@ -464,7 +403,6 @@ pub fn datamodel(text: &str) -> Model {
     model
 }
 
-/// biblatex's `\DeclareDataInheritance{parents}{children}{\inherit{from}{to} \noinherit{field}}`s.
 fn inheritance(text: &str) -> Vec<Inherit> {
     let text = uncommented(text);
     let list = |l: &str| l.split(',').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect::<Vec<_>>();
@@ -485,11 +423,8 @@ fn inheritance(text: &str) -> Vec<Inherit> {
     out
 }
 
-/// Renamings: `(from, to)`.
 type Pairs = Vec<(String, String)>;
 
-/// biblatex's driver source map for BibTeX databases: the fields and types it renames, and
-/// the fields it sets where it renames a type.
 fn sourcemap(text: &str) -> (Pairs, Pairs, Pairs) {
     let Some(map) = text.split("\\DeclareDriverSourcemap[datatype=bibtex]").nth(1).and_then(group).map(|g| g.0) else {
         return Default::default();
@@ -543,7 +478,6 @@ mod tests {
         assert!(m.macros.iter().any(|(n, v)| n == "jan" && v == "January"), "{:?}", m.macros);
     }
 
-    /// Pins C052 ("lacks `editor`") on every ACM article with an author.
     #[test]
     fn a_check_in_a_branch_is_no_requirement() {
         let text = "ENTRY { author editor title } {} {}\nFUNCTION {article}\n{ output.bibitem\n  author empty.or.unknown\n    { editor empty.or.unknown { \"neither {x}\" warning$ } { format.editors \"editor\" output.check } if$ }\n    { format.authors \"author\" output.check }\n  if$\n  format.title \"title\" output.check\n}\n";
@@ -571,7 +505,6 @@ mod tests {
         assert!(m.type_sets.contains(&("phdthesis".into(), "type".into())), "{:?}", m.type_sets);
     }
 
-    /// Pins `booktitle` as unread of an `@article` and `key` as read of all.
     #[test]
     fn plain_bst_reads_per_type_and_excludes_pairs() {
         let Some(text) = installed("plain.bst") else { return };
@@ -584,7 +517,6 @@ mod tests {
         assert_eq!(of("article"), Vec::<Vec<String>>::new());
     }
 
-    /// Pins a `@proceedings`' `title` arriving as `booktitle` only, and the data constraints and untyped fields.
     #[test]
     fn biblatex_declares_inheritance_checks_and_common_fields() {
         let (Some(dm), Some(def)) = (installed("blx-dm.def"), installed("biblatex.def")) else { return };
@@ -606,7 +538,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A `.bst`, `.bbx`, `.def` or data model a project brings is read however it ends.
     #[test]
     fn no_style_file_is_too_broken() {
         const OWN: [&str; 30] = [

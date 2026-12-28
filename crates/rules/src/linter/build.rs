@@ -1,8 +1,5 @@
-//! The build configuration beside the document (a `latexmkrc`, `% arara:` directives),
-//! held against what the run observed the document to need. Option meanings come from
-//! latexmk's and arara's manuals. What the document needs is never guessed from a package
-//! name: a `\write18` the run reached, a primitive another engine has, a `\pdfoutput`
-//! assignment, a bibliography, glossary or index the document writes.
+//! The build configuration beside the document (`latexmkrc`, `% arara:`) against what the run saw the
+//! document need. A package name alone proves no need.
 
 use crate::analysis::facts::Code;
 use std::path::{Path, PathBuf};
@@ -231,7 +228,6 @@ Fix by reading the file before you build, or build without it: `latexmk -norc`."
     },
 ];
 
-/// Whether the shell command `text` runs only programs of the TeX installation, or those satex knows as a build's.
 fn tex_command(analysis: &Analysis, text: &str) -> bool {
     let known = |program: &str| {
         let own = |path: PathBuf| {
@@ -239,7 +235,7 @@ fn tex_command(analysis: &Analysis, text: &str) -> bool {
             let real = |root: &PathBuf| root.canonicalize().unwrap_or_else(|_| root.clone());
             analysis.distribution.roots.iter().any(|root| crate::project::paths::within(&real(root), &path))
         };
-        program == "internal" // latexmk's own word for a `sub` of the file, whose lines are read too
+        program == "internal"
             || program_engine(program).is_some()
             || crate::plugins::tool::Tool::all().any(|tool| tool.as_str() == program)
             || !program.contains(['/', '\\']) && crate::project::paths::which(program).is_ok_and(own)
@@ -251,17 +247,13 @@ fn tex_command(analysis: &Analysis, text: &str) -> bool {
     !text.contains(['`', '(']) && programs.into_iter().all(known)
 }
 
-/// Perl's own words for values and conditions, and latexmk's for settings (latexmk(1)): none runs anything.
 const PERL_SETS: &str = "sub my our local if elsif else unless return foreach for in and or not eq ne lt gt le ge x \
     defined undef push unshift join split lc uc print warn die use strict warnings Cwd cwd getcwd Cwd::cwd Cwd::getcwd \
     File::Basename fileparse basename dirname pushd popd set_tex_cmds add_cus_dep remove_cus_dep show_cus_dep \
     ensure_path add_hook rdb_add_generated"; // not prose
 
-/// Whether the Perl line `code` does more than set values: another word than [`PERL_SETS`] and the file's `own`
-/// `sub`s, whose lines are read too, a call by a built name, or backquotes. latexmk's `Run_subst` is a `system`.
 fn perl_runs(analysis: &Analysis, own: &[&str], code: &str) -> bool {
     let mut chars = code.char_indices().peekable();
-    // The program a call before it takes, and the last character outside strings.
     let (mut system, mut before) = (false, ' ');
     while let Some((at, c)) = chars.next() {
         match c {
@@ -275,11 +267,9 @@ fn perl_runs(analysis: &Analysis, own: &[&str], code: &str) -> bool {
                             text.push(d);
                             text.extend(chars.next_if(|_| d == '\\').map(|(_, d)| d));
                         }
-                        // the next lines are read as code, so the string must end here
                         None => return true,
                     }
                 }
-                // `@{[ … ]}` and `${\ … }` run what they hold, `${name}` is a value
                 let block = |part: &str| !part.starts_with(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
                 let runs = |open: &str| text.split(open).skip(1).any(block);
                 if c == '"' && (runs("@{") || runs("${")) || system && !tex_command(analysis, &text) {
@@ -298,7 +288,7 @@ fn perl_runs(analysis: &Analysis, own: &[&str], code: &str) -> bool {
                     || rest.starts_with("=>")
                     || before == '{' && rest.starts_with('}');
                 let named = code[..at].trim_end().ends_with("sub");
-                let test = before == '-' && word.len() == 1; // `-e $file`
+                let test = before == '-' && word.len() == 1;
                 if matches!(word, "system" | "Run_subst") {
                     system = true;
                 } else if !(name
@@ -310,9 +300,7 @@ fn perl_runs(analysis: &Analysis, own: &[&str], code: &str) -> bool {
                     return true;
                 }
             }
-            // `system($command)`: any program
             '$' | '@' if system => return true,
-            // a call by a name the line builds: `&$f`, `&{'sys' . 'tem'}`
             '&' if before != '&' && code[at + 1..].starts_with(['$', '{']) => return true,
             '>' if before == '-' && code[at + 1..].trim_start().starts_with(['(', '$']) => return true,
             _ => {}
@@ -322,8 +310,6 @@ fn perl_runs(analysis: &Analysis, own: &[&str], code: &str) -> bool {
     system
 }
 
-/// Whether the setting `s` names a program to run that is not TeX's: an engine or tool command (`%S`, `%O`), or a
-/// `…_cmd`. A viewer is the reader's own choice.
 fn setting_runs(analysis: &Analysis, s: &Setting) -> bool {
     let command = s.key.ends_with("_cmd")
         || COMMANDS.iter().any(|(name, _)| *name == s.key)
@@ -337,7 +323,6 @@ fn runs_code(report: &mut Report) {
     let main = analysis.main_path();
     let brought = crate::project::trust::brought(&analysis.project, &analysis.plugins.magic, main);
     let rcs = latexmkrcs(analysis);
-    // each file once: the line and what it does
     let mut say = |path: &Path, line: u32, message: String| {
         report.add_in(path, line, &file_name(path), message, Some(READ.into()));
     };
@@ -352,7 +337,6 @@ fn runs_code(report: &mut Report) {
                     say(&file.path, n, format!("latexmk runs this line: `{}`", quoted(line)));
                 }
             }
-            // the document's own lines name rules: arara's, or those its configuration here points to
             "arara" => {
                 if file.path != main
                     && let Some((line, n)) = first(&|line| line.trim_start().starts_with("paths:"))
@@ -378,13 +362,11 @@ fn runs_code(report: &mut Report) {
                     say(&file.path, n, message);
                 }
             }
-            // a Makefile, a `build.lua`, an xindy style: most projects have one, and nothing runs it unasked
             _ => {}
         }
     }
 }
 
-/// The first line of the latexmkrc `rc`, whose text is `text`, that runs something.
 fn rc_runs<'a>(analysis: &Analysis, rc: &Latexmkrc, text: &'a str) -> Option<(u32, &'a str)> {
     let options = |s: &Setting| !tex_command(analysis, &format!("latex {}", s.value));
     let set = |n: u32| {
@@ -401,7 +383,6 @@ fn rc_runs<'a>(analysis: &Analysis, rc: &Latexmkrc, text: &'a str) -> Option<(u3
     lines.find(|(line, n)| set(*n) || perl_runs(analysis, &own, perl_code(line))).map(|(line, n)| (n, line))
 }
 
-/// The latexmkrc files of the project, read.
 fn latexmkrcs(analysis: &Analysis) -> Vec<Latexmkrc> {
     read_all(&analysis.project).collect()
 }
@@ -414,17 +395,14 @@ fn used(analysis: &Analysis, kinds: &[OccKind]) -> bool {
     analysis.facts.occurrences.iter().any(|o| kinds.contains(&o.kind))
 }
 
-/// Whether one of `files` has one of `extensions`.
 fn any_with<'a>(mut files: impl Iterator<Item = &'a String>, extensions: &[&str]) -> bool {
     files.any(|file| Path::new(file).extension().and_then(|e| e.to_str()).is_some_and(|e| extensions.contains(&e)))
 }
 
-/// Whether the document writes lines to a file with one of `extensions`.
 fn writes(analysis: &Analysis, extensions: &[&str]) -> bool {
     any_with(analysis.facts.written_files.iter(), extensions)
 }
 
-/// Whether the document makes such a file: `\openout` does, without a line in it.
 fn makes(analysis: &Analysis, extensions: &[&str]) -> bool {
     writes(analysis, extensions) || any_with(analysis.written.iter().map(|(name, _)| name), extensions)
 }
@@ -433,8 +411,7 @@ fn file_name(path: &Path) -> String {
     path.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string()
 }
 
-/// The programs a restricted build of this document runs: those the latexmkrc names, else TeX Live's. `None` when
-/// nothing can be asked.
+/// `None` when nothing can be asked.
 pub(super) fn restricted(analysis: &Analysis) -> Option<Vec<String>> {
     let named = latexmkrcs(analysis).iter().find_map(|rc| {
         let set = |key: &str| rc.setting(&format!("ENV{{{key}}}"));
@@ -448,17 +425,12 @@ pub(super) fn restricted(analysis: &Analysis) -> Option<Vec<String>> {
     })
 }
 
-/// What the document hands to the shell.
 struct Programs {
-    /// Each program, once.
     all: Vec<String>,
-    /// Those a restricted build refuses.
     refused: Vec<String>,
-    /// Each command is a program and its words, which a restricted build can run once it allows the program.
     plain: bool,
 }
 
-/// `None` for a document that runs none.
 fn programs(analysis: &Analysis) -> Option<Programs> {
     let commands: Vec<&str> =
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::ShellEscape).map(|o| o.key.as_str()).collect();
@@ -477,7 +449,6 @@ fn programs(analysis: &Analysis) -> Option<Programs> {
     Some(Programs { all, refused, plain: !commands.iter().any(|c| c.contains(shell)) })
 }
 
-/// `a`, `b` and `c` in code.
 fn listed(names: &[String]) -> String {
     let names: Vec<String> = names.iter().map(|n| format!("`{n}`")).collect();
     match names.as_slice() {
@@ -535,7 +506,6 @@ fn shell_escape_missing(report: &mut Report) {
     }
 }
 
-/// `command` with `option` added right after the program name.
 fn with_option(command: &str, option: &str) -> String {
     match command.split_once(' ') {
         Some((program, rest)) => format!("{program} {option} {rest}"),
@@ -546,7 +516,6 @@ fn with_option(command: &str, option: &str) -> String {
 fn shell_escape_unneeded(report: &mut Report) {
     report.absent("needed");
     let analysis = report.analysis();
-    // A run that did not read the packages cannot say that none of them calls the shell.
     if !analysis.settings.load.packages {
         return;
     }
@@ -585,8 +554,6 @@ fn shell_escape_unneeded(report: &mut Report) {
     }
 }
 
-/// The engines whose own primitives the document runs: one that
-/// calls `\directlua` needs LuaTeX whatever it was compiled with.
 fn engines_needed(analysis: &Analysis) -> Vec<(Engine, String)> {
     let mut it = Interner::default();
     let tables: Vec<(Engine, crate::fixed::HashMap<crate::engine::tex::Sym, crate::engine::tex::Meaning>)> =
@@ -595,7 +562,6 @@ fn engines_needed(analysis: &Analysis) -> Vec<(Engine, String)> {
             .collect();
     let mut out: Vec<(Engine, String)> = Vec::new();
     for expansion in &analysis.facts.expansions {
-        // one the run's engine has is needed too, where the document's own text asks for no engine before it
         let at = expansion.span;
         let tested = |c: &crate::analysis::facts::Conditional| {
             let place = |s: Span| (s.line, s.col);
@@ -753,9 +719,7 @@ fn bibliography_unneeded(report: &mut Report) {
 
 fn missing_custom_dependency(report: &mut Report) {
     let analysis = report.analysis();
-    // each tool the run needs has its own rule
     for (tool, from, to) in crate::plugins::tool::Tool::unknown_to_latexmk() {
-        // every run writes the `.aux`: only asking for the tool's file says it is needed
         let needed = match from {
             "aux" => any_with(analysis.facts.absent.iter(), &[to]),
             _ => writes(analysis, &[from]),
@@ -765,7 +729,6 @@ fn missing_custom_dependency(report: &mut Report) {
         }
         let by = tool.rule();
         for rc in latexmkrcs(analysis) {
-            // another program may make the same file from another one
             if rc.dependencies.iter().any(|d| d.from == from || d.to == to) {
                 continue;
             }
@@ -810,7 +773,6 @@ fn unused_custom_dependency(report: &mut Report) {
     }
 }
 
-/// Whether a file with extension `extension` is in `directory` or below it.
 fn has_extension(directory: &Path, extension: &str) -> bool {
     let wanted = std::ffi::OsStr::new(extension);
     let mut stack = vec![directory.to_path_buf()];
@@ -841,7 +803,6 @@ fn command_placeholders(report: &mut Report) {
     for rc in latexmkrcs(analysis) {
         for (name, _) in COMMANDS {
             let Some(setting) = rc.setting(name) else { continue };
-            // latexmk runs an internal command, not a program, for these.
             if setting.value.starts_with("internal ") || setting.value.is_empty() {
                 continue;
             }
@@ -865,7 +826,6 @@ fn engine_options(report: &mut Report) {
     for rc in latexmkrcs(analysis) {
         for (name, setting) in rc.commands() {
             let Some(setting) = setting else { continue };
-            // `-synctex=0` turns it off
             let off = |w: &str| w.trim_start_matches('-') == "synctex=0";
             let words: Vec<&str> = setting.value.split_whitespace().filter(|w| !off(w)).collect();
             let has = |prefixes: &[&str]| {

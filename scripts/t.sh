@@ -44,7 +44,6 @@ bins=$(flock "$lock" "${cap[@]}" cargo test --profile "${PROFILE:-edit}" --test 
 bin=$(grep '/it-' <<<"$bins" | tail -1)
 [ -n "$bin" ] || { echo "no test binary built" >&2; exit 1; }
 [ -z "${BUILD_ONLY:-}" ] || { echo "$bins"; exit; }
-# No arguments: the tier's tests.
 if [ $# = 0 ]; then
     case ${TIER:-fast} in
         fast) out=(tests/slow.txt tests/known-red.txt) ;;
@@ -58,9 +57,7 @@ if [ $# = 0 ]; then
 fi
 # The bootstrap variable would rebuild everything, so only the binary sees it.
 [ -z "${TIMES:-}" ] || set -- -Z unstable-options --report-time "$@"
-# Tests that do not apply to this TeX Live (tests/texlive.yaml).
 while IFS=$'\t' read -r t why; do echo "not on TeX Live $(texlive_year): $t ($why)" >&2; set -- "$@" --skip "$t"; done < <(texlive_skips "$(texlive_year)")
-# Arguments that select no test fail: a misspelled name is no pass.
 case " $* " in *" --list "*) ;; *)
     [ -n "$(env ${TIMES:+RUSTC_BOOTSTRAP=1} "$bin" --list "$@" 2>/dev/null | sed -n '/: test$/p' | head -1)" ] ||
         { echo "t.sh: no test matches: $*" >&2; exit 1; } ;;

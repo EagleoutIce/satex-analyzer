@@ -1,4 +1,4 @@
-//! How a run differs from the one before it, by the parts an answer may have read ([`crate::util::seen`]).
+//! How a run differs from the one before it, by the parts an answer may have read.
 
 use super::provisional::same;
 use super::{Analysis, FormatInfo};
@@ -7,23 +7,17 @@ use crate::analysis::graph::DependencyGraph;
 use crate::util::seen::*;
 
 impl Analysis {
-    /// The [`Seen`] parts in which this run differs from `prior`, or what else does. An answer made of
-    /// `prior` that read none of them is this run's too. What a run cost (its clock, counts of work, the caches it
-    /// met) is no part: an answer tells steps alone ([`Analysis::tex_steps`]). Each field is listed, so a new one is
-    /// decided here.
+    /// Every field is listed, so a new one is decided here.
     #[rustfmt::skip]
     pub fn apart(&self, prior: &Analysis) -> Result<Parts, String> {
         let Analysis { interner, graph, calls, observed, files, main_file, literate, project, plugins, distribution, document_depth,
             preamble_cost, entry, format, config, settings, metadata, kernel_sites, fonts, font_states, env, wild, catcodes,
             facts, exhausted, stopped, limits, written, written_runs, origins, preamble, kernel,
-            // its cost
             cached_files: _, trace: _, typeset: _, steps: _, step_epoch: _, load_steps: _, served_steps: _, lines: _, journal_size: _,
             held_tokens_left: _, loop_heads: _, peak_paths: _, peak_output_paths: _, forks: _, output_forks: _, call_memo: _,
             call_memo_carried: _, hot: _, joined_slots: _, memory_reported: _, untyped: _, package_caches: _, class_caches: _,
             build_runs: _, timings: _, started: _, caching: _, build_pending: _, build_files: _, stored: _, run: _, since: _, sandboxes: _,
-            // made of the definitions alone
             defined: _,
-            // answers: who asks reads what made them, or [`OPEN`]
             probes: _, faults: _, context_probes: _, role_sources: _, tagging: _, probed_roles: _, bib: _,
             scope_rows: _, explained: _, said: _ } = prior;
         let Facts { defs, touched, job_ended, written_files, absent, found, unread, raw_read, shapes, types, length_fonts, vars,

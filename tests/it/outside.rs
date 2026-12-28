@@ -1,5 +1,5 @@
 //! Someone else's project is opened, linted, sliced and served without a file of its reader being written over, copied
-//! or quoted. Each test sets one trap in a folder of its own, and shows that ordinary use still works.
+//! or quoted.
 
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -7,7 +7,6 @@ use std::process::Stdio;
 
 use satex::util::{place_within, private_dir, write_atomic, write_within};
 
-/// `project/` with `files`, and beside it `outside/victim`: the reader's own file.
 fn trap(name: &str, files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
     let root = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-outside-{name}")));
     let (project, victim) = (root.join("project"), root.join("outside/victim"));
@@ -22,7 +21,6 @@ fn text(file: &Path) -> String {
     std::fs::read_to_string(file).unwrap_or_else(|e| panic!("{}: {e}", file.display()))
 }
 
-/// `satex args` in `dir`: whether it succeeded, and both its outputs.
 fn satex(dir: &Path, args: &[&str]) -> (bool, String) {
     let out = crate::support::satex().args(args).current_dir(dir).output().expect("satex runs");
     let said = [out.stdout, out.stderr].map(|o| String::from_utf8_lossy(&o).into_owned());
@@ -31,9 +29,6 @@ fn satex(dir: &Path, args: &[&str]) -> (bool, String) {
 
 const PLAIN: [&str; 4] = ["--set", "engine=tex", "--set", "kernel=plain"];
 
-/// A file satex writes takes its name's place. A link there is replaced, and a name or a folder that leads out of the
-/// folder it is meant for is an error.
-/// Pins writes that followed a link a project or a restored cache had planted.
 #[test]
 fn a_write_reaches_no_other_file() {
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -53,7 +48,6 @@ fn a_write_reaches_no_other_file() {
         assert_eq!(text(&project.join(good)), "mine", "{good}");
     }
     assert_eq!(place_within(&project, Path::new("in/y")).unwrap(), project.canonicalize().unwrap().join("sub/y"));
-    // the user's own file keeps its permissions, and a folder that is there keeps them too
     std::fs::set_permissions(project.join("kept"), std::fs::Permissions::from_mode(0o640)).unwrap();
     write_atomic(&project.join("kept"), b"new").unwrap();
     let mode = |p: &str| std::fs::metadata(project.join(p)).unwrap().permissions().mode() & 0o777;
@@ -67,8 +61,6 @@ fn a_write_reaches_no_other_file() {
     assert!(!left(&project), "a temporary is left");
 }
 
-/// The cache folder is the user's alone, and no file satex keeps in it is written through a link.
-/// Pins a cache readable by everyone on the machine, and a link in a restored one that emptied its target.
 #[test]
 fn a_cache_folder_is_private_and_follows_no_link() {
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -91,8 +83,6 @@ fn a_cache_folder_is_private_and_follows_no_link() {
     assert_eq!(text(&victim), "precious\n");
 }
 
-/// `slice --out` writes a new project: into a folder of its own, over links and pipes planted there but never through
-/// them, and not over other files of the document's folder. A second run writes the same files again.
 #[test]
 fn a_slice_is_written_where_it_was_asked_for() {
     let source = "\\def\\a{b}\n\\message{\\a}\n\\end\n";
@@ -113,16 +103,12 @@ fn a_slice_is_written_where_it_was_asked_for() {
     assert!(slice("../planted").0 && planted.join("main.tex").is_file());
     let (ok, said) = slice(".");
     assert!(!ok && text(&project.join("main.tex")) == source, "{said}");
-    // a folder above holds the project: its files stay
     let above = project.parent().unwrap().join("main.tex");
     std::fs::write(&above, "mine\n").unwrap();
     let (ok, said) = slice("..");
     assert!(!ok && said.contains("a file of the project") && text(&above) == "mine\n", "{said}");
 }
 
-/// A slice carries the project's own files, to be passed on. A picture outside the project stays where it is.
-/// Pins `\includegraphics{../../private}` copying that file into what the user then sends, and a picture named without
-/// its extension or its `\graphicspath` folder left out of the slice.
 #[test]
 fn a_slice_holds_files_of_the_project_only() {
     if !crate::support::installed() {
@@ -141,7 +127,6 @@ fn a_slice_holds_files_of_the_project_only() {
     assert!(!new.join("private.png").exists() && !new.join("../outside/private").exists(), "{said}");
 }
 
-/// `lint --fix` edits the file a link in the project names, and the link stays. One out of the project is refused.
 #[test]
 fn a_fix_edits_no_file_outside_the_project() {
     use std::os::unix::fs::symlink;
@@ -155,8 +140,6 @@ fn a_fix_edits_no_file_outside_the_project() {
     assert!(why.to_string().contains("out of the project") && text(&victim) == "precious\n", "{why}");
 }
 
-/// Settings are recorded in the project's own `satex.yaml` only: not through a link out of it, and not into a file
-/// that holds no settings. Pins one click adding a line to any YAML file of the user.
 #[test]
 fn a_choice_is_recorded_in_the_projects_own_file() {
     use satex::project::config::{StyleChoice, record_style_choice};
@@ -176,8 +159,6 @@ fn a_choice_is_recorded_in_the_projects_own_file() {
     assert!(yaml.is_symlink() && text(&project.join("real.yaml")).contains("primitive-tex-command"));
 }
 
-/// A new project is written into its folder only, `--force` or not.
-/// Pins `satex new --force` writing through a link that stood under one of its names.
 #[test]
 fn a_new_project_follows_no_link() {
     use satex::lsp::templates::{Project, write};
@@ -201,8 +182,6 @@ fn a_new_project_follows_no_link() {
     assert_eq!(text(&victim), "precious\n");
 }
 
-/// A document can put a line of any file it reads into a finding, and findings go into public logs. Where the run read
-/// a file that is not the project's, findings say their rule and place only. Files of the project are quoted as ever.
 #[test]
 fn a_finding_quotes_no_file_of_the_reader() {
     if !crate::support::installed() {
@@ -234,8 +213,6 @@ fn a_finding_quotes_no_file_of_the_reader() {
     assert!(said.contains("outside the project and the TeX installation") && said.contains("not quoted"), "{said}");
 }
 
-/// Every command's output on a terminal holds the control codes satex means and no other: a file name or a text of
-/// the document retitles no window. In a file or a pipe the text is as it stands. DOT text keeps names in their label.
 #[test]
 fn a_file_name_drives_no_terminal() {
     use std::os::fd::{FromRawFd, OwnedFd};
@@ -258,7 +235,6 @@ fn a_file_name_drives_no_terminal() {
     drop(command); // its end of the terminal
     let (mut said, mut part) = (Vec::new(), [0; 4096]);
     let mut screen = std::fs::File::from(ours);
-    // the last end closed reads as an error
     while let Ok(n @ 1..) = screen.read(&mut part) {
         said.extend(&part[..n]);
     }
@@ -267,8 +243,6 @@ fn a_file_name_drives_no_terminal() {
     assert!(said.contains("digraph") && said.contains("]0;t") && !said.contains("\x1b]0;"), "{said:?}");
 }
 
-/// The action's SARIF files are its own: a link or a file the checkout holds under their names is neither written
-/// through nor uploaded.
 #[test]
 fn the_action_writes_and_uploads_its_own_report() {
     use std::os::unix::fs::{PermissionsExt, symlink};
@@ -298,12 +272,9 @@ fn the_action_writes_and_uploads_its_own_report() {
     assert_eq!(std::fs::read_dir(victim.parent().unwrap()).unwrap().count(), 1);
 }
 
-/// The language server reads and writes files for whoever talks to it. An address other machines reach needs a secret,
-/// the secret is asked for where there is one, and what a web page can send is no message.
 #[test]
 fn a_language_server_on_tcp_knows_its_client() {
     let (project, _) = trap("tcp", &[("main.tex", "x\\end\n")]);
-    // a port free a moment ago
     let port = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port().to_string();
     let serve = |host: &str, token: Option<&str>| {
         let mut satex = crate::support::satex();
@@ -323,7 +294,6 @@ fn a_language_server_on_tcp_knows_its_client() {
         let mut stream = stream.expect("the server listens");
         stream.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
         stream.write_all(bytes.as_bytes()).unwrap();
-        // up to the answer: the server goes on listening on an open connection
         let (mut said, mut part) = (String::new(), [0; 2048]);
         while !said.contains('{')
             && let Ok(n @ 1..) = stream.read(&mut part)
@@ -352,7 +322,6 @@ fn a_language_server_on_tcp_knows_its_client() {
         let said = ask(&mut serve("127.0.0.1", token), bytes);
         assert_eq!(said.contains("\"capabilities\""), served, "{name}: {said}");
     }
-    // without SATEX_LSP_TOKEN the server says the secret it made
     let mut server = serve("127.0.0.1", None);
     let mut err = std::io::BufRead::lines(std::io::BufReader::new(server.stderr.take().expect("piped")));
     let line = err.find_map(|l| l.ok().filter(|l| l.contains("initializationOptions.token"))).expect("the secret");

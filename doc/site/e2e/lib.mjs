@@ -1,5 +1,3 @@
-// Browser plumbing for the playground's e2e suite (doc/site/e2e/README.md): one headless Chromium over the DevTools
-// protocol, one page per scenario in a fresh browser context, an in-page frame sampler and draw recorders.
 import { spawn, execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -8,8 +6,6 @@ import { driver, PROBE } from './page.mjs';
 import { cookie } from './token.mjs';
 import { scratchDir, slow } from '../profile.mjs';
 
-/** Page script: builds asked from now on (of the server or the browser's TeX) wait until `__releaseBuilds()`
- * (`(true, n)`: the first n, the rest wait on). */
 export const HOLD_BUILDS = `(() => {
   const post = Worker.prototype.postMessage, held = [];
   Worker.prototype.postMessage = function (message, ...rest) {
@@ -22,7 +18,6 @@ export const HOLD_BUILDS = `(() => {
     return held.length;
   };
 })()`;
-/** Page script: the analyzer hears nothing until `__releaseAnalyzer()`. */
 export const HOLD_ANALYZER = `(() => {
   const post = Worker.prototype.postMessage, held = [];
   Worker.prototype.postMessage = function (message, ...rest) {
@@ -38,17 +33,13 @@ export const HOLD_ANALYZER = `(() => {
 export { slow };
 
 export const VIEW = { width: 1400, height: 900 };
-/** A pause: one of 300 ms or more waits for the page and gets longer with the machine's load, a shorter one is a hand's pace. */
 export const sleep = async (ms) => {
   const t = performance.now();
   await new Promise((r) => setTimeout(r, ms < 300 ? ms : ms * slow()));
   rested += performance.now() - t;
 };
-/** The ms all `sleep`s took so far: a step's limit is the page's time, never the harness's own rests (stretched by load). */
 export const rests = () => rested;
 let rested = 0;
-/** The Type bar's Insert menu (`bar`: `#play-pdf`, `#play-typeset`) opened and its row `label` run, under whichever group
- * (Math ▸, Floats ▸ …) holds it: true when found. */
 export const insertRow = (p, bar, label) => p.eval(`(() => {
   document.querySelector('${bar} .ins-open').click();
   for (const g of document.querySelectorAll('.pa-root > button[aria-haspopup]')) {
@@ -87,8 +78,7 @@ async function connect(wsUrl) {
   };
 }
 
-// Runs before the page's scripts: echo canvases remember what was drawn into them (text, font), and a
-// frame sampler records the Type-mode overlay on every animation frame while `__e2e.on`.
+// Runs before the page's scripts.
 const PRELUDE = `(() => {
   // dev reloads from other helpers' edits would restart a scenario: /__dev/events never fires here
   const ES = self.EventSource; self.EventSource = function (u, ...r) { return /__dev\\/events/.test(String(u)) ? { close() {}, set onmessage(_) {}, addEventListener() {} } : new ES(u, ...r); };
@@ -206,8 +196,7 @@ const PRELUDE = `(() => {
   requestAnimationFrame(bare);
 })();`;
 
-// at draw time (a build landing later closes the face): a page face (pdf.js `g_…`) drawing a text that lacks one of
-// its glyphs, so the browser takes those letters from the next family: two fonts in one word (`canvas.__mixed`)
+// Checked at draw time: a build landing later closes the font face.
 const MIXED = `(() => { const fill = CanvasRenderingContext2D.prototype.fillText, c = document.createElement('canvas').getContext('2d');
   const has = (fam, ch) => { const at = (fb) => { c.font = '20px ' + fam + ', ' + fb; return c.measureText(ch).width; }; return at('monospace') === at('serif'); };
   CanvasRenderingContext2D.prototype.fillText = function (t, ...r) { const g = /(g_\\w+)/.exec(this.font)?.[1]; if (self.__e2eMixed && g && [...String(t)].some((ch) => /\\S/.test(ch) && !has(g, ch))) (this.canvas.__mixed ??= []).push(String(t)); return fill.call(this, t, ...r); };
@@ -218,7 +207,7 @@ export async function browser(outDir) {
   mkdirSync(outDir, { recursive: true });
   const chrome = spawn(browserPath(), ['--headless=new', '--no-sandbox', '--hide-scrollbars', '--remote-debugging-port=0', '--disable-gpu',
     `--user-data-dir=${profile}`, `--window-size=${VIEW.width},${VIEW.height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
-  // no script's end leaves its browser running, an interrupted one's neither
+  // The browser must not outlive the script, also when it is interrupted.
   process.once('exit', () => chrome.kill());
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => process.exit(130));
   const wsUrl = await new Promise((ok, bad) => {
@@ -230,18 +219,13 @@ export async function browser(outDir) {
   return { cdp, close: () => { try { cdp.close(); } catch {} chrome.kill(); }, pid: chrome.pid };
 }
 
-/** `E2E_SITE_SRC=<dir>`: the page's own scripts and style (`/draw.js`, `/play/playground.js`, `style.css`) from the
- * `doc/site` at `dir`, as `--dev` serves them (TypeScript through esbuild): a work copy's site against a running server. */
-/** The line `--dev` puts before pdfedit.js (build.py): the schema's defaults, which it reads before any run. */
 const environmentDefaults = (dir) => execFileSync('python3',
   ['-B', '-c', 'import sys, build; sys.stdout.buffer.write(build.environment_defaults())'], { cwd: dir });
-/** The body `--dev` would serve for a script or style URL from the `doc/site` at `dir` (TypeScript through esbuild), else null. */
 export const siteBody = (dir) => {
   const local = join(dir, '../../editors/vscode/node_modules/.bin/esbuild'), esbuild = process.env.ESBUILD || (existsSync(local) ? local : 'esbuild');
   return (u) => {
     const m = new URL(u).pathname.match(/\/([\w-]+?)\.(js|css)$/);
     if (!m) return null;
-    // a hashed name (`style-d35bf134f7a2.css`) is its source's, as `--dev` serves it
     const stem = m[1].replace(/-[0-9a-f]{12}$/, ''), ts = join(dir, `${stem}.ts`), own = join(dir, `${stem}.${m[2]}`);
     if (m[2] === 'js' && existsSync(ts)) {
       const code = execFileSync(esbuild, ['--loader=ts', '--format=iife', '--log-level=error'], { input: readFileSync(ts) });
@@ -255,11 +239,9 @@ async function siteFrom(cdp, s, sessionId, dir) {
   cdp.on('Fetch.requestPaused', async ({ requestId, request, responseStatusCode, responseHeaders }, sid) => {
     if (sid !== sessionId) return;
     if (responseStatusCode) {
-      // the analyzer's worker is inlined in the page's manifest
       const { body, base64Encoded } = await s('Fetch.getResponseBody', { requestId }), html = Buffer.from(body, base64Encoded ? 'base64' : 'utf8').toString();
       const own = html.replace(/(<script id="satex-play" type="application\/json">)([^]*?)(?=<\/script>)/, (_, tag, json) =>
         tag + JSON.stringify({ ...JSON.parse(json), worker: local('http://x/worker.js').toString() }).replaceAll('</', '<\\/'))
-        // a script the running build's page does not load yet
         .replace('<script id="satex-play"', (tag) => [...readFileSync(join(dir, 'play.html'), 'utf8').matchAll(/<script src="\{\{root\}\}\{\{(\w+)js\}\}" defer>/g)].filter(([, n]) => n !== 'play' && !new RegExp(`/${n}[-.]`).test(html)).map(([, n]) => `<script src="../${n}.js" defer></script>`).join('') + tag);
       return s('Fetch.fulfillRequest', { requestId, responseCode: responseStatusCode, responseHeaders: responseHeaders.filter((h) => !/^content-(length|encoding)$/i.test(h.name)), body: Buffer.from(own).toString('base64') }).catch(() => {});
     }
@@ -268,19 +250,17 @@ async function siteFrom(cdp, s, sessionId, dir) {
     const type = request.url.includes('.css') ? 'text/css' : 'application/javascript';
     s('Fetch.fulfillRequest', { requestId, responseCode: 200, responseHeaders: [{ name: 'Content-Type', value: type }, { name: 'Cache-Control', value: 'no-cache' }], body: Buffer.from(body).toString('base64') }).catch(() => {});
   });
-  // a worker's main script passes no Fetch of the page's session: the TeX worker's is handed over as a blob
   await s('Page.addScriptToEvaluateOnNewDocument', { source: `{ const W = Worker, own = ${JSON.stringify(local('http://x/tex-worker.js').toString())};
     self.Worker = class extends W { constructor(url, o) { super(/\\/tex-worker[^/]*\\.js$/.test(url) ? URL.createObjectURL(new Blob([own], { type: 'text/javascript' })) : url, o); } }; }` });
   await s('Fetch.enable', { patterns: [{ urlPattern: '*.js*' }, { urlPattern: '*.css*' }, { urlPattern: '*/play/', resourceType: 'Document', requestStage: 'Response' }] });
   await s('Network.setBypassServiceWorker', { bypass: true });
 }
 
-/** One page in a fresh context. */
 export async function page(cdp, url, outDir) {
   const { browserContextId } = await cdp.send('Target.createBrowserContext');
   const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId });
   const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
-  // a crashed tab (the kernel kills one when memory runs out) answers nothing: each command to it fails at once instead
+  // A crashed tab answers nothing, so every command to it must fail at once.
   let gone;
   const crashed = new Promise((_, bad) => { gone = () => bad(Object.assign(new Error('the tab crashed (out of memory? journalctl -k | grep -i oom)'), { dead: true })); });
   cdp.on('Inspector.targetCrashed', (_p, sid) => { if (sid === sessionId) gone(); });
@@ -295,8 +275,6 @@ export async function page(cdp, url, outDir) {
   cdp.on('Runtime.exceptionThrown', (p, sid) => { if (sid === sessionId) errors.push(p.exceptionDetails?.exception?.description?.split('\n')[0] ?? p.exceptionDetails?.text); });
   const consoleLog = [];
   cdp.on('Runtime.consoleAPICalled', (p, sid) => { if (sid === sessionId && /warn|error/.test(p.type)) consoleLog.push(p.args.map((x) => x.value ?? x.description ?? '').join(' ').slice(0, 200)); });
-  // the page's workers (the language server's among them): their console and uncaught errors, timed
-  // `blocked`: URL patterns no request of the page or its workers reaches (the workers fetch on their own)
   const workerLog = [], kids = new Set(), t0 = Date.now(), blocked = ['*/__dev/events*'];
   cdp.on('Target.attachedToTarget', (p, sid) => {
     if (sid !== sessionId) return;
@@ -321,19 +299,14 @@ export async function page(cdp, url, outDir) {
   await s('Page.navigate', { url });
   const api = {
     s, errors, consoleLog, workerLog, t0, crashed,
-    /** What each realm of the page holds, in bytes, garbage collected first: the page, then every worker alive. JS heap
-     * and array buffers; wasm memories are not in the browser's heap usage. */
     heaps: async () => (await Promise.all([sessionId, ...kids].map((k) => cdp.send('HeapProfiler.collectGarbage', {}, k)
       .then(() => cdp.send('Runtime.getHeapUsage', {}, k)).catch(() => null)))).filter(Boolean)
       .map((h) => ({ js: h.usedSize, buffers: h.backingStorageSize })),
-    /** The step vocabulary (page.mjs) on this page: targets, conditions and actions as data. */
     drv: driver(s, { scale: slow }),
-    /** Blocks `urls` too, for the page and every worker, those running and those to come. */
     block: async (urls) => {
       blocked.push(...urls);
       await api.reblock();
     },
-    /** Reaches `urls` again. */
     unblock: async (urls) => {
       blocked.splice(0, blocked.length, ...blocked.filter((u) => !urls.includes(u)));
       await api.reblock();
@@ -347,14 +320,12 @@ export async function page(cdp, url, outDir) {
       if (r.exceptionDetails) throw new Error(`${expression.slice(0, 120)}: ${r.exceptionDetails.exception?.description ?? r.exceptionDetails.text}`);
       return r.result.value;
     },
-    /** The page loaded again; back once the new document has loaded (asked sooner, the old one may answer, or nobody: its
-     * script goes with it and the question hangs). */
+    // Wait for the new document: asked sooner, the question may hang with the old script.
     reload: async () => {
       const again = new Promise((ok, bad) => { loaded = () => ok(null); setTimeout(() => bad(new Error('the page did not load again within 60 s')), 60000).unref(); });
       await s('Page.reload', {});
       await Promise.race([again, crashed]);
     },
-    /** Waits until `expression` is truthy, for `ms` on an idle machine; resolves to null on timeout. */
     until: (expression, ms = 60000) => api.eval(`new Promise((ok) => { const t0 = performance.now(); const tick = () => { let v; try { v = ${expression}; } catch {} if (v) ok(v); else if (performance.now() - t0 > ${ms * slow()}) ok(null); else setTimeout(tick, 30); }; tick(); })`),
     mouse: async (x, y, clicks = 1) => {
       await s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
@@ -365,14 +336,11 @@ export async function page(cdp, url, outDir) {
       if (!at) throw new Error(`no ${selector}`);
       await api.mouse(...at);
     },
-    /** One key as a person presses it: a character, or a named key. */
     key: async (k) => {
-      // `Ctrl+Backspace`: the named key with Ctrl held
       const ctrl = /^Ctrl\+/.test(k) ? 2 : 0; k = k.replace(/^Ctrl\+/, '');
       let named = { Backspace: [8, 'Backspace'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], Tab: [9, 'Tab'], Delete: [46, 'Delete'], Home: [36, 'Home'], End: [35, 'End'] }[k];
       // sent as a letter the browser refuses it, with a message that names no key
       if (!named && [...k].length > 1) throw new Error(`no key code for ${k}: add it here`);
-      // a letter with Ctrl is a shortcut: sent with its text it would be typed
       if (ctrl) named ??= [k.toUpperCase().charCodeAt(0), `Key${k.toUpperCase()}`];
       if (named) {
         await s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: k, code: named[1], windowsVirtualKeyCode: named[0], modifiers: ctrl });

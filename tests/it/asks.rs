@@ -17,11 +17,8 @@ fn run(path: &Path, source: &str, cfg: &Config) -> Analysis {
 }
 
 const BARE: &str = "\\documentclass{article}\\newcommand\\my[1]{#1}\\begin{document}\\my{x}\\end{document}\n";
-/// Two runs settle it.
 const LABEL: &str = "\\documentclass{article}\\newcommand\\my[1]{#1}\\begin{document}\\section{A}\\label{k}\n\\my{\\ref{k}}\\end{document}\n";
 
-/// An index printed after its entries is made when the first run looks for it, entries of the page being set
-/// included, so its page counts from the start. Off, the build takes one run more to the same pages.
 #[test]
 fn an_index_after_its_entries_saves_a_run() {
     if !installed() {
@@ -39,7 +36,6 @@ fn an_index_after_its_entries_saves_a_run() {
     assert_eq!(early.written, late.written);
     let rows = |a: &Analysis| satex::queries::request::run(a, Query::Typeset);
     assert_eq!(rows(&early), rows(&late));
-    // An entry after the index is not in the early one: the whole run's file differs, and the build goes on.
     let after = source.replace("\\end{document}", "C\\index{z}\\end{document}");
     let (after, late) = (run(&path, &after, &config()), run(&path, &after, &plain));
     let index = after.written.iter().find(|(n, _)| n == "a.ind").and_then(|(_, t)| t.clone());
@@ -48,8 +44,6 @@ fn an_index_after_its_entries_saves_a_run() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A round of `lint --fix` goes on from the build files the last one left, so it takes one run where a build from nothing takes more.
-/// Its findings are those of a run of the fixed text from nothing.
 #[test]
 fn a_fix_round_starts_from_the_last_build_s_files() {
     if !installed() {
@@ -83,8 +77,6 @@ fn a_fix_round_starts_from_the_last_build_s_files() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// What one command tried is kept for the next, and no answer shows it that would not have tried it: the listing of
-/// definitions gives the same bytes before and after a scope.
 #[test]
 fn trials_are_kept_and_change_no_other_answer() {
     if !installed() {
@@ -95,7 +87,6 @@ fn trials_are_kept_and_change_no_other_answer() {
     let cfg = Config { cache: Cache { dir: Some(dir.join("cache")), answers: true, ..Default::default() }, ..config() };
     crate::support::seed_kernel(&cfg);
     let (path, source) = (dir.join("a.tex"), LABEL);
-    // as another process asks: nothing but the cache holds what was tried
     let ask = |query: Query| {
         satex::analysis::answers::forget();
         let a = run(&path, source, &cfg);
@@ -120,8 +111,6 @@ fn trials_are_kept_and_change_no_other_answer() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Bug: a trial looked files up in the trees satex finds without `kpsewhich`, so in others than the run did: without
-/// the user's own, and with a second installation's.
 #[test]
 fn a_trial_searches_the_trees_of_the_run() {
     if !installed() {
@@ -138,7 +127,6 @@ fn a_trial_searches_the_trees_of_the_run() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A filter on the name tries the names it keeps alone, and its rows are those of the whole listing.
 #[test]
 fn a_filtered_scope_tries_what_it_shows() {
     if !installed() {
@@ -164,8 +152,6 @@ fn a_filtered_scope_tries_what_it_shows() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A name the document and then a library define: the listing works it out for the document's row, and the library's,
-/// which stands after it, shows it too.
 #[test]
 fn a_later_row_shows_what_an_earlier_one_asked() {
     if !installed() {
@@ -181,7 +167,6 @@ fn a_later_row_shows_what_an_earlier_one_asked() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A file, a package and what they define, all read by the build's second run alone: the label is known then.
 const LATE: [(&str, &str); 3] = [
     (
         "a.tex",
@@ -195,8 +180,6 @@ const LATE: [(&str, &str); 3] = [
     ),
 ];
 
-/// Pins that no job answers from a build's first run what a later one reads more of: each, asked cold, says what it says
-/// of the finished build kept by another. Bug: `lint --filter code=comment-marker` answered "no findings", complete.
 #[test]
 fn every_job_answers_from_the_settled_build() {
     if !installed() {
@@ -214,9 +197,7 @@ fn every_job_answers_from_the_settled_build() {
     let mut cfg = config();
     cfg.cache.dir = Some(dir.join("cache"));
     crate::support::seed_kernel(&cfg);
-    // the finished build, kept for the jobs asked of it
     ask("lint", "cache.document=true");
-    // whether the first run alone answers otherwise: the document tells them apart
     for (job, differs) in [
         ("lint", true),
         ("lint --filter code=comment-marker", true),
@@ -242,8 +223,6 @@ fn every_job_answers_from_the_settled_build() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Bug: a package kept by a run that records arguments (`query keys`) brought their nodes and texts into the answers of
-/// one that records none, and moved the number of every node after them.
 #[test]
 fn a_package_kept_with_arguments_adds_none_to_a_run_without() {
     if !installed() {
@@ -266,8 +245,6 @@ fn a_package_kept_with_arguments_adds_none_to_a_run_without() {
     assert_eq!(answers("shared", false), alone);
 }
 
-/// Pins that one run of a document that needs more says so (`build_runs`), and one of a document that needs no other
-/// does not. Bug: with `limits.build_runs: 1` every document was called complete.
 #[test]
 fn a_single_run_says_whether_it_settles_the_build() {
     if !installed() {

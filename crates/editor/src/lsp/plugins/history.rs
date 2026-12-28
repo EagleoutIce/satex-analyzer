@@ -1,12 +1,3 @@
-//! A control sequence's definition history: each definition event the run recorded
-//! for the name (`\def`, `\let`, `\renewcommand`, `\appto`, `\g@addto@macro`,
-//! `\patchcmd`, anything that changed its meaning), newest first along the path
-//! that ends in the meaning in force. Each event carries its place, body and change.
-//! A `\let` copy links to the definition it copied. Definitions on other paths (an
-//! undecided conditional's other arm, a package loaded on one path) follow, each
-//! with the conditions that make it the one in force. The calls in the final body
-//! carry their own histories.
-
 use super::{Cx, Hit, TypePlugin, open_link};
 use crate::analysis::facts::Definition;
 use crate::analysis::graph::ControlDep;
@@ -40,7 +31,6 @@ impl TypePlugin for History {
         let sym = name(cx, hit)?;
         let a = cx.analysis;
         let top = history(a, sym);
-        // the names its final body calls and the names its copies link, each with its own history
         let mut more: Vec<Sym> = Vec::new();
         for e in top.get("entries").and_then(Json::as_array).into_iter().flatten() {
             let calls =
@@ -65,7 +55,6 @@ impl TypePlugin for History {
 
 const TITLE: &str = "Definition history…";
 
-/// The name at the cursor, when the run defined it.
 fn name(cx: &Cx, hit: &Hit) -> Option<Sym> {
     let typed = hit.typed.as_deref()?;
     let sym = cx.analysis.interner.lookup(crate::engine::tex::bare_name(typed))?;
@@ -76,7 +65,6 @@ fn same_path(a: &[ControlDep], b: &[ControlDep]) -> bool {
     a == b
 }
 
-/// The earlier definition of another name that the alias `d` copies.
 fn copied<'a>(a: &'a Analysis, d: &Definition) -> Option<&'a Definition> {
     let earlier = a.facts.defs.iter().filter(|s| s.name != d.name && s.node < d.node && s.tag != "alias" && same(s, d));
     earlier.max_by_key(|s| s.node)
@@ -89,12 +77,11 @@ fn same(a: &Definition, b: &Definition) -> bool {
     }
 }
 
-/// `{entries, other, undefined_elsewhere}` of `sym`.
 fn history(a: &Analysis, sym: Sym) -> Json {
     let cfg = &a.settings.type_plugins;
     let mut defs: Vec<&Definition> = a.facts.defs.iter().filter(|d| d.name == sym).collect();
     defs.sort_by_key(|d| d.node);
-    // a site run again with the same text is one event: its last run
+    // a site run again with the same text is one event
     let mut seen: Vec<&Definition> = Vec::new();
     for d in defs.into_iter().rev() {
         let text = |d: &Definition| d.mac.as_ref().map(|m| m.replacement_text.rc());
@@ -105,7 +92,6 @@ fn history(a: &Analysis, sym: Sym) -> Json {
             seen.push(d);
         }
     }
-    // newest first; the meanings in force when the run ended
     let finals: Vec<Body> = {
         let slot = a.env.slot(sym);
         let may = slot.and_then(|s| s.may.clone());
@@ -120,12 +106,11 @@ fn history(a: &Analysis, sym: Sym) -> Json {
     let head = seen.iter().copied().find(|d| is_final(d)).or_else(|| seen.first().copied());
     let (chain, other): (Vec<&Definition>, Vec<&Definition>) =
         seen.iter().copied().partition(|d| head.is_none_or(|h| ControlDep::meet(&d.cds, &h.cds)));
-    // what each event changed: against the one before it on the chain
     let mut entries: Vec<Json> = Vec::new();
     for (i, &d) in chain.iter().enumerate() {
         let before = chain.get(i + 1).copied();
         let mut e = entry(a, d, before);
-        // a later local definition its group undid stands above the one in force
+        // a later local definition that its group undid is listed above the one in force
         let state = match head.is_some_and(|h| std::ptr::eq(h, d)) && is_final(d) {
             true => "in force",
             false if d.depth > 0 && !d.global && head.is_some_and(|h| d.node > h.node) => "undone",
@@ -172,8 +157,6 @@ fn insert_body(a: &Analysis, e: &mut Json, mac: Option<&crate::engine::tex::Macr
     }
 }
 
-/// One event: its place, author, body, change against `before`, the copy it
-/// made, the calls in its body and the conditions it stands under.
 fn entry(a: &Analysis, d: &Definition, before: Option<&Definition>) -> Json {
     let mut e = Json::Object(crate::queries::query::place(a, d.span));
     e["by"] = json!(a.interner.cs(d.by));
@@ -190,7 +173,6 @@ fn entry(a: &Analysis, d: &Definition, before: Option<&Definition>) -> Json {
     if let (Some(now), Some(was)) = (text(d), before.and_then(text)) {
         e["change"] = change(&was, &now);
     }
-    // a copy: the definition of another name it holds
     if d.tag == "alias"
         && let Some(src) = copied(a, d)
     {
@@ -199,7 +181,6 @@ fn entry(a: &Analysis, d: &Definition, before: Option<&Definition>) -> Json {
         c["by"] = json!(a.interner.cs(src.by));
         e["copies"] = c;
     }
-    // the names its body calls that the run defined; a copy of an earlier meaning says whose
     let mut calls: Vec<Json> = Vec::new();
     for t in d.mac.as_ref().map_or(&[][..], |m| &m.replacement_text[..]) {
         let Some(s) = t.cs().filter(|s| *s != d.name) else { continue };
@@ -241,7 +222,6 @@ fn entry(a: &Analysis, d: &Definition, before: Option<&Definition>) -> Json {
     e
 }
 
-/// What `now` changed of `was`: appended or prepended text, else the part replaced.
 fn change(was: &str, now: &str) -> Json {
     let pre = was.chars().zip(now.chars()).take_while(|(x, y)| x == y).count();
     let (was, now): (Vec<char>, Vec<char>) = (was.chars().collect(), now.chars().collect());

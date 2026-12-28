@@ -10,9 +10,6 @@ use super::Binding;
 
 pub type Entry = (Option<Binding>, u32);
 
-/// Entries walked since [`Walked::take`]: joins, comparisons and resumes, which read no token
-/// (`Machine::charge` pays them). A copy starts at 0, so each machine pays its own.
-/// The second field counts texts opened by walks ([`Walked::spend`]).
 #[derive(Default)]
 pub struct Walked(Cell<u64>, Cell<u64>);
 
@@ -21,15 +18,12 @@ impl Walked {
         self.0.set(self.0.get() + n as u64);
     }
 
-    /// Charges `n` texts a walk opens (macro bodies, one-of members): whether this step's walks stay
-    /// within `cap`. A walk past it stops and over-approximates.
     pub fn spend(&self, n: usize, cap: u64) -> bool {
         let spent = self.1.get() + n as u64;
         self.1.set(spent);
         spent <= cap
     }
 
-    /// The entries walked since the last call.
     pub fn take(&self) -> u64 {
         self.0.replace(0) + self.1.replace(0)
     }
@@ -42,15 +36,12 @@ impl Clone for Walked {
 }
 
 const BITS: u32 = 5;
-/// A node's [`Node::summary`] not computed since it last changed.
 const DIRTY: u32 = u32::MAX;
-/// Summary bit: some entry below is not [`self_joins`].
 const MOVES: u32 = 1 << 31;
 
 struct Leaf {
     key: u32,
     entry: Entry,
-    /// [`self_joins`] of `entry`, once known: 0 not yet, 1 no, 2 yes.
     joins: Cell<u8>,
 }
 
@@ -62,7 +53,6 @@ enum Kid {
 
 #[derive(Clone, Default)]
 struct Node {
-    /// Which of the 32 child positions are taken.
     bits: u32,
     kids: Vec<Kid>,
     /// Highest group level below, with [`MOVES`]. [`DIRTY`] when unknown. Kept while shared,
@@ -74,9 +64,6 @@ fn at(key: u32, depth: u32) -> u32 {
     key.checked_shr(BITS * depth).unwrap_or(0) & 31
 }
 
-/// Whether joining `slot` with itself gives `slot` again (`super::join`): one meaning (or a set
-/// of one), definitions sorted and each once, and an equal value. Then joins of paths sharing
-/// it keep it.
 fn self_joins(slot: &Option<Binding>) -> bool {
     let Some(b) = slot else { return true };
     b.may.as_ref().is_none_or(|m| m.len() == 1)
@@ -114,7 +101,6 @@ impl Node {
     }
 }
 
-/// Mutable access to a node, unshared first; its summary is then unknown.
 fn own(node: &mut Rc<Node>) -> &mut Node {
     let n = Rc::make_mut(node);
     n.summary.set(DIRTY);
@@ -164,7 +150,6 @@ fn remove(node: &mut Rc<Node>, depth: u32, key: u32) -> bool {
     let pos = n.pos(i);
     if let Kid::Node(c) = &mut n.kids[pos] {
         remove(c, depth + 1, key);
-        // A node left with one leaf becomes that leaf.
         let single = match &c.kids[..] {
             [Kid::Leaf(l)] => Some(l.clone()),
             _ => None,
@@ -188,7 +173,6 @@ impl Node {
     }
 }
 
-/// One name of [`Changed::pairs`]: its entry in each map, if any.
 pub type Pair<'a> = (u32, Option<&'a Entry>, Option<&'a Entry>);
 
 fn pairs<'a>(x: Option<&'a Kid>, y: Option<&'a Kid>, skip: &dyn Fn(u32) -> bool, out: &mut Vec<Pair<'a>>) {
@@ -224,8 +208,6 @@ fn pairs_nodes<'a>(p: &'a Node, q: &'a Node, skip: &dyn Fn(u32) -> bool, out: &m
     }
 }
 
-/// Pushes every entry under `kid` but `key`'s, on the side `mine` says,
-/// and returns `key`'s entry there.
 fn with<'a>(kid: &'a Kid, key: u32, mine: bool, out: &mut Vec<Pair<'a>>) -> Option<&'a Entry> {
     match kid {
         Kid::Leaf(l) if l.key == key => Some(&l.entry),
@@ -237,7 +219,6 @@ fn with<'a>(kid: &'a Kid, key: u32, mine: bool, out: &mut Vec<Pair<'a>>) -> Opti
     }
 }
 
-/// The summary of two subtrees together.
 fn both(s: u32, t: u32) -> u32 {
     ((s | t) & MOVES) | (s & !MOVES).max(t & !MOVES)
 }
@@ -289,7 +270,6 @@ impl Changed {
         self.size == 0
     }
 
-    /// Every entry, paid to `walked`.
     pub fn iter<'a>(&'a self, walked: &Walked) -> impl Iterator<Item = (&'a u32, &'a Entry)> + use<'a> {
         walked.add(self.size);
         self.entries()
@@ -303,7 +283,6 @@ impl Changed {
         Iter { stack: vec![self.root.kids.iter()] }
     }
 
-    /// The map of `entries`, paid to `walked`.
     pub fn collect(entries: impl IntoIterator<Item = (u32, Entry)>, walked: &Walked) -> Changed {
         let mut map = Changed::new();
         for (k, e) in entries {
@@ -313,9 +292,6 @@ impl Changed {
         map
     }
 
-    /// Every name either map holds, with both entries. Names in a subtree both share, whose
-    /// summary `skip` accepts, are left out: there the entries are one. `skip` gets the highest
-    /// group level, with bit 31 set when an entry there does not join with itself. Paid to `walked`.
     pub fn pairs<'a>(&'a self, other: &'a Changed, skip: impl Fn(u32) -> bool, walked: &Walked) -> Vec<Pair<'a>> {
         let mut out = Vec::new();
         if Rc::ptr_eq(&self.root, &other.root) && skip(self.root.summary()) {
@@ -326,7 +302,6 @@ impl Changed {
         out
     }
 
-    /// Whether every entry of a subtree with `summary` joins with itself, at a level of at most `depth`.
     pub fn settled(summary: u32, depth: u32) -> bool {
         summary & MOVES == 0 && summary <= depth
     }
@@ -369,8 +344,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// What two paths are charged for does not depend on the numbers of the names, which differ between two runs of
-    /// one document.
     #[test]
     fn a_comparison_walks_as_much_under_other_numbers() {
         let walked = |number: &dyn Fn(u32) -> u32| {
@@ -390,9 +363,6 @@ mod tests {
         assert_eq!(walked(&|k| k.wrapping_mul(2_654_435_761)), 80);
     }
 
-    /// Copies that share nodes agree with a plain map, and `pairs` names every key either side
-    /// holds. With skipping on, no key whose entries differ is dropped. Keys over all 32 bits
-    /// split at the deepest level.
     #[test]
     fn shared_copies_agree_with_a_plain_map() {
         let mut seed = 7u64;

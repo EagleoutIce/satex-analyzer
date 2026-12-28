@@ -291,7 +291,6 @@ fn duplicate_load(report: &mut Report) {
         let Some(first) = loads[..i].iter().find(|f| f.path.as_ref() == Some(path)) else { continue };
         let message = format!("`{}` is loaded already at {}", file_name(path), report.place(first.span));
         let edits = l.spelled.as_ref().and_then(|s| Some((s, sources.get(&s.file)?))).map(|(s, text)| {
-            // the name with its comma, else the whole call
             let body = text.body();
             let (from, to) = match s.names {
                 1 => s.call,
@@ -299,13 +298,11 @@ fn duplicate_load(report: &mut Report) {
                 _ => (s.item.0, s.item.1 + body[s.item.1..].find(',').map_or(0, |c| c + 1)),
             };
             let (mut start, mut end) = (text.pos(from), text.pos(to));
-            // a call alone on its line goes with the line
             if s.names == 1 && text.line(start.line).trim() == body[from..to].trim() {
                 (start, end) = (Pos::new(start.line, 1), Pos::new(start.line + 1, 1));
             }
             vec![Edit { path: s.file.clone(), start, end, replacement: String::new() }]
         });
-        // a second `\bibliography` prints the list again
         let safe = l.biber || l.span == first.span;
         let applicability = if safe { Applicability::Safe } else { Applicability::Unsafe };
         report.add_fix(l.span, &l.name, message, Fix::new("drop the second load", applicability, edits));
@@ -337,7 +334,6 @@ fn duplicate_work(report: &mut Report) {
     }
 }
 
-/// A finding about one entry, before those of one site are joined.
 struct Found {
     at: Place,
     related: Vec<Place>,
@@ -349,17 +345,13 @@ struct Found {
     applicability: Applicability,
 }
 
-/// What a check says of one entry: the message after the entry's name, the advice, the
-/// edits of its fix and whether they keep the page: a check that knows they do says so.
+/// A check that knows its fix keeps the page says so.
 pub(crate) type Verdict = (Severity, String, String, Vec<Edit>, Applicability);
 
 pub(crate) fn verdict(severity: Severity, message: String, advice: impl Into<String>) -> Verdict {
     (severity, message, advice.into(), Vec::new(), Applicability::Unsafe)
 }
 
-/// Runs `check` on the entries the reader reads in full (the cited ones, or every one with `all`) and
-/// reports what it says. A finding stands in the database, at the entry's fault else its first line, and
-/// names the entry's first citation, else its database's load, as related. Findings at one place are joined.
 pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &Entry) -> Vec<Verdict>) {
     let bib = report.bib();
     let mut found: Vec<Found> = Vec::new();
@@ -378,7 +370,6 @@ pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &E
         let used = bib.model.names(e).find_map(|k| first.get(&bib.model.key(k)));
         let (at, note) = used.map_or((db.at, "loaded here"), |o| (report.site(o).0, "cited here"));
         let related = vec![report.at(at).noted(note)];
-        // a reader at the file's end gives up on its last line
         let from = e.fault.map_or(e.span.0, |(at, _)| at.min(db.text.body()[..db.part.end].trim_end().len()));
         let pos = db.text.pos(from);
         let at = Place::new(&db.path, pos.line, pos.col);
@@ -453,7 +444,6 @@ fn uncited_entry(report: &mut Report) {
     if bib.all {
         return;
     }
-    // a cited entry's `crossref` and `xdata` parents are read with it, and so are theirs: deleting one breaks the child
     let mut parents: BTreeSet<String> = BTreeSet::new();
     let parent =
         |e: &Entry, parents: &BTreeSet<String>| bib.model.names(e).any(|k| parents.contains(&bib.model.key(k)));
@@ -470,7 +460,6 @@ fn uncited_entry(report: &mut Report) {
             break;
         }
     }
-    // One finding per database: all its entries stand at the load that reads it.
     for db in bib.dbs.iter().filter(|d| d.own) {
         let uncited: Vec<_> = db.entries.iter().filter(|e| !bib.cites(e) && !parent(e, &parents)).collect();
         let Some(first) = uncited.first() else { continue };
@@ -491,17 +480,14 @@ fn uncited_entry(report: &mut Report) {
     }
 }
 
-/// Who reads the databases, for a message.
 fn reader(model: &Model) -> &'static str {
     if model.biblatex { "biber" } else { "BibTeX" }
 }
 
-/// The edit that puts `text` for bytes `from..to` of `db`.
 pub(crate) fn put(db: &Db, from: usize, to: usize, text: impl Into<String>) -> Edit {
     Edit { path: db.path.clone(), start: db.text.pos(from), end: db.text.pos(to), replacement: text.into() }
 }
 
-/// The edit that deletes field `i` of `e` with its comma, and its line when it has one alone.
 pub(crate) fn drop_field(db: &Db, e: &Entry, i: usize) -> Edit {
     let body = db.text.body();
     let (mut from, _, mut to) = e.at[i];
@@ -513,21 +499,17 @@ pub(crate) fn drop_field(db: &Db, e: &Entry, i: usize) -> Edit {
             (from, to) = (line, to + 1);
         }
     } else {
-        // the last field: the comma before it goes
         from = body[..from].trim_end().strip_suffix(',').map_or(from, |b| b.len());
     }
     put(db, from, to, "")
 }
 
-/// The edit that writes `value` for field `i` of `e`, in the delimiters it has.
 pub(crate) fn set_value(db: &Db, e: &Entry, i: usize, value: &str) -> Edit {
     let (_, from, to) = e.at[i];
     let quoted = db.text.body()[from..].starts_with('"');
     put(db, from, to, if quoted { format!("\"{value}\"") } else { format!("{{{value}}}") })
 }
 
-/// The names of a name list as BibTeX splits it: at each `and` outside braces, in any
-/// case. An empty one stands where an `and` joins nothing.
 pub fn name_list(value: &str) -> Vec<String> {
     let (mut out, mut depth, mut word, mut name) = (Vec::new(), 0i32, String::new(), Vec::<String>::new());
     for c in value.chars().chain([' ']) {
@@ -545,12 +527,8 @@ pub fn name_list(value: &str) -> Vec<String> {
     out
 }
 
-/// What is wrong with a name list, each with whether biber skips the entry for it, and the
-/// list repaired where that is plain: stray `and`s and closing commas dropped. BibTeX reads
-/// `First Last`, `Last, First` and `Last, Jr, First` (btxhak, "Name formats"): a third comma
-/// is too many, a closing one names nothing. biber skips the entry at a third comma, at two
-/// in a row and at an `and` that joins nothing between two names; one at an edge and a
-/// closing comma it drops (biber 2.21).
+/// biber skips an entry at a third comma, two in a row or an `and` joining nothing. It drops edge `and`s and closing
+/// commas (biber 2.21).
 pub fn name_faults(value: &str, biber: bool) -> (Vec<(String, bool)>, Option<String>) {
     let commas = |n: &str| {
         let mut depth = 0i32;
@@ -567,7 +545,6 @@ pub fn name_faults(value: &str, biber: bool) -> (Vec<(String, bool)>, Option<Str
             if n == "others" && i + 1 < names.len() {
                 faults.push(("`others` is not the last name".into(), false));
             } else if biber && extended(n) {
-                // `family=..., given=...` is biber's key-value name: its commas separate parts
             } else if n.ends_with(',') {
                 faults.push((format!("the name `{n}` ends in a comma"), false));
             } else if commas(n) > NAME_COMMAS {
@@ -586,20 +563,14 @@ pub fn name_faults(value: &str, biber: bool) -> (Vec<(String, bool)>, Option<Str
     (found, plain.then_some(fixed))
 }
 
-/// Whether a name is biblatex's extended format, `key=value` parts (`family`, `given`,
-/// `prefix`, `suffix`, `useprefix`, ...): it starts with a word and an `=` (biblatex
-/// manual, "Name lists", extended name format).
 fn extended(name: &str) -> bool {
     let key = name.trim_start().split('=').next().unwrap_or_default().trim_end();
     name.contains('=') && !key.is_empty() && key.chars().all(|c| c.is_alphanumeric() || c == '-')
 }
 
-/// The commas of BibTeX's longest name shape, `Last, Jr, First`.
 const NAME_COMMAS: usize = 2;
 
-/// Whether `value` reads as one of biblatex's dates (ISO 8601-2 level 1: `2001-05-21`, `/` ranges, open ends,
-/// seasons, `?`, `~`, unspecified `X` digits, times). Never false for a date biber takes: what is not
-/// understood here counts as a date.
+/// Never false for a date biber takes: what is not understood counts as a date.
 pub fn dated(value: &str) -> bool {
     let digits = |p: &str, n: usize| p.len() == n && p.bytes().all(|b| b.is_ascii_digit() || b == b'X');
     let one = |end: &str| {
@@ -611,10 +582,8 @@ pub fn dated(value: &str) -> bool {
         let mut parts = day.strip_prefix('-').unwrap_or(day).split('-');
         let (year, month, day) = (parts.next().unwrap_or_default(), parts.next(), parts.next());
         let number = |p: Option<&str>| p.and_then(|p| p.parse::<u32>().ok());
-        // the calendar: months, then ISO 8601-2's seasons, and each month's days
         let month_fits =
             number(month).is_none_or(|m| (1..=12).contains(&m) || (day.is_none() && (21..=41).contains(&m)));
-        // a year with unknown digits (`19XX`) may be a leap year
         let leap = |y: u32| y.is_multiple_of(4) && (!y.is_multiple_of(100) || y.is_multiple_of(400));
         let longest = match number(month) {
             Some(2) if number(Some(year)).is_some_and(|y| !leap(y)) => 28,
@@ -631,9 +600,7 @@ pub fn dated(value: &str) -> bool {
     one(ends.next().unwrap_or_default()) && ends.next().is_none_or(one) && ends.next().is_none()
 }
 
-/// Whether `value` passes its kind's check digit (`isbn`, `issn`, `ismn`): ISBN-10 and ISSN weigh their digits
-/// by position modulo 11 (`X` is ten), 13-digit forms weigh 1 and 3 in turn modulo 10. Hyphens and spaces do
-/// not count. An unknown kind or length passes.
+/// ISBN-10 and ISSN weigh digits by position mod 11 (`X` is ten), 13-digit forms 1 and 3 mod 10.
 pub fn check_digit(kind: &str, value: &str) -> bool {
     if !matches!(kind, "isbn" | "issn" | "ismn") {
         return true;
@@ -645,7 +612,6 @@ pub fn check_digit(kind: &str, value: &str) -> bool {
     };
     let n = code.len();
     let Some(d) = code.iter().enumerate().map(|(i, c)| digit(*c, i + 1 == n)).collect::<Option<Vec<u32>>>() else {
-        // an ISMN of the old form starts with `M`
         return kind == "ismn" && code.first().is_some_and(|c| c.eq_ignore_ascii_case(&'m'));
     };
     let down = || d.iter().enumerate().map(|(i, x)| x * (n - i) as u32).sum::<u32>() % 11 == 0; // not prose
@@ -657,12 +623,8 @@ pub fn check_digit(kind: &str, value: &str) -> bool {
     }
 }
 
-/// What biber checks of a value without `--validate-datamodel` (biber manual, "Data
-/// model validation"): the rest is a note.
 const BIBER_ALWAYS: [&str; 3] = ["date", "datepart", "isbn"];
 
-/// The values of `e` that are not what their fields take: name lists either reader stumbles on, and with
-/// biber what the data model's datatypes and constraints reject.
 fn bad_values(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
     let model = &bib.model;
     let mut out = Vec::new();
@@ -670,12 +632,10 @@ fn bad_values(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
     for (i, name, value) in written(e, false) {
         let ty = model.datatype(model.read_as(name));
         let said = |what: String| format!("has the `{name}` `{value}`, {what}");
-        // BibTeX parses a name where the type's functions format it
         if ty == "name" && (model.biblatex || model.fields_of(&e.kind).iter().any(|f| f == name)) {
             let (faults, fixed) = name_faults(value, model.biblatex);
             if !faults.is_empty() {
                 let what = faults.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(" and ");
-                // an entry biber skips is cited in vain: its citations stay undefined
                 let (severity, what) = match model.biblatex && faults.iter().any(|f| f.1) {
                     true => {
                         (Severity::Error, format!("where {what}. biber skips the entry, its citations stay undefined"))
@@ -693,7 +653,6 @@ fn bad_values(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
         let number = value.trim().bytes().all(|b| b.is_ascii_digit());
         let fault = match ty {
             "date" if !dated(value) => Some("which biber cannot read as a date".to_string()),
-            // biber reads a legacy `year` that is a date as one
             "datepart" if !number && !(name.ends_with("year") && dated(value)) => Some("which is no number".into()),
             "integer" if !number => Some("which is no number".into()),
             _ => None,
@@ -711,7 +670,6 @@ fn bad_values(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
         for (kind, what) in fault.map(|f| (ty, f)).into_iter().chain(checked) {
             let severity = if BIBER_ALWAYS.contains(&kind) { Severity::Warning } else { Severity::Info };
             let mut v = verdict(severity, said(what), format!("correct `{name}`"));
-            // a month constant in braces is a word to biber: bare, it is the month
             if kind == "datepart" && model.macros.iter().any(|m| m.0.eq_ignore_ascii_case(value.trim())) {
                 (v.2, v.3) = (
                     format!("write `{name} = {}` without braces", value.trim()),
@@ -724,14 +682,10 @@ fn bad_values(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
     out
 }
 
-/// The fields of `e` its reader takes one of only: a `.bst`'s `either.or.check`s, and
-/// with biber a field beside the one it is renamed to (`journal`, `journaltitle`) and a
-/// legacy `year` or `month` that disagrees with `date`.
 fn conflicts(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
     let model = &bib.model;
     let mut out = Vec::new();
     let place = |n: &str| written(e, true).find(|f| f.1 == n);
-    // BibTeX's styles check a pair only where the entry inherits nothing
     let sets = model.exclusive.iter().filter(|x| !model.biblatex && x.0 == e.kind && field(e, "crossref").is_none());
     for set in sets.flat_map(|x| &x.1).filter(|set| set.iter().all(|f| place(f).is_some())) {
         let named = set.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(" and ");
@@ -747,7 +701,6 @@ fn conflicts(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
         (v.3, v.4) = (vec![drop_field(db, e, i)], if was == is { Applicability::Safe } else { Applicability::Unsafe });
         out.push(v);
     }
-    // `date` carries the year and the month: biber overwrites the legacy fields with them
     let date =
         place("date").filter(|d| model.datatype("date") == "date" && dated(d.2) && !d.2.contains(['/', 'X', '?', '~']));
     let mut parts = date.map(|d| d.2.trim().trim_start_matches('-').split(['-', 'T'])).into_iter().flatten();
@@ -755,7 +708,6 @@ fn conflicts(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
         let (Some(part), Some((_, _, own))) = (parts.next().and_then(|p| p.parse::<u32>().ok()), place(legacy)) else {
             continue;
         };
-        // the twelve month constants come first: `jan`, `January`
         let word = |own: &str| {
             let at = model.macros.iter().position(|m| [&m.0, &m.1].iter().any(|w| w.eq_ignore_ascii_case(own)))?;
             u32::try_from(at + 1).ok().filter(|n| legacy == "month" && *n <= 12)
@@ -769,22 +721,17 @@ fn conflicts(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
     out
 }
 
-/// The fields of `e` the style knows but never reads of its type (`booktitle` of an
-/// `@article`), and with BibTeX a field written under the name biblatex gives it.
 fn ignored(bib: &Bib, db: &Db, e: &Entry) -> Vec<Verdict> {
     let model = &bib.model;
     let kind = if model.biblatex { model.kind(&e.kind) } else { e.kind.as_str() };
-    // a parent's fields are its children's to inherit
     let names = |k: &str| if model.biblatex { k == e.key } else { k.eq_ignore_ascii_case(&e.key) };
     let parent = bib.dbs.iter().flat_map(|d| &d.entries).any(|x| field(x, "crossref").is_some_and(names));
-    // an `@xdata` holds what the entries naming it read
     let handed = parent || e.kind == "xdata";
     if handed || model.custom || !(model.biblatex || model.bibtex) || !model.types.iter().any(|t| t == kind) {
         return Vec::new();
     }
     let mut out = Vec::new();
     for (i, name, _) in written(e, true).filter(|f| !model.reads(kind, f.1)) {
-        // the first of a field given twice speaks for both
         if e.fields.iter().position(|f| f.0 == name) != Some(i) {
             continue;
         }
@@ -813,7 +760,6 @@ fn malformed_entry(report: &mut Report) {
             let message = format!("breaks off, where {tool} expects {expected}");
             let mut v =
                 verdict(Severity::Error, message, "repair the entry: a missing comma, an unclosed brace or quote");
-            // a field after a key or a value without the comma between: the fix adds it
             let named =
                 |rest: &str| rest.split_once('=').is_some_and(|(n, _)| crate::plugins::bib::field_name(n.trim()));
             if expected == crate::plugins::bib::COMMA && named(&body[at..]) {
@@ -822,7 +768,6 @@ fn malformed_entry(report: &mut Report) {
             }
             return vec![v];
         }
-        // btparse wants the comma after the key, BibTeX does not
         if bib.model.biblatex && e.fields.is_empty() && !body[e.span.0..e.span.1].contains(',') {
             let mut v = verdict(
                 Severity::Error,
@@ -871,7 +816,6 @@ fn ignored_field(report: &mut Report) {
 fn unknown_type(report: &mut Report) {
     judge(report, false, |bib, _, e| {
         let model = &bib.model;
-        // BibTeX takes any function of the style as a type, biber the data model's types and its renames
         let known = match model.biblatex {
             true => model.types.iter().any(|t| t == model.kind(&e.kind)),
             false => !model.bibtex || model.defined.iter().any(|f| f.eq_ignore_ascii_case(&e.kind)),
@@ -892,7 +836,6 @@ fn broken_crossref(report: &mut Report) {
             let message = format!("names the `crossref` `{key}`, which no database declares");
             return vec![verdict(Severity::Warning, message, "add the entry, or correct the key")];
         };
-        // BibTeX reads the databases once: a parent it passed uncited is gone when the child names it
         let before = all().position(|x| std::ptr::eq(x, parent)) < all().position(|x| std::ptr::eq(x, e));
         if before && !bib.model.biblatex && !bib.cites(parent) {
             let message =
@@ -911,7 +854,6 @@ mod tests {
     use crate::text::Text;
     use std::rc::Rc;
 
-    /// Bug: that scan was quadratic, 0.4 s of a 0.49 s lint at 1000 entries.
     #[test]
     fn twins_by_group_equal_all_pairs() {
         let mut bib = String::new();
@@ -923,7 +865,6 @@ mod tests {
                 );
             }
             if k % 11 == 0 {
-                // a DOI pair with other titles, and a DOI that parts two equal titles
                 bib += &format!("@article{{d{k}, title = {{Alpha {k}}}, doi = {{10.1000/x{k}}}}}\n");
                 bib += &format!("@article{{D{k}, title = {{Beta {k}}}, doi = {{https://doi.org/10.1000/X{k}}}}}\n");
                 bib += &format!("@article{{n{k}, title = {{Work number {k} about graphs}}, doi = {{10.1/other}}}}\n");
@@ -975,8 +916,6 @@ mod tests {
         assert_eq!(name_faults("A, B, C, D", true).0.len(), 1);
     }
 
-    /// Pins `{and}` and `Last, Jr, First` as fine, and which faults make biber skip the entry (an error: its citations
-    /// stay undefined).
     #[test]
     fn name_lists_are_split_and_judged_as_bibtex_does() {
         assert_eq!(name_list("A. Uthor AND {Smith and Sons} and"), ["A. Uthor", "{Smith and Sons}", ""]);
@@ -991,7 +930,6 @@ mod tests {
         assert_eq!((faults("Last, First, Jr, X", false), name_faults("Last, First, Jr, X", false).1), (1, None));
         assert_eq!((faults("Uthor,, A.", false), faults("Uthor,, A.", true)), (0, 1));
         assert_eq!(faults("others and A", false), 1);
-        // biber 2.21 skips the entry for these, and keeps it for the rest
         let skips = |v: &str| name_faults(v, true).0.iter().any(|f| f.1);
         for skipped in ["Doe, Jane and and Roe, Rick", "Doe, Jr, Jane, X", "Doe,, Jane"] {
             assert!(skips(skipped), "{skipped}");
@@ -1060,7 +998,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A name list, a date or a check digit of any spelling is judged, never the end of the lint.
     #[test]
     fn no_bibliography_value_is_too_broken() {
         const OWN: [&str; 22] = [

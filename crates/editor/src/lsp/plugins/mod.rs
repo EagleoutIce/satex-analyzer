@@ -1,10 +1,6 @@
-//! Type plugins: editor features triggered by a lattice type at a position
-//! ([`super::type_at`]), never by a command's name or a text pattern. Each feature is
-//! optional: hover, completion, code actions, a view (a dialog as JSON, rendered by the
-//! playground and the VS Code webview), document colors and inlay hints. `satex.yaml`'s
-//! `type_plugins.<name>` tunes each; `satex query type-plugins` lists them.
+//! Type plugins: editor features triggered by a lattice type at a position ([`super::type_at`]), never by a command's name or
+//! a text pattern.
 
-/// The six identity methods of a plugin: `name` is its config field, which holds its switch.
 macro_rules! meta {
     ($name:ident, $category:literal, $types:expr, $features:expr, $about:literal) => {
         fn name(&self) -> &'static str {
@@ -70,7 +66,6 @@ use crate::text::{Pos, Text};
 use lsp_types::{CodeAction, CodeLens, ColorInformation, CompletionItem, InlayHint, Range, TextEdit};
 use serde_json::{Value as Json, json};
 
-/// What a feature sees: the run, the document and the types at the position.
 pub(super) struct Cx<'a> {
     pub analysis: &'a Analysis,
     pub doc: &'a Text,
@@ -84,76 +79,57 @@ impl Cx<'_> {
         &self.analysis.settings.type_plugins
     }
 
-    /// The run's id of the document's file: what run facts about it are keyed by.
     pub fn file(&self) -> Option<crate::engine::tex::FileId> {
         super::type_at::file_of(self.analysis, self.path)
     }
 
-    /// The LSP URI of the document, for edits.
     pub fn uri(&self) -> lsp_types::Uri {
         super::handlers::path_uri(self.path)
     }
 }
 
-/// A plugin. Every feature has a default that adds nothing.
 pub(super) trait TypePlugin: Sync {
-    /// Its key under `type_plugins:`.
     fn name(&self) -> &'static str;
-    /// One line for `satex query type-plugins` and the wiki.
     fn about(&self) -> &'static str;
-    /// What it is for, a name of [`CATEGORIES`]: settings and lists group by it.
     fn category(&self) -> &'static str;
-    /// The types of the lattice it triggers on; none: the run's place triggers it (an
-    /// environment the run met), asked with a [`Ty::Bottom`] hit.
+    /// With none, the run's place triggers it, with a [`Ty::Bottom`] hit.
     fn types(&self) -> &'static [Ty];
-    /// The features it implements: hover, complete, actions, view, colors, inlay.
     fn features(&self) -> &'static [&'static str];
     fn enabled(&self, cfg: &TypePlugins) -> bool;
-    /// The trigger: whether `hit` is text of one of its types.
     fn wants(&self, hit: &Hit) -> bool {
         self.types().contains(&hit.ty)
     }
     fn hover(&self, _cx: &Cx, _hit: &Hit) -> Option<String> {
         None
     }
-    /// A widget's link that ends any hover at the position, after the first plugin's card.
     fn entry(&self, _cx: &Cx, _hit: &Hit) -> Option<String> {
         None
     }
-    /// `None` leaves the hit to the next plugin or the core.
     fn complete(&self, _cx: &Cx, _hit: &Hit) -> Option<Vec<CompletionItem>> {
         None
     }
     fn actions(&self, _cx: &Cx, _hit: &Hit) -> Vec<CodeAction> {
         Vec::new()
     }
-    /// A dialog, in the view JSON of `doc/wiki/writing-type-plugins.md`.
     fn view(&self, _cx: &Cx, _hit: &Hit) -> Option<Json> {
         None
     }
-    /// The commands whose hover and first call's lens offer its manager, and the offer's title.
     fn opened_by(&self) -> Option<(&'static [&'static str], &'static str)> {
         None
     }
-    /// The lines of the open file that use a name this manager lists: each gets the manager's lens.
     fn use_lines(&self, _cx: &Cx) -> Vec<u32> {
         Vec::new()
     }
-    /// What its manager lists, as menus name it: `Some` exactly for a plugin with a manager,
-    /// the only ones [`manager`] opens and clients offer ([`registry`]).
     fn manages(&self) -> Option<&'static str> {
         None
     }
-    /// A manager of the whole document's names of its kind, opened without a position (a sidebar).
     fn manage(&self, _cx: &Cx) -> Option<Json> {
         None
     }
-    /// Whether [`Self::manage`] has something to show, without building it: what a lens, hover
-    /// link or action tests. Must agree with `manage(cx).is_some()`.
+    /// Without building it. Must agree with `manage(cx).is_some()`.
     fn has_manager(&self, cx: &Cx) -> bool {
         self.manage(cx).is_some()
     }
-    /// Whole-document features: colors (`textDocument/documentColor`).
     fn colors(&self, _analysis: &Analysis, _doc: &Text, _path: &str) -> Vec<ColorInformation> {
         Vec::new()
     }
@@ -163,13 +139,11 @@ pub(super) trait TypePlugin: Sync {
     fn lenses(&self, _analysis: &Analysis, _doc: &Text, _path: &str) -> Vec<CodeLens> {
         Vec::new()
     }
-    /// An incremental plugin: whether the run still holds after `edit`.
     fn reuse(&self, _edit: &incremental::Edit) -> Option<incremental::Reuse> {
         None
     }
 }
 
-/// The categories plugins group by, in the order lists show them, each with its purpose.
 pub const CATEGORIES: [(&str, &str); 6] = [
     ("widget", "dialogs, pickers and managers that edit the source"),
     ("hover", "what text of a type means, shown where it stands"),
@@ -179,7 +153,6 @@ pub const CATEGORIES: [(&str, &str); 6] = [
     ("build", "how a project is read and compiled"),
 ];
 
-/// Every plugin, in the order they answer.
 pub(super) static PLUGINS: &[&dyn TypePlugin] = &[
     &keys::Keys,
     &units::Units,
@@ -212,27 +185,21 @@ pub(super) static PLUGINS: &[&dyn TypePlugin] = &[
     &incremental::Typing,
 ];
 
-/// The hit a plugin without types is asked with.
 static PLACE: std::sync::LazyLock<Hit> = std::sync::LazyLock::new(|| Hit::of(Ty::Bottom));
 
-/// The enabled plugins.
 fn on(analysis: &Analysis) -> impl Iterator<Item = &'static dyn TypePlugin> + '_ {
     PLUGINS.iter().copied().filter(|p| p.enabled(&analysis.settings.type_plugins))
 }
 
-/// Each enabled plugin that wants a hit at `cx`, with the hit, the most precise type first; then
-/// those the run's place triggers.
 fn triggered<'a>(cx: &'a Cx<'a>) -> impl Iterator<Item = (&'static dyn TypePlugin, &'a Hit)> + 'a {
     let typed = cx.at.hits.iter().flat_map(move |h| on(cx.analysis).filter(move |p| p.wants(h)).map(move |p| (p, h)));
     typed.chain(on(cx.analysis).filter(|p| p.types().is_empty()).map(|p| (p, &*PLACE)))
 }
 
-/// What a feature at `pos` sees.
 fn context<'a>(analysis: &'a Analysis, doc: &'a Text, path: &'a str, pos: Pos, at: &'a At) -> Cx<'a> {
     Cx { analysis, doc, path, pos, at }
 }
 
-/// The first plugin hover at `pos`, and the links beside it: `at` from [`super::type_at::type_at`] at the word's end.
 pub(super) fn hover(
     analysis: &Analysis,
     doc: &Text,
@@ -251,7 +218,6 @@ pub(super) fn hover(
     (card, (!links.is_empty()).then(|| links.join(" · ")))
 }
 
-/// The plugin items for `hit`, `None` when no enabled plugin takes it.
 pub(super) fn complete(
     analysis: &Analysis,
     doc: &Text,
@@ -264,7 +230,6 @@ pub(super) fn complete(
     on(analysis).filter(|p| p.wants(hit)).find_map(|p| p.complete(&cx, hit))
 }
 
-/// Every plugin's actions at `pos`, deduplicated by title.
 pub(super) fn actions(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Vec<CodeAction> {
     let at = hover_types(analysis, doc, path, pos);
     let cx = context(analysis, doc, path, pos, &at);
@@ -276,13 +241,11 @@ pub(super) fn actions(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
             }
         }
     }
-    // the outline's moves and an \input inlined, on a heading's or a call's line
     for a in sections::actions(&cx) {
         if !out.iter().any(|o| o.title == a.title) {
             out.push(a);
         }
     }
-    // a manager's command under the cursor: its manager opens (a button on the hover, VS Code's light bulb)
     if let Some((name, true)) = super::handlers::word_at(doc.line(pos.line), pos.col) {
         for p in on(analysis) {
             let Some((_, title)) = p.opened_by().filter(|(names, _)| names.contains(&name.as_str())) else { continue };
@@ -297,9 +260,8 @@ pub(super) fn actions(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
     out
 }
 
-/// `satex/view`: the views at `pos`, each `{plugin, title, range, sections}`.
 pub(super) fn views(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Vec<Json> {
-    // a color's spec opens the views of the color it defines (its swatch stands there)
+    // a color's spec opens the views of the color it defines
     let pos = color::named_at(analysis, doc, path, pos).unwrap_or(pos);
     let at = hover_types(analysis, doc, path, pos);
     let cx = context(analysis, doc, path, pos, &at);
@@ -318,12 +280,10 @@ pub(super) fn views(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Ve
     out
 }
 
-/// What a feature asked at no typed place sees.
 fn no_types() -> At {
     At { hits: Vec::new(), place: None, item: super::type_at::Item { typed: String::new(), col: 1 } }
 }
 
-/// `satex/view` with a plugin and no position: its manager.
 pub(super) fn manager(analysis: &Analysis, doc: &Text, path: &str, name: &str) -> Option<Json> {
     let at = no_types();
     let cx = context(analysis, doc, path, Pos::new(1, 1), &at);
@@ -343,7 +303,6 @@ pub(super) fn inlays(analysis: &Analysis, doc: &Text, path: &str) -> Vec<InlayHi
 pub(super) fn lenses(analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLens> {
     let mut out: Vec<CodeLens> =
         super::dialogs::scoped(|| on(analysis).flat_map(|p| p.lenses(analysis, doc, path)).collect());
-    // a manager's commands: a lens on the first call of each, when the manager has something to show
     for p in on(analysis) {
         let Some((names, title)) = p.opened_by() else { continue };
         let at = no_types();
@@ -355,7 +314,6 @@ pub(super) fn lenses(analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLen
             .iter()
             .filter_map(|n| page::calls(text, n, 0, text.len()).first().map(|(at, ..)| doc.pos(*at).line))
             .collect();
-        // every line using a name of the manager too: a line may hold uses of several managers
         let at = no_types();
         lines.extend(p.use_lines(&context(analysis, doc, path, Pos::new(1, 1), &at)));
         lines.sort_unstable();
@@ -365,13 +323,10 @@ pub(super) fn lenses(analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLen
     out
 }
 
-/// The link that opens `plugin`'s view at `cx`.
 pub(super) fn open_link(cx: &Cx, title: &str, plugin: &str) -> String {
     Cmd::OpenView.link(title, vec![json!(cx.uri()), json!(super::handlers::to_lsp(cx.doc, cx.pos)), json!(plugin)])
 }
 
-/// The `\begin` and `\end` occurrences of each `name` environment the run met in `path`,
-/// matched by nesting, in the order they close.
 pub(super) fn pairs<'a>(analysis: &'a Analysis, path: &str, name: &str) -> Vec<(&'a Occurrence, &'a Occurrence)> {
     use crate::engine::builtins::OccKind;
     let Some(file) = super::type_at::file_of(analysis, path) else { return Vec::new() };
@@ -393,16 +348,12 @@ pub(super) fn pairs<'a>(analysis: &'a Analysis, path: &str, name: &str) -> Vec<(
     out
 }
 
-/// An environment's body: its lines and the range between `\begin{env}` (with its `[…]`
-/// options when it takes them) and `\end{env}`.
 pub(super) struct Body {
     pub lines: (u32, u32),
-    /// The run's ids of `\begin` and `\end`: what the run made in between, in its order.
     pub ids: (crate::engine::env::NodeId, crate::engine::env::NodeId),
     pub range: Range,
 }
 
-/// The body of the innermost `env` the run met around `line`.
 pub(super) fn body(analysis: &Analysis, doc: &Text, path: &str, line: u32, env: &str, options: bool) -> Option<Body> {
     let (b, e) = pairs(analysis, path, env)
         .into_iter()
@@ -438,22 +389,16 @@ pub(super) fn body(analysis: &Analysis, doc: &Text, path: &str, line: u32, env: 
     })
 }
 
-/// The text of `r`.
 pub(super) fn slice(doc: &Text, r: Range) -> String {
     let at = |p: lsp_types::Position| doc.offset(super::handlers::to_pos(doc, p)).unwrap_or(0);
     doc.body()[at(r.start)..at(r.end)].to_string()
 }
 
-/// A new environment's place: the blank line at the cursor in the document body, outside any
-/// `env`, and `\usepackage{package}` before `\begin{document}` when the run has no `env`.
 pub(super) struct New {
     pub at: Range,
     pub preamble: Option<TextEdit>,
 }
 
-/// The edit that loads `name` (with `options`) for code a widget writes: none when the run loaded it, else
-/// `\\usepackage[options]{name}` where [`crate::linter::fix::Edits::load`] puts it. `Err` names the load when it
-/// belongs to another file than `doc`'s (an `\\input` file has no preamble) or the run met no preamble.
 pub(super) fn ensure_package(
     analysis: &Analysis,
     doc: &Text,
@@ -474,12 +419,9 @@ pub(super) fn ensure_package(
     Ok(Some(TextEdit { range: Range { start: p, end: p }, new_text: edit.replacement }))
 }
 
-/// Whether the run read `file` in the document's body: an `\input` after `\begin{document}`,
-/// itself or through a file that reads it (a chapter's blank line takes a new picture as the root's body does).
 fn read_in_body(analysis: &Analysis, file: crate::engine::tex::FileId) -> bool {
     let Some(begin) = crate::linter::shared::document_start(analysis) else { return false };
     let mut f = file;
-    // loads form a tree: at most one step per file
     for _ in 0..analysis.files.len() {
         let Some(load) = analysis.facts.loads.iter().find(|l| l.file == Some(f) && l.span.file != f) else {
             return false;
@@ -515,7 +457,6 @@ pub(super) fn blank(cx: &Cx, env: &str, package: &str) -> Option<New> {
     Some(New { at: Range { start: point(line).start, end }, preamble })
 }
 
-/// A lens `title` on each `env` the run met, opening `plugin`'s view.
 pub(super) fn env_lenses(
     analysis: &Analysis,
     doc: &Text,
@@ -527,7 +468,6 @@ pub(super) fn env_lenses(
     pairs(analysis, path, env).into_iter().map(|(b, _)| lens(doc, path, (b.span.line, 1), title, plugin)).collect()
 }
 
-/// A lens `title` on `line`, opening `plugin`'s view at its column `col`.
 pub(super) fn lens(doc: &Text, path: &str, (line, col): (u32, u32), title: &str, plugin: &str) -> CodeLens {
     let at = super::handlers::to_lsp(doc, Pos::new(line, col));
     let args = vec![json!(super::handlers::path_uri(path).as_str()), json!(at), json!(plugin)];
@@ -535,25 +475,20 @@ pub(super) fn lens(doc: &Text, path: &str, (line, col): (u32, u32), title: &str,
     CodeLens { range: Range { start: at, end: at }, command: Some(command), data: None }
 }
 
-/// The types of the whole word at `pos`, asked at its end, as hover asks.
 pub(super) fn hover_types(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> At {
     let line = doc.line(pos.line);
     let at = crate::engine::source::byte_of_col(line, pos.col).min(line.len());
     let stop = line[at..].find(|c| super::type_at::ENDS.contains(c)).map_or(line.len(), |i| at + i);
     let rest = crate::engine::source::columns(&line[at..stop]) as u32;
     let mut found = super::type_at::type_at(analysis, doc, path, Pos::new(pos.line, pos.col + rest));
-    // a control sequence's name: the name a definition made (type_at reads no names)
     if let Some((name, true)) = super::handlers::word_at(line, pos.col) {
         found.hits.push(Hit { typed: Some(name), ..Hit::of(Ty::Cs) });
     }
     found
 }
 
-/// The integrations and what each renders of a feature kind: one letter per integration in
-/// this order, `f` full, `p` partial, `n` none. IntelliJ (LSP4IJ, `editors/intellij`) has no
-/// webview, and its lens commands (`satex.openView`) are client-side: lenses show and do
-/// nothing. A plain LSP client has no dialog: code actions and hovers stand in. Features not
-/// listed (`reuse`, `build`) are not the editor's.
+/// One letter per integration in this order: `f` full, `p` partial, `n` none. IntelliJ (LSP4IJ) has no webview and its lenses
+/// do nothing, a plain LSP client has no dialog.
 pub const INTEGRATIONS: &[(&str, &str)] = &[
     ("playground", "Playground"),
     ("gui", "satex gui"),
@@ -573,8 +508,6 @@ const RENDERS: &[(&str, &str)] = &[
     ("manage", "fffnn"),
 ];
 
-/// Per integration, how much of a plugin it renders: `full`, `partial`, `none`, or `-` for a plugin
-/// with no editor feature. Full when every feature is, none when no feature is, else partial.
 pub fn works_in(features: &[&str]) -> Vec<(&'static str, &'static str)> {
     let levels: Vec<&str> =
         features.iter().filter_map(|f| RENDERS.iter().find(|(k, _)| k == f).map(|(_, l)| *l)).collect();
@@ -592,7 +525,6 @@ pub fn works_in(features: &[&str]) -> Vec<(&'static str, &'static str)> {
         .collect()
 }
 
-/// A plugin's identity, known without a run; `plugin` is none for the build plugin `l3build`.
 struct Ident {
     name: &'static str,
     category: &'static str,
@@ -602,7 +534,6 @@ struct Ident {
     plugin: Option<&'static dyn TypePlugin>,
 }
 
-/// Every plugin's identity, the build plugins (`plugins.l3build`) last.
 fn idents() -> impl Iterator<Item = Ident> {
     let of = |p: &'static dyn TypePlugin| Ident {
         name: p.name(),
@@ -624,7 +555,6 @@ fn idents() -> impl Iterator<Item = Ident> {
 }
 
 impl Ident {
-    /// Its record: what clients take instead of lists of their own, and what `list` extends.
     fn record(&self) -> crate::queries::query::Record {
         let mut r = crate::queries::query::Record::new();
         r.insert("name".into(), json!(self.name));
@@ -638,19 +568,14 @@ impl Ident {
     }
 }
 
-/// Each plugin's name and features, as `list` reports them, without a run.
 pub fn plugin_features() -> Vec<(&'static str, &'static [&'static str])> {
     idents().map(|i| (i.name, i.features)).collect()
 }
 
-/// Each plugin's identity record, for [`super::registry`].
 pub(super) fn registry() -> Vec<crate::queries::query::Record> {
     idents().map(|i| i.record()).collect()
 }
 
-/// `satex query type-plugins`: one record per plugin, grouped by category, then the build
-/// plugins (`plugins.l3build`). `places` counts the lenses, swatches and inlay hints it has for
-/// the run's main file, switched on or not: where a client shows it.
 pub fn list(analysis: &Analysis) -> Vec<crate::queries::query::Record> {
     let cfg = &analysis.settings;
     let path = analysis.file_name(analysis.main_file);
@@ -690,7 +615,6 @@ pub fn list(analysis: &Analysis) -> Vec<crate::queries::query::Record> {
     out
 }
 
-/// A code action that replaces `range` of the document with `text`.
 pub(super) fn rewrite(cx: &Cx, title: String, edits: Vec<lsp_types::TextEdit>) -> CodeAction {
     let mut changes = std::collections::HashMap::new();
     changes.insert(cx.uri(), super::writing::clean_lsp(cx.analysis, cx.doc, cx.file(), edits));
@@ -702,8 +626,6 @@ pub(super) fn rewrite(cx: &Cx, title: String, edits: Vec<lsp_types::TextEdit>) -
     }
 }
 
-/// [`rewrite`] that also writes the root's preamble loads (`roots`, [`snapshot::RootLoad`]): a picture inserted in an
-/// `\\input` file loads its package in the root, which the action's workspace edit changes too.
 pub(super) fn rewrite_rooted(
     cx: &Cx,
     title: String,
@@ -721,13 +643,11 @@ pub(super) fn rewrite_rooted(
     action
 }
 
-/// A view's button: an action's title and its edits, as the view JSON writes them.
 pub(super) fn button(action: &CodeAction) -> Json {
     let edits = action.edit.as_ref().and_then(|e| e.changes.as_ref()).and_then(|c| c.values().next().cloned());
     json!({ "title": action.title, "edits": edits.unwrap_or_default() })
 }
 
-/// Where a record is used, as the views' uses list reads it: `file` and `line` of each place, once.
 pub(super) fn sites<'a>(places: impl IntoIterator<Item = (&'a str, u32)>) -> Json {
     let mut out: Vec<(&str, u32)> = Vec::new();
     for p in places {
@@ -738,12 +658,10 @@ pub(super) fn sites<'a>(places: impl IntoIterator<Item = (&'a str, u32)>) -> Jso
     Json::Array(out.into_iter().map(|(file, line)| json!({ "file": file, "line": line })).collect())
 }
 
-/// A WorkspaceEdit of `edits` on the file `path`, as views write them.
 pub(super) fn edit_of(path: &str, edits: Vec<lsp_types::TextEdit>) -> Json {
     json!({ "changes": { super::handlers::path_uri(path).as_str(): edits } })
 }
 
-/// The LSP range of characters `from..to` (columns from 1) of line `line`.
 pub(super) fn range(doc: &Text, line: u32, from: u32, to: u32) -> lsp_types::Range {
     lsp_types::Range {
         start: super::handlers::to_lsp(doc, Pos::new(line, from)),
@@ -751,7 +669,6 @@ pub(super) fn range(doc: &Text, line: u32, from: u32, to: u32) -> lsp_types::Ran
     }
 }
 
-/// "Browse all labels…" for a reference's key at `pos`, when the labels plugin is on.
 pub(super) fn label_browser(
     analysis: &Analysis,
     path: &str,
@@ -762,7 +679,6 @@ pub(super) fn label_browser(
     on.then(|| labelled::browse(super::handlers::path_uri(path).as_str(), pos, typed))
 }
 
-/// Every color the run defined, for a key's value: none when the color plugin is off.
 pub(super) fn color_items(analysis: &Analysis) -> Vec<CompletionItem> {
     let on = analysis.settings.type_plugins.color.enabled;
     if on { color::items(analysis, "", Pos::new(u32::MAX, u32::MAX)) } else { Vec::new() }
@@ -778,8 +694,6 @@ pub(super) fn color_presentations(
     color::presentations(analysis, doc, path, range, color)
 }
 
-/// What a plugin adds to a control sequence's hover, by the type of its meaning: a length
-/// register's value in every unit.
 pub(super) fn command_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, name: &str) -> Option<String> {
     let bare = crate::engine::tex::bare_name(name);
     let typed = analysis.interner.lookup(bare).map(|sym| {
@@ -807,15 +721,12 @@ pub(super) fn command_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Po
     (!parts.is_empty()).then(|| parts.join("\n\n"))
 }
 
-/// One argument of a call as written: its delimiter and the bytes inside it.
 #[derive(Clone, Debug)]
 pub(super) struct Group {
     pub open: char,
     pub inner: std::ops::Range<usize>,
 }
 
-/// The call whose `\` stands at byte `at` of `text`: the end of its name, its `[…]`/`{…}`
-/// groups as written (spaces, one line end and comments between them), and its end.
 pub(super) fn call_at(text: &str, at: usize) -> Option<(usize, Vec<Group>, usize)> {
     let b = text.as_bytes();
     if b.get(at) != Some(&b'\\') {
@@ -854,8 +765,6 @@ pub(super) fn call_at(text: &str, at: usize) -> Option<(usize, Vec<Group>, usize
     Some((name_end, groups, end))
 }
 
-/// The byte of the delimiter closing the group opened at `at` (`{` nests, `[` ends at the
-/// first `]` outside braces), skipping escaped characters and comments.
 pub(super) fn closing(text: &str, at: usize, open: char) -> Option<usize> {
     let b = text.as_bytes();
     let mut depth = 0i32;
@@ -877,8 +786,6 @@ pub(super) fn closing(text: &str, at: usize, open: char) -> Option<usize> {
 
 pub(super) use super::snapshot::key_values;
 
-/// The bytes a key list item drops when it goes: from the comma before it to its value's end,
-/// else (the first item) up to and with the comma after it.
 pub(super) fn item_cut(text: &str, list: std::ops::Range<usize>, value: std::ops::Range<usize>) -> (usize, usize) {
     let (mut depth, mut prev, mut next) = (0i32, None, None);
     for (i, c) in text[list.clone()].bytes().enumerate().map(|(i, c)| (list.start + i, c)) {
@@ -897,8 +804,6 @@ pub(super) fn item_cut(text: &str, list: std::ops::Range<usize>, value: std::ops
     }
 }
 
-/// Every key of the keyval family that defined all of `written` (the store `\KV@⟨family⟩@` the
-/// run filled): what a key list of the same command takes.
 pub(super) fn family_keys(analysis: &Analysis, written: &[String]) -> Vec<String> {
     let Some(first) = written.first() else { return Vec::new() };
     let names: std::collections::HashSet<&str> =
@@ -915,7 +820,6 @@ pub(super) fn family_keys(analysis: &Analysis, written: &[String]) -> Vec<String
     best
 }
 
-/// A value without the one pair of braces around all of it.
 pub(super) fn unbraced(value: &str) -> &str {
     let v = value.trim();
     match v.strip_prefix('{').and_then(|r| r.strip_suffix('}')) {
@@ -924,7 +828,6 @@ pub(super) fn unbraced(value: &str) -> &str {
     }
 }
 
-/// The LSP range of bytes `from..to` of `doc`.
 pub(super) fn span(doc: &Text, from: usize, to: usize) -> lsp_types::Range {
     lsp_types::Range {
         start: super::handlers::to_lsp(doc, doc.pos(from)),
@@ -932,13 +835,10 @@ pub(super) fn span(doc: &Text, from: usize, to: usize) -> lsp_types::Range {
     }
 }
 
-/// An edit of bytes `from..to` of `doc`.
 pub(super) fn put(doc: &Text, from: usize, to: usize, text: impl Into<String>) -> lsp_types::TextEdit {
     lsp_types::TextEdit { range: span(doc, from, to), new_text: text.into() }
 }
 
-/// The bytes of `from..to` widened to whole lines when nothing else stands on them: what a
-/// deletion removes.
 pub(super) fn lines_of(text: &str, from: usize, to: usize) -> (usize, usize) {
     let start = text[..from].rfind('\n').map_or(0, |i| i + 1);
     let end = text[to..].find('\n').map_or(text.len(), |i| to + i + 1);
@@ -946,12 +846,10 @@ pub(super) fn lines_of(text: &str, from: usize, to: usize) -> (usize, usize) {
     if alone { (start, end) } else { (from, to) }
 }
 
-/// The byte of the occurrence at `span` in `doc`, when it stands in the file at `path`.
 pub(super) fn byte_of(cx: &Cx, s: crate::engine::tex::Span) -> Option<usize> {
     (super::type_at::file_of(cx.analysis, cx.path) == Some(s.file)).then(|| cx.doc.offset(Pos::new(s.line, s.col)))?
 }
 
-/// A record's `fields` entry: a name, its value as written and the edit that writes a new one.
 pub(super) fn field(cx: &Cx, name: &str, value: &str, from: usize, to: usize, template: &str) -> Json {
     // the value is TeX in running text: the client refuses what breaks it (doc/site/dialogs.js `check`)
     json!({ "name": name, "value": value, "long": value.len() > super::snapshot::LONG_VALUE, "check": ["tex"], "edit": edit_of(cx.path, vec![put(cx.doc, from, to, template)]) })
@@ -961,9 +859,6 @@ pub(super) fn field(cx: &Cx, name: &str, value: &str, from: usize, to: usize, te
 mod tests {
     use super::*;
 
-    /// A plugin with commands of its own (`opened_by`) shows a lens, a hover link and a manager,
-    /// so it lists all three: the wiki's support table and `satex query type-plugins` read the list.
-    /// The glossary left out its lens and its hover, tagging its hover.
     #[test]
     fn a_manager_with_commands_lists_its_lens_and_hover() {
         for p in PLUGINS.iter().filter(|p| p.opened_by().is_some()) {
@@ -973,9 +868,6 @@ mod tests {
         }
     }
 
-    /// A plugin lists the `manage` feature exactly when it names what its manager lists: clients
-    /// build their manager menus from that label, so a manager without one is offered nowhere.
-    /// The accessibility manager once was in no client's menu.
     #[test]
     fn a_manager_names_what_it_lists() {
         for p in PLUGINS {
@@ -983,7 +875,6 @@ mod tests {
         }
     }
 
-    /// Every listed feature is one the support table knows, or it counts for no editor.
     #[test]
     fn every_listed_feature_is_rated() {
         for (name, features) in plugin_features() {

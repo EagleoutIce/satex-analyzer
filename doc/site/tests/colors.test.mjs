@@ -1,11 +1,9 @@
-// style.css keeps every hex value in its colour block, and the colours text is set in are readable in both themes.
 import { test } from './harness.mjs';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
 const css = readFileSync(new URL('../style.css', import.meta.url), 'utf8');
 const [block, rest] = css.split('/* end of colours */');
-// Art, not meaning: the sky of the theme switch.
 const art = /#theme\b|^\s*background: radial-gradient\(\.4rem/;
 
 test('style.css has no hex colour outside its colour block', () => {
@@ -35,7 +33,6 @@ test('text colours reach 4.5:1 in light and dark', () => {
   const text = ['fg', 'muted', 'accent', 'error', 'warning', 'info', 'success', 'imprecise', 'c6', 'syn-key', 'syn-str', 'syn-num', 'syn-alias'];
   const pairs = text.flatMap((t) => ['bg', 'panel', 'sunk'].map((g) => [t, g]));
   pairs.push(['accent-fg', 'accent'], ['fg', 'tl-found']);
-  // labels on the white page and its filled controls
   for (const c of ['pg-error', 'pg-warning', 'pg-info', 'pg-success', 'pg-neutral', 'pg-handle', 'pg-cut']) pairs.push(['on-fill', c], [c, 'paper']);
   for (const c of ['envs', 'figures', 'geometry', 'bad', 'under', 'math', 'macros', 'tags']) pairs.push(['ly-chip-ink', `ly-${c}`]);
   const low = [];

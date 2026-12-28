@@ -6,11 +6,8 @@ use crate::engine::builtins::OccKind;
 use crate::fixed::{HashMap, HashSet};
 use crate::queries::xref::label_text;
 
-/// The counter each label was set after, and the sections and chapters among them numbered after the body restyled
-/// their numbers (`\\appendix`, the `appendices` environment).
 pub struct LabelCounters<'a> {
     of: HashMap<&'a str, String>,
-    /// The counter the run saw each label's number made of ([`crate::analysis::facts::Facts::label_counters`]).
     pub recorded: HashMap<&'a str, String>,
     restyled: HashSet<&'a str>,
 }
@@ -23,12 +20,8 @@ impl<'a> std::ops::Deref for LabelCounters<'a> {
 }
 
 impl<'a> LabelCounters<'a> {
-    /// The counter of the number: cleveref's `\newlabel{k@cref}{{[section][1][]1}...}`, else the one the run saw it
-    /// made of, else the anchor `section.1` at the end of `\newlabel{k}`. The anchor is global, the number is not:
-    /// after `\end{figure}` the anchor is the figure's, the number the section's.
-    /// For a label set twice the last line holds, as LaTeX redefines it each time.
+    /// The anchor is global, the number is not. For a label set twice the last wins.
     pub fn of(analysis: &'a Analysis) -> Self {
-        // the last line of each label (`k@cref[section]…`), and every line by its text
         let mut cref: HashMap<&str, &str> = HashMap::default();
         let mut lines: Vec<(&str, usize)> = Vec::new();
         for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Write) {
@@ -58,15 +51,12 @@ impl<'a> LabelCounters<'a> {
         }
         let mut of = HashMap::default();
         for (i, &label) in labels.iter().enumerate() {
-            // An empty number is no number, whatever counter stepped last: no kind is claimed for it.
             if label_text(analysis, label).is_some_and(|n| n.is_empty()) {
                 continue;
             }
             let found = cref.get(label).filter(|c| !c.is_empty());
             let found = found.or_else(|| stepped.get(label).filter(|c| counter(c))).map(|c| c.to_string());
             let found = found.or_else(|| {
-                // The anchor is glued to the text before it: the counter is the longest tail of that text some `\c@`
-                // register names. A label that is a prefix of another is not told apart.
                 if labels.get(i + 1).is_some_and(|next| next.starts_with(label)) {
                     return None;
                 }
@@ -95,13 +85,10 @@ impl<'a> LabelCounters<'a> {
         }
     }
 
-    /// Whether `label` (of counter `kind`) is a section or chapter numbered after the body restyled its numbers.
     pub fn appendix_unit(&self, kind: &str, label: &str) -> bool {
         matches!(kind, "section" | "chapter") && self.restyled.contains(label)
     }
 
-    /// Whether `word` names what `label` (of counter `kind`) is: the counter's name, or `\\appendixname` for an
-    /// appendix's unit.
     pub fn names(&self, analysis: &Analysis, cleveref: bool, kind: &str, label: &str, word: &str) -> bool {
         let appendix = || {
             let name = crate::linter::shared::macro_text(analysis, "appendixname");
@@ -111,8 +98,6 @@ impl<'a> LabelCounters<'a> {
     }
 }
 
-/// Whether `word` names the kind of thing `counter` counts: the counter's name, its `\<counter>name` macro, or a
-/// cleveref name in the singular, plural or as an abbreviation with a period.
 pub fn names_counter(analysis: &Analysis, cleveref: bool, counter: &str, word: &str) -> bool {
     use crate::linter::shared::macro_text;
     let mut names = vec![counter.to_string()];

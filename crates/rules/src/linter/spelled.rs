@@ -40,9 +40,6 @@ the command may set more than its word in another context.",
     run: spelled_out,
 }];
 
-/// Whether `word` looks like a name kept in one place: a capital after the first
-/// letter (`TinyNet`, `SaTeX`, `cellR`), a digit beside letters, or all capitals
-/// (`CI`). An everyday word a macro holds (`main`, `Integer`) is typed for its own sake.
 fn distinctive(word: &str) -> bool {
     let letters = word.chars().filter(|c| c.is_alphabetic()).count();
     let upper = word.chars().filter(|c| c.is_uppercase()).count();
@@ -52,13 +49,10 @@ fn distinctive(word: &str) -> bool {
             || upper == letters)
 }
 
-/// The key of a glossary entry's name macro (`\glo@cellr@name`).
 fn glossary_key(name: &str) -> Option<&str> {
     name.strip_prefix("glo@")?.strip_suffix("@name")
 }
 
-/// The command that writes a macro's word: a glossary entry's name macro
-/// (`\glo@cellr@name`) is written `\gls{cellr}`, any other macro by its name.
 fn command(name: &str) -> String {
     match glossary_key(name) {
         Some(key) => format!("\\gls{{{key}}}"),
@@ -72,8 +66,6 @@ fn spelled_out(report: &mut Report) {
     let ours = |span: Span| view.document(span.file);
     let cfg = &analysis.settings.lints.spelled_out_macro;
     let same = |w: &str| equiv::key(w, cfg.equivalence);
-    // the document's one-word macros: each character token of the body, by its source position
-    // the macros the document's own text calls
     let used: crate::fixed::HashSet<crate::engine::tex::Sym> =
         analysis.facts.expansions.iter().filter(|e| ours(e.span)).map(|e| e.name).collect();
     let mut body: HashMap<Span, usize> = HashMap::default();
@@ -95,14 +87,10 @@ fn spelled_out(report: &mut Report) {
             continue;
         }
         let name = analysis.interner.name(d.name).to_string();
-        // a command of the document's own: its name written in the document's files (`\\newcommand\\model`)
-        // and writable there, never internal (`\\reserved@a`, `\\@tempa`), or a glossary entry's name,
-        // which glossaries builds
         let glossary = glossary_key(&name).is_some();
         if !glossary && (!d.spelled || !crate::linter::shared::writable(&name) || !used.contains(&d.name)) {
             continue;
         }
-        // a glossary entry's name macro wins over its other copies (`text`, `first`)
         let k = match words.iter().position(|(w, _)| *w == same(&word)) {
             Some(k) => {
                 if name.ends_with("@name") {
@@ -122,7 +110,6 @@ fn spelled_out(report: &mut Report) {
     if words.is_empty() {
         return;
     }
-    // the text the run wrote to a file from a line of the document (`\\caption`, `\\section`)
     let written: Vec<(crate::engine::tex::FileId, u32, &str)> = (analysis.facts.occurrences.iter())
         .filter(|o| o.kind == crate::engine::builtins::OccKind::Write)
         .filter_map(|o| o.call.map(|(_, at)| (at.file, at.line, o.key.as_str())))
@@ -141,13 +128,10 @@ fn spelled_out(report: &mut Report) {
         }
         let text = view.slice(start..i);
         let Some(&k) = by_word.get(same(text).as_str()) else { continue };
-        // typed here: no character of the word came from a macro body, and it stands literally in a file of ours
         let typed = (start..i).all(|j| view.span(j).is_some_and(|s| !body.contains_key(&s)));
         if !typed || view.literal(start..i).is_none_or(|(first, _)| !ours(first)) {
             continue;
         }
-        // a word the run also wrote out (a caption's or heading's text goes to the `.lof`/`.toc`) stands in
-        // a moving argument, where glossaries advises `\\glsentrytext` (no first-use, no link)
         let at = view.span(start).unwrap_or_default();
         let moving = written.iter().any(|(file, line, key)| *file == at.file && *line == at.line && key.contains(text));
         let want = match (moving, glossary_key(&words[k].1)) {

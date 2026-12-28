@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 /// own files declare with `\newif` and the like.
 pub const EVERY_SWITCH: &str = "*";
 
-/// A limit's value as a number, for reports.
 trait Num {
     fn num(&self) -> u64;
 }
@@ -24,9 +23,9 @@ impl Num for bytesize::ByteSize {
     }
 }
 
-/// Declares `Limits` once: struct, `Default`, [`Limits::value`] and [`Limits::is_precision`].
-/// `=> precision` marks a limit that trades precision for a bounded search. `//` notes go
-/// before the `///` docs because `satex-doc` reads the docs from this source.
+/// Declares `Limits` once: the struct, its defaults, [`Limits::value`] and [`Limits::is_precision`]. `=> precision`
+/// marks a limit that trades precision for a bounded search. `//` notes go before the `///` docs, as `satex-doc`
+/// reads the docs from this source.
 macro_rules! limits {
     ($(#[$sm:meta])* pub struct $S:ident { $($(#[$m:meta])* pub $f:ident : $t:ty = $d:expr $(=> $p:ident)?,)* }) => {
         $(#[$sm])*
@@ -44,7 +43,6 @@ macro_rules! limits {
                     _ => false,
                 }
             }
-            /// The value of the limit `limits.<key>` names, as a number.
             pub fn value(&self, key: &str) -> Option<u64> {
                 match key {
                     $(stringify!($f) => Some(self.$f.num()),)*
@@ -74,384 +72,277 @@ macro_rules! area {
 }
 
 limits! {
-/// What bounds the analysis. Reaching a limit stops that part of the run and records an
-/// [`Imprecision`](crate::analysis::facts::Severity::Imprecision), so no input can make satex
-/// loop or run out of memory.
+/// What bounds the analysis. Reaching a limit records an
+/// [`Imprecision`](crate::analysis::facts::Severity::Imprecision), so no input can make satex loop or run out of
+/// memory.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Limits {
-        /// Tokens the document may digest, and the kernel on top of that.
+        /// Steps the run may take in the document. Building the kernel adds `format_steps`. Raise it when a large
+        /// document stops early.
     pub steps: u64 = 4_000_000_000,
-        /// Tokens one trial run of a command may read when a hover learns what it does. A sectioning
-        /// command takes a few thousand, hyperref's `\GetTitleString` a million. Eight runs answer
-        /// one question at most.
+        /// Steps one trial run of a command may take when a hover works out its arguments. One question runs at
+        /// most eight trials.
     pub probe_steps: u64 = 2_000_000,
-        /// Tokens the trial calls of one lint rule may read together, an even part for each command it calls. What a
-        /// part did not suffice for is said to be unchecked, so a lint's cost has a bound however many commands a
-        /// package defines.
+        /// Steps the trial calls of one lint rule may take together, split evenly over the commands it calls. A
+        /// command whose part was too small is reported as unchecked.
     pub rule_steps: u64 = 4_000_000,
-        /// Tokens the `feature-model` query may run through to set the features of its packages, alone, through
-        /// the rest of the load and two at a time. Past them a feature says what was left out. Reading the
-        /// packages comes on top.
+        /// Steps the `feature-model` query may take to try the features of its packages. Raise it when a `note`
+        /// says that something was not tried.
     pub feature_steps: u64 = 20_000_000,
-        /// Packages a write may try for a name the run lacks, most loaded first, each as a small run
-        /// of the call ([`crate::linter::shared::provider_for`]). 0 takes the most loaded untried.
+        /// Packages a quick fix may try, most loaded first, to find one that defines a missing command. 0 suggests
+        /// the most loaded one without trying it.
     pub provider_probes: u32 = 4,
-    // Measured: tikz with a `\node` reads 8M tokens on a cold cache.
-        /// Tokens one such run may read. Past them the package counts as not taking the call. The
-        /// same on every machine; `probe_seconds` only stops a stuck run.
+        /// Steps one such trial may take. A package that needs more counts as not defining the command.
     pub provider_steps: u64 = 100_000_000,
-    // The real expl3 reads the Unicode data files while the kernel is built, once, then cached.
+    /// Steps reading the kernel may take.
     pub format_steps: u64 = 9_000_000_000,
-    // Measured on TeX Live 2026: the heaviest line takes 30M steps with pdfTeX, 32M with XeTeX
-    // and 3M with LuaTeX. The default is 4 times the most.
-        /// [`Limits::line_steps`] while the kernel is read. A line past it ends the kernel, as its
-        /// rest would be read without what the line defines. 0 turns it off.
+        /// `line_steps` while the kernel is read. A line past it ends the kernel. 0 turns it off.
     #[serde(serialize_with = "bound_or_none")]
     pub format_line_steps: u64 = 128_000_000,
         /// How deep `\input` may nest.
     pub file_depth: u16 = 64,
-        /// How often a macro may re-enter itself, and one call site expand without the source
-        /// moving on. TeX loops are tail recursive.
+        /// How deep a macro may call itself while no new source is read. TeX loops are tail recursive.
     pub expansion_depth: u16 = 512,
-    // Measured: kernel helpers (`\hexnumber@`, expl3 mappings) and pgfkeys over a long `\tikzset`
-    // list re-expand one site this often without looping.
+    /// How often one call site may expand while no new source is read.
     pub site_expansions: u32 = 16_384,
-    // Measured: the heaviest line of a long thesis takes 34-67M steps (about 30 s). The default
-    // leaves over 7 times that.
-        /// Steps the run may spend on one source line (the innermost file's line, a cache replay
-        /// counts none) before the expansion above it is cut. What it wrote is widened, an unknown
-        /// token stands for the rest, and the line reads on. Every later overrun skips the rest of
-        /// the line. The run stops only with no line left to skip to. The termination guard. 0
-        /// turns it off.
+        /// Steps one source line may take. Past them the running expansion is cut, what it writes is unknown and
+        /// the line reads on. A second overrun skips the rest of the line. 0 turns the limit off.
     #[serde(serialize_with = "bound_or_none")]
     pub line_steps: u64 = 500_000_000,
-        /// [`Limits::line_steps`] once the document body has begun, where a line typesets rather
-        /// than loads. 0 keeps `line_steps`.
+        /// `line_steps` in the document body. 0 uses `line_steps` there too.
     #[serde(serialize_with = "bound_or_none")]
     pub text_line_steps: u64 = 128_000_000,
-        /// `site_forks` inside a value scan, as a factor: its arms join where the scan ends.
+        /// Multiplies `site_forks` inside a value scan, whose arms join again where the scan ends.
     pub scan_site_factor: u32 = 16,
-        /// How many nested calls are recorded to be learned from or summarized.
+        /// How many nested calls are recorded for learning and summaries.
     pub call_rec_depth: u16 = 64,
-        /// Choices in output routines a run parts paths for before
-        /// `analysis.assume_page_one_arm` applies.
+        /// Undecided choices in output routines a run follows both ways before `analysis.assume_page_one_arm`
+        /// applies.
     pub output_forks: u64 = 0,
-        /// Overruns of one line's budget before the run stops: the hard bound of the guard.
+        /// Overruns of `line_steps` by one line before the run stops.
     pub line_overruns: u32 = 16,
-    // Measured on a thesis stalled at 60 waiting paths: an entry walked takes ~300 ns, a step
-    // ~150 ns, so one entry costs at least a step.
-        /// Map entries a join, compare or resume of paths walks, and tokens a loop of groups hulls,
-        /// per step charged to the line. Work between steps counts against `line_steps` too.
+        /// Map entries or tokens that joining paths may visit for one step charged to the line.
     pub walk_per_step: u64 = 1,
-    // Real walks open a few dozen texts in a step; past this many they take ~0.1 s.
-        /// Texts the walks inside one step may open (macro bodies, one-of members). Past them a
-        /// walk reads the rest as unknown. A walk is not a step, so it is bounded here.
+        /// Macro bodies and alternatives that one step may look into. Past them they count as unknown.
     pub walk_texts: u64 = 100_000,
-    // Measured: a `\newlabel` or `\@writefile` line takes a few thousand steps; one of unknown
-    // text may take any number.
-        /// Steps a written line may take when satex replays it to see what it names (labels,
-        /// keys). Past them the line names nothing.
+        /// Steps SaTeX may take to read one written line again for its labels and keys. Past them the line names
+        /// nothing.
     pub replay_steps: u64 = 50_000,
-    // Measured: the kernel's own `\if` chains report a handful of the same gap while still
-    // progressing, and no document needed more than a few before the path repeated.
-        /// How often one construct satex cannot follow may be met at one place before the
-        /// expansion it is in is given up. A path that fails at a site once fails there on every
-        /// round, so counting into the millions says nothing the first failure did not.
+        /// How often one construct SaTeX cannot follow may fail at one place before the expansion around it is
+        /// abandoned.
     #[serde(serialize_with = "bound_or_none")]
     pub repeat_failures: u32 = 8,
-        /// Wall-clock seconds a run may take before it stops and says so; 0 for no limit. Like
-        /// `memory`, it never changes where a path is cut before that stop.
+        /// Wall-clock seconds a run may take before it stops and says so. 0 for no limit.
     #[serde(serialize_with = "bound_or_none")]
     pub seconds: u64 = 600,
-        /// Files and folders looked at below the `//` entries of one search path that is not from the environment
-        /// ([`crate::project::paths::effective`]), links followed. Past them the rest of it is not searched. 0 for no
-        /// limit.
+        /// Files and folders searched below the `//` entries of a search path that does not come from the
+        /// environment. Past them the rest is not searched. 0 for no limit.
     #[serde(serialize_with = "bound_or_none")]
     pub search_entries: u64 = crate::project::paths::SEARCH_ENTRIES,
-        /// Seconds a run waits after the last sign of life of another process building the same
-        /// cache before it builds the cache itself. The wait counts toward no step budget, so it is bounded here.
+        /// Seconds to wait for another process that builds the same cache before building it here.
     pub lock_seconds: u64 = 60,
-        /// Wall-clock seconds one probe document may take (a package tried for a command the run
-        /// lacks), a backstop past `provider_steps`. A stopped probe counts as untried and is
-        /// tried again by a later ask. 0 for no limit.
+        /// Seconds one trial of a package may take, in case `provider_steps` does not stop it. 0 for no limit.
     #[serde(serialize_with = "bound_or_none")]
     pub probe_seconds: u64 = 20,
-        /// How many undecided `\if` one command may split into paths. Past them the result is
-        /// unknown text, reported as an `assumption`. Higher keeps more combinations apart and
-        /// costs time.
+        /// Undecided `\if`s one command may split into separate paths. Past them its result is unknown text,
+        /// reported as an `assumption`. Raise it if a command with many conditionals gives unknown text. Runs get
+        /// slower.
     pub choices: u16 = 8 => precision,
-        /// How many paths one place in a source line may start, over all paths. Past them an `\if`
-        /// there is no longer followed both ways: the run takes the effects either branch may have
-        /// (`site-forks-widened`). Lower finishes a `\foreach` with unknown bounds sooner but
-        /// knows less. 0 turns it off.
+        /// Paths one place in a source line may start. Past them an `\if` there is not followed both ways, and
+        /// SaTeX assumes the effects of either arm (`site-forks-widened`). Lower it if a `\foreach` with unknown
+        /// bounds takes too long. 0 turns the limit off.
     #[serde(serialize_with = "bound_or_none")]
     pub site_forks: u32 = 64 => precision,
-    // Measured: `\the` of a count below 1000 reads apart into one, two and three digits
-    // (pgfmath's octal path, a false error when merged); a 24-bit random number into eight would
-    // fork past `site_forks`.
-        /// How many digit counts a number of unknown digits is read apart into, one path each,
-        /// when TeX reads it digit by digit (`\the\count` of 0..214: one, two, three digits). Past
-        /// them the longer counts are one path whose count stays open. Higher is more precise
-        /// where code compares or prints the count, and forks more for wide ranges
-        /// (`\int_rand:n {16777215}`).
+        /// A number of unknown size read digit by digit, as by `\the`, is split by its number of digits, one path
+        /// each, up to this many. With 3, a count from 0 to 214 gives a path each for one, two and three digits.
+        /// Raise it if code that compares such a number is reported as imprecise. Wide ranges then cost more paths.
     pub digit_lengths: u8 = 3 => precision,
-    // `\list` sets one line per nesting level, wrapfig a few dozen.
-        /// How many lines of a `\parshape` satex keeps, each its indent and length. TeX reads
-        /// every line the count names (tex.web § 1248). Lines past these are read but unknown. A
-        /// count no budget reads to its end leaves the shape unknown. Higher keeps long shapes.
+        /// Lines of a `\parshape` whose indent and length are kept. Later lines are unknown. Raise it for a longer
+        /// shape.
     pub parshape_lines: u32 = 64 => precision,
-        /// How many alternative paths satex keeps at once. Past them the two oldest at one place
-        /// merge. Higher is more precise, slower and takes more memory.
+        /// Paths kept apart at the same time. Past them two paths at one place are merged. Raise it for more
+        /// precise results at the cost of time and memory.
     pub paths: u16 = 16 => precision,
-        /// Paths one drive keeps waiting before it joins those that stand alike (one source
-        /// position, the same conditionals, groups and scans). What their token lists differ in
-        /// becomes one token standing for either text.
+        /// Waiting paths allowed before those at the same source position, inside the same conditionals and groups,
+        /// are joined.
     pub alike: u16 = 8,
-        /// Loop heads at one place kept apart because the paths differ in code they will still
-        /// run (an operation stacked or not) before they are joined. Halved under time pressure.
+        /// Passes through one loop start kept apart because they still have different code to run. Halved when time
+        /// runs short.
     pub heads_apart: u16 = 32,
-        /// How often one command may split the run per meaning of a name with several, such as
-        /// `\x` defined differently in two branches. Past them, and with 0, the name reads as
-        /// unknown.
+        /// How often one command may split the run by the meanings of a name, such as `\x` defined differently in
+        /// two branches. Past it, or at 0, the name reads as unknown.
     pub meaning_splits: u16 = 4 => precision,
-        /// How many rounds a loop is followed exactly before values that still change become
-        /// ranges (SEMANTICS § 14). A `\loop` counting to an unknown bound has a range counter
-        /// after these rounds.
+        /// Passes of a loop followed exactly before values that still change become ranges. With 3, a counter in a
+        /// `\loop` with an unknown end is a range after the third pass. Raise it if short loops come out imprecise.
     pub widen_after: u16 = 3 => precision,
-        /// How often calls at one place may enter a loop afresh before further entries count as
-        /// passes of it and the loop is summarized. Sibling calls on one line (`\int_to_Hex:n`
-        /// seven times in an `\edef`) stay exact up to this.
+        /// Calls at one place that may each start a loop afresh before they count as passes of one loop and are
+        /// summarized.
     pub loop_entries: u16 = 256,
-        /// How many rounds in a row a loop on known values may change only numbers before they
-        /// become ranges. A counting loop is exact up to this. Past it, one that never tests its
-        /// count meets its state again and is said to be endless.
+        /// Passes in a row a loop on known values may change nothing but numbers before they become ranges.
     pub count_rounds: u32 = 500_000,
-        /// How often a call met in a copy of its caller's text (beamer's slides of one frame, an
-        /// enclosing loop's next pass) counts as another call before such copies are loop passes,
-        /// so a body replayed per pass (`\foreach`) is summarized.
+        /// How often a call in a repeated copy of the same text counts as a new call before the copies count as
+        /// loop passes.
     pub loop_copies: u16 = 2,
-    // Measured: a pass of a `\foreach` around `\draw` takes 31,000 steps, its summary 3 million.
-        /// How many steps a loop whose undecided choices all join within a pass (`\foreach` around
-        /// an `\if`) is followed pass by pass, with no source read, before it is summarized. Its
-        /// end does not hang on the choice, and a summary costs as much as many such passes.
+        /// Steps a loop whose undecided choices join again within each pass is followed pass by pass before it is
+        /// summarized.
     pub loop_steps: u64 = 4_000_000,
-        /// How many runs of the build (latexmk's rounds) the analysis takes to reach the files'
-        /// fixpoint. The last one reads what the runs before moved as typed values (a number of
-        /// its sign, a text of its kind), so it ends the build soundly where its files lie in
-        /// those. 1 runs once, with no file of an earlier run. Where the run before the last moved
-        /// no line a second time, the last one reads the files as they stand and one run more is
-        /// allowed for what it still moves.
+        /// Runs of the build (latexmk's rounds) used to settle the `.aux` and similar files. Lines that still
+        /// change are read as typed unknown values in the last run. 1 runs once, without files of an earlier run.
     pub build_runs: u16 = 4,
-        /// The build run after which a file whose lines two runs in a row changed is read as the
-        /// join of both texts (the first run's lines count as changed). 1 widens what the second
-        /// run changed. A build settled by its third run read no join, as one after an edit reads none. With `build_runs` at 5 or more, 3 lets a number that hangs on a page (a
-        /// figure counted per page, a `varioref` page) settle exactly in the fourth run, as
-        /// pdflatex does.
+        /// From this run on, a file whose lines changed in two runs in a row is read as either the old or the new
+        /// text. With `build_runs` of 5 or more, 3 lets a number that depends on a page settle exactly in the
+        /// fourth run.
     pub build_widen_after: u16 = 2,
-        /// How deep a macro that calls itself under an undecided `\if` is followed before the
-        /// deeper rounds are approximated.
+        /// Rounds of a recursion under an undecided `\if` that are followed before the deeper ones are
+        /// approximated. Raise it if a deep recursion comes out imprecise.
     pub recursion_depth: u16 = 100 => precision,
-        /// How many loops one run remembers with their merged states. Past them the oldest is
-        /// forgotten and summarized when it returns.
+        /// Loops whose merged state is remembered. Past them the oldest is forgotten. Raise it for documents with
+        /// very many loops.
     pub loop_heads: u16 = 512 => precision,
-        /// After this many runs of one call at one place, a call with unknown arguments reuses
-        /// their merged result instead of running again, so `\pgfmathparse{\x}` with an unknown
-        /// `\x` is one step. 0 never does.
+        /// Runs of one call at one place after which a call with unknown arguments reuses their merged result, so a
+        /// repeated `\pgfmathparse{\x}` costs one step. 0 always runs the call.
     #[serde(serialize_with = "bound_or_none")]
     pub call_summary_after: u16 = 2 => precision,
-        /// How often a macro that peels unknown text may split one rest it put
-        /// back at a delimiter before the rest counts as holding no more.
+        /// How often a macro that takes unknown text apart may split the same remainder at a delimiter before it
+        /// counts as holding no more. Raise it if long lists of unknown text come out short.
     pub rest_splits: u16 = 8 => precision,
-        /// How many undecided choices one number scan may meet, replays and inner scans counted,
-        /// before the expansion around it is cut (`\romannumeral` around a computation on unknown
-        /// digits). 0 never.
+        /// Undecided choices one number scan may meet before the expansion around it is cut. 0 for no limit.
     #[serde(serialize_with = "bound_or_none")]
     pub scan_forks: u32 = 64 => precision,
-        /// How many runs on different arguments teach what a definition's
-        /// calls leave, with `analysis.assume_call_learned_effect`. 0 never.
+        /// Runs of a definition on different arguments after which `analysis.assume_call_learned_effect` may reuse
+        /// what they left behind. 0 never does.
     pub call_learn_after: u16 = 2 => precision,
-        /// How many undecided choices a run of a definition that was taught
-        /// may meet before it ends with the learned effect.
+        /// Undecided choices a call of such a definition may meet before it takes over the learned effect. Raise it
+        /// to run more of each call.
     pub call_learn_forks: u32 = 2 => precision,
-        /// A main-loop call that ran this many steps cleanly keeps its effect. A later call of the
-        /// same code on the same arguments applies it while every name the run read holds what it
-        /// held. 0 never.
+        /// A call that took at least this many steps keeps its effect, and a later call with the same arguments and
+        /// state reuses it. 0 never.
     pub call_memo_steps: u32 = 100,
-        /// A run longer than this keeps no effect, and stops being recorded.
+        /// A call longer than this many steps keeps no effect.
     pub call_memo_longest: u64 = 200_000,
-        /// Sites a recorded run may meet (a site met again right away counts once) before it keeps
-        /// nothing and stops being recorded.
+        /// Places a recorded call may read before the recording is dropped.
     pub call_memo_uses: u32 = 65_536,
-        /// Writes logged since the last token read from a file before the log is folded to one
-        /// entry per name and group depth.
+        /// Logged writes before the log is reduced to one entry per name and group level.
     pub write_log: u64 = 1 << 20,
-        /// Runs of one definition that may stay below `call_memo_steps` or unclean before its
-        /// calls are no longer recorded, until probed again after `probes << n` such calls (`n`:
-        /// times it ran out).
+        /// Runs of one definition that may be too short or unusable before its calls are no longer recorded.
     pub call_memo_probes: u16 = 8,
-        /// Lookups of one definition's kept effects, or of its kept effects on the same arguments,
-        /// that may find none in a row before those calls are no longer recorded or looked up,
-        /// probed again as `call_memo_probes` says. 0 never.
+        /// Lookups in a row without a match after which a definition's calls are no longer recorded for a while. 0
+        /// never.
     #[serde(serialize_with = "bound_or_none")]
     pub call_memo_dry: u32 = 16,
-        /// Kept effects per code and arguments: past it the coldest gives way.
+        /// Kept effects per code and arguments. Past them the least used one is dropped.
     pub call_memo_variants: u16 = 128,
         /// Values one read of a merged kept effect may hold.
     pub call_memo_values: u16 = 16,
-        /// Calls met once that are remembered, to record a call only when met again.
+        /// Calls seen once that are remembered, so that a second one is recorded.
     pub call_memo_entries: u32 = 100_000,
-        /// What the kept effects may hold in all: past it the least recently used give way.
+        /// Memory of all kept effects. Past it the least recently used are dropped.
     #[serde(serialize_with = "exact_size")]
     pub call_memo_bytes: bytesize::ByteSize = bytesize::ByteSize::gib(1),
-        /// Experimental: a build's reruns take its first run's kept effects and calls met once; 2: the first
-        /// run also keeps calls met once. 0 off.
+        /// Experimental. 1: later runs of a build reuse the first run's kept effects. 2: the first run also keeps
+        /// calls met once. 0 off.
     pub call_memo_carry: u8 = 0,
-        /// Most lines one written line of a joined build file may be one of. Past it an unknown line.
-        /// Also the most numbers a joined written number spans before it is any number.
+        /// Alternatives one line of an `.aux` or similar file may have before it is unknown. Also the largest span
+        /// of a number in such a line before it is any number.
     pub line_choices: u8 = 4,
-        /// How deep code a join made unknown is followed into the macros it
-        /// calls to find what it may assign. Past it the run reports a gap.
+        /// How deep SaTeX looks into the macros called by code of unknown content to find what it may assign. Past
+        /// it a gap is reported.
     pub may_run_depth: u8 = 3,
-        /// How many times in a row one call may meet the state it met before,
-        /// with the same arguments, input, nesting and bindings, before its
-        /// path is ended (the only path is summarized instead): TeX repeats
-        /// that state forever; 0 never ends one.
+        /// How often a call may meet exactly the state it met before until SaTeX treats it as an endless loop. 0
+        /// never.
     #[serde(serialize_with = "bound_or_none")]
     pub cycle_after: u16 = 2,
-        /// How many steps a lone path on known values may run while no source is read before the
-        /// call sites' loop checks watch it, then in windows of a share of the stretch. The checks
-        /// only end a loop TeX never leaves, later. 0 watches always.
+        /// Steps a single path on known values may run without reading source before SaTeX checks it for an endless
+        /// loop. 0 always checks.
     pub loop_watch_after: u64 = 1_000,
-        /// How many names a `\csname` over unknown digits is looked up as, one by one (two digits spell
-        /// 100). Past them it is one of the names around the digits, whatever stands between.
+        /// Names a `\csname` containing unknown digits is looked up as one by one. Two digits give 100. Past them
+        /// it may be any name with the same surrounding text.
     pub name_spellings: u16 = 100 => precision,
-        /// How many possible meanings a name keeps after branches merge. Past
-        /// them its meaning is unknown.
+        /// Meanings a name keeps after branches join. Past them its meaning is unknown.
     pub meaning_set: u16 = 8 => precision,
-        /// How many arms a join of paths keeps paired ([`crate::engine::env::Corr`]):
-        /// which binding of one name goes with which of another.
+        /// Arms a join keeps paired, so that SaTeX still knows which value of one name goes with which value of
+        /// another.
     pub join_arms: u16 = 32,
-        /// How many names a join pairs at most: past them the rest are joined
-        /// apart, as unpaired names are.
+        /// Names one join pairs. The others are joined on their own.
     pub join_names: u16 = 64,
-        /// How many control sequences typed unknown text names: a widened list of names
-        /// (`\@elt\bx@A…`) keeps which it may hold. Past them it may hold any control sequence.
-        /// Also how many names with a meaning a definition of a name of unknown text may reach
-        /// (each may then mean it too). Past them the name is assumed new.
+        /// Names of control sequences kept for a list built from unknown text. Past them it may contain any.
     pub text_names: u16 = 64,
-        /// How many exact values a count or length keeps after branches merge. Past them only its
-        /// range is kept, so `{1, 5}` becomes `1..5`. Also the places an `\openin` stream keeps
-        /// apart (texts and their lines) before it is unknown.
+        /// Exact values a count or length keeps after branches join. With 8, a ninth value turns the set into the
+        /// range from the smallest to the largest. Raise it if a finding needs the exact values.
     pub value_set: u16 = 8 => precision,
-        /// How many members a join leaves a number with as a set once intervals are among them
-        /// (`{[0,10], [100,120]}`) before only their hull is kept.
+        /// Separate intervals a number keeps, as in `{[0,10], [100,120]}`, before only the range around them is
+        /// kept.
     pub interval_set: u16 = 4,
-        /// A fallback, off by default. Past this percentage of `steps`, and again at each further
-        /// third of what is left, the limits that only cost time (paths, sets, choices, loop and
-        /// recursion widening, call summaries, `site_forks`, `line_steps`) are halved, so the run
-        /// loses precision and finishes (`precision-degraded`). 100 never degrades. Steps count
-        /// the same on every machine, so the result does not depend on speed. Seconds and memory
-        /// never steer the run, they only stop it.
+        /// Past this share of `steps` SaTeX halves the limits that only save time (paths, value sets, loop passes
+        /// and the like), so a too large run finishes with less precision (`precision-degraded`). Set it to 70, for
+        /// example, if you prefer rough results over a run that stops. 100 turns this off.
         #[serde(deserialize_with = "percent")]
     pub degrade_at_percent: u8 = 100,
-    // A `Token` is 16 bytes, so a million of them is 16 MiB: enough for any argument an
-    // expansion really writes, and far below `memory`.
-        /// Tokens one expansion may add, and tokens one undecided conditional may copy into its
-        /// arms. TeX has no such limit: these only keep one pathological read from taking all of
-        /// `memory`. `steps`, `held_tokens` and the recursion widening make a run terminate. Only
-        /// tokens an expansion produces count: an argument scan or a skipped arm expands nothing,
-        /// and a long argument is shared, not copied, into a replacement text.
+        /// Tokens one expansion may add.
     pub expansion_tokens: usize = 1_048_576,
+    /// Tokens an undecided conditional may copy into its arms.
     pub conditional_tokens: usize = 1_048_576,
-        /// Tokens the input stack may hold at once.
+        /// Tokens waiting to be read at once.
     pub held_tokens: usize = 4_000_000,
-        /// How many token lists may be open at once: one per macro being
-        /// expanded, argument being read or file being input.
+        /// Macros, arguments and files that may be open at once.
     pub expansion_stack: usize = 4_000,
-        /// Ceilings on what the run records.
+        /// Most nodes of the dependency graph a run records.
     pub vertices: usize = 1_000_000,
+    /// Most facts for the lint rules a run records.
     pub facts: usize = 2_000_000,
-        /// Words whose hyphenation points a language's patterns keep once found: a paragraph's
-        /// words are hyphenated for its marks and its line breaks, and words recur. Memory only.
+        /// Words whose hyphenation points are remembered.
     pub hyph_words: usize = 50_000,
-        /// Items of the lists the run records to break lines and set boxes
-        /// (`crate::engine::linebreak::Arena`, where equal lists share theirs). Past it a list is
-        /// not recorded. Past half of it a run after an edit keeps its own numbering
-        /// (`Arena::grown`), cannot take the last run's rest and runs to the document's end.
+        /// Items of all the lists recorded to break lines and set boxes. Past it a list is not recorded.
     pub list_items: usize = 1 << 23,
-        /// Items of one recorded list (a paragraph, a box, the page's marks). Past it that list is
-        /// not recorded: its lines and size stay unknown.
+        /// Items of one paragraph, box or page list. A longer one is not recorded and its size stays unknown.
     pub paragraph_items: usize = 4_000,
-        /// How deeply steps nest inside scans, and quantities inside quantities, before the
-        /// nesting is widened (`nesting-widened`). It decides how deep a run goes, never the stack.
+        /// How deep scans and quantities may nest before SaTeX stops following them exactly (`nesting-widened`).
     pub nesting: u32 = 300,
-    // The playground has one stack of 64 MiB and no way to another. Its 4 MiB cut a run at 1 MiB,
-    // before the browser's own call stack overflows ([`on_one_stack`]).
-        /// The Rust stack of a run: the threads satex starts have it, and a run on a thread with
-        /// less than half of it free moves to a fresh one ([`on_stack`]). A run that used a
-        /// quarter is cut there (`limit-reached`): `nesting` is meant to cut first, at any stack.
+        /// Size of the program stack of a run. A run that uses a quarter of it is cut (`limit-reached`), which
+        /// `nesting` normally does first.
     #[serde(serialize_with = "exact_size")]
     pub stack: bytesize::ByteSize = bytesize::ByteSize::mib(if cfg!(target_os = "emscripten") { 4 } else { 256 }),
-        /// Environments a completion's probe tries a command in when alone it raises an error
-        /// before reading its arguments (`\caption` outside a float). Editor only.
+        /// Environments the editor tries a command in when it fails on its own, as `\caption` does.
     pub probe_contexts: usize = 4,
-        /// Macros the table plugin follows through the run's calls from an environment to find the code
-        /// that splits its body at `&` (tabularray's): an editor feature, no effect on the analysis.
+        /// Macros the table editor follows to find where an environment splits its body at `&`.
     pub table_reach: usize = 4_000,
+    /// Steps a trace records.
     pub trace: usize = 200_000,
-        /// Dev mode: the most entries each list of a step's state holds.
+        /// Entries each list of a trace step's state shows.
     pub trace_state: usize = 32,
-        /// Entries on the save stack: one per assignment a group may have to undo
-        /// (tex.web § 268).
+        /// Assignments that open groups may have to undo (tex.web § 268).
     pub save_stack: usize = 2_000_000,
-    // Enough for the kernel and a large document several times over, small enough that a
-    // runaway run dies before the machine swaps.
-        /// What this run may hold at once, written as `ulimit` takes it (`512M`, `4GiB`). Zero
-        /// lifts the limit. Only the `satex` binary counts allocations, so a library user gets no
-        /// limit.
+        /// Memory one run may use, such as `512M` or `4GiB`. Only the `satex` program enforces it. 0 for no limit.
     #[serde(serialize_with = "size_or_none")]
     pub memory: bytesize::ByteSize = bytesize::ByteSize::gib(8),
-        /// The longest file read: a source, a database, a font, a picture. A longer one is named and
-        /// left out before any of it is in memory. Zero lifts the limit.
+        /// Longest file that is read. A longer one is named and left out. 0 for no limit.
     #[serde(serialize_with = "size_or_none")]
     pub file: bytesize::ByteSize = bytesize::ByteSize::mib(256),
-        /// What the checkpoints a run keeps for its reruns may hold together: what was copied to make
-        /// them, and since then because they still hold the old. Past it every other one goes, as
-        /// past their number. Zero leaves only their number as the bound. The ones where the document
-        /// begins stay outside it. Results never depend on it, only how far back a rerun resumes.
+        /// Memory for checkpoints, the saved states a rerun resumes from. Past it some are dropped. Results stay
+        /// the same, but a rerun repeats more. 0 limits only their number.
     #[serde(serialize_with = "size_or_none")]
     pub checkpoint_memory: bytesize::ByteSize = bytesize::ByteSize::gib(1),
-        /// What the checkpoints kept on disk for the next process may take together, in the cache
-        /// directory, so a command-line run resumes after an edit as the editor does. The least
-        /// recently used document's go first. Zero keeps none on disk.
+        /// Disk space for checkpoints, so that a command line run after an edit can resume. 0 keeps none.
     #[serde(serialize_with = "user_size")]
     pub checkpoint_disk: bytesize::ByteSize = bytesize::ByteSize::gib(4),
-        /// The steps of a run, those served from caches among them, from which on its checkpoints
-        /// are kept on disk: writing and reading them back takes longer than a shorter run.
+        /// Checkpoints are written to disk only for runs of at least this many steps.
     pub checkpoint_disk_steps: u64 = 1 << 21,
-        /// Steps between two checkpoints at first, and how many a run keeps: past
-        /// that number every other one goes and the spacing doubles.
+        /// Steps between two checkpoints at first. The distance doubles when `checkpoints` are in use.
     pub checkpoint_steps: u64 = 1 << 21,
+    /// Checkpoints kept per run.
     pub checkpoints: usize = 64,
-        /// In the body a checkpoint is also due between top-level lines after
-        /// the spacing divided by this.
+        /// In the document body a checkpoint is also taken between lines after `checkpoint_steps` divided by this.
     pub checkpoint_body_share: u64 = 8,
-        /// After an edit's line: one kept checkpoint past each of this many pages
-        /// shipped, where the next edit's run may meet this one.
+        /// After an edit, one checkpoint is kept past each of this many pages, where the next run may meet this one.
     pub checkpoints_after_edit: u32 = 2,
-        /// After an edit where the last run kept no checkpoint nearby, the text before the edit is
-        /// run again from the checkpoint before it to place some, at the edit and past it, where
-        /// the run of the new text may meet the last one. At most this many steps past the edit's
-        /// line.
+        /// Steps past an edit that the old text is run again to place checkpoints there. 0 never does.
     pub checkpoint_meet_steps: u64 = 1 << 22,
-        /// Threads any parallel work may use; 0 lets satex choose per kind of work ([`Limits::workers`]).
-        /// The interpreter runs on one thread because TeX's state is one machine, so this bounds the work
-        /// around it: file walks, cache builds, reading caches and checkpoints, comparing packages.
+        /// Threads for reading files, building caches and comparing packages. 0 picks them per task. TeX itself
+        /// runs on one.
     #[serde(serialize_with = "user_only")]
     pub threads: usize = 0,
-        /// How much the caches in the cache directory may take together.
-        /// The least recently used go first. Zero lifts the bound.
+        /// Size of the cache folder. The least recently used entries are deleted first. 0 for no limit.
     #[serde(serialize_with = "user_size")]
     pub cache_size: bytesize::ByteSize = bytesize::ByteSize::gib(2),
 }
@@ -467,8 +358,7 @@ fn percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
 }
 
 impl Limits {
-    /// How many threads a pool of this run may start ([`crate::util::parallel`]) for work that gains from at
-    /// most `enough`: `threads`, or at zero as many as there are cores. Every pool asks here.
+    /// Threads a pool may start for work that gains from at most `enough`.
     pub fn workers(&self, enough: usize) -> usize {
         match self.threads {
             0 => crate::util::cores().min(enough),
@@ -484,50 +374,28 @@ impl Limits {
     }
 }
 
-/// Which plugin kinds a run consults. The provider, platform, engine and
-/// output that make up [`crate::plugins::Plugins`] are always resolved. These
-/// two read the document itself.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PluginSwitches {
-    /// `% !TeX program`, `% !TeX root`, `% arara:` and the rest.
     pub magic: bool,
-    /// biber, makeindex and the other tools the packages imply.
     pub tools: bool,
-    /// `%&format` lines and `-fmt=`: the format file a build starts from.
     pub preload: bool,
-    /// Walking the project directory for its documents and build files,
-    /// skipping what `.gitignore` excludes.
     pub discovery: bool,
-    /// Asking the distribution's package manager which package ships a file
-    /// the search could not find, and whether it could be installed. Off:
-    /// `tlmgr info` and `tlmgr search --global` read the repository's
-    /// database, so a lint run would reach the network (TeX Live manual,
-    /// `tlmgr`). `satex install` asks regardless, being the request itself.
+    /// Asking `tlmgr` which package ships a missing file. Off by default, as `tlmgr` reads the repository over the
+    /// network. `satex install` asks regardless.
     #[serde(serialize_with = "user_only")]
     pub packages: bool,
-    /// Reading the packages' own manuals for what their commands do, in the
-    /// background, for hovers.
     pub docs: bool,
-    /// The packages whose knowledge the lint rules consult
-    /// ([`crate::plugins::augment`]): all by default.
     pub augment: Vec<String>,
-    /// TeX's typesetting run again on typed text ([`crate::plugins::typeset`]).
     pub typeset: TypesetSwitches,
 }
 
 area! {
-    /// `plugins.typeset` in `satex.yaml`: the typesetting plugins, each on by default.
     pub struct TypesetSwitches {
-        /// `satex/hyphenate`: a word's hyphenation points from the run's patterns.
         pub hyphenate: bool = true,
-        /// `satex/break`: a paragraph's lines from the run's fonts and parameters.
         pub linebreak: bool = true,
-        /// `satex/mathwidths`: math symbols' widths from the run's math fonts.
         pub mathwidths: bool = true,
-        /// `satex/commandText`: what a control word typesets alone, from a sandbox of the run.
         pub commands: bool = true,
-        /// `satex/fontAt`: the font the run set the character before a place in.
         pub fonts: bool = true,
     }
 }
@@ -553,21 +421,15 @@ area! {
     /// that fires often in the project is its style, to turn that rule off.
     pub struct StylePrompt {
         pub enabled: bool = true,
-        /// Findings of one rule in the project's own files before it is asked about.
         pub min_findings: usize = 10,
-        /// The rule categories a project may call its style.
         pub categories: Vec<String> = vec!["style".into()],
-        /// Rules the project keeps and is never asked about again.
         pub keep: Vec<String> = Vec::new(),
     }
 }
 
-/// What a project answered when asked whether a rule is its style.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StyleChoice {
-    /// The rule goes into `lint_off`.
     Off,
-    /// The rule goes into `lints.style-prompt.keep`.
     Keep,
 }
 
@@ -655,7 +517,6 @@ fn unfold(line: &str, name: &str, indent: &str) -> Option<Vec<String>> {
 fn block(text: &str, path: &[&str]) -> Option<(Vec<String>, usize, usize, String)> {
     let mut lines: Vec<String> = text.lines().map(str::to_string).collect();
     let (mut from, mut end, mut indent) = (0, lines.len(), String::new());
-    // `name:` at `indent`, its value empty or a comment.
     let header = |l: &str, name: &str, indent: &str| {
         l.strip_prefix(indent).and_then(|r| r.strip_prefix(name)).and_then(|r| r.strip_prefix(':')).map(|r| {
             let r = r.trim();
@@ -692,13 +553,11 @@ fn block(text: &str, path: &[&str]) -> Option<(Vec<String>, usize, usize, String
     Some((lines, from, end, indent))
 }
 
-/// `lines` as one text, with the line endings of `like`.
 fn joined(lines: &[String], like: &str) -> String {
     let end = if like.contains("\r\n") { "\r\n" } else { "\n" };
     lines.iter().flat_map(|line| [line.as_str(), end]).collect()
 }
 
-/// The first line of `within` that sets one of `keys` at `indent`.
 fn key_line(lines: &[String], mut within: std::ops::Range<usize>, indent: &str, keys: &[&str]) -> Option<usize> {
     let sets = |rest: &str| keys.iter().any(|k| rest.strip_prefix(k).is_some_and(|r| r.starts_with(':')));
     within.find(|&i| lines[i].strip_prefix(indent).is_some_and(sets))
@@ -743,176 +602,118 @@ fn with_listed(text: &str, path: &[&str], key: &str, item: &str) -> Option<Strin
 }
 
 area! {
-    /// `watch:` in `satex.yaml`: how `satex lint --watch` and `satex compile --watch` wait for an edit.
     pub struct WatchConfig {
-        /// How often the files the last run read are looked at for a change.
         pub poll_ms: u64 = 100,
-        /// How long the files must hold still after a change before a run starts: a save in parts,
-        /// or an editor that deletes a file and writes it again, is one change.
+        /// Quiet time after a change, so that a save in several writes counts once.
         pub settle_ms: u64 = 120,
     }
 }
 
 area! {
-    /// `compile:` in `satex.yaml`: what `satex compile` runs and shows.
     pub struct CompileConfig {
-        /// The build system: `auto` (arara directives, then Tectonic.toml, then a
-        /// latexmkrc's latexmk, then satex's own incremental build for LaTeX, the
-        /// engine for plain TeX), or one of `latexmk`, `arara`, `tectonic`, `make`,
-        /// `l3build`, `engine`, `satex`.
+        /// `auto`, `latexmk`, `arara`, `tectonic`, `make`, `l3build`, `engine` or `satex`. `auto` takes arara
+        /// directives, then `Tectonic.toml`, then `latexmkrc`, then satex's own build for LaTeX and the engine for
+        /// plain TeX.
         #[serde(serialize_with = "user_only")]
         pub system: String = "auto".into(),
-        /// Whether a build runs what each project's files say (latexmkrc, arara lines, xindy styles),
-        /// as `--trust` allows it for one folder ([`crate::project::trust`]).
+        /// Runs what project files ask for (latexmkrc, arara lines, xindy styles) in every folder, as `--trust`
+        /// does for one.
         #[serde(serialize_with = "user_only")]
         pub trust: bool = false,
-        /// Whether the build's messages are explained by a full analysis. Off,
-        /// the build waits for none and explains by the message's rule only.
         pub explain: bool = true,
-        /// Whether `satex compile` lists the analysis's own findings (style, spelling, typography,
-        /// every rule `satex lint` runs) beside the build's messages.
         pub lint: bool = true,
-        /// Whether `satex compile` waits for the analysis that explains the build's messages. Off, it
-        /// returns with the PDF, explains by rules and by what the last analysis said of the same
-        /// messages, and a detached satex analyzes for the next call.
+        /// Off, `satex compile` returns with the PDF and a detached process analyzes for the next call.
         pub wait: bool = false,
-        /// Engine passes at most of the `satex` build, until the build files rest.
+        /// Most engine passes of the `satex` build.
         pub passes: u32 = 4,
-        /// The `satex` build keeps a warm engine for the next build: pdfTeX on its format, waiting to
-        /// open a named pipe under `.satex-build` that it reads in the main file's stead
-        /// (`crates/cli/src/cli/warm.rs`). No file of the project is touched. The engine is of use to a build in
-        /// the clock minute it started in and ends with that minute.
+        /// Keeps a pdfTeX with the format loaded, waiting on a named pipe under `.satex-build` for the next build.
+        /// It serves only builds in the clock minute it started in.
         pub warm: bool = true,
-        /// Engine snapshots at each `.aux` the engine opens to write (`\begin{document}`, each
-        /// `\include`), each project `.tex` it opens (`\input`) and every `snapshot_lines` lines of
-        /// those (Linux on x86-64 only): a build after an edit resumes the engine at the last one whose
-        /// past reads the same (`crates/cli/src/cli/snap.rs`), also under latexmk.
-        /// `day`: a resumed pass keeps the snapshot's clock within the day (`\today` exact, `\time` and
-        /// PDF dates the snapshot's). `minute`: within the minute. `off`.
+        /// Saved engine states a later build resumes from (Linux on x86-64, `crates/cli/src/cli/snap.rs`). `day`: a
+        /// resumed pass may show an older `\time` within the same day. `minute` or `off`.
         pub snapshots: String = "day".into(),
-        /// Hours a snapshot waits for a build before it ends.
         #[serde(serialize_with = "user_only")]
         pub snapshot_hours: u32 = 8,
-        /// Lines of the project's `.tex` files the engine reads between two snapshots. 0: snapshots
-        /// at `.aux` files and `\input`s only.
+        /// 0 takes snapshots only at `.aux` files and `\input`s.
         pub snapshot_lines: usize = 500,
-        /// Snapshots kept at most: past it, the one that saves the least CPU time ends.
+        /// Past it the snapshot that saves the least CPU time ends.
         #[serde(serialize_with = "user_only")]
         pub snapshot_holders: usize = 64,
-        /// The share of the RAM the snapshots may take together (their proportional set size and the
-        /// copies of written files on disk): past it, the one that saves the least CPU time ends.
+        /// Share of the RAM all snapshots may take together.
         #[serde(serialize_with = "user_only")]
         pub snapshot_memory: f64 = 0.25,
-        /// The clock a document may read, for the `satex` build's skip: a build whose read files, the
-        /// directories it looked in and this clock are as its last one left them is not run again.
-        /// `minute` (TeX's `\time`, sound), `day` (assumes only `\today` reads it). A fixed clock
-        /// (`SOURCE_DATE_EPOCH` with `FORCE_SOURCE_DATE=1`) never parts builds.
+        /// `minute` or `day`: how long an unchanged build counts as up to date. `day` assumes only `\today` reads
+        /// the clock.
         pub clock: String = "minute".into(),
-        /// The `satex` build extracts memoize's externs itself between passes, with memoize's own
-        /// TeX method, and tells memoize not to (`crates/core/src/plugins/memoize`): no shell escape, no Perl or
-        /// Python module. Off, memoize extracts as the document says.
+        /// Extracts memoize's externs between passes, without shell escape, Perl or Python.
         pub memoize: bool = true,
-        /// With `memoize` on, the `satex` build loads memoize itself for a pdfLaTeX document with at
-        /// least this many TikZ pictures and none that memoize would set otherwise
-        /// (`plugins::memoize::auto`). 0: never.
+        /// TikZ pictures from which a pdfLaTeX build loads memoize on its own. 0 never.
         pub memoize_pictures: usize = 5,
-        /// Preamble formats the `satex` build keeps in the cache (`cache.dir`, else `.satex-build`),
-        /// the last used ones. A project keeps its last two (a preamble switched back to).
         #[serde(serialize_with = "user_only")]
         pub formats: usize = 10,
-        /// A watch skips a rebuild where the analysis proves pdfTeX reads no changed byte: an edit
-        /// inside a comment or a run of skipped spaces of the main file (the incremental plugins).
-        /// Without an analysis of the built text, the watch makes one after its first build.
+        /// A watch skips the rebuild after an edit pdfTeX cannot see, such as inside a comment.
         pub skip: bool = true,
-        /// Seconds a build asked for by a page (`satex gui`, the playground's server) may run before
-        /// the server stops it with every process it started. 0: no limit.
+        /// Seconds a build asked for by a page may run. 0 for no limit.
         #[serde(serialize_with = "user_only")]
         pub timeout: u32 = 600,
-        /// Seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is
-        /// stopped. 0: no limit.
+        /// Seconds a preview's TeX run may take. 0 for no limit.
         #[serde(serialize_with = "user_only")]
         pub preview_timeout: u32 = 120,
-        /// Seconds one run of a preamble format's dump may take: a dump past four times this is
-        /// stopped and started again, three tries per preamble. 0: no limit.
+        /// Seconds one dump of a preamble format may take. 0 for no limit.
         #[serde(serialize_with = "user_only")]
         pub format_timeout: u32 = 120,
-        /// The largest request the local page servers (`satex gui`, the playground's) take.
         #[serde(serialize_with = "user_size")]
         pub max_request: bytesize::ByteSize = bytesize::ByteSize::mib(256),
-        /// A PDF viewer to open after a build: `none`, `auto` (the system's
-        /// default opener), or a program. Only the user's own config sets it.
+        /// `none`, `auto` (the system's opener) or a program.
         #[serde(serialize_with = "user_only")]
         pub viewer: String = "none".into(),
     }
 }
 
 area! {
-    /// `stream:` in `satex.yaml`: a run's findings while it goes on
-    /// ([`crate::analysis::machine::streaming`]).
+    /// `stream:` in `satex.yaml`, see [`crate::analysis::machine::streaming`].
     pub struct StreamConfig {
-        /// Whether a run hands on what it found so far.
         pub enabled: bool = true,
-        /// How long a run goes on before its first findings are handed on.
         pub after_ms: u64 = 1000,
-        /// How long it goes on between two hand-ons at least.
         pub every_ms: u64 = 2000,
-        /// The share of the run's time the hand-ons may take at most: after one that took
-        /// `t`, the next waits `t * (100 - share) / share`.
+        /// After a hand-on that took `t`, the next waits `t * (100 - share) / share`.
         pub share_percent: u8 = 5,
-        /// Whether `satex lint` shows all of them, also piped: off, a terminal lists the certain ones alone.
+        /// Also shows uncertain early findings, and shows them when piped.
         pub command_line: bool = false,
     }
 }
 
 area! {
-    /// `lsp:` in `satex.yaml`: how `satex lsp` listens and re-analyzes.
     pub struct LspConfig {
-        /// TCP port to listen on instead of stdio. Unset (the default) keeps stdio.
         #[serde(serialize_with = "user_only")]
         pub port: Option<u16> = None,
-        /// Interface `port` binds to.
         #[serde(serialize_with = "user_only")]
         pub host: String = "127.0.0.1".into(),
-        /// How long an edit waits with no further edits before it is
-        /// re-analyzed, so fast typing coalesces into one run.
         pub debounce_ms: u64 = 100,
-        /// How long a run goes on at most before it pauses to answer the editor's requests
-        /// from the last finished run.
+        /// Longest run slice before the editor's requests are answered from the last finished run.
         pub pause_ms: u64 = 10,
-        /// How long a question someone waits on (completion, hover, signature, definition, code action, start of a
-        /// rename) waits for the engine at most. Then what is known without it answers: a completion lists the lists
-        /// given before, the last run's names and the text's own words. 0 waits for the engine, however long.
+        /// Longest a waiting request (completion, hover, rename and the like) waits for the engine. 0 waits
+        /// forever.
         pub answer_ms: u64 = 600,
-        /// A build's run that another run follows publishes all its findings, each one a later run
-        /// may change marked provisional: the editor shows them before the build's fixpoint.
+        /// Publishes findings marked provisional while the build's fixpoint is still open.
         pub provisional: bool = true,
-        /// Only a run that took at least this long does ([`LspConfig::provisional`]): a short run's
-        /// final findings come soon, the extra rules' time would delay them.
+        /// Only for runs that took at least this long.
         pub provisional_after_ms: u64 = 2000,
-        /// The Typeset view's rows go out in messages of at most this many (`satex/typesetRows`),
-        /// each built, sent and dropped before the next, so the server never holds a whole
-        /// document's rows. 0 sends them in one message.
+        /// Rows per `satex/typesetRows` message. 0 sends all in one.
         pub rows_per_message: usize = 256,
-        /// How often the server checks that the editor that started it still runs (the
-        /// `processId` it gave, else the parent process): a server whose editor is gone exits
-        /// instead of holding its memory. 0 never checks.
+        /// How often the server checks that its editor still runs, so it does not outlive it. 0 never.
         pub client_check_ms: u64 = 2000,
-        /// How often an idle server looks whether a file its results stand on changed, came or went.
-        /// A client that tells of changed files is heard at once. 0 only listens to the client.
+        /// How often an idle server looks for changed files. 0 relies on the client.
         pub files_check_ms: u64 = 2000,
-        /// How long an idle server computes hovers ahead after a run, of the commands near the last edit
-        /// or question. The others are computed when asked for. 0 computes none ahead.
+        /// Time an idle server computes hovers ahead. 0 none.
         pub ahead_ms: u64 = 2_000,
-        /// How many commands an idle server tries out at most per opened file, to know what they take: those the
-        /// text calls, nearest the cursor first. Kept answers count as none. 0 tries none.
+        /// Commands tried per opened file to learn their arguments. 0 none.
         pub probe_names: usize = 32,
-        /// How long those trials take at most per opened file.
         pub probe_ms: u64 = 3_000,
     }
 }
 
-/// `type_plugins:` in `satex.yaml`: the editor features each type plugin
-/// ([`crate::lsp::plugins`]) adds where text of its type stands.
+/// `type_plugins:` in `satex.yaml`, see [`crate::lsp::plugins`].
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TypePlugins {
@@ -948,95 +749,74 @@ pub struct TypePlugins {
 }
 
 area! {
-    /// `type_plugins.typing:` letters typed into a control word the run had undefined.
     pub struct TypingPlugin {
         pub enabled: bool = true,
-        /// How long typing pauses before the run follows the provisional results.
         pub pause_ms: u64 = 400,
     }
 }
 
 area! {
-    /// `l3build:` in `satex.yaml`: how an l3build bundle's configuration is read
-    /// ([`crate::plugins::l3build`]). Empty values keep what the bundle's own files say.
+    /// `l3build:` in `satex.yaml`, see [`crate::plugins::l3build`]. Empty values keep what the bundle's files say.
     pub struct L3buildConfig {
         pub enabled: bool = true,
-        /// The build files looked for, in this order, in the directory and those above.
+        /// Build files looked for, in this order, here and in the folders above.
         pub files: Vec<String> = vec!["build.lua".into()],
-        /// Lua files read after the build file, as `l3build --config` names them.
+        /// Lua files read after the build file, as with `l3build --config`.
         pub config: Vec<String> = Vec::new(),
-        /// The module's name, instead of the build file's `module`.
         pub module: Option<String> = None,
-        /// The test files in `testfiledir`, as patterns.
         pub tests: Vec<String> = vec!["*.lvt".into(), "*.pvt".into()],
-        /// The engines that check, instead of the build file's `checkengines`.
         pub engines: Vec<String> = Vec::new(),
-        /// Analyze the regression tests as documents of the bundle too.
+        /// Also analyzes the regression tests.
         pub checks: bool = false,
-        /// Seconds a build file may run before it is stopped and only its plain
-        /// assignments are read. 0: no limit.
+        /// Past it only the build file's plain assignments are read. 0 for no limit.
         #[serde(serialize_with = "user_only")]
         pub seconds: u32 = 10,
     }
 }
 
 area! {
-    /// `type_plugins.history:` a command's definition history.
     pub struct HistoryPlugin {
         pub enabled: bool = true,
-        /// The events a history lists, newest first, and the calls of its final body it opens.
         pub entries: usize = 50,
     }
 }
 
 area! {
-    /// `type_plugins.pretty:` macro bodies on hover, one statement per line.
     pub struct PrettyPlugin {
         pub enabled: bool = false,
-        /// The characters a line holds before a statement or group breaks over lines.
         pub width: usize = 60,
-        /// The lines a hover shows of a body before it stops.
         pub lines: usize = 4,
     }
 }
 
 area! {
-    /// A plugin with nothing to tune: `enabled` only.
     pub struct Switch {
         pub enabled: bool = true,
     }
 }
 
 area! {
-    /// `type_plugins.keys:` key lists (pgfkeys, l3keys, kvoptions, package options).
     pub struct KeysPlugin {
         pub enabled: bool = true,
-        /// After a family's name, the completion goes on with its keys.
         pub family_continue: bool = true,
     }
 }
 
 area! {
-    /// `type_plugins.units:` dimensions (`12pt`, `\textwidth`).
     pub struct UnitsPlugin {
         pub enabled: bool = true,
-        /// The units a hover shows a length in, and the conversions offered.
         pub units: Vec<String> = ["pt", "mm", "cm", "in", "bp"].map(String::from).to_vec(),
-        /// Decimals a converted length is written with.
         pub decimals: u8 = 2,
     }
 }
 
-/// `type_plugins.font:` the document's font and base size.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct FontPlugin {
     pub enabled: bool,
-    /// The base sizes offered, as class options.
     pub sizes: Vec<String>,
-    /// The fonts offered: a name, then the package pdfLaTeX loads, the font fontspec names, and
-    /// `sans` for a sans serif face that becomes the default family. pdfLaTeX offers those whose
-    /// package is installed, fontspec those with a font name. An empty entry offers it on neither.
+    /// A name, then the pdfLaTeX package, the fontspec font name and optionally `sans`. An empty entry hides the
+    /// font for that engine.
     pub fonts: BTreeMap<String, Vec<String>>,
 }
 
@@ -1065,193 +845,137 @@ impl Default for FontPlugin {
 }
 
 area! {
-    /// `type_plugins.color:` color names and color expressions.
     pub struct ColorPlugin {
         pub enabled: bool = true,
-        /// A swatch next to each color a color command uses.
         pub swatches: bool = true,
-        /// The name a color the picker defines starts with.
         pub name: String = "mycolor".into(),
     }
 }
 
 area! {
-    /// `type_plugins.language:` code languages (listings' `language=`, minted's lexers).
     pub struct LanguagePlugin {
         pub enabled: bool = true,
-        /// The program whose `-L lexers` lists minted's languages, read once. Empty: the seed list.
+        /// Program that lists minted's languages with `-L lexers`. Empty uses a built-in list.
         #[serde(serialize_with = "user_only")]
         pub pygmentize: String = "pygmentize".into(),
     }
 }
 
 area! {
-    /// `type_plugins.tikz:` the drawing dialog of a `tikzpicture`.
     pub struct TikzPlugin {
         pub enabled: bool = true,
-        /// The grid a dragged or added node snaps to, in cm.
         pub grid: f64 = 0.5,
-        /// The distance between the ranks of an imported Mermaid flowchart, in cm.
         pub spacing: f64 = 2.0,
-        /// Whether a moved or new node is written relative to a neighbour (`right=1cm of a`) rather
-        /// than `at (x,y)`. Each viewer can change it on the canvas.
         pub relative: bool = false,
     }
 }
 
 area! {
-    /// `slice:` in `satex.yaml`: what a reconstructed slice leaves out.
     pub struct SliceConfig {
-        /// Keeps only what the criterion depends on: what the document's frame
-        /// (`\begin{document}`, its hooks, the `.aux` file) alone reads stays
-        /// out, so unused packages, libraries and numbering go.
+        /// Keeps only what the target depends on, not what `\begin{document}` and the `.aux` file alone read.
         pub trim: bool = true,
-        /// Makes the slice one file that compiles in an empty directory: local
-        /// files it reads go in as `filecontents*`, graphics as `example-image`.
+        /// Puts local files into the slice as `filecontents*` and replaces graphics by `example-image`, so it
+        /// compiles in an empty folder.
         pub standalone: bool = true,
     }
 }
 
 area! {
-    /// `templates:` in `satex.yaml`: where `satex new` and the New document dialog get the provider
-    /// files the TeX installation lacks, and what an imported archive may hold.
     pub struct TemplatesConfig {
-        /// Fetches a template's files from its provider and an archive from its URL (HTTPS). Off,
-        /// only the cache and the TeX installation serve.
         #[serde(serialize_with = "user_only")]
         pub fetch: bool = true,
-        /// Days a fetched template is used before it is fetched again. Offline the cache serves.
         pub refresh_days: u32 = 7,
-        /// Seconds a download may take before it is given up.
         #[serde(serialize_with = "bound_or_none")]
         pub timeout: u32 = 20,
-        /// The most an archive may unpack to.
+        /// Most an archive may unpack to.
         #[serde(serialize_with = "size_or_none")]
         pub max_bytes: bytesize::ByteSize = bytesize::ByteSize::mib(50),
-        /// The most files an archive may hold.
         #[serde(serialize_with = "bound")]
         pub max_files: usize = 2000,
     }
 }
 
 area! {
-    /// `updates:` in `satex.yaml`: how `satex query updates` learns the newest release of each package the
-    /// document loads, and whether it runs that release to tell what changed.
     pub struct UpdatesConfig {
-        /// Asks `index` and `archives` over HTTPS. Off, only the cache and `file://` sources serve.
+        /// Off, only the cache and `file://` sources are read.
         #[serde(serialize_with = "user_only")]
         pub fetch: bool = false,
-        /// The release record of package `{name}`: CTAN's JSON API, or a `file://` path.
+        /// `{name}` is the package.
         #[serde(serialize_with = "user_only")]
         pub index: String = "https://ctan.org/json/2.0/pkg/{name}".into(),
-        /// Where a release's files come from, tried in order: `{install}` and `{path}` are the
-        /// record's `install` and `ctan.path`. A zip, or a `file://` folder.
+        /// Tried in order. `{install}` and `{path}` are the record's `install` and `ctan.path`.
         #[serde(serialize_with = "user_only")]
         pub archives: Vec<String> = vec![
                     "https://mirrors.ctan.org/install{install}".into(),
                     "https://mirrors.ctan.org{path}.zip".into(),
                 ],
-        /// Runs the newest release of each outdated package and lists what it defines differently.
         pub changes: bool = false,
-        /// Days a fetched record counts as current. Past that a package is never reported current.
+        /// Past this age a package is never reported as current.
         pub refresh_days: u32 = 1,
-        /// Seconds a download may take.
         #[serde(serialize_with = "bound_or_none")]
         pub timeout: u32 = 20,
-        /// The most a release archive may unpack to.
         #[serde(serialize_with = "size_or_none")]
         pub max_bytes: bytesize::ByteSize = bytesize::ByteSize::mib(50),
-        /// The most files a release archive may hold.
         #[serde(serialize_with = "bound")]
         pub max_files: usize = 5000,
     }
 }
 
 area! {
-    /// `package_clones:` in `satex.yaml` (not the rule's `lints.clones`): what `satex query clones` reads and reports of the code packages share.
-    /// A command, a brace and a run of text are one token each.
+    /// `package_clones:` in `satex.yaml`, read by `satex query clones` (the rule's settings are `lints.clones`). A
+    /// command, a brace and a run of text are one token each.
     pub struct PackageClones {
-        /// Globs on the names of the files read.
         pub files: Vec<String> = ["sty", "cls", "def", "tex", "ldf", "cfg", "clo", "tikz", "bbx", "cbx", "lbx", "dtx"]
                     .map(|e| format!("*.{e}"))
                     .to_vec(),
-        /// The folders of an installed tree that are read.
         pub folders: Vec<String> = vec!["tex".into()],
-        /// Globs on paths that are not read, such as the pre-releases TeX Live installs beside the releases.
         pub ignore: Vec<String> = vec!["**/latex-dev/**".into()],
-        /// Tokens a copied block or file must hold.
         pub min_tokens: usize = 60,
-        /// The share of matching tokens two copies need: inserted and deleted ones count against it.
         pub similarity: f64 = 0.8,
-        /// The share of a copy's commands and values that may be changed.
         pub max_changed: f64 = 0.3,
-        /// A stretch of 256 tokens (or a shorter file) is a table of data when fewer than this share of its
-        /// windows differ in more than their values, or fewer than half of it in more than names and
-        /// values: font shapes, character lists. Tables are no blocks, and a file that is mostly tables is
-        /// left out.
+        /// Below this share of 256-token windows that differ in more than values, a stretch counts as a table of
+        /// data (font shapes, character lists) and is skipped.
         pub min_variety: f64 = 0.3,
-        /// Tokens of a window whose hash finds candidates.
+        /// Tokens hashed to find candidates.
         pub seed: usize = 12,
-        /// One window of this many is kept. Equal runs of `seed + window - 1` tokens are always found.
+        /// One hash per this many windows is kept. Runs of `seed + window - 1` equal tokens are always found.
         pub window: usize = 13,
-        /// How many files with the same window one file is compared with. The report counts the windows more files share.
         pub partners: usize = 32,
-        /// A regex on the commands that define the name after them: a copy may rename such a name.
+        /// Commands that define the name after them, which a copy may rename.
         pub definers: String = r"\\(\w*@)?(\w*def|g?let|futurelet|(re)?new\w*|provide\w*|(New|Renew|Provide|Declare)\w*|\w+_(g?set|new)\w*:\w*)".into(),
-        /// Report copies within one package too.
         pub within: bool = false,
-        /// Packages that share at least this part of the larger one are one family.
+        /// Packages sharing this part of the larger one count as one family.
         pub family_share: f64 = 0.5,
-        /// The most rows each part of the text report shows. `--format json` lists all.
         pub rows: usize = 20,
-        /// Threads that read and compare. 0 takes `limits.threads`, and half the cores if that is 0 too.
+        /// 0 uses `limits.threads`, or half the cores.
         #[serde(serialize_with = "user_only")]
         pub jobs: usize = 0,
     }
 }
 
 area! {
-    /// `playground:` in `satex.yaml`: what only the web playground reads. The
-    /// analysis ignores it, and changing it starts no new run.
+    /// `playground:` in `satex.yaml`. The analysis ignores it, so changing it starts no new run.
     pub struct PlaygroundConfig {
-        /// A button line above each widget's target besides its gutter mark.
         pub lenses: bool = false,
-        /// A mark in the editor's gutter on each line a widget edits.
         pub widget_marks: bool = true,
-        /// The editor's colors: `site`, `light` or `dark`.
         pub theme: String = "site".into(),
-        /// The editor's font family. Empty takes the site's monospace font.
         pub font: String = String::new(),
-        /// The editor's font size in px.
         pub font_size: u8 = 14,
-        /// Long lines wrap instead of scrolling sideways.
         pub wrap: bool = false,
-        /// Line numbers in the editor's gutter.
         pub line_numbers: bool = true,
-        /// The least time between two analyses while typing, in ms.
         pub check_delay: u32 = 400,
-        /// How long the edits rest before a PDF build, in ms. 0 builds only on request.
         pub compile_after: u32 = 1000,
-        /// How long the edits rest before a PDF build on this machine's TeX (`satex gui`), in ms: the
-        /// build does not wait for the analysis there, nor for `compile_after`. 0 waits for the analysis.
+        /// For `satex gui`, which does not wait for the analysis before a build. 0 waits.
         pub compile_rest: u32 = 0,
-        /// Type mode on in the Typeset view from the start.
         pub type_mode: bool = true,
-        /// Type mode's tint of text a macro wrote, a CSS color. Empty takes the theme's.
         pub tint_macro: String = String::new(),
-        /// Type mode's tint of text from an argument, a CSS color.
         pub tint_argument: String = String::new(),
-        /// Type mode's tint of text written elsewhere, a CSS color.
         pub tint_moved: String = String::new(),
-        /// The completion list opens while typing. Off, only Ctrl+Space opens it.
         pub complete_while_typing: bool = true,
-        /// Editor edits build the PDF at once, as typing in the PDF does, while a build takes no
-        /// longer than the live bound. Off, the editor builds as `compile_after` says.
+        /// Editor edits build at once while builds stay fast, instead of after `compile_after`.
         pub live_editor: bool = true,
-        /// Keys and their actions, in the editor and in the PDF (`Mod` is Ctrl, Cmd on a Mac): a
-        /// command toggled around the selection (`Mod-b: textbf`), `math`, `env:NAME`, a template
-        /// whose `#1` the selection takes, or `rename`, `menu`, `compile`, `references`, `files`
-        /// (quick open), `search` (the project's texts).
+        /// Actions: a command to toggle around the selection, `math`, `env:NAME`, a template with `#1`, `rename`,
+        /// `menu`, `compile`, `references`, `files` or `search`.
         pub shortcuts: BTreeMap<String, String> = [
                     ("Mod-b", "textbf"),
                     ("Mod-i", "textit"),
@@ -1267,43 +991,29 @@ area! {
                 .into_iter()
                 .map(|(k, c)| (k.into(), c.into()))
                 .collect(),
-        /// The Typeset view's layers on at the start.
         pub typeset_layers: Vec<String> = vec!["maybe".into()],
-        /// The PDF's zoom at the start: `width`, `page` or `actual`.
+        /// `width`, `page` or `actual`.
         pub pdf_zoom: String = "actual".into(),
-        /// Tips in the loading banners and the console bar.
         pub tips: bool = true,
-        /// The inline math delimiters typing into the output writes: `\(`, `$`, or `auto`, the one
-        /// the document uses most.
+        /// `\(`, `$` or `auto`, the one the document uses most.
         pub math_inline: String = "\\(".into(),
-        /// Typing `_` or `^` into math in the output opens a group, `x_{42}`, which a space, an
-        /// operator or the math's end closes.
         pub smart_scripts: bool = true,
-        /// The echo of typed text breaks its lines and sizes its words as TeX does (`satex/break`: the
-        /// run's fonts, parameters and patterns) once the first run has ended. Off, the echo fits the
-        /// page's widths itself.
+        /// Breaks echoed text as TeX does (`satex/break`).
         pub tex_breaks: bool = false,
-        /// A line typed past `conventions.lines.length` (in the editor, the PDF or the Typeset view)
-        /// breaks at its best space: a sentence's end, after an argument's closing brace, after a
-        /// clause's punctuation, else the last space. Never in math, an option list or a comment.
+        /// Breaks a line typed past `conventions.lines.length`, never inside math, options or comments.
         pub smart_wrap: bool = true,
     }
 }
 
-/// `docs:` in `satex.yaml`: where the documentation of a package is looked for,
-/// and which conventions of it are read ([`crate::plugins::docs`]).
+/// `docs:` in `satex.yaml`, see [`crate::plugins::docs`].
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DocsConfig {
-    /// The folder of a TDS tree that holds the documented sources.
     pub source_root: String,
-    /// The folder of a TDS tree that holds the manuals.
     pub doc_root: String,
-    /// The extensions of the files mined.
     pub extensions: Vec<String>,
     /// The commands (with their backslash) with which a manual reads another file.
     pub reads: Vec<String>,
-    /// How deep a manual's reads are followed.
     pub depth: usize,
     /// How many lines after an `ltxdoc` anchor its usage line may stand.
     pub usage_lines: usize,
@@ -1397,7 +1107,6 @@ pub enum Clock {
 }
 
 impl Clock {
-    /// The date-time the run compiles at, `None` when unknown.
     pub fn resolve(self) -> Option<time::OffsetDateTime> {
         match self {
             Clock::Now => Some(time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc())),
@@ -1515,7 +1224,6 @@ named_enum! {
 }
 
 impl ShellEscape {
-    /// pdfTeX's `\shellescape` and LuaTeX's `status.shell_escape`.
     pub fn level(self) -> i64 {
         match self {
             ShellEscape::None => 0,
@@ -1526,9 +1234,7 @@ impl ShellEscape {
 }
 
 named_enum! {
-    /// The engine's `-interaction` option (tex.web § 73): `\batchmode` = 0 …
-    /// `\errorstopmode` = 3.  Builds run unattended, so nothing is typed at the
-    /// terminal. The default is `nonstopmode`.
+    /// The engine's `-interaction` option (tex.web § 73).
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize, Default)]
     #[serde(rename_all = "lowercase")]
     pub enum Interaction {
@@ -1545,34 +1251,24 @@ area! {
     /// package leaves when it is loaded right after `\documentclass{class}`.
     /// A document that loads it in the same state starts from the cache.
     pub struct CacheIndex {
-        /// The packages `satex cache build` prepares. Empty means it discovers
-        /// them instead, from what ordinary runs already found expensive to
-        /// interpret in the cache directory, or with nothing measured yet, the
-        /// packages installed packages load most.
+        /// Packages `satex cache build` prepares. Empty takes those that runs found costly, else the most loaded
+        /// ones.
         pub packages: Vec<String> = Vec::new(),
-        /// Packages of yours it prepares first while `packages` is empty, as far
-        /// as they are installed. None by default: what is prepared is measured.
+        /// Prepared first while `packages` is empty.
         pub common: Vec<String> = Vec::new(),
-        /// The engines it prepares them for. Empty means the one in effect.
+        /// Empty means the engine in use.
         pub engines: Vec<Engine> = Vec::new(),
-        /// The class the prepared packages are loaded after.
         pub class: String = "article".into(),
-        /// Whether every run stores the packages it reads, so the next run
-        /// with the same preamble reuses them.
         pub auto: bool = true,
-        /// Set by `satex cache build --refresh`: rebuild instead of reading.
+        /// `satex cache build --refresh`.
         #[serde(skip)]
         pub refresh: bool = false,
-        /// Set while `satex cache build` runs, which stores even when `auto`
-        /// is off.
+        /// Set during `satex cache build`, which stores even when `auto` is off.
         #[serde(skip)]
         pub building: bool = false,
-        /// Set in the background builder: it takes no build lock, so a
-        /// foreground run never waits on it.
+        /// The background builder takes no build lock, so a foreground run never waits on it.
         #[serde(skip)]
         pub background: bool = false,
-        /// How many of the packages installed packages load most the
-        /// background builder prepares after the ones runs here already loaded.
         pub most_loaded: usize = 200,
     }
 }
@@ -1628,7 +1324,6 @@ fn strs(all: &[&str]) -> Vec<String> {
     all.iter().map(|s| s.to_string()).collect()
 }
 
-/// The words of `text`, split at whitespace.
 fn words(text: &str) -> Vec<String> {
     text.split_whitespace().map(String::from).collect()
 }
@@ -1697,7 +1392,6 @@ area! {
 }
 
 area! {
-    /// How long a source line is: where the playground's smart wrap breaks a line typed past it.
     #[derive(PartialEq)]
     pub struct Lines {
         /// The longest line in characters; 0 takes the document's own habit (its wrapped lines),
@@ -1871,7 +1565,6 @@ area! {
 }
 
 impl Conventions {
-    /// Whether `name` (without its backslash) is internal by `internal`.
     pub fn is_internal(&self, name: &str) -> bool {
         static COMPILED: std::sync::Mutex<Vec<(String, Option<regex::Regex>)>> = std::sync::Mutex::new(Vec::new());
         let mut compiled = crate::util::lock(&COMPILED);
@@ -1978,48 +1671,27 @@ impl Default for Conventions {
 }
 
 area! {
-    /// `load:` in `satex.yaml`: what a run follows from the document.
     pub struct Load {
         pub packages: bool = true,
         pub classes: bool = true,
         pub inputs: bool = true,
-        /// Interpret the installation's `latex.ltx`.
         pub format: bool = true,
-        /// Packages to leave unread.
         pub skip: Vec<String> = Vec::new(),
-        /// Classes and packages the file expects loaded before it, as a beamer
-        /// theme expects beamer: read first, as a document would load them.
+        /// Classes and packages loaded before the file, as a beamer theme expects beamer.
         pub expect: Vec<String> = Vec::new(),
-        /// Find what a package or class file expects from its own code: a class
-        /// it tests or names in an error, and the classes, packages and engine
-        /// whose commands it uses.
+        /// Derives `expect` from the file's own code.
         pub expect_detect: bool = true,
-        /// The class a file analyzed alone is read under. Such a file is
-        /// read as a document loads it: a package by `\usepackage` under this
-        /// class, a class by `\documentclass`, then an empty document body.
-        /// A file with no `\documentclass` that no document reads (a chapter)
-        /// is read in the body, or in the preamble where it uses a command
-        /// LaTeX allows only there (`preamble-unknown`).
-        /// Empty reads the file by itself, with no document around it.
+        /// Class a file without a document around it is read under. Empty reads it by itself.
         pub alone: String = "article".into(),
-        /// The build tool a package needs, asked only for one whose code was not read: else the files the run
-        /// writes and asks for show the tools.
+        /// Build tool of a package whose code is not read.
         pub tools: std::collections::BTreeMap<String, crate::plugins::tool::Tool> = crate::plugins::tool::Tool::assumed(),
-        /// Extensions (any case) of the files a scan of a folder looks into, and of those that get
-        /// `alone` around them when read alone, as a name without one does. A prefilter only: a file
-        /// a document loads or the command line names is read whatever its ending.
+        /// Only a prefilter for folder scans: a file that is named or loaded is read whatever its ending.
         pub tex_extensions: Vec<String> = [TEX, "ltx", "latex", "tikz", "pgf", "rnw"].map(String::from).to_vec(),
-        /// Which file docstrip makes of a `.dtx` the run reads: one a batch file beside it
-        /// generates, or the `.dtx` itself when it unpacks itself. Empty reads the `.dtx` as
-        /// written, as `latex` typesets its documentation.
-        /// `satex lint` checks every product and the documentation.
+        /// The file docstrip makes of a `.dtx` that is read. Empty reads the `.dtx` as written.
         pub product: String = String::new(),
-        /// Batch files (docstrip `.ins`) whose products the run may read, as the ones a build file
-        /// names. A package given as an archive or a folder sets them to the ones it ships.
+        /// `.ins` files whose products may be read.
         pub unpack: Vec<PathBuf> = Vec::new(),
-        /// Read the files an earlier build wrote (`build_extensions`) as they
-        /// are on disk. Off, they count as absent: the run over-approximates
-        /// them by what it writes itself.
+        /// Reads files of an earlier build from disk. Off, they count as absent.
         pub build_files: bool = false,
         pub build_extensions: Vec<String> = [
                     "aux",
@@ -2091,23 +1763,23 @@ impl Load {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Texlive {
-    /// The folder that holds one folder per release (`/usr/local/texlive`). With `year`, its
-    /// `texmf-dist` and `texmf-local` are the trees, unless `texmf.roots` names some.
+    /// The folder that holds one folder per release, such as `/usr/local/texlive`. Set it if SaTeX does not find
+    /// your TeX Live.
     #[serde(serialize_with = "user_only")]
     pub root: Option<PathBuf>,
-    /// The release to run against. Without `root` it picks among the installed ones, else the
-    /// one whose `tex` is on the path is used.
+    /// The release to run your document against, if several are installed.
     pub year: Option<u32>,
-    /// The oldest release to support, as `--texlive 2020..` on `lint` and `query`. Without it or `years` the rule is off.
+    /// The oldest release your document has to work with, as `--texlive 2020..`. Without `min`, `max` and `years`
+    /// the check is off.
     pub min: Option<u16>,
-    /// The newest. Without it, or with `latest`, the newest the version database has.
+    /// The newest such release. Unset or `latest` means the newest one in the version database.
     #[serde(deserialize_with = "year_or_latest")]
     pub max: Option<u16>,
-    /// Exactly these releases instead of `min`..`max`.
+    /// Exactly these releases, instead of `min` and `max`.
     pub years: Vec<u16>,
-    /// Check internal names too (`\@…`, `\__…`).
+    /// Also checks internal names (`\@...`, `\__...`), for package authors.
     pub private: bool,
-    /// How many other definers a `texlive-name-clash` finding names, most loaded first.
+    /// Other files a `texlive-name-clash` finding names.
     pub clash_files: usize,
 }
 
@@ -2117,11 +1789,9 @@ impl Default for Texlive {
     }
 }
 
-/// The releases asked for: (min, max, list).
 pub type Wanted<'a> = (Option<u16>, Option<u16>, &'a [u16]);
 
 impl Texlive {
-    /// The releases asked for, `None` when none are: the rule is off.
     pub fn wanted(&self) -> Result<Option<Wanted<'_>>, String> {
         match (self.min.is_some() || self.max.is_some(), self.years.is_empty()) {
             (true, false) => Err("texlive: give `years` or `min`/`max`, not both".into()),
@@ -2168,36 +1838,21 @@ fn year_or_latest<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u16>,
 }
 
 area! {
-    /// `texmf:` in `satex.yaml`: where a run looks for the installation besides
-    /// `texlive:`.
     pub struct Texmf {
         #[serde(serialize_with = "user_only")]
         pub roots: Vec<PathBuf> = Vec::new(),
-        /// A directory of TeX sources laid out like `texmf-dist`, searched after
-        /// `roots`. Without `roots` it is the whole installation: no
-        /// `kpsewhich`, no fallback paths. Its cache archive is
-        /// `satex-cache.bin` (`satex cache import <bundle>`).
+        /// A tree laid out like `texmf-dist`, searched after `roots`. Without `roots` it is the whole installation.
         #[serde(serialize_with = "user_only")]
         pub bundle: Option<PathBuf> = None,
-        /// May run `kpsewhich` to find them.
         pub kpsewhich: bool = true,
-        /// Whether an unresolved installation may fall back to well-known
-        /// system paths (`/usr/local/texlive/...`, `$HOME/texmf`, ...). Off,
-        /// together with `kpsewhich: false`, makes a run behave as if this
-        /// machine had no TeX installation at all, engine primitives only —
-        /// for testing that path without uninstalling one.
+        /// Searching well-known system paths. Off, with `kpsewhich: false`, behaves as on a machine without TeX.
         pub fallback: bool = true,
-        /// Whether packages the installation lacks are downloaded into satex's own cache
-        /// folder, never into the installation. Each is checked against the SHA-512 the
-        /// repository's package list gives it.
+        /// Download of missing packages into satex's cache, each checked by SHA-512.
         #[serde(serialize_with = "user_only")]
         pub missing: Consent = Consent::Ask,
-        /// Which files a run reads: the installation's before the downloaded ones, or the
-        /// downloaded ones alone, as if nothing were installed.
         #[serde(serialize_with = "user_only")]
         pub packages: PackageSource = PackageSource::Installed,
-        /// The TeX Live repository the downloads come from: an `https://` address, or a
-        /// `file://` folder laid out like `tlnet`.
+        /// An `https://` address or a `file://` folder laid out like `tlnet`.
         #[serde(serialize_with = "user_only")]
         pub repository: String = "https://mirrors.ctan.org/systems/texlive/tlnet".into(),
     }
@@ -2215,75 +1870,48 @@ named_enum! {
 }
 
 area! {
-    /// `archive:` in `satex.yaml`: what a package given as an archive may unpack to.
     pub struct Archive {
-        /// Most bytes all files of an archive may have together once unpacked. A compressed
-        /// archive that unpacks to more is refused.
         #[serde(serialize_with = "exact_size")]
         pub max_size: bytesize::ByteSize = bytesize::ByteSize::mib(512),
-        /// Most files and folders an archive may hold.
         pub max_files: usize = 20_000,
-        /// Most bytes one file of an archive may have.
         #[serde(serialize_with = "exact_size")]
         pub max_file: bytesize::ByteSize = bytesize::ByteSize::mib(128),
     }
 }
 
 area! {
-    /// `cache:` in `satex.yaml`: the interpreted kernel and packages kept
-    /// between runs.
     pub struct Cache {
-        /// Keep the interpreted kernel and packages between runs.
         pub enabled: bool = true,
         #[serde(serialize_with = "user_only")]
         pub dir: Option<PathBuf> = None,
         #[serde(default)]
         pub rebuild: bool = false,
-        /// Other satex builds whose kernels and packages pruning keeps, the latest used first. A machine that runs one build at a time (CI) sets 0.
+        /// Other satex versions whose caches pruning keeps. CI sets 0.
         #[serde(serialize_with = "user_only")]
         pub keep_versions: usize = 4,
-        /// Build a kernel cache the cache directory lacks. Off: such a run goes on without its kernel,
-        /// which may have defined any name, and ends incomplete. Off in the browser, whose kernels
-        /// come only with its bundles: a build there takes minutes.
+        /// Off, a run without a cached kernel goes on without it and ends incomplete. Off in the browser, where a
+        /// build takes minutes.
         pub kernel_build: bool = !cfg!(target_os = "emscripten"),
-        /// What `satex cache build` prepares, and whether ordinary runs store
-        /// the packages they read.
         #[serde(default)]
         pub index: CacheIndex = CacheIndex::default(),
-        /// Characters before a package's end within which every line start is
-        /// a checkpoint: its last command may read past the end (`\color` ends
-        /// in `\ignorespaces`), and the line it began on is then the end a
-        /// replay can resume from.
+        /// A line start this close to a package's end is a checkpoint, as the last command may read past the end
+        /// (`\color` ends in `\ignorespaces`).
         pub tail: usize = 256,
-        /// Keep each document's whole analysis: a rerun of a document whose
-        /// text, settings and every file it read are unchanged executes nothing.
+        /// Keeps each document's analysis. A rerun with unchanged files and settings executes nothing.
         pub document: bool = true,
-        /// Keep what calls on trial found (the arguments a command takes, whether it needs math) with a digest of every
-        /// name they read, for any later run that binds these alike ([`crate::analysis::answers`]).
+        /// Keeps what trial calls found for later runs that bind the same names alike.
         pub answers: bool = false,
-        /// A build's rerun goes on from a later state of the last run once its own state equals the
-        /// last run's, apart from names and streams the stretch between neither read nor wrote. That
-        /// is past a build file the preamble read (a note column's `.slnc`), or in the body up to the
-        /// next read of a label the `.aux` changed (`analysis::machine::Checkpoints`).
+        /// A rerun takes over the last run's rest once its state matches it.
         pub rejoin: bool = true,
-        /// The most vertices a rerun's state may hold to rejoin a last run that numbered its vertices
-        /// otherwise (a build file read before gave more or fewer). Such a rejoin writes both states
-        /// anew under this run's numbers, which costs time and memory by their size. 0: never.
+        /// Most vertices a rerun's state may have to rejoin a run that numbered them otherwise. 0 never.
         pub rejoin_apart: u32 = 50_000,
-        /// The fewest steps of the last run that may be left to skip for a run to look for a way into
-        /// it. Comparing two states, numbering a rerun's vertices as the last run's and running the
-        /// old text again around an edit each cost by the state's size, which the steps saved must
-        /// pay for. 0 always looks. The language server and `--watch` always do, as states placed
-        /// around an edit serve the next ones there.
+        /// Fewest steps left to skip for which a run looks for a rejoin, as comparing states costs too. The
+        /// language server and `--watch` always look.
         pub rejoin_steps: u64 = 1 << 19,
-        /// Experimental: a file an `\\input` or `\\include` reads between paragraphs is kept as a package is
-        /// (its reads and its effect, in segments) and served where the state agrees with what it read.
-        /// Served, it sets no text yet: what reads the typeset text (`query typeset`, the typographic lints) misses it.
+        /// Experimental: caches `\input` files like packages. Their text is not set, so `query typeset` and
+        /// typographic lints miss it.
         pub files: bool = false,
-        /// Whether satex prepares the kernels and installed packages in a
-        /// low-priority background process (`satex cache build --background`).
-        /// `ask` asks once, at the first interactive start or in the editor, and
-        /// records the answer in the global config. `SATEX_NO_SETUP` never asks.
+        /// Preparing caches in a low-priority background process.
         #[serde(serialize_with = "user_only")]
         pub background: Consent = Consent::Ask,
     }
@@ -2302,67 +1930,45 @@ named_enum! {
 }
 
 area! {
-    /// `analysis:` in `satex.yaml`: where paths join, and what the run assumes.
     pub struct AnalysisConfig {
-        /// Places where all paths still apart are merged into one. A `command`
-        /// matches by meaning, so `\document` merges at `\begin{document}`
-        /// however the run gets there. A `hook` is an lthooks name. Values the
-        /// paths disagree on are merged, no path is dropped, and each merge is
-        /// reported once as `paths-joined-at`.
+        /// Places where all paths are joined into one. A `command` is matched by its meaning, so `\document` is
+        /// `\begin{document}`. A `hook` is the name of a LaTeX hook. Add one if paths stay apart and the run is
+        /// slow. Each join is reported as `paths-joined-at`.
         pub join_paths_at: Vec<JoinPoint> = vec![JoinPoint { command: Some("\\document".into()), hook: None }],
-        /// Assumes the document compiles. A path where a package or the kernel
-        /// raises a certain TeX error cannot be a real run, so it is dropped.
-        /// Errors in your own text are always kept and reported. Each drop is
-        /// reported once as an `assumption`, the last path is never dropped,
-        /// and `false` keeps every path.
+        /// Assumes your document compiles, so a path on which a package or the kernel raises an error is dropped,
+        /// but never the last one. Errors caused by your own text are still reported. `false` keeps every path.
         pub assume_compiles: bool = true,
-        /// Assumes a package closes every group it opens, so paths that differ
-        /// only in open groups merge. `false` keeps them apart.
+        /// Assumes a package closes the groups it opens. `false` keeps paths apart that differ only in open groups.
         pub assume_packages_close_groups: bool = true,
-        /// Assumes the build sees this machine's environment variables, as
-        /// Lua's `os.getenv` reads them. `false` makes every variable unknown.
+        /// Assumes the build sees the same environment variables as this machine. `false` makes them unknown, for a
+        /// document built elsewhere.
         pub assume_environment: bool = true,
-        /// Assumes pages break only where something forces it (`\clearpage`, `\newpage`, `\end`).
-        /// `false` also follows a page break wherever the page may have filled, one path each way. A
-        /// page past `\vsize` stands for several of TeX's: a `\vsplit` in its output routine leaves
-        /// nothing over. The glue on a page stretches and shrinks by no less than nothing and no
-        /// more than `\vsize`.
+        /// Assumes pages break only where a command forces it, such as `\newpage`. `false` also follows a break
+        /// wherever a page may be full, which is slower.
         pub assume_forced_page_breaks: bool = true,
-        /// A choice undecided while a page is made takes one arm ([`crate::analysis::machine::Machine`]'s `page_arm`).
+        /// While a page is put together, follows only one arm of a conditional SaTeX cannot decide. `false` follows
+        /// both.
         pub assume_page_one_arm: bool = true,
-        /// Assumes every position `\pdfsavepos` saves is the page's middle: marks
-        /// compare as one point, so a test of two positions (same line?) takes one
-        /// arm, and room computed against the page's size is on the page. Reported
-        /// as `position-assumed`. `false` reads each position as any number.
+        /// Assumes that every position saved with `\pdfsavepos` is the middle of the page, so a test of positions
+        /// takes one arm (`position-assumed`). `false` reads a position as any number.
         pub assume_positions: bool = true,
-        /// Assumes a random number a package draws while it loads
-        /// (`\pdfuniformdeviate`, expl3's `\int_rand:n`) is the middle of its
-        /// range: such a number is an id, as tagpdf's namespace. Reported as
-        /// `random-assumed`. `false` reads it as any number of the range, as one
-        /// the document draws always is.
+        /// Assumes a random number a package draws while loading is the middle of its range, as such numbers are
+        /// only used as ids (`random-assumed`). `false` reads it as any number.
         pub assume_package_random: bool = true,
-        /// Assumes formatting a message for the terminal or log (expl3's
-        /// `\iow_wrap:nnnN`) changes nothing but the text it writes. A message over
-        /// unknown text then writes unknown text, on one path, reported as an
-        /// `assumption`. `false` wraps it for real, a path per way it may wrap.
+        /// Assumes that wrapping a message for the log (expl3's `\iow_wrap:nnnN`) has no other effect. `false`
+        /// follows the wrapping, one path per way to break the text.
         pub assume_messages_output_only: bool = true,
-        /// Assumes a `\catcode` through a character satex could not pin down (a summarized loop's
-        /// counter) never names a structural character, one of category neither letter nor other
-        /// (`\ { } % $ & # ^ _`, space, end of line, active). Reported as `unknown-char-catcode`.
-        /// `false` lets it reach them: the reader splits a path per category.
+        /// Assumes that `\catcode` of a character SaTeX does not know changes letters or other characters only,
+        /// never `\ { } % $ & # ^ _` or the space (`unknown-char-catcode`). `false` considers every character.
         pub assume_unknown_char_catcode: bool = true,
-        /// Assumes a call whose run keeps forking on unknown values leaves what
-        /// runs of its definition on other values left, each value widened to
-        /// its type, and raises nothing. Reported as `call-learned-effect`.
-        /// `false` walks every such call.
+        /// Assumes that a call which keeps splitting on unknown values does what earlier calls of the same macro
+        /// did, and raises no error (`call-learned-effect`). `false` runs every call.
         pub assume_call_learned_effect: bool = true,
-        /// Assumes a widened expl3 variable (`\l_x_fp`) holds a value of its
-        /// kind: the ends its kind's constants share stay around typed text.
-        /// Reported as `variable-kind-shape`. `false` widens it to any text.
+        /// Assumes an expl3 variable of unknown value still holds its kind of value, such as a floating point
+        /// number for `\l_x_fp` (`variable-kind-shape`). `false` allows any text.
         pub assume_variable_kind_shape: bool = true,
-        /// `\pdffilesize` of a file of the project knows how many digits the size has
-        /// (`\file_if_exist:nTF` then takes one path). `false`: only that it is not empty.
-        /// An edit that changes the number of digits is read again from where the file was looked for.
+        /// Knows how many digits the size of a project file has, so that `\file_if_exist:nTF` takes one arm.
+        /// `false` only knows that the file is not empty.
         pub file_size_digits: bool = true,
     }
 }
@@ -2377,13 +1983,10 @@ pub struct JoinPoint {
 }
 
 area! {
-    /// `gaps:` in `satex.yaml`: what SaTeX could not follow.
     pub struct Gaps {
-        /// Append what a run could not follow to `file`.
         pub log: bool = true,
-        /// Also print it.
         pub report: bool = true,
-        /// Where the log goes. The cache directory's `gaps.ndjson` by default.
+        /// Default: `gaps.ndjson` in the cache folder.
         #[serde(serialize_with = "user_only")]
         pub file: Option<PathBuf> = None,
     }
@@ -2415,13 +2018,11 @@ pub enum StubResult {
 #[serde(rename_all = "lowercase")]
 pub enum StubKind {
     Nothing,
-    /// A box of unknown size.
     Box,
     /// Typed digits over the whole range of a TeX integer.
     Number,
     /// A dimension as text: a number and unit letters.
     Dimen,
-    /// Unknown text of any class.
     Text,
 }
 
@@ -2473,192 +2074,131 @@ pub struct Stub {
 }
 
 area! {
-    /// Settings read from `satex.yaml` ([`Config::discover`]), or the defaults
-    /// when none exists: what to load, where to look, and the [`Limits`] that
-    /// bound the run.
     pub struct Config {
-        /// The `satex.yaml` this came from, when one was read.
         #[serde(skip)]
         pub source: Option<PathBuf> = None,
-        /// These settings as they are without any project's `satex.yaml` ([`Config::users`]), where one is in effect.
+        /// These settings without any project's `satex.yaml`, where one is in effect.
         #[serde(skip)]
         pub user: Option<std::sync::Arc<Config>> = None,
-        /// The folder whose `satex.yaml` last gave a `profiles` block, where the user does not trust every folder: only
-        /// a trusted one's raises a limit.
+        /// The untrusted folder whose `satex.yaml` last gave a `profiles` block. It may not raise a limit.
         #[serde(skip)]
         pub foreign: Option<PathBuf> = None,
-        /// What a run follows from the document.
         pub load: Load = Load::default(),
         pub search_paths: Vec<PathBuf> = Vec::new(),
-        /// Fallback kpathsea search-path variables ([`PathsConfig`]). The
-        /// environment and the project's build files are tried first.
+        /// Search path fallbacks, after the environment and the project's build files.
         pub paths: PathsConfig = PathsConfig::default(),
-        /// The installation to use instead of detecting one.
         pub texlive: Texlive = Texlive::default(),
-        /// Where a run looks for the installation besides `texlive`.
         pub texmf: Texmf = Texmf::default(),
-        /// The interpreted kernel and packages kept between runs.
         pub cache: Cache = Cache::default(),
-        /// The limits on a package given as an archive.
         #[serde(serialize_with = "bound")]
         pub archive: Archive = Archive::default(),
-        /// A preamble to interpret as this project's format, the way
-        /// `mylatexformat` dumps one. Without it, a `%&` line or the build
-        /// configuration names it.
+        /// A preamble read as the project's format, as `mylatexformat` dumps one.
         #[serde(default)]
         pub preload: Option<PathBuf> = None,
-        /// TeX code read before the document's first line, as latexmk's
-        /// `-usepretex` hands the engine: `\def\draft{}` and the like.
         #[serde(default)]
         pub pretex: String = String::new(),
         #[serde(serialize_with = "bound")]
         pub limits: Limits = Limits::default(),
-        /// Effect summaries for macros satex should not follow ([`Stub`]), by name.
         pub stubs: std::collections::BTreeMap<String, Stub> = std::collections::BTreeMap::new(),
         pub plugins: PluginSwitches = PluginSwitches::default(),
-        /// Macros to expand when reporting a value, such as `today` or `jobname`.
-        /// Empty means report what the document wrote.
+        /// Macros, such as `today`, expanded when a value is reported.
         pub expand_in_reports: Vec<String> = Vec::new(),
-        /// Primitives the `primitive-tex-command` rule reports, each with the
-        /// LaTeX command to suggest instead. An empty value suggests nothing.
-        /// Entries add to what the rule already knows, or override one.
+        /// Adds to or overrides the primitives `primitive-tex-command` reports and what it suggests.
         pub latex_alternatives: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
-        /// How `$VISUAL` / `$EDITOR` is told the line of a finding, by the program's name without its extension:
-        /// its arguments, with `{file}` and `{line}`. Entries add to the editors satex knows, or override one.
+        /// Arguments for `$VISUAL` or `$EDITOR` by program name, with `{file}` and `{line}`.
         #[serde(serialize_with = "user_only")]
         pub editors: std::collections::BTreeMap<String, String> = std::collections::BTreeMap::new(),
-        /// What SaTeX could not follow.
         pub gaps: Gaps = Gaps::default(),
-        /// Where paths join, and what the run assumes.
         pub analysis: AnalysisConfig = AnalysisConfig::default(),
-        /// What `\write18` may do in this build. Unset, what the build files
-        /// ask for (a latexmk engine command, an arara `shell: yes`), else
-        /// TeX Live's `restricted`.
+        /// Unset: what the build files ask for, else `restricted`.
         pub shell_escape: Option<ShellEscape> = None,
         #[serde(default)]
         pub interaction: Interaction = Interaction::Nonstopmode,
-        /// The line typed at each prompt (`\read` from the terminal, `\typein`) in `scrollmode`
-        /// and `errorstopmode`. Empty: what is typed is unknown.
+        /// The line typed at each prompt in `scrollmode` and `errorstopmode`. Empty: unknown.
         #[serde(default)]
         pub answer: String = String::new(),
-        /// What the clock reads when the run starts ([`Clock`]).
         #[serde(default)]
         pub clock: Clock = Clock::Now,
         pub engine: Option<Engine> = None,
-        /// Which format the run starts from. Detected from the source when unset.
+        /// Detected from the source when unset.
         pub kernel: Option<crate::plugins::Kernel> = None,
         pub provider: Option<crate::plugins::Provider> = None,
         pub platform: Option<crate::plugins::Platform> = None,
         pub output: Option<crate::plugins::Output> = None,
         pub at_letter: bool = false,
-        /// Lint rule codes that never fire here, regardless of category. A
-        /// profile sets this to the rules that do not apply to its kind of
-        /// input (`unused-label` for a package, the `build-*` rules for
-        /// anything with no build of its own to check).
         #[serde(default)]
         pub lint_off: Vec<String> = vec![Code::AnalysisImprecision.to_string(), Code::AssertionProved.to_string()],
-        /// `project:` in `satex.yaml`: which files are this project's own.
         #[serde(default)]
         pub project: Project = Project::default(),
-        /// `lints:` in `satex.yaml`: what a single rule reads, under its code.
         #[serde(default)]
         pub lints: Lints = Lints::default(),
-        /// `conventions:` in `satex.yaml`: how TeX is usually written, where
-        /// the text alone does not say.
         #[serde(default)]
         pub conventions: Conventions = Conventions::default(),
-        /// The profile in force: `--profile`, `profile:` here, or
-        /// [`Profile::detect`], in that order. [`Config::apply_profile`] sets it
-        /// for every run, so it is `Some` once analysis starts. `satex --version`
-        /// and `satex query summary` show it.
+        /// Always `Some` once analysis starts ([`Config::apply_profile`]).
         #[serde(default)]
         pub profile: Option<Profile> = None,
-        /// `profiles.document`/`.package`/`.class`/`.literate`/`.plain` in
-        /// `satex.yaml`: the partial config each profile merges over the
-        /// general settings, the way [`Config::apply_profile`] applies one.
         #[serde(default)]
         pub profiles: Profiles = Profiles::default(),
-        /// Progress reporting on stderr: 1 files, 2 token counts, 3 expansions.
+        /// 1 files, 2 token counts, 3 expansions.
         #[serde(default)]
         pub verbose: u8 = 0,
         pub trace: bool = false,
-        /// Dev mode: each trace event carries the abstract state of its step.
+        /// Each trace event carries the abstract state of its step.
         #[serde(default)]
         pub trace_state: bool = false,
         /// Record no events while a package or kernel file is read.
         #[serde(default)]
         pub trace_document_only: bool = false,
-        /// Record only these lines of the main file, and what their calls do.
+        /// Lines of the main file whose steps are recorded.
         pub trace_lines: Option<(u32, u32)> = None,
-        /// Within the first traced line, skip what stands left of this column.
+        /// On the first traced line, skip what stands left of this column.
         pub trace_col: u32 = 0,
-        /// The file `trace_lines` and `trace_col` refer to, by a trailing part of
-        /// its path (`sub/a` or `a.tex`). The main file when unset.
+        /// Trailing part of the path of the file the trace range refers to.
         pub trace_file: Option<String> = None,
-        /// Within the last traced line, skip what stands right of this column.
+        /// On the last traced line, skip what stands right of this column.
         pub trace_end_col: u32 = u32::MAX,
-        /// Record only these steps of the run.
         pub trace_steps: Option<(u64, u64)> = None,
-        /// Stop the run at this one of the trace's events (its `event`), so queries see the state there.
+        /// Stops the run at this trace event, so queries see the state there.
         #[serde(default)]
         pub trace_stop: Option<u32> = None,
         pub timings: bool = false,
         pub opaque_conditionals: Vec<String> = Vec::new(),
-        /// Arms of a choice inside an expanding scan (`\edef`, `\csname`) run
-        /// as paths and join where they meet in the scan (SEMANTICS.md § 14).
-        /// Off, the command is re-run once per sequence of arms. On by default.
+        /// Arms of a choice inside `\edef` or `\csname` run as paths and join within it (SEMANTICS.md § 14). Off
+        /// reruns the command per sequence of arms.
         pub arm_joins: bool = true,
-        /// A macro call met again at a site in the state of its last time finds its vertex and
-        /// edges in one row ([`crate::analysis::graph::DependencyGraph::call`]). Off, every call
-        /// looks each of them up.
+        /// Speed only: a call met again in the same state adds its graph edges in one step
+        /// ([`crate::analysis::graph::DependencyGraph::call`]).
         pub call_rows: bool = true,
-        /// Expand a macro whose arguments lie whole and concrete in a token list by TeX's own
-        /// rules alone, without the full machine's records and termination checks (the kernel's
-        /// build only, for now). Off, every call goes through the full machine.
+        /// Speed only: expands concrete calls without the full machine's records and checks, in the kernel build.
         pub fast: bool = true,
-        /// Freed memory stays with the process for its next allocations
-        /// ([`crate::analysis::budget::keep_freed`]). Off, and always in the editor server and the playground, it goes back to the system after a delay.
+        /// Speed only: freed memory stays with the process. Always off in the editor server and playground.
         pub keep_freed: bool = true,
         pub record_arguments: bool = false,
-        /// How the files a run reads map to TeX Live packages, for the
-        /// dependency file depp writes.
+        /// For the dependency file depp writes.
         pub depp: crate::plugins::depp::DeppConfig = Default::default(),
-        /// Which comments are magic: `% !TeX`, `% arara:` and the rest.
         pub magic: crate::plugins::magic::MagicConfig = Default::default(),
-        /// The bibliography backend assumed where the document names none.
         pub bib: crate::plugins::bib::BibConfig = Default::default(),
-        /// Whether and how far `\directlua` code runs.
         pub lua: crate::plugins::lua::run::LuaConfig = Default::default(),
-        /// How `satex lsp` listens and re-analyzes.
         #[serde(default)]
         pub lsp: LspConfig = LspConfig::default(),
-        /// A run's findings while it goes on.
         #[serde(default)]
         pub stream: StreamConfig = StreamConfig::default(),
-        /// What `satex compile` runs and shows.
         #[serde(default)]
         pub compile: CompileConfig = CompileConfig::default(),
-        /// How `--watch` waits for an edit.
         #[serde(default)]
         pub watch: WatchConfig = WatchConfig::default(),
-        /// Where package documentation is looked for and which conventions are read.
         #[serde(default)]
         pub docs: DocsConfig = DocsConfig::default(),
-        /// What `satex slice` leaves out.
         #[serde(default)]
         pub slice: SliceConfig = SliceConfig::default(),
-        /// Where `satex new` gets provider files, and what an imported archive may hold.
         #[serde(default)]
         pub templates: TemplatesConfig = TemplatesConfig::default(),
-        /// Where `satex query updates` learns of new releases and gets them.
         #[serde(default)]
         pub updates: UpdatesConfig = UpdatesConfig::default(),
-        /// What `satex query clones` reads and reports of the code packages share.
         #[serde(default)]
         pub package_clones: PackageClones = PackageClones::default(),
         #[serde(default)]
         pub playground: PlaygroundConfig = PlaygroundConfig::default(),
-        /// The editor features each type plugin adds.
         #[serde(default)]
         pub type_plugins: TypePlugins = TypePlugins::default(),
         pub l3build: L3buildConfig = L3buildConfig::default(),
@@ -2672,7 +2212,6 @@ pub const OUTPUT_ONLY: [&str; 6] =
     ["verbose", "timings", "cache.dir", "cache.keep_versions", "cache.background", "limits.cache_size"];
 
 impl Config {
-    /// What the analysis of a document depends on: the settings without [`OUTPUT_ONLY`].
     pub fn analysis_key(&self) -> String {
         let mut value = serde_json::to_value(self).unwrap_or_default();
         for name in OUTPUT_ONLY {
@@ -2716,15 +2255,11 @@ pub fn program_name(program: &str) -> String {
 }
 
 impl Engine {
-    /// The program that starts this engine with the LaTeX format, which is
-    /// also latexmk's setting for it (latexmk manual, "$pdflatex").
-    /// The engine a program name drives: `lualatex` is LuaTeX with the LaTeX
-    /// format, and a magic comment names the program.
+    /// The engine a program name drives, such as LuaTeX for `lualatex`.
     pub fn from_program(program: &str) -> Option<Engine> {
         Self::named(program).map(|(_, engine)| engine)
     }
 
-    /// The program of [`Self::PROGRAMS`] that `program` names, whatever folder it is given with.
     pub fn named(program: &str) -> Option<(&'static str, Engine)> {
         let name = program_name(program);
         Self::PROGRAMS.iter().find(|(p, _)| *p == name).copied()
@@ -2738,7 +2273,6 @@ impl Engine {
     /// [`crate::plugins::Kernel`].
     pub const PROGRAMS: [(&'static str, Engine); engines::PROGRAMS.len()] = engines::PROGRAMS;
 
-    /// The names of [`Self::PROGRAMS`].
     pub const NAMES: &'static [&'static str] = &{
         let mut names = [""; Self::PROGRAMS.len()];
         let mut i = 0;
@@ -2769,8 +2303,7 @@ impl Engine {
         self.includes(&engines::UPTEX)
     }
 
-    /// The program that starts this engine with the LaTeX format, which is
-    /// also latexmk's setting for it (latexmk manual, "$pdflatex").
+    /// The program that starts this engine with the LaTeX format (latexmk manual, "$pdflatex").
     pub fn program(self) -> &'static str {
         self.props().format.program
     }
@@ -2822,13 +2355,7 @@ impl Engine {
 pub use crate::text::Encoding;
 
 named_enum! {
-    /// Which kind of input a run analyzes, and so which `profiles.*` block in `satex.yaml` its
-    /// defaults come from: `document` (the default), `package` (`.sty`, and a `.dtx`/`.fdd` without
-    /// `\ProvidesClass`), `class` (`.cls`, or a `.dtx`/`.fdd` with it), `literate` (`.ins`), `test` (an
-    /// l3build test, `.lvt`/`.pvt`) or `plain` (plain TeX, no LaTeX). Chosen from the input's extension and,
-    /// where that says nothing, what its code starts with ([`Profile::detect`]). `--profile NAME` and
-    /// `profile:` in `satex.yaml` override the choice. A file the run reaches gets the rules of its own
-    /// kind too ([`Config::off_in_file`]).
+    /// The kind of input a run analyzes. It selects the `profiles.*` block of `satex.yaml` ([`Profile::detect`]).
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
     #[serde(rename_all = "lowercase")]
     pub enum Profile {
@@ -2842,7 +2369,6 @@ named_enum! {
 }
 
 impl Load {
-    /// Whether `path` ends in one of [`Load::tex_extensions`]: the prefilter of a scan.
     pub fn may_be_source(&self, path: &Path) -> bool {
         let known = |e: &std::ffi::OsStr| self.tex_extensions.iter().any(|k| e.eq_ignore_ascii_case(k.as_str()));
         path.extension().is_some_and(known)
@@ -2868,17 +2394,13 @@ impl Profile {
         }
     }
 
-    /// The profile `path`/`source` implies: by [`Self::of_name`], else by what the code starts with
-    /// (`\ProvidesClass`/`\ProvidesPackage` or `\documentclass`/`\documentstyle` at the first
-    /// substantial line), else `document` if `\documentclass` or `\begin{document}` appears anywhere
-    /// in the code, else `plain`. Comments are no code: a note naming `\documentclass` makes nothing a
-    /// document. `\begin` counts because plain TeX has no environments, so a file that opens one is
-    /// LaTeX even when an `\input` file holds its `\documentclass`.
+    /// The profile by [`Self::of_name`], else by the code: what its first substantial line declares, else
+    /// `document` if `\documentclass` or `\begin{document}` appears outside comments, else `plain`. `\begin`
+    /// counts, as a file with environments is LaTeX even if an `\input` file holds its `\documentclass`.
     pub fn detect(path: Option<&Path>, source: &str) -> Profile {
         Self::of_name(path).unwrap_or_else(|| Self::of_code(source))
     }
 
-    /// [`Self::detect`] by the code alone.
     pub fn of_code(source: &str) -> Profile {
         // a `filecontents` body is another file: a document may carry its own package above `\documentclass`
         let lines = || {
@@ -2915,7 +2437,6 @@ impl Profile {
     }
 }
 
-/// `line` up to its first `%` that is not escaped as `\%`.
 fn uncommented(line: &str) -> &str {
     let bytes = line.as_bytes();
     let mut escaped = false;
@@ -2929,9 +2450,7 @@ fn uncommented(line: &str) -> &str {
     line
 }
 
-/// `profiles:` in `satex.yaml`: the partial config each [`Profile`] merges
-/// over the general settings, the same way `merge_value` merges a layer.
-/// An empty (or absent) block changes nothing.
+/// `profiles:` in `satex.yaml`: merged over the general settings like any layer.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Profiles {
@@ -3002,21 +2521,15 @@ named_enum! {
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize, Default)]
     #[serde(rename_all = "lowercase")]
     pub enum FailOn {
-        /// An error finding.
         #[default]
         Error => "error",
-        /// A warning or an error finding.
         Warning => "warning",
-        /// An error finding, or a run that did not read the whole document.
         Incomplete => "incomplete",
-        /// Nothing: exit 0 whatever the run found.
         Never => "never",
     }
 }
 
-/// `lints:` in `satex.yaml`: what one rule reads, under its own code. A rule's options are spelled as every
-/// other setting, with `_` ([`spell_options`] reads the `-` some had).
-/// `lint_off`, which every rule obeys, stays a general setting.
+/// `lints:` in `satex.yaml`. Options are spelled with `_` ([`spell_options`] still reads `-`).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields, rename_all = "kebab-case")]
 pub struct Lints {
@@ -3055,33 +2568,33 @@ pub struct Lints {
     pub early: Early,
 }
 
-/// `lints.early:` in `satex.yaml`: the rules that need no run report first, on a sketch of the
-/// document, and the run then confirms or retracts each finding. The sketch reads the names below
-/// with their standard meaning (assumption `early-standard-names`).
+/// `lints.early:` in `satex.yaml`: the names the early rules take with their standard meaning (assumption
+/// `early-standard-names`).
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Early {
-    /// Whether `satex lint` and the editor show these findings before the run ends.
+    /// Shows the findings of rules that need no run before the run ends.
     pub enabled: bool,
-    /// Commands, without the backslash, assumed to read the file their braced argument names.
+    /// Commands, without backslash, that read the file named in their argument. Add your own `\input` wrappers to
+    /// this and the lists below.
     pub inputs: Vec<String>,
-    /// Environments assumed to read their bodies verbatim.
+    /// Environments whose body is verbatim.
     pub verbatim: Vec<String>,
-    /// Commands assumed to read verbatim up to their delimiter, as `\verb` does.
+    /// Commands that read verbatim text up to a delimiter, as `\verb` does.
     pub inline_verbatim: Vec<String>,
-    /// Commands assumed to define the label their argument names.
+    /// Commands that define a label.
     pub labels: Vec<String>,
-    /// Commands assumed to refer to the labels their argument lists.
+    /// Commands that refer to labels.
     pub references: Vec<String>,
-    /// Commands assumed to cite the bibliography keys their argument lists.
+    /// Commands that cite bibliography keys.
     pub citations: Vec<String>,
-    /// Commands assumed to name the bibliography databases their argument lists.
+    /// Commands that name a bibliography file.
     pub bibliographies: Vec<String>,
-    /// Commands assumed to load the packages their argument lists, options in brackets before it.
+    /// Commands that load packages.
     pub packages: Vec<String>,
-    /// Commands assumed to include the graphic file their argument names, as graphicx's.
+    /// Commands that include a graphics file.
     pub graphics: Vec<String>,
-    /// The extensions graphics tries for a name given without one, as `\Gin@extensions` lists them.
+    /// Extensions tried for a graphics file named without one.
     pub graphic_extensions: Vec<String>,
 }
 
@@ -3103,7 +2616,6 @@ impl Default for Early {
     }
 }
 
-/// `lints.links:` in `satex.yaml`: how the link rules read and check URLs and DOIs.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct LinkRules {
@@ -3174,7 +2686,6 @@ pub struct QuietArguments {
     pub commands: Vec<String>,
 }
 
-/// `lints.foreign-read:` in `satex.yaml`: what a document may read outside its project unreported.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct ForeignRead {
@@ -3192,7 +2703,6 @@ impl Default for ForeignRead {
     }
 }
 
-/// `lints.runnable-write:` in `satex.yaml`: the files some program runs as code.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct RunnableWrite {
@@ -3217,42 +2727,39 @@ impl Default for RunnableWrite {
 }
 
 area! {
-    /// `lints.clones:` in `satex.yaml`: which repeated blocks of the source are worth a macro.
     pub struct Clones {
-        /// Whether the rule looks for clones at all.
+        /// Whether the rule looks for repeated blocks at all.
         pub enabled: bool = true,
-        /// Tokens a clone must share, its differing values not counted.
+        /// Tokens two blocks must share, not counting the values that differ. Raise it to see only long
+        /// repetitions.
         pub min_tokens: usize = 40,
-        /// Source lines a clone must span.
+        /// Source lines a repeated block must have.
         pub min_lines: usize = 1,
-        /// The share of matching tokens two near-identical blocks need. 1 finds
-        /// only blocks that differ in their values.
+        /// Share of tokens that must match. 1 finds only blocks that differ in nothing but values.
         pub similarity: f64 = 0.85,
-        /// The most holes a macro the fix writes may take. TeX allows 9.
+        /// Most arguments of a suggested macro. TeX allows 9.
         pub max_parameters: usize = 9,
-        /// The share of a clone its differing values may take, so paragraphs and
-        /// lists of items are no clones.
+        /// Largest share of a block that may differ, so that two paragraphs or lists with different text do not
+        /// count.
         pub max_value_share: f64 = 0.5,
-        /// Regexes on environment names whose bodies are never read for clones.
+        /// Regexes on names of environments that are not searched.
         pub ignore: Vec<String> = Vec::new(),
-        /// Where to look: `body`, `preamble` or `both`.
+        /// Where to search: `body`, `preamble` or `both`.
         pub scope: CloneScope = CloneScope::Both,
-        /// How many places a block must stand at.
+        /// How often a block must appear.
         pub min_occurrences: usize = 2,
-        /// Tokens of a window whose hash finds candidates: smaller finds shorter clones.
+        /// Tokens that must match exactly to compare two places. Lower it to find shorter blocks.
         pub seed: usize = 8,
-        /// How many later places with the same window one place is compared with.
+        /// Later places each place is compared with.
         pub partners: usize = 32,
-        /// Characters a macro must save to be worth it: the shared text each
-        /// further place drops, less `parameter-cost` per argument at every call.
+        /// Characters a macro must save to be suggested. The repeated text counts as saved, each argument costs
+        /// `parameter_cost` per call.
         pub min_saved: usize = 20,
-        /// Characters one argument costs at a call: its braces, its value's
-        /// reading, the reader's lookup of what it means.
+        /// Characters one argument costs at each call.
         pub parameter_cost: usize = 12,
     }
 }
 
-/// Which part of the document [`Clones`] reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CloneScope {
@@ -3262,7 +2769,6 @@ pub enum CloneScope {
 }
 
 area! {
-    /// `lints.table-rules:` in `satex.yaml`.
     pub struct TableRules {
         /// Rows with text, header included, a table needs for its rules to matter.
         pub rows: usize = 3,
@@ -3270,7 +2776,7 @@ area! {
 }
 
 area! {
-    /// `lints.low-contrast-color:` in `satex.yaml`: WCAG 2's contrast minimum (success criterion 1.4.3).
+    /// WCAG 2's contrast minimum (success criterion 1.4.3).
     pub struct LowContrastColor {
         /// The contrast ratio text needs against its background.
         pub ratio: f64 = 4.5,
@@ -3284,7 +2790,7 @@ area! {
 }
 
 area! {
-    /// `lints.indistinct-colors:` in `satex.yaml`: CIELAB distances (CIE76, Delta E).
+    /// CIELAB distances (CIE76, Delta E).
     pub struct IndistinctColors {
         /// Two colors closer than this under a simulated color vision deficiency look alike.
         pub below: f64 = 15.0,
@@ -3294,7 +2800,6 @@ area! {
 }
 
 area! {
-    /// `lints.spelled-out-macro:` in `satex.yaml`.
     pub struct SpelledOutMacro {
         /// When a typed word is the command's word ([`crate::util::equiv::Level`]).
         pub equivalence: crate::util::equiv::Level = crate::util::equiv::Level::Glyphs,
@@ -3304,7 +2809,6 @@ area! {
 }
 
 area! {
-    /// `lints.ignored-request:` in `satex.yaml`.
     pub struct IgnoredRequest {
         /// Regular expressions on the text of a warning, its lines joined: LaTeX, a class or a package says
         /// there that it does not do what was asked.
@@ -3321,7 +2825,6 @@ area! {
 }
 
 area! {
-    /// `lints.itemize-numbered:` in `satex.yaml`.
     pub struct ItemizeNumbered {
         /// Items a list needs for its hand-written numbers to matter.
         pub items: usize = 2,
@@ -3329,7 +2832,6 @@ area! {
 }
 
 area! {
-    /// `lints.itemize-described:` in `satex.yaml`.
     pub struct ItemizeDescribed {
         /// Items a list needs to read as a description.
         pub items: usize = 2,
@@ -3339,7 +2841,6 @@ area! {
 }
 
 area! {
-    /// `lints.count-mismatch:` in `satex.yaml`.
     pub struct CountMismatch {
         /// The number words from two up, per language.
         pub numbers: BTreeMap<String, Vec<String>> = BTreeMap::from([
@@ -3359,7 +2860,6 @@ area! {
 }
 
 area! {
-    /// `lints.hand-set-ordinal:` in `satex.yaml`.
     pub struct HandSetOrdinal {
         /// The `\languagename`s whose ordinals end in `st`, `nd`, `rd` and `th`.
         pub languages: Vec<String> = words(ENGLISH),
@@ -3367,24 +2867,20 @@ area! {
 }
 
 area! {
-    /// `lints.footnote-before-punctuation:` in `satex.yaml`.
     pub struct FootnoteBeforePunctuation {
         /// The `\languagename`s that set a footnote's mark after the punctuation.
         pub languages: Vec<String> = words(ENGLISH),
     }
 }
 
-/// babel's names of English.
 const ENGLISH: &str = "english american british USenglish UKenglish canadian australian newzealand";
 
-/// `lints.package-successor:` in `satex.yaml`: packages a successor continues.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PackageSuccessor {
     pub successors: Vec<Successor>,
 }
 
-/// One package, the package that continues it, and what moving changes.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Successor {
@@ -3653,9 +3149,6 @@ impl Default for PackageSuccessor {
 }
 
 area! {
-    /// `lints.build-cost:` in `satex.yaml`: when a part of the build is worth
-    /// a format (`preamble-cost`), `\includeonly` (`includeonly-available`) or another image
-    /// (`transparent-image`).
     pub struct BuildCost {
         /// Tokens below which a part reads in well under a second.
         pub tokens: u64 = 2_000_000,
@@ -3670,21 +3163,18 @@ area! {
 }
 
 impl BuildCost {
-    /// Whether `part` of `total` tokens is worth saving.
     pub fn costly(&self, part: u64, total: u64) -> bool {
         part >= self.tokens && part as f64 >= self.share * total as f64
     }
 }
 
 area! {
-    /// `lints.microtype-available:` in `satex.yaml`.
     pub struct MicrotypeAvailable {
         /// Characters of justified paragraph text the body must set: about a page.
         pub characters: u64 = 2500,
     }
 }
 
-/// `lints.sentence-capital:` in `satex.yaml`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SentenceCapital {
@@ -3705,7 +3195,6 @@ impl Default for SentenceCapital {
 }
 
 area! {
-    /// `lints.abbreviation-space:` in `satex.yaml`.
     pub struct AbbreviationSpace {
         /// The `\languagename`s that put a thin space inside `z. B.`
         pub languages: Vec<String> = words("german ngerman austrian naustrian swissgerman nswissgerman"),
@@ -3713,84 +3202,62 @@ area! {
 }
 
 area! {
-    /// `lints.ellipsis-dots:` in `satex.yaml`.
     pub struct EllipsisDots {
         /// chktex's `CenterDots`: what an ellipsis stands between when `\cdots` belongs.
         pub center: String = "=+-<>".into(),
     }
 }
 
-/// `lints.user-pattern:` in `satex.yaml`: chktex's `UserWarn` (warning 20)
-/// and `UserWarnRegex` (warning 44). Both empty, so the rule is silent
-/// until the project fills one in.
+/// chktex's `UserWarn` (warning 20) and `UserWarnRegex` (warning 44).
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct UserPattern {
-    /// Literal strings reported wherever the document's own text has them, as chktex's `UserWarn`.
+    /// Texts to report wherever your document has them, such as words you want to avoid.
     pub patterns: Vec<String>,
-    /// Regular expressions reported the same way, as chktex's `UserWarnRegex`.
+    /// Regular expressions to report in the same way.
     pub regexes: Vec<String>,
 }
 
 area! {
-    /// `lints.comment-marker:` in `satex.yaml`: the markers in a comment worth
-    /// a finding.
     pub struct CommentMarker {
-        /// The markers in a comment worth a finding. This is satex's
-        /// reading of chktex's warning 22, which prints every comment.
+        /// Words in a comment that are reported. Add your own, such as `CHECK`.
         pub markers: Vec<String> = ["TODO", "FIXME", "XXX", "HACK"].iter().map(|m| (*m).to_string()).collect(),
     }
 }
 
 area! {
-    /// `lints.wrong-dash:` in `satex.yaml`: how many hyphens in a row are
-    /// right in each context, as chktex's `HyphDash`, `NumDash` and `WordDash`
-    /// set them, and the spellings to leave alone (`DashExcpt`).
+    /// chktex's `HyphDash`, `NumDash`, `WordDash` and `DashExcpt`.
     pub struct WrongDash {
-        /// How many hyphens in a row belong between letters, as chktex's
-        /// `HyphDash`. The first entry is what a fix writes.
+        /// Allowed hyphens in a row between letters. A fix writes the first one.
         pub letters: Vec<usize> = vec![1, 3],
-        /// How many belong between two words that each start with a capital: a compound (`Baden-Baden`), or an en-dash
-        /// for a route or a pair of names (`Berlin--Hamburg`).
+        /// Allowed between two capitalized words, as in `Baden-Baden` or `Berlin--Hamburg`.
         pub names: Vec<usize> = vec![1, 2, 3],
-        /// How many belong between numbers, as chktex's `NumDash`. Hyphens
-        /// inside an identifier such as an ISBN or a date (another hyphen,
-        /// a letter or a `/` in the same word) are left alone.
+        /// Allowed between numbers. ISBNs, dates and other identifiers are left alone.
         pub digits: Vec<usize> = vec![2],
-        /// How many belong between spaces, as chktex's `WordDash`. Two is
-        /// Bringhurst's spaced en-dash.
+        /// Allowed between spaces.
         pub words: Vec<usize> = vec![3, 2],
-        /// Whole spellings to leave alone, as chktex's `DashExcpt`.
+        /// Spellings that are never reported. Add names that need an unusual dash.
         pub except: Vec<String> = vec!["Birch--Swinnerton-Dyer".to_string()],
     }
 }
 
 area! {
-    /// `lints.unused-definition:` in `satex.yaml`.
     pub struct UnusedDefinition {
-        /// Whether the rule also reports a name that is not `private`. The
-        /// package and class profiles turn it off, since such a name is the
-        /// package's public interface, and the caller, not this run, is the one
-        /// to use it.
+        /// Also reports unused names that are not `private`. The package and class profiles turn it off, as such
+        /// names are for the users of the package.
         pub report_public: bool = true,
-        /// Regexes on the name (no backslash) of what is private: an `@`
-        /// (source2e `classes.dtx`), expl3's `__` (interface3, "The naming
-        /// scheme": `\__module_function:n`, `\l__module_name_tl`). A public
-        /// expl3 function (`\module_function:n`) is other packages' interface.
+        /// Regexes, on the name without backslash, for names only your own code uses: those with `@`, or with
+        /// expl3's `__`.
         pub private: Vec<String> = vec!["@".into(), "__".into()],
-        /// Regexes on the name as written (`\\my@hook`). A match is never reported.
+        /// Regexes on the name as written, such as `\\my@hook`, for definitions that are never reported.
         pub ignore: Vec<String> = Vec::new(),
-        /// Whether the rule also reports a pgf key nothing uses. Off by
-        /// default, since the user sets keys.
+        /// Also reports unused pgf keys. Off, since keys are usually there for the user of a package to set.
         pub pgf_keys: bool = false,
     }
 }
 
-/// `paths:` in `satex.yaml`: the fallback value of each kpathsea search-path
-/// variable ([`crate::project::paths::VARIABLES`]), used when neither the process
-/// environment nor the project's `latexmkrc`/Makefile sets it. Each is a
-/// list of directories in kpathsea path syntax (a trailing `//` recurses),
-/// overridable with `--set paths.texinputs=[…]`.
+/// `paths:` in `satex.yaml`: used when neither the environment nor `latexmkrc` or the Makefile sets the variable.
+/// Lists in kpathsea syntax, a trailing `//` recurses.
 #[derive(Clone, Debug, Deserialize, Serialize, Default)]
 #[serde(default, deny_unknown_fields)]
 pub struct PathsConfig {
@@ -3805,9 +3272,6 @@ pub struct PathsConfig {
 }
 
 impl PathsConfig {
-    /// This config's fallback list for the kpathsea variable named
-    /// `variable` (`"TEXINPUTS"`, …), or an empty slice when it is not one
-    /// satex tracks.
     pub fn get(&self, variable: &str) -> &[String] {
         match variable {
             "TEXINPUTS" => &self.texinputs,
@@ -3823,39 +3287,27 @@ impl PathsConfig {
 pub const FILE_NAME: &str = "satex.yaml";
 
 area! {
-    /// `project:` in `satex.yaml`: where the project ends, and which of the
-    /// files it reads are someone else's.
     pub struct Project {
-        /// Globs of files satex still reads and analyzes, so their macros,
-        /// counters and labels count, but reports only the errors that stop
-        /// the build in and offers no fixes for, such as
-        /// `["_config/**", "*.cls"]`. Each glob is
-        /// relative to the `satex.yaml` that sets it, and `*` crosses
-        /// directories.
+        /// Files you cannot or do not want to change, as globs such as `["_config/**", "*.cls"]`. Their macros and
+        /// labels still count, but only errors that stop the build are reported there, without fixes. A glob is
+        /// relative to the `satex.yaml` that sets it and `*` also matches `/`.
         pub frozen: Vec<String> = Vec::new(),
-        /// Whether the files of every git repository other than the main
-        /// file's, such as a submodule or a nested clone, are frozen too. A
-        /// file belongs to the repository of its nearest directory with a
-        /// `.git` in it. Such code is someone else's, and the document only
-        /// uses it.
+        /// Treats files of other git repositories, such as submodules, like `frozen` ones. Turn it off if you want
+        /// findings there.
         pub freeze_other_repositories: bool = true,
-        /// Whether the `satex.yaml` files above this one and the global one
-        /// are ignored, like `root = true` in `.editorconfig`. `--config` and
-        /// `--set` still apply.
+        /// Ignores the global `satex.yaml` and those in folders above this one, like `root = true` in
+        /// `.editorconfig`. `--config` and `--set` still apply.
         pub ignore_other_configs: bool = false,
-        /// The root document, relative to the project directory: what a run starts
-        /// from when none is named, over a `% !TeX root` line and every guess.
+        /// The main document, relative to the project folder, used when you name none. Set it when SaTeX picks the
+        /// wrong one. It wins over `% !TeX root`.
         pub root: Option<PathBuf> = None,
-        /// How many folder levels below the project directory are searched for documents,
-        /// inputs and bibliographies. `satex query project` lists the folders left out.
+        /// Folder levels searched for documents, inputs and bibliographies. Raise it for deeply nested projects.
+        /// `satex query project` lists what was left out.
         pub depth: usize = 8,
     }
 }
 
-/// Flat keys `satex.yaml` used before they were grouped into a block, and
-/// where each now lives. Read for one release still, with a warning on
-/// stderr; `--set` accepts the old dotted name the same way
-/// ([`migrate_set_path`]).
+/// Flat keys from before the settings were grouped, with where each lives now. Still read, with a warning.
 const LEGACY_KEYS: &[(&str, &[&str])] = &[
     ("load_packages", &["load", "packages"]),
     ("load_classes", &["load", "classes"]),
@@ -3878,9 +3330,7 @@ const LEGACY_KEYS: &[(&str, &[&str])] = &[
     ("clones", &["package_clones"]),
 ];
 
-/// Rewrites every legacy key [`LEGACY_KEYS`] names, and the old `cache: <bool>` switch (now
-/// `cache.enabled`), into its new nested place in a raw YAML mapping from `context` (a file
-/// path, or `--set`), before it becomes a [`Config`]. A key already spelled the new way stays.
+/// Moves legacy keys, and the old `cache: <bool>` switch, to their new place. `context` names the file or `--set`.
 fn migrate_legacy(value: &mut serde_yaml_ng::Value, context: &str) {
     use serde_yaml_ng::Value;
     let Value::Mapping(map) = value else { return };
@@ -3906,8 +3356,7 @@ fn migrate_legacy(value: &mut serde_yaml_ng::Value, context: &str) {
     spell_options(map, context);
 }
 
-/// One spelling for the options of each rule under `lints`: `_`, as in every other setting. Nine were
-/// written with `-` (`lints.links.cache-days`), which still reads, with a warning. Rule codes keep theirs.
+/// Turns `-` into `_` in rule options under `lints`, with a warning. Rule codes keep theirs.
 fn spell_options(map: &mut serde_yaml_ng::Mapping, context: &str) {
     use serde_yaml_ng::Value;
     let Some(Value::Mapping(rules)) = map.get_mut("lints") else { return };
@@ -4049,7 +3498,6 @@ fn on_one_stack<R>(run: impl FnOnce(usize) -> R) -> R {
     run(base)
 }
 
-/// Where the stack is now: the address of a local.
 #[inline(always)]
 pub fn stack_here() -> usize {
     let marker = 0u8;
@@ -4057,9 +3505,8 @@ pub fn stack_here() -> usize {
 }
 
 impl Limits {
-    /// The limits the kernel is read under: the machine's bounds (time, memory, steps, nesting)
-    /// as set, since a kernel one of them cuts is never kept, the rest at the default. A kernel
-    /// read less exactly gains the document nothing.
+    /// The kernel is read under the machine's bounds (time, memory, steps, nesting) as set, since a kernel they cut
+    /// is never kept. The rest stays at the default, as reading the kernel less exactly gains nothing.
     fn of_kernel(self) -> Limits {
         Limits {
             steps: self.steps,
@@ -4290,18 +3737,15 @@ impl Config {
         Ok(())
     }
 
-    /// The settings by the user's word alone: the built-in ones, the user's own config, `--config` and `--set`.
     pub fn users(&self) -> &Config {
         self.user.as_deref().unwrap_or(self)
     }
 
-    /// The settings that let a run take more than `most` does, by their [`bounds`].
     pub fn raised(&self, most: &Config) -> Vec<&'static str> {
         let tree = |cfg: &Config| serde_yaml_ng::to_value(cfg).unwrap_or_default();
         past(&tree(self), &tree(most)).into_iter().map(|(key, _)| key).collect()
     }
 
-    /// The setting at the dotted `key`, as `satex.yaml` spells it.
     pub fn text(&self, key: &str) -> String {
         let tree = serde_yaml_ng::to_value(self).unwrap_or_default();
         key.split('.').try_fold(&tree, |v, k| v.get(k)).map(spelled).unwrap_or_default()
@@ -4336,7 +3780,6 @@ impl Config {
         self.replace(held);
     }
 
-    /// Takes the settings of `new` and keeps where they came from.
     fn replace(&mut self, new: Config) {
         *self = Config { source: self.source.take(), user: self.user.take(), foreign: self.foreign.take(), ..new };
     }
@@ -4351,12 +3794,10 @@ impl Config {
         ancestor_configs(dir).into_iter().chain(global_config_file()).collect()
     }
 
-    /// [`Config::discover_layers`]'s config alone.
     pub fn discover(dir: &Path) -> Config {
         Self::discover_layers(dir).0
     }
 
-    /// The built-in defaults and the user's own config alone.
     pub fn own() -> Config {
         let mut value = serde_yaml_ng::to_value(Config::default()).unwrap_or(serde_yaml_ng::Value::Null);
         if let Some(global) = global_config_file().filter(|p| p.is_file()) {
@@ -4460,7 +3901,6 @@ impl Config {
     /// `discover_layers` finds on its own, a file named this way is meant
     /// to exist: `Err` when it cannot be read or does not fit `Config`.
     pub fn merge(&mut self, path: &Path) -> Result<(), String> {
-        // only a file that cannot be read fails: its contents are read as a discovered layer's are
         std::fs::metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
         if path.is_dir() {
             return Err(format!("{}: a folder, not a config file", path.display()));
@@ -4474,7 +3914,6 @@ impl Config {
     }
 }
 
-/// The config file of `dir` and of each directory above it, innermost first.
 fn ancestor_configs(dir: &Path) -> Vec<PathBuf> {
     // `.` has no ancestors: a bare file name's directory walks up from where it is.
     let dir = std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf());
@@ -4485,10 +3924,7 @@ fn ancestor_configs(dir: &Path) -> Vec<PathBuf> {
 /// developer's.
 pub static USER_CONFIG: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
-/// The user's own config, read after the built-in defaults and before any
-/// project `satex.yaml` (`dirs::config_dir`: `$XDG_CONFIG_HOME` or
-/// `~/.config` on Linux, `~/Library/Application Support` on macOS,
-/// `%APPDATA%` on Windows).
+/// Read after the built-in defaults and before any project `satex.yaml`.
 pub fn global_config_file() -> Option<PathBuf> {
     if cfg!(test) || USER_CONFIG.get().is_some() {
         return USER_CONFIG.get().cloned();
@@ -4519,7 +3955,6 @@ fn anchor_frozen(value: &mut serde_yaml_ng::Value, path: &Path) {
     }
 }
 
-/// A notice about a config or build file, said once per process: each run reads the files again.
 pub fn warn(notice: String) {
     WARNED.with_borrow_mut(|w| w.iter_mut().for_each(|w| w.push(notice.clone())));
     static SAID: std::sync::Mutex<Option<std::collections::HashSet<String>>> = std::sync::Mutex::new(None);
@@ -4563,8 +3998,7 @@ pub fn user_only<T: Serialize, S: serde::Serializer>(value: &T, serializer: S) -
     if MARKING.get() { serializer.serialize_str(USER_ONLY) } else { value.serialize(serializer) }
 }
 
-/// A size as the user reads it ("45.4 MiB") where that reads back as the same bytes, else as exact bytes. The shortened form
-/// alone rounded a bound by up to 52 kB each time a configuration went through text, so a copy pruned to another bound.
+/// Writes a size as `45.4 MiB` only if that reads back as the same bytes, so a bound survives a round trip.
 pub fn exact_size<S: serde::Serializer>(size: &bytesize::ByteSize, serializer: S) -> Result<S::Ok, S::Error> {
     if !serializer.is_human_readable() {
         return size.serialize(serializer);
@@ -4576,7 +4010,6 @@ pub fn exact_size<S: serde::Serializer>(size: &bytesize::ByteSize, serializer: S
     }
 }
 
-/// [`user_only`] for a size ([`exact_size`]).
 pub fn user_size<S: serde::Serializer>(size: &bytesize::ByteSize, serializer: S) -> Result<S::Ok, S::Error> {
     if MARKING.get() { serializer.serialize_str(USER_ONLY) } else { exact_size(size, serializer) }
 }
@@ -4600,29 +4033,24 @@ pub fn bound<T: Serialize, S: serde::Serializer>(value: &T, serializer: S) -> Re
     tree.serialize(serializer)
 }
 
-/// [`bound`] for one that 0 lifts.
 pub fn bound_or_none<T: Serialize, S: serde::Serializer>(value: &T, serializer: S) -> Result<S::Ok, S::Error> {
     if MARKING.get() { serializer.serialize_str(BOUND_OR_NONE) } else { value.serialize(serializer) }
 }
 
-/// [`bound_or_none`] for a size ([`exact_size`]).
 pub fn size_or_none<S: serde::Serializer>(size: &bytesize::ByteSize, serializer: S) -> Result<S::Ok, S::Error> {
     if MARKING.get() { serializer.serialize_str(BOUND_OR_NONE) } else { exact_size(size, serializer) }
 }
 
-/// The dotted path of every setting whose mark `takes` takes.
 fn marked<T>(takes: impl Fn(String, &str) -> Option<T>) -> Vec<T> {
     let (keys, _) = crate::util::slot::within(&MARKING, true, keys);
     keys.into_iter().filter_map(|(key, v)| takes(key, v.as_str()?)).collect()
 }
 
-/// The dotted path of every setting marked [`user_only`].
 pub fn user_keys() -> &'static [String] {
     static KEYS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     KEYS.get_or_init(|| marked(|key, mark| (mark == USER_ONLY).then_some(key)))
 }
 
-/// The dotted path of every setting marked [`bound`], and whether 0 lifts it.
 pub fn bounds() -> &'static [(String, bool)] {
     static KEYS: std::sync::OnceLock<Vec<(String, bool)>> = std::sync::OnceLock::new();
     KEYS.get_or_init(|| marked(|key, mark| [BOUND, BOUND_OR_NONE].contains(&mark).then(|| (key, mark != BOUND))))
@@ -4657,7 +4085,6 @@ pub fn user_key(path: &str) -> bool {
     user_keys().iter().any(|key| within(&path, key) || within(key, &path))
 }
 
-/// Whether the dotted path `inner` is `outer` or below it.
 fn within(outer: &str, inner: &str) -> bool {
     inner.strip_prefix(outer).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
@@ -4838,7 +4265,6 @@ fn walk(value: &serde_yaml_ng::Value, at: &mut Vec<String>, visit: &mut impl FnM
     }
 }
 
-/// The paths of the mappings in `value` that hold the key `name`.
 fn key_paths(value: &serde_yaml_ng::Value, name: &str) -> Vec<Vec<String>> {
     let mut found = Vec::new();
     walk(value, &mut Vec::new(), &mut |_, at| {
@@ -4849,7 +4275,6 @@ fn key_paths(value: &serde_yaml_ng::Value, name: &str) -> Vec<Vec<String>> {
     found
 }
 
-/// The paths of the settings in `value`: every value that is not itself a mapping.
 fn leaf_paths(value: &serde_yaml_ng::Value) -> Vec<Vec<String>> {
     let mut found = Vec::new();
     walk(value, &mut Vec::new(), &mut |v, at| {
@@ -4911,7 +4336,6 @@ pub fn names_file(path: &str, name: &str) -> bool {
     path.ends_with(name) || path.ends_with(format!("{name}.tex"))
 }
 
-/// Every dotted key path `satex.yaml` takes, with its default, read off the defaults.
 pub fn keys() -> serde_json::Map<String, serde_json::Value> {
     fn walk(prefix: &str, v: &serde_json::Value, out: &mut serde_json::Map<String, serde_json::Value>) {
         match v {
@@ -4928,7 +4352,6 @@ pub fn keys() -> serde_json::Map<String, serde_json::Value> {
     out
 }
 
-/// Every option and section by its dotted path.
 fn paths() -> Vec<String> {
     let mut all: Vec<String> = Vec::new();
     for key in keys().keys() {
@@ -5221,8 +4644,7 @@ pub fn schema(documented: &str) -> serde_json::Value {
 mod tests {
     use super::*;
 
-    /// A user names the engine by the program they run. Pins that `--set engine=lualatex` was refused, and
-    /// that a cache holds the engine's place in the list, whatever it was called.
+    /// `--set engine=lualatex` must work, and a cache holds the engine's place in the list, whatever name was used.
     #[test]
     fn every_program_is_an_engine_setting() {
         assert!(Engine::ALL.iter().all(|e| Engine::NAMES.contains(&e.as_str())));
@@ -5245,9 +4667,7 @@ mod tests {
         }
     }
 
-    /// Bug: sizes were written as "45.4 MiB", so a probe run's copy of `limits.cache_size` was off by up to 52 kB and
-    /// left the directory over the bound (CI). The editor and the command line build and read one kernel: what a report
-    /// keeps of the calls is no part of it.
+    /// A size must read back to the same bytes, and report settings must not change the kernel cache.
     #[test]
     fn a_report_s_settings_make_no_other_kernel() {
         let editor = Config { record_arguments: true, call_rows: false, ..Config::default() };
@@ -5316,9 +4736,6 @@ mod tests {
         assert!(fresh < 4096 * 4, "{fresh}");
     }
 
-    /// The setup answer goes into a hand-kept file: comments and other keys stay, an existing
-    /// `cache:` block gets the key (replacing its line, so never two), a missing one is added.
-    /// An inline `cache:` is left alone (`None`), as rewriting a flow mapping could lose content.
     #[test]
     fn a_scalar_is_set_in_place() {
         assert_eq!(with_scalar("", &["cache"], "background", "yes").unwrap(), "cache:\n  background: yes\n");
@@ -5339,8 +4756,7 @@ mod tests {
         assert_eq!(with_scalar("cache: {index: {class: book}}\n", &["cache"], "background", "yes"), None);
     }
 
-    /// The answer replaces the file whole, so a kill mid-write leaves no half config. CRLF and
-    /// permissions stay, and a symlinked config stays a link.
+    /// A kill mid-write must leave no half config.
     #[test]
     fn a_recorded_scalar_keeps_line_endings_permissions_and_links() {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -5371,10 +4787,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Starting a background process is the user's choice, never a project's (maybe someone
-    /// else's): a project `cache.background` is ignored with a warning, the user's own is not. A
-    /// project value the user's own config set already changes nothing and is not named. Pins a UX
-    /// report that took that silence for a project setting the key.
+    /// A project (maybe someone else's) must not start a background process.
     #[test]
     fn only_the_user_config_sets_cache_background() {
         let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -5396,8 +4809,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The repo's `satex.yaml` lists every `limits:` value as documentation, but a run gets
-    /// [`Limits::default`]. Checks the two never drift apart.
     #[test]
     fn the_repo_satex_yaml_lists_the_same_limits_as_limits_default() {
         let path = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join(FILE_NAME);
@@ -5406,7 +4817,6 @@ mod tests {
         assert_eq!(cfg.conventions, Conventions::default());
     }
 
-    /// Every `conventions:` key the defaults have is described in the repo's `satex.yaml`.
     #[test]
     fn every_convention_is_documented() {
         let documented =
@@ -5463,8 +4873,6 @@ mod tests {
         assert!(!cfg.cache.enabled);
     }
 
-    /// Bug: `limits.memry` was answered with no option to try instead, then with `memory`, which cannot be typed as it
-    /// is.
     #[test]
     fn set_names_the_options_where_an_unknown_path_stops() {
         let e = Config::default().set("limits.memry", "1G").unwrap_err();
@@ -5473,7 +4881,6 @@ mod tests {
         assert!(e.contains("Options there:") && e.ends_with(" more"), "{e}");
     }
 
-    /// Pins `ligature: 11`, `unit: furlong` and `math_inline: bogus`, all read without a word.
     #[test]
     fn a_value_outside_its_documented_range_is_refused() {
         let checked = |c: &Config| read_checked(serde_yaml_ng::to_value(c).unwrap());
@@ -5488,7 +4895,6 @@ mod tests {
             assert!(e.starts_with(key) && (e.contains("outside") || e.contains("none of")), "{e}");
             Config::default().set(key, good).unwrap();
         }
-        // what a profile sets, once it is in force
         let mut cfg = Config::default();
         cfg.set("profiles.package", "{conventions: {quotes: {ligature: 11}}}").unwrap();
         assert!(cfg.apply_profile(Profile::Package).is_err());
@@ -5499,7 +4905,6 @@ mod tests {
         assert_eq!((cfg.conventions.quotes.ligature, cfg.conventions.lengths.unit.as_str()), (3, "mm"));
     }
 
-    /// An empty temporary directory, with an empty `project` inside.
     fn fresh(name: &str) -> crate::util::TestDir {
         let dir = crate::util::TestDir::new(name);
         std::fs::create_dir_all(dir.join("project")).unwrap();
@@ -5514,12 +4919,9 @@ mod tests {
     fn ancestor_layers_merge_outer_first_and_a_list_replaces() {
         let dir = fresh("config-merge");
         let inner = dir.join("project");
-        // Old-style flat keys, to check they still load with the same effect.
         write(&dir, "satex.yaml", "load_packages: false\nskip_packages: [a]\n");
         write(&inner, "satex.yaml", "load_classes: false\nskip_packages: [b]\n");
         let (cfg, files) = Config::discover_layers(&inner);
-        // The inner file wins where both set a key, and inherits what only
-        // the outer one set; a plain list replaces rather than merging.
         assert!(!cfg.load.packages);
         assert!(!cfg.load.classes);
         assert_eq!(cfg.load.skip, vec!["b".to_string()]);
@@ -5537,7 +4939,6 @@ mod tests {
         let (cfg, _) = Config::discover_layers(&dir);
         assert_eq!(cfg.cache.dir, None);
         assert!(!cfg.plugins.packages);
-        // The rest of the file applies.
         assert!(!cfg.cache.enabled);
     }
 
@@ -5555,9 +4956,6 @@ mod tests {
         assert_eq!(files.last(), Some(&dir.join("satex.yaml")));
     }
 
-    /// The `texlive-compat` range: off by default, `max: latest` is the open end, `years` and
-    /// `min`/`max` contradict, `--texlive` spells each form. A misread range checks the wrong
-    /// releases.
     #[test]
     fn texlive_range_reads_every_form() {
         let read = |yaml: &str| serde_yaml_ng::from_str::<Texlive>(yaml).unwrap();
@@ -5617,7 +5015,6 @@ mod tests {
         assert_eq!(cfg.lint_off, vec!["unused-label".to_string(), "microtype-available".to_string()]);
     }
 
-    /// A value of the wrong type drops that setting alone: the rest of its file and the outer file apply.
     #[test]
     fn a_setting_that_does_not_fit_is_dropped_and_the_rest_applies() {
         let dir = fresh("config-merge-invalid");
@@ -5651,7 +5048,6 @@ mod tests {
         assert!(said.iter().any(|w| w.contains("conventions.internal `[unclosed` ignored")), "{said:?}");
     }
 
-    /// Pins a crash on a `clock` cut inside a character, `x05:00` read as a zone, and `-00:30` written as `+00:30`.
     #[test]
     fn a_clock_is_an_iso_date_time_or_an_error() {
         for text in ["2026-09-2é", "2026-09-29é", "2026-09-29T10:00€", "2026-09-29x05:00", "2026-09-2905:00", "2026"]
@@ -5663,8 +5059,6 @@ mod tests {
         }
     }
 
-    /// `project.frozen` names files below the config file's folder: one given without a folder, one whose name
-    /// reads as a pattern, and in a profile block.
     #[test]
     fn frozen_globs_are_anchored() {
         let globs = |text: &str, path: &Path| -> Config {
@@ -5689,8 +5083,7 @@ mod tests {
         assert_eq!((held(&top), before, held(&block)), (true, false, true), "{:?}", top.project.frozen);
     }
 
-    /// The same mistake twice costs those two settings, and a section whose entries are all commented out nothing.
-    /// Pins the whole file ignored for either.
+    /// The same mistake twice costs both settings, and a section of only comments costs none.
     #[test]
     fn a_mistake_costs_its_own_setting() {
         let dir = fresh("config-twice");
@@ -5704,7 +5097,6 @@ mod tests {
         assert_eq!(read("load:\n  # packages: false\nat_letter: true\n"), (true, packages, 0));
     }
 
-    /// A style answer goes into the list or is refused, and the file keeps its line endings.
     #[test]
     fn a_style_choice_edits_the_list() {
         let off = |text: &str| with_listed(text, &[], "lint_off", "b");
@@ -5718,7 +5110,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A `satex.yaml`, a `--set`, a clock or a year range a user typed is read or refused with a message.
     #[test]
     fn no_setting_is_too_broken() {
         const OWN: [&str; 31] = [

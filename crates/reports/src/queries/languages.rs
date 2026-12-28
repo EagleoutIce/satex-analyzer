@@ -8,18 +8,13 @@ use std::sync::{Mutex, OnceLock};
 
 use crate::analysis::observe::LISTINGS_PREFIX;
 
-/// A language a position may name.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lang {
-    /// As written: `Python`, `[LaTeX]TeX`, `python`.
     pub name: String,
     pub aliases: Vec<String>,
-    /// Where it is defined: a language file, the document's line, Pygments.
     pub source: String,
 }
 
-/// listings' key for a name as written: `[LaTeX] TeX` is `tex$latex`, as
-/// `\lst@NormedDef` lowercases and drops spaces.
 pub fn listings_key(name: &str) -> String {
     let n: String = name.chars().filter(|c| !c.is_whitespace() && !"{}".contains(*c)).collect();
     let n = n.to_lowercase();
@@ -29,17 +24,14 @@ pub fn listings_key(name: &str) -> String {
     }
 }
 
-/// The name a listings key is written as, from the casings in `cased`.
 fn written(key: &str, cased: &BTreeMap<String, String>) -> String {
     let (l, d) = key.split_once('$').unwrap_or((key, ""));
     let case = |s: &str| cased.get(s).cloned().unwrap_or_else(|| s.to_string());
     if d.is_empty() { case(l) } else { format!("[{}]{}", case(d), case(l)) }
 }
 
-/// A language file's declarations: each language's dialect, if any, and name.
 type Declared = Vec<(Option<String>, String)>;
 
-/// The `[dialect]{Language}` pairs a listings language file declares, read once per text.
 fn declared(path: &std::path::Path) -> Declared {
     static READ: Mutex<BTreeMap<u64, Declared>> = Mutex::new(BTreeMap::new());
     crate::project::overlay::noted(path);
@@ -69,7 +61,6 @@ fn declared(path: &std::path::Path) -> Declared {
     out
 }
 
-/// The text the document wrote at each span the run typed a code language: lowercase to as written.
 fn document_casing(analysis: &Analysis) -> BTreeMap<String, String> {
     let mut out = BTreeMap::new();
     for word in used(analysis) {
@@ -78,8 +69,6 @@ fn document_casing(analysis: &Analysis) -> BTreeMap<String, String> {
     out
 }
 
-/// Words at the spans typed as a code language in the project's files, in order:
-/// listings forms its driver from one.
 pub fn used(analysis: &Analysis) -> Vec<String> {
     let mut spans: Vec<_> = (analysis.facts.types.iter())
         .filter(|(s, t)| **t == Ty::Key(KeyKind::Language) && analysis.project_file(s.file))
@@ -106,9 +95,6 @@ pub fn used(analysis: &Analysis) -> Vec<String> {
     out
 }
 
-/// The listings languages: those the run defined, then those its language files
-/// (`\lstlanguagefiles`) declare. The flag says whether that set is whole (the
-/// file list was known). `None` without listings.
 pub fn listings(analysis: &Analysis) -> Option<(Vec<Lang>, bool)> {
     let files = analysis.interner.lookup("lstlanguagefiles").and_then(|s| {
         let m = analysis.env.meaning(s);
@@ -120,7 +106,6 @@ pub fn listings(analysis: &Analysis) -> Option<(Vec<Lang>, bool)> {
         return None;
     }
     let mut cased = document_casing(analysis);
-    // key, then where it is defined
     let mut keys: BTreeMap<String, String> = BTreeMap::new();
     for name in files.as_deref().unwrap_or_default().split(',').map(str::trim).filter(|n| !n.is_empty()) {
         let Some(path) = crate::caches::distribution::tex_file(&analysis.distribution.roots, name) else { continue };
@@ -141,12 +126,10 @@ pub fn listings(analysis: &Analysis) -> Option<(Vec<Lang>, bool)> {
             true => format!("{}:{}", base.unwrap_or_default(), d.span.line),
             false => base.unwrap_or_default(),
         };
-        // The document's own definition says where it is, over the file that declares it too
         if analysis.project_file(d.span.file) || !keys.contains_key(&key) {
             keys.insert(key, source);
         }
     }
-    // each language bare too, as its default dialect answers it
     let bare: BTreeMap<String, String> =
         keys.iter().filter_map(|(k, s)| Some((format!("{}$", k.split_once('$')?.0), s.clone()))).collect();
     for (b, source) in bare {
@@ -156,8 +139,6 @@ pub fn listings(analysis: &Analysis) -> Option<(Vec<Lang>, bool)> {
     Some((langs.collect(), files.is_some()))
 }
 
-/// Pygments lexers from `pygmentize -L lexers`, read once: each lexer's first
-/// alias, then its others. The flag says whether that set is whole; else it is the completion seed.
 pub fn pygments(analysis: &Analysis) -> (Vec<Lang>, bool) {
     static LEXERS: OnceLock<Option<Vec<Lang>>> = OnceLock::new();
     let program = &analysis.settings.type_plugins.language.pygmentize;
@@ -174,7 +155,6 @@ fn or_seed(lexers: Option<Vec<Lang>>) -> (Vec<Lang>, bool) {
     }
 }
 
-/// Common lexers, where Pygments is not installed (an editor completion seed).
 const SEED: [&str; 24] = [
     "bash",
     "c",

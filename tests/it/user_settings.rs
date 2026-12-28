@@ -1,14 +1,9 @@
-//! What a project's `satex.yaml`, maybe someone else's, may set: no program, output file, cache folder, address or port.
+//! What a project's `satex.yaml`, maybe someone else's, may set: no program, output file, cache folder, address or
+//! port.
 
 use satex::project::config::{Config, Profile, bounds, keys, schema, user_key, user_keys, warned};
 use std::path::Path;
 
-/// Settings a project may set although their value is free text, a path or a list. None names a
-/// program, an output file, a cache folder, an address or a port. An entry is a whole setting (a map
-/// counts with its keys), never a section. A new setting is added here, or marked `user_only` at its definition.
-/// Two lists with built-in entries are words no run can tell: `lints.abbreviation-space.languages` (typography
-/// norms; TeX knows nothing of the space in `z. B.`) and `lints.ignored-request.messages` (which English wording
-/// of a raised warning says that a request had no effect). Both are matched against text only.
 const FREE: &str = "
     analysis.join_paths_at answer bib.corporate bib.style cache.index.class cache.index.common cache.index.engines
     cache.index.packages clock package_clones.definers package_clones.files package_clones.folders package_clones.ignore compile.clock compile.snapshots
@@ -38,8 +33,6 @@ const FREE: &str = "
     type_plugins.units.units
 ";
 
-/// Bug: `type_plugins.language.pygmentize`, `gaps.file` and `lsp.port` were added without a thought for whose
-/// `satex.yaml` sets them.
 #[test]
 fn each_setting_of_free_text_is_the_users_own_or_listed() {
     let schema = schema("");
@@ -66,7 +59,6 @@ fn each_setting_of_free_text_is_the_users_own_or_listed() {
     assert!(both.is_empty(), "listed and the user's own: {both:?}");
 }
 
-/// The settings that only the user sets say so where they are documented.
 #[test]
 fn a_user_setting_is_documented_as_one() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -78,8 +70,6 @@ fn a_user_setting_is_documented_as_one() {
     }
 }
 
-/// Bug: it said `playground.compile_after: 0` ("builds only on request") while the playground built a second after the
-/// edits rest. `profiles` holds what each kind of input changes, no defaults.
 #[test]
 fn the_reference_file_states_the_defaults() {
     let mut said = Config::default();
@@ -93,7 +83,6 @@ fn the_reference_file_states_the_defaults() {
     assert!(differ.is_empty(), "{differ:#?}");
 }
 
-/// What `yaml` as a project's `satex.yaml` makes of the settings, `profile` applied.
 fn project(name: &str, yaml: &str, profile: Profile) -> Config {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-user-settings-{name}")));
     std::fs::write(dir.join("satex.yaml"), format!("project: {{ignore_other_configs: true}}\n{yaml}")).unwrap();
@@ -102,27 +91,22 @@ fn project(name: &str, yaml: &str, profile: Profile) -> Config {
     cfg
 }
 
-/// Every user setting of `cfg`.
 fn own(cfg: &Config) -> Vec<(String, serde_json::Value)> {
     let tree = serde_json::to_value(cfg).unwrap();
     user_keys().iter().map(|key| (key.clone(), key.split('.').fold(&tree, |t, k| &t[k]).clone())).collect()
 }
 
-/// How a key is written.
 type Spelling<'a> = &'a dyn Fn(&str) -> String;
 
-/// `key` set to `value`, each part of the path written by `part`.
 fn nested(key: &str, value: &str, part: Spelling) -> String {
     key.rsplit('.').fold(value.to_string(), |inner, k| format!("{{{}: {inner}}}", part(k)))
 }
 
-/// Bug: `cache+: {dir: ...}` and `profiles.document.cache.dir` moved the cache folder past the check for `cache.dir`.
 #[test]
 fn no_spelling_lets_a_project_set_a_user_setting() {
     let (default, schema) = (own(&Config::default()), schema(""));
     let spellings: [(&str, Spelling); 6] = [
         ("plain", &|k| k.to_string()),
-        // the `-` a rule's option may still be written with
         ("dash", &|k| k.replace('_', "-")),
         ("plus", &|k| format!("{k}+")),
         ("plus2", &|k| format!("{k}++")),
@@ -137,14 +121,12 @@ fn no_spelling_lets_a_project_set_a_user_setting() {
             serde_json::Value::Object(_) => "{evil: evil}".into(),
             serde_json::Value::String(s) if s.parse::<bytesize::ByteSize>().is_ok() => "4711".into(),
             _ if key == "lsp.port" => "4711".into(),
-            // one of the values it takes, else free text
             _ => {
                 let setting = key.split('.').fold(&schema, |node, part| &node["properties"][part]);
                 let values = setting["enum"].as_array().into_iter().flatten();
                 values.rev().find(|value| *value != was).and_then(|value| value.as_str()).unwrap_or("evil").into()
             }
         };
-        // the value is one the setting takes: the user's own way in sets it
         let mut cfg = Config::default();
         cfg.set(key, &value).unwrap();
         assert_ne!(own(&cfg), default, "{key}={value} changes nothing: the test proves nothing");
@@ -168,8 +150,6 @@ fn no_spelling_lets_a_project_set_a_user_setting() {
     }
 }
 
-/// Pins two conventions inside `lints` (`min_tokens` beside `min-length`), where the wrong guess was an unknown key
-/// that left the whole file out.
 #[test]
 fn a_rules_option_reads_in_its_old_spelling() {
     let yaml = "lints: {spelled-out-macro: {min-length: 7}, early: {inline-verbatim+: [code]}}\n\
@@ -183,7 +163,6 @@ fn a_rules_option_reads_in_its_old_spelling() {
     set.set("lints.links", "{host-interval-ms: 9, cache-days: 2}").unwrap();
     assert_eq!((set.lints.links.host_interval_ms, set.lints.links.cache_days), (9, 2));
     assert_eq!(set.lints.low_contrast_color.large_ratio, 2.0);
-    // the copies packages share had the rule's name: `clones` at the top is now `package_clones`
     set.set("clones.min_tokens", "5").unwrap();
     assert_eq!((set.package_clones.min_tokens, set.lints.clones.min_tokens), (5, 40));
     assert!(user_key("lints.links.doi-resolver"), "the old spelling of a user setting is the user's too");
@@ -193,7 +172,6 @@ fn a_rules_option_reads_in_its_old_spelling() {
     assert!(dashed.is_empty(), "options written with `-`: {dashed:?}");
 }
 
-/// Pins two ways round the name check: a list (serde reads it by position) and an old flat name.
 #[test]
 fn no_shape_of_a_section_lets_a_project_set_a_user_setting() {
     let default = own(&Config::default());
@@ -222,12 +200,10 @@ fn no_shape_of_a_section_lets_a_project_set_a_user_setting() {
     assert!(!user_key("limits.steps") && !user_key("compile.passes"));
 }
 
-/// A folder outside the tests' own, where `ignore_other_configs` leaves the user's config out.
 fn outside(name: &str) -> satex::util::TestDir {
     satex::util::TestDir::new(&format!("user-settings-{name}"))
 }
 
-/// Runs `satex` in `dir` on a small document cut after two steps (a logged gap), with `own` as the user's config. Returns its stderr.
 fn warnings(dir: &Path, own: &str, project: &str) -> String {
     std::fs::create_dir_all(dir.join("config/satex")).unwrap();
     std::fs::write(dir.join("config/satex/satex.yaml"), own).unwrap();
@@ -242,7 +218,6 @@ fn warnings(dir: &Path, own: &str, project: &str) -> String {
     String::from_utf8_lossy(&out.stderr).into_owned()
 }
 
-/// Bug: a project's `gaps.file` made satex append to any file of the user's.
 #[test]
 fn a_projects_log_file_is_refused_and_the_users_own_is_written() {
     let dir = outside("log");
@@ -252,7 +227,6 @@ fn a_projects_log_file_is_refused_and_the_users_own_is_written() {
     assert!(said.contains("gaps.file ignored: only the user's own config"), "{said}");
     assert!(said.contains("--set") && said.contains("config"), "{said}");
     assert!(!theirs.exists() && mine.exists(), "the user's own log is written, the project's is not");
-    // `section+: {}` replaced the whole section, and an empty file or a list dropped all settings, with what the user set.
     for project in ["gaps+: {}\n", "", "# nothing\n", "[]\n"] {
         std::fs::remove_file(&mine).unwrap();
         warnings(&dir, &file(&mine), project);
@@ -270,7 +244,6 @@ fn a_projects_log_file_is_refused_and_the_users_own_is_written() {
     assert_eq!(cfg.gaps.file.as_deref(), Some(theirs.as_path()), "`--config` sets it, also in a profile");
 }
 
-/// SaTeX's own `satex.yaml` writes out every default: as a project's file it warns of nothing.
 #[test]
 fn the_repository_settings_load_without_a_refusal() {
     let dir = outside("repo");
@@ -279,7 +252,6 @@ fn the_repository_settings_load_without_a_refusal() {
     assert!(!said.contains("ignored"), "{said}");
 }
 
-/// Bug: the switch dropped all of the user's config.
 #[test]
 fn a_project_that_ignores_other_configs_keeps_what_only_the_user_sets() {
     let dir = outside("ignore");
@@ -299,7 +271,6 @@ fn a_project_that_ignores_other_configs_keeps_what_only_the_user_sets() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The settings by which one project could delete caches of the others are the user's own.
 #[test]
 fn the_bounds_of_shared_caches_are_the_users_own() {
     for key in ["limits.cache_size", "limits.checkpoint_disk", "compile.formats", "cache.dir"] {
@@ -307,8 +278,6 @@ fn the_bounds_of_shared_caches_are_the_users_own() {
     }
 }
 
-/// No test reads the developer's own config: each goes through the test support, which names an
-/// empty one. Pins: tests relied on `ignore_other_configs` for that, and those without it did not.
 #[test]
 fn tests_read_settings_through_the_support_alone() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it");
@@ -328,8 +297,6 @@ fn tests_read_settings_through_the_support_alone() {
     assert_eq!(own(&crate::support::settings(&crate::support::tmp_root())), own(&Config::default()));
 }
 
-/// A project's file lowers what a run may take and never raises it, also where 0 lifts a limit, in every section, as
-/// `limits+` and in a profile. The user's own word raises it.
 #[test]
 fn a_project_only_lowers_a_bound() {
     let number = |v: &serde_json::Value| {
@@ -356,12 +323,11 @@ fn a_project_only_lowers_a_bound() {
         cfg.apply_profile(Profile::Document).unwrap();
         cfg
     };
-    // a file with a value past its setting's own limit is refused as a whole, and shows nothing here
     let schema = schema(include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/satex.yaml")));
     let most =
         |key: &str| key.split('.').fold(&schema, |s, k| &s["properties"][k])["maximum"].as_u64().unwrap_or(u64::MAX);
     let raise = |key: &str, was: u64, or_none| if or_none { 0 } else { most(key).min(was + 1) };
-    // each bound by the rule itself, also one whose default is the most it takes
+    // Each bound by the rule itself, also one whose default is the most it takes.
     for (key, or_none) in bounds() {
         let was = at(&defaults, key);
         let low = if *or_none { was.max(1) } else { was.min(most(key) - 1) };

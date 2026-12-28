@@ -1,10 +1,3 @@
-//! Theorem-like environments with their number (`\the⟨env⟩`), whatever the package
-//! (`\newtheorem`, `\declaretheorem`, `\newtcbtheorem`). Kinds with their counter,
-//! the counter they share or the one they are numbered within, and their style.
-//! Every instance with its labels and references. Renaming a kind rewrites its
-//! definition, every `\begin`/`\end` and the kinds sharing its counter. Numbering
-//! edits the group the document's own calls of that command use for it.
-
 use super::{Cx, Group, Hit, TypePlugin, call_at, edit_of, key_values, unbraced};
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::{KeyKind, Ty};
@@ -40,13 +33,11 @@ impl TypePlugin for Theorem {
     fn manage(&self, cx: &Cx) -> Option<Json> {
         render(cx, &kinds(cx))
     }
-    /// A lens on each kind's definition and each instance's `\begin`, at the kind's name.
     fn lenses(&self, analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLens> {
         let at = super::no_types();
         let cx = super::context(analysis, doc, path, crate::text::Pos::new(1, 1), &at);
         let file = super::super::type_at::file_of(analysis, path);
         let mut out = Vec::new();
-        // the name's column on `line`, spelled `{env}` after `before`
         let mut add = |line: u32, before: &str, env: &str| {
             let start = doc.offset(crate::text::Pos::new(line, 1))?;
             let at = doc.line(line).find(&format!("{before}{{{env}}}"))? + before.len() + 1;
@@ -67,12 +58,10 @@ impl TypePlugin for Theorem {
 
 const TITLE: &str = "Manage theorem-like environments…";
 
-/// A theorem-like environment and the call that defined it.
 struct Kind {
     env: String,
     head: String,
     span: Span,
-    /// The call in the open file: its `\`, groups and end.
     call: Option<(usize, Vec<Group>, usize)>,
     own: bool,
     shared: Option<String>,
@@ -80,7 +69,6 @@ struct Kind {
     body: BTreeSet<String>,
 }
 
-/// The counters the run defined.
 fn counter_names(a: &Analysis) -> BTreeSet<String> {
     (a.facts.defs.iter())
         .filter(|d| d.tag == "counter")
@@ -88,12 +76,9 @@ fn counter_names(a: &Analysis) -> BTreeSet<String> {
         .collect()
 }
 
-/// Every environment a document call defined with a `\the⟨env⟩`, and every
-/// other environment the same command defined (unnumbered ones).
 fn kinds(cx: &Cx) -> Vec<Kind> {
     let a = cx.analysis;
     use crate::engine::builtins::LoadKind;
-    // the document's own files: the main one and what it inputs or includes
     let doc_file = |s: Span| {
         s.file == a.main_file
             || a.files.get(usize::from(s.file)).is_some_and(|f| matches!(f.kind, LoadKind::Input | LoadKind::Include))
@@ -145,7 +130,6 @@ fn kinds(cx: &Cx) -> Vec<Kind> {
                 .filter_map(|t| if let Tok::Cs(s) = t.tok { Some(name(s)) } else { None })
                 .collect()
         });
-        // the call: the last `\` before the definition's argument on its line
         let call = super::byte_of(cx, d.span).and_then(|b| {
             let start = text[..b].rfind('\\')?;
             call_at(text, start).map(|(_, g, e)| (start, g, e))
@@ -161,7 +145,6 @@ fn kinds(cx: &Cx) -> Vec<Kind> {
             body,
         });
     }
-    // what sets a kind apart: the commands of its body no other kind's body has
     let common: BTreeSet<String> = out.iter().map(|k| k.body.clone()).reduce(|x, y| &x & &y).unwrap_or_default();
     for k in &mut out {
         k.body = k.body.difference(&common).cloned().collect();
@@ -169,10 +152,8 @@ fn kinds(cx: &Cx) -> Vec<Kind> {
     out
 }
 
-/// Where a call names a counter: a group's index, and the key when the group is a key list.
 type Slot = (usize, Option<String>);
 
-/// The group of a kind's call that names `counter`.
 fn slot_of(text: &str, call: &(usize, Vec<Group>, usize), counter: &str) -> Option<Slot> {
     call.1.iter().enumerate().find_map(|(i, g)| {
         if text[g.inner.clone()].trim() == counter && i > 0 {
@@ -191,12 +172,11 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
     let text = cx.doc.body();
     let file = super::super::type_at::file_of(a, cx.path);
     let occ = &a.facts.occurrences;
-    // where each command's calls write a shared counter and the one numbered within: learned from the document
     let mut slots: Vec<(String, &str, Slot)> = Vec::new();
     for k in all {
         let Some(call) = &k.call else { continue };
         for (what, c) in [("shared", &k.shared), ("within", &k.within)] {
-            // a positional slot by the braced groups before it: the optional ones before it vary
+            // a positional slot is counted in braced groups, as the number of optional ones before it varies
             if let Some((i, key)) = c.as_ref().and_then(|c| slot_of(text, call, c))
                 && !slots.iter().any(|x| x.0 == k.head && x.1 == what)
             {
@@ -205,7 +185,6 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
             }
         }
     }
-    // the counters a document names: a package's internal ones (`pgf@counta`) not
     let counters: Vec<String> = counter_names(a).into_iter().filter(|c| !c.contains('@')).collect();
     let envs: Vec<&str> = all.iter().map(|k| k.env.as_str()).collect();
     let file_name = |s: Span| a.files.get(usize::from(s.file)).map_or(cx.path, |f| f.path.as_str());
@@ -214,7 +193,6 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
     let numbers = super::super::labels::Labels::of(a);
     let heads = heads(cx, all);
     for k in all {
-        // the instances: each \begin…\end of this file, its labels and their references
         let mut ends: Vec<(u32, OccKind)> = (occ.iter())
             .filter(|o| matches!(o.kind, OccKind::BeginEnvironment | OccKind::EndEnvironment))
             .filter(|o| o.key == k.env && Some(o.span.file) == file)
@@ -252,7 +230,6 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
             instances.push(instance(cx, &numbers, heads.get(b).map(String::as_str), k, *b, &labels));
             rows.push(json!([format!("line {b}"), labels.into_iter().collect::<Vec<_>>().join(", "), refs.join(", ")]));
         }
-        // the counter it numbers by, and the one that resets it: two facets
         let counter = match (&k.shared, k.own || k.within.is_some()) {
             (Some(s), _) => format!("shares {s}"),
             (_, true) => "own counter".into(),
@@ -264,7 +241,6 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
         let mut fields = Vec::new();
         let mut forms = Vec::new();
         if let Some(call) = &k.call {
-            // rename: the definition's group, every \begin and \end, the kinds sharing its counter
             let mut places = Vec::new();
             if let Some(g) = call.1.iter().find(|g| text[g.inner.clone()].trim() == k.env) {
                 places.push((g.inner.start, g.inner.end));
@@ -296,7 +272,6 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
             f["check"] = json!(["required", "key", "unique"]);
             f["taken"] = json!(taken);
             fields.push(f);
-            // the title: the first braced group after the name that is not a counter
             if let Some(g) = call
                 .1
                 .iter()
@@ -308,17 +283,14 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
                 f["check"] = json!(["required", "tex"]);
                 fields.push(f);
             }
-            // numbering: one choice of own, within a counter, shared with an earlier kind; written
-            // in the slots the document's own calls of this command use, the other one cleared
+            // written where the document's own calls write it, and the other numbering slot is cleared
             let slot = |what: &str| slots.iter().find(|s| s.0 == k.head && s.1 == what).map(|s| &s.2);
             let now = |c: &Option<String>| c.as_ref().and_then(|c| slot_of(text, call, c));
-            // the call with the groups a key slot names read as key lists
             let keyed: Vec<usize> = [now(&k.shared), now(&k.within), slot("within").cloned(), slot("shared").cloned()]
                 .into_iter()
                 .flatten()
                 .filter_map(|(i, key)| key.map(|_| i))
                 .collect();
-            // unread, nothing prints and no choice is offered
             let base = snapshot::read(cx.doc, call.0, &keyed, false).unwrap_or_default();
             let print = |n: Node| {
                 snapshot::printed(cx.analysis, cx.doc, cx.file(), &[n]).map(|(e, ..)| snapshot::lsp_edits(cx.doc, e))
@@ -337,7 +309,6 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
             for c in counters.iter().filter(|c| !envs.contains(&c.as_str())) {
                 choices.extend(set("within", &k.within, &k.shared, c).map(|e| (format!("within {c}"), e)));
             }
-            // a kind declared before this one
             for o in all.iter().filter(|o| o.env != k.env && o.span.line < k.span.line && o.span.file == k.span.file) {
                 choices.extend(set("shared", &k.shared, &k.within, &o.env).map(|e| (format!("shares {}", o.env), e)));
             }
@@ -368,7 +339,6 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
         }));
     }
     instances.sort_by_key(|i| i["sort"]["line"].as_str().map(String::from));
-    // the instance at the asked line, as the gutter opens it
     let focus = instances.iter().find(|i| i["sites"][0]["line"] == cx.pos.line).map(|i| i["title"].clone());
     Some(json!({
         "title": "Theorem-like environments",
@@ -379,9 +349,6 @@ fn render(cx: &Cx, all: &[Kind]) -> Option<Json> {
     }))
 }
 
-/// The head the run typeset for each instance of this file, by its `\\begin`
-/// line: the characters set first from the instance's lines, at the place where
-/// the body's first character started the paragraph, without that character.
 fn heads(cx: &Cx, all: &[Kind]) -> std::collections::HashMap<u32, String> {
     let (a, mut out) = (cx.analysis, std::collections::HashMap::new());
     let Some(file) = cx.file() else { return out };
@@ -408,18 +375,15 @@ fn heads(cx: &Cx, all: &[Kind]) -> std::collections::HashMap<u32, String> {
     let mut i = 0;
     while i < n {
         let s = t.site[i];
-        // the innermost instance whose lines hold the place, not yet headed
         let within = spans.iter().rev().find(|(b, e)| s.file == file && *b <= s.line && s.line <= *e);
         let Some(&(b, _)) = within.filter(|(b, _)| !out.contains_key(b)) else {
             i += 1;
             continue;
         };
         let same = (i..n).take_while(|&j| t.site[j] == s).count();
-        // the paragraph began at the body's first character: the run ends with it, after a space
         let words: Vec<String> =
             chars[i..i + same].iter().collect::<String>().split_whitespace().map(String::from).collect();
         let cut = words.len() - usize::from(words.len() > 1 && words.last().is_some_and(|w| w.chars().count() == 1));
-        // a space alone (the line end after `\\label`) is no head
         if cut > 0 {
             out.insert(b, words[..cut].join(" ").trim_end_matches('.').to_string());
         }
@@ -428,8 +392,6 @@ fn heads(cx: &Cx, all: &[Kind]) -> std::collections::HashMap<u32, String> {
     out
 }
 
-/// One instance from its `\\begin` on line `b`: its number as typeset, note,
-/// labels and the places that reference them.
 fn instance(
     cx: &Cx,
     numbers: &super::super::labels::Labels,
@@ -439,14 +401,12 @@ fn instance(
     labels: &BTreeSet<&str>,
 ) -> Json {
     let a = cx.analysis;
-    // the head the run set (`Theorem 1.2 (note)`), else the label's number
     let number = labels.iter().find_map(|l| numbers.number(l));
     let title = match (head.filter(|h| !h.is_empty()), number) {
         (Some(h), _) => h.to_string(),
         (None, Some(n)) => format!("{} {n}", k.env),
         (None, None) => k.env.clone(),
     };
-    // the note: the optional argument right after `\\begin{env}`
     let line = cx.doc.line(b);
     let after = line.find(&format!("\\begin{{{}}}", k.env)).map(|i| &line[i + k.env.len() + 8..]);
     let note = after.filter(|r| r.starts_with('[')).and_then(|r| Some(&r[1..r.find(']')?]));
@@ -460,15 +420,12 @@ fn instance(
         "title": title,
         "detail": detail.join(" · "),
         "search": format!("{title} {} {}", k.env, detail.join(" ")),
-        // where it stands, then where it is referenced
         "sites": super::sites([(cx.path, b)].into_iter().chain(refs.iter().map(|o| (path(o), o.span.line)))),
         "facets": { "kind": k.env },
         "sort": { "line": format!("{b:06}"), "number": number.unwrap_or("") },
     })
 }
 
-/// A new kind, written like the document's first call of each command with
-/// positional numbering slots, after the last kind.
 fn add(cx: &Cx, all: &[Kind], slots: &[(String, &str, Slot)], counters: &[String]) -> Option<Json> {
     let text = cx.doc.body();
     let last = all.iter().filter_map(|k| k.call.as_ref()).map(|c| super::lines_of(text, c.0, c.2).1).max()?;
@@ -489,7 +446,6 @@ fn add(cx: &Cx, all: &[Kind], slots: &[(String, &str, Slot)], counters: &[String
         let Some(mut base) = snapshot::read(cx.doc, call.0, &[], false) else { continue };
         let at = Some(super::span(cx.doc, last, last).start);
         base = Node { range: None, text: String::new(), at, line: true, ..base };
-        // the arguments as written, a numbering one left out, the name and title the form's
         let numbering: Vec<usize> = [&k.shared, &k.within]
             .iter()
             .filter_map(|c| slot_of(text, call, c.as_ref()?))
@@ -540,9 +496,6 @@ fn add(cx: &Cx, all: &[Kind], slots: &[(String, &str, Slot)], counters: &[String
     (!kinds.is_empty()).then(|| json!({ "title": "New environment", "kinds": kinds }))
 }
 
-/// `n`'s numbering slot `slot` set to counter `c`: the `[…]` it writes (`was`),
-/// else a new `[c]` after its `slot.0`th braced argument, or `key=c` in the key
-/// list of argument `slot.0`. Returns the index of the argument written.
 fn set_slot(n: &mut Node, slot: &Slot, was: Option<Slot>, c: &str) -> Option<usize> {
     let Some(key) = &slot.1 else {
         if let Some((j, _)) = was.filter(|s| s.1.is_none()) {
@@ -562,7 +515,6 @@ fn set_slot(n: &mut Node, slot: &Slot, was: Option<Slot>, c: &str) -> Option<usi
     Some(slot.0)
 }
 
-/// The slot `s` of `n` emptied: its `[…]` dropped, its key removed.
 fn clear(n: &mut Node, s: Option<Slot>) {
     let Some((i, key)) = s else { return };
     let Some(a) = n.args.get_mut(i) else { return };

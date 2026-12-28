@@ -1,6 +1,4 @@
 //! TeX, e-TeX and pdfTeX compliance, pinned against `pdftex -ini -etex`.
-//! Each probe reads back the text of `\R` (set with `\edef`), as `\meaning\R`
-//! prints it. A known divergence stays red in tests/known-red.txt with its reason.
 
 use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
@@ -12,7 +10,6 @@ fn analyze(source: &str) -> Analysis {
     Machine::analyze(&format!("{PRELUDE}{source}"), None, &crate::support::bare())
 }
 
-/// Every replacement text of `\name`, in order, with whether it is certain.
 fn bodies(analysis: &Analysis, name: &str) -> Vec<(String, bool)> {
     analysis
         .facts
@@ -30,18 +27,14 @@ fn bodies(analysis: &Analysis, name: &str) -> Vec<(String, bool)> {
         .collect()
 }
 
-/// The texts of `\R`, whitespace removed (`\detokenize` spacing varies).
 fn r(source: &str) -> Vec<String> {
     bodies(&analyze(source), "R").into_iter().map(|(t, _)| t.split_whitespace().collect()).collect()
 }
 
-/// The last certain text of `\R`, whitespace removed.
 fn last(source: &str) -> String {
     r(source).pop().unwrap_or_else(|| "<undefined>".into())
 }
 
-/// Development aid: `PROBE=file cargo test --test it tex_compliance::probe -- --nocapture`
-/// prints the texts of `\R` per `%%% name` section. Without `PROBE` it does nothing.
 #[test]
 fn probe() {
     let Ok(path) = std::env::var("PROBE") else { return };
@@ -53,7 +46,6 @@ fn probe() {
         let b: Vec<String> =
             b.iter().map(|(t, c)| format!("{}{}", if *c { "" } else { "?" }, t.replace(' ', "_"))).collect();
         println!("SATEX {name}: {} steps={} exh={}", b.join(" | "), a.steps, a.exhausted);
-        // Each one-of token of the last `\R`, with its texts.
         if let Some(d) = a.facts.defs.iter().rev().find(|d| a.interner.name(d.name) == "R")
             && let Some(m) = &d.mac
         {
@@ -75,26 +67,22 @@ fn probe() {
     }
 }
 
-/// Whether the last definition of `\R` is marked certain.
 fn last_certain(source: &str) -> bool {
     bodies(&analyze(source), "R").last().is_some_and(|(_, c)| *c)
 }
 
-/// What is wrong with the text `\R` ends with against pdfTeX's, or `None`.
 fn mismatch(source: &str, expected: &str) -> Option<String> {
     let got = last(source);
     let expected: String = expected.split_whitespace().collect();
     (got != expected).then(|| format!("\\R is {got:?}, expected {expected:?} for probe: {source}"))
 }
 
-/// Asserts that `\R` ends with the text pdfTeX gives it (whitespace ignored).
 fn check(source: &str, expected: &str) {
     if let Some(why) = mismatch(source, expected) {
         panic!("{why}");
     }
 }
 
-/// Asserts that every outcome pdfTeX can reach is among the texts `\R` may have.
 fn includes_all(source: &str, outcomes: &[&str]) {
     let got = r(source);
     for o in outcomes {
@@ -102,7 +90,6 @@ fn includes_all(source: &str, outcomes: &[&str]) {
     }
 }
 
-/// Probes and the text pdfTeX leaves in `\R`, whitespace ignored. All pass.
 const AGREES: &[crate::support::PairRow] = &[
     (
         "numexpr_rounds_half_away_from_zero",
@@ -176,7 +163,6 @@ const AGREES: &[crate::support::PairRow] = &[
             (r"\edef\R{\pdfstrcmp{a}{b},\pdfstrcmp{b}{a},\pdfstrcmp{ab}{ab}}", "-1,1,0"),
             (r"\edef\R{\pdfmdfivesum{abc}}", "900150983CD24FB0D6963F7D28E17F72"),
             (r"\edef\R{\pdfescapestring{a(b)\string\\c}}", r"a\(b\)\\\\c"),
-            // microtype's `\MT@ifint`: a number keeps its slot known.
             (
                 r"\edef\R{\pdfmatch{^-*[0-9]+ *$}{013},\pdflastmatch0,\pdflastmatch1,\pdfmatch{(a)|(b)}{xb},\pdflastmatch1,\pdflastmatch2,\pdfmatch{(}{x},\pdflastmatch2,\pdfmatch icase{A}{xa},\pdflastmatch0,\pdfmatch{z}{xa},\pdflastmatch0}",
                 "1,0->013,-1->,1,-1->,1->b,-1,1->b,1,1->a,0,-1->",
@@ -203,8 +189,6 @@ const AGREES: &[crate::support::PairRow] = &[
             (r"\count0=-7 \divide\count0 2 \edef\R{\the\count0}", "-3"),
         ],
     ),
-    // No arm matches 9, and a negative selector runs `\else`, the inner `\fi` first.
-    // An `\ifcase` inside the number of another one.
     (
         "ifcase_with_one_open_conditional_in_its_number",
         &[
@@ -416,7 +400,6 @@ fn ifcase_skips_past_the_fi_of_a_conditional_its_number_left_open() {
     check(&format!(r"{CHAIN}\edef\R{{\chain{{1>2}}{{3>4}}{{5<6}}}}"), "D");
     check(&format!(r"{CHAIN}\edef\R{{\chain{{1<2}}{{3>4}}{{5<6}}}}"), "B");
     check(&format!(r"{CHAIN}\edef\R{{\chain{{1>2}}{{3<4}}{{5<6}}}}"), "C");
-    // All tests false: the innermost has no `\else`, so its `\fi` closes it.
     check(&format!(r"{CHAIN}\edef\R{{\chain{{1>2}}{{3>4}}{{5>6}}}}"), "A");
 }
 
@@ -427,7 +410,6 @@ fn ifcase_passes_over_the_else_of_a_conditional_its_number_left_open() {
     check(&format!(r"{pick}\edef\R{{\pick{{1>2}}}}"), "B");
 }
 
-/// Two macros that record what ran, in what order, for the `\aftergroup` probes.
 const AB: &str = r"\def\R{}\def\a{\xdef\R{\R A}}\def\b{\xdef\R{\R B}}";
 
 /// tex.web § 265: a `\let` copy of `\aftergroup` is the command it copied, not
@@ -457,27 +439,19 @@ fn let_copies_an_active_equals_sign() {
 #[test]
 fn a_token_from_aftergroup_reads_its_arguments_after_the_group() {
     let ag = r"\def\R{}\let\ag\aftergroup";
-    // An undelimited argument, taken from after the group.
     check(&format!(r"{ag}\def\u#1{{\xdef\R{{\R[\string#1]}}}}{{\ag\u}}\relax"), r"[\relax]");
-    // A braced one, which loses its braces.
     check(&format!(r"{ag}\def\u#1{{\xdef\R{{\R[#1]}}}}{{\ag\u}}{{ab}}"), "[ab]");
-    // Two of them: the `\use_i:nn` shape every expl3 conditional returns with.
     check(&format!(r"{ag}\def\u#1#2{{\xdef\R{{\R(#1)}}}}{{\ag\u}}{{p}}{{q}}"), "(p)");
-    // A delimited one, which scans past the group for its delimiter.
     check(&format!(r"{ag}\def\u#1\stop{{\xdef\R{{\R<\string#1>}}}}{{\ag\u}}\relax\stop"), r"<\relax>");
-    // Same, with the group in a macro body and the arguments at the call site.
     check(&format!(r"{ag}\def\u#1#2{{\xdef\R{{\R(#1)}}}}\def\c{{{{\ag\u}}}}\c{{yes}}{{no}}"), "(yes)");
 }
 
-/// The innermost group ends first, so its tokens run first.
 #[test]
 fn aftergroup_in_nested_groups_runs_the_inner_group_first() {
     check(&format!(r"{AB}{{\aftergroup\a{{\aftergroup\b}}}}"), "BA");
     check(&format!(r"{AB}\let\ag\aftergroup{{\ag\a{{\ag\b}}}}"), "BA");
 }
 
-/// `\afterassignment` fires at the next assignment, `\aftergroup` at the end
-/// of the group, whichever names they are reached through.
 #[test]
 fn aftergroup_and_afterassignment_are_told_apart() {
     check(&format!(r"{AB}\let\ag\aftergroup\let\aa\afterassignment{{\ag\a\aa\b\count255=1 }}"), "BA");
@@ -508,11 +482,8 @@ fn undecidable_conditionals_keep_both_arms() {
     includes_all(r"\count1=\pdfuniformdeviate 10\relax \ifnum\count1>4 \def\R{T}\else\def\R{F}\fi", &["T", "F"]);
 }
 
-// Former divergences (see the critique report): each asserts pdfTeX's behavior,
-// or, where two paths cannot be told apart, that no certain outcome is claimed.
-
-/// tex.web § 445: the scan of the digits expands the `\ifnum` after them,
-/// which reads the register before the assignment (pdfTeX, any seed).
+/// tex.web § 445: the scan of the digits expands the `\ifnum` after them, which reads the register before the
+/// assignment.
 #[test]
 fn unknown_number_does_not_swallow_the_following_conditional() {
     check(r"\count1=\pdfuniformdeviate 10 \ifnum\count1>4 \def\R{T}\else\def\R{F}\fi", "F");
@@ -520,16 +491,12 @@ fn unknown_number_does_not_swallow_the_following_conditional() {
     includes_all(r"\count1=\pdfuniformdeviate 10 \relax\ifnum\count1>4 \def\R{T}\else\def\R{F}\fi", &["T", "F"]);
 }
 
-/// Probes whose last definition of `\R` must not be marked certain.
 const UNCERTAIN: &[(&str, &str)] = &[
     ("mdfivesum_of_unknown_text_is_not_definite", r"\edef\R{\pdfmdfivesum{\pdfuniformdeviate 10}}"),
-    // The paths stay apart while their catcodes differ; each defines `\R` at the
-    // same site, so it is not certain.
     (
         "catcode_change_on_one_path_is_joined",
         r"\catcode`\~=13 \def~{T}\ifnum\pdfuniformdeviate2=0 \catcode`\Q=13 \let Q~\fi\edef\R{Q}",
     ),
-    // `\escapechar` joins to unknown, and `\string` then gives unknown text.
     ("escapechar_change_on_one_path_is_joined", r"\ifnum\pdfuniformdeviate2=0 \escapechar=-1 \fi\edef\R{\string\x}"),
     ("uccode_change_on_one_path_is_joined", r"\ifnum\pdfuniformdeviate2=0 \uccode`a=`B \fi\uppercase{\def\R{a}}"),
     (
@@ -574,7 +541,6 @@ fn edef_with_unknown_value_is_not_certain() {
     assert!(!last_certain(r"\edef\R{\pdfnormaldeviate}"));
 }
 
-/// The name is unknown, so neither `\x` nor `\y` is known to be undefined.
 #[test]
 fn csname_from_joined_macro_keeps_both_names() {
     assert!(!last_certain(
@@ -597,7 +563,6 @@ fn read_from_terminal_is_unknown() {
 
 #[test]
 fn self_nesting_number_scan_stops_instead_of_crashing() {
-    // Widened, not exhausted: the run ends and reports the gap.
     let a = analyze(r"\def\a{\number\a}\a");
     assert!(!a.exhausted);
     assert!(a.facts.diagnostics.iter().any(|d| d.code == Code::NestingWidened));
@@ -605,7 +570,6 @@ fn self_nesting_number_scan_stops_instead_of_crashing() {
 
 #[test]
 fn scantokens_in_everyeof_runs_out_of_input_levels() {
-    // TeX's own fatal error, not a budget of satex
     let a = analyze(r"\everyeof{\scantokens{}}\scantokens{}");
     assert!(a.facts.diagnostics.iter().any(|d| d.code == Code::CapacityExceeded), "{:?}", a.facts.diagnostics);
     assert!(!a.exhausted);
@@ -658,31 +622,25 @@ fn box_registers_follow_setbox_box_copy_and_groups() {
     check(r"\setbox0\vbox to 7pt{}\edef\R{\the\ht0,\the\wd0}", "7.0pt,0.0pt");
     // tex.web § 1043: a space is interword glue, of `\nullfont`'s zero space.
     check(r"\setbox0\hbox{ }\edef\R{\the\wd0}", "0.0pt");
-    // tex.web §§ 651, 1119: `hpack` skips the break texts; the empty
-    // text without a break adds nothing (pdfTeX gives 0.0pt).
+    // tex.web §§ 651, 1119: `hpack` skips the break texts. The empty text without a break adds nothing (pdfTeX gives
+    // 0.0pt).
     check(r"\setbox0\hbox{\discretionary{}{}{}}\edef\R{\the\wd0}", "0.0pt");
-    // Material satex does not measure leaves the size to typesetting.
     assert!(!last_certain(r"\catcode`\&=4 \setbox0\hbox{\valign{#\cr\vrule\cr}}\edef\R{\the\wd0}"));
 }
 
-/// A box register's size and facts are written once its box is packed, as `\setbox`
-/// assigns them (tex.web § 1077): a group restores them, and undecided arms join each
-/// fact. Pins two bugs: a fact written inside a group outlived it (written in place,
-/// so not saved), and a join of the fact record lost its fields.
+/// A box register's facts are written when its box is packed (tex.web § 1077), so a group restores them.
 #[test]
 fn box_facts_are_saved_with_the_register_and_join_per_fact() {
     check(r"\setbox0\hbox{\kern2pt}{\setbox0\hbox{\kern3pt}}\edef\R{\the\wd0}", "2.0pt");
     check(r"\setbox0\hbox{\kern2pt}{\setbox0\hbox{\kern3pt}}\setbox1\hbox{\unhcopy0\xdef\R{\the\lastkern}}", "2.0pt");
-    // A box of unknown kind has no size written: the inner one's must not stay behind.
     assert!(!last_certain(r"\setbox0\box\pdfuniformdeviate 3 {\setbox0\hbox{\kern3pt}}\edef\R{\the\wd0}"));
-    // The widths differ, the last kern does not: it stays known.
     let joined = r"\ifnum\pdfuniformdeviate2=0 \setbox0\hbox{\kern1pt}\else\setbox0\hbox{\kern2pt\kern1pt}\fi
         \setbox1\hbox{\unhcopy0\xdef\R{\the\lastkern}}";
     check(joined, "1.0pt");
 }
 
-/// tex.web §§ 1034, 1096: characters set no `\badness`; lines are packed at the
-/// paragraph's end, so a box's badness survives its first letter (pdfTeX: 0).
+/// tex.web §§ 1034, 1096: characters set no `\badness`. Lines are packed at the paragraph's end, so a box's badness
+/// survives its first letter (pdfTeX: 0).
 #[test]
 fn a_paragraphs_characters_leave_badness() {
     check(r"\setbox0\hbox{}\noindent x\edef\R{\the\badness}", "0");
@@ -699,8 +657,7 @@ fn ifx_sees_a_noexpanded_macro_as_no_macro() {
     assert_eq!(r(joined), ["F"], "probe: {joined}");
 }
 
-/// An active character is a name (tex.web § 507 compares what it means). Bug class pinned: `\ifx` took it
-/// for the character it is spelled with, so no test on it held, and expl3's regular expressions met `~` as a macro.
+/// tex.web § 507: an active character is a name, so `\ifx` compares what it means.
 #[test]
 fn an_active_character_is_compared_by_its_meaning() {
     let answer = r"\def\R{T}\else\def\R{F}\fi";
@@ -721,7 +678,6 @@ fn an_active_character_is_compared_by_its_meaning() {
     for (test, want) in rows {
         check(&format!(r"\catcode`\~=13 {test}{answer}"), want);
     }
-    // `\let` takes every meaning a join left it
     let joined = r"\catcode`\~=13 \ifnum\pdfuniformdeviate2=0 \def~{x}\else\def~{y}\fi\let\a~\def\b{y}\ifx\a\b";
     let said = r(&format!("{joined}{answer}"));
     assert!(["T", "F"].iter().all(|w| said.iter().any(|s| s == w)), "{said:?}");
@@ -742,7 +698,6 @@ fn a_noexpanded_token_given_back_loses_the_marker() {
 /// never zero, or `\ifdim\wd0=0pt` would take an arm with confidence.
 #[test]
 fn a_box_satex_cannot_follow_has_no_width() {
-    // `\pdfuniformdeviate` is unknown, so the kern's width is too.
     assert!(!last_certain(r"\setbox0=\hbox{\kern\pdfuniformdeviate 10sp}\ifdim\wd0=0pt \def\R{Z}\else\def\R{N}\fi"));
     // tex.web § 649: `hpack` of an empty list really is zero wide.
     check(r"\setbox0=\hbox{}\ifdim\wd0=0pt \def\R{Z}\else\def\R{N}\fi", "Z");
@@ -769,8 +724,6 @@ fn a_packed_height_is_not_negative_unless_it_was_assigned() {
     ));
 }
 
-/// A name defined on one path only is undefined on the other: `\ifx`
-/// against an undefined name and `\ifdefined` see both (tex.web § 507).
 #[test]
 fn name_defined_on_one_path_may_be_undefined() {
     let set = r"\ifnum\pdfuniformdeviate2=0 \def\x{a}\fi";
@@ -806,8 +759,6 @@ fn unhcopy_of_rules_adds_their_natural_width() {
         "3.0pt/2.0pt/1.0pt",
     );
     check(r"\setbox1\hbox{\vrule width 3pt}\wd1=7pt \setbox0\hbox{\unhcopy1}\edef\R{\the\wd0}", "3.0pt");
-    // The list's last node is the new tail: `\unskip` finds a rule there and
-    // takes nothing; an empty list leaves the tail as it was.
     check(
         r"\setbox1\hbox{\vrule width 3pt height 2pt depth 1pt}\setbox0\hbox{\hskip2pt\unhcopy1\unskip}\edef\R{\the\wd0/\the\ht0/\the\dp0}",
         "5.0pt/2.0pt/1.0pt",
@@ -815,15 +766,13 @@ fn unhcopy_of_rules_adds_their_natural_width() {
     check(r"\setbox1\hbox{}\setbox0\hbox{\vrule width 1pt\kern2pt\unhcopy1\unkern}\edef\R{\the\wd0}", "1.0pt");
 }
 
-/// tex.web § 1375: `\immediate\write` and `\immediate\openout` leave the
-/// list as it was; a deferred `\write` puts a whatsit at its end (§ 1352).
-/// LaTeX's `\wlog` in a font's `.fd` file read inside a box is the case.
+/// tex.web § 1375: `\immediate\write` and `\immediate\openout` leave the list as it was. A deferred `\write` puts a
+/// whatsit at its end (§ 1352). LaTeX's `\wlog` in a font's `.fd` file read inside a box is the case.
 #[test]
 fn immediate_write_leaves_the_tail() {
     check(r"\setbox0\hbox{\kern3pt\immediate\write-1{}\unkern}\edef\R{\the\wd0}", "0.0pt");
     check(r"\setbox0\hbox{\kern3pt\write-1{}\unkern}\edef\R{\the\wd0}", "3.0pt");
-    // A literal is a whatsit (pdfTeX manual; `\pdfoutput=1` here): `\unskip`
-    // finds no glue after it.
+    // A literal is a whatsit (pdfTeX manual. `\pdfoutput=1` here): `\unskip` finds no glue after it.
     check(r"\setbox0=\hbox{\kern3pt\pdfliteral{x}\unskip}\ifdim\wd0=3pt \def\R{K}\else\def\R{N}\fi", "K");
 }
 
@@ -848,10 +797,9 @@ fn glue_after_a_penalty_is_no_breakpoint() {
     );
 }
 
-/// tex.web § 392: a delimiter holding several values (`x` in 0..3) may match
-/// where its digits first could, or later. `\w ab0cd<x>\end` gives `[ab]` for 0
-/// and `[ab0cd]` for 1..3; `\u+-+0-0<x>\relax\end` takes `-` for 0 and `\relax`
-/// otherwise. Bug pinned: the earliest match was always taken, so `[ab]` and `T` were certain.
+/// tex.web § 392: a delimiter holding several values (`x` in 0..3) may match where its digits first could, or later.
+/// `\w ab0cd<x>\end` gives `[ab]` for 0 and `[ab0cd]` for 1..3. `\u+-+0-0<x>\relax\end` takes `-` for 0 and `\relax`
+/// otherwise.
 #[test]
 fn a_delimiter_of_several_values_matches_where_it_first_may_or_later() {
     let a = analyze(
@@ -869,15 +817,12 @@ fn a_delimiter_of_several_values_matches_where_it_first_may_or_later() {
     }
 }
 
-/// `source` with one undecided choice per site, so a second read takes no more
-/// paths: what its one path keeps must still cover every text.
 fn analyze_one_fork(source: &str) -> Analysis {
     let mut cfg = crate::support::bare();
     cfg.limits.site_forks = 1;
     Machine::analyze(&format!("{PRELUDE}{source}"), None, &cfg)
 }
 
-/// Every text `\name` may hold: each definition, a one-of body split into its texts.
 fn texts_of(analysis: &Analysis, name: &str) -> Vec<String> {
     (analysis.facts.defs.iter())
         .filter(|d| analysis.interner.name(d.name) == name)
@@ -886,9 +831,8 @@ fn texts_of(analysis: &Analysis, name: &str) -> Vec<String> {
         .collect()
 }
 
-/// tex.web § 392: on the empty text of `\t` (empty, `x` or `xx`) the undelimited
-/// `#1` is the token after it, `\stop`; else `x`. Bug pinned: the read took the
-/// one-of whole as `#1` (assumption "one-of-read-as-one-token"), so `\S` was never `\stop`.
+/// tex.web § 392: on the empty text of `\t` (empty, `x` or `xx`) the undelimited `#1` is the token after it, `\stop`.
+/// Else `x`.
 #[test]
 fn an_argument_read_from_one_of_texts_with_an_empty_one_is_the_next_token_there_without_a_fork() {
     let a = analyze_one_fork(
@@ -900,10 +844,8 @@ fn an_argument_read_from_one_of_texts_with_an_empty_one_is_the_next_token_there_
     assert!(got.iter().all(|t| t == "\\stop" || t == "x"), "{got:?}");
 }
 
-/// tex.web § 392: `#1\sep 1` ends at the first `\sep` where the number begins
-/// with `1`, else at the second. On the first end `\setF` is left to run, so `\F`
-/// may be `\relax`. Bug pinned: the read-on arm alone was taken, so `\F` stayed
-/// undefined on every path (`\R` certainly `n`).
+/// tex.web § 392: `#1\sep 1` ends at the first `\sep` where the number begins with `1`, else at the second. On the
+/// first end `\setF` is left to run, so `\F` may be `\relax`.
 #[test]
 fn an_argument_end_no_path_may_take_still_leaves_its_text_to_run() {
     let a = analyze_one_fork(
@@ -915,8 +857,6 @@ fn an_argument_end_no_path_may_take_still_leaves_its_text_to_run() {
     assert!(got.iter().any(|t| t == "y") && got.iter().any(|t| t == "n"), "{got:?}");
 }
 
-/// As the test above, for the call's last parameter `#1\sep 1`: the read-on arm
-/// takes `\setF` into `#1`, the other end leaves it to run. Bug pinned: as there.
 #[test]
 fn a_last_argument_end_no_path_may_take_still_leaves_its_text_to_run() {
     let a = analyze_one_fork(
@@ -928,9 +868,8 @@ fn a_last_argument_end_no_path_may_take_still_leaves_its_text_to_run() {
     assert!(got.iter().any(|t| t == "y") && got.iter().any(|t| t == "n"), "{got:?}");
 }
 
-/// tex.web § 392: on the empty text of typed `\t` (letters, perhaps none; twelve
-/// texts join) the undelimited `#1` is the `\stop` after it, else a letter. Bug
-/// pinned: the typed text was taken whole as `#1`, so `\S` was certainly `n` and `e` was lost.
+/// tex.web § 392: on the empty text of typed `\t` (letters, perhaps none. Twelve texts join) the undelimited `#1` is
+/// the `\stop` after it, else a letter.
 #[test]
 fn an_argument_read_from_a_typed_rest_that_may_be_empty_keeps_its_empty_reading() {
     let a = analyze_one_fork(
@@ -941,10 +880,8 @@ fn an_argument_read_from_a_typed_rest_that_may_be_empty_keeps_its_empty_reading(
     assert!(got.iter().any(|t| t == "e") && got.iter().any(|t| t == "n"), "{got:?}");
 }
 
-/// tex.web § 392: `#1\sep#2\sep` over `\t` (records `letter\sep digit\sep`) takes
-/// the first record, so `#2` is its digit, never the `x` after `\t`. The rest put
-/// back still holds `\sep`. Bug pinned: that rest was covered as cs-free text, so
-/// `#2` ran through it to the `\sep` after `x`: every text of `\S` ended in `x`, silently.
+/// tex.web § 392: `#1\sep#2\sep` over `\t` (records `letter\sep digit\sep`) takes the first record, so `#2` is its
+/// digit, never the `x` after `\t`. The rest put back still holds `\sep`.
 #[test]
 fn the_rest_of_one_of_several_texts_keeps_their_control_sequences() {
     let a = analyze(
@@ -956,9 +893,8 @@ fn the_rest_of_one_of_several_texts_keeps_their_control_sequences() {
     assert!(got.iter().any(|t| !t.ends_with('x')), "{got:?}");
 }
 
-/// tex.web § 392: `#1\sep` over `\t` (`a` or `b\sep c`) then `z\sep` is `az` on
-/// the first text and `b` on the second. The two ends leave the input at different
-/// places, so the read parts even past the budget. Bug pinned: the read ended at the one-of, so `#1` was never `az`.
+/// tex.web § 392: `#1\sep` over `\t` (`a` or `b\sep c`) then `z\sep` is `az` on the first text and `b` on the second.
+/// The two ends leave the input at different places, so the read parts even past the budget.
 #[test]
 fn a_one_of_that_may_hold_the_delimiter_before_another_parameter_parts_past_the_site_budget() {
     let a = analyze_one_fork(
@@ -970,10 +906,9 @@ fn a_one_of_that_may_hold_the_delimiter_before_another_parameter_parts_past_the_
     assert!(!got.iter().any(|t| t == "a"), "{got:?}");
 }
 
-/// tex.web § 398: `\d.` over typed `\t` (letters, perhaps none) then `.` matches
-/// only where `\t` is empty; else TeX says "Use of \d doesn't match its definition".
-/// The arms leave the input at different places, so the call parts past the budget.
-/// Bug pinned: only the matching arm was kept, so the error was never reported.
+/// tex.web § 398: `\d.` over typed `\t` (letters, perhaps none) then `.` matches only where `\t` is empty. Else TeX
+/// says "Use of \d doesn't match its definition". The arms leave the input at different places, so the call parts past
+/// the budget.
 #[test]
 fn a_literal_after_text_that_may_be_empty_keeps_its_mismatch_past_the_site_budget() {
     let a = analyze_one_fork(
@@ -984,10 +919,9 @@ fn a_literal_after_text_that_may_be_empty_keeps_its_mismatch_past_the_site_budge
     assert!(errors.iter().any(|m| m.contains("\\d doesn't match")), "{errors:?}");
 }
 
-/// tex.web § 392: an undelimited argument from one of several texts (empty, `x`
-/// or `xx`) is the text's first token, or the one after it when the text is empty.
-/// So the argument count differs per text: 0, 1 or 2 here, 1, 2 or 3 for `a`/`bx`/`cxx`.
-/// Bug pinned: the one-of was taken whole as one argument, losing the 1 from both counts.
+/// tex.web § 392: an undelimited argument from one of several texts (empty, `x` or `xx`) is the text's first token, or
+/// the one after it when the text is empty. So the argument count differs per text: 0, 1 or 2 here, 1, 2 or 3 for
+/// `a`/`bx`/`cxx`.
 #[test]
 fn arguments_read_from_one_of_several_texts_count_as_each_text_does() {
     let a = analyze(
@@ -1028,8 +962,7 @@ fn files_are_read_line_by_line_as_tex_reads_them() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// tex.web § 1227: a token parameter is copied as a register is. Pins "Missing { inserted" on
-/// `\toks0\everyvbox`, which every `tabular` under arydshln runs. As pdfTeX: `A|B||`.
+/// tex.web § 1227: a token parameter is copied as a register is. As pdfTeX: `A|B||`.
 #[test]
 fn a_token_parameter_is_copied_without_braces() {
     let copy = r"\everyvbox{A}\toks0\everyvbox \everyhbox=\everyvbox \everyhbox{B}\toks2=\everyhbox \toks4=\everycr";
@@ -1040,7 +973,6 @@ fn a_token_parameter_is_copied_without_braces() {
 }
 
 /// tex.web § 403: a text without its `{` is an error, and TeX takes the tokens up to an unmatched `}`.
-/// Bug pinned: SaTeX dropped the text.
 #[test]
 fn a_text_without_its_brace_is_an_error_and_not_empty() {
     let analysis = analyze(r"\edef\R{\detokenize -y}}");
@@ -1048,11 +980,9 @@ fn a_text_without_its_brace_is_an_error_and_not_empty() {
     assert_eq!(bodies(&analysis, "R").pop().expect("a text").0, "-y");
 }
 
-/// tex.web §§ 342, 357, 394: `align_state` counts each brace once, so an `&` ends a
-/// cell only at the cell's own level. Text read and expanded again (`\message`,
-/// `\errmessage`, `\write`) and the `{` of a `#{` delimiter count once. Pins "Missing {
-/// inserted" in a TikZ matrix cell and "Missing } inserted" on every pgfplots legend
-/// (`\pgfplotsset` is `\def\pgfplotsset#{…}`). Each also runs in a group and a semi-simple group.
+/// tex.web §§ 342, 357, 394: `align_state` counts each brace once, so an `&` ends a cell only at the cell's own level.
+/// Text read and expanded again (`\message`, `\errmessage`, `\write`) and the `{` of a `#{` delimiter count once. Each
+/// also runs in a group and a semi-simple group.
 #[test]
 fn a_cell_counts_each_brace_once() {
     let constructs = [
@@ -1084,9 +1014,8 @@ fn a_cell_counts_each_brace_once() {
     }
 }
 
-/// tex.web § 580: `\fontdimen` through an unknown number writes one parameter of its own font. Any cell of
-/// it may hold the value, another font's keep theirs. Bug: every parameter of every font was made unknown one
-/// by one, with expl3's integer arrays 158000 names, and paths that differ in them ran for 40 minutes.
+/// tex.web § 580: `\fontdimen` through an unknown number writes one parameter of its own font. Any cell of it may hold
+/// the value, another font's keep theirs.
 #[test]
 fn a_font_parameter_behind_an_unknown_number_is_one_of_its_font() {
     let write = |last: u32| {
@@ -1101,7 +1030,6 @@ fn a_font_parameter_behind_an_unknown_number_is_one_of_its_font() {
         assert_eq!(last(&probe(r"\ifnum\fontdimen3\g=\fontdimen3\g x\fi\ifdim\fontdimen2\g>1pt y\fi")), "xy", "{size}");
         assert!(last_certain(&probe(r"\number\fontdimen2\g")), "{size}: another font's was lost");
     }
-    // 900 cells filled: the write is no write per cell.
     let cells = r"\font\f=cmr10 \count2=900 \def\w{\fontdimen\count2\f=1sp \advance\count2-1 \ifnum\count2>0 \expandafter\w\fi}\w";
     let writes = |more: &str| analyze(&format!("{cells}{more}")).env.assignments;
     let one = writes(r"\count1=\pdfuniformdeviate 9 \advance\count1 1 \fontdimen\count1\f=5sp") - writes("");

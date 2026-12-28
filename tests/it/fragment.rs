@@ -7,12 +7,9 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Load};
 use serde_json::Value;
 
-/// What a writer has in a chapter: a heading, typed quotes, a space before a comma, a reference to another chapter and
-/// a command of the preamble's.
 const CHAPTER: &str =
     "\\section{Intro}\nHe said \"hello\" to me , and left.\n\nAs Figure \\ref{x} shows, \\thetool{fast}.\n";
 
-/// `text` analyzed as the file `name`, alone in a folder.
 fn alone(name: &str, text: &str) -> Analysis {
     let dir = scratch_dir(tmp_root().join(format!("fragment-{name}")));
     let path = dir.join(name);
@@ -21,7 +18,6 @@ fn alone(name: &str, text: &str) -> Analysis {
     Machine::analyze(text, Some(&path), &cfg)
 }
 
-/// The JSON findings of `satex lint -f file` in `dir`, and what it said beside them.
 fn lint(dir: &std::path::Path, file: &str) -> (Vec<Value>, String) {
     let out = crate::support::satex()
         .args(["lint", "-f", file, "--no-config", "--format", "json"])
@@ -36,9 +32,6 @@ fn codes(found: &[impl std::ops::Index<&'static str, Output = Value>]) -> Vec<&s
     found.iter().filter_map(|f| f["code"].as_str()).collect()
 }
 
-/// A chapter is read by a document that is not here, so its class and commands exist, only unknown. Bug
-/// pinned: the chapter ran as a whole document. `\nullfont` was in force, so each letter was a finding and the rules
-/// about text saw none, `\section` was undefined and `Missing \begin{document}` was raised.
 #[test]
 fn a_chapter_alone_is_read_in_the_body_of_an_unknown_document() {
     if !installed() {
@@ -51,20 +44,15 @@ fn a_chapter_alone_is_read_in_the_body_of_an_unknown_document() {
         assert!(codes.contains(&wanted), "{wanted}: {codes:?}");
     }
     assert!(!codes.contains(&"missing-character"), "{codes:?}");
-    // an error would hold in every document that reads the chapter
     let errors: Vec<_> = found.iter().filter(|f| f["severity"] == "error").collect();
     assert!(errors.is_empty(), "{errors:?}");
     let tool = found.iter().find(|f| f["name"] == "\\thetool").expect("the unknown command is noted");
     assert_eq!((&tool["severity"], &tool["category"]), (&"info".into(), &"precision".into()), "{tool:?}");
-    // the assumption by name, once
     assert_eq!(found.iter().filter(|f| f["name"] == Code::PreambleUnknown).count(), 1, "{found:?}");
     let text: String = analysis.facts.text.chars.chars().collect();
     assert!(text.contains("Intro") && text.contains("fast"), "{text}");
 }
 
-/// What an unknown environment reads is its own business: `_`, `&` and `#` are text in a listing and `\end`
-/// closes what the preamble defines. TeX's errors there come from the missing definition. Bug pinned: one listing,
-/// one theorem and one display of a chapter raised a dozen warnings behind the notes that name them.
 #[test]
 fn what_follows_an_unknown_environment_is_only_noted() {
     if !installed() {
@@ -80,7 +68,6 @@ fn what_follows_an_unknown_environment_is_only_noted() {
     assert!(codes(&found).contains(&"wrong-quote-character"), "{found:?}");
 }
 
-/// An error before any unknown command is the chapter's own, whoever reads it. Control for the test above.
 #[test]
 fn an_error_of_the_chapters_own_is_reported() {
     if !installed() {
@@ -91,8 +78,6 @@ fn an_error_of_the_chapters_own_is_reported() {
     assert_eq!(wrong["category"], "correctness", "{wrong:?}");
 }
 
-/// The project says who reads the chapter, so its own preamble decides. Control for the test above: nothing
-/// is assumed, `\thetool` is defined, and the label the other chapter sets is found.
 #[test]
 fn a_chapter_in_a_project_is_read_through_its_document() {
     if !installed() {
@@ -112,8 +97,6 @@ fn a_chapter_in_a_project_is_read_through_its_document() {
     assert!(!found.iter().any(|f| f["name"] == Code::PreambleUnknown), "{found:?}");
 }
 
-/// A file that loads packages belongs above `\begin{document}`, where LaTeX allows `\usepackage`
-/// (`\@preamblecmds` lists it). In the body its first line would raise `Can be used only in preamble`.
 #[test]
 fn a_part_of_the_preamble_is_read_in_the_preamble() {
     if !installed() {
@@ -122,13 +105,11 @@ fn a_part_of_the_preamble_is_read_in_the_preamble() {
     let analysis = alone("setup.tex", "\\usepackage{xcolor}\n\\newcommand\\hot[1]{\\textcolor{red}{#1}}\n");
     let found = satex::linter::lint(&analysis);
     assert!(analysis.preamble_unknown().is_some_and(|d| d.message.contains("in the preamble")));
-    // `lint` shows no finding of a library: xcolor sets the document's color outside any group
+    // `lint` shows no finding of a library, and xcolor sets the document's color outside any group.
     let raised: Vec<_> = found.iter().filter(|f| f["category"] == "correctness" && f["origin"] == "document").collect();
     assert!(raised.is_empty(), "{raised:?}");
 }
 
-/// A package, a class and a file of plain TeX are whole as they are: `\usepackage` or `\documentclass` reads
-/// the first two (`load.alone`), `\bye` ends the third under plain TeX's own fonts. None is a chapter.
 #[test]
 fn a_package_a_class_and_plain_tex_are_no_fragments() {
     if !installed() {
@@ -152,8 +133,6 @@ fn a_package_a_class_and_plain_tex_are_no_fragments() {
     }
 }
 
-/// A file whose `\input` names its file by a macro is a document if that file is one, which only a run tells.
-/// Bug pinned: a second class was put around it, and pdfTeX's clean document raised `Can be used only in preamble`.
 #[test]
 fn a_file_that_reads_a_whole_document_is_no_fragment() {
     if !installed() {
@@ -174,7 +153,6 @@ fn a_file_that_reads_a_whole_document_is_no_fragment() {
     }
 }
 
-/// The last line of the terminal says what the findings rest on, so nobody takes a chapter for checked whole.
 #[test]
 fn the_footer_names_the_assumption() {
     if !installed() {

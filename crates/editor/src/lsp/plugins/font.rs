@@ -1,7 +1,3 @@
-//! Base size (a class option or KOMA-Script's `fontsize=`) and main font (a package on pdfLaTeX,
-//! `\setmainfont` with fontspec on LuaLaTeX and XeLaTeX), as the run set them. A lens on
-//! `\documentclass` opens a view of both. Each choice is a set of printer snapshots, also offered as code actions.
-
 use super::super::snapshot::{self, Arg, Key, Node, Package};
 use super::page::{Parts, calls, loads};
 use super::styles::macro_text;
@@ -25,12 +21,10 @@ impl TypePlugin for Font {
         &["lens", "actions", "view"],
         "the document's font and base size: a class option, a font package or fontspec"
     );
-    // the run's `\documentclass` triggers it, not a type of the text
     fn actions(&self, cx: &Cx, _hit: &Hit) -> Vec<CodeAction> {
         let Some((_, choices)) = here(cx, false) else { return Vec::new() };
         choices
             .into_iter()
-            // the machine's fonts stay in the view's list: hundreds of actions would bury the others
             .filter(|c| !c.on && !c.edits.is_empty() && c.group != "System fonts" && c.group != "Math font")
             .map(|c| rewrite(cx, format!("{}: {}", c.group, c.title), c.edits))
             .collect()
@@ -49,7 +43,6 @@ impl TypePlugin for Font {
             json!({ "kind": "actions", "title": "Base size", "items": items("Base size") }),
             json!({ "kind": "actions", "title": "Font", "items": items("Font") }),
         ];
-        // fontspec finds the machine's fonts by name too, and the installation has many math fonts: lists to filter
         for (title, placeholder) in [("System fonts", "a font of this machine"), ("Math font", "a math font")] {
             let list = items(title);
             if !list.is_empty() {
@@ -64,7 +57,6 @@ impl TypePlugin for Font {
     }
 }
 
-/// What the run set: the engine's font loading, the base size, the default family.
 struct State {
     unicode: bool,
     size: Option<f64>,
@@ -76,7 +68,6 @@ impl State {
     fn of(a: &Analysis, fonts: &[(String, Vec<String>)]) -> State {
         let unicode = a.plugins.engine.has_unicode_math();
         let size = macro_text(a, "f@size").and_then(|s| s.trim().parse().ok());
-        // `\familydefault` names one of the three families, or a family itself
         let family = macro_text(a, "familydefault").map(|f| {
             let f = f.trim().to_string();
             f.strip_prefix('\\').and_then(|n| macro_text(a, n)).map_or(f, |t| t.trim().to_string())
@@ -96,8 +87,6 @@ impl State {
     }
 }
 
-/// A choice of the view: its group, title, whether it is the run's, the edits writing it and
-/// its sample as TeX set it (the preview sheet's `font:` sprite).
 struct Choice {
     group: &'static str,
     title: String,
@@ -107,14 +96,11 @@ struct Choice {
     svg: Option<String>,
 }
 
-/// The letters and digits of a font's name in lower case: `LibertinusSerif(0)` and `Libertinus Serif` agree.
 fn plain(name: &str) -> String {
     let name = name.split('(').next().unwrap_or(name);
     name.chars().filter(char::is_ascii_alphanumeric).map(|c| c.to_ascii_lowercase()).collect()
 }
 
-/// The offered font the run set: the last one whose package it loaded, else the one named like
-/// the default family. A family set without an offered package names no offer.
 fn current(a: &Analysis, fonts: &[(String, Vec<String>)], family: Option<&str>) -> Option<String> {
     let load = |p: &str| a.facts.loads.iter().rposition(|l| l.name == p);
     let by_load = fonts.iter().filter_map(|(n, v)| Some((load(v.first()?)?, n))).max();
@@ -125,14 +111,11 @@ fn current(a: &Analysis, fonts: &[(String, Vec<String>)], family: Option<&str>) 
     fonts.iter().find(|(_, v)| v.get(1).is_some_and(|f| plain(f) == plain(family))).map(|(n, _)| n.clone())
 }
 
-/// The families fontconfig knows (what fontspec finds beyond the TeX tree), sorted, once per process;
-/// none where `fc-list` cannot run (the browser).
 fn system_families() -> &'static [String] {
     static FAMILIES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     FAMILIES.get_or_init(|| {
         let out = std::process::Command::new("fc-list").args([":", "family"]).output();
         let text = out.ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-        // `DejaVu Sans,DejaVu Sans Condensed`: a font's family names, its first the plain one
         let names = text.iter().flat_map(|t| t.lines()).filter_map(|l| l.split(',').next()).map(str::trim);
         names
             .filter(|n| !n.is_empty())
@@ -143,8 +126,6 @@ fn system_families() -> &'static [String] {
     })
 }
 
-/// The state and choices on the class's line, none elsewhere. Without `all`, the machine's
-/// and the math fonts (hundreds, each with edits and a sample) are left out.
 fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
     let parts = Parts::of(cx.analysis, cx.doc, cx.path)?;
     let class = parts.class.clone()?;
@@ -169,7 +150,6 @@ fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
         });
     }
     let field = |spec: &[String], i: usize| spec.get(i).filter(|f| !f.is_empty()).cloned();
-    // the other offered fonts' packages: a choice drops their loads
     let others = |spec: &[String]| -> Vec<&str> {
         let package = spec.first().map_or("", String::as_str);
         fonts
@@ -180,7 +160,6 @@ fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
     };
     for (name, spec) in &fonts {
         let on = state.font.as_deref() == Some(name.as_str());
-        // what this engine can set: a font name for fontspec, an installed package for pdfLaTeX
         let detail = match state.unicode {
             true => field(spec, 1).map(|f| format!("\\setmainfont{{{f}}}")),
             false => field(spec, 0).filter(|p| on || installed_package(a, p)).map(|p| format!("\\usepackage{{{p}}}")),
@@ -207,8 +186,6 @@ fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
             });
         }
     }
-    // the installation's math fonts: packages declaring math symbol fonts (pdfLaTeX), OpenType
-    // fonts with a MATH table (unicode-math)
     let mut math = if all { crate::linter::shared::declared(a, "mathfont") } else { Vec::new() };
     math.sort_by_key(|(name, _)| name.to_lowercase());
     let set = calls(doc.body(), "setmathfont", 0, parts.begin).pop();
@@ -218,7 +195,7 @@ fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
         let Some(file) = files.first() else { continue };
         let (detail, on, nodes) = match (state.unicode, file.package_stem()) {
             (false, Some(package)) => {
-                // Added, the loads kept: many of these packages set the text font too (lmodern, kpfonts).
+                // the loads stay, as many of these packages also set the text font (lmodern, kpfonts)
                 let nodes = font_nodes(cx, &parts, &state, &[], &[package.to_string()], Set::Math);
                 (format!("\\usepackage{{{package}}}"), loaded(a, package), nodes)
             }
@@ -235,26 +212,20 @@ fn here(cx: &Cx, all: bool) -> Option<(State, Vec<Choice>)> {
     Some((state, out))
 }
 
-/// What a font choice sets: the main font, or the math font.
 #[derive(Clone, Copy, PartialEq)]
 enum Set {
     Main,
     Math,
 }
 
-/// The printer's edits of `nodes`, none when refused.
 fn edits(a: &Analysis, doc: &Text, nodes: &[Node]) -> Vec<TextEdit> {
-    // the font's calls stand in the preamble, where no command is written in
     snapshot::edits(a, doc, None, nodes)
 }
 
-/// A size option in points: `11pt` is 11.
 fn pt(option: &str) -> Option<f64> {
     option.strip_suffix("pt")?.parse().ok()
 }
 
-/// The class's options with `size` as its size: a written size option in place and form, else
-/// KOMA-Script's `fontsize=` where the class is one, else the bare option.
 fn sized(a: &Analysis, class: &Node, size: &str) -> Node {
     let mut n = class.clone();
     let Some(keys) = n.args.first_mut().and_then(|g| g.keys.as_mut()) else { return n };
@@ -272,8 +243,6 @@ fn sized(a: &Analysis, class: &Node, size: &str) -> Node {
     n
 }
 
-/// The snapshots that make `spec` the main or math font: the loads of `others` dropped, then its
-/// package (pdfLaTeX) or `\setmainfont` (fontspec, `\setmathfont` with unicode-math), and the sans default if sans.
 fn font_nodes(cx: &Cx, parts: &Parts, state: &State, others: &[&str], spec: &[String], set: Set) -> Vec<Node> {
     let (a, doc) = (cx.analysis, cx.doc);
     let text = doc.body();
@@ -285,8 +254,6 @@ fn font_nodes(cx: &Cx, parts: &Parts, state: &State, others: &[&str], spec: &[St
         spec.get(2).is_some_and(|s| s == "sans"),
     );
     let mut out = Vec::new();
-    // Each call loading another offered font loses that name, and is dropped when it loads nothing else.
-    // On pdfLaTeX the first such call loads the new package in its place.
     let mut calls_seen: Vec<usize> = Vec::new();
     let mut placed = state.unicode || loaded(a, package) || !loads(text, parts.begin, package).is_empty();
     for p in others {
@@ -325,7 +292,6 @@ fn font_nodes(cx: &Cx, parts: &Parts, state: &State, others: &[&str], spec: &[St
             }
         }
     } else {
-        // fonts other than Computer Modern want the T1 encoding
         let t1 = macro_text(a, "encodingdefault").is_some_and(|e| e.trim() == "T1")
             || !loads(text, parts.begin, "fontenc").is_empty();
         if !t1 && set == Set::Main {
@@ -336,7 +302,6 @@ fn font_nodes(cx: &Cx, parts: &Parts, state: &State, others: &[&str], spec: &[St
         }
     }
     let sf = state.family.is_some() && state.family == macro_text(a, "sfdefault").map(|t| t.trim().to_string());
-    // a sans main font with a package: the default family is the sans one
     if sans && !state.unicode && !sf {
         out.push(Node::call("renewcommand", &["\\familydefault", "\\sfdefault"], at));
     }

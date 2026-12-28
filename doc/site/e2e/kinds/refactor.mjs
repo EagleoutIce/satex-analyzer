@@ -1,7 +1,3 @@
-// The refactor plugins (doc/site/refactor.ts) as a person uses them on thesis.tex's chapter.tex, built by the browser's
-// pdfTeX: the picture wrapped in a figure from the PDF (and the figure unwrapped), the cost equation turned into an
-// align from the editor's menu, a word extracted to a \newcommand. Each one checks the text, builds it and is undone
-// by one Ctrl+Z. The rewrites themselves are unit-tested (tests/refactor.test.mjs). Field: none.
 import { sleep } from '../lib.mjs';
 import { open, file, build, word, mid, act0, undo, text, written } from './tikz.mjs';
 
@@ -9,13 +5,11 @@ const J = JSON.stringify;
 const view = `document.querySelector('#play-editor .cm-editor').satexView`;
 const toastNow = (p) => p.drv.run({ toast: true });
 const excerpt = (t) => t.slice(t.indexOf('Pictures'), t.indexOf('Cost}'));
-/** The whole text replaced by `t` (one edit), built. */
 async function setText(p, t) {
   await p.eval(`(() => { const v = ${view}; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${J(t)} } }); })()`);
   await sleep(300);
   return build(p);
 }
-/** The editor's menu at selection `[a, b]`, then through `path` (a `?` label only when the menu has it). */
 async function editorMenu(p, a, b, path) {
   await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: ${a}, head: ${b} }, scrollIntoView: true }); v.focus(); })()`);
   await sleep(300);
@@ -34,7 +28,6 @@ async function editorMenu(p, a, b, path) {
     if (i === path.length - 1) for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
   }
 }
-/** One editor action: the menu at `[a, b]`, `path`, `then`; the text checked, built and undone. */
 async function editorAct(results, p, name, sel, path, want, then = null) {
   const r = { name, fails: [], info: {} };
   try {
@@ -62,9 +55,7 @@ export async function refactor(p, sc) {
   console.log('first build', first.status);
   if (!first.ok) throw new Error(`no first build (${first.status.slice(0, 120)})`);
   const original = await text(p), node = (w) => async () => mid(await word(p, w));
-  // the figure unwrapped from the PDF: the picture stays where the float stood
   await act(p, 'rf-unwrap', node('SaTeX'), ['Refactor', 'Unwrap the figure'], /draws the pipeline\.\n\\begin\{tikzpicture\}\[node distance=2\.4cm[^]*\\end\{tikzpicture\}\n\n\\subsection\{Cost\}/, { excerpt });
-  // the bare picture wrapped in a figure from the PDF, the caret in its caption
   const bare = original.replace(/\\begin\{figure\}\[ht\]\n  \\centering\n([^]*?)  \\caption[^\n]*\n\\end\{figure\}\n/, (_, pic) => pic.replace(/^  /gm, ''));
   const b = await setText(p, bare);
   if (!b.ok) results.push({ name: 'rf-wrap-setup', fails: [`the bare picture does not build: ${b.status.slice(0, 120)}`] });
@@ -74,10 +65,8 @@ export async function refactor(p, sc) {
       if (caret[0] !== caret[1]) results.push({ name: 'rf-wrap-caret', fails: [`the caret at ${caret[0]}, the caption at ${caret[1]}`] });
     } });
   await setText(p, original);
-  // the cost equation into an align from the editor: & before its first relation
   await editorAct(results, p, 'rf-display-align', (t) => { const i = t.indexOf('T(n, k) ='); return [i, i]; }, ['Refactor?', 'Math', 'To align'],
     /\\begin\{align\}\\label\{eq:cost\}\n  T\(n, k\) &= \\sum_\{i=1\}\^\{n\} c_i \\cdot k_i \\le c_\{\\max\}\\, n k ,\n\\end\{align\}/);
-  // a word to a \newcommand, here only: the chapter has no preamble, so the definition goes to the root's
   await editorAct(results, p, 'rf-extract', (t) => { const i = t.indexOf('SaTeX checks'); return [i, i + 5]; }, ['Refactor?', 'Extract to \\newcommand…'],
     /^(?!\\newcommand)[^]*\{From source to findings: \\TeX\{\} reads, \\satex\{\} checks\}/, async () => {
       if (!await p.until(`document.querySelector('.tikz-input input')`, 3000)) throw new Error('no name box');

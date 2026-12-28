@@ -40,8 +40,6 @@ See \ref{a} and \ref{b}.
 \makeatother",
 ];
 
-/// The corpus is LaTeX, so it runs on the (cached) kernel: `\\newif`,
-/// `\\makeatletter` and expl3 are the kernel's own code.
 fn analyze(source: &str) -> Analysis {
     let cfg = Config {
         load: Load { format: true, ..Default::default() },
@@ -51,7 +49,6 @@ fn analyze(source: &str) -> Analysis {
     Machine::analyze(source, None, &cfg)
 }
 
-/// One mutant in this many runs in a normal test run, all with `SATEX_MUTANTS=all`, else `SHARE/SEED`.
 const CI_SHARE: (u64, u64) = (16, 0);
 
 fn corpus() -> satex_oracle::mutate::Corpus {
@@ -59,10 +56,6 @@ fn corpus() -> satex_oracle::mutate::Corpus {
         .expect("the operators and the ledger")
 }
 
-/// A clean document with one known mistake (an operator of `tests/mutants/operators.yaml`) must report that
-/// mistake there and nothing else, have an error where TeX has one and none where it has none; and what TeX does not read
-/// (a comment, a second space, a name) must change nothing. TeX's word was recorded once (`tests/mutants/truth`).
-/// Pinned: every blind spot, false alarm and misplaced finding such an edit shows, at any place of the documents.
 fn mutants(k: usize) {
     use satex_oracle::{mutant::pick, mutate, truth};
     if !crate::support::installed() {
@@ -71,7 +64,6 @@ fn mutants(k: usize) {
     let corpus = corpus();
     let (share, seed) = std::env::var("SATEX_MUTANTS").map_or(CI_SHARE, |s| truth::parse_share(&s));
     let (mut wrong, mut run, start) = (Vec::new(), 0, std::time::Instant::now());
-    // documents without truth are not clean, and `record` names them
     let docs = corpus.docs.iter().filter(|d| corpus.truth.contains_key(&d.id));
     for doc in crate::part(crate::support::some(docs, "recorded truth (`satex-oracle --mutants record`)"), k) {
         let dir =
@@ -88,8 +80,6 @@ fn mutants(k: usize) {
 }
 parts!(mutants_say_what_their_operator_says => mutants);
 
-/// Rules read files as well as the run, so a mutant's lint has to see the mutant's files. Pins the main
-/// file's lint reading the document as it was, which hid a `%` typed in (`unescaped-percent`).
 #[test]
 fn a_mutant_is_linted_with_its_own_text() {
     use satex_oracle::mutant::{Doc, Edit, Runner};
@@ -111,8 +101,6 @@ fn a_mutant_is_linted_with_its_own_text() {
     assert!(step.found.iter().any(|f| f.code == "unescaped-percent"), "{:?}", step.found);
 }
 
-/// An operator that finds no place in any document tests nothing.
-/// Guards the list against words that match no fact any more.
 #[test]
 fn every_operator_has_places_with_truth() {
     let corpus = corpus();
@@ -122,7 +110,6 @@ fn every_operator_has_places_with_truth() {
     assert!(idle.is_empty(), "no place with truth: {idle:?}");
 }
 
-/// A fault of soundness is parked only beside a red test that keeps saying so.
 #[test]
 fn every_ledger_entry_of_soundness_names_its_test() {
     let tests: String = walkdir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it"));
@@ -133,15 +120,11 @@ fn every_ledger_entry_of_soundness_names_its_test() {
     assert!(lost.is_empty(), "no such test: {lost:?}");
 }
 
-/// The text of every `.rs` file in `dir`.
 fn walkdir(dir: std::path::PathBuf) -> String {
     let files = std::fs::read_dir(dir).expect("the tests").flatten().map(|f| f.path());
     files.filter(|p| p.extension().is_some_and(|e| e == "rs")).filter_map(|p| std::fs::read_to_string(p).ok()).collect()
 }
 
-/// A document whose comments mark its faults (`tests/truth/AREA/NAME.tex`) is a mutant made by hand: each
-/// marked fault is found at its line, and no error or warning stands where no mark does.
-/// Pinned: faults of all areas SaTeX missed or saw where there are none.
 fn marked(k: usize) {
     use satex_oracle::{mutate, truth};
     if !crate::support::installed() {
@@ -165,7 +148,6 @@ fn marked(k: usize) {
 }
 parts!(marked_documents_agree => marked);
 
-/// xorshift64* PRNG (seed can be replayed).
 struct Rng(u64);
 
 impl Rng {
@@ -227,14 +209,12 @@ fn mutate(source: &str, rng: &mut Rng) -> String {
     chars.into_iter().collect()
 }
 
-/// How many random edits of [`CORPUS`] must end within their budgets.
 const RANDOM_MUTANTS: usize = 4000;
 
-/// Part `k` of the random mutants: none runs past a budget or a ceiling.
 fn runs_end(k: usize) {
     let cfg = config();
     let mut rng = Rng(0x5A7E_C0DE_1234_5678);
-    // every part draws the whole sequence, so a seed names the same mutant in each
+    // Every part draws the whole sequence, so a seed names the same mutant in each.
     let sources = (0..RANDOM_MUTANTS).map(|seed| (seed, mutate(CORPUS[seed % CORPUS.len()], &mut rng)));
     for (seed, source) in crate::part(sources, k) {
         let analysis = Machine::analyze(&source, None, &cfg);
@@ -282,8 +262,7 @@ fn fingerprint(analysis: &Analysis) -> Vec<String> {
 }
 
 const SEMANTIC_MUTANTS: [(&str, &str, &str); 12] = [
-    // `\box` is a primitive, so `\newcommand` there always fails with "already defined" in both runs.
-    // A free name is used instead.
+    // `\box` is a primitive, so `\newcommand` on it always fails in both runs. A free name is used instead.
     ("rename a definition", r"\newcommand{\parcel}", r"\newcommand{\crate}"),
     ("change an arity", r"\newcommand{\parcel}[2]", r"\newcommand{\parcel}[3]"),
     ("change an optional default", r"[plain]", r"[fancy]"),
@@ -323,7 +302,6 @@ fn analysis_is_deterministic() {
     }
 }
 
-/// Part `k` of every seventh cut of each corpus source: no cut runs past its budget.
 fn truncations_are_safe(k: usize) {
     for source in CORPUS {
         let chars: Vec<char> = source.chars().collect();

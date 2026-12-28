@@ -2,33 +2,21 @@
 
 use super::*;
 
-/// How faithfully satex models a primitive (generates `doc/wiki/primitive-coverage.md`).
-/// A primitive that drops its operands' effect silently is a bug, not a verdict: [`verdict`] never returns one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Verdict {
-    /// satex reproduces the engine's own behavior.
     Exact,
-    /// A sound over-approximation. The detail says how.
     Approximated,
-    /// Not modeled, but every effect it could have is widened and the run
-    /// says so (a diagnostic, e.g. `unmodeled-primitive`, `unknown-catcode`).
     Unsupported,
 }
 
-/// Where a verdict is decided: the source file and the line of the arm
-/// that returns it. Filled by the `at!` macro, so a link cannot drift.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Site {
-    /// Path from the crate root, as `file!()` gives it.
     pub file: &'static str,
-    /// Line of the arm.
     pub line: u32,
 }
 
-/// A verdict, why, and the arm that decided it.
 pub type Judgment = (Verdict, &'static str, Site);
 
-/// Tags a verdict with the [`Site`] of the arm it is written on.
 macro_rules! at {
     ($verdict:expr, $detail:expr $(,)?) => {
         ($verdict, $detail, Site { file: file!(), line: line!() })
@@ -49,8 +37,6 @@ pub fn verdict(p: Primitive) -> Judgment {
         P::Typeset(t) => typeset_verdict(t),
         P::Lua(op) => lua_verdict(op),
 
-        // Definitions, grouping and expansion: tex.web parts 24-27 and the
-        // eTeX manual §§ 3.1-3.4, matched by `src/exec.rs`.
         P::Def { .. } => {
             at!(V::Exact, "tex.web § 476. An unterminated definition is diagnosed, not read past the file's end")
         }
@@ -82,7 +68,6 @@ pub fn verdict(p: Primitive) -> Judgment {
             at!(V::Exact, "tex.web §§ 1211, 1 (semi-simple groups, `\\aftergroup`/`\\afterassignment`)")
         }
 
-        // Registers, arithmetic and per-character tables: tex.web part 25.
         P::Allocate(_) => at!(V::Exact, "hands out a fresh register, tracked exactly"),
         P::Register(_) | P::RegisterDef(_) => at!(
             V::Approximated,
@@ -119,7 +104,6 @@ pub fn verdict(p: Primitive) -> Judgment {
         ),
         P::FontIdent(_) => at!(V::Exact, "tex.web § 1217: selecting a font is a local assignment"),
 
-        // File and job control.
         P::Load(_) => at!(V::Exact, "tex.web § 537 (`\\input`)"),
         P::Endinput => at!(V::Exact, "tex.web § 362: under an undecided conditional each path ends its own file"),
         P::End => at!(V::Exact, "tex.web § 1054 (`its_all_over`)"),
@@ -132,8 +116,6 @@ pub fn verdict(p: Primitive) -> Judgment {
         P::Relax => at!(V::Exact, "tex.web § 1211"),
         P::IgnoreSpaces => at!(V::Exact, "tex.web § 1045"),
 
-        // Output, PDF and Lua, and the primitives satex leaves
-        // alone on purpose.
         P::Accent => at!(
             V::Exact,
             "tex.web §§ 1123-1125 for TFM fonts: the accent box, its shift by the x-height, the kerns and the character after the assignments. Widens where the font, either character or what follows is not known",

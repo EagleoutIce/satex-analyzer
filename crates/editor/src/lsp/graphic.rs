@@ -1,11 +1,9 @@
-//! The image plugin's model: `\includegraphics` options as its dialog edits them.
 //! graphicx applies keys in order: `angle` before `width` sizes the rotated figure.
 
 use serde::{Deserialize, Serialize};
 
 use super::tabular::group_end;
 
-/// The dialog's state. Lengths stay as written (`0.8\linewidth`). A crop is in bp.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Image {
     pub file: String,
@@ -32,26 +30,20 @@ pub struct Image {
     /// `decodearray`: `[Dmin Dmax]` per colour channel of a raster (PDF reference § 8.9.5.2).
     #[serde(default)]
     pub decode: Option<Vec<f64>>,
-    /// Whether the size keys come before `angle`, so they size the upright figure.
     #[serde(default)]
     pub size_first: bool,
-    /// Every key in the order written, those the dialog does not edit included.
     #[serde(default)]
     pub keys: Vec<(String, String)>,
-    /// The figure's natural size in bp, `[w, h]`, as the engine reads the file.
     #[serde(default)]
     pub natural: Option<[f64; 2]>,
-    /// The crop or size as written when the dialog cannot read it.
     #[serde(default)]
     pub unread: Vec<String>,
-    /// `alt`: the text a tagged PDF gives screen readers in place of the figure (latex-lab).
     #[serde(default)]
     pub alt: Option<String>,
 }
 
 const SIZE: [&str; 4] = ["width", "height", "totalheight", "scale"];
 
-/// A length in bp: a bare number is bp, as graphicx reads `trim` and `viewport`.
 pub fn bp(text: &str) -> Option<f64> {
     let t = text.trim();
     let at = t.find(|c: char| c.is_ascii_alphabetic()).unwrap_or(t.len());
@@ -71,7 +63,6 @@ pub fn bp(text: &str) -> Option<f64> {
     Some(n * per)
 }
 
-/// A length in bp as written: no trailing zeros, at most two decimals.
 pub fn num(x: f64) -> String {
     decimals(x, 2)
 }
@@ -87,13 +78,10 @@ fn decimals(x: f64, n: usize) -> String {
     if s == "-0" { "0".into() } else { s.into() }
 }
 
-/// A number TeX could read: Rust's parser takes `nan` and `inf` too.
 fn finite(v: &str) -> Option<f64> {
     v.trim().parse().ok().filter(|x: &f64| x.is_finite())
 }
 
-/// The figure call at the start of `s` (`\includegraphics`, or another command that reads its
-/// keys and file the same way) and the offset past it.
 pub fn parse(s: &str, natural: Option<[f64; 2]>) -> Option<(Image, usize)> {
     let name = s.strip_prefix('\\')?;
     let len = name.find(|c: char| !(c.is_ascii_alphabetic() || c == '@')).unwrap_or(name.len());
@@ -108,7 +96,6 @@ pub fn parse(s: &str, natural: Option<[f64; 2]>) -> Option<(Image, usize)> {
         let e = group_end(s, j)?;
         opts = Some(&s[j + 1..e - 1]);
         i = e;
-        // the old form `[llx,lly][urx,ury]` is a bounding box: not this dialog's
         if s[skip(i)..].starts_with('[') {
             return None;
         }
@@ -122,7 +109,6 @@ pub fn parse(s: &str, natural: Option<[f64; 2]>) -> Option<(Image, usize)> {
     Some((img, e))
 }
 
-/// The dialog's fields from `keys`.
 fn read(img: &mut Image) {
     let mut angle_at = None;
     let mut size_at = Vec::new();
@@ -169,8 +155,6 @@ fn read(img: &mut Image) {
     };
 }
 
-/// What the dialog's state says of `key`: `Some(None)` drops it, `None` leaves it as written
-/// (a key the dialog does not edit, or cannot read). A default is left out unless it is written.
 fn wanted(img: &Image, key: &str) -> Option<Option<String>> {
     if img.unread.iter().any(|u| u == key) {
         return None;
@@ -200,21 +184,16 @@ fn wanted(img: &Image, key: &str) -> Option<Option<String>> {
     })
 }
 
-/// The options the dialog's state writes. Unedited keys stay where they are, so a state
-/// as read gives the text as read. New keys follow graphicx's order (crop, then the
-/// angle and sizes as `size_first` says).
 pub fn options(img: &Image) -> Vec<(String, String)> {
     let mut was = Image { keys: img.keys.clone(), natural: img.natural, ..Image::default() };
     read(&mut was);
     let mut out: Vec<(String, String)> = Vec::new();
     for (i, (k, v)) in img.keys.iter().enumerate() {
         let new = wanted(img, k);
-        // of a key written twice the last one counts
         if new.is_none() || new == wanted(&was, k) || img.keys[i + 1..].iter().any(|(l, _)| l == k) && new != Some(None)
         {
             out.push((k.clone(), v.clone()));
         } else if let Some(Some(nv)) = new {
-            // `clip=false` switched on
             out.push((k.clone(), if nv.is_empty() && !v.is_empty() { "true".into() } else { nv }));
         }
     }
@@ -238,7 +217,6 @@ pub fn options(img: &Image) -> Vec<(String, String)> {
         };
         out.insert(to.unwrap_or(out.len()), (key.to_string(), v));
     }
-    // the other order chosen: the angle moves past the sizes
     if was.angle.is_some()
         && img.size_first != was.size_first
         && let (Some(&a), Some((&first, &last))) =
@@ -255,7 +233,6 @@ mod tests {
     use super::*;
     use crate::lsp::snapshot::{Arg, Key, Node, canonical};
 
-    /// The command as the printer writes it.
     fn emit(img: &Image) -> String {
         let keys = options(img).into_iter().map(|(key, v)| Key { key, value: (!v.is_empty()).then_some(v) }).collect();
         let args = vec![Arg::keys('[', keys), Arg::text('{', &img.file)];
@@ -318,7 +295,6 @@ mod tests {
         assert_eq!(emit(&fresh), "\\includegraphics[decodearray=0.2 1 0 0.8 0 1]{a.png}");
     }
 
-    /// A typed factor reaches the document as typed. Two decimals once turned 0.004 into `scale=0`.
     #[test]
     fn a_small_scale_and_angle_keep_their_decimals() {
         let mut img = round("\\includegraphics[angle=0.004, scale=0.333]{a}", None);
@@ -329,7 +305,6 @@ mod tests {
         assert_eq!(emit(&img), "\\includegraphics[angle=-0.0375, scale=0.3]{a}");
     }
 
-    /// `nan` and `inf` are no numbers to TeX: kept as written, as a macro's value is.
     #[test]
     fn a_value_that_is_no_number_is_kept() {
         let text = "\\includegraphics[angle=nan, scale=inf, decodearray=0 NaN]{a}";
@@ -345,8 +320,6 @@ mod tests {
         assert_eq!(emit(&img), "\\includegraphics[trim=\\fboxsep{} 0 0 0, clip]{a}");
     }
 
-    /// With no edit, Apply writes what stands there: defaults, flags with a value, a key
-    /// twice, and sizes on both sides of the angle. The keys were once normalized.
     #[test]
     fn a_state_as_read_changes_nothing() {
         for keys in [
@@ -362,8 +335,6 @@ mod tests {
         }
     }
 
-    /// New keys stand on the side of the angle the dialog says, and a flag written off is
-    /// switched on. `height` once went after the angle and sized the rotated figure.
     #[test]
     fn new_keys_stand_on_the_chosen_side_of_the_angle() {
         let edit = |s: &str, f: &dyn Fn(&mut Image)| {
@@ -387,8 +358,6 @@ mod tests {
         assert_eq!(edit("\\includegraphics[clip=false]{a}", &crop), "\\includegraphics[clip=true, trim=1 0 0 0]{a}");
     }
 
-    /// `alt` is read, edited in place, added after the size keys and dropped when emptied.
-    /// The dialog once kept it as an opaque key.
     #[test]
     fn alternative_text_reads_writes_and_drops() {
         let mut img = round("\\includegraphics[alt={A duck, swimming}, width=3cm]{a}", None);

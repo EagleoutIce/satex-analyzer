@@ -1,18 +1,10 @@
-//! What a run without a TeX distribution silently gave up.
-//!
-//! Many tests return quietly when a program they need is missing, so a run
-//! without TeX looks like one where they passed. This reports what is missing,
-//! and fails where `SATEX_REQUIRE_TEX` promises a distribution.
-
 use std::io::Write as _;
 use std::path::Path;
 use std::process::Command;
 
-/// What the rest of the suite asks of a runner that promises a distribution; any more is reported.
 const PROMISED: [&str; 4] = ["kpsewhich", "tex", "pdftex", "pdflatex"];
 
-/// Every program the tests look up on `PATH`, and how many test functions the files that do hold
-/// (an upper bound: some of them need none).
+/// An upper bound: some tests in these files need no program.
 fn gated() -> (std::collections::BTreeSet<String>, usize) {
     let (mut programs, mut tests) = (std::collections::BTreeSet::new(), 0);
     let mut folders = vec![Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it")];
@@ -35,15 +27,12 @@ fn gated() -> (std::collections::BTreeSet<String>, usize) {
     (programs, tests)
 }
 
-/// The scan sees the gates: it once looked in a folder the tests had left, and reported none.
 #[test]
 fn the_gates_are_found() {
     let (programs, tests) = gated();
     assert!(PROMISED.iter().all(|p| programs.contains(*p)) && tests > 100, "{programs:?}, {tests} tests");
 }
 
-/// A runner that promises a distribution must have one, and it must resolve
-/// the kernel: `kpsewhich` on an empty tree would let every gate pass.
 #[test]
 fn the_promised_distribution_is_there() {
     if !std::env::var("SATEX_REQUIRE_TEX").is_ok_and(|v| v != "0") {
@@ -59,8 +48,6 @@ fn the_promised_distribution_is_there() {
     );
 }
 
-/// Reports the gate, so the run says what it skipped. Written to the job summary
-/// when there is one: a passing test's output is captured.
 #[test]
 fn report_the_distribution_gate() {
     let (programs, tests) = gated();

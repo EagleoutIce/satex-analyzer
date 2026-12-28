@@ -1,8 +1,3 @@
-//! Declared keys (glossary entries, acronyms, abbreviations): every key a document call declared
-//! in the run, with its fields, stored values and uses. Edits write back the call: a field, a new
-//! entry made like the document's own, or deleting an unused one after replacing its uses.
-//! The commands come from the run, not a list.
-
 use super::{Cx, Hit, TypePlugin, call_at, edit_of, field, key_values, lines_of, put, span, unbraced};
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::engine::builtins::OccKind;
@@ -35,9 +30,7 @@ impl TypePlugin for Glossary {
             .map(|o| o.span.line)
             .collect()
     }
-    /// The declared keys an argument naming one takes (`\gls{⟨label⟩}`), behind its prefix.
     fn complete(&self, cx: &Cx, hit: &Hit) -> Option<Vec<lsp_types::CompletionItem>> {
-        // the declaring commands of the keys this command was seen to read, else every one but itself
         let cmd = cx.at.place.as_ref()?.cmd.clone();
         let occ = &cx.analysis.facts.occurrences;
         let used = |key: &str| {
@@ -77,7 +70,6 @@ impl TypePlugin for Glossary {
             return None;
         }
         let keys: Vec<&str> = all.iter().map(|e| e.key.as_str()).collect();
-        // the keys the declaring command's family takes: from the run, by the keys the document wrote
         let text = cx.doc.body();
         let written: Vec<String> = (all.iter().filter_map(|e| list_of(text, e)))
             .flat_map(|l| key_values(text, l).into_iter().map(|kv| kv.0))
@@ -99,45 +91,36 @@ impl TypePlugin for Glossary {
     }
 }
 
-/// A declared key: the call that declared it in the open file, its groups, its uses there.
 struct Entry {
     key: String,
     head: String,
     at: usize,
     end: usize,
     groups: Vec<super::Group>,
-    /// Where it stands when not in the open file: file and line.
     elsewhere: Option<(String, u32)>,
     span: crate::engine::tex::Span,
-    /// Each use: line, its file, and the bytes of the key in the open file.
     uses: Vec<(u32, String, Option<std::ops::Range<usize>>)>,
-    /// [`stored`], read on first use.
     stored: std::cell::OnceCell<Vec<(String, String)>>,
 }
 
-/// Every key a document call declared, but the databases a bibliography reads.
 fn entries(cx: &Cx) -> Vec<Entry> {
     let occ = &cx.analysis.facts.occurrences;
     let text = cx.doc.body();
-    // a database a bibliography reads and a color are keys of their own kinds, below a declared key
     let databases: Vec<&str> = (occ.iter().filter(|o| o.kind == OccKind::Bibliography).map(|o| o.key.as_str()))
         .chain(cx.analysis.facts.colors.iter().map(|c| c.name.as_str()))
         .collect();
     let mut out: Vec<Entry> = Vec::new();
-    // commands seen here whose key is no entry of a list
     let mut other: Vec<String> = Vec::new();
     for o in occ.iter().filter(|o| o.kind == OccKind::Key && !databases.contains(&o.key.as_str())) {
         if out.iter().any(|e| e.key == o.key) {
             continue;
         }
         let head = o.detail.clone().unwrap_or_default();
-        // a key-value family's path (`\pgfkeys{/demo/.cd,…}`) belongs to the key tools
         if crate::queries::query::is_key_family(cx.analysis, &head, &o.key) {
             continue;
         }
         let here = super::byte_of(cx, o.span).and_then(|at| Some((at, call_at(text, at)?)));
-        // an entry is its key in a group and what it stands for in others: a TikZ node's `(a)` or the
-        // one group of `\usetikzlibrary{calc}` is no entry
+        // an entry has its key in one group and its content in others, so a TikZ node's `(a)` or `\usetikzlibrary{calc}` is none
         if let Some((_, (_, groups, _))) = &here {
             let keyed = |g: &super::Group| g.open == '{' && text[g.inner.clone()].trim() == o.key;
             if !(groups.iter().any(keyed) && groups.iter().any(|g| g.open == '{' && !keyed(g))) {
@@ -173,15 +156,11 @@ fn entries(cx: &Cx) -> Vec<Entry> {
     out
 }
 
-/// The bytes of the group of the call at `at` that holds just `key`.
 fn key_in(text: &str, at: usize, key: &str) -> Option<std::ops::Range<usize>> {
     let (_, groups, _) = call_at(text, at)?;
     groups.into_iter().find(|g| text[g.inner.clone()].trim() == key).map(|g| g.inner)
 }
 
-/// The fields the call writes: a key list's keys, else each group by the field the run stored
-/// its text in (`\glo@⟨key⟩@⟨field⟩`), else its number. Of several fields holding the text,
-/// the one other entries leave empty most often: the field only this command sets.
 fn fields(cx: &Cx, e: &Entry, all: &[Entry]) -> Vec<(String, std::ops::Range<usize>)> {
     let text = cx.doc.body();
     let others: Vec<&[(String, String)]> = all.iter().filter(|o| o.key != e.key).map(|o| stored(cx, o)).collect();
@@ -210,8 +189,6 @@ fn fields(cx: &Cx, e: &Entry, all: &[Entry]) -> Vec<(String, std::ops::Range<usi
     out
 }
 
-/// The macros the declaring call defined with the key in their name, by the rest of the name,
-/// and their replacement text: what the run stored of the entry.
 fn stored<'e>(cx: &Cx, e: &'e Entry) -> &'e [(String, String)] {
     e.stored.get_or_init(|| read_stored(cx, e))
 }
@@ -219,12 +196,10 @@ fn stored<'e>(cx: &Cx, e: &'e Entry) -> &'e [(String, String)] {
 fn read_stored(cx: &Cx, e: &Entry) -> Vec<(String, String)> {
     let a = cx.analysis;
     let mut out: Vec<(String, String)> = Vec::new();
-    // the call's lines: its definitions stand at its arguments
     let last = if e.elsewhere.is_none() { cx.doc.pos(e.end).line } else { e.span.line };
     let at_call = |s: crate::engine::tex::Span| s.file == e.span.file && (e.span.line..=last).contains(&s.line);
     for d in a.facts.defs.iter().filter(|d| at_call(d.span)) {
         let name = a.interner.name(d.name);
-        // the key as a word of the name: `b` in `glo@b@name`, not in `blank`
         let word = |c: char| c.is_alphanumeric();
         let whole = |i: &usize| !name[..*i].ends_with(word) && !name[i + e.key.len()..].starts_with(word);
         let Some(i) = name.match_indices(e.key.as_str()).map(|m| m.0).find(whole) else { continue };
@@ -238,12 +213,10 @@ fn read_stored(cx: &Cx, e: &Entry) -> Vec<(String, String)> {
     out
 }
 
-/// The entry's key list: its first braced group of `key=value` items.
 fn list_of(text: &str, e: &Entry) -> Option<std::ops::Range<usize>> {
     e.groups.iter().find(|g| g.open == '{' && !key_values(text, g.inner.clone()).is_empty()).map(|g| g.inner.clone())
 }
 
-/// The keys every entry of `e`'s command in the open file writes: what that command needs.
 fn common(text: &str, e: &Entry, all: &[Entry]) -> Vec<String> {
     let lists = all.iter().filter(|o| o.head == e.head && o.elsewhere.is_none()).filter_map(|o| list_of(text, o));
     let mut sets = lists.map(|l| key_values(text, l).into_iter().map(|kv| kv.0).collect::<Vec<_>>());
@@ -251,7 +224,6 @@ fn common(text: &str, e: &Entry, all: &[Entry]) -> Vec<String> {
     sets.fold(first, |acc, s| acc.into_iter().filter(|k| s.contains(k)).collect())
 }
 
-/// How the document separates key list items: `, ` or `,`.
 fn sep(text: &str, list: &std::ops::Range<usize>) -> &'static str {
     if text[list.clone()].contains(", ") { ", " } else { "," }
 }
@@ -265,7 +237,6 @@ fn record(cx: &Cx, e: &Entry, all: &[Entry], keys: &[&str], family: &[String]) -
         .chain(fs.iter().map(|(_, r)| text[r.clone()].to_string()))
         .collect::<Vec<_>>()
         .join(" ");
-    // a key only some entries write goes when emptied; a new one joins the list
     let list = list_of(text, e).filter(|_| e.elsewhere.is_none());
     let needed = common(text, e, all);
     let mut fields: Vec<Json> = Vec::new();
@@ -285,17 +256,14 @@ fn record(cx: &Cx, e: &Entry, all: &[Entry], keys: &[&str], family: &[String]) -
         json!({ "title": "Add field", "names": names,
                 "edit": edit_of(cx.path, vec![put(cx.doc, at, at, format!("{}${{name}}={{${{value}}}}", sep(text, l)))]) })
     });
-    // what the call wrote comes first, what the run stored only when the call did not write it
     let summary = |names: &[&str]| {
         let stored = |n: &&str| stored.iter().find(|s| s.0 == *n).map(|s| s.1.clone());
         let v = names.iter().find_map(|n| value(n)).or_else(|| names.iter().find_map(stored));
         v.map(|v| v.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|v| !v.is_empty())
     };
-    // what a reader of the document knows it by: name, short description, and a type other than the default
     let kind = summary(&["type"]).filter(|t| t != "main");
     let detail: Vec<String> =
         [summary(&["name", "short"]), summary(&["description", "desc", "long"]), kind].into_iter().flatten().collect();
-    // each use as a place a click opens
     let uses = match e.uses.is_empty() {
         true => "Not used.".to_string(),
         false => {
@@ -340,7 +308,6 @@ fn record(cx: &Cx, e: &Entry, all: &[Entry], keys: &[&str], family: &[String]) -
     })
 }
 
-/// A new entry made like the first of each declaring command in the open file, after the last declaration.
 fn add(cx: &Cx, all: &[Entry], family: &[String]) -> Option<Json> {
     let text = cx.doc.body();
     let last = all.iter().filter(|e| e.elsewhere.is_none()).map(|e| lines_of(text, e.at, e.end).1).max()?;
@@ -358,8 +325,6 @@ fn add(cx: &Cx, all: &[Entry], family: &[String]) -> Option<Json> {
             .chain(family.iter().filter(|k| !fs.iter().any(|(f, _)| f == *k)).cloned())
             .filter(|_| list.is_some())
             .collect();
-        // The call as a new node after the last: the key and field arguments from the form,
-        // its key list written anew: the keys every entry writes, then each other key when filled.
         let Some(mut n) = snapshot::read(cx.doc, e.at, &[], false) else { continue };
         n = snapshot::Node {
             range: None,
@@ -390,7 +355,6 @@ fn add(cx: &Cx, all: &[Entry], family: &[String]) -> Option<Json> {
         let mut form = vec![
             json!({ "name": "key", "value": "", "placeholder": "key", "check": ["required", "key", "unique"], "taken": taken }),
         ];
-        // what the command needs first, the family's other keys folded below
         let shown = fs.iter().map(|(f, _)| f.as_str()).filter(|f| !optional.iter().any(|o| o == f));
         form.extend(
             shown.map(|f| json!({ "name": slot(f), "value": "", "placeholder": f, "check": ["required", "tex"] })),
@@ -405,7 +369,6 @@ fn add(cx: &Cx, all: &[Entry], family: &[String]) -> Option<Json> {
     Some(json!({ "title": "Add entry", "kinds": kinds }))
 }
 
-/// A field's name as a template variable: `#2` is `n2`.
 fn slot(field: &str) -> String {
     field.replace('#', "n")
 }

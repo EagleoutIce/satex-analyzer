@@ -1,8 +1,3 @@
-//! Overlay specifications (`<2->`): on which slides of its frame the material
-//! after one shows, from the pages the run shipped and the text set visibly on
-//! them. Completion of the steps the frame has. A frame is the innermost
-//! environment whose lines the run shipped pages at.
-
 use super::{Cx, Hit, TypePlugin, closing};
 use crate::analysis::facts::Occurrence;
 use crate::analysis::machine::Analysis;
@@ -68,10 +63,8 @@ impl TypePlugin for Overlay {
     }
 }
 
-/// An environment the run met: its `\begin` and `\end`.
 pub(super) type Pair<'a> = (&'a Occurrence, &'a Occurrence);
 
-/// Every environment the run met in `path` whose `\begin` the document writes, any name.
 fn environments<'a>(a: &'a Analysis, doc: &Text, path: &str) -> Vec<Pair<'a>> {
     let Some(file) = super::super::type_at::file_of(a, path) else { return Vec::new() };
     let mut names: Vec<&str> = (a.facts.occurrences.iter())
@@ -84,8 +77,6 @@ fn environments<'a>(a: &'a Analysis, doc: &Text, path: &str) -> Vec<Pair<'a>> {
     names.into_iter().flat_map(|n| super::pairs(a, path, n)).filter(written).collect()
 }
 
-/// The pages the run shipped while reading lines `lines` of `path`, or at the start of the line
-/// after them (an `\\end` ending its line), each as the range of the characters set on it.
 fn pages(a: &Analysis, path: &str, lines: (u32, u32)) -> Vec<Range<u32>> {
     let Some(file) = super::super::type_at::file_of(a, path) else { return Vec::new() };
     let all = &a.facts.text.pages;
@@ -96,7 +87,6 @@ fn pages(a: &Analysis, path: &str, lines: (u32, u32)) -> Vec<Range<u32>> {
         .collect()
 }
 
-/// The frames of `path`: environments the run shipped pages in that hold no other such.
 pub(super) fn frames<'a>(a: &'a Analysis, doc: &Text, path: &str) -> Vec<Pair<'a>> {
     let shipping: Vec<Pair> = environments(a, doc, path)
         .into_iter()
@@ -111,19 +101,15 @@ pub(super) fn frames<'a>(a: &'a Analysis, doc: &Text, path: &str) -> Vec<Pair<'a
     out
 }
 
-/// The frame around `line`.
 pub(super) fn frame_at<'a>(a: &'a Analysis, doc: &Text, path: &str, line: u32) -> Option<Pair<'a>> {
     frames(a, doc, path).into_iter().find(|(b, e)| b.span.line <= line && line <= e.span.line)
 }
 
-/// The slides of `frame`, each as the characters set on it.
 pub(super) fn slides(a: &Analysis, path: &str, frame: &Pair) -> Vec<Range<u32>> {
     pages(a, path, (frame.0.span.line, frame.1.span.line))
 }
 
-/// The bytes of the material an overlay specification opening at byte `at` stands for: the
-/// braced group after its `>`, else the one right before its `<` (`\only{x}<2>`), else the rest
-/// of its line (`\item<2-> text`).
+/// The braced group after its `>`, else the one before its `<` (`\only{x}<2>`), else the rest of its line (`\item<2-> text`).
 fn material(doc: &Text, at: usize) -> Option<(usize, usize)> {
     let text = doc.body();
     let close = at + text[at..].find('>')?;
@@ -150,14 +136,11 @@ fn material(doc: &Text, at: usize) -> Option<(usize, usize)> {
     Some((close + 1, text[close..].find('\n').map_or(text.len(), |k| close + k)))
 }
 
-/// The slides, counted from 1, on which the run set a character read from bytes `from..to` of
-/// the document outside text it moved off the page.
 fn shown(a: &Analysis, cx: &Cx, slides: &[Range<u32>], from: usize, to: usize) -> Vec<usize> {
     let Some(file) = super::super::type_at::file_of(a, cx.path) else { return Vec::new() };
     let (s, e) = (cx.doc.pos(from), cx.doc.pos(to));
     let hidden = crate::queries::query::invisible(&a.facts.literals);
     let text = &a.facts.text;
-    // the character's own token, wherever the code that set it read it from (a frame's body)
     let inside = |i: usize| {
         text.at.get(i).is_some_and(|spot| {
             let at = (spot.span.line, spot.span.col);

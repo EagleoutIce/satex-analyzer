@@ -1,24 +1,13 @@
-//! The page size `\pdfximage` gives a PDF file's page (pdfTeX manual,
-//! "Graphics"): the crop box, else the media box, in big points, the crop box
-//! clipped to the media box, width and height swapped for a `/Rotate` of 90
-//! or 270, as pdfTeX reads them through its PDF library. The page is found in
-//! the page tree (`/Kids` in order, `/MediaBox`, `/CropBox` and `/Rotate`
-//! inherited, PDF 1.7 § 7.7.3), objects in compressed object streams included
-//! (RFC 1950/1951). Anything this reader cannot be sure of (a user unit, an
-//! object defined twice differently, a `/Count` that disagrees with the pages,
-//! an unreadable box or rotation) gives no size.
+//! The size `\pdfximage` gives a PDF page (pdfTeX manual, "Graphics"; PDF 1.7 § 7.7.3). Anything this reader cannot be
+//! sure of gives no size.
 
 use std::collections::HashMap;
 
-/// A length in big points as pdfTeX makes it scaled points: through a
-/// single-precision `float`, then times 65781.76, rounded. `pdflatex` shows
-/// this (439.363bp is 28902072sp, not 28902071sp).
+/// pdfTeX goes through a single-precision `float`: 439.363bp is 28902072sp, not 28902071sp.
 fn bp_to_sp(bp: f64) -> i64 {
     (f64::from(bp as f32) * 65781.76 + 0.5).floor() as i64
 }
 
-/// The width and height in scaled points of box `which` ("media", or "crop",
-/// which falls back to the media box) of page `page` (from 1) of `pdf`.
 pub fn page_box(pdf: &[u8], which: &str, page: i64) -> Option<(i64, i64)> {
     if find(pdf, b"/UserUnit").is_some() || page < 1 {
         return None;
@@ -26,20 +15,17 @@ pub fn page_box(pdf: &[u8], which: &str, page: i64) -> Option<(i64, i64)> {
     let mut left = MAX_INFLATED;
     match Objects::read(pdf, &mut left).and_then(|objects| objects.page(page)) {
         Some(Some(attrs)) => attrs.size(which),
-        // The tree was read but has no such page, or a box or rotation on it is unreadable.
         Some(None) => None,
         None if page == 1 => only_box(pdf, which, &mut left),
         None => None,
     }
 }
 
-/// The page attributes a page inherits from the tree above it.
 #[derive(Clone, Copy, Default)]
 struct Attrs {
     media: Option<[f64; 4]>,
     crop: Option<[f64; 4]>,
     rotate: i64,
-    /// One of them, here or above, could not be read.
     unread: bool,
 }
 
@@ -66,29 +52,25 @@ impl Attrs {
     }
 }
 
-/// The objects of a PDF file and the catalog its trailers name.
 struct Objects<'a> {
     bodies: Bodies<'a>,
     root: u32,
 }
 
-/// The objects by number, each with every distinct body it was given.
 struct Bodies<'a> {
     of: HashMap<u32, Vec<std::borrow::Cow<'a, [u8]>>>,
-    /// How many bytes references may still lead to: any number of them may name one large object.
+    /// Bounds what references may lead to: any number of them may name one large object.
     left: std::cell::Cell<usize>,
 }
 
 impl<'a> Bodies<'a> {
     fn add(&mut self, n: u32, body: std::borrow::Cow<'a, [u8]>) {
         let list = self.of.entry(n).or_default();
-        // Two already say that it has no one body.
         if list.len() < 2 && !list.iter().any(|b| trim(b) == trim(&body)) {
             list.push(body);
         }
     }
 
-    /// The one body object `n` was given.
     fn one(&self, n: u32) -> Option<&[u8]> {
         match self.of.get(&n)?.as_slice() {
             [body] => Some(body),
@@ -96,8 +78,6 @@ impl<'a> Bodies<'a> {
         }
     }
 
-    /// `v`, or what the object it refers to holds: borrowed, since an array may name one large object any number
-    /// of times.
     fn resolved<'b>(&'b self, v: &'b [u8]) -> Option<&'b [u8]> {
         let Some(n) = reference(v) else { return Some(v) };
         let body = self.one(n)?;
@@ -107,7 +87,6 @@ impl<'a> Bodies<'a> {
 }
 
 impl<'a> Objects<'a> {
-    /// `left`: what its streams may still unpack to ([`inflate`]).
     fn read(pdf: &'a [u8], left: &mut usize) -> Option<Self> {
         let mut bodies = Bodies { of: HashMap::new(), left: MAX_INFLATED.into() };
         let mut roots = Vec::new();
@@ -127,7 +106,6 @@ impl<'a> Objects<'a> {
             match stream_start(body) {
                 Some(s) => {
                     let dict = &body[..s.0];
-                    // The stream's data, skipped whole: no `obj` in it is one.
                     let len = value(dict, b"/Length").and_then(|v| int(v).filter(|_| reference(v).is_none()));
                     let data_end = match len.and_then(|l| usize::try_from(l).ok()) {
                         Some(l) if l <= rest.len() - s.1 => s.1 + l,
@@ -169,7 +147,6 @@ impl<'a> Objects<'a> {
             if !head.len().is_multiple_of(2) || head.len() / 2 != usize::try_from(count).ok()? {
                 return None;
             }
-            // objects share no bytes: more than there are is one of them over and over
             let mut copies = data.len();
             for (j, pair) in head.chunks(2).enumerate() {
                 let start = first + usize::try_from(pair[1]).ok()?;
@@ -186,18 +163,14 @@ impl<'a> Objects<'a> {
         Some(Self { bodies, root })
     }
 
-    /// The one body of object `n`.
     fn get(&self, n: u32) -> Option<&[u8]> {
         self.bodies.one(n)
     }
 
-    /// `v`, or what the object it refers to holds.
     fn resolve<'b>(&'b self, v: &'b [u8]) -> Option<&'b [u8]> {
         self.bodies.resolved(v)
     }
 
-    /// The attributes of page `page`: `None` where the tree cannot be read,
-    /// `Some(None)` where the page or its attributes cannot.
     fn page(&self, page: i64) -> Option<Option<Attrs>> {
         let catalog = self.get(self.root)?;
         let pages = reference(value(catalog, b"/Pages")?)?;
@@ -219,7 +192,6 @@ impl<'a> Objects<'a> {
         seen: &mut std::collections::HashSet<u32>,
         depth: usize,
     ) -> Option<()> {
-        // `seen` stops cycles. The depth bounds the recursion's stack.
         const MAX_DEPTH: usize = 64;
         if depth > MAX_DEPTH || !seen.insert(node) {
             return None;
@@ -255,10 +227,8 @@ impl<'a> Objects<'a> {
     }
 }
 
-/// The data of a stream as its `/Filter` chain gives it (PDF 1.7 § 7.4): `FlateDecode`, a PNG predictor in
-/// its `/DecodeParms` undone (§ 7.4.4.4). `None` for another filter or predictor.
+/// tex.web § 7.4, tex.web § 7.4.4.4
 fn unfiltered<'b>(bodies: &'b Bodies<'_>, dict: &'b [u8], data: &[u8], left: &mut usize) -> Option<Vec<u8>> {
-    // one value or an array of them, either given indirectly
     let listed = |key: &[u8]| -> Option<Vec<&[u8]>> {
         let Some(v) = value(dict, key) else { return Some(Vec::new()) };
         let v = bodies.resolved(v)?;
@@ -275,7 +245,6 @@ fn unfiltered<'b>(bodies: &'b Bodies<'_>, dict: &'b [u8], data: &[u8], left: &mu
         }
     };
     let (filters, parms) = (listed(b"/Filter")?, listed(b"/DecodeParms")?);
-    // borrowed until a filter makes its own: streams may begin in each other's data
     let mut data = std::borrow::Cow::Borrowed(data);
     for (i, filter) in filters.iter().enumerate() {
         (name(filter)? == b"FlateDecode").then_some(())?;
@@ -298,8 +267,7 @@ fn unfiltered<'b>(bodies: &'b Bodies<'_>, dict: &'b [u8], data: &[u8], left: &mu
     Some(data.into_owned())
 }
 
-/// PNG's row filters undone (RFC 2083 § 6): each row of `row` bytes follows the byte naming its filter, `step`
-/// bytes a pixel.
+/// tex.web § 6
 fn unpredicted(data: &[u8], row: usize, step: usize) -> Option<Vec<u8>> {
     let step = step.max(1);
     (row > 0 && row < data.len() && data.len().is_multiple_of(row + 1)).then_some(())?;
@@ -334,8 +302,6 @@ fn unpredicted(data: &[u8], row: usize, step: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The page box when every page has the same one, read without the page tree:
-/// the one page, or pages sharing one media box and no other crop box.
 fn only_box(pdf: &[u8], which: &str, left: &mut usize) -> Option<(i64, i64)> {
     let mut texts = vec![pdf.to_vec()];
     let mut at = 0;
@@ -389,7 +355,6 @@ fn trim(s: &[u8]) -> &[u8] {
     &s[..s.len() - n]
 }
 
-/// `N G` before the `obj` at `k`, the object number.
 fn object_number(pdf: &[u8], k: usize) -> Option<u32> {
     let before = &pdf[..k];
     let digits = |s: &[u8]| s.iter().rev().take_while(|c| c.is_ascii_digit()).count();
@@ -408,8 +373,6 @@ fn object_number(pdf: &[u8], k: usize) -> Option<u32> {
     std::str::from_utf8(&before[num_end - num..num_end]).ok()?.parse().ok()
 }
 
-/// Where a stream's dictionary ends and its data begins, if the body is a
-/// stream.
 fn stream_start(body: &[u8]) -> Option<(usize, usize)> {
     let close = rfind_dict_end(body)?;
     let rest = &body[close..];
@@ -423,7 +386,6 @@ fn stream_start(body: &[u8]) -> Option<(usize, usize)> {
     Some((close, data))
 }
 
-/// The end of the dictionary a body starts with.
 fn rfind_dict_end(body: &[u8]) -> Option<usize> {
     let s = skip_space(body);
     let off = body.len() - s.len();
@@ -431,7 +393,6 @@ fn rfind_dict_end(body: &[u8]) -> Option<usize> {
     Some(off + skip_value(s)?)
 }
 
-/// The length of the object at the start of `s`.
 fn skip_value(s: &[u8]) -> Option<usize> {
     let mut depth = 0i32;
     let mut i = 0;
@@ -478,11 +439,9 @@ fn skip_value(s: &[u8]) -> Option<usize> {
         }
         i += 1;
         if depth == 0 {
-            // an unterminated string has no end
             if i > s.len() {
                 return None;
             }
-            // A dictionary or array ends here; anything else ends at the first delimiter after it.
             if matches!(s[0], b'<' | b'[' | b'(') {
                 return Some(i);
             }
@@ -493,8 +452,6 @@ fn skip_value(s: &[u8]) -> Option<usize> {
     None
 }
 
-/// The value of `key` in `dict` itself (not in a dictionary inside it), as raw
-/// text: a number, a name, an array, a dictionary, or an indirect reference `N G R`.
 fn value<'a>(dict: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     let s = skip_space(dict);
     let mut i = s.strip_prefix(b"<<").map(|_| 2)?;
@@ -518,7 +475,6 @@ fn value<'a>(dict: &'a [u8], key: &[u8]) -> Option<&'a [u8]> {
     }
 }
 
-/// The length of the value at the start of `v`: a name, a reference or any other object.
 fn item_len(v: &[u8]) -> Option<usize> {
     if let Some(n) = reference_len(v) {
         return Some(n);
@@ -529,7 +485,6 @@ fn item_len(v: &[u8]) -> Option<usize> {
     skip_value(v)
 }
 
-/// The length of the indirect reference `N G R` at the start of `v`.
 fn reference_len(v: &[u8]) -> Option<usize> {
     let digits = |at: usize| v[at..].iter().take_while(|c| c.is_ascii_digit()).count();
     let spaces = |at: usize| v[at..].iter().take_while(|c| c.is_ascii_whitespace()).count();
@@ -566,7 +521,6 @@ fn int(v: &[u8]) -> Option<i64> {
     std::str::from_utf8(trim(v)).ok()?.parse().ok()
 }
 
-/// `[a b c d]`, normalized so the first corner is the lower left one.
 fn rectangle(v: &[u8]) -> Option<[f64; 4]> {
     let inner = trim(v).strip_prefix(b"[")?.strip_suffix(b"]")?;
     let n: Vec<f64> =
@@ -579,7 +533,6 @@ fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
 
-/// What follows each `key` in `text`, up to the next one, so that no reader of one goes over the others.
 fn after<'a>(text: &'a [u8], key: &'static [u8]) -> impl Iterator<Item = &'a [u8]> {
     let mut at = find(text, key);
     std::iter::from_fn(move || {
@@ -589,11 +542,9 @@ fn after<'a>(text: &'a [u8], key: &'static [u8]) -> impl Iterator<Item = &'a [u8
     })
 }
 
-/// Where `needle` next stands in `hay` from places that only grow: one walk over `hay` for all of them.
 struct Next<'a> {
     hay: &'a [u8],
     needle: &'a [u8],
-    /// The first at or past the last place asked for.
     found: Option<usize>,
 }
 
@@ -610,7 +561,7 @@ impl<'a> Next<'a> {
     }
 }
 
-/// PDF 1.7 § 7.2.3: white space between tokens, a comment (`%` to the line's end) included.
+/// tex.web § 7.2.3
 fn skip_space(mut s: &[u8]) -> &[u8] {
     loop {
         let n = s.iter().take_while(|c| c.is_ascii_whitespace()).count();
@@ -622,7 +573,6 @@ fn skip_space(mut s: &[u8]) -> &[u8] {
     }
 }
 
-/// The numbers after each `key`, bracketed or one alone.
 fn numbers_after(text: &[u8], key: &'static [u8]) -> Vec<Vec<f64>> {
     let mut out = Vec::new();
     for rest in after(text, key) {
@@ -637,7 +587,6 @@ fn numbers_after(text: &[u8], key: &'static [u8]) -> Vec<Vec<f64>> {
             .map_while(|w| w.parse().ok())
             .take(if bracketed { 4 } else { 1 })
             .collect();
-        // An indirect reference (`/MediaBox 3 0 R`) is not followed.
         if nums.is_empty() || (!bracketed && body.contains(&b'R')) {
             out.push(Vec::new());
         } else {
@@ -647,7 +596,6 @@ fn numbers_after(text: &[u8], key: &'static [u8]) -> Vec<Vec<f64>> {
     out
 }
 
-/// RFC 1950: a two-byte header, then deflate data.
 fn inflate_zlib(data: &[u8], left: &mut usize) -> Option<Vec<u8>> {
     let (cmf, flg) = (*data.first()?, *data.get(1)?);
     if cmf & 0x0f != 8 || (u16::from(cmf) << 8 | u16::from(flg)) % 31 != 0 || flg & 0x20 != 0 {
@@ -677,7 +625,6 @@ impl Bits<'_> {
         Some(v)
     }
 
-    /// One symbol of a canonical Huffman code, given as counts per length and symbols in order.
     fn decode(&mut self, h: &(Vec<u16>, Vec<u16>)) -> Option<u16> {
         let (mut code, mut first, mut index) = (0i32, 0i32, 0i32);
         for len in 1..h.0.len() {
@@ -694,7 +641,7 @@ impl Bits<'_> {
     }
 }
 
-/// RFC 1951 § 3.2.7: the longest Huffman code.
+/// tex.web § 3.2.7
 const MAX_CODE_BITS: usize = 15;
 
 fn huffman(lengths: &[u8]) -> (Vec<u16>, Vec<u16>) {
@@ -727,11 +674,8 @@ const DBASE: [u16; 30] = [
 const DEXT: [u8; 30] =
     [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
 
-/// What [`inflate`] reads and gives out at most for one PDF, all its streams together: a small one may expand a
-/// thousandfold, and many may begin in each other's data.
 const MAX_INFLATED: usize = 64 << 20;
 
-/// RFC 1951. What it reads and gives out is taken from `left`, which is 0 where that did not suffice.
 fn inflate(data: &[u8], left: &mut usize) -> Option<Vec<u8>> {
     let mut b = Bits { data, pos: 0, bit: 0 };
     let mut out: Vec<u8> = Vec::new();
@@ -740,7 +684,6 @@ fn inflate(data: &[u8], left: &mut usize) -> Option<Vec<u8>> {
     done.filter(|()| *left > 0).map(|()| out)
 }
 
-/// [`inflate`], stopped past `most` bytes read and given out.
 fn inflate_into(b: &mut Bits, out: &mut Vec<u8>, most: usize) -> Option<()> {
     let data = b.data;
     loop {
@@ -787,7 +730,6 @@ fn inflate_into(b: &mut Bits, out: &mut Vec<u8>, most: usize) -> Option<()> {
                     }
                 };
                 loop {
-                    // Bounded within a block too: one block of copies could fill memory.
                     if b.pos + out.len() > most {
                         return None;
                     }
@@ -818,15 +760,7 @@ fn inflate_into(b: &mut Bits, out: &mut Vec<u8>, most: usize) -> Option<()> {
     }
 }
 
-/// The size in scaled points `\pdfximage` gives a PNG or JPEG: its pixels at
-/// the file's resolution (PNG `pHYs` in pixels per meter, JFIF in dpi or dots
-/// per centimetre, each rounded as C's `(int)(x+0.5)`), else at `default_dpi`
-/// (`\pdfimageresolution`). One pixel at r dpi is 7227·65536/(100·r) sp,
-/// rounded as pdfTeX's `ext_xn_over_d` does. Resolutions below 5 dpi count as
-/// none (pdfTeX test 37). Checked against pdfTeX 1.40.28 on 296 TeX Live
-/// images. `None` where pdfTeX might read it otherwise: one axis tiny and the
-/// other not, a resolution past 65535, EXIF data without JFIF density, or an
-/// unknown header.
+/// Pixels at the file's resolution, each rounded as C's `(int)(x+0.5)`, in scaled points.
 pub fn raster_size(data: &[u8], default_dpi: i64) -> Option<(i64, i64)> {
     let (w, h, xr, yr) = png_info(data).or_else(|| jpeg_info(data))?;
     let tiny = |r: i64| (1..5).contains(&r);
@@ -846,26 +780,15 @@ pub fn raster_size(data: &[u8], default_dpi: i64) -> Option<(i64, i64)> {
     Some((scale(w, xr), scale(h, yr)))
 }
 
-/// The width and height in scaled points of the page `epstopdf` (TeX Live's
-/// `epstopdf.pl`, without `--hires` or `--exact`) makes of EPS file `eps`: the
-/// header's `%%BoundingBox: llx lly urx ury` moved to the origin, a media box
-/// `[0 0 urx-llx ury-lly]` in big points, read as [`page_box`] reads it. Only
-/// what the script's header scan surely finds counts: a file starting `%!`
-/// with `\n` line ends, and a box of four integers before the header ends (a
-/// line not starting with `%`, or `%%EndComments`). A DOS EPS binary file
-/// (Adobe TN 5002: `C5D0D3C6`, then the PostScript section's offset and length,
-/// little-endian) is that section. An `(atend)` box or anything else gives no size.
 pub fn eps_page_size(eps: &[u8]) -> Option<(i64, i64)> {
     if eps.len() > 30 && eps.starts_with(b"\xC5\xD0\xD3\xC6") {
         let word = |at: usize| u32::from_le_bytes([eps[at], eps[at + 1], eps[at + 2], eps[at + 3]]) as usize;
         let (offset, length) = (word(4), word(8));
-        // One header is all there is: a section that begins with another is no PostScript.
         return bounding_box(eps.get(offset..offset.checked_add(length)?)?);
     }
     bounding_box(eps)
 }
 
-/// [`eps_page_size`] of the PostScript text itself.
 fn bounding_box(eps: &[u8]) -> Option<(i64, i64)> {
     if !eps.starts_with(b"%!") {
         return None;
@@ -884,7 +807,6 @@ fn bounding_box(eps: &[u8]) -> Option<(i64, i64)> {
         let Some(rest) = line.strip_prefix(b"%%BoundingBox:") else { continue };
         let rest = String::from_utf8_lossy(rest);
         let n: Vec<i64> = rest.split_whitespace().take(4).map_while(|v| v.parse().ok()).collect();
-        // `(atend)`, fractions, or anything else the script may read otherwise.
         let [llx, lly, urx, ury] = n[..] else { return None };
         let (w, h) = (urx.checked_sub(llx)?, ury.checked_sub(lly)?);
         return (w > 0 && h > 0).then(|| (bp_to_sp(w as f64), bp_to_sp(h as f64)));
@@ -892,7 +814,6 @@ fn bounding_box(eps: &[u8]) -> Option<(i64, i64)> {
     None
 }
 
-/// Width, height and resolution (0 none) of a PNG file.
 fn png_info(b: &[u8]) -> Option<(i64, i64, i64, i64)> {
     if !b.starts_with(b"\x89PNG\r\n\x1a\n") {
         return None;
@@ -915,16 +836,12 @@ fn png_info(b: &[u8]) -> Option<(i64, i64, i64, i64)> {
     Some((w, h, xr, yr))
 }
 
-/// A PNG whose data pdfTeX and LuaTeX cannot copy into the PDF (`writepng.c`).
 pub struct RecodedPng {
     pub width: u64,
     pub height: u64,
-    /// An alpha channel, else interlacing alone.
     pub alpha: bool,
 }
 
-/// The PNG `b` when the engine must unpack and recompress it: colour type 4 or
-/// 6 (PNG specification, IHDR), or interlaced.
 pub fn recoded_png(b: &[u8]) -> Option<RecodedPng> {
     let (width, height, ..) = png_info(b)?;
     let (alpha, interlaced) = (b.get(25)? & 4 != 0, *b.get(28)? != 0);
@@ -932,7 +849,6 @@ pub fn recoded_png(b: &[u8]) -> Option<RecodedPng> {
     (alpha || interlaced).then_some(RecodedPng { width, height, alpha })
 }
 
-/// Width, height and resolution (0 none) of a JPEG file.
 fn jpeg_info(b: &[u8]) -> Option<(i64, i64, i64, i64)> {
     if !b.starts_with(&[0xff, 0xd8]) {
         return None;
@@ -972,15 +888,12 @@ fn jpeg_info(b: &[u8]) -> Option<(i64, i64, i64, i64)> {
 mod tests {
     #[test]
     fn stored_block_inflates() {
-        // zlib header, one final stored block "abc".
         let data = [0x78, 0x01, 0x01, 0x03, 0x00, 0xfc, 0xff, b'a', b'b', b'c'];
         assert_eq!(super::inflate_zlib(&data, &mut { 100 }).as_deref(), Some(&b"abc"[..]));
     }
 
-    /// An object stream under an array `/Filter`, plain or predicted, still gives the page tree.
     #[test]
     fn a_filter_array_and_a_png_predictor_are_undone() {
-        // one stored block, as zlib writes it
         fn packed(data: &[u8]) -> Vec<u8> {
             let n = data.len() as u16;
             [&[0x78, 0x01, 0x01][..], &n.to_le_bytes(), &(!n).to_le_bytes(), data].concat()
@@ -997,7 +910,6 @@ mod tests {
             at += body.len();
         }
         let plain = format!("{head}{}", objects.concat());
-        // rows of 1 byte, filter `Sub` with nothing to the left: the bytes stand
         let predicted: Vec<u8> = plain.bytes().flat_map(|b| [1, b]).collect();
         for (filter, data) in [
             ("/Filter [/FlateDecode]", packed(plain.as_bytes())),
@@ -1017,7 +929,6 @@ mod tests {
         }
     }
 
-    /// Pages that all share one media box give it; a crop box on one page leaves the size unknown.
     #[test]
     fn pages_of_one_box_give_it() {
         let page = "<< /Type /Page /Parent 1 0 R /MediaBox [0 0 486 720] >>";
@@ -1028,10 +939,7 @@ mod tests {
         assert_eq!(super::page_box(cropped.as_bytes(), "crop", 1), None);
     }
 
-    /// a comment in a PDF is white space wherever it stands (PDF 1.7 § 7.2.3), and cairo writes one into every page
-    /// object (`/Type /Page % 1`). Bug: the comment ended the page's dictionary for the reader, so the page had no box
-    /// and every picture drawn with Inkscape or cairo had an unknown size (the licence logo of each acmart paper: a
-    /// false "Division by 0" and a fork per size test).
+    /// A comment is white space (PDF 1.7 § 7.2.3), and cairo writes one into every page object.
     #[test]
     fn a_comment_in_a_page_object_is_white_space() {
         let pdf = "%PDF-1.5\n2 0 obj\n<< /Type /Page % 1\n   /Parent 1 0 R\n   /MediaBox [ 0 0 90 31.5 ]\n>>\nendobj\n\
@@ -1041,8 +949,6 @@ mod tests {
         assert_eq!(size, Some((super::bp_to_sp(90.0), super::bp_to_sp(31.5))));
     }
 
-    /// Objects in an object stream written without spaces between tokens
-    /// (`/Count 2/Kids[...]`), and a page past the tree's last.
     #[test]
     fn a_page_tree_in_an_object_stream_gives_each_page() {
         let objs = [
@@ -1071,8 +977,6 @@ mod tests {
         assert_eq!(sp(100.3), 6597911);
     }
 
-    /// epstopdf 2.36 makes `%%BoundingBox: 10 -20 295 61` the media box
-    /// `[0 0 285 81]` (its `%%HiResBoundingBox` unread). A box the header does not hold gives no size.
     #[test]
     fn an_eps_box_moves_to_the_origin() {
         let eps = |bb: &str| {
@@ -1082,7 +986,6 @@ mod tests {
         };
         let bp = |n: f64| (n * 65781.76).round() as i64;
         assert_eq!(super::eps_page_size(eps("%%BoundingBox: 10 -20 295 61").as_bytes()), Some((bp(285.0), bp(81.0))));
-        // The same as the PostScript section of a DOS EPS binary file.
         let ps = eps("%%BoundingBox: 10 -20 295 61").into_bytes();
         let mut dos = b"\xC5\xD0\xD3\xC6".to_vec();
         for word in [32u32, ps.len() as u32, 0, 0, 0, 0] {
@@ -1097,7 +1000,6 @@ mod tests {
         }
     }
 
-    /// A PNG header: `w`×`h` pixels, with a `pHYs` chunk of `ppm` pixels per meter if given.
     fn png(w: u32, h: u32, ppm: Option<u32>) -> Vec<u8> {
         let mut b = b"\x89PNG\r\n\x1a\n".to_vec();
         let chunk = |b: &mut Vec<u8>, t: &[u8], data: &[u8]| {
@@ -1120,7 +1022,6 @@ mod tests {
         b
     }
 
-    /// pdfTeX 1.40.28's sizes: 72 dpi without a resolution, and 17500 pixels per meter rounding up to 445 dpi.
     #[test]
     fn png_sizes_are_pdftex_s() {
         let pt = |sp: i64| sp as f64 / 65536.0;
@@ -1130,7 +1031,6 @@ mod tests {
         assert!((pt(w) - 423.55092).abs() < 1e-4, "{}", pt(w));
     }
 
-    /// A JFIF density below 5 dpi counts as none; 5 counts.
     #[test]
     fn tiny_jpeg_resolutions_are_ignored() {
         let jpeg = |dpi: u16| {
@@ -1151,7 +1051,6 @@ mod tests {
         assert_eq!(pt(5), Some(14454.0));
     }
 
-    /// Every reader goes over a file once, however often its parts begin and never end: a file of 4 MB took minutes.
     #[test]
     fn parts_without_an_end_are_read_once() {
         let page = "1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj \

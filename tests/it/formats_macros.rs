@@ -1,15 +1,8 @@
-//! Macro packages on plain TeX, each checked against the engine that ran it once while
-//! the row was written: `tex` for the Knuth-style sets, `etex` where the package needs
-//! e-TeX (`\ifcsname`, `\detokenize`). SaTeX must agree: it ends the run, raises an
-//! error exactly where the engine does, and typesets the text the engine did.
+//! Macro packages on plain TeX, each checked against the engine that ran it once while the row was written: `tex` for
+//! the Knuth-style sets, `etex` where the package needs e-TeX (`\ifcsname`, `\detokenize`).
 
 use std::path::PathBuf;
 
-/// A package loaded on plain TeX is the common case outside LaTeX; one row per
-/// distinct package family, since each exercises other machinery (`\csname` registries,
-/// `\catcode` games, `\input` of `.sty` through miniltx, e-TeX only code).
-///
-/// `raises`: whether the engine raised an error. `text`: a piece of the typeset text.
 fn agrees(fixture: &str, input: &str, raises: bool, text: &str) {
     let kpse = std::process::Command::new("kpsewhich").arg(input).output();
     if !kpse.is_ok_and(|o| o.status.success()) {
@@ -47,20 +40,19 @@ macro_rules! rows {
 }
 
 rows! {
-    eplain_cross_reference: "eplain-xref", "eplain.tex", false, "See p.1.1."; // \definexref registry read by \xref
-    eplain_numbered_list: "eplain-hlist", "eplain.tex", false, "1) First item."; // counters inside \numberedlist
-    manmac_section: "manmac-sections", "manmac.tex", false, "Start"; // Knuth's manual macros, fonts and logos
-    webmac_section: "webmac-doc", "webmac.tex", false, "Intro"; // WEB macros, \fin balancing conditionals
-    texinfo_short: "texinfo-short", "texinfo.tex", false, "Hello world"; // the big texinfo.tex under plain
-    btxmac_citation: "btxmac-bib", "btxmac.tex", false, "Cited"; // bibliography macros without a .bbl
-    miniltx_keyval: "miniltx-keyval", "miniltx.tex", false, "Width is 3cm."; // LaTeX \define@key in plain
-    miniltx_graphicx: "miniltx-graphicx", "graphicx.sty", false, "Turned"; // graphics.sty on miniltx
-    miniltx_xcolor: "miniltx-xcolor", "xcolor.sty", true, "red"; // xcolor needs the LaTeX kernel: engine errors
-    tikz_plain: "tikz-plain", "tikz.tex", false, "AB"; // pgf in plain, nodes and a path
-    pstricks_plain: "pstricks-plain", "pstricks.tex", true, ""; // pstricks wants expl3: engine errors
-    // The MWEs of the four above, each checked with etex.
-    let_hash_parameter: "let-hash", "plain.tex", false, "(A,B)"; // miniltx's `\@hash@`: a name let to `#` is `#` in `\def`
-    value_never_run: "value-loop", "plain.tex", false, "Text"; // texinfo's `\value`: recording a counter runs no macro
-    open_conditional_at_end: "open-if", "plain.tex", false, "Open"; // webmac's `\ifon`: `\end` closes it with a note
-    library_undefined: "lib-undefined", "tikzlibrarypgfplots.decorations.softclip.code.tex", true, ""; // TeX's error in library code
+    eplain_cross_reference: "eplain-xref", "eplain.tex", false, "See p.1.1.";
+    eplain_numbered_list: "eplain-hlist", "eplain.tex", false, "1) First item.";
+    manmac_section: "manmac-sections", "manmac.tex", false, "Start";
+    webmac_section: "webmac-doc", "webmac.tex", false, "Intro";
+    texinfo_short: "texinfo-short", "texinfo.tex", false, "Hello world";
+    btxmac_citation: "btxmac-bib", "btxmac.tex", false, "Cited";
+    miniltx_keyval: "miniltx-keyval", "miniltx.tex", false, "Width is 3cm.";
+    miniltx_graphicx: "miniltx-graphicx", "graphicx.sty", false, "Turned";
+    miniltx_xcolor: "miniltx-xcolor", "xcolor.sty", true, "red"; // xcolor needs the LaTeX kernel, so the engine errors
+    tikz_plain: "tikz-plain", "tikz.tex", false, "AB";
+    pstricks_plain: "pstricks-plain", "pstricks.tex", true, ""; // pstricks wants expl3, so the engine errors
+    let_hash_parameter: "let-hash", "plain.tex", false, "(A,B)"; // miniltx's `\@hash@`, a name let to `#`, is `#` in `\def`
+    value_never_run: "value-loop", "plain.tex", false, "Text"; // recording a counter in texinfo's `\value` runs no macro
+    open_conditional_at_end: "open-if", "plain.tex", false, "Open"; // `\end` closes webmac's open `\ifon` with a note
+    library_undefined: "lib-undefined", "tikzlibrarypgfplots.decorations.softclip.code.tex", true, "";
 }

@@ -3,8 +3,6 @@ pub mod document;
 pub mod format;
 pub mod programs;
 
-/// The environment variables the installation's trees and programs are found by, sorted: what every
-/// cached answer that depends on them is keyed on. `SATEX_CACHE` only says where answers are kept.
 pub fn ambient() -> Vec<(String, String)> {
     let finds = |k: &str| k.starts_with("TEX") || (k.starts_with("SATEX") && k != "SATEX_CACHE") || k.contains("KPSE");
     let mut vars: Vec<(String, String)> = std::env::vars_os()
@@ -15,7 +13,6 @@ pub fn ambient() -> Vec<(String, String)> {
     vars
 }
 
-/// How much of a cache file is digested and written at a time.
 const BLOCK: usize = 1 << 16;
 
 type Failure = Box<dyn std::error::Error + Send + Sync>;
@@ -35,7 +32,6 @@ fn seeded(file: &std::path::Path) -> format::Digest {
     digest
 }
 
-/// What `bytes`, read from `file`, hold before their [`seal`], if it is theirs.
 pub fn unsealed<'a>(file: &std::path::Path, bytes: &'a [u8]) -> Result<&'a [u8], String> {
     let (bytes, digest) = bytes.split_last_chunk::<8>().ok_or("the cache is cut short")?;
     match seal(file, bytes) == u64::from_le_bytes(*digest) {
@@ -44,12 +40,10 @@ pub fn unsealed<'a>(file: &std::path::Path, bytes: &'a [u8]) -> Result<&'a [u8],
     }
 }
 
-/// Whether the file at `file` ends in its [`seal`].
 pub fn whole(file: &std::path::Path) -> bool {
     std::fs::read(file).is_ok_and(|bytes| unsealed(file, &bytes).is_ok())
 }
 
-/// A buffered writer that ends what goes through it in its [`seal`].
 pub struct Sealing<W> {
     out: W,
     block: Vec<u8>,
@@ -113,7 +107,6 @@ pub fn place(
     placed.inspect_err(|_| drop(std::fs::remove_file(&temporary)))
 }
 
-/// [`place`], sealed ([`seal`]).
 pub fn store(
     file: &std::path::Path,
     write: impl FnOnce(&mut Sealing<&mut std::fs::File>) -> Result<(), Failure>,
@@ -125,13 +118,10 @@ pub fn store(
     })
 }
 
-/// The value kept at `file`, if it is there, whole and decodes.
 pub fn kept<T: serde::de::DeserializeOwned>(file: &std::path::Path) -> Option<T> {
     postcard::from_bytes(unsealed(file, &std::fs::read(file).ok()?).ok()?).ok()
 }
 
-/// Keeps `value` at `file` ([`store`]), and says whether it is there. A cache that cannot be written only means the
-/// work is done again.
 pub fn keep<T: serde::Serialize + ?Sized>(file: &std::path::Path, value: &T) -> bool {
     store(file, |out| Ok(postcard::to_io(value, out).map(drop)?)).is_ok()
 }
@@ -140,12 +130,10 @@ pub fn keep<T: serde::Serialize + ?Sized>(file: &std::path::Path, value: &T) -> 
 mod tests {
     use super::*;
 
-    /// Bug: only the kernel's cache was checked, so a flipped bit in any other that still decoded was believed.
     #[test]
     fn a_kept_value_is_read_back_whole_or_not_at_all() {
         let dir = crate::util::TestDir::new("seal");
         let (file, other) = (dir.join("kept-a.postcard"), dir.join("kept-b.postcard"));
-        // past one block, and not a whole number of them
         let value: Vec<u32> = (0..BLOCK as u32).collect();
         assert!(keep(&file, &value));
         let stored = std::fs::read(&file).expect("stored");
@@ -173,7 +161,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A cache file cut or flipped anywhere is refused.
     #[test]
     fn no_damaged_cache_file_is_taken() {
         let file = std::path::Path::new("x");

@@ -1,10 +1,5 @@
-//! New projects from a provider template (`crates/editor/src/data/templates.yaml`) or an archive (a GitHub
-//! repository or a zip). `satex new`, `satex/newDocument` and the playground's dialog use them.
-//!
-//! A template's class or style comes from the TeX installation when it ships one. Otherwise it is
-//! fetched over HTTPS into the user cache, at most every `templates.refresh_days` and waited on for
-//! at most `templates.timeout`; offline, the cached copy serves. An archive is only read: paths stay
-//! inside the project, sizes are capped, links are skipped, and nothing in it runs.
+//! New projects from a template (`data/templates.yaml`) or an archive. An archive is only read: paths stay inside the project,
+//! sizes are capped, links are skipped and nothing runs.
 
 use crate::project::config::TemplatesConfig;
 use crate::util::ends::{class_file, package_file};
@@ -12,19 +7,16 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
-/// A provider template, as the catalog writes it.
 #[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Template {
     pub id: String,
     pub name: String,
     pub provider: String,
-    /// The class whose options the dialog offers, or the package (`package`).
     #[serde(default)]
     pub class: Option<String>,
     #[serde(default)]
     pub package: Option<String>,
-    /// A few common choices, shown first: the run reads every option from the code.
     #[serde(default)]
     pub hint: Vec<String>,
     #[serde(default)]
@@ -34,17 +26,14 @@ pub struct Template {
     pub main: String,
 }
 
-/// Where a file the installation lacks comes from.
 #[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct Fetch {
-    /// An archive or a file; `{year}` is tried from the coming year back to `since`.
     pub url: String,
-    /// The files taken from the archive, by name.
     pub files: Vec<String>,
     #[serde(default)]
     pub since: Option<i32>,
-    /// SHA-256 of the archive per year (or `""`) as checked when the catalog was written.
+    /// SHA-256 of the archive per year (or `""`).
     #[serde(default)]
     pub known: BTreeMap<String, String>,
 }
@@ -54,7 +43,6 @@ struct Catalog {
     templates: Vec<Template>,
 }
 
-/// The catalog the build ships.
 pub fn catalog() -> &'static [Template] {
     static CATALOG: std::sync::OnceLock<Vec<Template>> = std::sync::OnceLock::new();
     CATALOG.get_or_init(|| {
@@ -65,7 +53,6 @@ pub fn catalog() -> &'static [Template] {
     })
 }
 
-/// The template named `id`.
 pub fn find(id: &str) -> Result<&'static Template, String> {
     catalog().iter().find(|t| t.id == id).ok_or_else(|| {
         let ids: Vec<&str> = catalog().iter().map(|t| t.id.as_str()).collect();
@@ -73,26 +60,20 @@ pub fn find(id: &str) -> Result<&'static Template, String> {
     })
 }
 
-/// A new project: its files, the main one, its header line, and where its files came from.
 #[derive(Serialize, Clone, Debug, Default)]
 pub struct Project {
     #[serde(serialize_with = "texts")]
     pub files: BTreeMap<String, Vec<u8>>,
     pub main: String,
-    /// The lines a conference asks for: `\documentclass[…]{…}`, and the style's `\usepackage`.
     pub header: String,
     pub sources: Vec<Source>,
 }
 
-/// Where a file of a project came from.
 #[derive(Serialize, Clone, Debug, Default, PartialEq)]
 pub struct Source {
     pub file: String,
-    /// `TeX installation`, `fetched`, `cache`, `archive`, `folder` or `upload`.
     pub origin: String,
-    /// A path or URL.
     pub location: String,
-    /// What the file says it is (`\ProvidesClass{…}[…]`), when it says so plainly.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -101,7 +82,6 @@ pub struct Source {
     pub note: Option<String>,
 }
 
-/// Text files as text, others as a list of bytes.
 fn texts<S: serde::Serializer>(files: &BTreeMap<String, Vec<u8>>, s: S) -> Result<S::Ok, S::Error> {
     use serde::ser::SerializeMap;
     let mut map = s.serialize_map(Some(files.len()))?;
@@ -115,7 +95,6 @@ fn texts<S: serde::Serializer>(files: &BTreeMap<String, Vec<u8>>, s: S) -> Resul
 }
 
 impl Template {
-    /// The call its options go in: `documentclass` or `usepackage`, and the name.
     pub fn load(&self) -> (&'static str, String) {
         match (&self.class, &self.package) {
             (Some(c), _) => ("documentclass", c.clone()),
@@ -124,8 +103,6 @@ impl Template {
         }
     }
 
-    /// The main file for `year` with its load's options replaced by `options` when given (written by
-    /// the snapshot printer), and its header line.
     pub fn main_file(&self, year: Option<i32>, options: Option<&[String]>) -> Result<(String, String), String> {
         let year = year.map(|y| y.to_string()).unwrap_or_else(|| self.newest_known().unwrap_or_default());
         let fill = |s: &str| s.replace("{year}", &year);
@@ -148,19 +125,15 @@ impl Template {
         Ok((doc.body().to_string(), header(&doc, call, &fill(&name))))
     }
 
-    /// The year of the newest archive the catalog checked.
     fn newest_known(&self) -> Option<String> {
         self.fetch.as_ref()?.known.keys().filter(|k| !k.is_empty()).max().cloned()
     }
 
-    /// The project of this template: the main file, its files, and the provider's files the installation
-    /// lacks. `options` replace the load's when given.
     pub fn project(&self, cfg: &TemplatesConfig, options: Option<&[String]>) -> Result<Project, String> {
         let (fetched, year, mut sources) = self.provider_files(cfg)?;
         let (main, header) = self.main_file(year, options)?;
         let mut files: BTreeMap<String, Vec<u8>> =
             self.files.iter().map(|(k, v)| (k.clone(), v.clone().into_bytes())).collect();
-        // provider files are read and analyzed, with no project findings
         let provided: Vec<String> =
             fetched.keys().filter(|f| !files.contains_key(*f)).map(|f| format!("'{f}'")).collect();
         files.extend(fetched);
@@ -177,8 +150,6 @@ impl Template {
         Ok(Project { files, main: "main.tex".into(), header, sources })
     }
 
-    /// The provider's files the project needs: none when the installation ships the load (its source
-    /// says so), else the fetched or cached ones with their year.
     fn provider_files(&self, cfg: &TemplatesConfig) -> Result<Provided, String> {
         let (call, name) = self.load();
         let Some(fetch) = &self.fetch else {
@@ -192,7 +163,6 @@ impl Template {
     }
 }
 
-/// Byte of the first `\call` whose last braced argument is `name`.
 fn call_of(doc: &crate::text::Text, call: &str, name: &str) -> Option<usize> {
     let text = doc.body();
     text.match_indices(&format!("\\{call}")).map(|(at, _)| at).find(|&at| {
@@ -202,7 +172,6 @@ fn call_of(doc: &crate::text::Text, call: &str, name: &str) -> Option<usize> {
     })
 }
 
-/// The header: the `\documentclass` call, and the style's `\usepackage` when the load is one.
 fn header(doc: &crate::text::Text, call: &str, name: &str) -> String {
     let text = doc.body();
     let of = |at: usize| crate::lsp::snapshot::read(doc, at, &[], false).map(|n| n.text).unwrap_or_default();
@@ -213,10 +182,8 @@ fn header(doc: &crate::text::Text, call: &str, name: &str) -> String {
     }
 }
 
-/// A template's provider files, the year they are of, and where each came from.
 type Provided = (BTreeMap<String, Vec<u8>>, Option<i32>, Vec<Source>);
 
-/// What `\Provides…{name}[…]` writes in `text`, when written out (no macro in it).
 pub fn provided(text: &str, name: &str) -> Option<String> {
     let re = regex::Regex::new(&format!(
         r"\\Provides(?:Class|Package|File|ExplClass|ExplPackage)\s*\{{{}(?:\.\w+)?\}}\s*(?:\{{[^}}]*\}}\s*\{{[^}}]*\}}\s*\{{([^}}]*)\}}|\[([^\]]*)\])",
@@ -229,7 +196,6 @@ pub fn provided(text: &str, name: &str) -> Option<String> {
     (!v.is_empty() && !v.contains('\\')).then_some(v)
 }
 
-/// The installation's `file`, and what it says it is.
 fn installed(file: &str) -> Option<Source> {
     if cfg!(target_os = "emscripten") {
         return None;
@@ -250,19 +216,16 @@ fn installed(file: &str) -> Option<Source> {
     })
 }
 
-/// What the cache keeps of a fetched template.
 #[derive(Serialize, Deserialize, Default)]
 struct Manifest {
     url: String,
     year: Option<i32>,
     sha256: String,
-    /// Seconds since the epoch.
     fetched: i64,
     files: Vec<String>,
 }
 
-/// The provider's files of template `id`: fresh from the cache, else downloaded (newest year
-/// first), else the stale cache; an error only when there is no copy at all.
+/// Fresh cache, else download, else stale cache: an error only when there is no copy at all.
 fn fetched(id: &str, fetch: &Fetch, cfg: &TemplatesConfig) -> Result<Provided, String> {
     let dir = crate::project::paths::cache_dir().map(|d| d.join("satex").join("templates").join(id));
     let now = time::OffsetDateTime::now_utc();
@@ -318,7 +281,6 @@ fn fetched(id: &str, fetch: &Fetch, cfg: &TemplatesConfig) -> Result<Provided, S
                 files: wanted,
             };
             if let Some(d) = &dir {
-                // a cache that cannot be written is only slower next time
                 let _ = crate::util::private_dir(d).and_then(|()| {
                     files.iter().try_for_each(|(f, b)| crate::util::write_atomic(&d.join(f), b.as_ref()))?;
                     let manifest = serde_json::to_vec_pretty(&m).unwrap_or_default();
@@ -342,12 +304,10 @@ fn fetched(id: &str, fetch: &Fetch, cfg: &TemplatesConfig) -> Result<Provided, S
     }
 }
 
-/// The date of `secs` since the epoch.
 fn day(secs: i64) -> String {
     time::OffsetDateTime::from_unix_timestamp(secs).map(|t| t.date().to_string()).unwrap_or_default()
 }
 
-/// The URLs to try, newest first: the coming year back to `since` for a `{year}` pattern.
 fn candidates(fetch: &Fetch, this_year: i32) -> Vec<(String, Option<i32>)> {
     if !fetch.url.contains("{year}") {
         return vec![(fetch.url.clone(), None)];
@@ -356,7 +316,6 @@ fn candidates(fetch: &Fetch, this_year: i32) -> Vec<(String, Option<i32>)> {
     (since..=this_year + 1).rev().map(|y| (fetch.url.replace("{year}", &y.to_string()), Some(y))).collect()
 }
 
-/// `url`'s body over HTTPS, by curl: redirects followed, a time limit, a size limit.
 pub fn download(url: &str, cfg: &TemplatesConfig) -> Result<Vec<u8>, String> {
     if !url.starts_with("https://") {
         return Err("only https:// URLs are fetched".into());
@@ -376,7 +335,6 @@ pub fn download(url: &str, cfg: &TemplatesConfig) -> Result<Vec<u8>, String> {
     Ok(out.stdout)
 }
 
-/// The `wanted` files of a fetched body: from a zip by name, else the body itself as the one wanted.
 fn take(bytes: &[u8], wanted: &[String], cfg: &TemplatesConfig) -> Result<BTreeMap<String, Vec<u8>>, String> {
     if !bytes.starts_with(b"PK") {
         return match wanted {
@@ -395,7 +353,6 @@ fn take(bytes: &[u8], wanted: &[String], cfg: &TemplatesConfig) -> Result<BTreeM
         .collect()
 }
 
-/// A path of an archive or a request kept inside the project: relative, no `..`, `/` separated.
 pub fn inside(path: &str) -> Option<String> {
     let path = path.replace('\\', "/");
     let p = Path::new(&path);
@@ -411,9 +368,7 @@ pub fn inside(path: &str) -> Option<String> {
     (!parts.is_empty() && !path.contains(':')).then(|| parts.join("/"))
 }
 
-/// A zip's files (stored or deflated), read from its central directory. Directories, links and
-/// `.git`/`__MACOSX` are left out, paths stay inside, and a shared top folder is stripped. Past
-/// `templates.max_files` files or `templates.max_bytes` unpacked, it is refused.
+/// Security: entry paths stay inside the folder, and size and file count are bounded.
 pub fn unzip(buf: &[u8], cfg: &TemplatesConfig) -> Result<Vec<(String, Vec<u8>)>, String> {
     let u16_at = |p: usize| buf.get(p..p + 2).map(|b| u16::from_le_bytes([b[0], b[1]]) as usize);
     let u32_at = |p: usize| buf.get(p..p + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize);
@@ -465,9 +420,8 @@ pub fn unzip(buf: &[u8], cfg: &TemplatesConfig) -> Result<Vec<(String, Vec<u8>)>
     Ok(out)
 }
 
-/// The archive URLs a GitHub repository URL (`https://github.com/o/r`, `…/tree/ref/sub`) can
-/// mean, each with its folder, or `None` for any other. A ref may hold slashes, so every split of
-/// what follows `tree/` is one, shortest ref first: git cannot have a branch `a` beside `a/b`.
+/// The archive URLs a GitHub repository URL can mean, each with its folder. A ref may hold slashes, so every split after
+/// `tree/` is tried, shortest first.
 pub fn github(url: &str) -> Option<Vec<(String, Option<String>)>> {
     let rest = url.strip_prefix("https://github.com/").or_else(|| url.strip_prefix("github:"))?;
     let mut parts = rest.trim_end_matches('/').split('/');
@@ -487,10 +441,8 @@ pub fn github(url: &str) -> Option<Vec<(String, Option<String>)>> {
     (!path.is_empty()).then(|| (1..=path.len()).map(split).collect())
 }
 
-/// Files as their paths and bytes.
 type Files = Vec<(String, Vec<u8>)>;
 
-/// The files of the first of `targets` that can be fetched and has its folder, with its URL.
 fn fetch_tree(
     targets: Vec<(String, Option<String>)>,
     cfg: &TemplatesConfig,
@@ -519,7 +471,6 @@ fn fetch_tree(
     Err(failed.unwrap_or_else(|| "nothing to fetch".into()))
 }
 
-/// A project from `from`: a GitHub repository URL, an HTTPS zip URL, a local zip or folder.
 pub fn import(from: &str, cfg: &TemplatesConfig) -> Result<Project, String> {
     let local = Path::new(from);
     let mut origin = "archive";
@@ -543,7 +494,6 @@ pub fn import(from: &str, cfg: &TemplatesConfig) -> Result<Project, String> {
     from_files(files, origin, location, sha)
 }
 
-/// A project of `files`, which came from an `origin` ([`Source::origin`]): its main file found, its header read.
 pub fn from_files(
     files: Vec<(String, Vec<u8>)>,
     origin: &str,
@@ -558,8 +508,6 @@ pub fn from_files(
     Ok(Project { files, main, header, sources: vec![source] })
 }
 
-/// The main file: one a `.latexmain` names, else the shallowest `.tex` file whose code (not a
-/// comment) has `\documentclass` and `\begin{document}`, `main.tex` first among equals.
 pub fn main_of(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
     let named = files.keys().filter_map(|n| n.strip_suffix(".latexmain")).find(|n| files.contains_key(*n));
     if let Some(n) = named {
@@ -580,8 +528,7 @@ pub fn main_of(files: &BTreeMap<String, Vec<u8>>) -> Option<String> {
         .cloned()
 }
 
-/// The `files` of `dir` without a build's output: `.aux`, `.log` and kin, and the main document's PDF.
-/// A `.bbl` stays (it may ship without its `.bib`), and so does any other PDF (it may be a figure).
+/// A `.bbl` stays, as it may ship without its `.bib`, and so does a PDF that may be a figure.
 fn without_build(dir: &Path, files: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<u8>)> {
     let mut files: BTreeMap<String, Vec<u8>> = files.into_iter().collect();
     let pdf = main_of(&files).and_then(|m| Some(format!("{}.pdf", m.strip_suffix(".tex")?)));
@@ -593,7 +540,6 @@ fn without_build(dir: &Path, files: Vec<(String, Vec<u8>)>) -> Vec<(String, Vec<
     files.into_iter().collect()
 }
 
-/// A local folder's files, as an archive's are taken: links not followed, sizes capped.
 pub fn folder(dir: &Path, cfg: &TemplatesConfig) -> Result<Vec<(String, Vec<u8>)>, String> {
     let (mut out, mut total) = (Vec::new(), 0u64);
     for e in walkdir::WalkDir::new(dir).follow_links(false).into_iter().filter_map(Result::ok) {
@@ -611,8 +557,7 @@ pub fn folder(dir: &Path, cfg: &TemplatesConfig) -> Result<Vec<(String, Vec<u8>)
     Ok(out)
 }
 
-/// Writes `project` into `dir`, every path inside it; an existing file is kept unless `force`.
-/// The main file's path.
+/// Security: every path must stay inside `dir`.
 pub fn write(project: &Project, dir: &Path, force: bool) -> Result<PathBuf, String> {
     let paths: Vec<(PathBuf, &Vec<u8>)> = project
         .files
@@ -631,7 +576,6 @@ pub fn write(project: &Project, dir: &Path, force: bool) -> Result<PathBuf, Stri
     Ok(dir.join(&project.main))
 }
 
-/// `satex/templates`: each template with what the dialog shows of it.
 pub fn listing() -> serde_json::Value {
     let items: Vec<serde_json::Value> = catalog()
         .iter()
@@ -646,7 +590,6 @@ pub fn listing() -> serde_json::Value {
     serde_json::Value::Array(items)
 }
 
-/// The options the header's load passes.
 fn given(header: &str, call: &str) -> Vec<String> {
     let doc = crate::text::Text::new(header.to_string());
     let at = header.find(&format!("\\{call}")).unwrap_or(0);
@@ -663,8 +606,6 @@ fn given(header: &str, call: &str) -> Vec<String> {
     .unwrap_or_default()
 }
 
-/// `satex/newDocument`: `{template, options?}`, `{from}` (URL or path) or `{files, name}` (an archive's
-/// files the page fetched). Written into `dir` when given (`force` overwrites). Returns the project and `written`.
 pub fn request(params: &serde_json::Value, cfg: &TemplatesConfig) -> Result<serde_json::Value, String> {
     let options: Option<Vec<String>> = params.get("options").and_then(|o| serde_json::from_value(o.clone()).ok());
     let project = if let Some(id) = params["template"].as_str() {
@@ -689,7 +630,6 @@ pub fn request(params: &serde_json::Value, cfg: &TemplatesConfig) -> Result<serd
 mod tests {
     use super::*;
 
-    /// Bug: a plain folder was called an archive.
     #[test]
     fn a_folder_is_no_archive() {
         let dir = crate::util::TestDir::new("import-folder");
@@ -698,7 +638,6 @@ mod tests {
         assert_eq!(project.sources[0].origin, "folder");
     }
 
-    /// The catalog parses, ids are unique, and every main file names its load.
     #[test]
     fn catalog_is_sound() {
         let mut ids: Vec<&str> = catalog().iter().map(|t| t.id.as_str()).collect();
@@ -712,7 +651,6 @@ mod tests {
         }
     }
 
-    /// Options in replace the load's, written by the snapshot printer; the header shows them.
     #[test]
     fn options_round_trip() {
         let t = find("acm-sigconf").unwrap();
@@ -724,7 +662,6 @@ mod tests {
         assert_eq!(header, "\\documentclass[11pt]{article}\n\\usepackage[final]{acl}");
     }
 
-    /// Paths of an archive stay inside: `..`, absolute and drive paths are refused.
     #[test]
     fn paths_stay_inside() {
         assert_eq!(inside("a/./b.tex").as_deref(), Some("a/b.tex"));
@@ -733,7 +670,6 @@ mod tests {
         }
     }
 
-    /// GitHub URLs map to their archive, a folder of a branch to its prefix.
     #[test]
     fn github_urls() {
         assert_eq!(github("https://github.com/o/r").unwrap()[0].0, "https://codeload.github.com/o/r/zip/HEAD");
@@ -741,13 +677,11 @@ mod tests {
             github("https://github.com/o/r/tree/main/paper").unwrap()[0],
             ("https://codeload.github.com/o/r/zip/main".into(), Some("paper".into()))
         );
-        // a branch with a slash: the longer ref is tried when the shorter one is not there
         let all = github("https://github.com/o/r/tree/feature/x/paper").unwrap();
         assert_eq!(all[1], ("https://codeload.github.com/o/r/zip/feature/x".into(), Some("paper".into())));
         assert_eq!(github("https://example.org/o/r"), None);
     }
 
-    /// `{year}` patterns try the coming year first, back to `since`.
     #[test]
     fn newest_year_first() {
         let f = Fetch { url: "https://x/{year}.zip".into(), files: vec![], since: Some(2024), known: BTreeMap::new() };
@@ -755,7 +689,6 @@ mod tests {
         assert_eq!(years, [2027, 2026, 2025, 2024]);
     }
 
-    /// The literal version of a `\Provides…` line; one built from macros is not guessed.
     #[test]
     fn versions() {
         let t = "\\ProvidesClass{acmart}\n [2025/08/27 v2.16 Typesetting articles]";

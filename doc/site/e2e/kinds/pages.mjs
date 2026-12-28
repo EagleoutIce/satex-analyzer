@@ -1,10 +1,6 @@
-// Every documentation page at each width: no text leaves its box or its column, so none lies over the contents beside it.
-// Scenario fields: `sizes` ([[w, h]]). The pages are those the front page's and the guide's navigation reach.
 import { sleep } from '../lib.mjs';
 import { ctx } from '../engine.mjs';
 
-/** Runs in the page: the text that sticks out of its box, [where, text, px], the widest first. What a scrolling or
- *  clipping box holds is that box's to show. */
 const OUT = `(() => {
   const seen = new Map();
   const box = (el) => {

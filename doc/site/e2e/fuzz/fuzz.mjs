@@ -1,9 +1,3 @@
-// A seeded glitch fuzzer of Type mode in the PDF and Typeset views (doc/site/e2e/README.md): random keys, clicks,
-// view switches and waits on a few documents, the invariants checked after every step. A run is its document, its
-// first view and its step list: `gen(seed)` makes the list, `run` replays it, `minimize` shrinks a failing one.
-// Steps: `w:word` types a word, `k:Key` one key (`Shift+`/`Ctrl+` held), `c:word:f` clicks the end of the
-// word at fraction f of the view's words, `c:blank:fx:fy` a point of the first page, `v` switches the view, `wait`
-// waits for the build or typeset to land.
 import { sleep, HOLD_BUILDS } from '../lib.mjs';
 import { setText } from '../engine.mjs';
 
@@ -14,9 +8,7 @@ export const DOCS = {
   markup: '\\documentclass{article}\n\\begin{document}\nSome \\textbf{bold words here} and \\emph{gentle emphasis} with $x^2 + y_1$ inline math.\nA display follows\n\\[ a = b + c \\]\nand the prose goes on after it\\footnote{A short note.}.\n\nA second paragraph with \\textbf{more} text.\n\\end{document}\n',
   twocol: '\\documentclass[twocolumn]{article}\n\\begin{document}\n' + Array.from({ length: 6 }, (_, i) => `Paragraph ${'one two three four five six'.split(' ')[i]} talks about columns and rows of text that wrap inside a narrow measure, so every line is short.\n\n`).join('') + '\\end{document}\n',
 };
-// the landing demo (showcase/shots.json): a TikZ picture with a macro's output in a node and a table under the paragraph typed in
 DOCS.demo = "\\documentclass{article}\n\\usepackage[paperwidth=9cm,paperheight=7.4cm,margin=6mm]{geometry}\n\\usepackage{tikz}\n\\usetikzlibrary{arrows.meta}\n\\definecolor{accent}{HTML}{0B3D91}\n\\tikzset{>=Stealth, thick,\n  box/.style={draw=accent, fill=accent!8,\n  rounded corners=3pt, minimum width=10mm}}\n\\newcommand{\\model}{TinyNet}\n\\begin{document}\n\\section{Results}\nWith \\model, the loss falls fast.\n\n\\begin{tikzpicture}[draw=accent]\n  \\node[box] (d) at (0,0) {data};\n  \\node[box] (m) at (2.6,-0.6) {\\model};\n  \\node[box] (l) at (5.2,0) {loss};\n  \\draw[->] (d) -- node[above] {train} (m);\n  \\draw[->] (m) -- (l);\n\\end{tikzpicture}\n\\begin{center}\n\\begin{tabular}{lr}\nRun & Steps\\\\ \\hline\nsmall & 120\\\\\nbase & 95\n\\end{tabular}\n\\end{center}\n\\end{document}\n";
-// line breaks while typing: a full paragraph, items, a narrow column, a table cell, a second page
 DOCS.lines = String.raw`\documentclass{article}
 \begin{document}
 The quick survey of line breaking goes on until this paragraph fills several whole lines of the page, so that a word typed near its end passes the margin and TeX sets the lines anew with hyphenation where it helps.
@@ -36,7 +28,6 @@ The second page starts with this paragraph, which is also long enough to take mo
 \end{document}
 `;
 const LONG = ['characteristically', 'internationalisation', 'responsibilities', 'uncharacteristic', 'well-established', 'a', 'of'];
-/** The step list of `seed` for line breaks: words that pass the margin, Enter, Backspace at a line's start, pauses. */
 export function genBreaks(seed, n = 14) {
   const r = lcg(seed), pick = (xs) => xs[Math.floor(r() * xs.length)], steps = ['c:word:' + r().toFixed(3)];
   for (let i = 1; i < n; i++) {
@@ -53,10 +44,8 @@ export function genBreaks(seed, n = 14) {
 }
 const EXAMPLE = { thesis: 'thesis.tex' };
 
-/** A seeded LCG: the same seed, the same list. */
 const lcg = (s) => () => ((s = (s * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
 const SYL = ['ba', 'ko', 'mi', 'zu', 've', 'ra', 'to', 'ni', 'pe', 'lu', 'qa', 'jo'];
-/** The step list of `seed`: typed words are unique made-up words, so each one's count on screen is checkable. */
 export function gen(seed, n = 30) {
   const r = lcg(seed), pick = (xs) => xs[Math.floor(r() * xs.length)], steps = ['c:word:' + r().toFixed(3)];
   let w = 0;
@@ -87,9 +76,6 @@ async function key(p, k) {
   }
 }
 
-// What the view shows now, read in the page: the caret (relative to its page or the Typeset body), the PDF's echo
-// draws and uncovered page words, the Typeset rows with their words' font sizes
-// (`__imgs`: the words an echo moved as page pixels, of the build those pixels are from: a newer one's stand elsewhere)
 const SNAP = `if (!self.__fzDI) { self.__fzDI = CanvasRenderingContext2D.prototype.drawImage; CanvasRenderingContext2D.prototype.drawImage = function (src, sx, ...r) { if (r.length === 7 && this.canvas.classList?.contains('pdf-echo')) (this.canvas.__srcs ??= []).push([sx, ...r.slice(0, 3)]); return self.__fzDI.call(this, src, sx, ...r); };
   // each draw's horizontal scale (lib.mjs keeps its vertical one): a text stretched to its laid width
   const ft = CanvasRenderingContext2D.prototype.fillText; CanvasRenderingContext2D.prototype.fillText = function (...a) { const r = ft.apply(this, a); const ts = this.canvas.__texts; if (ts?.length) ts.at(-1).sx = this.getTransform().a; return r; }; }
@@ -194,14 +180,11 @@ self.__fzEnd = (view, tok, mid, h) => {
   return best;
 };`;
 
-/** A text with its words hyphenated at a line's end joined again. */
 const joined = (s) => s.replace(/(\p{L})- (?=\p{Ll})/gu, '$1');
 const norm = (s) => s.replace(/[\s\u00ad\-]+/g, '');
 const tokens = (s) => s.split(/[\s,.;:!?()[\]{}"'`~]+/).filter(Boolean);
 const count = (hay, needle) => hay.split(needle).length - 1;
-/** What the view shows as one text: Typeset rows, or the PDF's echo draws and the page words they do not cover. */
 const shown = (s) => s.view === 'ts' ? s.rows.map((r) => r.t).join('\n') : [...s.draws.map((d) => d.t), ...s.words.filter((w) => !w.covered).map((w) => w.t)].join(' ');
-/** Words only the markup spells: command and environment names the first render does not show. */
 const markupWords = (src, base) => new Set([...src.matchAll(/\\([a-zA-Z]{4,})|\\begin\{(\w{4,})\}/g)].map((m) => m[1] ?? m[2]).filter((w) => !base.has(w)));
 
 async function open(p, doc, view) {
@@ -215,7 +198,6 @@ async function open(p, doc, view) {
   await p.eval('self.__fzN = 0');
   await toView(p, 'pdf', true);
   if (view === 'ts') await toView(p, 'ts');
-  // the first analysis builds the kernel caches in this fresh browser (minutes on a loaded machine): the steps start after it
   await landed(p, view, 600000);
 }
 async function toView(p, view, compile = false) {
@@ -230,7 +212,6 @@ async function toView(p, view, compile = false) {
   if (await p.eval(`document.getElementById(${J(btn)}).getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById(${J(btn)}).click()`);
   await sleep(250);
 }
-/** Landed: nothing compiles, analyses or is due, no echo drawn, for 1 s. */
 const landed = (p, view, ms = 40000) => p.until(`(() => { const h = satexHealth(), busy = h.busy || h.due || h.running || h.queued || ${view === 'pdf'} && (!!document.querySelector('#play-pdf.pdf-running') || !!document.querySelector('#play-pdf .pdf-echo:not(.pdf-push)'));
   if (busy) { self.__fzQ = null; return false; } self.__fzQ ??= performance.now(); return performance.now() - self.__fzQ > 1000; })()`, ms);
 
@@ -255,7 +236,6 @@ async function click(p, view, step) {
   return at[2] ?? 'blank';
 }
 
-/** Replays `steps` on `doc` from `view`; resolves to { fails: [{ step, cls, msg }], log }. Stops at the first failing step. */
 export async function run(p, { doc, view, steps }) {
   const fails = [], log = [];
   await open(p, doc, view);
@@ -272,24 +252,17 @@ export async function run(p, { doc, view, steps }) {
     if (kind === 'type') { for (const ch of st.slice(2)) { await key(p, ch); await sleep(35); } if (placed) typed.add(st.slice(2)); }
     else if (kind === 'edit' || kind === 'move') await key(p, st.slice(2));
     else if (kind === 'click') { clicked = await click(p, view, st); placed = !!await p.until(`satexPdfCaret()`, 3000); }
-    // a switch ends the caret (the other view's is placed by a click): keys until the next click type nowhere
-    // `p`: a person's pause (a build may land while the text runs ahead of it)
     else if (kind === 'p') await sleep(1500);
-    // `hold` keeps the builds asked from here on, `land` lets them run: a replay fixes the order of keys and landing
     else if (kind === 'hold') await p.eval(HOLD_BUILDS);
-    // (`land`: read right as the build's words arrive, its page images maybe not yet swapped)
     else if (kind === 'land') {
       await p.eval('self.__was = satexPdfWords(); self.__releaseBuilds()');
       await p.until('satexPdfWords() !== self.__was', 40000);
     }
     else if (kind === 'v') { view = view === 'pdf' ? 'ts' : 'pdf'; await toView(p, view); placed = false; }
     else if (kind === 'wait') {
-      // (held builds run now: the landing compared with what was shown is this one)
       await p.eval('self.__releaseBuilds?.()');
-      // each frame while the build lands: an echo shown, then the old page fading on top with no echo (the typed text gone for frames)
       await p.eval(`(() => { const F = self.__fzF = { n: 0, on: true }; let had = false; const tick = () => { const echo = !!document.querySelector('#play-pdf .pdf-echo:not(.pdf-push)'), fade = !!document.querySelector('#play-pdf .pdf-page img.pdf-fade'); if (had && fade && !echo) F.n++; had = echo || had && fade; if (F.on) requestAnimationFrame(tick); }; requestAnimationFrame(tick); })()`);
-      // not landed in time (a kernel cache built in the browser on a loaded machine): the checks after it would read a
-      // run still under way, a lost word that is only late
+      // A build that has not landed would make the checks below report a late word as lost.
       if (!await landed(p, view)) { const h = await p.eval('satexHealth().status'); fail(i, 'not-landed', `no quiet within 40 s: ${J(h)}`); continue; }
       const flick = await p.eval(`(self.__fzF.on = false, self.__fzF.n)`);
       if (flick) fail(i, 'land-flicker', `${flick} frames showed the old page fading over the typed text with no echo as the build landed`);
@@ -298,15 +271,12 @@ export async function run(p, { doc, view, steps }) {
     await sleep(kind === 'wait' || kind === 'land' ? 0 : 180);
     s = await p.eval(`__fzSnap(${J(view)})`);
     log.push(`${i} ${st}${clicked ? ' on ' + J(clicked) : ''} -> at ${s.at} ${s.file}`);
-    // (7) no page errors
     if (p.errors.length > errs) { fail(i, 'console', p.errors.slice(errs).join(' | ')); errs = p.errors.length; continue; }
     const text = shown(s), toks = tokens(text);
-    // (2) a key or click that edits nothing changes neither the source nor what is shown
     if ((kind === 'move' || kind === 'click' || kind === 'v' || kind === 'wait') && before.file === s.file && before.text !== s.text && !/^k:Shift/.test(st))
       fail(i, 'nonedit-source', `the source changed: ${J(diffAt(before.text, s.text))}`);
     if ((kind === 'move') && before.view === s.view && (s.view === 'ts' || before.build === s.build) && norm(shown(before)) !== norm(text))
       fail(i, 'nonedit-shown', `what is shown changed: ${J(diffAt(norm(shown(before)), norm(text)))}`);
-    // (1) no typed word shown more often than the source has it; no word the markup alone spells
     const src = s.text ?? '';
     for (const t of typed) { const n = count(src, t), m = count(text, t); if (m > n) fail(i, 'duplicate', `${J(t)} shown ${m}x, ${n}x in the source: ${J(text.slice(Math.max(0, text.indexOf(t) - 60), text.indexOf(t) + 80))}`); }
     for (const t of toks) if (mk.has(t) && !src.includes(t + ' ') && ![...typed].some((y) => y.includes(t))) fail(i, 'markup', `${J(t)} drawn, a word only the markup spells`);
@@ -318,34 +288,27 @@ export async function run(p, { doc, view, steps }) {
       }
       if (s.tintsOff.length) fail(i, 'tint-astray', `origin tints over no ink: ${J(s.tintsOff.slice(0, 3))}`);
       if (s.stale.length) fail(i, 'stale-overlay', `overlays left over the band the echo pushed down: ${J(s.stale.slice(0, 4))}`);
-      // (a word deleted or joined to the next since the shown build is rightly gone: fewer of it in the text now)
       const times = (hay, word) => tokens(hay).filter((t) => t === word).length;
       const kept = (word) => times(src, word) > 0 && times(src, word) >= times(s.built ?? src, word);
       const gone = (s.gone ?? []).filter((t) => tokens(t).every(kept));
       if (gone.length) fail(i, 'echo-lost', `page words under the echo neither moved nor drawn: ${J(gone)}`);
-      // (4) one size a row's letters, no word in a face lacking its glyphs
       const rows = Map.groupBy(s.draws.filter((d) => /\p{L}{2}/u.test(d.t)), (d) => Math.round(d.y / 3));
       for (const [, ds] of rows) { const px = [...new Set(ds.map((d) => d.px.toFixed(1)))]; if (px.length > 1 && Math.max(...px) / Math.min(...px) > 1.08) fail(i, 'mixed-size', `one row in sizes ${px.join('/')}: ${J(ds.map((d) => d.t))}`); }
       const mixed = s.draws.filter((d) => d.mixed); if (mixed.length) fail(i, 'mixed-font', `drawn in a face lacking a glyph: ${J(mixed.map((d) => d.t))}`);
-      // (5) echo rows never over each other
       for (const a of s.boxes) for (const b of s.boxes) if (a !== b && a[0] === b[0] && a[2] < b[2] && b[2] < a[4] - 1.5 && a[1] < b[3] - 1 && b[1] < a[3] - 1) fail(i, 'overlap', `echo rows overlap: ${J([a, b].map((x) => x.map(Math.round)))}`);
     } else if (s.sizes.length) fail(i, 'mixed-size', `a word in two sizes: ${J(s.sizes.slice(0, 3))}`);
-    // (3) after typing a word the caret stands at its last glyph, on its row
     if (kind === 'type' && s.caret && placed) {
       const tok = st.slice(2), mid = s.caret[1] + s.caret[2] / 2;
       if (!src.includes(tok)) fail(i, 'lost-key', `${J(tok)} typed, not in the source at ${s.at}`);
       else {
-        // drawn by the echo, else a landed page word ending in it on the caret's row
         const x = await p.eval(`__fzEnd(${J(s.view)}, ${J(tok)}, ${mid}, ${s.caret[2]})`) ?? (s.view === 'pdf' ? s.words.filter((w) => !w.covered && w.t.includes(tok) && Math.abs((w.b[1] + w.b[3]) / 2 - mid) < s.caret[2]).map((w) => w.t.endsWith(tok) ? w.b[2] : s.caret[0]).at(-1) : null) ?? null;
         if (x == null && !(s.view === 'pdf' && before.build !== s.build)) fail(i, 'wrong-row', `${J(tok)} not drawn on the caret's row (caret ${J(s.caret.map(Math.round))}): ${J(text.slice(0, 200))}${s.view === 'pdf' ? ` echoes ${J(s.boxes.map((b) => b.map(Math.round)))} draws ${J(s.draws.map((d) => [d.t, Math.round(d.y)]))}` : ''}`);
         else if (x != null && Math.abs(x - s.caret[0]) > 3) fail(i, 'caret-glyph', `caret at x ${Math.round(s.caret[0])}, ${J(tok)} ends at ${Math.round(x)}`);
       }
     }
     if ((kind === 'type' || kind === 'edit') && !s.caret && placed) fail(i, 'caret-lost', 'no caret after an editing key');
-    // (6) a landing moves the caret by at most 3 px, keeps the Typeset rows' text
     if (kind === 'wait' && before.rel && s.rel && before.text === s.text && before.view === s.view && (Math.abs(before.rel[0] - s.rel[0]) > 3 || Math.abs(before.rel[1] - s.rel[1]) > 3))
       fail(i, 'land-jump', `the caret moved ${J(before.rel.map(Math.round))} -> ${J(s.rel.map(Math.round))} as the build landed`);
-    // after quiet the server has the editor's text and the findings shown are of its version
     if (kind === 'wait') {
       const q = await p.eval(`(() => { const h = satexHealth(), sent = self.__e2e.lsp.filter((m) => m.text != null && m.uri?.endsWith('/' + h.file)).at(-1); return { same: !sent || sent.text === h.text, sent: h.sent, shown: h.shown, due: h.due || h.running || h.busy }; })()`);
       if (!q.due && (!q.same || q.sent !== q.shown)) fail(i, 'stale-findings', `after quiet: server text ${q.same ? 'is' : 'is not'} the editor's, findings of version ${q.shown}, sent ${q.sent}`);
@@ -355,11 +318,9 @@ export async function run(p, { doc, view, steps }) {
   }
   return { fails, log, view, last: s, warn: p.consoleLog.slice(-5) };
 }
-/** Whether every occurrence of `t` in `src` sits in math or a command name: places the shown text spells otherwise. */
 const inMarkup = (src, t) => [...src.matchAll(new RegExp(t, 'g'))].every((m) => { const pre = src.slice(0, m.index); return /\\[a-zA-Z]*$/.test(pre) || (pre.split('$').length - 1) % 2 === 1 || pre.lastIndexOf('\\[') > pre.lastIndexOf('\\]') || /\\begin\{(equation|align|tikzpicture|lstlisting)\}(?![^]*\\end\{\1\})/.test(pre); });
 const diffAt = (a = '', b = '') => { let i = 0; while (i < a.length && a[i] === b[i]) i++; return [a.slice(Math.max(0, i - 20), i + 20), b.slice(Math.max(0, i - 20), i + 20)]; };
 
-/** Delta debugging: the shortest step list (within `budget` replays) still failing in class `cls`. */
 export async function minimize(fresh, sc, cls, budget = 10) {
   let steps = sc.steps, n = 2;
   const fails = async (xs) => { if (budget-- <= 0) return false; const p = await fresh(); try { const r = await run(p, { ...sc, steps: xs }); return r.fails.some((f) => f.cls === cls); } catch { return false; } finally { await p.close(); } };
@@ -368,7 +329,6 @@ export async function minimize(fresh, sc, cls, budget = 10) {
     let cut = false;
     for (let i = 0; i < steps.length && budget > 0; i += size) {
       const rest = [...steps.slice(0, i), ...steps.slice(i + size)];
-      // the first click places the caret: a list without one types nowhere
       if (rest.length && rest[0].startsWith('c:') && await fails(rest)) { steps = rest; n = Math.max(n - 1, 2); cut = true; break; }
     }
     if (!cut) { if (n >= steps.length) break; n = Math.min(steps.length, n * 2); }
@@ -376,7 +336,6 @@ export async function minimize(fresh, sc, cls, budget = 10) {
   return steps;
 }
 
-/** The `fuzz` scenario kind: a saved step list replayed, its invariants as failures. */
 export async function fuzz(p, sc) {
   const r = await run(p, { ...sc, steps: sc.seq });
   const res = { name: sc.name, kind: 'fuzz', fails: r.fails.map((f) => `step ${f.step} ${sc.seq[f.step]} [${f.cls}] ${f.msg}`), perf: [], info: { log: r.log.slice(-6) } };

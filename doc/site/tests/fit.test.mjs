@@ -1,22 +1,15 @@
-// TeX's total-fit line breaking for the typing echo (pdfedit.ts `fit`): the breaks pdfTeX chose for the thesis
-// example's paragraphs come out again from the words' widths and Computer Modern's interword glue.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test, rng } from './harness.mjs';
 
 const E = self.satexPdfEdit;
 const PT = 72 / 72.27;
-/** The interword glue after a word as TeX's \nonfrenchspacing sets it for a 10pt Computer Modern font of em `em` bp:
- * space 3.33pt, stretch 1.67pt, shrink 1.11pt, scaled by the space factor of the word's last character (3000 after
- * `.?!`, 2000 `:`, 1500 `;`, 1250 `,`), and the extra space 1.11pt from 2000 on. */
 function glue(before, em) {
   const k = em / 10 * PT, sf = { '.': 3000, '?': 3000, '!': 3000, ':': 2000, ';': 1500, ',': 1250 }[before.at(-1)] ?? 1000;
   return { gap: 3.33333 * k + (sf >= 2000 ? 1.11111 * k : 0), st: 1.66666 * k * sf / 1000, sh: 1.11111 * k * 1000 / sf };
 }
 const pieces = (words, em) => words.map(([t, l, r], j) => ({ n: r - l, ...(j ? glue(words[j - 1][0], em) : { gap: 0 }), t }));
 
-// Intuition: a paragraph pdfTeX set is TeX's own answer: with nothing typed the breaks must be its rows exactly, or the
-// echo moves text a build will put back (the 17–19 px landing jumps of greedy breaking).
 test('the thesis paragraphs break where pdfTeX broke them', () => {
   const { em, paragraphs } = JSON.parse(readFileSync(new URL('./fixtures/thesis-paragraphs.json', import.meta.url), 'utf8'));
   assert.ok(paragraphs.length >= 2, 'the fixture holds paragraphs');
@@ -25,13 +18,10 @@ test('the thesis paragraphs break where pdfTeX broke them', () => {
     assert.ok(f, `a fit for page ${p.page}`);
     const want = p.rows.slice(0, -1).reduce((acc, r) => [...acc, (acc.at(-1) ?? 0) + r.length], []);
     assert.deepEqual(f.breaks, want, `page ${p.page}: ${p.rows.map((r) => r.at(-1)[0]).join(' | ')}`);
-    // each justified row's glue ratio within [-1, 1] and the last row natural
     assert.ok(f.ratios.slice(0, -1).every((r) => r >= -1 && Math.abs(r) <= 1.5), `ratios ${f.ratios}`);
     assert.equal(f.ratios.at(-1), 0);
   }
 });
-// Intuition: total fit looks ahead: greedy fills the first line and leaves a loose second; TeX takes a word over when
-// that makes both lines better. Pins first-fit breaking.
 test('total fit beats first fit', () => {
   const ps = [40, 40, 12, 40, 40, 40, 40].map((n, j) => ({ n, gap: j ? 4 : 0 }));
   const f = E.fit(ps, 100, 100, 10000);
@@ -41,13 +31,10 @@ test('total fit beats first fit', () => {
   assert.equal(lens.reduce((a, b) => a + b, 0), ps.length);
   assert.ok(lens.every((n) => n >= 1));
 });
-// Intuition: nothing fits within the tolerance (a word wider than the line): null, so the caller falls back to greedy.
 test('no fit within the tolerance is null', () => {
   assert.equal(E.fit([{ n: 150, gap: 0 }, { n: 10, gap: 3 }], 100, 100), null);
   assert.deepEqual(E.fit([{ n: 30, gap: 0 }], 100, 100), { breaks: [], ratios: [0] }, 'one short line: no break, natural');
 });
-// Intuition: properties over random paragraphs: breaks rise, every line but the last within the tolerance's ratio,
-// the last line never overfull; and a hyphen piece may end a line.
 test('fit properties', () => {
   const R = rng(11);
   for (let run = 0; run < 200; run++) {
@@ -61,9 +48,6 @@ test('fit properties', () => {
   const hy = [{ n: 60, gap: 0 }, { n: 30, gap: 4, hy: true }, { n: 30, gap: 0 }];
   assert.deepEqual(E.fit(hy, 100, 100, 10000).breaks, [2], 'a hyphenated word breaks at its hyphen');
 });
-// Intuition: the echo with nothing typed lays the page's paragraph out again where pdfTeX set it: every word within a
-// third of a point of its place on the page (its rows justified by the same glue ratio). Pins an echo that moves
-// untouched words.
 test('reflow with fit puts an untouched paragraph back in place', () => {
   const { em, paragraphs } = JSON.parse(readFileSync(new URL('./fixtures/thesis-paragraphs.json', import.meta.url), 'utf8'));
   for (const p of paragraphs) {
@@ -75,8 +59,6 @@ test('reflow with fit puts an untouched paragraph back in place', () => {
   }
 });
 
-// Intuition: the glue after a word follows TeX's space factor: after a full stop wider and stretchier, after a comma a
-// little stretchier, a capital before the stop (an abbreviation's) and a closing bracket as the word inside it.
 test('glue by space factor', () => {
   const g = (t) => E.glue(t, 3);
   assert.deepEqual(g('word'), { gap: 3, st: 1.5, sh: 1 });
@@ -86,9 +68,6 @@ test('glue by space factor', () => {
   assert.equal(g('TeX.').gap, 3, 'a capital before the stop: TeX gives 999 (an `\\@` would be needed), so does the echo');
   assert.equal(g('NASA.').gap, 3, 'a capital before the stop: 999, no extra space');
 });
-// Intuition: a word split at TeX's hyphenation points (pieces with `hy`, no space between) breaks there when that
-// fits best, the line then one hyphen (`hw`) wider and ending in it; unbroken its parts stand flush. Pins the 18 px
-// landing jump of "lyre-bird", which the echo could not break.
 test('hyphenation points', () => {
   const ps = [{ n: 70, gap: 0 }, { n: 12, gap: 4, hy: true, hw: 3, t: 'lyre' }, { n: 12, gap: 0, t: 'bird' }];
   const f = E.fit(ps, 90, 90, 10000);
@@ -98,29 +77,20 @@ test('hyphenation points', () => {
   const wide = E.reflow(ps, 0, { right: 120, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true });
   assert.deepEqual(wide.rows[0].out.map((q) => q.x), [0, 74, 86], 'unbroken: the parts flush, no hyphen');
 });
-// Intuition: TeX's own breaks (`satex/break`, playground.js pdfTexBreaks) replace the echo's total fit: reflow lays
-// the rows where they say, each justified by TeX's ratio, the last natural; breaks outside the pieces are no answer
-// and the echo's fit stands. Pins an echo that ignores the server's lines, trusts a stale one, or sets TeX's ratio on its own wider pieces (rows ran 13 px past the edge).
 test('reflow takes given breaks', () => {
   const ps = [40, 40, 12, 40, 40, 40, 40].map((n, j) => ({ n, gap: j ? 4 : 0 }));
   const line = { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true };
   const own = E.reflow(ps, 0, line).rows.map((r) => r.out.length);
   const given = E.reflow(ps, 0, { ...line, breaks: { breaks: [3, 5], ratios: [0, 0.5, 0] } });
   assert.deepEqual(given.rows.map((r) => r.out.length), [3, 2, 2]);
-  // each row but the last ends at the edge with these widths, whatever ratio TeX's own widths gave
   for (const r of given.rows.slice(0, -1)) { const q = r.out.at(-1); assert.ok(Math.abs(q.x + q.n - 100) < 1e-9, `row ends at ${q.x + q.n}`); }
   const last = given.rows.at(-1).out;
   assert.equal(last[1].x, last[0].x + 40 + 4, 'the last row natural');
   const stale = E.reflow(ps, 0, { ...line, breaks: { breaks: [9], ratios: [0, 0] } }).rows.map((r) => r.out.length);
   assert.deepEqual(stale, own, 'a break past the pieces: the echo fits itself');
 });
-// Intuition: TeX's total fit breaks a formula after its operator when the line needs it, paying the penalty, and never
-// at a formula's own space before a part without a break before it (`mg`). Pins the echo pushing a whole formula to the
-// next row where pdfTeX breaks it after `=` (preview wish 3, 2026-11-21).
 test('fit: a formula breaks at its penalties only', () => {
   const E = self.satexPdfEdit;
-  // two words, then a formula `a+` | `b` (a break after `+` at 700): the first row fits up to the `+` (47 of 50), the
-  // words alone leave it too loose
   const word = (n) => ({ gap: 3, n }), q = [{ gap: 0, n: 16 }, word(17), { gap: 3, n: 8, pen: 700 }, { gap: 2, n: 8, mg: true, st: 1, sh: 2 }];
   const f = E.fit(q, 50, 50);
   assert.deepEqual(f?.breaks, [3], 'after the operator');
@@ -138,19 +108,15 @@ test('lines stand where the end glue puts them', () => {
   assert.deepEqual(ragged.map((r) => r.slice(1, 3)), ragged.map((r) => [0, 44]), 'natural spaces from the left edge');
   const right = lay({ left: fil, right: none, fill: none });
   assert.ok(right.every((r) => Math.abs(r.at(-1) + (r[0] === 3 ? 12 : 40) - 100) < 0.2), 'flush at the right edge');
-  // \rightskip 0pt plus 20pt: spaces of 2 each stretch, 24 of 24 between them and the skip
   const [one] = E.reflow([{ n: 40, gap: 0, st: 0 }, { n: 32, gap: 4, st: 4 }, { n: 90, gap: 4, st: 4 }], 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true, skips: { left: none, right: [0, 20, 0, 0, 0], fill: fil }, first: 0 }).rows;
   assert.deepEqual(one.out.map((q) => q.x), [0, 48], 'a finite stretch takes its share');
 });
 
-// Intuition: TeX never ends a line at a `~`, so where `Section~1` does not fit it hyphenates `Sec-` instead. The echo
-// ended the line after `Section`, 6 px off at the caret until the build landed.
 test('no line ends at a tie', () => {
   const E = self.satexPdfEdit, g = E.glue('a', 10 / 3), small = Array.from({ length: 5 }, (_, j) => ({ n: 8, ...(j ? g : { gap: 0 }) }));
   const line = (tie) => [...small, { n: 20, ...g, hy: true, hw: 3 }, { n: 24, gap: 0, st: 0, sh: 0 }, { n: 8, ...g, tie }, { n: 60, ...g }];
   assert.deepEqual([false, true].map((tie) => E.fit(line(tie), 100, 100, 10000).breaks), [[7], [6]]);
   assert.deepEqual(E.prose('Section~1 and').map((q) => [q.t, q.gap, !!q.tie]), [['Section', false, false], ['1', true, true], ['and', true, false]]);
-  // greedy too (no total fit): both words of the tie go down, neither stands past the edge (`programming~[1]`, 14 px off)
   const { rows } = E.reflow([{ n: 80, gap: 0 }, { n: 15, gap: 3 }, { n: 8, gap: 3, tie: true }], 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [] });
   assert.deepEqual(rows.map((r) => r.out.map((q) => q.x)), [[0], [0, 18]]);
 });
@@ -174,22 +140,16 @@ test('lines: the rows pdfTeX broke, by its passes', () => {
 test('lines: an overfull line, never no answer', () => {
   assert.deepEqual(E.lines([{ n: 30, gap: 0 }, { n: 150, gap: 3 }, { n: 10, gap: 3 }], 100, 100).breaks, [2]);
 });
-// Intuition: breaks given for a narrower setting of the same words may not fit these pieces: the row's spaces would shrink
-// to nothing and its words run together (`workedforyears.` in a ragged caption). The echo then breaks them itself.
 test('reflow drops given breaks its words do not fit', () => {
   const ps = Array.from({ length: 6 }, (_, j) => ({ n: 30, gap: j ? 4 : 0 })), line = { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true };
   assert.deepEqual(E.reflow(ps, 0, { ...line, breaks: { breaks: [4], ratios: [0, 0] } }).rows.map((r) => r.out.length), [3, 3]);
 });
-// Intuition: a page row's spaces are the font's, all stretched alike; what a gap has besides (a bold label's space after
-// `1:`, a tie) stays its own when the row is set anew. Pins a caption whose words moved 4 bp as it got its second line.
 test('rowGlue: a row\'s stretch taken out, its odd gap kept', () => {
-  // `Figure 1: Runs of the engine` stretched by half its stretch, the label's gap 1 wider than the font's
   const said = ['Fig', '1:', 'Runs', 'of', 'the', 'engine'], ws = [];
   let x = 0;
   said.forEach((t, i) => { const g = E.glue(said[i - 1] ?? '', 3); if (i) x += g.gap + 0.5 * g.st + (i === 2 ? 1 : 0); ws.push([x, x + 10, t]); x += 10; });
   const gaps = E.rowGlue(ws, 3).slice(1).map((q) => +q.gap.toFixed(6));
   assert.deepEqual(gaps, [3, 5, 3, 3, 3]);
-  // the gap a label has inside a box of its own is narrower than a space after `:` gets, and never stretches
   const boxed = ws.map(([l, r, t], i) => (i > 1 ? [l - 2.5, r - 2.5, t] : [l, r, t])), own = boxed[2][0] - boxed[1][1];
   assert.deepEqual(E.rowGlue(boxed, 3)[2], { gap: own, st: 0, sh: 0 });
 });
@@ -201,11 +161,9 @@ test('lines: no line of its own for the caret\'s empty word', () => {
   // nor any width: a centred row does not move by half a space, a full one does not break
   const none = [0, 0, 0, 0, 0], fil = [0, 1, 1, 0, 0], at = (ps) => E.reflow(ps, 0, { right: 100, left: 0, indent: 0, skip: 12, parskip: 0, rows: [], fit: true, skips: { left: fil, right: fil, fill: none } }).rows[0].out[0].x;
   assert.equal(at([w(20, 0), w(17, 3), w(0, 3, '')]), at([w(20, 0), w(17, 3)]));
-  // (a caption of one line is an \hbox: its last space stays, the words half a space further left)
   assert.equal(at([w(20, 0), w(17, 3), { ...w(0, 3, ''), held: true }]), at([w(20, 0), w(17, 3)]) - 1.5);
   assert.deepEqual(E.lines([w(60, 0), w(37, 3), w(0, 3, '')], 100, 100).breaks, []);
 });
-// Intuition: a frame's body is set where it ends, so its paragraphs are looked for there: innermost body first.
 test('envSpans: the bodies around a place, innermost first', () => {
   const s = '\\begin{a}x\\begin{b}y\\end{b}z % \\end{a}\n\\end{a}', body = (at) => E.envSpans(s, at).map(([b, e]) => s.slice(b, e));
   assert.deepEqual(body(s.indexOf('y')), ['y', 'x\\begin{b}y\\end{b}z % \\end{a}\n']);

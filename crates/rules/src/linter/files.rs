@@ -152,7 +152,6 @@ sets nothing and gives no error.  Right is `--[[ the sum ]]`, or a TeX comment w
     },
 ];
 
-/// Where a `--` comment starts in `line`, outside a string. `None` for one in `--[[ ]]` or a long string before it.
 fn line_comment(line: &str) -> Option<usize> {
     let (mut quote, mut escaped) = (None, false);
     for (i, c) in line.char_indices() {
@@ -168,7 +167,6 @@ fn line_comment(line: &str) -> Option<usize> {
     None
 }
 
-/// A chunk whose text has no line end after its comment, where the source has more lines.
 fn lua_comment_eats_code(report: &mut Report) {
     let analysis = report.analysis();
     let mut seen = std::collections::BTreeSet::new();
@@ -194,7 +192,6 @@ fn lua_comment_eats_code(report: &mut Report) {
         let start = Pos::new(group.inner_start.line + k as u32, col);
         let comment = line[at..].trim_end();
         let end = Pos::new(start.line, col + comment.chars().count() as u32);
-        // What TeX reads in the comment (`%`, a brace) stays as it is.
         let plain = !comment.contains(['%', '{', '}', ']', '\\', '#']);
         let replacement = format!("--[[{} ]]", &comment[2..]);
         let edits = plain.then(|| vec![Edit { path: path.clone(), start, end, replacement }]);
@@ -207,10 +204,8 @@ fn lua_comment_eats_code(report: &mut Report) {
     }
 }
 
-/// A write the run sent to the terminal, on a stream whose number a name the document allocates holds.
 fn write_without_open(report: &mut Report) {
     let analysis = report.analysis();
-    // the engine's `\write`: LaTeX gives the name another meaning for the last page
     let engine = analysis.plugins.engine;
     let writes = |t: &Token| {
         t.cs().is_some_and(|c| {
@@ -218,7 +213,6 @@ fn write_without_open(report: &mut Report) {
         })
     };
     let holds = |d: &&crate::analysis::facts::Definition, number: i64| {
-        // the allocator says what the number is for (`\newwrite` hands `\write` on), not `\chardef`, `\bool_new:N`
         matches!(analysis.env.meaning(d.name), Meaning::Register(RegKind::Char, _))
             && analysis.env.value(d.name).as_int() == Some(number)
             && analysis.env.meaning(d.by).as_macro().is_some_and(|by| by.replacement_text.iter().any(writes))
@@ -240,7 +234,6 @@ fn write_without_open(report: &mut Report) {
     }
 }
 
-/// What the document's own Lua hands on or does that satex does not follow. A package's callbacks are its business.
 fn unread_lua(report: &mut Report) {
     let analysis = report.analysis();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Lua) {
@@ -262,13 +255,10 @@ fn unread_lua(report: &mut Report) {
     }
 }
 
-/// Whether `c` has no width and joins nothing, so a name with it looks like one without.
 fn unseen(c: char) -> bool {
     matches!(c, '\u{200B}' | '\u{2060}'..='\u{2064}' | '\u{FEFF}' | '\u{E0000}'..='\u{E007F}')
 }
 
-/// Where `line` stops reading in the order it is written (Unicode Annex 9): an override, or an embedding or isolate the
-/// line does not close.
 fn reordered(line: &str) -> Option<(usize, char)> {
     if line.is_ascii() {
         return None;
@@ -303,7 +293,6 @@ fn hidden_characters(report: &mut Report) {
     };
     let mut found: Vec<(Span, char, &str)> = Vec::new();
     for name in analysis.facts.loads.iter().map(|l| &l.name).chain(&analysis.facts.absent) {
-        // an 8-bit engine reads the name byte by byte
         let name = crate::engine::source::as_written(name);
         let Some(c) = hidden(&name) else { continue };
         let span = named_at(report, Path::new(&*name));
@@ -319,14 +308,12 @@ fn hidden_characters(report: &mut Report) {
     }
 }
 
-/// What the run does to a file: the verb, its name as the engine makes it, and the call where one is known.
 struct Change {
     verb: &'static str,
     name: String,
     at: Option<Span>,
 }
 
-/// Every file the run writes, moves or removes, each once.
 fn changes(report: &Report) -> Vec<Change> {
     let analysis = report.analysis();
     let mut out: Vec<Change> = Vec::new();
@@ -354,7 +341,6 @@ fn changes(report: &Report) -> Vec<Change> {
     out
 }
 
-/// `path` with its folder's links resolved, `..` by name where the folder is not there.
 fn resolved(path: &Path) -> PathBuf {
     let folder = dir_of(path).canonicalize().ok();
     folder.zip(path.file_name()).map_or_else(|| path.to_path_buf(), |(dir, name)| dir.join(name))
@@ -365,7 +351,6 @@ fn runnable_write(report: &mut Report) {
     let runs = &analysis.settings.lints.runnable_write;
     let Some(home) = home(analysis) else { return };
     let roots: Vec<PathBuf> = analysis.distribution.roots.iter().filter_map(|r| r.canonicalize().ok()).collect();
-    // The project's own code: a run writes its data anew each time, never the files it is made of.
     let main = |f: &crate::analysis::machine::FileInfo| f.path == analysis.file_name(analysis.main_file);
     let sources = analysis.files.iter().filter(|f| main(f) || (f.kind.is_package() && !f.built));
     let sources: Vec<PathBuf> = sources.filter_map(|f| Path::new(&f.path).canonicalize().ok()).collect();
@@ -373,7 +358,6 @@ fn runnable_write(report: &mut Report) {
         let file = Path::new(&name);
         let base = file.file_name().unwrap_or_default().to_string_lossy();
         let path = resolved(&home.join(file));
-        // a package's Lua keeps caches in the installation's own folders
         if at.is_none() && roots.iter().any(|r| within(r, &path)) {
             continue;
         }

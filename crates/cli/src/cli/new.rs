@@ -1,7 +1,3 @@
-//! `satex new`: a new project from a provider template or from another project's files
-//! (`crates/editor/src/lsp/templates.rs`). It writes the files, then the run that follows reads the new
-//! main file and reports the class or style it loaded, with the version the file says it is.
-
 use crate::cli::{Context, Output};
 use crate::lsp::templates::{self, Project};
 use crate::project::config::TemplatesConfig;
@@ -9,7 +5,6 @@ use crate::queries::query::Record;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 
-/// What `satex new` was asked for.
 pub struct Options<'a> {
     pub dir: Option<&'a Path>,
     pub template: Option<&'a str>,
@@ -18,7 +13,6 @@ pub struct Options<'a> {
     pub force: bool,
 }
 
-/// The templates, one record each: what the installation or the cache has of it.
 pub fn list() -> Vec<Record> {
     templates::catalog()
         .iter()
@@ -35,7 +29,6 @@ pub fn list() -> Vec<Record> {
         .collect()
 }
 
-/// Writes the project `o` asks for and says where its files came from. The main file's path.
 pub fn write(o: &Options, cfg: &TemplatesConfig) -> Result<(PathBuf, Project), String> {
     let project = match (o.template, o.from) {
         (Some(_), Some(_)) => return Err("`--template` and `--from` contradict each other".into()),
@@ -64,8 +57,6 @@ pub fn write(o: &Options, cfg: &TemplatesConfig) -> Result<(PathBuf, Project), S
     Ok((main, project))
 }
 
-/// After the run read the new main file: its header line, and each class or package it loaded
-/// from outside the project with the version the file says it is (`\ProvidesClass`).
 pub fn report(context: &Context) -> Result<Output, String> {
     let a = context.analysis;
     let mut out = Vec::new();

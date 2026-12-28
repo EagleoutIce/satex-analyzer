@@ -1,22 +1,15 @@
-//! Audit 2026-12-22 of sv.patch (glyph decoder read from the run's own `\u8:` macros and
-//! `\<enc>\<command>` slots). Red on HEAD+sv, green on HEAD.
-//! Add as `mod audit_sv_glyphs;` in tests/it/main.rs (or move the tests into chktex.rs).
-
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Engine, Load};
 
-/// The paragraphs satex says the document typesets, spaces collapsed.
 fn typeset_of(name: &str, source: &str) -> Vec<String> {
     typeset_and_lint(name, source).0
 }
 
-/// [`typeset_of`] and the `(line, col)` of each `missing-character` finding.
 fn typeset_and_lint(name: &str, source: &str) -> (Vec<String>, Vec<(i64, i64)>) {
     let (paragraphs, lost) = typeset_under(name, source, None);
     (paragraphs, lost.into_iter().map(|(line, col, _)| (line, col)).collect())
 }
 
-/// [`typeset_and_lint`] under `engine`, each finding with its message.
 fn typeset_under(name: &str, source: &str, engine: Option<Engine>) -> (Vec<String>, Vec<(i64, i64, String)>) {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-audit-sv-{name}")));
     let path = dir.join("doc.tex");
@@ -44,8 +37,6 @@ fn document(preamble: &str, body: &str) -> String {
     format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n")
 }
 
-/// `\nullfont` lacks every character, but what satex does not know is no character the document has. Pins
-/// 675 findings over LuaLaTeX documents that lacked satex's own mark for unknown text.
 #[test]
 fn an_unknown_character_is_never_a_missing_one() {
     if !crate::support::installed() {
@@ -55,12 +46,6 @@ fn an_unknown_character_is_never_a_missing_one() {
     assert_eq!(typeset_and_lint("unknown-lost", &source).1, [(5, 12)]);
 }
 
-/// A symbol command whose character is ASCII has no `\u8:` macro (inputenc declares none
-/// for U+0000..U+007F), so a decoder that learns "command to character" from those macros alone knows
-/// nothing about `\textbraceleft`, `\textbar` or `\textbackslash`. OT1 takes them from the OMS font,
-/// where they sit in the slots of `f`, `j` and `n`. Pinned: the default article set `\{w\}` as `fwg`
-/// and `\textbar v` as `jv` (pdftotext: `{w}`, `|v`); every rule and hover that reads the typeset text
-/// read a wrong word.
 #[test]
 fn ascii_symbols_taken_from_the_oms_font_read_as_themselves() {
     if !crate::support::installed() {
@@ -70,11 +55,6 @@ fn ascii_symbols_taken_from_the_oms_font_read_as_themselves() {
     assert_eq!(typeset_of("oms", &source), ["{w} and |v and \\n."]);
 }
 
-/// Several characters may name one text command. inputenc maps U+02DC (small tilde) to
-/// `\textasciitilde` and U+02C6 to `\textasciicircum`, the ASCII characters themselves have no
-/// `\u8:` macro, so "the character whose macro names the command" is the modifier letter. T1 slot 126
-/// is the ASCII tilde. Pinned: `a\textasciitilde b`, `\char126` and a tilde in `\texttt` were shown
-/// as `˜` (U+02DC), a circumflex as `ˆ` (U+02C6); pdftotext gives `~` and `^`.
 #[test]
 fn a_t1_tilde_and_circumflex_are_the_ascii_characters() {
     if !crate::support::installed() {
@@ -87,11 +67,6 @@ fn a_t1_tilde_and_circumflex_are_the_ascii_characters() {
     assert_eq!(typeset_of("t1-tilde", &source), ["a~b^c ~d^e f~g"]);
 }
 
-/// A document may declare a Unicode character as text of its own, also as a non-ASCII
-/// letter (`\DeclareUnicodeCharacter{2603}{ö}`, or `\newunicodechar`). The decoder reads the parts
-/// of every `\u8:` macro as "accent command, base" and cuts the first byte off each part, which is
-/// inside a multi-byte character. Pinned: `satex query typeset` panicked (exit 101, "start byte index 1 is
-/// not a char boundary") on a document pdflatex sets without error.
 #[test]
 fn a_unicode_character_declared_as_a_non_ascii_letter_does_not_crash_the_decoder() {
     if !crate::support::installed() {
@@ -104,9 +79,6 @@ fn a_unicode_character_declared_as_a_non_ascii_letter_does_not_crash_the_decoder
     assert_eq!(typeset_of("declared-letter", &source), ["Schnee ö und Größe, a – b."]);
 }
 
-/// A document without text ships no page, so its typeset text is empty. The body was taken
-/// for a picture holding no character, as an empty `tikzpicture` is, and the query answered a paragraph
-/// "▢ document" that no PDF has. A real empty picture inside the body still shows as its box.
 #[test]
 fn an_empty_document_typesets_nothing() {
     assert_eq!(typeset_of("empty-body", &document("", "\\relax")), Vec::<String>::new());
@@ -114,12 +86,7 @@ fn an_empty_document_typesets_nothing() {
     assert_eq!(boxed, ["▢ picture"]);
 }
 
-/// A font that lacks a character sets nothing for it (tex.web § 1036: `char_warning`, no
-/// node), where satex widened the line and set the character as if it were there. Plain TeX reads the
-/// UTF-8 bytes of `Grüße` as 8-bit characters, and cmr10 has only 128 of them. pdftex with
-/// `\tracinglostchars=1` logs four `Missing character: There is no ^^c3 in font cmr10!` (the bytes
-/// C3 BC C3 9F) and the PDF text is `Gre ok`; satex printed `GrÃ¼Ãe ok` and said nothing. One finding
-/// stands at the first of the four bytes and counts them.
+/// tex.web § 1036: a font that lacks a character sets nothing for it.
 #[test]
 fn a_character_the_font_lacks_is_not_set_and_is_reported() {
     let (text, lost) = typeset_under("lost", "Gr\u{fc}\u{df}e ok\n\\bye\n", None);
@@ -128,10 +95,6 @@ fn a_character_the_font_lacks_is_not_set_and_is_reported() {
     assert!(message.contains("4 characters") && message.contains("doc.tex:1:6"), "{message}");
 }
 
-/// A chapter pasted above `\documentclass` is one mistake, not one per letter. The kernel leaves
-/// `\nullfont` in force until a class chooses a font, and that font has no character (tex.web § 552), so TeX logs
-/// `There is no H in font nullfont!` for each of them. Bug pinned: satex repeated that log, about 70 warnings on
-/// three lines, and never said that no font was chosen.
 #[test]
 fn text_before_any_font_is_one_finding_that_says_so() {
     if !crate::support::installed() {
@@ -145,10 +108,6 @@ fn text_before_any_font_is_one_finding_that_says_so() {
     assert!(message.contains(&format!("{letters} characters")) && message.contains("doc.tex:3:9"), "{message}");
 }
 
-/// What is set between two gaps parts them, a space does not. cmr10 drops the bytes of `é è` (one
-/// stretch over a space), sets `x`, and drops `à`. A macro that drops a character counts for the place that wrote
-/// it, however often it runs. Bug pinned: a place was told apart from the last four lost characters alone, so a
-/// macro of five came again with each call.
 #[test]
 fn a_stretch_ends_where_a_character_is_set() {
     let source = "\\def\\five{\\char200\\char201\\char202\\char203\\char204 }\n\u{e9} \u{e8} x\u{e0} z\n\n\\five y\\five\n\\bye\n";
@@ -161,8 +120,6 @@ fn a_stretch_ends_where_a_character_is_set() {
     assert!(counted(4, (2, 1)) && counted(2, (2, 8)) && counted(5, (1, 11)), "{lost:?}");
 }
 
-/// Stray text in a picture is dropped on purpose, pgf sets `\nullfont` there. A font was chosen before,
-/// so the finding names `\nullfont` and does not send the author to `\documentclass`.
 #[test]
 fn text_under_an_explicit_nullfont_names_it() {
     if !crate::support::installed() {
@@ -173,8 +130,7 @@ fn text_under_an_explicit_nullfont_names_it() {
     assert!(message.contains("`\\nullfont`") && !message.contains("chosen"), "{message}");
 }
 
-/// The same decision for `\char`. pdftex on `\char"C3 x\char"41` in cmr10 gives `xA` (one
-/// missing character logged). The lost character is no text and the ones after it still are.
+/// pdftex on `\char"C3 x\char"41` in cmr10 gives `xA` with one missing character logged.
 #[test]
 fn a_char_the_font_lacks_is_dropped() {
     let (text, lost) = typeset_and_lint("lost-char", "\\char\"C3 x\\char\"41\n\\bye\n");
@@ -182,9 +138,7 @@ fn a_char_the_font_lacks_is_dropped() {
     assert_eq!(lost.len(), 1);
 }
 
-/// The check follows the font in force, not the character. pdflatex with T1 sets `\char"C3`
-/// as `Ã` (no log entry), and with the default OT1 drops it (`x ab` for `\char"C3 x \textbf{a\char"C3 b}`,
-/// two missing characters, in cmr10 and cmbx10).
+/// pdflatex with T1 sets `\char"C3` as `Ã`, and with the default OT1 drops it.
 #[test]
 fn a_font_that_has_the_character_sets_it() {
     if !crate::support::installed() {
@@ -199,10 +153,6 @@ fn a_font_that_has_the_character_sets_it() {
     assert_eq!(lost.len(), 2);
 }
 
-/// XeTeX and LuaTeX look a character up in the OpenType font's own map, and Latin Modern, their default,
-/// has no Greek or Hebrew. xelatex and lualatex log `Missing character: There is no \u{3bc} (U+03BC) in font
-/// [lmroman10-regular]` for each letter, and the word is not in the PDF. Fault pinned: only TFM fonts were asked.
-/// One word is one finding. Accented Latin letters, dashes, a soft hyphen and typed quotes are all set.
 #[test]
 fn a_word_the_opentype_font_lacks_is_one_finding() {
     if !crate::support::installed_file_has("lmroman10-regular.otf", "") {

@@ -1,16 +1,9 @@
-// The page actions' menus (doc/site/actions.ts) on the PDF and the Typeset view, built by the browser's pdfTeX (the
-// compile server blocked): each action opens the menu at a node, a path or a label, follows its rows, checks the
-// text, builds it and undoes it with one Ctrl+Z. The rewrites themselves are unit-tested (tests/actions.test.mjs:
-// every row writes text that parses); here one action per menu kind and code path: a shape with and without a
-// library, a submenu parameter, the mixer, an input box, picture options, delete/duplicate/add edge, tips, routes,
-// labels, Type mode in a label, the rotate handle, drags, double click. Scenario field: `session` ('drawing' | 'thesis').
 import { readFileSync } from 'node:fs';
 import { setText } from '../engine.mjs';
 import { sleep } from '../lib.mjs';
 
 const J = JSON.stringify;
 async function open(p, example) {
-  // the browser's pdfTeX: the machine's compile server blocked, the page loaded again
   await p.block(['*/__satex/compile*']);
   await p.reload();
   if (!await p.drv.until({ sel: '#play-status[data-done=ready]' }, 120000)) throw new Error('the playground did not start');
@@ -21,23 +14,19 @@ async function file(p, name) {
   await p.drv.act({ press: { sel: `#play-files-tree .file[data-name="${name}"]` } });
   if (!await p.drv.until({ health: { file: name } }, 20000)) throw new Error(`${name} not opened`);
 }
-/** A build of the text now: Compile pressed, its pages drawn; the status line after it. */
 async function build(p, ms = 180000) {
   const d = p.drv;
   await d.act({ press: { sel: '.side-tabs [data-panel=play-pdf]' } });
   await sleep(200);
   await d.until('built', ms);
-  // any page's image counts: an edit on page 3 redraws page 3 only, page 1 keeps the build it was drawn from
+  // An edit on page 3 redraws only page 3, so accept a new image on any page.
   await d.act({ mark: 'builds' });
   await d.act({ press: { sel: '#pdf-compile' } });
   const ok = await d.until(['drawn', 'newBuild', 'words', 'built'], ms);
   await sleep(600);
   return { ok: !!ok, status: (await d.run({ buildState: true })).status };
 }
-/** The last page word `w` asked for and not found, for a failure message. */
 let missing = null;
-/** The screen box of the `nth` page word `w` (scrolled into view), waited for up to 10 s: a build landing replaces the
- * pages and their words come a moment later. */
 async function word(p, w, nth = 0) {
   const t = { word: w, nth };
   if (!await p.drv.until(t, 10000)) { missing = { want: w, status: (await p.drv.run({ buildState: true })).status }; return null; }
@@ -51,7 +40,6 @@ async function rclick(p, [x, y]) {
   for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
   return await p.drv.until({ sel: '.pa-root' }, 4000) ? p.drv.run({ labels: { sel: '.pa-root > button' } }) : null;
 }
-/** Through the menu by its labels: each row hovered (a submenu opens), the last one clicked. */
 const choose = (p, path) => p.drv.menu(path);
 async function typeIn(p, value) {
   if (!await p.drv.until({ sel: '.tikz-input input' }, 3000)) throw new Error('no input box');
@@ -64,17 +52,13 @@ async function undo(p) {
   await sleep(200);
 }
 const text = (p) => p.drv.text();
-/** The text after a write from `t0`: a write is the server's round trip and waits behind a running analysis, so the wait
- * ends when the text changed, or when the server sat idle for `idle` ms without it (null). Then the written version's
- * own analysis is waited for, and the loads the write asked of the installation (a second edit, playground.js
- * `pdfLater`): the text returned is the one after them. */
+// A write waits behind a running analysis, so wait until the text changes or the server has been idle.
 async function written(p, t0, idle = 8000, ms = 180000) {
   const start = Date.now();
   let calm = start, t1 = null;
   while (Date.now() - start < ms) {
     const x = await p.drv.health(), h = { changed: x.text !== t0, text: x.text, idle: !x.busy && !x.running && !x.due && !x.queued && !x.pending };
     if (h.changed) { t1 = h.text; break; }
-    // idle for `idle` ms in a row since the action: the write is not coming
     if (!h.idle) calm = Date.now(); else if (Date.now() - calm > idle) break;
     await sleep(250);
   }
@@ -85,7 +69,6 @@ async function written(p, t0, idle = 8000, ms = 180000) {
 }
 const toastNow = (p) => p.drv.run({ toast: true });
 
-/** One action: open the menu at `at()`, follow `path` (`then`: the rest, an input), check the text, build it, undo. */
 async function act0(results, p, name, at, path, want, o = {}) {
   const r = { name, fails: [], info: {} };
   try {
@@ -129,19 +112,13 @@ export async function tikz(p, sc) {
     const first = await build(p, 300000);
     if (!first.ok) throw new Error(`no first build (${first.status.slice(0, 120)})`);
     log('first build', first);
-    // the first analysis of a fresh page answers the language server's requests only once it ends: a menu's first
-    // write sent before then lands seconds later (after the check gave up, under the next action)
     await p.until(`!satexHealth().busy`, 120000);
     const node = (w) => async () => mid(await word(p, w));
-    // the path src -> run: between the two words; run -> out (bend left=30): above the chord's middle
     const between = (a, c, lift = 0) => async () => { const x = await word(p, a), y = await word(p, c); return [(x.r + y.l) / 2, (mid(x)[1] + mid(y)[1]) / 2 - lift * (y.l - x.r)]; };
     await act(p, 'node-shape-diamond', node('run'), ['Shape', 'Diamond'], /\\node\[diamond, box, right=of src\] \(run\)/, { shot: true });
-    // the library joins the preamble's list (CHANGELOG: a widget's TikZ library joins the existing list, never twice)
     await act(p, 'node-shape-cloud-lib', node('run'), ['Shape', 'Cloud'], /\\usetikzlibrary\{arrows\.meta,positioning,backgrounds,shapes\.symbols\}\n[^]*\\node\[cloud, box, right=of src\] \(run\)/,
       { excerpt: (t) => t.slice(0, t.indexOf('\\end{tikzpicture}') + 17) });
     await act(p, 'node-shape-polygon', node('run'), ['Shape', 'Regular polygon', '6 sides'], /\\node\[regular polygon, regular polygon sides=6, box, right=of src\] \(run\)/);
-    // Shape ▸: every row shows TeX's own picture of its shape, from previews.json; a collapsed one (a trapezium drawn
-    // as a line, preview.rs before its text box) counts as none
     {
       const r = { name: 'node-shape-previews', fails: [], info: {} };
       try {
@@ -165,7 +142,6 @@ export async function tikz(p, sc) {
       await p.eval(`(() => { const m = document.querySelector('.pa-mix'); m.querySelector('[name=a]').value = 'red'; const r = m.querySelector('[name=p]'); r.value = 30; m.dispatchEvent(new Event('input')); })()`);
       await p.shot('node-style-fillmix-mixer.png');
       await p.eval(`document.querySelector('.pa-mix button').click()`);
-      // a new value: here, or as a new named color (colorWhere)
       if (!await p.drv.until({ sel: '.pa-root' }, 3000)) throw new Error('no choice where the color goes');
       await p.drv.menu(['Only here']);
     } });
@@ -178,9 +154,7 @@ export async function tikz(p, sc) {
       const [x, y] = mid(await word(p, 'findings'));
       await p.mouse(x, y);
     } });
-    // paths
     await act(p, 'edge-tip-both', between('source', 'run'), ['Arrow tips', '↔'], /\\draw\[flow, <->\] \(src\) -- \(run\);/, { shot: true });
-    // each end on its own, the tips drawn by TeX beside their names; the end `flow` brings stays
     await act(p, 'edge-tip-start', between('source', 'run'), ['Arrow tips', 'Start', 'Kite'], /\\draw\[flow, Kite-Stealth\] \(src\) -- \(run\);/, { shot: true });
     {
       const r = { name: 'edge-tip-previews', fails: [], info: {} };
@@ -198,14 +172,11 @@ export async function tikz(p, sc) {
         if (got.rows < 25) r.fails.push(`only ${got.rows} tips`);
         if (got.imgs < 15) r.fails.push(`only ${got.imgs} pictures`);
         if (!got.heads.includes('arrows.meta')) r.fails.push(`heads ${J(got.heads)}`);
-        // `flow` brings -Stealth: its end is ticked
         if (!got.on.includes('Stealth')) r.fails.push(`ticked ${J(got.on)}, want Stealth from the style flow`);
       } catch (e) { r.fails.push(String(e.message)); }
       await p.eval(`document.querySelectorAll('.pa-menu').forEach((e) => e.remove())`);
       results.push(r);
     }
-    // the + of a hovered line stands under the pointer, also when the mouse sent several moves in one frame (a click on a
-    // + that lagged a few px behind the pointer hit the page and did nothing)
     {
       const r = { name: 'plus-follows-pointer', fails: [], info: {} };
       try {
@@ -225,7 +196,6 @@ export async function tikz(p, sc) {
       } catch (e) { r.fails.push(String(e.message)); }
       results.push(r);
     }
-    // a click on the + shows the new bend point's grip at once (the build follows later), not only at the next hover
     {
       const r = { name: 'plus-click-lands', fails: [], info: {} };
       try {
@@ -244,7 +214,6 @@ export async function tikz(p, sc) {
       } catch (e) { r.fails.push(String(e.message)); }
       results.push(r);
     }
-    // bend points: a drag on the path adds one (its glow and grip on hover), a right click on it removes it or makes a curve
     {
       const r = { name: 'bend-drag', fails: [], info: {} };
       try {
@@ -260,8 +229,6 @@ export async function tikz(p, sc) {
         if (!/\\draw\[flow\] \(src\) -- \(-?[\d.]+cm,[\d.]+cm\) -- \(run\);/.test(t1 || '')) r.fails.push(`text: ${J(r.info.wrote)}`);
         const b = await build(p);
         if (!b.ok || /error|failed|stopped/i.test(b.status)) r.fails.push(`build: ${b.status.slice(0, 120)}`);
-        // the run after the build places the boxes again: wait for its words; the page may have moved, so the bend
-        // point is found again from the words (30 px above the middle between them, where it was dropped)
         await p.until(`satexPdfWords().length > 3`, 20000);
         await sleep(1500);
         const bendAt = async () => { await p.until(`satexPdfWords().length > 3`, 20000); const [bx, by] = await between('source', 'run')(); return [bx, by - 30]; }, [bx, by] = await bendAt();
@@ -280,7 +247,6 @@ export async function tikz(p, sc) {
       } catch (e) { r.fails.push(String(e.message)); await p.shot('bend-drag-fail.png').catch(() => {}); }
       results.push(r);
     }
-    // the picture's grid from a node's menu: lines in its units, axes labelled at the origin; again it goes
     {
       const r = { name: 'picture-grid', fails: [], info: {} };
       try {
@@ -294,7 +260,6 @@ export async function tikz(p, sc) {
         r.info = got;
         if (got.lines < 8 || got.axes !== 2 || !got.labels.includes('0')) r.fails.push(`grid ${JSON.stringify(got)}`);
         if (await text(p) !== t0) r.fails.push('the grid wrote text');
-        // a line typed above the picture moves its offset: the grid stays with the picture
         await p.eval(`document.querySelector('.cm-content').focus()`);
         await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Home', code: 'Home', modifiers: 2, windowsVirtualKeyCode: 36 });
         await p.s('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Home', code: 'Home', modifiers: 2, windowsVirtualKeyCode: 36 });
@@ -314,9 +279,7 @@ export async function tikz(p, sc) {
     await act(p, 'edge-bend', between('source', 'run'), ['Route', 'Bend right', '45°'], /\\draw\[flow\] \(src\) to\[bend right=45\] \(run\);/);
     await act(p, 'edge-right-angle', between('run', 'findings', 0.147), ['Route', 'Right angle, vertical first (|-)'], /\\draw\[flow\] \(run\) \|- \(out\);/);
     await act(p, 'edge-inout', between('source', 'run'), ['Route', 'Out and in angles…'], /\\draw\[flow\] \(src\) to\[out=45, in=135\] \(run\);/, { then: () => typeIn(p, '45, 135') });
-    // a label added, then its own menu, then typed into
     await act(p, 'edge-label-add', between('source', 'run'), ['Label', 'Add label, above…'], /\\draw\[flow\] \(src\) -- node\[midway, above\] \{feeds\} \(run\);/, { then: () => typeIn(p, 'feeds') });
-    // put the label back for the label menu
     const noLabel = await text(p), withLabel = noLabel.replace('\\draw[flow] (src) -- (run);', '\\draw[flow] (src) -- node[midway, above] {feeds} (run);');
     await p.eval(`document.querySelector('.cm-content').focus()`);
     await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
@@ -341,7 +304,6 @@ export async function tikz(p, sc) {
       log(`${r.fails.length ? 'FAIL' : 'pass'} ${r.name} ${J(r.info)}${r.fails.map((f) => `\n    ${f}`).join('')}`);
       results.push(r);
     }
-    // a write that leaves a path with the keys of a document style names the style: `-Stealth` there, `thick` picked, `flow`
     {
       await p.eval(`document.querySelector('.cm-content').focus()`);
       await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
@@ -351,7 +313,6 @@ export async function tikz(p, sc) {
       const down = async () => { const a = await word(p, 'run'), b = await word(p, 'pass'); return a && b && [(a.l + a.r) / 2, (a.b + b.t) / 2]; };
       await act(p, 'style-prefer', down, ['Style', 'Line width', 'thick (0.8pt)'], /\\draw\[dashed, flow\] \(note\) -- \(run\);/, { compile: false });
     }
-    // the label taken out again: the paths below are clicked where it stood
     {
       await p.eval(`document.querySelector('.cm-content').focus()`);
       await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
@@ -359,7 +320,6 @@ export async function tikz(p, sc) {
       await p.s('Input.insertText', { text: noLabel });
       await build(p);
     }
-    // the rotate handle: pressed above the node, dragged to its left (90°)
     {
       const r = { name: 'node-rotate-handle', fails: [], info: {} };
       try {
@@ -376,7 +336,6 @@ export async function tikz(p, sc) {
         const t1 = await p.until(`satexHealth().text !== ${J(t0)} && satexHealth().text`, 5000);
         if (!t1 || !/\\node\[box, right=of src, rotate=180\] \(run\)|\\node\[box, right=of src, rotate=90\] \(run\)/.test(t1)) r.fails.push(`text: ${J((t1 || '').match(/\\node[^;]*\(run\)/)?.[0])}`);
         r.info.wrote = (t1 || '').match(/\\node[^;]*\(run\)/)?.[0];
-        // built turned, the hover outline turns with the node and stays on its text
         await build(p);
         const w = await word(p, 'run');
         if (w) {
@@ -394,7 +353,6 @@ export async function tikz(p, sc) {
       results.push(r);
     }
 
-    // drags: relative by default (beside the nearest node set before), Ctrl a fixed place; a double click edits the text
     const drag = async (name, w, dx, dy, want, mods = 0) => {
       const r = { name, fails: [], info: {} };
       try {
@@ -418,7 +376,6 @@ export async function tikz(p, sc) {
     };
     await drag('drag-relative', 'one', 60, 0, /\\node\[(below|below right|below left)=([-\d.]+cm( and [\d.]+cm)? )?of (run|out)(, xshift=[-\d.]+cm)?\] \(note\)/);
     await drag('drag-fixed-alt', 'one', 60, 0, /\\node\[\] \(note\) at \(|\\node \(note\) at \([-\d.]+,[-\d.]+\) \{/, 1);
-    // Ctrl: the centre on the picture's grid, half units
     await drag('drag-grid-ctrl', 'one', 60, 0, /\\node(\[\])? \(note\) at \(-?\d+(\.[05])?(cm)?,-?\d+(\.[05])?(cm)?\) \{/, 2);
     {
       const r = { name: 'dblclick-edit', fails: [], info: {} };
@@ -441,10 +398,8 @@ export async function tikz(p, sc) {
       log(`${r.fails.length ? 'FAIL' : 'pass'} ${r.name} ${J(r.info)}${r.fails.map((f) => `\n    ${f}`).join('')}`);
       results.push(r);
     }
-    // dark: the menu and a submenu
     await p.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
     await sleep(400);
-    // a word list a build has not given yet: wait for it (the shots need the node)
     await p.until(`satexPdfWords().length > 3`, 20000);
     await rclick(p, mid(await word(p, 'run')) ?? [0, 0]);
     await choose(p, ['Style', 'Fill color']).catch(() => {});
@@ -457,7 +412,6 @@ export async function tikz(p, sc) {
     await sleep(200);
     await p.shot('light-node-shapes.png');
     await p.eval(`document.querySelectorAll('.pa-menu').forEach((e) => e.remove())`);
-    // the Typeset view: a node's text in the sketch, a path near its ends
     {
       await p.eval(`document.querySelector('.side-tabs [data-panel=play-typeset]').click()`);
       await p.until(`!satexHealth().busy && document.querySelector('#typeset-body .ts-sketch text')`, 120000);
@@ -492,7 +446,6 @@ export async function tikz(p, sc) {
     await act(p, 'thesis-add-edge', node('findings'), ['Arrange', 'Add edge from this node…'], /\\draw\[->\] \(out\) -- \(tex\);\n  \\end\{tikzpicture\}/, { then: async () => { await sleep(200); const [x, y] = mid(await word(p, 'file')); await p.mouse(x, y); } });
   }
   if (sc.session === 'figure') {
-    // a box's width dragged on the page: the graphic's `width=` share, Ctrl to half the line
     await open(p, 'hello.tex');
     await setText(p, readFileSync(new URL('../fixtures/figure.tex', import.meta.url), 'utf8'));
     const first = await build(p, 300000);
@@ -502,7 +455,6 @@ export async function tikz(p, sc) {
       const t0 = await text(p);
       await p.until(`satexPdfWords().length > 3`, 20000);
       await sleep(1000);
-      // the picture: above the caption's words, in the middle of the line
       const cap = await word(p, 'example');
       const [x, y] = [cap.l + 10, cap.t - 40];
       await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
@@ -511,7 +463,6 @@ export async function tikz(p, sc) {
       await p.shot('box-width-hover.png');
       await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: g[0], y: g[1] });
       await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: g[0], y: g[1], button: 'left', clickCount: 1 });
-      // half the line: the box is 0.6 of it
       const to = g[0] - (g[3] - g[2]) / 6;
       for (let k = 1; k <= 6; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: g[0] + (to - g[0]) * k / 6, y: g[1], button: 'left', buttons: 1, modifiers: 2 }); await sleep(30); }
       await p.shot('box-width-ghost.png');

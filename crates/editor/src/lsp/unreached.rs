@@ -1,6 +1,5 @@
-//! Definition sites the analysis never reached: when a run stops early, later files' macros have
-//! no record. This scans the source instead, following the loads the text names and lexing each
-//! file for definition primitives. It knows no package macros.
+//! Definition sites the analysis never reached, found by scanning the source along the loads the text names. A run that stops
+//! early has no record of later files' macros.
 
 use crate::fixed::{HashMap, HashSet};
 use std::cell::RefCell;
@@ -15,23 +14,19 @@ use crate::engine::tex::{Catcode, CatcodeTable, Tok};
 use crate::linter::fix::{Group, Lexeme, Scan};
 use crate::text::{Pos, Text};
 
-/// Bounds on the scan: files read and load depth.
 const MAX_FILES: usize = 200;
 const MAX_DEPTH: usize = 16;
 
 thread_local! {
-    /// One resolver per document directory: the distribution index is costly.
     static RESOLVERS: RefCell<HashMap<PathBuf, Resolver>> = RefCell::default();
 }
 
-/// A definition site found by the scan: file, its text, where the name stands.
 pub struct Site {
     pub path: String,
     pub text: Rc<Text>,
     pub pos: Pos,
 }
 
-/// Whether `cs` is a definition primitive or a kernel defining command.
 fn defines(cs: &str) -> bool {
     matches!(
         cs,
@@ -71,7 +66,6 @@ fn defines(cs: &str) -> bool {
     ) || ["cs_new", "cs_set", "cs_gset"].iter().any(|p| cs.starts_with(p))
 }
 
-/// Plain text of a group's characters, `None` if it holds a control sequence.
 fn chars(group: &Group) -> Option<String> {
     group
         .inner
@@ -83,7 +77,6 @@ fn chars(group: &Group) -> Option<String> {
         .collect()
 }
 
-/// A load's names: `{a,b}`, or `\input file` read up to a space.
 fn load_names(scan: &mut Scan) -> Vec<String> {
     scan.optional();
     let Some(arg) = scan.argument() else { return Vec::new() };
@@ -97,7 +90,6 @@ fn load_names(scan: &mut Scan) -> Vec<String> {
     text.split(',').map(|n| n.trim().to_string()).filter(|n| !n.is_empty()).collect()
 }
 
-/// The name a definition command defines, and where it stands.
 fn defined(scan: &mut Scan) -> Option<(String, Pos)> {
     scan.star();
     let arg = scan.argument()?;
@@ -117,8 +109,6 @@ fn catcodes(text: &str) -> CatcodeTable {
     cats
 }
 
-/// Every site defining `\name` in the files the document's source loads,
-/// breadth first from the main file and `current`.
 pub fn sites(analysis: &Analysis, current: &str, name: &str) -> Vec<Site> {
     let main = analysis.main_path().to_path_buf();
     let base = main.parent().map(Path::to_path_buf).unwrap_or_default();
@@ -141,7 +131,6 @@ pub fn sites(analysis: &Analysis, current: &str, name: &str) -> Vec<Site> {
             while let Some(lexeme) = scan.advance() {
                 let Some(cs) = scan.name(&lexeme).map(str::to_string) else { continue };
                 if let Some(kind) = crate::engine::builtins::load_command(&cs) {
-                    // `\include` finds its file as `\input` does
                     let kind = if kind == LoadKind::Include { LoadKind::Input } else { kind };
                     for load in load_names(&mut scan) {
                         let found = resolver.resolve(&load, kind, &base);

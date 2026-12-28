@@ -1,6 +1,3 @@
-//! The command line and `--request` check what they are given the same way, and `lint` ends the same way in every
-//! form. See doc/wiki/cli.md and doc/wiki/queries.md.
-
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
@@ -16,15 +13,12 @@ fn folder(tag: &str, files: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
-/// Exit code, stdout and stderr of `satex args` in `dir`.
 fn satex(dir: &Path, args: &[&str]) -> (i32, String, String) {
     let out = crate::support::satex().args(args).current_dir(dir).stdin(Stdio::null()).output().unwrap();
     let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
     (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
 }
 
-/// What a command does not take is refused, not passed over. Bug pinned: each of these ran and answered as if
-/// the argument were not there, or with an empty success.
 #[test]
 fn what_a_query_cannot_use_is_an_error() {
     if !crate::support::installed() {
@@ -49,7 +43,6 @@ fn what_a_query_cannot_use_is_an_error() {
     }
 }
 
-/// Bug pinned: `\tex_aftergroup:D` had no description, and the site's build of the hover cards failed on it.
 #[test]
 fn a_copy_of_a_primitive_does_what_the_primitive_does() {
     if !crate::support::installed() {
@@ -62,8 +55,6 @@ fn a_copy_of_a_primitive_does_what_the_primitive_does() {
     assert!(code == 0 && out.contains("after the current group"), "{code} {out}{err}");
 }
 
-/// A request is checked as the command line is. Bug pinned: an unknown filter field, a line past the end and a
-/// field of the wrong type each gave records and no error, and a wrong shape a message about something else.
 #[test]
 fn a_request_is_checked_like_the_command_line() {
     if !crate::support::installed() {
@@ -94,8 +85,6 @@ fn a_request_is_checked_like_the_command_line() {
     }
 }
 
-/// `lint` ends the same way with and without `--fix`, in every format. Bug pinned: text `--fix` exited 0 with an
-/// error left, printed `no findings` above `fixed 1`, and JSON had no final newline.
 #[test]
 fn lint_ends_alike_in_every_form() {
     if !crate::support::installed() {
@@ -115,8 +104,6 @@ fn lint_ends_alike_in_every_form() {
     assert!(code == 0 && out.contains("fixed") && !out.contains("no findings"), "{code} {out}{err}");
 }
 
-/// What the verdict calls incomplete fails `--fail-on incomplete`. Bug pinned: an unread package was named
-/// `incomplete` and passed.
 #[test]
 fn the_verdict_decides_fail_on_incomplete() {
     if !crate::support::installed() {
@@ -129,7 +116,6 @@ fn the_verdict_decides_fail_on_incomplete() {
     assert!(out.contains("incomplete") && code == 1, "{code} {out}{err}");
 }
 
-/// A file made read-only stays as it is. Bug pinned: `--fix` replaced it by a rename.
 #[test]
 fn fix_leaves_a_read_only_file() {
     if !crate::support::installed() {
@@ -145,8 +131,6 @@ fn fix_leaves_a_read_only_file() {
     assert_eq!(std::fs::read_to_string(&path).unwrap(), UNDEFINED);
 }
 
-/// A stream is a document in the current folder, however it is named. Bug pinned: `/dev/stdin` looked for
-/// `\input` files in `/dev`, and `<(…)` findings were reported in a file called `63`.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_stream_is_read_from_the_current_folder() {
@@ -172,9 +156,6 @@ fn a_stream_is_read_from_the_current_folder() {
     }
 }
 
-/// A text piped in is the job `texput`, built as often as a file. Bug class pinned: how often a document is
-/// built hung on whether it has a path, so a piped one never read back what it wrote (`Figure ??`, `[?]`, no contents)
-/// and the rules on its references were silent.
 #[test]
 fn a_piped_document_is_built_like_a_file() {
     if !crate::support::installed() {
@@ -201,7 +182,6 @@ fn a_piped_document_is_built_like_a_file() {
     assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "the build's files stay in memory");
 }
 
-/// A file name is bytes. Bug pinned: a name that is no UTF-8 ended the run in a panic.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_name_that_is_no_utf8_does_not_panic() {
@@ -220,8 +200,6 @@ fn a_name_that_is_no_utf8_does_not_panic() {
     }
 }
 
-/// `--config` reads as a discovered `satex.yaml` does, and a `--set` typo names a path that can be typed. Bug
-/// pinned: an unknown key in `--config` ended the run, and `limts.memory` was answered with `lints`.
 #[test]
 fn settings_are_lenient_in_files_and_exact_in_hints() {
     if !crate::support::installed() {
@@ -239,7 +217,6 @@ fn settings_are_lenient_in_files_and_exact_in_hints() {
     }
 }
 
-/// Bug pinned: `satex lint geometry` said `No such file or directory` for a package of the installation.
 #[test]
 fn lint_takes_an_installed_package_by_name() {
     if !crate::support::installed() {
@@ -256,7 +233,6 @@ fn lint_takes_an_installed_package_by_name() {
     assert!(out.contains("undefinedthing") && !err.contains("gettitlestring.sty"), "{out}{err}");
 }
 
-/// Bug pinned: two long lines on a limit held back on every command, `-V` and `--explain` among them.
 #[test]
 fn a_held_limit_is_said_once_and_only_for_a_run() {
     let project = "limits:\n  build_runs: 200\n  build_widen_after: 200\n";
@@ -271,8 +247,6 @@ fn a_held_limit_is_said_once_and_only_for_a_run() {
     assert!(said[0].contains("limits.build_runs") && said[0].contains("limits.build_widen_after"), "{err}");
 }
 
-/// Bug pinned: the text counted `suggestions`, every other format says `info`. And `--format dot`, which
-/// `--help` lists, named no command that takes it.
 #[test]
 fn the_text_names_severities_and_formats_as_the_rest_does() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{sec:unused}\n\\end{document}\n";
@@ -286,7 +260,6 @@ fn the_text_names_severities_and_formats_as_the_rest_does() {
     assert!(out.contains(" info") && !out.contains("suggestion"), "{out}");
 }
 
-/// Bug pinned: S038 named the `\section` around the first accented letter, not the letter.
 #[test]
 fn an_ot1_accent_is_named_where_it_is_written() {
     if !crate::support::installed() {
@@ -298,7 +271,6 @@ fn an_ot1_accent_is_named_where_it_is_written() {
     assert!(out.contains("first at a.tex:3:12"), "{out}{err}");
 }
 
-/// Bug pinned: `--stats` counted billions of source lines, the place an `.aux` line was copied from for its line.
 #[test]
 fn stats_count_the_lines_read_of_each_file() {
     if !crate::support::installed() {

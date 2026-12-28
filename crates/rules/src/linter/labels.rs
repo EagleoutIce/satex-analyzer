@@ -61,11 +61,9 @@ Fix by moving the `\\label` after the command that numbers (`\\caption`,
     run: unnumbered_label,
 }];
 
-/// A `\ref` that prints nothing: where the label stands, its key and how many references read it.
 type Unread<'a> = (Span, &'a str, usize);
 
 fn unnumbered_label(report: &mut Report) {
-    // References that print the number: those that set none of the record's other groups (the page, the title).
     let analysis = report.analysis();
     let set = report.index().records_set();
     let mut refs: HashMap<&str, usize> = HashMap::default();
@@ -76,11 +74,9 @@ fn unnumbered_label(report: &mut Report) {
     }
     let index = report.index();
     let empty = |o: &Occurrence| label_text(analysis, &o.key).is_some_and(|n| n.is_empty());
-    // A `\label` in a macro body that is empty at every call is wrong there: said once, with the calls beside it.
     let mut places: HashMap<Span, usize> = HashMap::default();
     let mut found: Vec<(Span, bool, Vec<Unread>)> = Vec::new();
     for (n, o) in analysis.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Label) {
-        // an unknown command before it may have set the number
         if report.echo(n) {
             continue;
         }
@@ -118,25 +114,20 @@ fn print(refs: usize) -> String {
     if refs == 1 { "its reference prints".into() } else { format!("its {refs} references print") }
 }
 
-/// A label that records the number of another counter than the thing it stands at.
 pub(crate) struct Misplaced {
     span: Span,
     message: String,
     help: String,
 }
 
-/// The misplaced labels by key: the rules on references leave these to the finding at the label.
 pub(crate) fn misplaced(report: &Report) -> Rc<BTreeMap<String, Misplaced>> {
     report.index().derived("", || read_misplaced(report))
 }
 
-/// Where a call of the document steps a counter whose number some text shows (`\the⟨counter⟩` ran): the first
-/// counter it steps, which numbers it (the others it resets). The graph has each step at that call.
 fn steps(report: &Report) -> BTreeMap<Span, String> {
     let analysis = report.analysis();
     let own: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as u16)).collect();
     let mut out: BTreeMap<Span, String> = BTreeMap::new();
-    // `\setcounter` numbers nothing.
     let setcounter = analysis.interner.lookup("setcounter");
     let set = analysis.facts.expansions.iter().filter(|e| Some(e.name) == setcounter).map(|e| e.span);
     let set: HashSet<Span> = set.collect();
@@ -158,11 +149,9 @@ fn steps(report: &Report) -> BTreeMap<Span, String> {
     out
 }
 
-/// Whether nothing stands between `at` and the command at `from` with its arguments, or the group it stands in.
 fn right_before(edits: &Edits, from: Span, at: Span) -> bool {
     let Some((_, text, mut scan, _)) = edits.command(from) else { return false };
     let to = Pos::of(at);
-    // Most labels stand after typed text: what is before one tells without reading from `from` on.
     let code = |l: &str| {
         let end = l.match_indices('%').map(|(i, _)| i).find(|&i| !l[..i].ends_with('\\'));
         l[..end.unwrap_or(l.len())].trim_end().to_string()
@@ -192,8 +181,6 @@ fn right_before(edits: &Edits, from: Span, at: Span) -> bool {
     false
 }
 
-/// The references to each label that print its number, and how many of them no typed word shows to be meant:
-/// `Section~\ref{x}` asks for the section's number.
 fn printing<'a>(report: &Report<'a>, recorded: &HashMap<&str, String>) -> HashMap<&'a str, [usize; 2]> {
     let (analysis, index) = (report.analysis(), report.index());
     let ties = &analysis.settings.conventions.ties;
@@ -202,7 +189,6 @@ fn printing<'a>(report: &Report<'a>, recorded: &HashMap<&str, String>) -> HashMa
     let cleveref = loaded(analysis, "cleveref");
     let prints = |o: &Occurrence| match set.get(&o.span) {
         Some(set) => set.0 == 0,
-        // The number of cleveref's own record, or one set where the run kept no text.
         None => o.call.is_some_and(|(cs, _)| bare.has(analysis, cs) || naming.has(analysis, cs)),
     };
     let meant = |o: &Occurrence| {
@@ -227,7 +213,6 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
             labels.entry(o.key.as_str()).or_default().push(o);
         }
     }
-    // a label set twice is another rule's
     labels.retain(|_, sites| sites.iter().all(|o| o.span == sites[0].span));
     if labels.is_empty() {
         return BTreeMap::new();
@@ -237,10 +222,8 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
     let holding = |s: Span| envs.iter().filter(move |(b, e, _)| b.file == s.file && *b <= s && s < *e);
     let items: HashSet<&str> = analysis.facts.items.iter().map(|i| i.counter.as_str()).collect();
     let thing = |counter: &str| if items.contains(counter) { "item".to_string() } else { counter.to_string() };
-    // The counters a display or an environment's own `\begin` steps: a label in either has its number.
     let numbered = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Numbered);
     let by_env: HashSet<&String> = numbered.filter_map(|o| steps.get(&o.span)).collect();
-    // The document's calls that decide a case: the labels' modes, the items, the headings of a counter's name.
     let mut modes: HashMap<Span, Modes> = HashMap::default();
     let (mut item_calls, mut headings) = (Vec::new(), Vec::new());
     for e in analysis.facts.expansions.iter().filter(|e| analysis.project_file(e.span.file)) {
@@ -255,13 +238,10 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
     headings.sort_unstable();
     let last = |calls: &[Span], at: Span| calls[..calls.partition_point(|s| *s < at)].last().copied();
 
-    // What the label at `at` stands at, and what to do, where that is not what `counter` numbered. And whether a
-    // reference is wrong even where it names `counter`.
     let place = |at: Span, counter: Option<&str>, special: bool| -> Option<(String, String, bool)> {
         let around = holding(at).next_back();
         let direct = |s: Span| holding(s).next_back().map(|e| e.0) == around.map(|e| e.0);
         let inside = |c: &str| around.is_some_and(|(b, e, _)| steps.range(*b..*e).any(|s| s.1 == c));
-        // `counter` numbered something, and nothing in the label's own environment.
         let foreign = counter.filter(|c| steps.values().any(|s| s == c) && !inside(c));
 
         let captioned = |c: &str| analysis.defined(&format!("fnum@{c}"));
@@ -289,10 +269,8 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
             return (!items.contains(foreign)).then(|| (what, help.into(), false));
         }
         if let Some(heading) = last(&headings, at).filter(|h| h.file == at.file && !steps.contains_key(h)) {
-            // The number of the last heading of the same kind. A `\subsection*` may well go by its section's.
             let named = |at| edits.command(at).is_some_and(|(_, _, scan, cs)| scan.name(&cs) == Some(foreign));
             let starred = named(heading) && edits.command(heading).is_some_and(|(_, _, mut scan, _)| scan.star());
-            // `\refstepcounter{section}\section*{A}` numbers the heading by hand
             let itself = steps.range(..at).rfind(|s| s.1 == foreign).is_some_and(|s| named(*s.0));
             if starred && itself && right_before(&edits, heading, at) {
                 let help = "number the heading, or refer to it by `\\nameref` or `\\pageref`";
@@ -300,16 +278,13 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
             }
         }
         let (&before, by) = steps.range(..at).next_back().filter(|s| s.0.file == at.file)?;
-        // What an environment read as an argument steps (a `frame`'s figure) stands at its `\begin`.
         if holding(at).any(|e| e.0 == before) {
             return None;
         }
-        // The outermost environment that ended between that step and the label.
         let ended = holding(before).find(|e| e.1 < at);
         let (from, help) = match ended {
             Some((b, e, env)) => {
                 let mut own = steps.range(*b..*e).filter(|s| holding(*s.0).next_back().map(|h| h.0) == Some(*b));
-                // several numbers in it (a list): the label is of none in particular
                 if own.next()?.1 != by || own.next().is_some() || steps.range(*b..*e).any(|s| s.1 == foreign) {
                     return None;
                 }
@@ -326,17 +301,14 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
 
     let mut out = BTreeMap::new();
     for (key, sites) in labels {
-        // A display's label stands at its key: `\label{` before it.
         let at = sites[0].span;
         let call = Span { col: at.col.saturating_sub("\\label{".len() as u32), ..at };
         let at = if modes.contains_key(&at) || !modes.contains_key(&call) { at } else { call };
-        // one call that numbers and labels knows what it does
         if steps.contains_key(&at) {
             continue;
         }
         let Some(number) = label_text(analysis, key).filter(|n| !n.is_empty()) else { continue };
         let counter = recorded.get(key).map(String::as_str);
-        // Code in the record in place of a number: the caption package's `??` with its own warning.
         let special = counter.is_none() && number_is_code(analysis, key);
         let Some((what, help, always)) = place(at, counter, special) else { continue };
         let [all, unmeant] = refs[key];
@@ -357,7 +329,6 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
     out
 }
 
-/// Whether the number a label recorded starts with a command.
 fn number_is_code(analysis: &Analysis, key: &str) -> bool {
     let sym = analysis.interner.lookup(&format!("r@{key}"));
     let Some(Meaning::Macro(m)) = sym.map(|sym| analysis.env.meaning(sym)) else { return false };

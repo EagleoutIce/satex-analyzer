@@ -11,7 +11,6 @@
 
 use crate::project::overlay::Read;
 
-/// Each read once.
 pub fn distinct(reads: &mut Vec<Read>) {
     reads.sort_by(|a, b| (&a.path, a.asked, a.print).cmp(&(&b.path, b.asked, b.print)));
     reads.dedup();

@@ -1,12 +1,7 @@
-// The season and the penguins (site.ts) on each page: in December falling snow and penguins that cover no text and
-// never move, a remembered switch, no snow under reduced motion, nothing seasonal in June. The date is pinned, so it holds all year.
-// Scenario fields: `width`, `path` (the page), `flakes`, `penguin` (false on the playground).
 import { sleep } from '../lib.mjs';
 import { ctx } from '../engine.mjs';
 
-/** The page's `new Date()` gives `day` (the season is decided by it). */
 const pinned = (day) => `{ const D = Date; self.Date = class extends D { constructor(...a) { super(...(a.length ? a : [${day}])); } }; }`;
-// each decoration and the penguin against each line of text on the page
 const COVERED = `(() => {
   const parts = [...document.querySelectorAll('.guest, .pingu')].map((e) => [e.className === 'guest' ? 'guest' : 'penguin', e.getBoundingClientRect()]);
   const walk = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT), range = document.createRange(), hits = [];

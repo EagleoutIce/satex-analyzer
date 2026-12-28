@@ -1,4 +1,3 @@
-// The Database page (kinds/texlive.mjs).
 export default [
   { kind: 'texlive', name: 'texlive-browse', steps: 'the Database page: tikz lists pgf first, open it, back; two filters from the legend below the box, Backspace, Back, reload; a search of the browser itself; the map by keyboard; the filter of a folded list of commands; a typo; a release from its bar, back' },
   { kind: 'texlive', name: 'texlive-speed', speed: { key: 50, click: 200 }, steps: 'tikz typed and its first hit opened: of processor time on the thread of the page a key takes less than 50 ms, the name of the package less than 100 ms, its whole page less than 200 ms' },

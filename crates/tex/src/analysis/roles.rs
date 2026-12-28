@@ -4,30 +4,21 @@
 use crate::engine::tex::RegKind;
 use crate::util::kpathsea::Format;
 
-/// What a key names, which conventions and lints match on. `Any` joins two kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum KeyKind {
     Label,
     Cite,
     Option,
-    /// A key pgfkeys stores under its family's path (`/tikz/thick`), below `Option`.
     Pgf,
     Environment,
-    /// A key a document command declares and others read by its name
-    /// (`\\newglossaryentry{k}`, `\\gls{k}`, `\\newacronym`).
     Declared,
-    /// A term an index or glossary program sorts (`\\index{term}`).
     Entry,
-    /// A color's name, which a `\\csname` forms for the color's definition (xcolor's `\\color@⟨name⟩`).
     Color,
-    /// A programming language a code listing highlights: listings' `language=`, a minted lexer.
     Language,
     Any,
 }
 
 named_enum! {
-    /// What an expl3 variable holds, by the module of the function that made or
-    /// set it (`\tl_set:Nn`, `\seq_new:N`).
     #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
     pub enum VarKind {
         Tl => "tl",
@@ -50,9 +41,6 @@ named_enum! {
 }
 
 impl VarKind {
-    /// The kind whose variable an expl3 function takes as its first
-    /// argument: `\tl_set:Nn`, `\seq_gput_right:cn`. None for another
-    /// module or a function of no variable (`\tl_if_empty:nTF`).
     pub fn of_function(name: &str) -> Option<VarKind> {
         let (base, sig) = name.trim_start_matches('\\').split_once(':')?;
         let module = base.split('_').next()?;
@@ -62,7 +50,6 @@ impl VarKind {
         VarKind::parse(module)
     }
 
-    /// The type of a token that names a variable of this kind: TeX types the registers itself ([`Ty::Reg`]).
     pub fn ty(self) -> Ty {
         match self {
             VarKind::Int | VarKind::Dim | VarKind::Skip | VarKind::Muskip => Ty::Cs,
@@ -71,8 +58,6 @@ impl VarKind {
     }
 }
 
-/// What a file argument is read as: the extension its program adds and the
-/// kpathsea path it searches (`TEXINPUTS`, `BIBINPUTS`, `BSTINPUTS`). `Any` joins two kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum FileKind {
     Tex,
@@ -82,16 +67,11 @@ pub enum FileKind {
     Bst,
     Bbx,
     Cbx,
-    /// A package the code names by a prefix around the argument: beamer's
-    /// `\\usetheme{x}` loads `beamerthemex.sty`.
     Theme,
-    /// A figure: the extensions come from the run's own graphics.
     Graphic,
     Any,
 }
 
-/// Each kind's extension, label and installed tree. Empty where none: the run
-/// decides a graphic's extension, and `.tex` trees are documentation.
 pub const FILE_KINDS: [(FileKind, &str, &str, &str); 10] = [
     (FileKind::Tex, "tex", "TeX file", ""),
     (FileKind::Sty, "sty", "package", "tex"),
@@ -122,67 +102,38 @@ impl FileKind {
         Some(self.row().2).filter(|t| !t.is_empty())
     }
 
-    /// The kind whose extension is `ext`.
     pub fn of_ext(ext: &str) -> Option<FileKind> {
         FILE_KINDS.iter().find(|r| !ext.is_empty() && r.1 == ext).map(|r| r.0)
     }
 }
 
-/// What text an argument holds, as TeX reads it. A join goes up to the
-/// nearest common text: a register's name is text of its value's kind, and a
-/// dimension is glue without stretch (tex.web §§ 440, 448, 461, 1224).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Ty {
     Bottom,
-    /// ⟨number⟩ (`scan_int`, § 440).
     Number,
-    /// ⟨dimen⟩ (`scan_dimen`, § 448).
     Dimen,
-    /// ⟨glue⟩ (`scan_glue`, § 461).
     Glue,
-    /// ⟨mudimen⟩ or ⟨muglue⟩ (§ 461 with `mu`).
     MuGlue,
-    /// Any of the four.
     Quantity,
-    /// A register an assignment names (§ 1224).
     Reg(RegKind),
-    /// A register of a kind the text does not fix: what a body assigns
-    /// `#i` to (`#1#2\relax`).
     Register,
-    /// A box register's number (`\box`, `\copy`, `\setbox`, § 1079).
     Box,
-    /// The characters of a register's name a `\csname` forms (LaTeX's
-    /// `c@⟨counter⟩`).
     Named(RegKind),
-    /// A key of a kind the role fixes.
     Key(KeyKind),
-    /// A file of a kind the program reading it fixes.
     File(FileKind),
-    /// Characters forming a name.
     Name,
-    /// A control sequence an assignment defines (`get_r_token`, § 1215).
     Cs,
-    /// A conditional `\newif` defines (`\if⟨name⟩`).
     Switch,
-    /// An expl3 variable of a kind ([`VarKind`]): a control sequence the
-    /// module's functions made or set.
     Var(VarKind),
-    /// The key list a loading command takes in its optional argument.
     Options,
-    /// Text a command reads between `<` and `>`: beamer's overlay specification (`<2->`).
     Overlay,
-    /// A release date a body compares with the one a file provides
-    /// (`2020/01/01`, read as a number): the file must be at least that new.
     Date,
-    /// A definition's replacement text (tex.web § 473): code.
     Body,
-    /// Balanced text of any kind, names and code alike.
     Text,
     Top,
 }
 
 impl Ty {
-    /// Every type, from `Top` down, children after their parents.
     pub fn all() -> Vec<Ty> {
         use Ty::*;
         let regs = RegKind::ALL
@@ -216,8 +167,6 @@ impl Ty {
         out
     }
 
-    /// The next type up.
-    /// The family charts and chips colour the type by.
     pub fn family(self) -> &'static str {
         match self {
             Ty::Top | Ty::Bottom => "top",
@@ -231,8 +180,6 @@ impl Ty {
         }
     }
 
-    /// What the type stands for and an example, for the table of the types
-    /// in the wiki (the example marks the argument with `⟨…⟩`).
     pub fn about(self) -> (&'static str, &'static str) {
         use Ty::*;
         match self {
@@ -331,18 +278,15 @@ impl Ty {
                 | VarKind::Intarray
                 | VarKind::Cctab,
             ) => Cs,
-            // registers (interface3)
             Var(VarKind::Int) => Reg(RegKind::Count),
             Var(VarKind::Dim) => Reg(RegKind::Dimen),
             Var(VarKind::Skip) => Reg(RegKind::Skip),
             Var(VarKind::Muskip) => Reg(RegKind::MuSkip),
-            // A string and a comma list are token lists (interface3).
             Var(VarKind::Str | VarKind::Clist) => Var(VarKind::Tl),
             Reg(_) | Register | Quantity | Text | Cs | Options | Top => Top,
         }
     }
 
-    /// The least type above both.
     pub fn join(self, other: Ty) -> Ty {
         let up = |t: Ty| std::iter::successors(Some(t), |t| (*t != Ty::Top).then(|| t.parent()));
         match (self, other) {
@@ -355,8 +299,6 @@ impl Ty {
         self.join(other) == other
     }
 
-    /// The type of a name's own text: a register or parameter is text of
-    /// its kind, a `\chardef` constant a number.
     pub fn of_meaning(meaning: &crate::engine::tex::Meaning) -> Option<Ty> {
         use crate::engine::builtins::Primitive as P;
         Some(match meaning {
@@ -371,7 +313,6 @@ impl Ty {
         })
     }
 
-    /// What a scanner calls the quantity it reads ([`crate::analysis::machine::Machine::probe_scans`]).
     pub fn scanned(what: &str) -> Option<Ty> {
         Some(match what {
             "number" => Ty::Number,
@@ -429,7 +370,6 @@ impl std::fmt::Display for Ty {
     }
 }
 
-/// The environment a `\begin` at `cmd` (a slice of `text`) opens.
 pub fn environment<'a>(text: &'a str, cmd: &str) -> Option<&'a str> {
     let end = (cmd.as_ptr() as usize).checked_sub(text.as_ptr() as usize)? + cmd.len();
     (cmd == "begin").then(|| text.get(end..)?.trim_start().strip_prefix('{')?.split_once('}').map(|(e, _)| e.trim()))?

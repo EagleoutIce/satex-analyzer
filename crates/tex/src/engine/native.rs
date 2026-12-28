@@ -1,7 +1,7 @@
-//! Box sizes of text in a native font, the provider next to [`crate::engine::tfm`].
-//! XeTeX (HarfBuzz) and LuaTeX (luaotfload) shape a word first: a lookup may kern a pair, make a ligature or swap a glyph.
-//! A glyph is measured exactly only where the followed lookups (pair kerning, ligatures of the certainly-on features) reach it.
-//! Any other glyph is *loose*: its box is the font's hull, an interval every glyph it may turn into fits. So a size is never one shaping cannot give.
+//! //! Box sizes of text in a native font, beside [`crate::engine::tfm`]. A glyph is measured
+//! exactly only where the followed lookups reach it (pair kerning, ligatures of certainly-on
+//! features). Any other glyph is *loose*: its box is the font's hull, so a size is never one that
+//! shaping cannot give.
 
 use crate::engine::mode::Dim;
 use crate::engine::otf::CharMap;
@@ -13,26 +13,20 @@ use ttf_parser::gsub::SubstitutionSubtable as Sub;
 use ttf_parser::opentype_layout::LayoutTable;
 use ttf_parser::{GlyphId, Tag};
 
-/// A pending glyph a ligature made: its id in the low 16 bits, one more than the followed lookup above them.
 pub const GLYPH: u32 = 1 << 29;
-/// A pending token shaping may change: it measures the font's hull.
 pub const LOOSE: u32 = 1 << 30;
 
-/// HarfBuzz's default features (`hb-ot-shape.cc`), on in XeTeX unless the name turns them off.
-/// luaotfload turns on `liga` and `kern` for certain; the rest may be on.
 const DEFAULTS: &[&[u8; 4]] = &[
     b"ccmp", b"locl", b"rlig", b"liga", b"clig", b"calt", b"kern", b"mark", b"mkmk", b"curs", b"dist", b"rclt",
     b"abvm", b"blwm", b"rvrn", b"ltra", b"ltrm",
 ];
 const LUA_CERTAIN: &[&[u8; 4]] = &[b"liga", b"kern"];
 
-/// One step of a word: `left` and `c` make one glyph, or `left` is set (its box the hull if `left_loose`), a kern, and `c` pends.
 pub enum Step {
     Lig(u32),
     Next { left_loose: bool, kern: i64, next: u32 },
 }
 
-/// A pending glyph's size: its advance in font units where exact, else its width.
 pub struct GlyphBox {
     pub advance: Option<i64>,
     pub width: Dim,
@@ -46,34 +40,22 @@ enum On {
     Maybe,
 }
 
-/// A ligature lookup's key: first glyph, characters consumed, next glyph.
 type LigKey = (u16, usize, u16);
 
 pub struct Shaping {
     map: Rc<CharMap>,
-    /// `GPOS` pair lookups certainly applied, summed per pair.
     pairs: Vec<u16>,
-    /// The `GSUB` ligature lookups certainly applied, in order.
     liga: Vec<u16>,
-    /// Lookups (`GSUB` 0, `GPOS` 1) that may apply and are not followed: every glyph they read is loose.
     others: Vec<(u8, u16)>,
-    /// Some lookup not followed may read any glyph (a contextual one).
     all_loose: bool,
-    /// Characters a TECkit mapping (`mapping=`, luaotfload's `tlig`) may replace.
     mapped: Vec<u32>,
-    /// `\XeTeXuseglyphmetrics` is on: heights and depths are the glyphs'.
     glyph_heights: bool,
-    /// LuaTeX: each glyph and kern is a node of its own.
     lua: bool,
-    /// luaotfload's HarfBuzz loader (`mode=harf`) opened the font.
     harf: bool,
-    /// The legacy `kern` table kerns where `GPOS` has no `kern` feature.
     legacy_kern: Option<bool>,
     touched: RefCell<HashMap<u16, bool>>,
     kerns: RefCell<HashMap<(u16, u16), Option<i64>>>,
     ligatures: RefCell<HashMap<LigKey, Option<Option<u32>>>>,
-    /// Per glyph: a ligature that may apply takes it in after its first glyph
-    /// (bit 0 the followed one's, bit 1 one not followed).
     absorbed: OnceCell<Vec<u8>>,
     bounds: OnceCell<Vec<(i16, i16)>>,
     hull: OnceCell<Option<[(i64, i64); 3]>>,
@@ -88,15 +70,10 @@ fn tag(s: &str) -> Option<Tag> {
     })
 }
 
-/// The font's sizes in units at `size`: `units·size/upem`, as the interval of the two scaled points around it.
-/// How an engine turns font units into scaled points.
 #[derive(Clone, Copy)]
 enum Rule {
-    /// The two scaled points around the exact value.
     Interval,
-    /// LuaTeX: the exact value rounded to the nearest scaled point (`lua_roundnumber`), a tie either way.
     Nearest,
-    /// XeTeX: single-precision points (`XeTeXFontInst::unitsToPoints`), then `D2Fix`: a half added, truncated toward zero.
     Single,
 }
 
@@ -133,7 +110,6 @@ fn plain(c: u32) -> bool {
 }
 
 impl Shaping {
-    /// `features` is the font name's part after `:`; `None` for a key whose size effect is not followed (`extend`, `embolden`, a variation).
     pub fn new(
         map: Rc<CharMap>,
         features: &str,
@@ -142,7 +118,6 @@ impl Shaping {
         mut mapping: impl FnMut(&str) -> Option<Vec<u32>>,
     ) -> Option<Shaping> {
         let face = map.face()?;
-        // Variable font instances and AAT shaping (`morx`, `kerx`) are not followed.
         let raw = face.raw_face();
         if [b"fvar", b"morx", b"kerx", b"trak"].iter().any(|t| raw.table(Tag::from_bytes(t)).is_some()) {
             return None;
@@ -161,7 +136,6 @@ impl Shaping {
                 ("language", Some(l)) => language = Some(tag(l)?),
                 ("mode", Some(mode @ ("node" | "base" | "harf"))) => harf = mode == "harf",
                 ("color", _) | ("shaper", Some("ot")) => {}
-                // luaotfload's TeX ligatures and replacements (`tex-text`).
                 ("+tlig" | "tlig" | "+trep" | "trep", None | Some("yes" | "true")) if lua => {
                     mapped.extend(mapping("tex-text")?)
                 }
@@ -171,7 +145,6 @@ impl Shaping {
                         (Some(b'-'), None) => (&k[1..], On::Certain),
                         (_, None | Some("yes" | "true")) => (k, On::Certain),
                         (_, Some("no" | "false")) => (k, On::Certain),
-                        // An alternate's index picks a glyph that is not followed.
                         (_, Some(_)) => (k.trim_start_matches('+'), On::Maybe),
                     };
                     let t = tag(name)?;
@@ -251,7 +224,6 @@ impl Shaping {
         Some(s)
     }
 
-    /// Whether a followed ligature takes in a glyph after its first, which was set by then.
     fn chained(&self) -> bool {
         let Some(gsub) = self.map.face().and_then(|f| f.tables().gsub) else { return false };
         let n = self.map.num_glyphs as usize;
@@ -287,7 +259,6 @@ impl Shaping {
         self.map.glyphs.get(&(t & !LOOSE)).and_then(|&g| u16::try_from(g).ok())
     }
 
-    /// Whether shaping may change token `t`'s glyph or its advance in ways not followed.
     fn loose(&self, t: u32) -> bool {
         if t & LOOSE != 0 || self.all_loose {
             return true;
@@ -305,7 +276,6 @@ impl Shaping {
         v
     }
 
-    /// A lookup not followed reads glyph `g`, or it is a mark (HarfBuzz zeroes and moves marks).
     fn reads(&self, g: u16) -> bool {
         let Some(face) = self.map.face() else { return true };
         let gid = GlyphId(g);
@@ -319,7 +289,6 @@ impl Shaping {
                 if k == 0 {
                     lookup.subtables.get::<Sub>(j).is_none_or(|s| s.coverage().contains(gid))
                 } else {
-                    // A mark lookup moves marks only, which are loose.
                     lookup.subtables.get::<Pos>(j).is_none_or(|s| match s {
                         Pos::MarkToBase(_) | Pos::MarkToLigature(_) | Pos::MarkToMark(_) => false,
                         Pos::Pair(p) => p.coverage().contains(gid) || pair_second(&p, gid),
@@ -330,7 +299,6 @@ impl Shaping {
         }) || self.absorbed().get(usize::from(g)).is_none_or(|&b| b & 2 != 0)
     }
 
-    /// Glyphs a ligature (followed or not) may take in after its first.
     fn absorbed(&self) -> &Vec<u8> {
         self.absorbed.get_or_init(|| {
             let mut out = vec![0; self.map.num_glyphs as usize];
@@ -356,10 +324,8 @@ impl Shaping {
         })
     }
 
-    /// One more character `c` after the pending token `left` of the same word.
     pub fn step(&self, left: u32, c: u32) -> Step {
         let (ll, lc) = (self.loose(left), self.loose(c));
-        // A loose glyph may ligate, kern with its neighbour, or take it in.
         let absorbed =
             |c: u32| self.glyph(c).is_none_or(|g| self.absorbed().get(usize::from(g)).is_none_or(|&b| b != 0));
         if ll || lc {
@@ -367,7 +333,6 @@ impl Shaping {
             return Step::Next { left_loose: true, kern: 0, next };
         }
         let (Some(gl), Some(gc)) = (self.glyph(left), self.glyph(c)) else { unreachable!("loose checks the map") };
-        // A ligature lookup goes on after its glyph (OpenType `GSUB` type 4): only later ones read it.
         {
             let from = if left & GLYPH == 0 { 0 } else { (left >> 16 & 0x1fff) as usize };
             let lig = *self.ligatures.borrow_mut().entry((gl, from, gc)).or_insert_with(|| self.ligature(gl, from, gc));
@@ -383,8 +348,6 @@ impl Shaping {
         }
     }
 
-    /// The followed ligature of `a` and `b`, applied in GSUB order: `None` if none takes them, `Some(None)` if one may take
-    /// glyphs not yet known, or an earlier one may take `b` with what follows.
     fn ligature(&self, a: u16, from: usize, b: u16) -> Option<Option<u32>> {
         let face = self.map.face()?;
         let gsub = face.tables().gsub?;
@@ -416,7 +379,6 @@ impl Shaping {
         None
     }
 
-    /// The kern between `a` and `b` in font units, `None` if not exact.
     fn kern_units(&self, a: u16, b: u16) -> Option<i64> {
         let face = self.map.face()?;
         let (ga, gb) = (GlyphId(a), GlyphId(b));
@@ -462,7 +424,6 @@ impl Shaping {
         *self.kerns.borrow_mut().entry((a, b)).or_insert_with(|| self.kern_units(a, b))
     }
 
-    /// The box of pending token `t` at `size`: exact for a plain glyph, the hull for a loose one.
     pub fn glyph_box(&self, t: u32, size: i64) -> GlyphBox {
         let upem = i64::from(self.map.units_per_em.max(1));
         // A lookup may leave the hull unknown though none applied reads this glyph.
@@ -486,14 +447,11 @@ impl Shaping {
         if !self.glyph_heights {
             return GlyphBox { advance: Some(adv), width, height: any(1, false), depth: any(2, false) };
         }
-        // The depth is the bottom's negative, rounded as the bottom (`D2Fix`).
         let bottom = self.extent(lo.into(), size);
         let (height, depth) = (self.extent(hi.into(), size), Dim::range(-bottom.hi, -bottom.lo));
         GlyphBox { advance: Some(adv), width, height, depth }
     }
 
-    /// Width, height and depth of `\XeTeXglyph g`, which nothing shapes. Its depth is rounded by itself, unlike a
-    /// character's. `None` for a glyph the font lacks.
     pub fn node_box(&self, g: i64, size: i64) -> Option<[Dim; 3]> {
         let g = usize::try_from(g).ok()?;
         let &(lo, hi) = self.bounds().get(g)?;
@@ -502,15 +460,11 @@ impl Shaping {
         Some([self.extent(adv, size), up(hi.into()), up(-i64::from(lo))])
     }
 
-    /// luaotfload's `\fontdimen k` at `size` (`fontloader-font-otl.lua`, `luaotfload-harf-define.lua`,
-    /// `luaotfload-auxiliary.lua`'s `set_xheight`). `None` if not followed.
     pub fn lua_param(&self, k: usize, size: i64) -> Option<Dim> {
         let em = i64::from(self.map.units_per_em.max(1));
         let space = self.map.glyphs.get(&32).and_then(|&g| self.map.advances.get(g as usize)).map(|&a| i64::from(a));
         let face = self.map.face()?;
         let of = |units: i64, d: i64| rounded(units, size, d * em, Rule::Nearest);
-        // A font of one width has a rigid space. HarfBuzz' loader takes only `post`'s word for it, not the font's class
-        // (panose, byte 32 of `OS/2`), and leaves it the extra space.
         let flag = face.tables().post.is_some_and(|p| p.is_monospaced);
         let class = face.raw_face().table(Tag::from_bytes(b"OS/2")).and_then(|t| t.get(35)) == Some(&9);
         let rigid = match k {
@@ -520,7 +474,6 @@ impl Shaping {
         let part = |d: i64| Some(if rigid { Dim::exact(0) } else { of(space?, d) });
         Some(match k {
             1 if self.map.italic_angle == 0.0 => Dim::exact(0),
-            // `-tan(italicangle)` per point (`fontloader-font-con.lua`), a scaled point either way.
             1 => {
                 let x = -self.map.italic_angle.to_radians().tan() * 65536.0;
                 Dim::range(x.floor() as i64 - 1, x.ceil() as i64 + 1)
@@ -541,39 +494,32 @@ impl Shaping {
         })
     }
 
-    /// Whether the font has no glyph for `c`, as XeTeX and LuaTeX ask it before they log `Missing character`. Not for
-    /// what a mapping replaces, nor for what shows nothing of its own: a mark, a joiner, a space that HarfBuzz replaces.
     pub fn lacks(&self, c: u32) -> bool {
         let silent = matches!(c, 0..=0x20 | 0x7f..=0xa0 | 0xad | 0x300..=0x36f | 0x2000..=0x200f | 0x2028..=0x202f
             | 0x205f..=0x206f | 0x3000 | 0xfe00..=0xfe0f | 0xfeff | 0xe0000..);
         !silent && !self.map.glyphs.contains_key(&c) && self.mapped.binary_search(&c).is_err()
     }
 
-    /// Whether the engine rounds each glyph and kern (LuaTeX) rather than a word's width once (XeTeX).
     pub fn per_glyph(&self) -> bool {
         self.lua
     }
 
-    /// One glyph's or kern's `units` at `size`, as the engine rounds it.
     pub fn item(&self, units: i64, size: i64) -> Dim {
         let upem = i64::from(self.map.units_per_em.max(1));
         rounded(units, size, upem, if self.lua { Rule::Nearest } else { Rule::Interval })
     }
 
-    /// A glyph's height or depth.
     fn extent(&self, units: i64, size: i64) -> Dim {
         let upem = i64::from(self.map.units_per_em.max(1));
         rounded(units, size, upem, if self.lua { Rule::Nearest } else { Rule::Single })
     }
 
-    /// XeTeX's width of a word whose exact advances and kerns sum to `units`, widened by loose glyphs (`loose`).
     pub fn word(&self, units: i64, size: i64, loose: bool) -> Dim {
         let upem = i64::from(self.map.units_per_em.max(1));
         let w = rounded(units, size, upem, Rule::Single);
         if loose { Dim::range(w.lo - 1, w.hi + 1) } else { w }
     }
 
-    /// Each glyph's bounding box bottom and top (`glyf` or `CFF`), zero for an empty one.
     fn bounds(&self) -> &Vec<(i16, i16)> {
         self.bounds.get_or_init(|| {
             let Some(face) = self.map.face() else { return Vec::new() };
@@ -583,8 +529,6 @@ impl Shaping {
         })
     }
 
-    /// Width, height and depth in font units that every glyph a loose token may become fits: advances, `GPOS`
-    /// adjustments, times the most glyphs a multiple substitution makes. `i64::MAX` where a mark may stack on it.
     fn hull(&self) -> Option<[(i64, i64); 3]> {
         *self.hull.get_or_init(|| self.compute_hull())
     }
@@ -642,7 +586,6 @@ impl Shaping {
                             }
                         }
                         Pos::MarkToBase(_) | Pos::MarkToLigature(_) | Pos::MarkToMark(_) => marks = true,
-                        // Cursive attachment and contextual lookups move glyphs beyond what is followed.
                         _ => return None,
                     }
                 }
@@ -670,7 +613,6 @@ impl Shaping {
         let mut top = (tops.clone().min().unwrap_or(0).min(0), tops.max().unwrap_or(0));
         let mut bottom = (bottoms.clone().min().unwrap_or(0).min(0), bottoms.max().unwrap_or(0));
         if !self.glyph_heights {
-            // XeTeX's heights are then the font's ascent and descent.
             let os2 = face.tables().os2;
             let asc = [Some(face.ascender()), os2.map(|o| o.typographic_ascender()), os2.map(|o| o.windows_ascender())];
             let desc =
@@ -709,7 +651,6 @@ fn pos_kind(s: Pos) -> u8 {
     }
 }
 
-/// A pair subtable's kern for `a`, `b`: `None` if it does not cover them, `Some(None)` if it moves them other than by the advance.
 fn pair_value(p: &PairAdjustment, a: GlyphId, b: GlyphId) -> Option<Option<i64>> {
     let (v1, v2) = match p {
         PairAdjustment::Format1 { coverage, sets } => sets.get(coverage.get(a)?)?.get(b)?,
@@ -723,7 +664,6 @@ fn pair_value(p: &PairAdjustment, a: GlyphId, b: GlyphId) -> Option<Option<i64>>
     Some((plain(&v1) && second).then_some(i64::from(v1.x_advance)))
 }
 
-/// Whether a pair subtable not followed may move `b` as the second glyph.
 fn pair_second(p: &PairAdjustment, b: GlyphId) -> bool {
     match p {
         PairAdjustment::Format2 { classes, .. } => classes.1.get(b) != 0,
@@ -732,8 +672,6 @@ fn pair_second(p: &PairAdjustment, b: GlyphId) -> bool {
     }
 }
 
-/// The lookups `on` reaches in table `table` under every script and language system a word may use (`script`, else those of
-/// [`plain`] text and the default script), with whether each is certainly applied.
 fn lookups(table: &LayoutTable, on: &HashMap<Tag, On>, script: Option<Tag>, language: Option<Tag>) -> Vec<(u16, On)> {
     let scripts = match script {
         Some(s) => vec![s],
@@ -775,16 +713,13 @@ fn lookups(table: &LayoutTable, on: &HashMap<Tag, On>, script: Option<Tag>, lang
     out
 }
 
-/// The characters a TECkit mapping source (`⟨name⟩.map`) may replace: those left of `>`.
 pub fn mapping_inputs(source: &str) -> Option<Vec<u32>> {
     Some(mapping_pairs(source)?.into_iter().flat_map(|(from, _)| from).collect())
 }
 
-/// A TECkit mapping source's rules, each run of characters left of `>` with what replaces it.
 pub fn mapping_pairs(source: &str) -> Option<Vec<(Vec<u32>, Vec<u32>)>> {
     let codes = |side: &str| -> Option<Vec<u32>> {
         let words = side.split_whitespace().filter(|w| !matches!(*w, "<" | ">"));
-        // Classes, contexts and byte passes reach what is not followed.
         words.map(|w| u32::from_str_radix(w.strip_prefix("U+")?, 16).ok()).collect()
     };
     let mut out = Vec::new();
@@ -795,8 +730,6 @@ pub fn mapping_pairs(source: &str) -> Option<Vec<(Vec<u32>, Vec<u32>)>> {
     Some(out)
 }
 
-/// The TECkit mapping a native font's name asks for: `mapping=⟨name⟩`, or `tex-text` for
-/// luaotfload's TeX ligatures and replacements (`+tlig`).
 pub fn font_mapping(name: &str) -> Option<&str> {
     let features = name.rsplit_once(']').map_or(name, |(_, f)| f).split_once(':')?.1;
     features.split([';', ',']).map(str::trim).find_map(|item| match item.split_once('=') {
@@ -811,7 +744,6 @@ pub fn font_mapping(name: &str) -> Option<&str> {
 mod broken_input {
     use super::*;
 
-    /// A font mapping file is any text.
     #[test]
     fn no_font_mapping_is_too_broken() {
         const OWN: [&str; 16] =

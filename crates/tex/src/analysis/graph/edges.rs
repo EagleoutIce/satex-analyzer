@@ -6,28 +6,22 @@ use crate::engine::env::NodeId;
 use crate::fixed::{Chunked, LookupMap};
 
 type Slot = Vec<(NodeId, EdgeKind)>;
-/// Outgoing edges indexed by source vertex.
 pub type Table = Chunked<Slot>;
-/// An edge, or a new vertex's empty slot (`from` is [`VERTEX`]).
 type Item = (NodeId, NodeId, EdgeKind);
 const VERTEX: NodeId = NodeId(u32::MAX);
 /// A vertex with this many targets gets an index: a long loop reaches many vertices,
 /// and finding an edge by scanning would be quadratic.
 const WIDE: usize = 32;
 
-/// A table and the indexes of its targets. A copy starts without them and rebuilds them per vertex on the next write.
 #[derive(Default)]
 struct Out {
     table: Table,
     wide: LookupMap<NodeId, LookupMap<NodeId, u32>>,
-    /// The vertex whose edges are all in `stamps`: the call being read, which most new edges leave ([`Out::begin`]).
     from: Option<NodeId>,
-    /// By target: the last `from` with an edge to it, and that edge's place in its slot.
     stamps: Vec<(NodeId, u32)>,
 }
 
 impl Out {
-    /// The edges written next leave `from`. While it has few, its targets are stamped, and an edge is then found by its target alone.
     fn begin(&mut self, from: NodeId) {
         if self.from == Some(from) {
             return;
@@ -48,7 +42,6 @@ impl Out {
         self.stamps[to.index()] = (from, at);
     }
 
-    /// Adds the edge, or its kind to the edge already there. Only a new edge or kind unshares the vertex's chunk.
     fn apply(&mut self, (from, to, kind): Item) {
         if from == VERTEX {
             return self.table.push(Vec::new());
@@ -85,7 +78,6 @@ impl Out {
     }
 }
 
-/// The edges.
 #[derive(Default)]
 pub struct Edges {
     here: Out,
@@ -96,7 +88,6 @@ impl Edges {
         self.here.apply((VERTEX, NodeId(0), EdgeKind::default()));
     }
 
-    /// Most edges written next leave `from`.
     pub fn begin(&mut self, from: NodeId) {
         self.here.begin(from);
     }
@@ -105,7 +96,6 @@ impl Edges {
         self.here.apply((from, to, kind));
     }
 
-    /// [`Self::add`] for all of `to`, each another vertex.
     pub fn add_all(&mut self, from: NodeId, to: &[(NodeId, EdgeKind)]) {
         let stamped = self.here.from == Some(from);
         let Some(slot) = self.here.table.get(from.index()) else { return };
@@ -120,7 +110,6 @@ impl Edges {
         let has =
             |&(t, k): &(NodeId, EdgeKind)| find(slot, &self.here.stamps, t).is_some_and(|i| slot[i].1 | k == slot[i].1);
         let Some(new) = to.iter().position(|e| !has(e)) else { return };
-        // Past every target, so a stamp only writes.
         if let Some(last) = to.iter().map(|e| e.0).max().filter(|_| stamped) {
             let len = self.here.stamps.len().max(last.index() + 1);
             self.here.stamps.resize(len, (VERTEX, 0));
@@ -141,9 +130,6 @@ impl Edges {
         }
     }
 
-    /// After a run joined the last one's end (`self`): where its edges (`new`) differ from the
-    /// last run's at the same place (`at`), its own, plus what the last run added since. Edges are
-    /// only added or given kinds, so these are the edge or kind bits its end has and `at` had not.
     pub fn splice(&mut self, new: &Edges, at: &Edges) {
         let (n, a) = (new.table(), at.table());
         let changed = n.differing(a, |x, y| x == y);
@@ -171,20 +157,17 @@ impl Edges {
         }
     }
 
-    /// The edges of the vertex at `i`, each to another vertex.
     pub fn put(&mut self, i: usize, slot: Vec<(NodeId, EdgeKind)>) {
         self.here.table[i] = slot;
         self.here.wide.remove(&NodeId::at(i));
         (self.here.from, self.here.stamps) = (None, Vec::new());
     }
 
-    /// The table as every write so far left it.
     pub fn table(&self) -> &Table {
         &self.here.table
     }
 }
 
-/// A copy starts without the index of wide vertices, rebuilt per vertex on the next write.
 impl Clone for Edges {
     fn clone(&self) -> Self {
         Edges { here: Out { table: self.here.table.clone(), ..Out::default() } }
@@ -197,13 +180,10 @@ impl PartialEq for Edges {
     }
 }
 
-/// Stored as the slots, with the index as an empty map (rebuilt on demand), so a graph's bytes
-/// do not depend on which vertices were written since a copy.
 #[derive(serde::Serialize)]
 struct Stored<'a>(#[serde(with = "crate::fixed::flat")] &'a Table, Wide);
 #[derive(serde::Deserialize)]
 struct Read(#[serde(with = "crate::fixed::flat")] Table, #[allow(dead_code)] Wide);
-/// An empty map's bytes.
 type Wide = Vec<()>;
 
 impl serde::Serialize for Edges {
@@ -223,11 +203,6 @@ impl<'de> serde::Deserialize<'de> for Edges {
 mod tests {
     use super::*;
 
-    /// A rerun joining the last run's end keeps its own edges up to there, and the last
-    /// run's rest. Here the last run read `1` at the meeting point, this run reads `2` (a build file
-    /// read anew), and the rest added `3` and a kind to `1`'s edge. Bug pinned: a rerun whose edges
-    /// differed was refused ("graph") and ran the whole preamble again. Taking the end's edges whole
-    /// would keep the last run's `1`.
     #[test]
     fn a_splice_keeps_this_runs_edges_and_what_the_rest_added() {
         let (r, x) = (EdgeKind::READS, EdgeKind::EXPANDS);
@@ -243,10 +218,7 @@ mod tests {
         assert!(end == graph(&[(0, 2, r), (0, 1, x), (0, 3, x), (2, 3, r)]));
     }
 
-    /// Edges of the call being read are found by a stamp on their target, others by a
-    /// look through the slot or its index. All three must add alike, however often the call changes,
-    /// past the index width, and after a splice replaced slots. Bug pinned: a stale stamp naming an
-    /// edge no longer there loses the edge or gives its kind to another.
+    /// A stale stamp naming a removed edge would lose an edge or give its kind to another.
     #[test]
     fn stamped_edges_are_the_ones_looked_up() {
         const VERTICES: u32 = 3 * WIDE as u32;
@@ -262,7 +234,6 @@ mod tests {
                     e.begin(from);
                 }
                 e.add(from, NodeId(x >> 16 & 63 | x >> 20 & 1), EdgeKind(1 << (x >> 28 & 3)));
-                // To a vertex not made yet, as a stored package's edges are read.
                 e.add(NodeId(x >> 8 & 3), NodeId(VERTICES + i % 5), EdgeKind::READS);
                 if i == 500 {
                     e.splice(&at, &e.clone());

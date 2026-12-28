@@ -4,9 +4,7 @@ use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 
-/// Far above what the sample needs, far below a hang.
 const LIMIT: Duration = Duration::from_secs(120);
-/// Interpreting latex.ltx once, which an unoptimized build needs minutes for.
 const KERNEL_LIMIT: Duration = Duration::from_secs(900);
 
 fn finishes(args: &[&str]) {
@@ -18,7 +16,6 @@ fn finishes_within(args: &[&str], limit: Duration) {
     finishes_in(Path::new(env!("CARGO_MANIFEST_DIR")), &cache, args, limit)
 }
 
-/// `satex args` in `dir` on the caches in `cache` ends within `limit`.
 fn finishes_in(dir: &Path, cache: &Path, args: &[&str], limit: Duration) {
     let (start, limit) = (Instant::now(), crate::support::under_load(limit));
     let mut child = crate::support::satex()
@@ -41,10 +38,8 @@ fn finishes_in(dir: &Path, cache: &Path, args: &[&str], limit: Duration) {
     }
 }
 
-/// The sample paper and its flags, for every subcommand.
 const FILE: [&str; 4] = ["-f", "tests/fixtures/project/paper.tex", "--set", "limits.seconds=0"];
 
-/// Every subcommand's arguments: each query, then the other commands.
 fn subcommands() -> Vec<Vec<String>> {
     let queries = String::from_utf8(
         crate::support::satex()
@@ -71,7 +66,6 @@ fn subcommands() -> Vec<Vec<String>> {
     queries.chain(commands.iter().map(|c| c.iter().map(|a| a.to_string()).collect())).collect()
 }
 
-/// Part `k` of the subcommands, after `cache build` built this process's caches once.
 fn subcommands_finish(k: usize) {
     static BUILT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
     BUILT.get_or_init(|| finishes_within(&[&["cache", "build"][..], &FILE[..]].concat(), KERNEL_LIMIT));
@@ -82,11 +76,6 @@ fn subcommands_finish(k: usize) {
 }
 parts!(no_subcommand_hangs => subcommands_finish);
 
-/// chemfig.sty runs `\input chemfig.tex`, and a document named `chemfig.tex`
-/// (as the playground names its probe) is found first: it reads itself inside
-/// the package. The first run leaves that load's cache unstored and its build
-/// lock held. The second run takes the lock again; a lock is per open file, so
-/// the process waits on itself forever. Skipped without chemfig.
 #[test]
 fn a_package_that_reads_the_document_again_finishes() {
     let Ok(out) = std::process::Command::new("kpsewhich").arg("chemfig.sty").output() else { return };
@@ -100,7 +89,6 @@ fn a_package_that_reads_the_document_again_finishes() {
         "\\documentclass{article}\n\\usepackage{chemfig}\n\\begin{document}\nText.\n\\end{document}\n",
     )
     .expect("the document");
-    // Without its cache the first run records chemfig and takes its build lock.
     let cache = crate::support::test_cache();
     for entry in std::fs::read_dir(&cache).into_iter().flatten().flatten() {
         if entry.file_name().to_string_lossy().starts_with("package-chemfig-") {

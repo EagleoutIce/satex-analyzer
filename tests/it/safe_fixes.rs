@@ -1,6 +1,3 @@
-//! What `safe` promises of a fix (`satex lint --fix`): the page keeps its text. Each document is fixed as the command
-//! line does it, and where pdflatex is installed the page text (`pdftotext`) before and after is compared.
-
 use std::path::Path;
 use std::process::{Command, Stdio};
 
@@ -20,7 +17,6 @@ fn doc(text: impl Into<String>) -> Files {
     vec![("doc.tex", text.into())]
 }
 
-/// A document citing `a` of `refs.bib`, read by BibTeX or biber.
 fn citing(biblatex: bool, entry: &str) -> Files {
     let source = match biblatex {
         true => article("\\usepackage{biblatex}\n\\addbibresource{refs.bib}\n", "See \\cite{a}.\n\\printbibliography"),
@@ -33,7 +29,6 @@ fn tagged(options: &str, body: &str) -> Files {
     doc(format!("\\DocumentMetadata{{{options}}}\n{}", article("\\usepackage{graphicx}\n", body)))
 }
 
-/// A document per safe fix, by the rule it is for.
 fn triggers() -> Vec<(&'static str, Files)> {
     let entry = "@article{a, author={A. Uthor}, title={T}, journal={J}, year=2001}\n";
     let twice = vec![
@@ -42,7 +37,6 @@ fn triggers() -> Vec<(&'static str, Files)> {
     ];
     let clash = "@article{a, author={A. Uthor}, title={T}, journal={J}, journaltitle={J}, year={2001}}\n";
     let tikz = "\\tikz\\draw[-Stealth] (0,0) -- (1,0);";
-    // acmart's `\Description`, without the rest of acmart
     let described = vec![
         (
             "doc.tex",
@@ -50,7 +44,6 @@ fn triggers() -> Vec<(&'static str, Files)> {
         ),
         ("describing.cls", include_str!("../fixtures/documents/acmart_description/describing.cls").to_string()),
     ];
-    // a control word right before what a fix deletes
     let word = "\\newcommand\\foo{word}\n";
     let duck = "Text about ducks.\n\n\\includegraphics[alt={A duck}]{example-image-a}";
     vec![
@@ -113,7 +106,6 @@ fn triggers() -> Vec<(&'static str, Files)> {
     ]
 }
 
-/// Fixes the project's findings `keep` picks as `satex lint --fix` does, in a folder of its own.
 fn fix(dir: &Path, files: &Files, keep: &dyn Fn(&Record) -> bool) -> Outcome {
     files.iter().for_each(|(name, text)| std::fs::write(dir.join(name), text).unwrap());
     let path = dir.join("doc.tex");
@@ -122,7 +114,6 @@ fn fix(dir: &Path, files: &Files, keep: &dyn Fn(&Record) -> bool) -> Outcome {
     crate::support::fixpoint(&analysis, &cfg, keep, false)
 }
 
-/// The page text pdflatex sets of the project in `dir`, None without a PDF, and the errors it names.
 fn page(dir: &Path) -> (Option<String>, usize) {
     let run = |tool: &str, args: &[&str]| {
         let command = Command::new(tool).args(args).current_dir(dir).stdin(Stdio::null()).output();
@@ -140,7 +131,6 @@ fn page(dir: &Path) -> (Option<String>, usize) {
     (text, said.lines().filter(|l| l.starts_with('!')).count())
 }
 
-/// Why fixing `files` breaks the promise: the page's text differs, or pdflatex names more errors.
 fn breaks(name: &str, files: &Files, keep: &dyn Fn(&Record) -> bool, applies: bool) -> Option<String> {
     let at = |s: &str| {
         let name = format!("satex-safe-{name}-{s}-{}", std::process::id());
@@ -170,14 +160,10 @@ fn breaks(name: &str, files: &Files, keep: &dyn Fn(&Record) -> bool, applies: bo
     if new_errors > old_errors {
         return Some(format!("{old_errors} errors became {new_errors}\n{texts}"));
     }
-    // without a PDF before there was no page to keep
     let was = was?;
     (is.as_ref() != Some(&was)).then(|| format!("the page read {was:?}, now {is:?}\n{texts}"))
 }
 
-/// `lint --fix` applies safe fixes without a review, so the page must read as before. Each rule that declares
-/// a safe fix has a document here on which that fix applies.
-/// Pins the sweep of 2026-12-24: fixes called safe deleted words' spaces, a printed link and a space before a mark.
 #[test]
 fn a_safe_fix_keeps_what_the_page_reads() {
     let rows = triggers();
@@ -201,7 +187,6 @@ fn a_safe_fix_keeps_what_the_page_reads() {
     );
 }
 
-/// Documents a safe fix once changed, by finding, under every rule.
 fn once_changed() -> Vec<(&'static str, Files)> {
     let probes = "\\usepackage{etoolbox}\n\\makeatletter\n\\newcommand\\chk[1]{\\ifdefined#1yes\\else no\\fi}\n\\newcommand\\chkn[1]{\\ifcsname#1\\endcsname yes\\else no\\fi}\n\\newcommand\\chkx[1]{\\expandafter\\ifx\\csname#1\\endcsname\\relax no\\else yes\\fi}\n\\def\\ca{0}\n\\edef\\caseen{\\chk\\ca}\n\\def\\ca{1}\n\\def\\cb{0}\n\\edef\\cbseen{\\chkn{cb}}\n\\def\\cb{1}\n\\def\\cc{0}\n\\edef\\ccseen{\\chkx{cc}}\n\\def\\cc{1}\n\\def\\cd{0}\n\\ifdef{\\cd}{\\def\\cdseen{yes}}{\\def\\cdseen{no}}\n\\def\\cd{1}\n\\def\\ce{0}\n\\ifcsdef{ce}{\\def\\ceseen{yes}}{\\def\\ceseen{no}}\n\\def\\ce{1}\n\\def\\cf{}\n\\ifdefempty{\\cf}{\\def\\cfseen{empty}}{\\def\\cfseen{full}}\n\\def\\cf{1}\n\\def\\cg{0}\n\\@ifundefined{cg}{\\def\\cgseen{no}}{\\def\\cgseen{yes}}\n\\def\\cg{1}\n\\ExplSyntaxOn\n\\def\\ch{0}\n\\cs_if_exist:NTF \\ch {\\def\\chseen{yes}}{\\def\\chseen{no}}\n\\def\\ch{1}\n\\ExplSyntaxOff\n\\makeatother\n";
     let shown = "\\ca\\cb\\cc\\cd\\ce\\cf\\cg\\ch: \\caseen\\ \\cbseen\\ \\ccseen\\ \\cdseen\\ \\ceseen\\ \\cfseen\\ \\cgseen\\ \\chseen";
@@ -272,8 +257,6 @@ fn once_changed() -> Vec<(&'static str, Files)> {
     ]
 }
 
-/// The findings of the review of 2026-12-24 (L1 to L5, L7, L8) as documents: under every rule at once, `--fix` keeps the
-/// page and adds no error.
 #[test]
 fn documents_a_safe_fix_once_changed_stay() {
     if !crate::support::installed() {
@@ -287,9 +270,6 @@ fn documents_a_safe_fix_once_changed_stay() {
     );
 }
 
-/// A fix is worth keeping only if its finding is gone and TeX names no more errors than before. A round that
-/// breaks this is undone, its fix listed and not tried again. Pins `$…$` set around `\end{equation}` once per round
-/// (2026-12-24): three errors became more with every round.
 #[test]
 fn a_fix_that_does_not_help_is_undone() {
     if !crate::support::installed() {
@@ -300,7 +280,6 @@ fn a_fix_that_does_not_help_is_undone() {
     files.iter().for_each(|(name, text)| std::fs::write(dir.join(name), text).unwrap());
     let path = dir.join("doc.tex");
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
-    // A finding no edit removes, one whose edit raises an error, and one whose edit changes the page.
     let page = apply::read(&Machine::analyze(&files[0].1, Some(&path), &cfg));
     let edit = |replacement: &str| {
         let at = serde_json::json!({"line": 3, "col": 1});
@@ -327,9 +306,7 @@ fn a_fix_that_does_not_help_is_undone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The `$` TeX inserts before a `\sum` in text also covers a `\frac` after it, whose errors show only once
-/// `\sum` is a formula. That fix is good if the uncovered errors get fixed too, and is undone if nothing fixes them.
-/// Pins both left as they were, since one error became two (2026-12-24).
+/// The `$` TeX inserts before `\sum` also covers a `\frac` after it, whose errors show only once `\sum` is a formula.
 #[test]
 fn a_fix_may_uncover_errors_only_if_they_get_fixed() {
     if !crate::support::installed() {
@@ -358,7 +335,6 @@ fn a_fix_may_uncover_errors_only_if_they_get_fixed() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The document's findings, and its settings, from a folder of its own.
 fn read_in(name: &str, files: &Files) -> (std::path::PathBuf, Config, apply::Reading) {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-fix-{name}")));
     files.iter().for_each(|(name, text)| std::fs::write(dir.join(name), text).unwrap());
@@ -367,7 +343,6 @@ fn read_in(name: &str, files: &Files) -> (std::path::PathBuf, Config, apply::Rea
     (dir, cfg, read)
 }
 
-/// Every edit a finding of `read` offers, the other repairs' too: the rule, the file and what is written.
 fn offers(read: &apply::Reading) -> Vec<(String, String, String)> {
     let of = |r: &Record| {
         let others = r.get("alternatives").and_then(|a| a.as_array()).cloned().unwrap_or_default();
@@ -380,9 +355,6 @@ fn offers(read: &apply::Reading) -> Vec<(String, String, String)> {
     read.found.iter().flat_map(of).collect()
 }
 
-/// The count of errors alone does not tell a repair from a trade. One that puts another error where its finding
-/// stood, or takes the document's end away, is undone. Pins `load amsfonts` for a `\bold` in text, whose own error took
-/// the undefined name's place, and the deleted `\end{document}`, after which LaTeX writes no PDF.
 #[test]
 fn a_fix_that_trades_one_fault_for_another_is_undone() {
     if !crate::support::installed() {
@@ -413,9 +385,6 @@ fn a_fix_that_trades_one_fault_for_another_is_undone() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An error can follow from another: an `&` from the `align` no package defines, the document's end met in a
-/// `quote` an included file left open. Its own repair would hide the cause and damage the text, so none is offered, and the
-/// cause's repair goes where the cause is. Pins `write \&` in an equation, and `delete this \end{document}`.
 #[test]
 fn a_finding_that_follows_from_another_offers_no_fix() {
     if !crate::support::installed() {
@@ -450,8 +419,6 @@ fn a_finding_that_follows_from_another_offers_no_fix() {
     }
 }
 
-/// A package's name is no prose, wherever the error leaves it: LaTeX refuses a `\usepackage` in the body and sets
-/// its argument as text. Pins `write G` for `\usepackage{graphicx}`.
 #[test]
 fn what_a_refused_command_leaves_is_no_prose() {
     if !crate::support::installed() {
@@ -462,8 +429,6 @@ fn what_a_refused_command_leaves_is_no_prose() {
     assert!(!read.found.iter().any(|r| r["code"] == "sentence-capital"), "{:?}", offers(&read));
 }
 
-/// A package helps only where its command runs: amsfonts' `\bold` is one of formulas. In a formula it is offered,
-/// in text it is not. Pins the load offered for text, where LaTeX then said `\mathbf allowed only in math mode`.
 #[test]
 fn a_package_is_offered_for_the_mode_its_command_runs_in() {
     if !crate::support::installed() {
@@ -477,9 +442,6 @@ fn a_package_is_offered_for_the_mode_its_command_runs_in() {
     }
 }
 
-/// `--fix` gives a document it has nothing left to do in. Applying every fix a second time changes nothing, for
-/// each rule's document here, safe and unsafe ones. Pins `\cs_new_nopar:Npn` written over the name it defines, again in
-/// each of eight rounds.
 #[test]
 fn fixing_twice_changes_nothing_more() {
     if !crate::support::installed() {
@@ -517,10 +479,6 @@ fn fixing_twice_changes_nothing_more() {
     );
 }
 
-/// A package brings all its names, not only the one asked for. Where the document made one of them,
-/// the load trades one error for another, so it is not offered. Every offer stands alone: it brings the
-/// load it needs. Pins siunitx for `3km` beside the document's `\unit`, physics for `\tr` beside its `\rank`,
-/// and the second `\qty` offered without siunitx.
 #[test]
 fn a_load_that_clashes_with_the_document_is_not_offered() {
     if !crate::support::installed() {
@@ -545,8 +503,6 @@ fn a_load_that_clashes_with_the_document_is_not_offered() {
     }
 }
 
-/// A `\\` that is there already ends no row where `\centering` made it a line's end, so a second one before
-/// the rule is no repair. Pins `end the row before it` for a `>{\centering}p{…}` column.
 #[test]
 fn a_row_that_has_its_end_gets_no_second_one() {
     if !crate::support::installed() {
@@ -563,8 +519,6 @@ fn a_row_that_has_its_end_gets_no_second_one() {
     }
 }
 
-/// A successor takes a package's place only where it has all the document calls. Pins fancyvrb for verbatim in a
-/// document whose own environment calls `\verbatim`, which ran away to the file's end.
 #[test]
 fn a_successor_without_a_called_command_is_not_offered() {
     if !crate::support::installed() {
@@ -583,8 +537,6 @@ fn a_successor_without_a_called_command_is_not_offered() {
     }
 }
 
-/// A document that lists itself (`\lstinputlisting{\jobname.tex}`) is one file, read by two paths, so nothing in
-/// it repeats. Pins `clones`, which moved a block into a macro and wrote each edit twice.
 #[test]
 fn a_document_that_lists_itself_repeats_nothing() {
     if !crate::support::installed() {
@@ -598,9 +550,6 @@ fn a_document_that_lists_itself_repeats_nothing() {
     assert!(!read.found.iter().any(|r| r["code"] == "clones"), "{:?}", offers(&read));
 }
 
-/// A repair writes all of what is wrong, where it is wrong. Pins half a pair of delimiters (`\left\{ x \right}`,
-/// a brace too many), a list that ended inside a group, `\renewcommand` for `\endpoint`, a name LaTeX keeps from
-/// `\newcommand` though it has no meaning, and a second `\end{notebox}` where `\end{quote}` was written for the first.
 #[test]
 fn a_repair_is_whole_and_where_the_fault_is() {
     if !crate::support::installed() {

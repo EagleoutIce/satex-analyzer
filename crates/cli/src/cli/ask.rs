@@ -1,18 +1,14 @@
-//! Yes or no questions on the terminal.
-
 use std::io::{BufRead, Write};
 
 use crate::project::config::Consent;
 
-/// Whether a person sees a question of this process and can answer it. `may_ask`: the command reads no terminal input
-/// of its own.
+/// `may_ask` is false where the command reads terminal input of its own.
 pub fn possible(may_ask: bool) -> bool {
     use crate::util::progress::terminal;
     may_ask && terminal(std::io::stdin()) && terminal(std::io::stdout()) && terminal(std::io::stderr())
 }
 
-/// The answer to `question`, asked a second time after a word that is none. Enter gives `on_enter`. `None` leaves the
-/// question open, as the end of the input does.
+/// `None` leaves the question open, as the end of input does.
 pub fn ask(
     question: &str,
     on_enter: Option<Consent>,

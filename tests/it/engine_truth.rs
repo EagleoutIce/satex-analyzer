@@ -1,7 +1,4 @@
-//! Engine truth for the classes behind unicode-math under XeTeX: a magic
-//! comment's engine brings only its own primitives, `\everyeof` ends an
-//! `\input` file, and a name from partly unknown text is known by its prefix
-//! and suffix. Expectations are what `pdftex -ini -etex` and `xetex -ini -etex` print.
+//! Magic-comment engines, `\everyeof` and names from partly unknown text, as `pdftex` and `xetex -ini -etex` behave.
 
 use crate::support::PRELUDE;
 use crate::support::defined;
@@ -15,8 +12,7 @@ fn run(source: &str, path: Option<&std::path::Path>, engine: Option<Engine>) -> 
     Machine::analyze(source, path, &cfg)
 }
 
-// `PRELUDE` is the INITEX catcodes (tex.web § 232). Each probe carries it, so
-// the probe is byte-identical to what `pdftex`/`xetex -ini -etex` sees.
+// `PRELUDE` sets INITEX's catcodes (tex.web § 232) and goes to the engine byte for byte.
 
 fn body(analysis: &Analysis, name: &str) -> String {
     let def = analysis.facts.defs.iter().rev().find(|d| analysis.interner.name(d.name) == name).unwrap();
@@ -25,8 +21,7 @@ fn body(analysis: &Analysis, name: &str) -> String {
 
 #[test]
 fn a_magic_comment_engine_has_only_its_own_primitives() {
-    // xetex: `\pdftexversion` is undefined. The magic comment must be the first
-    // thing on its line, so the prelude gets its own.
+    // The magic comment must be the first thing on its line, so the prelude gets its own.
     let source = format!(
         "% !TEX program = xetex\n{PRELUDE}\\ifdefined\\pdftexversion\\def\\bad{{}}\\fi\\ifdefined\\XeTeXversion\\def\\good{{}}\\fi\n"
     );
@@ -52,10 +47,6 @@ fn everyeof_is_read_before_an_input_file_ends() {
     assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::FileEnded));
 }
 
-/// `\ifodd` asks the parity of the value it scans (tex.web § 504), and a register drawn from
-/// several values has both. The number that names the register is not that value. Bug pinned: the last
-/// digit read decided the test, so `\ifodd\count1` was true and `\ifodd\count2` false for any unknown
-/// content and the other arm was never analyzed (unsound). pdfTeX takes each arm on some runs.
 #[test]
 fn the_parity_of_an_unknown_register_is_not_its_numbers() {
     for register in ["\\count1", "\\count2", "\\numexpr\\count1\\relax"] {
@@ -71,8 +62,6 @@ fn the_parity_of_an_unknown_register_is_not_its_numbers() {
 
 #[test]
 fn a_name_from_unknown_text_keeps_its_prefix_and_suffix() {
-    // `\pdfuniformdeviate` is unknown to satex, so the name begins `MT@inh@`
-    // and ends `@x`: `\zzz` stays undefined, `\MT@inh@3@x` may be defined.
     let source = format!(
         "{PRELUDE}\\catcode`@=11 \\expandafter\\def\\csname MT@inh@\\the\\pdfelapsedtime @x\\endcsname{{}}\
 \\ifdefined\\zzz\\def\\bad{{}}\\fi\\ifdefined\\@nil\\def\\bad{{}}\\fi\
@@ -87,7 +76,6 @@ fn a_name_from_unknown_text_keeps_its_prefix_and_suffix() {
 
 #[test]
 fn the_last_line_of_a_file_without_a_newline_gets_the_endlinechar() {
-    // pdftex and xetex: `[ab ]` whether `ef.tex` ends in a newline or not.
     let dir = crate::support::tmp_root().join(format!("satex-lastline-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     for text in ["ab", "ab  ", "ab\n"] {
@@ -108,8 +96,7 @@ fn the_last_line_of_a_file_without_a_newline_gets_the_endlinechar() {
 
 #[test]
 fn a_command_lua_defines_runs_its_function() {
-    // luatex -ini: `\a=macro:->10-1:4::`. The shape of expl3.lua: a forwarding
-    // `luacmd`, token locals, and a file size from kpathsea and LuaFileSystem.
+    // luatex -ini: `\a=macro:->10-1:4::`.
     let dir = crate::support::tmp_root().join(format!("satex-luacmd-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -137,7 +124,7 @@ luacmd('size', function()\n  local size = filesize(scan_string())\n  if size the
 
 #[test]
 fn an_installed_font_answers_its_opentype_scripts() {
-    // xetex: `3:1145457748:0` (`DFLT` first; past the list, 0).
+    // xetex: `3:1145457748:0` (`DFLT` first. Past the list, 0).
     if satex::project::paths::which("kpsewhich").is_err() {
         return;
     }
@@ -157,7 +144,6 @@ fn a_line_ends_as_its_endlinechar_and_catcode_say() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("data.tex"), "a\n  b \n").unwrap();
     let cases: &[(&str, &str)] = &[
-        // `\def^^M` with `^^M` active
         (
             r"\catcode13=13 \def^^M{X}\edef\r{a
 b
@@ -165,35 +151,30 @@ b
 ",
             "aXbX",
         ),
-        // category 12
         (
             r"\catcode13=12 \def\r{a
   b}\catcode13=5 %
 ",
             "a^^Mb",
         ),
-        // category 10
         (
             r"\catcode13=10 \def\r{a
   b}\catcode13=5 %
 ",
             "a b",
         ),
-        // category 9
         (
             r"\catcode13=9 \def\r{a
   b}\catcode13=5 %
 ",
             "ab",
         ),
-        // category 14
         (
             r"\catcode13=14 \def\r{a
   b}\catcode13=5 %
 ",
             "ab",
         ),
-        // blank lines are `\par`
         (
             r"\def\r{a
 
@@ -203,7 +184,6 @@ b
 c}",
             "a \\par b \\par \\par c",
         ),
-        // `\endlinechar` from the next line
         (
             r"\endlinechar=`\X \def\r{a
 b
@@ -211,7 +191,6 @@ c}\endlinechar=13 %
 ",
             "a bXc",
         ),
-        // `\endlinechar=-1`
         (
             r"\endlinechar=-1 \def\r{a
 b
@@ -219,7 +198,6 @@ c}\endlinechar=13 %
 ",
             "a bc",
         ),
-        // out of range
         (
             r"\endlinechar=256 \def\r{a
 b
@@ -227,7 +205,6 @@ c}\endlinechar=13 %
 ",
             "a bc",
         ),
-        // a comment character
         (
             r"\endlinechar=37 \def\r{a
  b 
@@ -235,7 +212,6 @@ c}\endlinechar=13 %
 ",
             "a bc",
         ),
-        // active spaces; trailing spaces dropped
         (
             r"\catcode32=13 \def {S}\edef\r{a b  c
   d   
@@ -243,32 +219,27 @@ e}\catcode32=10 %
 ",
             "aSbSSc SSd e",
         ),
-        // `\scantokens`
         (
             r"\everyeof{\noexpand}\edef\r{\scantokens{a}}\everyeof{}%
 ",
             "a ",
         ),
-        // `\scantokens`, none appended
         (
             r"\everyeof{\noexpand}\endlinechar=-1 \edef\r{\scantokens{a}}\endlinechar=13 \everyeof{}%
 ",
             "a",
         ),
-        // `\scantokens`, category 12
         (
             r"\everyeof{\noexpand}\catcode13=12 \edef\r{\scantokens{a}}\catcode13=5 \everyeof{}%
 ",
             "a^^M",
         ),
-        // `\scantokens`, two lines
         (
             r"\everyeof{\noexpand}\edef\r{\scantokens{a
 b}}\everyeof{}%
 ",
             "a b ",
         ),
-        // a verbatim reader
         (
             r"{\catcode`\^^M=13 \gdef\vb{\catcode`\^^M=13 \def^^M{|}\vbx}\gdef\vbx#1\stopv{\gdef\r{#1}\catcode13=5 }}%
 \vb a
@@ -277,7 +248,6 @@ b
 ",
             "a^^Mb^^M",
         ),
-        // `\obeylines`
         (
             r"{\catcode`\^^M=13 \gdef\obeylines{\catcode`\^^M=13 \let^^M\par}}%
 \def\par{P}{\obeylines\xdef\r{a
@@ -294,7 +264,6 @@ b}\catcode13=5 %
 ",
             "a^^M^^Mb",
         ),
-        // category 10, empty line
         (
             r"\catcode13=10 \def\r{a
 
@@ -302,14 +271,12 @@ b}\catcode13=5 %
 ",
             "a b",
         ),
-        // category 12 after a trailing space
         (
             r"\catcode13=12 \def\r{a 
 b}\catcode13=5 %
 ",
             "a^^Mb",
         ),
-        // optional space reads the next line
         (
             r"\endlinechar=`\z %
 \def\r{\foo
@@ -317,38 +284,32 @@ b}\endlinechar=13 %
 ",
             "\\foo b",
         ),
-        // `\read`
         (
             r"\openin1=data \read1 to\r \closein1 %
 ",
             "a ",
         ),
-        // `\readline`
         (
             r"\openin1=data \readline1 to\r \closein1 %
 ",
             "a^^M",
         ),
-        // `\readline`, none appended
         (
             r"\openin1=data \endlinechar=-1 \readline1 to\x\readline1 to\y\edef\r{\x|\y}\endlinechar=13 \closein1 %
 ",
             "a|  b",
         ),
-        // `\read`, category 12
         (
             r"\openin1=data \catcode13=12 \read1 to\x\read1 to\y\edef\r{\x|\y}\catcode13=5 \closein1 %
 ",
             "a^^M|b^^M",
         ),
-        // `\scantokens`, active
         (
             r"\everyeof{\noexpand}\catcode13=13 \def^^M{X}\edef\r{\scantokens{a
  b}}\catcode13=5 \everyeof{}%
 ",
             "aXbX",
         ),
-        // a letter ends a control word
         (
             r"\endlinechar=122\relax
 \def\r{\foo
@@ -356,20 +317,17 @@ b}\endlinechar=13 %
 ",
             "\\fooz b",
         ),
-        // `\scantokens` drops trailing spaces
         (
             r"\everyeof{\noexpand}\catcode13=12 \edef\r{\scantokens{a  }}\catcode13=5 \everyeof{}%
 ",
             "a^^M",
         ),
-        // `\ ` at a line end names the `\endlinechar`
         (
             r"\catcode13=12 \def\r{a\ 
 }\catcode13=5 %
 ",
             "a\\^^M",
         ),
-        // a line of active spaces is empty
         (
             r"\catcode32=13 \def {S}\def\r{a
    
@@ -377,7 +335,6 @@ b}\catcode32=10 %
 ",
             "a \\par b",
         ),
-        // escape at a line end
         (
             r"\endlinechar=122\relax
 \def\r{\
@@ -399,10 +356,7 @@ b}\endlinechar=13 %
 
 #[test]
 fn an_unknown_dimension_prints_as_digits_point_digits_pt() {
-    // `\the` of a dimension is `⟨digits⟩.⟨digits⟩pt` (tex.web § 103), so
-    // `#1.#2\relax` splits it at the point. With `\dimen0=5pt` for `\wd0`:
-    // `\one=5`, `\two=0pt`, `\r=5.0pt`. SaTeX does not typeset, so the width is
-    // unknown, but the shape holds and nothing runs away.
+    // `\the` of a dimension is `⟨digits⟩.⟨digits⟩pt` (tex.web § 103), so `#1.#2\relax` splits it at the point.
     let source = format!(
         "{PRELUDE}\\setbox0\\hbox{{x}}\\dimen0=\\wd0 \\dimen2=\\the\\dimen0 \\edef\\r{{\\the\\dimen2}}\
 \\def\\look#1.#2\\relax{{\\def\\one{{#1}}\\def\\two{{#2}}\\count2=#1 \\dimen4=#1.#2\\relax}}\
@@ -424,7 +378,6 @@ fn an_unknown_dimension_prints_as_digits_point_digits_pt() {
     );
 }
 
-/// The `[…]` messages `pdftex -ini -etex` prints for `source`, if installed.
 fn pdftex_messages(source: &str) -> Option<String> {
     let dir = crate::support::tmp_root().join(format!("satex-truth-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
@@ -462,13 +415,10 @@ fn initex_catcodes_and_unknown_digits_as_characters() {
     assert_eq!(got, expected);
 }
 
-/// The `R:…` log line `pdftex -ini -etex` writes for `source`, if installed.
-/// Errors such as "Arithmetic overflow" do not stop it.
 fn pdftex_result(source: &str) -> Option<String> {
     pdftex_result_in("arith", source)
 }
 
-/// [`pdftex_result`] in its own directory, so parallel probes do not read each other's log.
 fn pdftex_result_in(tag: &str, source: &str) -> Option<String> {
     let dir = crate::support::tmp_root().join(format!("satex-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
@@ -482,12 +432,6 @@ fn pdftex_result_in(tag: &str, source: &str) -> Option<String> {
     Some(log.lines().find_map(|l| l.strip_prefix("R:"))?.to_string())
 }
 
-/// TeX's arithmetic at its edges: `\advance` wraps at 32 bits, `\multiply` and
-/// `\divide` overflow as in tex.web §§ 105-106, 1238-1240 (an overflow keeps
-/// the register), `trap_zero_glue` (§ 1229), `scan_dimen`'s rounding, units,
-/// `true`, "Dimension too large" (§§ 102, 448-461), and e-TeX's `\numexpr`,
-/// `\dimexpr` and `\glueexpr` (overflow makes the whole expression 0). Each
-/// probe sets `\r` to what `pdftex -ini -etex` writes.
 const ARITHMETIC: &[(&str, &str)] = &[
     ("\\count1=2147483647 \\advance\\count1 by 1 \\edef\\r{\\the\\count1}", "-2147483648"),
     ("\\count1=-2147483647 \\advance\\count1 by -2 \\edef\\r{\\the\\count1}", "2147483647"),
@@ -646,8 +590,7 @@ fn arithmetic_is_texs_at_every_edge() {
     let mut wrong = Vec::new();
     for (probe, expected) in ARITHMETIC {
         let source = format!("{PRELUDE}{probe}\\immediate\\write-1{{R:\\r}}\n");
-        // Negating -2^31 overflows in pdftex's C, which compilers resolve differently
-        // (clang on macOS: 1073741824 for -2^31/2).
+        // Negating -2^31 overflows in pdftex's C, which compilers resolve differently.
         if let Some(real) = pdftex_result(&source).filter(|_| !probe.contains("-2147483647 \\advance\\count1")) {
             assert_eq!(real, *expected, "pdftex: {probe}");
         }
@@ -660,8 +603,6 @@ fn arithmetic_is_texs_at_every_edge() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// tex.web § 433 (`scan_four_bit_int`): `\openin`, `\closein` and `\ifeof`
-/// take a stream number in 0..15, and "Bad number" names stream 0 instead.
 #[test]
 fn a_stream_number_outside_the_four_bit_range_names_stream_zero() {
     // pdftex -ini -etex: `[A:EOFFALSE] [B:EOFFALSE] [C:EOFTRUE]`.
@@ -680,11 +621,6 @@ fn a_stream_number_outside_the_four_bit_range_names_stream_zero() {
     assert!(defined(&analysis, "c"), "\\closein99 closed stream 0");
 }
 
-/// tex.web § 509 (`if_case_code`): while `\ifcase` skips to its arm, a `\fi`
-/// of a conditional the number scan left open pops that one, and the skip
-/// goes on rather than ending the `\ifcase`. expl3's `\__fp_sanitize:Nw`
-/// depends on it: without it, `\fp_set:Nn \l_tmpa_fp {0}` parses as a normal
-/// number, not `\c_zero_fp`.
 #[test]
 fn an_ifcase_pops_the_conditionals_its_number_scan_left_open() {
     // pdftex -ini -etex: `R:three`.
@@ -700,8 +636,6 @@ fn an_ifcase_pops_the_conditionals_its_number_scan_left_open() {
     assert_eq!(body(&analysis, "r"), "three");
 }
 
-/// The Unicode engines read `^^^^0041` and `^^^^^^01f600` as one character, an
-/// extension of tex.web § 352. pdfTeX does not.
 #[test]
 fn unicode_engines_read_long_caret_notation() {
     let source = format!("{PRELUDE}\\edef\\R{{\\number`^^^^0041 ,\\number`^^^^^^01f600 ,\\string\\a^^^^0062c}}\n");
@@ -735,7 +669,6 @@ fn units_are_those_of_the_engine() {
     }
 }
 
-/// A job name with a space is quoted in `\jobname`, but not by LuaTeX itself.
 #[test]
 fn luatex_leaves_the_job_name_unquoted() {
     let source = format!("{PRELUDE}\\edef\\R{{\\jobname}}\n");
@@ -748,10 +681,6 @@ fn luatex_leaves_the_job_name_unquoted() {
     }
 }
 
-/// A format is what the installation's file for the engine makes (`fmtutil.cnf`), not `plain.tex` or `latex.ltx` alone:
-/// pdftexconfig.tex sets the page and PDF 1.7, etex.src loads the languages, and xetex and luatex read the codes of
-/// Unicode's letters. The kernel's file read by itself left INITEX's values, all of them wrong and exact.
-/// Expected: what TeX Live 2026's own formats print.
 #[test]
 fn a_format_is_the_one_the_installation_makes() {
     use satex::plugins::Kernel;
@@ -769,10 +698,9 @@ fn a_format_is_the_one_the_installation_makes() {
         (Engine::XeTeX, Kernel::Plain, names, "DD"),
         (Engine::XeTeX, Kernel::Latex, r"\ifx\pdfmapfile\undefined U\else D\fi", "D"),
         (Engine::LuaTeX, Kernel::Plain, codes, "233,201,999"),
-        // luatexconfig.tex takes the name away, and `tex.enableprimitives` gives it back
+        // luatexconfig.tex takes the name away, and `tex.enableprimitives` gives it back.
         (Engine::LuaTeX, Kernel::Plain, r"\the\pagewidth", "597.50787pt"),
         (Engine::LuaTeX, Kernel::Latex, r"\the\pagewidth,\the\outputmode", "597.50787pt,1"),
-        // lualatexquotejobname.lua
         (Engine::LuaTeX, Kernel::Latex, r"\jobname", "\"a b\""),
     ] {
         let cfg =
@@ -783,19 +711,12 @@ fn a_format_is_the_one_the_installation_makes() {
     }
 }
 
-/// `\-` is a discretionary that breaks before the font's `\hyphenchar` (tex.web § 1117), so a paragraph of
-/// such words still breaks into known lines: `\hyphenpenalty` prices the breaks where the font has the
-/// character, `\exhyphenpenalty` where the pre-break text is empty (§ 869). satex used to drop the
-/// paragraph's line list at every `\-`, which left `\prevgraf` and the box's height unknown, and its line
-/// breaker took a discretionary priced 10000 as a breakpoint (`\exhyphenpenalty=10000` after `-`).
 #[test]
 fn explicit_hyphens_keep_the_paragraphs_lines() {
-    // `pdftex -ini -etex`: `[lines|\ht0]`.
-    // A penalty of 10000 makes the discretionary no breakpoint (§ 831).
+    // A penalty of 10000 makes the discretionary no breakpoint (tex.web § 831).
     for (hyphenchar, penalty, ex, expected) in [
         ("45", "0", "0", "4|40.30554pt"),
         ("45", "10000", "0", "1|4.30554pt"),
-        // no pre-break text, so `\exhyphenpenalty` applies
         ("-1", "10000", "0", "4|40.30554pt"),
         ("-1", "0", "10000", "1|4.30554pt"),
         // a character cmr10 lacks is no node (§ 582)
@@ -816,9 +737,6 @@ fn explicit_hyphens_keep_the_paragraphs_lines() {
     }
 }
 
-/// `\vsplit` of a void register or of an hbox splits off nothing and leaves the register as it was; the
-/// split marks are emptied first (tex.web § 977). The hbox is an error. satex made both registers unknown,
-/// so every later `\ifvoid` of them forked.
 #[test]
 fn vsplit_of_no_vbox_leaves_the_register() {
     // `pdftex -ini -etex`: `[VV[]HV]` and "! \vsplit needs a \vbox."
@@ -832,11 +750,7 @@ fn vsplit_of_no_vbox_leaves_the_register() {
     assert_eq!(analysis.facts.diagnostics.iter().filter(|d| d.code == Code::MisusedCommand).count(), 1);
 }
 
-/// tex.web's `mlist_to_hlist` reads `\nulldelimiterspace`, `\delimiterfactor`, the muskips and their kin
-/// when the formula ends (§§ 719-767), not where the atom stands. plain's `\big` sets
-/// `\nulldelimiterspace` after its `\right.`: satex had read the old value and gave the box a width
-/// TeX never does. A formula whose parameters change after it read them has an unknown size;
-/// one that sets them first keeps its exact size.
+/// tex.web §§ 719-767: `mlist_to_hlist` reads `\nulldelimiterspace`, the muskips and their kin when the formula ends.
 #[test]
 fn a_formula_reads_its_parameters_at_its_end() {
     let fonts = "\\catcode`\\$=3 \\font\\x=cmr10 \\textfont0=\\x \\scriptfont0=\\x \\scriptscriptfont0=\\x \
@@ -844,7 +758,6 @@ fn a_formula_reads_its_parameters_at_its_end() {
 \\scriptfont2=\\s \\scriptscriptfont2=\\s \\font\\e=cmex10 \\textfont3=\\e \\scriptfont3=\\e \\scriptscriptfont3=\\e \
 \\mathcode`x=\"7178 \\mathcode`==\"303D \\mathcode`(=\"4028 \\delcode`(=\"028300 \\nulldelimiterspace=1.2pt \
 \\thickmuskip=5mu plus 5mu \\delimiterfactor=901 \\delimitershortfall=5pt\n";
-    // `pdftex -ini -etex`: `\wd0`, and whether satex must know it.
     for (formula, width, exact) in [
         ("\\left(x\\right.\\nulldelimiterspace=0pt", "9.60417pt", false),
         ("{\\nulldelimiterspace=0pt\\left(x\\right.}", "10.80417pt", false),
@@ -863,13 +776,6 @@ fn a_formula_reads_its_parameters_at_its_end() {
     }
 }
 
-/// Two characters of one family side by side in a formula are text to TeX. `make_ord`
-/// (tex.web §§ 752-753) runs the font's ligature and kerning program on them, so `$fi$` in a roman
-/// family is the fi ligature (5.55557pt in cmr10, where `if` is 6.61115pt) and `ffi` is one glyph.
-/// Bug pinned: satex followed the kern and gave the formula's size up at a ligature. url.sty sets
-/// a URL as a formula, so every `\url` or `\email` with "fi", "ff" or "fl" in a font with ligatures
-/// was a box of unknown width: acmart sets them in libertine, and its title page with `\email{fi}`
-/// forked 475 times and used up `limits.line_steps` (4 forks with `\email{if}`).
 #[test]
 fn letters_of_one_family_form_their_ligature_in_math() {
     let fonts = "\\catcode`\\$=3 \\catcode`\\^=7 \\font\\x=cmr10 \\textfont0=\\x \\scriptfont0=\\x \\scriptscriptfont0=\\x \
@@ -883,7 +789,7 @@ fn letters_of_one_family_form_their_ligature_in_math() {
         ("ffi", "8.33336pt"),
         ("fl", "5.55557pt"),
         ("AV", "14.02777pt"),
-        // § 752 looks at the next node only: a penalty between two letters ends their text
+        // § 752 looks at the next node only, so a penalty between two letters ends their text.
         ("A\\penalty0 V", "15.1389pt"),
         ("f\\penalty0 i", "6.61115pt"),
     ] {
@@ -893,9 +799,6 @@ fn letters_of_one_family_form_their_ligature_in_math() {
     }
 }
 
-/// Relational numbers: a value is a linear form over unknowns that are one value each, so `x - x` is 0
-/// (challenge r6), where intervals keep both arms of every test. Where TeX's arithmetic rounds, wraps
-/// or overflows, or a draw is new, both arms stay. pdftex over 200 draws: `1` arms always, `?` arms both.
 #[test]
 fn a_value_minus_itself_is_zero() {
     let source = format!(
@@ -924,18 +827,15 @@ fn a_value_minus_itself_is_zero() {
     assert_eq!(got, ["10", "10", "10", "??", "??", "??", "??", "10", "??"]);
 }
 
-/// tex.web § 1038: the right boundary character only meets a word's last character where the word
-/// ends at a space, a box edge or the like. A character the font lacks is looked ahead like any
-/// character (§ 1036 drops it after the lookahead), so the word before it ends without the boundary.
-/// The font `kb` has `A` kerned by 1em against its boundary character and no `B`; `pdftex -ini`:
-/// `\wd0` is 20pt for `A` and for `AC`, and 10pt for `A\char66` (no boundary kern).
+/// tex.web §§ 1036, 1038: a character the font lacks is looked ahead like any other, so the word before it ends without
+/// the right boundary.
 #[test]
 fn a_missing_character_ends_the_word_before_it_without_the_boundary() {
     if !crate::support::installed() {
         return;
     }
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-missing-boundary"));
-    // `pltotf kb.pl kb.tfm` made it: small TeX installations have no pltotf.
+    // `pltotf kb.pl kb.tfm` made it, since small TeX installations have no pltotf.
     std::fs::write(dir.join("kb.tfm"), include_bytes!("../fixtures/fonts/kb.tfm")).expect("the font");
     for (word, width) in [("A", "20.0pt"), ("AC", "20.0pt"), ("A\\char66", "10.0pt"), ("A\\char66 C", "20.0pt")] {
         let source = format!("{PRELUDE}\\font\\f=kb \\f\\setbox0\\hbox{{{word}}}\\edef\\R{{\\the\\wd0}}\n");
@@ -946,7 +846,6 @@ fn a_missing_character_ends_the_word_before_it_without_the_boundary() {
     }
 }
 
-/// Every error `pdftex -ini -etex` raises for `source`, as (line, message without its full stop). `None` without pdftex.
 fn pdftex_errors(tag: &str, source: &str) -> Option<Vec<(u32, String)>> {
     pdftex_result_in(tag, source);
     let dir = crate::support::tmp_root().join(format!("satex-{tag}-{}", std::process::id()));
@@ -963,7 +862,6 @@ fn pdftex_errors(tag: &str, source: &str) -> Option<Vec<(u32, String)>> {
     Some(out)
 }
 
-/// Every error satex says for sure `source` raises, as [`pdftex_errors`], and those it may raise.
 fn satex_errors(source: &str) -> [Vec<(u32, String)>; 2] {
     let cfg = Config { engine: Some(Engine::PdfTeX), kernel: Some(Kernel::None), ..crate::support::config() };
     let analysis = Machine::analyze(source, None, &cfg);
@@ -976,9 +874,6 @@ fn satex_errors(source: &str) -> [Vec<(u32, String)>; 2] {
     })
 }
 
-/// An assignment TeX refuses, or takes with an error, stops a build, so satex must say it in TeX's words.
-/// Bugs pinned: `\advance` on a `\chardef` changed the constant. Mixed glue units, an overflow of `\multiply` on glue,
-/// and `1fillll` were taken silently (tex.web §§ 408, 454, 1237, 1240).
 #[test]
 fn a_refused_assignment_raises_what_pdftex_raises() {
     let lines = [
@@ -1020,9 +915,6 @@ fn a_refused_assignment_raises_what_pdftex_raises() {
     assert_eq!(sure, real);
 }
 
-/// Whether an atom has a script already, and whether it is an operator, is a fact of the list, not of its size.
-/// Bug pinned: both were read off the followed size, so after `\mathclose{)}`, a box or a style, or in a display behind a
-/// line of unknown width, `^2^3` was no error and `\limits` was never one (tex.web §§ 1159, 1176-1177).
 #[test]
 fn a_formulas_errors_do_not_wait_for_its_size() {
     let fonts: String = (0..4)
@@ -1074,9 +966,6 @@ fn a_formulas_errors_do_not_wait_for_its_size() {
     assert!(may.is_empty(), "{may:?}");
 }
 
-/// TeX reads the `}` it puts in and takes back the one it drops, and a cell ends only where its braces match
-/// (tex.web §§ 1064, 1069, 1127).
-/// Bug pinned: neither counted, so the cell's `\cr` got a brace TeX does not put there, or none where it does.
 #[test]
 fn a_brace_tex_puts_in_or_drops_counts_in_a_cell() {
     let lines = [
@@ -1087,7 +976,6 @@ fn a_brace_tex_puts_in_or_drops_counts_in_a_cell() {
     ];
     let set_up = r"\catcode`\$=3 \catcode`\&=4 \catcode`\#=6 \nulldelimiterspace=0pt";
     let source = format!("{PRELUDE}{set_up}\n{}\n", lines.join("\n"));
-    // satex also says what the closer stands before
     let texs = |errors: Vec<(u32, String)>| -> Vec<(u32, String)> {
         let plain = |m: String| m.split(" before ").next().unwrap_or_default().replace("\\right.", "\\right");
         errors.into_iter().map(|(line, message)| (line, plain(message))).collect()
@@ -1102,8 +990,6 @@ fn a_brace_tex_puts_in_or_drops_counts_in_a_cell() {
     assert!(may.is_empty(), "{may:?}");
 }
 
-/// A random number that may be out of range may stop the build, as one that surely is does.
-/// Bug pinned: only a known number was checked, and the run said the document was clean.
 #[test]
 fn a_number_that_may_be_out_of_range_may_raise_an_error() {
     let source = |top: u32| {
@@ -1119,7 +1005,6 @@ fn a_number_that_may_be_out_of_range_may_raise_an_error() {
     assert_eq!(lines, [first, first + 1, first + 2, first + 3], "{may:?}");
     // Each of these takes every number up to 15.
     assert_eq!(satex_errors(&source(16)), [Vec::new(), Vec::new()]);
-    // Every one of these numbers is out of range, whichever it is.
     let below = "\\count1=\\pdfuniformdeviate5 \\advance\\count1-9\n\\catcode`\\@=\\count1\n\\count\\count1=1\n";
     let [sure, may] = satex_errors(&format!("{PRELUDE}\n{below}"));
     assert_eq!(sure.iter().map(|m| m.0).collect::<Vec<_>>(), [first, first + 1], "{sure:?}");

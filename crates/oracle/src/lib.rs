@@ -26,7 +26,6 @@ use std::collections::BTreeSet;
 use crate::engine::tex::{Meaning, TextClass, Tok, Token};
 use crate::engine::value::Value;
 
-/// INITEX alone: no format, files or installation.
 pub fn config() -> Config {
     Config {
         load: crate::project::config::Load {
@@ -48,11 +47,8 @@ const REGISTERS: i64 = 256;
 pub struct Run {
     pub seed: u32,
     pub defined: Vec<(String, bool)>,
-    /// Parameterless macros and their bodies, as `\meaning` prints them.
     pub bodies: Vec<(String, String)>,
-    /// `("count", 3, 7)`; dimensions in sp.
     pub registers: Vec<(&'static str, i64, i64)>,
-    /// `("lccode", 65, 97)`: every code table's entries 0..255.
     pub codes: Vec<(&'static str, i64, i64)>,
     pub errors: usize,
 }
@@ -63,7 +59,6 @@ pub struct Violation {
     pub what: String,
 }
 
-/// The control words `source` spells.
 pub fn names(source: &str) -> Vec<String> {
     let mut out: Vec<String> = regex::Regex::new(r"\\([A-Za-z]+)")
         .map(|re| re.captures_iter(source).map(|c| c[1].to_string()).collect())
@@ -73,10 +68,8 @@ pub fn names(source: &str) -> Vec<String> {
     out
 }
 
-/// The code tables the oracle reads back, as their primitives name them.
 const TABLES: [&str; 6] = ["catcode", "lccode", "uccode", "sfcode", "mathcode", "delcode"];
 
-/// Log lines `D:name=0|1`, `C:n=v`, `X:n=v`, `K:table.n=v`.
 fn observe(names: &[String]) -> String {
     let mut out =
         String::from("\\catcode`\\{=1 \\catcode`\\}=2 \\escapechar=92 \\def\\satexW#1{\\immediate\\write-1{#1}}");
@@ -92,7 +85,6 @@ fn observe(names: &[String]) -> String {
         for n in 0..256 {
             out.push_str(&format!("\\satexW{{K:{table}.{n}=\\the\\{table}{n}}}"));
         }
-        // One line per table, within TeX's buffer.
         out.push('\n');
     }
     out
@@ -136,7 +128,6 @@ pub fn concrete(source: &str, seed: u32, names: &[String], dir: &Path) -> Option
             _ => {}
         }
     }
-    // A run that stopped early observed nothing.
     (!run.defined.is_empty() || names.is_empty()).then_some(run)
 }
 
@@ -156,7 +147,6 @@ fn allows_defined(analysis: &Analysis, name: &str, want: bool) -> bool {
     }
     let Some(binding) = analysis.interner.lookup(name).and_then(|sym| analysis.env.slot(sym)) else { return !want };
     let undefined = |m: &Meaning| matches!(m, Meaning::Undefined);
-    // The members a join left count whatever stands in `meaning` (`\let\b\a` of a maybe undefined `\a`).
     match (&binding.meaning, &binding.may) {
         (_, Some(may)) => may.iter().any(|m| matches!(m, Meaning::Unknown) || undefined(m) != want),
         (Meaning::Unknown, None) => true,
@@ -164,8 +154,6 @@ fn allows_defined(analysis: &Analysis, name: &str, want: bool) -> bool {
     }
 }
 
-/// Whether the end state allows `name` to be a parameterless macro with
-/// `body`: one of its meanings is, or is not known exactly.
 fn allows_body(analysis: &Analysis, name: &str, body: &str) -> bool {
     let Some(binding) = analysis.interner.lookup(name).and_then(|sym| analysis.env.slot(sym)) else { return true };
     let members = binding.may.as_deref().unwrap_or(std::slice::from_ref(&binding.meaning));
@@ -177,15 +165,11 @@ fn allows_body(analysis: &Analysis, name: &str, body: &str) -> bool {
     })
 }
 
-/// Whether `text` may print as `body`, spaces and the `##` a `\\write`
-/// doubles aside: a token of unknown text matches only what it stands
-/// for (an interval, a class, its members).
 pub fn covers_text(text: &[Token], analysis: &Analysis, body: &str) -> bool {
     let want: Vec<char> = squeeze(body).chars().collect();
     ends(text, analysis, &want, BTreeSet::from([0]), 0).contains(&want.len())
 }
 
-/// `text` as the engine without a format writes it to a file.
 pub fn written(text: &[Token], analysis: &Analysis) -> String {
     let shows = crate::engine::source::shown_by(analysis.plugins.engine, false);
     crate::engine::tex::detokenize_shown(text, &analysis.interner, shows)
@@ -195,7 +179,6 @@ fn squeeze(text: &str) -> String {
     text.replace("##", "#").split_whitespace().collect()
 }
 
-/// Whether `token` is one token, not one that stands for unknown text. A character `^^B` the text holds is itself.
 pub fn known(token: &Token, analysis: &Analysis) -> bool {
     match token.tok {
         Tok::Chr(c, _) => !crate::engine::tex::is_unknown_char(c),
@@ -204,8 +187,6 @@ pub fn known(token: &Token, analysis: &Analysis) -> bool {
     }
 }
 
-/// Where `text` may end when it starts at any of `from`. A run of known
-/// tokens is read as one string, as the engine's answer is.
 fn ends(text: &[Token], a: &Analysis, want: &[char], mut at: BTreeSet<usize>, depth: u8) -> BTreeSet<usize> {
     let known = |t: &Token| known(t, a);
     let mut rest = text;
@@ -261,7 +242,6 @@ fn token_ends(t: Token, a: &Analysis, want: &[char], at: usize, depth: u8) -> BT
         let Some((lo, hi)) = a.env.slot(sym).and_then(|b| b.value.num()).map(|(_, n)| (n.lo, n.hi)).or(parsed) else {
             return any();
         };
-        // A slice is places `[i, j)` of a `k`-digit spelling.
         let places: Vec<usize> = tail.split(':').take(3).filter_map(|x| x.parse().ok()).collect();
         let width = typed.contains('@').then(|| places.get(2).zip(places.get(1)).map(|(j, i)| j - i)).flatten();
         let first = typed.contains('@') && places.get(1) == Some(&0) && places.first().is_some_and(|k| *k > 1);
@@ -300,7 +280,6 @@ fn token_ends(t: Token, a: &Analysis, want: &[char], at: usize, depth: u8) -> BT
                 || (class.meets(TextClass::BRACE) && "{}".contains(c))
                 || class.meets(TextClass(TextClass::LETTER.0 | TextClass::OTHER.0))
         };
-        // Over (position, tokens read); a space prints as nothing here.
         let mut out = BTreeSet::new();
         let mut front = vec![(at, 0usize)];
         let mut seen = BTreeSet::new();
@@ -320,7 +299,6 @@ fn token_ends(t: Token, a: &Analysis, want: &[char], at: usize, depth: u8) -> BT
         }
         return out;
     }
-    // A name built around gaps: its known parts in order.
     let spelled = unknown.split([REST_SERIAL, crate::analysis::machine::NAME_NUMBER]).next().unwrap_or(unknown);
     let mut at_set = BTreeSet::from([at]);
     let mut parts = spelled.split(crate::analysis::machine::is_gap);
@@ -341,8 +319,6 @@ fn register(analysis: &Analysis, kind: &str, n: i64) -> Value {
     analysis.interner.lookup(&name).and_then(|sym| analysis.env.slot(sym)).map_or(Value::Int(0), |b| b.value.clone())
 }
 
-/// What entry `n` of `table` may hold at the end: its category, or its
-/// code joined with what an unpinned write that may have named it stored.
 fn code(analysis: &Analysis, table: &str, n: i64) -> Value {
     let Some(c) = u32::try_from(n).ok().and_then(char::from_u32) else { return Value::Unknown };
     if table == "catcode" {
@@ -363,14 +339,11 @@ fn code(analysis: &Analysis, table: &str, n: i64) -> Value {
     }
 }
 
-/// What the runs found: violations (unsound), facts every run agrees on
-/// that SaTeX leaves open (imprecise), and the TeX errors raised.
 #[derive(Debug, Default)]
 pub struct Report {
     pub violations: Vec<Violation>,
     pub imprecise: Vec<String>,
     pub errors: usize,
-    /// What says the analysis is not whole: limits reached, a fatal stop, gaps.
     pub cut: Vec<String>,
 }
 
@@ -419,14 +392,12 @@ pub fn check(source: &str, runs: &[Run], cfg: &Config) -> Report {
     Report { violations: out, imprecise, errors: runs.iter().map(|r| r.errors).sum(), cut }
 }
 
-/// [`check`] over runs with `seeds`; `None` without pdftex.
 pub fn verify(source: &str, seeds: &[u32], cfg: &Config, dir: &Path) -> Option<Report> {
     let names = names(source);
     let runs: Vec<Run> = seeds.iter().filter_map(|&s| concrete(source, s, &names, &dir.join(s.to_string()))).collect();
     (!runs.is_empty()).then(|| check(source, &runs, cfg))
 }
 
-/// xorshift: a seed names a program.
 struct Rng(u64);
 
 impl Rng {
@@ -441,9 +412,6 @@ impl Rng {
     }
 }
 
-/// A terminating program of the hard constructs (unknown loop bounds and
-/// tests, `\csname` families, groups, `\global`, `\edef` growth); markers
-/// `\mA`… are defined where control reaches.
 pub fn generate(seed: u64, statements: usize) -> String {
     let mut rng = Rng(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
     let mut out = String::from(
@@ -469,7 +437,6 @@ pub fn generate(seed: u64, statements: usize) -> String {
             _ => statement(&mut rng, k, 0, &mut marker),
         });
     }
-    // Box metrics into `\dimen230`…, where the observations read them.
     for b in 0..4 {
         out.push_str(&format!(
             "\\dimen{}=\\wd{b} \\dimen{}=\\ht{b} \\dimen{}=\\dp{b} ",
@@ -481,8 +448,6 @@ pub fn generate(seed: u64, statements: usize) -> String {
     out
 }
 
-/// Material for the main vertical list: a box of known or unknown height,
-/// glue, or a forced page break.
 fn page_item(rng: &mut Rng) -> String {
     match rng.below(4) {
         0 => "\\hbox{}\\penalty-10000 ".to_string(),
@@ -492,8 +457,6 @@ fn page_item(rng: &mut Rng) -> String {
     }
 }
 
-/// A box of typeset material: characters, kerns, glue, rules, accents,
-/// discretionaries, shifted and nested boxes, some of unknown size.
 fn boxed(rng: &mut Rng) -> String {
     let size = |rng: &mut Rng| match rng.below(3) {
         0 => format!("{}pt", rng.below(9)),
@@ -570,7 +533,6 @@ fn statement(rng: &mut Rng, k: usize, depth: usize, marker: &mut usize) -> Strin
     }
 }
 
-/// `1` → `A`, `27` → `AA`.
 fn letters(mut n: usize) -> String {
     let mut out = String::new();
     while n > 0 {
@@ -581,7 +543,6 @@ fn letters(mut n: usize) -> String {
     out
 }
 
-/// Control words, balanced groups and runs of other text.
 fn units(source: &str) -> Vec<String> {
     let chars: Vec<char> = source.chars().collect();
     let mut out = Vec::new();
@@ -624,8 +585,6 @@ fn units(source: &str) -> Vec<String> {
     out
 }
 
-/// ddmin over [`units`], then inside groups, keeping violation `what` and
-/// adding no TeX error.
 pub fn reduce(source: &str, what: &str, seeds: &[u32], cfg: &Config, dir: &Path) -> String {
     let errors = verify(source, seeds, cfg, dir).map_or(0, |r| r.errors);
     let fails = |text: &str| {

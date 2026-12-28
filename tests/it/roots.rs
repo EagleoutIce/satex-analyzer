@@ -1,11 +1,7 @@
-//! A project with several roots, files no root reads, and files git ignores.
-
 use std::path::{Path, PathBuf};
 
 use satex::plugins::discovery;
 
-/// Two roots sharing `shared.tex`; `orphan.tex` and `stray.bib` no root
-/// reads; `ignored.tex` and `build/` are ignored.
 fn project(tag: &str) -> PathBuf {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("roots-{tag}")));
     let root = |more: &str| {
@@ -67,9 +63,6 @@ fn query_project_lists_the_unreachable_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A CI job lints the whole project with one call and a line-per-finding format: each root's lines follow
-/// the other's and stay one valid output. Only text ran every root. `compact`, `github` and `texlog` gave
-/// "are each a root: name one with -f", so a project with two documents had no annotations at all.
 #[test]
 fn line_formats_lint_every_root() {
     let dir = project("line-formats");
@@ -89,16 +82,12 @@ fn line_formats_lint_every_root() {
             |root: &str| said.split(root).skip(1).any(|rest| rest.lines().take(2).any(|l| l.contains("undefined")));
         assert!(found("a.tex") && found("b.tex"), "{format}: a root has no finding in {said}");
     }
-    // one JSON document per run stays the rule
     let json =
         crate::support::satex().args(["--no-config", "lint", "--format", "json"]).current_dir(&dir).output().unwrap();
     assert!(!json.status.success() && String::from_utf8_lossy(&json.stderr).contains("name one with -f"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The documents of a folder are found under the settings the run itself gets. Pins:
-/// without `-f`, the search read the folder's `satex.yaml` whatever the command line said, so
-/// `--no-config` still warned about that file, and `--set project.root=…` named no root.
 #[test]
 fn the_search_for_roots_reads_the_command_lines_settings() {
     if !crate::support::installed() {

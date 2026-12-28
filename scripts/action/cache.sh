@@ -54,7 +54,6 @@ case "${1:?key, before or after}" in
   after)
     now=$(mktemp "$temp/satex-cache-after.XXXXXX")
     entries "${SATEX_CACHE:?}" > "$now"
-    # entries restored unchanged and read by this run, and entries it made or changed
     reused=$(cd "$SATEX_CACHE" 2>/dev/null && find . -maxdepth 1 -name '*.postcard' -newer "$before.mark" |
       sed 's|^\./||' | while IFS= read -r f; do
         line=$(grep -F "  $f" "$now" || true)

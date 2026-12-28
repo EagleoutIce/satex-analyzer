@@ -10,8 +10,6 @@ use crate::engine::source::encoding;
 use crate::engine::tex::Catcode;
 use crate::text::Encoding;
 
-/// Where upTeX's blocks start and the `\kcatcode` of each where it is not 18, as `euptex -ini` (2.02) answers for every
-/// character: a block is what an assignment to its first character changes.
 const BLOCKS: &str = "80 100:15 180:15 250 2B0 300 370 400 500 530 590 600 700 750 780 7C0 800 840 860 870 8A0 900 980 A00 A80 B00 B80 \
     C00 C80 D00 D80 E00 E80 F00 1000 10A0 1100:19 1200 1380 13A0 1400 1680 16A0 1700 1720 1740 1760 1780 1800 18B0 \
     1900 1950 1980 19E0 1A00 1A20 1AB0 1B00 1B80 1BC0 1C00 1C50 1C80 1C90 1CC0 1CD0 1D00 1D80 1DC0 1E00:15 1F00 2000 \
@@ -32,7 +30,6 @@ const BLOCKS: &str = "80 100:15 180:15 250 2B0 300 370 400 500 530 590 600 700 7
     1FB00 20000:16 2A700:16 2B740:16 2B820:16 2CEB0:16 2EBF0:16 2F800:16 30000:16 31350:16 323B0:16 33480:16 40000 \
     50000 60000 70000 80000 90000 A0000 B0000 C0000 D0000 E0000 E0100:20 E01F0 F0000 100000";
 
-/// Characters upTeX keeps apart from their block, a set per line (01uptex_doc_utf8.txt, exceptions 0x1F9 to 0x1FF).
 const APART: [(u8, &[(u32, u32)]); 7] = [
     (20, &[(0x3099, 0x309A)]),
     (20, &[(0x20E3, 0x20E3)]),
@@ -51,17 +48,11 @@ static STARTS: LazyLock<Vec<(u32, u8)>> = LazyLock::new(|| {
     BLOCKS.split_whitespace().map(entry).collect()
 });
 
-/// The first of the private characters that stand for a set of characters in the category table: no file of a pTeX
-/// engine gives one of them a `\catcode`, which takes codes below 256 only.
 const KEYS: u32 = 0xF_0000;
-/// The first key of [`APART`], behind those of the blocks and rows.
 const APART_KEYS: u32 = KEYS + 0x400;
 
-/// Its category says how characters past ASCII are read (eptexdoc.pdf, `\currentcjktoken`): by their `\kcatcode`,
-/// all as bytes, or all as kanji.
 pub const MODE: char = '\u{F0500}';
 
-/// The category of [`MODE`] for `\currentcjktoken`'s number.
 pub fn mode(number: u8) -> Catcode {
     match number {
         0 => Catcode::Kanji,
@@ -70,11 +61,9 @@ pub fn mode(number: u8) -> Catcode {
     }
 }
 
-/// The key of the characters whose `\kcatcode` is that of `c`. `None` for one that is always read as bytes.
 pub fn key(c: char) -> Option<char> {
     let n = u32::from(c);
     let key = match encoding() {
-        // jisx0208.h: the row is the first byte
         Encoding::Euc => KEYS + (jis(c)? >> 8),
         _ => match APART.iter().position(|(_, sets)| sets.iter().any(|&(lo, hi)| (lo..=hi).contains(&n))) {
             Some(i) => APART_KEYS + i as u32,
@@ -84,7 +73,6 @@ pub fn key(c: char) -> Option<char> {
     char::from_u32(key)
 }
 
-/// The `\kcatcode` INITEX gives the characters of `key`; `None` for a character that is no key.
 pub fn initial(key: char) -> Option<Catcode> {
     if key == MODE {
         return Some(mode(0));
@@ -104,7 +92,6 @@ pub fn initial(key: char) -> Option<Catcode> {
     Catcode::from_kcatcode(code.into())
 }
 
-/// ptexenc's names for six characters where the standard's table has others (`unicode-jp.h`): both read as one.
 const TWINS: [(char, char); 6] = [
     ('\u{301C}', '\u{FF5E}'),
     ('\u{2016}', '\u{2225}'),
@@ -114,7 +101,6 @@ const TWINS: [(char, char); 6] = [
     ('\u{AC}', '\u{FFE2}'),
 ];
 
-/// The code of `c` in JIS X 0208.
 pub fn jis(c: char) -> Option<u32> {
     let c = TWINS.iter().find(|t| t.0 == c).map_or(c, |t| t.1);
     let mut buffer = [0; 4];
@@ -124,7 +110,6 @@ pub fn jis(c: char) -> Option<u32> {
     (!lost && matches!(a - 0xA0, 1..=8 | 16..=84)).then(|| (u32::from(a) << 8 | u32::from(b)) - 0x8080)
 }
 
-/// The character JIS X 0208 has at `code`.
 pub fn from_jis(code: u32) -> Option<char> {
     let bytes = [(code >> 8) as u8 | 0x80, code as u8 | 0x80];
     (code & !0x7F7F == 0).then_some(())?;
@@ -133,7 +118,6 @@ pub fn from_jis(code: u32) -> Option<char> {
     chars.next().filter(|&c| chars.next().is_none() && jis(c) == Some(code))
 }
 
-/// The number the engine keeps `c` as.
 pub fn code_of(c: char) -> Option<i64> {
     match encoding() {
         Encoding::Euc if !c.is_ascii() => jis(c).map(|n| i64::from(n + 0x8080)),
@@ -141,7 +125,6 @@ pub fn code_of(c: char) -> Option<i64> {
     }
 }
 
-/// The character the engine keeps as `code`, past the 256 of an 8-bit font.
 pub fn char_of(code: i64) -> Option<char> {
     match encoding() {
         Encoding::Euc => from_jis(u32::try_from(code).ok()?.checked_sub(0x8080)?),
@@ -149,12 +132,10 @@ pub fn char_of(code: i64) -> Option<char> {
     }
 }
 
-/// Whether `\char⟨code⟩` sets a kanji: past the 256 characters of an 8-bit font.
 pub fn is_code(code: i64) -> bool {
     code > 0xFF && crate::engine::source::reads_kanji()
 }
 
-/// A written code of `\euc`, `\sjis`, `\jis`, `\kuten`, `\ucs` as a character (ptex-manual.pdf § 5.2).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Code {
     Euc,
@@ -165,7 +146,6 @@ pub enum Code {
 }
 
 impl Code {
-    /// The code `c` has in it, for those `\tojis` and `\toucs` give.
     pub fn of(self, c: char) -> Option<i64> {
         match self {
             Code::Ucs => Some(u32::from(c).into()),
@@ -204,13 +184,11 @@ mod tests {
     use super::*;
     use crate::engine::source::with;
 
-    /// `eptex -ini` gives a Unicode character for 6879 of the codes, by `\toucs`.
     #[test]
     fn jis_has_the_standards_characters() {
         let all: Vec<_> = (0x2121..0x7F7F).filter_map(|n| Some((n, from_jis(n)?))).collect();
         assert_eq!(all.len(), 6879);
         assert!(all.iter().all(|&(n, c)| jis(c) == Some(n)));
-        // `あ` by each of its codes (ptex-manual.pdf § 5.2), `～` by the name ptexenc has for it
         for (code, n) in [(Code::Jis, 0x2422), (Code::Euc, 0xA4A2), (Code::Sjis, 0x82A0), (Code::Kuten, 0x0402)] {
             assert_eq!(code.char(n), Some('あ'), "{code:?}");
         }
@@ -218,7 +196,6 @@ mod tests {
         assert_eq!((jis('é'), from_jis(0x2D21), Code::Sjis.char(0x889F)), (None, None, Some('亜')));
     }
 
-    /// `euptex -ini`, `eptex -ini`: `\the\kcatcode` of characters inside, before and behind blocks and exceptions.
     #[test]
     fn characters_start_with_their_blocks_code() {
         let code = |c| initial(key(c)?).map(|k| k.kcatcode());

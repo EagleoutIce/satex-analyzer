@@ -1,7 +1,3 @@
-//! The exit status of the `satex` binary: one list, so `main`, the full-screen views and the
-//! documentation say the same.
-
-/// How a command ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Exit {
     /// The command ran and, for `lint`, found nothing over `lints.fail-on`.

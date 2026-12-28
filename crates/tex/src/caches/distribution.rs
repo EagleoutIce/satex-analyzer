@@ -15,51 +15,36 @@ const TEXMF_VARIABLES: [&str; 8] =
     ["TEXMFHOME", "TEXMFCONFIG", "TEXMFVAR", "TEXMFLOCAL", "TEXMFSYSCONFIG", "TEXMFSYSVAR", "TEXMFDIST", "TEXMFMAIN"];
 
 named_enum! {
-    /// How the installation's roots were found: `satex.yaml`, `kpsewhich`, a well-known path, or not found. Part of [`Distribution`].
     #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
     pub enum Discovery {
-        /// Roots named in `satex.yaml`.
         Configured => "configured",
-        /// Reported by `kpsewhich`.
         Kpsewhich => "kpsewhich",
-        /// Found at a well-known installation path.
         Fallback => "fallback",
-        /// Nothing found.
         None => "none",
     }
 }
 
-/// The installation a run resolved files against: roots, the year and LaTeX2e format version it reports, and how many
-/// files [`discover`] indexed. [`crate::engine::loader::Resolver`] uses it to find packages and classes.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Distribution {
     pub roots: Vec<PathBuf>,
     pub discovery: Discovery,
-    /// Where this installation's programs are; `None` where `PATH` has them ([`Distribution::program`]).
     pub bin: Option<PathBuf>,
     pub year: Option<u32>,
     pub format_version: Option<String>,
     pub indexed: usize,
     pub index_cached: bool,
-    /// The file the index was read from or written to.
     pub index_cache: Option<PathBuf>,
-    /// The bundle root among `roots`, if one was configured.
     pub bundle: Option<PathBuf>,
-    /// The installation as the run found it.
     pub installation: Installation,
-    /// [`Distribution::max_in_open`], once asked.
     #[serde(skip)]
     pub input_levels: OnceLock<usize>,
 }
 
-/// web2c's `max_in_open` (tex.ch `setup_bound_var`, `const_chk`): TeX's default, and its bounds.
 const MAX_IN_OPEN: usize = 15;
 use crate::engine::source::INF_MAX_IN_OPEN;
 const SUP_MAX_IN_OPEN: usize = 127;
 
 impl Distribution {
-    /// The input files `program` may have open at a time: what `texmf.cnf` or the environment says, else TeX's
-    /// default. Asked once, and only when a run nests deeply enough for it to matter.
     pub fn max_in_open(&self, program: &str) -> usize {
         *self.input_levels.get_or_init(|| {
             let request = &self.installation.request;
@@ -72,15 +57,11 @@ impl Distribution {
         })
     }
 
-    /// Where the installation's `tex` tree has the file `name`.
     pub fn tex_file(&self, name: &str) -> Option<PathBuf> {
         tex_file(&self.roots, name)
     }
 }
 
-/// The installation print: how the trees were asked for, and what each was indexed from. A name the trees do
-/// not have is answered by their index, so no file's read shows that a package came. Whatever outlives its run
-/// (a stored run, a kept verdict, a checkpoint) holds the print its run began with and stands while that does.
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Installation {
     request: Request,
@@ -98,7 +79,6 @@ impl Installation {
 }
 
 impl Distribution {
-    /// The installation, as a finding names it: the same whether its index was cached or not.
     pub fn describe(&self) -> String {
         let year = self.year.map_or_else(|| "unknown".into(), |y| y.to_string());
         let format = self.format_version.as_deref().unwrap_or("unknown");
@@ -110,46 +90,33 @@ impl Distribution {
         )
     }
 
-    /// [`Distribution::describe`], and whether the index was cached: for a status line.
     pub fn status(&self) -> String {
         format!("{}{}", self.describe(), if self.index_cached { " (cached)" } else { "" })
     }
 }
 
-/// What to resolve a TeX installation from: configured roots, a `texlive_root`/year pair, and whether to ask
-/// `kpsewhich`. [`discover`] returns the [`Trees`].
 #[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Request {
     pub roots: Vec<PathBuf>,
-    /// A directory laid out like `texmf-dist`: searched after `roots`. Alone, it replaces `kpsewhich` and the fallback paths.
     pub bundle: Option<PathBuf>,
     pub install_root: Option<PathBuf>,
     pub year: Option<u32>,
     pub use_kpsewhich: bool,
-    /// Whether an unresolved installation may fall back to well-known system paths (`Platform::roots`, `$HOME/texmf`).
-    /// Off simulates a machine with no TeX installation, for testing that path.
     pub probe_fallback: bool,
     pub provider: Option<Provider>,
     pub platform: Platform,
     pub cache: bool,
     pub cache_dir: Option<PathBuf>,
-    /// The tree of the packages satex downloaded itself ([`downloads`]), searched after every other.
     pub downloads: Option<PathBuf>,
-    /// Whether that tree is the whole installation (`texmf.packages: downloaded`).
     pub downloads_only: bool,
-    /// The kpathsea search-path variables satex resolved ([`crate::project::paths::effective`]), passed to `kpsewhich`
-    /// as its own environment so its lookups honor the same search.
     pub kpse_env: Vec<(String, String)>,
 }
 
 impl Request {
-    /// Where its answers are kept.
     fn cache_dir(&self) -> Option<PathBuf> {
         self.cache.then(|| self.cache_dir.clone().or_else(default_cache_dir)).flatten()
     }
 
-    /// What `locator` prints for `arguments`, empty for no answer. Kept, the empty one too, while the `texmf.cnf`
-    /// files and the files of `read` stand.
     fn asked(&self, locator: &str, arguments: &[String], read: Vec<PathBuf>) -> String {
         let env = &self.kpse_env;
         let topic = format!("asked-{:08x}", digest(format!("{arguments:?} {env:?}").as_bytes()));
@@ -165,7 +132,6 @@ impl Request {
     }
 }
 
-/// A resolved TeX installation: its [`Distribution`] and the file-name index [`crate::engine::loader::Resolver`] searches.
 #[derive(Clone)]
 pub struct Trees {
     pub distribution: Distribution,
@@ -173,20 +139,17 @@ pub struct Trees {
 }
 
 impl Trees {
-    /// Where `file` is: the first tree in search order that has it. A tree's `ls-R` may name a file since deleted;
-    /// kpathsea passes over it, and so does this.
     pub fn get(&self, file: &str) -> Option<PathBuf> {
         self.index.tex.get(file).find(|path| path.is_file())
     }
 
-    /// Where the font file `file` is ([`crate::engine::tfm::FONT_DIRECTORIES`]).
     pub fn font(&self, file: &str) -> Option<PathBuf> {
         self.index.fonts.get(file).find(|path| path.is_file())
     }
 
-    /// Where a name with folders (`thumbnails/x.jpeg`) is: the first file of that name whose path ends in those folders,
-    /// matched against each `ls-R`'s directories as kpathsea does. A name leaving its folder (`../x`, `/x`) is no tree's.
-    /// The index keeps one file per name and tree, so a namesake elsewhere can hide it, and the name is then not found.
+    /// A name with folders (`thumbnails/x.jpeg`), matched against each `ls-R`'s directories as
+    /// kpathsea does. A name leaving its folder is in no tree. The index keeps one file per name
+    /// and tree, so a namesake can hide it.
     pub fn get_under(&self, name: &str) -> Option<PathBuf> {
         use std::path::Component::Normal;
         let rel = Path::new(name);
@@ -197,8 +160,6 @@ impl Trees {
     }
 }
 
-/// The installation's file names ending in `ext` under `dir` of each root, sorted: for `tex` the index a run searched,
-/// read from memory once built; another tree (`bibtex/bst`) is walked.
 pub fn names_with(roots: &[PathBuf], dir: &str, ext: &str) -> Vec<String> {
     let names: Vec<String> = match dir {
         "tex" => index_for(roots, None).0.tex.iter().map(|(name, _)| name.to_string()).collect(),
@@ -213,11 +174,9 @@ pub fn names_with(roots: &[PathBuf], dir: &str, ext: &str) -> Vec<String> {
     names
 }
 
-/// kpathsea's database of a tree's files.
 const LS_R: &str = "ls-R";
 
 impl Distribution {
-    /// The file `name` of `format` in the trees: as kpathsea says where it named them, else from the format's folder.
     pub fn find(&self, format: Format, name: &str) -> Option<PathBuf> {
         let request = &self.installation.request;
         let provider = request.provider.filter(|_| self.discovery == Discovery::Kpsewhich);
@@ -231,7 +190,6 @@ impl Distribution {
     }
 }
 
-/// Where the installation's `tex` tree has the file `name`.
 pub fn tex_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
     let whole = match roots {
         [root] => index_around(root),
@@ -242,7 +200,6 @@ pub fn tex_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
     index.tex.get(name).find(there)
 }
 
-/// Where the first of `roots` has the file `name` in the folder of `format`.
 fn file_under(roots: &[PathBuf], format: Format, name: &str) -> Option<PathBuf> {
     roots.iter().find_map(|root| {
         let mut tree = HashMap::default();
@@ -251,7 +208,6 @@ fn file_under(roots: &[PathBuf], format: Format, name: &str) -> Option<PathBuf> 
     })
 }
 
-/// The installation's files ending in `ext`, with where the first tree has each, sorted by name.
 pub fn files_with(roots: &[PathBuf], ext: &str) -> Vec<(String, PathBuf)> {
     let (index, _) = index_for(roots, None);
     first_with(&index.tex, ext).collect()
@@ -262,33 +218,26 @@ fn first_with<'a>(table: &'a Table, ext: &'a str) -> impl Iterator<Item = (Strin
     named.filter_map(|(name, mut paths)| Some((name.to_string(), paths.next()?)))
 }
 
-/// Where the first tree has the font file `name`.
 pub fn font_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
     index_for(roots, None).0.fonts.get(name).find(|path| path.is_file())
 }
 
-/// The trees' font files ending in `ext`, with where the first tree has each, sorted by name.
 pub fn fonts_with(roots: &[PathBuf], ext: &str) -> Vec<(String, PathBuf)> {
     first_with(&index_for(roots, None).0.fonts, ext).collect()
 }
 
-/// Whether the index of `roots` (their ls-R files, the playground's bundle) names a file `name`.
 pub fn has_file(roots: &[PathBuf], name: &str) -> bool {
     index_for(roots, None).0.tex.get(name).next().is_some()
 }
 
-/// What `roots` hold now, as a number: another once they are indexed anew, so what is made of the index knows when to rebuild.
 pub fn index_id(roots: &[PathBuf]) -> u64 {
     index_for(roots, None).0.id
 }
 
-/// Where an installation would resolve from, without indexing its files: the roots [`discover`] would pick.
-/// Cheap enough for `satex --version` to call on every run.
 pub fn locate(request: &Request) -> (Vec<PathBuf>, Discovery) {
     roots_for(request, request.cache_dir().as_deref())
 }
 
-/// Find the trees for `request`, reusing the index when the roots repeat.
 pub fn discover(request: &Request) -> Trees {
     let cache = request.cache_dir();
     let (roots, discovery) = roots_for(request, cache.as_deref());
@@ -315,7 +264,6 @@ pub fn discover(request: &Request) -> Trees {
 
 type Roots = (Vec<PathBuf>, Discovery);
 
-/// The TeX tree of the packages satex downloaded itself, under its cache folder `cache`, else the default one.
 pub fn downloads(cache: Option<&Path>) -> Option<PathBuf> {
     Some(cache.map(Path::to_path_buf).or_else(default_cache_dir)?.join("packages").join("texmf-dist"))
 }
@@ -385,26 +333,18 @@ fn roots_without_bundle(request: &Request, cache: Option<&Path>) -> Roots {
     (roots, discovery)
 }
 
-/// The TeX Live tree of the installation whose `bin/<arch>/` holds `tex`.
 fn installation_of(tex: &Path) -> Option<PathBuf> {
     let tree = tex.ancestors().nth(3)?.join("texmf-dist");
     tree.is_dir().then_some(tree)
 }
 
-/// The well-known trees. Without a year asked for, the installation whose
-/// `tex` is on the path (`on_path`) stands for every versioned one: the
-/// engine that runs is that one, whatever newer release is installed.
 fn fallback_roots(year: Option<u32>, platform: Platform, on_path: Option<PathBuf>) -> Vec<PathBuf> {
     let mut roots = Vec::new();
-    // More than one personal tree can exist per platform; probe each.
     roots.extend(platform.home_trees().into_iter().filter(|tree| tree.is_dir()));
-    // Year-less trees (a distribution package's) are of whatever year they are asked as.
     let release = |path: &Path| year_in(path).or_else(|| released(path));
     let on_path = on_path.filter(|tree| year.is_none_or(|year| release(tree) == Some(year)));
     roots.extend(on_path.clone());
     for pattern in platform.roots().iter().filter(|p| on_path.is_none() || !p.contains('*')) {
-        // A pattern matches one directory per installed version: the wanted
-        // year wins, otherwise the newest.
         let mut found: Vec<PathBuf> =
             crate::project::paths::glob(pattern).into_iter().filter(|path| path.is_dir()).collect();
         found.sort();
@@ -422,15 +362,12 @@ fn fallback_roots(year: Option<u32>, platform: Platform, on_path: Option<PathBuf
     roots
 }
 
-/// The year TeX Live's `release-texlive.txt` beside or above a tree names
-/// ("… version 2026").
 pub fn released(root: &Path) -> Option<u32> {
     let text = root.ancestors().take(2).find_map(|d| std::fs::read_to_string(d.join("release-texlive.txt")).ok())?;
     let line = text.lines().next()?;
     year(line.rsplit(' ').next()?)
 }
 
-/// `text` as the year of a release.
 pub fn year(text: &str) -> Option<u32> {
     text.parse().ok().filter(|y| (1990..=2100).contains(y))
 }
@@ -439,22 +376,17 @@ fn year_in(path: &Path) -> Option<u32> {
     path.components().find_map(|component| year(component.as_os_str().to_str()?))
 }
 
-/// File names, each with the directories holding it in search order. A line a name, sorted, and
-/// looked up as it stands: a run reads the index of a whole installation and asks for a few names.
 #[derive(Default, Serialize, Deserialize)]
 struct Table {
-    /// `name`, then per directory a tab and where its line begins in `directories`.
     names: String,
     directories: String,
     count: usize,
 }
 
 impl Table {
-    /// A name or directory with a tab or line break in it is no file TeX can be asked for.
     fn new(found: HashMap<String, Vec<PathBuf>>) -> Table {
         let plain = |text: &&str| !text.contains(['\t', '\n']);
         let mut found: Vec<(String, Vec<PathBuf>)> = found.into_iter().filter(|(n, _)| plain(&n.as_str())).collect();
-        // A map's order is the process's: two runs would write different files.
         found.sort();
         let (mut table, mut begins) = (Table::default(), HashMap::default());
         for (name, paths) in found {
@@ -489,7 +421,6 @@ impl Table {
 
     fn get<'a>(&'a self, name: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
         let bytes = self.names.as_bytes();
-        // Line starts: the name's line begins at or after `lo` and before `hi`.
         let (mut lo, mut hi, mut found) = (0, bytes.len(), None);
         while lo < hi {
             let middle = lo + (hi - lo) / 2;
@@ -509,25 +440,16 @@ impl Table {
     }
 }
 
-/// What the trees of an installation hold.
 #[derive(Default, Serialize, Deserialize)]
 struct Files {
-    /// Everything under `tex`.
     tex: Table,
-    /// The files of the font directories.
     fonts: Table,
-    /// What each tree was indexed from.
     stamps: Arc<Vec<TreeStamp>>,
-    /// The digest of `stamps`.
     id: u64,
 }
 
 type Index = Arc<Files>;
 
-/// What a tree was indexed from, so that an index is discarded once the installation changes:
-/// its `ls-R`, which kpathsea trusts, or without one every directory that was listed. A file
-/// that comes or goes changes its own directory's time alone, so each has its mark; checking
-/// them lists none.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TreeStamp {
     root: String,
@@ -540,12 +462,10 @@ pub struct TreeStamp {
 /// same digests.
 #[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 pub struct Mark {
-    /// `None`: nothing is there.
     stamp: Option<Stamp>,
     print: u64,
 }
 
-/// Two marks of the same content are equal, whenever each was taken.
 impl PartialEq for Mark {
     fn eq(&self, other: &Mark) -> bool {
         self.print == other.print && self.stamp.is_some() == other.stamp.is_some()
@@ -553,7 +473,6 @@ impl PartialEq for Mark {
 }
 
 impl Mark {
-    /// Of `path` now: a file by its bytes, a directory by the names it lists.
     pub fn of(path: &Path) -> Mark {
         let stamp = Stamp::of(path);
         Mark { stamp, print: stamp.map_or(0, |_| Self::print(path)) }
@@ -566,7 +485,6 @@ impl Mark {
         }
     }
 
-    /// Whether `path` is as it was marked.
     pub fn stands(&self, path: &Path) -> bool {
         match (self.stamp, Stamp::of(path)) {
             (None, None) => true,
@@ -577,7 +495,6 @@ impl Mark {
 }
 
 impl TreeStamp {
-    /// Whether the tree is as it was indexed.
     pub fn stands(&self) -> bool {
         self.ls_r.stands(&Path::new(&self.root).join(LS_R))
             && self.directories.iter().all(|(directory, then)| then.stands(Path::new(directory)))
@@ -590,7 +507,6 @@ struct CachedIndex {
     files: Files,
 }
 
-/// Part of the cache file name: an index written by an older encoding is a different file.
 const INDEX_VERSION: u32 = 6;
 
 fn index_cache_file(dir: &Path, roots: &[PathBuf]) -> PathBuf {
@@ -599,12 +515,10 @@ fn index_cache_file(dir: &Path, roots: &[PathBuf]) -> PathBuf {
     dir.join(format!("index-{tree}-v{INDEX_VERSION}-{:08x}.postcard", digest(&joined)))
 }
 
-/// What the index of `roots` was made from.
 pub fn stamps_for(roots: &[PathBuf], cache: Option<&Path>) -> Arc<Vec<TreeStamp>> {
     index_for(roots, cache).0.stamps.clone()
 }
 
-/// The value stored at `file`, if it decodes and `ok` accepts it. A value in use is the last to be pruned.
 fn read_versioned<T: serde::de::DeserializeOwned>(file: &Path, ok: impl FnOnce(&T) -> bool) -> Option<T> {
     let value = super::kept(file).filter(ok)?;
     crate::caches::format::touch(file);
@@ -626,8 +540,6 @@ fn write_cached_index(dir: &Path, roots: &[PathBuf], files: Files) -> Files {
     cached.files
 }
 
-/// One process usually analyzes against one installation, so the last index is kept rather than rebuilt per run.
-/// A cache file keeps it between runs: indexing a full TeX Live costs far more than reading it back.
 fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
     let held = crate::util::lock(cache_entries()).iter().find(|(known, _)| known == roots).map(|(_, i)| i.clone());
     if let Some(index) = held {
@@ -642,7 +554,6 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
         return (index, true);
     }
     let (mut tex, mut fonts) = <(HashMap<_, Vec<PathBuf>>, HashMap<_, Vec<PathBuf>>)>::default();
-    // Later roots must not shadow earlier ones, so each adds its path after the earlier ones'.
     let mut stamps = Vec::new();
     for root in roots {
         let mut tree: HashMap<String, (u8, PathBuf)> = HashMap::default();
@@ -686,11 +597,8 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
     (index, false)
 }
 
-/// Roots, and the cache folder that holds their index.
 static STORED: Mutex<Vec<(Vec<PathBuf>, PathBuf)>> = Mutex::new(Vec::new());
 
-/// The index of `roots` lies in `dir`: a process served a kept run indexed nothing itself, and would index the whole
-/// installation for the first file it looks up. It is checked against the trees when read.
 pub fn stored(roots: &[PathBuf], dir: &Path) {
     let mut all = crate::util::lock(&STORED);
     all.retain(|(known, _)| known != roots);
@@ -700,7 +608,6 @@ pub fn stored(roots: &[PathBuf], dir: &Path) {
     }
 }
 
-/// The index at hand of several trees one of which is `root`, none of them in another.
 fn index_around(root: &Path) -> Option<Index> {
     let apart = |known: &[PathBuf]| {
         let near = known.iter().filter(|r| r.starts_with(root) || root.starts_with(r)).count();
@@ -716,13 +623,11 @@ fn index_around(root: &Path) -> Option<Index> {
 
 type Cached = Vec<(Vec<PathBuf>, Index)>;
 
-/// The indexes this process has already built.
 fn cache_entries() -> &'static Mutex<Cached> {
     static CACHE: OnceLock<Mutex<Cached>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(Vec::new()))
 }
 
-/// How many installations one process keeps in memory at once.
 const REMEMBERED: usize = 4;
 
 fn remember(cache: &Mutex<Cached>, roots: &[PathBuf], index: &Index) {
@@ -735,7 +640,6 @@ fn remember(cache: &Mutex<Cached>, roots: &[PathBuf], index: &Index) {
     }
 }
 
-/// TeX searches TEXINPUTS; `latex` outranks `generic` (kpathsea manual, "Supported file formats").
 fn rank(relative: &str) -> Option<u8> {
     let rest = relative.strip_prefix("tex")?;
     let rest = rest.strip_prefix('/').unwrap_or(rest);
@@ -759,7 +663,6 @@ fn offer(index: &mut HashMap<String, (u8, PathBuf)>, name: &str, rank: u8, path:
     }
 }
 
-/// `ls-R` lists a directory as `./path:` followed by its entries.
 fn read_ls_r(
     root: &Path,
     text: &str,
@@ -789,12 +692,9 @@ fn read_ls_r(
     }
 }
 
-/// Index a tree that ships no `ls-R`. `listed` is told each directory ([`crate::project::paths::below`]).
 fn walk(directory: &Path, index: &mut HashMap<String, (u8, PathBuf)>, listed: impl FnMut(&Path)) {
     for path in crate::project::paths::below(directory, listed) {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
-        // The directory directly under `tex` names the format whose files it
-        // holds, and so gives the whole subtree its rank.
         let top = path.strip_prefix(directory).ok().and_then(|relative| relative.components().next());
         let rank = top.and_then(|c| c.as_os_str().to_str()).map_or(2, format_rank);
         let name = name.to_string();
@@ -802,8 +702,6 @@ fn walk(directory: &Path, index: &mut HashMap<String, (u8, PathBuf)>, listed: im
     }
 }
 
-/// `latex.ltx` carries the format date, written as `\edef\fmtversion` with
-/// the value on the following line, plus a patch level.
 fn format_version(index: &Table) -> Option<String> {
     let latex = index.get("latex.ltx").find(|path| path.is_file())?;
     let text = std::fs::read_to_string(latex).ok()?;
@@ -827,9 +725,6 @@ pub fn kernel_version(latex: &str) -> Option<(String, String)> {
     Some((first("\\fmtversion")?, first("\\def\\patch@level").unwrap_or_else(|| "0".into())))
 }
 
-/// A separator kpathsea does not give a meaning of its own, so that every
-/// tree can be expanded in one call: starting the engine costs far more than
-/// the expansion itself.
 const KPSE_SEPARATOR: char = '|';
 
 /// What a locator program answered, kept so a warm run starts no subprocess: `kpsewhich` costs more than reading
@@ -847,19 +742,15 @@ struct CachedProbe {
 const PROBE_VERSION: u32 = 4;
 
 fn probe_cache_file(dir: &Path, program: &Path, topic: &str) -> PathBuf {
-    // kpathsea answers by its environment (`HOME` places `TEXMFHOME`), so each has its own answer.
     let mut key = crate::util::digest::Digest::new();
     key.put(&(program, crate::caches::ambient()));
     dir.join(format!("probe-{topic}-v{PROBE_VERSION}-{:08x}.postcard", key.0))
 }
 
-/// Runs `ask` unless the answer for this program is cached, in which case the cached lines come back. A program not
-/// on `PATH`, or a run without a cache directory, asks every time.
 pub fn probed(program: &str, topic: &str, cache: Option<&Path>, ask: impl FnOnce() -> Vec<String>) -> Vec<String> {
     probed_under(program, topic, cache, Vec::new, ask)
 }
 
-/// [`probed`] of an answer that also hangs on the files `settings` names, there or not.
 pub fn probed_under(
     program: &str,
     topic: &str,
@@ -897,7 +788,6 @@ pub fn probed_under(
     answer
 }
 
-/// Each place a `texmf.cnf` is read from.
 fn cnf_files(locator: &str) -> Vec<PathBuf> {
     let asked = std::process::Command::new(locator).arg("--expand-braces=$TEXMFCNF").output();
     let said = asked.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
@@ -905,12 +795,10 @@ fn cnf_files(locator: &str) -> Vec<PathBuf> {
 }
 
 fn kpse_roots(locator: &str, cache: Option<&Path>, env: &[(String, String)]) -> Vec<PathBuf> {
-    // The variables the project's paths add are part of the question.
     let topic = match env.is_empty() {
         true => "roots".to_string(),
         false => format!("roots-{:08x}", digest(format!("{env:?}").as_bytes())),
     };
-    // one written in a `texmf.cnf` may move any tree (`TEXMFHOME`)
     let fields = probed_under(
         locator,
         &topic,
@@ -928,8 +816,6 @@ fn kpse_roots(locator: &str, cache: Option<&Path>, env: &[(String, String)]) -> 
             let Ok(text) = String::from_utf8(output.stdout) else { return Vec::new() };
             let mut fields: Vec<String> =
                 text.trim().split(KPSE_SEPARATOR).map(|field| field.trim().to_string()).collect();
-            // A distribution may add trees no variable above names (Debian's
-            // `/usr/share/texmf`), but its `$TEXMF` search list holds them all.
             if let Ok(output) = std::process::Command::new(locator)
                 .arg("--expand-path=$TEXMF")
                 .envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())))
@@ -943,7 +829,6 @@ fn kpse_roots(locator: &str, cache: Option<&Path>, env: &[(String, String)]) -> 
     );
     let mut roots: Vec<PathBuf> = Vec::new();
     for field in fields {
-        // `!!` tells kpathsea to trust `ls-R` alone; it is not part of the path.
         let path = PathBuf::from(field.trim().trim_start_matches("!!"));
         if path.is_dir() && !roots.contains(&path) {
             roots.push(path);
@@ -956,7 +841,6 @@ fn kpse_roots(locator: &str, cache: Option<&Path>, env: &[(String, String)]) -> 
 mod tests {
     use super::*;
 
-    /// A file kpathsea finds outside the trees is not the installation's, and a downloaded one is.
     #[test]
     fn a_file_is_found_in_the_trees_only() {
         let Some(provider) = Provider::detect().filter(|provider| provider.kpsewhich().is_some()) else { return };
@@ -970,7 +854,6 @@ mod tests {
             use_kpsewhich: true,
             provider: Some(provider),
             downloads: Some(downloads.clone()),
-            // searched before the trees, as the working directory is
             kpse_env: vec![("BSTINPUTS".to_string(), format!("{}:", elsewhere.display()))],
             ..Request::default()
         };
@@ -980,7 +863,6 @@ mod tests {
         assert!(distribution.roots.iter().any(|root| plain.starts_with(root)), "{plain:?}");
     }
 
-    /// `max_in_open` is the installation's setting, within tex.ch's bounds, and 15 where none is asked for.
     #[test]
     fn max_in_open_is_read_from_the_installation() {
         let Some(provider) = Provider::detect() else { return };
@@ -993,7 +875,6 @@ mod tests {
         assert_eq!(discover(&Request::default()).distribution.max_in_open("pdflatex"), 15);
     }
 
-    /// Bug: stamps alone decided, so a restored TeX Live voided the index and every stored run.
     #[test]
     fn a_tree_stands_by_content_when_its_times_changed() {
         let dir = crate::util::TestDir::new("marks");
@@ -1005,10 +886,8 @@ mod tests {
         let roots = vec![listed.clone(), walked.clone()];
         let stamps = index_for(&roots, None).0.stamps.clone();
         assert!(stamps.iter().all(TreeStamp::stands));
-        // Written anew with the same bytes, and a file that came and went: new times, same content.
         std::fs::remove_file(listed.join("ls-R")).unwrap();
         std::fs::write(listed.join("ls-R"), "./tex/latex/x:\nx.sty\n").unwrap();
-        // A coarse clock (Windows) may give the new file the old one's time.
         let later = std::time::SystemTime::now() + std::time::Duration::from_secs(5);
         std::fs::File::options().write(true).open(listed.join("ls-R")).unwrap().set_modified(later).unwrap();
         std::fs::write(walked.join("tex/latex/y/z.sty"), "").unwrap();
@@ -1024,7 +903,6 @@ mod tests {
         assert!(!gone.stands(), "a tree that is gone does not");
     }
 
-    /// A tree's `ls-R` naming a deleted file does not hide a later tree's file: kpathsea passes over it, and so does the index.
     #[test]
     fn a_file_an_ls_r_names_but_that_is_gone_falls_through_to_the_next_tree() {
         let dir = crate::util::TestDir::new("trees");
@@ -1038,8 +916,6 @@ mod tests {
         assert_eq!(trees.get("x.sty"), Some(real.join("tex/latex/x/x.sty")));
     }
 
-    /// Pins a false missing-graphic on Elsevier's CAS class, which loads its e-mail icon that way; a name that climbs
-    /// out (`../x`) stays no tree's.
     #[test]
     fn a_name_with_folders_is_found_under_them() {
         let dir = crate::util::TestDir::new("under");
@@ -1053,17 +929,14 @@ mod tests {
         assert_eq!(trees.get_under("../thumbnails/x.jpeg"), None);
     }
 
-    /// Held by tests that count on the few indexes kept: another's would put theirs out.
     static KEEPS: Mutex<()> = Mutex::new(());
 
-    /// Pins that the kept index is not checked again; an unchanged tree keeps it.
     #[test]
     fn a_kept_index_is_checked_at_the_next_run() {
         let _held = crate::util::lock(&KEEPS);
         let dir = crate::util::TestDir::new("kept");
         let (deep, other) = (dir.join("tex/latex/a/b/x.sty"), dir.join("tex/generic/c/x.sty"));
         [&deep, &other].iter().for_each(|f| std::fs::create_dir_all(f.parent().unwrap()).unwrap());
-        // a folder's time moves with the system's clock, whose ticks are up to 16 ms apart
         let tick = || std::thread::sleep(std::time::Duration::from_millis(50));
         let look = || discover(&Request { roots: vec![dir.to_path_buf()], ..Request::default() });
         let first = look();
@@ -1079,8 +952,6 @@ mod tests {
         assert_eq!(look().get("x.sty").as_ref(), Some(&other));
     }
 
-    /// Pins that every name, first, last and between, is found with its directories in search order, that a name merely
-    /// prefixed or sorting past an end is not, and that iterating matches asking.
     #[test]
     fn every_name_of_a_table_is_found_where_it_is() {
         let names = ["a.sty", "ab.sty", "b-c.tex", "b.sty", "é.sty", "z"];
@@ -1097,7 +968,6 @@ mod tests {
         assert_eq!(Table::default().get("a").count(), 0);
     }
 
-    /// Pins that a font added to a tree without `ls-R` is found, and that the first tree wins.
     #[test]
     fn fonts_come_from_the_kept_index_and_from_trees_without_a_list() {
         let dir = crate::util::TestDir::new("fonts");
@@ -1126,8 +996,6 @@ mod tests {
         assert_eq!(all[1].1, own.join("fonts/tfm/x/mine.tfm"));
     }
 
-    /// Bug: a process served a kept run indexed all of TeX Live anew for the first file it looked up, and once more for a
-    /// file of one tree.
     #[test]
     fn a_stored_index_serves_a_process_that_made_none() {
         let _held = crate::util::lock(&KEEPS);
@@ -1145,7 +1013,6 @@ mod tests {
         assert!(!index_for(&roots, None).1, "nobody said where it lies");
         forget();
         stored(&roots, &cache);
-        // one tree's file is found in the index of all, and is that tree's
         let one = |root: &PathBuf| tex_file(std::slice::from_ref(root), "a.sty");
         assert_eq!([one(&roots[0]), one(&roots[1])], [0, 1].map(|i| Some(roots[i].join("tex/a.sty"))));
         let held = cache_entries()
@@ -1161,7 +1028,6 @@ mod tests {
         assert!(tex_file(&roots, "b.sty").is_some());
     }
 
-    /// Bug: an older release first on the path was analysed against the newest's files.
     #[test]
     fn the_fallback_takes_the_installation_on_the_path() {
         let dir = crate::util::TestDir::new("onpath");
@@ -1174,13 +1040,11 @@ mod tests {
         let roots = fallback_roots(None, Platform::Linux, tree.clone());
         assert!(roots.contains(&dir.join("2019/texmf-dist")), "{roots:?}");
         assert!(!roots.iter().any(|r| r.starts_with("/usr/local/texlive/") && r.ends_with("texmf-dist")), "{roots:?}");
-        // a year asked for wins, and the tree on the path is taken if it is of that year
         assert!(!fallback_roots(Some(2022), Platform::Linux, tree.clone()).contains(&dir.join("2019/texmf-dist")));
         assert!(fallback_roots(Some(2019), Platform::Linux, tree).contains(&dir.join("2019/texmf-dist")));
         assert_eq!(installation_of(Path::new("/usr/bin/tex")), None);
     }
 
-    /// A tree whose path names no year takes it from TeX Live's release file.
     #[test]
     fn the_release_file_names_the_year() {
         let dir = crate::util::TestDir::new("release");
@@ -1195,7 +1059,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// The kernel writes `\edef\fmtversion` and the date below it, and names `\fmtversion` again further down.
     #[test]
     fn the_kernels_date_and_patch_level() {
         let of = |text| kernel_version(text).map(|(date, patch)| format!("{date} {patch}"));
@@ -1205,7 +1068,6 @@ mod broken_input {
         assert_eq!(of("\\show\\fmtversion \\def\\y#1{#1}"), None);
     }
 
-    /// An `ls-R`, a `latex.ltx` or a `texmf.cnf` answer in any state is read without ending the run.
     #[test]
     fn no_installation_file_is_too_broken() {
         const OWN: [&str; 16] = [

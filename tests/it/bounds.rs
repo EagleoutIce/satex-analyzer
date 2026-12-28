@@ -1,10 +1,5 @@
-//! What a stranger's files may take: every input ends within `limits.memory` and `limits.seconds`, and satex says
-//! which limit cut it.
-//!
-//! A document, a build file, a database, a font or an archive is a program for satex, small and
-//! as large as it likes once it runs. Pins hangs and aborts of one page of input each: Lua loops inside coroutines,
-//! finalizers and patterns, a `build.lua` that reads any file, `@string`s that double, an EPS header naming itself,
-//! streams that unpack a thousandfold.
+//! What a stranger's files may take: every input ends within `limits.memory` and `limits.seconds`, and satex says which
+//! limit cut it.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -19,8 +14,6 @@ fn scratch(name: &str, files: &[(&str, &str)]) -> PathBuf {
     dir
 }
 
-/// `satex lint` of `t.tex` in `dir`, killed after `bound` on an idle machine: its code (`None` for a signal or
-/// the kill) and all it says.
 fn lint(dir: &Path, sets: &[&str], bound: u64) -> (Option<i32>, String) {
     let sets = sets.iter().flat_map(|s| ["--set", s]);
     let mut command = crate::support::satex();
@@ -28,16 +21,12 @@ fn lint(dir: &Path, sets: &[&str], bound: u64) -> (Option<i32>, String) {
     crate::support::said_within(&mut command, &dir.join("said"), Duration::from_secs(bound))
 }
 
-/// Doubles a value `n` times by `@string`s that name each other.
 fn doubling(n: usize) -> String {
     let mut bib = String::from("@string{s0 = \"0123456789abcdef\"}\n");
     (1..=n).for_each(|i| bib += &format!("@string{{s{i} = s{} # s{}}}\n", i - 1, i - 1));
     bib + &format!("@article{{k, title = s{n}, author = \"A\", journal = \"J\", year = 2000}}\n")
 }
 
-/// Every input a document brings, under a small memory and a short time. A row: its name, the settings beside the
-/// limits, the files, and what of the output names the bound (empty: the input is now read to its end). None may
-/// panic, abort, be killed or go on.
 #[test]
 fn every_input_ends_and_names_its_limit() {
     let lua = |code: &str| format!("\\directlua{{{code}}}\\bye\n");
@@ -46,7 +35,6 @@ fn every_input_ends_and_names_its_limit() {
     };
     let doc = |text: String| vec![("t.tex".to_string(), text)];
     let (plain, luatex) = ("kernel=plain", "engine=luatex");
-    // Deep on one line: each level nests a scan, and the line's rest is as deep again behind a cut.
     let deep =
         |open: &str, close: &str| doc(format!("\\count1={}1 {}\n\\bye\n", open.repeat(50000), close.repeat(50000)));
     let alternatives = "(a|a?)".repeat(3000) + &"a".repeat(3000);
@@ -150,7 +138,6 @@ fn every_input_ends_and_names_its_limit() {
                      \\end{document}\n";
         rows.push(("database", vec![], vec![("t.tex".into(), cites.into()), ("t.bib".into(), doubling(60))], ""));
     }
-    // The documents' own work is bounded here. A kernel built first is more than they may take.
     crate::support::warm_kernel("x\\bye\n", &[plain]);
     crate::support::warm_kernel("x\\bye\n", &[plain, luatex]);
     let mut wrong = Vec::new();
@@ -171,8 +158,6 @@ fn every_input_ends_and_names_its_limit() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// How long a file is is known before it is read. Pins: a sparse 3.5 GB `big.tex` was read whole to look
-/// for an archive's mark, and a named pipe called `t.bib` held a run up for good.
 #[test]
 fn a_file_too_long_is_named_and_left_out() {
     let dir = scratch("file", &[("t.tex", "\\input long \\input pipe \\bye\n")]);
@@ -188,9 +173,6 @@ fn a_file_too_long_is_named_and_left_out() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A folder of someone else's may hold a named pipe under any name satex reads, and opening one waits for
-/// its writer. A row: the command, the pipe, what is said. Pins two waits for ever: `lint` hashing a pipe `t.aux`, and
-/// a main file that is a pipe, taken for one the user feeds. One that is fed is still read.
 #[cfg(unix)]
 #[test]
 fn a_pipe_in_the_folder_holds_nothing_up() {
@@ -222,7 +204,6 @@ fn a_pipe_in_the_folder_holds_nothing_up() {
         let fed = pipe == "fed";
         if fed {
             let to = dir.join(pipe);
-            // ends with the test at the latest: a run that never opens the pipe leaves the thread waiting
             std::thread::spawn(move || std::fs::write(to, "\\undefinedhere\n"));
         }
         let mut command = crate::support::satex();
@@ -236,8 +217,6 @@ fn a_pipe_in_the_folder_holds_nothing_up() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Linting a folder is no word of trust in it, so its `build.lua` learns what its bundle holds and nothing
-/// else. Pins: it read any file by path or link, and the environment, into settings that reports print.
 #[test]
 fn build_lua_sees_its_bundle_only() {
     let outside = scratch("outside", &[("secret.txt", "marker-7f3a")]);
@@ -279,9 +258,6 @@ fn build_lua_sees_its_bundle_only() {
     let _ = std::fs::remove_dir_all(&outside);
 }
 
-/// `os.getenv` answers what the build of a document is known to depend on, and no other name. Pins: `\directlua`
-/// printed any variable, a CI token too, into the findings. luaotfload's own are answered: it stopped at its first one, and
-/// every LuaLaTeX kernel stood on what it left.
 #[test]
 fn lua_sees_the_environment_only_where_named() {
     let cfg = |names: Option<&str>| {
@@ -305,8 +281,6 @@ fn lua_sees_the_environment_only_where_named() {
     assert!(!["HOME", "GITHUB_TOKEN", "TE"].iter().any(|n| shown.shows(n)));
 }
 
-/// What a run may do stays: a loop, a coroutine, a finalizer, a pattern and a file of ordinary size give their result.
-/// Pins the limits above to the work they are for.
 #[test]
 fn ordinary_lua_runs_to_its_end() {
     let code = "local s = 0 for i = 1, 100000 do s = s + i end \
@@ -321,8 +295,6 @@ fn ordinary_lua_runs_to_its_end() {
     assert_eq!(crate::support::last_body(&analysis, "R"), "5000050003/1000");
 }
 
-/// A picture's header is read, never followed in a circle. Pins: a DOS EPS whose PostScript section is the
-/// file itself never ended, and a box of the largest integers overflowed.
 #[test]
 fn a_picture_that_names_itself_has_no_size() {
     use satex::engine::pdfbox::eps_page_size;
@@ -342,8 +314,6 @@ fn a_picture_that_names_itself_has_no_size() {
     assert!(eps_page_size(text).is_some());
 }
 
-/// What a PDF unpacks to is one sum over its streams. Pins: 64 object streams of 6 kB kept 350 MB, and
-/// more streams kept more.
 #[test]
 fn a_pdf_unpacks_to_one_bound() {
     let page = "1 0 obj <</Type/Catalog/Pages 2 0 R>> endobj 2 0 obj <</Type/Pages/Kids[3 0 R]/Count 1>> endobj \
@@ -370,8 +340,6 @@ fn a_pdf_unpacks_to_one_bound() {
     assert_eq!(size(&pdf(400, 8)), None, "past the bound nothing is known");
 }
 
-/// A PDF's values are read where they stand. Pins: a filter named by an object whose string never ends
-/// sliced past it, and an array naming one large object over and over copied it each time.
 #[test]
 fn a_filter_of_a_pdf_is_read_in_place() {
     let pdf = |named: &str, filter: &str| {
@@ -392,8 +360,6 @@ fn a_filter_of_a_pdf_is_read_in_place() {
     assert!(!said.contains("limits.memory") && !said.contains("satex hit a bug"), "{said}");
 }
 
-/// An entry counts by what it writes, not by what it says of itself. Pins: 100 stored entries over one
-/// payload, each declared empty, wrote 100 MB under a limit of 50.
 #[test]
 fn a_zip_entry_is_as_long_as_it_says() {
     let zip = |declared: u32| {
@@ -428,8 +394,6 @@ fn a_zip_entry_is_as_long_as_it_says() {
     assert_eq!(unzip(&zip(64), 1280).unwrap().len(), 20);
 }
 
-/// A constant is looked up by name and the last of a name counts (bibtex.web), and what values expand to
-/// is bounded over the database. Pins: 60 doubling `@string`s, and 60000 constants searched one by one.
 #[test]
 fn constants_expand_within_a_bound() {
     use satex::plugins::bib::database;
@@ -446,8 +410,6 @@ fn constants_expand_within_a_bound() {
     assert!(took.as_secs() < 5, "{took:?}");
 }
 
-/// A cache is a file like any other and may be damaged on its way. Pins: a flipped bit that still decoded
-/// made every later run end in a slice out of range.
 #[test]
 fn a_damaged_kernel_cache_is_built_again() {
     if !crate::support::installed() {

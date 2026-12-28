@@ -1,5 +1,5 @@
-//! What TeX says about a mutant, recorded once per document (`tests/mutants/truth/AREA/NAME.tsv`), so the test needs no
-//! TeX; the ledger of known failures; and the documents that mark their own faults (`%^ CODE words`).
+//! What TeX says about a mutant, recorded per document (`tests/mutants/truth/AREA/NAME.tsv`) so that the
+//! test needs no TeX. Also the ledger of known failures and documents marking their faults (`%^ CODE words`).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -10,7 +10,6 @@ use super::mutant::*;
 use super::mutate::{Base, Claim, Corpus, Fresh, Op, Site, Skips, Swept, sites, write};
 use crate::project::config::Config;
 
-/// What TeX's last run said.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Tex {
     Ok,
@@ -21,11 +20,9 @@ pub enum Tex {
         text: String,
         more: usize,
     },
-    /// No error, but warnings of what is not defined, or twice.
     Warned(Vec<String>),
 }
 
-/// One recorded mutant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Row {
     pub op: String,
@@ -35,13 +32,10 @@ pub struct Row {
     pub old: String,
     pub new: String,
     pub tex: Tex,
-    /// Whether the page's text is the base's; `None` without a page.
     pub same: Option<bool>,
-    /// TeX contradicts the operator here: no test site.
     pub refuted: bool,
 }
 
-/// A document's rows, valid for the files and operators they were recorded with.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Truth {
     pub hash: u64,
@@ -50,7 +44,6 @@ pub struct Truth {
     pub rows: Vec<Row>,
 }
 
-/// The hash of a document's files, engine and number of runs.
 pub fn hash(doc: &Doc) -> u64 {
     let mut digest = crate::util::digest::Digest::new();
     digest.put(&(&doc.files, &doc.engine, doc.runs));
@@ -163,7 +156,6 @@ impl Truth {
         Truth::parse(&std::fs::read_to_string(path).ok()?)
     }
 
-    /// The row of `m`, which must make the same edit.
     pub fn row(&self, m: &Mutant) -> Option<usize> {
         let (old, new) = shown(m);
         self.rows.iter().position(|r| {
@@ -173,19 +165,14 @@ impl Truth {
     }
 }
 
-/// The edit a row shows: the first in the text.
 fn shown(m: &Mutant) -> (&str, &str) {
     m.edits.last().map_or(("", ""), |e| (&e.old, &e.new))
 }
 
-// ---- the documents ----
-
-/// `%! NAME: value`.
 fn head<'t>(text: &'t str, name: &str) -> Option<&'t str> {
     text.lines().find_map(|l| l.strip_prefix("%!")?.trim_start().strip_prefix(name)?.strip_prefix(':')).map(str::trim)
 }
 
-/// The document at `main`, with the files beside it that its head line lists, or without one those it names.
 pub fn document(main: &Path, id: String) -> Option<Doc> {
     let (dir, name) = (crate::project::paths::dir_of(main), main.file_name()?.to_str()?.to_string());
     let text = std::fs::read_to_string(main).ok()?;
@@ -212,13 +199,11 @@ pub fn document(main: &Path, id: String) -> Option<Doc> {
     Some(Doc { id, main: name, files, engine, runs })
 }
 
-/// `.tex` files below `dir`, sorted.
 fn sources(dir: &Path) -> Vec<PathBuf> {
     let walk = walkdir::WalkDir::new(dir).sort_by_file_name().into_iter().flatten().map(|e| e.into_path());
     walk.filter(|p| p.extension().is_some_and(|e| e == "tex")).collect()
 }
 
-/// The clean documents of a checkout: `tests/truth/AREA/NAME.fixed.tex`, the site's examples and the samples.
 pub fn documents(root: &Path) -> Vec<Doc> {
     let mut out = Vec::new();
     for (dir, area) in [("tests/truth", ""), ("doc/site/examples", "examples/"), ("samples", "samples/")] {
@@ -237,15 +222,11 @@ pub fn documents(root: &Path) -> Vec<Doc> {
     out
 }
 
-// ---- TeX ----
-
-/// Seconds a run of TeX may take: a mutant may loop.
 const PATIENCE: Duration = Duration::from_secs(60);
 
 fn run(dir: &Path, program: &str, args: &[&str]) -> Option<Vec<u8>> {
     let until = Instant::now() + PATIENCE;
     let mut command = Command::new(program);
-    // one line of the log per message
     command
         .args(args)
         .current_dir(dir)
@@ -257,7 +238,6 @@ fn run(dir: &Path, program: &str, args: &[&str]) -> Option<Vec<u8>> {
         .map(|o| o.stdout)
 }
 
-/// The files TeX reads back: a run that leaves them alone is the last.
 const KEPT: [&str; 6] = ["aux", "toc", "lof", "lot", "out", "bbl"];
 
 fn kept(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
@@ -267,7 +247,6 @@ fn kept(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
     files.into_iter().map(|p| (p.clone(), std::fs::read(p).unwrap_or_default())).collect()
 }
 
-/// What `doc`'s engine says about `files` in `dir` (with what an earlier run left there), and the page's text.
 fn tex(doc: &Doc, dir: &Path) -> Option<(Tex, String)> {
     let job = doc.main.strip_suffix(".tex")?;
     let engine =
@@ -290,7 +269,6 @@ fn tex(doc: &Doc, dir: &Path) -> Option<(Tex, String)> {
     Some((read_log(&String::from_utf8_lossy(&log), &doc.main), String::from_utf8_lossy(&text).into_owned()))
 }
 
-/// The errors and the warnings of a log written with `-file-line-error`.
 pub fn read_log(log: &str, main: &str) -> Tex {
     let error = |l: &str| {
         let mut parts = l.splitn(3, ':');
@@ -303,7 +281,6 @@ pub fn read_log(log: &str, main: &str) -> Tex {
     let mut errors: Vec<_> = log.lines().filter_map(error).collect();
     let fatal = |l: &&str| l.starts_with("! Emergency stop") || l.starts_with("!") && l.contains("Fatal error");
     errors.extend(log.lines().filter(fatal).map(|l| (main.to_string(), 0, l.trim_start_matches("! ").to_string())));
-    // a file that is missing is asked for, not raised: only the stop after it has a place
     if let (Some(first), Some(asked)) = (errors.first_mut(), log.lines().find(|l| l.starts_with("! LaTeX Error: File")))
     {
         first.2 = asked.trim_start_matches("! ").to_string();
@@ -329,7 +306,6 @@ pub fn read_log(log: &str, main: &str) -> Tex {
     if warned.is_empty() { Tex::Ok } else { Tex::Warned(warned) }
 }
 
-/// Whether TeX's word agrees with the operator's claim.
 fn holds(claim: &Claim, tex: &Tex, same: Option<bool>) -> bool {
     match (claim, tex) {
         (Claim::Any, _) => true,
@@ -341,9 +317,6 @@ fn holds(claim: &Claim, tex: &Tex, same: Option<bool>) -> bool {
     }
 }
 
-// ---- commands ----
-
-/// The settings of a run whose end no clock decides.
 pub fn settings(dir: &Path) -> Config {
     let mut cfg = Config::discover(dir);
     cfg.limits.seconds = 0;
@@ -351,7 +324,6 @@ pub fn settings(dir: &Path) -> Config {
     cfg
 }
 
-/// Records every mutant of `doc`, or says why it is no clean document.
 fn record(
     doc: &Doc,
     ops: &[Op],
@@ -432,7 +404,6 @@ pub fn command(args: &[String]) -> i32 {
     corpus.docs.retain(|d| names.is_empty() || names.iter().any(|n| d.id.starts_with(n.as_str())));
     corpus.ops.retain(|o| ops.is_empty() || ops.contains(&o.id));
     std::fs::create_dir_all(&work).unwrap_or_default();
-    // the documents find no satex.yaml of the checkout
     let work = std::fs::canonicalize(&work).unwrap_or(work);
     let _ = std::fs::write(work.join("satex.yaml"), "project:\n  ignore_other_configs: true\n");
     let mut bad = 0;
@@ -492,7 +463,6 @@ pub fn command(args: &[String]) -> i32 {
                         }
                         continue;
                     }
-                    // only the operators asked for were recorded again
                     truth.rows.extend(old.rows.iter().filter(|r| !ops.contains(&r.op)).cloned());
                     let others = old.ops.iter().filter(|(o, _)| !ops.contains(o));
                     truth.ops.extend(others.map(|(o, v)| (o.clone(), *v)));
@@ -581,16 +551,11 @@ pub fn command(args: &[String]) -> i32 {
     i32::from(bad > 0)
 }
 
-/// `N/SEED`: one mutant in `N`; `all`: every one.
 pub fn parse_share(text: &str) -> (u64, u64) {
     let (share, seed) = text.split_once('/').unwrap_or((text, "0"));
     (share.parse().unwrap_or(1), seed.parse().unwrap_or(0))
 }
 
-// ---- the ledger ----
-
-/// A root known to fail: `kind  operator  place  owner  date  root  test`. A place is `AREA/NAME`, its end `*` for any
-/// ending, and after a space words the failure says.
 #[derive(Clone, Debug)]
 pub struct Known {
     pub kind: String,
@@ -612,7 +577,7 @@ impl Known {
     }
 }
 
-/// The entries of `known.tsv`. One without an owner or a root, or a fault of soundness without its red test, is an error.
+/// Errs on an entry without owner or root, and on a soundness fault without a red test.
 pub fn ledger(text: &str) -> Result<Vec<Known>, String> {
     let row = |l: &str| {
         let [kind, op, place, owner, _date, root, test] =
@@ -625,8 +590,6 @@ pub fn ledger(text: &str) -> Result<Vec<Known>, String> {
     };
     text.lines().filter(|l| !l.starts_with('#') && !l.trim().is_empty()).map(row).collect()
 }
-
-// ---- marked documents ----
 
 /// `%^N CODE words` below a line of `text`: the line it speaks of, the code and the words. Marks are no lines above.
 fn marks(text: &str) -> Vec<(u32, String, String)> {
@@ -648,7 +611,6 @@ fn marks(text: &str) -> Vec<(u32, String, String)> {
     out
 }
 
-/// What contradicts the marks of a document in `found`: a fault not reported, a report of no fault.
 pub fn against_marks(text: &str, main: &str, found: &[Found]) -> Vec<String> {
     let marks = marks(text);
     let own: Vec<&Found> = found.iter().filter(|f| f.file == main).collect();
@@ -659,7 +621,6 @@ pub fn against_marks(text: &str, main: &str, found: &[Found]) -> Vec<String> {
             "may" | "norule" => {}
             "tex" => {
                 let cause = code.split_once('@').and_then(|c| c.1.parse().ok()).unwrap_or(*line);
-                // it stands where TeX stops, and may name its cause beside it
                 let names = |f: &Found| f.line == cause || f.related.iter().any(|(p, l)| p == main && *l == cause);
                 if !own.iter().any(|f| f.severity == "error" && names(f)) {
                     out.push(format!("line {cause}: no error for what makes TeX say {words:?}"));
@@ -681,7 +642,6 @@ pub fn against_marks(text: &str, main: &str, found: &[Found]) -> Vec<String> {
     out
 }
 
-/// The documents below `tests/truth` that mark their faults.
 pub fn marked(root: &Path) -> Vec<Doc> {
     let dir = root.join("tests/truth");
     let id = |p: &Path| p.strip_prefix(&dir).unwrap_or(p).with_extension("").to_string_lossy().replace('\\', "/");
@@ -692,7 +652,6 @@ pub fn marked(root: &Path) -> Vec<Doc> {
 mod broken_input {
     use super::*;
 
-    /// A log cut anywhere gives the errors it holds.
     #[test]
     fn no_engine_log_is_too_broken() {
         const OWN: [&str; 12] = [

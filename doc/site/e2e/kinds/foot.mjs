@@ -1,12 +1,7 @@
-// Typing into the footer and clicks on empty page space (a new paragraph), in the PDF view's Type mode.
-// Scenario fields: `source`; `click` (page code: the page's words → [page, x, y] in bp); `keys`; `want`/`not`
-// (regexes on the source); `pdf` (regexes on the built page's last row); `note`, `echo` (regexes); `ghost`.
 import { sleep } from '../lib.mjs';
 import { setText, settled } from '../engine.mjs';
 
 const J = JSON.stringify;
-/** Compile pressed and the text's build shown: a new one, or the one that landed before the press (`in cache`; waiting for
- * another one than was shown missed it, and said `no build` after 120 s). */
 async function build(p) {
   const d = p.drv;
   await d.act({ mark: 'builds' });
@@ -27,7 +22,6 @@ export async function foot(p, sc) {
   if (!await build(p)) { fail('no build'); return res; }
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
   await sleep(600);
-  // the click in client px, the page scrolled to show it
   const at = await p.eval(`(async () => { const ws = satexPdfWords(), dpi = ws.dpi, c = (${sc.click})(ws); if (!c) return null;
     const pg = () => document.querySelector('#play-pdf .pdf-page[data-page="' + c[0] + '"] img');
     pg().scrollIntoView({ block: 'center' }); await new Promise((ok) => setTimeout(ok, 400));
@@ -59,7 +53,6 @@ export async function foot(p, sc) {
   res.info.diff = text.split('\n').filter((l) => !before.split('\n').includes(l));
   for (const re of sc.want ?? []) if (!re.test(text)) fail(`source lacks ${re}`);
   for (const re of sc.not ?? []) if (re.test(text)) fail(`source has ${re}`);
-  // the build of the text as typed
   if (!await build(p)) fail('no build after typing');
   await sleep(500);
   res.info.status = await p.eval(`document.getElementById('pdf-status').textContent.slice(0, 80)`);

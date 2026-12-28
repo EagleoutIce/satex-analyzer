@@ -1,11 +1,8 @@
-// The server's edits are places (line, character) of the text it had when asked. The reader types on while a
-// fix button, a rename or a package load is under way; written then, it lands in other words and breaks them.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from './harness.mjs';
 
 const src = readFileSync(new URL('../playground.js', import.meta.url), 'utf8');
-/** The function starting at `head`, to the line closing it. */
 const body = (head) => {
   const at = src.indexOf(head);
   assert.ok(at >= 0, `missing: ${head}`);

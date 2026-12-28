@@ -1,18 +1,9 @@
-//! A paragraph's lines as the run's breaker ([`crate::engine::linebreak::line_break`])
-//! set them: one place for the Typeset view, the echo and the comparison with
-//! pdfTeX. The run notes where each line ends in its text
-//! ([`crate::analysis::facts::Text::lines`]), mapped here from the broken list to
-//! characters and read back per paragraph.
+//! The lines of a paragraph as the run's breaker set them, mapped to characters.
 
 use crate::analysis::facts::{LineEnd, Text};
 #[cfg(test)]
 use crate::engine::linebreak::{Breaking, Kp};
 
-/// The lines of the paragraph set in characters `from..to`, as `shown` shows
-/// each character (a ligature at its first letter, the rest empty; a hyphen after
-/// one broken at a discretionary). `None` where its lines are not all known. `off`
-/// marks a character not on the page with them (a box lost unused, a footnote's
-/// text). A ligature a line break cuts shows its letters.
 pub fn of_paragraph(
     text: &Text,
     shown: &[String],
@@ -21,7 +12,6 @@ pub fn of_paragraph(
     to: u32,
 ) -> Option<Vec<String>> {
     let start = text.par_starts.iter().map(|s| s.0).find(|&s| (from..to).contains(&s))?;
-    // nothing but space before the paragraph's start
     if (from..start).any(|i| !off(i as usize) && !shown[i as usize].trim().is_empty()) {
         return None;
     }
@@ -32,7 +22,6 @@ pub fn of_paragraph(
         if kind == LineEnd::Unknown || end > to {
             return None;
         }
-        // a ligature that runs on past the line's end: its letters
         let cut = (at..end)
             .rev()
             .find(|&i| !shown[i as usize].is_empty())
@@ -40,7 +29,6 @@ pub fn of_paragraph(
         let (mut line, mut head) = (String::new(), true);
         for i in (at..end).filter(|&i| !off(i as usize)) {
             let g = shown[i as usize].as_str();
-            // the letters of a ligature begun on the line before, and of one cut at the end
             head &= g.is_empty();
             match head || cut.is_some_and(|c| i >= c) {
                 true => line.push(raw[(i - start) as usize]),
@@ -79,7 +67,6 @@ mod tests {
         Broken { height: 0, depth: 0, excess: 0, natural: 0, disc: false, at, set: (0.0, 0) }
     }
 
-    /// Pins line ends counted from the wrong item or lost on the appended glue.
     #[test]
     fn ends_count_characters_from_the_glue_before() {
         let items =
@@ -99,11 +86,9 @@ mod tests {
             crate::engine::linebreak::line_ends(&items, &chars, &b, 0, 8),
             Some(vec![(3, LineEnd::Line), (7, LineEnd::Hyphen), (8, LineEnd::Line)])
         );
-        // counts that do not rise (a list copied from a box at once) are no answer
         assert_eq!(crate::engine::linebreak::line_ends(&items, &[8; 8], &b, 0, 8), None);
     }
 
-    /// Pins `waffl-` / `es`.
     #[test]
     fn a_cut_ligature_shows_its_letters() {
         let text = Text {

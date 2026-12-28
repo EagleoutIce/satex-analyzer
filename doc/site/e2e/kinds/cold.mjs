@@ -1,12 +1,3 @@
-// A first visit: a fresh browser context (no IndexedDB, no kept bundles) to the first findings of the default
-// example. The site ships the kernel's caches (build.py `kernel_caches`): a visit that builds the kernel itself
-// (minutes) is a failure, and while any cache builds the status line's share moves (crates/base/src/util/progress.rs `share`).
-// The stored view (build.py `visits`) shows before the engine is up: the source, the findings, the typeset text.
-// Scenario fields: `text`, `view` and `ms`, the bounds to the source, to the stored findings and typeset text, and to
-// the run of the text as it is (perf); `still`, the longest a kernel build's share may stand. `early`: typed as soon
-// as the source shows, before the editor and the engine are there: it must stay, and `ms` bounds its findings.
-// `runs` and `steps`: the most build runs and steps until those findings, whatever the machine's speed. The site ships
-// the example's run (build.py `visits`), so the text as shipped takes one run of no step.
 import { sleep } from '../lib.mjs';
 
 export async function cold(p, sc) {
@@ -53,13 +44,9 @@ export async function cold(p, sc) {
   return res;
 }
 
-/** `start`: what a visit shows at once is the start document's own (build.py `visits`, `first_answer`), and an
- * edit of its picture is a build of one pass over the kept format. The compile server is blocked, as on the static site.
- * Fields: `file` and `edit` (`[from, to]`), the change; `ms` (perf), last key to new page. */
 export async function start(p, sc) {
   const res = { name: sc.name, kind: 'start', fails: [], perf: [], info: {} };
   const rest = `(() => { const h = satexHealth(); return h.shown != null && !h.busy && !h.running && !h.due && !h.pdfBusy; })()`;
-  // each finding with its place and the buttons it offers
   const marks = () => p.eval(`[...document.querySelectorAll('#lsp-diagnostics li')].map((l) =>
     [l.querySelector('.rn'), l.querySelector('.loc'), ...l.querySelectorAll('.acts button')].map((e) => e.textContent).join(' ')).sort().join('; ')`);
   await p.block(['*/__satex/compile*']);
@@ -72,7 +59,6 @@ export async function start(p, sc) {
   if (!/Ignore/.test(first)) res.fails.push(`the first findings offer no way to ignore them (${first})`);
   if (stored && first !== await marks()) res.fails.push(`the stored findings (${first}) are not the run's (${await marks()})`);
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
-  // the background's first build leaves the format and the references the edit's build reads
   await p.eval(`document.querySelector('#pdf-compile').click()`);
   if (!await p.until(`${rest} && satexPdfWords().length > 0`, 180000)) { res.fails.push('no PDF'); return res; }
   await p.eval(`document.querySelector('.file[data-name="${sc.file}"]').click()`);

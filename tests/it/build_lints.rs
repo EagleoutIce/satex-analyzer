@@ -1,5 +1,4 @@
-//! The `build-*` lints: a `latexmkrc` or `% arara:` directive held against
-//! what the run observed the document to need.
+//! The `build-*` lints: a `latexmkrc` or `% arara:` directive held against what the run observed the document to need.
 
 use std::path::PathBuf;
 
@@ -15,8 +14,6 @@ fn scratch(name: &str) -> PathBuf {
     directory
 }
 
-/// `code@file:line` for every `build-*` finding on `document` with `rc` as
-/// its latexmkrc (none when `rc` is empty).
 fn findings(name: &str, rc: &str, document: &str) -> Vec<String> {
     records(name, rc, document)
         .iter()
@@ -27,7 +24,6 @@ fn findings(name: &str, rc: &str, document: &str) -> Vec<String> {
         .collect()
 }
 
-/// The `build-*` findings themselves.
 fn records(name: &str, rc: &str, document: &str) -> Vec<serde_json::Map<String, Json>> {
     let directory = scratch(name);
     if !rc.is_empty() {
@@ -36,7 +32,6 @@ fn records(name: &str, rc: &str, document: &str) -> Vec<serde_json::Map<String, 
     let main = directory.join("main.tex");
     std::fs::write(&main, document).unwrap();
     let mut cfg = crate::support::discover(&directory);
-    // three exact runs show a build that takes turns; the default widens before the third
     (cfg.limits.build_runs, cfg.limits.build_widen_after) = (4, 2);
     let analysis = Machine::analyze(document, Some(&main), &cfg);
     let mut out = satex::linter::lint(&analysis);
@@ -80,8 +75,6 @@ fn shell_escape_the_document_never_uses_is_criticised() {
     assert!(has(&found, "build-shell-escape-unneeded@latexmkrc:1"), "{found:?}");
 }
 
-/// The advice is the least that builds the document: the programs it runs, by name. Every program is allowed only where
-/// a command needs the shell itself. Bug pinned: the advice was `-shell-escape` for every document.
 #[test]
 fn the_advice_allows_the_programs_the_document_runs_and_no_others() {
     if !installed() {
@@ -98,12 +91,10 @@ fn the_advice_allows_the_programs_the_document_runs_and_no_others() {
     assert!(one.contains("$ENV{'shell_escape_commands'} = 'echo';"), "{one}");
     let shell = advice("least-shell", "echo hi | cat > x");
     assert!(shell.contains("only `-shell-escape`") && shell.contains("any program"), "{shell}");
-    // what TeX Live allows needs no advice, and what the build names is allowed
     assert_eq!(advice("least-allowed", "repstopdf a.eps"), "");
     let named = format!("$ENV{{'shell_escape_commands'}} = 'echo';\n{rc}");
     let found = findings("least-named", &named, SHELL_DOCUMENT);
     assert!(!found.iter().any(|f| f.starts_with("build-shell-escape")), "{found:?}");
-    // `-shell-escape` for a program every build allows buys nothing
     let full = "$pdf_mode = 1;\n$pdflatex = 'pdflatex -shell-escape %O %S';\n";
     let found = findings("least-full", full, &runs("repstopdf a.eps"));
     assert!(has(&found, "build-shell-escape-unneeded@latexmkrc:2"), "{found:?}");
@@ -196,9 +187,6 @@ fn engine_commands_need_their_placeholders_and_may_want_more_options() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A `\pageref` whose own value decides a page break moves its label each run: page 1 breaks the
-/// page, page 2 does not. The build never settles, and its text depends on how many runs it took.
-/// Bug pinned: satex joined the runs' pages into `⟨1 or 2⟩` without a word.
 #[test]
 fn a_reference_that_moves_its_own_label_never_settles() {
     if !installed() {
@@ -207,14 +195,11 @@ fn a_reference_that_moves_its_own_label_never_settles() {
     let cycle = "\\documentclass{article}\n\\usepackage{refcount}\n\\begin{document}\nOn page \\pageref{x}.\n\\ifnum\\getpagerefnumber{x}=1 \\newpage\\fi\n\\label{x}Here.\n\\end{document}\n";
     let found = findings("never-settles", "", cycle);
     assert!(has(&found, "build-never-settles@main.tex:4"), "{found:?}");
-    // the same reference, settled on its second run
     let settles = "\\documentclass{article}\n\\begin{document}\nOn page \\pageref{x}.\n\\newpage\n\\label{x}Here.\n\\end{document}\n";
     let found = findings("settles", "", settles);
     assert!(!found.iter().any(|f| f.starts_with("build-never-settles")), "{found:?}");
 }
 
-/// `latexmkrc` is a Perl program that reads like settings. Settings and TeX's own programs, as the manuals of latexmk and
-/// glossaries give them, are fine. Any other line that runs something is said once, with its number.
 #[test]
 fn a_latexmkrc_that_runs_code_is_reported() {
     if !installed() {
@@ -261,8 +246,7 @@ fn a_latexmkrc_that_runs_code_is_reported() {
     }
 }
 
-/// arara reads its configuration beside the document and runs the rules it points to. A `texmf.cnf` there is read by no
-/// program of TeX Live (`kpsewhich texmf.cnf`), so it is no finding.
+/// `kpsewhich texmf.cnf` shows that no program of TeX Live reads a `texmf.cnf` there.
 #[test]
 fn an_arara_configuration_with_rules_is_reported() {
     if !installed() {
@@ -285,7 +269,6 @@ fn an_arara_configuration_with_rules_is_reported() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Who opens a document of somebody else reads first what it reaches for. Two calls of one program are one program.
 #[test]
 fn the_report_begins_with_what_the_document_reaches() {
     let finding = |code: &str, name: &str| {
@@ -300,8 +283,6 @@ fn the_report_begins_with_what_the_document_reaches() {
     assert!(!text(&[finding("misleading-link", "a")]).contains("this document"));
 }
 
-/// The kinds of file a build takes orders from, each once: a finding where satex can judge that it does something.
-/// Pins the note every project with a Makefile got, which nobody could act on.
 #[test]
 fn each_file_a_build_takes_orders_from_is_judged() {
     if !installed() {
@@ -339,9 +320,6 @@ fn each_file_a_build_takes_orders_from_is_judged() {
     }
 }
 
-/// A document of somebody else must not hide what it does: whatever it or its `satex.yaml` switches off is counted on top
-/// and marked in JSON and SARIF. What the user switches off is the user's word. Pins `% satex-disable-file` and
-/// `lint_off` in the project that left no trace.
 #[test]
 fn a_document_cannot_hide_a_security_finding() {
     use satex::cli::format::Format;
@@ -354,7 +332,6 @@ fn a_document_cannot_hide_a_security_finding() {
     let document =
         |act: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{act}\nx\n\\end{{document}}\n");
     let (plain, off) = (document(ACT), "lint_off: [pdf-action]\n");
-    // the text, the project's satex.yaml, what the user sets, and who hid the finding: `None` where it stands
     let gone = Some("gone");
     let ways: [(String, &str, &[(&str, &str)], Option<&str>); 15] = [
         (plain.clone(), "", &[], None),
@@ -367,7 +344,6 @@ fn a_document_cannot_hide_a_security_finding() {
         (plain.clone(), "lint_off+: [X005]\n", &[], Some("project")),
         (plain.clone(), "profiles: {document: {lint_off: [pdf-action]}}\n", &[], Some("project")),
         (plain.clone(), "project: {frozen: ['*.tex']}\n", &[], Some("project")),
-        // no setting switches off a category or lowers a severity
         (plain.clone(), "lint_off: [security]\nlints: {pdf-action: {severity: info}}\n", &[], None),
         (plain.clone(), "", &[("lint_off+", "[pdf-action]")], gone),
         (plain.clone(), off, &[("lint_off+", "[pdf-action]")], gone),
@@ -412,7 +388,6 @@ fn a_document_cannot_hide_a_security_finding() {
     }
 }
 
-/// Findings in a nested repository are its own project's to fix, but a folder with a `.git` in it is no way to hide.
 #[test]
 fn a_nested_repository_hides_no_security_finding() {
     if !installed() {
@@ -430,13 +405,11 @@ fn a_nested_repository_hides_no_security_finding() {
     assert!(found.iter().any(|r| r["code"] == "pdf-action"), "{found:?}");
 }
 
-/// Each glossary tool the run needs has a rule of its own: one for makeglossaries says nothing about bib2gls.
 #[test]
 fn a_second_glossary_tool_needs_its_own_dependency() {
     if !installed() || !crate::support::installed_file_has("glossaries-extra.sty", "") {
         return;
     }
-    // bib2gls is run for the entries a resource file is asked for
     let hybrid = GLOSSARY
         .replace("{glossaries}", "[record=hybrid]{glossaries-extra}")
         .replace("\\makeglossaries\n", "\\makeglossaries\n\\GlsXtrLoadResources\n");

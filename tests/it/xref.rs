@@ -1,16 +1,11 @@
-//! Cross-references and author names typed by hand.
-
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
 use satex::queries::query::Record;
 
-/// The findings of `code` on `body` after `\documentclass{article}`, with `refs.bib` beside it.
-/// Empty without a TeX installation.
 fn records(name: &str, body: &str, bib: &str, code: &str) -> Vec<Record> {
     records_in("article", name, body, bib, code)
 }
 
-/// [`records`] under the class `class`.
 fn records_in(class: &str, name: &str, body: &str, bib: &str, code: &str) -> Vec<Record> {
     if !crate::support::installed() {
         return Vec::new();
@@ -46,17 +41,14 @@ fn a_typed_section_number_names_its_label() {
                 \\begin{equation}x\\label{eq:x}\\end{equation}\nBy Eq. (1) and Table 9.\n\
                 \\appendix\n\\section{B}\\label{app:b}\nIn Appendix A.\n\\end{document}\n";
     let found = records("typed", body, "", "hand-written-reference");
-    // A kernel without `\@currentcounter` (TeX Live 2019) and without anchors in `\newlabel`
-    // names no label's counter, so no number is known to be a section's.
+    // TeX Live 2019's `\newlabel` has no anchors, so no label's counter is known.
     if !crate::support::kernel_has("\\@currentcounter") {
         return;
     }
-    // the fix writes `\Cref` after a capital word and loads cleveref, which prints the word itself
     let (loads, calls): (Vec<String>, Vec<String>) =
         replacements(&found).into_iter().partition(|r| r.contains("usepackage"));
     assert_eq!(calls, [r"\Cref{sec:a}", r"\Cref{sec:a}", r"\Cref{eq:x}", r"\Cref{app:b}"], "{found:?}");
     assert!(loads.len() == 4 && loads.iter().all(|l| l.contains(r"\usepackage{cleveref}")), "{loads:?}");
-    // `Table 9`: the document labels no table, so nothing could be referred to.
     assert_eq!(found.len(), 4, "{found:?}");
 }
 
@@ -68,10 +60,8 @@ fn a_typed_number_becomes_a_cleveref_reference() {
     if !crate::support::installed() {
         return;
     }
-    // with hyperref loaded, cleveref still names the figure: loaded after it
     let calls: Vec<String> = replacements(&found).into_iter().filter(|r| !r.contains("usepackage")).collect();
     assert_eq!(calls, [r"\Cref{fig:f}"], "{found:?}");
-    // No label prints 4: the finding asks for one.
     assert_eq!(found.len(), 2, "{found:?}");
 }
 
@@ -119,7 +109,6 @@ fn a_space_before_a_wrapper_of_ref_is_reported() {
 
 const TASK: &str = "\\usepackage{amsthm}\n\\usepackage{cleveref}\n\\newcounter{task}\n\\newtheorem{claim}{Claim}\n";
 
-/// The `undefined-cref-format` findings: severity, line and fix edits.
 fn cref_findings(name: &str, preamble: &str, text: &str) -> Vec<(String, u64, Vec<String>)> {
     let body = format!(
         "{TASK}{preamble}\\begin{{document}}\n\\refstepcounter{{task}}\\label{{t:a}}\n\
@@ -136,7 +125,6 @@ fn cref_findings(name: &str, preamble: &str, text: &str) -> Vec<(String, u64, Ve
         .collect()
 }
 
-/// The line `text` starts on in [`cref_findings`]'s document.
 fn text_line(preamble: &str) -> u64 {
     // + 6: `\begin{document}`, the four label lines of [`cref_findings`], then `text`
     (format!("\\documentclass{{article}}\n{TASK}{preamble}").lines().count() + 6) as u64
@@ -148,19 +136,16 @@ fn a_reference_to_an_unnamed_counter_asks_for_crefname_once() {
     if !crate::support::installed() {
         return;
     }
-    // a line of its own at the next line's start ([`satex::linter::fix::Edits::insert_after_load`])
     let fix = vec!["\\crefname{task}{task}{tasks}\n".to_string()];
     assert_eq!(found, [("warning".to_string(), text_line(""), fix)]);
 }
 
 #[test]
 fn a_theorem_range_without_crefname_asks_for_it() {
-    // cleveref names a theorem from its heading, but makes no range format.
     let found = cref_findings("cref-claim", "", "See \\cref{c:a}.\n\\crefrange{c:a}{c:b}.");
     if !crate::support::installed() {
         return;
     }
-    // a line of its own at the next line's start ([`satex::linter::fix::Edits::insert_after_load`])
     let fix = vec!["\\crefname{claim}{claim}{claims}\n".to_string()];
     assert_eq!(found, [("warning".to_string(), text_line("") + 1, fix)]);
 }
@@ -188,7 +173,6 @@ fn a_name_given_on_some_paths_only_is_never_a_warning() {
     assert!(found.iter().all(|f| f.0 == "hint"), "{found:?}");
 }
 
-/// The edits of `hand-written-reference` on a document with these lists.
 fn item_fixes(name: &str, preamble: &str, lists: &str, text: &str) -> Vec<String> {
     let body = format!("{preamble}\\begin{{document}}\n{lists}\n{text}\n\\end{{document}}\n");
     replacements(&records(name, &body, "", "hand-written-reference"))
@@ -225,9 +209,6 @@ fn a_label_format_gives_its_own_word() {
     assert_eq!(found, [r"\label{item:step2}", r"\ref{item:step2}"]);
 }
 
-/// A robust hard space in the item's number (`\protect\nobreakspace␣` after
-/// `\protected@edef`, what `~` leaves before LaTeX made it `\protected`) prints as `~` does.
-/// Bug: on TeX Live 2022 the label read `Stepprotectnobreakspace 2`, so no word was found.
 #[test]
 fn a_robust_hard_space_in_the_label_is_a_space() {
     let preamble = "\\renewcommand\\theenumi{Step\\nobreakspace\\arabic{enumi}}\n";
@@ -258,8 +239,6 @@ fn a_number_no_item_prints_or_an_item_with_its_own_label_is_left_alone() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// An index finds the one label printing a typed mention's number, so mentions cost no scan
-/// of every label. Bug: that scan per mention made the rule quadratic (12000 mentions, 25 s).
 #[test]
 fn many_typed_numbers_each_find_their_own_target() {
     const N: usize = 30;
@@ -303,8 +282,6 @@ fn an_et_al_author_becomes_the_citation_of_the_loaded_package() {
     assert_eq!(replacements(&biblatex), [r"\textcite{lps20}"], "{biblatex:?}");
 }
 
-/// A cite in a caption after a non-ASCII word: the author check sliced the line before checking for the
-/// backslash, split the `ä`, and panicked, so a thesis lost every finding, its missing-file one too.
 #[test]
 fn a_cite_after_a_non_ascii_word_in_a_caption_does_not_stop_the_lint() {
     let body = "\\usepackage[T1]{fontenc}\n\\usepackage[backend=bibtex]{biblatex}\n\\addbibresource{refs.bib}\n\\begin{document}\n\
@@ -334,13 +311,9 @@ fn et_al_spelled_another_way_is_fixed() {
         return;
     }
     assert_eq!(replacements(&found), ["et al.", "et al.", "et~al.", "et al."], "{found:?}");
-    // `[3]` gets a hint without an edit.
     assert_eq!(found.len(), 5, "{found:?}");
 }
 
-/// A lint judges what the run made. `et~al\adddot` is a style's way to print the
-/// period, so the run reads `et al.`, and a definition's body is no prose at all. Bug pinned:
-/// the source text `et~al` was judged and its fix would have doubled the dot.
 #[test]
 fn et_al_whose_period_a_macro_makes_or_that_is_a_definition_is_not_reported() {
     let body = "\\newcommand\\adddot{.}\n\\def\\andothers{et~al\\adddot}\n\\begin{document}\nBy Foo et~al\\adddot{} and \\andothers{} here.\n\\end{document}\n";
@@ -366,8 +339,6 @@ fn et_al_before_a_lowercase_word_wants_a_word_space_unless_frenchspacing() {
     assert!(french.is_empty(), "{french:?}");
 }
 
-/// `\citeauthor` and `\textcite` print words of the sentence, a name: a line
-/// may break before them, so no tie is asked for. A bare `\cite` still gets one.
 #[test]
 fn no_tie_before_a_citation_that_prints_a_name() {
     let body = "\\usepackage{biblatex}\n\\addbibresource{refs.bib}\n\\begin{document}\n\
@@ -381,8 +352,6 @@ fn no_tie_before_a_citation_that_prints_a_name() {
     assert_eq!(replacements(&found), ["~"]);
 }
 
-/// biber predefines the month constants as BibTeX's styles do; with biblatex
-/// the `.aux` names `biblatex.bst`, which defines none, so `jun` was reported.
 #[test]
 fn biblatex_knows_the_month_constants() {
     let bib = "@article{koop17, author = {A. Koop}, title = {T}, journal = {J}, year = {2017}, month = jun}\n";
@@ -391,12 +360,6 @@ fn biblatex_knows_the_month_constants() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Cleveref's `\\cref` reads the name `\\r@⟨key⟩@cref` its `\\label` declared, from the same
-/// document key, so the read is a use of that key with or without hyperref, for every form (`\\Cref`,
-/// `\\crefrange`, `\\labelcref`, lists). Soundness: `unused-label` must never call a used label unused,
-/// since its fix deletes the label. Bug pinned: without hyperref the package-made suffix `@cref` was
-/// folded into the key, and a list `f,g` was one part, so no read matched and S050 fired on referenced
-/// labels.
 #[test]
 fn a_label_used_only_by_cleveref_is_not_unused() {
     let keys = ["a", "b", "c", "d", "e", "f", "g"];
@@ -411,9 +374,6 @@ fn a_label_used_only_by_cleveref_is_not_unused() {
     }
 }
 
-/// A command that looks ahead (`\\futurelet`) before it cites is one call per place, so each
-/// place is a citation. Bug pinned: the command run after the look counted as one read, so two calls
-/// looked like one and the second citation was missing (user 2026-12-15, a footnote-citation command).
 #[test]
 fn a_command_that_looks_ahead_cites_at_each_call() {
     if !crate::support::installed() {
@@ -436,12 +396,6 @@ fn a_command_that_looks_ahead_cites_at_each_call() {
     assert_eq!(cites, calls, "{line}");
 }
 
-/// `\label` records `\@currentlabel`, which a float empties until its `\caption`, so a
-/// `\label` before the caption gets an empty number: `\ref` prints nothing, and the label is of no
-/// kind, whatever counter a previous float stepped. Checked over figure and table, alone or after
-/// another float, with and without hyperref, against a `\label` after the caption and one only
-/// `\pageref` reads. Bug pinned: satex said nothing about the empty `\ref`, and after a table it
-/// claimed `Figure~\ref{fig:a}` named a table.
 #[test]
 fn a_label_before_the_caption_has_no_number() {
     let mut n = 0;
@@ -470,11 +424,6 @@ fn a_label_before_the_caption_has_no_number() {
     }
 }
 
-/// `\label` takes the number of the last `\refstepcounter` of its group, so beside a thing numbered
-/// elsewhere it records the section's, and TeX says nothing (latex.ltx, `\@currentlabel`: local, where hyperref's
-/// anchor is global). Each row stands after `\section{A}\section{B}`, `!` marks one that is right. Read off the
-/// `.aux` of pdflatex: the wrong ones have the number 2. Bug pinned: only an empty number was reported, and after
-/// `\end{figure}` the label counted as the figure's.
 #[test]
 fn a_label_that_records_the_number_of_another_thing() {
     if !crate::support::kernel_has("\\@currentcounter") {
@@ -486,7 +435,6 @@ fn a_label_that_records_the_number_of_another_thing() {
         ("!after the caption", "\\begin{figure}\\caption{C}\\label{x}\\end{figure}", "Figure~\\ref{x}", ""),
         ("!in the caption", "\\begin{figure}\\caption{C\\label{x}}\\end{figure}", "Figure~\\ref{x}", ""),
         ("after the float", "\\begin{figure}\\caption{C}\\end{figure}\n\\label{x}", "Figure~\\ref{x}", "of the figure"),
-        // the author says which number is meant, and typed text between them breaks the tie
         ("!meant", "\\begin{figure}\\caption{C}\\end{figure}\n\\label{x}", "Section~\\ref{x}", ""),
         ("!text between", "\\begin{figure}\\caption{C}\\end{figure}\nText.\\label{x}", "\\ref{x}", ""),
         ("after a theorem", "\\begin{lem}T\\end{lem}\\label{x}", "Lemma~\\ref{x}", "of the lem"),
@@ -502,7 +450,6 @@ fn a_label_that_records_the_number_of_another_thing() {
         ("!a tagged formula", "\\begin{equation*}y\\tag{2}\\label{x}\\end{equation*}", "\\eqref{x}", ""),
         ("!inside a row", "\\begin{align}\\begin{split}y&=z\\label{x}\\end{split}\\end{align}", "\\eqref{x}", ""),
         ("a starred heading", "\\section*{P}\\label{x}", "Section~\\ref{x}", "of the starred heading"),
-        // `see 2` for a part of section 2 is what the author can have wanted
         ("!a starred part", "\\subsection*{P}\\label{x}", "Section~\\ref{x}", ""),
         ("!a text of its own", "\\makeatletter\\def\\@currentlabel{H}\\makeatother\\label{x}", "\\ref{x}", ""),
         ("!only the page", caption, "page~\\pageref{x}", ""),
@@ -522,7 +469,6 @@ fn a_label_that_records_the_number_of_another_thing() {
                 None => {
                     let right = said.len() == 1 && said[0].contains("of a section") && said[0].contains(thing);
                     assert!(right && said[0].contains("`2`"), "{case} {package:?}: {said:#?}");
-                    // one finding for the cause, none for the word the reference has right
                     let mismatch = records(&name, &body, "", "reference-name-mismatch");
                     assert!(mismatch.is_empty(), "{case} {package:?}: {mismatch:#?}");
                 }
@@ -531,9 +477,6 @@ fn a_label_that_records_the_number_of_another_thing() {
     }
 }
 
-/// A macro that puts its `\label` before its `\caption` is wrong once, in its body, however often it is
-/// called and whatever key each call gives. Bug pinned: the key's text took the place of the body's `\label`, so each
-/// call was a finding.
 #[test]
 fn a_label_before_the_caption_in_a_macro_is_said_in_the_macro() {
     let body = "\\newcommand\\fig[2]{\\begin{figure}\\label{#2}\\caption{#1}\\end{figure}}\n\\begin{document}\n\
@@ -546,8 +489,6 @@ fn a_label_before_the_caption_in_a_macro_is_said_in_the_macro() {
     }
 }
 
-/// Beamer reads a frame as an argument, so what its figure steps stands at the frame's `\begin`, right
-/// before the frame's own label. Doubt pinned: that label is no label "after the figure".
 #[test]
 fn a_label_that_opens_a_frame_stands_after_nothing() {
     let body = "\\begin{document}\n\\section{A}\n\\begin{frame}{T}\\label{x}\n\\begin{figure}\\caption{C}\\label{y}\\end{figure}\n\
@@ -563,8 +504,6 @@ fn a_label_that_opens_a_frame_stands_after_nothing() {
     assert!(said.is_empty(), "{said:#?}");
 }
 
-/// The caption package puts a command in the place of the number until `\caption` runs, so `\ref` prints
-/// `??` (caption.sty, `\caption@undefinedlabel`). Bug pinned: the record was no empty text, so nothing was said.
 #[test]
 fn a_label_before_the_caption_under_the_caption_package() {
     let body = "\\usepackage{caption}\n\\begin{document}\n\\section{A}\n\\begin{figure}\\label{x}\\caption{C}\\end{figure}\n\
@@ -574,11 +513,6 @@ fn a_label_before_the_caption_under_the_caption_package() {
     }
 }
 
-/// A reference's finding says what the run did with the typed `\label`. amsmath drops
-/// one in `align*`, so the reference is undefined, and the reason is what the run defines, not
-/// what the text holds. `gather*` keeps it with an empty number, so `\eqref` prints `()`. Bug
-/// pinned: the first said "no `\label{eq:a}` anywhere in the document" beside the typed label,
-/// the second said nothing.
 #[test]
 fn a_label_in_a_starred_display_is_said_for_what_it_is() {
     for (env, code, said) in
@@ -596,11 +530,6 @@ fn a_label_in_a_starred_display_is_said_for_what_it_is() {
     }
 }
 
-/// `Appendix~\ref{x}` is right only for a unit numbered after the body restyled its
-/// numbers (`\appendix`, the `appendices` environment), which the run records at each label.
-/// Checked for article and book, the kernel's `\appendix` and the appendix package, with and
-/// without cleveref: the unit before is a mismatch, the unit after is not. Bug pinned:
-/// `Appendix~\ref{sec:intro}` for section 1 was accepted, though it prints "Appendix 1".
 #[test]
 fn appendix_names_only_a_unit_after_the_appendix() {
     let mut n = 0;
@@ -625,7 +554,6 @@ fn appendix_names_only_a_unit_after_the_appendix() {
     }
 }
 
-/// The keys `code` names, one per finding, sorted.
 fn keys(name: &str, body: &str, code: &str) -> Vec<String> {
     let mut out: Vec<String> =
         records(name, body, "", code).iter().filter_map(|r| r["name"].as_str().map(str::to_string)).collect();
@@ -633,8 +561,6 @@ fn keys(name: &str, body: &str, code: &str) -> Vec<String> {
     out
 }
 
-/// `\cref{a,b}` reads each key: pdflatex warns about every undefined one, the first as well
-/// as the last. All stand at one call, so one finding there names each.
 #[test]
 fn every_undefined_key_of_a_cref_list_is_reported() {
     let body = "\\usepackage{cleveref}\n\\begin{document}\n\\section{A}\\label{sec:a}\n\
@@ -649,8 +575,6 @@ fn every_undefined_key_of_a_cref_list_is_reported() {
     assert!(said.iter().any(|m| m.contains("`sec:z`") && !m.contains("`sec:a`")), "{said:?}");
 }
 
-/// `\hyperref[key]{text}` reads `\r@key` like `\ref` does, so a key no label defines is a
-/// reference to nothing (hyperref warns `Hyper reference ... undefined`), with labels or none.
 #[test]
 fn a_hyperref_to_an_undefined_label_is_reported() {
     if !crate::support::installed() {
@@ -664,8 +588,6 @@ fn a_hyperref_to_an_undefined_label_is_reported() {
     }
 }
 
-/// A `\label` in a saved box writes its `\newlabel` each time the box is shipped: a box used
-/// twice defines the label twice, and LaTeX warns that it is multiply defined.
 #[test]
 fn a_label_in_a_box_used_twice_is_defined_twice() {
     let body = "\\newsavebox{\\bx}\n\\begin{document}\n\\sbox{\\bx}{\\refstepcounter{section}\\label{lorem}ipsum}\n\
@@ -676,9 +598,6 @@ fn a_label_in_a_box_used_twice_is_defined_twice() {
     assert_eq!(keys("box-label", body, "duplicate-label"), ["lorem"]);
 }
 
-/// A float's page is shipped once, so its `\label` is written once, where it stands. Bug pinned: LaTeX looks
-/// for marks in a copy of each page (`\__mark_update_singlecol_structures:`). Where a box's writes went to whichever use
-/// came first, that copy took them, and the page itself wrote a second label at the `\end{document}`.
 #[test]
 fn a_label_in_a_float_is_defined_once() {
     if !crate::support::installed() {

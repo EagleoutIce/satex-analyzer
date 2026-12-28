@@ -4,8 +4,6 @@ use serde_json::{Value as Json, json};
 
 use crate::engine::tex::Span;
 
-/// A place in a file: 1-based line, and 1-based column counted in characters,
-/// as every [`Span`] counts them.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, PartialOrd, Ord, Hash)]
 pub struct Pos {
     pub line: u32,
@@ -22,7 +20,6 @@ impl Pos {
     }
 }
 
-/// Replaces the text from `start` up to, not including, `end`. An insertion has `start == end`; a deletion has an empty `replacement`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Edit {
     pub path: String,
@@ -55,29 +52,22 @@ impl Edit {
     }
 }
 
-/// A file's text with its line starts, for moving between [`Pos`]itions,
-/// byte offsets and the UTF-16 columns editors count in.
 pub struct Text {
     body: String,
     starts: Vec<usize>,
-    /// The body as the engine reads it, recoded once per encoding, with each line's first character.
     chars: std::cell::RefCell<Option<Recoded>>,
-    /// What was read of it since [`Text::take_read`].
     read: std::rc::Rc<Reads>,
 }
 
-/// The lines of a [`Text`] read, a bit each, or all of it: every way to its characters marks them, so what a
-/// rule's answer hangs on is known without its saying so. A line's number is a place, its text is a read.
+/// The lines of a [`Text`] that were read, so that what a rule's answer hangs on is known.
 #[derive(Default)]
 pub struct Reads {
     lines: std::cell::RefCell<Vec<u64>>,
     whole: std::cell::Cell<bool>,
-    /// Whether the number of lines was asked for.
     count: std::cell::Cell<bool>,
 }
 
 impl Reads {
-    /// `from..=to` were read.
     pub fn mark(&self, from: u32, to: u32) {
         let mut lines = self.lines.borrow_mut();
         for line in from..=to {
@@ -103,26 +93,18 @@ impl Reads {
     }
 }
 
-/// What one input character is: one byte, or one UTF-8 character.
-/// `Engine::encoding` picks it, and `crate::engine::source` holds the run's choice.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Encoding {
-    /// Every byte is its own character, code 0..=255.
     Bytes,
     #[default]
     Utf8,
-    /// UTF-8 characters by LuaTeX's rules.
     Lua,
-    /// upTeX: a character is a kanji token, or its UTF-8 bytes where its `\kcatcode` is 15.
     Uptex,
-    /// pTeX: the same for the characters of JIS X 0208, whose codes are EUC-JP. All others are bytes.
     Euc,
 }
 
 type Recoded = (Encoding, std::rc::Rc<[char]>, Vec<usize>);
 
-/// One line's columns ([`Text::columns`]): a view into the recoded body, so
-/// asking for a line costs no copy of it.
 pub struct Columns {
     chars: std::rc::Rc<[char]>,
     range: std::ops::Range<usize>,
@@ -152,7 +134,6 @@ impl Text {
         &self.body
     }
 
-    /// What was read since the last call.
     pub fn take_read(&self) -> Reads {
         Reads {
             lines: self.read.lines.take().into(),
@@ -161,7 +142,6 @@ impl Text {
         }
     }
 
-    /// Whether whoever read `reads` of this text reads the same in `other`. Asking reads nothing.
     pub fn reads_alike(&self, other: &Text, reads: &Reads) -> bool {
         if self.body == other.body {
             return true;
@@ -186,13 +166,12 @@ impl Text {
         Some((start, end))
     }
 
-    /// The line without its end-of-line character.
     pub fn line(&self, line: u32) -> &str {
         self.line_range(line).map_or("", |(start, end)| &self.body[start..end])
     }
 
-    /// The line as the engine reads it, one `char` per column: under an 8-bit engine, each byte
-    /// ([`crate::engine::source`]). Index it by a [`Pos`]'s column, never by [`Self::line`]'s characters.
+    /// The line as the engine reads it: under an 8-bit engine one `char` per byte. Index it by a
+    /// [`Pos`]'s column, never by [`Self::line`]'s characters.
     pub fn columns(&self, line: u32) -> Columns {
         self.read.mark(line, line);
         let (chars, firsts) = self.recoded();
@@ -203,7 +182,6 @@ impl Text {
         Columns { chars, range }
     }
 
-    /// The body recoded once per encoding, with each line's first character.
     fn recoded(&self) -> (std::rc::Rc<[char]>, std::cell::Ref<'_, [usize]>) {
         let encoding = crate::engine::source::encoding();
         if self.chars.borrow().as_ref().is_none_or(|c| c.0 != encoding) {
@@ -231,8 +209,6 @@ impl Text {
         }
     }
 
-    /// The characters the engine reads, shared, and the index of `pos` in them, as
-    /// [`crate::engine::source::recode`] reads the body from `pos` on. Whoever reads on marks the lines it reads.
     pub fn chars_at(&self, pos: Pos) -> Option<(std::rc::Rc<[char]>, usize, std::rc::Rc<Reads>)> {
         let (start, offset) = (*self.starts.get(pos.line.checked_sub(1)? as usize)?, self.offset(pos)?);
         let encoding = crate::engine::source::encoding();
@@ -264,22 +240,17 @@ impl Text {
         })
     }
 
-    /// The position as the Language Server Protocol counts it: 0-based line,
-    /// and the column in UTF-16 code units.
     pub fn utf16(&self, pos: Pos) -> Option<(u32, u32)> {
         let (start, _) = self.line_range(pos.line)?;
         let offset = self.offset(pos)?;
         Some((pos.line - 1, self.body[start..offset].encode_utf16().count() as u32))
     }
 
-    /// The column of `pos` (1-based) in code points, as editors, GitHub and SARIF's `unicodeCodePoints`
-    /// count it. Under an 8-bit engine a satex column counts bytes.
     pub fn code_point_col(&self, pos: Pos) -> Option<u32> {
         let (start, _) = self.line_range(pos.line)?;
         Some(self.body[start..self.offset(pos)?].chars().count() as u32 + 1)
     }
 
-    /// The satex column of an LSP column (UTF-16 code units) on `line`.
     pub fn from_utf16(&self, line: u32, utf16: u32) -> u32 {
         let text = self.line(line);
         let mut units = 0u32;
@@ -297,7 +268,7 @@ impl Text {
 mod tests {
     use super::{Pos, Text};
 
-    /// Bug: a rule that looked at one line ran again for an edit of any other.
+    /// A rule that looked at one line must not run again for an edit of another.
     #[test]
     fn a_text_knows_what_was_read_of_it() {
         let text = Text::new("a\nb\nc\nd".to_string());
@@ -325,8 +296,7 @@ mod tests {
         }
     }
 
-    /// `columns` is a view into the body recoded once: each line, including empty ones and a last
-    /// one without its newline, reads as the line itself. Pins the per-call copy that made lints quadratic in line length.
+    /// A copy per call made lints quadratic in line length.
     #[test]
     fn columns_view_each_line() {
         let text = Text::new("a\\relax b\n\nü x\nlast".to_string());

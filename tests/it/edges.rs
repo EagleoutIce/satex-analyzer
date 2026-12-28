@@ -1,17 +1,14 @@
-//! Rare corners of TeX's semantics. Each case was run through pdflatex first: the values and the
-//! errors are what TeX printed.
+//! Each case was run through pdflatex first: the values and the errors are what TeX printed.
 
 use crate::support::{analyze_latex, installed};
 use satex::analysis::machine::Analysis;
 use satex::engine::builtins::OccKind;
 
-/// What `\typeout`, `\message` and `\write` printed as `@name=value`, in order.
 fn printed(analysis: &Analysis) -> Vec<&str> {
     let messages = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message);
     messages.filter_map(|o| o.key.strip_prefix('@')).collect()
 }
 
-/// The errors TeX raises in the document's own lines, as `satex lint` words them.
 fn errors(analysis: &Analysis) -> Vec<String> {
     let found = satex::linter::lint(analysis);
     let raised = found.iter().filter(|r| r["code"] == "raised-error");
@@ -22,8 +19,7 @@ fn run(body: &str) -> Analysis {
     analyze_latex(&format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"))
 }
 
-/// A global assignment is the value every open group returns to (tex.web §§ 279, 283),
-/// so a later local set is undone to it, not to the value before the group. Category codes follow suit.
+/// tex.web §§ 279, 283
 #[test]
 fn a_global_value_outlives_the_local_one_after_it() {
     if !installed() {
@@ -38,8 +34,7 @@ fn a_global_value_outlives_the_local_one_after_it() {
     assert_eq!(printed(&analysis), ["A=13", "B=11", "C=7", "D=8", "E=8.0pt", "F=12"]);
 }
 
-/// TeX prints a token list as text (tex.web § 292): a name that does not expand keeps
-/// its backslash and a space, braces stay, and `#` is doubled.
+/// tex.web § 292
 #[test]
 fn written_text_shows_its_tokens() {
     if !installed() {
@@ -57,9 +52,7 @@ fn written_text_shows_its_tokens() {
     assert_eq!(printed(&analysis), shown);
 }
 
-/// `\noexpand` makes the next token read as `\relax` once (tex.web § 358), also where
-/// `\the` and `\csname` look for something to expand. Expanding it there again looped for ever, so
-/// `\the\c@page` without `\makeatletter` (`\c` is an accent) was reported as "never returns".
+/// tex.web § 358
 #[test]
 fn a_protected_name_is_not_expanded_by_the_or_csname() {
     if !installed() {
@@ -74,9 +67,6 @@ fn a_protected_name_is_not_expanded_by_the_or_csname() {
     assert!(raised.iter().any(|e| e.contains("Missing \\endcsname")), "{raised:?}");
 }
 
-/// TeX goes on after each error, so a silent run hides a broken build. One line per
-/// error, each raised by pdflatex. `\message` shows it went on: `\typeout` writes to stream 0,
-/// which the bad `\openout` opens.
 #[test]
 fn rare_errors_are_raised() {
     if !installed() {
@@ -100,8 +90,7 @@ fn rare_errors_are_raised() {
     }
 }
 
-/// A `\write` text is expanded in no mode (tex.web § 1370), so it cannot see the current
-/// list. `\message` expands in place and does.
+/// tex.web § 1370: a `\write` text is expanded in no mode.
 #[test]
 fn a_write_sees_no_list() {
     if !installed() {
@@ -112,8 +101,7 @@ fn a_write_sees_no_list() {
     assert_eq!(printed(&analysis), ["A=0", "B=7", "C=0.0pt", "D=3.0pt"]);
 }
 
-/// An alignment tells its own `&` from one inside braces by counting them (tex.web § 785).
-/// A `\write` in a cell expands between braces of its own, so the count after it is the one before.
+/// tex.web § 785
 #[test]
 fn a_write_in_a_cell_leaves_the_alignment_its_tabs() {
     if !installed() {
@@ -125,8 +113,7 @@ fn a_write_in_a_cell_leaves_the_alignment_its_tabs() {
     assert!(errors(&analysis).is_empty(), "{:?}", errors(&analysis));
 }
 
-/// A prefix belongs to the next command alone (tex.web § 1211). One left over after a
-/// command that has no use for it (`\pdfpageresources`) blamed the character behind it.
+/// tex.web § 1211
 #[test]
 fn a_prefix_ends_with_its_command() {
     if !installed() {
@@ -141,9 +128,7 @@ fn a_prefix_ends_with_its_command() {
     }
 }
 
-/// TeX reads every number with one procedure and goes on with 0 past its range
-/// (tex.web §§ 433-437). Commands that checked alone, or not at all, missed the error and used
-/// a register no document can name.
+/// tex.web §§ 433-437
 #[test]
 fn every_command_checks_its_number() {
     if !installed() {
@@ -182,8 +167,7 @@ fn every_command_checks_its_number() {
     assert_eq!(errors(&analysis).iter().filter(|e| e.contains("Bad ")).count(), 9, "{:?}", errors(&analysis));
 }
 
-/// Without a relation TeX compares by `=` and says so (tex.web § 503). The branch was
-/// decided alike, so only the missing error gave the broken `\ifnum` away.
+/// tex.web § 503
 #[test]
 fn a_missing_relation_is_an_error() {
     if !installed() {
@@ -197,8 +181,7 @@ fn a_missing_relation_is_an_error() {
     assert!(matches!(missing[..], [a, b] if a.contains("\\ifnum") && b.contains("\\ifdim")), "{raised:?}");
 }
 
-/// Only the font loaded last grows by a `\fontdimen` past its end (tex.web § 580). On
-/// any other the write is lost, and both the write and a read say so.
+/// tex.web § 580
 #[test]
 fn a_fontdimen_past_the_end_is_an_error() {
     if !installed() {
@@ -215,8 +198,7 @@ fn a_fontdimen_past_the_end_is_an_error() {
     assert_eq!(said(&lost, 7), 2, "{:?}", errors(&lost));
 }
 
-/// A `\cr` inside braces of its cell first gets the missing `}`. Farther in, or outside
-/// any alignment, it is dropped (tex.web §§ 1127-1128). It was obeyed or ignored silently.
+/// tex.web §§ 1127-1128
 #[test]
 fn a_cr_out_of_place_is_an_error() {
     if !installed() {
@@ -230,13 +212,11 @@ fn a_cr_out_of_place_is_an_error() {
         (r"\hbox{a\cr b}", &inserted[1..2], "10.55559pt"),
         (r"\hbox{a\crcr b\span}", &["Misplaced \\crcr", "Misplaced \\span"][..], "10.55559pt"),
         (r"\vbox{\halign{#&#\cr {a}&\hbox{b}\cr}}", &[][..], "10.55559pt"),
-        // The cell's first token is its brace: read before the count began, it hid the `\cr`.
         (r"\vbox{\halign{#\cr {a}\cr {b}\cr}}", &[][..], "5.55557pt"),
-        // in the `v` part the count is far off (§ 791), so what its macros bring ends no cell: it ended this one again
-        // and again, up to the hundredth error
+        // tex.web § 791: in the `v` part what macros bring ends no cell.
         (r"\vbox{\def\|{\cr}\halign{#\|[]\cr A\cr}}", &inserted[1..2], "13.05559pt"),
         (r"\vbox{\def\|{\span}\halign{#\|[]\cr A\cr}}", &["Misplaced \\span"][..], "13.05559pt"),
-        // a name `\let` to a space is a space before a cell (§ 785), so `\omit` still opens it
+        // tex.web § 785: a name `\let` to a space is a space before a cell, so `\omit` still opens it.
         (r"\vbox{\def\|{\let\sp= }\| \halign{#\cr \sp\omit b\cr}}", &[][..], "5.55557pt"),
     ] {
         let analysis = run(&format!("\\setbox0{line}\\message{{@Z=\\the\\wd0}}"));
@@ -247,9 +227,7 @@ fn a_cr_out_of_place_is_an_error() {
     }
 }
 
-/// A cell is a restricted horizontal list (tex.web § 787) whatever stands around its alignment, so math
-/// material in it lacks a `$` unless the cell's template opened one. What a cell leaves open is closed before its end
-/// (§§ 1046, 1131 `do_endv`). No cell was checked at all, and a row after an open formula lost its templates.
+/// tex.web § 787
 #[test]
 fn math_material_in_a_cell_needs_its_dollar() {
     if !installed() {
@@ -267,7 +245,6 @@ fn math_material_in_a_cell_needs_its_dollar() {
         (r"\vbox{\halign{#&#\cr \begingroup a&b\cr c\cr}}", &["Missing \\endgroup inserted"][..]),
         (r"\vbox{\halign{#\cr $\left(a\cr b\cr}}", &[script[1], "Missing \\right."][..]),
         (r"\begin{tabular}{l}x_y\\ $z_1$\end{tabular}", &latex[..]),
-        // formulas by the template, by a nested alignment's and inside a box of a cell
         (r"\vbox{\halign{$#$\cr a_b\cr \hbox{$a_b$}\cr}}", &[][..]),
         (r"\vbox{\halign{#\cr \vbox{\halign{$#$\cr a_b\cr}}\cr $a_b$\cr}}", &[][..]),
         (r"$\begin{array}{l}a_1\\ \mbox{b}\end{array}$", &[][..]),

@@ -1,10 +1,5 @@
-//! The distribution's package manager: whether a file the search could not find is one this
-//! distribution could install, which package ships it, and the command that installs it.
-//!
-//! `tlmgr info` and `tlmgr search --global` read the repository's package database, not the local one
-//! (TeX Live manual, `tlmgr`), so both reach the network. Nothing here runs unless `plugins.packages` is
-//! on or the user asked for an install. Every answer is cached against the manager's own stamp, as
-//! [`crate::caches::distribution::probed`] caches a locator's.
+//! Whether the distribution could install a missing file, and by which command. `tlmgr info` and `search --global`
+//! reach the network, so nothing runs unless `plugins.packages` is on or an install was asked for.
 
 use crate::util::ends::Ends as _;
 use std::path::{Path, PathBuf};
@@ -16,34 +11,23 @@ use crate::engine::tex::Span;
 use crate::plugins::{Platform, Provider};
 use crate::project::config::Config;
 
-/// A "no" answer, cached: [`crate::caches::distribution::probed`] keeps no empty answer and would ask
-/// again on every run.
+/// [`crate::caches::distribution::probed`] keeps no empty answer, so a "no" is cached as this.
 const NOTHING: &str = "-";
 
 named_enum! {
-    /// Why no question was put to a package manager.
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub enum Unasked {
-        /// `plugins.packages` is off, so no lint run reaches the network.
         Disabled => "plugins.packages is off",
-        /// No provider was detected, or its manager is not on PATH.
         NoManager => "no package manager on this machine",
-        /// Tectonic carries one bundle and takes what a document needs out of
-        /// it, so nothing is installable and nothing is missing.
         Bundled => "this distribution bundles every package",
-        /// MiKTeX lists packages but not which of them holds a file.
         NoFileSearch => "MiKTeX cannot be asked which package ships a file",
     }
 }
 
-/// What a manager answered about one file.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub enum Provided {
-    /// The distribution ships the file in this package.
     By(String),
-    /// The manager answered, and no package of this distribution has it.
     Nothing,
-    /// Nothing was asked.
     Unasked(Unasked),
 }
 
@@ -56,18 +40,14 @@ impl Provided {
     }
 }
 
-/// How one install run ended, as the manager itself reported it.
 #[derive(Clone, Debug)]
 pub struct Installed {
     pub command: Vec<String>,
     pub ok: bool,
     pub status: Option<i32>,
-    /// The manager's own output, stdout and stderr in the order they were
-    /// captured, so a failure is reported in its words rather than ours.
     pub message: String,
 }
 
-/// The package manager of the distribution a run resolved against.
 #[derive(Clone, Debug)]
 pub struct Manager {
     pub provider: Provider,
@@ -76,7 +56,6 @@ pub struct Manager {
 }
 
 impl Manager {
-    /// The manager a lint run may ask, honoring `plugins.packages`.
     pub fn enabled(cfg: &Config, provider: Option<Provider>) -> Result<Manager, Unasked> {
         if !cfg.plugins.packages {
             return Err(Unasked::Disabled);
@@ -84,8 +63,6 @@ impl Manager {
         Manager::requested(cfg, provider)
     }
 
-    /// The manager for a request the user made in so many words, `satex
-    /// install`, which is the consent `plugins.packages` stands for.
     pub fn requested(cfg: &Config, provider: Option<Provider>) -> Result<Manager, Unasked> {
         let provider = provider.ok_or(Unasked::NoManager)?;
         if provider == Provider::Tectonic {
@@ -103,10 +80,8 @@ impl Manager {
         self.program
     }
 
-    /// Whether `name` is a package this distribution could install.
     pub fn knows(&self, name: &str) -> bool {
         match self.provider {
-            // `tlmgr info` exits 0 either way and says so in its output (TeX Live manual, `info`).
             Provider::TexLive => {
                 let lines = self.ask(&format!("info-{}", slug(name)), &["info".into(), name.into()]);
                 lines.iter().any(|line| line.strip_prefix("package:").is_some_and(|rest| rest.trim() == name))
@@ -119,12 +94,8 @@ impl Manager {
         }
     }
 
-    /// Which package ships `file`, which a LaTeX package's own name often
-    /// does not give: `subcaption.sty` is in `caption`.
     pub fn provides(&self, file: &str) -> Provided {
         match self.provider {
-            // A leading slash anchors the match at a path component, so
-            // `/tikz.sty` does not also match `mytikz.sty`.
             Provider::TexLive => {
                 let pattern = format!("/{file}");
                 let lines = self.ask(
@@ -136,8 +107,6 @@ impl Manager {
                     None => Provided::Nothing,
                 }
             }
-            // MiKTeX has no file search: a package named after the file is all that can be asked, and its
-            // absence says nothing about who ships the file.
             Provider::MikTeX => {
                 let stem = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or(file);
                 if self.knows(stem) { Provided::By(stem.to_string()) } else { Provided::Unasked(Unasked::NoFileSearch) }
@@ -146,9 +115,6 @@ impl Manager {
         }
     }
 
-    /// The command that installs `packages`, in user mode when the
-    /// installation's own tree cannot be written (TeX Live manual,
-    /// `--usermode`).
     pub fn install_command(&self, packages: &[String], usermode: bool) -> Vec<String> {
         let mut command = vec![self.program.to_string()];
         match self.provider {
@@ -168,8 +134,6 @@ impl Manager {
         command
     }
 
-    /// The same command for the user to run with the rights satex will not
-    /// take: satex never elevates by itself.
     pub fn elevated(&self, packages: &[String], platform: Platform) -> String {
         let command = shell(&self.install_command(packages, false));
         match platform {
@@ -178,7 +142,6 @@ impl Manager {
         }
     }
 
-    /// Run the install and report what the manager said.
     pub fn install(&self, packages: &[String], usermode: bool) -> Installed {
         let command = self.install_command(packages, usermode);
         let output = std::process::Command::new(&command[0]).args(&command[1..]).output();
@@ -197,7 +160,6 @@ impl Manager {
         }
     }
 
-    /// Run the manager, or hand back the answer a previous run cached.
     fn ask(&self, topic: &str, args: &[String]) -> Vec<String> {
         let program = self.program;
         let answer = crate::caches::distribution::probed(program, topic, self.cache.as_deref(), || {
@@ -215,34 +177,25 @@ impl Manager {
     }
 }
 
-/// A package or class the run looked for and did not find.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Missing {
-    /// The file the search was for, with its extension: `caption.sty`.
     pub file: String,
-    /// The name the document wrote, for the message.
     pub name: String,
     pub span: Span,
 }
 
-/// The file a `\usepackage`, `\RequirePackage` or `\documentclass` looks
-/// for: the name it names plus the extension of its kind.
 pub fn file_of(name: &str, kind: LoadKind) -> Option<String> {
     let name = name.trim();
     let file = kind.file(name).filter(|_| !name.is_empty())?;
-    // a name that carries the ending already is the file's
     Some(if name.is_load_file() { name.to_string() } else { file })
 }
 
-/// The kernel's own error when `\IfFileExists` finds nothing (latex.ltx, `\@missingfileerror`), which is all
-/// a `\usepackage` of a missing package leaves behind: no `\input` reaches, so no load names the file.
 fn missing_file_error(text: &str) -> Option<String> {
     const MARKER: &str = "LaTeX Error: File `";
     let rest = &text[text.find(MARKER)? + MARKER.len()..];
     Some(rest[..rest.find("' not found")?].to_string())
 }
 
-/// Every package, class and, where LaTeX reports it, other file the run looked for and did not find.
 pub fn unresolved(analysis: &Analysis) -> Vec<Missing> {
     let mut out: Vec<Missing> = Vec::new();
     let mut add = |file: String, name: String, span: Span| {
@@ -260,20 +213,16 @@ pub fn unresolved(analysis: &Analysis) -> Vec<Missing> {
     }
     for occurrence in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Message) {
         let Some(file) = missing_file_error(&occurrence.key) else { continue };
-        // a package or class is named without its ending
         let name = file.load_stem().to_string();
         add(file, name, occurrence.span);
     }
     out
 }
 
-/// The files of the packages and classes the run looked for and did not find.
 pub fn lacking(analysis: &Analysis) -> Vec<String> {
     unresolved(analysis).into_iter().map(|missing| missing.file).filter(|file| file.is_load_file()).collect()
 }
 
-/// The package this distribution would install for a file the search could not find, while
-/// `plugins.packages` allows the question. `unresolved-file` skips what this answers for, so no load is reported twice.
 pub fn installable(analysis: &Analysis, file: &str) -> Option<String> {
     if analysis.distribution.indexed == 0 {
         return None;
@@ -282,22 +231,16 @@ pub fn installable(analysis: &Analysis, file: &str) -> Option<String> {
     manager.provides(file).package().map(str::to_string)
 }
 
-/// Whether this load names a file the distribution could install, which
-/// `uninstalled-package` reports instead of `unresolved-file`.
 pub fn installable_load(analysis: &Analysis, load: &crate::analysis::facts::Load) -> bool {
     load.status == LoadStatus::NotFound
         && file_of(&load.name, load.kind).is_some_and(|file| installable(analysis, &file).is_some())
 }
 
-/// Part of a cache file's name, so that one package's answer never lands in
-/// another's file.
 fn slug(name: &str) -> String {
     name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '.' { c } else { '_' }).collect()
 }
 
-/// `tlmgr search` prints `⟨package⟩:` and then the matching files, one per
-/// line and indented (TeX Live manual, `search`). A copy in a tree's `doc` or `source` folder is one TeX never
-/// searches (TDS 1.1, § 3.1): the package that holds it does not provide the file.
+/// tex.web § 3.1
 fn search_result(lines: &[String], file: &str) -> Option<String> {
     let wanted = format!("/{file}");
     let mut package: Option<&str> = None;
@@ -321,11 +264,8 @@ fn search_result(lines: &[String], file: &str) -> Option<String> {
     None
 }
 
-/// Whether the installation's own tree can be written, which decides between `tlmgr install` and
-/// `tlmgr --usermode install`. `None` when there is no tree to test.
 pub fn tree_writable(roots: &[PathBuf]) -> Option<bool> {
     let tree = main_tree(roots)?;
-    // Permission bits alone do not say whether this user may write: a file is made and removed again.
     let probe = tree.join(format!(".satex-write-probe-{}", std::process::id()));
     match std::fs::OpenOptions::new().write(true).create_new(true).open(&probe) {
         Ok(_) => {
@@ -336,7 +276,6 @@ pub fn tree_writable(roots: &[PathBuf]) -> Option<bool> {
     }
 }
 
-/// The tree an install writes into: the distribution's own, not the user's.
 fn main_tree(roots: &[PathBuf]) -> Option<&PathBuf> {
     roots
         .iter()
@@ -344,8 +283,6 @@ fn main_tree(roots: &[PathBuf]) -> Option<&PathBuf> {
         .or_else(|| roots.iter().find(|root| root.is_dir()))
 }
 
-/// A command as a user would type it: what a shell would read otherwise stands in double quotes, which `sh` and
-/// Windows' `cmd` both take, `\` before what `sh` still reads there.
 pub fn shell(command: &[String]) -> String {
     let plain = |c: char| c.is_alphanumeric() || "-_./=:,+@%".contains(c);
     let part = |part: &String| match part.chars().all(plain) && !part.is_empty() {
@@ -377,8 +314,6 @@ mod tests {
         assert_eq!(search_result(&lines, "caption.sty"), None);
     }
 
-    /// A package that ships a file among its documentation does not provide it, so installing it helps
-    /// nobody. Pins texlive-cz offered for a misspelled csquotes, whose manual has an example of that name.
     #[test]
     fn a_file_in_the_documentation_is_not_provided() {
         let lines = |found: &[&str]| found.iter().map(|l| l.to_string()).collect::<Vec<_>>();
@@ -388,8 +323,6 @@ mod tests {
         assert_eq!(search_result(&lines(&both), "quote.sty").as_deref(), Some("quote"));
     }
 
-    /// A command shown to be typed must reach the program as it was meant. Pins a dump command whose job
-    /// name lost all behind its space (`-jobname=fig 1`).
     #[test]
     fn a_shown_command_reaches_the_program_as_meant() {
         let shown = |parts: &[&str]| shell(&parts.iter().map(|p| p.to_string()).collect::<Vec<_>>());

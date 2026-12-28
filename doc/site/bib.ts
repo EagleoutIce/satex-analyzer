@@ -1,30 +1,19 @@
-// The bibliography manager (crates/editor/src/lsp/plugins/bibliography.rs `references`): a reference manager in two
-// panes. Left the entries as a compact list with search, type and status filters and sorting; right the
-// selected entry's fields in its type's order, each checked by its datatype. A second tab holds the
-// `@string` constants, a third imports (DOI, arXiv, URL, pasted or dropped RIS/EndNote/CSL-JSON/BibTeX,
-// Zotero) and checks entries against dblp. Every edit is a snapshot the server prints (`ctx.print`).
 export {};
-/** An entry of the manager, as the server sends it. */
 interface BibRow {
   key: string; type: string; author: string; year: string; title: string; file: string; line: number; node: SnapNode; cited: number;
   missing: string[]; undefined: string[]; constants: string[]; duplicates: { keep: string; drop?: string; why: string }[]; sites?: Rec[];
 }
 interface BibConst { name: string; value: string; file: string; line: number; uses: string[] }
 interface BibType { name: string; fields: string[]; required: string[][] }
-/** A row of an import: the fields a record would set, `old` what the entry has now. */
 interface ImportRow { key: string; type: string; title: string; file: string; match?: string; node?: SnapNode; fields: { name: string; value: string; old?: string | null; bare?: boolean }[] }
-/** The manager's data. */
 interface BibView {
   items: BibRow[]; constants: BibConst[]; macros: string[]; types: BibType[]; fields: string[]; checks: Record<string, string[]>; style: string;
   twice?: { name: string; file: string; line: number }[]; query?: string; focus?: string; files: { path: string; name: string }[];
   repeated: { field: string; value: string; keys: string[] }[];
 }
-/** A reply of the server to a manager request. */
 interface Reply { edits?: WorkEdit; notes?: string[]; rows: ImportRow[]; error?: string }
 interface Chip { id: string; group?: string; test(r: BibRow): boolean; html?: string }
-/** One found record: what the list shows, and the text the import fetches it by (a DOI, a record URL, a repository). */
 interface Candidate { title: string; who: string; year: string; where: string; source: string; id: string }
-/** A service searched as one types: its query URL and how its answer reads as candidates. */
 interface Search { name: string; url(q: string): string; accept: string; read(json: Rec): Candidate[] }
 declare global {
   interface Window {
@@ -43,13 +32,10 @@ declare global {
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string | null, html?: string | null): HTMLElementTagNameMap[K] => Object.assign(document.createElement(tag), cls ? { className: cls } : {}, html != null ? { innerHTML: html } : {});
   const button = (label: string, onclick: () => unknown, cls = '') => Object.assign(el('button', `tv-button ${cls}`, esc(label)), { type: 'button', onclick });
 
-  // ---- the model, no page needed (views.test.mjs)
   const { hue, passes, masterDetail, usesView, fold } = self.satexViews;
-  /** The fields of an entry's snapshot, and the names written bare. */
   const keysOf = (node: SnapNode) => node.args[1]!.keys ??= [];
   const bareOf = (node: SnapNode) => node.args[1]!.bare ??= [];
   const get = (node: SnapNode, name: string) => keysOf(node).find((k) => k.key === name)?.value;
-  /** Whether a typed value reads as constants (`jan`, `cacm # " 1"`) or a number: then it is written bare. */
   function isBare(value: unknown, constants: string[]) {
     const v = String(value).trim();
     if (/^\d+$/.test(v)) return true;
@@ -57,7 +43,6 @@ declare global {
     const parts = v.split('#').map((p) => p.trim());
     return parts.every((p) => /^"[^"]*"$/.test(p) || /^\{.*\}$/.test(p) || /^\d+$/.test(p) || known.has(p.toLowerCase())) && parts.some((p) => known.has(p.toLowerCase()));
   }
-  /** `name` set to `value` in `node` (bare when it reads so), removed when empty. */
   function setField(node: SnapNode, name: string, value: string, constants: string[] = []) {
     const keys = keysOf(node), bare = bareOf(node), i = keys.findIndex((k) => k.key === name);
     if (!String(value).trim()) { if (i >= 0) keys.splice(i, 1); }
@@ -66,24 +51,20 @@ declare global {
     node.args[1]!.bare = bare.filter((n) => n !== name).concat(b ? [name] : []);
     return node;
   }
-  /** The filters a list offers: an entry passes when it passes one chosen per group. */
   const STATUS: Record<string, (r: BibRow) => boolean> = {
     cited: (r) => r.cited > 0, uncited: (r) => !r.cited, missing: (r) => r.missing.length > 0, duplicates: (r) => r.duplicates.length > 0,
     doi: (r) => !!get(r.node, 'doi'), url: (r) => !!get(r.node, 'url'), constants: (r) => r.constants.length > 0, undefined: (r) => r.undefined.length > 0,
   };
   const STATUS_LABEL: Record<string, string> = { cited: 'cited', uncited: 'uncited', missing: 'missing fields', duplicates: 'duplicates', doi: 'DOI', url: 'URL', constants: '@string users', undefined: 'undefined @string' };
-  /** A filter chip by its id: a type (alternatives to each other) or a status (each one narrows). */
   const chipOf = (f: string): Chip => f.startsWith('type:') ? { id: f, group: 'type', test: (r) => `type:${r.type}` === f } : { id: f, test: STATUS[f]! };
   const hay = (r: BibRow) => [r.key, r.type, r.author, r.year, r.title, ...keysOf(r.node).map((k) => k.value)].join(' ').toLowerCase();
   const matches = (r: BibRow, q: string, on: string[]) => passes(r, q, on.map(chipOf), new Set(on), hay(r));
   const SORTS: Record<string, (r: BibRow) => string | number> = { author: (r) => r.author, year: (r) => r.year, title: (r) => r.title, key: (r) => r.key, cited: (r) => String(r.cited).padStart(6, '0') };
-  /** What a text names to fetch: a DOI, an arXiv id (fetched by its DataCite DOI), else a URL. */
   function identify(text: string): { doi?: string; url?: string; repo?: string; what: string } | null {
     const t = String(text).trim();
     // a GitHub repository (its page, a file in it, `owner/repo` after github.com): its citation file, else its metadata
     const gh = t.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?(?:[/?#].*)?$/i);
     if (gh) return { repo: `${gh[1]}/${gh[2]}`, url: `https://github.com/${gh[1]}/${gh[2]}`, what: `GitHub ${gh[1]}/${gh[2]}` };
-    // both grammars of an id, `1706.03762` and `math.GT/0309136`; the archive's subject class is no part of the old one
     const id = String.raw`(\d{4}\.\d{4,5}|[a-z]+(?:-[a-z]+)*(?:\.[A-Za-z-]{2,})?\/\d{7})(?:v\d+)?`;
     const arxiv = t.match(new RegExp(String.raw`(?:arxiv\.org\/(?:abs|pdf|html)\/|arxiv(?::\s*|\s+))${id}`, 'i')) ?? t.match(new RegExp(`^${id}$`));
     if (arxiv) { const n = arxiv[1]!.replace(/\.[A-Za-z-]+(?=\/)/, ''); return { doi: `10.48550/arXiv.${n}`, what: `arXiv ${n}` }; }
@@ -92,7 +73,6 @@ declare global {
     if (/^https?:\/\//.test(t)) return { url: t, what: t };
     return null;
   }
-  /** A YAML value of the subset CITATION.cff files use: maps, lists of maps or scalars, quoted or plain scalars. */
   function yaml(text: string): unknown {
     const lines = text.split(/\r?\n/).filter((l) => l.trim() && !/^\s*#/.test(l)).map((l) => ({ ind: l.search(/\S/), t: l.trim() }));
     const scalar = (v: string): string => v.replace(/\s+#.*$/, '').replace(/^"(.*)"$/, '$1').replace(/^'(.*)'$/, '$1');
@@ -102,7 +82,6 @@ declare global {
         const list: unknown[] = [];
         while (i < lines.length && lines[i]!.ind === ind && lines[i]!.t.startsWith('- ')) {
           const item = lines[i]!.t.slice(2);
-          // `- key: value` opens a map at the item's indent plus two
           if (/^[\w-]+:/.test(item)) { lines[i] = { ind: ind + 2, t: item }; list.push(block(ind + 2)); } else { list.push(scalar(item)); i++; }
         }
         return list;
@@ -112,7 +91,6 @@ declare global {
         const m = lines[i]!.t.match(/^([\w-]+):\s*(.*)$/);
         i++;
         if (!m) continue;
-        // a folded (`>-`) or literal (`|`) block: the lines indented below it
         if (/^[>|][-+]?$/.test(m[2]!)) {
           const text: string[] = [];
           while (i < lines.length && lines[i]!.ind > ind) text.push(lines[i++]!.t);
@@ -127,18 +105,14 @@ declare global {
     };
     return block(lines[0]?.ind ?? 0);
   }
-  // keeps balanced inner braces (`{The flowR Team}`, a name no person's), drops stray ones
   const brace = (v: unknown) => { const t = String(v); let d = 0; const ok = [...t].every((c) => (d += c === '{' ? 1 : c === '}' ? -1 : 0) >= 0) && d === 0; return `{${ok ? t : t.replace(/[{}]/g, '')}}`; };
-  /** A text field's value safe for BibTeX and TeX: `% & # _` escaped where not already (crates/core/src/plugins/bib/mod.rs `safe`,
-   * which the server's RIS and CSL imports use); blanks joined. `url` and `doi` stay raw. */
+  // Escapes as crates/core/src/plugins/bib/mod.rs `safe` does. `url` and `doi` must stay raw.
   const safe = (v: unknown) => { let prev = ' '; return [...String(v).split(/\s+/).join(' ')].map((c) => { const o = /[%&#_]/.test(c) && prev !== '\\' ? `\\${c}` : c; prev = c; return o; }).join(''); };
   const field = ([k, v]: [string, unknown]) => `  ${k} = ${brace(/^(?:url|doi)$/.test(k) ? v : safe(v))}`;
-  // BibTeX's `von Last, Jr, First`
   const names = (people: unknown) => (Array.isArray(people) ? people : []).map((p: any) => p?.['family-names']
     ? [[p['name-particle'], p['family-names']].filter(Boolean).join(' '), p['name-suffix'], p['given-names']].filter(Boolean).join(', ')
     : p?.name ? `{${p.name}}` : '').filter(Boolean).join(' and ');
   const keyOf = (repo: string, year: string) => `${repo.split('/')[1]!.replace(/[^\w]/g, '')}${year}`;
-  /** A BibTeX entry from a repository's CITATION.cff: its preferred citation (a paper) when it names one, else the software. */
   function cff(text: string, repo: string): string | null {
     const c = yaml(text) as Record<string, any>;
     if (!c || typeof c !== 'object' || !c.title) return null;
@@ -156,7 +130,6 @@ declare global {
     const body = fields.filter(([, v]) => v !== undefined && v !== '').map(field).join(',\n');
     return `@${type}{${keyOf(repo, year)},\n${body}\n}\n`;
   }
-  /** A BibTeX `@misc` entry (plain BibTeX and biblatex both read it) from a repository's metadata (GitHub's API), for one without a citation file. */
   function repoEntry(meta: Rec, repo: string): string {
     const year = String(meta.pushed_at ?? meta.created_at ?? '').slice(0, 4);
     const owner = (meta.owner as Rec | undefined)?.login ?? repo.split('/')[0];
@@ -164,7 +137,6 @@ declare global {
     return `@misc{${keyOf(repo, year)},\n${fields.filter(([, v]) => v).map(field).join(',\n')}\n}\n`;
   }
   const list = (v: unknown): any[] => (Array.isArray(v) ? v : v ? [v] : []);
-  /** The services the import searches by words: publications (dblp, Crossref) and software (GitHub). */
   const SEARCHES: Search[] = [
     {
       name: 'dblp', accept: 'application/json',
@@ -192,7 +164,6 @@ declare global {
     },
   ];
   const candidates = (search: Search, json: Rec) => { try { return search.read(json).filter((c) => c.title && c.id); } catch { return []; } };
-  /** The import's chosen fields as snapshots per database: an update sets them in its entry, a new entry keeps them. */
   function chosen(rows: ImportRow[], picks: Record<string, boolean>[], keys: Record<number, string> = {}, constants: string[] = []) {
     const out: Record<string, SnapNode[]> = {};
     rows.forEach((row, i) => {
@@ -208,13 +179,10 @@ declare global {
     });
     return out;
   }
-  /** WorkspaceEdits as one. */
   const joined = (edits: (Rec | undefined)[]): WorkEdit => ({ changes: edits.reduce((all: Record<string, Edit[]>, e) => { for (const [u, es] of Object.entries(e?.changes ?? {}) as [string, Edit[]][]) (all[u] ??= []).push(...es); return all; }, {}) });
 
-  /** Wikipedia's citation service: the BibTeX record of any page, DOI or arXiv id, for requests from any site. */
   const CITOID = 'https://en.wikipedia.org/api/rest_v1/data/citation/bibtex/';
 
-  // ---- the view
   const STYLE = `
 .tv-refs { display: grid; gap: .6rem; min-width: 0; }
 .tv-refs-tabs { display: flex; gap: .3rem; align-items: center; border-bottom: 1px solid var(--tv-border); }
@@ -254,7 +222,6 @@ declare global {
     const status = el('span', 'tv-muted');
     const say = (m: string) => { status.textContent = m; };
     const ask = (payload: Rec) => ctx.print(payload).then((r) => { if (r?.error) throw new Error(r.error); return r as Reply | undefined; });
-    // written: the WorkspaceEdit applied, the manager shown again on this entry
     const write = (r?: Partial<Reply>) => {
       const n = Object.values(r?.edits?.changes ?? {}).flat().length;
       if (!n) return say((r?.notes ?? []).join('; ') || 'no changes');
@@ -263,7 +230,6 @@ declare global {
     };
     const fail = (e: unknown) => say(String((e as Error)?.message ?? e));
 
-    // tabs
     const tabs = el('div', 'tv-refs-tabs');
     tabs.setAttribute('role', 'tablist');
     const panes: Record<string, HTMLElement> = {};
@@ -288,7 +254,6 @@ declare global {
       box.insertBefore(el('div', 'tv-refs-note warn', `<span><b>${esc(t.name)}</b> is loaded twice (${esc(t.file.split('/').pop())}:${t.line}): every entry is read twice. The lint <code>duplicate-bibliography-load</code> drops the second load.</span>`), tabs.nextSibling);
     }
 
-    // ---- entries: the shared list and detail (views.js `masterDetail`), the editor of the selected entry on the right
     let dirty = false;
     const chips = [...new Set(s.items.map((r) => r.type))].sort().map((t) => ({ ...chipOf(`type:${t}`), html: `<span class="tv-type" style="--h:${hue(t)}">${esc(t)}</span>` }))
       .concat(Object.keys(STATUS).map((f) => ({ ...chipOf(f), html: esc(STATUS_LABEL[f]) })));
@@ -311,7 +276,6 @@ declare global {
     const right = md.right, search = md.search, pick = md.pick;
     panes.entries.append(md.node);
 
-    // the detail editor of the selected entry
     const editor = (kept: SnapNode | null = null): void => {
       const r = md.selected() as BibRow | null;
       if (!r) return md.show();
@@ -346,7 +310,6 @@ declare global {
         if (d.drop) n.append(button(`Merge ${d.drop} into ${d.keep}`, () => ask({ bib: 'merge', keep: d.keep, drop: d.drop }).then(write, fail)));
         notes.append(n);
       }
-      // the fields: required first, then the type's order, then what the type does not read
       const t = typeOf(draft.name.toLowerCase());
       const required = new Set(t.required.flat());
       const present = keysOf(draft).map((k) => k.key);
@@ -370,7 +333,6 @@ declare global {
         const rules = s.checks[name] ?? ['balanced'];
         const check = () => {
           const v = input.value;
-          // a constant (or a concatenation of them) is checked where it is defined
           const m = !v.trim() || isBare(v, constantNames) ? '' : D?.check?.(v, rules, allKeys) ?? '';
           msg.textContent = m;
           input.classList.toggle('tv-bad', !!m);
@@ -385,7 +347,6 @@ declare global {
         check();
       };
       for (const f of order) row(f);
-      // a new field: any the data model knows, its value checked by its type
       const add = el('div', 'tv-refs-head');
       const name = Object.assign(el('input', 'tv-input'), { placeholder: 'add field…', spellcheck: false });
       name.setAttribute('list', 'tv-refs-fieldnames');
@@ -403,12 +364,10 @@ declare global {
       add.append(name, value, button('Add', addIt), names);
       const consts = el('datalist', null, constantNames.map((c) => `<option value="${esc(c)}">`).join(''));
       consts.id = 'tv-refs-consts';
-      // writing: the snapshot printed into its database (a renamed key rewrites its \cite calls too)
       const acts = el('div', 'tv-actions');
       const save = button('Save', () => ask({ bib: 'print', file: r.file, nodes: [draft] }).then(write, fail), 'tv-primary');
       const revert = button('Revert', () => { dirty = false; editor(); });
       const dblp = button('Check with dblp', () => sync([r]).then((rows) => results(rows, right), fail));
-      // deleting stays, behind the uses: what cites an entry is shown first
       const del = button(`Delete ${r.key}`, () => ask({ bib: 'print', file: r.file, nodes: [{ ...r.node, drop: true }] }).then(write, fail), 'tv-danger');
       del.disabled = r.cited > 0;
       del.title = r.cited ? `cited ${r.cited} time${r.cited === 1 ? '' : 's'}` : '';
@@ -418,7 +377,6 @@ declare global {
       changed();
     };
 
-    // ---- @string constants
     const focusConstant = (name: string) => { show('constants'); drawConstants(name); };
     const drawConstants = (focus?: string) => {
       const table = el('table', 'tv-refs-consts', '<thead><tr><th>Name</th><th>Value</th><th>Defined</th><th>Used by</th><th></th></tr></thead>');
@@ -456,14 +414,12 @@ declare global {
       panes.constants.replaceChildren(...parts);
     };
 
-    // ---- import and dblp
     const from = el('select', 'tv-input', s.files.map((f) => `<option value="${esc(f.path)}">${esc(f.name)}</option>`).join(''));
     from.ariaLabel = 'database to write to';
     const policy = el('select', 'tv-input', '<option value="keep">keep their keys</option><option value="new">make keys (author year word)</option>');
     policy.ariaLabel = 'keys';
     const out = el('div');
     const parse = (text: string, keys = policy.value) => ask({ bib: 'import', text, file: from.value, keys });
-    /** The rows of each entry checked against dblp's search, one request a second; a refusal stops. */
     const sync = async (entries: BibRow[]) => {
       const got: ImportRow[] = [];
       for (const [i, r] of entries.entries()) {
@@ -479,7 +435,6 @@ declare global {
       say(`dblp: ${got.length} of ${entries.length} found`);
       return got;
     };
-    /** The rows of an import: per reference its fields, a new value unchecked where it replaces one (no local edit is lost unasked). */
     const results = (rows: ImportRow[], into: HTMLElement = out) => {
       if (!rows.length) return into.replaceChildren(el('div', 'tv-refs-empty', 'Nothing to change: the records agree.'));
       const picks = rows.map((row) => Object.fromEntries(row.fields.map((f) => [f.name, f.old == null])));
@@ -521,7 +476,6 @@ declare global {
       const id = identify(text);
       if (!id) throw new Error('give a DOI, an arXiv id or a URL');
       say(`fetching ${id.what}…`);
-      // (the record of the one before is not this one's)
       out.replaceChildren();
       const ask = (url: string, accept: string) => net(url, accept).catch((e) => ({ status: 0, type: '', text: String(e?.message ?? e) }));
       if (id.repo) {
@@ -533,10 +487,8 @@ declare global {
         throw new Error(`${id.what}: ${meta.status ? 'no such repository' : 'no connection'}`);
       }
       let res = await ask(id.doi ? `https://doi.org/${encodeURI(id.doi)}` : id.url!, id.doi ? 'application/x-bibtex' : 'application/x-bibtex, application/x-research-info-systems, application/vnd.citationstyles.csl+json;q=0.9, text/html;q=0.5');
-      // a page that names its DOI (`citation_doi`, a doi.org link): its record
       const inPage = !id.doi && res.text.match(/citation_doi"\s+content="([^"]+)"|doi\.org\/(10\.\d{4,9}\/[^\s"'<>]+)/);
       if (inPage) res = await ask(`https://doi.org/${inPage[1] ?? inPage[2]}`, 'application/x-bibtex');
-      // a web page may not read another site's: Wikipedia's citation service reads any page and answers every site
       const record = res.status === 200 && !/^\s*<(!doctype html|html)/i.test(res.text);
       if (!record) res = await ask(CITOID + encodeURIComponent(id.doi ?? id.url!), 'application/x-bibtex');
       if (res.status !== 200) throw new Error(`${id.what}: ${res.status ? 'no record found' : 'no connection'}. Copy the entry from the page (often “Cite” or “BibTeX”) and paste it below`);
@@ -545,7 +497,6 @@ declare global {
     const target = el('input', 'tv-input');
     Object.assign(target, { placeholder: 'Search by title or name, or a DOI, arXiv id, GitHub repository, URL', spellcheck: false, ariaLabel: 'search or DOI, arXiv id, GitHub repository, URL' });
     const getIt = button('Fetch', () => fetchOne(target.value).then((t) => parse(t, 'new')).then((r) => { say(''); results(r!.rows); }, fail), 'tv-primary');
-    // words instead of an id: the services are searched as one types, their records offered below the field
     const suggest = el('div', 'tv-suggest');
     const live = Object.assign(el('input'), { type: 'checkbox', checked: localStorage.getItem('satex.bib.live') !== 'off', title: 'search dblp, Crossref and GitHub as you type' });
     live.onchange = () => { localStorage.setItem('satex.bib.live', live.checked ? 'on' : 'off'); if (!live.checked) reset(); };
@@ -575,7 +526,6 @@ declare global {
         suggest.replaceChildren(el('div', 'tv-muted', `searching ${SEARCHES.map((x) => x.name).join(', ')}…`));
         const all = await Promise.all(SEARCHES.map((x) => net(x.url(q), x.accept).then((r) => (r.status === 200 ? candidates(x, JSON.parse(r.text)) : [])).catch((): Candidate[] => [])));
         if (mine !== asked) return;
-        // one of each service in turn: the best of every kind stays in view
         found = [];
         for (let k = 0; found.length < 10 && all.some((a) => a[k]); k++) for (const a of all) if (a[k] && found.length < 10) found.push(a[k]!);
         at = -1;
@@ -599,7 +549,6 @@ declare global {
     const dr = el('div', 'tv-refs-head');
     dr.append(file, readIt);
     drop.append(paste, dr);
-    // Zotero running here: its local API (Zotero 7), else Better BibTeX's pull export
     const zotero = button('Import update from Zotero', async () => {
       const urls = ['http://127.0.0.1:23119/better-bibtex/export/library?/1/library.biblatex', 'http://127.0.0.1:23119/api/users/0/items?format=bibtex&limit=100'];
       for (const u of urls) {

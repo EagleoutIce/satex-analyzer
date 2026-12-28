@@ -1,10 +1,7 @@
-//! `satex query clones` (crates/rules/src/linter/clones/tree.rs): code that stands in more than one package.
-
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-/// A macro package's code, about 200 tokens, whose names start with `prefix`.
 fn code(prefix: &str) -> String {
     format!(
         "\\newif\\if{prefix}@open
@@ -25,7 +22,6 @@ fn code(prefix: &str) -> String {
     )
 }
 
-/// Code of its own for each package: no two share it.
 fn filler(name: &str) -> String {
     let word = |i: usize| format!("{name}{}", (b'a' + i as u8) as char);
     (0..6)
@@ -72,12 +68,10 @@ fn of<'a>(rows: &'a [Value], kind: &str) -> Vec<&'a Value> {
     rows.iter().filter(|r| r["kind"] == kind).collect()
 }
 
-/// The packages of a row's places.
 fn packages(row: &Value) -> Vec<&str> {
     row["places"].as_array().unwrap().iter().map(|p| p["package"].as_str().unwrap()).collect()
 }
 
-/// `alpha`'s package against one copy of it in `beta`, changed by `change`.
 fn copied(name: &str, change: impl Fn(String) -> Vec<u8>) -> Vec<Value> {
     let tree = Tree::new(
         name,
@@ -97,8 +91,6 @@ fn one_block(rows: &[Value]) -> &Value {
     blocks[0]
 }
 
-/// A block copied as it is shows with both places, whose lines hold it. Pins the line numbers: a
-/// place off by one sends a maintainer to the wrong macro.
 #[test]
 fn a_copied_block_names_both_places() {
     let rows = copied("exact", String::into_bytes);
@@ -113,8 +105,6 @@ fn a_copied_block_names_both_places() {
     assert!(of(&rows, "file").is_empty(), "the files differ");
 }
 
-/// A copy whose names got the new package's prefix is found, with the names counted: windows hold
-/// command names, so a search for equal ones alone misses the most usual copy of all.
 #[test]
 fn a_renamed_copy_is_found() {
     let rows = copied("renamed", |c| c.replace("al@", "be@").into_bytes());
@@ -123,7 +113,6 @@ fn a_renamed_copy_is_found() {
     assert!(block["places"][1]["changed"]["names"].as_u64().unwrap() >= 4, "{block}");
 }
 
-/// Changed values and an inserted line leave one copy, not two halves or none.
 #[test]
 fn changed_values_and_an_inserted_line_are_one_copy() {
     let rows = copied("values", |c| {
@@ -133,8 +122,6 @@ fn changed_values_and_an_inserted_line_are_one_copy() {
     assert_eq!((&changed["names"], &changed["values"], &changed["tokens"]), (&0.into(), &1.into(), &4.into()));
 }
 
-/// A part an expl3 package loads does not switch the syntax on itself, and its copy in a file that
-/// does is the same code: read with `_` and `:` as other characters its names fell apart.
 #[test]
 fn an_expl3_part_is_read_as_expl3() {
     let code: String = ["first", "second", "third"]
@@ -157,8 +144,6 @@ fn an_expl3_part_is_read_as_expl3() {
     assert_eq!(one_block(&tree.rows(&["tree"]))["differs"], "nothing");
 }
 
-/// Whole files: equal bytes, or equal but for comments, spaces, CRLF and Latin-1. An old editor's
-/// line ends or encoding once made two files of one.
 #[test]
 fn whole_files_are_equal_but_for_comments_and_encoding() {
     let source = format!("{}\\def\\place{{Zürich}}\n", code("al"));
@@ -179,8 +164,6 @@ fn whole_files_are_equal_but_for_comments_and_encoding() {
     assert_eq!(of(&rows, "family")[0]["packages"], serde_json::json!(["a", "b", "c", "d"]));
 }
 
-/// A package's own variants and the `.dtx` its `.sty` came from are no copies, and `--within`
-/// asks for the variants.
 #[test]
 fn one_package_is_no_copy_of_itself() {
     let head = "%% This is file `a.sty', generated with the docstrip utility.\n%% a.dtx  (with options: `package')\n";
@@ -202,8 +185,6 @@ fn one_package_is_no_copy_of_itself() {
     assert_eq!(of(&tree.rows(&["tree", "--within"]), "block").len(), 1);
 }
 
-/// Tables of data, told by the few shapes their lines have, are no copies however long they are:
-/// font shapes and character lists stand in hundreds of packages.
 #[test]
 fn tables_of_data_are_left_out() {
     let table: String =
@@ -214,8 +195,6 @@ fn tables_of_data_are_left_out() {
     assert_eq!((rows.len(), &rows[0]["tables"]), (1, &2.into()), "{rows:#?}");
 }
 
-/// `satex query clones mine --against tree` reports what `mine` copies, not what the tree's packages
-/// copy of each other, and in a TEXMF tree the package is the folder below the format's.
 #[test]
 fn against_asks_only_for_the_named_folder() {
     let tree = Tree::new(
@@ -237,8 +216,6 @@ fn against_asks_only_for_the_named_folder() {
     assert!(of(&tree.rows(&["texmf", "--package", "other"]), "packages").is_empty());
 }
 
-/// The report is the same with the kept hashes as without, with one thread as with eight, and an
-/// edit of the same length shows: a stale entry would hide a copy.
 #[test]
 fn cache_and_threads_change_nothing() {
     let files: Vec<(String, Vec<u8>)> = (0..12)
@@ -259,8 +236,6 @@ fn cache_and_threads_change_nothing() {
     assert!(!run("package_clones.jobs=8").contains("pa/pa.sty"));
 }
 
-/// The text report names the commands' parts and how many windows were capped: nothing is left
-/// out in silence.
 #[test]
 fn capped_windows_are_counted() {
     let files: Vec<(String, Vec<u8>)> = (0..6)

@@ -14,7 +14,6 @@ use std::rc::Rc;
 #[allow(clippy::disallowed_methods)] // Keeps a stamp of each file it reads
 pub mod tree;
 
-/// What a token is, as far as clones go.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Kind {
     Cs,
@@ -22,14 +21,10 @@ pub enum Kind {
     Open,
     Close,
     Mark,
-    /// `#`: a block holding one is part of a definition and gets no macro.
     Param,
-    /// Where a block may not run on: a file's end, a verbatim body, an ignored environment.
     Cut,
 }
 
-/// One normalized token: a control sequence (`\begin{x}` is one), a value,
-/// a brace or a mark. Windows compare `norm`, holes compare `exact`.
 #[derive(Clone, Copy, Debug)]
 pub struct Unit {
     pub kind: Kind,
@@ -40,14 +35,11 @@ pub struct Unit {
     pub start: Pos,
     pub end: Pos,
     pub body: bool,
-    /// What it does to the nesting: a brace or an environment opens or closes.
     delta: i8,
 }
 
-/// The `norm` of every value.
 pub const VALUE: u32 = 0;
 
-/// The `norm` of a name its own file defines, where [`tree`] looks for renamed copies.
 pub const NAME: u32 = u32::MAX;
 
 #[derive(Default)]
@@ -72,7 +64,6 @@ impl Names {
     }
 }
 
-/// What `\ExplSyntaxOn` and `\ExplSyntaxOff` make of a character.
 pub const EXPL: [(char, Catcode, Catcode); 5] = [
     ('_', Catcode::Letter, Catcode::Sub),
     (':', Catcode::Letter, Catcode::Other),
@@ -81,17 +72,14 @@ pub const EXPL: [(char, Catcode, Catcode); 5] = [
     ('\t', Catcode::Ignored, Catcode::Space),
 ];
 
-/// Reads files into one stream of [`Unit`]s, with a cut between files.
 pub struct Lexer<'a> {
     cfg: &'a Clones,
     ignore: Vec<Regex>,
     pub names: Names,
     pub out: Vec<Unit>,
     value: Option<(Unit, String)>,
-    /// An ignored environment being skipped: its name, its nesting and where its units start.
     skip: Option<(u32, u32, usize)>,
     cuts: u32,
-    /// Reads package code, where `@` stays a letter.
     packages: bool,
 }
 
@@ -110,10 +98,8 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    /// One file, from its first line, with `body` telling where the document body is.
     pub fn file(&mut self, file: FileId, text: &Text, cats: CatcodeTable, bodies: &Bodies, body: impl Fn(Pos) -> bool) {
         let Some(mut scan) = Scan::at(text, Pos::new(1, 1), cats) else { return };
-        /// A key list's characters, each a unit of its own.
         const MARKS: &str = "[]=,";
         let mut space = false;
         while let Some(lexeme) = scan.advance() {
@@ -136,7 +122,6 @@ impl<'a> Lexer<'a> {
                     text.push(c);
                     value.toks += 1;
                     value.end = end;
-                    // the rest of the words on this line, where no verbatim text may begin among them
                     if bodies.is_empty() {
                         let (read, end) = scan.typed_run(MARKS, text);
                         value.toks += read;
@@ -153,7 +138,6 @@ impl<'a> Lexer<'a> {
                                 "makeatletter" => scan.set_cat('@', Catcode::Letter),
                                 "makeatother" if self.packages => {}
                                 "makeatother" => scan.set_cat('@', Catcode::Other),
-                                // interface3, `\\ExplSyntaxOn`: names hold `_` and `:`, `~` is the space
                                 "ExplSyntaxOn" | "ProvidesExplPackage" | "ProvidesExplClass" | "ProvidesExplFile" => {
                                     EXPL.iter().for_each(|&(c, on, _)| scan.set_cat(c, on))
                                 }
@@ -214,7 +198,6 @@ impl<'a> Lexer<'a> {
             return;
         }
         self.out.push(unit);
-        // `\begin{name}` and `\end{name}` are one unit, whose name is no value.
         let n = self.out.len();
         if unit.kind != Kind::Close || n < 4 {
             return;
@@ -253,10 +236,8 @@ impl<'a> Lexer<'a> {
     }
 }
 
-/// A place: the units from the first up to, not including, the second.
 pub type Place = (u32, u32);
 
-/// Two places that match: segments `(a, b, len)` where `b`'s units match `a`'s.
 #[derive(Clone, Debug)]
 pub struct Pair {
     segs: Vec<(u32, u32, u32)>,
@@ -273,7 +254,6 @@ impl Pair {
         (self.segs[0].1, last.1 + last.2)
     }
 
-    /// Where the unit `a` stands in `b`'s place, when it is matched.
     pub fn map(&self, a: u32) -> Option<u32> {
         let i = self.segs.partition_point(|s| s.0 + s.2 <= a);
         self.segs.get(i).filter(|s| s.0 <= a).map(|s| s.1 + a - s.0)
@@ -283,7 +263,6 @@ impl Pair {
         self.segs.iter().map(|s| s.2).sum()
     }
 
-    /// The first place of `self` with the second one of `next`, a pair of `self`'s second place.
     pub fn then(&self, next: &Pair) -> Pair {
         let through = |&(a, b, len): &(u32, u32, u32)| {
             next.segs.iter().filter_map(move |&(from, to, more)| {
@@ -295,32 +274,26 @@ impl Pair {
     }
 }
 
-/// The runs found so far, and up to where each distance between places is searched.
 #[derive(Default)]
 pub struct Matches {
     covered: HashMap<u32, u32>,
     out: Vec<(u32, u32, u32)>,
 }
 
-/// The clone search over one stream of units.
 pub struct Search<'a> {
     pub u: &'a [Unit],
     names: &'a Names,
     cfg: &'a Clones,
-    /// Tokens before each unit, for a block's size.
     toks: Vec<u32>,
-    /// Whether each unit stands inside a command's option, where no block starts.
     in_option: Vec<bool>,
 }
 
-/// Whether a group or an option at `x` is an argument: right after a command or an option.
+/// Right after a command or an option.
 pub fn argument(u: &[Unit], names: &Names, x: usize) -> bool {
     x > 0 && (u[x - 1].kind == Kind::Cs || u[x - 1].kind == Kind::Mark && names.text(u[x - 1].exact) == "]")
 }
 
-/// [`Search::in_option`] of every unit, in one pass.
 pub fn in_options(u: &[Unit], names: &Names) -> Vec<bool> {
-    // per open group, whether an option is open in it
     let mut open = vec![false];
     let inside = |(x, unit): (usize, &Unit)| {
         let inside = open.last().copied().unwrap_or_default();
@@ -353,7 +326,6 @@ impl Search<'_> {
         self.names.text(self.u[i as usize].exact)
     }
 
-    /// Maximal runs of equal normalized units, found from shared windows.
     pub fn matches(&self) -> Vec<(u32, u32, u32)> {
         let (u, k) = (self.u, self.cfg.seed.max(2));
         let n = u.len();
@@ -395,13 +367,11 @@ impl Search<'_> {
         found.out
     }
 
-    /// Whether two units match: up to their values, or the same text.
     pub fn same(&self, x: u32, y: u32) -> bool {
         let (x, y) = (self.u[x as usize], self.u[y as usize]);
         x.kind != Kind::Cut && (x.norm == y.norm || x.exact == y.exact)
     }
 
-    /// The maximal run through the matching windows at `p` and at `q` after it.
     pub fn extend(&self, found: &mut Matches, p: u32, q: u32) {
         let (n, k) = (self.u.len(), self.cfg.seed.max(2));
         let d = q - p;
@@ -423,7 +393,6 @@ impl Search<'_> {
         }
     }
 
-    /// Matches chained across small gaps while the pair stays `similarity` alike.
     pub fn chains(&self, matches: &[(u32, u32, u32)]) -> Vec<Pair> {
         let s = self.cfg.similarity.clamp(0.01, 1.0);
         let mut used = vec![false; matches.len()];
@@ -477,7 +446,6 @@ impl Search<'_> {
         }
     }
 
-    /// Whether a block may end before unit `x`: no argument of its last command follows.
     pub fn end_ok(&self, x: u32) -> bool {
         let unit = self.u[x as usize];
         !(unit.kind == Kind::Open || (unit.kind == Kind::Mark && self.text(x) == "["))
@@ -494,7 +462,6 @@ impl Search<'_> {
         depth == 0
     }
 
-    /// Whether the unit is a blank line (or `\par`), which stands between blocks and belongs to none.
     pub fn blank(&self, x: u32) -> bool {
         self.text(x) == "\\par"
     }
@@ -528,7 +495,6 @@ impl Search<'_> {
         }
         candidates.sort_unstable_by(|a, b| b.cmp(a));
         candidates.dedup_by_key(|c| c.1);
-        // only the largest are tried: each costs a pass over its tokens
         const TRIED: usize = 8;
         for &(_, mut from, mut to) in candidates.iter().take(TRIED) {
             let differs = |x: u32| pair.map(x).is_none_or(|y| self.u[x as usize].exact != self.u[y as usize].exact);
@@ -559,12 +525,10 @@ impl Search<'_> {
         None
     }
 
-    /// Whether a part of the pair may be [`Search::worth`] a finding: it shares enough tokens, and enough of its own.
-    /// Paragraphs alike only in their `\par`s match all over a text, so they are not trimmed to find out.
+    /// Paragraphs alike only in `\par`s match all over a text, so they are not trimmed to find out.
     pub fn may_be_worth(&self, pair: &Pair) -> bool {
         let (min, share) = (self.cfg.min_tokens as u32, 1.0 - self.cfg.max_value_share);
         let (first, end) = pair.a();
-        // Per place the tokens shared before it, and by how much they are more than `share` of all.
         let mut before: Vec<(u32, f64)> = vec![(0, 0.0)];
         let (mut shared, mut start, mut least) = (0, 0, f64::INFINITY);
         let mut segs = pair.segs.iter().peekable();
@@ -575,12 +539,10 @@ impl Search<'_> {
                 .is_some_and(|s| s.0 <= x && self.u[x as usize].exact == self.u[(s.1 + x - s.0) as usize].exact);
             shared += if same { self.u[x as usize].toks } else { 0 };
             let more = f64::from(shared) - share * f64::from(self.tokens(first, x + 1));
-            // The places a part ending here may start at: those that leave it `min` shared tokens.
             while let Some((_, at)) = before.get(start).filter(|(s, _)| shared - s >= min) {
                 least = least.min(*at);
                 start += 1;
             }
-            // half a token for the rounding
             if more - least >= -0.5 {
                 return true;
             }
@@ -589,7 +551,6 @@ impl Search<'_> {
         false
     }
 
-    /// Whether a trimmed pair is a clone worth a finding.
     pub fn worth(&self, pair: &Pair) -> bool {
         let ((a0, a1), (b0, b1)) = (pair.a(), pair.b());
         let shared: u32 = pair
@@ -601,7 +562,6 @@ impl Search<'_> {
             .sum();
         let total = self.tokens(a0, a1).max(self.tokens(b0, b1)).max(1);
         let units = (a1 - a0).max(b1 - b0);
-        // a place whose units come from different files may end on an earlier line than it starts
         let lines =
             |from: u32, to: u32| self.u[to as usize - 1].end.line.saturating_sub(self.u[from as usize].start.line) + 1;
         shared as usize >= self.cfg.min_tokens
@@ -610,11 +570,8 @@ impl Search<'_> {
             && lines(a0, a1).min(lines(b0, b1)) as usize >= self.cfg.min_lines
     }
 
-    /// The characters a macro for the group saves, `None` where it is not worth one: each further place drops the
-    /// shared ones, and every call pays for its arguments.
     pub fn saving(&self, group: &Group, texts: &Texts) -> Option<usize> {
         let (n, k) = (group.holes.len(), group.places.len());
-        // TeX has `#1` to `#9`
         if n > self.cfg.max_parameters.min(9) {
             return None;
         }
@@ -629,7 +586,6 @@ impl Search<'_> {
         saved.checked_sub(k * n * self.cfg.parameter_cost).filter(|s| *s >= self.cfg.min_saved)
     }
 
-    /// The clone groups worth a macro: places joined by their pairs, each with its pair to the first place.
     pub fn groups(&self, texts: &Texts) -> Vec<Group> {
         let pairs: Vec<Pair> = (self.chains(&self.matches()).iter())
             .filter(|p| self.may_be_worth(p))
@@ -665,15 +621,13 @@ impl Search<'_> {
         let mut groups: Vec<(usize, Group)> = Vec::new();
         for (_, mut places) in members {
             places.sort_unstable();
-            // A block that repeats at once pairs with its neighbour only: the first place reaches the others through
-            // those between. Copies that drift apart on the way are left with their direct pairs.
+            // A block that repeats at once pairs with its neighbour only.
             let group = [true, false].into_iter().find_map(|through| {
                 let group = self.group(&places, &by_pair, through)?;
                 Some((self.saving(&group, texts)?, group))
             });
             groups.extend(group);
         }
-        // the one that saves most takes its places: a run of blocks is one macro called often, not a longer one
         groups.sort_by_key(|(saved, g)| (std::cmp::Reverse(*saved), g.places[0]));
         let mut taken: Vec<(u32, u32)> = Vec::new();
         let mut groups: Vec<Group> = groups.into_iter().map(|(_, g)| g).collect();
@@ -688,17 +642,14 @@ impl Search<'_> {
         groups
     }
 
-    /// The group of the first of `places` and all that pair with it, `through` one between them where not directly.
     pub fn group(&self, places: &[Place], by_pair: &HashMap<(Place, Place), &Pair>, through: bool) -> Option<Group> {
         let first = places[0];
         let mut kept = vec![(first, Pair { segs: vec![(first.0, first.0, first.1 - first.0)] })];
         for &o in &places[1..] {
-            // in order and apart, so only the last can overlap
             if kept.last().is_some_and(|(k, _)| o.0 < k.1) {
                 continue;
             }
             let reached = || {
-                // a place is compared with no more than `partners` later ones
                 let mut near = kept[1..].iter().rev().take(self.cfg.partners);
                 let (to, next) = near.find_map(|(k, to)| Some((to, by_pair.get(&(*k, o))?)))?;
                 Some(to.then(next)).filter(|p| !p.segs.is_empty() && self.worth(p))
@@ -711,12 +662,10 @@ impl Search<'_> {
         if kept.len() < self.cfg.min_occurrences.max(2) {
             return None;
         }
-        // A hole that opens or closes a group is no value: the places differ in structure.
         let group = self.holes(kept);
         group.holes.iter().flatten().all(|&(from, to)| self.balanced(from, to)).then_some(group)
     }
 
-    /// The group's holes: the runs of the first place where some other differs.
     pub fn holes(&self, places: Vec<((u32, u32), Pair)>) -> Group {
         let (t0, t1) = places[0].0;
         let anchor = |t: u32| {
@@ -742,10 +691,8 @@ impl Search<'_> {
     }
 }
 
-/// The files' texts, for a block's characters.
 pub type Texts = HashMap<FileId, Rc<Text>>;
 
-/// A clone group: its places, first the template, and per hole each place's unit range.
 pub struct Group {
     pub places: Vec<(u32, u32)>,
     pub holes: Vec<Vec<(u32, u32)>>,
@@ -766,7 +713,6 @@ pub fn span(unit: &Unit) -> Span {
     Span { file: unit.file, line: unit.start.line, col: unit.start.col }
 }
 
-/// A hole's source in one place: from the end of the unit before to the start of the unit after.
 pub fn region(search: &Search, place: (u32, u32), hole: (u32, u32)) -> (FileId, Pos, Pos) {
     let u = search.u;
     let start = if hole.0 > place.0 { u[hole.0 as usize - 1].end } else { u[hole.0 as usize].start };

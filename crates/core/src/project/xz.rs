@@ -1,13 +1,12 @@
-//! `.xz` files (The .xz File Format 1.2) unpacked to a bound that is checked before each chunk of at most 2 MiB is
-//! made. LZMA2 alone, which `xz` writes unless told of another filter; the checksums are not compared, as for gzip.
+//! `.xz` files (The .xz File Format 1.2) unpacked to a bound checked before each chunk of at most 2 MiB. LZMA2 only,
+//! and checksums are not compared.
 
 const MAGIC: &[u8] = &[0xfd, b'7', b'z', b'X', b'Z', 0];
 
-/// What `data` unpacks to, at most `limit` bytes. `Err(None)`: it unpacks to more.
 pub fn unpack(data: &[u8], limit: usize) -> Result<Vec<u8>, Option<String>> {
     let mut out = Vec::new();
     let mut at = 0;
-    // one stream after the other makes the file (§ 2), zeros between them
+    // xz format § 2: streams may follow each other, with zero padding between.
     while data.get(at..).is_some_and(|rest| rest.starts_with(MAGIC)) {
         at = stream(data, at, &mut out, limit)?;
         at += data.get(at..).unwrap_or_default().iter().take_while(|&&b| b == 0).count();
@@ -26,7 +25,7 @@ fn byte(data: &[u8], at: usize) -> Result<usize, Option<String>> {
     data.get(at).map(|&b| usize::from(b)).ok_or_else(damaged)
 }
 
-/// The number stored in `data` at `at`, seven bits a byte (§ 1.2), which `at` then stands past.
+/// tex.web § 1.2
 fn number(data: &[u8], at: &mut usize) -> Result<u64, Option<String>> {
     let mut value = 0;
     for shift in (0..63).step_by(7) {
@@ -40,14 +39,14 @@ fn number(data: &[u8], at: &mut usize) -> Result<u64, Option<String>> {
     Err(damaged())
 }
 
-/// The stream at `at` (§ 2.1), appended to `out`: where it ends.
+/// tex.web § 2.1
 fn stream(data: &[u8], at: usize, out: &mut Vec<u8>, limit: usize) -> Result<usize, Option<String>> {
-    // § 2.1.1.2: the size of a check by its id
+    // xz format § 2.1.1.2: the stream flags give the check's type and so its size.
     let check = [0, 4, 8, 16, 32, 64][(byte(data, at + 7)? & 15).div_ceil(3)];
     let begin = at;
     let padded = |at: usize| begin + (at - begin).next_multiple_of(4);
     let mut at = at + 12;
-    // § 3: blocks up to the index, which begins with 0
+    // xz format § 3: blocks follow until a zero byte, which starts the index.
     while byte(data, at)? != 0 {
         let head = 4 * (byte(data, at)? + 1);
         let flags = byte(data, at + 1)?;
@@ -62,7 +61,7 @@ fn stream(data: &[u8], at: usize, out: &mut Vec<u8>, limit: usize) -> Result<usi
         }
         at = padded(chunks(data, at + head, out, limit)?) + check;
     }
-    // § 4: the index, then the footer
+    // tex.web § 4
     at += 1;
     for _ in 0..number(data, &mut at)?.saturating_mul(2) {
         number(data, &mut at)?;
@@ -74,14 +73,12 @@ fn stream(data: &[u8], at: usize, out: &mut Vec<u8>, limit: usize) -> Result<usi
     Ok(end)
 }
 
-/// The LZMA2 chunks at `at`, appended to `out`: where they end.
 fn chunks(data: &[u8], mut at: usize, out: &mut Vec<u8>, limit: usize) -> Result<usize, Option<String>> {
     let mut coder = Coder::new();
     let mut dictionary = None;
     loop {
         let control = byte(data, at)?;
         let short = |at: usize| Ok::<_, Option<String>>((byte(data, at)? << 8 | byte(data, at + 1)?) + 1);
-        // bits 5 and 6 of a packed chunk: 1 begins the state anew, 2 its properties too, 3 the dictionary too
         let reset = control >> 5 & 3;
         let size = match control {
             0 => return Ok(at + 1),
@@ -116,7 +113,6 @@ fn chunks(data: &[u8], mut at: usize, out: &mut Vec<u8>, limit: usize) -> Result
     }
 }
 
-/// The range decoder over one chunk. A read past its end gives `None`.
 struct Bits<'a> {
     data: std::slice::Iter<'a, u8>,
     range: u32,
@@ -151,7 +147,6 @@ impl<'a> Bits<'a> {
         Some(1)
     }
 
-    /// `n` bits of even chance.
     fn even(&mut self, n: usize) -> Option<usize> {
         let mut value = 0;
         for _ in 0..n {
@@ -166,7 +161,6 @@ impl<'a> Bits<'a> {
         Some(value)
     }
 
-    /// `n` bits, the highest first, each one's chance by those before it.
     fn tree(&mut self, chances: &mut [u16], n: usize) -> Option<usize> {
         let mut m = 1;
         for _ in 0..n {
@@ -175,7 +169,6 @@ impl<'a> Bits<'a> {
         Some(m - (1 << n))
     }
 
-    /// [`Bits::tree`], the lowest first.
     fn reversed(&mut self, chances: &mut [u16], n: usize) -> Option<usize> {
         let (mut m, mut value) = (1, 0);
         for i in 0..n {
@@ -189,7 +182,6 @@ impl<'a> Bits<'a> {
 
 const EVEN: u16 = 1024;
 
-/// The chances of a match's length, less 2.
 struct Length {
     choice: [u16; 2],
     short: [[[u16; 8]; 16]; 2],
@@ -211,24 +203,17 @@ impl Length {
     }
 }
 
-/// The state of an LZMA decoder (LZMA specification, Igor Pavlov): the names there are given behind each.
 struct Coder {
-    /// `lc`, `lp`, `pb`.
     properties: (usize, usize, usize),
     state: usize,
-    /// `rep0` to `rep3`, the last distances, less 1.
     last: [usize; 4],
     literal: Vec<[u16; 0x300]>,
-    /// `IsMatch`, `IsRep0Long`.
     matched: [[u16; 16]; 12],
     long: [[u16; 16]; 12],
-    /// `IsRep`, `IsRepG0`, `IsRepG1`, `IsRepG2`.
     repeated: [[u16; 12]; 4],
-    /// `PosSlotDecoder`, `PosDecoders`, `AlignDecoder`.
     slot: [[u16; 64]; 4],
     distance: [u16; 115],
     align: [u16; 16],
-    /// `LenDecoder`, `RepLenDecoder`.
     length: [Length; 2],
 }
 
@@ -259,7 +244,6 @@ impl Coder {
         *self = Coder { properties: self.properties, literal: vec![[EVEN; 0x300]; 1 << (lc + lp)], ..Coder::new() };
     }
 
-    /// Appends the `size` bytes `packed` holds to `out`, whose dictionary begins at `from`.
     fn run(&mut self, packed: &[u8], out: &mut Vec<u8>, from: usize, size: usize) -> Option<()> {
         let bits = &mut Bits::new(packed)?;
         let (lc, lp, pb) = self.properties;
@@ -273,7 +257,6 @@ impl Coder {
                 let literal = if state < 7 {
                     bits.tree(chances, 8)?
                 } else {
-                    // the byte a match would have gone on with
                     let mut like = usize::from(*out[from..].get(at.checked_sub(self.last[0] + 1)?)?);
                     let (mut m, mut same) = (1, 0x100);
                     while m < 0x100 {
@@ -316,7 +299,6 @@ impl Coder {
                     self.length[1].read(bits, place)? + 2
                 }
             };
-            // a match lies in the dictionary and in the chunk
             if self.last[0] >= at || length > end - out.len() {
                 return None;
             }
@@ -327,7 +309,6 @@ impl Coder {
         Some(())
     }
 
-    /// A distance less 1, for a match of `length` less 2.
     fn distance(&mut self, bits: &mut Bits, length: usize) -> Option<usize> {
         let slot = bits.tree(&mut self.slot[length.min(3)], 6)?;
         if slot < 4 {
@@ -344,7 +325,6 @@ impl Coder {
 
 #[cfg(test)]
 mod tests {
-    /// What `xz -9e` makes of the lines `line I of I * I % 97`.
     const PACKED: &[u8] = &[
         253, 55, 122, 88, 90, 0, 0, 4, 230, 214, 180, 70, 4, 192, 177, 1, 159, 4, 33, 1, 28, 0, 0, 0, 0, 0, 0, 0, 151,
         41, 168, 230, 224, 2, 30, 0, 169, 93, 0, 54, 26, 74, 31, 8, 160, 38, 3, 77, 7, 39, 129, 70, 226, 40, 66, 141,

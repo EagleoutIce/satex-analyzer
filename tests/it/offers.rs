@@ -1,6 +1,5 @@
 //! What completion offers for every documented command and environment of the kernel and of common packages, as an
-//! editor asks: some letters typed, the item accepted, the caret put inside each argument. The oracles are outside
-//! the completion code: the packages' source, the LaTeX2e manual's synopses, and a probe call of the definition.
+//! editor asks: some letters typed, the item accepted, the caret put inside each argument.
 
 use crate::support;
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionResponse, CompletionTextEdit, Position};
@@ -16,7 +15,6 @@ const KOMA: &str = "\\documentclass{scrartcl}\n\\usepackage[english]{babel}\n\\u
     \\usepackage[backend=bibtex]{biblatex}\n\\usepackage{hyperref}\n\\usepackage{glossaries}\n\\usepackage{cleveref}\n\
     \\begin{document}\nText\n\n\\end{document}\n";
 
-/// A document of the site's examples, or [`KOMA`], in a folder of its own: its run, its path and its text.
 fn run(name: &str) -> (Analysis, String, String) {
     let dir = support::tmp_root().join(format!("satex-offers-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -34,16 +32,11 @@ fn run(name: &str) -> (Analysis, String, String) {
     (analysis, main.display().to_string(), text)
 }
 
-/// The installation's index, built now. A list never waits for one still being built, so a test that asks a list has
-/// it first: else the answer hangs on which test filled the suite's cache before.
 fn indexed(analysis: &Analysis) {
     satex::queries::query::run(analysis, satex::queries::query::Query::Exports, &satex::queries::query::Filter::Always);
 }
 
-/// The items offered after `typed`, on a line of its own at the body's end, and whether more would come.
 fn offers(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &str) -> (Vec<CompletionItem>, bool) {
-    // another test's run with a definer of its own drops the index in between: the list then lacks its names and says
-    // it is not all, and an editor asks again
     for _ in 0..3 {
         indexed(analysis);
         let (items, more) = offers_now(analysis, path, text, typed, after);
@@ -56,8 +49,6 @@ fn offers(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &str)
     offers_now(analysis, path, text, typed, after)
 }
 
-/// [`offers`], once the index is there: a sweep asks thousands of times, and each time [`indexed`] lists every name
-/// installed.
 fn offers_now(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &str) -> (Vec<CompletionItem>, bool) {
     let cut = text.rfind("\\end{document}").unwrap();
     let doc = Text::new(format!("{}{typed}{after}\n{}", &text[..cut], &text[cut..]));
@@ -69,9 +60,6 @@ fn offers_now(analysis: &Analysis, path: &str, text: &str, typed: &str, after: &
     }
 }
 
-/// A list is worth its best names soon more than each of them whole. One that is due at once has every name
-/// of the whole list, as the run has it, and says that it is not all, so the next key asks again. Bug pinned: each key
-/// of a word typed fast waited for the usage lines of 300 names, one list behind the other, up to 0.6 s.
 #[test]
 fn a_list_due_at_once_loses_no_name() {
     if !support::installed() {
@@ -88,7 +76,6 @@ fn a_list_due_at_once_loses_no_name() {
     assert!(shaped(&bare) == 0 && shaped(&whole) > 0, "the shapes are what takes time");
 }
 
-/// What accepting `item` writes.
 fn written(item: &CompletionItem) -> String {
     let edit = item.text_edit.as_ref().map(|e| match e {
         CompletionTextEdit::Edit(e) => e.new_text.clone(),
@@ -97,13 +84,10 @@ fn written(item: &CompletionItem) -> String {
     plain(&edit.or_else(|| item.insert_text.clone()).unwrap_or_else(|| item.label.clone()))
 }
 
-/// `snippet` without its fields.
 fn plain(snippet: &str) -> String {
     Regex::new(r"\$\{\d+(:[^}]*)?\}|\$\d+").unwrap().replace_all(snippet, "").into_owned()
 }
 
-/// What taking the environment `item` writes. One that does not know its braces says so (`data.known`), and the
-/// client asks for them. No command goes with it: an editor that does not know it would report an error.
 fn taken(analysis: &Analysis, item: &CompletionItem) -> String {
     let data = item.data.clone().unwrap_or_default();
     if data["known"] != false {
@@ -115,7 +99,6 @@ fn taken(analysis: &Analysis, item: &CompletionItem) -> String {
     written(item).replacen(&name, &format!("{name}{}", plain(&braces)), 1)
 }
 
-/// How many mandatory braced arguments each name's declaration in the loaded files reads.
 fn declared(analysis: &Analysis) -> BTreeMap<String, usize> {
     let latex = Regex::new(
         r"\\(?:re|provide)?(?:new)?(?:command|DeclareRobustCommand|DeclareTextFontCommand)\*?\s*\{?\\([A-Za-z]+)\s*\}?\s*(?:\[(\d)\])?(\[)?",
@@ -151,7 +134,6 @@ fn declared(analysis: &Analysis) -> BTreeMap<String, usize> {
     out
 }
 
-/// The mandatory braced arguments the LaTeX2e manual's synopses give each command (the fewest of them).
 fn manual() -> BTreeMap<String, usize> {
     let root = satex::project::paths::which("kpsewhich")
         .ok()
@@ -177,7 +159,6 @@ fn manual() -> BTreeMap<String, usize> {
     out
 }
 
-/// The mandatory arguments a probe call reads.
 fn probed(analysis: &Analysis, name: &str) -> Option<usize> {
     let sym = analysis.interner.lookup(name)?;
     let items = satex::analysis::probe::takes(analysis, sym).and_then(|p| p.whole())?;
@@ -192,12 +173,10 @@ fn probed(analysis: &Analysis, name: &str) -> Option<usize> {
                 | ArgType::Embellishment(_)
         )
     });
-    // a call with fewer arguments than the parameter text has went astray in the body
     let declared = analysis.env.meaning(sym).as_macro().map_or(0, |m| m.parameter_text.arity as usize);
     plain.then(|| items.iter().filter(|i| matches!(i, ArgType::Mandatory)).count()).filter(|n| *n >= declared)
 }
 
-/// How many mandatory arguments each environment's declaration in the loaded files reads.
 fn declared_environments(analysis: &Analysis) -> BTreeMap<String, usize> {
     let latex = Regex::new(r"\\newenvironment\*?\s*\{([A-Za-z]+\*?)\}\s*(?:\[(\d)\])?(\[)?").unwrap();
     let spec =
@@ -217,7 +196,6 @@ fn declared_environments(analysis: &Analysis) -> BTreeMap<String, usize> {
     out
 }
 
-/// What sort of thing an item is.
 fn kind(i: &CompletionItem) -> String {
     let d = i.detail.as_deref().unwrap_or("");
     match i.kind {
@@ -230,12 +208,9 @@ fn kind(i: &CompletionItem) -> String {
     }
 }
 
-/// Which of a document's names a sweep asks for.
 #[derive(Clone, Copy)]
 enum Share {
-    /// This many commands and a quarter as many environments, spread evenly over the alphabet.
     Sample(usize),
-    /// Every `of`-th from the `at`-th on, and what is offered inside the arguments of a sixth of them.
     Part { at: usize, of: usize },
 }
 
@@ -249,22 +224,16 @@ impl Share {
     }
 }
 
-/// The letters of `n` typed: the first three (where completion of names not loaded begins), half of the rest, all.
 fn typed(n: &str) -> BTreeSet<usize> {
     let first = 3.min(n.len());
     BTreeSet::from([first, (first + n.len()) / 2, n.len()])
 }
 
-/// Whether `item` says what its command reads: one that does not is written bare until the server knows.
 fn says(item: &CompletionItem) -> bool {
     let data = item.data.clone().unwrap_or_default();
     data["args"].is_string() || data["known"] == true || written(item) != item.label
 }
 
-/// Asks for the commands and environments a document's files and the LaTeX2e manual declare, by three lengths of each
-/// name, over one run. Wrong are: a name neither offered nor said to be cut off, or not offered though typed whole; two
-/// insertions of one name; braces other than `explain` shows; and arguments of the lean list a trial call does not read. The declarations are read by
-/// patterns, so what differs from them is printed, not asserted, and so is what is offered inside an argument.
 fn sweep(name: &str, share: Share) {
     if !support::installed() {
         return;
@@ -315,7 +284,6 @@ fn sweep(name: &str, share: Share) {
                 }
             }
         }
-        // completion writes the braces `satex explain` shows: one signature for both
         let explained = satex::queries::query::explain(&analysis, std::slice::from_ref(*n), false).ok();
         let letters = explained.and_then(|(rows, _)| Some(rows.first()?.get("args")?.as_str()?.to_string()));
         if let Some((w, letters)) = seen.iter().max_by_key(|(_, k)| k.iter().max()).zip(letters).map(|(a, l)| (a.0, l))
@@ -368,8 +336,6 @@ fn sweep(name: &str, share: Share) {
     assert!(wrong.is_empty(), "{name}: {wrong:#?}");
 }
 
-/// Prints the kinds of things offered inside each argument, and after the last, of a sixth of `names` (each question
-/// may probe); SATEX_OFFERS_ALL=1 asks for all.
 fn inside(
     name: &str,
     names: &[&String],
@@ -399,7 +365,6 @@ fn inside(
     }
 }
 
-/// Commands a sweep of the fast tier asks for: with six environments about ninety questions.
 const SAMPLE: usize = 24;
 
 #[test]
@@ -438,12 +403,10 @@ mod every {
     }
 }
 
-/// A snippet as typed, its fields left empty.
 fn bare(snippet: &str) -> String {
     Regex::new(r"\$\{\d+(:[^}]*)?\}|\$\d+").unwrap().replace_all(snippet, "").into_owned()
 }
 
-/// `text`, run as a `main.tex` of its own, and its path: a list is asked of the file the run read.
 fn read(tag: &str, text: &str) -> (Analysis, String) {
     let dir = support::tmp_root().join(format!("satex-offer-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -453,7 +416,6 @@ fn read(tag: &str, text: &str) -> (Analysis, String) {
     (analysis, main.display().to_string())
 }
 
-/// `text`, run as `main.tex`, and what is offered after `typed` in `edited` (the text now, which the run may not know).
 fn ask(tag: &str, text: &str, edited: &str, typed: &str, after: &str) -> Vec<CompletionItem> {
     let (analysis, path) = read(tag, text);
     let found = offers(&analysis, &path, edited, typed, after).0;
@@ -465,8 +427,6 @@ fn document(preamble: &str) -> String {
     format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\nText\n\\end{{document}}\n")
 }
 
-/// listings sets the catcode of `\\` in a hook of `\\begin{document}`, to 0: an escape still. Bug pinned: the whole
-/// document was taken for a listing's body, so with KOMA-Script and listings loaded no command was offered anywhere.
 #[test]
 fn listings_leaves_the_document_its_commands() {
     let text = document("\\usepackage{listings}\n").replace("article", "scrartcl");
@@ -474,8 +434,6 @@ fn listings_leaves_the_document_its_commands() {
     assert!(items.iter().any(|i| i.label == "section"), "{} items", items.len());
 }
 
-/// A command only the preamble may call is written with its argument, as every other. Bug pinned: `\\usepackage`
-/// came without braces, since its probe at the document's end only raised "Can be used only in preamble".
 #[test]
 fn a_preamble_command_is_written_with_its_argument() {
     let text = document("");
@@ -486,9 +444,6 @@ fn a_preamble_command_is_written_with_its_argument() {
     }
 }
 
-/// `\\Blinddocument` reads no argument: it is written bare, and a brace after it offers nothing. A colour stands
-/// where `\\textcolor` reads one. Bug pinned: colours, TikZ keys and arrow tips in `\\Blinddocument{`, whose code
-/// reaches a key dispatcher somewhere.
 #[test]
 fn a_command_without_arguments_offers_none() {
     let text = document("\\usepackage{blindtext}\n\\usepackage{tikz}\n");
@@ -503,8 +458,6 @@ fn a_command_without_arguments_offers_none() {
     assert!(keys.iter().any(|i| i.label == "draw"), "{} items", keys.len());
 }
 
-/// The text loads a package the run has not read yet: its names are in scope, offered without another load. Bug
-/// pinned: they were dropped, so right after `\\usepackage{blindtext}` was typed `\\blind` offered nothing.
 #[test]
 fn a_package_typed_since_the_run_brings_its_names() {
     let (before, now) = (document(""), document("\\usepackage{blindtext}\n"));
@@ -513,15 +466,11 @@ fn a_package_typed_since_the_run_brings_its_names() {
     assert!(item.additional_text_edits.is_none(), "{item:?}");
 }
 
-/// What a call of `name` reads as completion knows it, probed as for a shown item.
 fn reads(analysis: &Analysis, name: &str) -> Option<Vec<ArgType>> {
     let sym = analysis.interner.lookup(name)?;
     satex::queries::query::call_items(analysis, sym, true)
 }
 
-/// Every command the kernel's own `\\@preamblecmds` lists reads, asked after a whole document, what it reads asked in
-/// a run that never leaves the preamble. Bug pinned (its fourth return): `\\begin{document}` makes each an error, so
-/// after a run `\\usepackage` was "not known" and came without braces.
 #[test]
 fn preamble_commands_keep_their_arguments_after_the_document() {
     if !support::installed() {
@@ -539,7 +488,6 @@ fn preamble_commands_keep_their_arguments_after_the_document() {
         let Some(want) = reads(&preamble, n).filter(|w| w.contains(&ArgType::Mandatory)) else { continue };
         known += 1;
         let got = reads(&whole, n);
-        // a state before the preamble may show more of it: `\\documentclass` is an error from the class on
         let mandatory = |items: &Vec<ArgType>| items.iter().filter(|i| **i == ArgType::Mandatory).count();
         if got.as_ref().is_none_or(|got| *got != want && mandatory(got) < mandatory(&want)) {
             lost.push(format!("\\{n}: {want:?} became {got:?}"));
@@ -552,8 +500,6 @@ fn preamble_commands_keep_their_arguments_after_the_document() {
     assert!(class.contains(&ArgType::Mandatory), "{class:?}");
 }
 
-/// One insertion whichever list a name is offered from: the server's after a run, the names in force the page keeps
-/// (`args` of the lean scope), and the installation's index before a run read its package.
 #[test]
 fn every_source_writes_a_name_the_same() {
     if !support::installed() {
@@ -561,7 +507,6 @@ fn every_source_writes_a_name_the_same() {
     }
     let fields = |args: &str| args.matches('m').count();
     let braces = |i: &CompletionItem| written(i).matches("{}").count();
-    // asked of the page's list first, before any question to the server probed the name
     let (whole, main) = read("kept", &document("\\usepackage{graphicx}\n\\usepackage{booktabs}\n"));
     satex::queries::query::probe_offered(&whole, false);
     let rows = satex::queries::query::scope_lean(&whole, true);
@@ -573,11 +518,9 @@ fn every_source_writes_a_name_the_same() {
         let item = items.iter().find(|i| i.label == name).expect(name);
         assert_eq!(braces(item), want, "the server's {name}: {}", written(item));
     }
-    // a package's names: from the index before a run read it, and from the run after
     let now = document("\\usepackage{xcolor}\n\\usepackage{hyperref}\n");
     let (before, after) = (read("before", &document("")), read("after", &now));
     for name in ["definecolor", "colorlet", "hypersetup", "autoref"] {
-        // an item that does not know the arguments has them asked once it is taken
         let ask = |(a, path): &(Analysis, String)| {
             let items = offers(a, path, &now, &format!("\\{name}"), "").0;
             let item = items.iter().find(|i| i.label == name)?;
@@ -592,9 +535,6 @@ fn every_source_writes_a_name_the_same() {
     }
 }
 
-/// Every source of an offer says what a command takes or that this is not known, never "none" for "not known", and
-/// [`satex::lsp::insertion`], asked as such an item is taken, says it. Bug pinned (`\\usepackage`, four
-/// times, then three other commands): each source wrote the bare name, or the braces a macro inside it reads first.
 #[test]
 fn a_source_that_does_not_know_the_arguments_says_so() {
     if !support::installed() {
@@ -615,13 +555,9 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
         ("noindent", "noindent"),
     ];
     let loads = document("\\usepackage{graphicx}\n");
-    // a server's run of no document answers for one it has not read yet
     let blank = satex::analysis::machine::Machine::analyze("", None, &support::config());
     let ((plain, at_plain), (whole, at_whole)) = (read("plain", &document("")), read("whole", &loads));
     let mut wrong = Vec::new();
-    // An item's own text where it knows, else what the server says once it is taken, else the name alone: all a
-    // page can write of a call no state lets one make (`\\maketitle` without a title is an error). Before a run the
-    // text's class is still to read.
     let class = ["article.cls".to_string()];
     let mut check = |source: &str, run: &Analysis, name: &str, known: Option<String>, package: Option<&str>| {
         let writes = want.iter().find(|w| w.0 == name).unwrap().1;
@@ -652,7 +588,6 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
             }
         }
     }
-    // the server's lists: of a document no run read, of one without the package, after its run
     for (source, run, path, text) in [
         ("the preamble's names", &blank, "main.tex", &loads),
         ("a package not loaded", &plain, &*at_plain, &document("")),
@@ -669,11 +604,6 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A command authors type most leads though its package is not loaded, and another package's name does not win by being
-/// what is typed so far. Bugs pinned: `\\includegraphic` offered itself (lnavicol's), `\\textcolo` the kernel's
-/// `\\textcolonmonetary`, and graphics was loaded for `\\includegraphics`, which reads no keys. The packages come from
-/// what the installed files load, no setting names one: xcolor has all of color, graphics is a part of graphicx, soul-ori
-/// of soul.
 #[test]
 fn a_common_command_leads_with_its_package() {
     if !support::installed() {
@@ -697,16 +627,11 @@ fn a_common_command_leads_with_its_package() {
     }
 }
 
-/// The labels of `items` as an editor lists them before a letter is typed: by `sortText`, then label.
 fn listed(mut items: Vec<CompletionItem>) -> Vec<String> {
     items.sort_by_key(|i| (i.sort_text.clone().unwrap_or_else(|| i.label.clone()), i.label.clone()));
     items.into_iter().map(|i| i.label).collect()
 }
 
-/// `\\end{` names the open environment first and closes no brace the text has; `\\begin{tab` puts the common ones and
-/// those the document uses before the rest; a colour's name comes before xcolor's `.`. Bugs pinned: `\\end{` offering
-/// `list`, environments in alphabetical order, a first entry that read as a bare "#000000" (testers, 2026-12-24), and no
-/// colour at all while the `enumerate` was open: `\\protect` stayed `\\noexpand` after the last page's writes.
 #[test]
 fn offers_are_ordered_by_what_fits() {
     if !support::installed() {
@@ -725,10 +650,6 @@ fn offers_are_ordered_by_what_fits() {
     assert_eq!(colors.last().map(String::as_str), Some("."), "{colors:?}");
 }
 
-/// Of the names packages not loaded define, those with the case typed come first, then the most used package's. Bug
-/// pinned: `\\geo` offered `\\geografi`, whose package no other loads, before `\\geometry`. A name comes from the package
-/// that defines it for good, whatever its definer. Bugs pinned: `\\lipsum` (`\\NewDocumentCommand`) was not offered at all,
-/// and `\\xspace` loaded hyperref.
 #[test]
 fn names_of_other_packages_are_ordered_by_use() {
     if !support::installed() {
@@ -736,7 +657,6 @@ fn names_of_other_packages_are_ordered_by_use() {
     }
     let text = document("");
     for (typed, name) in [("\\geo", "geometry"), ("\\lipsu", "lipsum"), ("\\xspac", "xspace")] {
-        // what the document has comes before them, however it fits (article's `\\indexspace` for `\\xspac`)
         let mut items = ask("geo", &text, &text, typed, "");
         items.retain(|i| i.additional_text_edits.is_some());
         let found = listed(items.clone());
@@ -746,10 +666,6 @@ fn names_of_other_packages_are_ordered_by_use() {
     }
 }
 
-/// The names a document's class and packages bring are known from its text alone, before a run has read it, and a run
-/// confirms them: each says the arguments the run finds, and few are taken back. What authors type most of what nothing
-/// loads is offered with its package. Bugs pinned: until the first run ended `\\subsectio` completed to
-/// `\\subsectionmark`, and `\\textcolo` to `\\textcolonmonetary`, without xcolor (2026-12-24).
 #[test]
 fn the_text_brings_its_names_before_a_run() {
     if !support::installed() {
@@ -757,7 +673,6 @@ fn the_text_brings_its_names_before_a_run() {
     }
     let (after, path, text) = run("thesis");
     let blank = satex::analysis::machine::Machine::analyze("", None, &support::config());
-    // an index not built yet is made by another thread
     let names = |analysis: &Analysis, unread| {
         let started = std::time::Instant::now();
         loop {
@@ -778,13 +693,11 @@ fn the_text_brings_its_names_before_a_run() {
     for (name, args) in [("\\subsection", 1), ("\\maketitle", 0), ("\\includegraphics", 1), ("\\usetikzlibrary", 1)] {
         let row = find(&before, name).unwrap_or_else(|| panic!("{name} is brought by the text"));
         assert_eq!(row.get("load"), Some(&false.into()), "{name}");
-        // `None`: the page asks
         assert!(must(field(&row, "args")).is_none_or(|n| n == args), "{row:?}");
     }
     for name in ["\\subsection", "\\includegraphics"] {
         assert!(find(&before, name).unwrap().contains_key("prior"), "{name} ranks with the common ones");
     }
-    // not loaded by thesis.tex, neither before nor after
     let bare = names(&blank, Some(("main.tex", "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n")));
     let color = find(&bare, "\\textcolor").expect("offered with its load");
     assert_eq!((field(&color, "package").as_deref(), color.get("load")), (Some("xcolor"), Some(&true.into())));
@@ -809,8 +722,6 @@ fn the_text_brings_its_names_before_a_run() {
     assert!(gone.len() * 10 < brought.len(), "{} of {} taken back: {gone:?}", gone.len(), brought.len());
 }
 
-/// What only another class has is offered after every other name, its class said and no package loaded. Bug pinned:
-/// `\\chapte` in an article offered `\\chapter` with `\\usepackage{book}`.
 #[test]
 fn a_name_of_another_class_comes_last_with_its_class() {
     if !support::installed() {
@@ -824,9 +735,6 @@ fn a_name_of_another_class_comes_last_with_its_class() {
     assert!(!last.is_empty() && listed(items.clone()).ends_with(&last), "{:?}", listed(items));
 }
 
-/// A name is offered by what it means where it is typed, so a later definition of a name the format has
-/// leaves the format's at the earlier place; and a name typed whole is listed however many longer ones rank before
-/// it. Bug pinned: `\writ` offered no `\write` (the kernel wraps it at `\end{document}`), `\if` no `\if`.
 #[test]
 fn a_name_typed_is_offered_whatever_else_holds_it() {
     if !support::installed() {

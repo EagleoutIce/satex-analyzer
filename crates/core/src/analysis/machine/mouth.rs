@@ -4,7 +4,6 @@ use super::*;
 use crate::analysis::facts::Code;
 
 impl<'a> Machine<'a> {
-    /// Whether the kernel is being read, as an `-ini` run reads it.
     pub(crate) fn in_format(&self) -> bool {
         self.budget.is_some()
     }
@@ -16,13 +15,11 @@ impl<'a> Machine<'a> {
         self.out.interner.intern(s)
     }
 
-    /// [`Machine::intern`] of a name a document gives in full ([`crate::engine::tex::named_char`]).
     pub(crate) fn intern_named(&mut self, name: &str) -> Sym {
         let name: String = name.chars().map(crate::engine::tex::named_char).collect();
         self.intern(&name)
     }
 
-    /// [`Machine::intern`] of the name `key` stands for ([`crate::engine::tex::Interner::keyed`]).
     pub(crate) fn intern_keyed(&mut self, key: crate::engine::tex::NameKey, name: impl FnOnce(&mut String)) -> Sym {
         if !self.minted.get_mut().is_empty() {
             self.mint();
@@ -31,7 +28,6 @@ impl<'a> Machine<'a> {
         self.out.interner.keyed(key, cell, name)
     }
 
-    /// [`Machine::intern`] of a name the code spells out: found by the text's address, not its hash.
     pub(crate) fn intern_static(&mut self, s: &'static str) -> Sym {
         self.intern_keyed((crate::engine::tex::KeyKind::Literal, crate::engine::tex::StaticText(s), 0), |t| {
             t.push_str(s)
@@ -46,8 +42,6 @@ impl<'a> Machine<'a> {
         &self.base
     }
 
-    /// The line of the innermost file being read (`\inputlineno`): past a line's end, that line until the next is read
-    /// (tex.web § 362).
     pub fn input_line(&self) -> Option<u32> {
         self.input.iter().rev().find_map(|frame| match frame {
             Frame::File { mouth, .. } => Some(mouth.tex_line()),
@@ -56,7 +50,6 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// The file the innermost input file frame reads.
     pub fn input_file(&self) -> Option<crate::engine::tex::FileId> {
         self.input.iter().rev().find_map(|frame| match frame {
             Frame::File { mouth, .. } => Some(mouth.here().file),
@@ -73,17 +66,14 @@ impl<'a> Machine<'a> {
         self.packages.last().map(|(name, _)| *name)
     }
 
-    /// The next token, ending a scan that the end of a file interrupts.
-    ///
-    /// tex.web §§ 336-339: a file ending mid-scan ends that scan and returns nothing.
-    /// A read outside a scan goes on in the file that opened this one, so `\futurelet`
-    /// in `\@ifnextchar` sees past the end of an `\input` file.
+    /// tex.web §§ 336-339: a file ending mid-scan ends the scan. A read outside one goes on in the
+    /// file that opened this one.
     pub fn next_token(&mut self) -> Option<Token> {
         self.read(false)
     }
 
-    /// tex.web §§ 380, 506: a conditional's operand takes the `\endtemplate` behind a `v` part as a command that does
-    /// not expand. The `v` part then ends in no `&` or `\cr`.
+    /// tex.web §§ 380, 506: a conditional's operand takes the `\endtemplate` behind a `v` part, so
+    /// that part ends in no `&` or `\cr`.
     pub(crate) fn operand_ends_template(&mut self) -> bool {
         if !self.in_v_part() {
             return false;
@@ -96,7 +86,7 @@ impl<'a> Machine<'a> {
         ends
     }
 
-    /// Every token read counts against the budget, so a runaway loop in any reader terminates.
+    /// Every read counts against the budget, so a runaway loop in any reader terminates.
     pub(super) fn read(&mut self, across_files: bool) -> Option<Token> {
         let token = match self.list_token() {
             Some(token) => token,
@@ -111,7 +101,6 @@ impl<'a> Machine<'a> {
         {
             self.names_read(sym);
         }
-        // Both checks start with a cheap test: they are hot.
         if self.cell_base == Some(self.align_state) && self.template_end_read(token) {
             return self.read(across_files);
         }
@@ -121,8 +110,7 @@ impl<'a> Machine<'a> {
         {
             return Some(space);
         }
-        // tex.web § 780: outside a scan `\endtemplate` only says the cell's
-        // `v` part is over; the `&` or `\cr` behind it ends the cell.
+        // tex.web § 780.
         if token.tok == Tok::Cs(self.end_template) {
             self.v_part_read();
             return self.read(across_files);
@@ -131,22 +119,17 @@ impl<'a> Machine<'a> {
             self.noexpanded = None;
             return Some(token);
         }
-        // tex.web § 358: the marker goes, and the token is read as `\relax` would be, whatever its meaning.
+        // tex.web § 358.
         let token = self.read_token(across_files)?;
         self.count_brace(&token, 1);
         self.noexpanded = Some(token);
         Some(token)
     }
 
-    /// Whether the token the last read returned stood behind a `\noexpand`
-    /// marker and would otherwise have been expanded.
     pub fn read_noexpanded(&self, token: Token) -> bool {
         self.noexpanded.is_some_and(|t| t.tok == token.tok && t.span == token.span)
     }
 
-    /// The rest of a `{…}` group read at once from the token list on top, braces stripped:
-    /// what [`Machine::read`] does token by token where a read only counts a step and a brace.
-    /// `false`: nothing is read ([`Machine::list_run`]), or `\par` ends a short argument in it.
     pub(super) fn group_from_list(&mut self, out: &mut Vec<Token>) -> bool {
         let Some((toks, at)) = self.list_run() else { return false };
         let par = (!self.long_argument || self.runaway == Runaway::Outer).then_some(self.par);
@@ -174,8 +157,6 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// The token list on top and where it stands, where reads from it are plain list reads of
-    /// [`Machine::list_token`]: then a run of them is taken at once ([`Machine::take_reads`]).
     pub(super) fn list_run(&self) -> Option<(Rc<[Token]>, usize)> {
         if self.halted
             || self.cell_base.is_some()
@@ -192,8 +173,6 @@ impl<'a> Machine<'a> {
         Some((toks.clone(), *pos))
     }
 
-    /// Whether [`Machine::read`] of `t` is a list read and no more: no tag, template end,
-    /// `\noexpand` marker or, in a scan, `\outer` macro.
     pub(super) fn plain_read(&self, t: Token) -> bool {
         t.span.col & Span::TAG == 0
             && t.cs().is_none_or(|s| {
@@ -202,11 +181,9 @@ impl<'a> Machine<'a> {
                     && !(self.scanner != Scanner::Normal
                         && self.env.peek(s.0).is_some_and(|b| matches!(&b.meaning, Meaning::Macro(m) if m.outer)))
             })
-            // An active character may be `\outer` too: the slow read looks.
             && !(self.scanner != Scanner::Normal && t.is_cat(Catcode::Active))
     }
 
-    /// How many reads from here meet no budget check, pause or step limit.
     pub(super) fn run_room(&self) -> usize {
         let steps = self.out.steps;
         let check = (CHECK_INTERVAL + self.checked_at).saturating_sub(steps);
@@ -214,14 +191,11 @@ impl<'a> Machine<'a> {
         if steps.wrapping_sub(self.checked_at) >= CHECK_INTERVAL { 0 } else { room as usize }
     }
 
-    /// Takes `run`, the next tokens of the list on top ([`Machine::list_run`]), as `list_token`
-    /// and `read` would one by one.
     pub(super) fn take_reads(&mut self, run: &[Token]) {
         if let Some(Frame::Tokens { pos, .. }) = self.input.last_mut() {
             *pos += run.len();
         }
         let Some(last) = run.last() else { return };
-        // What each read sets, set once for the run.
         self.out.steps += run.len() as u64;
         self.read += run.len() as u64;
         (self.read_at, self.last_file, self.noexpanded) = (last.span, None, None);
@@ -238,15 +212,11 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Machine::read_token`] where a token list is on top and nothing else decides the read:
-    /// no budget check or pause due, no cut, no recording that ends. `None` leaves
-    /// the read to it, with nothing changed but a top frame no longer shared.
     #[inline]
     pub(super) fn list_token(&mut self) -> Option<Token> {
         if !self.list_ready(0) {
             return None;
         }
-        // Most reads: the list on top goes on, and no token was given back uncounted.
         if self.uncounted.is_empty()
             && let Some(t) = self.input.next_in_list()
         {
@@ -256,11 +226,9 @@ impl<'a> Machine<'a> {
         self.list_token_back()
     }
 
-    /// [`Machine::list_token`] where a token was given back, or the list on top is read out.
     #[inline(never)]
     fn list_token_back(&mut self) -> Option<Token> {
         let timed = self.out.timings.is_enabled();
-        // A put-back frame read out goes as `take_token` drops it: no token behind it is a reread.
         if !timed && matches!(self.input.last(), Some(Frame::Returned(back)) if back.is_empty()) {
             self.uncounted.clear();
             self.pop_frame();
@@ -277,7 +245,6 @@ impl<'a> Machine<'a> {
         };
         let t = match self.input.last_mut()? {
             Frame::Tokens { .. } => self.take_list_token()?,
-            // A token given back, mostly by a scan that expands it next.
             Frame::Returned(_) if !timed => self.pop_returned()?,
             _ => return None,
         };
@@ -287,7 +254,6 @@ impl<'a> Machine<'a> {
         Some(self.counted_read(t))
     }
 
-    /// The next token of the list on top.
     #[inline]
     fn take_list_token(&mut self) -> Option<Token> {
         let Some(Frame::Tokens { toks, pos, .. }) = self.input.last_mut() else { return None };
@@ -317,8 +283,6 @@ impl<'a> Machine<'a> {
         t
     }
 
-    /// Whether a read from the token list on top, `extra` frames above the input as it stands,
-    /// is only that: no budget check or pause due, no cut, no recording that ends.
     #[inline]
     fn list_ready(&self, extra: usize) -> bool {
         let steps = self.out.steps;
@@ -332,7 +296,6 @@ impl<'a> Machine<'a> {
             || self.call_rec_ends_above(extra))
     }
 
-    /// The token after blanks, as [`Machine::skip_spaces`] then [`Machine::next_token`] read it.
     pub(crate) fn next_non_space(&mut self) -> Option<Token> {
         let t = loop {
             match self.next_token() {
@@ -344,9 +307,7 @@ impl<'a> Machine<'a> {
         self.read_again(t, false)
     }
 
-    /// Whether [`Machine::read_again`] of `t` can skip the put-back frame: the read after it
-    /// would be a list read where [`Machine::read`] only counts its brace (net nothing) and
-    /// asks a name whether it is `\outer`. Not a `}`: [`Machine::after_cut`] counts the frame.
+    /// Not a `}`, since [`Machine::after_cut`] counts its put-back frame.
     pub(super) fn plain_reread(&self, t: Token) -> bool {
         t.span.col & Span::TAG == 0
             && !t.is_cat(Catcode::End)
@@ -356,8 +317,6 @@ impl<'a> Machine<'a> {
             && self.plain_read(t)
     }
 
-    /// `t`, just read, read again at once: what [`Machine::unread_uncounted`] and the read
-    /// after it leave, without the put-back frame where [`Machine::plain_reread`] allows.
     pub(super) fn read_again(&mut self, t: Token, across_files: bool) -> Option<Token> {
         if !self.plain_reread(t) {
             self.unread_uncounted(t);
@@ -386,9 +345,8 @@ impl<'a> Machine<'a> {
         Some(t)
     }
 
-    /// The newest token of the put-back frame on top. An emptied frame stays until
-    /// [`Machine::take_token`] pops it: popping it here broke a cut's view of the input
-    /// (`termination::text_a_cut_left_raises_no_extra_brace`).
+    /// An emptied frame stays until [`Machine::take_token`] pops it, or a cut's view of the input
+    /// breaks (`termination::text_a_cut_left_raises_no_extra_brace`).
     #[inline]
     fn pop_returned(&mut self) -> Option<Token> {
         let Some(Frame::Returned(tokens)) = self.input.last_mut() else { return None };
@@ -397,8 +355,6 @@ impl<'a> Machine<'a> {
         Some(t)
     }
 
-    /// A token a lookahead gave back is read again: it came from the file being read when
-    /// that file is where it stands.
     fn given_back(&mut self, t: Token) {
         self.held_tokens = self.held_tokens.saturating_sub(1);
         let given = self.recent_file_spans.iter().rposition(|s| *s == t.span);
@@ -434,7 +390,6 @@ impl<'a> Machine<'a> {
             self.out.steps += 1;
             self.read += 1;
         }
-        // a language server answers from its last analysis meanwhile, even inside one long command
         if self.out.steps & PAUSE_MASK == 0 {
             crate::util::progress::pause();
         }
@@ -442,8 +397,8 @@ impl<'a> Machine<'a> {
             self.out.timings.count_token();
         }
         self.out.timings.count_main_token();
-        // A scan that began in text a cut dropped ends there: it never
-        // reads on into the file below ([`Machine::scan_end`]).
+        // A scan that began in text a cut dropped never reads on into the file below
+        // ([`Machine::scan_end`]).
         if self.scan_cut {
             if !(self.reading_command && self.step_depth == 1) {
                 return None;
@@ -453,8 +408,6 @@ impl<'a> Machine<'a> {
         }
         let looked = self.looked.take();
         loop {
-            // A skipped region's readers find the input ended, as at the
-            // budget: only the main loop reads on.
             if self.guard_seen.cut {
                 if !(self.reading_command && self.step_depth == 1) {
                     return None;
@@ -497,7 +450,6 @@ impl<'a> Machine<'a> {
                         self.last_file = None;
                         return Some(t);
                     }
-                    // A `\scantokens` pseudo file ends like a file.
                     if *expanding == Some(self.pseudo_file) && !across_files && self.scanner != Scanner::Normal {
                         if self.file_ended_while_scanning(None) {
                             continue;
@@ -525,8 +477,8 @@ impl<'a> Machine<'a> {
                         self.last_file = None;
                         return Some(t);
                     }
-                    // etex.ch § 362: `\everyeof` is read as the pseudo file ends, so the
-                    // value its own text set counts. `\endinput` skips it.
+                    // etex.ch § 362: `\everyeof` is read as the pseudo file ends, so the value its
+                    // own text set counts.
                     if load {
                         let sym = self.intern("everyeof");
                         if let crate::engine::value::Value::Toks(toks) = self.env.value(sym)
@@ -539,7 +491,6 @@ impl<'a> Machine<'a> {
                             continue;
                         }
                     }
-                    // A pseudo file ends like a file.
                     if !text && !across_files && self.scanner != Scanner::Normal {
                         if self.file_ended_while_scanning(None) {
                             continue;
@@ -548,7 +499,6 @@ impl<'a> Machine<'a> {
                     }
                 }
                 Some(Frame::File { mouth: rc, eof_seen, .. }) => {
-                    // Kept for a reread only where a category may be undecided.
                     let mut before = (!catcodes.all_known()).then(|| rc.clone());
                     let mouth = Rc::make_mut(rc);
                     mouth.choices = true;
@@ -557,13 +507,10 @@ impl<'a> Machine<'a> {
                         .or_else(|| mouth.next_with(catcodes, &mut out.interner, *end_line));
                     let next = next.map(|t| mouth.named_par(t, *par, &mut out.interner));
                     note_lines(out, own_files, mouth);
-                    // A line of choices this read ran into: taken apart at the loop's top.
                     if !mouth.choices {
                         continue;
                     }
                     if let Some(t) = next {
-                        // A character that may be structural, or a letter that may carry a name on: a path for
-                        // each category, on which it has that one, reads it again.
                         if let Some(c) = mouth.undecided.take() {
                             let cats = catcodes.cats(c);
                             let plain = (1 << Catcode::Letter as u8) | (1 << Catcode::Other as u8);
@@ -580,7 +527,6 @@ impl<'a> Machine<'a> {
                                 }
                             }
                         }
-                        // Unshared again, so the reads below change it in place.
                         drop(before);
                         match self.scanner {
                             Scanner::Skipping => self.skip_directives(),
@@ -589,9 +535,6 @@ impl<'a> Machine<'a> {
                         let Some(Frame::File { mouth, .. }) = self.input.last_mut() else { return Some(t) };
                         let mouth = Rc::make_mut(mouth);
                         let here = mouth.here();
-                        // The character an unknown-text token stood for, so
-                        // that executing it later can be bounded by what
-                        // that character could mean (tex.web §§ 232, 344).
                         let unknown = mouth.last_unknown.take();
                         let written = mouth.written.take();
                         let digit = (mouth.digit.take(), mouth.number.take());
@@ -599,10 +542,8 @@ impl<'a> Machine<'a> {
                             self.unknown_chars.insert(t.span, c);
                         }
                         let t = self.read_back(t, written, digit);
-                        // A letter or an other character either way: one of the two tokens.
                         let plain = (1 << Catcode::Letter as u8) | (1 << Catcode::Other as u8);
                         let chars = unknown.filter(|&c| self.catcodes.cats(c) & !plain == 0);
-                        // A path takes the guard's cuts made on its line before it came.
                         let key = self.guard_key(here);
                         if self.guard_seen.line != key {
                             self.guard_seen.line = key;
@@ -610,7 +551,6 @@ impl<'a> Machine<'a> {
                         }
                         self.source_progress += 1;
                         if self.own_file(t.span.file) {
-                            // Of the user's files only: a package served from its cache reads no line.
                             if self.line_seq.0 != (t.span.file, t.span.line) {
                                 self.line_seq = ((t.span.file, t.span.line), self.line_seq.1 + 1, self.out.tex_steps());
                             }
@@ -619,8 +559,7 @@ impl<'a> Machine<'a> {
                         self.env.clear_recent();
                         let main = self.reading_command && self.step_depth == 1;
                         self.read_on(t.span, main);
-                        // What an expansion reads from the file itself (an
-                        // argument, verbatim text) is part of its call.
+                        // What an expansion reads from the file itself is part of its call.
                         if !self.reading_command
                             && let Some(call) = self.out.graph.reader.and_then(|r| self.out.graph.vertex(r))
                             && call.span.file == t.span.file
@@ -630,7 +569,6 @@ impl<'a> Machine<'a> {
                             self.out.graph.note_extent(at, t.span.line);
                         }
                         self.last_file = Some(t.span.file);
-                        // A command read from the file itself: the lists a cut left are read out.
                         if self.reading_command && self.cut_taint.is_some_and(|floor| self.input.len() <= floor) {
                             self.cut_taint = None;
                         }
@@ -641,8 +579,8 @@ impl<'a> Machine<'a> {
                         }
                         return Some(t);
                     }
-                    // etex.ch § 362: `\everyeof` is read before the file ends, so a scan may
-                    // find its delimiter there. Only on running out; `\endinput` skips it.
+                    // etex.ch § 362: `\everyeof` is read before the file ends, so a scan may find
+                    // its delimiter there.
                     if !mouth.ending() && !std::mem::replace(eof_seen, true) {
                         let eof = self.intern("everyeof");
                         if let crate::engine::value::Value::Toks(toks) = self.env.value(eof)
@@ -654,9 +592,8 @@ impl<'a> Machine<'a> {
                         }
                     }
                     let Some(Frame::File { mouth, .. }) = self.input.last() else { continue };
-                    // tex.web §§ 336-339: the file ends only a scan in progress. A read
-                    // outside one goes on in the file that opened this one, so `\usepackage`
-                    // on the last line of an `\input` file still loads.
+                    // tex.web §§ 336-339: a read outside a scan goes on, so `\usepackage` on the
+                    // last line of an `\input` file still loads.
                     if !across_files && self.scanner != Scanner::Normal {
                         if self.file_ended_while_scanning(Some(mouth.file)) {
                             continue;
@@ -665,16 +602,12 @@ impl<'a> Machine<'a> {
                     }
                 }
             }
-            // The end of a captured package's file is a checkpoint when the main
-            // loop reads past it. A look-ahead past it (`\@ifnextchar` after a
-            // `\RequirePackage` on the last line) is a command still running,
-            // which a replay to that end would drop.
+            // A checkpoint only when the main loop reads past the file. A replay would drop a
+            // command still looking ahead (`\@ifnextchar` after a last-line `\RequirePackage`).
             self.end_input_frame();
         }
     }
 
-    /// What the main loop's next read does before it takes a token from a list ([`Machine::take_token`]):
-    /// the lists read out go and the calls they end are recorded, that read's step counted.
     pub(super) fn end_read_out(&mut self) {
         let outer = (std::mem::replace(&mut self.reading_command, true), std::mem::replace(&mut self.step_depth, 1));
         (self.out.steps, self.read) = (self.out.steps + 1, self.read + 1);
@@ -692,7 +625,6 @@ impl<'a> Machine<'a> {
         (self.reading_command, self.step_depth) = outer;
     }
 
-    /// Pops the frame whose input ran out, as a read past its end does.
     pub(super) fn end_input_frame(&mut self) {
         if self.package_capture.is_some() && self.reading_command {
             self.checkpoint_at_end();
@@ -702,10 +634,6 @@ impl<'a> Machine<'a> {
         self.popping_in_read = outer;
     }
 
-    /// tex.web §§ 336-339 `check_outer_validity`: an `\outer` control sequence met while
-    /// scanning a definition, use, conditional text or token list is forbidden there.
-    /// The scan is abandoned with the token that would have ended it, and the control
-    /// sequence is read again as a command. A space takes its place.
     #[inline]
     pub(super) fn outer_while_scanning(&mut self, token: Token) -> Option<Token> {
         if self.scanner == Scanner::Normal {
@@ -725,7 +653,6 @@ impl<'a> Machine<'a> {
         self.forbidden_outer(token, sym)
     }
 
-    /// [`Machine::outer_while_scanning`] where `token` is forbidden: rare, out of line.
     #[inline(never)]
     fn forbidden_outer(&mut self, token: Token, sym: Option<Sym>) -> Option<Token> {
         let (what, recovery) = match self.scanner {
@@ -752,13 +679,8 @@ impl<'a> Machine<'a> {
         Some(Token::new(Tok::Chr(' ', Catcode::Space), token.span))
     }
 
-    /// tex.web §§ 336-339 `check_outer_validity`: a file ending mid-scan ends it.
-    /// The definition or text gets its `}`, the skipped conditional its `\fi`, and a
-    /// macro call is abandoned, as `\par` with `long_state = outer_call` abandons it.
-    /// `true` where the file closed and the `}` was put back behind it (§ 362: the file
-    /// closes, then the check inserts): an `\ifcat` in an `\xdef` body may take it as its
-    /// operand, a `\detokenize` in an `\edef` takes it and the outer scan goes on. The main
-    /// file's end ends the scan where it stands.
+    /// tex.web §§ 336-339 `check_outer_validity`. Returns `true` where the file closed and the `}`
+    /// went back behind it (§ 362), so an `\ifcat` or `\detokenize` in the outer scan may take it.
     pub(super) fn file_ended_while_scanning(&mut self, file: Option<FileId>) -> bool {
         let (what, recovery) = match self.scanner {
             Scanner::Normal => return false,
@@ -767,17 +689,12 @@ impl<'a> Machine<'a> {
             Scanner::Matching(_) => ("use", "\\par"),
             Scanner::Absorbing => ("text", "}"),
         };
-        // A macro call reports it at the call, named (tex.web § 338).
         if matches!(self.scanner, Scanner::Matching(_)) {
             self.runaway = Runaway::FileEnded;
             return false;
         }
         self.scratch.skip_ended = self.scanner == Scanner::Skipping;
         let span = file.map_or_else(|| self.position_span(), |f| Span::new(f, 0, 0));
-        // A scan library code opened ran to the end of the document's file:
-        // TeX stops with an error there (§ 338), a fault of library code.
-        // Only the main file's end is the document's: past a chapter's TeX
-        // goes on.
         let opener = self.scan_starts.last().map(|s| s.2);
         if let Some(opener) = opener.filter(|o| !self.own_file(o.file))
             && file.is_some_and(|f| self.own_file(f))
@@ -798,8 +715,7 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// tex.web § 336: a scan of skipped text cut short is "Incomplete" its conditional, named as
-    /// `print_cmd_chr(if_test, cur_if)` names it, since the line the skip began on.
+    /// tex.web § 336.
     fn incomplete_if(&self) -> Option<String> {
         const IFS: &str = "if ifcat ifnum ifdim ifodd ifvmode ifhmode ifmmode ifinner ifvoid ifhbox ifvbox ifx ifeof \
                            iftrue iffalse ifcase ifdefined ifcsname iffontchar ifincsname ifpdfprimitive ifpdfabsnum \
@@ -810,7 +726,6 @@ impl<'a> Machine<'a> {
         Some(format!("Incomplete \\{name}; all text was ignored after line {line}")) // not prose: TeX's own words, tex.web § 336
     }
 
-    /// How many frames the input stack holds.
     pub(crate) fn input_depth(&self) -> usize {
         self.input.len()
     }
@@ -830,9 +745,7 @@ impl<'a> Machine<'a> {
             }
             Frame::Tokens { expanding, held, upper, .. } => {
                 self.held_tokens = self.held_tokens.saturating_sub(held);
-                // § 1025: the output routine's text is used up but its group is
-                // still open (a cut dropped the closing brace). End the routine
-                // with its text, before the caller continues.
+                // tex.web § 1025.
                 if !self.ending_output && expanding == Some(self.output_sym) && !upper && self.output_active() {
                     let output = Some(crate::engine::mode::group::OUTPUT);
                     let found = self
@@ -855,7 +768,7 @@ impl<'a> Machine<'a> {
                 self.source_progress = self.source_progress.max(ends_at.unwrap_or_default());
                 self.out.timings.leave_file();
                 self.out.lines += u64::from(mouth.line_of_text());
-                // tex.web § 362: the end of an `\input` file closes no group.
+                // tex.web § 362.
                 if package.is_some() || mouth.file == self.out.main_file {
                     self.balance_file(mouth.file, depth);
                 }
@@ -877,8 +790,6 @@ impl<'a> Machine<'a> {
                     self.file_call = self.file_calls.pop().and_then(|(_, call, _)| call);
                 }
                 self.file_depth = self.file_depth.saturating_sub(1);
-                // A file that ended without a `\Provides…` line is past: a later line names no load of it,
-                // and a run that read the file stands as one that found none.
                 let ended = |l: usize| self.out.facts.loads.get(l).is_some_and(|load| load.file == Some(mouth.file));
                 if self.identifying.is_some_and(ended) {
                     self.identifying = None;
@@ -902,19 +813,14 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// TeX reports groups still open when a job ends (tex.web § 1335). satex checks at
-    /// every file boundary: a file returning deeper than it began has lost a `}` or
-    /// `\endgroup` to an approximation. Leaving the level open would make a later
-    /// unrelated `}` undo definitions made since, so it is dropped without restoring.
-    /// A file ending inside a conditional leaves it open: a later `\else` or `\fi` is its (§§ 362, 494, 510). Past an
-    /// approximation since the test its `\fi` may be what was lost, so its levels go with the file.
+    /// A conditional a file leaves open stays (§§ 362, 494, 510), unless an approximation may have
+    /// lost its `\fi`.
     pub(super) fn balance_conditionals(&mut self, file: FileId, depth: usize) {
         if self.conds.len() <= depth {
             return;
         }
         let sure = |(level, c): (usize, &CondFrame)| !c.many && !self.skip_unsure(c.at, level);
         if file != self.out.main_file && self.conds.iter().enumerate().skip(depth).all(sure) {
-            // No replay of the load opens a conditional.
             return self.spoil_recording("it ended inside a conditional");
         }
         let open = self.conds.len() - depth;
@@ -930,6 +836,8 @@ impl<'a> Machine<'a> {
         );
     }
 
+    /// A group the file leaves open is dropped without restoring, or a later unrelated `}` would
+    /// undo its definitions.
     pub(super) fn balance_file(&mut self, file: FileId, depth: usize) {
         let spans = self.env.open_group_spans();
         let mut open = 0;
@@ -946,8 +854,8 @@ impl<'a> Machine<'a> {
             .take(3)
             .map(|(kind, span)| format!("{} at {}:{}", opened_by(*kind), self.out.short_name(span.file), span.line))
             .collect();
-        // Assumption: a finished package closes the groups it opened. The main file's end is the
-        // job's, which nothing reads past: there the open groups are a fact, no assumption.
+        // Assumption: a finished package closes its groups. Not at the main file's end, where the
+        // open groups are a fact.
         let severity = if file == self.out.main_file { Severity::Info } else { Severity::Assumption };
         self.diagnose_as(
             severity,
@@ -957,22 +865,15 @@ impl<'a> Machine<'a> {
         );
     }
 
-    /// tex.web § 325: before anything is pushed back into the input, used-up
-    /// token lists are popped, so a macro whose expansion is over no longer
-    /// counts as expanding. A loop that re-expands its result with
-    /// `\expandafter` therefore does not nest.
+    /// tex.web § 325: used-up lists are popped first, so an `\expandafter` loop does not nest.
     pub(super) fn end_used_up_lists(&mut self) {
-        // A pseudo file stays until a read reaches its end (tex.web § 362).
-        // The open output routine's text stays too: its `}` may be the token
-        // put back, which closes the group from there (§ 1100).
-        // An emptied put-back frame goes too (§ 325): a call pushed on it
-        // would share it with its caller, who then reads what the call puts back.
+        // A pseudo file (§ 362) and the output routine's text (§ 1100) stay. An emptied put-back
+        // frame goes, or a call pushed on it would share it with its caller.
         while self.input.last().is_some_and(|f| self.used_up(f)) {
             self.pop_frame();
         }
     }
 
-    /// Whether [`Machine::end_used_up_lists`] pops `frame`.
     fn used_up(&self, frame: &Frame) -> bool {
         match frame {
             Frame::Tokens { toks, pos, expanding, upper, .. } => {
@@ -985,26 +886,21 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// `\noexpand`'s put-back (tex.web § 369): `token` goes back behind the
-    /// `dont_expand` marker, so its next read acts as `\relax` (§ 358). A
-    /// lookahead that TeX does not make uses it to leave a marked token as it was.
+    /// `\noexpand`'s put-back (tex.web §§ 358, 369).
     pub fn unread_noexpanded(&mut self, token: Token) {
         self.unread(token);
         self.unread(Token::new(Tok::Cs(self.dont_expand), token.span));
     }
 
-    /// [`Machine::unread`] of a token read only to be handed to what reads it next, where TeX
-    /// reads it once: its read is taken back, so the read that follows is its one step.
+    /// Takes the read back, for a token TeX reads only once.
     pub(crate) fn unread_uncounted(&mut self, token: Token) {
         self.unread(token);
         self.uncounted.push(token);
     }
 
-    /// Whether the read about to be made takes a token [`Machine::unread_uncounted`] gave back:
-    /// it is then no step. Any other read forgets them: what took them read none again.
+    // Any other read forgets the uncounted tokens, since what took them back read none again.
     #[inline]
     pub(super) fn reread_now(&mut self) -> bool {
-        // Asked on every list read: mostly nothing was given back uncounted.
         !self.uncounted.is_empty() && self.reread_given()
     }
 
@@ -1026,8 +922,7 @@ impl<'a> Machine<'a> {
         same
     }
 
-    /// `back_input` (tex.web § 325). A token read from behind `\noexpand`'s
-    /// marker goes back without the marker, since the read consumed it. So
+    /// `back_input` (tex.web § 325). The read consumed `\noexpand`'s marker, so
     /// `\count1=1\noexpand\x` expands `\x` afterwards.
     pub fn unread(&mut self, token: Token) {
         if self.read_noexpanded(token) {
@@ -1037,14 +932,10 @@ impl<'a> Machine<'a> {
             self.note_given_back(token.span);
         }
         self.put_back(std::slice::from_ref(&token));
-        // § 325: `back_input` ends the used-up lists before it uncounts the brace, so a cell's `u`
-        // part ending there sets the cell's count (§ 324) with the brace still read.
+        // tex.web §§ 324, 325: the used-up lists end before the brace is uncounted.
         self.count_brace(&token, -1);
     }
 
-    /// [`Machine::end_used_up_lists`], then [`Machine::push_returned`], held. The put-back frame a
-    /// token was just read from takes them again where nothing below it is used up: what
-    /// popping and pushing it would leave.
     fn put_back(&mut self, tokens: &[Token]) {
         let n = self.input.len();
         if matches!(self.input.last(), Some(Frame::Returned(back)) if back.is_empty())
@@ -1061,11 +952,7 @@ impl<'a> Machine<'a> {
         self.push_returned(tokens);
     }
 
-    /// Puts `tokens` back in reverse, into the top frame if it holds
-    /// put-back tokens, else into a new one, reusing the last such frame
-    /// read out: a lookahead's put-back is one token most of the time.
     pub(super) fn push_returned(&mut self, tokens: &[Token]) {
-        // Only a frame that takes them is unshared.
         if matches!(self.input.last(), Some(Frame::Returned(_)))
             && let Some(Frame::Returned(top)) = self.input.last_mut()
         {
@@ -1081,15 +968,12 @@ impl<'a> Machine<'a> {
         self.input.push(frame);
     }
 
-    /// Records where a put-back token came from, one entry per position. Text a
-    /// primitive produces has its operand's span (tex.web § 465, `\string`), so
-    /// `\string` puts back a whole name at one span. Counting each token would
-    /// push out the positions of real peeks.
+    /// A primitive's text has its operand's span (tex.web § 465), so `\string` puts a whole name at
+    /// one span. Counting each token would push out real peeks.
     pub(super) fn note_given_back(&mut self, span: Span) {
         if self.recent_file_spans.contains(&span) {
             return;
         }
-        // A file waiting below keeps its peeks: the window is each file's own.
         let mut own = self.recent_file_spans.iter().enumerate().filter(|(_, s)| s.file == span.file).map(|(i, _)| i);
         if let Some(oldest) = own.next()
             && own.count() + 1 >= RECENT_FILE_SPANS
@@ -1103,7 +987,6 @@ impl<'a> Machine<'a> {
         if tokens.is_empty() {
             return;
         }
-        // Put back by a keyword scan (tex.web § 407): still counts as the file's.
         let last_file = self.last_file;
         for t in tokens.iter().filter(|t| last_file == Some(t.span.file)) {
             self.note_given_back(t.span);
@@ -1114,15 +997,11 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The text a primitive made, before what is read next (tex.web § 470, `ins_list`). A long one is a list of its own:
-    /// tokens put back are copied with every state kept, which a list read from its start is not.
     pub(crate) fn insert_made(&mut self, tokens: &[Token]) {
         const LONG: usize = 256;
         if tokens.len() < LONG { self.unread_all(tokens) } else { self.push_tokens(tokens.into()) }
     }
 
-    /// The position of the file or `\scantokens` text the next read takes from, when no token
-    /// list is left above it, with `at` tokens of the scan read.
     pub(crate) fn source_mark(&self, at: usize) -> Option<SourceMark> {
         let level = self.input.iter().rposition(|f| !read_out(f))?;
         let (mouth, eof_seen) = match &self.input[level] {
@@ -1133,9 +1012,8 @@ impl<'a> Machine<'a> {
         Some(SourceMark { at, level, mouth, eof_seen, progress: self.source_progress, lines: self.lines_read })
     }
 
-    /// Puts back what an abandoned scan read from `out[k]` on. File text read
-    /// since `mark` is reread from the file instead, so the path ends up where
-    /// a path that never read it would be.
+    /// File text read since `mark` is read from the file again, so the path ends up like one that
+    /// never read it.
     pub(crate) fn give_back(&mut self, out: &mut Vec<Token>, k: usize, mark: Option<&SourceMark>) {
         let tail = out.split_off(k);
         let read = mark.map_or(0, |m| (k + tail.len()).saturating_sub(m.at).min(tail.len()));
@@ -1150,7 +1028,6 @@ impl<'a> Machine<'a> {
                             && mouth.file == m.mouth.file
                             && tail[split..].iter().all(|t| t.span.file == m.mouth.file)
                     }
-                    // Its reads are no progress of a file's. `\everyeof` text is not the mouth's.
                     Frame::Pseudo { pos, .. } => progress == 0 && *pos == 0,
                     _ => false,
                 }
@@ -1168,8 +1045,7 @@ impl<'a> Machine<'a> {
         self.unread_all(&tail[..split]);
     }
 
-    /// Runs `f` on text already read, its braces counted where it stood: read again as inside
-    /// its braces, no `&` in it ends a cell, and `align_state` stays (tex.web §§ 342, 357).
+    /// No `&` in `f`'s text ends a cell and `align_state` stays (tex.web §§ 342, 357).
     pub(crate) fn reread_braced<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
         let braces = self.align_state;
         self.align_state += 1;
@@ -1178,8 +1054,7 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// tex.web §§ 325, 347, 357: reading an explicit brace adds `by` to
-    /// `align_state`, putting one back adds `-by`.
+    /// tex.web §§ 325, 347, 357.
     pub(crate) fn count_brace(&mut self, token: &Token, by: i64) {
         match token.tok {
             Tok::Chr(_, Catcode::Begin) => self.align_state += by,
@@ -1188,8 +1063,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The next token, left where it is. A look, not a read of TeX's: it takes no step, so
-    /// tokens put back in front of it later do not make its read count twice.
+    /// Takes no step, so tokens put back in front of it do not make its read count twice.
     pub fn peek(&mut self) -> Option<Token> {
         if let Some(t) = self.peek_reread() {
             return Some(t);
@@ -1202,7 +1076,6 @@ impl<'a> Machine<'a> {
         let t = self.next_token()?;
         let again = self.out.steps == steps;
         (self.out.steps, self.read) = (steps, read);
-        // one read without a step already stays so
         if again {
             self.unread_uncounted(t)
         } else {
@@ -1211,8 +1084,6 @@ impl<'a> Machine<'a> {
         Some(t)
     }
 
-    /// The token [`Machine::unread_uncounted`] left on top, looked at in place: what reading it
-    /// and putting it back would leave (a reread, its file span moved last), without the frame work.
     fn peek_reread(&mut self) -> Option<Token> {
         let Some(Frame::Returned(back)) = self.input.last() else { return None };
         let (&t, &want) = (back.last()?, self.uncounted.last()?);
@@ -1238,8 +1109,6 @@ impl<'a> Machine<'a> {
         Some(self.uncounted_read(t))
     }
 
-    /// The character on top of a put-back frame, where reading it would be a plain list read and
-    /// putting it back would leave the frame as it stands.
     pub(crate) fn given_char(&self) -> Option<Token> {
         let n = self.input.len();
         let Some(Frame::Returned(back)) = self.input.last() else { return None };
@@ -1253,8 +1122,6 @@ impl<'a> Machine<'a> {
         .then_some(t)
     }
 
-    /// What reading [`Machine::given_char`] `t` and putting it back leave, the frame as it
-    /// stands: a read counted as TeX's where `counted`, else a look as [`Machine::peek`]'s.
     pub(crate) fn look_again(&mut self, t: Token, counted: bool) {
         let again = self.reread_now();
         self.given_back(t);
@@ -1288,13 +1155,12 @@ impl<'a> Machine<'a> {
         self.push_frame(Frame::Tokens { toks, pos: 0, expanding: None, held, upper: false, at });
     }
 
-    /// Pushes a token list TeX inserts on its own, such as `\everypar`
-    /// (tex.web § 323 `begin_token_list`). What it expands is attributed to
-    /// the list, not to the macro whose text triggered it.
+    /// tex.web § 323. What it expands is attributed to the list, not to the macro that triggered
+    /// it.
     pub(crate) fn push_inserted(&mut self, sym: Sym, toks: Rc<[Token]>, span: Span) {
         let node = self.force_reference(sym, span);
-        // The list is read here, so this place depends on the call that set
-        // it, however often the name is rewritten.
+        // The list is read here, so this place depends on the call that set it, however often the
+        // name is rewritten.
         for def in self.env.link_defs(sym) {
             self.out.graph.add_raw_edge(node, def.site, EdgeKind::READS);
             if let Some(maker) = def.by() {
@@ -1312,8 +1178,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Machine::push_tokens`] for an expansion made of several lists, in
-    /// reading order. Either all are pushed (and held as one) or none.
     pub(super) fn push_parts(&mut self, mut parts: super::Parts, sym: Sym) {
         parts.retain(|(toks, _)| !toks.is_empty());
         let held: usize = parts.iter().map(|(_, n)| n).sum();
@@ -1334,8 +1198,8 @@ impl<'a> Machine<'a> {
 
     pub(crate) fn push_pseudo(&mut self, mut mouth: Box<Mouth>, at: Span, eof: Rc<[Token]>, text: bool) {
         self.end_used_up_lists();
-        // A pseudo file reads its first line right away, so a pending
-        // `\endinput` removes that line and the pseudo file is empty (etex.ch § 362).
+        // etex.ch § 362: a pseudo file reads its first line at once, so a pending `\endinput`
+        // empties it.
         if self.take_pending_eof() {
             mouth.inherit_eof(true);
         }
@@ -1354,12 +1218,11 @@ impl<'a> Machine<'a> {
         if self.env.depth() + 1 >= crate::engine::exec::GROUP_LEVELS {
             self.group_overflow(span);
         }
-        // A `{` read from a file stands for itself. Any other opener may be a macro's.
         let site = if self.last_file == Some(span.file) { span } else { self.stood_at(span) };
         self.env.push_group_at(kind, span, site);
     }
 
-    /// tex.web § 274 `new_save_level`: one group more than the engine has levels for is fatal. The outermost level is 1.
+    /// tex.web § 274. The outermost level is 1.
     #[cold]
     fn group_overflow(&mut self, span: Span) {
         let wide = self.out.plugins.engine.has_unicode_math();
@@ -1377,10 +1240,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// A closer meets a group that stands for any number of groups: a path
-    /// where one of them closes, and one where there are none. Where no
-    /// more paths may part, the group below joins it, so one path covers
-    /// both.
     pub(super) fn unfold_group(&mut self, token: Token) {
         let syms = self.typed_syms();
         let by = token.cs().unwrap_or(self.unknown);
@@ -1391,7 +1250,6 @@ impl<'a> Machine<'a> {
         }) {
             return;
         }
-        // The group below joins it, when of its kind: one path covers both.
         let kinds: Vec<GroupKind> = self.env.groups().iter().rev().take(2).map(|g| g.0).collect();
         let typed = crate::engine::env::typed!(self, syms);
         if let [top, below] = kinds[..]
@@ -1413,9 +1271,8 @@ impl<'a> Machine<'a> {
         self.mint();
     }
 
-    /// After a cut, the `\begingroup`s its text opened wait for closers that went
-    /// with it. A `}` that meets them above a `{` group closes them as the cut would
-    /// ([`Machine::close_since`]). Whether there were any.
+    /// A cut drops the closers of the `\begingroup`s its text opened. A `}` that meets them closes
+    /// them as the cut would.
     fn close_cut_groups(&mut self, span: Span) -> bool {
         let groups = self.env.groups();
         let n = groups.iter().rev().take_while(|g| g.0 == GroupKind::SemiSimple && !g.1).count();
@@ -1437,21 +1294,19 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// `}`, `\endgroup` or a closing `$`. Each ends only the kind of group its opener
-    /// made (tex.web § 269). A closer with no group to end, or one that would
-    /// close a group opened outside the analyzed region, is ignored: nothing to restore.
+    /// tex.web § 269. A closer with no group, or one for a group opened outside the analyzed
+    /// region, is ignored.
     pub fn close_group(&mut self, closer: GroupKind, token: Token) {
         let span = token.span;
         if self.env.top_many() {
             self.unfold_group(token);
         }
         let Some(kind) = self.env.group_kind() else {
-            // tex.web § 1068: a `}` at the bottom level is deleted.
+            // tex.web § 1068.
             if closer == GroupKind::Simple {
                 self.diagnose(Code::TooManyBraces, span, "`}` closes no group".into());
             }
-            // § 1066 `off_save`: so is an `\endgroup`, "Extra \endgroup". After
-            // a cut the group it closes may have opened in the text cut.
+            // tex.web § 1066. After a cut the group may have opened in the cut text.
             if closer == GroupKind::SemiSimple && !self.after_cut() && !self.approximated {
                 self.diagnose(Code::MismatchedGroup, span, "Extra \\endgroup".into());
             }
@@ -1462,20 +1317,18 @@ impl<'a> Machine<'a> {
                 if self.after_cut() && self.close_cut_groups(span) {
                     return self.close_group(closer, token);
                 }
-                // tex.web § 1069: a `}` that meets `\begingroup` or `$` is deleted.
+                // tex.web § 1069.
                 let msg = format!("extra }}, or forgotten {}", name_of(kind));
                 self.diagnose(Code::MismatchedGroup, span, msg);
                 self.align_state += 1;
                 return;
             }
-            // tex.web § 1064 `off_save`: the closer the open group waits for is
-            // inserted before this one, which is read again.
-            // `\right` comes with a delimiter, the empty one
+            // tex.web § 1064.
             let empty = if kind == GroupKind::MathLeft { "." } else { "" };
             let msg = format!("missing {}{empty} inserted before {}", name_of(kind), name_of(closer));
             self.diagnose(Code::MismatchedGroup, span, msg);
             self.unread(token);
-            // The `}` put in is read, so a cell's `&` or `\cr` counts it (§ 1127 then puts a `{` before that).
+            // The inserted `}` is read, so a cell's `&` or `\cr` counts it (tex.web § 1127).
             self.align_state -= i64::from(kind == GroupKind::Simple);
             return self.close_group(kind, token);
         }
@@ -1491,7 +1344,7 @@ impl<'a> Machine<'a> {
         if closer == GroupKind::Simple && self.cr_inserted(token) {
             return;
         }
-        // tex.web § 800 `fin_align`: the entry group goes first.
+        // tex.web § 800.
         self.close_entry();
         let ended = crate::analysis::observe::environment_set(self)
             .then(|| crate::analysis::observe::current_environment(self))
@@ -1503,8 +1356,8 @@ impl<'a> Machine<'a> {
         if let Some(n) = nest.filter(|n| n.code == Some(crate::engine::mode::group::OUTPUT)) {
             self.end_output(n, span);
         }
-        // tex.web §§ 1100, 1133: a box's paragraph ends before `unsave`,
-        // so it is broken with the box's own `\hsize`.
+        // tex.web §§ 1100, 1133: the box's paragraph ends before `unsave`, with the box's own
+        // `\hsize`.
         if nest.is_some_and(|n| n.level) && self.mode.meets(crate::engine::mode::Modes::HORIZONTAL) {
             self.end_graf();
         }
@@ -1526,11 +1379,9 @@ impl<'a> Machine<'a> {
         self.sync_end_line();
     }
 
-    /// tex.web § 281 `unsave`: the innermost group's assignments undone, with the letters and box
-    /// texts it changed. Its `\aftergroup` tokens.
+    /// tex.web § 281. Returns the group's `\aftergroup` tokens.
     pub(crate) fn unsave(&mut self) -> Option<Vec<Token>> {
-        // Only a group that changed a letter itself restores one (its depth or deeper). Compared
-        // whole first: a group end rarely restores a category.
+        // Only a group that changed a letter itself restores one.
         let depth = self.env.depth();
         let before = self.letters_depth.filter(|&d| d >= depth && depth > 0).map(|_| self.catcodes.ascii_low());
         let popped = self.env.pop_group(&mut self.catcodes);
@@ -1547,16 +1398,12 @@ impl<'a> Machine<'a> {
             for c in super::assign::mask_chars(now & !before) {
                 self.note_letter(c, true);
             }
-            // Changes further out may still wait: their groups compare again.
             self.letters_depth = Some(depth - 1).filter(|&d| d > 0);
         }
         popped
     }
 
-    /// The next token if it is a math shift character, explicit or implicit.
-    /// tex.web § 1138 reads the token after the first `$` and starts display math
-    /// when it is another; § 1197 asks for the second `$` again at the end, so
-    /// `$$ … $$` is one group, not two.
+    /// tex.web §§ 1138, 1197: `$$ … $$` is one group.
     pub(crate) fn take_math_shift(&mut self) -> bool {
         let Some(token) = self.next_token() else { return false };
         if self.category_of(token) == Some(Catcode::Math) {
@@ -1566,9 +1413,7 @@ impl<'a> Machine<'a> {
         false
     }
 
-    /// The category a token acts with. A control sequence `\let` to a character
-    /// carries that character's category and behaves exactly like it (tex.web § 1063;
-    /// The TeXbook ch. 24: `\bgroup` is an implicit `{`).
+    /// tex.web § 1063.
     pub fn category_of(&self, token: Token) -> Option<Catcode> {
         match token.tok {
             Tok::Chr(_, catcode) => Some(catcode),

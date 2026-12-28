@@ -5,7 +5,6 @@
 use std::cell::{Cell, RefCell};
 use std::thread::LocalKey;
 
-/// A thread-local holding a `T` that can be exchanged.
 pub trait Slot<T: 'static>: 'static {
     fn swap(&'static self, value: T) -> T;
 }
@@ -22,19 +21,16 @@ impl<T: 'static> Slot<T> for LocalKey<RefCell<T>> {
     }
 }
 
-/// What a slot held before, put back when this goes.
 pub struct Held<T: 'static, S: Slot<T> + ?Sized> {
     slot: &'static S,
     outer: Option<T>,
 }
 
 impl<T: 'static, S: Slot<T> + ?Sized> Held<T, S> {
-    /// `slot` holds `value` for as long as the result lives.
     pub fn new(slot: &'static S, value: T) -> Self {
         Held { slot, outer: Some(slot.swap(value)) }
     }
 
-    /// Puts the outer value back: what the slot held at the end.
     pub fn end(mut self) -> T {
         self.slot.swap(self.outer.take().expect("put back once"))
     }
@@ -48,7 +44,6 @@ impl<T: 'static, S: Slot<T> + ?Sized> Drop for Held<T, S> {
     }
 }
 
-/// `f` with `slot` holding `value`: its result, and what the slot held at the end.
 pub fn within<T: 'static, S: Slot<T> + ?Sized, R>(slot: &'static S, value: T, f: impl FnOnce() -> R) -> (R, T) {
     let held = Held::new(slot, value);
     let out = f();
@@ -64,8 +59,6 @@ mod tests {
         static NOTES: RefCell<Vec<u32>> = const { RefCell::new(Vec::new()) };
     }
 
-    /// A setting ends with the work it was made for, however that work ends. Bug pinned: an abandoned
-    /// or crashed run left its settings on the thread, and the next run of a language server had them.
     #[test]
     fn a_setting_ends_with_its_work_however_it_ends() {
         let (out, last) = within(&NOTES, vec![1], || NOTES.with_borrow_mut(|n| n.push(2)));

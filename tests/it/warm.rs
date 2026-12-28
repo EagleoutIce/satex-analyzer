@@ -1,14 +1,7 @@
-//! The kernels every engine's tests start from, built in one place.
-//!
-//! Interpreting `latex.ltx` or `plain.tex` takes minutes, so the result is cached as a format and
-//! every later run starts from it. CI builds these once per change (the `build` job runs this test),
-//! keeps them in GitHub's cache and hands them to every shard, which only reads them.
-
 use satex::analysis::machine::Machine;
 use satex::plugins::Kernel;
 use satex::project::config::Engine;
 
-/// Each engine's LaTeX kernel and the plain kernel build, and a run on each starts from a format.
 #[test]
 fn the_suite_s_kernels_build() {
     if !crate::support::installed() {
@@ -22,7 +15,7 @@ fn the_suite_s_kernels_build() {
         (Engine::XeTeX, Kernel::Plain),
         (Engine::LuaTeX, Kernel::Plain),
     ];
-    // each kernel on its own thread: they share no cache file, so CI's build job waits for the slowest, not the sum
+    // each kernel on its own thread: they share no cache file, so CI's build job waits for the slowest
     std::thread::scope(|scope| {
         for (engine, kernel) in kernels {
             std::thread::Builder::new()
@@ -36,7 +29,6 @@ fn the_suite_s_kernels_build() {
                 })
                 .expect("a kernel thread");
         }
-        // the kernel `seed_kernel` copies into each budget's own cache directory, built alongside
         scope.spawn(|| {
             let mut seeded = crate::support::config();
             seeded.cache.dir = Some(crate::support::test_cache().join("seed"));

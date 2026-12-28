@@ -1,14 +1,6 @@
-// An independent reader of LaTeX structure for the property tests: it shares no code with pdfedit.ts, so a gate bug
-// and a reader bug do not cancel out. It reads braces, commands, environments, comments, math, verbatim and blank lines.
-
 const MATH_ENV = /^(equation|align|gather|multline|eqnarray|displaymath|math)\*?$/;
-/** The structure of `t`: brace depth at the end and its lowest point, command names (`[offset, name]`), environment
- * edges, comments, verbatim bodies, math mismatches (`bad`), blank lines inside a group or math (`parIn`; a footnote's or margin note's argument may hold them), scripts
- * outside math, `&` and `#` counts. */
 export function read(t) {
   const r = { depth: 0, low: 0, cs: [], env: [], com: [], verb: [], bad: 0, parIn: 0, script: 0, amp: 0, hash: 0 };
-  // the open groups, each true when it is a footnote's or margin note's argument (LaTeX reads those `\long`: a blank
-  // line may stand in them); `last`: the last command name and where it ended
   let math = '', last = null;
   const open = [];
   for (let i = 0; i < t.length; i++) {

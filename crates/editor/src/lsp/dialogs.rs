@@ -1,6 +1,5 @@
-//! The table and figure dialogs: where they open (code lens, action, hover),
-//! what they show (`satex/dialog`) and what they write (`satex/dialogApply`).
-//! A table is an environment whose code reaches `\@array`; a figure is a file graphicx read.
+//! The table and figure dialogs (`satex/dialog`, `satex/dialogApply`). A table is an environment whose code reaches `\@array`,
+//! a figure a file graphicx read.
 
 use lsp_types::{CodeLens, Command, Position, Range};
 use serde_json::{Value as Json, json};
@@ -31,23 +30,19 @@ impl Kind {
     }
 }
 
-/// A table or figure in the text: its kind, byte extent, environment name or resolved file.
 #[derive(Clone)]
 struct Target {
     kind: Kind,
     start: usize,
     end: usize,
     detail: Option<String>,
-    /// A table without a column spec: a math alignment (`align`), whose cells its `&` and `\\\\` make.
     math: bool,
 }
 
 thread_local! {
-    /// The targets found inside [`scoped`]: one request asks for them once per lens kind.
     static SCOPE: std::cell::RefCell<Option<Option<Vec<Target>>>> = const { std::cell::RefCell::new(None) };
 }
 
-/// Runs `f` so every [`targets`] call in it shares one scan, for one request on one document.
 pub(super) fn scoped<R>(f: impl FnOnce() -> R) -> R {
     struct Clear;
     impl Drop for Clear {
@@ -60,7 +55,6 @@ pub(super) fn scoped<R>(f: impl FnOnce() -> R) -> R {
     f()
 }
 
-/// Every table and figure of the file at `path` the run met.
 fn targets(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
     if let Some(found) = SCOPE.with(|s| s.borrow().as_ref().and_then(Clone::clone)) {
         return found;
@@ -74,7 +68,6 @@ fn targets(analysis: &Analysis, doc: &Text, path: &str) -> Vec<Target> {
     found
 }
 
-/// With `on`, only those that begin on that line.
 fn scan(analysis: &Analysis, doc: &Text, path: &str, on: Option<u32>) -> Vec<Target> {
     let file = super::type_at::file_of(analysis, path);
     let mine = |i: u16| file == Some(i);
@@ -88,7 +81,6 @@ fn scan(analysis: &Analysis, doc: &Text, path: &str, on: Option<u32>) -> Vec<Tar
         if !mine(begin.file) || on.is_some_and(|line| line != begin.line) {
             continue;
         }
-        // a float: the `\begin{…}[placement]` of an environment whose code reaches `\@float`
         if cfg.float.enabled && super::handlers::material(analysis, &name) == Some(FLOAT) {
             if let Some(start) = at(begin.line, begin.col).and_then(|o| tabular::extent(text, o, &name)).map(|(s, _)| s)
             {
@@ -121,8 +113,7 @@ fn scan(analysis: &Analysis, doc: &Text, path: &str, on: Option<u32>) -> Vec<Tar
         }
         out.push(Target { kind: Kind::Table, start, end, detail: Some(name), math: !spec });
     }
-    // a figure is a call naming a file the graphics read: the driver reads a file once, so
-    // a second call of that name is found by name, not by an occurrence of its own.
+    // the driver reads a file only once, so a second call is found by name
     let read: Vec<(&str, Option<&String>)> = (analysis.facts.occurrences.iter())
         .filter(|o| cfg.image.enabled && o.kind == OccKind::Graphics && mine(o.span.file))
         .map(|o| (o.key.as_str(), o.detail.as_ref()))
@@ -149,7 +140,6 @@ fn scan(analysis: &Analysis, doc: &Text, path: &str, on: Option<u32>) -> Vec<Tar
     out
 }
 
-/// Where a graphics command of `names` is called (`lints.early.graphics`).
 fn figure_calls<'a>(text: &'a str, names: &'a [String]) -> impl Iterator<Item = usize> + 'a {
     let named = |at: usize| {
         let rest = &text[at + 1..];
@@ -159,9 +149,7 @@ fn figure_calls<'a>(text: &'a str, names: &'a [String]) -> impl Iterator<Item = 
     text.match_indices('\\').map(|(at, _)| at).filter(move |&at| named(at))
 }
 
-/// Whether `\begin{name}` at the start of `env` is followed on its line by a braced column spec
-/// (after an optional `[…]`). A line break ends the head: `align`'s first cell may open with a group.
-/// A count (`alignat{2}`) is no spec.
+/// A line break ends the head, as `align`'s first cell may open with a group. A count (`alignat{2}`) is no spec.
 fn spec_follows(env: &str, name: &str) -> bool {
     let blank = |s: &str| s.trim_start_matches([' ', '\t']).to_owned();
     let rest = blank(env.get(format!("\\begin{{{name}}}").len()..).unwrap_or_default());
@@ -173,7 +161,6 @@ fn spec_follows(env: &str, name: &str) -> bool {
     arg.is_some_and(|(a, _)| a.is_empty() || !a.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// Whether environment text `env` holds `&` or `\\` of its own, outside nested environments and comments.
 fn splits(env: &str) -> bool {
     let (b, mut depth, mut i) = (env.as_bytes(), 0usize, 0);
     while i < b.len() {
@@ -205,7 +192,6 @@ fn open_command(t: &Target, uri: &str, at: Position) -> Command {
     Cmd::OpenDialog.command(title, vec![json!({ "uri": uri, "position": at })])
 }
 
-/// A code lens above each table or figure of `kind`: the dialog's entry.
 pub(super) fn lenses(analysis: &Analysis, doc: &Text, path: &str, kind: Kind) -> Vec<CodeLens> {
     let uri = super::handlers::path_uri(path);
     let uri = uri.as_str();
@@ -219,18 +205,15 @@ pub(super) fn lenses(analysis: &Analysis, doc: &Text, path: &str, kind: Kind) ->
         .collect()
 }
 
-/// The innermost table or figure around `pos`. One ending at `pos` is left, so the tabular after
-/// `\begin{table}[h]` is the one its lens opens.
+/// One that ends at `pos` is skipped, so right after `\begin{table}[h]` the tabular's lens opens the tabular.
 fn target_at(analysis: &Analysis, doc: &Text, path: &str, pos: Position) -> Option<Target> {
     let at = doc.offset(to_pos(doc, pos))?;
     targets(analysis, doc, path).into_iter().filter(|t| t.start <= at && at < t.end).min_by_key(|t| t.end - t.start)
 }
 
-/// A hover's link to the dialog, on the first line of a table or figure.
 pub fn hover_link(analysis: &Analysis, doc: &Text, path: &str, uri: &str, pos: Position) -> Option<String> {
     let place = to_pos(doc, pos);
     let at = doc.offset(place)?;
-    // the innermost around the caret begins on its line where any does
     let t = (scan(analysis, doc, path, Some(place.line)).into_iter())
         .filter(|t| t.start <= at && at < t.end && doc.pos(t.start).line == place.line)
         .min_by_key(|t| t.end - t.start)?;
@@ -243,11 +226,9 @@ pub fn hover_link(analysis: &Analysis, doc: &Text, path: &str, uri: &str, pos: P
     })
 }
 
-/// [`super::handlers::material`]'s index of a float.
 pub(super) const FLOAT: usize = 3;
 
-/// The placement `[…]` at the start of `s` and the bytes up to its `]`. `Err` for brackets with
-/// more than `\@xfloat`'s letters (latex.ltx), a key list like tcolorbox's `[title=Hi]`.
+/// `Err` for brackets with more than `\@xfloat`'s letters (latex.ltx), a key list like tcolorbox's `[title=Hi]`.
 fn placement(s: &str) -> Result<Option<(String, usize)>, ()> {
     let lead = s.len() - s.trim_start().len();
     let Some(rest) = s[lead..].strip_prefix('[') else { return Ok(None) };
@@ -259,8 +240,6 @@ fn placement(s: &str) -> Result<Option<(String, usize)>, ()> {
     }
 }
 
-/// The placement letters `\@xfloat` tests (latex.ltx) and what each lets LaTeX do. `H` appears when
-/// the run defined float.sty's `\@float@HH`. A seed table: the meanings are prose, not run data.
 pub(super) fn letters(analysis: &Analysis) -> Vec<(char, &'static str)> {
     let mut out = vec![
         ('h', "here, where it stands, if it fits there (a lone `h` becomes `ht`)"),
@@ -279,11 +258,8 @@ pub(super) fn letters(analysis: &Analysis) -> Vec<(char, &'static str)> {
     out
 }
 
-/// Why the letters' order is lost: `\@xfloat` (latex.ltx) adds one bit per letter to the float's count.
 const ORDER: &str = "The order of the letters does not matter: `\\@xfloat` (latex.ltx, source2e) turns each into a bit, and LaTeX always tries here, top, bottom, then a float page.";
 
-/// The placement card: a toggle per letter (a link writing the brackets with it switched), what
-/// each does, and the limits `\@xfloat` weighed when the run ended.
 fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String {
     let env = t.detail.as_deref().unwrap_or("float");
     let head = t.start + format!("\\begin{{{env}}}").len();
@@ -291,7 +267,6 @@ fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String 
     let spec = written.as_ref().map(|(p, _)| p.trim().to_string()).filter(|s| !s.is_empty() && s != "!");
     let default = crate::linter::shared::macro_text(analysis, &format!("fps@{env}"));
     let shown = spec.clone().or(default.clone()).unwrap_or_default();
-    // the brackets, or the place they go
     let rest = &doc.body()[head..];
     let from = if written.is_some() { head + rest.len() - rest.trim_start().len() } else { t.end };
     let range = lsp_range(doc, from, t.end);
@@ -306,7 +281,6 @@ fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String 
         ),
         _ => format!("### Placement: LaTeX may put this {}\n\n", prose(env)),
     };
-    // one line per letter: the checkmark switches it, then what it means
     for (c, what) in &known {
         let on = shown.contains(*c);
         let next = toggled(&shown, *c);
@@ -325,7 +299,6 @@ fn float_card(analysis: &Analysis, doc: &Text, uri: &str, t: &Target) -> String 
     md
 }
 
-/// `spec` with `c` switched: `H` stands alone (float.sty).
 fn toggled(spec: &str, c: char) -> String {
     match (spec.contains(c), c) {
         (true, _) => spec.replace(c, ""),
@@ -334,7 +307,6 @@ fn toggled(spec: &str, c: char) -> String {
     }
 }
 
-/// The counters and fractions `\@xfloat` and the output routine weigh, as the run ended (latex.ltx).
 fn limits(analysis: &Analysis) -> Option<String> {
     let count = |n: &str| {
         super::plugins::register_value(analysis, &format!("c@{n}")).filter(|v| v.lo == v.hi).map(|v| v.lo.to_string())
@@ -359,7 +331,6 @@ fn limits(analysis: &Analysis) -> Option<String> {
     Some(format!("Limits as the run ended: {}\n", line.join(" · ")))
 }
 
-/// Placement letters to complete inside a float's `[…]` at the cursor, `]` typed or not.
 pub fn float_completion(
     analysis: &Analysis,
     doc: &Text,
@@ -398,14 +369,12 @@ pub fn float_completion(
     )
 }
 
-/// The packages the run loaded: the dialog offers what they allow (booktabs' rules, siunitx's columns).
 fn context(analysis: &Analysis) -> Json {
     let loaded: std::collections::BTreeSet<&str> =
         (analysis.facts.loads.iter()).filter(|l| l.kind.is_package()).map(|l| l.name.as_str()).collect();
     json!({ "loaded": loaded })
 }
 
-/// The figure's natural size in bp, as the engine reads the file.
 fn natural(file: Option<&str>, page: i64) -> Option<[f64; 2]> {
     let path = std::path::PathBuf::from(file?);
     let bytes = crate::project::overlay::read_bytes(&path).ok()?;
@@ -414,7 +383,6 @@ fn natural(file: Option<&str>, page: i64) -> Option<[f64; 2]> {
     Some([bp(w), bp(h)])
 }
 
-/// The size in sp of a figure, by what the file is, not by its name.
 fn natural_sp(bytes: &[u8], page: i64) -> Option<(i64, i64)> {
     use crate::engine::pdfbox::{eps_page_size, page_box, raster_size};
     if bytes.starts_with(b"%PDF") {
@@ -430,19 +398,16 @@ fn page(img: &graphic::Image) -> i64 {
     img.keys.iter().find(|(k, _)| k == "page").and_then(|(_, v)| v.trim().parse().ok()).unwrap_or(1)
 }
 
-/// The figures of the file: each call's byte extent and the file the run read for it.
 pub(super) fn figures(analysis: &Analysis, doc: &Text, path: &str) -> Vec<(usize, usize, String)> {
     let figure = |t: Target| (t.kind == Kind::Image).then(|| (t.start, t.end, t.detail.unwrap_or_default()));
     targets(analysis, doc, path).into_iter().filter_map(figure).collect()
 }
 
-/// The tables of the file: where each `\begin` stands and its environment.
 pub(super) fn tables(analysis: &Analysis, doc: &Text, path: &str) -> Vec<(usize, String)> {
     let table = |t: Target| (t.kind == Kind::Table).then(|| (t.start, t.detail.unwrap_or_default()));
     targets(analysis, doc, path).into_iter().filter_map(table).collect()
 }
 
-/// The dialog of the table or figure at `pos`: `{kind, range, state, context}`.
 pub fn dialog(analysis: &Analysis, doc: &Text, path: &str, pos: Position) -> Option<Json> {
     let t = target_at(analysis, doc, path, pos)?;
     let text = &doc.body()[t.start..t.end];
@@ -461,15 +426,12 @@ pub fn dialog(analysis: &Analysis, doc: &Text, path: &str, pos: Position) -> Opt
     };
     let mut ctx = context(analysis);
     if t.kind == Kind::Table {
-        // a math alignment: the dialog is titled like its lens
         ctx["math"] = json!(t.math);
     }
     if t.kind == Kind::Image {
         ctx["path"] = json!(t.detail);
-        // the graphics driver the run loaded, and whether it reads `decodearray` (it sets `\Gin@decode`)
         ctx["driver"] = json!(crate::linter::shared::macro_text(analysis, "Gin@driver"));
         ctx["decode"] = json!(crate::linter::shared::macro_text(analysis, "Gin@decode").is_some());
-        // graphicx's `alt` key, where the run defines it (latex-lab, recent graphicx), and whether tagging reads it
         ctx["alt"] = json!(analysis.defined("KV@Gin@alt"));
         ctx["tagging"] = json!(crate::analysis::tagging::of(analysis).is_some_and(|t| t.active() != Some(false)));
     }
@@ -483,16 +445,12 @@ pub fn dialog(analysis: &Analysis, doc: &Text, path: &str, pos: Position) -> Opt
     Some(json!({ "kind": t.kind.name(), "range": lsp_range(doc, t.start, t.end), "state": state, "context": ctx }))
 }
 
-/// Each table's lines and widths a view may drag (`satex/dialogApply`, kind `columns`): each
-/// column's width and the table's own (`tabularx`'s) as text to rewrite, plus `\linewidth` and the
-/// column paddings in pt when the run ended with one value each.
 pub fn widths(analysis: &Analysis, doc: &Text, path: &str) -> Json {
     let text = doc.body();
     let line = |o: usize| text[..o].matches('\n').count() + 1;
     let tables = targets(analysis, doc, path).into_iter().filter(|t| t.kind == Kind::Table).filter_map(|t| {
         let (width, cols) = tabular::widths(&text[t.start..t.end])?;
         let node = |(a, b): tabular::Span| snapshot::text(doc, t.start + a, t.start + b);
-        // `spec`: the letter with its width, what a change of alignment rewrites
         let cols: Vec<Json> = cols
             .into_iter()
             .map(|(c, at, spec)| json!({ "align": c.align, "width": c.arg, "node": at.map(node), "spec": node(spec) }))
@@ -502,14 +460,11 @@ pub fn widths(analysis: &Analysis, doc: &Text, path: &str) -> Json {
     let pt = |name: &str| {
         super::plugins::register_value(analysis, name).filter(|w| w.lo == w.hi).map(|w| w.lo as f64 / 65536.0)
     };
-    // the column padding as the run ended (array's `\tabcolsep`, `\arraycolsep`)
     let seps = json!({ "tabcolsep": pt("tabcolsep"), "arraycolsep": pt("arraycolsep") });
     json!({ "tables": tables.collect::<Vec<_>>(), "linewidth": pt("linewidth"), "seps": seps })
 }
 
-/// What the table dialog writes beyond the kernel, with its package: the installation's provider
-/// wins, this name is the fallback where the index is missing (the browser). A conversion or merge
-/// never writes a command nothing loads.
+/// Fallback names where the index is missing (the browser). Nothing writes a command nothing loads.
 const WRITES: [(&str, &str); 11] = [
     ("toprule", "booktabs"),
     ("midrule", "booktabs"),
@@ -524,7 +479,6 @@ const WRITES: [(&str, &str); 11] = [
     ("longtblr", "tabularray"),
 ];
 
-/// The package a command or environment the written table uses needs that the run lacks.
 fn writes(analysis: &Analysis, t: &tabular::Table, emitted: &str) -> Option<Package> {
     let uses = |name: &str| {
         let cs = format!("\\{name}");
@@ -538,8 +492,6 @@ fn writes(analysis: &Analysis, t: &tabular::Table, emitted: &str) -> Option<Pack
     Some(Package { name, options: String::new() })
 }
 
-/// The package a table's columns need that the run lacks: a letter (or `>`, `<`) that neither
-/// `\@testpach` tests nor a `\newcolumntype` made. The column's hint, else the provider of `\@testpach`.
 fn columns(analysis: &Analysis, t: &tabular::Table) -> Option<Package> {
     let pach = analysis.interner.lookup("@testpach").map(|s| match analysis.env.meaning(s) {
         crate::engine::tex::Meaning::Macro(m) => {
@@ -562,8 +514,6 @@ fn columns(analysis: &Analysis, t: &tabular::Table) -> Option<Package> {
     Some(Package { name, options: String::new() })
 }
 
-/// Whether a table spec's first item is a key of the family holding `colspec` (tabularray's inner spec),
-/// per the l3keys the run defined: `{hlines}` is a key list, `{lcr}` a column spec.
 fn spec_key(analysis: &Analysis) -> impl Fn(&str) -> bool + use<> {
     let paths: Vec<String> = (0..analysis.interner.len() as u32)
         .filter_map(|i| {
@@ -601,7 +551,6 @@ fn libraries(analysis: &Analysis, doc: &Text, libs: &[&str], notes: &mut Vec<Str
         super::handlers::uncommented(&text[text[..at].rfind('\n').map_or(0, |n| n + 1)..at]).len()
             == at - text[..at].rfind('\n').map_or(0, |n| n + 1)
     };
-    // one line loads them all: a written call takes the new ones
     if let Some((at, _)) = text.match_indices(&format!("\\{cmd}{{")).find(|(at, _)| code(*at))
         && let Some(mut n) = snapshot::read(doc, at, &[], false)
         && let Some(arg) = n.args.iter_mut().find(|a| a.open == '{')
@@ -625,9 +574,6 @@ fn libraries(analysis: &Analysis, doc: &Text, libs: &[&str], notes: &mut Vec<Str
     vec![n]
 }
 
-/// The edits a dialog's `state` makes to the text in `range`, via the snapshot printer: `{edits, notes,
-/// text}` (`text`: the range as written then). With `op` (`booktabs`, `siunitx`) the table is rewritten
-/// first, and its new `state` returned.
 pub fn apply(
     analysis: &Analysis,
     doc: &Text,
@@ -658,9 +604,7 @@ pub fn apply(
                 _ => {}
             }
             let mut switched = false;
-            // a tabularray table's columns and cells are tabularray's to read
             if t.inner.is_none() {
-                // an S column's text cells braced, however the column became S
                 tabular::protect_s(&mut t);
                 switched = tabular::to_tabularx(&mut t);
             }
@@ -718,8 +662,6 @@ pub fn apply(
     Ok(json!({ "edits": edits, "notes": notes, "roots": roots, "state": state, "text": text }))
 }
 
-/// Code actions on the tables and figures `range` touches: open the dialog,
-/// and what a client without dialogs can do at once.
 pub fn actions(analysis: &Analysis, doc: &Text, path: &str, uri: &str, range: Range) -> Vec<Json> {
     let (Some(a), Some(b)) = (doc.offset(to_pos(doc, range.start)), doc.offset(to_pos(doc, range.end))) else {
         return Vec::new();
@@ -754,7 +696,6 @@ pub fn actions(analysis: &Analysis, doc: &Text, path: &str, uri: &str, range: Ra
         match t.kind {
             Kind::Table => {
                 let Some(table) = tabular::parse_with(text, &spec_key(analysis)) else { continue };
-                // the other table form: written, or refused with the reason (LSP's `disabled`)
                 let other = tblr::other_form(&table.env);
                 let (title, conv): (&str, tblr::Conversion) = match other {
                     Some("tblr" | "longtblr") => ("Convert table to tabularray (tblr)", tblr::to_tblr),
@@ -798,8 +739,6 @@ pub fn actions(analysis: &Analysis, doc: &Text, path: &str, uri: &str, range: Ra
 mod spec_tests {
     use super::spec_follows;
 
-    /// A column spec stands on the `\begin` line, a count is no spec. Pins that `\begin{alignat}{2}`
-    /// and an `align` whose next line opens with a group are no tables ('Edit table' on a math alignment).
     #[test]
     fn a_spec_is_a_braced_argument_on_the_begin_line() {
         for (env, name, want) in [

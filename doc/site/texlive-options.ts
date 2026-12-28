@@ -1,5 +1,3 @@
-// The options of a package on the Database page: those of a release, the rules between them, a line to try them out,
-// and what changed from release to release. What they are is texlive-model.ts.
 import type { Block, Box, Arc, Family, Fate, Given, History, Models, Packed, Place, Row } from './texlive-model';
 
 const {
@@ -8,7 +6,6 @@ const {
 
 const esc = (s: unknown) => self.satexEsc(s);
 const count = (n: number, one: string) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
-/** The fields that [`Step`] compares, in words. */
 const FIELD: Record<string, string> = {
   implies: 'switches on',
   applies: 'gives',
@@ -21,12 +18,10 @@ const FIELD: Record<string, string> = {
 const written = (value: unknown) => Array.isArray(value) ? value.join(', ') : value == null ? '' : String(value);
 
 const SHOWN = 4;
-/** The address of a feature on this page. */
 type Link = (feature: string) => string;
 
 const feature_ = (name: string, link: Link) =>
   `<a href="${esc(link(name))}" data-feature="${esc(name)}"><code>${esc(last(name))}</code></a>`;
-/** `parts` as a list, the end of a long one folded. */
 function listed(parts: string[]): string {
   if (parts.length <= SHOWN + 1) return parts.join(', ');
   const rest = parts.slice(SHOWN);
@@ -34,7 +29,6 @@ function listed(parts: string[]): string {
 }
 
 type Words = Partial<Record<keyof Row, string>>;
-/** The rules by their field: those a reader acts on, then what an option does inside. */
 const RULES: Words = {
   excludes: 'does not work with',
   may_exclude: 'may not work with',
@@ -66,13 +60,11 @@ const place = (row: Row) =>
     ? `defined in <a href="${esc(source(row))}" target="_blank" rel="noopener">${esc(last(row.path))}, line ${row.line}</a>`
     : '';
 
-/** What an option does inside, why that is not sure, and where it is defined. */
 function about(row: Row, link: Link): string {
   const parts = [...said(row, INSIDE, link), UNSURE[row.effects ?? ''] ?? '', place(row)];
   return parts.filter(Boolean).map((part) => `<li>${part}</li>`).join('');
 }
 
-/** What a filter of the options looks for. */
 const traits = (row: Row, fresh: Set<string>) =>
   [
     Object.keys(RULES).some((k) => (row[k as keyof Row] as string[] | undefined)?.length) ? 'rules' : '',
@@ -82,7 +74,6 @@ const traits = (row: Row, fresh: Set<string>) =>
   ].filter(Boolean).join(' ');
 
 const TITLES = { choice: 'Choose one', switch: 'Switches', value: 'Values' };
-/** What the entries of one model share. */
 interface Shown { fresh: Set<string>; link: Link }
 
 const button = (row: Row, value = '', mark = '') =>
@@ -92,14 +83,12 @@ const button = (row: Row, value = '', mark = '') =>
 const entry = (row: Row, { fresh }: Shown) =>
   `<li class="tl-cmd" id="${esc(anchor(row.feature))}" data-name="${esc(row.feature.toLowerCase())}" data-is="${esc(traits(row, fresh))}">`;
 
-/** What stands after the name of an option for its value. */
 function shapeOf(row: Row): string {
   if (row.choices?.length) return ` = ${row.choices.map((value) => button(row, value)).join(' ')}`;
   if (row.type !== 'value') return '';
   return ` = <input data-of="${esc(row.feature)}" placeholder="${esc(row.default ?? 'value')}" aria-label="value of ${esc(last(row.feature))}">`;
 }
 
-/** An option in one line, with what it does inside behind a fold. */
 function line(row: Row, shown: Shown): string {
   const marks = [
     row.initial ? 'default' : '',
@@ -113,8 +102,7 @@ function line(row: Row, shown: Shown): string {
   }</li>`;
 }
 
-const MANY = 24; // members of a choice that are shown at once
-/** Options of which one counts, as chips. */
+const MANY = 24;
 function chips(rows: Row[], shown: Shown): string {
   const chip = (row: Row) => {
     const error = row.errors?.length ? `<small class="tl-error" tabindex="0">raises an error<span role="tooltip">${esc(row.errors[0])}</span></small>` : '';
@@ -134,7 +122,6 @@ function blockOf(block: Block, shown: Shown): string {
   }</section>`;
 }
 
-/** A model by the families of its keys; a single one goes without its name. */
 function model(families: Family[], shown: Shown): string {
   const blocks = (family: Family) => family.blocks.map((block) => blockOf(block, shown)).join('');
   if (families.length === 1) return blocks(families[0]);
@@ -146,7 +133,6 @@ function model(families: Family[], shown: Shown): string {
 }
 
 type State = 'given' | 'along' | 'either' | 'replaced' | 'clash';
-/** What comes of the options given: how each option they touch stands, and what to say about it. */
 interface Outcome { states: Map<string, State>; says: { bad: boolean; html: string }[] }
 
 function outcome(rows: Row[], given: Given[], link: Link): Outcome {
@@ -176,7 +162,6 @@ function outcome(rows: Row[], given: Given[], link: Link): Outcome {
   return { states, says };
 }
 
-/** What the options given so far make of a document, empty without any. */
 function trial(file: string, rows: Row[], given: Given[], link: Link, use?: History['use']): string {
   if (!given.length) return '';
   const text = latex(file, rows, given, use), { says } = outcome(rows, given, link);
@@ -189,7 +174,6 @@ function trial(file: string, rows: Row[], given: Given[], link: Link, use?: Hist
   }`;
 }
 
-/** Why a release shows no options. */
 function empty(history: History, year: string): string {
   if (year in history.open) return `SaTeX did not read all options of this release: ${history.open[year]}.`;
   return year in history.in ? 'No options in this release.' : 'Not analyzed in this release.';
@@ -200,7 +184,6 @@ const FATES: Record<Fate, string> = {
 };
 const sign = (fate: Fate, label = '') => `<i class="tl-fate tl-fate-${fate}"${label && ` role="img" aria-label="${label}"`}></i>`;
 
-/** One field of an option before and after, of a list what came and went. */
 function difference(field: string, was: unknown, now: unknown): string {
   if (field === 'group' && !(was && now)) return now ? 'now one of a choice' : 'no longer one of a choice';
   const list = (value: unknown) => Array.isArray(value) ? value.map(String) : value == null ? [] : [String(value)];
@@ -210,7 +193,6 @@ function difference(field: string, was: unknown, now: unknown): string {
   return `${FIELD[field] ?? field} ${listed([...went, ...came])}`;
 }
 
-/** The options that came, went or changed, a line each over the releases, the end of a long list folded. */
 function changes(history: History): string {
   const years = yearsOf(history);
   const touched = new Set(history.steps.flatMap((s) => [...s.added, ...s.removed, ...Object.keys(s.changed)]));
@@ -237,7 +219,6 @@ function changes(history: History): string {
   }`;
 }
 
-/** The releases below the slider, each with its number of options; one in which they changed is marked. */
 function ticks(history: History, years: string[]): string {
   const changed = new Set(history.steps.map((s) => s.year));
   const tick = (year: string) => {
@@ -249,10 +230,9 @@ function ticks(history: History, years: string[]): string {
 }
 
 const SORTS: Record<Box['sort'], string> = { choice: 'choose one', switch: 'switch', value: 'value', family: 'several options' };
-const [HIGH, GAP, LETTER] = [26, 8, 7.3]; // of a box, in pixels
-const LABEL = 26; // letters of a box
+const [HIGH, GAP, LETTER] = [26, 8, 7.3];
+const LABEL = 26;
 
-/** The boxes in rows `width` wide, with room above each for the arcs. */
 function placesOf(boxes: Box[], width: number, room: number) {
   const most = Math.min(LABEL, Math.floor((width - 18) / LETTER));
   let x = 0, y = room;
@@ -264,7 +244,6 @@ function placesOf(boxes: Box[], width: number, room: number) {
   });
 }
 
-/** The model as a picture: a box for each option or choice, and an arc for each rule between two of them. */
 function picture(families: Family[], width: number): string {
   const boxes = boxesOf(families), arcs = arcsOf(boxes);
   if (boxes.length < 2) return '';
@@ -295,10 +274,9 @@ function picture(families: Family[], width: number): string {
   }${boxes.map(drawnBox).join('')}</svg><figcaption>${legend.join('')}</figcaption></figure>`;
 }
 
-const FEW = 12; // options one sees at a glance
+const FEW = 12;
 const FILTERS = { rules: 'has rules', unsure: 'not exact', fresh: 'new or changed' };
 
-/** The box and the filters above the options. */
 function finder(rows: Row[], fresh: Set<string>): string {
   const types = [...new Set(options(rows).map((row) => row.type ?? ''))].filter(Boolean).sort();
   const there = new Set(rows.flatMap((row) => traits(row, fresh).split(' ')));
@@ -310,7 +288,6 @@ function finder(rows: Row[], fresh: Set<string>): string {
   }</select>${checks.join('')}</div>`;
 }
 
-/** The options of a file as of a release, to save and to read. */
 function asOf(file: string, history: History, year: string, link: Link, width: number): string {
   const rows = rowsOf(history, year), families = familiesOf(rows);
   if (!rows.length) return `<p>${esc(empty(history, year))}</p>`;
@@ -326,7 +303,6 @@ function asOf(file: string, history: History, year: string, link: Link, width: n
   }<div class="tl-trial" aria-live="polite"></div>`;
 }
 
-/** The files to choose from: classes and styles, then those that extend a package, by the command that loads them. */
 function choice(models: Models, file: string): string {
   const heading = ({ use }: History) => use ? use[0].split('\n').at(-1)!.replace(use[1], '…') : '';
   const chip = (f: string) =>
@@ -344,7 +320,6 @@ function choice(models: Models, file: string): string {
   }).join('');
 }
 
-/** A file's options in a release, the way to other files and releases, and what changed. */
 function view(models: Models, { file, year }: Place, link: Link, width: number): string {
   const history = models[file], years = yearsOf(history);
   const slider = `<div class="tl-slider"><label for="tl-release">TeX Live <output>${esc(year)}</output></label><span><input type="range" id="tl-release" min="0" max="${
@@ -356,10 +331,8 @@ function view(models: Models, { file, year }: Place, link: Link, width: number):
 }
 
 const LOST = '<p>The options could not be loaded. <button type="button" data-again>Try again</button></p>';
-/** Reads the models of the newest releases, or those of the `older` ones. */
 type Load = (older: boolean) => Promise<Packed | null>;
 
-/** Fills `root` with the models of a package and keeps `asked` in step through `keep`. */
 async function attach(root: HTMLElement, load: Load, asked: Place, link: (p: Place) => string, keep: (p: Place) => void) {
   const newest = await load(false).catch(() => null);
   if (!newest) { root.innerHTML = LOST; return; }
@@ -370,19 +343,16 @@ async function attach(root: HTMLElement, load: Load, asked: Place, link: (p: Pla
     if (!found) throw new Error('no older models');
     for (const [file, { models }] of Object.entries(unpacked(found))) Object.assign(all[file].models, models);
   };
-  /** Whether the model of the place shown is here, read now if it is an older one. */
   const reached = async ({ file, year }: Place): Promise<boolean> => {
     const history = all[file], here = () => !(year in history.in) || history.in[year] in history.models;
     if (!here()) await (older ??= readOlder()).catch(() => { older = undefined; });
     return here();
   };
-  // the page of one file has the options of that file alone
   const models = 'alone' in root.dataset ? { [asked.file]: all[asked.file] } : all;
   let now = placed(models, asked), given: Given[] = [];
   const to = (feature: string) => link({ ...now, feature });
   const rows = () => rowsOf(models[now.file], now.year);
   const entryOf = (feature: string) => document.getElementById(anchor(feature));
-  /** Shows below a choice what one of its members does. */
   const tell = (feature: string) => {
     const at = entryOf(feature)?.closest('.tl-block')?.querySelector('.tl-about'), row = rows().find((r) => r.feature === feature);
     if (!at || !row) return;
@@ -397,7 +367,6 @@ async function attach(root: HTMLElement, load: Load, asked: Place, link: (p: Pla
     tell(feature);
     at?.scrollIntoView({ block: 'center' });
   };
-  /** Marks the options as the given ones leave them. */
   const tried = () => {
     const { states } = outcome(rows(), given, to), values = new Map(given.map((g) => [g.feature, g.value]));
     for (const li of root.querySelectorAll<HTMLElement>('.tl-cmd')) li.dataset.state = states.get(li.id.slice(anchor('').length)) ?? '';
@@ -407,7 +376,6 @@ async function attach(root: HTMLElement, load: Load, asked: Place, link: (p: Pla
     }
     root.querySelector('.tl-trial')!.innerHTML = trial(now.file, rows(), given, to, models[now.file].use);
   };
-  /** Gives an option, or takes it back when `value` is null. */
   const give = (feature: string, value: string | null) => {
     given = given.filter((g) => g.feature !== feature);
     if (value !== null) given.push({ feature, value });
@@ -425,7 +393,6 @@ async function attach(root: HTMLElement, load: Load, asked: Place, link: (p: Pla
     Object.assign(document.createElement('a'), { href, download }).click();
     setTimeout(() => URL.revokeObjectURL(href), 60_000);
   };
-  /** Draws all of it for the place `now`. */
   const draw = async () => {
     const asked_ = now, here = await reached(now);
     if (now === asked_) root.innerHTML = here ? view(models, now, to, root.clientWidth) : LOST;
@@ -472,7 +439,6 @@ async function attach(root: HTMLElement, load: Load, asked: Place, link: (p: Pla
     const what = Object.keys(clicks).find((k) => k in at.dataset)!;
     clicks[what](at.dataset[what]!, at);
   });
-  /** Lights the rules of the box under the pointer or with the focus. */
   const light = (event: Event) => {
     const map = root.querySelector('.tl-map'), box = (event.target as Element).closest<SVGElement>('[data-box]')?.dataset.box;
     map?.classList.toggle('tl-dimmed', box !== undefined);
@@ -482,7 +448,6 @@ async function attach(root: HTMLElement, load: Load, asked: Place, link: (p: Pla
   };
   root.addEventListener('pointerover', light);
   root.addEventListener('focusin', light);
-  /** Leaves the options the box and the filters ask for, with those above them. */
   const pick = () => {
     const at = root.querySelector<HTMLElement>('.tl-find')!, words = at.querySelector('input')!.value.trim().toLowerCase();
     const checks = [...at.querySelectorAll<HTMLInputElement>('input:checked')].map((check) => check.value);
@@ -493,7 +458,6 @@ async function attach(root: HTMLElement, load: Load, asked: Place, link: (p: Pla
     for (const part of root.querySelectorAll<HTMLElement>('.tl-as-of :is(.tl-cmd, .tl-block, .tl-family)')) part.hidden = !kept.has(part);
     root.classList.toggle('tl-picking', words !== '' || wanted.length > 0);
   };
-  /** Shows the options of another release, the last one asked for. */
   const move = async (year: string) => {
     now.year = year;
     const here = await reached(now);

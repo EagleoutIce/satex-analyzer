@@ -1,13 +1,11 @@
-//! The spacing rules as a cycle: a clean document gets one known mistake, the
-//! rule finds it, and its fix gives the clean document back byte for byte. A
-//! fix that only silences the finding, or writes another spelling, fails here.
+//! The spacing rules as a cycle: a clean document gets one known mistake, the rule finds it, and its fix gives the
+//! clean document back byte for byte.
 
 use satex::analysis::machine::{Analysis, Machine};
 use satex::linter::apply;
 use satex::project::config::{Config, Load};
 use satex::queries::query::Record;
 
-/// Every construct the spacing rules look at, written the way they ask for.
 const CLEAN: &str = "\\documentclass{article}
 \\begin{document}
 \\section{Intro}\\label{sec:intro}
@@ -20,7 +18,6 @@ A word\\footnote{A note.} after, and a tie~here too.
 \\end{document}
 ";
 
-/// The rules' names, what the clean text holds, and the mistake put in its place.
 const MISTAKES: &[(&str, &str, &str)] = &[
     ("missing-nonbreaking-space", "section~\\ref", "section \\ref"),
     ("sentence-spacing", "e.g.\\ hammers", "e.g. hammers"),
@@ -31,7 +28,6 @@ const MISTAKES: &[(&str, &str, &str)] = &[
     ("parenthesis-spacing", "text (see above)", "text(see above)"),
     ("space-before-command", "word\\footnote", "word \\footnote"),
     ("double-space", "tie~here", "tie~ here"),
-    // a box's own horizontal list: TikZ node text and `\\fbox` are such boxes
     ("command-terminated-space", "\\TeX{} file", "\\TeX file"),
 ];
 
@@ -39,14 +35,10 @@ fn analyze(path: &std::path::Path, cfg: &Config) -> Analysis {
     Machine::analyze(&std::fs::read_to_string(path).unwrap(), Some(path), cfg)
 }
 
-/// The findings of `code` the document itself raises.
 fn found(analysis: &Analysis, code: &str) -> Vec<Record> {
     satex::linter::lint(analysis).into_iter().filter(|r| r["code"] == code && r["origin"] == "document").collect()
 }
 
-/// The clean text raises none of the rules, so a finding below is the mistake's alone. Bug pinned: the word after a
-/// `~` was read as a command's name, so the space behind `tie~here` stood beside the tie, and its safe fix joined two
-/// words.
 #[test]
 fn the_clean_document_raises_no_spacing_finding() {
     if !crate::support::installed() {
@@ -62,7 +54,6 @@ fn the_clean_document_raises_no_spacing_finding() {
     }
 }
 
-/// Each mistake is found once, and fixing it restores the clean text exactly.
 #[test]
 fn each_spacing_fix_restores_the_clean_text() {
     if !crate::support::installed() {
@@ -84,9 +75,6 @@ fn each_spacing_fix_restores_the_clean_text() {
     }
 }
 
-/// A command setting a letter inside a typed word (`Gr\"u{}\ss e`)
-/// eats the space on purpose, as in `Grüße` without `{}`. Pins: the safe fix
-/// wrote `\ss{} e` and set "Grüß e" (2026-12-17).
 #[test]
 fn a_command_inside_a_typeset_word_keeps_its_eaten_space() {
     if !crate::support::installed() {

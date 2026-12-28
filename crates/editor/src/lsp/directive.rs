@@ -1,6 +1,3 @@
-//! Keys of `%\satex@configure{…}` come from the `satex.yaml` schema that
-//! editors read too (`satex.schema.json`).
-
 use std::sync::OnceLock;
 
 use lsp_types::{CompletionItem, CompletionItemKind, Documentation, MarkupContent, MarkupKind};
@@ -13,7 +10,6 @@ fn schema() -> &'static Value {
     SCHEMA.get_or_init(|| serde_json::from_str(include_str!(env!("SATEX_SCHEMA"))).unwrap_or_default())
 }
 
-/// Every setting: its dotted key and its schema.
 fn settings() -> Vec<(String, &'static Value)> {
     fn walk(prefix: &str, node: &'static Value, out: &mut Vec<(String, &'static Value)>) {
         match node.get("properties").and_then(Value::as_object) {
@@ -30,13 +26,11 @@ fn settings() -> Vec<(String, &'static Value)> {
     out
 }
 
-/// The schema of the setting `key`, written with `.` or `/`.
 fn setting(key: &str) -> Option<&'static Value> {
     let key = key.trim().replace('/', ".");
     settings().into_iter().find(|(k, _)| *k == key).map(|(_, v)| v)
 }
 
-/// What a setting is, as Markdown: its description, type and default.
 fn about(key: &str, node: &Value) -> String {
     let mut out = format!("### `{key}`\n\n");
     if let Some(text) = node.get("description").and_then(Value::as_str) {
@@ -51,7 +45,6 @@ fn about(key: &str, node: &Value) -> String {
     out
 }
 
-/// The key typed last in the open configure directive of `before`, and its value after `=`.
 fn typing(before: &str) -> Option<(&str, Option<&str>)> {
     let open = before.rfind(OPENER)? + OPENER.len();
     let inside = &before[open..];
@@ -65,12 +58,8 @@ fn typing(before: &str) -> Option<(&str, Option<&str>)> {
     })
 }
 
-/// What a comment allows at the end of `before`, or `None` outside a comment.
-/// Only directive names after `\satex@` complete, and code in a directive's braces.
 pub enum InComment {
-    /// The directives whose name starts with what is typed.
     Names(Vec<CompletionItem>),
-    /// Inside a directive's braces: completion as in code.
     Code,
     Nothing,
 }
@@ -102,7 +91,6 @@ pub fn in_comment(before: &str) -> Option<InComment> {
             return Some(InComment::Code);
         }
     }
-    // `\sat…` on its way to a directive
     let typed = comment.rsplit('\\').next().filter(|_| comment.contains('\\')).unwrap_or_default();
     match !typed.is_empty() && "satex@".starts_with(typed) {
         true => Some(InComment::Names(names(""))),
@@ -112,15 +100,12 @@ pub fn in_comment(before: &str) -> Option<InComment> {
 
 use crate::analysis::machine::directive as spec;
 
-/// Relations fitting after the first operand of `\ifnum`/`\ifdim`, or of a
-/// comparison in a directive's condition, once a space is typed.
 pub fn relations(before: &str) -> Option<Vec<CompletionItem>> {
     if !before.ends_with(' ') {
         return None;
     }
     let code = super::handlers::uncommented(before);
     let (operand, all) = match code.len() < before.len() {
-        // a directive's condition: the comparison after the last `and`/`or` or the brace
         true => {
             let inside = &before[before.rfind("\\satex@")?..];
             let inside = &inside[inside.find('{')? + 1..];
@@ -129,7 +114,6 @@ pub fn relations(before: &str) -> Option<Vec<CompletionItem>> {
         }
         false => {
             let at = ["\\ifnum", "\\ifdim"].iter().filter_map(|w| code.rfind(w).map(|i| i + w.len())).max()?;
-            // `\ifnumexpr` or the like is another name
             if code[at..].starts_with(|c: char| c.is_ascii_alphabetic()) {
                 return None;
             }
@@ -152,14 +136,10 @@ pub fn relations(before: &str) -> Option<Vec<CompletionItem>> {
     Some(items.collect())
 }
 
-/// The magic comments editors and satex read (`crate::plugins::magic`),
-/// and the bibliography programs a `% !BIB program` names.
 const MAGIC: [&str; 5] =
     ["!TeX program = ", "!TeX root = ", "!TeX encoding = ", "!TeX spellcheck = ", "!BIB program = "];
 const BIB_PROGRAMS: [&str; 4] = ["biber", "bibtex", "bibtex8", "bibtexu"];
 
-/// Completion in a magic comment, `comment` after its `%`: the heads while
-/// one is typed, the programs after `program =`.
 fn magic(comment: &str) -> Option<Vec<CompletionItem>> {
     if !comment.starts_with('!') {
         return None;
@@ -181,7 +161,6 @@ fn magic(comment: &str) -> Option<Vec<CompletionItem>> {
     Some(programs.into_iter().filter(|p| p.starts_with(typed)).map(|p| item(p, CompletionItemKind::VALUE)).collect())
 }
 
-/// The directive items whose name starts with `typed`.
 fn names(typed: &str) -> Vec<CompletionItem> {
     spec::DIRECTIVES
         .iter()
@@ -200,7 +179,6 @@ fn names(typed: &str) -> Vec<CompletionItem> {
         .collect()
 }
 
-/// Completion inside a configure directive: keys, or the values a key takes.
 pub fn completion(before: &str) -> Option<Vec<CompletionItem>> {
     let (key, value) = typing(before)?;
     let docs = |key: &str, node: &Value| {
@@ -209,7 +187,6 @@ pub fn completion(before: &str) -> Option<Vec<CompletionItem>> {
     let items = match value {
         Some(typed) => {
             let node = setting(key)?;
-            // the enums of the node and of its alternatives (`clock`: `now`, `unknown` or a date)
             let alternatives = node.get("oneOf").or_else(|| node.get("anyOf")).and_then(Value::as_array);
             let enums: Vec<String> = std::iter::once(node)
                 .chain(alternatives.into_iter().flatten())
@@ -249,7 +226,6 @@ pub fn completion(before: &str) -> Option<Vec<CompletionItem>> {
     Some(items)
 }
 
-/// The setting under column `col` (characters, from 1) of a configure directive's line.
 pub fn hover(line: &str, col: u32) -> Option<String> {
     let open = line.find(OPENER)? + OPENER.len();
     let chars: Vec<(usize, char)> = line.char_indices().collect();
@@ -261,7 +237,6 @@ pub fn hover(line: &str, col: u32) -> Option<String> {
     let start = line[..at].rfind(|c: char| !word(c)).map_or(0, |i| i + 1);
     let end = line[at..].find(|c: char| !word(c)).map_or(line.len(), |i| at + i);
     let key = &line[start..end];
-    // a value names no setting: the key before its `=` does
     let key = match line[..start].ends_with('=') {
         true => line[..start - 1].rsplit([',', '{']).next()?.trim(),
         false => key,
@@ -269,8 +244,6 @@ pub fn hover(line: &str, col: u32) -> Option<String> {
     Some(about(&key.replace('/', "."), setting(key)?))
 }
 
-/// A directive's card: its usage line, what it does, the grammar of its
-/// argument, and for `configure` the sections of `satex.yaml`.
 pub fn card(name: &str) -> Option<String> {
     let (_, _, about) = spec::DIRECTIVES.iter().find(|(n, ..)| *n == name)?;
     let usage = spec::usage(name)?;
@@ -291,7 +264,6 @@ pub fn card(name: &str) -> Option<String> {
     Some(out)
 }
 
-/// The card of the `\satex@` directive under column `col` (from 1) of a comment.
 pub fn name_hover(line: &str, col: u32) -> Option<String> {
     let code = super::handlers::uncommented(line).len();
     let at = line.char_indices().nth((col as usize).saturating_sub(1))?.0;
@@ -304,7 +276,6 @@ pub fn name_hover(line: &str, col: u32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    /// A setting without `type` (`clock` is a `oneOf`) shows its default with no leading comma.
     #[test]
     fn a_default_without_type_has_no_leading_comma() {
         let line = "%\\satex@configure{clock=now}";

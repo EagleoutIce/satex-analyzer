@@ -1,8 +1,3 @@
-//! Lengths: a dimension in the source (`2.5cm`, `-3pt`) or a length register (`\textwidth`).
-//! Hover shows it in every configured unit and in scaled points. Each value links to a
-//! literal in that unit, marked exact when TeX reads it back as the same scaled points.
-//! The view is a converter.
-
 use super::{Cx, TypePlugin, range};
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::Ty;
@@ -13,10 +8,8 @@ use serde_json::{Value as Json, json};
 
 pub(super) struct Units;
 
-/// A dimension written in the source: where it stands and what TeX makes of it.
 struct Literal {
     line: u32,
-    /// Columns (from 1) of its first character (the sign's) and past its last.
     from: u32,
     to: u32,
     written: String,
@@ -96,7 +89,6 @@ impl TypePlugin for Units {
                 "units": units,
                 "decimals": cx.cfg().units.decimals,
                 "unit": lit.as_ref().map_or("pt", |l| l.unit.as_str()),
-                // the client writes `<number><unit>` here, when the length is a literal
                 "range": lit.as_ref().map(|l| range(cx.doc, l.line, l.from, l.to)),
             }),
             json!({ "kind": "text", "markdown": NOTE }),
@@ -107,14 +99,12 @@ impl TypePlugin for Units {
 
 const NOTE: &str = "TeX stores a length in scaled points (sp), the 65536th part of a point, and rounds what it reads to them (tex.web § 458). A converted length marked *exact* reads back as the same sp.";
 
-/// The literal under the cursor, in the source text.
 fn literal(cx: &Cx) -> Option<Literal> {
     let chars = cx.doc.columns(cx.pos.line);
     let at = (cx.pos.col as usize).checked_sub(1)?.min(chars.len().saturating_sub(1));
     let number = |c: char| c.is_ascii_digit() || c == '.' || c == ',';
     let letter = |c: char| c.is_ascii_alphabetic();
     let digits_at = |s: usize| chars[s..].iter().take_while(|c| number(**c)).count();
-    // the number (from `start`), the blanks TeX takes before its unit, and the unit, around the cursor
     let (start, digits, gap, units) = (0..=at).rev().find_map(|start| {
         let digits = digits_at(start);
         if digits == 0 || (start > 0 && (number(chars[start - 1]) || chars[start - 1] == '\\')) {
@@ -147,7 +137,6 @@ fn literal(cx: &Cx) -> Option<Literal> {
     })
 }
 
-/// Whether a length is read where `before` ends: an argument, a key's value or a control word's operand.
 fn reads_length(before: &[char]) -> bool {
     let lead: String = before.iter().collect();
     let lead = lead.trim_end_matches([' ', '-', '+']);
@@ -155,18 +144,15 @@ fn reads_length(before: &[char]) -> bool {
     lead.ends_with(['{', '[', '(', '=', ',']) || (word.len() < lead.len() && word.ends_with('\\'))
 }
 
-/// A length register's name and its value when the run ended.
 fn register(analysis: &Analysis, hit: &super::Hit) -> Option<(String, Num)> {
     let name = hit.typed.as_deref()?.trim_start_matches('\\');
     Some((name.to_string(), register_value(analysis, name)?))
 }
 
-/// The value of the length register `\name` when the run ended.
 pub(in crate::lsp) fn register_value(analysis: &Analysis, name: &str) -> Option<Num> {
     let sym = analysis.interner.lookup(name)?;
     let Meaning::Register(kind, n) = analysis.env.meaning(sym) else { return None };
     let reg = analysis.interner.lookup(&format!("\u{2}{}{n}", kind.as_str()))?;
-    // a skip: its natural width
     analysis.env.num(reg).map(|n| n.1).or_else(|| match analysis.env.value(reg) {
         Value::Glue(g) => Some(Num::exact(g.width)),
         Value::GlueNum { hull, .. } => Some(hull.width),
@@ -174,13 +160,10 @@ pub(in crate::lsp) fn register_value(analysis: &Analysis, name: &str) -> Option<
     })
 }
 
-/// `(n, d)` of a unit: `n/d` points.
 fn unit(name: &str) -> Option<(i64, i64)> {
     UNITS.iter().find(|(u, ..)| *u == name).map(|&(_, n, d)| (n, d))
 }
 
-/// The value of `sp` in `name`, with the fewest decimals up to `decimals` that TeX reads back as
-/// `sp`, else rounded to `decimals`; and how many sp the text read back is off.
 fn converted(sp: i64, name: &str, decimals: u8) -> (String, i64) {
     let (n, d) = unit(name).unwrap_or((1, 1));
     let value = sp as f64 / UNIT as f64 * d as f64 / n as f64;
@@ -196,18 +179,13 @@ fn converted(sp: i64, name: &str, decimals: u8) -> (String, i64) {
     (format!("{s}{name}"), off)
 }
 
-/// Units most lengths are read in; the rest are the other TeX units.
 const EVERYDAY: [&str; 4] = ["pt", "mm", "cm", "in"];
-/// Cells of the to-scale bar.
 const BAR: usize = 20;
 
-/// The hover: a headline in everyday units, a to-scale bar, `em` and `ex` of the font in
-/// force, and TeX's units in a grid. With a literal, each value links to write it in its place.
 fn card(cx: &Cx, head: &str, num: Num, lit: Option<&Literal>) -> String {
     let cfg = &cx.cfg().units;
     let exact = num.lo == num.hi;
     let own = lit.map(|l| l.unit.as_str());
-    // `u`'s value as (text, reads back as the same sp); an interval as a range
     let value = |u: &str, places: u8| -> Option<(String, bool)> {
         let (n, d) = unit(u)?;
         if exact {
@@ -236,13 +214,11 @@ fn card(cx: &Cx, head: &str, num: Num, lit: Option<&Literal>) -> String {
         md.push_str(&format!("{line}\n\n"));
     }
     let mut cells = Vec::new();
-    // every unit but the literal's own, the headline's included
     for (u, ..) in UNITS.iter().filter(|(u, ..)| *u != "mu" && Some(*u) != own) {
         if let Some((t, ok)) = value(u, 3) {
             cells.push((*u, link(u, &t, &t, ok)));
         }
     }
-    // rows of a few units each: a card never scrolls sideways
     for chunk in cells.chunks(GRID) {
         let row = |f: &dyn Fn(&(&str, String)) -> String| chunk.iter().map(f).collect::<Vec<_>>().join(" | ");
         md.push_str(&format!(
@@ -258,11 +234,8 @@ fn card(cx: &Cx, head: &str, num: Num, lit: Option<&Literal>) -> String {
     md
 }
 
-/// Units per row of the grid.
 const GRID: usize = 5;
 
-/// The length as a share of the widths a document sizes by (`0.4\linewidth`), each a link
-/// that writes it. Only widths the run knows one value of, at most as wide as the length.
 fn relative(cx: &Cx, num: Num, lit: Option<&Literal>) -> Option<String> {
     if num.lo != num.hi || num.lo <= 0 {
         return None;
@@ -281,8 +254,6 @@ fn relative(cx: &Cx, num: Num, lit: Option<&Literal>) -> Option<String> {
     (!parts.is_empty()).then(|| format!("≈ {} (widths as the run ended)", parts.join(" · ")))
 }
 
-/// `= 1.2 em ≈ 2.79 ex in cmr10 at 10pt`: the length in the `em` and `ex` of the font in force
-/// where it was read; with several possible fonts, a range and each font.
 fn font_line(cx: &Cx, num: Num, lit: Option<&Literal>) -> Option<String> {
     let fonts = fonts_at(cx, lit.map(|l| l.from));
     if fonts.is_empty() {
@@ -307,7 +278,6 @@ fn font_line(cx: &Cx, num: Num, lit: Option<&Literal>) -> Option<String> {
     Some(format!("{} in {}", parts.join(" "), crate::util::markdown::prose(&names.join(", "))))
 }
 
-/// The length against `\textwidth` when known and not smaller, else against 1 cm, 10 cm or 1 m.
 fn bar(cx: &Cx, num: Num) -> Option<String> {
     if num.lo != num.hi || num.lo <= 0 {
         return None;
@@ -330,14 +300,10 @@ fn bar(cx: &Cx, num: Num) -> Option<String> {
     Some(format!("`{bar}{}` {}% of {name}", "░".repeat(pad), (num.lo as f64 * 100.0 / whole as f64).round()))
 }
 
-/// A hover link that writes `text` over `range` (`satex.applyEdit`); `exact` tells the
-/// client the new text reads back as the same value.
 pub(super) fn apply_link(cx: &Cx, range: lsp_types::Range, shown: &str, text: &str, exact: bool) -> String {
     crate::lsp::registry::Cmd::ApplyEdit.link(shown, vec![json!(cx.uri()), json!(range), json!(text), json!(exact)])
 }
 
-/// The fonts a length at `col` was read in, each with its name, size, and `em` and `ex`
-/// (`\fontdimen6`, `5`) in sp: the run's record, else the font set last before the cursor in this file.
 fn fonts_at(cx: &Cx, col: Option<u32>) -> Vec<(String, [Option<i64>; 2])> {
     let analysis = cx.analysis;
     let Some(file) = super::super::type_at::file_of(analysis, cx.path) else { return Vec::new() };
@@ -372,7 +338,6 @@ fn fonts_at(cx: &Cx, col: Option<u32>) -> Vec<(String, [Option<i64>; 2])> {
     out
 }
 
-/// `v` with at most `places` decimals and no trailing zeros.
 fn trimmed(v: f64, places: u8) -> String {
     let s = format!("{v:.*}", usize::from(places));
     let s = if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.') } else { &s };
@@ -385,12 +350,10 @@ mod tests {
 
     #[test]
     fn conversions_say_whether_they_are_exact() {
-        // 24pt is exactly two picas; 72.27pt is an inch, but `1in` reads as one sp less
         let sp = crate::engine::value::parse_dimen("24pt").unwrap();
         assert_eq!(converted(sp, "pc", 2), ("2pc".into(), 0));
         let sp = crate::engine::value::parse_dimen("72.27pt").unwrap();
         assert_eq!(converted(sp, "in", 2), ("1in".into(), -1));
-        // 12pt is 0.42175…cm: two decimals are off
         let sp = crate::engine::value::parse_dimen("12pt").unwrap();
         let (text, off) = converted(sp, "cm", 2);
         assert_eq!(text, "0.42cm");

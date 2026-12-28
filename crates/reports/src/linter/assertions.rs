@@ -7,7 +7,6 @@ use crate::analysis::machine::Analysis;
 use crate::engine::tex::Span;
 use std::collections::BTreeMap;
 
-/// Each directive's messages per outcome code, in source order.
 pub fn outcomes(analysis: &Analysis) -> BTreeMap<Span, BTreeMap<Code, Vec<String>>> {
     let mut out: BTreeMap<Span, BTreeMap<Code, Vec<String>>> = BTreeMap::new();
     for d in &analysis.facts.diagnostics {
@@ -21,7 +20,6 @@ pub fn outcomes(analysis: &Analysis) -> BTreeMap<Span, BTreeMap<Code, Vec<String
     out
 }
 
-/// The path's message with "on every path" after the condition: `c` holds on every path: what it read.
 pub fn proof(message: &str) -> String {
     match message.split_once("` holds") {
         Some((cond, rest)) => format!("{cond}` holds on every path{rest}"),
@@ -36,8 +34,6 @@ pub fn first(messages: Option<&Vec<String>>) -> Option<String> {
     Some(if more > 0 { format!("{first} (and on {more} more paths)") } else { first })
 }
 
-/// Every directive's findings, joined over the paths: where, the rule and
-/// the message.
 pub fn verdicts(analysis: &Analysis) -> Vec<(Span, Code, String)> {
     let mut out = Vec::new();
     for (span, by) in outcomes(analysis) {

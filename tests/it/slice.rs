@@ -1,10 +1,4 @@
-//! `satex slice`: the part of a document a name depends on, or that depends
-//! on it.
-//!
-//! A backward slice holds every definition and call that can decide what the
-//! sliced name means at the slice point. The source it rebuilds is balanced TeX
-//! giving that name the same meaning. Keeping what cannot matter is imprecision;
-//! dropping what can is a bug.
+//! `satex slice`: the part of a document a name depends on, or that depends on it.
 
 use crate::support::{PRELUDE, analyze_kernel};
 use std::path::{Path, PathBuf};
@@ -16,16 +10,11 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Load, Texmf};
 use satex::queries::query::{self, At, Direction, Record};
 
-/// No format, no packages: the primitives are enough for documents whose
-/// answer is decidable by hand.
 fn analyze(source: &str) -> Analysis {
     Machine::analyze(source, None, &bare())
 }
 
-// `PRELUDE` (INITEX catcodes, tex.web § 232) stays out of `analyze()`/`bare()`:
-// a hidden prelude would offset every span read back against the `source` a test
-// passed. Tests carry it in their own literal, on line 1, so line numbers stay put
-// (on a line of its own where the test's position names line 1).
+// A hidden prelude would offset the spans, so tests carry `PRELUDE` on line 1 of their own literal.
 
 fn scratch(name: &str) -> PathBuf {
     let directory = crate::support::tmp_root().join("satex-slice-test").join(name);
@@ -39,7 +28,6 @@ fn slice_at(analysis: &Analysis, names: &[&str], at: Option<At>, direction: Dire
     query::slice(analysis, &names, at.as_ref(), direction)
 }
 
-/// `\name@line` per vertex the slice keeps: enough to tell definition sites in from out.
 fn marks(records: &[Record]) -> Vec<String> {
     let mut out: Vec<String> = records
         .iter()
@@ -73,30 +61,24 @@ fn assert_holds(found: &[String], wanted: &[&str], missing: &[&str]) {
     }
 }
 
-// --- what the slice point decides --------------------------------------
-
 #[test]
 fn a_slice_point_takes_the_definition_in_force_and_not_the_last_one() {
     // `\def` neither tests nor keeps the meaning it overwrites, so line 1 cannot reach line 3.
     let analysis = analyze(&format!("{PRELUDE}\\def\\foo{{first}}\n\\def\\foo{{second}}\n\\foo\n"));
     assert_holds(&at(&analysis, 3, 1), &["\\foo@2"], &["\\foo@1"]);
-    // Sliced by name, every site of that name is a criterion, so both are in.
     assert_holds(&backward(&analysis, &["\\foo"]), &["\\foo@1", "\\foo@2"], &[]);
 }
 
 #[test]
 fn a_redefinition_reads_the_definition_it_replaces() {
-    // `\renewcommand` goes through `\@ifundefined`, which errors unless the name
-    // exists: the earlier definition is a dependency of the later one.
+    // `\renewcommand` errors unless the name exists, so the earlier definition is a dependency.
     let analysis = analyze_kernel("\\newcommand{\\foo}{first}\n\\renewcommand{\\foo}{second}\n\\foo\n");
     assert_holds(&at(&analysis, 3, 1), &["\\foo@1", "\\foo@2"], &[]);
 }
 
 #[test]
 fn a_provision_that_does_nothing_is_not_in_the_slice() {
-    // `\provide@command` defines a scratch name when the name is taken, so line 2
-    // decides the use on line 3 and line 3's body never takes effect. The bodies typeset nothing: text in the
-    // preamble runs LaTeX's `Missing \\begin{document}` error, whose code reads names line 2 wrote.
+    // `\provide@command` defines a scratch name when the name is taken, so line 2 decides the use on line 3.
     let analysis = analyze_kernel("\\newcommand{\\p}{\\relax}\n\\providecommand{\\p}{\\relax\\relax}\n\\p\n");
     assert_holds(&at(&analysis, 3, 1), &["\\p@1"], &["\\p@2", "\\providecommand@2"]);
 }
@@ -116,8 +98,8 @@ fn a_let_chain_reaches_the_definition_at_the_end_of_it() {
 #[test]
 fn every_definition_dialect_reaches_its_use() {
     let analysis = analyze_kernel(concat!(
-        // Bodies typeset nothing: preamble text would run `\\everypar`, whose
-        // `Missing \\begin{document}` error reads every definition.
+        // Bodies typeset nothing: preamble text would run `\everypar`, whose `Missing \begin{document}` error reads
+        // every definition.
         "\\def\\plain{\\relax}\n",
         "\\newcommand{\\fresh}{\\relax}\n",
         "\\DeclareRobustCommand{\\robust}{\\relax}\n",
@@ -138,8 +120,7 @@ fn a_definition_rolled_back_with_its_group_is_not_in_a_later_slice() {
 
 #[test]
 fn a_definition_rolled_back_with_begingroup_is_not_in_a_later_slice() {
-    // `\begingroup` opens a group like a brace does (tex.web § 269), so the
-    // inner definition cannot reach line 5.
+    // tex.web § 269: `\begingroup` opens a group as a brace does.
     let analysis = analyze(&format!("{PRELUDE}\\def\\g{{outer}}\n\\begingroup\n\\def\\g{{inner}}\n\\endgroup\n\\g\n"));
     assert_holds(&at(&analysis, 5, 1), &["\\g@1"], &["\\g@3"]);
     assert_holds(&at(&analysis, 3, 1), &["\\g@3"], &[]);
@@ -162,16 +143,13 @@ fn both_arms_of_an_undecided_condition_are_in_the_slice() {
 
 #[test]
 fn an_undecided_condition_keeps_the_definition_it_may_not_replace() {
-    // No `\else`: the arm may not run, so the earlier definition stays possible.
     let analysis = analyze(&format!("{PRELUDE}\\def\\m{{a}}\n\\ifnum\\pdfuniformdeviate2=0 \\def\\m{{b}}\\fi\n\\m\n"));
     assert_holds(&at(&analysis, 3, 1), &["\\m@1", "\\m@2", "\\ifnum@2"], &[]);
 }
 
-// --- registers ---------------------------------------------------------
-
 #[test]
 fn a_counter_slice_holds_every_assignment_to_it() {
-    // `\addtocounter` reads the value and `\setcounter` the declaration: line 3 depends on both.
+    // `\addtocounter` reads the value and `\setcounter` the declaration.
     let analysis = analyze_kernel("\\newcounter{step}\n\\setcounter{step}{3}\n\\addtocounter{step}{2}\n");
     assert_holds(&at(&analysis, 3, 1), &["\\c@step@1", "\\c@step@2", "\\c@step@3"], &[]);
 }
@@ -184,7 +162,6 @@ fn a_length_slice_holds_setlength_and_addtolength() {
 
 #[test]
 fn reading_a_register_depends_on_what_was_assigned_to_it() {
-    // `\the\gap` uses the register (tex.web § 465): its slice holds the assignments that set it.
     let analysis =
         analyze_kernel("\\newlength{\\gap}\n\\setlength{\\gap}{1pt}\n\\addtolength{\\gap}{2pt}\n\\the\\gap\n");
     assert_holds(&at(&analysis, 4, 1), &["\\gap@1", "\\gap@2", "\\gap@3", "\\gap@4"], &[]);
@@ -197,18 +174,14 @@ fn a_forward_slice_from_a_declaration_reaches_the_assignments() {
     assert_holds(&forward, &["\\gap@1", "\\gap@2", "\\gap@3"], &[]);
 }
 
-// --- names that are not plain control words ----------------------------
-
 #[test]
 fn an_environment_slice_holds_both_halves_of_it() {
-    // `\newenvironment{note}` defines `\note` and `\endnote`: the slice reaches both.
     let analysis = analyze_kernel("\\newenvironment{note}{A}{B}\n\\begin{note}\nx\n\\end{note}\n");
     assert_holds(&backward(&analysis, &["note"]), &["\\note@1", "\\endnote@1"], &[]);
 }
 
 #[test]
 fn an_expl3_name_with_colons_can_be_sliced() {
-    // expl3 is `expl3-code.tex`, which only the (cached) kernel brings.
     let cfg = Config {
         load: Load { format: true, ..Default::default() },
         texmf: Texmf { kpsewhich: true, ..Default::default() },
@@ -229,8 +202,7 @@ fn an_expl3_name_with_colons_can_be_sliced() {
 
 #[test]
 fn an_active_character_can_be_sliced() {
-    // `~` names the active character, which is kept apart from the control
-    // symbol `\~` (tex.web § 222).
+    // `~` names the active character, which is kept apart from the control symbol `\~` (tex.web § 222).
     let analysis = analyze(&format!("{PRELUDE}\\def\\sub{{S}}\n\\catcode`\\~=13\n\\def~{{\\sub}}\na~b\n"));
     assert_holds(&backward(&analysis, &["~"]), &["\\sub@1", "~@3"], &[]);
 }
@@ -244,8 +216,6 @@ fn a_name_built_with_csname_can_be_sliced() {
     assert_holds(&backward(&analysis, &["\\built"]), &["\\built@1", "\\built@2"], &[]);
 }
 
-// --- criteria that name nothing ----------------------------------------
-
 #[test]
 fn a_name_that_is_nowhere_slices_to_nothing() {
     let analysis = analyze("\\def\\foo{A}\n\\foo\n");
@@ -257,11 +227,8 @@ fn a_name_that_is_nowhere_slices_to_nothing() {
 fn a_position_past_the_end_of_the_file_slices_to_nothing() {
     let analysis = analyze(&format!("{PRELUDE}\\def\\foo{{A}}\n\\foo\n"));
     assert!(slice_at(&analysis, &[], Some(At::here(999, 1)), Direction::Backward).is_empty());
-    // A column past the end of a line that does hold something still names it.
     assert_holds(&at(&analysis, 2, 999), &["\\foo@1", "\\foo@2"], &[]);
 }
-
-// --- what a column means -----------------------------------------------
 
 #[test]
 fn a_column_picks_the_construct_that_starts_at_or_before_it() {
@@ -272,15 +239,13 @@ fn a_column_picks_the_construct_that_starts_at_or_before_it() {
 
 #[test]
 fn a_column_inside_an_argument_names_the_call_that_owns_it() {
-    // A token in an unexpanded body is no program point: column 8 belongs to the
-    // definition at column 1, which already reads what its body names.
+    // A token in an unexpanded body is no program point, so column 8 belongs to the definition at column 1.
     let analysis = analyze(&format!("{PRELUDE}\\def\\a{{A}}\n\\def\\b{{\\a}}\n"));
     assert_holds(&at(&analysis, 2, 8), &["\\b@2", "\\a@1"], &[]);
 }
 
 #[test]
 fn a_column_before_everything_on_the_line_names_the_first_construct() {
-    // The opening brace is no vertex: the position names the definition after it.
     let analysis = analyze(&format!("{PRELUDE}\\def\\g{{outer}}\n{{\\def\\g{{inner}}}}\n"));
     assert_holds(&at(&analysis, 2, 1), &["\\g@2"], &[]);
 }
@@ -290,7 +255,6 @@ fn a_position_can_name_a_file_the_run_read() {
     let directory = scratch("input-position");
     std::fs::write(directory.join("part.tex"), "\\def\\shared{S}\n\\def\\other{O}\n").unwrap();
     let main = directory.join("main.tex");
-    // The prelude's catcodes reach part.tex too.
     let source = format!("{PRELUDE}\\input{{part}}\n\\shared\n");
     std::fs::write(&main, &source).unwrap();
     let cfg = Config { load: Load { inputs: true, ..Default::default() }, ..bare() };
@@ -324,7 +288,6 @@ fn a_position_parses_with_and_without_a_file() {
         Ok(At { file: Some("part-a.tex".into()), line: 45, col: 1, end: Some((48, u32::MAX)) })
     );
     assert_eq!(satex::cli::parse_place("4:2-5:3").map(|at| at.end), Ok(Some((5, 3))));
-    // a bare line is its first column (`slice --at 40`)
     assert_eq!(satex::cli::parse_place("3"), Ok(At::here(3, 1)));
     assert!(satex::cli::parse_place("part.tex:x:7").is_err());
 }
@@ -332,7 +295,7 @@ fn a_position_parses_with_and_without_a_file() {
 #[test]
 fn a_forward_slice_from_a_position_reaches_the_uses() {
     let analysis = analyze(&format!("{PRELUDE}\\def\\helper{{H}}\n\\def\\caller{{\\helper}}\n\\caller\n"));
-    // The prelude shares line 1: the position is the column after it (tex.web § 232's catcodes stay off line 1).
+    // The prelude shares line 1, so the position is the column after it.
     let forward = marks(&slice_at(&analysis, &[], Some(At::here(1, PRELUDE.len() as u32 + 1)), Direction::Forward));
     assert_holds(&forward, &["\\helper@1", "\\caller@2", "\\caller@3"], &[]);
 }
@@ -344,10 +307,6 @@ fn a_name_and_a_position_are_sliced_together() {
     assert_holds(&found, &["\\a@1", "\\a@3", "\\b@2", "\\b@4"], &[]);
 }
 
-// --- reconstruction ----------------------------------------------------
-
-/// Brace depth over a text: `\x` escapes the next character, `%` ends the line.
-/// A reconstruction that ends at zero and never goes below is group-balanced.
 fn brace_balance(text: &str) -> i32 {
     let mut depth = 0;
     for line in text.lines() {
@@ -423,7 +382,6 @@ fn a_reconstruction_gives_the_name_the_same_meaning() {
     }
 }
 
-/// What `satex query explain` says the name finally means: its body and call shape.
 fn meaning(analysis: &Analysis, name: &str) -> (String, String) {
     let record = query::explain(analysis, &[name.to_string()], false)
         .unwrap_or_else(|e| panic!("\\{name} did not explain: {e}"))
@@ -440,14 +398,12 @@ fn a_reconstruction_puts_an_input_file_before_the_lines_that_use_it() {
     let directory = scratch("input-order");
     std::fs::write(directory.join("part.tex"), "\\def\\shared{S}\n").unwrap();
     let main = directory.join("main.tex");
-    // The prelude's catcodes reach part.tex too.
     let source = format!("{PRELUDE}\\input{{part}}\n\\shared\n");
     std::fs::write(&main, &source).unwrap();
     let cfg = Config { load: Load { inputs: true, ..Default::default() }, ..bare() };
     let analysis = Machine::analyze(&source, Some(&main), &cfg);
     let records = slice_at(&analysis, &["\\shared"], None, Direction::Backward);
     let text = query::reconstruct(&analysis, &records, &source);
-    // A file kept whole is read by its own `\input` line.
     let definition = (text.find("\\def\\shared").or_else(|| text.find("\\input{part}")))
         .unwrap_or_else(|| panic!("the definition is kept:\n{text}"));
     let use_site = text.find("\n\\shared").expect("the use is kept");
@@ -460,7 +416,6 @@ fn a_slice_reaches_into_an_input_file() {
     let directory = scratch("input-reach");
     std::fs::write(directory.join("part.tex"), "\\def\\shared{S}\n").unwrap();
     let main = directory.join("main.tex");
-    // The prelude's catcodes reach part.tex too.
     let source = format!("{PRELUDE}\\input{{part}}\n\\shared\n");
     std::fs::write(&main, &source).unwrap();
     let cfg = Config { load: Load { inputs: true, ..Default::default() }, ..bare() };
@@ -470,9 +425,6 @@ fn a_slice_reaches_into_an_input_file() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// A slice is a document of its own: it keeps `\begin{document}` and leaves the `.aux` to its build.
-/// `\begin{document}` once was taken for an `\input` of the `.aux`, so nothing compiled. The search
-/// also met each vertex once per rising bound, and did not end within a minute here.
 #[test]
 fn a_slice_of_a_built_document_keeps_its_begin_document() {
     if !installed() {
@@ -492,8 +444,6 @@ fn a_slice_of_a_built_document_keeps_its_begin_document() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-// --- the real engine ---------------------------------------------------
-
 fn pdflatex() -> Option<PathBuf> {
     let which = Command::new("kpsewhich").arg("--var-value=SELFAUTOLOC").output().ok()?;
     let directory = PathBuf::from(String::from_utf8(which.stdout).ok()?.trim());
@@ -501,7 +451,6 @@ fn pdflatex() -> Option<PathBuf> {
     binary.is_file().then_some(binary)
 }
 
-/// What pdflatex reports for `\meaning\foo`, taken from the log.
 fn engine_meaning(binary: &Path, directory: &Path, name: &str, source: &str) -> String {
     let file = directory.join(format!("{name}.tex"));
     std::fs::write(&file, source).expect("writing the document");
@@ -524,7 +473,6 @@ fn pdflatex_agrees_that_the_reconstruction_preserves_the_meaning() {
     }
     let Some(binary) = pdflatex() else { return };
     let directory = scratch("engine");
-    // The probe goes before `\end{document}` in both documents.
     let body = concat!("\\newcommand{\\foo}{first}\n", "\\renewcommand{\\foo}{%\n", "  second\n", "}\n", "\\foo\n",);
     let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
@@ -567,7 +515,6 @@ fn a_macro_from_a_package_is_sliced_back_to_the_package() {
         marks(&records)
     );
     let text = query::reconstruct(&analysis, &records, source);
-    // A standalone slice carries the package whole, as `filecontents*`.
     let body = text.rsplit("\\end{filecontents*}").next().unwrap_or_default();
     assert!(
         body.contains("\\usepackage{slicepkg}") && !body.contains("\\newcommand{\\frompackage}"),
@@ -576,10 +523,6 @@ fn a_macro_from_a_package_is_sliced_back_to_the_package() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// One file that compiles alone holds what the files inside it read, and no picture's bytes: `filecontents`
-/// writes text, and the call names `example-image` by then.
-/// Bug pinned: a picture was copied in as text wherever the document had a letter of its name, and the file a local
-/// package reads and the bibliography style were missing.
 #[test]
 fn a_standalone_slice_holds_every_text_file_and_no_picture() {
     if !installed() {
@@ -614,7 +557,6 @@ fn place_range_start_column_optional() {
     assert_eq!((at.file.as_deref(), at.line, at.col), (Some("p.tex"), 45, 1));
 }
 
-/// What a kept call reads in its body is part of the slice: `\maketitle` needs `\title`. Bug: the line was dropped.
 #[test]
 fn a_reconstruction_keeps_what_a_kept_call_reads() {
     if !installed() {
@@ -628,7 +570,6 @@ fn a_reconstruction_keeps_what_a_kept_call_reads() {
     assert!(text.contains("\\title{T}"), "{text}");
 }
 
-/// The stand-in of a picture is sized after the file the run found, here on `\graphicspath`.
 #[test]
 fn a_standalone_slice_sizes_the_picture_the_run_found() {
     if !installed() {

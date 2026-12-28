@@ -1,8 +1,5 @@
-//! The formal semantics covers every primitive SaTeX knows: each engine name has a row in
-//! `semantics/primitives.tsv`, and each rule a row names is a constructor in
-//! `semantics/lean/Satex/Concrete.lean`. Each engine enum variant has a row in
-//! `semantics/correspondence.tsv`, and the Rust names the Lean comments cite exist. All of
-//! it reads text, so it runs without Lean; `lean` runs the model itself.
+//! The formal semantics covers every primitive SaTeX knows: each engine name has a row in `semantics/primitives.tsv`,
+//! and each rule a row names is a constructor in `semantics/lean/Satex/Concrete.lean`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
@@ -22,7 +19,6 @@ struct Row {
     kind: String,
 }
 
-/// The rows of the table; a control space is written `\ `.
 fn rows() -> Vec<Row> {
     repo("semantics/primitives.tsv")
         .lines()
@@ -37,7 +33,6 @@ fn rows() -> Vec<Row> {
         .collect()
 }
 
-/// Every name `catalog` registers for some engine: what each engine leaves out, another has.
 fn known() -> BTreeSet<String> {
     let mut it = Interner::default();
     let syms: Vec<_> = Engine::ALL.iter().flat_map(|e| catalog(&mut it, *e).into_keys()).collect();
@@ -54,7 +49,6 @@ fn every_primitive_has_a_semantics_row() {
     assert!(stale.is_empty(), "rows for names no engine has: {stale:?}");
 }
 
-/// The constructors of `inductive <name>` in the Lean source, also several on one line.
 fn constructors(lean: &str, inductive: &str) -> Option<BTreeSet<String>> {
     let head = format!("inductive {inductive} ");
     let at = lean.find(&head).or_else(|| lean.find(&format!("inductive {inductive}\n")))?;
@@ -75,12 +69,10 @@ fn constructors(lean: &str, inductive: &str) -> Option<BTreeSet<String>> {
     )
 }
 
-/// Every file of the model, as one text.
 fn model() -> String {
     files("semantics/lean/Satex", "lean").into_values().collect()
 }
 
-/// The files below `dir` with the extension, by their path in the repository.
 fn files(dir: &str, ext: &str) -> BTreeMap<String, String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let (mut out, mut todo) = (BTreeMap::new(), vec![root.join(dir)]);
@@ -98,14 +90,12 @@ fn files(dir: &str, ext: &str) -> BTreeMap<String, String> {
     out
 }
 
-/// The Rust sources of every crate.
 fn rust() -> BTreeMap<String, String> {
     let mut all = files("crates", "rs");
     all.extend(files("src", "rs"));
     all
 }
 
-/// The variants of `pub enum <name>` in Rust source.
 fn variants(source: &str, name: &str) -> Option<BTreeSet<String>> {
     let at = source.find(&format!("pub enum {name} {{"))?;
     let (mut depth, mut out, mut expect) = (0, BTreeSet::new(), true);
@@ -120,7 +110,6 @@ fn variants(source: &str, name: &str) -> Option<BTreeSet<String>> {
         }
         depth += line.matches(['{', '(']).count();
         depth -= line.matches(['}', ')']).count();
-        // A variant starts after the comma that ends the last one.
         expect = depth == 1 && (line.ends_with(',') || line.ends_with('{'));
         if depth == 0 {
             break;
@@ -129,7 +118,6 @@ fn variants(source: &str, name: &str) -> Option<BTreeSet<String>> {
     Some(out)
 }
 
-/// A row of `semantics/correspondence.tsv`: its enum's file and name, the variant, the constructors, the reason.
 struct Match {
     file: String,
     of: String,
@@ -158,13 +146,10 @@ fn matches() -> Vec<Match> {
     out
 }
 
-/// The variants the model leaves out, as `Enum::Variant`.
 pub fn left_out() -> BTreeSet<String> {
     matches().iter().filter(|m| m.constructors.is_empty()).map(|m| format!("{}::{}", m.of, m.variant)).collect()
 }
 
-/// A new kind of meaning, value or test is a new case of every proof. The row
-/// makes whoever adds one decide: model it, or say why not.
 #[test]
 fn every_variant_is_modelled_or_left_out() {
     let (lean, rows) = (model(), matches());
@@ -192,7 +177,6 @@ fn every_variant_is_modelled_or_left_out() {
     assert!(wrong.is_empty(), "semantics/correspondence.tsv is out of step:\n{}", wrong.join("\n"));
 }
 
-/// What Rust source defines: functions, types, constants, fields and variants.
 fn definitions(source: &str) -> BTreeSet<&str> {
     let item = r"(?m)\b(?:fn|struct|enum|trait|type|const|static|mod|macro_rules!) (\w+)";
     let member = r"(?m)^\s*(?:pub(?:\([a-z ]+\))? )?(\w+)(?::|,| ?\{| ?\()";
@@ -206,8 +190,6 @@ fn definitions(source: &str) -> BTreeSet<&str> {
     all(item).into_iter().chain(all(member)).collect()
 }
 
-/// Links take a reader from a rule to its code. A renamed or moved function leaves the rule
-/// describing nothing.
 #[test]
 fn the_rust_names_lean_cites_exist() {
     let sources = rust();
@@ -221,7 +203,6 @@ fn the_rust_names_lean_cites_exist() {
         for c in cite.captures_iter(&lean) {
             for name in c[1].split('`').filter(|n| !n.is_empty() && *n != ", ") {
                 cited += 1;
-                // `spacefactor (Owned::List)`: the name in parentheses is the Rust one.
                 let last = name.trim_end_matches(['(', ')']).rsplit([':', '(']).next().expect("a name");
                 if src.get(&c[2]).is_some_and(|s| s.contains(last)) {
                     continue;
@@ -233,7 +214,6 @@ fn the_rust_names_lean_cites_exist() {
                 });
             }
         }
-        // `Type::method` in running text: some file has the type and the method.
         for c in path
             .captures_iter(&lean)
             .filter(|c| !src.values().any(|s| s.contains(&c[2])) && src.values().any(|s| s.contains(&c[1])))
@@ -250,8 +230,6 @@ fn the_rust_names_lean_cites_exist() {
     );
 }
 
-/// Every Lean name in the first column of `mapping.md` must exist. Pins two theorems removed from
-/// the model while their rows stayed, which broke the site's build.
 #[test]
 fn the_lean_names_the_mapping_lists_exist() {
     let lean: String = files("semantics/lean/Satex", "lean").into_values().collect();
@@ -266,8 +244,6 @@ fn the_lean_names_the_mapping_lists_exist() {
     assert!(gone.is_empty(), "mapping.md lists Lean names that are gone: {gone:?}");
 }
 
-/// A place in `mapping.md` is a file and names in it, so both can be checked. A line number cannot: it is
-/// wrong after the next edit. Pins 78 line numbers up to 2000 lines off and 13 names cited in files they had left.
 #[test]
 fn the_rust_names_the_mapping_lists_stand_in_the_files_it_cites() {
     let (src, mapping) = (rust(), repo("semantics/mapping.md"));
@@ -321,11 +297,8 @@ fn every_row_names_lean_rules() {
     assert!(wrong.is_empty(), "rules not found in Concrete.lean: {wrong:?}");
 }
 
-/// `--list`, the wiki and the playground print a heading where a group changes, so a group in
-/// two pieces gets two headings.
 #[test]
 fn queries_of_one_group_stand_together() {
-    // a query of no group is an older name kept for scripts: no list shows it
     let all = satex::queries::query::Query::ALL.iter().map(|(_, q)| q.group());
     let mut groups: Vec<&str> = all.filter(|g| !g.is_empty()).collect();
     groups.dedup();

@@ -3,8 +3,6 @@
 use std::path::Path;
 use std::process::Output;
 
-/// Runs satex with `home/bin` as the whole `PATH`: the shells installed are
-/// the ones a test puts there.
 fn run(home: &Path, shell: &str, args: &[&str]) -> Output {
     let bin = home.join("bin");
     std::fs::create_dir_all(&bin).unwrap();
@@ -24,8 +22,6 @@ fn scratch(name: &str) -> std::path::PathBuf {
     crate::support::scratch_dir(Path::new(env!("CARGO_MANIFEST_DIR")).join("target/scratch/completions").join(name))
 }
 
-/// An explicit shell is the one set up; without one, every shell installed
-/// or in use is. The output says how to load it in this shell.
 #[test]
 fn install_writes_the_named_shell_file() {
     let home = scratch("install");
@@ -36,7 +32,6 @@ fn install_writes_the_named_shell_file() {
     let rc = std::fs::read_to_string(home.join(".zshrc")).expect(".zshrc");
     assert!(rc.contains("COMPLETE=zsh satex"), "{rc}");
     assert!(!home.join(".bashrc").exists());
-    // `$SHELL` is fish and zsh is installed: both, zsh already done.
     installed(&home, "zsh");
     let out = run(&home, "/usr/bin/fish", &["completions", "install"]);
     let text = String::from_utf8_lossy(&out.stdout);
@@ -44,7 +39,6 @@ fn install_writes_the_named_shell_file() {
     assert!(home.join(".config/fish/completions/satex.fish").exists());
 }
 
-/// Each shell's own override says where its file is, and PowerShell gets its line without a home.
 #[test]
 fn shell_overrides_and_manual_lines() {
     let home = scratch("override");
@@ -64,7 +58,6 @@ fn shell_overrides_and_manual_lines() {
     assert!(!out.status.success() && err.contains("Invoke-Expression") && !err.contains("HOME"), "{err}");
 }
 
-/// `--version` hints on stderr, in one line, at shells without completion.
 #[test]
 fn version_hints_for_shells_without_completion() {
     let home = scratch("hint");
@@ -81,7 +74,6 @@ fn version_hints_for_shells_without_completion() {
     assert!(!err.contains("shell completion"), "{err}");
 }
 
-/// An executable `shell` in the test's `PATH`.
 fn installed(home: &Path, shell: &str) {
     use std::os::unix::fs::PermissionsExt;
     let path = home.join("bin").join(shell);
@@ -90,8 +82,6 @@ fn installed(home: &Path, shell: &str) {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-/// `satex completions json` exports clap's command tree: the console and
-/// the docs' command lines show each flag's help from it.
 #[test]
 fn the_command_tree_names_each_flag_with_its_help() {
     let out = crate::support::satex().args(["completions", "json"]).output().expect("satex runs");
@@ -104,8 +94,6 @@ fn the_command_tree_names_each_flag_with_its_help() {
     assert!(format["defaults"].as_array().unwrap().iter().any(|v| v == "text"), "{format}");
 }
 
-/// Zsh reads its startup file from `$ZDOTDIR` when that is set. Bug pinned: the hook
-/// went to `~/.zshrc`, which such a zsh never reads.
 #[test]
 fn install_follows_zdotdir() {
     let home = scratch("zdotdir");
@@ -124,8 +112,6 @@ fn install_follows_zdotdir() {
     assert!(!home.join(".zshrc").exists());
 }
 
-/// A startup file is the user's, in whatever encoding. Bug pinned: one Latin-1 byte made the file
-/// read as empty, and the two satex lines replaced all of it.
 #[test]
 fn install_keeps_a_startup_file_that_is_not_utf8() {
     let home = scratch("latin1");
@@ -139,13 +125,10 @@ fn install_keeps_a_startup_file_that_is_not_utf8() {
     let out = run(&home, "/bin/bash", &["completions", "install", "bash"]);
     assert!(String::from_utf8_lossy(&out.stdout).contains("already set up"));
     assert_eq!(std::fs::read(home.join(".bashrc")).unwrap(), after);
-    // a file that cannot be read is left alone: here a folder
     std::fs::create_dir_all(home.join(".zshrc")).unwrap();
     assert!(!run(&home, "/bin/bash", &["completions", "install", "zsh"]).status.success());
 }
 
-/// A command that only repeats a query is offered nowhere: clap completes and suggests hidden commands where no
-/// other fits (`satex d` offered `dependencies`). It still answers, as the query does.
 #[test]
 fn a_command_that_repeats_a_query_is_offered_nowhere() {
     let repeats = [
@@ -189,7 +172,6 @@ fn a_command_that_repeats_a_query_is_offered_nowhere() {
     assert!(queries.iter().any(|q| q == "project") && !queries.iter().any(|q| q == "distribution"));
 }
 
-/// bash quotes a completed path with a blank, and zsh has `compdef` without the user calling `compinit`.
 #[test]
 fn the_hooks_quote_paths_and_start_compinit() {
     let hook = |shell: &str| {

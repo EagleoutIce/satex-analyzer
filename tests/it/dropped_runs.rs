@@ -1,6 +1,4 @@
-//! Runs the analysis may not drop. Where it cannot follow every path of a
-//! choice, it over-approximates them (unknown values, a cut expansion, kept
-//! paths) instead of following one and losing the rest.
+//! Runs the analysis may not drop.
 
 use crate::support::definition;
 use satex::analysis::facts::Code;
@@ -8,7 +6,6 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::plugins::Kernel;
 use satex::project::config::{Config, Engine, Load, Texmf};
 
-/// A scratch directory of its own per test.
 fn scratch(tag: &str) -> std::path::PathBuf {
     let dir = crate::support::tmp_root().join(format!("satex-dropped-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -16,7 +13,6 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-/// INITEX with `\input` reading real files, and `limits` set by `tune`.
 fn analyze_files(dir: &std::path::Path, source: &str, tune: impl FnOnce(&mut Config)) -> Analysis {
     let mut cfg = Config {
         engine: Some(Engine::PdfTeX),
@@ -32,14 +28,10 @@ fn analyze_files(dir: &std::path::Path, source: &str, tune: impl FnOnce(&mut Con
     Machine::analyze(&source, Some(&main), &cfg)
 }
 
-/// Every diagnostic, as `code: message`.
 fn all(analysis: &Analysis) -> Vec<String> {
     analysis.facts.diagnostics.iter().map(|d| format!("{}: {}", d.code, d.message)).collect()
 }
 
-/// An error in the document's own text survives an approximation too. Past a
-/// `\write` to an unknown stream, one arm leaves `\grab`'s argument open to
-/// the end of the file (tex.web §§ 336-339) and says so. The other arm reads both files.
 #[test]
 fn an_error_only_an_approximation_reaches_leaves_the_files_read() {
     let dir = scratch("approximated-error");
@@ -57,9 +49,6 @@ fn an_error_only_an_approximation_reaches_leaves_the_files_read() {
     );
 }
 
-/// An undefined expl3 name reads no argument (tex.web § 370), so the text after
-/// the `\input` runs as the document's. It was once stepped over by its
-/// signature, which hid `\prop_bogus:Nn` from the report (2026-12-17).
 #[test]
 fn an_undefined_expl3_name_reads_no_argument() {
     let dir = scratch("stepped-over");
@@ -70,12 +59,6 @@ fn an_undefined_expl3_name_reads_no_argument() {
     assert!(!all(&analysis).iter().any(|d| d.starts_with("runaway-argument")), "{:#?}", all(&analysis));
 }
 
-/// A frame steps a count up at its start and back at its end. One arm of an
-/// undecided choice opens an argument that a paragraph end runs into (tex.web
-/// § 396): TeX abandons the call and the step back with it. The count stays 1
-/// on that arm (with an error) and is 0 on the arm that compiles (`pdftex -ini`,
-/// each arm forced by `\pdfsetrandomseed`). Approximated (`\write` to an
-/// unknown stream) or not, the count afterwards is 0 or unknown, never an exact 1.
 #[test]
 fn a_runaway_that_abandons_a_frame_end_leaves_no_exact_count_of_its_own() {
     let head =
@@ -94,10 +77,6 @@ fn a_runaway_that_abandons_a_frame_end_leaves_no_exact_count_of_its_own() {
     }
 }
 
-/// A run stopped while it builds the kernel (the playground's cancel on a newer
-/// text) reads no document. The stop was once cleared with the kernel's facts:
-/// the text ran on the cut kernel, found `\documentclass` undefined, ended
-/// unexhausted, and the next run took that end as its own.
 #[test]
 fn a_run_stopped_in_its_kernel_build_reads_no_document() {
     let cfg = Config {
@@ -115,7 +94,6 @@ fn a_run_stopped_in_its_kernel_build_reads_no_document() {
     assert!(undefined.is_empty(), "{undefined:?}");
 }
 
-/// `source` in plain INITEX, `limits` set by `tune`; `\M` and `\N` are registers.
 fn cut(source: &str, tune: impl FnOnce(&mut satex::project::config::Limits)) -> Analysis {
     let mut cfg = crate::support::bare();
     tune(&mut cfg.limits);
@@ -123,9 +101,6 @@ fn cut(source: &str, tune: impl FnOnce(&mut satex::project::config::Limits)) -> 
     Machine::analyze(&format!("{}{head}{source}", crate::support::PRELUDE), None, &cfg)
 }
 
-/// A call ended by its learned effect leaves text no run of it read: `\ifnum\M>2` was false in every run the lesson
-/// has, so `\late` was never defined there. The cut said nothing of that text, and `\late` was reported as "never
-/// defined" in a run said to be complete. The code ran on `\M=3`.
 #[test]
 fn a_call_ended_by_its_learned_effect_may_do_what_no_run_of_it_did() {
     let head = "\\def\\h#1{\\edef\\r{#1\\ifvmode V\\else H\\fi}\\out{h \\r}\n\
@@ -149,8 +124,6 @@ fn a_call_ended_by_its_learned_effect_may_do_what_no_run_of_it_did() {
 /// A copy of `\let` that `\each` reads as its delimiter, as expl3 names its separators.
 const SEP: &str = "\\let\\sep\\let\\def\\flag{0}\\def\\one{1}\\def\\brk#1\\stop{}\\def\\each#1#2\\sep{#2}\\def\\till#1\\sep{}\\def\\kind#1{\\till}\\def\\two\\mark#1\\sep{}";
 
-/// A line cut at its step budget drops the rest of `\work`, whose assignments TeX makes: the values before it were
-/// kept as exact, so the arm TeX never takes ran alone and its `\errmessage` was reported as certain.
 #[test]
 fn a_line_cut_at_its_budget_may_do_what_its_rest_does() {
     let long = "\\def\\go{\\ifnum\\N<100000 \\advance\\N1 \\expandafter\\go\\fi}";
@@ -196,22 +169,11 @@ fn a_line_cut_at_its_budget_may_do_what_its_rest_does() {
     );
 }
 
-/// Text a cut drops does not run as a whole, so what it puts back or only names keeps its meaning. `\let\x\nothing`
-/// in it made `\nothing` "may be defined": in expl3 that is `\tex_undefined:D`, and every existence test after it
-/// went both ways. A `\let` to a macro was taken as
-/// its call: pgfmath binds what closes its group to `\pgfmath@parse@next`, and all its scratch names were taken as set
-/// behind the group, so later parses ran on unknown text. A name behind a call counted as its target where the call
-/// reached a `\futurelet` and a `\def#1` at any depth. Every l3fp macro does over its error messages, so after an
-/// `\fp_eval:n` cut short `\use_i:nn` and others were unknown, and the end of the document made 1500 forks for 97.
-/// expl3's separators are copies of `\let`: a call takes one as its delimiter. A call in braces between them
-/// (`\each x{\brk}\sep`) that waits for a delimiter of its own hid that, and `\sep\flag\one` defined `\flag`. So did a
-/// first delimiter inside an argument the cut left unknown, and a call whose expansion only reads on.
 #[test]
 fn a_cut_line_keeps_what_its_rest_leaves_alone() {
     let long = "\\def\\go{\\ifnum\\N<100000 \\advance\\N1 \\expandafter\\go\\fi}";
     let far = "\\def\\flag{0}\\def\\wa{\\wb}\\def\\wb{\\wc}\\def\\wc{\\wx}\\def\\wx{\\we}\
          \\def\\we{\\futurelet\\seen\\wf}\\def\\wf{\\wg\\made}\\def\\wg#1{\\def#1{}}";
-    // As pgfmath, which unread made every register behind a `\pgfmathparse` a name of unknown meaning.
     let own = "\\def\\flag{0}\\def\\wa{\\futurelet\\seen\\wb}\\def\\wb{\\wc\\made{}\\expandafter\\wc\\expandafter\\made\\expandafter{\\seen}}\
          \\def\\wc#1#2{\\def#1{#2}}";
     let rows = [
@@ -246,17 +208,11 @@ fn a_cut_line_keeps_what_its_rest_leaves_alone() {
     );
 }
 
-/// An `\edef` body or a `\write`'s text is expanded, not run, and `\noexpand` there hands the next token on
-/// (tex.web §§ 367, 477): in `\edef\t{\def\noexpand\y{}}` the definer names `\y`. Bug pinned: dropped by a cut, such
-/// text made `\noexpand` itself "may be defined" (pgf and the LaTeX kernel hold it), and for the rest of the run
-/// `\noexpand\f` expanded `\f`. Every `\protect` (`\noexpand\protect\noexpand`) then expanded itself up to
-/// `limits.expansion_depth`: 9238 times in a thesis with one TikZ picture under LuaTeX, past `limits.seconds`.
-/// Each row is what pdftex gives when the text does run.
 #[test]
 fn text_a_cut_drops_that_tex_only_expands_leaves_noexpand_its_meaning() {
     let long = "\\def\\go{\\ifnum\\N<100000 \\advance\\N1 \\expandafter\\go\\fi}";
     let protect = "\\def\\p{\\noexpand\\p\\noexpand}";
-    // An `\edef` assigns no register: this loop counts in its argument.
+    // An `\edef` assigns no register, so this loop counts in its argument.
     let down = "\\def\\down#1{\\ifnum#1>0 \\expandafter\\down\\expandafter{\\number\\numexpr#1-1\\expandafter}\\fi}";
     let rows = [
         ("an \\edef", "", "\\edef\\t{\\def\\noexpand\\y{}}", "\\noexpand\\f", "\\f"),
@@ -271,7 +227,6 @@ fn text_a_cut_drops_that_tex_only_expands_leaves_noexpand_its_meaning() {
             "\\p\\f",
             "\\p \\f",
         ),
-        // The cut falls inside the text being expanded: what is left of it begins behind the definer.
         ("inside an \\edef", down, "\\edef\\t{\\down{30000}\\def\\noexpand\\y{}}", "\\noexpand\\f", "\\f"),
         ("inside a \\write", down, "\\immediate\\write-1{\\down{30000}\\def\\noexpand\\y{}}", "\\noexpand\\f", "\\f"),
         (
@@ -296,7 +251,6 @@ fn text_a_cut_drops_that_tex_only_expands_leaves_noexpand_its_meaning() {
             (!cut || got.trim() != r.4 || tex != r.4).then(|| format!("cut {cut}, {got:?}, pdftex {tex:?}"))
         },
     );
-    // What follows its `}` runs: there `\f` is `G`.
     let source = format!(
         "{down}\\def\\f{{F}}\\def\\work{{\\edef\\t{{\\down{{30000}}}}\\def\\f{{G}}}}\n\\work\n\\edef\\R{{\\f}}\n"
     );
@@ -304,8 +258,6 @@ fn text_a_cut_drops_that_tex_only_expands_leaves_noexpand_its_meaning() {
     assert_ne!(got.trim(), "F", "the code behind the text the cut left");
 }
 
-/// Code a join made unknown assigns by macros that take the target as an argument, and boxes and the font: all kept
-/// their value as exact. An error it raises, or a name it runs that has no meaning, leaves the run incomplete.
 #[test]
 fn code_a_join_made_unknown_may_assign_through_parameters_boxes_and_fonts() {
     let head = "\\def\\mydef#1#2{\\def#1{#2}}\\def\\mylet#1#2{\\let#1#2}\\def\\setc#1#2{#1=#2 }\
@@ -319,10 +271,8 @@ fn code_a_join_made_unknown_may_assign_through_parameters_boxes_and_fonts() {
         ("\\let", "\\def\\f{0}", "\\mylet\\f\\relax", "\\ifx\\f\\relax R\\else N\\fi", "N"),
         ("register", "\\count1=0 \\countdef\\c=1 ", "\\setc\\c{7}", "\\the\\c", "0"),
         ("target behind a look-ahead", "\\def\\f{0}", "\\star\\f{1}", "\\f", "0"),
-        // As deep as `\renewcommand`'s.
         ("target behind a look three macros down", "\\def\\f{0}", "\\far\\f{1}", "\\f", "0"),
         ("target handed on behind an \\expandafter", "\\def\\f{0}", "\\hand\\f{1}", "\\f", "0"),
-        // The body of `\run` is read before the second `\let` and after it.
         ("a call bound anew", "\\def\\f{0}", "\\let\\nxt\\relax\\run\\let\\nxt\\sets\\run", "\\f", "0"),
         ("two \\expandafter", "\\def\\f{0}", "\\expandafter\\def\\expandafter\\f\\expandafter{\\f1}", "\\f", "0"),
         ("box size", "\\setbox3\\hbox{}", "\\wd3=5pt ", "\\the\\wd3", "0.0pt"),
@@ -350,16 +300,12 @@ fn code_a_join_made_unknown_may_assign_through_parameters_boxes_and_fonts() {
     for (head, arm) in [("", "\\errmessage{no}"), ("", "\\undefinedinarm"), (takes, "\\a{x}y\\undefinedinarm")] {
         assert!(gap(head, arm), "{arm} raises an error");
     }
-    // Data a call reads runs nothing: pgfmath's `\pgfmath@@@` made every parse of an unknown number a gap.
     let marked = "\\def\\a{\\b}\\def\\b#1\\mark{}";
     for (head, arm) in [("", "\\def\\f{\\late}"), ("", marked), (takes, "\\a{x}\\late"), (marked, "\\a x\\mark")] {
         assert!(!gap(head, arm), "{arm} may raise nothing");
     }
 }
 
-/// expl3's `\tl_analysis` walks unknown text up to a mark, each round reading on or ending. Cut at its bound, the walk
-/// left the mark's own ending to run alone: it read past the document's text as its argument and the state after it
-/// was lost, until the line reached its step budget. One last round reads up to the mark, so the line ends as in TeX.
 #[test]
 fn a_walk_over_unknown_text_leaves_no_ending_behind() {
     if !crate::support::installed() {

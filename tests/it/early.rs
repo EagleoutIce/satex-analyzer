@@ -1,5 +1,5 @@
-//! Early lints: rules that need no run report on a sketch first, and the run
-//! confirms or retracts each finding (`satex::linter::early`).
+//! Early lints: rules that need no run report on a sketch first, and the run confirms or retracts each finding
+//! (`satex::linter::early`).
 
 use satex::analysis::machine::{Analysis, Machine};
 use satex::linter::early;
@@ -8,8 +8,6 @@ use satex::queries::query::Record;
 
 const PART: &str = "% FIXME: say more\nText of the part.\n";
 
-/// A document whose early findings are all certain: a marker in the main file and in an
-/// input, one in a verbatim body (no comment), a user pattern, and a latexmkrc.
 fn document(body: &str) -> String {
     format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n")
 }
@@ -22,7 +20,6 @@ impl Drop for Project {
     }
 }
 
-/// `files` written into a fresh directory, `doc.tex` the main one.
 fn project(name: &str, files: &[(&str, &str)]) -> Project {
     let dir = crate::support::tmp_root().join(format!("satex-early-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -39,7 +36,6 @@ fn config() -> Config {
     cfg
 }
 
-/// The early findings of `doc.tex` and the run's of the early-tier rules, without the marks.
 fn both(project: &Project, cfg: &Config) -> (Vec<Record>, Vec<Record>, Analysis) {
     let path = project.0.join("doc.tex");
     let source = std::fs::read_to_string(&path).unwrap();
@@ -59,9 +55,6 @@ fn messages(records: &[Record]) -> Vec<String> {
     out
 }
 
-/// A rule needing only the text and a few standard names finds on the sketch what
-/// it finds on the run, so the editor's early findings are the final ones and nothing flickers.
-/// Bug pinned: the sketch missed inputs or verbatim bodies, or read a verbatim `%` as a comment.
 #[test]
 fn early_findings_are_the_run_s() {
     if !crate::support::installed() {
@@ -84,10 +77,6 @@ fn early_findings_are_the_run_s() {
     assert!(early::retracted(&early, &last, &analysis).is_empty());
 }
 
-/// The sketch follows every `\input` it sees. Where the run cut an endless loop short
-/// it cannot rule on the part after it, so that finding stays unconfirmed, and the part it did
-/// read is confirmed. A part TeX skips is none of the document: its finding is withdrawn.
-/// Bug pinned: a finding in a part the run never read was retracted as if the run had judged it.
 #[test]
 fn a_file_the_run_leaves_unread_keeps_its_early_finding_unconfirmed() {
     let mut cfg = crate::support::bare();
@@ -104,9 +93,6 @@ fn a_file_the_run_leaves_unread_keeps_its_early_finding_unconfirmed() {
     }
 }
 
-/// A run a budget stopped read only part of the document, so it cannot tell a wrong
-/// guess from a part it never reached. It retracts nothing.
-/// Bug pinned: a thesis run cut by `limits.seconds` retracted every early finding.
 #[test]
 fn a_stopped_run_retracts_nothing() {
     let body = "% TODO: kept\n\\iffalse\n\\input{old}\n\\fi\n";
@@ -120,10 +106,6 @@ fn a_stopped_run_retracts_nothing() {
     assert!(early::verdict(&early, &last, &analysis).unwrap().contains("unchecked"));
 }
 
-/// `satex lint` prints early findings on stderr before the run's output, and with
-/// `-v` says at the end which the run retracted. stdout is the run's alone and ends with whether
-/// the run reached the end.
-/// Bug pinned: early findings went to stdout, so scripts read them twice.
 #[test]
 fn the_cli_prints_early_findings_and_the_verdict() {
     if !crate::support::installed() {
@@ -147,10 +129,6 @@ fn the_cli_prints_early_findings_and_the_verdict() {
     assert!(stdout.ends_with("complete: the run reached the end\n"), "{stdout}");
 }
 
-/// `satex lint` shows what the run found on the lines read so far, on stderr while it
-/// goes on; stdout stays the end's alone. What a later build run takes back (a name the `.aux`
-/// defines, undefined in the first run) is named at the end, never contradicted silently.
-/// Bug pinned: a long `satex lint` printed nothing of its run until its end.
 #[test]
 fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back() {
     if !crate::support::installed() {
@@ -174,10 +152,6 @@ fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back
     assert!(stdout.contains("stays") && !stdout.contains("onlyinthefirstrun"), "{stdout}");
 }
 
-/// A lint on the command line runs its rules once, when the build's last run has
-/// ended, unless `stream.command_line` asks for streaming; the result is the same. A streamed
-/// set lints a copy of the concluded run.
-/// Bug pinned: streaming cost a thesis 37.5 s of a 709 s lint with stdout in a file.
 #[test]
 fn a_lint_runs_its_rules_once_the_build_has_ended() {
     if !crate::support::installed() {
@@ -209,7 +183,6 @@ fn a_lint_runs_its_rules_once_the_build_has_ended() {
     assert_eq!(batch, piped, "the findings do not depend on who watches the run");
 }
 
-/// The early findings of `codes` and the run's, for a document with the kernel and packages.
 fn of_codes(name: &str, body: &str, extra: &[(&str, &str)], codes: &[&str]) -> Option<(Vec<String>, Vec<String>)> {
     if !crate::support::installed() {
         return None;
@@ -229,7 +202,6 @@ fn of_codes(name: &str, body: &str, extra: &[(&str, &str)], codes: &[&str]) -> O
     Some((keep(&early), keep(&last)))
 }
 
-/// [`both`], with the run's side holding every rule's findings, not only the settled ones.
 fn both_all(project: &Project, cfg: &Config) -> (Vec<Record>, Vec<Record>) {
     let path = project.0.join("doc.tex");
     let source = std::fs::read_to_string(&path).unwrap();
@@ -240,13 +212,6 @@ fn both_all(project: &Project, cfg: &Config) -> (Vec<Record>, Vec<Record>) {
 
 const KEYS: [&str; 3] = ["missing-graphic", "unresolved-file", "duplicate-package"];
 
-/// `\usepackage`, `\input` and `\includegraphics` mean what the kernel and graphicx
-/// make them, so the files they name are the run's, and each rule of the `keys` tier finds early
-/// what it finds at the end. Labels and citations stay with the run: their keys come from too many
-/// places (`label=` options of listings and floats) to guess.
-/// Bug pinned: a guessed key differed from the run's (a list of keys, a trailing space), so an
-/// early finding moved or vanished when the run ended. The missing input stands last: it might have set a
-/// `\graphicspath`, so the run is in doubt about a graphic after it.
 #[test]
 fn keys_findings_are_the_run_s() {
     let body = "\\section{A}\\label{a}\\label{a}\nSee \\ref{a}, \\ref{gone} and \\cite{known,unknown}.\n\\includegraphics{pic}\\includegraphics{nofile}\n\\input{nothere}\n";
@@ -258,9 +223,6 @@ fn keys_findings_are_the_run_s() {
     assert_eq!(early, last);
 }
 
-/// A graphic only a skipped branch includes is missing only to the sketch, and the run
-/// retracts it.
-/// Bug pinned: a provisional guess the run disagrees with stayed in the output.
 #[test]
 fn keys_guesses_the_run_disagrees_with_are_retracted() {
     let body = "\\section{A}\n\\iffalse\\includegraphics{nofile}\\fi\n";
@@ -269,10 +231,6 @@ fn keys_guesses_the_run_disagrees_with_are_retracted() {
     assert!(!last.iter().any(|m| m.contains("nofile")), "{last:#?}");
 }
 
-/// Graphics finds a name through `\IfFileExists`, which searches TeX's input path, so a
-/// graphic the installation has (`example-image` of mwe) is no missing file early either.
-/// Bug pinned: the sketch looked only beside the document and in `\graphicspath`, so every MWE
-/// with `example-image` opened with an early error the run then dropped silently.
 #[test]
 fn an_installed_graphic_is_not_missing_early() {
     let installed = std::process::Command::new("kpsewhich").arg("example-image.pdf").output();
@@ -285,10 +243,6 @@ fn an_installed_graphic_is_not_missing_early() {
     assert_eq!(early, last);
 }
 
-/// `\input` searches TeX's input path (kpathsea) as well as the document's folder, so
-/// a file the installation has is no missing file early either.
-/// Bug pinned: linting `hyperref.sty` itself opened with "File `pd1enc.def' not found" for its own
-/// `\input{pd1enc.def}`, which the run read from hyperref's tree.
 #[test]
 fn an_installed_input_is_not_missing_early() {
     let installed = std::process::Command::new("kpsewhich").arg("size10.clo").output();
@@ -299,12 +253,6 @@ fn an_installed_input_is_not_missing_early() {
     assert!(!early.iter().any(|m| m.contains("size10.clo")), "{early:#?}");
 }
 
-/// A verdict of `complete` is a claim. A run that gave up on a conditional, or lost an
-/// argument to unknown text, says where (file:line), not that it reached the end.
-/// Bug pinned: `satex lint` said "complete: the run reached the end" while the run raised
-/// unsupported gaps, which the default `lint_off: analysis-imprecision` keeps out of the findings.
-/// An input file ends inside a conditional whose `\fi` a name of any meaning in skipped text may have taken. (A file that
-/// leaves one open for sure no longer serves: `\end` closes it with TeX's note, so that run is complete.)
 #[test]
 fn the_cli_verdict_names_where_the_run_gave_up() {
     if !crate::support::installed() {
@@ -323,10 +271,6 @@ fn the_cli_verdict_names_where_the_run_gave_up() {
     assert!(!stdout.contains("complete: the run reached the end"), "{stdout}");
 }
 
-/// TeX's fatal stop ends the run where it stands: what follows is read neither by TeX nor
-/// by the analysis, so the verdict names the stop and no finding concludes from what is absent.
-/// Bug pinned: pdflatex dies in `fontspec` (it needs XeTeX or LuaTeX), yet `satex lint` said
-/// "complete: the run reached the end" and offered to delete `\usepackage{fontspec}` as unused.
 #[test]
 fn a_fatal_stop_is_no_complete_run() {
     if !crate::support::installed() {
@@ -346,9 +290,6 @@ fn a_fatal_stop_is_no_complete_run() {
     assert!(!stdout.contains("delete `\\usepackage{fontspec}`"), "{stdout}");
 }
 
-/// An early finding the run could not check is still a finding: the full list at the
-/// end of `satex lint` keeps it, provisional, rather than dropping what stderr showed first.
-/// Bug pinned: a run a budget stopped printed early findings on stderr and none in its final list.
 #[test]
 fn unchecked_early_findings_stay_in_the_full_list() {
     let body = "% TODO: kept\n";
@@ -369,8 +310,6 @@ fn unchecked_early_findings_stay_in_the_full_list() {
     assert!(stdout.contains("kept"), "{stdout}");
 }
 
-/// The prefixes a run of `doc.tex` hands on, as often as it can (`stream`), with the run's end:
-/// per prefix, its findings on the lines it read, precision notes aside.
 fn prefixes(project: &Project, mut cfg: Config) -> (Vec<Vec<Record>>, Analysis) {
     let path = project.0.join("doc.tex");
     let source = std::fs::read_to_string(&path).unwrap();
@@ -388,8 +327,6 @@ fn prefixes(project: &Project, mut cfg: Config) -> (Vec<Vec<Record>>, Analysis) 
     (seen.take(), end)
 }
 
-/// The prefixes of a run of `source` at `path`, at the pace `cfg.stream` sets: what each says
-/// that the run's end does not, as `code file:line message`.
 fn said_too_early(source: &str, path: &std::path::Path, cfg: &Config) -> Vec<String> {
     let seen = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
     let then = {
@@ -404,14 +341,9 @@ fn said_too_early(source: &str, path: &std::path::Path, cfg: &Config) -> Vec<Str
     let mut early: Vec<String> = seen.take().into_iter().filter(|said| !last.contains(said)).collect();
     early.sort();
     early.dedup();
-    // a run cut short says less than its prefixes may: no verdict on them
     if end.stopped() { Vec::new() } else { early }
 }
 
-/// Sweep tool: `SATEX_PREFIX_SWEEP=<substring or all>` runs each fixture document whose name holds
-/// it in one run (no later build run takes anything back), a prefix every 50 ms. It fails with each
-/// finding a prefix made that the run's end does not: a rule unsound on a stopped run.
-/// Without the variable it does nothing.
 #[test]
 fn prefix_sweep() {
     let Ok(filter) = std::env::var("SATEX_PREFIX_SWEEP") else { return };
@@ -435,11 +367,6 @@ fn prefix_sweep() {
     assert!(failed.is_empty(), "prefixes said what their runs do not:\n{}", failed.join("\n"));
 }
 
-/// `\bibliography` stands at the end and the citations in an `\input` chapter before it,
-/// so while the run goes on no database is named *yet*: the run cannot say that none is.
-/// The same holds for a `\label` not read yet, which may name another counter than the word before its `\ref`.
-/// Bugs pinned: the playground listed `missing-bibliography` for its thesis while the run read on, and
-/// `prefer-cleveref` for "Section~\ref{..}" whose label turned out to be a figure's.
 #[test]
 fn a_prefix_does_not_miss_the_bibliography_the_root_names_later() {
     if !crate::support::installed() {
@@ -448,7 +375,7 @@ fn a_prefix_does_not_miss_the_bibliography_the_root_names_later() {
     let root = document(
         "\\input{chapter}\n\\begin{figure}\\caption{A}\\label{later}\\end{figure}\n\\bibliographystyle{plain}\n\\bibliography{refs}\n",
     );
-    // enough paragraphs behind the citation for the run to hand on prefixes that end before the root's last line
+    // Enough paragraphs behind the citation that some prefixes end before the root's last line.
     let chapter =
         format!("A word~\\cite{{knuth}} in Section~\\ref{{later}}.\n{}", "More words of the chapter.\n\n".repeat(400));
     let files = [("doc.tex", root.as_str()), ("chapter.tex", &chapter), ("refs.bib", "@book{knuth, title = {T}}\n")];
@@ -462,11 +389,6 @@ fn a_prefix_does_not_miss_the_bibliography_the_root_names_later() {
     assert!(!missed(&satex::linter::lint_document(&end)));
 }
 
-/// What a run says of the lines read so far is shown as it goes, so it must be what the
-/// run's end says: a rule that concludes from what is absent has to know that all was read. Holds
-/// for every document the site shows, whatever it names later than it uses it.
-/// Bugs pinned: `missing-bibliography` and `prefer-cleveref` (a label's kind) said before the lines
-/// that decide them.
 #[test]
 fn no_example_is_told_too_early() {
     if !crate::support::installed() {
@@ -491,13 +413,6 @@ fn no_example_is_told_too_early() {
     assert!(failed.is_empty(), "said of a part what the whole run does not:\n{}", failed.join("\n"));
 }
 
-/// Some rules speak of the run's end: math still open, a category code not put back,
-/// expl3 syntax left on, a PDF graphics state never closed. A run stopped between an opener and
-/// its closer has not seen the end, so it says none of them: the lines it did not read may close
-/// each. A prefix is such a run.
-/// Bug pinned: a prefix inside a `tikzpicture` said `\pdfliteral` never closes its `q`, one inside
-/// `\[ … \]` said math was still on at the document's end, and one after `\catcode` said the code
-/// still held at the end of the run. A run that `limits.seconds` stopped there said the same.
 #[test]
 fn a_prefix_does_not_say_open_what_a_later_line_closes() {
     if !crate::support::installed() {
@@ -513,10 +428,6 @@ fn a_prefix_does_not_say_open_what_a_later_line_closes() {
     assert!(early.is_empty(), "prefixes said what the run does not:\n{}", early.join("\n"));
 }
 
-/// A real paper, with packages, floats, a bibliography and cross references, is where a
-/// rule would say too early what only the rest of the document decides. Each of its prefixes says
-/// only what its run says.
-/// Bug pinned: none yet. It is the soundness check of streamed findings on a whole document.
 #[test]
 fn the_sample_paper_s_prefixes_say_only_what_its_run_says() {
     let path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("samples/paper.tex");
@@ -528,20 +439,12 @@ fn the_sample_paper_s_prefixes_say_only_what_its_run_says() {
     assert!(early.is_empty(), "prefixes said what the run does not:\n{}", early.join("\n"));
 }
 
-/// What the whole document decides, each on a line long before the one that decides it: a name used
-/// only at the end, a label referenced only at the end, a reference to a label set at the end.
 const DECIDED_LATE: &str = "\\newcommand\\late{late}\n\\section{One}\\label{one}\nSee \\ref{two}.\n\nMiddle \\undefinedone.\n\n\\section{Two}\\label{two}\n\\late{} \\ref{one} \\undefinedtwo\n";
 
-/// A run reads the document front to back, so what it found on the lines it read is
-/// known long before its end. A prefix is the run stopped there: it says a finding only if the end
-/// says it too, and not what only the rest of the document decides (a name never used, a label
-/// never referenced). So an editor can show a prefix's findings at once.
-/// Bug pinned: a 700-page document showed nothing of its run until the run's end, minutes later.
 #[test]
 fn a_prefix_says_what_the_run_says_of_the_lines_it_read() {
     let project = project("prefix", &[("doc.tex", &document(DECIDED_LATE))]);
     let mut cfg = config();
-    // one run: what a later run of the build takes back is another test's
     cfg.limits.build_runs = 1;
     let (prefixes, end) = prefixes(&project, cfg);
     let last = messages(&satex::linter::lint_document(&end));
@@ -557,10 +460,6 @@ fn a_prefix_says_what_the_run_says_of_the_lines_it_read() {
     }
 }
 
-/// Prefixes are work beside the run. The run reads, records and ends as it does without
-/// them, so switching `stream.enabled` never changes a result.
-/// Bug pinned: none yet. It guards the copy, conclusion and reads of a prefix (`overlay::aside`)
-/// against leaking into the run they come from.
 #[test]
 fn prefixes_leave_the_run_as_it_is() {
     let project = project("prefix-same", &[("doc.tex", &document(DECIDED_LATE))]);
@@ -574,9 +473,6 @@ fn prefixes_leave_the_run_as_it_is() {
     assert_eq!(with.steps, without.steps);
 }
 
-/// Nothing a document holds may drive the reader's terminal, wherever it is printed.
-/// The hole: stdout findings were cleaned, the early ones on stderr were not, and U+009B alone
-/// starts a terminal command as `ESC [` does.
 #[test]
 fn control_characters_stay_out_of_everything_printed() {
     let name = "n\u{1b}[2J\u{9b}2Jo";
@@ -589,10 +485,6 @@ fn control_characters_stay_out_of_everything_printed() {
     assert!(String::from_utf8_lossy(&run.stderr).contains("early findings"), "{run:?}");
 }
 
-/// An early finding the run confirms reads the same before and after, so nothing changes under
-/// the reader's eyes. Bug pinned: the sketch cut `\input{chapters/missing}` to `missing.tex`. It then
-/// said another name than the run (`chapters/missing.tex`), and a `missing.tex` beside the document,
-/// which TeX never opens for that name, silenced the early finding.
 #[test]
 fn an_input_in_a_folder_is_missing_early_under_its_written_name() {
     if !crate::support::installed() {
@@ -609,7 +501,6 @@ fn an_input_in_a_folder_is_missing_early_under_its_written_name() {
     assert_eq!(of(&early), of(&last));
 }
 
-/// A dot in a graphic's name is no extension: graphics tries `fig.v2` and then `fig.v2.png`.
 #[test]
 fn a_dotted_graphic_name_is_tried_with_each_extension() {
     let png = "\u{89}PNG\r\n";
@@ -619,8 +510,6 @@ fn a_dotted_graphic_name_is_tried_with_each_extension() {
     assert!(early.iter().any(|m| m.contains("gone.v2")) && early.iter().any(|m| m.contains("gone.png")), "{early:#?}");
 }
 
-/// A hidden direction override is certain from the text alone, so it shows before the run, which makes it
-/// too.
 #[test]
 fn hidden_characters_are_found_early() {
     if !crate::support::installed() {
@@ -634,9 +523,6 @@ fn hidden_characters_are_found_early() {
     assert!(early::retracted(&early, &last, &analysis).is_empty());
 }
 
-/// A thesis is read for minutes, and what is certain must show while pass 1 reads it, not at the end: of a
-/// class, 40 packages and 8 chapters at least 90 % of the run's findings, the first before the run takes a step, and
-/// those of the run's prefixes before its end. Bug pinned: `satex lint` showed one finding after two passes.
 #[test]
 fn pass_one_shows_a_big_project_s_findings() {
     if !crate::support::installed() {
@@ -690,13 +576,10 @@ fn pass_one_shows_a_big_project_s_findings() {
     let said = messages(&shown);
     let there = messages(&last).iter().filter(|m| said.contains(m)).count();
     assert!(there * 10 >= last.len() * 9, "{there} of {}: {:?}", last.len(), messages(&last));
-    // the preamble is most of this run's steps: the chapters' own come after it
     let at = at.expect("a finding of the run before its end");
     assert!(at < end.steps, "the first at step {at} of {}", end.steps);
 }
 
-/// Between two passes the reader has a whole pass, so it can split what stands from what may change.
-/// Bug: nothing of pass 1 was handed on once it had ended.
 #[test]
 fn a_pass_that_another_follows_is_handed_on() {
     if !crate::support::installed() {

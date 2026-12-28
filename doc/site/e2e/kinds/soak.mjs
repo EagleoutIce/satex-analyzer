@@ -1,13 +1,8 @@
-// A long editing session against a fresh one: `n` edits in the editor (a letter typed, then taken back, a pause
-// between, a run waited for every `every`), then one more edit: the time from its key to its findings shown (the
-// version sent shown, nothing due) stays within `ratio` of the same edit's in the fresh session (the user's "a reload
-// makes it fast again"). Fields: `text`, `line` (where the keys go), `n`, `every`, `ratio`.
 import { sleep } from '../lib.mjs';
 import { setText } from '../engine.mjs';
 
 const settled = (p, ms = 120000) => p.until(`(() => { const h = satexHealth(); if (h.busy || h.due || h.running || h.queued || h.pending || h.sent !== h.shown) { self.__q = null; return false; } self.__q ??= performance.now(); return performance.now() - self.__q > 300; })()`, ms);
 const nav = async (p, k, mods = 0) => { const code = { Home: 36, ArrowDown: 40, End: 35, Backspace: 8 }[k]; for (const type of ['rawKeyDown', 'keyUp']) await p.s('Input.dispatchKeyEvent', { type, key: k, code: k, windowsVirtualKeyCode: code, modifiers: mods }); };
-/** One edit (a letter at the line's end) to its findings: ms. */
 async function edit(p, ch) {
   const t0 = Date.now();
   await p.s('Input.insertText', { text: ch });

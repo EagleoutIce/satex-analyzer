@@ -1,40 +1,21 @@
-// Refactor plugins (actions.ts registry, category `refactor`): rewrites of the source a right click offers in the
-// editor, the PDF and the Typeset view. A float around a picture, a table or an image (and back), math from one
-// display to another, a selection to a `\newcommand`. Insert (plugin `insert`): new content at the place clicked or at the caret. Each rewrite is a pure function of the text here (unit-tested in
-// tests/refactor.test.mjs); a menu row writes its edits through `ctx.write`: one undo step through the snapshot printer.
 export {};
 declare global {
-  /** A span of the source: `[from, to)` offsets; `env` an environment's name, `head` the end of its `\begin{..}[..]`. */
   type RfSpan = { kind: string; from: number; to: number; env?: string; head?: number; foot?: number };
   type RfMath = RfSpan & { open: string; close: string; body: string };
-  /** What `shortcut` reads of a key event. */
-  /** Shortcut action. */
-  /** One way to write a meaning: `cs` the command it needs defined (none for `$`), the text around the body; `plain`
-   * where plain.tex defines it (what a file without a class assumes until its run answers). */
   type Spelling = { cs: string; pre: string; post: string; plain?: true };
-  /** Whether command `cs` (no backslash) is defined where a writer writes; `known`: the run said so, not the text's format. */
   type Has = ((cs: string) => boolean) & { known?: boolean };
   type KeyAct = { kind: 'wrap'; cmd: string } | { kind: 'math' } | { kind: 'env'; env: string } | { kind: 'template'; text: string } | { kind: 'run'; name: string };
   type KeyLike = { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean };
-  /** A thing Insert writes: its text (`\x01` the caret), the float it goes into, the widget opened on it; `flow` a mark in the running text, `tight` a display that may stand inside a paragraph, `before` a mark
-   * set before the sentence's end. */
   type InsItem = { kind: string; label: string; group: string; hint?: string; body: string | ((text: string, at: number) => string); wrap?: boolean; widget?: string; tool?: 'draw'; flow?: boolean; tight?: boolean; before?: boolean };
-  /** Where Insert goes: the caret (`caret`), a blank place between paragraphs (`place`, PE.blankPlace), the block clicked (its last line `to`). */
   type InsTarget = { caret?: number | null; place?: number | null; block?: { to: number; what: string } | null };
-  /** `caret` at the caret; `after` a block of its own after the line ending at `at`; `end` a mark at a paragraph's end. */
   type InsMode = 'caret' | 'after' | 'end';
-  /** An `\input`, `\include` or `\subfile` call in `file`: its span, the name written, the project file it reads; `via` the call that read `file`. */
   type RfCall = { file: string; via: RfCall | null; from: number; to: number; cmd: string; arg: string; target: string | null };
-  /** A heading (`level` -1: what ends every section, `\end{document}`, `\appendix`) of `file` read through `via`: its command at `at`, its line from `from`, at `flat` in the whole document. */
   type RfHead = { file: string; via: RfCall | null; at: number; from: number; level: number; cmd: string; title: string; flat: number };
   type RfPiece = { file: string; via: RfCall | null; from: number; to: number; flat: number };
-  /** The document read from its root with every `\input` in place (refactor.ts `project`). */
   type RfDoc = { texts: Record<string, string>; heads: RfHead[]; pieces: RfPiece[]; size: number };
   type RfPlace = { file: string; via: RfCall | null; off: number };
   type RfSpanIn = { file: string; via: RfCall | null; from: number; to: number };
-  /** Edits of several files as one refactoring: per file, new files, files removed; `open` where the caret goes after. */
   type RfPlan = { edits: Record<string, PaEdit[]>; add?: Record<string, string>; remove?: string[]; open?: { file: string; at: number } };
-  /** One undo step's edit; `caret` and `open` (the widget's place) are offsets in the text after it. */
   type InsPlan = { edits: PaEdit[]; caret: number; open: number; widget: string | null; tool?: 'draw' };
   interface Window {
     satexRefactor: {
@@ -77,10 +58,7 @@ declare global {
   }
 }
 (() => {
-  // ---------------------------------------------------------------- reading the source
-  /** `text` with its comments blanked (same length): a `%` not escaped to the line's end. */
   const blank = (text: string) => text.replace(/(?<!\\)((?:\\\\)*)%[^\n]*/g, (m, bs: string) => bs + ' '.repeat(m.length - bs.length));
-  /** The offset after the group (`{…}` or `[…]`) that opens at `at`, `at` when none opens there. */
   function group(text: string, at: number) {
     const o = text[at], c = o === '{' ? '}' : o === '[' ? ']' : null;
     if (!c) return at;
@@ -92,8 +70,6 @@ declare global {
     }
     return at;
   }
-  /** Where the braces open at `at` (counted from its paragraph's start) close again: `at` when none is open, null
-   * when one never closes. */
   function groupEnd(text: string, at: number): number | null {
     const t = blank(text);
     let d = 0;
@@ -101,7 +77,6 @@ declare global {
     for (let i = at; d > 0 && i < t.length; i++) { if (t[i] === '\\') i++; else if (t[i] === '{') d++; else if (t[i] === '}' && --d === 0) return i + 1; }
     return d > 0 ? null : at;
   }
-  /** Every `\begin{e}…\end{e}` pair, inner ones first: `head` after the `\begin{e}` and its options, `foot` at `\end`. */
   function envs(text: string): RfSpan[] {
     const t = blank(text), open: [string, number, number][] = [], out: RfSpan[] = [];
     for (const m of t.matchAll(/\\(begin|end)\s*\{([^}]*)\}/g)) {
@@ -121,26 +96,19 @@ declare global {
   const lineStart = (text: string, at: number) => text.lastIndexOf('\n', at - 1) + 1;
   const lineEnd = (text: string, at: number) => { const e = text.indexOf('\n', at); return e < 0 ? text.length : e; };
   const indentAt = (text: string, at: number) => /^[ \t]*/.exec(text.slice(lineStart(text, at)))![0];
-  /** The innermost of `spans` around `at`, else the first that starts in `[at, end]`. */
   const pick = <T extends RfSpan>(spans: T[], at: number, end: number) =>
     spans.filter((s) => s.from <= at && at < s.to).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0] ?? spans.filter((s) => s.from >= at && s.from <= end).sort((a, b) => a.from - b.from)[0] ?? null;
 
-  // ---------------------------------------------------------------- floats
   const WRAP = /^(?:tikzpicture|tabular\*?|tabularx|tabulary|forest)$/, FLOAT = /^(?:figure|table)\*?$/;
-  /** What a float would hold at `at` (or first in `[at, end]`): a picture, a tabular, a forest tree, an
-   * `\includegraphics`; `kind` the float it goes into, `float` the one around it already. */
   function wrapTarget(text: string, at: number, end = at) {
     const all = envs(text), t = blank(text);
     const gfx: RfSpan[] = [...t.matchAll(/\\includegraphics\s*(?=[[{])/g)].map((m) => { let e = m.index! + m[0].length; if (t[e] === '[') e = group(t, e); return { kind: 'figure', env: 'includegraphics', from: m.index!, to: group(t, e) }; });
     const own = pick([...all.filter((e) => WRAP.test(e.env!)).map((e) => ({ ...e, kind: /^tab/.test(e.env!) ? 'table' : 'figure' })), ...gfx], at, end);
-    // the picture inside a float is the float's own, never a new float's
     const float = (own ? all.filter((f) => FLOAT.test(f.env!) && f.from <= own.from && own.to <= f.to) : all.filter((f) => FLOAT.test(f.env!) && f.from <= at && at < f.to)).sort((a, b) => (a.to - a.from) - (b.to - b.from))[0] ?? null;
     if (!own) return float && { kind: float.env!.replace(/\*$/, ''), from: float.from, to: float.to, float };
     return { ...own, float };
   }
-  /** A label's slug: the first three words, lowercase, ASCII letters and digits joined by `-`. */
   const slug = (s: string) => s.replace(/\\[A-Za-z@]+\*?/g, ' ').normalize('NFKD').replace(/[^\w\s-]|_/g, '').toLowerCase().split(/[\s-]+/).filter(Boolean).slice(0, 3).join('-');
-  /** The words a float's label and alt text come from: a node's text, a table's first cell, a tree's root, an image's file name. */
   function firstWords(text: string, t: RfSpan) {
     const s = text.slice(t.head ?? t.from, t.foot ?? t.to);
     if (t.env === 'includegraphics') return (/\{([^{}]*)\}\s*$/.exec(s)?.[1] ?? '').split('/').pop()!.replace(/\.\w+$/, '').replace(/[_-]+/g, ' ');
@@ -148,13 +116,10 @@ declare global {
     if (t.env === 'forest') return /\[\s*([^[\]{,]*)/.exec(s)?.[1] ?? '';
     return s.replace(/^\s*\{[^}]*\}/, '').split(/&|\\\\/)[0] ?? '';
   }
-  /** Lines `[a, b)` of the span when nothing else stands on them, else the span alone. */
   const ownLines = (text: string, from: number, to: number) => {
     const a = lineStart(text, from), b = lineEnd(text, to);
     return text.slice(a, from).trim() || text.slice(to, b).trim() ? null : [a, b] as const;
   };
-  /** `t` in a float (`figure`, `table` for a tabular): centred, the caption empty with the caret in it, a label from
-   * its first words not among `labels` (the document's text). An image gets `alt=` (tagging) when it has none. */
   function wrap(text: string, t: RfSpan, labels: string, alt: string | null = null) {
     const lines = ownLines(text, t.from, t.to), ind = indentAt(text, t.from), env = t.kind === 'table' ? 'table' : 'figure';
     let body = lines ? text.slice(lines[0], lines[1]) : text.slice(t.from, t.to);
@@ -170,19 +135,14 @@ declare global {
     const head = `${ind}\\begin{${env}}[htbp]\n${ind}  \\centering\n`;
     const now = env === 'table' ? `${head}${cap}${tail}\n${own}\n${ind}\\end{${env}}` : `${head}${own}\n${cap}${tail}\n${ind}\\end{${env}}`;
     const from = lines ? lines[0] : t.from, to = lines ? lines[1] : t.to;
-    // a float that shares its line with text stands on lines of its own
     const pre = lines || !text.slice(lineStart(text, from), from).trim() ? '' : '\n', post = lines || !text.slice(to, lineEnd(text, to)).trim() ? '' : '\n';
     const out = `${pre}${now}${post}`;
-    // the spaces at the line break go with it
     const a = pre ? from - /[ \t]*$/.exec(text.slice(0, from))![0].length : from, b = post ? to + /^[ \t]*/.exec(text.slice(to))![0].length : to;
     return { edit: { from: a, to: b, now: out }, caret: a + out.indexOf(cap) + cap.length };
   }
-  /** Whether float `f` holds `subfigure`s or `subtable`s (subcaption): they and their captions work in a float only. */
   const subfloats = (text: string, f: RfSpan) => envs(text).some((e) => e.from > f.from && e.to < f.to && /^sub(figure|table)\*?$/.test(e.env!));
-  /** Float `f` removed, its content kept one level out: its `\centering`, `\caption` and `\label` go (`dropped` names them). */
   function unwrap(text: string, f: RfSpan) {
     const b = blank(text), dropped: string[] = [], cuts: [number, number][] = [];
-    // the float's own commands: those not inside an environment of its content
     const inner = envs(text).filter((e) => e.from > f.from && e.to < f.to);
     const top = (i: number) => !inner.some((e) => e.from < i && i < e.to);
     const sp = (e: number) => e + /^[ \t]*/.exec(b.slice(e))![0].length;
@@ -202,12 +162,9 @@ declare global {
     return { edit: span ? { from: span[0], to: span[1], now: own } : { from: f.from, to: f.to, now: own.trim() }, dropped };
   }
 
-  // ---------------------------------------------------------------- math
   const DELIMS: Record<string, string> = { '\\(': '\\)', '\\[': '\\]', $$: '$$', $: '$' };
-  /** The math around `at` (or first in `[at, end]`): `\(…\)`, `$…$`, `\[…\]`, `$$…$$` or a display environment. */
   function mathAt(text: string, at: number, end = at): RfMath | null {
     const t = blank(text), spans: RfMath[] = [];
-    // an environment that takes an argument (`alignat{2}`) is not rewritten
     for (const e of envs(text)) {
       if (!self.satexEnv.display(e.env!) || text[e.head!] === '{') continue;
       const open = text.slice(e.from, e.head), close = text.slice(e.foot, e.to);
@@ -223,12 +180,10 @@ declare global {
     }
     return pick(spans, at, end);
   }
-  /** Where a body splits at the top level (outside groups and environments), by `sep` (`\\` or `&`): the offsets. */
   function tops(body: string, sep: RegExp) {
     const b = blank(body), at: [number, number][] = [];
     let d = 0;
     const whole = new RegExp(`^(?:${sep.source})$`);
-    // the separator before `\\.`: a relation `\le` is one, an escaped `\&` none
     for (const m of b.matchAll(new RegExp(`\\\\begin\\s*\\{[^}]*\\}|\\\\end\\s*\\{[^}]*\\}|${sep.source}|\\\\\\\\|\\\\.|[{}]`, 'g'))) {
       const s = m[0];
       if (s === '{' || s.startsWith('\\begin')) d++;
@@ -238,26 +193,22 @@ declare global {
     return at;
   }
   const ROW = /\\\\(?:\s*\[[^\]]*\])?/;
-  /** A body's rows: split at its top-level `\\`. */
   const rows = (body: string) => { const out: string[] = []; let at = 0; for (const [a, b] of tops(body, ROW)) { out.push(body.slice(at, a)); at = b; } out.push(body.slice(at)); return out.filter((r, i, all) => i < all.length - 1 || r.trim()); };
   const REL = /=|<|>|\\(?:le|leq|ge|geq|ne|neq|approx|equiv|sim|simeq|cong|propto|leqslant|geqslant|ll|gg|subset|subseteq|supset|supseteq|in|to|mapsto|Rightarrow|Leftarrow|iff|implies|coloneqq|eqqcolon)(?![A-Za-z])/;
   const ALIGNED = /^(?:align|flalign)\*?$/;
   const kindOf = (m: RfMath) => m.kind === 'env' ? m.env! : m.kind;
-  /** The forms math `m` can take: one row also inline and as an equation, several rows the environments of rows; an
-   * unnumbered form only without a `\label` (its references would go). */
+  // No unnumbered form for math with a `\label`: its references would break.
   function targets(m: RfMath) {
     const n = rows(m.body).length, labelled = /\\label\s*\{/.test(m.body);
     const all = n > 1 ? ['align', 'align*', 'gather', 'gather*', 'multline', 'multline*'] : ['inline', 'display', 'equation', 'equation*', 'align', 'align*'];
     return all.filter((t) => t !== kindOf(m) && !(labelled && (t.endsWith('*') || t === 'inline' || t === 'display')) && !(t === 'inline' && /\n\s*\n/.test(m.body)));
   }
-  /** The edit that writes math `m` as form `to`: an environment out of a line of text takes the spaces around it. */
   function mathEdit(text: string, m: RfMath, to: string): PaEdit {
     const now = mathTo(text, m, to), a = now.startsWith('\n') ? m.from - /[ \t]*$/.exec(text.slice(0, m.from))![0].length : m.from;
     const b = now.endsWith('\n' + indentAt(text, m.from)) && m.kind === 'inline' ? m.to + /^[ \t]*/.exec(text.slice(m.to))![0].length : m.to;
     return { from: a, to: b, now };
   }
   const needsAms = (to: string) => /^(?:align|gather|multline|flalign)\*?$|^equation\*$|^[pbBvV]matrix$|^cases$|^text$/.test(to);
-  /** Math `m` as form `to`: the body kept, `&` before each row's first top-level relation into `align`, the `&` out of it. */
   function mathTo(text: string, m: RfMath, to: string) {
     let body = m.body;
     const amp = (s: string) => tops(s, /&/);
@@ -282,10 +233,8 @@ declare global {
     const post = m.kind === 'inline' && text.slice(m.to, lineEnd(text, m.to)).trim() ? `\n${ind}` : '';
     return `${pre}\\begin{${to}}${own}\\end{${to}}${post}`;
   }
-  /** How to have package `pkg` loaded: the one printer's answer (actions.ts `load`). */
   const pkgEdit = (text: string, all: string, pkg: string) => self.satexPageActions.load(text, all, pkg, false);
   const MATRIX = /^(?:[pbBvV]?matrix|array|cases)$/;
-  /** The matrix around `at`: an environment of rows, or a display's body of rows and columns without one (`grid`). */
   function matrixAt(text: string, at: number, end = at) {
     const own = pick(envs(text).filter((e) => MATRIX.test(e.env!)), at, end);
     if (own) { let h = own.head!; if (own.env === 'array') h = group(text, text.slice(h).match(/^\s*/)![0].length + h); return { ...own, head: h, grid: false, body: text.slice(h, own.foot) }; }
@@ -293,7 +242,6 @@ declare global {
     if (!m || m.kind === 'inline' || ALIGNED.test(kindOf(m)) || rows(m.body).length < 2 || !tops(m.body, /&/).length) return null;
     return { kind: 'grid', from: m.from + m.open.length, to: m.to - m.close.length, head: m.from + m.open.length, foot: m.to - m.close.length, grid: true, body: m.body };
   }
-  /** Matrix `m` as environment `to`; `array` gets one centred column per column of its widest row. */
   function matrixTo(text: string, m: RfSpan & { grid: boolean; body: string }, to: string) {
     const cols = Math.max(...rows(m.body).map((r) => tops(r, /&/).length + 1));
     const open = `\\begin{${to}}${to === 'array' ? `{${'c'.repeat(cols)}}` : ''}`;
@@ -302,17 +250,12 @@ declare global {
     return `\n${ind}  ${open}${body}\n${ind}  \\end{${to}}\n${ind}`;
   }
 
-  // ---------------------------------------------------------------- extract to \newcommand
-  /** The offsets where `body` stands in `text` outside comments. */
   const occurrences = (text: string, body: string) => { const b = blank(text), out: number[] = []; if (!body) return out; for (let i = b.indexOf(body); i >= 0; i = b.indexOf(body, i + body.length)) if (text.startsWith(body, i)) out.push(i); return out; };
-  /** Where a new definition goes: after the preamble's last definition or package, a file without one at its top. */
   function defPlace(text: string) {
     const end = /\\begin\s*\{document\}/.exec(text)?.index ?? -1, pre = blank(end < 0 ? '' : text.slice(0, end));
     const last = [...pre.matchAll(/^[^\n]*\\(?:usepackage|documentclass|(?:re)?newcommand|providecommand|DeclareMathOperator|NewDocumentCommand|def)\b[^\n]*\n/gm)].at(-1);
     return end < 0 ? (/^(?:[ \t]*%[^\n]*\n)*/.exec(text)![0].length) : last ? last.index! + last[0].length : end;
   }
-  /** `\newcommand{\name}{…}` of the text at `[a, b)`, in the preamble after its last definition or package (a file without
-   * one: at its top), the selection (`every`: each place the text stands) written as `\name`. */
   function extract(text: string, all: string, a: number, b: number, name: string, every: boolean, has: Has = scope(null, all)) {
     const body = text.slice(a, b), def = spell('newcommand', has);
     if (!/^[A-Za-z]+$/.test(name)) return { error: 'A command name is letters only' };
@@ -325,7 +268,6 @@ declare global {
     if (!sites.includes(a)) sites.push(a);
     return { edits: [{ from: top, to: top, now: def?.cs === 'def' ? `\\def\\${name}{${body}}\n` : `\\newcommand{\\${name}}{${body}}\n` }, ...sites.map((i) => ({ from: i, to: i + body.length, now: use(i + body.length) }))] };
   }
-  /** The text at `[a, b)` as the file `name`(.tex), read in its place by `\input` or `\include`. */
   function moveOut(text: string, a: number, b: number, name: string, cmd: 'input' | 'include', taken: (file: string) => boolean) {
     const stem = name.trim().replace(/\.tex$/, ''), file = `${stem}.tex`, body = text.slice(a, b), code = blank(body);
     if (!/^(?!\/)(?:(?!\.\.?\/)[\w.-]+\/)*[\w-][\w.-]*$/.test(stem)) return { error: 'A file name inside the project: letters, digits, - _ . and /' };
@@ -338,7 +280,6 @@ declare global {
     const ends = body.endsWith('\n'), mid = !ends && b < text.length && text[b] !== '\n';
     return { file, body: ends ? body : `${body}${mid ? '%' : ''}\n`, edit: { from: a, to: b, now: `\\${cmd}{${stem}}${ends ? '\n' : ''}` } };
   }
-  /** Why `[a, b)` cannot leave its place as a whole: an environment or brace group cut, inside verbatim; null when it can. */
   function unbalanced(text: string, a: number, b: number): string | null {
     const code = blank(text.slice(a, b)), open: string[] = [];
     const whole = [...code.matchAll(/\\(begin|end)\s*\{([^}]*)\}/g)].every((m) => m[1] === 'begin' ? open.push(m[2]!) : open.pop() === m[2]);
@@ -347,16 +288,12 @@ declare global {
     const around = envs(text).find((e) => e.from < a && e.to > b && self.satexEnv.verbatim(e.env ?? ''));
     return around ? `Inside ${around.env} the text is printed as it stands` : null;
   }
-  // ---------------------------------------------------------------- moving text
   const SPACE = /[ \t]/, WORD = /[\p{L}\p{N}]/u;
-  /** Whole lines `body` written between `before` and `after`, a blank line on each side (`tight`: none, as lines of `\input`): the text that goes in and the length before `body`. */
   function block(before: string, body: string, after: string, tight = false) {
     const pre = !before.trim() ? '' : !before.endsWith('\n') ? (tight ? '\n' : '\n\n') : tight || /\n[ \t]*\n$/.test(before) ? '' : '\n';
     const b = !after.trim() ? body.replace(/\s*$/, '\n') : body.endsWith('\n') ? body : `${body}\n`, post = tight || !after.trim() || /^[ \t]*\n/.test(after) || /\n[ \t]*\n$/.test(b) ? '' : '\n';
     return { pre: pre.length, now: pre + b + post };
   }
-  /** The text at `[a, b)` moved to offset `t` (a drag on the pages): words and sentences keep one space between
-   * them; whole lines go as a paragraph to the nearer edge of the paragraph at `t`. `sel`: the moved text after it. */
   function moveText(text: string, a: number, b: number, t: number): { edits: PaEdit[]; sel: [number, number] } | { error: string } {
     while (a < b && /\s/.test(text[a]!)) a++;
     while (b > a && /\s/.test(text[b - 1]!)) b--;
@@ -367,7 +304,6 @@ declare global {
     if (inVerbatim) return { error: 'Not into verbatim text' };
     const la = lineStart(text, a), lb = lineEnd(text, b);
     if (!text.slice(la, a).trim() && !text.slice(b, lb).trim()) {
-      // whole lines: they and one blank line beside them go; they land at the nearer edge of the paragraph at `t`
       let from = la, to = Math.min(text.length, lb + 1);
       const gap = /^[ \t]*\n/.exec(text.slice(to))?.[0], g = !gap && /\n[ \t]*\n$/.exec(text.slice(0, from));
       if (gap) to += gap.length; else if (g) from -= g[0].length - 1;
@@ -381,7 +317,6 @@ declare global {
       const s0 = (at > to ? at - (to - from) : at) + r.pre;
       return { edits: [{ from, to, now: '' }, { from: at, to: at, now: r.now }], sel: [s0, s0 + body.length] };
     }
-    // a word or sentence: a word edge at `t`, one space kept on each side
     if (WORD.test(text[t - 1] ?? '') && WORD.test(text[t] ?? '')) { let l = t, r = t; while (WORD.test(text[l - 1] ?? '')) l--; while (WORD.test(text[r] ?? '')) r++; t = t - l <= r - t ? l : r; }
     if (t >= a && t <= b) return { error: 'Drop it outside the selection' };
     let from = a, to = b;
@@ -393,21 +328,16 @@ declare global {
     const now = `${lead ? ' ' : ''}${piece}${tail ? ' ' : ''}`, s0 = (t >= to ? t - (to - from) : t) + (lead ? 1 : 0);
     return { edits: [{ from, to, now: '' }, { from: t, to: t, now }], sel: [s0, s0 + piece.length] };
   }
-  // ---------------------------------------------------------------- the project: files read by \input, sections across them
   const LEVEL: Record<string, number> = { part: 0, chapter: 1, section: 2, subsection: 3, subsubsection: 4, paragraph: 5, subparagraph: 6 };
   const HEAD = /\\(part|chapter|(?:sub){0,2}section|(?:sub)?paragraph)\*?\s*(?:\[[^\]]*\])?\s*(?=\{)/g;
-  /** What ends every section: the document's end, the appendix, the bibliography, the back matter. */
   const STOP = /\\(?:end\s*\{document\}|appendix\b|backmatter\b|bibliography\s*\{|printbibliography\b|begin\s*\{thebibliography\}|printindex\b)/g;
   const CALL = /\\(input|include|subfile)\s*\{([^{}]*)\}/g;
-  /** The project file `\input{arg}` reads: from the root's folder (`dir`), `.tex` added. */
   const resolve = (texts: Record<string, string>, dir: string, arg: string) => { const n = arg.trim().replace(/^\.\//, ''); return [dir + n, `${dir + n}.tex`, n, `${n}.tex`].find((f) => f in texts) ?? null; };
-  /** The `\input`, `\include` or `\subfile` call on the line of `at` (or around it). */
   function callAt(texts: Record<string, string>, dir: string, file: string, at: number): RfCall | null {
     const text = texts[file] ?? '', a = lineStart(text, at), cs = [...blank(text).slice(a, lineEnd(text, at)).matchAll(CALL)]
       .map((m): RfCall => ({ file, via: null, from: a + m.index!, to: a + m.index! + m[0].length, cmd: m[1]!, arg: m[2]!.trim(), target: resolve(texts, dir, m[2]!) }));
     return cs.find((c) => c.from <= at && at <= c.to) ?? cs[0] ?? null;
   }
-  /** `text` with its comments, verbatim environments and inline verbatim (`\verb|…|`, `\lstinline`) blanked, same length. */
   function verbless(text: string) {
     let t = blank(text.replace(/\\(?:verb\*?|lstinline(?:\[[^\]\n]*\])?|mintinline\{[^}\n]*\})([^\sA-Za-z{])(.*?)\1/g, (m, _d, body: string) => m.slice(0, m.length - body.length - 1) + ' '.repeat(body.length) + m.slice(-1)));
     for (const e of envs(text)) {
@@ -416,8 +346,6 @@ declare global {
     }
     return t;
   }
-  /** The document from `root` with every `\input` read in place: its headings in reading order and the pieces of
-   * files it is made of, each at its offset `flat` in the whole. */
   function project(texts: Record<string, string>, root: string, dir: string): RfDoc {
     const heads: RfHead[] = [], pieces: RfPiece[] = [];
     let flat = 0;
@@ -443,8 +371,6 @@ declare global {
     walk(root, null, [root]);
     return { texts, heads, pieces, size: flat };
   }
-  /** The places of the files that flat offset `p` stands at: in the piece there, then out at the `\input` line that reads
-   * a file with nothing before (or after) it, and at a file's end where only blank text follows. */
   function places(doc: RfDoc, p: number): RfPlace[] {
     const out: RfPlace[] = [], add = (c: RfPlace) => { if (!out.some((o) => o.file === c.file && o.via === c.via && o.off === c.off)) out.push(c); };
     for (const q of doc.pieces) if (q.flat <= p && p <= q.flat + q.to - q.from) add({ file: q.file, via: q.via, off: q.from + p - q.flat });
@@ -459,7 +385,6 @@ declare global {
     }
     return out;
   }
-  /** Flat offset `p` moved back over blank text (spaces, comments, line ends). */
   function back(doc: RfDoc, p: number) {
     for (let k = doc.pieces.length - 1; k >= 0; k--) {
       const q = doc.pieces[k]!;
@@ -470,10 +395,7 @@ declare global {
     }
     return p;
   }
-  /** Section `i`'s headings index range end (the next heading of its level or higher) and its flat end. */
   const sectionEnd = (doc: RfDoc, i: number) => { let j = i + 1; while (j < doc.heads.length && doc.heads[j]!.level > doc.heads[i]!.level) j++; return { next: j, end: j < doc.heads.length ? doc.heads[j]!.flat : doc.size }; };
-  /** Section `i` (its heading up to the next of its level or higher) as one span of one file: inside a file, else the
-   * `\input` lines of the files it is made of; null when it ends inside another file than it starts. */
   function sectionSpan(doc: RfDoc, i: number): RfSpanIn | null {
     const h = doc.heads[i];
     if (!h || h.level < 0) return null;
@@ -484,13 +406,10 @@ declare global {
     }
     return null;
   }
-  /** The place in the files for flat offset `p`, the one in `like`'s file first. */
   function placeAt(doc: RfDoc, p: number, like: RfSpanIn): RfPlace | null {
     const all = [...places(doc, p), ...places(doc, back(doc, p))], last = (ok: (c: RfPlace) => boolean) => all.filter(ok).sort((a, b) => b.off - a.off)[0];
     return last((c) => c.file === like.file && c.via === like.via) ?? last((c) => c.file === like.file) ?? all[0] ?? null;
   }
-  /** Section `i` moved to flat offset `p` (a heading's start, a section's end): one cut and one insert, in one file or
-   * two, a blank line kept on each side. */
   function sectionTo(doc: RfDoc, i: number, p: number): RfPlan | { error: string } {
     const sp = sectionSpan(doc, i), h = doc.heads[i]!;
     if (!sp) return { error: `${h.title || 'This section'} ends in another file than it starts` };
@@ -500,17 +419,14 @@ declare global {
     if (!c) return { error: 'No place in the files there' };
     const src = doc.texts[sp.file]!, T = doc.texts[c.file]!, same = c.file === sp.file;
     if (same && c.off > sp.from && c.off < sp.to) return { error: 'Already there' };
-    // a blank line around it where one stood before it (the next section's own blank line goes with it)
     const tight = !!src.slice(0, sp.from).trim() && !/\n[ \t]*\n$/.test(src.slice(0, sp.from));
     const chunk = src.slice(sp.from, sp.to), r = block(same && c.off === sp.to ? T.slice(0, sp.from) : T.slice(0, c.off), chunk, same && c.off === sp.from ? T.slice(sp.to) : T.slice(c.off), tight);
-    // the file's last section gone: the blank line before it goes too
     const keep = src.slice(0, sp.from).replace(/\s+$/, '').length, from = !src.slice(sp.to).trim() && keep && !(same && c.off === sp.from) ? keep + 1 : sp.from;
     const edits: Record<string, PaEdit[]> = { [sp.file]: [{ from, to: sp.to, now: '' }] };
     (edits[c.file] ??= []).push({ from: c.off, to: c.off, now: r.now });
     const at = (same && c.off > sp.to ? c.off - (sp.to - from) : c.off) + r.pre;
     return { edits, open: { file: c.file, at } };
   }
-  /** Section `i` one place up or down among its siblings (the sections of its level under the same parent). */
   function sectionMove(doc: RfDoc, i: number, by: -1 | 1): RfPlan | { error: string } {
     const h = doc.heads[i]!;
     if (by < 0) {
@@ -521,10 +437,7 @@ declare global {
     const { next } = sectionEnd(doc, i);
     return next < doc.heads.length && doc.heads[next]!.level === h.level ? sectionTo(doc, i, sectionEnd(doc, next).end) : { error: 'Last in its part already' };
   }
-  /** The heading of `file` at or before offset `at` on its line: its index in `doc.heads`, -1 when none. */
   const headAt = (doc: RfDoc, file: string, at: number) => { const t = doc.texts[file] ?? '', a = lineStart(t, at), b = lineEnd(t, at); return doc.heads.findIndex((h) => h.file === file && h.level >= 0 && h.at >= a && h.at <= b); };
-  /** The file `call` reads, written in its place (its last line end dropped; a `%` that kept that line end from being a
-   * space goes too): `moveOut` undone. */
   function inline(texts: Record<string, string>, call: RfCall): RfPlan | { error: string } {
     const body = call.target != null ? texts[call.target] : undefined;
     if (body == null) return { error: `${call.arg} is not a file of the project` };
@@ -533,7 +446,6 @@ declare global {
     if (mid && /(?<!\\)%$/.test(now)) now = now.slice(0, -1);
     return { edits: { [call.file]: [{ from: call.from, to: call.to, now }] }, open: { file: call.file, at: call.from } };
   }
-  /** Section `i` into the file `name`, read in its place by `\input` (the blank line after it stays). */
   function sectionOut(doc: RfDoc, i: number, name: string, taken: (file: string) => boolean, dir = ''): RfPlan | { error: string } {
     const sp = sectionSpan(doc, i);
     if (!sp) return { error: 'The section ends in another file than it starts' };
@@ -541,19 +453,12 @@ declare global {
     const r = moveOut(src, sp.from, to, name, 'input', taken);
     return r.error != null ? { error: r.error } : { edits: { [sp.file]: [r.edit!] }, add: { [dir + r.file!]: r.body! }, open: { file: sp.file, at: sp.from } };
   }
-  // ---------------------------------------------------------------- smart wrap
-  /** The document's own line length: the 95th percentile of its wrapped lines (a line the next one continues), 80
-   * when it wraps too few lines to tell (one paragraph per line). */
   function lineHabit(text: string) {
     const L = text.split('\n'), wrapped = L.filter((l, i) => l.trim() && L[i + 1]?.trim() && !/^\s*[%\\]/.test(l)).map((l) => l.length).sort((a, b) => a - b);
     if (wrapped.length < 8) return 80;
     const p = wrapped[Math.floor(wrapped.length * 0.95)]!;
     return p >= 40 && p <= 160 ? p : 80;
   }
-  /** The edit that breaks the line around `at` when it is longer than `max`: one space, at or before `max`, becomes a
-   * line break (with the line's indentation when `indent`), the first one past it when none fits. The best space first: after a sentence's end, after an
-   * argument's closing brace, after `,;:`, else the last. Never in math, an option list `[…]`, verbatim (`\verb`, `\url`, `\lstinline`), a comment,
-   * after `\` (a control space) or where line breaks show. Null when the line fits or has no such space. */
   function wrapLine(text: string, at: number, max: number, indent = true): PaEdit | null {
     const a = lineStart(text, at), b = lineEnd(text, at), line = text.slice(a, b);
     const asWritten = (env: string) => self.satexEnv.verbatim(env) || self.satexEnv.lines(env);
@@ -563,7 +468,6 @@ declare global {
     let math: string | null = null, sq = 0, d = 0;
     for (let i = 0; i < line.length; i++) {
       const c = line[i]!, verb = self.satexPdfEdit.verbatimAt(text, a + i);
-      // (verbatim sets every character of it: no space to break at, no brace or `%` to count)
       if (verb && a + i < verb.to) continue;
       if (c === '\\') {
         const s = /^\\(?:[A-Za-z@]+|.)/.exec(line.slice(i))?.[0] ?? c;
@@ -581,22 +485,16 @@ declare global {
       else if (c === ']' && sq) sq--;
       else if (c === ' ' && !sq && i > ind.length && line[i - 1] !== ' ' && line[i + 1] && line[i + 1] !== ' ') {
         const before = line.slice(0, i);
-        // a sentence ends at `.!?` (a closing quote or bracket after it), not after one capital (`A. Turing`)
         const rank = /(?<![A-Z]|\b[a-z])[.!?]['")\]]*$/.test(before) && d === 0 ? 4 : /\}$/.test(before) && d === 0 ? 3 : /[,;:]$/.test(before) ? 2 : 1;
         spaces.push([i, rank]);
       }
     }
-    // the best rank; within it the last, so the line stays as full as it can
-    // no space that fits: the first one past the length, so the line is as short as it can be
     const best = spaces.filter(([i]) => i <= max).reduce<[number, number] | null>((x, y) => !x || y[1] > x[1] || y[1] === x[1] && y[0] > x[0] ? y : x, null) ?? spaces[0] ?? null;
     return best ? { from: a + best[0], to: a + best[0] + 1, now: `\n${indent ? ind : ''}` } : null;
   }
 
-  // ---------------------------------------------------------------- insert
   const TIKZ = '\\begin{tikzpicture}\n  \\node[draw] (a) at (0,0) {A};\n  \\node[draw] (b) at (3,0) {B};\n  \\draw[->] (a) -- (b);\n\\end{tikzpicture}';
-  /** The heading level of the last heading before `at` (a new one is its sibling), `section` when none. */
   const level = (text: string, at: number) => [...blank(text.slice(0, at)).matchAll(/\\(part|chapter|(?:sub)*section|(?:sub)?paragraph)\*?\s*[[{]/g)].at(-1)?.[1] ?? 'section';
-  /** What Insert offers, in menu order. Figures and tables go into a float by `wrap` (caption, label, the caret in the caption). */
   const inserts: InsItem[] = [
     { kind: 'figure-image', label: 'Figure with an image', group: 'Floats', hint: '\\begin{figure} \\includegraphics', body: '\\includegraphics[width=0.8\\linewidth]{example-image}', wrap: true, widget: 'image' },
     { kind: 'figure-drawing', label: 'Figure with a drawing', group: 'Floats', hint: '\\begin{figure} tikzpicture', body: TIKZ, wrap: true, widget: 'tikz' },
@@ -614,17 +512,14 @@ declare global {
     { kind: 'tikz', label: 'TikZ picture', group: 'Pictures', hint: '\\begin{tikzpicture}', body: TIKZ, widget: 'tikz' },
     { kind: 'forest', label: 'Forest tree', group: 'Pictures', hint: '\\begin{forest}', body: '\\begin{forest}\n  [Root\n    [Child]\n    [Child]\n  ]\n\\end{forest}', widget: 'forest' },
   ];
-  /** The innermost box around `at` that holds no paragraph: math, a picture or tabular (WRAP), an alignment (a body
-   * with a top-level `&`, which TeX takes only in one, tex.web § 1128); a float too for a `float`, which needs outer
-   * paragraph mode (latex.ltx `\@xfloat`). Null in running text; a stray `&` in the document's body is its error, no box. */
+  /** The innermost box around `at` that takes no paragraph: math, picture, tabular or alignment (TeX allows `&` only
+      there, tex.web § 1128). For a `float` also a float, which needs outer mode (`\@xfloat`). */
   function boxAt(text: string, at: number, float: boolean): RfSpan | null {
     const inside = (s: RfSpan) => s.from < at && at < s.to;
     const all = envs(text).filter((e) => inside(e) && (WRAP.test(e.env!) || float && FLOAT.test(e.env!) || e.env !== 'document' && tops(text.slice(e.head, e.foot), /&/).length > 0));
     const m = mathAt(text, at);
     return [...all, ...m && inside(m) ? [m] : []].sort((a, b) => (a.to - a.from) - (b.to - b.from))[0] ?? null;
   }
-  /** Where an insert goes: at the caret; at a blank place between paragraphs; after the block clicked (a mark of the
-   * running text at its paragraph's last character). Null for a mark where no paragraph is. */
   function insertSpot(text: string, t: InsTarget, flow: boolean, float = false): { at: number; mode: InsMode } | null {
     if (t.caret != null) {
       // behind `\end{document}` TeX reads nothing, and the preamble sets no block: the body's end or its start
@@ -634,8 +529,7 @@ declare global {
         return flow ? null : { at: last, mode: 'after' };
       }
       if (begin && !flow && t.caret < begin.index + begin[0].length) return { at: lineEnd(text, begin.index), mode: 'after' };
-      // a block never splits a group (a macro's argument, `\greet{wo|rld}`) nor stands in a box: it goes after the
-      // line the group or box closes on; a box in a group and a group in a box, each left in turn
+      // A block never splits a group or enters a box. Repeat, since a box may stand in a group and a group in a box.
       let out = t.caret;
       for (let was = -1; !flow && was !== out;) { was = out; out = groupEnd(text, out) ?? out; out = boxAt(text, out, float)?.to ?? out; }
       return out === t.caret ? { at: out, mode: 'caret' } : { at: lineEnd(text, out), mode: 'after' };
@@ -650,9 +544,6 @@ declare global {
     while (end > 0 && /\s/.test(text[end - 1]!)) end--;
     return { at: end, mode: 'end' };
   }
-  /** The edits that write insert `kind` at `at`: a block on lines of its own (blank lines around it, a display inside a
-   * paragraph at the caret only on its own lines), a mark in the text (`~` after a word); a float by `wrap`. The
-   * package a new name needs is the snapshot printer's: it loads what the run does not define, in the same write. */
   function insertPlan(text: string, all: string, kind: string, at: number, mode: InsMode): InsPlan | null {
     const it = inserts.find((k) => k.kind === kind);
     if (!it) return null;
@@ -667,8 +558,7 @@ declare global {
       post = text.slice(at, e).trim() ? sep + ind : next.trim() && !/^\s*\\end\b/.test(next) ? sep.slice(1) : '';
       body = body.split('\n').map((l, i) => (i && l ? ind + l : l)).join('\n');
     }
-    // a line of blanks is an empty line, a \par to TeX ("Paragraph ended before \align was complete"): a caret line with
-    // nothing else on it takes the next line, so the insert builds as written before anything is typed
+    // A blank line in the body is `\par` and breaks `align`, so the insert takes the next line.
     body = body.replace(/\n([ \t]*)\x01\n[ \t]*/, '\n$1\x01');
     const k = body.indexOf('\x01'), clean = body.replace('\x01', ''), start = at + pre.length;
     let now = text.slice(0, at) + pre + clean + post + text.slice(at), caret = k >= 0 ? start + k : start + clean.length, open = start;
@@ -678,36 +568,30 @@ declare global {
       caret = r.caret;
       open = now.indexOf(clean.split('\n')[0]!, r.edit.from);
     }
-    // one edit: what differs between the text and the text with the insert
     let p = 0, s = 0;
     while (p < text.length && text[p] === now[p]) p++;
     while (s < text.length - p && text[text.length - 1 - s] === now[now.length - 1 - s]) s++;
     const edits: PaEdit[] = [{ from: p, to: text.length - s, now: now.slice(p, now.length - s) }];
     return { edits, caret, open, widget: it.widget ?? null, tool: it.tool };
   }
-  /** The URL arguments of `\\href{url}{text}` and `\\url{url}` in `text` (comments blanked): each call's span and its URL's. */
   function links(text: string): { from: number; to: number; url: [number, number] }[] {
     const t = blank(text), out: { from: number; to: number; url: [number, number] }[] = [];
     for (const m of t.matchAll(/\\(href|url|nolinkurl)\s*\{/g)) {
       const a = m.index! + m[0].length;
       const b = group(t, a - 1);
-      if (b < a) continue; // never closed
+      if (b < a) continue;
       let to = b;
-      // \href's text, the second argument, belongs to the call
       if (m[1] === 'href') { const n = /^\s*\{/.exec(t.slice(b)); if (n) { const at = b + n[0].length - 1, c = group(t, at); to = c > at ? c : t.length; } }
       out.push({ from: m.index!, to, url: [a, b - 1] });
     }
     return out;
   }
-  /** The link call around `at`, or the first whose URL is `url`. */
   const linkAt = (text: string, at: number | null, url?: string) => links(text).find((l) => at != null ? l.from <= at && at <= l.to : text.slice(...l.url) === url) ?? null;
 
   self.satexRefactor = { subfloats, links, linkAt, defPlace, moveOut, unbalanced, moveText, project, places, sectionSpan, sectionEnd, sectionTo, sectionMove, headAt, callAt, inline, sectionOut, resolve, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, spell, respell, scope, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
 
-  // ---------------------------------------------------------------- the plugins
   const PA = self.satexPageActions, R = self.satexRefactor, TARGETS = ['source', 'block', 'tikz-node', 'tikz-label', 'tikz-edge', 'forest-node', 'table-column'];
   const LABELS: Record<string, string> = { inline: 'Inline \\(…\\)', display: 'Display \\[…\\]' };
-  /** amsmath with the change, in the same undo step; null (and a toast with the line) when this file has no preamble. */
   function ams(ctx: PaCtx, to: string): PaEdit[] {
     if (!R.needsAms(to)) return [];
     const r = R.pkgEdit(ctx.text, ctx.all, 'amsmath');
@@ -744,11 +628,7 @@ declare global {
       if (t.at == null) return [];
       const m = R.mathAt(ctx.text, t.at, t.end ?? t.at), x = R.matrixAt(ctx.text, t.at, t.end ?? t.at), items: PaItem[] = [];
       if (m) for (const to of R.targets(m)) items.push({ label: `To ${LABELS[to] ?? to}`, run: () => ctx.write([...ams(ctx, to), R.mathEdit(ctx.text, m, to)]) });
-      // text mode in and out (Ctrl/Cmd+M, mathToggle): letters in math as upright text (below), the formula back to
-      // text; a text selection into inline math
       const a = t.sel?.[0] ?? t.at, b = t.sel?.[1] ?? t.end ?? t.at, flip = R.mathToggle(ctx.text, m ? m.from + m.open.length : a, m ? m.to - m.close.length : b);
-      // letters typed in math as upright text: the selection, else the word at the caret (no command's name):
-      // `\\text` where amsmath (or amstext) is loaded, else the kernel's `\\mbox`
       const word = m && !(t.sel && a < b) ? /[A-Za-z]+$/.exec(ctx.text.slice(m.from, a))?.[0].length ?? 0 : 0, w0 = a - word, w1 = a + (/^[A-Za-z]*/.exec(ctx.text.slice(a))![0].length);
       const span: [number, number] | null = !m ? null : t.sel && a < b ? [a, b] : ctx.text[w0 - 1] !== '\\' && w1 - w0 > 1 ? [w0, w1] : null;
       const txt = /\\(?:usepackage|RequirePackage)\s*(?:\[[^\]]*\])?\s*\{[^}]*\b(?:amsmath|amstext|mathtools)\b/.test(blank(ctx.all)) ? 'text' : 'mbox';
@@ -768,11 +648,9 @@ declare global {
     about: 'The selected text into a \\newcommand in the preamble, named at a prompt; there, or each place the same text stands',
     groups(t, ctx) {
       if (!t.sel || t.sel[0] === t.sel[1]) return [];
-      // the selection without the line end a triple click takes
       const raw = ctx.text.slice(t.sel[0], t.sel[1]), lead = raw.length - raw.trimStart().length, s: [number, number] = [t.sel[0] + lead, t.sel[0] + raw.trimEnd().length];
       if (s[0] >= s[1]) return [];
       const body = ctx.text.slice(s[0], s[1]), n = R.occurrences(ctx.text, body).length;
-      // an \input file has no preamble: the definition goes into the root's
       const P = ctx.project?.(), root = P && ctx.file !== P.root && !/\\begin\s*\{document\}/.test(blank(ctx.text)) && /\\begin\s*\{document\}/.test(blank(P.texts[P.root] ?? '')) ? P.root : null;
       const go = (every: boolean) => PA.ask(ctx.x, ctx.y, R.slug(body).replace(/-/g, '').replace(/[^a-z]/g, '').slice(0, 12) || 'mycmd', 'the new command\'s name, letters only', (v) => {
         const name = v.trim().replace(/^\\/, ''), r = R.extract(ctx.text, ctx.all, s[0], s[1], name, every, ctx.has);
@@ -797,13 +675,11 @@ declare global {
         if ('error' in r) return ctx.toast(`Not moved: ${r.error}`);
         if (P && ctx.apply && ctx.file ? await ctx.apply({ edits: { [ctx.file]: [r.edit] }, add: { [P.dir + r.file]: r.body } }) : await ctx.write([r.edit]) && (files.add(r.file, r.body), true)) ctx.toast(`Moved to ${r.file}`);
       }, true);
-      // \include starts a page and is not allowed inside an included file: a chapter of the root document's
       const page = files.root && /^\s*\\(?:part|chapter)\b/.test(blank(body)) && /(?:^|\n)[ \t]*$/.test(ctx.text.slice(0, s[0])) && (body.endsWith('\n') || /^[ \t]*(?:\n|$)/.test(ctx.text.slice(s[1])));
       return [{ title: 'Refactor', items: [{ label: 'Move to a new file…', hint: '\\input', run: () => go('input') },
         ...(page ? [{ label: 'Move to a new file…', hint: '\\include', run: () => go('include') }] : [])] }];
     },
   });
-  /** Where target `t` stands in the project: its file and offset there (the editor's text, a page's block, an outline row). */
   function spot(t: PaTarget, ctx: PaCtx, texts: Record<string, string>): { file: string; at: number } | null {
     const file: string | undefined = t.kind === 'heading' ? t.file : t.block?.file ?? ctx.file, text = file != null ? texts[file] : undefined;
     if (file == null || text == null) return null;
@@ -823,7 +699,6 @@ declare global {
       if (!at) return [];
       const doc = R.project(P.texts, P.root, P.dir), text = P.texts[at.file]!, line = text.slice(at.at - (at.at - text.lastIndexOf('\n', at.at - 1) - 1)).split('\n')[0]!;
       let i = R.headAt(doc, at.file, at.at);
-      // a line of the table of contents on the pages: its heading by the row's words
       if (i < 0 && t.row && /\\tableofcontents/.test(line)) {
         const row = words(t.row);
         i = doc.heads.map((h, k) => [k, words(h.title)] as const).filter(([k, w]) => doc.heads[k]!.level >= 0 && w && row.includes(w)).sort((a, b) => b[1].length - a[1].length)[0]?.[0] ?? -1;
@@ -842,7 +717,6 @@ declare global {
             if ('error' in r) ctx.toast(`Not moved: ${r.error}`); else apply(r).then((ok) => ok && ctx.toast(`Moved to ${Object.keys(r.add ?? {})[0]}`));
           }, true) });
         }
-        // a section that is a whole file: that file's rows too
         if (sp && sp.file !== h.file) for (let v = h.via; v; v = v.via) if (v.file === sp.file) { call = v; break; }
       }
       if (call?.target) {
@@ -854,24 +728,18 @@ declare global {
         }
         if (ctx.renameFile) items.push({ label: `Rename ${fileName(f)}…`, hint: 'updates \\input', run: () => ctx.renameFile!(f) });
       }
-      // on a heading (an outline row, a page's heading) the rows stand in the menu itself, elsewhere under Refactor ▸
       const head = t.kind === 'heading' || t.kind === 'block' && i >= 0;
       return items.length ? [{ title: head ? 'Section' : 'Refactor', inline: head, items }] : [];
     },
   });
-  /** A selection's format commands, text or math (the run's mode at it, as the source spells it): each wraps `\cmd{…}`.
-   * Bold in math is `\bm` with bm loaded, `\boldsymbol` with amsmath, else `\mathbf`; Underline needs ulem (`\uline`) or
-   * soul (`\ul`). A selection inside or around one of them unwraps it (Remove formatting). */
   const TEXT_FMT: [string, string][] = [['Bold', 'textbf'], ['Italic', 'textit'], ['Emphasis', 'emph'], ['Monospace', 'texttt'], ['Small caps', 'textsc']];
   const FMT_CMDS = /^(textbf|textit|emph|texttt|textsc|textrm|textsf|uline|ul|underline|mathbf|bm|boldsymbol|mathrm|mathit|mathsf|mathtt|mathcal|mathbb|mathfrak|textcolor|mathcolor|tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge)$/;
-  /** The format command whose argument (or `{\size …}` group) is exactly `a`..`b` or holds it: [from, to, inner from, inner to]. */
   function formatAround(text: string, a: number, b: number): [number, number, number, number] | null {
     let best: [number, number, number, number] | null = null;
     const grp = [...SIZE_NAMES, ...SPELL.flat().filter((x) => x.pre.startsWith('{\\')).map((x) => x.cs)].join('|');
     for (const m of blank(text).matchAll(new RegExp(`\\\\([A-Za-z]+)(\\{[^{}]*\\})?\\{|\\{\\\\(${grp})\\s`, 'g'))) {
       const name = m[1] ?? m[3]!;
       if (!m[3] && !FMT_CMDS.test(name) || m.index! > a) continue;
-      // `group` gives the offset after the closing brace
       const open = m[3] ? m.index! : m.index! + m[0].length - 1, end = group(text, open);
       if (end === open || end - 1 < b) continue;
       const inner: [number, number] = [m[3] ? m.index! + m[0].length : open + 1, end - 1];
@@ -880,7 +748,6 @@ declare global {
     }
     return best;
   }
-  /** Binding for key event `e` (exact modifiers; `Mod` = Cmd on Mac, else Ctrl), else null. */
   function shortcut(bindings: Record<string, string> | null | undefined, e: KeyLike, mac: boolean): string | null {
     if (e.isComposing) return null;
     for (const [combo, cmd] of Object.entries(bindings ?? {})) {
@@ -898,19 +765,15 @@ declare global {
     }
     return null;
   }
-  /** Ctrl/Cmd+B or +I over a selection `[a, b]` (`cmd` textbf, textit): unwraps the call of `cmd` whose argument is the
-   * selection (blanks aside), else wraps it. The edit and the selection after it, the same text again (`anchor`..`caret`),
-   * so the key pressed again finds the call it made and takes it off. */
+  // The returned selection covers the same text again, so that pressing the key again reverts it.
   function formatToggle(text: string, a: number, b: number, cmd: string): { edit: PaEdit; caret: number; anchor: number } {
     const call = (t: string) => t.trim() ? `\\${cmd}{${t}}` : t, sel = text.slice(a, b);
-    // inside call: split selection out
     const c = callOf(text, a, b, cmd);
     if (c) {
       const before = call(text.slice(c[2], a));
       const anchor = c[0] + before.length;
       return { edit: { from: c[0], to: c[1], now: before + sel + call(text.slice(b, c[3])) }, anchor, caret: anchor + sel.length };
     }
-    // whole call selected: unwrap
     const lead = sel.length - sel.trimStart().length, whole = callOf(text, a + lead + cmd.length + 2, a + lead + cmd.length + 2, cmd);
     if (whole && whole[0] === a + lead && !text.slice(whole[1], b).trim()) {
       const inner = text.slice(whole[2], whole[3]);
@@ -918,7 +781,6 @@ declare global {
     }
     return { edit: { from: a, to: b, now: `\\${cmd}{${sel}}` }, anchor: a + cmd.length + 2, caret: b + cmd.length + 2 };
   }
-  /** The innermost `\\cmd{…}` whose argument holds `a`..`b`: [from, to, inner from, inner to]. */
   function callOf(text: string, a: number, b: number, cmd: string): [number, number, number, number] | null {
     let best: [number, number, number, number] | null = null;
     for (const m of blank(text).matchAll(new RegExp(`\\\\${cmd.replace(/[^A-Za-z@]/g, '')}\\s*\\{`, 'g'))) {
@@ -930,10 +792,8 @@ declare global {
     }
     return best;
   }
-  // ---------------------------------------------------------------- one resolver for every writer
   const cmdForm = (cs: string): Spelling => ({ cs, pre: `\\${cs}{`, post: '}' });
   const grpForm = (cs: string, plain?: true): Spelling => ({ cs, pre: `{\\${cs} `, post: '}', ...plain ? { plain } : {} });
-  /** Each meaning a writer writes, its spellings in the order tried: LaTeX's command, its declaration, plain TeX's. */
   const SPELL: Spelling[][] = [
     [cmdForm('textbf'), grpForm('bfseries'), grpForm('bf', true)], [cmdForm('textit'), grpForm('itshape'), grpForm('it', true)],
     [cmdForm('emph'), grpForm('em'), grpForm('it', true)], [cmdForm('texttt'), grpForm('ttfamily'), grpForm('tt', true)],
@@ -947,8 +807,6 @@ declare global {
     [{ cs: 'frac', pre: '\\frac{', post: '}' }, { cs: 'over', pre: '{', post: '}', plain: true }],
     [{ cs: 'newcommand', pre: '\\newcommand', post: '' }, { cs: 'def', pre: '\\def', post: '', plain: true }],
   ];
-  /** The run's names; where it has not answered, a plain TeX file (`\\bye`, no LaTeX markup) has plain TeX's and what its
-   * text defines, any other text is taken as LaTeX. */
   function scope(names: string[] | null | undefined, all: string): Has {
     if (names?.length) { const s = new Set(names); return Object.assign((cs: string) => s.has(cs), { known: true }); }
     const t = blank(all);
@@ -956,23 +814,17 @@ declare global {
     const plain = new Set(SPELL.flat().filter((x) => x.plain).map((x) => x.cs));
     return (cs) => plain.has(cs) || new RegExp(`\\\\(?:[gex]?def|let|font|chardef|mathchardef|countdef|dimendef|skipdef|toksdef)\\s*\\\\${cs.replace(/[^A-Za-z@]/g, '')}(?![A-Za-z@])`).test(t);
   }
-  /** How `cs` is written where `has` holds: itself where defined, else the first of its meaning's spellings that is;
-   * null when none is (the writer then writes nothing and its row is greyed). */
   function spell(cs: string, has: Has): Spelling | null {
     const role = SPELL.find((r) => r.some((x) => x.cs === cs)), own = role?.find((x) => x.cs === cs) ?? cmdForm(cs), fits = (x: Spelling) => !x.cs || has(x.cs);
     return fits(own) ? own : role?.find(fits) ?? null;
   }
-  /** LaTeX `src` a writer made, each command the scope lacks in a spelling it has (`\\textbf{x}` -> `{\\bf x}`,
-   * `\\frac{a}{b}` -> `{a \\over b}`, `\\(x\\)` -> `$x$`); null when one has none. Other names stay. */
   function respell(src: string, has: Has): string | null {
     let out = '', i = 0;
     for (const m of blank(src).matchAll(/\\([A-Za-z@]+|[()[\]])/g)) {
       if (m.index! < i) continue;
       const cs = m[1]!, sp = has(cs) ? null : spell(cs, has), end = m.index! + m[0].length;
-      // a closer, a defined command, a name of no meaning here (a symbol: its package is the loader's)
       if (has(cs) || /^[)\]]$/.test(cs) || !SPELL.some((r) => r.some((x) => x.cs === cs))) continue;
       if (!sp) return null;
-      // the argument groups after the name
       const args: [number, number][] = [];
       for (let k = end; args.length < (cs === 'frac' ? 2 : 1); ) { const at = k + /^\s*/.exec(src.slice(k))![0].length, e = group(src, at); if (e === at || src[at] !== '{') break; args.push([at + 1, e - 1]); k = e; }
       const arg = (n: number) => { const g = args[n]!; return respell(src.slice(g[0], g[1]), has); };
@@ -998,7 +850,6 @@ declare global {
     }
     return out + src.slice(i);
   }
-  /** `[a, b]` wrapped in `pre`…`post`, or unwrapped where it is that wrapping's whole inside (or the whole wrapping). */
   function wrapToggle(text: string, a: number, b: number, pre: string, post: string): { edit: PaEdit; caret: number; anchor: number } {
     const sel = text.slice(a, b);
     if (text.slice(a - pre.length, a) === pre && text.startsWith(post, b)) return { edit: { from: a - pre.length, to: b + post.length, now: sel }, anchor: a - pre.length, caret: b - pre.length };
@@ -1008,9 +859,7 @@ declare global {
     }
     return { edit: { from: a, to: b, now: pre + sel + post }, anchor: a + pre.length, caret: b + pre.length };
   }
-  /** Playground action names. */
   const KEY_RUNS = new Set(['math', 'rename', 'menu', 'compile', 'references', 'files', 'search']);
-  /** Parses a shortcut value: run name, `math`, `env:NAME`, command, or `#1` template. */
   function keyAction(spec: string): KeyAct {
     const t = String(spec).trim(), env = /^env:\s*([A-Za-z@*]+)$/.exec(t), cmd = /^\\?([A-Za-z@]+)$/.exec(t);
     if (KEY_RUNS.has(t)) return t === 'math' ? { kind: 'math' } : { kind: 'run', name: t };
@@ -1018,7 +867,6 @@ declare global {
     if (cmd) return { kind: 'wrap', cmd: cmd[1]! };
     return { kind: 'template', text: t };
   }
-  /** Edit for `act` over `a`..`b` with caret after; null for runs. */
   function keyEdit(text: string, a: number, b: number, act: KeyAct, has: Has = () => true): { edit: PaEdit; caret: number; anchor?: number } | null {
     if (act.kind === 'wrap') {
       const sp = spell(act.cmd, has);
@@ -1035,7 +883,6 @@ declare global {
       return { edit: { from: a, to: b, now }, caret: a + (at < 0 ? now.length : at + sel.length) };
     }
     if (act.kind === 'env') {
-      // whole selected lines
       const from = text.lastIndexOf('\n', a - 1) + 1, stop = b > a && text[b - 1] === '\n' ? b - 1 : b;
       const nl = text.indexOf('\n', stop), to = nl < 0 ? text.length : nl, indent = /^[ \t]*/.exec(text.slice(from))![0];
       const body = text.slice(from, to).split('\n').map((l) => l.trim() ? `  ${l}` : `${indent}  `).join('\n');
@@ -1044,10 +891,6 @@ declare global {
     }
     return null;
   }
-  /** The parts of `a`..`b` that are balanced groups of their own: the selection is cut at a `}` that closes a group
-   * opened before it (`\\textit{In the end everything we} do`: `everything we`, ` do`), and before a `\\name{` whose
-   * group closes after it (the rest inside that group is a part of its own). A command wrapped around each part keeps
-   * every brace matched; blank parts go. */
   function pieces(text: string, a: number, b: number): [number, number][] {
     const out: [number, number][] = [];
     const keep = (x: number, y: number) => { if (text.slice(x, y).trim()) out.push([x, y]); };
@@ -1064,7 +907,6 @@ declare global {
       }
     }
     if (open.length) {
-      // the first group still open at the end: the part before it ends at its command, the rest is inside it
       const u = open[0]!;
       let cmd = u;
       while (cmd > start && /[A-Za-z@*]/.test(text[cmd - 1]!)) cmd--;
@@ -1076,9 +918,6 @@ declare global {
     keep(start, b);
     return out;
   }
-  /** Ctrl/Cmd+M: math in and out. Outside math the selection goes into `\\(…\\)` (none: an empty one, the caret
-   * inside); inside, the caret leaves the formula past its closer (an empty one goes), and a selection of the whole
-   * body unwraps it. Null for a selection of part of a formula. */
   function mathToggle(text: string, a: number, b: number, has: Has = () => true): { edit: PaEdit; caret: number; anchor?: number } | null {
     const m = mathAt(text, a, b);
     if (!m) {
@@ -1094,17 +933,13 @@ declare global {
     return { edit: { from: m.from, to: m.to, now: m.body.trim() }, anchor: m.from, caret: m.from + m.body.trim().length };
   }
   const SIZE_NAMES = ['tiny', 'scriptsize', 'footnotesize', 'small', 'normalsize', 'large', 'Large', 'LARGE', 'huge', 'Huge'];
-  /** A heading's size and family in the standard classes (KOMA's set headings sans serif), bold in all. */
   const HEAD_SIZE: Record<string, string> = { part: 'Huge', chapter: 'huge', section: 'Large', subsection: 'large', subsubsection: 'normalsize', paragraph: 'normalsize', subparagraph: 'normalsize' };
-  /** Math alphabets by command: the Unicode Mathematical Alphanumeric block's first capital, small letter and digit
-   * (UTS #25; 0 where the alphabet has none), the letters Unicode keeps elsewhere (ℬ, ℂ, ℎ) and the package it needs. */
   const ALPHABETS: Record<string, { name: string; at: [number, number, number]; holes: string; pkg?: string }> = {
     mathrm: { name: 'Roman', at: [0x41, 0x61, 0x30], holes: '' }, mathit: { name: 'Italic', at: [0x1D434, 0x1D44E, 0], holes: 'hℎ' },
     mathbf: { name: 'Bold', at: [0x1D400, 0x1D41A, 0x1D7CE], holes: '' }, mathsf: { name: 'Sans serif', at: [0x1D5A0, 0x1D5BA, 0x1D7E2], holes: '' },
     mathtt: { name: 'Typewriter', at: [0x1D670, 0x1D68A, 0x1D7F6], holes: '' }, mathcal: { name: 'Calligraphic', at: [0x1D49C, 0x1D4B6, 0], holes: 'BℬEℰFℱHℋIℐLℒMℳRℛeℯgℊoℴ' },
     mathbb: { name: 'Blackboard bold', at: [0x1D538, 0x1D552, 0x1D7D8], holes: 'CℂHℍNℕPℙQℚRℝZℤ', pkg: 'amssymb' }, mathfrak: { name: 'Fraktur', at: [0x1D504, 0x1D51E, 0], holes: 'CℭHℌIℑRℜZℨ', pkg: 'amssymb' },
   };
-  /** Text `t` as alphabet `cmd` sets it, in Unicode's math letters (a face such as Latin Modern Math draws them). */
   function alphabet(cmd: string, t: string): string {
     const a = ALPHABETS[cmd];
     if (!a) return t;
@@ -1117,11 +952,7 @@ declare global {
       return c >= '0' && c <= '9' && digit ? String.fromCodePoint(digit + n - 48) : c;
     }).join('');
   }
-  /** The face samples are set in: Latin Modern Math, the playground's math face (its ASCII letters are Latin Modern Roman's). */
   const SAMPLE_FONT = "satex-lm, 'Latin Modern Math', 'STIX Two Math', 'Cambria Math', serif";
-  /** The font in force at offset `at`, read from the source's switches: each group around it (`\textbf{…}`, `{\small …}`,
-   * a heading's argument, an environment) with its command, then the declarations before `at` inside it, outermost first.
-   * A sound reading of what the text says, not of what macros do: a user macro's own switches stay unknown (off). */
   function fontAt(text: string, at: number): { bold: boolean; italic: boolean; family: string; size: string; color?: string } {
     const t = blank(text).slice(0, at), koma = /\\documentclass\s*(?:\[[^\]]*\])?\s*\{scr/.test(t);
     const st: { cmd: string; decl: string[]; color?: string }[] = [{ cmd: '', decl: [] }];
@@ -1132,12 +963,10 @@ declare global {
       else if (m[1] === 'end') { while (st.length > 1 && st.pop()!.cmd !== m[2]!.trim()); last = ''; }
       else if (m[3]) {
         st.at(-1)!.decl.push(m[3]); last = m[3]; lastEnd = end;
-        // a color's name: `\\color{name}` a switch, `\\textcolor{name}{…}` its text group's color
         const cn = /^(?:text)?color$/.test(m[3]) ? /^\s*(?:\[[^\]]*\])?\{([^{}]*)\}/.exec(t.slice(end))?.[1]?.trim() : undefined;
         if (cn && m[3] === 'color') st.at(-1)!.decl.push(`color:${cn}`); else if (cn) paint = cn;
       }
       else if (m[0] === '{') {
-        // a command's argument: the command acts in it, not as a switch of the group around
         const cmd = last && /^\s*(?:\[[^\]]*\]\s*)?$/.test(t.slice(lastEnd, m.index)) ? last : '', d = st.at(-1)!.decl;
         if (cmd && d.at(-1) === cmd) d.pop();
         st.push({ cmd, decl: [], ...cmd === 'textcolor' && paint ? { color: paint } : {} });
@@ -1159,26 +988,18 @@ declare global {
     for (const g of st) { apply(g.cmd); if (g.color) f.color = g.color; g.decl.forEach(apply); }
     return f;
   }
-  /** The selection menu's first row (both menus): B, I, T toggles on where that style is in force at the selection's
-   * start, and the size and family dropdowns at their current values; each writes as the Format, Size and Font rows do. */
-  /** Each size's points under the class's base size (size10/11/12.clo), until the run gives them. */
   const SIZE_PT: Record<string, number[]> = { 10: [5, 7, 8, 9, 10, 12, 14.4, 17.28, 20.74, 24.88], 11: [6, 8, 9, 10, 10.95, 12, 14.4, 17.28, 20.74, 24.88], 12: [6, 8, 10, 10.95, 12, 14.4, 17.28, 20.74, 24.88, 24.88] };
-  /** The `\\fontsize` ladder of the document class's base size. */
   const sizesOf = (text: string) => SIZE_PT[/\\documentclass\s*\[[^\]]*\b(1[012])pt\b/.exec(text)?.[1] ?? '10']!;
-  /** The faces the loaded packages set (roman, sans, typewriter), else Computer Modern (Latin Modern with lmodern). */
   const FACES: [RegExp, string, string][] = [[/\b(?:mathptmx|newtxtext|times|tgtermes)\b/, 'rm', 'Times'], [/\b(?:mathpazo|palatino|newpxtext|tgpagella)\b/, 'rm', 'Palatino'],
     [/\blibertine\b/, 'rm', 'Linux Libertine'], [/\blibertine\b/, 'sf', 'Linux Biolinum'], [/\b(?:charter|XCharter)\b/, 'rm', 'Charter'], [/\bfourier\b/, 'rm', 'Utopia'],
     [/\b(?:helvet|tgheros)\b/, 'sf', 'Helvetica'], [/\binconsolata\b/, 'tt', 'Inconsolata'], [/\bberamono\b/, 'tt', 'Bera Mono']];
   function formatBar(ctx: PaCtx, a: number, b: number, wrap: (pre: string, post?: string, pkg?: string | null) => () => void, customSize: () => void, colorPick: (c: string | null) => void, spelled: (cs: string) => () => void): PaItem {
-    // the style of the selection's first letter: a selection from the page may start at the command around it (`\\textbf{word`)
     const lead = /^(?:\s|\\[A-Za-z]+\*?\s*(?:\[[^\]]*\])?\{|\{)*/.exec(ctx.text.slice(a, b))![0].length, f = fontAt(ctx.text, a + lead);
     const toggle = (cmd: string, off: string, on: boolean) => () => {
       const around = formatAround(ctx.text, a + lead, b), name = around && /^\\([A-Za-z]+)/.exec(ctx.text.slice(around[0]))?.[1];
-      // the selection is the call's whole argument: unwrapped; else the style set (or, where it is on, set back)
       if (on && around && name === cmd && !ctx.text.slice(around[2], a + lead).trim() && !ctx.text.slice(b, around[3]).trim()) ctx.write([{ from: around[0], to: around[1], now: ctx.text.slice(around[2], around[3]) }]);
       else spelled(on ? off : cmd)();
     };
-    // emphasis is on where the selection is a call's whole argument of \\emph (its italic is relative: no style to read)
     const ar = formatAround(ctx.text, a + lead, b), emph = !!ar && /^\\emph\b/.test(ctx.text.slice(ar[0]));
     const fam: [string, string][] = [['Roman', 'rm'], ['Sans serif', 'sf'], ['Typewriter', 'tt']];
     const has = ctx.has ?? scope(null, ctx.all), pre = blank(ctx.all), pt = sizesOf(pre);
@@ -1191,8 +1012,6 @@ declare global {
         { label: 'T', title: f.family === 'tt' ? 'Typewriter is on: \\textrm' : 'Typewriter: \\texttt', on: f.family === 'tt', run: toggle('texttt', 'textrm', f.family === 'tt') }],
       selects: [{ title: 'Size', value: f.size, options: [...SIZE_NAMES.filter(has).map((z, k): [string, string] => [`${z} · ${pt[k]} pt`, z]), ['Custom…', '']], pick: (z: string) => { if (!z) customSize(); else if (z !== f.size) wrap(`{\\${z} `)(); } },
         { title: 'Family', value: f.family, options: [...fam.map(([l, v]): [string, string, PaSample?] => [`${l} · ${face(v)}`, v, sample(v)]), ['Custom…', '']], pick: (v: string) => {
-          // the fonts this engine can set as suggestions: with fontspec a font by name for the selection; on pdfLaTeX a
-          // font is a package, which sets the main font (its NFSS family is the package's own), so it says so
           const offers = (ctx.fonts?.() ?? Promise.resolve([])).then((fs) => fs.map((o): PaItem => /^\\setmainfont/.test(o.detail)
             ? { label: o.title, hint: '\\fontspec', sample: offerSample(o.svg), run: wrap(`{\\fontspec{${o.title}}`, '}', /\bfontspec\b/.test(pkgs) ? null : 'fontspec') }
             : { label: o.title, hint: `main font · ${o.detail}`, sample: offerSample(o.svg), run: o.main }));
@@ -1202,9 +1021,6 @@ declare global {
       color: { css: f.color ? colorCss(f.color) : null, title: f.color ? `Color ${f.color}: pick another` : 'Color: pick one', run: () => PA.open(ctx.x, ctx.y, 'Color', [{ title: 'Color', inline: true, items: PA.colorRows(ctx, f.color ?? null, colorPick) }]) },
     } };
   }
-  /** The text families' names and row samples for a selection `a`–`b`, one look in the format bar's Family dropdown and
-   * the menu's Font ▸: each in Latin Modern (Computer Modern's outlines), its sans and typewriter as Latin Modern Math's
-   * alphabets; a font package's face has no sample here. */
   function families(ctx: PaCtx, a: number, b: number) {
     const pkgs = [...blank(ctx.all).matchAll(/\\usepackage\s*(?:\[[^\]]*\])?\s*\{([^}]*)\}/g)].map((m) => m[1]).join(','), lm = /\blmodern\b/.test(pkgs);
     const face = (v: string) => FACES.find(([re, k]) => k === v && re.test(pkgs))?.[2] ?? `${lm ? 'Latin Modern' : 'Computer Modern'}${v === 'sf' ? ' Sans' : v === 'tt' ? ' Typewriter' : ''}`;
@@ -1212,7 +1028,6 @@ declare global {
     const sample = (v: string): PaSample | undefined => FACES.some(([re, k]) => k === v && re.test(pkgs)) ? undefined : { text: alphabet({ sf: 'mathsf', tt: 'mathtt' }[v] ?? 'mathrm', own), font: SAMPLE_FONT };
     return { pkgs, face, sample };
   }
-  /** A font offer's row (the font widget's, Custom…): TeX's sample in the same place as a family's. */
   const offerSample = (svg?: string | null): PaSample | undefined => svg ? { svg } : undefined;
   function formatMenu(t: PaTarget, ctx: PaCtx): PaGroup[] {
     const s: [number, number] | null = t.sel;
@@ -1221,13 +1036,10 @@ declare global {
     const math = !!R.mathAt(ctx.text, a, b);
     const wrap = (pre: string, post = '}', pkg: string | null = null) => () => {
       const load = pkg ? pkgEdit(ctx.text, ctx.all, pkg) : { have: true as const };
-      // a load the printer cannot place: nothing is written, the toast says the line
       if ('line' in load) { ctx.toast(`Needs ${load.line} in the preamble`); return; }
-      // each balanced part on its own: a selection across a group's end keeps every brace matched
       const parts = pieces(ctx.text, a, b).map(([x, y]) => ({ from: x, to: y, now: `${pre}${ctx.text.slice(x, y)}${post}` }));
       ctx.write([...'edit' in load ? [load.edit] : [], ...parts]);
     };
-    // each row written as the scope spells it (`{\\bf …}` in plain TeX), greyed where nothing fits
     const def = ctx.has ?? scope(null, ctx.all), spelled = (cs: string) => { const sp = spell(cs, def); return sp ? wrap(sp.pre, sp.post) : () => ctx.toast(`\\${cs} is not defined here`); };
     const row = (label: string, cs: string): PaItem => { const sp = spell(cs, def); return sp ? { label, hint: sp.post === '}' && sp.pre === `\\${sp.cs}{` ? `\\${sp.cs}` : `${sp.pre}…${sp.post}`, run: wrap(sp.pre, sp.post) } : { label, hint: `\\${cs}`, disabled: true, title: `\\${cs} is not defined here` }; };
     const fmt: PaItem[] = math
@@ -1236,9 +1048,7 @@ declare global {
         ...has('ulem') ? [{ label: 'Underline', hint: '\\uline', run: wrap('\\uline{') }] : has('soul') ? [{ label: 'Underline', hint: '\\ul', run: wrap('\\ul{') }] : []];
     const around = formatAround(ctx.text, a, b);
     if (around) fmt.push({ label: 'Remove formatting', hint: ctx.text.slice(around[0], around[2]).trim(), run: () => ctx.write([{ from: around[0], to: around[1], now: ctx.text.slice(around[2], around[3]) }]) });
-    // color in math: \mathcolor where the run has it (a newer kernel), else a group, which every kernel takes
     const hasMathColor = def.known && def('mathcolor');
-    // the one color menu (PA.colorRows, as TikZ's): the document's colors, xcolor's, More, Mix…, Custom…; none takes none
     const colorPick = (n: string | null) => {
       if (!n) return;
       const inMath = hasMathColor ? `\\mathcolor{${n}}{` : `{\\color{${n}}`;
@@ -1246,21 +1056,16 @@ declare global {
       wrap(pre, '}', 'xcolor')();
     };
     const color = PA.colorRows(ctx, null, colorPick).slice(1);
-    // in math the alphabets, each with the selection set in it (its letters; `Ab1` for a command alone), the package
-    // it needs loaded with it
     const letters = body.replace(/\\[A-Za-z@]+\*?|[^A-Za-z0-9]/g, '').slice(0, 10) || 'Ab1', symb = has('(?:amssymb|amsfonts)');
     const font: PaItem[] = math ? Object.entries(ALPHABETS).map(([cmd, x]) => x.pkg ? { label: x.name, hint: `\\${cmd}${!symb && !(def.known && def(cmd)) ? ` · ${x.pkg}` : ''}`, sample: { text: alphabet(cmd, letters), font: SAMPLE_FONT }, run: wrap(`\\${cmd}{`, '}', !symb && !(def.known && def(cmd)) ? x.pkg : null) } : { ...row(x.name, cmd), sample: { text: alphabet(cmd, letters), font: SAMPLE_FONT } }) : [['Roman', 'textrm', 'rm'], ['Sans serif', 'textsf', 'sf'], ['Typewriter', 'texttt', 'tt']].map(([label, cmd, v]) => ({ ...row(label!, cmd!), sample: families(ctx, a, b).sample(v!) }));
-    // in math Custom… is another math font for the document: the installation's, each with TeX's sample of big
-    // operators and letters in it, choosing one loads it (a package, or \\setmathfont with unicode-math)
     if (math && ctx.fonts) font.push({ label: 'Custom…', hint: 'math font', run: () => PA.ask(ctx.x, ctx.y, '', 'a math font of this installation', () => {}, false,
       ctx.fonts!(true).then((fs) => fs.map((o): PaItem => ({ label: o.title, hint: o.detail, sample: offerSample(o.svg), run: o.main })))) });
     const size: PaItem[] = math ? [] : SIZE_NAMES.filter(def).map((z) => ({ label: z, hint: `{\\${z} …}`, run: wrap(`{\\${z} `) }));
-    // any size: `\fontsize{v}{1.2v}\selectfont`, the baseline at LaTeX's usual 1.2 of the size
     const customSize = () => PA.ask(ctx.x, ctx.y, '12pt', 'the font size with its unit (12pt, 1.2em)', (v) => {
       const m = /^\s*(\d+(?:\.\d+)?)\s*(pt|bp|mm|cm|in|em|ex|pc)\s*$/.exec(v);
       if (!m) { ctx.toast('A size is a number with a unit: 12pt, 4mm, 1.2em'); return; }
       const base = `${+(Number(m[1]) * 1.2).toFixed(2)}${m[2]}`;
-      // a size the class's fonts lack (Computer Modern comes in fixed sizes) is scaled with anyfontsize, never substituted
+      // Computer Modern has fixed sizes only, so another size needs anyfontsize, else TeX substitutes one.
       const fixed = m[2] === 'pt' && sizesOf(all).includes(Number(m[1]));
       wrap(`{\\fontsize{${m[1]}${m[2]}}{${base}}\\selectfont `, '}', fixed ? null : 'anyfontsize')();
     });
@@ -1272,13 +1077,10 @@ declare global {
     about: 'The selection bold, italic, emphasized, monospace, small caps or underlined (with ulem or soul), in a color (xcolor loaded), a font family or a size; in math \\bm, \\boldsymbol or \\mathbf, the math alphabets (\\mathrm to \\mathfrak, each with the selection set in it), another math font (Custom…) and \\mathcolor. Remove formatting unwraps the command around it',
     groups: formatMenu,
   });
-  /** Insert's rows by group (Math ▸, Floats ▸, Lists ▸, Structure ▸, References ▸, Pictures ▸), each hinted with the LaTeX
-   * it writes; Math starts with the Type caret's inline, display and align* math when the caret is there (`ctx.math`). */
   function insertMenu(t: PaTarget, ctx: PaCtx, para: boolean): PaItem[] {
     const at = t.caret ?? t.place ?? t.at ?? 0;
     const math: PaItem[] = ctx.math && t.kind === 'caret' ? [['inline', 'Inline math', ctx.mathInline ?? '\\(…\\)'], ['display', 'Display math', '\\[…\\]'], ['align', 'Aligned', 'align*']]
       .map(([k, label, hint]) => ({ label: label!, hint, run: () => ctx.math!(k!) })) : [];
-    // a row whose commands the scope lacks stays out, unless the printer can load their package (a LaTeX preamble)
     const def = ctx.has ?? scope(null, ctx.all), loads = def('usepackage');
     const fits = (k: InsItem) => loads || [...`${typeof k.body === 'function' ? k.body(ctx.text, at) : k.body}${k.wrap ? `\\begin{${k.kind === 'table' ? 'table' : 'figure'}}` : ''}`.matchAll(/\\(?:begin\s*\{([^}]*)\}|([A-Za-z@]+))/g)]
       .every((m) => m[1] ? def('begin') && def(m[1]) : def(m[2]!));
@@ -1291,7 +1093,6 @@ declare global {
     about: 'New content where the PDF or the Typeset view is right-clicked (after the paragraph, or between paragraphs) and at the caret from the Type bar\'s Insert menu: a figure with an image or a drawing, a table, a list, an equation, a heading, a footnote, a citation or reference, a TikZ picture, a forest tree. Its widget opens at once, the package it needs is loaded, one undo step',
     groups(t, ctx) {
       if (!ctx.insert) return [];
-      // a mark of the running text (a footnote, a citation) only where a paragraph is
       const para = t.kind === 'caret' || t.place == null && t.block?.what === 'paragraph';
       return [{ title: 'Insert', items: insertMenu(t, ctx, para) }];
     },
@@ -1300,7 +1101,6 @@ declare global {
     name: 'link-target', title: 'Edit link target', category: 'refactor', type: 'refactor', targets: ['source', 'link'],
     about: 'The URL of an \\href or \\url: from the source at the call, or from a link on the PDF page (Alt+click edits the link\'s text instead of opening it)',
     groups(t, ctx) {
-      // the open file's call at the caret, else the project's call with the clicked link's URL
       const texts: Record<string, string> = t.kind === 'link' && ctx.project ? ctx.project().texts : { [ctx.file ?? '']: ctx.text };
       const file = t.kind === 'link' ? [ctx.file ?? '', ...Object.keys(texts)].find((f) => f in texts && R.linkAt(texts[f]!, null, t.uri)) : ctx.file ?? '';
       const text = file != null ? texts[file] ?? '' : '', l = file == null ? null : R.linkAt(text, t.kind === 'link' ? null : t.at, t.uri);
@@ -1309,7 +1109,6 @@ declare global {
       const run = () => PA.ask(ctx.x, ctx.y, now, 'the link\'s target, a URL', (v) => {
         v = v.trim();
         if (!v || v === now) return;
-        // \\href reads its URL as an argument: `#` and `%` escaped there, \\url takes them as they are
         const href = text.startsWith('\\href', l.from), e = { from: l.url[0], to: l.url[1], now: href ? v.replace(/(?<!\\)([#%])/g, '\\$1') : v };
         if (file === (ctx.file ?? '') || !ctx.apply) ctx.write([e]); else ctx.apply({ edits: { [file!]: [e] } });
       }, true);

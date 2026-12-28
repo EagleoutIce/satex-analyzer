@@ -1,5 +1,4 @@
-//! TeX's hyphenation (tex.web §§ 919-965): `\patterns` and `\hyphenation` store
-//! text per `\language`. A paragraph's end marks where each word may hyphenate.
+//! TeX's hyphenation (tex.web §§ 919-965).
 
 use crate::analysis::facts::LineEnd;
 use crate::analysis::machine::Machine;
@@ -10,25 +9,22 @@ pub use satex_tex::engine::hyph::*;
 use std::rc::Rc;
 
 impl Machine<'_> {
-    /// tex.web § 891: the first second pass of a paragraph packs the patterns, and no more are taken (§ 960). `built` is
-    /// [`Value::Unknown`] where the pass may have been needed. LuaTeX keeps no such trie.
+    /// tex.web § 891, tex.web § 960
     pub(crate) fn build_trie(&mut self, built: Value) {
         if self.no_format() && !self.out.plugins.engine.has_luatex() && self.engine_value(TRIE) != Value::Int(1) {
             self.set_engine(TRIE, built, true);
         }
     }
 
-    /// `\patterns` or `\hyphenation` (§§ 934, 960) appends its lowercased text to the
-    /// current language's. Text that is not plain characters makes it unknown, and TeX still checks the rest.
+    /// tex.web §§ 934, 960
     pub(crate) fn store_hyphenation(&mut self, patterns: bool, text: Vec<Token>) {
         let key = self.hyph_language().map(|l| format!("{}.{l}", if patterns { "patterns" } else { "hyphenation" }));
-        // `None` once the list is not known
         let mut out = match key.as_deref().map(|k| (self.engine_value(k), self.engine_value_set(k))) {
             Some((Value::Chars(t), _)) => Some(format!("{t} ")),
             None | Some((Value::Unknown, true)) => None,
             _ => Some(" ".to_string()),
         };
-        // § 935 expands it. Patterns are characters already.
+        // tex.web § 935
         let text = if patterns { text } else { self.expand_tokens(Rc::from(text)) };
         let engine = self.out.plugins.engine;
         for t in text {
@@ -41,12 +37,11 @@ impl Machine<'_> {
                     Some(c)
                 }
                 Tok::Chr(c, Catcode::Letter | Catcode::Other) => match self.char_code_known(CodeTable::Lower, c) {
-                    // § 937: skipped. LuaTeX takes any character.
+                    // tex.web § 937
                     Some(0) if !patterns && !engine.has_luatex() => {
                         self.mode_error(t.span, "Not a letter".into());
                         continue;
                     }
-                    // A byte past ASCII is a place in the font's encoding, not the letter the text shows.
                     lc => lc
                         .filter(|&lc| lc > 0 && (lc < 128 || patterns || engine.has_unicode_math()))
                         .and_then(crate::engine::tex::char_of)
@@ -58,7 +53,6 @@ impl Machine<'_> {
                 (Some(out), Some(c)) => out.push(c),
                 _ => out = None,
             }
-            // What a command left standing reads after it is not known.
             let reads = |sym| !matches!(self.env.meaning(sym), Meaning::Register(RegKind::Char, _));
             if t.is_cat(Catcode::Active) || t.cs().is_some_and(reads) {
                 out = None;
@@ -71,7 +65,7 @@ impl Machine<'_> {
         }
     }
 
-    /// `\language` as § 934 reads it: 0 outside 1..255 (LuaTeX: 1..16383), `None` if unknown.
+    /// tex.web § 934
     fn hyph_language(&mut self) -> Option<i64> {
         let sym = self.intern("language");
         let most = if self.out.plugins.engine.has_luatex() { 16383 } else { 255 };
@@ -81,7 +75,6 @@ impl Machine<'_> {
         }
     }
 
-    /// What a paragraph that began here is hyphenated by.
     pub(crate) fn hyph_state(&mut self) -> Option<Language> {
         let lang = self.hyph_language()? as u16;
         let [left, right] = self.hyphen_mins().map(|m| (m.lo == m.hi).then_some(m.lo as u16));
@@ -89,11 +82,8 @@ impl Machine<'_> {
         Some(([lang, left?, right?], capitals))
     }
 
-    /// A word of a paragraph begins. tex.web § 1034 `fix_language` puts a node before it where `\language` is another
-    /// than the last word's, and the breaker reads the nodes, not the parameters (§ 1376). LuaTeX's characters
-    /// carry all of it (manual, "Languages").
+    /// tex.web § 1034, tex.web § 1376
     pub(crate) fn word_language(&mut self) {
-        // Read in any case: a kept effect sets its words again in another paragraph.
         let (lang, all) = (self.hyph_language(), self.out.plugins.engine.has_luatex().then(|| self.hyph_state()));
         let Some(was) = self.natural.peek().as_ref().and_then(|n| n.para.language) else { return };
         let same = all.map_or(lang == Some(i64::from(was.0[0])), |all| all == Some(was));
@@ -102,16 +92,13 @@ impl Machine<'_> {
         }
     }
 
-    /// A paragraph ends (§ 891): marks the hyphenation points of its words in
-    /// [`crate::analysis::facts::Text::hyphens`], unless it is one line. Unknown text marks every gap.
-    /// Where the lines are known, the points the breaker did not take go to [`crate::analysis::facts::Text::passed`].
+    /// tex.web § 891
     pub(crate) fn mark_hyphens(&mut self, one_line: bool, language: Option<Language>) {
         let set = self.out.facts.text.at.len() as u32;
         let from = std::mem::replace(&mut self.out.facts.text.hyphenated, set) as usize;
         if one_line {
             return;
         }
-        // The paragraph's characters, read from the end: the text before it may be long.
         let text = &self.out.facts.text;
         let mut tail: Vec<char> = text.chars.chars().rev().take(text.at.len().saturating_sub(from)).collect();
         tail.reverse();
@@ -125,7 +112,6 @@ impl Machine<'_> {
         let tables = language.and_then(|l| self.hyph_tables(l));
         let arms = std::mem::take(&mut self.out.facts.text.arms);
         let mut marks = Vec::new();
-        // No command runs in between, so each character's code is read once.
         let mut codes = crate::fixed::HashMap::<char, Option<i64>>::default();
         let mut i = 0;
         while i < chars.len() {
@@ -142,8 +128,6 @@ impl Machine<'_> {
                 i += 1;
                 continue;
             }
-            // Arms of an undecided conditional each make a word of their own with the
-            // letters around. Letters under two conditionals make too many words: every gap.
             let of = |j: usize| {
                 let i = (from + start + j) as u32;
                 let at = arms.partition_point(|a| a.0 < i);
@@ -155,7 +139,7 @@ impl Machine<'_> {
                 word.fill(None);
             }
             let first = marks.len();
-            // Both arms of a test, and of an `\ifcase` each that sets a letter here and one that sets none (tex.web § 509).
+            // tex.web § 509
             let mut by: Vec<u32> = (0..word.len()).flat_map(of).map(|a| a.2).chain([0]).collect();
             if let Some(on) = one {
                 let name = self.out.graph.vertex(on).map(|v| v.name);
@@ -174,7 +158,7 @@ impl Machine<'_> {
             marks[first..].sort_unstable();
         }
         marks.dedup();
-        // Lines the breaker set (§ 903): the points it did not take set no hyphen.
+        // tex.web § 903
         let text = &mut *self.out.facts.text;
         let lines = &text.lines[text.lines.partition_point(|l| l.0 as usize <= from)..];
         if lines.last().is_some_and(|l| l.0 as usize == text.at.len()) && lines.iter().all(|l| l.1 != LineEnd::Unknown)
@@ -186,7 +170,7 @@ impl Machine<'_> {
         text.hyphens.extend(marks);
     }
 
-    /// § 1091 `norm_min`: `\lefthyphenmin` and `\righthyphenmin`, each the interval it lies in.
+    /// tex.web § 1091
     fn hyphen_mins(&mut self) -> [Num; 2] {
         ["lefthyphenmin", "righthyphenmin"].map(|name| {
             let sym = self.intern(name);
@@ -196,13 +180,11 @@ impl Machine<'_> {
         })
     }
 
-    /// The language's patterns and exceptions, `None` if unknown.
     pub(crate) fn hyph_tables(&mut self, language: Language) -> Option<HyphTables> {
         let lang = (!self.engine_value_set("hyph.lost")).then_some(i64::from(language.0[0]))?;
         Some((self.parsed_patterns(lang)?, self.exceptions(lang)?))
     }
 
-    /// The language's patterns, parsed once per stored text.
     fn parsed_patterns(&mut self, lang: i64) -> Option<Rc<Patterns>> {
         let text = self.hyph_text(&format!("patterns.{lang}"))?;
         if let Some((t, p)) = &self.hyph_cache
@@ -215,7 +197,6 @@ impl Machine<'_> {
         Some(patterns)
     }
 
-    /// The language's `\hyphenation` words, each with its marked gaps.
     fn exceptions(&mut self, lang: i64) -> Option<Exceptions> {
         Some(parse_exceptions(&self.hyph_text(&format!("hyphenation.{lang}"))?))
     }
@@ -230,7 +211,6 @@ impl Machine<'_> {
         self.env.get(sym).is_some()
     }
 
-    /// A stored text, empty if never set, `None` if unknown.
     fn hyph_text(&mut self, key: &str) -> Option<Rc<str>> {
         match self.engine_value(key) {
             Value::Chars(t) => Some(t),

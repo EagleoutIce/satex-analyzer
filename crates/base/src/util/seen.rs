@@ -6,7 +6,6 @@ use std::cell::{Cell, RefCell};
 
 use crate::fixed::HashSet;
 
-/// Parts of a run, a bit each.
 pub type Parts = u32;
 
 pub const TEXT: Parts = 1;
@@ -26,27 +25,17 @@ pub const ENV: Parts = 1 << 13;
 pub const STEPS: Parts = 1 << 14;
 pub const BUILD: Parts = 1 << 15;
 pub const EDGES: Parts = 1 << 16;
-/// All the names met.
 pub const NAMES: Parts = 1 << 17;
-/// That a name is one of those met.
 pub const NAMES_HELD: Parts = 1 << 18;
-/// Which fonts characters are set in.
 pub const FONTS_SET: Parts = 1 << 19;
-/// What the run defined, and what each definition's site holds.
 pub const DEFINITIONS: Parts = 1 << 20;
-/// Which macro calls which.
 pub const CALLS: Parts = 1 << 21;
-/// Where groups, conditionals, paragraphs and `\makeatletter` begin and end.
 pub const GROUPS: Parts = 1 << 22;
-/// The errors raised, and what the run says of itself.
 pub const DIAGNOSTICS: Parts = 1 << 23;
-/// Which names each load read and wrote: served from a cache, a load notes others than read.
 pub const FOOTPRINTS: Parts = 1 << 24;
-/// No part, but what no later run is alike in: an answer the run keeps from another ask, whose reads that ask noted, or
-/// one a limit cut.
+/// Never cleared: an answer kept from another ask, or cut by a limit, is alike in no later run.
 pub const OPEN: Parts = 1 << 31;
 
-/// The names of the parts, for `-vv`.
 pub fn names(parts: Parts) -> String {
     const WORDS: [&str; 25] = [
         "text",
@@ -85,12 +74,10 @@ thread_local! {
     static MISSED: RefCell<Option<HashSet<Box<str>>>> = const { RefCell::new(None) };
 }
 
-/// `parts` were read.
 pub fn note(parts: Parts) {
     NOTED.set(NOTED.get() | parts);
 }
 
-/// `name` was asked for and is none the run met.
 pub fn missed(name: &str) {
     MISSED.with_borrow_mut(|missed| {
         if let Some(missed) = missed.as_mut().filter(|missed| !missed.contains(name)) {
@@ -99,7 +86,6 @@ pub fn missed(name: &str) {
     });
 }
 
-/// A machine made for one answer: past the start it is given, what it reads is its own. Only [`OPEN`] stays noted.
 pub fn own<T>(run: impl FnOnce() -> T) -> T {
     struct Around(Parts, Option<HashSet<Box<str>>>);
     impl Drop for Around {
@@ -112,17 +98,14 @@ pub fn own<T>(run: impl FnOnce() -> T) -> T {
     run()
 }
 
-/// Whether the names missed are kept from now on.
 pub fn noting(on: bool) {
     MISSED.set(on.then(HashSet::default));
 }
 
-/// The parts read and the names missed since the last call.
 pub fn noted() -> (Parts, HashSet<Box<str>>) {
     (NOTED.take(), MISSED.with_borrow_mut(|missed| missed.as_mut().map(std::mem::take)).unwrap_or_default())
 }
 
-/// `run`, and the parts it read and names it missed, noted apart: whoever takes its answer notes them.
 pub fn apart<T>(run: impl FnOnce() -> T) -> (T, Parts, HashSet<Box<str>>) {
     let around = (NOTED.take(), MISSED.replace(Some(HashSet::default())));
     let answer = run();
@@ -130,7 +113,6 @@ pub fn apart<T>(run: impl FnOnce() -> T) -> (T, Parts, HashSet<Box<str>>) {
     (answer, parts, MISSED.replace(around.1).unwrap_or_default())
 }
 
-/// `T`, the `PARTS` of a run: reading it notes them, writing it does not.
 #[derive(Clone, Default, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(transparent)]
 pub struct Seen<T, const PARTS: Parts>(T);
@@ -150,7 +132,6 @@ impl<T, const PARTS: Parts> std::ops::DerefMut for Seen<T, PARTS> {
 }
 
 impl<T, const PARTS: Parts> Seen<T, PARTS> {
-    /// For an answer that notes a part of its own.
     pub fn unnoted(&self) -> &T {
         &self.0
     }
@@ -182,7 +163,6 @@ where
     }
 }
 
-/// [`crate::fixed::flat`] for a [`Seen`] list.
 pub mod flat {
     use super::{Parts, Seen};
     use crate::fixed::Chunked;

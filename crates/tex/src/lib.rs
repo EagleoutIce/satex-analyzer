@@ -17,5 +17,4 @@ pub mod project;
 pub mod text;
 pub mod tlver;
 
-/// The digest of this crate's source, in the name of a cache that only this crate makes.
 pub const GUARD: &str = env!("SATEX_TEX_GUARD");

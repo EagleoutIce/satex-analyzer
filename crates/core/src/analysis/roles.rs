@@ -1,11 +1,5 @@
-//! What a command's arguments are: the label, key, file or [`Ty`] each one
-//! holds. Completion and signatures ask this. Three sources, in order:
-//! - the run's evidence: the calls that made an occurrence or a load, and
-//!   the scanned tokens, matched to the braced argument holding their key;
-//! - the flow through the project's macro bodies: an argument handed on,
-//!   behind a literal prefix or not, to a role-bearing argument has it too;
-//! - a seed of kernel and package conventions, for commands the project
-//!   does not redefine.
+//! What a command's arguments are (label, key, file or [`Ty`]), for completion and signatures: from the run's evidence,
+//! then from the flow through project macros, then from a seed of conventions.
 
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, OccKind};
@@ -13,7 +7,6 @@ use crate::engine::tex::{Catcode, MacroDef, ParamItem, RegKind, Sym, Tok, Token,
 pub use satex_tex::analysis::roles::*;
 use std::rc::Rc;
 
-/// What one argument is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RoleKind {
     Occ(OccKind),
@@ -22,8 +15,6 @@ pub enum RoleKind {
 }
 
 impl RoleKind {
-    /// The type the role gives its argument: a key is a key, what a tool
-    /// or load reads as a file is a file of the kind it reads.
     pub fn ty(self) -> Ty {
         use FileKind as F;
         match self {
@@ -35,9 +26,7 @@ impl RoleKind {
             RoleKind::Occ(OccKind::BeginEnvironment | OccKind::EndEnvironment) => Ty::Key(KeyKind::Environment),
             RoleKind::Occ(OccKind::Key | OccKind::KeyUse) => Ty::Key(KeyKind::Declared),
             RoleKind::Occ(OccKind::Entry) => Ty::Key(KeyKind::Entry),
-            // What a tool's input line or a message carries says nothing of the argument's kind.
             RoleKind::Occ(OccKind::Write | OccKind::Message) => Ty::Bottom,
-            // A title moved to the contents and headers is text, not a name.
             RoleKind::Occ(OccKind::Section | OccKind::Contents) => Ty::Text,
             RoleKind::Occ(_) => Ty::Key(KeyKind::Any),
             RoleKind::Load(LoadKind::Class) => Ty::File(F::Cls),
@@ -60,7 +49,6 @@ impl std::fmt::Display for RoleKind {
 }
 
 impl std::fmt::Display for Role {
-    /// `#1 ref`, or with the text a wrapper puts before it, `#1 ref after sec:`.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "#{} {}", self.arg + 1, self.kind)?;
         if !self.prefix.is_empty() {
@@ -73,10 +61,6 @@ impl std::fmt::Display for Role {
     }
 }
 
-/// Argument `arg` (counting braced arguments from 0) of a command is a
-/// `kind`; its key is `prefix`, then what the argument holds (an item of
-/// it, for a list), then `suffix`: `\usetikzlibrary{calc}` loads
-/// `tikzlibrarycalc.code.tex`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Role {
     pub arg: usize,
@@ -86,7 +70,6 @@ pub struct Role {
 }
 
 impl Role {
-    /// The type it gives its argument: a package the code names behind a prefix is a theme.
     pub fn ty(&self) -> Ty {
         match self.kind {
             RoleKind::Load(LoadKind::Package) if !self.prefix.is_empty() => Ty::File(FileKind::Theme),
@@ -95,17 +78,12 @@ impl Role {
     }
 }
 
-/// How deep the flow follows macros calling macros.
 const DEPTH: usize = 6;
 
-/// The roles of `cmd`'s arguments.
 pub fn roles(analysis: &Analysis, cmd: &str) -> Vec<Role> {
     roles_typed(analysis, sources(analysis), cmd)
 }
 
-/// [`roles`] for a command the run never saw name anything: what one probe
-/// call shows, once per command and analysis, for the argument at the cursor
-/// only (never lists, see [`roles`]).
 pub fn roles_probed(analysis: &Analysis, cmd: &str) -> Vec<Role> {
     let names = |r: &Role| match r.kind {
         RoleKind::Occ(_) | RoleKind::Load(_) => true,
@@ -117,12 +95,9 @@ pub fn roles_probed(analysis: &Analysis, cmd: &str) -> Vec<Role> {
     }
     let probed =
         analysis.interner.lookup(cmd).map(|s| crate::analysis::probe::argument_roles(analysis, s)).unwrap_or_default();
-    // what the probe found stands for the conventions' guess, the typed roles stay
     seen.into_iter().filter(|r| !names(r)).chain(probed).collect()
 }
 
-/// The types the run read in `cmd`'s `[…]` arguments, by their place
-/// among those, joined per place.
 pub fn optional_types(analysis: &Analysis, cmd: &str) -> Vec<(usize, Ty)> {
     let mut out: Vec<(usize, Ty)> = Vec::new();
     for (arg, ty, _) in sources(analysis).typed_in(cmd).filter(|(.., optional)| *optional) {
@@ -131,7 +106,6 @@ pub fn optional_types(analysis: &Analysis, cmd: &str) -> Vec<(usize, Ty)> {
     out
 }
 
-/// Joins `ty` into `arg`'s type in `types`, or adds it.
 fn join_at(types: &mut Vec<(usize, Ty)>, arg: usize, ty: Ty) {
     match types.iter_mut().find(|(a, _)| *a == arg) {
         Some((_, t)) => *t = t.join(ty),
@@ -141,14 +115,12 @@ fn join_at(types: &mut Vec<(usize, Ty)>, arg: usize, ty: Ty) {
 
 fn roles_typed(analysis: &Analysis, sources: &Sources, cmd: &str) -> Vec<Role> {
     let mut out = roles_at(analysis, sources, cmd, 0);
-    // A defining argument is no use of its key, even when the run reads it back.
     let defines = |arg: usize, out: &[Role]| {
         out.iter()
             .any(|r| r.arg == arg && matches!(r.kind, RoleKind::Occ(OccKind::Label | OccKind::BibItem | OccKind::Key)))
     };
     let all = out.clone();
     out.retain(|r| !(matches!(r.kind, RoleKind::Occ(OccKind::Ref | OccKind::KeyUse)) && defines(r.arg, &all)));
-    // Types an argument was seen to take join to one.
     let mut joined: Vec<Role> = Vec::new();
     for r in out.iter().filter(|r| matches!(r.kind, RoleKind::Type(_))) {
         match joined.iter_mut().find(|j| j.arg == r.arg) {
@@ -157,10 +129,8 @@ fn roles_typed(analysis: &Analysis, sources: &Sources, cmd: &str) -> Vec<Role> {
         }
     }
     out.retain(|r| !matches!(r.kind, RoleKind::Type(_)));
-    // What the body does with an argument no use typed.
     let body = analysis.interner.lookup(cmd).and_then(|s| analysis.env.meaning(s).as_macro().cloned());
     let (statics, pairs) = body.map(|m| assigned(analysis, &m.replacement_text)).unwrap_or_default();
-    // The value of a register a use named is of that register's kind.
     for (reg, value) in pairs {
         let named = joined.iter().find(|j| j.arg == reg).map(|j| j.kind.ty());
         if let Some(Ty::Reg(kind)) = named
@@ -186,16 +156,12 @@ fn roles_typed(analysis: &Analysis, sources: &Sources, cmd: &str) -> Vec<Role> {
     out
 }
 
-/// The type of each argument `roles` names: what TeX read it as, else
-/// what its other roles make it (a key, a file). Sorted by argument.
 pub fn arg_types(roles: &[Role]) -> Vec<(usize, Ty)> {
-    // A bare name takes its type from its uses, a key read as a file included.
     let read = |r: &&Role| {
         let others = |f: &dyn Fn(&Role) -> bool| roles.iter().any(|o| o.arg == r.arg && f(o));
         let file = |o: &Role| !matches!(o.kind, RoleKind::Type(_)) && matches!(o.ty(), Ty::File(_));
         match r.kind {
             RoleKind::Type(t) => t != Ty::Name || !others(&|o| !matches!(o.kind, RoleKind::Type(_))),
-            // a key some call declared is of the kind another read of it names (`\\begin{mybox}` reads `\\mybox`)
             _ if r.ty() == Ty::Key(KeyKind::Declared)
                 && others(&|o| matches!(o.ty(), Ty::Key(k) if k != KeyKind::Declared && k != KeyKind::Any)) =>
             {
@@ -208,20 +174,15 @@ pub fn arg_types(roles: &[Role]) -> Vec<(usize, Ty)> {
     for r in roles.iter().filter(read) {
         join_at(&mut out, r.arg, r.ty());
     }
-    // a message or a tool's line naming the argument types nothing
     out.retain(|(_, t)| *t != Ty::Bottom);
     out.sort_by_key(|(arg, _)| *arg);
     out
 }
 
-/// Each parameter with its type.
 type ParamTypes = Vec<(usize, Ty)>;
 
-/// Per command, the arguments its typed tokens stand in, in the run's order: the place among
-/// the braced ones, or among the `[…]` ones when the last is `true`.
 type Typed = crate::fixed::HashMap<String, Vec<(usize, Ty, bool)>>;
 
-/// A file's text and where its lines start.
 fn lined_text(analysis: &Analysis, file: crate::engine::tex::FileId) -> Option<(String, Vec<usize>)> {
     let path = &analysis.files.get(usize::from(file))?.path;
     let text = crate::project::overlay::read_to_string(std::path::Path::new(path)).ok()?;
@@ -229,19 +190,12 @@ fn lined_text(analysis: &Analysis, file: crate::engine::tex::FileId) -> Option<(
     Some((text, starts))
 }
 
-/// The run's typed tokens ([`crate::analysis::facts::Facts::types`]), each matched to
-/// the braced argument of the command its source text stands in. A
-/// definition's body is no argument (`\def\x{…}`), and a name the run
-/// left a register or constant is no command (`\setlength\x{…}`).
 fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
-    // Each file's text and where its lines start.
     let mut texts: crate::fixed::HashMap<crate::engine::tex::FileId, Option<(String, Vec<usize>)>> = Default::default();
-    // Asked once per file, not per definition: a path walk and a file test each.
     let own: Vec<bool> =
         (0..analysis.files.len()).map(|f| analysis.project_file(f as crate::engine::tex::FileId)).collect();
     let own = |f: crate::engine::tex::FileId| own.get(usize::from(f)).copied().unwrap_or(false);
     let defs = || analysis.facts.defs.iter().filter(|d| own(d.span.file));
-    // a stored counter name is a name, not code (`\def\alias@ctr@new{old}`)
     let name = |at: &crate::engine::tex::Span| matches!(analysis.facts.types.get(at), Some(Ty::Named(_)));
     let start = |d: &crate::analysis::facts::Definition| {
         d.mac.as_ref()?.replacement_text.first().map(|t| t.span).filter(|at| !name(at))
@@ -258,7 +212,6 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
     };
     let bodies: crate::fixed::HashSet<(crate::engine::tex::FileId, usize)> =
         bodies.iter().filter_map(|at| Some((at.file, source(*at)?.1))).collect();
-    // Where a definition names what it defines (`\newcommand\x[2]{…}`): the arguments behind that name are the definer's.
     let named: crate::fixed::HashSet<(crate::engine::tex::FileId, usize)> = defs()
         .filter_map(|d| {
             let (text, byte) = source(d.span)?;
@@ -268,8 +221,6 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
         .collect();
     let calls = |file, text: &str, cmd: &str| !named.contains(&(file, cmd.as_ptr().addr() - text.as_ptr().addr() - 1));
     let mut out = Typed::default();
-    // A body that stands in another command's argument makes that argument
-    // a body (`\newcommand{\x}{…}`); `\def\x{…}` names no other command.
     for d in defs() {
         let Some(at) = start(d) else { continue };
         let Some((text, byte)) = source(at) else { continue };
@@ -278,14 +229,12 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
             continue;
         }
         let name = analysis.interner.name(d.name);
-        // A robust command's body stands under its own name with a space (`\\rob `).
         if cmd != name && name.strip_suffix(' ') != Some(cmd) && analysis.defined(cmd) {
             out.entry(cmd.to_string()).or_default().push((arg, Ty::Body, optional));
         }
     }
     let mut values = Vec::new();
     let mut scanned = Vec::new();
-    // in span order: the table's own order is its hash's
     let mut typed: Vec<_> = analysis.facts.types.iter().collect();
     typed.sort_unstable_by_key(|(at, _)| **at);
     for (at, ty) in typed {
@@ -297,7 +246,6 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
         if !calls(at.file, text, cmd) {
             continue;
         }
-        // an environment's arguments are its command's: `\begin{minted}{python}` is `\minted{python}`
         let (cmd, arg) = match environment(text, cmd) {
             Some(env) if optional => (env, arg),
             Some(env) if arg > 0 => (env, arg - 1),
@@ -321,8 +269,6 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
     (out, values, scanned)
 }
 
-/// Where an argument TeX scanned a number or length from stands: the brace group opening at byte `open` of `text`,
-/// per line, as file, line and the columns it covers. What the scan left over (`,2-2` of `\\cline{1-1,2-2}`) is data too.
 fn group_columns(text: &str, lines: &[usize], file: crate::engine::tex::FileId, open: usize) -> Vec<Scanned> {
     let b = text.as_bytes();
     let (mut depth, mut close) = (0, text.len());
@@ -330,7 +276,6 @@ fn group_columns(text: &str, lines: &[usize], file: crate::engine::tex::FileId, 
         match c {
             b'{' if i == 0 || b[i - 1] != b'\\' => depth += 1,
             b'}' if b[i - 1] != b'\\' => depth -= 1,
-            // an argument does not span a paragraph
             b'\n' if b.get(i + 1) == Some(&b'\n') => return Vec::new(),
             _ => {}
         }
@@ -352,11 +297,8 @@ fn group_columns(text: &str, lines: &[usize], file: crate::engine::tex::FileId, 
         .collect()
 }
 
-/// A column range of one line: file, line, first column, column after the last.
 pub type Scanned = (crate::engine::tex::FileId, u32, u32, u32);
 
-/// The key whose value in a key list holds byte `at` of `text` (`language={[LaTeX]TeX}`): the
-/// name before the `=` its item opens with.
 pub fn value_key(text: &str, at: usize) -> Option<&str> {
     let b = text.as_bytes();
     let mut depth = 0i32;
@@ -364,7 +306,6 @@ pub fn value_key(text: &str, at: usize) -> Option<&str> {
         match b[i] {
             b'}' | b']' => depth += 1,
             b'{' | b'[' if depth > 0 => depth -= 1,
-            // the value's own braces
             b'{' | b'[' if text[..i].trim_end().ends_with('=') => {}
             b'=' if depth == 0 => {
                 let lead = text[..i].trim_end();
@@ -383,25 +324,16 @@ pub fn value_key(text: &str, at: usize) -> Option<&str> {
     None
 }
 
-/// The type the run read a value of `key` in a key list as, joined over the values: only a kind of
-/// key, which names what the value is.
 pub fn value_type(analysis: &Analysis, key: &str) -> Option<Ty> {
     let named = |t: &Ty| matches!(t, Ty::Key(k) if !matches!(k, KeyKind::Option | KeyKind::Pgf | KeyKind::Any));
     let seen = sources(analysis).values.iter().filter(|(k, t)| k == key && named(t)).map(|(_, t)| *t);
-    // the conventions (an editor seed) where the run read none: listings' language keys
     let seed = matches!(key, "language" | "alsolanguage" | "defaultdialect").then_some(Ty::Key(KeyKind::Language));
     seen.reduce(Ty::join).filter(named).or(seed)
 }
 
-/// The command whose argument holds byte `at` of `text`: its name, the
-/// argument's place among those of its kind (braced, or `[…]` when the
-/// last is `true`) and where it opens. It looks back no further than the
-/// paragraph: an argument that spans one is rare, and so is not worth a
-/// scan of the whole file per token.
 fn enclosing_call(text: &str, at: usize) -> Option<(&str, usize, usize, bool)> {
     let b = text.as_bytes();
     let back = |i: usize| i.checked_sub(1).filter(|j| !(b[*j] == b'\n' && b.get(j + 1) == Some(&b'\n')));
-    // Out to the group `at` stands in: braces nest, a `[` counts outside them.
     let (mut i, mut depth, mut bracket) = (at, 0, 0);
     loop {
         i = back(i)?;
@@ -416,7 +348,6 @@ fn enclosing_call(text: &str, at: usize) -> Option<(&str, usize, usize, bool)> {
         }
     }
     let (open, optional) = (i, b[i] == b'[');
-    // The groups before it, back to the command's name.
     let mut arg = 0;
     loop {
         while back(i).is_some_and(|j| b[j].is_ascii_whitespace()) {
@@ -461,10 +392,6 @@ fn roles_at(analysis: &Analysis, sources: &Sources, cmd: &str, depth: usize) -> 
     {
         out.extend(flow(analysis, sources, body, depth));
     }
-    // A command the project defines anew is what its body says; the
-    // conventions stand in only where the run saw nothing of it. Names the
-    // call builds from the argument (TeX Live 2019's `\ver@x.sty` for a
-    // missing `x`) say nothing of what it is.
     let decides = |r: &Role| match r.kind {
         RoleKind::Occ(k) => !matches!(k, OccKind::Key | OccKind::KeyUse),
         RoleKind::Load(_) => true,
@@ -476,18 +403,12 @@ fn roles_at(analysis: &Analysis, sources: &Sources, cmd: &str, depth: usize) -> 
     out
 }
 
-/// What the roles read of the run's sources, once per analysis: the typed tokens, the calls that made an occurrence
-/// or a load, and the project's macros. Each is found by its command: a list asks the roles of hundreds of names.
 #[derive(Clone, Default)]
 pub struct Sources {
     typed: Typed,
-    /// Each key whose value in a key list the run typed, with the type.
     values: Vec<(String, Ty)>,
-    /// Only for [`evidence`]: most runs ask no role of a command the run left open.
     calls: crate::project::told::Told<Calls>,
-    /// The arguments TeX scanned a number or length from ([`group_columns`]).
     scanned: Vec<Scanned>,
-    /// The last macro definition of each name in the project's files, by its place in `facts.defs`.
     bodies: crate::project::told::Told<crate::fixed::HashMap<crate::engine::tex::Sym, usize>>,
 }
 
@@ -497,23 +418,17 @@ impl Sources {
     }
 }
 
-/// Each occurrence and load, and the files their calls stand in, once: a line of a thousand occurrences is held
-/// once, not by each of them.
 #[derive(Clone, Default)]
 struct Calls {
     texts: Vec<String>,
     calls: Vec<Call>,
-    /// The calls whose lines start with each [`name_run`], in order.
     named: crate::fixed::HashMap<String, Vec<usize>>,
 }
 
-/// The letters and `@` a name starts with: [`call_arguments`] takes a line for a command only where both agree in it.
 fn name_run(name: &str) -> &str {
     &name[..name.find(|c: char| !c.is_ascii_alphabetic() && c != '@').unwrap_or(name.len())]
 }
 
-/// An occurrence or a load: its key and kind, and the line from the `\` of
-/// the call that made it on, then from its own place on: the text and where in it.
 #[derive(Clone)]
 struct Call {
     lines: Vec<(usize, std::ops::Range<usize>)>,
@@ -521,7 +436,6 @@ struct Call {
     kind: RoleKind,
 }
 
-/// The source columns of the arguments TeX scanned a number or length from, which hold data, not prose.
 pub fn scanned_arguments(analysis: &Analysis) -> &[Scanned] {
     &sources(analysis).scanned
 }
@@ -533,15 +447,12 @@ fn sources(analysis: &Analysis) -> &Sources {
     })
 }
 
-/// Each occurrence and load, with the rest of the lines where a call may
-/// stand: each file read once.
 fn calls(analysis: &Analysis) -> Calls {
     let occurrences = analysis
         .facts
         .occurrences
         .iter()
         .map(|o| (o.call.map_or(o.span, |c| c.1), Some(o.span), o.key.as_str(), RoleKind::Occ(o.kind)));
-    // a name the call formed xcolor's `\color@⟨name⟩` of is a color's, whatever relation also keys it
     let colors = (analysis.facts.color_uses.iter())
         .filter_map(|u| Some((u.call?, None, u.name.as_str(), RoleKind::Type(Ty::Key(KeyKind::Color)))));
     let loads =
@@ -557,8 +468,6 @@ fn calls(analysis: &Analysis) -> Calls {
                 Some(texts.len() - 1)
             }))?;
             let (text, starts) = &texts[file];
-            // A value written later (biblatex's `.bcf`, at the start of the
-            // document) stands where the document's call gave it.
             let rest = |at: crate::engine::tex::Span| {
                 let start = *starts.get(usize::try_from(at.line).ok()?.checked_sub(1)?)?;
                 let line = text[start..].lines().next()?;
@@ -582,27 +491,22 @@ fn calls(analysis: &Analysis) -> Calls {
     Calls { texts: texts.into_iter().map(|(text, _)| text).collect(), calls, named }
 }
 
-/// The roles the run saw `cmd`'s calls take: each occurrence or load made
-/// by a call of `cmd`, at the braced argument that held its key.
 fn evidence(analysis: &Analysis, sources: &Sources, cmd: &str) -> Vec<Role> {
     let calls = sources.calls.get_or_init(|| calls(analysis));
     let named = calls.named.get(name_run(cmd)).into_iter().flatten();
     named.filter_map(|&i| held_role(&calls.texts, &calls.calls[i], cmd)).collect()
 }
 
-/// The role of the argument that held the key of `call`, if that is a call of `cmd`.
 fn held_role(texts: &[String], Call { lines, key, kind }: &Call, cmd: &str) -> Option<Role> {
     let (arg, prefix, suffix) = lines.iter().find_map(|(text, line)| {
         call_arguments(&texts[*text][line.clone()], cmd)?.iter().enumerate().find_map(|(i, held)| {
             if let Some(prefix) = key.strip_suffix(held.as_str()).filter(|_| !held.is_empty()) {
                 return Some((i, prefix.to_string(), String::new()));
             }
-            // TeX adds the `.tex` of `\input` itself (tex.web § 530): the argument is the whole name
+            // tex.web § 530: the loaded name may have gained a `.tex` the argument leaves out.
             if matches!(kind, RoleKind::Load(_)) && key.strip_suffix(".tex") == Some(held.as_str()) {
                 return Some((i, String::new(), String::new()));
             }
-            // A load per item of a list (`\usetikzlibrary{calc,arrows}`), its
-            // name the item between a fixed prefix and suffix.
             let item = held.split(',').map(str::trim).filter(|t| !t.is_empty()).find(|t| key.contains(*t))?;
             let (prefix, suffix) = key.rsplit_once(item)?;
             (matches!(kind, RoleKind::Load(_)) && !(prefix.is_empty() && matches!(suffix, "" | ".tex")))
@@ -612,8 +516,6 @@ fn held_role(texts: &[String], Call { lines, key, kind }: &Call, cmd: &str) -> O
     Some(Role { arg, kind: *kind, prefix, suffix })
 }
 
-/// The braced arguments of a call of `cmd` that `line` starts with; `None`
-/// where it starts with none.
 fn call_arguments(line: &str, cmd: &str) -> Option<Vec<String>> {
     let rest = line.strip_prefix('\\')?.strip_prefix(cmd)?;
     if rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '@') {
@@ -622,7 +524,6 @@ fn call_arguments(line: &str, cmd: &str) -> Option<Vec<String>> {
     Some(braced_groups(rest.trim_start_matches('*')))
 }
 
-/// The `{…}` groups at the start of `text`, `[…]` ones skipped.
 pub fn braced_groups(text: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut rest = text.trim_start();
@@ -642,7 +543,6 @@ pub fn braced_groups(text: &str) -> Vec<String> {
     out
 }
 
-/// The body of the project's own definition of `cmd`, if it has one.
 fn project_body(analysis: &Analysis, sources: &Sources, cmd: &str) -> Option<std::rc::Rc<[Token]>> {
     let bodies = sources.bodies.get_or_init(|| {
         let defs = analysis.facts.defs.iter().enumerate();
@@ -652,8 +552,6 @@ fn project_body(analysis: &Analysis, sources: &Sources, cmd: &str) -> Option<std
     Some(analysis.facts.defs[*at].mac.as_ref()?.replacement_text.rc())
 }
 
-/// The roles a body gives its parameters: `#i` in a braced argument of a
-/// command with a role there, after literal characters or not.
 fn flow(analysis: &Analysis, sources: &Sources, body: &[Token], depth: usize) -> Vec<Role> {
     let mut out = Vec::new();
     for (at, t) in body.iter().enumerate() {
@@ -666,7 +564,6 @@ fn flow(analysis: &Analysis, sources: &Sources, body: &[Token], depth: usize) ->
         let known = roles_at(analysis, sources, callee, depth + 1);
         for (j, group) in groups.iter().enumerate() {
             let Some((i, prefix)) = param_after(analysis, group) else { continue };
-            // A type is the whole argument's, not of what follows a prefix.
             let whole = |r: &&Role| !matches!(r.kind, RoleKind::Type(_)) || prefix.is_empty() && r.prefix.is_empty();
             for r in known.iter().filter(|r| r.arg == j).filter(whole) {
                 out.push(Role {
@@ -681,14 +578,7 @@ fn flow(analysis: &Analysis, sources: &Sources, body: &[Token], depth: usize) ->
     out
 }
 
-/// The types a body's own assignments and scanners give its parameters
-/// (tex.web §§ 1224, 1057): `#i` after a register heading an assignment
-/// is its value, after `\penalty`, `\kern` or `\hskip` a number, dimen or
-/// glue; `#i` heading an assignment (after `\advance`, or with `\relax`
-/// ending the value) names a register and the `#j` after it is a
-/// quantity; `#i` in `\csname…\endcsname` is a name, and the `#j` after
-/// such a name heading an assignment a quantity.
-/// Also each register parameter with the parameter of its value.
+/// tex.web §§ 1224, 1057
 fn assigned(analysis: &Analysis, body: &[Token]) -> (ParamTypes, Vec<(usize, usize)>) {
     use crate::engine::builtins::{Primitive as P, Typeset};
     let toks: Vec<&Token> =
@@ -721,7 +611,6 @@ fn assigned(analysis: &Analysis, body: &[Token]) -> (ParamTypes, Vec<(usize, usi
             continue;
         }
         let Some(before) = k.checked_sub(1) else { continue };
-        // The operand before `#i`: a register, a parameter or a formed name.
         let head = match prim(before) {
             Some(P::Endcsname) => (0..before).rev().find(|&h| prim(h) == Some(P::Csname)),
             _ => Some(before),
@@ -737,8 +626,6 @@ fn assigned(analysis: &Analysis, body: &[Token]) -> (ParamTypes, Vec<(usize, usi
             _ if scans == Some(Typeset::Glue) => Some(Ty::Glue),
             _ if !head.is_some_and(starts) => None,
             (_, Some(Ty::Reg(kind)), _) => Some(Ty::Reg(kind).parent()).filter(|t| t.leq(Ty::Quantity)),
-            // Text then text (`#1#2`) is an assignment only where `\advance`
-            // heads it or `\relax` ends the value.
             _ if !(head.is_some_and(|h| h > 0 && matches!(prim(h - 1), Some(P::Arith(_))))
                 || prim(k + 1) == Some(P::Relax)) =>
             {
@@ -761,7 +648,6 @@ fn assigned(analysis: &Analysis, body: &[Token]) -> (ParamTypes, Vec<(usize, usi
     (joined, pairs)
 }
 
-/// The braced groups that follow a command in a body, `[…]` ones skipped.
 fn body_groups(tokens: &[Token]) -> Vec<&[Token]> {
     let mut out = Vec::new();
     let mut i = 0;
@@ -783,8 +669,6 @@ fn body_groups(tokens: &[Token]) -> Vec<&[Token]> {
     out
 }
 
-/// A group that is literal characters and then one parameter `#i`: the
-/// parameter (from 0) and the characters before it.
 fn param_after(analysis: &Analysis, group: &[Token]) -> Option<(usize, String)> {
     let (last, before) = group.split_last()?;
     let Tok::Param(n) = last.tok else { return None };
@@ -792,8 +676,6 @@ fn param_after(analysis: &Analysis, group: &[Token]) -> Option<(usize, String)> 
     before.iter().all(|t| matches!(t.tok, Tok::Chr(..))).then(|| (usize::from(n).saturating_sub(1), prefix))
 }
 
-/// Stopgap: a table of names for the kernel's and common packages' commands, saying where the first braced
-/// argument is a key or a name. Probing the call replaces it.
 fn seed(cmd: &str) -> Vec<Role> {
     use LoadKind as L;
     use OccKind as O;
@@ -813,7 +695,6 @@ fn seed(cmd: &str) -> Vec<Role> {
         "ref" | "eqref" | "pageref" | "autoref" | "nameref" | "cref" | "Cref" | "cpageref" | "Cpageref" | "vref"
         | "Vref" | "labelcref" | "subref" => first(RoleKind::Occ(O::Ref)),
         "cite" | "nocite" => first(RoleKind::Occ(O::Cite)),
-        // minted's lexer, which only Pygments reads
         "minted" | "mintinline" | "inputminted" | "newminted" | "newmint" | "newmintinline" | "newmintedfile" => {
             first(RoleKind::Type(Ty::Key(KeyKind::Language)))
         }
@@ -821,9 +702,6 @@ fn seed(cmd: &str) -> Vec<Role> {
     }
 }
 
-/// What a macro's expansion gives where TeX reads a quantity, as far as its
-/// body shows it: `\\the` or `\\number` of a register, a register or constant
-/// it stands for, or a number or dimension written out.
 pub fn yields(analysis: &Analysis, mac: &crate::engine::tex::MacroDef) -> Option<Ty> {
     use crate::engine::builtins::{Primitive as P, TextOf};
     let toks = &mac.replacement_text;
@@ -858,19 +736,12 @@ pub fn yields(analysis: &Analysis, mac: &crate::engine::tex::MacroDef) -> Option
     }
 }
 
-/// Whether `cmd` reads a release date from the text after it: its arguments
-/// flow, through calls reading past their body, to a macro splitting them at
-/// slashes (`\@ifl@t@r` via `\@parse@version`). Found from the bodies alone.
 pub fn takes_release(analysis: &Analysis, cmd: &str) -> bool {
     let Some(sym) = analysis.interner.lookup(cmd) else { return false };
     let bodies = Bodies(analysis);
-    // where the document writes it, any of its bodies may read the call
     bodies.all(sym).iter().any(|m| !body_date_slots(&bodies, m, DATE_DEPTH, &mut Default::default()).is_empty())
 }
 
-/// The macros as the preamble sees them: the format's meaning where it has
-/// one, since the run replaces what only the preamble may use
-/// (`\@onlypreamble`) with an error, else the run's.
 struct Bodies<'a>(&'a Analysis);
 
 impl Bodies<'_> {
@@ -879,8 +750,6 @@ impl Bodies<'_> {
         kernel.or_else(|| self.0.env.meaning(sym).as_macro().cloned())
     }
 
-    /// Every body the run gave `sym` besides: `\documentclass` lets
-    /// `\usepackage` be `\RequirePackage` for the preamble alone.
     fn all(&self, sym: Sym) -> Vec<Rc<MacroDef>> {
         let mut out: Vec<Rc<MacroDef>> = Vec::new();
         let defs = self.0.defs_of(sym);
@@ -898,15 +767,11 @@ impl Bodies<'_> {
     }
 }
 
-/// The date slots found per macro, with the depth left when found.
 type Known = crate::fixed::HashMap<Sym, (usize, Vec<usize>)>;
 
-/// How deep [`date_slots`] follows a body's calls.
 const DATE_DEPTH: usize = 9;
 
-/// The places among the arguments of `sym` its body reads as a date.
 fn date_slots(bodies: &Bodies<'_>, sym: Sym, depth: usize, known: &mut Known) -> Vec<usize> {
-    // a result found with less depth left may miss what this one finds
     if let Some((_, done)) = known.get(&sym).filter(|(d, _)| *d >= depth) {
         return done.clone();
     }
@@ -917,10 +782,6 @@ fn date_slots(bodies: &Bodies<'_>, sym: Sym, depth: usize, known: &mut Known) ->
     out
 }
 
-/// The places among the arguments of `mac` (counting those a tail call reads
-/// past its own parameters) its body reads as a date: one a macro splits at
-/// `/`, or one passed to a place that is itself such a date. A `\csname`
-/// forms a name, so no date.
 fn body_date_slots(bodies: &Bodies<'_>, mac: &MacroDef, depth: usize, known: &mut Known) -> Vec<usize> {
     use crate::engine::builtins::Primitive as P;
     if mac.parameter_text.items.iter().any(|i| matches!(i, ParamItem::Lit(Tok::Chr('/', _)))) {
@@ -949,7 +810,6 @@ fn body_date_slots(bodies: &Bodies<'_>, mac: &MacroDef, depth: usize, known: &mu
             }
         }
     }
-    // a call that ends the body reads the rest of its arguments from after this macro's own
     let arity = usize::from(mac.arity());
     let branch = toks.last().is_some_and(|t| bodies.is(t, P::Fi));
     for (c, supplied) in tails(bodies, &toks, branch) {
@@ -961,10 +821,6 @@ fn body_date_slots(bodies: &Bodies<'_>, mac: &MacroDef, depth: usize, known: &mu
     out
 }
 
-/// The calls in `toks` that read on past its end, each with how many
-/// arguments `toks` gives it: the last call, and the calls that end the
-/// arguments it is handed (`\@ifnextchar[{\a#1}{\a#1[]}` continues in
-/// `\a`). With `branch`, a call that ends a conditional's arm counts too.
 fn tails(bodies: &Bodies<'_>, toks: &[&Token], branch: bool) -> Vec<(Sym, usize)> {
     use crate::engine::builtins::Primitive as P;
     let mut out = Vec::new();
@@ -992,18 +848,13 @@ fn tails(bodies: &Bodies<'_>, toks: &[&Token], branch: bool) -> Vec<(Sym, usize)
     out
 }
 
-/// The first `n` arguments written after a call of `callee`, and where they
-/// end, matched against its parameter text (tex.web § 392): a delimited one
-/// runs to its delimiter, an undelimited one past the parameters is a group
-/// without its braces, a `\csname…\endcsname` or a single token. Fewer than
-/// `n` where the text ends first: the call reads on past it.
+/// tex.web § 392
 fn call_args<'a>(bodies: &Bodies<'_>, toks: &[&'a Token], callee: &MacroDef, n: usize) -> (Vec<Vec<&'a Token>>, usize) {
     use crate::engine::builtins::Primitive as P;
     let items = &callee.parameter_text.items;
     let mut out = Vec::new();
     let mut i = 0;
     let mut j = 0;
-    // one balanced item from `i`: a group, a `\csname…\endcsname` or a token
     let item = |i: usize| -> usize {
         let mut e = i;
         let mut depth = 0i32;
@@ -1075,17 +926,12 @@ fn call_args<'a>(bodies: &Bodies<'_>, toks: &[&'a Token], callee: &MacroDef, n: 
 mod tests {
     use super::*;
 
-    /// Bug pinned: the key was cut one byte after a character of several, within it, and the run stopped.
     #[test]
     fn a_key_after_a_character_of_several_bytes() {
         assert_eq!(value_key("∅,a∅ key=v", 14), None);
         assert_eq!(value_key("∅,key=v", 8), Some("key"));
     }
 
-    /// What a command's arguments are is found by its name, not by a look through the whole run: a
-    /// completion list asks it of 300 names, each several times. Bug pinned: each asked name read every definition,
-    /// every typed token and every call of the run. The look by name says what the look through all says, for each name
-    /// the run knows, names with characters that are no letters too.
     #[test]
     fn a_name_finds_what_a_look_through_the_run_finds() {
         let dir = crate::util::TestDir::new("roles");
@@ -1097,7 +943,6 @@ mod tests {
         let mut cfg = crate::project::config::Config::default();
         (cfg.load.format, cfg.record_arguments) = (false, true);
         let main = dir.join("main.tex");
-        // a call's arguments are read off its file
         std::fs::write(&main, source).unwrap();
         let analysis = crate::analysis::machine::Machine::analyze(source, Some(&main), &cfg);
         let sources = sources(&analysis);
@@ -1114,7 +959,6 @@ mod tests {
             let body = body.and_then(|d| Some(d.mac.as_ref()?.replacement_text.rc()));
             assert_eq!(format!("{:?}", project_body(&analysis, sources, name)), format!("{body:?}"), "\\{name}");
             found += through.len();
-            // the source's own `\\catcode` calls only set up the characters INITEX has not
             if name != "catcode" {
                 looked += seen.named.get(name_run(name)).map_or(0, Vec::len);
             }

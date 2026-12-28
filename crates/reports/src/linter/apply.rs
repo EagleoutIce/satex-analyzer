@@ -14,31 +14,21 @@ use crate::linter::fix::{Applicability, Edit, Pos, Text};
 use crate::project::config::Config;
 use crate::queries::query::Record;
 
-/// Fix rounds at most. Fixes settle in two or three: a clashing option moved
-/// to the first load leaves a duplicate load the next round deletes. The cap
-/// stops fixes that undo each other.
 pub const MAX_ROUNDS: usize = 8;
-/// Rounds undone at most, each one analysis for nothing.
 const MAX_UNDONE: usize = 16;
 
-/// Why a safe fix was undone that [`read`] shows to change the page.
 pub const CHANGED: &str = "the page would read otherwise";
 
-/// One finding's fix, as its record carries it.
 #[derive(Clone)]
 struct Planned {
-    /// Errors (0), then correctness warnings, then other warnings, then the rest: the gravest goes alone.
     rank: u8,
     code: String,
     place: String,
     edits: Vec<Edit>,
-    /// It keeps what the page reads ([`Applicability::Safe`]).
     safe: bool,
-    /// What tells its finding from others ([`site`]).
     site: Site,
 }
 
-/// A finding's rule, message (its numbers aside: they move), file and place.
 type Site = (String, String, String, Pos);
 
 fn site(record: &Record) -> Site {
@@ -58,7 +48,6 @@ fn place(record: &Record) -> String {
     )
 }
 
-/// The fixes a run may apply: safe ones, and unsafe ones when asked for.
 pub fn applicable(record: &Record, unsafe_fixes: bool) -> bool {
     match record.get("applicability").and_then(Json::as_str).and_then(Applicability::parse) {
         Some(Applicability::Safe) => true,
@@ -90,7 +79,6 @@ fn planned(records: &[Record], unsafe_fixes: bool) -> Vec<Planned> {
             })
         })
         .collect();
-    // The gravest first, so that a style fix never holds back a correctness fix its edits overlap.
     out.sort_by(|a, b| {
         let key = |p: &Planned| (p.rank, p.edits[0].path.clone(), p.edits[0].start, p.edits[0].end, p.code.clone());
         key(a).cmp(&key(b))
@@ -98,7 +86,6 @@ fn planned(records: &[Record], unsafe_fixes: bool) -> Vec<Planned> {
     out
 }
 
-/// A fix left out: its edits overlap one applied before it, or applying it did not help.
 #[derive(Clone)]
 pub struct Skipped {
     pub code: String,
@@ -107,20 +94,16 @@ pub struct Skipped {
 }
 
 fn overlaps(a: &Edit, b: &Edit) -> bool {
-    // Two insertions at one place both go in, in fix order. The same one twice is one too many.
     let same_insertion = a.start == a.end && a == b;
     a.path == b.path && ((a.start < b.end && b.start < a.end) || same_insertion)
 }
 
-/// Two deletions side by side: what each leaves was judged with the other's text still there (`\foo\/\/bar`).
 fn meet(a: &Edit, b: &Edit) -> bool {
     let cuts = |e: &Edit| e.start < e.end && e.replacement.is_empty();
     a.path == b.path && cuts(a) && cuts(b) && (a.end == b.start || b.end == a.start)
 }
 
-/// Apply each fix whose edits overlap no earlier one, gravest first and then in order of where they
-/// start, so the result does not depend on rule order. `texts` holds every touched file's current text.
-/// Gives the fixes applied.
+/// Sorted so that the result does not depend on rule order.
 fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skipped: &mut Vec<Skipped>) -> Vec<Planned> {
     let mut taken: Vec<(Edit, String)> = Vec::new();
     let mut applied = Vec::new();
@@ -179,24 +162,18 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
     applied
 }
 
-/// What a run says of the document's text.
 #[derive(Clone)]
 pub struct Reading {
     pub found: Vec<Record>,
-    /// What its pages read: the characters set, a line per paragraph, one space for several.
     pub page: String,
-    /// TeX reaches the document's end.
     pub ends: bool,
-    /// The files its build left: where the next build starts.
     pub left: BuildPending,
 }
 
-/// The [`Reading`] of `analysis`.
 pub fn read(analysis: &Analysis) -> Reading {
     reading(analysis, crate::linter::lint(analysis))
 }
 
-/// [`read`] with the findings `found` of `analysis`.
 pub fn reading(analysis: &Analysis, found: Vec<Record>) -> Reading {
     let text = &analysis.facts.text;
     let (taken, mut pars) = (text.taken(), text.pars.iter().peekable());
@@ -217,8 +194,7 @@ pub fn reading(analysis: &Analysis, found: Vec<Record>) -> Reading {
     Reading { found, page, ends, left: BuildPending { files, runs, ..Default::default() } }
 }
 
-/// [`read`] of the document with `texts` in place of the files, on from the last round's states. The runs since
-/// `started` share one `limits.seconds`: `None` once it is spent.
+/// All runs since `started` share one `limits.seconds`: `None` once spent.
 fn analyze(
     main: &str,
     states: &mut Checkpoints<'_>,
@@ -245,7 +221,6 @@ fn analyze(
     (!cut).then_some(found)
 }
 
-/// Whether `after` holds an error or warning, by rule and message, that `before` lacks.
 fn new_errors(before: &[Record], after: &[Record]) -> bool {
     let key = |r: &Record| {
         let field = |k: &str| r.get(k).and_then(Json::as_str).unwrap_or_default().to_string();
@@ -259,7 +234,6 @@ fn errors(records: &[Record]) -> usize {
     records.iter().filter(|r| r.get("severity").and_then(Json::as_str) == Some("error")).count()
 }
 
-/// Where `at` of the file at `path` stands once `fixes` turned `old` into `new`: a range where one of them wrote there.
 fn moved(
     fixes: &[Planned],
     path: &str,
@@ -283,8 +257,6 @@ fn moved(
     new.pos(from)..=new.pos(to)
 }
 
-/// The errors of `after`, by rule and message, that stand where the finding of `fix`, the one fix made, stood, and
-/// that `before` lacks: what it put in place of its finding.
 fn swapped(before: &[Record], after: &[Record], fix: &Planned, texts: [&BTreeMap<String, String>; 2]) -> Vec<Site> {
     let place = moved(std::slice::from_ref(fix), &fix.site.2, fix.site.3, texts);
     let error = |r: &&Record| r.get("severity").and_then(Json::as_str) == Some("error");
@@ -293,8 +265,6 @@ fn swapped(before: &[Record], after: &[Record], fix: &Planned, texts: [&BTreeMap
     after.iter().filter(error).map(site).filter(here).collect()
 }
 
-/// Which of `fixes` left their finding standing: after them one of its kind is where it stood, or one of its rule in
-/// what it wrote over other text (a name written over again and again).
 fn outlived(after: &[Record], fixes: &[Planned], texts: [&BTreeMap<String, String>; 2]) -> Vec<bool> {
     let after: Vec<Site> = after.iter().map(site).collect();
     let stands = |fix: &Planned| {
@@ -310,7 +280,6 @@ fn outlived(after: &[Record], fixes: &[Planned], texts: [&BTreeMap<String, Strin
     fixes.iter().map(stands).collect()
 }
 
-/// What tells a fix undone once from others in later rounds: its rule, and each edit with the text of its line.
 type Identity = (String, Vec<(String, String, String)>);
 
 fn identity(fix: &Planned, texts: &BTreeMap<String, String>) -> Identity {
@@ -320,37 +289,28 @@ fn identity(fix: &Planned, texts: &BTreeMap<String, String>) -> Identity {
     (fix.code.clone(), edits.collect())
 }
 
-/// What fixing the document came to.
 pub struct Outcome {
-    /// Every file changed, with its text before and after.
     pub changed: BTreeMap<String, (String, String)>,
     pub applied: usize,
     pub rounds: usize,
     pub skipped: Vec<Skipped>,
-    /// The findings of the last analysis, of the fixed text.
     pub remaining: Vec<Record>,
-    /// Safe fixes, and all, the rounds left unapplied, those undone aside.
     pub open: [usize; 2],
 }
 
-/// How far [`fixpoint`] has come.
 #[derive(Clone)]
 struct State {
     texts: BTreeMap<String, String>,
-    /// All findings of `texts`.
     found: Vec<Record>,
-    /// What its pages read ([`read`]).
     page: String,
     ends: bool,
     applied: usize,
     rounds: usize,
     skipped: Vec<Skipped>,
-    /// The fixes left out, each with how many were applied before it and its place then.
     refused: BTreeMap<Identity, (usize, String)>,
 }
 
 impl State {
-    /// Leave `fix` out from here on, for `harm`.
     fn refuse(&mut self, fix: Planned, harm: &Harm) {
         self.refused.insert(identity(&fix, &self.texts), (self.applied, fix.place.clone()));
         let why = match harm {
@@ -374,7 +334,6 @@ impl State {
         !old.is_empty()
     }
 
-    /// Go back to where `trial` began, without its fix. A file first edited since keeps its original.
     fn roll_back(&mut self, trial: Trial, originals: &BTreeMap<String, String>) {
         let Trial { mut before, fix, .. } = trial;
         for (path, text) in originals {
@@ -389,7 +348,6 @@ impl State {
     }
 }
 
-/// Why a fix is undone, the gravest first.
 enum Harm {
     End,
     Errors(usize),
@@ -398,37 +356,21 @@ enum Harm {
     Stays,
 }
 
-/// An error's fix that brought others.
 struct Trial {
     before: State,
     fix: Planned,
-    /// Those that took its finding's place ([`swapped`]).
     swapped: Vec<Site>,
 }
 
 impl Trial {
-    /// Whether `now` still has what the fix brought.
     fn open(&self, now: &State) -> bool {
         let left = || now.found.iter().map(site).any(|s| self.swapped.iter().any(|w| (&w.0, &w.1) == (&s.0, &s.1)));
         errors(&now.found) > errors(&self.before.found) || !self.swapped.is_empty() && left()
     }
 }
 
-/// Fix and re-analyze until no fix applies, none changes anything, or
-/// [`MAX_ROUNDS`] is reached. `main` is the document as the analysis names it, `read` what [`read`] gives of it.
-/// `select` keeps those to fix.
-///
-/// A round stands only if each of its fixes removed its finding, the document has no more errors than before, still
-/// reaches its end, and, with safe fixes alone, the pages read the same ([`read`]).
-/// Else its text goes back and the fixes at fault are out, or, with none known, fewer of them go in together: each
-/// holds for the text before the round, not for the others' results (one deletes a `\label` another's `\ref` names).
-///
-/// An error can hide others: the `$` TeX inserts before a `\sum` in text also covers a `\frac` after it. So an error's
-/// fix that removed it stands on trial with more errors, or with another in its place, until later rounds remove them.
-/// If they do not, everything since goes back with it.
-///
-/// The runs of all rounds together take `limits.seconds` at most, as the run before them did: past it the round being
-/// tried goes back and the rest stays open.
+/// A round stands only if each fix removed its finding, adds no errors, still reaches the end and, for safe fixes
+/// alone, leaves the pages' text. An error's fix may stand on trial, as one error can hide others.
 pub fn fixpoint(
     main: &str,
     cfg: &Config,
@@ -512,7 +454,6 @@ pub fn fixpoint(
             now.texts = before.clone();
             undone += 1;
             let mut stays = stays.into_iter();
-            // With errors more, whose fault a finding left is stays open.
             let (out, kept): (Vec<Planned>, Vec<Planned>) =
                 done.drain(..).partition(|_| stays.next() == Some(true) && more == 0 || alone);
             let refuse = !out.is_empty();
@@ -566,9 +507,7 @@ pub fn write(outcome: &Outcome) -> Result<(), String> {
     Ok(())
 }
 
-/// Context lines around a change, as `diff -u` prints them.
 const CONTEXT: usize = 3;
-/// Beyond this many cells (64 MiB of `u32`) the line diff replaces the changed region whole.
 const MAX_TABLE: usize = 1 << 24;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -578,8 +517,6 @@ enum Op {
     Insert,
 }
 
-/// Shortest line edit script, by the longest common subsequence after the
-/// common prefix and suffix.
 fn script(a: &[&str], b: &[&str]) -> Vec<Op> {
     let prefix = a.iter().zip(b).take_while(|(x, y)| x == y).count();
     let suffix = a[prefix..].iter().rev().zip(b[prefix..].iter().rev()).take_while(|(x, y)| x == y).count();
@@ -628,9 +565,6 @@ fn push_line(out: &mut String, sign: char, line: &str) {
     }
 }
 
-/// `path` as one form names it, whether it exists or not: canonical, else its nearest existing ancestor canonical
-/// with the rest. A file not there yet and its directory then compare (Windows' `canonicalize` gives `\\?\D:\…`,
-/// `absolute` gives `D:\…`: a file below the working directory was named by its whole path).
 fn real(p: &Path) -> std::path::PathBuf {
     if let Ok(c) = p.canonicalize() {
         return c;
@@ -644,8 +578,6 @@ fn real(p: &Path) -> std::path::PathBuf {
     abs
 }
 
-/// A path as git writes it in a diff: on Windows `/` between parts, without the verbatim prefix `\\?\` (elsewhere a
-/// `\\` is part of a name).
 fn git_name(path: &str, windows: bool) -> String {
     if !windows {
         return path.to_string();
@@ -654,13 +586,11 @@ fn git_name(path: &str, windows: bool) -> String {
     path.strip_prefix("//?/").filter(|p| !p.starts_with("UNC/")).map_or(path.clone(), str::to_string)
 }
 
-/// `old` against `new` in unified format, as `diff -u` writes it.
 pub fn unified(path: &str, old: &str, new: &str) -> String {
     let a: Vec<&str> = old.split_inclusive('\n').collect();
     let b: Vec<&str> = new.split_inclusive('\n').collect();
     let ops = script(&a, &b);
-    // Named as git does: from the working directory, else as `git diff --no-index` names it.
-    // The file itself, however it was reached (`../chap/c1.tex` from `chap`, `./x.tex`): `patch` refuses a name with `..`.
+    // `patch` refuses a name with `..`, so names are resolved first.
     let file = real(Path::new(path));
     let here = std::env::current_dir().ok().and_then(|d| file.strip_prefix(real(&d)).ok().map(Path::to_path_buf));
     let shown = here
@@ -670,7 +600,6 @@ pub fn unified(path: &str, old: &str, new: &str) -> String {
         .map_or_else(|| path.to_string(), |p| git_name(p, cfg!(windows)));
     let shown = shown.trim_start_matches('/');
     let mut out = format!("--- a/{shown}\n+++ b/{shown}\n");
-    // Positions in `ops`, and the line of each file they start at.
     let mut at_a = Vec::with_capacity(ops.len() + 1);
     let mut at_b = Vec::with_capacity(ops.len() + 1);
     let (mut i, mut j) = (0, 0);
@@ -743,13 +672,11 @@ mod tests {
     fn unified_diff_names_a_file_as_git_does() {
         let here = std::env::current_dir().unwrap().join("x.tex");
         assert!(unified(here.to_str().unwrap(), "a\n", "b\n").starts_with("--- a/x.tex\n+++ b/x.tex\n"));
-        // outside it, the whole path, as `git diff --no-index` writes it (`a/D:/elsewhere/x.tex` on Windows)
         #[cfg(unix)]
         assert!(unified("/elsewhere/x.tex", "a\n", "b\n").starts_with("--- a/elsewhere/x.tex\n"));
         assert_eq!(git_name(r"\\?\D:\elsewhere\x.tex", true), "D:/elsewhere/x.tex");
         assert_eq!(git_name(r"chap\c1.tex", true), "chap/c1.tex");
         assert_eq!(git_name(r"odd\name.tex", false), r"odd\name.tex");
-        // An existing file reached through a detour has the same name: `patch -p1` refuses one with `..`.
         let dir = here.parent().unwrap();
         let detour = format!("{}/../{}/./Cargo.toml", dir.display(), dir.file_name().unwrap().display());
         assert!(unified(&detour, "a\n", "b\n").starts_with("--- a/Cargo.toml\n+++ b/Cargo.toml\n"), "{detour}");
@@ -761,8 +688,6 @@ mod tests {
         assert_eq!(diff, "--- a/x.tex\n+++ b/x.tex\n@@ -1,2 +1,1 @@\n a\n-b\n");
     }
 
-    /// A fix whose rule finds fault again with the very words it wrote has not settled its finding, whatever
-    /// the message says of them now. Pins a definer's new name written over the name it defines, eight rounds long.
     #[test]
     fn a_fix_its_rule_would_write_over_again_leaves_its_finding() {
         let at = |col: u32| Pos::new(1, col);
@@ -819,7 +744,6 @@ mod tests {
         assert_eq!(texts["virtual.tex"], "aXd+ef\n");
         assert_eq!(skipped.len(), 1);
         assert_eq!(skipped[0].code, "two");
-        // two deletions side by side wait for each other: the second is judged on the text the first leaves
         let fixes = vec![fix("one", edit(1, 2, "")), fix("two", edit(2, 3, ""))];
         assert_eq!(apply_round(&mut texts, fixes, &mut Vec::new()).len(), 1);
     }

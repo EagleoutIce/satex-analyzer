@@ -1,11 +1,3 @@
-//! "Store in a box": an environment of the body moves to the preamble as a saved
-//! box (`\newsavebox`, then `\sbox`, or `lrbox` when its `\begin` changed the
-//! catcode of a character TeX's initial catcodes make a command; or a minipage
-//! around a body read in vertical mode), and its place gets `\usebox`. Identical
-//! copies share one box. Refused where the content reads its position: a label,
-//! reference or citation the run met in it, or a command whose code reads a
-//! counter or a reference (`\c@…`, `\r@…`).
-
 use super::environment::pair;
 use super::{Cx, Hit, TypePlugin, rewrite, span};
 use crate::analysis::roles::{KeyKind, Ty};
@@ -61,9 +53,7 @@ impl TypePlugin for Savebox {
 struct Plan {
     env: String,
     name: String,
-    /// The bytes of each identical occurrence, this one first.
     copies: Vec<(usize, usize)>,
-    /// Where the preamble ends: the `\begin{document}`.
     preamble: usize,
     verbatim: bool,
     vertical: bool,
@@ -71,7 +61,6 @@ struct Plan {
 }
 
 impl Plan {
-    /// Through the printer: the box made before `\begin{document}`, each copy its `\usebox`.
     fn edits(&self, cx: &Cx, copies: &[(usize, usize)]) -> Vec<lsp_types::TextEdit> {
         let (doc, name) = (cx.doc, format!("\\{}", self.name));
         let mut body = doc.body()[copies[0].0..copies[0].1].to_string();
@@ -90,14 +79,13 @@ impl Plan {
     }
 }
 
-/// What storing the environment at the cursor takes, when it stands in the document's body.
 fn plan(cx: &Cx) -> Option<Plan> {
     let p = pair(cx)?;
     let a = cx.analysis;
     let text = cx.doc.body();
     let file = super::super::type_at::file_of(a, cx.path)?;
     let at = |line, col| cx.doc.offset(crate::text::Pos::new(line, col));
-    // `\begin{` stands 7 characters before the name, `}` closes `\end{name`
+    // 7 is the length of `\begin{`
     let from = at(p.begin.0, p.begin.1)?.checked_sub("\\begin{".len())?;
     let to = at(p.end.0, p.end.1)? + p.name.len() + 1;
     let start = (a.facts.occurrences.iter())
@@ -124,8 +112,7 @@ fn plan(cx: &Cx) -> Option<Plan> {
                     )
                 })
         });
-    // the `\begin` made characters of what TeX's initial catcodes make commands (`&`, `%`, `\`):
-    // its body must be read as the environment reads it, not as an argument
+    // a body whose `\begin` turned `&`, `%` or `\` into characters cannot be read as an argument
     let verbatim = a.facts.occurrences.iter().any(|o| {
         o.kind == OccKind::Catcode
             && o.span.file == file
@@ -134,7 +121,6 @@ fn plan(cx: &Cx) -> Option<Plan> {
             && o.key.chars().all(|c| "\\{}$&#^_%~".contains(c))
             && o.detail.as_deref().is_some_and(|d| d == "12" || d == "13")
     });
-    // read in vertical mode inside: the body is a display, so it goes into a minipage
     let vertical = (a.facts.expansions.iter()).any(|e| {
         inside(e.span)
             && e.span.line > p.begin.0
@@ -159,13 +145,10 @@ fn plan(cx: &Cx) -> Option<Plan> {
     Some(Plan { name: box_name(cx, &p.name), env: p.name, copies, preamble, verbatim, vertical, refused })
 }
 
-/// Whitespace-insensitive text, to compare copies.
 fn normal(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Whether the code of `name` reads a counter (`\c@…`) or a reference (`\r@…`), itself or
-/// through the macros it calls, a few levels down.
 fn positional(cx: &Cx, name: Sym, seen: &mut Vec<Sym>, depth: u8) -> bool {
     let a = cx.analysis;
     if depth > 4 || seen.contains(&name) {
@@ -180,7 +163,6 @@ fn positional(cx: &Cx, name: Sym, seen: &mut Vec<Sym>, depth: u8) -> bool {
             if n.starts_with("c@") || n.starts_with("r@") {
                 return true;
             }
-            // `\csname c@…`: the characters after it
             if n == "csname" {
                 let head: String = toks[i + 1..]
                     .iter()
@@ -195,7 +177,6 @@ fn positional(cx: &Cx, name: Sym, seen: &mut Vec<Sym>, depth: u8) -> bool {
     })
 }
 
-/// `\⟨letters of env⟩box`, a letter more while the name is taken.
 fn box_name(cx: &Cx, env: &str) -> String {
     let base: String = env.chars().filter(char::is_ascii_alphabetic).collect::<String>() + "box";
     let taken = |n: &str| {

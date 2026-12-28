@@ -4,33 +4,23 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// Words by their letters, each with one value per gap: `\hyphenation`'s exceptions.
 pub type Exceptions = HashMap<Vec<u32>, Vec<u8>>;
 
-/// A language's patterns and exceptions.
 pub type HyphTables = (Rc<Patterns>, Exceptions);
 
-/// Patterns by letters, one value per gap (§ 923), plus their prefixes with none.
 pub struct Patterns {
     map: HashMap<Vec<u32>, Vec<u8>>,
-    /// Gap values of words seen before, since a paragraph's words recur. At most
-    /// `words` (`limits.hyph_words`).
     memo: std::cell::RefCell<HashMap<Vec<u32>, Rc<[u8]>>>,
     words: usize,
 }
 
-/// What a paragraph's words are hyphenated by: `\language` and both `\hyphenmin` (tex.web § 1091), and in LuaTeX
-/// whether `\uchyph` lets a word with a capital hyphenate.
 pub type Language = ([u16; 3], bool);
 
-/// tex.web §§ 898, 1091: the letters of a word that are hyphenated, and so the most either `\hyphenmin` asks.
 pub const MAX_HYPH_WORD: usize = 63;
 
-/// The engine value that is 1 once the patterns are packed ([`Machine::build_trie`]).
 pub const TRIE: &str = "hyph.trie";
 
 impl Patterns {
-    /// § 923 of `word`, from the memo where it holds it.
     fn gaps(&self, word: &[u32]) -> Vec<u8> {
         if let Some(gaps) = self.memo.borrow().get(word) {
             return gaps.to_vec();
@@ -49,13 +39,10 @@ impl Patterns {
     }
 }
 
-/// The gap values of a lowercased word (§ 923, § 931).
 pub fn hyf((p, e): &HyphTables, w: &[u32]) -> Vec<u8> {
     e.get(w).cloned().unwrap_or_else(|| p.gaps(w))
 }
 
-/// Where a word of lowercased letters (`None` unknown) may hyphenate: gap `j` lies after
-/// letter `j` (§ 923), from `left` to `n - right` (§ 902). Unknown tables or letters: every gap.
 pub fn points(
     tables: Option<&HyphTables>,
     word: &[Option<u32>],
@@ -71,8 +58,6 @@ pub fn points(
     (left..).zip(gaps.to_vec()).filter(|(_, h)| h % 2 == 1).map(|(j, _)| j)
 }
 
-/// Parses `\patterns` text: letters (`.` is the word's edge) and the gap values between.
-/// `words` bounds the memo of [`Patterns`].
 pub fn parse_patterns(text: &str, words: usize) -> Patterns {
     let mut patterns = HashMap::new();
     for word in text.split(' ') {
@@ -90,7 +75,6 @@ pub fn parse_patterns(text: &str, words: usize) -> Patterns {
             patterns.insert(letters, values);
         }
     }
-    // Prefixes with no values, so [`apply`] can stop a scan where no pattern goes on (§ 923).
     let prefixes: Vec<Vec<u32>> = patterns.keys().flat_map(|p| (1..p.len()).map(|n| p[..n].to_vec())).collect();
     for p in prefixes {
         patterns.entry(p).or_default();
@@ -98,7 +82,6 @@ pub fn parse_patterns(text: &str, words: usize) -> Patterns {
     Patterns { map: patterns, memo: Default::default(), words }
 }
 
-/// Parses `\hyphenation` text: letters, with gap value 1 at each `-`.
 pub fn parse_exceptions(text: &str) -> Exceptions {
     let mut out = HashMap::new();
     for word in text.split(' ') {
@@ -118,7 +101,6 @@ pub fn parse_exceptions(text: &str) -> Exceptions {
     out
 }
 
-/// § 923: every pattern matching inside `.word.` raises the gaps it covers.
 fn apply(patterns: &Patterns, word: &[u32]) -> Vec<u8> {
     let mut w = vec![0];
     w.extend_from_slice(word);
@@ -128,7 +110,6 @@ fn apply(patterns: &Patterns, word: &[u32]) -> Vec<u8> {
         for e in s + 1..=w.len() {
             let Some(values) = patterns.map.get(&w[s..e]) else { break };
             for (k, &v) in values.iter().enumerate() {
-                // Gap before `w[s+k]` is after word letter `s+k-1`.
                 if let Some(g) = (s + k).checked_sub(1).and_then(|j| hyf.get_mut(j)) {
                     *g = (*g).max(v);
                 }
@@ -146,7 +127,6 @@ mod tests {
         word.chars().map(u32::from).collect()
     }
 
-    /// Pins [`apply`] against trying every substring.
     #[test]
     fn stopping_where_no_pattern_goes_on_finds_every_match() {
         let patterns = parse_patterns(".ab1c a1b b2c3d 4cd 1d. ab2cde x1y", 0);
@@ -171,7 +151,6 @@ mod tests {
         assert!(apply(&patterns, &codes("abcd")).iter().any(|&v| v > 0));
     }
 
-    /// Pins [`Patterns::gaps`].
     #[test]
     fn a_word_asked_for_again_gets_what_the_patterns_give() {
         let kept = parse_patterns(".ab1c a1b b2c3d 4cd 1d.", 2);
@@ -187,7 +166,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// Patterns and exceptions a document declares are any text.
     #[test]
     fn no_hyphenation_pattern_is_too_broken() {
         const OWN: [&str; 8] = [".", "-", "0", "5", "9", "ab", " ", "^^"];

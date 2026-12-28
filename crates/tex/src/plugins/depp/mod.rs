@@ -12,18 +12,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-/// How files map to TeX Live packages, from `satex.yaml`'s `depp:`.
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct DeppConfig {
-    /// Patterns over a file's directory, the last capture naming the package, tried in order.
-    /// depp's own: `tex/⟨format⟩/⟨package⟩/` belongs to `⟨package⟩`, and a font file to the last
-    /// directory under `fonts/` (depp.dtx, `\_@@_guess_package_from_path:nnn`).
     pub rules: Vec<String>,
-    /// Directory names that are not the package's name: `latex/base` is the
-    /// `latex` package (depp.dtx, `\_@@_list_deps:`).
     pub renames: BTreeMap<String, String>,
-    /// The dependency file, when it is not the one depp's options name. `satex lint --fix` edits it.
     #[serde(serialize_with = "crate::project::config::user_only")]
     pub file: Option<PathBuf>,
 }
@@ -47,7 +40,6 @@ impl DeppConfig {
         self.rules.iter().filter_map(read).collect()
     }
 
-    /// The TeX Live package a file belongs to, when it is in a TDS tree.
     pub fn package_of(&self, path: &str) -> Option<String> {
         package_of(path, &self.compiled(), &self.renames)
     }
@@ -62,8 +54,6 @@ pub fn package_of(path: &str, rules: &[regex::Regex], renames: &BTreeMap<String,
     Some(renames.get(&found).cloned().unwrap_or(found))
 }
 
-/// A package the run needs: where it is first loaded, and which of its
-/// files it reads.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Needed {
     pub package: String,
@@ -71,7 +61,6 @@ pub struct Needed {
     pub files: Vec<String>,
 }
 
-/// One line of TeX Live's `DEPENDS.txt`: an optional `hard` or `soft` directive, package names, `#` comments.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Declared {
     pub package: String,
@@ -79,22 +68,17 @@ pub struct Declared {
     pub line: usize,
 }
 
-/// What depp would write, and what the project's dependency file says.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Depp {
-    /// Where depp is loaded, with its options, when it is.
     pub loaded: Option<(Span, Vec<String>)>,
     pub needed: Vec<Needed>,
-    /// The dependency file and its entries, when it exists.
     pub file: Option<PathBuf>,
     pub declared: Vec<Declared>,
-    /// What depp's options leave out, and what they add.
     pub ignored: Vec<String>,
     pub binaries: Vec<String>,
 }
 
 impl Depp {
-    /// Needed, and not in the dependency file.
     pub fn missing(&self) -> Vec<&Needed> {
         if self.file.is_none() {
             return Vec::new();
@@ -102,7 +86,6 @@ impl Depp {
         self.needed.iter().filter(|n| !self.declared.iter().any(|d| d.package == n.package)).collect()
     }
 
-    /// In the dependency file, and nothing the run reads comes from it.
     pub fn unused(&self) -> Vec<&Declared> {
         self.declared
             .iter()

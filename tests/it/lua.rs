@@ -1,7 +1,3 @@
-//! Lua under LuaTeX: `\directlua` is read as the Lua it hands the engine,
-//! what it prints of literals is read back, the modules it loads are
-//! dependencies, and catcode tables switch the regime.
-
 use crate::support::{analyze_latex, defined, undefined};
 use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
@@ -9,7 +5,6 @@ use satex::engine::builtins::{LoadKind, OccKind};
 use satex::plugins::Kernel;
 use satex::project::config::{Config, Engine};
 
-/// The LuaTeX primitives and nothing else.
 fn primitives(source: &str) -> Analysis {
     let cfg = Config { engine: Some(Engine::LuaTeX), kernel: Some(Kernel::None), ..crate::support::config() };
     // initex has no grouping characters.
@@ -20,8 +15,7 @@ fn primitives(source: &str) -> Analysis {
 #[test]
 fn a_printed_literal_is_read_back() {
     let analysis = primitives(
-        // An undefined `\\` would expand to nothing, as in LuaTeX; `\string`
-        // is how a document writes a backslash into Lua.
+        // An undefined `\\` would expand to nothing, as in LuaTeX, so `\string` writes the backslash into Lua.
         r"\directlua{tex.print('\string\\def\string\\hello{world}') tex.sprint('\string\\def\string\\two{2}')}
 \hello",
     );
@@ -31,8 +25,6 @@ fn a_printed_literal_is_read_back() {
     assert!(chunk.key.starts_with("tex.print"), "{}", chunk.key);
 }
 
-/// `\pdfextension glyphtounicode` reads its two general texts (LuaTeX
-/// manual, "PDF extensions"): they set nothing, so vertical mode stays.
 #[test]
 fn an_extension_reads_its_general_texts() {
     let analysis = primitives(
@@ -44,13 +36,9 @@ fn an_extension_reads_its_general_texts() {
 #[test]
 fn a_conditional_print_is_a_gap_not_a_guess() {
     let analysis = primitives(r"\directlua{if os.clock() > 1 then tex.print('\string\\def\string\\a{}') end}");
-    // one run per outcome of the test: defined on one, not on the other
     assert!(!undefined(&analysis, "a") && !defined(&analysis, "a"));
 }
 
-/// luaotfload.lua stops the run when `status.safer_option` is not 0; an unknown value
-/// left every LuaTeX document without luaotfload, so fonts and tagging went unknown.
-/// Pins: the value is that of a run without `--safer`.
 #[test]
 fn a_run_is_not_safer() {
     let analysis =
@@ -143,8 +131,6 @@ fn scantextokens_has_no_end_of_line_or_file() {
 
 #[test]
 fn the_token_library_defines_what_lua_runs() {
-    // expl3.lua's shape: a function defining a name only while it is
-    // undefined, and functions registered in `lua.get_functions_table()`.
     let analysis = primitives(
         "\\directlua{local set_lua = token.setlua or token.set_lua \
          local functions = lua.get_functions_table() \
@@ -184,21 +170,17 @@ fn a_chunk_runs_loops_tables_and_string_format() {
 fn a_test_of_an_unknown_value_is_unknown() {
     let analysis = primitives("\\directlua{local t = type(os.name) if t then tex.sprint(t) end}\\edef\\out{x}");
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaOutput));
-    // The clock is unknown: neither `a` nor `b` is printed for sure, and
-    // neither `==` nor `type` tells.
     let source = |test: &str| {
         format!(
             "\\directlua{{if {test} then tex.print('\\string\\\\gdef\\string\\\\a{{}}') else tex.print('\\string\\\\gdef\\string\\\\b{{}}') end}}"
         )
     };
     assert!(defined(&primitives(&source("1 > 0")), "a"));
-    // Its type cannot be asked: the run stops, a gap. Its text prints one or the other.
     let analysis = primitives(&source("type(os.clock()) == 'number'"));
     for name in ["a", "b"] {
         assert!(!undefined(&analysis, name) && !defined(&analysis, name), "\\{name}");
     }
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaOutput));
-    // A test of it has both outcomes, a run each (`status.cs_count` is not known either).
     for test in ["os.clock() + 1", "os.clock() == 0", "not os.clock()", "os.clock() < 2", "status.cs_count"] {
         let analysis = primitives(&source(test));
         for name in ["a", "b"] {
@@ -207,7 +189,6 @@ fn a_test_of_an_unknown_value_is_unknown() {
     }
 }
 
-/// Pins `kpse.find_file` answering nil for sure: the `else` arm ran as the only one.
 #[test]
 fn a_file_a_program_may_have_written_is_not_surely_missing() {
     let run = |before: &str| {
@@ -225,8 +206,6 @@ fn a_file_a_program_may_have_written_is_not_surely_missing() {
     assert!(!defined(&analysis, "b"), "the program may have made the file");
 }
 
-/// Pins the digest of `a`: 16 bytes, the first `0C`. `tex.setmathcode` and its siblings were not there, so a module
-/// that declares its math characters (lua-unicode-math) stopped in its main chunk and was reported missing.
 #[test]
 fn the_code_tables_are_written_from_lua() {
     let analysis = primitives(
@@ -251,7 +230,6 @@ fn md5_sums() {
 
 #[test]
 fn a_library_function_satex_lacks_is_not_an_error_pcall_catches() {
-    // `tex.linebreak` exists in LuaTeX; `pcall` must not take the error branch.
     for call in ["tex.linebreak", "pdf.getpos", "font.getfont, 1"] {
         let source = format!(
             "\\directlua{{if pcall({call}) then tex.print('\\string\\\\gdef\\string\\\\a{{}}') else tex.print('\\string\\\\gdef\\string\\\\b{{}}') end}}"
@@ -262,7 +240,6 @@ fn a_library_function_satex_lacks_is_not_an_error_pcall_catches() {
         }
         assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaOutput), "{call}");
     }
-    // A field LuaTeX does not have is nil, as there.
     let analysis =
         primitives("\\directlua{if node.no_such_field == nil then tex.print('\\string\\\\gdef\\string\\\\c{}') end}");
     assert!(defined(&analysis, "c"));
@@ -270,9 +247,6 @@ fn a_library_function_satex_lacks_is_not_an_error_pcall_catches() {
 
 #[test]
 fn an_upper_case_magic_comment_selects_the_engine() {
-    // TeXworks and TeXShop read `% !TEX program` and `% !TEX TS-program` alike. The engine a
-    // comment names is read from the source before any kernel runs: a full run would build a
-    // XeTeX kernel only to ask.
     for magic in ["% !TEX program = xelatex", "% !TeX TS-program = XeLaTeX"] {
         let source = format!("{magic}\n\\relax\n");
         let engine = satex::plugins::Plugins::sniff_engine(&crate::support::config(), &source);
@@ -280,9 +254,7 @@ fn an_upper_case_magic_comment_selects_the_engine() {
     }
 }
 
-/// LuaTeX has 65536 registers of each kind (LuaTeX manual § 2.4): a number
-/// e-TeX rejects names one register here, so `\newinsert` past 32767 in
-/// the LaTeX kernel writes that register alone.
+/// LuaTeX has 65536 registers of each kind (LuaTeX manual § 2.4).
 #[test]
 fn a_register_number_past_etex_names_one_register() {
     let analysis = primitives(
@@ -297,9 +269,7 @@ fn a_register_number_past_etex_names_one_register() {
     assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::BadRegisterCode));
 }
 
-/// LuaTeX's case codes reach the whole of Unicode (LuaTeX manual § 2.2),
-/// so the kernel's `load-unicode-data` sets `\lccode` past 255 without an
-/// "Invalid code".
+/// LuaTeX's case codes reach all of Unicode (LuaTeX manual § 2.2).
 #[test]
 fn a_case_code_past_255_is_valid_under_luatex() {
     let analysis = primitives(
@@ -311,7 +281,6 @@ fn a_case_code_past_255_is_valid_under_luatex() {
     assert!(!codes.contains(&"invalid-code"), "{codes:?}");
 }
 
-/// `lua.run: false`: no chunk runs, so what it prints is unknown.
 #[test]
 fn lua_run_off_leaves_the_output_unknown() {
     let source = "\\directlua{tex.print('\\string\\\\gdef\\string\\\\a{}')}";
@@ -323,8 +292,6 @@ fn lua_run_off_leaves_the_output_unknown() {
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaOutput));
 }
 
-/// Bug: fontspec asks luaotfload whether a font has a script, SaTeX stopped the chunk, and the flag the answer sets
-/// kept its old value as exact.
 #[test]
 fn what_a_stopped_run_may_have_set_is_not_the_old_value() {
     let old = |body: &str, test: &str, change: &dyn Fn(&mut Config)| {
@@ -357,7 +324,6 @@ lua.get_functions_table()[1] = function() m.ask() end}}
     ] {
         assert!(!old(&body, test, &as_is), "{body} {test}");
     }
-    // Every reason to stop: not run at all, too deep, out of steps, out of memory.
     let reasons: [(&str, &str, &dyn Fn(&mut Config)); 4] = [
         ("run", "", &|cfg| cfg.lua.run = false),
         ("depth", "", &|cfg| cfg.lua.depth = 0),
@@ -370,14 +336,10 @@ lua.get_functions_table()[1] = function() m.ask() end}}
             assert!(!old(&body, test, change), "{name}: {test}");
         }
     }
-    // Code not reached sets nothing, and what stands before stays.
     assert!(old(r"\directlua{m.ask()}", r"\ifnum\count5=1 ", &as_is), "m.set is not reached");
     assert!(old(&format!(r"\directlua{{{stop} if tex.count[5] == 3 then end}}"), r"\ifnum\count5=1 ", &as_is));
 }
 
-/// One Lua state serves every path. A global one arm of an undecided conditional sets is not
-/// what the run without that arm reads: after the join `x` is 0 or 1, so neither test of it
-/// is decided. Pins: the sibling path and the joined path read the arm's `x = 1` as certain.
 #[test]
 fn a_global_one_arm_sets_is_not_what_the_other_path_reads() {
     let analysis = primitives(
@@ -389,8 +351,6 @@ fn a_global_one_arm_sets_is_not_what_the_other_path_reads() {
     assert!(!undefined(&analysis, "zero"), "x is 0 where the arm did not run");
 }
 
-/// The arm that does not set the global reads it while the other arm's run is already in the
-/// one state. Pins: the `\else` arm read `x = 1`, which only the first arm's run holds.
 #[test]
 fn an_arm_does_not_read_what_its_sibling_arm_set() {
     let analysis = primitives(
@@ -401,9 +361,6 @@ fn an_arm_does_not_read_what_its_sibling_arm_set() {
     assert!(!undefined(&analysis, "zero"), "the arm that sets nothing reads the 0 from before the choice");
 }
 
-/// A path that waits at its `\fi` while its sibling runs is no longer inside the conditional
-/// when it goes on. Two choices in a row: the second one's arms each start from a state the
-/// first one's arms both ran in. Pins: a counter stepped on every path read as their sum.
 #[test]
 fn a_counter_stepped_on_each_path_is_not_their_sum() {
     let analysis = primitives(
@@ -416,7 +373,6 @@ fn a_counter_stepped_on_each_path_is_not_their_sum() {
     assert!(!undefined(&analysis, "one"), "every run steps once");
 }
 
-/// Without any undecided choice the one state is the run's own: nothing is given up.
 #[test]
 fn a_run_without_choices_keeps_its_lua_state_exact() {
     let analysis = primitives(
@@ -428,11 +384,6 @@ fn a_run_without_choices_keeps_its_lua_state_exact() {
     assert!(defined(&analysis, "two"), "a choice that runs no Lua leaves the state exact");
 }
 
-/// A run that writes no state it found leaves the state's identity alone, so the paths of an
-/// undecided choice stay in step: both arms call a pure compare in an old table (as expl3's
-/// `\str_if_eq` calls `l3kernel.strcmp`), and the run after the join still runs.
-/// Pins: every run, even a pure one, advanced the state's last run, so after the first arm's
-/// compare its sibling and the joined path were out of step and every later run was unknown.
 #[test]
 fn a_run_that_writes_nothing_keeps_forked_paths_in_step() {
     let analysis = primitives(
@@ -443,12 +394,6 @@ fn a_run_that_writes_nothing_keeps_forked_paths_in_step() {
     assert!(defined(&analysis, "one"), "the pure compares left both paths in step");
 }
 
-/// Node type, whatsit subtype and mode numbers are the engine's own tables: `node.id`,
-/// `node.subtype` agree with `node.types()`, `node.whatsits()`, and `tex.getmodevalues()` names
-/// `horizontal`. lualinksplit (loaded by every `\DocumentMetadata` under LuaTeX) asks for
-/// `pdf_start_link` and the modes. Pins: a hand-written whatsit table knew 7 subtypes, with
-/// `save_pos`, `late_lua`, `user_defined` one off (LuaHBTeX 1.24 has `late_special` at 4), and the
-/// three functions were unknown, so loading lualinksplit failed.
 #[test]
 fn node_and_mode_numbers_are_the_engines() {
     let analysis = primitives(
@@ -461,14 +406,6 @@ if ok and horizontal then tex.print('\string\\gdef\string\\ok{}') end}",
     assert!(defined(&analysis, "ok"));
 }
 
-/// A run that fails on something unknown before it writes leaves the state as it was, so the
-/// paths of an undecided choice stay in step: one arm's run stops at `status.list()`, and the
-/// runs after the join still run. The VM counts the write mlua makes when it raises the error
-/// (the metatable of a pooled error userdata), which is not the run's.
-/// Pins: every failed run counted as a change of the state; expl3 under LuaTeX then lost the
-/// state on all but one path after the first failed `\directlua`, and every later string
-/// compare (`l3kernel.strcmp`) was unknown there: 60k forks and no tagging facts in a tagged
-/// LuaLaTeX document.
 #[test]
 fn a_run_that_fails_before_writing_keeps_forked_paths_in_step() {
     let analysis = primitives(
@@ -479,9 +416,6 @@ fn a_run_that_fails_before_writing_keeps_forked_paths_in_step() {
     assert!(defined(&analysis, "one"), "the failed run wrote nothing: both paths stay in step");
 }
 
-/// The sound side of the test above: a run that writes and then fails changed the state, so
-/// the path without it does not read its write. Pins: the write count taken where the run
-/// failed must not drop the writes made before that point.
 #[test]
 fn a_run_that_writes_then_fails_puts_the_other_path_out_of_step() {
     let analysis = primitives(
@@ -493,11 +427,6 @@ fn a_run_that_writes_then_fails_puts_the_other_path_out_of_step() {
     assert!(!undefined(&analysis, "zero"), "n is 0 where the arm did not run");
 }
 
-/// Every way Lua code writes state it found counts as a write: an upvalue, a raw set, a new
-/// key, a metatable, a coroutine resumed, a library table. One arm of an
-/// undecided choice writes; after the join the read is undecided, never the arm's value.
-/// Pins: a write tracking that misses a channel keeps both paths in step on a state only one
-/// of them changed, and the read is the arm's value as certain.
 #[test]
 fn every_kind_of_lua_write_puts_the_other_path_out_of_step() {
     let cases = [
@@ -521,7 +450,6 @@ fn every_kind_of_lua_write_puts_the_other_path_out_of_step() {
                 "\\directlua{{{setup}}}\n\\ifodd\\uniformdeviate 7 \\directlua{{{write}}}\\fi\n\
                  \\ifnum\\directlua{{tex.print({read})}}=1 \\def\\one{{}}\\else\\def\\zero{{}}\\fi"
             ));
-            // The path without the write reads 0: `\one` is not certain, `\zero` may be defined.
             defined(&analysis, "one") || undefined(&analysis, "zero")
         })
         .map(|(_, write, _)| *write)
@@ -529,12 +457,6 @@ fn every_kind_of_lua_write_puts_the_other_path_out_of_step() {
     assert!(missed.is_empty(), "writes read as certain on both paths: {missed:?}");
 }
 
-/// A run that stops at a test of an unknown value and wrote nothing runs once per outcome
-/// (the VM takes the outcomes the host gives, `satex_choose`), and what the runs print is one
-/// of their texts. Up to the test the later runs get what the first run's library calls
-/// returned, so the machine reads the scanned text once. Pins: expl3's `\tex_strcmp:D` under
-/// LuaTeX (`scan_string` twice, `<`, `==`, `put_next`) on an unknown string was unknown text,
-/// so every `\str_if_eq:nnTF` of unknown text ran garbage (tagpdf's namespace loop).
 #[test]
 fn a_test_of_an_unknown_value_in_a_run_that_writes_nothing_has_each_outcome() {
     let analysis = primitives(
@@ -545,8 +467,6 @@ fn a_test_of_an_unknown_value_in_a_run_that_writes_nothing_has_each_outcome() {
     assert!(defined(&analysis, "after"), "the text was scanned once");
 }
 
-/// The three results of a string comparison written as expl3 writes it for LuaTeX: tokens put
-/// back after two tests. `\ifnum` over them is undecided, each arm live, nothing else read.
 #[test]
 fn a_comparison_of_unknown_strings_puts_back_one_of_its_results() {
     let analysis = primitives(
@@ -560,11 +480,6 @@ function cmp() local a, b = token.scan_string(), token.scan_string() if a < b th
     assert!(undefined(&analysis, "none"), "a comparison gives -1, 0 or 1");
 }
 
-/// The sound side: a run per outcome is a reading without a guess only while it changes
-/// nothing. Past a test that was given an outcome the VM stops a run before it stores into
-/// state it found (`satex_guard`), and the host refuses calls that act on the machine
-/// (`token.set_macro`): the result is unknown, as when the run stopped at the test.
-/// Pins: an outcome's write must never be what a later run reads as certain.
 #[test]
 fn a_write_after_a_test_of_an_unknown_value_is_no_outcome() {
     let writes = [
@@ -588,10 +503,6 @@ fn a_write_after_a_test_of_an_unknown_value_is_no_outcome() {
     assert!(!defined(&defines, "made"), "only one outcome defines it");
 }
 
-/// A run that stops on something unknown did not do what its rest does: a value that rest
-/// writes is unknown afterwards. TeX runs `n = 1` here (`os.clock()` is a number).
-/// Pins: the stopped run left the state as it found it, and a later run read the old value
-/// as certain, since only globals that were missing became unknown (`taint`).
 #[test]
 fn a_run_that_stops_before_a_write_leaves_the_written_value_unknown() {
     let analysis = primitives(
@@ -616,7 +527,6 @@ fn a_value_set_between_two_runs_that_stop_alike_is_unknown_after_both() {
     assert!(!zero(&format!(r"\directlua{{put(0)}}{stop}")), "TeX prints 1");
 }
 
-/// Bug: every stopped run looked again, unpaid, and two tagged paragraphs under LuaTeX ran over 110 s.
 #[test]
 fn runs_that_stop_alike_look_through_the_memory_once() {
     let cut = |between: &str| {
@@ -635,7 +545,6 @@ fn runs_that_stop_alike_look_through_the_memory_once() {
     assert!(cut(r"\directlua{put(0)}"), "each look is paid");
 }
 
-/// Bug: only globals the stopped chunk itself assigns became unknown, so each of these printed its old 0 for sure.
 #[test]
 fn what_a_stopped_run_calls_may_have_written_is_not_the_old_value() {
     let setup = "n = 0 t = {v = 0, d = 0, sub = {v = 0}} list = {} u = t local c = 0 \
@@ -667,15 +576,11 @@ fn what_a_stopped_run_calls_may_have_written_is_not_the_old_value() {
     for (call, read) in cases {
         assert!(!old(call, read), "{call} may have run: {read} is 1 in LuaTeX");
     }
-    // What the call does not write stays as it was.
     for (call, read) in [("field()", "n"), ("set()", "t.v"), ("bump()", "t.d"), ("field()", "t.sub.v")] {
         assert!(old(call, read), "{call} leaves {read} alone");
     }
 }
 
-/// A new slot of a table leaves the others: a package that stops before it stores the function it allocated
-/// (`luatexbase.new_luafunction`) does not take the functions stored before with it. Pins: every Lua command of the
-/// document, the kernel's string comparison among them, was unknown after such a package.
 #[test]
 fn an_allocated_function_slot_leaves_the_others() {
     let analysis = primitives(
@@ -688,9 +593,6 @@ lua.get_functions_table()[1] = function() tex.sprint('7') end}\luadef\seven=1 \l
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaFunction), "the new one is not known");
 }
 
-/// The statement a function stands in ran before it: `luacmd('tex_Ucharcat:D', function() … end)` of expl3.lua makes a
-/// command, a call of the command does not. Pins: a stopped character command left every Lua command of LuaLaTeX unknown,
-/// and building the kernel took minutes.
 #[test]
 fn a_stopped_function_leaves_what_registered_it() {
     let analysis = primitives(
@@ -701,9 +603,7 @@ cmd(1, function() tex.sprint('7') end) cmd(2, function() tex.linebreak() end)}\l
     assert!(defined(&analysis, "kept"));
 }
 
-/// `\latelua` runs at shipout (LuaTeX manual), so what it reaches may be done from there on and not before; in a box
-/// register it waits for any shipout, one after the other. What it prints is read before the output of the next Lua that
-/// prints. `luatex` prints 2 for each register after its shipout, and `P7`. Bug pinned: it changed nothing.
+/// `\latelua` runs at shipout (LuaTeX manual).
 #[test]
 fn late_lua_acts_at_shipout() {
     let old = |body: &str, test: &str| {
@@ -729,8 +629,6 @@ fn late_lua_acts_at_shipout() {
     assert!(old("", seven) && !old(printed, seven), "17 in LuaTeX");
 }
 
-/// `lfs.chdir` moves the run: `\input` reads the file of the new directory. Bug pinned: the file beside the document was
-/// read for sure, and one only the new directory has was missing for sure.
 #[test]
 #[cfg(unix)]
 fn files_after_a_change_of_directory_are_not_known() {
@@ -757,9 +655,6 @@ fn files_after_a_change_of_directory_are_not_known() {
     }
 }
 
-/// luaotfload has its own functions in the callbacks (`luatexbase.in_callback('hpack_filter',
-/// 'luaotfload.node_processor')` is true in LuaLaTeX, TeX Live 2026). SaTeX has its own fonts instead, so what the
-/// lists hold is not known, a callback luaotfload leaves alone is. Bug pinned: false for sure.
 #[test]
 fn luaotfloads_callbacks_are_not_known() {
     if !crate::support::installed() || !crate::support::installed_file_has("luaotfload-main.lua", "") {
@@ -786,14 +681,10 @@ fn a_printed_unknown_value_is_unknown_text_and_the_chunk_goes_on() {
         assert!(defined(&analysis, "before") && defined(&analysis, "after"), "{print}");
         assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::LuaOutput), "{print}: a gap is told");
     }
-    // The text may be any the chunk may print.
     let analysis = primitives(r"\directlua{local s = os.clock() .. '\string\\def\string\\made{}' tex.sprint(s)}");
     assert!(!undefined(&analysis, "made"));
 }
 
-/// Pins `\__tl_analysis_a_type:w`: once expl3.lua's function for `\Ucharcat` stopped, its first line
-/// `luacmd('tex_Ucharcat:D', function()` counted as run, so the command had no known meaning and every register
-/// `luacmd` may set no known value. LuaLaTeX's kernel then forked until `limits.format_line_steps`.
 #[test]
 fn a_stopped_function_did_not_run_the_call_that_registered_it() {
     let dir = crate::support::scratch_dir(
@@ -814,8 +705,6 @@ fn a_stopped_function_did_not_run_the_call_that_registered_it() {
     assert!(!defined(&analysis, "same"), "it may have set that");
 }
 
-/// Bug: 13 stopped the chunk, as the number 13 is another command in `token.new`, and a table's tokens came before its
-/// strings.
 #[test]
 fn printed_characters_have_the_category_and_the_order_told() {
     let analysis = primitives(
@@ -827,7 +716,6 @@ fn printed_characters_have_the_category_and_the_order_told() {
     assert_eq!(crate::support::body(&analysis, "d"), r"a\relax b");
 }
 
-/// Bug: a command that is no character stopped the chunk.
 #[test]
 fn a_token_of_a_lua_function_calls_it() {
     let analysis = primitives(
@@ -838,8 +726,6 @@ if t.csname == nil then token.set_macro('nameless', '') end}",
     assert!(defined(&analysis, "seven") && defined(&analysis, "nameless"));
 }
 
-/// Bug: a last `tex.print` ended its line, so expl3 named the engine `luahb tex`, and a name could go on in the next
-/// string.
 #[test]
 fn printed_strings_are_lines_and_the_last_has_no_end() {
     let printed = [
@@ -862,10 +748,7 @@ fn printed_strings_are_lines_and_the_last_has_no_end() {
     }
 }
 
-/// `\end` runs the output routine until the page is empty and `\deadcycles` is 0 (tex.web § 1054), and TeX ships the
-/// page itself after `\maxdeadcycles` runs that shipped nothing (§ 1024). Bug: any `\directlua` in the routine made
-/// what it leaves unknown, each page break that may be there fired the routine again, and the paths doubled at every
-/// one of the 25 rounds. Checked with `luatex -ini`: "Output loop", one page.
+/// tex.web § 1054
 #[test]
 fn output_directlua_ends() {
     let run = |routine: &str, most: u64| {
@@ -882,7 +765,6 @@ fn output_directlua_ends() {
         ("output directlua that prints", r"\directlua{tex.print('\string\\relax')}"),
         ("output directlua that stops", r"\directlua{node.write(node.new('penalty'))}"),
     ];
-    // Rounds times ways is less than the rounds' work squared, and far less than the ways of all rounds.
     let most = plain * plain;
     crate::support::table(
         &rows,
@@ -895,7 +777,6 @@ fn output_directlua_ends() {
     );
 }
 
-/// Pins `pcall(require, 'luaharfbuzz')`, which stopped the kernel's chunk that names the engine.
 #[test]
 fn the_format_tells_whether_harfbuzz_is_there() {
     if !crate::support::installed() {
@@ -908,9 +789,6 @@ fn the_format_tells_whether_harfbuzz_is_there() {
     assert!(defined(&analysis, "hb") && defined(&analysis, "module"));
 }
 
-/// Bug: `nodes` was unknown, so `require 'expl3'` stopped at each job's start, expl3's string test meant anything and
-/// no word of any LuaLaTeX document was read. `input_level_string` counted as luaotfload's callback too, where only
-/// latex.ltx's own is in it (`callback_descriptions`, TeX Live 2026), and adding that stopped.
 #[test]
 fn a_lualatex_job_starts_with_all_its_lua_run() {
     if !crate::support::installed() {
@@ -923,9 +801,6 @@ fn a_lualatex_job_starts_with_all_its_lua_run() {
     assert!(defined(&analysis, "body") && defined(&analysis, "pool"), "{:?}", crate::support::codes(&analysis));
 }
 
-/// Bug: unicode-math loads `name:Latin Modern Math:…;mathfontdimen=xetex;`, a feature satex's shaping does not follow,
-/// and asks for the script `math`. The answer was unknown, so `\begin{document}` forked over all that fontspec sets up
-/// by it. Checked with `lualatex` (TeX Live 2026): it has `math` and not `dflt`.
 #[test]
 fn a_fonts_scripts_do_not_hang_on_its_features() {
     if !crate::support::installed() || !crate::support::installed_file_has("latinmodern-math.otf", "") {
@@ -941,9 +816,6 @@ fn a_fonts_scripts_do_not_hang_on_its_features() {
     assert!(defined(&analysis, "known"), "{:?}", crate::support::codes(&analysis));
 }
 
-/// Bug: of FreeSerif's four faces only the italic lacks Greek, so `Script=Greek` was unknown for the upright one,
-/// `\newfontfamily\greekfont{FreeSerif}[Script=Greek]` forked and raised errors in a correct document. Checked with
-/// `lualatex` (TeX Live 2026).
 #[test]
 fn a_fonts_scripts_are_those_of_the_face_its_style_opens() {
     if !crate::support::installed() || !crate::support::installed_file_has("FreeSerif.otf", "") {
@@ -960,8 +832,6 @@ fn a_fonts_scripts_are_those_of_the_face_its_style_opens() {
     assert!(defined(&analysis, "known"), "{:?}", crate::support::codes(&analysis));
 }
 
-/// More tests of unknown values than `lua.outcomes` runs can follow: the result is unknown,
-/// as before, never the text of some of the outcomes.
 #[test]
 fn more_outcomes_than_runs_allowed_is_unknown() {
     let analysis = primitives(
@@ -970,11 +840,6 @@ fn more_outcomes_than_runs_allowed_is_unknown() {
     assert!(!defined(&analysis, "done"), "the run was given up");
 }
 
-/// LuaLaTeX looks a package up with `kpse.find_file` and reads the path it gets back. The run's
-/// directory is the document's, so a file found there is named from there. Named from satex's
-/// own directory it was looked for at `dir/dir/foo.sty`: `satex -f dir/main.tex lint` gave
-/// "`foo.sty` is not in this installation" for a package beside the document, and only under
-/// LuaTeX and only from another directory.
 #[test]
 #[cfg(unix)]
 fn a_package_beside_a_lualatex_document_is_found_from_another_directory() {
@@ -987,7 +852,6 @@ fn a_package_beside_a_lualatex_document_is_found_from_another_directory() {
     std::fs::write(dir.join("besidedoc.sty"), "\\ProvidesPackage{besidedoc}\n\\newcommand\\beside{x}\n").unwrap();
     let source = "\\documentclass{article}\n\\usepackage{besidedoc}\n\\begin{document}\n\\beside\n\\end{document}\n";
     std::fs::write(dir.join("main.tex"), source).unwrap();
-    // The document by a relative path: up to the root, then down.
     let here = std::env::current_dir().unwrap();
     let up: std::path::PathBuf = here.components().skip(1).map(|_| "..").collect();
     let main = up.join(dir.strip_prefix("/").unwrap()).join("main.tex");
@@ -999,12 +863,6 @@ fn a_package_beside_a_lualatex_document_is_found_from_another_directory() {
     assert!(defined(&analysis, "beside"));
 }
 
-/// LuaTeX's `\dump` keeps no Lua state but the `lua.bytecode` registers, which the
-/// `pre_dump` callback fills: expl3 stores the kernel's integer arrays there and
-/// `\everyjob` reads them back. Dropped, every kernel array was empty in the job, so
-/// l3regex read nil ("Missing number") and forked on unknown text
-/// (`benches/docs/expl3_doc.tex`: 500M steps for 1.5M). Pins: an array the kernel made
-/// has its size in the document, and an entry written there reads back among zeros.
 #[test]
 fn a_format_keeps_the_lua_registers_its_dump_filled() {
     let cfg = Config { engine: Some(Engine::LuaTeX), ..crate::support::config() };
@@ -1019,13 +877,6 @@ fn a_format_keeps_the_lua_registers_its_dump_filled() {
     assert!(defined(&analysis, "read"), "{:?}", crate::support::codes(&analysis));
 }
 
-/// LuaTeX's `tex.<name>` gives an integer parameter's value (LuaTeX manual, "The tex
-/// library"), `tex.settoks` sets a token register to a string's characters and
-/// `status.filename` names the file read as kpathsea found it. iftex reads
-/// `tex.outputmode` for `\ifpdf`: unknown, `\ifpdf` stayed false and bookmark loaded its
-/// dvips driver under LuaLaTeX, whose level loop forked 8.5k times on three sections;
-/// bookmark's `srcfile` (`tex.settoks('toks@', status.filename)`) was unknown text, which
-/// split every bookmark line written to the `.aux`.
 #[test]
 fn tex_parameters_settoks_and_the_file_name_are_known() {
     let analysis = primitives(
@@ -1055,8 +906,6 @@ fn a_package_with_blank_lines_in_its_lua_leaves_the_run_whole() {
     assert_eq!(errors, ["undefined-control-sequence"], "{lints:?}");
 }
 
-/// Bug class pinned: whose Lua it is was read off the file `\\directlua` stands in, so errors in `luacode*` and
-/// `\\luaexec` were silent.
 #[test]
 fn an_error_in_the_documents_lua_is_reported_through_a_packages_command() {
     if !crate::support::installed() {
@@ -1082,7 +931,6 @@ fn an_error_in_the_documents_lua_is_reported_through_a_packages_command() {
     assert_eq!(errors("\\luaexec{x = 1}"), []);
 }
 
-/// Bug: `require 'lualibs'` stopped at each of them, so all of LuaTeX-ja's functions were unknown.
 #[test]
 fn a_module_reads_strings_with_luatexs_library() {
     let dir = crate::support::scratch_dir(
@@ -1104,7 +952,6 @@ fn a_module_reads_strings_with_luatexs_library() {
     assert!(defined(&Machine::analyze(source, Some(&path), &cfg), "kept"));
 }
 
-/// The text of `\r` on every path: what two sides of an undecided test leave.
 fn forked(before: &str, left: &str, right: &str, after: &str) -> Analysis {
     primitives(&format!(
         r"\catcode`\#=6 \def\same#1#2{{\directlua{{tex.sprint([[#1]] == [[#2]] and 1 or 0)}}}}
@@ -1114,9 +961,6 @@ fn forked(before: &str, left: &str, right: &str, after: &str) -> Analysis {
     ))
 }
 
-/// One Lua state serves every path. Where another path's run changed it, what that run did not write is still this path's.
-/// Pins: such a path ran no Lua at all, so expl3's string comparison was undecided on it and the paths multiplied
-/// without end (`\usepackage{tagpdf}` under LuaLaTeX).
 #[test]
 fn a_path_reads_what_no_other_path_wrote() {
     let compare = r"\ifnum\same{a}{a}=1 \def\yes{}\fi \ifnum\same{a}{b}=1 \else\def\no{}\fi";
@@ -1126,8 +970,6 @@ fn a_path_reads_what_no_other_path_wrote() {
     }
 }
 
-/// What the other path's run wrote is unknown here: a global, a field, an entry of a list, its length, a key it removed,
-/// a function's local, a metatable.
 #[test]
 fn a_path_does_not_read_what_another_wrote() {
     let before = "u, l = {a = 1, b = 1}, {1, 2} local n = 1 function get() return n end function set() n = 2 end";
@@ -1145,7 +987,6 @@ fn a_path_does_not_read_what_another_wrote() {
         let after = format!(
             r"\directlua{{if {test} then tex.sprint('\string\\def\string\\yes{{}}') else tex.sprint('\string\\def\string\\no{{}}') end}}"
         );
-        // the path that wrote knows, the other does not
         let analysis = forked(before, write, "", &after);
         assert!(!defined(&analysis, "yes") && !defined(&analysis, "no"), "{write}: {test}");
         let analysis =
@@ -1155,8 +996,6 @@ fn a_path_does_not_read_what_another_wrote() {
     }
 }
 
-/// A path that lacks the state's last runs changes none of it: what it may have written is unknown to it, and still known
-/// to the path that has them all.
 #[test]
 fn a_write_on_a_path_behind_is_unknown_to_it() {
     let analysis = primitives(
@@ -1171,8 +1010,6 @@ fn a_write_on_a_path_behind_is_unknown_to_it() {
     assert!(!undefined(&analysis, "other"));
 }
 
-/// A document that only loads tagpdf under LuaLaTeX ends. Pins: past the first two paths no Lua ran, so each comparison
-/// doubled them. The bound is ten times what pdfLaTeX needs of the same document, in steps.
 #[test]
 fn a_document_with_tagpdf_ends() {
     if !crate::support::installed_file_has("tagpdf.lua", "") {
@@ -1188,8 +1025,7 @@ fn a_document_with_tagpdf_ends() {
     assert!(lua < 10 * pdf, "{lua} steps, pdfLaTeX {pdf}");
 }
 
-/// tex.web § 232: a register never assigned holds zero. Pins: under a name an allocator gave it, Lua read it as unknown,
-/// so tagpdf's Lua stopped at its first call.
+/// tex.web § 232: a register never assigned holds zero.
 #[test]
 fn a_register_never_assigned_is_zero_in_lua() {
     let cfg = Config { engine: Some(Engine::LuaTeX), ..crate::support::config() };
@@ -1200,8 +1036,6 @@ fn a_register_never_assigned_is_zero_in_lua() {
     assert!(defined(&analysis, "yes") && undefined(&analysis, "no"));
 }
 
-/// `arg` is the command line: strings, the document its last. Pins: each entry was a function, so hyperxmp's look for the
-/// output directory stopped, and the size of the last PDF was unknown.
 #[test]
 fn the_command_line_is_text_in_lua() {
     let cfg = Config { engine: Some(Engine::LuaTeX), ..crate::support::config() };
@@ -1213,10 +1047,6 @@ if dir == '' then tex.sprint('\string\\def\string\\yes{}') else tex.sprint('\str
     assert!(defined(&analysis, "yes") && undefined(&analysis, "no"));
 }
 
-/// Packages whose Lua registers callbacks on typeset lists or asks for what satex does not follow load to their end.
-/// Bugs pinned: the run of the module stopped there, all it had set was unknown, and luacolor's own check then said
-/// "Wrong version of lua module", lua-ul and luamplib ended in errors of names no one knew. An older luamplib looks for its
-/// cache folder while it loads, whose place is not known.
 #[test]
 fn packages_with_a_lua_module_load_without_an_error() {
     for (package, module, has) in [
@@ -1238,8 +1068,7 @@ fn packages_with_a_lua_module_load_without_an_error() {
     }
 }
 
-/// Checked with `lualatex` (TeX Live 2025 and 2026): each of these runs to its end and answers so. Bug pinned: each
-/// stopped the chunk.
+/// Checked with `lualatex` (TeX Live 2025 and 2026).
 #[test]
 fn the_libraries_answer_what_packages_ask_first() {
     for (what, code) in [
@@ -1255,7 +1084,6 @@ fn the_libraries_answer_what_packages_ask_first() {
         let analysis = primitives(&format!(r"\directlua{{{code} {end}}}"));
         assert!(defined(&analysis, "ended"), "{what}");
     }
-    // What follows an unknown seed is unknown, and what a callback may do to TeX may have been done.
     let analysis = primitives(
         r"\directlua{math.randomseed(os.time()) if math.random(2) == 1 then tex.sprint('\string\\def\string\\one{}') end}
 \count1=1 \directlua{callback.register('hpack_filter', function(h) tex.setcount(1, 2) return h end)}

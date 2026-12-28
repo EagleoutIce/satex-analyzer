@@ -1,15 +1,5 @@
-//! The playground's Compile button, on this machine's TeX.
-//! `POST /__satex/compile` takes `{main, files, at?, pages?}` and runs `satex compile`
-//! (or `satex slice --at`) in a fresh directory beside the site, with the page's `sets`
-//! (`KEY=VALUE`, each a `--set`). The answer holds the pages (PNG by `pdftocairo`, none
-//! with `pages: false`), their words (`pdftotext -bbox`), the objects and link annotations
-//! (`qpdf --json`), the log, the explained messages and every command run.
-//! A file is text or `{"b64": ...}` (an image). The same request answers from the kept
-//! build, and with `cached` only a kept build answers.
-//! `GET /__satex/compile/ID/FILE` serves a build's files. `GET /__satex/compile` probes
-//! for the server; a static host has none, so the page offers Compile only where it answers.
-//! Under `satex gui` a build starts from a copy of the project (`base`, ignored files
-//! too: [`inputs`]), with the page's texts laid over it.
+//! The playground's Compile button: `POST /__satex/compile` runs `satex compile` (or `satex slice`) on this machine's TeX
+//! in a fresh directory beside the site. A static host has no server, so the page offers Compile only where `GET` answers.
 use crate::util::lock;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -20,24 +10,15 @@ use serde_json::{Value, json};
 use super::http::{inert, send_fresh, status};
 use crate::cli::group::output_unless;
 
-/// Builds kept for their pages and SyncTeX data: the newest few.
 const KEEP: usize = 4;
-/// The resolution of the page images, which the answer names.
 const PAGE_DPI: u32 = 144;
 
-/// One build at a time: TeX runs are heavy, the page waits anyway.
 static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-/// Whether the caches of a fresh `satex` are still being built.
 static WARMING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// Builds the page asked for that wait for [`ONE`]: the warm-up yields to them.
 static WANTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-/// Counts requests that supersede the build under way (another root): a build stops once it moved on.
 static SUPERSEDED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
-/// Compiles every example once in the background, so the first Compile finds
-/// the native caches built: a stale cache costs a minute, a warm one seconds.
-/// One warm-up per site root: the caches it fills are shared, so a second server serves
-/// at once and leaves the folder to the first, whose lock ends with its process.
+/// One warm-up per site root: the caches are shared, so a second server leaves it to the first.
 pub fn warm(root: &Path, examples: &Path) {
     let (root, examples) = (root.to_path_buf(), examples.to_path_buf());
     let _ = crate::util::private_dir(&root);
@@ -55,7 +36,6 @@ pub fn warm(root: &Path, examples: &Path) {
                 .all(|e| crate::util::copy(e.path(), dir.join(e.file_name())).is_ok());
         let satex = std::env::current_exe().map(|e| e.with_file_name("satex"));
         if let (true, Ok(satex)) = (copied, satex) {
-            // Example by example, each stopped and taken again later when the page asks for a build.
             let mut todo: std::collections::VecDeque<String> = mains(&dir).into();
             while let Some(main) = todo.pop_front() {
                 while WANTED.load(Relaxed) > 0 {
@@ -76,7 +56,6 @@ pub fn warm(root: &Path, examples: &Path) {
     });
 }
 
-/// The root documents among `dir`'s `.tex` files: those with a `\documentclass`.
 fn mains(dir: &Path) -> Vec<String> {
     let mut mains: Vec<String> = std::fs::read_dir(dir)
         .into_iter()
@@ -90,7 +69,6 @@ fn mains(dir: &Path) -> Vec<String> {
     mains
 }
 
-/// Where the builds of the site `site` go: beside it.
 pub fn root(site: &Path) -> PathBuf {
     site.with_file_name(format!("{}-compile", site.file_name().and_then(|n| n.to_str()).unwrap_or("site")))
 }
@@ -104,7 +82,6 @@ pub fn respond(
     base: Option<&Path>,
 ) -> std::io::Result<()> {
     let root = root.to_path_buf();
-    // `POST /__satex/compile/render`: a PDF's first page as PNG, for the image dialog (doc/site/dialogs.js)
     if method == "POST" && rest == "/render" {
         return match render(&root, body) {
             Some(png) => send_fresh(stream, method, "page.png", png),
@@ -121,7 +98,6 @@ pub fn respond(
         WANTED.fetch_sub(1, Relaxed);
         let mut runs = Vec::new();
         let stop = Stop::new(stream, body);
-        // asked for no longer while it waited its turn: not built at all
         let answer = match stop.why() {
             Some(why) => json!({ "error": why }),
             None => {
@@ -129,7 +105,6 @@ pub fn respond(
             }
         };
         drop(one);
-        // the answer is written as any other: waiting for the page to take it
         stream.set_nonblocking(false)?;
         return send_fresh(stream, method, "answer.json", answer.to_string().into_bytes());
     }
@@ -138,7 +113,6 @@ pub fn respond(
         let probe = json!({ "compile": true, "warming": warming });
         return send_fresh(stream, method, "probe.json", probe.to_string().into_bytes());
     }
-    // `ID.zip`, `ID/slice.zip`: every file of that build, sources as compiled included
     if let Some(build) = rest.strip_suffix(".zip") {
         let dir = root.join(build.trim_start_matches('/')).canonicalize().ok();
         if let Some(dir) = dir.filter(|d| root.canonicalize().is_ok_and(|r| d.starts_with(&r) && *d != r) && d.is_dir())
@@ -158,7 +132,6 @@ pub fn respond(
     }
 }
 
-/// The first page of the PDF `pdf` as PNG, by `pdftocairo`.
 fn render(root: &Path, pdf: &[u8]) -> Option<Vec<u8>> {
     crate::util::private_dir(root).ok()?;
     let dir = crate::util::fresh_dir(&root.join("render")).ok()?;
@@ -173,13 +146,10 @@ fn render(root: &Path, pdf: &[u8]) -> Option<Vec<u8>> {
     png
 }
 
-/// One build of the request's project in a new directory under `root`.
-/// Every command it runs goes into `runs`, the page shows them.
 fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, stop: &Stop) -> Result<Value, String> {
     let mut request: Value = serde_json::from_slice(body).map_err(|e| format!("bad request: {e}"))?;
     let main = request["main"].as_str().filter(|m| safe(m)).ok_or("no main file")?.to_string();
     let main = main.as_str();
-    // the project's other files, by name, size and time: a change to one is another build
     let copied: Vec<(PathBuf, String)> = base.map(inputs).unwrap_or_default();
     let stamps: Vec<String> = copied
         .iter()
@@ -188,7 +158,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
             Some(format!("{n} {} {:?}", m.len(), m.modified().ok()?))
         })
         .collect();
-    // another satex may read the same build otherwise
+    // The program is part of the key: another satex may read the same build otherwise.
     request["base"] = json!([crate::util::program_id(), stamps]);
     let key = request_key(&request);
     if let Some(kept) = kept(root, &key) {
@@ -208,7 +178,6 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         let to = dir.join(name);
         std::fs::create_dir_all(to.parent().unwrap_or(&dir)).map_err(|e| e.to_string())?;
         match crate::util::copy(file, &to) {
-            // gone since the listing (a build or an editor renamed it): the build goes without it
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
             r => _ = r.map_err(|e| format!("{}: {e}", file.display()))?,
         }
@@ -221,25 +190,22 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         crate::util::write_atomic(&file, &bytes).map_err(|e| e.to_string())?;
     }
     let satex = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("satex");
-    // The page's settings: `--set KEY=VALUE` pairs only. With no project of the user's behind the page
-    // (`cargo playground`) they are no more the user's word than a project's satex.yaml.
+    // With no project of the user's behind the page (`cargo playground`), its `--set` pairs count no more than a satex.yaml.
     let sets: Vec<&str> = (request["sets"].as_array().into_iter().flatten())
         .filter_map(Value::as_str)
         .filter(|set| base.is_some() || page_may_set(set))
         .collect();
-    // a project's folder: the gui let this build start because the user trusts it (`Gui::trusted`), but it runs in a copy
+    // A project's folder was trusted ([`Gui::trusted`]) although the build runs in a copy. A page's text is not
+    // trusted.
     let trust = if base.is_some() { "compile.trust=true" } else { "compile.trust=false" };
-    // satex's own build, explained by rules: the page's analysis explains the rest
     let flags: Vec<&str> = ["compile.system=satex", "compile.explain=false"]
         .iter()
         .chain(&sets)
         .chain([&trust])
         .flat_map(|s| ["--set", s])
         .collect();
-    // the last build of this lineage seeds this one, as latexmk's directory would
     let lineage = request_key(&json!({ "main": main, "at": request["at"], "sets": sets }));
     seed(root, &dir, &lineage, base, main);
-    // A slice is a project of its own: the main file cut down, the local files it needs.
     let work = match request["at"].as_str() {
         Some(at) => {
             let out = run(
@@ -257,8 +223,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         }
         None => dir.clone(),
     };
-    // The whole project builds in its lineage's own directory, where the last build left an engine
-    // waiting (`compile.warm`, src/cli/warm.rs); this build's directory gets what it wrote.
+    // The whole project builds in its lineage's directory, where the last build left an engine waiting.
     let warm = (cfg!(target_os = "linux") && request["at"].is_null()).then(|| root.join(format!("{WARM}{lineage}")));
     let mut flags = flags;
     if let Some(w) = &warm {
@@ -290,7 +255,6 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     let log = crate::util::read_to_string(work.join(wrote.file("log"))).unwrap_or_default();
     let gave = pdf.is_file() && !no_output(&log);
     let (labels, keys) = if gave {
-        // A page with pdf.js draws the pages itself, as they come into view (`pages: false`)
         if request["pages"].as_bool() != Some(false) {
             run(
                 runs,
@@ -302,7 +266,6 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
                     .current_dir(&work),
             )?;
         }
-        // the words, the links and the page labels are three reads of one PDF: run them side by side
         let (words, links, labels) = std::thread::scope(|scope| {
             let words = scope.spawn(|| {
                 let mut r = Vec::new();
@@ -313,7 +276,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
                 );
                 (r, out)
             });
-            // without qpdf the pages only lack their links. It exits 3 on mere warnings
+            // qpdf exits 3 on mere warnings, and without it the pages only lack their links.
             let links = scope.spawn(|| {
                 let mut r = Vec::new();
                 let _ = run(
@@ -344,10 +307,9 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
         .filter(|n| n.starts_with("page-") && n.ends_with(".png"))
         .collect();
-    // `page-2` before `page-10`: pdftocairo pads to the widest number, so length first.
+    // pdftocairo pads to the widest number, so sort by length first
     pages.sort_by_key(|n| (n.len(), n.clone()));
     let base = work.strip_prefix(root).unwrap_or(&work).to_string_lossy().into_owned();
-    // What the build wrote beside the sources: the page shows each, the logs (BibTeX's too) as text.
     let sent: std::collections::HashSet<&str> = request["files"]
         .as_object()
         .into_iter()
@@ -377,7 +339,6 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         "key": key,
         "base": format!("{base}/"),
         "pdf": gave.then(|| wrote.file("pdf")),
-        // the folder's PDF of an earlier build: shown as that when the page has no pages of its own
         "older": (!gave && request["at"].is_null() && pdf.is_file()).then(|| wrote.file("pdf")),
         "synctex": Some(wrote.file("synctex.gz")).filter(|f| gave && work.join(f).is_file()),
         "pages": pages,
@@ -397,8 +358,8 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     Ok(answer)
 }
 
-/// Whether a page without a user's project may give `--set set`: what a project's satex.yaml may, so
-/// neither the build system, the trust, a program nor a path. A profile block holds any of them.
+/// Security: a page without a user's project may set only what a project's satex.yaml may. A profile block can hold
+/// anything, so it is refused.
 fn page_may_set(set: &str) -> bool {
     set.split_once('=').is_some_and(|(key, _)| {
         let key = key.trim();
@@ -406,8 +367,6 @@ fn page_may_set(set: &str) -> bool {
     })
 }
 
-/// How long the build that began at `started` ran passes before its last one, in ms: the next edit of
-/// a text needs the last alone.
 fn passes_ahead(stats: &Path, started: std::time::SystemTime) -> u64 {
     if stats.metadata().and_then(|m| m.modified()).is_ok_and(|at| at < started) {
         return 0;
@@ -424,8 +383,6 @@ fn no_output(log: &str) -> bool {
     })
 }
 
-/// Why a build has no PDF when no record says (a TeX error does): how `satex compile` ended.
-/// A signal leaves no exit status, so the page had only "exit undefined" to show.
 fn no_pdf_why(pdf: bool, records: &[Value], out: &std::process::Output) -> Option<String> {
     if pdf || records.iter().any(|r| r["severity"] == "error") {
         return None;
@@ -437,8 +394,6 @@ fn no_pdf_why(pdf: bool, records: &[Value], out: &std::process::Output) -> Optio
     })
 }
 
-/// Where a build writes, from the project's root: beside the main file, or where the
-/// build files say (`$out_dir = 'build'` in a latexmkrc).
 struct Wrote {
     job: String,
     pdf: PathBuf,
@@ -458,20 +413,15 @@ impl Wrote {
         }
     }
 
-    /// The file of the job with `extension`: latexmk keeps SyncTeX's beside the PDF.
     fn file(&self, extension: &str) -> PathBuf {
         let dir = if matches!(extension, "pdf" | "synctex.gz") { &self.pdf } else { &self.rest };
         dir.join(format!("{}.{extension}", self.job))
     }
 }
 
-/// Where a lineage's builds run, beside the builds: `w-` and the lineage.
 const WARM: &str = "w-";
 
-/// The lineage directory `w` made for `dir`'s project: its files and build state.
-/// A waiting engine there is stopped unless it waits in its open (src/cli/warm.rs `settle`).
-/// Files go in by rename, so the pipe in the main file's place is replaced, never fed.
-/// A file gone from `dir` goes from `w`, so the build sees what a fresh one would.
+/// A file gone from `dir` goes from `w` too, so the build sees what a fresh one would.
 #[cfg(target_os = "linux")]
 fn fill(w: &Path, dir: &Path) -> std::io::Result<()> {
     let keep = w.join(crate::cli::compile::KEEP);
@@ -487,7 +437,6 @@ fn fill(w: &Path, dir: &Path) -> std::io::Result<()> {
     }
     for from in walkdir(dir) {
         let Ok(name) = from.strip_prefix(dir) else { continue };
-        // the build state of a first build of the lineage, from the build it was seeded by
         if (state(name) && w.join(name).exists()) || !file(&from) {
             continue;
         }
@@ -503,7 +452,6 @@ fn fill(_: &Path, _: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// What the build in `w` wrote into `dir`: its plain files, no build state, no pipe.
 fn mirror(w: &Path, dir: &Path) -> std::io::Result<()> {
     for from in walkdir(w) {
         let Ok(name) = from.strip_prefix(w) else { continue };
@@ -518,7 +466,6 @@ fn mirror(w: &Path, dir: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Copies the build files and satex's build state of the newest build of `lineage` into `dir`.
 fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>, main: &str) {
     let mut builds: Vec<PathBuf> =
         std::fs::read_dir(root).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).collect();
@@ -528,11 +475,9 @@ fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>, main: &str)
         .rev()
         .find(|b| b != dir && crate::util::read_to_string(b.join(LINEAGE)).is_ok_and(|l| l == lineage));
     let _ = crate::util::write_atomic(&dir.join(LINEAGE), lineage.as_bytes());
-    // a first build starts from the project's own (its .aux, .bbl, .toc): fewer passes, as latexmk
-    // gets from its directory. Not its build state: that names the project's files, not this copy's.
+    // not the project's build state: that names its files, not this copy's
     let Some(last) = last else {
         let Some(base) = base else { return };
-        // into the directory this build writes to as well: elsewhere TeX does not look
         let rest = Wrote::of(base, main).rest;
         // an absolute one is the project's own: the build there finds its files already
         if rest.is_absolute() {
@@ -553,7 +498,6 @@ fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>, main: &str)
         let Ok(name) = from.strip_prefix(&last) else { continue };
         let ext = name.extension().and_then(|e| e.to_str()).unwrap_or_default();
         let state = name.components().any(|c| c.as_os_str() == crate::cli::compile::KEEP);
-        // a lineage directory's waiting engine stays its own
         let engine = name.components().any(|c| c.as_os_str() == "warm");
         let plain = std::fs::symlink_metadata(&from).is_ok_and(|m| m.is_file());
         if !(state || crate::cli::compile::rests(ext)) || engine || !plain || dir.join(name).exists() {
@@ -561,15 +505,13 @@ fn seed(root: &Path, dir: &Path, lineage: &str, base: Option<&Path>, main: &str)
         }
         let to = dir.join(name);
         let _ = std::fs::create_dir_all(to.parent().unwrap_or(dir));
-        // a format is only read: linked, not copied
+        // The format is only read, so it is linked rather than copied.
         let _ = std::fs::hard_link(&from, &to).or_else(|_| crate::util::copy(&from, &to).map(drop));
     }
 }
 
-/// The file naming a build's lineage.
 const LINEAGE: &str = "lineage.txt";
 
-/// What a request determines: its main file, slice point and files.
 fn request_key(request: &Value) -> String {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -579,7 +521,6 @@ fn request_key(request: &Value) -> String {
     format!("{:016x}", hasher.finish())
 }
 
-/// The answer of a kept build with this key. A failure TeX gave no reason for is built again.
 fn kept(root: &Path, key: &str) -> Option<Value> {
     std::fs::read_dir(root).ok()?.find_map(|d| {
         let mut answer: Value =
@@ -591,7 +532,6 @@ fn kept(root: &Path, key: &str) -> Option<Value> {
     })
 }
 
-/// Bytes of base64 text, skipping what is not in the alphabet.
 fn unb64(text: &str) -> Vec<u8> {
     let (mut out, mut bits, mut have) = (Vec::new(), 0u32, 0);
     for c in text.bytes() {
@@ -609,14 +549,11 @@ fn unb64(text: &str) -> Vec<u8> {
     out
 }
 
-/// Runs `command`, noted in `runs` as the page shows it: its words, paths
-/// inside the build directory relative, exit status and time.
 fn run(runs: &mut Vec<Value>, stop: &Stop, command: &mut Command) -> Result<std::process::Output, String> {
     let dir = command.get_current_dir().map(Path::to_path_buf).unwrap_or_default();
     let word = |w: &std::ffi::OsStr| {
         let p = Path::new(w);
         let p = p.strip_prefix(&dir).unwrap_or(p);
-        // the native satex beside this server is plain `satex` to the reader
         let w = if p.file_name() == Some("satex".as_ref()) { "satex".into() } else { p.to_string_lossy() };
         if w.contains([' ', '\\']) { format!("'{w}'") } else { w.into_owned() }
     };
@@ -635,8 +572,6 @@ fn run(runs: &mut Vec<Value>, stop: &Stop, command: &mut Command) -> Result<std:
     })
 }
 
-/// When a build stops before its end: another root was requested, the asking page is gone
-/// (reload, newer build, closed tab), or it ran past `compile.timeout`.
 /// No build outlives who waits for it. The connection is only asked, never waited on ([`gone`]).
 struct Stop<'a> {
     since: u64,
@@ -646,7 +581,6 @@ struct Stop<'a> {
 
 impl Stop<'_> {
     fn new<'a>(asker: &'a std::net::TcpStream, body: &[u8]) -> Stop<'a> {
-        // the page's setting, else the default (`compile.timeout` in satex.yaml); 0: no limit
         let set = serde_json::from_slice::<Value>(body).ok().and_then(|r| {
             let sets = r["sets"].as_array()?.iter().filter_map(Value::as_str);
             sets.filter_map(|s| s.strip_prefix("compile.timeout=")).next_back()?.parse::<u64>().ok()
@@ -670,8 +604,7 @@ impl Stop<'_> {
     }
 }
 
-/// Whether the other end of `stream` closed it. A request is whole before its build starts,
-/// so a read that would not wait means the end.
+/// A request is read whole before its build starts, so end of stream means the client is gone.
 fn gone(stream: &std::net::TcpStream) -> bool {
     match stream.peek(&mut [0]) {
         Ok(read) => read == 0,
@@ -679,28 +612,24 @@ fn gone(stream: &std::net::TcpStream) -> bool {
     }
 }
 
-/// What a run printed, stderr then stdout, for an error message.
 fn said(out: &std::process::Output) -> String {
     let text = [&out.stderr, &out.stdout].map(|b| String::from_utf8_lossy(b).trim().to_string());
     let text = text.into_iter().filter(|t| !t.is_empty()).collect::<Vec<_>>().join("\n");
     if text.is_empty() { "it printed nothing".into() } else { text }
 }
 
-/// A relative path that stays inside the build directory.
 fn safe(name: &str) -> bool {
     let path = Path::new(name);
     !name.is_empty() && path.components().all(|c| matches!(c, std::path::Component::Normal(_)))
 }
 
-/// The page's own files beside a build: its page images, words, links and answer.
 fn ours(name: &str) -> bool {
     name.starts_with("page-") && name.ends_with(".png")
         || ["words.html", "links.json", "answer.json", LINEAGE].contains(&name)
         || name.starts_with(crate::cli::compile::KEEP)
 }
 
-/// The build in `dir` as a zip. Stored, not deflated: the PDF and `.synctex.gz` are compressed already.
-/// The page's own files and a slice's directory are left out.
+/// Stored, not deflated: the PDF and `.synctex.gz` are compressed already.
 fn zip(dir: &Path) -> std::io::Result<Vec<u8>> {
     let crc = |bytes: &[u8]| {
         !bytes
@@ -715,7 +644,6 @@ fn zip(dir: &Path) -> std::io::Result<Vec<u8>> {
         }
         let bytes = crate::util::read_whole(&path)?;
         let (sum, size, at) = (crc(&bytes), bytes.len() as u32, out.len() as u32);
-        // version 2.0, no flags, stored, no time; the sizes, the name
         let common = |head: &mut Vec<u8>| {
             for v in [20u16, 0, 0, 0, 0x21] {
                 head.extend(v.to_le_bytes());
@@ -733,7 +661,6 @@ fn zip(dir: &Path) -> std::io::Result<Vec<u8>> {
         central.extend(0x0201_4b50u32.to_le_bytes());
         central.extend(20u16.to_le_bytes());
         common(&mut central);
-        // no comment, disk 0, no attributes; where its header stands
         central.extend([0u8; 10]);
         central.extend(at.to_le_bytes());
         central.extend(name.as_bytes());
@@ -751,7 +678,6 @@ fn zip(dir: &Path) -> std::io::Result<Vec<u8>> {
     Ok(out)
 }
 
-/// The project's files in `dir`, hidden and ignored ones (`.gitignore`) left out.
 pub fn project(dir: &Path) -> Vec<(PathBuf, String)> {
     ignore::WalkBuilder::new(dir)
         .build()
@@ -764,9 +690,7 @@ pub fn project(dir: &Path) -> Vec<(PathBuf, String)> {
         .collect()
 }
 
-/// What a build in `dir` may read: its sources ([`project`]) and the files TeX reads
-/// although ignored (a generated style, a figure a global ignore names). No hidden folder
-/// (`.git`, satex's build state) and no ignored build file (`.aux`, `.log`): the build writes those.
+/// Hidden folders and ignored build files stay out: the build writes those.
 pub fn inputs(dir: &Path) -> Vec<(PathBuf, String)> {
     let mut all = project(dir);
     let known: std::collections::HashSet<PathBuf> = all.iter().map(|(p, _)| p.clone()).collect();
@@ -777,11 +701,9 @@ pub fn inputs(dir: &Path) -> Vec<(PathBuf, String)> {
             || matches!(&*ext, "log" | "fls" | "fdb_latexmk" | "synctex" | "blg" | "bcf" | "ilg" | "glg" | "xdv")
             || name.ends_with(".synctex.gz")
             || name.ends_with(".run.xml")
-            // an engine's file in the making (`job.synctex(busy)`), renamed when its pass ends
             || name.ends_with("(busy)")
     };
-    // another build's output directory (the latexmkrc's, or one satex's own build keeps state in):
-    // what it holds the build writes itself, and a build running there renames files under the copy
+    // a build running in another output directory renames files under the copy
     let out = crate::project::build_files::Project::discover(dir).output_dir().map(|(d, _)| dir.join(d));
     let hidden_dir = move |e: &ignore::DirEntry| {
         e.depth() > 0
@@ -803,7 +725,6 @@ pub fn inputs(dir: &Path) -> Vec<(PathBuf, String)> {
     all
 }
 
-/// Every file under `dir`, sorted.
 fn walkdir(dir: &Path) -> Vec<PathBuf> {
     let walk = walkdir::WalkDir::new(dir).follow_links(true).into_iter().flatten();
     let mut out: Vec<PathBuf> = walk.filter(|e| !e.file_type().is_dir()).map(walkdir::DirEntry::into_path).collect();
@@ -811,9 +732,7 @@ fn walkdir(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-/// Drops all but the newest [`KEEP`] builds.
 fn prune(root: &Path) {
-    // builds are named by their time; a lineage's directory (`WARM`) and the warm-up's stay
     let build =
         |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
     let mut builds: Vec<PathBuf> =
@@ -837,17 +756,14 @@ pub fn pagekeys(pdf: &Path) -> Vec<String> {
     out.ok().and_then(|o| serde_json::from_slice::<Value>(&o.stdout).ok()).map_or(Vec::new(), |json| keys_of(&json))
 }
 
-/// The page keys of qpdf's JSON. Each object is read once, however many pages reach it:
-/// re-reading a book's fonts per page took a minute.
+/// once per object: rereading a book's fonts per page took a minute
 fn keys_of(json: &Value) -> Vec<String> {
     use std::collections::{HashMap, HashSet, hash_map::DefaultHasher};
     use std::hash::{Hash, Hasher};
-    /// `N G R`: an indirect object's reference, as qpdf's JSON writes it.
     fn reference(v: &Value) -> Option<&str> {
         let s = v.as_str()?.strip_suffix(" R")?;
         s.split(' ').all(|n| n.parse::<u64>().is_ok()).then_some(v.as_str()?)
     }
-    /// Hashes `v` itself and collects the objects it names.
     fn read<'a>(v: &'a Value, refs: &mut Vec<&'a str>, h: &mut DefaultHasher) {
         match v {
             Value::Object(map) => map.iter().filter(|(k, _)| *k != "/Parent").for_each(|(k, v)| {
@@ -875,7 +791,6 @@ fn keys_of(json: &Value) -> Vec<String> {
             let (mut h, mut todo) = (DefaultHasher::new(), Vec::new());
             let own = reference(&page["object"]);
             todo.extend(own);
-            // what the page inherits: the nearest ancestor's, as a reader takes it
             for key in ["/Resources", "/MediaBox", "/CropBox", "/Rotate"] {
                 let mut node = own.map(|r| &object(r)["value"]);
                 while let Some(n) = node.filter(|n| n.get(key).is_none()) {
@@ -886,7 +801,6 @@ fn keys_of(json: &Value) -> Vec<String> {
             }
             let mut seen = HashSet::new();
             while let Some(r) = todo.pop() {
-                // a link's target page is not drawn here
                 if !seen.insert(r) || own != Some(r) && is_page(r) {
                     continue;
                 }
@@ -903,7 +817,6 @@ fn keys_of(json: &Value) -> Vec<String> {
         .collect()
 }
 
-/// The PDF's page labels (beamer gives a frame's overlay steps one range, so one label).
 fn pagelabels(pdf: &Path) -> Value {
     Command::new("qpdf")
         .args(["--json=2", "--json-key=pagelabels"])
@@ -933,7 +846,6 @@ mod tests {
         }
     }
 
-    /// The page takes the passes before the last off a build's time, and none of a build that ran no pass.
     #[test]
     fn the_last_pass_is_what_the_next_edit_costs() {
         let dir = crate::util::TestDir::new("passes");
@@ -945,7 +857,6 @@ mod tests {
         assert_eq!(passes_ahead(&dir.join("none"), now), 0);
     }
 
-    /// Two servers of one site root warm in the same folder.
     #[test]
     fn a_second_server_leaves_the_warm_up_to_the_first() {
         let root = crate::util::TestDir::new("warm");
@@ -960,9 +871,6 @@ mod tests {
         drop(first);
     }
 
-    /// A page's key follows what it draws: its text, fonts and inherited size, never a linked page.
-    /// Reading all fonts per page took a minute for 448 pages. The time bound is far above one read
-    /// of each object and far below one per page.
     #[test]
     fn page_keys_read_each_object_once() {
         let font = "QUJD".repeat(50_000);
@@ -994,9 +902,6 @@ mod tests {
         assert!(started.elapsed() < std::time::Duration::from_secs(2), "{:?}", started.elapsed());
     }
 
-    /// `$out_dir = 'build'` in a latexmkrc: the PDF and its log are read there, a first build
-    /// starts from the project's own `.aux` there, and a PDF of that name beside the main file
-    /// is not taken for the build's. Pins "the build wrote no PDF" after a build that wrote one.
     #[test]
     fn the_build_is_read_where_the_latexmkrc_puts_it() {
         let dir = crate::util::TestDir::new("out-dir");
@@ -1020,8 +925,6 @@ mod tests {
         assert_eq!(wrote.file("log"), std::path::Path::new("aux/main.log"));
     }
 
-    /// Compile after such a failure builds again. Pins the stored "wrote no PDF" of an older
-    /// satex shown as the answer of the one that had it fixed.
     #[test]
     fn a_failure_tex_did_not_explain_is_not_kept() {
         let dir = crate::util::TestDir::new("gui-kept");
@@ -1033,8 +936,6 @@ mod tests {
         }
     }
 
-    /// A build starts from the last one's files, its PDF included, and TeX leaves that in place when it dies:
-    /// the page showed the old pages as the failed build's. A log without TeX's word (ConTeXt) is no proof.
     #[test]
     fn a_log_that_says_no_output_disowns_the_folders_pdf() {
         let fatal = "! Emergency stop.\nl.3 \\input{gone}\n!  ==> Fatal error occurred, no output PDF file produced!\n";
@@ -1049,8 +950,6 @@ mod tests {
         }
     }
 
-    /// A `satex compile` killed by a signal has no exit code, so the answer names the signal
-    /// and the page never prints "exit undefined". A TeX error already explains a failed build.
     #[test]
     fn a_build_without_pdf_says_how_it_ended() {
         use std::os::unix::process::ExitStatusExt;
@@ -1069,19 +968,15 @@ mod tests {
 
     use super::*;
 
-    /// Whether process `pid` still runs (a zombie has ended).
     fn runs(pid: &str) -> bool {
         let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
         stat.rsplit_once(')').and_then(|(_, rest)| rest.split_whitespace().next()).is_some_and(|s| s != "Z")
     }
 
-    /// A build is a process tree (`satex compile`, latexmk, the engine). Ending only the root
-    /// left engines running without a parent, dozens a day. A stopped build leaves no process.
     #[test]
     fn a_stopped_build_leaves_no_process() {
         let dir = crate::util::TestDir::new("stop");
         let started = std::time::Instant::now();
-        // a child that starts a grandchild, as a build tool starts the engine; both would run a minute
         let mut build = Command::new("sh");
         build.args(["-c", "sh -c 'echo $$ > inner; exec sleep 60' & echo $$ > outer; wait"]).current_dir(&dir); // not prose
         let both = || dir.join("inner").metadata().is_ok_and(|m| m.len() > 0) && dir.join("outer").is_file();
@@ -1101,8 +996,6 @@ mod tests {
         }
     }
 
-    /// A build whose page reloaded or closed has nobody to answer. It must stop, or it holds
-    /// the next page's first build behind it.
     #[test]
     fn a_build_stops_once_its_page_is_gone() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
@@ -1141,14 +1034,11 @@ mod tests {
                 });
             }
             let all = (0..4).all(|_| ended.recv_timeout(std::time::Duration::from_secs(20)) == Ok(true));
-            // ends a question that waits, so that a failure is one and no hang
             drop(page);
             assert!(all, "a question waited for the page");
         });
     }
 
-    /// A build that never ends (an engine waiting for input) held the one-build lock for good.
-    /// `compile.timeout` ends it, and the answer says so.
     #[test]
     fn a_build_stops_at_its_time_limit() {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();

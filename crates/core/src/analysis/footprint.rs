@@ -1,11 +1,5 @@
-//! The footprint of a package or class file in a run: what loading it did to the state, as sets
-//! over names. Two loads whose footprints do not meet (no name one writes that the other reads
-//! or writes) commute, so every question about interference, an interface or a TeX Live range
-//! is a question about footprints.
-//!
-//! The run notes it, with no spelling test: [`crate::engine::env::Env::watch_begin`] keeps, per
-//! file being loaded, the parts of each name read before the file wrote it for good, and the
-//! parts written. A package cache stores and serves the same record with each segment.
+//! What loading a package or class did to the state, as sets over names. Two loads whose footprints do not meet
+//! commute.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,33 +8,22 @@ use crate::engine::builtins::{DefMode, OccKind};
 use crate::engine::env::ReadKind;
 use crate::engine::tex::{FileId, Meaning, Sym, Tok};
 
-/// What a file knew of a name when it first wrote it.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Guard {
-    /// Nothing: `\def`, `\let`, `\gdef`. The last load wins.
     Blind,
-    /// Whether it was defined, or what kind of meaning it had: `\newcommand`, `\providecommand`,
-    /// `\@ifundefined`. On a name already defined it errors, skips or goes another way.
     Test,
-    /// Its text or value: a patch, a `\let\old\x` before `\def\x`, an append.
     Text,
-    /// The write was made after the file's load (a hook, a command's body): not watched.
     Later,
 }
 
-/// The parts of a name a load read ([`ReadKind`]), as the questions a conflict asks.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Parts {
-    /// Whether it is defined, or which kind its meaning is.
     pub test: bool,
-    /// The meaning itself: it was expanded, executed, copied or compared.
     pub text: bool,
     pub value: bool,
 }
 
 impl Parts {
-    /// A name read only to link the dependency graph ([`ReadKind::Defs`]) was not read by TeX, and
-    /// one in skipped text ([`ReadKind::Skip`]) not by the file: TeX looks there for conditionals alone.
     fn of(bits: u8) -> Option<Parts> {
         let has = |kinds: &[ReadKind]| kinds.iter().any(|k| bits & k.bit() != 0);
         let parts = Parts {
@@ -51,8 +34,6 @@ impl Parts {
         (parts != Parts::default()).then_some(parts)
     }
 
-    /// Of a write of the meaning, or of the value alone: an assignment asks what kind the name
-    /// is, which tells nothing of what it held.
     fn guard(self, meaning: bool) -> Guard {
         match self {
             Parts { value: true, .. } => Guard::Text,
@@ -65,22 +46,14 @@ impl Parts {
 
 #[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Write {
-    /// Without its backslash.
     pub name: String,
-    /// The definition's tag (`macro`, `count`, `option`, …). None: no definition of the file's
-    /// own text, only an assignment or a definition a command it called made.
     pub kind: Option<String>,
     pub guard: Guard,
-    /// What it had read of the name by then.
     pub read: Parts,
-    /// The meaning changed, not only the value.
     pub meaning: bool,
-    /// Made on every path.
     pub certain: bool,
-    /// Of the last text the file gave it: equal digests are the same definition.
     pub digest: Option<u64>,
     pub public: bool,
-    /// The line of its last definition in the file.
     pub line: Option<u32>,
 }
 
@@ -89,50 +62,33 @@ pub struct Loaded {
     pub name: String,
     pub class: bool,
     pub options: Vec<String>,
-    /// `\RequirePackage{p}[date]`.
     pub required: Option<String>,
     pub certain: bool,
 }
 
 #[derive(Clone, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Footprint {
-    /// `\ProvidesPackage{name}[date version]`, as the file says it.
     pub provides: Option<(String, Option<String>)>,
-    /// What the file, its `\input` files and the commands they called wrote. By name. Names of numbered registers (allocation slots) are no names: see `allocs`.
     pub writes: Vec<Write>,
-    /// Names read before the file wrote them, by name. None: the load was not watched to its end.
     pub reads: Option<Vec<(String, Parts)>>,
-    /// Names in the bodies and hook code the file wrote that it does not define: read when
-    /// they run, not at load.
     pub mentions: Vec<String>,
-    /// Prefix and suffix of names it formed from text the run does not know.
     pub patterns: Vec<(String, String)>,
     pub loads: Vec<Loaded>,
     pub options: Vec<String>,
-    /// Characters whose category code it changed, as the occurrence says them.
     pub catcodes: Vec<String>,
-    /// Registers it allocated, per kind.
     pub allocs: Vec<(String, u32)>,
-    /// The run reached the end, read the whole kernel and followed all of the file. Only then
-    /// what the footprint lacks is absent.
     pub settled: bool,
 }
 
-/// Whether a name (without its backslash) is one a document or a package author writes: no `@`
-/// internals, no expl3 `__` privates, no name with digits, spaces or other characters only
-/// `\csname` reaches (`*`: `{tabular*}`).
 pub fn writable(name: &str) -> bool {
     !name.is_empty() && !name.contains("__") && name.chars().all(|c| c.is_alphabetic() || matches!(c, '_' | ':' | '*'))
 }
 
-/// Whether the interner's name is one TeX code can write: not a numbered register's slot or
-/// another name the analysis makes.
 fn written_name(name: &str) -> bool {
     !name.is_empty() && !name.contains(|c: char| c < ' ')
 }
 
 impl Footprint {
-    /// Of `file` in the run `a`. Every package and class file the run loaded has one.
     pub fn of(a: &Analysis, file: FileId) -> Footprint {
         let name = |sym: Sym| a.interner.name(sym);
         let rows: Vec<_> = a.facts.touched.iter().filter(|(f, _)| *f == file).map(|(_, t)| t).collect();
@@ -142,7 +98,6 @@ impl Footprint {
             t.reads.iter().for_each(|(sym, bits)| *read.entry(*sym).or_insert(0) |= bits);
             t.writes.iter().for_each(|(sym, bits)| *wrote.entry(*sym).or_insert(0) |= bits);
         }
-        // A write as first noted, before a definition of the file says more.
         let noted = |name: &str, guard, read, meaning| Write {
             name: name.to_string(),
             kind: None,
@@ -155,8 +110,6 @@ impl Footprint {
             line: None,
         };
         let parts = |sym: Sym| read.get(&sym).and_then(|bits| Parts::of(*bits)).unwrap_or_default();
-        // The file's unit: its own text and that of its `\input` files. What the kernel's commands
-        // wrote for it has no text of its own: only that it was written is known.
         let load = a.facts.loads.iter().find(|l| l.file == Some(file) && l.kind.is_package());
         let mut files = vec![file];
         while let Some(more) = (a.facts.loads.iter())
@@ -173,8 +126,6 @@ impl Footprint {
         let (mut options, mut allocs, mut patterns) = (BTreeSet::new(), BTreeMap::new(), BTreeSet::new());
         let (mut mentions, mut allocated): (BTreeSet<Sym>, BTreeSet<Sym>) = Default::default();
         for d in a.facts.defs.iter().filter(|d| files.contains(&d.span.file)) {
-            // A register a name was given: by the kind the name still has (`\newbox` and `\newwrite`
-            // give constants, which are not told from any `\chardef`).
             if (d.mode == DefMode::New || d.tag == "register")
                 && let Some(Meaning::Register(kind, _)) = a.env.peek(d.name.0).map(|b| &b.meaning)
                 && !kind.is_constant()
@@ -215,19 +166,16 @@ impl Footprint {
             (write.kind, write.digest, write.line) = (Some(d.tag.to_string()), digest, Some(d.span.line));
             write.certain &= d.certain;
         }
-        // What the commands it called wrote for it, and what it only assigned.
         for (&sym, &bits) in wrote.iter().filter(|(sym, _)| written_name(name(**sym))) {
             let read = parts(sym);
             let meaning = bits & ReadKind::Meaning.bit() != 0;
             writes.entry(name(sym)).or_insert_with(|| noted(name(sym), read.guard(meaning), read, meaning));
         }
-        // Tokens of the file in a text that stands at the end: hook code, a patched body.
         for (_, text) in a.env.macros() {
             mentions.extend(named(text));
         }
         let defined = |sym: &Sym| !matches!(a.env.peek(sym.0).map(|b| &b.meaning), None | Some(Meaning::Undefined));
         let mentions = mentions.iter().filter(|sym| !writes.contains_key(name(**sym)) && written_name(name(**sym)));
-        // A name no file ever defined is a word of a parameter text or a typo: both are the author's.
         let mentions = mentions.filter(|sym| defined(sym) || a.facts.defs.iter().all(|d| d.name != **sym));
         let own = |o: &&crate::analysis::facts::Occurrence| files.contains(&o.span.file);
         let said = |kind: OccKind| {
@@ -271,14 +219,12 @@ impl Footprint {
         }
     }
 
-    /// The file a package or class name was loaded from.
     pub fn file(a: &Analysis, name: &str) -> Option<FileId> {
         let found = a.facts.loads.iter().rev().find(|l| l.name == name && l.kind.is_package() && l.file.is_some());
         found.and_then(|l| l.file)
     }
 }
 
-/// The prefix and suffix of a name formed around text the run does not know.
 fn pattern(name: &str) -> Option<(String, String)> {
     let unknown = |c: char| !c.is_ascii() && crate::engine::tex::unknown_number_chars(c).is_some() || c < ' ';
     let first = name.find(unknown)?;

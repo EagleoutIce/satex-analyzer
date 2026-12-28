@@ -1,9 +1,5 @@
-//! Magic comments that suppress findings, read from the document's own text: `% satex-disable-next-line
-//! CODE[,CODE]` suppresses the line after it, `% satex-disable-line …` (trailing on a line of code)
-//! suppresses that line, and `% satex-disable CODE…` / `% satex-enable CODE…` open and close a region.
-//! `% satex-disable-file CODE…` suppresses the whole file. Leaving off the codes means every code. A
-//! rule's number (`C012`) names it too. [`apply`] runs once, after every rule has produced its
-//! findings, so every output format and `--fix` (which relints after each round) see the same set.
+//! Magic comments that suppress findings: `% satex-disable-next-line CODE`, `-line`, `-file`, and
+//! `disable`/`enable` regions. Without codes they mean all. [`apply`] runs after every rule.
 
 use crate::analysis::facts::Code;
 use crate::analysis::machine::Analysis;
@@ -32,7 +28,6 @@ pub const KEYWORDS: &[(&str, Kind)] = &[
 
 pub struct Directive {
     kind: Kind,
-    /// `None` means every code.
     codes: Option<Vec<String>>,
 }
 
@@ -40,7 +35,7 @@ pub fn parse_directive(comment: &str) -> Option<Directive> {
     let rest = comment.trim_start();
     let (kind, rest) = KEYWORDS.iter().find_map(|(kw, kind)| rest.strip_prefix(kw).map(|r| (*kind, r)))?;
     if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
-        return None; // e.g. `satex-disable-foo`: not one of ours
+        return None;
     }
     let codes = Some(
         rest.split(|c: char| c == ',' || c.is_whitespace())
@@ -54,13 +49,11 @@ pub fn parse_directive(comment: &str) -> Option<Directive> {
 
 #[derive(Default)]
 pub struct FileSuppressions {
-    /// No directive at all: the file suppresses nothing.
     empty: bool,
     file_all: bool,
     file_codes: HashSet<String>,
     next_line: HashMap<u32, Option<Vec<String>>>,
     this_line: HashMap<u32, Option<Vec<String>>>,
-    /// `Disable`/`Enable` directives only, in source order.
     regions: Vec<(u32, Directive)>,
 }
 
@@ -73,9 +66,8 @@ impl FileSuppressions {
         if self.this_line.get(&line).is_some_and(names) || self.next_line.get(&line).is_some_and(names) {
             return true;
         }
-        // A region's state as of `line`: `all` once a bare `disable` is seen, `exceptions` the codes an
-        // `enable` carved back out, and `specific` the codes a `disable` named outside an `all`. Recomputed
-        // per query: regions are few.
+        // `all` after a bare `disable`, `exceptions` carved back by `enable`, `specific` named by a `disable` outside
+        // `all`.
         let (mut all, mut specific, mut exceptions) = (false, HashSet::<&str>::default(), HashSet::<&str>::default());
         for (at, dir) in &self.regions {
             if *at > line {
@@ -120,11 +112,9 @@ pub fn unknown_finding(path: &str, line: u32, col: u32, code: &str) -> Record {
     record
 }
 
-/// The magic comments of `text`, those left out whose place `verbatim` says the run read as text.
 pub fn scan(path: &str, text: &str, verbatim: impl Fn(u32, u32) -> bool) -> (FileSuppressions, Vec<Record>) {
     let mut sup = FileSuppressions { empty: true, ..FileSuppressions::default() };
     let mut warnings = Vec::new();
-    // every keyword starts so: the common file has none, and its comments are not looked for
     if !text.contains("satex-") {
         return (sup, warnings);
     }
@@ -158,13 +148,10 @@ pub fn scan(path: &str, text: &str, verbatim: impl Fn(u32, u32) -> bool) -> (Fil
     (sup, warnings)
 }
 
-/// `records` with what magic comments suppressed removed (a security finding is marked
-/// [`SUPPRESSED`](crate::linter::SUPPRESSED) instead), plus a warning for each code such a comment
-/// named that no rule has.
+/// Security findings are marked [`SUPPRESSED`](crate::linter::SUPPRESSED) instead of removed.
 pub fn apply(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
     let mut by_file: HashMap<String, FileSuppressions> = HashMap::default();
     let mut extra = Vec::new();
-    // an environment of the document's own that reads verbatim hides its `%` lines, as the kernel's do
     let bodies = std::cell::LazyCell::new(|| super::verbatim::map(analysis, &Default::default()));
     for id in 0..analysis.files.len() as crate::engine::tex::FileId {
         if !analysis.project_file(id) {
@@ -179,7 +166,6 @@ pub fn apply(analysis: &Analysis, records: Vec<Record>) -> Vec<Record> {
         extra.extend(warnings);
         by_file.insert(path, sup);
     }
-    // Nothing to match against: the common document has no magic comment.
     if by_file.values().all(|sup| sup.empty) {
         let mut out = records;
         out.extend(extra);

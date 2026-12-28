@@ -1,13 +1,11 @@
-//! The basics that must never crash, hang or stall: `satex lint` over everything the repository ships as an
-//! example, in a bundle-only distribution, and in every output format. The wasm counterpart is
-//! doc/site/e2e/smoke.mjs (the same documents through the page's engine).
+//! The basics that must never crash, hang or stall: `satex lint` over everything the repository ships as an example, in
+//! a bundle-only distribution, and in every output format.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 use std::time::{Duration, Instant};
 
-/// Far above what one example needs, far below a hang.
 const LIMIT: Duration = Duration::from_secs(120);
 
 fn manifest() -> PathBuf {
@@ -22,8 +20,6 @@ fn drain(mut pipe: impl Read + Send + 'static) -> std::thread::JoinHandle<Vec<u8
     })
 }
 
-/// `satex args` in `dir`, killed past `limit` (scaled by the machine's load). The pipes are drained by
-/// threads, so a chatty run cannot block on a full pipe.
 fn bounded(dir: &Path, args: &[&str], limit: Duration) -> Output {
     let (start, limit) = (Instant::now(), crate::support::under_load(limit));
     let mut child = crate::support::satex()
@@ -47,7 +43,6 @@ fn bounded(dir: &Path, args: &[&str], limit: Duration) -> Output {
     }
 }
 
-/// A verdict is exit 0 (no findings) or 1 (findings): 101 is a panic, no code a signal.
 fn assert_verdict(what: &str, out: &Output) {
     let code = out.status.code();
     assert!(
@@ -57,7 +52,6 @@ fn assert_verdict(what: &str, out: &Output) {
     );
 }
 
-/// Every `.tex` file below `dir` (the project the site and the action ship), in a stable order.
 fn tex_files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     for entry in std::fs::read_dir(dir).expect("a directory").flatten() {
@@ -72,8 +66,6 @@ fn tex_files(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Part `k` of the shipped examples (the site's, the action's), each linted in a copy of its folder so no
-/// run writes into the repository: a verdict within the bound, no panic, no abort.
 fn examples_never_crash(k: usize) {
     crate::support::warm_suite_kernel();
     let shipped = ["doc/site/examples", "tests/fixtures/action"].map(|d| manifest().join(d));
@@ -90,14 +82,8 @@ fn examples_never_crash(k: usize) {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
-// The examples are what a visitor sees first, so a panic, an abort or a hang on any of
-// them is the worst failure the product has. Guards the whole shipped set, split over the test threads.
 parts!(shipped_examples_lint_to_a_verdict => examples_never_crash);
 
-/// A distribution that is only a bundle (the playground's: its fetched files, no `kpsewhich`,
-/// no fallback to a system TeX, no kernel to interpret) must still lint a real thesis-sized example to a
-/// verdict without building a kernel. A rule's sub-run or probe that reaches for a kernel it was not given
-/// is what stalled every playground edit: it builds a XeTeX kernel inline.
 #[test]
 fn a_bundle_only_distribution_builds_no_kernel() {
     for name in ["thesis.tex", "slides.tex"] {
@@ -134,12 +120,6 @@ fn a_bundle_only_distribution_builds_no_kernel() {
     }
 }
 
-/// Where kernels come only with a bundle (the browser playground, `cache.kernel_build` off), a
-/// run that misses its kernel cache must not build it inline: minutes in the browser, and every edit waits
-/// on it. It goes on with what the kernel defines unknown, so no kernel command is reported undefined, and
-/// says once that it is incomplete. Its kept result must not outlive the miss: once the cache is there
-/// (a bundle fetched), the next run reads the kernel. Pins the rule sub-runs under another engine (the
-/// TU glyph table's XeTeX run) that stalled the playground, and leapyear.tex's plain kernel.
 #[test]
 fn a_run_that_may_not_build_its_kernel_goes_on_without_it() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("fundamentals-no-kernel-build"));
@@ -167,9 +147,6 @@ fn a_run_that_may_not_build_its_kernel_goes_on_without_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The four output formats are four renderers over one set of findings. Each must end with a
-/// verdict on a document with a finding, carry that finding (JSON and SARIF are parsed and read by rule code). A renderer
-/// that panics on a position or an empty field is found here, not by the first user of that format.
 #[test]
 fn every_lint_format_reports_the_finding() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("fundamentals-formats"));
@@ -182,14 +159,12 @@ fn every_lint_format_reports_the_finding() {
         let out = bounded(&dir, &["lint", "-f", "doc.tex", "--format", format, "--set", "limits.seconds=0"], LIMIT);
         assert_verdict(&format!("lint --format {format}"), &out);
         let said = String::from_utf8_lossy(&out.stdout);
-        // the machine formats are read as data: the finding's code, not its wording
         let code = "undefined-control-sequence";
         let found = match format {
             "json" => serde_json::from_str::<serde_json::Value>(&said)
                 .unwrap_or_else(|e| panic!("json: {e}\n{said}"))
                 .as_array()
                 .is_some_and(|rows| rows.iter().any(|r| r["code"] == code)),
-            // a result names its rule by id, the driver's rule table gives the id its name
             "sarif" => {
                 let doc =
                     serde_json::from_str::<serde_json::Value>(&said).unwrap_or_else(|e| panic!("sarif: {e}\n{said}"));
@@ -203,7 +178,6 @@ fn every_lint_format_reports_the_finding() {
                     .collect();
                 run["results"].as_array().is_some_and(|rows| rows.iter().any(|r| ids.contains(&&r["ruleId"])))
             }
-            // the line formats are the contract themselves: an annotation command, a report
             "github" => said.lines().any(|l| l.starts_with("::error") || l.starts_with("::warning")),
             _ => !said.trim().is_empty(),
         };

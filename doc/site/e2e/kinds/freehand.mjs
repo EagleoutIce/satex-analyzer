@@ -1,5 +1,3 @@
-// Drawing by hand in the figure editor (views.ts `drawing`, strokes.ts): strokes on the canvas as a hand makes them, the
-// statements they become. Scenario fields: `check`, `theme`, `size` (a phone's is drawn with a finger).
 import { sleep } from '../lib.mjs';
 import { setText } from '../engine.mjs';
 import { open } from './tikz.mjs';
@@ -15,7 +13,6 @@ const DOC = `\\documentclass{article}
 \\end{document}
 `;
 const CANVAS = 'dialog[open] .tv-canvas';
-/** Strokes through `pts` (cm, y up), a little shaky, by mouse or finger. */
 async function stroke(p, pts, finger) {
   const at = [];
   pts.slice(1).forEach((b, i) => { const a = pts[i], n = Math.max(4, Math.round(Math.hypot(b[0] - a[0], b[1] - a[1]) * 6)); for (let k = i ? 1 : 0; k <= n; k++) at.push([a[0] + (b[0] - a[0]) * k / n + 0.015 * Math.sin(k * 7 + i), a[1] + (b[1] - a[1]) * k / n + 0.015 * Math.cos(k * 5)]); });

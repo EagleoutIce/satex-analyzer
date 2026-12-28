@@ -1,12 +1,9 @@
 //! Colors as red, green and blue, and the strings that spell them: hex, the models a document
 //! writes, a driver's color specials.
 
-/// Red, green and blue from 0 to 1.
 pub type Rgb = [f64; 3];
 
-/// The color a driver's `\current@color` sets, from the numbers it carries: `0 1 0 rg 0 1 0 RG`
-/// (pdfTeX), `color push rgb 0 1 0` (dvips), `pdf: bc [0 1 0]` (dvipdfmx). One number is a gray,
-/// three an RGB color, four CMYK. `None` for text without numbers: no color set, or a named one.
+/// `None` for text without numbers (no color, or a named one). One number is gray, three RGB, four CMYK.
 pub fn driver_rgb(spec: &str) -> Option<Rgb> {
     let number = |t: &str| t.trim_matches(['[', ']']).parse::<f64>().ok();
     let words: Vec<&str> = spec.split_whitespace().collect();
@@ -21,12 +18,10 @@ pub fn driver_rgb(spec: &str) -> Option<Rgb> {
     Some(rgb.map(|v| v.clamp(0.0, 1.0)))
 }
 
-/// A channel as a byte.
 fn byte(v: f64) -> u8 {
     (v.clamp(0.0, 1.0) * 255.0).round() as u8
 }
 
-/// `#rrggbb`.
 pub fn hex(c: Rgb) -> String {
     format!("#{:02x}{:02x}{:02x}", byte(c[0]), byte(c[1]), byte(c[2]))
 }
@@ -73,7 +68,6 @@ pub fn hsb([r, g, b]: Rgb) -> [f64; 3] {
 mod broken_input {
     use super::*;
 
-    /// A colour special of any spelling names a colour or none.
     #[test]
     fn no_colour_special_is_too_broken() {
         const OWN: [&str; 8] = ["rg", "rgb", "color push", "0", "0.5", "NaN", "inf", "pdf: bc"];

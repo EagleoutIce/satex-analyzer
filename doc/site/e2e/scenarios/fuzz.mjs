@@ -1,5 +1,3 @@
-// Step lists the glitch fuzzer (fuzz/fuzz.mjs) found and shrank, replayed with all its invariants. `seq`: the steps
-// (fuzz.mjs's notation), `doc`: a key of its DOCS, `view`: the first view.
 export default [
   { kind: 'fuzz', name: 'fz-macro-output-kept', doc: 'hello', view: 'pdf', seq: ['c:word:0.429', 'w:xqvepeb'],
     steps: 'hello with `about \\model{} here,`; click the end of "here,", type a word: the echo keeps TinyNet (the macro\'s output) on the row, never re-lays the row from "about" without it (fuzz seed 3)' },
@@ -21,7 +19,6 @@ export default [
     steps: 'type a word after "Another", wait for the build: no frame shows the old page fading over the typed text with the echo gone (the 120 ms crossfade put the old page on top after the echo was removed: "base |" for frames in the landing demo)' },
   { kind: 'fuzz', name: 'fz-demo-narrow-rows', doc: 'demo', view: 'pdf', seq: ['wait', 'c:word:0.42', 'w:Itdrops', 'p', 'k:Enter', 'p', 'w:Itconverges', 'p', 'w:more', 'p', 'k: ', 'w:words'],
     steps: 'the landing demo; type after "fast.", Enter, a paragraph with pauses (builds land between): the echo sets the new paragraph at the text width, never one word (or hyphen piece) a row, and no word shows twice (fuzz)' },
-  // the playground audit of 2026-12-23 (pgaudit/browser2): typed echo and landed build kept on one text version
   { kind: 'fuzz', name: 'fz-ts-display-typed-once', doc: 'markup', view: 'ts', seq: ['c:word:0.514', 'w:xqkokoa'],
     steps: 'Typeset view; click in the display `\\[ a = b + c \\]`, type a word: the row shows it once, the caret after it (the paragraph preview of the edit and the caret\'s own splice both wrote it: `b+xqkokoaxqkokoac`)' },
   { kind: 'fuzz', name: 'fz-pdf-display-typed', doc: 'markup', view: 'pdf', seq: ['c:word:0.514', 'w:xqkokoa', 'wait'],

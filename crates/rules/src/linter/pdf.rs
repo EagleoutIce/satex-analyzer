@@ -131,8 +131,6 @@ Fix by adding the `\\hypertarget`, or by correcting the name.  A label is linked
     },
 ];
 
-/// The links to a name the document types, whichever command makes them, that no destination of the run has. A name
-/// a package builds (`section.1`, `cite.knuth`) is no typo of the author's.
 fn missing_anchor(report: &mut Report) {
     report.absent("made");
     let analysis = report.analysis();
@@ -144,7 +142,6 @@ fn missing_anchor(report: &mut Report) {
     if made.is_empty() {
         return;
     }
-    // the name's own place is no place that makes it
     let mut typed: BTreeSet<(u16, u32, u32)> = BTreeSet::new();
     let mut lost: BTreeMap<Span, &str> = BTreeMap::new();
     for o in named("goto") {
@@ -157,14 +154,12 @@ fn missing_anchor(report: &mut Report) {
             lost.insert(o.span, &o.key);
         }
     }
-    // where a name is written as a key of the `.aux` file: that makes no place either
     let keys =
         analysis.facts.occurrences.iter().filter(|o| matches!(o.kind, OccKind::Label | OccKind::Ref | OccKind::Cite));
     typed.extend(keys.flat_map(|o| [Some(o.span), o.arg.map(|a| a.0)]).flatten().map(|s| (s.file, s.line, s.col)));
     let edits = report.edits();
     let own = (0..analysis.files.len() as u16).filter(|f| !lost.is_empty() && analysis.project_file(*f));
     let own: Vec<_> = own.filter_map(|f| Some((f, edits.text(f)?.1))).collect();
-    // `label=atlas`, `\hypertarget{atlas}`: what makes the place may not have run.
     let elsewhere = |name: &str| {
         own.iter().any(|(file, text)| {
             let body = text.body();
@@ -189,7 +184,6 @@ fn missing_anchor(report: &mut Report) {
     }
 }
 
-/// Every action the document's PDF objects hold, each said once.
 fn pdf_action(report: &mut Report) {
     let analysis = report.analysis;
     let runs = &analysis.settings.lints.runnable_write;
@@ -234,8 +228,6 @@ fn pdf_action(report: &mut Report) {
     }
 }
 
-/// hyperref's `\pdfstringdef` warns once per token it drops (`Token not allowed in a PDF string
-/// (…): removing `⟨token⟩'`): one finding per heading, naming every dropped token.
 fn pdf_string_drops(report: &mut Report) {
     let mut at: Vec<(Span, Vec<String>)> = Vec::new();
     for (o, rest, _) in crate::linter::shared::said(report.analysis, "Token not allowed in a PDF string") {
@@ -262,8 +254,6 @@ fn pdf_string_drops(report: &mut Report) {
     }
 }
 
-/// The construct that hands a payload to the PDF writer, in the document's
-/// own spelling, read off the same `detail` [`classify`] itself switches on.
 fn emitter(detail: &str) -> &'static str {
     match detail {
         "special" => "`\\special{pdf:…}`",
@@ -271,12 +261,8 @@ fn emitter(detail: &str) -> &'static str {
     }
 }
 
-/// Every payload in run order, parsed by what it is, with the construct that wrote it. A literal
-/// reached by several paths is recorded once per path (not `certain`), under one graph node and call
-/// site, and only the first is real content. One macro's literal at many call sites (accsupp's
-/// `\EndAccSupp`) is one node with a payload each. Nested macros share the outermost call site, so a
-/// site's sequence that repeats its own prefix whole (`B E B E`) is one pass; `B B E E` and `B E B`
-/// repeat nothing.
+/// Only the first recording of a literal on several paths is real content. A sequence repeating its own prefix whole is
+/// one pass.
 fn payloads(analysis: &Analysis) -> impl Iterator<Item = (usize, Span, &'static str, Payload<'_>)> {
     let pdf: Vec<_> = analysis.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Pdf).collect();
     let mut sites: crate::fixed::HashMap<Span, Vec<usize>> = Default::default();
@@ -285,7 +271,6 @@ fn payloads(analysis: &Analysis) -> impl Iterator<Item = (usize, Span, &'static 
     }
     let mut real = vec![true; pdf.len()];
     for at in sites.values() {
-        // Content every run reaches is on one path: each literal is real.
         if at.iter().all(|&i| pdf[i].1.certain) {
             continue;
         }
@@ -302,8 +287,6 @@ fn payloads(analysis: &Analysis) -> impl Iterator<Item = (usize, Span, &'static 
     })
 }
 
-/// What a `q`/`Q` or `BMC`/`BDC`/`EMC` pair holds, in words a document
-/// author writes TeX rather than PDF would recognize.
 fn holds(operator: &Operator) -> &'static str {
     match operator {
         Operator::Save | Operator::Restore => "the graphics state",
@@ -336,8 +319,7 @@ fn unbalanced_pdf_content(report: &mut Report) {
                 continue;
             }
             let at = open.iter().rposition(|(o, _, _, _)| o.closer() == operator.closer());
-            // Code the run skipped since the last opener may have opened or
-            // closed any: the balance is unknown, nothing is said.
+            // Skipped code may have opened or closed any, so nothing is said.
             let since = open.last().map_or(0, |o| o.3);
             if at != Some(open.len().wrapping_sub(1)) && skipped_between(analysis, since, index) {
                 if let Some(at) = at {
@@ -388,7 +370,6 @@ fn unbalanced_pdf_content(report: &mut Report) {
             }
         }
     }
-    // What the run lost after an opener may hold its closer, and so may what a stopped run did not read.
     let unread = report.unended("closed");
     for (operator, span, emitter, index) in open {
         if skipped_between(analysis, index, usize::MAX) {

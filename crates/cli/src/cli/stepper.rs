@@ -1,5 +1,3 @@
-//! `satex trace --interactive` on a terminal: the document with the step's token lit, what the step
-//! does, and its state. It reads only the trace's records, as `--state --format json` prints them.
 use super::screen::{self, Caps, Glyphs, Theme};
 use crate::queries::debug::{self, Fields};
 use crate::queries::query::Record;
@@ -13,14 +11,12 @@ use ratatui::text::{Line, Span};
 use ratatui::widgets::{Block, Clear, Paragraph};
 use serde_json::Value as Json;
 
-/// What the keys type into: a line to go to, a name to find.
 #[derive(Clone, Copy, PartialEq)]
 enum Ask {
     Line,
     Name,
 }
 
-/// The steps of the run from one number up to another, including the kernel's and packages'.
 type Inner<'a> = &'a dyn Fn(u64, u64) -> Vec<Record>;
 
 pub struct Stepper<'a> {
@@ -51,7 +47,6 @@ impl<'a> Stepper<'a> {
         }
     }
 
-    /// How many kernel and package steps the run made between this step and the next listed one.
     fn skipped(&self) -> u64 {
         let next = self.steps.get(self.at + 1).and_then(|r| r.get("index")?.as_u64());
         next.map_or(0, |n| n.saturating_sub(self.num(self.at, "index") + 1))
@@ -61,7 +56,6 @@ impl<'a> Stepper<'a> {
         self.steps.get(i).is_some_and(|r| r.contains_key("inner"))
     }
 
-    /// Lists the steps skipped here and goes to the first. Inside them, puts them away and returns to their call.
     fn inside(&mut self) {
         if self.is_inner(self.at) {
             let from = (0..self.at).rev().find(|&i| !self.is_inner(i)).map_or(0, |i| i + 1);
@@ -94,7 +88,6 @@ impl<'a> Stepper<'a> {
         self.steps[i].num(key)
     }
 
-    /// Goes to the next (`by` 1) or earlier (-1) step that `is`, or says there is none.
     fn seek(&mut self, by: isize, none: &'static str, is: impl Fn(&Stepper, usize) -> bool) {
         let mut i = self.at;
         while let Some(next) = i.checked_add_signed(by).filter(|&n| n < self.steps.len()) {
@@ -122,7 +115,6 @@ impl<'a> Stepper<'a> {
         debug::calls(&self.steps, self.at)
     }
 
-    /// One key. False: the stepper ends.
     fn key(&mut self, k: KeyEvent) -> bool {
         self.say = "";
         if k.code == KeyCode::Char('c') && k.modifiers.contains(KeyModifiers::CONTROL) {
@@ -186,7 +178,6 @@ impl<'a> Stepper<'a> {
         true
     }
 
-    /// The file around the step's line, its token lit.
     fn source(&self, area: Rect, g: &Glyphs, th: &Theme) -> Vec<Line<'static>> {
         let (line, name) = (self.num(self.at, "line") as usize, self.str(self.at, "name"));
         let Some(lines) = self.sources.get(self.str(self.at, "path")).filter(|l| !l.is_empty()) else {
@@ -196,7 +187,6 @@ impl<'a> Stepper<'a> {
         let from = line.saturating_sub(rows / 2 + 1).min(lines.len().saturating_sub(rows));
         let gutter = lines.len().to_string().len();
         let room = usize::from(area.width).saturating_sub(gutter + 4);
-        // the lines of the calls the step runs inside
         let calls: Vec<usize> = (self.calls().into_iter())
             .filter(|&i| self.str(i, "path") == self.str(self.at, "path"))
             .map(|i| self.num(i, "line") as usize)
@@ -218,7 +208,6 @@ impl<'a> Stepper<'a> {
                 let at = raw[..crate::engine::source::byte_of_col(raw, col)].chars().count();
                 let written = raw.chars().skip(at).collect::<String>().starts_with(name);
                 let width = if written { name.chars().count() } else { 1 };
-                // a long line is cut around the token
                 let off = (at + width + 8).saturating_sub(room).min(at);
                 let part = |a: usize, b: usize| cut(raw, a, b.min(off + room).saturating_sub(a));
                 let token = Span::styled(part(at, at + width), th.bold.add_modifier(Modifier::REVERSED));
@@ -235,7 +224,6 @@ impl<'a> Stepper<'a> {
             .collect()
     }
 
-    /// What the step does: the arguments it took, what the call becomes, what is read next.
     fn step(&self, width: usize, g: &Glyphs, th: &Theme) -> Vec<Line<'static>> {
         let r = &self.steps[self.at];
         let mut out = vec![Line::from(vec![
@@ -257,7 +245,6 @@ impl<'a> Stepper<'a> {
         row("sets", self.str(self.at, "sets"), 2);
         row("next", self.str(self.at, "ahead"), 2);
         let mut calls: Vec<&str> = self.calls().into_iter().map(|i| self.str(i, "name")).collect();
-        // a call that ends its caller's text takes its place: the body being read says which
         let reading = r.get("state").and_then(|s| s.list("input").first()).map_or("", |i| i.text("expanding"));
         if !reading.is_empty() && !calls.contains(&reading) {
             calls.push(reading);
@@ -271,12 +258,10 @@ impl<'a> Stepper<'a> {
         out
     }
 
-    /// The rows of the state a step ran in.
     fn state_rows(&self, i: usize, width: usize, th: &Theme) -> Vec<Vec<Line<'static>>> {
         let mut out = Vec::new();
         let mut row = |label: &str, text: String| out.push(rows(label, &text, width, 3, th));
         let Some(s) = self.steps[i].get("state") else {
-            // inside the kernel's code: what the names read next mean
             for (name, meaning) in self.steps[i].get("meanings").and_then(Json::as_object).into_iter().flatten() {
                 row(name, meaning.as_str().unwrap_or_default().to_string());
             }
@@ -330,7 +315,6 @@ impl<'a> Stepper<'a> {
         out
     }
 
-    /// The state the step ran in, what the step before did not have marked.
     fn state(&self, width: usize, g: &Glyphs, th: &Theme) -> Vec<Line<'static>> {
         let before = self.at.checked_sub(1).map(|i| self.state_rows(i, width, th)).unwrap_or_default();
         let rows = self.state_rows(self.at, width, th);
@@ -348,12 +332,10 @@ impl<'a> Stepper<'a> {
     }
 }
 
-/// `n` characters of `s` from `from`, control characters as blanks.
 fn cut(s: &str, from: usize, n: usize) -> String {
     s.chars().skip(from).take(n).map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
 
-/// TeX text: control sequences stand out. In a file's text a comment steps back, elsewhere `%` is a character.
 fn tex(s: &str, file: bool, th: &Theme) -> Vec<Span<'static>> {
     let chars: Vec<char> = s.chars().collect();
     let (mut out, mut i) = (Vec::new(), 0);
@@ -373,7 +355,6 @@ fn tex(s: &str, file: bool, th: &Theme) -> Vec<Span<'static>> {
                 i = chars.len();
                 th.dim
             }
-            // one of several texts, as `{even|odd}`
             '{' if !file && choice(&chars[i..]).is_some() => {
                 i += choice(&chars[i..]).unwrap_or(1);
                 th.unsure
@@ -392,19 +373,16 @@ fn tex(s: &str, file: bool, th: &Theme) -> Vec<Span<'static>> {
     out
 }
 
-/// The length of a choice between texts (`{even|odd}`) at the start of `chars`.
 fn choice(chars: &[char]) -> Option<usize> {
     let end = chars.iter().skip(1).position(|c| matches!(c, '{' | '}' | '\\'))? + 1;
     (chars[end] == '}' && chars[..end].contains(&'|')).then_some(end + 1)
 }
 
-/// `label  text`, the text broken at blanks under itself and cut after `max` lines. Nothing if no text.
 fn rows(label: &str, text: &str, width: usize, max: usize, th: &Theme) -> Vec<Line<'static>> {
     let text = cut(text.trim(), 0, usize::MAX);
     if text.is_empty() {
         return Vec::new();
     }
-    // a long name gets the line to itself where the text does not fit beside it
     let lead = label.chars().count().max(8) + 1;
     let room = width.saturating_sub(lead + 2).max(12);
     let (mut lines, mut rest): (Vec<String>, &str) = (Vec::new(), &text);
@@ -471,7 +449,6 @@ pub fn draw(f: &mut Frame, s: &Stepper, caps: Caps) {
     };
     let [left, side] = split.areas(body);
     let does = s.step(usize::from(left.width).saturating_sub(2), g, &th);
-    // the step pane takes what it needs, the document the rest, and neither all
     let need = (does.len() as u16 + 2).max(if wide { 14 } else { 9 }).min(left.height.saturating_sub(5));
     let [top, below] = Layout::vertical([Constraint::Min(0), Constraint::Length(need)]).areas(left);
     pane(f, top, "document", &|a| s.source(a, g, &th));
@@ -519,19 +496,15 @@ pub fn draw(f: &mut Frame, s: &Stepper, caps: Caps) {
     }
 }
 
-/// Whether `--interactive` gets the screen here: keys come from a terminal that can show it.
 pub fn wanted() -> bool {
     std::io::IsTerminal::is_terminal(&std::io::stdin()) && screen::capable()
 }
 
-/// Steps through `steps` until `q`. False: the terminal could not be taken.
 pub fn run(steps: Vec<Record>, inner: Inner) -> bool {
-    // the run's progress lines would be drawn over the screen
     crate::util::progress::finish();
     let Some(mut term) = screen::take() else { return false };
     let mut s = Stepper::new(steps, inner);
     loop {
-        // each frame shows whole
         let _ = execute!(std::io::stderr(), BeginSynchronizedUpdate);
         let drawn = term.draw(|f| draw(f, &s, screen::caps())).is_ok();
         let _ = execute!(std::io::stderr(), EndSynchronizedUpdate);
@@ -559,7 +532,6 @@ mod tests {
     use super::*;
     use ratatui::{Terminal, backend::TestBackend};
 
-    /// A run of four steps: a call, two steps inside it, and the line after it.
     fn stepper() -> Stepper<'static> {
         let state = |n: &str| serde_json::json!({ "mode": ["horizontal"], "bindings": [{ "name": "\\count1", "value": { "exact": n } }] });
         let step = |name: &str, kind: &str, line: u32, depth: u32, n: &str| {
@@ -605,7 +577,6 @@ mod tests {
         })
     }
 
-    /// Over, out, back, next line, a line and a name: each key lands on the step it names. One that finds none stays put and says so.
     #[test]
     fn each_key_lands_on_the_step_it_names() {
         for (keys, at) in
@@ -623,8 +594,6 @@ mod tests {
         assert!(!press(&mut stepper(), "q"));
     }
 
-    /// A command such as `\begin{document}` runs thousands of kernel steps. The step says how many it passed over.
-    /// `i` lists them, and the same key puts them away again.
     #[test]
     fn the_steps_passed_over_are_counted_and_open() {
         let mut s = stepper();
@@ -639,7 +608,6 @@ mod tests {
         assert!(s.at == 1 && !s.say.is_empty(), "nothing lies between two steps in a row");
     }
 
-    /// The text of a choice stands out, a group of the source does not.
     #[test]
     fn a_choice_between_texts_is_marked() {
         let (_, th) = screen::look(Caps::PLAIN);
@@ -648,8 +616,6 @@ mod tests {
         assert_eq!(parts("{even|odd}", true), ["{even|odd}"]);
     }
 
-    /// The screen shows the token's line, its argument, what the call becomes, the surrounding calls, and what
-    /// changed since the previous step, in ASCII where the terminal lacks more, at any size.
     #[test]
     fn the_screen_shows_the_step_and_what_changed() {
         let mut s = stepper();

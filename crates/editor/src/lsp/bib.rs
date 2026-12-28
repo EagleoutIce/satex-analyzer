@@ -1,7 +1,3 @@
-//! Completion in a `.bib` file: the entry types after `@` and the fields
-//! inside an entry, read from the bibliography style the document uses
-//! (a `.bst`'s `ENTRY` and entry functions, biblatex's data model).
-
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, Range, TextEdit};
 
 use super::handlers::to_lsp;
@@ -9,18 +5,14 @@ use crate::analysis::machine::Analysis;
 use crate::plugins::bib::model::{self, Model};
 use crate::text::{Pos, Text};
 
-/// The database commands every `.bib` file may use, whatever the style.
 const COMMANDS: [&str; 3] = ["string", "preamble", "comment"];
 
-/// What the cursor completes.
 #[derive(PartialEq)]
 enum Place {
     Type,
     Field,
 }
 
-/// The place the cursor is in and the word typed so far, or `None` in a
-/// value, a key, a comment or before a command.
 fn place(before: &str) -> Option<(Place, &str)> {
     let (mut depth, mut comma, mut equals, mut start) = (0u32, false, false, 0);
     let mut chars = before.char_indices();
@@ -45,15 +37,12 @@ fn place(before: &str) -> Option<(Place, &str)> {
     }
 }
 
-/// The entry types and fields offered at `pos` of the `.bib` file `path`, or
-/// `None` where the command completion applies.
 pub fn completion(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<Vec<CompletionItem>> {
     if !path.ends_with(".bib") {
         return None;
     }
     let before = &doc.body()[..doc.offset(pos)?];
     let Some((place, typed)) = place(before) else {
-        // a command after `\` completes as in a `.tex` file, no other word does
         return (!super::handlers::cs_re().is_match(before)).then(Vec::new);
     };
     let model: Model = model::of(analysis, path);

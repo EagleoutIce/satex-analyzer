@@ -1,11 +1,8 @@
-// The Database page (texlive.ts). Scenario fields: `size` ([w, h]), `theme`, `widths` (the plots measured at each). A
-// site built without the package lists has no page: the scenario only says so.
 import { sleep } from '../lib.mjs';
 import { ctx } from '../engine.mjs';
 
 const J = JSON.stringify;
 
-/** What the plots shown look like: text over text or cut off, a year at another x, uneven rows, one series drawn twice. */
 const PLOTS = `(() => {
   const bad = [], plots = [...document.querySelectorAll('.tl-plot')].filter((e) => e.checkVisibility()), at = new Map(), rows = new Map(), series = new Map();
   for (const e of plots) {
@@ -30,7 +27,6 @@ const PLOTS = `(() => {
   }
   return [plots.length, bad];
 })()`;
-/** Text of the page cut off or over other text in a card. */
 const CARDS = `(() => { const bad = [];
   for (const f of document.querySelectorAll('.tl-fig, .tl-card, .tl-dist, .tl-sum, .tl-sec[open], .tl-results tr')) {
     const kids = [...f.children].map((k) => [k, k.getBoundingClientRect()]).filter(([k, r]) => r.height > 1 && getComputedStyle(k).display !== 'contents');
@@ -67,10 +63,8 @@ export async function texlive(p, sc) {
   };
   const overview = `location.hash.length < 2 && document.querySelector('.tl-plot svg')`, first = `document.querySelector('.tl-results th a')?.textContent`;
   const unfold = `document.querySelectorAll('.tl-fold[aria-expanded="false"]').forEach((b) => b.click())`;
-  /** The filters that are on, in the order of the legend. */
   const chips = `(${unfold}, [...document.querySelectorAll('.tl-chip[aria-pressed="true"]')].map((c) => c.firstChild.textContent).join('|'))`;
   const type = async (text) => { await p.eval(`document.getElementById('tl-search').focus()`); await p.s('Input.insertText', { text }); };
-  /** Takes the filter that says `label`, offered for the words typed. */
   const take = async (label) => {
     const there = `[...document.querySelectorAll('.tl-offer')].find((b) => b.firstChild.textContent === ${J(label)})`;
     if (!await p.until(`!!${there}`, 10000)) { fail(`the box does not offer ${label}`); return false; }
@@ -103,7 +97,6 @@ export async function texlive(p, sc) {
     return res;
   }
 
-  // the package that provides the file comes first and says so
   if (sc.speed) {
     await p.reload();
     if (!await until('overview', overview)) return res;
@@ -145,11 +138,9 @@ export async function texlive(p, sc) {
   await p.eval('history.back()');
   if (!await until('results after back', `${first} === 'tikz' && document.getElementById('tl-search').value === 'tikz'`)) return res;
 
-  // chips from the box: two kinds narrow, Backspace takes the last away, Back brings it again
   await p.eval(`document.getElementById('tl-search').focus()`);
   await p.key('Escape');
   if (!await until('overview after Escape', overview)) return res;
-  // the topic's own name, as the lists have it
   await p.eval(`location.hash = 'topic=table'`);
   const table = await p.until(chips, 10000);
   await p.eval(`location.hash = ''`);
@@ -166,12 +157,10 @@ export async function texlive(p, sc) {
   if (!await p.eval(`${count} > 0`)) { fail('no package has the topic and the licence: the lists lack the catalogue'); return res; }
   await check('chips');
   await p.shot(`${sc.name}-chips.png`);
-  // the last filter becomes text again, marked, still in force; once more and it is gone
   await p.key('Backspace');
   if (!await until('the filter as text', `document.getElementById('tl-search').value === 'license:lppl1.3c' && ${chips} === ${J(table)} && ${count} < ${one}`)) return res;
   await p.key('Backspace');
   if (!await until('one chip after Backspace', `${chips} === ${J(table)} && ${count} === ${one}`)) return res;
-  // a filter of the legend is taken and dropped where it stands, and keeps the focus
   const toggle = `document.querySelector('.tl-chip[data-filter="kind:class"]')`;
   for (const on of ['true', 'false']) {
     await p.eval(`${toggle}.focus(), ${toggle}.click()`);
@@ -184,7 +173,6 @@ export async function texlive(p, sc) {
   await p.reload();
   if (!await until('the chips after a reload', `${chips} === ${J(`${table}|license lppl1.3c`)} && ${count} > 0`)) return res;
 
-  // written out they are the same; a slip is named and mended, half a filter leaves the answer as it was
   await p.eval(`location.hash = 'q=booktabs'`);
   if (!await until('booktabs', `${first} === 'booktabs'`)) return res;
   await p.eval(`document.getElementById('tl-search').focus()`);
@@ -196,11 +184,9 @@ export async function texlive(p, sc) {
   await p.eval(`document.querySelector('#tl-wrong button').click()`);
   if (!await until('the filter from the text', `${chips} === 'Packages' && document.getElementById('tl-search').value.trim() === 'booktabs' && ${first} === 'booktabs' && document.getElementById('tl-wrong').hidden`)) return res;
 
-  // a search as a link, chips included
   await p.s('Page.navigate', { url: `${url}?q=table&license=lppl1.3c&topic=table` });
   if (!await until('the search of a link', `${chips} === ${J(`${table}|license lppl1.3c`)} && document.getElementById('tl-search').value === 'table' && ${count} > 0`)) return res;
 
-  // words of the text, one misspelt: the hits show them marked
   await p.s('Page.navigate', { url: `${url}?q=draw+tres` });
   if (!await until('a search in the text', `${count} > 5 && [...document.querySelectorAll('.tl-results tbody tr')].slice(0, 5).every((e) => e.querySelector('mark'))`)) return res;
 
@@ -209,15 +195,12 @@ export async function texlive(p, sc) {
   if (!/^https?:\/\/.*\/db\/\?q=\{searchTerms\}$/.test(add)) fail(`opensearch.xml has no search address: ${add}`);
   else { await p.s('Page.navigate', { url: `${url}${add.slice(add.indexOf('?')).replace('{searchTerms}', 'booktabs')}` }); if (!await until('the hits of the browser\'s search', `${first} === 'booktabs'`)) return res; }
 
-  // a plot's numbers, for who cannot see it and as a file
   await p.eval(`location.hash = ''`);
   if (!await until('overview for the tools', overview)) return res;
   if (await p.eval(`document.querySelectorAll('.tl-fig, .tl-card').length`) > 12) fail('more panels than the twelve asked for');
   if (await p.eval(`[...document.querySelectorAll('.tl-fig:not(.tl-out)')].some((f) => !f.querySelector('.tl-heard tbody tr') || f.querySelectorAll('.tl-tools button[aria-label]').length !== 2)`)) fail('a plot without its numbers');
 
-  // the filters below the box: all there
   if (!await p.eval(`(() => { const b = document.getElementById('tl-top'); return b.scrollWidth <= b.clientWidth + 8; })()`)) fail('filters are cut off');
-  // the map: what a package touches lights up, an arrow walks on, Enter opens
   if (await p.eval(`!!document.querySelector('.tl-spot')`)) {
     await p.eval(`document.querySelector('.tl-spot').focus()`);
     const lit = () => p.eval(`[document.activeElement.dataset.k, document.querySelector('.tl-lit') ? 1 : 0, document.querySelector('.tl-spot.tl-near[data-k="' + document.activeElement.dataset.k + '"]') ? 1 : 0].join()`);
@@ -230,7 +213,6 @@ export async function texlive(p, sc) {
     if (!await until('the package of the map', `document.querySelector('#tl-view h2')?.textContent === ${J(name)}`)) return res;
     await check('a package of the map');
   }
-  // a long list of commands is folded, its filter finds in all of it
   await p.eval(`location.hash = 'p=hyperref'`);
   if (await p.until(`document.querySelector('.tl-narrow[data-fold]')`, 6000)) {
     if (await p.eval(`document.getElementById('s-commands').open`)) fail('the commands are not folded');
@@ -239,7 +221,6 @@ export async function texlive(p, sc) {
     if (!await until('the commands with url', `(() => { const l = [...document.querySelectorAll('#s-commands .tl-cmd:not([hidden])')]; return !document.querySelector('#s-commands .tl-all') && document.getElementById('s-commands').open && l.length > 0 && l.every((e) => /url/i.test(e.textContent)) && document.activeElement.value === 'url'; })()`)) return res;
   }
 
-  // a changed package opens at its history
   await p.eval(`location.hash = ''`);
   if (!await until('overview for the changes', overview)) return res;
   if (await p.eval(`!!document.querySelector('[data-plot=changes] a.tl-col')`)) {
@@ -247,14 +228,12 @@ export async function texlive(p, sc) {
     if (!await until('the history of a changed package', `document.getElementById('s-history')?.open`)) return res;
   }
 
-  // a file opens the package that holds it, an unknown name the nearest ones
   await p.eval(`location.hash = 'p=tikz'`);
   if (!await until('tikz, in pgf', `document.querySelector('#tl-view h2')?.textContent === 'tikz, in pgf' && !!document.querySelector('[data-plot=life] svg')`)) return res;
   await p.eval(`location.hash = 'p=tikzz'`);
   if (!await until('what is near tikzz', `/tikzz/.test(document.querySelector('.tl-head h2')?.textContent) && !!document.querySelector('.tl-results a[href="#p=pgf"]')`)) return res;
   await check('an unknown name');
 
-  // a typo, a release from its bar, its list
   await p.eval(`location.hash = 'q=beemer'`);
   await until('beamer for beemer', `${first} === 'beamer'`);
   await p.eval(`location.hash = ''`);

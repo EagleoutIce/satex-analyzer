@@ -1,11 +1,7 @@
-//! Converts references from other formats into `.bib` entries: BibTeX (Better BibTeX, doi.org,
-//! dblp), RIS, EndNote's refer, CSL-JSON (Zotero, Crossref), arXiv's Atom feed and dblp search.
-//! Type and field names are each format's own, not a style's. Plain text becomes TeX-safe, and
-//! a citation key is kept when the source names one.
+//! Converts references from other formats (BibTeX, RIS, EndNote, CSL-JSON, arXiv, dblp) into `.bib` entries.
 
 use super::{Entry, entries, names, safe};
 
-/// The formats a text is read in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
     Bibtex,
@@ -16,7 +12,6 @@ pub enum Format {
     Dblp,
 }
 
-/// The format `text` is written in, by its first characters.
 pub fn detect(text: &str) -> Option<Format> {
     let t = text.trim_start_matches('\u{feff}').trim_start();
     let json = || serde_json::from_str::<serde_json::Value>(t).ok();
@@ -31,8 +26,6 @@ pub fn detect(text: &str) -> Option<Format> {
     }
 }
 
-/// The entries of `text` in its format, else none. A name with a word of `corporate`
-/// (`bib.corporate` in `satex.yaml`) is no person's.
 pub fn parse(text: &str, corporate: &[String]) -> Vec<Entry> {
     let mut out = match detect(text) {
         Some(Format::Bibtex) => entries(text),
@@ -49,7 +42,6 @@ pub fn parse(text: &str, corporate: &[String]) -> Vec<Entry> {
     out
 }
 
-/// A field set once: the first value wins, empty values are none; `and`-lists grow.
 fn put(e: &mut Entry, name: &str, value: &str) {
     let value = value.trim();
     if value.is_empty() {
@@ -63,7 +55,6 @@ fn put(e: &mut Entry, name: &str, value: &str) {
     }
 }
 
-/// Whether `word` ends a name as `Jr.` or `III` do: a family name is neither.
 fn is_suffix(word: &str) -> bool {
     let bare = word.trim_end_matches('.');
     let short = bare.len() < word.len() && (2..=3).contains(&bare.len()) && bare.starts_with(char::is_uppercase);
@@ -71,7 +62,6 @@ fn is_suffix(word: &str) -> bool {
     short || roman || matches!(bare, "Jr" | "Sr")
 }
 
-/// A name written `First von Last`, with its suffix or not, as BibTeX must read it.
 fn person(name: &str, corporate: &[String]) -> String {
     let words: Vec<&str> = name.split_whitespace().collect();
     let name = words.join(" ");
@@ -87,12 +77,10 @@ fn person(name: &str, corporate: &[String]) -> String {
     }
 }
 
-/// `von Last, Jr, First`, the form BibTeX splits without guessing.
 fn listed(family: &str, suffix: &str, given: &str) -> String {
     [family, suffix, given].iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join(", ")
 }
 
-/// RIS and EndNote write `Last, First, Suffix`; BibTeX reads `Last, Suffix, First`.
 fn inverted(name: &str) -> String {
     match name.split(',').map(str::trim).collect::<Vec<_>>().as_slice() {
         [last, first, suffix] => listed(last, suffix, first),
@@ -100,7 +88,6 @@ fn inverted(name: &str) -> String {
     }
 }
 
-/// The year and month of a date written `2019`, `2019/03/05/` or `2019-03-05`.
 fn date(e: &mut Entry, value: &str) {
     let mut parts = value.split(['/', '-']).map(str::trim);
     let year = parts.next().unwrap_or_default();
@@ -110,13 +97,10 @@ fn date(e: &mut Entry, value: &str) {
     }
 }
 
-/// Text as a field writes it: TeX's specials escaped, white space one space.
 fn tex(text: &str) -> String {
     safe(&text.split_whitespace().collect::<Vec<_>>().join(" "))
 }
 
-/// The derived parts of an entry: title, author, year as completion shows them. A range
-/// written with `-` or an en dash becomes BibTeX's `--`.
 fn tidy(e: &mut Entry) {
     for (name, value) in &mut e.fields {
         match name.as_str() {
@@ -132,7 +116,6 @@ fn tidy(e: &mut Entry) {
     }
 }
 
-/// RIS (Research Information Systems): `TY  - JOUR` … `ER  -`, one tag a line.
 fn ris(text: &str) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut e: Option<(String, Entry)> = None;
@@ -149,7 +132,6 @@ fn ris(text: &str) -> Vec<Entry> {
                 "UNPB" => "unpublished",
                 _ => "misc",
             };
-            // a record without `ER` ends where the next starts
             out.extend(e.take().map(|(_, x)| x));
             e = Some((value.to_string(), Entry { kind: kind.into(), ..Entry::default() }));
             continue;
@@ -190,13 +172,11 @@ fn ris(text: &str) -> Vec<Entry> {
     out
 }
 
-/// EndNote's refer format (`.enw`): `%0 Journal Article`, `%A Last, First`, ….
 fn refer(text: &str) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut e: Option<Entry> = None;
     for line in text.lines().chain(std::iter::once("")) {
         let Some((tag, value)) = line.strip_prefix('%').and_then(|l| l.split_at_checked(1)) else {
-            // a blank line ends a record
             if line.trim().is_empty() {
                 out.extend(e.take());
             }
@@ -245,8 +225,6 @@ fn refer(text: &str) -> Vec<Entry> {
     out
 }
 
-/// CSL-JSON: an array of items (Zotero's export, Better BibTeX's with the key as `id`), or one
-/// item (doi.org's answer).
 fn csl(text: &str) -> Vec<Entry> {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
     let items = match &json {
@@ -260,7 +238,6 @@ fn csl_item(item: &serde_json::Value) -> Entry {
     let s = |k: &str| match &item[k] {
         serde_json::Value::String(v) => tex(&jats(v)),
         serde_json::Value::Number(n) => n.to_string(),
-        // Crossref gives some titles as lists
         serde_json::Value::Array(a) => a.first().and_then(|v| v.as_str()).map(|v| tex(&jats(v))).unwrap_or_default(),
         _ => String::new(),
     };
@@ -275,7 +252,6 @@ fn csl_item(item: &serde_json::Value) -> Entry {
         _ => "misc",
     };
     let mut e = Entry { kind: kind.into(), ..Entry::default() };
-    // Better BibTeX's CSL keeps the citation key as `id`; Crossref's ids are none
     if let Some(id) = item["id"].as_str().filter(|i| !i.contains(['/', ' ']) && !i.is_empty()) {
         e.key = id.to_string();
     }
@@ -286,7 +262,6 @@ fn csl_item(item: &serde_json::Value) -> Entry {
             let part = |k: &str| n[k].as_str().unwrap_or_default().trim();
             let mut family = String::new();
             for p in ["dropping-particle", "non-dropping-particle", "family"].map(part) {
-                // `d'` joins its name
                 if !family.is_empty() && !p.is_empty() && !family.ends_with(['\'', '’']) {
                     family.push(' ');
                 }
@@ -319,7 +294,6 @@ fn csl_item(item: &serde_json::Value) -> Entry {
     e
 }
 
-/// Text without the JATS/HTML markup Crossref wraps abstracts and titles in.
 fn jats(text: &str) -> String {
     let mut out = String::new();
     let mut tag = false;
@@ -334,14 +308,12 @@ fn jats(text: &str) -> String {
     out.replace("&amp;", "&").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'")
 }
 
-/// The texts of each `<tag …>…</tag>` in `xml`.
 fn elements<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
     let (open, close) = (format!("<{tag}"), format!("</{tag}>"));
     let mut out = Vec::new();
     let mut rest = xml;
     while let Some(at) = rest.find(&open) {
         let after = &rest[at + open.len()..];
-        // `<tag>` or `<tag attr…>`, not `<tagger>`
         if !after.starts_with(['>', ' ', '/']) {
             rest = after;
             continue;
@@ -360,7 +332,6 @@ fn elements<'a>(xml: &'a str, tag: &str) -> Vec<&'a str> {
     out
 }
 
-/// arXiv's API answer (Atom): each `<entry>` an e-print.
 fn atom(text: &str, corporate: &[String]) -> Vec<Entry> {
     elements(text, "entry")
         .into_iter()
@@ -392,12 +363,10 @@ fn atom(text: &str, corporate: &[String]) -> Vec<Entry> {
         .collect()
 }
 
-/// The field a title's container goes in, by the entry's type.
 fn container(kind: &str) -> &'static str {
     if kind == "article" { "journal" } else { "booktitle" }
 }
 
-/// dblp's search answer (`/search/publ/api?format=json`): each hit's record, keyed as dblp keys it.
 fn dblp(text: &str, corporate: &[String]) -> Vec<Entry> {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(text) else { return Vec::new() };
     let hits = json["result"]["hits"]["hit"].as_array().cloned().unwrap_or_default();
@@ -419,7 +388,6 @@ fn dblp(text: &str, corporate: &[String]) -> Vec<Entry> {
                 one => vec![one.clone()],
             };
             for a in authors {
-                // dblp numbers homonyms: `Jane Doe 0001`
                 let name = a["text"].as_str().unwrap_or_default();
                 let name = name.trim_end_matches(|c: char| c.is_ascii_digit()).trim();
                 put(&mut e, "author", &tex(&person(name, corporate)));
@@ -434,26 +402,20 @@ fn dblp(text: &str, corporate: &[String]) -> Vec<Entry> {
         .collect()
 }
 
-/// A DOI as written anywhere (`https://doi.org/10.…`, `doi:10.…`, `10.1000%2Fx`), lowercase, else none
-/// ([`crate::plugins::links::doi`]).
 pub fn doi(text: &str) -> Option<String> {
     crate::plugins::links::doi(text).map(|d| crate::plugins::links::doi_key(&d))
 }
 
-/// `e`'s DOI, read from its first `doi` field.
 fn entry_doi(e: &Entry) -> Option<String> {
     e.fields.iter().find(|f| f.0 == "doi").and_then(|f| doi(&f.1))
 }
 
-/// `e`'s title as compared, letters only.
 fn title_key(e: &Entry) -> String {
     crate::util::equiv::key(&e.title, crate::util::equiv::Level::Letters)
 }
 
-/// A title key of at most this many bytes is too short to tell one work from another.
 const SHORT_TITLE: usize = 8;
 
-/// Whether two entries name one work: the same DOI, else the same title (and year, when both have one).
 pub fn same(a: &Entry, b: &Entry) -> bool {
     match (entry_doi(a), entry_doi(b)) {
         (Some(x), Some(y)) => x == y,
@@ -464,13 +426,11 @@ pub fn same(a: &Entry, b: &Entry) -> bool {
     }
 }
 
-/// Keys two entries [`same`] always share one of: the DOI (`true`), the title (`false`).
 pub fn match_keys(e: &Entry) -> Vec<(bool, String)> {
     let title = Some(title_key(e)).filter(|t| t.len() > SHORT_TITLE);
     entry_doi(e).map(|d| (true, d)).into_iter().chain(title.map(|t| (false, t))).collect()
 }
 
-/// Latin letters with marks, by the letters a key writes for them.
 const FOLDED: [(&str, &str); 23] = [
     ("a", "àáâãäåāăąǎ"),
     ("ae", "æ"),
@@ -497,8 +457,6 @@ const FOLDED: [(&str, &str); 23] = [
     ("z", "źżž"),
 ];
 
-/// Text as a citation key writes it: lower case, letters and digits only, Latin letters
-/// without their marks (also TeX's accent commands), other scripts as they are.
 fn fold(text: &str) -> String {
     let mut plain = String::new();
     let mut chars = text.chars().peekable();
@@ -511,7 +469,6 @@ fn fold(text: &str) -> String {
         while let Some(c) = chars.next_if(char::is_ascii_alphabetic) {
             command.push(c);
         }
-        // an accent (`\"`, `\c`) writes its argument, a letter (`\o`, `\ss`) or a word its name
         match command.len() {
             0 => _ = chars.next(),
             1 if !["i", "j", "l", "o", "L", "O"].contains(&command.as_str()) => {}
@@ -528,8 +485,6 @@ fn fold(text: &str) -> String {
     out
 }
 
-/// A key for `e` that none of `taken` has: the first author's family name, the year, and the
-/// title's first long word (`knuth1984literate`), then `a`, `b`, … .
 pub fn key_for(e: &Entry, taken: &[String]) -> String {
     let who = e.fields.iter().find(|f| matches!(f.0.as_str(), "author" | "editor")).map(|f| f.1.as_str());
     let family = who.and_then(|w| names(w).into_iter().next()).map(|n| fold(&n.family)).unwrap_or_default();
@@ -558,7 +513,6 @@ mod tests {
         e.fields.iter().find(|f| f.0 == n).map_or("", |f| f.1.as_str())
     }
 
-    /// One article as doi.org answers in BibTeX, RIS and CSL-JSON: the same fields each time.
     #[test]
     fn three_formats_of_one_doi_agree() {
         let all: Vec<Entry> =
@@ -573,7 +527,6 @@ mod tests {
             assert_eq!(key_for(e, &[]), "li2019improving");
         }
         assert!(same(&all[0], &all[1]) && same(&all[1], &all[2]));
-        // doi.org's BibTeX writes the month as a constant
         assert!(all[0].bare.contains(&"month".to_string()), "{:?}", all[0]);
         assert_eq!(field(&all[2], "issn"), "2475-1421");
     }
@@ -636,7 +589,6 @@ mod tests {
             parse(atom, &corporate)[0].author,
             "van Beethoven, Ludwig and Smith, Jr., John and Ford, III, Henry and {The ATLAS Collaboration}"
         );
-        // a record without `ER` is kept, before the next `TY` and at the end
         let ris = "TY  - JOUR\nAU  - King, Martin Luther, Jr.\nDA  - 2019-03-05\nTY  - BOOK\nTI  - B\n";
         let got = parse(ris, &[]);
         assert_eq!(got.len(), 2);
@@ -652,7 +604,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A pasted reference in any format, cut anywhere, is converted or gives nothing.
     #[test]
     fn no_pasted_reference_is_too_broken() {
         const OWN: [&str; 36] = [

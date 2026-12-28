@@ -8,20 +8,16 @@ use regex::Regex;
 use crate::engine::tex::uncommented_text;
 use crate::project::config::Engine;
 
-/// A `filecontents` body, which is another file.
 static CARRIED: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?s)\\begin\{filecontents\*?\}.*?\\end\{filecontents\*?\}").expect("a pattern"));
 static LOAD: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\\documentclass\s*(?:\[([^\]]*)\])?\s*\{\s*([^{}\\]+?)\s*\}").expect("a pattern"));
-/// A program's name as a declared option, or as a key of `\DeclareKeys`.
 static OPTION: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\\Declare\w*Option\w*\*?\s*(?:\[[^\]]*\])?\s*\{(\w*latex)\}|^\s*(\w*latex)\s*\.[a-z_]+:[a-zA-Z]+")
         .expect("a pattern")
 });
 
-/// The class of `\documentclass` in `source` and its options.
 pub fn named(source: &str) -> Option<(String, Vec<String>)> {
-    // a carried file may be a document
     let preamble = source.split("\\begin{document}").next().filter(|p| !p.contains("{filecontents"));
     let code = uncommented_text(preamble.unwrap_or(source));
     let code = CARRIED.replace_all(&code, "");
@@ -30,9 +26,6 @@ pub fn named(source: &str) -> Option<(String, Vec<String>)> {
     Some((found[2].to_string(), options))
 }
 
-/// The program that runs a document of this class where its author says so: an option that is a program's name
-/// (`[uplatex]`), the format folder the class is in (TDS § 3.1, `tex/platex/`), the format its text needs
-/// (`\NeedsTeXFormat{pLaTeX2e}`), or the first of the programs it declares options for, if pdfLaTeX is none of them.
 pub fn program(options: &[String], path: &Path, text: &str) -> Option<(&'static str, Engine)> {
     let latex = |name: &str| Engine::named(name).filter(|(p, _)| p.contains("latex"));
     let other = |(_, engine): &(&str, Engine)| *engine != Engine::PdfTeX;

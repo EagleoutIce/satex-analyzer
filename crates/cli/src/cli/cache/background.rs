@@ -1,5 +1,3 @@
-//! Asking for the background builder and running it ([`crate::caches::background`]).
-
 use std::io::{BufRead, Write};
 use std::path::Path;
 
@@ -7,8 +5,7 @@ pub use crate::caches::background::*;
 use crate::cli::ask;
 use crate::project::config::{Config, Consent};
 
-/// [`offer`] at a command-line start. Asks only when stdin, stdout and stderr are terminals,
-/// so piped output never waits, and only when `may_ask` (the command reads no terminal input).
+/// asks only on terminals, so piped output never waits
 pub fn at_start(cfg: &Config, may_ask: bool) {
     if opted_out(|name| std::env::var_os(name)) {
         return;
@@ -19,9 +16,6 @@ pub fn at_start(cfg: &Config, may_ask: bool) {
     offer(cfg, interactive, global.as_deref(), &exe, &mut std::io::stdin().lock(), &mut std::io::stderr());
 }
 
-/// At a foreground start: with `cache.background: yes` start the builder if it has work.
-/// With `ask` on an interactive terminal, ask once and record the answer in `global`.
-/// Returns what holds now.
 pub fn offer(
     cfg: &Config,
     interactive: bool,
@@ -41,7 +35,6 @@ pub fn offer(
         choice = answer;
         let kept = global.ok_or_else(|| "no global config directory".to_string()).and_then(|f| record(f, choice));
         if let Err(why) = kept {
-            // Kept beside the caches instead, so it is not asked again.
             let _ = crate::util::private_dir(&dir)
                 .and_then(|()| crate::util::write_atomic(&file(&dir, "answer"), choice.as_str().as_bytes()));
             let _ = writeln!(
@@ -71,21 +64,17 @@ pub fn offer(
 
 pub(crate) use crate::caches::format::full;
 
-/// Whether the builder should end before its next item: stopped, full, or its directory deleted under it.
 pub(crate) fn should_stop(cfg: &Config, dir: &Path) -> bool {
     file(dir, "stop").exists() || !file(dir, "run").exists() || full(cfg, dir)
 }
 
-/// `satex cache build --background`: the builder itself. Ends at once when another runs.
-/// Started by a run it honors `satex cache stop`, even one given while it started.
-/// Run `by_hand`, it clears the stop and resumes.
+/// Ends at once when another runs. Run `by_hand`, it clears the stop.
 pub fn run(
     cfg: &Config,
     engines: &[crate::project::config::Engine],
     by_hand: bool,
     out: &mut impl Write,
 ) -> Result<(), String> {
-    // A builder a run started was told by it ([`start`]).
     let shared = match std::env::var_os(STARTED_BY_RUN) {
         Some(_) => std::env::var_os(LOCK_VAR).is_some(),
         None => default_dir(cfg),
@@ -97,7 +86,6 @@ pub fn run(
         let _ = writeln!(out, "a background build runs already");
         return Ok(());
     };
-    // Its state stays as it was: a later run starts it again.
     let machine = match machine_lock().filter(|_| shared) {
         Some(lock) => try_lock(&lock).map_err(|e| e.to_string())?.map(Some),
         None => Some(None),
@@ -130,30 +118,24 @@ pub fn run(
         }
     };
     let built = prepared.iter().filter(|p| p.built()).count();
-    // Done only when every item ran.
     let end = match prepared.iter().any(|p| p.outcome == "skipped") {
         false => "done",
         true if file(&dir, "stop").exists() => "stopped",
         true => "full",
     };
     set_state(&dir, end);
-    // Unlocked before the file closes: a child another thread forks meanwhile shares the open file
-    // until it execs, and would hold the lock past this return (`status` would say "running").
+    // unlocked first: a child forked meanwhile shares the open file until it execs and would keep the lock held
     let _ = (lock.unlock(), machine.map(|m| m.unlock()));
     let _ = writeln!(out, "{end}: {built} built of {}", crate::util::plural(prepared.len(), "item"));
     Ok(())
 }
 
-/// `satex cache stop`: the builder ends after its current item and is not restarted
-/// until `satex cache build --background`. Returns whether one was running.
 pub fn stop(dir: &Path) -> Result<bool, String> {
     crate::util::private_dir(dir).map_err(|e| e.to_string())?;
     crate::util::write_atomic(&file(dir, "stop"), b"").map_err(|e| e.to_string())?;
     Ok(running(dir))
 }
 
-/// The builder's state for `satex cache`: `running`, `stopped`, `done`, `full`, `failed`,
-/// `not started`, and its log's last line.
 pub fn status(dir: &Path) -> (String, Option<String>) {
     let mut state = match (running(dir), file(dir, "stop").exists(), state(dir).as_deref()) {
         (true, ..) => "running",
@@ -194,13 +176,10 @@ mod tests {
         cfg
     }
 
-    /// An `exe` that cannot run: `offer` must never start a builder here.
     fn no_exe(dir: &Path) -> PathBuf {
         dir.join("missing-satex")
     }
 
-    /// The question is asked once, on a terminal only, and its answer lands in the global config.
-    /// Enter alone means yes, as `[Y/n]` says. A start that cannot spawn says so and does not fail the run.
     #[test]
     fn the_answer_is_recorded_and_enter_means_yes() {
         let dir = scratch("answer");
@@ -214,7 +193,6 @@ mod tests {
         assert!(text.starts_with("# mine\n") && text.contains("cache:\n  background: yes\n"), "{text}");
         let said = String::from_utf8(out).unwrap();
         assert!(said.contains("[Y/n]") && said.contains("did not start"), "{said}");
-        // Answered again (the config changed by hand to ask): no replaces yes.
         let got = offer(&cfg(&dir), true, Some(&global), &no_exe(&dir), &mut "n\n".as_bytes(), &mut Vec::new());
         assert_eq!(got, Consent::No);
         let text = std::fs::read_to_string(&global).unwrap();
@@ -223,7 +201,6 @@ mod tests {
         assert_eq!(parsed.cache.background, Consent::No);
     }
 
-    /// A typo is no answer. Two typos leave the question for next time instead of recording a no.
     #[test]
     fn an_unknown_answer_is_asked_again_and_never_recorded() {
         let dir = scratch("typo");
@@ -238,8 +215,6 @@ mod tests {
         assert!(!global.exists(), "nothing recorded");
     }
 
-    /// A global config the answer cannot go into (an inline `cache:` with nested values):
-    /// the answer is kept beside the caches, the line to add is printed, and nothing is asked again.
     #[test]
     fn an_answer_the_config_cannot_take_is_kept_and_not_asked_again() {
         let dir = scratch("unkept");
@@ -255,8 +230,6 @@ mod tests {
         assert!(out.is_empty(), "not asked again");
     }
 
-    /// Never asked without a terminal (pipes, editors, CI): the choice stays `ask` and nothing
-    /// is written or started. A recorded `no` is never asked again. A closed input is no answer.
     #[test]
     fn no_terminal_no_question_and_no_stays_no() {
         let dir = scratch("quiet");
@@ -275,8 +248,6 @@ mod tests {
         assert!(out.is_empty() && !global.exists(), "no is respected");
     }
 
-    /// `SATEX_NO_SETUP` and `CI` opt out, set to anything but empty: CI
-    /// jobs and scripts on a terminal are never asked.
     #[test]
     fn the_environment_opts_out() {
         let env = |pairs: &'static [(&'static str, &'static str)]| {
@@ -288,7 +259,6 @@ mod tests {
         assert!(!opted_out(env(&[(NO_SETUP, "")])), "empty is unset");
     }
 
-    /// Caches off: there is nothing to prepare, so nothing is asked.
     #[test]
     fn caches_off_means_no_question() {
         let dir = scratch("off");
@@ -299,8 +269,7 @@ mod tests {
         assert!(out.is_empty());
     }
 
-    /// `nice` is never looked up in `PATH`: a relative entry would run a planted program.
-    /// A relative candidate that exists (this crate's `Cargo.toml`) is refused.
+    /// a relative `nice` from `PATH` would run a planted program
     #[test]
     fn nice_is_only_taken_from_an_absolute_path() {
         assert_eq!(nice_of(&["Cargo.toml"]), None);
@@ -309,8 +278,6 @@ mod tests {
         assert_eq!(nice_of(&["Cargo.toml", here]), Some(PathBuf::from(here)));
     }
 
-    /// Windows: idle priority, no console, and the breakaway flag only on the first try.
-    /// `CREATE_NO_WINDOW` is absent: it does nothing beside `DETACHED_PROCESS`.
     #[test]
     fn the_windows_flags_detach_and_break_away_once() {
         assert_eq!(creation_flags(false), 0x40 | 0x8 | 0x200);
@@ -318,8 +285,6 @@ mod tests {
         assert_eq!(creation_flags(true) & 0x0800_0000, 0, "no CREATE_NO_WINDOW");
     }
 
-    /// The lock says whether a builder runs. `stop` leaves the marker that keeps `start` from
-    /// spawning, and a finished build leaves nothing to start. A missing directory has no builder.
     #[test]
     fn stop_and_done_keep_the_builder_from_starting() {
         let dir = scratch("stop").join("cache");
@@ -340,13 +305,11 @@ mod tests {
             assert_eq!(start(&cfg, &dir, &dir.join("missing")), Ok(None), "{done}: nothing to start for this build");
         }
         assert_eq!(status(&dir).0, "failed", "started, and no builder holds the lock: it crashed");
-        // Another satex build has no state yet, and the spawn of a missing binary is an error, not a panic.
         crate::caches::format::as_build("other", || {
             assert!(start(&cfg, &dir, &dir.join("missing")).is_err());
         });
     }
 
-    /// Bug: the one state file named the last builder, so every start of either ran a whole build again.
     #[test]
     fn two_builds_in_turn_prepare_their_caches_once_each() {
         let dir = scratch("turns");
@@ -360,15 +323,13 @@ mod tests {
         set_state(&dir, "done");
         quiet();
         as_other(&quiet);
-        // the other build's caches were pruned: its state goes, and it prepares them again
         std::fs::remove_file(&kernel).unwrap();
         set_state(&dir, "done");
         as_other(&|| assert_eq!(state(&dir), None));
         quiet();
     }
 
-    /// The log is the last builder's. It counts towards `limits.cache_size`: an 887 MB log once
-    /// left the directory full and no cache prepared.
+    /// the log counts towards `limits.cache_size`: an 887 MB one once left no room for any cache
     #[cfg(target_os = "linux")]
     #[test]
     fn a_start_begins_the_log_anew() {
@@ -380,8 +341,6 @@ mod tests {
         assert!(log.starts_with("priority: ") && !log.contains("earlier"), "{} bytes", log.len());
     }
 
-    /// The size bound ends the builder: a directory at `limits.cache_size` gets nothing more.
-    /// Files below it (the builder's `index/` scratch) count too.
     #[test]
     fn a_full_cache_directory_stops_the_builder() {
         let dir = scratch("full");
@@ -399,8 +358,6 @@ mod tests {
         assert!(!should_stop(&cfg, &dir), "0 is no bound");
     }
 
-    /// The builder's files are not caches: pruning, which sweeps stale `.lock` and unusable
-    /// `.postcard` files, leaves every one.
     #[test]
     fn pruning_leaves_the_builders_files() {
         let dir = scratch("prune");
@@ -416,7 +373,6 @@ mod tests {
         assert_eq!(crate::caches::format::clear(&dir).unwrap(), 0, "and `cache clear` too");
     }
 
-    /// A fake builder: a script that counts its starts in the cache directory, then runs `then` (Linux, `flock(1)`).
     #[cfg(target_os = "linux")]
     fn fake(dir: &Path, then: &str) -> PathBuf {
         use std::os::unix::fs::PermissionsExt;
@@ -432,8 +388,6 @@ mod tests {
         std::fs::read_to_string(dir.join("starts")).unwrap_or_default().lines().map(str::to_string).collect()
     }
 
-    /// Two runs starting at once start one builder: the decision is taken under `background.start`,
-    /// and a start returns once its builder holds `background.run`. The builder is reaped when it ends.
     #[cfg(target_os = "linux")]
     #[test]
     fn two_starts_spawn_one_builder_and_it_is_reaped() {
@@ -464,7 +418,6 @@ mod tests {
         }
     }
 
-    /// A relative cache directory reaches the builder as an absolute one, since it runs at the root.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_relative_cache_directory_is_made_absolute() {
@@ -473,7 +426,6 @@ mod tests {
         std::fs::create_dir_all(&cache).unwrap();
         let exe = fake(&dir, "exit 0");
         let here = std::env::current_dir().unwrap();
-        // up to the folder both share, then down: the scratch need not be below the test's directory
         let shared = here.components().zip(cache.components()).take_while(|(a, b)| a == b).count();
         let up = here.components().skip(shared).map(|_| std::path::Component::ParentDir);
         let relative: PathBuf = up.chain(cache.components().skip(shared)).collect();
@@ -484,8 +436,6 @@ mod tests {
         assert_eq!(Path::new(&started[0]).canonicalize().unwrap(), cache.canonicalize().unwrap());
     }
 
-    /// A failed builder is not restarted by every run: its state is `failed` for this satex build,
-    /// and only a new build or one by hand tries again.
     #[cfg(target_os = "linux")]
     #[test]
     fn a_failing_builder_is_not_started_again() {

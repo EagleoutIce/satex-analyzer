@@ -1,7 +1,3 @@
-// The landing page's live window (site.ts `.shot-live`): a click anywhere in it opens the playground on that
-// window's example (a shared `#s=` link, user wish 2026-11-22: "just navigate to the playground"), never an engine
-// inside the landing page that may fail to load ("Typing here did not load").
-// Scenario fields: `want` (texts the playground's editor must hold once it opened the example).
 import { sleep } from '../lib.mjs';
 import { ctx } from '../engine.mjs';
 
@@ -15,9 +11,7 @@ export async function landing(p, sc) {
   await sleep(1000);
   const xy = await p.eval(`(() => { const r = document.querySelector('.shot-live').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
   await p.mouse(xy[0], xy[1]);
-  // the click navigates: no question to the page until the playground's page stands
   await sleep(3000);
-  // (the playground restores the shared link and names the opened file in the hash: `#results.tex`)
   if (!await p.until(`/\\/play\\//.test(location.pathname)`, 30000)) {
     fail(`the click did not open the playground: ${await p.eval('location.href')}`);
     return res;

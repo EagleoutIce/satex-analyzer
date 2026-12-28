@@ -1,5 +1,3 @@
-// The start document and its rebuilds: the build the site ships (tex.ts `shipped`), the browser's TeX keeping a
-// preamble's format across edits of the body (tex-worker.ts `preamble`).
 import assert from 'node:assert/strict';
 import { gzipSync } from 'node:zlib';
 import { posix } from 'node:path';
@@ -7,7 +5,6 @@ import { runInThisContext } from 'node:vm';
 import { load, test } from './harness.mjs';
 import { siteBody } from '../e2e/lib.mjs';
 
-/** An in-memory file system with the calls tex-worker.ts makes. */
 function memfs() {
   const files = new Map(), dirs = new Set(['/']);
   const FS = {
@@ -22,8 +19,6 @@ function memfs() {
   };
   return FS;
 }
-/** The TeX worker over a stand-in for pdfTeX: `-ini` dumps what the preamble says, with each `\input` of it, as the
- * recorder names them; a run writes a "PDF" of the format it was given and the body. `builds(files)` gives `{pdf, dumps}`. */
 async function rig() {
   const FS = memfs(), PATH = { join: posix.join, dirname: posix.dirname, basename: posix.basename, normalize: posix.normalize };
   const at = (n) => posix.join(FS.cwd, n), text = (n) => FS.readFile(at(n), { encoding: 'utf8' });
@@ -58,8 +53,6 @@ async function rig() {
   };
 }
 
-// Pins an edit of a chapter dumping the preamble's format again (tikz and glossaries read anew for one number of a
-// picture: most of a rebuild), and the sound half: what the dump read, or a new file it may find, dumps again.
 test('a body edit keeps the format, an edit of what the preamble read does not', async () => {
   const build = await rig();
   const files = { 'main.tex': 'P\\input{macros.tex}\\begin{document}B\\input{chapter.tex}', 'macros.tex': 'M1', 'chapter.tex': 'C1' };
@@ -75,7 +68,6 @@ test('a body edit keeps the format, an edit of what the preamble read does not',
   }
 });
 
-// Pins a shipped answer shown for a text it was not made from.
 test('the shipped build answers for exactly its texts', async () => {
   load('./tex.js');
   const outputs = { 'a.log': 'log', 'a.pdf': '%PDF', 'a.synctex.gz': 'sync' }, blob = gzipSync(Object.values(outputs).join(''));
@@ -98,7 +90,6 @@ test('the shipped build answers for exactly its texts', async () => {
 });
 
 const page = siteBody(new URL('..', import.meta.url).pathname)('http://x/playground.js').toString();
-/** The declaration at `head` of playground.js, up to the line that closes it. */
 const part = (head) => {
   const at = page.indexOf(head), indent = /^ */.exec(page.slice(page.lastIndexOf('\n', at) + 1))[0];
   assert.ok(at > 0, `missing: ${head}`);
@@ -106,7 +97,6 @@ const part = (head) => {
   return /[;}]$/.test(line) ? line : `${page.slice(at, page.indexOf(`\n${indent}}`, at))}\n}`;
 };
 
-// Pins stored findings and typeset rows standing for another text, root, kernel or setting than their own.
 test('the stored view is shown for exactly the start document as shipped', () => {
   const texts = { 'a.tex': 'one', 'b.tex': 'two' }, findings = { 'b.tex': [{ code: 'x' }] };
   const shows = (state, flags = [], ex = 'a.tex') => {
@@ -120,13 +110,11 @@ test('the stored view is shown for exactly the start document as shipped', () =>
     assert.deepEqual(shows(state, ...more), [], JSON.stringify([state, ...more]));
 });
 
-// Pins an edit waiting the whole auto-compile delay because the build before it ran a little past the live bound.
 test('an edit waits for its build only as long as the last one overran', () => {
   const rest = (ms, live = true) => new Function('pdfRound', 'pdfLiveMs', 'pdfAuto', `${part('function pdfRest(live)')}\nreturn pdfRest(${live});`)({ ms }, () => 1000, { delay: 1000 });
   assert.deepEqual([rest(400), rest(1000), rest(1200), rest(9000), rest(400, false)], [0, 0, 200, 1000, 1000]);
 });
 
-// Pins a finding at the command just typed held back 4 s after its run had ended (`\usepack`).
 test('a finding at the caret shows once the keys rest', () => {
   assert.match(part('const typingRest ='), /play\.check_delay/);
   let now = 0;

@@ -1,14 +1,7 @@
-//! LuaTeX's Lua (LuaTeX manual, "Lua general"): one Lua 5.3 state per run, in which `\directlua` chunks, the modules
-//! they `require` and the functions `token.set_lua` names run for real. The engine's libraries (`token`, `tex`, `texio`,
-//! `kpse`, `lfs`, `md5`, `status`, `lua`, `callback`, `unicode`) are Rust over the machine; `string`, `table`, `math`,
-//! `utf8` and `coroutine` are stock. No `io`, `os` or `debug`, and no file access beyond kpathsea lookups,
-//! `lfs.attributes` and module loading: each of a file as the run finds it, a build file too.
-//!
-//! What satex cannot answer (an unimplemented library field, a register of unknown value, a global an unfinished earlier
-//! run may lack) fails the run when it is read, `pcall` included, so no unknown value reaches a test. The TeX side reads
-//! a failed run as an unknown result. The VM charges each run for its work, its coroutines', finalizers' and C loops'
-//! included, and ends it past its steps or `limits.seconds` ([`limit`]). A memory limit bounds the state, and what a run
-//! prints counts to it too.
+//! LuaTeX's Lua (LuaTeX manual, "Lua general"): one Lua 5.3 state per run really runs `\directlua` chunks, modules and
+//! `token.set_lua` functions, with the engine's libraries in Rust over the machine.
+//! Reading what satex cannot answer fails the run, `pcall` included, so no unknown value reaches a test. Each run is
+//! limited in steps, seconds and memory ([`limit`]).
 
 use super::reach::{Place, Reached, Root, Source, Sources, Write};
 use super::{Module, Print};
@@ -29,16 +22,12 @@ use std::rc::Rc;
 
 // SAFETY: the signatures are those of vendor/lua/lapi.c
 unsafe extern "C" {
-    /// The address that makes a light userdata the unknown value (vendor/lua/SATEX.patch). C asks for it, so it is the
-    /// VM's address however the linker resolves a data symbol across the boundary.
     safe fn satex_unknown_address() -> *mut std::ffi::c_void;
-    /// Whether the run read what a run its path lacks wrote.
     safe fn satex_is_stale() -> std::ffi::c_int;
 }
 
-/// The unknown value: arithmetic, concatenation, length and indexing give
-/// it again; the patched VM fails the run when it is tested, compared,
-/// used as a key, converted or asked its type.
+/// Arithmetic, concatenation, length and indexing give it again. The patched VM fails the run when it is tested,
+/// compared, used as a key or converted.
 fn marker(_: &State) -> R<LV> {
     Ok(LV::LightUserData(mlua::LightUserData(satex_unknown_address())))
 }
@@ -49,40 +38,27 @@ fn is_unknown(v: &LV) -> bool {
 
 // SAFETY: `lua_CFunction`s of the vendored Lua and LPeg, with their C signature
 unsafe extern "C-unwind" {
-    /// LPeg's opener (vendor/lpeg, built by build.rs).
     fn luaopen_lpeg(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
-    /// `track(start)`: writes to state older than the run so far; `true` starts a run's epoch, `false` ends it
-    /// (vendor/lua/SATEX.patch, `satex_write`).
+    /// `true` starts a run's epoch of writes to older state, `false` ends it (vendor/lua/SATEX.patch).
     fn satex_track(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
-    /// `choices(bits, n)`: outcomes of the next run's first `n` tests of unknown values; returns whether the last run
-    /// stopped past its own (`satex_choose`).
+    /// Sets the outcomes of the next run's first `n` tests of unknown values, and returns whether the last run stopped
+    /// past its own.
     fn satex_choices(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
-    /// `mark(bits [, table])`, `fields(table [, key])`, `upvalues(source, name, spoil)`: what a run that stopped may have
-    /// written holds any value (vendor/lua/lapi.c).
     fn satex_mark(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_fields(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_upvalues(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
-    /// `userdata(metatable)`: a new userdata.
     fn satex_userdata(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
-    /// `held(function)`: the tables its upvalues hold.
     fn satex_held(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
-    /// `whole(...)`: the unknown value where the table may hold a key it does not show.
     fn satex_whole(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
-    /// `step(stamp, since, stale)`: which run the writes from here on are by, and the last run this path has; whether what
-    /// was read since the last call is of a run the path lacks. `stampfield(table [, key])`: what a run on such a path may
-    /// have written is that path's no more (vendor/lua/lapi.c).
     fn satex_step(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_stampfield(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
-    /// `nth(function)`: which `function` of its text it is, from 1, 0 where that is lost.
     fn satex_nth(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
 }
 
-/// vendor/lua/lobject.h: a table of satex's own, and one whose fields are the engine's.
 const FIXED: i64 = 4;
 
 const ENGINE: i64 = 8;
 
-/// The registry slots of the table `lua.get_functions_table` returns and of `satex_track`.
 const FUNCTIONS: &str = "satex.functions";
 
 const TRACK: &str = "satex.track";
@@ -101,16 +77,14 @@ const WHOLE: &str = "satex.whole";
 
 const NTH: &str = "satex.nth";
 
-/// Registry keys of the prelude's two functions for [`dump`]: the registers' texts, and one put back.
 const DUMP: &str = "satex.dump";
 
 const UNDUMP: &str = "satex.undump";
 
-/// The outcomes one run is given at most: the bits `satex_choices` takes.
 const MAX_CHOICES: u32 = 16;
 
-/// What a run may still call once a test of an unknown value was given an outcome: it runs
-/// once per outcome, so only what leaves the machine alone, and `token.put_next`, kept back.
+/// A run is repeated once per outcome of a test of an unknown value, so after the test it may only call what leaves the
+/// machine alone (`token.put_next` is held back).
 const AFTER_CHOICE: &[&str] = &[
     "token.put_next",
     "token.new",
@@ -126,50 +100,35 @@ const AFTER_CHOICE: &[&str] = &[
     "tex.getcatcode",
 ];
 
-/// Names made for tokens `token.create(n, cmd)` makes without a name.
 const ANONYMOUS: char = '\u{4}';
 
-/// What the hook and the library functions share with the machine side.
 #[derive(Default)]
 struct Shared {
-    /// The current run has met something unknown.
     failed: Cell<bool>,
-    /// The VM's write count at the failure. Lua code cannot catch an unknown (the prelude's `pcall`, `xpcall`,
-    /// `coroutine.resume` rethrow it), so later writes are the error's way out (mlua's pooled error userdata), not the run's.
+    /// The VM's write count at the failure. Lua cannot catch an unknown, so later writes are mlua's error handling, not
+    /// the run's.
     failed_writes: Cell<Option<i64>>,
-    /// What runs satex could not finish may have written: a global missing since is unknown, not nil. `all` stands for
-    /// every global.
+    /// What unfinished runs may have written: a global missing since is unknown, not nil. `all` covers every global.
     tainted: RefCell<std::collections::BTreeSet<Write>>,
     all: Cell<bool>,
-    /// The run that last changed this state ([`LAST_RUN`]); 0 before any.
     last: Cell<i64>,
-    /// The runs that changed it, in order. Only a path that has them all adds one, so each path's own are the first ones.
+    /// A path only adds a run if it has all earlier ones, so each path has a prefix of this list.
     chain: RefCell<Vec<i64>>,
-    /// How many of them a path must have to be told by [`common`]: a state made anew keeps no stamps.
     least: Cell<usize>,
-    /// The stamp of the writes and the last run the path of the run in progress has, as `satex_step` was told.
     step: Cell<(usize, Option<usize>)>,
-    /// What was stamped since the chain's last run.
     stamped: RefCell<(usize, Taint)>,
-    /// The dispatchers of the runs in progress, innermost last. Not in the registry: a
-    /// write there would count as the run's.
+    /// Not kept in the registry, where a write would count as the run's.
     dispatch: RefCell<Vec<mlua::Function>>,
-    /// The chunks that hold a function, which may run and stop later: `[\directlua ⟨index⟩]`.
     chunks: RefCell<Vec<Rc<str>>>,
-    /// The files and kept chunks as [`super::reach`] reads them, by name.
     sources: RefCell<crate::fixed::HashMap<String, Rc<Source>>>,
-    /// What the texts asked for so far reach, by a digest of the text and the sources there were.
     reached: RefCell<crate::fixed::HashMap<u64, Rc<Reached>>>,
-    /// The runs that made the state, in order: a fresh one that runs them again stands where this one does.
+    /// Running them again on a fresh state gives this state.
     runs: RefCell<Vec<Rc<LuaRun>>>,
-    /// How many runs there were, with those that left the state as it was.
     ran: Cell<u64>,
-    /// What was made unknown since the run `last` names: it still is.
     settled: RefCell<(i64, Taint)>,
 }
 
 impl Shared {
-    /// `last` changed the state.
     fn changed(&self, last: i64) {
         self.last.set(last);
         self.chain.borrow_mut().push(last);
@@ -181,21 +140,18 @@ impl Shared {
     }
 }
 
-/// One run as a package cache keeps it. Lua is deterministic given what its library calls answer, so running
-/// it again under the kept answers ([`replay`]) leaves the state it left. What it did to TeX is TeX's effect.
+/// One run as a package cache keeps it. Lua is deterministic given its library calls' answers, so [`replay`] restores
+/// the state.
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(crate) struct LuaRun {
     what: What,
-    /// The library calls in order. `None` where the run left the state as it was: it is not run again.
     calls: Option<Vec<Call>>,
     failed: bool,
     taint: Taint,
-    /// [`LAST_RUN`] after it.
     last: i64,
 }
 
 impl LuaRun {
-    /// Whether the run was given `text`, in its code or by a library call.
     pub(crate) fn names(&self, text: &str) -> bool {
         let within = |bytes: &[u8]| String::from_utf8_lossy(bytes).contains(text);
         let code = match &self.what {
@@ -215,13 +171,10 @@ impl LuaRun {
 #[derive(Clone, Hash, serde::Serialize, serde::Deserialize)]
 enum What {
     Chunk(String),
-    /// Of the functions table, or (`true`) of `lua.bytecode`.
     Function(i64, bool),
-    /// Cut by a limit, or not run by TeX's code: nothing runs it the same again.
     Lost,
 }
 
-/// A call of `OPS[op]`: a digest of its arguments, the Lua the TeX it ran ran in turn, and its answer.
 #[derive(serde::Serialize, serde::Deserialize)]
 struct Call {
     op: u8,
@@ -233,13 +186,11 @@ struct Call {
 #[derive(serde::Serialize, serde::Deserialize)]
 enum Answer {
     Values(Vec<Kept>),
-    /// The file of a module, compiled again.
     Module(Span),
     Error(String),
     Unknown,
 }
 
-/// A value a library call answers with.
 #[derive(serde::Serialize, serde::Deserialize)]
 enum Kept {
     Nil,
@@ -251,24 +202,19 @@ enum Kept {
     Tokens(Vec<Token>),
 }
 
-/// What an unfinished run may have written of the Lua state. A source stands by its file's name, a chunk by its text:
-/// both are the same in the next run.
+/// A source stands by its file's name and a chunk by its text, which are the same in the next run.
 type Taint = std::collections::BTreeSet<Write>;
 
 const CHUNK: &str = "[\\directlua";
 
-/// Bytes of Lua's memory looked through for the price of one map entry walked ([`crate::engine::env::Env::walked`]):
-/// 16 objects of 64 bytes.
 const HEAP_PER_WALK: usize = 1024;
 
-/// The error of a `\directlua` chunk as LuaTeX prints it, `None` for one satex made up.
 fn own_error(trace: &str) -> Option<String> {
     let text = trace.strip_prefix("runtime error: ").or_else(|| trace.strip_prefix("syntax error: "))?;
     let (at, what) = text.lines().next()?.strip_prefix(CHUNK)?.split_once("]:")?;
     (!trace.contains("satex: ")).then(|| format!("{CHUNK}{at}]:{what}"))
 }
 
-/// The name of a `\directlua` chunk, its own if a function of it may run later.
 fn chunk_name(lua: &State, code: &str) -> String {
     let Some(shared) = lua.app_data_ref::<Shared>().filter(|_| code.contains("function")) else {
         return format!("{CHUNK}]");
@@ -281,7 +227,6 @@ fn chunk_name(lua: &State, code: &str) -> String {
     format!("{CHUNK} {k}]")
 }
 
-/// The text of the Lua file or the kept chunk `name`.
 fn source_text(lua: &State, name: &str) -> Option<String> {
     match name.strip_prefix(CHUNK) {
         Some(k) => {
@@ -292,22 +237,18 @@ fn source_text(lua: &State, name: &str) -> Option<String> {
     }
 }
 
-/// Lua that did not run to its end: a chunk's text, or a function.
 pub(super) enum Code<'t> {
     Chunk(&'t str),
     Function(&'t Origin),
 }
 
-/// Where a function stands: its file or kept chunk, its lines, and which `function` of the text it is (0: not known).
 pub(super) struct Origin {
     file: String,
     lines: (usize, usize),
     nth: usize,
 }
 
-/// What `code` that did not run may reach: the text it stands in, the files read and the chunks kept.
 fn sources(m: &mut Machine, code: &Code, stopped: &[String]) -> Sources {
-    // A chunk that holds a function is kept, so a state is made for it.
     let lua = match code {
         Code::Chunk(text) if !text.contains("function") => m.lua.state.clone(),
         _ => state(m),
@@ -325,7 +266,6 @@ fn sources(m: &mut Machine, code: &Code, stopped: &[String]) -> Sources {
         if in_step(m)
             && let Ok(done) = done()
         {
-            // One cut short holds the unknown value.
             let whole = done.pairs::<String, LV>().filter_map(Result::ok).filter(|(_, v)| !is_unknown(v));
             loaded.extend(whole.map(|(name, _)| name));
         }
@@ -358,7 +298,6 @@ fn sources(m: &mut Machine, code: &Code, stopped: &[String]) -> Sources {
     Sources { all, function, loaded, stopped: stopped.to_vec() }
 }
 
-/// What `code` reaches ([`super::reach`]), `stopped` the files whose loading it began.
 pub(super) fn reached(m: &mut Machine, code: &Code, stopped: &[String]) -> Rc<Reached> {
     let sources = sources(m, code, stopped);
     let mut key = Digest::new();
@@ -380,7 +319,6 @@ pub(super) fn reached(m: &mut Machine, code: &Code, stopped: &[String]) -> Rc<Re
     found
 }
 
-/// The name of a source as [`Taint`] keeps it.
 fn kept_source(lua: &State, name: &str) -> String {
     match name.starts_with(CHUNK) {
         true => format!("{CHUNK}{}", source_text(lua, name).unwrap_or_default()),
@@ -388,7 +326,6 @@ fn kept_source(lua: &State, name: &str) -> String {
     }
 }
 
-/// `write` with its sources named by `name`.
 fn renamed(write: &Write, name: &dyn Fn(&str) -> String) -> Write {
     let mut write = write.clone();
     match &mut write {
@@ -405,10 +342,8 @@ fn renamed(write: &Write, name: &dyn Fn(&str) -> String) -> Write {
     write
 }
 
-/// What LuaTeX has: its globals and the fields of its libraries.
 const FIELDS: &str = include_str!("../../data/luatex-fields.txt");
 
-/// Whether LuaTeX's own `library` has `field`.
 pub(super) fn library(library: &str, field: &str) -> bool {
     static KNOWN: std::sync::LazyLock<std::collections::BTreeSet<(&str, &str)>> = std::sync::LazyLock::new(|| {
         let fields = FIELDS.lines().filter_map(|line| line.strip_prefix("F ")?.split_once(' '));
@@ -417,26 +352,19 @@ pub(super) fn library(library: &str, field: &str) -> bool {
     KNOWN.contains(&(library, field))
 }
 
-/// The name that holds, per path, the last Lua run of that path: a hash of every run before it, its text and what its
-/// library calls asked and got, so equal hashes are equal states, in any document. One state
-/// serves all paths, checkpoints and sandboxes, and no join or rewind reaches into it. A path owns the state only while
-/// this name holds its last run. As a global assignment, choices, joins, rewinds, widenings, checkpoints and caches
-/// carry it: a path meeting another value (a sibling ran Lua, a join, a replayed load) does not run its Lua, so its
-/// results are unknown. Only a run that changed the state moves it: the VM counts writes to state older than the run
-/// (tables, userdata, upvalues, coroutines it did not make, C-side state). A run that wrote none is no change, so
-/// siblings stay in step.
+/// A hash of every Lua run of this path, its text, calls and answers, so equal hashes are equal states. All paths share
+/// one state, and a path owns it only while this name holds its last run. As a global assignment it follows choices,
+/// joins and caches: a path with another value runs no Lua, so its results are unknown. Only a run that wrote state
+/// older than itself changes it.
 const LAST_RUN: &str = "lua last run";
 
-/// The name that holds how many runs changed the state on this path. A join keeps the least, so the state's first so
-/// many runs are every joined path's.
+/// A join keeps the least, so the state's first that many runs are on every joined path.
 const RUNS: &str = "lua runs";
 
-/// The name that holds a digest of the globals unfinished runs may have set ([`Shared::tainted`]). With [`LAST_RUN`] it is
-/// all a run finds: a recorded load that runs Lua reads both, so its cache keys on them.
+/// A recorded load that runs Lua reads this and [`LAST_RUN`], so its cache keys on both.
 const UNFINISHED: &str = "lua unfinished";
 
-/// Whether the one Lua state is `m`'s own, holding what this path's runs made of it and nothing else: a copy
-/// of a machine (a checkpoint) whose state went on without it is not a place to go on from.
+/// False for a checkpoint copy whose state went on without it.
 pub fn in_step(m: &Machine) -> bool {
     let slot = m.out.interner.lookup(LAST_RUN).and_then(|slot| m.env.peek(slot.0));
     let here = match slot.map(|b| &b.value) {
@@ -448,15 +376,12 @@ pub fn in_step(m: &Machine) -> bool {
     here == Some(last.unwrap_or(0))
 }
 
-/// How many of the state's first runs are this path's too, where it lacks later ones: what those did not write is as this
-/// path has it. `None` where that is not known.
 fn common(m: &Machine, shared: &Shared) -> Option<usize> {
     fn least(value: &Value) -> Option<i64> {
         match value {
             Value::Int(n) => Some(*n),
             Value::Num { num, .. } => Some(num.lo),
             Value::OneOf(values) => values.iter().map(least).min()?,
-            // What a loop or a join left open: every run is at most one this path lacks.
             Value::Unknown => Some(0),
             _ => None,
         }
@@ -471,22 +396,17 @@ fn common(m: &Machine, shared: &Shared) -> Option<usize> {
     (own && (shared.least.get()..chain.len()).contains(&runs)).then_some(runs)
 }
 
-/// Tells the VM which run writes from here on, and which runs the path has; returns whether the run so far read stale state.
 fn step(lua: &State, shared: &Shared, to: (usize, Option<usize>), stale: bool) -> R<bool> {
     shared.step.set(to);
     let since = to.1.map_or(LV::Nil, |n| LV::Integer(n as i64));
     lua.named_registry_value::<mlua::Function>(STEP)?.call((to.0 as i64, since, stale))
 }
 
-/// What `\dump` keeps of the Lua state: it runs the `pre_dump` callback. The format stores the `lua.bytecode` registers
-/// (LuaTeX manual, "Lua bytecode registers"; expl3 keeps the kernel's integer arrays there, which `\everyjob` reads back),
-/// each as the text it was loaded from; none when the state is not this path's own.
 pub(super) fn dump(m: &mut Machine) -> Vec<(i64, Vec<u8>)> {
     if m.lua.state.is_none() {
         return Vec::new();
     }
     let kept = RefCell::new(Vec::new());
-    // A run like any chunk's: the callbacks may `require` a module.
     enter(m, Span::default(), What::Lost, None, None, |lua| {
         let pairs: Vec<LV> = lua.named_registry_value::<mlua::Function>(DUMP)?.call(())?;
         let register = |[n, code]: &[LV; 2]| Some((n.as_integer()?, code.as_string()?.as_bytes().to_vec()));
@@ -496,7 +416,6 @@ pub(super) fn dump(m: &mut Machine) -> Vec<(i64, Vec<u8>)> {
     kept.into_inner()
 }
 
-/// A job starts with a fresh state (LuaTeX dumps none): no run is its last.
 pub(super) fn fresh(m: &mut Machine) {
     for name in [LAST_RUN, RUNS] {
         let slot = m.intern(name);
@@ -506,13 +425,11 @@ pub(super) fn fresh(m: &mut Machine) {
     }
 }
 
-/// Fails the run.
 fn unknown<T>(lua: &State) -> R<T> {
     fail(lua);
     Err(mlua::Error::runtime("satex: unknown"))
 }
 
-/// Marks the run failed, keeping the VM's write count at its first failure.
 fn fail(lua: &State) {
     let writes = lua.named_registry_value::<mlua::Function>(TRACK).and_then(|t| t.call::<i64>(())).ok();
     if let Some(shared) = lua.app_data_ref::<Shared>()
@@ -522,8 +439,6 @@ fn fail(lua: &State) {
     }
 }
 
-/// A token object (LuaTeX manual, "The token library"); its fields are
-/// read from the machine when asked for.
 #[derive(Clone, Copy)]
 struct LTok(Token);
 
@@ -539,28 +454,18 @@ impl UserData for LTok {
     }
 }
 
-/// The run a dispatched library function acts in.
 pub(super) struct Run<'r, 'a> {
     m: &'r mut Machine<'a>,
     span: Span,
     out: Vec<Pending>,
-    /// The bytes it may still print, as tokens.
     room: usize,
-    /// The modules being loaded, innermost last.
     files: Vec<crate::engine::tex::FileId>,
-    /// The modules whose loading stopped.
     stopped: Vec<crate::engine::tex::FileId>,
-    /// What `token.put_next` puts back inside `tex.runtoks`, innermost last.
     captured: Vec<Vec<Token>>,
-    /// What the first run's library calls returned, in order. A run stopping at a test of an unknown value runs again per
-    /// outcome: up to that test it gets these, so the machine sees each call once.
     log: Vec<MultiValue>,
-    /// The same calls as a cache keeps them, and a digest of what they asked and got.
     calls: Vec<Call>,
     digest: Digest,
-    /// In such a later run, the call it is at.
     at: Option<usize>,
-    /// What `token.put_next` put back after the test, kept for this outcome's text.
     put: Vec<Token>,
 }
 
@@ -587,14 +492,11 @@ impl<'r, 'a> Run<'r, 'a> {
 enum Pending {
     Print(Print),
     Tokens(Vec<Token>),
-    /// The text of an unknown value.
     Unknown,
 }
 
 type Op = for<'r, 'a> fn(&RefCell<Run<'r, 'a>>, &State, MultiValue) -> R<MultiValue>;
 
-/// The library functions that act on the machine, by `library.field`;
-/// `satex.*` are the prelude's.
 const OPS: &[(&str, Op)] = &[
     ("satex.field", field),
     ("satex.tex_index", tex_index),
@@ -671,13 +573,11 @@ fn op(name: &str) -> usize {
     OPS.iter().position(|(n, _)| *n == name).expect("an op")
 }
 
-/// The list a document's table holds. Rust reads it raw, past the VM's check for keys a stopped run may have added.
 fn list(lua: &State, table: &Table) -> R<Vec<LV>> {
     lua.named_registry_value::<mlua::Function>(WHOLE)?.call::<()>(table)?;
     table.sequence_values().collect()
 }
 
-/// Calls library function `k` through the current run's dispatcher.
 fn dispatch(lua: &State, k: usize, mut args: MultiValue) -> R<MultiValue> {
     let Some(d) = lua.app_data_ref::<Shared>().and_then(|s| s.dispatch.borrow().last().cloned()) else {
         return unknown(lua);
@@ -686,7 +586,6 @@ fn dispatch(lua: &State, k: usize, mut args: MultiValue) -> R<MultiValue> {
     d.call(args)
 }
 
-/// Sets Lua's library functions, the LuaTeX globals and the prelude up.
 fn new_state(memory: u64, steps: u64, jit: bool) -> R<State> {
     let lua = bounded(StdLib::UTF8 | StdLib::COROUTINE, memory, steps, 0)?;
     lua.set_app_data(Shared::default());
@@ -793,7 +692,6 @@ fn new_state(memory: u64, steps: u64, jit: bool) -> R<State> {
         lua.load(PRELUDE).set_name("=satex").set_mode(ChunkMode::Text).call(libraries)?;
     lua.set_named_registry_value(DUMP, dump)?;
     lua.set_named_registry_value(UNDUMP, undump)?;
-    // Raw fields of `tex` are its functions, the rest TeX's own ([`super::reach::Set`]).
     let tex: Table = lua.globals().raw_get("tex")?;
     for table in [tex.raw_get::<LV>("count")?, tex.raw_get("dimen")?, LV::Table(tex)] {
         mark.call::<()>((ENGINE, table))?;
@@ -802,7 +700,6 @@ fn new_state(memory: u64, steps: u64, jit: bool) -> R<State> {
     Ok(lua)
 }
 
-/// What the state of `m` may hold, and what a run may print: `lua.memory`, at most a quarter of `limits.memory`.
 fn lua_memory(m: &Machine) -> u64 {
     match m.cfg.limits.memory.as_u64() {
         0 => m.cfg.lua.memory.as_u64(),
@@ -810,11 +707,9 @@ fn lua_memory(m: &Machine) -> u64 {
     }
 }
 
-/// The state of this machine, made on first use.
 fn state(m: &mut Machine) -> Option<State> {
     if m.lua.state.is_none() {
         let lua = new_state(lua_memory(m), m.cfg.lua.steps, m.out.plugins.runs_luajit()).ok()?;
-        // The platform the document is built on, as kpathsea lookups assume.
         let kind = match m.out.plugins.platform {
             super::super::Platform::Linux | super::super::Platform::Macos => "unix",
             super::super::Platform::Windows => "windows",
@@ -825,7 +720,6 @@ fn state(m: &mut Machine) -> Option<State> {
             let getenv = lua.create_function(|lua, args| dispatch(lua, op("satex.getenv"), args)).ok()?;
             os.raw_set("getenv", getenv).ok()?;
         }
-        // The registers of the format the job started from.
         if let Ok(undump) = lua.named_registry_value::<mlua::Function>(UNDUMP) {
             for (n, text) in m.lua.dumped.iter() {
                 undump.call::<()>((*n, lua.create_string(text).ok()?)).ok()?;
@@ -836,9 +730,8 @@ fn state(m: &mut Machine) -> Option<State> {
     m.lua.state.clone()
 }
 
-/// Makes what `writes` name unknown. A global that is set again (`n = 1`, not `n = n or {}`) is removed, so it reads
-/// through `__index` as unknown: the stopped rest would write another value. A field or a function's local holds the
-/// unknown value. `Err`: the state is not what the runs made of it any more.
+/// A global set again (`n = 1`, not `n = n or {}`) is removed so that `__index` reads it as unknown. A field or local
+/// holds the unknown value. `Err`: the state is not what the runs made it.
 fn taint(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
     let g = lua.globals();
     let fields: mlua::Function = lua.named_registry_value(FIELDS_OF)?;
@@ -848,7 +741,6 @@ fn taint(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
         None => name.to_string(),
     };
     let here: Vec<Write> = writes.iter().map(|w| renamed(w, &source)).collect();
-    // Every table is found before the first write moves one.
     let mut tables: Vec<(Vec<Table>, &Option<String>, bool)> = Vec::new();
     for write in &here {
         if let Write::Field { places: Some(places), key, kept } = write {
@@ -884,7 +776,6 @@ fn taint(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
     Ok(())
 }
 
-/// What `writes` name is no more this path's, which lacks the state's last runs: the values stay, being other paths'.
 fn stamp(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
     let upvalues: mlua::Function = lua.named_registry_value(UPVALUES)?;
     let field: mlua::Function = lua.named_registry_value(STAMP)?;
@@ -913,7 +804,6 @@ fn stamp(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
     Ok(())
 }
 
-/// The tables at `place` in the state as it stands.
 fn tables_at(lua: &State, upvalues: &mlua::Function, place: &Place) -> R<Vec<Table>> {
     let mut found: Vec<LV> = match &place.root {
         Root::Global(name) => vec![lua.globals().raw_get(name.as_str())?],
@@ -937,8 +827,6 @@ fn tables_at(lua: &State, upvalues: &mlua::Function, place: &Place) -> R<Vec<Tab
     Ok(tables(found).collect())
 }
 
-/// The line of `source` the innermost frame of `trace` stopped at: 1 when
-/// none tells.
 fn stopped_at(trace: &str, source: &str) -> usize {
     trace
         .lines()
@@ -951,22 +839,17 @@ fn stopped_at(trace: &str, source: &str) -> usize {
         .unwrap_or(1)
 }
 
-/// `text` from line `from` on.
 fn after(text: &str, from: usize) -> String {
     text.lines().skip(from.saturating_sub(1)).collect::<Vec<_>>().join("\n")
 }
 
-/// The text of lines `from..=to` of a Lua file or kept chunk.
 fn lines(lua: &State, path: &str, from: usize, to: usize) -> Option<String> {
     let text = source_text(lua, path)?;
     Some(text.lines().skip(from.saturating_sub(1)).take((to + 1).saturating_sub(from)).collect::<Vec<_>>().join("\n"))
 }
 
-/// What a run puts into the input, and whether the text of an unknown value stands in it.
 pub(super) type Printed = (Vec<Token>, bool);
 
-/// Runs `work` with the libraries acting on `m`: the tokens it puts into the input, or `None` if it did not finish or met
-/// an unknown.
 fn enter(
     m: &mut Machine,
     span: Span,
@@ -979,7 +862,6 @@ fn enter(
     let written = m.lua.written.take();
     let lua = state(m)?;
     let outer = m.lua.depth == 0;
-    // The state's runs this path has, where it lacks some.
     let mut lacks = None;
     let (failed_before, failed_writes_before) = {
         if !in_step(m) {
@@ -1018,11 +900,9 @@ fn enter(
         limit(&lua, steps, seconds).ok()?;
     }
     let track: mlua::Function = lua.named_registry_value(TRACK).ok()?;
-    // Whether the run wrote state it found: unless the VM's count says it did not, it did.
     let mut wrote = true;
-    // An outcome's run wrote: the state is then no path's, this one's neither.
+    // After an outcome's run wrote, the state is no path's.
     let mut spoiled = false;
-    // A run inside one on a path that lacks runs lacks them too.
     let (step_before, since) = {
         let before = lua.app_data_ref::<Shared>()?.step.get();
         (before, before.1.filter(|_| !outer).into_iter().chain(lacks).min())
@@ -1031,13 +911,11 @@ fn enter(
     m.lua.depth += 1;
     let outcomes = m.cfg.lua.outcomes;
     let run = RefCell::new(Run::new(m, span));
-    // The texts of the runs per outcome, where the first run stopped at a test of an unknown.
     let mut texts: Vec<(Vec<Pending>, Vec<Token>)> = Vec::new();
     let result = lua.scope(|scope| {
         let d = scope.create_function(|lua, mut args: MultiValue| {
             let Some(LV::Integer(k)) = args.pop_front() else { return unknown(lua) };
             let Some((name, f)) = usize::try_from(k).ok().and_then(|k| OPS.get(k)) else { return unknown(lua) };
-            // What it asks for may be no value of this path.
             if satex_is_stale() != 0 {
                 return unknown(lua);
             }
@@ -1058,7 +936,6 @@ fn enter(
             if again.is_some() {
                 return f(&run, lua, args);
             }
-            // What the calls keep is the run's own memory: past `limits.memory` it ends here.
             if crate::analysis::budget::over() {
                 return unknown(lua);
             }
@@ -1088,13 +965,12 @@ fn enter(
         let shared = lua.app_data_ref::<Shared>().ok_or_else(|| mlua::Error::runtime("satex: no state"))?;
         let stamp = shared.chain.borrow().len() + 1;
         let stale_before = step(&lua, &shared, (stamp, since), false)?;
-        // The outermost run is one epoch: what it makes is fresh, writing it is no change.
+        // The outermost run is one epoch: writing what it made is no change.
         let before = track.call::<i64>(outer.then_some(true));
-        // Code that may not run stops where it starts.
         let mut result = if starts { work(&lua) } else { unknown(&lua) };
         let mut after = track.call::<i64>(outer.then_some(false));
-        // Stopped at a test of an unknown with no write: a run per outcome, each from the start with its tests' outcomes so
-        // far; their prints are one of their texts. A run that writes or acts on the machine after a test ends them all.
+        // Stopped at a test of an unknown before any write: one run per outcome, and the text is one of their outputs.
+        // A run that writes or acts on the machine after a test ends them.
         let choices: mlua::Function = lua.named_registry_value(CHOICES)?;
         let asked = choices.call::<bool>((0, 0)).unwrap_or(false);
         let clean = |before: &R<i64>, after: &R<i64>| matches!((before, after), (Ok(b), Ok(a)) if a == b);
@@ -1127,10 +1003,9 @@ fn enter(
                 let one = work(&lua);
                 let end = track.call::<i64>(false);
                 let asked = choices.call::<bool>((0, 0)).unwrap_or(false);
-                // Counted where the run failed: later writes are the error's way out.
                 let at_failure = lua.app_data_ref::<Shared>().and_then(|shared| shared.failed_writes.take());
                 if !clean(&start, &at_failure.map_or(end.clone(), Ok)) {
-                    // A store the VM does not stop (a raw set) was one outcome's: no path's state.
+                    // A raw set the VM does not stop wrote one outcome's value, so the state is no path's.
                     after = end;
                     spoiled = true;
                     done.clear();
@@ -1158,7 +1033,6 @@ fn enter(
                 texts = done;
             }
         }
-        // The writes that follow a run inside another are the outer one's again.
         stale = {
             let stamp = shared.chain.borrow().len() + 1;
             step(&lua, &shared, if outer { (0, None) } else { (stamp, step_before.1) }, stale_before)?
@@ -1177,7 +1051,6 @@ fn enter(
     let memory = |e: &mlua::Error| ["memory error", "not enough memory"].iter().any(|w| e.to_string().contains(w));
     let (left, full) = if outer { limit(&lua, m.cfg.lua.steps, 0).ok()? } else { (0, false) };
     let cut = if left < 0 {
-        // The one of the three it was held to that is used up.
         Some(if seconds > 0 && began.elapsed().as_secs() >= seconds {
             ("limits.seconds", m.cfg.limits.seconds.to_string())
         } else if steps < m.cfg.lua.steps {
@@ -1199,16 +1072,14 @@ fn enter(
         if outer {
             m.out.steps += steps.saturating_sub(left.max(0) as u64);
         }
-        // A `pcall` may have caught the limit's error: what ran on is no result.
+        // A `pcall` may have caught the limit's error, so what ran on is no result.
         let failed = result.is_err() || cut.is_some() || shared.failed.replace(failed_before) || stale;
-        // A run that changed the state is now the state's last, and this path's. A run that wrote nothing leaves both,
-        // failed or not: its taint only makes missing globals unknown, over-approximating them for siblings too, so forked
-        // paths stay in step.
+        // A run that wrote becomes the state's and this path's last. One that wrote nothing changes neither, even if it
+        // failed, so forked paths stay in step.
         if wrote {
             use std::hash::BuildHasher;
             let h = crate::engine::tex::NameHash.hash_one((shared.last.get(), &what, &text, digest.0));
             shared.changed((h >> 1) as i64 | 1);
-            // A path that lacks runs stores nothing, so what the count tells of is the host's: no path has it.
             if !spoiled && lacks.is_none() {
                 let runs = shared.chain.borrow().len() as i64;
                 for (name, value) in [(LAST_RUN, shared.last.get()), (RUNS, runs)] {
@@ -1229,15 +1100,12 @@ fn enter(
     let mut unfinished = Taint::default();
     let mut lost = lost;
     if failed {
-        // What did not run: the chunk or function from where it stopped,
-        // and the modules whose loading stopped, from where they did.
         let trace = result.as_ref().err().map(ToString::to_string).unwrap_or_default();
         if failed && m.cfg.verbose >= 3 {
             crate::util::progress::note!("satex: Lua at {}:{} stopped: {trace}", m.out.file_name(span.file), span.line);
         }
-        // Lua's own error in a chunk the document wrote, or a package around its text (`\luaexec`): LuaTeX stops
-        // with the same text. A library's own Lua is assumed to run, so an error of a mixed chunk counts where it
-        // is one of syntax.
+        // Lua's own error in document code: LuaTeX stops with the same text. A library's Lua is assumed to run, so in a
+        // mixed chunk only syntax errors count.
         if cut.is_none()
             && !spoiled
             && let Some(at) = match written {
@@ -1251,7 +1119,6 @@ fn enter(
         {
             m.tex_error(&error, at);
         }
-        // A chunk Lua cannot parse ran nothing.
         if cut.is_none()
             && !spoiled
             && let (What::Chunk(code), Err(mlua::Error::SyntaxError { .. })) = (&what, &result)
@@ -1266,12 +1133,10 @@ fn enter(
         for path in &paths {
             texts.push((crate::project::overlay::read_to_string(path.as_ref()).ok(), stopped_at(&trace, path)));
         }
-        // A function's definers may sit anywhere in its file.
         if let Some(Origin { file: path, lines: span, .. }) = &origin
             && let Some(file) = source_text(&lua, path)
         {
             let (from, to) = *span;
-            // From where the body stopped.
             let line = stopped_at(&trace, path).clamp(from, to.max(from));
             let whole = texts[0].0.clone().filter(|_| line == from);
             let own = whole.or_else(|| lines(&lua, path, line, to)).unwrap_or_default();
@@ -1287,7 +1152,6 @@ fn enter(
                 let reached = reached(m, &origin.as_ref().map_or(Code::Chunk(text), Code::Function), &paths);
                 unfinished = reached.writes.iter().map(|w| renamed(w, &|name| kept_source(&lua, name))).collect();
             }
-            // Code satex has no text of.
             None => _ = unfinished.insert(Write::Globals),
         }
     }
@@ -1297,7 +1161,6 @@ fn enter(
         }
     } else if let Some(shared) = lua.app_data_ref::<Shared>() {
         lost |= failed && !mark_unfinished(m, &lua, &shared, &unfinished);
-        // A run inside another may write what only that one made, which is no change by the VM's count.
         let kept = wrote || !outer || calls.iter().any(|c| !c.runs.is_empty());
         if kept || failed {
             let what = if lost { What::Lost } else { what.clone() };
@@ -1355,7 +1218,6 @@ fn enter(
     Some((tokens, unknown))
 }
 
-/// Lua a path that lacks the state's last runs did not finish may have made `writes`.
 fn may_lack(m: &mut Machine, lua: &State, shared: &Shared, writes: &Taint) {
     let runs = shared.chain.borrow().len();
     let done = {
@@ -1366,7 +1228,6 @@ fn may_lack(m: &mut Machine, lua: &State, shared: &Shared, writes: &Taint) {
         return;
     }
     walk(m, lua, writes);
-    // A run inside another goes on with its own stamp.
     let before = shared.step.get();
     let whole = stamp(lua, shared, writes).is_ok();
     let back = step(lua, shared, before, satex_is_stale() != 0).is_ok();
@@ -1381,9 +1242,7 @@ fn may_lack(m: &mut Machine, lua: &State, shared: &Shared, writes: &Taint) {
     }
 }
 
-/// Which runs this path has is not known from here on.
 fn lose(m: &mut Machine, shared: &Shared) {
-    // A path that has no more than the runs before it can not count on them either: a loop may leave the count open.
     shared.least.set(shared.chain.borrow().len());
     for name in [LAST_RUN, RUNS] {
         let slot = m.intern(name);
@@ -1391,7 +1250,6 @@ fn lose(m: &mut Machine, shared: &Shared) {
     }
 }
 
-/// A function's local is looked for through every object Lua holds: the line pays for the walk.
 fn walk(m: &mut Machine, lua: &State, writes: &Taint) {
     let local = |p: &Place| matches!(p.root, Root::Upvalue(..));
     let walks = writes.iter().map(|w| match w {
@@ -1402,9 +1260,7 @@ fn walk(m: &mut Machine, lua: &State, writes: &Taint) {
     m.env.walked.add(walks.sum::<usize>() * (lua.used_memory() / HEAP_PER_WALK));
 }
 
-/// Makes what `writes` name unknown for this path. `false`: this state is no path's from here on.
 fn mark_unfinished(m: &mut Machine, lua: &State, shared: &Shared, writes: &Taint) -> bool {
-    // Inside a run, what it wrote so far is no run's yet.
     let outer = m.lua.depth == 0;
     let settled = outer && {
         let settled = shared.settled.borrow();
@@ -1431,7 +1287,6 @@ fn mark_unfinished(m: &mut Machine, lua: &State, shared: &Shared, writes: &Taint
     whole
 }
 
-/// Lua that satex did not run may have made `writes`.
 pub(super) fn may_have_written(m: &mut Machine, writes: &Taint) {
     if writes.is_empty() || !m.cfg.lua.run {
         return;
@@ -1453,9 +1308,7 @@ pub(super) fn may_have_written(m: &mut Machine, writes: &Taint) {
     shared.runs.borrow_mut().push(Rc::new(LuaRun { what: What::Lost, calls: None, failed: true, taint, last }));
 }
 
-/// Runs a `\directlua` chunk.
 pub(super) fn chunk(m: &mut Machine, code: &str, span: Span) -> Option<Printed> {
-    // Lua's own state: no kept effect holds it.
     m.side_effects += 1;
     let what = What::Chunk(code.to_string());
     enter(m, span, what.clone(), Some(code.to_string()), None, |lua| what.run(lua))
@@ -1487,7 +1340,6 @@ fn functions(lua: &State, bytecode: bool) -> R<Table> {
     }
 }
 
-/// Where the function at `id` stands.
 pub(super) fn origin(m: &mut Machine, id: i64, bytecode: bool) -> Option<Origin> {
     let lua = state(m)?;
     let LV::Function(f) = functions(&lua, bytecode).ok()?.raw_get::<LV>(id).ok()? else { return None };
@@ -1502,14 +1354,8 @@ fn origin_of(lua: &State, f: mlua::Function) -> Option<Origin> {
     Some(Origin { file, lines: (info.line_defined?, info.last_line_defined?), nth })
 }
 
-/// Calls the function at `id` in `lua.get_functions_table()`, as a
-/// command `token.set_lua` made does, with `id` as its argument.
-///
-/// An empty slot of the table calls nothing; one of `lua.bytecode` ends LuaTeX.
 pub(super) fn function(m: &mut Machine, id: i64, bytecode: bool, span: Span) -> Option<Printed> {
-    // Lua's own state: no kept effect holds it.
     m.side_effects += 1;
-    // What the function may assign when it stops: its own text, else its lines.
     let origin = origin(m, id, bytecode);
     let text = origin.as_ref().and_then(|o| {
         let lua = m.lua.state.as_ref()?;
@@ -1519,16 +1365,12 @@ pub(super) fn function(m: &mut Machine, id: i64, bytecode: bool, span: Span) -> 
     enter(m, span, what.clone(), text, origin, |lua| what.run(lua))
 }
 
-// ---- a cache's replay --------------------------------------------------
-
-/// Where the kept runs stand, for [`since`].
 pub(crate) fn mark(m: &Machine) -> (usize, u64) {
     let shared = m.lua.state.as_ref().and_then(|lua| lua.app_data_ref::<Shared>());
     shared.map_or((0, 0), |shared| (shared.runs.borrow().len(), shared.ran.get()))
 }
 
-/// The runs since `from` that a replay runs again: `Some(None)` if no Lua ran, `None` if the state is not what they made
-/// of it for this path.
+/// `Some(None)` if no Lua ran, `None` if the state is not what the runs made of it for this path.
 pub(crate) fn since(m: &Machine, from: (usize, u64)) -> Option<Option<Vec<Rc<LuaRun>>>> {
     if mark(m).1 == from.1 {
         return Some(None);
@@ -1538,9 +1380,8 @@ pub(crate) fn since(m: &Machine, from: (usize, u64)) -> Option<Option<Vec<Rc<Lua
     in_step(m).then_some(Some(runs))
 }
 
-/// Runs a cached load's runs again, on the state they were recorded on ([`LAST_RUN`]). Nothing here touches TeX: each
-/// library call gets its kept answer, provided it asks what it asked then. `false` if one went another way: the state is
-/// then made anew from the runs before.
+/// Each library call gets its kept answer if it asks the same. `false` if one did not: the state is then rebuilt from
+/// the earlier runs.
 pub(crate) fn replay(m: &mut Machine, runs: &[Rc<LuaRun>]) -> bool {
     let Some(lua) = state(m).filter(|_| in_step(m)) else { return false };
     let Some(shared) = lua.app_data_ref::<Shared>() else { return false };
@@ -1549,7 +1390,6 @@ pub(crate) fn replay(m: &mut Machine, runs: &[Rc<LuaRun>]) -> bool {
     if rerun(m, &lua, &shared, runs) {
         return true;
     }
-    // This state is no path's from here on.
     let (last, ran) = (shared.last.replace(-1), shared.ran.get());
     let kept = shared.runs.borrow()[..before].to_vec();
     if m.lua.depth == 0 {
@@ -1576,7 +1416,6 @@ fn rerun(m: &Machine, lua: &State, shared: &Shared, runs: &[Rc<LuaRun>]) -> bool
     })
 }
 
-/// Runs `run` again as [`enter`] ran it. Whether it went the same way.
 fn run_again(m: &Machine, lua: &State, shared: &Shared, run: &LuaRun, outer: bool) -> bool {
     if let Some(calls) = &run.calls {
         let (at, same) = (Cell::new(0), Cell::new(true));
@@ -1609,7 +1448,6 @@ fn run_again(m: &Machine, lua: &State, shared: &Shared, run: &LuaRun, outer: boo
             let stamp = shared.chain.borrow().len() + 1;
             step(lua, shared, if outer { (0, None) } else { (stamp, before.1) }, false)?;
             shared.dispatch.borrow_mut().pop();
-            // A stop at a test of an unknown value asked for its outcomes: the TeX side has them.
             let _ = lua.named_registry_value::<mlua::Function>(CHOICES)?.call::<bool>((0, 0));
             result
         });
@@ -1619,7 +1457,6 @@ fn run_again(m: &Machine, lua: &State, shared: &Shared, run: &LuaRun, outer: boo
             return false;
         }
     }
-    // A chunk that did not run again may hold the text of a function called later.
     if let What::Chunk(code) = &run.what {
         chunk_name(lua, code);
     }
@@ -1630,10 +1467,8 @@ fn run_again(m: &Machine, lua: &State, shared: &Shared, run: &LuaRun, outer: boo
     whole
 }
 
-/// A digest of what the call of library function `name` asks, the same in every run: tokens by name.
 fn asked(m: &Machine, name: &str, args: &MultiValue) -> u64 {
     fn put(hash: &mut Digest, m: &Machine, v: &LV, depth: usize) {
-        // each with its kind: `true`, -1 and "\u{1}" are three values
         match v {
             LV::Boolean(b) => hash.put(&(1u8, b)),
             LV::Integer(n) => hash.put(&(2u8, n)),
@@ -1651,7 +1486,6 @@ fn asked(m: &Machine, name: &str, args: &MultiValue) -> u64 {
         }
     }
     let mut hash = Digest::new();
-    // A file's number is the run's own.
     if name != "satex.enter_file" {
         args.iter().for_each(|v| put(&mut hash, m, v, 0));
     }
@@ -1692,14 +1526,12 @@ fn put_answer(hash: &mut Digest, m: &Machine, answer: &Answer) {
     }
 }
 
-/// What a library call answered, as a cache keeps it.
 fn answered(result: &R<MultiValue>, failed: bool) -> Answer {
     let values = match result {
         Ok(values) => values,
         Err(_) if failed => return Answer::Unknown,
         Err(e) => return Answer::Error(e.to_string()),
     };
-    // `compile`'s: the function, its file's name and number.
     if let (Some(LV::Function(_)), Some(LV::Integer(file))) = (values.front(), values.back()) {
         return Answer::Module(Span::new(*file as crate::engine::tex::FileId, 1, 1));
     }
@@ -1714,11 +1546,9 @@ fn answered(result: &R<MultiValue>, failed: bool) -> Answer {
             v => Kept::Token(token_of(v)?),
         })
     };
-    // A value no answer holds makes the replay stop here, which the recording did not: it is refused.
     values.iter().map(kept).collect::<Option<_>>().map_or(Answer::Unknown, Answer::Values)
 }
 
-/// `answer` as the call gives it again.
 fn given(m: &Machine, lua: &State, answer: &Answer) -> R<MultiValue> {
     match answer {
         Answer::Unknown => unknown(lua),
@@ -1746,8 +1576,6 @@ fn given(m: &Machine, lua: &State, answer: &Answer) -> R<MultiValue> {
     }
 }
 
-// ---- values ------------------------------------------------------------
-
 fn arg(args: &MultiValue, k: usize) -> LV {
     args.get(k).cloned().unwrap_or(LV::Nil)
 }
@@ -1756,7 +1584,6 @@ fn ret(lua: &State, v: impl IntoLuaMulti) -> R<MultiValue> {
     v.into_lua_multi(lua)
 }
 
-/// A string or number argument as text.
 fn text(lua: &State, v: &LV) -> R<String> {
     if is_unknown(v) {
         return unknown(lua);
@@ -1787,7 +1614,6 @@ fn known<T>(lua: &State, v: Option<T>) -> R<T> {
     }
 }
 
-/// `v`, or the unknown value: the run goes on, and ends only where it looks at it.
 fn value<T: IntoLua>(lua: &State, v: Option<T>) -> R<MultiValue> {
     match v {
         Some(v) => ret(lua, v.into_lua(lua)?),
@@ -1810,7 +1636,6 @@ fn char_of(lua: &State, code: i64) -> R<char> {
     known(lua, crate::engine::tex::char_of(code))
 }
 
-/// A category a character token can have on its own.
 fn plain_catcode(lua: &State, cat: i64) -> R<Catcode> {
     match u8::try_from(cat).ok().and_then(Catcode::from_u8) {
         Some(
@@ -1821,21 +1646,14 @@ fn plain_catcode(lua: &State, cat: i64) -> R<Catcode> {
     }
 }
 
-/// The category of a character TeX reads: an active one too, whose number is another command's
-/// (LuaTeX: `token.create(126)` and `tex.cprint(13, "~")` give the active `~`).
 fn read_catcode(lua: &State, cat: i64) -> R<Catcode> {
     if cat == Catcode::Active as i64 { Ok(Catcode::Active) } else { plain_catcode(lua, cat) }
 }
 
-/// The flags after a definition's operands: `"global"`, `"protected"`, …
 fn flags(lua: &State, args: &MultiValue, from: usize) -> R<Vec<String>> {
     args.iter().skip(from).map(|v| text(lua, v)).collect()
 }
 
-// ---- token objects -----------------------------------------------------
-
-/// LuaTeX's command names, numbered as `token.commands()` numbers them
-/// (LuaTeX 1.x); a character's command is its category code.
 #[rustfmt::skip]
 const COMMANDS: &[&str] = &[
     "relax", "left_brace", "right_brace", "math_shift", "tab_mark", "car_ret", "mac_param", "sup_mark",
@@ -1866,9 +1684,6 @@ fn command(name: &str) -> i64 {
     COMMANDS.iter().position(|c| *c == name).expect("a command") as i64
 }
 
-/// What a token is to the engine: its command, its `mode` (the character
-/// code, register number, constant or function number) and whether it is
-/// expandable and protected.  `None` for a meaning satex has no command for.
 fn classify(m: &mut Machine, t: Token) -> Option<(&'static str, Option<i64>, bool, bool)> {
     let meaning = match t.tok {
         Tok::Chr(c, Catcode::Active) => {
@@ -1963,8 +1778,6 @@ fn field<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R
     }
 }
 
-// ---- the token library ---------------------------------------------------
-
 fn scan_string<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let mut run = run.borrow_mut();
     let body = general_text(run.m, true);
@@ -1979,14 +1792,12 @@ fn scan_argument<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiVal
     text_value(run.m, lua, &body)
 }
 
-/// The general text the input holds, expanded if `expand`.
 pub(super) fn general_text(m: &mut Machine, expand: bool) -> Vec<Token> {
     let body = m.read_general_text();
     if expand { m.expand_tokens(Rc::from(body)) } else { body }
 }
 
 fn text_value(m: &mut Machine, lua: &State, body: &[Token]) -> R<MultiValue> {
-    // Comparing unknown text is a test with two outcomes.
     let body = super::without_par(m, body);
     match m.text_known(&body) {
         Some(text) => ret(lua, text),
@@ -1994,7 +1805,6 @@ fn text_value(m: &mut Machine, lua: &State, body: &[Token]) -> R<MultiValue> {
     }
 }
 
-/// `tex.sp(n|s)`: a number rounded, a dimension's text in scaled points (LuaTeX manual, "The tex library").
 fn tex_sp<'r, 'a>(_: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     match arg(&args, 0) {
         LV::Integer(n) => ret(lua, n),
@@ -2086,9 +1896,6 @@ fn put_next<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -
     ret(lua, ())
 }
 
-/// `tex.runtoks(f)`: `satex.capture(true)` before `f` runs, and
-/// `satex.capture(false)` after, which executes what it put back as a
-/// local main loop does.
 fn capture<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let mut run = run.borrow_mut();
     if matches!(arg(&args, 0), LV::Boolean(true)) {
@@ -2100,7 +1907,6 @@ fn capture<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
     ret(lua, ())
 }
 
-/// `token.new(code, cmd)`: a token of the command `cmd`.
 fn new_token<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let (n, cmd) = (int(lua, &arg(&args, 0))?, int(lua, &arg(&args, 1))?);
     let tok = of_command(&mut run.borrow_mut(), lua, n, cmd)?;
@@ -2108,7 +1914,6 @@ fn new_token<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     ret(lua, token_value(lua, Token::new(tok, span))?)
 }
 
-/// The token of the command `cmd` with the code `n`: a character, or a constant or Lua function without a name.
 fn of_command(run: &mut Run, lua: &State, n: i64, cmd: i64) -> R<Tok> {
     let name = usize::try_from(cmd).ok().and_then(|cmd| COMMANDS.get(cmd)).copied().unwrap_or_default();
     let (meaning, value) = match name {
@@ -2131,8 +1936,6 @@ fn of_command(run: &mut Run, lua: &State, n: i64, cmd: i64) -> R<Tok> {
     Ok(Tok::Cs(sym))
 }
 
-/// `token.create("name")`, `token.create(code)` in the current category,
-/// `token.create(code, cmd)`.
 fn create<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let mut run = run.borrow_mut();
     let span = run.span;
@@ -2180,8 +1983,6 @@ fn get_macro<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     }
 }
 
-/// `token.set_macro([table,] name, [body,] flags…)`: a macro without
-/// parameters whose body is `body` read with catcode table `table`.
 fn set_macro<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let mut k = 0;
     let table = match arg(&args, 0) {
@@ -2218,7 +2019,6 @@ fn set_macro<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     ret(lua, ())
 }
 
-/// `token.set_char(name, n, flags…)`: `\chardef`.
 fn set_char<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     let n = int(lua, &arg(&args, 1))?;
@@ -2232,7 +2032,6 @@ fn set_char<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -
     ret(lua, ())
 }
 
-/// `token.set_lua(name, id, flags…)`: a command that calls function `id`.
 fn set_lua<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     let Ok(id) = u32::try_from(int(lua, &arg(&args, 1))?) else { return unknown(lua) };
@@ -2249,10 +2048,7 @@ fn set_lua<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
     ret(lua, ())
 }
 
-// ---- the tex library -----------------------------------------------------
-
-/// The strings, tokens and unknown values `v` prints, in order. Each byte is a token once read, and counts to `room`
-/// as one. A table nested deeper than `nesting` may hold itself: unknown.
+/// Each byte counts to `room` as a token. A table nested deeper than `nesting` may hold itself.
 fn printed(lua: &State, v: &LV, room: &mut usize, nesting: u32, out: &mut Vec<LV>) -> R<()> {
     let size = if let LV::String(s) = v { s.as_bytes().len() } else { 1 };
     *room = room.saturating_sub(size.saturating_mul(size_of::<Token>()));
@@ -2275,7 +2071,6 @@ fn printed(lua: &State, v: &LV, room: &mut usize, nesting: u32, out: &mut Vec<LV
     Ok(())
 }
 
-/// Puts `v` into the input, each run of its strings as `strings` gives it. An unknown value leaves unknown text there.
 fn put(run: &mut Run, lua: &State, v: &LV, strings: impl Fn(Vec<String>, Span) -> Pending) -> R<()> {
     let mut leaves = Vec::new();
     printed(lua, v, &mut run.room, run.m.cfg.limits.nesting, &mut leaves)?;
@@ -2290,7 +2085,6 @@ fn put(run: &mut Run, lua: &State, v: &LV, strings: impl Fn(Vec<String>, Span) -
     Ok(())
 }
 
-/// `tex.print` and `tex.sprint`: a leading number picks the catcode table.
 fn print(run: &RefCell<Run>, lua: &State, args: MultiValue, lines: bool) -> R<MultiValue> {
     let mut rest = args.iter().peekable();
     let table = match rest.peek() {
@@ -2311,7 +2105,6 @@ fn print(run: &RefCell<Run>, lua: &State, args: MultiValue, lines: bool) -> R<Mu
     ret(lua, ())
 }
 
-/// `tex.tprint({n, s…}, …)`: `tex.sprint` for each table.
 fn tex_tprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     for v in args.iter() {
         let LV::Table(t) = v else { return Err(mlua::Error::runtime("table expected")) };
@@ -2320,14 +2113,12 @@ fn tex_tprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
     ret(lua, ())
 }
 
-/// `tex.write`: other characters and spaces, tokens as they are.
 fn tex_write<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let chars = |strings: Vec<String>, span| Pending::Tokens(super::string_tokens(&strings.concat(), span));
     args.iter().try_for_each(|v| put(&mut run.borrow_mut(), lua, v, chars))?;
     ret(lua, ())
 }
 
-/// `tex.cprint(cat, …)`: every character in category `cat`.
 fn tex_cprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let cat = match arg(&args, 0) {
         cat if is_unknown(&cat) => None,
@@ -2344,15 +2135,12 @@ fn tex_cprint<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
     ret(lua, ())
 }
 
-/// `tex.inputlineno`, `tex.luatexversion` and the other fields that are
-/// not functions.
 fn tex_index<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let key = text(lua, &arg(&args, 0))?;
     let mut run = run.borrow_mut();
     match key.as_str() {
         "inputlineno" => ret(lua, known(lua, run.m.input_line())?),
         "luatexversion" => ret(lua, run.m.release(crate::project::config::Engine::LuaTeX).version),
-        // An integer parameter by its name (`tex.outputmode`, which iftex's `\ifpdf` reads).
         _ => {
             let sym = run.m.intern_named(&key);
             match run.m.env.meaning(sym) {
@@ -2366,7 +2154,6 @@ fn tex_index<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     }
 }
 
-/// `tex.hsize = v`: a local assignment to an integer or dimension parameter. `false` for a name that is none.
 fn parameter_set<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     use crate::engine::builtins::Primitive;
     let LV::String(_) = arg(&args, 0) else { return ret(lua, false) };
@@ -2386,8 +2173,6 @@ fn parameter_set<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiVal
     ret(lua, true)
 }
 
-/// The register `tex.count[key]` and relatives name: a number, or the name
-/// of a register control sequence of that kind.
 fn register(run: &mut Run, lua: &State, kind: RegKind, key: &LV) -> R<crate::engine::tex::Sym> {
     match key {
         LV::String(_) => {
@@ -2415,7 +2200,6 @@ fn kind_of(lua: &State, name: &LV) -> R<RegKind> {
     }
 }
 
-/// `tex.count[k]`, `tex.getcount(k)`, and the same for `dimen`.
 fn register_get<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let kind = kind_of(lua, &arg(&args, 0))?;
     let mut run = run.borrow_mut();
@@ -2428,13 +2212,11 @@ fn register_get<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
     self::value(lua, n)
 }
 
-/// `tex.count[k] = v`, `tex.setcount(["global",] k, v)`, and `dimen`.
 fn register_set<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let kind = kind_of(lua, &arg(&args, 0))?;
     let global = matches!(arg(&args, 1), LV::Boolean(true));
     let mut run = run.borrow_mut();
     let span = run.span;
-    // `tex.settoks`: a string's characters as `tex.write` gives them.
     let value = match (kind, arg(&args, 3)) {
         (RegKind::Toks, v @ LV::String(_)) => Value::Toks(super::string_tokens(&text(lua, &v)?, span).into()),
         (RegKind::Count | RegKind::Dimen, v @ (LV::Integer(_) | LV::Number(_))) => match kind {
@@ -2458,12 +2240,10 @@ fn get_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue
     ret(lua, cat as i64)
 }
 
-/// `tex.setcatcode([global,] c, cat)`, in the current table.
 fn set_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let numbers: Vec<LV> = args.iter().filter(|v| !matches!(v, LV::String(_))).cloned().collect();
     let scope: Vec<_> = args.iter().filter_map(|v| v.as_string()).map(|s| s.to_string_lossy()).collect();
     let global = scope.iter().any(|s| s == "global");
-    // With a catcode table's number, or another word, it is not followed.
     if numbers.len() != 2 || scope.len() > usize::from(global) {
         return unknown(lua);
     }
@@ -2475,7 +2255,6 @@ fn set_catcode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue
     ret(lua, ())
 }
 
-/// `([global,] c, …)`: the scope, the character and what follows it, a table's entries spread out.
 fn code_args(lua: &State, args: MultiValue) -> R<(bool, char, Vec<i64>)> {
     let mut args: Vec<LV> = args.into_iter().collect();
     let global = matches!(args.first(), Some(LV::String(s)) if s.as_bytes() == b"global");
@@ -2489,7 +2268,6 @@ fn code_args(lua: &State, args: MultiValue) -> R<(bool, char, Vec<i64>)> {
     Ok((global, c, numbers.collect::<R<_>>()?))
 }
 
-/// `tex.setlccode([global,] c, code [, other])`, and `setuccode`: `other` is the second table's code.
 fn set_case_code<'r, 'a>(
     run: &RefCell<Run<'r, 'a>>,
     lua: &State,
@@ -2509,7 +2287,6 @@ fn set_case_code<'r, 'a>(
     ret(lua, ())
 }
 
-/// `tex.setsfcode([global,] c, code)`.
 fn set_space_code<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let (global, c, codes) = code_args(lua, args)?;
     let [code @ 0..=0x7fff] = codes[..] else { return unknown(lua) };
@@ -2519,7 +2296,6 @@ fn set_space_code<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiVa
     ret(lua, ())
 }
 
-/// `tex.setmathcode([global,] c, class, family, char)` (LuaTeX manual, "Math"), or the three in a table.
 fn set_math_code<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let (global, c, codes) = code_args(lua, args)?;
     let [class @ 0..=7, family @ 0..=255, slot] = codes[..] else { return unknown(lua) };
@@ -2532,7 +2308,6 @@ fn set_math_code<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiVal
     ret(lua, ())
 }
 
-/// `tex.setdelcode([global,] c, smallfam, smallchar, largefam, largechar)`. Only what TeX82's number holds is kept.
 fn set_del_code<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let (global, c, codes) = code_args(lua, args)?;
     let [a, b, x, y] = codes[..] else { return unknown(lua) };
@@ -2544,9 +2319,6 @@ fn set_del_code<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
     ret(lua, ())
 }
 
-/// `tex.enableprimitives(prefix, names)` (LuaTeX manual,
-/// "tex.enableprimitives"): each primitive under the prefixed name too, where that means nothing yet. A name that
-/// starts with the prefix gets no second one (ltexlib.c). A parameter keeps its value, whatever its name meant between.
 fn enable_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let prefix = text(lua, &arg(&args, 0))?;
     let LV::Table(names) = arg(&args, 1) else { return unknown(lua) };
@@ -2574,8 +2346,6 @@ fn enable_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: Mult
     ret(lua, ())
 }
 
-/// `tex.extraprimitives(sets…)` (LuaTeX manual, "tex.extraprimitives"): the primitives of the named sets, what the engine
-/// adds to TeX (`etex` and `luatex`) when none is named. `omega` and `aleph` are empty.
 fn extra_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let sets = args.iter().map(|a| text(lua, a)).collect::<R<Vec<_>>>()?;
     let engine = run.borrow().m.out.plugins.engine;
@@ -2588,20 +2358,15 @@ fn extra_primitives<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: Multi
     ret(lua, lua.create_sequence_from(names)?)
 }
 
-/// `status.ini_version`: true in an `-ini` run, which is what reading the
-/// kernel (or no format) is.
 fn ini_version<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let run = run.borrow();
     ret(lua, run.m.out.format.is_none() || run.m.in_format())
 }
 
-/// `status.shell_escape`: what `\shellescape` gives (LuaTeX manual, "status").
 fn shell_escape<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     ret(lua, run.borrow().m.shell_escape().level())
 }
 
-/// `status.filename`: the file TeX reads, named as kpathsea found it: a name relative to
-/// the working directory starts with `./` (LuaTeX manual, "status").
 fn filename<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let run = run.borrow();
     let Some(file) = run.m.input_file() else { return ret(lua, marker(lua)?) };
@@ -2610,14 +2375,11 @@ fn filename<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R
     ret(lua, if relative { format!("./{name}") } else { name.to_string() })
 }
 
-/// The job's name as LuaTeX hands it to `process_jobname`, and as `\jobname` prints it.
 fn job_name<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let run = run.borrow();
     ret(lua, (crate::engine::source::recode(&run.m.job_name()).into_owned(), run.m.job_name_text()))
 }
 
-/// `arg[i]`, the command line (LuaTeX manual, "Command line options"): the output directory the build is known to have,
-/// then the document, as `\jobname` and the files read take the run to be. The program's own name, `arg[0]`, is not known.
 fn argument<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let index = match arg(&args, 0) {
         LV::Integer(n) => n,
@@ -2637,30 +2399,24 @@ fn argument<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -
     }
 }
 
-/// `status.safer_option`: 0, as without `--safer`, the command line of TeX Live's
-/// `lualatex`, latexmk's and satex's own builds.
 fn safer_option<'r, 'a>(_: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     ret(lua, 0)
 }
 
-/// `status.kpse_used`: 1 in a run of TeX, whose file searches are kpathsea's (`luatex`, TeX Live 2026).
 fn kpse_used<'r, 'a>(_: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     ret(lua, 1)
 }
 
-/// `status.luatex_engine`: LuaTeX's builds name themselves (luatex's `luainit.c`).
 fn luatex_engine<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let engine = run.borrow().m.out.plugins.build_of_engine();
     ret(lua, known(lua, engine.map(crate::project::config::Engine::as_str))?)
 }
 
-/// `status.banner`, `status.luatex_version`, `status.luatex_revision`: as `\luatexbanner` and its kin have them.
 fn release<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let release = run.borrow_mut().m.release(crate::project::config::Engine::LuaTeX);
     ret(lua, (known(lua, release.banner.clone())?, release.version, release.revision.clone()))
 }
 
-/// `os.date("%z")`: the local offset from UTC; any other date is unknown.
 fn os_date<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     if args.len() != 1 || text(lua, &arg(&args, 0))? != "%z" {
         return unknown(lua);
@@ -2672,7 +2428,6 @@ fn os_date<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
     ret(lua, format!("{sign}{:02}{:02}", h.unsigned_abs(), m.unsigned_abs()))
 }
 
-/// `pdf.getcreationdate()`: the text of `\\pdfcreationdate` (LuaTeX manual, "The pdf library").
 fn creation_date<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let mut run = run.borrow_mut();
     let span = run.span;
@@ -2681,7 +2436,6 @@ fn creation_date<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue)
     text_value(run.m, lua, &date)
 }
 
-/// `math.random` draws a number: the C library's generator is no state a cache knows.
 fn random<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     run.borrow_mut().m.spoil_recording("its Lua draws random numbers");
     ret(lua, ())
@@ -2696,9 +2450,6 @@ fn getenv<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> 
     ret(lua, crate::project::overlay::variable(&name))
 }
 
-// ---- files -------------------------------------------------------------
-
-/// Where Lua's running call comes from: the innermost line of a file of the project, else the chunk's `\directlua`.
 fn called_at(run: &Run, lua: &State) -> Span {
     let place = |level| {
         lua.inspect_stack(level, |d| {
@@ -2713,14 +2464,10 @@ fn called_at(run: &Run, lua: &State) -> Span {
     (0..).map_while(place).flatten().find_map(own).unwrap_or(run.span)
 }
 
-/// A word of a command, or a file name, the run does not know.
 const UNNAMED: char = '…';
 
-/// The kinds of a `satex.note`: a function handed to a callback, which satex does not run, and a call of LuaTeX's
-/// `socket` library.
 pub const UNREAD: [&str; 2] = ["callback", "socket"];
 
-/// Records what a call of `satex.program`, `satex.note` or `satex.file` asks for: the function's Lua name, then the command or file.
 fn deed(run: &mut Run, lua: &State, op: &str, args: &MultiValue) -> Option<(String, String, Span)> {
     let kind = match op {
         "satex.program" => OccKind::ShellEscape,
@@ -2733,21 +2480,18 @@ fn deed(run: &mut Run, lua: &State, op: &str, args: &MultiValue) -> Option<(Stri
         _ => UNNAMED.to_string(),
     };
     let how = word(&arg(args, 0));
-    // `os.spawn` and `os.exec` take the words of the command apart
     let what = match arg(args, 1) {
         LV::Table(t) => list(lua, &t)
             .map_or_else(|_| UNNAMED.to_string(), |words| words.iter().map(&word).collect::<Vec<_>>().join(" ")),
         v => word(&v),
     };
     let span = called_at(run, lua);
-    // One outcome of a test of an unknown value: only some runs get here.
     let certain = run.at.is_none() && run.m.exact();
     let context = crate::analysis::observe::OccContext { certain, ..run.m.occurrence_context() };
     run.m.occurrence_in(kind, what.clone(), Some(how.clone()), span, &context);
     Some((how, what, span))
 }
 
-/// `satex.program(function, command)`: Lua runs a program, or loads native code.
 fn program<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let mut run = run.borrow_mut();
     if let Some((_, command, _)) = deed(&mut run, lua, "satex.program", &args) {
@@ -2756,14 +2500,11 @@ fn program<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
     ret(lua, ())
 }
 
-/// `satex.note(what, name)`: Lua does something satex cannot follow ([`UNREAD`]).
 fn note<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     deed(&mut run.borrow_mut(), lua, "satex.note", &args);
     ret(lua, ())
 }
 
-/// `satex.typesets(function)`: LuaTeX calls the function on the lists it makes, any number of times from here on. What it
-/// may do to TeX's state is done once, over-approximated; what it does to the lists is a finding (`unread-lua`).
 fn typesets<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let LV::Function(f) = arg(&args, 0) else { return ret(lua, ()) };
     let Some(origin) = origin_of(lua, f) else { return ret(lua, ()) };
@@ -2773,7 +2514,6 @@ fn typesets<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -
     ret(lua, ())
 }
 
-/// `lfs.chdir`: files are looked up elsewhere from here on.
 fn chdir<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let mut run = run.borrow_mut();
     let (span, by) = (run.span, run.m.intern("lfs.chdir"));
@@ -2781,7 +2521,6 @@ fn chdir<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<Mu
     ret(lua, ())
 }
 
-/// `font.id(name)`: the number of the font control sequence `name` selects, as `\fontid` counts, -1 for any other name.
 fn font_id<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     let mut run = run.borrow_mut();
@@ -2797,7 +2536,6 @@ fn font_id<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
     ret(lua, known(lua, id)?)
 }
 
-/// `satex.font_provides(id, script [, language [, feature]])`: what luaotfload answers of the font's file.
 fn font_provides<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let id = int(lua, &arg(&args, 0))?;
     let asked: Vec<String> = args.iter().skip(1).map(|v| text(lua, v)).collect::<R<_>>()?;
@@ -2805,8 +2543,6 @@ fn font_provides<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiVal
     ret(lua, known(lua, answer)?)
 }
 
-/// `satex.file(function, name)`: Lua writes, moves or removes a file, which holds unknown text from here on. Whether a
-/// file opened so is surely there to write: not one TeX Live may refuse (`openout_any`), nor in a missing folder.
 fn file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let mut run = run.borrow_mut();
     let Some((_, name, _)) = deed(&mut run, lua, "satex.file", &args) else { return unknown(lua) };
@@ -2822,8 +2558,6 @@ fn file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<
     ret(lua, !hidden && !up && there)
 }
 
-/// What the `\latelua` chunk `code` of the document would hand to programs or do to files, run for those facts alone in a
-/// state of its own: it runs at shipout, on whatever the state is then.
 pub(super) fn late(m: &mut Machine, code: &str, span: Span) {
     if !m.cfg.lua.run {
         return;
@@ -2848,7 +2582,6 @@ pub(super) fn late(m: &mut Machine, code: &str, span: Span) {
     });
 }
 
-/// The luaotfload a job of this installation loads.
 fn installed_loader(m: &mut Machine) -> std::sync::Arc<super::loader::Loader> {
     let base = m.base().to_path_buf();
     let path = m.resolver_mut().resolve("luaotfload", LoadKind::Lua, &base);
@@ -2859,7 +2592,6 @@ fn installed_loader(m: &mut Machine) -> std::sync::Arc<super::loader::Loader> {
         .unwrap_or_default()
 }
 
-/// `satex.loader_field(table, name)`: `nil`, `true`, `false` or the type of a field luaotfload sets, "maybe" where it may.
 fn loader_field<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     use super::loader::Field;
     let (table, name) = (text(lua, &arg(&args, 0))?, text(lua, &arg(&args, 1))?);
@@ -2873,7 +2605,6 @@ fn loader_field<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
     }
 }
 
-/// `satex.loader_callbacks()`: the callbacks luaotfload creates, each name by its type.
 fn loader_callbacks<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let table = lua.create_table()?;
     for (name, kind) in &installed_loader(run.borrow_mut().m).callbacks {
@@ -2882,9 +2613,6 @@ fn loader_callbacks<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiVal
     ret(lua, table)
 }
 
-/// `kpse.find_file(name, format)`: the path satex's resolver finds, as the run names it. The
-/// run's directory is the document's: a file there is named from there, as every path the
-/// code then hands back is read ([`attributes`]).
 fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     let kind = match arg(&args, 1) {
@@ -2896,7 +2624,6 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
         return ret(lua, crate::engine::source::as_written(&whole).into_owned());
     }
     let base = run.m.base().to_path_buf();
-    // An input is the file TeX finds by that name, a build file too; one the run may have written is not known.
     let path = match kind {
         LoadKind::Lua => {
             let found = run.m.resolver_mut().resolve(&name, kind, &base);
@@ -2910,25 +2637,19 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     ret(lua, path.map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string()))
 }
 
-/// `lfs.attributes(path [, name])`: size, modification time and mode. The time of a file on disk is read and kept with the
-/// caches ([`Machine::file_time`]).
 fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     let written = run.borrow().m.written_entry(&name);
     let (size, mode, time) = match written {
-        // a file this run wrote, as `whole` names it: satex writes none to the disk
         Some((whole, text)) if whole == name.strip_prefix("./").unwrap_or(&name) => {
             (text.and_then(|t| i64::try_from(crate::engine::source::as_written(&t).len()).ok()), "file", None)
         }
-        // one the run may have written, or not
         None if run.borrow().m.written_text(&name).is_some() => return unknown(lua),
         _ => {
             let path = run.borrow().m.base().join(&name);
-            // The file as the run reads it: a build file, or one under edit, is the overlay's, at no time known.
             let held = crate::project::overlay::len(&path);
             let meta = (!crate::project::overlay::holds(&path)).then(|| std::fs::metadata(&path).ok()).flatten();
             if held.is_none() && meta.is_none() {
-                // The lookup keys a recorded load on the file staying away.
                 let mut run = run.borrow_mut();
                 let base = run.m.base().to_path_buf();
                 if run.m.resolver_mut().resolve(&name, LoadKind::Input, &base).is_some() {
@@ -2959,19 +2680,14 @@ fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
     }
 }
 
-/// `md5.sum(text)`: the digest's 16 bytes (LuaTeX manual, "Lua modules"), what pdftexcmds makes `\pdfmdfivesum` of.
 fn md5_sum<'r, 'a>(_: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let LV::String(text) = arg(&args, 0) else { return unknown(lua) };
     ret(lua, lua.create_string(<md5::Md5 as md5::Digest>::digest(text.as_bytes()))?)
 }
 
-/// The bytes of a file the resolver finds, for the read-only `io.open`:
-/// a relative name as the resolver finds it, an absolute path when the
-/// resolver finds its file name there.
 fn read_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     let mut run = run.borrow_mut();
-    // a file this run wrote stands before the disk's of that name
     match run.m.written_named(&name) {
         Some(Some(text)) => {
             return ret(lua, lua.create_string(crate::engine::source::as_written(&text).as_bytes())?);
@@ -2990,7 +2706,6 @@ fn read_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
         _ => known(lua, run.m.find_input(&name))?,
     };
     let Some(path) = path else {
-        // One the resolver does not name is there all the same: noted as read, what it holds not looked at.
         if given.is_absolute() && crate::project::overlay::is_file(given) {
             run.m.note_found(given);
             return unknown(lua);
@@ -3007,7 +2722,6 @@ fn read_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     }
 }
 
-/// A module file satex finds, recorded as a load, compiled.
 fn compile(
     run: &RefCell<Run>,
     lua: &State,
@@ -3025,7 +2739,7 @@ fn compile(
 
 fn loaded(lua: &State, name: &str) -> R<mlua::Function> {
     let Ok(source) = crate::project::overlay::read_to_string(name.as_ref()) else { return unknown(lua) };
-    // Lua manual § 7: a file's first line is skipped where it starts with `#`, the lines keep their numbers.
+    // Lua manual § 7
     let source = match source.find('\n') {
         Some(end) if source.starts_with('#') => &source[end..],
         None if source.starts_with('#') => "",
@@ -3034,8 +2748,6 @@ fn loaded(lua: &State, name: &str) -> R<mlua::Function> {
     lua.load(source).set_name(format!("@{name}")).set_mode(ChunkMode::Text).into_function()
 }
 
-/// The searcher `require` asks after `package.preload`. A module neither the run nor the installation has is
-/// missing, as LuaTeX says it, unless the run may have written it or a program it may run may bring it.
 fn searcher<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     if let Some((f, path, file)) = compile(run, lua, Module { name: name.clone(), file: false })? {
@@ -3049,7 +2761,6 @@ fn searcher<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -
     ret(lua, format!("\n\t[kpse lua searcher] file not found: '{name}'"))
 }
 
-/// `loadfile(name)`, which `dofile` runs.
 fn loadfile<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
     match compile(run, lua, Module { name, file: true })? {
@@ -3077,6 +2788,4 @@ fn leave_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue)
     ret(lua, ())
 }
 
-/// Lua's side of the set-up: the LuaTeX globals, `require` over satex's
-/// searcher, `pcall` that does not catch an unknown, `load` of text only.
 const PRELUDE: &str = include_str!("prelude.lua");

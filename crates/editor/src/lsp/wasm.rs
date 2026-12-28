@@ -1,9 +1,3 @@
-//! The server in the browser playground (`doc/site/worker.js`): no threads, no stdio.
-//! `satex lsp` sets up the engine and returns with the runtime alive. The page hands
-//! each JSON-RPC message to `satex_lsp`, which answers with the JSON array to send
-//! back ([`Batch`]). While a message runs, `satex_status` (crates/editor/src/lsp/wasm-status.js)
-//! tells the page the engine's state, as `satex/status` does for an editor.
-
 use std::cell::RefCell;
 use std::ffi::{CStr, CString, c_char};
 
@@ -32,7 +26,6 @@ unsafe extern "C" {
     fn free(ptr: *mut std::ffi::c_void);
 }
 
-/// A request the page put in its mailbox while a run is under way (crates/editor/src/lsp/wasm-status.js).
 pub(super) fn mail() -> Option<lsp_server::Request> {
     // SAFETY: takes no argument, returns a string or null
     let ptr = unsafe { satex_mail() };
@@ -46,7 +39,6 @@ pub(super) fn mail() -> Option<lsp_server::Request> {
     serde_json::from_str(&text).ok()
 }
 
-/// The answer to a [`mail`], to the page now.
 pub(super) fn reply(response: &lsp_server::Response) {
     if let Some(json) = serde_json::to_string(response).ok().and_then(|j| CString::new(j).ok()) {
         // SAFETY: a NUL-terminated string that outlives the call, which copies it
@@ -54,7 +46,6 @@ pub(super) fn reply(response: &lsp_server::Response) {
     }
 }
 
-/// `note` to the page now, while the message still runs.
 pub(super) fn notify(note: &lsp_server::Notification) {
     if let Some(json) = serde_json::to_string(note).ok().and_then(|j| CString::new(j).ok()) {
         // SAFETY: a NUL-terminated string that outlives the call, which copies it
@@ -62,13 +53,11 @@ pub(super) fn notify(note: &lsp_server::Notification) {
     }
 }
 
-/// Whether the page asked to stop the run under way (crates/editor/src/lsp/wasm-status.js).
 pub(super) fn cancelled() -> bool {
     // SAFETY: takes no argument, returns a number
     unsafe { satex_cancelled() == 1 }
 }
 
-/// Whether anything the page sent waits, a newer text or a message such as a package's files: idle work ends for it.
 pub(super) fn waits() -> bool {
     // SAFETY: takes no argument, returns a number
     unsafe { satex_cancelled() != 0 }

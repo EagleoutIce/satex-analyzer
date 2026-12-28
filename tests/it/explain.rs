@@ -26,7 +26,6 @@ fn takes_is_a_min_max_object() {
     if !crate::support::kernel_has("\\NewDocumentCommand") {
         return;
     }
-    // `s O{d} m`: one mandatory argument, two in all: the star is a form of the call, no argument.
     let analysis = analyze_kernel(r"\NewDocumentCommand\x{s O{d} m}{#3}");
     let record = explain_one(&analysis, "x");
     assert_eq!(record.get("takes"), Some(&json!({ "min": 1, "max": 2 })));
@@ -36,7 +35,6 @@ fn takes_is_a_min_max_object() {
 fn takes_is_unbounded_for_def() {
     let analysis = analyze(r"\relax");
     let record = explain_one(&analysis, "def");
-    // `\def\name#params{body}`: two mandatory pieces, no upper bound.
     assert_eq!(record.get("takes"), Some(&json!({ "min": 2, "max": null })));
 }
 
@@ -49,8 +47,6 @@ fn effective_signature_for_a_plain_macro() {
 
 #[test]
 fn effective_signature_with_an_optional_argument() {
-    // `\cite` is already `latex.ltx`'s own (base.ltx:17754), so a fresh name
-    // is used here instead of redefining a kernel command.
     let analysis = analyze_kernel(r"\newcommand{\quote}[2][see]{#1:#2}");
     let record = explain_one(&analysis, "quote");
     assert_eq!(str_field(&record, "effective"), Some(r"\quote[see]{2}"));
@@ -58,16 +54,12 @@ fn effective_signature_with_an_optional_argument() {
 
 #[test]
 fn effective_signature_for_usepackage() {
-    // `\documentclass` makes `\usepackage` `\RequirePackage`; the probe
-    // sees it take `[options]{names}[date]` in that order.
     let analysis = analyze_kernel(r"\documentclass{article}");
     let record = explain_one(&analysis, "usepackage");
     assert_eq!(str_field(&record, "effective"), Some(r"\usepackage[1]{2}[3]"));
     assert_eq!(str_field(&record, "signature"), Some("omo"));
 }
 
-/// A probe ends where the command prompts the terminal (a missing file's
-/// `\typein`): what follows is the user's answer, not an argument.
 #[test]
 fn effective_signature_for_input_ends_at_the_prompt() {
     let analysis = analyze_kernel(r"\documentclass{article}");
@@ -84,8 +76,6 @@ fn primitive_body_and_kind() {
     assert_eq!(str_field(&record, "kind"), Some("primitive"));
 }
 
-/// A `\newif` switch is `\let` to `\iffalse`: its body names that
-/// primitive, and a conditional takes no arguments.
 #[test]
 fn a_switch_shows_the_conditional_it_is() {
     let analysis = analyze(r"\let\ifdraft=\iffalse");
@@ -96,9 +86,6 @@ fn a_switch_shows_the_conditional_it_is() {
 
 #[test]
 fn expands_lists_callees_in_order_deduplicated() {
-    // `expands` is what a call actually ran, not what the body merely names
-    // (`calls`, the static graph `satex query calls` still answers), so `\a`
-    // has to run for there to be anything to list.
     let analysis = analyze(r"\def\b{B}\def\c{C}\def\a{\b\c\b}\a");
     let record = explain_one(&analysis, "a");
     let expands: Vec<&str> = record
@@ -116,8 +103,6 @@ fn origin_present_for_a_kernel_name() {
     if !installed() {
         return;
     }
-    // With the real kernel loaded, a name with no definition site of its own
-    // (a primitive) still carries the format's path, not a null one.
     let analysis = analyze_latex(r"\relax");
     let record = explain_one(&analysis, "relax");
     assert_eq!(str_field(&record, "package"), Some("kernel"));
@@ -144,9 +129,6 @@ fn documentation_field_for_a_package_command() {
     assert_eq!(str_field(&record, "documentation"), Some("package enumitem"));
 }
 
-/// The manual belongs to the meaning in force, not the name. A kernel definition seen
-/// while a class loaded is still the kernel's, and a name the document defines has no
-/// manual: the kernel's text on `\textbf` says nothing about the document's own.
 #[test]
 fn the_manual_is_that_of_the_meaning_in_force() {
     if !installed() {
@@ -169,11 +151,8 @@ fn the_manual_is_that_of_the_meaning_in_force() {
     }
 }
 
-/// A package's link opens a page that exists: `ifthen` has one though it lies among the
-/// kernel's files; KOMA's internal `scrkbase` has none, so its commands lead to `koma-script`.
 #[test]
 fn a_file_without_a_manual_links_the_page_of_its_package() {
-    // which file has a manual is read from the installation's
     let manuals = satex::project::paths::which("kpsewhich").ok().and_then(|k| {
         let out = std::process::Command::new(k).arg("-var-value=TEXMFDIST").output().ok()?;
         Some(std::path::Path::new(String::from_utf8_lossy(&out.stdout).trim()).join("doc/latex/base/ifthen.pdf"))
@@ -195,8 +174,6 @@ fn a_file_without_a_manual_links_the_page_of_its_package() {
 
 #[test]
 fn effective_signature_from_dblarg_dispatch_even_never_called() {
-    // No call anywhere in this source: the probe runs `\mysec` itself.
-    // `\@dblarg` reads an optional bracket and then a mandatory argument.
     let analysis = analyze_kernel(r"\makeatletter\def\myhelper[#1]#2{}\def\mysec{\@dblarg\myhelper}\makeatother");
     let record = explain_one(&analysis, "mysec");
     assert_eq!(str_field(&record, "effective"), Some(r"\mysec[1]{2}"));
@@ -211,14 +188,11 @@ fn effective_signature_combines_star_and_dblarg_like_section() {
     );
     let record = explain_one(&analysis, "mysec");
     assert_eq!(str_field(&record, "effective"), Some(r"\mysec*?[1]{2}"));
-    // the star is a form of the call, no argument: `\section` takes one or two
     assert_eq!(record.get("takes"), Some(&json!({ "min": 1, "max": 2 })));
 }
 
 #[test]
 fn renamed_dispatchers_give_the_same_signature() {
-    // The kernel's `\@ifstar`/`\kernel@ifnextchar`/`\@dblarg` logic under
-    // names no table knows: the signature is still `s o m`.
     let analysis = analyze(
         r"\def\myifnext#1#2#3{\let\myd=#1\def\mya{#2}\def\myb{#3}\futurelet\mytok\myifnch}
 \def\myifnch{\ifx\mytok\myd\let\myc\mya\else\let\myc\myb\fi\myc}
@@ -237,8 +211,6 @@ fn renamed_dispatchers_give_the_same_signature() {
 
 #[test]
 fn a_default_shows_when_it_is_substituted() {
-    // `\myopt` supplies `dflt` itself when the bracket is left out, the way
-    // `\@testopt` does, under a name of its own.
     let analysis = analyze(
         r"\def\myopt{\futurelet\next\mychoose}
 \def\mychoose{\ifx[\next\expandafter\myinner\else\expandafter\mydefault\fi}
@@ -285,7 +257,6 @@ fn paper_usepackage_preamble_and_document() {
     if !installed() {
         return;
     }
-    // A copy of samples/paper.tex and the package it loads from its folder.
     let directory = crate::support::tmp_root().join(format!("satex-explain-paper-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples");
@@ -317,7 +288,7 @@ fn paper_usepackage_preamble_and_document() {
 
 #[test]
 fn kernel_call_graph_is_there_from_a_cached_format() {
-    // Twice: the second run installs the format from its cache.
+    // The second run installs the format from its cache.
     for _ in 0..2 {
         let analysis = analyze_kernel(r"\relax");
         let from = analysis.interner.lookup("newcommand").unwrap();
@@ -336,9 +307,6 @@ fn uses_counts_expansions_at_call_sites() {
 
 #[test]
 fn explain_has_no_calls_field_only_expands() {
-    // `calls` duplicated `expands` for a macro with no conditionals, so only `expands`
-    // is in the record now; the `calls` *query* is unaffected. `\a` takes an argument
-    // so its expansion is tracked as `\b`'s caller (a zero-argument macro's is not).
     let analysis = analyze(r"\def\b{B}\def\a#1{\b#1}\a{x}");
     let record = explain_one(&analysis, "a");
     assert!(record.get("calls").is_none());
@@ -377,9 +345,6 @@ fn explain_shows_preamble_and_document_meanings_when_they_differ() {
 
 #[test]
 fn usepackage_differentiates_preamble_from_document_error() {
-    // `\@preamblecmds` `\let`s every preamble-only command to `\@notprerr` right after
-    // `\begin{document}` (ltclass.dtx). The default view shows the meaning that answers
-    // `\usepackage{x}`, and notes separately that it becomes that error once the document starts.
     if !installed() {
         return;
     }
@@ -439,8 +404,6 @@ fn expl3_signature_mismatch_reports_a_function_that_takes_fewer() {
     assert_eq!(found, vec![r"\my_short:nn".to_string()]);
 }
 
-/// siunitx hands on a text of several groups as `#1` without braces: how many arguments that is, no definition tells.
-/// One token (`N`) is one argument, and a group is one. Bug: `\my_open:nnN` was said to take 4.
 #[test]
 fn a_parameter_without_braces_may_be_many_arguments() {
     let found = expl3_mismatches(
@@ -489,7 +452,6 @@ fn a_tail_call_adds_what_it_reads_after_the_parameter_text() {
     assert_eq!(str_field(&record, "effective"), Some(r"\qhead key: {1}\;[d]{3}"));
 }
 
-/// `(name, effective, signature)` for each, from one analysis.
 fn assert_calls(analysis: &Analysis, expected: &[(&str, &str, &str)]) {
     for (name, effective, signature) in expected {
         let record = explain_one(analysis, name);
@@ -500,9 +462,8 @@ fn assert_calls(analysis: &Analysis, expected: &[(&str, &str, &str)]) {
 
 #[test]
 fn parameter_texts_are_learned_from_what_fails_to_match() {
-    // tex.web §§ 392, 398: leading, infix and trailing text; `\long`,
-    // `\outer`, `\protected`; control words (§ 354: the space after one is
-    // skipped) and control symbols (a space after one is kept).
+    // tex.web §§ 392, 398: leading, infix and trailing text. `\long`, `\outer`, `\protected`. Control words (§ 354: the
+    // space after one is skipped) and control symbols (a space after one is kept).
     let analysis = analyze_kernel(
         r"\def\Weird key: #1, value: #2, magic: #3\;super #4\; {}
 \def\lead x#1{}\def\infix#1-#2{}\def\trail#1.{}
@@ -531,8 +492,6 @@ fn parameter_texts_are_learned_from_what_fails_to_match() {
 
 #[test]
 fn delimited_macros_called_anywhere_are_followed() {
-    // Tail and non-tail calls, into delimited and undelimited macros, and
-    // through `\@ifnextchar` / `\futurelet` dispatch.
     let analysis = analyze_kernel(
         r"\makeatletter
 \def\tailU{\tailB}\def\tailB#1#2{}
@@ -553,7 +512,6 @@ fn delimited_macros_called_anywhere_are_followed() {
             ("fut", r"\fut{1}:", "u{:}"),
             ("st", r"\st*?{1}", "sm"),
             ("rs", r"\rs*?{1}", "sm"),
-            // Required, not optional: the call without `[` does not match.
             ("req", r"\req[{1}]{2}", "‹[›u{]}m"),
         ],
     );
@@ -591,8 +549,6 @@ fn document_commands_of_every_argument_type() {
     );
 }
 
-/// A definer reads a parameter text, not arguments: The TeXbook's syntax,
-/// not nine optionals a probe made up.
 #[test]
 fn a_definer_shows_its_parameter_text() {
     let analysis = analyze(r"\catcode`\{=1 \catcode`\}=2 ");
@@ -602,8 +558,8 @@ fn a_definer_shows_its_parameter_text() {
 
 #[test]
 fn primitives_take_keywords_and_quantities() {
-    // The TeXbook, chapter 24: `\hbox to ⟨dimen⟩`, rule specifications,
-    // glue with `plus`, a register number.  IniTeX's `{` is other (§ 232).
+    // The TeXbook, chapter 24: `\hbox to ⟨dimen⟩`, rule specifications, glue with `plus`, a register number. IniTeX's
+    // `{` is other (§ 232).
     let analysis = analyze(r"\catcode`\{=1 \catcode`\}=2 ");
     assert_calls(
         &analysis,
@@ -611,8 +567,8 @@ fn primitives_take_keywords_and_quantities() {
             ("hbox", r"\hbox [to|spread ⟨dimen⟩]{1}", "[to|spread ⟨dimen⟩]m"),
             // tex.web § 405: the `=` is optional, the number is not.
             ("count", r"\count⟨number⟩ [=]⟨number⟩", "⟨number⟩[=]⟨number⟩"),
-            // A keyword a scan gives back (§ 407) is not the command's:
-            // no stray `{1}`; `minus` may follow `plus` (§ 461).
+            // A keyword a scan gives back (§ 407) is not the command's: no stray `{1}`. `minus` may follow `plus` (§
+            // 461).
             ("hskip", r"\hskip⟨glue⟩ [plus ⟨dimen⟩] [minus ⟨dimen⟩]", "⟨glue⟩[plus ⟨dimen⟩][minus ⟨dimen⟩]"),
             (
                 "vrule",
@@ -626,7 +582,6 @@ fn primitives_take_keywords_and_quantities() {
     );
 }
 
-/// Pins `\a [l] [minus ⟨dimen⟩|l]` for `\def\a{\hskip 1pt plus 1fil}`.
 #[test]
 fn a_scan_the_body_began_makes_its_lookahead_no_argument() {
     let analysis = analyze(
@@ -654,8 +609,6 @@ fn a_scan_the_body_began_makes_its_lookahead_no_argument() {
 
 #[test]
 fn forms_a_lookahead_leads_to() {
-    // `#{` leaves the group to `\hbox`, which reads it; a star or a left-out
-    // optional argument that leads to other arguments is a form of its own.
     let analysis = analyze_kernel(
         r"\def\brace#1#{\hbox#1}
 \makeatletter
@@ -669,8 +622,6 @@ fn forms_a_lookahead_leads_to() {
     assert_eq!(forms("st"), Some(json!(["smm"])));
 }
 
-/// What stands before a group is one text (color.sty's `[model]`, a `\def`'s parameter text), and what is read behind
-/// the group counts.
 #[test]
 fn a_text_up_to_a_group_leaves_the_arguments_after_it() {
     if !installed() {
@@ -691,8 +642,6 @@ fn a_text_up_to_a_group_leaves_the_arguments_after_it() {
 
 #[test]
 fn an_argument_up_to_a_group_is_followed_by_the_group_it_leaves() {
-    // xparse `l` reads up to the `{`, which the `m` after it then reads
-    // (pdflatex: `\foo ab{c}` is `[ab|c]`); a `#{` macro leaves it.
     if !installed() {
         return;
     }
@@ -705,10 +654,6 @@ fn an_argument_up_to_a_group_is_followed_by_the_group_it_leaves() {
     assert_eq!(str_field(&explain_one(&analysis, "foo"), "signature"), Some("lm"));
     assert_eq!(str_field(&explain_one(&analysis, "a"), "signature"), Some("l"));
 }
-
-// --- A name can mean different things in different contexts of the run:
-// the environment stack the kernel tracks when it defined (or called) each
-// one, found by running the document, never a table of environment names.
 
 #[test]
 fn item_means_differently_outside_and_inside_a_list() {
@@ -746,9 +691,6 @@ fn item_means_differently_outside_and_inside_a_list() {
 
 #[test]
 fn item_context_meanings_show_with_no_document_uses_at_all() {
-    // The smallest document uses `\item` nowhere, so no real use's context can be read;
-    // the distinct meanings still show, found by entering each environment worth trying
-    // in a sandbox and calling `\item` there (crates/core/src/analysis/probe.rs).
     if !installed() {
         return;
     }
@@ -760,9 +702,6 @@ fn item_context_meanings_show_with_no_document_uses_at_all() {
     let (records, _) =
         query::explain(&analysis, &["item".to_string()], false).unwrap_or_else(|e| panic!("did not explain: {e}"));
     assert!(records.len() > 1, "should find more than one meaning by probing: {records:?}");
-    // Merged with every other environment the probe found that raises the
-    // same error `\item` does with nothing open at all — still starts with
-    // "outside environments", since that is always among them.
     let outside = records
         .iter()
         .find(|r| str_field(r, "context").is_some_and(|c| c.starts_with("outside environments")))
@@ -771,10 +710,7 @@ fn item_context_meanings_show_with_no_document_uses_at_all() {
         str_field(outside, "error").is_some_and(|e| e.contains("item")),
         "\\item outside any list should carry the kernel's own error, probed: {outside:?}"
     );
-    // `itemize`, `enumerate` and `description` are all built on `\trivlist`,
-    // which sets up what `\item` needs before it is ever called there.
     for name in ["itemize", "enumerate", "description"] {
-        // the probe must find each list: a missing one would leave nothing to check
         let record = records
             .iter()
             .find(|r| str_field(r, "context").is_some_and(|c| c.contains(name)))
@@ -783,8 +719,6 @@ fn item_context_meanings_show_with_no_document_uses_at_all() {
     }
 }
 
-/// Uses that all went through decide: the probe's call in text mode is no
-/// meaning of a math alphabet the document only uses in math.
 #[test]
 fn a_command_used_only_where_it_works_carries_no_probed_error() {
     if !installed() {
@@ -800,8 +734,6 @@ fn a_command_used_only_where_it_works_carries_no_probed_error() {
     assert!(records.iter().all(|r| str_field(r, "error").is_none()), "{records:?}");
 }
 
-/// Only an argument the command reads on to a release check is a date: the
-/// default of `\newcommand`'s optional argument is none.
 #[test]
 fn a_definitions_default_is_no_release_date() {
     if !installed() {
@@ -818,8 +750,6 @@ fn a_definitions_default_is_no_release_date() {
     assert!(!types.contains("date"), "{newcommand:?}");
 }
 
-/// The bare probe hands `.` to `\end`'s argument, so `\end{.}` mismatches
-/// whatever is open: an error about the probe's argument, not a meaning.
 #[test]
 fn end_has_one_meaning_and_no_probed_error() {
     if !installed() {
@@ -907,8 +837,6 @@ fn identical_redefinitions_in_different_environments_are_one_meaning() {
     assert_eq!(str_field(&records[0], "context"), Some("outside environments, in loud"));
 }
 
-/// Bug class pinned: a fact was made again once 256 others stood after it, so which ones a run held hung on what it had
-/// replayed, and a run after an edit held others than a fresh one.
 #[test]
 fn a_context_fact_is_made_once() {
     let analysis = analyze_kernel(
@@ -927,10 +855,6 @@ fn a_context_fact_is_made_once() {
     assert_eq!(greet, 2, "one for first, one for second");
 }
 
-/// One definition site run in a second environment, the name undefined the first time and
-/// defined the second: each fact says whether it redefined the name then. `\@currenvir` is
-/// defined by its own change of environment. Pins that what only a fact tells is still asked
-/// before the new meaning is set, and for every run that makes a fact.
 #[test]
 fn each_context_fact_tells_whether_it_redefined_the_name() {
     let analysis = analyze_kernel(
@@ -949,9 +873,6 @@ fn each_context_fact_tells_whether_it_redefined_the_name() {
     assert_eq!(greet, [false, true], "new in `first`, redefined in `second`");
 }
 
-/// latex.ltx `\let`s `\documentclass` to `\@twoclasseserror` once a class
-/// is loaded. The preamble view must show the meaning the call ran with:
-/// an optional argument and a mandatory one, not the error's `#1#{`.
 #[test]
 fn documentclass_explains_the_meaning_it_was_called_with() {
     if !installed() {
@@ -965,9 +886,6 @@ fn documentclass_explains_the_meaning_it_was_called_with() {
     assert_eq!(str_field(&record, "effective"), Some(r"\documentclass[1]{2}[3]"), "an optional argument");
 }
 
-/// A macro that redefines itself when it runs (`\documentclass`,
-/// `\@onlypreamble` lists, one-shot hooks) is marked `once`, from what the
-/// run saw its expansion do.
 #[test]
 fn a_self_redefining_macro_is_marked_once() {
     let analysis = analyze(r"\def\foo{\global\let\foo\relax x}\def\bar{x}\foo\bar");
@@ -977,14 +895,12 @@ fn a_self_redefining_macro_is_marked_once() {
 
 #[test]
 fn a_list_tex_inserts_charges_nothing_to_the_macro_that_set_it_off() {
-    // `\everypar` starts at the paragraph `\twice` begins (tex.web § 1091),
-    // and its last token is read after the list has ended (§ 390).
+    // `\everypar` starts at the paragraph `\twice` begins (tex.web § 1091), and its last token is read after the list
+    // has ended (§ 390).
     let analysis = analyze(r"\def\foo{}\def\bar{}\everypar{\foo\bar}\def\twice#1{#1#1}\twice{ab}");
     assert_eq!(explain_one(&analysis, "twice").get("expands"), None);
 }
 
-/// A macro no use typed takes the types its body's assignments and
-/// scanners give its parameters ([`satex::analysis::roles`]).
 #[test]
 fn a_body_types_the_parameters_it_assigns() {
     let analysis = analyze(
@@ -995,12 +911,10 @@ fn a_body_types_the_parameters_it_assigns() {
     assert_eq!(types("hsp"), json!(["#1 glue"]));
     assert_eq!(types("setc"), json!(["#1 name", "#2 quantity"]));
     assert_eq!(types("setn"), json!(["#1 number"]));
-    // Text then text is no assignment.
     assert_eq!(types("pair"), Json::Null);
     assert_eq!(types("twice"), Json::Null);
 }
 
-/// The kernel's `\setlength` is typed though the document never calls it.
 #[test]
 fn an_uncalled_kernel_macro_is_typed_by_its_body() {
     let analysis = analyze_kernel(r"\relax");
@@ -1008,10 +922,6 @@ fn an_uncalled_kernel_macro_is_typed_by_its_body() {
     assert_eq!(record.get("types"), Some(&json!(["#1 register", "#2 quantity"])), "{record:?}");
 }
 
-/// Types name each argument by its place in the usage line, optional ones
-/// counted: a loading command's options are a key list, its name a file. A
-/// command that defines a control sequence reads one, a conditional for
-/// `\newif`: `\if⟨name⟩`, typed `conditional`.
 #[test]
 fn types_count_optional_arguments_and_type_a_control_sequence() {
     if !installed() {
@@ -1032,8 +942,6 @@ fn types_count_optional_arguments_and_type_a_control_sequence() {
     assert_eq!(newif.get("types"), Some(&json!(["#1 conditional"])), "{newif:?}");
 }
 
-/// The name `\newcommand{\x}` defines is read from the first braced group;
-/// that group is no numbered argument, so its type stays off the body.
 #[test]
 fn the_defined_name_types_no_numbered_argument() {
     if !installed() {
@@ -1049,8 +957,6 @@ fn the_defined_name_types_no_numbered_argument() {
     assert!(!types.contains("control sequence"), "{record:?}");
 }
 
-/// satex's line about a kernel macro is about the kernel's: the document's own `\bar` got "Puts a bar
-/// over math." though it draws a rule.
 #[test]
 fn a_redefined_kernel_name_loses_the_kernels_description() {
     if !installed() {
@@ -1096,8 +1002,6 @@ fn every_builtin_primitive_has_a_description() {
 
 #[test]
 fn expands_splits_always_from_conditional_arms() {
-    // Meanings decide: `\ifx` opens an arm and `\fi` closes it, so `\p` and
-    // the test run whatever it says and `\q` only in the taken arm.
     let analysis = analyze(r"\def\p{P}\def\q{Q}\def\r{R}\def\a{\p\ifx\p\p\q\else\r\fi\p}\a");
     let record = explain_one(&analysis, "a");
     let names = |field| -> Vec<&str> {
@@ -1107,7 +1011,6 @@ fn expands_splits_always_from_conditional_arms() {
     assert_eq!(names("may_expand"), vec![r"\q"]);
 }
 
-/// What a macro's expansion gives where TeX reads a quantity.
 #[test]
 fn a_macro_yields_the_quantity_its_body_gives() {
     let analysis =
@@ -1119,8 +1022,6 @@ fn a_macro_yields_the_quantity_its_body_gives() {
     assert_eq!(got, want);
 }
 
-/// A number the run did not know (`\year` with the clock unknown) is no
-/// command a macro expands.
 #[test]
 fn expands_lists_no_unknown_value() {
     let analysis = analyze("%\\satex@configure{clock=unknown}\n\\def\\y{\\ifnum\\year>0 \\the\\year\\fi}\\y");
@@ -1135,9 +1036,6 @@ fn expands_lists_no_unknown_value() {
     assert!(all.contains(&r"\the"), "{all:?}");
 }
 
-/// What a command's calls leave defined: the public name after the call's
-/// group, the internal one folded apart, the local one inside it not at all.
-/// A name only `\csname` can build (`\f/1`, a font's `\<-6>msam5`) is no one's to write: listed nowhere.
 #[test]
 fn creates_lists_what_the_calls_leave_defined() {
     let analysis = analyze(
@@ -1151,8 +1049,6 @@ fn creates_lists_what_the_calls_leave_defined() {
     assert_eq!(names("creates_internal"), vec![r"\in@ner"]);
 }
 
-/// A kernel macro that took a primitive's name is described as itself,
-/// and `\def` shows its TeXbook syntax, not an argument shape.
 #[test]
 fn kernel_end_and_primitive_def_read_as_themselves() {
     let analysis = analyze_kernel(r"\documentclass{article}\begin{document}x\end{document}");
@@ -1162,8 +1058,6 @@ fn kernel_end_and_primitive_def_read_as_themselves() {
     assert_eq!(str_field(&def, "signature"), None);
 }
 
-/// The comment block above a definition documents it and its arguments,
-/// wherever the definition is explained.
 #[test]
 fn a_definition_carries_its_source_comment() {
     let dir = crate::support::scratch_dir(
@@ -1203,7 +1097,6 @@ fn a_package_overwriting_a_package_shows_the_whole_chain() {
     let chain = chain_of(&record);
     let packages: Vec<&str> = chain.iter().map(|(_, p)| p.as_str()).collect();
     assert_eq!(packages.first(), Some(&"kernel"), "{chain:?}");
-    // hyperref's own `\let\ref` is a scoped copy in `\pdfstringdef`, no definition.
     // Before 2020 hyperref defines `\ref` itself and nameref skips its own.
     let last = if crate::support::installed_file_has("hyperref.sty", "\\DeclareRobustCommand\\ref{") {
         "hyperref"
@@ -1248,21 +1141,17 @@ fn a_name_defined_once_has_no_chain() {
     assert!(explain_one(&analysis, "once").get("chain").is_none());
 }
 
-/// A counter's card carries the value the run ended with: what a float placement's `topnumber` allows.
 #[test]
 fn a_count_register_explains_with_its_value() {
     let analysis = analyze_kernel(r"\newcounter{shown}\setcounter{shown}{7}");
     assert_eq!(explain_one(&analysis, "c@shown").get("value"), Some(&json!(7)));
 }
 
-/// A body as `type_plugins.pretty` prints it, `width` wide.
 fn pretty(analysis: &Analysis, name: &str, width: usize) -> String {
     let mac = analysis.env.meaning(analysis.interner.lookup(name).unwrap()).as_macro().cloned().unwrap();
     satex::queries::pretty::print(&mac.replacement_text, &analysis.interner, &|s| analysis.env.meaning(s), width)
 }
 
-/// Real kernel and package macros: one statement per line, the arguments each meaning reads kept
-/// with it, conditionals and groups indented, a body that fits one line as it was.
 #[test]
 fn pretty_prints_kernel_and_package_bodies() {
     if !installed() {
@@ -1278,12 +1167,10 @@ fn pretty_prints_kernel_and_package_bodies() {
         pretty(&analysis, "@protected@testopt", 60),
         "\\ifx\\protect\\@typeset@protect\n  \\expandafter\\@testopt\n\\else\n  \\@x@protect#1\n\\fi"
     );
-    // hyperref's: the long \edef's group opened over lines, the \csname kept with its \endcsname
     let star = pretty(&analysis, "HyRef@StarSetRef", 60);
     assert!(star.contains("\\edef\\x{\n  \\endgroup\n  \\noexpand\\HyRef@@StarSetRef\n  \\expandafter\\noexpand\\csname r@\\x\\endcsname{\\x}\n}"), "{star}");
 }
 
-/// Edge cases: braces and `#` in arguments, catcode-other braces, a key list, a very long body.
 #[test]
 fn pretty_prints_edge_cases() {
     let analysis = analyze(concat!(
@@ -1293,23 +1180,16 @@ fn pretty_prints_edge_cases() {
         "\\edef\\other{\\string{x\\string}}\\def\\group{{x}}",
         "\\def\\many{\\set{a}{b}\\set{c}{d}\\set{e}{f}\\set{g}{h}\\set{i}{j}\\set{k}{l}\\set{m}{n}}",
     ));
-    // a key list too long for a line: one key per line, the braced value whole
     assert_eq!(
         pretty(&analysis, "keys", 40),
         "\\set{\n  alpha=1,\n  beta={2,3},\n  gamma=a long value here,\n  delta=another long value\n}{x}"
     );
-    // `#` parameters doubled inside, the inner group kept
     assert_eq!(pretty(&analysis, "set", 20), "\\def\\x##1{{#1}}");
-    // a catcode-other `{` opens no group
     assert_eq!(pretty(&analysis, "other", 2), "{x}");
     assert_eq!(pretty(&analysis, "group", 2), "{\n  x\n}");
-    // a long body: one call with its two arguments per line
     assert_eq!(pretty(&analysis, "many", 40).lines().count(), 7);
 }
 
-/// A name the run gave no meaning still gets an answer.
-/// Bug pinned: `satex query explain \nosuch` printed nothing at all and exited 0,
-/// the same as a run that never got to look.
 #[test]
 fn explaining_a_name_nothing_defines_says_so() {
     let analysis = crate::support::analyze_plain("\\def\\known{1}");
@@ -1319,8 +1199,6 @@ fn explaining_a_name_nothing_defines_says_so() {
     assert_eq!(hints, ["`\\nosuch` has no meaning the run gave it"], "{records:?}");
 }
 
-/// `\csname k\pdfunescapehex{…}\endcsname` over a random number may spell `\kB`, so the end of the run may hold one no
-/// binding names. `\jB` it never is.
 #[test]
 fn a_name_built_of_unknown_text_may_have_a_meaning() {
     let analysis = crate::support::analyze_plain(
@@ -1332,8 +1210,7 @@ fn a_name_built_of_unknown_text_may_have_a_meaning() {
     assert_eq!(hints[1], "`\\jB` has no meaning the run gave it");
 }
 
-/// `\csname\string\kB\endcsname` is `\kB` where an unknown `\escapechar` prints nothing (pdftex: defined on half the
-/// seeds), and the run knows both: one path each.
+/// pdftex defines `\kB` on half the seeds, those where the unknown `\escapechar` prints nothing.
 #[test]
 fn a_name_printed_under_an_unknown_escape_character_is_defined_on_some_paths() {
     let analysis = crate::support::analyze_plain(
@@ -1344,7 +1221,6 @@ fn a_name_printed_under_an_unknown_escape_character_is_defined_on_some_paths() {
     assert_eq!(hints, ["`\\kC` has no meaning the run gave it"]);
 }
 
-/// The text from the column `record` points at to its line's end.
 fn pointed_text(record: &Record) -> String {
     let path = str_field(record, "path").expect("a path");
     let line = record["line"].as_u64().expect("a line") as usize;
@@ -1354,11 +1230,6 @@ fn pointed_text(record: &Record) -> String {
     text.lines().nth(line - 1).unwrap().chars().skip(col - 1).collect()
 }
 
-/// A kernel command a kernel macro defines for a name it was handed
-/// (`\DeclareTextFontCommand{\textit}` reaching the `\edef#1` inside
-/// `\declare@robustcommand@auxiii`) stands where the name was written.
-/// The site was the `\edef`'s when both are in `latex.ltx`: only a name
-/// from another file moved it.
 #[test]
 fn a_kernel_command_made_for_a_handed_name_stands_at_its_declaration() {
     if !installed() {
@@ -1372,15 +1243,12 @@ fn a_kernel_command_made_for_a_handed_name_stands_at_its_declaration() {
     }
 }
 
-/// The format cache keeps the column of each kernel definition: a run
-/// that installs the kernel from its cache points at `\label`'s line and
-/// column as the run that read `latex.ltx` did, never at column 0.
 #[test]
 fn kernel_sites_from_the_format_cache_keep_their_column() {
     if !installed() {
         return;
     }
-    // Twice: the second run installs the format from its cache.
+    // The second run installs the format from its cache.
     for _ in 0..2 {
         let record = explain_one(&analyze_kernel(r"\relax"), "label");
         let rest = pointed_text(&record);
@@ -1388,8 +1256,6 @@ fn kernel_sites_from_the_format_cache_keep_their_column() {
     }
 }
 
-/// An empty name is refused with what to give instead: it once looked up the null control
-/// sequence and printed "`\` has 2 definitions. ... `\` has no meaning". Pins that answer.
 #[test]
 fn an_empty_name_is_refused() {
     let analysis = analyze_kernel(r"\def\x{}");
@@ -1399,7 +1265,6 @@ fn an_empty_name_is_refused() {
     }
 }
 
-/// Bug: `\tleapy` showed no documentation though `comment` held it, and a name nothing documents said nothing of why.
 #[test]
 fn explain_gives_the_comment_or_the_sources_asked() {
     let dir = crate::support::scratch_dir(
@@ -1433,8 +1298,6 @@ fn explain_gives_the_comment_or_the_sources_asked() {
     assert!(bare[0]["tried"].as_array().is_some_and(|t| !t.is_empty()), "{bare}");
 }
 
-/// `explain '~'` asks about the character the document writes, the active tie, not the
-/// accent `\~` that a backslash would name. Bug pinned: both were looked up as the name `~`.
 #[test]
 fn a_bare_active_character_is_the_active_one() {
     let analysis = analyze_kernel(r"\documentclass{article}\begin{document}a~b\end{document}");
@@ -1454,7 +1317,6 @@ fn a_probe_that_learns_nothing_claims_no_exact_count() {
     assert_ne!(record["takes"]["max"], json!(0), "{}", record["takes"]);
 }
 
-/// Explains `names` in `source` through the CLI, as a person reads it: the text lines.
 fn explained(dir: &str, file: &str, source: &str, names: &[&str]) -> String {
     let dir = crate::support::scratch_dir(
         std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch").join(dir),
@@ -1469,10 +1331,6 @@ fn explained(dir: &str, file: &str, source: &str, names: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// An environment is written `\begin{name}…\end{name}`: its usage shows what `\begin` reads
-/// before the body. A document's definition shows what the document wrote, not the kernel
-/// helpers `\newenvironment` stored (`\@protected@testopt`). Pins `usage \mybox[..]{..}` and
-/// `expands \@protected@testopt` for a user environment.
 #[test]
 fn an_environment_reads_as_begin_and_end() {
     if !installed() {
@@ -1490,8 +1348,6 @@ fn an_environment_reads_as_begin_and_end() {
     assert!(!text.contains("@protected@testopt") && !text.contains("creates_internal"), "{text}");
 }
 
-/// The kernel is the installation's file, never a document's of the same name: a user's `plain.tex` is the
-/// user's. Pins `\foo` of a document named plain.tex shown as "package kernel" with source2e as its manual.
 #[test]
 fn a_document_named_like_the_kernel_is_no_kernel() {
     if !installed() {
@@ -1502,7 +1358,6 @@ fn a_document_named_like_the_kernel_is_no_kernel() {
     assert!(!text.contains("kernel") && !text.contains("source2e"), "{text}");
 }
 
-/// The usage and `takes` lines of each of `names` explained in `source`, in order.
 fn usage_takes(dir: &str, source: &str, names: &[&str]) -> Vec<(String, String)> {
     let text = explained(dir, "doc.tex", source, names);
     let field = |block: &str, key: &str| {
@@ -1519,10 +1374,6 @@ fn usage_takes(dir: &str, source: &str, names: &[&str]) -> Vec<(String, String)>
         .collect()
 }
 
-/// Golden: an environment's usage is what `\begin` reads before its body, whatever grabs it.
-/// amsmath's `\collect@@body` and an xparse `+b` read to `\end{name}`, which the probe offers
-/// after the arguments, so the body is no argument. Pins `gather` and `align` with `takes 1-12`,
-/// `note` (`O{x} m +b`) with the body as `{⟨arg3⟩}`, and environments shown as `\name`.
 #[test]
 fn environments_golden() {
     if !installed() {
@@ -1542,8 +1393,6 @@ fn environments_golden() {
     assert_eq!(envs[3], (r"\begin{argless} … \end{argless}".into(), "0".into()));
 }
 
-/// Plain TeX reads an undelimited argument as one token or a group: `\def\foo#1{#1}` is used `\foo⟨arg1⟩`.
-/// Pins `\foo{⟨arg1⟩}`, braces plain TeX does not need.
 #[test]
 fn a_plain_argument_has_no_braces() {
     if !installed() {
@@ -1590,9 +1439,6 @@ const ENVS: &str = r#"\documentclass{article}
 \end{document}
 "#;
 
-/// A color's name reads as one wherever the run formed xcolor's `\color@⟨name⟩` of it, whether by `\csname`
-/// or by `\ifcsname` (`\colorlet`'s source test), and an error message naming it types nothing. Pins
-/// `\colorlet{p}{nosuch}` and `\color{dup}` as color names, with no bare key nor declared key.
 #[test]
 fn colors_read_as_color_names() {
     if !installed() {
@@ -1617,8 +1463,6 @@ fn colors_read_as_color_names() {
     assert!(["colorlet", "color", "textcolor"].iter().all(|n| !line("types", n).contains("key")), "{text}");
 }
 
-/// Text up to the next argument's brace may be empty, so a call needs only the braces. Bug: `\textcolor`, defined so by
-/// color and xcolor, had no `args`, and completion wrote it without braces: the next letter joined its name.
 #[test]
 fn text_up_to_a_brace_is_left_out_of_a_call() {
     let analysis = analyze_kernel(
@@ -1626,12 +1470,9 @@ fn text_up_to_a_brace_is_left_out_of_a_call() {
     );
     let args = |name| explain_one(&analysis, name).get("args").and_then(|a| a.as_str()).map(str::to_string);
     assert_eq!(args("hue").as_deref(), Some("omm"));
-    // the brace is left for no argument: what the call needs is not known
     assert_eq!(args("upto"), None);
 }
 
-/// A macro that calls itself on its own argument still takes that one argument: the recursive call
-/// `\cnt{\numexpr#1-1\relax}` is a use, no second parameter. u09 saw `takes 2` and `signature ms`.
 #[test]
 fn a_recursive_one_argument_macro_takes_one_argument() {
     let analysis = analyze_kernel(r"\newcommand{\cnt}[1]{\ifnum#1>0 \cnt{\numexpr#1-1\relax}\fi}\cnt{2}");
@@ -1639,9 +1480,6 @@ fn a_recursive_one_argument_macro_takes_one_argument() {
     assert_eq!(record.get("takes"), Some(&json!({ "min": 1, "max": 1 })), "{record:?}");
 }
 
-/// One macro, one answer: `query definitions` lists every definition without probing its calls, and
-/// said `\def\twice#1{#1#1}` takes "at least 1, the end not seen" where `explain` says 1. Both ask a call on
-/// trial, which also sees what a command called last reads on (`\def\more#1{\twice}` takes two).
 #[test]
 fn definitions_and_explain_agree_on_takes() {
     let analysis = analyze("\\def\\twice#1{#1#1}\\def\\none{1}\\def\\more#1{\\twice}");
@@ -1671,12 +1509,10 @@ fn explain_at_a_place_before_the_definition_has_no_meaning() {
         let (records, _) = at(place);
         assert_eq!(str_field(&records[0], "body"), Some("#1#1"), "{place}");
     }
-    // `\relax` is the kernel's throughout
     let relax = query::explain_at(&analysis, &["relax".into()], false, Some(&query::parse_explain_at("1").unwrap()));
     assert_eq!(relax.unwrap().0.len(), 1);
 }
 
-/// A register is read, not expanded: no count may call a used one unused.
 #[test]
 fn a_register_has_no_expansion_count() {
     let analysis = analyze(r"\countdef\n=10 \n=2 \message{\the\n}");
@@ -1684,7 +1520,6 @@ fn a_register_has_no_expansion_count() {
     assert!(record.get("name").is_some() && record.get("uses").is_none(), "{record:?}");
 }
 
-/// A robust command's body is no argument of the command itself. Bug: `#1` was typed `definition body`.
 #[test]
 fn a_robust_command_argument_is_no_definition_body() {
     if !installed() {
@@ -1692,18 +1527,11 @@ fn a_robust_command_argument_is_no_definition_body() {
     }
     let analysis = analyze_latex(r"\DeclareRobustCommand\rob[2]{#1#2}\rob{d}{e}");
     let record = explain_one(&analysis, "rob");
-    // the arguments are named in the usage, so their kinds are in the record
     let usage = record.get("usage").and_then(|u| u.as_str());
     assert!(usage.is_some_and(|u| u.starts_with("\\rob{")), "{record:?}");
     assert!(!format!("{record:?}").contains("definition body"), "{record:?}");
 }
 
-/// Every query prints a value the run does not know by what it knows of it, a set of texts `{a|b}`, a number
-/// `⟨0 to 9⟩`, else `⟨?⟩` or `…`: never satex's own name for it, a debug form or JSON.
-///
-/// Pins `explain` printing that name and the last arm of an undecided `\who` as its body, and `tagging` printing
-/// `{"kind":"text","text":"active"}`. The document has each kind of unknown: a set, a number, a dimension, typed text,
-/// a name built around one, and a name one path alone defines.
 #[test]
 fn no_query_prints_an_internal_name_of_an_unknown_value() {
     if !installed() {
@@ -1727,7 +1555,6 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
     answers.push(("explain".into(), query::explain(&a, &names, false).expect("names").0));
     answers.push(("explain --all".into(), query::explain(&a, &names, true).expect("names").0));
     answers.push(("summary".into(), vec![query::summary_json(&a).as_object().expect("an object").clone()]));
-    // the queries `run` answers with nothing: they take a text, a name or a folder
     for text in ["1", "a", "Alice"] {
         answers.push((format!("produces {text}"), query::produces(&a, "", text)));
     }
@@ -1752,25 +1579,20 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
     let clones = clones.expect("two packages");
     assert!(!clones.is_empty());
     answers.push(("clones".into(), clones));
-    // A JSON object has a key: a macro may hold `{"` itself. A `�` may be a byte of a latin-1 file: satex's own marks
-    // stand past U+F0000. Library descriptions say `one of:` in plain words.
+    // A `�` may be a byte of a latin-1 file, while satex's own marks lie past U+F0000.
     let own = regex::Regex::new(
         r#"[\x02\x04\x05\u{F0000}-\u{10FFFF}]|\\u000[245]|unknown digits|unknown name|one of:\[|\{"\w+":|Toks\(|Token \{"#,
     )
     .unwrap();
-    // printed marks (`\^^Dpage.wait`), not a document's own `\^^D`
     let printed = regex::Regex::new(r"\\\^\^[BCD][A-Za-z]").unwrap();
     let bad = |l: &&str| own.is_match(l) || printed.is_match(l);
     let mut wrong = Vec::new();
-    // Every name satex made for itself in this run, whatever its kind, as a row's name, in a list and within a text.
-    // Pins engine state (`\^^Dpage.wait`, `\^^Dpdfstring`) in feature-model, calls, definitions and dependency-graph.
     let marks = '\u{2}'..='\u{8}';
     let (mut kinds, mut shapes) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
     for sym in (0..a.interner.len() as u32).map(satex::engine::tex::Sym) {
         let raw = a.interner.name(sym);
         let Some(mark) = raw.chars().next().filter(|c| a.interner.own(sym) || marks.contains(c)) else { continue };
         kinds.insert(mark);
-        // names that differ in a number or in a letter of another script are one kind
         let shape = raw.chars().map(|c| match c {
             '0'..='9' => '0',
             c if c.is_alphabetic() && !c.is_ascii() => 'x',
@@ -1808,7 +1630,6 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 
-    // a body ending in digits or in arms of text takes nothing
     for name in ["val", "size"] {
         assert_eq!(explain_one(&a, name).get("takes"), Some(&json!({ "min": 0, "max": 0 })), "\\{name}");
     }
@@ -1821,8 +1642,6 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
     }
 }
 
-/// Two names that stand for one register are one counter, whichever code made the second: aliascnt, a
-/// `\let`, or the 2026 kernel's `\newcounteralias`. Pins that nothing said so.
 #[test]
 fn a_counter_names_the_others_of_its_register() {
     if !installed() {

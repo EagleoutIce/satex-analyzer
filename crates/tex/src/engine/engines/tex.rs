@@ -23,7 +23,6 @@ pub const TEX: EngineDef = EngineDef {
         format: Format {
             program: "tex",
             bundle: "plain",
-            // LaTeX needs ε-TeX, so a dump is always pdfTeX's.
             dump: Dump { ini: "pdftex", format: "pdflatex" },
             latexmk: Latexmk { command: "pdflatex", flag: "-pdf" },
             ..Props::EMPTY.format

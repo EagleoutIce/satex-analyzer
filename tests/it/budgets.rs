@@ -1,19 +1,10 @@
-//! Step-count budgets: a fixed problem that gets slow again fails here.
-//! Counts are tokens, not wall-clock, so the machine does not matter.
-//! Each limit is the value measured on the noted date, failing at +20%.
-//! Document budgets count analysis steps on a warm kernel cache: the kernel
-//! (measured by `kernel_build`) and package loads are excluded.
-
 use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Cache, Load};
 use std::path::PathBuf;
 
-/// How far a count may grow past its measured value.
 const SLACK_PERCENT: u64 = 20;
-/// Joined slots allowed past the percentage, as a small base makes that too strict.
 const SLOT_SLACK: u64 = 10;
-/// `limits.memory` of the memory tests.
 const MEMORY_LIMIT: u64 = 64_000_000;
 
 fn fresh(name: &str) -> PathBuf {
@@ -39,12 +30,10 @@ fn run(name: &str, source: &str) -> Analysis {
 
 fn run_at(name: &str, source: &str, path: Option<&std::path::Path>) -> Analysis {
     let cfg = satex::project::config::Config {
-        // Package caches only: a stored whole run would skip the measured work.
         cache: Cache { dir: Some(fresh(name)), document: false, ..Default::default() },
         load: Load { packages: true, classes: true, ..Default::default() },
         ..crate::support::config()
     };
-    // Documents run on a warm kernel, which `kernel_build` measures.
     crate::support::seed_kernel(&cfg);
     Machine::analyze(source, path, &cfg)
 }
@@ -68,27 +57,18 @@ fn without(name: &str, analysis: &Analysis, codes: &[&str]) {
 
 const TIKZ: &str = "\\documentclass{article}\\usepackage{tikz}";
 
-// measured 2026-10-03, fail at +20%
 const KERNEL: u64 = 620765941;
-// analysis steps (package loads excluded), measured 2026-10-17
 const ROUNDED: u64 = 1667940;
 const CLOUD: u64 = 1953470;
 const PARAGRAPH: u64 = 1456856;
 const DATETIME: u64 = 1734775;
 /// Target 5773865; measured 14815177 on 2026-11-04, see plan.
 const METADATA: u64 = 14_815_177;
-/// `\DocumentMetadata` cost on 2026-10-03, nearly all in tagpdf's loading: a load
-/// running unknown values (`\int_rand:n`) is analysis too, so it has its own budget.
-/// Target 8_400_000; measured 87_207_865 on 2026-11-04, see plan.
 const METADATA_LOADING: u64 = 87_207_865;
 const FLAG: u64 = 852156;
 const NOTEBOOK: u64 = 3669404;
 const OVERFULL: u64 = 2287795;
-// 2026-11-17: calls popping or peeking the parser stacks no longer summarize (unsound): +31% steps.
-// 2026-11-22: a typed rest that may be empty is read a token per argument, never whole (sound),
-// so pgfmath's digit walks pass once per digit. Target 1_740_671.
 const PGFMATH_TYPED: u64 = 2_830_219;
-/// Measured 2026-11-24 on TeX Live 2025 (2022: 657k, 2019: 132k).
 const PGFMATH_LOOP: u64 = 1_104_426;
 const GRAPHIC: u64 = 1181589;
 const REGEX_SCAN: u64 = 10924212;
@@ -111,12 +91,9 @@ fn kernel_build() {
     let cut: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::LineBudgetCut).collect();
     assert!(cut.is_empty(), "the kernel build was cut: {cut:?}");
     within("kernel", format.steps, KERNEL);
-    // Bug: with `timings` the full machine built the whole kernel, four times as long.
     assert!(format.fast > format.steps / 10 * 9, "the fast tier ran {} of {} steps", format.fast, format.steps);
 }
 
-/// Past `limits.list_items` the run stops recording lines and sizes. The loss was
-/// silent before; the finding now names the setting.
 #[test]
 fn recorded_lists_past_their_limit_are_reported() {
     if !crate::support::installed() {
@@ -139,7 +116,6 @@ fn recorded_lists_past_their_limit_are_reported() {
 
 #[test]
 fn a_kernel_build_is_bounded_by_its_steps_not_by_the_seconds_limit() {
-    // A kernel without expl3 (before 2020-02) is built well within the smallest limit, one second.
     if !crate::support::installed() || !crate::support::kernel_has("\\ExplSyntaxOn") {
         return;
     }
@@ -170,12 +146,6 @@ fn tikz_cloud() {
     budget("cloud", &src, CLOUD);
 }
 
-/// A loop run again replays its kept effect, though a scratch macro its passes skip or
-/// redefine may hold other texts by then. Skipped reads of a name test whether it is a
-/// conditional (tex.web § 494), definitions whether it was defined. A call met once is
-/// not recorded, so up to `MORE` further calls may still run: together under two runs.
-/// Pinned: each name counted as read whole, so pgfkeys and pgfmath calls in a TikZ
-/// picture reran for every other text of `\pgf@marshal` or `\pgfmathresult`.
 #[test]
 fn a_kept_effect_holds_when_a_skipped_or_redefined_name_changed() {
     if !crate::support::installed() {
@@ -200,9 +170,6 @@ fn a_kept_effect_holds_when_a_skipped_or_redefined_name_changed() {
     assert!(more < 2 * run, "{MORE} more calls cost {more} steps, one run {run}");
 }
 
-/// A TikZ picture in `\resizebox`, set twice: the second run costs less, since its key
-/// handlers and point computations replay ([`a_kept_effect_holds_when_a_skipped_or_redefined_name_changed`])
-/// and neither forks. Compares the run's own numbers, so a faster engine keeps it green.
 #[test]
 fn a_resized_picture_set_again_replays_its_calls() {
     if !crate::support::installed() {
@@ -235,8 +202,6 @@ fn tikz_paragraph_node() {
     budget("paragraph", &src, PARAGRAPH);
 }
 
-/// A text width below `\\parindent` plus `~~` is one overfull line, so the node's
-/// size is exact and no path splits in `\\pgfpointnormalised`.
 #[test]
 fn tikz_overfull_signal_bend() {
     let src = format!(
@@ -255,8 +220,6 @@ fn overfull_paragraph_height_is_exact() {
     assert!(analysis.facts.diagnostics.iter().all(|d| d.code != Code::AssumedCompiles));
 }
 
-/// A paragraph the breaker does not follow (a relation in inline math gives a break of
-/// unknown width) is one line as high as its text, or lines a baseline apart, never flat. Its box was taken as maybe 0pt high, and tikz nodes of such text forked.
 #[test]
 fn unbroken_paragraph_with_math_is_never_flat() {
     if !crate::support::installed() {
@@ -279,9 +242,6 @@ fn datetime2_hyperref_title() {
     );
 }
 
-/// pgfmath parses of a bounded number and of `rand`, whose digits it takes
-/// apart one by one (`\pgfmathrand@@`): the paths a digit split makes stay
-/// few, and a number nothing bounds is not split at all.
 #[test]
 fn pgfmath_parse_of_typed_numbers() {
     let analysis = budget(
@@ -294,8 +254,6 @@ fn pgfmath_parse_of_typed_numbers() {
     }
 }
 
-/// Bug: the runs never taught their effect (the `rand` run wrote the seed, the forked run left `\pgfmathresult` vague),
-/// so TeX Live 2022 joined paths at different parser states: 506M tokens for two passes.
 #[test]
 fn a_parse_in_a_loop_learns_its_effect() {
     let analysis = budget(
@@ -308,8 +266,6 @@ fn a_parse_in_a_loop_learns_its_effect() {
     }
 }
 
-/// The steps a warm run runs: the second of two in one cache directory,
-/// less what the package caches replayed.
 fn warm_steps(name: &str, source: &str) -> Option<u64> {
     if !crate::support::installed() {
         return None;
@@ -319,7 +275,6 @@ fn warm_steps(name: &str, source: &str) -> Option<u64> {
     let warm = Machine::analyze(source, None, &cfg);
     eprintln!("budget {name}: {} steps, {} served, cold {}", warm.steps, warm.served_steps, cold.steps);
     without(name, &warm, &["line-budget-cut", "budget-exhausted"]);
-    // A gap may repeat, never past the bound: a run paying per repeat is the real cost.
     let bound = cfg.limits.repeat_failures;
     let over: Vec<_> =
         warm.facts.diagnostics.iter().filter(|d| d.count > bound).map(|d| (d.code.as_str(), d.count)).collect();
@@ -327,10 +282,6 @@ fn warm_steps(name: &str, source: &str) -> Option<u64> {
     Some(warm.steps - warm.served_steps)
 }
 
-/// What a warm run of a short document may run, loads replayed. A replay leaves the
-/// lists as the read did, so what the loads put on the main vertical list is worked
-/// through again: the cold run's cost.
-// With `\DocumentMetadata`, its PDF management is what costs: see `WARM_METADATA`.
 const WARM_TAGPDF: u64 = 19_400_000;
 const WARM_METADATA: u64 = 19_340_000;
 
@@ -344,7 +295,6 @@ fn document_metadata_warm() {
 
 #[test]
 fn tagpdf_warm() {
-    // tagpdf needs the PDF management `\\DocumentMetadata` starts: without it pdflatex fails too.
     let source =
         "\\DocumentMetadata{}\n\\documentclass{article}\n\\usepackage{tagpdf}\n\\begin{document}\nx\n\\end{document}\n";
     if let Some(steps) = warm_steps("tagpdf-warm", source) {
@@ -352,16 +302,10 @@ fn tagpdf_warm() {
     }
 }
 
-/// What the loads of `testphase=latest` may run warm: only the `\\RequirePackage`
-/// wrappers (the kernel's hook names per file) and the `.def`/`.ltx` inputs.
-/// Measured 2026-11-20: 4.6M of 57M, tagpdf and latex-lab replay from their caches.
 const WARM_TESTPHASE_LOADING: u64 = 4_620_000;
 
-/// Bug: the warm `--stats` line showed 57M loading tokens, all credited by replays, read as if every run loaded them
-/// again. Cold and warm must find the same.
 #[test]
 fn testphase_latest_loads_from_cache_warm() {
-    // TeX Live 2022 has no `testphase=latest` ("LaTeX-lab package 'latest' not found"), 2019 no `\DocumentMetadata`.
     if !crate::support::installed_file_has("latex-lab-testphase-latest.sty", "") {
         return;
     }
@@ -387,8 +331,6 @@ fn document_metadata() {
 
 #[test]
 fn expl3_flag_unknown_times() {
-    // A flag raised an unknown number of times in the preamble: the height
-    // loop meets its head with the counter read as unknown digits.
     let analysis = budget(
         "flag",
         "\\documentclass{article}\n\\ExplSyntaxOn\n\\flag_new:n{test}\n\\int_step_inline:nn{\\pdfuniformdeviate 9}{\\flag_raise:n{test}}\n\\flag_clear:n{test}\n\\ExplSyntaxOff\n\\begin{document}x\\end{document}",
@@ -399,8 +341,6 @@ fn expl3_flag_unknown_times() {
     }
 }
 
-/// An unknown font size selects one font of unknown metrics, not a path per
-/// size range: `\textrm` and `\color` in math cost what they cost with a known size.
 #[test]
 fn an_unknown_font_size_does_not_multiply_paths() {
     if !crate::support::installed() {
@@ -420,8 +360,6 @@ fn an_unknown_font_size_does_not_multiply_paths() {
     assert!(!unknown.facts.diagnostics.iter().any(|d| d.code == Code::BudgetExhausted));
 }
 
-/// A growing document stays under `limits.memory`: the run stops there (budget
-/// exhausted), and the process holds at most the limit and a half beyond its start.
 #[test]
 fn a_growing_document_stays_under_its_memory_limit() {
     let dir = fresh("memory");
@@ -444,17 +382,9 @@ fn a_growing_document_stays_under_its_memory_limit() {
         .zip(stderr.split_whitespace().skip(1))
         .find_map(|(n, unit)| (unit == "MiB").then(|| n.parse().ok()).flatten())
         .expect("a peak in --stats");
-    // Resident memory: the limit and a half, and the binary itself.
     assert!(peak << 20 <= MEMORY_LIMIT * 3 / 2 + (48 << 20), "peak {peak} MiB past a {MEMORY_LIMIT}-byte limit");
 }
 
-/// A build's second run holds about what its first held, not both. Run 1 writes an `.aux`
-/// that run 2 reads on its first line, so run 2 runs it all again. Pins the build keeping
-/// run 1 three times while run 2 ran: its analysis (the fallback report), its end and its
-/// last checkpoint, all sharing its tables. On a thesis run 1's 4 GB stayed under run 2,
-/// which then stopped at the 8 GiB limit. Pins too that run 1 is no longer kept encoded
-/// (1.5 to 1.65 times one run's peak): a stopped run 2 reruns run 1 from its files, and
-/// encoding cost seconds per run.
 #[test]
 fn a_build_run_holds_no_earlier_run() {
     let dir = fresh("memory-build");
@@ -482,12 +412,10 @@ fn a_build_run_holds_no_earlier_run() {
     let (one, _) = peak("1");
     let (two, stderr) = peak("2");
     assert!(stderr.contains("build run 2 took"), "no second run: {stderr}");
-    // One run and the allocator's slack: 1.25 times; with run 1 encoded 1.5 times, both runs held 2.3 times.
+    // One run and the allocator's slack is 1.25 times, both runs held 2.3 times.
     assert!(two * 5 <= one * 7, "two runs peak at {two} MiB, one at {one} MiB");
 }
 
-/// Bug: a display is one line of the document, so `limits.site_forks` ran out after some rows. The next ones ran on
-/// unknown text, for ten times the steps and with errors TeX never raises.
 #[test]
 fn a_row_of_a_display_costs_no_more_on_a_longer_page() {
     const ROWS: usize = 6;
@@ -503,7 +431,6 @@ fn a_row_of_a_display_costs_no_more_on_a_longer_page() {
         without("display-rows", &analysis, &["site-forks-widened", "undecided-condition"]);
         analysis.forks
     };
-    // An error only one path meets: that path waits for the end, and the display is as cheap.
     let dropped = "\\ifnum\\pdfuniformdeviate2=0 \\undefined\\fi\n\n";
     let displays = [
         ("", "align*", "", r"\frac{a}{b} & \begin{matrix} 1 & 2 \end{matrix}"),
@@ -525,10 +452,6 @@ fn a_row_of_a_display_costs_no_more_on_a_longer_page() {
     }
 }
 
-/// A build whose second run a budget stops reports run 1, rerun from the files it read
-/// ([`a_build_run_holds_no_earlier_run`]). Run 1 defines `\First`; run 2 reads the `.aux`
-/// it wrote and loops past `limits.steps`. The report is run 1's, decoded whole, and says
-/// run 2 was stopped.
 #[test]
 fn a_build_stopped_in_its_second_run_reports_its_first() {
     let dir = fresh("build-fallback");
@@ -550,8 +473,6 @@ fn a_build_stopped_in_its_second_run_reports_its_first() {
     assert!(analysis.facts.diagnostics.iter().any(said), "run 2 was not stopped: {:?}", analysis.limits);
 }
 
-/// Bug: run 2 is rerun for the report from the files as they were before it. Taking back only the files run 2 changed
-/// (or none) reruns it from run 3's files, which loops again: no `\Second`.
 #[test]
 fn a_build_stopped_in_its_third_run_reports_its_second() {
     let dir = fresh("build-fallback-third");
@@ -576,8 +497,6 @@ fn a_build_stopped_in_its_third_run_reports_its_second() {
     assert!(analysis.facts.diagnostics.iter().any(said), "run 3 was not stopped: {:?}", analysis.limits);
 }
 
-/// A plain document whose `.aux` holds a counter each run writes one higher: no run finds what it wrote. Above 7
-/// it defines `\Big`, else `\Small`. Returns its build under `runs` runs (`None`: the default).
 fn counting_build(name: &str, runs: Option<u16>) -> Analysis {
     let dir = fresh(name);
     let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6\n\
@@ -598,8 +517,6 @@ fn counting_build(name: &str, runs: Option<u16>) -> Analysis {
     analysis
 }
 
-/// Bug: the last run read the hull of the two values it had seen (1..2), decided the test, and the report was cut as
-/// "approximated" without holding for run 9, where the counter passes 7. Five runs were the default.
 #[test]
 fn a_build_that_never_settles_ends_at_its_bound_widened_and_sound() {
     let build = counting_build("build-bound-counter", None);
@@ -608,13 +525,10 @@ fn a_build_that_never_settles_ends_at_its_bound_widened_and_sound() {
     let widened =
         |d: &satex::analysis::facts::Diagnostic| d.code == Code::BuildWidened && d.message.contains("doc.aux");
     assert!(build.facts.diagnostics.iter().any(widened), "the report does not say that it widened");
-    // The run adds one to a number it read as any number: the sum wraps in the interval domain, so what it writes
-    // is not within what it read, and the report says that the bound cut the build.
     assert!(!build.stopped() && build.limits.iter().all(|l| l.key == "build_runs"), "{:?}", build.limits);
     let aux = build.build_files.iter().find(|(at, _)| at.extension().is_some_and(|e| e == "aux"));
     let joined = |t: &str| t.chars().any(satex::engine::tex::written_join);
     assert!(aux.is_some_and(|(_, text)| joined(text)), "the counter is no typed value: {aux:?}");
-    // Either arm may have run: a later run's counter is past 7, the second's was not.
     let arms = ["Big", "Small"].map(|name| crate::support::presence(&build, name));
     assert_eq!(arms, ["?", "?"], "the test on the counter was decided");
 }
@@ -632,11 +546,6 @@ fn the_bound_on_build_runs_is_configurable() {
     assert_eq!(["Big", "Small"].map(|name| crate::support::presence(&many, name)), ["?", "?"]);
 }
 
-/// A document making only small things (a name and a one-token body per round) still
-/// stops at `limits.memory`, holding no more than the limit past an empty run. Small
-/// allocations take about twice what they ask of the system allocator: counted at their
-/// size alone, such a run held twice its limit (13 GB on a tikz picture under 8 GiB) or
-/// aborted past the hard ceiling.
 #[test]
 fn many_small_allocations_stop_at_the_memory_limit() {
     let dir = fresh("memory-small");
@@ -663,7 +572,6 @@ fn many_small_allocations_stop_at_the_memory_limit() {
     let (empty, _) = run("empty.tex");
     let (peak, stderr) = run("small.tex");
     assert!(stderr.contains("limits.memory"), "the memory limit did not stop the run: {stderr}");
-    // A check runs every few hundred tokens: a quarter of the limit covers what grows between.
     assert!(
         peak <= empty + MEMORY_LIMIT * 5 / 4,
         "peak {} MiB past a {MEMORY_LIMIT}-byte limit over {} MiB",
@@ -672,12 +580,6 @@ fn many_small_allocations_stop_at_the_memory_limit() {
     );
 }
 
-/// A path dropped for a certain error in a package (here an image of unknown width,
-/// which may be zero as `\includegraphics` divides by it: scaled to a random width
-/// below 100sp, since satex reads the logo's own box exactly) waits until the run ends.
-/// The document's own errors are kept, so the check stands in a package. Paths a later
-/// picture splits into join from where they split, not from that error: else every join
-/// compares all the document did since.
 #[test]
 fn a_dropped_error_path_does_not_weigh_on_later_joins() {
     if !crate::support::installed() {
@@ -694,7 +596,6 @@ fn a_dropped_error_path_does_not_weigh_on_later_joins() {
     );
     let sty = fresh("dropped-package").join("zerocheck");
     std::fs::write(sty.with_extension("sty"), error).expect("write package");
-    // The document stands in a directory of its own, so the package is not its file.
     let main = fresh("dropped-document").join("main.tex");
     let plain = run_at("dropped-plain", &doc(""), Some(&main));
     let dropped =
@@ -717,7 +618,6 @@ fn a_dropped_error_path_does_not_weigh_on_later_joins() {
     );
 }
 
-/// `--stats` names the lines the run spent its steps on: a `\loop` shows.
 #[test]
 fn stats_hotspots_show_the_loop_line() {
     let dir = fresh("hotspots");
@@ -733,7 +633,6 @@ fn stats_hotspots_show_the_loop_line() {
     assert!(steps.contains("loop.tex:3"), "the loop's line is not a hotspot: {steps}");
 }
 
-/// Pins that `scripts/bench.py` had only the steps to tell a faster run from one that did less.
 #[test]
 fn stats_json_names_what_a_benchmark_compares() {
     let dir = fresh("stats-json");
@@ -753,9 +652,6 @@ fn stats_json_names_what_a_benchmark_compares() {
     assert_eq!(stats["runs"], 1, "nothing is read back, so one run: {stats}");
 }
 
-/// `\includegraphics[width=…]` of a PDF: graphics normalizes the scale
-/// factor's unknown digits one digit at a time (`\GPT@Reverse`,
-/// `\GPT@ZapLeadingZeros`), which must meet its fixpoint and not run away.
 #[test]
 fn includegraphics_with_a_width_is_cheap() {
     let analysis = budget(
@@ -772,9 +668,6 @@ fn includegraphics_with_a_width_is_cheap() {
     }
 }
 
-/// A notebook cell: a positioned tikz node holding an inline listing, in a
-/// figure. Its pgfmath runs over unknown sizes, whose joined results must
-/// not leave conditionals open that keep later paths from joining.
 #[test]
 fn notebook_cell_with_an_inline_listing() {
     let cell = |n: u32, prev: u32, code: &str| {
@@ -791,9 +684,6 @@ fn notebook_cell_with_an_inline_listing() {
     budget("notebook_cell", &src, NOTEBOOK);
 }
 
-/// Capabilities: termination.
-/// A run past `limits.seconds` stops there: the clock is read every
-/// `CHECK_INTERVAL` steps, whichever step lands on the interval.
 #[test]
 fn a_seconds_limit_stops_the_run() {
     use satex::{
@@ -804,7 +694,6 @@ fn a_seconds_limit_stops_the_run() {
     (cfg.limits.steps, cfg.limits.line_steps, cfg.limits.site_expansions) = (u64::MAX, 0, u32::MAX);
     (cfg.limits.facts, cfg.limits.vertices, cfg.limits.seconds) = (usize::MAX, usize::MAX, 1);
     let started = crate::support::worked();
-    // Millions of tokens, read in seconds: only the clock stops it early.
     let source = "\\relax\n".repeat(8_000_000);
     let analysis = Machine::analyze(&source, None, &cfg);
     let took = crate::support::worked() - started;
@@ -821,10 +710,6 @@ fn a_seconds_limit_stops_the_run() {
     );
 }
 
-/// Capabilities: termination, package interpreters. A concrete l3regex scan
-/// over many lines, as a documentation package reads defaults from its own
-/// source: deep input under every call, one path. Its steps are TeX's own
-/// work; the shape memo must leave them and the end unchanged.
 #[test]
 fn expl3_regex_scan_of_lines() {
     let source = "\\documentclass{article}\n\\ExplSyntaxOn\n\\seq_new:N \\l_m_seq \\prop_new:N \\g_d_prop\n\\cs_new_protected:Npn \\scan:n #1 { \\regex_extract_once:nnNT { \\A \\s* ([^=]+?) \\s* / \\. default \\s* = \\s* (.*?) \\s* \\Z } {#1} \\l_m_seq { \\prop_gput:Nxx \\g_d_prop { \\seq_item:Nn \\l_m_seq { 2 } } { \\seq_item:Nn \\l_m_seq { 3 } } } }\n\\int_step_inline:nn { 40 } { \\scan:n { key ##1 /.default = value~##1 } }\n\\ExplSyntaxOff\n\\begin{document}x\\end{document}";
@@ -833,8 +718,6 @@ fn expl3_regex_scan_of_lines() {
     }
 }
 
-/// `--timings` names what a slow run spent its steps on: the macros
-/// expanded most and the document lines whose reading they followed.
 #[test]
 fn timings_name_the_costly_line_and_macro() {
     let cfg = satex::project::config::Config { timings: true, ..crate::support::bare() };
@@ -848,9 +731,6 @@ fn timings_name_the_costly_line_and_macro() {
     assert_eq!(calls.first().map(|(sym, count)| (analysis.interner.name(*sym), *count)), Some(("x", runs)));
 }
 
-/// A run a budget stops before a LaTeX document's body began has not read what
-/// the document defines, often not even the kernel: findings like "`\newcommand`
-/// is never defined" would be false. Only why it stopped is shown.
 #[test]
 fn a_run_stopped_before_the_body_reports_only_the_stop() {
     let mut cfg = crate::support::config();
@@ -866,9 +746,6 @@ fn a_run_stopped_before_the_body_reports_only_the_stop() {
     assert_eq!(codes, ["unread-document"], "only the stop, where it stopped");
 }
 
-/// Tokens count toward the main file's line read last, also when it is read again later;
-/// before any line (line 0) they are not shown. Pins the batched count: a line's tokens
-/// are added when another line is read, and the open line's are shown too.
 #[test]
 fn main_heat_counts_tokens_per_line_read_last() {
     let mut t = satex::util::timing::Timings::new(false);

@@ -7,8 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// The DOI in `text` in any spelling: bare, `doi:`, a resolver link, URL-encoded,
-/// in BibTeX braces or with LaTeX escapes. Case is kept, [`doi_key`] compares.
+/// The DOI in `text` in any spelling (`doi:`, resolver link, URL or LaTeX escapes). Case is kept.
 /// `None` if nothing reads as `10.⟨digits⟩/⟨suffix⟩`.
 pub fn doi(text: &str) -> Option<String> {
     let mut plain = String::with_capacity(text.len());
@@ -16,14 +15,12 @@ pub fn doi(text: &str) -> Option<String> {
     while let Some(c) = chars.next() {
         match c {
             '{' | '}' => {}
-            // `\_` and its kin stand for the character
             '\\' if chars.peek().is_some_and(|n| !n.is_ascii_alphabetic()) => plain.extend(chars.next()),
             c => plain.push(c),
         }
     }
     let decoded = percent_encoding::percent_decode_str(&plain).decode_utf8_lossy().into_owned();
     let lower = decoded.to_ascii_lowercase();
-    // the first `10.⟨digits⟩/` that starts a word: not the `10.` of a host or a number
     let at = lower.match_indices("10.").map(|m| m.0).find(|&at| {
         let before = lower[..at].chars().next_back();
         let rest = &lower[at + 3..];
@@ -34,7 +31,6 @@ pub fn doi(text: &str) -> Option<String> {
             && rest[..1].bytes().all(|b| b.is_ascii_digit())
     })?;
     let mut d = decoded[at..].trim_end().to_string();
-    // closing punctuation and an unopened bracket are the sentence's
     loop {
         let open = |o: char, c: char| d.matches(o).count() < d.matches(c).count();
         match d.chars().next_back() {
@@ -48,12 +44,10 @@ pub fn doi(text: &str) -> Option<String> {
     (!suffix.is_empty() && !prefix.is_empty()).then_some(d)
 }
 
-/// The form two spellings of one DOI share: DOIs ignore ASCII case.
 pub fn doi_key(doi: &str) -> String {
     doi.to_ascii_lowercase()
 }
 
-/// Whether `doi` has DOI syntax: `10.`, a registrant of four to nine digits, `/`, a suffix without spaces.
 pub fn valid_doi(doi: &str) -> bool {
     let Some((prefix, suffix)) = doi.split_once('/') else { return false };
     let Some(code) = prefix.strip_prefix("10.") else { return false };
@@ -65,7 +59,6 @@ pub fn valid_doi(doi: &str) -> bool {
         && !suffix.contains(char::is_whitespace)
 }
 
-/// The host of `url` written in its scheme's `//` part, lowercase, without port or user.
 pub fn host(url: &str) -> Option<String> {
     let rest = url.split_once("://")?.1;
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -77,7 +70,6 @@ pub fn host(url: &str) -> Option<String> {
     Some(host.to_lowercase())
 }
 
-/// The DOI a link names: `doi:10.…`, or a `url` on `resolver` or its subdomain.
 pub fn doi_of_url(url: &str, resolver: &str) -> Option<String> {
     let url = url.trim();
     if url.get(..4).is_some_and(|s| s.eq_ignore_ascii_case("doi:")) {
@@ -130,26 +122,19 @@ pub fn url_fault(url: &str, verbatim: bool) -> Option<String> {
             return Some(format!("has the host `{h}`, which is no host name"));
         }
     } else if ["http", "https", "ftp", "ws", "wss"].iter().any(|s| scheme.eq_ignore_ascii_case(s)) {
-        // RFC 9110 § 4.2: these name a host behind `//`
         return Some(format!("has no `//` after `{scheme}:`, so it names no host"));
     }
     None
 }
 
-/// What a link checker finds of a link.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Answer {
     Ok,
-    /// Gone: the host says so (404, 410), or no such host exists.
     Dead(String),
-    /// Only permanent redirects lead to an answer: where it now stands.
     Moved(String),
-    /// No answer, or one that says nothing of the link (a timeout, 403, 503).
     Unreachable(String),
 }
 
-/// What to ask: `url`, and whether only its first answer counts (a DOI resolver
-/// redirects registered DOIs and 404s the rest).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct Probe {
     pub url: String,
@@ -162,31 +147,25 @@ impl Probe {
     }
 }
 
-/// How the hosts are asked: `lints.links` in `satex.yaml`.
 #[derive(Clone, Debug)]
 pub struct Net {
     pub timeout: Duration,
     pub redirects: u32,
-    /// Whether addresses that are not on the public internet are asked too.
     pub private_hosts: bool,
     pub concurrency: usize,
     pub host_interval: Duration,
     pub cache_days: u32,
-    /// Where answers are kept between runs. None: in this process only.
     pub dir: Option<PathBuf>,
 }
 
-/// An answer and when it came (Unix seconds).
 type Kept = (Answer, i64);
 
 #[derive(Default)]
 struct State {
-    /// Per cache directory, the answers known.
     known: HashMap<Option<PathBuf>, HashMap<String, Kept>>,
     asked: HashSet<(Option<PathBuf>, String)>,
     queue: VecDeque<(Net, Probe)>,
     workers: usize,
-    /// When each host may be asked next.
     hosts: HashMap<String, Instant>,
 }
 
@@ -201,15 +180,11 @@ fn cache_file(dir: &Path) -> PathBuf {
     dir.join("links.postcard")
 }
 
-/// Answers kept in `dir`. Unreachable ones are asked again in a new process.
 fn load(dir: Option<&Path>) -> HashMap<String, Kept> {
     let all: HashMap<String, Kept> = dir.and_then(|d| crate::caches::kept(&cache_file(d))).unwrap_or_default();
     all.into_iter().filter(|(_, (a, _))| !matches!(a, Answer::Unreachable(_))).collect()
 }
 
-/// Answers to `probes` known now or within `wait`. Others are asked on for a later call.
-/// At most `net.concurrency` requests run at once, one per host per `net.host_interval`,
-/// and answers younger than `net.cache_days` are reused.
 pub fn answers(probes: &[Probe], net: &Net, wait: Duration) -> HashMap<Probe, Answer> {
     crate::util::seen::note(crate::util::seen::OPEN);
     let deadline = Instant::now() + wait;
@@ -246,7 +221,6 @@ pub fn answers(probes: &[Probe], net: &Net, wait: Duration) -> HashMap<Probe, An
     probes.iter().filter_map(|p| Some((p.clone(), known?.get(&p.key())?.0.clone()))).collect()
 }
 
-/// A worker: asks what the queue holds, each host no faster than its interval.
 fn work() {
     loop {
         let mut guard = crate::util::lock(&STATE);
@@ -275,7 +249,6 @@ fn work() {
     }
 }
 
-/// Whether `ip` is a host of the public internet: not this machine, its network or an address set aside.
 fn public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
@@ -290,7 +263,6 @@ fn public(ip: IpAddr) -> bool {
         }
         IpAddr::V6(v6) => {
             let s = v6.segments();
-            // an IPv4 address inside an IPv6 one (mapped, NAT64) is judged as itself
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return public(IpAddr::V4(v4));
             }
@@ -299,7 +271,6 @@ fn public(ip: IpAddr) -> bool {
                 let [c, d] = s[7].to_be_bytes();
                 return public(IpAddr::V4([a, b, c, d].into()));
             }
-            // global unicast, without documentation and 6to4 (which wraps any IPv4 address)
             (s[0] & 0xe000) == 0x2000 && s[0] != 0x2002 && (s[0], s[1]) != (0x2001, 0xdb8)
         }
     }
@@ -324,7 +295,6 @@ fn address(url: &str, proxied: bool) -> Result<Option<SocketAddr>, (i32, String)
     }
 }
 
-/// One curl request: the status and redirect target, or curl's exit code and message.
 fn request(url: &str, head: bool, net: &Net) -> Result<(u16, String), (i32, String)> {
     let null = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let mut cmd = std::process::Command::new("curl");
@@ -368,18 +338,15 @@ fn request(url: &str, head: bool, net: &Net) -> Result<(u16, String), (i32, Stri
     }
 }
 
-/// What the host of `probe` says, following redirects as far as `net.redirects`.
 fn ask(probe: &Probe, net: &Net) -> Answer {
     let (mut at, mut permanent, mut hops) = (probe.url.clone(), true, 0);
     loop {
-        // some hosts answer no HEAD: ask again by GET for one byte
         let answer = match request(&at, true, net) {
             Ok((code, _)) if code >= 400 => request(&at, false, net),
             other => other,
         };
         let (code, to) = match answer {
             Ok(answer) => answer,
-            // curl's "Could not resolve host"
             Err((6, _)) => return Answer::Dead("no such host".into()),
             Err((28, _)) => return Answer::Unreachable("timed out".into()),
             Err((_, why)) => return Answer::Unreachable(why),
@@ -408,7 +375,6 @@ fn ask(probe: &Probe, net: &Net) -> Answer {
 mod tests {
     use super::*;
 
-    /// A host as written in a URL: port, user and IPv6 brackets dropped.
     #[test]
     fn hosts() {
         assert_eq!(host("https://user@Example.org:8080/x").as_deref(), Some("example.org"));
@@ -416,7 +382,6 @@ mod tests {
         assert_eq!(host("mailto:a@b"), None);
     }
 
-    /// Only addresses of the public internet are asked, in any notation.
     #[test]
     fn public_addresses() {
         for host in ["93.184.216.34", "[2606:4700::1111]"] {
@@ -446,7 +411,6 @@ mod tests {
         }
     }
 
-    /// The faults a URL can have, and URLs that have none.
     #[test]
     fn url_faults() {
         let fault = |u: &str| url_fault(u, true).unwrap_or_default();
@@ -467,7 +431,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A link a document wrote is judged, whatever it is.
     #[test]
     fn no_link_is_too_broken() {
         const OWN: [&str; 14] =

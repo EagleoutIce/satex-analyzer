@@ -1,6 +1,3 @@
-//! `hand-set-quantity`: what the run has to have typeset for a number and a
-//! unit beside it to be worth reporting, and what must not be reported.
-
 use std::path::PathBuf;
 
 use crate::support::installed;
@@ -16,7 +13,6 @@ fn scratch(name: &str) -> PathBuf {
     directory
 }
 
-/// The `name` of every `hand-set-quantity` finding in a document with this body, in report order.
 fn findings(name: &str, body: &str) -> Vec<String> {
     findings_with(name, "", body)
 }
@@ -86,14 +82,10 @@ fn words_that_only_look_like_quantities_are_left_alone() {
     if !installed() {
         return;
     }
-    // A decade, a letter before the digits, an ordinal, a letter that is no
-    // unit, and a prefix with nothing under it.
     let body = "The 1980s, H2O, the 2nd of 3D printing on 5G, 100s of them.";
     assert!(findings("words", body).is_empty(), "{:?}", findings("words2", body));
 }
 
-/// A digit right after the letters makes one word: `10d214f` (a commit hash) sets no ten days.
-/// Pins the tracker ending the run at the second digit group and reporting `10d`.
 #[test]
 fn a_unit_inside_a_longer_word_is_no_quantity() {
     if !installed() {
@@ -129,8 +121,6 @@ fn siunitx_is_still_recommended_where_the_document_sets_a_unit_by_hand() {
     assert_eq!(found, ["2ms"]);
 }
 
-/// One italic letter in a formula is a variable: `$2N+1$` sets no two newtons. Pins 688 such findings in 43 theorems.
-/// Upright letters and units of more letters still count.
 #[test]
 fn a_variable_after_a_number_is_no_unit() {
     if !installed() {
@@ -140,9 +130,7 @@ fn a_variable_after_a_number_is_no_unit() {
     assert_eq!(findings("upright", "\\(2\\mathrm{N}\\) and \\(5kg\\) and 2N."), ["2N", "5kg", "2N"]);
 }
 
-/// A quantity is hand-set only where the document typed its digits and unit. `\the` prints a register's
-/// value and its unit from one token (tex.web § 465), so it is never reported, while a typed `12ms` beside it is.
-/// Bug pinned: `Width \the\mylen` was said to space its unit by hand.
+/// tex.web § 465: `\the` prints a value and its unit from one token, so no one typed them.
 #[test]
 fn printed_register_values_are_no_hand_set_quantities() {
     if !installed() {
@@ -153,9 +141,6 @@ fn printed_register_values_are_no_hand_set_quantities() {
     assert_eq!(findings_with("printed", preamble, body), ["12ms"]);
 }
 
-/// A unit TeX names itself is a length, not an SI symbol: `12pt` is twelve points and `3pc` no picocoulomb.
-/// An apostrophe before digits elides a century, so `'90s` is a decade. SI quantities beside them are still reported.
-/// Bug pinned: `12pt` got the fix `\qty{12}{\pico\tonne}`, and `'90s` was read as seconds.
 #[test]
 fn units_tex_names_and_elided_decades_are_no_si_quantities() {
     if !installed() {

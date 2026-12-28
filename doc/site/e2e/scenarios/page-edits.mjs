@@ -1,7 +1,3 @@
-// Edits in the views whose place, shown text and undo must be the source's own (kinds/user.mjs): what the page shows at the
-// caret is compared with the source line, right after the key and at rest.
-
-// the source line up to the Type caret and the shown row up to the place the caret is drawn at, added to those seen so far
 const AT = { js: `(() => { const t = satexHealth().text, at = self.satexPdfCaret?.()?.own, bar = document.querySelector('#typeset-body .pdf-caret')?.getBoundingClientRect();
   let near = null;
   for (const box of bar ? document.querySelectorAll('#typeset-body p.ts .ts-text') : []) {
@@ -15,7 +11,6 @@ const AT = { js: `(() => { const t = satexHealth().text, at = self.satexPdfCaret
   (window.__seen ??= []).push([at == null ? 'no caret' : t.slice(t.lastIndexOf('\\n', at - 1) + 1, at), near?.replaceAll('\\u200b', '') ?? 'at no character']);
   return JSON.stringify(window.__seen);
 })()` };
-/** All of `AT`'s answers in order, exactly. */
 const seen = (...all) => ({ js: new RegExp(`^${JSON.stringify(all).replace(/[\\^$.*+?()[\]{}|]/g, '\\$&')}$`) });
 const TYPE = [{ do: { press: { sel: '.side-tabs [data-panel=play-typeset]' } } }, { do: { toggle: { sel: '#ts-type', want: true } } }, { settle: true }, { wait: 400 }];
 const doc = (body, preamble = '') => `\\documentclass{article}\n${preamble}\\begin{document}\n${body}\n\\end{document}\n`;

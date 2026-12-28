@@ -1,10 +1,8 @@
-//! Layering: a module may use only modules of its own layer or below. Existing
-//! violations are listed: a new one fails, a fixed one must leave the list.
+//! Existing violations are listed: a new one fails, a fixed one must leave the list.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-/// Layer of a top-level module, lowest first. `lsp/plugins` counts as `lsp`.
 const LAYERS: &[&[&str]] = &[
     &["code", "fixed", "text", "util"],
     &["engine"],
@@ -16,15 +14,12 @@ const LAYERS: &[&[&str]] = &[
     &["cli", "bin", "main", "lib", "mutant", "mutate", "rows", "session", "shrink", "slice", "truth"],
 ];
 
-/// (file, module it uses upward), as of the introduction of this test.
 const KNOWN: &str = include_str!("layering.txt");
 
 fn layer(module: &str) -> Option<usize> {
     LAYERS.iter().position(|names| names.contains(&module))
 }
 
-/// The modules named by `crate::` in `text`: `crate::m::x`, and each item of a group
-/// `crate::{m, n::{x, y}}`, also one written over several lines.
 fn used(text: &str) -> Vec<&str> {
     let ident = |s: &str| s.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(s.len());
     let mut out = Vec::new();
@@ -57,15 +52,12 @@ fn used(text: &str) -> Vec<&str> {
     out
 }
 
-/// A group's every item counts, over lines and nested braces: a line-wise scan saw only the
-/// first line of `use crate::{\n    lsp::x,\n    queries::y,\n};`, so such uses went unchecked.
 #[test]
 fn a_use_group_names_each_module() {
     let text = "use crate::{\n    fixed::A,\n    lsp::{x, y},\n    queries::z,\n};\nlet v = crate::cli::run();";
     assert_eq!(used(text), ["fixed", "lsp", "queries", "cli"]);
 }
 
-/// Every folder satex is built from.
 const SOURCES: [&str; 9] = [
     "src",
     "crates/base/src",
@@ -78,7 +70,6 @@ const SOURCES: [&str; 9] = [
     "crates/oracle/src",
 ];
 
-/// The source files, each with its path inside its crate.
 fn sources() -> Vec<(String, std::path::PathBuf)> {
     let mut out = Vec::new();
     for src in SOURCES.map(|src| Path::new(env!("CARGO_MANIFEST_DIR")).join(src)) {
@@ -116,7 +107,6 @@ fn modules_use_only_their_own_layer_or_below() {
             }
         }
     }
-    // the scan sees the code: thousands of `crate::` paths, not none
     assert!(uses > 1000, "only {uses} uses of `crate::` found");
     let known: BTreeSet<String> = KNOWN.lines().filter(|l| !l.trim().is_empty()).map(String::from).collect();
     let new: Vec<_> = found.difference(&known).collect();
@@ -133,12 +123,8 @@ fn modules_use_only_their_own_layer_or_below() {
     );
 }
 
-/// What each crate uses of the ones below it, by module: a new line there couples two crates more closely.
 const INTERFACES: &str = include_str!("interfaces.txt");
 
-/// The crates, lowest first: name, folder, the top-level modules it holds, the crates it may depend on.
-/// `tex` and `core` hold the same modules, `core` what needs the interpreter.
-/// `rules` and `editor` stand side by side, so that an edit in one rebuilds none of the other.
 const CRATES: [(&str, &str, &[&str], &[&str]); 9] = [
     ("base", "crates/base", &["fixed", "util"], &[]),
     (
@@ -161,7 +147,6 @@ const CRATES: [(&str, &str, &[&str], &[&str]); 9] = [
     ("program", "", &["bin", "main"], &["base", "cli", "core", "editor", "reports", "rules"]),
 ];
 
-/// A new dependency between crates makes an edit in one rebuild the other: it is a decision, taken here.
 #[test]
 fn the_crates_depend_only_as_listed() {
     for (name, folder, _, may) in CRATES {
@@ -174,8 +159,6 @@ fn the_crates_depend_only_as_listed() {
     }
 }
 
-/// The wiki's picture of the crates shows their real dependencies: following its arrows from a crate reaches those it
-/// may use, no more and no fewer.
 #[test]
 fn the_picture_of_the_crates_shows_what_each_needs() {
     let map = include_str!("../../doc/src/wiki/how/crates.map");
@@ -199,7 +182,6 @@ fn the_picture_of_the_crates_shows_what_each_needs() {
         seen
     };
     for (name, _, _, may) in CRATES {
-        // what a crate uses, and what those use in turn
         let mut all: BTreeSet<&str> = may.iter().copied().collect();
         while let Some(more) = CRATES.iter().filter(|c| all.contains(c.0)).flat_map(|c| c.3).find(|d| !all.contains(*d))
         {
@@ -209,7 +191,6 @@ fn the_picture_of_the_crates_shows_what_each_needs() {
     }
 }
 
-/// `module::item` of each `crate::module::item`, or `satex::` as a binary writes it, `*` for a module as a whole.
 fn uses(code: &str) -> BTreeSet<String> {
     let path = regex::Regex::new(r"\b(?:crate|satex)::([a-z_0-9]+)(?:::([a-zA-Z_0-9]+))?").unwrap();
     path.captures_iter(code).map(|c| format!("{}::{}", &c[1], c.get(2).map_or("*", |m| m.as_str()))).collect()
@@ -224,7 +205,6 @@ fn the_crates_meet_only_in_the_listed_modules() {
         files(&root.join(folder).join("src"), &mut paths);
         for path in paths {
             let text = std::fs::read_to_string(&path).unwrap();
-            // a test may look inside
             let code = text.split("\n#[cfg(test)]\nmod ").next().unwrap();
             let code: String =
                 code.lines().filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| [l, "\n"]).collect();
@@ -235,7 +215,6 @@ fn the_crates_meet_only_in_the_listed_modules() {
                 }
                 let Some(of) = CRATES.iter().rposition(|(_, _, holds, _)| holds.contains(&module)) else { continue };
                 assert!(of <= own, "{} uses `{used}` of the crate `{}` above it", path.display(), CRATES[of].0);
-                // the rules' own files, merged into `linter`
                 let rule = used
                     .strip_prefix("linter::")
                     .map(|m| root.join(folder).join(format!("crates/rules/src/linter/{m}.rs")));
@@ -254,8 +233,6 @@ fn the_crates_meet_only_in_the_listed_modules() {
     );
 }
 
-/// A crate installed from crates.io comes alone: a file it embeds from elsewhere goes through its build script, which finds
-/// the copy packed with it. Pins `satex.yaml`, read by a path, with which `cargo install` failed.
 #[test]
 fn a_crate_embeds_no_file_from_outside_by_path() {
     let include = regex::Regex::new(r#"include(?:_str|_bytes)?!\(\s*"([^"]+)""#).expect("a pattern");
@@ -278,9 +255,6 @@ fn a_crate_embeds_no_file_from_outside_by_path() {
     assert!(outside.is_empty(), "name them in the crate's build.rs: {outside:#?}");
 }
 
-/// `as_int` has no answer for a value a join left as several, so a default put in its place is a guess that
-/// runs on as certain. Bug: `\newlinechar`, `\lefthyphenmin` and `\catcodetable` read so took one arm's answer for both.
-/// Engine code asks `Machine::int_parameter`, or says what an open value means.
 #[test]
 fn an_open_value_is_never_a_default_number() {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("crates");
@@ -310,8 +284,6 @@ fn an_open_value_is_never_a_default_number() {
     assert!(guesses.is_empty(), "a value that may be one of several is read as a number:\n{}", guesses.join("\n"));
 }
 
-/// The folders whose files no project brings: satex's own caches, the TeX Live database, and what only its developers
-/// run. `util` holds the way in.
 const OWN: [&str; 7] = [
     "util/mod.rs",
     "caches/",
@@ -322,9 +294,6 @@ const OWN: [&str; 7] = [
     "bin/",
 ];
 
-/// A file of a project may be a named pipe, and opening one waits for its writer for ever. So each is opened
-/// by `satex::util` (`open`, `read`, `read_to_string`, `read_whole`, `head`, `copy`), which asks first. Pins reads that
-/// went around it: a pipe called `doc.aux` held `satex lint` up for good. `/proc` and `/dev` are the system's.
 #[test]
 fn a_file_of_a_project_is_opened_by_util() {
     let direct = regex::Regex::new(r"\b(fs::read|fs::read_to_string|File::open|fs::copy)\b").unwrap();
@@ -347,16 +316,11 @@ fn a_file_of_a_project_is_opened_by_util() {
     assert!(found.is_empty(), "opened directly, a pipe there is waited for:\n{}", found.join("\n"));
 }
 
-/// A workflow token does what its job needs and no more, and no job
-/// runs code changed since review. The holes: release builds could write to the
-/// repository, the site build ran a script from another project's branch, and
-/// released binaries skipped the lock file.
 #[test]
 fn workflows_have_least_rights_and_run_fixed_code() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join(".github/workflows");
     for file in std::fs::read_dir(dir).unwrap().flatten() {
         let (name, text) = (file.file_name(), std::fs::read_to_string(file.path()).unwrap());
-        // the workflow's own block: a key at the margin and the lines indented under it
         let rights = text.split("\npermissions:\n").nth(1).unwrap_or_else(|| panic!("{name:?}: no permissions"));
         for right in rights.lines().take_while(|l| l.starts_with(' ')) {
             assert!(right.ends_with(": read"), "{name:?} gives every job `{}`", right.trim());
@@ -364,7 +328,6 @@ fn workflows_have_least_rights_and_run_fixed_code() {
         for line in text.lines().filter(|l| !l.trim_start().starts_with('#')) {
             let piped = ["| sh", "| bash", "| tar"].iter().any(|p| line.contains(p));
             assert!(!(line.contains("curl") && piped), "{name:?} runs a download unchecked: {}", line.trim());
-            // an action by its commit: a tag can be moved to other code
             let used =
                 line.split("uses: ").nth(1).and_then(|u| u.split('@').nth(1)).map(|r| r.split(' ').next().unwrap());
             let fixed = |r: &str| r.len() == 40 && r.chars().all(|c| c.is_ascii_hexdigit());
@@ -375,7 +338,6 @@ fn workflows_have_least_rights_and_run_fixed_code() {
     }
 }
 
-/// The rules are given to the lower crates at a program's start. The oracle did not, and stopped at its first lint.
 #[test]
 fn every_program_brings_the_rules() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));

@@ -3,7 +3,6 @@ use std::io::Write;
 use super::{Context, Format, Output};
 use crate::queries::graph_view::{self, Asked};
 
-/// The dependency graph as one document, DOT or JSON.
 pub fn run(context: &Context, asked: &Asked, out: &mut impl Write) -> Result<Output, String> {
     let analysis = context.analysis;
     let files = analysis.file_names();
@@ -18,7 +17,6 @@ pub fn run(context: &Context, asked: &Asked, out: &mut impl Write) -> Result<Out
         super::json_text(&graph)?
     } else {
         let mut dot = analysis.graph.to_dot(&analysis.interner, &files, view.as_ref());
-        // a DOT comment, within the graph: nothing follows its `}`
         if let Some(left) = left
             && let Some(end) = dot.rfind('}')
         {

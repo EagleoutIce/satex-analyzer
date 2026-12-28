@@ -1,6 +1,5 @@
-//! XeTeX's inter-character token lists: the main loop reads `\XeTeXinterchartoks ⟨a⟩ ⟨b⟩` between a
-//! character of class ⟨a⟩ and one of class ⟨b⟩ (xetex.web `check_for_inter_char_toks`,
-//! `check_for_post_char_toks`). xeCJK and ucharclasses switch fonts and set glue with them.
+//! XeTeX's inter-character token lists (xetex.web `check_for_inter_char_toks`,
+//! `check_for_post_char_toks`).
 
 use super::*;
 use crate::analysis::facts::Code;
@@ -9,24 +8,22 @@ use crate::engine::mode::Modes;
 use crate::engine::tex::RegKind;
 use crate::engine::value::Value;
 
-/// `char_class_boundary`: the class of what is no character.
+/// `char_class_boundary`
 const BOUNDARY: i64 = 4095;
-/// `char_class_ignored`: a character of this class leaves the run as it is.
+/// `char_class_ignored`
 const IGNORED: i64 = 4096;
-/// Engine key of the class the run of characters stands at (`prev_class`), unset at a boundary.
+/// `prev_class`
 const RUN: &str = "interrun";
-/// Engine key: nonzero after an ignored character, whose run ends without a list (`space_class`).
+/// `space_class`
 const AFTER_IGNORED: &str = "interrun.ignored";
-/// The list that holds the character a list was put before (`backed_up_char`).
+/// `backed_up_char`
 const RUN_CHAR: &str = "interrun.char";
 
 impl Machine<'_> {
-    /// Whether a run of characters is open: the next command that is none ends it.
     pub(super) fn in_char_run(&mut self) -> bool {
         self.out.plugins.engine.has_xetex() && self.fixed_engine_int(RUN) != Some(0)
     }
 
-    /// `token` is about to act in the main loop. Whether a list is read before it: both are pushed then.
     pub(super) fn inter_char(&mut self, token: Token) -> bool {
         if !self.out.plugins.engine.has_xetex() {
             return false;
@@ -35,7 +32,6 @@ impl Machine<'_> {
         let c = match token.cs().or_else(|| self.active_cs(token)).map(|sym| (sym, self.env.meaning_to_move(sym))) {
             Some((_, Meaning::Unknown | Meaning::Undefined)) => return false,
             Some((_, m)) if !noexpanded && self.expandable_meaning(&m) => return false,
-            // It asks once its number is read ([`Machine::inter_char_code`]).
             Some((_, Meaning::Primitive(Primitive::Mode(ModeCmd::Horizontal(Material::Char))))) => return false,
             Some((sym, Meaning::Register(RegKind::Char, _))) => match self.env.value(sym).as_int() {
                 Some(c) => u32::try_from(c).ok(),
@@ -52,7 +48,6 @@ impl Machine<'_> {
         }
     }
 
-    /// [`Machine::inter_char`] of the character `c` that `token` sets.
     pub(crate) fn inter_char_code(&mut self, c: u32, token: Token) -> bool {
         if !self.out.plugins.engine.has_xetex() || !self.mode.within(Modes::ANY_HORIZONTAL) {
             return false;
@@ -61,7 +56,7 @@ impl Machine<'_> {
         if state.is_some_and(|n| n <= 0) {
             return false;
         }
-        // The character a list was put before begins no run again: its list is still on top, read out.
+        // The character a list was put before begins no run again.
         let marker = self.engine_sym(RUN_CHAR);
         let backed_up = self
             .input
@@ -107,7 +102,6 @@ impl Machine<'_> {
         false
     }
 
-    /// `token`, no character, ends the run (`check_for_post_char_toks`).
     fn end_char_run(&mut self, token: Token, noexpanded: bool) -> bool {
         let (last, ignored) = (self.fixed_engine_int(RUN), self.fixed_engine_int(AFTER_IGNORED));
         self.set_engine(RUN, Value::Int(0), true);
@@ -138,7 +132,6 @@ impl Machine<'_> {
         }
     }
 
-    /// `\XeTeXinterchartoks a b`, empty where never set, one path per list where joined paths hold several.
     fn inter_char_list(&mut self, a: i64, b: i64, span: Span) -> Option<Rc<[Token]>> {
         if self.engine_unpinned("interchartoks.") {
             return None;
@@ -152,8 +145,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether lists are read (`\XeTeXinterchartokenstate`): one path per value where joined paths hold several and
-    /// there may be a list to read.
     fn inter_char_state(&mut self, span: Span) -> Option<i64> {
         const STATE: &str = "XeTeXinterchartokenstate";
         if self.int_parameter(STATE).is_none() && !self.no_inter_char_lists() {
@@ -163,7 +154,6 @@ impl Machine<'_> {
         self.int_parameter(STATE)
     }
 
-    /// Whether no pair of classes can hold a list, whatever the classes are.
     fn no_inter_char_lists(&mut self) -> bool {
         let prefix = format!("{}interchartoks.", crate::engine::commands::ENGINE);
         self.bound_shaped(&prefix, "")
@@ -176,7 +166,6 @@ impl Machine<'_> {
         self.end_used_up_lists();
         self.held_tokens += 1;
         let at = (self.conds.len(), self.env.group_id(), self.env.assignments);
-        // `upper`: its end is no call's.
         self.push_frame(Frame::Tokens { toks: Rc::from([c]), pos: 0, expanding: Some(sym), held: 1, upper: true, at });
     }
 

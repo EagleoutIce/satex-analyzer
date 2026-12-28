@@ -1,11 +1,6 @@
-// Crash recovery (playground.js `recover`): the analyzer killed, panicking, out of memory or hung restarts by itself
-// with the open text, keys typed during the restart land, and three crashes in a minute stop it with Restart and
-// Report. doc/site/chaos.mjs covers a kill at rest and a hang against the static site; these need `?debug` hooks
-// (`satexChaos`) and typing around the crash. Scenario field: `how` ('midrun' | 'panic' | 'oom' | 'backoff').
 import { sleep } from '../lib.mjs';
 
 const J = JSON.stringify;
-/** No run going, due, queued or recovering for 400 ms; null after `ms`. */
 const rest = (p, ms = 120000) => p.until(`(() => { const h = satexHealth(); if (h.busy || h.boot || h.running || h.queued || h.recovering || h.due) { self.__e2eR = null; return false; } self.__e2eR ??= performance.now(); return performance.now() - self.__e2eR > 400 && h; })()`, ms);
 const type = async (p, t, gap = 0) => { for (const ch of t) { await p.s('Input.insertText', { text: ch }); if (gap) await sleep(gap); } };
 const focusEnd = async (p) => {
@@ -35,7 +30,6 @@ export async function crash(p, sc) {
     await sleep(50); await type(p, ' x');
     want = ` ${sc.how} x`;
   } else if (sc.how === 'backoff') {
-    // three crashes a little apart: the third stops the restarts and offers Restart and Report
     for (let i = 0; i < 3; i++) {
       await p.eval(`self.satexKill('crash')`);
       if (i < 2) { await p.until(`!satexHealth().recovering`, 30000); await sleep(1500); }
@@ -49,7 +43,6 @@ export async function crash(p, sc) {
   const h = await rest(p, 180000);
   res.info.recoverMs = Date.now() - t0;
   if (!h) { res.fails.push(`never back at rest (status ${J(await p.eval(`document.getElementById('play-status')?.textContent?.slice(0, 120)`))})`); return res; }
-  // the crash took effect: logged for Report, or a restart counted (a panic may be caught in the worker)
   res.info.recoveries = h.recoveries - recoveries0;
   res.info.crashes = (await p.eval('self.satexCrashes?.().length ?? 0')) - crashes0;
   if (!res.info.recoveries && !res.info.crashes) res.fails.push('no crash logged and no restart counted: the crash never happened');

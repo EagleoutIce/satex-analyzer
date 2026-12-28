@@ -1,9 +1,5 @@
-"""The formal chapter of the site: the Lean model rendered as linked code, the Lean <-> Rust mapping and the
-primitive table (semantics/), and the hover cards of control sequences named in code spans.
-
-Names, types and doc comments come from the Lean environment (`export.lean`, run by `lake env lean --run`);
-the sources give the text, the namespaces and where each declaration is. A link whose target is missing
-fails the build (`Missing`)."""
+"""The site's formal chapter (the Lean model, the Lean to Rust mapping, the primitive table) and the hover cards. Names,
+types and docs come from `export.lean`. A link without a target fails the build (`Missing`)."""
 import html, json, re, subprocess, sys
 from pathlib import Path
 from urllib.parse import quote
@@ -48,9 +44,8 @@ class Env:
                 self.last.setdefault(n.rsplit(".", 1)[-1], []).append(n)
 
     def resolve(self, tok, ns, opens, recent=()):
-        """The declaration a source token names inside namespace `ns` (a list of components) with `opens`, or None.
-        `.name` is the constructor or definition of that name: the one of the only type mentioned so far in the
-        declaration (`recent`), else the only one there is."""
+        """The declaration `tok` names in namespace `ns` with `opens`. `.name` means the constructor of the type
+        mentioned `recent`ly, else the only one."""
         if tok.startswith("."):
             c = self.last.get(tok[1:], [])
             near = [n for n in c if n.rsplit(".", 1)[0] in recent]
@@ -119,7 +114,7 @@ class Source:
         self.path, self.env = path, env
         self.text = path.read_text()
         self.lines = self.text.split("\n")
-        self.anchors = {}      # line index -> list of full names declared there (before that line's tokens)
+        self.anchors = {}
         self.scan()
 
     def scan(self):
@@ -189,7 +184,7 @@ class Refs:
         for p in [*root.glob("src/**/*.rs"), *root.glob("crates/*/src/**/*.rs")]:
             self.files.setdefault(p.name, []).append(p.relative_to(root).as_posix())
         self.lengths = {}
-        self.used = set()      # targets (page, anchor) the generated pages link to
+        self.used = set()
 
     def web_url(self, n):
         if n not in self.web:
@@ -197,8 +192,7 @@ class Refs:
         return f"https://github.com/TeX-Live/texlive-source/blob/{self.sha}/texk/web2c/tex.web#L{self.web[n]}"
 
     def link_sections(self, text, semantics_page):
-        """`text` (already HTML-escaped) with every `§ n` a link: SEM § n to SEMANTICS, the rest to tex.web.
-        etex_man and pdfTeX manual references stay text (they have no section map)."""
+        """Links each `§ n` to SEMANTICS or tex.web. etex_man and pdfTeX references stay text."""
         def one(m):
             tag, first, rest = m.group(1), m.group(2), m.group(3)
             sem = tag.startswith("SEM")
@@ -211,7 +205,6 @@ class Refs:
                     raise Missing(f"SEMANTICS has no section {n}")
                 self.used.add((semantics_page.removeprefix("../"), self.sem[n]))
                 return f'<a href="{semantics_page}#{self.sem[n]}">{m.group(0)}</a>'
-            # each number its own link, ranges to their start
             def num(mm):
                 a = int(mm.group(1))
                 b = mm.group(2)
@@ -260,15 +253,15 @@ class Ctx:
 
     def __init__(self, env, files, refs, semantics_page="../SEMANTICS.html"):
         self.env, self.files, self.refs, self.semantics_page = env, files, refs, semantics_page
-        self.prefix = ""               # from the page being written to the Lean pages
-        self.home = {}                 # full name -> file stem that declares it
+        self.prefix = ""
+        self.home = {}
         for stem, src in files.items():
             for names in src.anchors.values():
                 for n in names:
                     self.home[n] = stem
         self.ns, self.opens, self.here = [], [], None
-        self.recent = []               # the types named so far in the declaration being read
-        self.used = {}                 # names linked on this page, for the hover index
+        self.recent = []
+        self.used = {}
 
     def resolve_name(self, tok):
         full = self.env.resolve(tok, self.ns, self.opens, self.recent)
@@ -295,8 +288,8 @@ def render(stem, ctx, refs):
     src = ctx.files[stem]
     ctx.here, ctx.ns, ctx.opens, ctx.prefix = stem, [], [], ""
     out, line = [], 0
-    stack = []                       # (kind, name, opens-before)
-    declared = {i: list(v) for i, v in src.anchors.items()}   # the declarations of a line not yet met in its text
+    stack = []
+    declared = {i: list(v) for i, v in src.anchors.items()}
     prev_kw = None
     for kind, tok in tokens(src.text):
         if kind in ("comment", "doc"):
@@ -446,7 +439,7 @@ def mapping(md_text, ctx, refs, runmd):
                     if full and full in ctx.home:
                         break
                     full = None
-                if not full and last_base[0]:        # a sibling of the row's first name: `Itv.widen`, `wlo`
+                if not full and last_base[0]:
                     full = next((f for ns in (["Satex", "Abstract"], ["Satex", "Soundness"]) for f in [ctx.env.resolve(f"{last_base[0]}.{tok}", ns, [])] if f), None)
                 elif not last_base[0]:
                     last_base[0] = tok.split(".")[0] if tok[0].isalpha() else None
@@ -558,7 +551,6 @@ def check_links(out, used):
         raise Missing(f"{len(bad)} link targets are missing, e.g. " + ", ".join(bad[:8]))
 
 
-# A name ends in a letter or colon, else it is a fragment (`\\l_`, `\\KV@`); a one-character name is ASCII punctuation.
 CS_TOKEN = re.compile(r"\\(?:[A-Za-z@:_]*[A-Za-z:]|[,;:!\-/_^\"'`=.~&%$#{}()\[\]|@\\])(?![A-Za-z@:_])")
 ENV_USE = re.compile(r"\\(?:begin|end)\{([A-Za-z@*][\w@*-]*)\}")
 
@@ -578,9 +570,8 @@ def cs_keys(text):
 
 
 def mark_cards(body, extra=()):
-    """`body` with every inline code span that names control sequences (or a name in `extra`, e.g. an arrow tip with a preview)
-    marked `class="cs" data-cs="name"`, the name its first one. A span naming several marks each in a `span`.
-    Returns the HTML and the names marked."""
+    """Marks inline code spans naming control sequences (or `extra` names) with `class="cs"`. Returns the HTML and the
+    names."""
     names, parts = set(), re.split(r"(<pre\b.*?</pre>)", body, flags=re.S)
 
     def one(m):
@@ -659,7 +650,6 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, defs=None
                 card["pkg"] = rec.get("provider") or rec["package"]
             if rec and rec.get("file"):
                 card["at"] = f'{rec["file"]}:{rec["line"]}'
-            # a start macro that copies another name (`\document` is `\@notprerr` once the body runs) speaks for the copy, not the environment
             card["doc"] = said({k: v for k, v in (rec or {}).items() if k != "does"} if rec and rec.get("via") else rec or {}, card)
         elif rec or row:
             tag = rec.get("tag") if rec else None
@@ -682,7 +672,6 @@ def cards(names, rows, ctx, refs, scope, engines, templates, previews, defs=None
                 if have:
                     card["e"] = "all engines" if name in every else ", ".join(have)
             if rec:
-                # the usage line with its arguments named by the manual or the run, never numbered
                 if rec.get("usage") and rec["usage"] != name:
                     card["sig"] = rec["usage"]
                 if rec.get("file"):
@@ -743,9 +732,7 @@ def said(rec, card):
     return f'No documentation found{tried}.' + (f' Defined at `{card["at"]}`.' if card.get("at") else "")
 
 
-# Every primitive with its description and declaring line, filled by `load_primitives`.
 PRIMITIVES = {}
-# What each primitive and documented kernel command does.
 DESCRIBE = dict(l.split("\t", 1) for l in (Path(__file__).resolve().parents[2] / "crates/reports/src/data/describe.tsv").read_text().splitlines() if "\t" in l)
 
 

@@ -1,8 +1,5 @@
-//! TeX's modes (tex.web §§ 211-213): what `\ifvmode`, `\ifhmode`, `\ifmmode`
-//! and `\ifinner` ask. The run keeps the set of modes it may be in and joins
-//! paths that disagree to their union. A test decides only when every mode in
-//! the set answers alike. A group that begins its own list saves the modes
-//! around it (tex.web § 216 `push_nest`) and restores them at `pop_nest`.
+//! //! TeX's modes (tex.web §§ 211-213), as `\ifvmode`, `\ifinner` and the like ask them. The run
+//! keeps the set of modes it may be in, and a test decides only when all of them answer alike.
 
 mod lists;
 pub use lists::infinite_shrink;
@@ -12,35 +9,26 @@ use crate::engine::tex::{Catcode, Span, Sym, Tok, Token};
 use crate::engine::value::{GlueHull, Scaled, Value};
 use std::rc::Rc;
 
-/// A set of TeX's six modes (tex.web § 211).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Modes(pub u8);
 
 impl Modes {
     pub const NONE: Modes = Modes(0);
-    /// The set as [`Modes::of_bits`] reads it.
     pub fn bits(self) -> u8 {
         self.0
     }
     pub fn of_bits(bits: u8) -> Modes {
         Modes(bits)
     }
-    /// `vmode`: the main vertical list.
     pub const VERTICAL: Modes = Modes(1);
-    /// `-vmode`: internal vertical, in a `\vbox`.
     pub const INTERNAL_VERTICAL: Modes = Modes(2);
-    /// `hmode`: a paragraph.
     pub const HORIZONTAL: Modes = Modes(4);
-    /// `-hmode`: restricted horizontal, in an `\hbox`.
     pub const RESTRICTED_HORIZONTAL: Modes = Modes(8);
-    /// `mmode`: display math.
     pub const DISPLAY_MATH: Modes = Modes(16);
-    /// `-mmode`: non-display math.
     pub const MATH: Modes = Modes(32);
     pub const ANY_VERTICAL: Modes = Modes(1 | 2);
     pub const ANY_HORIZONTAL: Modes = Modes(4 | 8);
     pub const ANY_MATH: Modes = Modes(16 | 32);
-    /// tex.web § 211: the negative modes are the inner ones.
     pub const INNER: Modes = Modes(2 | 8 | 32);
 
     pub fn union(self, other: Modes) -> Modes {
@@ -55,7 +43,6 @@ impl Modes {
         Modes(self.0 & !other.0)
     }
 
-    /// At most one mode: the run knows which it is in.
     pub fn is_known(self) -> bool {
         self.0.count_ones() <= 1
     }
@@ -72,8 +59,6 @@ impl Modes {
         self.0 & !other.0 == 0
     }
 
-    /// Whether the run is in one of `class`: `None` when some of the modes
-    /// it may be in are and some are not.
     pub fn test(self, class: Modes) -> Option<bool> {
         if self.within(class) && !self.is_empty() {
             Some(true)
@@ -84,12 +69,10 @@ impl Modes {
         }
     }
 
-    /// Each mode of the set taken through `f`.
     pub fn map(self, f: impl Fn(Modes) -> Modes) -> Modes {
         (0..6).map(|bit| Modes(1 << bit)).filter(|m| self.meets(*m)).fold(Modes::NONE, |acc, m| acc.union(f(m)))
     }
 
-    /// The names of the set's modes, as `\showlists` prints them (tex.web § 211).
     pub fn names(self) -> Vec<&'static str> {
         const NAMES: [&str; 6] =
             ["vertical", "internal vertical", "horizontal", "restricted horizontal", "display math", "math"];
@@ -97,7 +80,6 @@ impl Modes {
     }
 }
 
-/// tex.web § 269: the group codes `\currentgrouptype` reports.
 pub mod group {
     pub const SIMPLE: u8 = 1;
     pub const HBOX: u8 = 2;
@@ -114,26 +96,20 @@ pub mod group {
     pub const SEMI_SIMPLE: u8 = 14;
     pub const MATH_SHIFT: u8 = 15;
     pub const MATH_LEFT: u8 = 16;
-    /// tex.web § 269 `output_group`.
     pub const OUTPUT: u8 = 8;
 }
 
-/// A `\setbox` target: register, global, and its pending dimensions.
 pub type BoxTarget = (Option<i64>, bool, Option<[(i64, i64); 2]>);
 
-/// What the end of a group does: its code, its part and the register it fills.
 pub type GroupEnd = (Option<u8>, u8, Option<BoxTarget>);
 
-/// Width, height and depth `\unskip`/`\unkern` restore.
 pub type Undo = (Dim, Dim, First);
 
-/// The first item's height on a vertical list (tex.web § 1087). Lists that hold an item and lists that hold none yet
-/// join without mixing: the next item is first on the latter alone.
+/// The first item's height on a vertical list (tex.web § 1087). Lists that hold an item join apart
+/// from those that hold none, as the next item is first only on the latter.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct First {
-    /// What the first item gives where there is one: a box or rule its height, anything else zero.
     height: Option<Dim>,
-    /// Whether the list surely holds an item.
     pub held: bool,
 }
 
@@ -142,13 +118,11 @@ impl First {
         First { height: Some(height), held: true }
     }
 
-    /// An item giving `height` goes onto the list: first where the list may hold none.
     pub fn take(&mut self, height: Dim) {
         self.may_take(height);
         self.held = true;
     }
 
-    /// [`First::take`] of an item that may be nothing.
     pub fn may_take(&mut self, height: Dim) {
         if !self.held {
             self.height = Some(self.height.map_or(height, |h| h.join(height)));
@@ -163,76 +137,53 @@ impl First {
         First { height, held: self.held && other.held }
     }
 
-    /// Whether the list surely holds an item.
     pub fn is_held(self) -> bool {
         self.held
     }
 
-    /// Whether the list may hold an item.
     pub fn may_be(self) -> bool {
         self.height.is_some()
     }
 
-    /// The height a `\vtop` of the list takes, zero for an empty one.
     pub fn value(self) -> Dim {
         let zero = Dim::exact(0);
         self.height.map_or(zero, |h| if self.held { h } else { h.join(zero) })
     }
 }
 
-/// What a group saved of the semantic nest.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Nest {
-    /// The modes, and the modes of the enclosing list, before the group.
     pub mode: Modes,
     pub list: Modes,
-    /// tex.web § 269; `None` where paths disagree.
     pub code: Option<u8>,
     /// Whether its end restores every mode. A math group `{…}` gives back only math.
     pub level: bool,
-    /// Which part of a `\discretionary` or `\mathchoice`, or `EQNO`.
     pub part: u8,
-    /// The box register a `\setbox` fills when the box ends, and whether
-    /// globally (tex.web § 1077 `box_end`).
     pub target: Option<BoxTarget>,
-    /// What `\raise` and relatives shift the box by (tex.web § 1073).
     pub shift: Dim,
-    /// How the box is packed (tex.web § 644).
     pub to: Packing,
-    /// What may have been put on the enclosing list ([`MATERIAL`], [`BOXED`]).
     pub material: u16,
-    /// The enclosing list's natural size, and whether the box joins it at its end (tex.web § 1076 `box_end`).
     pub natural: Option<Natural>,
     pub placed: bool,
-    /// How many characters the document had set when the group opened.
     pub from: u32,
-    /// How many box-use ranges existed when it opened: later ones are its own.
     pub carried: u32,
-    /// How many literals existed when it opened: later ones are in it.
     pub literals: u32,
-    /// How many whatsits waited for the shipout when it opened: the `\write`s after are in it.
     #[serde(default)]
     pub writes: u32,
-    /// An `\halign`'s rows, or a `\noalign` in one.
     pub align: Option<Align>,
-    /// How many conditionals were open when the group opened.
     pub conds: u32,
-    /// The enclosing list's `\prevgraf`, restored at its end (tex.web §§ 216, 1244).
     #[serde(default)]
     pub graf: Option<crate::engine::value::Num>,
     /// The looks at `natural` when the group opened ([`Looked`]).
     #[serde(default)]
     pub looks: Looks,
-    /// The direction of the box the group makes (LuaTeX), `None` where it is not known.
     #[serde(default)]
     pub direction: Option<i64>,
-    /// How many spaces waited for material on the enclosing lists ([`crate::analysis::machine::Machine::spaces_wait`]),
-    /// where the group opened a list of its own.
     #[serde(default)]
     pub spaces: Option<u32>,
 }
 
-/// A count of looks at the list's size, and of all at the list ([`crate::analysis::machine::Machine::list_looks`]), not part of what the group saved: any two compare equal.
+/// Counts looks at the list, not part of what the group saved: any two compare equal.
 #[derive(Clone, Copy, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Looks(pub u64, pub u64);
 
@@ -242,19 +193,12 @@ impl PartialEq for Looks {
     }
 }
 
-/// What an `\halign` or `\valign` keeps while its rows go onto the enclosing list
-/// (tex.web §§ 770, 799).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Align {
-    /// The `\tabskip` glue before the first column and after the last (§ 778).
     pub tabskip: Dim,
-    /// The widest cell, once a row ended (§ 801).
     pub widest: Option<Dim>,
-    /// A row has more than one column, whose widths are not followed.
     pub columns: bool,
-    /// The width, when every cell was set with its template (tex.web §§ 789-791) and is followed: its columns and the `\tabskip` glue between them, summed (§ 801).
     pub exact: Option<Dim>,
-    /// A `\valign` (§ 774): its cells are vertical lists and its rows columns, whose sizes are not followed.
     #[serde(default)]
     pub vertical: bool,
 }
@@ -277,7 +221,6 @@ impl Align {
     }
 }
 
-/// The register a box goes into that goes to `a` on one path and to `b` on the other: one of theirs, or none.
 pub fn join_targets(a: Option<BoxTarget>, b: Option<BoxTarget>) -> Option<BoxTarget> {
     if a == b {
         return a;
@@ -300,13 +243,11 @@ pub fn join_targets(a: Option<BoxTarget>, b: Option<BoxTarget>) -> Option<BoxTar
 }
 
 impl Nest {
-    /// What its end does: paths that differ in it run other code there.
     pub fn end(&self) -> GroupEnd {
         (self.code, self.part, self.target)
     }
 
     pub fn join(self, other: Nest) -> Nest {
-        // One path puts the box on the list and the other in a register: what the list then holds is not known.
         let apart = self.target.is_some() != other.target.is_some();
         Nest {
             mode: self.mode.union(other.mode),
@@ -331,14 +272,12 @@ impl Nest {
                 (Some(a), Some(b)) => Some(a.join(b)),
                 _ => None,
             },
-            // No record began at this count: the joined list counts as looked at.
             looks: Looks(u64::MAX, u64::MAX),
             direction: self.direction.filter(|_| self.direction == other.direction),
         }
     }
 }
 
-/// A length known only within an interval. `hpack` (tex.web § 649) and `vpack` (§ 668) sum the items. An item satex cannot follow widens the interval, never drops out.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Dim {
     pub lo: Scaled,
@@ -359,7 +298,7 @@ impl Dim {
         Dim::bounded(v, v)
     }
 
-    /// A sum past the word wraps, which is not modeled: any length then.
+    /// A sum past the word wraps, which is not modeled, so the result is any length.
     pub const fn bounded(lo: Scaled, hi: Scaled) -> Dim {
         if lo < Dim::ANY.lo || hi > Dim::ANY.hi || lo > hi { Dim::ANY } else { Dim { lo, hi } }
     }
@@ -368,7 +307,6 @@ impl Dim {
         Dim::bounded(lo, hi)
     }
 
-    /// The length itself, when the interval holds only one.
     pub fn known(self) -> Option<Scaled> {
         (self.lo == self.hi).then_some(self.lo)
     }
@@ -385,7 +323,6 @@ impl Dim {
         Dim::bounded(self.lo.saturating_sub(other.hi), self.hi.saturating_sub(other.lo))
     }
 
-    /// tex.web § 649: the largest height on the list.
     pub fn max(self, other: Dim) -> Dim {
         Dim::bounded(self.lo.max(other.lo), self.hi.max(other.hi))
     }
@@ -394,7 +331,6 @@ impl Dim {
         Dim::bounded(self.lo.min(other.lo), self.hi.max(other.hi))
     }
 
-    /// The length taken between `lo` and `hi` times.
     pub fn times(self, lo: u32, hi: u32) -> Dim {
         let (lo, hi) = (i128::from(lo), i128::from(hi));
         let ends =
@@ -406,13 +342,11 @@ impl Dim {
         }
     }
 
-    /// tex.web § 649: `hpack` starts height and depth at zero.
     pub fn at_least_zero(self) -> Dim {
         self.max(Dim::exact(0))
     }
 }
 
-/// The interline glue parameters (tex.web § 679).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub struct Interline {
     pub baseline: Dim,
@@ -421,7 +355,6 @@ pub struct Interline {
 }
 
 impl Interline {
-    /// tex.web § 679: the glue past a depth `d` and a height `h`: `\baselineskip`, or `d+\lineskip+h` where that is below `\lineskiplimit`.
     pub fn distance(self, d: Dim, h: Dim) -> Dim {
         let s = d.extended_by(h);
         let t = self.baseline.reduced_by(self.limit);
@@ -434,64 +367,45 @@ impl Interline {
     }
 }
 
-/// The lines a paragraph made at its forced breaks (tex.web §§ 813-890), as the vertical list `post_line_break` builds them, and the line being set.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Para {
-    /// How many lines, at least and at most.
     pub lines: (u32, u32),
     /// The lines' vertical list, as `vpack` sums it (tex.web § 668): length to the last box's baseline, and its depth. Its first height and `\prevdepth` are the paragraph's `first` and `prev_depth`.
     pub along: Dim,
     pub depth: Dim,
     /// Line parameters `line_break` reads at `\par`: they must not change before.
     pub shape: u64,
-    /// The lines are not followed.
     pub lost: bool,
-    /// A line before may not be `decent_fit` (tex.web § 817): `\adjdemerits` may favour another break.
     pub rough: bool,
-    /// Legal breakpoints (tex.web § 831) on the current line, or more.
     pub breakpoints: u32,
-    /// The vertical list's tail before the lines: `\parskip`, or empty.
     pub below: Last,
-    /// Glue came on the current line: later words may hyphenate (tex.web §§ 866, 894).
     pub glued: bool,
     /// Breakpoints the characters after that glue added: a box or rule right after them takes them back (tex.web § 899).
     #[serde(default)]
     pub hyph: u32,
-    /// The line may hold a break better than none: a negative penalty, or a negative or unknown infinite stretch (tex.web § 859).
     pub awkward: bool,
-    /// After a forced break, glue, kerns and penalties that follow are discarded (tex.web § 879).
     pub fresh: bool,
-    /// The current line's items, for the line breaker
-    /// ([`crate::engine::linebreak`]); `None` where not followed.
     pub items: Option<u32>,
-    /// The last line's fitness class (tex.web § 817).
     pub fit: u8,
     /// On an empty page, the `\topskip` the first box or line is topped up to (tex.web § 1001).
     pub top: Option<Dim>,
-    /// The recorded vertical list the lines go onto, `\parskip` on it
-    /// (tex.web § 1091); `None` where not followed.
     #[serde(default)]
     pub vlist: Option<u32>,
-    /// Its first line would be the box after the list's last forced break: none comes where it ends empty (§ 1096).
     #[serde(default)]
     pub led: bool,
-    /// A box or rule wider than the lines: that finding covers its overfull line.
     #[serde(default)]
     pub wide: bool,
-    /// What may follow the last line, which is then no tail (tex.web § 655).
     #[serde(default)]
     pub moved: Option<Last>,
     /// What its words are hyphenated by ([`Machine::hyph_state`]), read where it began (tex.web §§ 1091, 1200). `None`
     /// where that is not known or a word was set in another language: then each may break anywhere.
     #[serde(default)]
     pub language: Option<crate::engine::hyph::Language>,
-    /// `lines` as its last display ended: `items` are what follows it, a list of its own (tex.web § 1200).
     #[serde(default)]
     pub since: (u32, u32),
 }
 
 impl Para {
-    /// What the hyphenation of the word being set rests on.
     pub fn word(&self) -> (u32, bool, u32) {
         (self.breakpoints, self.glued, self.hyph)
     }
@@ -508,7 +422,6 @@ impl Para {
             lines: (self.lines.0.min(other.lines.0), self.lines.1.max(other.lines.1)),
             along: self.along.join(other.along),
             depth: self.depth.join(other.depth),
-            // That of the lines made.
             shape: if self.lines.1 == 0 && other.lines.1 > 0 { other.shape } else { self.shape },
             lost: self.lost || other.lost || (self.shape != other.shape && self.lines.1.min(other.lines.1) > 0),
             rough: self.rough || other.rough || self.lines != other.lines,
@@ -524,10 +437,8 @@ impl Para {
             wide: self.wide || other.wide,
             moved: Last::moved(self.moved, other.moved),
             language: self.language.filter(|_| self.language == other.language),
-            // No paragraph has so many lines.
             since: if self.since == other.since { self.since } else { (u32::MAX, 0) },
             fit: if self.fit == other.fit { self.fit } else { crate::engine::linebreak::UNFIT },
-            // One side not topped: the first box's own height or more.
             top: match (self.top, other.top) {
                 (None, None) => None,
                 (a, b) => {
@@ -540,7 +451,6 @@ impl Para {
 }
 
 impl Dim {
-    /// The length a stored [`Dim::value`] is; any length for another value.
     pub fn of(value: &Value) -> Dim {
         match value {
             Value::Dimen(d) => Dim::exact(*d),
@@ -562,8 +472,6 @@ impl Dim {
     }
 }
 
-/// tex.web § 644: a box is packed to its list's natural size, `to` a
-/// given size, or `spread` past the natural one.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Packing {
     Natural,
@@ -572,7 +480,6 @@ pub enum Packing {
 }
 
 impl Packing {
-    /// The size the box gets, from the list's natural size.
     pub fn size(self, natural: Dim) -> Dim {
         match self {
             Packing::Natural => natural,
@@ -582,46 +489,30 @@ impl Packing {
     }
 }
 
-/// An inline formula as TeX's hlist (tex.web §§ 760-767): pieces between the places it may break or stretch, with the spacing glue and penalties there. Glue in it is no breakpoint (§ 866), so a penalty 10000 goes before each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct MathSeg {
-    /// Where the current piece starts along the formula.
     pub start: crate::engine::value::Scaled,
-    /// The greatest height and depth of the pieces before.
     pub height: crate::engine::value::Scaled,
     pub depth: crate::engine::value::Scaled,
-    /// The last atom, a binary or relation one, whose penalty waits for what follows (§ 767).
     pub after: Option<u8>,
 }
 
-/// The natural size of the list being built, as `hpack` (tex.web § 649) and `vpack` (§ 668) find it, and the tail `\lastskip` and `\unskip` reach (§ 424, § 1105).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Natural {
-    /// The sum along the list: the width of a horizontal list, the height
-    /// of a vertical one (tex.web § 668 `x`).
     pub along: Dim,
-    /// The largest height on a horizontal list (tex.web § 649 `h`); unused on a vertical one.
     pub height: Dim,
-    /// The largest depth on a horizontal list, the depth the last box left
-    /// on a vertical one (tex.web § 668 `d`).
     pub depth: Dim,
-    /// The largest width of a vertical list's boxes (tex.web § 668 `w`); unused on a horizontal list.
     pub wide: Dim,
-    /// The first box's or rule's height on a vertical list, which `\vtop` takes (tex.web § 1087). Zero once anything else came first.
     pub first: First,
     /// Whether a vertical list holds a box or rule, so the next takes interline glue (tex.web § 679 `prev_depth`). On a paragraph: whether it may still be empty, so `\par` makes no line (§ 1096).
     pub prior: bool,
-    /// Whether `\boxmaxdepth` was set while building: `package` reads it before the group ends (tex.web § 1086).
     pub capped: bool,
     /// The tail, nearest item first: what `\lastskip` reads (tex.web § 424) and `\unskip` uncovers (§ 1105). `\sw@slant` in the LaTeX kernel reaches three deep.
     pub tail: [Last; TAIL],
-    /// What lies under the tail window, where known: alignment row items (tex.web § 799), glue at even places and cell boxes at odd ones; nothing below.
     pub below: Option<u16>,
-    /// The shape of the alignment row whose first items the list is ([`Row`]).
     pub row: Option<Sym>,
     /// Items the list holds at least: they leave only from its end (tex.web §§ 1080, 1105). Followed on internal vertical lists.
     pub held: u8,
-    /// Boxes and rules a vertical list holds at least, on the page since its last break ([`Machine::page_holds`]).
     #[serde(default)]
     pub boxes: u8,
     /// The font and character of the word being set that ligatures and kerns with the next, not yet counted (tex.web § 1034 `cur_l`).
@@ -629,89 +520,52 @@ pub struct Natural {
     /// A native word's advances and kerns so far, in font units, and whether loose glyphs went onto `along`: XeTeX rounds the word's width once, at its end (`native_word_node`).
     #[serde(default)]
     pub word: (i64, bool),
-    /// A horizontal list's space factor (tex.web § 212), where known.
     pub space_factor: Option<i64>,
-    /// Whether `tail[0]` is a ligature (tex.web § 143), where known: `\lastnodetype` tells them apart. Its letters go in [`crate::engine::linebreak::Kp::Box`]'s `lig`.
     pub ligature: Option<u32>,
-    /// The same of a character under the last item, which `\unskip` uncovers.
     pub covered: Option<u32>,
-    /// A `\noboundary` came: the word it ends, or the one it starts, meets
-    /// no boundary character (tex.web §§ 1030, 1038).
     pub no_boundary: bool,
-    /// For `tail`'s items on a vertical list: the item, then the height, depth and first height before it (tex.web § 668), so `\unskip`, `\unkern` or `\lastbox` restores them; with the three after it, which show nothing changed since. Glue, kerns and `\unvbox`ed items have them.
     pub undo: [Option<(Last, [Undo; 2])>; TAIL],
-    /// Boxes and rules that came onto the list through [`State::append_item`]: with the tail, whether it holds nothing else.
     pub solid: u8,
-    /// An internal vertical list whose tail is [`Last::Box`]: the one line
-    /// it holds, its width, height and depth, and the left margin kern
-    /// pdfTeX put at its start (`None`: not known).
     pub line: Option<Line>,
     /// The forced breaks (penalties of -10000 or less) on it or carried by its `\vadjust` material, in order, each with whether a box came before it. They follow the lines onto the main list (tex.web § 889) and fire the output routine (§ 1005). A LaTeX float brings two, a `\pagebreak` in the same line one more.
     pub forced: Breaks,
-    /// The glue of infinite shrink on it: that of its vertical list, on a horizontal list what `\vadjust` material
-    /// takes out of it, and that of its own horizontal list in a box.
     #[serde(default)]
     pub shrinks: [Shrinks; 2],
     /// In inline math: the last math character (family, font, char), whose
     /// italic correction and kern wait for the next (tex.web §§ 752, 755).
     /// `Some(None)`: not known.
     pub math_prev: Option<Option<(i64, u32, u32)>>,
-    /// In inline math: the class of the last atom, for the space before
-    /// the next (tex.web § 764). `Some(-1)`: not known.
     pub math_class: Option<i8>,
-    /// In inline math: the type `\mathord` … `\mathinner` gave the next
-    /// atom (tex.web § 1156).
     pub math_pending: Option<u8>,
     /// In inline math: the last atom is a binary one, which turns ordinary
     /// before a relation, closing, punctuation or the end (tex.web § 729):
     /// what its spacing would then take back. `Some(i64::MIN)`: not known.
     pub math_bin: Option<Scaled>,
-    /// In inline math: a `^` (`true`) or `_` came after that character,
-    /// whose script is the next character (tex.web § 1176).
     pub script: Option<bool>,
-    /// In inline math: the last atom is a box that a script after it sits on (tex.web § 756).
     pub math_box: Option<Nucleus>,
     /// In math: the code of the `\mathaccent` or `\radical` ([`RADICAL`]) whose nucleus comes
     /// next (tex.web §§ 1163, 1165);
     /// [`UNKNOWN_CODE`] where paths differ.
     #[serde(default)]
     pub accent: Option<u32>,
-    /// In math: the `\left` delimiter and the list's math size, which sizes both delimiters whatever styles the list sets (tex.web §§ 726, 762); [`UNKNOWN_CODE`] where paths differ.
     #[serde(default)]
     pub left: Option<(u32, u8)>,
-    /// In inline math: the list may hold a fraction (tex.web § 1181
-    /// `incompleat_noad`).
     pub fraction: bool,
-    /// In inline math: the numerator of the fraction in a group, its size, the fraction's style (and if display), and
-    /// whether a rule parts it (`\over`) or none (`\atop`) (tex.web §§ 743-748).
     pub numerator: Option<([Scaled; 3], bool, (u8, bool))>,
-    /// In inline math: the characters the list holds since it began, replayed in another
-    /// style for a fraction's parts.
     pub atoms: Atoms,
-    /// In inline math: the style the list is set in, twice its size (0 text,
-    /// 1 script, 2 scriptscript) plus one where cramped (tex.web § 688).
     pub style: u8,
-    /// In math: the style is display style (tex.web § 688): the steps whose
-    /// size differs from text style lose the size where they are not modelled.
     #[serde(default)]
     pub display: bool,
-    /// In display math: the `\eqno` (`false`) or `\leqno` box's width, height and depth (tex.web
-    /// § 1194).
     #[serde(default)]
     pub eqno: Option<(bool, [Dim; 3])>,
-    /// In inline math: the script just set, which a script of the other
-    /// kind after it joins (tex.web § 759).
     pub scripted: Option<Scripted>,
     /// In inline math: the formula is no rigid box to the line breaker if
     /// this is not zero. A binary or relation atom came, after which it may
     /// break (tex.web § 761), or glue that may stretch or shrink: how many
     /// of them at most, `u32::MAX` where that is not known.
     pub math_breaks: u32,
-    /// In inline math: the formula's pieces so far, which its own `para.items`
-    /// records for the line breaker; `None` where not followed.
     #[serde(default)]
     pub math_seg: Option<MathSeg>,
-    /// A paragraph's lines so far (tex.web § 815).
     pub para: Para,
     /// A vertical list's `\prevdepth` (tex.web § 219), `None` at
     /// `ignore_depth`; on a paragraph, that of the list it goes onto.
@@ -726,7 +580,6 @@ pub struct Atoms {
     pub len: u8,
 }
 
-/// Characters an [`Atoms`] keeps.
 pub const ATOMS: usize = 8;
 
 impl Atoms {
@@ -741,7 +594,6 @@ impl Atoms {
         }
     }
 
-    /// The last character becomes `ch`, its ligature with the one after it (tex.web § 753).
     pub fn ligature(&mut self, ch: u32) {
         match (usize::from(self.len).checked_sub(1).filter(|i| *i < ATOMS), u16::try_from(ch)) {
             (Some(i), Ok(ch)) if ch < 256 => self.codes[i] = self.codes[i] & 0xff00 | ch,
@@ -754,8 +606,6 @@ impl Atoms {
     }
 }
 
-/// A script placed after its nucleus: the script box, and the list as it
-/// was before and after.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Scripted {
     pub sup: bool,
@@ -766,8 +616,6 @@ pub struct Scripted {
     pub boxed: Option<Nucleus>,
 }
 
-/// A box nucleus (tex.web § 756): its height and depth in the list. An operator's (§ 749) also
-/// keeps its italic correction, its width and the list's size before it, for limits (§ 750).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Nucleus {
     pub height: Scaled,
@@ -775,7 +623,6 @@ pub struct Nucleus {
     pub op: Option<Op>,
 }
 
-/// An operator nucleus ([`Nucleus`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Op {
     pub italic: Scaled,
@@ -785,27 +632,22 @@ pub struct Op {
 }
 
 impl Nucleus {
-    /// `make_scripts` hpacks the nucleus from zero (tex.web § 756).
     pub fn plain(height: Scaled, depth: Scaled) -> Nucleus {
         Nucleus { height: height.max(0), depth: depth.max(0), op: None }
     }
 }
 
-/// tex.web § 100 `half`.
 pub fn half(x: Scaled) -> Scaled {
     if x % 2 != 0 { (x + 1).div_euclid(2) } else { x / 2 }
 }
 
-/// A math code paths joined with different values: the construct waiting on it loses its size.
 pub const UNKNOWN_CODE: u32 = u32::MAX;
 
 impl Natural {
-    /// A new list's: nothing on it, space factor 1000 (tex.web §§ 775, 1083).
     pub fn started() -> Self {
         Natural { space_factor: Some(1000), tail: [Last::Empty; TAIL], ..Natural::default() }
     }
 
-    /// The formula's pieces are not followed: its size is the whole's again.
     pub fn math_lost(&mut self) {
         if let Some(seg) = self.math_seg.take() {
             self.height = self.height.max(Dim::exact(seg.height));
@@ -813,7 +655,6 @@ impl Natural {
         }
     }
 
-    /// The forced breaks of a vertical list, with the box after the last one. `follow`: breaks came before the list.
     pub fn list_breaks(&self, follow: bool) -> Breaks {
         let mut breaks = self.forced;
         if follow || !breaks.is_empty() {
@@ -822,7 +663,6 @@ impl Natural {
         breaks
     }
 
-    /// Adjust material's breaks go behind the box that came last (§§ 655, 796, 889). What the list ends in is not known.
     pub fn breaks_follow(&mut self, breaks: &Breaks) {
         if breaks.is_empty() {
             return;
@@ -832,9 +672,7 @@ impl Natural {
         self.pushed(Last::unknown(breaks.end_boxed()));
     }
 
-    /// Whether a box or rule came onto the list after its last forced break, `None` where the tail does not show it.
     pub fn boxed_since_break(&self) -> Option<bool> {
-        // An item that may be a forced break itself may have taken a box before it.
         let (mut none, mut some) = (Some(false), Some(true));
         for last in &self.tail {
             let reads = last.reads();
@@ -852,8 +690,7 @@ impl Natural {
         None
     }
 
-    /// A list whose size satex lost but whose tail it still follows is not
-    /// the same as one it never followed: every length widens.
+    /// A list whose tail is still followed differs from one never followed, so every length widens.
     pub fn any() -> Natural {
         Natural {
             along: Dim::ANY,
@@ -875,8 +712,6 @@ impl Natural {
         self.prev_depth.filter(|d| d.hi > crate::engine::builtins::IGNORE_DEPTH)
     }
 
-    /// tex.web § 679 `append_to_vlist`: the interline glue above a box of
-    /// height `h`, none after `ignore_depth` (`None`).
     pub fn interline_glue(&self, h: Dim, skips: Option<Interline>) -> Dim {
         match (self.above(), skips) {
             (None, _) => Dim::exact(0),
@@ -885,7 +720,6 @@ impl Natural {
         }
     }
 
-    /// tex.web § 679: the interline glue node `spec` that comes before a box of height `h`.
     pub fn push_interline(&mut self, h: Dim, spec: Option<crate::engine::value::Glue>, skips: Option<Interline>) {
         let Some(d) = self.above() else { return };
         let width = spec.map_or_else(|| self.interline_glue(h, skips), |g| Dim::exact(g.width));
@@ -893,8 +727,6 @@ impl Natural {
         if d.lo > crate::engine::builtins::IGNORE_DEPTH { self.pushed(glue) } else { self.perhaps(glue) }
     }
 
-    /// `count` lines of height `h` and depth `d` go onto the vertical list
-    /// a paragraph keeps in `para` (tex.web § 890).
     pub fn stack_lines(&mut self, (lo, hi): (u32, u32), h: Dim, d: Dim, skips: Interline) {
         let glue = self.interline_glue(h, Some(skips));
         let top = self.topped(h);
@@ -909,8 +741,6 @@ impl Natural {
         self.prev_depth = Some(d);
     }
 
-    /// tex.web § 1001: the page's first box takes `\topskip` glue, which
-    /// tops its height `h` up to the `\topskip` width.
     pub fn topped(&mut self, h: Dim) -> Dim {
         match self.para.top.take() {
             Some(top) if !self.first.may_be() => h.max(top),
@@ -919,7 +749,6 @@ impl Natural {
         }
     }
 
-    /// An item went onto the list.
     pub fn pushed(&mut self, item: Last) {
         self.undo.copy_within(..TAIL - 1, 1);
         self.undo[0] = None;
@@ -930,8 +759,6 @@ impl Natural {
             _ => None,
         };
         self.tail.copy_within(..TAIL - 1, 1);
-        // A lone box followed by an item is no longer the list's size (a
-        // forced break starts a new line): taken away, it is some box.
         if self.tail[1] == Last::Box {
             self.tail[1] = Last::Other;
         }
@@ -960,20 +787,16 @@ impl Natural {
             space_factor: None,
             prev_depth: None,
             para: Para::default(),
-            // Which character only `\/` asks, with a look at all of the list.
             tail: n.tail.map(|l| if matches!(l, Last::Char(_)) { Last::Char(None) } else { l }),
             ligature: n.ligature.map(|l| u32::from(l != 0)),
             covered: n.covered.map(|l| u32::from(l != 0)),
             ..*n
         };
-        // Copies are large: most lists that differ do so here.
         (self.pending, self.tail.map(|l| std::mem::discriminant(&l)))
             == (other.pending, other.tail.map(|l| std::mem::discriminant(&l)))
             && end(self) == end(other)
     }
 
-    /// An item came off the list. What it uncovers past the window comes
-    /// from [`Natural::below`], else is not followed.
     pub fn popped(&mut self) {
         self.undo.copy_within(1.., 0);
         self.undo[TAIL - 1] = None;
@@ -990,16 +813,12 @@ impl Natural {
         self.held = self.held.saturating_sub(1);
     }
 
-    /// What the list was before its last item came, where that is followed.
     pub fn undone(&self) -> Option<Undo> {
         let (item, [before, after]) = self.undo[0]?;
         (item == self.tail[0] && !matches!(item, Last::Unknown(_)) && after == (self.along, self.depth, self.first))
             .then_some(before)
     }
 
-    /// tex.web § 1110: the recorded list `items` came onto this vertical list, which was
-    /// `base` before. Its last items are the tail, over the tail the list had; each has
-    /// the list's size before and after it (§ 668) where they add up to the size now.
     pub fn unpacked(&mut self, base: &Natural, items: &[crate::engine::linebreak::Kp]) {
         use crate::engine::linebreak::Kp;
         let mut states = vec![(base.along, base.depth, base.first)];
@@ -1015,7 +834,6 @@ impl Natural {
         }
         let sums = states[items.len()] == (self.along, self.depth, self.first);
         let own = self.tail;
-        // What is folded says nothing of its last items ([`crate::engine::linebreak::fold_page`]).
         let folded = |k: &Kp| matches!(k, Kp::Box { kind: crate::engine::linebreak::Kind::Lines, .. });
         let shown = items.iter().rev().take_while(|k| !folded(k)).count();
         for (k, &mine) in own.iter().enumerate() {
@@ -1023,7 +841,6 @@ impl Natural {
                 self.undo[k..].fill(None);
                 break;
             }
-            // Past the list's first item: what was there before.
             let Some(at) = items.len().checked_sub(k + 1) else {
                 self.tail[k..].copy_from_slice(&base.tail[..TAIL - k]);
                 self.undo[k..].copy_from_slice(&base.undo[..TAIL - k]);
@@ -1047,7 +864,6 @@ impl Natural {
         }
     }
 
-    /// The list is empty again.
     pub fn emptied(&mut self) {
         self.tail = [Last::Empty; TAIL];
         (self.held, self.boxes) = (0, 0);
@@ -1055,8 +871,6 @@ impl Natural {
         self.row = None;
     }
 
-    /// An alignment row came onto the empty list: tabskip glue first and
-    /// last, a cell box between each two (tex.web § 799).
     pub fn unpacked_row(&mut self, Row { cols, shape }: Row) {
         self.emptied();
         self.below = Some(0);
@@ -1067,7 +881,6 @@ impl Natural {
         self.row = shape;
     }
 
-    /// The columns of the rows in the window may be wider than when these ended.
     pub fn unshape_rows(&mut self) {
         for item in &mut self.tail {
             if let Last::HBox(Some(row)) = item {
@@ -1076,9 +889,6 @@ impl Natural {
         }
     }
 
-    /// How many items the list has where they are the first of an alignment
-    /// row, tabskip glue and cells in turn (what `\unskip` and `\lastbox`
-    /// leave of it).
     pub fn row_items(&self) -> Option<u16> {
         let shown = self.tail.iter().take_while(|l| **l != Last::Empty).count();
         let total = self.below?.checked_add(u16::try_from(shown).ok()?)?;
@@ -1087,14 +897,10 @@ impl Natural {
         fits.then_some(total)
     }
 
-    /// The alignment row the list is, glue first and last, down to its
-    /// first glue alone.
     pub fn as_row(&self) -> Option<Row> {
         self.row_items().filter(|n| n % 2 == 1).map(|n| Row { cols: n / 2, shape: self.row })
     }
 
-    /// An item that may or may not have been appended: the tail is the one
-    /// or the other.
     pub fn perhaps(&mut self, item: Last) {
         self.row = None;
         if self.tail[TAIL - 1] != Last::Empty {
@@ -1109,25 +915,18 @@ impl Natural {
         (self.ligature, self.covered) = (None, None);
     }
 
-    /// tex.web § 651, § 669: glue and kerns add their size along the list.
-    /// A vertical list first settles the depth the last box left.
     pub fn advance(&mut self, horizontal: bool, by: Dim) {
         if horizontal {
-            // tex.web § 879: discarded after a forced break.
             if !self.para.fresh {
                 self.along = self.along.extended_by(by);
             }
         } else {
             self.along = self.along.extended_by(self.depth).extended_by(by);
             self.depth = Dim::exact(0);
-            // tex.web § 1087: only a box or rule first gives `\vtop` its
-            // height.
             self.first.take(Dim::exact(0));
         }
     }
 
-    /// tex.web § 651, § 668: a box or rule of the given size.  A `None`
-    /// length is running (§ 463 `null_flag`), which no maximum takes.
     pub fn boxed(&mut self, horizontal: bool, [w, h, d]: [Option<Dim>; 3], skips: Option<Interline>) {
         if horizontal {
             self.along = self.along.extended_by(w.unwrap_or(Dim::ANY));
@@ -1137,9 +936,7 @@ impl Natural {
             if let Some(d) = d {
                 self.depth = self.depth.max(d);
             }
-            // tex.web § 1056, § 1060: a box or rule sets the space factor.
             self.space_factor = Some(1000);
-            // A paragraph holding a box, rule or character makes a line.
             self.prior = false;
             self.para.fresh = false;
         } else {
@@ -1158,27 +955,19 @@ impl Natural {
         }
     }
 
-    /// A character, box or rule whose size satex does not know: every
-    /// length it could have added widens, so the size is never
-    /// under-approximated.
     pub fn widen(&mut self, horizontal: bool) {
         let (prior, boxes) = (self.prior, self.boxes);
         self.boxed(horizontal, [Some(Dim::ANY); 3], None);
         self.boxes = boxes;
-        // What was not followed may be nothing: a paragraph may still be
-        // empty.
         if horizontal {
             self.prior = prior;
         }
     }
 
-    /// A character on a horizontal list (tex.web § 651 `char_node`).  The
-    /// space factor is the reader's, not a box's.
     pub fn character(&mut self, box_: [Dim; 3]) {
         let sf = self.space_factor;
         self.boxed(true, box_.map(Some), None);
         self.space_factor = sf;
-        // tex.web § 894: a word after glue may be hyphenated anywhere.
         if self.para.glued {
             self.para.breakpoints = self.para.breakpoints.saturating_add(1);
             self.para.hyph = self.para.hyph.saturating_add(1);
@@ -1213,9 +1002,6 @@ impl Natural {
             && !self.para.awkward
     }
 
-    /// The last item of a paragraph goes (tex.web §§ 816, 1105): the
-    /// breakpoint it was is gone. Glue was one after a node that is not
-    /// discardable (§ 868), a penalty when below 10000 (§ 859).
     pub fn drop_break(&mut self) {
         let was = match self.tail[0] {
             Last::Glue(..) => {
@@ -1231,7 +1017,6 @@ impl Natural {
     }
 
     pub fn join(mut self, mut other: Natural) -> Natural {
-        // Pieces that differ are not followed: each side's size is its whole formula's.
         if self.math_seg != other.math_seg || self.para.items != other.para.items {
             self.math_lost();
             other.math_lost();
@@ -1268,14 +1053,12 @@ impl Natural {
             atoms: if self.atoms == other.atoms { self.atoms } else { Atoms { len: u8::MAX, ..self.atoms } },
             style: self.style.max(other.style),
             display: self.display || other.display,
-            // A path without a number joins as one of no size (§ 1199 hpacks the box from zero).
             eqno: match (self.eqno, other.eqno) {
                 (a, b) if a == b => a,
                 (Some((l, a)), Some((r, b))) if l == r => Some((l, std::array::from_fn(|k| a[k].join(b[k])))),
                 (Some((l, a)), None) | (None, Some((l, a))) => Some((l, a.map(|x| x.join(Dim::exact(0))))),
                 _ => Some((false, [Dim::ANY; 3])),
             },
-            // A script that comes next sits on one of two nuclei: it finds this one, which takes none.
             scripted: match (self.scripted == other.scripted, self.math_box == other.math_box) {
                 (true, true) => self.scripted,
                 _ => Some(Scripted {
@@ -1297,8 +1080,6 @@ impl Natural {
             prev_depth: join_prev(self.prev_depth, other.prev_depth),
             undo: if self.undo == other.undo { self.undo } else { [None; TAIL] },
         };
-        // A character not yet counted differs between the paths: its own
-        // size is not known, so the lengths it would add widen.
         if self.pending != other.pending
             || self.word != other.word
             || self.style != other.style
@@ -1314,7 +1095,6 @@ impl Natural {
     }
 }
 
-/// Two `\prevdepth`s: `ignore_depth` and a depth join as any length.
 pub fn join_prev(a: Option<Dim>, b: Option<Dim>) -> Option<Dim> {
     match (a, b) {
         (None, None) => None,
@@ -1323,8 +1103,6 @@ pub fn join_prev(a: Option<Dim>, b: Option<Dim>) -> Option<Dim> {
     }
 }
 
-/// How many glues of infinite shrink there are, at least and at most. TeX meets each but once: an error in a paragraph
-/// (tex.web § 826), on the page (§ 1004) and in a box being split (§ 976).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Shrinks {
     pub lo: u8,
@@ -1343,13 +1121,11 @@ impl Shrinks {
         Shrinks { lo: n, hi: n }
     }
 
-    /// Those of a recorded list.
     pub fn on(items: &[crate::engine::linebreak::Kp]) -> Shrinks {
         use crate::engine::linebreak::Kp;
         Self::count(items.iter().filter(|k| matches!(k, Kp::Glue { sh, sho, .. } if *sho > 0 && *sh != 0)).count())
     }
 
-    /// Any of them may not be there.
     pub fn perhaps(self) -> Shrinks {
         Shrinks { lo: 0, ..self }
     }
@@ -1362,7 +1138,6 @@ impl Shrinks {
         Shrinks { lo: self.lo.saturating_add(other.lo), hi: self.hi.saturating_add(other.hi) }
     }
 
-    /// Without the item `last`, which left the list.
     pub fn without(self, last: Last) -> Shrinks {
         let gone = match last {
             Last::Glue(_, Some(g), _) => Shrinks::count(usize::from(lists::infinite_shrink(&g))),
@@ -1377,7 +1152,6 @@ impl Shrinks {
         Value::from_num(Quantity::Int, Num::range(self.lo.into(), self.hi.into()))
     }
 
-    /// What [`Self::value`] stored, joined values too.
     pub fn stored(value: &Value) -> Option<Shrinks> {
         let (_, n) = value.num()?;
         let byte = |v: i64| v.clamp(0, u8::MAX.into()) as u8;
@@ -1388,82 +1162,48 @@ impl Shrinks {
 /// How far back `\unskip` and relatives are followed.
 pub const TAIL: usize = 4;
 
-/// etex.ch: the `\lastnodetype` of a rule.
 pub const RULE: i8 = 3;
 
 pub const DISC: i8 = 8;
 
-/// The last item of a list, as far as `\lastskip`, `\lastkern` and
-/// `\lastpenalty` tell items apart.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Last {
-    /// None, or one that is neither glue, a kern, a penalty nor a
-    /// character.
     #[default]
     Other,
-    /// A character or ligature node, by the font and character `\/` takes
-    /// its italic correction from (tex.web § 1113); `None` where that is
-    /// not known.
     Char(Option<(u32, u32)>),
-    /// Glue by its natural width and its specification, each an interval
-    /// per component (no specification where `\lastskip` does not read it),
-    /// and whether it is `mu_glue`, which `\lastskip` reads in mu (§ 424).
     Glue(Dim, Option<GlueHull>, bool),
     Kern(Scaled),
     Penalty(i64),
-    /// Nothing at all: the list is empty.
     Empty,
-    /// An hbox that is the list's only item and its whole size: the indent
-    /// box of a paragraph (tex.web § 1091), or one appended to an empty
-    /// list.
     Box,
-    /// An hbox of unknown size, or an alignment row (tex.web § 799), unset
-    /// while its alignment is open.
     HBox(Option<Row>),
-    /// A vbox, which `\lastbox` takes back (tex.web § 1080).
     VBox,
-    /// A node only `\lastnodetype` tells apart, by its type (etex.ch):
-    /// 4 an insertion, 6 an adjust, 8 a discretionary, 9 a whatsit (tex.web
-    /// § 1341), 10 a math node, 15 a noad.
     Node(i8),
-    /// Not known which item, only what the `\last…` commands may read.
     Unknown(Reads),
 }
 
-/// Marks, insertions or boxes may follow the line, row or box: `\lastskip` and its like read zero.
 pub const NODES: i64 = 1;
 
-/// The material of a `\vadjust` may, and end in a penalty (a float's).
 pub const PENALTIES: i64 = 2;
 
-/// It may end in anything.
 pub const ANYTHING: i64 = 3;
 
-/// An alignment row, or what is left of it from its start.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Row {
     pub cols: u16,
-    /// The sizes of the whole row where all are known, as a name ([`ROW`]): its width,
-    /// height and depth, then each column's width.
     pub shape: Option<Sym>,
 }
 
-/// What `\lastskip`, `\lastkern` and `\lastpenalty` may read off a tail
-/// of several possible items (tex.web § 424): an interval each, `None`
-/// for any.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Reads {
     pub skip: Option<GlueHull>,
-    /// `skip` is in mu.
     pub mu: bool,
     pub kern: Option<Dim>,
     pub penalty: Option<crate::engine::value::Num>,
-    /// Whether the item is a box or rule (§ 1000), `None` where it may be.
     pub boxed: Option<bool>,
 }
 
 impl Row {
-    /// As a box register's slot keeps it.
     pub fn value(self) -> Value {
         match (self.shape, char::from_u32(self.cols.into())) {
             (Some(shape), Some(cols)) => {
@@ -1489,21 +1229,15 @@ impl Row {
 }
 
 impl Last {
-    /// Any item at all.
     pub const UNKNOWN: Last = Last::unknown(None);
 
-    /// An item only known to be a box or rule or not.
     pub const fn unknown(boxed: Option<bool>) -> Last {
         Last::Unknown(Reads { skip: None, mu: false, kern: None, penalty: None, boxed })
     }
 
-    /// The tail where two paths, or an item that may not have been
-    /// appended, leave different ones: of different kinds, what each
-    /// `\last…` reads is joined.
     pub fn merge(self, other: Last) -> Last {
         match (self, other) {
             _ if self == other => self,
-            // `Other` may be a box, which `\lastbox` takes: never a character.
             (Last::Char(_), Last::Char(_)) => Last::Char(None),
             (Last::HBox(_), Last::HBox(_)) => Last::HBox(None),
             (Last::Glue(w, p, a), Last::Glue(v, q, b)) => {
@@ -1522,17 +1256,14 @@ impl Last {
         }
     }
 
-    /// The tail this box leaves where `moved` ([`Para::moved`]) may follow it.
     pub fn followed_by(self, moved: Option<Last>) -> Last {
         moved.map_or(self, |last| Last::Other.merge(last))
     }
 
-    /// The end of either of two pieces of moved material.
     pub fn moved(a: Option<Last>, b: Option<Last>) -> Option<Last> {
         a.zip(b).map(|(a, b)| a.merge(b)).or(a).or(b)
     }
 
-    /// What a cell's code ([`Last::adjusted`]) says of the material moved out of it.
     pub fn of_moved(code: i64) -> Option<Last> {
         match code {
             0 => None,
@@ -1542,7 +1273,6 @@ impl Last {
         }
     }
 
-    /// The last item of `\vadjust` material, behind its line: a node only its size is read of is any other.
     pub fn behind_line(self) -> Last {
         match self.adjusted() {
             NODES => Last::Other,
@@ -1550,7 +1280,6 @@ impl Last {
         }
     }
 
-    /// What of `\vadjust` material with this tail follows the line.
     pub fn adjusted(self) -> i64 {
         match self {
             Last::Glue(..) | Last::Kern(_) | Last::Unknown(_) => ANYTHING,
@@ -1559,8 +1288,6 @@ impl Last {
         }
     }
 
-    /// A glue, kern or penalty (what `\unskip` and its like take off, tex.web § 1105) as a
-    /// box register's slot keeps it.
     pub fn discardable(self) -> Option<Value> {
         match self {
             Last::Glue(_, Some(g), mu) => Some(g.value(mu)).filter(|v| !matches!(v, Value::Unknown)),
@@ -1570,7 +1297,6 @@ impl Last {
         }
     }
 
-    /// The item [`Last::discardable`] stored.
     pub fn stored(value: Value) -> Option<Last> {
         use crate::engine::value::Quantity;
         match value {
@@ -1584,8 +1310,6 @@ impl Last {
         }
     }
 
-    /// What `\lastskip`, `\lastkern` and `\lastpenalty` read off it: zero
-    /// unless it is of that kind (tex.web § 424).
     pub fn reads(self) -> Reads {
         let zero = Reads {
             skip: Some(GlueHull::exact(&crate::engine::value::Glue::default())),
@@ -1606,14 +1330,10 @@ impl Last {
         }
     }
 
-    /// The item at place `k` from the start of an alignment row: tabskip
-    /// glue at even places, a cell box at odd ones (tex.web § 799).
     pub fn row_item(k: u16) -> Last {
         if k % 2 == 1 { Last::HBox(None) } else { Last::Glue(Dim::ANY, None, false) }
     }
 
-    /// Whether it may stand in an alignment row: `Some(true)` a cell box,
-    /// `Some(false)` glue.
     pub fn kind(self) -> Option<bool> {
         match self {
             Last::HBox(None) => Some(true),
@@ -1624,7 +1344,6 @@ impl Last {
 }
 
 impl Reads {
-    /// What the `\last…` command of `removed`'s kind reads.
     pub fn value(self, removed: Removed) -> Option<Value> {
         use crate::engine::value::{Num, Quantity};
         let value = match removed {
@@ -1636,20 +1355,12 @@ impl Reads {
     }
 }
 
-/// A line of a paragraph as a box on a vertical list (tex.web § 889):
-/// width, height, depth, the left margin kern pdfTeX put first in it, and
-/// the natural width of its list, which `\unhbox` adds (`None`: not known).
-/// Height and depth are intervals: a line of material satex did not follow
-/// is still one box.
 pub type Line = (Scaled, Dim, Dim, Option<Scaled>, Option<Scaled>);
 
-/// A list holds an item.
 pub const MATERIAL: u16 = 1;
 
-/// A list may hold a box or a rule, which the page builder counts (§ 1000).
 pub const BOXED: u16 = 2;
 
-/// Which item `\unskip`, `\unkern` or `\unpenalty` takes away.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Removed {
     Glue,
@@ -1657,17 +1368,12 @@ pub enum Removed {
     Penalty,
 }
 
-/// An item appended to the current list, by what it adds to its size.
 pub enum Item {
     /// Nothing, or a whatsit, mark or insertion (tex.web §§ 655, 669). Which is not told apart, so a later `\unskip` leaves it as it was.
     Zero,
-    /// A node of no size and this `\lastnodetype` (etex.ch), surely the new
-    /// tail: an insertion (4), an adjust (6), a whatsit (9, tex.web
-    /// § 1341), an LR math node (10).
     Node(i8),
     Penalty(Option<i64>),
     Kern(Option<Scaled>),
-    /// Glue by its natural width and its specification, as [`Last::Glue`].
     Glue(Dim, Option<GlueHull>),
     /// A rule: each of its three lengths, `None` where running (tex.web
     /// § 463), `Some(None)` where satex does not know it.
@@ -1678,29 +1384,22 @@ pub enum Item {
     },
     Box([Dim; 3]),
     Unknown,
-    /// A mark, recorded on a vertical list; `None`: its class not known.
     Mark(Option<crate::engine::linebreak::Kp>),
 }
 
 impl Item {
-    /// Glue whose width and specification are each known or not.
     pub fn glue(width: Option<Scaled>, spec: Option<crate::engine::value::Glue>) -> Item {
         Item::Glue(width.map_or(Dim::ANY, Dim::exact), spec.map(|g| GlueHull::exact(&g)))
     }
 }
 
-/// Two paths' natural sizes: each length joined, so a size that differs
-/// widens rather than being dropped. A formula in which other things wait for the next atom has no known size.
 pub fn join_natural(a: Option<Natural>, b: Option<Natural>) -> Option<Natural> {
     let waits = |n: &Natural| (n.script, n.math_pending, n.numerator);
     a.zip(b).filter(|(a, b)| waits(a) == waits(b)).map(|(a, b)| a.join(b))
 }
 
-/// How many runs of forced breaks a list keeps apart ([`Breaks`]).
 pub const FORCED: usize = 7;
 
-/// The forced breaks (penalties of -10000 or less) of a vertical list, or that `\vadjust` material carries out of a
-/// paragraph, row or box, in order. The page builder decides whether one finds the page empty (tex.web § 1000).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Breaks([Option<Forced>; FORCED]);
 
@@ -1718,14 +1417,10 @@ pub struct Forced {
     pub way: Way,
 }
 
-/// Where a list may have ended in one of several ways (paths joined, [`Breaks::join`]): which of them the run is part
-/// of. A way with no run has no breaks.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Way {
     pub index: u8,
-    /// How many ways there are, 0 for a run on every one.
     pub of: u8,
-    /// The first run of its group of ways.
     pub first: bool,
 }
 
@@ -1733,7 +1428,6 @@ impl Way {
     pub const NONE: Way = Way { index: 0, of: 0, first: false };
 }
 
-/// Whether `way` may be all of `part` and no more.
 pub fn covers(way: &[Forced], part: &[Forced]) -> bool {
     if let [any] = way
         && any.may == May::BePart
@@ -1748,44 +1442,35 @@ pub fn covers(way: &[Forced], part: &[Forced]) -> bool {
     }) && rest.next().is_none()
 }
 
-/// Whether a run of forced breaks is there.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum May {
     #[default]
     Is,
-    /// Not on every path, or its penalty may force nothing.
     Be,
-    /// Any part of it: each break, the box before each, and one after the last.
     BePart,
 }
 
 impl Forced {
-    /// A box after a break, as a penalty of 10000 that forces nothing.
     pub const BOX: Forced = Forced::one((Some(INF_PENALTY as i32), true));
 
-    /// Any number of breaks.
     pub const ANY: Forced = Forced::up_to(u16::MAX);
 
     pub const fn one(x: (Option<i32>, bool)) -> Forced {
         Forced { unit: [x; 2], two: false, reps: 1, half: false, may: May::Is, way: Way::NONE }
     }
 
-    /// At most `reps` breaks, nothing known of them.
     pub const fn up_to(reps: u16) -> Forced {
         Forced { unit: [(None, true); 2], two: false, reps, half: false, may: May::BePart, way: Way::NONE }
     }
 
-    /// Any part of `self` and `before`.
     pub fn or_less(self, before: Forced) -> Forced {
         Forced::up_to(u16::try_from(self.count() + before.count()).unwrap_or(u16::MAX))
     }
 
-    /// Whether it is the box after a break, and no break.
     pub fn is_box(self) -> bool {
         self.unit[0] == Forced::BOX.unit[0]
     }
 
-    /// Appends `x` when it continues the run.
     pub fn take(&mut self, x: (Option<i32>, bool)) -> bool {
         match (self.two, self.half) {
             _ if self.may != May::Is || self.way.of > 0 || self.is_box() || self.reps == u16::MAX => return false,
@@ -1802,7 +1487,6 @@ impl Forced {
         (1 + usize::from(self.two)) * usize::from(self.reps) + usize::from(self.half)
     }
 
-    /// The breaks in order.
     pub fn breaks(self) -> impl Iterator<Item = (Option<i32>, bool)> {
         (0..self.count()).map(move |k| self.unit[k % (1 + usize::from(self.two))])
     }
@@ -1813,7 +1497,6 @@ impl Breaks {
         self.0[0].is_none()
     }
 
-    /// Whether some of them may not be there.
     pub fn unsure(&self) -> bool {
         self.runs().any(|run| run.may != May::Is)
     }
@@ -1826,14 +1509,12 @@ impl Breaks {
         self.0.iter().rposition(Option::is_some)
     }
 
-    /// Nothing known of them.
     pub fn any() -> Breaks {
         let mut breaks = Breaks::default();
         breaks.push(Forced::ANY);
         breaks
     }
 
-    /// What a `\vsplit` may leave of them (§ 977).
     pub fn rest(&self) -> Breaks {
         let mut breaks = Breaks::default();
         match self.runs().fold(0, |k: usize, run| k.saturating_add(run.count())) {
@@ -1843,7 +1524,6 @@ impl Breaks {
         breaks
     }
 
-    /// Those of a recorded list, with the box after the last one.
     pub fn of_list(items: &[crate::engine::linebreak::Kp]) -> Breaks {
         use crate::engine::linebreak::Kp;
         let (mut breaks, mut boxed) = (Breaks::default(), false);
@@ -1862,7 +1542,6 @@ impl Breaks {
         breaks
     }
 
-    /// Whether a box came after the last break.
     pub fn end_boxed(&self) -> Option<bool> {
         match self.runs().last() {
             Some(Forced::BOX) => Some(true),
@@ -1871,7 +1550,6 @@ impl Breaks {
         }
     }
 
-    /// Past [`FORCED`] runs, the last ones are as many breaks that may be there. Any number takes in all that follow.
     pub fn push(&mut self, run: Forced) {
         let i = self.last().map_or(0, |i| i + 1);
         match self.last().and_then(|i| self.0[i]) {
@@ -1883,7 +1561,6 @@ impl Breaks {
         }
     }
 
-    /// A forced break, `boxed` where a box came before it. Repeats share a run.
     pub fn force(&mut self, penalty: Option<i32>, boxed: Option<bool>) {
         let mut boxed = boxed.unwrap_or_else(|| {
             self.box_here(None);
@@ -1898,13 +1575,11 @@ impl Breaks {
         }
     }
 
-    /// A penalty not known, which may force a break. The box before it is there either way.
     pub fn may_force(&mut self, boxed: Option<bool>) {
         self.box_here(boxed);
         self.push(Forced { may: May::Be, ..Forced::one((None, false)) });
     }
 
-    /// Whether a box stands after the last break.
     pub fn box_here(&mut self, boxed: Option<bool>) {
         match (boxed, self.last().and_then(|i| self.0[i])) {
             (Some(false), _) | (_, Some(Forced::BOX)) => {}
@@ -1914,21 +1589,18 @@ impl Breaks {
         }
     }
 
-    /// A box comes after the breaks, if there are any.
     pub fn box_follows(&mut self) {
         if !self.is_empty() {
             self.box_here(Some(true));
         }
     }
 
-    /// The box last put after the breaks is not there, or may not be (`maybe`).
     pub fn box_missing(&mut self, maybe: bool) {
         if let Some(i) = self.last().filter(|&i| self.0[i] == Some(Forced::BOX)) {
             self.0[i] = maybe.then_some(Forced { may: May::Be, ..Forced::BOX });
         }
     }
 
-    /// `more` go behind these, `boxed` where a box stood here since the last.
     pub fn append(&mut self, more: &Breaks, boxed: Option<bool>) {
         if !more.is_empty() {
             self.box_here(boxed);
@@ -1944,9 +1616,8 @@ impl Breaks {
         }
     }
 
-    /// The breaks of either of two lists: from the first run that differs, one of several ways ([`Way`]). A way that
-    /// another one covers is dropped. Past [`FORCED`] runs, the end of the longest way is as many breaks as came, each
-    /// of which may be there. Where that is not enough, any number.
+    /// A way that another covers is dropped. Past [`FORCED`] runs, the end of the longest way
+    /// becomes that many breaks that may be there, or any number.
     pub fn join(self, other: Breaks) -> Breaks {
         if self == other {
             return self;
@@ -1962,7 +1633,6 @@ impl Breaks {
         let mut joined = self.up_to(same);
         let room = FORCED - same;
         if ways.iter().filter(|w| !w.is_empty()).count() > room {
-            // No place for a way that may be anything.
             joined = joined.up_to(same.min(FORCED - 1));
             joined.push(Forced::ANY);
             return joined;
@@ -1984,7 +1654,6 @@ impl Breaks {
         joined
     }
 
-    /// How many runs both begin with, no group of ways cut.
     pub fn same_as(&self, other: &Breaks) -> usize {
         let mut same = self.0.iter().zip(&other.0).take_while(|(x, y)| x == y && x.is_some()).count();
         let inside = |b: &Breaks, i: usize| b.0.get(i).copied().flatten().is_some_and(|r| r.way.of > 0 && !r.way.first);
@@ -1994,8 +1663,6 @@ impl Breaks {
         same
     }
 
-    /// The ways the runs from `from` on can be. Where there is more than one group of ways, one way of runs that each
-    /// may be there.
     pub fn ways(&self, from: usize) -> Vec<Vec<Forced>> {
         let runs: Vec<Forced> = self.0[from..].iter().flatten().copied().collect();
         let of = runs.first().map_or(0, |r| r.way.of);
@@ -2016,20 +1683,17 @@ impl Breaks {
         }
     }
 
-    /// The first `n` runs.
     pub fn up_to(mut self, n: usize) -> Breaks {
         self.0[n..].fill(None);
         self
     }
 
-    /// Beside a list with none, which may hold a box.
     pub fn or_none(self) -> Breaks {
         let mut joined = self.join(Breaks::default());
         joined.box_here(None);
         joined
     }
 
-    /// `next` came after `self` in a loop: what still changes is any number.
     pub fn widen(self, next: Breaks) -> Breaks {
         let joined = self.join(next);
         if joined == self {

@@ -1,13 +1,9 @@
-// The Page layout widget's model (views.ts `page`): typearea's margins, the numbering in force, header and footer fields
-// written as calls and read back. Seeded properties beside the fixtures of views.test.mjs.
 import assert from 'node:assert/strict';
 import { test, rng } from './harness.mjs';
 
 const P = self.satexViews.page;
 const at = (line) => ({ line, character: 0 });
 
-// Intuition: typearea splits the page into DIV stripes: the text takes DIV-3 of the width past the binding, the margins
-// the rest (two-sided: outer twice the inner; one-sided: equal), top and bottom one and two stripes of the height.
 test('pageBox: typearea\'s stripes for any DIV and BCOR', () => {
   const R = rng(61);
   for (let k = 0; k < 300; k++) {
@@ -22,8 +18,6 @@ test('pageBox: typearea\'s stripes for any DIV and BCOR', () => {
   }
 });
 
-// Intuition: the text area starts 1in + \topmargin + \headheight + \headsep below the page's top and is \textheight
-// high, in big points (72 per inch, TeX's points 72.27). Pins the Type mode guessing the area's foot from the page number.
 test('textArea: the run\'s lengths as the page\'s text area in bp', () => {
   const PT = 65536, INCH = 72.27, bp = (pt) => pt * 72 / INCH, same = (pt) => [pt * PT, pt * PT];
   const L = { topmargin: 16, headheight: 12, headsep: 25, textheight: 550, footskip: 30, textwidth: 345, oddsidemargin: 62, evensidemargin: -10 };
@@ -39,8 +33,6 @@ test('textArea: the run\'s lengths as the page\'s text area in bp', () => {
   assert.equal(P.textArea({}), null, 'no run');
 });
 
-// Intuition: the numbering in force at a line is the last restart at or before it; later lines never go back to an
-// earlier restart. Pins a page number click that opened the numbering of a later \pagenumbering.
 test('numberInForce: the last point at or before the line', () => {
   const R = rng(62);
   for (let k = 0; k < 200; k++) {
@@ -59,9 +51,6 @@ test('numberInForce: the last point at or before the line', () => {
   }
 });
 
-// Intuition: header and footer fields written as calls and read back are the same fields, one-sided and two-sided,
-// for fancyhdr (selectors grouped by text) and scrlayer-scrpage (a call per field). Pins a two-sided field written
-// as `[LE,RO]` and read back on one side only.
 test('header fields: written as calls, read back alike', () => {
   const R = rng(63), texts = ['', '', '\\thepage', 'Draft', '\\leftmark', 'A, B'];
   const call = (name, opt, args) => ({ kind: 'call', name, range: { start: at(2), end: at(3) }, text: '', args: [...(opt == null ? [] : [{ open: '[', text: opt }]), ...args.map((t) => ({ open: '{', text: t }))] });
@@ -78,8 +67,6 @@ test('header fields: written as calls, read back alike', () => {
   }
 });
 
-// Intuition: numbering edits write one node per point changed and nothing when nothing changed; a call set back to
-// none is dropped, a new style after a mark is a call there.
 test('numberNodes: one node per change', () => {
   const R = rng(64), STY = ['', 'arabic', 'roman', 'Roman', 'alph'];
   for (let k = 0; k < 200; k++) {
@@ -94,8 +81,6 @@ test('numberNodes: one node per change', () => {
   }
 });
 
-// Intuition: the paper is the one the run's size is, named as the class names it: letter paper is `letterpaper`,
-// not "custom" nor geometry's `ansiapaper` of the same size. Pins the browser build showing "custom" without geometry.sty.
 test('pageOf: the paper by the server\'s names for the run\'s size', () => {
   const W = 40258437, H = 52099153, run = { paperwidth: [W, W], paperheight: [H, H] };
   const papers = [{ name: 'a4paper', w: 39158276, h: 55380990 }, { name: 'ansiapaper', w: W, h: H }, { name: 'letterpaper', w: W, h: H, class: true }];
@@ -104,8 +89,6 @@ test('pageOf: the paper by the server\'s names for the run\'s size', () => {
   assert.equal(P.pageOf({ ...s, papers: [], paper: [] }).paper, '', 'no list: custom');
 });
 
-// Intuition: the header tab says what the style in force prints, each non-empty field once; an unknown field says
-// nothing rather than "empty". Pins plain's page number in the foot's centre.
 test('styleNow: the page style in force as a sentence', () => {
   const side = (l, c, r) => ({ left: l, center: c, right: r });
   const plain = { head: { odd: side('', '', ''), even: side('', '', '') }, foot: { odd: side('', '\\thepage', ''), even: side('', '\\thepage', '') } };
@@ -117,7 +100,6 @@ test('styleNow: the page style in force as a sentence', () => {
   assert.equal(P.styleNow(undefined, false), '');
 });
 
-// Intuition: a note only where it matters: tagging on and a package the list does not call compatible.
 test('taggedNote: only for tagging on and a package not compatible', () => {
   const t = { active: true, status: { geometry: 'compatible', typearea: 'unknown', fancyhdr: 'partial', 'scrlayer-scrpage': 'incompatible' } };
   assert.equal(P.taggedNote(t, 'geometry'), '');
@@ -127,9 +109,6 @@ test('taggedNote: only for tagging on and a package not compatible', () => {
   assert.equal(P.taggedNote({ ...t, active: false }, 'fancyhdr'), '', 'tagging off: nothing');
 });
 
-// Intuition: after a widget writes a table and the build fails, the note at the table says whether the change broke
-// the build or the error was there before. Pins the user's drag to 7.45cm with a stray `}` already in the file: the old
-// pages stayed and nothing said why.
 test('failNote: a failed build after a widget write, new or from before', () => {
   const E = self.satexPdfEdit;
   const err = { severity: 'error', message: 'Too many }\'s', line: 13 };

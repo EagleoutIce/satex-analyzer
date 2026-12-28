@@ -1,6 +1,3 @@
-// Writes tikz-frames.json: seeded pictures with one node `n` under picture, scope, path and node keys (scale, xscale,
-// rotate, shift, cm, slants, units, a style), each with the centre pdflatex puts it at (canvas cm, from
-// `\pgfgetlastxy` after `\path (n.center)`). Run from a scratch directory: node <this file> <out.json>; needs pdflatex.
 import { writeFileSync, readFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 let seed = 1221;

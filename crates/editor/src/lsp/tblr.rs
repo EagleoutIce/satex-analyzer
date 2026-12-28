@@ -1,20 +1,11 @@
-//! Converts array tables (`tabular`, `tabularx`, `longtable`) to tabularray's (`tblr`, `longtblr`)
-//! and back, on the grid of [`super::tabular`]. Cells, alignments, spans and rules carry over.
-//! Where the other form cannot say the same, the conversion is refused with the reason. Rules on
-//! every row and column become `hlines` and `vlines`.
-
 use super::tabular::{Cell, Col, Inner, Row, Table, group_end, key_value, top_items};
 
-/// booktabs' rules: tabularray takes them with `\UseTblrLibrary{booktabs}`.
 const BOOKTABS: [&str; 7] =
     ["\\toprule", "\\midrule", "\\bottomrule", "\\cmidrule", "\\addlinespace", "\\specialrule", "\\morecmidrules"];
-/// The row commands of longtable that have no tabularray form but a row head.
 const LONG_ROWS: [&str; 3] = ["\\endfirsthead", "\\endfoot", "\\endlastfoot"];
 
-/// A paragraph column's alignment command (`>{\raggedleft\arraybackslash}`) and its tabularray letter.
 const RAGGED: [(&str, &str); 3] = [("\\raggedright", "l"), ("\\centering", "c"), ("\\raggedleft", "r")];
 
-/// The braced groups `{…}` at the start of `s` (spaces allowed), up to `n`, and their length.
 fn groups(s: &str, n: usize) -> Option<(Vec<String>, usize)> {
     let (mut out, mut i) = (Vec::new(), 0);
     while out.len() < n {
@@ -26,7 +17,6 @@ fn groups(s: &str, n: usize) -> Option<(Vec<String>, usize)> {
     Some((out, i))
 }
 
-/// `text` starting with `\name` and `n` braced arguments: the arguments and the text after them.
 fn call<'a>(text: &'a str, name: &str, n: usize) -> Option<(Vec<String>, &'a str)> {
     let rest = text.trim_start().strip_prefix(name)?;
     if rest.starts_with(|c: char| c.is_ascii_alphabetic()) {
@@ -36,10 +26,8 @@ fn call<'a>(text: &'a str, name: &str, n: usize) -> Option<(Vec<String>, &'a str
     Some((args, &rest[k..]))
 }
 
-/// A conversion between the two forms.
 pub type Conversion = fn(&Table) -> Result<Table, String>;
 
-/// The environment the other form writes a table of `env` as: tabularray's for array's and back.
 pub fn other_form(env: &str) -> Option<&'static str> {
     match env {
         "tabular" | "tabularx" => Some("tblr"),
@@ -50,7 +38,6 @@ pub fn other_form(env: &str) -> Option<&'static str> {
     }
 }
 
-/// The libraries the tabularray table's body needs (`booktabs` for `\toprule`).
 pub fn libraries(t: &Table) -> Vec<&'static str> {
     let rules = t.rows.iter().flat_map(|r| &r.before).chain(&t.after);
     let booktabs = rules.into_iter().any(|r| BOOKTABS.iter().any(|b| rule_is(r, b)));
@@ -61,13 +48,11 @@ fn rule_is(item: &str, name: &str) -> bool {
     item.strip_prefix(name).is_some_and(|r| !r.starts_with(|c: char| c.is_ascii_alphabetic()))
 }
 
-/// Whether every row has `rule` alone before it and after the last: a rule on every row line.
 fn every(t: &Table, rule: &str) -> bool {
     let only = |items: &[String]| items.len() == 1 && items[0] == rule;
     !t.rows.is_empty() && t.rows.iter().all(|r| only(&r.before)) && only(&t.after)
 }
 
-/// The table as tabularray writes it: `tblr` or `longtblr`, its columns as `colspec`.
 pub fn to_tblr(t: &Table) -> Result<Table, String> {
     if t.inner.is_some() {
         return Err("this is a tabularray table already".into());
@@ -96,7 +81,6 @@ pub fn to_tblr(t: &Table) -> Result<Table, String> {
         out.seps = vec![String::new(); t.seps.len()];
         keys.push("vlines".into());
     }
-    // longtable's head rows and caption
     let mut head = None;
     let mut outer: Vec<String> = Vec::new();
     let mut rows: Vec<Row> = Vec::new();
@@ -142,7 +126,6 @@ pub fn to_tblr(t: &Table) -> Result<Table, String> {
         }
         rows.push(r);
     }
-    // `\endhead` alone on the last line: every row is the head's
     let mut after = t.after.clone();
     if env == "longtblr" && after.iter().any(|b| b == "\\endhead") {
         head = head.or(Some(rows.len()));
@@ -169,7 +152,6 @@ pub fn to_tblr(t: &Table) -> Result<Table, String> {
     Ok(out)
 }
 
-/// booktabs' `\cmidrule(lr){…}` as tabularray's `\cmidrule[lr]{…}`; other rules as written.
 fn rule(item: &str) -> String {
     match item.strip_prefix("\\cmidrule(").and_then(|r| r.split_once(')')) {
         Some((trim, rest)) => format!("\\cmidrule[{trim}]{rest}"),
@@ -177,12 +159,10 @@ fn rule(item: &str) -> String {
     }
 }
 
-/// `\\*` keeps a page from breaking in longtable; tabularray's `\\` with `[skip]` alike.
 fn row_end(end: &str) -> String {
     end.replacen("\\\\*", "\\\\", 1)
 }
 
-/// An array column as tabularray's: a paragraph's alignment command as `Q[r, wd=…]`, `X[c]`.
 fn column(c: &Col) -> Result<Col, String> {
     let mut pre = c.pre.clone();
     let mut halign = None;
@@ -216,8 +196,6 @@ fn column(c: &Col) -> Result<Col, String> {
     Ok(Col { align, arg, pre, post: c.post.clone(), package: None })
 }
 
-/// A row's cells as tabularray's: `\multicolumn{n}{c}{x}` as `\SetCell[c=n]{c} x` and the cells it covers,
-/// `\multirow{n}{*}{x}` as `\SetCell[r=n]{…} x`, `\cellcolor{red}` as `bg=red`.
 fn cells(cells: &[Cell], t: &Table) -> Result<Vec<Cell>, String> {
     let mut out = Vec::new();
     let mut col = 0;
@@ -231,7 +209,7 @@ fn cells(cells: &[Cell], t: &Table) -> Result<Vec<Cell>, String> {
             }
             let ruled = |k: usize| t.seps.get(k).is_some_and(|s| s.contains('|'));
             let (left, right) = (c.spec.trim().starts_with('|'), c.spec.trim().ends_with('|'));
-            // a span's rules are its own in array: the table's must agree (its first column's left one only there)
+            // a span's rules are its own in array: the table's must agree
             if (col == 0 && left != ruled(0)) || right != ruled(col + c.span) || (col > 0 && left) {
                 return Err("a \\multicolumn with vertical rules of its own".into());
             }
@@ -264,7 +242,6 @@ fn cells(cells: &[Cell], t: &Table) -> Result<Vec<Cell>, String> {
             return Err("a \\multicolumn, \\multirow or \\cellcolor inside a cell's text".into());
         }
         match down {
-            // a span down is a `\SetCell` written out: the grid models spans across only
             Some(n) => {
                 let across = if c.span > 1 { format!(",c={}", c.span) } else { String::new() };
                 out.push(Cell {
@@ -281,10 +258,8 @@ fn cells(cells: &[Cell], t: &Table) -> Result<Vec<Cell>, String> {
     Ok(out)
 }
 
-/// The tabularray table as an array one: `tabular` (`tabularx` with `X` columns), `longtable`.
 pub fn to_tabular(t: &Table) -> Result<Table, String> {
     let Some(inner) = &t.inner else {
-        // a tblr with a column spec of its own: no key list
         return to_tabular(&Table {
             inner: Some(Inner { before: String::new(), after: String::new(), implied: None }),
             ..t.clone()
@@ -373,7 +348,6 @@ pub fn to_tabular(t: &Table) -> Result<Table, String> {
     Ok(out)
 }
 
-/// A tabularray rule as array's: options (`\hline[2pt]`) have no form there.
 fn array_rule(item: &str) -> Result<String, String> {
     if item.starts_with("\\hline[") || item.starts_with("\\cline[") {
         return Err(format!("`{item}`: a rule with options"));
@@ -384,7 +358,6 @@ fn array_rule(item: &str) -> Result<String, String> {
     })
 }
 
-/// A tabularray column as array's: `Q[r, wd=3cm]` as `>{\raggedleft\arraybackslash}p{3cm}`.
 fn array_column(c: &Col) -> Result<Col, String> {
     let opts: Vec<String> = c.arg.split(',').map(|o| o.trim().to_string()).filter(|o| !o.is_empty()).collect();
     let (mut h, mut v, mut wd) = (None, None, None);
@@ -420,7 +393,6 @@ fn array_column(c: &Col) -> Result<Col, String> {
     Ok(Col { align, arg, pre: format!("{pre}{}", c.pre), post: c.post.clone(), package: None })
 }
 
-/// A row's cells as array's: `\SetCell[c=n]{c} x` and the empty cells it covers as `\multicolumn`.
 fn array_cells(cells: &[Cell], cols: &[Col], seps: &[String]) -> Result<Vec<Cell>, String> {
     let mut out: Vec<Cell> = Vec::new();
     let mut skip = 0;
@@ -443,7 +415,6 @@ fn array_cells(cells: &[Cell], cols: &[Col], seps: &[String]) -> Result<Vec<Cell
             out.push(c.clone());
             continue;
         }
-        // a span the grid models, or a `\SetCell` written out (one with `r=`)
         let (mut opts, mut i, rest) = (format!("c={}", c.span), 0, rest.unwrap_or_default());
         let (spec, text) = match modelled {
             true => (vec![c.spec.clone()], c.text.clone()),
@@ -511,9 +482,6 @@ mod tests {
         emit(&to_tabular(&parse_with(src, &|k| k == "hlines").unwrap()).unwrap())
     }
 
-    /// A tabular becomes a tblr with its columns as `colspec` and each rule where it stood,
-    /// and rules on every row and column become `hlines` and `vlines`. Pins the text, and that
-    /// converting back gives the original table.
     #[test]
     fn a_tabular_becomes_a_tblr_and_back() {
         let ruled =
@@ -527,9 +495,6 @@ mod tests {
         assert_eq!(back(&t), plain);
     }
 
-    /// Spans, paragraph alignments and booktabs rules have tabularray forms: `\SetCell[c=2]{c}`
-    /// with the covered cell empty, `Q[r,t,wd=…]`, `\cmidrule[lr]`, and the library they need. Pins
-    /// each mapping and the reverse.
     #[test]
     fn spans_paragraphs_and_booktabs_convert() {
         let src = "\\begin{tabular}{l>{\\raggedleft\\arraybackslash}p{2cm}}\n\\toprule\n\\multicolumn{2}{c}{Both} \\\\\n\\cmidrule(lr){1-2}\n\\multirow{2}{*}{x} & 1 \\\\\n & 2 \\\\\n\\bottomrule\n\\end{tabular}";
@@ -543,9 +508,6 @@ mod tests {
         assert_eq!(back(&out), src);
     }
 
-    /// A `\multicolumn` spec replaces the vertical rules around the cells it spans, so a
-    /// span in a `vlines` tblr keeps them in its spec. Pins the rules lost from
-    /// `\multicolumn{2}{c}{Both}` in a ruled table.
     #[test]
     fn a_span_keeps_the_rules_around_it() {
         let t = "\\begin{tblr}{colspec={lrc}, vlines}\n\\SetCell[c=2]{c} Both & & x \\\\\na & 1 & \\SetCell{l} y \\\\\n\\end{tblr}";
@@ -555,8 +517,6 @@ mod tests {
         assert_eq!(tblr(&out), t);
     }
 
-    /// What one form cannot say is refused with its reason, never written half right: S
-    /// columns, unknown column letters, text in `@{…}`, keys with no tabular form.
     #[test]
     fn what_has_no_other_form_is_refused() {
         let no = |src: &str| to_tblr(&parse(src).unwrap()).unwrap_err();
@@ -569,8 +529,6 @@ mod tests {
         assert!(to_tabular(&t).unwrap_err().contains("row{1}"));
     }
 
-    /// A longtable's caption row and `\endhead` are longtblr's `caption`, `label` and `rowhead`;
-    /// `tabularx` keeps its width as `width=`. Pins both directions of each.
     #[test]
     fn long_tables_and_widths_convert() {
         let src = "\\begin{longtable}{ll}\n\\caption{Long}\\label{tab:l} \\\\\nA & B \\\\\n\\endhead\nx & y \\\\\n\\end{longtable}";
@@ -583,7 +541,6 @@ mod tests {
         let out = tblr(x);
         assert_eq!(out, "\\begin{tblr}{colspec={lX}, width=\\linewidth}\na & b \\\\\n\\end{tblr}");
         assert_eq!(back(&out), x);
-        // a key-list spec without colspec: the default Q columns, written back as they were
         let implied = "\\begin{tblr}{hlines}\na & b \\\\\n\\end{tblr}";
         let t = parse_with(implied, &|k| k == "hlines").unwrap();
         assert_eq!((t.cols.len(), emit(&t).as_str()), (2, implied));

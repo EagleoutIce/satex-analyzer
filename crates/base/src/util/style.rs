@@ -12,19 +12,13 @@ const fn hue(color: AnsiColor) -> Style {
 pub const ERROR: Style = hue(AnsiColor::Red).bold();
 pub const WARNING: Style = hue(AnsiColor::Yellow);
 pub const INFO: Style = hue(AnsiColor::Blue);
-/// Done, reused, no findings.
 pub const SUCCESS: Style = hue(AnsiColor::Green);
-/// satex could not tell: a widened or unknown value, a partial check. Not a fault of the document.
 pub const IMPRECISION: Style = hue(AnsiColor::Magenta);
-/// A name or link the reader can follow.
 pub const NAME: Style = hue(AnsiColor::Cyan);
-/// Gray, which every terminal shows; SGR 2 (dim) some ignore.
 pub const SECONDARY: Style = hue(AnsiColor::BrightBlack);
-/// Weight and shape, for what is not one of the meanings above.
 pub const STRONG: Style = Style::new().bold();
 pub const CACHED: Style = Style::new().underline();
 
-/// `style`'s color in the terminal's 16, for a screen that styles cells itself.
 pub fn index(style: Style) -> Option<u8> {
     match style.get_fg_color() {
         Some(Color::Ansi(color)) => Some(anstyle::Ansi256Color::from(color).0),
@@ -37,43 +31,33 @@ pub fn paint(style: Style, text: &str) -> String {
 }
 
 pub const ESC: char = '\x1b';
-/// Ends an OSC 8 sequence.
 const ST: &str = "\x1b\\";
 pub const CLEAR_LINE: &str = "\r\x1b[2K";
 pub const CLEAR_REST: &str = "\r\x1b[K";
 pub const CLEAR_SCREEN: &str = "\x1b[2J\x1b[H";
 pub const FRAME_CLEAR: &str = "\r\x1b[J";
 pub const ERASE_LINE_END: &str = "\x1b[K";
-/// Opens a frame drawn at once, the cursor hidden.
 pub const FRAME_OPEN: &str = "\x1b[?2026h\x1b[?25l";
 pub const WRAP_OFF: &str = "\x1b[?7l";
 pub const FRAME_CLOSE: &str = "\x1b[J\x1b[?7h\x1b[?25h\x1b[?2026l";
-/// Ends every style and link a cut line left open.
 pub const RESET: &str = "\x1b[0m\x1b]8;;\x1b\\";
-/// Mouse reports off, cursor shown, the main screen back.
 pub const LEAVE_SCREEN: &str = "\x1b[?1006l\x1b[?1015l\x1b[?1003l\x1b[?1002l\x1b[?1000l\x1b[?25h\x1b[?1049l";
 
-/// The cursor `rows` up.
 pub fn up(rows: usize) -> String {
     format!("\x1b[{rows}A")
 }
 
 pub const LINK_CLOSE: &str = "\x1b]8;;\x1b\\";
 
-/// Opens an OSC 8 link to `url`.
 pub fn link_open(url: &str) -> String {
     format!("\x1b]8;;{url}\x1b\\")
 }
 
-/// `text` as a link to `url`.
 pub fn link(url: &str, text: &str) -> String {
     link_open(url) + text + LINK_CLOSE
 }
 
-/// Text for a terminal: the styles and file links satex writes (`ESC [ … m`,
-/// `ESC ] 8 ; ; … ESC \`) stay, and every other control character, which a
-/// document's text or a file name may carry, shows as `�`: nothing printed
-/// moves the cursor, clears the screen or retitles the terminal.
+/// Document text and file names may carry control characters: keeps only the styles and links satex writes.
 pub fn terminal_safe(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -147,7 +131,6 @@ mod tests {
                     let text = std::fs::read_to_string(&path).unwrap_or_default();
                     let code = text.split("#[cfg(test)]\nmod ").next().unwrap_or_default();
                     for (n, line) in code.lines().enumerate() {
-                        // ISO-2022-JP shifts in a document's text begin with the same byte and are no terminal code
                         if !line.contains("JIS_") && HUES.iter().chain(&MORE).any(|hue| line.contains(hue)) {
                             found.push(format!("{}:{}: {}", path.display(), n + 1, line.trim()));
                         }

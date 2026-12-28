@@ -1,5 +1,4 @@
-//! TeXbook-style syntax of common primitives for hover (The TeXbook, ch. 24;
-//! e-TeX manual), shown only where the name still means the primitive.
+//! TeXbook-style syntax of common primitives for hover (The TeXbook, ch. 24, and the e-TeX manual).
 
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::Meaning;
@@ -7,7 +6,6 @@ use crate::engine::tex::Meaning;
 const D: &str = "⟨control sequence⟩⟨parameter text⟩{⟨replacement text⟩}";
 const IF: &str = "⟨token₁⟩⟨token₂⟩";
 
-/// Name, syntax after the name, e-TeX.
 const SYNTAX: &[(&str, &str, bool)] = &[
     ("def", D, false),
     ("edef", D, false),
@@ -65,14 +63,10 @@ const SYNTAX: &[(&str, &str, bool)] = &[
     ("dimexpr", "⟨dimen expression⟩\\relax", true),
 ];
 
-/// The syntax line for `\name` hovered at `line`:`col` of `path`, when the name
-/// there is still the primitive: no definition before that place, and the kernel
-/// left it alone. Depends on where it stands ([`syntax`]).
 pub fn positional(name: &str) -> bool {
     SYNTAX.iter().any(|(n, ..)| *n == name)
 }
 
-/// The TeXbook syntax after the primitive `name`, wherever it stands.
 pub fn usage(name: &str) -> Option<&'static str> {
     SYNTAX.iter().find(|(n, ..)| *n == name).map(|(_, rest, _)| *rest)
 }
@@ -87,8 +81,6 @@ pub fn syntax(analysis: &Analysis, name: &str, path: &str, line: u32, col: u32) 
     let primitive = if defs.is_empty() {
         analysis.env.meaning(sym) == Meaning::Primitive(want)
     } else {
-        // Defined somewhere in the run: only before every definition, and
-        // only where the kernel did not redefine it.
         !analysis.kernel_sites.contains_key(&sym) && !defs.iter().any(|d| analysis.visible_in(d.span, file, line, col))
     };
     let kind = if *etex { "e-TeX primitive" } else { "TeX primitive" };

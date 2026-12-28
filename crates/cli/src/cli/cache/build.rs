@@ -1,6 +1,3 @@
-//! `satex cache build` interprets the kernel and the configured or named packages once, so later runs start from their caches.
-//! `--preamble` builds a format cache from a preamble file instead.
-
 use crate::analysis::facts::Code;
 use crate::util::ends::package_file;
 use std::io::Write;
@@ -11,39 +8,31 @@ use crate::analysis::machine::Machine;
 use crate::cli::render;
 use crate::project::config::{Config, Engine};
 
-/// What one item came to: the kernel or a package, for one engine.
 pub struct Prepared {
     pub engine: &'static str,
     pub package: String,
-    /// `fresh`, `built`, `rebuilt` or `failed`.
     pub outcome: &'static str,
-    /// Why a cache was rejected or could not be stored.
     pub reason: Option<String>,
-    /// The package cache's state as the run reported it.
     pub state: String,
     pub seconds: f64,
     pub bytes: u64,
 }
 
 impl Prepared {
-    /// Whether a cache was written, anew or in place of one.
     pub fn built(&self) -> bool {
         matches!(self.outcome, "built" | "rebuilt")
     }
 }
 
-/// The preamble a package cache is prepared in: the configured class, nothing else.
 fn preamble_of(class: &str, package: &str) -> String {
     format!("\\documentclass{{{class}}}\n\\usepackage{{{package}}}\n\\begin{{document}}\n\\end{{document}}\n")
 }
 
-/// The package caches a directory holds for `package`, and their size.
 fn stored(directory: &Path, package: &str) -> (usize, u64) {
     use crate::caches::format::{cache_entries, cache_holds, is_current_cache, tally};
     tally(cache_entries(directory).filter(|(n, ..)| cache_holds(n) == Some(package) && is_current_cache(n)))
 }
 
-/// What a run's reports for `package` say happened to its cache.
 fn outcome_of(states: &[&str], exhausted: bool) -> (&'static str, Option<String>) {
     let stale = states
         .iter()
@@ -71,8 +60,7 @@ fn outcome_of(states: &[&str], exhausted: bool) -> (&'static str, Option<String>
     }
 }
 
-/// Packages prepared at once: `limits.threads` (every processor at 0), capped so `limits.memory`
-/// holds [`MEMORY_PER_WORKER`] each, since the budget counts the whole process.
+/// capped so `limits.memory` holds [`MEMORY_PER_WORKER`] each, as the budget counts the whole process
 fn workers(cfg: &Config) -> usize {
     let threads = cfg.limits.workers(usize::MAX);
     let memory = cfg.limits.memory.as_u64();
@@ -80,26 +68,15 @@ fn workers(cfg: &Config) -> usize {
     threads.min(fit).max(1)
 }
 
-/// What one package's analysis may hold, when several share `limits.memory`.
 const MEMORY_PER_WORKER: u64 = 1 << 30;
 
-/// A package is worth pre-warming once ordinary runs left at least this much cache behind it.
-/// Cache size tracks what a package costs to hold and replay. On this project's cache directory the cut
-/// falls between routine packages (graphicx, article: under half a megabyte) and those whose first load
-/// stalls an interactive run (amsmath, hyperref, xcolor: several megabytes). Below it, `cache.index.auto`
-/// catching a package on first use is good enough; `cache build` is for packages where that use is the problem.
+/// Smaller package caches are cheap enough to fill on first use (`cache.index.auto`).
 pub(crate) const EXPENSIVE_BYTES: u64 = 1_000_000;
 
-/// How many of the packages installed packages load most `cache build`
-/// prepares when nothing is configured and nothing measured yet.
 const COMMON: usize = 24;
 
-/// Why no package of an engine is prepared.
 const NO_KERNEL: &str = "this engine has no kernel to load it in";
 
-/// What `cache build` prepares when nothing is configured or named: the packages whose cache files in `dir`
-/// total at least `threshold` bytes, most expensive first. Ordinary runs (`cache.index.auto`) measure these,
-/// not a list of names.
 pub(crate) fn discover_expensive(dir: &Path, threshold: u64) -> Vec<(String, u64)> {
     let mut totals: crate::fixed::HashMap<String, u64> = crate::fixed::HashMap::default();
     for (name, _, meta) in crate::caches::format::cache_entries(dir) {
@@ -112,7 +89,6 @@ pub(crate) fn discover_expensive(dir: &Path, threshold: u64) -> Vec<(String, u64
     found
 }
 
-/// The engines whose kernel caches `dir` holds (`format-<engine>-…`).
 fn engines_used(dir: &Path) -> Vec<Engine> {
     let mut used: Vec<Engine> = crate::caches::format::cache_entries(dir)
         .filter_map(|(name, ..)| Engine::from_program(name.strip_prefix("format-")?.split('-').next()?))
@@ -122,7 +98,6 @@ fn engines_used(dir: &Path) -> Vec<Engine> {
     used
 }
 
-/// Analyze one package in its canonical preamble, on the calling thread.
 fn prepare_one(run: &Config, base: &Path, directory: &Path, package: &str) -> Prepared {
     let started = Instant::now();
     let source = preamble_of(&run.cache.index.class, package);
@@ -155,7 +130,6 @@ fn prepare_one(run: &Config, base: &Path, directory: &Path, package: &str) -> Pr
     }
 }
 
-/// What building one engine's kernel came to.
 fn kernel_outcome(kernel: &crate::analysis::machine::Analysis, seconds: f64) -> Prepared {
     let (outcome, reason) = match &kernel.format {
         Some(f) if f.cached => ("fresh", None),
@@ -176,11 +150,6 @@ fn kernel_outcome(kernel: &crate::analysis::machine::Analysis, seconds: f64) -> 
     }
 }
 
-/// Interprets the kernel, replacing its cache, and the given packages (or `cache.index`'s configured ones
-/// when `packages` is empty), for every given or configured engine.
-/// A package cache is rebuilt only when missing or stale, unless `refresh` rebuilds all.
-/// `preamble` builds a format cache from that file on top of the kernel, as `mylatexformat` dumps one.
-/// `progress` hears the plan and each item as it is done.
 pub fn prepare(
     cfg: &Config,
     refresh: bool,
@@ -192,16 +161,12 @@ pub fn prepare(
     let directory = crate::caches::format::cache_dir(cfg).ok_or(super::NO_DIRECTORY)?;
     let base = directory.join("index");
     crate::util::private_dir(&base).map_err(|e| format!("{}: {e}", base.display()))?;
-    // Nothing configured or named: prepare what ordinary runs (`cache.index.auto`) found expensive,
-    // read from their caches. A fresh cache directory has none yet: then the packages installed packages load most.
     let discovered: Vec<String>;
     let background = cfg.cache.index.background;
     let packages: &[String] = match preamble {
         Some(_) => &[],
         None if packages.is_empty() && cfg.cache.index.packages.is_empty() => {
             let trees = crate::caches::distribution::discover(&cfg.distribution_request());
-            // The background builder takes every package runs here loaded;
-            // `cache build` only the expensive ones.
             let threshold = if background { 1 } else { EXPENSIVE_BYTES };
             let found: Vec<_> =
                 discover_expensive(&directory, threshold).into_iter().filter(|(n, _)| !n.contains('.')).collect();
@@ -216,8 +181,6 @@ pub fn prepare(
                 .most_loaded(most)
             };
             let measured: Vec<String> = if found.is_empty() || background {
-                // Nothing measured yet, or the background builder, which
-                // goes on to what the packages on disk load most.
                 let common = installed();
                 progress(&format!("the {} packages installed packages load most: {}", common.len(), common.join(", ")));
                 found.iter().map(|(name, _)| name.clone()).chain(common).collect()
@@ -233,7 +196,6 @@ pub fn prepare(
                 ));
                 found.into_iter().map(|(name, _)| name).collect()
             };
-            // `cache.index.common`, as far as it is installed, comes first.
             let common: Vec<String> =
                 cfg.cache.index.common.iter().filter(|n| trees.get(&package_file(n)).is_some()).cloned().collect();
             if !common.is_empty() {
@@ -247,7 +209,6 @@ pub fn prepare(
         None => packages,
     };
     let engines: Vec<Option<Engine>> = match (engines, &cfg.cache.index.engines[..]) {
-        // The background builder: every engine whose kernel is cached here.
         ([], []) if background => {
             let mut used: Vec<Option<Engine>> = engines_used(&directory).into_iter().map(Some).collect();
             if used.is_empty() {
@@ -296,7 +257,6 @@ pub fn prepare(
         .collect();
     let mut prepared = Vec::new();
     let mut done = 0;
-    // What the background builder did not reach: stopped or full.
     let skipped = |run: &Config, package: &str| Prepared {
         engine: run.engine.map_or("", |e| e.as_str()),
         package: package.to_string(),
@@ -313,11 +273,9 @@ pub fn prepare(
             .map(|(run, p)| skipped(run, p))
             .collect());
     }
-    // The kernels first, one thread per engine (they share nothing). Each replaces its cache: a run that
-    // interprets `latex.ltx` leaves a state that differs from an installed one, so packages read in it
-    // would be keyed for no later run. Then the class every package is prepared after, so workers find it cached.
+    // Kernels first: a run that interprets `latex.ltx` leaves another state than an installed one, so packages read in it would
+    // be keyed for no later run.
     let class = format!("\\documentclass{{{}}}\n\\begin{{document}}\n\\end{{document}}\n", cfg.cache.index.class);
-    // The engines without a kernel: no run of a package in one could store a cache, and each would build the kernel anew.
     let mut without: Vec<usize> = Vec::new();
     let (send, receive) = std::sync::mpsc::channel::<(usize, Prepared)>();
     std::thread::scope(|scope| {
@@ -326,7 +284,6 @@ pub fn prepare(
             std::thread::Builder::new()
                 .stack_size(cfg.limits.stack.as_u64() as usize)
                 .spawn_scoped(scope, move || {
-                    // The background builder builds a kernel only when missing or stale.
                     let mut rebuild = run.clone();
                     rebuild.cache.rebuild = !background;
                     let started = Instant::now();
@@ -340,7 +297,6 @@ pub fn prepare(
                 .expect("a kernel thread");
         }
         drop(send);
-        // Each kernel is reported as it finishes.
         for (at, entry) in receive {
             done += 1;
             if entry.outcome == "failed" {
@@ -370,10 +326,8 @@ pub fn prepare(
             |package| Prepared { outcome: "failed", reason: Some(NO_KERNEL.into()), ..skipped(&runs[at], package) };
         prepared.extend(packages.iter().map(|package| failed(package)));
     }
-    // Every package of every other engine from one pool of workers.
     let runs = runs.iter().enumerate().filter(|(at, _)| !without.contains(at)).map(|(_, run)| run);
     let items: Vec<(&Config, &String)> = runs.flat_map(|run| packages.iter().map(move |p| (run, p))).collect();
-    // One background worker: it should cost the machine little.
     let workers = if background { 1 } else { workers(cfg).min(items.len()).max(1) };
     let next = std::sync::atomic::AtomicUsize::new(0);
     let (send, receive) = std::sync::mpsc::channel::<Prepared>();
@@ -485,8 +439,6 @@ mod tests {
         assert_eq!(holds("package-xcolor-dabcd-0123.lock"), None, "a lock file, not a cache");
     }
 
-    /// `cache build` reports a package as cached by the files `stored` counts: `koma` must not count
-    /// `koma-script`'s caches (a shared name prefix), nor locks or caches of another satex build.
     #[test]
     fn stored_counts_only_this_builds_caches_of_exactly_that_package() {
         let dir = crate::util::TestDir::new("cache-stored");
@@ -503,8 +455,6 @@ mod tests {
     #[test]
     fn discovery_finds_only_what_exceeds_the_threshold_and_sums_a_packages_files() {
         let dir = crate::util::TestDir::new("cache-discover");
-        // Two cache files for the same package (different resolved paths or
-        // engines) add up.
         std::fs::write(dir.join("package-big-aaaa-1111.postcard"), vec![0u8; 600]).unwrap();
         std::fs::write(dir.join("package-big-aaaa-2222.postcard"), vec![0u8; 600]).unwrap();
         std::fs::write(dir.join("package-small-bbbb-3333.postcard"), vec![0u8; 100]).unwrap();

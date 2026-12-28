@@ -1,12 +1,8 @@
-//! `hand-set-quantity` and `unit-in-cells` over the ways people write units: one document a table, a case a line, so
-//! each engine runs once. A case names the quantity reported on its line, or nothing.
-
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Engine, Load};
 
 use crate::support::installed;
 
-/// The first word of each finding of `code` on each case's line, and the rows.
 fn run(
     name: &str,
     engine: Engine,

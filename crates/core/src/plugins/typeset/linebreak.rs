@@ -1,8 +1,5 @@
-//! `satex/break`: TeX's line breaking ([`crate::engine::linebreak::line_break`], the
-//! breaker the run uses) of a paragraph's words. The list is built as TeX's main loop
-//! builds it (§§ 1034-1044): ligatures and kerns per font, interword glue by space factor,
-//! a discretionary after an explicit hyphen. Fonts come from the run's paragraph at the
-//! given line, parameters from where its lines broke.
+//! `satex/break`: the run's line breaker ([`crate::engine::linebreak::line_break`]) applied to a request's words, with
+//! fonts and parameters from the paragraph at the given line.
 
 use super::Facts;
 use crate::analysis::facts::Text;
@@ -12,8 +9,6 @@ use crate::engine::linebreak::{Kind, Kp, Params, Tables, line_break, set_letters
 use crate::engine::value::{Glue, Scaled, Stretch};
 use serde_json::{Value as Json, json};
 
-/// Where a line ends: before character `at` of word `word` (0: at the glue
-/// before it, else after a hyphen), and its glue set.
 #[derive(Clone, Copy, PartialEq, Debug, serde::Serialize)]
 pub struct Line {
     pub word: usize,
@@ -23,8 +18,6 @@ pub struct Line {
     pub order: u8,
 }
 
-/// The lines `words` break into at line `line` (0-based) of `path`, the first line after a
-/// box `indent` wide, and each word's natural width. `None` where something is not known.
 pub fn lines(
     facts: &mut Facts,
     path: &str,
@@ -35,7 +28,6 @@ pub fn lines(
     let text = &facts.analysis.facts.text;
     let par = line.and_then(|l| paragraph(facts, path, l));
     let olds = par.map(|(from, to)| old_words(text, facts, from, to)).unwrap_or_default();
-    // no paragraph of the run there: the font most of the document's text was set in
     let fallback = || {
         let mut count = std::collections::HashMap::<u16, usize>::new();
         for spot in &text.at {
@@ -45,8 +37,6 @@ pub fn lines(
             count.into_iter().filter(|&(s, _)| s != 0).max_by_key(|&(s, n)| (n, std::cmp::Reverse(s))).map(|(s, _)| s);
         state.and_then(|s| font_of(facts.analysis, s)).filter(|&f| f != 0)
     };
-    // the parameters the run broke the paragraph's lines with: the last record within it
-    // (ascending: found by halving, so a request costs the paragraph, not the document)
     let last = par.and_then(|(from, to)| {
         let upto = text.breaks.partition_point(|&(at, _)| at as usize <= to);
         text.breaks[..upto].last().filter(|&&(at, _)| at as usize > from)
@@ -62,9 +52,7 @@ pub fn lines(
     let [space_skip, xspace_skip] =
         ["spaceskip", "xspaceskip"].map(|n| facts.glue(n).filter(|g| *g != Glue::default()));
     let mut items = Vec::new();
-    // per item: the word it belongs to and the offset of its first character in it
     let mut origin = Vec::new();
-    // each word's natural width: its letters with their ligatures and kerns
     let mut widths: Vec<Scaled> = Vec::new();
     if indent != 0 {
         items.push(Kp::Box { w: indent, h: 0, d: 0, chr: None, lig: 0, line: None, kind: Kind::Any });
@@ -72,7 +60,6 @@ pub fn lines(
     }
     let (mut cursor, mut font, mut sf) = (0, olds.first().map(|o| o.1).or_else(fallback)?, 1000);
     for (k, Word { text: word, width }) in words.iter().enumerate() {
-        // the run's own word here: its font, and the font of the space after it
         let found = olds[cursor.min(olds.len())..].iter().position(|o| o.0 == *word).map(|i| cursor + i);
         let (f, space) = found.map_or((font, font), |i| (olds[i].1, olds[i].2));
         cursor = found.map_or(cursor, |i| i + 1);
@@ -88,13 +75,11 @@ pub fn lines(
                     }
                 }
             };
-            // \fontdimen7: the extra space
             let extra = facts.font_dimen(font, 7)?;
             items.push(Kp::glue(crate::engine::mode::interword(normal, xspace_skip, extra, sf)));
             origin.push((k, 0));
         }
         let first = items.len();
-        // a word the run's paragraph does not spell (a macro's output: a logo, `[2]`): as wide as the page set it
         match width.filter(|_| found.is_none()) {
             Some(w) => {
                 items.push(Kp::Box { w, h: 0, d: 0, chr: None, lig: 0, line: None, kind: Kind::Any });
@@ -118,7 +103,6 @@ pub fn lines(
             Some(Kp::Disc(..)) => {
                 let at = match broken.points.iter().find(|p| p.0 == b.at) {
                     Some(&(_, s, j)) => origin[s].1 + j,
-                    // an explicit hyphen's: after the letters before it
                     None => broken.items[..b.at]
                         .iter()
                         .rev()
@@ -138,8 +122,7 @@ pub fn lines(
     Some((out, widths))
 }
 
-/// `word`'s characters in font `f` onto `items` as the main loop sets them (§§ 1034-1040), each
-/// item with its word `k` and the offset of its first letter. `None` where the font lacks one or is not followed.
+/// tex.web §§ 1034-1040
 fn push_letters(
     facts: &mut Facts,
     f: u32,
@@ -164,7 +147,7 @@ fn push_letters(
         origin.push((k, at));
         if let Kp::Box { chr: Some((_, c)), lig, .. } = item {
             at += letters(c, lig);
-            // § 1039: a discretionary after the font's hyphen character
+            // tex.web § 1039
             if i64::from(c) == hyphen {
                 items.push(Kp::Disc(None, 0, None));
                 origin.push((k, at));
@@ -174,7 +157,6 @@ fn push_letters(
     Some(())
 }
 
-/// A word of the request: its text and, for one the page shows, its width there (sp).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Word {
     pub text: String,
@@ -182,7 +164,6 @@ pub struct Word {
 }
 
 impl Word {
-    /// A plain string, or `[text, width]`.
     fn of(json: &Json) -> Option<Word> {
         match json {
             Json::String(t) => Some(Word { text: t.clone(), width: None }),
@@ -194,18 +175,15 @@ impl Word {
     }
 }
 
-/// The `satex/break` answer: the lines, `null` when not known.
 pub fn answer(facts: &mut Facts, path: &str, params: &Json) -> Json {
     let words: Option<Vec<Word>> = params["words"].as_array().and_then(|ws| ws.iter().map(Word::of).collect());
     let Some(words) = words else { return Json::Null };
     let line = params["line"].as_u64().and_then(|l| u32::try_from(l).ok());
-    // a box that wide, or `\\parindent` for `true`
     let indent = match &params["indent"] {
         Json::Bool(true) => facts.dimen("parindent"),
         v => Some(v.as_i64().unwrap_or(0)),
     };
     let Some(indent) = indent else { return Json::Null };
-    // the file the line is in, when not the document's own
     let named = params["path"].as_str().map(crate::util::url::path_of);
     let path = named.as_deref().and_then(std::path::Path::to_str).unwrap_or(path);
     match lines(facts, path, line, &words, indent) {
@@ -214,13 +192,10 @@ pub fn answer(facts: &mut Facts, path: &str, params: &Json) -> Json {
     }
 }
 
-/// How many letters a character box stands for: a ligature's all.
 fn letters(c: u32, lig: u32) -> usize {
     crate::engine::linebreak::letters(c, lig).map_or(1, |l| l.len())
 }
 
-/// The characters TeX's text conventions type for one the PDF shows (`“` is
-/// ` `` `): a ligature's own letters.
 fn source(c: char) -> Vec<char> {
     let s = match c {
         '“' => "``",
@@ -236,16 +211,11 @@ fn source(c: char) -> Vec<char> {
     s.chars().collect()
 }
 
-/// The characters (from, to) of the run's paragraph that line `line` of
-/// `path` set: from its start to its `\par`.
 fn paragraph(facts: &Facts, path: &str, line: u32) -> Option<(usize, usize)> {
     let a = facts.analysis;
     let text = &a.facts.text;
-    // spans count lines from 1
-    // the same file however the client names it: absolute, or relative to the project
     let same =
         |f| a.file_name(f) == path || std::path::Path::new(path).ends_with(a.file_name(f).trim_start_matches("./"));
-    // named once, not per character
     let files: Vec<_> =
         (0..a.files.len()).filter_map(|f| crate::engine::tex::FileId::try_from(f).ok()).filter(|&f| same(f)).collect();
     let i = text.site.iter().position(|s| s.line == line + 1 && files.contains(&s.file))?;
@@ -259,8 +229,6 @@ fn font_of(analysis: &Analysis, state: u16) -> Option<u32> {
     analysis.font_states.get(usize::from(state)).map(|s| u32::from(s.font))
 }
 
-/// The words of characters `from..to`: each with its font and the font of the
-/// space after it.
 fn old_words(text: &Text, facts: &Facts, from: usize, to: usize) -> Vec<(String, u32, u32)> {
     let font = |i: usize| font_of(facts.analysis, text.at[i].font_state).unwrap_or(0);
     let mut out: Vec<(String, u32, u32)> = Vec::new();
@@ -289,7 +257,6 @@ mod tests {
 
     const PT: Scaled = 1 << 16;
 
-    /// A list of words `w` pt wide with glue 4pt stretching 6pt and shrinking 2pt between.
     fn words(widths: &[Scaled]) -> Vec<Kp> {
         let mut out = Vec::new();
         for (i, &w) in widths.iter().enumerate() {
@@ -309,7 +276,6 @@ mod tests {
         out
     }
 
-    /// No hyphenation is asked of these lists: a pass that needs it is not followed.
     struct NoTables;
     impl Tables for NoTables {
         fn lower(&mut self, _: u32) -> Option<i64> {
@@ -341,8 +307,6 @@ mod tests {
         }
     }
 
-    /// Pins the line ends (each at glue, the last at the list's end) and glue set (within `\\tolerance`, the last line
-    /// by fil).
     #[test]
     fn total_fit_breaks_a_list() {
         let list = words(&[30, 30, 30, 30, 30, 20, 30]);
@@ -353,14 +317,13 @@ mod tests {
         assert!(ends.iter().all(|&e| e == b.items.len() || matches!(b.items[e], Kp::Glue { .. })));
         let last = b.lines.last().unwrap();
         assert_eq!(last.set.1, 1, "the last line stretches by fil");
-        // within `\\tolerance` 200: badness 100·|r|³ (§ 108)
+        // tex.web § 108
         for l in &b.lines[..b.lines.len() - 1] {
             assert!(l.set.0 >= -1.0 && 100.0 * l.set.0.abs().powi(3) <= 200.5, "{l:?}");
         }
         assert!(b.lines.len() >= 2);
     }
 
-    /// Pins a breaker that answers lines it could not have followed.
     #[test]
     fn unknown_hyphenation_is_no_answer() {
         let list = words(&[150, 10]);
@@ -368,7 +331,6 @@ mod tests {
         assert!(line_break(list, 0, crate::engine::linebreak::DECENT, true, &p, &mut NoTables).is_none());
     }
 
-    /// Pins words as the PDF shows them.
     #[test]
     fn source_letters_of_shown_glyphs() {
         assert_eq!(source('“'), vec!['`', '`']);

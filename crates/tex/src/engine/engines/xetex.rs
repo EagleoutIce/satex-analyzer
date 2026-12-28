@@ -45,7 +45,6 @@ pub const XETEX: EngineDef = EngineDef {
         },
         release: Release {
             macros: Some(ReleaseMacros { version: "XeTeXversion", revision: "XeTeXrevision", banner: "" }),
-            // XeTeX 0.999998
             assumed: Assumed { version: 0, revision: ".999998", banner: None },
         },
         ..ETEX.props

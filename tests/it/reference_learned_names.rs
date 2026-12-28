@@ -12,12 +12,6 @@ fn messages(name: &str, source: &str, code: &str) -> Vec<String> {
     found.iter().filter(|r| r["code"] == code).filter_map(|r| r["message"].as_str().map(str::to_string)).collect()
 }
 
-/// A word that stands twice before references of one kind, once tied, is learned as that
-/// kind's name. Any word does: a verb (`as shown~\ref{a}`), `see`, `in`. Learned from the very sites it
-/// is then checked at, the word can only ever "name" the kind its labels have, so
-/// `reference-name-mismatch` has nothing to compare; it still takes the learned kind as what the word
-/// says and reports the site. Pinned: "`shown` names a section, but `a` labels a section", a warning
-/// that contradicts itself and offers to write `Section` over `shown`.
 #[test]
 fn a_verb_tied_to_two_references_is_no_name_of_their_kind() {
     if !crate::support::installed() {

@@ -1,11 +1,5 @@
-//! Verbatim text, from the run itself: a verbatim environment changes the category code of `\`, so a
-//! `OccKind::Catcode` occurrence for `\` at a `OccKind::BeginEnvironment` span is a body nothing in which was read as TeX.
-//! Without a begin it is an inline reader (`\verb`, `\lstinline`), which ends on its line, or at its brace (`\url`).
-//!
-//! Such text is program text, not prose, so typography rules skip it. [`crate::linter::text::View::verbatim`]
-//! is how a rule asks; it is built once per lint run.
-//!
-//! What an undefined command or environment leaves on the page is program text too: [`code`] adds it.
+//! Where the run read text verbatim, so that typography rules skip it. Rules ask through
+//! [`crate::linter::text::View::verbatim`], and [`code`] adds what undefined commands leave on the page.
 
 use crate::fixed::{HashMap, HashSet};
 use std::collections::BTreeSet;
@@ -17,14 +11,11 @@ use crate::engine::source::{byte_of_col, col_of_byte};
 use crate::engine::tex::{FileId, Span};
 use crate::linter::fix::{Sources, Text};
 
-/// A file of the document itself, with its source.
 pub struct File {
     pub id: FileId,
     pub text: Rc<Text>,
 }
 
-/// Every file of the document the run read, each once, whatever the path it was read by
-/// (`\lstinputlisting{\jobname.tex}` finds the main file by its full one).
 pub fn files(analysis: &Analysis, sources: &Sources) -> Vec<File> {
     let mut seen: HashSet<String> = HashSet::default();
     let mut out = Vec::new();
@@ -48,28 +39,21 @@ pub fn files(analysis: &Analysis, sources: &Sources) -> Vec<File> {
     out
 }
 
-/// An environment the run read verbatim: the category code of `\` changed as it opened.
 pub struct Verbatim {
     pub file: FileId,
     pub name: String,
     pub from: u32,
-    /// The line of the `\end{…}` that closed it.
     pub to: u32,
-    /// The column just past that `\end{…}`.
     pub after: u32,
 }
 
-/// What the run read verbatim: the environments, and where inline readers such as `\verb` start.
 #[derive(Default)]
 pub struct Verbatims {
     pub bodies: Vec<Verbatim>,
-    /// A `\verb` and kin: from this column to the closing delimiter (or the line's end) nothing was read as TeX.
-    /// One entry per line: only a braced argument goes on past its first.
     pub inline: Vec<(FileId, u32, u32, u32)>,
 }
 
 impl Verbatims {
-    /// Adds the text from `at` to the line and column `reach`.
     fn cover(&mut self, at: Span, reach: (u32, u32)) {
         self.inline.push((at.file, at.line, at.col, if reach.0 == at.line { reach.1 } else { u32::MAX }));
         if reach.0 > at.line {
@@ -86,7 +70,6 @@ pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
     let mut begins: HashMap<Span, &str> = HashMap::default();
     for occ in &analysis.facts.occurrences {
         match occ.kind {
-            // what `\begin{document}` runs (biblatex reading its `.bbl`) sets `\` for a moment of its own
             OccKind::Catcode
                 if verbatim_reader(occ) && texts.contains_key(&occ.span.file) && Some(occ.span) != start =>
             {
@@ -101,7 +84,6 @@ pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
     if escaped.is_empty() {
         return Verbatims::default();
     }
-    // Lines where the run expanded a control sequence typed there. listings makes `\` itself one.
     let read: HashSet<(FileId, u32)> = analysis
         .facts
         .expansions
@@ -136,8 +118,6 @@ pub fn verbatims(analysis: &Analysis, files: &[File]) -> Verbatims {
     out
 }
 
-/// The line and column just past an inline reader's argument: `\name`, a star, `[…]`, then `{…}`
-/// (which may run to the paragraph's end) or a text between two equal delimiters on the line. `None` otherwise.
 fn reader_end(text: &Text, line: u32, col: u32) -> Option<(u32, u32)> {
     let chars: Vec<char> = text.line(line).chars().collect();
     let mut i = col.checked_sub(1)? as usize;
@@ -171,14 +151,11 @@ fn reader_end(text: &Text, line: u32, col: u32) -> Option<(u32, u32)> {
     None
 }
 
-/// Where the `\end{name}` that closes a body opened on `from` stands: its
-/// line, and the column just past it.
 fn closing(text: &Text, name: &str, from: u32) -> Option<(u32, u32)> {
     let (begin, needle) = (format!("\\begin{{{name}}}"), format!("\\end{{{name}}}"));
     let last = text.body().lines().count() as u32;
     for line in from..=last {
         let body = text.line(line);
-        // On the opening line the body starts after `\begin{name}`.
         let start = match line == from {
             true => body.find(&begin).map_or(0, |at| at + begin.len()),
             false => 0,
@@ -194,14 +171,10 @@ fn closing(text: &Text, name: &str, from: u32) -> Option<(u32, u32)> {
     None
 }
 
-/// The source lines every verbatim body covers, for asking whether a
-/// position stands in one.
 #[derive(Default)]
 pub struct Bodies {
     inside: HashSet<(FileId, u32)>,
-    /// The closing line of each body, with the column its text ends at.
     last: HashMap<(FileId, u32), u32>,
-    /// A line inline readers ran on, with the columns each covered.
     from: HashMap<(FileId, u32), Vec<(u32, u32)>>,
 }
 
@@ -235,14 +208,10 @@ impl Bodies {
     }
 }
 
-/// Whether the run read any source verbatim at all, asked before the
-/// document's files are read from disk for a document that has none.
 fn any(analysis: &Analysis) -> bool {
     analysis.facts.occurrences.iter().any(verbatim_reader)
 }
 
-/// A category code change that stops `\` from being an escape: setting it
-/// to 0 (`\ref`'s sanitizing restores it) reads nothing verbatim.
 pub fn verbatim_reader(occ: &crate::analysis::facts::Occurrence) -> bool {
     occ.kind == OccKind::Catcode && occ.key == "\\" && occ.detail.as_deref() != Some("0")
 }
@@ -254,18 +223,13 @@ fn verbatim_of(analysis: &Analysis, sources: &Sources) -> Verbatims {
     }
 }
 
-/// What an editor has to leave as written without knowing any names.
 #[derive(serde::Serialize)]
 pub struct Called<'a> {
-    /// Environments whose body the run read verbatim.
     pub envs: BTreeSet<&'a str>,
-    /// Environments whose `\begin` made the end of a line active (`\obeylines`): a line break in one shows.
     pub lines: BTreeSet<&'a str>,
-    /// Commands the files call that read verbatim.
     pub commands: BTreeSet<&'a str>,
 }
 
-/// The environments and commands of the document as [`Called`] says.
 pub fn called(analysis: &Analysis) -> Called<'_> {
     let facts = &analysis.facts;
     let spans: HashSet<_> = facts.occurrences.iter().filter(|o| verbatim_reader(o)).map(|o| o.span).collect();
@@ -274,7 +238,6 @@ pub fn called(analysis: &Analysis) -> Called<'_> {
         .filter(|e| Some(e.name) == end && e.within.is_none())
         .map(|e| (e.span.file, e.span.line))
         .collect();
-    // the document's `\begin` may read verbatim for a moment: its `\end` is then a call, a verbatim body's is text
     let called: HashSet<&str> = (facts.occurrences.iter())
         .filter(|o| o.kind == OccKind::EndEnvironment && ends.contains(&(o.span.file, o.span.line)))
         .map(|o| o.key.as_str())
@@ -297,32 +260,24 @@ pub fn called(analysis: &Analysis) -> Called<'_> {
     Called { envs, lines, commands }
 }
 
-/// Every position the run read verbatim, built once per lint run.
 pub fn map(analysis: &Analysis, sources: &Sources) -> Bodies {
     Bodies::of(&verbatim_of(analysis, sources))
 }
 
-/// `name` from the kernel's message that `\begin{name}` is undefined.
 pub fn undefined_environment(message: &str) -> Option<&str> {
     crate::linter::correctness::between(message, "LaTeX Error: Environment ", " undefined")
 }
 
-/// The verbatim bodies, and those plus what undefined commands and environments leave behind
-/// (unknown code, not prose: nobody knows what TeX makes of those characters). Third, what undefined ones alone were
-/// given to read: an error in there may follow from theirs.
 pub fn code(analysis: &Analysis, sources: &Sources) -> [Bodies; 3] {
     let mut out = verbatim_of(analysis, sources);
     let verbatim = Bodies::of(&out);
     let mut lost = Verbatims::default();
-    // Undefined commands and those `lints.quiet-arguments` names: their
-    // arguments are read as code, not prose.
     let quiet = &analysis.settings.lints.quiet_arguments.commands;
     let commands = (analysis.facts.expansions.iter())
         .filter(|e| e.meaning.undefined() || quiet.iter().any(|q| analysis.interner.name(e.name) == q))
         .map(|e| (e.span, None, e.meaning.undefined()));
     let environments = crate::linter::shared::messages(analysis, |text| undefined_environment(text).map(drop))
         .map(|(_, o, ())| (o.span, undefined_environment(&o.key), true));
-    // A command LaTeX or a package refused (`\usepackage` in the body) leaves its arguments to be set as text.
     let refused = (analysis.facts.occurrences.iter())
         .filter(|o| ["LaTeX Error", "Package ", "Class "].iter().any(|by| o.key.starts_with(by)))
         .filter(|o| crate::linter::shared::is_error(analysis, o))
@@ -333,7 +288,6 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> [Bodies; 3] {
             continue;
         }
         let Some(text) = sources.get(analysis.file_name(span.file)) else { continue };
-        // A quiet command is defined: it read its arguments and no more.
         let reach = match undefined {
             true => {
                 name.and_then(|name| environment_end(&text, name, span)).unwrap_or_else(|| statement_end(&text, span))
@@ -343,19 +297,14 @@ pub fn code(analysis: &Analysis, sources: &Sources) -> [Bodies; 3] {
         out.cover(span, reach);
         if undefined {
             let read = name.and_then(|name| environment_end(&text, name, span));
-            // the command itself is not in what it reads
             lost.cover(Span { col: span.col + 1, ..span }, read.unwrap_or_else(|| arguments_end(&text, span)));
         }
     }
-    // An argument TeX scanned a number or length from is data, whatever it left over (`\cline{1-1,2-2}` sets `,2-2`).
     let document = |file: FileId| analysis.project_file(file);
     out.inline.extend(crate::analysis::roles::scanned_arguments(analysis).iter().filter(|a| document(a.0)));
     [verbatim, Bodies::of(&out), Bodies::of(&lost)]
 }
 
-/// Each character of `text` from `at` on, with its line and byte offset in
-/// it. A comment is skipped, and so is what a `\` escapes. `None` marks a line's end.
-/// A line is read only as far as the caller goes: a long one may hold a thousand commands.
 fn walk(text: &Text, at: Span) -> impl Iterator<Item = (u32, usize, Option<char>)> + '_ {
     (at.line..=text.line_count() as u32).flat_map(move |line| {
         let body = text.line(line);
@@ -372,8 +321,6 @@ fn walk(text: &Text, at: Span) -> impl Iterator<Item = (u32, usize, Option<char>
     })
 }
 
-/// Where the `\end{name}` closing the `\begin{name}` at `at` ends, nested
-/// ones counted. `None` when the file holds none, as in a macro's body.
 fn environment_end(text: &Text, name: &str, at: Span) -> Option<(u32, u32)> {
     let (begin, end) = (format!("\\begin{{{name}}}"), format!("\\end{{{name}}}"));
     let mut depth = 0u32;
@@ -391,10 +338,6 @@ fn environment_end(text: &Text, name: &str, at: Span) -> Option<(u32, u32)> {
     None
 }
 
-/// Where the statement of the undefined command at `at` ends: past its
-/// braced and bracketed arguments, however many lines they take, at the
-/// first `;` outside them, the `}` closing the group it stands in, or the
-/// line's end. A line opening with `{` or `[` carries on the arguments.
 fn statement_end(text: &Text, at: Span) -> (u32, u32) {
     let (mut braces, mut brackets) = (0u32, 0u32);
     let mut last = at.line;
@@ -419,11 +362,7 @@ fn statement_end(text: &Text, at: Span) -> (u32, u32) {
     (last, u32::MAX)
 }
 
-/// Where the arguments of the command at `at` end: past its name, a star,
-/// and the `{…}` and `[…]` that follow with nothing between, however many
-/// lines one takes. What stands after them (`\todo{x})`) is the author's text.
 fn arguments_end(text: &Text, at: Span) -> (u32, u32) {
-    // The group open now: its closer and the braces open inside it.
     let mut group: Option<(char, u32)> = None;
     let (mut end, mut name) = ((at.line, at.col), true);
     for (line, byte, c) in walk(text, at).skip(1) {

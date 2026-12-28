@@ -3,19 +3,15 @@
 use super::*;
 use crate::analysis::facts::Code;
 
-/// Steps between two progress reports.
 const PROGRESS_EVERY: u64 = 2048;
 
 impl<'a> Machine<'a> {
-    /// Runs `text` as a file of its own, with `@` a letter as while `\document` reads the `.aux` file.
-    /// Returns the names it defined that are still defined. A line stopped by its budget leaves input,
-    /// conditionals and groups behind: they are dropped, or every later line would run inside them.
-    /// Frames go through `pop_frame`, which also stops counting their calls as open.
+    /// `text` runs as a file of its own with `@` a letter, as `\document` reads the `.aux` file.
+    /// What a line stopped by its budget left open is dropped, or every later line runs inside it.
     pub fn run_line(&mut self, text: &str) -> Vec<String> {
         self.run_line_budget(text, self.cfg.limits.replay_steps)
     }
 
-    /// [`Machine::run_line`] with its own step budget.
     pub fn run_line_budget(&mut self, text: &str, budget: u64) -> Vec<String> {
         let file = self.register_file("\u{2}line".into(), LoadKind::Input);
         let (input, conds, groups) = (self.input.len(), self.conds.len(), self.env.group_level());
@@ -44,14 +40,11 @@ impl<'a> Machine<'a> {
         defined
     }
 
-    /// Runs `sym` on `text` read from a file of its own, until the main loop takes one of those characters
-    /// itself, or the input or budget ends.
+    /// Ends when the main loop takes one of those characters itself.
     pub fn run_probe(&mut self, sym: Sym, text: &str) -> crate::analysis::probe::Watch {
         self.run_call(sym, &[], text)
     }
 
-    /// Notes from here on which names this machine reads ([`crate::engine::env::Env::use_times`]), on top of
-    /// those it noted before.
     pub(crate) fn note_reads(&mut self) {
         let read = self.env.use_times();
         self.env.note_own();
@@ -59,7 +52,6 @@ impl<'a> Machine<'a> {
         self.env.kind_touched.track(Vec::new(), 1, self.out.steps);
     }
 
-    /// Enters the document body (a package's run ends in its preamble), with a budget a `\begin{document}` needs.
     pub(crate) fn enter_document(&mut self) {
         if self.out.interner.lookup("document").is_some_and(|d| self.env.is_defined(d)) {
             let budget = self.cfg.limits.replay_steps.max(self.cfg.limits.probe_steps.saturating_mul(20));
@@ -67,29 +59,23 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// A copy to run a probe in, which leaves this machine as it is. Its time is its own, or the lint's.
     pub fn beside(&self) -> Self {
         let mut machine = self.clone();
         machine.started = crate::analysis::probe::run_started().unwrap_or_else(std::time::Instant::now);
         machine
     }
 
-    /// [`Machine::run_probe`] with `args` read right after the name: a call
-    /// whose arguments hold unknown text ([`Machine::braced_unknown`]).
     pub fn run_call(&mut self, sym: Sym, args: &[Token], text: &str) -> crate::analysis::probe::Watch {
         let file = self.register_file("\u{2}probe".into(), LoadKind::Input);
-        // the call's own budget: what ran before (`\begin{document}`) is not its
         self.rebase_steps(0);
         self.note_reads();
         (self.halted, self.out.exhausted) = (false, false);
         self.probe = Some(Box::new(crate::analysis::probe::Watch::new(file, sym)));
         self.input.push(Frame::file(Mouth::new(text, file)));
         let call = Token { tok: Tok::Cs(sym), span: Span::default() };
-        // what it writes and the names it reads are this call's, whose text is the probe file
         self.file_call = Some((sym, Span::new(file, 1, 1)));
         self.push_tokens(std::iter::once(call).chain(args.iter().copied()).collect());
         self.run();
-        // its frame gone: read whole
         let read = self.probe_read().unwrap_or(text.len());
         let mut watch = *self.probe.take().expect("set above");
         watch.exhausted = watch.reached.is_none() && (self.halted || self.out.exhausted);
@@ -112,9 +98,7 @@ impl<'a> Machine<'a> {
         watch
     }
 
-    /// A probe run reached a prompt: the command read what its file has
-    /// read so far, less what a lookahead gave back (§ 325), and the run
-    /// ends there.
+    /// A probe run reached a prompt, so the run ends there (tex.web § 325).
     pub(crate) fn probe_waits(&mut self) {
         let read = self.probe_read();
         if let Some(watch) = &mut self.probe {
@@ -123,8 +107,6 @@ impl<'a> Machine<'a> {
         self.halted = true;
     }
 
-    /// How many characters of the probe's file the command has read: what the file gave, less what a lookahead
-    /// gave back (§ 325).
     pub(crate) fn probe_read(&self) -> Option<usize> {
         let file = self.probe.as_ref()?.file;
         let given = self.input.iter().filter_map(|f| if let Frame::Returned(ts) = f { Some(ts) } else { None });
@@ -135,8 +117,8 @@ impl<'a> Machine<'a> {
             .or_else(|| self.reading(file).map(|mouth| mouth.here().col.saturating_sub(1) as usize))
     }
 
-    /// The probed name is the conditional `by`, whose test is read (tex.web § 498): the run ends here, as the text of
-    /// its arms is no argument (§§ 494-500).
+    /// The run ends here, since the text of a conditional's arms is no argument (tex.web §§
+    /// 494-500).
     pub(crate) fn probe_tested(&mut self, by: Sym) -> bool {
         let own = self.probe.as_ref().is_some_and(|w| w.sym == by);
         if own {
@@ -146,11 +128,10 @@ impl<'a> Machine<'a> {
         own
     }
 
-    /// Whether the main loop took a probe character straight from its file:
-    /// the command being probed did not consume it.
+    /// The command being probed did not consume this character.
     pub(super) fn probe_reached(&mut self, token: Token) -> bool {
-        // a group where a command awaits its operand is that command's math field, though the main loop reads it
-        // (tex.web § 1151 `scan_math`), up to the brace that closes it
+        // A group where a command awaits its operand is that command's math field, up to the brace
+        // that closes it (tex.web § 1151 `scan_math`).
         let awaited = self.math_operand.is_some() && matches!(token.tok, Tok::Chr(_, Catcode::Begin));
         let Some(watch) = &mut self.probe else { return false };
         if token.span.file != watch.file {
@@ -166,7 +147,6 @@ impl<'a> Machine<'a> {
             watch.taken = watch.taken.max(token.span.col as usize);
             return false;
         }
-        // one a parameter text took comes from the file only given back: read all the same (tex.web § 391)
         if self.last_file != Some(watch.file) || token.span.col as usize <= watch.taken {
             return false;
         }
@@ -178,9 +158,6 @@ impl<'a> Machine<'a> {
         true
     }
 
-    /// What the build configuration and the source say about the run: its engine, magic
-    /// comments, shell escape and kernel. One reader for a run and a [`Analysis::sketch`], so a
-    /// build and its analysis choose the same engine.
     pub(super) fn read_plugins(&mut self, source: &str, path: Option<&Path>) {
         self.out.plugins.read_build(&self.cfg, &self.out.project, path);
         if self.cfg.plugins.magic {
@@ -198,8 +175,6 @@ impl<'a> Machine<'a> {
         self.out.plugins.read_made(self.resolver.distribution());
     }
 
-    /// `f` with `limits.stack` under it, on whatever thread the caller has. The stack's backstop counts from here
-    /// ([`Machine::nested_out`]).
     pub(super) fn on_own_stack(&mut self, f: impl FnOnce(&mut Self)) {
         crate::project::config::on_stack(self.cfg.limits.stack, |base| {
             let outer = std::mem::replace(&mut self.stack_base, base);
@@ -209,10 +184,8 @@ impl<'a> Machine<'a> {
     }
 
     pub fn run(&mut self) {
-        // Resolved afresh: a sandbox runs once per written line.
         self.join_commands.clear();
         self.join_hooks.clear();
-        // The kernel's own run takes the usual points: every run of a document takes its own here.
         let points = self.cfg.analysis.join_paths_at.clone();
         for point in points {
             if let Some(name) = point.command {
@@ -225,8 +198,6 @@ impl<'a> Machine<'a> {
             }
         }
         self.on_own_stack(|m| m.drive(Unit::Command, |_| false));
-        // Never silent: every path ended while a file was still being read,
-        // with no fatal end and no budget hit.
         let open = self.input.iter().rev().find_map(|f| match f {
             Frame::File { mouth, .. } if !mouth.ending() => Some(mouth.here()),
             _ => None,
@@ -252,7 +223,7 @@ impl<'a> Machine<'a> {
                 open.map(|o| (o.file, o.line))
             );
         }
-        // TeX's fatal stop (tex.web § 93): every path halted with input left and no `\end`
+        // tex.web § 93.
         let fatal = open.is_some() && self.halted && !self.job_ended && !self.out.exhausted && self.probe.is_none();
         self.out.stopped = match fatal {
             true => self
@@ -272,16 +243,9 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Never silent: a project file an `\input`, `\include` or `\subfile`
-    /// of the document's own files names, which exists but was never
-    /// opened, is said where it is named.
-    /// A document whose every path ran off its input without `\end`
-    /// (`\bye`, `\end{document}`): TeX stops with "*** (job aborted, no
-    /// legal \end found)" (tex.web § 360). A file that is no document of its
-    /// own (a chapter, a package) ends that way by design.
-    /// Whether docstrip itself ran the batch file and ended the job: loaded with `\batchfile` defined, it
-    /// inputs that file and calls `\endbatchfile` (docstrip.dtx, `\process@first@batchfile`), so the file TeX
-    /// was started on is never read past its `\input docstrip`.
+    /// tex.web § 360: "*** (job aborted, no legal \end found)". A batch file that docstrip runs
+    /// itself is loaded with `\batchfile` defined and calls `\endbatchfile` (docstrip.dtx,
+    /// `\process@first@batchfile`), so TeX's own job file is never read past `\input docstrip`.
     fn docstrip_ran_the_batch(&mut self) -> bool {
         let batchfile = self.intern("batchfile");
         let facts = &self.out.facts;
@@ -297,8 +261,6 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// A document whose job names no format (no `\documentclass`, `\bye` or `\end`, nor in a project file it
-    /// inputs, and none configured) is read with LaTeX's: every finding stands under that, said once.
     pub(super) fn report_assumed_kernel(&mut self, id: FileId) {
         use crate::project::config::Profile;
         let document = matches!(self.cfg.profile, None | Some(Profile::Document | Profile::Plain));
@@ -317,7 +279,6 @@ impl<'a> Machine<'a> {
     }
 
     pub(super) fn report_missing_end(&mut self, source: &str) {
-        // only a kernel satex reads says how a document ends (ConTeXt's `\\stoptext` is not read)
         let read =
             self.out.plugins.kernel.source().is_some() || self.out.plugins.kernel == crate::plugins::Kernel::None;
         let batch = self.out.literate == Some(crate::project::literate::Literate::Ins);
@@ -326,8 +287,6 @@ impl<'a> Machine<'a> {
             || self.halted
             || self.out.exhausted
             || !read
-            // an empty main file is run as a document too: TeX aborts on it the same way.
-            // A batch file is the job TeX was started on: docstrip's `\endbatchfile` is its end.
             || !(crate::plugins::discovery::is_document(source)
                 || self.out.plugins.source(crate::plugins::Kind::Kernel) == crate::plugins::BY_COMMANDS
                 || source.trim().is_empty()
@@ -342,8 +301,6 @@ impl<'a> Machine<'a> {
             (false, true) => ("document", "`\\end{document}`"),
             (false, false) => ("document", "`\\bye`"),
         };
-        // A scan of library code ran past the document's end, which was read as text, not run: that is the
-        // analysis' end. Never silent.
         if let Some(opener) = self.ran_off {
             let name = self.out.short_name(opener.file).to_string();
             self.diagnose(Code::AnalysisEndedEarly,
@@ -355,7 +312,6 @@ impl<'a> Machine<'a> {
             );
             return;
         }
-        // Skipped text may have held the closers the end needed: the analysis' end, not the document's.
         if let Some(skip) = self.out.facts.diagnostics.iter().find(|d| d.code == Code::StalledLineSkipped) {
             let (span, name) = (skip.span, self.out.short_name(skip.span.file).to_string());
             self.diagnose(
@@ -368,13 +324,11 @@ impl<'a> Machine<'a> {
             );
             return;
         }
-        // Said already (all paths dropped): no second finding. Any other row the run rests on (an approximated
-        // scan, unknown text run as a no-op, which may be the end itself) makes the missing end a possible one:
-        // the linter's rule says so ([`Diagnostic::rest`]).
+        // Any other row the run rests on may be the end itself, which makes the missing end only a
+        // possible error ([`Diagnostic::rest`]).
         if self.out.facts.diagnostics.iter().any(|d| d.code == Code::AnalysisEndedEarly) {
             return;
         }
-        // where TeX's input ran out: the main file's last line read, short of its end after `\endinput`
         let main = self.out.main_file;
         let read = self.out.facts.lines.keys().filter(|(f, _)| *f == main).map(|(_, l)| *l).max();
         let line = read.unwrap_or(source.lines().count() as u32).max(1);
@@ -387,7 +341,6 @@ impl<'a> Machine<'a> {
         );
     }
 
-    /// Whether a project file the main file read is a document's: one that only inputs its body.
     pub(super) fn inputs_document(&self) -> bool {
         let read = self.out.facts.loads.iter().filter(|l| l.status == LoadStatus::Read && !l.kind.is_package());
         read.filter_map(|l| l.file.filter(|&f| self.project_file(f)))
@@ -395,10 +348,6 @@ impl<'a> Machine<'a> {
             .any(|bytes| crate::plugins::discovery::is_document(&crate::engine::source::read_text(bytes)))
     }
 
-    /// The project's inputs the run should have come to and did not: a load it met and left unread, and what an
-    /// input command names at a call the run never made (but for what a decided conditional skipped). Input commands
-    /// are the `lints.early.inputs` (assumption `early-standard-names`) and every name that means what a command
-    /// meant when it read a file.
     pub(super) fn report_unread_inputs(&mut self) {
         use crate::analysis::facts::LoadStatus::{NotFollowed, Skipped, TooDeep, Unreadable};
         let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
@@ -414,12 +363,10 @@ impl<'a> Machine<'a> {
         ];
         let widened = [Code::RecursionWidened, Code::SiteForksWidened, Code::PathsWidened, Code::NestingWidened];
         let input = |l: &&crate::analysis::facts::Load| matches!(l.kind, LoadKind::Input | LoadKind::Include);
-        // an input it met and did not read (`load.inputs: false`, a depth limit, no right to read)
         let met: Vec<(Span, String)> = (facts.loads.iter().filter(input))
             .filter(|l| matches!(l.status, NotFollowed | Skipped | TooDeep | Unreadable))
             .map(|l| (l.call.unwrap_or(l.span), l.name.clone()))
             .collect();
-        // Where the run left its ground: it cannot rule on what follows, a part a later test skips included.
         let cut = facts.diagnostics.iter().filter(|d| lost.contains(&d.code) || widened.contains(&d.code));
         let cut: Vec<Span> = cut.map(|d| d.origin.unwrap_or(d.span)).collect();
         let main = self
@@ -431,7 +378,6 @@ impl<'a> Machine<'a> {
             self.out.facts.unread.clear();
             return;
         };
-        // Read as input: a file `\openin` only tested (an older `\IfFileExists`) was not.
         let read: HashSet<PathBuf> = (facts.loads.iter())
             .filter(|l| l.status == LoadStatus::Read)
             .filter_map(|l| l.file)
@@ -439,9 +385,7 @@ impl<'a> Machine<'a> {
             .filter_map(|f| self.out.files.get(usize::from(f)))
             .map(|f| real(Path::new(&f.path)))
             .collect();
-        // A call the run made read its file or is among `met`.
         let ran: HashSet<Span> = facts.loads.iter().filter(input).map(|l| l.call.unwrap_or(l.span)).collect();
-        // Text the run never reached: a command there reads if it means what one meant that did, or is listed.
         let named = self.cfg.lints.early.inputs.iter().filter_map(|n| self.out.interner.lookup(n));
         let mut means = self.readers.to_vec();
         means.extend(named.map(|sym| (self.env.meaning(sym), LoadKind::Input)));
@@ -452,13 +396,11 @@ impl<'a> Machine<'a> {
             let meaning = self.out.interner.lookup(name).map(|sym| self.env.meaning(sym));
             let meaning = meaning.filter(|m| *m != Meaning::Undefined);
             let known = meaning.and_then(|meaning| means.iter().find(|m| m.0 == meaning).map(|m| m.1));
-            // A listed name the run never read is no symbol yet.
             let listed = || self.cfg.lints.early.inputs.iter().any(|n| n == name).then_some(LoadKind::Input);
             let kind = known.or_else(listed)?;
             (!only || kind != LoadKind::Include).then_some(())
         };
         let place = |s: Span| (s.line, s.col);
-        // Skipped by a conditional decided on firm ground: in an arm no test selected.
         let firm = |c: Span| !cut.iter().any(|d| d.file != c.file || place(*d) < place(c));
         let tests = facts.conditionals.iter().filter(|c| !c.undecided && firm(c.at));
         let dead = |at: Span| {
@@ -476,7 +418,6 @@ impl<'a> Machine<'a> {
             else {
                 continue;
             };
-            // A call that ran read its file or is among `met`: what is left is text no run came to as code.
             for (n, line) in text.lines().enumerate() {
                 let code = &line[..crate::engine::tex::comment_start(line).unwrap_or(line.len())];
                 for (at, _) in code.match_indices('\\') {
@@ -527,32 +468,25 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Whether the kernel format is being read: what it observes is not
-    /// kept (only its meanings are), so per-token records can be skipped.
     pub(crate) fn reading_format(&self) -> bool {
         self.budget.is_some()
     }
 
-    /// What a call site's repeat count is measured against: input read, or any assignment. Only reading on is
-    /// progress (tex.web § 366), but an assignment tells apart the many calls one site sees between two tokens
-    /// of a file, which are not one loop.
+    /// Only reading on is progress (tex.web § 366), but an assignment tells apart calls of one site
+    /// between two tokens of a file.
     pub(in crate::analysis) fn site_progress(&self) -> u64 {
         self.source_progress ^ self.env.assignments.rotate_left(32)
     }
 
-    /// What a loop of the concrete tiers must stand still in: on TeX's own run the source and the
-    /// assignments, so a loop that counts runs as in TeX. Elsewhere the source alone, so a loop
-    /// that only counts goes to the full machine, which widens what it counts.
+    /// On TeX's own run a loop that counts runs as in TeX. Elsewhere it goes to the full machine,
+    /// which widens what it counts.
     pub(super) fn loop_progress(&self) -> u64 {
         if self.surely_run() { self.site_progress() } else { self.source_progress }
     }
 
-    /// `-vv` and `-vvv`: say where the run is, so a long one does not look
-    /// like a hang.
     #[inline]
     pub(super) fn report_progress(&mut self) {
-        // Steps jump by more than one (a replay, a summary): every [`PROGRESS_EVERY`]
-        // steps on, not on its exact multiple, or the bar stands still.
+        // Steps jump (a replay, a summary), so this is no test for exact multiples.
         let steps = self.out.steps;
         if steps >= self.progress_next || self.progress_next > steps + 2 * PROGRESS_EVERY {
             self.progress_due(steps);
@@ -562,9 +496,6 @@ impl<'a> Machine<'a> {
     #[cold]
     fn progress_due(&mut self, steps: u64) {
         crate::util::building::still_building();
-        // Progress shows regardless of `--verbose`: of the one-time caching
-        // work, or else of the document. A written line replayed for what
-        // it names is no part of that.
         if self.line_defined.is_none() {
             self.progress_next = steps + PROGRESS_EVERY;
             let probing = self.probe.as_ref().map(|w| w.sym);
@@ -582,23 +513,18 @@ impl<'a> Machine<'a> {
                 }
             };
             let caching = !label.is_empty();
-            // The file read now, when it is another one than the bar's.
             let (file, line) = self.position();
-            // A package's frame may be gone while its recording ends.
             let own = match self.input.get(frame) {
                 Some(Frame::File { mouth, .. }) => self.out.short_name(mouth.here().file).to_string(),
                 _ => String::new(),
             };
             let label = match (label.is_empty(), probing) {
                 (false, _) => label,
-                // A hover tries the command out on typed arguments to learn what it does.
                 (true, Some(sym)) => format!("learning what \\{} does", self.name(sym)),
                 (true, None) => format!("analyzing {own} ({})", self.phase()),
             };
-            // A trial run reads no file of the document: no share of it is done.
             let (read, all) = match probing {
                 Some(_) => (0, 0),
-                // A cache build reads files inside files and data by `\read`: the progress layer sums them.
                 None if caching => {
                     let mut open: Vec<_> = (self.input.iter().skip(frame))
                         .filter_map(|f| match f {
@@ -618,21 +544,17 @@ impl<'a> Machine<'a> {
                 }
                 None => self.frame_read(frame).unwrap_or((1, 1)),
             };
-            // Past the last line there is no share left to show: the steps show it moving.
             let past = all > 0 && read >= all && probing.is_none();
             let (read, all) = if past { (0, 0) } else { (read, all) };
             let label = if past { format!("{label} · {} steps", compact_count(self.out.steps)) } else { label };
             let limit = self.cfg.limits.seconds;
             let clock = (limit > 0).then(|| (self.clocked().as_secs(), limit));
-            // Lines read so far: the furthest line seen in every file.
             for f in &self.input {
                 if let Frame::File { mouth, .. } = f {
-                    // (the line of the text: a line of the run's own `.aux` stands at a number made of what it holds)
                     let seen = self.lines_seen.entry(mouth.file).or_default();
                     *seen = (*seen).max(mouth.line_of_text());
                 }
             }
-            // Data files read with `\read` count as read lines too.
             if let Some((stream, at, _, _)) = self.carried.stream_read
                 && let Some(path) = self.carried.stream_paths.get(&stream)
             {
@@ -643,7 +565,6 @@ impl<'a> Machine<'a> {
                 + self.stream_lines.values().sum::<u64>()
                 + self.cached_lines;
             let lines = (lines, self.cached_lines);
-            // A data file read line by line with `\read`, while it is being read.
             let data = self
                 .carried
                 .stream_read
@@ -669,7 +590,6 @@ impl<'a> Machine<'a> {
                 return;
             }
             use crate::util::progress::{Stage, bar, run};
-            // Every open file, the document first and the one read now last.
             let open = self.input.iter().filter_map(|f| match f {
                 Frame::File { mouth, .. } => {
                     let here = mouth.here();
@@ -719,9 +639,6 @@ impl<'a> Machine<'a> {
         );
     }
 
-    /// How far into the file a construct that began at `span` has read.
-    /// Only meaningful when the tokens really came from that file: arguments
-    /// taken from an expansion say nothing about the source.
     pub(crate) fn source_extent(&self, span: Span) -> Option<u32> {
         if self.last_file != Some(span.file) {
             return None;
@@ -737,22 +654,17 @@ impl<'a> Machine<'a> {
             .map(|here| here.line)
     }
 
-    /// The environments a definition made now is in ([`super::nest_id`]).
     pub(super) fn nest(&self) -> u32 {
         super::nest_id(&self.env_stack)
     }
 
-    /// Whether `file` is the document's own: the main file, or one beside
-    /// it or below its directory.
     pub fn project_file(&self, file: FileId) -> bool {
-        // What the run writes is listed in `written` only once it ends.
         if !self.out.project_file(file) {
             return false;
         }
         let (path, main) = (self.out.file_path(file), self.out.file_path(self.out.main_file));
         let dir = crate::project::paths::dir_of(main.unwrap_or(Path::new("")));
         let Some(path) = path else { return true };
-        // Only this file is asked after: what else the run wrote leaves a package cache as it holds.
         if self.package_capture.is_some() {
             let name = path.strip_prefix(&dir).unwrap_or(path).to_string_lossy();
             self.note_written(name.trim_start_matches("./"));
@@ -760,7 +672,6 @@ impl<'a> Machine<'a> {
         !self.outputs.keys().any(|name| named(&dir, name.trim_start_matches(MAY_OUTPUT), path))
     }
 
-    /// Notes the lines every file being read has read to their end so far.
     pub(crate) fn note_pending_lines(&mut self) {
         for i in 0..self.input.len() {
             if matches!(self.input.get(i), Some(Frame::File { mouth, .. }) if !mouth.lines.is_empty())
@@ -771,7 +682,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// [`Machine::project_file`], asked once per file.
     pub(crate) fn own_file(&mut self, file: FileId) -> bool {
         let i = usize::from(file);
         if self.own_files.len() <= i {
@@ -783,13 +693,10 @@ impl<'a> Machine<'a> {
         self.own_files[i] == 2
     }
 
-    /// Where the file of `span` is being read, and the text from `span` to
-    /// there: what the call at `span` has read of it so far.
     pub fn call_extent(&self, span: Span) -> Option<(Span, String)> {
         self.reading(span.file).map(|mouth| (mouth.here(), mouth.since(span.line, span.col)))
     }
 
-    /// The innermost input level reading `file`.
     pub(crate) fn reading(&self, file: FileId) -> Option<&Mouth> {
         self.input.iter().rev().find_map(|frame| match frame {
             Frame::File { mouth, .. } if mouth.here().file == file => Some(&**mouth),
@@ -797,9 +704,6 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// Where in the document the run is, for the progress bar: the preamble,
-    /// the begin- or end-document hooks, or the body, and the environment
-    /// it is in (`document · tikzpicture`).
     pub(super) fn phase(&mut self) -> String {
         let hook = self.within.iter().rev().find_map(|(sym, _)| {
             let name = self.name(*sym);
@@ -812,8 +716,8 @@ impl<'a> Machine<'a> {
             }
         });
         let part = hook.unwrap_or(if self.out.document_depth.is_some() { "document" } else { "preamble" });
-        // Peeked: what the progress bar shows is no read of the run. Logged, it entered kept
-        // call effects and segments at whichever step the bar was drawn.
+        // Peeked, since a logged read would enter kept call effects at whichever step the bar was
+        // drawn.
         let environment = self.out.interner.lookup("@currenvir").and_then(|sym| self.env.peek(sym.0));
         let environment = environment.and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.rc());
         match environment.map(|text| self.text_of(&text)).filter(|e| e != "document" && !e.is_empty()) {
@@ -822,7 +726,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// How much of its file input frame `i` has read, if it reads one.
     pub(super) fn frame_read(&self, i: usize) -> Option<(usize, usize)> {
         match self.input.get(i)? {
             Frame::File { mouth, .. } => Some(mouth.read()),
@@ -830,7 +733,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The file and line the run is reading.
     pub(super) fn position(&self) -> (String, u32) {
         for frame in self.input.iter().rev() {
             if let Frame::File { mouth, .. } = frame {
@@ -841,23 +743,18 @@ impl<'a> Machine<'a> {
         (String::new(), 0)
     }
 
-    /// One token as the main loop reads it, where a conditional may split the
-    /// run into paths.
     pub fn command(&mut self) -> bool {
         self.command_level = true;
         self.scratch.approximations_at_command = self.scratch.approximations;
         self.step()
     }
 
-    /// One token from the input. Returns `false` at end of input or budget.
     pub fn step(&mut self) -> bool {
-        // A scan that expands what makes it scan again (`\def\a{\number\a}`)
-        // nests without end. TeX runs out of input stack there (tex.web § 321,
-        // "TeX capacity exceeded"), and so does the run, at `limits.nesting`.
+        // `\def\a{\number\a}` nests without end. TeX stops at its input stack (tex.web § 321), the
+        // run at `limits.nesting`.
         if self.nested_out(self.step_depth) {
-            // satex's own nesting bound, not the document's: an expansion nesting too deep is given up like a
-            // stalled loop. Returning `false` ends this nested step so the caller one level up continues; staying
-            // here would give up again at every step.
+            // Returning `false` ends this nested step so the caller continues. Staying would give
+            // up again at every step.
             return false;
         }
         if self.fast_run() {
@@ -869,12 +766,7 @@ impl<'a> Machine<'a> {
         stepped
     }
 
-    /// [`Machine::unread_uncounted`] of `token`, just read by a scan, then [`Machine::step`]:
-    /// the step that expands it. Where nothing between the two looks at the input, the token
-    /// is handed to the step as read again ([`Machine::read_again`]), with no put-back frame.
     pub(crate) fn step_read(&mut self, token: Token) -> bool {
-        // Each test is what makes `step` or `step_once` look at the input before the read:
-        // the nesting cut, the tier, a repeat cut and a budget check.
         let quiet = !self.command_level
             && !self.cfg.fast
             && self.step_depth < self.cfg.limits.nesting
@@ -888,8 +780,6 @@ impl<'a> Machine<'a> {
             self.unread_uncounted(token);
             return self.step();
         }
-        // [`Machine::fast_run`] takes it and declines: a step below the head, or one at the head
-        // that is no command.
         self.fast.many = false;
         self.step_depth += 1;
         let stepped = self.step_once(Some(token));
@@ -897,7 +787,6 @@ impl<'a> Machine<'a> {
         stepped
     }
 
-    /// Where the innermost file being read stands.
     pub(crate) fn position_span(&self) -> Span {
         self.input
             .iter()
@@ -909,8 +798,6 @@ impl<'a> Machine<'a> {
             .unwrap_or_default()
     }
 
-    /// Records that limit `limits.<key>` cut the run at `at`. Once per key,
-    /// with a count, so the run can say which limit to raise.
     pub(crate) fn limit_reached(&mut self, key: &'static str, at: Span) {
         if let Some(hit) = self.out.limits.iter_mut().find(|h| h.key == key) {
             hit.count += 1;
@@ -927,8 +814,6 @@ impl<'a> Machine<'a> {
         );
     }
 
-    /// Called before a cut pushes its `\unknown` over the token lists it kept, and where a scan read past an end
-    /// no path took. Those lists stay tainted until a command is read from the file below them.
     pub(crate) fn taint_after_cut(&mut self) {
         self.soften_call_recs();
         let file = self
@@ -939,22 +824,16 @@ impl<'a> Machine<'a> {
         self.cut_taint = Some(self.cut_taint.map_or(file, |t| t.min(file)));
     }
 
-    /// Whether the input still holds token lists a cut left after its
-    /// `\unknown` (see [`Machine::cut_taint`]).
     pub(crate) fn after_cut(&self) -> bool {
         self.cut_taint.is_some_and(|floor| self.input.len() > floor)
             && !matches!(self.input.last(), Some(Frame::File { .. } | Frame::Pseudo { .. }))
     }
 
-    /// Whether the running command came from such lists, read out or not, and from no file they opened: TeX need
-    /// not run it, so its errors are possible ones.
     pub(crate) fn behind_cut(&self) -> bool {
         let file = |f: &Frame| matches!(f, Frame::File { .. } | Frame::Pseudo { .. });
         self.cut_taint.is_some_and(|floor| !self.input.iter().skip(floor).any(file))
     }
 
-    /// Under `analysis.assume_compiles` an error drops its path, after an approximation only if another path is exact.
-    /// With no path left, they go on with TeX's recovery ([`Machine::settle`]).
     pub(crate) fn certain_error(&mut self, text: &str, exact: bool, span: Span) {
         if let Some(watch) = &mut self.probe {
             let certain =
@@ -972,10 +851,8 @@ impl<'a> Machine<'a> {
                     && !self.approximated
                     && !self.read_outside
                     && !self.behind_cut());
-            // A message that prints unknown text was built from approximated state.
             let certain = certain && !text.contains('\u{2}');
-            // Keep errors from the document's own text, possible or certain, and certain ones library code raises
-            // while the document is read. Only library code is assumed to compile.
+            // Only library code is assumed to compile, so errors from the document's text are kept.
             if certain && !self.reading_library() {
                 return;
             }
@@ -989,11 +866,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The place an error or message is reported at, by one rule for every kind: where the document's text TeX
-    /// was working on stands ([`Machine::raised`]). What a definition or an earlier line has to do with it is
-    /// said beside it ([`crate::analysis::facts::Occurrence::written`]).
-    /// A token just read from the line of another project file, one the call `\input`s, is where
-    /// TeX's `l.` line stands, not the call.
     pub(crate) fn raised_at(&self, span: Span) -> Span {
         let Some(at) = self.raised(span) else { return span };
         let reading = self.input.iter().rev().find_map(|f| match f {
@@ -1006,11 +878,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// That place, if the document has one yet: the erring token `span` if the file call's own text holds it (a
-    /// frame's body), else the command of that text it came from or the text set since, else the call. Text
-    /// before the document's first command is its own. TeX reads on, never back: past an error of the call, a later one
-    /// of its code stands no earlier. Where a page breaks is assumed, not followed, so an error in a text a shipout
-    /// writes stands at that text, not where the page went out.
+    /// TeX reads on, never back: a later error of a call stands no earlier than a past one.
     pub(super) fn raised(&self, span: Span) -> Option<Span> {
         if self.scratch.shipping.is_some() {
             return self.scratch.shipping;
@@ -1025,9 +893,6 @@ impl<'a> Machine<'a> {
         })
     }
 
-    /// The command of the file call's own text that code at `span` runs for. The one read last
-    /// ([`Machine::text_site`]) is over once the macro whose argument held it reads on in its own body: then it is
-    /// the innermost such macro the text calls.
     fn text_command(&self, span: Span) -> Option<Span> {
         let (_, last) = self.text_site?;
         let place = |node| self.out.graph.vertex(node).map(|v| v.span);
@@ -1043,9 +908,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Where the document wrote the text the innermost unfinished token list holds, if a library kept that text and runs it
-    /// now, after its call: what TeX shows of the list below its message. The body of the document's own macro is no such text,
-    /// nor is what the list holds apart from the text of the command read last (a hook's code of another package).
     pub(crate) fn stored_text(&self) -> Option<Span> {
         let lists = self.input.iter().rev().take_while(|f| !matches!(f, Frame::File { .. } | Frame::Pseudo { .. }));
         lists
@@ -1061,25 +923,18 @@ impl<'a> Machine<'a> {
                 let own = |s: &Span| self.project_file(s.file) && !self.after_file_call(*s);
                 let from = last_command(read);
                 let met = from + read[from..].iter().position(|t| own(&t.span))?;
-                // the text it stands in: what was written on before it, up to other code
                 read[..=met].iter().rev().map(|t| t.span).take_while(own).last()
             })
     }
 
-    /// Where the document stands as code at `span` runs: there if the file call's own text holds it, else at the
-    /// command of that text read last, else at the call.
     pub(crate) fn stood_at(&self, span: Span) -> Span {
         if self.after_file_call(span) { span } else { self.own_site(span) }
     }
 
-    /// Raises one of the engine's own errors, `text` as TeX prints it, at the
-    /// document command that led to it, like `\errmessage`.
     pub(crate) fn tex_error(&mut self, text: &str, span: Span) {
         self.tex_error_at(text, self.raised_at(span), span);
     }
 
-    /// [`Self::tex_error`] at `at` itself: an error of the reader, at the character it read. `cause` is said
-    /// beside it where the document holds it: the erring token in a definition, the opener of a group left open.
     pub(super) fn tex_error_at(&mut self, text: &str, at: Span, cause: Span) {
         if let Some(watch) = &mut self.probe {
             let certain = self.scratch.approximations == self.scratch.approximations_at_command && !self.approximated;
@@ -1089,7 +944,6 @@ impl<'a> Machine<'a> {
             return;
         }
         self.note_raised(text, at);
-        // Reported like `\errmessage` errors (`raised-error`).
         let written = if self.own_file(cause.file) { Box::from([cause]) } else { Box::default() };
         self.occurrence_written(
             OccKind::Message,
@@ -1102,11 +956,8 @@ impl<'a> Machine<'a> {
         self.count_error(at);
     }
 
-    /// An engine error some concrete runs raise and others do not (an interval whose members err only in part),
-    /// or one met after an approximation elsewhere on the path: a possible error. The path stays, its value
-    /// covering both outcomes. Only for the document's own code where neither this command approximated nor a
-    /// cut left text: there it would only say satex's gap. `span` is the erring command's token, which says whose
-    /// code it is: the file read is the document's while a library macro runs from it.
+    /// For the document's code only, where neither this command approximated nor a cut left text,
+    /// or it would just report satex's own gap. `span` is the erring command's token.
     pub(crate) fn possible_tex_error(&mut self, text: &str, span: Span) {
         let here = self.scratch.approximations != self.scratch.approximations_at_command;
         if self.probe.is_some() || self.halted || self.scan_stop.is_some() || here || !self.own_file(span.file) {
@@ -1123,8 +974,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// TeX's hundredth error, at which it stops (tex.web § 82); `then` says
-    /// how the run goes on.
     pub(crate) fn hundredth_error(&mut self, at: Span, then: &str) {
         self.note_raised(HUNDREDTH, at);
         self.occurrence(OccKind::Message, HUNDREDTH.to_string(), Some("errmessage".to_string()), at);
@@ -1132,8 +981,8 @@ impl<'a> Machine<'a> {
         self.diagnose(Code::TooManyErrors, at, msg);
     }
 
-    /// tex.web § 82: counts an error, TeX ending the run at the hundredth of a paragraph. Off TeX's own path, or after
-    /// a gap, the error may be satex's: it ends only the current expansion.
+    /// tex.web § 82. Off TeX's own path or after a gap the error may be satex's, so it ends only
+    /// the current expansion.
     pub(crate) fn count_error(&mut self, at: Span) {
         if self.probe.is_some() || self.halted {
             return;
@@ -1141,27 +990,20 @@ impl<'a> Machine<'a> {
         self.stream_error(at);
         self.tex_errors += 1;
         if self.tex_errors == MAX_ERRORS {
-            // on TeX's own path, with no approximation or gap behind it, the run ends as TeX's does
             let certain = self.surely_run() && !self.out.facts.diagnostics.iter().any(|d| d.rest().is_some());
             let then = if certain { ", and so does satex" } else { ". The run gives up the expansion and reads on" };
             self.hundredth_error(at, then);
             self.halted |= certain;
             self.tex_errors = 0;
-            // TeX runs nothing after it.
             self.approximated = true;
-            // The give-up is no segment's effect: a load recorded to here is stored up to its
-            // last checkpoint, and every run reads on to the hundredth error itself.
+            // The give-up is no segment's effect, so every run reads on to the hundredth error
+            // itself.
             self.spoil_recording("the hundredth error gave up the text");
-            // The document's command keeps its closing code (`\\include`).
             self.give_up_lists(false, true, false);
         }
     }
 
-    /// tex.web § 395: an argument ran into a `}` that closes a group it did
-    /// not open. TeX reports "Argument of \x has an extra }", puts the
-    /// brace back (the caller did) and inserts `\par` before it, and makes the call not
-    /// `\long` (`long_state:=call`), so the `\par` ends it as a runaway
-    /// (§ 396): the call is dropped, and `\par }` is read next.
+    /// tex.web §§ 395, 396.
     pub(super) fn extra_right_brace(&mut self, t: Token) {
         self.unread(Token::new(Tok::Cs(self.par), t.span));
         self.long_argument = false;
@@ -1172,10 +1014,8 @@ impl<'a> Machine<'a> {
         self.diagnose(Code::ExtraRightBrace, t.span, format!("Argument{of} has an extra }}"));
     }
 
-    /// An argument scan meets an unmatched `}` in text a cut left after its `\unknown` ([`Machine::after_cut`]).
-    /// The summarized code may have taken the matching `{` as an argument, so this is no engine error. As in
-    /// TeX's recovery (§ 395) the call is dropped and `\par }` read next, without an error. The `}` is put back.
-    /// What the scan read is returned for [`Machine::loosen_lost_closers`].
+    /// The summarized code may have taken the matching `{`, so this is no error. The call is
+    /// dropped as TeX's recovery would (tex.web § 395).
     pub(super) fn cut_right_brace(&mut self, at: Span, read: Vec<Token>) -> Vec<Token> {
         self.unread(Token::new(Tok::Cs(self.par), at));
         self.runaway = Runaway::Cut;
@@ -1188,10 +1028,7 @@ impl<'a> Machine<'a> {
         read
     }
 
-    /// A call dropped in text a cut left ([`Machine::cut_right_brace`]) took
-    /// `dropped` with it. A `\fi` in it that closes a conditional opened below
-    /// may be TeX's or the cut code's, so each such level may be closed or
-    /// still open, and stands for any number (`many`).
+    /// A dropped `\fi` may be TeX's or the cut code's, so its level may be closed or open.
     pub(super) fn loosen_lost_closers(&mut self, arguments: &[Vec<Token>], delimiters: &[Tok], at: Span) {
         let (mut depth, mut lost, mut open) = (0usize, 0usize, None);
         for &tok in arguments.iter().flatten().map(|t| &t.tok).chain(delimiters) {
@@ -1231,12 +1068,10 @@ impl<'a> Machine<'a> {
         );
     }
 
-    /// tex.web § 328 `begin_file_reading`: whether one more file, or text read as one, can be open.
-    /// TeX Live caps them at `max_in_open`, the main file among them. If not, the run ends here.
+    /// tex.web § 328. TeX Live caps open files at `max_in_open`, the main file among them.
     pub(crate) fn input_level_free(&mut self, span: Span) -> bool {
         let pseudo = self.expanding.get(self.pseudo_file.0 as usize).copied().unwrap_or(0) as usize;
         let open = 1 + usize::from(self.file_depth) + pseudo;
-        // below the least `max_in_open` there is, the installation is not asked
         if open < crate::engine::source::INF_MAX_IN_OPEN {
             return true;
         }
@@ -1253,13 +1088,11 @@ impl<'a> Machine<'a> {
         free
     }
 
-    /// Whether TeX runs the current command as this run does: on its own path, with no
-    /// approximation behind it.
     pub(crate) fn surely_run(&self) -> bool {
         self.exact() && !self.approximated && self.scratch.approximations == self.scratch.approximations_at_command
     }
 
-    /// tex.web § 94 `overflow`: "TeX capacity exceeded", which ends the run.
+    /// tex.web § 94.
     pub(crate) fn halt_capacity(&mut self, what: &str) {
         if !self.halted {
             self.stop_run();
@@ -1269,7 +1102,6 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// Where in `read` its last command outside its groups stands.
 fn last_command(read: &[Token]) -> usize {
     let mut depth = 0usize;
     let command = read.iter().rposition(|t| {

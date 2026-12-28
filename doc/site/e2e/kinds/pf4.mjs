@@ -1,10 +1,3 @@
-// The playground's chrome on a phone and under the mouse (browser audit, 2026-12-23). Field: none. One page, six checks:
-//  - a dialog fits the visible viewport after a rotation (landscape 740x360): the Draw pad and its results stay reachable
-//  - Editor -> Typeset -> Editor tab round trip: the editor has the focus again and takes the next key
-//  - the PDF bar at 360 px: its state reads whole and every control stays inside the bar
-//  - a toast stands above the status bar and tabs
-//  - a drag over the Typeset view selects text, never the margin's source line numbers
-//  - a click on plain chrome returns the focus to the editor, as a closed dialog does
 import { sleep } from '../lib.mjs';
 
 const DOC = '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nAlpha beta gamma delta.\n\nSecond paragraph with more words here.\n\\end{document}\n';
@@ -16,7 +9,6 @@ const size = async (p, width, height, mobile = true) => {
 };
 const tab = (p, panel) => p.click(`.side-tabs [data-panel=${panel}]`);
 
-/** Draw open on a portrait phone, then rotated: the dialog inside the viewport, the pad whole in it, the results one scroll away. */
 async function drawRotated(p) {
   const fails = [];
   await size(p, 360, 740);
@@ -35,7 +27,6 @@ async function drawRotated(p) {
   return fails;
 }
 
-/** The editor holds the caret, the Typeset tab, then Editor again: the focus is in the editor and a key lands in the source. */
 async function tabRoundTrip(p) {
   const fails = [];
   await size(p, 360, 740);
@@ -57,7 +48,6 @@ async function tabRoundTrip(p) {
   return fails;
 }
 
-/** The PDF tab at 360 px once the build has ended: the state is whole (no ellipsis) and no control sticks out of the bar. */
 async function pdfBar(p) {
   const fails = [];
   await size(p, 360, 740);
@@ -75,7 +65,6 @@ async function pdfBar(p) {
   return fails;
 }
 
-/** A note shown on a phone: its box ends above the status bar. */
 async function toastAbove(p) {
   await size(p, 360, 740);
   await p.eval(`satexToast('adds \\\\usepackage{tikz}')`);
@@ -85,7 +74,6 @@ async function toastAbove(p) {
   return m.toast > m.bar + 0.5 ? [`the toast ends at ${Math.round(m.toast)}, over the status bar from ${Math.round(m.bar)}`] : [];
 }
 
-/** A mouse drag over two paragraphs of the Typeset view: the selected text holds no margin line number between them. */
 async function tsSelection(p) {
   await size(p, 1400, 900, false);
   await p.eval(`[...document.querySelectorAll('button')].find((e) => e.textContent.trim() === 'Typeset')?.click()`);
@@ -109,7 +97,6 @@ async function tsSelection(p) {
   return m.bare.length ? [`line numbers in the selection can be copied: ${m.bare.join(', ')}`] : [];
 }
 
-/** The editor focused, then a press on the header's empty corner: the editor has the focus again. */
 async function chromeClick(p) {
   await size(p, 1400, 900, false);
   await p.eval(`${view}.focus()`);

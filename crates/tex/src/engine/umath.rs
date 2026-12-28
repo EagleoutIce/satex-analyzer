@@ -5,7 +5,6 @@
 //! 3 as they set a formula (tex.web §§ 700-701): [`Machine::math_param`] answers for both.
 
 named_enum! {
-    /// A math parameter, in the engine's order. Those that space two atoms follow ([`spacing`]).
     #[derive(Clone, Copy, PartialEq, Eq, Debug)]
     pub enum MathParam {
         Quad => "quad",
@@ -62,28 +61,19 @@ named_enum! {
 
 pub const CLASSES: [&str; 8] = ["ord", "op", "bin", "rel", "open", "close", "punct", "inner"];
 
-/// The parameter of the glue between atoms of types `left` and `right`.
 pub const fn spacing(left: u8, right: u8) -> u8 {
     MathParam::ALL.len() as u8 + 8 * left + right
 }
 
-/// Where a font of family 2 (`Sy`, `X`, …) or 3 (`Ex`, `Rule`) has the value, for the display
-/// styles and the others (mlist.c `fixup_math_parameters`, tex.web §§ 737-759).
 #[derive(Clone, Copy, PartialEq)]
 pub enum Tfm {
     Sy(u32, u32),
     Ex(u32),
-    /// So many quarters of the default rule thickness.
     Rule(i64, i64),
-    /// So many times the x-height over so many.
     X(i64, i64),
-    /// So many eighteenths of the quad.
     Mu(i64),
-    /// `sup1` in display style, `sup3` where cramped, else `sup2`.
     Sup,
-    /// Of the script's font (tex.web § 756).
     Drop(u32),
-    /// The rule's thickness and a quarter of the x-height in display style, else of itself.
     RadicalGap,
     Raise,
     SyZero,
@@ -91,15 +81,11 @@ pub enum Tfm {
     Unset,
 }
 
-/// Where an OpenType font has it: `MATH` constants, by their place in
-/// [`crate::engine::otf::CharMap::math`].
 #[derive(Clone, Copy)]
 pub enum Ot {
     Const(usize, usize),
-    /// In the display styles alone.
     Display(usize),
     Percent(usize),
-    /// Hundredths of the size, which luaotfload gives.
     Size(i64, i64),
     Overlap,
     Zero,

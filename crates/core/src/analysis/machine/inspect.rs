@@ -1,6 +1,4 @@
-//! Dev mode (`trace_state`): each trace event carries the abstract state of its
-//! step, so a wrong result traces to the domain that lost precision. Built only
-//! when asked; a run without it pays one test.
+//! Dev mode (`trace_state`): each trace event carries the abstract state of its step.
 
 use super::{Frame, Machine};
 use crate::analysis::roles::Ty;
@@ -8,15 +6,12 @@ use crate::engine::tex::{Meaning, RegKind, Sym, UNNUMBERED};
 use crate::engine::value::{Quantity, Value};
 use serde_json::{Value as Json, json};
 
-/// The most characters one entry of a snapshot shows.
 pub(super) const TEXT: usize = 240;
 
 fn clip(s: impl AsRef<str>) -> Json {
     json!(s.as_ref().chars().take(TEXT).collect::<String>())
 }
 
-/// A value's place in the `Ty` lattice and what the domain knows of it:
-/// exact, an interval, or a set.
 fn value(v: &Value) -> Json {
     let ty = match v {
         Value::Int(_) | Value::Num { quantity: Quantity::Int, .. } => Ty::Number,
@@ -42,7 +37,6 @@ fn value(v: &Value) -> Json {
 }
 
 impl Machine<'_> {
-    /// `\meaning` of one member of a meaning set, as [`Machine::meaning_text`] shows a name's.
     fn meaning_member(&self, m: &Meaning) -> String {
         match m {
             Meaning::Macro(def) => {
@@ -54,7 +48,6 @@ impl Machine<'_> {
         }
     }
 
-    /// One name's binding in every domain that holds it.
     fn binding(&mut self, sym: Sym) -> Json {
         let name = self.out.interner.cs(sym);
         let Some(b) = self.env.slot(sym).cloned() else { return json!({ "name": name, "meaning": "undefined" }) };
@@ -82,7 +75,6 @@ impl Machine<'_> {
         out
     }
 
-    /// The registers `text` names by number (`\count1`), each once, with the value it holds.
     fn numbered(&mut self, text: &str) -> Vec<Json> {
         let mut seen = std::collections::BTreeMap::new();
         for kind in [RegKind::Count, RegKind::Dimen, RegKind::Skip, RegKind::MuSkip, RegKind::Toks] {
@@ -104,9 +96,6 @@ impl Machine<'_> {
         seen.into_iter().map(|(name, value)| json!({ "name": name, "value": value, "certain": true })).collect()
     }
 
-    /// The abstract state at this step: paths, stacks, mode, and the bindings of
-    /// `names` (the step's own and those ahead), capped at `limits.trace_state`
-    /// entries per list. `text` is the file text ahead, `call` the step and all ahead.
     pub(super) fn snapshot(&mut self, names: &[Sym], text: &str, call: &str) -> Json {
         let cap = self.cfg.limits.trace_state;
         let at = |m: &Self, s: crate::engine::tex::Span| format!("{}:{}:{}", m.out.short_name(s.file), s.line, s.col);
@@ -156,7 +145,6 @@ impl Machine<'_> {
             })
             .take(cap)
             .collect();
-        // The catcodes of the characters ahead: what the next reads see.
         let mut cats = serde_json::Map::new();
         for c in text.chars().filter(|c| !c.is_alphanumeric()) {
             if cats.len() < cap {

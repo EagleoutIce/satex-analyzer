@@ -9,10 +9,8 @@ use crate::project::config::Config;
 use crate::queries::graph_view::{self, Asked};
 use crate::queries::query::{self, Query, Record, line_in};
 
-/// The rows of the editor's plugins, where the program has an editor ([`Query::TypePlugins`]).
 pub static TYPE_PLUGINS: std::sync::OnceLock<fn(&Analysis) -> Vec<Record>> = std::sync::OnceLock::new();
 
-/// Every row of `query`, those of the editor's plugins too.
 pub fn run(analysis: &Analysis, query: Query) -> Vec<Record> {
     match query {
         Query::TypePlugins => TYPE_PLUGINS.get().map(|list| list(analysis)).unwrap_or_default(),
@@ -20,15 +18,10 @@ pub fn run(analysis: &Analysis, query: Query) -> Vec<Record> {
     }
 }
 
-/// Whether the query `name` reads what calls were given, kept only when `record_arguments` is on: `options`
-/// a key family out of a `\setkeys`-family call, `controls` the options `\ExecuteOptions` ran (the defaults),
-/// `keys` the value a key's code first ran with (its `initial`). A `trace` step names its call's arguments too.
 pub fn reads_arguments(name: &str) -> bool {
     matches!(Query::parse(name), Some(Query::Options | Query::Controls | Query::Keys | Query::FeatureModel))
 }
 
-/// What a query takes besides `filter`: the fields of a request entry, on the command line `--for`
-/// is `name` and ARG is `names`.
 pub fn takes(kind: &str) -> &'static [&'static str] {
     match Query::parse(kind) {
         Some(Query::Produces) => &["text"],
@@ -40,7 +33,6 @@ pub fn takes(kind: &str) -> &'static [&'static str] {
         Some(Query::Scope) => &["all", "lean", "at"],
         Some(Query::FeatureModel | Query::Clones | Query::Tlver) => &["names"],
         Some(_) => &[],
-        // request types that are no query
         None => match kind {
             "slice" => &["names", "at", "forward"],
             "providers" => &["names"],
@@ -49,7 +41,6 @@ pub fn takes(kind: &str) -> &'static [&'static str] {
     }
 }
 
-/// The request's own shape, before anything is read: an object whose `queries` are objects.
 fn check_request(body: &Json) -> Result<&[Json], String> {
     let object = body.as_object().ok_or("the request is no JSON object with a `queries` array")?;
     if let Some(key) = object.keys().find(|k| !["file", "config", "inject", "queries"].contains(&k.as_str())) {
@@ -72,7 +63,6 @@ fn check_request(body: &Json) -> Result<&[Json], String> {
     }
 }
 
-/// A request entry's fields: only those its type takes, each of its JSON type.
 fn check_entry(kind: &str, entry: &Json) -> Result<(), String> {
     let takes = takes(kind);
     for (key, value) in entry.as_object().into_iter().flatten() {
@@ -95,8 +85,6 @@ fn check_entry(kind: &str, entry: &Json) -> Result<(), String> {
     Ok(())
 }
 
-/// [`run_request`]'s body, taking the request already parsed: `satex lsp`'s `workspace/executeCommand`
-/// runs a request an editor sent as an object, with no file to read it from.
 pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> Result<Vec<Json>, String> {
     let queries = check_request(body)?;
     let mut cfg = cfg.clone();
@@ -113,14 +101,11 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
         .ok_or("the request names no `file`, and none was given with -f")?;
     let mut source = crate::project::overlay::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
     let mut injected = None;
-    // `"inject": {"text", "at": "LINE[:COL]"}`: the text read there as if it
-    // stood in the main file, as `--inject` does; the trace covers just it.
     if let Some(inject) = body.get("inject") {
         let text = inject.get("text").and_then(Json::as_str).ok_or("`inject` has no `text`")?;
         let at = inject.get("at").and_then(Json::as_str).ok_or("`inject` has no `at`")?;
         let (line, col) = query::parse_position(at, 0)?;
         let (with, to) = inject_text(&source, line, col, text)?;
-        // The file reads as before for whatever runs next in this process.
         injected =
             Some(crate::project::overlay::placed(crate::project::overlay::set, [(file.as_path(), with.clone())]));
         source = with;
@@ -136,9 +121,7 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
     Ok(queries.iter().map(|entry| answer(&analysis, &source, entry)).collect())
 }
 
-/// [`run_request_value`] of a request that only sets what a trace of lines keeps (`trace*`), run
-/// from the last checkpoint of `checkpoints` before those lines: the language server's trace widget.
-/// `None` where that does not apply.
+/// `None` where no checkpoint applies.
 pub fn answer_traced(
     body: &Json,
     cfg: &Config,
@@ -161,16 +144,13 @@ pub fn answer_traced(
     Some(queries.iter().map(|entry| answer(&analysis, &source, entry)).collect())
 }
 
-/// [`run_request_value`] from an analysis already made of `source` with arguments recorded, as the
-/// language server holds one. `None` only when the request asks for another configuration.
+/// `None` only when the request asks for another configuration.
 pub fn answer_request(body: &Json, analysis: &Analysis, source: &str) -> Option<Vec<Json>> {
     let queries = body.get("queries").and_then(Json::as_array)?;
     (body.get("config").is_none() && body.get("inject").is_none() && !queries.is_empty())
         .then(|| queries.iter().map(|entry| answer(analysis, source, entry)).collect())
 }
 
-/// A JSON value read the way `--set path=value` reads it: a string as written (no quotes to strip),
-/// anything else its JSON spelling, which is valid YAML too. `Config::set` parses either.
 fn scalar(value: &Json) -> String {
     match value {
         Json::String(s) => s.clone(),
@@ -178,8 +158,7 @@ fn scalar(value: &Json) -> String {
     }
 }
 
-/// One request query answered: `{"type": …, "records": […]}`, or `{"type": …, "error": …}` for a
-/// bad query, which keeps the rest of the batch running.
+/// A bad query answers with `error`, so the rest of the batch still runs.
 fn answer(analysis: &Analysis, source: &str, entry: &Json) -> Json {
     let kind = entry.get("type").and_then(Json::as_str).unwrap_or_default();
     match answered(analysis, source, kind, entry) {
@@ -189,7 +168,6 @@ fn answer(analysis: &Analysis, source: &str, entry: &Json) -> Json {
     }
 }
 
-/// The records of one entry, and the `hints` of an `explain`.
 fn answered(
     analysis: &Analysis,
     source: &str,
@@ -220,7 +198,6 @@ fn answered(
         }
         "controls" => query::controls_of(analysis, &strings("names"), flag("all")),
         "feature-model" => crate::queries::features::feature_model(analysis, &strings("names"))?,
-        // Every name in force at the document's end, as `satex query scope` lists them.
         "scope" if flag("lean") && string("at").is_none() => {
             query::probe_offered(analysis, false);
             crate::analysis::answers::save(analysis, true);
@@ -264,7 +241,6 @@ pub fn parse_filter(text: Option<&str>) -> Result<crate::queries::query::Filter,
     text.map_or(Ok(crate::queries::query::Filter::Always), crate::queries::query::Filter::parse)
 }
 
-/// A field no record has selects nothing: `rule=…` for `code=…` would read as "none found".
 pub fn known_fields(filter: &crate::queries::query::Filter, found: &[Record], what: &str) -> Result<(), String> {
     let Some(field) =
         filter.fields().into_iter().find(|f| !found.is_empty() && !found.iter().any(|r| r.contains_key(*f)))
@@ -277,14 +253,11 @@ pub fn known_fields(filter: &crate::queries::query::Filter, found: &[Record], wh
     Err(format!("no {what} has the field `{field}`. They have: {}", fields.join(", ")))
 }
 
-/// A place as every `--at` reads it ([`crate::queries::query::At::parse`]), a bare line from its first column.
 pub fn parse_place(text: &str) -> Result<crate::queries::query::At, String> {
     crate::queries::query::At::parse(text, 1)
 }
 
-/// `text` with `inject` put before the character at `line` and `col`
-/// (both from 1; `col` 0 is the start of the line), and the position just
-/// after it: what `--inject` reads.
+/// `line` and `col` count from 1, `col` 0 is the line start.
 pub fn inject_text(text: &str, line: u32, col: u32, inject: &str) -> Result<(String, (u32, u32)), String> {
     line_in(text, line, None)?;
     let start =

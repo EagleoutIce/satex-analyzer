@@ -3,35 +3,20 @@
 use super::*;
 use crate::analysis::facts::Code;
 
-/// In [`Scratch::split_rests`]: the next read of the rest finds no delimiter in it.
 const WALKED: u16 = u16::MAX;
 
 impl<'a> Machine<'a> {
-    /// Everything up to the next `delimiter` at brace level 0.
-    /// `last`: no parameter follows, so an end no path took is covered on one path
-    /// ([`Machine::unforked_end`]). Before another parameter the ends differ in place, so no one path
-    /// covers them: a hot site does not refuse that fork.
+    /// With `last` no parameter follows, so a hot site may refuse the fork on an unknown end.
     pub(super) fn read_delimited(&mut self, delimiter: &[Tok], last: bool) -> Vec<Token> {
-        // Room for most arguments: grown a token at a time, it moved three times on the way.
-        // A list a call gave back has room already ([`Machine::keep_spare`]).
         let mut out: Vec<Token> = self.spare_args.0.pop().unwrap_or_else(|| Vec::with_capacity(16));
         let mut depth = 0usize;
-        // Set once unknown text is read in a group: it may hold `{` or `}`, so `depth` is a guess and a
-        // later delimiter may not be the real one.
+        // Unknown text may hold `{` or `}`, so from here `depth` is a guess.
         let mut fuzzy: Option<Span> = self.scan_fuzzy.take();
-        // Where in `out` the argument first may have ended on a fork no
-        // path took: the real end then runs what that end leaves too.
         let mut unforked: Option<usize> = None;
         let fork_end = |m: &mut Self, span: Span| m.unknown_end(span, !last);
-        // Where unknown text at level 0 stands in `out`, on the path reading past it: a `}` met before
-        // the delimiter then ends the argument in that text.
         let mut unknown_at: Option<usize> = None;
-        // How many of the tokens just read stand in a project file.
         let mut from_file = 0usize;
-        // Read past unknown text at level 0 with no delimiter before `\par` or the file's end: the argument
-        // ended in that text (TeX's other way is an error). What was read after it goes back to the scans it
-        // belongs to, so the call ends in its own text.
-        // Where the file stood before the scan first read from it ([`Machine::give_back`]).
+        // Where to return the file to if the argument turns out to have ended in unknown text.
         let mut mark: Option<SourceMark> = None;
         let ends_in_unknown = |m: &mut Self,
                                out: &mut Vec<Token>,
@@ -50,16 +35,12 @@ impl<'a> Machine<'a> {
             );
             strip_braces(std::mem::take(out))
         };
-        // Where a one-of-several token stands in `out`: reading past it into
-        // an enclosing `\fi` is a join artifact, so the argument ends there.
+        // Reading past a one-of token into an enclosing `\fi` is an artifact of the join, so the
+        // argument ends there.
         let mut joined_at: Option<usize> = None;
         let mut nesting = CondDepth::default();
-        // Where short typed text stands in `out` ([`Machine::straddles`]).
         let mut straddled: Vec<usize> = Vec::new();
-        // Unknown or one-of tokens of the delimiter match any token they may be: the argument ends at the
-        // earliest possible end.
         let span = self.position_span();
-        // Empty where no token of the delimiter is vague: most delimiters, no allocation.
         let vague: Vec<Option<classes::TokenClass>> =
             match delimiter.iter().any(|d| matches!(d, Tok::Cs(s) if self.is_unknown_marker(*s))) {
                 true => (delimiter.iter())
@@ -75,9 +56,7 @@ impl<'a> Machine<'a> {
                     .and_then(Option::as_ref)
                     .is_some_and(|c| !matches!(t.tok, Tok::Chr(_, Catcode::Begin | Catcode::End)) && c.may_be(t.tok))
         };
-        // Where a call begun in library code first took the document's text. Run to the file's end, the scan
-        // is no run of the document: refuted where the document is assumed to compile, else the text is given
-        // back and the argument is unknown.
+        // Run to the file's end, a scan begun in library code is no run of the document.
         let mut source_at: Option<usize> = None;
         let begun_in_library = self.call_in_library;
         let behind_cut = self.after_cut();
@@ -89,9 +68,8 @@ impl<'a> Machine<'a> {
                           mark: &Option<SourceMark>,
                           fuzzy: Option<Span>|
          -> Vec<Token> {
-            // Joined where the document goes on, such a path would carry
-            // what library code did on no run into it. Past a refused fork
-            // (`fuzzy`) the argument may have ended sooner: a run, kept.
+            // Joined where the document goes on, such a path would carry what library code does on
+            // no run into it.
             if m.assumes("assume_compiles", |a| a.assume_compiles) && m.probe.is_none() && fuzzy.is_none() {
                 m.refute();
                 return Vec::new();
@@ -137,14 +115,12 @@ impl<'a> Machine<'a> {
                     let span = out[k].span;
                     return ends_in_unknown(self, &mut out, k, span, "ran on to the end of the file", &mark);
                 }
-                // Library code runs through the rest of the document only on
-                // a run TeX would stop with an error: never the document's.
+                // Library code reads through the rest of the document only on a run TeX would stop
+                // with an error.
                 if let Some(k) = source_at.filter(|_| self.runaway == Runaway::FileEnded) {
                     let span = out[k].span;
-                    // A file ended inside the scan on TeX's own path (a `frame` never closed): TeX says so at
-                    // the call (tex.web § 338), with nothing approximated before it to refute. A probe reads to the end on
-                    // purpose, to learn what the command takes. Past a refused fork (`fuzzy`) the argument may have ended
-                    // sooner: no TeX path.
+                    // A probe reads to the end on purpose. Past a refused fork (`fuzzy`) the
+                    // argument may have ended sooner, so no TeX path is certain.
                     if !behind_cut
                         && fuzzy.is_none()
                         && self.surely_run()
@@ -153,13 +129,12 @@ impl<'a> Machine<'a> {
                     {
                         break;
                     }
-                    // An argument the document began (`\cite[p.~3` never closed): TeX stops there (tex.web § 338).
-                    // Not where the scan began behind a cut: its lists hold text no run has there.
+                    // tex.web § 338. Not behind a cut, whose lists hold text no run has there.
                     if k == 0 && !behind_cut {
                         self.tex_error("File ended while scanning use of an argument begun here", span);
                     }
-                    // Past the main file's end the document's end was read as
-                    // an argument, not run: that is where the analysis ends.
+                    // The document's end was read as an argument and not run, so the analysis ends
+                    // here.
                     if !self.input.iter().any(|f| matches!(f, Frame::File { .. })) {
                         let opener = self.scan_starts.last().map_or(span, |s| s.2);
                         self.ran_off.get_or_insert(opener);
@@ -171,13 +146,11 @@ impl<'a> Machine<'a> {
             if self.split_names_in(t, Some(delimiter)) {
                 continue;
             }
-            // A placeholder stands where it was made: no text the document wrote.
             let placed = t.cs().is_some_and(|sym| self.is_unknown_marker(sym));
             if begun_in_library && source_at.is_none() && self.own_file(t.span.file) && !placed {
                 source_at = Some(out.len());
             }
-            // Past unknown text at level 0, source text is never read into the argument: it ends there, so an
-            // approximation gobbles no file.
+            // So that an approximation gobbles no file.
             if self.last_file == Some(t.span.file)
                 && let Some(k) = unknown_at
                 && k < out.len()
@@ -190,8 +163,7 @@ impl<'a> Machine<'a> {
                 true => from_file + 1,
                 false => 0,
             };
-            // tex.web § 392: a token that carries the delimiter on is matched before it is asked
-            // whether it is `\par`.
+            // tex.web § 392.
             let carries_on = t.tok == Tok::Cs(self.par)
                 && depth == 0
                 && (0..delimiter.len()).any(|j| {
@@ -208,16 +180,10 @@ impl<'a> Machine<'a> {
                 }
                 return self.unknown_argument(&out, t.span);
             }
-            // Unknown text (unknown digits too) may hold the delimiter: cut the
-            // argument there once and read the rest as delimiter-free. Typed
-            // text counts only where its class may hold a brace or `first`.
             let first = &delimiter[..1.min(delimiter.len())];
             let digits_pass = self.digits_pass(t, delimiter);
-            // In a group no delimiter matches (tex.web § 392). Typed text
-            // (balanced) that cannot hold all of the delimiter can only straddle
-            // it ([`straddles`]), so it is read on as it is: its most tokens.
+            // In a group no delimiter matches (tex.web § 392).
             let walked = depth == 0 && self.walked_rest(t);
-            // No delimiter after it: it lay in the rest.
             if walked && self.may_hold(t, first) != Some(false) {
                 unknown_at = unknown_at.or(Some(out.len()));
             }
@@ -229,7 +195,6 @@ impl<'a> Machine<'a> {
                         && self.may_hold(t, delimiter) == Some(true)
                         && !self.hides_delimiter(&[t], delimiter) =>
                 {
-                    // One at a time: two of them may hold it between them.
                     close = straddled.last().copied().filter(|&q| {
                         out.len() - q < delimiter.len() && {
                             let near = [&out[q.saturating_sub(delimiter.len() - 1)..], &[t]].concat();
@@ -253,16 +218,13 @@ impl<'a> Machine<'a> {
                 fuzzy = fuzzy.or(Some(t.span));
                 unforked.get_or_insert(q);
             }
-            // A rest this call site put back itself: its fork is keyed by (site, rest), so a recursion peeling
-            // it passes one loop head, and forced convergence ends it (both arms kept).
+            // Keyed by (site, rest), so a recursion peeling its own rest passes one loop head and
+            // forced convergence ends it.
             let own_rest = (unknown_text && depth == 0)
                 .then_some(self.scratch.arg_site)
                 .flatten()
                 .filter(|&site| self.scratch.split_rests.contains_key(&(site, t.tok)));
-            // The argument read so far ends in the delimiter's first `j`
-            // tokens and the text may begin with the rest (tex.web § 392):
-            // the delimiter ends in it, a path each way. Text too short for
-            // the rest leaves it to what comes after.
+            // tex.web § 392.
             let mut tail_free = true;
             if depth == 0
                 && let Some(j) = (1..delimiter.len()).rev().find(|&j| {
@@ -279,7 +241,6 @@ impl<'a> Machine<'a> {
                 match ends {
                     Some(0) => {
                         out.truncate(out.len() - j);
-                        // Digits of a known length keep their places after the delimiter's.
                         match self.digits_after(t, &delimiter[j..]) {
                             Some(Some(rest)) => self.unread_all(&rest),
                             Some(None) => {
@@ -299,13 +260,11 @@ impl<'a> Machine<'a> {
                     }
                 }
             }
-            // Past that test the delimiter cannot begin before `t`.
             let before = match tail_free {
                 true => Some(None),
                 false => Some(out.last().copied()),
             };
-            // A token for one of several texts is balanced, but at level 0 the delimiter may be among its texts.
-            // A path per text would be exact but multiplies every loop over such a text (pgfmath's long division),
+            // A path per text would multiply every loop over such a text (pgfmath's long division),
             // so it is read as unknown text.
             let (mut passes, mut refused) = (false, false);
             if !unknown_text && depth == 0 && self.one_of_hides(t, delimiter, before) {
@@ -313,7 +272,6 @@ impl<'a> Machine<'a> {
                     OneOfScan::Argument(argument) => return argument,
                     OneOfScan::Pass => passes = true,
                     OneOfScan::Again => continue,
-                    // Read on: the end in it is covered where the scan ends.
                     OneOfScan::Refused => {
                         (passes, refused) = (true, true);
                         self.approximated = true;
@@ -325,14 +283,10 @@ impl<'a> Machine<'a> {
                 }
             }
             if !passes && (unknown_text || (depth == 0 && self.one_of_hides(t, delimiter, before))) {
-                // Wholly unknown text at level 0 may end the argument or be part of it: a path each way. The second
-                // arm stops forking, since it never leaves the real delimiter to run as text. One of several texts
-                // ends it: the rest is read next.
+                // Past `limits.rest_splits` the argument goes on without a fork, so the real
+                // delimiter does not run as text.
                 let ends = match depth == 0 && unknown_text {
                     true => match (own_rest, t.cs()) {
-                        // Forced convergence: past its budget a walk over this
-                        // rest finds no more delimiters in it.
-                        // The end in it is covered where the scan ends.
                         (Some(site), Some(_))
                             if self.scratch.split_rests[&(site, t.tok)] >= self.limits.rest_splits =>
                         {
@@ -347,7 +301,6 @@ impl<'a> Machine<'a> {
                     },
                     false => None,
                 };
-                // One digit that is the delimiter leaves nothing before or after it.
                 if ends == Some(0) && delimiter.len() == 1 && self.text_len(t) == Some(1) {
                     match self.digits_after(t, delimiter) {
                         Some(Some(_)) => {
@@ -364,14 +317,10 @@ impl<'a> Machine<'a> {
                 if depth == 0 && (!unknown_text || ends == Some(0)) {
                     out.push(self.split_prefix(t, delimiter));
                     self.unread_rest(t, delimiter, t.span);
-                    // The delimiter may lie in the unknown text just split off: this scan gave up, not found it. A
-                    // caller re-entering without shrinking is the unknown marker expanding into itself, caught cheaply
-                    // by `abandon_repeat`.
+                    // `abandon_repeat` catches a caller that re-enters without shrinking.
                     self.scan_abandoned = true;
                     return strip_braces(out);
                 }
-                // Inside a group the text may hold the `}` closing it, so the end is unknown from here. At level 0
-                // the arm without a delimiter reads on exactly: the other arm took the split.
                 match ends {
                     Some(1) => self.arm_assumed = true,
                     _ => fuzzy = fuzzy.or(Some(t.span)),
@@ -383,7 +332,7 @@ impl<'a> Machine<'a> {
                     unknown_at = unknown_at.or(Some(out.len()));
                 }
             }
-            // The `\fi` of a known argument is a token as any other (tex.web § 391): no conditional is looked at.
+            // tex.web § 391.
             let closes = nesting.feed(self.cond_prim(t)).is_some();
             let unknown = joined_at.or(unknown_at).filter(|_| closes);
             if unknown.is_some() {
@@ -400,8 +349,6 @@ impl<'a> Machine<'a> {
                     &mark,
                 );
             }
-            // One of several texts, one of which may hold the delimiter: a
-            // path per text, each matched token by token (tex.web § 392).
             if !refused
                 && !passes
                 && self.one_of_members(t).is_some_and(|texts| texts.iter().any(|x| x.iter().any(|y| matches(0, y))))
@@ -414,19 +361,17 @@ impl<'a> Machine<'a> {
             }
             match t.tok {
                 Tok::Chr(_, Catcode::Begin) => depth += 1,
-                // A `}` closing a group the argument did not open ends the call: TeX reports "Argument of \x has an
-                // extra }" and abandons it (tex.web § 395). Reading on would swallow the file.
+                // tex.web § 395. Reading on would swallow the file.
                 Tok::Chr(_, Catcode::End) if depth == 0 => {
-                    // Read past unknown text at level 0 with no delimiter before this `}`: the argument ended in that
-                    // text, and what was read after it goes back.
+                    // The argument ended in the unknown text, so what was read after it goes back.
                     if let Some(k) = unknown_at {
                         out.push(t);
                         return ends_in_unknown(self, &mut out, k, t.span, "ran into the end of a group", &mark);
                     }
-                    // Unknown text was read here, so this `}` may close a group that text opened. Reporting it as the
-                    // engine's error would invent one.
+                    // Unknown text may have opened the group, so reporting an error would invent
+                    // one.
                     if fuzzy.is_none() {
-                        // Put back first: [`Machine::after_cut`] counts its frame.
+                        // Unread first, since [`Machine::after_cut`] counts its frame.
                         self.unread(t);
                         if self.after_cut() {
                             return self.cut_right_brace(t.span, out);
@@ -451,8 +396,6 @@ impl<'a> Machine<'a> {
                 straddled.push(out.len());
             }
             out.push(t);
-            // A delimiter straddling short typed text read before: a path where it ends here, and one where the
-            // text holds other characters.
             if depth == 0 {
                 let found: Vec<(usize, (usize, usize))> = (straddled.iter().rev())
                     .flat_map(|&p| self.straddles(&out, p, delimiter).into_iter().map(move |c| (p, c)))
@@ -472,7 +415,6 @@ impl<'a> Machine<'a> {
                             self.delimiter_met = true;
                             return self.found_end(out, &after, unforked, fuzzy);
                         }
-                        // The texts that do not end so read on.
                         Some(_) => {
                             self.arm_assumed = true;
                             out[p] = others.expect("forked on it");
@@ -486,12 +428,9 @@ impl<'a> Machine<'a> {
             }
             if depth == 0 && out.len() >= delimiter.len() {
                 let at = out.len() - delimiter.len();
-                // A delimiter token of several values may match here or not
-                // (tex.web § 392): a path each way, the second reads on.
-                // Where no path may part, read on and keep the argument unknown.
+                // tex.web § 392.
                 let vaguely = out[at..].iter().zip(delimiter).any(|(t, d)| t.tok != *d);
                 let fits = out[at..].iter().enumerate().all(|(i, t)| matches(i, t));
-                // A number as the one open token: each arm knows what it is then.
                 let mut open = out[at..].iter().zip(delimiter).filter(|(t, d)| t.tok != **d);
                 let digit = match (fits, open.next(), open.next()) {
                     (true, Some((t, d)), None) => self.digit_delimiter(*d, *t),
@@ -541,7 +480,6 @@ impl<'a> Machine<'a> {
             }
         }
         self.probe_wants(&out, delimiter, crate::analysis::probe::Want::Until);
-        // A file that ended the scan has consumed them (tex.web § 396).
         if self.runaway == Runaway::No {
             self.list_ended();
             self.unread_all(&out);
@@ -549,11 +487,6 @@ impl<'a> Machine<'a> {
         Vec::new()
     }
 
-    /// The loop of [`Machine::read_delimited`] over plain tokens on top of the token list
-    /// ([`Machine::list_run`], [`Machine::run_room`]). Plain means no satex name, no unknown character, no
-    /// `\par` ending a short argument and no `}` past it. There `source_at`, the conditional count and the
-    /// brace depth are kept as the loop keeps them. Returns how many are read, and whether `out` ends in the
-    /// delimiter at level 0.
     fn delimited_run(
         &mut self,
         delimiter: &[Tok],
@@ -597,13 +530,10 @@ impl<'a> Machine<'a> {
                 return (read, true);
             }
         }
-        // The reads are taken at once where the run stops.
         self.take_reads(&toks[at..at + read]);
         (read, false)
     }
 
-    /// Whether unknown text `t` is the rest a walk was cut at ([`Machine::ends_walk`]), asked where the call after
-    /// the cut reads it. Once: the token may stand for another rest later.
     fn walked_rest(&mut self, t: Token) -> bool {
         let limit = self.limits.rest_splits;
         let key = self.scratch.arg_site.map(|site| (site, t.tok));
@@ -611,10 +541,8 @@ impl<'a> Machine<'a> {
             .is_some_and(|n| *n == WALKED && std::mem::replace(n, limit) == WALKED)
     }
 
-    /// Whether a cut of `sym` goes on with one more call of it. It does where the call walks unknown text from
-    /// delimiter to delimiter and the rest it peeled off last is read next. Every round took both ends, so the rounds
-    /// that end in the rest are those that ran: what they leave is unknown, and the last one reads the rest up to the
-    /// real delimiter. Without it, the code past the rest (`\fi:`, the closing call) would run on its own.
+    /// Without one more call, the code past the rest (`\fi:`, the closing call) would run on its
+    /// own.
     pub(super) fn ends_walk(&mut self, sym: Sym) -> bool {
         let limit = self.limits.rest_splits;
         let Some(site) = (self.env.meaning(sym).as_macro()).and_then(|m| m.replacement_text.first().map(|t| t.span))
@@ -630,9 +558,6 @@ impl<'a> Machine<'a> {
             .is_some_and(|n| *n < limit && std::mem::replace(n, WALKED) < limit)
     }
 
-    /// A delimiter token `d` of typed digits against the digit `t` of the text: one token
-    /// matches one character (tex.web § 392), so it matches where the number is that digit.
-    /// The number, what it is where it matches and where it does not (`None`: never so).
     pub(super) fn digit_delimiter(
         &self,
         d: Tok,
@@ -651,9 +576,6 @@ impl<'a> Machine<'a> {
         Some((sym, num.meet(&Num::exact(v)), miss))
     }
 
-    /// Where it may have ended sooner, at `unforked` on a fork no path took,
-    /// both ends are covered ([`Machine::unforked_end`]); past a fuzzy read
-    /// it is unknown text.
     pub(super) fn found_end(
         &mut self,
         out: Vec<Token>,
@@ -669,12 +591,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Whether `delimiter` may end `out` straddling the short typed text
-    /// at `p`, with at least one token after it: the `j` tokens before it
-    /// begin the delimiter, the text holds the next `m` (all of it where
-    /// `j > 0`, its end otherwise) and the tokens after it are the rest,
-    /// each exactly (tex.web § 392). The tokens before it that belong to
-    /// the delimiter and how many the text gives it.
+    /// tex.web § 392.
     pub(super) fn straddles(&self, out: &[Token], p: usize, delimiter: &[Tok]) -> Vec<(usize, usize)> {
         let Some(after) = out.len().checked_sub(p + 1).filter(|&n| n > 0 && n < delimiter.len()) else {
             return Vec::new();
@@ -691,16 +608,12 @@ impl<'a> Machine<'a> {
                 let fits = len.is_none_or(|n| m <= n) && (m > 0 || j > 0);
                 let before = out[p - j..p].iter().zip(delimiter).all(|(o, d)| o.tok == *d);
                 let held = delimiter[j..inside].iter().all(|d| class.may_be(*d));
-                // Empty text: only where it may hold nothing.
                 let empty = m > 0 || class.empty;
                 (fits && before && held && empty).then_some((j, m))
             })
             .collect()
     }
 
-    /// What unknown token `t` may be, one token by one: a test per
-    /// delimiter token, its most tokens, whether it holds one at least.
-    /// `None` for a known token; a class with braces is any text.
     pub(super) fn hole(&self, t: Token) -> Option<(classes::TokenClass, Option<usize>, bool)> {
         let any = || (classes::TokenClass::any(), None, false);
         let (class, len, one) = match t.tok {
@@ -718,34 +631,25 @@ impl<'a> Machine<'a> {
             Tok::Cs(sym) if self.is_unknown_marker(sym) => any(),
             _ => return None,
         };
-        // Typed text and one-of texts hold balanced braces only, which a
-        // delimiter never matches; one unknown character may be a lone one.
+        // Typed and one-of texts hold only balanced braces, but one unknown character may be a lone
+        // brace.
         let lone = matches!(t.tok, Tok::Chr(..)) && class.may_brace();
         Some(if lone { any() } else { (class, len, one) })
     }
 
-    /// Whether `text` may hold all of `delimiter` at level 0 where some
-    /// unknown token in it gives part of it or is empty in between
-    /// (tex.web § 392): a match of the delimiter over the text, an
-    /// unknown token taking any run of tokens its class may be.
     pub(super) fn hides_delimiter(&self, text: &[Token], delimiter: &[Tok]) -> bool {
         self.delimiter_over(text, delimiter).0 > 0
     }
 
-    /// The most unknown tokens of `text` that one delimiter may lie over: one that ends in `text`,
-    /// and one that `text` ends in.
     fn delimiter_over(&self, text: &[Token], delimiter: &[Tok]) -> (u8, u8) {
         let mut over = Over { open: Vec::new(), whole: 0 };
         self.lie_over(text, delimiter, &mut over, false);
         (over.whole, over.open.iter().map(|o| o.1).max().unwrap_or(0))
     }
 
-    /// `over` past `text`, which is a member of a one-of token where `inside`: such a token is unknown too, but only
-    /// each of its texts, token by token, says what the delimiter finds in it.
     fn lie_over(&self, text: &[Token], delimiter: &[Tok], over: &mut Over, inside: bool) {
         let n = delimiter.len();
         let mut depth = 0usize;
-        // One more unknown token, if the delimiter did not lie over this one yet.
         let more = |u: u8, met: bool| if met { u } else { u.saturating_add(1) };
         for &x in text {
             let nested = match depth {
@@ -787,17 +691,13 @@ impl<'a> Machine<'a> {
                     let passes = self.digits_pass(x, delimiter);
                     for (j, u, met) in starts.filter(|&(j, ..)| !passes || j > 0) {
                         let u = more(u, met);
-                        // `q` delimiter tokens from the text of `x`.
                         for q in 0..=n - j {
                             if q > 0 && !class.may_be(delimiter[j + q - 1]) || len.is_some_and(|l| q > l) {
                                 break;
                             }
                             match (j, j + q == n) {
-                                // It holds it all, or its start ends it.
                                 (_, true) if q > 0 => over.whole = over.whole.max(u),
-                                // Its end begins it.
                                 (0, false) if q > 0 => next.push((q, u, inside)),
-                                // Wholly inside it.
                                 (1.., false) if q > 0 || !one => next.push((j + q, u, inside)),
                                 _ => {}
                             }
@@ -809,13 +709,10 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The texts of unknown `t` that may end in `need` (be it, where
-    /// `exact`), less those tokens, and `t` narrowed to the texts that may
-    /// not (`None`: every text does). `None` where no text may.
+    /// `None` in the second part: every text may end in `need`.
     pub(super) fn tail_split(&mut self, t: Token, need: &[Tok], exact: bool) -> Option<(Vec<Token>, Option<Token>)> {
         let k = need.len();
         let Some(texts) = self.one_of_members(t) else {
-            // Typed text: its rest is shorter by `k` and may be empty.
             let (class, _, cs) = self.typed_shape(t)?;
             let len = self.text_len(t);
             let rest = match len.map(|n| n.saturating_sub(k as u32)) {
@@ -835,7 +732,6 @@ impl<'a> Machine<'a> {
                 }
                 _ if known => others.push(text),
                 _ => {
-                    // Unknown text in it: the rest is text of its class.
                     let mut joined = classes::TokenClass::default();
                     text.iter().for_each(|x| joined.join(self.token_class(*x, false)));
                     if need.iter().all(|d| joined.may_be(*d)) {
@@ -865,18 +761,14 @@ impl<'a> Machine<'a> {
         Some((rest, others))
     }
 
-    /// `\def\a#1#{…}`: the final argument stops at the begin-group character,
-    /// which the replacement text puts back (tex.web § 476).
+    /// tex.web § 476.
     pub(super) fn read_before_group(&mut self) -> Vec<Token> {
         let mut out: Vec<Token> = Vec::new();
-        // Where the argument may have ended in unknown text no path took.
         let mut unforked = None;
         while let Some(t) = self.next_token() {
             if self.runaway_argument(t) {
                 return self.unknown_argument(&out, t.span);
             }
-            // One of several texts, one of which may hold the `{`: a path
-            // per text, or the argument ends in it.
             let unknown_text = self.is_unknown_text(t, &[Tok::Chr('{', Catcode::Begin)]);
             if unknown_text {
                 let ends = self.unknown_ends_argument(t);
@@ -909,10 +801,9 @@ impl<'a> Machine<'a> {
             }
             match t.tok {
                 Tok::Chr(_, Catcode::Begin) => {
-                    // § 394: the replacement text reads it again, so this read counts no brace
+                    // tex.web § 394.
                     self.count_brace(&t, -1);
-                    // An empty argument leaves no trace in what a probe
-                    // reads: it is told that text up to a `{` goes here.
+                    // An empty argument leaves no trace in what a probe reads.
                     if out.is_empty() {
                         self.probe_wants(&[t], &[t.tok], crate::analysis::probe::Want::Until);
                     }
@@ -928,17 +819,13 @@ impl<'a> Machine<'a> {
         }
         let open = [Tok::Chr('{', Catcode::Begin)];
         self.probe_wants(&out, &open, crate::analysis::probe::Want::Until);
-        // A file that ended the scan has consumed them (tex.web § 396).
         if self.runaway == Runaway::No {
             self.unread_all(&out);
         }
         Vec::new()
     }
 
-    /// One-of `t` met where literal `expected` is required: the rests of
-    /// the texts that begin with it, as one, where texts that cannot match
-    /// are refuted (library code only) and an empty text is followed by a
-    /// token other than `expected`. `None` where that does not hold.
+    /// Refutes texts that cannot match only in library code.
     pub(super) fn empty_arm_refuted(&mut self, expected: Tok) -> bool {
         if !self.reading.is_some_and(|at| !self.own_file(at.file)) {
             return false;
@@ -952,9 +839,6 @@ impl<'a> Machine<'a> {
             && !next.is_cat(Catcode::Space)
     }
 
-    /// The texts `text` may hold after a first token `expected`, and
-    /// whether it may be empty: one-of and typed leaders opened, texts
-    /// that begin with another token gone. `None` past a few levels.
     pub(super) fn after_literal(
         &mut self,
         text: &[Token],
@@ -1002,11 +886,6 @@ impl<'a> Machine<'a> {
         Some((Vec::new(), false))
     }
 
-    /// One-of `t` met where literal `expected` is required and no path
-    /// may part: the texts it may hold after the literal, as one. Texts
-    /// that cannot begin with it raise "doesn't match" in library code
-    /// and are refuted there. `None` elsewhere, or where an empty text
-    /// could let the next token be the literal.
     pub(super) fn literal_rests(&mut self, t: Token, expected: Tok) -> Option<Vec<Token>> {
         self.one_of_members(t)?;
         if !self.reading.is_some_and(|at| !self.own_file(at.file)) {
@@ -1030,17 +909,12 @@ impl<'a> Machine<'a> {
     pub(super) fn match_parameter_text(&mut self, text: &ParameterText) -> Vec<Vec<Token>> {
         let mut args: Vec<Vec<Token>> = vec![Vec::new(); text.arity as usize];
         let mut i = 0;
-        // A call by a name of unknown spelling may reach a macro of more
-        // parameters than it was written for: its list ends its arguments.
         let levels = std::mem::take(&mut self.scratch.family_call).then(|| self.live_levels());
-        // Set once an undelimited parameter read unknown text, which is one
-        // token standing for any number: where the call's later parameters
-        // begin is not known from there on (tex.web § 392).
+        // Unknown text stands for any number of tokens, so where later parameters begin is unknown
+        // (tex.web § 392).
         let mut fuzzy: Option<Span> = None;
-        // The unknown text that made the scan fuzzy.
         let mut hole: Option<Token> = None;
         while i < text.items.len() {
-            // Ambient characters read for this item may meet only its literals.
             self.moving = self.moving.map(|_| match &text.items[i] {
                 ParamItem::Lit(t) => cat_bits([t]),
                 ParamItem::Param(..) => cat_bits(lits_from(&text.items, i + 1)),
@@ -1048,9 +922,6 @@ impl<'a> Machine<'a> {
             match &text.items[i] {
                 ParamItem::Lit(expected) => {
                     let mut t = self.next_token();
-                    // Typed digits: TeX meets their first place or `-`, a
-                    // path per arm. Where none may part, a `-` begins the
-                    // negative ones, their magnitude follows.
                     if let Some(d) = t.filter(|d| d.tok != *expected)
                         && let Some(num) = d.cs().and_then(|sym| self.typed_digits_of(sym))
                     {
@@ -1070,8 +941,6 @@ impl<'a> Machine<'a> {
                             continue;
                         }
                     }
-                    // Unknown text may begin with the delimiter (the rest is
-                    // read next) or be empty; one of several texts forks.
                     if let Some(t) = t
                         && !self.is_unknown_text(t, &[*expected])
                         && self.one_of_hides(t, &[*expected], None)
@@ -1081,8 +950,7 @@ impl<'a> Machine<'a> {
                                 i += 1;
                                 continue;
                             }
-                            // tex.web § 398: text before the delimiter does
-                            // not match the definition.
+                            // tex.web § 398.
                             OneOfScan::Argument(before) => {
                                 self.unread_all(&before);
                                 self.probe_wants(&before, &[*expected], crate::analysis::probe::Want::Literal);
@@ -1092,8 +960,6 @@ impl<'a> Machine<'a> {
                             OneOfScan::Unknown | OneOfScan::Pass | OneOfScan::Refused => {}
                         }
                     }
-                    // Unknown text: it begins with the delimiter, or it is
-                    // empty and the delimiter follows (a path each way).
                     if let Some(t) = t
                         && self.is_unknown_text(t, &[*expected])
                     {
@@ -1101,9 +967,6 @@ impl<'a> Machine<'a> {
                         match if refuted { Some(true) } else { self.needed(true, |m| m.unknown_ends_argument(t)) } {
                             Some(true) => {}
                             Some(false) => continue,
-                            // No path may part: the text begins inside it, and
-                            // the rest is unknown text the parameters read on
-                            // (D8; an unknown character is never empty).
                             None => {
                                 self.end_refused(
                                     t.span,
@@ -1113,9 +976,6 @@ impl<'a> Machine<'a> {
                             }
                         }
                     }
-                    // No path may part on a one-of before a literal: the
-                    // texts that cannot begin with it are refuted (library
-                    // code compiles), the rest go on as one.
                     if let Some(t) = t
                         && let Some(rest) = self.literal_rests(t, *expected)
                     {
@@ -1130,16 +990,12 @@ impl<'a> Machine<'a> {
                         self.unread_rest(t, &[*expected], t.span);
                         continue;
                     }
-                    // Digits of a known length keep their places after the literal's.
                     let after = t.filter(|t| t.tok != *expected).and_then(|t| self.digits_after(t, &[*expected]));
                     if let Some(Some(rest)) = &after {
                         self.unread_all(rest);
                         i += 1;
                         continue;
                     }
-                    // Typed text that may hold the literal (a hull of a list of
-                    // names, or text of no known class) begins with it, and
-                    // stands for its own rest.
                     if let Some(t) = t.filter(|_| after.is_none())
                         && t.tok != *expected
                         && let Some((class, ..)) = self.typed_shape(t)
@@ -1149,10 +1005,7 @@ impl<'a> Machine<'a> {
                         i += 1;
                         continue;
                     }
-                    // Typed text that may be empty but cannot hold the
-                    // literal matches only where it is empty (tex.web § 392):
-                    // a path where it is, and one where TeX says "doesn't
-                    // match". Text of no class is only the empty text.
+                    // tex.web § 392.
                     if let Some(t) = t
                         && t.tok != *expected
                         && let Some((class, false, cs)) = self.typed_shape(t)
@@ -1163,8 +1016,6 @@ impl<'a> Machine<'a> {
                         }
                         self.arm_assumed = true;
                     }
-                    // After unknown text the literal may be inside it: what
-                    // was read is given back, and the parameters go on.
                     if let Some(t) = t
                         && t.tok != *expected
                         && fuzzy.is_some()
@@ -1177,11 +1028,8 @@ impl<'a> Machine<'a> {
                     if let Some(t) = t
                         && t.tok != *expected
                     {
-                        // tex.web § 398: "Use of \x doesn't match its
-                        // definition". A probe learns what was wanted.
                         let wanted: Vec<Tok> = lits_from(&text.items, i).copied().collect();
                         self.probe_wants(&[t], &wanted, crate::analysis::probe::Want::Literal);
-                        // The token is gone and the call is dropped.
                         self.runaway = Runaway::Mismatch;
                         return args;
                     }
@@ -1195,9 +1043,8 @@ impl<'a> Machine<'a> {
                         self.scan_fuzzy = fuzzy;
                         self.delimiter_met = false;
                         let arg = self.read_delimited(&delimiter, last);
-                        // Text that holds no token of the delimiter ends
-                        // before the one met: the parameters after it
-                        // stand where they are read (tex.web § 392).
+                        // Text holding no token of the delimiter ends before the one met, so later
+                        // parameters stand where they are read (tex.web § 392).
                         if self.delimiter_met
                             && let Some(h) = hole
                             && !delimiter.iter().any(|d| self.token_class(h, false).may_be(*d))
@@ -1211,20 +1058,14 @@ impl<'a> Machine<'a> {
                         fuzzy.or_else(|| levels.filter(|&n| self.live_levels() < n).map(|_| self.position_span()))
                     {
                         fuzzy = Some(at);
-                        // The token may be anywhere in the unknown text.
                         self.scan_abandoned = true;
                         vec![match hole {
                             Some(h) => self.unknown_text(Unk::Of(&[&[h]]), at),
                             None => self.unknown_text(Unk::Any, at),
                         }]
                     } else {
-                        // A bare token of unknown text (not `{…}`, which is
-                        // one argument whatever it holds). A name built around
-                        // a gap is one control sequence (tex.web § 372) where it
-                        // means one thing that does not expand; else it may stand
-                        // for an expansion not made (`\expandafter` over it).
-                        // Judged before and after the read: a one-of it split
-                        // is a known text on each path, no hole.
+                        // A name built around a gap may stand for an expansion not made
+                        // (`\expandafter` over it).
                         let bare = |m: &Self, t: Option<Token>| {
                             t.and_then(|t| t.cs()).is_some_and(|sym| {
                                 sym == m.unknown
@@ -1253,20 +1094,17 @@ impl<'a> Machine<'a> {
                 }
             }
         }
-        // `\def\a#{…}`, `\def\a x#{…}`: the `{` ending the parameter text is
-        // a delimiter matched like any other, and the replacement text puts
-        // it back (tex.web § 476, § 392).
+        // tex.web §§ 392, 476.
         if text.brace_end
             && !matches!(text.items.last(), Some(ParamItem::Param(..)))
             && let Some(t) = self.next_token()
         {
             if t.is_cat(Catcode::Begin) {
-                // § 394: the replacement text reads it again, so this read counts no brace
+                // tex.web § 394.
                 self.count_brace(&t, -1);
                 return args;
             }
             self.probe_wants(&[t], &[], crate::analysis::probe::Want::Group);
-            // As any literal (tex.web § 398), where the token is a known one.
             match t.cs().is_some_and(|s| self.is_unknown_marker(s)) {
                 true => self.unread(t),
                 false => self.runaway = Runaway::Mismatch,
@@ -1275,9 +1113,6 @@ impl<'a> Machine<'a> {
         args
     }
 
-    /// A scanner read `token` looking for `what`: a keyword, or a quantity
-    /// (`number`, `dimen`, `glue`, …), which a probe learns a primitive's
-    /// grammar from (The TeXbook, chapter 24).
     pub(crate) fn probe_scans(&mut self, token: Token, what: &str) {
         let boxed = std::mem::take(&mut self.scratch.box_number);
         if let Some(ty) = crate::analysis::roles::Ty::scanned(what) {
@@ -1294,8 +1129,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// A probe offered `found` where a parameter text wanted `wanted` (tex.web §§ 392, 398): the first such
-    /// place is what the prober learns the command's input from. Only the probe's own characters count.
     pub(super) fn probe_wants(&mut self, found: &[Token], wanted: &[Tok], want: crate::analysis::probe::Want) {
         let Some(watch) = &self.probe else { return };
         let file = watch.file;
@@ -1315,8 +1148,6 @@ impl<'a> Machine<'a> {
     pub fn read_optional(&mut self, open: char, close: char) -> Option<Vec<Token>> {
         self.skip_spaces();
         let t = self.next_token()?;
-        // Noted whether or not it is there: a call that looks for `[` accepts
-        // one at this place, which is what the shape records.
         self.note_shape(t.span, &format!("{open}{close}"));
         if !t.is_char(open) {
             self.unread(t);
@@ -1353,10 +1184,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// What ltcmd hands the body for each argument: `\BooleanTrue` or
-    /// `\BooleanFalse` for `s` and `t` (usrguide, "Boolean arguments"), and
-    /// the marker `-NoValue-` for an optional argument that was left out
-    /// and has no default (`\c_novalue_tl`, whose first `-` is a letter).
+    /// usrguide, "Boolean arguments". The first `-` of `-NoValue-` is a letter.
     pub(super) fn read_signature(&mut self, spec: &ArgSpec) -> Vec<Vec<Token>> {
         use crate::engine::tex::ArgType;
         let boolean = |m: &mut Self, seen: bool| {
@@ -1378,8 +1206,6 @@ impl<'a> Machine<'a> {
         for item in &spec.items {
             let arg = match item {
                 ArgType::Mandatory => self.read_undelimited(),
-                // Only a `\def`'s own parameter text has these, and a macro
-                // with a parameter text is matched by it, not by this reader.
                 ArgType::Until(_) | ArgType::Literal(_) | ArgType::Keyword { .. } | ArgType::Quantity(_) => Vec::new(),
                 ArgType::Star => {
                     let seen = self.read_star();
@@ -1411,19 +1237,16 @@ impl<'a> Machine<'a> {
     }
 }
 
-/// The literal tokens of a parameter text from `from` up to the next parameter.
 fn lits_from(items: &[ParamItem], from: usize) -> impl Iterator<Item = &Tok> {
     items.iter().skip(from).map_while(|i| if let ParamItem::Lit(t) = i { Some(t) } else { None })
 }
 
-/// The categories of the characters among `toks`, as a mask ([`Machine::moving`]).
-/// Read per macro call, so it takes the literals as they stand, not a list.
 pub(super) fn cat_bits<'t>(toks: impl IntoIterator<Item = &'t Tok>) -> u32 {
     toks.into_iter().fold(0, |m, t| if let Tok::Chr(_, cat) = t { m | 1 << *cat as u32 } else { m })
 }
 
-/// Whether one character stands in `delimiter` under two category codes, as `:` in expl3's `\c__sys_marker_tl`.
-/// No codes change while an argument is read, so no text of a file holds such a delimiter (tex.web § 343).
+/// As `:` in expl3's `\c__sys_marker_tl`. Codes do not change while an argument is read, so no file
+/// text holds such a delimiter (tex.web § 343).
 fn has_split_codes(delimiter: &[Tok]) -> bool {
     let codes = |i: usize| match delimiter[i] {
         Tok::Chr(c, cat) => Some((c, cat)),
@@ -1433,15 +1256,12 @@ fn has_split_codes(delimiter: &[Tok]) -> bool {
         .any(|i| codes(i).is_some_and(|(c, cat)| (0..i).any(|j| codes(j).is_some_and(|(d, was)| c == d && cat != was))))
 }
 
-/// `out` from `at` on, taken off: a delimiter's tokens mostly, held inline.
 fn split_tail(out: &mut Vec<Token>, at: usize) -> smallvec::SmallVec<[Token; 8]> {
     let tail = out[at..].iter().copied().collect();
     out.truncate(at);
     tail
 }
 
-/// The delimiters begun in a text and not over at its end: tokens matched, unknown tokens it lies over, whether the one-of
-/// token now read is among them. And the most unknown tokens one that ended lies over.
 struct Over {
     open: Vec<(usize, u8, bool)>,
     whole: u8,

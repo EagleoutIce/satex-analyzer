@@ -12,8 +12,6 @@ use crate::queries::query::{self, Query, Record};
 use crate::queries::request::takes;
 pub use crate::queries::request::{answer_request, answer_traced, reads_arguments, run_request_value};
 
-/// The query `name` names, with the arguments only some queries take checked against it: what
-/// `satex query` tells before any analysis runs.
 pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>, args: &[String]) -> Result<Query, String> {
     let query =
         Query::parse(name).ok_or_else(|| format!("unknown query `{name}`. `satex query --list` names them all"))?;
@@ -76,7 +74,6 @@ pub fn run(
         (Query::Options, _, Some(for_)) => return keep(query::options(context.analysis, for_)).map(Output::Records),
         (Query::DependencyGraph, ..) => {
             use crate::cli::format::Format;
-            // a tool reads all of it, a person what can be read
             let whole = matches!(context.format, Format::Json | Format::Csv);
             let asked = Asked { names: args, at, all };
             let view = graph_view::view(context.analysis, context.source, &asked, whole)?;
@@ -107,7 +104,6 @@ pub fn run(
         _ => crate::queries::request::run(context.analysis, query),
     };
     let mut records = keep(found)?;
-    // the format's own recursions and effects are no answer about the document, asked for with `--all`
     if matches!(query, Query::Recursion | Query::SideEffects) && !all && context.format.is_text() {
         let before = records.len();
         records.retain(|r| !r.get("path").and_then(Json::as_str).is_some_and(query::format_file));
@@ -118,7 +114,6 @@ pub fn run(
         for r in &super::render::shown(records) {
             let field = |k: &str| r.get(k).and_then(Json::as_str).unwrap_or("");
             let (kind, detail) = (field("kind"), field("detail"));
-            // A library's own line says nothing about the document.
             match (r.get("line"), r.get("col"), field("origin")) {
                 (Some(l), Some(c), origin) if origin != "library" => {
                     let _ = writeln!(out, "{l}:{c}  {kind}  {detail}");
@@ -136,7 +131,6 @@ pub fn run(
     })
 }
 
-/// `trace --format compact`: [`debug::compact`] of the steps `trace` keeps, as text. `file` is the one a range names.
 pub fn trace_compact(
     context: &Context,
     filter: Option<&str>,
@@ -161,11 +155,9 @@ pub fn trace_compact(
     for line in &lines {
         let _ = writeln!(out, "{line}");
     }
-    // nothing to show is said as for the other formats
     Ok(if lines.is_empty() { Output::Records(Vec::new()) } else { Output::Done })
 }
 
-/// Why `trace` shows no step, for the line beside its empty answer.
 pub fn no_steps(analysis: &crate::analysis::machine::Analysis, cfg: &Config, source: &str, filtered: bool) -> String {
     if filtered && analysis.trace.iter().next().is_some() {
         return "no step matches the filter".into();
@@ -236,8 +228,6 @@ pub fn trace(
     }
     let mut records = debug::steps(analysis, keep);
     records.retain(|r| filter.accepts(r));
-    // A table has no room for a call's definition; `--interactive` and JSON show it.
-    // A dev-mode state goes to JSON and CSV (one JSON cell), not to a table.
     use crate::cli::format::Format;
     for record in records.iter_mut().filter(|_| context.format != Format::Json) {
         record.remove("parameters");
@@ -249,11 +239,8 @@ pub fn trace(
     Ok(Output::Records(records))
 }
 
-/// The keys of [`step_through`], one line each.
 const KEYS: &str = "Enter or [e]nter call, step [o]ver call, next [l]ine, [s] LINE to go to a line, [c]ontinue, [q]uit";
 
-/// `trace --interactive` with keys from a pipe: the steps printed one by one, each with the place it reads, what it
-/// took and what it inserts. The records are those the screen stepper shows.
 fn step_through(
     analysis: &crate::analysis::machine::Analysis,
     file: Option<&str>,
@@ -263,7 +250,6 @@ fn step_through(
 ) {
     use debug::Fields;
     let steps = debug::Steps::new(analysis);
-    // the run's last step number: a range keeps fewer steps than the run made
     let total = analysis.trace.last().and_then(|e| e.index).map_or(0, |i| i + 1);
     let ansi = matches!(
         anstream::stdout().current_choice(),
@@ -277,7 +263,6 @@ fn step_through(
     let mut stdin = std::io::stdin().lock();
     let mut sources: crate::fixed::HashMap<String, Option<Vec<String>>> = Default::default();
     let mut run_on = false;
-    // The events the default view hides since the last one shown.
     let mut hidden: Option<(u32, u32)> = None;
     let flush = |hidden: &mut Option<(u32, u32)>, out: &mut dyn Write| {
         if let Some((from, to)) = hidden.take() {
@@ -290,7 +275,6 @@ fn step_through(
             let _ = writeln!(out, "{}", paint(gray, &skipped));
         }
     };
-    // What the last command skips: the events inside a call, or up to a line of the main file.
     enum Skip {
         Over(u16),
         NextLine(u32),
@@ -360,7 +344,6 @@ fn step_through(
         if run_on {
             continue;
         }
-        // a key the stepper does not know says so and asks again: it never steps on by mistake
         let mut said = "";
         loop {
             let _ = write!(out, "{said}  {KEYS}\n> ");
@@ -370,7 +353,6 @@ fn step_through(
             if !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                 let _ = writeln!(out);
             } else if ansi {
-                // Wipe the legend and the typed key: only the latest one shows.
                 let up = style::up(2 + usize::from(!said.is_empty())) + style::FRAME_CLEAR;
                 let _ = out.write_all(up.as_bytes());
             }
@@ -398,9 +380,6 @@ fn step_through(
     }
 }
 
-/// What TeX shows of an error's place: the source line up to the end of the
-/// token at `col` (1-based, `width` characters), and the rest of the line.
-/// Long lines are cut around the token.
 fn window(
     cache: &mut crate::fixed::HashMap<String, Option<Vec<String>>>,
     path: &str,
@@ -417,7 +396,7 @@ fn window(
         })
         .as_ref()?;
     let raw = lines.get(line.checked_sub(1)? as usize)?;
-    // A column counts what the engine reads; the window counts characters.
+    // a column counts what the engine reads, the window counts characters
     let at = raw[..crate::engine::source::byte_of_col(raw, col)].chars().count();
     let text: Vec<char> = raw.chars().collect();
     let end = at.saturating_add(width).min(text.len());
@@ -428,8 +407,6 @@ fn window(
     Some((head, tail))
 }
 
-/// `satex query --request`: every query a JSON request names, run against one analysis, printed
-/// as a JSON array of answers in the same order. See `doc/wiki/queries.md` for the request shape.
 pub fn run_request(
     request: &str,
     cfg: &Config,
@@ -443,7 +420,6 @@ pub fn run_request(
     Ok(Output::Done)
 }
 
-/// The document `request` names as its `file`, if it does.
 pub fn request_file(request: &str) -> Result<Option<std::path::PathBuf>, String> {
     let body: Json = serde_json::from_str(&read_request(request)?).map_err(|e| format!("{request}: {e}"))?;
     Ok(body.get("file").and_then(Json::as_str).map(std::path::PathBuf::from))
@@ -451,7 +427,7 @@ pub fn request_file(request: &str) -> Result<Option<std::path::PathBuf>, String>
 
 fn read_request(request: &str) -> Result<String, String> {
     if request == "-" {
-        // read once, asked for twice: the settings are its document's
+        // read once, as the settings need the request's document too
         static PIPED: std::sync::OnceLock<Result<String, String>> = std::sync::OnceLock::new();
         return PIPED.get_or_init(|| std::io::read_to_string(std::io::stdin()).map_err(|e| e.to_string())).clone();
     }

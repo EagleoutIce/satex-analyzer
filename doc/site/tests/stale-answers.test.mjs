@@ -1,7 +1,3 @@
-// Answers that come after the page moved on. Intuition: every `await` of the server or a fetch is a gap in which the caret,
-// the text, the example or a newer request can change; an answer applied unchecked flips a state back or lands on the wrong
-// place. These pin the one check at each place an answer is applied (playground.js is one closure: the checks are read from
-// its source, the behavior itself is covered by the e2e scenarios).
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -12,7 +8,6 @@ import { keep } from '../e2e/guard.mjs';
 import { loadSite } from './site-page.mjs';
 
 const src = readFileSync(new URL('../playground.js', import.meta.url), 'utf8');
-/** The function or block starting at `head`, up to the next line that starts at the same indent with `}`. */
 const body = (head) => {
   const at = src.indexOf(head);
   assert.ok(at >= 0, `missing: ${head}`);
@@ -54,8 +49,6 @@ test("a click on the page under the boot card is applied once the card is gone",
   assert.match(src, /boot\.queued = /);
 });
 
-// A worker's answer ends the request whose id it carries. Intuition: matched by order or by type, one answer more or less
-// (a run's note, a crash) hands every later question the answer of the one before, and a dead worker leaves them waiting.
 test("a worker's answers find their requests by id, in any order", async () => {
   loadSite();
   const sent = [], calls = self.satexCalls(), ask = (what) => calls.ask((req) => sent.push(req), what);
@@ -86,8 +79,6 @@ test("a silent worker is reported while it owes an answer, never else", async ()
   assert.equal(said.length, 1);
 });
 
-// The browser's TeX, over a stand-in worker: its answer comes with the build's id, a stop ends the build under way (it hung
-// until the silence limit, five minutes).
 test("a stopped TeX worker ends its build", async () => {
   loadSite();
   load('./tex.js');
@@ -103,8 +94,6 @@ test("a stopped TeX worker ends its build", async () => {
   } finally { globalThis.Worker = was; }
 });
 
-// What waits for a run (`whenRun`): the run of the text as it stands. Intuition: a dialog asked for right after an insert
-// must not open on the run before the insert, nor give up while the insert's run is only due.
 test("what waits for a run gets the run of its own text", async () => {
   const from = src.indexOf('  /** What waits for a run of the open file'), to = src.indexOf('  /** Opens a widget at a place (0-based)');
   assert.ok(from > 0 && to > from);
@@ -127,15 +116,11 @@ test("what waits for a run gets the run of its own text", async () => {
   assert.equal(ran, 1, 'no run was to come: the wait ended');
 });
 
-// A work copy has no target/e2e: the times and results are written all the same.
 test("a kept file's folder is made", () => {
   const dir = mkdtempSync(join(tmpdir(), 'satex-keep-'));
   try { keep(join(dir, 'target/e2e/times.json'), '{}'); assert.equal(readFileSync(join(dir, 'target/e2e/times.json'), 'utf8'), '{}'); } finally { rmSync(dir, { recursive: true }); }
 });
 
-// Intuition: asking what a command writes loads its package in the analyzer, so only a package the text loads is asked
-// about before the person takes the command. Pins a plain article's preamble analyzing biblatex for seconds while `\use`
-// was typed (testers, 2026-12-24).
 test('ask ahead: never for a package the text lacks', async () => {
   const asked = [];
   const make = new Function('unknown', 'insertions', 'insertionKey', 'insertionOf', 'setTimeout', 'clearTimeout', `const running = 0, version = 0, REFINE_MS = 0; let aheadTimer = 0; ${body('function askAhead(i)')}}; return askAhead;`);
@@ -144,20 +129,15 @@ test('ask ahead: never for a package the text lacks', async () => {
   assert.deepEqual(asked, ['own', 'brought']);
 });
 
-// Intuition: after `\end{` the environment still open there comes first, from the text alone (a run may hold the server).
-// Pins a list opening with `list`, `math`, `array` inside an `enumerate` (testers, 2026-12-24).
 test('\\end{: the open environment first', () => {
   const make = new Function('keptFor', 'uri', `${body('function endItems(text, at')}}; return endItems;`);
   const endItems = make(() => [{ label: 'list' }, { label: 'enumerate' }], () => 'f');
   const text = '\\begin{document}\n\\begin{enumerate}\n\\item one\n\\end{';
   assert.deepEqual(endItems(text, text.length).map((i) => i.label), ['enumerate', 'document', 'list']);
-  // as the list shows them: a kept item's prior (a common name's) ranks below the text's own
   const common = make(() => [{ label: 'align', data: { prior: '19999990047' } }], () => 'f');
   assert.deepEqual(self.satexViews.complete.rank(common(text, text.length), '').map((i) => i.label), ['enumerate', 'document', 'align']);
 });
 
-// One rule writes the arguments of a command taken before they were known, for the editor and the pages: a second copy
-// left the pages writing `\subsection` bare after the editor was right.
 test('the arguments said late are written by one function, in the editor and on the pages', async () => {
   assert.equal(src.split(/\bargumentsLate\(/).length - 1, 1, 'one place decides the change');
   assert.match(body('const commandApply = (item) =>'), /argumentsLater\(i, editorPlace\(v\)\)/);
@@ -172,7 +152,6 @@ test('the arguments said late are written by one function, in the editor and on 
       turn: (f) => f(),
       write: (l) => { text = text.slice(0, l.from) + l.insert + text.slice(l.to); at = l.caret; },
     };
-    // the first answers come while one is still due
     const later = make(() => moved && asked ? 'other' : 'file', async () => { if (!asked) { text += typed; at = text.length; } return said[Math.min(asked++, said.length - 1)]; }, argumentsLate, itemWriting, () => asked < said.length, (f) => f(), () => {});
     later({ label: 'subsection' }, place);
     for (let k = 0; k < 20; k++) await null;
@@ -185,9 +164,6 @@ test('the arguments said late are written by one function, in the editor and on 
   assert.equal(await run(['subsection{$1}$0'], '', true), '\\subsection|', 'another file is open');
 });
 
-// The names a `\` offers before a document's first run are those its class and packages bring (`unread`); a run's replace
-// them. A name that needs a load is offered, never taken for one in force. Pins `\subsectio` Tab giving `\subsectionmark`
-// and `\includegraphic` Tab nothing until the first run ended (2026-12-24).
 test('names the text loads are offered before a run, and are no names in force', () => {
   const page = new Function(`const insertions = new Map(), path = (f) => f, state = { root: 'main.tex' };
     ${src.slice(src.indexOf('  const nameItems ='), src.indexOf('  /** What commands offered without their arguments known'))}
@@ -214,8 +190,6 @@ test('names the text loads are offered before a run, and are no names in force',
   assert.deepEqual(labels(page.namesOf()), ['section', 'textcolor'], 'late, after a run');
 });
 
-// A name is not written without the load it needs, though the server had no time for it at first, and the arguments that
-// come late find their place under the load. Pins `\includegraphics` bare and without graphicx (2026-12-24).
 test('a name taken from the kept names brings its load', async () => {
   const make = (answers, seen) => {
     const s = { text: 'top\n\\textcolor', asked: [], at: 14 };
@@ -245,11 +219,8 @@ test('a name taken from the kept names brings its load', async () => {
   assert.equal(s.asked.length, 0, 'loaded by the text, or written with the item');
 });
 
-// A Tab pressed before the list shows takes the best item that starts with the letters typed, in their case, else none:
-// the list stays open. Pins `\maketitl` Tab giving `\MakeTitlecase` (2026-12-24).
 test('a Tab at once takes no item that does not start with what was typed', async () => {
   const { rank, prefixed, nameBefore, scattered } = self.satexViews.complete;
-  // `due`: how often the list is asked before an answer can bring one
   const press = async (kept, listed, delay = 0, due = 0) => {
     const s = { taken: null, status: null, at: 0, indented: 0, tries: 0, due };
     const ac = {
@@ -277,10 +248,6 @@ test('a Tab at once takes no item that does not start with what was typed', asyn
   assert.deepEqual([never.due, never.indented], [0, 1], 'the tab only once no answer is due');
 });
 
-// CodeMirror shows a list on while its source is asked again, and takes nothing from it: every name offered has to be
-// taken there by the page, whatever named it (the server, the last run, the kept list, the bundle's loads, `\end{` from
-// the text, a .bib file's strings): they differ only in how their item writes. Pins `\textb`, `\newcomman` and
-// `\textcolo` Enter typing a line end under the name offered (2026-12-24).
 test('a name shown is taken while its list is asked again, whatever named it', () => {
   const s = { ready: true, status: 'active', items: [], doc: null, head: 0, shown: true, out: null, closed: 0 };
   const ac = {
@@ -300,7 +267,6 @@ test('a name shown is taken while its list is asked again, whatever named it', (
     dispatch: (t) => { s.out = t.changes; },
   };
   const update = () => holdShown({ state: v.state, docChanged: false });
-  /** `item` shown after `text`, then its list asked again. */
   const offer = (item, text) => {
     Object.assign(s, { ready: true, status: 'active', items: [item], doc: { text }, head: text.length, shown: true, out: null });
     update();
@@ -308,7 +274,6 @@ test('a name shown is taken while its list is asked again, whatever named it', (
     update();
   };
   const wrote = (_, c, from, to) => { s.out = { from, to, insert: c.label }; };
-  // a command's item (a function), a load's or a key's text, a name alone
   for (const [item, insert] of [[{ label: 'textbf', apply: wrote }, 'textbf'], [{ label: 'textbf', apply: 'textbf{}' }, 'textbf{}'], [{ label: 'textbf' }, 'textbf']]) {
     offer(item, '\\textb');
     assert.ok(takeShown(v));
@@ -332,8 +297,6 @@ test('a name shown is taken while its list is asked again, whatever named it', (
   update();
   s.status = 'pending';
   assert.ok(!takeShown(v), 'a list closed since');
-  // the start kept may be another list's (the one the source answered last), here inside the word, nothing typed
-  // since: a command still replaces its whole name, another item is refused. Pins `\\noinden` Tab: `\\noindnoindent`
   const stale = (item) => {
     const text = '\\noinden';
     Object.assign(s, { ready: false, status: 'pending', doc: { text, lineAt: () => ({ text, from: 0, number: 1 }) }, head: 8, shown: true, out: null });
@@ -346,14 +309,12 @@ test('a name shown is taken while its list is asked again, whatever named it', (
   };
   assert.deepEqual(stale({ label: 'noindent', apply: wrote, item: {} }), { from: 1, to: 8, insert: 'noindent' });
   assert.equal(stale({ label: 'noindent', apply: wrote }), false);
-  // one completion source, and every way of taking goes through it
   assert.equal(src.split('ac.autocompletion({ override: [(c)').length, 2);
   assert.match(src, /symbolEnter\(v\) \|\| takeShown\(v\)/);
   assert.match(body('const tabCompletes = (v, indent) =>'), /if \(takeShown\(v\)\) return true/);
   assert.match(body('const clickShown = (e, v) =>'), /takeShown\(v,/);
 });
 
-// A Tab on a fresh page waited for the first run, half a minute and more, though the text writes the name itself.
 test('before anything said the names, a Tab completes those the texts write', () => {
   const names = new Function('state', `${body('function writtenNames(text)')}}; return writtenNames;`)({ file: 'a.tex', texts: { 'a.tex': 'old \\gone', 'b.tex': '\\section{B} \\section{C} % \\hidden\n' } });
   assert.deepEqual(names('\\usepackage{x} a\\\\nl \\% \\item \n').map((i) => i.label), ['section', 'usepackage', 'item']);

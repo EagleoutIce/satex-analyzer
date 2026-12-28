@@ -1,11 +1,7 @@
-//! The table plugin's model: a `tabular`'s text as the grid its dialog
-//! edits, and the grid written back. A row the dialog left as it was keeps
-//! its own text; new and edited rows follow the table's style.
+//! The table plugin's model: a `tabular` as the grid its dialog edits, written back so that untouched rows keep their text.
 
 use serde::{Deserialize, Serialize};
 
-/// A column: its letter (`l`, `p`, `S`, a `\newcolumntype`), its argument
-/// (`p`'s width, `S`'s options), what `>{…}` and `<{…}` add.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Col {
     pub align: String,
@@ -15,12 +11,10 @@ pub struct Col {
     pub pre: String,
     #[serde(default)]
     pub post: String,
-    /// The package that gives the letter, for when the run lacks it (the dialog's menu says).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub package: Option<String>,
 }
 
-/// A cell: its text, and for a `\multicolumn` the columns it spans and its spec.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Cell {
     pub text: String,
@@ -34,27 +28,22 @@ fn one() -> usize {
     1
 }
 
-/// A row with the rules and comments before it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Row {
     #[serde(default)]
     pub before: Vec<String>,
-    /// Whether `before` stood on the previous row's line.
     #[serde(default)]
     pub inline: bool,
     pub cells: Vec<Cell>,
-    /// `\\` with its `*` or `[skip]`, empty on a last row without one.
     #[serde(default)]
     pub end: String,
     #[serde(default)]
     pub comment: String,
-    /// The row's own text, kept while its cells are as parsed from it.
+    /// Kept while the cells are as parsed from it.
     #[serde(default)]
     pub raw: String,
 }
 
-/// How the table is written: indentation, `&` with spaces, padded columns,
-/// rules on the row line before them.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Style {
     pub indent: String,
@@ -66,13 +55,11 @@ pub struct Style {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Table {
     pub env: String,
-    /// The braced argument before the spec (`tabular*`'s, `tabularx`'s width).
     #[serde(default)]
     pub width: Option<String>,
     #[serde(default)]
     pub pos: Option<String>,
     pub cols: Vec<Col>,
-    /// What stands between columns (`|`, `@{}`): one more than `cols`.
     pub seps: Vec<String>,
     pub rows: Vec<Row>,
     #[serde(default)]
@@ -80,18 +67,14 @@ pub struct Table {
     #[serde(default)]
     pub after_inline: bool,
     pub style: Style,
-    /// The rest of the `\begin` line (a comment), and the `\end`'s indentation.
     #[serde(default)]
     pub head_tail: String,
     #[serde(default)]
     pub end_indent: String,
-    /// A tabularray spec written as keys (`colspec={lX}, hlines`): `cols` and `seps` are its `colspec`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inner: Option<Inner>,
 }
 
-/// The text of a key-list spec around its `colspec` value; `implied`: the whole spec where it names
-/// no `colspec` (the columns are then tabularray's default `Q`, one per cell of the widest row).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Inner {
     pub before: String,
@@ -100,11 +83,9 @@ pub struct Inner {
     pub implied: Option<String>,
 }
 
-/// Rules a row may have before it.
 const RULES: &[&str] =
     &["hline", "toprule", "midrule", "bottomrule", "cline", "cmidrule", "addlinespace", "specialrule", "morecmidrules"];
 
-/// The end of the group opening at `s[i] == open`, past its close.
 pub(super) fn group_end(s: &str, i: usize) -> Option<usize> {
     let b = s.as_bytes();
     let (open, close) = match b.get(i)? {
@@ -145,7 +126,6 @@ fn skip_ws(s: &str, mut i: usize) -> usize {
     i
 }
 
-/// Past blanks, newlines and comments.
 fn skip_blank(s: &str, mut i: usize) -> usize {
     loop {
         match s.as_bytes().get(i) {
@@ -156,8 +136,6 @@ fn skip_blank(s: &str, mut i: usize) -> usize {
     }
 }
 
-/// The table environments the run knows: `\begin{name}` runs into `\@array`'s code, not through a
-/// saved copy; array.sty's `\@tabarray` calls it by another name (`\let\@@array\@array`).
 pub(super) fn is_table(analysis: &crate::analysis::machine::Analysis, name: &str, calls: &Calls) -> bool {
     let Some(array) = analysis.interner.lookup("@array") else { return false };
     let code = analysis.env.meaning(array);
@@ -167,7 +145,6 @@ pub(super) fn is_table(analysis: &crate::analysis::machine::Analysis, name: &str
     reached.contains(&array) || reached.iter().any(copy) || splits_at_tabs(analysis, name, calls)
 }
 
-/// The calls library code made in the run, by caller (`within`), built once when first asked.
 #[derive(Default)]
 pub(super) struct Calls(std::cell::OnceCell<std::collections::HashMap<Sym, Vec<Sym>>>);
 
@@ -189,11 +166,8 @@ impl Calls {
 
 type Sym = crate::engine::tex::Sym;
 
-/// Whether the code the run expanded from `\name` on holds an alignment tab `&` as data: a
-/// table splitting its body into cells at `&` itself (tabularray's `\seq_set_split`) instead
-/// of reaching `\@array`. Walks the calls the run recorded (`within`), not the names a body
-/// spells (ltcmd's `+b` runs its body by a built name), and only library code's calls: a
-/// tabular in a frame's body is the frame's content, not its split.
+/// Such a table splits its body at `&` itself (tabularray) instead of reaching `\@array`. Walks the recorded calls of library
+/// code only: a tabular in a frame's body is the frame's content, not its split.
 fn splits_at_tabs(analysis: &crate::analysis::machine::Analysis, name: &str, calls: &Calls) -> bool {
     use crate::engine::tex::{Catcode, Tok};
     let Some(start) = analysis.interner.lookup(name) else { return false };
@@ -215,8 +189,6 @@ fn splits_at_tabs(analysis: &crate::analysis::machine::Analysis, name: &str, cal
     false
 }
 
-/// The `\begin{name}` at or before `at` on its line (else after it), and
-/// the offset past its matching `\end{name}`.
 pub(super) fn extent(text: &str, at: usize, name: &str) -> Option<(usize, usize)> {
     let begin = format!("\\begin{{{name}}}");
     let line = text.as_bytes()[..at.min(text.len())].iter().rposition(|&b| b == b'\n').map_or(0, |n| n + 1);
@@ -254,38 +226,30 @@ pub(super) fn extent(text: &str, at: usize, name: &str) -> Option<(usize, usize)
     None
 }
 
-/// The columns and separators of a spec (`|l|c@{}S[table-format=1.2]`).
 pub fn parse_spec(spec: &str) -> (Vec<Col>, Vec<String>) {
     let (cols, seps) = spec_at(spec);
     (cols.into_iter().map(|(c, _, _)| c).collect(), seps)
 }
 
-/// The bytes `from..to` of a text.
 pub type Span = (usize, usize);
-/// A column with the bytes of its argument and of its `>{…}` groups, letter and argument.
 pub type Spanned = (Col, Option<Span>, Span);
 
-/// As [`parse_spec`], each column with its argument's bytes in `spec`; a `*{n}{…}` repeats one.
-/// Read up to where it nests deeper than [`SPEC_DEPTH`] or has more than [`SPEC_COLS`] columns, as up to an argument
-/// without an end.
 fn spec_at(spec: &str) -> (Vec<Spanned>, Vec<String>) {
     spec_in(spec, 0)
 }
 
-/// `*{n}{…}` in each other, and columns of one table: past both is a slip or an attack, no table.
+/// beyond these a spec is a slip or an attack, not a table
 const SPEC_DEPTH: usize = 32;
 const SPEC_COLS: usize = 4096;
 
 fn spec_in(spec: &str, depth: usize) -> (Vec<Spanned>, Vec<String>) {
     let (mut cols, mut seps) = (Vec::new(), vec![String::new()]);
     let mut pre = String::new();
-    // where the next column's `>{…}` groups begin: its spec is written from there
     let mut pre_at = None;
     let mut i = 0;
     let s = spec;
     while i < s.len() {
         let c = s[i..].chars().next().unwrap_or(' ');
-        // an argument: its content, its brace and its end; TeX skips blanks and comments before each
         let arg = |from: usize| {
             let open = skip_blank(s, from);
             group_end(s, open).map(|e| (s[open + 1..e - 1].to_string(), open, e))
@@ -345,7 +309,6 @@ fn spec_in(spec: &str, depth: usize) -> (Vec<Spanned>, Vec<String>) {
                 let mut col = Col { align: c.to_string(), pre: std::mem::take(&mut pre), ..Default::default() };
                 let (open, wants) = (s[skip_blank(s, i)..].chars().next(), matches!(c, 'p' | 'm' | 'b' | 'w' | 'W'));
                 let mut at = None;
-                // a width in braces (`p{3cm}`), options in brackets (siunitx's `S[…]`, tabularray's `X[2,c]`, `Q[r]`)
                 if ((wants && open == Some('{')) || (!wants && open == Some('[')))
                     && let Some((a, open, e)) = arg(i)
                 {
@@ -353,7 +316,6 @@ fn spec_in(spec: &str, depth: usize) -> (Vec<Spanned>, Vec<String>) {
                     at = wants.then_some((open + 1, e - 1));
                     i = e;
                 }
-                // more braced groups are the letter's own (`w{c}{3cm}`, dcolumn's `D{.}{,}{2}`): kept as written
                 while s[skip_blank(s, i)..].starts_with('{')
                     && let Some((_, open, e)) = arg(i)
                 {
@@ -394,7 +356,6 @@ fn col_text(c: &Col) -> String {
     }
 }
 
-/// A rule command at the start of `s`, with its arguments.
 fn rule_at(s: &str) -> Option<usize> {
     let name = s.strip_prefix('\\')?;
     let len = name.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(name.len());
@@ -412,8 +373,6 @@ fn rule_at(s: &str) -> Option<usize> {
     Some(i)
 }
 
-/// A cell's text as a cell: a `\multicolumn{n}{spec}{text}` spans; in a tabularray table (`keyed`) a
-/// `\SetCell[c=n]{spec} text` does (its `spec` tabularray's key list there), other options stay text.
 fn cell(text: &str, keyed: bool) -> Cell {
     let t = text.trim();
     if keyed {
@@ -436,7 +395,6 @@ fn cell(text: &str, keyed: bool) -> Cell {
     }
 }
 
-/// `\SetCell[c=n]{spec} text` (the `[…]` holding at most `c`) as a cell spanning `n` columns.
 fn set_cell(t: &str) -> Option<Cell> {
     let r = t.strip_prefix("\\SetCell")?;
     let at = skip_ws(t, t.len() - r.len());
@@ -454,7 +412,6 @@ fn set_cell(t: &str) -> Option<Cell> {
     }
     let e = group_end(t, i).filter(|_| t[i..].starts_with('{'))?;
     let spec = t[i + 1..e - 1].to_string();
-    // a cell spec of `1` and none at all are the same cell
     (span > 1 || !spec.trim().is_empty()).then(|| Cell { text: t[e..].trim_start().to_string(), span, spec })
 }
 
@@ -464,14 +421,11 @@ fn cell_text(c: &Cell, keyed: bool) -> String {
         (true, false) => format!("\\multicolumn{{{}}}{{{}}}{{{}}}", c.span, c.spec, c.text),
         (true, true) => {
             let n = if c.span > 1 { format!("[c={}]", c.span) } else { String::new() };
-            // tabularray's rules are keys of their own: an array spec's `|` has no place here
             format!("\\SetCell{n}{{{}}} {}", c.spec.replace('|', "").trim(), c.text)
         }
     }
 }
 
-/// A table's `\begin` (`text` from it): its name, the inner bytes of its braced arguments (the
-/// spec last, a width before it), its `[pos]`, and where its head ends.
 fn head(s: &str) -> Option<(String, Vec<Span>, Option<String>, usize)> {
     let name_end = group_end(s, "\\begin".len())?;
     let env = s["\\begin{".len()..name_end - 1].to_string();
@@ -491,7 +445,6 @@ fn head(s: &str) -> Option<(String, Vec<Span>, Option<String>, usize)> {
             }
             _ => break,
         }
-        // a table's spec is its last braced argument: one, or two after a width
         if groups.len() == 2 || (groups.len() == 1 && !env.ends_with('*') && !env.ends_with('x')) {
             break;
         }
@@ -499,12 +452,9 @@ fn head(s: &str) -> Option<(String, Vec<Span>, Option<String>, usize)> {
     Some((env, groups, pos, i))
 }
 
-/// The widths a table writes (`text` from its `\begin`): its own (`tabularx`'s), and each column
-/// with the bytes of its argument (`p{3cm}`'s `3cm`), all in `text`.
 pub fn widths(text: &str) -> Option<(Option<Span>, Vec<Spanned>)> {
     let (_, mut groups, _, _) = head(text)?;
     let (mut a, mut b) = groups.pop()?;
-    // a key-list spec: its `colspec` value; none written, no widths
     if let Some((inner, colspec)) = inner_spec(&text[a..b], &|_| false) {
         if inner.implied.is_some() {
             return Some((None, Vec::new()));
@@ -516,7 +466,6 @@ pub fn widths(text: &str) -> Option<(Option<Span>, Vec<Spanned>)> {
     Some((groups.pop(), cols.collect()))
 }
 
-/// The items of a key list at its top level (commas in groups belong to their item), as byte ranges.
 pub(super) fn top_items(s: &str) -> Vec<Span> {
     let (mut out, mut from, mut i) = (Vec::new(), 0, 0);
     while i < s.len() {
@@ -535,7 +484,6 @@ pub(super) fn top_items(s: &str) -> Vec<Span> {
     out.into_iter().filter(|&(a, b)| !s[a..b].trim().is_empty()).collect()
 }
 
-/// An item's key and value (`key = {v}` gives `v` unbraced), the value's bytes in the item.
 pub(super) fn key_value(item: &str) -> (&str, Option<(&str, Span)>) {
     let mut i = 0;
     while i < item.len() {
@@ -544,7 +492,6 @@ pub(super) fn key_value(item: &str) -> (&str, Option<(&str, Span)>) {
             b'\\' => i += 2,
             b'=' => {
                 let lead = item[i + 1..].len() - item[i + 1..].trim_start().len();
-                // `key= ` has no value yet: the empty text behind the sign
                 let mut b = item.trim_end().len().max(i + 1);
                 let mut a = (i + 1 + lead).min(b);
                 if item[a..b].starts_with('{') && group_end(item, a) == Some(b) {
@@ -558,8 +505,6 @@ pub(super) fn key_value(item: &str) -> (&str, Option<(&str, Span)>) {
     (item.trim(), None)
 }
 
-/// A spec written as keys, as tabularray reads it (`\__tblr_parse_table_spec:n`): its first item has a value
-/// or names a key (`is_key`), else it is a column spec. The text around its `colspec` value, and that value.
 pub(super) fn inner_spec(spec: &str, is_key: &dyn Fn(&str) -> bool) -> Option<(Inner, String)> {
     let items = top_items(spec);
     let &(a, b) = items.first()?;
@@ -581,7 +526,6 @@ pub(super) fn inner_spec(spec: &str, is_key: &dyn Fn(&str) -> bool) -> Option<(I
     Some((Inner { before, after: "}".into(), implied: Some(spec.into()) }, String::new()))
 }
 
-/// The table's spec as written: a key list's `colspec` in its keys.
 fn spec_written(t: &Table) -> String {
     let own = spec_text(&t.cols, &t.seps);
     match &t.inner {
@@ -596,19 +540,16 @@ fn spec_written(t: &Table) -> String {
 }
 
 impl Col {
-    /// tabularray's default column, what a spec without `colspec` has.
     fn implied() -> Col {
         Col { align: "Q".into(), ..Col::default() }
     }
 }
 
-/// The table at `text[start..end]` (from `\begin` to past `\end`), its spec read as columns.
 #[cfg(test)]
 pub fn parse(text: &str) -> Option<Table> {
     parse_with(text, &|_| false)
 }
 
-/// [`parse`], a spec whose first item `is_key` read as a key list.
 pub fn parse_with(text: &str, is_key: &dyn Fn(&str) -> bool) -> Option<Table> {
     let s = text;
     let (env, groups, pos, i) = head(s)?;
@@ -621,7 +562,6 @@ pub fn parse_with(text: &str, is_key: &dyn Fn(&str) -> bool) -> Option<Table> {
     };
     let (cols, seps) = parse_spec(&spec);
     let end_at = s.rfind("\\end{").filter(|&end| end >= i)?;
-    // rows or rules on the `\begin` line are the body's: only a comment there is the head's
     let first = skip_ws(s, i);
     let inline = first < end_at && !s[first..].starts_with(['%', '\n', '\r']);
     let line_end = if inline { first } else { s[i..end_at].find('\n').map_or(end_at, |n| i + n) };
@@ -643,7 +583,6 @@ pub fn parse_with(text: &str, is_key: &dyn Fn(&str) -> bool) -> Option<Table> {
     Some(t)
 }
 
-/// The length of the row end (`\\` or `\tabularnewline`) opening `s`, 0 where none does.
 fn row_end(s: &str) -> usize {
     match s.strip_prefix("\\tabularnewline") {
         _ if s.starts_with("\\\\") => 2,
@@ -652,7 +591,6 @@ fn row_end(s: &str) -> usize {
     }
 }
 
-/// The length of the `\verb` (or `\verb*`) text opening `s`, up to its closing delimiter on the line, 0 where none does.
 fn verb_len(s: &str) -> usize {
     let Some(r) = s.strip_prefix("\\verb") else { return 0 };
     let r2 = r.strip_prefix('*').unwrap_or(r);
@@ -664,7 +602,6 @@ fn verb_len(s: &str) -> usize {
     }
 }
 
-/// Splits the body into rows at `\\`, cells at `&`, outside groups.
 fn body_rows(b: &str, t: &mut Table) {
     let keyed = t.inner.is_some();
     let mut row = Row::default();
@@ -707,7 +644,6 @@ fn body_rows(b: &str, t: &mut Table) {
             if indent.is_none() && !line_has_row {
                 indent = Some(cur.clone());
             }
-            // a row opening with an empty cell (under a `\multirow`) keeps its spaces past the indent
             let extra = match rest.starts_with('&') {
                 true => cur.len().saturating_sub(indent.as_ref().map_or(0, String::len)),
                 false => 0,
@@ -794,8 +730,7 @@ fn body_rows(b: &str, t: &mut Table) {
     t.style.aligned = aligned(&t.rows);
 }
 
-/// A tabularray row's cells with the empty ones a `\SetCell[c=n]` covers taken into it; a covered cell
-/// with text keeps its place (tabularray hides it, the dialog shows it).
+/// A covered cell with text keeps its place: tabularray hides it, the dialog shows it.
 fn spans(cells: Vec<Cell>, keyed: bool) -> Vec<Cell> {
     if !keyed {
         return cells;
@@ -810,7 +745,6 @@ fn spans(cells: Vec<Cell>, keyed: bool) -> Vec<Cell> {
         if cover > 0
             && let Some(last) = out.last_mut()
         {
-            // text under a span: the span shrinks to what is free
             last.span -= cover;
         }
         cover = c.span - 1;
@@ -824,7 +758,6 @@ fn spans(cells: Vec<Cell>, keyed: bool) -> Vec<Cell> {
     out
 }
 
-/// Whether the rows pad their cells so the `&`s line up.
 fn aligned(rows: &[Row]) -> bool {
     let amps = |r: &Row| -> Option<Vec<usize>> {
         (r.cells.iter().all(|c| c.span == 1) && !r.raw.contains('\n'))
@@ -834,7 +767,6 @@ fn aligned(rows: &[Row]) -> bool {
     all.len() >= 2 && all.windows(2).all(|w| w[0] == w[1]) && rows.iter().any(|r| r.raw.contains("  &"))
 }
 
-/// The row's text: its own while its cells are as it has them.
 fn row_text(r: &Row, widths: &[usize], style: &Style, keyed: bool) -> String {
     if !r.raw.is_empty()
         && let Some(old) = parse_row(&r.raw, keyed)
@@ -845,7 +777,6 @@ fn row_text(r: &Row, widths: &[usize], style: &Style, keyed: bool) -> String {
         return r.raw.clone();
     }
     let amp = if style.spaced { " & " } else { "&" };
-    // the texts between `&`s: a tabularray span writes the cells it covers, empty
     let mut texts: Vec<(String, usize, bool)> = Vec::new();
     for c in &r.cells {
         match keyed {
@@ -860,7 +791,6 @@ fn row_text(r: &Row, widths: &[usize], style: &Style, keyed: bool) -> String {
     let mut col = 0;
     let n = texts.len();
     for (k, (text, cols, single)) in texts.iter().enumerate() {
-        // an empty cell between two: `a & & b`, one space each side of the `&`s
         if text.is_empty() && !style.aligned && k > 0 && out.ends_with("& ") {
             out.pop();
         }
@@ -885,14 +815,12 @@ fn row_text(r: &Row, widths: &[usize], style: &Style, keyed: bool) -> String {
     out
 }
 
-/// One row's text read back as a row, to tell an edited row from its text.
 fn parse_row(raw: &str, keyed: bool) -> Option<Row> {
     let mut t = Table { inner: keyed.then(Inner::default), ..Table::default() };
     body_rows(raw, &mut t);
     (t.rows.len() == 1).then(|| t.rows.remove(0))
 }
 
-/// `row` with `\\` after it, before the comment its last line may hold.
 fn ended(row: &str) -> String {
     let last = row.rfind('\n').map_or(0, |n| n + 1);
     let mut chars = row[last..].char_indices();
@@ -914,7 +842,6 @@ fn ended(row: &str) -> String {
     }
 }
 
-/// The table's text, from `\begin` to past `\end`.
 pub fn emit(t: &Table) -> String {
     let mut out = format!("\\begin{{{}}}", t.env);
     if let Some(w) = &t.width {
@@ -965,8 +892,6 @@ pub fn emit(t: &Table) -> String {
     out
 }
 
-/// booktabs' rules for the table's: `\toprule` first, `\midrule` between,
-/// `\bottomrule` last, `\cmidrule` for `\cline`; no vertical rules.
 pub fn booktabs(t: &mut Table) {
     let n = t.rows.len();
     let map = |items: &mut Vec<String>, rule: &str| {
@@ -1010,7 +935,6 @@ pub fn booktabs(t: &mut Table) {
     }
 }
 
-/// `tabularx` for a `tabular` with `X` columns (they need a width); whether it switched.
 pub fn to_tabularx(t: &mut Table) -> bool {
     let switch = t.env == "tabular" && t.cols.iter().any(|c| c.align == "X");
     if switch {
@@ -1020,7 +944,6 @@ pub fn to_tabularx(t: &mut Table) -> bool {
     switch
 }
 
-/// A number siunitx reads: digits, a decimal mark, an exponent, an uncertainty.
 fn number(s: &str) -> Option<(usize, usize)> {
     let s = s.trim().trim_start_matches(['+', '-', '−']);
     let (mant, _) = s.split_once(['e', 'E']).map_or((s, ""), |(m, e)| (m, e));
@@ -1030,7 +953,6 @@ fn number(s: &str) -> Option<(usize, usize)> {
     (!(int.is_empty() && dec.is_empty()) && digits(int) && digits(dec)).then_some((int.len().max(1), dec.len()))
 }
 
-/// The columns whose cells below a header are all numbers.
 pub fn numeric_columns(t: &Table) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     for k in 0..t.cols.len() {
@@ -1056,7 +978,6 @@ pub fn numeric_columns(t: &Table) -> Vec<(usize, String)> {
     out
 }
 
-/// The cell starting at column `k`, if one does and spans only it.
 fn at_col(r: &Row, k: usize) -> Option<&Cell> {
     let mut col = 0;
     for c in &r.cells {
@@ -1068,7 +989,6 @@ fn at_col(r: &Row, k: usize) -> Option<&Cell> {
     None
 }
 
-/// siunitx `S` columns for the numeric ones; a text cell in them is braced.
 pub fn siunitx(t: &mut Table) -> bool {
     let cols = numeric_columns(t);
     for (k, format) in &cols {
@@ -1080,7 +1000,6 @@ pub fn siunitx(t: &mut Table) -> bool {
     !cols.is_empty()
 }
 
-/// Braces the text cells of the S columns (a header `Score`): siunitx reads every other cell as a number.
 pub fn protect_s(t: &mut Table) {
     for r in &mut t.rows {
         let mut col = 0;
@@ -1101,8 +1020,7 @@ mod tests {
 
     const PAPER: &str = "\\begin{tabular}{lc}\n    Method & Score \\\\ \\hline\n    Ours     & 0.92  \\\\\n    Baseline & 1.5   \\\\\n  \\end{tabular}";
 
-    /// Blanks and comments may stand before an argument: `p {3cm}` is one column with its width.
-    /// A spec is read from any text the cursor is in: a repeat of billions took all memory, a deep one the stack.
+    /// a repeat of billions took all memory and a deep one the stack
     #[test]
     fn a_spec_past_every_table_is_read_in_bounded_work() {
         for spec in ["c*{4000000000}{c}", "c*{4000000000}{|}", "c*{99999}{*{99999}{*{99999}{c}}}"] {
@@ -1122,7 +1040,6 @@ mod tests {
         assert_eq!(got, [("l", "", None), ("p", "3cm", Some("3cm")), ("c", "", None), ("c", "", None)]);
     }
 
-    /// pdflatex stops at a rule or a row behind a row without `\\` ("Misplaced \noalign").
     #[test]
     fn an_unended_last_row_is_ended_before_what_follows() {
         let mut t = parse("\\begin{tabular}{ll}\n a & b \\\\\n c & d\n\\end{tabular}").unwrap();
@@ -1136,7 +1053,6 @@ mod tests {
         assert!(emit(&t).contains("a \\\\\n a\n"), "{}", emit(&t));
     }
 
-    /// Rows on the `\begin` line were taken for the line's comment: the dialog showed none of them.
     #[test]
     fn rows_on_the_begin_line_are_rows() {
         let mut t = parse("\\begin{tabular}{ll} a & b \\\\ c & d \\end{tabular}").unwrap();
@@ -1161,8 +1077,6 @@ mod tests {
         }
     }
 
-    /// A longtable's marks stand between rows and take no argument, so a "continued" head after
-    /// `\\endfirsthead` is one wide cell. Before, the mark was the cell's text and the span was lost.
     #[test]
     fn a_span_after_a_longtable_mark_is_a_wide_cell() {
         let s = "\\begin{longtable}{ll}\nA & B \\\\\n\\endfirsthead\n\\multicolumn{2}{c}{more} \\\\\n\\endhead\n{\\bf x} & y \\\\\n\\end{longtable}";
@@ -1172,8 +1086,6 @@ mod tests {
         assert_eq!(emit(&t), s);
     }
 
-    /// Pins the table dialog splitting `\begin{tabular}{c}in1 \\ in2\end{tabular}` into two outer rows, so any edit in
-    /// the dialog rewrote the nested table broken.
     #[test]
     fn a_nested_tabular_is_one_cell() {
         let src = "\\begin{tabular}{lll}\n\\multirow{2}{*}{a} & b & \\begin{tabular}{@{}c@{}}in1 \\\\ in2\\end{tabular} \\\\\n & c & d \\\\\n\\end{tabular}";
@@ -1181,12 +1093,10 @@ mod tests {
         assert_eq!(t.rows.len(), 2);
         assert_eq!(t.rows[0].cells[2].text, "\\begin{tabular}{@{}c@{}}in1 \\\\ in2\\end{tabular}");
         assert_eq!(emit(&t), src);
-        // a `\begin` without its `\end` stays text, the rows after it are read as before
         let open = parse("\\begin{tabular}{ll}\na & \\begin{x} \\\\\nc & d \\\\\n\\end{tabular}").unwrap();
         assert_eq!(open.rows.len(), 2);
     }
 
-    /// Pins the dialog showing the raw `\SetCell[c=2]{c} Both` as text in the first cell and an empty one beside it.
     #[test]
     fn a_tabularray_span_is_a_merged_cell() {
         let src = "\\begin{tblr}{colspec={lrc}, hlines}\n\\SetCell[c=2]{c} Both & & x \\\\\n\\SetCell[r=2]{l} a & 1 & y \\\\\n\\end{tblr}";
@@ -1195,11 +1105,9 @@ mod tests {
         assert_eq!((first.len(), first[0].span, first[0].spec.as_str(), first[0].text.as_str()), (2, 2, "c", "Both"));
         assert_eq!(t.rows[1].cells[0].text, "\\SetCell[r=2]{l} a");
         assert_eq!(emit(&t), src);
-        // split in the dialog: two plain cells, written as such
         let mut s = t.clone();
         s.rows[0].cells = vec![cell("Both", false), cell("", false), cell("x", false)];
         assert!(emit(&s).contains("\nBoth & & x \\\\\n"), "{}", emit(&s));
-        // merged in the dialog: a span with the array spec's rules dropped
         s.rows[1].cells = vec![Cell { text: "a".into(), span: 2, spec: "|l|".into() }, cell("y", false)];
         assert!(emit(&s).contains("\n\\SetCell[c=2]{l} a & & y \\\\\n"), "{}", emit(&s));
     }
@@ -1213,7 +1121,6 @@ mod tests {
         assert_eq!((t.rows[1].cells[0].span, t.rows[1].cells[0].spec.as_str()), (2, "|c|"));
     }
 
-    /// `\verb|x&y|` holds a raw `&`: it is text of its cell, as TeX reads it (the bug split the cell there).
     #[test]
     fn verb_text_is_no_cell_break() {
         let t = parse("\\begin{tabular}{ll}\n\\verb|x&y| & \\verb*+a\\\\b+ \\\\\n\\end{tabular}").unwrap();
@@ -1269,9 +1176,6 @@ mod tests {
         assert_eq!(spec_text(&cols, &seps), "c|c|>{\\bfseries}p{3cm}<{x}S[table-format=1.2]");
     }
 
-    /// The widths a column-width drag rewrites: each `p`/`m`/`b` argument's bytes, an
-    /// expression whole, a repeat's one shared argument, `tabularx`'s own width; an `X`, an `S`
-    /// option list and an inner table's spec have none. Pins the spans the PDF handles write.
     #[test]
     fn widths_are_the_bytes_a_drag_rewrites() {
         fn at(t: &str) -> (Option<&str>, Vec<(String, Option<&str>)>) {
@@ -1294,17 +1198,12 @@ mod tests {
         let (own, cols) = at("\\begin{tabularx}{.9\\linewidth}{*{2}{b{1cm}}X}\\end{tabularx}");
         assert_eq!(own, Some(".9\\linewidth"));
         assert_eq!(cols, [("b".into(), Some("1cm")), ("b".into(), Some("1cm")), ("X".into(), None)]);
-        // the repeat's columns point at one argument
         let t = "\\begin{tabular}{*{2}{p{1cm}}}\\end{tabular}";
         let (_, cols) = widths(t).unwrap();
         assert_eq!(cols[0].1, cols[1].1);
-        // a mutation: an unclosed spec has no widths past the break, and nothing panics
         assert!(widths("\\begin{tabular}{p{1cm").is_none_or(|(_, c)| c.is_empty()));
     }
 
-    /// Each column's `>{…}` groups, letter and width, what an alignment change in the PDF rewrites
-    /// (a paragraph's `\raggedleft` lives in its `>{…}`): no `<{…}` or rule around it, a repeat's
-    /// columns the one spec inside. Pins the spans the PDF's column layer writes into.
     #[test]
     fn column_specs_are_the_bytes_an_alignment_change_rewrites() {
         let specs = |t: &str| -> Vec<String> {
@@ -1321,7 +1220,6 @@ mod tests {
         assert_eq!(specs("\\begin{tabular}{*{2}{m{1cm}}l}\\end{tabular}"), ["m{1cm}", "m{1cm}", "l"]);
     }
 
-    /// Pins the second and third group being read as columns named `{`.
     #[test]
     fn a_column_keeps_all_its_braced_arguments() {
         for (spec, n) in [("lw{c}{3cm}r", 3), ("lD{.}{,}{2}r", 3), ("W{r}{2cm}|c", 2)] {
@@ -1331,7 +1229,6 @@ mod tests {
         }
     }
 
-    /// Pins a table whose rows end so reading as one row of 3 cells, and the dialog writing it back misaligned.
     #[test]
     fn tabularnewline_ends_a_row() {
         let src = "\\begin{tabular}{ll}\na & b \\tabularnewline\nc & d \\tabularnewline\n\\end{tabular}";
@@ -1346,7 +1243,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A table half typed, or its spec, parses or does not, at any caret.
     #[test]
     fn no_table_under_edit_is_too_broken() {
         const OWN: [&str; 28] = [

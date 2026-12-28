@@ -1,7 +1,5 @@
-//! Progressive recursion: a loop making a new name each round (`\csname a\the\n\endcsname`),
-//! possibly through the name it just made. Expected `\R` comes from `etex -ini -etex`.
-//! A known bound must give exact results. An unknown one (`\pdfelapsedtime`) must cover
-//! etex's output, and the loop must end by widening, not at a limit.
+//! Progressive recursion: a loop making a new name each round (`\csname a\the\n\endcsname`), possibly through the name
+//! it just made.
 
 use satex::analysis::facts::Code;
 use satex::analysis::facts::Severity;
@@ -24,7 +22,6 @@ fn analyze(source: &str) -> Analysis {
     analyze_with(source, &cfg())
 }
 
-/// Every recorded body of `\R`.
 fn results(analysis: &Analysis) -> Vec<String> {
     analysis
         .facts
@@ -36,8 +33,6 @@ fn results(analysis: &Analysis) -> Vec<String> {
         .collect()
 }
 
-/// Whether `got` (`/`-separated) covers etex's `want`: each part equal, in unknown
-/// digits whose interval holds it, or in other unknown text.
 fn covers(got: &str, want: &str) -> bool {
     let (g, w): (Vec<&str>, Vec<&str>) = (got.split('/').collect(), want.split('/').collect());
     g.len() == w.len()
@@ -49,7 +44,6 @@ fn covers(got: &str, want: &str) -> bool {
             // Unknown text detokenizes as `\` and a marker no name has.
             let Some(g) = g.strip_prefix("\\\u{2}") else { return false };
             if let Some(range) = g.strip_prefix("unknown digits:") {
-                // The name goes on after the interval (`#id`, `@slice`).
                 let range = range.split(['#', '@']).next().unwrap_or(range);
                 let Some((lo, hi)) = range.split_once("..") else { return false };
                 let (Ok(lo), Ok(hi), Ok(v)) = (lo.parse::<i64>(), hi.trim().parse::<i64>(), w.trim().parse::<i64>())
@@ -62,7 +56,6 @@ fn covers(got: &str, want: &str) -> bool {
         })
 }
 
-/// Known bounds: exact.
 pub(crate) const EXACT: &[(&str, &str, &str)] = &[
     // etex: 3/5/U
     (
@@ -171,8 +164,7 @@ fn generated_names_are_recorded_one_by_one() {
     assert!(crate::support::definition(&analysis, "a6").is_none());
 }
 
-/// Unknown bounds: `\R` covers what etex printed. The clock makes `\m`
-/// unknown to satex, so etex's value is that run's.
+/// The clock makes `\m` unknown to satex, so etex's value is that run's.
 pub(crate) const COVERED: &[(&str, &str, &str)] = &[
     // etex: 1/D/U
     (
@@ -271,7 +263,6 @@ fn unknown_bounds_cover_etex() {
     check_covered(COVERED, &cfg());
 }
 
-/// Widening at the first pass must still cover every pass.
 #[test]
 fn unknown_bounds_cover_etex_when_widened_at_once() {
     let mut cfg = cfg();
@@ -279,7 +270,6 @@ fn unknown_bounds_cover_etex_when_widened_at_once() {
     check_covered(COVERED, &cfg);
 }
 
-/// An unknown bound ends by widening: no limit, no assumption.
 #[test]
 fn unknown_bounds_converge_without_a_limit() {
     crate::support::table(

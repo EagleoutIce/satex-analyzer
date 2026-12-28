@@ -1,6 +1,5 @@
-//! Snapshots: source regions read losslessly into nodes, and the one printer every widget writes
-//! through. The printer turns edited values into minimal byte edits: untouched bytes stay, key
-//! lists keep their order and style, new nodes print canonically, and their packages get loaded.
+//! Source regions read into nodes without loss, and the one printer every widget writes through: it makes minimal byte
+//! edits, so untouched bytes and the order and style of key lists stay.
 
 use lsp_types::{Position, Range};
 use serde::{Deserialize, Serialize};
@@ -11,7 +10,6 @@ use super::plugins::{call_at, item_cut, lines_of, span, unbraced};
 use crate::analysis::machine::Analysis;
 use crate::text::Text;
 
-/// A key list item: `key=value`, or a bare `key` (value `None`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Key {
     pub key: String,
@@ -19,8 +17,6 @@ pub struct Key {
     pub value: Option<String>,
 }
 
-/// An argument: its delimiter, its inner bytes in the node's `text` (none: not written), and
-/// its content, a key list or text; `drop` removes it with its delimiters.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Arg {
     pub open: char,
@@ -32,7 +28,6 @@ pub struct Arg {
     pub text: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub drop: bool,
-    /// A `.bib` entry's fields written bare: a number, a constant or a `#` concatenation.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub bare: Vec<String>,
 }
@@ -44,11 +39,9 @@ pub enum Kind {
     Call,
     Env,
     Text,
-    /// A `.bib` entry: type as name, key as first argument, fields as second.
     Entry,
 }
 
-/// The package a new node needs when the run does not define it.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Package {
     pub name: String,
@@ -56,7 +49,6 @@ pub struct Package {
     pub options: String,
 }
 
-/// A call, environment or text as written (`range`, `text`), or new (`at`).
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Default)]
 pub struct Node {
     pub kind: Kind,
@@ -66,7 +58,6 @@ pub struct Node {
     pub star: bool,
     #[serde(default)]
     pub args: Vec<Arg>,
-    /// An environment's body, a text node's text.
     #[serde(default)]
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -77,7 +68,6 @@ pub struct Node {
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<Position>,
-    /// A new node ends its line.
     #[serde(default)]
     pub line: bool,
     #[serde(default)]
@@ -87,11 +77,9 @@ pub struct Node {
 }
 
 impl Node {
-    /// A new call at `at`, on a line of its own.
     pub fn new_call(name: &str, args: Vec<Arg>, at: Position) -> Node {
         Node { name: name.into(), args, at: Some(at), line: true, ..Node::default() }
     }
-    /// A new call whose required arguments hold `texts`.
     pub fn call(name: &str, texts: &[&str], at: Position) -> Node {
         Node::new_call(name, texts.iter().map(|t| Arg::text('{', t)).collect(), at)
     }
@@ -109,7 +97,6 @@ impl Arg {
     }
 }
 
-/// A key list item as written: its bytes without surrounding comments and spaces, key end, value bytes.
 struct Item {
     from: usize,
     to: usize,
@@ -117,7 +104,6 @@ struct Item {
     value: Option<(usize, usize)>,
 }
 
-/// The items of the key list `text[list]`: split at top-level commas, comments skipped.
 fn items(text: &str, list: std::ops::Range<usize>, bib: bool) -> Vec<Item> {
     let trim = |s: usize, e: usize| {
         let v = &text[s..e];
@@ -165,7 +151,6 @@ fn items(text: &str, list: std::ops::Range<usize>, bib: bool) -> Vec<Item> {
     }
 }
 
-/// The `key=value` items of a key list in `text[range]`: key and value bytes as written, braces kept.
 pub(super) fn key_values(text: &str, range: std::ops::Range<usize>) -> Vec<(String, std::ops::Range<usize>)> {
     items(text, range, false)
         .into_iter()
@@ -182,7 +167,6 @@ pub(super) fn read_keys(text: &str, from: usize, to: usize) -> Vec<Key> {
         .collect()
 }
 
-/// A `.bib` value's text: braces or quotes dropped, a bare one kept as is.
 fn bib_decoded(written: &str) -> (String, bool) {
     let w = written.trim();
     match w.strip_prefix('"').and_then(|r| r.strip_suffix('"')) {
@@ -192,7 +176,6 @@ fn bib_decoded(written: &str) -> (String, bool) {
     }
 }
 
-/// Whether `v` is a bare `.bib` value: numbers, constants, or quoted or braced parts joined by `#`.
 pub fn bib_bare(v: &str) -> bool {
     let mut depth = 0i32;
     let mut parts = vec![String::new()];
@@ -224,7 +207,6 @@ pub fn bib_bare(v: &str) -> bool {
         })
 }
 
-/// A `.bib` value written for `k`: bare if marked and readable so, else quoted if it was, else braced.
 fn bib_value(k: &Key, bare: bool, quoted: bool) -> String {
     let v = k.value.as_deref().unwrap_or_default();
     match () {
@@ -234,7 +216,6 @@ fn bib_value(k: &Key, bare: bool, quoted: bool) -> String {
     }
 }
 
-/// The byte closing the `.bib` entry opened at `at`: braces nest, `%` is text.
 fn bib_close(text: &str, at: usize) -> Option<usize> {
     let paren = text[at..].starts_with('(');
     let (mut depth, mut quoted) = (0i32, false);
@@ -251,7 +232,6 @@ fn bib_close(text: &str, at: usize) -> Option<usize> {
     None
 }
 
-/// The `.bib` entry at byte `at` (its `@`): type, key and fields as written.
 pub fn entry(doc: &Text, at: usize) -> Option<Node> {
     let text = doc.body();
     let rest = text.get(at..)?;
@@ -285,8 +265,6 @@ pub fn entry(doc: &Text, at: usize) -> Option<Node> {
     })
 }
 
-/// The call or environment at byte `at` of `doc`; `keyed` args are read as key lists, and
-/// `options` gives a call an unwritten `[…]` first when it has none.
 pub fn read(doc: &Text, at: usize, keyed: &[usize], options: bool) -> Option<Node> {
     let text = doc.body();
     let (name_end, groups, args_end) = call_at(text, at)?;
@@ -331,7 +309,6 @@ pub fn read(doc: &Text, at: usize, keyed: &[usize], options: bool) -> Option<Nod
     Some(node)
 }
 
-/// The environment at byte `at`, body at `body` (no argument read past it); `options` reads `[…]` as a key list.
 pub fn env(doc: &Text, at: usize, body: std::ops::Range<usize>, options: bool) -> Option<Node> {
     let mut n = read(doc, at, if options { &[0] } else { &[] }, options)?;
     n.args.retain(|a| a.inner.is_none_or(|(_, e)| at + e < body.start));
@@ -340,35 +317,29 @@ pub fn env(doc: &Text, at: usize, body: std::ops::Range<usize>, options: bool) -
     Some(n)
 }
 
-/// The bytes `from..to` of `doc` as a text node whose body is set to them.
 pub fn text(doc: &Text, from: usize, to: usize) -> Node {
     let t = doc.body()[from..to].to_string();
     let (range, body_at) = (Some(span(doc, from, to)), Some((0, t.len())));
     Node { kind: Kind::Text, range, body_at, body: t.clone(), text: t, ..Node::default() }
 }
 
-/// The bytes `from..to` of `doc` replaced by the nodes `by`, printed canonically.
 pub fn replaced(doc: &Text, from: usize, to: usize, by: &[Node]) -> Node {
     let body: String = by.iter().map(canonical).collect();
     Node { body: body.trim_end_matches('\n').into(), ..text(doc, from, to) }
 }
 
-/// A field value of more bytes than this is flagged `long` for the client.
 pub const LONG_VALUE: usize = 40;
 
-/// A record field written through the printer: the bytes at each of `places` become its value.
 pub fn field(doc: &Text, name: &str, value: &str, places: &[(usize, usize)]) -> Json {
     let nodes: Vec<_> = places.iter().map(|&(a, b)| text(doc, a, b)).collect();
     let fills: Vec<_> = (0..nodes.len()).map(|i| ("value", i, None, None)).collect();
     json!({ "name": name, "value": value, "long": value.len() > LONG_VALUE, "check": ["tex"], "print": form(&nodes, &fills) })
 }
 
-/// The keys of `n`'s first key list.
 pub fn list(n: &Node) -> &[Key] {
     n.args.iter().find_map(|a| a.keys.as_deref()).unwrap_or_default()
 }
 
-/// A new environment at `at`, loading `package` when the run lacks it.
 pub fn new_env(name: &str, at: Position, package: &str) -> Node {
     let package = Some(Package { name: package.into(), options: String::new() });
     Node { kind: Kind::Env, name: name.into(), at: Some(at), package, ..Node::default() }
@@ -378,7 +349,6 @@ fn close(open: char) -> char {
     if open == '[' { ']' } else { '}' }
 }
 
-/// A value in a key list: braced when it would split the list or lose its spaces.
 fn value_text(v: &str, open: char) -> String {
     let mut depth = 0;
     let splits = v.bytes().any(|c| {
@@ -406,7 +376,6 @@ fn content(a: &Arg) -> String {
     }
 }
 
-/// A `{…}` key list longer than this prints one key per line.
 const LIST_WIDTH: usize = 100;
 
 fn arg_text(a: &Arg) -> String {
@@ -420,7 +389,6 @@ fn arg_text(a: &Arg) -> String {
     }
 }
 
-/// A new node in canonical form.
 pub fn canonical(n: &Node) -> String {
     let args: String = n.args.iter().filter(|a| !a.drop && (a.open == '{' || !a.empty())).map(arg_text).collect();
     let star = if n.star { "*" } else { "" };
@@ -449,24 +417,18 @@ pub fn canonical(n: &Node) -> String {
     if n.line { out + "\n" } else { out }
 }
 
-/// Where a form field goes: `(field, node, arg, key)`. No arg means the body; a key means its value in that list, dropped when empty.
 pub type Fill<'a> = (&'a str, usize, Option<usize>, Option<&'a str>);
 
-/// A form's snapshots and fills: the view writes field values and prints them (`snapshot.js` `fill`).
 pub fn form(nodes: &[Node], fills: &[Fill]) -> Json {
     json!({ "nodes": nodes, "fills": fills })
 }
 
-/// A byte edit: `from..to` becomes `text`.
 pub(super) type Edit = (usize, usize, String);
 
-/// The edits from key list `was` in `text[list]` to `keys`: changed values in place, removed runs cut
-/// with their separator, added keys at their place in `keys`, in the list's style.
 fn key_edits(text: &str, list: std::ops::Range<usize>, a: &Arg, bib: bool) -> Vec<Edit> {
     let (open, keys) = (a.open, a.keys.as_deref().unwrap_or_default());
     let bare = |k: &Key| a.bare.contains(&k.key);
     let was = items(text, list.clone(), bib);
-    // a key as written; `.bib` field names are case-insensitive
     let named = |item: &Item, k: &Key| match bib {
         true => text[item.from..item.key_end].eq_ignore_ascii_case(&k.key),
         false => text[item.from..item.key_end] == k.key,
@@ -477,7 +439,6 @@ fn key_edits(text: &str, list: std::ops::Range<usize>, a: &Arg, bib: bool) -> Ve
     };
     let mut used = vec![false; keys.len()];
     let mut out = Vec::new();
-    // each written item's edited key, or none
     let mut kept: Vec<Option<usize>> = Vec::new();
     for item in &was {
         let m = (0..keys.len()).find(|&j| !used[j] && named(item, &keys[j]));
@@ -501,13 +462,12 @@ fn key_edits(text: &str, list: std::ops::Range<usize>, a: &Arg, bib: bool) -> Ve
         }
         kept.push(m);
     }
-    // the separator: what follows the first comma up to the next item
     let lone = if bib { ",\n  " } else { ", " };
     let sep = was.windows(2).next().map_or(lone.to_string(), |w| {
         let gap = &text[w[0].to..w[1].from];
         gap.split('\n').map(|l| l.split('%').next().unwrap_or_default()).collect::<Vec<_>>().join("\n")
     });
-    // moved keys (graphicx reads them in order): the list is rewritten in its separator
+    // graphicx reads keys in order, so moved keys rewrite the list
     let moved = kept.iter().flatten().zip(kept.iter().flatten().skip(1)).any(|(a, b)| a > b);
     if moved || kept.iter().all(Option::is_none) {
         if was.is_empty() && keys.is_empty() {
@@ -527,7 +487,6 @@ fn key_edits(text: &str, list: std::ops::Range<usize>, a: &Arg, bib: bool) -> Ve
         while k < was.len() && kept[k].is_none() {
             k += 1;
         }
-        // a run at the start goes up to the next kept item, else from the comma before it
         let (from, to) = match run {
             0 => (was[0].from, was[k].from),
             _ => item_cut(text, list.clone(), was[run].from..was[k - 1].to),
@@ -535,7 +494,6 @@ fn key_edits(text: &str, list: std::ops::Range<usize>, a: &Arg, bib: bool) -> Ve
         out.push((from, to, String::new()));
     }
     for j in (0..keys.len()).filter(|&j| !used[j]) {
-        // after the written key before it, else before the first one
         let before = (0..j).rev().find_map(|i| kept.iter().position(|m| *m == Some(i)));
         out.push(match before {
             Some(k) => (was[k].to, was[k].to, format!("{sep}{}", fresh(&keys[j]))),
@@ -548,20 +506,16 @@ fn key_edits(text: &str, list: std::ops::Range<usize>, a: &Arg, bib: bool) -> Ve
     out
 }
 
-/// The edits from node `n` as written (its `text`) to `n` as edited.
 fn node_edits(text: &str, at: usize, n: &Node) -> Vec<Edit> {
     let mut out = Vec::new();
     let was = &text[at..at + n.text.len()];
-    // an unwritten argument goes after the one before it, else after the name
     let mut after = at
         + match n.kind {
             Kind::Env => was.find('}').map_or(0, |k| k + 1),
             _ => 1 + n.name.len() + usize::from(n.star),
         };
-    // a renamed environment: its `\begin` and `\end`
     let old = was.get(7..after - at - 1).filter(|_| n.kind == Kind::Env).unwrap_or(&n.name);
     if n.kind == Kind::Entry {
-        // a changed type: the bytes between `@` and the delimiter
         let open = was.find(['{', '(']).unwrap_or(1);
         if was[1..open].trim() != n.name {
             out.push((at + 1, at + open, n.name.clone()));
@@ -572,7 +526,6 @@ fn node_edits(text: &str, at: usize, n: &Node) -> Vec<Edit> {
     }
     for a in &n.args {
         let Some((s, e)) = a.inner.map(|(s, e)| (at + s, at + e)) else {
-            // a `{…}` is written even when empty
             if !a.drop && (a.open == '{' || !a.empty()) {
                 out.push((after, after, arg_text(a)));
             }
@@ -580,7 +533,6 @@ fn node_edits(text: &str, at: usize, n: &Node) -> Vec<Edit> {
         };
         after = e + 1;
         match &a.keys {
-            // a dropped argument or emptied `[…]` goes with its delimiters
             _ if a.drop
                 || a.open == '['
                     && a.empty()
@@ -593,7 +545,7 @@ fn node_edits(text: &str, at: usize, n: &Node) -> Vec<Edit> {
             None => {}
         }
     }
-    // a text node is its body; the page counts UTF-16 units, `body_at` bytes
+    // the page counts UTF-16 units, `body_at` bytes
     let body_at = if n.kind == Kind::Text { Some((0, n.text.len())) } else { n.body_at };
     if let Some((s, e)) = body_at
         && text[at + s..at + e] != n.body
@@ -603,7 +555,6 @@ fn node_edits(text: &str, at: usize, n: &Node) -> Vec<Edit> {
     out
 }
 
-/// `text[s..e]` becoming `new`, cut to the bytes that differ.
 fn tight(text: &str, s: usize, e: usize, new: &str) -> Edit {
     let (old, n) = (&text[s..e], new.as_bytes());
     let mut p = old.as_bytes().iter().zip(n).take_while(|(a, b)| a == b).count();
@@ -617,8 +568,6 @@ fn tight(text: &str, s: usize, e: usize, new: &str) -> Edit {
     (s + p, e - q, new[p..new.len() - q].to_string())
 }
 
-/// `node` as written, edited to read as `printed` (same call or environment): arguments matched in order,
-/// missing ones dropped, new ones unwritten.
 pub fn retarget(node: &Node, printed: &str) -> Option<Node> {
     let fresh = read(&Text::new(printed.to_string()), 0, &[], false)?;
     let mut out = Node { name: fresh.name, star: fresh.star, body: fresh.body, ..node.clone() };
@@ -635,19 +584,16 @@ pub fn retarget(node: &Node, printed: &str) -> Option<Node> {
     Some(out)
 }
 
-/// The byte edits that write `n`: none when untouched, its lines when dropped, its canonical form when new
-/// (none while its key lists are empty). A node whose range no longer holds its text is refused.
+/// A node whose range no longer holds its text is refused.
 fn edits_of(doc: &Text, n: &Node) -> Result<Vec<Edit>, String> {
     let text = doc.body();
     let byte = |p: Position| doc.offset(to_pos(doc, p)).ok_or("a place outside the text");
     let Some(r) = n.range else {
         let at = byte(n.at.ok_or("a new node without a place")?)?;
-        // a new call with all key lists empty is an offered place, not yet written
         let offered = n.args.iter().any(|a| a.keys.is_some()) && n.args.iter().all(|a| a.keys.is_none() || a.empty());
         if n.drop || offered {
             return Ok(Vec::new());
         }
-        // a new environment on an indented blank line keeps that indent for all its lines
         let rest = &text[at..];
         let blanks = rest.len() - rest.trim_start_matches([' ', '\t']).len();
         let blank_line = (at == 0 || text.as_bytes()[at - 1] == b'\n')
@@ -673,7 +619,6 @@ fn edits_of(doc: &Text, n: &Node) -> Result<Vec<Edit>, String> {
     Ok(node_edits(text, from, n))
 }
 
-/// `edits` in order, touching ones joined into one (edits at one place keep their order).
 fn merged(mut edits: Vec<Edit>) -> Result<Vec<Edit>, String> {
     edits.sort_by_key(|e| (e.0, e.1));
     let mut out: Vec<Edit> = Vec::new();
@@ -690,13 +635,11 @@ fn merged(mut edits: Vec<Edit>) -> Result<Vec<Edit>, String> {
     Ok(out)
 }
 
-/// Whether the run defined `\name` anywhere, in a group too (tikzpicture's `\node`).
 fn met(analysis: &Analysis, name: &str) -> bool {
     analysis.defined(name)
         || analysis.interner.lookup(name).is_some_and(|s| analysis.facts.defs.iter().any(|d| d.name == s))
 }
 
-/// The control sequences and environments `text` writes, in order.
 fn names(text: &str) -> Vec<&str> {
     let mut out: Vec<&str> = Vec::new();
     for (i, _) in text.match_indices('\\') {
@@ -712,11 +655,10 @@ fn names(text: &str) -> Vec<&str> {
     out
 }
 
-/// `text[from..to]` with the `edits` inside it applied.
 pub(super) fn reads(text: &str, from: usize, to: usize, edits: &[Edit]) -> String {
     let mut out = text[from..to].to_string();
     let mut inside: Vec<&Edit> = edits.iter().rev().filter(|e| from <= e.0 && e.1 <= to).collect();
-    // last first, so earlier offsets hold; edits at one place keep their order
+    // Applied last first, so earlier offsets still hold.
     inside.sort_by_key(|e| std::cmp::Reverse((e.0, e.1)));
     for (a, b, t) in inside {
         out.replace_range(a - from..b - from, t);
@@ -724,10 +666,6 @@ pub(super) fn reads(text: &str, from: usize, to: usize, edits: &[Edit]) -> Strin
     out
 }
 
-/// The edits that write `nodes` over the text they were read from, with notes. A name a written node adds
-/// that the run does not define loads its package: a new node's `package` hint, else the installation's
-/// provider. A written node's hint loads too (names the run cannot see, such as a column letter).
-/// What [`printed`] writes: edits, notes, and the root preamble's loads.
 pub type Printed = (Vec<Edit>, Vec<String>, Vec<RootLoad>);
 
 pub fn printed(
@@ -739,16 +677,13 @@ pub fn printed(
     printed_or_later(analysis, doc, file, nodes, false).map(|(p, _)| p)
 }
 
-/// Names a write asks the installation for, left to a second request ([`loads_later`]): providers come from
-/// probe runs taking seconds, and the text must not wait for them. `chosen`: packages the nodes named;
-/// `asked`: each name, whether it is its node's own, and its call.
+/// Looked up by a second request ([`loads_later`]): probe runs take seconds and the text must not wait.
 #[derive(Default, Serialize, Deserialize)]
 pub struct Later {
     chosen: Vec<String>,
     asked: Vec<(String, bool, String)>,
 }
 
-/// [`printed`]; `defer` leaves the installation's names to [`loads_later`].
 fn printed_or_later(
     analysis: &Analysis,
     doc: &Text,
@@ -757,9 +692,7 @@ fn printed_or_later(
     defer: bool,
 ) -> Result<(Printed, Later), String> {
     let (mut edits, mut notes, mut roots) = (Vec::new(), Vec::new(), Vec::new());
-    // packages wanted in order, and names asked of the installation, by node
     let (mut wanted, mut asked): (Vec<Package>, Vec<(String, bool, String)>) = Default::default();
-    // a name the written text defines itself (`\newcommand{\x}` beside its use) loads no package
     let own_defs = std::cell::OnceCell::new();
     let self_defined = |m: &str| {
         own_defs
@@ -771,7 +704,6 @@ fn printed_or_later(
             .iter()
             .any(|d| d == m)
     };
-    // libraries new nodes load (`\\usetikzlibrary{matrix}`) join the preamble's list (Edits::load)
     let mut libs: Vec<(String, Vec<String>)> = Vec::new();
     for n in nodes {
         if let Some(list) = library_node(n) {
@@ -782,7 +714,6 @@ fn printed_or_later(
             continue;
         }
         let own = edits_of(doc, n)?;
-        // a `.bib` entry loads no package
         if n.kind == Kind::Entry {
             edits.extend(own);
             continue;
@@ -793,7 +724,6 @@ fn printed_or_later(
                 None => (String::new(), canonical(n)),
             };
             let new = n.range.is_none();
-            // a new node the run lacks: its package defines the names it writes
             let unknown = new && n.package.is_some() && !analysis.defined(&n.name);
             let fresh = |m: &&str| !names(&was).contains(m) && !met(analysis, m) && !self_defined(m);
             for name in names(&now).into_iter().filter(fresh) {
@@ -816,20 +746,15 @@ fn printed_or_later(
         let list: Vec<&str> = list.iter().map(String::as_str).collect();
         plan_load(analysis, doc, file, cmd, &list, "", &mut notes, &mut loads, &mut roots);
     }
-    // a load goes first where it shares a place
     loads.append(&mut edits);
     let (edits, more) = super::writing::clean(analysis, doc, file, merged(loads)?);
     notes.extend(more);
     Ok(((edits, notes, roots), later))
 }
 
-/// The packages `later`'s names need beyond the chosen ones, from probe runs. `fetch`: packages a probe found no file
-/// of (a bundle the playground has not fetched): their names stay unresolved until they are fetched and asked again.
 fn resolve(analysis: &Analysis, later: &Later, notes: &mut Vec<String>, fetch: &mut Vec<String>) -> Vec<Package> {
     pub use crate::linter::shared::{ahead, defined_by, provider, provider_for};
-    // each name's usual provider loads beside the probed one (a table's call needs all)
     let mut usual: Vec<String> = Vec::new();
-    // what each name is asked of: the packages chosen before it, where the usual ones take the calls
     let mut asks = Vec::new();
     for (name, _, call) in &later.asked {
         asks.push((name, call, [&later.chosen[..], &usual].concat()));
@@ -847,8 +772,6 @@ fn resolve(analysis: &Analysis, later: &Later, notes: &mut Vec<String>, fetch: &
     );
     let (mut chosen, mut wanted) = (later.chosen.clone(), Vec::new());
     for (name, own, call) in &later.asked {
-        // a name defined while a loaded package's call runs (`\\node` in `tikzpicture`): no package of its own. Where
-        // that package is untried, no guess: fetched, it is tried; a clock's cut leaves the name unchecked, said so
         match defined_by(analysis, &chosen, name, call) {
             Ok(true) => continue,
             Ok(false) => {}
@@ -865,7 +788,6 @@ fn resolve(analysis: &Analysis, later: &Later, notes: &mut Vec<String>, fetch: &
                 continue;
             }
         }
-        // the package whose definition takes the call as written (graphicx for `[width=…]`)
         match provider_for(analysis, name, call, &usual) {
             Some(p) => {
                 chosen.push(p.clone());
@@ -878,10 +800,7 @@ fn resolve(analysis: &Analysis, later: &Later, notes: &mut Vec<String>, fetch: &
     wanted
 }
 
-/// The second request of a deferred write ([`Later`]): the loads its names need, over the text written, and the
-/// packages to fetch before asking again (their probes found no file). While any is to fetch nothing loads: the
-/// loads chosen meanwhile would be guesses, and the next answer has them all. `can_fetch` false (a fetch failed):
-/// the loads the probes settled, and a note naming what stayed unchecked.
+/// While packages are still to fetch nothing is loaded, as it would be a guess.
 pub fn loads_later(
     analysis: &Analysis,
     doc: &Text,
@@ -904,7 +823,6 @@ pub fn loads_later(
     Ok(((edits, notes, roots), fetch))
 }
 
-/// The preamble loads of `wanted` (or `roots`), minus those another of them or of `beside` loads.
 fn load_edits(
     analysis: &Analysis,
     doc: &Text,
@@ -918,7 +836,6 @@ fn load_edits(
     let mut done: Vec<String> = Vec::new();
     let all: Vec<String> = wanted.iter().map(|p| p.name.clone()).chain(beside.iter().cloned()).collect();
     for p in wanted {
-        // a package another wanted one loads goes with it (tabularx loads array)
         let by = |q: &String| crate::linter::shared::package_loads(analysis, q, &p.name);
         if done.contains(&p.name) || all.iter().any(by) {
             continue;
@@ -929,9 +846,7 @@ fn load_edits(
     loads
 }
 
-/// The load of `items` by `\\cmd` ([`crate::linter::fix::Edits::load`], over `doc` and the open buffers of
-/// [`with_open`]): an edit in `doc` joins `loads`, one in another file (an `\\input` file has no preamble: the
-/// root's, where the run met `\\begin{document}`) goes to `roots`. A note says where it did not fit.
+/// an `\input` file has no preamble, so its load goes to `roots`
 #[allow(clippy::too_many_arguments)]
 fn plan_load(
     analysis: &Analysis,
@@ -972,32 +887,24 @@ fn plan_load(
     }
 }
 
-/// The name the run gives the file at `path`.
 fn short_of(analysis: &Analysis, path: &str) -> String {
     analysis.files.iter().find(|f| f.path == path).map_or_else(|| path.to_string(), |f| f.short.clone())
 }
 
-/// A load for the root's preamble: `text` at `line` and `character` (LSP units), joining a library list (`,calc`)
-/// or on its own line before the run's `\\begin{document}`.
 #[derive(Debug, serde::Serialize)]
 pub struct RootLoad {
-    /// The root's file as the run names it.
     pub file: String,
-    /// Its path, for a workspace edit's URI.
     #[serde(skip)]
     pub path: String,
-    /// The 0-based line.
     pub line: u32,
     pub character: u32,
     pub text: String,
 }
 
 thread_local! {
-    /// Open buffers a write may change (the root's, for its preamble), by run path; newer than disk.
     static OPEN: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// `f` with `open` (run path, text) as the buffers [`RootLoad`]s read.
 pub fn with_open<T>(open: Vec<(String, String)>, f: impl FnOnce() -> T) -> T {
     // put back too when `f` unwinds for a newer text
     struct Restore(Vec<(String, String)>);
@@ -1010,7 +917,6 @@ pub fn with_open<T>(open: Vec<(String, String)>, f: impl FnOnce() -> T) -> T {
     f()
 }
 
-/// The libraries a new `\\usetikzlibrary` or `\\usepgflibrary` node loads, joined to the preamble's list.
 fn library_node(n: &Node) -> Option<Vec<String>> {
     if n.range.is_some()
         || n.drop
@@ -1024,12 +930,10 @@ fn library_node(n: &Node) -> Option<Vec<String>> {
     Some(list.split(',').map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect())
 }
 
-/// Byte edits as LSP edits.
 pub fn lsp_edits(doc: &Text, edits: Vec<Edit>) -> Vec<lsp_types::TextEdit> {
     edits.into_iter().map(|(a, b, t)| lsp_types::TextEdit::new(span(doc, a, b), t)).collect()
 }
 
-/// The LSP edits that write `nodes`, none when refused.
 pub fn edits(
     analysis: &Analysis,
     doc: &Text,
@@ -1039,7 +943,6 @@ pub fn edits(
     printed(analysis, doc, file, nodes).map(|(e, ..)| lsp_edits(doc, e)).unwrap_or_default()
 }
 
-/// The edits that write `nodes` as LSP edits: `{edits, notes, roots}` (`roots`: package loads for the root's preamble, [`RootLoad`]).
 pub fn print(
     analysis: &Analysis,
     doc: &Text,
@@ -1048,7 +951,6 @@ pub fn print(
     defer: bool,
 ) -> Result<Json, String> {
     let ((edits, notes, roots), later) = printed_or_later(analysis, doc, file, nodes, defer)?;
-    // each node as it now reads: a view shows it (the class dialog's header line)
     let texts: Vec<String> = nodes
         .iter()
         .map(|n| match n.range.and_then(|r| doc.offset(to_pos(doc, r.start))) {
@@ -1060,7 +962,6 @@ pub fn print(
     Ok(json!({ "edits": lsp_edits(doc, edits), "notes": notes, "roots": roots, "texts": texts, "later": later }))
 }
 
-/// `doc`'s text with `nodes` written by the printer alone, no run consulted (a new project's main file, `crates/editor/src/lsp/templates.rs`).
 pub fn rewritten(doc: &Text, nodes: &[Node]) -> Result<String, String> {
     let mut edits = Vec::new();
     for n in nodes {
@@ -1069,25 +970,21 @@ pub fn rewritten(doc: &Text, nodes: &[Node]) -> Result<String, String> {
     Ok(reads(doc.body(), 0, doc.body().len(), &merged(edits)?))
 }
 
-/// A `satex/dialogApply` of kind `snapshot`: the edits that write its `nodes`.
 pub fn apply(
     analysis: &Analysis,
     doc: &Text,
     file: Option<crate::engine::tex::FileId>,
     params: &Json,
 ) -> Result<Json, String> {
-    // a bibliography manager's request (crates/editor/src/lsp/plugins/bibliography.rs `op`)
     if params["nodes"].is_object() {
         return super::plugins::bib_op(analysis, &params["nodes"]);
     }
-    // the second request of a deferred write: the loads its names need ([`Later`])
     if params["loads"].is_object() {
         let later: Later = serde_json::from_value(params["loads"].clone()).map_err(|e| e.to_string())?;
         let ((edits, notes, roots), fetch) = loads_later(analysis, doc, file, &later, params["fetched"] != false)?;
         return Ok(json!({ "edits": lsp_edits(doc, edits), "notes": notes, "roots": roots, "fetch": fetch }));
     }
     let nodes: Vec<Node> = serde_json::from_value(params["nodes"].clone()).map_err(|e| e.to_string())?;
-    // `later`: text now, the loads probes choose in a second request
     print(analysis, doc, file, &nodes, params["later"] == true)
 }
 
@@ -1095,7 +992,6 @@ pub fn apply(
 mod tests {
     use super::*;
 
-    /// Real option lists, each call's start byte, and its arguments as key lists.
     const LISTS: [(&str, &[usize]); 6] = [
         ("\\usepackage[margin=2cm, a4paper]{geometry}", &[0]),
         ("\\documentclass[DIV=10,BCOR=5mm,twoside]{scrartcl}", &[0]),
@@ -1113,7 +1009,6 @@ mod tests {
         out
     }
 
-    /// Text before and after each list, so a cut cannot reach past it.
     fn doc(call: &str) -> Text {
         Text::new(format!("% before\n{call}\nafter\n"))
     }
@@ -1124,7 +1019,6 @@ mod tests {
         (d, n)
     }
 
-    /// The loads get an unwritten `[…]`.
     fn options(call: &str) -> bool {
         call.starts_with("\\usepackage") || call.starts_with("\\documentclass")
     }
@@ -1141,7 +1035,6 @@ mod tests {
         }
     }
 
-    /// A removed run before a changed value; an empty value is braced.
     #[test]
     fn reads_out_of_order_edits() {
         let (d, mut n) = opened(LISTS[1].0, LISTS[1].1);
@@ -1163,19 +1056,16 @@ mod tests {
         let (d, mut n) = opened(LISTS[1].0, LISTS[1].1);
         n.args[0].keys.as_mut().unwrap()[0].value = Some("12".into());
         assert_eq!(print_one(&d, &n), "% before\n\\documentclass[DIV=12,BCOR=5mm,twoside]{scrartcl}\nafter\n");
-        // an unwritten `[…]` gains keys; an emptied one goes
         let (d, mut n) = opened(LISTS[3].0, LISTS[3].1);
         n.args[0].keys = Some(vec![Key { key: "pass".into(), value: None }]);
         assert_eq!(print_one(&d, &n), "% before\n\\usepackage[pass]{geometry}\nafter\n");
         let (d, mut n) = opened(LISTS[0].0, LISTS[0].1);
         n.args[0].keys = Some(Vec::new());
         assert_eq!(print_one(&d, &n), "% before\n\\usepackage{geometry}\nafter\n");
-        // a value that would split the list is braced
         n.args[0].keys = Some(vec![Key { key: "a".into(), value: Some("1,2".into()) }]);
         assert!(print_one(&d, &n).contains("[a={1,2}]"));
     }
 
-    /// Random adds, removals and changes on real lists: the printed text reads back as edited, and nothing outside the node moves.
     #[test]
     fn mutations_round_trip() {
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
@@ -1209,7 +1099,6 @@ mod tests {
                 let out = print_one(&d, &n);
                 assert!(out.starts_with("% before\n") && out.ends_with("\nafter\n"), "{out}");
                 let back = read(&Text::new(out.clone()), 9, keyed, options(call)).unwrap();
-                // a re-added key keeps its old place; lists compare as sets
                 let open = n.args[k].open;
                 let mut got =
                     back.args.iter().find(|a| a.open == open).and_then(|a| a.keys.clone()).unwrap_or_default();
@@ -1222,8 +1111,6 @@ mod tests {
         }
     }
 
-    /// A new environment on an indented blank line keeps that indent, no blanks left after its end.
-    /// Pins the Draw widget's picture written at column 0 in an indented minipage.
     #[test]
     fn a_new_env_on_an_indented_blank_line_takes_its_indent() {
         let d = Text::new("\\begin{minipage}{3cm}\n    \n\\end{minipage}\n".to_string());
@@ -1257,7 +1144,6 @@ mod tests {
         );
         n.drop = true;
         assert!(edits_of(&d, &n).unwrap().is_empty());
-        // a long list prints one key per line, so a preset's styles stay readable
         let key = |k: &str| Key { key: format!("{k}/.style"), value: Some(format!("draw, {}", "x".repeat(60))) };
         let long = Node::new_call("forestset", vec![Arg::keys('{', vec![key("a"), key("b")])], at);
         let x = "x".repeat(60);
@@ -1265,16 +1151,13 @@ mod tests {
             canonical(&long),
             format!("\\forestset{{\n  a/.style={{draw, {x}}},\n  b/.style={{draw, {x}}}\n}}\n")
         );
-        // an offered call with an empty key list writes nothing
         let offered = Node::new_call("geometry", vec![Arg::keys('{', Vec::new())], at);
         assert!(edits_of(&d, &offered).unwrap().is_empty());
-        // a dropped node takes its line
         let (d, mut n) = opened(LISTS[0].0, LISTS[0].1);
         n.drop = true;
         assert_eq!(print_one(&d, &n), "% before\nafter\n");
     }
 
-    /// The table dialog through the printer: one changed cell writes that cell only; an X column renames the environment and adds its width.
     #[test]
     fn a_table_prints_only_its_change() {
         use crate::lsp::tabular;
@@ -1294,7 +1177,6 @@ mod tests {
         );
     }
 
-    /// The float dialog: placement letters replaced, added after the name, dropped with their brackets.
     #[test]
     fn a_float_prints_its_placement() {
         let fig = "\\begin{figure}[ht] % here\n\\centering x\n\\end{figure}";
@@ -1308,7 +1190,6 @@ mod tests {
         assert_eq!(print_one(&d, &n), format!("% before\n{}\nafter\n", fig.replace("[ht]", "[p]")));
     }
 
-    /// The image dialog: changed values in place, the list's separator kept; moved keys (graphicx reads them in order) rewrite the list.
     #[test]
     fn an_image_prints_its_keys() {
         let img = "\\includegraphics[trim=1cm 2 3 4,clip,angle=90,width=3cm]{fig}";
@@ -1333,7 +1214,6 @@ mod tests {
         assert!(print_one(&d, &n).contains("[angle=90,height=1cm,page=2]{fig}"), "{}", print_one(&d, &n));
     }
 
-    /// The tree dialog: the body is set, the bracket tree is no argument, only differing bytes are written.
     #[test]
     fn a_tree_prints_its_body() {
         let tree = "\\begin{forest}\n  [VP [DP] [V]] % s\n\\end{forest}";
@@ -1346,7 +1226,6 @@ mod tests {
         assert_eq!(print_one(&d, &n), format!("% before\n{}\nafter\n", tree.replace("[V]", "[V [x]]")));
     }
 
-    /// Arguments by position: a dropped `{…}` goes with its braces, an empty `{}` follows the argument before it, a renamed environment changes both ends only.
     #[test]
     fn arguments_drop_and_insert_by_position() {
         let tab = "\\begin{tabular}[t]{ll} % keep\na & b\n\\end{tabular}";
@@ -1364,7 +1243,6 @@ mod tests {
         assert_eq!(canonical(&new), "\\c{x}\n");
     }
 
-    /// The color picker: a name as a text node, the command's `[model]` added.
     #[test]
     fn a_color_prints_in_place() {
         let d = doc("\\color{brand} x");
@@ -1377,7 +1255,7 @@ mod tests {
             ..Node::default()
         };
         assert_eq!(print_one(&d, &name), "% before\n\\color{red!40} x\nafter\n");
-        // multi-byte letters: the whole text goes, whatever the page counted (2026-12-19: its tail stayed)
+        // the whole text is replaced whatever offset the page counted, or multi-byte letters leave a tail
         for body_at in [None, Some((0, 6)), Some((0, 1))] {
             let d = doc("\\color{Ärgerü} x");
             let name = Node { range: Some(span(&d, 16, 24)), text: "Ärgerü".into(), body_at, ..name.clone() };
@@ -1389,8 +1267,6 @@ mod tests {
         assert_eq!(print_one(&d, &own), "% before\n\\color[HTML]{FF0000} x\nafter\n");
     }
 
-    /// A `.bib` entry: edited values keep their delimiters, a bare month stays a constant, a quoted comma splits nothing, `%` is text.
-    /// An added field follows the last in the entry's indent; the type and key change in place.
     #[test]
     fn a_bib_entry_prints_through_the_printer() {
         let bib = "@Article{knuth84,\n  author = \"Knuth, D. E.\",\n  title  = {Literate Programming},\n  url    = {http://x.org/a%20b},\n  month  = jan # \" 1\",\n  year   = 1984,\n}\n";
@@ -1420,7 +1296,6 @@ mod tests {
             printed(&e),
             "@inproceedings{knuth86,\n  author = \"Knuth, Donald E.\",\n  title  = {Literate {P}rogramming},\n  month  = jan # \" 1\",\n  year   = 1986,\n  pages = {97--111},\n}\n"
         );
-        // a value no longer bare is braced; a new entry prints whole
         let mut e = n.clone();
         e.args[1].keys.as_mut().unwrap()[4].value = Some("1984a".into());
         assert!(printed(&e).contains("year   = {1984a},"), "{}", printed(&e));

@@ -88,20 +88,15 @@ too close to the text.  A table of fewer rows than `lints.table-rules.rows`
     },
 ];
 
-/// One table as its source has it.
 struct Table {
     begin: Span,
-    /// The column types as written, a package's with its `[…]` options.
     columns: Vec<String>,
     vertical: bool,
     hline: bool,
-    /// The rows that are cells only, each cell's text and where it starts.
     rows: Vec<Vec<(String, Pos)>>,
-    /// Every row with text, spanning cells or not.
     lines: usize,
 }
 
-/// A number as a table cell spells it.
 #[derive(Debug, PartialEq)]
 struct Number {
     digits: usize,
@@ -109,7 +104,6 @@ struct Number {
     unit: Option<String>,
 }
 
-/// Shared by the rules on them ([`crate::linter::shared::Index::derived`]).
 fn tables(report: &Report) -> std::rc::Rc<Vec<Table>> {
     report.index().derived("", || read_tables(report))
 }
@@ -119,7 +113,6 @@ fn read_tables(report: &Report) -> Vec<Table> {
     analysis.timings.made("tables");
     let view = report.text();
     let (mut out, mut seen) = (Vec::new(), crate::fixed::HashSet::default());
-    // Where the run set a rule across, and which of those commands come down to a plain one.
     let across = |r: &&(u32, crate::analysis::facts::Rule, Span, u32)| r.1 == crate::analysis::facts::Rule::Horizontal;
     let across: crate::fixed::HashSet<Span> = analysis.facts.text.rules.iter().filter(across).map(|r| r.2).collect();
     let kin = report.index().kin(&analysis.settings.conventions.tables.plain_rules);
@@ -133,14 +126,11 @@ fn read_tables(report: &Report) -> Vec<Table> {
             let (_, text) = report.edits().text(at.file)?;
             read(&text, view, at, *skip, &rule)
         });
-        // the text of a macro or a loop runs again
         out.extend(found.filter(|table| seen.insert(table.begin)));
     }
     out
 }
 
-/// The table at `begin`, if its source reads as one. Cell ends and commands count as the run read them
-/// ([`View::read_as_lexed`]). `rule` says whether the command at a place set a rule across, and if a plain one.
 fn read(text: &Text, view: &View, begin: Span, skip: usize, rule: &dyn Fn(Span) -> Option<bool>) -> Option<Table> {
     let mut scan = Scan::at(text, Pos::new(begin.line, begin.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
@@ -157,7 +147,6 @@ fn read(text: &Text, view: &View, begin: Span, skip: usize, rule: &dyn Fn(Span) 
     let mut table = Table { begin, columns, vertical, hline: false, rows: Vec::new(), lines: 0 };
     let (mut row, mut cell, mut depth, mut spans) = (Vec::new(), None::<Pos>, 0usize, false);
     let at = |pos: Pos| Span::new(begin.file, pos.line, pos.col);
-    // Environments a cell holds, whose `\end` ends no table.
     let mut nested = 0usize;
     while let Some(lexeme) = scan.advance() {
         let structure = match lexeme.tok {
@@ -165,7 +154,6 @@ fn read(text: &Text, view: &View, begin: Span, skip: usize, rule: &dyn Fn(Span) 
             Tok::Cs(_) => Some(scan.name(&lexeme)),
             _ => None,
         };
-        // Not read as spelled (`\verb|&|`, `\end@x`) is cell text.
         if structure.is_some_and(|name| !view.read_as_lexed(begin.file, lexeme.start, name)) {
             cell.get_or_insert(lexeme.start);
             continue;
@@ -192,8 +180,6 @@ fn read(text: &Text, view: &View, begin: Span, skip: usize, rule: &dyn Fn(Span) 
                     scan.optional();
                     continue;
                 }
-                // Rules stand between rows, and are no cell's text, nor are the arguments read with them:
-                // what follows in `(…)`, `[…]` or `{…}` and set no character at its own place.
                 _ if let Some(plain) = rule(at(lexeme.start)).filter(|_| cell.is_none()) => {
                     table.hline |= plain;
                     while let Some(arg) = scan.delimited('(', ')').or_else(|| scan.optional()).or_else(|| scan.group())
@@ -221,7 +207,6 @@ fn cell_text(text: &Text, start: Option<Pos>, end: Pos) -> (String, Pos) {
     (text.slice(start, end).unwrap_or_default().trim().to_string(), start)
 }
 
-/// A row whose cells line up with the columns: none spans several, and an empty last line is no row.
 fn push_row(table: &mut Table, row: Vec<(String, Pos)>, spans: bool) {
     let empty = row.iter().all(|(text, _)| text.is_empty());
     table.lines += usize::from(!empty);
@@ -230,15 +215,12 @@ fn push_row(table: &mut Table, row: Vec<(String, Pos)>, spans: bool) {
     }
 }
 
-/// Most levels of nested `*{n}{…}` read, and most columns they expand to: past either the table is not read.
 const MAX_STAR_DEPTH: usize = 4;
 const MAX_COLUMNS: usize = 1024;
 
-/// The column types of a specification and whether it has a vertical rule. `None`: not read, as what it is cannot be told.
 fn columns(spec: &str, depth: usize) -> Option<(Vec<String>, bool)> {
     let mut chars = spec.chars().peekable();
     let (mut out, mut vertical) = (Vec::new(), false);
-    // `{…}` after the type letter, balanced.
     let group = |chars: &mut std::iter::Peekable<std::str::Chars>| -> Option<String> {
         while chars.peek().is_some_and(|c| c.is_whitespace()) {
             chars.next();
@@ -281,8 +263,6 @@ fn columns(spec: &str, depth: usize) -> Option<(Vec<String>, bool)> {
                     out.extend(inner.iter().cloned());
                 }
             }
-            // `l`, a package's type with its `[…]` options, or one `\newcolumntype` made.
-            // `p`, `m`, `b` take a width and dcolumn's `D` three arguments.
             _ => {
                 let args = if c == 'D' { 3 } else { usize::from(matches!(c, 'p' | 'm' | 'b')) };
                 for _ in 0..args {
@@ -300,8 +280,6 @@ fn columns(spec: &str, depth: usize) -> Option<(Vec<String>, bool)> {
     Some((out, vertical))
 }
 
-/// A cell that is a number: digits, a decimal mark and more digits, a sign,
-/// a unit after it; `$…$` around it as math.
 fn number(cell: &str, unit_length: usize) -> Option<Number> {
     let shell = |open: &str, close: &str| cell.strip_prefix(open).and_then(|c| c.strip_suffix(close));
     let cell = shell("$", "$").or_else(|| shell("\\num{", "}")).unwrap_or(cell).trim();
@@ -329,8 +307,6 @@ fn number(cell: &str, unit_length: usize) -> Option<Number> {
     }
 }
 
-/// Each column of numbers: its number, type, numbers with their positions, and header.
-/// A column counts when every filled cell below its header is a number, two or more.
 fn number_columns(
     table: &Table,
     conv: &crate::project::config::Tables,
@@ -398,7 +374,6 @@ fn inconsistent_precision(report: &mut Report) {
             let message = format!(
                 "numeric column {column} mixes {low} to {high} decimal places: give every number one precision"
             );
-            // Unknown types may round: only known ones keep the finding.
             let keep = matches!(kind.as_str(), "l" | "c" | "r" | "p" | "X" | "D");
             let subject = Subject::Precision { kind: &kind, column, low, high };
             let fix = Some("round them by hand".to_string());
@@ -407,7 +382,6 @@ fn inconsistent_precision(report: &mut Report) {
     }
 }
 
-/// LaTeX's spellings of unit signs, as the characters they print.
 const SIGNS: [(&str, &str); 24] = [
     (r"$^\circ$", "°"),
     (r"^{\circ}", "°"),
@@ -435,7 +409,6 @@ const SIGNS: [(&str, &str); 24] = [
     ("{}", ""),
 ];
 
-/// A cell of a unit: whether a number stands before it, a range or `±` among them, and the unit.
 fn quantity_cell(cell: &str) -> (bool, String) {
     let plain = SIGNS.iter().fold(cell.to_string(), |cell, (from, to)| cell.replace(from, to)).replace(['{', '}'], "");
     let mut rest = plain.trim().trim_start_matches(['-', '+', '−']);
@@ -443,7 +416,6 @@ fn quantity_cell(cell: &str) -> (bool, String) {
     let number = rest.starts_with(digit);
     while rest.starts_with(digit) {
         rest = rest.trim_start_matches(|c: char| digit(c) || matches!(c, '.' | ',')).trim_start();
-        // the other end of a range, or the error
         for between in ["±", "--", "–"] {
             if let Some(next) = rest.strip_prefix(between) {
                 rest = next.trim_start();
@@ -465,7 +437,6 @@ fn unit_in_cells(report: &mut Report) {
         let mut numbers_before = false;
         for j in 0..table.columns.len() {
             let cells: Vec<_> = table.rows.iter().filter_map(|row| row.get(j)).collect();
-            // after the header: a number with a unit, or the unit alone beside a column of numbers
             let fits = |(number, unit): &(bool, String)| known(unit) && (*number || numbers_before);
             let counts = |text: &str| {
                 let end = text.find(|c: char| !c.is_ascii_digit()).unwrap_or(text.len());
@@ -507,7 +478,6 @@ fn unit_in_cells(report: &mut Report) {
 fn table_rules(report: &mut Report) {
     let analysis = report.analysis();
     let rows = analysis.settings.lints.table_rules.rows;
-    // the rules are there once anything defines them: booktabs, or a class with its own (memoir)
     let defined = analysis.interner.lookup("toprule").is_some_and(|s| analysis.env.is_defined(s));
     let load = if defined { "" } else { "add `\\usepackage{booktabs}`, " };
     for table in tables(report).iter().filter(|t| t.lines >= rows) {
@@ -558,8 +528,6 @@ mod tests {
         assert_eq!(kinds("lY"), Some(("l Y".into(), false)));
     }
 
-    /// `*{n}{…}` stands for its columns n times (array.sty `\@xexnoop`), so a count cut short puts the later columns' cells
-    /// past the table. Faults pinned: at most 64 repetitions, and a `*` nested deeper than read was a column type.
     #[test]
     fn a_star_repeats_as_often_as_it_says_or_nothing_is_read() {
         let count = |spec: &str| columns(spec, 0).map(|(kinds, _)| (kinds.len(), kinds.iter().all(|k| k == "r")));
@@ -575,7 +543,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A column specification or a cell of any spelling is read or passed over.
     #[test]
     fn no_table_text_is_too_broken() {
         const OWN: [&str; 21] = [

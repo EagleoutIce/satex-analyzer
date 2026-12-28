@@ -1,8 +1,3 @@
-//! "Compile only this frame": a lens on each frame ([`super::overlay::frames`]) opening a view
-//! whose `compile` is the setup a client compiles with: `\includeonlyframes{label}` before
-//! `\begin{document}`, and a `label=` in the frame's options when it has none. Offered only
-//! where the run defined `\includeonlyframes`.
-
 use super::overlay::{Pair, frame_at, frames};
 use super::{Cx, Hit, TypePlugin, closing, edit_of, key_values, put, rewrite};
 use crate::analysis::machine::Analysis;
@@ -14,7 +9,6 @@ use serde_json::{Value as Json, json};
 pub(super) struct Frame;
 
 const COMMAND: &str = "includeonlyframes";
-/// The lens and the view it opens: one title, so a menu that lists both shows it once.
 const TITLE: &str = "Compile only this frame";
 
 impl TypePlugin for Frame {
@@ -53,7 +47,6 @@ impl TypePlugin for Frame {
         }))
     }
     fn lenses(&self, analysis: &Analysis, doc: &Text, path: &str) -> Vec<CodeLens> {
-        // the call goes before this file's own `\begin{document}`
         if !defined(analysis) || super::pairs(analysis, path, "document").is_empty() {
             return Vec::new();
         }
@@ -75,7 +68,6 @@ struct Setup {
     edits: Vec<TextEdit>,
 }
 
-/// The setup for the frame around `line`.
 fn setup(a: &Analysis, doc: &Text, path: &str, line: u32) -> Option<Setup> {
     if !defined(a) {
         return None;
@@ -106,7 +98,6 @@ fn setup(a: &Analysis, doc: &Text, path: &str, line: u32) -> Option<Setup> {
     let document = super::pairs(a, path, "document").into_iter().next()?.0;
     let at = doc.offset(Pos::new(document.span.line, 1))?;
     let call = format!("\\{COMMAND}{{{label}}}");
-    // an earlier restriction is replaced
     let ran = super::super::type_at::ran(a, doc, document.span.file);
     let old = text[..at].match_indices(&format!("\\{COMMAND}{{")).map(|m| m.0).find(|o| ran.contains(o));
     match old.and_then(|o| Some((o, closing(text, o + COMMAND.len() + 1, '{')?))) {
@@ -116,7 +107,6 @@ fn setup(a: &Analysis, doc: &Text, path: &str, line: u32) -> Option<Setup> {
     Some(Setup { label, added, lines: (begin.span.line, end.span.line), edits })
 }
 
-/// The bytes after an overlay specification `<…>` right after byte `at`, else `at`.
 fn after_spec(text: &str, at: usize) -> usize {
     match text[at..].starts_with('<') {
         true => text[at..].find('>').map_or(at, |k| at + k + 1),
@@ -124,13 +114,11 @@ fn after_spec(text: &str, at: usize) -> usize {
     }
 }
 
-/// The inside of the frame's `[…]` options after its name (and its overlay specification).
 fn options(text: &str, at: usize) -> Option<std::ops::Range<usize>> {
     let at = after_spec(text, at);
     text[at..].starts_with('[').then(|| Some(at + 1..closing(text, at, '[')?)).flatten()
 }
 
-/// A label no other label of the run has: `frame` and the frame's place.
 fn fresh(a: &Analysis, doc: &Text, path: &str, frame: &Pair) -> String {
     let n = frames(a, doc, path).iter().position(|f| f.0.span == frame.0.span).map_or(1, |k| k + 1);
     let taken = |l: &str| a.facts.occurrences.iter().any(|o| o.kind == OccKind::Label && o.key == l);

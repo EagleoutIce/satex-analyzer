@@ -1,6 +1,3 @@
-//! A document's analysis is kept between runs: a rerun of an unchanged document is served,
-//! with facts byte for byte those of the run that stored them. A change to anything the run read runs it again.
-
 use satex::analysis::facts::Code;
 use std::path::{Path, PathBuf};
 
@@ -14,7 +11,6 @@ fn project(name: &str) -> PathBuf {
 }
 
 fn config(dir: &Path) -> Config {
-    // as `main` does
     _ = satex::caches::document::JUDGE.set(satex::lsp::output_fresh);
     let mut cfg =
         Config { cache: Cache { dir: Some(dir.join("cache")), ..Default::default() }, ..crate::support::config() };
@@ -33,7 +29,6 @@ fn served(analysis: &Analysis) -> bool {
     analysis.package_caches.iter().any(|(name, _, state)| name == "document" && state == "cached")
 }
 
-/// Everything a query or lint reads of a run, as bytes, part by part.
 fn facts(a: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
     fn bytes(t: &impl serde::Serialize) -> Vec<u8> {
         postcard::to_allocvec(t).expect("encodable")
@@ -49,13 +44,10 @@ fn facts(a: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// The first part two runs disagree on.
 fn differs(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     facts(a).into_iter().zip(facts(b)).find(|(x, y)| x != y).map(|(x, _)| x.0)
 }
 
-/// `t` written with names spelled and files by path ([`satex::engine::tex::codec::Mode::Hash`]):
-/// equal bytes mean equal values, whichever numbers each run gave names and files.
 fn named(x: &Analysis, t: &impl serde::Serialize) -> Vec<u8> {
     use satex::engine::tex::codec::{self, Mode};
     let files = x.files.iter().map(|f| std::rc::Rc::from(f.path.as_str())).collect();
@@ -63,12 +55,7 @@ fn named(x: &Analysis, t: &impl serde::Serialize) -> Vec<u8> {
     codec::with(mode, || postcard::to_allocvec(t).expect("encodable")).0
 }
 
-/// [`facts`], each part [`named`], and the bindings by name: a rerun numbers names like the run
-/// before it (new ones after), a fresh run in the order it meets them. Numbers only name, so the
-/// runs say the same either way. Names are not compared: a rerun holds the last run's, and a name
-/// never met is never bound.
 fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
-    // The tables beside the slots, one entry per name too: its group level, last write, trail.
     let mut env = serde_json::to_value(&x.env).expect("encodable");
     let mut row = |field: &str| {
         fn flat(v: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
@@ -99,7 +86,6 @@ fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
     vec![
         ("facts", named(x, &x.facts)),
         ("graph", named(x, &x.graph)),
-        // Its edges by the names they join: a table beside them is indexed by name number.
         (
             "calls",
             named(
@@ -120,9 +106,6 @@ fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
     ]
 }
 
-/// [`differs`] for runs not served from one another: the maps of facts per site hold the same
-/// entries, in the order each run met them (a run resuming at a checkpoint meets them in another
-/// order), and names compare by their text ([`facts_named`]).
 fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     fn sorted<K: std::fmt::Debug, V: std::fmt::Debug>(map: impl IntoIterator<Item = (K, V)>) -> Vec<String> {
         let mut entries: Vec<String> = map.into_iter().map(|e| format!("{e:?}")).collect();
@@ -144,15 +127,12 @@ fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     if maps_a != maps_b {
         return Some("the maps of facts");
     }
-    // The bindings by value: a hash map serializes in insertion order. Equal bytes are equal values.
-    // Only differing bytes are compared as JSON (maps sorted), which holds some 3.5 GiB per side (OOM-killed shards).
     let bytes = |x: &Analysis| postcard::to_allocvec(&(&x.env, &x.catcodes, &x.preamble)).expect("encodable");
     let env = |x: &Analysis| serde_json::to_value((&x.env, &x.catcodes, &x.preamble)).expect("encodable");
     let by_name = |x: &Analysis| facts_named(x).into_iter().find(|(name, _)| *name == "env").map(|(_, b)| b);
     if bytes(&a) != bytes(&b) && by_name(&a) != by_name(&b) && env(&a) != env(&b) {
         return Some("env");
     }
-    // The graph's and the calls' tables too: the same bytes, in the order each run filled them.
     let multiset = |(name, mut bytes): (&'static str, Vec<u8>)| {
         if matches!(name, "graph" | "calls") {
             bytes.sort_unstable();
@@ -162,7 +142,6 @@ fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     let ordered =
         |x: &Analysis| facts_named(x).into_iter().filter(|(name, _)| *name != "env").map(multiset).collect::<Vec<_>>();
     let found = ordered(&a).into_iter().zip(ordered(&b)).find(|(x, y)| x != y).map(|(x, _)| x.0);
-    // the fact table that differs, named
     if found == Some("facts") {
         let (ja, jb) = (serde_json::to_value(&a.facts).ok()?, serde_json::to_value(&b.facts).ok()?);
         let field = ja.as_object()?.iter().find(|(k, v)| jb.get(k.as_str()) != Some(v)).map(|(k, _)| k.clone());
@@ -171,7 +150,6 @@ fn differs_unordered(a: &Analysis, b: &Analysis) -> Option<&'static str> {
     found
 }
 
-/// Every site example, run twice: the second is served and agrees byte for byte.
 #[test]
 fn every_example_is_served_unchanged() {
     if !installed() {
@@ -194,7 +172,6 @@ fn every_example_is_served_unchanged() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Runs 2 and 3 rebuild nothing and run nothing.
 #[test]
 fn a_rerun_rebuilds_and_runs_nothing() {
     if !installed() {
@@ -214,8 +191,6 @@ fn a_rerun_rebuilds_and_runs_nothing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Bug: the key held `verbose` and `timings`, so each evicted the others and `--stats` always ran again. A setting the
-/// analysis reads still misses.
 #[test]
 fn reports_share_one_run_and_an_analysis_setting_does_not() {
     if !installed() {
@@ -238,8 +213,6 @@ fn reports_share_one_run_and_an_analysis_setting_does_not() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Pins a document served from its stored run after that run built the kernel: it said `kernel: rebuilt` in every run
-/// and counted the document as a package segment.
 #[test]
 fn a_served_document_names_no_kernel_as_built() {
     let dir = project("kernel-said");
@@ -256,8 +229,6 @@ fn a_served_document_names_no_kernel_as_built() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// An edit to a file the document reads, a file it looked for and did not
-/// find appearing, and an edit to the document itself each read again.
 #[test]
 fn a_changed_input_is_read_again() {
     if !installed() {
@@ -285,7 +256,6 @@ fn a_changed_input_is_read_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Bug: dates were unknown to keep content-keyed caches sound, now they are read and the caches key on them.
 #[test]
 fn a_touched_file_whose_date_was_read_is_read_again() {
     if !installed() {
@@ -317,8 +287,6 @@ fn a_touched_file_whose_date_was_read_is_read_again() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Bug: the size was any number from 1 up, so each look for a project file (`\input`, `\includegraphics`,
-/// `\file_if_exist:nTF`) forked on the digit count (a thesis: 360 of 2k forks a run).
 #[test]
 fn a_project_file_is_looked_for_on_one_path() {
     if !installed() {
@@ -339,13 +307,11 @@ fn a_project_file_is_looked_for_on_one_path() {
     assert!(!served(&analyze(&doc, source, &cfg)), "fewer digits: read again");
     let mut off = cfg.clone();
     off.analysis.file_size_digits = false;
-    // another configuration, another kernel: seeded like the first, not built here
     crate::support::seed_kernel(&off);
     assert!(analyze(&doc, source, &off).forks > 0);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Bug: the key held the whole listing, so one new `.tex` in the folder threw both away.
 #[test]
 fn a_file_beside_the_document_drops_its_runs_only_where_a_run_takes_it() {
     if !installed() {
@@ -355,7 +321,6 @@ fn a_file_beside_the_document_drops_its_runs_only_where_a_run_takes_it() {
     let formatted = "%&own\n\\begin{document}\nx\n\\end{document}\n";
     let plain = "\\documentclass{article}\n\\begin{document}\nx\n\n\\cite{k}\\bibliography{refs}\n\\end{document}\n";
     let sub = "\\documentclass{article}\n\\begin{document}\ny\n\\end{document}\n";
-    // the document, the file that comes, its text, and whether the runs stand
     let cases = [
         ("other", plain, "other.tex", sub, true),
         ("chapter", plain, "parts/chapter.tex", "Text.\n", true),
@@ -368,7 +333,6 @@ fn a_file_beside_the_document_drops_its_runs_only_where_a_run_takes_it() {
     ];
     for (name, source, came, text, stands) in cases {
         let dir = project(&format!("beside-{name}"));
-        // settings of its own make the folder a project, whose folders below are searched
         std::fs::write(dir.join("satex.yaml"), "project:\n  depth: 8\n").unwrap();
         let cfg = config(&dir);
         let doc = dir.join("doc.tex");
@@ -376,7 +340,6 @@ fn a_file_beside_the_document_drops_its_runs_only_where_a_run_takes_it() {
             std::fs::create_dir_all(dir.join(came).parent().unwrap()).unwrap();
             std::fs::write(dir.join(came), text).unwrap();
         };
-        // the folder stands before, so that only the file comes
         put("");
         std::fs::remove_file(dir.join(came)).unwrap();
         assert!(!served(&analyze(&doc, source, &cfg)), "{name}: a first run");
@@ -395,7 +358,6 @@ fn a_file_beside_the_document_drops_its_runs_only_where_a_run_takes_it() {
     }
 }
 
-/// Bug: a thesis built in 3 or 4 runs by load, and `scripts/bench.py` compared both as whole builds.
 #[test]
 fn stats_name_the_limit_that_ended_a_build_between_two_runs() {
     if !installed() {
@@ -404,7 +366,7 @@ fn stats_name_the_limit_that_ended_a_build_between_two_runs() {
     let dir = project("stopped-stats");
     let mut cfg = config(&dir);
     cfg.cache.document = false;
-    // The cut needs a limit to report. An hour never ends a test's run.
+    // The cut needs a limit to report: an hour never ends a test's run.
     cfg.limits.seconds = 3600;
     let doc = dir.join("doc.tex");
     let source = "\\documentclass{article}\\begin{document}\\tableofcontents\\section{A}\\label{a}\
@@ -424,9 +386,6 @@ fn stats_name_the_limit_that_ended_a_build_between_two_runs() {
     );
 }
 
-/// A build `limits.seconds` cut between two runs is kept with the files its next run reads. The next
-/// process goes on from that run, not run 1, and ends with the facts of a build nothing cut. Before,
-/// such a build was never stored.
 #[test]
 fn a_build_cut_between_runs_goes_on_in_the_next_process() {
     if !installed() {
@@ -434,12 +393,10 @@ fn a_build_cut_between_runs_goes_on_in_the_next_process() {
     }
     let dir = project("pending");
     let mut cfg = config(&dir);
-    // The cut needs a limit to report. An hour never ends a test's run.
     cfg.limits.seconds = 3600;
     let doc = dir.join("doc.tex");
     let source = "\\documentclass{article}\\begin{document}\\tableofcontents\\section{A}\\label{a}\
         See \\ref{a} and \\pageref{z}.\\newpage\\section{B}\\label{z}\\end{document}\n";
-    // The reference: the whole build in one process, on warm package caches.
     let whole = Config { cache: Cache { document: false, ..cfg.cache.clone() }, ..cfg.clone() };
     analyze(&doc, source, &whole);
     let whole = analyze(&doc, source, &whole);
@@ -459,9 +416,6 @@ fn a_build_cut_between_runs_goes_on_in_the_next_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A build whose run `limits.seconds` cut is kept as its last whole run with the files that run read.
-/// The next process starts that run again, not run 1, and ends with the facts of a build nothing cut.
-/// Before, only cuts between two runs were kept: a thesis with long runs began at run 1 every time and never ended.
 #[test]
 fn a_build_cut_inside_a_run_goes_on_with_that_run_in_the_next_process() {
     if !installed() {
@@ -490,10 +444,6 @@ fn a_build_cut_inside_a_run_goes_on_with_that_run_in_the_next_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A finished build is kept with the files it left. The next process builds an edited text from them:
-/// an edit changing no build file settles in one run, one adding a label takes the runs that change
-/// needs, and both end with the facts of a build from nothing. Before, every process built from
-/// nothing: three runs of the whole body for a typed word.
 #[test]
 fn an_edited_document_builds_from_the_last_builds_files() {
     if !installed() {
@@ -511,7 +461,6 @@ fn an_edited_document_builds_from_the_last_builds_files() {
     let fresh = Config { cache: Cache { document: false, ..cfg.cache.clone() }, ..cfg.clone() };
     let first = analyze(&doc, &text(""), &cfg);
     assert!(first.build_runs > 1, "the build needs a second run: {}", first.build_runs);
-    // A typed word: the build files stay what they were.
     let word = analyze(&doc, &text("More."), &cfg);
     assert!(!served(&word) && !word.stopped(), "{:?} {:?}", word.package_caches, word.limits);
     assert_eq!(word.build_runs, 1, "a run that writes what it read ends the build");
@@ -520,7 +469,6 @@ fn an_edited_document_builds_from_the_last_builds_files() {
         None,
         "differs from a build from nothing"
     );
-    // A new label that is referenced: the run that first writes it is not the last.
     let label = text("\\section{C}\\label{c} See \\ref{c}.");
     let more = analyze(&doc, &label, &cfg);
     assert!(more.build_runs > 1 && !served(&more), "{} runs", more.build_runs);
@@ -529,10 +477,6 @@ fn an_edited_document_builds_from_the_last_builds_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Bug: the new build compared its exact text with the join, called the file changed and ran the whole body again (a
-/// thesis: 150 s more for a typed word, and for opening a chapter in the editor). It also ended on other values than a
-/// build from nothing, so the result hung on what was built before. Second bug: a line that moved past the widening and
-/// then settled (`\qd` is 0, 0, 2, 3) stayed "2 or 3" for good.
 #[test]
 fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
     if !installed() {
@@ -557,7 +501,6 @@ fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
     };
     let fresh = Config { cache: Cache { document: false, ..cfg.cache.clone() }, ..cfg.clone() };
     let text = |body: &str| of(swing, body);
-    // The files a build leaves go into the document cache with it: read from one that keeps none.
     let nothing = analyze(&doc, &text(""), &fresh);
     let joined = |a: &Analysis| a.build_files.iter().any(|(_, t)| t.chars().any(satex::engine::tex::written_join));
     assert!(joined(&nothing), "the build ends on a joined line: {:?}", nothing.build_files);
@@ -567,7 +510,6 @@ fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
     let first = analyze(&doc, &text(""), &cfg);
     let widened = u32::from(cfg.limits.build_widen_after) + 1;
     assert!(first.build_runs > widened, "the third value moves past the widening: {}", first.build_runs);
-    // A typed word: the run reads the join and writes what it holds.
     let word = analyze(&doc, &text("More."), &cfg);
     assert!(!served(&word) && !word.stopped(), "{:?} {:?}", word.package_caches, word.limits);
     assert_eq!(word.build_runs, 1, "a run that writes what its files hold ends the build");
@@ -579,9 +521,6 @@ fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A run a budget stopped is stored once it built no cache: the next run would stop at the same place,
-/// so it is served, and the limit's note says so. The run that built the class's cache is not stored,
-/// since the next one gets further in the same time. Before, a stopped run ran again each time.
 #[test]
 fn a_stopped_run_is_served_once_no_cache_is_left_to_build() {
     if !installed() {
@@ -591,7 +530,6 @@ fn a_stopped_run_is_served_once_no_cache_is_left_to_build() {
     let mut cfg = config(&dir);
     let doc = dir.join("doc.tex");
     let source = "\\documentclass{article}\\begin{document}\\section{A}one two three\\end{document}\n";
-    // The budget ends the run just before the document does.
     let whole = Config { cache: Cache { dir: Some(dir.join("other")), ..cfg.cache.clone() }, ..cfg.clone() };
     crate::support::seed_kernel(&whole);
     cfg.limits.steps = analyze(&doc, source, &whole).steps - 1;
@@ -606,7 +544,6 @@ fn a_stopped_run_is_served_once_no_cache_is_left_to_build() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The checkpoint files in `dir`'s cache.
 fn checkpoint_files(dir: &Path) -> Vec<PathBuf> {
     let mut found = Vec::new();
     let mut open = vec![dir.join("cache")];
@@ -623,8 +560,6 @@ fn checkpoint_files(dir: &Path) -> Vec<PathBuf> {
     found
 }
 
-/// Bug: the checkpoints on disk were not keyed on it. The next run went on behind `\input{who}` with the other folder's
-/// file, and a document that pdflatex stops on was reported clean.
 #[test]
 fn checkpoints_on_disk_are_not_resumed_under_another_texinputs() {
     if !installed() {
@@ -650,8 +585,6 @@ fn checkpoints_on_disk_are_not_resumed_under_another_texinputs() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Pins a one-line document spending most of its time on checkpoints: a run below `limits.checkpoint_disk_steps` leaves
-/// none, one at it does.
 #[test]
 fn a_run_shorter_than_its_checkpoints_take_leaves_none_on_disk() {
     if !installed() {
@@ -671,9 +604,6 @@ fn a_run_shorter_than_its_checkpoints_take_leaves_none_on_disk() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// A run a budget cut leaves its checkpoints for the next process: each is an exact state, so the next
-/// run goes on from there with a budget of its own. One file serves runs differing only in how they
-/// report or what they may spend. Before, a cut run wrote none, and a `-vv` run never found a `-v` run's file.
 #[test]
 fn a_cut_run_leaves_its_checkpoints_for_any_verbosity() {
     if !installed() {
@@ -700,7 +630,6 @@ fn a_cut_run_leaves_its_checkpoints_for_any_verbosity() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What `--stats` counts of a run, apart from its times and caches.
 fn counts(a: &Analysis) -> Vec<u64> {
     let found = |s| a.facts.diagnostics.iter().filter(|d| d.severity == s).map(|d| u64::from(d.count)).sum::<u64>();
     use satex::analysis::facts::Severity::{Assumption, Imprecision, Info, Unsupported, Warning};
@@ -711,12 +640,6 @@ fn counts(a: &Analysis) -> Vec<u64> {
     all
 }
 
-/// A run `limits.seconds` cut goes on in the next process from its last checkpoint: that process runs
-/// only the document's rest and ends with the facts and `--stats` counts of a run nothing cut, as a
-/// resume in the same process does. The loop keeps its passes apart by the address of the text it reads,
-/// so a checkpoint must read back the lists it shares as one list. Before, nothing tested a resume from
-/// disk: a state came back with every shared list copied (a thesis: 763 MB for five states, 12 s to read)
-/// and a pattern's meanings dropped.
 #[test]
 fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
     use satex::analysis::machine::{Checkpoints, RUN_CUT, RUN_CUT_AFTER};
@@ -725,7 +648,6 @@ fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
     }
     let dir = project("cut-resume");
     let mut cfg = config(&dir);
-    // One run: the run that is cut is the one that goes on.
     (cfg.limits.seconds, cfg.limits.build_runs) = (3600, 1);
     let doc = dir.join("doc.tex");
     let line =
@@ -736,11 +658,9 @@ fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
     let (source, lines) = (text(60), 60);
     std::fs::write(&doc, &source).expect("the document");
     let build = |source: &str| Machine::build(&mut Checkpoints::new(&cfg), source, &doc, &cfg, false);
-    // Twice: the second run is served the packages the first one read, as the cut run is.
     build(&source);
     let (whole, empty) = (build(&source), build(&text(0)));
     assert!(!whole.stopped(), "{:?}", whole.limits);
-    // Checkpoints a few lines apart, and a cut in the body's last quarter.
     let body = whole.steps - empty.steps;
     let mut cfg = cfg.clone();
     cfg.limits.checkpoint_steps = body / 16;
@@ -759,7 +679,6 @@ fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
     assert!(!end.stopped(), "{:?}", end.limits);
     let line = next.resumed.as_ref().map_or(0, |at| at.1 as usize);
     assert!(line > lines / 2 && ran < body, "ran {ran} of {all} steps (body {body}) from line {line}");
-    // A resumed run's `Env` differs from a whole run's in its bookkeeping, in one process too.
     let part = differs_unordered(&whole, &end);
     assert!(matches!(part, None | Some("env")), "the run in two processes differs from the run in one: {part:?}");
     let again = Machine::build(&mut first, &source, &doc, &cfg, false);
@@ -769,9 +688,6 @@ fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// One cache file per document and settings: runs of its edited text replace the entry, and the listing names
-/// the document. Bugs pinned: each text left its own file for good, and a query between two lints cost both
-/// their stored run.
 #[test]
 fn an_edited_document_keeps_one_entry() {
     if !installed() {
@@ -787,7 +703,6 @@ fn an_edited_document_keeps_one_entry() {
     let other = Config { record_arguments: !cfg.record_arguments, ..cfg.clone() };
     assert!(!served(&analyze(&doc, &text("three"), &other)));
     assert!(served(&analyze(&doc, &text("three"), &other)));
-    // Beside the first settings' run, not in its place: a query between two lints costs neither its run.
     assert!(served(&analyze(&doc, &text("three"), &cfg)));
     let stored = satex::caches::document::stored(&dir.join("cache"));
     let documents: Vec<_> = stored.iter().map(|(document, ..)| document.clone()).collect();
@@ -795,13 +710,11 @@ fn an_edited_document_keeps_one_entry() {
     assert_eq!(documents, [Some(path.clone()), Some(path)]);
     let name = stored[0].1.file_name().expect("a file").to_string_lossy().into_owned();
     assert!(name.starts_with("document-doc.tex-"), "{name}");
-    // A second document gets its own.
     analyze(&dir.join("more.tex"), &text("four"), &cfg);
     assert_eq!(satex::caches::document::stored(&dir.join("cache")).len(), 3);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `--stats` is served from the stored run. Bug: `--stats` measured every call, 240 ms where a served run takes 60 ms.
 #[test]
 fn stats_is_served_from_the_stored_run() {
     if !installed() {
@@ -832,8 +745,6 @@ fn stats_is_served_from_the_stored_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Bug: kernel and document caches kept what a test thread's stack cut, and later tests in the same process read that
-/// widened state (order-dependent reds on TeX Live 2019 and 2022).
 #[test]
 fn a_run_the_stack_cut_is_not_stored() {
     if !installed() {
@@ -842,12 +753,10 @@ fn a_run_the_stack_cut_is_not_stored() {
     let dir = project("stack-cut");
     let mut cfg = config(&dir);
     let doc = dir.join("doc.tex");
-    // a register number read as a register's value, nested: a quantity inside a quantity
     let deep = format!("\\count0={}0\\relax\n\\bye\n", "\\count".repeat(5000));
     let first = analyze(&doc, &deep, &cfg);
     assert!(first.facts.diagnostics.iter().any(|d| d.code == Code::NestingWidened), "limits.nesting did not cut");
     assert!(served(&analyze(&doc, &deep, &cfg)), "a run limits.nesting cut was not stored");
-    // a stack whose quarter holds a few levels
     cfg.limits.stack = bytesize::ByteSize::kib(256);
     let other = dir.join("other.tex");
     let first = analyze(&other, &deep, &cfg);
@@ -863,11 +772,9 @@ fn a_builds_report_is_a_fresh_run_of_its_last_files() {
     }
     let dir = project("last-files");
     let mut cfg = config(&dir);
-    // A third run that reads what the second wrote as it is: by default it is the last and reads joins.
     (cfg.limits.build_runs, cfg.limits.build_widen_after) = (5, 3);
     cfg.cache.document = false;
     let doc = dir.join("doc.tex");
-    // `\stage` counts up to `cap` through the `.aux`: each step is one more run.
     let staged = |cap: u32| {
         format!(
             "\\documentclass{{article}}\\providecommand\\stage{{0}}\\makeatletter\
@@ -879,7 +786,6 @@ fn a_builds_report_is_a_fresh_run_of_its_last_files() {
     let nofiles = "\\documentclass{article}\\nofiles\\begin{document}Text.\\end{document}\n".to_string();
     for (source, runs) in [(nofiles, 1), (staged(1), 2), (staged(2), 3)] {
         std::fs::write(&doc, &source).expect("the document");
-        // On warm package caches, as the fresh run below reads them.
         Machine::analyze_build(&source, Some(&doc), &cfg);
         let built = Machine::analyze_build(&source, Some(&doc), &cfg);
         assert_eq!(built.build_runs, runs, "{source}");
@@ -905,8 +811,6 @@ fn a_builds_report_is_a_fresh_run_of_its_last_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What a graph says whichever numbers its run gave names and vertices: each vertex by name, kind
-/// and place with its edges and the call that made it, and how often each name was defined.
 fn graph_by_name(x: &Analysis) -> (Vec<String>, Vec<String>, Vec<String>) {
     use satex::engine::env::NodeId;
     let g = &x.graph;
@@ -926,7 +830,6 @@ fn graph_by_name(x: &Analysis) -> (Vec<String>, Vec<String>, Vec<String>) {
     (edges, makers, counts)
 }
 
-/// Bug class pinned: a table kept by bare numbers, read or compared under another numbering.
 #[test]
 fn a_stored_graph_says_what_a_fresh_runs_does_under_other_numbers() {
     if !installed() {
@@ -936,9 +839,6 @@ fn a_stored_graph_says_what_a_fresh_runs_does_under_other_numbers() {
     let mut cfg = config(&dir);
     cfg.limits.seconds = 3600;
     let doc = dir.join("doc.tex");
-    // `\stage` grows through the `.aux`: a second run. Names defined after it is read come after `\r@a`
-    // in a run that finds the file filled, before it in a build that began without, so a rerun resumes
-    // after the preamble with the names of the run before.
     let source = "\\documentclass{article}\\providecommand\\stage{0}\\makeatletter\
         \\AtEndDocument{\\immediate\\write\\@auxout{\\gdef\\string\\stage{\\ifnum\\stage<1 \
         \\the\\numexpr\\stage+1\\relax\\else1\\fi}}}\\makeatother\n\
@@ -947,7 +847,6 @@ fn a_stored_graph_says_what_a_fresh_runs_does_under_other_numbers() {
         \\make\\make\n\\section{A}\\label{a}Stage \\stage, see \\ref{a} \\scratch \\made\n\\end{document}\n";
     let uncached = Config { cache: Cache { document: false, ..cfg.cache.clone() }, ..cfg.clone() };
     analyze(&doc, source, &uncached);
-    // Its last run holds the names the runs before it met.
     let rerun = analyze(&doc, source, &uncached);
     satex::analysis::machine::BUILD_CUT.set(1);
     let cut = analyze(&doc, source, &cfg);
@@ -956,7 +855,6 @@ fn a_stored_graph_says_what_a_fresh_runs_does_under_other_numbers() {
     let resumed = analyze(&doc, source, &cfg);
     let stored = analyze(&doc, source, &cfg);
     assert!(!served(&resumed) && served(&stored), "{:?}", stored.package_caches);
-    // A run the document cache stored has handed it its files.
     for (at, text) in &rerun.build_files {
         satex::project::overlay::set(at, text.clone());
     }
@@ -966,7 +864,6 @@ fn a_stored_graph_says_what_a_fresh_runs_does_under_other_numbers() {
     for (at, _) in &rerun.build_files {
         satex::project::overlay::remove(at);
     }
-    // Else nothing is tested.
     let moved = |run: &Analysis| {
         fresh.graph.definitions().filter(|(s, _)| run.interner.lookup(fresh.interner.name(*s)) != Some(*s)).count()
     };
@@ -987,13 +884,11 @@ fn a_stored_graph_says_what_a_fresh_runs_does_under_other_numbers() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Tables in the order each run filled them, so only which bytes there are is compared.
 fn sorted_bytes(mut bytes: Vec<u8>) -> Vec<u8> {
     bytes.sort_unstable();
     bytes
 }
 
-/// The stored run of `doc` after `edit` changed its text, whether it was served, and the run.
 fn after_edit(dir: &Path, cfg: &Config, edit: impl Fn(&str) -> String) -> (bool, Analysis) {
     let doc = dir.join("doc.tex");
     let source = std::fs::read_to_string(&doc).expect("the document");
@@ -1001,9 +896,7 @@ fn after_edit(dir: &Path, cfg: &Config, edit: impl Fn(&str) -> String) -> (bool,
     (served(&edited), edited)
 }
 
-/// TeX drops the rest of a line behind a comment character unread (tex.web § 354), so a run that read the line as a
-/// comment stands for any text there, in the main file and in inputs. Bug: the stored run was keyed on every byte, so
-/// changing a word in a comment of a thesis ran its whole build again (minutes) with the same report.
+/// tex.web § 354: TeX drops the rest of a commented line unread, so any text may stand there.
 #[test]
 fn an_edit_inside_a_comment_serves_the_stored_run() {
     if !installed() {
@@ -1016,7 +909,6 @@ fn an_edit_inside_a_comment_serves_the_stored_run() {
     let source = "% !TeX program = pdflatex\n\\documentclass{article} % first note\n% class note\n% a line of its own\n\\begin{document}\n\
         \\input{part}\nBody % trailing note\n\\begin{verbatim}\nraw % not a comment\n\\end{verbatim}\n\\end{document}\n";
     let cold = analyze(&doc, source, &cfg);
-    // Each edit is judged against the last served text, not the first.
     let mut text = source.to_string();
     for (from, to) in [("class note", "class note, longer"), ("of its own", "of\tits own"), ("trailing note", "")] {
         text = text.replace(from, to);
@@ -1028,7 +920,6 @@ fn an_edit_inside_a_comment_serves_the_stored_run() {
     std::fs::write(dir.join("part.tex"), "Input text. % another note\nMore.\n").expect("part.tex");
     let (hit, run) = after_edit(&dir, &cfg, |s| s.to_string());
     assert!(hit && differs(&cold, &run).is_none(), "an input's comment");
-    // None of these may be served: a run is due.
     std::fs::write(dir.join("part.tex"), "Input text. % another note\nMore text.\n").expect("part.tex");
     let (hit, _) = after_edit(&dir, &cfg, |s| s.to_string());
     assert!(!hit, "a word of the input");
@@ -1038,7 +929,6 @@ fn an_edit_inside_a_comment_serves_the_stored_run() {
         ("a verbatim line", |s| s.replace("raw % not a comment", "raw % not a comment, changed")),
         ("a line added", |s| s.replace("% a line of its own", "% a line of its own\n% another")),
         ("a directive", |s| s.replace("% trailing note", "%\\satex@assert{true}")),
-        // magic comments are read from the leading comment block only
         ("a magic comment", |s| s.replace("program = pdflatex", "program = xelatex")),
         ("the first line", |s| s.replace("program = pdflatex\n", "program = pdflatex \n")),
     ];
@@ -1046,13 +936,11 @@ fn an_edit_inside_a_comment_serves_the_stored_run() {
         let (hit, run) = after_edit(&dir, &cfg, edit);
         assert!(!hit, "{what}: served");
         let _ = run;
-        // back to the base for the next one
         analyze(&doc, source, &cfg);
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Bug: serving a stored run could keep the findings of the text it was made from.
 #[test]
 fn a_served_edit_of_a_comment_reports_what_a_fresh_run_does() {
     if !installed() {
@@ -1086,7 +974,6 @@ fn a_served_edit_of_a_comment_reports_what_a_fresh_run_does() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex lint -f main.tex --format json` in `dir`: stdout and stderr, the stored runs in `cache`.
 fn lint_cached(dir: &Path, cache: &Path, extra: &[&str]) -> (String, String) {
     let out = crate::support::satex()
         .env("SATEX_CACHE", cache)
@@ -1099,8 +986,6 @@ fn lint_cached(dir: &Path, cache: &Path, extra: &[&str]) -> (String, String) {
     (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// One step of a sequence: the files as `files` give them, linted with the stored run and
-/// without it. The reports must be the same bytes, and the stored run is served exactly when `served`.
 fn step(dir: &Path, cache: &Path, what: &str, files: &[(&str, &str)], served: bool) {
     for (name, text) in files {
         std::fs::write(dir.join(name), text).expect("a project file");
@@ -1111,7 +996,6 @@ fn step(dir: &Path, cache: &Path, what: &str, files: &[(&str, &str)], served: bo
     assert_eq!(log.contains("only comments changed"), served, "{what}: served or not: {log}");
 }
 
-/// The file `name` of `files` with `from` replaced by `to`.
 fn with(files: &[(&'static str, String)], name: &str, from: &str, to: &str) -> Vec<(&'static str, String)> {
     files.iter().map(|(n, t)| (*n, if *n == name { t.replace(from, to) } else { t.clone() })).collect()
 }
@@ -1120,8 +1004,6 @@ fn borrowed<'a>(files: &'a [(&'a str, String)]) -> Vec<(&'a str, &'a str)> {
     files.iter().map(|(n, t)| (*n, t.as_str())).collect()
 }
 
-/// Bug: a stored run keeping the findings (or their suppression) of the old comment. Each step's report is a fresh
-/// run's, byte for byte.
 #[test]
 fn a_suppression_edited_inside_a_comment_moves_the_findings_of_a_served_run() {
     if !installed() {
@@ -1147,7 +1029,6 @@ fn a_suppression_edited_inside_a_comment_moves_the_findings_of_a_served_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Bug: judging an edit by the `%` in the text instead of how the run read the line.
 #[test]
 fn an_edit_behind_a_percent_the_run_read_as_text_makes_a_run() {
     if !installed() {
@@ -1177,7 +1058,6 @@ fn an_edit_behind_a_percent_the_run_read_as_text_makes_a_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Bug: a stored run standing for a size it never saw.
 #[test]
 fn a_comment_that_changes_the_digits_of_a_files_size_makes_a_run() {
     if !installed() {
@@ -1197,10 +1077,6 @@ fn a_comment_that_changes_the_digits_of_a_files_size_makes_a_run() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A word edit's findings are on screen before the checkpoints for the next run are written
-/// (`Machine::analyze_later`, stored by `satex lint` once its output is flushed). Both streams go to one
-/// pipe, so their order is the order they were said in. Bug pinned: a small edit's findings came out only
-/// after the 0.2-0.6 s it takes to encode and write the checkpoints.
 #[test]
 fn the_findings_come_before_the_checkpoints_are_written() {
     if !installed() {
@@ -1237,8 +1113,6 @@ fn the_findings_come_before_the_checkpoints_are_written() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A TeX tree of its own with a document next to it, linted by one process after another over
-/// one cache.
 struct Tree(PathBuf);
 
 impl Tree {
@@ -1252,7 +1126,6 @@ impl Tree {
         Tree(dir)
     }
 
-    /// Writes `mark.tex` below `tex/`: it defines `\mark` as a call of `\⟨says⟩`, undefined.
     fn put(&self, at: &str, says: &str) {
         std::fs::write(self.0.join("texmf/tex").join(at).join("mark.tex"), format!("\\def\\mark{{\\{says}}}\n"))
             .unwrap();
@@ -1262,7 +1135,6 @@ impl Tree {
         std::fs::remove_file(self.0.join("texmf/tex").join(at).join("mark.tex")).unwrap();
     }
 
-    /// Which `mark.tex` a new process reads: what its `\mark` calls, `none` without the file.
     fn read(&self) -> &'static str {
         let out = crate::support::satex()
             .args(["--set", "kernel=none", "--set", "engine=pdftex", "--set", "texmf.bundle=texmf"])
@@ -1281,8 +1153,6 @@ impl Tree {
     }
 }
 
-/// Pins an index and a stored run trusted while `tex/` kept its old time: a package put into an existing folder of
-/// `~/texmf` stayed missing, and one removed hid its namesake.
 #[test]
 fn a_tree_without_ls_r_is_read_as_it_is_now() {
     let tree = Tree::new("tree-walked");
@@ -1313,7 +1183,6 @@ fn a_tree_with_ls_r_is_what_it_lists() {
     assert_eq!(tree.read(), "latex", "the tree lost its ls-R and was not walked");
 }
 
-/// Bug: `tcrm1095` from blindtext was "not loadable" in the playground, a false error pdflatex never gives.
 #[test]
 fn a_font_a_bundle_lacks_is_not_missing() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("bundle-font"));
@@ -1331,9 +1200,6 @@ fn a_font_a_bundle_lacks_is_not_missing() {
     assert!(!run(true).contains("not loadable"), "{}", run(true));
 }
 
-/// Bug: every such run shared the one cache entry of "a text without a file", so each replaced the last one's and a
-/// warm lint of an unchanged document ran them all again (7 runs, 4 s, for a KOMA report with three undefined
-/// commands).
 #[test]
 fn a_package_probe_is_kept_between_processes() {
     if !installed() {
@@ -1345,8 +1211,6 @@ fn a_package_probe_is_kept_between_processes() {
         "\\documentclass{article}\\begin{document}\\textcolor{red}{x}\\end{document}\n",
     )
     .expect("the document");
-    // a probe is a run of a text without a file
-    // `SATEX_*` variables are part of a verdict's key: no other test's kept verdict serves the cold lint
     let own = format!("{}-{:?}", std::process::id(), std::time::SystemTime::now());
     let lint = || {
         let out = crate::support::satex()
@@ -1365,16 +1229,13 @@ fn a_package_probe_is_kept_between_processes() {
     let (warm, warm_probes) = lint();
     assert_eq!(warm_probes, 0, "an unchanged project runs no probe again");
     assert_eq!(warm, cold, "the kept verdicts give other findings");
-    // A file the probe looked for and now finds: the project's own xcolor.
     std::fs::write(dir.join("xcolor.sty"), "\\ProvidesPackage{xcolor}\n").expect("the package");
     let (own, own_probes) = lint();
     assert!(own_probes > 0, "a kept verdict outlived a file its run looked for");
-    // color's `\textcolor` is still there, the project's xcolor has none.
     assert!(own.contains("load `color`") && !own.contains("load `xcolor`"), "{own}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Pins that both the stored run and the served one keep them.
 #[test]
 fn a_run_read_back_keeps_its_typed_names() {
     if !installed() {
@@ -1392,7 +1253,6 @@ fn a_run_read_back_keeps_its_typed_names() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex` over the tree in `dir`'s `texmf` alone, in `dir`, with `dir`'s own cache.
 fn in_tree(dir: &Path, args: &[&str]) -> std::process::Command {
     let mut cmd = crate::support::satex();
     cmd.args(["--set", "kernel=none", "--set", "engine=pdftex", "--set", "texmf.kpsewhich=false"])
@@ -1409,14 +1269,11 @@ fn said(cmd: &mut std::process::Command) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr)
 }
 
-/// Bug: after `\input` of a missing file, installing it and editing a line below, every further run resumed behind the
-/// lookup and reported the file as missing for good.
 #[test]
 fn a_package_installed_since_is_found_by_a_resumed_run() {
     let tree = Tree::new("installed-since");
     let lint = |word: &str| {
         let body: String = (0..400).map(|i| format!("\\count1={i} \\advance\\count1 1 \\relax\n")).collect();
-        // without the file, `\mark` is TeX's own and takes a text
         let head = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\input mark\n\\mark{}\n";
         std::fs::write(tree.0.join("doc.tex"), format!("{head}{body}{word}\n\\end\n")).unwrap();
         said(&mut in_tree(&tree.0, &["--set", "texmf.bundle=texmf", "-vv", "lint", "-f", "doc.tex"]))
@@ -1433,7 +1290,6 @@ fn a_package_installed_since_is_found_by_a_resumed_run() {
     assert!(again.contains("fromlatex") && again.contains("resuming at"), "the new states stand: {again}");
 }
 
-/// Bug: `~/texmf` made after the run, with the missing package in it, changed nothing.
 #[test]
 fn a_root_that_appears_voids_the_stored_run() {
     let tree = Tree::new("root-appears");
@@ -1446,8 +1302,6 @@ fn a_root_that_appears_voids_the_stored_run() {
     assert!(lint().contains("fromhome"));
 }
 
-/// Bug: a package linked into `~/texmf`, the usual place of one under development, was "not installed". Folders that
-/// link each other end the walk.
 #[test]
 #[cfg(unix)]
 fn a_walked_tree_holds_what_kpathsea_finds() {
@@ -1469,7 +1323,6 @@ fn a_walked_tree_holds_what_kpathsea_finds() {
             "file" => symlink(own.join("mark.tex"), tex.join(at)).unwrap(),
             "folder" => symlink(&own, tex.join(at)).unwrap(),
             "knot" => {
-                // every folder links every other: more paths than a walk could end on
                 let folder = |i: usize| tree.0.join(format!("knot/{i}"));
                 (0..12).for_each(|i| std::fs::create_dir_all(folder(i)).unwrap());
                 for (i, j) in (0..12).flat_map(|i| (0..12).map(move |j| (i, j))).filter(|(i, j)| i != j) {
@@ -1487,7 +1340,6 @@ fn a_walked_tree_holds_what_kpathsea_finds() {
     }
 }
 
-/// Bug: a tree without an `ls-R` had no mark of its font folders, and the stored run kept "not loadable".
 #[test]
 fn a_font_installed_since_is_found() {
     let tree = Tree::new("font-since");
@@ -1502,7 +1354,6 @@ fn a_font_installed_since_is_found() {
     assert!(!after.contains("not loadable"), "{after}");
 }
 
-/// Bug: the folders were listed at the run and nothing noted it, so a package in a new one stayed missing.
 #[test]
 fn a_new_folder_below_a_recursive_path_is_searched() {
     let tree = Tree::new("recursive");
@@ -1515,7 +1366,6 @@ fn a_new_folder_below_a_recursive_path_is_searched() {
     assert!(lint().contains("fromlib"));
 }
 
-/// Bug: a date kept under one `TZ` was served under another.
 #[test]
 #[cfg(unix)]
 fn a_date_is_read_again_in_another_time_zone() {
@@ -1542,7 +1392,6 @@ fn a_date_is_read_again_in_another_time_zone() {
     assert!(!served.contains("document cache not used"), "no date is read: {served}");
 }
 
-/// Bug: the kept findings went on saying "add the file" after it was put into `img/`.
 #[test]
 fn kept_findings_see_a_file_that_came() {
     if !installed() {
@@ -1567,7 +1416,6 @@ fn kept_findings_see_a_file_that_came() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Bug: a file written again at the same size under its old time kept its first print for the session.
 #[test]
 fn a_file_written_again_under_its_old_time_has_another_print() {
     let dir = project("print");
@@ -1581,8 +1429,6 @@ fn a_file_written_again_under_its_old_time_has_another_print() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Bug: a resumed run logged only its own reads, so a file the preamble had looked for in vain came and the stored run
-/// was served without it. And a state behind a served package held no read of the files that package loads.
 #[test]
 fn a_run_built_on_earlier_parts_stands_on_their_reads() {
     if !installed() {
@@ -1609,7 +1455,6 @@ fn a_run_built_on_earlier_parts_stands_on_their_reads() {
     assert!(resumed.contains("resuming at"), "{resumed}");
     write("late.tex", "\\zzlate\n");
     assert!(lint("two").contains("zzlate"), "the file looked for in vain came");
-    // the states of a run whose packages all came from the cache
     checkpoint_files(&dir).iter().for_each(|f| std::fs::remove_file(f).unwrap());
     lint("three");
     write("inner.sty", "\\ProvidesPackage{inner}\\newcommand\\zznew{}\n");
@@ -1617,8 +1462,6 @@ fn a_run_built_on_earlier_parts_stands_on_their_reads() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Bug: Lua's `os.getenv` answered from the stored run whatever the variable was, and so did the search path of the
-/// bibliography. The variable is one `lua.environment` shows.
 #[test]
 fn a_variable_a_run_asked_for_is_part_of_what_it_stands_on() {
     if !installed() {
@@ -1642,8 +1485,6 @@ fn a_variable_a_run_asked_for_is_part_of_what_it_stands_on() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// Bug: the folder satex was started in was part of the key, so an editor's document ran anew for each; a shell's run
-/// (`-f main.tex`) and an editor's (the full path) took each other's place, and each ran anew after the other.
 #[test]
 fn a_stored_run_is_served_from_every_folder() {
     let dir = project("folders");

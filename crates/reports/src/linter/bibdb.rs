@@ -13,66 +13,52 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::rc::Rc;
 
-/// The calls that name databases: BibTeX's and biblatex's.
 pub const LOADERS: [&str; 4] = ["bibliography", "addbibresource", "addglobalbib", "addsectionbib"];
 
-/// One database the run named to the bibliography tool, at the document's call that did.
 pub struct Load {
     pub span: Span,
     pub name: String,
     pub path: Option<String>,
-    /// biber opens the name as written, BibTeX adds `.bib`.
     pub biber: bool,
-    /// Where the call's own text spells the name, a macro or a parameter does not.
     pub spelled: Option<Spelled>,
 }
 
-/// A name's bytes in the braces of a call: the call's file, its `\` to its brace, and the name.
 #[derive(Clone)]
 pub struct Spelled {
     pub file: String,
     pub call: (usize, usize),
     pub item: (usize, usize),
-    /// How many names the call gives.
     pub names: usize,
 }
 
 impl Load {
-    /// Whether the tool stops at it: no file has the name, which is known and no address or pattern.
     pub fn missing(&self) -> bool {
         let open = |c: char| written_join(c) || matches!(c, '\\' | '#' | '*' | '?');
         self.path.is_none() && !self.name.contains(open) && !self.name.contains("://")
     }
 }
 
-/// A `@string` constant: its name, value and line.
 pub struct Constant {
     pub name: String,
     pub value: String,
     pub line: u32,
 }
 
-/// A database the run loads: the file its text stands in, the call that first names it, text, entries and constants.
 pub struct Db {
     pub path: String,
-    /// The database's own path ([`Load::path`]): `path` is the document for one `filecontents` writes.
     pub load: String,
     pub at: Span,
     pub text: Rc<Text>,
-    /// The bytes of `text` that are the database.
     pub part: Range<usize>,
-    /// The author's text: what a package wrote for itself declares keys, and is not judged.
     pub own: bool,
     pub entries: Vec<Entry>,
     pub constants: Vec<Constant>,
 }
 
-/// The databases with the style's model: built once per lint run ([`Report::bib`]).
 pub struct Bib {
     pub loads: Vec<Load>,
     pub dbs: Vec<Db>,
     pub model: Model,
-    /// The keys cited, as the reader compares them, and whether `\nocite{*}` cites all.
     pub cited: BTreeSet<String>,
     pub all: bool,
 }
@@ -87,18 +73,15 @@ impl Bib {
         Bib { loads, dbs, model, cited, all }
     }
 
-    /// Whether a database entry declares `key`, as the style's reader compares keys. A faulty entry
-    /// declares its key too (`malformed-bibliography-entry` reports the fault).
+    /// A faulty entry declares its key too.
     pub fn declares(&self, key: &str) -> bool {
         entry(&self.dbs, &self.model, key).is_some()
     }
 
-    /// Whether a citation names `e`.
     pub fn cites(&self, e: &Entry) -> bool {
         self.all || self.model.names(e).any(|k| self.cited.contains(&self.model.key(k)))
     }
 
-    /// The databases that were not read: each may declare any key.
     pub fn unread(&self) -> impl Iterator<Item = &Load> {
         self.loads.iter().filter(move |l| !self.dbs.iter().any(|d| Some(&d.load) == l.path.as_ref()))
     }
@@ -116,15 +99,12 @@ impl Bib {
     }
 }
 
-/// The entry `key` names, as the style's reader compares keys.
 pub fn entry<'a>(dbs: &'a [Db], model: &Model, key: &str) -> Option<&'a Entry> {
     let key = model.key(key);
     let same = |e: &&Entry| model.names(e).any(|k| k.len() == key.len() && model.key(k) == key);
     dbs.iter().flat_map(|d| &d.entries).find(same)
 }
 
-/// The databases the run named to the bibliography tool, in its order, and what each holds. The run says what is
-/// loaded, a name from a macro too and a rejected call not. The calls' text says where.
 pub fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>) {
     let mut calls = calls(analysis, sources);
     let display = |p: std::path::PathBuf| p.display().to_string();
@@ -133,12 +113,9 @@ pub fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>)
     let named = bib::named(analysis);
     for o in &named {
         let path = bib::resolve(analysis, &o.key, o.detail.as_deref()).map(display);
-        // no tool's line names it: a file read under two names is one load
         if o.detail.is_none() && path.is_some() && loads.iter().any(|l| l.path == path) {
             continue;
         }
-        // the first call left that spells the name, else the computing one asked least
-        // the call another load stands at is that one's
         let other = |c: &Call| c.span != o.span && named.iter().any(|n| n.span == c.span && same(&n.key, &o.key));
         let item = |c: &Call| c.items.iter().position(|(_, n)| same(n, &o.key)).filter(|_| !other(c));
         let spells = calls.iter().enumerate().find_map(|(i, c)| Some((i, Some(item(c)?))));
@@ -153,8 +130,6 @@ pub fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>)
         let biber = o.detail.as_deref() == Some(DATASOURCE);
         loads.push(Load { span, name: o.key.clone(), path, biber, spelled });
     }
-    // a loader that no package read here defines, or that no `\begin{document}` follows, names nothing to a tool:
-    // its text is all there is
     for c in calls.into_iter().filter(|c| c.undefined || analysis.document_depth.is_none()) {
         for (item, name) in c.items {
             let path = bib::resolve(analysis, &name, None).map(display);
@@ -177,20 +152,17 @@ pub fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>)
     (loads, dbs)
 }
 
-/// A call of the document that loads databases: its bytes, and the names its text spells, each once taken.
 pub struct Call {
     span: Span,
     file: String,
     call: (usize, usize),
     items: Vec<((usize, usize), String)>,
     names: usize,
-    /// A name comes from a macro or a parameter, and how many loads stand here for it.
     computed: bool,
     asked: usize,
     undefined: bool,
 }
 
-/// The document's own loading calls the run reached, in run order, each once.
 pub fn calls(analysis: &Analysis, sources: &Sources) -> Vec<Call> {
     let mut out: Vec<Call> = Vec::new();
     let mut seen = BTreeSet::new();
@@ -206,7 +178,6 @@ pub fn calls(analysis: &Analysis, sources: &Sources) -> Vec<Call> {
         let file = analysis.file_name(x.span.file).to_string();
         let Some(text) = sources.get(&file) else { continue };
         let Some(at) = text.offset(Pos::new(x.span.line, x.span.col)) else { continue };
-        // a macro's call stands for the loader in its body
         let written = text.body()[at..].strip_prefix('\\').is_some_and(|t| t.starts_with(name));
         let Some((open, close)) = argument(text.body(), at + 1 + name.len()).filter(|_| written) else { continue };
         let mut from = open + 1;
@@ -226,7 +197,6 @@ pub fn calls(analysis: &Analysis, sources: &Sources) -> Vec<Call> {
     out
 }
 
-/// The braced argument after optional spaces, comments and `[…]` from byte `at`: its braces' bytes.
 pub fn argument(text: &str, mut at: usize) -> Option<(usize, usize)> {
     let b = text.as_bytes();
     loop {
@@ -252,7 +222,6 @@ pub fn argument(text: &str, mut at: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// The `@string{name = value}` constants of a database, in order.
 pub fn constants(text: &str) -> Vec<Constant> {
     let mut out = Vec::new();
     let lower = text.to_ascii_lowercase();
@@ -288,7 +257,6 @@ pub fn constants(text: &str) -> Vec<Constant> {
     out
 }
 
-/// The constants a bare value uses: its words, numbers and quoted or braced parts left out.
 pub fn words(value: &str) -> Vec<String> {
     let (mut out, mut depth, mut quoted, mut word) = (Vec::new(), 0i32, false, String::new());
     for c in value.chars().chain(std::iter::once(' ')) {
@@ -310,7 +278,6 @@ pub fn words(value: &str) -> Vec<String> {
     out
 }
 
-/// The constants `e` uses that no database of `dbs` and no style constant defines.
 pub fn undefined(e: &Entry, dbs: &[Db], model: &Model) -> Vec<String> {
     let known = |w: &str| {
         dbs.iter().flat_map(|d| &d.constants).any(|c| c.name.eq_ignore_ascii_case(w))
@@ -323,16 +290,10 @@ pub fn undefined(e: &Entry, dbs: &[Db], model: &Model) -> Vec<String> {
     out
 }
 
-/// `e`'s first `name` field with text.
 pub fn field<'a>(e: &'a Entry, name: &str) -> Option<&'a str> {
     e.fields.iter().find(|f| f.0 == name && !f.1.trim().is_empty()).map(|f| f.1.as_str())
 }
 
-/// The fields `e` lacks that its type requires (an alternative given counts). A field
-/// counts under the name its reader gives it, and so does what a `crossref` parent hands
-/// down: everything with BibTeX, what the inheritance rules say with biber. `xref`
-/// inherits nothing. A broken entry lacks nothing: what follows its break is lost, not
-/// missing, and [`malformed_entry`] says so. `cites`: whether the document cites an entry.
 pub fn missing(e: &Entry, dbs: &[Db], model: &Model, cites: impl Fn(&Entry) -> bool) -> Vec<String> {
     let parent = field(e, "crossref").and_then(|k| entry(dbs, model, k));
     // a set takes its fields from its members (biblatex manual, §2.2.3 `entryset`)
@@ -360,7 +321,6 @@ pub fn missing(e: &Entry, dbs: &[Db], model: &Model, cites: impl Fn(&Entry) -> b
                 false => given(p, model).any(|f| f == n),
             })
     };
-    // biber sets some fields itself, and a `.bst` asks less of an entry that inherits
     let set = |n: &str| model.biblatex && model.type_sets.iter().any(|s| s.0 == e.kind && s.1 == n);
     // BibTeX lists a parent cited itself or by two cited entries (`min-crossrefs`, btxdoc § 4), and asks less of a
     // child that names a listed one
@@ -374,11 +334,8 @@ pub fn missing(e: &Entry, dbs: &[Db], model: &Model, cites: impl Fn(&Entry) -> b
     needs.filter(|alt| !alt.iter().any(|f| has(f) || set(f))).map(|alt| alt.join(" or ")).collect()
 }
 
-/// Two entries of the databases that name one work under different keys: (kept, dropped, why).
-/// The kept one has more fields.
 pub fn twins(dbs: &[Db]) -> Vec<(&Entry, &Entry, &'static str)> {
     let all: Vec<&Entry> = dbs.iter().flat_map(|d| &d.entries).collect();
-    // `convert::same` pairs only entries that share a match key: compare within those groups.
     let mut groups: HashMap<(bool, String), Vec<usize>> = HashMap::default();
     for (i, e) in all.iter().enumerate() {
         convert::match_keys(e).into_iter().for_each(|k| groups.entry(k).or_default().push(i));
@@ -402,11 +359,9 @@ pub fn twins(dbs: &[Db]) -> Vec<(&Entry, &Entry, &'static str)> {
     out
 }
 
-/// The keys cited, and whether `\nocite{*}` cites all.
 pub fn cited<'a>(analysis: &'a Analysis, sources: &Sources) -> (BTreeSet<&'a str>, bool) {
     let keys: BTreeSet<&str> =
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite).map(|o| o.key.as_str()).collect();
-    // biblatex hands its `*` to biber alone, in no `\citation` line: the call says it
     let star = |x: &crate::analysis::facts::Expansion| {
         let text = sources.get(analysis.file_name(x.span.file))?;
         let at = text.offset(Pos::new(x.span.line, x.span.col))?;
@@ -422,7 +377,6 @@ pub fn file_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or(path)
 }
 
-/// The lines of `e` in its database's text: what deleting it removes.
 pub fn entry_lines(text: &Text, e: &Entry) -> Option<(Pos, Pos)> {
     let body = text.body();
     let start = text.offset(Pos::new(e.line, 1))?;
@@ -444,12 +398,10 @@ pub fn entry_lines(text: &Text, e: &Entry) -> Option<(Pos, Pos)> {
     }
     let end = end?;
     let stop = body[end..].find('\n').map_or(body.len(), |i| end + i + 1);
-    // a blank line after it goes too
     let stop = if body[stop..].starts_with('\n') { stop + 1 } else { stop };
     Some((Pos::new(e.line, 1), text.pos(stop)))
 }
 
-/// The edits that rewrite each `\cite` of `from` to `to`: the key in each citing line.
 pub fn recite(analysis: &Analysis, sources: &Sources, from: &str, to: &str) -> Vec<Edit> {
     let mut out: Vec<Edit> = Vec::new();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite && o.key == from) {
@@ -475,13 +427,10 @@ pub fn recite(analysis: &Analysis, sources: &Sources, from: &str, to: &str) -> V
     out
 }
 
-/// Merging `drop` into `keep`: its fields `keep` lacks added before `keep`'s close, `drop`
-/// deleted, its citations rewritten.
 pub fn merge(analysis: &Analysis, sources: &Sources, dbs: &[Db], keep: &Entry, drop: &Entry) -> Option<Vec<Edit>> {
     let db = |e: &Entry| dbs.iter().find(|d| d.path == e.file);
     let (kt, dt) = (db(keep)?, db(drop)?);
     let (_, end) = entry_lines(&kt.text, keep)?;
-    // the close: the last `}` or `)` before the entry's end
     let close = kt.text.body()[..kt.text.offset(end)?].rfind(['}', ')'])?;
     let before = kt.text.body()[..close].trim_end();
     let comma = if before.ends_with(',') { "" } else { "," };
@@ -507,8 +456,6 @@ pub fn merge(analysis: &Analysis, sources: &Sources, dbs: &[Db], keep: &Entry, d
     Some(edits)
 }
 
-/// `e`'s fields with text and their places: (index, name, value). A constant or a
-/// concatenation is left out unless `bare`: its text is not what the reader sees.
 pub fn written(e: &Entry, bare: bool) -> impl Iterator<Item = (usize, &str, &str)> {
     let fields = e.fields.iter().enumerate().map(|(i, f)| (i, f.0.as_str(), f.1.as_str()));
     fields.filter(move |f| !f.2.trim().is_empty() && (bare || !e.bare.iter().any(|b| b == f.1)))

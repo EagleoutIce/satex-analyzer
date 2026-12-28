@@ -1,17 +1,3 @@
-// Widgets on edge cases, as a person uses them, on the browser's pdfTeX (the compile server blocked). `check`:
-// `insert`: `text`, the caret after `caret` (+`k`), the PDF bar's Insert row `item`: the text then matches `want`,
-//   builds with no more errors than before, one Ctrl+Z gives it back.
-// `table`: `text`, the table dialog at `at` (+`k`): Apply untouched writes nothing (or the same text); the cell
-//   holding `cell` set to `to` and applied changes only that cell (`want` the text after).
-// `press`: `text`, the table dialog at `at`; each of `acts` by mouse: `cell` clicked (`to` another, with Shift; `type`d over),
-//   the button whose title starts with `button` pressed, which must not move under the pointer; `rows` the grid then.
-//   A select changed in the grid keeps the focus.
-// `options`: the key=value editor with `keys` on a dialog of its own: `add`ed, its value `type`d, then the button `button` of
-//   another row pressed by mouse: `want` the options then.
-// `big`: `text` of many pages (`pages` at least): built, the last page's word `word` clicked in Type mode, `keys`
-//   typed: they land in the source (`contains`) within `ms`.
-// `screen`: `width` x `height`, `theme`, widget `widget` at `at` opened: no page-wide horizontal scroll, the dialog
-//   or view inside the screen, a screenshot each.
 import { sleep, insertRow } from '../lib.mjs';
 import { setText, keysOf } from '../engine.mjs';
 import { open, build, word, undo, text, written } from './tikz.mjs';
@@ -38,18 +24,15 @@ async function insert(p, sc, res) {
   await sleep(200);
   if (!await insertRow(p, '#play-pdf', sc.item)) throw new Error(`the Insert menu has no ${sc.item}`);
   let t1 = await written(p, t0);
-  // `type`: keys at the caret the insert left (an empty equation's body), as the person goes on
   if (t1 && sc.type) { await p.eval(`document.querySelectorAll('dialog.sd-dialog[open]').forEach((d) => d.close()); ${view}.focus()`); for (const k of sc.type) await p.key(k); t1 = await written(p, t1); }
   if (!t1) { res.fails.push(`text unchanged (toast: ${await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`)})`); return; }
   res.info.text = t1.slice(t1.indexOf('\\begin{document}'));
   if (!sc.want.test(t1)) res.fails.push(`text: ${J(res.info.text)}`);
-  // `widget`: the dialog the insert opens once its run is in, waited for and closed (else it opens later over the keys)
   if (sc.widget && !await p.until(`document.querySelector('dialog.sd-dialog[open]')?.dataset.pop === ${J(sc.widget)}`, 60000)) res.fails.push(`no ${sc.widget} widget opened`);
   await p.eval(`document.querySelectorAll('dialog.sd-dialog[open]').forEach((d) => d.close())`);
   const b = await build(p);
   res.info.status = b.status.slice(0, 120);
   if (!b.ok || errs(b.status) > errs(first.status) || /failed|stopped/i.test(b.status)) res.fails.push(`build: ${b.status.slice(0, 160)}`);
-  // the insert is one undo step, the keys typed after it (`type`) one more
   for (let k = sc.type ? 2 : 1; k--;) await undo(p);
   const back = await text(p);
   if (back !== t0) { let i = 0; while (back[i] === t0[i]) i++; res.fails.push(`Ctrl+Z did not give the text back: at ${i} ${J(back.slice(i - 20, i + 60))}`); }
@@ -73,7 +56,6 @@ async function table(p, sc, res) {
   await sleep(800);
   const cell = await p.eval(`(() => { const c = [...document.querySelectorAll('dialog.sd-dialog[open] td.sd-cell')].find((c) => c.textContent.trim() === ${J(sc.cell)}); if (!c) return null; const r = c.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`);
   if (!cell) { res.fails.push(`no cell ${J(sc.cell)} in ${J(res.info.grid)}`); return; }
-  // a double click as the browser sees one: two presses, the second with clickCount 2
   await p.mouse(...cell, 1);
   await sleep(80);
   await p.mouse(...cell, 2);
@@ -95,12 +77,10 @@ async function press(p, sc, res) {
   const cell = (text) => at(`[...${dlg}.querySelectorAll('td.sd-cell')].find((c) => c.textContent.trim() === ${J(text)})`);
   const grid = () => p.eval(`[...${dlg}.querySelectorAll('tr.sd-data')].map((r) => [...r.querySelectorAll('td.sd-cell')].map((c) => c.textContent.trim()).join(' '))`);
   const ev = (type, [x, y], modifiers = 0) => p.s('Input.dispatchMouseEvent', { type, x, y, button: type === 'mouseMoved' ? 'none' : 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: type === 'mouseMoved' ? 0 : 1, modifiers });
-  // moved there, pressed, the focus events done, released: what a hand does
   const click = async (xy, shift) => { for (const type of ['mouseMoved', 'mousePressed', 'mouseReleased']) { await ev(type, xy, shift ? 8 : 0); await sleep(120); } };
   for (const a of sc.acts) {
     for (const [text, shift] of [[a.cell, false], [a.to, true]]) if (text) { const xy = await cell(text); if (!xy) { res.fails.push(`no cell ${text} in ${J(await grid())}`); return; } await click(xy, shift); }
     for (const k of a.type ?? '') await p.key(k);
-    // the answer to the last edit is in: a line more in `Written as` moves the centred dialog
     await p.until(`(() => { const x = ${dlg}.querySelector('.sd-tex'); return !x.classList.contains('sd-stale') && x.textContent.split('\\\\\\\\').length - 1 === ${dlg}.querySelectorAll('tr.sd-data').length; })()`, 10000);
     const find = `[...${dlg}.querySelectorAll('button')].find((b) => (b.title || b.dataset.title || '').startsWith(${J(a.button)}) && !b.disabled)`, xy = await at(find);
     if (!xy) { res.fails.push(`no button ${a.button}`); return; }
@@ -166,10 +146,8 @@ async function screen(p, sc, res) {
   res.info.box = box;
   if (box.l < -1 || box.r > box.w + 1) res.fails.push(`the ${sc.widget} widget runs past the screen: ${J(box)}`);
   if (await over() > 1) res.fails.push(`with the widget open the page scrolls sideways by ${await over()} px`);
-  // nothing in the widget is wider than the widget itself (cut off on the right with no scroll)
   const cut = await p.eval(`(() => { const d = ${shown}, r = d.getBoundingClientRect(); return [...d.querySelectorAll('button, input, select, label, h2, h3')].filter((e) => { const b = e.getBoundingClientRect(); return b.width && b.right > r.right + 1 && !e.closest('[style*=overflow], .sd-wrap, .sd-tex, .sd-body'); }).map((e) => e.tagName + ':' + e.textContent.trim().slice(0, 20)).slice(0, 5); })()`);
   if (cut.length) res.fails.push(`controls cut off at the right: ${J(cut)}`);
-  // the title bar on one row: its close button beside the title, not wrapped below it (390 px phone)
   const rows = await p.eval(`(() => { const hd = (${shown}).querySelector('header'); if (!hd) return 0; const ys = [...hd.children].filter((e) => e.getClientRects().length).map((e) => Math.round(e.getBoundingClientRect().top + e.getBoundingClientRect().height / 2)); return Math.max(...ys) - Math.min(...ys); })()`);
   if (rows > 12) res.fails.push(`the title bar wraps: its items ${rows} px apart`);
 }

@@ -1,9 +1,4 @@
-//! `\endinput` wherever it can stand. tex.web § 362 keeps one global `force_eof`:
-//! the next file to ask for a line takes it and closes. So the rest of the line runs,
-//! the next line does not, and a file opened in between takes the flag over.
-//!
-//! Expectations are what `pdftex`, `xetex` and `luatex` print for the same input,
-//! read with `\message` probes. Each test notes what the engine wrote.
+//! tex.web § 362 keeps one global `force_eof`: the next file to ask for a line takes it and closes.
 
 use crate::support::{PRELUDE, analyze_plain as analyze, diagnosed};
 use crate::support::{installed, last_body as body, last_definition as definition};
@@ -12,19 +7,16 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::plugins::Kernel;
 use satex::project::config::{Cache, Config, Engine, Load, Texmf};
 
-/// A document on disk, so that `\input` reads real files.
 fn analyze_files(source: &str, main: &std::path::Path) -> Analysis {
     let cfg = Config { engine: Some(Engine::PdfTeX), kernel: Some(Kernel::None), ..crate::support::config() };
     std::fs::write(main, source).unwrap();
     Machine::analyze(source, Some(main), &cfg)
 }
 
-/// Which of `names` are defined, as one string, so a failure names them all.
 fn state(analysis: &Analysis, names: &[&str]) -> String {
     names.iter().map(|n| format!("{n}={}", crate::support::presence(analysis, n))).collect::<Vec<_>>().join(" ")
 }
 
-/// A scratch directory of its own per test.
 fn scratch(tag: &str) -> std::path::PathBuf {
     let dir = crate::support::tmp_root().join(format!("satex-endinput-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -32,9 +24,6 @@ fn scratch(tag: &str) -> std::path::PathBuf {
     dir
 }
 
-/// The installation's LaTeX with the kernel already interpreted: the tests
-/// that read a class share one kernel cache, so each reads its own files and
-/// not latex.ltx again (as `tests/it/package_cache.rs` does).
 fn latex(dir: &std::path::Path) -> Config {
     let cfg = Config {
         cache: Cache { dir: Some(dir.join("cache")), document: false, ..Default::default() },
@@ -47,8 +36,8 @@ fn latex(dir: &std::path::Path) -> Config {
 
 #[test]
 fn the_rest_of_the_line_still_runs() {
-    // pdftex on `\message{[L1]}\endinput\message{[rest]}` + a second line:
-    // `[L1] [rest]`, and the second line is never read.
+    // pdftex on `\message{[L1]}\endinput\message{[rest]}` + a second line: `[L1] [rest]`, and the second line is never
+    // read.
     let analysis = analyze("\\def\\one{1}\\endinput\\def\\rest{r}\n\\def\\two{2}\n\\def\\three{3}\n");
     assert_eq!(state(&analysis, &["one", "rest", "two", "three"]), "one=1 rest=1 two=0 three=0");
     assert_eq!(body(&analysis, "rest"), "r");
@@ -56,8 +45,7 @@ fn the_rest_of_the_line_still_runs() {
 
 #[test]
 fn the_argument_scan_past_the_line_carries_the_file_one_line_on() {
-    // `\endinput` names the line the mouth stands on. An argument read past the line's end has moved it there
-    // (tex.web § 362: the line is already in the buffer). pdftex reads the second line to its end, not the third.
+    // tex.web § 362: an argument read past the line's end has moved the mouth to that line already.
     let analysis = analyze("\\def\\grab#1{\\endinput}\\grab\n{x}\\def\\two{2}\n\\def\\three{3}\n");
     assert_eq!(state(&analysis, &["two", "three"]), "two=1 three=0");
 }
@@ -68,7 +56,6 @@ fn a_macro_from_another_file_ends_the_file_being_read() {
         return;
     }
     // pdftex: `(./defs.tex) (./sub.tex [S-L1] [S-rest]) [reached-DEF] [MAIN]`.
-    // The macro body runs to its end, the file it was read in ends.
     let dir = scratch("macro");
     std::fs::write(dir.join("defs.tex"), "\\def\\stop{\\endinput\\def\\reached{1}}%\n").unwrap();
     std::fs::write(dir.join("sub.tex"), "\\def\\sone{1}\\stop\\def\\srest{1}\n\\def\\stwo{2}\n").unwrap();
@@ -85,9 +72,7 @@ fn a_file_ending_inside_skipped_text_inserts_fi() {
     if !installed() {
         return;
     }
-    // tex.web §§ 336, 362: the file closes and `\fi` is inserted ("Incomplete \iffalse").
-    // It ends the skip, or one nested level, and skipping goes on in the file below.
-    // pdftex: a, b and skipped undefined, mend and after defined.
+    // tex.web §§ 336, 362
     let dir = scratch("skip");
     std::fs::write(dir.join("s1.tex"), "\\iffalse \\def\\a{1}\n").unwrap();
     std::fs::write(dir.join("s2.tex"), "\\iffalse \\iftrue \\def\\b{1}\n").unwrap();
@@ -97,8 +82,6 @@ fn a_file_ending_inside_skipped_text_inserts_fi() {
     assert!(diagnosed(&analysis, "unterminated-conditional").is_empty());
 }
 
-/// A library conditional whose `\fi` a cut dropped may be open or closed, so a later `\else` may or may not pair with it.
-/// Past that cut the skipped text's levels may be none: the skip ends with the file the conditional began in.
 #[test]
 fn a_skip_past_a_cut_ends_with_the_file_its_conditional_began_in() {
     if !installed() {
@@ -125,10 +108,7 @@ fn a_skip_past_a_cut_ends_with_the_file_its_conditional_began_in() {
     assert!(ended, "the assumption is reported: {codes:?}");
 }
 
-/// A conditional belongs to the input as a whole, not to its file (tex.web §§ 336, 362): one a file leaves open
-/// takes the `\else` or `\fi` that follows the `\input`, and `\end` alone complains (§ 1335).
-/// Fault pinned: the file's end closed it, so `\else` text behind the `\input` ran and its `\fi` was extra. The states are
-/// what pdftex, xetex and luatex reach.
+/// tex.web §§ 336, 362
 #[test]
 fn a_conditional_outlives_the_file_it_began_in() {
     if !installed() {
@@ -156,12 +136,7 @@ fn a_file_opened_on_the_same_line_takes_the_flag_over() {
     if !installed() {
         return;
     }
-    // `force_eof` is one global and `start_input` reads the new file's first line without asking,
-    // so the new file is the one that ends. pdftex, xetex and luatex all print
-    // `(./sub.tex [S-L1] (./a.tex [A-L1]) (./b.tex [B-L1] [B-L2]) [S-rest]
-    //  [S-L2]) [MAIN-end]`
-    // for `\def\sone{1}\endinput\input a \input b \def\srest{1}`: a.tex stops
-    // after its first line, b.tex is read whole, and sub.tex reads on.
+    // pdftex, xetex and luatex agree that the new file is the one that ends.
     let dir = scratch("steal");
     std::fs::write(dir.join("a.tex"), "\\def\\aone{1}\n\\def\\atwo{2}\n").unwrap();
     std::fs::write(dir.join("b.tex"), "\\def\\bone{1}\n\\def\\btwo{2}\n").unwrap();
@@ -183,9 +158,7 @@ fn the_innermost_file_opened_takes_the_flag() {
     if !installed() {
         return;
     }
-    // The flag passes on down: sub.tex hands it to a.tex, whose first line
-    // opens b.tex, so b.tex ends after a line. pdftex:
-    // `(./sub.tex (./a.tex (./b.tex [B-L1]) [A-L1]) [S-rest] [S-L2])`.
+    // pdftex: `(./sub.tex (./a.tex (./b.tex [B…` ends b.tex after a line.
     let dir = scratch("chain");
     std::fs::write(dir.join("b.tex"), "\\def\\bone{1}\n\\def\\btwo{2}\n").unwrap();
     std::fs::write(dir.join("a.tex"), "\\input b \\def\\aone{1}\n\\def\\atwo{2}\n").unwrap();
@@ -203,10 +176,7 @@ fn everyeof_is_not_read_when_endinput_ends_the_file() {
     if !installed() {
         return;
     }
-    // etex.ch § 362 inserts `\everyeof` only where the file ran out of lines. etex on
-    // `\everyeof{\message{[EVERYEOF]}}` with two files:
-    // `(./e1.tex [E1-L1] [E1-rest]) [MID] (./e2.tex [E2-L1] [EVERYEOF])`.
-    // `\seen` is read right after the file, so the main file's own end cannot be taken for it.
+    // etex.ch § 362 inserts `\everyeof` only where the file ran out of lines.
     let dir = scratch("everyeof");
     std::fs::write(dir.join("e1.tex"), "\\def\\eone{1}\\endinput\\def\\erest{1}\n\\def\\etwo{2}\n").unwrap();
     std::fs::write(dir.join("e2.tex"), "\\def\\fone{1}\n").unwrap();
@@ -214,7 +184,6 @@ fn everyeof_is_not_read_when_endinput_ends_the_file() {
     let ended = format!("{PRELUDE}\\everyeof{{\\def\\saw{{1}}}}\\input e1 {probe}\n");
     let analysis = analyze_files(&ended, &dir.join("main.tex"));
     assert_eq!(state(&analysis, &["eone", "erest", "etwo", "seen"]), "eone=1 erest=1 etwo=0 seen=0");
-    // A file that simply runs out still reads it.
     let out = format!("{PRELUDE}\\everyeof{{\\def\\saw{{1}}}}\\input e2 {probe}\n");
     let analysis = analyze_files(&out, &dir.join("other.tex"));
     assert_eq!(state(&analysis, &["fone", "seen"]), "fone=1 seen=1");
@@ -225,9 +194,7 @@ fn endinput_inside_scantokens_ends_the_pseudo_file() {
     if !installed() {
         return;
     }
-    // eTeX reads a pseudo file with the same code as a file, so the pseudo file takes the flag and the real one reads on. pdftex on
-    // `\message{[S-L1]}\scantokens{\endinput}\message{[S-rest]}`:
-    // `(./s.tex [S-L1] [S-rest] [S-L2] [S-L3])`.
+    // eTeX reads a pseudo file with the same code as a file.
     let dir = scratch("scantokens");
     std::fs::write(
         dir.join("s.tex"),
@@ -244,9 +211,7 @@ fn a_pseudo_file_opened_after_endinput_is_empty() {
     if !installed() {
         return;
     }
-    // `pseudo_start` forces a line read, so the pending flag closes the pseudo file before anything in it is scanned.
-    // pdftex on `\endinput\scantokens{\message{[ST-a]}}\message{[S7-rest]}` prints neither `[ST-a]`, and reads t.tex to its end:
-    // `(./t.tex [S7-L1] [S7-rest] [S7-L2] [S7-L3])`.
+    // `pseudo_start` forces a line read, so the pending flag closes the pseudo file first.
     let dir = scratch("pseudo");
     std::fs::write(
         dir.join("t.tex"),
@@ -263,10 +228,9 @@ fn a_pseudo_file_opened_after_endinput_is_empty() {
 
 #[test]
 fn endinput_in_the_only_file_ends_the_run() {
-    // pdftex on a main file whose first line holds `\endinput`: `[M-L1] [M-rest]`, then `! Emergency stop.`.
+    // pdftex: `[M-L1] [M-rest]`, then `! Emergency stop.`
     let analysis = analyze("\\def\\one{1}\\endinput\\def\\rest{1}\n\\def\\two{2}\n");
     assert_eq!(state(&analysis, &["one", "rest", "two"]), "one=1 rest=1 two=0");
-    // Nothing is corrupted: the state reached is still readable.
     assert!(diagnosed(&analysis, "unbalanced-file").is_empty());
     assert!(diagnosed(&analysis, "file-ended").is_empty());
 }
@@ -276,7 +240,7 @@ fn endinput_does_not_close_a_group() {
     if !installed() {
         return;
     }
-    // Closing a file leaves its groups open. satex reports that at the job's end, as TeX does (tex.web § 1335).
+    // tex.web § 1335
     let dir = scratch("group");
     std::fs::write(dir.join("g.tex"), "{\\def\\inner{1}\\endinput\\def\\grest{1}\n\\def\\gtwo{2}\n").unwrap();
     let source = format!("{PRELUDE}\\input g \\def\\mend{{1}}\n");
@@ -290,9 +254,7 @@ fn endinput_does_not_close_a_group() {
 
 #[test]
 fn endinput_in_skipped_conditional_text_does_nothing() {
-    // Skipped text is not expanded and no primitive in it runs (tex.web § 366), so the file reads on. pdftex on
-    // `\iffalse\endinput\fi\message{[after]}` + a second line: `[after]`
-    // and the second line too.
+    // tex.web § 366: skipped text runs no primitive.
     let analysis = analyze("\\iffalse\\endinput\\fi\\def\\after{a}\n\\def\\two{2}\n");
     assert_eq!(state(&analysis, &["after", "two"]), "after=1 two=1");
     assert!(diagnosed(&analysis, "conditional-endinput").is_empty());
@@ -300,8 +262,6 @@ fn endinput_in_skipped_conditional_text_does_nothing() {
 
 #[test]
 fn endinput_under_an_undecided_condition_reads_on() {
-    // One arm ends the file and the other does not, so satex reads the rest on the path that did not end.
-    // What only that path reaches is not certain.
     let source = "\\ifnum\\pdfuniformdeviate2=0 \\endinput\\fi\\def\\after{a}\n\\def\\two{2}\n";
     let analysis = analyze(source);
     assert_eq!(state(&analysis, &["after", "two"]), "after=1 two=?");
@@ -311,8 +271,6 @@ fn endinput_under_an_undecided_condition_reads_on() {
 
 #[test]
 fn endinput_past_the_choice_limit_is_reported() {
-    // Past `limits.choices` the conditional is unknown text, which may or may not end the file.
-    // What follows is read, not certain, and the run says why.
     let cfg = Config {
         load: Load { packages: false, classes: false, inputs: false, format: false, ..Default::default() },
         texmf: Texmf { kpsewhich: false, ..Default::default() },
@@ -333,8 +291,7 @@ fn endinput_ends_a_package_read_by_usepackage() {
     if !installed() {
         return;
     }
-    // pdflatex on a `.sty` with `\def\zeiA{1}\endinput\def\zeiRest{1}` and a
-    // further line: `[A=Y][Rest=Y][B=N]`.
+    // pdflatex: `[A=Y][Rest=Y][B=N]`.
     let dir = scratch("sty");
     std::fs::write(
         dir.join("zei.sty"),
@@ -359,8 +316,7 @@ fn endinput_ends_an_included_file() {
     if !installed() {
         return;
     }
-    // `\include` is `\clearpage\@@input` (latex.ltx `\@include`), so the file's rule applies. pdflatex prints `[INC-L1] [INC-rest]` and then
-    // `[AFTER-INCLUDE]`.
+    // pdflatex prints `[INC-L1] [INC-rest]` and then `[AFTER-INCLUDE]` (latex.ltx `\@include`).
     let dir = scratch("include");
     std::fs::write(dir.join("zinc.tex"), "\\def\\incone{1}\\endinput\\def\\increst{1}\n\\def\\inctwo{2}\n").unwrap();
     let source =
@@ -375,9 +331,7 @@ fn endinput_ends_an_included_file() {
     );
 }
 
-/// docstrip's `\processLine` stops at an `\endinput` line of its own and does not copy it (docstrip.dtx), so the
-/// product ends there. An `\endinput` with code after it is ordinary source: docstrip copies the line and the lines
-/// after it, and the interpreter ends the file (tex.web § 362).
+/// docstrip.dtx: `\processLine` stops at an `\endinput` line of its own and does not copy it.
 #[test]
 fn a_dtx_stops_at_an_endinput_line_and_keeps_one_mid_line() {
     if !installed() {
@@ -407,10 +361,6 @@ fn a_package_opened_on_the_same_line_takes_the_flag_over() {
     if !installed() {
         return;
     }
-    // A package is read through `\@@input` like any other file, so the flag reaches it. pdflatex on a `zouter.sty` whose second line is
-    // `\typeout{[O-L1]}\endinput\RequirePackage{zinner}\typeout{[O-rest]}`:
-    // `[O-L1] [I-L1] [O-rest] [O-L2]`. zinner.sty stops after one line.
-    // The package cache cannot serve a file that has to stop there, so this pins that a pending flag reads the file itself.
     let dir = scratch("require");
     std::fs::write(
         dir.join("zouter.sty"),

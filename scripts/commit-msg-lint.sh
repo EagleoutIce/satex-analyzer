@@ -85,7 +85,6 @@ case "$prefix" in
         ;;
 esac
 
-# Type: present, kebab-case, and one this project uses.
 if [ -z "$type" ]; then
     fail "the type is empty"
 elif ! kebab "$type"; then
@@ -94,7 +93,6 @@ elif ! printf '%s\n' "$TYPES" | tr ' ' '\n' | grep -qxF -- "$type"; then
     fail "the type \`$type\` is not one of: $(printf '%s' "$TYPES" | tr '\n' ' ')"
 fi
 
-# Scope: optional, but kebab-case and telling when it is there.
 case "$prefix" in
     *'('*')')
         if [ -z "$scope" ]; then
@@ -108,7 +106,6 @@ case "$prefix" in
     *) warn "no scope; \`$type(what-it-touches): …\` says more" ;;
 esac
 
-# Subject: a lowercase phrase, no full stop, and not itself the breaking mark.
 case "$subject" in
     !*) fail "the subject starts with \`!\`; mark a breaking change as \`$type!: …\`" ;;
 esac

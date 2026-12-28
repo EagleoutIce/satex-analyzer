@@ -11,44 +11,31 @@ use crate::analysis::facts::Definition;
 use crate::analysis::machine::Analysis;
 use crate::plugins::docs::Entry;
 
-/// Where [`said`]'s text comes from.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Source {
-    /// satex's descriptions of primitives and kernel commands.
     Satex,
-    /// The manual [`Said::manual`].
     Manual,
     Comment,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct Said {
-    /// The owning package: the format, else the first definer. A name only `\let`
-    /// in the run belongs to the loaded package whose manual and source both define it.
     pub owner: Option<String>,
     pub text: Option<(String, Source)>,
-    /// The usage line of the first manual that gives one.
     pub usage: Option<String>,
-    /// The manual that documents it, for its link.
     pub manual: Option<Entry>,
-    /// The name an alias copies, whose documentation spoke.
     pub via: Option<String>,
-    /// The sources asked, for a name none documents.
     pub tried: Vec<String>,
 }
 
-/// How [`Said::none`] begins: a hover that says it depends on manuals not mined yet.
 pub const NONE: &str = "No documentation found";
 
 impl Said {
-    /// "No documentation found" with the sources asked.
     pub fn none(&self) -> String {
         format!("{NONE} (tried {}).", self.tried.join(", "))
     }
 }
 
-/// [`Said`] of `name` (no backslash), the comment read above `at` (the
-/// definition in force: path, line). `wait` mines a manual not mined yet.
 pub fn said(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: bool) -> Said {
     said_in(analysis, name, at, wait, &mut HashSet::new())
 }
@@ -58,7 +45,6 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     seen.insert(name.to_string());
     let Some(sym) = analysis.interner.lookup(name) else { return out };
     let meaning = analysis.env.meaning(sym);
-    // what the run made it: `\theX` prints counter `X` where `\c@X` is one
     let counter = name.strip_prefix("the").and_then(|c| {
         let reg = analysis.interner.lookup(&format!("c@{c}"))?;
         matches!(
@@ -73,8 +59,7 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     });
     let satex = super::query::describe_meaning(analysis, name, &meaning).map(str::to_string);
     out.text = satex.map(|t| (t, Source::Satex));
-    // A package's manual explains code built on a primitive. A format macro in a
-    // primitive's place is no primitive, and engine manuals document only the primitive.
+    // A format macro in a primitive's place is no primitive.
     let primitive = crate::engine::builtins::primitive_names(analysis.plugins.engine).contains_key(name);
     let engine = analysis.settings.plugins.docs && primitive && meaning.as_macro().is_none();
     let index = crate::plugins::docs::index(&analysis.settings.docs);
@@ -82,7 +67,6 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     let run = analysis.said.get_or_init(|| crate::project::told::Kept::new(Run::of(analysis))).get::<Run>();
     let mut defs: Vec<&Definition> = analysis.defs_of(sym).iter().map(|&i| &analysis.facts.defs[i]).collect();
     defs.sort_by_key(|d| (d.tag == "alias", d.node));
-    // the document's own definition is not what a manual says of its namesake
     let own = defs.iter().filter(|d| d.tag != "alias" && analysis.project_file(d.span.file)).any(|d| {
         at.map_or_else(
             || d.mac.as_ref().is_some_and(|m| meaning.as_macro() == Some(m)),
@@ -91,7 +75,6 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     });
     let docs = analysis.settings.plugins.docs && !primitive && !own;
     let file = |f: crate::engine::tex::FileId| analysis.files.get(usize::from(f)).map(|f| PathBuf::from(&f.path));
-    // The definers, first first: the format, each package that defines it, then those that only alias it.
     let mut sites: Vec<(PathBuf, String)> = Vec::new();
     let kernel = analysis.kernel_sites.get(&sym).and_then(|s| file(s.file));
     sites.extend(kernel.clone().map(|k| (k, "kernel".to_string())));
@@ -103,7 +86,6 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
         }
     }
     out.owner = sites.first().map(|(_, p)| p.clone());
-    // the first manual that describes it, else the first that names it (its usage, its link)
     let found = |e: Entry, out: &mut Said| {
         out.usage = out.usage.take().or_else(|| e.usage.clone());
         if out.manual.as_ref().is_none_or(|m| m.text.is_none()) {
@@ -118,7 +100,6 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
         };
         out.tried.push(format!("the manual in {manual}"));
         let dirs = crate::plugins::docs::Dirs { source: None, doc: Some(dir) };
-        // the installation's manual speaks before satex's own line on a primitive
         if let Some(e) = index.lookup_in(dirs, name, wait && !index.listened())
             && found(e, &mut out)
         {
@@ -130,7 +111,6 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
         if done {
             break;
         }
-        // a project's own file has no manual
         if package == "document" {
             continue;
         }
@@ -139,9 +119,7 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
             done = found(e, &mut out);
         }
     }
-    // an authored description stays first: the owner's manual adds its link
     done |= out.text.is_some();
-    // An alias speaks with the documentation of the name it copies.
     if !done && let Some(target) = copied(analysis, &defs, seen) {
         let more = said_in(analysis, &target, None, wait, seen);
         if more.text.is_some() {
@@ -154,18 +132,16 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
             out.tried.push(format!("the documentation of `\\{target}`"));
         }
     }
-    // a name the format defines is the format's: another manual's namesake (pgf's `\fill`) is not it
     let format = kernel.is_some()
         || analysis.kernel.as_ref().is_some_and(|k| !matches!(k.meaning(sym), crate::engine::tex::Meaning::Undefined));
     if !done && !format {
         out.tried.push("every loaded package's manual".into());
-        // a lookup never waits where a listener asks again once a manual is mined (the language server)
+        // Never waits where a listener asks again once a manual is mined.
         let wait = wait && !index.listened();
         if let Some((hit, e)) = run.loaded.iter().find_map(|f| {
             let e = if wait { index.lookup_now(f, name) } else { index.lookup(f, name) };
             e.filter(|e| e.text.is_some()).map(|e| (f, e))
         }) {
-            // the package whose source of that manual defines it owns it, unless a definer does
             let owns = defs.iter().all(|d| d.tag == "alias");
             if owns && let Some(o) = defining(analysis, hit, name) {
                 out.owner = Some(o);
@@ -191,7 +167,6 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
         out.text = counter.map(|t| (t, Source::Satex));
     }
     if out.text.is_none() {
-        // the definition in force, else the first
         let at = at.map(|(p, l)| (PathBuf::from(p), l)).or_else(|| {
             let d = defs.iter().filter(|d| d.tag != "alias").chain(&defs).next()?;
             Some((file(d.span.file)?, d.span.line as usize))
@@ -202,7 +177,6 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
         });
         if let Some(c) = comment.filter(|c| !c.text.is_empty()) {
             out.text = Some((c.text, Source::Comment));
-        // a package's own header, not a project file's
         } else if let Some((usage, text)) =
             at.filter(|(p, _)| analysis.distribution.roots.iter().any(|r| p.starts_with(r))).and_then(|(p, _)| {
                 out.tried.push("the header of its package".into());
@@ -216,12 +190,9 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     out
 }
 
-/// The name an alias of `defs` copies: a macro another name held before the
-/// `\let`, from a definer or the format. Empty when none.
 fn copied(analysis: &Analysis, defs: &[&Definition], seen: &HashSet<String>) -> Option<String> {
     let alias = defs.iter().rev().find(|d| d.tag == "alias")?;
     let mac = alias.mac.as_ref()?;
-    // the same meaning (`\ifx`) from the same source: its text's first token stands at the same place
     let at = mac.replacement_text.first()?.span;
     let same = |m: Option<&Rc<crate::engine::tex::MacroDef>>| {
         m.is_some_and(|m| m.replacement_text.first().is_some_and(|t| t.span == at) && **m == **mac)
@@ -235,18 +206,14 @@ fn copied(analysis: &Analysis, defs: &[&Definition], seen: &HashSet<String>) -> 
         .or_else(|| {
             let kernel = analysis.kernel.as_ref()?;
             let sites = analysis.kernel_sites.iter().filter(|(s, _)| same(kernel.meaning(**s).as_macro()));
-            // the first the format defined is the original, the others its copies
             sites.min_by_key(|(_, at)| **at).and_then(|(&s, _)| unseen(s))
         })
         .map(str::to_string)
 }
 
-/// What [`said`] reads of a run, built once.
 #[derive(Clone, Default)]
 pub struct Run {
-    /// One file per directory the run read from: a manual lookup reads the package of the directory.
     loaded: Vec<PathBuf>,
-    /// The files read for their comments, each once.
     texts: std::cell::RefCell<crate::fixed::HashMap<PathBuf, Option<Rc<str>>>>,
 }
 
@@ -269,8 +236,6 @@ impl Run {
     }
 }
 
-/// The package of the files the run read beside `hit` (one manual's
-/// package) whose source defines `name` (a format definer before it).
 fn defining(analysis: &Analysis, hit: &Path, name: &str) -> Option<String> {
     let index = crate::plugins::docs::index(&analysis.settings.docs);
     let dirs = index.dirs(hit)?;
@@ -287,8 +252,6 @@ fn defining(analysis: &Analysis, hit: &Path, name: &str) -> Option<String> {
     })
 }
 
-/// `said`'s fields on a `scope` or `explain` record: `does`, its source, the owner,
-/// the manual's link, and the sources tried for none.
 pub fn insert(record: &mut super::query::Record, said: &Said) {
     use serde_json::json;
     if let Some(owner) = &said.owner {
@@ -316,7 +279,6 @@ pub fn insert(record: &mut super::query::Record, said: &Said) {
     }
 }
 
-/// The manual an entry stands in: `texdoc pgfmanual`'s name, else the file it was mined from.
 pub fn manual(e: &Entry) -> String {
     let name = e.link.as_ref().and_then(|(l, _)| l.strip_prefix("texdoc ")).unwrap_or(&e.from);
     format!("the {name} manual")

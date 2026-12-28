@@ -1,33 +1,22 @@
-//! Malformed input: any bytes give a located answer, the same wherever they stand.
-//! The main file, an `\input` file and stdin share one reader, so a NUL, a stray
-//! byte, a byte order mark or a cut-off file is reported the same in each.
-
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Cache, Config, Load};
 use std::path::Path;
 use std::time::Duration;
 
-/// Documents the mutations start from: a group, an argument, an environment, text.
 const SEEDS: [&[u8]; 3] = [
     b"\\documentclass{article}\n\\begin{document}\nHello {\\bfseries world} and \\textbf{x}.\n\\end{document}\n",
     b"\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\\item a {b}\n\\end{itemize}\n\\end{document}\n",
     b"\\documentclass{article}\n\\newcommand\\two[2]{#1-#2}\n\\begin{document}\n\\two{a}{b} c\n\\end{document}\n",
 ];
 
-/// Bytes put into a line of the body: each is an error pdflatex reports.
 const INSERTS: [&[u8]; 5] = [b"\0", b"\xFF", b"\xC3", b"}", b"\\endinput "];
 
-/// How main.tex reads body.tex: TeX's own `\input` with nothing after it, or
-/// LaTeX's, whose file hooks end a cut-off body another way. Only a whole body goes through the latter.
 const WRAPPERS: [&[u8]; 2] = [b"\\csname @@input\\endcsname body %", b"\\input{body}%"];
 
-/// Cut every seed after every `CUT`-th byte.
 const CUT: usize = 9;
 
-/// Far above what a run of a seed takes, far below a hang.
 const SLOW: Duration = Duration::from_secs(20);
 
-/// The kernel interpreted once, shared by every run here.
 fn latex(dir: &Path) -> Config {
     let cfg = Config {
         cache: Cache { dir: Some(dir.join("cache")), document: false, ..Default::default() },
@@ -38,15 +27,12 @@ fn latex(dir: &Path) -> Config {
     cfg
 }
 
-/// The run of `bytes` written as `main.tex`, read the way `satex lint -f main.tex` reads it.
 fn run(dir: &Path, cfg: &Config, bytes: &[u8]) -> Analysis {
     let main = dir.join("main.tex");
     std::fs::write(&main, bytes).unwrap();
     Machine::analyze(&satex::engine::source::read_text(bytes.to_vec()), Some(&main), cfg)
 }
 
-/// Each error and warning `satex lint` prints, as `code message @ line:col`. The file is named only
-/// when it is no document file, and TeX's end of job has no place: the input runs out in main.tex.
 fn findings(analysis: &Analysis) -> Vec<String> {
     let mut out: Vec<String> = (satex::linter::lint(analysis).iter())
         .filter(|r| r["severity"] == "error" || r["severity"] == "warning")
@@ -66,8 +52,6 @@ fn findings(analysis: &Analysis) -> Vec<String> {
     out
 }
 
-/// The mutants and whether pdflatex errs on them: each seed cut short every [`CUT`] bytes, each
-/// insert in the middle of its body, and the seed after a byte order mark, which is no text.
 fn mutants() -> Vec<(Vec<u8>, bool)> {
     let mut out = Vec::new();
     for seed in SEEDS {
@@ -81,9 +65,6 @@ fn mutants() -> Vec<(Vec<u8>, bool)> {
     out
 }
 
-/// TeX reads every file alike, so a body errs the same way, at the same place,
-/// as main file or `\input` file. Bugs pinned: a NUL in the main file stopped the run with
-/// "not a text file" while an `\input` file went on, and an `\input` file's NUL was reported at the `\input` line.
 #[test]
 fn any_bytes_give_the_same_located_findings_in_the_main_file_and_an_input() {
     if !crate::support::installed() {
@@ -105,7 +86,6 @@ fn any_bytes_give_the_same_located_findings_in_the_main_file_and_an_input() {
         let whole = bytes.ends_with(b"\\end{document}\n");
         for wrapper in WRAPPERS.iter().take(if whole { 2 } else { 1 }) {
             let input = findings(&run(&dir, &cfg, wrapper));
-            // `\endinput` ends body.tex only, and main.tex goes on
             if alone != input && !shown.contains("\\endinput") {
                 let wrapper = String::from_utf8_lossy(wrapper);
                 wrong.push(format!("{shown:?}\n  main:  {alone:?}\n  {wrapper}: {input:?}"));
@@ -119,9 +99,6 @@ fn any_bytes_give_the_same_located_findings_in_the_main_file_and_an_input() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// TeX names the line it was reading, so an error from a malformed byte in an
-/// `\input` fragment stands in that fragment. Bug pinned: a NUL in a chapter was reported at
-/// the main file's `\input{chapter}` line.
 #[test]
 fn a_malformed_byte_in_an_input_fragment_is_reported_there() {
     if !crate::support::installed() {
@@ -141,9 +118,6 @@ fn a_malformed_byte_in_an_input_fragment_is_reported_there() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Stdin is one more way to hand over the bytes, so a piped Latin-1 byte is the
-/// invalid UTF-8 byte LaTeX reports. Bug pinned: stdin was read as UTF-8 and stopped with
-/// "stream did not contain valid UTF-8".
 #[test]
 fn a_latin1_byte_on_stdin_is_reported_as_for_the_file() {
     if !crate::support::installed() {
@@ -175,9 +149,6 @@ fn a_latin1_byte_on_stdin_is_reported_as_for_the_file() {
     assert_eq!(file, piped, "{stderr}");
 }
 
-/// A byte order mark is no text, so a finding on line 1 has its caret under the
-/// same character with or without one. Bug pinned: the snippet kept U+FEFF and the caret sat
-/// one character left of `\undefinedmacro`.
 #[test]
 fn a_byte_order_mark_moves_no_caret() {
     if !crate::support::installed() {
@@ -199,10 +170,6 @@ fn a_byte_order_mark_moves_no_caret() {
     assert_eq!(shown("bom.tex"), shown("plain.tex"));
 }
 
-/// Pdflatex sets UTF-8 under an 8-bit input encoding as mojibake (`München`
-/// comes out `MÃ¼nchen`), so satex reports it: each byte set a character of its own. The same
-/// bytes under `utf8`, and Latin-1 under `latin1`, set one character each and are quiet.
-/// Bug pinned: UTF-8 under `[latin1]inputenc` gave no finding.
 #[test]
 fn utf8_under_an_eight_bit_input_encoding_is_reported() {
     if !crate::support::installed() {
@@ -227,9 +194,6 @@ fn utf8_under_an_eight_bit_input_encoding_is_reported() {
     assert_eq!(read_as_bytes(&doc("latin1", b"M\xFCnchen")), []);
 }
 
-/// Listings takes a line byte by byte, so an umlaut in a listing breaks although the document is `utf8`
-/// (pdflatex: "Invalid UTF-8 byte sequence"). The message names what reads the text, not the input encoding.
-/// Bug pinned: the encoding was blamed, and changing it would break the running text.
 #[test]
 fn a_character_a_listing_splits_is_not_blamed_on_the_encoding() {
     if !crate::support::installed() {
@@ -255,37 +219,33 @@ fn a_character_a_listing_splits_is_not_blamed_on_the_encoding() {
     assert!(encoding.len() == 1 && encoding[0].contains("the input encoding in force reads"), "{encoding:?}");
 }
 
-/// Error bodies, each put at line 4 of a document whose preamble defines `\bad` on line 2.
 const ERRORS: [&str; 22] = [
-    "\\count1=2147483648 x",                      // Number too big
-    "\\dimen0=16384pt x",                         // Dimension too large
-    "a \\undefinedzz{} b",                        // Undefined control sequence
-    "a x^2 b",                                    // Missing $ inserted
-    "\\def\\a#1{}\\a{x\n\nz}",                    // Runaway argument, at the paragraph's end
-    "\\errmessage{boom}",                         // \errmessage
-    "\\dimen0=1\nx",                              // Illegal unit, after a token looked ahead on line 5
-    "\\count1=\n\\relax",                         // Missing number, at the next line's token
-    "\\begin{itemize}\\item a\n\\end{enumerate}", // environment mismatch
-    "\\item x",                                   // Lonely \item
-    "a & b",                                      // Misplaced alignment tab
-    "a } b",                                      // Too many }'s
-    "$x\n\ny$",                                   // Missing $ at the paragraph's end
-    "\\newcommand\\bad{}",                        // already defined
-    "a \\fi b",                                   // Extra \fi
-    "a \\endgroup b",                             // Extra \endgroup
-    "\\char300 ",                                 // Bad character code
-    "\\penalty x",                                // Missing number
-    "a # b",                                      // parameter character in horizontal mode
-    "\\textbf{a\n\\undefinedzz}",                 // Undefined, inside an argument across lines
-    "x\n\\bad\ny",                                // Undefined, from a macro the preamble defined
-    "a\\hskip 1pt minus\n\\undefinedzz",          // Undefined, after glue looked for its parts
+    "\\count1=2147483648 x",
+    "\\dimen0=16384pt x",
+    "a \\undefinedzz{} b",
+    "a x^2 b",
+    "\\def\\a#1{}\\a{x\n\nz}",
+    "\\errmessage{boom}",
+    "\\dimen0=1\nx",
+    "\\count1=\n\\relax",
+    "\\begin{itemize}\\item a\n\\end{enumerate}",
+    "\\item x",
+    "a & b",
+    "a } b",
+    "$x\n\ny$",
+    "\\newcommand\\bad{}",
+    "a \\fi b",
+    "a \\endgroup b",
+    "\\char300 ",
+    "\\penalty x",
+    "a # b",
+    "\\textbf{a\n\\undefinedzz}",
+    "x\n\\bad\ny",
+    "a\\hskip 1pt minus\n\\undefinedzz",
 ];
 
-/// An undefined name in a macro is reported at the name in its definition, main.tex's line 2, where
-/// the fix goes: TeX names the line of the use.
 const IN_DEFINITION: &str = "x\n\\bad\ny";
 
-/// The first error pdflatex reports, as file stem and line, from `-file-line-error`.
 fn pdflatex_first_error(dir: &Path) -> Option<(String, u64)> {
     let pdflatex = satex::project::paths::which("pdflatex").ok()?;
     std::process::Command::new(pdflatex)
@@ -300,7 +260,6 @@ fn pdflatex_first_error(dir: &Path) -> Option<(String, u64)> {
     })
 }
 
-/// The first error `satex lint` reports in the document's own files, as file stem and line.
 fn satex_first_error(analysis: &Analysis) -> Option<(String, u64)> {
     let lint = satex::linter::lint(analysis);
     let mut found: Vec<(String, u64)> = (lint.iter())
@@ -309,16 +268,10 @@ fn satex_first_error(analysis: &Analysis) -> Option<(String, u64)> {
             Some((r["file"].as_str()?.rsplit('/').next()?.strip_suffix(".tex")?.to_string(), r["line"].as_u64()?))
         })
         .collect();
-    // body.tex is read from main.tex's line 4, before main.tex's later lines
     found.sort_by_key(|(file, line)| (file == "main" && *line > 4, *line));
     found.into_iter().next()
 }
 
-/// An error stands where the author looks: at the command that raised it (a runaway
-/// argument at its call, a missing unit at the assignment), never past the line TeX's `l.` names
-/// nor in another file. Each error kind is checked against pdflatex's `-file-line-error` place,
-/// as main file and as `\input` file. Bug pinned: an error in an `\input` fragment stood at the
-/// `\input` line, in the other file.
 #[test]
 fn an_error_stands_at_its_command_in_the_file_pdflatex_names() {
     if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
@@ -333,7 +286,6 @@ fn an_error_stands_at_its_command_in_the_file_pdflatex_names() {
     };
     let mut wrong = Vec::new();
     for body in ERRORS {
-        // the body's first line: 4 of main.tex, 1 of body.tex
         let mut lines = Vec::new();
         for (main, input, first) in [(doc(body), None, 4), (doc("\\input{body}"), Some(format!("{body}\n")), 1)] {
             if let Some(input) = &input {

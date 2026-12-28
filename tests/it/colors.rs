@@ -1,5 +1,4 @@
-//! Lints over the colors xcolor stores through `\color@⟨name⟩` and the
-//! `\pdfcolorstack`s the run executed.
+//! Lints over the colors xcolor stores through `\color@⟨name⟩` and the `\pdfcolorstack`s the run executed.
 
 use std::path::PathBuf;
 
@@ -13,8 +12,6 @@ fn scratch(name: &str) -> PathBuf {
     directory
 }
 
-/// The `name` of every finding of `code` on a document whose preamble and
-/// body are given, in the order reported.
 fn findings(name: &str, code: &str, preamble: &str, body: &str) -> Vec<String> {
     let directory = scratch(name);
     let document = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
@@ -56,7 +53,6 @@ fn a_colour_defined_and_used_raises_nothing() {
     assert!(f.is_empty(), "{f:?}");
 }
 
-/// xcolor looks a mix (`green!50!blue`) up as a name first, so that lookup is no undefined color.
 #[test]
 fn a_colour_mix_is_no_undefined_colour() {
     if !installed() {
@@ -66,12 +62,6 @@ fn a_colour_mix_is_no_undefined_colour() {
     assert!(f.is_empty(), "{f:?}");
 }
 
-/// A mix of unknown percentage, after a loop's paths join, leaves the spec one of several triples,
-/// or typed text, past the paths one command may split into. `\@gobbletwo` in `\XC@clean` once took
-/// such a token whole, so the spec came out empty and `\c@lor@@rgb`'s scan read to the document's end:
-/// `missing-end`. An undelimited argument takes the first token and puts the rest back.
-/// `\colorlet` printed such a spec as untyped text, so its components split into arms TeX never takes.
-/// Each text is now printed apart.
 #[test]
 fn a_colour_mix_in_a_loop_keeps_the_document_end() {
     if !installed() {
@@ -168,7 +158,6 @@ fn a_balanced_pdfcolorstack_raises_nothing() {
     assert!(f.is_empty(), "{f:?}");
 }
 
-/// beamer's themes look up `fg` and `itemize/enumerate body.fg` without these being errors.
 #[test]
 fn beamers_color_lookups_are_no_undefined_colours() {
     if !installed() {
@@ -188,8 +177,6 @@ fn beamers_color_lookups_are_no_undefined_colours() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// A role color given an existing color's name is an alias on purpose, also when a package wraps it
-/// under a name the document never wrote.
 #[test]
 fn a_colour_aliased_to_an_existing_name_is_no_duplicate() {
     if !installed() {
@@ -204,7 +191,6 @@ fn a_colour_aliased_to_an_existing_name_is_no_duplicate() {
     assert!(f.is_empty(), "{f:?}");
 }
 
-/// A color whose components spell an existing color is a duplicate, named as the call wrote it.
 #[test]
 fn a_colour_with_the_components_of_another_is_a_duplicate() {
     if !installed() {
@@ -219,7 +205,6 @@ fn a_colour_with_the_components_of_another_is_a_duplicate() {
     assert_eq!(f, ["myred", "alert"]);
 }
 
-/// Recoloring a package's color (xcolor's `red`) is what the document means to do: no conflict.
 #[test]
 fn recolouring_a_package_colour_is_no_conflict() {
     if !installed() {
@@ -234,7 +219,6 @@ fn recolouring_a_package_colour_is_no_conflict() {
     assert!(f.is_empty(), "{f:?}");
 }
 
-/// Every finding of `code` on the document, whole records.
 fn records(name: &str, code: &str, preamble: &str, body: &str) -> Vec<satex::queries::query::Record> {
     let directory = scratch(name);
     let document = format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
@@ -246,7 +230,6 @@ fn records(name: &str, code: &str, preamble: &str, body: &str) -> Vec<satex::que
     out
 }
 
-/// The replacement text of a finding's only edit.
 fn replacement(record: &satex::queries::query::Record) -> String {
     let edits = record["edits"].as_array().expect("edits");
     assert_eq!(edits.len(), 1, "{record:?}");
@@ -255,8 +238,6 @@ fn replacement(record: &satex::queries::query::Record) -> String {
 
 const XCOLOR: &str = "\\usepackage{xcolor}";
 
-/// Light gray on white is hard to read. Pins the WCAG ratio of the computed color and the
-/// fix that darkens the user's own `\definecolor` in its model.
 #[test]
 fn pale_text_on_the_page_is_low_contrast() {
     if !installed() {
@@ -274,7 +255,6 @@ fn pale_text_on_the_page_is_low_contrast() {
     assert!(darker < pale, "{found:?}");
 }
 
-/// Black text and a dark named color read well. Pins that ordinary text raises nothing.
 #[test]
 fn dark_text_is_no_low_contrast() {
     if !installed() {
@@ -284,8 +264,6 @@ fn dark_text_is_no_low_contrast() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// White text in a black `\colorbox` is fine, on yellow it is not. Pins that the box's
-/// fill (`\color@block`) is the background of its characters.
 #[test]
 fn a_colorbox_is_the_background_of_its_text() {
     if !installed() {
@@ -298,10 +276,6 @@ fn a_colorbox_is_the_background_of_its_text() {
     assert!(light[0]["message"].as_str().unwrap().contains("`yellow`"), "{light:?}");
 }
 
-/// A box measured and never used is not on the page, whatever its colors. Pins that
-/// text that never reached a shipped page is not compared to the page. Bug (2026-11-26, a thesis's
-/// tcolorbox titles): a title on a path the run joined away was never placed, had no background,
-/// and was reported as white text on the white page.
 #[test]
 fn text_that_never_reaches_the_page_has_no_contrast() {
     if !installed() {
@@ -319,8 +293,6 @@ fn text_that_never_reaches_the_page_has_no_contrast() {
     assert_eq!(shown.len(), 1, "{shown:?}");
 }
 
-/// `\pagecolor` repaints the page under all text. Pins the page color as the
-/// background, both ways: white text reads on black, black text does not.
 #[test]
 fn the_page_color_is_the_background() {
     if !installed() {
@@ -332,8 +304,6 @@ fn the_page_color_is_the_background() {
     assert_eq!(black.len(), 1, "{black:?}");
 }
 
-/// WCAG lets large text pass with less contrast. Pins the size read from `\f@size`:
-/// mid gray fails at the body size and passes in `\Huge`.
 #[test]
 fn large_text_needs_less_contrast() {
     if !installed() {
@@ -345,8 +315,6 @@ fn large_text_needs_less_contrast() {
     assert!(large.is_empty(), "{large:?}");
 }
 
-/// A TikZ node's fill is drawn by literals satex does not read. Pins that text over
-/// such a drawing has an unknown background and is left alone, not judged against the page.
 #[test]
 fn text_over_a_tikz_fill_is_left_alone() {
     if !installed() {
@@ -357,9 +325,6 @@ fn text_over_a_tikz_fill_is_left_alone() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A dark green and a vermillion mark opposite meanings, but look the same to a reader
-/// with protanopia. Pins the simulation, the named deficiency and an Okabe-Ito fix in the user's
-/// own model.
 #[test]
 fn green_and_vermillion_in_one_paragraph_are_indistinct() {
     if !installed() {
@@ -377,8 +342,6 @@ fn green_and_vermillion_in_one_paragraph_are_indistinct() {
     assert_ne!(spec, bad);
 }
 
-/// Okabe-Ito's blue and orange stay apart under every deficiency. Pins that a
-/// color-blind-safe pair raises nothing.
 #[test]
 fn okabe_ito_colors_are_distinct() {
     if !installed() {
@@ -390,8 +353,6 @@ fn okabe_ito_colors_are_distinct() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Colors far apart in the document are not compared. Pins the scope: two
-/// paragraphs outside any environment are not side by side, one environment around both is.
 #[test]
 fn only_colors_side_by_side_are_compared() {
     if !installed() {
@@ -407,8 +368,6 @@ fn only_colors_side_by_side_are_compared() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
-/// A page background drawn at shipout (beamer's canvas, eso-pic) is not white, and satex
-/// does not read it. Pins that white text there is left alone.
 #[test]
 fn a_page_drawn_at_shipout_is_an_unknown_background() {
     if !crate::support::kernel_has("\\AddToHook") {
@@ -420,9 +379,6 @@ fn a_page_drawn_at_shipout_is_an_unknown_background() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A character set before xcolor loads must not blind the run to colors later. Pins
-/// that the color macros a character's state reads are looked up again once they exist: the
-/// first lookup missed `\current@page@color`, so every later page color read as none.
 #[test]
 fn colors_defined_after_the_first_character_are_still_read() {
     if !installed() {
@@ -433,9 +389,6 @@ fn colors_defined_after_the_first_character_are_still_read() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
-/// Font and mark rules ask once per run of equal text, so black prose costs nothing.
-/// Pins that each paragraph's one odd word is still met, behind multi-byte characters: a pale word,
-/// a slanted letter without its correction and a straight quote.
 #[test]
 fn one_odd_word_in_a_page_of_prose_is_found() {
     if !installed() {
@@ -446,7 +399,6 @@ fn one_odd_word_in_a_page_of_prose_is_found() {
     let pages = 3;
     let body = format!("{plain}{odd}{plain}\n\n").repeat(pages);
     let preamble = format!("{XCOLOR}\n\\definecolor{{pale}}{{gray}}{{0.8}}");
-    // a color is told once, with the number of its other places
     let pale = records("odd", "low-contrast-color", &preamble, &body);
     assert!(matches!(&pale[..], [one] if one["message"].as_str().unwrap().ends_with("in 2 more places")), "{pale:?}");
     for code in ["missing-italic-correction", "wrong-quote-character"] {
@@ -455,10 +407,6 @@ fn one_odd_word_in_a_page_of_prose_is_found() {
     }
 }
 
-/// A pale color is mended once, where defined, so it is one finding however often used,
-/// and a second color is a second finding. Bug pinned: a paper with one orange macro had 53 findings,
-/// and the editor asked whether pale text was its style. What ends a place: a word the reader can
-/// read, no space.
 #[test]
 fn a_pale_color_is_told_once() {
     if !installed() {
@@ -475,7 +423,6 @@ fn a_pale_color_is_told_once() {
     assert_eq!(records("phrase", "low-contrast-color", &preamble, two).len(), 2);
 }
 
-/// Without xcolor the colour is what the driver's operators say (`0.8 0.8 0.8 rg …`).
 #[test]
 fn a_color_package_value_is_read() {
     if !installed() {

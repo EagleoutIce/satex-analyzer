@@ -11,12 +11,9 @@ use crate::util::process::operand;
 use crate::analysis::machine::{Analysis, Machine};
 use crate::queries::query::{self, At, Direction};
 
-/// What one criterion came to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
-    /// The region renders the same.
     Pass,
-    /// The line typesets nothing, and the slice compiles.
     Empty,
     Mismatch(String),
     Fail(String),
@@ -44,13 +41,9 @@ impl Verdict {
     }
 }
 
-/// DPI the regions are rendered at.
 const DPI: &str = "144";
-/// Room around a SyncTeX box, in bp, for what reaches below the baseline.
 const PAD: f64 = 3.0;
 
-/// The engine a file asks for (`% !TeX program = …`); a plain run is built
-/// with pdfTeX so it has a PDF.
 fn engine(source: &str) -> &'static str {
     let program = source.lines().take(5).find_map(|l| l.split_once("program").map(|(_, p)| p.to_string()));
     match program.map(|p| p.trim_start_matches([' ', '=']).trim().to_string()).as_deref() {
@@ -65,7 +58,6 @@ fn run(cmd: &mut Command) -> bool {
     cmd.output().is_ok_and(|o| o.status.success())
 }
 
-/// Builds `main` in `dir` as latexmk does: twice, with BibTeX if the first run asked for it, and once more.
 pub fn build(dir: &Path, main: &str, engine: &str) -> bool {
     let pass = || {
         run(Command::new(engine)
@@ -84,8 +76,6 @@ pub fn build(dir: &Path, main: &str, engine: &str) -> bool {
     pass() && pass()
 }
 
-/// Where `line` of `file` went, from the `.synctex.gz` beside `pdf`: on the first page holding its
-/// material, the line boxes (the outermost hbox in a vbox) around that material, joined, in PDF coordinates.
 fn region(dir: &Path, pdf: &str, file: &str, line: u32) -> Option<(i64, [f64; 4])> {
     let synctex = Path::new(pdf).with_extension("synctex.gz");
     let out = Command::new("gzip").arg("-dc").arg(dir.join(synctex)).output().ok()?;
@@ -99,7 +89,6 @@ fn region(dir: &Path, pdf: &str, file: &str, line: u32) -> Option<(i64, [f64; 4]
         .map(|(tag, _)| tag.to_string())
         .collect();
     let sp = |n: &str| n.parse::<f64>().ok().map(bp);
-    // Open boxes: whether an hbox, and its rectangle top-down.
     let mut open: Vec<(bool, [f64; 4])> = Vec::new();
     let (mut page, mut found): (i64, Option<(i64, [f64; 4])>) = (0, None);
     let add = |page: i64, r: [f64; 4], found: &mut Option<(i64, [f64; 4])>| match found {
@@ -132,7 +121,6 @@ fn region(dir: &Path, pdf: &str, file: &str, line: u32) -> Option<(i64, [f64; 4]
                 if !mine {
                     continue;
                 }
-                // The line the material sits in: the outermost hbox whose parent is a vbox.
                 let at = (0..open.len()).find(|&i| open[i].0 && (i == 0 || !open[i - 1].0));
                 match at {
                     Some(i) => add(page, open[i].1, &mut found),
@@ -153,17 +141,14 @@ fn region(dir: &Path, pdf: &str, file: &str, line: u32) -> Option<(i64, [f64; 4]
     Some((first, [x0 - PAD, height - bottom - PAD, x1 + PAD, height - top + PAD]))
 }
 
-/// Scaled points as PDF points.
 fn bp(sp: f64) -> f64 {
     sp / 65536.0 * 72.0 / 72.27
 }
 
-/// Whether `tool` runs here.
 fn installed(tool: &str) -> bool {
     Command::new(tool).arg("-v").output().is_ok()
 }
 
-/// The region of `pdf` cut out as a page of its own, rendered: the PNG and the text on it.
 fn cut(dir: &Path, pdf: &str, (page, [x0, y0, x1, y1]): (i64, [f64; 4]), name: &str) -> Option<(PathBuf, String)> {
     let source = format!(
         "\\documentclass{{standalone}}\\usepackage{{graphicx}}\\begin{{document}}\
@@ -182,7 +167,6 @@ fn cut(dir: &Path, pdf: &str, (page, [x0, y0, x1, y1]): (i64, [f64; 4]), name: &
     Some((dir.join(format!("{name}.png")), String::from_utf8_lossy(&text.stdout).to_string()))
 }
 
-/// One document: where it is, and its built original.
 pub struct Document {
     pub dir: PathBuf,
     pub main: String,
@@ -191,7 +175,6 @@ pub struct Document {
 }
 
 impl Document {
-    /// Copy the document's directory into `work` and build it there.
     pub fn prepare(dir: &Path, main: &str, work: &Path) -> Result<Document, String> {
         let source = std::fs::read_to_string(dir.join(main)).map_err(|e| format!("{main}: {e}"))?;
         let engine = engine(&source);
@@ -207,7 +190,6 @@ impl Document {
         Ok(Document { dir: dir.to_path_buf(), main: main.to_string(), work: work.to_path_buf(), engine })
     }
 
-    /// Every code line of the document's files (main file and inputs), as `(file, line)` relative to the document.
     pub fn criteria(&self) -> Vec<(String, u32)> {
         let original = self.work.join("original");
         let mut files = vec![self.main.clone()];
@@ -233,7 +215,6 @@ impl Document {
         out
     }
 
-    /// The original analyzed, its slices to be files of their own.
     fn analyze(&self, trim: bool) -> (Analysis, String) {
         let path = self.work.join("original").join(&self.main);
         let source = std::fs::read_to_string(&path).unwrap_or_default();
@@ -243,7 +224,6 @@ impl Document {
         (Machine::analyze(&source, Some(&path), &cfg), source)
     }
 
-    /// Puts the document `records` make into `dir`, and where it holds `line` of `file`: the slice's line that comes from it.
     fn put(
         &self,
         (analysis, source): &(Analysis, String),
@@ -261,7 +241,6 @@ impl Document {
         text
     }
 
-    /// The standalone slices for `criteria`, each in its own directory. The run happens once for all of them.
     pub fn slice_all(&self, criteria: &[(String, u32)], trim: bool) -> Vec<(String, u32, PathBuf)> {
         let run = self.analyze(trim);
         let mut out = Vec::new();
@@ -282,7 +261,6 @@ impl Document {
         out
     }
 
-    /// The standalone slice on `names`, and whether `line` of the main file typesets in it as in the original.
     pub fn slice_on(&self, names: &[&str], line: u32, direction: Direction) -> (String, Verdict) {
         let run = self.analyze(true);
         let names: Vec<String> = names.iter().map(|name| name.to_string()).collect();
@@ -291,7 +269,6 @@ impl Document {
         (text, self.check(&self.main, line, &dir))
     }
 
-    /// Builds the slice in `dir` and compares the criterion's region. The verdict is kept there, so a run can resume.
     pub fn check(&self, file: &str, line: u32, dir: &Path) -> Verdict {
         if let Some(v) = std::fs::read_to_string(dir.join("verdict")).ok().and_then(|t| Verdict::parse(&t)) {
             return v;
@@ -313,7 +290,6 @@ impl Document {
         }
         let here: Option<u32> = std::fs::read_to_string(dir.join("line")).ok().and_then(|l| l.trim().parse().ok());
         let before = region(&original, &pdf, file, line);
-        // A file the slice reads whole stays a file of its own, at its own lines.
         let after = match here {
             Some(l) => region(dir, &pdf, &self.main, l),
             None => region(dir, &pdf, file, line),
@@ -328,7 +304,6 @@ impl Document {
         if size(before.1) != size(after.1) {
             return Verdict::Mismatch(format!("the region is {:?} instead of {:?}", after.1, before.1));
         }
-        // The cut needs pdflatex, then poppler's pdftocairo and pdftotext: say which is missing.
         if let Some(tool) = ["pdflatex", "pdftocairo", "pdftotext"].into_iter().find(|t| !installed(t)) {
             return Verdict::Fail(format!("cutting a region out needs `{tool}`, which is not installed"));
         }
@@ -362,7 +337,6 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Check every slice of `doc` in `jobs` threads; the verdicts in order.
 pub fn check_all(doc: &Document, slices: &[(String, u32, PathBuf)], jobs: usize) -> Vec<Verdict> {
     crate::util::parallel(jobs, slices, |(file, line, dir)| doc.check(file, *line, dir))
 }

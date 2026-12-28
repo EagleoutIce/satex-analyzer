@@ -9,8 +9,6 @@ use crate::engine::engines::ReleaseMacros;
 use crate::project::config::Engine;
 use crate::util::kpathsea::Format;
 
-/// The folder of the programs beside `roots`: TeX Live's `<release>/bin/<arch>` beside `texmf-dist`, MiKTeX's
-/// `miktex/bin/<arch>` inside its tree. `None` where `PATH`'s `kpsewhich` named the trees, whose programs `PATH` has.
 pub fn bin(roots: &[PathBuf], discovery: Discovery) -> Option<PathBuf> {
     if discovery == Discovery::Kpsewhich {
         return None;
@@ -24,7 +22,6 @@ pub fn bin(roots: &[PathBuf], discovery: Discovery) -> Option<PathBuf> {
                 .filter_map(|entry| Some(entry.ok()?.path()))
                 .filter(|arch| crate::project::paths::which(arch.join("kpsewhich")).is_ok())
                 .collect();
-            // Several platforms' programs may be unpacked side by side.
             arches.sort_by_key(|arch| {
                 let name = arch.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 let here = name.contains(std::env::consts::ARCH) && name.contains(std::env::consts::OS);
@@ -35,26 +32,22 @@ pub fn bin(roots: &[PathBuf], discovery: Discovery) -> Option<PathBuf> {
     })
 }
 
-/// The program `name` of `bin`, else of `PATH`.
 fn program_in(bin: Option<&Path>, name: &str) -> Option<PathBuf> {
     let own = bin.and_then(|bin| crate::project::paths::which(bin.join(name)).ok());
     own.or_else(|| crate::project::paths::which(name).ok())
 }
 
 impl Distribution {
-    /// The program `name` of this installation, else of `PATH`.
     pub fn program(&self, name: &str) -> Option<PathBuf> {
         program_in(self.bin.as_deref(), name)
     }
 }
 
-/// [`Distribution::program`] of the installation `cfg` names, for those with no files to index.
 pub fn program(cfg: &crate::project::config::Config, name: &str) -> Option<PathBuf> {
     let (roots, discovery) = crate::caches::distribution::locate(&cfg.distribution_request());
     program_in(bin(&roots, discovery).as_deref(), name)
 }
 
-/// The engine TeX Live's `fmtutil.cnf` makes the format of `program` with: `luahbtex` for `lualatex` since 2020.
 pub fn format_engine(installation: &Distribution, program: &str) -> Option<Engine> {
     let file = installation.find(Format::Web2c, "fmtutil.cnf")?;
     let text = crate::project::overlay::read_to_string(&file).ok()?;
@@ -63,18 +56,13 @@ pub fn format_engine(installation: &Distribution, program: &str) -> Option<Engin
     Engine::parse(made?)
 }
 
-/// What an engine says about its release.
 #[derive(Debug)]
 pub struct Release {
-    /// `\pdftexversion`, `\XeTeXversion` or `\luatexversion`.
     pub version: i64,
-    /// `\pdftexrevision`, `\XeTeXrevision` or `\luatexrevision`.
     pub revision: String,
-    /// `\pdftexbanner` or `\luatexbanner`.
     pub banner: Option<String>,
 }
 
-/// The release of the `engine` on `PATH`, for those with no configured installation.
 pub fn on_path(engine: Engine) -> Option<Arc<Release>> {
     release(engine, &crate::project::paths::which(engine.as_str()).ok()?, None)
 }
@@ -105,7 +93,6 @@ fn ask(engine: Engine, binary: &Path, cache: Option<&Path>) -> Option<Release> {
         crate::engine::builtins::ask_engine(engine, binary, &probe).unwrap_or_default()
     });
     let [version, revision, banner @ .., _done] = lines.as_slice() else { return None };
-    // A long line is broken where the engine's line length says.
     let banner = banner.concat();
     Some(Release {
         version: version.trim().parse().ok()?,
@@ -119,7 +106,6 @@ mod tests {
     use super::*;
     use crate::caches::distribution::Request;
 
-    /// The programs beside the trees are the installation's, whatever `PATH` has.
     #[test]
     fn bin_is_found_beside_the_trees() {
         use std::os::unix::fs::PermissionsExt;
@@ -147,13 +133,11 @@ mod tests {
         assert_eq!(format_engine(&trees.distribution, "lualatex"), Some(Engine::LuaHBTeX));
     }
 
-    /// The engine's own primitives are its release, however its `--version` is worded.
     #[test]
     fn a_release_is_what_the_engine_writes() {
         use std::os::unix::fs::PermissionsExt;
         let dir = crate::util::TestDir::new("release");
         let engine = dir.join("pdftex");
-        // a banner longer than a line, broken as TeX breaks it
         std::fs::write(
             &engine,
             "#!/bin/sh\nprintf '140\\n19\\nThis is MiKTeX-pdfTeX, Ver\\nsion 1.40.19\\ndone\\n' >probe.out\n",

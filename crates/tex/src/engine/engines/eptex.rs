@@ -11,7 +11,6 @@ pub(super) const MANUAL: Manual = Manual::new("The e-pTeX manual", "eptexdoc");
 pub const EPTEX: EngineDef = EngineDef {
     name: "eptex",
     title: "e-pTeX",
-    // pLaTeX needs ε-TeX's extensions, so its programs run the engine that has them.
     programs: &[
         program("platex", Kernel::Latex).dvi(),
         program("platex-dev", Kernel::Latex).dvi(),

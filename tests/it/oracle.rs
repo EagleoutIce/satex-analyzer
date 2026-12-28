@@ -1,26 +1,16 @@
-//! The soundness oracle over every plain-TeX program the suite has: `pdftex -ini
-//! -etex` runs each with several seeds for its unknowns, and SaTeX's end state
-//! must allow what every run ended with ([`satex_oracle`]). A violation names
-//! the program, the seed and the fact SaTeX ruled out.
-
 use std::path::PathBuf;
 
 use satex_oracle as oracle;
 
-/// Seeds per program: each fixes every `\pdfuniformdeviate` of a run.
 const SEEDS: [u32; 6] = [1, 2, 3, 5, 8, 13];
 
-/// Generated programs checked by the suite; `satex-oracle` runs more.
 const GENERATED: u64 = 40;
 
-/// `\pdfelapsedtime` is the other unknown, which a seed cannot fix. The oracle
-/// reads it as a small uniform deviate, the same for SaTeX.
+/// A seed cannot fix `\pdfelapsedtime`, so it reads as a small uniform deviate, the same for SaTeX.
 fn seedable(source: &str) -> String {
     source.replace("\\pdfelapsedtime", "\\pdfuniformdeviate 9 ")
 }
 
-/// Every program, by name: the progressive and write-set tables, and the
-/// files in tests/oracle.
 fn programs() -> Vec<(String, String)> {
     let mut out = Vec::new();
     for (name, source, _) in crate::progressive::EXACT.iter().chain(crate::progressive::COVERED) {
@@ -43,14 +33,12 @@ fn programs() -> Vec<(String, String)> {
         let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         out.push((format!("oracle/{name}"), std::fs::read_to_string(&path).unwrap_or_default()));
     }
-    // Generated programs, a fixed set: their seeds are their names.
     for seed in 1..=GENERATED {
         out.push((format!("generated/{seed}"), oracle::generate(seed, 6)));
     }
     out.into_iter().map(|(n, s)| (n, seedable(&s))).collect()
 }
 
-/// Part `k` of the programs, each covering every pdfTeX run of it.
 fn programs_covered(k: usize) {
     if satex::project::paths::which("pdftex").is_err() {
         return;

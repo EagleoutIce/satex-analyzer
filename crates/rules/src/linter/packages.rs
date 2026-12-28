@@ -1,13 +1,5 @@
-//! A package the document loads that this machine lacks, but the distribution could install.
-//! `unresolved-file` reports a file the search did not find, and cannot say why. This rule tells
-//! the typo from the package only missing here, and names the package that ships the file, often
-//! not the one loaded (`subcaption.sty` is in `caption`).
-//!
-//! The answer comes from the distribution's manager ([`crate::plugins::packages::Manager`]), never
-//! from a table here, and only while `plugins.packages` is on.
-//!
-//! The other rules here read how loads relate: a name one package made that a later one makes
-//! again, a load the class or a package already made, a name close to an installed package's.
+//! Rules on how package loads relate, and on packages this machine lacks, where the distribution's manager
+//! ([`crate::plugins::packages::Manager`]) knows which package ships the file.
 
 use crate::analysis::facts::Code;
 use crate::util::ends::{LOADED, package_file};
@@ -139,11 +131,9 @@ Fix by loading the installed package the finding names.",
     },
 ];
 
-/// Each package the document loads itself whose successor would take its place.
 fn package_successors(report: &mut Report) {
     let analysis = report.analysis();
     let loads = &analysis.facts.loads;
-    // a wrapper that loads its successor (epsfig, fancyheadings) is no reason to keep the wrapper
     let loaded = |name: &str, but: &str| {
         let own = |l: &Load| !requesters(loads, &analysis.interner, l).any(|r| r.name == but);
         loads.iter().filter(|l| l.kind.is_package() && l.name == name).any(own)
@@ -155,11 +145,9 @@ fn package_successors(report: &mut Report) {
         let mut own = loads.iter().filter(|l| l.kind.is_package() && l.name == from);
         let by_package = |l: &&crate::analysis::facts::Load| l.by.is_some() || l.depth > 0;
         let Some(load) = own.clone().find(|l| !by_package(l)) else { continue };
-        // a package that loads the old one keeps it loaded next to the successor
         if own.any(|l| by_package(&l)) || loaded(to, from) || !installed(to) {
             continue;
         }
-        // the old package runs its own commands too
         let lost = |(name, span): (crate::engine::tex::Sym, crate::engine::tex::Span)| {
             entry.lost.iter().any(|l| l == analysis.interner.name(name)) && analysis.project_file(span.file)
         };
@@ -168,7 +156,6 @@ fn package_successors(report: &mut Report) {
             (facts.expansions.iter().map(|e| (e.name, e.span))).chain(facts.defs.iter().map(|d| (d.name, d.span)));
         let keeps = !entry.by_hand
             && !names.any(lost)
-            // what its options add no trial of the bare package shows
             && (!entry.options.is_empty() || !crate::linter::shared::loses(report, from, to));
         let edits = keeps.then(|| rename_load(report, load.span, from, to, &entry.options)).flatten();
         let message = format!("`{from}` is continued by `{to}`: {}", entry.changes);
@@ -177,8 +164,6 @@ fn package_successors(report: &mut Report) {
     }
 }
 
-/// The edit that names `to` for `from` in the `\usepackage{…}` list at `span`, with `options` where
-/// the list names nothing else and has none.
 fn rename_load(
     report: &Report,
     span: crate::engine::tex::Span,
@@ -191,7 +176,6 @@ fn rename_load(
     let head = scan.advance()?;
     let command = scan.name(&head)?.to_string();
     (crate::engine::builtins::load_command(&command)? == crate::engine::builtins::LoadKind::Package).then_some(())?;
-    // `…WithOptions` takes no option list of its own
     (options.is_empty() || !command.ends_with("WithOptions")).then_some(())?;
     let optional = scan.optional();
     let list = scan.group()?;
@@ -231,7 +215,6 @@ fn uninstalled_packages(report: &mut Report) {
     }
 }
 
-/// The packages the document loads from satex's own downloads: LaTeX does not find them.
 fn downloaded_packages(report: &mut Report) {
     let analysis = report.analysis();
     let settings = &analysis.settings;
@@ -256,11 +239,8 @@ pub(crate) fn absent(report: &Report) -> Severity {
     if distribution.indexed == 0 || distribution.bundle.is_some() { report.rule.severity } else { Severity::Error }
 }
 
-/// The installed package or class a missing `file` (`graphix.sty`) most likely misspells, unless
-/// the package manager could install `file`. `unresolved-file` skips what this answers for.
 pub(crate) fn respelled(analysis: &crate::analysis::machine::Analysis, file: &str) -> Option<String> {
     let (stem, extension) = file.rsplit_once('.')?;
-    // only a load by name is renamed: another file is written as a path of the document's own
     if !LOADED.contains(&extension) {
         return None;
     }
@@ -272,7 +252,6 @@ pub(crate) fn respelled(analysis: &crate::analysis::machine::Analysis, file: &st
     crate::util::nearest::closest(stem, &names).filter(|n| *n != stem).map(str::to_string)
 }
 
-/// Each package or class missing here whose name is near an installed one's.
 fn unknown_package_names(report: &mut Report) {
     let analysis = report.analysis();
     for missing in unresolved(analysis) {
@@ -284,25 +263,19 @@ fn unknown_package_names(report: &mut Report) {
     }
 }
 
-/// The package or class that loaded `load`'s package first, on every path, when `load` is the
-/// document's own and adds no option to `options`.
 pub(crate) fn loaded_before(load: &Load, options: &[String], first: Option<&Load>) -> Option<Sym> {
     let own = load.by.is_none() && load.depth == 0 && load.options.iter().all(|o| options.contains(o));
     first.filter(|f| own && f.certain).and_then(|f| f.by)
 }
 
-/// The document's own loads of a package the class or another package loaded
-/// first, with every option the document gives.
 fn redundant_package_load(report: &mut Report) {
     let analysis = report.analysis();
     let loads = analysis.facts.loads.as_slice();
     for (load, options, _, first) in report.index().reloads() {
         let (Some(by), Some(first)) = (loaded_before(load, options, first), first) else { continue };
         let by = analysis.interner.name(by);
-        // the request stands in the kernel: name the document's line that led to it
         let at = root_load(loads, &analysis.interner, first).span;
         let edits = report.edits().delete_load(load);
-        // At the name in a `\usepackage{a,b}` list, not at the command.
         let named = report.edits().load_item(load.span, &load.name);
         let listed = report.edits().load_request(load.span).is_some_and(|(_, names)| names.len() > 1);
         let fix = match listed {
@@ -318,7 +291,6 @@ fn redundant_package_load(report: &mut Report) {
     }
 }
 
-/// `load`, the first load of the package that requested it, and so on up.
 fn requesters<'a>(
     loads: &'a [Load],
     interner: &'a crate::engine::tex::Interner,
@@ -328,13 +300,10 @@ fn requesters<'a>(
     std::iter::successors(Some(load), parent).take(loads.len())
 }
 
-/// The load a package came in by at the top.
 fn root_load<'a>(loads: &'a [Load], interner: &'a crate::engine::tex::Interner, load: &'a Load) -> &'a Load {
     requesters(loads, interner, load).last().unwrap_or(load)
 }
 
-/// The remedy for a package's own order check, `Package P Error: P must be loaded after Q`
-/// (cleveref's): P's load moves right after Q's, or before it for `before`. Both are the document's own loads in one file.
 pub(crate) fn order_fix(report: &Report, headline: &str) -> Option<Fix> {
     let (p, rest) = headline.strip_prefix("Package ")?.split_once(" Error: ")?;
     let (after, q) = rest.split_once(" loaded after ").map(|(_, q)| (true, q)).or_else(|| {
@@ -346,7 +315,6 @@ pub(crate) fn order_fix(report: &Report, headline: &str) -> Option<Fix> {
     let own = |name: &str| loads.iter().find(|l| l.name == name && l.by.is_none() && l.kind == LoadKind::Package);
     let (p_load, q_load) = (own(p)?, own(q)?);
     let at = match after {
-        // the next load of the file, else `\begin{document}`
         true => (loads.iter())
             .filter(|l| l.by.is_none() && l.span.file == q_load.span.file && l.span > q_load.span)
             .map(|l| l.span)
@@ -359,42 +327,34 @@ pub(crate) fn order_fix(report: &Report, headline: &str) -> Option<Fix> {
     Some(Fix::new(fix, Applicability::Safe, Some(edits)))
 }
 
-/// The class and packages the document asks for itself, once each, in order.
 fn own_loads(loads: &[Load]) -> impl Iterator<Item = &Load> {
     let own = |l: &&Load| l.by.is_none() && l.depth == 0 && l.kind.is_package();
     let first = move |(i, l): (usize, &Load)| !loads[..i].iter().filter(own).any(|e| e.name == l.name);
     loads.iter().enumerate().filter(move |(i, l)| own(l) && first((*i, l))).map(|(_, l)| l)
 }
 
-/// Whether `text` holds `name` as a word of its own.
 fn names(text: &str, name: &str) -> bool {
     let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '-' || c == '@');
     text.match_indices(name)
         .any(|(at, _)| !word(text[..at].chars().next_back()) && !word(text[at + name.len()..].chars().next()))
 }
 
-/// Names the document uses that a package redefines after another package made them: one finding per
-/// pair of packages, at the later one's load.
 fn package_load_order(report: &mut Report) {
     let analysis = report.analysis();
     let (interner, loads, index) = (&analysis.interner, analysis.facts.loads.as_slice(), report.index());
     let mut by_name: HashMap<&str, &Load> = HashMap::default();
     loads.iter().rev().filter(|l| l.kind == LoadKind::Package).for_each(|l| _ = by_name.insert(&l.name, l));
-    // made by the package's own file, not by code it called
     let own = |d: &Definition| {
         let load = by_name.get(interner.name(d.package?)).copied()?;
         (load.file == Some(d.span.file)).then_some(load)
     };
     let uses = analysis.facts.expansions.iter().filter(|e| index.own(e.span.file));
     let used: HashSet<Sym> = uses.clone().map(|e| e.name).collect();
-    // The definitions the document's uses read: the meaning in force there, not one a package restored
-    // or made in a group.
     let reads = crate::analysis::graph::EdgeKind::READS;
     let read: HashSet<_> = uses
         .filter_map(|e| e.node)
         .flat_map(|n| analysis.graph.outgoing(n).iter().filter(|(_, k)| k.intersects(reads)).map(|(d, _)| *d))
         .collect();
-    // `\let\old\x \def\x{… \old …}`: the later package keeps the earlier meaning and runs it
     let wraps = |def: &Definition, made: &Definition| {
         let calls = |name| def.mac.iter().flat_map(|m| m.replacement_text.iter()).any(|t| t.cs() == Some(name));
         let kept = |d: &&Definition| d.package == def.package && d.name != def.name && calls(d.name);
@@ -402,26 +362,20 @@ fn package_load_order(report: &mut Report) {
     };
     let mut defs: Vec<&Definition> = analysis.facts.defs.iter().filter(|d| used.contains(&d.name)).collect();
     defs.sort_by_key(|d| d.node);
-    // what outlives the group it was made in, in order
     let mut lasting: HashMap<Sym, Vec<&Definition>> = HashMap::default();
     let mut seen = HashSet::new();
-    // by the later package's load, then the earlier one's: their places in `loads`
     let mut pairs: BTreeMap<(usize, usize), Vec<&Definition>> = BTreeMap::new();
     let place = |l: &Load| loads.iter().position(|x| std::ptr::eq(x, l)).unwrap_or_default();
-    // A name the document defines itself is its own by the time it uses it: a scratch name
-    // (`\\@tempa`, `\\do`) every file defines before use.
     let here = |d: &&Definition| d.package.is_none() && index.own(d.span.file);
     let defined_here: HashSet<Sym> = analysis.facts.defs.iter().filter(here).map(|d| d.name).collect();
     for def in defs {
         let earlier = lasting.entry(def.name).or_default();
-        // the one it replaced: babel's `\let\[` for a moment, in a group, made nothing amsmath could lose
         let made = earlier.iter().rev().find(|d| d.package != def.package).copied();
         if def.global || def.depth == 0 {
             earlier.push(def);
         }
         let Some(made) = made else { continue };
         let (Some(a), Some(b)) = (own(made), own(def)) else { continue };
-        // The same meaning again changes nothing (`\\Gin@driver` by xcolor and by graphics).
         let changes = made.mac != def.mac && read.contains(&def.node) && !defined_here.contains(&def.name);
         if a.name != b.name && def.redefines && def.certain && changes && !wraps(def, made) && seen.insert(def.name) {
             pairs.entry((place(b), place(a))).or_default().push(made);
@@ -430,12 +384,10 @@ fn package_load_order(report: &mut Report) {
     let mut read: HashMap<String, String> = HashMap::default();
     for ((b, a), found) in pairs {
         let (a, b) = (&loads[a], &loads[b]);
-        // an error that names the package (`Incompatible package 'natbib'`): no order is known to help
         if analysis.facts.raised.iter().any(|e| e.text.contains("package") && names(&e.text, &b.name)) {
             continue;
         }
-        // a package whose code names the other adapts to it on purpose, whichever comes first: hyperref
-        // patches the displays only where amsmath is not loaded, so another order keeps nothing of it
+        // A package whose code names the other adapts to it on purpose, so another order keeps nothing.
         let mut adapts = |one: &Load, other: &str| {
             let text = read.entry(one.name.clone()).or_insert_with(|| {
                 let path = one.path.as_deref().map(std::path::Path::new);
@@ -451,7 +403,6 @@ fn package_load_order(report: &mut Report) {
         if rb.by.is_some() || rb.kind != LoadKind::Package {
             continue;
         }
-        // what the kernel loads (`\DocumentMetadata`) comes before every package: no order to choose
         let mut chain = requesters(loads, interner, a);
         let called = |at| crate::linter::tagging::metadata_calls(report).any(|call| call == at);
         if chain.any(|l| called(l.span) || crate::queries::query::is_kernel_file(analysis, l.span.file)) {

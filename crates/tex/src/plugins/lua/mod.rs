@@ -10,14 +10,11 @@
 
 pub mod run;
 
-/// Lua's tokens as far as satex reads Lua: names and numbers, strings as their
-/// value behind a `"`, and punctuation. Comments are dropped (Lua manual § 3.1).
 pub fn lex(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     lex_at(&chars).into_iter().map(|(_, token)| token).collect()
 }
 
-/// The tokens of [`lex`], each with where it starts.
 pub fn lex_at(chars: &[char]) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     let mut at = 0;
@@ -58,8 +55,6 @@ pub fn lex_at(chars: &[char]) -> Vec<(usize, String)> {
             let start = at + level + 2;
             let end = skip_long(chars, at, level);
             let stop = end.saturating_sub(level + 2).max(start);
-            // A newline right after the opening bracket is not part of the
-            // string (Lua manual § 3.1).
             let start = if chars.get(start) == Some(&'\n') { start + 1 } else { start };
             let body: String = chars[start.min(stop)..stop].iter().collect();
             out.push((from, format!("\"{body}")));
@@ -83,7 +78,6 @@ pub fn lex_at(chars: &[char]) -> Vec<(usize, String)> {
     out
 }
 
-/// `[[`, `[==[`: the level of a long bracket opening at `at`.
 pub fn long_bracket(chars: &[char], at: usize) -> Option<usize> {
     if chars.get(at) != Some(&'[') {
         return None;

@@ -1,6 +1,3 @@
-//! Preflight rules for lines, boxes and pictures wider than allowed. The
-//! amounts match TeX's log; silent where a width is unknown.
-
 use crate::support::installed;
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
@@ -8,12 +5,10 @@ use satex::queries::query::Record;
 
 const CODES: [&str; 3] = ["overfull-line", "overfull-box", "wider-than-line"];
 
-/// The layout findings of an article with `body`.
 fn records(name: &str, body: &str) -> Vec<Record> {
     records_with(name, "", body)
 }
 
-/// [`records`] with `preamble` on the line of the packages.
 fn records_with(name: &str, preamble: &str, body: &str) -> Vec<Record> {
     let directory = crate::support::tmp_root().join("satex-layout").join(format!("{name}-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -32,7 +27,6 @@ fn records_with(name: &str, preamble: &str, body: &str) -> Vec<Record> {
     out
 }
 
-/// `code line: message` of each finding; the body starts on line 4.
 fn found(name: &str, body: &str) -> Vec<String> {
     let mut out: Vec<String> = records(name, body)
         .iter()
@@ -42,8 +36,7 @@ fn found(name: &str, body: &str) -> Vec<String> {
     out
 }
 
-/// An `\hbox to` overfull by `excess` (pdflatex: `Overfull \hbox (12.0pt too
-/// wide)`). Shrink is taken off first, per § 664.
+/// Shrink is taken off first (tex.web § 664).
 #[test]
 fn an_hbox_too_narrow_for_its_material_is_reported_by_its_excess() {
     if !installed() {
@@ -58,8 +51,6 @@ fn an_hbox_too_narrow_for_its_material_is_reported_by_its_excess() {
     );
 }
 
-/// Quiet where TeX is quiet: infinite shrink (`\hss`), excess within
-/// `\hfuzz`, a fitting box. Each is a mutation of the case above.
 #[test]
 fn boxes_tex_does_not_report_are_quiet() {
     if !installed() {
@@ -75,8 +66,6 @@ fn boxes_tex_does_not_report_are_quiet() {
     }
 }
 
-/// A rule wider than the line sticks out by its excess. Its overfull line is
-/// the same finding, reported once; a kern-made overfull line still counts.
 #[test]
 fn a_rule_wider_than_the_line_is_reported_once() {
     if !installed() {
@@ -88,11 +77,6 @@ fn a_rule_wider_than_the_line_is_reported_once() {
     assert_eq!(kern, ["overfull-line 5: a line of the paragraph ending here is 12.0pt too wide for its 345.0pt line"]);
 }
 
-/// Paragraph shapes, checked against pdflatex's log. A uniform `\parshape`
-/// is followed (12.0pt). `\hangindent` and differing `\parshape` lines (5.0pt,
-/// 50.0pt in the log) are not, so quiet. A final `\hss` ends the line (§ 816:
-/// 5.0pt). A mid-line one is infinite shrink, which TeX takes as finite after
-/// an error (§ 826: 9.2778pt).
 #[test]
 fn shaped_paragraphs_report_only_what_is_followed() {
     if !installed() {
@@ -114,9 +98,7 @@ fn shaped_paragraphs_report_only_what_is_followed() {
     }
 }
 
-/// TeX hyphenates a long word at the line end (its second pass, § 863), so
-/// pdflatex logs nothing. satex, hyphenating with the same patterns or not
-/// following the word, stays quiet too.
+/// tex.web § 863: TeX hyphenates a long word on its second pass, so pdflatex logs nothing.
 #[test]
 fn a_word_tex_hyphenates_is_quiet() {
     if !installed() {
@@ -126,8 +108,7 @@ fn a_word_tex_hyphenates_is_quiet() {
     assert_eq!(found("hyphen", body), Vec::<String>::new());
 }
 
-/// § 664: a box is overfull only where its finite shrink falls short. A
-/// negative `\hfuzz` reports no infinite-shrink or empty box, as pdflatex.
+/// tex.web § 664
 #[test]
 fn a_negative_hfuzz_reports_no_box_that_fits() {
     if !installed() {
@@ -137,7 +118,6 @@ fn a_negative_hfuzz_reports_no_box_that_fits() {
     assert_eq!(found("fuzz", body), Vec::<String>::new());
 }
 
-/// The overfull facts go through the document cache (postcard) as they are.
 #[test]
 fn overfull_facts_survive_the_cache_encoding() {
     if !installed() {
@@ -158,8 +138,6 @@ fn overfull_facts_survive_the_cache_encoding() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// Unknown widths, or a wide arm of an undecided conditional: no report,
-/// never a guess. Pins the soundness gate.
 #[test]
 fn unknown_widths_are_never_guessed() {
     if !installed() {
@@ -174,8 +152,6 @@ fn unknown_widths_are_never_guessed() {
     }
 }
 
-/// A too-wide `\includegraphics` gets the edit `width=\linewidth` on the
-/// value alone. Other keys get advice only.
 #[test]
 fn a_too_wide_picture_gets_linewidth() {
     if !installed() {
@@ -193,7 +169,6 @@ fn a_too_wide_picture_gets_linewidth() {
     let start = edit["start"]["col"].as_u64().unwrap();
     let end = edit["end"]["col"].as_u64().unwrap();
     assert_eq!(end - start, width.len() as u64, "{edit}");
-    // Keys that change what `width=` means, unknown keys, a hiding comment: advice only.
     for options in ["angle=0,", "xscale=1,", "% height=1cm\n"] {
         let body = format!("\\noindent\\includegraphics[{options}width={width}]{{example-image}}\n");
         let turned = records("turned", &body);
@@ -202,13 +177,6 @@ fn a_too_wide_picture_gets_linewidth() {
     }
 }
 
-/// With microtype pdfTeX breaks lines its own way, which satex does not follow, but no
-/// way of breaking splits a word that has no breakpoint. A typewriter word wider than the line
-/// stays too wide however far font expansion shrinks it (`\pdffontexpand`, 2% here) and its ends
-/// hang into the margins (`\lpcode`, `\rpcode`): at least that much is reported (pdflatex:
-/// 374.55951pt too wide, the words before it being on the line too). Bug pinned: any margin
-/// kerning or expansion silenced every overfull line. A word that fits a line of its own proves
-/// nothing, and neither does a paragraph without microtype, which is reported exactly.
 #[test]
 fn a_word_wider_than_the_line_is_overfull_under_microtype_too() {
     if !installed() {
@@ -228,10 +196,6 @@ fn a_word_wider_than_the_line_is_overfull_under_microtype_too() {
     assert_eq!(found("exact", &body).len(), 1, "without microtype the line is reported exactly");
 }
 
-/// A braced part of a formula is a box; the breaks around it are the formula's. Bug class
-/// pinned: a break before a group (`= {}`), one after a `\\mathrel{…}` and one inside `\\begingroup` were
-/// weighed against the group's level and dropped, so a line that breaks there read as overfull. A
-/// relation inside braces or `\\left…\\right` gives no break: pdflatex says `Overfull` there.
 #[test]
 fn a_formula_breaks_around_its_braced_parts() {
     if !installed() {

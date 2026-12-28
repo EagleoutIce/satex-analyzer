@@ -1,16 +1,10 @@
-//! `satex/hyphenate`: where each of a list of words may take a discretionary
-//! hyphen, as the run's own paragraph end marks a set word
-//! ([`crate::engine::hyph`]): the patterns and exceptions of the language in
-//! force, `\lefthyphenmin`, `\righthyphenmin` and the `\lccode`s.
+//! `satex/hyphenate`: where words may take a discretionary hyphen, by the run's patterns and codes.
 
 use super::Facts;
 use crate::engine::linebreak::Tables;
 
-/// Per word the characters a hyphen may precede, each letter run a word of its
-/// own (a character of `\lccode` 0 ends one); anything unknown marks every gap.
 pub fn points(facts: &mut Facts, words: &[String]) -> Vec<Vec<u32>> {
     let tables = facts.patterns();
-    // unknown: every place some minimum allows
     let mins = facts.mins().unwrap_or((1, 1));
     words
         .iter()

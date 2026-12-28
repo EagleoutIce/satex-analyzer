@@ -1,6 +1,5 @@
-//! `scope --at`, `explain --at` and `slice --at` take `[FILE:]LINE[:COL]`
-//! the way `trace --from` does: a subfile by a trailing part of its path,
-//! with or without `.tex`.
+//! `scope --at`, `explain --at` and `slice --at` take `[FILE:]LINE[:COL]` the way `trace --from` does: a subfile by a
+//! trailing part of its path, with or without `.tex`.
 
 fn run(dir: &std::path::Path, args: &[&str]) -> Result<Vec<serde_json::Value>, String> {
     let out = crate::support::satex()
@@ -38,19 +37,14 @@ fn scope_at_a_position_in_a_subfile() {
         assert!(seen.contains(&"\\a") && seen.contains(&"\\c"), "{at}: {seen:?}");
         assert!(!seen.contains(&"\\late"), "{at}: {seen:?}");
     }
-    // Before the file defines `\c`, it is the format's accent.
     let rows = run(&dir, &["query", "scope", "--at", "child.tex:1:1"]).unwrap();
     let cedilla = rows.iter().find(|r| r["name"] == "\\c").expect("the format's");
     assert_eq!(cedilla["package"], "kernel", "{cedilla}");
-    // The main file still sees the child's definitions after the `\input`.
     let rows = run(&dir, &["query", "scope", "--at", "3:1"]).unwrap();
     assert!(names(&rows).contains(&"\\c"));
     assert!(run(&dir, &["query", "scope", "--at", "nowhere.tex:1:1"]).is_err());
 }
 
-/// A completion needs only a name's tag, shape and package, so a `lean` scope returns those: same names,
-/// order and lean parts as the full scope. Pins the slow `scope` request, which built every row's usage and
-/// documentation (5 s and 5 MB on the thesis example) for two fields.
 #[test]
 fn a_lean_scope_is_the_full_scope_cut_to_what_completion_shows() {
     use std::io::Write;
@@ -81,8 +75,6 @@ fn a_lean_scope_is_the_full_scope_cut_to_what_completion_shows() {
     }
 }
 
-/// A request answers as the same query with `-f` does: the settings are those of its document's
-/// folder, wherever it is asked from. Bug pinned: it read the settings of the working directory.
 #[test]
 fn a_request_is_run_under_the_settings_of_its_document() {
     use std::io::Write;
@@ -113,7 +105,6 @@ fn explain_and_slice_take_a_file_without_its_extension() {
     assert!(rows.is_ok(), "{rows:?}");
 }
 
-/// `satex lint` on a file whose line 1 is `Grüße \foo`, with `args` after it.
 fn lint_after_umlaut(tag: &str, args: &[&str]) -> String {
     let dir = crate::support::tmp_root().join(format!("satex-positions-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -128,14 +119,12 @@ fn lint_after_umlaut(tag: &str, args: &[&str]) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// The terminal view marks a finding's source under its column. pdfTeX counts bytes, so after `ü` the column
-/// is one past the named character. The renderer counted characters and put the carets under `oo`, not `\foo`.
+/// pdfTeX counts bytes, so after `ü` its column is one past the named character.
 #[test]
 fn the_text_view_marks_a_command_after_a_non_ascii_letter() {
     let text = lint_after_umlaut("caret", &[]);
     let lines: Vec<&str> = text.lines().collect();
-    // The other excerpts mark one letter: text before `\documentclass` is an error, and set in `\nullfont` it is
-    // missing (as in pdflatex's log).
+    // Text before `\documentclass` is an error, and set in `\nullfont` it is missing (as in pdflatex's log).
     let at = lines.windows(2).position(|l| l[0].ends_with("Grüße \\foo") && l[1].contains("^^^^"));
     let at = at.unwrap_or_else(|| panic!("{text}"));
     let (shown, marks) = (lines[at], lines[at + 1]);
@@ -143,8 +132,6 @@ fn the_text_view_marks_a_command_after_a_non_ascii_letter() {
     assert_eq!(column(marks, "^^^^"), column(shown, "\\foo"), "{text}");
 }
 
-/// GitHub annotations and SARIF (`columnKind: unicodeCodePoints`) count columns in characters, as editors do.
-/// Bug pinned: they carried pdfTeX's byte column, two past `\foo`.
 #[test]
 fn github_and_sarif_count_columns_in_characters() {
     let column = "Grüße ".chars().count() + 1;
@@ -157,10 +144,6 @@ fn github_and_sarif_count_columns_in_characters() {
     assert_eq!(region["startColumn"], column, "{sarif}");
 }
 
-/// GitHub annotations and SARIF paths are relative to the repository, whatever folder satex ran in and however
-/// `-f` spelled the document. `,` and `:` end a property of a GitHub command, and a SARIF path is a URI.
-/// Bug pinned: an included file's path was absolute, or relative to its own subfolder, and a name with a
-/// comma or a space went unescaped.
 #[test]
 fn github_and_sarif_name_files_from_the_repository() {
     let repo = crate::support::scratch_dir(crate::support::tmp_root().join("satex-report-paths"));
@@ -195,8 +178,6 @@ fn github_and_sarif_name_files_from_the_repository() {
     }
 }
 
-/// A query's name and its flags are checked before the document is read, as `--format` is.
-/// Bug pinned: `satex query nosuch` and `query options` without `--for` ran the whole analysis first.
 #[test]
 fn a_query_s_arguments_are_checked_before_the_document_is_read() {
     let missing = crate::support::tmp_root().join("no-such-document.tex");
@@ -214,12 +195,9 @@ fn a_query_s_arguments_are_checked_before_the_document_is_read() {
     }
 }
 
-/// A CSV or Markdown table names where each row stands, as the text table's `@ file:line:col` does.
-/// Bug pinned: both kept only the file, so a CSV named the file but not the line.
 #[test]
 fn csv_and_markdown_findings_carry_their_line_and_column() {
     let csv = lint_after_umlaut("csv", &["--format", "csv"]);
-    // `file,line,col` close the header; a quoted cell before them may hold commas.
     assert!(csv.lines().next().is_some_and(|h| h.ends_with(",file,line,col")), "{csv}");
     let foo = csv.lines().find(|l| l.contains("undefined-control-sequence")).unwrap_or_default();
     let row: Vec<&str> = foo.rsplit(',').take(2).collect();
@@ -229,11 +207,8 @@ fn csv_and_markdown_findings_carry_their_line_and_column() {
     assert!(markdown.lines().next().is_some_and(|h| h.contains("| file | line | col |")), "{markdown}");
 }
 
-/// A finding as every format must place it: file below the document's folder, line, column in
-/// code points, rule.
 type Place = (String, u64, u64, String);
 
-/// One project of two files with commands after non-ASCII letters, the second in a subfolder.
 fn non_ascii_project() -> std::path::PathBuf {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-places-every-format"));
     std::fs::create_dir_all(dir.join("sub")).unwrap();
@@ -243,10 +218,6 @@ fn non_ascii_project() -> std::path::PathBuf {
     dir
 }
 
-/// Every format and the LSP place a finding at one file, line, column and rule, in source order.
-/// Column units drifted (bytes in text, JSON, CSV, Markdown, compact and the TeX log; code points in GitHub
-/// and SARIF; UTF-16 in LSP), so one finding had three columns. The TeX log cut its line inside `\undefinedcmd`,
-/// and compact named `sub/part.tex` as `part.tex`, which no editor opens from the document's folder.
 #[test]
 fn every_format_places_a_finding_alike() {
     let dir = non_ascii_project();
@@ -260,8 +231,6 @@ fn every_format_places_a_finding_alike() {
             .unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     };
-    // Every format names the file under the test's own folder, however it spells the path before it
-    // (`C:\\…`, `/C:/…`, an 8.3 short name, `\\?\\`): what follows that folder is the file.
     let folder = format!("/{}/", dir.file_name().unwrap().to_str().unwrap());
     let rel = |p: &str| {
         let p = p.replace('\\', "/");
@@ -285,7 +254,6 @@ fn every_format_places_a_finding_alike() {
     let order = |p: &Place| (p.0 != "main.tex", p.1, p.2);
     sorted.sort_by_key(order);
     assert_eq!(wanted, sorted, "findings in source order");
-    // the command each undefined-name finding names stands at its column, counted in characters
     let undefined: Vec<&Place> = wanted.iter().filter(|p| p.3 == "undefined-control-sequence").collect();
     for name in ["\\foo", "\\qux", "\\quux", "\\baz", "\\zed"] {
         let hit = undefined.iter().find(|p| {
@@ -298,7 +266,6 @@ fn every_format_places_a_finding_alike() {
     let wanted_set = set(wanted.clone());
     let places =
         |p: &Vec<Place>| p.iter().map(|(f, l, c, _)| (f.clone(), *l, *c)).collect::<std::collections::BTreeSet<_>>();
-    // compact: `file:line:col: severity code message`
     let compact: Vec<Place> = lint("compact")
         .lines()
         .filter_map(|l| {
@@ -309,7 +276,6 @@ fn every_format_places_a_finding_alike() {
         })
         .collect();
     assert_eq!(compact, wanted, "compact");
-    // CSV and Markdown: the `file`, `line`, `col` and `code` columns
     let table = |rows: Vec<Vec<String>>| -> Vec<Place> {
         let head = &rows[0];
         let at = |k: &str| head.iter().position(|h| h == k).unwrap_or_else(|| panic!("{k} in {head:?}"));
@@ -340,7 +306,6 @@ fn every_format_places_a_finding_alike() {
         })
         .collect();
     assert_eq!(set(table(md_rows)), wanted_set, "markdown");
-    // GitHub: `file=…,line=…,col=…,title=⟨number⟩ ⟨code⟩`, the file from the repository (or folder)
     let github: std::collections::BTreeSet<_> = lint("github")
         .lines()
         .filter_map(|l| {
@@ -349,7 +314,6 @@ fn every_format_places_a_finding_alike() {
         })
         .collect();
     assert_eq!(github, wanted.iter().map(|p| (p.1, p.2)).collect(), "github");
-    // SARIF
     let sarif: serde_json::Value = serde_json::from_str(&lint("sarif")).unwrap();
     let sarif: std::collections::BTreeSet<_> = sarif["runs"][0]["results"]
         .as_array()
@@ -361,7 +325,6 @@ fn every_format_places_a_finding_alike() {
         })
         .collect();
     assert_eq!(sarif, wanted.iter().map(|p| (p.1, p.2)).collect(), "sarif");
-    // LSP: 0-based line, UTF-16 column, converted back to characters from the file
     let lsp: Vec<serde_json::Value> = serde_json::from_str(&lint("lsp")).unwrap();
     let mut from_lsp = Vec::new();
     for file in &lsp {
@@ -384,7 +347,6 @@ fn every_format_places_a_finding_alike() {
         }
     }
     assert_eq!(set(from_lsp), wanted_set, "lsp");
-    // the TeX log: an error's `l.⟨line⟩ ⟨read part⟩` ends where the finding stands
     let texlog = lint("texlog");
     let mut logged = Vec::new();
     for frame in texlog.split("\n)\n") {
@@ -398,7 +360,6 @@ fn every_format_places_a_finding_alike() {
         .filter(|r| r["severity"] == "error")
         .map(|r| (rel(r["path"].as_str().unwrap()), r["line"].as_u64().unwrap(), r["col"].as_u64().unwrap()));
     assert_eq!(logged.into_iter().collect::<std::collections::BTreeSet<_>>(), errors.collect(), "texlog\n{texlog}");
-    // the terminal view: `file:line:col` beside each finding
     let text = lint("text");
     let shown: std::collections::BTreeSet<(String, u64, u64)> = text
         .split_whitespace()
@@ -411,9 +372,6 @@ fn every_format_places_a_finding_alike() {
     assert_eq!(shown, places(&wanted), "text\n{text}");
 }
 
-/// TeX looks for an `\input` name in its run folder and the installation, never in the asking file's folder:
-/// `\input{zqpart}` in `sub/a.tex` is missing even with `sub/zqpart.tex` there. The miss is the same error
-/// a miss in the main file gives, at `sub/a.tex`, whatever folder satex runs from.
 #[test]
 fn a_missing_input_in_a_subfolder_file_is_an_error() {
     for beside in [false, true] {
@@ -451,9 +409,6 @@ fn a_missing_input_in_a_subfolder_file_is_an_error() {
     }
 }
 
-/// An error a package raises while the project's own class or package loads it stands at that load in the
-/// project's file, also on its last line, where the `[date]` look after `\RequirePackage{xcolor}` ends the input level.
-/// Bug pinned: the error then stood in latex.ltx, library code, and was dropped.
 #[test]
 fn an_error_of_a_package_the_project_loads_stands_at_the_load() {
     for (last, kind) in [(true, "cls"), (false, "cls"), (true, "sty"), (false, "sty")] {
@@ -484,9 +439,6 @@ fn an_error_of_a_package_the_project_loads_stands_at_the_load() {
     }
 }
 
-/// A file is read through a root only when that root's run reads it. A root that merely spells the file's
-/// name (in a comment, or `sub/intro` beside an `intro.tex`) took its place, and the file's own errors
-/// vanished behind 'read through its root'.
 #[test]
 fn a_root_that_does_not_read_a_file_does_not_stand_for_it() {
     type Case<'a> = (&'a str, &'a str, &'a [(&'a str, &'a str)]);
@@ -532,8 +484,6 @@ fn a_root_that_does_not_read_a_file_does_not_stand_for_it() {
     }
 }
 
-/// TeX raises 'Extra alignment tab' on reading the `&` with no template left, and its log line stops right after it
-/// (`l.11 a & b &`). The error stood one token early, on the space or letter before the `&`, in every alignment kind.
 #[test]
 fn an_extra_tab_stands_at_its_own_ampersand() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-extra-tab"));
@@ -554,7 +504,6 @@ fn an_extra_tab_stands_at_its_own_ampersand() {
         .filter(|r| r["message"].as_str().is_some_and(|m| m.contains("Extra alignment tab")))
         .map(|r| (r["line"].as_u64().unwrap(), r["col"].as_u64().unwrap()))
         .collect();
-    // the second `&` of each line, in characters
     let want: Vec<(u64, u64)> = body
         .lines()
         .enumerate()
@@ -567,10 +516,6 @@ fn an_extra_tab_stands_at_its_own_ampersand() {
     assert_eq!(extra, want, "{found:?}");
 }
 
-/// A file ending inside a macro's argument ends the call, and TeX drops what the argument read:
-/// `\verb|50%|` in a footnote comments out its `}`, the argument swallows `\end{document}`, and pdflatex stops
-/// without running it. Satex read the swallowed text again, ran `\end{document}`, wrote an `.aux` and reported
-/// errors in it, a file the author never wrote. The same holds for an `\input` chapter.
 #[test]
 fn a_file_ending_inside_an_argument_runs_none_of_it() {
     let note = "Note\\footnote{Use \\verb|50%| here.} and more text.\n";
@@ -608,7 +553,6 @@ fn a_file_ending_inside_an_argument_runs_none_of_it() {
     }
 }
 
-/// `satex lint` on `main.tex` in a fresh directory holding `files`, in `format`: the output text.
 fn lint_in(tag: &str, files: &[(&str, &str)], format: &str) -> String {
     let dir = crate::support::tmp_root().join(format!("satex-place-{tag}-{format}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -630,16 +574,12 @@ const BIB_DOC: &str = "\\documentclass{article}\n\\begin{document}\n\\cite{good,
 const BIB: &str = "@article{good,\n  author = {A},\n  title = {T},\n  journal = {J},\n  year = {2020}\n}\n\
                    @article{bad,\n  author = {B}\n  title = {X},\n  journal = {J},\n  year = {2021}\n}\n";
 
-/// A finding about a database stands in the database, where the tool gives up, in every
-/// output format, and the citation that needs it is the related place. Pins the finding at the
-/// `\cite` line with the database's line only in the message (and two different numbers there).
 #[test]
 fn a_database_finding_stands_in_the_bib_file_in_every_format() {
     if !crate::support::installed() {
         return;
     }
     let files = [("main.tex", BIB_DOC), ("r.bib", BIB)];
-    // the title line: BibTeX expects the comma there, after the author's value
     let gives_up = 9;
     let json: Vec<serde_json::Value> = serde_json::from_str(&lint_in("bib", &files, "json")).unwrap();
     let found = json.iter().find(|r| r["code"] == "malformed-bibliography-entry").expect("a finding");
@@ -675,9 +615,6 @@ fn a_database_finding_stands_in_the_bib_file_in_every_format() {
     assert!(text.contains(&format!("r.bib:{gives_up}")), "{text}");
 }
 
-/// An error raised by tokens stored earlier and run later stands where TeX stops, and the
-/// place the tokens were written is related, for every package error that quotes user text, with no
-/// package named. Pins the key's origin missing when `\PackageError` quotes a stored `\keys`.
 #[test]
 fn an_error_quoting_stored_text_names_where_it_was_written() {
     if !crate::support::installed() {
@@ -691,9 +628,6 @@ fn an_error_quoting_stored_text_names_where_it_was_written() {
     assert!(lines.contains(&3) && !lines.contains(&5), "{found}");
 }
 
-/// TeX may stop far below the line to mend: where a list's text left vertical mode, where a key's text was
-/// given, where a stored text stands that runs at the end. Such a line is related to the error.
-/// Bug pinned: the errors named only the place TeX stops at.
 #[test]
 fn an_error_names_the_line_that_led_to_it() {
     if !crate::support::installed() {
@@ -726,7 +660,6 @@ fn an_error_names_the_line_that_led_to_it() {
         ),
     ];
     for (name, preamble, body, says, line, cause) in rows {
-        // a small TeX Live lacks it
         if preamble.contains("pgfplots") && !crate::support::installed_file_has("pgfplots.sty", "") {
             continue;
         }
@@ -741,10 +674,6 @@ fn an_error_names_the_line_that_led_to_it() {
     }
 }
 
-/// Every command places a token at the column the editor shows, also where its text output is not the
-/// generic table. `explain`'s header, `tokens` and `query typeset` printed the engine's byte column after
-/// non-ASCII letters (pdfTeX reads bytes), while their JSON and `query definitions` gave code points: one
-/// macro had two columns.
 #[test]
 fn every_command_counts_columns_alike() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-columns-every-command"));
@@ -773,15 +702,12 @@ fn every_command_counts_columns_alike() {
         [format!("1:{defined}"), format!("1:{used}")],
         "{tokens}"
     );
-    // a paragraph's row is where it ends: the same place in text and JSON
     let typeset = run(&["query", "typeset"]);
     for r in json(&["query", "typeset", "--format", "json"]).iter().filter(|r| r["kind"] == "paragraph") {
         assert!(typeset.lines().any(|l| l.starts_with(&format!("{}:{}  ", r["line"], r["col"]))), "{r} in {typeset}");
     }
 }
 
-/// A call is shown as one writes it. Bug pinned: `\\x[c]{2}`, the second argument's place read as the
-/// text `2`.
 #[test]
 fn an_optional_arguments_call_shows_no_bare_argument_number() {
     let dir = crate::support::tmp_root().join(format!("satex-options-shape-{}", std::process::id()));

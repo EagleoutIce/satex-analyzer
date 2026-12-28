@@ -1,9 +1,6 @@
-//! The fast concrete path: TeX's gullet where nothing is unknown and nobody observes.
-//!
-//! A handler peeks at the tokens it needs, checks they are all concrete, then commits.
-//! Declining changes nothing: the full machine takes the same token. Inside a fast region
-//! TeX is exact (tex.web §§ 389-399), so budgets and [`Machine::fast_loop`] bound it instead
-//! of the full machine's termination heuristics. `fast: false` turns it off.
+//! The fast concrete path for TeX's gullet. Declining changes nothing, as the full machine takes
+//! the same token. TeX is exact here (tex.web §§ 389-399), so budgets bound it instead of
+//! termination heuristics. `fast: false` turns it off.
 
 use super::{Frame, Machine, Runaway, SHARED_ARGUMENT};
 use crate::engine::env::NodeId;
@@ -11,8 +8,6 @@ use crate::engine::tex::{Catcode, MacroDef, ParamItem, Span, Sym, Tok, Token};
 use std::rc::Rc;
 
 impl Machine<'_> {
-    /// Expands the macro `m`, called as `sym` at `span` with the call vertex `node`, if its
-    /// arguments lie whole and concrete in the token list on top. `false`: nothing was read.
     pub(super) fn expand_concrete(&mut self, sym: Sym, m: &Rc<MacroDef>, span: Span, node: NodeId) -> bool {
         let text = &m.parameter_text;
         let observed =
@@ -25,14 +20,11 @@ impl Machine<'_> {
         if m.arg_spec.is_some() || text.brace_end || self.cell_base.is_some() || !self.cds.is_empty() {
             return false;
         }
-        // `\@ifl@aded` and `\@expandtwoargs` are noted by name ([`Machine::note_repeated_load`]),
-        // an argument between `<` and `>` is typed ([`crate::analysis::observe::between_angles`]).
         let angle = |i: &ParamItem| matches!(i, ParamItem::Lit(Tok::Chr('<', Catcode::Other)));
         if text.items.iter().any(angle) || matches!(self.name(sym), "@ifl@aded" | "@expandtwoargs" | "@nameuse") {
             return false;
         }
         self.end_used_up_lists();
-        // A record that ends here ends before the arguments are read ([`Machine::take_token`]).
         if self.call_rec_ends() {
             return false;
         }
@@ -41,8 +33,7 @@ impl Machine<'_> {
         let (toks, from) = (toks.clone(), *pos);
         let rest = &toks[from..];
         let Some((arguments, read)) = matched(text.items.as_slice(), rest) else { return false };
-        // tex.web §§ 336, 392: an `\outer` macro and, in a call that is not `\long`, `\par`
-        // end the scan. Text satex made itself stands for more than its token.
+        // tex.web §§ 336, 392. Text satex made itself stands for more than its token.
         let concrete = |t: &Token| match t.tok {
             Tok::Cs(s) => {
                 let outer = matches!(self.env.peek(s.0).map(|b| &b.meaning), Some(crate::engine::tex::Meaning::Macro(d)) if d.outer);
@@ -65,7 +56,8 @@ impl Machine<'_> {
         if shared || len > self.cfg.limits.expansion_tokens.saturating_add(handed.saturating_mul(params)) {
             return false;
         }
-        // The same bodies again with nothing read: TeX would loop forever. The full machine cuts it.
+        // The same bodies again with nothing read: TeX would loop forever. The full machine cuts
+        // it.
         let progress = self.loop_progress();
         if self.fast_loop.round(m.replacement_text.place(), progress, read) > self.limits.site_expansions {
             return false;
@@ -85,7 +77,6 @@ impl Machine<'_> {
                 body.into()
             }
         };
-        // Committed: what reading the arguments token by token leaves ([`Machine::read`]).
         if let Some(Frame::Tokens { pos, .. }) = self.input.last_mut() {
             *pos += read;
         }
@@ -109,13 +100,9 @@ impl Machine<'_> {
     }
 }
 
-/// A call's arguments, at most nine (tex.web § 476): no allocation per call.
 pub(super) type Arguments<'t> = smallvec::SmallVec<[&'t [Token]; 9]>;
 
-/// The arguments `items` match at the start of `rest` and how many tokens they take
-/// (tex.web §§ 391-399), `None` where `rest` ends first or does not match: an undelimited
-/// parameter takes one token or group after spaces, a delimited one the text up to its
-/// delimiter outside braces, and a group that is the whole argument loses its braces.
+/// tex.web §§ 391-399, 476.
 pub(super) fn matched<'t>(items: &[ParamItem], rest: &'t [Token]) -> Option<(Arguments<'t>, usize)> {
     let group_end = |from: usize| {
         let mut depth = 0usize;
@@ -199,7 +186,6 @@ mod tests {
         text.chars().map(|c| Token::new(Tok::Chr(c, cat(c)), Span::default())).collect()
     }
 
-    /// `#` followed by a digit is that parameter, anything else a literal.
     fn items(text: &str) -> Vec<ParamItem> {
         let (toks, mut out, mut i) = (tokens(text), Vec::new(), 0);
         while i < toks.len() {
@@ -223,11 +209,6 @@ mod tests {
         arguments.iter().map(text).collect()
     }
 
-    /// The fast path binds arguments by TeX's rules (tex.web §§ 391-399): spaces before
-    /// an undelimited argument go, a group loses its braces, a delimiter inside braces is no
-    /// delimiter, a delimited argument that is one group loses its braces, one that only starts
-    /// with a group keeps them, and text ending early is left to the full machine. Pins a fast
-    /// path binding other text than the full machine would.
     #[test]
     fn arguments_are_bound_as_tex_binds_them() {
         let bound = |params: &str, input: &str| {

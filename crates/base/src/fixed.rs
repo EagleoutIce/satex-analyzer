@@ -1,7 +1,6 @@
 //! Hash collections with fixed keys: iteration order is the same every run. With the std's
 //! random keys, about one run in eight took other paths.
 
-/// Hashes names for the interner: fast, as the table is never iterated.
 #[derive(Default, Clone, Copy)]
 pub struct NameHash;
 
@@ -53,28 +52,20 @@ impl std::hash::Hasher for NameHasher {
 pub type Hasher = NameHash;
 pub type HashMap<K, V> = std::collections::HashMap<K, V, Hasher>;
 pub type HashSet<K> = std::collections::HashSet<K, Hasher>;
-/// For tables only looked up, or iterated sorted before use: a fast hash will do.
+/// Only for tables looked up or sorted before iterating.
 pub type LookupMap<K, V> = std::collections::HashMap<K, V, NameHash>;
 pub type LookupSet<K> = std::collections::HashSet<K, NameHash>;
-/// A map a clone shares: one place to pick the pointer kind.
 pub type SharedMap<K, V> = rpds::HashTrieMap<K, V, archery::RcK, NameHash>;
 
-/// A map a clone shares, for per-site tables. A plain hash table in front takes the
-/// writes. When it is full, or a checkpoint copies the map ([`HotMap::settle`]), it is
-/// frozen into a shared layer. Layers of like size merge ([`SPREAD`]), so few stand and an entry
-/// needs no node of its own (a trie allocated one per entry).
-/// A clone copies the front table and a pointer per layer. Newer layers win.
+/// A map that clones share, for per-site tables. Writes go to a front table, which freezes into a shared layer when
+/// full or settled. Layers of similar size merge ([`SPREAD`]). Newer layers win.
 pub struct HotMap<K, V> {
     layers: Vec<std::rc::Rc<LookupMap<K, V>>>,
     hot: LookupMap<K, V>,
-    /// The bottom layers whose entries [`HotMap::renew`] made and nothing wrote since.
     renewed: usize,
 }
 
-/// Entries [`HotMap::hot`] holds before they are frozen into a layer.
 const HOT: usize = 1 << 16;
-/// How many times larger a layer is than the one frozen on it. A lookup asks every layer, so most
-/// are worth merging: with 2 the lookups of a thesis' pass took 8 % of it.
 const SPREAD: usize = 8;
 
 impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
@@ -82,12 +73,10 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
         self.hot.get(key).or_else(|| self.layers.iter().rev().find_map(|l| l.get(key)))
     }
 
-    /// The entry, moved to the front table: the next lookup is one probe.
     pub fn get_mut(&mut self, key: &K) -> Option<&mut V> {
         if self.hot.len() >= HOT {
             self.settle();
         }
-        // One probe where the entry is in front already.
         match self.hot.entry(key.clone()) {
             std::collections::hash_map::Entry::Occupied(e) => Some(e.into_mut()),
             std::collections::hash_map::Entry::Vacant(e) => {
@@ -96,12 +85,10 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
         }
     }
 
-    /// The entry, made by `make` where the map has none.
     pub fn get_or_insert_with(&mut self, key: &K, make: impl FnOnce() -> V) -> &mut V {
         if self.hot.len() >= HOT {
             self.settle();
         }
-        // One probe of the front table.
         match self.hot.entry(key.clone()) {
             std::collections::hash_map::Entry::Occupied(e) => e.into_mut(),
             std::collections::hash_map::Entry::Vacant(e) => {
@@ -114,7 +101,6 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
         self.insert_get(key, value);
     }
 
-    /// [`HotMap::insert_mut`], giving the entry: one probe.
     pub fn insert_get(&mut self, key: K, value: V) -> &mut V {
         if self.hot.len() >= HOT {
             self.settle();
@@ -128,7 +114,6 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
         }
     }
 
-    /// Rare (an edit moves vertices): a layer that holds the key is copied if shared.
     pub fn remove(&mut self, key: &K) {
         self.hot.remove(key);
         for layer in &mut self.layers {
@@ -142,7 +127,6 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
         self.get(key).is_some()
     }
 
-    /// The keys whose entries differ from `other`'s. Bottom layers both share are not read.
     pub fn differing(&self, other: &Self) -> Vec<K>
     where
         V: PartialEq,
@@ -155,13 +139,11 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
         keys(self).union(&keys(other)).cloned().collect()
     }
 
-    /// Freezes the front table into a layer and merges layers of like size.
     pub fn settle(&mut self) {
         if self.hot.is_empty() {
             return;
         }
         let full = std::mem::take(&mut self.hot);
-        // Sized as the last: a full table fills again, and growing it moves every entry.
         self.hot.reserve(full.len());
         self.layers.push(std::rc::Rc::new(full));
         while let [.., older, newer] = self.layers.as_slice()
@@ -181,8 +163,7 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
         }
     }
 
-    /// Every entry becomes `f` of it. Always called with the same `f`; only entries written
-    /// since the last call are looked at.
+    /// Always pass the same `f`: only entries written since the last call are visited.
     pub fn renew(&mut self, f: impl Fn(&mut V)) {
         let mut written: LookupMap<K, V> = Default::default();
         for layer in self.layers.drain(self.renewed..) {
@@ -206,7 +187,6 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
         self.iter().count()
     }
 
-    /// Every entry once, newest first, in no fixed order.
     pub fn iter(&self) -> impl Iterator<Item = (&K, &V)> {
         let tables = std::iter::once(&self.hot).chain(self.layers.iter().rev().map(|l| &**l));
         tables.enumerate().flat_map(move |(i, table)| {
@@ -220,7 +200,6 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone> HotMap<K, V> {
 
 impl<K: Eq + std::hash::Hash + Clone, V: Clone> Clone for HotMap<K, V> {
     fn clone(&self) -> Self {
-        // An empty front table keeps the room [`HotMap::settle`] gave it; a copy needs none.
         let hot = if self.hot.is_empty() { LookupMap::default() } else { self.hot.clone() };
         HotMap { layers: self.layers.clone(), hot, renewed: self.renewed }
     }
@@ -252,15 +231,13 @@ impl<K: Eq + std::hash::Hash + Clone, V: Clone + PartialEq> PartialEq for HotMap
 impl<K: Eq + std::hash::Hash + Clone + serde::Serialize + 'static, V: Clone + serde::Serialize + 'static>
     serde::Serialize for HotMap<K, V>
 {
-    /// Sorted by key hash: one content, one encoding, whatever its layers (cache files are
-    /// compared by bytes). Among run states ([`shared::states`]) the layers are shared.
+    /// Sorted by key hash, as cache files are compared by bytes and layers must not change them.
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use std::hash::BuildHasher;
         if shared::states() {
             return (shared::all::Of(&self.layers), &self.hot).serialize(s);
         }
         let mut all: Vec<(u64, &K, &V)> = match (self.layers.as_slice(), self.hot.is_empty()) {
-            // One table: no entry is shadowed.
             ([], _) => self.hot.iter().map(|(k, v)| (Hasher::default().hash_one(k), k, v)).collect(),
             ([one], true) => one.iter().map(|(k, v)| (Hasher::default().hash_one(k), k, v)).collect(),
             _ => self.iter().map(|(k, v)| (Hasher::default().hash_one(k), k, v)).collect(),
@@ -290,9 +267,6 @@ impl<
 mod hot_map_tests {
     use super::HotMap;
 
-    /// The layered map reads as a plain map through any mix of inserts, updates, removes,
-    /// settles and clones. A clone taken earlier keeps what it had. Pins the layers that
-    /// replaced the trie.
     #[test]
     fn layers_read_as_one_map() {
         let mut map: HotMap<u32, u32> = HotMap::default();
@@ -333,10 +307,6 @@ mod hot_map_tests {
         }
     }
 
-    /// Renews a map in place: every entry is renewed whichever layer holds it, and a clone
-    /// taken before keeps its own. Entries that stood since the last call are skipped: a
-    /// package load's end looked at every call site of the run, so a preamble cost the
-    /// square of its loads.
     #[test]
     fn renewing_reaches_every_entry_and_looks_only_at_new_ones() {
         let mut map: HotMap<u32, u32> = HotMap::default();
@@ -351,7 +321,6 @@ mod hot_map_tests {
         };
         let (old, new) = (1_000u32, 10u32);
         for round in 0..20u32 {
-            // some written again, some new, one removed, a layer frozen in between
             (0..old).step_by(1 + round as usize).for_each(|k| map.insert_mut(k, k * 10 + 1));
             map.settle();
             *map.get_mut(&0).expect("inserted") += 2;
@@ -368,8 +337,6 @@ mod hot_map_tests {
         }
     }
 
-    /// `insert_get` is `insert_mut` that hands back the entry, in front or in a layer, so a
-    /// site table reads the site it just wrote in one probe. Pins that one-probe insert.
     #[test]
     fn insert_get_gives_the_entry_it_wrote() {
         let mut map: HotMap<u32, u32> = HotMap::default();
@@ -382,9 +349,6 @@ mod hot_map_tests {
         assert_eq!((map.get(&1), map.size()), (Some(&31), 1));
     }
 
-    /// A filled front table is frozen and a new one made at its size, so a new site per token
-    /// never grows it by doubling. A copy takes none of that room. Pins the per-site cost
-    /// of the run loop.
     #[test]
     fn settled_room_stays_with_the_map() {
         let mut map: HotMap<u32, u32> = HotMap::default();
@@ -399,8 +363,6 @@ mod hot_map_tests {
 
 #[cfg(test)]
 mod chunked_tests {
-    /// Chunks past the first are made whole: doubling would copy each element about twice.
-    /// A small list stays small.
     #[test]
     fn later_chunks_are_made_whole() {
         const CHUNK: usize = super::Chunked::<u64>::CHUNK;
@@ -413,7 +375,6 @@ mod chunked_tests {
     }
 }
 
-/// A mutex whose clone holds a copy of its value: an [`crate::analysis::machine::Analysis`] is cloned whole.
 #[derive(Default, Debug)]
 pub struct Mutex<T>(pub std::sync::Mutex<T>);
 
@@ -423,14 +384,12 @@ impl<T: Clone> Clone for Mutex<T> {
     }
 }
 
-/// A vector whose copies share chunks until one is written: a checkpoint copies the
-/// bindings of every name.
+/// Copies share chunks until one is written, as a checkpoint copies every binding.
 #[derive(Clone, Debug)]
 pub struct Chunked<T>(Vec<std::rc::Rc<Vec<T>>>, usize, std::marker::PhantomData<T>);
 
 impl<T> Chunked<T> {
-    /// Elements in a chunk: about [`CHUNK_BYTES`]. The first write after a copy copies the chunk,
-    /// so writes far apart (a binding here and there) must not each copy a thousand neighbours.
+    /// Small on purpose: the first write after a copy copies the whole chunk.
     pub const CHUNK: usize = {
         let size = if std::mem::size_of::<T>() == 0 { 1 } else { std::mem::size_of::<T>() };
         let n = (CHUNK_BYTES / size).next_power_of_two();
@@ -442,30 +401,24 @@ thread_local! {
     static COPIED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// Bytes this thread copied so far because a copy of the whole still held them: what the copies cost past their own making.
-/// Modulo the word size: take two readings' `wrapping_sub`.
 pub fn copied() -> usize {
     COPIED.get()
 }
 
-/// Counts a list of `n` about to be written, if something else holds it ([`copied`]).
 fn count_shared<L, T>(list: &std::rc::Rc<L>, n: usize) {
     if std::rc::Rc::strong_count(list) > 1 {
-        // Wraps: a playground run copies past 32 bits, and only differences are read.
+        // Wraps, so only differences of two readings mean anything.
         COPIED.set(COPIED.get().wrapping_add(n * std::mem::size_of::<T>()));
     }
 }
 
-/// The chunk to write, its own.
 fn own<T: Clone>(chunk: &mut std::rc::Rc<Vec<T>>) -> &mut Vec<T> {
     count_shared::<_, T>(chunk, chunk.len());
     std::rc::Rc::make_mut(chunk)
 }
 
-/// What a chunk of a [`Chunked`] takes at least.
 const CHUNK_BYTES: usize = 4096;
 
-/// Stored with its chunks shared ([`shared::all`]).
 impl<T: 'static> Chunked<T> {
     fn shared<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error>
     where
@@ -495,10 +448,8 @@ impl<'de, T: serde::Deserialize<'de> + 'static> serde::Deserialize<'de> for Chun
     }
 }
 
-/// A `&'static str` field serde does not take for borrowed.
 pub type Str = &'static str;
 
-/// Serde for a `&'static str`: read back interned ([`crate::util::leak`]).
 pub mod leaked {
     pub fn serialize<S: serde::Serializer>(t: &&'static str, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(t)
@@ -509,7 +460,6 @@ pub mod leaked {
     }
 }
 
-/// [`leaked`] for an optional pair that begins with one.
 pub mod leaked_first {
     pub fn serialize<S: serde::Serializer, K: serde::Serialize>(
         v: &Option<(super::Str, K)>,
@@ -525,7 +475,6 @@ pub mod leaked_first {
     }
 }
 
-/// `items` as a sequence of known length (postcard needs it): a filtering iterator has none.
 pub fn seq<S: serde::Serializer, T: serde::Serialize>(
     items: impl IntoIterator<Item = T>,
     s: S,
@@ -533,7 +482,6 @@ pub fn seq<S: serde::Serializer, T: serde::Serialize>(
     s.collect_seq(items.into_iter().collect::<Vec<_>>())
 }
 
-/// [`leaked`] for a map whose keys are pairs that begin with one.
 pub mod leaked_map {
     use serde::{Deserialize, Serialize};
     pub fn serialize<S: serde::Serializer, K: Serialize, V: Serialize>(
@@ -555,7 +503,6 @@ pub mod leaked_map {
     }
 }
 
-/// [`leaked`] for pairs that end in one.
 pub mod leaked_pairs {
     pub fn serialize<S: serde::Serializer, K: serde::Serialize>(
         v: &[(K, super::Str)],
@@ -571,7 +518,6 @@ pub mod leaked_pairs {
     }
 }
 
-/// Serde for an optional date and time: nanoseconds since 1970 and the offset in seconds.
 pub mod datetime {
     type Raw = Option<(i128, i32)>;
     pub fn serialize<S: serde::Serializer>(t: &Option<time::OffsetDateTime>, s: S) -> Result<S::Ok, S::Error> {
@@ -589,7 +535,6 @@ pub mod datetime {
     }
 }
 
-/// Serde through JSON text, for a type that needs a self-describing format.
 pub mod json {
     pub fn serialize<S: serde::Serializer, T: serde::Serialize>(t: &T, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_str(&serde_json::to_string(t).map_err(serde::ser::Error::custom)?)
@@ -600,8 +545,6 @@ pub mod json {
     }
 }
 
-/// Serde for an `Rc` inside [`shared::with`]: a later copy of the pointer is written as its
-/// index. Outside, the value as serde writes it.
 pub mod shared {
     use serde::de::DeserializeOwned;
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -609,32 +552,26 @@ pub mod shared {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
-    /// A pointer the table numbered. Held on writing too: no later one takes its address.
     #[derive(Clone)]
     pub enum Kept {
         Rc(Rc<dyn Any>),
     }
 
-    /// A pointer a table shares.
     pub trait Ptr: Clone {
         fn addr(&self) -> usize;
         fn keep(&self) -> Kept;
         fn kept(k: &Kept) -> Option<Self>;
-        /// How many hold what `k` keeps, a pointer of this type, besides it.
         fn others(k: &Kept) -> usize;
     }
 
-    /// How what a pointer points to is written.
     pub trait Put: Ptr {
         fn put<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error>;
     }
 
-    /// How a pointer is made from what is read for it.
     pub trait Take<'de>: Ptr {
         fn take<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error>;
     }
 
-    /// How a shared list of these is written: one by one, where the type knows no better.
     pub trait Listed: Serialize + DeserializeOwned + 'static {
         fn write<S: Serializer>(list: &[Self], s: S) -> Result<S::Ok, S::Error> {
             list.serialize(s)
@@ -644,7 +581,6 @@ pub mod shared {
         }
     }
 
-    /// What another crate lists in pairs with a count, or as lists of its own: it cannot say [`Listed`] of a tuple or a `Vec`.
     pub trait Counted: Serialize + DeserializeOwned + 'static {}
     impl<T: Counted> Listed for (T, u32) {}
     pub trait InLists: Serialize + DeserializeOwned + 'static {}
@@ -715,36 +651,25 @@ pub mod shared {
 
     #[derive(Default)]
     struct Table {
-        /// The pointers written, by address (turned: its low bits are an alignment's zeros).
         ids: super::LookupMap<usize, u32>,
-        /// The pointers written or read, by number.
         all: Vec<Kept>,
-        /// Per number written: [`Ptr::others`] of its type.
         others: Vec<fn(&Kept) -> usize>,
-        /// The last list of names written.
         names: Option<Box<dyn Any>>,
-        /// The last interner read ([`read_last`]).
         read: Option<Box<dyn Any>>,
         states: bool,
-        /// Per number written: whether something in it was written otherwise than it stands ([`moved`]).
         moved: Vec<bool>,
-        /// What an earlier writing met: pointers it wrote as they stand are kept, not written ([`rewritten`]).
         held: Option<Rc<Table>>,
-        /// What the rewritings before read back ([`rewritten_after`]).
         done: Option<Rc<Done>>,
     }
 
-    /// Each pointer [`rewritten_after`] wrote and what it was read back as. A later value that holds the pointer
-    /// still takes the same one, neither read nor written.
+    /// A later value holding the same pointer gets the same one back.
     #[derive(Default)]
     pub struct Done {
         ids: super::LookupMap<usize, u32>,
         all: Vec<Pair>,
-        /// How many there were when the ones nobody else holds last went ([`Done::sweep`]).
         swept: usize,
     }
 
-    /// A pointer written, what it was read back as where something in it moved, and [`Ptr::others`] of its type.
     type Pair = (Kept, Option<Kept>, fn(&Kept) -> usize);
 
     impl Done {
@@ -752,7 +677,6 @@ pub mod shared {
             self.ids.get(&addr).map(|&i| (i, self.all[i as usize].1.is_some()))
         }
 
-        /// Drops the pointers no value holds any more, once there are twice as many as were left the last time.
         fn sweep(&mut self) {
             if self.all.len() <= 2 * self.swept {
                 return;
@@ -771,7 +695,6 @@ pub mod shared {
     }
 
     impl Table {
-        /// The number of the pointer at `at`, if it was written with nothing moved.
         fn whole(&self, at: usize) -> Option<u32> {
             self.ids.get(&at).copied().filter(|&id| !self.moved[id as usize])
         }
@@ -779,53 +702,42 @@ pub mod shared {
 
     thread_local! {
         static TABLE: RefCell<Option<Table>> = const { RefCell::new(None) };
-        /// How often a writer called [`moved`].
         static MOVES: Cell<u64> = const { Cell::new(0) };
-        /// How many places were written otherwise than they stand ([`places`]).
         static PLACES: Cell<u64> = const { Cell::new(0) };
     }
 
-    /// `f` with `table`, and the table after it.
     fn within<R>(table: Table, f: impl FnOnce() -> R) -> (R, Table) {
         let (result, table) = crate::util::slot::within(&TABLE, Some(table), f);
         (result, table.unwrap_or_default())
     }
 
-    /// `f` with a table of its own.
     pub fn with<R>(f: impl FnOnce() -> R) -> R {
         within(Table::default(), f).0
     }
 
-    /// Said by a writer that puts something else for a value than it is (a vertex renumbered).
+    /// A writer must call this when it writes something else for a value than it is.
     pub fn moved() {
         PLACES.set(PLACES.get() + 1);
         holds_moved();
     }
 
-    /// Said where a pointer to what moved is written again.
     fn holds_moved() {
         MOVES.set(MOVES.get() + 1);
     }
 
-    /// How often this thread said [`moved`].
     pub fn places() -> u64 {
         PLACES.get()
     }
 
-    /// `v` as its writers put it ([`moved`]), read back. A pointer to what none of them changed
-    /// is read back as the same pointer: the copy shares it with `v` as a clone would, and only
-    /// the rest is held twice. `None` where a writer fails.
+    /// A pointer to what no writer changed reads back as the same pointer. `None` if a writer fails.
     pub fn rewritten<T: Serialize + DeserializeOwned>(v: &T) -> Option<T> {
         rewritten_after(v, &mut Done::default())
     }
 
-    /// [`rewritten`] where `done` holds what the same writers put for the values before: only what those did not hold
-    /// is written.
     pub fn rewritten_after<T: Serialize + DeserializeOwned>(v: &T, done: &mut Done) -> Option<T> {
         done.sweep();
         let before = Rc::new(std::mem::take(done));
         let states = |held| Table { states: true, held, done: Some(before.clone()), ..Table::default() };
-        // Written once for what moves alone, no bytes kept.
         let size = postcard::ser_flavors::Size::default();
         let (met, mut first) = within(states(None), || postcard::serialize_with_flavor(v, size));
         met.ok()?;
@@ -837,7 +749,6 @@ pub mod shared {
         let back = back?;
         (written.done, read.done) = (None, None);
         *done = Rc::into_inner(before).expect("held by the tables alone");
-        // Read in the order written. The other pointers were kept.
         let whole =
             first.ids.iter().filter(|(_, id)| !first.moved[**id as usize]).map(|(at, id)| (at, id, &*first, None));
         let moved = written.ids.iter().map(|(at, id)| (at, id, &written, Some(&read)));
@@ -849,24 +760,19 @@ pub mod shared {
         Some(back)
     }
 
-    /// [`with`] for whole run states: chunked lists and layered maps are written as chunks and
-    /// layers, so states that share them write them once. The bytes then depend on how each
-    /// was built.
+    /// Shared chunks and layers are written once, so the bytes depend on how each state was built.
     pub fn with_states<R>(f: impl FnOnce() -> R) -> R {
         within(Table { states: true, ..Table::default() }, f).0
     }
 
-    /// Whether pointers are written once ([`with`]).
     pub fn shares() -> bool {
         TABLE.with_borrow(Option::is_some)
     }
 
-    /// Whether this is inside [`with_states`].
     pub fn states() -> bool {
         TABLE.with_borrow(|t| t.as_ref().is_some_and(|t| t.states))
     }
 
-    /// What a pointer points to, written by [`Put`] and read by [`Take`].
     struct Inner<P>(P);
 
     impl<P: Put> Serialize for Inner<&P> {
@@ -893,13 +799,11 @@ pub mod shared {
     enum In<T> {
         New(T),
         Seen(u32),
-        /// The number [`Table::held`] gives it. Only between two steps of [`rewritten`], never stored.
+        /// Valid only between two steps of [`rewritten`], never store it.
         Held(u32),
-        /// As `Held`, by its number in [`Table::done`].
         Done(u32),
     }
 
-    /// The last list of names written here, which `names` then replaces. None outside a table and for the first.
     pub fn last_names<N: Clone + 'static>(names: &N) -> Option<N> {
         TABLE.with_borrow_mut(|t| {
             let last = t.as_mut()?.names.replace(Box::new(names.clone()))?;
@@ -907,12 +811,10 @@ pub mod shared {
         })
     }
 
-    /// What [`read_last`] kept in this table last, if it is a `T`. None outside a table.
     pub fn last_read<T: Clone + 'static>() -> Option<T> {
         TABLE.with_borrow(|t| t.as_ref()?.read.as_ref()?.downcast_ref().cloned())
     }
 
-    /// Keeps `value` for [`last_read`].
     pub fn read_last<T: 'static>(value: T) {
         TABLE.with_borrow_mut(|t| t.as_mut().map(|t| t.read = Some(Box::new(value))));
     }
@@ -930,7 +832,6 @@ pub mod shared {
                 match (t.held.as_ref().and_then(|h| h.whole(at)), t.ids.get(&at)) {
                     (Some(id), _) => Some(Out::<Inner<&P>>::Held(id)),
                     (None, Some(&id)) => {
-                        // What holds it again holds what moved in it.
                         if t.moved[id as usize] {
                             holds_moved();
                         }
@@ -946,7 +847,6 @@ pub mod shared {
             Some(None) => {
                 let before = MOVES.get();
                 let out = Out::New(Inner(p)).serialize(s)?;
-                // Numbered once written: what it holds is numbered first, as on reading.
                 TABLE.with_borrow_mut(|t| {
                     let t = t.as_mut().expect("the table it was not found in");
                     t.ids.insert(at, t.all.len() as u32);
@@ -982,7 +882,6 @@ pub mod shared {
         }
     }
 
-    /// A pointer as [`shared`](self) stores it, for use inside other types.
     struct Item<P>(P);
 
     impl<P: Put> Serialize for Item<&P> {
@@ -997,7 +896,6 @@ pub mod shared {
         }
     }
 
-    /// [`shared`](self) for an optional one.
     pub mod opt {
         use super::{Item, Put, Take};
         use serde::{Deserialize, Serialize};
@@ -1011,12 +909,10 @@ pub mod shared {
         }
     }
 
-    /// [`shared`](self) for each of a list.
     pub mod all {
         use super::{Item, Put, Take};
         use serde::{Deserialize, Serialize};
 
-        /// A list to write so.
         pub struct Of<'a, P>(pub &'a [P]);
 
         impl<P: Put> Serialize for Of<'_, P> {
@@ -1025,7 +921,6 @@ pub mod shared {
             }
         }
 
-        /// A list read so.
         pub struct Read<P>(pub Vec<P>);
 
         impl<'de, P: Take<'de>> Deserialize<'de> for Read<P> {
@@ -1043,7 +938,6 @@ pub mod shared {
         }
     }
 
-    /// Serde for what only run states keep ([`with_states`]): its default elsewhere.
     pub mod in_states {
         use serde::{Deserialize, Serialize};
 
@@ -1058,7 +952,6 @@ pub mod shared {
         }
     }
 
-    /// [`all`] for the lists a map holds.
     pub mod lists {
         use super::{Put, Take, all};
         use serde::{Deserialize, Serialize};
@@ -1080,7 +973,6 @@ pub mod shared {
     }
 }
 
-/// Serde for arrays longer than serde's 32.
 pub mod array {
     pub fn serialize<S: serde::Serializer, T: serde::Serialize, const N: usize>(
         a: &[T; N],
@@ -1103,12 +995,10 @@ impl<T> Default for Chunked<T> {
 }
 
 impl<T: Clone> Chunked<T> {
-    /// Whether `other` holds the very same chunk number `chunk`.
     pub fn shares_chunk(&self, other: &Self, chunk: usize) -> bool {
         std::rc::Rc::ptr_eq(&self.0[chunk], &other.0[chunk])
     }
 
-    /// `n` times `value`.
     pub fn filled(n: usize, value: T) -> Self {
         let mut out = Chunked::default();
         out.resize(n, value);
@@ -1119,7 +1009,6 @@ impl<T: Clone> Chunked<T> {
         self.1
     }
 
-    /// Whether every element is `eq` to `other`'s. Chunks both still share are skipped.
     pub fn alike(&self, other: &Self, eq: impl Fn(&T, &T) -> bool) -> bool {
         self.1 == other.1
             && self
@@ -1129,8 +1018,6 @@ impl<T: Clone> Chunked<T> {
                 .all(|(a, b)| std::rc::Rc::ptr_eq(a, b) || a.iter().zip(b.iter()).all(|(x, y)| eq(x, y)))
     }
 
-    /// Where the elements differ from `other`'s, in order (a longer one's rest too). Shared
-    /// chunks are skipped.
     pub fn differing(&self, other: &Self, eq: impl Fn(Option<&T>, Option<&T>) -> bool) -> Vec<usize> {
         let mut out = Vec::new();
         for c in 0..self.0.len().max(other.0.len()) {
@@ -1152,7 +1039,6 @@ impl<T: Clone> Chunked<T> {
         (i < self.1).then(|| &self.0[i / Self::CHUNK][i % Self::CHUNK])
     }
 
-    /// As `slice::partition_point`: the first index where `pred` stops holding.
     pub fn partition_point(&self, mut pred: impl FnMut(&T) -> bool) -> usize {
         let (mut lo, mut hi) = (0, self.1);
         while lo < hi {
@@ -1162,7 +1048,6 @@ impl<T: Clone> Chunked<T> {
         lo
     }
 
-    /// Grows to `n` with `value`; never shrinks.
     pub fn resize(&mut self, n: usize, value: T) {
         while self.1 < n {
             if !self.room() {
@@ -1179,7 +1064,6 @@ impl<T: Clone> Chunked<T> {
         self.iter_from(0)
     }
 
-    /// The last element, if any.
     pub fn last(&self) -> Option<&T> {
         self.1.checked_sub(1).map(|i| &self[i])
     }
@@ -1188,13 +1072,10 @@ impl<T: Clone> Chunked<T> {
         (i < self.1).then(|| &mut self[i])
     }
 
-    /// Whether the last chunk has room: all chunks but the last are full.
     fn room(&self) -> bool {
         self.0.len() * Self::CHUNK > self.1
     }
 
-    /// Appends. A chunk a copy still shares is copied first (one chunk at most). Chunks past
-    /// the first are made whole at once.
     pub fn push(&mut self, value: T) {
         if !self.room() {
             self.0.push(std::rc::Rc::new(Vec::with_capacity(if self.1 == 0 { 0 } else { Self::CHUNK })));
@@ -1209,7 +1090,6 @@ impl<T: Clone> Chunked<T> {
         }
         let last = own(self.0.last_mut()?);
         let value = last.pop();
-        // An empty list keeps its one chunk ([`Chunked::clear`]).
         if last.is_empty() && self.0.len() > 1 {
             self.0.pop();
         }
@@ -1217,7 +1097,6 @@ impl<T: Clone> Chunked<T> {
         value
     }
 
-    /// Keeps the first `n`; chunks past it are dropped, not copied.
     pub fn truncate(&mut self, n: usize) {
         if n >= self.1 {
             return;
@@ -1241,8 +1120,6 @@ impl<T: Clone> Chunked<T> {
         }
     }
 
-    /// Empties the list. The first chunk stays unless a copy shares it, so a fork's trail
-    /// allocates nothing per command.
     pub fn clear(&mut self) {
         self.0.truncate(1);
         match self.0.first_mut().and_then(std::rc::Rc::get_mut) {
@@ -1252,7 +1129,6 @@ impl<T: Clone> Chunked<T> {
         self.1 = 0;
     }
 
-    /// Whether `prefix`'s elements are this one's first ones. Chunks both share are equal unread.
     pub fn starts_with(&self, prefix: &Self) -> bool
     where
         T: PartialEq,
@@ -1263,24 +1139,20 @@ impl<T: Clone> Chunked<T> {
             && self.iter_from(whole * Self::CHUNK).zip(prefix.iter_from(whole * Self::CHUNK)).all(|(a, b)| a == b)
     }
 
-    /// These, then what follows `other`'s first `k`.
     pub fn followed_by(&self, other: &Self, k: usize) -> Self {
         let mut out = self.clone();
         out.extend(other.iter_from(k).cloned());
         out
     }
 
-    /// The elements from `from` on, in order.
     pub fn iter_from(&self, from: usize) -> Iter<'_, T> {
         Iter(self, from.min(self.1)..self.1)
     }
 
-    /// Every element, writable: every chunk is unshared first.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.iter_mut_from(0)
     }
 
-    /// Hands `write` the `n` elements from `from` on, a slice per chunk.
     pub fn over(&mut self, from: usize, n: usize, mut write: impl FnMut(&mut [T])) {
         let (mut at, end) = (from, (from + n).min(self.1));
         while at < end {
@@ -1291,7 +1163,6 @@ impl<T: Clone> Chunked<T> {
         }
     }
 
-    /// The elements from `from` on, writable: only their chunks are unshared.
     pub fn iter_mut_from(&mut self, from: usize) -> impl Iterator<Item = &mut T> {
         let chunks = self.0.get_mut(from / Self::CHUNK..).unwrap_or_default();
         chunks.iter_mut().flat_map(|c| own(c).iter_mut()).skip(from % Self::CHUNK)
@@ -1326,7 +1197,6 @@ impl<T: Clone> From<Vec<T>> for Chunked<T> {
     }
 }
 
-/// A growing string whose copies share its chunks.
 #[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Letters(pub Chunked<char>);
 
@@ -1358,7 +1228,6 @@ impl std::fmt::Debug for Letters {
     }
 }
 
-/// The elements of a [`Chunked`] in a range of positions.
 #[derive(Clone)]
 pub struct Iter<'a, T>(&'a Chunked<T>, std::ops::Range<usize>);
 
@@ -1391,10 +1260,6 @@ impl<'a, T: Clone> IntoIterator for &'a Chunked<T> {
     }
 }
 
-/// A [`HotMap`] agrees with a plain [`SharedMap`] on every lookup, size, iteration and
-/// comparison given the same writes, across settles and copies. Its encoding depends on
-/// content only. Pins the per-call site tables: a stale layer entry shadowing a newer
-/// front one would bring back a site's old repeat count, and the cache's bytes would change.
 #[cfg(test)]
 #[test]
 fn hot_map_is_the_trie_it_fronts() {
@@ -1428,7 +1293,6 @@ fn hot_map_is_the_trie_it_fronts() {
         assert_eq!(hot.iter().count(), plain.size(), "each entry once");
         assert!(hot.iter().all(|(k, v)| plain.get(k) == Some(v)));
         assert!(*hot == hot.iter().map(|(k, v)| (*k, *v)).collect::<HotMap<_, _>>());
-        // One content, one encoding, whatever layers hold it.
         let one: HotMap<u32, u64> = plain.iter().map(|(k, v)| (*k, *v)).collect();
         assert_eq!(postcard::to_allocvec(hot).expect("encodes"), postcard::to_allocvec(&one).expect("encodes"));
         let back: HotMap<u32, u64> =
@@ -1437,9 +1301,6 @@ fn hot_map_is_the_trie_it_fronts() {
     }
 }
 
-/// A [`Chunked`] behaves as a `Vec` would; a copy shares the chunks it does not write.
-/// Pins the checkpoint record lists: a wrong `truncate` or `pop` at a chunk border drops
-/// or keeps a record, and `flat` must write a `Vec`'s bytes, else cache files change.
 #[cfg(test)]
 #[test]
 fn chunked_is_a_vec_that_copies_share() {
@@ -1472,11 +1333,6 @@ fn chunked_is_a_vec_that_copies_share() {
     assert!(back.0.iter().eq(plain.iter()));
 }
 
-/// In run states ([`shared::with_states`]) a chunked list and a layered map are written as
-/// their chunks and layers: a copy adds what it wrote since, and both read back sharing the
-/// rest. In a plain table a list stays a `Vec`'s bytes. Pins the checkpoints on disk: five
-/// states of a thesis took 763 MB with every list whole in each, though in memory a state
-/// cost a fiftieth of that.
 #[cfg(test)]
 #[test]
 fn run_states_write_what_they_share_once() {
@@ -1518,8 +1374,6 @@ fn run_states_write_what_they_share_once() {
     assert_eq!(in_table, postcard::to_allocvec(&plain).expect("encodes"));
 }
 
-/// Writes far apart after a copy each copy little around them. Bug pinned: every chunk was 1024 elements, so a
-/// binding set here and there between two checkpoints copied 140 KB each time.
 #[cfg(test)]
 #[test]
 fn a_write_after_a_copy_copies_a_few_kilobytes() {
@@ -1528,7 +1382,6 @@ fn a_write_after_a_copy_copies_a_few_kilobytes() {
         let first: Chunked<T> = (0..n).map(|_| T::default()).collect();
         let mut second = first.clone();
         let before = copied();
-        // Twice: the second time the chunks are its own.
         for _ in 0..2 {
             (0..n).step_by(4 * Chunked::<T>::CHUNK).for_each(|i| second[i] = T::default());
         }
@@ -1541,8 +1394,6 @@ fn a_write_after_a_copy_copies_a_few_kilobytes() {
     assert!(one.iter().all(|&bytes| bytes <= 8192), "{one:?} bytes copied for one write");
 }
 
-/// Cutting a list back to a chunk border leaves the chunks a copy shares shared, so a
-/// rewind copies nothing. A log in a `RefCell` (`Env`'s read log) writes a `Vec`'s bytes too.
 #[cfg(test)]
 #[test]
 fn chunked_truncate_keeps_untouched_chunks_shared() {
@@ -1564,9 +1415,6 @@ fn chunked_truncate_keeps_untouched_chunks_shared() {
     assert!(back.0.borrow().iter().eq(plain.iter()));
 }
 
-/// A list emptied per command (a fork's write trail) keeps its one chunk, so a push
-/// allocates nothing. A shared chunk is let go instead. The kept empty chunk is invisible:
-/// equal, and written as empty.
 #[cfg(test)]
 #[test]
 fn chunked_clear_keeps_an_unshared_chunk_unseen() {
@@ -1585,7 +1433,6 @@ fn chunked_clear_keeps_an_unshared_chunk_unseen() {
     assert!((c.0.is_empty(), copy.iter().copied().eq([1, 2])) == (true, true), "a shared chunk is let go");
 }
 
-/// Serde for a [`Chunked`] as a `Vec` writes it, so stored caches read the same.
 pub mod flat {
     use super::{Chunked, shared};
 
@@ -1622,7 +1469,6 @@ pub mod flat {
         d.deserialize_seq(Seq(std::marker::PhantomData))
     }
 
-    /// `flat` inside a `RefCell`.
     pub mod cell {
         use std::cell::RefCell;
         pub fn serialize<S: serde::Serializer, T: serde::Serialize + Clone + 'static>(
@@ -1654,14 +1500,11 @@ impl<T: Clone> std::ops::IndexMut<usize> for Chunked<T> {
     }
 }
 
-/// Per slot, the assignment its binding came from ([`crate::engine::env::Env`]). Each chunk
-/// keeps an upper bound of its newest stamp, so writes after a mark are found without
-/// visiting every slot. Stored as plain stamps.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(from = "Chunked<u64>", into = "Chunked<u64>")]
 pub struct Stamps {
     all: Chunked<u64>,
-    /// Per chunk, at least its largest stamp (a restore may lower a stamp, never this).
+    /// At least the chunk's largest stamp: a restore may lower a stamp but never this bound.
     newest: Vec<u64>,
 }
 
@@ -1681,7 +1524,6 @@ impl From<Stamps> for Chunked<u64> {
 impl Stamps {
     const CHUNK: usize = Chunked::<u64>::CHUNK;
 
-    /// `n` slots stamped `stamp`.
     pub fn filled(n: usize, stamp: u64) -> Self {
         let all = Chunked::filled(n, stamp);
         Stamps { newest: vec![stamp; all.0.len()], all }
@@ -1704,14 +1546,12 @@ impl Stamps {
         self.newest.resize(self.all.0.len(), 0);
     }
 
-    /// Sets slot `i` to `stamp` and returns the old one.
     pub fn set(&mut self, i: usize, stamp: u64) -> u64 {
         let newest = &mut self.newest[i / Self::CHUNK];
         *newest = (*newest).max(stamp);
         std::mem::replace(&mut self.all[i], stamp)
     }
 
-    /// The slots stamped after `mark`, ascending.
     pub fn after(&self, mark: u64) -> impl Iterator<Item = usize> + '_ {
         self.all.0.iter().zip(&self.newest).enumerate().filter(move |&(_, (_, &n))| n > mark).flat_map(
             move |(c, (chunk, _))| {
@@ -1739,8 +1579,6 @@ impl<T> std::ops::Deref for Mutex<T> {
 mod stamps_tests {
     use crate::fixed::{Chunked, Stamps};
 
-    /// `after` skips chunks by their newest stamp. It must find exactly what a scan of every
-    /// slot finds, through restores to older stamps, growth and a cache round trip.
     #[test]
     fn after_finds_what_a_full_scan_finds() {
         let mut stamps = Stamps::filled(3000, 0);
@@ -1758,7 +1596,6 @@ mod stamps_tests {
             }
             let i = (next() % stamps.len() as u64) as usize;
             if next() % 4 == 0 {
-                // a group end puts back an older stamp
                 let old = stamps[i];
                 stamps.set(i, old / 2);
             } else {
@@ -1773,7 +1610,6 @@ mod stamps_tests {
                         assert_eq!(s.after(mark).collect::<Vec<_>>(), scan, "mark {mark}");
                     }
                 }
-                // stored as the plain stamps: caches written before read the same
                 let plain: Chunked<u64> = stamps.clone().into();
                 assert_eq!(postcard::to_stdvec(&plain).unwrap(), postcard::to_stdvec(&stamps).unwrap());
             }

@@ -1,9 +1,3 @@
-//! Heading styles and page options for the page view: the font each heading level
-//! ends the run with, the preamble call that sets it (KOMA's `\setkomafont` and
-//! `\addtokomafont`, titlesec's `\titleformat`), KOMA's alignment macros,
-//! `secnumdepth` and `\pagecolor`. The view edits the calls' texts with the switches
-//! listed here; the snapshot printer writes them.
-
 use super::Cx;
 use super::page::{Call, calls, count};
 use super::sections::LEVELS;
@@ -20,11 +14,9 @@ const SWITCHES: [(&str, &[(&str, &str)]); 3] = [
 ];
 const SIZES: [&str; 10] =
     ["tiny", "scriptsize", "footnotesize", "small", "normalsize", "large", "Large", "LARGE", "huge", "Huge"];
-/// Alignment as KOMA's `\raggedsection` holds it, as titlesec's format writes it.
 const ALIGN: [(&str, &str, &str); 3] =
     [("left", "raggedright", "filright"), ("center", "centering", "filcenter"), ("right", "raggedleft", "filleft")];
 
-/// The text of the first `{…}` group in `t` after `skip` groups, and what follows it.
 fn group(t: &str, skip: usize) -> Option<&str> {
     let (mut depth, mut start, mut seen) = (0, None, 0);
     for (i, c) in t.char_indices() {
@@ -53,7 +45,6 @@ fn group(t: &str, skip: usize) -> Option<&str> {
     None
 }
 
-/// The text of the parameterless macro `\name` as `\show` prints it.
 pub(super) fn macro_text(a: &Analysis, name: &str) -> Option<String> {
     match a.env.meaning(a.interner.lookup(name)?) {
         crate::engine::tex::Meaning::Macro(m) if m.arity() == 0 => {
@@ -63,7 +54,6 @@ pub(super) fn macro_text(a: &Analysis, name: &str) -> Option<String> {
     }
 }
 
-/// The text of macro `\name`, followed while it is one other macro (`\scr@fnt@disposition` is `\sectfont`).
 fn resolved(a: &Analysis, name: &str) -> Option<String> {
     let mut t = macro_text(a, name)?;
     for _ in 0..4 {
@@ -76,7 +66,6 @@ fn resolved(a: &Analysis, name: &str) -> Option<String> {
     Some(t)
 }
 
-/// The preamble's last call of `\name` whose first `{…}` reads `first`, as a snapshot.
 fn last(cx: &Cx, names: &[&str], first: &str, begin: usize) -> Option<Json> {
     let text = cx.doc.body();
     let mut found: Vec<Call> = names
@@ -88,13 +77,10 @@ fn last(cx: &Cx, names: &[&str], first: &str, begin: usize) -> Option<Json> {
     plain(cx.doc, found.last()?.0)
 }
 
-/// The call at `at` as a snapshot, its arguments text.
 fn plain(doc: &crate::text::Text, at: usize) -> Option<Json> {
     serde_json::to_value(super::super::snapshot::read(doc, at, &[], false)?).ok()
 }
 
-/// Heading levels with the font each ends the run with and where a change goes; a reason when
-/// the class's headings are not this dialog's to write.
 pub(super) fn headings(cx: &Cx, family: &str, begin: usize, insert: Position) -> Json {
     let a = cx.analysis;
     let koma = a.defined("setkomafont");
@@ -113,13 +99,11 @@ pub(super) fn headings(cx: &Cx, family: &str, begin: usize, insert: Position) ->
     };
     let mut levels: Vec<Json> = Vec::new();
     for name in LEVELS.into_iter().filter(|n| a.defined(n)) {
-        // the level's number: titlesec's, KOMA's, the class's `\@startsection{name}{level}`
         let num = (macro_text(a, &format!("ttll@{name}")).or_else(|| macro_text(a, &format!("{name}numdepth"))))
             .or_else(|| startsection(name).and_then(|t| group(&t, 1).map(str::to_string)))
             .and_then(|t| t.trim().parse::<i64>().ok());
         let (font, call, why) = if scheme == "koma" {
-            // KOMA applies preamble fonts at `\begin{document}`: the disposition, the element's own
-            // (`\size@chapter`, which `\setkomafont` replaces), then the call's
+            // KOMA applies preamble fonts at `\begin{document}`: `\disposition`, the element's own (`\size@chapter`), then the call's
             let call = last(cx, &["setkomafont", "addtokomafont"], name, begin);
             let own = call.as_ref().and_then(|c| c["args"][1]["text"].as_str()).unwrap_or_default();
             let set = call.as_ref().is_some_and(|c| c["name"] == "setkomafont");
@@ -127,7 +111,6 @@ pub(super) fn headings(cx: &Cx, family: &str, begin: usize, insert: Position) ->
             let font = resolved(a, "scr@fnt@disposition").zip(element).map(|(d, e)| format!("{d}{e}{own}"));
             (font, call, None)
         } else if titlesec {
-            // `\ttlf@name` is `shape{format}{label}…` (titlesec.sty `\ttl@format@si`)
             let font = macro_text(a, &format!("ttlf@{name}")).and_then(|t| group(&t, 0).map(str::to_string));
             let why = font.is_none().then_some("titlesec keeps the class's head here: write \\titleformat for it");
             (font, last(cx, &["titleformat"], &format!("\\{name}"), begin), why)
@@ -180,7 +163,6 @@ pub(super) fn headings(cx: &Cx, family: &str, begin: usize, insert: Position) ->
     })
 }
 
-/// `\pagecolor`: its last call in the preamble, the colors defined there.
 pub(super) fn pagecolor(cx: &Cx, begin: usize) -> Json {
     let text = cx.doc.body();
     let call = calls(text, "pagecolor", 0, begin).pop().and_then(|c| plain(cx.doc, c.0));
@@ -188,7 +170,6 @@ pub(super) fn pagecolor(cx: &Cx, begin: usize) -> Json {
     json!({ "call": call, "colors": super::color::palette(cx.analysis, cx.path, at), "defined": cx.analysis.defined("pagecolor") })
 }
 
-/// The switch `\if<name>` as the run ended it, none when left open.
 pub(super) fn flag(a: &Analysis, name: &str) -> Option<bool> {
     use crate::engine::builtins::{Cond, Primitive};
     match a.env.meaning(a.interner.lookup(name)?) {

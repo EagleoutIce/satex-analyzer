@@ -10,10 +10,8 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-/// `limits.memory`, 0 for none.
 pub static LIMIT: AtomicUsize = AtomicUsize::new(0);
 
-/// `limits.memory`, `None` for no limit.
 pub fn limit() -> Option<u64> {
     Some(LIMIT.load(Ordering::Relaxed) as u64).filter(|&bytes| bytes > 0)
 }

@@ -1,6 +1,4 @@
-//! siunitx (<https://ctan.org/pkg/siunitx>): its `S` column aligns numbers on
-//! their decimal separator and rounds them when told to, and `\qtyrange`
-//! sets a range of quantities.
+//! siunitx: `S` columns align numbers on the decimal separator, `\qtyrange` sets a range.
 
 use super::{Draft, Module, Subject};
 use crate::analysis::machine::{Analysis, loaded, macro_text};
@@ -14,9 +12,6 @@ fn review(analysis: &Analysis, draft: &mut Draft) {
                 draft.fix = Some("round them by hand, or let siunitx `S` round with `round-mode = places`".into());
                 return;
             };
-            // `round-mode` lives in this variable (siunitx.dtx, number options), a str
-            // since 2026, a tl before: `S` prints numbers as written while it is
-            // `none` and the column sets none.
             let mode = ["l__siunitx_number_round_mode_str", "l__siunitx_number_round_mode_tl"]
                 .into_iter()
                 .find_map(|name| macro_text(analysis, name));

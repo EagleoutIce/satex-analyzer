@@ -1,18 +1,13 @@
 import { FM, is, after, KINDS, at } from './sources.mjs';
 
-/** A 3x3 tabular: rules around and inside, a centred and a right column. */
-/** A booktabs tabularx: `@{}` ends, an X column, a span over two columns with a \cmidrule under it, a `\\[2pt]`. */
 const TABLEX = '\\documentclass{article}\n\\usepackage{booktabs,tabularx}\n\\begin{document}\n\\begin{tabularx}{\\linewidth}{@{}lXr@{}}\n\\toprule\nName & Notes & Cost \\\\\n\\midrule\nAlpha & \\multicolumn{2}{c}{Wide} \\\\\n\\cmidrule(lr){2-3}\nBeta & text & 3 \\\\[2pt]\n\\bottomrule\n\\end{tabularx}\n\\end{document}\n';
 const TABLE3 = '\\documentclass{article}\n\\begin{document}\nSome text above.\n\n\\begin{tabular}{|l|cr|}\n\\hline\nAlpha & Beta & Gamma \\\\\n\\hline\nDelta & Eps & Zeta \\\\\nEta & Theta & Iota \\\\\n\\hline\n\\end{tabular}\n\n\\end{document}\n';
 
 export default [
-  // a table column's letter changed from its chip menu
-  // the user's 18:18 report: the middle column of thesis chapter.tex's {lrr} set to c must write {lcr}, never a p{…}
   { kind: 'col', name: 'col-align-thesis', file: 'chapter.tex', word: is('Lines'), col: 1, to: 'c', spec: /\\begin\{tabular\}\{lcr\}/, pages: 2, maxMut: 30,
     steps: 'thesis.tex, chapter.tex opened; widths layer on; hover the table of Table 1, open the middle column\'s ⋯ menu, choose c: the source says {lcr}, nothing stray drawn on the page' },
   { kind: 'col', name: 'col-align', source: KINDS, example: 'hello.tex', word: is('cellword'), to: 'c', spec: /\\begin\{tabular\}\{cl\}/, pages: 1, maxMut: 12,
     steps: 'a doc with a tabular{ll}; widths layer on; hover the table, open column 1\'s ⋯ menu, choose c: the source says {cl}, the old page stays shown at full opacity, one swap when the build lands, the chips never vanish or dim' },
-  // a table's rows and columns from the page: the bars of the pointer's column and row, drags, the cell menu
   { kind: 'tableops', name: 'table-col-insert', source: TABLE3, example: 'hello.tex', word: is('Alpha'), act: { what: 'col', k: 0, act: 'insert', at: 1 }, cols: 4, shot: true,
     want: /\\begin\{tabular\}\{\|l\s*l\|c\s*r\|\}[^]*Alpha\s*&\s*&\s*Beta\s*&\s*Gamma/,
     steps: 'a 3x3 tabular{|l|cr|}; widths layer on; the pointer on Alpha shows column 1\'s bar under the table and row 1\'s left of it, no other, none over the text above; its right +: 4 columns, the next build shows 4 chips' },
@@ -46,7 +41,6 @@ export default [
     steps: 'the same table; the pointer walks from Eps to its row\'s × left of the table and clicks it: the Delta row goes, the rules stay' },
   { kind: 'tableops', name: 'table-edge-drag-calm', source: TABLE3, example: 'hello.tex', word: is('Beta'), act: { what: 'col', edge: 1 }, shot: true,
     steps: 'the same table; at rest on Beta its column\'s controls show; the pointer walks to column 2\'s edge and drags it over the cells, below and back: no bar, +, × or grip shows while the button is held' },
-  // an empty cell clicked in Type mode takes the caret: the user's 20:30 report, no caret where no word stood
   { kind: 'cellclick', name: 'table-empty-cell-type', source: TABLE3.replace('Delta & Eps & Zeta', 'Delta &  & Zeta'), example: 'hello.tex', left: is('Delta'), right: is('Zeta'), type: 'x',
     want: /Delta\s*&\s*x\s*&\s*Zeta/,
     steps: 'a 3x3 tabular whose middle cell is empty; click it: a caret in it; type x: the source reads Delta & x & Zeta and the next build sets x' },
@@ -62,7 +56,6 @@ export default [
   { kind: 'tstable', name: 'table-ts-menu', source: TABLE3, example: 'hello.tex', cell: 'Eps', menu: ['Column', 'Delete column'],
     want: /\\begin\{tabular\}\{\|l\|r\|\}[^]*Alpha\s*&\s*Gamma[^]*Delta\s*&\s*Zeta/,
     steps: 'the same table in the Typeset view; right click Eps, Column ▸ Delete column: {|l|r|}, every row loses its middle cell' },
-  // forest nodes in the PDF: a right click on a node's word, its menu as a TikZ node's (shape, frame, tree edits)
   { kind: 'forest', name: 'forest-child', source: FM, example: 'hello.tex', word: is('Engine'), choose: 'Add child', want: /\[Engine, fm mandatory, fm alternative \[Electric\] \[Gas\]\s*\[new\]\]/,
     steps: 'feature-model.tex, PDF; right click the node Engine, Add child: a [new] child after Gas, nothing else changed' },
   { kind: 'forest', name: 'forest-child-slow', held: true, source: FM, example: 'hello.tex', word: is('Engine'), choose: 'Add child', want: /\[Engine, fm mandatory, fm alternative \[Electric\] \[Gas\]\s*\[new\]\]/,

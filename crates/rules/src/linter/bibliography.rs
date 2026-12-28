@@ -157,8 +157,6 @@ Fix by deleting `\\bibliographystyle` (choose a style with
     },
 ];
 
-/// Whether this is a call of the document's of `\bibliographystyle` or `\bibliography` that raised biblatex's error. An
-/// error raised in a macro's body stands at the macro's call: a `\bibliography` there that loaded nothing raised it.
 fn refused_by_biblatex(report: &Report, call: &crate::analysis::facts::Expansion) -> bool {
     let analysis = report.analysis();
     let (name, errors) = (analysis.interner.name(call.name), report.index().error_spans());
@@ -215,7 +213,6 @@ fn bibtex_command_under_biblatex(report: &mut Report) {
                 )
             }
         };
-        // Through a macro of the document's it stands at the call, as TeX's error does.
         let at = errors.get(&span).copied().filter(|at| Some(*at) != begin).unwrap_or(span);
         let related: Vec<Span> = (at != span).then_some(span).into_iter().collect();
         report.add_fix_related(at, name, message, fix, &related);
@@ -226,7 +223,6 @@ fn bibtex_command_under_biblatex(report: &mut Report) {
 const EVERY_ENTRY: &str = "*";
 
 fn undefined_citation(report: &mut Report) {
-    // `\cite{}` and `\cite{k,}`: the kernel and natbib look up a key of no name
     let empty = |text: &str| text.contains("Citation `'").then(String::new);
     for (span, name, unsure) in crate::linter::correctness::kernel_errors(report, empty) {
         let message = "the citation has an empty key".to_string();
@@ -238,9 +234,7 @@ fn undefined_citation(report: &mut Report) {
     let (analysis, bib) = (report.analysis, report.bib());
     let items: BTreeSet<&str> =
         (analysis.facts.occurrences.iter()).filter(|o| o.kind == OccKind::BibItem).map(|o| o.key.as_str()).collect();
-    // Every unknown key of one call, in one finding at that call.
     let mut missing: BTreeMap<Span, (Option<String>, Vec<String>)> = BTreeMap::new();
-    // BibTeX keeps the spelling it meets first and drops the others of the key
     let mut spelled: BTreeMap<String, &str> = BTreeMap::new();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite && o.key != EVERY_ENTRY) {
         let kept = *spelled.entry(bib.model.key(&o.key)).or_insert(&o.key);
@@ -253,7 +247,6 @@ fn undefined_citation(report: &mut Report) {
             keys.push(o.key.clone());
         }
     }
-    // `missing-database` says why; what else was not read whole may declare them: a note
     if bib.loads.iter().any(|l| l.missing()) {
         return;
     }
@@ -272,7 +265,6 @@ fn undefined_citation(report: &mut Report) {
         .map(|k| k.to_string())
         .chain(bib.dbs.iter().flat_map(|d| d.entries.iter().map(|e| e.key.clone())))
         .collect();
-    // a stub per key at the end of the first database
     let sources = report.edits().sources;
     let first = bib.dbs.first();
     for (span, (via, keys)) in missing {
@@ -292,7 +284,6 @@ fn undefined_citation(report: &mut Report) {
             Some(kept) => format!("cite it as `{kept}` everywhere"),
             None => format!("add {entry} {named}, or correct the {key}"),
         };
-        // no entry's key has a blank, and the kept spelling has its entry
         let fits = !recased && keys.iter().all(|k| k.trim() == k);
         let stub = first.filter(|db| fits && sources.editable(analysis, &db.path)).map(|db| {
             let stubs: String = keys.iter().map(|k| format!("\n@misc{{{k},\n  title = {{TODO}}\n}}\n")).collect();
@@ -301,7 +292,6 @@ fn undefined_citation(report: &mut Report) {
                 false => crate::linter::bibdb::put(db, db.part.end, db.part.end, stubs.trim_end()),
             }]
         });
-        // every key a typo of a declared one: the respelled keys first, the stubs the other way
         let near = |k: &String| other(k).map_or_else(|| declared.clone(), |kept| vec![kept.to_string()]);
         let respelled: Option<Vec<Fix>> =
             keys.iter().map(|k| crate::linter::correctness::respell_fix(report, span, k, &near(k))).collect();
@@ -366,30 +356,24 @@ fn missing_bibliography(report: &mut Report) {
     }
 }
 
-/// biblatex reads its databases in the preamble and lists them where `\printbibliography` stands: nothing prints the
-/// list. Quiet where the run printed a whole entry without one, as `\fullcite` and the `verbose` styles do.
 fn unprinted_bibliography(report: &mut Report, span: Span, key: &str) {
     report.absent("printed");
     let analysis = report.analysis;
     if !crate::linter::shared::loaded(analysis, "biblatex") || report.bib().loads.is_empty() {
         return;
     }
-    // a list prints nothing of works the databases lack, which have their own finding
     let bib = report.bib();
     if !bib.dbs.iter().flat_map(|db| &db.entries).any(|entry| bib.cites(entry)) {
         return;
     }
-    // Stopgap, internal names: every biblatex command that prints a list sets it with the one or says with the other
-    // that it is empty. The names are the same for both backends.
+    // Stopgap on biblatex internal names, the same for both backends.
     let list = ["blx@bibliography", "blx@warn@bibempty"].map(|name| analysis.interner.lookup(name));
     if analysis.facts.expansions.iter().any(|x| list.contains(&Some(x.name))) {
         return;
     }
-    // `bibtex-command-under-biblatex` names a `\bibliography` in the body: the list is missing for that reason
     let refused = |x: &crate::analysis::facts::Expansion| {
         analysis.interner.name(x.name) == "bibliography" && refused_by_biblatex(report, x)
     };
-    // `\usedriver` sets a whole entry; a package's own calls as it loads print nothing
     let whole =
         |x: &crate::analysis::facts::Expansion| x.package.is_none() && analysis.interner.name(x.name) == "usedriver";
     if analysis.facts.expansions.iter().any(|x| whole(x) || refused(x)) {
@@ -408,7 +392,6 @@ fn missing_database(report: &mut Report) {
     for l in report.bib().loads.iter().filter(|l| l.missing()) {
         let file = opened(&l.name, l.biber.then_some(DATASOURCE));
         let message = format!("database `{file}` is not found: the bibliography program stops at it");
-        // `\addbibresource{refs}`, where `refs.bib` is there
         let whole = opened(&l.name, None);
         let fix = match l.biber && resolve(analysis, &whole, None).is_some() {
             true => {
@@ -430,7 +413,6 @@ fn missing_bibliography_style(report: &mut Report) {
     let called =
         |names: &[&str]| analysis.facts.expansions.iter().find(|x| names.contains(&analysis.interner.name(x.name)));
     let Some(style) = crate::plugins::bib::missing_style(analysis) else { return };
-    // Only a document that cites: with nothing cited, nothing needs BibTeX.
     if !analysis.facts.occurrences.iter().any(|o| o.kind == OccKind::Cite) {
         return;
     }
@@ -447,7 +429,6 @@ fn missing_bibliography_style(report: &mut Report) {
 
 fn duplicate_bibliography_entry(report: &mut Report) {
     let analysis = report.analysis;
-    // A `.bbl` repeats the database's entries as `\\bibitem`s, so each kind is compared with its own.
     let mut items: BTreeMap<&str, Span> = BTreeMap::new();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::BibItem) {
         match items.get(o.key.as_str()) {
@@ -458,7 +439,6 @@ fn duplicate_bibliography_entry(report: &mut Report) {
             }
         }
     }
-    // the tool compares keys its own way: BibTeX folds case, biber counts the aliases
     let mut entries: BTreeMap<String, String> = BTreeMap::new();
     let bib = report.bib();
     for db in &bib.dbs {

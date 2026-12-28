@@ -1,7 +1,3 @@
-// Whether the built wasm analyzes at all, in seconds and without a browser: the worker's own engine (worker.ts) under
-// node, the site's wasm and kernel bundle, one small document. A 32-bit fault in src/ passes every native test and
-// stops the analyzer on every document here.
-//   node doc/site/e2e/smoke.mjs target/site        # exit 1 when the analyzer stops or misses the finding
 import { readdirSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -21,7 +17,6 @@ const examples = readdirSync(new URL('../examples/', import.meta.url)).filter((n
 const enc = (text) => new TextEncoder().encode(text);
 const tail = (run) => run.lines.map((l) => l[1]).filter((l) => l.trim()).slice(-8);
 const seconds = (since) => (worked() - since) / 1000;
-// the lint's JSON records, from the engine's stdout lines
 const findings = (run) => { try { const rows = JSON.parse(run.lines.filter((l) => l[0] === 'out').map((l) => l[1]).join('\n')); return Array.isArray(rows) ? rows : []; } catch { return []; } };
 const crashed = (run) => run.status === 'aborted' || run.status === 101;
 try {
@@ -35,21 +30,14 @@ try {
   const lint = (file, extra = ['-vv']) => engine.run([...kernel.args, ...extra, '--format', 'json', 'lint', '-f', file]);
   const small = '\\documentclass{article}\n\\begin{document}\n\\newcommand{\\known}{fine}\\known\n\\satexsmokeundefined\n\\end{document}\n';
   const inProject = (files) => engine.project('/work', Object.fromEntries(Object.entries(files).map(([n, d]) => [n, typeof d === 'string' ? enc(d) : d])));
-  const names = {}; // what `satex/names` sent for thesis.tex: of no document, by its text (`unread`), by its run
-  // Each case guards one way the analyzer or the page's engine can stop unnoticed. A case returns nothing, or throws
-  // the reason (with `lines`, the engine's last words). All cases run, then the exit code says whether any failed.
+  const names = {};
   const cases = [
-    // The analyzer runs at all, finds the one error in a five-line document, and a panic (exit 101) or an abort
-    // (a 32-bit fault that passes every native test) is the first thing to fail here.
     ['finds the error in a five-line document', async () => {
       inProject({ 'smoke.tex': small });
       const run = await lint('smoke.tex', []);
       if (crashed(run)) throw Object.assign(new Error('the analyzer stopped on a five-line document'), { lines: tail(run) });
       if (!findings(run).some((f) => f.code === 'undefined-control-sequence')) throw Object.assign(new Error(`the undefined command was not found (exit ${run.status})`), { lines: tail(run) });
     }],
-    // Every example the site offers lints to an exit 0 or 1, none panics or aborts, none is slow, and none builds a
-    // kernel inline: a kernel the bundle lacks takes minutes in the browser and every edit waits on it.
-    // Pins the commit that made one lint step build a XeTeX kernel in the page.
     ['every example lints, bounded, with no kernel built inline', async () => {
       for (const name of examples) {
         inProject({ [name]: example(name), 'refs.bib': example('refs.bib') });
@@ -64,8 +52,6 @@ try {
         if (seconds(since) > 60) throw new Error(`${name} took ${seconds(since).toFixed(0)} s`);
       }
     }],
-    // An edit then a relint, as every keystroke does: the same text again is served from the checkpoints, so it is
-    // no slower, and the changed text is analyzed anew with its new finding. A relint that costs a full run stalls typing.
     ['an edit and a relint: warm is no slower, the edit shows', async () => {
       const first = 'thesis.tex', text = example(first).toString();
       inProject({ [first]: text, 'refs.bib': example('refs.bib') });
@@ -77,8 +63,6 @@ try {
       const edited = await lint(first);
       if (findings(edited).length <= findings(again).length) throw Object.assign(new Error('the edit was not analyzed'), { lines: tail(edited) });
     }],
-    // The documents the editor passes through while a user types: nothing at all, a preamble only, and a fatal TeX
-    // error (an unclosed brace, a runaway argument, a missing \end{document}) each end with a verdict, never a stop.
     ['an empty, a preamble-only and a fatally broken document end cleanly', async () => {
       const documents = {
         empty: '',
@@ -98,16 +82,13 @@ try {
         if (seconds(since) > 60) throw new Error(`${name} took ${seconds(since).toFixed(0)} s`);
       }
     }],
-    // The Typeset panel's query: it answers a document with paragraphs of text, as rows, in time.
     ['the typeset query answers', async () => {
       inProject({ 'typeset.tex': '\\documentclass{article}\n\\begin{document}\nHello typeset smoke.\n\n\\end{document}\n' });
       const since = worked(), run = await engine.run([...kernel.args, '--format', 'json', 'query', 'typeset', '-f', 'typeset.tex']);
-      const rows = findings(run); // the query's rows are JSON records too
+      const rows = findings(run);
       if (crashed(run) || run.status !== 0 || !rows.some((r) => Object.values(r).some((v) => typeof v === 'string' && v.includes('Hello typeset smoke')))) throw Object.assign(new Error(`typeset gave exit ${run.status} and ${rows.length} rows`), { lines: tail(run) });
       if (seconds(since) > 20) throw new Error(`typeset took ${seconds(since).toFixed(0)} s`);
     }],
-    // The editor's own protocol, in the worker's instance that stays alive: initialize, open, hover over a command and
-    // complete a prefix. A message that aborts the instance or comes back empty of replies breaks every editor feature.
     ['lsp: initialize, open, hover and completion reply', async () => {
       const send = (method, params, id) => engine.lsp(id === undefined ? { jsonrpc: '2.0', method, params } : { jsonrpc: '2.0', id, method, params });
       const uri = 'file:///work/lsp.tex', text = '\\documentclass{article}\n\\begin{document}\n\\textbf{x} \\tex\n\\end{document}\n';
@@ -125,9 +106,6 @@ try {
       if (!reply || reply.error || !(reply.result?.items ?? reply.result ?? []).some((i) => String(i.label).replace(/^\\/, '') === 'textbf')) throw new Error(`completion of \\tex gave ${JSON.stringify(reply ?? null).slice(0, 200)}`);
       if (seconds(since) > 30) throw new Error(`the lsp messages took ${seconds(since).toFixed(0)} s`);
     }],
-    // The names a run sends are what the page completes from before the server answers. One that is said to take no
-    // argument is written bare, so `''` must be sure: `\subsection` came without its braces because its body ends in
-    // a group. Each name is held against the slow answer, not a chosen few.
     ['lsp: no name sent is wrong about its arguments', async () => {
       let id = 1;
       const ask = async (method, params, asks) => {
@@ -146,7 +124,6 @@ try {
       const sent = [...names.ran, ...names.unread ?? []].filter((r) => !r.load && !r.class);
       const known = new Map(slow[0].records.map((r) => [r.name, r.args])), must = (args) => /m/.test(args ?? '');
       const wrong = sent.filter((r) => typeof r.args === 'string' && typeof known.get(r.name) === 'string' && must(r.args) !== must(known.get(r.name)));
-      // each list of names says what these take, or that it does not know: then the page asks
       const takes = { usepackage: 1, documentclass: 1, section: 1, subsection: 1, caption: 1, footnote: 1, ref: 1, includegraphics: 1, newacronym: 3, maketitle: 0 };
       for (const [when, list] of Object.entries(names)) for (const r of list) {
         const want = r.class ? undefined : takes[r.name.slice(1)];
@@ -154,10 +131,6 @@ try {
       }
       if (wrong.length) throw Object.assign(new Error(`${wrong.length} of ${sent.length} names`), { lines: wrong.slice(0, 12).map((r) => `${r.name}: sent ${JSON.stringify(r.args)}, takes ${JSON.stringify(known.get(r.name))}`) });
     }],
-    // What a Tab after a name but its last letter takes, by the page's own order, for every name the class and the
-    // packages of thesis.tex bring: before its first run (from the text alone) and after it. A name typed whole by then,
-    // or a sister of the same length or shorter, may stand first; so may one authors type most (`prior`). Pins
-    // `\\subsectio` taking `\\subsectionmark`, `\\maketitl` `\\MakeTitlecase`, `\\includegraphic` nothing.
     ['lsp: a name less its last letter gives that name first', async () => {
       if (!names.none?.length || !names.unread?.length) throw new Error('no names of the class and packages came before the run');
       globalThis.self ??= globalThis;
@@ -175,14 +148,11 @@ try {
       }
       for (const name of ['subsection', 'maketitle', 'includegraphics']) if (!brought.includes(name)) lines.push(`before the run: \\${name} is not offered`);
       if (lines.length) throw Object.assign(new Error(`${lines.length} of ${brought.length} names`), { lines: lines.slice(0, 12) });
-      // the names the run takes back
       const ran = new Set(names.ran.map((r) => r.name.slice(1))), gone = brought.filter((n) => !ran.has(n));
       if (gone.length * 10 > brought.length) throw Object.assign(new Error(`${gone.length} of ${brought.length} names are not in force after the run`), { lines: [gone.slice(0, 40).join(' ')] });
     }],
   ];
   const failed = [];
-  // How much slower this machine is than the one the limits were set on, by the five-line document (1.3 s there): a
-  // busy or small one takes twice as long for all of it. What an example costs is bounded by its steps above.
   let pace = 1;
   for (const [name, fn] of cases) {
     const since = worked();
@@ -190,7 +160,6 @@ try {
     catch (e) { failed.push(name); console.log(`FAIL ${seconds(since).toFixed(1).padStart(5)} s  ${name}: ${e?.message ?? e}${(e?.lines ?? []).map((l) => `\n    ${String(l).slice(0, 300)}`).join('')}`); }
     if (fn === cases[0][1]) pace = Math.min(3, Math.max(1, seconds(since) / 1.3));
   }
-  // The whole table is a fast check, not a test run: the examples and the names take half a minute each on a busy machine.
   const most = 90 * pace;
   if (!failed.length && seconds(t0) > most) { failed.push('time'); console.log(`FAIL the table took over ${most.toFixed(0)} s`); }
   end(failed.length ? `${failed.length} of ${cases.length} cases failed` : '');

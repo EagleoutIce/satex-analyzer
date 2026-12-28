@@ -6,7 +6,6 @@
 use crate::engine::builtins::{Cond, Primitive as P};
 use crate::engine::tex::{ArgType, Catcode, Interner, Meaning, ParamItem, Sym, Tok, Token, detokenize};
 
-/// A token, or a braced group with its items (`closed`: its `}` is there).
 struct Item {
     from: usize,
     to: usize,
@@ -34,7 +33,6 @@ fn items(toks: &[Token], at: &mut usize, inner: bool) -> Vec<Item> {
     out
 }
 
-/// What a conditional token does to the layout.
 #[derive(PartialEq)]
 enum Fold {
     Open,
@@ -50,7 +48,6 @@ struct Printer<'a> {
     lines: Vec<String>,
 }
 
-/// `toks` pretty-printed, each name read with `meaning`.
 pub fn print(toks: &[Token], it: &Interner, meaning: &dyn Fn(Sym) -> Meaning, width: usize) -> String {
     let mut p = Printer { toks, it, meaning, width, lines: Vec::new() };
     let list = items(toks, &mut 0, false);
@@ -63,7 +60,6 @@ pub fn print(toks: &[Token], it: &Interner, meaning: &dyn Fn(Sym) -> Meaning, wi
     p.lines.join("\n")
 }
 
-/// `line` without the spaces around it; a control space at its end keeps its own.
 fn trimmed(line: &str) -> &str {
     let (line, end) = (line.trim_start(), line.trim());
     let escapes = end.len() - end.trim_end_matches('\\').len();
@@ -83,7 +79,6 @@ impl Printer<'_> {
             None => detokenize(&self.toks[item.from..item.to], self.it),
         }
     }
-    /// `items` on one line: a control word's display space only where a letter follows.
     fn join(&self, items: &[Item]) -> String {
         let mut out = String::new();
         for (k, item) in items.iter().enumerate() {
@@ -91,17 +86,14 @@ impl Printer<'_> {
         }
         out
     }
-    /// `item` after `before`, which `out` ends with.
     fn extend(&self, out: &mut String, before: &[Item], item: &Item) {
         let text = self.flat(item);
-        // `^^e9` may be a letter
         let letter = text.starts_with(|c: char| c.is_alphanumeric() || "@_:".contains(c)) || text.starts_with("^^");
         if !letter && !self.space(item) && before.last().is_some_and(|b| self.word(b)) {
             out.pop();
         }
         out.push_str(&text);
     }
-    /// Whether `item` is a name TeX shows a space after: all but `\!`, and `\ ` is its own.
     fn word(&self, item: &Item) -> bool {
         self.sym(item).is_some_and(|s| self.it.name(s) != " ") && self.flat(item).ends_with(' ')
     }
@@ -137,7 +129,6 @@ impl Printer<'_> {
     fn fold(&self, item: &Item) -> Option<Fold> {
         item.kids.is_none().then(|| self.fold_tok(&self.toks[item.from])).flatten()
     }
-    /// Whether a statement starts at `item`: a name that is no register or constant.
     fn starts(&self, item: &Item) -> bool {
         self.sym(item).is_some_and(|s| !matches!((self.meaning)(s), Meaning::Register(..) | Meaning::Char(..)))
     }
@@ -148,7 +139,6 @@ impl Printer<'_> {
         }
         j
     }
-    /// After one argument at `j`: a token or a group, a `\csname` through its `\endcsname`.
     fn arg(&self, list: &[Item], j: usize) -> usize {
         let j = self.skip(list, j);
         match list.get(j).and_then(|i| self.prim(i)) {
@@ -156,7 +146,6 @@ impl Printer<'_> {
             _ => (j + 1).min(list.len()),
         }
     }
-    /// After the text from `j` through the first `close` character.
     fn through(&self, list: &[Item], j: usize, close: char) -> usize {
         (j..list.len()).find(|&k| self.chr(&list[k]) == Some(close)).map_or(list.len(), |k| k + 1)
     }
@@ -169,7 +158,6 @@ impl Printer<'_> {
                 j = self.skip(list, j + 1);
             }
             if list.get(j).is_some_and(|i| i.kids.is_none() && !matches!(self.toks[i.from].tok, Tok::Chr(..))) {
-                // a name, and the register number after it (`\wd0`)
                 j += 1;
                 while list.get(j).and_then(|i| self.chr(i)).is_some_and(|c| c.is_ascii_digit()) {
                     j += 1;
@@ -186,13 +174,11 @@ impl Printer<'_> {
             if list.get(j).is_some_and(|i| self.space(i)) { j + 1 } else { j }
         }
     }
-    /// After a conditional's test at `j`.
     fn test(&self, list: &[Item], cond: P, j: usize) -> usize {
         let Some(cond) = (match cond {
             P::If(c) => Some(c),
             _ => None,
         }) else {
-            // `\unless` and the conditional after it
             return match list.get(j).and_then(|i| self.prim(i)) {
                 Some(c @ P::If(_)) => self.test(list, c, j + 1),
                 _ => j,
@@ -203,7 +189,6 @@ impl Printer<'_> {
             if list.get(j).and_then(|i| self.chr(i)).is_some_and(|c| "<=>".contains(c)) { j + 1 } else { j }
         };
         let arg = |j| self.arg(list, j);
-        // expanded: `\noexpand` and the token after it are one operand
         let operand = |j| match list.get(self.skip(list, j)).and_then(|i| self.prim(i)) {
             Some(P::NoExpand) => arg(arg(j)),
             _ => arg(j),
@@ -225,7 +210,6 @@ impl Printer<'_> {
     fn through_endcsname(&self, list: &[Item], j: usize) -> usize {
         (j..list.len()).find(|&k| self.prim(&list[k]) == Some(P::Endcsname)).map_or(list.len(), |k| k + 1)
     }
-    /// After the statement at `i`: the name and the arguments its meaning reads.
     fn takes(&self, list: &[Item], i: usize) -> usize {
         let Some(sym) = self.sym(&list[i]) else { return i + 1 };
         let arg = |j| self.arg(list, j);
@@ -246,7 +230,6 @@ impl Printer<'_> {
                 if list.get(j).and_then(|t| self.chr(t)) == Some('=') {
                     j += 1;
                 }
-                // one optional space after `=`, then the token itself, a space too
                 if list.get(j).is_some_and(|t| self.space(t)) && list.get(j + 1).is_some() {
                     j += 1;
                 }
@@ -276,7 +259,6 @@ impl Printer<'_> {
                         let params = &m.parameter_text.items;
                         for (k, p) in params.iter().enumerate() {
                             j = match (p, params.get(k + 1)) {
-                                // delimited: up to its delimiter's first token
                                 (ParamItem::Param(..), Some(ParamItem::Lit(t))) => (j..list.len())
                                     .find(|&n| list[n].kids.is_none() && self.toks[list[n].from].tok == *t)
                                     .unwrap_or(list.len()),
@@ -297,7 +279,6 @@ impl Printer<'_> {
         }
     }
 
-    /// `list` one statement per line at `depth`, conditionals folded.
     fn block(&mut self, list: &[Item], depth: usize) {
         let mut i = 0;
         while i < list.len() {
@@ -311,7 +292,6 @@ impl Printer<'_> {
                 i = next;
                 continue;
             }
-            // a statement, then the text after it up to the next statement
             let mut j = if self.fold(&list[i]).is_some() { i + 1 } else { self.takes(list, i).max(i + 1) };
             while j < list.len() && !self.starts(&list[j]) {
                 j += 1;
@@ -321,13 +301,11 @@ impl Printer<'_> {
         }
     }
 
-    /// The conditional opening at `i`, its arms indented; `None` when its `\fi` is not in `list`.
     fn conditional(&mut self, list: &[Item], i: usize, depth: usize) -> Option<usize> {
         let head = self.test(list, self.prim(&list[i])?, i + 1);
         let (mut nest, mut marks) = (0, Vec::new());
         let end = (head..list.len()).find(|&k| {
             match self.fold(&list[k]) {
-                // `\unless` and its conditional share one `\fi`
                 Some(Fold::Open) => nest += usize::from(self.prim(&list[k]) != Some(P::Unless)),
                 Some(Fold::Mid) if nest == 0 => marks.push(k),
                 Some(Fold::Close) if nest == 0 => return true,
@@ -348,7 +326,6 @@ impl Printer<'_> {
         Some(end + 1)
     }
 
-    /// One statement: on one line when it fits, else each group that does not fit opened over lines.
     fn statement(&mut self, items: &[Item], depth: usize) {
         let flat = self.join(items);
         if 2 * depth + flat.trim().chars().count() <= self.width {
@@ -370,7 +347,6 @@ impl Printer<'_> {
                     if commas.is_empty() {
                         self.block(kids, depth + 1);
                     } else {
-                        // a key list: one key per line
                         let mut from = 0;
                         for k in commas.into_iter().chain([kids.len()]) {
                             let key = self.join(&kids[from..(k + 1).min(kids.len())]);
@@ -387,7 +363,6 @@ impl Printer<'_> {
     }
 }
 
-/// The pretty form of `mac`'s body when `type_plugins.pretty` is on and it differs from the one line.
 pub fn of(analysis: &crate::analysis::machine::Analysis, mac: Option<&crate::engine::tex::MacroDef>) -> Option<String> {
     let cfg = &analysis.settings.type_plugins.pretty;
     let toks = &mac?.replacement_text;
@@ -406,7 +381,6 @@ mod tests {
         std::iter::from_fn(|| mouth.next(&cats, it)).collect()
     }
 
-    /// `src` printed, with the few primitives these bodies name.
     fn shown(src: &str) -> String {
         let mut it = Interner::default();
         let prims = [
@@ -430,7 +404,6 @@ mod tests {
         for src in [r"\\Total {x}", r"a\\ ", r"etc.\ ", "\\item é", r"\item {\a \b }\c 1"] {
             let mut it = Interner::default();
             let shown = shown(src);
-            // spaces at a line's end are layout
             let mut kept = |s: &str| {
                 let mut toks: Vec<Tok> = read(s, &mut it).into_iter().map(|t| t.tok).collect();
                 toks.retain(|t| !matches!(t, Tok::Chr(' ', _)) || !s.contains('\n') && !src.ends_with(' '));
@@ -440,8 +413,6 @@ mod tests {
         }
     }
 
-    /// The first line holds the whole test, the arm stands indented below it: `\unless` and its conditional have
-    /// one `\fi`, and `\noexpand\a` is one operand of `\if`.
     #[test]
     fn a_conditional_is_laid_out_by_its_test_and_its_own_fi() {
         for (src, lines) in [

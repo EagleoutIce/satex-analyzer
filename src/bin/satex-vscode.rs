@@ -33,8 +33,6 @@ fn run() -> Result<(), String> {
     if !extension.join("node_modules").is_dir() {
         step(Command::new("npm").args(["ci", "--ignore-scripts", "--no-audit", "--no-fund"]).current_dir(&extension))?;
     }
-    // `scripts/try.mjs`: the release build of satex, bundled into the VSIX,
-    // which `code --install-extension` installs.
     step(Command::new("npm").args(["run", "try"]).current_dir(&extension))?;
     println!("satex-vscode: installed. Reload the VS Code window (Developer: Reload Window) to use it");
     Ok(())

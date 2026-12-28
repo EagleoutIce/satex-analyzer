@@ -1,15 +1,9 @@
-//! Output formats. Each renders the records a command produced. Adding one is a
-//! variant and a `render` arm.
-
 use clap::ValueEnum;
 
 use crate::cli::render::{self, Links};
 use crate::queries::query::Record;
 
 named_enum! {
-    /// How `satex` prints a [`Record`]: an aligned table, JSON, CSV, Markdown,
-    /// DOT, GitHub Actions annotations, or SARIF. [`Format::render`] does the
-    /// printing.
     #[derive(Clone, Copy, PartialEq, Eq, Debug, ValueEnum)]
     #[value(rename_all = "lowercase")]
     pub enum Format {

@@ -1,5 +1,4 @@
-// A click on a page places the caret only in a file the shown build read: typing went into another document's
-// `mypackage.sty`, which spelled the clicked title's words and no line of this document loaded (title-centered, 2026-12-27).
+// Guards against typing into a file that only spells the clicked words and that no line of the shown document loaded.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { test } from './harness.mjs';

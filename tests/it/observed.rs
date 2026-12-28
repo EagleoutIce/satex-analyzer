@@ -1,6 +1,3 @@
-//! What the run observes rather than looks up: citations from the `\citation` lines
-//! in the `.aux`, `\bibitem`s, the names a `\csname` forms, OT1 accents, and PDF payloads.
-
 use std::path::{Path, PathBuf};
 
 use crate::support::analyze_latex as analyze;
@@ -9,8 +6,6 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::OccKind;
 use satex::project::config::Config;
 
-/// A document written to a directory of its own, beside the files it names. The lints read them too,
-/// so the directory outlives the analysis.
 fn analyze_in(name: &str, source: &str, beside: &[(&str, &str)]) -> Analysis {
     analyze_in_with(name, source, beside, &crate::support::config())
 }
@@ -36,7 +31,6 @@ fn keys(analysis: &Analysis, kind: OccKind) -> Vec<(String, u32)> {
         .collect()
 }
 
-/// Every occurrence of `kind` in the main file: key, line and column.
 fn places(analysis: &Analysis, kind: OccKind) -> Vec<(String, u32, u32)> {
     analysis
         .facts
@@ -57,8 +51,6 @@ fn findings(analysis: &Analysis, code: &str) -> Vec<(String, Option<String>)> {
         .collect()
 }
 
-/// One mistake, one finding. `align` takes its body whole, so a missing `\end{align}` takes `\end{document}` with it, and the
-/// error stands at the `\begin`. Three findings once told the author to delete `\end{document}` and append one.
 #[test]
 fn an_align_without_its_end_is_told_to_close_it() {
     if !crate::support::installed() {
@@ -139,9 +131,6 @@ fn citations_are_checked_against_the_bibitems_and_the_database() {
     cleanup("cite");
 }
 
-/// A `\bibitem` is one also where nothing is cited, a `\label` never is: the macros that would use them tell the two
-/// apart. Bug pinned: without any `\cite` the entry was a label nobody refers to, and the fix offered to delete
-/// `\label{k}`, which the document does not hold.
 #[test]
 fn an_entry_of_a_document_that_cites_nothing_is_no_label() {
     if !installed() {
@@ -158,8 +147,6 @@ fn an_entry_of_a_document_that_cites_nothing_is_no_label() {
     }
 }
 
-/// `\\include{part}` writes `\\@setckpt{part}` to the `.aux`: the name of a file, not a key anyone cites.
-/// Bug pinned: each `\\include` of a document that cites nothing was an unused `\\bibitem`.
 #[test]
 fn an_included_file_is_no_entry() {
     if !installed() {
@@ -171,8 +158,6 @@ fn an_included_file_is_no_entry() {
     cleanup("include-entry");
 }
 
-/// The unknown keys of one `\\cite` are one finding at that `\\cite` naming each: none hides another,
-/// and none is put at a name `\\cite` built from a key.
 #[test]
 fn every_unknown_key_of_one_cite_is_named() {
     if !installed() {
@@ -194,9 +179,7 @@ fn every_unknown_key_of_one_cite_is_named() {
     cleanup("cites");
 }
 
-/// LaTeX drops the blank before a key and keeps the one after it (latex.ltx `\\@citex`, `\\@firstofone`),
-/// so `\\cite{dye }` asks for `b@dye `, which no entry defines (pdflatex: "Citation `dye ' undefined"). A key and its
-/// use that both end in a blank agree.
+/// LaTeX drops the blank before a key and keeps the one after it (latex.ltx `\@citex`).
 #[test]
 fn a_blank_after_a_key_is_part_of_it() {
     if !installed() {
@@ -221,7 +204,7 @@ fn a_blank_after_a_key_is_part_of_it() {
     assert_eq!(undefined.len(), 2, "{undefined:?}");
     assert!(undefined[0].contains("`dye `") && undefined[1].contains("`wax `"), "{undefined:?}");
     assert!(!undefined[1].contains("`dye"), "{undefined:?}");
-    // `\\ref` drops neither blank (pdflatex: "Reference ` plain' undefined")
+    // `\ref` drops neither blank (pdflatex: "Reference ` plain' undefined").
     let lost: Vec<String> = findings(&analysis, "undefined-reference").into_iter().map(|(m, _)| m).collect();
     assert_eq!(lost.len(), 3, "{lost:?}");
     for (message, key) in lost.iter().zip(["`plain `", "`same`", "` plain`"]) {
@@ -248,8 +231,6 @@ fn an_unreadable_database_keeps_citations_unjudged() {
     cleanup("nodb");
 }
 
-/// BibTeX reads a cited entry's `crossref` parent, so the parent is no unused entry. Deleting it breaks the child.
-/// An entry nothing reaches is still reported.
 #[test]
 fn a_crossref_parent_of_a_cited_entry_is_cited() {
     if !installed() {
@@ -268,8 +249,6 @@ fn a_crossref_parent_of_a_cited_entry_is_cited() {
     assert!(uncited[0].contains("`spare`") && !uncited[0].contains("`proc`"), "{uncited:?}");
 }
 
-/// The databases against the style: a file loaded twice, one work under two keys, a cited entry missing a
-/// required field, a constant neither an `@string` nor the style (plain.bst's `jul`, `cacm`) defines, and uncited entries.
 #[test]
 fn the_databases_are_checked_against_the_style() {
     if !installed() {
@@ -314,10 +293,8 @@ fn the_databases_are_checked_against_the_style() {
         "{undefined:?}"
     );
     let uncited = messages("uncited-bibliography-entry");
-    // Every uncited entry, in one finding at its database's `\bibliography` (only the first was named before).
     assert_eq!(uncited.len(), 1, "{uncited:?}");
     assert!(uncited[0].contains("`spare`") && uncited[0].contains("`extra`"), "{uncited:?}");
-    // The fixes: drop the second load, merge the twin into the richer entry.
     let records = satex::linter::lint(&analysis);
     let fix = |code: &str| {
         records.iter().find(|r| r["code"] == code).map(|r| format!("{} {}", r["fix"], r["edits"])).unwrap_or_default()
@@ -370,9 +347,6 @@ fn csname_is_matched_to_the_interface_for_what_it_was_formed_for() {
         assert!(fix.starts_with(&format!("use `{want}`")) && fix.contains("etoolbox"), "{fix} for {want}");
     }
 
-    // `\gdef`, `\let` and `\let` to a `\csname`-formed name have no kernel fallback, only etoolbox's.
-    // With no fix to offer, none of the three is reported. The kernel's `\\@namedef`, `\\@ifundefined` and `\\@nameuse`
-    // are no fix either: `@` is not a letter there, so the fix would break the line.
     let without = analyze(&format!("\\documentclass{{article}}\n{body}"));
     let found = fixes(&without);
     assert!(found.is_empty(), "{found:?}");
@@ -422,7 +396,7 @@ Sch\"on.
     );
     assert!(findings(&lmodern, "computer-modern-in-t1").is_empty());
 
-    // Vertical mode ignores a space (tex.web § 1043): the preamble sets nothing.
+    // tex.web § 1043: vertical mode ignores a space.
     let preamble = analyze(
         r"\documentclass{article}
 \usepackage[T1]{fontenc}
@@ -433,8 +407,7 @@ Sch\"on.
     assert!(findings(&preamble, "computer-modern-in-t1").is_empty());
 }
 
-/// After `\clearpage` ships the page out, the page is empty and `\pagegoal` reads `\maxdimen` (tex.web §§ 987, 1017).
-/// article.cls runs `\onecolumn`, so `\clearpage` at its end.
+/// tex.web §§ 987, 1017
 #[test]
 fn the_page_is_empty_after_a_forced_page_break() {
     let analysis = analyze(
@@ -447,7 +420,7 @@ fn the_page_is_empty_after_a_forced_page_break() {
     assert!(crate::support::undefined(&analysis, "PageTouched"), "the page room is not known");
 }
 
-/// tex.web § 370: an undefined name is an error and adds nothing, so the formula is empty and the box is 0pt wide.
+/// tex.web § 370
 #[test]
 fn an_undefined_name_in_math_sets_nothing() {
     let analysis = analyze(
@@ -483,7 +456,6 @@ fn microtype_is_recommended_only_for_justified_text_where_the_engine_supports_it
     assert!(findings(&Machine::analyze(&source, None, &xetex), "microtype-available").is_empty());
 }
 
-/// Macros taking about a million tokens per `\a`: a cost of known size.
 const COSTLY: &str = r"\def\e{\relax}\def\d{\e\e\e\e\e\e\e\e\e\e}\def\c{\d\d\d\d\d\d\d\d\d\d}
 \def\b{\c\c\c\c\c\c\c\c\c\c}\def\a{\b\b\b\b\b\b\b\b\b\b}";
 
@@ -497,7 +469,6 @@ fn preamble_cost_speaks_only_for_a_preamble_that_is_most_of_a_costly_build() {
         format!("\\documentclass{{article}}\n{COSTLY}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}")
     };
     let found = findings(&analyze(&doc(&calls, "x")), "preamble-cost");
-    // No `\usepackage` of its own: the class is named, never "0 packages requested directly".
     assert!(found.len() == 1 && found[0].0.starts_with("the class article reads"), "{found:?}");
     for quiet in [doc("", "x"), doc(&calls, &format!("{calls}{calls}"))] {
         assert!(findings(&analyze(&quiet), "preamble-cost").is_empty(), "{quiet}");
@@ -516,14 +487,12 @@ fn includeonly_is_suggested_for_costly_included_parts_built_whole() {
             "\\documentclass{{report}}\n{COSTLY}\n{preamble}\\begin{{document}}\n\\include{{part-a}}\n\\include{{part-b}}\n\\end{{document}}\n"
         )
     };
-    // Two parts of no text are no book: quiet by default.
     let short = analyze_in("includeonly-short", &doc(""), &parts);
     assert!(findings(&short, "includeonly-available").is_empty());
     let mut cfg = crate::support::config();
     cfg.lints.build_cost.characters = 0;
     let whole = analyze_in_with("includeonly-whole", &doc(""), &parts, &cfg);
     assert_eq!(findings(&whole, "includeonly-available").len(), 1);
-    // A part's checkpoint in its own `.aux` file is no label.
     assert!(findings(&whole, "unused-label").is_empty());
     let only = analyze_in_with("includeonly-only", &doc("\\includeonly{part-a}\n"), &parts, &cfg);
     assert!(findings(&only, "includeonly-available").is_empty());
@@ -552,7 +521,6 @@ fn marked_content_in_literals_has_to_balance() {
     assert!(pdf.iter().any(|(k, _)| k.contains("/OC /oc1 BDC")), "{pdf:?}");
     let unbalanced = findings(&analysis, "unbalanced-pdf-content");
     let messages: Vec<&str> = unbalanced.iter().map(|(m, _)| m.as_str()).collect();
-    // The special closes the BDC the second literal left open.
     assert_eq!(
         messages,
         ["`\\pdfliteral` closes the graphics state (`Q`) that nothing here opened: \
@@ -583,10 +551,6 @@ fn marked_content_left_open_is_reported_where_it_opens() {
     assert!(findings(&analysis, "undefined-optional-content").is_empty(), "no resources were observed");
 }
 
-/// A site skipped again skips code each time but reports its row once. A `q` opened between two skips
-/// at one site may lose its `Q` to the later one, so that balance is unknown.
-/// Bug pinned: a `q` before a repeated skip was reported as never closed (`literals_around_skipped_code_have_unknown_balance`
-/// went red once kept effects stopped replaying a TikZ key handler and summarized its calls).
 #[test]
 fn a_skip_met_again_counts_where_it_is_met() {
     use satex::analysis::facts::{Diagnostic, Facts, Severity};
@@ -612,8 +576,6 @@ fn a_skip_met_again_counts_where_it_is_met() {
     assert!(summarized.skipped_between(4, 4), "a summarized call runs no body");
 }
 
-/// Skipped code may write any `q` or `Q`: thirty TikZ nodes of random width, whose pgfmath parse is widened or skipped,
-/// leave the balance of `\end{tikzpicture}`'s `Q` unknown.
 #[test]
 fn literals_around_skipped_code_have_unknown_balance() {
     if !installed() {
@@ -644,7 +606,6 @@ fn literals_around_skipped_code_have_unknown_balance() {
     assert!(findings(&analysis, "unbalanced-pdf-content").is_empty());
 }
 
-/// One macro's `EMC` closes the `BDC` at every call site: `\EndAccSupp` is one definition used many times.
 #[test]
 fn accsupp_used_twice_is_balanced() {
     if !installed() {
@@ -661,7 +622,6 @@ One \alt{a} and two \alt{b}.
     assert!(findings(&analysis, "unbalanced-pdf-content").is_empty());
 }
 
-/// The wrapper's `BDC` and the one inside a listings literate replacement share the call site: `B B E E` is balanced.
 #[test]
 fn nested_accsupp_at_one_call_site_is_balanced() {
     if !installed() {
@@ -695,7 +655,6 @@ fn ocg_p_layers_are_balanced() {
     assert!(findings(&analysis, "unbalanced-pdf-content").is_empty());
 }
 
-/// A graphics-state save never restored: exactly one finding, at the `q`, naming the construct and what leaks.
 #[test]
 fn unclosed_graphics_state_is_reported_once() {
     if !installed() {
@@ -717,7 +676,6 @@ fn unclosed_graphics_state_is_reported_once() {
     assert_eq!(unbalanced[0].1.as_deref(), Some("add the matching `Q` in the same group before it ends"));
 }
 
-/// A `\special{pdf:…}` save closed in the same group: no finding.
 #[test]
 fn balanced_graphics_state_is_not_reported() {
     if !installed() {
@@ -732,7 +690,6 @@ fn balanced_graphics_state_is_not_reported() {
     assert!(findings(&analysis, "unbalanced-pdf-content").is_empty());
 }
 
-/// `\special{pdf:…}` is named as the emitting construct, not `\pdfliteral`.
 #[test]
 fn the_special_form_is_named_in_its_own_finding() {
     if !installed() {
@@ -749,8 +706,6 @@ fn the_special_form_is_named_in_its_own_finding() {
     assert!(unbalanced[0].0.starts_with("`\\special{pdf:…}` opens"), "{unbalanced:?}");
 }
 
-/// The interpreter may record one content-stream operator twice under the same graph node (directly, and via an `expanded` site).
-/// [`payloads`] in `crates/rules/src/linter/pdf.rs` keeps the first only. Without that dedup this test sees two findings, not one.
 #[test]
 fn a_literal_recorded_twice_under_the_same_node_is_reported_once() {
     if !installed() {
@@ -794,8 +749,6 @@ fn bib_entries_skip_strings_and_comments() {
     assert_eq!(keys, [("one", 3), ("two", 5)]);
 }
 
-/// amsmath defers a display's `\label` to the environment's end, so the `\newlabel` line is written at the `\end`
-/// (at the `\begin` for an absorbed body). The key's own tokens stay where the `\label` put them.
 #[test]
 fn a_label_in_a_display_stands_where_the_document_wrote_it() {
     if !installed() {
@@ -822,7 +775,6 @@ Text \label{sec:a} more.
         [("sec:a".into(), 4, 6), ("eq:b".into(), 7, 10), ("eq:a".into(), 10, 17), ("eq:c".into(), 11, 17)],
         "{labels:?}"
     );
-    // The write site stays, as what the key was reached through.
     let written: Vec<(String, Option<u32>)> = analysis
         .facts
         .occurrences
@@ -837,8 +789,6 @@ Text \label{sec:a} more.
     );
 }
 
-/// amsmath reads a display's body as one argument (`\collect@@body#1\end#2`), so the `\end` is a delimiter
-/// inside the call the `\begin` started. The delimiter token still stands in the file.
 #[test]
 fn an_absorbed_body_ends_at_its_own_end() {
     if !installed() {
@@ -863,9 +813,7 @@ fn an_absorbed_body_ends_at_its_own_end() {
     assert_eq!(begins, [("document".into(), 3, 1), ("align".into(), 4, 1), ("equation".into(), 8, 1)], "{begins:?}");
 }
 
-/// tex.web § 465: a primitive's text stands where its operand did, so `\string\x` gives one whole name at one span.
-/// Counting each pushed a peeked token's position out of the window, so `\begin{document}` was read as a macro body's
-/// and attributed to the `\usepackage` before it. hyperref makes enough such text, so it comes last here.
+/// tex.web § 465
 #[test]
 fn begin_document_stands_at_its_own_line_after_any_number_of_packages() {
     if !installed() {
@@ -880,9 +828,6 @@ fn begin_document_stands_at_its_own_line_after_any_number_of_packages() {
     }
 }
 
-/// The window of given-back positions is per file. A file read while the main file's peeked token waits may give back
-/// many tokens: `\the\toks0` puts back 70 that stand in `burst.tex`. One shared window pushed the main file's `\begin`
-/// out, and a class loaded there (acmart, hyperxmp) was "loaded after `\begin{document}`".
 #[test]
 fn a_file_read_under_a_peeked_token_keeps_that_token_the_main_file_s() {
     if !installed() {
@@ -898,7 +843,6 @@ fn a_file_read_under_a_peeked_token_keeps_that_token_the_main_file_s() {
     assert_eq!(begin.last(), Some(&("document".to_string(), begin_line, 1)), "{begin:?}");
 }
 
-/// BibTeX writes the `.bbl`: its typography is the style's, so no warning stands there. The document's own text still has them.
 #[test]
 fn a_bbl_file_has_no_findings_of_its_own() {
     if !installed() {
@@ -922,9 +866,6 @@ fn a_bbl_file_has_no_findings_of_its_own() {
     cleanup("bbl");
 }
 
-/// A group end restores the categories saved inside it, so `@` stops being a letter where a group
-/// that ran `\makeatletter` ends. A group that changed none notes nothing. Pins the group end's letter check
-/// (compared as one block, masks only when the categories differ).
 #[test]
 fn a_group_end_restores_letters_it_changed_only() {
     if !installed() {
@@ -934,17 +875,12 @@ fn a_group_end_restores_letters_it_changed_only() {
         "\\documentclass{article}\n\\begin{document}\n\\begingroup\\makeatletter\\endgroup\nx\n\\begingroup\\catcode`\\@=11 \\begingroup\\endgroup\\endgroup\n\\end{document}\n",
     );
     let main: Vec<(u32, char, bool)> = (analysis.facts.letters.iter())
-        // Lines 3 to 5: `\begin` and `\end` flip letters of their own.
         .filter(|(s, ..)| s.file == analysis.main_file && (3..=5).contains(&s.line))
         .map(|(s, c, l)| (s.line, *c, *l))
         .collect();
     assert_eq!(main, [(3, '@', true), (3, '@', false), (5, '@', true), (5, '@', false)], "{main:?}");
 }
 
-/// Hyperref's `\pdfstringdef` decides what a bookmark drops, so the finding names exactly the tokens its
-/// `Token not allowed in a PDF string` warnings name, at their heading. Plain text has none. The fix wraps each in
-/// `\texorpdfstring`. Pins: no rule told of a bookmark that silently lost the heading's math, and a heading of math
-/// alone, which hyperref names at the command, got no fix (2026-12-17).
 #[test]
 fn a_bookmark_that_drops_heading_tokens_is_reported_with_its_fix() {
     if !installed() {
@@ -961,14 +897,10 @@ fn a_bookmark_that_drops_heading_tokens_is_reported_with_its_fix() {
     let replacement = |i: usize| records[i]["edits"][0]["replacement"].as_str().unwrap_or_default().to_string();
     assert_eq!(replacement(0), "The \\texorpdfstring{$\\alpha$}{alpha} case");
     assert_eq!(replacement(1), "A \\texorpdfstring{\\\\}{ } break");
-    // Math alone: hyperref names the heading, whose bookmark text is the short title when given.
     assert_eq!(replacement(2), "Sub \\texorpdfstring{$z$}{z}");
     assert_eq!(replacement(3), "short \\texorpdfstring{$a$}{a}");
 }
 
-/// A counter, a label and a citation of one name are told apart by the names their calls build
-/// (`c@item`, `r@item`, `b@item`). Bug pinned: beside a counter `item`, a label `item` was taken for the counter's use,
-/// so a second `\\label{item}` and a `\\ref` to no label went unreported, and `\\cite{item}` was no citation.
 #[test]
 fn a_label_is_told_apart_from_a_counter_of_its_name() {
     if !installed() {
@@ -988,12 +920,9 @@ fn a_label_is_told_apart_from_a_counter_of_its_name() {
     assert_eq!(kinds("\\label{item}\\ref{item}\\cite{item}"), (vec!["cite", "key-use", "label", "ref"], 0, 0));
     assert_eq!(kinds("\\label{item}\\label{item}"), (vec!["key-use", "label"], 1, 0));
     assert_eq!(kinds("\\ref{item}"), (vec!["key-use", "ref"], 0, 1));
-    // A reference left empty is undefined in LaTeX too.
     assert_eq!(kinds("\\ref{}"), (vec!["key-use"], 0, 1));
 }
 
-/// PdfTeX copies a plain PNG into the PDF, but unpacks and recompresses one with an alpha channel in every build.
-/// Only the header decides it, and only a large one costs anything. XeTeX recodes every PNG, so the rule is silent there.
 #[test]
 fn a_large_png_with_transparency_costs_every_build() {
     if !installed() {
@@ -1027,8 +956,6 @@ fn a_large_png_with_transparency_costs_every_build() {
     assert!(found[1].0.contains("laced.png (3000 × 2000 pixels) is interlaced"), "{found:?}");
 }
 
-/// Inside `\ifdraft … \fi` a second `\ifdraft` goes the same way, unless something sets the switch in between.
-/// What a macro might set counts as set.
 #[test]
 fn a_switch_tested_inside_its_own_arm_is_redundant() {
     if !installed() {
@@ -1048,8 +975,6 @@ fn a_switch_tested_inside_its_own_arm_is_redundant() {
     assert_eq!(found("test-let", "", "\\ifdraft a\\let\\ifdraft\\iffalse\\ifdraft b\\fi\\fi"), 0);
 }
 
-/// A recursion's inner test runs once per round. A switch set after some rounds, directly, via a macro
-/// redefined on the way, or by `\let`, makes the test go both ways, so it is not redundant. The rounds may be unknown.
 #[test]
 fn a_switch_a_recursion_sets_after_some_rounds_is_tested_again_rightly() {
     let found = |name: &str, count: &str, setter: &str, body: &str| {
@@ -1070,9 +995,6 @@ fn a_switch_a_recursion_sets_after_some_rounds_is_tested_again_rightly() {
     }
 }
 
-/// An environment begins with each `\begin`, also right inside one of its own name, and a group that only
-/// sets the name again begins none. Bug pinned: the kernel's name for the environment did not change there, so a list
-/// in a list was no fact of the run, and the fix that turns the outer one into an `enumerate` was called safe.
 #[test]
 fn an_environment_inside_one_of_its_name_is_seen() {
     if !installed() {

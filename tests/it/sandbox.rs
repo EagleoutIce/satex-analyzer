@@ -1,6 +1,3 @@
-//! What a call of a command reads has one source: a call on trial in a sandbox ([`satex::analysis::probe::takes`]).
-//! A list, a hover and an insertion repeat it, and none of them reads a definition's text for it.
-
 use crate::support;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::analysis::probe::{self, State};
@@ -19,7 +16,6 @@ fn sym(run: &Analysis, name: &str) -> Sym {
     run.interner.lookup(name).unwrap_or_else(|| panic!("\\{name} is no name of the run"))
 }
 
-/// The letters a list writes for what the sandbox found, computed apart from [`query::arg_letters`].
 fn letters(found: &probe::Probed) -> Option<String> {
     let whole = found.complete && !found.refused();
     let letter = |(i, item): (usize, &ArgType)| match item {
@@ -32,9 +28,6 @@ fn letters(found: &probe::Probed) -> Option<String> {
     whole.then(|| found.spec.items.iter().enumerate().map(letter).collect()).flatten()
 }
 
-/// A name nobody worked out yet is "not known yet", never "takes nothing": a list says nothing of it until the
-/// sandbox ran, whatever its parameter text shows. Bug pinned: `\\tikzset` (`\\def\\tikzset{\\pgfqkeys{/tikz}}`) was
-/// written bare, as its text has no parameter and ends in a group.
 #[test]
 fn a_name_is_not_known_until_the_sandbox_ran() {
     if !support::installed() {
@@ -51,12 +44,6 @@ fn a_name_is_not_known_until_the_sandbox_ran() {
     }
 }
 
-/// What a body reads past its own text only a call shows: the command called last lacks arguments, looks ahead, or
-/// is carried over a `\\fi`. Bugs pinned, each once a guess from the body's text: `\\tikzset` and `\\lacks` read
-/// nothing, `\\held` (its `\\expandafter`s counted as arguments of the macro between them), `\\sqrt` (its radical's
-/// math field left to the main loop), `\\caption` (no environment tried that lets one call it, in a document without a
-/// float), `\\back` (a parameter's text met again after a
-/// lookahead counted as not read).
 #[test]
 fn a_call_on_trial_says_what_is_read() {
     if !support::installed() {
@@ -105,8 +92,7 @@ fn a_call_on_trial_says_what_is_read() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// A conditional takes its test (tex.web §§ 501-509): tokens, numbers and a relation, never the text of its arms,
-/// which it skips or leaves to the main loop. Bug pinned: the sandbox said nothing of a conditional.
+/// tex.web §§ 501-509
 #[test]
 fn a_conditional_takes_its_test() {
     if !support::installed() {
@@ -128,10 +114,6 @@ fn a_conditional_takes_its_test() {
     }
 }
 
-/// An error raised before the call read anything makes what it reads next the recovery's (`\\@gobble` after
-/// `\\caption outside float`): no answer, unless a state or an environment lets one call it. And a call its budget
-/// cut still read what its own parameter text took (tex.web § 391): a lower bound, said as one. Bugs pinned: the
-/// recovery's group counted as the command's argument, and a cut call answered by its parameter text alone.
 #[test]
 fn an_error_first_or_a_cut_call_is_no_whole_answer() {
     if !support::installed() {
@@ -148,17 +130,11 @@ fn an_error_first_or_a_cut_call_is_no_whole_answer() {
     assert_eq!(spins.spec.items, [ArgType::Mandatory], "{spins:?}");
 }
 
-/// How long [`tex_reads_what_the_sandbox_says`] starts new trials for.
 const TRIAL_SECONDS: u64 = 60;
-/// The longest one pdflatex run may take, in seconds: a command that loops is not checked.
 const TRIAL_LIMIT: &str = "20";
-/// pdflatex runs at once.
 const TRIAL_JOBS: usize = 4;
-/// The order the commands are tried in: the same on every run.
 const SEED: u64 = 0x5a7e_2026;
 
-/// The document that calls `\name` as the sandbox says it is called (`letters`), each mandatory argument a group
-/// with a numbered `\satexarg`, and `\satexmark` right behind. TeX logs every macro's arguments and every command.
 fn trial(name: &str, letters: &str) -> String {
     let groups: String = (1..=letters.matches('m').count()).map(|n| format!("{{\\satexarg{{{n}}}}}")).collect();
     format!(
@@ -169,9 +145,6 @@ fn trial(name: &str, letters: &str) -> String {
     )
 }
 
-/// What TeX's log of a [`trial`] says against the sandbox: the marker bound as some macro's argument (the call
-/// reads more than said), or a numbered group no macro took that the main loop opened itself (it reads fewer).
-/// `None` where TeX raised an error or never met the marker (the command swallowed the rest): nothing checked.
 fn verdict(log: &str, mandatory: usize) -> Option<Vec<String>> {
     let call = log.split_once("SATEX-CALL")?.1;
     let lines: Vec<&str> = call.lines().filter(|l| !l.trim().is_empty()).collect();
@@ -201,10 +174,6 @@ fn verdict(log: &str, mandatory: usize) -> Option<Vec<String>> {
     Some(wrong)
 }
 
-/// TeX itself against the sandbox: commands of the kernel and article whose call the sandbox saw whole, in an order
-/// a fixed seed gives, as many as [`TRIAL_SECONDS`] start. Each is called in pdflatex as the sandbox says, with a
-/// marker behind its arguments, and the marker must be what TeX reads next ([`verdict`]). Bug pinned: an answer
-/// could only be held against another routine of SaTeX, never against TeX.
 #[test]
 fn tex_reads_what_the_sandbox_says() {
     let tools = ["kpsewhich", "pdflatex", "timeout"].map(|tool| satex::project::paths::which(tool).is_ok());
@@ -219,7 +188,6 @@ fn tex_reads_what_the_sandbox_says() {
         .filter(|(n, _)| n.len() > 1 && n.chars().all(|c| c.is_ascii_alphabetic() || c == '@'))
         .collect();
     names.sort();
-    // a fixed order no name's place in the kernel decides
     let mut state = SEED;
     let mut next = || {
         state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -233,7 +201,6 @@ fn tex_reads_what_the_sandbox_says() {
     let (mut wrong, mut checked, mut open, mut tried) = (Vec::new(), 0, 0, 0);
     let mut names = names.into_iter();
     while started.elapsed().as_secs() < TRIAL_SECONDS {
-        // the sandbox's answers here, TeX's runs beside each other
         let batch: Vec<(String, String)> = (names.by_ref())
             .filter_map(|(name, sym)| Some((name, probe::takes(&run, sym).as_ref().and_then(letters)?)))
             .take(TRIAL_JOBS)

@@ -179,7 +179,6 @@ fn comment_marker_settings(analysis: &Analysis) -> CommentMarker {
     analysis.settings.lints.comment_marker.clone()
 }
 
-/// Every character the run set, by file and line, columns ascending, with its view index.
 fn by_line(view: &View) -> HashMap<(FileId, u32), Vec<(u32, usize)>> {
     let mut out: HashMap<(FileId, u32), Vec<(u32, usize)>> = HashMap::default();
     for i in 0..view.len() {
@@ -193,19 +192,15 @@ fn by_line(view: &View) -> HashMap<(FileId, u32), Vec<(u32, usize)>> {
     out
 }
 
-/// Pairs TeX gives no meaning to, but a document uses for structure (chktex warning 17).
 const PAIRS: [(char, char); 2] = [('(', ')'), ('[', ']')];
 
-/// The value of the number or letter the closer at `index` stands behind where that is a word of its own (`2)`, `b)`).
 fn label(view: &View, index: usize) -> Option<u32> {
     let word = view.word_range_before(index);
     if word.start > 0 && view.beside(word.start) && !view.char_at(word.start - 1).is_some_and(char::is_whitespace) {
         return None;
     }
-    // as the reader sees it: OT1 measures the `e` of an `é` in a box it never places, then builds the one letter
     let text: String = word.filter(|i| view.on_page(*i)).map(|i| view.shown(i..i + 1)).collect();
     let mut chars = text.chars();
-    // apart from the numbers, so `9)` is no neighbour of a letter
     let letter = |c: char| c.is_alphabetic().then_some(u32::MAX / 2 + u32::from(c));
     text.parse::<u32>()
         .ok()
@@ -213,7 +208,6 @@ fn label(view: &View, index: usize) -> Option<u32> {
         .or(chars.next().filter(|_| chars.next().is_none()).and_then(letter))
 }
 
-/// The closers of each of [`PAIRS`] no opener stands before, each with the value of the label it may end.
 type Surplus = [Vec<(Span, Option<u32>)>; 2];
 
 fn unbalanced_brackets(report: &mut Report) {
@@ -225,9 +219,7 @@ fn unbalanced_brackets(report: &mut Report) {
     let mut counts: HashMap<FileId, [[usize; 2]; 2]> = HashMap::default();
     let mut opened: HashMap<FileId, [Vec<Span>; 2]> = HashMap::default();
     let mut surplus: HashMap<FileId, Surplus> = HashMap::default();
-    // An unplaced bracket proves nothing, nor does any count in its file: its partner may be placed.
     let mut unplaced: HashSet<FileId> = HashSet::default();
-    // A bracket that may have been set in math or text is unplaced, not math.
     let pair_of = |c| PAIRS.iter().position(|(open, close)| *open == c || *close == c);
     // A bracket the text wrote is set once, where it stands.  One a macro body holds is set per
     // call, and one in a label format (`\alph*)`) per item: they belong to the macro's or the
@@ -276,7 +268,6 @@ fn unbalanced_brackets(report: &mut Report) {
         for (pair, (open, close)) in PAIRS.iter().enumerate() {
             let [opens, closes] = counts.get(&file.id).map_or([0, 0], |count| count[pair]);
             let extra = surplus.get(&file.id).map_or(&[][..], |s| &s[pair][..]);
-            // `1) … 2)` numbers a list: a label whose neighbour stands there too has lost no bracket
             let has = |n: Option<u32>| n.is_some() && extra.iter().any(|(_, m)| *m == n);
             let numbers = |n: Option<u32>| n.is_some_and(|n| has(n.checked_add(1)) || has(n.checked_sub(1)));
             let closes = closes - extra.iter().filter(|(_, n)| numbers(*n)).count();
@@ -302,14 +293,12 @@ fn unbalanced_brackets(report: &mut Report) {
     }
 }
 
-/// What a match came from: a literal string or a regular expression.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
     Pattern,
     Regex,
 }
 
-/// One match in a source line: its start, matched text, and the list entry that found it.
 #[derive(Debug)]
 struct Match {
     at: usize,
@@ -318,7 +307,6 @@ struct Match {
     kind: Kind,
 }
 
-/// The two lists of [`UserPattern`], with the regexes compiled.
 struct Patterns {
     patterns: Vec<String>,
     regexes: Vec<(String, Regex)>,
@@ -340,7 +328,6 @@ impl Patterns {
         self.patterns.is_empty() && self.regexes.is_empty()
     }
 
-    /// Every match in one source line, outside whatever comment it carries.
     fn find(&self, line: &str) -> Vec<Match> {
         let code = &line[..crate::engine::tex::comment_start(line).unwrap_or(line.len())];
         let mut out = Vec::new();
@@ -403,9 +390,7 @@ fn unintended_escape(report: &mut Report) {
     if files.is_empty() {
         return;
     }
-    // What the run set last from a place in the source.
     let set = |at: Span| (0..view.len()).rev().find(|i| view.span(*i) == Some(at)).and_then(|i| view.char_at(i));
-    // A mark a package gives its own meaning (algorithm2e's `\;` ends a line) is that package's command.
     let loaded: HashSet<FileId> = report.analysis.facts.loads.iter().filter_map(|l| l.file).collect();
     let redefined: HashSet<String> = report
         .analysis
@@ -441,7 +426,6 @@ fn unintended_escape(report: &mut Report) {
                     let punct = n.chars().next().unwrap_or('.');
                     let Some((before_at, before)) = word.take() else { continue };
                     let at = lexeme.start;
-                    // The run read both commands as spelled: not verbatim, not `\p@.` under `\makeatletter`.
                     if math
                         || before_at.line != at.line
                         || !view.read_as_lexed(file.id, at, Some(n))
@@ -480,8 +464,6 @@ fn unintended_escape(report: &mut Report) {
     }
 }
 
-/// Whether an escaped mark may follow a control word somewhere in `source`, read without
-/// category codes. A file where none may is not read as TeX for it.
 fn escapes_a_mark(source: &str) -> bool {
     let after_word = |before: &str| {
         let before = before.trim_end_matches([' ', '\t']);
@@ -489,7 +471,6 @@ fn escapes_a_mark(source: &str) -> bool {
         word.len() < before.len() && word.ends_with('\\')
     };
     let marks = source.match_indices('\\').filter(|(at, _)| source[at + 1..].starts_with(is_mark));
-    // `^^5c` is a backslash too
     source.contains("^^") || marks.into_iter().any(|(at, _)| after_word(&source[..at]))
 }
 
@@ -497,21 +478,16 @@ fn is_mark(c: char) -> bool {
     crate::linter::text::PUNCTUATION.contains(c)
 }
 
-/// Whether the character before the 1-based `col` ends a control word.
 fn ends_a_word(line: &str, col: u32) -> bool {
     col >= 2 && line[..byte_of_col(line, col)].chars().next_back().is_some_and(char::is_alphabetic)
 }
 
-/// Whether a space then a word, or the line end, follows the mark at the 1-based `col`.
 fn opens_a_word(line: &str, col: u32) -> bool {
     let rest = &line[byte_of_col(line, col + 2).min(line.len())..];
     let trimmed = rest.trim_start();
     trimmed.is_empty() || (trimmed.len() < rest.len() && trimmed.starts_with(char::is_alphabetic))
 }
 
-// ---- a percent sign meant as text ------------------------------------------
-
-/// Whether `text` holds a `}` that closes a group opened before it.
 fn closes_more(text: &str) -> bool {
     let (mut depth, mut escaped) = (0i32, false);
     text.chars().any(|c| {
@@ -528,7 +504,6 @@ fn closes_more(text: &str) -> bool {
 
 fn unescaped_percent(report: &mut Report) {
     let files = files(report.analysis, report.edits().sources);
-    // `50% of`: a digit right before the comment, text after it
     let candidates: Vec<(FileId, u32, u32, String)> = files
         .iter()
         .flat_map(|file| {
@@ -545,8 +520,6 @@ fn unescaped_percent(report: &mut Report) {
     }
     let view = report.text();
     let lines = by_line(view);
-    // A `%` that takes the `}` of an argument leaves the argument open: TeX sets nothing of it and stops at the end of
-    // the file or paragraph. It stands behind the call, in its paragraph.
     let open: Vec<Span> = (report.analysis.facts.diagnostics.iter())
         .filter(|d| d.code == Code::RunawayArgument)
         .map(|d| d.origin.unwrap_or(d.span))
@@ -570,7 +543,6 @@ fn unescaped_percent(report: &mut Report) {
         }
         let Some(set) = lines.get(&(file, line)) else { continue };
         let at = |c: u32| set.iter().find(|(col, _)| *col == c).map(|(_, i)| *i);
-        // The run set the digit as text and read the `%` as a comment, not as a character.
         if at(col).is_none() && at(col - 1).is_some_and(|i| !view.math(i) && !view.code(i)) {
             findings.push((Span { file, line, col }, lost));
         }
@@ -629,7 +601,6 @@ fn misspelled_magic_comment(report: &mut Report) {
     for file in &files {
         for (i, line) in file.text.body().lines().enumerate() {
             let Some((head, key)) = crate::plugins::magic::head_and_key(line) else { continue };
-            // the head's own place, then the key's: whichever is the typo
             let col = |word: &str| col_of_byte(line, line.find(word).unwrap_or(0));
             let known = prefixes.iter().any(|p| p.eq_ignore_ascii_case(head));
             let fix = match known {
@@ -658,7 +629,6 @@ fn misspelled_magic_comment(report: &mut Report) {
     }
 }
 
-/// Where `word` stands in `text` with no letter or digit against it.
 fn whole_word(text: &str, word: &str) -> Option<usize> {
     let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
     text.match_indices(word)
@@ -681,15 +651,12 @@ fn ignored_verbatim_tail(report: &mut Report) {
         let start = byte_of_col(line, v.after);
         let end = crate::engine::tex::comment_start(line).unwrap_or(line.len()).max(start);
         let tail = line[start..end].trim();
-        // a brace ends an argument or a group and is no text (`\defverbatim\x{… \end{verbatim}}`)
         if tail.chars().all(|c| c == '}' || c.is_whitespace()) {
             continue;
         }
-        // The run set something there, so this implementation kept it.
         if lines.get(&(v.file, v.to)).is_some_and(|cols| cols.iter().any(|(col, _)| *col >= v.after)) {
             continue;
         }
-        // So did a command that sets no text (`\label`): the run read the tail. An error that quotes it did not.
         let after = |at: Span| at.file == v.file && at.line == v.to && at.col >= v.after;
         let facts = &report.analysis.facts;
         let ran = |o: &crate::analysis::facts::Occurrence| {

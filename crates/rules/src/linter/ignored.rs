@@ -41,7 +41,6 @@ Fix by correcting the option or the name, or by choosing a font that has the sha
     run: ignored_request,
 }];
 
-/// The text of a warning without its line breaks, the package's name before each line, and its line number.
 fn told(message: &str) -> Option<String> {
     let mut lines = message.trim_start().lines();
     let first = lines.next()?;
@@ -59,28 +58,23 @@ fn told(message: &str) -> Option<String> {
     Some(text.trim_end_matches(['.', ',']).to_string())
 }
 
-/// The names between a backquote and a quote, in order.
 fn quoted(text: &str) -> Vec<&str> {
     text.split('`').skip(1).filter_map(|t| t.split_once('\'')).map(|(name, _)| name).collect()
 }
 
-/// A font's four parts, `encoding/family/series/shape`.
 type Shape<'a> = [&'a str; 4];
 
-/// The two shapes a warning about a substituted font quotes (`ltfssbas.dtx`, `\wrong@fontshape`).
 fn substitution<'a>(names: &[&'a str]) -> Option<(Shape<'a>, Shape<'a>)> {
     let shape = |font: &'a str| Shape::try_from(font.split('/').collect::<Vec<_>>()).ok();
     let &[asked, set] = names else { return None };
     Some((shape(asked)?, shape(set)?))
 }
 
-/// Whether nothing changes to see: another code for the same bold (`b` for `bx`), or only another encoding.
 fn look_alike([_, family, series, shape]: Shape, [_, family_set, series_set, shape_set]: Shape) -> bool {
     let same_weight = series == series_set || series.starts_with('b') && series_set.starts_with('b');
     family == family_set && shape == shape_set && same_weight
 }
 
-/// Whether `text` holds `option` in a bracketed list, as `[a4,twocolum]`.
 fn lists(text: &str, option: &str) -> bool {
     let inside = text.split('[').skip(1).filter_map(|t| t.split_once(']'));
     !option.is_empty() && inside.flat_map(|(list, _)| list.split(',')).any(|word| word.trim() == option)
@@ -98,15 +92,12 @@ fn ignored_request(report: &mut Report) {
     let mut seen = crate::fixed::HashSet::default();
     for (i, at, text) in warnings {
         let names = quoted(&text);
-        // a substitution quotes two shapes: the one asked for and the one set
         let message = match substitution(&names) {
             Some((asked, set)) if look_alike(asked, set) => continue,
             Some(_) => format!("the font `{}` does not exist: `{}` is set in its place", names[0], names[1]),
             None if listed.iter().any(|regex| regex.is_match(&text)) => text.clone(),
             None => continue,
         };
-        // At the load the warning quotes, or for one that lists the class's options at the class, else where the
-        // document asked for the code that wrote it.
         let of_class = |l: &&crate::analysis::facts::Load| {
             l.kind == LoadKind::Class && l.by.is_none() && l.options.iter().any(|option| lists(&text, option))
         };
@@ -114,7 +105,6 @@ fn ignored_request(report: &mut Report) {
             |l: &&crate::analysis::facts::Load| l.kind.is_package() && names.first() == Some(&l.name.as_str());
         let loads = &analysis.facts.loads;
         let quoted = loads.iter().find(quoted_load);
-        // `\usepackage{styles/own}` of a file that calls itself `own` is the same package.
         let under_path = |asked: &str, own: &str| asked.rsplit_once('/').is_some_and(|(_, file)| file == own);
         if quoted.is_some() && matches!(names[..], [asked, own] if under_path(asked, own)) {
             continue;
@@ -146,7 +136,6 @@ mod tests {
         assert_eq!(told("a line of the document's own \\typeout"), None);
     }
 
-    /// `\textbf` in cmss asks for `b` and gets `bx`, the same bold. `sc` lost to `n` shows.
     #[test]
     fn a_font_that_looks_the_same_is_no_loss() {
         let shows = |names: &[&str]| substitution(names).is_some_and(|(asked, set)| !look_alike(asked, set));

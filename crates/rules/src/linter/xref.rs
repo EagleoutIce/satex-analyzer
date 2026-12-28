@@ -154,20 +154,17 @@ own value, or fix the page break by hand.",
     },
 ];
 
-/// [`crate::queries::xref::unsettled`] at each reference.
 fn build_never_settles(report: &mut Report) {
     for u in crate::queries::xref::unsettled(report.analysis()) {
         report.add(u.span, &u.reads, u.message(), None);
     }
 }
 
-/// What each `\label` of the document prints, read once per run.
 fn label_texts(analysis: &Analysis) -> HashMap<&str, String> {
     let labels = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label);
     labels.filter_map(|o| Some((o.key.as_str(), label_text(analysis, &o.key)?))).collect()
 }
 
-/// Numbered items no `\label` names, each once, and only where every run made the same text.
 fn unlabelled_items<'a>(analysis: &'a Analysis, texts: &HashMap<&str, String>) -> Vec<&'a ListItem> {
     let mut items: Vec<&ListItem> = Vec::new();
     let mut first: HashMap<Span, usize> = HashMap::default();
@@ -187,7 +184,6 @@ fn unlabelled_items<'a>(analysis: &'a Analysis, texts: &HashMap<&str, String>) -
     }
     items.retain(|i| !doubtful.contains(&i.span));
     items.sort_by_key(|i| (i.span.file, i.span.line, i.span.col));
-    // A label between an item and the next one that prints the item's text names it.
     let place = |s: Span| (s.file, s.line, s.col);
     let mut labels: Vec<(Span, &str)> = analysis
         .facts
@@ -210,8 +206,6 @@ fn unlabelled_items<'a>(analysis: &'a Analysis, texts: &HashMap<&str, String>) -
         .collect()
 }
 
-/// An item's label split into the word its format writes and the number:
-/// `Step~2` into `Step` and `2`; `(b)` has no word.
 fn item_parts(label: &str) -> (Option<&str>, &str) {
     let word_end = label.find(|c: char| !c.is_alphabetic()).unwrap_or(label.len());
     match label[word_end..].strip_prefix(['~', ' ', '\u{a0}']) {
@@ -220,12 +214,10 @@ fn item_parts(label: &str) -> (Option<&str>, &str) {
     }
 }
 
-/// A reference as typed by hand: `Step 2`, `Step (2)`.
 fn typed_text(word: &str, number: &str, paren: bool) -> String {
     if paren { format!("{word} ({number})") } else { format!("{word} {number}") }
 }
 
-/// A typed reference to one unlabelled item: label the item, refer to it.
 fn refer_to_item(
     report: &mut Report,
     (at, end): (Span, u32),
@@ -241,7 +233,6 @@ fn refer_to_item(
     let taken = analysis.facts.occurrences.iter().any(|o| o.kind == OccKind::Label && o.key == key);
     let own = item_parts(&item.label).0.is_some_and(|w| names(&w.to_lowercase(), &word.to_lowercase()));
     let call = if own {
-        // The label prints the word itself: `Step~2`.
         format!(r"\ref{{{key}}}")
     } else if cleveref {
         let upper = word.chars().next().is_some_and(char::is_uppercase);
@@ -251,7 +242,6 @@ fn refer_to_item(
     } else {
         format!(r"{word}~\ref{{{key}}}")
     };
-    // The label goes right after `\item`; never into `\item[…]`.
     let label_edit = edits.text(item.span.file).and_then(|(path, source)| {
         let line = source.line(item.span.line);
         let after = line[crate::engine::source::byte_of_col(line, item.span.col)..].strip_prefix(r"\item")?;
@@ -271,8 +261,6 @@ fn refer_to_item(
     report.add_fix(at, "item", message, fix);
 }
 
-/// The number or appendix letter at `at`, with its end: `2`, `3.1`, `2b`,
-/// `A`, or `b` in parentheses.
 fn number_at(chars: &[char], at: usize) -> Option<usize> {
     let c = *chars.get(at)?;
     let mut end = at + 1;
@@ -283,14 +271,12 @@ fn number_at(chars: &[char], at: usize) -> Option<usize> {
         {
             end += 1;
         }
-        // A nested item's number: `2b`.
         if chars.get(end).is_some_and(char::is_ascii_lowercase)
             && !chars.get(end + 1).is_some_and(|c| c.is_alphanumeric())
         {
             end += 1;
         }
     } else if c.is_ascii_lowercase() && at > 0 && chars[at - 1] == '(' {
-        // An item's letter or roman number in parentheses: `(b)`, `(ii)`.
         while chars.get(end).is_some_and(char::is_ascii_lowercase) {
             end += 1;
         }
@@ -306,14 +292,12 @@ fn hand_written_reference(report: &mut Report) {
     let edits = report.edits();
     let counters = report.index().label_counters();
     let cleveref = loaded(analysis, "cleveref");
-    // Only a kind the document labels is one it could refer to.
     let kinds: HashSet<&str> = counters.values().map(String::as_str).collect();
     let texts = label_texts(analysis);
     let items = unlabelled_items(analysis, &texts);
     if kinds.is_empty() && items.is_empty() {
         return;
     }
-    // Each mention looks up the labels and items that print its number.
     let mut by_text: HashMap<&str, Vec<(&str, &str)>> = HashMap::default();
     for (key, c) in counters.iter() {
         if let Some(text) = texts.get(key) {
@@ -330,7 +314,6 @@ fn hand_written_reference(report: &mut Report) {
     let mut i = 0;
     while i < chars.len() {
         let start = i;
-        // A word starts where no letter of the same source text stands before it.
         let inside = view.left(i, 1).is_some_and(char::is_alphanumeric)
             && view
                 .span(i - 1)
@@ -362,10 +345,7 @@ fn hand_written_reference(report: &mut Report) {
         };
         let number: String = chars[at..number_end].iter().collect();
         let word: String = chars[start..word_end].iter().collect();
-        // Typed in one line, character by character: never a `\ref` number, nor math or verbatim text.
         let Some(first) = view.span(start) else { continue };
-        // The space between is the source's ` ` or `~`, whatever the run
-        // set for it.
         let typed = (start..end).filter(|&k| k != word_end).all(|k| {
             view.is_word_prose(k)
                 && view.span(k).is_some_and(|s| {
@@ -378,7 +358,6 @@ fn hand_written_reference(report: &mut Report) {
         if !typed || !matches!(gap, Some(' ' | '~')) {
             continue;
         }
-        // An appendix is a section or chapter under `\appendixname`.
         let appendix = appendix_name.as_deref().is_some_and(|n| names(n, &word));
         let named: Vec<&str> = kinds
             .iter()
@@ -397,7 +376,6 @@ fn hand_written_reference(report: &mut Report) {
             let own = item_parts(&item.label).0.is_some_and(|w| names(&w.to_lowercase(), &lower));
             own || names_counter(analysis, cleveref, &item.counter, &word)
         };
-        // Items whose `\ref` prints the number, bare or in the parentheses typed.
         let printing = by_number.get(number.as_str()).into_iter().chain(match paren {
             true => by_number.get(format!("({number})").as_str()),
             false => None,
@@ -431,8 +409,6 @@ fn hand_written_reference(report: &mut Report) {
             report.add(at, "typed", message, Some("label the target and write `\\ref` to it".into()));
             continue;
         };
-        // cleveref prints the word itself: the fix writes `\cref` (`\Cref` for a capital word) and
-        // loads cleveref if needed, as prefer-cleveref does.
         let upper = word.chars().next().is_some_and(char::is_uppercase);
         let call = cref_call(upper, key);
         let replace = edits.replace_in(at.file, Pos::new(at.line, at.col), Pos::new(at.line, end), &call);
@@ -447,7 +423,6 @@ fn hand_written_reference(report: &mut Report) {
     }
 }
 
-/// The last names of an entry's `author` field, in order.
 fn last_names(author: &str) -> Vec<String> {
     author
         .split(" and ")
@@ -461,7 +436,6 @@ fn last_names(author: &str) -> Vec<String> {
         .collect()
 }
 
-/// How the text may name the authors before a citation.
 fn spellings(names: &[String]) -> Vec<String> {
     let Some(first) = names.first().filter(|n| !n.is_empty() && !n.contains('\\')) else { return Vec::new() };
     let mut out = vec![first.clone()];
@@ -486,13 +460,10 @@ fn hand_written_author(report: &mut Report) {
     for entry in crate::plugins::bib::known(analysis) {
         authors.entry(&entry.key).or_insert(&entry.author);
     }
-    // One citation per call: a call citing several keys names no one author. A citation that prints words of the
-    // sentence itself (`conventions.ties.naming`, or a command that comes down to one) has its author already.
     let naming = report.index().kin(&analysis.settings.conventions.ties.naming);
     let mut keys: crate::fixed::HashMap<Span, Vec<(&str, Span)>> = Default::default();
     for o in &analysis.facts.occurrences {
         if let (OccKind::Cite, true, Some((_, close))) = (o.kind, view.document(o.span.file), o.arg) {
-            // the command of the call's own text: in a footnote, in a frame's body
             let inner = o.site.map(|s| s.1).filter(|at| at.file == close.file && at.before(close.line, close.col));
             keys.entry(inner.unwrap_or(o.span)).or_default().push((&o.key, close));
         }
@@ -517,7 +488,6 @@ fn hand_written_author(report: &mut Report) {
         let Some(word) = rest.strip_prefix('\\') else { continue };
         let name_len = word.find(|c: char| !c.is_ascii_alphabetic()).map_or(rest.len(), |k| k + 1);
         let name = &rest[1..name_len];
-        // The arguments as written, up to the delimiter closing the key's.
         let close = (crate::engine::source::byte_of_col(line, close.col) + 1).saturating_sub(call);
         let Some(args) = rest.get(name_len..close) else { continue };
         let close = name_len + args.len();
@@ -535,7 +505,6 @@ fn hand_written_author(report: &mut Report) {
         }
         let names = last_names(author);
         let col = |byte: usize| crate::engine::source::col_of_byte(line, byte);
-        // Prose the document set, not math, verbatim or a heading's argument read twice.
         let prose = |from: usize| {
             let at = Span { file: span.file, line: span.line, col: col(from) };
             view.at_span(at).is_some_and(|i| view.is_word_prose(i)).then_some(at)
@@ -543,7 +512,6 @@ fn hand_written_author(report: &mut Report) {
         let Some(typed) = spellings(&names).into_iter().find(|s| {
             before.strip_suffix(s.as_str()).is_some_and(|b| !b.chars().last().is_some_and(char::is_alphanumeric))
         }) else {
-            // `Name et al.` that is not the entry's: a hint, no edit.
             if let Some(m) = other.captures(before).and_then(|c| c.get(0))
                 && let Some(at) = prose(m.start())
             {
@@ -572,7 +540,6 @@ fn hand_written_author(report: &mut Report) {
     }
 }
 
-/// The label type in cleveref's "reference format for label type `…' undefined" warning, from its quote on.
 fn cref_type(rest: &str) -> Option<&str> {
     let (kind, tail) = rest.split_once('\'')?;
     tail.trim_start().starts_with("undefined").then_some(kind)
@@ -583,7 +550,6 @@ fn undefined_cref_format(report: &mut Report) {
     let view = report.text();
     let edits = report.edits();
     let load = analysis.facts.loads.iter().find(|l| l.kind.is_package() && l.name == "cleveref" && l.by.is_none());
-    // Report once per type: the first site that warned on every path, otherwise the first.
     let mut types: Vec<(&str, Span, bool)> = Vec::new();
     for (o, rest, unsure) in crate::linter::shared::said(analysis, " format for label type `") {
         let Some(kind) = cref_type(rest) else { continue };
@@ -600,7 +566,6 @@ fn undefined_cref_format(report: &mut Report) {
     for (kind, span, sure) in types {
         let severity = if sure { Severity::Warning } else { Severity::Hint };
         let maybe = if sure { "" } else { " on some paths of the analysis" };
-        // A type made of unknown text has no name to write.
         let plain = !kind.is_empty() && kind.chars().all(|c| c.is_alphanumeric() || "@*-_:.".contains(c));
         if !plain {
             let message = format!("cleveref has no format for this reference's label type{maybe}, so it prints `??`");
@@ -615,7 +580,6 @@ fn undefined_cref_format(report: &mut Report) {
     }
 }
 
-/// `et al.` in any spelling, with a citation number typed after it.
 static ET_AL: OnceLock<Regex> = OnceLock::new();
 
 fn et_al(report: &mut Report) {
@@ -640,12 +604,10 @@ fn et_al(report: &mut Report) {
             || line[byte + end..].chars().next().is_some_and(char::is_alphanumeric);
         let col = |k: usize| crate::engine::source::col_of_byte(line, byte + k);
         let prose = |k: usize| view.at_span(Span { col: col(k), ..at }).is_some_and(|v| view.is_word_prose(v));
-        // a macro after `al` may make the period (`et~al\\adddot`): the run reads `et al.`
         let made = al == "al" && dot.is_empty() && {
             let l = view.at_span(Span { col: col(end - 1), ..at });
             l.and_then(|l| view.char_at(l + 1)) == Some('.')
         };
-        // `etal` without a gap or a period is no `et al.` at all.
         if words || made || (gap.is_empty() && dot.is_empty()) || !prose(al_start) {
             continue;
         }
@@ -680,7 +642,6 @@ fn et_al(report: &mut Report) {
 mod broken_input {
     use super::*;
 
-    /// A label, an author field or a warning of any wording is taken apart without ending the lint.
     #[test]
     fn no_reference_text_is_too_broken() {
         const OWN: [&str; 11] = [

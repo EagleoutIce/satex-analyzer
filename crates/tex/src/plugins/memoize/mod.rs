@@ -3,8 +3,6 @@
 
 use std::path::Path;
 
-/// TeX code read before the document: memoize leaves extraction to the build (`extract/no`).
-/// A document's own `extract=` option comes later and wins.
 pub const PRETEX: &str = r"\PassOptionsToPackage{extract=no}{memoize}";
 
 /// Loads memoize before the class, for a document that does not ([`auto`]). Its memos and externs
@@ -12,8 +10,6 @@ pub const PRETEX: &str = r"\PassOptionsToPackage{extract=no}{memoize}";
 /// into a hidden directory such as `.satex-build` (`openout_any = p`).
 pub const LOAD: &str = r"\RequirePackage{memoize}";
 
-/// What makes a picture's extern differ from the picture typeset in place: a position on the page or
-/// an overlay class, in a picture a reference, a counter, the date, or a file.
 const PLACED: [&str; 5] = ["remember picture", "overlay", "current page", "\\tikzexternalize", "{beamer}"];
 const INSIDE: [&str; 10] =
     ["\\label", "\\ref", "\\pageref", "\\cite", "\\the", "\\value", "\\arabic", "\\today", "\\input", "\\pgfmark"];
@@ -31,7 +27,6 @@ fn labels(fls: &str, dir: &Path) -> std::collections::HashSet<String> {
     names
 }
 
-/// Names the document defines (`\newcommand{\x}`, `\def\x`): a picture using one may read what its code does not show.
 fn defined(text: &str) -> Vec<String> {
     let mut names = Vec::new();
     for at in [
@@ -60,11 +55,6 @@ fn defined(text: &str) -> Vec<String> {
     names
 }
 
-/// The TikZ pictures of a document that does not load memoize itself, when there are at least `least`
-/// (0: never) and memoize gives each the output it gives typeset in place. That needs no [`PLACED`]
-/// construct, no [`INSIDE`] one, label of the document or document-defined name in a picture, no `\tikz` command (only
-/// environments are judged), and an installed memoize. Files are the main one (`source`, at `main`)
-/// and each other `.tex` file of `dir` that the last pass read (`fls`). With no last pass, None.
 pub fn auto(source: &str, main: &Path, fls: &Path, dir: &Path, least: usize) -> Option<usize> {
     let read = crate::util::read_to_string(fls).ok()?;
     let root = dir.canonicalize().ok()?;
@@ -139,25 +129,19 @@ fn listed<'a>(mmz: &'a str, at: &'a Path) -> impl Iterator<Item = Option<[String
     entries.map(move |entry| args(entry).filter(&known))
 }
 
-/// The [`listed`] externs whose file is missing.
 fn wanted(mmz: &str, at: &Path) -> Vec<[String; 4]> {
     listed(mmz, at).flatten().filter(|[path, ..]| !at.join(path).is_file()).collect()
 }
 
-/// The first line of `mmz`, a `.mmz` in the folder `at`, that is no extern as memoize writes one.
 pub fn odd(mmz: &str, at: &Path) -> Option<u32> {
     let lines = mmz.lines().zip(1..).filter(|(line, _)| line.trim().starts_with(r"\mmzNewExtern"));
     lines.zip(listed(mmz, at)).find(|(_, extern_)| extern_.is_none()).map(|((_, n), _)| n)
 }
 
-/// Whether TeX reads the file name `name` as its characters: letters, digits and what names join them with.
 fn plain(name: &str) -> bool {
     name.chars().all(|c| c.is_alphanumeric() || "._-+/, ()".contains(c))
 }
 
-/// The pdfTeX runs extracting each extern `<job>.mmz` asks for from `<job>.pdf`, as memoize's TeX method
-/// does (memoize-extract-one.tex: the page at its recorded size, checked within 0.01pt): each run's
-/// arguments, first line, and the extern it makes.
 pub fn extractions(job: &str, at: &Path) -> Vec<([String; 4], String, String)> {
     if !plain(job) {
         return Vec::new();
@@ -186,9 +170,6 @@ pub fn extractions(job: &str, at: &Path) -> Vec<([String; 4], String, String)> {
 mod tests {
     use super::*;
 
-    /// The build loads memoize only where every picture's extern equals the picture: enough pictures,
-    /// TikZ read by the last pass, and no reference, counter, page position or document name in one.
-    /// Pins an extern that freezes a `\ref` or a `remember picture`.
     #[test]
     fn memoize_is_loaded_only_where_externs_equal_the_pictures() {
         if std::process::Command::new("kpsewhich").arg("memoize.sty").output().map_or(true, |o| o.stdout.is_empty()) {
@@ -213,7 +194,6 @@ mod tests {
             assert_eq!(auto_in(&doc(body, least), &fls, &dir, least), None, "{body}");
         }
         assert_eq!(auto_in(&doc("\\node{N};", least), &dir.join("none.fls"), &dir, least), None, "no last pass");
-        // a label of the last pass, read by macros memoize does not watch
         std::fs::write(dir.join("doc.aux"), "\\newlabel{fig:a}{{1}{1}}\n").unwrap();
         std::fs::write(&fls, "INPUT ./doc.aux\n").unwrap();
         for body in ["\\node{\\cref{fig:a}};", "\\node{\\autoref*{fig:a}};", "\\node{\\nameref{fig:a}};"] {
@@ -227,7 +207,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// The `.fls`, `.aux` and `.mmz` of an earlier build may be cut anywhere.
     #[test]
     fn no_memoize_record_is_too_broken() {
         const OWN: [&str; 12] =

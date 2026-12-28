@@ -1,9 +1,3 @@
-//! Bibliography entries as a reference manager (`doc/site/bib.js`): every entry of the
-//! databases the run read with its snapshot, where it is cited and what the style's data model
-//! finds wrong with it; the `@string` constants; requests that import, convert, merge and
-//! rename (`op`). Every edit is printed by the snapshot printer. A `thebibliography` in the open
-//! file edits in place and converts to a `.bib` file.
-
 use super::{Cx, Hit, TypePlugin, call_at, edit_of, lines_of, put, span};
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::{KeyKind, Ty};
@@ -33,7 +27,6 @@ impl TypePlugin for Bibliography {
     fn entry(&self, cx: &Cx, _hit: &Hit) -> Option<String> {
         self.has_manager(cx).then(|| super::open_link(cx, "Manage bibliography…", self.name()))
     }
-    /// `thebibliography` (no `.bib` file): its manager, as on a `\bibitem`.
     fn lenses(&self, analysis: &Analysis, doc: &Text, path: &str) -> Vec<lsp_types::CodeLens> {
         super::env_lenses(analysis, doc, path, "thebibliography", "Manage bibliography…", "bibliography")
     }
@@ -66,19 +59,16 @@ impl TypePlugin for Bibliography {
     }
 }
 
-/// The databases the manager edits: files of their own, not the lines a document or a package writes one from.
 fn databases(analysis: &Analysis, sources: &Sources) -> (Vec<Load>, Vec<Db>) {
     let (loads, mut dbs) = crate::linter::bibdb::databases(analysis, sources);
     dbs.retain(|d| d.own && d.path == d.load);
     (loads, dbs)
 }
 
-/// `thebibliography`'s items as records: each edits in place, a new one goes before `\end`.
 fn bibitems(cx: &Cx, l: &List) -> Json {
     let items: Vec<Json> = l.items.iter().map(|i| bibitem(cx, l, i)).collect();
     let taken: Vec<&str> = l.items.iter().map(|i| i.key.as_str()).collect();
     let key = json!({ "name": "citekey", "value": "", "placeholder": "citation key", "check": ["required", "bibkey", "unique"], "taken": taken });
-    // before `\end{thebibliography}`, on a line of its own
     let at = l.end_tag;
     let lead = if cx.doc.body()[..at].ends_with('\n') { "" } else { "\n" };
     let text = format!("{lead}\\bibitem${{?label}}[${{label}}]${{/label}}{{${{citekey}}}} ${{text}}\n");
@@ -90,8 +80,6 @@ fn bibitems(cx: &Cx, l: &List) -> Json {
             "items": items, "add": { "title": "Add entry", "kinds": [add] } })
 }
 
-/// The checks of a field's value by its datatype in the style's data model, and by the
-/// identifiers some fields hold (DOI, ISBN, ISSN): `dialogs.js` `CHECKS`.
 fn checks(model: &Model, field: &str) -> Vec<&'static str> {
     let mut out = match model.datatype(field) {
         "name" => vec!["balanced", "names"],
@@ -113,9 +101,6 @@ fn checks(model: &Model, field: &str) -> Vec<&'static str> {
     out
 }
 
-/// The databases as a reference manager shows them: each entry with its snapshot (edited and
-/// printed back), where it is cited and what is wrong with it; the `@string` constants with
-/// their uses; the style's types, fields and checks; the loads read twice.
 fn references(cx: &Cx, loads: &[Load], dbs: &[Db]) -> Json {
     let model = model::of(cx.analysis, cx.path);
     let twins = crate::linter::bibdb::twins(dbs);
@@ -167,7 +152,6 @@ fn references(cx: &Cx, loads: &[Load], dbs: &[Db]) -> Json {
             constants.push(json!({ "name": c.name, "value": c.value, "file": db.path, "line": c.line, "uses": uses }));
         }
     }
-    // a value written braced in several entries: a constant to make
     let mut repeated: Vec<(String, String, Vec<&str>)> = Vec::new();
     for e in &all {
         for (n, v) in e
@@ -209,7 +193,6 @@ fn references(cx: &Cx, loads: &[Load], dbs: &[Db]) -> Json {
     }
     let checks: serde_json::Map<String, Json> =
         fields.iter().map(|f| (f.to_string(), json!(checks(&model, f)))).collect();
-    // a database loaded twice: the lint's quick fix
     let twice: Vec<Json> = loads
         .iter()
         .enumerate()
@@ -229,14 +212,12 @@ fn references(cx: &Cx, loads: &[Load], dbs: &[Db]) -> Json {
     })
 }
 
-/// The snapshot of entry `e` in its database's text.
 fn node_of(text: &Text, e: &Entry) -> Option<snapshot::Node> {
     let start = text.offset(crate::text::Pos::new(e.line, 1))?;
     let at = start + text.body()[start..].find('@')?;
     snapshot::entry(text, at)
 }
 
-/// Where each `key` is cited: file and line.
 fn cites(cx: &Cx, key: &str) -> Vec<(String, u32)> {
     let a = cx.analysis;
     let mut out: Vec<(String, u32)> = Vec::new();
@@ -249,7 +230,6 @@ fn cites(cx: &Cx, key: &str) -> Vec<(String, u32)> {
     out
 }
 
-/// The places as links a click opens, with what to say when there is none.
 fn places(cites: &[(String, u32)]) -> String {
     match cites.is_empty() {
         true => "Not cited.".into(),
@@ -266,7 +246,6 @@ fn places(cites: &[(String, u32)]) -> String {
     }
 }
 
-/// A `thebibliography` of the open file: its `\begin`, the byte of its `\end`, its items.
 struct List {
     begin: usize,
     end_tag: usize,
@@ -274,7 +253,6 @@ struct List {
     items: Vec<Item>,
 }
 
-/// A `\bibitem[label]{key} text`: the call's `\`, its name's end, its groups and its text.
 struct Item {
     key: String,
     at: usize,
@@ -313,14 +291,11 @@ fn thebibliography(cx: &Cx) -> Option<List> {
     Some(List { begin, end_tag, end, items })
 }
 
-/// A `\bibitem` as a record: its label, text and key edited in place (the key in every
-/// `\cite` of the open file too), deleted when uncited.
 fn bibitem(cx: &Cx, l: &List, i: &Item) -> Json {
     let text = cx.doc.body();
     let cited = cites(cx, &i.key);
     let shown = text[i.text.clone()].split_whitespace().collect::<Vec<_>>().join(" ");
     let label = i.label.as_ref().map(|r| text[r.clone()].to_string()).unwrap_or_default();
-    // the key: here and in each \cite of the open file
     let mut keys = vec![put(cx.doc, i.key_group.start, i.key_group.end, "${value}")];
     for o in cx.analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Cite && o.key == i.key) {
         let Some((_, groups, _)) = super::byte_of(cx, o.span).and_then(|at| call_at(text, at)) else { continue };
@@ -363,7 +338,6 @@ fn bibitem(cx: &Cx, l: &List, i: &Item) -> Json {
     })
 }
 
-/// The last year a text names: four digits from 1500 to 2099, so that other numbers do not count.
 fn year_of(text: &str) -> Option<String> {
     let b = text.as_bytes();
     (0..b.len().saturating_sub(3))
@@ -377,20 +351,17 @@ fn year_of(text: &str) -> Option<String> {
         .map(|i| text[i..i + 4].to_string())
 }
 
-/// A `\bibitem`'s text as BibTeX fields, best effort: the parts `\newblock` (else a sentence's
-/// `. `) separates are author, title and how it was published; the last year is the year.
+/// The parts `\newblock` (else `. `) separates are author, title and how it was published. The last year is the year.
 fn guessed(text: &str) -> Vec<(&'static str, String)> {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut parts: Vec<String> = if flat.contains("\\newblock") {
         flat.split("\\newblock").map(|p| p.trim().to_string()).collect()
     } else {
-        // a sentence ends at `. ` outside braces
         let (mut out, mut depth, mut from) = (Vec::new(), 0i32, 0);
         for (i, c) in flat.char_indices() {
             match c {
                 '{' => depth += 1,
                 '}' => depth -= 1,
-                // an initial (`A. Author`) ends no sentence
                 '.' if depth == 0 && flat[i + 1..].starts_with(' ') && out.len() < 2 && !initial(&flat[..i]) => {
                     out.push(flat[from..i].trim().to_string());
                     from = i + 1;
@@ -422,14 +393,11 @@ fn guessed(text: &str) -> Vec<(&'static str, String)> {
     out
 }
 
-/// Whether `before` ends in a lone capital: an initial.
 fn initial(before: &str) -> bool {
     let word = before.rsplit([' ', '~', '.']).next().unwrap_or_default();
     word.chars().count() == 1 && word.chars().all(char::is_uppercase)
 }
 
-/// "Convert to a .bib file": every `\bibitem` as a `@misc` entry of a new database, the list
-/// replaced by the commands that print it (biblatex's when it is loaded).
 fn convert(cx: &Cx, l: &List) -> Vec<Json> {
     let text = cx.doc.body();
     let dir = std::path::Path::new(cx.path).parent().map(std::path::Path::to_path_buf).unwrap_or_default();
@@ -450,7 +418,6 @@ fn convert(cx: &Cx, l: &List) -> Vec<Json> {
         bib.push_str("}\n");
     }
     let biblatex = crate::linter::shared::loaded(cx.analysis, "biblatex");
-    // through the printer: the list becomes the commands that print the database
     let begin = text.find("\\begin{document}").unwrap_or(0);
     let call = |cmd: &str, args: &[&str]| snapshot::Node::call(cmd, args, span(cx.doc, begin, begin).start);
     let print = if biblatex {
@@ -478,7 +445,6 @@ fn convert(cx: &Cx, l: &List) -> Vec<Json> {
     ]
 }
 
-/// The linter's edits (lines and columns of characters) as a WorkspaceEdit's `changes`.
 fn changes(sources: &Sources, edits: &[crate::linter::fix::Edit], into: &mut serde_json::Map<String, Json>) {
     for e in edits {
         let Some(text) = sources.get(&e.path) else { continue };
@@ -487,14 +453,12 @@ fn changes(sources: &Sources, edits: &[crate::linter::fix::Edit], into: &mut ser
     }
 }
 
-/// Adds `edit` to those of the file at `path` in a WorkspaceEdit's `changes`.
 fn push_edit(into: &mut serde_json::Map<String, Json>, path: &str, edit: Json) {
     if let Some(a) = into.entry(path_uri(path).as_str().to_string()).or_insert_with(|| json!([])).as_array_mut() {
         a.push(edit);
     }
 }
 
-/// Adds `n` to the nodes to print into the database at `path`.
 fn push_node(nodes: &mut Vec<(String, Vec<snapshot::Node>)>, path: &str, n: snapshot::Node) {
     match nodes.iter_mut().find(|x| x.0 == path) {
         Some(x) => x.1.push(n),
@@ -502,14 +466,12 @@ fn push_node(nodes: &mut Vec<(String, Vec<snapshot::Node>)>, path: &str, n: snap
     }
 }
 
-/// Whether a bare field of `e` names the `@string` constant `name`.
 fn uses_constant(e: &Entry, name: &str) -> bool {
     e.fields.iter().any(|f| {
         e.bare.contains(&f.0) && crate::linter::bibdb::words(&f.1).iter().any(|w| w.eq_ignore_ascii_case(name))
     })
 }
 
-/// `nodes` printed into the database `file`, the citations of a renamed key with them.
 fn print(
     cx: (&Analysis, &Sources),
     file: &str,
@@ -537,9 +499,6 @@ fn print(
     Ok(notes)
 }
 
-/// A manager's request beyond its fields (`satex/dialogApply` of kind `snapshot` with an
-/// object for `nodes`): `print` snapshots into a database, `import` references, `convert` an
-/// entry's type, `merge` two entries, edit a `constant`. Edits come back as a WorkspaceEdit.
 pub(in crate::lsp) fn op(analysis: &Analysis, p: &Json) -> Result<Json, String> {
     let sources = Sources::default();
     let (_, dbs) = databases(analysis, &sources);
@@ -579,9 +538,8 @@ pub(in crate::lsp) fn op(analysis: &Analysis, p: &Json) -> Result<Json, String> 
     Ok(json!({ "edits": { "changes": out }, "notes": notes }))
 }
 
-/// `node`'s type changed to `to`: each field the new type does not read renamed to its alias
-/// there, or to the one field the new type requires in its place (`journal` to `booktitle`
-/// when that is the only one each requires the other lacks); the others kept and named.
+/// A field the new type does not read is renamed to its alias or the one field the type requires instead (`journal` to
+/// `booktitle`), else kept and reported.
 fn converted(model: &Model, node: &mut snapshot::Node, to: &str) -> Vec<String> {
     let from = node.name.to_ascii_lowercase();
     let takes = model.fields_of(to).to_vec();
@@ -615,9 +573,6 @@ fn converted(model: &Model, node: &mut snapshot::Node, to: &str) -> Vec<String> 
     notes
 }
 
-/// Imported references against the databases: per reference its key, the entry it updates
-/// (by key, else by DOI or title) and its fields with the values they replace; a new one
-/// comes with its snapshot at the end of `file`. `into`: the entry a dblp answer updates.
 fn import(analysis: &Analysis, dbs: &[Db], file: &str, p: &Json) -> Result<Json, String> {
     use crate::plugins::bib::convert;
     let mut got = convert::parse(p["text"].as_str().unwrap_or_default(), &analysis.settings.bib.corporate);
@@ -627,7 +582,6 @@ fn import(analysis: &Analysis, dbs: &[Db], file: &str, p: &Json) -> Result<Json,
     let all: Vec<&Entry> = dbs.iter().flat_map(|d| &d.entries).collect();
     let base = p["into"].as_str().and_then(|k| all.iter().find(|e| e.key == k).copied());
     if let Some(b) = base {
-        // the hit naming the same work, else none
         let hit = got.iter().position(|h| convert::same(h, b)).ok_or("dblp found no record of this title")?;
         got = vec![got.swap_remove(hit)];
     }
@@ -658,7 +612,6 @@ fn import(analysis: &Analysis, dbs: &[Db], file: &str, p: &Json) -> Result<Json,
         let mut fields = Vec::new();
         let (mut keys, mut bare) = (Vec::new(), Vec::new());
         for (n, v) in &e.fields {
-            // the local entry's name for it (`journaltitle` for `journal`)
             let name = matched.and_then(|m| model.alias(n).filter(|a| m.fields.iter().any(|f| f.0 == *a))).unwrap_or(n);
             let constant = e.bare.contains(n).then(|| known(v)).flatten();
             let plain = v.bytes().all(|b| b.is_ascii_digit()) && !v.is_empty();
@@ -688,8 +641,6 @@ fn import(analysis: &Analysis, dbs: &[Db], file: &str, p: &Json) -> Result<Json,
     Ok(json!({ "rows": rows }))
 }
 
-/// A `@string` constant renamed (`rename`), deleted when unused (`delete`), or made from a
-/// value several entries write (`make`, its `name`): the definition and every use.
 fn constant(
     analysis: &Analysis,
     sources: &Sources,
@@ -700,7 +651,6 @@ fn constant(
 ) -> Result<Vec<String>, String> {
     let name = p["name"].as_str().unwrap_or_default();
     let mut notes = Vec::new();
-    // per database, the entries whose values change
     let mut nodes: Vec<(String, Vec<snapshot::Node>)> = Vec::new();
     let mut edit = |db: &Db, e: &Entry, f: &dyn Fn(&mut snapshot::Arg) -> bool| {
         let Some(mut n) = node_of(&db.text, e) else { return };
@@ -727,7 +677,6 @@ fn constant(
                 });
             }
         }
-        // the definition after the database's last, else first
         let db = dbs.iter().find(|d| d.path == file).ok_or("no database")?;
         let at = match db.constants.last() {
             Some(c) => db.text.offset(crate::text::Pos::new(c.line + 1, 1)).unwrap_or(0),
@@ -755,7 +704,6 @@ fn constant(
         if to.is_none() && !users.is_empty() {
             return Err(format!("`{name}` is used by {}", users.join(", ")));
         }
-        // the definition's name, or its lines
         let (d, c) = def;
         let line = d.text.offset(crate::text::Pos::new(c.line, 1)).unwrap_or(0);
         let open = line + d.text.body()[line..].find(['{', '(']).unwrap_or(0) + 1;

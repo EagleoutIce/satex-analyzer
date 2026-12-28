@@ -1,8 +1,4 @@
-//! One pinned case per TeX (tex.web) and e-TeX (etex.ch) primitive that no other test pins. A row runs a
-//! primitive-only snippet on the bare machine and compares `\R` (set with `\edef`/`\xdef`, white space
-//! ignored) with what `etex -ini` computes. The expectations are TeX's own values, checked by
-//! `target/scratch/pin/verify.sh`. Unobservable primitives (tracing, `\show...`, math spacing) are pinned
-//! by their parameter value or by the group structure they leave.
+//! One case per TeX and e-TeX primitive that no other test pins. The expected `\R` is what `etex -ini` computes.
 
 use crate::support::{analyze_plain, assert_r};
 use satex::analysis::facts::Code;
@@ -13,695 +9,400 @@ use satex::project::config::{
     Engine::{self, LuaTeX, PdfTeX, XeTeX},
 };
 
-/// One test per row: `name: snippet => expected \R;`.
 macro_rules! pin {
     ($($(#[$m:meta])* $name:ident: $src:literal => $exp:literal;)*) => {
         $($(#[$m])* #[test] fn $name() { assert_r($src, $exp) })*
     };
 }
 
-// Part 17: the table of equivalents, integer parameters (tex.web § 236).
 pin! {
-    /// `\adjdemerits` (tex.web § 236): an integer parameter.
     p_adjdemerits: r#"\adjdemerits=11 \edef\R{\the\adjdemerits}"# => "11";
-    /// `\binoppenalty` (tex.web § 236): an integer parameter.
     p_binoppenalty: r#"\binoppenalty=12 \edef\R{\the\binoppenalty}"# => "12";
-    /// `\brokenpenalty` (tex.web § 236): an integer parameter.
     p_brokenpenalty: r#"\brokenpenalty=13 \edef\R{\the\brokenpenalty}"# => "13";
-    /// `\clubpenalty` (tex.web § 236): an integer parameter.
     p_clubpenalty: r#"\clubpenalty=14 \edef\R{\the\clubpenalty}"# => "14";
-    /// `\defaulthyphenchar` (tex.web § 236): an integer parameter.
     p_defaulthyphenchar: r#"\defaulthyphenchar=45 \edef\R{\the\defaulthyphenchar}"# => "45";
-    /// `\delimiterfactor` (tex.web § 236): an integer parameter.
     p_delimiterfactor: r#"\delimiterfactor=901 \edef\R{\the\delimiterfactor}"# => "901";
-    /// `\displaywidowpenalty` (tex.web § 236): an integer parameter.
     p_displaywidowpenalty: r#"\displaywidowpenalty=15 \edef\R{\the\displaywidowpenalty}"# => "15";
-    /// `\doublehyphendemerits` (tex.web § 236): an integer parameter.
     p_doublehyphendemerits: r#"\doublehyphendemerits=16 \edef\R{\the\doublehyphendemerits}"# => "16";
-    /// `\errorcontextlines` (tex.web § 236): an integer parameter.
     p_errorcontextlines: r#"\errorcontextlines=2 \edef\R{\the\errorcontextlines}"# => "2";
-    /// `\exhyphenpenalty` (tex.web § 236): an integer parameter.
     p_exhyphenpenalty: r#"\exhyphenpenalty=17 \edef\R{\the\exhyphenpenalty}"# => "17";
-    /// `\fam` (tex.web § 236): an integer parameter, assignable outside math.
     p_fam: r#"\fam=5 \edef\R{\the\fam}"# => "5";
-    /// `\finalhyphendemerits` (tex.web § 236): an integer parameter.
     p_finalhyphendemerits: r#"\finalhyphendemerits=18 \edef\R{\the\finalhyphendemerits}"# => "18";
-    /// `\floatingpenalty` (tex.web § 236): an integer parameter.
     p_floatingpenalty: r#"\floatingpenalty=19 \edef\R{\the\floatingpenalty}"# => "19";
-    /// `\hangafter` (tex.web § 236): an integer parameter, negative values allowed.
     p_hangafter: r#"\hangafter=-3 \edef\R{\the\hangafter}"# => "-3";
-    /// `\hbadness` (tex.web § 236): an integer parameter.
     p_hbadness: r#"\hbadness=20 \edef\R{\the\hbadness}"# => "20";
-    /// `\holdinginserts` (tex.web § 236): an integer parameter.
     p_holdinginserts: r#"\holdinginserts=1 \edef\R{\the\holdinginserts}"# => "1";
-    /// `\interlinepenalty` (tex.web § 236): an integer parameter.
     p_interlinepenalty: r#"\interlinepenalty=21 \edef\R{\the\interlinepenalty}"# => "21";
-    /// `\language` (tex.web § 236): an integer parameter.
     p_language: r#"\language=3 \edef\R{\the\language}"# => "3";
-    /// `\lefthyphenmin` (tex.web § 236): an integer parameter.
     p_lefthyphenmin: r#"\lefthyphenmin=2 \edef\R{\the\lefthyphenmin}"# => "2";
-    /// `\linepenalty` (tex.web § 236): an integer parameter.
     p_linepenalty: r#"\linepenalty=22 \edef\R{\the\linepenalty}"# => "22";
-    /// `\looseness` (tex.web § 236): an integer parameter.
     p_looseness: r#"\looseness=-1 \edef\R{\the\looseness}"# => "-1";
-    /// `\maxdeadcycles` (tex.web § 236): an integer parameter.
     p_maxdeadcycles: r#"\maxdeadcycles=23 \edef\R{\the\maxdeadcycles}"# => "23";
-    /// `\month` (tex.web § 236): an integer parameter, assignable.
     p_month: r#"\month=7 \edef\R{\the\month}"# => "7";
-    /// `\pausing` (tex.web § 236): an integer parameter.
     p_pausing: r#"\pausing=1 \edef\R{\the\pausing}"# => "1";
-    /// `\postdisplaypenalty` (tex.web § 236): an integer parameter.
     p_postdisplaypenalty: r#"\postdisplaypenalty=24 \edef\R{\the\postdisplaypenalty}"# => "24";
-    /// `\predisplaypenalty` (tex.web § 236): an integer parameter.
     p_predisplaypenalty: r#"\predisplaypenalty=25 \edef\R{\the\predisplaypenalty}"# => "25";
-    /// `\relpenalty` (tex.web § 236): an integer parameter.
     p_relpenalty: r#"\relpenalty=26 \edef\R{\the\relpenalty}"# => "26";
-    /// `\righthyphenmin` (tex.web § 236): an integer parameter.
     p_righthyphenmin: r#"\righthyphenmin=3 \edef\R{\the\righthyphenmin}"# => "3";
-    /// `\showboxbreadth` (tex.web § 236): an integer parameter.
     p_showboxbreadth: r#"\showboxbreadth=27 \edef\R{\the\showboxbreadth}"# => "27";
-    /// `\showboxdepth` (tex.web § 236): an integer parameter.
     p_showboxdepth: r#"\showboxdepth=28 \edef\R{\the\showboxdepth}"# => "28";
-    /// `\tracinglostchars` (tex.web § 236): an integer parameter.
     p_tracinglostchars: r#"\tracinglostchars=1 \edef\R{\the\tracinglostchars}"# => "1";
-    /// `\tracingoutput` (tex.web § 236): an integer parameter.
     p_tracingoutput: r#"\tracingoutput=1 \edef\R{\the\tracingoutput}"# => "1";
-    /// `\tracingpages` (tex.web § 236): an integer parameter.
     p_tracingpages: r#"\tracingpages=1 \edef\R{\the\tracingpages}"# => "1";
-    /// `\tracingparagraphs` (tex.web § 236): an integer parameter.
     p_tracingparagraphs: r#"\tracingparagraphs=1 \edef\R{\the\tracingparagraphs}"# => "1";
-    /// `\tracingrestores` (tex.web § 236): an integer parameter.
     p_tracingrestores: r#"\tracingrestores=1 \edef\R{\the\tracingrestores}"# => "1";
-    /// `\tracingstats` (tex.web § 236): an integer parameter.
     p_tracingstats: r#"\tracingstats=1 \edef\R{\the\tracingstats}"# => "1";
-    /// `\uchyph` (tex.web § 236): an integer parameter.
     p_uchyph: r#"\uchyph=1 \edef\R{\the\uchyph}"# => "1";
-    /// `\vbadness` (tex.web § 236): an integer parameter.
     p_vbadness: r#"\vbadness=29 \edef\R{\the\vbadness}"# => "29";
-    /// `\widowpenalty` (tex.web § 236): an integer parameter.
     p_widowpenalty: r#"\widowpenalty=30 \edef\R{\the\widowpenalty}"# => "30";
-    /// `\year` (tex.web § 236): an integer parameter, assignable.
     p_year: r#"\year=1999 \edef\R{\the\year}"# => "1999";
-    /// `\hyphenpenalty` (tex.web § 236): an integer parameter.
     p_hyphenpenalty: r#"\hyphenpenalty=31 \edef\R{\the\hyphenpenalty}"# => "31";
-    /// `\deadcycles` (tex.web § 421): a special integer, assignable.
     p_deadcycles: r#"\deadcycles=2 \edef\R{\the\deadcycles}"# => "2";
-    /// `\insertpenalties` (tex.web § 421): a special integer, assignable.
     p_insertpenalties: r#"\insertpenalties=4 \edef\R{\the\insertpenalties}"# => "4";
-    /// `\badness` (tex.web § 424): the badness of the last box, here a hbox of stretch ratio 1/2.
     p_badness: r#"\hbadness=10000 \setbox0\hbox to 10pt{\hskip 0pt plus 20pt}\edef\R{\the\badness}"# => "12";
 }
 
-// Part 17: dimension and glue parameters (tex.web § 247, § 224).
 pin! {
-    /// `\delimitershortfall` (tex.web § 247): a dimension parameter.
     p_delimitershortfall: r#"\delimitershortfall=1pt \edef\R{\the\delimitershortfall}"# => "1.0pt";
-    /// `\displayindent` (tex.web § 247): a dimension parameter.
     p_displayindent: r#"\displayindent=2pt \edef\R{\the\displayindent}"# => "2.0pt";
-    /// `\displaywidth` (tex.web § 247): a dimension parameter.
     p_displaywidth: r#"\displaywidth=3pt \edef\R{\the\displaywidth}"# => "3.0pt";
-    /// `\emergencystretch` (tex.web § 247): a dimension parameter.
     p_emergencystretch: r#"\emergencystretch=4pt \edef\R{\the\emergencystretch}"# => "4.0pt";
-    /// `\hangindent` (tex.web § 247): a dimension parameter.
     p_hangindent: r#"\hangindent=5pt \edef\R{\the\hangindent}"# => "5.0pt";
-    /// `\hfuzz` (tex.web § 247): a dimension parameter.
     p_hfuzz: r#"\hfuzz=6pt \edef\R{\the\hfuzz}"# => "6.0pt";
-    /// `\hoffset` (tex.web § 247): a dimension parameter.
     p_hoffset: r#"\hoffset=7pt \edef\R{\the\hoffset}"# => "7.0pt";
-    /// `\lineskiplimit` (tex.web § 247): a dimension parameter.
     p_lineskiplimit: r#"\lineskiplimit=8pt \edef\R{\the\lineskiplimit}"# => "8.0pt";
-    /// `\maxdepth` (tex.web § 247): a dimension parameter.
     p_maxdepth: r#"\maxdepth=9pt \edef\R{\the\maxdepth}"# => "9.0pt";
-    /// `\nulldelimiterspace` (tex.web § 247): a dimension parameter.
     p_nulldelimiterspace: r#"\nulldelimiterspace=10pt \edef\R{\the\nulldelimiterspace}"# => "10.0pt";
-    /// `\overfullrule` (tex.web § 247): a dimension parameter.
     p_overfullrule: r#"\overfullrule=11pt \edef\R{\the\overfullrule}"# => "11.0pt";
-    /// `\predisplaysize` (tex.web § 247): a dimension parameter.
     p_predisplaysize: r#"\predisplaysize=12pt \edef\R{\the\predisplaysize}"# => "12.0pt";
-    /// `\splitmaxdepth` (tex.web § 247): a dimension parameter.
     p_splitmaxdepth: r#"\splitmaxdepth=13pt \edef\R{\the\splitmaxdepth}"# => "13.0pt";
-    /// `\vfuzz` (tex.web § 247): a dimension parameter.
     p_vfuzz: r#"\vfuzz=14pt \edef\R{\the\vfuzz}"# => "14.0pt";
-    /// `\voffset` (tex.web § 247): a dimension parameter.
     p_voffset: r#"\voffset=15pt \edef\R{\the\voffset}"# => "15.0pt";
-    /// `\vsize` (tex.web § 247): a dimension parameter.
     p_vsize: r#"\vsize=16pt \edef\R{\the\vsize}"# => "16.0pt";
-    /// `\parindent` (tex.web § 247): a dimension parameter.
     p_parindent: r#"\parindent=17pt \edef\R{\the\parindent}"# => "17.0pt";
-    /// `\mathsurround` (tex.web § 247): a dimension parameter.
     p_mathsurround: r#"\mathsurround=18pt \edef\R{\the\mathsurround}"# => "18.0pt";
-    /// `\pagedepth` (tex.web § 982): a page dimension, assignable.
     p_pagedepth: r#"\vsize=100pt \hrule height 1pt \penalty0 \pagedepth=1pt \edef\R{\the\pagedepth}"# => "1.0pt";
-    /// `\pageshrink` (tex.web § 982): a page dimension, assignable.
     p_pageshrink: r#"\vsize=100pt \hrule height 1pt \penalty0 \pageshrink=2pt \edef\R{\the\pageshrink}"# => "2.0pt";
-    /// `\pagestretch` (tex.web § 982): a page dimension, assignable.
     p_pagestretch: r#"\vsize=100pt \hrule height 1pt \penalty0 \pagestretch=3pt \edef\R{\the\pagestretch}"# => "3.0pt";
-    /// `\pagefilstretch` (tex.web § 982): a page dimension, assignable.
     p_pagefilstretch: r#"\vsize=100pt \hrule height 1pt \penalty0 \pagefilstretch=4pt \edef\R{\the\pagefilstretch}"# => "4.0pt";
-    /// `\pagefillstretch` (tex.web § 982): a page dimension, assignable.
     p_pagefillstretch: r#"\vsize=100pt \hrule height 1pt \penalty0 \pagefillstretch=5pt \edef\R{\the\pagefillstretch}"# => "5.0pt";
-    /// `\pagefilllstretch` (tex.web § 982): a page dimension, assignable.
     p_pagefilllstretch: r#"\vsize=100pt \hrule height 1pt \penalty0 \pagefilllstretch=6pt \edef\R{\the\pagefilllstretch}"# => "6.0pt";
-    /// `\pagetotal` (tex.web § 982): a page dimension, assignable.
     p_pagetotal: r#"\vsize=100pt \hrule height 1pt \penalty0 \pagetotal=7pt \edef\R{\the\pagetotal}"# => "7.0pt";
-    /// `\prevdepth` (tex.web § 418): inside a vbox it is assignable.
     p_prevdepth: r#"\setbox0\vbox{\prevdepth=3pt \xdef\R{\the\prevdepth}}"# => "3.0pt";
-    /// `\abovedisplayshortskip` (tex.web § 224): a glue parameter.
     p_abovedisplayshortskip: r#"\abovedisplayshortskip=1pt plus 2pt minus 3pt \edef\R{\the\abovedisplayshortskip}"# => "1.0ptplus2.0ptminus3.0pt";
-    /// `\abovedisplayskip` (tex.web § 224): a glue parameter.
     p_abovedisplayskip: r#"\abovedisplayskip=2pt plus 3pt minus 4pt \edef\R{\the\abovedisplayskip}"# => "2.0ptplus3.0ptminus4.0pt";
-    /// `\baselineskip` (tex.web § 224): a glue parameter.
     p_baselineskip: r#"\baselineskip=12pt plus 1fil \edef\R{\the\baselineskip}"# => "12.0ptplus1.0fil";
-    /// `\belowdisplayshortskip` (tex.web § 224): a glue parameter.
     p_belowdisplayshortskip: r#"\belowdisplayshortskip=3pt plus 4pt \edef\R{\the\belowdisplayshortskip}"# => "3.0ptplus4.0pt";
-    /// `\belowdisplayskip` (tex.web § 224): a glue parameter.
     p_belowdisplayskip: r#"\belowdisplayskip=4pt minus 5pt \edef\R{\the\belowdisplayskip}"# => "4.0ptminus5.0pt";
-    /// `\lineskip` (tex.web § 224): a glue parameter.
     p_lineskip: r#"\lineskip=1pt plus 1fill \edef\R{\the\lineskip}"# => "1.0ptplus1.0fill";
-    /// `\spaceskip` (tex.web § 224): a glue parameter.
     p_spaceskip: r#"\spaceskip=5pt plus 6pt \edef\R{\the\spaceskip}"# => "5.0ptplus6.0pt";
-    /// `\splittopskip` (tex.web § 224): a glue parameter.
     p_splittopskip: r#"\splittopskip=6pt minus 1fil \edef\R{\the\splittopskip}"# => "6.0ptminus1.0fil";
-    /// `\topskip` (tex.web § 224): a glue parameter.
     p_topskip: r#"\topskip=7pt plus 8pt \edef\R{\the\topskip}"# => "7.0ptplus8.0pt";
-    /// `\xspaceskip` (tex.web § 224): a glue parameter.
     p_xspaceskip: r#"\xspaceskip=8pt plus 1filll \edef\R{\the\xspaceskip}"# => "8.0ptplus1.0filll";
-    /// `\medmuskip` (tex.web § 224): a muglue parameter.
     p_medmuskip: r#"\medmuskip=4mu plus 2mu minus 4mu \edef\R{\the\medmuskip}"# => "4.0muplus2.0muminus4.0mu";
-    /// `\thickmuskip` (tex.web § 224): a muglue parameter.
     p_thickmuskip: r#"\thickmuskip=5mu plus 5mu \edef\R{\the\thickmuskip}"# => "5.0muplus5.0mu";
 }
 
-// Part 17: token list parameters (tex.web § 230) and the register shorthands (§ 1224).
 pin! {
-    /// `\errhelp` (tex.web § 230): a token list parameter.
     p_errhelp: r#"\errhelp={help me}\edef\R{\the\errhelp}"# => "helpme";
-    /// `\everycr` (tex.web § 230): a token list parameter.
     p_everycr: r#"\everycr={\relax}\edef\R{\the\everycr}"# => r"\relax";
-    /// `\everyjob` (tex.web § 230): a token list parameter.
     p_everyjob: r#"\everyjob={\relax}\edef\R{\the\everyjob}"# => r"\relax";
-    /// `\everydisplay` (tex.web § 230): a token list parameter.
     p_everydisplay: r#"\everydisplay={\relax}\edef\R{\the\everydisplay}"# => r"\relax";
-    /// `\everymath` (tex.web § 230): a token list parameter.
     p_everymath: r#"\everymath={\relax}\edef\R{\the\everymath}"# => r"\relax";
-    /// `\everyvbox` (tex.web § 230): a token list parameter.
     p_everyvbox: r#"\everyvbox={\relax}\edef\R{\the\everyvbox}"# => r"\relax";
-    /// `\dimendef` (tex.web § 1224): binds a name to a dimen register.
     p_dimendef: r#"\dimendef\d=7 \d=2pt \edef\R{\the\dimen7}"# => "2.0pt";
-    /// `\skipdef` (tex.web § 1224): binds a name to a skip register.
     p_skipdef: r#"\skipdef\s=8 \s=2pt plus 1pt \edef\R{\the\skip8}"# => "2.0ptplus1.0pt";
-    /// `\muskipdef` (tex.web § 1224): binds a name to a muskip register.
     p_muskipdef: r#"\muskipdef\m=9 \m=3mu minus 1mu \edef\R{\the\muskip9}"# => "3.0muminus1.0mu";
-    /// `\jobname` (tex.web § 472): the name of the main file, expandable.
     p_jobname: r#"\edef\R{\jobname}"# => "texput";
 }
 
-// Part 22-24: interaction, dumping and `\show...` (tex.web § 1265, § 1335, § 1293).
 pin! {
-    /// `\scrollmode` (tex.web § 1265): sets the interaction mode to 2.
     p_scrollmode: r#"\scrollmode \edef\R{\the\interactionmode}"# => "2";
-    /// `\showlists` (tex.web § 1293): writes to the log and changes no state.
     p_showlists: r#"\def\R{a}\showlists \edef\R{\R b}"# => "ab";
-    /// `\dump` (tex.web § 1335): ends the run at the outer level.
     p_dump: r#"\def\R{a}\dump \def\R{b}"# => "a";
 }
 
-// Part 24: glue, leaders, boxes (tex.web § 1057-1082, § 1110, § 977).
 pin! {
-    /// `\hfil` (tex.web § 1058): appends glue with one `fil` of stretch.
     p_hfil: r#"\setbox0\hbox{\hfil\xdef\R{\the\lastskip}}"# => "0.0ptplus1.0fil";
-    /// `\hfill` (tex.web § 1058): appends glue with one `fill` of stretch.
     p_hfill: r#"\setbox0\hbox{\hfill\xdef\R{\the\lastskip}}"# => "0.0ptplus1.0fill";
-    /// `\hfilneg` (tex.web § 1058): appends glue with minus one `fil` of stretch.
     p_hfilneg: r#"\setbox0\hbox{\hfilneg\xdef\R{\the\lastskip}}"# => "0.0ptplus-1.0fil";
-    /// `\hss` (tex.web § 1058): appends glue stretching and shrinking by one `fil`.
     p_hss: r#"\setbox0\hbox{\hss\xdef\R{\the\lastskip}}"# => "0.0ptplus1.0filminus1.0fil";
-    /// `\vfil` (tex.web § 1058): appends vertical glue with one `fil` of stretch.
     p_vfil: r#"\setbox0\vbox{\vfil\xdef\R{\the\lastskip}}"# => "0.0ptplus1.0fil";
-    /// `\vfill` (tex.web § 1058): appends vertical glue with one `fill` of stretch.
     p_vfill: r#"\setbox0\vbox{\vfill\xdef\R{\the\lastskip}}"# => "0.0ptplus1.0fill";
-    /// `\vfilneg` (tex.web § 1058): appends vertical glue with minus one `fil` of stretch.
     p_vfilneg: r#"\setbox0\vbox{\vfilneg\xdef\R{\the\lastskip}}"# => "0.0ptplus-1.0fil";
-    /// `\vss` (tex.web § 1058): appends vertical glue stretching and shrinking by one `fil`.
     p_vss: r#"\setbox0\vbox{\vss\xdef\R{\the\lastskip}}"# => "0.0ptplus1.0filminus1.0fil";
-    /// On the main vertical list, a command that appends nothing keeps the tail (`\setbox`,
-    /// tex.web § 1241; `\immediate\write`, § 1375); a `\write` appends a whatsit (§ 1350).
+    /// tex.web §§ 1241, 1350, 1375: `\setbox` and `\immediate\write` append nothing, a `\write` appends a whatsit.
     p_lastkern_after_setbox: r#"\kern3pt\setbox0\hbox{}\edef\R{\the\lastkern}"# => "3.0pt";
     p_lastkern_after_immediate_write: r#"\kern3pt\immediate\write-1{x}\edef\R{\the\lastkern}"# => "3.0pt";
     p_lastkern_after_write: r#"\kern3pt\write-1{x}\edef\R{\the\lastkern}"# => "0.0pt";
-    /// `\cleaders` (tex.web § 1078): leader glue keeps its natural skip.
     p_cleaders: r#"\setbox0\hbox{\cleaders\hrule\hskip 5pt plus 1fil\xdef\R{\the\lastskip}}"# => "5.0ptplus1.0fil";
-    /// `\xleaders` (tex.web § 1078): leader glue keeps its natural skip.
     p_xleaders: r#"\setbox0\hbox{\xleaders\hrule\hskip 6pt minus 1fill\xdef\R{\the\lastskip}}"# => "6.0ptminus1.0fill";
-    /// `\mskip` (tex.web § 1057): math glue in mu units.
     p_mskip: r#"\catcode`\$=3 $\mskip 3mu plus 1mu\xdef\R{\the\lastskip}$"# => "3.0muplus1.0mu";
-    /// `\mkern` (tex.web § 1057): math kern in mu units.
     p_mkern: r#"\catcode`\$=3 $\mkern 3mu\xdef\R{\the\lastkern}$"# => "3.0pt";
-    /// `\nonscript` (tex.web § 1171): appends conditional math glue.
     p_nonscript: r#"\catcode`\$=3 ${}\nonscript\xdef\R{\the\lastnodetype}$"# => "11";
-    /// `\unvbox` (tex.web § 1110): unpacks a vbox and voids the register.
     p_unvbox: r#"\setbox1\vbox{\hrule height 3pt}\setbox2\vbox{\unvbox1 \xdef\R{\the\lastnodetype,\the\ht1}}"# => "3,0.0pt";
-    /// `\unvcopy` (tex.web § 1110): unpacks a copy and keeps the register.
     p_unvcopy: r#"\setbox1\vbox{\hrule height 3pt}\setbox2\vbox{\unvcopy1 }\edef\R{\the\ht1,\the\ht2}"# => "3.0pt,3.0pt";
-    /// `\vsplit` (tex.web § 977): splits a vbox at the best break below the height.
     p_vsplit: r#"\setbox1\vbox{\hrule height 4pt \penalty0 \hrule height 4pt}\setbox2\vsplit1 to 4pt \edef\R{\the\ht2,\the\ht1}"# => "4.0pt,4.0pt";
-    /// `\splitfirstmark` (tex.web § 979): first mark of the box `\vsplit` cut off.
     p_splitfirstmark: r#"\setbox1\vbox{\mark{a}\hrule height 4pt\penalty0\mark{b}\hrule height 4pt}\setbox2\vsplit1 to 4pt \edef\R{\splitfirstmark}"# => "a";
-    /// `\splitbotmark` (tex.web § 979): last mark of the box `\vsplit` cut off.
     p_splitbotmark: r#"\setbox1\vbox{\mark{a}\hrule height 4pt\mark{c}\penalty0\mark{b}\hrule height 4pt}\setbox2\vsplit1 to 4pt \edef\R{\splitbotmark}"# => "c";
-    /// `\vsplit` (tex.web §§ 968-977): interline glue (§ 679) and `\splittopskip`.
     p_vsplit_baselines: r#"\baselineskip=12pt \setbox8\hbox{\vrule height 3pt depth 1pt}\setbox9\hbox{\vrule height 3pt depth 2pt}\setbox1\vbox{\copy8 \copy8 \penalty0 \copy9 }\splittopskip=10pt \setbox2\vsplit1 to 20pt \edef\R{\the\ht2,\the\dp2,\the\ht1,\the\dp1,\the\badness}"# => "20.0pt,0.0pt,10.0pt,2.0pt,10000";
-    /// `\vsplit` (tex.web §§ 974-975): the cheapest break, and the split box's badness.
     p_vsplit_cost: r#"\setbox1\vbox{\hrule height 3pt\vskip 2pt plus 4pt\hrule height 3pt\vskip 2pt\hrule height 3pt\penalty-50\hrule height 9pt}\setbox2\vsplit1 to 12pt \edef\R{\the\ht2,\the\ht1,\the\badness}"# => "12.0pt,12.0pt,100";
-    /// `\topmark` (tex.web §§ 1012-1014): marks carry over pages without marks.
     p_marks_carry: r#"\vsize=20pt \output={\xdef\R{\R[\topmark|\firstmark|\botmark]}\setbox0\box255 \deadcycles=0 }\def\R{}\mark{a}\hrule height 5pt\penalty-10000 \hrule height 5pt\penalty-10000 \mark{b}\penalty-10000 \hrule height 5pt\penalty-10000 "# => "[|a|a][a|a|a][a|b|b]";
-    /// `\insert` (tex.web § 1099): its material is in an insert group (11).
     p_insert: r#"\setbox0\vbox{\insert100{\xdef\R{\the\currentgrouptype}}}"# => "11";
-    /// `\vadjust` (tex.web § 1097): its material is in an insert group (11).
     p_vadjust: r#"\setbox0\hbox{\vadjust{\xdef\R{\the\currentgrouptype}}}"# => "11";
-    /// `\setlanguage` (tex.web § 1376): appends a whatsit in unrestricted horizontal mode.
     p_setlanguage: r#"\setbox0\vbox{\noindent\setlanguage5 \xdef\R{\the\lastnodetype,\the\language}}"# => "9,0";
-    /// `\ ` (tex.web § 1041): control space appends the interword glue.
     p_ctrl_space: r#"\setbox0\hbox{\spaceskip=3pt \ \ }\edef\R{\the\wd0}"# => "6.0pt";
-    /// `\/` (tex.web § 1113): italic correction after no character adds no node.
     p_ctrl_slash: r#"\setbox0\hbox{\/\xdef\R{\the\lastnodetype}}"# => "-1";
-    /// `\-` (tex.web § 1117): appends an empty discretionary.
     p_ctrl_hyphen: r#"\setbox0\hbox{\-\xdef\R{\the\lastnodetype}}"# => "8";
 }
 
-// Part 37: alignment (tex.web § 768-812).
 pin! {
-    /// `\vadjust` in a cell (tex.web §§ 796, 1099): the cell keeps its template, so the `v` part still closes the `u` part's group.
-    /// Lost, the group stayed open to the end and LaTeX's `\vspace` at a row start (a `\vadjust` there) broke every row after it.
+    /// tex.web §§ 796, 1099: a cell with a `\vadjust` keeps its template, so `v` still closes `u`'s group.
     p_vadjust_cell_template: r#"\setbox0\vbox{\halign{\begingroup#\endgroup\cr\vadjust{}a\cr}\xdef\R{\the\currentgrouptype}}"# => "4";
-    /// `\crcr` (tex.web § 785): ignored right after a `\cr`, otherwise ends the row.
     p_crcr: r#"\count1=0 \halign{\global\advance\count1 1 #\cr a\crcr\crcr b\crcr}\edef\R{\the\count1}"# => "2";
-    /// `\span` (tex.web § 789): merges two columns, so the second template is used inside the first cell.
     p_span: r#"\catcode`\&=4 \count1=0 \halign{\global\advance\count1 1 #&\global\advance\count1 10 #\cr a\span b\cr}\edef\R{\the\count1}"# => "11";
-    /// `\span` (tex.web § 791): puts nothing on the cell's list, so an `\unskip` after it leaves the width known.
     p_span_unskip: r#"\catcode`\&=4 \setbox0\vbox{\halign{#&#\cr\omit\span\omit\unskip\kern50pt\cr\omit\kern5pt&\omit\kern6pt\cr}\setbox1\lastbox\xdef\R{\the\wd1}}"# => "50.0pt";
-    /// `\omit` (tex.web § 789): the cell skips its template.
     p_omit: r#"\count1=0 \halign{\global\advance\count1 1 #\cr\omit a\cr b\cr}\edef\R{\the\count1}"# => "1";
-    /// `\everycr` (tex.web § 785): inserted after the preamble and after every `\cr`.
     p_everycr_effect: r#"\count1=0 \everycr={\noalign{\global\advance\count1 1 }}\halign{#\cr a\cr b\cr}\edef\R{\the\count1}"# => "3";
-    /// The `u` part (tex.web § 791) reads with `align_state` 1000000: a `\cr` its expansion reads ends no cell,
-    /// also after a LaTeX-style `u` part's `{`. Pins siunitx 3.2 (TeX Live 2022), whose cell code lets a `\cr`
-    /// end the cell, so its `v` part runs in its place.
+    /// tex.web § 791: the `u` part reads with `align_state` 1000000, so a `\cr` it expands ends no cell.
     p_cr_in_u_part: r#"\def\setup{\global\let\x\cr}\count1=0 \halign{{\setup\global\advance\count1 1 #}\cr a\cr b\cr}\edef\R{\the\count1\ifx\x\cr=\fi}"# => "2=";
 }
 
-// Part 48: math (tex.web § 1136-1206).
 pin! {
-    /// `\eqno` (tex.web § 1140): the equation number is set in a math shift group (15).
     p_eqno: r#"\catcode`\$=3 \hsize=100pt \parindent=0pt $$\eqno\xdef\R{\the\currentgrouptype}$$"# => "15";
-    /// `\leqno` (tex.web § 1140): the equation number is set in a math shift group (15).
     p_leqno: r#"\catcode`\$=3 \hsize=100pt \parindent=0pt $$\leqno\xdef\R{\the\currentgrouptype}$$"# => "15";
-    /// `\mathord` (tex.web § 1151): its argument is a math group (9).
     p_mathord: r#"\catcode`\$=3 $\mathord{\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\mathop` (tex.web § 1151): its argument is a math group (9).
     p_mathop: r#"\catcode`\$=3 $\mathop{\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\mathbin` (tex.web § 1151): its argument is a math group (9).
     p_mathbin: r#"\catcode`\$=3 $\mathbin{\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\mathrel` (tex.web § 1151): its argument is a math group (9).
     p_mathrel: r#"\catcode`\$=3 $\mathrel{\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\mathopen` (tex.web § 1151): its argument is a math group (9).
     p_mathopen: r#"\catcode`\$=3 $\mathopen{\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\mathclose` (tex.web § 1151): its argument is a math group (9).
     p_mathclose: r#"\catcode`\$=3 $\mathclose{\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\mathpunct` (tex.web § 1151): its argument is a math group (9).
     p_mathpunct: r#"\catcode`\$=3 $\mathpunct{\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\mathinner` (tex.web § 1151): its argument is a math group (9).
     p_mathinner: r#"\catcode`\$=3 $\mathinner{\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\underline` (tex.web § 1151): its argument is a math group (9).
     p_underline: r#"\catcode`\$=3 $\underline{\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\overline` (tex.web § 1151): its argument is a math group (9).
     p_overline: r#"\catcode`\$=3 $\overline{\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\radical` (tex.web § 1163): its radicand is a math group (9).
     p_radical: r#"\catcode`\$=3 $\radical"161 {\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\mathaccent` (tex.web § 1165): its nucleus is a math group (9).
     p_mathaccent: r#"\catcode`\$=3 $\mathaccent"7016 {\xdef\R{\the\currentgrouptype}}$"# => "9";
-    /// `\mathchoice` (tex.web § 1172): each of the four branches is a math choice group (13).
     p_mathchoice: r#"\catcode`\$=3 $\mathchoice{}{}{}{\xdef\R{\the\currentgrouptype}}$"# => "13";
-    /// `\left` (tex.web § 1191): the delimited material is a math left group (16).
     p_left: r#"\catcode`\$=3 $\left(\xdef\R{\the\currentgrouptype}\right)$"# => "16";
-    /// `\right` (tex.web § 1191): closes a math left group, back to math shift (15).
     p_right: r#"\catcode`\$=3 $\left(\right)\xdef\R{\the\currentgrouptype}$"# => "15";
-    /// `\delimiter` (tex.web § 1160): a delimiter in math mode starts no group.
     p_delimiter: r#"\catcode`\$=3 $\delimiter"4162362 \xdef\R{\the\currentgrouptype}$"# => "15";
-    /// `\atop` (tex.web § 1178): ends the numerator inside the braces, leaving a fraction as last node.
     p_atop: r#"\catcode`\$=3 ${a\atop b}\xdef\R{\the\lastnodetype}$"# => "15";
-    /// `\atopwithdelims` (tex.web § 1178): fraction without rule and with delimiters.
     p_atopwithdelims: r#"\catcode`\$=3 ${a\atopwithdelims() b}\xdef\R{\the\lastnodetype}$"# => "15";
-    /// `\abovewithdelims` (tex.web § 1178): fraction with explicit rule thickness and delimiters.
     p_abovewithdelims: r#"\catcode`\$=3 ${a\abovewithdelims() 1pt b}\xdef\R{\the\lastnodetype}$"# => "15";
-    /// `\overwithdelims` (tex.web § 1178): fraction with default rule thickness and delimiters.
     p_overwithdelims: r#"\catcode`\$=3 ${a\overwithdelims() b}\xdef\R{\the\lastnodetype}$"# => "15";
-    /// `\limits` (tex.web § 1159): only changes how the preceding operator sets its scripts.
     p_limits: r#"\catcode`\$=3 $\mathop{a}\limits\xdef\R{\the\currentgrouptype}$"# => "15";
-    /// `\nolimits` (tex.web § 1159): only changes how the preceding operator sets its scripts.
     p_nolimits: r#"\catcode`\$=3 $\mathop{a}\nolimits\xdef\R{\the\currentgrouptype}$"# => "15";
-    /// `\displaylimits` (tex.web § 1159): only changes how the preceding operator sets its scripts.
     p_displaylimits: r#"\catcode`\$=3 $\mathop{a}\displaylimits\xdef\R{\the\currentgrouptype}$"# => "15";
-    /// `\displaystyle` (tex.web § 1169): a style change starts no group.
     p_displaystyle: r#"\catcode`\$=3 $\displaystyle\xdef\R{\the\currentgrouptype}$"# => "15";
-    /// `\textstyle` (tex.web § 1169): a style change starts no group.
     p_textstyle: r#"\catcode`\$=3 $\textstyle\xdef\R{\the\currentgrouptype}$"# => "15";
-    /// `\scriptstyle` (tex.web § 1169): a style change starts no group.
     p_scriptstyle: r#"\catcode`\$=3 $\scriptstyle\xdef\R{\the\currentgrouptype}$"# => "15";
-    /// `\scriptscriptstyle` (tex.web § 1169): a style change starts no group.
     p_scriptscriptstyle: r#"\catcode`\$=3 $\scriptscriptstyle\xdef\R{\the\currentgrouptype}$"# => "15";
 }
 
-// e-TeX (etex.ch).
 pin! {
-    /// `\TeXXeTstate` (etex.ch): the TeX--XeT switch, an integer parameter.
     p_texxetstate: r#"\TeXXeTstate=1 \edef\R{\the\TeXXeTstate}"# => "1";
-    /// `\beginL` (etex.ch): with TeX--XeT on, appends a math node (type 10).
     p_beginl: r#"\TeXXeTstate=1 \setbox0\hbox{\beginL\xdef\R{\the\lastnodetype}}"# => "10";
-    /// `\beginR` (etex.ch): with TeX--XeT on, appends a math node (type 10).
     p_beginr: r#"\TeXXeTstate=1 \setbox0\hbox{\beginR\xdef\R{\the\lastnodetype}}"# => "10";
-    /// `\endL` (etex.ch): with TeX--XeT on, closes `\beginL` with a math node (type 10).
     p_endl: r#"\TeXXeTstate=1 \setbox0\hbox{\beginL\endL\xdef\R{\the\lastnodetype}}"# => "10";
-    /// `\endR` (etex.ch): with TeX--XeT on, closes `\beginR` with a math node (type 10).
     p_endr: r#"\TeXXeTstate=1 \setbox0\hbox{\beginR\endR\xdef\R{\the\lastnodetype}}"# => "10";
-    /// `\tracinggroups` (etex.ch): an integer parameter.
     p_tracinggroups: r#"\tracinggroups=1 \edef\R{\the\tracinggroups}"# => "1";
-    /// `\tracingifs` (etex.ch): an integer parameter.
     p_tracingifs: r#"\tracingifs=1 \edef\R{\the\tracingifs}"# => "1";
-    /// `\tracingnesting` (etex.ch): an integer parameter.
     p_tracingnesting: r#"\tracingnesting=2 \edef\R{\the\tracingnesting}"# => "2";
-    /// `\tracingscantokens` (etex.ch): an integer parameter.
     p_tracingscantokens: r#"\tracingscantokens=1 \edef\R{\the\tracingscantokens}"# => "1";
-    /// `\predisplaydirection` (etex.ch): an integer parameter.
     p_predisplaydirection: r#"\predisplaydirection=-1 \edef\R{\the\predisplaydirection}"# => "-1";
-    /// `\savinghyphcodes` (etex.ch): an integer parameter.
     p_savinghyphcodes: r#"\savinghyphcodes=1 \edef\R{\the\savinghyphcodes}"# => "1";
-    /// `\lastlinefit` (etex.ch): an integer parameter.
     p_lastlinefit: r#"\lastlinefit=500 \edef\R{\the\lastlinefit}"# => "500";
-    /// `\savingvdiscards` (etex.ch): an integer parameter.
     p_savingvdiscards: r#"\savingvdiscards=1 \edef\R{\the\savingvdiscards}"# => "1";
-    /// `\clubpenalties` (etex.ch): index 0 is the count, indexes past the end repeat the last entry.
     p_clubpenalties: r#"\clubpenalties=3 100 200 300 \edef\R{\the\clubpenalties0,\the\clubpenalties2,\the\clubpenalties5}"# => "3,200,300";
-    /// `\widowpenalties` (etex.ch): index 0 is the count, indexes past the end repeat the last entry.
     p_widowpenalties: r#"\widowpenalties=2 7 8 \edef\R{\the\widowpenalties0,\the\widowpenalties1,\the\widowpenalties9}"# => "2,7,8";
-    /// `\displaywidowpenalties` (etex.ch): index 0 is the count, indexes past the end repeat the last entry.
     p_displaywidowpenalties: r#"\displaywidowpenalties=2 5 6 \edef\R{\the\displaywidowpenalties0,\the\displaywidowpenalties1,\the\displaywidowpenalties4}"# => "2,5,6";
-    /// `\mutoglue` (etex.ch): converts a muglue to glue, same numbers in pt.
     p_mutoglue: r#"\edef\R{\the\mutoglue\muexpr 3mu plus 1fill\relax}"# => "3.0ptplus1.0fill";
-    /// `\fontcharwd` (etex.ch): width of a character, 0pt when the font lacks it.
     p_fontcharwd: r#"\edef\R{\the\fontcharwd\nullfont 65 }"# => "0.0pt";
-    /// `\fontcharht` (etex.ch): height of a character, 0pt when the font lacks it.
     p_fontcharht: r#"\edef\R{\the\fontcharht\nullfont 65 }"# => "0.0pt";
-    /// `\fontchardp` (etex.ch): depth of a character, 0pt when the font lacks it.
     p_fontchardp: r#"\edef\R{\the\fontchardp\nullfont 65 }"# => "0.0pt";
-    /// `\fontcharic` (etex.ch): italic correction of a character, 0pt when the font lacks it.
     p_fontcharic: r#"\edef\R{\the\fontcharic\nullfont 65 }"# => "0.0pt";
-    /// `\marks` (etex.ch): `\marks3` is read back with `\splitfirstmarks3` after a split.
     p_marks: r#"\setbox1\vbox{\marks3{x}\hrule height 5pt}\setbox2\vsplit1 to 5pt \edef\R{\splitfirstmarks3}"# => "x";
-    /// `\splitfirstmarks` (etex.ch): first mark of class 3 in the split-off box.
     p_splitfirstmarks: r#"\setbox1\vbox{\marks3{a}\hrule height 4pt\penalty0\marks3{b}\hrule height 4pt}\setbox2\vsplit1 to 4pt \edef\R{\splitfirstmarks3}"# => "a";
-    /// `\splitbotmarks` (etex.ch): last mark of class 3 in the split-off box.
     p_splitbotmarks: r#"\setbox1\vbox{\marks3{a}\hrule height 4pt\marks3{c}\penalty0\marks3{b}\hrule height 4pt}\setbox2\vsplit1 to 4pt \edef\R{\splitbotmarks3}"# => "c";
-    /// `\firstmarks` (etex.ch): first mark of class 3 on the page, read in the output routine.
     p_firstmarks: r#"\vsize=20pt \output={\xdef\R{\firstmarks3}\setbox0\box255 \deadcycles=0 }\marks3{a}\hrule height 5pt\marks3{b}\penalty-10000 "# => "a";
-    /// `\botmarks` (etex.ch): last mark of class 3 on the page, read in the output routine.
     p_botmarks: r#"\vsize=20pt \output={\xdef\R{\botmarks3}\setbox0\box255 \deadcycles=0 }\marks3{a}\hrule height 5pt\marks3{b}\penalty-10000 "# => "b";
-    /// `\topmarks` (etex.ch): the previous page's bottom mark of class 3.
     p_topmarks: r#"\vsize=20pt \output={\xdef\R{\topmarks3}\setbox0\box255 \deadcycles=0 }\marks3{a}\hrule height 5pt\penalty-10000 \marks3{b}\hrule height 5pt\penalty-10000 "# => "a";
-    /// `\splitdiscards` (etex.ch): the glue discarded at a `\vsplit` break.
     p_splitdiscards: r#"\savingvdiscards=1 \setbox1\vbox{\hrule height 5pt\penalty0\vskip 3pt\hrule height 5pt}\setbox2\vsplit1 to 5pt \setbox3\vbox{\splitdiscards}\edef\R{\the\ht3}"# => "3.0pt";
-    /// `\pagediscards` (etex.ch): the glue discarded at a page break, read in the output routine.
     p_pagediscards: r#"\vsize=20pt \savingvdiscards=1 \output={\setbox0\box255 \setbox3\vbox{\pagediscards}\xdef\R{\the\ht3}\deadcycles=0 }\hrule height 5pt\penalty-10000 \vskip 3pt\hrule height 5pt\penalty-10000 "# => "3.0pt";
-    /// `\showtokens` (etex.ch): writes to the log and changes no state.
     p_showtokens: r#"\def\R{a}\showtokens{xy}\edef\R{\R b}"# => "ab";
-    /// `\showgroups` (etex.ch): writes to the log and changes no state.
     p_showgroups: r#"\def\R{a}\begingroup\showgroups\endgroup\edef\R{\R b}"# => "ab";
-    /// `\showifs` (etex.ch): writes to the log and changes no state.
     p_showifs: r#"\def\R{a}\iftrue\showifs\fi\edef\R{\R b}"# => "ab";
-    /// `\muexpr` (etex.ch): evaluates a mu expression with glue arithmetic.
     p_muexpr: r#"\edef\R{\the\muexpr 2mu*3+1mu plus 1fil\relax}"# => "7.0muplus1.0fil";
-    /// `\middle` (etex.ch): inside `\left...\right` it keeps the math left group (16).
     p_middle: r#"\catcode`\$=3 $\left(\middle|\xdef\R{\the\currentgrouptype}\right)$"# => "16";
-    /// `\interactionmode` (etex.ch): assigning it selects the mode, 1 is `\nonstopmode`.
     p_interactionmode: r#"\interactionmode=1 \edef\R{\the\interactionmode}"# => "1";
-    /// `\tracingassigns` (etex.ch): an integer parameter.
     p_tracingassigns: r#"\tracingassigns=1 \edef\R{\the\tracingassigns}"# => "1";
 }
 
-// More tex.web primitives whose only other mention is incidental.
 pin! {
-    /// `\outputpenalty` (tex.web § 1012): the penalty at the page break, read in the output routine.
     p_outputpenalty: r#"\vsize=20pt \output={\xdef\R{\the\outputpenalty}\setbox0\box255 \deadcycles=0 }\hrule height 5pt\penalty-10000 "# => "-10000";
-    /// `\batchmode` (tex.web § 1265): sets the interaction mode to 0.
     p_batchmode: r#"\batchmode \edef\R{\the\interactionmode}"# => "0";
-    /// `\errorstopmode` (tex.web § 1265): sets the interaction mode to 3.
     p_errorstopmode: r#"\errorstopmode \edef\R{\the\interactionmode}"# => "3";
-    /// `\boxmaxdepth` (tex.web § 247): a dimension parameter.
     p_boxmaxdepth: r#"\boxmaxdepth=3pt \edef\R{\the\boxmaxdepth}"# => "3.0pt";
-    /// `\defaultskewchar` (tex.web § 236): an integer parameter.
     p_defaultskewchar: r#"\defaultskewchar=7 \edef\R{\the\defaultskewchar}"# => "7";
-    /// `\skewchar` (tex.web § 1253): a font integer, assignable per font.
     p_skewchar: r#"\skewchar\nullfont=5 \edef\R{\the\skewchar\nullfont}"# => "5";
-    /// `\everyhbox` (tex.web § 230): a token list parameter.
     p_everyhbox: r#"\everyhbox={\relax}\edef\R{\the\everyhbox}"# => r"\relax";
-    /// `\leftskip` (tex.web § 224): a glue parameter.
     p_leftskip: r#"\leftskip=1pt plus 2pt \edef\R{\the\leftskip}"# => "1.0ptplus2.0pt";
-    /// `\rightskip` (tex.web § 224): a glue parameter.
     p_rightskip: r#"\rightskip=2pt minus 1pt \edef\R{\the\rightskip}"# => "2.0ptminus1.0pt";
-    /// `\tabskip` (tex.web § 224): a glue parameter.
     p_tabskip: r#"\tabskip=3pt plus 1fil \edef\R{\the\tabskip}"# => "3.0ptplus1.0fil";
-    /// `\thinmuskip` (tex.web § 224): a muglue parameter.
     p_thinmuskip: r#"\thinmuskip=3mu minus 1mu \edef\R{\the\thinmuskip}"# => "3.0muminus1.0mu";
-    /// `\toksdef` (tex.web § 1224): binds a name to a token register.
     p_toksdef: r#"\toksdef\t=3 \t={ab}\edef\R{\the\toks3}"# => "ab";
-    /// `\day` (tex.web § 236): an integer parameter, assignable.
     p_day: r#"\day=9 \edef\R{\the\day}"# => "9";
-    /// `\tracingcommands` (tex.web § 236): an integer parameter.
     p_tracingcommands: r#"\tracingcommands=2 \edef\R{\the\tracingcommands}"# => "2";
-    /// `\tracingmacros` (tex.web § 236): an integer parameter.
     p_tracingmacros: r#"\tracingmacros=2 \edef\R{\the\tracingmacros}"# => "2";
-    /// `\tracingonline` (tex.web § 236): an integer parameter.
     p_tracingonline: r#"\tracingonline=1 \edef\R{\the\tracingonline}"# => "1";
-    /// `\show` (tex.web § 1293): writes to the log and changes no state.
     p_show: r#"\def\R{a}\show\R \edef\R{\R b}"# => "ab";
-    /// `\showbox` (tex.web § 1296): writes to the log and changes no state.
     p_showbox: r#"\def\R{a}\setbox0\hbox{}\showbox0 \edef\R{\R b}"# => "ab";
-    /// `\hyphenation` (tex.web § 934): adds exceptions and changes no macro state.
     p_hyphenation: r#"\def\R{a}\hyphenation{ab-c}\edef\R{\R b}"# => "ab";
-    /// `\patterns` (tex.web § 960): in INITEX it adds patterns and changes no macro state.
     p_patterns: r#"\def\R{a}\patterns{a1b}\edef\R{\R b}"# => "ab";
-    /// `\scriptfont` (tex.web § 1230): a math font slot, assignable.
     p_scriptfont: r#"\scriptfont3=\nullfont \edef\R{\fontname\scriptfont3}"# => "nullfont";
-    /// `\scriptscriptfont` (tex.web § 1230): a math font slot, assignable.
     p_scriptscriptfont: r#"\scriptscriptfont3=\nullfont \edef\R{\fontname\scriptscriptfont3}"# => "nullfont";
-    /// `\leaders` (tex.web § 1078): leader glue keeps its natural skip.
     p_leaders: r#"\setbox0\hbox{\leaders\hrule\hskip 5pt\xdef\R{\the\lastskip}}"# => "5.0pt";
-    /// `\noboundary` (tex.web § 1045): appends no node.
     p_noboundary: r#"\setbox0\hbox{\noboundary\xdef\R{\the\lastnodetype}}"# => "-1";
-    /// `\raise` (tex.web § 1073): shifts a box up, so the enclosing box gets that height.
     p_raise: r#"\setbox0\hbox{\raise3pt\hbox{}}\edef\R{\the\ht0}"# => "3.0pt";
-    /// `\lower` (tex.web § 1073): shifts a box down, so the enclosing box gets that depth.
     p_lower: r#"\setbox0\hbox{\lower3pt\hbox{}}\edef\R{\the\dp0}"# => "3.0pt";
-    /// `\moveright` (tex.web § 1073): shifts a box right, widening the enclosing vbox.
     p_moveright: r#"\setbox0\vbox{\moveright5pt\hbox to 2pt{}}\edef\R{\the\wd0}"# => "7.0pt";
-    /// `\moveleft` (tex.web § 1073): shifts a box left, narrowing the enclosing vbox.
     p_moveleft: r#"\setbox0\vbox{\moveleft5pt\hbox to 8pt{}}\edef\R{\the\wd0}"# => "3.0pt";
 }
 
-// Each expectation is the `R=[...]` line `pdftex -ini -etex` logs for the snippet after the prelude,
-// with `\immediate\write16{R=[\meaning\R]}` appended.
 pin! {
-    /// A single `^` stays a superscript character: only a second identical one starts `^^` ([tex.web § 352](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7371), [tex.web § 355](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7436)).
-    /// Log: `R=[macro:->macro:->^A]`.
+    /// A single `^` stays a superscript character: only a second identical one starts `^^` (tex.web § 352, tex.web §
+    /// 355).
     rf_hat_single: r#"\def\a{^A}\edef\R{\meaning\a}"# => r#"macro:->^A"#;
-    /// `^^41` is `A` ([tex.web § 352](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7371)).
-    /// Log: `R=[macro:->macro:->A]`.
+    /// `^^41` is `A` (tex.web § 352).
     rf_hat_double: r#"\def\a{^^41}\edef\R{\meaning\a}"# => r#"macro:->A"#;
-    /// `scan_spec` takes an implicit `\bgroup` as the box's `{` ([tex.web § 645](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L12843)).
-    /// Log: `R=[macro:->1.0pt]`.
+    /// `scan_spec` takes an implicit `\bgroup` as the box's `{` (tex.web § 645).
     rf_bgroup_hbox: r#"\let\bgroup={ \let\egroup=} \setbox0\hbox\bgroup\kern1pt\egroup \edef\R{\the\wd0}"# => r#"1.0pt"#;
-    /// `scan_toks` reads its `{` with `scan_left_brace`, which takes an implicit `\bgroup` ([tex.web § 473](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9292), [tex.web § 403](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8189)).
-    /// Log: `R=[macro:->a]`.
+    /// `scan_toks` reads its `{` with `scan_left_brace`, which takes an implicit `\bgroup` (tex.web § 473, tex.web §
+    /// 403).
     rf_bgroup_toks: r#"\let\bgroup={ \toks0=\bgroup a}\edef\R{\the\toks0}"# => r#"a"#;
-    /// `\vtop\bgroup` opens the box ([tex.web § 645](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L12843)).
-    /// Log: `R=[macro:->2.0pt]`.
+    /// `\vtop\bgroup` opens the box (tex.web § 645).
     rf_bgroup_vtop: r#"\let\bgroup={ \let\egroup=} \setbox0\vtop\bgroup\kern2pt\egroup \edef\R{\the\dp0}"# => r#"2.0pt"#;
-    /// `}` of a vbox ends the paragraph inside (`end_graf`) before packaging ([tex.web § 1085](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21051), [tex.web § 1096](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21177)).
-    /// Log: `R=[macro:->v]`.
+    /// `}` of a vbox ends the paragraph inside (`end_graf`) before packaging (tex.web § 1085, tex.web § 1096).
     rf_vbox_par: r#"\setbox0\vbox{\noindent\kern1pt}\edef\R{\ifvmode v\fi\ifhmode h\fi\ifinner i\fi}"# => r#"v"#;
-    /// The paragraph line inside a vbox is packaged with the box ([tex.web § 1085](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21051)).
-    /// Log: `R=[macro:->3.0pt]`.
+    /// The paragraph line inside a vbox is packaged with the box (tex.web § 1085).
     rf_vbox_par_ht: r#"\hsize=10pt \setbox0\vbox{\noindent\vrule height 3pt depth 0pt\relax}\edef\R{\the\ht0}"# => r#"3.0pt"#;
-    /// `}` of a vtop ends its paragraph and returns to the outer internal vertical mode ([tex.web § 1085](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21051)).
-    /// Log: `R=[macro:->vi]`.
+    /// `}` of a vtop ends its paragraph and returns to the outer internal vertical mode (tex.web § 1085).
     rf_vtop_par: r#"\setbox0\vbox{\setbox1\vtop{\noindent\kern1pt}\xdef\R{\ifvmode v\fi\ifhmode h\fi\ifinner i\fi}}"# => r#"vi"#;
-    /// `$$\eqno(1)$$`: the second `$$` ends the number and the display in one `after_math` ([tex.web § 1194](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22404)).
-    /// Log: `R=[macro:->h]`.
+    /// `$$\eqno(1)$$`: the second `$$` ends the number and the display in one `after_math` (tex.web § 1194).
     rf_eqno: r#"\catcode`\$=3 \noindent$$\eqno(1)$$\edef\R{\ifhmode h\fi\ifinner i\fi\ifmmode m\fi}"# => r#"h"#;
-    /// The second `$` is checked before `unsave`, so a display's `\aftergroup` token runs after it ([tex.web § 1194](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22404), [tex.web § 1200](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22526)).
-    /// Log: `R=[macro:->xh]`.
+    /// The second `$` is checked before `unsave`, so a display's `\aftergroup` token runs after it (tex.web § 1194,
+    /// tex.web § 1200).
     rf_display_aftergroup: r#"\catcode`\$=3 \def\x{\gdef\R{x}}\noindent$$\aftergroup\x$$\edef\R{\R\ifhmode h\fi}"# => r#"xh"#;
-    /// `\afterassignment` with `\setbox\hbox`: the token comes first inside the box ([tex.web § 1241](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23181), [tex.web § 1269](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23473)).
-    /// Log: `R=[macro:->h]`.
+    /// `\afterassignment` with `\setbox\hbox`: the token comes first inside the box (tex.web § 1241, tex.web § 1269).
     rf_afterassign_setbox: r#"\def\x{\xdef\R{\ifhmode h\else n\fi}}\afterassignment\x\setbox0\hbox{}"# => r#"h"#;
-    /// `\afterassignment` with `\setbox\box`: the token comes after the assignment ([tex.web § 1241](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23181), [tex.web § 1269](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23473)).
-    /// Log: `R=[macro:->n]`.
+    /// `\afterassignment` with `\setbox\box`: the token comes after the assignment (tex.web § 1241, tex.web § 1269).
     rf_afterassign_setbox_box: r#"\def\x{\xdef\R{\ifhmode h\else n\fi}}\setbox1\hbox{}\afterassignment\x\setbox0\box1"# => r#"n"#;
-    /// A `\noexpand`ed macro is `relax` with `no_expand_flag`: `\meaning` prints `\relax` ([tex.web § 358](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7503), [tex.web § 227](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L4694)).
-    /// Log: `R=[macro:->\relax]`.
+    /// A `\noexpand`ed macro is `relax` with `no_expand_flag`: `\meaning` prints `\relax` (tex.web § 358, tex.web §
+    /// 227).
     rf_meaning_noexpand: r#"\def\a{x}\edef\R{\expandafter\meaning\noexpand\a}"# => r#"\relax"#;
-    /// Several prefixes print back to back, one space before `macro` ([etex.ch l. 3053](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L3053)).
-    /// Log: `R=[macro:->[\protected\long]]`.
+    /// Several prefixes print back to back, one space before `macro` (etex.ch l. 3053).
     rf_meaning_prefixes: r#"\protected\long\def\a{x}\edef\m{\meaning\a}\def\f#1 #2\end{\def\R{[#1]}}\expandafter\f\m\end"# => r#"[\protected\long]"#;
-    /// `\lowercase` maps an active character too (`t<cs_token_flag+single_base`) ([tex.web § 1289](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23622)).
-    /// Log: `R=[macro:->y]`.
+    /// `\lowercase` maps an active character too (`t<cs_token_flag+single_base`) (tex.web § 1289).
     rf_lowercase_active: r#"\catcode`\~=13 \lccode`\~=`\X \lowercase{\def~{y}}\catcode`\X=13 \edef\R{X}"# => r#"y"#;
-    /// `\uppercase` maps an active character too ([tex.web § 1289](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23622)).
-    /// Log: `R=[macro:->Y]`.
+    /// `\uppercase` maps an active character too (tex.web § 1289).
     rf_uppercase_active: r#"\catcode`\~=13 \uccode`\~=`\X \uppercase{\def~{y}}\catcode`\X=13 \edef\R{X}"# => r#"Y"#;
-    /// `\lastnodetype` of an empty list is -1 ([etex.ch l. 1263](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L1263)).
-    /// Log: `R=[macro:->-1]`.
+    /// `\lastnodetype` of an empty list is -1 (etex.ch l. 1263).
     rf_lastnodetype_empty: r#"\setbox0\hbox{\xdef\R{\the\lastnodetype}}"# => r#"-1"#;
-    /// `\lastnodetype` of glue is 11 ([etex.ch l. 1263](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L1263)).
-    /// Log: `R=[macro:->11]`.
+    /// `\lastnodetype` of glue is 11 (etex.ch l. 1263).
     rf_lastnodetype_glue: r#"\setbox0\hbox{\hskip1pt\xdef\R{\the\lastnodetype}}"# => r#"11"#;
-    /// `\lastnodetype` of a kern is 12 ([etex.ch l. 1263](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L1263)).
-    /// Log: `R=[macro:->12]`.
+    /// `\lastnodetype` of a kern is 12 (etex.ch l. 1263).
     rf_lastnodetype_kern: r#"\setbox0\hbox{\kern1pt\xdef\R{\the\lastnodetype}}"# => r#"12"#;
-    /// `\currentifbranch` in a chosen `\ifcase` branch past `\or` is 1 ([etex.ch l. 3408](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L3408)).
-    /// Log: `R=[macro:->1]`.
+    /// `\currentifbranch` in a chosen `\ifcase` branch past `\or` is 1 (etex.ch l. 3408).
     rf_ifbranch_case: r#"\edef\R{\ifcase1 \or\the\currentifbranch\fi}"# => r#"1"#;
-    /// `\currentifbranch` in `\ifcase` case 0 (limit `or_code`) is 1 ([etex.ch l. 3408](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L3408)).
-    /// Log: `R=[macro:->1]`.
+    /// `\currentifbranch` in `\ifcase` case 0 (limit `or_code`) is 1 (etex.ch l. 3408).
     rf_ifbranch_case0: r#"\edef\R{\ifcase0 \the\currentifbranch\or\fi}"# => r#"1"#;
-    /// `\currentiftype` of `\ifincsname` is 21 ([pdftex.web l. 38626](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/pdftexdir/pdftex.web#L38626)).
-    /// Log: `R=[macro:->21]`.
+    /// `\currentiftype` of `\ifincsname` is 21 (pdftex.web l. 38626).
     rf_iftype_incsname: r#"\edef\R{\ifincsname\else\the\currentiftype\fi}"# => r#"21"#;
-    /// `\currentiftype` of `\ifpdfprimitive` is 22 ([pdftex.web l. 11689](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/pdftexdir/pdftex.web#L11689)).
-    /// Log: `R=[macro:->22]`.
+    /// `\currentiftype` of `\ifpdfprimitive` is 22 (pdftex.web l. 11689).
     rf_iftype_primitive: r#"\edef\R{\ifpdfprimitive\relax\the\currentiftype\fi}"# => r#"22"#;
-    /// `\currentiftype` of `\ifpdfabsnum` is 23 ([pdftex.web l. 38627](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/pdftexdir/pdftex.web#L38627)).
-    /// Log: `R=[macro:->23]`.
+    /// `\currentiftype` of `\ifpdfabsnum` is 23 (pdftex.web l. 38627).
     rf_iftype_absnum: r#"\edef\R{\ifpdfabsnum1=1 \the\currentiftype\fi}"# => r#"23"#;
-    /// `\currentiftype` of `\ifpdfabsdim` is 24 ([pdftex.web l. 38628](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/pdftexdir/pdftex.web#L38628)).
-    /// Log: `R=[macro:->24]`.
+    /// `\currentiftype` of `\ifpdfabsdim` is 24 (pdftex.web l. 38628).
     rf_iftype_absdim: r#"\edef\R{\ifpdfabsdim1pt=1pt \the\currentiftype\fi}"# => r#"24"#;
-    /// An illegal unit inserts `pt`, the token stays ([tex.web § 459](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9042)).
-    /// Log: `R=[macro:->5.0pt]`.
+    /// An illegal unit inserts `pt`, the token stays (tex.web § 459).
     rf_illegal_unit: r#"\dimen0=5 x\edef\R{\the\dimen0}"# => r#"5.0pt"#;
-    /// An internal integer as unit counts in sp ([tex.web § 455](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8965)).
-    /// Log: `R=[macro:->0.00009pt]`.
+    /// An internal integer as unit counts in sp (tex.web § 455).
     rf_int_unit: r#"\count0=3 \dimen0=2\count0 \edef\R{\the\dimen0}"# => r#"0.00009pt"#;
-    /// `sp` scans the optional space too ([tex.web § 448](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8829)).
-    /// Log: `R=[macro:->12]`.
+    /// `sp` scans the optional space too (tex.web § 448).
     rf_sp_space: r#"\setbox0\hbox{\kern5sp \xdef\R{\the\lastnodetype}}"# => r#"12"#;
-    /// `\gluestretch` of a muskip reads it with `scan_normal_glue` ([etex.ch l. 5397](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L5397)).
-    /// Log: `R=[macro:->2.0pt]`.
+    /// `\gluestretch` of a muskip reads it with `scan_normal_glue` (etex.ch l. 5397).
     rf_gluestretch_mu: r#"\muskip0=1mu plus 2fil \edef\R{\the\gluestretch\muskip0}"# => r#"2.0pt"#;
-    /// After an internal glue `scan_glue` returns: `plus` stays text ([tex.web § 461](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9064)).
-    /// Log: `R=[macro:->1.0pt]`.
+    /// After an internal glue `scan_glue` returns: `plus` stays text (tex.web § 461).
     rf_glue_internal_plus: r#"\skip1=1pt \skip0=\skip1 plus 2pt\edef\R{\the\skip0}"# => r#"1.0pt"#;
-    /// `\advance` of glue normalizes a zero stretch to order normal ([tex.web § 1239](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23143)).
-    /// Log: `R=[macro:->1.0pt plus 2.0pt]`.
+    /// `\advance` of glue normalizes a zero stretch to order normal (tex.web § 1239).
     rf_glue_advance_norm: r#"\skip0=1pt plus 0fil \advance\skip0 by 0pt plus 2pt \edef\R{\the\skip0}"# => r#"1.0pt plus 2.0pt"#;
-    /// `\delcode` takes a negative value ([tex.web § 1232](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23040)).
-    /// Log: `R=[macro:->-5]`.
+    /// `\delcode` takes a negative value (tex.web § 1232).
     rf_delcode_neg: r#"\delcode`a=-5 \edef\R{\the\delcode`a}"# => r#"-5"#;
-    /// `scan_fifteen_bit_int` rejects 32768 ([tex.web § 436](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8653)).
-    /// Log: `R=[macro:->0]`.
+    /// `scan_fifteen_bit_int` rejects 32768 (tex.web § 436).
     rf_mathchardef_max: r#"\mathchardef\m=32768 \edef\R{\the\m}"# => r#"0"#;
-    /// "Arithmetic overflow" returns before `done:`: the `\afterassignment` token stays pending ([tex.web § 1236](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23078)).
-    /// Log: `R=[macro:->x]`.
+    /// "Arithmetic overflow" returns before `done:`: the `\afterassignment` token stays pending (tex.web § 1236).
     rf_overflow_afterassign: r#"\def\x{\xdef\R{x}}\def\R{n}\count0=1 \afterassignment\x\divide\count0 by 0 \let\Q\R \edef\R{\Q}"# => r#"x"#;
-    /// `\ifcsname` without `\endcsname` still looks the name up ([etex.ch l. 4776](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4776)).
-    /// Log: `R=[macro:->\relax y]`.
+    /// `\ifcsname` without `\endcsname` still looks the name up (etex.ch l. 4776).
     rf_ifcsname_missing: r#"\edef\R{\ifcsname relax\relax y\else n\fi}"# => r#"\relax y"#;
-    /// `\string` of the null control sequence is `\csname\endcsname` ([tex.web § 263](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L5618)).
-    /// Log: `R=[macro:->\csname\endcsname]`.
+    /// `\string` of the null control sequence is `\csname\endcsname` (tex.web § 263).
     rf_string_nullcs: r#"\edef\R{\expandafter\string\csname\endcsname}"# => r#"\csname\endcsname"#;
-    /// `\raise` shifts up: the hbox gets the height ([tex.web § 1073](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853)).
-    /// Log: `R=[macro:->2.0pt]`.
+    /// `\raise` shifts up: the hbox gets the height (tex.web § 1073).
     rf_raise_ht: r#"\setbox1\hbox{\raise2pt\hbox{}}\edef\R{\the\ht1}"# => r#"2.0pt"#;
-    /// `\lower` shifts down: the hbox gets the depth ([tex.web § 1073](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20853)).
-    /// Log: `R=[macro:->2.0pt]`.
+    /// `\lower` shifts down: the hbox gets the depth (tex.web § 1073).
     rf_lower_dp: r#"\setbox1\hbox{\lower2pt\hbox{}}\edef\R{\the\dp1}"# => r#"2.0pt"#;
-    /// `\hbox` in vertical mode opens an `adjusted_hbox_group` (3) ([tex.web § 1083](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21009)).
-    /// Log: `R=[macro:->3]`.
+    /// `\hbox` in vertical mode opens an `adjusted_hbox_group` (3) (tex.web § 1083).
     rf_grouptype_hbox_v: r#"\hbox{\xdef\R{\the\currentgrouptype}}"# => r#"3"#;
-    /// `\setbox\hbox` opens an `hbox_group` (2) ([tex.web § 1083](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21009)).
-    /// Log: `R=[macro:->2]`.
+    /// `\setbox\hbox` opens an `hbox_group` (2) (tex.web § 1083).
     rf_grouptype_setbox: r#"\setbox0\hbox{\xdef\R{\the\currentgrouptype}}"# => r#"2"#;
-    /// `scan_int` skips implicit spaces (`cur_cmd=spacer`) ([tex.web § 441](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8723)).
-    /// Log: `R=[macro:->5]`.
+    /// `scan_int` skips implicit spaces (`cur_cmd=spacer`) (tex.web § 441).
     rf_implicit_space_num: r#"\def\:{\let\s= }\: \count0=\s\s 5 \edef\R{\the\count0}"# => r#"5"#;
-    /// Entering math sets `\fam` to -1 ([tex.web § 1139](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21720)).
-    /// Log: `R=[macro:->-1]`.
+    /// Entering math sets `\fam` to -1 (tex.web § 1139).
     rf_fam_math: r#"\catcode`\$=3 \fam=3 \setbox0\hbox{$\xdef\R{\the\fam}$}"# => r#"-1"#;
-    /// `\deadcycles` is global (`alter_integer`) ([tex.web § 1246](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23255)).
-    /// Log: `R=[macro:->2]`.
+    /// `\deadcycles` is global (`alter_integer`) (tex.web § 1246).
     rf_global_deadcycles: r#"{\deadcycles=2 }\edef\R{\the\deadcycles}"# => r#"2"#;
-    /// `\spacefactor` is global (`alter_aux`) ([tex.web § 1243](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23212)).
-    /// Log: `R=[macro:->2000]`.
+    /// `\spacefactor` is global (`alter_aux`) (tex.web § 1243).
     rf_global_spacefactor: r#"\setbox0\hbox{{\spacefactor=2000 }\xdef\R{\the\spacefactor}}"# => r#"2000"#;
-    /// `\prevdepth` is global (`alter_aux`) ([tex.web § 1243](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23212)).
-    /// Log: `R=[macro:->3.0pt]`.
+    /// `\prevdepth` is global (`alter_aux`) (tex.web § 1243).
     rf_global_prevdepth: r#"{\prevdepth=3pt}\edef\R{\the\prevdepth}"# => r#"3.0pt"#;
-    /// `\prevgraf` is global (`alter_prev_graf`) ([tex.web § 1244](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23232)).
-    /// Log: `R=[macro:->3]`.
+    /// `\prevgraf` is global (`alter_prev_graf`) (tex.web § 1244).
     rf_global_prevgraf: r#"{\prevgraf=3 }\edef\R{\the\prevgraf}"# => r#"3"#;
-    /// `\insertpenalties` is global (`alter_integer`) ([tex.web § 1246](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23255)).
-    /// Log: `R=[macro:->4]`.
+    /// `\insertpenalties` is global (`alter_integer`) (tex.web § 1246).
     rf_global_insertpenalties: r#"{\insertpenalties=4 }\edef\R{\the\insertpenalties}"# => r#"4"#;
-    /// `\interactionmode` is global ([etex.ch l. 2970](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L2970)).
-    /// Log: `R=[macro:->0]`.
+    /// `\interactionmode` is global (etex.ch l. 2970).
     rf_global_interactionmode: r#"{\interactionmode=0 }\edef\R{\the\interactionmode}"# => r#"0"#;
-    /// `\ifcat` of `\bgroup` and `\egroup` compares the categories 1 and 2 ([tex.web § 506](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9814)).
-    /// Log: `R=[macro:->n]`.
+    /// `\ifcat` of `\bgroup` and `\egroup` compares the categories 1 and 2 (tex.web § 506).
     rf_ifcat_bgroup: r#"\let\bgroup={ \let\egroup=} \edef\R{\ifcat\bgroup\egroup y\else n\fi}"# => r#"n"#;
-    /// `\if\bgroup{`: an implicit character has its code ([tex.web § 506](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9814)).
-    /// Log: `R=[macro:->y]`.
+    /// `\if\bgroup{`: an implicit character has its code (tex.web § 506).
     rf_if_bgroup: r#"\let\bgroup={ \edef\R{\if\bgroup{y\else n\fi}}"# => r#"y"#;
-    /// Two `\noexpand`ed macros are `\ifx`-equal ([tex.web § 358](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7503), [tex.web § 507](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9840)).
-    /// Log: `R=[macro:->y]`.
+    /// Two `\noexpand`ed macros are `\ifx`-equal (tex.web § 358, tex.web § 507).
     rf_ifx_noexpand2: r#"\def\a{x}\def\b{y}\edef\R{\expandafter\expandafter\expandafter\ifx\expandafter\noexpand\expandafter\a\noexpand\b y\else n\fi}"# => r#"y"#;
-    /// `}` ends a math group (9) inside math shift (15) ([tex.web § 1085](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21051), [tex.web § 1100](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21213)).
-    /// Log: `R=[macro:->915]`.
+    /// `}` ends a math group (9) inside math shift (15) (tex.web § 1085, tex.web § 1100).
     rf_brace_math: r#"\catcode`\$=3 \setbox0\hbox{${\xdef\R{\the\currentgrouptype}}\xdef\R{\R\the\currentgrouptype}$}"# => r#"915"#;
-    /// `}` ends a vcenter group ([tex.web § 1085](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21051), [tex.web § 1168](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22117)).
-    /// Log: `R=[macro:->15]`.
+    /// `}` ends a vcenter group (tex.web § 1085, tex.web § 1168).
     rf_brace_vcenter: r#"\catcode`\$=3 \setbox0\hbox{$\vcenter{\kern1pt}\xdef\R{\the\currentgrouptype}$}"# => r#"15"#;
-    /// `}` ends an insert group ([tex.web § 1100](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21213)).
-    /// Log: `R=[macro:->0v]`.
+    /// `}` ends an insert group (tex.web § 1100).
     rf_brace_insert: r#"\insert100{\kern1pt}\edef\R{\the\currentgrouptype\ifvmode v\fi}"# => r#"0v"#;
-    /// `}` ends an align group ([tex.web § 1085](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21051)).
-    /// Log: `R=[macro:->0v]`.
+    /// `}` ends an align group (tex.web § 1085).
     rf_brace_align: r#"\halign{#\cr\kern1pt\cr}\edef\R{\the\currentgrouptype\ifvmode v\fi}"# => r#"0v"#;
-    /// `\advance` of a dimen passes `\maxdimen` unchecked ([tex.web § 1238](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23134)).
-    /// Log: `R=[macro:->32767.99997pt]`.
+    /// `\advance` of a dimen passes `\maxdimen` unchecked (tex.web § 1238).
     rf_dimen_advance_top: r#"\dimen0=16383.99999pt \advance\dimen0 by\dimen0 \edef\R{\the\dimen0}"# => r#"32767.99997pt"#;
-    /// `\advance` of a count reaches -2^31 ([tex.web § 1238](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23134)).
-    /// Log: `R=[macro:->-2147483648]`.
+    /// `\advance` of a count reaches -2^31 (tex.web § 1238).
     rf_count_bottom: r#"\count0=-2147483647 \advance\count0 by -1 \edef\R{\the\count0}"# => r#"-2147483648"#;
-    /// A control symbol of a category-10 character enters state S ([tex.web § 354](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7401)).
-    /// Log: `R=[macro:->(\~x)]`.
+    /// A control symbol of a category-10 character enters state S (tex.web § 354).
     rf_ctrl_sym_spacer: r#"\catcode`\~=10 \def\b{\~ x y}\def\c#1 #2\end{\def\R{(#1)}}\expandafter\c\b\end"# => r#"(\~x)"#;
-    /// `\pdfstrcmp` expands ([pdftex.web l. 11283](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/pdftexdir/pdftex.web#L11283)).
-    /// Log: `R=[macro:->-1]`.
+    /// `\pdfstrcmp` expands (pdftex.web l. 11283).
     rf_pdfstrcmp: r#"\edef\R{\pdfstrcmp{a}{b}}"# => r#"-1"#;
-    /// An illegal `\mag` is reset to 1000 globally ([tex.web § 288](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L6129)).
-    /// Log: `R=[macro:->1000]`.
+    /// An illegal `\mag` is reset to 1000 globally (tex.web § 288).
     rf_mag_illegal: r#"\mag=2000 {\mag=0 \dimen0=1truept}\edef\R{\the\mag}"# => r#"1000"#;
-    /// `\vskip` in restricted horizontal mode ends the box (`off_save`) ([tex.web § 1095](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21162)).
-    /// Log: `R=[macro:->v]`.
+    /// `\vskip` in restricted horizontal mode ends the box (`off_save`) (tex.web § 1095).
     rf_hmode_vskip: r#"\setbox0\hbox{\vskip1pt\xdef\R{\ifvmode v\fi\ifhmode h\fi}}"# => r#"v"#;
-    /// `\noboundary` in vertical mode starts a paragraph ([tex.web § 1090](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L21102)).
-    /// Log: `R=[macro:->h]`.
+    /// `\noboundary` in vertical mode starts a paragraph (tex.web § 1090).
     rf_noboundary_vmode: r#"\noboundary\edef\R{\ifhmode h\fi}"# => r#"h"#;
 }
 
-/// `resume_after_display` scans one optional space ([tex.web § 1200](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22526)).
-/// Log: `R=[macro:->-1]`.
-/// After a display SaTeX does not follow the list, so `\lastnodetype` is unknown there: sound, never the 11 of a space left on the list.
+/// `resume_after_display` scans one optional space (tex.web § 1200). After a display SaTeX does not follow the list, so
+/// `\lastnodetype` is unknown there: sound, never the 11 of a space left on the list.
 #[test]
 fn rf_display_space() {
     let analysis = crate::support::analyze_plain(r#"\catcode`\$=3 \noindent$$$$ \edef\R{\the\lastnodetype}"#);
@@ -710,15 +411,13 @@ fn rf_display_space() {
 }
 
 pin! {
-    /// A dimension read through `scan_dimen` past `\maxdimen` is "Dimension too large" and `\maxdimen` ([tex.web § 448](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8829), [tex.web § 460](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9056)); `\the` prints it unchecked.
-    /// Log: `R=[macro:->32767.99997ptnp]`.
+    /// A dimension read through `scan_dimen` past `\maxdimen` is "Dimension too large" and `\maxdimen` (tex.web § 448,
+    /// tex.web § 460). `\the` prints it unchecked.
     rf_dimen_scan_clamp: r#"\dimen0=16383.99999pt \advance\dimen0 by\dimen0 \edef\R{\the\dimen0 \ifdim\dimen0>16383.99999pt y\else n\fi \ifdim\dimen0>0pt p\fi}"# => r#"32767.99997ptnp"#;
 }
 
-/// A dimen register an unpinned `\advance` may have taken past `\maxdimen`:
-/// `\the` prints it unchecked, so SaTeX must not print a known value. A scan
-/// read is clamped to ±`\maxdimen` instead (`rf_dimen_scan_clamp`) ([tex.web § 1238](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L23134)).
-/// Log (`\pdfsetrandomseed 2`, so `\count1=0`): `R=[macro:->32767.99997pt]`.
+/// A dimen register an unpinned `\advance` may have taken past `\maxdimen`: `\the` prints it unchecked, so SaTeX must
+/// not print a known value. A scan read is clamped to ±`\maxdimen` instead (`rf_dimen_scan_clamp`) (tex.web § 1238).
 #[test]
 fn rf_dimen_top_unpinned() {
     let analysis = crate::support::analyze_plain(
@@ -729,36 +428,27 @@ fn rf_dimen_top_unpinned() {
 }
 
 pin! {
-    /// A token register read as a number is "Missing number": 0, and the register is read again ([tex.web § 413](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8345)).
-    /// Log: `R=[macro:->0b]`.
+    /// A token register read as a number is "Missing number": 0, and the register is read again (tex.web § 413).
     rf_toks_as_number: r#"\toks0={a}\count1=7 \count1=\toks0={b}\edef\R{\the\count1 \the\toks0}"# => r#"0b"#;
-    /// A font identifier read as a number is "Missing number": 0, and the font is selected after ([tex.web § 413](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L8345)).
-    /// Log: `R=[macro:->0]`.
+    /// A font identifier read as a number is "Missing number": 0, and the font is selected after (tex.web § 413).
     rf_font_as_number: r#"\count1=7 \count1=\nullfont \edef\R{\the\count1}"# => r#"0"#;
-    /// `\ignorespaces` keeps the `\noexpand` mark: the token acts as `\relax` ([tex.web § 1045](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L20377)).
-    /// Log: `R=[macro:->N]`.
+    /// `\ignorespaces` keeps the `\noexpand` mark: the token acts as `\relax` (tex.web § 1045).
     rf_ignorespaces_noexpand: r#"\def\foo{\gdef\R{E}}\def\R{N}\ignorespaces\noexpand\foo\edef\R{\R}"# => r#"N"#;
-    /// `\ifx` tells apart two primitives that read their operands alike, also inside a macro ([tex.web § 507](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9840)).
-    /// There only the kind of primitive was compared: hyperref took `\mkern` in a title for `\kern`.
+    /// `\ifx` tells apart two primitives that read their operands alike, also inside a macro (tex.web § 507). There
+    /// only the kind of primitive was compared: hyperref took `\mkern` in a title for `\kern`.
     rf_ifx_like_primitives: r#"\def\t#1#2{\ifx#1#2s\else d\fi}\let\k=\kern\edef\R{\t\kern\mkern\t\cr\crcr\t\raise\lower\t\k\mkern\t\k\kern}"# => r#"dddds"#;
-    /// `\ifx` compares the parameter characters of two macros ([tex.web § 476](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9357), [tex.web § 508](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9856)).
-    /// Log: `R=[macro:->d]`.
+    /// `\ifx` compares the parameter characters of two macros (tex.web § 476, tex.web § 508).
     rf_ifx_param_char: r#"\catcode`\!=6 \def\a#1{x}\def\b!1{x}\edef\R{\ifx\a\b s\else d\fi}"# => r#"d"#;
-    /// A `^^` after a control word's letters is reduced in the buffer at once ([tex.web § 356](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L7464)).
-    /// Log: `R=[macro:->*]`.
+    /// A `^^` after a control word's letters is reduced in the buffer at once (tex.web § 356).
     rf_hat_after_cs: r#"\def\x{\catcode`\^=12 \y}\def\y#1{\edef\R{\string#1}}\x^^2a"# => r#"*"#;
-    /// `\scantokens{}` makes no line, so no `\par` ([etex.ch l. 4613](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4613)).
-    /// Log: `R=[macro:->]`.
+    /// `\scantokens{}` makes no line, so no `\par` (etex.ch l. 4613).
     rf_scantokens_empty: r#"\everyeof{\noexpand}\edef\R{\scantokens{}}"# => r#""#;
-    /// A final `\newlinechar` makes no extra empty line ([etex.ch l. 4613](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L4613)).
-    /// Log: `R=[macro:->a ]`.
+    /// A final `\newlinechar` makes no extra empty line (etex.ch l. 4613).
     rf_scantokens_final_nl: r#"\everyeof{\noexpand}\newlinechar=10 \edef\R{\scantokens{a^^J}}"# => r#"a "#;
-    /// `\long\count`: the prefix error, then the assignment ([tex.web § 1213](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22759)).
-    /// Log: `R=[macro:->5]`.
+    /// `\long\count`: the prefix error, then the assignment (tex.web § 1213).
     rf_long_count: r#"\long\count1=5 \edef\R{\the\count1}"# => r#"5"#;
 }
 
-/// `src` run on disk next to `c8.tex`, which holds `\gdef\R{INSIDE}`.
 fn with_c8(tag: &str, src: &str) -> String {
     let dir = crate::support::tmp_root().join(format!("satex-rf-{tag}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -776,24 +466,21 @@ fn with_c8(tag: &str, src: &str) -> String {
     crate::support::last_body(&analysis, "R").split_whitespace().collect()
 }
 
-/// An implicit character belongs to a file name: `cur_cmd<=other_char` ([tex.web § 526](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10201)).
-/// Log of `\def\R{OUT}\let\cc=c \input \cc8 `: `(./c8.tex)`, `R=[macro:->INSIDE]`.
+/// An implicit character belongs to a file name: `cur_cmd<=other_char` (tex.web § 526). Log of `\def\R{OUT}\let\cc=c
+/// \input \cc8 `: `(./c8.tex)`, `R=[macro:->INSIDE]`.
 #[test]
 fn rf_file_name_implicit_char() {
     assert_eq!(with_c8("implicit", r#"\def\R{OUT}\let\cc=c \input \cc8 \relax"#), "INSIDE");
 }
 
-/// `more_name` ends a file name at code 32 of any category ([tex.web § 516](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L10017)).
-/// Log of `\def\R{OUT}\def\n{c8}{\catcode32=12 \input\n \relax}`: `(./c8.tex)`, `R=[macro:->INSIDE]`.
+/// `more_name` ends a file name at code 32 of any category (tex.web § 516). Log of `\def\R{OUT}\def\n{c8}{\catcode32=12
+/// \input\n \relax}`: `(./c8.tex)`, `R=[macro:->INSIDE]`.
 #[test]
 fn rf_file_name_other_space() {
     assert_eq!(with_c8("space", r#"\def\R{OUT}\def\n{c8}{\catcode32=12 \input\n \relax}"#), "INSIDE");
 }
 
-/// A loop `\let`s a name to `\ignorespaces` on odd and `\relax` on even passes, run a count SaTeX does not know: the name
-/// ends as one of both. pdftex (`\pdfsetrandomseed 1`, `3`, `\the\count2` prepended)
-/// logs `R=[macro:->71o]` and `R=[macro:->64r]` ([tex.web § 1221](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L22838), [§ 507](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/tex.web#L9840)). Audit D3: a summary
-/// must not keep one meaning.
+/// pdftex ends with either meaning by the seed, so a summary must not keep only one (tex.web §§ 1221, 507).
 #[test]
 fn rf_havoc_let() {
     let analysis = crate::support::analyze_plain(
@@ -805,23 +492,18 @@ fn rf_havoc_let() {
     assert_eq!(bodies, ["o", "r"]);
 }
 
-/// `\lastnodetype` of an hbox is 1 ([etex.ch l. 1263](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L1263)).
-/// Log: `R=[macro:->1]`.
-/// SaTeX reads a box tail as some node, 1 to 10: sound, not exact.
+/// An hbox is node type 1. SaTeX reads a box tail as some node, 1 to 10: sound, not exact.
 #[test]
 fn rf_lastnodetype_hlist() {
     covers(r#"\setbox0\hbox{\hbox{}\xdef\R{\the\lastnodetype}}"#, 1);
 }
 
-/// `\lastnodetype` of a vbox is 2 ([etex.ch l. 1263](https://github.com/TeX-Live/texlive-source/blob/a553f86ad9f31c0a70b94c0245ab8247ff8b8c56/texk/web2c/etexdir/etex.ch#L1263)).
-/// Log: `R=[macro:->2]`.
-/// SaTeX reads a box tail as some node, 1 to 10: sound, not exact.
+/// A vbox is node type 2. SaTeX reads a box tail as some node, 1 to 10: sound, not exact.
 #[test]
 fn rf_lastnodetype_vlist() {
     covers(r#"\setbox0\hbox{\vbox{}\xdef\R{\the\lastnodetype}}"#, 2);
 }
 
-/// `\R` is `expected`, or an interval of unknown digits that holds it.
 fn covers(src: &str, expected: i64) {
     let analysis = crate::support::analyze_plain(src);
     let got: String = crate::support::last_body(&analysis, "R").split_whitespace().collect();
@@ -836,60 +518,36 @@ fn covers(src: &str, expected: i64) {
     );
 }
 
-// Scans reading a character given back, and reading it again (tex.web §§ 325, 407, 453-458): the mouth puts it
-// back without a new frame, so these pin the values such reads give.
+// The mouth puts a token back without a new frame, so these pin the values such reads give (tex.web §§ 325, 407,
+// 453-458).
 pin! {
-    /// The unit after digits that ended a macro's text: the frame below the put-back token is used up.
     mo_unit_after_list_end: r#"\def\a{1}\dimen0=\a pt \edef\R{\the\dimen0}"# => "1.0pt";
-    /// Keywords match either case (tex.web § 407): `em`, `ex`, `px`, `true` are rejected at the given-back `P`.
+    /// tex.web § 407: keywords match either case.
     mo_unit_upper: r#"\dimen0=2PT \edef\R{\the\dimen0}"# => "2.0pt";
-    /// `true` matches after the rejected unit keywords (tex.web § 457).
     mo_unit_true: r#"\dimen0=3truept \edef\R{\the\dimen0}"# => "3.0pt";
-    /// A unit other than `pt` after `pt` itself is rejected (tex.web § 458).
     mo_unit_pc: r#"\dimen0=1pc \edef\R{\the\dimen0}"# => "12.0pt";
-    /// `sp` after all others (tex.web § 458).
     mo_unit_sp: r#"\dimen0=65536sp \edef\R{\the\dimen0}"# => "1.0pt";
-    /// A decimal point after the digits (tex.web § 452).
     mo_unit_point: r#"\dimen0=1.5pt \edef\R{\the\dimen0}"# => "1.5pt";
-    /// A blank ends the digits and is no part of the unit (tex.web § 443).
     mo_unit_blank: r#"\dimen0=1 pt \edef\R{\the\dimen0}"# => "1.0pt";
-    /// `plus` and `minus` after a unit (tex.web § 461).
     mo_glue_plus: r#"\skip0=1pt plus2pt minus 3pt\edef\R{\the\skip0}"# => "1.0pt plus 2.0pt minus 3.0pt";
-    /// `by` rejected at a digit, then read as the number (tex.web § 1237).
     mo_advance_by: r#"\count1=5 \advance\count1 by 2 \advance\count1 3 \edef\R{\the\count1}"# => "10";
-    /// Blanks before a braced argument, which is read again after the blank skip (tex.web § 392).
     mo_arg_blanks: r#"\def\f#1#2{\def\R{#1#2}}\f {x} {y}"# => "xy";
-    /// A braced argument wholly in a macro's text, nested group and all, read at once (tex.web § 392).
     mo_group_from_list: r#"\def\f#1{\def\R{#1}}\def\g{\f{a{b}\relax c}}\g"# => r#"a{b}\relax c"#;
-    /// Skipped text in a macro's text (tex.web § 494): the arm not taken goes.
     mo_skip_else: r#"\def\a{\iffalse x\else y\fi}\edef\R{\a}"# => "y";
-    /// Skipping to `\fi` past the arm taken.
     mo_skip_fi: r#"\def\a{\iftrue y\else x\fi z}\edef\R{\a}"# => "yz";
-    /// Nested conditionals in skipped text count, braces in it do not close.
     mo_skip_nested: r#"\def\a{\iffalse\iftrue p{\else}q\fi r\else s\fi}\edef\R{\a}"# => "s";
-    /// `\or` ends a skipped case.
     mo_skip_case: r#"\def\a{\ifcase 1 a\or b\or c\fi}\edef\R{\a}"# => "b";
-    /// Skipped text that runs past the macro's text into what follows.
     mo_skip_past: r#"\def\a{\iffalse x}\edef\R{\a y\else z\fi}"# => "z";
-    /// A delimited argument wholly in a macro's text, read at once (tex.web § 392).
     mo_delim_list: r#"\def\f#1.{\def\R{#1}}\def\g{\f ab\relax c.}\g"# => r#"ab\relax c"#;
-    /// The delimiter matches only at brace level 0; one group's braces are stripped.
     mo_delim_group: r#"\def\f#1.{\def\R{#1}}\def\g{\f{a.b}.}\g"# => "a.b";
-    /// A delimiter of two tokens split between a macro's text and what follows it.
     mo_delim_across: r#"\def\f#1.;{\def\R{#1}}\def\g{\f ab.}\g;"# => "ab";
-    /// A delimiter part met and lost, then met whole.
     mo_delim_partial: r#"\def\f#1.;{\def\R{#1}}\def\g{\f a.b.;}\g"# => "a.b";
-    /// A conditional in a delimited argument is read, not run.
     mo_delim_cond: r#"\def\f#1.{\def\R{#1}}\def\g{\f\iftrue x\fi.}\g"# => r#"\iftrue x\fi "#;
 }
 
-/// What runs before each `\partokencontext` row: a `\par` noting the group it ran in, and `\h`, which starts a
-/// paragraph without a font.
 const NOTED_PAR: &str = r"\let\e\par \def\R{} \def\par{\xdef\R{\R p\the\currentgrouptype.}\e}\def\h{\noindent\hbox{}}";
 
-/// `\partokencontext` (pdfTeX manual, § 4.21.5) says which groups end an open paragraph on a `\par` token, so a
-/// redefined `\par` runs: 0 none, 1 vertical boxes, 2 also insertions and `\noalign`. A group restores it. LaTeX's
-/// kernel sets 2, and satex ran no `\par` at all.
+/// pdfTeX manual § 4.21.5: 0 none, 1 vertical boxes, 2 also insertions and `\noalign`. LaTeX sets 2.
 #[test]
 fn partokencontext_runs_par_where_a_group_ends_a_paragraph() {
     let groups = r"\setbox0\vbox{\h}\setbox0\vtop{\h}\insert100{\h}\setbox0\vbox{\halign{#\cr\noalign{\h}\cr}}\setbox0\vbox{}\setbox0\vbox{\h\par}";
@@ -900,8 +558,7 @@ fn partokencontext_runs_par_where_a_group_ends_a_paragraph() {
     assert_r(&format!("{NOTED_PAR}{local}"), "p4.");
 }
 
-/// `\partokenname` (pdfTeX manual, § 4.21.6) names the token an empty line puts in, for the whole run. The old
-/// `\par` is then an ordinary macro, which a non-`\long` argument may hold. satex read the name and ignored it.
+/// pdfTeX manual § 4.21.6: the old `\par` becomes an ordinary macro, which a non-`\long` argument may hold.
 #[test]
 fn partokenname_names_the_token_of_an_empty_line() {
     let source = r"\let\e\par \def\R{}\def\par{\xdef\R{\R p}\e}\def\mine{\xdef\R{\R m}\e}{\partokenname\mine}\noindent\hbox{}
@@ -910,8 +567,7 @@ fn partokenname_names_the_token_of_an_empty_line() {
     assert_r(source, "mmpx");
 }
 
-/// Infinite shrinkage (tex.web §§ 826, 976) is an error; TeX goes on with it made finite, so the split is known.
-/// `\ignoreprimitiveerror=1` silences it for a split box, not a paragraph. satex gave up on the list silently.
+/// tex.web §§ 826, 976: `\ignoreprimitiveerror=1` silences it for a split box, not for a paragraph.
 #[test]
 fn infinite_shrinkage_is_an_error_that_a_split_may_ignore() {
     let split = r"\setbox0\vbox{\hrule height10pt\vskip0pt minus 1fil\hrule height10pt\vskip0pt minus1fil\hrule height10pt}\setbox1\vsplit0 to25pt \edef\R{\the\badness,\the\ht1,\the\ht0}";
@@ -926,13 +582,11 @@ fn infinite_shrinkage_is_an_error_that_a_split_may_ignore() {
     assert_eq!(said(&format!("\\ignoreprimitiveerror1 {paragraph}")), 1, "a paragraph");
 }
 
-/// Whether `\R` may be `text` after `source`, as satex sees it.
 fn may_be(setup: &str, source: &str, text: &str) -> bool {
     let source = format!(r"{setup}{source}\def\W{{{text}}}\ifx\R\W\def\Hit{{}}\fi");
     crate::support::maybe_defined(&analyze_plain(&source), "Hit")
 }
 
-/// Fails for each row whose `\R` satex says is never one of the texts TeX gives it. A row: name, source, texts.
 fn texts_stay_possible(setup: &str, rows: &[(&str, String, &[&str])]) {
     crate::support::table(
         rows,
@@ -944,7 +598,6 @@ fn texts_stay_possible(setup: &str, rows: &[(&str, String, &[&str])]) {
     );
 }
 
-/// Bug: one meaning or none stood for all. A set past its limit was surely defined.
 #[test]
 fn a_kind_read_sees_every_meaning_of_a_name() {
     let rows: [(&str, String, &[&str]); 8] = [
@@ -960,13 +613,10 @@ fn a_kind_read_sees_every_meaning_of_a_name() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
-/// `\u`: a line from the terminal, any text (a read in nonstop mode ends the run, tex.web § 484).
 const ASKED: &str = r"\errorstopmode\endlinechar=-1 \read16 to\u \endlinechar=13 ";
 
-/// The arms of an `\ifcase` in a macro, of two texts.
 const LISTED: &str = r"\chardef\k=2 \edef\l{\ifnum\n=0 \noexpand\or a\noexpand\or b\else\noexpand\or d\noexpand\or c\fi}\edef\R{\ifcase\expandafter\k\l\fi}";
 
-/// a skip counts `\if…` and `\fi` by the meanings of the names in it (tex.web § 494).
 #[test]
 fn a_skipped_name_of_any_meaning_is_a_row() {
     // no arm names `\x`: a skip past it would count the `\iftrue` it holds
@@ -978,12 +628,10 @@ fn a_skipped_name_of_any_meaning_is_a_row() {
     let said = rows(r"\iffalse\x a\fi\iffalse\x b\fi");
     assert!(said.len() == 1 && said[0].contains(r"\x"), "{said:?}");
     assert_eq!(rows(r"\iffalse\y\relax a\fi"), Vec::<String>::new(), "known names");
-    // The name stands in one of two texts: with `\iftrue` in the first the last `\fi` ends the skip.
     let held = rows(
         r"\def\a{\x a}\def\b{b}\ifnum\n=0 \let\q\a\else\let\q\b\fi\def\s#1{\iffalse#1\fi}\expandafter\s\expandafter{\q}\fi",
     );
     assert_eq!(held.len(), 1, "a text of several: {held:?}");
-    // Bug pinned: the texts of a list a loop built were known, yet the skip to an arm took them for unknown text
     assert_eq!(rows(LISTED), Vec::<String>::new(), "known texts");
     let text = crate::support::diagnosed(
         &analyze_plain(&format!(r"{ASKED}\def\skip#1{{\iffalse#1\fi}}\expandafter\skip\expandafter{{\u}}")),
@@ -1004,8 +652,7 @@ fn an_expression_takes_the_relax_behind_text_that_may_be_empty() {
     texts_stay_possible(ASKED, &rows);
 }
 
-/// `\advance` does not check a sum of dimensions (tex.web § 1238), so a register holds up to twice `\maxdimen` and
-/// more. Reading it as a dimension gives `\maxdimen` for each such sum, a negative one too (§ 460).
+/// `\advance` does not check the sum (tex.web § 1238), and reading it as a dimension gives `\maxdimen` (§ 460).
 #[test]
 fn an_unknown_dimension_may_be_past_maxdimen() {
     let sum = |rest: &str| format!(r"\dimen0=\u\relax\advance\dimen0 by\dimen0 \edef\R{{{rest}}}");
@@ -1059,12 +706,10 @@ fn a_pdf_command_without_its_type_ends_the_run() {
             (!right || on != fault.is_empty()).then(|| format!("goes on: {on}, says {said:?}"))
         },
     );
-    // Text that may hold the type leaves both open.
     let asked = analyze_plain(&format!(r"{ASKED}\pdfoutput=1 \pdfoutline \u{{T}}\def\On{{}}"));
     assert!(crate::support::maybe_defined(&asked, "On"), "an unknown action may be one");
 }
 
-/// Bug: the name became unknown text, or each text was expanded alone, and what it would have taken stayed.
 #[test]
 fn an_expanding_scan_reads_on_with_each_meaning() {
     let rows: [(&str, String, &[&str]); 6] = [
@@ -1078,8 +723,8 @@ fn an_expanding_scan_reads_on_with_each_meaning() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
-/// the text behind a glue's width may be the keyword `plus` (tex.web § 461 reads it on through expansion), so with
-/// unknown text there the stretch is anything.
+/// the text behind a glue's width may be the keyword `plus` (tex.web § 461), so with unknown text the stretch is
+/// anything.
 #[test]
 fn unknown_text_may_go_on_with_a_keyword() {
     let stretch = r"\edef\R{\ifdim\gluestretch\skip3=0pt z\else s\fi}";
@@ -1096,16 +741,13 @@ fn unknown_text_may_go_on_with_a_keyword() {
     texts_stay_possible(ASKED, &rows);
 }
 
-/// Bug a wide rule would make: every number before an unknown digit loses its value.
 #[test]
 fn unknown_digits_end_a_keyword_scan() {
     let source = format!(r"{ZERO_OR_ONE}\skip3=1pt\number\n \edef\R{{\the\skip3}}");
     assert_eq!(crate::support::body(&analyze_plain(&source), "R"), "1.0pt");
 }
 
-/// Bug: the values that pick the letter arms were bounded by the last letter although they also pick `\else`; an arm
-/// was read with the categories from before its own `\catcode`; an `\else` of the conditional still open in the number
-/// counted as the `\ifcase`'s. Each row lists what pdfTeX gives over the seeds.
+/// Each row lists what pdfTeX gives over the seeds.
 #[test]
 fn an_undecided_ifcase_takes_every_arm_as_tex_reads_it() {
     let rows: [(&str, String, &[&str]); 9] = [
@@ -1151,7 +793,6 @@ fn an_undecided_ifcase_takes_every_arm_as_tex_reads_it() {
     texts_stay_possible(r"\countdef\n=20 \n=\pdfuniformdeviate 10 ", &rows);
 }
 
-/// `\meaning` of an active character is that of a name (tex.web § 296), so each meaning a join left is printed.
 #[test]
 fn the_meaning_of_an_active_character_is_each_of_its_meanings() {
     let setup = format!(r"\catcode`\~=13 \catcode`\?=13 {ZERO_OR_ONE}");
@@ -1176,7 +817,6 @@ fn the_meaning_of_an_active_character_is_each_of_its_meanings() {
         ),
     ];
     texts_stay_possible(&setup, &rows);
-    // the very set a name of these meanings gives
     let read = |name: &str| {
         let source = format!(r"{setup}\ifnum\n=0 \def{name}{{T}}\else\def{name}{{U}}\fi\edef\R{{\meaning{name}}}");
         crate::support::body(&analyze_plain(&source), "R")
@@ -1184,9 +824,7 @@ fn the_meaning_of_an_active_character_is_each_of_its_meanings() {
     assert_eq!(read("?"), read(r"\c"));
 }
 
-/// Bug: `\uppercase` left such a token as it was; a delimiter that begins in one printed number and ends after the next
-/// was missed; the replays of `\ifcsname` over several names did not part as the first run did, so a name was never
-/// tested. Each row lists what pdfTeX gives over the seeds.
+/// Each row lists what pdfTeX gives over the seeds.
 #[test]
 fn a_token_of_several_texts_is_read_as_each_of_them() {
     let rows: [(&str, String, &[&str]); 10] = [
@@ -1244,7 +882,7 @@ fn a_token_of_several_texts_is_read_as_each_of_them() {
     texts_stay_possible(r"\countdef\n=20 \n=\pdfuniformdeviate 10 ", &rows);
 }
 
-/// `\advance` on glue adds plain 32-bit words: neither `\maxdimen` nor an overflow is checked (tex.web § 1239).
+/// tex.web § 1239: advanced glue is not checked against `\maxdimen` or overflow.
 #[test]
 fn advanced_glue_passes_maxdimen() {
     const MAX: &str = r"\dimendef\m=20 \m=16383.99998pt ";
@@ -1298,8 +936,7 @@ fn a_mark_of_unknown_class_may_be_in_every_class() {
     texts_stay_possible(r"\vsize=100pt \countdef\n=20 \n=\pdfuniformdeviate 4 ", &rows);
 }
 
-/// the rows of an `\halign` on the page are boxes on it (tex.web § 812), so they freeze the page goal and a forced
-/// break after them fires the output routine.
+/// tex.web § 812
 #[test]
 fn the_rows_of_an_alignment_start_the_page() {
     const EMPTY: &str = "16383.99998pt";
@@ -1328,7 +965,7 @@ fn the_rows_of_an_alignment_start_the_page() {
     );
 }
 
-/// a forced break between the rows of an `\halign` ends the page once the alignment is on it (tex.web §§ 812, 1005).
+/// tex.web §§ 812, 1005
 #[test]
 fn a_forced_break_between_rows_ends_the_page() {
     let rows = [
@@ -1359,8 +996,7 @@ fn a_forced_break_between_rows_ends_the_page() {
     );
 }
 
-/// whatever a paragraph holds, it adds a line to the page (tex.web § 1096), and a display adds its box (§ 1200), so a
-/// forced break after it ends a page.
+/// tex.web §§ 1096, 1200
 #[test]
 fn every_line_reaches_the_page() {
     let rows = [
@@ -1388,9 +1024,7 @@ fn every_line_reaches_the_page() {
     );
 }
 
-/// the first box on a page freezes its goal and largest depth (tex.web § 987): `\vsize` and `\maxdepth` set later are
-/// the next page's. Only `\pagegoal=` (§ 1245) and inserts (§ 1009) move the goal of this one, and inserts reach the
-/// box of their class when it ends (§ 1018).
+/// tex.web §§ 987, 1009, 1018, 1245: `\vsize` and `\maxdepth` set later are for the next page.
 #[test]
 fn a_page_keeps_the_goal_it_began_with() {
     const PUT: &str = r"\count5=1000 \skip5=2pt \dimen5=99pt ";
@@ -1428,9 +1062,7 @@ fn a_page_keeps_the_goal_it_began_with() {
     );
 }
 
-/// what an output routine puts back is boxes and glue still (tex.web § 1026), so the next routine finds them with
-/// `\lastbox` and `\lastskip` (§ 1081). Bug: the second `\box255` had an unknown end, so every figure in a paragraph
-/// left the page's height unknown.
+/// tex.web §§ 1026, 1081
 #[test]
 fn a_page_put_back_keeps_its_last_items() {
     let source = r"\vsize=100pt \hsize=50pt \topskip=10pt \output={\ifnum\outputpenalty=-10002 \global\setbox3\vbox{\unvbox255
@@ -1440,8 +1072,7 @@ fn a_page_put_back_keeps_its_last_items() {
     assert_eq!(crate::support::last_body(&analysis, "R"), "0.0pt,10.0pt");
 }
 
-/// an insert takes its size and its class's `\skip` off the page goal (tex.web § 1009), so the page is lower than
-/// `\vsize`. pdfTeX: 44.0pt. satex said 50.0pt.
+/// tex.web § 1009. pdfTeX: 44.0pt.
 #[test]
 fn an_insert_lowers_the_page() {
     let source = r"\count5=1000 \skip5=2pt \dimen5=99pt \vsize=50pt \output={\xdef\R{\the\ht255}\setbox0\box255 \setbox0\box5 \deadcycles=0 }\hbox{}\insert5{\hrule height4pt}\penalty-10000
@@ -1449,7 +1080,7 @@ fn an_insert_lowers_the_page() {
     assert!(crate::support::maybe_defined(&analyze_plain(source), "Hit"));
 }
 
-/// an insert taller than its class's `\dimen` is split (tex.web § 1010), and the rest is on the next page.
+/// tex.web § 1010
 #[test]
 fn a_split_insert_goes_on_on_the_next_page() {
     let rows = [
@@ -1469,8 +1100,7 @@ fn a_split_insert_goes_on_on_the_next_page() {
     );
 }
 
-/// what an output routine puts back is the next page (tex.web § 1026), so with a forced break in it the routine runs
-/// over the same material until it stops. A routine that never stops ends at `\maxdeadcycles` (§ 1024).
+/// tex.web §§ 1026, 1024
 #[test]
 fn an_output_routine_that_puts_its_page_back_runs_again() {
     let rows = [
@@ -1493,9 +1123,7 @@ fn an_output_routine_that_puts_its_page_back_runs_again() {
     );
 }
 
-/// a forced break takes the page up to it (tex.web § 1005), and what a `\vadjust` has behind it is the next page, with
-/// its own size (§ 889). Bug: that stood there as an empty box, so the next page was too short for sure. Each row: the
-/// pages and the second `\box255`'s natural height, as pdfTeX has it.
+/// tex.web §§ 1005, 889. Each row: the pages and the second `\box255`'s natural height, as pdfTeX has it.
 #[test]
 fn the_adjusts_behind_a_forced_break_are_the_next_page() {
     let rows = [
@@ -1519,8 +1147,7 @@ fn the_adjusts_behind_a_forced_break_are_the_next_page() {
     );
 }
 
-/// `\end` first empties the page (tex.web § 1054), so the output routine runs once more where anything is on it, and
-/// not at all on an empty one.
+/// tex.web § 1054
 #[test]
 fn the_end_empties_the_page() {
     let rows = [
@@ -1554,8 +1181,7 @@ fn the_end_empties_the_page() {
     );
 }
 
-/// the space that ends a number is the line's own end (tex.web §§ 443, 348), and TeX reads the next line only when it
-/// needs a token of it.
+/// tex.web §§ 443, 348: the line's end ends the number, so the next line is not read yet.
 #[test]
 fn a_number_at_the_end_of_a_line_reads_no_further() {
     let rows = [
@@ -1578,9 +1204,7 @@ fn a_number_at_the_end_of_a_line_reads_no_further() {
     );
 }
 
-/// a list moved into another takes its forced breaks along, whichever way it goes: `\unvbox` (tex.web § 1110),
-/// `\noalign` (§ 785), and `\vadjust` behind its line, row or box (§§ 889, 796, 655). They end pages once they reach
-/// the page (§ 1005), and only in a box of its own does a break stay behind.
+/// tex.web §§ 1110, 785, 889, 796, 655, 1005
 #[test]
 fn a_forced_break_moves_with_its_list() {
     let rows = [
@@ -1625,8 +1249,7 @@ fn a_forced_break_moves_with_its_list() {
     );
 }
 
-/// a forced break ends a page only where a box or rule is on it (tex.web § 1000). Bug: what may have come counted as
-/// there, and breaks satex had not recorded were none. Each row lists what pdfTeX gives over the seeds.
+/// tex.web § 1000. Each row lists what pdfTeX gives over the seeds.
 #[test]
 fn a_break_asks_whether_the_page_holds_a_box() {
     let pages = |list: &str| {
@@ -1684,7 +1307,6 @@ r"\vsize=100pt \def\r{\halign{##\cr\cr\noalign{\penalty-10000}\cr}}\output={\glo
         ),
     ];
     texts_stay_possible(ZERO_OR_ONE, &rows);
-    // An alignment's rows are not recorded, so what a split leaves of them stays open.
     for (name, source, texts) in rows.iter().filter(|r| r.2.len() == 1 && r.0 != "rows behind a split") {
         assert_eq!(
             crate::support::last_body(&analyze_plain(&format!("{ZERO_OR_ONE}{source}")), "R"),
@@ -1694,17 +1316,14 @@ r"\vsize=100pt \def\r{\halign{##\cr\cr\noalign{\penalty-10000}\cr}}\output={\glo
     }
 }
 
-/// `\vadjust` material goes behind its line as it is, with no interline glue (tex.web § 888). Bug: the box between two
-/// forced breaks in it took some, so the page an output routine puts back was 12pt too long. pdfTeX: 10.0pt.
+/// tex.web § 888. pdfTeX: 10.0pt.
 #[test]
 fn an_adjusted_box_takes_no_interline_glue() {
     let source = r"\vsize=100pt \hsize=50pt \topskip=10pt \parskip=0pt \baselineskip=12pt \output={\global\setbox9\vbox{\unvbox255 }\xdef\R{\the\ht9}\unvbox9 }x\vadjust{\penalty-10004 \vbox{}\penalty-10002 }\par";
     assert_eq!(crate::support::last_body(&analyze_plain(source), "R"), "10.0pt");
 }
 
-/// an insert takes its size, and the first of its class the class's `\skip`, from the page (tex.web §§ 1009, 1010): a
-/// page with a small footnote is far from full. Bug: satex read the bounds of what inserts take as unknown, so any
-/// footnote might have filled the page. pdfTeX: 87.0pt.
+/// tex.web §§ 1009, 1010. pdfTeX: 87.0pt.
 #[test]
 fn a_small_insert_leaves_the_page_its_room() {
     let source = r"\vsize=100pt \skip5=9pt plus4pt \count5=1000 \dimen5=80pt \hbox{}\insert5{\hrule height4pt}\ifdim\pagegoal<87pt \def\Less{}\fi\ifdim\pagegoal>87pt \else\def\Hit{}\fi";
@@ -1713,9 +1332,7 @@ fn a_small_insert_leaves_the_page_its_room() {
     assert!(crate::support::maybe_defined(&analysis, "Hit"));
 }
 
-/// Bug: two boxes' breaks were joined one by one, so the longer list lost its end, and past seven runs the last one
-/// stood for all. A box taken out of a register was not seen as one before a break. Each row lists what pdfTeX gives
-/// over the seeds.
+/// Each row lists what pdfTeX gives over the seeds.
 #[test]
 fn a_joined_box_keeps_the_breaks_of_either() {
     const COUNT: &str = r"\vsize=100pt \hsize=50pt \output={\global\advance\count7 by1 \setbox0\box255 \deadcycles=0 }";
@@ -1740,7 +1357,6 @@ fn a_joined_box_keeps_the_breaks_of_either() {
         ("a write in one of two boxes, used twice", r"\immediate\openout3=joined.tex \relax\ifnum\n=0 \setbox0\hbox{\write3{i}}\else\setbox0\hbox{}\fi\shipout\copy0 \shipout\box0 \immediate\closeout3 \openin4=joined.tex \relax\endlinechar=-1 \def\R{}\def\z{\ifeof4 \else\read4 to\A \edef\R{\R\A}\expandafter\z\fi}\z".into(), &["", "ii"]),
     ];
     texts_stay_possible(ZERO_OR_ONE, &rows);
-    // One break or thirty-four: more ways than satex follows, and it says so.
     let analysis =
         analyze_plain(&format!("{ZERO_OR_ONE}{}", used(r"\hbox{}\penalty-10000 ", &format!("{MANY}{MANY}"))));
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::PageBreaksCut));
@@ -1769,9 +1385,7 @@ fn an_unknown_penalty_may_end_the_page() {
     );
 }
 
-/// `\nullfont` has no character and only zero parameters (tex.web § 552), so text set in it measures nothing, whatever
-/// it is. Bug: the font had no metrics, so its text was of unknown size, and one stray word in a `\matrix` left the
-/// whole picture's size open. Values from pdfTeX.
+/// tex.web § 552: `\nullfont` has no character, so its text measures nothing. Values from pdfTeX.
 #[test]
 fn text_in_nullfont_measures_nothing() {
     const FONT: &str = r"\font\rm=cmr10 \rm ";
@@ -1803,10 +1417,7 @@ fn text_in_nullfont_measures_nothing() {
     );
 }
 
-/// a colour or a `\write` in a line stays in it, and only marks, inserts and `\vadjust` material move out behind it
-/// (tex.web § 655), also out of a box that `\unhbox` opened. Bug: the record of a box had one kind for all of them, so
-/// a `\special` left it open what a paragraph ends in, `\unskip` after it might take anything, and an inline list with
-/// coloured labels made a node's height unknown. Values from pdfTeX.
+/// tex.web § 655: a colour or `\write` stays in its line. Values from pdfTeX.
 #[test]
 fn a_whatsit_stays_in_its_line() {
     const START: &str = r"\hsize100pt \font\rm=cmr10 \rm \parindent0pt \parfillskip0pt plus1fil ";
@@ -1827,7 +1438,6 @@ fn a_whatsit_stays_in_its_line() {
             );
             let analysis = analyze_plain(&text);
             let (got, height) = (crate::support::last_body(&analysis, "R"), crate::support::last_body(&analysis, "H"));
-            // satex keeps no record of what moves out of an unboxed list, so it may leave that open
             let open = moves && got.contains("unknown");
             (!open && got != want || !moves && height != "6.83331pt").then(|| format!("{got}, {height}, pdfTeX {want}"))
         },
@@ -1853,8 +1463,7 @@ fn a_forced_break_is_not_forgotten() {
     );
 }
 
-/// an output routine reads the sizes of the page that fired it (tex.web § 421), not those of the empty page that comes
-/// next. pdfTeX: a goal of 100.0pt, a total of 2.0pt. satex read `\maxdimen` and 0pt.
+/// tex.web § 421. pdfTeX: a goal of 100.0pt, a total of 2.0pt.
 #[test]
 fn an_output_routine_reads_the_page_that_fired_it() {
     let source = r"\vsize=100pt \topskip=0pt \output={\xdef\G{\the\pagegoal}\xdef\T{\the\pagetotal}\setbox0\box255 \deadcycles=0 }\hrule height2pt\penalty-10000 ";
@@ -1866,20 +1475,15 @@ fn an_output_routine_reads_the_page_that_fired_it() {
     }
 }
 
-/// One rule of one engine per row: the engine, a source and the `\R` that engine gives (`xetex -ini`, white
-/// space ignored).
-/// `MATH` and `HYPH` stand for [`MATH`] and [`HYPH`].
+/// `\R` is what the named engine gives (`xetex -ini`, white space ignored).
 struct Rule(&'static str, Engine, &'static str, &'static str);
 
-/// Plain TeX's math fonts, as far as a formula needs them.
 const MATH: &str = r"\catcode`\$=3 \font\r=cmr10 \font\i=cmmi10 \font\s=cmsy10 \font\x=cmex10 \textfont0\r\textfont1\i\textfont2\s\scriptfont2\s\scriptscriptfont2\s\textfont3\x\scriptfont3\x\scriptscriptfont3\x";
 
-/// A narrow paragraph in a box, where `abab` breaks once in language 0.
 const HYPH: &str = r"\font\r=cmr10 \hyphenchar\r45 \patterns{b1a}\r\setbox0\vbox{\hsize9pt\noindent\hskip0pt";
 
 const RULES: &[Rule] = &[
-    // web2c's `scan_file_name` skips `\relax`, § 325's mark is lost where a number backs a token up, `\box` assigns
-    // nothing, `\letterspacefont` clamps and names the amount.
+    // web2c's `scan_file_name` skips `\relax`, `\box` assigns nothing, `\letterspacefont` clamps the amount.
     Rule("relax before a name", PdfTeX, r"\openin1 \relax\jobname.none \edef\R{\ifeof1 n\else y\fi}", "n"),
     Rule("noexpand in a dimension", PdfTeX, r"\def\q{1}\dimen8=\noexpand\q pt \edef\R{\the\dimen8}", "1.0pt"),
     Rule(
@@ -1902,8 +1506,7 @@ const RULES: &[Rule] = &[
         "01X",
     ),
     Rule("copied font", PdfTeX, r"\font\f=cmr10 \pdfcopyfont\h\f \h\edef\R{\fontname\the\pdfcopyfont}", "cmr10"),
-    // A `\valign`'s rows are restricted horizontal, leaders without glue are dropped, a formula ends in a math node, a
-    // row follows its interline glue (tex.web § 799).
+    // tex.web § 799
     Rule("valign between rows", PdfTeX, r"\valign{#\cr\noalign{\ifhmode\gdef\R{h}\else\gdef\R{v}\fi}\cr}", "h"),
     Rule("leaders without glue", PdfTeX, r"\setbox0\hbox{\leaders\hrule width5pt\penalty0 }\edef\R{\the\wd0}", "0.0pt"),
     Rule("math node", PdfTeX, r"MATH \setbox0\hbox{\penalty5 $ $\unpenalty\xdef\R{\the\lastnodetype}}", "10"),
@@ -1920,7 +1523,7 @@ const RULES: &[Rule] = &[
         r"\font\f=cmr10 \f\hsize=100pt \pdfeachlineheight=20pt \setbox0\vbox{\noindent a\par}\edef\R{\the\ht0}",
         "20.0pt",
     ),
-    // etex.ch § 362: `\everyeof` is for a text that ran out, `\endinput` ends it at once. satex added a second `!`.
+    // etex.ch § 362: `\everyeof` is for a text that ran out, `\endinput` ends it at once.
     Rule("everyeof", PdfTeX, r"\everyeof{!}\edef\R{\scantokens{ab}}", "ab !"),
     Rule(
         "everyeof and endinput",
@@ -1928,13 +1531,12 @@ const RULES: &[Rule] = &[
         r"\everyeof{!}\newlinechar=`\J \edef\R{\scantokens{ab\endinput cJd}\noexpand}",
         "abc",
     ),
-    // tex.web § 63: an escape character is any character of the engine. satex stopped at 255 everywhere.
+    // tex.web § 63
     Rule("escapechar 300", XeTeX, r"\escapechar=300 \edef\R{\string\a|\detokenize{\b}}", "Ĭa|Ĭb"),
     Rule("escapechar 300", LuaTeX, r"\escapechar=300 \edef\R{\string\a|\detokenize{\b}}", "Ĭa|Ĭb"),
     Rule("escapechar 300", PdfTeX, r"\escapechar=300 \edef\R{\string\a|\detokenize{\b}}", "a|b"),
     Rule("no escapechar", XeTeX, "\\escapechar=\"110000 \\edef\\R{\\string\\a}", "a"),
-    // tex.web § 358: `\noexpand` stops what expands, all else keeps its meaning. satex took each active character for
-    // itself.
+    // tex.web § 358
     Rule("noexpand, a letter", PdfTeX, r"\catcode`\!=13 \let!=a \edef\R{\if\noexpand!aT\else F\fi}", "T"),
     Rule("noexpand, relax", PdfTeX, r"\catcode`\!=13 \let!\relax \edef\R{\ifcat\noexpand!\relax T\else F\fi}", "T"),
     Rule("noexpand, a macro", PdfTeX, r"\catcode`\!=13 \def!{}\edef\R{\ifcat\noexpand!\relax T\else F\fi}", "F"),
@@ -1944,8 +1546,7 @@ const RULES: &[Rule] = &[
         r"\catcode`\!=13 \catcode`\?=13 \def!{}\edef\R{\ifcat\noexpand!\noexpand?T\else F\fi}",
         "T",
     ),
-    // tex.web §§ 433, 1232: a number out of range is 0, also one known only by its interval. satex kept such a write from
-    // entry 0 and gave the category every value.
+    // tex.web §§ 433, 1232
     Rule(
         "catcode below 0",
         PdfTeX,
@@ -1964,8 +1565,6 @@ const RULES: &[Rule] = &[
         r"\count0=7 \count1=\pdfuniformdeviate5 \advance\count1-9 \count\count1=3 \edef\R{\the\count0}",
         "3",
     ),
-    // XeTeX's and LuaTeX's "Bad character code" gives character 0, XeTeX's "Invalid code" category 12. satex gave unknown
-    // text, without an error.
     Rule("Uchar below 0", XeTeX, r"\edef\a{\Uchar-1 }\edef\R{\expandafter\number\expandafter`\a}", "0"),
     Rule(
         "Uchar past the last",
@@ -1975,8 +1574,7 @@ const RULES: &[Rule] = &[
     ),
     Rule("Ucharcat of no category", XeTeX, r"\edef\a{\Ucharcat65 9 }\edef\R{\expandafter\ifcat\a1o\else n\fi}", "o"),
     Rule("Ucharcat, active", XeTeX, r"\catcode`A=13 \def A{x}\catcode`A=11 \edef\R{\Ucharcat65 13 }", "x"),
-    // tex.web §§ 774, 785: what stands first in a row is expanded before the row begins, in the mode of the list around
-    // the cells. satex took a `\valign`'s for an `\halign`'s.
+    // tex.web §§ 774, 785
     Rule("valign, first token", PdfTeX, r"\setbox0\hbox{\valign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "h"),
     Rule(
         "valign, in the cell",
@@ -1991,8 +1589,7 @@ const RULES: &[Rule] = &[
         "v",
     ),
     Rule("halign, first token", PdfTeX, r"\setbox0\vbox{\halign{#\cr\ifhmode\gdef\R{h}\else\gdef\R{v}\fi\cr}}", "v"),
-    // tex.web § 1132: a `}` in a cell stands behind a missing `\cr`, which brings the cell's `v` part and `\everycr`.
-    // satex closed the alignment without them, and without the error.
+    // tex.web § 1132
     Rule(
         "missing cr, v part",
         PdfTeX,
@@ -2029,7 +1626,7 @@ const RULES: &[Rule] = &[
         r"\count1=0 \setbox0\vbox{\halign{#\global\advance\count1 1 \cr\noalign{\gdef\cr{}}a}}\edef\R{\the\count1}",
         "1",
     ),
-    // pdfTeX manual, `\pdfprimitive`: the primitive itself. satex's copy was lost where a command is told by its name.
+    // pdfTeX manual, `\pdfprimitive`.
     Rule(
         "pdfprimitive, a parameter",
         PdfTeX,
@@ -2043,8 +1640,7 @@ const RULES: &[Rule] = &[
         r"\count1=0 \setbox0\vbox{\halign{#\global\advance\count1 1 \cr a\pdfprimitive\cr}}\edef\R{\the\count1}",
         "1",
     ),
-    // LuaTeX with DVI output reads none of a PDF command's operands (`get_o_mode`): they are text. satex took the box and
-    // typeset nothing.
+    // LuaTeX with DVI output reads none of a PDF command's operands (`get_o_mode`): they are text.
     Rule(
         "saveboxresource, DVI",
         LuaTeX,
@@ -2064,10 +1660,9 @@ const RULES: &[Rule] = &[
         "v",
     ),
     Rule("pdffeedback, DVI", LuaTeX, r"\outputmode=0 \edef\R{[\pdffeedback lastobj]}", "[lastobj]"),
-    // LuaTeX manual, `\lastnamedcs`: the name the last test found, one expansion away.
+    // LuaTeX manual, `\lastnamedcs`.
     Rule("lastnamedcs", LuaTeX, r"\def\q{q}\ifcsname q\endcsname\fi\edef\R{\expandafter\string\lastnamedcs}", r"\q"),
-    // pdftex.web `scan_action`: a tagged PDF's bookmarks name a structure destination before the page's. satex did not
-    // know it, and took all that followed for the bookmark's title.
+    // pdftex.web `scan_action`.
     Rule(
         "goto struct",
         PdfTeX,
@@ -2075,7 +1670,7 @@ const RULES: &[Rule] = &[
         "on",
     ),
     Rule("goto struct", LuaTeX, r"\outputmode=1 \pdfextension outline goto struct name{s} name{a}{T}\def\R{on}", "on"),
-    // tex.web § 288: the first use of `\mag` fixes it. satex took each new one.
+    // tex.web § 288: the first use of `\mag` fixes it.
     Rule("mag", PdfTeX, r"\mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "0.5pt,2000"),
     Rule("mag, used", PdfTeX, r"\dimen0=1truept \mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "1.0pt,1000"),
     Rule("mag, illegal", PdfTeX, r"\mag=-1 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "1.0pt,1000"),
@@ -2086,7 +1681,7 @@ const RULES: &[Rule] = &[
         "1.0pt,1000",
     ),
     Rule("mag, void", XeTeX, r"\shipout\box9 \mag=2000 \dimen0=1truept \edef\R{\the\dimen0,\the\mag}", "0.5pt,2000"),
-    // tex.web § 1196: `\mathsurround` is read before the formula's group is undone.
+    // tex.web § 1196
     Rule(
         "mathsurround in the formula",
         PdfTeX,
@@ -2100,8 +1695,7 @@ const RULES: &[Rule] = &[
         "5.28589pt",
     ),
     Rule("family changed first", PdfTeX, r"MATH \setbox0\hbox{$\textfont1\r ab$}\edef\R{\the\wd0}", "10.55559pt"),
-    // tex.web §§ 1091, 1034, 1376: the breaker takes the language and `\hyphenmin`s from the list. satex read what they
-    // are at `\par`.
+    // tex.web §§ 1091, 1034, 1376
     Rule("language after the word", PdfTeX, r"HYPH abab\language1\par\xdef\R{\the\prevgraf}}", "2"),
     Rule(
         "language before the paragraph",
@@ -2116,7 +1710,7 @@ const RULES: &[Rule] = &[
         r"\lefthyphenmin9 HYPH abab\lefthyphenmin0\par\xdef\R{\the\prevgraf}}",
         "1",
     ),
-    // tex.web § 666: `hpack` puts a rule at the end of an overfull box, which `\unhbox` finds. satex left it out.
+    // tex.web § 666
     Rule(
         "overfull rule",
         PdfTeX,
@@ -2135,21 +1729,21 @@ const RULES: &[Rule] = &[
         r"\hfuzz8pt\overfullrule5pt\setbox1\hbox to1pt{\kern9pt}\setbox2\hbox{\unhbox1}\edef\R{\the\wd2}",
         "9.0pt",
     ),
-    // tex.web § 656: the glue totals are 32-bit words. satex summed past them and gave badness 4.
+    // tex.web § 656
     Rule(
         "stretch past a word",
         PdfTeX,
         r"\setbox0\hbox to16383pt{\hskip0pt plus16383pt\hskip0pt plus16383pt\hskip0pt plus16383pt}\edef\R{\the\badness}",
         "10000",
     ),
-    // xetex.web § 352: two to six carets, as many digits as carets. satex knew four and six.
+    // xetex.web § 352: two to six carets, as many digits as carets.
     Rule(
         "odd carets",
         XeTeX,
         r"\edef\R{\number`^^^041 ,\number`^^^^^00041 ,\number`^^5e^^^0041 ,\number`^^5e^^^041 }",
         "65,65,65,30^041",
     ),
-    // LuaTeX, textoken.w: a `^^^^` without its digits is an error, and in a name read again as `^^`.
+    // LuaTeX, textoken.w.
     Rule("lacking digits", LuaTeX, r"\def\aA{name}\edef\R{\a^^^^41\number`^^^^41 }", "name30^41"),
     // XeTeX looks for `\newlinechar` among UTF-16 units.
     Rule(
@@ -2158,7 +1752,7 @@ const RULES: &[Rule] = &[
         "\\newlinechar\"1F600 \\endlinechar46 \\edef\\R{\\scantokens{a\u{1F600}b\\noexpand}}",
         "a\u{1F600}b.",
     ),
-    // LuaTeX shares no font: each `\font` loads its own, with its own parameters.
+    // LuaTeX shares no font: each `\font` loads its own parameters.
     Rule(
         "a font loaded twice",
         LuaTeX,
@@ -2173,24 +1767,20 @@ const RULES: &[Rule] = &[
     ),
 ];
 
-/// Rows whose value satex may leave open: `\R` of the engine must be among what it holds possible.
 const OPEN_RULES: &[Rule] = &[
-    // The name an undecided `\ifcsname` found, as expl3's `\cs_if_exist_use:c` reads it: satex gave a nameless one.
     Rule(
         "lastnamedcs of a name one path defines",
         LuaTeX,
         r"\ifnum\uniformdeviate2=0 \def\q{q}\fi\def\R{none}\ifcsname q\endcsname\edef\R{\lastnamedcs}\fi",
         "q",
     ),
-    // LuaTeX: `\lastnamedcs` after a name the table lacks is a nameless undefined one. satex gave the name, as sure.
     Rule(
         "lastnamedcs of no name",
         LuaTeX,
         r"\ifcsname q\endcsname\fi\edef\R{\expandafter\string\lastnamedcs}\edef\b{\string\q}\edef\R{\ifx\R\b s\else o\fi}",
         "o",
     ),
-    // tex.web §§ 655, 796, 889: a mark, an insertion and `\vadjust` material follow the line, the row or the box they
-    // came with, so that is not the list's last item. satex read the box, as sure.
+    // tex.web §§ 655, 796, 889
     Rule(
         "adjusted penalty",
         PdfTeX,
@@ -2232,8 +1822,7 @@ const OPEN_RULES: &[Rule] = &[
         r"\setbox0\vbox{\hbox{\mark{x}}\global\setbox1\lastbox}\edef\R{\ifvoid1 void\else box\fi}",
         "void",
     ),
-    // tex.web §§ 1194-1196: the formula is set at its end, with the family fonts of then. satex set each character with
-    // the font it met, and read `\mathsurround` once the group was undone.
+    // tex.web §§ 1194-1196
     Rule("family changed at the end", PdfTeX, r"MATH \setbox0\hbox{$ab\textfont1\r$}\edef\R{\the\wd0}", "10.55559pt"),
     Rule(
         "family changed in a group",
@@ -2241,17 +1830,17 @@ const OPEN_RULES: &[Rule] = &[
         r"MATH \setbox0\hbox{${\textfont1\r ab}ab$}\edef\R{\the\wd0}",
         "19.15509pt",
     ),
-    // tex.web § 1034: a word in another language, after which `\par` finds the first one back.
+    // tex.web § 1034
     Rule("language of one word", PdfTeX, r"HYPH abab {\language1 abab} abab\par\xdef\R{\the\prevgraf}}", "5"),
     Rule("language back at the end", PdfTeX, r"HYPH {\language1 abab} abab\par\xdef\R{\the\prevgraf}}", "3"),
-    // tex.web § 1010: an insert that does not fit is split, for a price.
+    // tex.web § 1010
     Rule(
         "insertpenalties",
         PdfTeX,
         r"\vsize99pt\maxdepth9pt\vrule height9pt\par\insert9{\hrule height9pt\kern9pt}\penalty0\xdef\R{\the\insertpenalties}",
         "-10000",
     ),
-    // XeTeX reference, "Encodings": from the next line on. satex went on in UTF-8, as sure.
+    // XeTeX reference, "Encodings": from the next line on.
     Rule("inputencoding", XeTeX, "\\XeTeXinputencoding \"bytes\"\n\\edef\\R{\\number`\u{E9} }", "195\u{A9} "),
     Rule("inputnormalization", XeTeX, "\\XeTeXinputnormalization1\n\\edef\\R{\\number`e\u{301} }", "233"),
 ];
@@ -2271,7 +1860,6 @@ fn single_engine_rules() {
     );
 }
 
-/// [`single_engine_rules`] where satex may leave the value open: the engine's is among what it holds possible.
 #[test]
 fn single_engine_rules_left_open() {
     crate::support::table(
@@ -2290,7 +1878,6 @@ fn single_engine_rules_left_open() {
     );
 }
 
-/// The run of a row, `then` after it. `None` where its fonts are not installed.
 fn run_rule(&Rule(_, engine, source, _): &Rule, then: &str) -> Option<satex::analysis::machine::Analysis> {
     let source = source.replace("MATH ", MATH).replace("HYPH", HYPH);
     let fonts = source.contains(r"\font");
@@ -2303,8 +1890,7 @@ fn run_rule(&Rule(_, engine, source, _): &Rule, then: &str) -> Option<satex::ana
     Some(Machine::analyze(&format!("{}{source}{then}", crate::support::PRELUDE), None, &cfg))
 }
 
-/// a file that ends inside a nested scan ends that scan only (tex.web § 362 closes the file, then inserts `}`). Bug: a
-/// second `}` also ended the `\edef` around the `\input`, which leaked its group.
+/// tex.web § 362: the inner scan ends alone, and the `\edef` around the `\input` goes on.
 #[test]
 fn a_file_ending_inside_a_nested_scan_leaves_the_outer_one() {
     let dir = satex::util::TestDir::new("file-end");
@@ -2325,11 +1911,9 @@ fn an_unknown_token_list_that_runs_is_an_assumption() {
     assert!(!rows.is_empty() && rows.iter().all(|d| d.rest().is_some()), "{:?}", analysis.facts.diagnostics);
 }
 
-/// Code a cut or a join did not follow. Each row prints one of the given texts in pdfTeX, by the seed, and satex gives
-/// all of them or a wider text.
+/// Each row prints one of its texts in pdfTeX, by the seed, and satex gives all of them or a wider text.
 #[test]
 fn what_a_cut_or_a_join_drops_is_not_forgotten() {
-    // A recursion `\r` to 58 rounds or none, which runs `run` in round 40: past the cut.
     let deep = |run: &str, rest: &str| {
         format!(
             r"\count1=\pdfuniformdeviate 2 \multiply\count1 by 58 \def\r#1{{\ifnum#1=40 {run}\fi\ifnum#1<\count1 \expandafter\r\expandafter{{\the\numexpr#1+1\relax}}\fi}}{rest}"
@@ -2337,14 +1921,12 @@ fn what_a_cut_or_a_join_drops_is_not_forgotten() {
     };
     let down =
         r"\def\r#1{\ifnum#1>0 \expandafter\r\expandafter{\the\numexpr#1-1\expandafter}\fi}\expandafter\r\expandafter";
-    // `body` in each pass, before `\o` takes the pass's number.
     let kept = |body: &str, last: &str| {
         format!(
             r"\count1=\pdfuniformdeviate 1000 \def\o{{2000}}\def\z{{}}\def\r#1{{{body}\edef\o{{#1}}\ifnum#1>0 \expandafter\r\expandafter{{\the\numexpr#1-1\expandafter}}\fi}}\expandafter\r\expandafter{{\the\count1}}\edef\R{{{last}}}"
         )
     };
     let rows = [
-        // The number the recursion counts down is not the register it began with: its last value, 0, was that of both.
         (format!(r"\countdef\K=1 \K=\pdfuniformdeviate 5 \relax {down}{{\the\K}}\edef\R{{\the\K}}"), ["0", "4"]),
         (
             format!(
@@ -2352,22 +1934,18 @@ fn what_a_cut_or_a_join_drops_is_not_forgotten() {
             ),
             ["z", "n"],
         ),
-        // Two arms of an `\edef` end in a `}`, each its own: joined around it, one arm ran as the other.
         (
             r"\def\o#1{\gdef\zz{o#1}}\edef\y{\ifnum\pdfuniformdeviate 2=0 \noexpand\o{a}\else\xdef\noexpand\zz{b}\fi}\y\edef\R{\zz}"
                 .into(),
             ["b", "oa"],
         ),
-        // An `\output` one path sets runs there (tex.web § 1025). It was called unknown and left out.
         (
             r"\ifnum\pdfuniformdeviate 2=0 \output={\global\count7=9 \setbox0\box255 }\fi\hbox{}\penalty-10000 \edef\R{\ifnum\count7=0 z\else n\fi}"
                 .into(),
             ["z", "n"],
         ),
-        // What a cut drops from an `\edef` runs where the text does, after what stands between.
         (deep(r"\count7=5 ", r"\edef\t{\r{0}}\count7=0 \t\edef\R{\ifnum\count7=0 z\else n\fi}"), ["z", "n"]),
         (deep(r"\noexpand\gdef\noexpand\late{2}", r"\edef\t{\r{0}}\def\late{1}\t\edef\R{\late}"), ["1", "2"]),
-        // So it does where a join left the macro that holds it one of two, and where another macro calls it.
         (
             deep(
                 r"\noexpand\gdef\noexpand\late{2}",
@@ -2382,7 +1960,6 @@ fn what_a_cut_or_a_join_drops_is_not_forgotten() {
             ),
             ["1", "2"],
         ),
-        // Two such texts look alike where they are read, in arms of one test and copied on: neither is lost.
         (
             deep(r"\noexpand\gdef\noexpand\late{2}", r"\edef\t{\r{0}}\let\s\r\def\late{1}\edef\q{\s{0}}\t\edef\R{\late}"),
             ["1", "2"],
@@ -2401,15 +1978,13 @@ fn what_a_cut_or_a_join_drops_is_not_forgotten() {
             ),
             ["1", "2"],
         ),
-        // A macro holds the number of the pass before: the loop's number, one more, may be the same token but not the
-        // same value. Counted down from up to 999: the two never agree and differ by one.
+        // Counted down from up to 999, the two never agree and differ by one.
         (kept(r"\ifnum\o=#1 \def\z{eq}\else\def\z{ne}\fi", r"\z"), ["ne", "ne"]),
         (kept(r"\ifnum\o>#1 \def\z{gt}\else\def\z{le}\fi", r"\z"), ["gt", "gt"]),
         (kept(r"\ifnum\o<1500 \ifnum\o=#1 \def\z{eq}\else\def\z{ne}\fi\fi", r"\z"), ["ne", ""]),
         (kept(r"\edef\n{#1}\ifx\o\n \def\z{eq}\else\def\z{ne}\fi", r"\z"), ["ne", "ne"]),
         (kept(r"\let\p\o", r"\ifx\p\o e\else d\fi"), ["d", "d"]),
     ];
-    // Where a LaTeX document begins, the paths have joined: `\t` is one of two macros, and its call does not split.
     let latex = format!(
         "\\documentclass{{article}}\n{}\n\\begin{{document}}\n{}\n\\end{{document}}\n",
         deep(r"\noexpand\gdef\noexpand\late{2}", r"\ifnum\pdfuniformdeviate 2=0 \edef\t{\r{0}}\else\def\t{}\fi"),
@@ -2425,7 +2000,7 @@ fn what_a_cut_or_a_join_drops_is_not_forgotten() {
     }
 }
 
-/// a group's end keeps what `\global` wrote (tex.web § 283).
+/// tex.web § 283
 #[test]
 fn a_write_that_may_be_global_may_outlast_its_group() {
     let rows: [(&str, String, &[&str]); 17] = [
@@ -2508,7 +2083,6 @@ fn a_write_that_may_be_global_may_outlast_its_group() {
         ),
     ];
     texts_stay_possible(ZERO_OR_ONE, &rows);
-    // The value the group alone had is gone with it.
     let gone: [(&str, String, &[&str]); 12] = [
         (
             "a global write on one path",
@@ -2533,7 +2107,6 @@ fn a_write_that_may_be_global_may_outlast_its_group() {
         ),
         (
             "in a macro run in the group",
-            // `\count1` is written outside: a join takes a register one path never wrote for any number.
             r"\def\s{\ifnum\n=0 \global\count1=2 \fi}\count1=0 \begingroup\count1=1 \s\endgroup\edef\R{\the\count1}"
                 .into(),
             &["1"],
@@ -2571,10 +2144,9 @@ fn a_write_that_may_be_global_may_outlast_its_group() {
     );
 }
 
-/// `\n` is 0 or 1.
 const ZERO_OR_ONE: &str = r"\countdef\n=20 \n=\pdfuniformdeviate 2 \relax ";
 
-/// `\countdef\c=⟨number⟩` gives a register one more name (tex.web § 1224), whatever is known of the number.
+/// tex.web § 1224
 #[test]
 fn a_register_named_by_an_unknown_number_is_also_a_numbered_one() {
     let rows: [(&str, String, &[&str]); 9] = [
@@ -2615,8 +2187,7 @@ fn a_register_named_by_an_unknown_number_is_also_a_numbered_one() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
-/// `\newcount\a \let\b\a` gives one new register two names (tex.web § 1221), also where the allocation counter is not
-/// known.
+/// tex.web § 1221
 #[test]
 fn a_copy_of_an_allocated_register_is_that_register_and_no_other() {
     let setup = format!(
@@ -2677,7 +2248,6 @@ fn a_join_keeps_what_either_path_typeset() {
         ("a paragraph that may not be there", r"\ifnum\n=0 \noindent\hbox{}\fi\par\edef\R{\ifdim\prevdepth<0pt n\else l\fi}".into(), &["l", "n"]),
         ("the same in a box", r"\setbox0\vtop{\ifnum\n=0 \noindent\hbox{}\fi\par\hrule height5pt}\edef\R{\the\ht0}".into(), &["0.0pt", "5.0pt"]),
         ("a file one path wrote", r"\ifnum\n=0 \immediate\openout3=onepath \immediate\write3{x}\immediate\closeout3 \fi\openin3=onepath \edef\R{\ifeof3 n\else f\fi}".into(), &["f", "n"]),
-        // Both paths stand before the same `}`, which ends another box on each.
         ("boxes for two registers", format!(r"{FIRST_OR_SECOND}\c{{\setbox1\hbox to3pt{{\relax}}}}{{\setbox0\hbox to5pt{{\relax}}}}\edef\R{{\the\wd0,\the\wd1}}"), &["0.0pt,3.0pt", "5.0pt,0.0pt"]),
         ("a box for the list or a register", format!(r"{FIRST_OR_SECOND}\c{{\hbox to3pt{{\relax}}}}{{\setbox0\hbox to5pt{{\relax}}}}\edef\R{{\the\wd0}}"), &["0.0pt", "5.0pt"]),
         ("two kinds of box", format!(r"{FIRST_OR_SECOND}\c{{\setbox0\vtop{{\hrule height2pt\hrule height3pt\relax}}}}{{\setbox0\vbox{{\hrule height2pt\hrule height3pt\relax}}}}\edef\R{{\the\ht0}}"), &["2.0pt", "5.0pt"]),
@@ -2685,8 +2255,7 @@ fn a_join_keeps_what_either_path_typeset() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
-/// a `\vtop` is as high as its first item where that is a box or rule, else 0pt (tex.web § 1087), a penalty or mark
-/// included.
+/// tex.web § 1087
 #[test]
 fn a_vtop_is_as_high_as_the_item_that_is_first() {
     let rule = r"\hrule height5pt";
@@ -2707,9 +2276,7 @@ fn a_vtop_is_as_high_as_the_item_that_is_first() {
     texts_stay_possible(ZERO_OR_ONE, &rows);
 }
 
-/// of a number that may lie outside what TeX takes, the part outside is 0 (tex.web §§ 433-437, 1232), so entry 0 or the
-/// value 0 is one of the outcomes. Bug: only the part inside was followed. `\catcode` never became 0 and `\count0`
-/// surely kept its number.
+/// tex.web §§ 433-437, 1232
 #[test]
 fn a_number_partly_out_of_range_may_be_zero() {
     let rows: [(&str, String, &[&str]); 4] = [

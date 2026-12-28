@@ -121,25 +121,21 @@ Fix by writing the dotless letter under the accent.",
     },
 ];
 
-/// Source order over a [`Span`].
 fn key(span: Span) -> (crate::engine::tex::FileId, u32, u32) {
     (span.file, span.line, span.col)
 }
 
-/// Every character the run set in a document file, in source order.
 fn ordered(view: &View) -> Vec<(Span, usize)> {
     let mut spots: Vec<(Span, usize)> = view.ours().filter_map(|i| Some((view.span(i)?, i))).collect();
     spots.sort_unstable_by_key(|(span, _)| key(*span));
     spots
 }
 
-/// The character the run set nearest after `span` in the same file.
 fn next_char(spots: &[(Span, usize)], span: Span) -> Option<(Span, usize)> {
     let at = spots.partition_point(|(other, _)| key(*other) <= key(span));
     spots.get(at).copied().filter(|(other, _)| other.file == span.file)
 }
 
-/// The character the run set nearest before `span` in the same file.
 fn prev_char(spots: &[(Span, usize)], span: Span) -> Option<(Span, usize)> {
     let at = spots.partition_point(|(other, _)| key(*other) < key(span));
     spots.get(at.checked_sub(1)?).copied().filter(|(other, _)| other.file == span.file)
@@ -155,12 +151,10 @@ fn keeps_space(view: &View, at: usize) -> bool {
     }
 }
 
-/// Whether the run set any character between `from` and `to`.
 fn nothing_between(spots: &[(Span, usize)], from: Span, to: Span) -> bool {
     next_char(spots, from).is_none_or(|(span, _)| key(span) > key(to))
 }
 
-/// Every `\/` the run reached in a document file, in source order.
 fn corrections<'a>(analysis: &'a Analysis, view: &View) -> Vec<&'a Expansion> {
     let Some(slash) = analysis.interner.lookup("/") else { return Vec::new() };
     let mut sites: Vec<&Expansion> = analysis
@@ -192,20 +186,16 @@ fn points(width: Scaled) -> String {
     format!("{:.2}pt", width as f64 / 65536.0)
 }
 
-/// An edit deleting the `\/` that stands at `span`, when the source really
-/// has one there and the file may be changed.
 fn delete_slash(edits: &Edits, span: Span) -> Option<Vec<Edit>> {
     let (path, text) = edits.text(span.file)?;
     let (start, end) = (Pos::new(span.line, span.col), Pos::new(span.line, span.col + 2));
     (text.slice(start, end)? == "\\/").then(|| vec![Edit { path, start, end, replacement: String::new() }])
 }
 
-/// Why a `\/` the run reached sets no kern, or sets one where it hurts.
 struct Stray {
     span: Span,
     name: &'static str,
     message: String,
-    /// Deleting a kern the run proved to be zero keeps the output.
     applicability: Applicability,
 }
 
@@ -221,7 +211,6 @@ fn stray_italic_correction(report: &mut Report) {
     let mut previous: Option<Span> = None;
     for site in &sites {
         let span = site.span;
-        // Fired more than once: a macro body, so the source around it is not what it met.
         let once = site.count == 1;
         let repeated = once
             && previous.is_some_and(|before| {
@@ -255,7 +244,6 @@ fn stray_italic_correction(report: &mut Report) {
     strays(report, findings);
 }
 
-/// The `\/`s a rule found, each with the edit that deletes it.
 fn strays(report: &mut Report, findings: Vec<Stray>) {
     for finding in findings {
         let edits = delete_slash(&report.edits(), finding.span);
@@ -288,7 +276,6 @@ fn zero_italic_correction(report: &mut Report) {
                 span,
                 name: "math",
                 message: "in math mode \\/ appends a kern of zero (tex.web § 1113)".into(),
-                // the atoms' families are not followed: any character right behind it may kern with the one before
                 applicability: match next_char(&spots, span) {
                     Some((_, at)) if view.math(at) => Applicability::Unsafe,
                     _ => Applicability::Safe,
@@ -296,7 +283,6 @@ fn zero_italic_correction(report: &mut Report) {
             });
             continue;
         }
-        // Fired more than once: a macro body, so the source before it is not what it met.
         if modes.meets(Modes::ANY_MATH) || site.count != 1 {
             continue;
         }
@@ -319,7 +305,6 @@ fn zero_italic_correction(report: &mut Report) {
                 )
             }
         };
-        // A kern of zero still keeps two characters from the ligature or kern their font has for the pair.
         let next = view.char_at(at + 1).filter(|b| *b != ' ' && view.beside(at + 1));
         let same = view.font(at).zip(view.font(at + 1)).filter(|(x, y)| x == y);
         let parted = next.is_some_and(|b| same.is_none_or(|(font, _)| fonts.joins(font, c, b)));
@@ -329,7 +314,6 @@ fn zero_italic_correction(report: &mut Report) {
     strays(report, findings);
 }
 
-/// A slanted character the run left behind without its kern.
 struct Overhang {
     at: usize,
     letter: char,
@@ -347,8 +331,6 @@ fn missing_italic_correction(report: &mut Report) {
     let closed = &analysis.facts.text.closed;
     let mut fonts = Fonts::of(analysis);
     let mut findings = Vec::new();
-    // Neighbours as TeX set them, not as the source lists them: a title set upright
-    // then in italics is two runs. The shape changes only at a run boundary.
     for a in view.runs().map(|run| run.at.end - 1).filter(|a| view.is_prose(*a)) {
         let b = a + 1;
         let (Some(from), Some(to)) = (view.span(a), view.span(b)) else { continue };
@@ -358,7 +340,6 @@ fn missing_italic_correction(report: &mut Report) {
             continue;
         }
         let (Some(left), Some(right)) = (view.font(a), view.font(b)) else { continue };
-        // Overhang shows only where a slanted shape gives way to an upright one.
         if !slanted.contains(&left.shape.to_string()) || slanted.contains(&right.shape.to_string()) {
             continue;
         }
@@ -367,7 +348,6 @@ fn missing_italic_correction(report: &mut Report) {
             continue;
         }
         let Some(letter) = view.char_at(a).filter(|c| *c != ' ') else { continue };
-        // the space a line's end leaves behind the last word of a paragraph, a cell or an item
         if matches!(view.char_at(b), Some('.' | ',')) || view.after(b).is_none() {
             continue;
         }
@@ -387,8 +367,6 @@ fn missing_italic_correction(report: &mut Report) {
     }
 }
 
-/// The control sequence a command's meaning starts with, past the `\protect \cmd␣`
-/// indirection of robust commands (source2e, ltdefns.dtx).
 fn leads_with(analysis: &Analysis, sym: Sym, protect: Option<Sym>) -> Option<Sym> {
     let mut sym = sym;
     for _ in 0..4 {
@@ -408,15 +386,12 @@ fn leads_with(analysis: &Analysis, sym: Sym, protect: Option<Sym>) -> Option<Sym
     None
 }
 
-/// Where the accent's argument stands in the source, so a letter set past it is
-/// not taken for the accented one: `\^{}i` accents nothing.
 fn argument(edits: &Edits, view: &View, span: Span) -> Option<(Pos, Pos)> {
     let text = edits.sources.get(edits.analysis.file_name(span.file))?;
     let mut scan = Scan::at(&text, Pos::new(span.line, span.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
     let name = scan.name(&head)?;
     view.read_as_lexed(span.file, head.start, Some(name)).then_some(())?;
-    // the primitive reads its code first: `\mathaccent"7005 i`
     let primitive = edits.analysis.interner.lookup(name).and_then(|sym| edits.analysis.env.meaning(sym).prim());
     if primitive.is_some() {
         let digit = |c: char| c.is_ascii_digit() || matches!(c, '"' | '\'' | ' ' | 'A'..='F');
@@ -428,7 +403,6 @@ fn argument(edits: &Edits, view: &View, span: Span) -> Option<(Pos, Pos)> {
     Some((group.start, group.end))
 }
 
-/// `an i`, `a j`.
 fn article(letter: char) -> &'static str {
     match letter {
         'i' => "an",
@@ -436,7 +410,6 @@ fn article(letter: char) -> &'static str {
     }
 }
 
-/// What stands under an accent, and what to write instead.
 struct Dotted {
     span: Span,
     at: usize,
@@ -460,7 +433,6 @@ fn accent_on_dotted_letter(report: &mut Report) {
     sites.sort_unstable_by_key(|span| key(*span));
     let edits = report.edits();
     let mut findings = Vec::new();
-    // The letters `\accent` set, each at the command written before it.
     let mut seen = HashSet::default();
     for &(at, _) in &analysis.facts.text.accents {
         let at = at as usize;

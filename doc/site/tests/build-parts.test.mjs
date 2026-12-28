@@ -1,19 +1,15 @@
-// A build's records and words on their way to the page (playground.js compileWorkerMain, pdfPart): a book's come in
-// parts, and only the pages that differ from the last build's.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { test } from './harness.mjs';
 
 const SRC = readFileSync(new URL('../playground.js', import.meta.url), 'utf8');
-/** The source from `from` up to the line that closes its function. */
 const cut = (from) => {
   const a = SRC.indexOf(from), b = SRC.indexOf('\n  }\n', a);
   assert.ok(a >= 0 && b > a, `playground.js has no \`${from}\` closed at the function's indent`);
   return SRC.slice(a, b + 4);
 };
 
-/** A compile worker and the page's end of it: `build(synctex, words)` gives the lists the page has after it and what came. */
 function rig() {
   const posted = [], self = { postMessage: (m) => posted.push(structuredClone(m)) };
   let files = {};
@@ -32,7 +28,6 @@ function rig() {
     return { boxes: pdf.boxes, words: pdf.wordList, sent: posted.flatMap((m) => m.pages ?? []).length };
   };
 }
-/** A book of `n` pages of `m` records and words each, `edit(page)` its text's line and word there. */
 const book = (n, m, edit = () => [1, 'w'], dir = 'a') => {
   let s = `SyncTeX Version:1\nInput:1:/tmp/${dir}/./main.tex\nInput:2:/usr/x.sty\nUnit:1\nContent:\n`, w = '', at = 100;
   for (let p = 1; p <= n; p++) {
@@ -43,9 +38,6 @@ const book = (n, m, edit = () => [1, 'w'], dir = 'a') => {
   return [`${s}!${at}\nPostamble:\nCount:${at}\n`, w];
 };
 
-// Typing on one page of a book sends that page, and the page still holds every page's records as a worker
-// that never saw the last build gives them. Pins the seconds each build took to send a whole book again, and a page
-// kept from the last build that had changed: an edit, pages gone or added, a build the pane never showed.
 test('build parts: only the changed pages come, the lists stay whole', async () => {
   const build = rig(), n = 30, m = 400;
   const steps = [

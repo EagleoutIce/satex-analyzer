@@ -1,10 +1,9 @@
-//! `satex new` (crates/editor/src/lsp/templates.rs, crates/cli/src/cli/new.rs): provider templates and imported projects.
-//! Offline: fixtures are zips in tests/fixtures/templates, and a fetched template comes from a seeded cache.
+//! `satex new` (crates/editor/src/lsp/templates.rs, crates/cli/src/cli/new.rs): provider templates and imported
+//! projects.
 
 use satex::lsp::templates;
 use std::path::{Path, PathBuf};
 
-/// A fresh folder for one test.
 fn folder(tag: &str) -> PathBuf {
     let dir = crate::support::tmp_root().join(format!("templates-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
@@ -16,7 +15,6 @@ fn fixture(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/templates").join(name)
 }
 
-/// `satex new ARGS`, its status, stdout and stderr.
 fn new(args: &[&str], cache: Option<&Path>) -> (bool, String, String) {
     let mut c = crate::support::satex();
     c.arg("new").args(args);
@@ -27,7 +25,6 @@ fn new(args: &[&str], cache: Option<&Path>) -> (bool, String, String) {
     (out.status.success(), String::from_utf8_lossy(&out.stdout).into(), String::from_utf8_lossy(&out.stderr).into())
 }
 
-/// Whether `pdflatex` builds `dir/main.tex` in one pass without an error.
 fn builds(dir: &Path) -> Result<(), String> {
     let out = std::process::Command::new("pdflatex")
         .args(["-interaction=nonstopmode", "-halt-on-error", "main.tex"])
@@ -42,19 +39,13 @@ fn builds(dir: &Path) -> Result<(), String> {
     }
 }
 
-/// Templates written for a class newer than some installations: elsarticle before 3.3 and
-/// els-cas-templates of TeX Live 2019 have no `\affiliation` (the latter also lacks the
-/// `thumbnails/cas-email.jpeg` its `\ead` includes), so the sample text cannot build there.
 const NEWER: [(&str, &str, &str); 2] =
     [("elsarticle", "elsarticle.cls", "\\def\\affiliation"), ("elsevier-cas", "cas-common.sty", "\\affiliation")];
 
-/// Whether the installed class is as new as template `id`'s text.
 fn current(id: &str) -> bool {
     NEWER.iter().all(|&(t, file, text)| t != id || crate::support::installed_file_has(file, text))
 }
 
-/// Every template the TeX installation serves, written by `satex new`, builds with
-/// its engine. Pins templates whose sample text drifts from what the class accepts.
 #[test]
 fn each_installed_template_builds() {
     if !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() {
@@ -62,7 +53,6 @@ fn each_installed_template_builds() {
     }
     let base = folder("builds");
     let mut failed = Vec::new();
-    // A class the installation does not ship yet (llncs before TeX Live 2020) has nothing to build.
     let ships = |t: &&templates::Template| {
         t.class.as_ref().is_none_or(|c| crate::support::installed_file_has(&format!("{c}.cls"), ""))
             && t.package.as_ref().is_none_or(|p| crate::support::installed_file_has(&format!("{p}.sty"), ""))
@@ -77,14 +67,11 @@ fn each_installed_template_builds() {
     assert!(failed.is_empty(), "{failed:?}");
 }
 
-/// Steps of the dearest template's last build run (acm-sigconf, measured 2026-11-22).
-/// A shipped document fails past +20% of it, as the budgets do.
+/// Steps of the dearest template's last build run (acm-sigconf). A shipped document fails past
+/// +20% of it, as the budgets do.
 const DEAREST: u64 = 106_000_000;
 const SLACK: u64 = 120;
 
-/// `satex lint` on `dir/main.tex` as a user runs it: the whole build, on the default stack,
-/// with no stored run and no wall clock, so only step limits stop it and load cannot fail it.
-/// Errors count only where the document builds (`clean`).
 fn reaches_its_end(dir: &Path, clean: bool) -> Result<(), String> {
     let args = ["lint", "-f", "main.tex", "--format", "json", "--stats-json"];
     let limits = ["--set", "limits.seconds=0", "--set", "cache.document=false"];
@@ -108,10 +95,6 @@ fn reaches_its_end(dir: &Path, clean: bool) -> Result<(), String> {
     }
 }
 
-/// A template is the first document a user analyses, so it must reach its end
-/// within budget and without error, over the whole build (run 2 reads run 1's `.aux`). Pins
-/// acm-sigconf, whose second run forked 95k times at `\maketitle` until `limits.line_steps`
-/// cut it, unseen by any test.
 fn templates_reach_their_end(k: usize) {
     if !crate::support::installed() {
         return;
@@ -123,8 +106,6 @@ fn templates_reach_their_end(k: usize) {
 }
 parts!(each_template_reaches_its_end_without_an_error => templates_reach_their_end);
 
-/// The playground's examples are what a visitor runs first. Each reaches its end
-/// within the budget. Several show an error on purpose, so errors are not counted here.
 fn site_examples_reach_their_end(k: usize) {
     if !crate::support::installed() {
         return;
@@ -139,9 +120,6 @@ fn site_examples_reach_their_end(k: usize) {
 }
 parts!(each_site_example_reaches_its_end => site_examples_reach_their_end);
 
-/// Options given to `satex new` are what the written header line passes, and the
-/// run that reads the new project reports the class it loaded with the version its file says.
-/// Pins the round trip options in, header line out, class seeing them.
 #[test]
 fn new_writes_the_options_and_reports_the_version() {
     if !crate::support::installed() || !crate::support::installed_file_has("llncs.cls", "") {
@@ -159,13 +137,10 @@ fn new_writes_the_options_and_reports_the_version() {
     let version = class.and_then(|c| c["detail"].as_str()).unwrap_or_default();
     let date = regex::Regex::new(r"^\d{4}/\d\d/\d\d").unwrap();
     assert!(date.is_match(version), "the class's version from the run: {out}");
-    // a second write refuses to replace the files
     let (ok, _, err) = new(&["-t", "lncs", "--no-check", dir.to_str().unwrap()], None);
     assert!(!ok && err.contains("--force"), "{err}");
 }
 
-/// An imported archive (a GitHub repository's zip, offline here) keeps its folders,
-/// drops `.git`, strips the one top folder, and finds the main file by code, not by a comment.
 #[test]
 fn import_from_an_offline_zip() {
     let dir = folder("import");
@@ -179,9 +154,6 @@ fn import_from_an_offline_zip() {
     }
 }
 
-/// A new project is the old one's sources. Bug pinned: `--from` a built folder
-/// copied its `.aux`, `.log` and PDF, stale from the first build on. Sources stay: a figure's
-/// PDF, a shipped `.bbl`, a `.log` no document wrote.
 #[test]
 fn a_built_folder_gives_its_sources_only() {
     let base = folder("built");
@@ -199,8 +171,6 @@ fn a_built_folder_gives_its_sources_only() {
     assert!(!ok && err.contains("no such file or folder"), "{err}");
 }
 
-/// An archive entry that points outside the project (`../x`) refuses the whole import:
-/// nothing is written, inside or beside the target.
 #[test]
 fn an_escaping_archive_writes_nothing() {
     let base = folder("escape");
@@ -211,9 +181,6 @@ fn an_escaping_archive_writes_nothing() {
     assert!(!dir.exists() && !base.join("outside.tex").exists());
 }
 
-/// Offline, a template comes from the cache, however old, and says so. Pins
-/// `templates.fetch: false` never reaching the network, and the fetched style being frozen in
-/// `satex.yaml`. Its findings were once reported as the project's own (S053, C010, C061).
 #[test]
 fn a_fetched_template_serves_from_the_cache_offline() {
     let base = folder("cache");
@@ -232,7 +199,6 @@ fn a_fetched_template_serves_from_the_cache_offline() {
     let main = std::fs::read_to_string(dir.join("main.tex")).unwrap();
     assert!(main.contains("\\usepackage[preprint]{neurips_2025}"), "{main}");
     assert_eq!(std::fs::read_to_string(dir.join("neurips_2025.sty")).unwrap(), sty);
-    // The provider's style is frozen, so its findings are not the project's.
     let yaml = std::fs::read_to_string(dir.join("satex.yaml")).unwrap_or_default();
     assert!(yaml.contains("frozen: ['neurips_2025.sty']"), "{yaml}");
 }

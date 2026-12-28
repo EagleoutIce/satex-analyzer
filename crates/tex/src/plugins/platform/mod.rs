@@ -3,8 +3,6 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 named_enum! {
-    /// The platform the document is being built on, which decides where
-    /// [`Platform::roots`] and [`Platform::home_trees`] expect a TeX installation.
     #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
     #[serde(rename_all = "lowercase")]
     pub enum Platform {
@@ -21,7 +19,6 @@ impl Default for Platform {
 }
 
 impl Platform {
-    /// Detect the current platform.
     pub fn current() -> Platform {
         if cfg!(target_os = "windows") {
             Platform::Windows
@@ -32,8 +29,6 @@ impl Platform {
         }
     }
 
-    /// Standard TEXMF installation roots for this platform.
-    /// The `*` in paths represents a version directory (TeX Live Guide, MiKTeX manual).
     pub fn roots(self) -> &'static [&'static str] {
         match self {
             Platform::Linux => &[
@@ -68,17 +63,11 @@ impl Platform {
         }
     }
 
-    /// The user's home directory as this platform names it.
     pub fn home_dir(self) -> Option<PathBuf> {
         let var = |name| std::env::var_os(name).map(PathBuf::from);
         self.home_from(var("HOME"), var("USERPROFILE"))
     }
 
-    /// The user's own TEXMF trees under `home`, which take precedence over the
-    /// installation. A platform can have several: the personal tree is the
-    /// distribution's choice. TeX Live uses `~/texmf` everywhere (TeX Live Guide,
-    /// "Personal trees"), MiKTeX `%USERPROFILE%\AppData\Roaming\MiKTeX`, MacTeX
-    /// `~/Library/texmf`. Which are installed is decided by probing, not guessing.
     pub fn home_trees_in(self, home: &Path) -> Vec<PathBuf> {
         let texmf = home.join("texmf");
         match self {
@@ -88,7 +77,6 @@ impl Platform {
         }
     }
 
-    /// [`Platform::home_trees_in`] under the home directory this process has.
     pub fn home_trees(self) -> Vec<PathBuf> {
         self.home_dir().map(|home| self.home_trees_in(&home)).unwrap_or_default()
     }
@@ -109,7 +97,6 @@ mod tests {
     fn windows_believes_userprofile_over_the_msys_home() {
         assert_eq!(home_of(Platform::Windows, HOME, PROFILE), Some(PathBuf::from(r"C:\Users\ada")));
         assert_eq!(home_of(Platform::Linux, HOME, PROFILE), Some(PathBuf::from("/c/Users/ada")));
-        // Either variable alone still names a home on either platform.
         assert_eq!(home_of(Platform::Windows, HOME, None), Some(PathBuf::from("/c/Users/ada")));
         assert_eq!(home_of(Platform::Linux, None, PROFILE), Some(PathBuf::from(r"C:\Users\ada")));
         assert_eq!(home_of(Platform::Windows, None, None), None);

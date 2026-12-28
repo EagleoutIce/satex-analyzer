@@ -7,8 +7,6 @@ use crate::linter::apply::{self, Outcome};
 use crate::project::config::FailOn;
 use crate::queries::query::Record;
 
-/// What `satex lint` does with the fixes: `--fix` writes them, `--diff`
-/// prints them, `--unsafe-fixes` lets either take the unsafe ones too.
 #[derive(Clone, Copy, Default)]
 pub struct Fixing {
     pub fix: bool,
@@ -16,9 +14,6 @@ pub struct Fixing {
     pub diff: bool,
 }
 
-/// Which findings `satex lint` is asked for: the rule filter, whether
-/// findings from loaded files count, and the listings that report on the
-/// rules themselves instead of the document.
 #[derive(Clone, Copy, Default)]
 pub struct Selection<'a> {
     pub filter: Option<&'a str>,
@@ -29,8 +24,6 @@ pub struct Selection<'a> {
     pub style: bool,
 }
 
-/// Why `satex lint` fails under `fail_on`, or `None`: the findings it shows and whether the run read
-/// the document, the two facts a CI job cares about.
 pub fn failure(records: &[Record], analysis: &crate::analysis::machine::Analysis, fail_on: FailOn) -> Option<String> {
     let count = |severities: &[&str]| {
         records
@@ -44,7 +37,6 @@ pub fn failure(records: &[Record], analysis: &crate::analysis::machine::Analysis
         FailOn::Error | FailOn::Incomplete => (count(&["error"]), "error"),
         FailOn::Warning => (count(&["error", "warning"]), "error or warning"),
     };
-    // the printed verdict and this one are one function
     let incomplete = || crate::cli::render::incomplete(analysis, crate::cli::render::unchecked(records)).is_some();
     match (found, fail_on == FailOn::Incomplete && incomplete()) {
         ((0, _), false) => None,
@@ -127,7 +119,6 @@ pub fn run(
     let filter = parse_filter(filter)?;
     let select = |record: &Record| (all || record["origin"] != "library") && filter.accepts(record);
     let timings = &context.analysis.timings;
-    // a fix is judged by every finding
     let every = crate::queries::query::Filter::Always;
     let asked = if fixing.fix || fixing.diff { &every } else { &filter };
     let found = timings
@@ -165,13 +156,10 @@ pub fn run(
     }
     apply::write(&outcome)?;
     let changed = !outcome.changed.is_empty();
-    // the caller ends it like every lint: listing, verdict, exit code
     let remaining = outcome.remaining.into_iter().chain(hidden.into_iter().filter(&select)).collect();
     Ok(Output::Fixed { remaining, summary, changed })
 }
 
-/// `fixed 3 in 2 rounds, 4 remaining (1 more with --unsafe-fixes)`, and a
-/// line for every fix that was put off because it overlapped another.
 fn summary(outcome: &Outcome, fixing: Fixing) -> String {
     let verb = if fixing.diff { "would fix" } else { "fixed" };
     let mut text = format!(

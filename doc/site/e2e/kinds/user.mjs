@@ -1,27 +1,8 @@
-// User journeys (userrun, 2026-11-21): what a person does in minutes, as a list of actions, with the invariants a
-// person relies on checked after each: no page error, no step slower than `stepMs`, and at the end the asserts.
-// Fields: `example` (default hello.tex), `source` (the root's text first), `pdf` (built, Type mode on; `word` a word
-// target the build must show), `viewport` {width, height, mobile}, `dark`, `steps` (prose), `do`: actions, each an
-// object with one verb:
-//   { text } the root's text set at once · { editor: needle, before } a click into the editor after (with `before`, at)
-//   the first `needle` · { type } keys typed one by one · { key } a named key · { chord: 'b', mods = 2 } Ctrl+key
-//   { paste } text inserted as one input · { clip } a paste from the clipboard · { pdf: word, at: 'end'|'start'|'mid', clicks = 1, page, shift, soon } a click on a page word (`soon`: the next step at once)
-//   (Type mode, after a build) · { ts: text } a click at the end of `text` in the Typeset view, Type mode on
-//   { select: word } a mouse drag over a page word · { js: expr } the page's answer kept (`expect: [{ js: regex }]`)
-//   · { watch: target, ms } the first text of `target` as it changes · { drag: word, dx, dy } a mouse drag from a page word ({ drag: [from, to] } between targets) · { wheel: target, dy } the wheel turned over a target · { reload: true } the playground loaded again
-//   { build: true } Compile, wait · { settle: true } the checks done · { findingsWithin: ms } the edit's findings shown
-//   in time · { wait: ms } · { shot: tag } · any other step of the drivers' vocabulary (page.mjs: { do: action },
-//   { click: target }, { until: cond } …) · { right: text, k, ms } a right click (`alt`: Alt+click) into the editor at text (+k), the selection kept, or on a target ({ word }) · { row: { sel, starts }, click, ms } the mouse onto an element by its text
-// Asserts (`expect`, at the end): { changed: true } the steps wrote, { has: regex } / { not: regex } on the root's text, { once: str } typed text once,
-// { noFinding: regex }, { finding: regex }, { buildErrorsCovered: true } each build error's line has a finding there,
-// { built: true } the last build has no error, { first: target, want } the first element's text, { selected: text } the editor's selection, { caretSync: true } the
-// editor's caret where the PDF caret is.
 import { rests, sleep } from '../lib.mjs';
 import { load, setText } from '../engine.mjs';
 
 const J = JSON.stringify;
 
-/** Compile pressed, the build ended: its status and its error records (Messages view) as [line, message]. */
 async function build(p) {
   const d = p.drv;
   await d.act({ press: { sel: '.side-tabs [data-panel=play-pdf]' } });
@@ -41,10 +22,8 @@ async function build(p) {
   const errors = [...msgs.matchAll(/^error\s+\S+\s+(.*?)\s+[\w.-]+\.tex:(\d+)\s*$/gm)].map((m) => [+m[2], m[1]]);
   return { status, errors };
 }
-/** The findings listed, as [line, text]. */
 const findings = async (p) => (await p.drv.run({ texts: { sel: '#play-findings li:not(:has(li))' } })).map((t) => t.replace(/\s+/g, ' ').trim())
   .filter((t) => /\d+:\d+/.test(t)).map((t) => [+/(\d+):\d+(?!.*\d+:\d+)/.exec(t)[1], t.slice(0, 140)]);
-/** A mouse drag from `a` to `b` in `n` moves. */
 async function drag(p, [x, y], [x1, y1], n = 10) {
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(200);
   await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
@@ -106,7 +85,6 @@ export async function user(p, sc) {
         if (!swapped) throw new Error('the page image was never replaced while held');
         await sleep(400);
       } else if (a.ts) {
-        // the Typeset view's Type mode on, a click at the end of the first text `a.ts` drawn there
         await d.act({ press: { sel: '.side-tabs [data-panel=play-typeset]' } }); await sleep(400);
         await d.act({ toggle: { sel: '#ts-type', want: true } }); await sleep(300);
         const c = await d.target({ range: '#play-typeset', text: a.ts, dx: -1 });
@@ -130,7 +108,6 @@ export async function user(p, sc) {
       else if (a.wait) await sleep(a.wait);
       else if (a.js) (res.info.js ??= []).push(await p.eval(a.js));
       else if (a.watch) {
-        // the first item of a list as it changes for `ms`, sampled every frame: [ms since the step, text]
         const seen = res.info.watched = [];
         for (const t1 = Date.now(); Date.now() - t1 < (a.ms ?? 2000);) {
           const v = (await d.run({ texts: a.watch }))[0] ?? null;
@@ -139,7 +116,6 @@ export async function user(p, sc) {
         }
       }
       else if (a.findingsWithin) {
-        // the findings of the text as it is now shown within `findingsWithin` ms of the last key
         const ok = await d.until({ findingsCurrent: true }, 120000), ms = Date.now() - t0;
         res.info.findingsMs = ms;
         if (!ok || ms > a.findingsWithin) {
@@ -149,7 +125,6 @@ export async function user(p, sc) {
       } else if (a.settle) { if (!await d.until('quiet', 120000, 1200)) fail(`step ${i + 1}: the checks never settled`); }
       else if (a.shot) await p.shot(`${sc.name}-${a.shot}.png`);
       else if (a.row) {
-        // the mouse onto the first `row.sel` whose text starts with `row.starts` (a menu row: hovered opens its submenu), clicked with `click`
         const at = await p.eval(`(() => { const e = [...document.querySelectorAll(${J(a.row.sel)})].find((x) => x.textContent.trim().startsWith(${J(a.row.starts)})); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + Math.min(30, r.width / 2), r.top + r.height / 2]; })()`);
         if (!at) throw new Error(`no ${J(a.row)}`);
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0] - 10, y: at[1] });
@@ -158,7 +133,6 @@ export async function user(p, sc) {
         await sleep(a.ms ?? 600);
       }
       else if (a.right && !a.click) {
-        // a right click into the editor at `right` (its first occurrence, `k` on), the selection kept (a src target moves the caret)
         const [x, y] = typeof a.right === 'object' ? await d.target(a.right) : await p.eval(`(() => { const v = document.querySelector('#play-editor .cm-editor').satexView, c = v.coordsAtPos(v.state.doc.toString().indexOf(${J(a.right)}) + ${a.k ?? 0}); return [c.left + 1, (c.top + c.bottom) / 2]; })()`);
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
         for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: a.alt ? 'left' : 'right', clickCount: 1, modifiers: a.alt ? 1 : 0 });
@@ -177,7 +151,6 @@ export async function user(p, sc) {
     if (e.has && !e.has.test(t)) fail(`the text lacks ${e.has}: ${J(t.slice(0, 300))}`);
     if (e.not && e.not.test(t)) fail(`the text has ${e.not}: ${J(t.match(e.not)[0])}`);
     if (e.changed && t === before) fail(`the text is unchanged after the steps (${t.length} chars, ${(t.match(/tikzpicture/g) ?? []).length} tikzpicture)`);
-    // `echoNot`: no echo draw on the pages (the typing preview) spells this
     if (e.echoNot) { const ts = await p.eval(`[...document.querySelectorAll('#play-pdf .pdf-echo')].flatMap((x) => [x.textContent, ...(x.__texts ?? []).map((q) => q.t)]).join(' | ')`); if (e.echoNot.test(ts)) fail(`the echo draws ${J(ts.match(e.echoNot)[0])}: ${J(ts.slice(0, 200))}`); }
     if (e.once != null && t.split(e.once).length - 1 !== 1) fail(`${J(e.once)} is in the text ${t.split(e.once).length - 1} times`);
     if (e.finding || e.noFinding || e.buildErrorsCovered) {
@@ -195,9 +168,7 @@ export async function user(p, sc) {
       }
     }
     if (e.built) { last ??= await build(p); if (last.errors.length || /error/.test(last.status)) fail(`the build fails: ${J(last.status)} ${J(last.errors)}`); }
-    // `firstSeen` (a text or a regex): the list a `watch` step saw opened with it first and kept it there
     if (e.firstSeen) { const w = res.info.watched ?? [], shown = w.filter((x) => x[1] != null); const ok = (v) => e.firstSeen instanceof RegExp ? e.firstSeen.test(v) : v === e.firstSeen; if (!shown.length || shown.some((x) => !ok(x[1]))) fail(`the first item went ${J(w)}, want ${J(e.firstSeen)} from the start`); }
-    // `js`: the last `js` step's answer matches
     if (e.js && !e.js.test(String(res.info.js?.at(-1)))) fail(`the page answered ${J(res.info.js?.at(-1))}, want ${e.js}`);
     if (e.first) { const v = (await d.run({ texts: e.first }))[0] ?? null; if (v !== e.want) fail(`the first ${J(e.first.sel)} is ${J(v)}, want ${J(e.want)}`); }
     if (e.selected != null) { const v = (await d.run({ carets: true })).selected; if (v !== e.selected) fail(`the selection is ${J(v)}, want ${J(e.selected)}`); }

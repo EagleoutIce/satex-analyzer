@@ -1,8 +1,3 @@
-// The editor's gutter and the widgets' close, as a person uses them.
-// `gutter`: hover a finding's marker (its card shows the finding and its fixes), click it (the Findings panel opens on it).
-// `close`: open widget `widget` at `at` (+`k` characters) of example `example`, close it untouched (no discard question);
-// `text` replaces the example's, and `shows` selects what the open widget must hold;
-// with `edit` (page fields: a key and a value) Close asks and Close again (`how`: the X or Esc) discards.
 import { sleep } from '../lib.mjs';
 
 const J = JSON.stringify;
@@ -66,9 +61,6 @@ export async function close(p, sc) {
   return res;
 }
 
-/** `auto`: a fresh viewer presses Compile once with the PDF shown, then types a word in the editor: a new build of that
- * text lands without another press (the first Compile turns the automatic one on). With the Typeset tab shown instead,
- * no build runs until the PDF tab is back (`hidden`). */
 export async function auto(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   await example(p, 'hello.tex');
@@ -79,7 +71,6 @@ export async function auto(p, sc) {
   if (!await p.until(`document.querySelector('#play-pdf .pdf-page img')?.__build && !document.querySelector('#play-pdf.pdf-running')`, 90000)) { res.fails.push('setup: the first build never landed'); return res; }
   const word = sc.word ?? 'Quokka';
   if (sc.hidden) await p.eval(`document.querySelector('.side-tabs [data-panel=play-typeset]').click()`);
-  // the builds started from here on: each turns the pane's pdf-running on
   await p.eval(`(() => { const el = document.getElementById('play-pdf'); let was = el.classList.contains('pdf-running'); self.__e2eRuns = 0; new MutationObserver(() => { const now = el.classList.contains('pdf-running'); if (now && !was) self.__e2eRuns++; was = now; }).observe(el, { attributes: true, attributeFilter: ['class'] }); })()`);
   await p.eval(`document.querySelector('.cm-content').focus()`);
   for (const [type, key, code, mod] of [['rawKeyDown', 'End', 35, 2], ['keyUp', 'End', 35, 2]]) await p.s('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, modifiers: mod });
@@ -96,8 +87,6 @@ export async function auto(p, sc) {
   return res;
 }
 
-/** `dated`: automatic compile off; a build of `text` fails; the editor's text then becomes `fixed`: the bar's counts (and
- * a failure banner, shown after Type edits) say they are of an older text; Compile replaces them with the build of the text shown. */
 export async function dated(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   await example(p, 'hello.tex');
@@ -123,9 +112,6 @@ export async function dated(p, sc) {
   return res;
 }
 
-/** `hoverlate`: `\toprul` Tab in a tabular writes `\toprule` and its `\usepackage{booktabs}`; the pointer rests on
- * `\toprule` while the run of that text goes on. Once the runs end, the open card is the new text's (its macro card),
- * never the last run's "not reached" or a "shows once the analysis ends" left standing. */
 export async function hoverlate(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const { setText } = await import('../engine.mjs');
@@ -139,7 +125,6 @@ export async function hoverlate(p, sc) {
   for (const k of sc.keys) { await p.key(k); await sleep(150); }
   await sleep(1500);
   await p.key('Tab');
-  // Tab waits for the server's names where no kept one fits
   const t0 = Date.now();
   await p.until(`satexHealth().text.includes(${J(sc.word)})`, 6000);
   res.info.tab = Date.now() - t0;
@@ -155,8 +140,6 @@ export async function hoverlate(p, sc) {
   return res;
 }
 
-/** `heldback`: a key at a finding's place holds it back while typing goes on (the word is unfinished); once typing
- * pauses it shows, with no new run. `line` (from 1) starts with `key`'s character typed and then erased. */
 export async function heldback(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const count = () => p.eval(`document.getElementById('lsp-count').textContent`);
@@ -179,8 +162,6 @@ export async function heldback(p, sc) {
   return res;
 }
 
-/** `cfgrace`: two settings changed in quick succession both stay (the second change once read the settings before the
- * first applied and dropped it). Field: the Settings dialog, a font size and a switch changed within a frame. */
 export async function cfgrace(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   await started(p);
@@ -196,8 +177,6 @@ export async function cfgrace(p, sc) {
   return res;
 }
 
-/** `stalestatus`: the status bar keeps no console result of the example left (macros.tex runs `explain`, spacing.tex
- * only lints: its bar once still read "explain · exit 0"). */
 export async function stalestatus(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const quiet = () => p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
@@ -209,7 +188,6 @@ export async function stalestatus(p, sc) {
   return res;
 }
 
-/** `helpname`: a console command's `--help` names the program satex, not the wasm's placeholder `this.program`. */
 export async function helpname(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   await started(p);
@@ -223,8 +201,6 @@ export async function helpname(p, sc) {
   return res;
 }
 
-/** `fixfile`: in example `example`, the Findings panel's Fix of the finding that reads `finding` edits only another
- * file: that file is shown with the caret on the edited line (`line` in it), the note names the file. */
 export async function fixfile(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   await example(p, sc.example);
@@ -241,7 +217,6 @@ export async function fixfile(p, sc) {
   return res;
 }
 
-/** `gutterkey`: a click on line number `line` of hello.tex, then a key: the key lands at that line's start. */
 export async function gutterkey(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   await example(p, 'hello.tex');
@@ -257,8 +232,6 @@ export async function gutterkey(p, sc) {
   return res;
 }
 
-/** `editorkeys`: `$` over a selected word wraps it (it replaced the word), and a caret sent from far along a long
- * line to a short one shows that line from its start (the editor stayed scrolled sideways, its lines looking blank). */
 export async function editorkeys(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   await started(p);
@@ -281,8 +254,6 @@ export async function editorkeys(p, sc) {
   return res;
 }
 
-/** `namebox`: the new-file name box is open while the first findings arrive (they redraw the tree): the box and
- * the typed half name stay, and Enter adds the whole name, not the half that was typed when the redraw came. */
 export async function namebox(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   await started(p);
@@ -303,8 +274,6 @@ export async function namebox(p, sc) {
   return res;
 }
 
-/** `treefocus`: a file row holds the keyboard focus while the tree is drawn anew (findings arrive): the
- * new row has it. Pins the focus falling to the page, so the next arrow key or Enter did nothing. */
 export async function treefocus(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   if (!await started(p) || !await example(p, 'hello.tex')) { res.fails.push('the playground did not start'); return res; }
@@ -316,15 +285,11 @@ export async function treefocus(p, sc) {
   return res;
 }
 
-/** `tslist`: the Typeset view of a contents list and nested lists, with no PDF built yet: each list level stands further
- * right than the one around it (a label's box once pushed its item to the right edge), and a click on the contents line
- * opens its heading ("has no source place in the run", then the line of `\\tableofcontents`). */
 export async function tslist(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   if (!await started(p) || !await example(p, 'hello.tex')) { res.fails.push('the playground did not start'); return res; }
   await (await import('../engine.mjs')).setText(p, '\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{Quokkas}\nPlain paragraph.\n\\begin{itemize}\n\\item Outer wombat\n\\begin{itemize}\n\\item Inner numbat\n\\end{itemize}\n\\end{itemize}\n\\end{document}\n');
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-typeset]').click()`);
-  // the middle of the first character of word `w` in the view
   const at = (w) => p.until(`(() => { const k = document.createTreeWalker(document.querySelector('#typeset-body'), NodeFilter.SHOW_TEXT); for (let n; n = k.nextNode();) { const i = n.data.indexOf(${J(w)}), r = document.createRange(); if (i < 0) continue; r.setStart(n, i); r.setEnd(n, i + 1); const q = r.getBoundingClientRect(); if (q.width) return [q.x + q.width / 2, q.y + q.height / 2]; } return null; })()`, 120000);
   const words = ['Plain', 'wombat', 'numbat'], xs = [];
   for (const w of words) xs.push((await at(w))?.[0]);
@@ -337,8 +302,6 @@ export async function tslist(p, sc) {
   return res;
 }
 
-/** `deletemenu`: Delete in a file's context menu asks like the row's button does: the file stays and the row shows
- * "delete?", a second click deletes. Pins the menu removing the file at once. */
 export async function deletemenu(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   await started(p);
@@ -359,8 +322,6 @@ export async function deletemenu(p, sc) {
   return res;
 }
 
-/** `typeundo`: in the Typeset view a click on `word` of hello.tex and a key types it; Ctrl+Z there undoes it in the
- * source, Ctrl+Shift+Z redoes it, and the next key still types (the caret follows the undo). */
 export async function typeundo(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   await example(p, 'hello.tex');
@@ -390,32 +351,24 @@ export async function typeundo(p, sc) {
   return res;
 }
 
-/** `catcomplete`: the editor's completion and command colors follow the catcodes at the caret (user 2026-11-21 13:16).
- * In a document's body `\(\sum_` names nothing (`_` a subscript): no list opens, and `\sum` lists no name a body cannot
- * type (`\c__socket_…/…`); under `\ExplSyntaxOn` `\c__` lists expl3 names. The colors: `\l_tmpa_tl` in the body is
- * `\l` alone, under `\ExplSyntaxOn` one name. */
 export async function catcomplete(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const fail = (m) => res.fails.push(m);
   if (!await started(p) || !await example(p, 'hello.tex')) { fail('the playground did not start'); return res; }
   const T = '\\documentclass{article}\n\\begin{document}\nBody \\l_tmpa_tl here.\n\n\\ExplSyntaxOn\n\\tl_set:Nn \\l_tmpa_tl {x}\n\\ExplSyntaxOff\nEnd.\n\\end{document}\n';
   await p.eval(`(() => { const v = document.querySelector('.cm-content'); v.focus(); })()`);
-  // the whole text replaced as a person would: select all, type it
   await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
   await p.s('Input.dispatchKeyEvent', { type: 'keyUp', key: 'a', code: 'KeyA', windowsVirtualKeyCode: 65, modifiers: 2 });
   await p.s('Input.insertText', { text: T });
-  // the run of this text, its letter table with it
   await p.until(`satexHealth().shown === satexHealth().version && !satexHealth().busy`, 120000);
   await sleep(1500);
   const list = () => p.eval(`[...document.querySelectorAll('.cm-tooltip-autocomplete li')].map((l) => l.querySelector('.cm-completionLabel')?.textContent ?? l.textContent)`);
   const typeAt = async (needle, text) => {
-    // the caret right after `needle`, then the keys
     const at = await p.eval(`(() => { const t = satexHealth().text; return t.indexOf(${J(needle)}) + ${J(needle)}.length; })()`);
     await p.eval(`satexEditorSelect(${at})`);
     for (const ch of text) { await p.s('Input.insertText', { text: ch }); await sleep(120); }
     await sleep(900);
   };
-  // body: a new line before `End.`, `\(\sum` then `_`
   await typeAt('ExplSyntaxOff\n', '\\(\\sum');
   const sum = await list();
   res.info.sum = sum.slice(0, 8);
@@ -430,7 +383,6 @@ export async function catcomplete(p, sc) {
   if (sub.length) fail(`after \`\\sum_\` a list opened: ${J(sub.slice(0, 5))}`);
   await p.shot(`${sc.name}-sub.png`);
   await p.key('Escape');
-  // expl3: a new line after `\ExplSyntaxOn`, `\c__`
   await typeAt('\\ExplSyntaxOn\n', '\\c__');
   const expl = await list();
   res.info.expl = expl.slice(0, 5);
@@ -438,10 +390,7 @@ export async function catcomplete(p, sc) {
   if (expl.some((l) => l.includes('/'))) fail('a name with `/` listed under \\ExplSyntaxOn');
   await p.shot(`${sc.name}-expl.png`);
   await p.key('Escape');
-  // the colors: the command tokens of each line
   res.info.letters = await p.eval(`satexLetters()`);
-  // the colors: each line's text with the command-colored characters upper-cased in a mask (a finding's underline
-  // splits a token's DOM spans, so characters, not spans, are compared)
   res.info.masks = await p.eval(`[...document.querySelectorAll('.cm-line')].map((l) => { let m = ''; const w = document.createTreeWalker(l, NodeFilter.SHOW_TEXT); for (let t = w.nextNode(); t; t = w.nextNode()) m += t.parentElement.closest('.tok-cmd') ? t.data.replace(/./g, 'C') : t.data.replace(/./g, '.'); return [l.textContent, m]; })`);
   const colored = (needle, nth) => { const rows = res.info.masks.filter(([t]) => t.includes(needle)), r = rows[nth]; if (!r) return null; const i = r[0].indexOf(needle); return r[1].slice(i, i + needle.length); };
   if (colored('\\l_tmpa_tl', 0) !== 'CC........') fail(`body \\l_tmpa_tl colored ${colored('\\l_tmpa_tl', 0)} (want only \\l)`);
@@ -449,9 +398,6 @@ export async function catcomplete(p, sc) {
   return res;
 }
 
-/** `hoversteady`: the pointer rests on a finding's word of `line` (from 1, `word`) while a run goes on (a comment line
- * added at the end starts it): the card shows from the last run and is asked again when the run ends. It never hides
- * and is written again only when its text changes. It offers Ignore here and Ignore in project. */
 export async function hoversteady(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const fail = (m) => res.fails.push(m);
@@ -460,7 +406,6 @@ export async function hoversteady(p, sc) {
   await quiet();
   const word = `(() => { const l = document.querySelectorAll('.cm-line')[${sc.line - 1}]; const w = l && document.createTreeWalker(l, NodeFilter.SHOW_TEXT); let n; while (w && (n = w.nextNode())) { const i = n.textContent.indexOf(${J(sc.word)}); if (i >= 0) { const r = document.createRange(); r.setStart(n, i + 1); r.setEnd(n, i + 2); const b = r.getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; } } return null; })()`;
   const card = `[...document.querySelectorAll('.tip-card')].find((t) => !t.hidden && t.querySelector('.tip-lint'))`;
-  // every write of the card once it shows: the same text written again (a redraw) or the card hidden is a flicker
   await p.eval(`(() => { self.__hs = { writes: 0, same: 0, hidden: 0, shown: 0, text: '' };
     const watch = (el) => new MutationObserver((ms) => { const s = self.__hs; if (!s.on) return; if (ms.some((m) => m.type === 'attributes') && el.hidden) s.hidden++;
       if (ms.some((m) => m.type === 'childList')) { s.writes++; if (el.textContent === s.text) s.same++; s.text = el.textContent; } })
@@ -493,9 +438,6 @@ export async function hoversteady(p, sc) {
   return res;
 }
 
-/** `mathwrap`: `\sum` typed in a paragraph and taken from the list is set in math, `\(\sum\)` with the caret inside, from
- * the server's item (`data.wrap`); `_i` lands in the formula and the PDF builds without `Missing $ inserted`. Typed in a
- * formula it stays `\sum`. */
 export async function mathwrap(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const fail = (m) => res.fails.push(m);
@@ -508,7 +450,6 @@ export async function mathwrap(p, sc) {
     const at = await p.eval(`(() => { const t = satexHealth().text; return t.indexOf(${J(needle)}) + ${J(needle)}.length; })()`);
     await p.eval(`(document.querySelector('.cm-content').focus(), satexEditorSelect(${at}))`);
     for (const ch of '\\sum') { await p.s('Input.insertText', { text: ch }); await sleep(120); }
-    // the server's answer for this place, once its run has ended
     await quiet();
     await p.until(`[...document.querySelectorAll('.cm-tooltip-autocomplete li')].some((l) => /^sum/.test(l.textContent))`, 10000);
     await p.shot(`${sc.name}-${keys}-list.png`);
@@ -534,8 +475,6 @@ export async function mathwrap(p, sc) {
   return res;
 }
 
-/** `busylist`: a reference's list asked for while a run is busy, with kept labels none of which fits the letter typed, opens
- * once the server answers. Pins: the question a retry asks was itself answered from the kept list, and the list stayed shut. */
 export async function busylist(p, sc) {
   const fails = [], view = `document.querySelector('#play-editor .cm-editor').satexView`;
   await p.until(`!!document.querySelector('[data-example="thesis.tex"]')`, 30000);
@@ -556,17 +495,13 @@ export async function busylist(p, sc) {
   return { name: sc.name, fails, perf: [], info: {} };
 }
 
-/** `overtaken`: a panel opened while the text still changes lists its names all the same. Pins: the worker drops a question
- * a newer text overtakes, and the caches dialog and the library took that for "no names" until the next run. */
 export async function overtaken(p, sc) {
   const fails = [], view = `document.querySelector('#play-editor .cm-editor').satexView`;
   await p.until(`satexHealth().example && satexHealth().text?.length > 5`, 30000);
   await p.drv.until({ findingsCurrent: true }, 60000);
-  // the worker's replies, the dropped ones counted
   await p.eval(`(() => { self.__dropped = 0; const post = Worker.prototype.postMessage, heard = new WeakSet(); Worker.prototype.postMessage = function (m, ...r) {
     if (!heard.has(this)) { heard.add(this); this.addEventListener('message', (e) => { self.__dropped += (e.data.out ?? []).filter((x) => x.dropped).length; }); } return post.call(this, m, ...r); }; })()`);
   for (const [open, dialog, search, list] of [['cache-open', 'cache-filter', 'cache-filter', '#cache-list .cache-hit'], ['lib-open', 'play-library', 'lib-search', '#lib-list .cs-ref']]) {
-    // the questions go out while the worker is on a run, and a second text follows them before it ends
     const type = (c) => p.eval(`(() => { const v = ${view}, e = v.state.doc.toString().indexOf('\\\\end{document}'); v.dispatch({ changes: { from: e, insert: ${JSON.stringify(c)} } }); })()`);
     await type('Quokka ');
     if (!await p.until('!!satexHealth().running', 5000)) fails.push(`${open}: no run was busy`);

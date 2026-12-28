@@ -4,7 +4,7 @@ use super::*;
 use crate::analysis::facts::Code;
 
 impl<'a> Machine<'a> {
-    /// tex.web §§ 222-240: INITEX zeroes every parameter, glue and token list, then sets a few.
+    /// tex.web §§ 222-240.
     pub(super) fn install_parameters(&mut self) {
         use crate::engine::builtins::Primitive as P;
         use crate::engine::value::Value;
@@ -24,8 +24,6 @@ impl<'a> Machine<'a> {
                             .unwrap_or(0),
                     )
                 }
-                // tex.web § 215: the main vertical list also starts with
-                // `\prevdepth` at `ignore_depth`.
                 Meaning::Primitive(P::DimenParameter) => {
                     let name = self.out.interner.name(sym);
                     Value::Dimen(match crate::engine::builtins::owned(name) {
@@ -33,7 +31,6 @@ impl<'a> Machine<'a> {
                         _ => crate::engine::builtins::initial(name, engine).unwrap_or(0),
                     })
                 }
-                // LuaTeX manual, "Catcode tables": table 0 until one is selected.
                 Meaning::Primitive(P::Lua(crate::engine::builtins::LuaOp::SelectCatcodes)) => Value::Int(0),
                 Meaning::Primitive(P::GlueParameter { mu: false }) => Value::Glue(Default::default()),
                 Meaning::Primitive(P::GlueParameter { mu: true }) => Value::MuGlue(Default::default()),
@@ -56,8 +53,8 @@ impl<'a> Machine<'a> {
             self.env.set_value(sym, crate::engine::value::Value::Int(value), true);
         }
         self.set_engine(crate::engine::scan::MAG_SET, crate::engine::value::Value::Int(0), true);
-        // The page builder's marks, as a page thrown out leaves them (`clear_engine`): else a package keyed on one
-        // is read again only because the class before it threw out an empty page.
+        // As a thrown-out page leaves them, or a package keyed on a mark is read again because the
+        // class before it threw out an empty page.
         for mark in ["page.built", "page.rule", "page.wait", "page.mark", "page.inserts"] {
             self.set_engine(mark, crate::engine::value::Value::Int(0), true);
         }
@@ -68,10 +65,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// LuaTeX's INITEX knows TeX's primitives and `\directlua`; the files of a format enable the rest (LuaTeX manual,
-    /// "tex.enableprimitives"). Known from the start, latex.ltx enabled none, and the names luatexconfig.tex takes away
-    /// after its use of them, `\outputmode` one, stayed away. Values stay with the names. With `lua.run`
-    /// off nothing would enable them.
+    /// LuaTeX's INITEX knows only TeX's primitives and `\directlua`; a format enables the rest
+    /// (LuaTeX manual, "tex.enableprimitives").
     fn hide_luatex_primitives(&mut self) {
         use crate::engine::builtins::{luatex_set, primitive_names};
         let names = primitive_names(self.out.plugins.engine).keys();
@@ -83,10 +78,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// tex.web § 241: `\year`, `\month`, `\day` and `\time` are set from the clock, which
-    /// `\today` prints. `clock: unknown` leaves them unknown: a document may not rely on the
-    /// date it is compiled at. Installed again once the format is in place: the kernel's clock
-    /// reads are the kernel's, the document's first read is its own.
+    /// tex.web § 241. Installed again after the format, so the document's first clock read is its
+    /// own.
     pub(in crate::analysis) fn install_clock(&mut self) {
         let clock = self.cfg.clock.resolve();
         self.clock = clock;
@@ -96,7 +89,6 @@ impl<'a> Machine<'a> {
             let sym = self.intern(name);
             self.env.set_value(sym, value, true);
         }
-        // pdfTeX manual: `\pdfcreationdate` is `D:YYYYMMDDHHmmSS` followed by `Z` or `±HH'mm'`.
         let span = Span { file: self.out.main_file, ..Span::default() };
         let date = match clock {
             Some(at) => self.text_tokens(&pdf_date(at), span),
@@ -111,9 +103,7 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The parameters of an engine input's text ([`AMBIENT`]): each character's code, and the
-    /// text's length and spaces. Installed once the format is in place, as the kernel cache is
-    /// keyed on the names made before it ([`Machine::kernel_keys`]).
+    /// Installed after the format, as the kernel cache is keyed on the names made before it.
     pub(in crate::analysis) fn install_ambient(&mut self) {
         for name in AMBIENT {
             let sym = self.intern(name);
@@ -138,11 +128,8 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The text of the engine input `name` ([`AMBIENT`]) at `span`, the meaning of a name no
-    /// document spells. A recorded load tags each character with its place in the text
-    /// ([`Span::TAG`]): a character is a parameter, read where the load looks at it
-    /// ([`Machine::ambient_read`]) and filled in where it only stores it. Elsewhere the whole
-    /// text is read.
+    /// A recorded load tags each character with its place, so it is a parameter and only a load
+    /// that looks at it depends on it.
     pub(crate) fn ambient_text(&mut self, name: &str, span: Span) -> Option<Vec<Token>> {
         let sym = self.intern(name);
         let source = AMBIENT.iter().position(|n| *n == name);
@@ -162,21 +149,17 @@ impl<'a> Machine<'a> {
         Some(text.iter().map(|t| Token::new(t.tok, span)).collect())
     }
 
-    /// The parameter the shape of the ambient text `name` stands for.
     fn ambient_shape(&mut self, name: &str) -> Sym {
         self.intern(&format!("{name} shape"))
     }
 
-    /// The parameter an ambient character's `tag` stands for: its code.
     pub(crate) fn ambient_leaf(&mut self, tag: u32) -> Sym {
         let i = tag as usize % AMBIENT_SPAN;
         self.intern(&format!("{} {i}", ambient_name(tag)))
     }
 
-    /// An ambient character `t` is read. Moved along (a macro argument, a `\def` body, no
-    /// delimiter of its category to meet), it depends only on the text's shape: its length and
-    /// its spaces. Anything else looks at it. A call recorded around it keeps no effect: a replay
-    /// would put another call's characters.
+    /// A macro argument or `\def` body without a delimiter of its category depends only on the
+    /// text's length and spaces. A call recorded around any other read keeps no effect.
     pub(super) fn ambient_read(&mut self, t: Token) {
         let Some(tag) = t.span.tag() else { return };
         self.leak_call_recs();
@@ -191,7 +174,6 @@ impl<'a> Machine<'a> {
         self.env.note_read(leaf, crate::engine::env::ReadKind::Value);
     }
 
-    /// Something looks at `tokens` as a whole: each ambient character among them is read.
     pub(crate) fn ambient_pin(&mut self, tokens: &[Vec<Token>]) {
         for tag in tokens.iter().flatten().filter_map(|t| t.span.tag()) {
             let leaf = self.ambient_leaf(tag);
@@ -199,8 +181,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// The holes the ambient characters of `name`'s text make ([`Machine::keep_holes`]): an
-    /// engine input's whole text is one hole of any length, else one hole per character.
     pub(crate) fn ambient_holes(&mut self, name: Sym) -> Vec<crate::engine::env::Hole> {
         use crate::engine::env::{Expr, Hole, Src};
         let Some(m) = self.env.peek(name.0).and_then(|b| b.meaning.as_macro()) else { return Vec::new() };
@@ -227,42 +207,33 @@ impl<'a> Machine<'a> {
         holes
     }
 
-    /// The name whose text an expandable primitive of meaning `meaning` prints, if it
-    /// prints an engine input ([`Machine::ambient_text`]).
     pub(super) fn ambient_source(&mut self, meaning: &Meaning) -> Option<Sym> {
         use crate::engine::builtins::{Convert, TextOf};
         let name = match meaning.prim()? {
             Primitive::Text(TextOf::JobName) => JOB_NAME,
-            // an older XeTeX's date is no copy of the input ([`Machine::creation_date`])
             Primitive::Convert(Convert::CreationDate) if !self.date_overreads() => CREATION_DATE,
             _ => return None,
         };
         Some(self.intern(name))
     }
 
-    /// Whether the token being expanded stands in the body of the `\edef` being defined,
-    /// not in a scan inside it.
     pub(super) fn own_edef_body(&self) -> bool {
         self.def_body_depth == Some(self.edef_depth)
             && self.copy_target.is_some_and(|(_, depth)| depth == self.edef_depth)
     }
 
-    /// A read of the parameter `sym`. A clock read is noted ([`Machine::clock_read`]): a package
-    /// cache keys it on the value, so a segment that read one date replays only at that date.
+    /// A package cache keys a clock read on the value.
     pub(crate) fn note_clock(&mut self, sym: Sym, span: Span) {
         if CLOCK.iter().any(|(n, ..)| *n == self.out.interner.name(sym)) {
             self.clock_read(span);
         }
     }
 
-    /// The clock was read: the document is analyzed as compiled now (or at the configured date),
-    /// which [`Machine::say_clock`] says once.
     pub(crate) fn clock_read(&mut self, span: Span) {
         self.clock_read_at.get_or_insert(span);
     }
 
-    /// The clock assumption, said once where the run ends, not while a kernel or package cache
-    /// is built: those diagnostics are kept and replayed.
+    /// Not during a kernel or package build, whose diagnostics are replayed.
     pub(super) fn say_clock(&mut self) {
         let Some(span) = self.clock_read_at.take() else { return };
         let at = match self.cfg.clock {
@@ -279,15 +250,13 @@ impl<'a> Machine<'a> {
         );
     }
 
-    /// `\pdfcreationdate`: the date the job started at ([`Machine::install_clock`]). Assignments
-    /// to `\year` and its like do not move it (pdfTeX manual).
+    /// pdfTeX manual: assignments to `\year` and the like do not move it.
     pub(crate) fn creation_date(&mut self, span: Span) -> Vec<Token> {
         self.clock_read(span);
         let mut text = match self.ambient_text(CREATION_DATE, span) {
             Some(text) => text,
             None => self.unknown_pdf_date(span),
         };
-        // an older XeTeX's date runs on into the string pool: printed characters, perhaps none
         if self.date_overreads() {
             let printed = crate::engine::tex::TextClass::PRINTED;
             text.push(self.unknown_text(Unk::Class(printed, false, None, &[]), span));
@@ -295,26 +264,20 @@ impl<'a> Machine<'a> {
         text
     }
 
-    /// Whether `\creationdate` prints more than the date ([`Machine::xetex_date_overreads`]).
     pub(super) fn date_overreads(&mut self) -> bool {
         self.out.plugins.engine.includes(&crate::engine::engines::XETEX) && self.xetex_date_overreads()
     }
 
-    /// When the file on disk at `path` was last written, kept with the caches as what the run read of the
-    /// file. None where no time is known (a file under edit).
     pub(crate) fn file_time(&mut self, path: &std::path::Path) -> Option<time::OffsetDateTime> {
         self.note_dated(&path.display().to_string());
         crate::project::overlay::dated(path)
     }
 
-    /// `\pdffilemoddate` of that file: its time in the zone the job runs in.
     pub(crate) fn file_date(&mut self, path: &std::path::Path) -> Option<String> {
         let at = self.file_time(path)?;
         Some(pdf_date(self.clock.map_or(at, |c| at.to_offset(c.offset()))))
     }
 
-    /// A date of the form `\pdfcreationdate` gives, its digits unknown:
-    /// fourteen digits, then one of the three zone forms.
     pub(crate) fn unknown_pdf_date(&mut self, span: Span) -> Vec<Token> {
         let unknown_digits = |n: usize| -> Vec<Token> {
             vec![Token::new(Tok::Chr(crate::engine::tex::UNKNOWN_DIGIT, Catcode::Other), span); n]
@@ -334,11 +297,8 @@ impl<'a> Machine<'a> {
         out
     }
 
-    /// What the output target decides before the document is read: `\pdfoutput`, which every
-    /// `\ifpdf` and driver test builds on.
     pub(super) fn install_output(&mut self) {
         let output = self.out.plugins.output;
-        // INITEX starts at 0. A format's files, or the settings here, ask for PDF.
         let format = self.out.plugins.kernel != crate::plugins::Kernel::None;
         let value = crate::engine::value::Value::Int(if format { output.pdfoutput() } else { 0 });
         for name in ["pdfoutput", "outputmode"] {
@@ -349,10 +309,6 @@ impl<'a> Machine<'a> {
         }
     }
 
-    /// Installs the kernel, from its cache or by reading it. `built`: the run before built and
-    /// stored the kernel. Returns whether this one did: its names then hold the build's, which the
-    /// A file found in the project's folder where every other project finds another of that name: a project may lie in
-    /// a TeX tree (a package opened where it is installed).
     fn preferred(&self) -> Option<String> {
         let own = |(key, hit): (&(String, LoadKind), &Option<PathBuf>)| {
             let hit = hit.as_ref().filter(|hit| hit.starts_with(&self.base))?;
@@ -362,10 +318,8 @@ impl<'a> Machine<'a> {
         self.resolver.lookups().find_map(own)
     }
 
-    /// cache left out in part ([`Format::compacted`]), so the caller starts over.
     pub(super) fn install_format(&mut self, built: Option<FormatInfo>, document: Option<&Path>) -> bool {
-        // A ConTeXt run never reads a kernel file: its format builds on ConTeXt's own Lua layer,
-        // which satex does not interpret. `none` asks for the same deliberately.
+        // ConTeXt's format builds on its Lua layer, which satex does not interpret.
         let kernel = self.out.plugins.kernel;
         let Some(kernel_file) = kernel.source() else {
             if kernel == crate::plugins::Kernel::Context {
@@ -388,8 +342,8 @@ impl<'a> Machine<'a> {
             .load
             .format
             .then(|| {
-                // A format is dumped from the installation's file: a project's own `plain.tex` is a document, and TeX
-                // never reads it for the format. Only without an installed one (the playground's files) the project's serves.
+                // A format is dumped from the installation's file. A project's own `plain.tex` is a
+                // document; it serves only when none is installed (the playground).
                 let base = self.base.clone();
                 let doc = document.and_then(|d| std::fs::canonicalize(d).ok());
                 let installed = || crate::caches::distribution::tex_file(&self.out.distribution.roots, kernel_file);
@@ -408,8 +362,7 @@ impl<'a> Machine<'a> {
         let engine = self.out.plugins.format_engine();
         let cache_file = |dir: &Path, key| crate::caches::format::cache_file(dir, &source, engine, key, &roots);
 
-        // A missing or stale cache is rebuilt below. It is no finding about the document, only a
-        // notice on stderr. One build at a time, across processes: runs that miss wait and read it.
+        // One build at a time across processes.
         let building;
         let (mut _building, mut _across) = (None, None);
         let mut rebuilt: Option<String> = if cache_dir.is_none() {
@@ -426,7 +379,6 @@ impl<'a> Machine<'a> {
                 let target = cache_file(directory, keys[0]);
                 building = crate::caches::format::building(&target);
                 _building = Some(crate::util::lock(&building));
-                // The background builder takes none: no run waits on it.
                 _across = (!self.cfg.cache.index.background)
                     .then(|| {
                         crate::caches::format::build_lock(
@@ -439,7 +391,6 @@ impl<'a> Machine<'a> {
             }
             match cached {
                 Err(reason) => {
-                    // Said at every verbosity: a rebuild costs minutes, so the run says why.
                     if self.cfg.cache.kernel_build {
                         let name = source.file_name().map_or(String::new(), |n| n.to_string_lossy().into_owned());
                         crate::util::progress::step(&format!("building kernel cache from {name}"), &reason, "10–20 s");
@@ -459,11 +410,9 @@ impl<'a> Machine<'a> {
                         .collect::<HashMap<_, _>>()
                         .into();
                     self.wild = cached.wild().clone();
-                    // What the kernel looked for and found: the run depends on it like on what it read, and the
-                    // kernel's shipped files must ship these too (the playground's bundle).
+                    // The kernel's shipped files must include these too (the playground's bundle).
                     let found = cached.lookups(&roots).filter_map(|(_, _, hit)| hit);
                     self.out.facts.found.extend(found.map(|p| p.display().to_string()));
-                    // The cache carries what the kernel build diagnosed.
                     self.restore_format_diagnostics(&cached);
                     let definers = cached.definers().to_vec();
                     self.lua.dumped = Rc::new(cached.lua().to_vec());
@@ -491,7 +440,6 @@ impl<'a> Machine<'a> {
         }
 
         if !self.cfg.cache.kernel_build {
-            // A cache that turns up later (a fetched bundle) is a change the run's own caches see.
             for file in cache_dir.iter().flat_map(|dir| keys.map(|key| cache_file(dir, key))) {
                 crate::project::overlay::probed(&file);
             }
@@ -502,13 +450,10 @@ impl<'a> Machine<'a> {
             self.run_without_format();
             return false;
         };
-        // What the run looked up before is the document's, not the kernel's.
         let asked: HashSet<(String, LoadKind)> = self.resolver.lookups().map(|(key, _)| key.clone()).collect();
         let plain = CatcodeTable::latex();
-        // The kernel is read under the table it hands on (see below).
         *self.catcodes = plain.clone();
         self.catcodes.at_letter(true);
-        // The installation's own file for this engine's format reads the kernel. A bundle may lack it.
         let driver = (kernel.driver(self.out.plugins.engine))
             .and_then(|name| crate::caches::distribution::tex_file(&self.out.distribution.roots, name))
             .and_then(|path| {
@@ -523,25 +468,21 @@ impl<'a> Machine<'a> {
         let (first, opening) = driver.as_ref().map_or((&source_name, &text), |(path, text)| (path, text));
         let id = self.register_file(first.clone(), LoadKind::Input);
         self.input.push(Frame::file(Mouth::file(opening, id)));
-        // The kernel runs under its own configuration, the one its cache is keyed by. The preloaded
-        // format below is the document's again.
+        // The kernel runs under its own configuration, the one its cache is keyed by.
         let cfg = self.cfg.as_ref().clone().kernel(self.checks_lookups());
         self.out.plugins.take_asked();
         let limits = std::mem::replace(&mut self.limits, cfg.limits.clone());
         let own = (limits, std::mem::replace(&mut self.cfg, std::borrow::Cow::Owned(cfg)));
-        // Its clock too: a document's own is installed over it (an unknown one makes thousands of names).
         self.install_clock();
-        // A format is dumped by a job of its own, named after the program (tex.web § 1337), not
-        // by the document: `hyphen.cfg` asks for `babel-\jobname.cfg`.
+        // A format is dumped by a job named after the program (tex.web § 1337): `hyphen.cfg` asks
+        // for `babel-\jobname.cfg`.
         let job = self.text_tokens(self.out.plugins.engine.program(), Span::default());
         let (job, name) = (self.make_macro(Default::default(), job), self.intern(JOB_NAME));
         self.env.set(name, Binding { global: true, ..Binding::builtin(job) }, true);
         self.budget = Some(self.cfg.limits.format_steps);
         let lines = text.lines().count() as u32;
-        // The kernel's own frame stands on the driver's.
         self.format_progress = Some(self.input.len() - usize::from(driver.is_none()));
         let job_lists = self.lists_state();
-        // The kernel's graph and call graphs are dropped below, cached or not: build only the vertices.
         self.building_kernel = true;
         self.record_nothing(true);
         self.run();
@@ -549,26 +490,21 @@ impl<'a> Machine<'a> {
         self.record_nothing(false);
         (self.limits, self.cfg) = own;
         let read = self.out.plugins.take_asked();
-        // A cut-short kernel leaves its files open: the format ends at the cut, and the document never
-        // reads the rest of latex.ltx as its own text.
+        // The format ends at a cut, or the document would read the rest of latex.ltx as its own
+        // text.
         while self.input.len() > below {
             self.pop_frame();
         }
-        // tex.web § 1335: `\dump` ended the format's job, not the document's.
         let dumped = std::mem::take(&mut self.job_ended);
         let kernel_steps = self.out.steps;
         self.budget = None;
-        // The kernel build has a clock of its own; the document's starts after it.
         self.started = std::time::Instant::now();
         self.format_progress = None;
 
-        // Paths that end the job halt too (`end_with_the_job`): a dumped format is whole.
         let truncated = self.out.exhausted || self.halted && !dumped;
-        // Stopped by anything but its own step budget (a newer text, time, memory): no job without
-        // a loaded format (tex.web § 1337 `final_end`), else the document finds kernel names undefined.
+        // Without a loaded format (tex.web § 1337) the document would find kernel names undefined.
         let stopped = truncated && kernel_steps < self.cfg.limits.format_steps;
-        // A format that reached `\dump` was read to its end, also when it is a driver (`amstex.ini`) whose own lines
-        // define nothing and only `\input` the files that do.
+        // A driver (`amstex.ini`) defines nothing itself but is read to its `\dump`.
         let reached = match dumped {
             true => lines,
             false => {
@@ -583,9 +519,6 @@ impl<'a> Machine<'a> {
                     .unwrap_or(0)
             }
         };
-        // latex.ltx's own loops set the codes it dumps: `^^@` 15, `^^L` and 1-31 active on
-        // pdfTeX, the bytes 128-255 too, which utf8.def reads characters from. `load-unicode-data.tex`
-        // sets the letters of an engine that reads Unicode: what differs from the table's own is few.
         let kernel = self.catcodes.diff(&plain);
         *self.catcodes = self.format_catcodes(&kernel);
         let preload_truncated = self.run_preload();
@@ -595,7 +528,7 @@ impl<'a> Machine<'a> {
                 seen.insert(def.name, def.span);
             }
             self.out.kernel_sites = seen.clone().into();
-            // By name: a map's order follows the order of the definitions, which is no part of the kernel.
+            // Sorted by name, since map order follows definition order.
             let mut sites: Vec<_> = seen.into_iter().map(|(sym, at)| (sym.0, at.file, at.line, at.col)).collect();
             sites.sort_unstable();
             sites
@@ -646,14 +579,13 @@ will look undefined",
                 ),
             );
         }
-        // A kernel read only partly is not kept: a later run, perhaps of a
-        // build that reads it to the end, would install it as the format.
+        // A later run, maybe of a build that reads all of it, would install a partial kernel as the
+        // format.
         let complete = format.complete();
         self.out.format = Some(format);
         self.pinned.clear();
-        // A format carries no open files or streams (tex.web § 1299): the run
-        // that built it goes on as one that loads it, else cold and warm
-        // runs key their package caches apart.
+        // A format carries no open files or streams (tex.web § 1299), so the building run drops
+        // them too, or cold and warm runs key package caches apart.
         self.streams = Rc::default();
         self.outputs = Rc::default();
         self.pending = Rc::default();
@@ -661,25 +593,21 @@ will look undefined",
         self.carried.stream_read = None;
         self.stream_files.clear();
         self.section = None;
-        // Nor lists: the job starts on the empty page a loaded format starts on.
         self.set_lists_state(job_lists);
-        // The kernel stops at `\dump` inside its own `\input` call: leaving
-        // it set would date `\everyjob`'s messages to latex.ltx.
+        // The kernel stops at `\dump` inside its own `\input` call. Left set, that call would date
+        // `\everyjob`'s messages to latex.ltx.
         self.file_call = None;
         self.file_calls.clear();
 
-        // LuaTeX dumps no Lua state: a job starts fresh, and `\everyjob` reruns `ltluatex`, luaotfload
-        // and expl3's Lua (LuaTeX manual, "Lua general"). So the cache loses nothing.
+        // LuaTeX dumps no Lua state and `\everyjob` reruns it (LuaTeX manual, "Lua general"), so
+        // the cache loses nothing.
         crate::plugins::lua::fresh(self);
-        // A kernel the stack cut is this build's, not the kernel's.
         let cacheable = self.cfg.cache.enabled
             && !(truncated || preload_truncated || self.stack_cut || self.kernel_lacks)
             && complete;
-        // Every file the kernel read, in order, minus the document: installing the cache hands out the
-        // same file numbers its spans carry.
+        // Installing the cache must hand out the same file numbers its spans carry.
         let files: Vec<(String, LoadKind)> =
             self.out.files.iter().skip(1).map(|file| (file.path.clone(), file.kind)).collect();
-        // a file that changed while the run read it: what the run built is no cache of either text
         let still = |f: &(String, LoadKind)| self.read_marks.get(&f.0).is_none_or(|then| then.stands(Path::new(&f.0)));
         let cacheable = cacheable && files.iter().all(still);
         let typed = self.typed_syms();
@@ -699,14 +627,11 @@ will look undefined",
                     .with_asked(read.clone())
                     .with_lookups(self.resolver.lookups().filter(|(key, _)| !asked.contains(*key)), &roots)
             });
-        // What the kernel looked for and found, as a cached kernel has it ([`Format::lookups`]).
         let found: Vec<String> = (self.resolver.lookups())
             .filter(|(key, _)| !asked.contains(*key))
             .filter_map(|(_, hit)| Some(hit.as_ref()?.display().to_string()))
             .collect();
         self.out.facts.found.extend(found);
-        // A kernel that read a file outside the TeX trees, or asked for a setting that is not the
-        // default here, is this project's own.
         let own = captured.as_ref().and_then(|c| match c.foreign().map(str::to_string).or_else(|| self.preferred()) {
             Some(file) => Some(format!("it read {file}, which other projects do not find")),
             None => self.unusual(&read).map(|name| format!("it was read under another {name}")),
@@ -718,9 +643,7 @@ will look undefined",
         if let (Some(format), Some(dir)) = (&mut self.out.format, &cache_dir) {
             format.cache = Some(cache_file(dir, preload_key).display().to_string());
         }
-        // A run that built the kernel starts over from its cache, and one that keeps none goes on from
-        // the captured format. A cache never changes an answer: cold, warm and uncached runs start the
-        // document from the same state.
+        // Cold, warm and uncached runs must start the document from the same state.
         if let Some(captured) = captured {
             if let (true, true, Some(directory)) = (cacheable, built.is_none(), &cache_dir)
                 && let Some(small) = captured.compacted(named)
@@ -737,7 +660,6 @@ will look undefined",
             self.start_calls(captured.calls());
             captured.install(&mut self.out.interner, &mut self.env);
             self.typed_syms = self.out.interner.typed.clone();
-            // the installed bindings name no vertex of the kernel's graph
             self.out.graph = self.out.graph.cleared();
         } else {
             self.start_calls(crate::analysis::graph::Calls::of(self.env.macros()).into());
@@ -757,12 +679,9 @@ will look undefined",
         false
     }
 
-    /// The keys a kernel cache is stored under, beside its source and engine: the shared one, or
-    /// this project's own for a kernel that read a file outside the TeX trees. Both hold the
-    /// configuration it was read under and the names made before it (a [`Sym`] must keep its name
-    /// across the install). A stock kernel's shared key leaves out what only a document reads
-    /// ([`crate::project::config::Config::kernel`]). A preloaded format keys both, so a document
-    /// starting from its own format never shares a cache with the stock kernel.
+    /// Holds the configuration and the names made before the kernel (a [`Sym`] keeps its name
+    /// across the install). A preloaded format keys both, so it shares no cache with the stock
+    /// kernel.
     pub(super) fn kernel_keys(&self) -> [u64; 2] {
         use crate::caches::format::digest;
         let roots = self.cache_roots();
@@ -785,8 +704,6 @@ will look undefined",
         [shared, own ^ digest(self.base.display().to_string().as_bytes()).rotate_left(1)]
     }
 
-    /// A setting of `analysis`, by name. The kernel build runs under the defaults but for the ones
-    /// it asks for, which its cache names ([`Machine::unusual`]).
     #[inline]
     pub(crate) fn assumes<T>(&self, name: &'static str, of: fn(&crate::project::config::AnalysisConfig) -> T) -> T {
         if self.building_kernel {
@@ -796,8 +713,6 @@ will look undefined",
         of(&self.cfg.analysis)
     }
 
-    /// The first of the settings `asked` that is not the default here. A kernel whose build asked
-    /// for none is this run's too.
     fn unusual<'n>(&self, asked: &'n [String]) -> Option<&'n str> {
         let of = |c: &crate::project::config::AnalysisConfig| serde_json::to_value(c).unwrap_or_default();
         let (here, default) = (of(&self.base_cfg.analysis), of(&Default::default()));
@@ -808,25 +723,20 @@ will look undefined",
         asked.iter().map(String::as_str).find(|name| !usual(name))
     }
 
-    /// The call graphs as a format hands them to the document: nothing ran yet.
     fn start_calls(&mut self, calls: Rc<crate::analysis::graph::Calls>) {
         (self.out.calls, self.out.observed) = (CallGraph::over(calls).into(), Default::default());
         self.out.graph.callees_forgotten();
     }
 
-    /// Whether a kernel cache says all its build looked up: LuaTeX's own file searches are not among it.
     fn checks_lookups(&self) -> bool {
         self.out.plugins.engine.props().lua.is_none()
     }
 
-    /// The kernel cache this run may install and the key it has: one whose every file lookup
-    /// finds here what it found where the kernel was read.
     pub(super) fn load_format(&mut self, dir: &Path, source: &Path, keys: [u64; 2]) -> Result<(Format, u64), String> {
         let (roots, base) = (self.cache_roots(), self.base.clone());
         let mut miss = None;
         for key in keys {
             let loaded = Format::load(dir, source, self.out.plugins.format_engine(), key, &roots);
-            // The project's own is keyed by every setting.
             let asked = loaded.as_ref().ok().filter(|_| key == keys[0]).and_then(|f| self.unusual(f.asked()));
             if let Some(name) = asked {
                 miss = Some(format!("the cached kernel was read under another {name}"));
@@ -849,12 +759,6 @@ will look undefined",
         Err(miss.unwrap_or_default())
     }
 
-    /// Interprets the preamble a project dumps into its own format (a `.fmt` built by
-    /// `mylatexformat`), so its definitions are in place before the document is read. Returns
-    /// whether it was cut short, leaving the format incomplete.
-    /// The document that loads the package or class `named`, read from `path` (`load.alone`):
-    /// what the file expects first, a package under a class, then an empty body. `None` where the
-    /// setting is empty or the name finds no such file.
     pub(super) fn document_around(&mut self, named: &Path, path: &Path, kind: LoadKind) -> Option<String> {
         let class = self.cfg.load.alone.clone();
         let name = named.file_stem().filter(|_| kind.is_package() || kind == LoadKind::Class)?.to_str()?.to_string();
@@ -874,11 +778,7 @@ will look undefined",
         Some(text + "\\begin{document}\n\\end{document}\n")
     }
 
-    /// The document around `code` where that is no document of its own (a chapter): what stands before it and after it,
-    /// under the class `load.alone`. LaTeX says which commands belong above `\begin{document}` (`\@preamblecmds`): a file
-    /// that uses one is a part of the preamble. `None` for a document, a file of plain TeX or another format, and one
-    /// that is not named as TeX's text files are. Where the text does not say which files it reads, a run without that
-    /// document does ([`Machine::reads_document`]).
+    /// A file that uses `\@preamblecmds` is part of a preamble.
     pub(super) fn body_around(
         &mut self,
         source: &str,
@@ -933,8 +833,6 @@ will look undefined",
         })
     }
 
-    /// What the file expects loaded first (`load.expect`), as a document writes it: a class by
-    /// `\documentclass` where the file is no document, else `\RequirePackage`.
     pub(super) fn expected(&mut self, kind: LoadKind) -> String {
         let expect = self.cfg.load.expect.clone();
         let base = self.base.clone();
@@ -949,7 +847,6 @@ will look undefined",
         text
     }
 
-    /// [`Machine::expected`], read first.
     pub(super) fn push_expected(&mut self, kind: LoadKind) {
         let text = self.expected(kind);
         if text.is_empty() {
@@ -969,7 +866,7 @@ will look undefined",
         };
         let text = crate::plugins::preload::dumped_part(&text).to_string();
         let id = self.register_file(source.display().to_string(), LoadKind::Input);
-        // A run of its own: the preamble inherits neither the kernel's spent steps nor input-stack leftovers.
+        // The preamble inherits neither the kernel's spent steps nor stack leftovers.
         self.rebase_steps(0);
         (self.out.load_steps, self.out.served_steps) = (0, 0);
         self.halted = false;
@@ -993,8 +890,6 @@ will look undefined",
         crate::caches::format::enabled_cache_dir(&self.cfg)
     }
 
-    /// The table a LaTeX format hands a document. A package or class read as the main file has `@`
-    /// a letter, as `\usepackage` gives it.
     pub(super) fn format_catcodes(&self, kernel: &[(char, u8)]) -> CatcodeTable {
         let mut table = CatcodeTable::latex();
         table.apply(kernel);
@@ -1003,15 +898,12 @@ will look undefined",
         table
     }
 
-    /// A kernel satex does not read may define any name, so none is undefined, and choose any font.
     fn unread_kernel(&mut self) {
         self.wild = Wild::any();
         self.set_engine("font", crate::engine::value::Value::Unknown, true);
     }
 
-    /// A kernel neither cached nor built (`cache.kernel_build` off): the run starts from the engine's
-    /// primitives under the table a format hands on, and every other name may have any meaning, as
-    /// the kernel may have defined it. No name is then undefined, so none is reported so.
+    /// With `cache.kernel_build` off no name is undefined, as the kernel may have defined any.
     fn without_kernel(&mut self, source: &Path, why: String) {
         self.unread_kernel();
         *self.catcodes = self.format_catcodes(&[]);
@@ -1021,8 +913,6 @@ will look undefined",
         self.diagnose(Code::KernelNotCached, Span::default(), message);
     }
 
-    /// No format: the run starts from the engine's primitives, as `initex` does. Only a requested
-    /// format that is not found is reported.
     pub(super) fn run_without_format(&mut self) {
         if self.cfg.load.format {
             self.diagnose(
@@ -1033,24 +923,20 @@ will look undefined",
         }
     }
 
-    /// The kernel is not the user's code, so it contributes meanings but no
-    /// findings.
+    /// The kernel is not the user's code, so it contributes meanings but no findings.
     pub(super) fn forget_facts(&mut self) {
-        // Definitions and uses belong to the kernel, but diagnostics about its reading do not. The
-        // budget restarts for the document.
         self.halted = false;
         self.out.exhausted = false;
         self.rebase_steps(0);
         (self.out.load_steps, self.out.served_steps) = (0, 0);
-        // A cached kernel brings no charged lines: the guard starts as it does there.
         self.guard = LineGuard {
             tally: std::mem::take(&mut self.guard.tally),
             choices: std::mem::take(&mut self.guard.choices),
             ..Default::default()
         };
         self.settle_guard();
-        // Kernel steps are dropped, else a built kernel leaves the document's loops open to the stall
-        // check that a cached kernel closes.
+        // Kernel steps are dropped, or a built kernel leaves the document's loops open to the stall
+        // check that a cached one closes.
         self.region = Region::default();
         self.out.facts.defs.clear();
         self.out.facts.expansions.clear();
@@ -1063,10 +949,8 @@ will look undefined",
         self.site_one_ofs = Default::default();
         self.keep_site_rests();
         self.expansion_sites = Default::default();
-        // These name vertices of the kernel's graph, which is dropped: a cached kernel brings none.
         self.site_writes = Default::default();
         (self.written_lines, self.name_reads, self.key_names) = Default::default();
-        // Its marks count the kernel's steps: the document's start from 0 again.
         self.loop_watch = Default::default();
         self.out.facts.spaces = Default::default();
         self.out.facts.kept_spaces = Default::default();
@@ -1076,8 +960,8 @@ will look undefined",
         self.font_watch = FontWatch::default();
         self.out.facts.conditionals.clear();
         self.cond_sites.clear();
-        // What a kernel build leaves that a cached kernel does not bring: visit counts, summaries,
-        // counters and the typed-name table (kept: a built run forked 50x more than a cached one).
+        // A built kernel must leave what a cached one does, or the runs differ (a built run forked
+        // 50x more).
         self.call_runs = Default::default();
         (self.memos, self.memo_codes, self.memo_seen) = Default::default();
         *self.call_recs = Rc::default();
@@ -1086,22 +970,18 @@ will look undefined",
         self.carried = Carried::default();
         self.unknown_chars.clear();
         (self.source_progress, self.lines_read) = (0, 0);
-        // The counters names are made of, as a cached kernel leaves them.
         (self.digits_made, self.line_seq) = Default::default();
         self.own_files.clear();
         *self.hash_files.get_mut() = Default::default();
         self.last_file = None;
         self.join_commands.clear();
         self.join_hooks.clear();
-        // Bound before any path parts, so every path has them.
         self.typed_syms = None;
         self.typed_syms();
         self.kind_constants = Default::default();
     }
 
-    /// A package read and the same package replayed from its cache must leave the same state. The
-    /// cache carries meanings only, not termination tables or site counts, so both forget those
-    /// here, as the document start does ([`Machine::forget_facts`]).
+    /// A read package and one replayed from cache must leave the same state.
     pub(crate) fn end_cacheable_load(&mut self) {
         self.cacheable_load = None;
         (self.guard.lines, self.guard.forks) = std::mem::take(&mut self.guard.held);
@@ -1111,9 +991,8 @@ will look undefined",
         self.leave_load();
     }
 
-    /// Called before the site table is written without the log (a load ends, a replay brings its
-    /// sites). A site's first field save becomes a save of the whole site, with the rest it had
-    /// then. So a rerun starts from every site as the command found it.
+    /// Called before the site table is written without the log: a rerun starts from every site as
+    /// the command found it.
     pub(crate) fn keep_site_rests(&mut self) {
         let mut heads: LookupMap<(Span, Sym), Vec<usize>> = LookupMap::default();
         let whole = |undo: &mut Vec<Undo>, at: usize, rest: &Site| {
@@ -1142,35 +1021,25 @@ will look undefined",
         self.undo_kept = self.undo.len();
     }
 
-    /// Every site as a first expansion finds it.
     pub(in crate::analysis) fn forget_site_rounds(&mut self) {
         self.keep_site_rests();
         self.expansion_sites.renew(|s| *s = Site::fresh(s.fact()));
     }
 
-    /// What a cacheable load's end leaves alike after a read and a replay, also where a replayed
-    /// segment spans a nested load's end.
     pub(crate) fn leave_load(&mut self) {
         self.drop_call_recs();
         self.forget_settled_calls();
-        // When each definition was last made again stays: a run that rejoins the last one asks it of rows from before.
         let defs_made = std::mem::take(&mut self.scratch.defs_made);
         self.scratch = Scratch { defs_made, ..Scratch::default() };
-        // The last-read places stand in the load's own call (its options), after a read and a replay
-        // alike: a later row is raised at the call either way ([`Machine::raised_at`]).
         (self.project_site, self.project_call, self.typed_at, self.text_site, self.built_name) = Default::default();
         self.forget_site_rounds();
     }
 
-    /// `\count5` and the rest: a register addressed by number keeps its value where a named one
-    /// does, so a group undoes it alike.
     pub fn register_sym(&mut self, kind: crate::engine::tex::RegKind, index: i64) -> Sym {
         self.out.interner.register(REGISTER, kind.as_str(), index)
     }
 
-    /// Where a register name's value lives: `\countdef\x=20` makes `\x` another name for `\count20`
-    /// (tex.web § 1224), and an allocated register satex has no number for a slot its names share. A `\chardef`
-    /// constant and any other unnumbered register keep their value on their own name.
+    /// `\countdef\x=20` makes `\x` another name for `\count20` (tex.web § 1224).
     pub fn storage(&mut self, sym: Sym) -> Sym {
         match self.env.meaning(sym) {
             Meaning::Register(
@@ -1196,7 +1065,6 @@ will look undefined",
     }
 }
 
-/// pdfTeX manual: a date is `D:YYYYMMDDHHmmSS` followed by `Z` or `±HH'mm'`.
 fn pdf_date(at: time::OffsetDateTime) -> String {
     let (h, m, _) = at.offset().as_hms();
     let zone = match (h, m) {

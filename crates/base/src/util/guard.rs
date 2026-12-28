@@ -5,28 +5,21 @@
 use std::cell::RefCell;
 
 thread_local! {
-    /// `Some` inside [`caught`]; the inner value is where a panic began.
     static AT: RefCell<Option<Option<String>>> = const { RefCell::new(None) };
 }
 
-/// A panic [`caught`] contained.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bug {
-    /// The panic's message.
     pub what: String,
-    /// `file:line:col` of the panic.
     pub at: String,
 }
 
 impl Bug {
-    /// The one wording a bug is reported in; `doing` names the work that stopped (`here`, `in rule x`).
     pub fn message(&self, doing: &str) -> String {
         format!("satex hit a bug {doing} and stopped ({} at {}). Please report it", self.what, self.at)
     }
 }
 
-/// A panic inside a guard is its caller's to report, not printed (but with `RUST_BACKTRACE`). [`caught`] installs
-/// this itself. A program with a panic hook of its own that must see every panic calls it first, then sets its own.
 pub fn install() {
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {
@@ -42,19 +35,16 @@ pub fn install() {
     });
 }
 
-/// Whether this thread runs inside [`caught`].
 pub fn guarded() -> bool {
     AT.with_borrow(Option::is_some)
 }
 
-/// `f`, `guarded` or not, or what unwound out of it, and where the panic began.
 pub fn run<T>(guarded: bool, f: impl FnOnce() -> T) -> (std::thread::Result<T>, Option<String>) {
     let outer = AT.replace(guarded.then_some(None));
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f));
     (run, AT.replace(outer).flatten())
 }
 
-/// Goes on with what another thread's [`run`] gave, for the guard around this one.
 pub fn resume(payload: Box<dyn std::any::Any + Send>, at: Option<String>) -> ! {
     if at.is_some() {
         AT.set(Some(at));
@@ -62,8 +52,7 @@ pub fn resume(payload: Box<dyn std::any::Any + Send>, at: Option<String>) -> ! {
     std::panic::resume_unwind(payload)
 }
 
-/// `f`, or the panic that ended it. An unwinding no panic began (`resume_unwind`, as an abandoned
-/// question does) is no bug and goes on. Guards nest: the innermost one around a panic gets it.
+/// An unwinding no panic began (`resume_unwind`) is no bug and passes through.
 pub fn caught<T>(f: impl FnOnce() -> T) -> Result<T, Bug> {
     install();
     crate::util::beat();
@@ -81,7 +70,6 @@ pub fn caught<T>(f: impl FnOnce() -> T) -> Result<T, Bug> {
 mod tests {
     use super::*;
 
-    /// A bug is a value naming its message and place; the work before it and after it is untouched.
     #[test]
     fn a_panic_is_a_bug_with_its_place() {
         let bug = caught(|| -> u8 { panic!("lost {}", 1) }).unwrap_err();
@@ -90,7 +78,6 @@ mod tests {
         assert_eq!(caught(|| 7), Ok(7));
     }
 
-    /// The innermost guard gets the panic, so a rule's bug never ends the command around it.
     #[test]
     fn guards_nest() {
         let outer = caught(|| caught(|| -> u8 { panic!("inner") }).unwrap_err().what);
@@ -105,7 +92,6 @@ mod tests {
         assert!(passed.is_err_and(|payload| payload.is::<Stale>()));
     }
 
-    /// Work a guarded rule hands to the pool is inside the guard, with the place of its panic.
     #[test]
     fn a_bug_in_a_pool_worker_is_contained() {
         let bug = caught(|| crate::util::parallel(2, &[1, 2], |_| -> u8 { panic!("lost") })).unwrap_err();

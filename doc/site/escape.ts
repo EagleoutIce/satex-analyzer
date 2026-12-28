@@ -1,5 +1,3 @@
-// Text as HTML shows it, in an element and in an attribute of either quote: the one function every script of the site and
-// of the editors' webviews writes a document's text with. Loaded before them.
 export {};
 declare global {
   interface Window { satexEsc(s: unknown): string }

@@ -1,12 +1,8 @@
-// Widget models: heading styles, properties, Apply, bibliography, fields, managers, settings. Moved from views.test.mjs; the runner is tests/run.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, load } from './harness.mjs';
 
-/** The site's directory: the fixtures' URLs are relative to it. */
 const SITE = new URL('../', import.meta.url);
-// heading styles: a format read as fields over its tokens, a change rewriting only its field's tokens;
-// the edits land in the level's last call, else in new calls; hand-written text is kept or refused
 test("heading styles", async () => {
   const P = self.satexViews.page, S = self.satexSnapshot;
   const at = (line) => ({ line, character: 0 });
@@ -14,25 +10,19 @@ test("heading styles", async () => {
     switches: { family: [['serif', '\\rmfamily'], ['sans', '\\sffamily'], ['mono', '\\ttfamily']], series: [['normal', '\\mdseries'], ['bold', '\\bfseries']], shape: [['upright', '\\upshape'], ['italic', '\\itshape'], ['small caps', '\\scshape']] },
     sizes: ['\\small', '\\normalsize', '\\large', '\\Large', '\\huge'], align: [['left', '\\filright', '\\raggedright'], ['center', '\\filcenter', '\\centering'], ['right', '\\filleft', '\\raggedleft']],
   };
-  // read: the last of each field wins, \normalfont resets three, unknown tokens set nothing
   assert.deepEqual(P.fmtRead('\\normalfont \\Large \\bfseries ', h), { family: 'serif', series: 'bold', shape: 'upright', size: '\\Large' });
   assert.deepEqual(P.fmtRead('\\sffamily\\rmfamily\\color{red}\\centering\\size@x', h), { family: 'serif', color: 'red', align: 'center' });
   assert.deepEqual(P.fmtRead('\\color[HTML]{FF0000}', h), { color: '[HTML]{FF0000}' });
-  // write: the field's own tokens go, \normalfont and unknown ones stay in place, the new token at the end
   assert.equal(P.fmtWrite('\\normalfont\\Large\\bfseries', h, { size: '\\huge', family: 'sans' }), '\\normalfont\\bfseries\\sffamily\\huge');
   assert.equal(P.fmtWrite('\\fontsize{20}{24}\\selectfont \\color{red}', h, { color: 'blue' }), '\\fontsize{20}{24}\\selectfont\\color{blue}');
   assert.equal(P.fmtWrite('', h, { color: '' }), '\\normalcolor');
   assert.equal(P.fmtWrite('\\normalfont \\Large \\bfseries ', h, { align: 'center' }), '\\normalfont\\Large\\bfseries\\filcenter', 'the run\'s spaces between commands dropped');
-  // text in a format (titlesec's label-less heads, `\\bfseries Part`): the new commands go before it, never after
   assert.equal(P.fmtWrite('\\bfseries text', h, { size: '\\small' }), '\\bfseries\\small text');
   assert.equal(P.fmtWrite('\\bfseries Part \\Large', h, { size: '\\small', color: 'red' }), '\\bfseries\\small\\color{red}Part');
   assert.equal(P.fmtWrite('{\\bfseries}x', h, { family: 'sans' }), '{\\bfseries}\\sffamily x', 'a group is not text');
-  // a value without a command in the run is refused, not dropped
   assert.equal(P.fmtWrite('\\bfseries', h, { family: 'fraktur' }), null);
-  // refused: a parameter, unbalanced braces
   assert.equal(P.fmtWrite('#1\\bfseries', h, { series: 'normal' }), null);
   assert.equal(P.fmtWrite('{\\bfseries', h, { series: 'normal' }), null);
-  // mutation: every token kept or rewritten, never another field's (each field changed alone)
   const base = '\\normalfont\\Large\\bfseries\\color{red}\\filcenter\\hspace{1em}';
   for (const [f, v] of [['family', 'mono'], ['series', 'normal'], ['shape', 'small caps'], ['size', '\\small'], ['color', 'blue'], ['align', 'right']]) {
     const out = P.fmtWrite(base, h, { [f]: v }), was = P.fmtRead(base, h), now = P.fmtRead(out, h);
@@ -50,24 +40,19 @@ test("heading styles", async () => {
   const shown = (n) => n.drop ? `-${n.name}` : `${n.name}${n.star ? '*' : ''}${n.args.map((a) => `{${a.text}}`).join('')}@${(n.at ?? n.range.start).line}`;
   assert.deepEqual(P.styleNodes(s, {}), [], 'nothing changed, nothing sent');
   assert.deepEqual(P.styleNodes(s, { levels: { section: { series: 'bold', size: '\\Large' } } }), [], 'the run\'s values: nothing sent');
-  // a new \titleformat* keeps the class's format, the existing call is edited in place, the hand-written one refused
   const ch = { levels: { section: { family: 'sans' }, subsection: { shape: 'small caps' }, subsubsection: { family: 'sans' } }, depth: 1, pagecolor: 'yellow' };
   assert.deepEqual(P.styleNodes(s, ch).map(shown), ['titleformat*{\\section}{\\normalfont\\Large\\bfseries\\sffamily}@3', 'titleformat{\\subsection}{\\scshape}@2', 'setcounter{secnumdepth}{1}@3', 'pagecolor{yellow}@3']);
-  // a style set: what the levels show, written back as the same edits; switching back to the run's sends nothing
   const set = P.styleSet(s, ch);
   assert.deepEqual([set.levels.section.family, set.levels.subsubsection, set.depth, set.pagecolor], ['sans', undefined, 1, 'yellow']);
   assert.deepEqual(P.styleNodes(s, P.styleEdits(s, set).ch).map(shown), P.styleNodes(s, ch).map(shown));
   assert.deepEqual(P.styleNodes(s, P.styleEdits(s, P.styleSet(s, {})).ch), [], 'the set as written sends nothing');
-  // a set from another document: what this one cannot take is listed, the rest applies
   const foreign = { levels: { chapter: { family: 'sans' }, section: { family: 'fraktur', size: '\\small' } }, depth: 7, pagecolor: 'brand' };
   const fe = P.styleEdits(s, foreign);
   assert.deepEqual(fe.skipped, ['chapter', 'section family fraktur', 'numbering 7', 'page color brand']);
   assert.deepEqual(P.styleNodes(s, fe.ch).map(shown), ['titleformat*{\\section}{\\normalfont\\bfseries\\small}@3']);
-  // a call-less level whose run font does not read as commands is not offered: no null text in a snapshot
   const odd = { ...s, headings: { ...s.headings, levels: [{ name: 'section', level: 1, font: '#1\\bfseries', call: null }] } };
   assert.deepEqual(P.styleNodes(odd, { levels: { section: { family: 'sans' } } }), []);
   assert.deepEqual(P.styleSet(odd, {}).levels, {});
-  // KOMA: new \addtokomafont with only the change, alignment in the shared \raggedsection, page color dropped
   const k = { headings: { ...h, scheme: 'koma', insert: at(3), align: [['left', '\\raggedright', '\\filright'], ['center', '\\centering', '\\filcenter']], secnumdepth: { value: 2, call: call('setcounter', ['secnumdepth', '\\subsectionnumdepth'], 1) },
     ragged: { raggedsection: { text: '\\protect \\raggedright ', call: null } },
     levels: [{ name: 'section', level: 1, font: '\\normalcolor\\sffamily\\bfseries', call: null, ragged: 'raggedsection' }, { name: 'subsection', level: 2, font: '\\sffamily', call: null, ragged: 'raggedsection' }] },
@@ -76,7 +61,6 @@ test("heading styles", async () => {
     ['addtokomafont{section}{\\rmfamily}@3', 'renewcommand*{\\raggedsection}{\\centering}@3', 'setcounter{secnumdepth}{1}@1', '-pagecolor']);
   const ks = P.styleEdits(k, { levels: { section: { align: 'center' }, subsection: { align: 'left' } } });
   assert.deepEqual([ks.ch.ragged, ks.skipped], [{ raggedsection: 'center' }, ['subsection align (\\raggedsection follows section)']], 'a shared alignment: the first level\'s, the other reported');
-  // typearea to geometry: one convention, the left margin from the paper's edge with the binding in it, geometry's inner past it
   {
     const cm = 72.27 / 2.54 * 65536, len = (sp) => `${+(sp / cm).toFixed(2)}cm`, same = (v) => [v, v];
     const g = { run: { paperwidth: same(Math.round(21 * cm)), paperheight: same(Math.round(29.7 * cm)), textwidth: same(Math.round(15 * cm)), textheight: same(Math.round(25 * cm)),
@@ -87,18 +71,14 @@ test("heading styles", async () => {
   }
 });
 
-// the property editor's key lists (dialogs.js `keyval`): split at top-level commas, a value's braces
 test("the property editor's key lists (dialogs.js `keyval`)", async () => {
   const K = self.satexDialogs.keyval;
   assert.deepEqual(K.split('draw, fill={rgb,255:red,1;green,2;blue,3}, label={[red]above:x}, thick'), ['draw', 'fill={rgb,255:red,1;green,2;blue,3}', 'label={[red]above:x}', 'thick']);
   assert.deepEqual(['thick', 'fill=red!20', 'label={above:x}', 'right=of a'].map(K.of), [['thick', null], ['fill', 'red!20'], ['label', 'above:x'], ['right', 'of a']]);
   assert.deepEqual([['thick', null], ['fill', 'red'], ['label', 'above:x, red'], ['x', 'a=b'], ['f', '{rgb:red,1}']].map(([k, v]) => K.text(k, v)), ['thick', 'fill=red', 'label={above:x, red}', 'x={a=b}', 'f={rgb:red,1}']);
-  // a key written back reads the same
   for (const o of ['fill=red!20', 'label={above:x, red}', 'thick']) assert.equal(K.text(...K.of(o)), o);
 });
 
-// the Apply lifecycle (dialogs.js `applier`): Apply before the first answer waits for it, a pending change is
-// flushed and its answer written, never an older state's; an answer to a closed widget writes nothing
 test("the Apply lifecycle (dialogs.js `applier`)", async () => {
   const { applier } = self.satexDialogs;
   const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
@@ -129,7 +109,6 @@ test("the Apply lifecycle (dialogs.js `applier`)", async () => {
   const failing = applier({ get: () => state, set() {}, commit: () => written.push('x'), ask: async () => ({ error: 'no table here' }) });
   failing.apply(); await tick(10);
   assert.equal(failing.error, 'no table here'); assert.equal(failing.wanted, false, 'an error drops the wanted Apply');
-  // a field that cannot be written stops Apply, also one that turns wrong while Apply waits for its answer
   let bad = 'width: no unit';
   const n = written.length, checked = applier({ get: () => state, set() {}, wrong: () => bad, commit: () => written.push('y'), ask: async () => { await tick(10); return { edits: [] }; } });
   checked.apply(); await tick(30);
@@ -138,13 +117,11 @@ test("the Apply lifecycle (dialogs.js `applier`)", async () => {
   assert.deepEqual([written.length, checked.wanted], [n, false]);
   bad = ''; checked.apply(); await tick(30);
   assert.equal(written.length, n + 1);
-  // an op's answer brings a new state: written as that state
   const op = applier({ get: () => state, set: (s) => { state = s; }, commit: (e) => written.push(e[0].newText), ask: async (o) => ({ edits: [{ newText: o }], state: { w: 'S' } }) });
   op.change('siunitx'); op.apply(); await tick(10);
   assert.deepEqual([written.at(-1), state], ['siunitx', { w: 'S' }]);
 });
 
-// the bibliography manager's model (bib.js): bare values, filters, what to fetch, an import's choices
 test("the bibliography manager's model (bib.js)", async () => {
   load('./bib.js');
   const { hue, isBare, setField, matches, identify, chosen, joined } = self.satexBib;
@@ -173,7 +150,6 @@ test("the bibliography manager's model (bib.js)", async () => {
   assert.equal(identify('https://doi.org/10.1145/3360588').doi, '10.1145/3360588');
   assert.equal(identify('https://example.org/paper').url, 'https://example.org/paper');
   assert.equal(identify('not a reference'), null);
-  // an update takes only the fields chosen; a new entry drops the unchosen and takes its key
   const rows = [
     { match: 'knuth', file: 'a.bib', node: { args: [{ text: 'knuth' }, { keys: [{ key: 'publisher', value: 'AW' }], bare: [] }] },
       fields: [{ name: 'isbn', value: '0-201', old: null }, { name: 'publisher', value: 'Addison', old: 'AW' }] },
@@ -184,7 +160,6 @@ test("the bibliography manager's model (bib.js)", async () => {
   assert.deepEqual(out['a.bib'][0].args[1].keys, [{ key: 'publisher', value: 'AW' }, { key: 'isbn', value: '0-201' }], 'the local publisher stays');
   assert.deepEqual([out['b.bib'][0].args[0].text, out['b.bib'][0].args[1].keys], ['mine', [{ key: 'title', value: 'T' }]]);
   assert.deepEqual(joined([{ changes: { u: [1] } }, { changes: { u: [2], v: [3] } }]), { changes: { u: [1, 2], v: [3] } });
-  // the field checks bibliography fields name (dialogs.js)
   const { check } = self.satexDialogs;
   for (const [v, rule] of [['Doe, J. and Roe, R.', 'names'], ['2020-05', 'bibdate'], ['2020/2021', 'bibdate'], ['97--111', 'pages'], ['https://x.org', 'url'], ['10.1145/3360588', 'doi'], ['0-201-13447-0', 'isbn'], ['2475-1421', 'issn'], ['jan', 'datepart']])
     assert.equal(check(v, [rule], []), '', `${rule}: ${v}`);
@@ -193,7 +168,6 @@ test("the bibliography manager's model (bib.js)", async () => {
   assert.match(check('nokey', ['bibkeyref'], ['knuth']), /no entry nokey/);
 });
 
-// widget fields (dialogs.js): one escaper for plain text, one finder of TeX slips with its fix, one set of checks
 test("widget fields (dialogs.js)", async () => {
   const { texText, texIssue, texSafe, check } = self.satexDialogs;
   assert.equal(texText('50% & co #1 a_b ^ ~ {x} \\'), '50\\% \\& co \\#1 a\\_b \\textasciicircum{} \\textasciitilde{} \\{x\\} \\textbackslash{}');
@@ -216,7 +190,6 @@ test("widget fields (dialogs.js)", async () => {
   assert.match(check('2020-02-30', ['date']), /no day/); assert.equal(check('2020-02-29T10:00', ['date']), ''); assert.equal(check('now', ['date']), '');
 });
 
-// the managers' edit templates (views.js): an optional part goes with its empty value, a choice picks its edit
 test("the managers' edit templates (views.js)", async () => {
   const { fill, filled, chosen } = self.satexViews.templates;
   const index = '\\index{${?sort}${sort}@${/sort}${entry}${?format}|${format}${/format}}';
@@ -228,7 +201,6 @@ test("the managers' edit templates (views.js)", async () => {
   const form = { by: 'numbering', edits: { 'own counter': { changes: { u: [{ range: r, newText: '' }] } }, 'within section': { changes: { u: [{ range: r, newText: '[section]' }] } } } };
   assert.equal(chosen(form, { numbering: 'within section' }).changes.u[0].newText, '[section]');
   assert.deepEqual(filled(chosen({ edit: { changes: { u: [] } } }, {}), {}), { changes: { u: [] } });
-  // a form of snapshots: each field's value where its fill puts it, an empty key dropped
   const node = { kind: 'call', name: 'newglossaryentry', args: [{ open: '{', text: '' }, { open: '{', keys: [], text: '' }] };
   const fills = [['key', 0, 0, null], ['name', 0, 1, 'name'], ['plural', 0, 1, 'plural'], ['value', 0, null, null]];
   const [n] = chosen({ by: 'k', prints: { a: { nodes: [node], fills } } }, { k: 'a', key: 'dag', name: 'DAG', plural: ' ', value: 'b' }).nodes;
@@ -240,7 +212,6 @@ test("the managers' edit templates (views.js)", async () => {
   assert.equal(check('\\textbf{a|b}', ['index']), '', 'braces hide |');
 });
 
-// TeX lengths (lengths.js): any unit as typed, shown as written, one validator
 test("TeX lengths (lengths.js)", async () => {
   const L = self.satexLengths;
   assert.deepEqual([L.parts('1.5in'), L.parts(' -.5 em '), L.parts('0.5\\linewidth'), L.parts('-\\textwidth'), L.parts('3')], [
@@ -261,8 +232,6 @@ test("TeX lengths (lengths.js)", async () => {
   assert.ok(Math.abs(L.to('1in', 'cm') - 2.54) < 1e-9);
 });
 
-// Lengths as TeX reads them. Intuition: `12PT`, `1,5cm`, `1truecm` and `--2cm` are all valid input to TeX, and a dimension above
-// 16383.99998pt is an error there. The widgets rejected the first four and let a huge number through to the document.
 test("TeX lengths as TeX reads them (case, comma, true, signs, maximum, px)", async () => {
   const L = self.satexLengths;
   assert.deepEqual([L.parts('12PT'), L.parts('1,5cm'), L.parts('1truecm'), L.parts('--2cm'), L.parts('+-2cm'), L.parts('\\LineWidth')],
@@ -274,16 +243,12 @@ test("TeX lengths as TeX reads them (case, comma, true, signs, maximum, px)", as
   assert.equal(L.sp('1px'), Math.round(72.27 / 72 * 65536), 'px is 1bp');
 });
 
-// Bibliography dates. Intuition: `2020-13` passed as a date because only full days were checked for existing.
 test("bibliography dates check months too", async () => {
   const { check } = self.satexDialogs;
   for (const ok of ['2020', '2020-05', '2020-12-31', '2020-05/2021-01']) assert.equal(check(ok, ['bibdate']), '', ok);
   for (const bad of ['2020-13', '2020-00', '2020-02-30']) assert.match(check(bad, ['bibdate']), /no (month|day)/, bad);
 });
 
-// The filters every manager shares (views.js `passes`): chips of one group are alternatives, groups narrow, words narrow.
-// Intuition: the glossary's "acronym" and "entry" chips are two answers to one question, so picking both shows both; "used" is another
-// question and narrows. Before, the bibliography alone had this rule inline and the glossary and index had no chips at all.
 test("The filters every manager shares (views.js `passes`)", async () => {
   const { passes, hue } = self.satexViews;
   const rows = [{ t: 'acronym', used: true, s: 'cpu central processing unit' }, { t: 'entry', used: false, s: 'tex the typesetting system' }, { t: 'symbol', used: true, s: 'pi 3.14' }];
@@ -298,9 +263,6 @@ test("The filters every manager shares (views.js `passes`)", async () => {
   assert.equal(hue('Article'), hue('article'), 'a kind keeps its colour in every manager, whatever its case');
 });
 
-// Bug pinned: a later edit dropped the history renderer, so the definition history dialog came up empty.
-
-// a definition history's event as text: the augment's added text, the copy, the call holding an older text
 test("a definition history's event as text", async () => {
   const { historyEvent } = self.satexViews.history;
   const e = historyEvent({ by: '\\appto', file: 'main.tex', path: 'main.tex', line: 4, state: 'replaced', owner: 'document', change: { kind: 'appends', added: ' world', removed: '' } });
@@ -311,9 +273,6 @@ test("a definition history's event as text", async () => {
 });
 assert.equal(typeof self.satexViews.RENDER.history, 'function', 'a history section has a renderer');
 
-// Settings YAML (playground Settings, YAML tab and export): one serializer writes block lists, nested maps, plain text
-// where YAML keeps it a string and folds long text; the reader takes it back unchanged. Pins the YAML tab that printed
-// lists and objects as JSON (`join_paths_at: [{"command":"\\document","hook":null}]`).
 test("Settings YAML (playground Settings, YAML tab and export)", async () => {
   const { dump, read, flat, paths } = self.satexViews.yaml;
   const long = Array.from({ length: 30 }, (_, i) => `word${i}`).join(' ');
@@ -334,21 +293,15 @@ test("Settings YAML (playground Settings, YAML tab and export)", async () => {
   const objects = new Set(['conventions.math_symbols']);
   assert.deepEqual(flat(read(text), (k) => objects.has(k)), set, 'read gives the settings back');
   assert.equal(dump({ 'a.b': ['x', 'y'] }, true), 'a:\n  b: ["x","y"]', 'flow keeps a list on its line');
-  // what people type: flow lists, comments, a list at its key's indentation, `|` blocks, an empty key
   assert.deepEqual(read('a: [x, "y z", 3]  # c\nb:\n- 1\n- two\nc: |\n  l1\n  l2\nd:\n'), { a: ['x', 'y z', 3], b: [1, 'two'], c: 'l1\nl2\n', d: {} });
   assert.equal(read('a: 1\n  b: 2'), null, 'stray indentation does not read');
   assert.equal(read('just text'), null);
-  // `@changed` in the YAML tab: a changed key's lines, its list items and a map setting's entries; never the group above
   const changed = { 'cache.index.common': ['a'], 'conventions.math_symbols': { 'α': 'alpha' }, 'load.packages+': ['x'] };
   const lines = dump({ ...changed, 'cache.enabled': true }).split('\n'), hit = paths(lines.join('\n')).map((p, i) => p && self.satexViews.yaml.changed(p.path, changed) && lines[i].trim());
   assert.deepEqual(hit.filter(Boolean), ['common:', '- a', 'math_symbols:', 'α: alpha', 'packages+:', '- x']);
-  // each line's path: a list's items and a folded text's lines belong to their key
   assert.deepEqual(paths(text).slice(0, 4).map((p) => p && [p.path.join('.'), p.inner]), [['analysis', false], ['analysis.join_paths_at', false], ['analysis.join_paths_at', true], ['analysis.join_paths_at', true]]);
 });
 
-// The font view's buttons (views.js `actions`): the run's own size and font are pressed and write nothing, another
-// choice applies the edits the server printed, `detail` says what it writes. Pins the font and size widget showing
-// its current choice from the run, and a section title above its buttons.
 test("actions mark the run's choice and apply the printed edits", async () => {
   const made = [];
   const node = (tag) => { const n = { tag, children: [], attrs: {}, append(...c) { this.children.push(...c); }, setAttribute(k, v) { this.attrs[k] = v; } }; made.push(n); return n; };
@@ -366,16 +319,12 @@ test("actions mark the run's choice and apply the printed edits", async () => {
     assert.equal(ten.title, '\\documentclass[10pt]');
     ten.onclick();
     assert.deepEqual(applied, [[{ newText: '10pt' }]]);
-    // without a title the box stands alone, as the frame and history actions have it
     const bare = self.satexViews.RENDER.actions({ items: [{ title: 'Go', edits: [{}] }] }, {}, { apply() {} });
     assert.equal(bare.className, 'tv-actions');
     assert.equal(bare.children[0].disabled, false, 'an item without `on` stays a plain button');
   } finally { globalThis.document = was; }
 });
 
-// The printer's notes reach the person when it also writes (snapshot.js `write`): a package it added, a call that now
-// stands twice and could be extracted. Before, notes were said only when nothing was written, so the repeat note of the
-// clean-LaTeX printer never showed.
 test("snapshot write says the printer's notes beside its edits", async () => {
   const S = self.satexSnapshot, said = [], applied = [];
   const ctx = (r) => ({ print: async () => r, apply: (e) => applied.push(e) });
@@ -388,8 +337,6 @@ test("snapshot write says the printer's notes beside its edits", async () => {
   assert.equal(said.at(-1), 'no changes');
 });
 
-// Intuition: a lone brace takes in the text after it and the build fails at the file's end, so no dialog writes one. Pins
-// `fill={` in a tree's options, warned about and written all the same (tester, 2026-12-19). Source that was odd before stays writable.
 test('no dialog writes braces that do not match', async () => {
   const S = self.satexSnapshot, said = [];
   let printed = 0;

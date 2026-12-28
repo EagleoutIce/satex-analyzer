@@ -1,7 +1,3 @@
-//! Labelled things: every `\label` the run met, with what it points at (the environment, its
-//! number as the build wrote it, a caption or title), where it stands and where it is referenced.
-//! Opened from a reference's completion ("Browse labels…"), a choice writes its label there.
-
 use super::{Cx, Hit, TypePlugin};
 use crate::analysis::facts::Occurrence;
 use crate::analysis::roles::{KeyKind, Ty};
@@ -22,13 +18,11 @@ impl TypePlugin for Labelled {
         let a = cx.analysis;
         let about = super::super::labels::Labels::of(a);
         let path = |o: &Occurrence| a.files.get(usize::from(o.span.file)).map_or(cx.path, |f| f.path.as_str());
-        // a reference's key: the text between its group's `{` or `,` and the next `,` or `}`, which a choice replaces
         let cols = cx.doc.columns(cx.pos.line);
         let at = (cx.pos.col as usize).saturating_sub(1).min(cols.len());
         let from = cols[..at].iter().rposition(|c| matches!(c, '{' | ',')).map(|i| i + 1);
         let to = cols[at..].iter().position(|c| matches!(c, '}' | ',')).map(|i| at + i);
         let slot = from.zip(to).filter(|_| !hit.defines);
-        // each label's references, gathered once
         let mut refs: std::collections::HashMap<&str, Vec<&Occurrence>> = Default::default();
         for r in a.facts.occurrences.iter().filter(|r| r.kind == OccKind::Ref) {
             refs.entry(r.key.as_str()).or_default().push(r);
@@ -69,7 +63,6 @@ impl TypePlugin for Labelled {
     }
 }
 
-/// The completion item of a reference's key that opens the browser at `pos` (LSP), keeping `typed`.
 pub(super) fn browse(uri: &str, pos: lsp_types::Position, typed: &str) -> lsp_types::CompletionItem {
     let command =
         crate::lsp::registry::Cmd::OpenView.command("Browse labels…", vec![json!(uri), json!(pos), json!("labels")]);
@@ -77,7 +70,6 @@ pub(super) fn browse(uri: &str, pos: lsp_types::Position, typed: &str) -> lsp_ty
         label: "Browse all labels…".into(),
         kind: Some(lsp_types::CompletionItemKind::FOLDER),
         detail: Some("theorems, figures, tables, sections, equations: kind, number, caption, place".into()),
-        // always listed, last, and the typed key stays
         filter_text: Some(typed.into()),
         sort_text: Some("~".into()),
         insert_text: Some(typed.into()),

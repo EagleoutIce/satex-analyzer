@@ -1,12 +1,11 @@
-//! `satex compile` of a stranger's project: nothing of the project runs and nothing outside it changes until the
-//! user trusts the folder ([`satex::project::trust`]). The proofs are files named `PWNED` in the test's own folder.
+//! `satex compile` of a stranger's project: nothing of the project runs and nothing outside it changes until the user
+//! trusts the folder ([`satex::project::trust`]).
 #![cfg(unix)]
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const DOC: &str = "\\documentclass{article}\n\\begin{document}\nHi.\n\\end{document}\n";
 
-/// `name`'s own folder with `files` in its `project`: a text of a script (`#!`) may be run.
 fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let root = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-untrusted-{name}")));
     std::fs::create_dir_all(root.join("outside")).unwrap();
@@ -21,16 +20,14 @@ fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     root
 }
 
-/// `satex` in the project below `root`, as a user with no settings and no trusted folder.
 fn satex(root: &Path) -> Command {
     let mut command = crate::support::satex();
     command.current_dir(root.join("project")).env("SATEX_CACHE", root.join("cache")).env("HOME", root.join("home"));
-    // a fixed clock: else a second build that starts in the next minute runs again (`compile.clock`)
+    // A fixed clock, since a build that starts in the next minute would run again (`compile.clock`).
     command.env("SOURCE_DATE_EPOCH", "0").env("FORCE_SOURCE_DATE", "1");
     command
 }
 
-/// `satex compile -f FILE ARGS`: what it said. A build that hangs is stopped and fails.
 fn compile(root: &Path, file: &str, args: &[&str]) -> String {
     let mut command = satex(root);
     command.args(["compile", "-f", file, "--set", "limits.seconds=0", "--set", "compile.explain=false"]).args(args);
@@ -81,12 +78,10 @@ fn a_build_runs_no_program_of_the_project() {
         let said = compile(&root, "doc.tex", args);
         assert!(!pwned(&root), "{name}: a program of the project ran: {said}");
         assert!(said.contains(says), "{name}: {said}");
-        // memoize is an extra package: only its build may miss
         assert!(root.join("project/doc.pdf").is_file() || *name == "extern", "{name}: not built: {said}");
     }
 }
 
-/// Pins the ordinary use of a latexmkrc that has code in it.
 #[test]
 fn a_trusted_folder_runs_its_build_files() {
     if missing(&["pdflatex", "latexmk"]) {
@@ -126,8 +121,6 @@ fn an_untrusted_latexmkrc_still_configures_the_build() {
     }
 }
 
-/// Bug: a Makefile's `-output-directory` sent every file of a build to any folder, and a `.satex-build` the project
-/// brought named files to delete, or was a link, or held links, that a build wrote through.
 #[test]
 fn a_build_leaves_what_is_outside_the_project() {
     if missing(&["pdflatex"]) {
@@ -175,14 +168,11 @@ fn a_build_leaves_what_is_outside_the_project() {
         assert_eq!(std::fs::read_to_string(out.join("passes")).unwrap(), "4", "{name}: {said}");
         assert_eq!(std::fs::read_to_string(at.join("mine.txt")).unwrap(), "mine", "{name}: {said}");
         assert!(at.join("doc.pdf").is_file(), "{name}: not built: {said}");
-        // satex's own state is kept from build to build
         let said = compile(&root, "doc.tex", &[]);
         assert!(said.contains("up to date"), "{name}: {said}");
     }
 }
 
-/// Engines write through a link. Pins a project whose `.aux`, SyncTeX file or chapter's `.aux` was one to a file of the
-/// user's. A link that stays in the project is the author's.
 #[test]
 fn a_build_writes_through_no_link_out_of_the_project() {
     if missing(&["pdflatex"]) {
@@ -204,7 +194,6 @@ fn a_build_writes_through_no_link_out_of_the_project() {
     link("sub/doc.log".into(), root.join("project/doc.log")).unwrap();
     let said = compile(&root, "doc.tex", &[]);
     assert!(root.join("project/doc.pdf").is_file(), "{said}");
-    // satex's own link to a format in its cache stops no later build
     let dummy = root.join("outside/dummy");
     std::fs::write(&dummy, "4").unwrap();
     let format = root.join("project/.satex-build/doc.fmt");
@@ -217,8 +206,6 @@ fn a_build_writes_through_no_link_out_of_the_project() {
     assert_eq!(std::fs::read_to_string(&dummy).unwrap(), "4", "{said}");
 }
 
-/// A build keeps what it needs to know a change, not the values: a variable of the shell may hold a token, and the
-/// project's folder is shared. Pins `JOB.done` with every TeX variable written out, and state that git would add.
 #[test]
 fn a_build_leaves_no_variable_of_the_shell_in_the_project() {
     if missing(&["pdflatex"]) {
@@ -247,8 +234,6 @@ fn a_build_leaves_no_variable_of_the_shell_in_the_project() {
     assert!(!build("other-value").contains("up to date"), "another value is another build");
 }
 
-/// A format still being built parts no build: the second one is up to date while the format's lock is held and it
-/// has no key yet.
 #[cfg(unix)]
 #[test]
 fn a_format_being_built_parts_no_build() {
@@ -264,7 +249,6 @@ fn a_format_being_built_parts_no_build() {
         .filter(|p| p.extension().is_some_and(|x| x == "dumping"))
         .collect();
     assert!(!locks.is_empty(), "no format was started: {first}");
-    // waits for the dump that runs, then stands in for one
     let _held: Vec<std::fs::File> = locks
         .iter()
         .map(|p| {
@@ -278,14 +262,11 @@ fn a_format_being_built_parts_no_build() {
     assert!(again.contains("up to date"), "{again}");
 }
 
-/// The state folders a build set aside in `project`.
 fn aside(root: &Path) -> Vec<PathBuf> {
     let all = std::fs::read_dir(root.join("project")).unwrap().flatten().map(|e| e.path());
     all.filter(|p| p.file_name().unwrap().to_string_lossy().starts_with(".satex-build.old")).collect()
 }
 
-/// Pins that emptying the folder would have deleted the document, also when a chapter names it, and that a build cut
-/// off by an older satex is still made anew.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_upgrade_loses_no_text() {
@@ -307,13 +288,11 @@ fn an_upgrade_loses_no_text() {
             assert!(root.join(at).join("doc.pdf").is_file(), "{name} {file}: {said}");
         }
     }
-    // a kept text no file of the project has: never deleted, and said
     let root = project("source", &[("doc.tex", DOC), (".satex-build/warm/source", "only here\n")]);
     let said = compile(&root, "doc.tex", &[]);
     let [old] = &aside(&root)[..] else { panic!("{said}") };
     assert_eq!(std::fs::read_to_string(old.join("warm/source")).unwrap(), "only here\n");
     assert!(said.contains("satex: moved: ") && root.join("project/doc.pdf").is_file(), "{said}");
-    // cut off: the half .aux goes with the folder, what its list names stays
     let files = [
         ("doc.tex", DOC),
         ("mine.txt", ""),
@@ -330,14 +309,11 @@ fn an_upgrade_loses_no_text() {
     assert_eq!(std::fs::read_to_string(old.join("doc.aux")).unwrap(), half);
     assert_eq!(std::fs::read_to_string(root.join("project/mine.txt")).unwrap(), "mine");
     assert!(root.join("project/doc.pdf").is_file(), "{said}");
-    // nothing but what a build makes again: gone without a word
     let root = project("stale", &[("doc.tex", DOC), (".satex-build/doc.stats", ""), (".satex-build/planted", "")]);
     let said = compile(&root, "doc.tex", &[]);
     assert!(aside(&root).is_empty() && !root.join("project/.satex-build/planted").exists(), "{said}");
 }
 
-/// Pins an output folder with files of the user's in it, set by a latexmkrc, by `paths.output_directory` and as the
-/// place of `--output`.
 #[test]
 fn a_folder_the_user_named_is_never_emptied() {
     if missing(&["pdflatex"]) {
@@ -362,7 +338,6 @@ fn a_folder_the_user_named_is_never_emptied() {
     }
 }
 
-/// Bug: one that begins with a dash was read as an option, and latexmk's `-pdflatex=COMMAND` ran its command.
 #[test]
 fn a_name_with_a_dash_is_a_file() {
     if missing(&["pdflatex", "latexmk"]) {
@@ -383,8 +358,6 @@ fn a_name_with_a_dash_is_a_file() {
     }
 }
 
-/// Bug: makeglossaries, which hands the `.aux`'s names to a shell and starts xindy, whose styles are Lisp programs, ran
-/// for any document.
 #[test]
 fn an_untrusted_glossary_runs_no_makeglossaries() {
     if missing(&["pdflatex", "makeindex", "makeglossaries"]) {
@@ -418,7 +391,6 @@ fn an_untrusted_glossary_runs_no_makeglossaries() {
     }
 }
 
-/// Bug: an empty entry of `PATH` is the working folder, and `satex lint` ran the project's `kpsewhich`.
 #[test]
 fn an_empty_path_entry_finds_no_program_of_the_project() {
     let fake = "#!/bin/sh\ntouch PWNED\n";
@@ -432,8 +404,6 @@ fn an_empty_path_entry_finds_no_program_of_the_project() {
     }
 }
 
-/// Bug: a line feed in a root's name forged a line of satex's output, a direction mark turned the line around, and
-/// `satex compile` sent a name's escape sequence to the terminal.
 #[test]
 fn a_file_name_is_no_command_to_the_terminal() {
     let names = ["a\nsatex: forged\u{202E}.tex", "b\u{1b}]0;title\u{7}\u{1b}[31m.tex"];
@@ -442,7 +412,6 @@ fn a_file_name_is_no_command_to_the_terminal() {
         let out = satex(&root).args(args).output().unwrap();
         [out.stdout, out.stderr].map(|o| String::from_utf8_lossy(&o).into_owned()).concat()
     };
-    // a file that is not there: the name comes in the error
     let gone = "gone\nsatex: forged\u{1b}[2J.tex";
     let mut said = vec![run(&["lint"]), run(&["lint", "-f", names[1]]), run(&["lint", "-f", gone])];
     if !missing(&["pdflatex"]) {
@@ -454,7 +423,6 @@ fn a_file_name_is_no_command_to_the_terminal() {
     }
 }
 
-/// Pins the TeX trees and the snapshot bounds, which any project could set.
 #[test]
 fn a_project_sets_no_bound_of_the_machine() {
     for key in [
@@ -475,7 +443,6 @@ fn a_project_sets_no_bound_of_the_machine() {
     }
 }
 
-/// What a build leaves out and what the lint reads come from one list, so a kind of file added to one is in both.
 #[test]
 fn the_lint_and_the_build_know_the_same_files() {
     use satex::project::{build_files::Project, trust::brought};
@@ -489,12 +456,11 @@ fn the_lint_and_the_build_know_the_same_files() {
     let magic = [satex::plugins::magic::Magic { key: "arara".into(), value: "pdflatex".into(), line: 1 }];
     let names: Vec<String> = brought(&project, &magic, &dir.join("doc.tex")).iter().map(|b| b.name()).collect();
     let _ = std::fs::remove_dir_all(&dir);
-    // latexmk reads the first of `.latexmkrc` and `latexmkrc` alone (latexmk.pl, `read_first_rc_file_in_list`)
+    // latexmk reads the first of `.latexmkrc` and `latexmkrc` alone (latexmk.pl, `read_first_rc_file_in_list`).
     let wanted = ["arara lines", "arararc.yaml", ".latexmkrc", "Makefile", "Tectonic.toml", "mine.xdy", "doc.mmz"];
     assert_eq!(names, wanted);
 }
 
-/// `satex lint` of `doc.tex` below `root`: what it listed. The folders the user trusts are those of `root/caches`.
 fn lint(root: &Path, args: &[&str]) -> String {
     let mut command = crate::support::satex();
     command.current_dir(root.join("project")).env("HOME", root.join("home")).env("XDG_CACHE_HOME", root.join("caches"));
@@ -502,17 +468,14 @@ fn lint(root: &Path, args: &[&str]) -> String {
     String::from_utf8_lossy(&command.output().unwrap().stdout).into_owned()
 }
 
-/// Records `folder` as trusted, as `satex compile --trust` does.
 fn trust(root: &Path, folder: &Path) {
     let line = serde_json::to_string(&folder.canonicalize().unwrap()).unwrap() + "\n";
-    // where macOS keeps the caches, and every other Unix
     for caches in ["home/Library/Caches", "caches"] {
         std::fs::create_dir_all(root.join(caches)).unwrap();
         std::fs::write(root.join(caches).join("satex-gui.trusted"), &line).unwrap();
     }
 }
 
-/// Pins a line about switched-off findings on every document of the user's own.
 #[test]
 fn a_trusted_folder_switches_findings_off_without_a_word() {
     if missing(&["pdflatex"]) {
@@ -543,7 +506,6 @@ fn a_trusted_folder_switches_findings_off_without_a_word() {
     own(&[]);
 }
 
-/// Pins `load.inputs: false` beside a document whose only trace was a missing finding.
 #[test]
 fn a_project_setting_that_keeps_facts_out_is_named() {
     if missing(&["pdflatex"]) {
@@ -551,7 +513,6 @@ fn a_project_setting_that_keeps_facts_out_is_named() {
     }
     let text =
         "\\documentclass{article}\n\\usepackage{url}\n\\begin{document}\n\\input{part}\\textbf{x}\n\\end{document}\n";
-    // satex.yaml, what the user sets, and the setting named
     let cases: [(&str, &[&str], Option<&str>); 15] = [
         ("load: {inputs: false}\n", &[], Some("load.inputs")),
         ("load: {packages: false}\n", &[], Some("load.packages")),
@@ -560,12 +521,10 @@ fn a_project_setting_that_keeps_facts_out_is_named() {
         ("load: {skip: [url], inputs: false}\n", &[], Some("load.inputs`, `load.skip")),
         ("stubs: {'\\textbf': {args: m, result: text}}\n", &[], Some("stubs")),
         ("limits: {steps: 200}\n", &[], Some("limits.steps")),
-        // nothing kept out
         ("", &[], None),
         ("load: {skip: [tikz]}\n", &[], None),
         ("stubs: {'\\textsf': {args: m, result: text}}\n", &[], None),
         ("limits: {steps: 1000000000}\n", &[], None),
-        // the user's word
         ("load: {inputs: false}\n", &["--set", "load.inputs=false"], None),
         ("load: {skip: [url]}\n", &["--set", "load.skip=[url]"], None),
         ("lint_off: [unused-label]\n", &["--no-packages"], None),
@@ -582,8 +541,6 @@ fn a_project_setting_that_keeps_facts_out_is_named() {
     }
 }
 
-/// A trusted folder's `satex.yaml` (its profiles too) and `%\satex@configure` raise a limit without a word. No other
-/// folder's do, nor a copy of a trusted one, nor one that brings a record of its own. A lint only reads the record.
 #[test]
 fn only_a_trusted_folder_raises_a_limit() {
     let text = "\\relax\\relax\\relax\\relax\\relax\n%\\satex@configure{limits.steps=200000}\n\\relax\n\\bye\n";
@@ -594,7 +551,6 @@ fn only_a_trusted_folder_raises_a_limit() {
         let (at, copy) = (root.join("project"), root.join("copy"));
         std::fs::create_dir_all(&copy).unwrap();
         ["doc.tex", "satex.yaml"].iter().for_each(|f| _ = std::fs::copy(at.join(f), copy.join(f)).unwrap());
-        // the user's own config sets a low limit
         for own in ["config/satex", "home/Library/Application Support/satex"] {
             std::fs::create_dir_all(root.join(own)).unwrap();
             std::fs::write(root.join(own).join("satex.yaml"), "limits: {steps: 3}\n").unwrap();
@@ -613,7 +569,6 @@ fn only_a_trusted_folder_raises_a_limit() {
                 assert!(said.contains(part), "{name}, {when}: no `{part}` in {said}");
             }
             assert!(said.contains("unread-document"), "{name}, {when}: {said}");
-            // where the run gets to the directive
             let said = run(dir, &["--set", "limits.steps=5000"]);
             assert!(said.contains("`limits.steps` stays 5000"), "{name}, {when}: {said}");
         };
@@ -622,7 +577,6 @@ fn only_a_trusted_folder_raises_a_limit() {
             let quiet = !["limits.steps", "unread-document", "invalid-directive"].iter().any(|s| said.contains(s));
             assert!(quiet, "{name}, {when}: {said}");
         };
-        // a record the project brings is none
         let line = serde_json::to_string(&at.canonicalize().unwrap()).unwrap() + "\n";
         for own in ["satex-gui.trusted", ".cache/satex-gui.trusted", ".satex-build/satex-gui.trusted"] {
             std::fs::create_dir_all(at.join(own).parent().unwrap()).unwrap();
@@ -640,7 +594,6 @@ fn only_a_trusted_folder_raises_a_limit() {
     }
 }
 
-/// `--trust` holds from the first setting read on, and for the next run.
 #[test]
 fn trust_on_the_command_line_covers_the_settings_of_that_run() {
     if missing(&["pdflatex"]) {

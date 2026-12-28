@@ -1,6 +1,3 @@
-//! `satex cache`: status of the kernel and package caches, and the `build`,
-//! `clear` and `prune` actions.
-
 use std::io::Write;
 
 use crate::cli::render;
@@ -10,20 +7,15 @@ pub mod archive;
 pub mod background;
 pub mod build;
 
-/// What a cache command says when no folder can be found: the cause and the way out.
 pub(crate) const NO_DIRECTORY: &str = "no cache directory: no home folder is known. Set cache.dir or SATEX_CACHE";
 
 use crate::caches::format::cache_dir as directory;
 
-/// Status of the kernel and package caches, printed by `satex cache` without
-/// a further action. It reads the cache files only: a missing kernel cache is
-/// said, never built.
 pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), String> {
     let directory = directory(cfg);
     let kernels = directory.as_deref().map(crate::caches::format::kernel_caches).unwrap_or_default();
     let packages = directory.as_deref().map(crate::caches::format::package_caches).unwrap_or_default();
     let background = directory.as_deref().map(background::status);
-    // Everything the directory holds, which `limits.cache_size` bounds, and the stored runs in it.
     let (files, bytes) = directory.as_deref().map(held).unwrap_or_default();
     let documents = directory.as_deref().map_or(0, |d| crate::caches::document::stored(d).len());
     let limit = cfg.limits.cache_size.as_u64();
@@ -113,7 +105,6 @@ pub fn status(cfg: &Config, as_json: bool, out: &mut impl Write) -> Result<(), S
     Ok(())
 }
 
-/// `satex cache export`: write the valid caches to `target`.
 pub fn export(
     cfg: &Config,
     target: &std::path::Path,
@@ -125,13 +116,11 @@ pub fn export(
     archive::export(&directory, target, filter, json, out)
 }
 
-/// `satex cache import`: unpack an archive into the cache directory.
 pub fn import(cfg: &Config, source: &std::path::Path, json: bool, out: &mut impl Write) -> Result<(), String> {
     let directory = dir_of(cfg)?;
     archive::import(&directory, source, json, out)
 }
 
-/// Where releases are published.
 const RELEASES: &str = "https://github.com/eagleoutice/satex-analyzer/releases/download";
 
 /// The kernels a release ships for each TeX Live release and installation scheme (release.yml).
@@ -143,9 +132,7 @@ pub enum Scheme {
     Small,
 }
 
-/// `satex cache fetch`: the kernels shipped with a release, checked against their SHA-256, then
-/// imported. A kernel is still only used where every file and lookup of its build matches
-/// this machine, so a wrong or outdated one costs the download alone.
+/// A kernel is used only where every file of its build matches this machine, so a wrong one costs the download alone.
 pub fn fetch(
     cfg: &Config,
     (url, sha256): (Option<&str>, Option<&str>),
@@ -159,7 +146,7 @@ pub fn fetch(
         return Ok(());
     }
     let get = |url: &str| crate::cli::tlver::get(url).map_err(|e| e.to_string());
-    // A server's own checksum vouches for nothing: only satex's release may name it.
+    // a server's own checksum vouches for nothing: only satex's release may name it
     if sha256.is_none() && url.is_some_and(|u| u.contains("://") && !u.starts_with("file://")) {
         return Err("`--url` needs `--sha256 HEX`, the checksum of that archive".into());
     }
@@ -193,31 +180,25 @@ pub fn fetch(
     archive::unpack(&directory, &bytes, &url, json, out)
 }
 
-/// The SHA-256 a `SHA256SUMS` file gives `name`.
 fn checksum(sums: &str, name: &str) -> Option<String> {
     let rows = sums.lines().filter_map(|line| line.split_once(char::is_whitespace));
     rows.into_iter().find(|(_, file)| file.trim().trim_start_matches('*') == name).map(|(hex, _)| hex.to_string())
 }
 
-/// The checksum a `.sha256` file holds.
 fn checksum_beside(file: &[u8]) -> String {
     String::from_utf8_lossy(file).split_whitespace().next().unwrap_or_default().into()
 }
 
-/// The cache directory, for the commands that need one.
 fn dir_of(cfg: &Config) -> Result<std::path::PathBuf, String> {
     directory(cfg).ok_or_else(|| NO_DIRECTORY.into())
 }
 
-/// The files the cache directory holds, counted and summed.
 fn held(dir: &std::path::Path) -> (usize, u64) {
     crate::caches::format::tally(crate::caches::format::cache_entries(dir).filter(|(.., m)| m.is_file()))
 }
 
-/// `satex cache clear`: delete every cache satex keeps.
 pub fn clear(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
     let directory = dir_of(cfg)?;
-    // What the directory held before, so the report can say what was freed.
     let before = held(&directory).1;
     let removed = crate::caches::format::clear(&directory).map_err(|e| e.to_string())?;
     let freed = before.saturating_sub(held(&directory).1);
@@ -240,16 +221,12 @@ pub fn clear(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), Strin
     Ok(())
 }
 
-/// `satex cache stop`: end the background builder after its current package.
-/// The parts of a segment's effect, as [`crate::analysis::machine::TreeSize::sections`] counts them.
 const SECTIONS: [&str; 5] = ["rest", "vertices", "edges", "definitions", "expansions"];
 
-/// `satex cache show`: each package's cache files, largest first, with their variants.
 pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write) -> Result<(), String> {
     let directory = dir_of(cfg)?;
     let entries = match std::fs::read_dir(&directory) {
         Ok(entries) => Some(entries),
-        // nothing was cached yet
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
         Err(e) => return Err(format!("{}: {e}", directory.display())),
     };
@@ -288,14 +265,12 @@ pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write)
             render::label(&path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
         );
         for (i, t) in trees.iter().enumerate() {
-            // root parts that differ from the first variant
             let differs: Vec<&str> = t
                 .root
                 .iter()
                 .filter(|(k, h)| trees[0].root.iter().find(|(k0, _)| k0 == k).is_none_or(|(_, h0)| h0 != h))
                 .map(|(k, _)| k.as_str())
                 .collect();
-            // parts no segment depended on: any value is served
             let open: Vec<&str> = t.root.iter().filter(|(_, h)| *h == 0).map(|(k, _)| k.as_str()).collect();
             let _ = writeln!(
                 out,
@@ -320,7 +295,6 @@ pub fn show(cfg: &Config, packages: &[String], json: bool, out: &mut impl Write)
             );
         }
     }
-    // `document`, or no name at all: the documents an analysis is stored of.
     let documents = match packages.is_empty() || packages.iter().any(|p| p == "document") {
         true => crate::caches::document::stored(&directory),
         false => Vec::new(),
@@ -381,7 +355,6 @@ pub fn stop(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String
     Ok(())
 }
 
-/// `satex cache prune`: apply the size and staleness pruning now.
 pub fn prune(cfg: &Config, size: Option<bytesize::ByteSize>, json: bool, out: &mut impl Write) -> Result<(), String> {
     let directory = dir_of(cfg)?;
     let mut keep = cfg.eviction();
@@ -407,8 +380,6 @@ pub fn prune(cfg: &Config, size: Option<bytesize::ByteSize>, json: bool, out: &m
     Ok(())
 }
 
-/// `satex cache verify`: read every cache of this build, and remove the
-/// damaged ones. Other builds' caches are counted, not read.
 pub fn verify(cfg: &Config, json: bool, out: &mut impl Write) -> Result<(), String> {
     use crate::caches::{document, format};
     let directory = dir_of(cfg)?;

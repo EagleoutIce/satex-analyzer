@@ -7,19 +7,13 @@ use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{FileId, bare_name};
 use crate::queries::query::At;
 
-/// What is asked of the graph.
 #[derive(Default)]
 pub struct Asked<'a> {
-    /// Names of nodes or files the slice is of.
     pub names: &'a [String],
-    /// `[FILE:]LINE[:COL]`: the slice is of the nodes on those lines.
     pub at: Option<&'a str>,
-    /// Sum nothing into packages.
     pub all: bool,
 }
 
-/// The view of `asked`, `None` for the whole graph: without a slice that is `all`, or a reader that
-/// `whole` says is a tool. `source` is the main file's text.
 pub fn view(analysis: &Analysis, source: &str, asked: &Asked, whole: bool) -> Result<Option<View>, String> {
     let slice = !asked.names.is_empty() || asked.at.is_some();
     if !slice && (asked.all || whole) {
@@ -33,7 +27,6 @@ pub fn view(analysis: &Analysis, source: &str, asked: &Asked, whole: bool) -> Re
         true => focus(analysis, source, asked)?,
         false => (0..vertices.len()).map(is_own).collect(),
     };
-    // a slice holds its nodes and what they touch, either way
     let mut beside = vec![!slice; vertices.len()];
     if slice {
         let all = analysis
@@ -73,14 +66,12 @@ pub fn view(analysis: &Analysis, source: &str, asked: &Asked, whole: bool) -> Re
     Ok(Some(View { node, groups }))
 }
 
-/// The nodes a slice is of.
 fn focus(analysis: &Analysis, source: &str, asked: &Asked) -> Result<Vec<bool>, String> {
     let vertices = &analysis.graph.vertices;
     let mut focus = vec![false; vertices.len()];
     for name in asked.names {
         let file = (0..analysis.files.len() as FileId)
             .find(|&f| crate::project::config::names_file(analysis.file_name(f), name));
-        // a file the run read may hold no node: an empty slice, which says what it left out
         let mut found = file.is_some();
         for (i, v) in vertices.iter().enumerate() {
             let hit = match file {
@@ -111,10 +102,8 @@ fn focus(analysis: &Analysis, source: &str, asked: &Asked) -> Result<Vec<bool>, 
     Ok(focus)
 }
 
-/// What the format itself holds, loaded by no package.
 const FORMAT: &str = "format";
 
-/// Per file, what its nodes are summed under: the package or class that is the file, or that read it.
 fn owners(analysis: &Analysis, own: &[bool]) -> Vec<String> {
     let mut loaded = vec![None; own.len()];
     for load in &analysis.facts.loads {
@@ -125,10 +114,8 @@ fn owners(analysis: &Analysis, own: &[bool]) -> Vec<String> {
     (0..own.len())
         .map(|file| {
             let mut at = file;
-            // no longer than there are files: two that read each other end there
             for _ in 0..own.len() {
                 if own[at] {
-                    // the user's `\input` of a file from outside the project
                     let name = analysis.short_name(file as FileId);
                     return if at == file { name.to_string() } else { format!("file {name}") };
                 }
@@ -143,7 +130,6 @@ fn owners(analysis: &Analysis, own: &[bool]) -> Vec<String> {
         .collect()
 }
 
-/// The line that says what `view` of the graph does not show, `None` where it shows all of it.
 pub fn left_out(analysis: &Analysis, view: &View) -> Option<String> {
     let vertices = view.node.len();
     let summed: usize = view.groups.iter().map(|g| g.1).sum();

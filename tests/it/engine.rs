@@ -1,6 +1,5 @@
-//! Single-rule tests for the TeX and e-TeX semantics the interpreter models
-//! (`crates/core/src/engine/exec.rs`, `crates/core/src/analysis/machine.rs`). Each defines a macro on one
-//! branch and another on the other, then reads the body back.
+//! Single-rule tests for the TeX and e-TeX semantics the interpreter models (`crates/core/src/engine/exec.rs`,
+//! `crates/core/src/analysis/machine.rs`).
 
 use crate::support::{PRELUDE, analyze_plain as analyze, depth_of};
 use crate::support::{body, definition};
@@ -12,9 +11,6 @@ fn defined(analysis: &Analysis, name: &str) -> bool {
     definition(analysis, name).is_some()
 }
 
-// Conditionals
-
-/// Probes that each define macros, with the body TeX gives each one.
 const BODIES: &[crate::support::BodyRow] = &[
     ("iftrue_takes_the_then_branch", r"\iftrue\def\seen{yes}\else\def\seen{no}\fi", &[("seen", "yes")]),
     ("iffalse_takes_the_else_branch", r"\iffalse\def\seen{yes}\else\def\seen{no}\fi", &[("seen", "no")]),
@@ -49,8 +45,8 @@ const BODIES: &[crate::support::BodyRow] = &[
         r"\def\a{x}\ifx\a\relax\def\seen{yes}\else\def\seen{no}\fi",
         &[("seen", "no")],
     ),
-    // tex.web § 507: \ifx compares eq_type and equiv; two undefined control
-    // sequences have the same (undefined) meaning.
+    // tex.web § 507: \ifx compares eq_type and equiv. Two undefined control sequences have the same (undefined)
+    // meaning.
     (
         "ifx_is_true_for_two_never_defined_control_sequences",
         r"\ifx\neverone\nevertwo\def\seen{yes}\else\def\seen{no}\fi",
@@ -85,9 +81,7 @@ const BODIES: &[crate::support::BodyRow] = &[
         r"\def\a{\b}\def\b{final}\edef\out{\expandafter\noexpand\a}",
         &[("out", "\\b ")],
     ),
-    // Each extra \expandafter defers one more already-read token, moving the
-    // one-step expansion of \a's own body (\b) past \noexpand instead of
-    // being shielded by it, so \b is free to expand too.
+    // Each extra `\expandafter` moves the one-step expansion of `\a`'s body past `\noexpand`, so `\b` expands too.
     (
         "chained_expandafter_reaches_further_into_the_expansion",
         r"\def\a{\b}\def\b{final}\edef\out{\expandafter\expandafter\expandafter\noexpand\a}",
@@ -182,9 +176,8 @@ const BODIES: &[crate::support::BodyRow] = &[
         r"\dimen0=1in \ifdim\dimen0=72.26999pt\def\seen{yes}\else\def\seen{no}\fi",
         &[("seen", "yes")],
     ),
-    // tex.web § 103 `print_scaled`: as few decimal digits as will still read
-    // back to the same scaled-point value; 1in famously prints as
-    // "72.26999pt" rather than the exact "72.26999...pt" it stands for.
+    // tex.web § 103 `print_scaled`: as few decimal digits as will still read back to the same scaled-point value. 1in
+    // famously prints as "72.26999pt" rather than the exact "72.26999...pt" it stands for.
     (
         "the_of_a_dimen_prints_the_shortest_round_tripping_decimal",
         r"\dimen0=1pt \edef\a{\the\dimen0}\dimen1=1in \edef\b{\the\dimen1}",
@@ -249,10 +242,8 @@ const BODIES: &[crate::support::BodyRow] = &[
         r"\count5=1 {\count5=2 }\edef\a{\the\count5}",
         &[("a", "1")],
     ),
-    // eTeX manual § 3.9: without `\endlinechar=-1` the line ends in a space, and without
-    // `\everyeof{\noexpand}` the `\edef` meets the file's end. `\def~{active}` must run
-    // through `\scantokens` too: plainly in `\test`'s body, `~` tokenizes at `\def\test`
-    // time, while still catcode-other (pdftex -ini -etex confirms).
+    // eTeX manual § 3.9: without `\endlinechar=-1` the line ends in a space, and without `\everyeof{\noexpand}` the
+    // `\edef` meets the file's end.
     (
         "scantokens_retokenizes_under_the_current_catcodes",
         r"\catcode`\~=12 \def\test#1#2{\catcode`\~=13 \endlinechar=-1 \everyeof{\noexpand}\scantokens{#2}\edef\a{\scantokens{#1}}}\test{x~y}{\def~{active}}",
@@ -266,8 +257,6 @@ const BODIES: &[crate::support::BodyRow] = &[
         r"\def\bg{\bgroup}\def\afterA{done}\bg\def\inner{1}\aftergroup\afterA\egroup",
         &[("inner", "1"), ("afterA", "done")],
     ),
-    // The classic trick: each token is saved on its own and they arrive in
-    // order once the group closes, so the definition is made outside it.
     (
         "aftergroup_can_assemble_a_definition_token_by_token",
         r"{\aftergroup\def\aftergroup\later\aftergroup{\aftergroup L\aftergroup}}",
@@ -344,8 +333,6 @@ fn nested_conditionals_select_independently() {
     assert_eq!(body(&analysis, "seen"), "inner-yes");
 }
 
-// Expansion
-
 #[test]
 fn noexpand_keeps_an_undefined_control_sequence_from_being_reported() {
     let analysis = analyze(r"\edef\a{\noexpand\nosuch}");
@@ -357,9 +344,7 @@ fn noexpand_keeps_an_undefined_control_sequence_from_being_reported() {
     );
 }
 
-/// Behind `\noexpand` an undefined name obeyed as a command is `\relax`
-/// (tex.web § 358), so pdfTeX reports nothing. Pins the main loop treating only
-/// expandable names so and reporting the undefined one.
+/// tex.web § 358: behind `\noexpand` an undefined name obeyed as a command is `\relax`.
 #[test]
 fn noexpand_makes_an_undefined_command_relax() {
     let analysis = analyze(r"a\noexpand\nosuch b");
@@ -378,8 +363,6 @@ fn assigning_to_a_toks_register_does_not_expand_its_content() {
     assert!(!defined(&analysis, "seen"));
 }
 
-// Macros
-
 #[test]
 fn global_def_escapes_every_enclosing_group() {
     let analysis = analyze(r"{{{\global\def\a{deep}}}}");
@@ -393,10 +376,6 @@ fn let_assigns_a_characters_meaning() {
     let analysis = analyze(r"\let\open={ \open\def\inside{x}}");
     assert_eq!(depth_of(&analysis, "inside"), Some(1));
 }
-
-// Registers and arithmetic
-
-// Groups
 
 #[test]
 fn a_brace_group_is_local() {
@@ -432,8 +411,6 @@ fn aftergroup_reinserts_a_token_when_the_group_ends() {
     assert_eq!(depth_of(&analysis, "seen"), Some(0));
 }
 
-// Catcodes
-
 #[test]
 fn an_active_character_can_be_defined_like_a_macro() {
     let analysis = analyze(r"\catcode`\~=13 \def~{tilde}");
@@ -450,8 +427,8 @@ fn a_catcode_change_inside_a_group_is_undone() {
 
 #[test]
 fn a_plain_macros_argument_may_not_contain_par() {
-    // The TeXbook, ch. 20: without \long, \par may not appear in an
-    // argument; tex.web § 1035 signals a runaway argument.
+    // The TeXbook, ch. 20: without \long, \par may not appear in an argument. tex.web § 1035 signals a runaway
+    // argument.
     let analysis = analyze(r"\def\x#1{[#1]}\x{a\par b}");
     assert!(
         analysis.facts.diagnostics.iter().any(|d| d.code == Code::RunawayArgument),
@@ -459,10 +436,6 @@ fn a_plain_macros_argument_may_not_contain_par() {
     );
 }
 
-// Engines beyond pdfTeX: LuaTeX, XeTeX and ConTeXt (all experimental)
-
-/// A run configured for one engine, with the kernel left out so the test
-/// sees only what the engine itself contributes.
 fn analyze_with(engine: Engine, source: &str) -> Analysis {
     let cfg = Config {
         engine: Some(engine),
@@ -490,9 +463,6 @@ fn directlua_consumes_its_body_instead_of_reading_it_as_tex() {
     assert!(lua[0].contains("tex.print"), "the Lua body was not kept: {lua:?}");
 }
 
-/// `\pdfvariable ⟨name⟩` is an internal quantity too, not only an assignment:
-/// the kernel's shipout kerns by `-\pdfvariable horigin` on LuaTeX. It was
-/// read as "Missing number" at every `\begin{document}`.
 #[test]
 fn a_pdf_variable_is_a_quantity_of_the_level_its_name_says() {
     let analysis = analyze_with(
@@ -510,11 +480,6 @@ fn a_pdf_variable_is_a_quantity_of_the_level_its_name_says() {
     assert!(missing(&toks) > 0, "a token list where a number is due must stay an error");
 }
 
-/// `\pdfextension colorstack` and its kin are pdfTeX's commands: their
-/// operands are no text. They were left in the input, so xcolor's `\color`
-/// in a LuaTeX preamble typeset `push`: a false "Missing \begin{document}".
-/// hyperref's `\pdfcatalog{..} openaction goto page1{/Fit}` typeset its action
-/// at `\begin{document}`, so every first heading forked on its mode.
 #[test]
 fn a_pdf_extension_reads_its_operands_as_pdftex_does() {
     let analysis = analyze_with(
@@ -537,9 +502,6 @@ fn a_pdf_extension_reads_its_operands_as_pdftex_does() {
     assert!(!defined(&analysis, "typeset"), "an operand was typeset");
 }
 
-/// `\pdffeedback ⟨name⟩` expands to what pdfTeX's `\pdf⟨name⟩` gives. It was no
-/// quantity at all: microtype's `\fontdimen6\font=\pdffeedback fontsize\font`
-/// was "Missing number" at every font on LuaTeX.
 #[test]
 fn a_pdf_feedback_is_a_query_of_the_name_it_reads() {
     let analysis = analyze_with(
@@ -578,8 +540,6 @@ fn a_context_document_is_not_reported_as_latex() {
 
 #[test]
 fn a_context_document_does_not_report_its_own_commands_as_undefined() {
-    // satex knows the engine primitives and nothing ConTeXt defines, so it
-    // must not claim every ConTeXt command is missing.
     let analysis = analyze(CONTEXT_SAMPLE);
     let undefined: Vec<String> = satex::linter::lint(&analysis)
         .into_iter()
@@ -599,7 +559,6 @@ const CONTEXT_SAMPLE: &str = r"% !TeX program = context
 \stoptext
 ";
 
-/// Where the installed engines live, if there are any.
 fn engine_binary(name: &str) -> Option<std::path::PathBuf> {
     let which = std::process::Command::new("kpsewhich").arg("--var-value=SELFAUTOLOC").output().ok()?;
     let directory = std::path::PathBuf::from(String::from_utf8(which.stdout).ok()?.trim());
@@ -607,8 +566,6 @@ fn engine_binary(name: &str) -> Option<std::path::PathBuf> {
     binary.is_file().then_some(binary)
 }
 
-/// The names satex registers for `engine` and for no plain-TeX run: its
-/// engine-specific catalog.
 fn engine_only_names(engine: Engine) -> Vec<String> {
     let mut it = satex::engine::tex::Interner::default();
     let base = satex::engine::builtins::initial_meanings(&mut it, Engine::Tex);
@@ -649,8 +606,7 @@ fn engine_primitives(engine: &str, names: &[String]) -> Option<std::collections:
         found
             .lines()
             .filter_map(|line| line.split_once(' '))
-            // A primitive prints its own name, or the name it is an alias
-            // of: `\meaning\XeTeXmathcode` is `\Umathcode`.
+            // A primitive prints its own name, or the one it is an alias of (`\XeTeXmathcode` prints `\Umathcode`).
             .filter(|(_, meaning)| {
                 meaning
                     .trim()
@@ -707,11 +663,6 @@ fn every_evaluated_conditional_is_a_fact() {
     assert_eq!(at(9).fi.map(|s| s.line), Some(9));
 }
 
-/// A format is read once and kept, so an engine whose `latex.ltx` is cut short pays for it in every run and
-/// knows half of the kernel. Pins LuaLaTeX, twice: `\newinsert` past e-TeX's register range weakened every register, and
-/// `tex.cprint(13, …)`, which gives an active character, ended the Lua behind expl3's `\char_generate:nn`. Its unknown
-/// text went into a constant of l3tl-analysis and forked until `limits.format_line_steps`. Read whole, it was still thrown
-/// away with the document's body when two paths ended it at `\dump`, so the body's words have to be on the page.
 #[test]
 fn every_engine_reads_its_latex_format_to_the_end_and_keeps_it() {
     use satex::analysis::facts::Severity;
@@ -764,8 +715,6 @@ fn case_codes_past_255_are_valid_only_under_unicode_engines() {
     assert!(pdftex.facts.diagnostics.iter().any(|d| d.code == Code::InvalidCode));
 }
 
-/// A Texinfo manual reads `\input texinfo` first and runs on plain TeX:
-/// no LaTeX kernel under it.
 #[test]
 fn a_texinfo_manual_runs_on_plain_tex() {
     if !crate::support::installed() {
@@ -776,9 +725,6 @@ fn a_texinfo_manual_runs_on_plain_tex() {
     assert_eq!(analysis.plugins.kernel, satex::plugins::Kernel::Plain);
 }
 
-/// The main loop asks a primitive's name for math or vertical material (tex.web § 1046) only
-/// where `math_kind` accepts its kind. So every primitive with such a name must be of an accepted
-/// kind in every engine, and `\relax`, the cheapest command, of none: it is never asked.
 #[test]
 fn every_math_material_is_of_a_math_kind() {
     use satex::engine::builtins::{Primitive, catalog, math_kind, math_material};
@@ -792,8 +738,6 @@ fn every_math_material_is_of_a_math_kind() {
     assert!(!math_kind(Primitive::Relax));
 }
 
-/// A configured engine wins over `% !TeX program`: the configuration page says a magic
-/// comment only narrows a default. Without a configured engine the comment still picks one.
 #[test]
 fn a_configured_engine_beats_the_magic_comment() {
     let project = satex::project::build_files::Project::default();

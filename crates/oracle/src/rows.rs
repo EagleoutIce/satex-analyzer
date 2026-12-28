@@ -10,7 +10,6 @@ use crate::analysis::machine::Analysis;
 use crate::engine::env::NodeId;
 use crate::engine::tex::{Sym, codec};
 
-/// What `analysis` says, names and paths in full. What tells only how it was made (caches used, times, sizes) stays out.
 pub fn rows(analysis: &Analysis) -> Vec<String> {
     let files = analysis.files.iter().map(|f| Rc::from(f.path.as_str())).collect();
     let mode = codec::Mode::Hash { names: analysis.interner.names(), files, own: Vec::new(), seen: Vec::new() };
@@ -24,17 +23,13 @@ fn rows_in(analysis: &Analysis) -> Vec<String> {
         facts, files, main_file, literate, document_depth, entry, metadata, fonts, font_states, wild, catcodes, trace,
         typeset, limits, exhausted, stopped, written, origins, graph, calls, observed, env, preamble_cost,
         untyped, joined_slots: _,
-        // The same for both: what the run was asked, and what it found around the document.
         interner: _, project: _, plugins: _, distribution: _, format: _, config: _, settings: _, kernel_sites: _,
         kernel: _,
-        // How the run came to it.
         timings: _, lines: _, steps: _, step_epoch: _, load_steps: _, served_steps: _, started: _, caching: _, journal_size: _,
         held_tokens_left: _, loop_heads: _, peak_paths: _, peak_output_paths: _, forks: _, output_forks: _,
         call_memo: _, call_memo_carried: _, hot: _, memory_reported: _, package_caches: _, class_caches: _,
         cached_files: _, build_runs: _, build_pending: _, build_files: _, written_runs: _, run: _, since: _, stored: _,
-        // The end state says it for the body, and this copy is made of the same bindings.
         preamble: _,
-        // Answers made of the rest, on demand.
         probes: _, faults: _, sandboxes: _, context_probes: _, role_sources: _, tagging: _, probed_roles: _,
         bib: _, defined: _, scope_rows: _, explained: _, said: _,
     } = analysis;
@@ -44,7 +39,6 @@ fn rows_in(analysis: &Analysis) -> Vec<String> {
         debug_assert!(done.is_ok(), "{name}");
         for field in text.out.split(FIELD).filter(|f| parts < 2 || !f.is_empty()) {
             let (field, rest) = if parts < 2 { (name, field) } else { field.split_once(ITEM).unwrap_or((field, "")) };
-            // Below, a line per name.
             if field == "touched" {
                 continue;
             }
@@ -68,7 +62,6 @@ fn rows_in(analysis: &Analysis) -> Vec<String> {
         let _ = v(&mut text);
         text.out
     };
-    // The order edges are added in depends on which kept effects were replayed.
     out.extend(graph.vertices.iter().enumerate().map(|(i, v)| {
         let id = NodeId(i as u32);
         let mut edges = graph.outgoing(id).to_vec();
@@ -87,8 +80,7 @@ fn rows_in(analysis: &Analysis) -> Vec<String> {
             own.map(|(from, to)| format!("{what}|{}|{:?}", name(from), to.into_iter().map(name).collect::<Vec<_>>())),
         );
     }
-    // Not what it read, which only `analysis::footprint` asks: served, a load lacks some of its reads and has others more
-    // (tikz: `xcolor.sty` lacks its test of `\reset@color`), cause not known.
+    // Without what was read: a served load lacks some reads and has others more (tikz's `xcolor.sty`), cause unknown.
     for (file, crate::engine::env::Touched { writes, kept, .. }) in &analysis.facts.touched {
         let file = analysis.file_name(*file);
         for (what, names) in [("writes", writes), ("keeps", kept)] {
@@ -102,16 +94,12 @@ fn rows_in(analysis: &Analysis) -> Vec<String> {
     out
 }
 
-/// Sets by hash, whose order says nothing.
 const UNORDERED: &[&str] = &["paragraph_enders"];
-/// Before a field's name of a struct written in parts, and before each item of a value written in lines.
 const FIELD: char = '\u{1}';
 const ITEM: char = '\u{2}';
 
-/// A value written on one line: structs with their fields' names, maps in the order of their keys.
 struct Text {
     out: String,
-    /// How many levels are written in parts: 1 each item, 2 each field and its items.
     parts: usize,
     depth: usize,
 }
@@ -130,7 +118,6 @@ impl ser::Error for Never {
     }
 }
 
-/// A list, struct or map under way. A map's entries wait to be sorted.
 struct Open<'a> {
     text: &'a mut Text,
     close: char,
@@ -211,7 +198,6 @@ impl ser::SerializeMap for Open<'_> {
         if self.text.depth <= self.text.parts {
             self.text.out.push(ITEM);
         }
-        // The key itself stands on one line, however deep.
         self.text.depth += self.text.parts;
         key.serialize(&mut *self.text)?;
         self.text.depth -= self.text.parts;

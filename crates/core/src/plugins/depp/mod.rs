@@ -1,24 +1,15 @@
-//! depp, the Dependency Printer for TeX Live (<https://gitlab.com/islandoftex/texmf/depp>,
-//! `depp.dtx`). depp hooks every file LaTeX reads and names the TeX Live package it belongs to
-//! by its TDS-tree position, then writes the packages to a dependency file (`DEPENDS.txt` by
-//! default) in TeX Live's format.
-//!
-//! satex names the same packages with depp's rule and holds them against the project's
-//! dependency file: a needed package missing from it is missing, and a listed one that no file
-//! of the run comes from is unused.
+//! depp (<https://gitlab.com/islandoftex/texmf/depp>): satex names the TeX Live packages a run needs with depp's rule
+//! and compares them with the project's dependency file.
 
 use crate::analysis::facts::LoadStatus;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::Span;
 pub use satex_tex::plugins::depp::*;
 
-/// The entries of a comma-separated option value.
 fn words(value: &str) -> Vec<String> {
     crate::engine::tex::comma_split(value).into_iter().map(|s| s.trim().to_string()).collect()
 }
 
-/// depp's view of a run: always the packages, and the dependency file
-/// when depp is loaded or the file is beside the document.
 pub fn needs(analysis: &Analysis) -> Option<Depp> {
     let config = &analysis.settings.depp;
     let rules = config.compiled();
@@ -57,15 +48,12 @@ pub fn needs(analysis: &Analysis) -> Option<Depp> {
             None => needed.push(Needed { package, span, files: vec![path.clone()] }),
         }
     }
-    // `package` mode leaves out what every LaTeX installation has (depp.dtx, option `package`).
     if option("package").is_some_and(|v| v != "false") {
         needed.retain(|n| n.package != "latex");
     }
     let ignored: Vec<String> = option("ignore").map(|v| words(&v)).unwrap_or_default();
     needed.retain(|n| !ignored.contains(&n.package));
 
-    // `add-binaries` adds `latex-bin` and `luatex` under LuaTeX, or the packages it names.
-    // `set-binaries` replaces that list (depp.dtx).
     let mut binaries = Vec::new();
     if let Some(value) = option("add-binaries").filter(|v| v != "false") {
         binaries = match option("set-binaries") {
@@ -85,7 +73,6 @@ pub fn needs(analysis: &Analysis) -> Option<Depp> {
 
     let base = crate::project::paths::dir_of(analysis.main_path());
     let jobname = analysis.main_path().file_stem().and_then(|s| s.to_str()).unwrap_or("texput").to_string();
-    // `dependency-file=jobname` writes `\jobname-DEPENDS.txt`, the default `CTAN` writes `DEPENDS.txt` (depp.dtx).
     let name = match option("dependency-file").as_deref() {
         None | Some("CTAN") => "DEPENDS.txt".to_string(),
         Some("jobname") => format!("{jobname}-DEPENDS.txt"),
@@ -102,8 +89,6 @@ pub fn needs(analysis: &Analysis) -> Option<Depp> {
     Some(Depp { loaded, needed, file, declared, ignored, binaries })
 }
 
-/// Where a load becomes visible in the document: its own site when that is
-/// in the main file, else the site that loaded the file it stands in.
 fn visible_at(analysis: &Analysis, span: Span) -> Span {
     if span.file == analysis.main_file {
         return span;
@@ -111,11 +96,6 @@ fn visible_at(analysis: &Analysis, span: Span) -> Span {
     analysis.entry.get(span.file as usize).copied().flatten().unwrap_or(span)
 }
 
-/// The entries of a dependency file: `hard` and `soft` lines name packages
-/// with that directive, a bare line names packages without one, and
-/// `package` lines start another package's entries, which depp does not
-/// write (TeX Live's `tlpkg/doc/dependencies`; depp.dtx,
-/// `\_@@_depp_append_dependencies:n`).
 pub fn parse(text: &str) -> Vec<Declared> {
     let mut out = Vec::new();
     for (index, line) in text.trim_start_matches('\u{feff}').lines().enumerate() {
@@ -160,8 +140,6 @@ mod tests {
         assert_eq!(declared[2].line, 3);
     }
 
-    /// Editors on Windows save a byte order mark, and it sits before the first word.
-    /// Bug pinned: `\u{feff}hard amsmath` was no `hard` line, its directive became a package name.
     #[test]
     fn a_byte_order_mark_does_not_hide_the_first_directive() {
         let declared = parse("\u{feff}hard amsmath\r\nsoft xcolor\r\n");
@@ -170,7 +148,6 @@ mod tests {
         assert_eq!(seen, [("amsmath", Some("hard")), ("xcolor", Some("soft"))]);
     }
 
-    /// A typo in `depp.rules` matched nothing and said nothing, so every package read as unused.
     #[test]
     fn a_rule_that_is_no_pattern_is_said() {
         let config = DeppConfig { rules: vec!["(unclosed".into()], ..Default::default() };

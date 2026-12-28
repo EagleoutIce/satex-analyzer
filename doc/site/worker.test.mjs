@@ -1,4 +1,3 @@
-// The engine of worker.js over a stand-in for the Emscripten module: node doc/site/worker.test.mjs
 import { loadModule } from './load.mjs';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
@@ -9,7 +8,6 @@ import { scratchDir } from './profile.mjs';
 
 const SatexEngine = loadModule('./worker.js');
 
-// A file system that keeps what a boot wrote and the times set on it.
 const boots = [];
 const memWrite = ({ node }, bytes, offset, length, at) => { node.contents.set(bytes.subarray(offset, offset + length), at); return length; };
 const createSatex = async () => {
@@ -41,7 +39,6 @@ await engine.run(['lint']);
 assert.notEqual(stamp(2, '/work/a.tex'), stamp(1, '/work/a.tex'), 'a changed file has a new stamp');
 assert.equal(stamp(2, '/work/b.tex'), stamp(1, '/work/b.tex'), 'its neighbour keeps its own');
 
-// a run's edits are new each time, and never take the stamp the kept text had
 await engine.run(['lint'], { '/work/b.tex': text('dos') });
 assert.notEqual(stamp(3, '/work/b.tex'), stamp(2, '/work/b.tex'));
 await engine.run(['lint']);
@@ -60,8 +57,6 @@ assert.equal(stamp(4, '/work/b.tex'), stamp(2, '/work/b.tex'), 'without the edit
 }
 console.log('worker.test.mjs: ok');
 
-// Bundles: kept whole in the store by name, checked against the digest the name holds, retried, and a
-// language server already up sees a load's files without a restart.
 {
   const { gzipSync } = await import('node:zlib');
   const { createHash } = await import('node:crypto');
@@ -74,7 +69,6 @@ console.log('worker.test.mjs: ok');
   globalThis.fetch = async () => { asked++; const a = answers.shift() ?? gz; if (a instanceof Error) throw a; return new Response(a); };
   const settle = () => new Promise((r) => setTimeout(r, 10));
 
-  // a reload mid-download: what failed was not kept, the retry lands and is kept whole
   answers = [new Error('connection reset'), gz.subarray(0, gz.length >> 1)];
   const first = SatexEngine(createSatex, () => {}, store);
   await first.bundles('/', [entry]);
@@ -83,15 +77,12 @@ console.log('worker.test.mjs: ok');
   assert.deepEqual(kept.get(entry.bundle), new Uint8Array(gz), 'only the whole, checked bundle is kept');
   assert.deepEqual(first.read('/texmf.bundle/x.sty').data, body);
 
-  // a reload after everything arrived: no download
   asked = 0;
   const second = SatexEngine(createSatex, () => {}, store);
   await second.bundles('/', [entry]);
   assert.equal(asked, 0, 'a kept bundle is read from the store');
   assert.deepEqual(second.read('/texmf.bundle/x.sty').data, body);
 
-  // a set of packages lands whole: the tree holds none while one is still on its way. Pins forest analyzed without tikz
-  // under load: the run took minutes and ended the analyzer (2026-12-19)
   {
     const other = { ...entry, id: 'pdftex/y', bundle: entry.bundle.replace('-x-', '-y-'), files: [['/texmf.bundle/y.sty', body.length]] }, was = globalThis.fetch;
     let arrive;
@@ -105,7 +96,6 @@ console.log('worker.test.mjs: ok');
     globalThis.fetch = was;
   }
 
-  // a damaged copy in the store is dropped and fetched again
   const bad = new Uint8Array(gz); bad[bad.length - 9] ^= 1;
   kept.set(entry.bundle, bad);
   await SatexEngine(createSatex, () => {}, store).bundles('/', [entry]);
@@ -130,7 +120,6 @@ console.log('worker.test.mjs: ok');
   }
   assert.deepEqual(put, [], 'nor are they stored twice');
 
-  // the replay of a page's messages: a server is up, a package lands, the next analysis runs in the same instance and finds its files
   const lspBoots = [];
   const lspSatex = async (options) => {
     const m = await createSatex(options);
@@ -151,7 +140,6 @@ console.log('worker.test.mjs: ok');
 }
 console.log('worker.test.mjs: bundles ok');
 
-// `satex gui`: LocalEngine over a stand-in for its server (crates/cli/src/cli/gui/mod.rs).
 {
   const { LocalEngine } = SatexEngine;
   const asked = [], held = [], statuses = [], notes = [];
@@ -163,7 +151,6 @@ console.log('worker.test.mjs: bundles ok');
     if (path === 'file') return init.method ? new Response('') : new Response('hello');
     if (path === 'lsp/cancel') { cancel?.(); return new Response(''); }
     if (path === 'lsp') {
-      // two status lines, split mid-line as a network may, then the replies
       const lines = '{"method":"satex/status","params":{"text":"Analyzing"}}\n{"method":"satex/sta' + 'tus","params":{"text":"x"}}\n' +
         '{"method":"textDocument/publishDiagnostics","params":{"uri":"u"}}\n[{"id":1,"result":2}]\n';
       return new Response(new ReadableStream({ start(c) { for (const part of [lines.slice(0, 70), lines.slice(70)]) c.enqueue(new TextEncoder().encode(part)); c.close(); } }));
@@ -180,14 +167,12 @@ console.log('worker.test.mjs: bundles ok');
   assert.equal(held.length, 1, 'the session is held open by one connection');
   await local.lsp({ id: 1 });
   assert.equal(held.length, 1, 'and only one');
-  // an edit is saved; a whole project (replace) is the folder as read: no request per file goes back. Only `removed` deletes
   asked.length = 0;
   await local.project('/p', { 'a.tex': text('x') }, true, ['old.tex']);
   assert.deepEqual(asked, [['DELETE', 'file', '/p/old.tex']]);
   asked.length = 0;
   await local.project('/p', { 'a.tex': text('x') });
   assert.deepEqual(asked, [['PUT', 'file', '/p/a.tex']]);
-  // a newer text sent meanwhile cancels the run under way
   let stale = false, cancelled = false;
   cancel = () => { cancelled = true; };
   const slow = globalThis.fetch;
@@ -196,8 +181,6 @@ console.log('worker.test.mjs: bundles ok');
   assert.ok(cancelled, 'a stale run is cancelled');
   globalThis.fetch = async () => new Response('{"error":"the language server stopped"}\n');
   await assert.rejects(local.lsp({ id: 2 }), /stopped/);
-  // a browser opens six connections to a host: messages sent at once hold one of them, in turn and after a failure too,
-  // so a build's files never wait for an analysis
   let open = 0, most = 0;
   const order = [];
   globalThis.fetch = async (url, init) => {
@@ -212,7 +195,6 @@ console.log('worker.test.mjs: bundles ok');
 }
 console.log('worker.js: LocalEngine ok');
 
-// A question asked ahead is dropped once a newer text came; what changes the server or the texts never is.
 {
   const { readOnly } = SatexEngine;
   assert.ok(readOnly({ id: 1, method: 'textDocument/completion' }));
@@ -222,7 +204,6 @@ console.log('worker.js: LocalEngine ok');
   console.log('worker.js: readOnly ok');
 }
 
-// A browser run that was killed left its profile (500 MB) for good: the next start removes it, never a running one's.
 {
   const root = mkdtempSync(join(tmpdir(), 'satex-profiles-')), live = spawn('sleep', ['9']), dead = spawnSync('true').pid;
   for (const d of [`run-${dead}-a/profile`, 'run-nopid', `run-${live.pid}-b`, 'other']) mkdirSync(join(root, d), { recursive: true });
@@ -233,7 +214,6 @@ console.log('worker.js: LocalEngine ok');
   console.log('profile.mjs: ok');
 }
 
-// The page once asked for `ahead`, which the worker no longer knew: no answer came, and all that was asked later waited.
 {
   const names = (file, re) => new Set([...readFileSync(new URL(file, import.meta.url), 'utf8').matchAll(re)].map((m) => m[1]));
   const known = names('worker.ts', /data\.type === '(\w+)'/g), asked = names('playground.js', /\b(?:ask|post|send|postMessage)\(\{ type: '(\w+)'/g);

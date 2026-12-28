@@ -1,17 +1,8 @@
-//! A build's processes as one group, so none outlives the build: `satex compile` runs latexmk,
-//! which runs the engine, BibTeX, makeindex and the document's shell escape. Ending only the
-//! process one started leaves the rest running without a parent.
-//!
-//! Whoever starts a build ([`lead`]) leads a new process group and ends it whole ([`end`]). The
-//! kernel tells the leader when its starter ends, however it ends (`PR_SET_PDEATHSIG`, Linux), and
-//! a `satex compile` leading a group ends it with itself ([`die_together`]). Unix only: elsewhere a
-//! build ends as a single process.
+//! A build's processes (latexmk, engine, BibTeX, shell escapes) form one group, so none outlives it. Unix only.
 pub use crate::caches::background::alone;
 pub use crate::util::process::{end, lead, output_unless};
 
-/// For a build (`satex compile`): if this process leads its group (started by [`lead`], or a shell's
-/// job), SIGTERM and SIGHUP end the whole group, so every tool the build started ends too. In another's
-/// group the signals stay as they are.
+/// in another's group the signals stay as they are
 pub fn die_together() {
     #[cfg(unix)]
     {
@@ -21,7 +12,7 @@ pub fn die_together() {
                 libc::kill(0, libc::SIGKILL);
             }
         }
-        // The full screen's handler does this too, after giving the terminal back.
+        // The full screen's signal handler makes the same check.
         if super::board::holds_signals() {
             return;
         }
@@ -38,9 +29,6 @@ pub fn die_together() {
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
-    /// A helper started by [`super::alone`] lacks the descriptors its starter was handed, unlike a plain
-    /// child. Pins: `flock lock satex compile` held `lock` for as long as the build's warm engine, format
-    /// dump or analysis aside lived (seen as a build slot kept busy).
     #[test]
     fn a_helper_started_alone_holds_no_descriptor_of_its_starter() {
         use std::os::fd::AsRawFd;

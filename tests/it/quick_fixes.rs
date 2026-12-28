@@ -1,13 +1,8 @@
-//! Quick fixes for LaTeX errors and warnings on packages, files, references and
-//! citations: applying a finding's edits gives the expected text, and a rerun no longer reports it.
-
 use crate::fix::{BODY, check, fix, fix_files, lint_codes, project};
 use crate::support::installed;
 
 const BIB: &str = "@book{knuth1984,\n  author = {Donald Knuth},\n  title = {The TeXbook},\n  year = {1984}\n}\n";
 
-/// A package name one letter off an installed one (`graphix`) is respelled:
-/// `File graphix.sty not found` is gone.
 #[test]
 fn a_misspelled_package_is_respelled() {
     if !installed() {
@@ -18,8 +13,6 @@ fn a_misspelled_package_is_respelled() {
     check(&fixed, &format!("\\documentclass{{article}}\n\\usepackage{{graphicx}}\n{BODY}"));
 }
 
-/// A package no installed name is near cannot be respelled: deleting its
-/// load lets LaTeX go on; from a list only its name goes.
 #[test]
 fn an_unknown_package_is_deleted() {
     if !installed() {
@@ -34,8 +27,6 @@ fn an_unknown_package_is_deleted() {
     check(&fixed, &format!("\\documentclass{{article}}\n\\usepackage{{amsmath}}\n{BODY}"));
 }
 
-/// Fixes the undefined `\{name}` of `body`, asserting a package of `packages` is loaded
-/// and the rerun finds the name defined.
 fn loads_a_package(name: &str, body: &str, packages: &[&str]) {
     let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let fixed = fix(&format!("qf-load-{name}"), &source, "undefined-control-sequence", true);
@@ -44,10 +35,6 @@ fn loads_a_package(name: &str, body: &str, packages: &[&str]) {
     assert!(fixed.remaining.is_empty(), "\\{name} still reported: {:?}", fixed.remaining);
 }
 
-/// A command only a package defines (`\toprule`, `\mathbb`, ...) used without it
-/// is undefined. The fix loads the package most files use for it (`graphics` or
-/// `graphicx` for `\includegraphics`, never tikz, which only loads it, nor
-/// adjustbox, which redefines it).
 #[test]
 fn a_command_without_its_package_loads_it() {
     if !installed() {
@@ -64,10 +51,6 @@ fn a_command_without_its_package_loads_it() {
     }
 }
 
-/// A command defined by its own definer or by xparse (`\DeclareUrlCommand\url`,
-/// siunitx's `\NewDocumentCommand \SI`) is not seen as its package's when the run
-/// never used that definer. The exports index then offers a package that defines it
-/// plainly (`ltugboat`, lwarp's `SIunits` shim).
 #[test]
 fn a_command_made_by_a_package_s_own_definer_loads_its_package() {
     if !installed() {
@@ -77,11 +60,6 @@ fn a_command_made_by_a_package_s_own_definer_loads_its_package() {
     loads_a_package("SI", "\\SI{3}{\\metre}", &["siunitx"]);
 }
 
-/// A package provides the names of the code files it inputs (`tikz.sty` inputs
-/// `tikz.code.tex`), and of environments made with `\NewDocumentEnvironment`.
-/// Bug pinned: the index read only `.sty` texts and the run's definers, so
-/// `tikzpicture` belonged to forest (which `\let`s it) and `forest` to nobody:
-/// Insert's TikZ picture loaded forest, its forest tree loaded nothing.
 #[test]
 fn names_from_input_code_files_and_ltcmd_environments_load_their_package() {
     if !installed() {
@@ -93,8 +71,6 @@ fn names_from_input_code_files_and_ltcmd_environments_load_their_package() {
     assert!(fixed.text.contains("\\usepackage{forest}\n"), "{}", fixed.text);
 }
 
-/// An arrow tip only a TikZ library declares raises pgf's error at the
-/// `\draw`: the fix adds the library's `\usetikzlibrary` to the preamble.
 #[test]
 fn a_tikz_arrow_tip_loads_its_library() {
     if !installed() {
@@ -108,7 +84,6 @@ fn a_tikz_arrow_tip_loads_its_library() {
     );
 }
 
-/// A library joins the document's own `\usetikzlibrary` list in the list's separator, not a second call.
 #[test]
 fn a_tikz_arrow_tip_library_joins_the_list() {
     if !installed() {
@@ -119,8 +94,6 @@ fn a_tikz_arrow_tip_library_joins_the_list() {
     check(&fixed, &source.replace("{calc, positioning}", "{calc, positioning, arrows.meta}"));
 }
 
-/// A reference one typo away from a label is respelled to it; a key far from
-/// every label gets no edit, only the advice.
 #[test]
 fn a_misspelled_reference_is_respelled() {
     if !installed() {
@@ -135,7 +108,6 @@ fn a_misspelled_reference_is_respelled() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A key with `_` (a subscript character) is still a key of the list.
 #[test]
 fn a_reference_with_an_underscore_is_respelled() {
     if !installed() {
@@ -146,8 +118,6 @@ fn a_reference_with_an_underscore_is_respelled() {
     check(&fixed, &source.replace("ref{sec_intor}", "ref{sec_intro}"));
 }
 
-/// A citation key one typo away from a database entry is respelled, inside a
-/// key list behind an optional argument, leaving the other keys alone.
 #[test]
 fn a_misspelled_citation_is_respelled() {
     if !installed() {
@@ -161,8 +131,6 @@ fn a_misspelled_citation_is_respelled() {
     check(&fixed, &source.replace("knut1984", "knuth1984"));
 }
 
-/// The second of two `\label{a}`s is renamed to a free key; no reference is
-/// touched (they now resolve to the first, which the unsafe fix says).
 #[test]
 fn a_duplicate_label_is_renamed() {
     if !installed() {
@@ -173,8 +141,6 @@ fn a_duplicate_label_is_renamed() {
     check(&fixed, &source.replace("\\section{B}\\label{a}", "\\section{B}\\label{a-3}"));
 }
 
-/// Citations with no `\bibliography` at all: the `.bib` beside the document
-/// is named at its end, with a style, so BibTeX finds its `\bibdata`.
 #[test]
 fn a_missing_bibliography_names_the_database() {
     if !installed() {
@@ -188,8 +154,6 @@ fn a_missing_bibliography_names_the_database() {
     );
 }
 
-/// Under biblatex the database goes to `\addbibresource` in the preamble and
-/// the list to `\printbibliography`.
 #[test]
 fn a_missing_bibliography_under_biblatex_adds_the_resource() {
     if !installed() {
@@ -206,10 +170,6 @@ fn a_missing_bibliography_under_biblatex_adds_the_resource() {
     assert!(fixed.remaining.is_empty(), "{:?}", fixed.remaining);
 }
 
-/// Biblatex names the databases in the preamble and prints the list elsewhere, so both can be right on
-/// their own and the list still be missing. The page then has `[1]` and nothing it points to, without a warning.
-/// Fault pinned: a named database was taken for a printed one. A style that cites in full needs no list.
-/// Second fault pinned: biblatex expands `\blx@defcite@wrapper@footfullcite` while it loads, taken for a full citation.
 #[test]
 fn a_database_no_one_prints_is_reported() {
     if !installed() {
@@ -229,7 +189,6 @@ fn a_database_no_one_prints_is_reported() {
         let files = [("doc.tex", &*source(style, end)), ("refs.bib", BIB)];
         crate::fix::lint_files("qf-printed", &files, "missing-bibliography")
     };
-    // whatever the command is called: what counts is that biblatex sets a list, or an entry in full
     let quiet = [
         ("numeric", print),
         ("verbose", ""),
@@ -257,9 +216,6 @@ fn a_database_no_one_prints_is_reported() {
     }
 }
 
-/// The playground bundle holds few packages, so all installed names come from the
-/// `exports.tsv` the site build ships (`satex query exports`). `\toprule` still gets
-/// `\usepackage{booktabs}`. The list has no internal (`@`, `_`) names, one file per name.
 #[test]
 fn a_bundle_offers_packages_from_its_shipped_names() {
     if !installed() {
@@ -309,9 +265,6 @@ fn a_bundle_offers_packages_from_its_shipped_names() {
     assert!(edits.contains("usepackage{booktabs}"), "{all:?}");
 }
 
-/// The `}` TeX inserts before `\right` when a `{` stands open is its recovery, not what the
-/// author meant, and the delimiter was the slip. Pins `$\left{ x \right}$` becoming `\left{ x }\right}` by a
-/// safe fix, and a stray `}` left after both fixes: only the delimiter fix may apply, and it balances.
 #[test]
 fn a_recovery_brace_before_right_is_no_fix() {
     if !installed() {
@@ -337,8 +290,6 @@ fn a_recovery_brace_before_right_is_no_fix() {
     assert_eq!(text, "\\documentclass{article}\n\\begin{document}\n$\\left\\{ x \\right\\}$\n\\end{document}\n");
 }
 
-/// A stub for a missing key goes to the end of the database the document loads, so every
-/// entry already there stays. Pins reports that `--unsafe-fixes` left one stub where a database stood.
 #[test]
 fn a_citation_stub_is_appended_to_the_database() {
     if !installed() {
@@ -360,9 +311,6 @@ fn cites(key: &str) -> String {
     )
 }
 
-/// A database is shared by design. Deleting the entry this document does not cite takes it
-/// from every other document that reads the file, so no deletion is offered while another one does.
-/// Pins `--fix --unsafe-fixes` emptying a `refs.bib` a second document still cites from.
 #[test]
 fn an_entry_a_second_document_may_cite_is_never_deleted() {
     if !installed() {
@@ -386,8 +334,6 @@ fn an_entry_a_second_document_may_cite_is_never_deleted() {
     assert!(outcome.changed.is_empty() && bib == TWO_ENTRIES, "{bib}");
 }
 
-/// A document with its own database may drop what it never cites, but only when asked
-/// for with `--unsafe-fixes`: plain `--fix` leaves the file as the author wrote it.
 #[test]
 fn an_uncited_entry_of_an_own_database_is_deleted_only_unsafely() {
     if !installed() {

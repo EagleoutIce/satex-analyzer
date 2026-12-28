@@ -1,12 +1,5 @@
-//! A picture as the run drew it. pgf's driver draws through `\pdfliteral`, so the run holds the picture's
-//! PDF content operators (PDF 1.7 § 8.5), read as a viewer reads them: the graphics state stack (`q`, `Q`,
-//! `cm`, `w`, `d`, colors, `gs` where its name holds an opacity), path construction (`m`, `l`, `c`, `v`,
-//! `y`, `re`, `h`), clipping (`W`, `W*`) and painting (`S`, `s`, `f`, `F`, `f*`, `B`, `B*`, `b`, `b*`, `n`).
-//! pgf typesets a node's text before it draws the node's frame, so text stands at the middle of the next
-//! shape painted after it, else where the drawing stands at the end. A box the run put while drawing
-//! ([`PLACE`]) moves the text in it to its baseline's left end; a box placing it again moves it on. What a
-//! box drew while made for a register ([`BOXED`]) moves with it. A literal with a number the run did not
-//! know is left out, and the picture says it is approximate.
+//! A picture as the run drew it, from the PDF operators (PDF 1.7 § 8.5) pgf writes through `\pdfliteral`.
+//! pgf sets a node's text before it draws the frame, so text stands at the middle of the next shape.
 
 use serde_json::{Value, json};
 
@@ -15,7 +8,6 @@ use crate::analysis::machine::Analysis;
 use crate::analysis::observe::{BOXED, PLACE, USED};
 use crate::engine::tex::Span;
 
-/// A color's operands as `#rrggbb`: one gray, three RGB or four CMYK values in 0..1.
 fn hex(c: &[f64]) -> String {
     crate::util::color::hex(match c {
         [g] => [*g; 3],
@@ -25,7 +17,6 @@ fn hex(c: &[f64]) -> String {
     })
 }
 
-/// The box `[x0, y0, x1, y1]` widened to hold a point.
 fn grow(bounds: &mut Option<[f64; 4]>, (x, y): (f64, f64)) {
     let b = bounds.get_or_insert([x, y, x, y]);
     *b = [b[0].min(x), b[1].min(y), b[2].max(x), b[3].max(y)];
@@ -51,12 +42,10 @@ fn apply(m: Matrix, x: f64, y: f64) -> (f64, f64) {
     (m[0] * x + m[2] * y + m[4], m[1] * x + m[3] * y + m[5])
 }
 
-/// The lengths `m` gives a unit, both axes' mean.
 fn scale(m: Matrix) -> f64 {
     (m[0] * m[3] - m[1] * m[2]).abs().sqrt()
 }
 
-/// `m`'s inverse, the identity where it flattens the plane.
 fn inverse(m: Matrix) -> Matrix {
     let det = m[0] * m[3] - m[1] * m[2];
     if det.abs() < 1e-12 {
@@ -66,18 +55,14 @@ fn inverse(m: Matrix) -> Matrix {
     [a, b, c, d, -(m[4] * a + m[5] * c), -(m[4] * b + m[5] * d)]
 }
 
-/// Where something drawn stands: its transformation, and the one in force where the list holding it began.
-/// A box made earlier is placed under another: it leaves its frame for the one in force there.
 #[derive(Clone, Copy)]
 struct Pose {
     matrix: Matrix,
     frame: Matrix,
-    /// The literal it was drawn at, a text's the one before it.
     literal: usize,
 }
 
 impl Pose {
-    /// Moved by `by` with the box begun at literal `began` under `outer`, `now` in force where it ends.
     fn move_with(&mut self, began: usize, outer: Matrix, now: Matrix, by: (f64, f64)) {
         if self.literal < began {
             self.matrix = times(self.matrix, times(inverse(self.frame), now));
@@ -87,12 +72,10 @@ impl Pose {
     }
 }
 
-/// A text's characters, where its baseline begins and its color.
 struct Placed {
     range: (u32, u32),
     pose: Pose,
     color: Option<String>,
-    /// The middle of the shape painted after it, until a box places it.
     spot: Option<(f64, f64)>,
 }
 
@@ -101,16 +84,12 @@ struct Placed {
 struct State {
     ctm: Matrix,
     width: f64,
-    /// The stroke and the fill color, `#rrggbb`, `None` for the default black.
     colors: [Option<String>; 2],
-    /// The stroke's and the fill's opacity.
     opacity: [Option<f64>; 2],
     dash: Vec<f64>,
-    /// The paths drawing is clipped to, SVG path data and whether even-odd, all of them at once.
     clips: Vec<(String, bool)>,
 }
 
-/// A painted path, what it is clipped to, its bounds and how boxes placed moved it.
 struct Drawn {
     path: Value,
     clips: Vec<(String, bool)>,
@@ -118,7 +97,6 @@ struct Drawn {
     pose: Pose,
 }
 
-/// The text ranges `x:y …` counted back from `chars`.
 fn ranges<'a>(words: impl Iterator<Item = &'a str>, chars: u32) -> Vec<(u32, u32)> {
     words
         .filter_map(|w| w.split_once(':'))
@@ -126,7 +104,6 @@ fn ranges<'a>(words: impl Iterator<Item = &'a str>, chars: u32) -> Vec<(u32, u32
         .collect()
 }
 
-/// SVG path data `d` under `m` (points, y up): its numbers are x, y pairs.
 fn under(d: &str, m: Matrix) -> String {
     let mut out: Vec<String> = Vec::new();
     let mut x = None;
@@ -143,41 +120,29 @@ fn under(d: &str, m: Matrix) -> String {
     out.join(" ")
 }
 
-/// A box made for a register: its text ranges, the literals it holds and those where it was used.
 struct RegisterBox {
     register: String,
-    /// The call that made it.
     call: Span,
     ranges: Vec<(u32, u32)>,
     held: std::ops::Range<usize>,
     used: Vec<usize>,
-    /// `\box` took it out of its register.
     taken: bool,
 }
 
-/// What one picture draws: its painted paths and placed texts, in points
-/// with y growing downwards as SVG has it.
 #[derive(Default)]
 struct Canvas {
     now: State,
-    /// The colors `\pdfcolorstack` pushes saved.
     color_stack: Vec<[Option<String>; 2]>,
     saved: Vec<State>,
-    /// The transformation each literal was read under, from the picture's first.
     ctms: Vec<Matrix>,
     first: usize,
-    /// A clip the next painting operator sets, and whether even-odd.
     clip: Option<bool>,
     path: String,
-    /// The bounding box of the path being built.
     bounds: Option<[f64; 4]>,
     paths: Vec<Drawn>,
-    /// The boxes made for registers, in order.
     boxes: Vec<RegisterBox>,
-    /// The literal being read.
     at: usize,
     texts: Vec<Placed>,
-    /// Text typeset that waits for the shape it goes into.
     pending: Vec<Placed>,
     approximate: bool,
 }
@@ -189,7 +154,6 @@ impl Canvas {
         format!("{x:.2} {:.2}", -y)
     }
 
-    /// Paints the path built and, where `W` asked, clips what follows to it.
     fn paint(&mut self, stroke: bool, fill: bool, evenodd: bool) {
         let (d, clip) = (self.path.trim().to_string(), self.clip.take());
         self.path.clear();
@@ -218,8 +182,6 @@ impl Canvas {
         }
     }
 
-    /// One literal's operators, operands first. A color stack's push saves the colors before they change,
-    /// and its pop restores them.
     fn run(&mut self, &Literal { at: call, ref text, chars, .. }: &Literal, at: usize) {
         let text = text.as_str();
         self.at = at;
@@ -249,8 +211,6 @@ impl Canvas {
             return;
         }
         if let Some(used) = text.strip_prefix(USED) {
-            // the newest box of the register this call made and did not take out yet: one set again in a
-            // group holds its older box after (another call's box is not noted where it drew nothing)
             let (register, copy) = used.trim().split_once(' ').map_or((used.trim(), false), |(r, _)| (r, true));
             let mut boxes = self.boxes.iter_mut().rev();
             if let Some(b) = boxes.find(|b| !b.taken && b.call == call && b.register == register) {
@@ -277,7 +237,6 @@ impl Canvas {
         for word in text.split(|c: char| c.is_whitespace() || "[]".contains(c)).filter(|w| !w.is_empty()) {
             match word.parse::<f64>() {
                 Ok(n) => operands.push(n),
-                // a name is the operand of the operator after it: pgf's graphics states hold their opacity
                 Err(_) if word.starts_with('/') => {
                     for (k, name) in ["/pgf@CA", "/pgf@ca"].iter().enumerate() {
                         if let Some(v) = word.strip_prefix(name).and_then(|v| v.parse().ok()) {
@@ -295,7 +254,6 @@ impl Canvas {
         }
     }
 
-    /// Whether `op` was read: an unknown operator or wrong operands are not.
     fn op(&mut self, op: &str, a: &[f64]) -> bool {
         let take = |n: usize| (a.len() >= n).then(|| &a[a.len() - n..]);
         match op {
@@ -321,7 +279,6 @@ impl Canvas {
                 Some(w) => self.now.width = w[0],
                 None => return false,
             },
-            // `[on off …] phase d`: the lengths, the phase left out
             "d" => {
                 let k = scale(self.now.ctm);
                 self.now.dash = a[..a.len().saturating_sub(1)].iter().map(|v| v * k).collect();
@@ -366,7 +323,6 @@ impl Canvas {
             }
             "n" => self.paint(false, false, false),
             "W" | "W*" => self.clip = Some(op == "W*"),
-            // Other colors, line caps and joins and the like change no geometry.
             "J" | "j" | "M" | "cs" | "CS" | "sc" | "SC" | "scn" | "SCN" | "gs" | "ri" | "i" => {}
             _ => return false,
         }
@@ -380,14 +336,12 @@ impl Canvas {
         }
     }
 
-    /// The waiting text, in the middle of a shape at `(x, y)`.
     fn place(&mut self, x: f64, y: f64) {
         for t in std::mem::take(&mut self.pending) {
             self.texts.push(Placed { spot: Some((x, y)), ..t });
         }
     }
 
-    /// The transformation in force before literal `k`.
     fn under_at(&self, k: usize) -> Matrix {
         k.checked_sub(self.first).and_then(|k| self.ctms.get(k)).copied().unwrap_or(IDENTITY)
     }
@@ -402,7 +356,6 @@ impl Canvas {
         let began = self.at.saturating_sub(n as usize);
         let ranges = ranges(words, chars);
         let within = |r: (u32, u32)| ranges.iter().any(|&(a, b)| a <= r.0 && r.1 <= b);
-        // what it drew itself and what the boxes used in it or holding its text drew, theirs made before them
         let mut held: Vec<_> = std::iter::once(began..self.at).collect();
         for b in self.boxes.iter().rev() {
             let text = !b.ranges.is_empty() && b.ranges.iter().all(|&r| within(r));
@@ -430,9 +383,6 @@ impl Canvas {
     }
 }
 
-/// What the picture from `from` to `to` drew: `{paths, texts, box, approximate}`,
-/// lengths in points, `None` when it drew nothing the run knew. A path holds the place of the call
-/// that drew it (`at`, line and column) where that place is in the same file.
 pub fn draw(analysis: &Analysis, from: Span, to: Span) -> Option<Value> {
     let key = |s: Span| (s.line, s.col);
     let inside = |s: Span| s.file == from.file && key(s) >= key(from) && key(s) <= key(to);
@@ -440,8 +390,6 @@ pub fn draw(analysis: &Analysis, from: Span, to: Span) -> Option<Value> {
     of_literals(analysis, &literals)
 }
 
-/// The pictures without text drawn at no place `covered` says is a picture's already (an inline `\tikz`),
-/// each where its call begins: the literals from a `q` to its `Q`.
 pub fn inline(analysis: &Analysis, covered: impl Fn(Span) -> bool) -> Vec<(Span, Value)> {
     let literals: Vec<_> =
         analysis.facts.literals.iter().enumerate().filter(|(_, l)| !l.page && !covered(l.at)).collect();
@@ -470,13 +418,10 @@ pub fn inline(analysis: &Analysis, covered: impl Fn(Span) -> bool) -> Vec<(Span,
     out
 }
 
-/// The picture the `literals` (each with its index in the run's) draw.
 fn of_literals(analysis: &Analysis, literals: &[(usize, &Literal)]) -> Option<Value> {
     let first = literals.first()?.0;
     let mut canvas =
         Canvas { now: State { ctm: IDENTITY, width: 0.4, ..State::default() }, first, ..Canvas::default() };
-    // A box placed after the drawing's last literal moves all of it (pgf puts the picture
-    // so): no text of its own.
     let last = literals.iter().rposition(|(_, l)| ![PLACE, BOXED, USED].iter().any(|p| l.text.starts_with(p)));
     let mut before = literals.first().map_or(0, |l| l.1.chars);
     for &(at, literal) in literals.iter().take(last.unwrap_or(0) + 1) {
@@ -485,7 +430,6 @@ fn of_literals(analysis: &Analysis, literals: &[(usize, &Literal)]) -> Option<Va
             before = literal.chars;
             continue;
         }
-        // What was typeset since the literal before goes into the next shape.
         if !literal.text.starts_with(BOXED) {
             canvas.text(before, literal.chars, at);
             before = literal.chars;
@@ -500,7 +444,6 @@ fn of_literals(analysis: &Analysis, literals: &[(usize, &Literal)]) -> Option<Va
         let [x0, y0, x1, y1] = p.bounds;
         [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].iter().for_each(|&(x, y)| hold(apply(p.pose.matrix, x, y)));
     }
-    // a placed text stands inside the picture, from its baseline up about a 10pt line's ascent
     const TEXT_ASCENT_PT: f64 = 7.0;
     for t in canvas.texts.iter().filter(|t| t.spot.is_none()) {
         hold(apply(t.pose.matrix, 0.0, 0.0));
@@ -525,9 +468,7 @@ fn of_literals(analysis: &Analysis, literals: &[(usize, &Literal)]) -> Option<Va
             p.path
         })
         .collect();
-    // a box placed with text that never reached the page (forest's calibration node) drew nothing
     let mut shipped = vec![false; canvas.texts.len()];
-    // a picture without text reads none of the document's
     let text = (!canvas.texts.is_empty()).then_some(&analysis.facts.text);
     let chars: Vec<char> = text.map(|t| t.chars.chars().collect()).unwrap_or_default();
     for r in text.iter().flat_map(|t| &t.placed) {
@@ -546,7 +487,6 @@ fn of_literals(analysis: &Analysis, literals: &[(usize, &Literal)]) -> Option<Va
             if t.spot.is_none() {
                 at["base"] = json!(true);
             }
-            // a node turned, scaled or mirrored: its text with it (the whole picture too), `a b c d` of PDF's `cm`
             let linear = [m[0], m[1], m[2], m[3]].map(|v| (v * 1000.0).round() / 1000.0);
             if linear != [1.0, 0.0, 0.0, 1.0] {
                 at["matrix"] = json!(linear);

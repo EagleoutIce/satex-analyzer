@@ -1,7 +1,3 @@
-//! kpathsea search paths (TEXINPUTS etc.) from the sources `crates/tex/src/project/paths.rs` tries in
-//! order: environment, `latexmkrc`, Makefile, `satex.yaml` (`--set` included). Also paths a
-//! document writes itself, like `../template/`.
-
 use satex::analysis::facts::Code;
 use std::path::{Path, PathBuf};
 
@@ -10,8 +6,6 @@ use satex::analysis::facts::Severity;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Load};
 
-/// A project directory with `libs/sub/foolocal.sty`, reachable only through
-/// a `//`-recursive search of `libs`.
 fn fixture(name: &str) -> PathBuf {
     let dir = crate::support::tmp_root().join(format!("satex-paths-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -74,8 +68,6 @@ fn set_paths_texinputs_reaches_a_configured_directory() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `satex --version` needs no document, so it checks the process environment against
-/// `latexmkrc`. The library API cannot safely fake the environment in a parallel test binary.
 #[test]
 fn environment_variable_outranks_latexmkrc() {
     let dir = fixture("env");
@@ -100,8 +92,6 @@ fn environment_variable_outranks_latexmkrc() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What the run could not follow: one row per cause, the way
-/// `satex query gaps` reports them.
 fn gaps(analysis: &Analysis) -> Vec<(&'static str, u32)> {
     analysis
         .facts
@@ -112,8 +102,6 @@ fn gaps(analysis: &Analysis) -> Vec<(&'static str, u32)> {
         .collect()
 }
 
-/// A document directory beside a template directory, the shape
-/// `\IfFileExists{../template/x.cls}` tests for.
 fn template_tree(name: &str) -> PathBuf {
     let dir = crate::support::tmp_root().join(format!("satex-template-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -157,8 +145,6 @@ fn a_class_named_by_a_relative_path_is_read_and_defines_its_commands() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The template idiom: `\IfFileExists` picks the directory and
-/// `\documentclass` is given the name the macro builds.
 #[test]
 fn a_class_found_through_an_if_file_exists_probe_is_read() {
     if !installed() {
@@ -176,7 +162,6 @@ fn a_class_found_through_an_if_file_exists_probe_is_read() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A probe for a missing file is an answer, not a gap.
 #[test]
 fn an_if_file_exists_probe_that_finds_nothing_leaves_no_gap() {
     if !installed() {
@@ -195,7 +180,6 @@ fn an_if_file_exists_probe_that_finds_nothing_leaves_no_gap() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A class that is nowhere defines nothing, which the run has to say.
 #[test]
 fn a_class_that_cannot_be_found_is_recorded_as_a_gap() {
     if !installed() {
@@ -216,7 +200,6 @@ fn a_class_that_cannot_be_found_is_recorded_as_a_gap() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A package that is nowhere defines nothing either.
 #[test]
 fn a_package_that_cannot_be_found_is_recorded_as_a_gap() {
     if !installed() {
@@ -232,7 +215,6 @@ fn a_package_that_cannot_be_found_is_recorded_as_a_gap() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A project whose root holds a stale `x.aux` and whose `build/` holds the fresh one.
 fn aux_fixture(name: &str, build_file: &str, text: &str) -> (PathBuf, Analysis) {
     let dir = crate::support::tmp_root().join(format!("satex-outdir-test-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -279,10 +261,6 @@ fn latexmkrc_aux_dir_outranks_out_dir() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A build file an earlier run left in the output directory (latexmk's `$aux_dir`) is not this
-/// build's, so it is never read, as the one beside the document is not. Once only the file
-/// beside the document was hidden: a thesis with `$aux_dir = './out'` read `out/thesis.slnc`,
-/// and its first chapter's page flipped between 1 and 2 until the build ran out of runs.
 #[test]
 fn a_build_file_left_in_the_output_directory_is_not_read() {
     if !installed() {
@@ -332,8 +310,6 @@ fn config_output_directory_is_the_fallback() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `source` run as `doc.tex` in a fresh directory holding `files`, the
-/// modeled primitives and the files there only.
 fn analyze_beside(name: &str, files: &[(&str, &str)], source: &str, cfg: Config) -> Analysis {
     let dir = satex::util::TestDir::new(&format!("beside-{name}"));
     for (file, text) in files {
@@ -345,8 +321,7 @@ fn analyze_beside(name: &str, files: &[(&str, &str)], source: &str, cfg: Config)
     Machine::analyze(&source, Some(&doc), &cfg)
 }
 
-/// tex.web § 526: a file name takes every character token up to category
-/// 12, so `_` (category 8) does not end it (`\input x_loader.code.tex`).
+/// tex.web § 526: `_` does not end a file name.
 #[test]
 fn a_file_name_does_not_end_at_an_underscore() {
     let cfg = Config { load: Load { inputs: true, ..crate::support::bare().load }, ..crate::support::bare() };
@@ -355,9 +330,6 @@ fn a_file_name_does_not_end_at_an_underscore() {
     assert!(defined(&analysis, "found"), "part_two.tex is read");
 }
 
-/// A `\write18` program the engine may run makes its `--outfile=` file when the input exists
-/// (epstopdf's `repstopdf`), so `\pdffilesize` is not empty. Without the input, or with a
-/// program `-shell-restricted` forbids, nothing is made.
 #[test]
 fn a_shell_escape_conversion_makes_its_output_file() {
     let probe = "\\immediate\\write18{PROG --outfile=out.pdf in.eps}\n\
@@ -373,8 +345,6 @@ fn a_shell_escape_conversion_makes_its_output_file() {
     }
 }
 
-/// Bug: every file's date was unknown, so each `\includegraphics` of an EPS took both arms and raised the errors of a
-/// conversion nobody ran. A file the run wrote itself has no date to read.
 #[test]
 fn the_newer_of_two_files_is_known_by_their_dates() {
     let probe = "\\ifnum\\pdfstrcmp{\\pdffilemoddate{a.eps}}{\\pdffilemoddate{b.pdf}}>0 \\def\\newer{}\\else\\def\\older{}\\fi\n";
@@ -394,10 +364,6 @@ fn the_newer_of_two_files_is_known_by_their_dates() {
     }
 }
 
-/// Files a program of the run writes (minted's `_minted/`, a `--outfile=`) are built, not the
-/// document's code. A user's file of that name elsewhere, or one read before any program ran,
-/// stays the document's. Pinned: `origin` once went by folder alone, so 38 findings stood in
-/// `_minted/default.style.minted`, and a written `gen.tex` made every `…/gen.tex` a build file.
 #[test]
 fn a_file_a_program_of_the_run_wrote_is_no_document_code() {
     let root =
@@ -445,9 +411,6 @@ fn a_file_a_program_of_the_run_wrote_is_no_document_code() {
     assert_eq!(found, want);
 }
 
-/// Pins a read error answered as "no file", which made `\pdffilesize` empty and the document take the "absent" branch
-/// on every path. The file lies outside the document's folder: of a file inside, the run asks only how long its size
-/// is.
 #[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_read_is_not_an_absent_one() {
@@ -475,8 +438,6 @@ fn a_file_that_cannot_be_read_is_not_an_absent_one() {
     }
 }
 
-/// A name that is one of two has no size if the engine finds neither file, and may have one if it finds one of them.
-/// pdfTeX: empty in every run for `gone`, for `part` unless `\count1` is 1.
 #[test]
 fn a_file_that_is_one_of_two_absent_ones_is_absent() {
     let dir = satex::util::TestDir::new("one-of");
@@ -495,8 +456,6 @@ fn a_file_that_is_one_of_two_absent_ones_is_absent() {
     assert_eq!((gone, part), ("1", "?"));
 }
 
-/// A name the run does not know may name no file: size, date and sum are empty or not, which a test decides either way
-/// and a run that only stores them parts no path for. A known name is decided. pdfTeX: empty if the file is absent.
 #[test]
 fn a_file_of_an_unknown_name_may_be_absent() {
     let dir = satex::util::TestDir::new("any-of");
@@ -540,8 +499,6 @@ fn a_file_of_an_unknown_name_may_be_absent() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// What a project's `//` names is searched up to `limits.search_entries`, links out of it included, and the run says
-/// where it stopped. The user's own `TEXINPUTS` is searched whole.
 #[cfg(unix)]
 #[test]
 fn a_projects_search_path_ends_at_its_limit() {

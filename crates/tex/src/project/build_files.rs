@@ -4,7 +4,6 @@ use std::path::{Path, PathBuf};
 
 use crate::project::config::Engine;
 
-/// In the order each tool looks for its own: it reads the first that is there.
 pub const BUILD_FILES: [(&str, &str); 7] = [
     (".latexmkrc", "latexmk"),
     ("latexmkrc", "latexmk"),
@@ -15,7 +14,6 @@ pub const BUILD_FILES: [(&str, &str); 7] = [
     ("tectonic.toml", "tectonic"),
 ];
 
-/// Which source a setting of the build tool `tool` comes from.
 fn source_of(tool: &str) -> crate::project::paths::Source {
     match tool {
         "latexmk" => crate::project::paths::Source::Latexmkrc,
@@ -23,24 +21,19 @@ fn source_of(tool: &str) -> crate::project::paths::Source {
     }
 }
 
-/// A build file beside the document (`latexmkrc`, `Makefile`), with the settings [`Project::discover`] could read.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BuildFile {
     #[serde(with = "crate::fixed::leaked")]
     pub tool: crate::fixed::Str,
     pub path: PathBuf,
     pub settings: Vec<(String, String)>,
-    /// kpathsea path variables this file sets (`ensure_path`, `$ENV{…}`, a Makefile's `export` or inline `VAR=value`),
-    /// with the raw value read; see [`crate::project::paths`].
     pub paths: Vec<(String, String)>,
 }
 
-/// The build files around the document, where satex learns the engine and output format a `latexmk` build uses.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Project {
     pub root: PathBuf,
     pub files: Vec<BuildFile>,
-    /// The `build.lua` of an l3build bundle, evaluated.
     pub l3build: Option<crate::plugins::l3build::L3build>,
 }
 
@@ -49,7 +42,6 @@ impl Project {
         Self::discover_with(root, &crate::project::config::Config::discover(root).l3build)
     }
 
-    /// [`Self::discover`] under the run's own `l3build` settings.
     pub fn discover_with(root: &Path, l3build: &crate::project::config::L3buildConfig) -> Project {
         let mut files: Vec<BuildFile> = Vec::new();
         for (name, tool) in BUILD_FILES {
@@ -96,7 +88,6 @@ impl Project {
         Project { root: root.to_path_buf(), files, l3build }
     }
 
-    /// Every file [`Self::discover_with`] may read for `root`, there or not.
     pub fn places(root: &Path, l3build: &crate::project::config::L3buildConfig) -> Vec<PathBuf> {
         let dir = std::path::absolute(root).unwrap_or_else(|_| root.to_path_buf());
         let above = dir.ancestors().flat_map(|a| l3build.files.iter().map(move |f| a.join(f)));
@@ -123,20 +114,14 @@ impl Project {
         None
     }
 
-    /// The directory the build writes its output to, as the build files spell it: latexmk's `$aux_dir`,
-    /// then `$out_dir`, then an `-output-directory=` flag. `$aux_dir` is first because TeX Live's latexmk
-    /// passes it as `-output-directory` when set.
     pub fn output_dir(&self) -> Option<(String, crate::project::paths::Source)> {
         self.directory(&["aux_dir", "out_dir", OUTPUT_FLAG])
     }
 
-    /// The directory the build leaves its PDF in: latexmk moves it from `$aux_dir` to `$out_dir`.
     pub fn pdf_dir(&self) -> Option<String> {
         self.directory(&["out_dir", OUTPUT_FLAG]).map(|(dir, _)| dir)
     }
 
-    /// The first of the settings `keys` that is set, and where it was read. A folder built from a variable
-    /// (`$ENV{'OUT'}`) or a call needs the build run.
     fn directory(&self, keys: &[&str]) -> Option<(String, crate::project::paths::Source)> {
         keys.iter()
             .find_map(|key| {
@@ -148,7 +133,6 @@ impl Project {
             .filter(|(value, _)| !value.contains(['$', '(']))
     }
 
-    /// Where a build finds files the project provides beyond the document's directory: l3build's, then each git submodule's (`.gitmodules`).
     pub fn search_paths(&self) -> Vec<PathBuf> {
         let mut paths = self.l3build.as_ref().map(|config| config.search_paths()).unwrap_or_default();
         let modules = crate::util::read_to_string(self.root.join(".gitmodules")).unwrap_or_default();
@@ -162,7 +146,6 @@ impl Project {
         paths
     }
 
-    /// The batch files a build runs before TeX does: what they write is there to read.
     pub fn batches(&self) -> Vec<PathBuf> {
         self.l3build.as_ref().map(|config| config.batches()).unwrap_or_default()
     }
@@ -177,12 +160,10 @@ impl Project {
 
     pub fn engine(&self) -> Option<Engine> {
         let Some(mode) = self.setting("pdf_mode") else {
-            // latexmk's default runs `$latex`, which a Japanese project sets to `platex` or `uplatex`.
             let latex = self.setting("latex").and_then(Engine::from_program).filter(|engine| engine.has_ptex());
             return self.l3build.as_ref().and_then(|config| config.engine_for(None)).or(latex);
         };
         let (command, engine) = crate::project::latexmkrc::command_of(mode);
-        // `$pdf_mode` 4 and 5 name the engine, the others run whatever their variable holds
         let named = self.setting(command).filter(|_| !matches!(mode, "4" | "5")).and_then(Engine::from_program);
         Some(named.unwrap_or(engine))
     }
@@ -205,11 +186,8 @@ impl Project {
     }
 }
 
-/// The latexmk settings that change what the run is: the engine selector and
-/// the programs it names (latexmk manual, "List of configuration variables").
 const LATEXMK_KEYS: [&str; 8] = ["biber", "pdf_mode", "pdflatex", "lualatex", "xelatex", "latex", "out_dir", "aux_dir"];
 
-/// Sets `name` in `out`, in place of an earlier value.
 fn set(out: &mut Vec<(String, String)>, name: &str, value: String) {
     match out.iter_mut().find(|(known, _)| known == name) {
         Some((_, old)) => *old = value,
@@ -217,13 +195,10 @@ fn set(out: &mut Vec<(String, String)>, name: &str, value: String) {
     }
 }
 
-/// The value `name` has in `set`, empty for none.
 fn value_of<'a>(set: &'a [(String, String)], name: &str) -> &'a str {
     set.iter().find(|(known, _)| known == name).map_or("", |(_, value)| value)
 }
 
-/// latexmk rc is Perl; only plain `$key = value;` can be read without running it. A value that is no string of
-/// literals ([`perl_string`]) stays as it is written.
 fn latexmk_settings(path: &Path, cwd: &Path) -> Vec<(String, String)> {
     let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
     let mut out = Vec::new();
@@ -242,16 +217,12 @@ fn latexmk_settings(path: &Path, cwd: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// Settings key for an output-directory flag found in a build file's text.
 const OUTPUT_FLAG: &str = "output_directory";
 
-/// `line` without its comment, which `#` opens in a Makefile (GNU make manual, "Makefile Contents") as in Perl.
 fn uncommented(line: &str) -> &str {
     line.split('#').next().unwrap_or(line)
 }
 
-/// The value of an `-output-directory=dir`, `--output-directory dir`, `-outdir=dir` or `-auxdir=dir` flag
-/// in `text`, quotes stripped. A value built from a variable (`$(OUT)`) needs the build run.
 fn output_directory_flag(text: &str) -> Option<String> {
     let mut words = text.lines().flat_map(|line| uncommented(line).split_whitespace());
     while let Some(word) = words.next() {
@@ -301,7 +272,6 @@ fn perl_string(text: &str, cwd: &Path, (variable, old): (&str, &str)) -> Option<
     }
 }
 
-/// Whether `variable` is a kpathsea path satex follows.
 fn tracked(variable: &str) -> bool {
     crate::project::paths::VARIABLES.contains(&variable)
 }
@@ -310,9 +280,6 @@ fn unquoted(text: &str) -> &str {
     text.trim().trim_matches(['\'', '"'])
 }
 
-/// The kpathsea path variables a `latexmkrc` sets: `ensure_path('VAR', dir, …)` adds directories,
-/// and `$ENV{'VAR'} = '…'` sets it outright. Only a call or assignment on one line is read, as in [`latexmk_settings`].
-/// Values are literals joined by Perl's `.`; `getcwd()` and `cwd()` name the project directory latexmk runs in.
 fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
     let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
     let mut out: Vec<(String, String)> = Vec::new();
@@ -333,7 +300,6 @@ fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
             };
             let mut arguments = inner.split(',').map(str::trim);
             let variable = arguments.next().map_or("", unquoted);
-            // each before what is there, as latexmk joins them: TeX's own folders stay in the path
             let dirs: String = arguments
                 .filter_map(|dir| perl_string(dir, cwd, ("", "")))
                 .map(|dir| dir + &crate::project::paths::SEPARATOR.to_string())
@@ -350,10 +316,6 @@ fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
     out
 }
 
-/// The kpathsea path variables a Makefile sets: `export VAR=value`, the last one, or the inline
-/// `VAR=value pdflatex …` a recipe line passes to its shell, which comes first and of which the first recipe's
-/// counts. A `$VAR`/`$(VAR)` reference to the variable's own previous value is already in the real environment, so
-/// only the literal part before it is read.
 fn makefile_paths(path: &Path) -> Vec<(String, String)> {
     let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
     let literal = |value: &str| {
@@ -365,7 +327,6 @@ fn makefile_paths(path: &Path) -> Vec<(String, String)> {
         let line = uncommented(raw).trim();
         if raw.starts_with('\t') {
             for (variable, value) in line.split_whitespace().filter_map(|word| word.split_once('=')) {
-                // make takes `@`, `-` and `+` before a command for itself
                 let (variable, value) = (variable.trim_start_matches(['@', '-', '+']), literal(value));
                 if tracked(variable) && !value.is_empty() && value_of(&inline, variable).is_empty() {
                     set(&mut inline, variable, value);
@@ -400,8 +361,6 @@ mod tests {
         assert_eq!(project.engine(), Some(Engine::LuaTeX));
     }
 
-    /// Perl ends a statement at `;`, and a comment runs to the line's end.
-    /// Pins `$out_dir = 'build'; # comment` read as the directory `build'; # comment`.
     #[test]
     fn a_latexmkrc_value_ends_before_its_comment() {
         let dir = crate::util::TestDir::new("latexmkrc-test");
@@ -411,9 +370,6 @@ mod tests {
         assert_eq!(latexmk_settings(&rc, &dir), pairs(&[("out_dir", "build"), ("pdf_mode", "1")]));
     }
 
-    /// A latexmkrc names its bundled packages relative to where latexmk runs (`getcwd() . '/lib/pkg'`).
-    /// Pins such a package reported as not installed, and a build that found it but no longer the document: the folders
-    /// took the place of TeX's own.
     #[test]
     fn ensure_path_joins_the_working_directory() {
         let sep = crate::project::paths::SEPARATOR;
@@ -446,7 +402,6 @@ mod tests {
         );
     }
 
-    /// The project found in a fresh folder holding `files`, without the user's own `~/.latexmkrc`.
     fn found(tag: &str, files: &[(&str, &str)]) -> Project {
         let dir = crate::util::TestDir::new(&format!("build-files-{tag}"));
         for (name, text) in files {
@@ -457,7 +412,6 @@ mod tests {
         project
     }
 
-    /// Pins the first of two assignments taken for the one in force, and a file latexmk passes over read.
     #[test]
     fn the_settings_are_those_latexmk_runs_with() {
         let p = found("later", &[("latexmkrc", "$pdf_mode = 1;\n$pdf_mode = 4;\n")]);
@@ -466,7 +420,6 @@ mod tests {
         assert_eq!(p.engine(), Some(Engine::LuaTeX));
     }
 
-    /// Pins a folder named `$ENV{'OUT'} || 'build'`, and one from a flag in a comment.
     #[test]
     fn an_output_folder_is_one_the_file_names() {
         for (i, (name, text, folder)) in [
@@ -484,8 +437,6 @@ mod tests {
         }
     }
 
-    /// A path variable is read as Perl, make and the shell assign it. Pins `'./sty//:' . $ENV{'TEXINPUTS'}`, `:=`,
-    /// a quoted value and `export …;` in a recipe, whose packages were reported as not installed.
     #[test]
     fn a_path_variable_is_read_as_the_tool_reads_it() {
         let sep = crate::project::paths::SEPARATOR.to_string();
@@ -523,7 +474,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A Makefile or latexmkrc line of any shape names a folder or nothing.
     #[test]
     fn no_build_setting_is_too_broken() {
         const OWN: [&str; 15] = [

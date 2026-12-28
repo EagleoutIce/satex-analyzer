@@ -1,13 +1,3 @@
-//! A backward slice is itself a working file of the same kind.
-//!
-//! Every case is a whole file (plain TeX, e-TeX, a LaTeX document, a package,
-//! a class) with a probe line that prints what the criterion computes. The
-//! slice around the probe is rebuilt, run through the engine that runs the
-//! original, and must compile and print the same probe. A slice that drops
-//! something the probe depends on prints something else or does not compile.
-//!
-//! A probe is `\message{SATEX<label|…|SATEX}` (or `\typeout`), found in the log however the engine wraps it.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -15,7 +5,6 @@ use satex::analysis::machine::Machine;
 use satex::project::config::Config;
 use satex::queries::query::{self, At, Direction};
 
-/// Where the installed engines live; `None` skips the case.
 fn engine(name: &str) -> Option<PathBuf> {
     let which = Command::new("kpsewhich").arg("--var-value=SELFAUTOLOC").output().ok()?;
     let directory = PathBuf::from(String::from_utf8(which.stdout).ok()?.trim());
@@ -30,7 +19,6 @@ fn scratch(name: &str) -> PathBuf {
     directory
 }
 
-/// What a run left behind: whether it stopped cleanly, its probes, and the PDF text if any.
 struct Run {
     ok: bool,
     log: String,
@@ -58,7 +46,6 @@ fn probes(log: &str) -> Vec<(String, String)> {
     out
 }
 
-/// Run `binary` on `file` in `directory` as often as cross-references need.
 fn compile(binary: &Path, directory: &Path, file: &str, passes: usize) -> Run {
     let stem = Path::new(file).file_stem().unwrap().to_string_lossy().to_string();
     let mut ok = true;
@@ -86,25 +73,17 @@ fn compile(binary: &Path, directory: &Path, file: &str, passes: usize) -> Run {
     Run { ok, probes: probes(&log), log, text }
 }
 
-/// One file of the corpus and the criterion to slice it on.
 struct Case {
     name: &'static str,
     engine: &'static str,
-    /// The file the slice is taken from: `main.tex`, `mine.sty`, `mine.cls`.
     file: &'static str,
     source: &'static str,
-    /// The document that runs the file, when it is a package or class; else the file itself.
     driver: Option<&'static str>,
-    /// Names sliced on, besides the position.
     names: &'static [&'static str],
-    /// The line the criterion is at, in `file`.
     line: u32,
-    /// The probe whose output the slice has to keep.
     probe: &'static str,
-    /// A line of the PDF's text that has to come out the same.
     text: Option<&'static str>,
     passes: usize,
-    /// Files the document reads besides itself, beside it in both runs.
     files: &'static [(&'static str, &'static str)],
 }
 
@@ -130,7 +109,6 @@ fn config(directory: &Path) -> Config {
     crate::support::discover(directory)
 }
 
-/// The reconstruction for `case`, or why there is none.
 fn sliced(case: &Case, directory: &Path) -> String {
     let path = directory.join(case.file);
     std::fs::write(&path, case.source).unwrap();
@@ -150,13 +128,11 @@ fn line_with<'a>(text: &'a str, start: &str) -> Option<&'a str> {
     text.lines().find(|line| line.trim_start().starts_with(start))
 }
 
-/// The end of a log, where the engine says why it stopped.
 fn tail(log: &str) -> String {
     let lines: Vec<&str> = log.lines().collect();
     lines[lines.len().saturating_sub(20)..].join("\n")
 }
 
-/// Runs `case` and its slice: the failure message, if the slice does not behave like the original.
 fn check(case: &Case) -> Option<String> {
     let binary = engine(case.engine)?;
     let root = scratch(case.name);
@@ -168,7 +144,6 @@ fn check(case: &Case) -> Option<String> {
         std::fs::write(original.join(name), text).unwrap();
     }
     let text = sliced(case, &original);
-    // A LaTeX document's slice is standalone: it compiles in an empty directory.
     if !text.contains("\\documentclass") {
         for (name, text) in case.files {
             std::fs::write(slice.join(name), text).unwrap();
@@ -220,7 +195,6 @@ fn run_all(cases: &[Case]) {
     if satex::project::paths::which("kpsewhich").is_err() {
         return;
     }
-    // Kernels before 2020-02 (TeX Live 2019) preload no expl3.
     let expl = crate::support::kernel_has("\\ExplSyntaxOn");
     let failures: Vec<String> =
         cases.iter().filter(|c| expl || !c.source.contains("\\ExplSyntaxOn")).filter_map(check).collect();
@@ -232,8 +206,6 @@ fn run_all(cases: &[Case]) {
         failures.join("\n\n")
     );
 }
-
-// --- plain TeX and its extensions ----------------------------------------
 
 const PLAIN_CATCODES: &str = r"\catcode`\@=11
 \def\p@int{P}
@@ -312,8 +284,7 @@ const PLAIN_BEGINGROUP: &str = r"\def\unused{U}
 \bye
 ";
 
-// `\lastpenalty` is 0 at the start of the page, so the engine takes the
-// `\else` arm, while satex, which does not model the page, keeps both arms.
+// `\lastpenalty` is 0 at the start of the page, so the engine takes the `\else` arm, while satex keeps both arms.
 const PLAIN_UNDECIDED: &str = r"\def\unused{U}
 \ifnum\lastpenalty>0
   \def\when{late}
@@ -361,8 +332,6 @@ fn plain_slices_run_like_the_original() {
         Case::new("plain-parameters", "tex", PLAIN_PARAMETERS, 5),
     ]);
 }
-
-// --- LaTeX documents -----------------------------------------------------
 
 const LATEX_MACROS: &str = r"\documentclass{article}
 \usepackage{amsmath}
@@ -511,8 +480,6 @@ fn document_slices_run_like_the_original() {
     ]);
 }
 
-// --- packages and classes ------------------------------------------------
-
 const PACKAGE: &str = r"\NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{mine}[2026/01/01 v1.0 test]
 \RequirePackage{xcolor}
@@ -576,9 +543,6 @@ fn line_of(source: &str, needle: &str) -> u32 {
     source.lines().position(|l| l.contains(needle)).expect("the needle") as u32 + 1
 }
 
-// --- standalone -----------------------------------------------------------
-
-/// A one-page PDF `width` by `height` bp, its cross-reference table counted.
 fn tiny_pdf(width: u32, height: u32) -> String {
     let objects = [
         "<< /Type /Catalog /Pages 2 0 R >>".to_string(),
@@ -600,7 +564,6 @@ fn tiny_pdf(width: u32, height: u32) -> String {
     pdf
 }
 
-/// A graphic the slice does not ship: its stand-in takes the same room.
 const LATEX_GRAPHIC: &str = r"\documentclass{article}
 \usepackage{graphicx}
 \begin{document}
@@ -626,9 +589,6 @@ fn a_standalone_slice_compiles_in_an_empty_directory() {
     run_all(&[graphic, input]);
 }
 
-/// A graphic is what the run placed, under any command, and its stand-in goes where the call spells
-/// the file. Bug pinned: the text was searched for `\includegraphics{`, so a command of the document kept its
-/// file, which an empty directory does not hold.
 #[test]
 fn a_standalone_slice_swaps_a_graphic_under_any_command() {
     if !crate::support::installed() {
@@ -641,14 +601,11 @@ fn a_standalone_slice_swaps_a_graphic_under_any_command() {
     assert!(text.contains("\\fig{example-image}") && !text.contains("{pic}"), "{text}");
 }
 
-/// `slice --out` on nothing fails and says why, which the playground's Slice shows.
 #[test]
 fn an_empty_slice_with_out_fails_with_its_reason() {
     let directory = scratch("empty-out");
     std::fs::write(directory.join("doc.tex"), "\\relax\n% a note\n").unwrap();
     let output = crate::support::satex()
-        // a comment: nothing the run reached. (A line past the end, which this asked before, is an error of
-        // its own since every `--at` checks its place: cli_rules::a_place_past_the_end_names_nothing.)
         .args([
             "slice",
             "--at",
@@ -671,8 +628,6 @@ fn an_empty_slice_with_out_fails_with_its_reason() {
     assert!(!directory.join("slice").exists(), "an empty slice wrote a directory");
 }
 
-/// A token stored on its line and run later (a key's value, run by the environment
-/// that reads the key) slices from where it runs. The playground's Slice gave an empty slice before.
 #[test]
 fn a_stored_token_slices_from_where_it_runs() {
     let directory = scratch("stored-token");
@@ -691,8 +646,6 @@ fn a_stored_token_slices_from_where_it_runs() {
     assert!(sliced.contains("\\lstset") && sliced.contains("lstlisting"), "the slice misses its run:\n{sliced}");
 }
 
-/// A plain text line holds no construct: Slice keeps the line, read after the
-/// construct before it, not an empty slice.
 #[test]
 fn a_plain_text_line_slices_to_itself() {
     let directory = scratch("plain-line");
@@ -712,8 +665,6 @@ fn a_plain_text_line_slices_to_itself() {
     );
 }
 
-/// A line of a macro body runs only at the calls, so Slice on it slices the
-/// definition. The magic comment that picks the engine stays (a plain TeX file is no LaTeX file).
 #[test]
 fn a_macro_body_line_slices_its_definition_with_the_magic_comment() {
     let directory = scratch("body-line");
@@ -731,10 +682,6 @@ fn a_macro_body_line_slices_its_definition_with_the_magic_comment() {
     assert!(sliced.contains("\\def\\twice") && sliced.contains("#1#1"), "the definition is missing:\n{sliced}");
 }
 
-// --- the oracle -----------------------------------------------------------
-
-/// The playground's examples, sliced at a few lines each: every slice must typeset its line
-/// exactly as the original, pixel for pixel.
 #[test]
 fn playground_slices_typeset_their_line_like_the_original() {
     if satex::project::paths::which("synctex").is_err() || engine("pdflatex").is_none() {
@@ -766,11 +713,6 @@ fn playground_slices_typeset_their_line_like_the_original() {
     assert!(failures.is_empty(), "slices typeset differently:\n{}", failures.join("\n"));
 }
 
-/// A conditional is one construct. A slice with a line of an arm may leave the conditional out, as the run
-/// took the arm, but its `\else` or `\fi` alone is "Extra \fi" (tex.web § 510) or skips other text. And a file of the
-/// installation is no part of the document, also one TeX reads as input: the line that has it read stands for it.
-/// Bugs pinned: a paragraph that ran past a `\fi` kept that line without the `\ifdefined` of it, and a slice of a
-/// document with `\DocumentMetadata` held 370 lines of latex-lab. Neither compiled.
 #[test]
 fn a_slice_of_a_document_compiles_as_one() {
     if !crate::support::installed() {
@@ -797,10 +739,6 @@ fn a_slice_of_a_document_compiles_as_one() {
     }
 }
 
-/// A label's number and its environment are asked for with it. The environment is set in one go, so it stays
-/// whole, and what stands apart from it, before or after, goes.
-/// Bugs pinned: a key's own vertex is made when the run ends, so the slice took in all of the document before that, and a
-/// slice on a label or a `\begin` lost the text or the `\caption` beside it.
 #[test]
 fn a_slice_on_a_label_holds_its_environment_and_not_what_stands_apart() {
     if !crate::support::installed() {
@@ -821,14 +759,11 @@ fn a_slice_on_a_label_holds_its_environment_and_not_what_stands_apart() {
             let text = query::reconstruct(&analysis, &records, &source);
             assert!(body.iter().all(|line| text.contains(line)), "{name} {names:?}:\n{text}");
             assert!(!text.contains("Early."), "{name} {names:?}:\n{text}");
-            // The text after a display counts as its paragraph's: more than needed, never less.
             assert!(name == "equation" || !text.contains("Late."), "{name} {names:?}:\n{text}");
         }
     }
 }
 
-/// A slice is a copy beside the project. `slice --out .` wrote the cut-down text over the document it
-/// was cut from, and nothing said so: the document was gone. The folder holding the document is refused.
 #[test]
 fn a_slice_is_never_written_over_its_document() {
     let directory = scratch("slice-over-itself");

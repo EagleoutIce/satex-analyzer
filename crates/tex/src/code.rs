@@ -2,38 +2,25 @@
 //! list below: name, code, [`Reach`] and severity, then the [`Meaning`] fields that differ from [`Meaning::PLAIN`].
 
 named_enum! {
-    /// How sure the interpreter is about what it saw, carried by [`Diagnostic::severity`](crate::analysis::facts::Diagnostic::severity).
     #[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
     pub enum Severity {
         Info => "info",
         Warning => "warning",
-        /// The analysis widened here. Widening and undecided conditionals keep satex sound; they are not failures.
         Imprecision => "imprecision",
-        /// A construct satex cannot follow yet (an unknown primitive, a scan past its end, a missed budget).
-        /// What follows may be wrong.
         Unsupported => "unsupported",
-        /// An assumption the run made where it could not follow every run (a loop ends, a file closes its groups).
-        /// Sound if it holds.
         Assumption => "assumption",
     }
 }
 
-/// How far the run got where the code is raised.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Reach {
-    /// A lint rule's code: the run raises no row of it.
     LintOnly,
-    /// It followed the code.
     Followed,
-    /// It did not follow some code: what that writes is unknown.
     Skipped,
-    /// TeX runs text the run knows nothing of, so it did not follow all of the document.
     NotRun,
-    /// It lacks a part of the document: a file it did not read or find, or the preamble.
     Lacks,
 }
 
-/// What a row of severity assumption leaves for later findings to claim.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Trust {
     /// The assumption stands in for state the run lacks: what follows is not certain.
@@ -46,41 +33,26 @@ pub enum Trust {
     Condition,
 }
 
-/// Whether meeting the row again and again gives its path up.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Repeat {
-    /// Where its severity is a gap or an assumption.
     BySeverity,
-    /// At any severity.
     Cuts,
-    /// Never: the run raises it to end a path, or a path always gets past it.
     Never,
 }
 
-/// Whether the engine itself faults here.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Fault {
     No,
-    /// TeX's error with tex.web's recovery, and what TeX prints where the message does not name its subject.
     Tex(Option<&'static str>),
-    /// An error of the engine in satex's words.
     Error,
-    /// A stop or complaint of the engine reported as a warning.
     Warning,
 }
 
-/// The facts a lint rule reads, cheapest first. A rule below `Run` runs early, on a sketch of the document; its findings stand whatever later passes find.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Needs {
-    /// The files' characters and the build files beside them.
     Text,
-    /// The text, and the standard meaning of the few names `lints.early` lists: which files the
-    /// document inputs and which bodies are verbatim.
     Names,
-    /// Also the labels, citations, loads and graphics it names, by the same standard meanings. A later pass can
-    /// still change these.
     Keys,
-    /// The whole run.
     Run,
 }
 
@@ -98,29 +70,19 @@ impl Needs {
 #[derive(Clone, Copy, Debug)]
 pub struct Meaning {
     pub reach: Reach,
-    /// What a raised row says unless its site says otherwise; `None` for a rule's code, whose rule says it.
     pub severity: Option<Severity>,
     pub trust: Trust,
     pub repeat: Repeat,
     pub fault: Fault,
-    /// Its recovery drops or inserts brackets (§§ 395-396, 1069, 510, 1135): the code after reads text it never meant to.
     pub breaks: bool,
-    /// An unsupported or assumed row of it widens the run.
     pub widens: bool,
     pub needs: Needs,
-    /// The finding is made of its own place: no later text and no further run takes it back.
     pub placed: bool,
-    /// The rule passes on what TeX says: two messages at one place are two findings.
     pub told: bool,
-    /// The rule's errors stop a compile.
     pub stops: bool,
-    /// What the code would have defined is missing from the run.
     pub left_out: bool,
-    /// The verdict of a `\satex@` directive.
     pub directive: bool,
-    /// A lint rule of its own reports the rows.
     pub own_rule: bool,
-    /// The rule whose finding at a related place includes this rule's.
     pub covered_by: Option<Code>,
 }
 
@@ -186,13 +148,11 @@ macro_rules! codes {
 }
 
 impl Code {
-    /// The severity of a code the run raises.
     pub fn severity(self) -> Severity {
         self.meaning().severity.expect("a raised code")
     }
 }
 
-// A raised code declares a severity, a lint-only one none.
 const _: () = {
     let mut i = 0;
     while i < Code::ALL.len() {
@@ -202,7 +162,6 @@ const _: () = {
     }
 };
 
-/// As the code's string: output sorted by code stays sorted by name.
 impl Ord for Code {
     fn cmp(&self, other: &Code) -> std::cmp::Ordering {
         self.as_str().cmp(other.as_str())
@@ -240,7 +199,6 @@ impl<'de> serde::Deserialize<'de> for Code {
     }
 }
 
-/// A name from outside (a record, a config, a comment) against a code.
 macro_rules! named {
     ($($t:ty),*) => {$(
         impl PartialEq<Code> for $t {
@@ -628,7 +586,6 @@ codes! {
 mod tests {
     use super::Code;
 
-    /// Where a code's word names something else: a status, a kind, a subcommand, a config key or a record's origin.
     const OTHERWISE: &[(&str, &[&str])] = &[
         ("shell-escape", &["tex/src/engine/builtins"]),
         (

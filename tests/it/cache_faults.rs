@@ -1,33 +1,24 @@
-//! Every kind of file satex keeps, damaged in every way a full disk, a killed process, another program or a failing
-//! disk damages one. A run on it reports what a run on an empty cache reports, ends in order, and stores the file anew.
-
 use crate::crash::DEATHS;
 use crate::support::{installed, satex, table, tmp_root};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Kernel, packages, checkpoints, the trees' index, probes and a stored run: a document that leaves one of each. The
-/// missing file makes the run ask the disk for what is not there.
 const DOCUMENT: &str = "\\documentclass{article}\n\\usepackage{xcolor}\n\\usepackage{url}\n\\begin{document}\n\
 \\definecolor{mine}{rgb}{1,0,0}\\textcolor{mine}{x}\\section{A}\\label{a}\\ref{b}\\input{nowhere}\n\\end{document}\n";
 
 type Files = BTreeMap<String, Vec<u8>>;
 
-/// What a cache folder keeps, by name: no locks, no background state.
 fn kept(cache: &Path) -> Files {
     let entries = std::fs::read_dir(cache).expect("a cache").flatten().filter(|e| e.path().is_file());
     let named = entries.map(|e| (e.file_name().to_string_lossy().into_owned(), e.path()));
     named.filter(|(n, _)| n.ends_with(".postcard")).filter_map(|(n, p)| Some((n, std::fs::read(p).ok()?))).collect()
 }
 
-/// Whether a run without a stored one reads the cache `name` and stores it again if it is no good. It may have no
-/// question for the trees' index, the probes and the hashes.
 fn read_again(name: &str) -> bool {
     ["package-", "document-", "checkpoints-", "format-"].iter().any(|kind| name.starts_with(kind))
 }
 
-/// `satex query diagnostics` in `dir` on its cache, behind the shell commands `before`.
 fn command(dir: &Path, before: &str) -> Command {
     let exe = satex();
     let mut command = match before.is_empty() {
@@ -46,7 +37,6 @@ fn command(dir: &Path, before: &str) -> Command {
     command
 }
 
-/// What the run printed, or how it died.
 fn report(mut command: Command) -> Result<String, String> {
     let out = command.output().expect("satex starts");
     let (said, told) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -56,8 +46,6 @@ fn report(mut command: Command) -> Result<String, String> {
     }
 }
 
-/// A document in a folder of its own, what a run says of it on an empty cache but for the kernel, and the files that
-/// run leaves. A stored run is named by its document's path, so every damage happens in this one folder.
 struct Sound {
     dir: PathBuf,
     report: String,
@@ -81,7 +69,6 @@ impl Sound {
         self.dir.join("cache").join(name)
     }
 
-    /// The cache holds the sound files whose name `pick` takes, and nothing else.
     fn fill(&self, pick: impl Fn(&str) -> bool) {
         crate::support::scratch_dir(self.dir.join("cache"));
         for (name, bytes) in self.files.iter().filter(|(n, _)| pick(n)) {
@@ -89,7 +76,6 @@ impl Sound {
         }
     }
 
-    /// What is wrong with a run behind the shell commands `before`: it says what the sound one says.
     fn differs(&self, before: &str) -> Option<String> {
         match report(command(&self.dir, before)) {
             Err(why) => Some(why),
@@ -97,11 +83,9 @@ impl Sound {
         }
     }
 
-    /// What is wrong with the files left: no half-written one stays, and every cache is whole.
     fn left(&self) -> Option<String> {
         let names = std::fs::read_dir(self.dir.join("cache")).expect("a cache").flatten();
         let names: Vec<String> = names.map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-        // a cache under a name pruning does not know would stay for ever
         if let Some(name) = names.iter().find(|n| n.ends_with(".postcard") && !satex::caches::format::made(n)) {
             return Some(format!("`{name}` is no name of a cache"));
         }
@@ -116,14 +100,12 @@ impl Sound {
     }
 }
 
-/// What stands at a file's name afterwards.
 enum Damage {
     Bytes(Vec<u8>),
     Unreadable,
     Folder,
 }
 
-/// `bytes` with one bit at `at` flipped.
 fn flipped(bytes: &[u8], at: usize) -> Damage {
     let mut bytes = bytes.to_vec();
     if let Some(byte) = bytes.get_mut(at) {
@@ -132,7 +114,6 @@ fn flipped(bytes: &[u8], at: usize) -> Damage {
     Damage::Bytes(bytes)
 }
 
-/// How a file is damaged, from its bytes and those of a cache of another kind.
 type Fault = (&'static str, fn(&[u8], &[u8]) -> Damage);
 
 const FAULTS: [Fault; 12] = [
@@ -151,7 +132,6 @@ const FAULTS: [Fault; 12] = [
     ("a folder", |_, _| Damage::Folder),
 ];
 
-/// Puts `damage` at `file`.
 fn damage(file: &Path, damage: &Damage) {
     std::fs::remove_file(file).expect("the file stands");
     match damage {
@@ -165,9 +145,6 @@ fn damage(file: &Path, damage: &Damage) {
     }
 }
 
-/// Bug: a damaged length in the checkpoints asked for more memory than there is and ended every later run of the
-/// document; a flipped bit that still decoded was believed; an unreadable file was written again as unreadable, so it
-/// was never used.
 fn damaged(k: usize) {
     if !installed() {
         return;
@@ -176,13 +153,11 @@ fn damaged(k: usize) {
     type Pick = fn(&str) -> bool;
     let (kernel, stored): (Pick, Pick) = (|n| n.starts_with("format-"), |n| n.starts_with("document-"));
     let parts: Pick = |n| !n.starts_with("format-") && !n.starts_with("document-");
-    // The files that may stay as they are: a run reads one kernel, the suite has many.
     let others = sound.files.keys().filter(|n| kernel(n)).count() - 1;
     let mut rows: Vec<(String, Pick, usize, Fault)> = Vec::new();
     for (group, pick) in [("the stored run", stored), ("what a run reads", parts)] {
         rows.extend(FAULTS.map(|fault| (format!("{group}: {}", fault.0), pick, 0, fault)));
     }
-    // A kernel is built anew in each: the one fault that only the seal tells.
     rows.push(("the kernel: a bit of the body".into(), kernel, others, FAULTS[6]));
     let rows: Vec<_> = crate::part(rows, k).collect();
     let of = |kind: &str| sound.files.iter().find(|(n, _)| n.starts_with(kind)).expect("a file of each kind").1;
@@ -191,8 +166,7 @@ fn damaged(k: usize) {
         &rows,
         |row| &row.0,
         |(_, pick, others, fault)| {
-            // no stored run is there to answer in place of what is damaged, its checkpoints neither: a run that resumes
-            // from them opens no kernel
+            // no stored run or checkpoint may answer in place of what is damaged
             sound.fill(|n| pick(n) || !(stored(n) || n.starts_with("checkpoints-")));
             let mut then: BTreeMap<&String, Option<Vec<u8>>> = BTreeMap::new();
             for (name, bytes) in sound.files.iter().filter(|(n, _)| pick(n)) {
@@ -215,8 +189,6 @@ fn damaged(k: usize) {
 }
 parts!(a_damaged_cache_changes_no_report_and_is_replaced => damaged);
 
-/// Bug: none known, no test had a disk without room, a process killed inside a write, or a cache cleared under a run.
-/// `ulimit -f` stands for the full disk: a write past it fails, or kills the process where it is not caught.
 #[cfg(unix)]
 #[test]
 fn a_cache_that_cannot_be_written_changes_no_report() {

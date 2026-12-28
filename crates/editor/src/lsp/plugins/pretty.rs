@@ -1,7 +1,3 @@
-//! A definition's hover text, one statement per line (`type_plugins.pretty`). The hover card is
-//! built with the macro's other facts in [`crate::lsp::handlers`], which reads this plugin's
-//! settings; the plugin gives them a switch, a place in the lists and a name.
-
 use super::TypePlugin;
 use crate::analysis::roles::Ty;
 

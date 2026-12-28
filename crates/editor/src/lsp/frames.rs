@@ -1,16 +1,13 @@
-//! JSON-RPC as bytes, in both directions. A frame that is no message ([`parse`]) is refused with the
-//! protocol's error, and the session goes on. Only a frame whose end is unknown (no `Content-Length`)
-//! gives up the stream, with the reason.
+//! A frame that is no message is refused and the session goes on. Only a frame whose end is unknown (no
+//! `Content-Length`) gives up the stream.
 
 use lsp_server::{ErrorCode, Message, Notification, Request, RequestId, Response};
 use serde_json::{Value as Json, json};
 
-/// What goes to the client.
 #[derive(Clone, Debug, serde::Serialize)]
 #[serde(untagged)]
 pub(super) enum Out {
     Message(Message),
-    /// The error for a frame that is no message: its `id` may be `null`, which no [`Response`] holds.
     Refused(Json),
 }
 
@@ -24,7 +21,6 @@ fn refuse(code: ErrorCode, id: Json, why: &str) -> Json {
     json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code as i32, "message": why } })
 }
 
-/// The message `text` spells, else the error it is answered with, under its own id where it has one.
 pub(super) fn parse(text: &[u8]) -> Result<Message, Json> {
     let Ok(value) = serde_json::from_slice::<Json>(text) else {
         return Err(refuse(ErrorCode::ParseError, Json::Null, "the message is not valid JSON"));
@@ -35,7 +31,6 @@ pub(super) fn parse(text: &[u8]) -> Result<Message, Json> {
     };
     let id = fields.remove("id");
     let params = fields.remove("params").unwrap_or_default();
-    // An id the protocol does not allow goes back as it came, where it is one at all.
     let shown = id.clone().filter(|id| id.is_number() || id.is_string()).unwrap_or_default();
     let known = match id.map(serde_json::from_value::<RequestId>) {
         Some(Err(_)) => return invalid(shown, "`id` is not a string or a 32-bit integer"),
@@ -68,14 +63,11 @@ mod stream {
 
     pub(in crate::lsp) enum In {
         Message(Message),
-        /// The error for a frame that is no message. Not sent by the reader itself: its sender would outlive
-        /// the session ([`Client::close`]).
+        /// a reader sending it itself would keep its sender past the session
         Refused(Json),
-        /// The client is gone, or why its stream is given up.
         End(Option<String>),
     }
 
-    /// The client at the other end of the pipe or socket.
     pub(in crate::lsp) struct Client {
         pub out: Sender<Out>,
         pub incoming: Receiver<In>,
@@ -83,18 +75,16 @@ mod stream {
     }
 
     impl Client {
-        /// Waits until what was sent is written. The reader is not waited for: it may sit in a read the client
-        /// never ends.
+        /// Does not wait for the reader, which may sit in a read the client never ends.
         pub fn close(self) {
             drop((self.out, self.incoming));
             let _ = self.writer.join();
         }
     }
 
-    /// The longest header line read: a stream without line ends fills no memory.
+    /// a stream without line ends fills no memory
     const HEADER: u64 = 64 * 1024;
 
-    /// The next frame's body, `None` at the stream's end, or why no later frame can be found.
     pub(super) fn frame(stream: &mut impl BufRead) -> Result<Option<Vec<u8>>, String> {
         let (mut size, mut begun) = (None::<u64>, false);
         loop {
@@ -108,7 +98,7 @@ mod stream {
             }
             let line = String::from_utf8_lossy(&line);
             match line.trim().split_once(':') {
-                // `POST / HTTP/1.1`: a web page can send one to a port of this machine, with a message as its body
+                // a web page can send a POST to a port of this machine with a message as its body
                 field if !line.trim().is_empty() && field.is_none_or(|(name, _)| name.trim().contains(' ')) => {
                     return Err(format!("`{}` is no header of a message", crate::util::elide(line.trim(), 60)));
                 }
@@ -130,7 +120,6 @@ mod stream {
             begun = true;
         }
         let size = size.unwrap_or_default();
-        // grows with what comes: a length no message has reserves nothing
         let mut body = Vec::new();
         stream.by_ref().take(size).read_to_end(&mut body).map_err(|e| e.to_string())?;
         match body.len() as u64 == size {
@@ -150,8 +139,7 @@ mod stream {
         }
     }
 
-    /// The client on stdio, or the first one that connects to `port`. Whoever connects may read and write files as
-    /// this user, so `initialize` asks it for a secret. Other machines are let in only where the user chose it (`token`).
+    /// It may read and write files as this user, so `initialize` asks a TCP client for a secret.
     pub(in crate::lsp) fn open(port: Option<(&str, u16)>, token: bool) -> Result<Client, String> {
         let Some(address) = port else {
             return Ok(serve(BufReader::new(std::io::stdin()), std::io::stdout()));
@@ -191,7 +179,6 @@ mod stream {
         });
         let writer = std::thread::spawn(move || {
             for message in to_write {
-                // the client closed its end: no answer reaches it any more
                 if write(&mut output, &message).is_err() {
                     let _ = unheard.send(In::End(None));
                     return;
@@ -206,8 +193,6 @@ mod stream {
 mod tests {
     use super::*;
 
-    /// Bug: each of these ended the server, and a request whose id was no 32-bit integer was taken for a notification
-    /// and never answered.
     #[test]
     fn a_frame_that_is_no_message_names_its_error() {
         let refused = |text: &str| {

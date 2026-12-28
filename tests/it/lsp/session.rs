@@ -1,5 +1,5 @@
-//! The session itself: the server outlives a client's mistakes, ends as the protocol says,
-//! and at rest says what a fresh server and `satex lint` say of the same files.
+//! The session itself: the server outlives a client's mistakes, ends as the protocol says, and at rest says what a
+//! fresh server and `satex lint` say of the same files.
 
 use super::*;
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ fn folder(tag: &str) -> PathBuf {
     dir.canonicalize().unwrap()
 }
 
-/// What a run needs of a format, set by the document: these tests skip the kernel.
+/// The document sets all a run needs of a format, so these tests skip the kernel.
 const CATCODES: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\def\\documentclass#1{}\\documentclass{a}\n";
 
 const FAST: [&str; 12] = [
@@ -60,7 +60,6 @@ impl Server {
         self.notify("textDocument/didChange", json!({ "textDocument": doc, "contentChanges": [{ "text": text }] }));
     }
 
-    /// The next message that is an error, whichever request it answers.
     fn error(&mut self) -> (i64, Value) {
         loop {
             let msg = self.read();
@@ -70,7 +69,6 @@ impl Server {
         }
     }
 
-    /// The exit code once the process ended by itself, and what it said.
     fn ended(mut self) -> (Option<i32>, String) {
         let wait = crate::support::under_load(Duration::from_secs(20));
         let gone = crate::support::poll(wait, || self.child.try_wait().unwrap().is_some());
@@ -79,7 +77,6 @@ impl Server {
         (code, self.said())
     }
 
-    /// Reads on until the findings of `path` are `wanted`, as `code line` each.
     fn settles(&mut self, path: &Path, wanted: &[&str], why: &str) {
         let uri = fixture_uri(path);
         let until = std::time::Instant::now() + crate::support::under_load(Duration::from_secs(30));
@@ -97,12 +94,10 @@ impl Server {
     }
 }
 
-/// `code line` of each diagnostic, sorted.
 fn findings(diagnostics: &Value) -> Vec<String> {
     listed(diagnostics, |d| &d["code"])
 }
 
-/// The same with the rules' names, as lint's records have them.
 fn rules(diagnostics: &Value) -> Vec<String> {
     listed(diagnostics, |d| &d["data"]["rule"])
 }
@@ -115,8 +110,6 @@ fn listed(diagnostics: &Value, name: impl Fn(&Value) -> &Value) -> Vec<String> {
     all
 }
 
-/// A skippable frame is the client's mistake, not the end of the session: it gets the
-/// protocol's error and the next request is served. Bug pinned: the first bad frame ended the process with code 1.
 #[test]
 fn a_bad_frame_is_refused_and_the_session_goes_on() {
     let dir = folder("frames");
@@ -140,8 +133,6 @@ fn a_bad_frame_is_refused_and_the_session_goes_on() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Without `Content-Length` nobody knows where the next message begins, so the stream is
-/// given up, in words a user reads.
 #[test]
 fn a_stream_without_a_frame_border_ends_with_the_reason() {
     let dir = folder("border");
@@ -154,9 +145,6 @@ fn a_stream_without_a_frame_border_ends_with_the_reason() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The protocol's life cycle. A request outside the session gets an error in plain words,
-/// and the exit code says whether `shutdown` came first. Bugs pinned: a request after `shutdown` was
-/// never answered, `exit` alone gave 0, and an error before `initialize` showed Rust's debug form.
 #[test]
 fn a_session_begins_and_ends_as_the_protocol_says() {
     let dir = folder("cycle");
@@ -192,7 +180,6 @@ fn a_session_begins_and_ends_as_the_protocol_says() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A client that can tell of changed files is asked to.
 #[test]
 fn changed_files_are_asked_for_where_the_client_can_tell() {
     let dir = folder("register");
@@ -205,8 +192,6 @@ fn changed_files_are_asked_for_where_the_client_can_tell() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The settings are an input like any other. Made, changed and deleted while a document
-/// is open, `satex.yaml` takes effect without an edit or a restart. Bug it pins: it was read once.
 #[test]
 fn the_settings_are_followed() {
     let dir = folder("yaml");
@@ -229,8 +214,6 @@ fn the_settings_are_followed() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A root runs under the settings of its own folder, as `satex lint` of it does, not
-/// under those of the folder the server started in.
 #[test]
 fn each_folder_has_its_own_settings() {
     let dir = folder("folders");
@@ -250,8 +233,6 @@ fn each_folder_has_its_own_settings() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A file a run read, or looked for and did not find, is an input. Its edit, deletion,
-/// return and renaming are seen without an edit of the document. Bug pinned: only an edit of the reader re-ran it.
 #[test]
 fn files_on_disk_are_followed() {
     let dir = folder("inputs");
@@ -273,11 +254,6 @@ fn files_on_disk_are_followed() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Where a root's run never finds the document's end (an argument left open), the root
-/// says which parts were not read, as `satex lint` does, and an open chapter among them says so too,
-/// with no findings of a run apart from its root. A chapter the document skips on purpose is fine.
-/// Bug pinned: the root stayed silent and the chapter was told no root reads it, with undefined
-/// references to labels of the other chapters.
 #[test]
 fn a_chapter_its_root_never_came_to_is_not_called_unreachable() {
     let dir = folder("unreached");
@@ -298,9 +274,6 @@ fn a_chapter_its_root_never_came_to_is_not_called_unreachable() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The findings of every open buffer once `server` is at rest: quiet for longer than its looks at the disk
-/// take, and its last status idle. A run says nothing while its rules look up packages for a fix (seconds on
-/// a cold cache), so quiet alone is no rest. Pins CI's fresh server reporting what the session had not yet.
 fn rest(server: &mut Server, dir: &Path, open: &[(String, String)], last: &mut BTreeMap<String, Vec<String>>) {
     let quiet = crate::support::under_load(Duration::from_millis(700));
     let end = std::time::Instant::now() + crate::support::under_load(Duration::from_secs(60));
@@ -321,10 +294,6 @@ fn rest(server: &mut Server, dir: &Path, open: &[(String, String)], last: &mut B
     last.retain(|uri, _| open.iter().any(|(name, _)| fixture_uri(&dir.join(name)) == *uri));
 }
 
-/// What the server says at rest depends on the files and buffers as they are, never on how
-/// they came to be so. The oracle: a random walk of edits, openings, and file and settings changes,
-/// and after each few steps the same question to a server started fresh. Bugs pinned: build files of
-/// an earlier text stayed visible, and settings and files on disk were read once.
 fn walk(seed: u64) {
     let dir = folder(&format!("walk-{seed}"));
     let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -334,7 +303,6 @@ fn walk(seed: u64) {
         random ^= random << 17;
         (random % n as u64) as usize
     };
-    // what reads a part, writes a build file, reads one back, and a text that is no document
     let aux = "\\openin3=\\jobname.aux \\ifeof3 \\missing\\else \\there\\fi";
     let write = "\\immediate\\openout4=\\jobname.aux \\immediate\\write4{x}\\immediate\\closeout4";
     let mains = [
@@ -408,7 +376,6 @@ fn walk(seed: u64) {
 }
 
 parts!(
-    /// One walk each.
     a_session_says_what_a_fresh_server_says => walk_part
 );
 
@@ -416,9 +383,6 @@ fn walk_part(k: usize) {
     walk(k as u64 + 1);
 }
 
-/// The same files on disk, saved buffers: the server and `satex lint` agree, also after a
-/// history of edits, with the kernel whose `\end{document}` reads the `.aux` back. Bug pinned: a text
-/// edited until it was no document gave one C039 less than a fresh server, as the old `.aux` was still there.
 #[test]
 fn a_session_says_what_lint_says() {
     let dir = folder("lint");
@@ -458,8 +422,6 @@ fn a_session_says_what_lint_says() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Findings are shown for open files, so closing one takes its findings back. Bug pinned:
-/// a chapter closed and deleted kept its errors for the session.
 #[test]
 fn a_closed_file_shows_no_findings() {
     let dir = folder("closed");
@@ -474,8 +436,6 @@ fn a_closed_file_shows_no_findings() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// An editor hides what a server prints, so a `satex.yaml` that does not apply is told as a
-/// message, once while it stands. Bug pinned: the fault went to stderr only.
 #[test]
 fn settings_that_do_not_apply_are_told_in_the_editor() {
     let dir = folder("settings-told");
@@ -492,7 +452,6 @@ fn settings_that_do_not_apply_are_told_in_the_editor() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A document whose run takes a while after its first definitions, a use of one, and the start of another name.
 fn slow_first_run() -> String {
     format!(
         "{CATCODES}\\def\\greet#1{{Hi #1}}\\greet{{a}}\n\\count1=0 \\def\\again{{\\advance\\count1 1 \
@@ -500,9 +459,6 @@ fn slow_first_run() -> String {
     )
 }
 
-/// A request about a run that is not there yet is answered once it is, not with `null` or an empty list
-/// an editor takes for the truth. Bug pinned: hover, definition and completion asked during a document's first run
-/// answered at once from no analysis.
 #[test]
 fn requests_asked_during_the_first_run_wait_for_it() {
     let dir = folder("first-run");
@@ -511,7 +467,6 @@ fn requests_asked_during_the_first_run_wait_for_it() {
     std::fs::write(&main, &text).unwrap();
     let mut server = begun(&dir, json!({}));
     server.open_text(&main, &text);
-    // the first findings go out as the run begins
     server.notification("satex/settled");
     let doc = json!({ "uri": fixture_uri(&main) });
     let col = text.lines().nth(1).unwrap().find("greet").unwrap() as u32 + 2;
@@ -531,9 +486,6 @@ fn requests_asked_during_the_first_run_wait_for_it() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// The names to type never wait for a run, the first one included: until it ends they are the
-/// installation's, and the list says that more may come (`isIncomplete`), so no editor takes it for all of them.
-/// Bug pinned: a command list asked during a document's first run came when the run ended, seconds later.
 #[test]
 fn a_command_list_asked_during_the_first_run_comes_at_once_and_says_it_is_not_all() {
     let dir = folder("first-run-offers");
@@ -549,7 +501,6 @@ fn a_command_list_asked_during_the_first_run_comes_at_once_and_says_it_is_not_al
     let id = server.request("textDocument/completion", ask.clone());
     let first = server.response(id)["result"].clone();
     let took = start.elapsed();
-    // of the run's own names only once it ended (a machine fast enough to end it first)
     assert!(greets(&first) || first["isIncomplete"] == true, "{first}");
     assert!(greets(&first) || took < crate::support::under_load(std::time::Duration::from_secs(1)), "{took:?}");
     if !greets(&first) {
@@ -562,8 +513,6 @@ fn a_command_list_asked_during_the_first_run_comes_at_once_and_says_it_is_not_al
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// `\input{` completes the files TeX would find, which are the root document's, wherever the server was
-/// started. Bug pinned: it listed the server's working directory.
 #[test]
 fn file_names_complete_beside_the_root_document() {
     let dir = folder("files");
@@ -594,8 +543,6 @@ fn file_names_complete_beside_the_root_document() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A code action is for the place the editor asks about. Bug pinned: every fix and every "ignore" of the
-/// file came with any request, so the menu of a clean line listed findings elsewhere.
 #[test]
 fn code_actions_are_those_of_the_range_asked() {
     let dir = folder("actions");
@@ -624,8 +571,6 @@ fn code_actions_are_those_of_the_range_asked() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A jump or a reference list shows the name's span, as the highlight of the same name does. Bug pinned:
-/// definition and references answered ranges of no width.
 #[test]
 fn locations_span_the_name_as_highlights_do() {
     let dir = folder("spans");
@@ -653,8 +598,6 @@ fn locations_span_the_name_as_highlights_do() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A rename the document cannot take is the request's failure, not the server's. Bug pinned: the answer
-/// was an internal error.
 #[test]
 fn a_refused_rename_is_a_failed_request() {
     let dir = folder("refused");
@@ -674,8 +617,6 @@ fn a_refused_rename_is_a_failed_request() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A file nothing else is in sight of is its own root, which is what `satex lint` takes it as. Bug pinned:
-/// the editor called it unreachable.
 #[test]
 fn a_lone_file_is_no_orphan() {
     let dir = folder("lone");
@@ -692,9 +633,6 @@ fn a_lone_file_is_no_orphan() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// A package installed while the server runs is there for its documents, as for a new server, though no
-/// client says so and no file a run read has changed. Bug pinned: states kept from before the installation
-/// answered every later edit with "not in this installation" until the server was restarted.
 #[test]
 fn a_package_installed_while_the_server_runs_is_found() {
     let dir = folder("install");
@@ -725,7 +663,6 @@ fn a_package_installed_while_the_server_runs_is_found() {
     while !said(&mut server).contains("zzmark") {}
     std::fs::create_dir_all(tree.join("own")).unwrap();
     std::fs::write(tree.join("own/zzmark.tex"), "\\def\\zzmark{\\zzcame}\n").unwrap();
-    // Without an edit or a word from the client. What the package's own text lacks is said in its file, which is not open.
     loop {
         let now = said(&mut server);
         if !now.contains("zzmark") && now.contains("begin") {
@@ -736,8 +673,6 @@ fn a_package_installed_while_the_server_runs_is_found() {
     std::fs::remove_dir_all(dir).ok();
 }
 
-/// Pins L1: a quick fix is offered however the client spells the URI (lower-case escapes, `%3A`): the answer was `[]`
-/// where the server escaped the path differently.
 #[test]
 fn code_actions_keep_the_client_s_spelling_of_a_uri() {
     let dir = folder("spelled");

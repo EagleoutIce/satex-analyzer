@@ -1,18 +1,14 @@
 //! Text a document, a package or a database holds, put into Markdown satex writes (hovers,
 //! completion cards): it shows as it stands and is never a link, an image or HTML of its own.
 
-/// The length of the run of backticks at `at`.
 fn ticks_at(text: &str, at: usize) -> usize {
     text[at..].len() - text[at..].trim_start_matches('`').len()
 }
 
-/// The length of the longest run of backticks in `text`.
 fn longest_run(text: &str) -> usize {
     text.split(|c| c != '`').map(str::len).max().unwrap_or(0)
 }
 
-/// The end of the code span that opens with the backticks at `from`, as CommonMark pairs them.
-/// Only one or two backticks on one line: what every renderer here reads as a span.
 fn span(text: &str, from: usize) -> Option<usize> {
     let ticks = ticks_at(text, from);
     let mut at = from + ticks;
@@ -29,8 +25,6 @@ fn span(text: &str, from: usize) -> Option<usize> {
     }
 }
 
-/// `text` as prose on one line. Code spans and emphasis keep their looks (a manual's `\cs{x}` is
-/// `` `\x` ``), everything else that Markdown would act on is escaped.
 pub fn prose(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut out = String::with_capacity(text.len());
@@ -42,7 +36,6 @@ pub fn prose(text: &str) -> String {
             at = end;
             continue;
         }
-        // an unpaired run of backticks whole: part of it could pair with a later one
         if c == '`' {
             let n = ticks_at(&text, at);
             out.push_str(&"\\`".repeat(n));
@@ -51,7 +44,6 @@ pub fn prose(text: &str) -> String {
         }
         let escaped = match c {
             '[' | ']' | '<' | '~' => true,
-            // `\foo` is text as it stands, `\[` would be an escape
             '\\' => next.is_none_or(|n| n.is_ascii_punctuation()),
             '&' => next.is_some_and(|n| n == '#' || n.is_ascii_alphanumeric()),
             _ => false,
@@ -65,7 +57,6 @@ pub fn prose(text: &str) -> String {
     out
 }
 
-/// What would end a link's target early, or make it more than one.
 const TARGET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
     .add(b' ')
     .add(b'"')
@@ -78,9 +69,7 @@ const TARGET: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
     .add(b'\\')
     .add(b'`');
 
-/// `[label](url)` of a label and a target a project or a package may have written: the label as
-/// prose, the target a web page or a file only. Any other (`command:` runs in the editor) leaves the
-/// label alone. Links that run a command are the registry's.
+/// The label and target are untrusted: only web and file targets link, as `command:` links run in the editor.
 pub fn link(label: &str, url: &str) -> String {
     let label = prose(label);
     match ["https://", "http://", "file://"].iter().any(|s| url.starts_with(s)) {
@@ -89,7 +78,6 @@ pub fn link(label: &str, url: &str) -> String {
     }
 }
 
-/// `text` as one code span: its fence is longer than any run of backticks in it.
 pub fn code(text: &str) -> String {
     let text = text.replace(['\n', '\r'], " ");
     let longest = longest_run(&text);
@@ -100,7 +88,6 @@ pub fn code(text: &str) -> String {
     format!("{fence} {text} {fence}")
 }
 
-/// `text` as a block of TeX code, its fence longer than any run of backticks in it.
 pub fn block(text: &str) -> String {
     let longest = longest_run(text);
     let fence = "`".repeat((longest + 1).max(3));
@@ -150,7 +137,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// Text of any shape a document holds is put into Markdown.
     #[test]
     fn no_markdown_is_too_broken() {
         const OWN: [&str; 9] = ["`", "``", "```", "<", "~", "&", "#", "*", "_"];

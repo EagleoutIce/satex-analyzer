@@ -1,7 +1,3 @@
-// How long the playground's actions take in a headless Chromium: the median over several tries of the first
-// diagnostics after opening an example, and of a hover, a completion, the explain panel's query, the typeset
-// pane's query and a code action, each for thesis.tex and hello.tex. Also how many `run` messages the worker got.
-// No build lock; give it at most 300 s: `timeout 300 node doc/site/latency.mjs http://localhost:8000/`.
 import { spawn } from 'node:child_process';
 import { chromium, scratchDir } from './profile.mjs';
 
@@ -31,7 +27,6 @@ try {
   };
   const until = async (expr, ms) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(200)) if (await js(expr).catch(() => false)) return true; return false; };
 
-  // The page's worker, seen from outside: every message posted to it counted, its replies timed.
   await send('Page.enable');
   await send('Page.addScriptToEvaluateOnNewDocument', { source: `
     window.__posted = {};

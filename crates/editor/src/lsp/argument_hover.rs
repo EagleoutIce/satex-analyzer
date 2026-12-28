@@ -1,6 +1,3 @@
-//! Hover over typed text: the type [`super::type_at::type_at`] finds says what
-//! the text names; one helper per kind says what the run knows of it.
-
 use super::handlers::{cite_hover, command_hover, load_hover};
 use crate::analysis::facts::Occurrence;
 use crate::analysis::machine::Analysis;
@@ -11,8 +8,6 @@ use crate::text::{Pos, Text};
 use crate::util::markdown::code;
 use std::path::Path;
 
-/// What the text under `pos` names, by its types, the most precise first, else what `untyped`
-/// knows of it. The plugins' links stand under either.
 pub(super) fn typed_hover(
     analysis: &Analysis,
     doc: &Text,
@@ -20,11 +15,9 @@ pub(super) fn typed_hover(
     pos: Pos,
     untyped: impl FnOnce() -> Option<String>,
 ) -> Option<String> {
-    // the whole name: asked at its end
     let found = super::plugins::hover_types(analysis, doc, path, pos);
     let (card, links) = super::plugins::hover(analysis, doc, path, pos, &found);
     let key = found.item.typed.trim();
-    // what the run knows of the name, then what a plugin adds
     let own = found.hits.iter().find_map(|hit| {
         let key = hit.typed.as_deref().unwrap_or(key);
         match hit.ty {
@@ -46,7 +39,6 @@ pub(super) fn typed_hover(
     }
 }
 
-/// A file argument: the load the run made of it, else the file beside the document when there is one.
 fn file_hover(analysis: &Analysis, path: &str, pos: Pos, key: &str, kind: FileKind) -> Option<String> {
     if let Some(md) = load_hover(analysis, path, pos, key) {
         return Some(md);
@@ -58,7 +50,6 @@ fn file_hover(analysis: &Analysis, path: &str, pos: Pos, key: &str, kind: FileKi
     Some(format!("{}{}\n", super::handlers::heading(kind.label(), key), code(&found?.display().to_string())))
 }
 
-/// The `\begin`/`\end` pair of the environment `key` the cursor's line opens or closes, and its definition.
 fn environment_hover(analysis: &Analysis, path: &str, pos: Pos, key: &str) -> Option<String> {
     let mut delimiters: Vec<&Occurrence> = analysis
         .facts
@@ -76,7 +67,6 @@ fn environment_hover(analysis: &Analysis, path: &str, pos: Pos, key: &str) -> Op
             _ => pairs.extend(open.pop().map(|b| (b, o))),
         }
     }
-    // the definition heads as its `\begin{key}`, else the kind and key do
     let definition = command_hover(analysis, key, None);
     let (mut md, rest) = match definition.as_deref().and_then(|d| d.split_once("\n\n")) {
         Some((head, rest)) => (format!("{head}\n\n"), rest),
@@ -89,7 +79,6 @@ fn environment_hover(analysis: &Analysis, path: &str, pos: Pos, key: &str) -> Op
     Some(md)
 }
 
-/// A label or reference key: where it is defined, how often it is referenced and what a reference typesets.
 fn label_hover(analysis: &Analysis, key: &str) -> Option<String> {
     let named = |kind| analysis.facts.occurrences.iter().filter(move |o| o.key == key && o.kind == kind);
     let defined = named(OccKind::Label).next();

@@ -1,5 +1,5 @@
-//! l3build bundles: the `build.lua` is run, and what it configures decides
-//! where the package under development is found and which engine runs.
+//! l3build bundles: the `build.lua` is run, and what it configures decides where the package under development is found
+//! and which engine runs.
 
 use std::path::{Path, PathBuf};
 
@@ -8,8 +8,6 @@ use satex::analysis::facts::LoadStatus;
 use satex::analysis::machine::Machine;
 use satex::project::config::Engine;
 
-/// A bundle in a fresh directory: `build.lua`, a `.dtx` with its `.ins`
-/// under `src/`, a document and a test.
 fn bundle(name: &str) -> PathBuf {
     let dir = crate::support::tmp_root().join(format!("satex-l3build-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -80,9 +78,6 @@ fn documents_are_typeset_with_typesetexe_and_tests_checked_with_the_first_engine
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The sketch a build runs on (`satex compile`) reads the build configuration as the run does:
-/// both pick `typesetexe`'s engine for a document. Pins the sketch that read only magic
-/// comments, so the build ran pdfLaTeX where the analysis ran LuaLaTeX.
 #[test]
 fn a_build_sketch_picks_the_engine_the_run_picks() {
     let dir = bundle("sketch");
@@ -114,8 +109,6 @@ fn defaults_come_from_l3build_itself() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// `build.lua` is run sandboxed: a file it opens for update (`r+`) or for
-/// writing is refused, so reading a bundle never changes a file.
 #[test]
 fn build_lua_cannot_write_a_file() {
     if !installed() {
@@ -141,9 +134,6 @@ fn build_lua_cannot_write_a_file() {
     assert_eq!(std::fs::read_to_string(&victim).unwrap(), "kept\n");
 }
 
-/// A build file is a program, so it may never end. It gets `l3build.seconds`, is
-/// stopped, and its plain assignments are read, once per process however often it is asked.
-/// Pins: `while true do end` in a `build.lua` hung `satex lint` and the editor.
 #[test]
 fn a_build_lua_that_never_ends_is_stopped() {
     let dir = bundle("endless");
@@ -155,7 +145,6 @@ fn a_build_lua_that_never_ends_is_stopped() {
         assert_eq!((config.string("module"), config.how), (Some("endless"), "read"));
     }
     let took = crate::support::worked() - start;
-    // run every time, the loop would cost the 20 reads a second each
     assert!(took.as_secs() < 10, "each read ran the loop again: {took:?}");
     let out = crate::support::satex()
         .args(["lint", "-f", "demo-doc.tex", "--set", "l3build.seconds=1", "--set", "kernel=plain"])
@@ -167,8 +156,6 @@ fn a_build_lua_that_never_ends_is_stopped() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A `build.lua` that fails leaves its later settings unread, and the run says so.
-/// Pins: a syntax error in `build.lua` was silent: the bundle just looked configured by less.
 #[test]
 fn a_failing_build_file_is_named() {
     if !installed() {

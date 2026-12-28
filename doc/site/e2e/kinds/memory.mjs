@@ -1,6 +1,3 @@
-// The tab's memory: a small document with a tree analyzed and built, the common packages loaded behind it, then at rest.
-// `rss`: the resident MiB of the page's process (its workers live in it) that fail it, `seen` the most it took.
-// Pins the tab of 3 to 4 GB on a ten-line article: each worker and each analyzer run held a copy of the TeX tree.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -10,8 +7,6 @@ const rssOf = (pid) => { try { return +execFileSync('ps', ['-o', 'rss=', '-p', S
 /** The largest renderer: this scenario's page, the only one that runs an analyzer. Its process id and MiB. */
 const tab = async () => (await ctx.cdp.send('SystemInfo.getProcessInfo')).processInfo.filter((x) => x.type === 'renderer')
   .map((x) => ({ pid: x.id, rss: rssOf(x.id) })).reduce((a, b) => b.rss > a.rss ? b : a);
-/** The resident MiB of a process by kind of mapping, as Linux names them: `v8-sandbox` holds wasm memories and array
- * buffers, `v8` the JS heaps and code, `partition_alloc` the browser's own objects (DOM, canvases, strings). */
 function mappings(pid) {
   const sum = {};
   let kind = 'other';
@@ -30,7 +25,6 @@ export async function memory(p, sc) {
   if (!await settled(p)) throw new Error('the first run never ended');
   await d.act({ press: { sel: '.side-tabs [data-panel=play-pdf]' } });
   await d.act({ press: { sel: '#pdf-compile' } });
-  // the last of the common packages is in, and nothing runs
   let seen = 0;
   const t0 = Date.now();
   for (let last = null, same = 0; same < 10; ) {
@@ -41,7 +35,6 @@ export async function memory(p, sc) {
     seen = Math.max(seen, (await tab()).rss);
   }
   const { pid, rss: rest } = await tab(), kinds = mappings(pid);
-  // what the figure is made of, for a run that fails where no one can look: after a collection, so garbage shows too
   const MiB = (bytes) => Math.round(bytes / 2 ** 20);
   const realms = (await p.heaps()).map((h) => `${MiB(h.js)}+${MiB(h.buffers)}`).join(', ');
   const wasm = await p.eval('satexHealth().heap');

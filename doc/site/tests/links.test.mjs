@@ -1,13 +1,9 @@
-// Links (refactor.ts `links`, the `link-target` plugin): the URL of an \href or \url found at the caret or by the URL a
-// PDF link names, and rewritten in place.
 import assert from 'node:assert/strict';
 import { test } from './harness.mjs';
 
 const R = self.satexRefactor;
 const TEXT = 'See \\href{https://a.org/x}{the {site}} and \\url{https://b.org/#y}.\n% \\url{https://c.org}\n';
 
-// Intuition: each call's span covers \href's text too, the URL span only the first argument; a commented call is none.
-// Pins the text argument's braces ending the call early, or `% \url` read as a link.
 test('links: calls and their URL spans', () => {
   const ls = R.links(TEXT);
   assert.deepEqual(ls.map((l) => TEXT.slice(...l.url)), ['https://a.org/x', 'https://b.org/#y']);
@@ -17,8 +13,6 @@ test('links: calls and their URL spans', () => {
   assert.equal(R.linkAt(TEXT, 2), null);
 });
 
-// Intuition: the editor's Refactor and a PDF link's menu offer Edit link target…, and its answer rewrites the URL only,
-// `#` escaped for \href. Pins a link clicked in the PDF finding no source when its call stands in another file.
 test('link-target: the row and its edit', () => {
   const PA = self.satexPageActions, was = self.satexStore, PAask = PA.ask;
   self.satexStore = { get: () => null, set: () => {} };

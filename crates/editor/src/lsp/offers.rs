@@ -1,6 +1,5 @@
-//! What a completion lists where the engine does not answer within `lsp.answer_ms`, whatever holds it (a kernel built,
-//! another process's lock, a run between two pauses): the lists it gave before, the names of the last run and the words
-//! the text has in the same kind of place. Read on the connection's side, so it waits for nothing the engine does.
+//! What completion lists when the engine does not answer in time. It runs on the connection's side and must
+//! wait for nothing the engine does.
 
 use std::collections::HashSet;
 use std::sync::Arc;
@@ -9,27 +8,19 @@ use lsp_types::{CompletionItem, CompletionList, CompletionTextEdit, InsertTextFo
 
 use crate::fixed::HashMap;
 
-/// The most items listed, and the most lists kept.
 const SHOWN: usize = 200;
 const KEPT: usize = 64;
 
 #[derive(Default)]
 pub(super) struct Offers {
-    /// The engine's last list per document and [`Place::kind`].
     lists: HashMap<(Uri, String), Arc<Vec<CompletionItem>>>,
-    /// The commands in force at the end of a document's last run, before one those its text brings, the installation's
-    /// under none.
     names: HashMap<Option<Uri>, Arc<Vec<Name>>>,
 }
 
-/// A command and the arguments it reads ([`crate::queries::query::arg_letters`]), none where not known.
 pub(super) type Name = (String, Option<String>);
 
-/// Where a completion is asked.
 #[derive(Debug, PartialEq)]
 pub(super) struct Place {
-    /// `\` for a command's name, else the command whose argument is open and what stands before the word in its item:
-    /// `\cite{`, `\includegraphics[width=`.
     kind: String,
     typed: String,
 }
@@ -38,13 +29,11 @@ fn letter(c: char) -> bool {
     c.is_alphabetic() || c == '@'
 }
 
-/// The characters of a name in an argument, as [`super::handlers::completion`] replaces them.
 fn name_char(c: char) -> bool {
     c.is_alphanumeric() || ":-_./*@".contains(c)
 }
 
 impl Place {
-    /// The place at `pos` of `text`, none where no command stands before it on its line.
     pub(super) fn at(text: &str, pos: Position) -> Option<Place> {
         let line = text.lines().nth(pos.line as usize)?;
         let mut units = 0;
@@ -72,13 +61,11 @@ impl Place {
         Some(Place { kind, typed: before[head.len()..].into() })
     }
 
-    /// Whether `label` fits what is typed; a name with `@` only where one is typed.
     fn fits(&self, label: &str) -> bool {
         label.to_lowercase().contains(&self.typed.to_lowercase())
             && (self.kind != "\\" || self.typed.contains('@') || !label.contains('@'))
     }
 
-    /// The words `text` has in this kind of place, without the one typed.
     fn words<'t>(&self, text: &'t str) -> impl Iterator<Item = &'t str> {
         let part = if self.kind == "\\" { letter } else { name_char };
         text.match_indices(self.kind.as_str())
@@ -89,8 +76,7 @@ impl Place {
 }
 
 impl Offers {
-    /// The engine's answer `items` at `pos` of `text`, kept without what holds only at that place: its item's word is
-    /// what is typed wherever it is listed again, and one that edits elsewhere too is left out.
+    /// Items that also edit elsewhere are not kept, as they only hold at this place.
     pub(super) fn keep(&mut self, uri: &Uri, text: &str, pos: Position, items: &[CompletionItem]) {
         let Some(place) = Place::at(text, pos).filter(|_| !items.is_empty()) else { return };
         let start = pos.character.saturating_sub(place.typed.encode_utf16().count() as u32);
@@ -112,14 +98,11 @@ impl Offers {
         self.lists.insert((uri.clone(), place.kind), items);
     }
 
-    /// The commands in force at the end of the run that answers for `uri`, or in every document.
     pub(super) fn named(&mut self, uri: Option<Uri>, names: Arc<Vec<Name>>) {
         self.names.insert(uri, names);
     }
 
-    /// The commands the text of `uri` brings, which no run has read: beside those in every document.
     pub(super) fn unread(&mut self, uri: &Uri, brought: Vec<Name>) {
-        // what the text's files say of a name goes before what holds without them
         let said: HashSet<&str> = brought.iter().map(|n| n.0.as_str()).collect();
         let every = self.names.get(&None).into_iter().flat_map(|n| n.iter());
         let every: Vec<Name> = every.filter(|n| !said.contains(n.0.as_str())).cloned().collect();
@@ -131,7 +114,6 @@ impl Offers {
         self.names.remove(&Some(uri.clone()));
     }
 
-    /// What is known at `pos` of `text` now. Never said to be all: the next key asks again.
     pub(super) fn known(&self, uri: &Uri, text: &str, pos: Position) -> CompletionList {
         let Some(place) = Place::at(text, pos) else {
             return CompletionList { is_incomplete: true, items: Vec::new() };
@@ -144,10 +126,8 @@ impl Offers {
         if place.kind == "\\" {
             let run = self.names.get(&Some(uri.clone())).or_else(|| self.names.get(&None));
             names = run.into_iter().flat_map(|n| n.iter()).collect();
-            // those that begin with what is typed first
             names.sort_by_key(|&n| (!n.0.starts_with(&place.typed), &n.0));
         }
-        // after the engine's own, whose order says how well they fit
         let args: HashMap<&str, &str> = names.iter().filter_map(|(n, a)| Some((n.as_str(), a.as_deref()?))).collect();
         let words = place.words(text).map(|w| (0, w)).chain(names.iter().map(|(n, _)| (1, n.as_str())));
         for (rank, word) in words {
@@ -184,7 +164,6 @@ mod tests {
         list.items.iter().map(|i| i.label.as_str()).collect()
     }
 
-    /// The same kind of place is found again whatever its other items and options are.
     #[test]
     fn a_place_is_named_by_its_command_and_bracket() {
         let is = |line: &str, kind: &str, typed: &str| {
@@ -200,7 +179,6 @@ mod tests {
         assert_eq!(at("plain"), None);
     }
 
-    /// With no run ended and no list given, the text itself still says what stands in such a place.
     #[test]
     fn a_cold_start_lists_the_words_of_the_text() {
         let uri: Uri = "file:///a.tex".parse().unwrap();
@@ -213,8 +191,6 @@ mod tests {
         assert_eq!(labels(&list), ["figure"]);
     }
 
-    /// A kept list is of another line, so its edits would write there. Its items write their word where they
-    /// are listed now, and one that also edits elsewhere is not kept.
     #[test]
     fn a_kept_list_holds_at_another_line() {
         let uri: Uri = "file:///a.tex".parse().unwrap();
@@ -236,7 +212,6 @@ mod tests {
         assert!(offers.known(&uri, line, end(line)).items.is_empty());
     }
 
-    /// A document's own run says its names; before it, those of every document stand.
     #[test]
     fn names_follow_the_run() {
         let uri: Uri = "file:///a.tex".parse().unwrap();
@@ -245,7 +220,6 @@ mod tests {
         offers.named(None, names(&["relax", "@relax", "norelax"]));
         assert_eq!(labels(&offers.known(&uri, "\\rel", end("\\rel"))), ["relax", "norelax"]);
         assert_eq!(labels(&offers.known(&uri, "\\@rel", end("\\@rel"))), ["@relax"]);
-        // before its run what its text loads, with the arguments: the bug pinned wrote `\\relate` without its braces
         offers.unread(&uri, vec![("relate".into(), Some("om".into()))]);
         let list = offers.known(&uri, "\\rel", end("\\rel"));
         assert_eq!(labels(&list), ["relate", "relax", "norelax"]);

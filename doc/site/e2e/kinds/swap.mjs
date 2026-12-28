@@ -1,19 +1,3 @@
-// How a build's pages replace the shown ones while a person types (scenarios/swap.mjs). Every animation frame of the
-// typing is sampled: the pages in view (image, opacity, the build it shows), their layers, the scroll place.
-// What must hold in every frame, whatever the machine's load:
-//   - nothing kinds/frames.mjs forbids (a page blank, dimmed or doubled, typed text over text)
-//   - a page never shows an older build after a newer one (`back`)
-//   - the pages do not scroll without a wheel or a key that moves them (`scroll`)
-//   - a layer that showed before the typing and shows after it shows in every frame between (`layers`): its marks may
-//     move with the text, they are never gone, hidden or dimmed
-//   - the pages' elements are the same ones before and after (`rebuilt`): a build swaps images, it does not make the
-//     pane anew
-// Fields: `example`, `source` (the root's text), `layers` (switched on, the others off), `at` (the editor's caret:
-// the first `at` in the text, `k` characters in), `keys` typed one by one with `ms` [min, max] between them,
-// `via`: 'editor' (default) or 'pdf' (Type mode: a click at the end of page word `word`), `scrollTo` (a page brought
-// into view before the typing), `follow: false` (Follow switched off), `keys`: also 'Pause' (the edits rest, a build starts) and 'Build' (waits until a build
-// runs: the keys after it are typed while it does, so it lands on a newer text), `minBuilds` (builds that must land while the keys go, default 1).
-// `E2E_DUMPFRAMES=1` writes the frames and a screenshot every 100 ms.
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { sleep } from '../lib.mjs';
@@ -22,7 +6,6 @@ import { PROBE, judgeFrames } from './frames.mjs';
 
 const J = JSON.stringify;
 
-/** The in-page sampler: `self.__swap.frames`, one entry per animation frame while `on`. */
 const SAMPLER = `(() => { if (self.__swap) return; const S = self.__swap = { on: false, frames: [], ids: new WeakMap(), n: 0 };
   const id = (o) => { if (!o) return 0; if (!S.ids.has(o)) S.ids.set(o, ++S.n); return S.ids.get(o); };
   const seen = (e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true });
@@ -52,17 +35,14 @@ const SAMPLER = `(() => { if (self.__swap) return; const S = self.__swap = { on:
   requestAnimationFrame(tick);
 })()`;
 
-/** What the frames break: a list of failures, each with its count and first frame. */
 export function judge(frames, sc) {
   const fails = [], hit = (what, list, show) => { if (list.length) fails.push(`${what} in ${list.length} of ${frames.length} frames (first at ${Math.round(list[0].t - frames[0].t)} ms: ${J(show(list[0])).slice(0, 220)})`); };
   hit('no pages', frames.filter((f) => !f.pages.length), (f) => ({ count: f.count }));
   fails.push(...judgeFrames(frames));
-  // per page the build shown never goes back
   const last = new Map(), back = [];
   for (const f of frames) for (const p of f.pages) { if (p.gen < (last.get(p.n) ?? 0)) back.push({ t: f.t, n: p.n, from: last.get(p.n), to: p.gen }); else last.set(p.n, p.gen); }
   hit('an older build shown after a newer one', back, (b) => b);
   if (!sc.scrolls) hit('the pages scrolled', frames.filter((f, i) => i && f.scroll !== frames[i - 1].scroll), (f) => ({ to: f.scroll, from: frames[frames.indexOf(f) - 1].scroll }));
-  // a layer shown at both ends shows in every frame between, on the pages in view
   const shown = (f, c) => f.pages.reduce((s, p) => s + (p.layers[c]?.[1] ?? 0), 0), dimmest = (f, c) => Math.min(1, ...f.pages.filter((p) => p.layers[c]).map((p) => p.layers[c][2]));
   const first = frames[0], end = frames.at(-1), classes = Object.keys(Object.assign({}, ...first.pages.map((p) => p.layers))).filter((c) => shown(first, c) && shown(end, c));
   for (const c of classes) {
@@ -70,7 +50,6 @@ export function judge(frames, sc) {
     hit(`layer ${c} dimmed`, frames.filter((f) => shown(f, c) && dimmest(f, c) < 0.99), (f) => ({ opacity: dimmest(f, c) }));
   }
   for (const c of sc.layerClasses ?? []) if (!classes.includes(c)) fails.push(`layer ${c} not shown ${shown(first, c) ? 'after' : 'before'} the typing (before ${shown(first, c)}, after ${shown(end, c)})`);
-  // `onWords`: every origin tint lies on a word as drawn (a tint relaid by a push it was measured after lies a row off)
   if (sc.onWords) hit('a tint on no word', frames.filter((f) => f.pages.some((p) => p.off?.length)), (f) => f.pages.filter((p) => p.off?.length).map((p) => [p.n, p.gen, p.off]));
   const boxes = new Set(frames.map((f) => f.box)), els = new Map();
   for (const f of frames) for (const p of f.pages) (els.get(p.n) ?? els.set(p.n, new Set()).get(p.n)).add(p.el);
@@ -83,9 +62,7 @@ export async function swap(p, sc) {
   const res = { name: sc.name, kind: 'swap', fails: [], perf: [], info: {} }, d = p.drv;
   await load(p, { example: sc.example, source: sc.source, settle: true, word: sc.word });
   if (sc.via !== 'pdf') await d.act({ toggle: { sel: '#pdf-type', want: false } });
-  // `follow: false`: the pages do not go to the editor's cursor when it changes its line (a typed line wrapped)
   if (sc.follow === false) await d.act({ toggle: { sel: '#pdf-follow', want: false } });
-  // the layers: those named on, every other off
   for (const k of await p.eval(`[...document.querySelectorAll('#pdf-layer-list input[data-layer]')].map((i) => i.dataset.layer)`)) await d.act({ check: { sel: `#pdf-layer-${k}` }, want: (sc.layers ?? []).includes(k) });
   if (!await settled(p)) throw new Error('the page never settled before the typing');
   await d.until('oneBuild', 30000);
@@ -119,11 +96,9 @@ export async function swap(p, sc) {
   const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648, [lo, hi] = sc.ms ?? [60, 160];
   for (const k of sc.keys) {
     if (k === 'Pause') { await sleep(sc.pauseMs ?? 1500); continue; }
-    // the next keys go while a build of the text so far runs: it lands under them
     if (k === 'Build') { await p.until(`!!document.querySelector('#play-pdf.pdf-running')`, 20000); continue; }
     for (const ch of /^(Enter|Backspace)$/.test(k) ? [k] : [...k]) { await p.key(ch); await sleep(lo + rand() * (hi - lo)); }
   }
-  // the last build lands and draws
   await sleep(500);
   const done = await settled(p, 120000) && await d.until(['built', 'oneBuild'], 60000);
   await sleep(1200);

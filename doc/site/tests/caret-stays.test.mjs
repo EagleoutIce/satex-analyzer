@@ -1,6 +1,3 @@
-// A draw that finds no place for the caret in the build the page shows (its page held on an older build, its word not
-// set yet) leaves it where it was drawn. Pins the caret going back to the word last clicked and jumping again once the
-// typed word was found (math-sum, burst-3rows, demo-sum-typed, 2026-12-27).
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { test } from './harness.mjs';

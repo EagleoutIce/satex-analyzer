@@ -1,6 +1,3 @@
-//! depp: the TeX Live packages a run reads from, named by depp's rule, held
-//! against the project's dependency file.
-
 use std::path::PathBuf;
 
 use crate::support::installed;
@@ -34,7 +31,6 @@ fn missing_and_unused_dependencies_are_reported() {
     let (dir, analysis) = project("lint", "# depp\nhard latex\nhard xcolor\n");
     let depp = analysis.plugins.depp.as_ref().expect("the dependency file is read");
     assert!(depp.needed.iter().any(|n| n.package == "graphics"), "graphicx lives in tex/latex/graphics");
-    // graphicx pulls in graphics-cfg, kvoptions and the rest, all missing.
     let missing = codes(&analysis, "missing-dependency");
     assert!(missing.contains(&"graphics".to_string()), "{missing:?}");
     assert!(!missing.contains(&"latex".to_string()), "{missing:?}");
@@ -95,14 +91,10 @@ fn the_distribution_query_lists_the_indexed_directories() {
     );
     let graphics =
         records.iter().find(|r| r.get("kind").is_some_and(|k| k == "directory") && r["name"] == "tex/latex/graphics");
-    // graphics.sty and graphicx.sty at least
     assert!(graphics.is_some_and(|r| r["count"].as_u64() >= Some(2)), "{graphics:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The depp option may name any file of the user's. `--fix` edits it
-/// only inside the document's folder (links resolved), and says so otherwise.
-/// Pins: no test checked that a fix stays inside, and the finding gave no reason.
 #[test]
 fn a_dependency_file_outside_the_documents_folder_is_left_alone() {
     if !installed() {
@@ -112,7 +104,6 @@ fn a_dependency_file_outside_the_documents_folder_is_left_alone() {
     let dir = root.join("project");
     std::fs::create_dir_all(&dir).unwrap();
     let outside = root.join("outside.txt");
-    // where depp is not installed its options would stay unread
     std::fs::write(dir.join("depp.sty"), "\\ProvidesPackage{depp}\n\\DeclareOption*{}\n\\ProcessOptions\\relax\n")
         .unwrap();
     let fixed = |name: &str| {
@@ -142,9 +133,6 @@ fn a_dependency_file_outside_the_documents_folder_is_left_alone() {
     assert!(std::fs::read_to_string(dir.join("inside.txt")).unwrap().contains("graphics"), "its own is edited");
 }
 
-/// Depp rewrites its own file in each TeX run; `--fix` edits the
-/// user's, so a package is added once. Pins: the build's version hid the edit,
-/// so each round added every package again.
 #[test]
 fn a_missing_package_is_added_once() {
     if !installed() {
@@ -171,8 +159,6 @@ fn a_missing_package_is_added_once() {
     assert_eq!(lines.len(), all, "{text}");
 }
 
-/// In a dependency file, the lines from `package NAME` on belong to another package.
-/// Pins: `--fix` appended the document's missing package at the end of the file, under that one.
 #[test]
 fn a_missing_package_is_added_before_another_packages_lines() {
     if !installed() {

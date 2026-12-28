@@ -1,8 +1,3 @@
-// The findings and the Typeset view converge on the editor's text: keys typed into the editor (a pause mid-word lets
-// a run read the half-typed name), then quiet: the last text sent is the editor's, the findings shown are of its
-// version, and they are those of the final text alone (a native `satex lint` of it), never a run of a half-typed one.
-// Scenario fields: `text` (the start), `at` (where the keys go: the line), `keys`, `pauseAfter` (the prefix of
-// `keys` after which a run is waited for), `never` (findings or row text that must not show), `want` (that must).
 import { sleep } from '../lib.mjs';
 import { setText } from '../engine.mjs';
 
@@ -16,7 +11,6 @@ export async function sync(p, sc) {
   await setText(p, sc.text);
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-typeset]').click()`);
   await quiet(p, 240000);
-  // the caret at the end of line `at` (1-based)
   const nav = async (k, mods = 0) => { const code = { Home: 36, ArrowDown: 40, End: 35 }[k]; for (const type of ['rawKeyDown', 'keyUp']) await p.s('Input.dispatchKeyEvent', { type, key: k, code: k, windowsVirtualKeyCode: code, modifiers: mods }); };
   await p.eval(`document.querySelector('.cm-content').focus()`);
   await nav('Home', 2);
@@ -33,9 +27,6 @@ export async function sync(p, sc) {
   return converged(p, sc, res);
 }
 
-/** After quiet, what every run shown must hold: the editor's text is the last one sent and the findings are of its
- * version, the run had its kernel (a run cut while it built the kernel once read the text on part of it and found
- * `\\documentclass` undefined), and the scenario's `never`/`want` findings. */
 async function converged(p, sc, res) {
   const st = await p.eval(`(() => { const h = satexHealth(), sent = self.__e2e.lsp.filter((m) => m.text != null && m.uri?.endsWith('/' + h.file)).at(-1);
     return { synced: sent?.text === h.text, sentV: h.sent, shownV: h.shown, text: h.text,
@@ -51,15 +42,11 @@ async function converged(p, sc, res) {
   return res;
 }
 
-/** The first run after the caches are dropped builds the kernel; while it does, `during` happens: `type` types
- * `keys` at the end of line `at`, `example` opens the example `example`. After quiet the shown run is the
- * final text's, with its kernel (`converged`). Scenario fields: `during`, `keys`, `at`, `example`, `never`, `want`. */
 export async function kernelCut(p, sc) {
   const res = { name: sc.name, kind: 'kernelCut', fails: [], perf: [], info: {} };
   await p.eval(`document.querySelector('[data-example="hello.tex"]').click()`);
   await p.until(`satexHealth().file === 'hello.tex' && satexHealth().text?.length > 10`, 20000);
   await quiet(p, 600000);
-  // every cache dropped: the server starts again and its first run builds the kernel
   await p.eval(`document.getElementById('cache-clear').click()`);
   const t0 = Date.now();
   await p.until(`/kernel/i.test(satexHealth().status)`, 120000);

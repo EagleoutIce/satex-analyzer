@@ -65,7 +65,6 @@ Fix by loading `\\usepackage{nth}` and writing `\\nth{2}`.",
 /// that length: `12pt` is no picotonne. It reads as SI only in a metric family,
 /// where another of TeX's units splits onto the same symbol (`cm` and `mm`).
 fn siunitx(units: &crate::project::config::Units, unit: &str) -> Option<String> {
-    // A symbol siunitx has no macro for is written as it prints.
     let written = |symbol: &str, call: String| if symbol.starts_with('\\') { call } else { unit.to_string() };
     if let Some(symbol) = units.symbols.get(unit) {
         return Some(written(symbol, symbol.clone()));
@@ -115,7 +114,6 @@ pub(crate) fn unit(units: &crate::project::config::Units, spelled: &str) -> Opti
         match &part[factor.len()..] {
             "" => {}
             "/" => out.push('/'),
-            // siunitx's own product sign is a thin space, not the dot typed
             _ => {
                 out.push('.');
                 printed = false;
@@ -126,13 +124,10 @@ pub(crate) fn unit(units: &crate::project::config::Units, spelled: &str) -> Opti
     (!out.ends_with(['/', '.'])).then_some((out, printed))
 }
 
-/// What follows a number and is no unit, though spelled as one: a plural's `s`, or an ordinal's ending (`nd` is also
-/// TeX's new Didot point).
 pub(crate) fn counts(units: &crate::project::config::Units, number: &str, ending: &str) -> bool {
     plural(units, number, ending) || matches!(ending, "st" | "nd" | "rd" | "th")
 }
 
-/// `1980s` and `100s` are a plural, not seconds.
 fn plural(units: &crate::project::config::Units, number: &str, unit: &str) -> bool {
     unit == "s" && number.len() >= units.plural && number.chars().all(|c| c.is_ascii_digit())
 }
@@ -143,11 +138,8 @@ fn spaced(q: &Quantity) -> bool {
         || q.unit_span.col != q.number_end.col + 1
 }
 
-/// `units.quantity`, or `units.legacy` where only that is defined, as
-/// siunitx 2 called `\qty` `\SI`.
 fn call(analysis: &Analysis, number: &str, unit: &str) -> String {
     let units = &analysis.settings.conventions.units;
-    // Not loaded yet: the siunitx the fix loads has it, as its source spells it.
     let installed = || {
         crate::caches::distribution::tex_file(&analysis.distribution.roots, "siunitx.sty")
             .and_then(|f| crate::project::overlay::read_to_string(&f).ok())
@@ -164,7 +156,6 @@ fn call(analysis: &Analysis, number: &str, unit: &str) -> String {
     format!("\\{name}{{{number}}}{{{unit}}}")
 }
 
-/// The files a `\usepackage` or `\documentclass` read.
 fn package_files(analysis: &Analysis) -> HashSet<FileId> {
     analysis
         .facts
@@ -185,30 +176,28 @@ fn hand_set_quantity(report: &mut Report) {
         .facts
         .quantities
         .iter()
-                // Set on every run, in the document's own text: a path that lost track of a key
-                // may typeset a length no real run does.
+        // Set on every run, in the document's own text: a path that lost track of a key
+        // may typeset a length no real run does.
         .filter(|q| {
             q.certain
                 && document(q.span.file)
                 && document(q.unit_span.file)
-                // Typeset as prose or a formula, though a class's footnote or caption macro
-                // set it: else a number read in a package's macro (a TikZ key) is no quantity.
                 && view.at_span(q.span).map_or_else(
                     || !view.code_at(q.span) && !q.within.iter().any(|file| packages.contains(file)),
                     |i| view.is_prose_or_formula(i),
                 )
                 && !plural(&analysis.settings.conventions.units, &q.number, &q.unit)
-                // `'90s`: an apostrophe for the elided century makes a decade
-                && !view.at_span(q.span).and_then(|i| view.char_at(i.checked_sub(1)?)).is_some_and(|c| matches!(c, '\'' | '\u{2019}'))
-                // `$2N$`: one letter in math italic is a variable
+                && !view
+                    .at_span(q.span)
+                    .and_then(|i| view.char_at(i.checked_sub(1)?))
+                    .is_some_and(|c| matches!(c, '\'' | '\u{2019}'))
                 && !(q.unit.chars().count() == 1 && view.at_span(q.unit_span).and_then(|i| view.family(i)) == Some(1))
         })
         .cloned()
         .collect();
-    // Each fix brings the package in, as each may be the only one taken. Asked with the first: it may take a trial.
+    // Each fix brings the package in, as each may be the only one taken.
     let mut load = None;
     for q in quantities {
-        // a slash that ends the word joins nothing: `5m/` before a line's end
         let spelled = q.unit.trim_end_matches('/');
         let Some((written, printed)) = unit(&analysis.settings.conventions.units, spelled) else { continue };
         let call = call(analysis, &q.number, &written);
@@ -236,7 +225,6 @@ fn hand_set_quantity(report: &mut Report) {
     }
 }
 
-/// The ending of the English ordinal of the number `digits` writes.
 fn ending(digits: &str) -> &'static str {
     let tail = &digits.as_bytes()[digits.len().saturating_sub(2)..];
     match tail {
@@ -261,7 +249,6 @@ fn hand_set_ordinal(report: &mut Report) {
             continue;
         }
         let first = (0..i).rev().take_while(|&k| digit(k)).last().unwrap_or(i);
-        // `1,000th`, `3.5th`, `1/4th` and `A4th` go on to the left
         let goes_on = |c: char| c.is_alphanumeric() || matches!(c, '.' | ',' | '/' | '\'' | '_');
         if view.joined(first) && view.left(first, 1).is_some_and(goes_on)
             || i - first > DIGITS
@@ -277,7 +264,6 @@ fn hand_set_ordinal(report: &mut Report) {
         }
     }
     let loaded = crate::linter::shared::loaded(analysis, "nth");
-    // an `\nth` of the document's own may do anything
     let taken = !loaded
         && analysis
             .interner
@@ -303,7 +289,6 @@ fn hand_set_ordinal(report: &mut Report) {
 
 #[cfg(test)]
 mod tests {
-    /// Teens end in `th` whatever their last digit, in every hundred.
     #[test]
     fn endings_follow_the_last_two_digits() {
         let of = |n: &str| format!("{n}{}", super::ending(n));

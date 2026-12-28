@@ -4,13 +4,11 @@
 use crate::support::installed;
 use satex::analysis::facts::Code;
 
-/// The values `\u` stands for in `printed`. `\v` is their last digit, `\w` as many points.
 const VALUES: [&str; 4] = ["0", "7", "10", "65535"];
 
 const SETUP: &str = "\\newcount\\u \\u=\\pdfelapsedtime\\relax \\newcount\\v \\v=\\pdfuniformdeviate10\\relax \
                      \\newdimen\\w \\w=\\pdfelapsedtime sp\\relax\n";
 
-/// `(package, expression, printed for each of VALUES)`, by pdfTeX of TeX Live 2026.
 const ROWS: &[(&str, &str, [&str; 4])] = &[
     ("", "\\fpeval{\\u+1}", ["1", "8", "11", "65536"]),
     ("", "\\fpeval{\\the\\u+1}", ["1", "8", "11", "65536"]),
@@ -54,7 +52,6 @@ fn document(package: &str, expression: &str) -> String {
     format!("\\documentclass{{article}}\n{load}\\begin{{document}}\n{SETUP}[{expression}]\n\\end{{document}}\n")
 }
 
-/// Whether the computed text `shown` may be `text`: `⟨?⟩` any text, another `⟨…⟩` a number, `{a|b}` either.
 fn covers(shown: &str, text: &str) -> bool {
     let pattern = regex::Regex::new(r"⟨\?⟩|⟨[^⟩]*⟩|[{|}]|[^⟨{|}]+").unwrap();
     let parts = pattern.find_iter(shown).map(|m| match m.as_str() {
@@ -108,7 +105,6 @@ fn unknown_numbers_read_digit_by_digit_fork_little() {
     }
 }
 
-/// The groups a cut scan's code may take are part of its unknown text. Text that cannot be its argument stays.
 #[test]
 fn a_cut_scan_keeps_the_text_behind_it() {
     if !installed() {
@@ -118,9 +114,6 @@ fn a_cut_scan_keeps_the_text_behind_it() {
     assert_eq!(crate::support::last_body(&crate::support::analyze_latex(&source), "after"), "kept");
 }
 
-/// A body scan given up still ends at its own `}`: a brace `\expandafter` read and put back is one of the body's, and one
-/// in the lists dropped closes what the body holds. Bug (str conversion of l3kernel): the `}` went with the lists, and the
-/// file was read to its end as the definition.
 #[test]
 fn a_body_scan_given_up_ends_at_its_own_brace() {
     let bodies = [r"\expandafter\m", r"\expandafter\m{a}b", r"\expandafter\z{\m c}b", r"\w b", r"{\expandafter\m}b"];
@@ -142,8 +135,6 @@ fn a_body_scan_given_up_ends_at_its_own_brace() {
     }
 }
 
-/// A literal of a definition uses up the digit it matches: `\s1#1!` on 100 to 109 leaves the two digits after the 1, and
-/// a digit that is certainly another one does not match.
 #[test]
 fn a_literal_uses_up_the_digit_it_matches() {
     let source = r"\def\two#1#2#3!{\ifnum#1=0 \def\zero{}\else\def\bad{}\fi
@@ -156,8 +147,7 @@ fn a_literal_uses_up_the_digit_it_matches() {
     assert_eq!(["zero", "bad", "low", "high", "wrong"].map(presence), ["1", "0", "?", "?", "0"]);
 }
 
-/// A digit that cannot be the delimiter does not end an argument: of 200000005 to 14 the first is a 2. pdfTeX: `#2` is
-/// `;` in every run. Bug (`\xintiiAdd`): one arm took the 2 for the 1.
+/// pdfTeX: `#2` is `;` in every run.
 #[test]
 fn a_digit_that_is_no_delimiter_stays_in_the_argument() {
     let source = r"\def\d#11#2#3!#4!{\ifnum#1=2 \def\two{}\fi\ifx;#2\def\semi{}\else\def\bad{}\fi}\def\c#1#2;{\d#11;!1;!}
@@ -167,8 +157,6 @@ fn a_digit_that_is_no_delimiter_stays_in_the_argument() {
     assert_eq!(["two", "semi", "bad"].map(|name| crate::support::presence(&analysis, name)), ["1", "1", "0"]);
 }
 
-/// A call in the operand of a test, there on some runs only, may take the `\fi`: the skip of the false arm then stays in
-/// the `\edef` it stands in. Bug: it read on to the end of the file. pdfLaTeX reads both conversions and what follows.
 #[test]
 fn a_skip_past_an_approximation_stays_in_its_text() {
     if !installed() {
@@ -184,13 +172,9 @@ fn a_skip_past_an_approximation_stays_in_its_text() {
     assert_eq!(crate::support::diagnosed(&analysis, "file-ended"), Vec::<String>::new());
 }
 
-/// Calls `\g` for each digit of a number, up to `\q`. A digit `0` makes the name `\named`.
 const DIGIT_WALK: &str = r"\def\q{\q}\def\n{\expandafter\ifx\csname named\endcsname\relax\fi}\def\g#1{\ifx#1\q 0 \else\ifx0#1\n\fi\expandafter\g\fi}
 \count2=\pdfelapsedtime ";
 
-/// Where a scan of digits is given up, the path that goes on stands for all its paths: for each value of the
-/// number, and for a name (`\named`) one of them made. pdfTeX reaches each of the five names after either scan: `\count2`
-/// 0 defines `\Z` and `\M`, 37 `\S` and `\N`, 120 `\L` and `\M`, 777 `\L` and `\N`.
 #[test]
 fn a_cut_scan_keeps_each_value_of_its_number() {
     let scans =
@@ -207,8 +191,7 @@ fn a_cut_scan_keeps_each_value_of_its_number() {
     }
 }
 
-/// In `\the\count2\q` TeX still reads the register's number and expands `\q`, which calls itself: pdfTeX never ends.
-/// The run ends, and says so.
+/// In `\the\count2\q` TeX still reads the register's number and expands `\q`, which calls itself, so pdfTeX never ends.
 #[test]
 fn a_register_number_read_on_into_an_endless_macro_is_said() {
     for scan in [r"\count3=\romannumeral0\expandafter\g\the\count2\q", r"\edef\x{\expandafter\g\the\count2\q}"] {
@@ -224,7 +207,6 @@ fn a_register_number_read_on_into_an_endless_macro_is_said() {
     }
 }
 
-/// `\n` counts what a loop does, and `\r` holds what it left: `(name, code)`.
 const LOOPS: &[(&str, &str)] = &[
     ("a counter", r"\k=0 \a=5 \loop\ifnum\k<\n \advance\k1 \advance\a3 \repeat \edef\r{\the\k,\the\a}"),
     ("text on the right", r"\k=\n \def\t{}\loop\ifnum\k>0 \edef\t{\t\the\k}\advance\k-1 \repeat \edef\r{\t}"),
@@ -264,7 +246,6 @@ const LOOPS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Packages that calculate by assignments, in the same form.
 const CALCULATIONS: &[(&str, &str)] = &[
     ("fp", r"\FPadd\r{\the\n}{1}"),
     ("fp", r"\FPmul\r{\the\n}{2.5}"),
@@ -275,8 +256,6 @@ const CALCULATIONS: &[(&str, &str)] = &[
     ("pgfmath", r"\pgfmathtruncatemacro\r{min(\the\n,9)+1}"),
 ];
 
-/// What `\r` is written as after `code`, on each path, for each `\n` in turn. The `\write` has a line of its own, so a
-/// message of any text there (`…`) is that one, and stands for any `\r`.
 fn written(package: &str, code: &str, values: &[String]) -> Vec<String> {
     let load = if package.is_empty() { String::new() } else { format!("\\usepackage{{{package}}}") };
     let runs = (values.iter())
@@ -287,7 +266,6 @@ fn written(package: &str, code: &str, values: &[String]) -> Vec<String> {
     );
     let source = format!("{head}{}\\end{{document}}\n", runs.collect::<String>());
     let writes: Vec<u64> = (1..).zip(source.lines()).filter(|(_, l)| l.contains("{@@\\r!}")).map(|(n, _)| n).collect();
-    // tests run side by side: each folder is one test's
     let test = std::thread::current().name().unwrap_or("digits").replace("::", "-");
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(test));
     std::fs::write(dir.join("main.tex"), source).unwrap();
@@ -306,8 +284,6 @@ fn written(package: &str, code: &str, values: &[String]) -> Vec<String> {
     texts.map(|t| t.trim_end_matches('!').to_string()).collect()
 }
 
-/// Whether the written text `shown` may be `text`: `\0..9…` is a number in its interval, a part of one (`\0..9@2:1:2:…`)
-/// any digits, `…` any text. A number may stand for unknown text behind it too, from the next space or point on.
 fn may_be(shown: &str, text: &str) -> bool {
     let pattern = regex::Regex::new(r"(?s)\\?(-?\d+)\.\.(-?\d+)(@[\d:]*)?… ?|… ?|.").unwrap();
     let (mut parts, mut within) = (String::new(), Vec::new());
@@ -332,7 +308,6 @@ fn a_written_text_covers_its_numbers_only() {
     assert!(!may_be(r"\0..5… .\0..9@10:1:2:… ", "17.5") && !may_be(r"\0..5… ", "17") && !may_be("", "1"));
 }
 
-/// The state after a loop of unknown length covers the state after each number of passes.
 fn covers_each_pass(rows: &[(&str, &str, &str)]) {
     if !installed() {
         return;

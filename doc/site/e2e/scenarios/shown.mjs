@@ -1,9 +1,6 @@
-// What typing shows is what the build shows (kinds/shown.mjs): a word typed in the middle and at the end of every kind
-// of place, each step's shown words held against the build's by position.
 const LOREM = 'The river ran slowly past the old mill where nobody had worked for years. A narrow path followed the water down to the village, and in summer the children walked there every single day to swim near the wooden bridge.';
 const RULE = '\\rule{3cm}{1cm}';
 const doc = (cls, pre, body) => `\\documentclass${cls}\n${pre}\n\\begin{document}\n${body}\n\\end{document}\n`;
-// typed in the middle, then a second time (over the first), then taken back by words
 const MID = ' quokka', END = ' quokka zephyr';
 const back = (n) => Array(n).fill('Ctrl+Backspace');
 const LONG = ' walrus badger falcon marmot gazelle ocelot';

@@ -1,9 +1,3 @@
-// `offline`: every example opened and built by the browser's own pdfTeX (the compile server blocked, as on the static
-// site) asks no host but the site: the site ships what each example's analysis reads (its bundles and package caches)
-// and what its build reads (build.py `compile_reads`: the files in play/texfiles, TeX Live's gaps in `tex.absent`).
-// A build that ends without pages fails at once (a wait for its page never ends), and a run cut off says at which
-// example (`p.at`). Fields: `examples` (default every example the playground lists), `part` ([k, n]: every n-th of them from the k-th on), `ms` (the bound for one
-// example's analysis, and for its build).
 import { sleep } from '../lib.mjs';
 import { ctx } from '../engine.mjs';
 
@@ -12,7 +6,6 @@ const J = JSON.stringify;
 export async function offline(p, sc) {
   const res = { name: sc.name, kind: 'offline', fails: [], perf: [], info: {} };
   const origin = await p.eval('location.origin');
-  // every request of the page and its workers, from here on: the browser's TeX asks from its worker
   const outside = [];
   let on = true, at = '';
   ctx.cdp.on('Network.requestWillBeSent', ({ request }) => {
@@ -44,7 +37,6 @@ export async function offline(p, sc) {
     const none = { sel: '#pdf-status .x-err', starts: 'no PDF' }, ended = await d.until(['built', { any: ['newBuild', none] }], ms);
     const { status, built: pages } = await d.run({ buildState: true });
     if (!pages) res.fails.push(`${name}: ${ended ? 'its build gave no pages' : `its build did not end within ${ms / 1000} s`} (${status})`);
-    // the Commands view names each host a file came from
     const said = await p.eval(`document.querySelector('#play-pdf [data-view=commands]')?.textContent ?? ''`);
     const hosts = [...said.matchAll(/newly fetched from ([^.]+)\./g)].map((m) => m[1]).filter((h) => h !== 'this site');
     if (hosts.length) res.fails.push(`${name}: its build fetched files from ${hosts.join(', ')}`);
@@ -58,8 +50,6 @@ export async function offline(p, sc) {
   return res;
 }
 
-// `lostFiles`: an example picked while its files cannot be downloaded says so, offers to load them again, and lists no
-// other file's findings.
 export async function lostFiles(p, sc) {
   const res = { name: sc.name, kind: 'lostFiles', fails: [], perf: [], info: {} };
   const fail = (m) => res.fails.push(m), files = ['*.bin*', '*/bundles/*', '*.gz'];
@@ -72,7 +62,6 @@ export async function lostFiles(p, sc) {
     fail('the playground did not start');
     return res;
   }
-  // the downloads kept of this visit go too
   await p.eval(`(async () => {
     for (const k of await caches.keys()) await caches.delete(k);
     const db = await new Promise((ok) => { indexedDB.open('satex-playground').onsuccess = (e) => ok(e.target.result); });

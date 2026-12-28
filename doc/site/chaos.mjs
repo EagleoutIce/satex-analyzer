@@ -1,10 +1,3 @@
-// Stress checks of the playground in a headless Chromium, against a built site:
-// example switches during runs, typing and undo storms, Compile while analyzing,
-// slow and failing downloads, a killed worker, evicted caches, a reload mid-run,
-// two tabs. After each, the page must answer within a bound, end idle, and show
-// findings, PDF and text of the project open now.
-//   node doc/site/chaos.mjs http://127.0.0.1:8013/        (ONLY=switch,typing to pick)
-// Env: CHROME, SHOTS=dir for screenshots, SETTLE_MS (default 300000), TRACE=1 for the steps, TMPDIR for the browser profile.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -38,7 +31,6 @@ proc.stdio[4].on('data', (chunk) => {
   }
 });
 
-/** One tab: its session and helpers. */
 async function tab(first) {
   let target;
   if (first) for (let i = 0; i < 100 && !target; i++) { await sleep(100); target = (await raw('Target.getTargets')).result?.targetInfos?.find((t) => t.type === 'page')?.targetId; }
@@ -53,7 +45,6 @@ async function tab(first) {
     if (r.result?.exceptionDetails) throw new Error(`${expr.slice(0, 80)}: ${r.result.exceptionDetails.exception?.description}`);
     return r.result?.result?.value;
   };
-  /** The page's health; a main thread that does not answer for 10 s is stuck: where it runs is printed. */
   const health = async () => {
     const r = await Promise.race([js('return self.satexHealth?.() ?? null').catch(() => null), sleep(10000).then(() => 'stuck')]);
     if (r !== 'stuck') return r;
@@ -77,21 +68,18 @@ async function tab(first) {
   return { send, js, health, key, shot, errors, session, target };
 }
 
-/** Waits until the page is idle and `done` holds; a busy status that stops changing for SILENT ms is a hang. */
 async function settle(t, what, done = () => true, ms = SETTLE) {
   const end = Date.now() + ms;
   let h;
   let traced = 0;
   while (Date.now() < end) {
     h = await t.health();
-    // TRACE=1: what the page does meanwhile, every 2 s
     if (process.env.TRACE && Date.now() - traced > 2000 && h) { traced = Date.now(); console.log(`   ${what} ${JSON.stringify({ status: h.status, runs: h.runs, step: h.step, running: h.running, pending: h.pending, loading: h.loading })}`); }
     if (h && !h.busy && !h.boot && !h.running && !h.queued && !h.recovering && !h.due && done(h)) {
       await sleep(600);
       const again = await t.health();
       if (again && !again.busy && !again.running && !again.queued && !again.due && done(again)) return again;
     }
-    // a hang: the line says nothing new and the worker says nothing at all
     if (h?.busy && h.quiet > SILENT && h.heard > SILENT) { check(`${what}: no hang`, false, `'${h.status}' unchanged for ${Math.round(h.quiet / 1000)} s: ${JSON.stringify({ ...h, text: undefined })}`); await t.shot(`hang-${what}`); return null; }
     await sleep(250);
   }
@@ -99,7 +87,6 @@ async function settle(t, what, done = () => true, ms = SETTLE) {
   await t.shot(`slow-${what}`);
   return null;
 }
-/** What the page shows is of the project open now and of its newest text. */
 function consistent(what, h, { example, file = example } = {}) {
   if (!h) return;
   const problems = [];
@@ -115,7 +102,6 @@ function consistent(what, h, { example, file = example } = {}) {
   if (/^the playground failed|did not start|Stopped/.test(h.status)) problems.push(`status: ${h.status}`);
   check(`${what}: consistent`, !problems.length, problems.join('; '));
 }
-/** An action is answered: within ANSWER ms the status changes or says work goes on. */
 async function answered(t, what, act) {
   const before = (await t.health())?.status;
   const t0 = Date.now();
@@ -126,7 +112,6 @@ async function answered(t, what, act) {
 const exampleClick = (t, ex) => t.js(`document.querySelector('#play-examples [data-example="${ex}"]').click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('#play-replace[open] button[value=replace]')?.click();`);
 const focusEnd = (t) => t.js(`const c = document.querySelector('.cm-content'); c.focus(); const v = c.cmView?.view; return 1;`).then(() => t.key('End', 2, 'End'));
 const type = async (t, text) => { for (const ch of text) await t.send('Input.insertText', { text: ch }); };
-/** The browser drops what the page kept: its database and caches. */
 const dropCaches = () => A.js(`indexedDB.deleteDatabase('satex-playground'); for (const k of await caches.keys()) await caches.delete(k); return 1`).catch(() => {});
 const run = async (name, f) => {
   if (only && name !== 'boot' && !only.includes(name)) return;
@@ -144,7 +129,6 @@ await run('boot', async () => {
   const h = await settle(A, 'boot');
   check('boot: ready', !!h, `${Math.round((Date.now() - t0) / 1000)} s`);
   consistent('boot', h, {});
-  // the typeset view's 'all | at cursor': one state drives the buttons and the view
   const scope = (b) => A.js(`document.querySelector('.ts-scope [data-scope=${b}]').click();
     return [[...document.querySelectorAll('.ts-scope button')].map((x) => x.dataset.scope + '=' + x.getAttribute('aria-pressed')).join(), !!document.querySelector('.ts-only-here')]`);
   const here = await scope('here'), all = await scope('all');
@@ -152,7 +136,6 @@ await run('boot', async () => {
 });
 
 await run('idle', async () => {
-  // a page left alone stays as it is: no worker restart, no work
   const before = await A.health();
   await sleep(+(process.env.IDLE_MS ?? 40000));
   const h = await A.health();
@@ -160,11 +143,9 @@ await run('idle', async () => {
 });
 
 await run('heavy', async () => {
-  // the big examples one by one, each to its end: how long each takes (TRACE=1 shows the steps)
   for (const ex of ['slides.tex', 'thesis.tex']) {
     const t1 = Date.now();
     await exampleClick(A, ex);
-    // the status card while it runs: each kind of step once
     await sleep(6000);
     const at = await A.js(`const b = document.getElementById('play-status').getBoundingClientRect(); return [b.left + 10, b.top + b.height / 2]`);
     await A.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
@@ -178,7 +159,6 @@ await run('heavy', async () => {
 });
 
 await run('switch', async () => {
-  // switches while the last one still analyzes: the page never shows the loading card again, ends on the last one
   for (const ex of ['thesis.tex', 'slides.tex', 'hello.tex', 'thesis.tex', 'macros.tex', 'slides.tex']) {
     await exampleClick(A, ex);
     await sleep(ex === 'hello.tex' ? 50 : 400);
@@ -187,7 +167,6 @@ await run('switch', async () => {
   }
   consistent('switch', await settle(A, 'switch'), { example: 'slides.tex' });
   await A.shot('switch');
-  // into thesis and straight back, the second click inside the first's start
   await exampleClick(A, 'thesis.tex'); await sleep(30); await exampleClick(A, 'hello.tex');
   consistent('switch-back', await settle(A, 'switch-back'), { example: 'hello.tex' });
 });
@@ -196,7 +175,6 @@ await run('typing', async () => {
   await exampleClick(A, 'thesis.tex');
   await sleep(300);
   await focusEnd(A);
-  // a burst while the run goes on, then undo all of it and redo half
   const burst = '\n\\section{Chaos}\nSome text \\ref{sec:x} and \\cite{knuth} more.';
   await type(A, burst);
   let h = await settle(A, 'typing');
@@ -206,7 +184,6 @@ await run('typing', async () => {
   for (let i = 0; i < 25; i++) await A.key('z', 2 | 8);
   h = await settle(A, 'undo-storm');
   consistent('undo-storm', h, { example: 'thesis.tex' });
-  // typing then a switch at once: the new example's findings, never the old one's
   await type(A, ' more');
   await exampleClick(A, 'slides.tex');
   consistent('type-then-switch', await settle(A, 'type-then-switch'), { example: 'slides.tex' });
@@ -218,7 +195,6 @@ await run('typing', async () => {
 await run('navigation', async () => {
   await exampleClick(A, 'thesis.tex');
   await settle(A, 'navigation-open');
-  // during a run: Ctrl+click on \input{chapter} opens chapter.tex at once
   await focusEnd(A); await type(A, ' %');
   await sleep(450);
   const at = await A.js(`for (const l of document.querySelectorAll('.cm-line')) { const i = l.textContent.indexOf('\\\\input{chapter}'); if (i < 0) continue;
@@ -237,9 +213,7 @@ await run('navigation', async () => {
 await run('compile', async () => {
   await exampleClick(A, 'hello.tex');
   await sleep(100);
-  // by the Compile menu: the running page does not read its stored settings again
   await A.js(`document.querySelector('#pdf-auto-list input[value="0"]').click()`);
-  // Compile during the analysis: the page says at once what happens (compiling, or why it cannot)
   const said = async () => A.js(`const s = document.getElementById('pdf-status'), b = document.getElementById('pdf-compile'), p = document.getElementById('play-pdf');
     return { text: s.textContent, running: p.classList.contains('pdf-running'), visible: !p.hidden, busy: b.getAttribute('aria-busy'), main: document.getElementById('play-status').textContent }`);
   const t1 = Date.now();
@@ -247,13 +221,10 @@ await run('compile', async () => {
   let s;
   for (; Date.now() - t1 < 1000; await sleep(50)) { s = await said(); if (s.visible && (s.running || /compil|server|cannot|offline/i.test(s.text + s.main))) break; }
   check('compile: feedback within 1 s', s?.visible && (s.running || /compil|server|cannot|offline/i.test(s.text + s.main)), JSON.stringify(s));
-  // it ends: a PDF, an error, or a clear reason, never 'compiling' forever
   let done = false;
   for (const end = Date.now() + SETTLE; Date.now() < end && !done; await sleep(500)) { s = await said(); done = !s.running; }
   check('compile: ends', done, JSON.stringify(s));
   await A.shot('compile');
-  // a switch after a build: that PDF is not shown live for the other project. The first Compile turns the automatic
-  // build on, which would rebuild at the switch: the choice is made before it, so it stays off
   await exampleClick(A, 'slides.tex');
   const h = await settle(A, 'compile-switch');
   consistent('compile-switch', h, { example: 'slides.tex' });
@@ -262,8 +233,7 @@ await run('compile', async () => {
 });
 
 await run('network', async () => {
-  // downloads that fail: the page says so and stays usable; once back, the next switch loads
-  // the page's requests and its workers' (where the downloads run)
+  // The downloads run in the page's workers, so their sessions need the block too.
   const patterns = [{ urlPattern: '*.bin*' }, { urlPattern: '*/bundles/*' }, { urlPattern: '*.gz' }];
   const sessions = new Set([A.session]);
   let mode = 'fail';
@@ -285,7 +255,6 @@ await run('network', async () => {
   for (const ex of ['context.tex', 'option-clash.tex', 'spacing.tex']) await answered(A, `network-fail ${ex}`, () => exampleClick(A, ex));
   let h = await settle(A, 'network-fail');
   consistent('network-fail', h, { example: 'spacing.tex' });
-  // a package not fetched yet, while downloads fail: said so, the page goes on
   const needs = async (pkg) => { await A.js(`document.querySelector('.cm-content').focus()`); await A.key('Home', 2, 'Home'); await A.key('End', 0, 'End'); await A.send('Input.insertText', { text: `\n\\usepackage{${pkg}}` }); };
   await needs('todonotes');
   h = await settle(A, 'network-fail-package');
@@ -305,7 +274,6 @@ await run('network', async () => {
 });
 
 await run('kill', async () => {
-  // the worker dies mid-run (out of memory, a crash): the page restarts it, keeps the text, says so
   await exampleClick(A, 'thesis.tex');
   await sleep(500);
   await focusEnd(A); await type(A, ' kept');
@@ -314,14 +282,12 @@ await run('kill', async () => {
   let h = await settle(A, 'kill-crash');
   check('kill: text kept', !!h?.text?.includes(' kept'));
   consistent('kill-crash', h, { example: 'thesis.tex' });
-  // a worker that goes silent (stuck in a loop): the watchdog notices and restarts it
   await focusEnd(A); await type(A, ' again');
   await sleep(500);
   await A.js(`self.satexKill?.('hang'); return 1`);
   h = await settle(A, 'kill-hang');
   check('kill-hang: text kept', !!h?.text?.includes(' again'));
   consistent('kill-hang', h, { example: 'thesis.tex' });
-  // a worker that keeps dying (out of memory on this document): no restart loop, the line says so, Try again works
   for (let i = 0; i < 3; i++) {
     await A.js(`self.satexKill?.('crash'); return 1`);
     for (let k = 0; k < 120 && (await A.health())?.recovering !== false; k++) await sleep(500);
@@ -335,7 +301,6 @@ await run('kill', async () => {
 });
 
 await run('reload', async () => {
-  // a reload mid-run keeps what was typed (drafts in localStorage) and starts clean
   await exampleClick(A, 'macros.tex');
   await settle(A, 'reload-open');
   await focusEnd(A); await type(A, '\n% typed before the reload');
@@ -347,7 +312,6 @@ await run('reload', async () => {
 });
 
 await run('evict', async () => {
-  // the browser drops the kept caches while the page runs: the next start fetches again
   await exampleClick(A, 'thesis.tex');
   await dropCaches();
   await A.send('Page.reload', { ignoreCache: true });
@@ -356,7 +320,6 @@ await run('evict', async () => {
 });
 
 await run('tabs', async () => {
-  // two tabs share the browser's caches: both start, edits in one never reach the other
   const B = await tab(false);
   await B.send('Page.enable');
   await B.send('Page.navigate', { url: `${play}#slides.tex` });

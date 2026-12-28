@@ -1,27 +1,6 @@
-//! `satex gui [DIR]`: the browser playground on this machine. It serves the
-//! site on 127.0.0.1 and works on the project in `DIR`. A file names the root
-//! document, its folder the project. Edits are saved to the files, the language
-//! server is the native `satex lsp --lines` (this machine's TeX), and Compile runs the local TeX.
-//!
-//! The page's worker (`doc/site/worker.js`) calls these routes instead of the wasm:
-//!
-//! - `GET /__satex/local`: `{dir, name, root, files: [[name, size]]}`. The root is
-//!   the file given, else `root_document`.
-//! - `GET|PUT|DELETE /__satex/file?path=P`: reads reach the project and kpathsea's files, writes the project only.
-//! - `POST /__satex/root`: `{root}`, kept in the project's `satex.yaml` (`project.root`). Answers that file's new text.
-//! - `POST /__satex/run`: `{args, cwd}`, one `satex` run, answers `{lines, status, ms}`.
-//! - `POST /__satex/lsp?s=S`: one message to session `S`'s server. The answer streams status lines
-//!   and the findings of each finished run, then the replies (`batch.rs`).
-//! - `POST /__satex/lsp/reset?s=S`: `{args, cwd}`, for the next server.
-//! - `POST /__satex/lsp/cancel?s=S`: stops the run under way.
-//! - `GET /__satex/session?s=S`: held open by the worker. Its end ends `S`.
-//!
-//! Only this user's browser drives it: the server binds 127.0.0.1, accepts only its own
-//! `Host` and `Origin` ([`http::accept`]), and needs the token it prints, as a `SameSite=Strict` cookie.
-//!
-//! A build runs what the project says (a `latexmkrc` is Perl), so a folder's first build needs a click: [`Gui::trusted`].
-//! Until then `run` takes only commands that read ([`crate::cli::Command::reads_only`]). What a build wrote is served so
-//! that it cannot act as the page ([`http::inert`]).
+//! `satex gui [DIR]`: the browser playground on this machine, on the project in `DIR`. The page's worker calls the routes
+//! below instead of the wasm. Only this user's browser drives it ([`http::accept`] and the printed token). A folder's first
+//! build needs a click, as a `latexmkrc` is Perl ([`Gui::trusted`]).
 
 pub mod compile;
 pub mod http;
@@ -39,34 +18,23 @@ use serde_json::{Value, json};
 use crate::project::trust;
 use crate::util::lock;
 
-/// The cookie that carries the token.
 const COOKIE: &str = "satex-gui";
 
 pub struct Gui {
-    /// The project, canonical.
     pub dir: PathBuf,
-    /// The root document, when `satex gui` was given a file.
     root: Mutex<Option<String>>,
     site: PathBuf,
-    /// `doc/site` with `--dev`: the page's sources instead of the built ones.
     src: Option<PathBuf>,
     pub token: String,
     pub port: u16,
     sessions: Mutex<HashMap<String, Arc<Session>>>,
-    /// Each file's text as the page last read or saved. Saves over text changed on disk are refused.
     seen: Mutex<HashMap<PathBuf, Vec<u8>>>,
-    /// Where the language servers' messages go: a log file, or with `-v` the terminal.
     log: Option<PathBuf>,
-    /// The document the terminal's status line last named.
     said: Mutex<String>,
-    /// `--config`, `--set` and the other config flags `satex gui` was given.
     flags: Vec<String>,
-    /// The bytes of the largest request taken (`compile.max_request`).
     max_request: u64,
 }
 
-/// A language server for one page: the flags and directory of its next
-/// start, the process, its input and its output.
 #[derive(Default)]
 struct Session {
     spec: Mutex<(Vec<String>, PathBuf)>,
@@ -85,15 +53,11 @@ impl Session {
     }
 }
 
-/// `satex gui`: serves `dir` until stopped, printing the address first.
-/// How `satex gui` runs: open a browser, serve `doc/site`, print the
-/// servers' messages, and pass the config flags to every satex it starts.
 pub struct Options {
     pub open: bool,
     pub dev: bool,
     pub verbose: bool,
     pub flags: Vec<String>,
-    /// `compile.max_request`, in bytes.
     pub max_request: u64,
 }
 
@@ -117,7 +81,6 @@ pub fn run(dir: &Path, port: u16, site: Option<&Path>, options: Options) -> Resu
 }
 
 impl Gui {
-    /// `verbose`: the language servers' messages go to the terminal, else to a log file.
     pub fn new(dir: &Path, site: Option<&Path>, options: Options, port: u16) -> Result<Arc<Gui>, String> {
         let Options { dev, verbose, flags, max_request, .. } = options;
         let given = dir.canonicalize().map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -126,7 +89,6 @@ impl Gui {
                 given.parent().map(Path::to_path_buf).unwrap_or_default(),
                 given.file_name().map(|n| n.to_string_lossy().into_owned()),
             ),
-            // else the document the command line would start from
             false => {
                 let found = crate::plugins::discovery::scan(&given).root_document();
                 let root = found.and_then(|p| Some(p.strip_prefix(&given).ok()?.to_string_lossy().replace('\\', "/")));
@@ -134,14 +96,11 @@ impl Gui {
             }
         };
         let site = find_site(site)?.canonicalize().map_err(|e| e.to_string())?;
-        // at the start, not at the first build: an older satex left copies of the documents open to others
         if crate::project::paths::cache_dir().is_some() {
-            let _ = cache(); // a build that needs it says why it cannot
+            let _ = cache();
         }
-        // asked when run (`cargo run` says where): a folder compiled in would differ with every checkout's place
         let src = dev
             .then(|| std::env::var_os("CARGO_MANIFEST_DIR").map_or_else(PathBuf::new, PathBuf::from).join("doc/site"));
-        // beside the builds, which are pruned
         let log = (!verbose).then(|| {
             let cfg = crate::project::config::Config::discover(&dir);
             let kept = cfg.cache.dir.or_else(crate::caches::format::default_cache_dir).or_else(|| cache().ok());
@@ -191,7 +150,6 @@ impl Gui {
                 let listed = compile::project(&self.dir);
                 let files: Vec<Value> =
                     listed.iter().map(|(p, n)| json!([n, p.metadata().map(|m| m.len()).unwrap_or(0)])).collect();
-                // files the project takes as given (`project.frozen`, another repository): no findings, no fixes
                 let config = crate::project::config::Config::discover(&self.dir);
                 let frozen = crate::linter::Frozen::new(&config.project, std::slice::from_ref(&self.dir));
                 let frozen: Vec<&String> = listed.iter().filter(|(p, _)| frozen.holds(p)).map(|(_, n)| n).collect();
@@ -207,7 +165,6 @@ impl Gui {
                         .readable(&asked)
                         .and_then(|p| crate::util::read_whole(&p).ok().inspect(|b| _ = seen(&p, b))),
                     "PUT" => match self.inside(&asked) {
-                        // changed on disk since the page read it (another editor): the disk's text wins and goes back
                         Some(p) => match (crate::util::read_whole(&p).ok(), self.seen_text(&p)) {
                             (Some(now), Some(was)) if now != was && now != req.body => {
                                 seen(&p, &now);
@@ -226,7 +183,6 @@ impl Gui {
                                     crate::util::read_whole(&p).ok().map(|b| seen(&p, &b));
                                     Some(vec![])
                                 }
-                                // the page says why, and keeps its text
                                 Err(e) => {
                                     let why = e.to_string().into_bytes();
                                     let status = "422 Unprocessable Content";
@@ -270,7 +226,6 @@ impl Gui {
                 }
                 http::status(&mut stream, "204 No Content", "")
             }
-            // the library search's index (`satex query library`) of the project's root, made once
             ("GET", "/__satex/library") => match self.library(req.param("file")) {
                 Some(bytes) => http::send_fresh(&mut stream, method, "a.json", bytes.to_vec()),
                 None => http::status(&mut stream, "404 Not Found", ""),
@@ -295,7 +250,6 @@ impl Gui {
             (_, "/play/" | "/play/index.html") => {
                 let page = http::page(&self.site, self.src.as_deref(), |m| {
                     m["local"] = json!({ "dir": self.dir, "trusted": trust::known(&self.dir) });
-                    // this machine's TeX has the packages: none is fetched
                     m["packages"] = json!([]);
                     m["preload"] = json!([]);
                 });
@@ -304,7 +258,6 @@ impl Gui {
                     None => http::status(&mut stream, "500 Internal Server Error", ""),
                 }
             }
-            // the library search from its source (`--dev`): the built site has its own
             (_, "/search/" | "/search/index.html")
                 if self.src.as_deref().is_some_and(|s| s.join("search.html").is_file()) =>
             {
@@ -314,7 +267,6 @@ impl Gui {
             }
             _ => match self.src.as_deref().and_then(|src| http::source(path, src)) {
                 Some((name, body)) => http::send_fresh(&mut stream, method, &name, body),
-                // the packed pages leave the front page and the documentation out
                 None if path.ends_with('/') && !self.site.join(format!(".{path}index.html")).exists() => {
                     http::status(&mut stream, "302 Found", &http::location(WEB, path))
                 }
@@ -323,8 +275,7 @@ impl Gui {
         }
     }
 
-    /// Whether the build `body` may run: the user clicked for it (`asked`) or trusted this folder before
-    /// ([`trust`]). A kept build (`cached`) runs nothing.
+    /// Security: a build runs the project's files only after a click or earlier trust.
     fn trusted(&self, body: &[u8]) -> bool {
         let ask: Value = serde_json::from_slice(body).unwrap_or_default();
         if ask["cached"] == true || trust::known(&self.dir) {
@@ -333,12 +284,10 @@ impl Gui {
         if ask["asked"] != true {
             return false;
         }
-        // not written: this build runs, the next page asks again
         let _ = trust::remember(&self.dir);
         true
     }
 
-    /// One message to the session's server, started on demand. Status lines and replies stream to the page.
     fn exchange(&self, s: &Session, stream: &mut TcpStream, message: &[u8]) -> std::io::Result<()> {
         let mut out = lock(&s.stdout);
         if out.is_none() {
@@ -374,7 +323,6 @@ impl Gui {
                 if reader.read_line(&mut line).unwrap_or(0) == 0 {
                     break;
                 }
-                // a page gone still gets the rest read, so the next answer starts at its own line
                 alive = alive && stream.write_all(line.as_bytes()).and_then(|()| stream.flush()).is_ok();
                 if line.starts_with('[') {
                     return Ok(());
@@ -382,13 +330,11 @@ impl Gui {
                 self.tell(&line);
             }
         }
-        // no answer: the server stopped. The next message starts another
         out.take();
         s.stop();
         stream.write_all(b"{\"error\":\"the language server stopped\"}\n")
     }
 
-    /// Makes `root`, a project file, the root document: for this page's next load and in `satex.yaml` for every run.
     fn keep_root(&self, root: &str) -> Result<Value, String> {
         if !self.inside(&self.dir.join(root)).is_some_and(|p| p.is_file()) {
             return Err(format!("{root}: no file of the project"));
@@ -402,10 +348,8 @@ impl Gui {
         )
     }
 
-    /// The terminal's status: the document a run reads, once per document.
     fn tell(&self, line: &str) {
         let Ok(status) = serde_json::from_str::<Value>(line) else { return };
-        // `analyzing main.tex (preamble)`: the run's own file
         let text = status["params"]["text"].as_str().unwrap_or_default();
         let Some(file) = text.strip_prefix("analyzing ").and_then(|t| t.split(" (").next()) else { return };
         let file = file.to_string();
@@ -416,11 +360,10 @@ impl Gui {
         }
     }
 
-    /// One `satex` run of the page's console: its lines, status and time.
     fn command(&self, ask: &Value) -> Value {
         let started = std::time::Instant::now();
         let mut command = Command::new(std::env::current_exe().unwrap_or_else(|_| "satex".into()));
-        // the page's console is no Compile click: what a folder nobody trusted may not run, it does not run here either
+        // the page's console is no Compile click, so it runs nothing an untrusted folder may not
         let gate = (!self.trusted(b"")).then_some("--read-only");
         command.args(gate).args(&self.flags).args(strings(&ask["args"])).current_dir(self.cwd(&ask["cwd"]));
         let Ok(out) = crate::cli::group::output_unless(&mut command, || None) else {
@@ -434,8 +377,6 @@ impl Gui {
         json!({ "lines": all, "status": out.status.code(), "ms": started.elapsed().as_millis() as u64 })
     }
 
-    /// The library index of `file` (else the root): the run's names and keys, the installation's names and docs.
-    /// Made once per file and process by `satex query library`, as the installation does not change.
     fn library(&self, file: Option<String>) -> Option<Arc<Vec<u8>>> {
         static MADE: Mutex<Option<HashMap<PathBuf, Arc<Vec<u8>>>>> = Mutex::new(None);
         let file = file.or_else(|| lock(&self.root).clone())?;
@@ -455,7 +396,6 @@ impl Gui {
         Some(made)
     }
 
-    /// The page's working directory when inside the project, else the project.
     fn cwd(&self, asked: &Value) -> PathBuf {
         asked
             .as_str()
@@ -464,17 +404,14 @@ impl Gui {
             .unwrap_or_else(|| self.dir.clone())
     }
 
-    /// `path` resolved, when it lies in the project ([`trust::inside`]).
     pub fn inside(&self, path: &Path) -> Option<PathBuf> {
         trust::inside(&self.dir, path)
     }
 
-    /// `path` itself, its folder resolved, when that lies in the project: deleting a link deletes the link.
     fn entry(&self, path: &Path) -> Option<PathBuf> {
         Some(self.inside(path.parent()?)?.join(path.file_name()?))
     }
 
-    /// `path` resolved, when it lies in the project or is the file kpathsea finds by its name.
     pub fn readable(&self, path: &Path) -> Option<PathBuf> {
         self.inside(path).or_else(|| {
             let real = path.canonicalize().ok()?;
@@ -486,14 +423,13 @@ impl Gui {
 }
 
 impl Gui {
-    /// The text of `path` the page last read or saved.
     fn seen_text(&self, path: &Path) -> Option<Vec<u8>> {
         lock(&self.seen).get(path).cloned()
     }
 }
 
-/// Writes `bytes` to `path` by a rename, unless it holds them already (a build watching it sees no change).
-/// The page's `\n` line ends keep a file's `\r\n`. A file not in UTF-8 is left alone.
+/// An unchanged text is not written, so a watching build sees no change. A file's `\r\n` is kept. One not in UTF-8 is left
+/// alone.
 fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let old = crate::util::read_whole(path).ok();
     let crlf = old.as_deref().is_some_and(|o| o.windows(2).any(|w| w == b"\r\n")) && !bytes.contains(&b'\r');
@@ -506,23 +442,18 @@ fn save(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
-/// The web site, which has the pages a packed `satex gui` does not.
 const WEB: &str = "https://eagleoutice.github.io/satex-analyzer";
 
-/// How many instances' logs stay: the newest, and every one whose instance still runs.
 const KEPT_LOGS: usize = 8;
 
-/// Whether the process `pid` runs.
 #[cfg(unix)]
 fn alive(pid: u32) -> bool {
     // SAFETY: signal 0 sends nothing, it only asks whether the process is there.
     let there = |pid| unsafe { libc::kill(pid, 0) } == 0;
-    // another user's process refuses the signal (EPERM) and runs
     libc::pid_t::try_from(pid)
         .is_ok_and(|pid| pid > 0 && (there(pid) || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)))
 }
 
-/// Whether the process `pid` runs, by `tasklist` (which quotes the id in its CSV row).
 #[cfg(windows)]
 fn alive(pid: u32) -> bool {
     let filter = format!("PID eq {pid}");
@@ -535,7 +466,6 @@ fn alive(_: u32) -> bool {
     false
 }
 
-/// This instance's log, `gui/PORT-PID.log` under `cache`. Logs of ended instances are pruned to [`KEPT_LOGS`].
 fn log_file(cache: &Path, port: u16) -> PathBuf {
     let dir = cache.join("gui");
     let pid = std::process::id();
@@ -557,8 +487,7 @@ fn log_file(cache: &Path, port: u16) -> PathBuf {
     dir.join(format!("{port}-{pid}.log"))
 }
 
-/// The server's own directory in the cache: the builds, the log. For this user alone, as it holds copies of the
-/// documents. Without a cache folder a new one per run, never a name another user could have taken.
+/// It holds copies of the documents, so it is this user's alone, never a name another could have taken.
 fn cache() -> std::io::Result<PathBuf> {
     static RUN: Mutex<Option<PathBuf>> = Mutex::new(None);
     if let Some(dir) = crate::project::paths::cache_dir().map(|d| d.join("satex-gui")) {
@@ -575,13 +504,11 @@ fn strings(v: &Value) -> Vec<String> {
     v.as_array().into_iter().flatten().filter_map(|s| s.as_str().map(String::from)).collect()
 }
 
-/// Where the last `cargo playground` built its site, in whichever checkout. None without a cache folder: a page read
-/// from a shared one would run with the server's token.
+/// None without a cache folder: a page read from a shared one would run with the server's token.
 fn built_file() -> Option<PathBuf> {
     crate::project::paths::cache_dir().map(|d| d.join("satex-gui.site"))
 }
 
-/// `cargo playground` built the pages in `site`: an installed `satex gui` finds them there.
 pub fn built(site: &Path) {
     if let (Ok(site), Some(file)) = (site.canonicalize(), built_file()) {
         let _ = file.parent().map(crate::util::private_dir);
@@ -589,14 +516,12 @@ pub fn built(site: &Path) {
     }
 }
 
-/// The pages a release packs into the binary (`scripts/pack-gui.py`, build.rs).
 #[cfg(gui_pages)]
 const PAGES: Option<&[u8]> = Some(include_bytes!(env!("SATEX_GUI_PAGES")));
 #[cfg(not(gui_pages))]
 const PAGES: Option<&[u8]> = None;
 
-/// Unpacks the packed `pages` once into a folder of `cache` named by their hash. Written beside it, then renamed,
-/// so a second `satex gui` never sees half of them.
+/// Unpacks beside the folder and renames, so a second `satex gui` never sees half the pages.
 fn unpacked(pages: &[u8], cache: &Path) -> Result<PathBuf, String> {
     let dir = cache.join(format!("satex-gui-pages-{}", &crate::util::digest::sha256(pages)[..12]));
     if dir.join("play/index.html").is_file() {
@@ -609,21 +534,15 @@ fn unpacked(pages: &[u8], cache: &Path) -> Result<PathBuf, String> {
     let placed = written.and_then(|()| std::fs::rename(&tmp, &dir));
     let _ = std::fs::remove_dir_all(&tmp);
     match placed {
-        // another instance was first
         Err(_) if dir.join("play/index.html").is_file() => Ok(dir),
         Err(e) => Err(format!("{}: {e}", dir.display())),
         Ok(()) => Ok(dir),
     }
 }
 
-/// The built site: `--site`, else `share/satex/site` beside the installed binary, else the
-/// `target/site` of the checkout this binary is from, else the pages packed into it, else the last
-/// one `cargo playground` built.
 fn find_site(given: Option<&Path>) -> Result<PathBuf, String> {
     let exe = std::env::current_exe().ok();
     let beside = exe.as_deref().and_then(Path::parent).and_then(Path::parent).map(|p| p.join("share/satex/site"));
-    // `target/site` of the checkout that built `target/PROFILE/satex`: from where it runs, as a folder compiled in
-    // would differ with every checkout's place
     let checkout = exe.as_deref().and_then(Path::parent).and_then(Path::parent).map(|p| p.join("site"));
     let found = match given {
         Some(site) => Some(site.to_path_buf()),
@@ -648,7 +567,6 @@ fn find_site(given: Option<&Path>) -> Result<PathBuf, String> {
     })
 }
 
-/// Opens `url` in the default browser, if the platform has a way.
 fn browse(url: &str) {
     let opener: &[&str] = if cfg!(target_os = "macos") {
         &["open"]
@@ -664,10 +582,8 @@ fn browse(url: &str) {
 mod tests {
     use super::*;
 
-    /// Packed pages are unpacked once into the cache and reused. An installed `satex gui` once found none and refused to start (2026-12-16).
     #[test]
     fn packed_pages_are_unpacked_once() {
-        // a stored (method 0) zip, as the pack: a file at the root beside `play/`
         let (mut zip, mut central) = (Vec::new(), Vec::new());
         for (name, body) in [("play/index.html", "<p>hi"), ("rules.json", "{}")] {
             let (n, size) = ((name.len() as u16).to_le_bytes(), (body.len() as u32).to_le_bytes());
@@ -685,8 +601,6 @@ mod tests {
         assert_eq!(std::fs::read_dir(&cache).unwrap().count(), 1, "nothing half written stays");
     }
 
-    /// Two instances shared `satex-gui.log` and one truncated the other's. Each now has its own `gui/PORT-PID.log`
-    /// under the given cache, and ended instances' logs are pruned to [`KEPT_LOGS`].
     #[test]
     fn each_instance_has_its_own_log_under_the_cache() {
         let cache = crate::util::TestDir::new("gui-log-test");

@@ -8,17 +8,14 @@ use crate::engine::builtins::{
 
 const MANUAL: Manual = Manual::new("The pdfTeX manual", "pdftex");
 
-/// Added by pdfTeX and taken up by XeTeX, LuaTeX and the pTeX family.
 pub(super) const PORTABLE: &[&str] = &["expanded", "partokencontext", "partokenname", "showstream", "synctex"];
 
-/// Added by pdfTeX and taken up by XeTeX and LuaTeX.
 pub(super) const UNPREFIXED: &[&str] =
     &["ignoreprimitiveerror", "ifincsname", "leftmarginkern", "lpcode", "rightmarginkern", "rpcode"];
 
 pub const PDFTEX: EngineDef = EngineDef {
     name: "pdftex",
     title: "pdfTeX",
-    // `latex`, `etex` and `amstex` are pdfTeX with another format (`fmtutil.cnf`).
     programs: &[
         program("pdflatex", Kernel::Latex),
         program("latex", Kernel::Latex).dvi(),
@@ -46,7 +43,6 @@ pub const PDFTEX: EngineDef = EngineDef {
                 revision: "pdftexrevision",
                 banner: "\\pdftexbanner",
             }),
-            // pdfTeX 1.40.29
             assumed: Assumed { version: 140, revision: "29", banner: None },
         },
         pdf: Pdf { marks_spaces: true, microtype: Some(["pdfprotrudechars", "pdfadjustspacing"]) },

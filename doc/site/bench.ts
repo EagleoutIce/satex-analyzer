@@ -1,28 +1,20 @@
-// The Benchmarks page (bench.html): one summary of speed per release, a grid of plots, and the changes beyond noise,
-// from bench/data.json (scripts/bench.py) and bench/compile.json (scripts/bench_compile.py).
 export {};
 
 interface Run {
   doc: string; kernel: string; wall: number; cpu?: number | null; peak?: number | null; steps?: number | null; forks?: number | null;
   runs?: number | null; end: boolean; findings?: number | null; stats?: any; timeout?: boolean;
-  /** Fastest and slowest of the measured runs, where more than one was measured. */
   spread?: Partial<Record<'cpu' | 'wall' | 'peak', [number, number]>>;
 }
 interface Entry { version: string; date: string; commit: string; scenario?: string; timing?: string; machine?: Record<string, any>; unmeasured?: string[]; partial?: boolean; runs: Run[] }
 type Get = (r: Run) => number | null | undefined;
-/** One series over the releases: `level` relative to the first release of its comparable stretch (1), `value` the same
- * in the metric's unit, `ratio` against the release before, `shared` the documents that ratio is over. */
 interface Linked { level: (number | null)[]; value: (number | null)[]; ratio: (number | null)[]; shared: number[]; start: boolean[] }
-/** `from` and `to`: the geometric means over the `shared` documents, so `factor` is `to / from`. */
 interface Change { at: number; scope: string; doc?: boolean; from: number; to: number; factor: number; worse: boolean; measure: 'time' | 'steps'; shared: number }
 
-/** A change counts from here: below it even a figure without noise is not worth a mark. */
 const CLEAR = 0.05, DOC_CLEAR = 0.25;
 const key = (r: Run) => `${r.doc} (${r.kernel})`;
 const time: Get = (r) => r.cpu ?? r.wall;
 const steps: Get = (r) => r.steps;
 const geo = (l: number[]) => l.length ? Math.exp(l.reduce((s, x) => s + Math.log(x), 0) / l.length) : null;
-/** The releases by version, whenever they were measured; each unreleased commit after the releases of its day. */
 function ordered<T extends { version: string; date: string }>(e: T[]): T[] {
   const out = e.filter((x) => x.version !== 'unreleased').sort((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true }));
   for (const u of e.filter((x) => x.version === 'unreleased').sort((a, b) => a.date.localeCompare(b.date))) {
@@ -33,7 +25,6 @@ function ordered<T extends { version: string; date: string }>(e: T[]): T[] {
   return out;
 }
 const label = (e: Entry) => e.version === 'unreleased' ? e.commit.slice(0, 7) : e.version;
-/** Times compare where both were measured the same way, steps where both ran the same scenario. */
 const comparable = (a: Entry, b: Entry, timed: boolean) => (a.scenario ?? null) === (b.scenario ?? null) && (!timed || (a.timing ?? null) === (b.timing ?? null));
 
 const GROUPS: [string, RegExp][] = [
@@ -45,7 +36,6 @@ const GROUPS: [string, RegExp][] = [
 ];
 const groupOf = (doc: string) => GROUPS.find(([, re]) => re.test(doc))![0];
 
-/** The values of the runs that reached the end, by document and kernel. */
 function values(e: Entry, get: Get, keep: (r: Run) => boolean): Map<string, number> {
   const m = new Map<string, number>();
   for (const r of e.runs) { const v = r.end && keep(r) ? get(r) : null; if (v != null && v > 0) m.set(key(r), v); }
@@ -53,8 +43,7 @@ function values(e: Entry, get: Get, keep: (r: Run) => boolean): Map<string, numb
 }
 const shared = (a: Map<string, number>, b: Map<string, number>) => [...b].filter(([k]) => a.has(k)).map(([k, v]) => [k, v / a.get(k)!] as const);
 
-/** A series chained release by release: each step is the geometric mean of the ratios over the documents both
- * releases have, so a document that is new or missing moves nothing. A step that cannot be compared starts anew. */
+// Ratios are taken over the documents both releases have, so a new or missing document moves nothing.
 function linked(entries: Entry[], get: Get, keep: (r: Run) => boolean = () => true, timed = false): Linked {
   const n = entries.length, out: Linked = { level: Array(n).fill(null), value: Array(n).fill(null), ratio: Array(n).fill(null), shared: Array(n).fill(0), start: Array(n).fill(false) };
   const maps = entries.map((e) => values(e, get, keep));
@@ -78,8 +67,6 @@ function linked(entries: Entry[], get: Get, keep: (r: Run) => boolean = () => tr
   return out;
 }
 
-/** The lines through `values`: `runs` of neighbouring releases, and `bridges` over releases without a value. None crosses
- * into a release of `breaks`, which is not comparable with the one before. */
 function stretches(values: (number | null)[], breaks: Set<number>): { runs: number[][]; bridges: [number, number][] } {
   const runs: number[][] = [], bridges: [number, number][] = [];
   let last = -1, cut = false;
@@ -97,7 +84,6 @@ function stretches(values: (number | null)[], breaks: Set<number>): { runs: numb
   return { runs, bridges };
 }
 
-/** Which earlier release with runs each release compares to is not comparable with it: a new stretch starts. */
 function breaks(entries: Entry[], timed: boolean): Set<number> {
   const out = new Set<number>();
   let last: Entry | null = null;
@@ -105,7 +91,6 @@ function breaks(entries: Entry[], timed: boolean): Set<number> {
   return out;
 }
 
-/** The sum of `get` over the documents that every release of a comparable stretch has a value for. */
 function summed(entries: Entry[], get: Get, keep: (r: Run) => boolean = () => true, timed = false) {
   const maps = entries.map((e) => new Map(e.runs.filter((r) => keep(r) && get(r) != null).map((r) => [key(r), get(r)!])));
   const value: (number | null)[] = Array(entries.length).fill(null), count: number[] = Array(entries.length).fill(0), cut = breaks(entries, timed);
@@ -120,20 +105,16 @@ function summed(entries: Entry[], get: Get, keep: (r: Run) => boolean = () => tr
   return { value, count, cut };
 }
 
-/** The documents of both releases that newly reach their end, and those that no longer do. Neither is in a ratio. */
 function ends(a: Entry, b: Entry) {
   const before = new Map(a.runs.map((r) => [key(r), r.end]));
   return { stuck: b.runs.filter((r) => !r.end && before.get(key(r)) === false).map(key), gained: b.runs.filter((r) => r.end && before.get(key(r)) === false).map(key), lost: b.runs.filter((r) => !r.end && before.get(key(r)) === true).map(key) };
 }
 
-/** The documents that moved most between two releases, the furthest first. */
 function movers(a: Entry, b: Entry, get: Get, n = 5): [string, number][] {
   return shared(values(a, get, () => true), values(b, get, () => true)).map(([k, v]) => [k, v] as [string, number])
     .filter(([, v]) => Math.abs(v - 1) >= CLEAR).sort((x, y) => Math.abs(Math.log(y[1])) - Math.abs(Math.log(x[1]))).slice(0, n);
 }
 
-/** The clear changes of each release against the one before. Time where both have repeated runs (the change must
- * exceed their spread), else steps, which have no noise. */
 function changes(entries: Entry[]): Change[] {
   const out: Change[] = [], measured = entries.map((e, i) => i).filter((i) => entries[i].runs.length);
   for (let n = 1; n < measured.length; n++) {
@@ -155,7 +136,6 @@ function changes(entries: Entry[]): Change[] {
     const judge = (l: typeof pairs, scope: string, least: number, doc = false) => {
       const ratio = geo(l.map((p) => p.ratio));
       if (ratio == null || Math.abs(Math.log(ratio)) < Math.log(1 + least)) return;
-      // beyond the noise: even the unluckiest reading of the runs says the same
       if (ratio > 1 ? geo(l.map((p) => p.low))! <= 1 : geo(l.map((p) => p.high))! >= 1) return;
       out.push({ at: i, scope, doc, from: geo(l.map((p) => p.x))!, to: geo(l.map((p) => p.y))!, factor: ratio, worse: ratio > 1, measure, shared: l.length });
     };
@@ -168,24 +148,19 @@ function changes(entries: Entry[]): Change[] {
 
 const percent = (x: number) => `${Math.round(Math.abs(x - 1) * 100)}%`;
 const WORDS = { time: ['more time', 'less time'], steps: ['more steps', 'fewer steps'], memory: ['more memory', 'less memory'] };
-/** A ratio new/old in words, the percentage of the old figure: `12% more time`, `19% fewer steps`. */
 const factor = (x: number, measure: keyof typeof WORDS = 'time') => Math.abs(x - 1) < 0.005 ? 'unchanged' : `${percent(x)} ${WORDS[measure][x > 1 ? 0 : 1]}`;
 
-/** The entries with each release after the first measured one that has no figures added, without runs. */
 function unmeasured(entries: Entry[], releases: [string, string][]): Entry[] {
   const have = new Set(entries.map((e) => e.version)), from = entries[0]?.date ?? '';
   return ordered([...releases.filter(([v, date]) => !have.has(v) && date > from).map(([version, date]) => ({ version, date, commit: '', runs: [] })), ...entries]);
 }
 
-/** Marks a series' releases from the ratios it prints, so a mark never says other than its number. `real` rejects a
- * ratio that repeated runs put within the noise. */
+// Marks come from the printed ratios, so a mark never contradicts its number.
 const marks = (ratio: (number | null)[], real: (i: number, worse: boolean) => boolean = () => true) =>
   new Map(ratio.flatMap((v, i) => v != null && Math.abs(v - 1) >= CLEAR && real(i, v > 1) ? [[i, v > 1] as [number, boolean]] : []));
 
 const B = { marks, ordered, label, groupOf, linked, stretches, summed, ends, movers, changes, factor, comparable, breaks, unmeasured, GROUPS };
 (self as any).satexBench = B;
-
-// ---------------------------------------------------------------- the page
 
 const $ = (id: string) => document.getElementById(id) as any;
 const esc = (s: unknown) => self.satexEsc(s);
@@ -196,7 +171,6 @@ const COLORS = ['--c4', '--c6', '--c5', '--c3', '--c0', '--fg'], DASHES = ['', '
 interface Series { id: string; name: string; values: (number | null)[]; band?: ([number, number] | null)[]; color?: string; dash?: string; marks?: Map<number, boolean>; count?: number[] }
 interface Spec { log?: boolean; missing?: Set<number>; labels: string[]; tips: string[]; series: Series[]; fmt: (v: number) => string; breaks: Set<number>; minor: Map<number, string>; h: number; band?: boolean; ref?: number; ratios?: (string | null)[]; name: string; pick?: (i: number) => void }
 
-/** A line plot at the width of its box. One tab stop; the arrow keys walk the releases. */
 function plot(box: HTMLElement, s: Spec) {
   const w = Math.max(260, Math.floor(box.clientWidth)), h = s.h, l = 46, r = 12, t = 22, b = s.ratios ? 54 : 24, n = s.labels.length;
   const all = s.series.flatMap((q) => [...q.values, ...(s.band ? (q.band ?? []).flatMap((p) => p ?? []) : [])]).filter((v): v is number => v != null);
@@ -205,7 +179,6 @@ function plot(box: HTMLElement, s: Spec) {
   const log = !!s.log && low < top;
   const step0 = 10 ** Math.floor(Math.log10(top / 4)), stp = [1, 2, 2.5, 5, 10].map((m) => m * step0).find((m) => m >= top / 4)!;
   const floor = log ? 10 ** Math.floor(Math.log10(low)) : 0, max = log ? 10 ** Math.ceil(Math.log10(top)) : Math.ceil(top / stp) * stp;
-  // every decade, or every second or third where they would crowd
   const decades = log ? Math.round(Math.log10(max / floor)) : 0, each = Math.max(1, Math.ceil(decades / 5));
   const ticks = log ? Array.from({ length: decades + 1 }, (_, i) => floor * 10 ** i).filter((_, i) => (decades - i) % each === 0) : Array.from({ length: Math.round(max / stp) + 1 }, (_, i) => i * stp);
   const pad = Math.min(24, (w - l - r) / (2 * n));
@@ -240,7 +213,6 @@ function plot(box: HTMLElement, s: Spec) {
       }
     });
   });
-  // the changes stand in a row of their own under the releases, where no line passes
   const own = s.series[0].marks;
   if (s.ratios && band >= 46) g += s.ratios.map((v, i) => v ? `<text class="b-ratio${own?.has(i) ? (own.get(i) ? ' worse' : ' better') : ''}" x="${x(i)}" y="${h - 7}" text-anchor="middle">${esc(v)}</text>` : '').join('');
   const hits = s.labels.map((_, i) => `<g class="b-hit" data-i="${i}" role="img" tabindex="${i === n - 1 ? 0 : -1}" aria-label="${esc(s.tips[i])}"><rect x="${x(i) - Math.min(band, w) / 2}" y="${t - 6}" width="${Math.min(band, w)}" height="${h - t - b + 6}"/></g>`).join('');
@@ -275,7 +247,6 @@ async function page() {
   const found = changes(data);
   const minorOf = (v: string) => /^(\d+\.\d+)\./.exec(v)?.[1];
   const missing = new Set(data.flatMap((e, i) => e.runs.length ? [] : [i]));
-  /** The measured release before the one at `i`, or -1. */
   const prior = (i: number) => { let j = i - 1; while (j >= 0 && !data[j].runs.length) j--; return j; };
   const minors = (list: Entry[]) => new Map(list.flatMap((e, i) => { const m = minorOf(e.version), before = list.slice(0, i).map((o) => minorOf(o.version)).filter(Boolean).pop(); return m && before && m !== before ? [[i, m] as [number, string]] : []; }));
 
@@ -312,7 +283,6 @@ async function page() {
     const keep_ = (r: Run) => k(r) && groupOf(r.doc) === g, s = linked(data, get_, keep_, timed);
     const pick = state.view === 'rel' ? s.level : s.value.map((v) => v == null ? null : v * scale);
     const marks = new Map(found.filter((c2) => c2.scope === g && c2.measure === measure && !state.kernel).map((c2) => [c2.at, c2.worse]));
-    // the band: the fastest and the slowest run of each document, against the one that counts
     const band = get_ === time && anySpread ? data.map((e, i) => {
       const rs = e.runs.filter((r) => keep_(r) && r.end && r.spread?.cpu && time(r));
       const lo = geo(rs.map((r) => r.spread!.cpu![0] / time(r)!).filter((v) => v > 0)), hi = geo(rs.map((r) => r.spread!.cpu![1] / time(r)!));
@@ -328,7 +298,6 @@ async function page() {
   });
   const timeSeries = byGroup(time, true), stepSeries = byGroup(steps, false), memSeries = byGroup((r) => r.peak, false);
 
-  // compile: per scenario the geometric mean of satex/latexmk over the builds every measurement has
   const SCEN: [string, string][] = [['cold', 'cold build'], ['warm', 'rebuild, no change'], ['edit', 'rebuild after an edit']];
   const builds = (e: any, s: string) => {
     const m = new Map<string, number>(), tool = e.summary?.tool ?? 'satex-build';
@@ -380,7 +349,6 @@ async function page() {
   const amount = (v: number, m: 'time' | 'steps') => m === 'time' ? secs(v) : num(v);
   const changeLine = (c: Change) => `<li class="${c.worse ? 'worse' : 'better'}"><span aria-hidden="true">${c.worse ? '▲' : '▼'}</span> <b>${c.worse ? 'worse' : 'better'}</b> ${esc(c.scope)}: ${esc(amount(c.from, c.measure))} → ${esc(amount(c.to, c.measure))}${c.measure === 'steps' ? ' steps' : ''}, ${esc(factor(c.factor, c.measure))}${c.doc ? '' : ` <small>(mean of ${c.shared} shared ${c.shared === 1 ? 'run' : 'runs'})</small>`}</li>`;
   const lostLine = (doc: string) => `<li class="worse"><span aria-hidden="true">▲</span> <b>worse</b> ${esc(doc)}: no longer reaches the end</li>`;
-  /** One release against the measured one before: what got worse first, and a plain word where nothing did. */
   const release = (at: number) => {
     const j = prior(at), a = data[j], b = data[at];
     const judged = comparable(a, b, false) || (comparable(a, b, true) && a.runs.some((r) => r.spread) && b.runs.some((r) => r.spread));
@@ -388,7 +356,6 @@ async function page() {
     const lost = ends(a, b).lost.filter((d) => !state.kernel || d.endsWith(`(${state.kernel})`));
     const lines = [...lost.map(lostLine), ...l.map(changeLine)], regressed = lost.length + l.filter((c) => c.worse).length;
     const verdict = !judged ? `: measured differently, so only runs that stopped finishing count${lost.length ? '' : '. None did'}` : regressed ? '' : ': no regressions';
-    // what neither release finishes is no change, and still worth knowing beside "no regressions"
     const stuck = ends(a, b).stuck.filter((d) => !state.kernel || d.endsWith(`(${state.kernel})`)).length;
     const still = at === lastAt && stuck ? `<p class="b-what">${count(stuck, 'run reaches', 'runs reach')} the end in neither release.</p>` : '';
     return `<h4>${esc(labels[at])} against ${esc(labels[j])}${verdict}</h4>${still}${lines.length ? `<ul>${lines.slice(0, 6).join('')}</ul>${lines.length > 6 ? `<details><summary>${lines.length - 6} more in ${esc(labels[at])}</summary><ul>${lines.slice(6).join('')}</ul></details>` : ''}` : ''}`;
@@ -411,7 +378,6 @@ async function page() {
     const sentence = (i: number) => !data[i].runs.length ? 'not measured' : s.level[i] == null ? 'no run reached the end' : s.ratio[i] == null
       ? (cut.has(i) ? 'measured differently, so not compared with the release before' : 'nothing to compare with')
       : `${factor(s.ratio[i]!)} than ${labels[before(i)]}, ${s.shared[i]} shared runs`;
-    /** The geometric mean per run of both releases over the documents they share: its ratio is the step. */
     const figures = (i: number) => {
       if (s.ratio[i] == null) return '';
       const at = (e: Entry) => new Map(e.runs.filter((r) => r.end && keep()(r) && time(r)).map((r) => [key(r), time(r)!]));
@@ -427,7 +393,6 @@ async function page() {
     plot($('b-sum'), { labels, tips: labels.map((v, i) => `${v}, ${data[i].date}: ${sentence(i)}`), series: [{ id: 'all', name: 'time', values: s.level, marks: own, color: '--c4', dash: '' }], fmt: (v) => `${+v.toFixed(2)}×`, breaks: cut, missing, minor: minors(data), h: 270, ref: 1, ratios: s.ratio.map((v) => v == null ? null : Math.abs(v - 1) < 0.005 ? '±0%' : `${v > 1 ? '+' : '−'}${percent(v)}`), name: 'Speed per release', pick: detail });
     detail(lastAt);
     const newest = s.ratio[lastAt], same = newest != null && Math.abs(newest - 1) < 0.005;
-    // where the times do not compare, the steps may
     const work = newest == null && prior(lastAt) >= 0 ? linked(data, steps, keep()).ratio[lastAt] : null;
     $('b-now').innerHTML = `<b>${esc(labels[lastAt])}</b> ${newest == null ? esc(measuredData.length < 2 ? 'is the only measured release so far. A comparison needs two.' : work == null ? 'is not comparable with the release before.' : `was timed differently than ${labels[before(lastAt)]}. In steps, which compare, it needs ${Math.abs(work - 1) < 0.005 ? 'the same' : factor(work, 'steps')}.`) : `takes <b class="${same ? '' : newest > 1 ? 'worse' : 'better'}">${esc(same ? 'the same time as' : `${factor(newest)} than`)}</b> ${esc(labels[before(lastAt)])}.`}${lastAt < n - 1 ? ` <span>${esc(labels[n - 1])} is not measured.</span>` : ''}`;
     const ats = data.map((e, i) => i).filter((i) => data[i].runs.length && prior(i) >= 0).reverse();

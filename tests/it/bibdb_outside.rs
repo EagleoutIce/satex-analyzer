@@ -3,13 +3,6 @@
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
 
-/// A finding now stands in the `.bib` file, and a file outside the project counts as a
-/// library, whose findings a plain `satex lint` leaves out. But the document is what cites the entry:
-/// BibTeX stops at the broken entry whoever owns the database ("I was expecting a `,' or a `}'",
-/// 1 error message), and the citation stays undefined. Pinned: with the database one directory up
-/// (`\bibliography{../shared/refs}`, a group's shared file) the `malformed-bibliography-entry` error
-/// was dropped without a word; before the change it was reported at the `\cite`. The error must stay
-/// visible in the document's own report, at the place that cites or loads the entry.
 #[test]
 fn a_broken_entry_in_a_database_outside_the_project_is_still_reported() {
     if !crate::support::installed() {
@@ -29,7 +22,6 @@ fn a_broken_entry_in_a_database_outside_the_project_is_still_reported() {
     std::fs::write(&path, source).expect("the document");
     std::fs::write(shared.join("refs.bib"), bib).expect("the database");
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
-    // the document's own report, as `satex lint` prints it without `--all`
     let found = satex::linter::lint_document(&Machine::analyze(source, Some(&path), &cfg));
     let broken: Vec<_> = found.iter().filter(|r| r["code"] == "malformed-bibliography-entry").collect();
     assert_eq!(broken.len(), 1, "the entry BibTeX stops at is reported: {found:#?}");

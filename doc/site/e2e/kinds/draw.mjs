@@ -1,5 +1,3 @@
-// The Draw dialog (draw.ts) driven as a person draws: strokes and taps on the pad, its keys and buttons, per view
-// size and theme. Scenario fields: `check` (what is drawn and asserted), `size` ([w, h], default the suite's), `theme`.
 import { readFileSync } from 'node:fs';
 import { sleep } from '../lib.mjs';
 import { setText } from '../engine.mjs';
@@ -7,12 +5,10 @@ import { open } from './tikz.mjs';
 import { drawings, holds } from '../fixtures/draw-everyday.mjs';
 
 const J = JSON.stringify;
-/** The pad's inked pixels. */
 /** Ink counts alike: a stroke drawn piece by piece and drawn again whole differ by a few edge pixels. */
 const near = (a, b) => Math.abs(a - b) <= 0.02 * Math.max(a, b);
 const INK = `(() => { const c = document.getElementById('draw-pad'), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 40) n++; return n; })()`;
 
-/** A stroke through `pts` (shares of the pad's box), as a mouse draws it; one point is a tap. */
 async function stroke(p, pts) {
   const b = await p.eval(`(() => { const b = document.getElementById('draw-pad').getBoundingClientRect(); return [b.left, b.top, b.width, b.height]; })()`);
   const at = pts.map(([x, y]) => [b[0] + x * b[2], b[1] + y * b[3]]);
@@ -21,7 +17,6 @@ async function stroke(p, pts) {
   await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.at(-1)[0], y: at.at(-1)[1], button: 'left', buttons: 0, clickCount: 1 });
   await sleep(120);
 }
-/** Ctrl (+Shift) with a letter key. */
 async function chord(p, k, shift = false) {
   const m = 2 | (shift ? 8 : 0), key = shift ? k.toUpperCase() : k;
   await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: `Key${k.toUpperCase()}`, windowsVirtualKeyCode: k.toUpperCase().charCodeAt(0), modifiers: m });
@@ -31,7 +26,6 @@ async function chord(p, k, shift = false) {
 
 export async function draw(p, sc) {
   const r = { name: sc.name, fails: [], perf: [], info: {} }, fail = (m) => r.fails.push(m);
-  // the document is opened at the suite's size: a phone's width hides the examples list the press needs
   if (sc.text) { await open(p, 'hello.tex'); await setText(p, sc.text.replace('|', '')); await p.key('ArrowLeft'); for (let k = sc.text.split('|')[1].length; k > 1; k--) await p.key('ArrowLeft'); }
   if (sc.size || sc.theme) {
     const [width, height] = sc.size ?? [1400, 900];
@@ -71,9 +65,6 @@ export async function draw(p, sc) {
     if (fit.out.length) fail(`outside the dialog: ${fit.out.join(', ')}`);
     if (fit.contrast < 0.5) fail(`the ink hardly shows on the pad (contrast ${fit.contrast.toFixed(2)})`);
   } else if (sc.check === 'rank' || sc.check === 'everyday') {
-    // rank: each symbol drawn plainly (fixtures/draw-strokes.json, strokes in [-1, 1]) is among the first `sc.top` rows;
-    // everyday: drawings of fixtures/draw-everyday.mjs, all of `sc.only`'s symbols or else one of each in turn (its first
-    // drawing plain, the next reversed, …), right first at least `sc.top1` of the time and among the first five `sc.top5`
     const shapes = sc.check === 'rank'
       ? Object.entries(JSON.parse(readFileSync(new URL('../fixtures/draw-strokes.json', import.meta.url), 'utf8'))).map(([name, { re, strokes }]) => [name, (t) => new RegExp(re).test(t), strokes])
       : drawings().filter(([sym], i) => sc.only ? sc.only.includes(sym) : i % 8 === Math.floor(i / 8) % 8).map(([sym, v, want, strokes]) => [`${sym} ${v}`, holds(want), strokes]);
@@ -97,7 +88,6 @@ export async function draw(p, sc) {
       if (share(5) < sc.top5) fail(`among the first five ${(100 * share(5)).toFixed(1)} %, want ${100 * sc.top5} %`);
     }
   } else if (sc.check === 'ink') {
-    // formulas drawn as a whole, each symbol read: in pixels of the wide pad (512 x 256), put in and inserted as one
     await p.click('#draw-search');
     await p.eval(`document.activeElement.blur()`);
     await p.key('f');
@@ -113,9 +103,7 @@ export async function draw(p, sc) {
       (r.info.fit ??= {})[name] = fit;
       if (fit.out.length || fit.over) fail(`${name}: does not fit: ${J(fit)}`);
     };
-    // the pad stays where it is while the readings appear, or the next stroke misses it
     const top = () => p.eval(`document.getElementById('draw-pad').getBoundingClientRect().top`), top0 = await top();
-    // x^2 + 1/2
     await px([40, 100], [58, 125], [80, 155]);
     await px([82, 100], [60, 128], [38, 156]);
     await px([100, 72], [106, 62], [116, 60], [123, 68], [120, 80], [108, 94], [98, 104], [112, 103], [128, 104]);
@@ -126,7 +114,6 @@ export async function draw(p, sc) {
     await px([300, 160], [308, 146], [322, 144], [332, 154], [326, 170], [312, 186], [299, 200], [318, 199], [338, 200]);
     if (Math.abs(await top() - top0) > 1) fail(`the pad moved by ${await top() - top0} px while drawing`);
     await read('x^2+\\frac{1}{2}', 'sum');
-    // another reading, then the first one again; Ctrl+Z takes the last stroke back, not the field's text
     await p.eval(`document.querySelector('#draw-f-ink [data-part="0"]').click()`);
     const was = await p.eval(`document.querySelector('#draw-f-ink code').textContent`);
     await p.eval(`document.querySelector('#draw-f-ink [data-read]').click()`);
@@ -134,14 +121,12 @@ export async function draw(p, sc) {
     await p.eval(`document.querySelector('#draw-f-ink [data-read="0"]').click()`);
     if (await p.eval(`document.querySelector('#draw-f-ink code').textContent`) !== was) fail('the first reading does not come back');
     await chord(p, 'z');
-    // the fraction loses its denominator
     if (!await p.until(`!document.querySelector('#draw-f-ink code').textContent.includes('2}')`, 5000)) fail(`Ctrl+Z does not take the last symbol back: ${await p.eval(`document.querySelector('#draw-f-ink code').textContent`)}`);
     await chord(p, 'z', true);
     if (!await p.until(`document.querySelector('#draw-f-ink code').textContent === ${J(was)}`, 5000)) fail('Ctrl+Shift+Z does not bring it back');
     await p.click('#draw-f-take');
     if (!await p.until(`document.getElementById('draw-f-src').value === 'x^2+\\\\frac{1}{2}' && document.getElementById('draw-f-ink').hidden`, 5000)) fail(`not put in: ${await p.eval(`document.getElementById('draw-f-src').value`)}`);
     if (await p.eval(INK)) fail('the ink stays after it was put in');
-    // + sqrt(alpha), by the document's own name for it, inserted straight from the ink
     await px([30, 128], [55, 129], [80, 128]);
     await px([55, 102], [56, 128], [55, 154]);
     await px([120, 140], [135, 130], [158, 200], [190, 60], [270, 59], [360, 60]);
@@ -162,7 +147,6 @@ export async function draw(p, sc) {
     if (!/^Text .*al\}.*\n\\end\{document\}/m.test(r.info.text)) fail(`not at the caret: ${J(r.info.text)}`);
     return r;
   } else if (sc.check === 'formula') {
-    // the formula bar: a fraction's slots filled by typing and Tab, a superscript, then Insert
     await p.click('#draw-formula');
     await p.click('[data-t=frac]');
     await p.s('Input.insertText', { text: 'a' });
@@ -186,7 +170,6 @@ export async function draw(p, sc) {
     return r;
   }
   if (sc.check === 'figure') {
-    // the symbol pad's Figure button: a new picture at the caret, the figure editor open with the pen
     r.shot = await p.shot(`${sc.name}-pad.png`);
     await p.click('#draw-figure');
     if (!await p.until(`document.querySelector('dialog[open] .tv-canvas')?.dataset.tool === 'draw'`, 60000)) { fail('Figure does not open the figure editor with the pen'); return r; }
@@ -196,7 +179,6 @@ export async function draw(p, sc) {
     r.shot = await p.shot(`${sc.name}-editor.png`);
     return r;
   }
-  // nothing drawn reaches the document: the editor's text stays as it was
   if (await p.eval('satexHealth().text') !== text0) fail('the editor text changed');
   r.shot = await p.shot(`${sc.name}.png`);
   return r;

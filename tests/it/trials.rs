@@ -1,9 +1,5 @@
-//! The trial documents a rule runs to learn which package gives a missing command: how many, and that running them
-//! together tells what running each alone tells.
-
 use crate::support::{installed, own_cache, scratch_dir, tmp_root};
 
-/// What a lint of `body` says of its missing commands, sorted, and what it notes at `-v`.
 fn lint(dir: &std::path::Path, cache: &std::path::Path, body: &str, threads: usize) -> (Vec<String>, String) {
     let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
     std::fs::write(dir.join("main.tex"), source).unwrap();
@@ -21,10 +17,6 @@ fn lint(dir: &std::path::Path, cache: &std::path::Path, body: &str, threads: usi
     (said, String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// Which package to load for a missing command is asked of trial documents. All a lint needs are known
-/// before it writes: they run package by package, a package loaded once for all its questions, packages side by side.
-/// The findings are those of a document per command, whatever the order and the threads. Bug pinned: each command cost
-/// a whole document per package it might come from, one after the other, and a call with an option one more.
 #[test]
 fn missing_commands_are_asked_of_each_package_once() {
     if !installed() {
@@ -42,7 +34,6 @@ fn missing_commands_are_asked_of_each_package_once() {
     let cache = own_cache(dir.join("cache"));
     let (together, notes) = lint(&dir, &cache, &lines.concat(), 3);
     assert_eq!(together.len(), lines.len(), "{together:?}");
-    // the document's own runs, and one load of each package tried
     let runs = notes.lines().filter(|l| l.ends_with("reading <input>")).count();
     let made = notes.lines().find(|l| l.contains("trials of packages made ahead")).expect("a note").to_string();
     let numbers: Vec<usize> = made.split_whitespace().filter_map(|w| w.parse().ok()).collect();

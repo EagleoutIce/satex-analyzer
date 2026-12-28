@@ -4,7 +4,7 @@ use super::*;
 use crate::code::Code;
 
 impl Machine<'_> {
-    /// `\par` (tex.web § 1094).
+    /// tex.web § 1094
     pub(super) fn par(&mut self) {
         let acting = self.mode.and(Modes::ANY_VERTICAL.union(Modes::HORIZONTAL));
         if acting.is_empty() {
@@ -15,8 +15,7 @@ impl Machine<'_> {
         self.normal_paragraph(acting == self.mode);
     }
 
-    /// An unknown command may have started or ended a paragraph.
-    /// `breaks`: it may have added a forced break (tex.web § 970).
+    /// tex.web § 970
     pub(crate) fn widen_mode(&mut self, breaks: bool) {
         *self.material |= MATERIAL | BOXED | if breaks { BREAKS } else { 0 };
         self.set_badness(None);
@@ -35,8 +34,7 @@ impl Machine<'_> {
         self.mode = mode;
     }
 
-    /// The `{` a box, an insertion or a math part begins with (tex.web § 403 `scan_left_brace`).
-    /// TeX inserts a missing one.
+    /// tex.web § 403
     pub(super) fn box_left_brace(&mut self, span: Span) -> Span {
         loop {
             let Some(token) = self.next_x_token() else { return span };
@@ -62,13 +60,12 @@ impl Machine<'_> {
         span
     }
 
-    /// Open the group of a list of its own, in `modes`.
     pub(super) fn open_list(&mut self, code: Option<u8>, modes: Modes, part: u8, span: Span) {
         crate::analysis::observe::box_break(self);
         let at = self.box_left_brace(span);
         self.open_group(GroupKind::Simple, at);
         self.record(Step::OpenGroup, Sym(0), at);
-        // tex.web § 216 `push_nest`: a vertical list counts its own lines.
+        // tex.web § 216
         let graf = (modes == Modes::INTERNAL_VERTICAL).then(|| {
             let sym = self.intern("prevgraf");
             let any = crate::engine::value::Num::range(0, crate::engine::value::WORD_MAX);
@@ -85,21 +82,18 @@ impl Machine<'_> {
             ..self.nest_here(code, true, part)
         });
         *self.material = 0;
-        // tex.web § 1083: a box's horizontal list starts at 1000. A
-        // vertical list's items are recorded for `\vsplit`.
+        // tex.web § 1083
         let para = Para { items: (modes == Modes::INTERNAL_VERTICAL).then_some(0), ..Para::default() };
         *self.natural = as_made.then(|| Natural { para, ..Natural::started() });
         self.mode = modes;
         self.list = modes;
-        // tex.web § 1083: a box's vertical list starts with `\prevdepth` at
-        // `ignore_depth`; the group gives the enclosing list's back at `}`.
+        // tex.web § 1083
         if modes == Modes::INTERNAL_VERTICAL {
             let sym = self.intern("prevdepth");
             self.env.set_value(sym, Value::Dimen(crate::engine::builtins::IGNORE_DEPTH), false);
         }
     }
 
-    /// What a group opened here saves of the nest: the modes, the list and its natural size, nothing to shift, pack or fill.
     pub(super) fn nest_here(&self, code: Option<u8>, level: bool, part: u8) -> Nest {
         let looks = Looks(self.natural.looks(), self.list_looks()[0]);
         Nest {
@@ -127,31 +121,28 @@ impl Machine<'_> {
         }
     }
 
-    /// A `{` of a simple group: in math it begins a math list (tex.web § 1153 `scan_math`, `push_math(math_group)`).
+    /// tex.web § 1153
     pub(crate) fn simple_group_opened(&mut self) {
         let math = self.mode.and(Modes::ANY_MATH);
         if math.is_empty() {
             return;
         }
-        // a `{…}` script: it ends with its group
         if self.script_pending.take().is_some() {
             self.script_groups.push(self.env.depth());
         }
         let code = if math == self.mode { Some(group::MATH) } else { None };
-        // tex.web §§ 1153, 1186: a math group is one atom of the type `\mathord` … `\mathinner` gave it,
-        // its list starts afresh. Its space before it goes on now.
+        // tex.web §§ 1153, 1186
         let mut part = 0;
         let script = self.natural.and_then(|n| n.script).filter(|_| code.is_some());
         if script.is_some() {
-            // A `{…}` script is a list of its own, in the style a script
-            // gets (§ 1176); the nucleus waits in the group's saved list.
+            // tex.web § 1176
             part = SCRIPT_GROUP;
         } else if code.is_some()
             && let Some(mut n) = *self.natural
         {
             n.math_box = None;
             part = self.next_atom(&mut n);
-            // An accent's nucleus (§ 1165) is a list of its own, set cramped (§ 738).
+            // tex.web § 1165, tex.web § 738
             if n.accent.is_some() {
                 part = ACCENT_GROUP;
             }
@@ -163,7 +154,7 @@ impl Machine<'_> {
         {
             (n.math_class, n.math_bin, n.math_prev, n.math_pending) = (None, None, None, None);
             (n.scripted, n.fraction, n.numerator, n.atoms) = (None, false, None, Atoms::default());
-            // A box of the outer list: no breaks of its own (§ 720).
+            // tex.web § 720
             n.math_seg = None;
             if let Some(sup) = script {
                 (n.style, n.script, n.math_box) = (Self::script_style(n.style, sup), None, None);
@@ -175,15 +166,13 @@ impl Machine<'_> {
             if script.is_some() || part == ACCENT_GROUP {
                 n.along = Dim::exact(0);
             }
-            // The group's list starts empty; its box's height and depth the outer list takes at its end.
             (n.height, n.depth, n.tail) = (Dim::exact(0), Dim::exact(0), [Last::Empty; TAIL]);
         }
         self.mode = self.mode.map(|m| if m.meets(Modes::ANY_MATH) { Modes::MATH } else { m });
         self.set_noad(BARE);
     }
 
-    /// A group ended: the modes it saved come back (tex.web § 1085 `package`, § 1186, § 1100), and a
-    /// `\discretionary` or `\mathchoice` goes on to its next part (tex.web §§ 1119, 1174).
+    /// tex.web § 1085, tex.web § 1186, tex.web § 1100, tex.web §§ 1119, 1174
     pub(crate) fn group_closed(&mut self, nest: Option<Nest>, span: Span) {
         while self.script_groups.last().is_some_and(|&d| self.env.depth() < d) {
             self.script_groups.pop();
@@ -194,11 +183,11 @@ impl Machine<'_> {
         if let Some(outer) = nest.graf {
             self.set_prevgraf(Value::from_num(crate::engine::value::Quantity::Int, outer));
         }
-        // tex.web § 1132: a `}` ending a row stands for a missing `\cr`.
+        // tex.web § 1132
         if nest.code == Some(group::ALIGN) && nest.align.is_some() {
             if self.mode != ALIGN_MODES {
                 self.end_row(&mut nest);
-                // § 1132: a row the `}` ended had no `v` part.
+                // tex.web § 1132
                 if let Some(a) = &mut nest.align {
                     a.exact = None;
                 }
@@ -224,9 +213,8 @@ impl Machine<'_> {
         }
         if !nest.level {
             self.mode = self.mode.without(Modes::ANY_MATH).union(nest.mode.and(Modes::ANY_MATH));
-            // The noad of the group, or the one it is a script of, is the tail again.
             self.set_noad(nest.material & NOAD_BITS);
-            // The group's list, boxed (tex.web §§ 720, 755): its last character's italic correction, then the atom.
+            // tex.web §§ 720, 755
             if nest.code == Some(group::MATH) && nest.part == SCRIPT_GROUP {
                 let outer = nest.natural.unwrap_or_else(Natural::any);
                 self.close_script_group(outer);
@@ -235,7 +223,6 @@ impl Machine<'_> {
                     self.natural.zip(nest.natural).and_then(|(inner, outer)| self.close_accent_group(inner, outer));
             } else if nest.code == Some(group::MATH)
                 && let Some(mut n) = self.natural.or(nest.natural.map(|o| Natural {
-                    // A size lost in the group widens; the noad is followed.
                     along: Dim::ANY,
                     height: Dim::ANY,
                     depth: Dim::ANY,
@@ -247,13 +234,12 @@ impl Machine<'_> {
                     self.close_fraction(&mut n, nest.natural);
                 }
                 let outer = nest.natural.unwrap_or_else(Natural::any);
-                // § 1186: an ordinary character alone is the nucleus; any other list is a box a script sits by.
-                // One accent alone takes the group's place, which a box does not follow.
+                // tex.web § 1186
                 let single = n.tail[0] == Last::Node(NOAD)
                     && n.tail[1] == Last::Empty
                     && matches!(n.math_prev, Some(Some(_)))
                     && n.atoms.codes().is_some_and(|c| c.len() == 1 && c[0] >> 12 == 0);
-                // § 749: an operator atom's list is its box, around which limits sit (§ 750).
+                // tex.web § 749, tex.web § 750
                 let op = nest.part == 1;
                 let (alone, width) =
                     (n.math_prev.flatten().filter(|_| single), n.along.reduced_by(outer.along).known());
@@ -271,9 +257,9 @@ impl Machine<'_> {
                 (n.math_class, n.math_bin, n.math_prev) = (outer.math_class, outer.math_bin, prev);
                 (n.math_box, n.tail) = (nucleus, outer.tail);
                 (n.math_seg, n.math_breaks) = (outer.math_seg, outer.math_breaks);
-                // A style or fraction inside stays in the group's list (§ 1186).
+                // tex.web § 1186
                 (n.scripted, n.fraction, n.style, n.display) = (None, outer.fraction, outer.style, outer.display);
-                // tex.web §§ 1153, 1186: the group's noad is the tail again.
+                // tex.web §§ 1153, 1186
                 n.pushed(Last::Node(NOAD));
                 let mut list = (n.script.is_none() && n.math_pending.is_none()).then_some(n);
                 if op {
@@ -283,13 +269,12 @@ impl Machine<'_> {
             }
             return;
         }
-        // The spaces of the lists around it go on waiting. The last glue of an `\hbox` stays in it.
         let mut spaces = std::mem::take(&mut self.open_spaces);
         let own = spaces.split_off(nest.spaces.map_or(spaces.len(), |n| spaces.len().min(n as usize)));
         if self.mode.meets(Modes::RESTRICTED_HORIZONTAL) {
             own.into_iter().for_each(|s| self.out.facts.kept_spaces.insert_mut(s, ()));
         }
-        // tex.web § 1085: a `\vbox` ends the paragraph still open in it.
+        // tex.web § 1085
         if self.mode.meets(Modes::HORIZONTAL) {
             self.end_graf();
         }
@@ -302,13 +287,11 @@ impl Machine<'_> {
         if nest.target.is_some() {
             self.box_set_aside(nest.looks);
         }
-        // tex.web § 1100: what the output routine left on its list goes back onto the page, ahead of what waits.
+        // tex.web § 1100
         if nest.code == Some(group::OUTPUT) {
             use crate::engine::linebreak::Kp;
-            // a recorded list goes item by item
             let list = natural.and_then(|o| o.para.items).map(|id| self.vlist_of(id));
             let waits = self.list_slot("output.back").filter(|w| !w.0.is_empty());
-            // A list not recorded goes as a whole, but its breaks are read again.
             let mut breaks = match natural {
                 _ if list.is_some() => Breaks::default(),
                 Some(left) => left.list_breaks(false),
@@ -320,11 +303,8 @@ impl Machine<'_> {
             if self.page_touched {
                 self.freeze_page(sure);
             }
-            // the boxes it put on its list (a here-float's `\box\@currbox`) reach the page with it:
-            // no box encloses an output routine
             self.place_chars(Vec::new(), false);
-            // etex.ch: the page discards go with the routine; then the
-            // break's penalty, now 10000, is discarded (§ 1017).
+            // etex.ch § 1017
             if let Some(n) = &mut *self.natural
                 && material != 0
                 && list.is_none()
@@ -335,20 +315,18 @@ impl Machine<'_> {
             self.set_list_slot("disc.page", Some(Default::default()));
             let main = self.natural.and_then(|n| n.para.items);
             self.save_discard(main.map(|_| crate::engine::linebreak::Kp::Penalty(INF_PENALTY)));
-            // tex.web § 1026: the page builder resumes where the routine was fired, whichever way its code went;
-            // paths parted inside it meet there.
+            // tex.web § 1026
             self.at_join = Some(crate::analysis::machine::JoinAt::Output);
-            // the page holds it again: its length counts toward the next break
             match list {
-                // § 1017: the penalty the page broke at, now 10000, stands before what waits.
+                // tex.web § 1017
                 Some(list) => {
                     use crate::engine::linebreak::vlist_cat;
                     let broke = (vec![Kp::Penalty(INF_PENALTY)].into(), Default::default());
                     let list = vlist_cat(list, Some(broke));
                     self.page_resumes(vlist_cat(list, waits), span)
                 }
-                // Which breaks are on the list is not known, and each round of them fires the routine that leaves the
-                // next: the ways through are followed once, not `\maxdeadcycles` deep.
+                // Unknown breaks would fire the routine round after round, so the ways through are followed once, not
+                // `\maxdeadcycles` deep.
                 None if breaks.unsure() && self.fixed_engine_int("output.unsure") != Some(0) => {
                     self.breaks_cut(span);
                     self.clear_engine("output.again");
@@ -391,15 +369,14 @@ impl Machine<'_> {
             Some(group::VBOX | group::VTOP | group::VCENTER) => BoxState::VBox,
             _ => BoxState::Unknown,
         };
-        // tex.web §§ 649, 668: the box's size is its list's natural size, or its `to` size in its own direction.
+        // tex.web §§ 649, 668
         let mut n = natural.unwrap_or_else(Natural::any);
         let dims = match kind {
             BoxState::Unknown => [Dim::ANY; 3],
-            // tex.web § 649: `hpack` starts height and depth at zero.
+            // tex.web § 649
             BoxState::HBox => [nest.to.size(n.along), n.height.max(Dim::exact(0)), n.depth.max(Dim::exact(0))],
             _ => {
-                // tex.web § 668: `vpackage` moves the depth past
-                // `\boxmaxdepth` into the height.
+                // tex.web § 668: `vpackage` moves depth past `\boxmaxdepth` into the height.
                 let inner = self.scratch.max_depth.take();
                 let limit = if n.capped { inner.unwrap_or(Dim::ANY) } else { self.dimen_parameter("boxmaxdepth") };
                 let (along, depth) = if n.depth.hi <= limit.lo {
@@ -411,27 +388,27 @@ impl Machine<'_> {
                 };
                 let n = Natural { along, depth, undo: [None; TAIL], ..n };
                 let height = nest.to.size(n.along);
-                // tex.web § 1087: a `\vtop` takes its height from its first box; the rest of the packed box is its depth.
+                // tex.web § 1087
                 if nest.code == Some(group::VTOP) {
                     let first = n.first.value();
                     [n.wide, first, height.extended_by(n.depth).reduced_by(first)]
                 } else if nest.code == Some(group::VCENTER) {
-                    // tex.web § 736: centred on the axis of the size of the list around it.
+                    // tex.web § 736
                     let axis = self.axis_height(nest.natural.map_or(0, |n| n.style >> 1));
                     let total = height.extended_by(n.depth);
                     let h = match (axis, total.known()) {
-                        // `half` (§ 100) rounds an odd total up.
+                        // tex.web § 100 `half`: an odd value rounds up.
                         (Some(a), Some(t)) => Dim::exact(a + if t % 2 != 0 { (t + 1) / 2 } else { t / 2 }),
                         _ => Dim::ANY,
                     };
                     [n.wide.at_least_zero(), h, total.reduced_by(h)]
                 } else {
-                    // tex.web § 668: `vpack` starts the width at zero.
+                    // tex.web § 668
                     [n.wide.at_least_zero(), height, n.depth]
                 }
             }
         };
-        // tex.web §§ 658, 673: a list packed to its natural size is not bad.
+        // tex.web §§ 658, 673
         let natural_size = match nest.to {
             Packing::Natural => true,
             Packing::Spread(by) => by == Dim::exact(0),
@@ -483,7 +460,7 @@ impl Machine<'_> {
             if let Some(writes) = self.box_writes(nest.writes) {
                 self.set_box_slot(register, "wr", writes);
             }
-            // A vbox with no forced break, where `\vsplit` stops (§ 970).
+            // tex.web § 970
             if matches!(nest.code, Some(group::VBOX | group::VTOP)) && material & BREAKS == 0 {
                 self.set_box_calm(register);
             }
@@ -491,8 +468,7 @@ impl Machine<'_> {
                 self.set_box_breaks(register, &n.list_breaks(false));
             }
             self.set_box_shrinks(register, n.shrinks);
-            // What `\vsplit` splits (§ 977): the recorded list, where it
-            // sums to the list's natural size.
+            // tex.web § 977
             if kind == BoxState::VBox
                 && let Some(id) = n.para.items
                 && let [_, x, d] = crate::engine::linebreak::vpack(&self.kp_list(id), crate::engine::value::MAX_DIMEN)
@@ -501,7 +477,7 @@ impl Machine<'_> {
                 let v = crate::engine::linebreak::list_value(Some(self.vlist_of(id)));
                 self.set_box_slot(register, "vl", v);
             }
-            // What `\unhbox` puts back (§ 1110): the recorded list, where it sums to the natural width.
+            // tex.web § 1110
             if kind == BoxState::HBox
                 && let Some(id) = n.para.items
                 && n.along.known() == Some(self.kp_list(id).iter().map(|k| k.width()).sum())
@@ -512,8 +488,6 @@ impl Machine<'_> {
             if kind == BoxState::VBox {
                 self.set_box_held(register, [n.held, n.boxes]);
             }
-            // A naturally packed vbox of one line or nothing: what
-            // `\vsplit` and `\unvbox` find in it.
             if nest.code == Some(group::VBOX) && nest.to == Packing::Natural && !n.capped {
                 match (n.tail[0], n.line) {
                     (Last::Empty, _) => self.set_box_line(register, None),
@@ -521,23 +495,21 @@ impl Machine<'_> {
                     _ => {}
                 }
             }
-            // What `\unvbox` of it adds (§ 1110): its list's first height and natural size, however packed.
-            // `\unhbox` adds the sum along its list.
+            // tex.web § 1110
             if kind == BoxState::VBox {
                 self.set_box_natural(register, n.first.value(), [n.along, n.depth]);
             } else if kind == BoxState::HBox {
                 self.set_box_first(register, n.along);
             }
-            // An hbox of boxes and rules alone: its natural width (§ 649), set as `first` above.
+            // tex.web § 649
             if kind == BoxState::HBox && nest.to == Packing::Natural && n.rigid() {
                 self.set_box_slot(register, "solid", Value::Int(i64::from(n.solid)));
             }
-            // What `\unskip` after `\unhbox` of it, or `\lastskip` after `\unvbox`, sees (§§ 1105, 1110).
+            // tex.web §§ 1105, 1110
             if matches!(kind, BoxState::HBox | BoxState::VBox) {
                 self.note_box_direction(register, nest.direction);
                 self.set_box_last(register, n.tail[0]);
                 self.set_box_under(register, n.tail);
-                // A row it still is: `\unhbox` gives back its cells.
                 if let (BoxState::HBox, Some(row)) = (kind, n.as_row()) {
                     self.set_box_slot(register, "row", row.value());
                 }
@@ -566,12 +538,11 @@ impl Machine<'_> {
             if nest.code == Some(group::ADJUSTED_HBOX) {
                 self.take_shrinks(n.shrinks[0]);
             }
-            // § 1076: `\vadjust` material in it follows it on the list.
+            // tex.web § 1076
             if nest.code == Some(group::ADJUSTED_HBOX) && n.para.lost && self.list_kind() != Some(true) {
                 self.append_item(Item::Unknown);
             }
-            // § 655: marks, inserts and adjusts in it follow it, unrecorded.
-            // A recorded list without them moves nothing.
+            // tex.web § 655
             if nest.code == Some(group::ADJUSTED_HBOX)
                 && n.para.items.is_none_or(|id| self.kp_list(id).iter().any(|k| k.moves_out()))
             {
@@ -583,19 +554,17 @@ impl Machine<'_> {
             } else if let Some(n) = &mut *self.natural {
                 n.breaks_follow(&adjusted);
             }
-            // § 1076: a box on the main vertical list builds the page.
+            // tex.web § 1076
             if self.mode == Modes::VERTICAL {
                 self.build_page(span);
             }
         } else if nest.code == Some(group::INSERT) {
-            // the text after an insert stands apart from the insert's, as after a box
             crate::analysis::observe::box_break(self);
             if nest.part != 1 {
                 let now = self.out.facts.text.at.len() as u32;
                 self.out.facts.text.inserts.push((nest.from, now));
             }
-            // An ins or adjust node: no size, the list's tail. To the line breaker a whatsit is an item
-            // before glue (§§ 147, 866).
+            // tex.web §§ 147, 866
             self.append_item(Item::Node(if nest.part == 1 { ADJUST } else { INS }));
             if nest.part == 1 {
                 self.record_adjust(natural);
@@ -604,15 +573,13 @@ impl Machine<'_> {
                 1 => self.moves_out(natural.map_or(Last::UNKNOWN, |m| m.tail[0].behind_line())),
                 _ => self.insert_ends(natural),
             }
-            // tex.web § 889: `\vadjust` material follows the line, as wide
-            // as it is (§ 668).
+            // tex.web § 889, tex.web § 668
             if nest.part == 1
                 && let Some(n) = &mut *self.natural
             {
                 n.wide = n.wide.max(natural.map_or(Dim::ANY, |m| m.wide.at_least_zero()));
                 n.shrinks[0] = n.shrinks[0].and(natural.map_or(Shrinks::default(), |m| m.shrinks[0]));
-                // § 889: after its line, with no interline glue, the line's depth is kept for the next; the
-                // paragraph grows by the material's size, and its depth may be the list's.
+                // tex.web § 889
                 if self.mode == Modes::HORIZONTAL {
                     match natural {
                         Some(m) => {
@@ -623,8 +590,7 @@ impl Machine<'_> {
                         None => n.para.lost = true,
                     }
                 }
-                // Its forced breaks go where it goes: behind the line (§ 889), row (§ 796) or box (§ 655). In any
-                // other box it stays.
+                // tex.web § 889, tex.web § 796, tex.web § 655
                 let moves = self.mode == Modes::HORIZONTAL
                     || match self.env.list_code() {
                         Some(group::ADJUSTED_HBOX) => true,
@@ -638,7 +604,7 @@ impl Machine<'_> {
             }
         } else if nest.code == Some(group::MATH_SHIFT) {
             match nest.part {
-                // § 1200: the display, and the lines before it, go onto the list around the paragraph.
+                // tex.web § 1200
                 DISPLAY => {
                     self.touch_page(true);
                     if self.mode == Modes::HORIZONTAL && self.list == Modes::VERTICAL {
@@ -654,10 +620,7 @@ impl Machine<'_> {
                 _ => self.close_math(natural),
             }
         } else if nest.code == Some(group::DISC) {
-            // tex.web §§ 651, 1119-1120: `hpack` skips the break texts; the text without a break follows the node
-            // in the list. Its items are characters, boxes, rules and kerns (§ 1121).
-            // The line breaker sees the node with its texts' sizes, `None` for an empty one (§ 869), and the
-            // replacement as one box after it: the pre-break text records the node, the post-break text completes it.
+            // tex.web §§ 651, 1119-1120, tex.web § 1121, tex.web § 869
             if nest.part < 3
                 && let Some(mut n) = *self.natural
             {
@@ -678,7 +641,7 @@ impl Machine<'_> {
             }
             if nest.part == 3 {
                 match (natural, *self.natural) {
-                    // § 1120: the replacement text is flushed.
+                    // tex.web § 1120
                     (Some(inner), _)
                         if !nest.mode.is_empty()
                             && nest.mode.within(Modes::ANY_MATH)
@@ -687,14 +650,13 @@ impl Machine<'_> {
                         self.mode_error(span, "Illegal math \\discretionary".into());
                     }
                     (Some(inner), Some(outer)) => {
-                        // LuaTeX kerns the replacement with the word around it as it packs the line.
                         let loose = self.out.plugins.engine.has_luatex() && inner.tail[0] != Last::Empty;
                         let along = if loose { Dim::ANY } else { inner.along };
                         let dims = [along, inner.height.max(Dim::exact(0)), inner.depth.max(Dim::exact(0))];
                         self.append_item(Item::Box(dims));
                         if let Some(n) = &mut *self.natural {
                             (n.space_factor, n.solid) = (outer.space_factor, outer.solid);
-                            // §§ 1120-1121: the replacement's items follow the node in the list.
+                            // tex.web §§ 1120-1121
                             match inner.tail[0] {
                                 Last::Empty => n.tail = outer.tail,
                                 last => (n.tail[0], n.ligature) = (last, inner.ligature),
@@ -706,17 +668,14 @@ impl Machine<'_> {
             }
         } else if nest.code == Some(group::MATH_CHOICE) {
             self.choice_closed(&nest, natural);
-            // tex.web § 1174: the choice node is the tail of the list
-            // around it.
+            // tex.web § 1174
             if nest.part & 15 == 4
                 && let Some(n) = &mut *self.natural
             {
                 n.pushed(Last::Other);
             }
         } else if nest.align.is_some() {
-            // §§ 800-812: the finished rows go onto the enclosing list, their
-            // text with them.
-            // What a row or `\noalign` put on the alignment's list is on the one around it, forced breaks too.
+            // tex.web §§ 800-812
             *self.material |= material;
             if nest.code == Some(group::ALIGN) {
                 self.place_chars(vec![(nest.from, now)], inside);
@@ -729,7 +688,6 @@ impl Machine<'_> {
                     *self.natural = None;
                 }
             }
-            // The rows, or the `\noalign` material, went onto the alignment's vertical list.
             if nest.code == Some(group::NO_ALIGN)
                 && let Some(mut rows) = self.halign()
             {
@@ -738,7 +696,6 @@ impl Machine<'_> {
                 self.template_row_start();
             }
         } else if nest.part == SHIPPED {
-            // its text and the boxes used in it reach the page
             let own = self.gather_chars(&nest, now);
             self.place_chars(own, false);
             self.ship_mag(kind != BoxState::Unknown);
@@ -747,10 +704,7 @@ impl Machine<'_> {
                 *self.natural = None;
             }
         } else if nest.part == LEADERS {
-            // tex.web § 1078: the box goes on no list. It is how the glue after it looks, not text of the line:
-            // the leaders mark stands for all of it, the last glyph too.
-            // What was set in it is lost also where the line itself is uncertain (a contents line read back):
-            // no register or list holds it on any path. Boxes made before it opened may be used again.
+            // tex.web § 1078
             let from = nest.from;
             let own = self.gather_chars(&nest, now).into_iter().filter(|r| r.0 >= from).collect();
             self.set_aside(from, now);
@@ -768,27 +722,24 @@ impl Machine<'_> {
         }
     }
 
-    /// The `k`-th list of a `\mathchoice` (low four bits of `part`; the high ones the list the style picks,
-    /// or 0). The picked one goes on from the list around it, taking the choice's place (tex.web § 731).
+    /// tex.web § 731
     pub(super) fn open_choice(&mut self, part: u8, span: Span) {
         let outer = *self.natural;
         self.open_list(Some(group::MATH_CHOICE), Modes::MATH, part, span);
         if part >> 4 == part & 15
             && let Some(mut n) = outer
         {
-            // Its list starts empty (tex.web § 1174).
+            // tex.web § 1174
             n.emptied();
             *self.natural = Some(n);
         }
     }
 
-    /// A `\mathchoice` list ended: the picked one is the list around it
-    /// from here on; the others are dropped.
     pub(super) fn choice_closed(&mut self, nest: &Nest, inner: Option<Natural>) {
         match nest.part >> 4 {
             0 => *self.natural = None,
             chosen if chosen == nest.part & 15 => *self.natural = inner,
-            // § 731: nor is its text set
+            // tex.web § 731
             chosen if chosen != 0 => {
                 let now = self.out.facts.text.at.len() as u32;
                 let ranges = self.gather_chars(nest, now);
@@ -798,14 +749,12 @@ impl Machine<'_> {
             }
             _ => {}
         }
-        // the boxes the list keeps go on with the list around it
         let carried = self.carried_chars.split_off((nest.carried as usize).min(self.carried_chars.len()));
         let inside = self.carries(nest.list);
         self.place_chars(carried, inside);
     }
 
-    /// Whether a box ended on a list of kind `list` travels with an enclosing box: in an internal
-    /// list, or in a `\mathchoice` list the style may drop (tex.web § 731). A formula goes where the list around it goes.
+    /// tex.web § 731
     fn carries(&self, list: Modes) -> bool {
         let nests = || self.env.nests().rev().flatten();
         let formula = |l: &Modes| l.within(Modes::ANY_MATH);
@@ -814,20 +763,18 @@ impl Machine<'_> {
             || nests().next().is_some_and(|n| n.code == Some(group::MATH_CHOICE))
     }
 
-    /// A math shift character (tex.web §§ 1137-1138, 1193-1194).
+    /// tex.web §§ 1137-1138, 1193-1194
     pub(crate) fn math_shift_token(&mut self, token: Token) {
         self.math_shift(token, None)
     }
 
-    /// `kind`: what a LuaTeX `\Ustart…` or `\Ustop…` says, which needs no second `$`.
     pub(crate) fn math_shift(&mut self, token: Token, kind: Option<bool>) {
         let span = token.span;
         if self.mode.within(Modes::ANY_MATH) {
             self.fix_script_space();
         }
         if let Some(GroupKind::Math { display }) = self.env.group_kind() {
-            // tex.web § 1194: the `$` that ends an `\eqno` ends the display too, and needs its second `$`.
-            // § 1197 reads it with expansion, before `unsave`.
+            // tex.web § 1194, tex.web § 1197
             let eqno = self.env.nest().is_some_and(|n| matches!(n.part, EQNO | LEQNO));
             if (display || eqno)
                 && kind.is_none()
@@ -840,7 +787,7 @@ impl Machine<'_> {
                 }
             }
             if !display {
-                // § 1196: the formula is set before `unsave`, with its own group's values.
+                // tex.web § 1196
                 *self.natural = self.formula_ends(*self.natural);
                 let odd = ["binoppenalty", "relpenalty"].iter().any(|p| self.int_parameter(p).is_none_or(|p| p < 0));
                 self.scratch.formula_end = Some((self.dimen_parameter("mathsurround"), odd));
@@ -853,8 +800,7 @@ impl Machine<'_> {
                 self.finish_display();
                 self.close_group(GroupKind::Math { display: true }, token);
             }
-            // tex.web § 1199: a display may be packed to fit the line;
-            // § 1200 `resume_after_display` scans an optional space.
+            // tex.web § 1199, tex.web § 1200
             if display || eqno {
                 self.set_badness(None);
                 let language = self.hyph_state();
@@ -865,15 +811,13 @@ impl Machine<'_> {
             }
             return;
         }
-        // tex.web § 1193: a `$` that meets another group in math is `off_save`.
+        // tex.web § 1193
         if self.mode.within(Modes::ANY_MATH) {
-            // The next list of a `\mathchoice` opens where the one before it closes (§ 1174).
+            // tex.web § 1174
             let at =
                 |m: &Self| (m.env.depth(), m.env.nest().filter(|n| n.code == Some(group::MATH_CHOICE)).map(|n| n.part));
             let open = at(self);
             self.close_group(GroupKind::Math { display: self.mode == Modes::DISPLAY_MATH }, token);
-            // A join lost the formula's group: this `$` closed nothing, and the
-            // `\\par` waiting behind it would ask for it forever.
             if at(self) == open && self.mode.within(Modes::ANY_MATH) {
                 self.mode = Modes::HORIZONTAL;
             }
@@ -884,14 +828,12 @@ impl Machine<'_> {
         }
         *self.material |= MATERIAL | BOXED;
         self.end_word();
-        // tex.web § 1138: `$$` is display math only in unrestricted horizontal mode.
+        // tex.web § 1138
         let display = kind.unwrap_or_else(|| self.mode.meets(Modes::HORIZONTAL) && self.take_math_shift());
-        // The lines before a display are packed: `\badness` is theirs (§ 1145, as at `\par`).
+        // tex.web § 1145
         if display {
             self.set_badness(None);
         }
-        // Inline math keeps the list around it, for its size to be added; a display the
-        // paragraph's lines before it.
         let outer = if self.list_kind() != Some(true) {
             None
         } else if display {
@@ -908,10 +850,10 @@ impl Machine<'_> {
         let inner = if display { Modes::DISPLAY_MATH } else { Modes::MATH };
         self.mode = inner;
         self.list = inner;
-        // tex.web § 1139 `push_math`: `\fam` is -1 in the new math list.
+        // tex.web § 1139
         let fam = self.intern("fam");
         self.env.set_value(fam, Value::Int(-1), false);
-        // The math list's size, while it holds only plain characters. It starts empty (tex.web § 1139 `push_math`).
+        // tex.web § 1139
         *self.natural = outer.map(|_| Natural {
             tail: [Last::Empty; TAIL],
             display,
@@ -920,8 +862,7 @@ impl Machine<'_> {
             ..Natural::default()
         });
         if display {
-            // tex.web §§ 1146-1149: the last line's width is not followed; the line's width and
-            // indent span those of every line.
+            // tex.web §§ 1146-1149
             let [z, reach] = self.line_shape();
             let s = if z.is_any() || reach.is_any() { Dim::ANY } else { reach.reduced_by(z) };
             for (name, v) in [("predisplaysize", Dim::ANY), ("displaywidth", z), ("displayindent", s)] {
@@ -932,8 +873,7 @@ impl Machine<'_> {
         self.insert_every(if display { "everydisplay" } else { "everymath" }, span);
     }
 
-    /// A command the mode governs (tex.web § 1045). tex.web § 1048 `report_illegal_case`: whether `by`, read as
-    /// `token`, is dropped or read again here, where only the `legal` modes allow it.
+    /// tex.web § 1045, tex.web § 1048
     pub(crate) fn illegal_case(&mut self, token: Token, by: Sym, legal: Modes) -> bool {
         if !self.mode.is_empty() && !self.mode.meets(legal) {
             self.you_cant(by, token.span);
@@ -942,13 +882,12 @@ impl Machine<'_> {
         self.mode != self.mode.and(legal) && self.split_mode(token, self.mode.and(legal))
     }
 
-    /// tex.web § 1049 `you_cant`.
+    /// tex.web § 1049
     pub(crate) fn you_cant(&mut self, by: Sym, span: Span) {
         let (name, mode) = (self.name(self.env.identity(by)), self.mode.names().join(" or "));
         self.mode_error(span, format!("You can't use `\\{name}' in {mode} mode"));
     }
 
-    /// An error of a command where it stands.
     pub(crate) fn mode_error(&mut self, span: Span, message: String) {
         self.diagnose(Code::IllegalInMode, span, message);
     }
@@ -961,8 +900,7 @@ impl Machine<'_> {
                 self.par()
             }
             ModeCmd::StartPar { .. } | ModeCmd::QuitVMode => {
-                // tex.web § 1093: `\indent` in horizontal mode appends an
-                // empty box `\parindent` wide.
+                // tex.web § 1093
                 if matches!(cmd, ModeCmd::StartPar { indent: true }) && self.mode.meets(Modes::ANY_HORIZONTAL) {
                     let indent = self.dimen_parameter("parindent");
                     self.append_item(Item::Box([indent, Dim::exact(0), Dim::exact(0)]));
@@ -979,7 +917,6 @@ impl Machine<'_> {
                 }
                 self.new_graf(span, matches!(cmd, ModeCmd::StartPar { indent: true }));
             }
-            // ltx `run_relax`: in math a boundary is nothing, its number is read on.
             ModeCmd::Horizontal(Material::Boundary { .. }) if self.mode.within(Modes::ANY_MATH) => {}
             ModeCmd::Horizontal(Material::Boundary { .. })
                 if self.mode.meets(Modes::ANY_MATH) && self.split_mode(token, Modes::ANY_MATH) => {}
@@ -1000,8 +937,7 @@ impl Machine<'_> {
             }
             ModeCmd::Box(kind) => self.begin_box(kind, BoxContext::Direct, span),
             ModeCmd::Shift { .. } => {
-                // tex.web § 1073: `\raise` and `\moveleft` shift the other
-                // way round from `\lower` and `\moveright`.
+                // tex.web § 1073
                 let back = {
                     let name = self.name(self.env.identity(by));
                     name == "raise" || name == "moveleft"
@@ -1016,8 +952,6 @@ impl Machine<'_> {
                 }
                 self.scan_box(BoxContext::Leaders, span)
             }
-            // maincontrol.c `append_local_box`: each line of a paragraph gets the box, so its
-            // height is not followed.
             ModeCmd::LocalBox => {
                 self.set_engine("localbox", Value::Int(1), false);
                 self.open_list(None, Modes::RESTRICTED_HORIZONTAL, 0, span);
@@ -1026,7 +960,7 @@ impl Machine<'_> {
                 crate::analysis::observe::page(self, span);
                 self.scan_box(BoxContext::Ship, span)
             }
-            // tex.web § 1099 `begin_insert_or_adjust`.
+            // tex.web § 1099
             ModeCmd::Insert { vadjust } => {
                 if !vadjust {
                     let class = self.scan_named(Names::Insert, span);
@@ -1036,8 +970,7 @@ impl Machine<'_> {
                     }
                     self.insert_begins(class);
                 }
-                // `\vadjust` follows the line (tex.web § 889); out of a box or
-                // cell it makes the outer list's size unknown (§§ 796, 1076).
+                // tex.web § 889, tex.web §§ 796, 1076
                 if vadjust
                     && self.mode != Modes::HORIZONTAL
                     && let Some(n) = &mut *self.natural
@@ -1047,12 +980,10 @@ impl Machine<'_> {
                 self.open_list(Some(group::INSERT), Modes::INTERNAL_VERTICAL, u8::from(vadjust), span);
                 self.normal_paragraph(true);
             }
-            // tex.web § 785: the material goes into the alignment's own list, which satex does not tell from its cells.
+            // tex.web § 785
             ModeCmd::NoAlign if self.between_rows() => {
-                // tex.web § 785: no list of its own, the material goes
-                // between the rows.
+                // tex.web § 785
                 let rows = self.halign().and_then(|n| n.natural);
-                // the material goes where the rows go: a `\valign`'s between its columns
                 let modes = self.halign().map_or(ALIGN_MODES, |n| Self::rows(&n));
                 self.open_list(Some(group::NO_ALIGN), modes, 0, span);
                 let mut nest = self.env.nest().expect("the group is open");
@@ -1068,21 +999,19 @@ impl Machine<'_> {
                 self.env.set_value(sym, depth, false);
                 self.normal_paragraph(false);
             }
-            // tex.web §§ 1126, 1129: anywhere but `align_peek` it is "Misplaced \noalign", ignored.
+            // tex.web §§ 1126, 1129
             ModeCmd::NoAlign if !self.may_peek() => {
                 self.misplaced(token);
             }
-            // Joined paths, no known mode or a `\valign`: between rows or not.
             ModeCmd::NoAlign => {
                 let modes = Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL);
                 self.open_list(Some(group::NO_ALIGN), modes, 0, span);
                 self.normal_paragraph(false);
             }
-            // tex.web § 1172 `append_choices`.
+            // tex.web § 1172
             ModeCmd::MathChoice => {
                 if self.mode.meets(Modes::ANY_MATH) {
-                    // In inline math the style here picks the list (tex.web
-                    // § 731): the text, script or scriptscript one.
+                    // tex.web § 731
                     let chosen =
                         match (self.mode, *self.natural) {
                             (m, Some(n))
@@ -1095,8 +1024,7 @@ impl Machine<'_> {
                     self.open_choice(1 | chosen << 4, span);
                 }
             }
-            // tex.web § 1171: a style node; the atoms after it are set in that style (§ 763), and the character
-            // before it keeps its italic correction (§ 755).
+            // tex.web § 1171, tex.web § 763, tex.web § 755
             ModeCmd::MathStyle(code) => {
                 if !self.mode.meets(Modes::ANY_MATH) {
                     return;
@@ -1108,9 +1036,8 @@ impl Machine<'_> {
                         let italic = self.prev_italic(n.math_prev);
                         n.along = n.along.extended_by(italic);
                         (n.math_prev, n.math_box, n.scripted) = (None, None, None);
-                        // `\displaystyle` is text size (§ 703); `display` marks its own steps.
+                        // tex.web § 703
                         (n.style, n.display) = if code >= 2 { (code - 2, false) } else { (code, true) };
-                        // a fraction does not replay the list in its own style
                         n.atoms.len = u8::MAX;
                         n.pushed(Last::Node(NOAD));
                         *self.natural = Some(n);
@@ -1118,7 +1045,7 @@ impl Machine<'_> {
                     _ => *self.natural = None,
                 }
             }
-            // tex.web § 1142 `start_eq_no`: only in display math.
+            // tex.web § 1142
             ModeCmd::EqNo => {
                 if self.mode == Modes::DISPLAY_MATH
                     && matches!(self.env.group_kind(), Some(GroupKind::Math { display: true }))
@@ -1130,7 +1057,7 @@ impl Machine<'_> {
                     self.env.set_nest(Nest { from: 0, ..self.nest_here(Some(group::MATH_SHIFT), true, part) });
                     self.formula_opens();
                     self.set_noad(BARE);
-                    // its own formula, in text style (tex.web § 1194)
+                    // tex.web § 1194
                     *self.natural = self.natural.map(|_| Natural { tail: [Last::Empty; TAIL], ..Natural::default() });
                     self.record_item(None);
                     self.mode = Modes::MATH;
@@ -1140,15 +1067,12 @@ impl Machine<'_> {
                     self.insert_every("everymath", span);
                 }
             }
-            // tex.web §§ 1191-1192, etex.ch `\middle`: the delimiter, then `unsave` of the math left group and
-            // `push_math` of a new one. Another group is `off_save`, read again after its closer; a math shift
-            // group makes it "Extra \right".
+            // tex.web §§ 1191-1192
             ModeCmd::LeftRight { opens, closes, options } => {
                 let kind = self.env.group_kind();
                 if closes && matches!(kind, Some(GroupKind::Simple | GroupKind::SemiSimple)) {
                     return self.close_group(GroupKind::MathLeft, token);
                 }
-                // an opening, closing or (`\middle`) ordinary atom of the delimiter's small variant
                 let class = match (opens, closes) {
                     (true, false) => 4,
                     (false, true) => 5,
@@ -1186,8 +1110,7 @@ impl Machine<'_> {
                     _ => {}
                 }
                 if opens && math {
-                    // § 1191: the list up to `\right` becomes one inner atom; it starts after an
-                    // opening one, its left delimiter's (§ 762).
+                    // tex.web § 1191, tex.web § 762
                     let inner = self.natural.filter(|n| n.script.is_none() && n.math_pending.is_none()).map(|mut n| {
                         let italic = self.prev_italic(n.math_prev);
                         let space = self.begin_atom(&mut n, 7);

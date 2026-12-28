@@ -1,6 +1,4 @@
-//! `texlive-compat` against an in-memory version database. A release lacking a feature is a
-//! warning naming the release. What the database cannot answer is never "ok". The document's
-//! own definitions and version tests keep a use out of the report.
+//! `texlive-compat` against an in-memory version database.
 
 use satex::analysis::machine::Machine;
 use satex::linter::texlive::{message, rows, unverified};
@@ -11,13 +9,10 @@ use satex::tlver::{Avail, NameKind, TlDb};
 
 const KERNEL: &str = "tex/latex/base/latex.ltx";
 
-/// Releases 2019, 2022 and 2025 with their kernel dates, as the images ship them.
 fn releases() -> Mem {
     Mem::new().version(2019, "2020-02-02").version(2022, "2022-11-01").version(2025, "2025-11-01")
 }
 
-/// The messages `db` gives for a document with `preamble` and `body`, over every release. The rule
-/// reads its file text (a version test's arguments, a load's date) from the document.
 fn findings(db: &Db, preamble: &str, body: &str) -> Vec<String> {
     let document = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let directory = crate::support::tmp_root().join("satex-texlive-compat").join(format!(
@@ -48,8 +43,6 @@ fn kernel_command_newer_than_the_oldest_release() {
     assert_eq!(found, ["`\\NewDocumentCommand` needs TeX Live 2022 (kernel 2022-11-01) or newer: not in 2019"]);
 }
 
-/// With xparse loaded the 2019 release has the command through it: a
-/// provider the run reads counts, whichever file it is.
 #[test]
 fn a_package_the_document_loads_provides_it_in_old_releases() {
     if !crate::support::installed_file_has("xparse.sty", "") {
@@ -65,17 +58,12 @@ fn a_package_the_document_loads_provides_it_in_old_releases() {
     );
 }
 
-/// A command the newest release dropped is named with the last release that
-/// had it. `\\section` is article.cls's, not the kernel's: no kernel date.
 #[test]
 fn command_removed_in_the_newest_release() {
     let db = releases().name("\\section", "tex/latex/base/article.cls", NameKind::Macro, &[2019, 2022]).build();
     assert_eq!(findings(&db, "", "\\section{A}"), ["`\\section` is gone from 2025: last in TeX Live 2022"]);
 }
 
-/// A package one release lacks, or a date older releases do not reach: each its own finding. An
-/// option counts as missing only where its package is. A release may still take it as a key or
-/// through `\\DeclareOption*`, so it is `?`. An option no release declares is outside the database.
 #[test]
 fn package_presence_date_and_option() {
     let db = releases()
@@ -94,8 +82,6 @@ fn package_presence_date_and_option() {
     );
 }
 
-/// A use under `\IfFormatAtLeastTF` is the document's own polyfill: each
-/// release takes the branch its kernel date picks, so none is reported.
 #[test]
 fn a_version_test_guards_its_branches() {
     let db = releases().name("\\NewDocumentCommand", KERNEL, NameKind::Macro, &[2022, 2025]).build();
@@ -103,16 +89,12 @@ fn a_version_test_guards_its_branches() {
     assert_eq!(findings(&db, preamble, "\\hi{x}"), Vec::<String>::new());
 }
 
-/// A name the document defines itself is the document's, whatever the
-/// releases ship under that name.
 #[test]
 fn the_documents_own_definition_shadows_the_release() {
     let db = releases().name("\\mytool", KERNEL, NameKind::Macro, &[2025]).build();
     assert_eq!(findings(&db, "\\def\\mytool{x}\n", "\\mytool"), Vec::<String>::new());
 }
 
-/// A release whose extraction failed answers `?`: no warning, one
-/// unverified row, and the release named among those left open.
 #[test]
 fn unknown_is_never_ok_and_never_a_warning() {
     let db = releases().name_unknown("\\section", KERNEL, NameKind::Macro, &[2022, 2025], &[2019]).build();
@@ -125,11 +107,9 @@ fn unknown_is_never_ok_and_never_a_warning() {
     let section = all.iter().find(|r| r.what == "\\section").unwrap();
     assert_eq!(section.cells, [Avail::Unknown, Avail::Yes, Avail::Yes]);
     assert!(versions.contains(&0));
-    // a name the database has never seen is unknown in every release
     assert!(open.iter().any(|r| r.what == "\\begin"));
 }
 
-/// The range restricts the check: 2022.. leaves the 2019-only gap out.
 #[test]
 fn the_range_leaves_older_releases_out() {
     let db = releases().name("\\section", KERNEL, NameKind::Macro, &[2022, 2025]).build();
@@ -142,7 +122,6 @@ fn the_range_leaves_older_releases_out() {
     assert!(rows(&analysis, &db).iter().all(|r| message(&db, r, set).is_none()));
 }
 
-/// Without a version database a range set is said unchecked, once: silence read as compatible.
 #[test]
 fn no_database_is_said() {
     let mut cfg = crate::support::config();
@@ -159,8 +138,6 @@ fn no_database_is_said() {
     assert_eq!(found[0]["severity"], "info", "{found:?}");
 }
 
-/// Counts the lookups the rule makes of the database it wraps: the rule's cost, as the work it does, the same on
-/// any machine (a wall-clock bound failed on a loaded CI runner: 12.8 ms of 10).
 struct Counted<'a> {
     db: &'a dyn TlDb,
     lookups: std::cell::Cell<usize>,
@@ -197,9 +174,6 @@ impl TlDb for Counted<'_> {
     }
 }
 
-/// The rule must stay cheap on the lint path: a document using 200 package commands, checked against
-/// 8 releases once the run is done, costs no TeX run per release and a few lookups per name, as many as
-/// against 2 releases.
 #[test]
 fn two_hundred_names_against_eight_releases_cost_lookups_per_name() {
     if !crate::support::installed_file_has("amssymb.sty", "") {
@@ -255,17 +229,12 @@ fn two_hundred_names_against_eight_releases_cost_lookups_per_name() {
     assert_eq!(cost(&[2020, 2026]).1, lookups, "the releases checked cost no lookups of their own");
 }
 
-/// The rule against real compilations (h5: pdflatex on the TeX Live 2019 and 2025 images). Where the
-/// database says a release lacks a use, that release must fail to compile. Where a release fails, the
-/// rule says "no" or "?" for it, never all "ok". Runs need the database in the satex cache
-/// (`satex cache tlver build`), else there is nothing to compare.
 #[test]
 fn verdicts_match_real_compilations() {
     let Some(dir) = satex::caches::format::default_cache_dir() else { return };
     let Ok(db) = satex::tlver::load(&dir) else {
         return eprintln!("no TeX Live version database in {}", dir.display());
     };
-    // document, then whether TeX Live 2019 and 2025 compile it
     let cases: &[(&str, &str, [bool; 2])] = &[
         (
             "t1",
@@ -331,9 +300,6 @@ fn verdicts_match_real_compilations() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// `satex query compat`'s columns are the releases, which the generic table's column list does not know.
-/// Piped, it printed one blank line per use. Its text table must carry every release and the cells,
-/// with and without a terminal (only the header style differs).
 #[test]
 fn the_compat_table_shows_every_release_in_a_pipe() {
     let record = |what: &str, cells: [&str; 3], at: &str| {
@@ -382,9 +348,6 @@ fn a_load_the_kernel_makes_is_no_document_use() {
     assert_eq!(uses, ["\\usepackage{graphicx}"]);
 }
 
-/// `--texlive 2019..2026` over a database that has only some of those years used to show
-/// the fields it had and say nothing of the rest, which reads as "all fine". The query names the
-/// years without data (and the command that fetches them) beside what it has, so they are known here.
 #[test]
 fn compat_names_the_asked_years_the_database_lacks() {
     let mut cfg = crate::support::config();
@@ -395,13 +358,10 @@ fn compat_names_the_asked_years_the_database_lacks() {
     let absent = satex::queries::compat::absent(&analysis, &db).unwrap();
     assert_eq!(absent.first().map(String::as_str), Some("2019"), "{absent:?}");
     assert!(absent.contains(&"2024".into()) && absent.contains(&"2026".into()) && !absent.contains(&"2025".into()));
-    // a database with every asked year has nothing to add
     let full = (2019..=2026).fold(Mem::new(), |m, y| m.version(y, &format!("{y}-11-01"))).build();
     assert!(satex::queries::compat::absent(&analysis, &full).unwrap().is_empty());
 }
 
-/// A package analyzed alone, as `satex lint -f name` runs it: written to disk, so the run loads it
-/// from a document made for it, with the profile its extension gives.
 fn package(source: &str, name: &str) -> satex::analysis::machine::Analysis {
     let dir = crate::support::scratch_dir(
         crate::support::tmp_root().join(format!("texlive-alone-{name}-{:?}", std::thread::current().id())),
@@ -415,12 +375,10 @@ fn package(source: &str, name: &str) -> satex::analysis::machine::Analysis {
     analysis
 }
 
-/// Every release of `db` settled in full: no unsettled file can hide another definer.
 fn settled(db: Mem) -> Mem {
     [2019, 2022, 2025].into_iter().fold(db, |db, y| db.runs(y, satex::tlver::Runs { settled: 1, ..Default::default() }))
 }
 
-/// `(severity, message)` of each `texlive-name-clash` finding.
 fn clashes(analysis: &satex::analysis::machine::Analysis, db: Option<&Db>) -> Vec<(String, String)> {
     satex::linter::texlive::clashes(analysis, db.map(|d| d as &dyn TlDb))
         .into_iter()
@@ -436,12 +394,6 @@ const AUTHOR: &str = "\\ProvidesPackage{authorpkg}[2026/01/01]\n\
     \\def\\authorpkgonly{}\n\
     \\def\\maketitle{}\n";
 
-/// An author linting a package alone must learn which TeX Live files define the same
-/// names, before a user co-loads them. A `\newcommand` here refuses a name another file made
-/// (error), a file whose definition tests the name refuses ours (error), two blind definitions
-/// silently keep the last (warning), and the database not knowing how the other defines it is said.
-/// A name the package redefines (the kernel's `\maketitle`), one no other file has, and the
-/// package's own file in the database are no clash. Pins: `satex lint -f pkg.sty` said "no findings".
 #[test]
 fn a_package_alone_names_the_other_definers_of_its_names() {
     let test = satex::tlver::Flags::TEST;
@@ -475,9 +427,6 @@ fn a_package_alone_names_the_other_definers_of_its_names() {
     );
 }
 
-/// A finding names a bounded list of other definers, so a name dozens of files share
-/// stays one readable line; the rest is counted, never dropped silently. Without an index of how
-/// often each file is loaded (these files are not installed) the order is by name.
 #[test]
 fn a_clash_names_a_bounded_list_of_definers() {
     let mut db = settled(releases());
@@ -492,8 +441,6 @@ fn a_clash_names_a_bounded_list_of_definers() {
     );
 }
 
-/// No database, or one whose extraction did not settle a release, must never read as
-/// "no clash": the first is one info, the second names the releases a missing file may hide in.
 #[test]
 fn a_missing_or_partial_database_is_said() {
     let analysis = package(AUTHOR, "authorpkg.sty");
@@ -517,8 +464,6 @@ fn a_missing_or_partial_database_is_said() {
     );
 }
 
-/// The rule is for package and class authors; a document defining a name a package
-/// also has is the document's own business (`already-defined` covers a real refusal).
 #[test]
 fn a_document_gets_no_clash_findings() {
     let analysis = Machine::analyze(
@@ -529,10 +474,6 @@ fn a_document_gets_no_clash_findings() {
     assert!(satex::linter::lint(&analysis).iter().all(|r| r["code"] != "texlive-name-clash"));
 }
 
-/// `satex compat -f pkg.sty` lists what the package uses. The document satex makes to
-/// load it alone is none of the author's: its `\usepackage{pkg}` showed as `?` at `<load.alone>:2`
-/// (the author's file is in no database) beside `\documentclass` and `\begin` rows. The package's
-/// own uses stay, at its file.
 #[test]
 fn compat_of_a_package_lists_only_the_packages_uses() {
     let db = releases().name("\\NewDocumentCommand", KERNEL, NameKind::Macro, &[2022, 2025]).build();
@@ -545,8 +486,6 @@ fn compat_of_a_package_lists_only_the_packages_uses() {
     assert_eq!(found, ["`\\NewDocumentCommand` needs TeX Live 2022 (kernel 2022-11-01) or newer: not in 2019"]);
 }
 
-/// A package's command runs only when a document calls it, so `\\IfBlankTF` in its body passed unasked
-/// (the playground's example). A name every release has, and one none has, stay quiet.
 #[test]
 fn a_packages_uncalled_body_is_asked_too() {
     let db = releases()
@@ -560,9 +499,6 @@ fn a_packages_uncalled_body_is_asked_too() {
     assert_eq!(found, ["`\\IfBlankTF` needs TeX Live 2022 (kernel 2022-11-01) or newer: not in 2019"]);
 }
 
-/// `[=name]` rolls back to a release the package declares: LaTeX stops on a name the release's copy
-/// does not declare (`Requested version 'v2.4' for package 'array' is unknown`), and a rollback to a
-/// date only warns. Neither is a date the package must reach (h5: every release was "no").
 #[test]
 fn a_rollback_asks_for_a_declared_release() {
     let db = releases()
@@ -577,8 +513,6 @@ fn a_rollback_asks_for_a_declared_release() {
     assert_eq!(findings(&db, "\\usepackage{array}[=2016-10-06]\n", "x"), Vec::<String>::new());
 }
 
-/// A primitive is its engine's: only the run's engine answers, whatever file of the kernel holds a
-/// copy (h5: `\pdfstrcmp` facts of `xetex` or a `\let` in latex.ltx made a pdfTeX feature "ok").
 #[test]
 fn a_primitive_is_answered_by_the_runs_engine() {
     let db = releases()
@@ -591,8 +525,6 @@ fn a_primitive_is_answered_by_the_runs_engine() {
     );
 }
 
-/// The facts one file gives a name are one answer: a macro in one release and a `\let` copy in another
-/// (h5: `\mathcolor` two kinds, one unsettled) must not fold a settled "no" into "?".
 #[test]
 fn one_files_facts_are_one_answer() {
     let db = releases()
@@ -602,9 +534,6 @@ fn one_files_facts_are_one_answer() {
     assert_eq!(findings(&db, "", "\\section{A}"), ["`\\section` needs TeX Live 2025 or newer: not in 2019, 2022"]);
 }
 
-/// Only control sequences the document's text spells are uses: the letters of a listing that
-/// `listings` makes active and the font names `\selectfont` builds (`\T1/cmr/m/n/10`) are none
-/// (h5: they were rows no release could answer, and font names a false "no").
 #[test]
 fn only_spelled_control_sequences_are_uses() {
     if !crate::support::installed_file_has("listings.sty", "") {
@@ -623,9 +552,6 @@ fn only_spelled_control_sequences_are_uses() {
     assert!(what.iter().any(|w| w == "\\large"), "{what:?}");
 }
 
-/// A key the document gives a command is a requirement like a command: graphicx's `alt` came with
-/// TeX Live 2021, and `\includegraphics[alt=…]` stops older releases with `Package keyval Error`
-/// (h5: no key had a row, so the release said "ok"). The row asks for the macro storing the key.
 #[test]
 fn a_key_the_document_gives_is_a_use() {
     if !crate::support::installed_file_has("graphicx.sty", "") {
@@ -641,9 +567,6 @@ fn a_key_the_document_gives_is_a_use() {
     );
 }
 
-/// The database runs each package without options, so what an option makes a package define or load
-/// is no fact of any release: `xcolor[table]` defined `\rowcolors` itself before colortbl took it over
-/// (h5: TeX Live 2019 to 2021 were a false "no"). An absence through such files is unknown.
 #[test]
 fn an_option_hides_absences_from_the_database() {
     if !crate::support::installed_file_has("colortbl.sty", "") {
@@ -657,9 +580,6 @@ fn an_option_hides_absences_from_the_database() {
     );
 }
 
-/// A command the run leaves undefined is this release's "no", and older releases still answer: pgf
-/// removed `\pgfversiondatetime` in 2022 (h5: undefined uses had no row, so 2019 to 2021 said nothing).
-/// A name no release's read files had stays with the undefined-name rules.
 #[test]
 fn an_undefined_use_asks_the_releases_that_had_it() {
     let db = releases().name("\\oldthing", KERNEL, NameKind::Macro, &[2019]).build();
@@ -670,8 +590,6 @@ fn an_undefined_use_asks_the_releases_that_had_it() {
     assert_eq!(findings(&db, "", "\\neverthing"), Vec::<String>::new());
 }
 
-/// expl3 names are spelled under `\ExplSyntaxOn`, where `_` and `:` are letters: the use's own text
-/// decides, not LaTeX's catcodes (h5: every expl3 command of a document was left out).
 #[test]
 fn expl3_names_are_spelled_uses() {
     let db = releases().name("\\tl_new:N", KERNEL, NameKind::L3, &[2025]).build();
@@ -681,9 +599,6 @@ fn expl3_names_are_spelled_uses() {
     );
 }
 
-/// A key this run's family lacks is named as the family stores its other keys: fancyvrb dropped
-/// `file_ext` for `fileext` in 2022, so `\fvset{file_ext=…}` fails there and after (compat run: every
-/// release said "ok", since only keys the run defined had rows). The release that had it answers.
 #[test]
 fn a_key_the_run_lacks_is_named_as_its_family_stores_keys() {
     if !crate::support::installed_file_has("fancyvrb.sty", "") {
@@ -697,9 +612,6 @@ fn a_key_the_run_lacks_is_named_as_its_family_stores_keys() {
     );
 }
 
-/// An option no release declares with `\DeclareOption` is a key of the package's option family:
-/// geometry's `a4paper` is `\KV@Gm@a4paper`, as biblatex's `pluralothers` is a `blx@opt@pre` key
-/// (compat run: `\usepackage[pluralothers]{biblatex}` said "ok" where TeX Live 2019 stops).
 #[test]
 fn a_load_option_is_a_key_of_the_packages_family() {
     if !crate::support::installed_file_has("geometry.sty", "") {
@@ -717,9 +629,6 @@ fn a_load_option_is_a_key_of_the_packages_family() {
     );
 }
 
-/// A key the run lacks is only a guess at its name, read off a sibling: where no release's file
-/// defines that name, the database knows nothing, so there is no row at all rather than "unknown"
-/// in every release (compat run: xcolor's `usenames`, which `\DeclareOption*` takes, was '?' everywhere).
 #[test]
 fn a_guessed_key_no_release_defines_gives_no_row() {
     if !crate::support::installed_file_has("geometry.sty", "") {
@@ -733,9 +642,6 @@ fn a_guessed_key_no_release_defines_gives_no_row() {
     assert!(findings(&db, "\\usepackage[satexnokey]{geometry}\n", "x").is_empty());
 }
 
-/// A key's value is the macro its code builds from `#1` and tests: pgfplots' `compat` asks
-/// `\pgfkeysifdefined{/pgfplots/compat/general/#1/.@cmd}` and stops on a value its release lacks
-/// (compat run: `compat=1.18` said "ok" for TeX Live 2019, which stops).
 #[test]
 fn a_keys_value_is_the_name_its_code_tests() {
     if !crate::support::installed_file_has("pgfplots.sty", "") {
@@ -753,9 +659,6 @@ fn a_keys_value_is_the_name_its_code_tests() {
     );
 }
 
-/// Options explain an absence only through what they load: the optionless probe of biblatex saw
-/// `\AtNextRefsection` in 2022, so `[backend=bibtex]` leaves 2019's "no" standing (compat run: every
-/// biblatex command of a document with options was "unknown").
 #[test]
 fn an_option_explains_no_absence_its_files_show_without_it() {
     if !crate::support::installed_file_has("geometry.sty", "") {
@@ -769,8 +672,6 @@ fn an_option_explains_no_absence_its_files_show_without_it() {
     );
 }
 
-/// `query compat`'s table over an old release (2000) and the one the run reads, which is returned with it.
-/// `files` are written beside the document.
 fn table(files: &[(&str, &str)], preamble: &str, body: &str) -> (String, Vec<satex::queries::query::Record>) {
     let document = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let directory = crate::support::tmp_root().join("satex-compat-table").join(format!(
@@ -786,7 +687,6 @@ fn table(files: &[(&str, &str)], preamble: &str, body: &str) -> (String, Vec<sat
     std::fs::write(&main, &document).unwrap();
     let analysis = Machine::analyze(&document, Some(&main), &crate::support::config());
     let source = &analysis.format.as_ref().expect("a LaTeX run").source;
-    // the run's column is its tree's year, and by its kernel's date where the tree names none
     let tree = satex::caches::format::tree_name(std::path::Path::new(source));
     let release = || satex::caches::format::release_name(std::path::Path::new(source)).parse().expect("a dated kernel");
     let year: u16 = tree.parse().unwrap_or_else(|_| release());
@@ -807,13 +707,11 @@ fn table(files: &[(&str, &str)], preamble: &str, body: &str) -> (String, Vec<sat
     (ran, records)
 }
 
-/// The cells of the row for `what`: the old release, the run's, and why.
 fn cells(records: &[satex::queries::query::Record], ran: &str, what: &str) -> [String; 3] {
     let row = records.iter().find(|r| r["use"] == what).unwrap_or_else(|| panic!("no row {what}: {records:?}"));
     ["2000", ran, "why"].map(|k| row.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string())
 }
 
-/// A package that raises an error while it loads is there, and does not work: its row and the run's say so.
 #[test]
 fn an_error_of_the_run_is_no_ok() {
     let sty = "\\ProvidesPackage{bad}\n\\PackageError{bad}{Patching failed}{}\n";
@@ -826,7 +724,6 @@ fn an_error_of_the_run_is_no_ok() {
     assert!(why.contains("not run"), "{why}");
 }
 
-/// A loop that never ends is an error, and what comes after it is not known to work.
 #[test]
 fn an_endless_loop_is_no_ok() {
     let (ran, records) = table(&[], "", "\\def\\again{\\again}\n\\again\n\\textbf{x}");
@@ -834,8 +731,6 @@ fn an_endless_loop_is_no_ok() {
     assert_ne!(cells(&records, &ran, "\\textbf")[1], "ok", "{records:?}");
 }
 
-/// A package that stops the run because it needs another engine claims no pdfTeX: not claimed, not an error.
-/// What the run never reached is no `ok`: the run's row says so.
 #[test]
 fn an_engine_the_package_never_claimed_is_no_fault() {
     let sty = "\\ProvidesPackage{uni}\n\\RequirePackage{iftex}\n\\RequireLuaTeX\n";
@@ -844,7 +739,6 @@ fn an_engine_the_package_never_claimed_is_no_fault() {
     assert_ne!(cells(&records, &ran, "\\usepackage{uni}")[1], "error", "{records:?}");
 }
 
-/// A release older than the LaTeX date the document requires is not claimed.
 #[test]
 fn a_release_older_than_the_required_date_is_not_claimed() {
     let preamble = "\\NeedsTeXFormat{LaTeX2e}[2010/01/01]\n\\NewDocumentCommand\\hi{m}{#1}\n";
@@ -854,7 +748,6 @@ fn a_release_older_than_the_required_date_is_not_claimed() {
     assert_eq!(cells(&records, &ran, "\\NewDocumentCommand")[..2], ["no", "ok"], "{records:?}");
 }
 
-/// An unknown cell says why, and the control space, which is TeX's own, is no row.
 #[test]
 fn an_unknown_cell_says_why() {
     let (ran, records) = table(&[], "", "\\textbf{a\\ b}");
@@ -865,8 +758,7 @@ fn an_unknown_cell_says_why() {
     assert!(text.contains("why") && text.contains("release not probed for latex.ltx"), "{text}");
 }
 
-/// An option or an optional argument the database cannot vouch for is no `ok`: ltcmd's `\\x code` marks a
-/// command an older release defined another way.
+/// ltcmd's `\x code` marks a command an older release defined another way.
 #[test]
 fn an_argument_the_database_cannot_vouch_for_is_unknown() {
     let sty = "\\ProvidesPackage{opt}\n\\DeclareOption*{}\n\\ProcessOptions\n\\NewDocumentCommand\\mine{om}{}\n";
@@ -874,7 +766,6 @@ fn an_argument_the_database_cannot_vouch_for_is_unknown() {
     assert_eq!(cells(&records, &ran, "\\usepackage[fancy]{opt}")[0], "?", "{records:?}");
 }
 
-/// `\\counterwithin[\\roman]` where an older kernel had the name only: its optional argument is not verified.
 #[test]
 fn an_optional_argument_an_older_command_may_lack_is_unknown() {
     let (ran, records) = table(&[], "", "\\counterwithin[\\roman]{footnote}{section}");
@@ -883,7 +774,6 @@ fn an_optional_argument_an_older_command_may_lack_is_unknown() {
     assert_eq!(cells(&records, &ran, "\\counterwithin")[..2], ["ok", "ok"], "{records:?}");
 }
 
-/// A file a release ships with no name recorded for it was run to no effect there: its names are not missing.
 #[test]
 fn a_file_recorded_with_no_name_makes_nothing_absent() {
     if !crate::support::installed_file_has("aliascnt.sty", "") {
@@ -896,8 +786,7 @@ fn a_file_recorded_with_no_name_makes_nothing_absent() {
     assert_eq!(findings(&db, "\\usepackage{aliascnt}\n", "\\newaliascnt{a}{page}"), Vec::<String>::new());
 }
 
-/// `\usepackage[T1]{fontenc}` compiles, though no release declares `T1` (`\DeclareOption*` takes it): the release the
-/// run stands for is `ok`, the others stay unknown.
+/// No release declares `T1`, but `\DeclareOption*` takes it.
 #[test]
 fn an_undeclared_option_the_run_took_is_ok_there() {
     if !crate::support::installed_file_has("fontenc.sty", "") {

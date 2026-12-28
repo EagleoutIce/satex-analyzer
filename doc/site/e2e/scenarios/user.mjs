@@ -13,7 +13,6 @@ See \autoref{sec:intro} for motivation and \autoref{sec:method} for
 the method.
 \end{document}
 `;
-// The caret and the selection moved by keys (hunt 2026-12-20): a key goes where a click would put the caret, but never acts.
 const KEYS = `\\documentclass{article}
 \\newcommand{\\model}{TinyNet}
 \\begin{document}
@@ -29,7 +28,6 @@ ${Array.from({ length: 9 }, (_, i) => `Paragraph ${i} talks about stones and riv
 \\end{document}
 `;
 const shift = (key, n = 1) => Array.from({ length: n }, () => ({ chord: key, mods: 8 })), K = { kind: 'user', pdf: true, source: KEYS, word: { word: 'cobalt' } };
-// User journeys (kinds/user.mjs): bugs a person hits in the first minutes, each reduced to its few actions.
 const PAPER = String.raw`\documentclass{article}
 \usepackage{amsmath}
 \title{A Short Note}
@@ -47,7 +45,6 @@ Some plain words to make bold later.
 \end{thebibliography}
 \end{document}
 `;
-// the PDF bar's Insert menu, opened by a click, and one of its rows by its group and label
 const INSERT = { click: { sel: '#play-pdf .ins-open' } };
 const GROUP = { 'Inline math': 'Math', 'Display math': 'Math', Aligned: 'Math', Equation: 'Math', 'Aligned equations': 'Math', 'Figure with a drawing': 'Floats',
   Table: 'Floats', 'Bulleted list': 'Lists', 'Numbered list': 'Lists', 'Section heading': 'Structure', Footnote: 'Structure', Citation: 'References',
@@ -55,12 +52,9 @@ const GROUP = { 'Inline math': 'Math', 'Display math': 'Math', Aligned: 'Math', 
 const row = (label) => ({ menu: [GROUP[label], label] });
 const TINY = '\\documentclass{article}\n\\begin{document}\nHi there.\n\\end{document}\n';
 
-/** A title written in the preamble, a heading, two paragraphs: the document's first and last place are in other rows than its text's. */
 const ENDS = '\\documentclass{article}\n\\title{Ttone Tttwo}\n\\author{Aaone Aatwo}\n\\date{}\n\\begin{document}\n\\maketitle\n\\section{Heading words}\nAlpha beta gamma words.\n\nSecond paragraph\n\\end{document}\n';
-/** The reported title page: an empty `\\textbf{}` in the author, which no page word stands for. */
 const AUTHOR = '\\documentclass{article}\n\\title{Reading Words}\n\\author{A.\\textbf{} Student}\n\\date{}\n\\begin{document}\n\\maketitle\nSome words here.\n\\end{document}\n';
 const PAGE = { kind: 'user', pdf: true, settle: true, word: { word: 'words' } };
-/** 30 short pages, a word of its own on each (`zebra17` on page 17). */
 const LONG = `\\documentclass{article}\n\\begin{document}\n${Array.from({ length: 30 }, (_, i) => `This opens part ${i + 1} of the text.\n\nHere stands zebra${i + 1} among words.\n\\newpage`).join('\n')}\n\\end{document}\n`;
 export default [
   { kind: 'user', name: 'u-root-from-scratch', do: [{ editor: '' , before: true }, { chord: 'a' }, { key: 'Backspace' }, { settle: true }, { paste: TINY }, { settle: true }],
@@ -75,7 +69,6 @@ export default [
       { do: { press: { sel: 'dialog.sd-dialog[open] .sd-ins', title: 'column at the end' } } }, { do: { press: { sel: 'dialog.sd-dialog[open] footer .sd-primary' } } }, { wait: 1000 }],
     expect: [{ has: /\\begin\{tabular\}\{lll\}\n\s*Item & Cost/ }],
     steps: 'a paper, built; click after "numbers." in the PDF, Insert ▸ Table; type Item, Tab, Cost in the grid; click + (a column at the end): NotFoundError replaceChildren … moved in a blur event handler' },
-  // G9 (hunt 2026-12-21): Escape is back one level, never a discard unasked
   { kind: 'user', name: 'u-table-escape-keeps-edits', pdf: true, source: PAPER, word: { word: 'numbers.' },
     do: [{ pdf: 'numbers.' }, INSERT, { wait: 300 }, row('Table'), { wait: 2500 }, { type: 'Item' }, { key: 'Tab' }, { wait: 300 },
       { key: 'Escape' }, { wait: 300 }, { js: "(window.g9 = String(!!document.querySelector('dialog.sd-dialog[open] .sd-discard')))" },
@@ -116,17 +109,12 @@ export default [
     do: [{ pdf: 'see', at: 'start' }, { key: 'Backspace' }, { key: 'Backspace' }, { key: 'Backspace' }, { wait: 1200 }],
     expect: [{ built: true }, { caretSync: true }],
     steps: 'a paper, built, PDF Type mode; click before "see" (after `Section~\\ref{sec:intro}, `) and press Backspace three times (the space, the comma, then into the \\ref output): the source must still build, the carets agree' },
-  // completion as a person types it in the editor (user 2026-11-21): `\\usepa` Enter writes the braces with the caret
-  // in them, as `\\textbf` gets its own; `\\textb` lists what the document loads first (`\\textbf`), never a name only an
-  // unloaded package (drm) defines
   { kind: 'user', name: 'u-usepackage-braces', source: PAPER, do: [{ text: PAPER }, { wait: 400 }, { editor: 'numbers.' }, { type: ' \\usepa' }, { wait: 1200 }, { key: 'Enter' }, { type: 'xcolor' }, { wait: 600 }],
     expect: [{ has: /numbers\. \\usepackage\{xcolor\}/ }],
     steps: 'a paper; after "numbers." type \\usepa, Enter, xcolor (as userrun j5: the text set anew, a run going): \\usepackage{xcolor} (it wrote \\usepackage without braces)' },
   { kind: 'user', name: 'u-textb-first', source: PAPER, do: [{ text: PAPER }, { wait: 400 }, { editor: 'numbers.' }, { type: ' \\textb' }, { wait: 1200 }],
     expect: [{ first: { sel: '.cm-tooltip-autocomplete li .cm-completionLabel' }, want: 'textbf' }],
     steps: 'a paper; after "numbers." type \\textb: the list starts with textbf (it started with drm\'s textb)' },
-  // user 2026-11-22: a `\\` typed on the page first listed useless names, `\\textbf` only ~1200 ms later (the server's
-  // answer): the first list the page shows is the one it keeps, its first item where the server puts it
   { kind: 'user', name: 'u-pdf-backslash-first', pdf: true, source: PAPER, word: { word: 'numbers.' },
     do: [{ pdf: 'numbers.' }, { type: ' \\' }, { watch: { sel: '.type-complete li code' }, ms: 2500 }],
     expect: [{ firstSeen: '\\section*[⟨options⟩]{⟨key⟩}' }],
@@ -135,7 +123,6 @@ export default [
     do: [{ pdf: 'world!' }, { key: 'Enter' }, { type: '\\' }, { watch: { sel: '.type-complete li code' }, ms: 6000 }],
     expect: [{ firstSeen: '\\greet{⟨arg⟩}' }],
     steps: 'hello.tex, built, PDF Type mode; click after "world!", Enter (a new paragraph, a run starts), `\\`: the list opens with \\textbf first and keeps it (user screenshot 2026-11-22)' },
-  // testers a3 and d11 2026-12-20: keys that did nothing or went to the wrong place on the pages
   { kind: 'user', name: 'u-pdf-backspace-group', pdf: true, settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n', word: { word: 'words' },
     do: [{ pdf: 'words' }, { type: ' \\textbf{xy}', delay: 90 }, { wait: 400 }, ...Array.from({ length: 4 }, () => ({ key: 'Backspace' }))],
     expect: [{ has: /Some plain words stand here alone\./ }],
@@ -157,8 +144,6 @@ export default [
     do: [{ pdf: 'Fftwo', at: 'mid' }, { chord: 'Home', mods: 0 }, { type: 'Q' }, { pdf: 'mmmtwo', at: 'mid' }, { chord: 'ArrowUp', mods: 0 }, { type: 'Z' }, { pdf: 'Fftwo', at: 'mid' }, { chord: 'ArrowDown', mods: 0 }, { type: 'K' }],
     expect: [{ has: /\{Q/ }, { has: /\{[^}]*Z[^}]*\}\nmmm/ }, { has: /\n[^\n{]*K[^\n]*\n\nfinally/ }],
     steps: 'a slide: Home in its title, Up from the first row of text, Down from the title: each on the row the page shows there (the title was taken for a running head)' })),
-  // tester b8 2026-12-20: a click on a late page of a long document placed no caret. Its page is drawn as it scrolls in: the
-  // image replaced between press and release took the browser's click with it, and the keys went nowhere
   { kind: 'user', name: 'u-pdf-long-late-click', pdf: true, source: LONG, settle: true, word: { word: 'zebra1' },
     do: [{ pdf: 'zebra28', page: 28 }, { type: ' quokka' }, { pdf: 'zebra14', page: 14 }, { type: ' wombat' }],
     expect: [{ has: /zebra28 quokka/ }, { has: /zebra14 wombat/ }],
@@ -171,8 +156,6 @@ export default [
     do: [{ pdf: 'world!' }, { key: 'Enter' }, { type: '\\t', delay: 120 }, { watch: { sel: '.type-complete li code' }, ms: 4000 }],
     expect: [{ firstSeen: /^\\textbf\{/ }],
     steps: 'hello.tex, built, PDF Type mode; click after "world!", Enter, `\\t` at a hand\'s pace: \\textbf first from the list\'s first draw' },
-  // user 2026-11-22: the page's hover is flaky while builds land. A guard (not reproduced red here; the pages' own swap
-  // on landing is typeswap's): under the resting pointer the same tint after a landing, its note open throughout
   { kind: 'user', name: 'u-pdf-hover-stays', pdf: true, source: '\\documentclass{article}\n\\newcommand{\\greet}[1]{Hello, #1!}\n\\begin{document}\nSo \\greet{world} and more words here.\n\\end{document}\n', word: { word: 'world!' },
     do: [{ hover: { sel: '#play-pdf .pdf-orig-macro' } }, { wait: 900 },
       { js: `(() => { const el = document.querySelector('#play-pdf .pdf-orig-macro'), r = el.getBoundingClientRect(), n = self.satexTip.note.el;
@@ -186,37 +169,29 @@ export default [
   ...['TikZ picture', 'Figure with a drawing'].map((r) => ({ kind: 'user', name: `m-lat-${r.length}`, pdf: true, source: PAPER, word: { word: 'numbers.' },
     do: [{ pdf: 'numbers.' }, INSERT, { wait: 300 }, { js: `(() => { const b = satexHealth().text, t0 = performance.now(); self.__lat = { w: -1, p: -1 }; const id = setInterval(() => { const t = satexHealth().text; if (t !== b && self.__lat.w < 0) self.__lat.w = Math.round(performance.now() - t0); if (/usepackage\\{tikz\\}/.test(t)) { self.__lat.p = Math.round(performance.now() - t0); clearInterval(id); } }, 10); return 1; })()` }, row(r), { wait: 15000 }, { js: 'JSON.stringify(self.__lat)' }],
     expect: [{ js: /^NEVER$/ }] })),
-  // every row of the PDF bar's Insert menu at a caret in prose: what it writes must build (packages loaded with it)
   ...['Inline math', 'Display math', 'Aligned', 'Figure with a drawing', 'Bulleted list', 'Numbered list', 'Equation', 'Aligned equations', 'Section heading', 'Footnote', 'Citation', 'Reference', 'TikZ picture', 'Forest tree'].map((label) => ({ entry: row(label), label })).map(({ entry, label: row }) => ({
     kind: 'user', name: `u-insert-${row.toLowerCase().replace(/\W+/g, '-')}`, pdf: true, source: PAPER, word: { word: 'numbers.' },
     do: [{ pdf: 'numbers.' }, INSERT, { wait: 300 }, entry, { wait: 2500 }, { do: { close: 'dialog[open]' } }, { wait: 500 }],
     expect: [{ changed: true }, { built: true }],
     steps: `a paper, built, PDF Type mode; click after "numbers.", the PDF bar's Insert, ${GROUP[row]} ▸ ${row}, close what opens: it wrote, and the document builds with pdfTeX` })),
-  // ui2's finding (shots/u-insert-aligned-written.png): right after Insert ▸ Aligned the echo drew "numbers. align*"
-  // over the row: an environment's name is a key, never set; a block begun in the typed text is no text of the row
   { kind: 'user', name: 'u-insert-aligned-echo', pdf: true, source: PAPER, word: { word: 'numbers.' },
     do: [{ pdf: 'numbers.' }, INSERT, { wait: 300 }, row('Aligned'), { wait: 700 }, { shot: 'echo' }],
     expect: [{ changed: true }, { echoNot: /align/ }],
     steps: 'a paper, built, PDF Type mode; click after "numbers.", Insert, Math ▸ Aligned: no echo spells "align*" before the build lands' },
-  // a color over a word inside \textit from the page's menu: xcolor loaded, the word wrapped, the build clean (user 2026-11-22)
   { kind: 'user', name: 'u-pdf-color-in-textit', pdf: true, source: '\\documentclass{article}\n\\begin{document}\n\\textit{In the end everything we} do has its benefits.\n\\end{document}\n', word: { word: 'everything' },
     do: [{ select: 'end' }, { click: { word: 'end' }, right: true }, { wait: 300 }, { menu: ['Color', 'olive'] }, { wait: 1500 }, { build: true }],
     expect: [{ has: /\\usepackage\{xcolor\}/ }, { has: /\\textit\{In the \\textcolor\{olive\}\{end\} everything we\}/ }, { built: true }],
     steps: 'a line in \\textit, built, PDF Type mode; drag over "end", right-click, Color ▸ olive: xcolor loaded, \\textcolor{olive}{end} inside \\textit, builds' },
-  // Ctrl+M on the page: an inline formula begun at the caret, x typed in it, Right leaves it, y typed after (user 2026-11-22)
   { kind: 'user', name: 'u-pdf-ctrl-m-then-right', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words here.\n\\end{document}\n', word: { word: 'plain' },
     do: [{ pdf: 'plain', at: 'end' }, { chord: 'm' }, { wait: 600 }, { type: 'x' }, { wait: 600 }, { key: 'ArrowRight' }, { type: 'y' }, { wait: 800 }],
     expect: [{ has: /plain\\\(x\\\)y words/ }],
     steps: 'click after "plain", Ctrl+M, type x, Right, type y: plain\\(x\\)y' },
-  // Ctrl+Right and Ctrl+Left step by words as an editor does: word ends and starts, across the line, over \textbf{ and a key (user 2026-11-22)
   ...[['right', [{ pdf: 'plain', at: 'end' }, ...Array(3).fill({ key: 'Ctrl+ArrowRight' })], /Next \\textbf\{boldX\} see/],
     ['left', [{ pdf: 'once', at: 'start' }, ...Array(2).fill({ key: 'Ctrl+ArrowLeft' })], /\\textbf\{Xbold\} see/]].map(([dir, keys, want]) => ({
     kind: 'user', name: `u-pdf-ctrl-${dir}-words`, pdf: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words.\nNext \\textbf{bold} see \\ref{sec:a} once more.\n\\end{document}\n', word: { word: 'plain' },
     do: [...keys, { wait: 300 }, { type: 'X' }, { wait: 800 }], expect: [{ has: want }, { caretSync: true }],
     steps: dir === 'right' ? 'click after "plain", Ctrl+Right three times (words, Next, bold), type X: \\textbf{boldX} (was: three characters on)'
       : 'click before "once", Ctrl+Left twice (over the key to see, then bold), type X: \\textbf{Xbold}' })),
-  // a finding marked on the page offers its fix: on hover in its card, on right-click in the menu; one click applies it, the
-  // finding goes (user 2026-11-22, Screenshot_20261122_173544: the menu had only Work on / Insert / Show in source)
   ...[['hover', [{ hover: { sel: '.pdf-finding[data-f]' } }, { until: { sel: '.tip-card button.apply', visible: true }, ms: 5000 }, { shot: 'card' }, { click: { sel: '.tip-card button.apply' } }]],
     ['menu', [{ click: { sel: '.pdf-finding[data-f]' }, right: true }, { until: { sel: '.pa-menu [role=menuitem]', starts: 'Fix:' }, ms: 5000 }, { shot: 'menu' }, { click: { sel: '.pa-menu [role=menuitem]', starts: 'Fix:' } }]]].map(([how, steps]) => ({
     kind: 'user', name: `u-pdf-finding-fix-${how}`, pdf: true, settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome people find... it weird.\n\\end{document}\n', word: { word: 'weird.' },
@@ -224,16 +199,12 @@ export default [
       { until: { sel: '.pdf-finding[data-f]' }, ms: 30000 }, ...steps, { wait: 500 }, { settle: true }, { until: { none: { sel: '.pdf-finding[data-f]' } }, ms: 30000 }],
     expect: [{ has: /find\\dots/ }, { noFinding: /ellipsis/ }],
     steps: `"find..." with the findings layer on; ${how === 'hover' ? 'hover its mark: the card offers the fix' : 'right-click its mark: the menu lists "Fix: …"'}; one click: \\dots written, the mark and the finding gone (was: no fix on the page)` })),
-  // a footnote in Type mode (user 2026-11-22 18:54): Enter at its end is a paragraph inside the note (LaTeX reads its
-  // argument \long), and a click below the note puts the caret at the note's end; both kept "Generally" out of the body
   ...[['enter', [{ pdf: 'chicken!!', at: 'end' }, { key: 'Enter' }], /\\footnote\{Foobar chicken!!\n\nGenerally\}/],
     ['below', [{ click: { word: 'chicken!!', dy: 14, scroll: true } }, { wait: 400 }, { type: ' ' }], /\\footnote\{Foobar chicken!! Generally\}/]].map(([how, steps, want]) => ({
     kind: 'user', name: `u-pdf-footnote-${how}`, pdf: true, settle: true, source: '\\documentclass{article}\n\\begin{document}\nThere is merit to this, you know?\\footnote{Foobar chicken!!}\n\n\\end{document}\n', word: { word: 'chicken!!' },
     do: [...steps, { type: 'Generally' }, { wait: 800 }, { build: true }], expect: [{ has: want }, { built: true }],
     steps: how === 'enter' ? 'click the end of "chicken!!" in the footnote, Enter, type Generally: a paragraph inside \\footnote{…}, the build clean (was: a body paragraph after the note)'
       : 'click the empty page below the footnote, type " Generally": the note\'s end (was: a body paragraph after \\footnote{…})' })),
-  // inline math in Type mode (user 2026-11-22 20:37): Left after `^{}` goes into the empty slot; Enter at the formula's
-  // end steps out past its closer, never a line break inside the formula
   { kind: 'user', name: 'u-pdf-math-slot-left', pdf: true, settle: true, source: '\\documentclass{article}\n\\begin{document}\nIn the magical mist of the future.\n\\end{document}\n', word: { word: 'future.' },
     do: [{ pdf: 'future.', at: 'end' }, { type: ' ' }, { chord: 'm' }, { wait: 600 }, { type: '\\sum_{42}^{}' }, { wait: 600 }, { key: 'ArrowLeft' }, { type: 'n' }, { wait: 800 }],
     expect: [{ has: /\\sum_\{42\}\^\{n\}/ }],
@@ -242,8 +213,6 @@ export default [
     do: [{ pdf: 'future.', at: 'end' }, { type: ' ' }, { chord: 'm' }, { wait: 600 }, { type: 'a+b' }, { key: 'ArrowLeft' }, { key: 'Enter' }, { wait: 400 }, { key: 'ArrowRight' }, { key: 'Enter' }, { type: ' y' }, { wait: 800 }],
     expect: [{ has: /future\. \\\(a\+b\\\) y/ }, { not: /\\\([^)]*\n/ }],
     steps: 'click after "future.", Ctrl+M, type a+b, Left, Enter (inside: nothing), Right, Enter (at the end: out past \\)), " y": the formula on one line (was: a line break inside it)' },
-  // the PDF's reference picker (user 2026-11-22 20:40): a click on the plain word after a reference is a caret, never the
-  // picker; the picker's rows say what each label is and where (the run's aux: kind, number, section, page)
   ...[['plain-word', [{ pdf: 'motivation', at: 'end' }, { wait: 500 }, { until: { none: { sel: '.ref-pick' } }, ms: 1000 }, { type: 'X' }, { wait: 600 }], [{ has: /for motivationX and/ }]],
     ['where', [{ hover: { word: 'section', scroll: true } }, { wait: 400 }, { click: { sel: '.pdf-refpick' } }, { until: { sel: '.ref-pick li', text: 'Section 1 · Introduction · p. 1' }, ms: 8000 }, { shot: 'picker' }], [{ not: /X/ }]]].map(([how, steps, expect]) => ({
     kind: 'user', name: `u-pdf-ref-${how}`, pdf: true, settle: true, source: REFS, word: { word: 'motivation' }, do: [{ build: true }, ...steps], expect,
@@ -261,28 +230,20 @@ export default [
     do: [{ settle: true }, { build: true }],
     expect: [{ buildErrorsCovered: true }],
     steps: 'hello.tex as an empty equation and align* with a blank line inside (what Insert ▸ Equation / Aligned write); Compile: pdfTeX stops with Missing $ inserted / Paragraph ended before \\align* was complete, Findings must have them' },
-  // a finding on a macro's argument (user 2026-11-25): its page mark covers the colored word, never the whole line (the
-  // argument's letters are set where reading stood after it, so their sites missed the finding's range)
   { kind: 'user', name: 'u-pdf-finding-mark-word', pdf: true, settle: true, source: '\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\nDas ist {\\scriptsize einfach} \\textcolor{brown}{\\textbf{toooll}} finde ich so gut wie es ist.\n\\end{document}\n', word: { word: 'toooll' },
     do: [{ js: `(() => { const i = document.querySelector('#pdf-layer-list input[data-layer=findings]'); if (i && !i.checked) i.click(); return !!i; })()` }, { settle: true }, { wait: 1500 },
       { hover: { word: 'toooll' } }, { wait: 900 }, { shot: 'card' },
       { js: `JSON.stringify({ m: [...document.querySelectorAll('.pdf-finding')].map((e) => Math.round(e.getBoundingClientRect().width)), pills: [...document.querySelectorAll('.hover-tools button')].map((b) => b.textContent) })` }],
     expect: [{ js: /"m":\[\d{1,2}\].*"pills":\["Ignore here","Ignore in project","Explain rule"\]/ }],
     steps: 'a line with \\textcolor{brown}{\\textbf{toooll}}, the findings layer on; the low-contrast mark is one box as wide as "toooll" (was: the whole line), its card has the short pills Ignore here / Ignore rule' },
-  // the echo in a font switch the build has no word of yet (user 2026-11-25): Ctrl+B then letters echo bold at once,
-  // as the build sets them (was: regular until the build, then bold)
   ...[['bold', 'b', /bold|700/], ['italic', 'i', /italic/]].map(([how, key, want]) => ({
     kind: 'user', name: `u-pdf-echo-${how}-new`, pdf: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n', word: { word: 'words' },
-    // (each frame's fonts kept while typing: the build may land, and the echo go, within the time one look takes)
     do: [{ pdf: 'words', at: 'end' }, { type: ' ' }, { chord: key },
       { js: `(() => { const F = self.__fonts = { on: true, seen: new Set() }, look = () => { for (const c of document.querySelectorAll('#play-pdf .pdf-echo')) for (const q of c.__texts ?? []) if (/[Qq]uok|okka/.test(q.t)) F.seen.add(q.font); if (F.on) requestAnimationFrame(look); }; look(); return 'recording'; })()` },
       { type: 'Quokka', delay: 40 }, { wait: 60 },
       { js: `(() => { const F = self.__fonts, all = [...F.seen]; F.on = false; return JSON.stringify({ drawn: all.length > 0, other: all.filter((f) => !${want}.test(f)) }); })()` }],
     expect: [{ js: /^\{"drawn":true,"other":\[\]\}$/ }, { has: new RegExp(`words \\\\text${key === 'b' ? 'bf' : 'it'}\\{Quokka\\}`) }],
     steps: `a document without ${how} text, built, PDF Type mode; click after "words", space, Ctrl+${key.toUpperCase()}, type Quokka: the echo of Quokka is ${how} before the build lands (was: regular, then ${how} once built)` })),
-  // the selection menu's font picker (user 2026-11-25): the family dropdown shows each family's sample, Custom… lists
-  // the fonts this engine can set with TeX's samples; in math Font ▸ lists the alphabets with the selection set in each;
-  // a word in math comes back as text (\mbox without amsmath)
   { kind: 'user', name: 'u-bar-family-samples', settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n',
     do: [{ do: { select: { from: 'plain', to: 'plain' } } }, { wait: 300 }, { right: 'plain', k: 2 }, { row: { sel: '.pa-bar .pa-dd', starts: 'Roman' }, click: true }, { shot: 'family' },
       { js: `JSON.stringify([document.getElementById('play-ctx').hidden, ...[...document.querySelectorAll('.pa-drop button')].map((b) => [b.querySelector('span')?.textContent, b.querySelector('.pa-sample')?.textContent ?? null])])` }],
@@ -294,14 +255,11 @@ export default [
       { js: `JSON.stringify([...document.querySelectorAll('.pa-suggest button')].map((b) => [b.querySelector('span')?.textContent, b.querySelector('small')?.textContent, !!b.querySelector('.pa-sample img')]))` }],
     expect: [{ js: /"EB Garamond","main font · \\\\usepackage\{ebgaramond\}",true/ }],
     steps: 'select "plain", right-click, family dropdown, Custom…, type "gara": EB Garamond is suggested with what it writes and TeX\'s sample where the dropdown shows its samples (was: a bare text box; then the sample a small icon before the name)' },
-  // one look for every font row (user 2026-11-28): the menu's Font ▸ shows each family's sample as the bar's dropdown does
   { kind: 'user', name: 'u-menu-family-samples', settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n',
     do: [{ do: { select: { from: 'plain', to: 'plain' } } }, { wait: 300 }, { right: 'plain', k: 2 }, { row: { sel: '#play-ctx li', starts: 'Font' } }, { shot: 'menu-family' },
       { js: `JSON.stringify([...document.querySelectorAll('#play-ctx .pa-sample')].map((e) => e.textContent))` }],
     expect: [{ js: /\["plain","𝗉𝗅𝖺𝗂𝗇","𝚙𝚕𝚊𝚒𝚗"\]/ }],
     steps: 'select "plain", right-click, Font ▸: Roman, Sans serif and Typewriter each show "plain" in its face, as the format bar\'s Family dropdown does (was: names only)' },
-  // the Explain panel follows the caret, not the mouse's way to it (user 2026-11-27): the caret on \documentclass, the
-  // mouse across plain text to the Explain tab: the card stays bright
   { kind: 'user', name: 'u-explain-stays', settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n',
     do: [{ do: { select: { from: 'documentclass', to: 'documentclass' } } }, { wait: 900 }, { row: { sel: '#play-editor .cm-line', starts: 'Some' } },
       { row: { sel: '.side-tabs [data-panel=play-explain]', starts: '' }, click: true }, { wait: 900 }, { shot: 'explain' },
@@ -314,8 +272,6 @@ export default [
       { row: { sel: '#play-ctx li', starts: 'Blackboard' }, click: true }],
     expect: [{ js: /\["Ry","𝑅𝑦","𝐑𝐲","𝖱𝗒","𝚁𝚢","ℛ𝓎","ℝ𝕪","ℜ𝔶"\]/ }, { has: /\\usepackage\{amssymb\}/ }, { has: /\$x \+ \\mathbb\{Ry\}\$/ }],
     steps: 'select "Ry" in $x + Ry$, right-click, Font ▸: the eight math alphabets, each showing Ry set in it; Blackboard bold writes \\mathbb{Ry} and loads amssymb' },
-  // another math font from the selection's Font ▸ (user 2026-11-25): Custom… lists the installation's math fonts (packages
-  // declaring the math symbol fonts), each with TeX's sample of big operators; choosing one loads its package
   { kind: 'user', name: 'u-math-font-custom', settle: true, source: '\\documentclass{article}\n\\begin{document}\nLet $x + Ry$ hold.\n\\end{document}\n',
     do: [{ do: { select: { from: 'Ry', to: 'Ry' } } }, { wait: 300 }, { right: 'Ry', k: 1 }, { row: { sel: '#play-ctx li', starts: 'Font' } },
       { row: { sel: '#play-ctx li', starts: 'Custom' }, click: true }, { until: { sel: '.pa-suggest button' }, ms: 60000 }, { type: 'newtx' }, { wait: 300 }, { shot: 'fonts' },
@@ -333,7 +289,6 @@ export default [
       { js: `(() => { const t = [...document.querySelectorAll('.pa-root .pa-bar .pa-tog:not(.pa-col)')], x = t.map((b) => b.getBoundingClientRect().left); return t.map((b) => b.textContent).join('') + ' step ' + Math.max(...x.slice(1).map((v, i) => Math.round(v - x[i]))); })()` }],
     expect: [{ js: /^BIET step (1\d|2[0-4])$/ }],
     steps: 'select "plain" on the page, right-click: the bar has B I E T side by side (E: \\emph) and the dropdowns (was: B I T far apart, no E)' },
-  // user 2026-12-04: playground shortcuts (`playground.shortcuts`) toggle their command around the selection
   { kind: 'user', name: 'u-key-bold', source: '\\documentclass{article}\n\\begin{document}\nAn example here.\n\\end{document}\n',
     do: [{ editor: 'An', before: true }, { chord: 'ArrowRight', mods: 8 }, { chord: 'ArrowRight', mods: 8 }, { chord: 'b' }, { wait: 300 }],
     expect: [{ has: /\\textbf\{An\} example here/ }],
@@ -342,32 +297,26 @@ export default [
     do: [{ editor: 'An ' }, ...Array(7).fill({ chord: 'ArrowRight', mods: 8 }), { chord: 'b' }, { wait: 300 }],
     expect: [{ has: /\\textbf\{An \}example here/ }],
     steps: 'a bold call; select its "example", Ctrl+B: the bold taken off the selection only (was: wrapped once more)' },
-  // user 2026-12-04: a line typed in the editor after a command's output shows on the page before the build
   { kind: 'user', name: 'u-editor-echo-after-command', pdf: true, source: '\\documentclass{article}\n\\newcommand{\\greet}[1]{Hello, #1!}\n\\begin{document}\nSo \\greet{world}\nmore words here.\n\\end{document}\n', word: { word: 'world!' },
     do: [{ editor: 'more', before: true }, { type: 'Quokka ' }, { until: { echoed: 'Quokka' }, ms: 1500 }],
     steps: 'a line ending in \\greet{world}, built; click before "more" on the next line, type "Quokka ": the word on the page at once (was: no echo, no word before it on the page)' },
-  // user 2026-12-04: an image cropped on the page writes trim and clip, its width shrunk with the cut
   { kind: 'user', name: 'u-crop-image', pdf: true, source: FIGURE, word: { word: 'example' },
     do: [{ hover: { word: 'Figure', dy: -50 } }, { click: { sel: '#pdf-body .pdf-crop-btn' } }, { until: { sel: '#pdf-body .pdf-crop-on' }, ms: 3000 },
       { drag: [{ sel: '#pdf-body .pdf-crop-h[data-d="e"]' }, { sel: '#pdf-body .pdf-crop-h[data-d="e"]', dx: -60 }] }, { key: 'Enter' }, { until: { srcMatch: 'clip' }, ms: 8000 }, { build: true }],
     expect: [{ has: /trim=\{?0 0 [1-9][\d.]* 0\}?/ }, { has: /\bclip\b/ }, { has: /width=0\.[1-5]\d*\\linewidth/ }, { built: true }],
     steps: 'a figure, built; hover the image, Crop, drag its right handle left, Enter: trim=0 0 R 0, clip, a smaller width, and it builds' },
-  // user 2026-12-04: the playground loaded again keeps the pages' place
   { kind: 'user', name: 'u-pdf-place-reload', pdf: true, source: `\\documentclass{article}\n\\begin{document}\n${'Words to fill the pages. '.repeat(500)}\n\\end{document}\n`, word: { word: 'Words' },
     do: [{ wheel: { word: 'Words' }, dy: 600 }, { until: { scrolled: { sel: '#pdf-body .pdf-pages', min: 200 } }, ms: 3000 }, { wait: 800 }, { reload: true }, { settle: true },
       { until: { scrolled: { sel: '#pdf-body .pdf-pages', min: 200 } }, ms: 1000 }],
     steps: 'three pages, built; wheel down, load the playground again, its first check done: the pages scrolled as they were (was: put back, then to the editor\'s cursor at the top)' },
-  // user 2026-12-04: a click on a reference opens its keys with the one it names first and chosen
   { kind: 'user', name: 'u-ref-current-first', pdf: true, source: REFS, word: { word: 'method.' },
     do: [{ settle: true }, { hover: { word: 'section', nth: 1 } }, { click: { sel: '#pdf-body .pdf-refpick' } },
       { until: { sel: '.ref-pick li[role=option]:first-of-type.ref-now[aria-selected=true]' }, ms: 15000 }, { key: 'Escape' }],
     steps: 'two \\autoref, built; click the second one\'s number: sec:method first in the key list and chosen (was: the first key alphabetically chosen)' },
-  // user 2026-12-04: \usepackage taken from the list writes its braces, by Enter and by Tab
   ...['Enter', 'Tab'].map((key) => ({ kind: 'user', name: `u-usepackage-${key.toLowerCase()}`, source: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n',
     do: [{ editor: '\\begin{document}', before: true }, { key: 'Enter' }, { key: 'ArrowUp' }, { type: '\\usep' }, { until: { sel: '.cm-tooltip-autocomplete li' }, ms: 15000 }, { key }, { type: 'xcolor' }],
     expect: [{ has: /\\usepackage\{xcolor\}\n\\begin\{document\}/ }],
     steps: `a preamble; type "\\usep", ${key} on the list, "xcolor": \\usepackage{xcolor} (user: the braces missing)` })),
-  // user 2026-12-15: the commands of a failed build read, the next good build shows its pages
   { kind: 'user', name: 'u-pages-after-failure', source: '\\documentclass{nosuchclass}\n\\begin{document}\nText.\n\\end{document}\n',
     do: [{ do: { press: { sel: '.side-tabs [data-panel=play-pdf]' } } }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
       { until: { sel: '#play-pdf .x-err' }, ms: 60000 }, { do: { choose: { sel: '#pdf-views-sel', value: 'commands' } } },
@@ -375,7 +324,6 @@ export default [
       { text: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n' }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
       { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page' }, ms: 60000 }],
     steps: 'a class that does not exist; Compile: no PDF; Commands; a real class, Compile: the pages shown (was: the commands stayed)' },
-  // tester 2026-12-19: a build that never ends is stopped, and no other of the same text starts in its place
   { kind: 'user', name: 'u-stop-build', source: '\\documentclass{article}\n\\begin{document}\n\\def\\a{\\a}\\a\n\\end{document}\n',
     do: [{ do: { press: { sel: '.side-tabs [data-panel=play-pdf]' } } }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
       { until: { sel: '#play-pdf .pdf-stop' }, ms: 60000 }, { do: { press: { sel: '#play-pdf .pdf-stop' } } }, { wait: 2500 },
@@ -383,14 +331,12 @@ export default [
       { text: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n' }, { wait: 500 }, { do: { press: { sel: '#pdf-compile' } } },
       { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page' }, ms: 60000 }],
     steps: 'a macro that calls itself; Compile, Stop: the build ends and stays ended; a good text, Compile: its page is shown (was: Stop started the same build again)' },
-  // user 2026-12-20: the document's information edited in the playground
   { kind: 'user', name: 'u-information', word: { word: 'Text.' }, source: '\\documentclass{article}\n\\title{Old}\n\\author{A. Name}\n\\begin{document}\n\\maketitle\nText.\n\\end{document}\n',
     do: [{ settle: true }, { js: "self.satexOpen({ widget: 'manager', at: 'information' })" }, { until: { sel: 'dialog[open] input[name=title]' }, ms: 20000 },
       { js: "(() => { const i = document.querySelector('dialog[open] input[name=title]'); i.value = 'New'; i.dispatchEvent(new Event('input', { bubbles: true })); i.closest('form, .tv-form, details, div').querySelector('button.tv-primary').click(); })()" },
       { wait: 1500 }],
     expect: [{ has: /\\title\{New\}/ }, { not: /\\date\{\}/ }],
     steps: 'a document with a title; the document information manager, Title page: the title changed and saved; the source gets the new title and no empty \\date' },
-  // the PDF's structure tree: each element with its role and text, a click shows its place
   { kind: 'user', name: 'u-tags', pdf: true, word: { word: 'First' }, source: '\\DocumentMetadata{tagging=on,lang=en}\n\\documentclass{article}\n\\begin{document}\n\\section{First <i>part</i>}\nA paragraph of words.\n\\newpage\nOn the second page.\n\\end{document}\n',
     do: [{ do: { choose: { sel: '#pdf-views-sel', value: 'tags' } } }, { until: { sel: '#pdf-body > .pdf-tags:not([hidden]) details[data-page="2"]' }, ms: 15000 },
       { js: "(() => { const row = (role) => [...document.querySelectorAll('.pdf-tags .pdf-tag')].filter((b) => b.textContent === role).map((b) => b.parentElement.textContent).join('|'); window.tagsSeen = /First <i>part<\\/i>/.test(row('H1')) && /A paragraph of words/.test(row('P')) && !document.querySelector('.pdf-tags i') ? 'tree' : document.querySelector('.pdf-tags').textContent; document.querySelector('.pdf-tags details[data-page=\"2\"] > summary').click(); })()" },
@@ -404,7 +350,6 @@ export default [
     do: [{ do: { choose: { sel: '#pdf-views-sel', value: 'tags' } } }, { until: { sel: '#pdf-body > .pdf-tags:not([hidden]) code' }, ms: 15000 }, { js: "document.querySelector('.pdf-tags').textContent" }],
     expect: [{ js: /^This PDF is not tagged\. Put \\DocumentMetadata\{tagging=on\} before \\documentclass\.$/ }],
     steps: 'an untagged document, built; Tags: says so and how to turn them on' },
-  // user 2026-12-15: the cursor's place in the PDF, from the menu and by Alt+click, with Follow off
   ...[['menu', [{ right: 'On the last page', k: 4 }, { click: { sel: '.ctx [role=menuitem]', starts: 'Locate in PDF' } }]], ['altclick', [{ right: 'On the last page', k: 4, alt: true }]]].map(([how, steps]) => ({
     kind: 'user', name: `u-locate-${how}`, pdf: true, word: { word: 'First' }, source: '\\documentclass{article}\n\\begin{document}\nFirst page.\n\\newpage\nSecond page.\n\\newpage\nOn the last page.\n\\end{document}\n',
     do: [{ settle: true }, { js: "document.getElementById('pdf-follow').getAttribute('aria-pressed') === 'true' && document.getElementById('pdf-follow').click()" }, { do: { choose: { sel: '#pdf-views-sel', value: 'log' } } }, ...steps,
@@ -412,19 +357,16 @@ export default [
       { js: "(() => { const a = document.querySelector('.pdf-mark.word').getBoundingClientRect(), b = document.querySelector('.pdf-pages').getBoundingClientRect(); return a.top >= b.top && a.bottom <= b.bottom ? 'in view' : 'out of view'; })()" }],
     expect: [{ js: /^in view$/ }],
     steps: `three pages, built, Follow off, the logs shown; ${how} on the third page's text: the pages shown, its word marked and in view` })),
-  // user 2026-12-15: the PDF left of the editor
   { kind: 'user', name: 'u-flip-panes', source: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n',
     do: [{ do: { press: { sel: '#side-flip' } } }, { wait: 300 },
       { js: "(() => { const x = (s) => document.querySelector(s).getBoundingClientRect(); const a = x('.side-pane'), d = x('#play-divider'), e = x('.play-split > .pane:first-child'); return a.right <= d.left + 1 && d.right <= e.left + 1 && a.width > 200 && e.width > 200 ? 'panels left' : [a.left, d.left, e.left].join(); })()" }],
     expect: [{ js: /^panels left$/ }],
     steps: 'Flip: the panels stand left of the editor, the divider between' },
-  // the dragged divider was kept under the key of the tree's open sections: the next load threw and reset the layout
   { kind: 'user', name: 'u-divider-reload', source: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n',
     do: [{ do: { press: { sel: '#side-flip' } } }, { js: "document.getElementById('play-divider').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))" }, { wait: 300 },
       { js: "(() => { const k = JSON.parse(localStorage.getItem('satex-panes')); return k.back === k.split && typeof k.open === 'object' ? 'kept apart' : JSON.stringify(k); })()" }],
     expect: [{ js: /^kept apart$/ }],
     steps: 'the divider moved by a key: its place and the open sections are stored apart' },
-  // user 2026-12-15: Tab with nothing to complete moved the focus out of the editor
   { kind: 'user', name: 'u-tab-enters-a-tab', source: '\\documentclass{article}\n\\begin{document}\nOne word\nTwo words\n\\end{document}\n',
     do: [{ editor: 'word', before: true }, { key: 'Tab' }, { type: 'Quokka' },
       { js: "(() => { const V = document.querySelector('.cm-content').cmTile.view, t = V.state.doc.toString(); window.__tab = /^One \\tQuokkaword$/m.test(t) && V.hasFocus ? 'tab' : 'no tab: ' + t; V.dispatch({ selection: { anchor: t.indexOf('One'), head: t.indexOf('words') } }); })()" },
@@ -432,19 +374,16 @@ export default [
       { chord: 'Tab', mods: 8 }, { js: "(() => { const V = document.querySelector('.cm-content').cmTile.view; return window.__tab + (/^One[^]*^Two/m.test(V.state.doc.toString()) && V.hasFocus ? ', out' : ', not out'); })()" }],
     expect: [{ js: /^tab, in, out$/ }],
     steps: 'Tab before "word", then "Quokka": a tab and the keys after it; two lines selected: Tab indents both, Shift+Tab takes it back, the focus stays' },
-  // user 2026-12-15 (the typing video): text typed into a list just inserted showed at the next build only
   { kind: 'user', name: 'u-empty-item-echo', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nIt converges.\n\n\\begin{itemize}\n  \\item \n\\end{itemize}\n\nThe end.\n\\end{document}\n', word: { word: 'converges.' },
     do: [{ settle: true }, { js: "(() => { const V = document.querySelector('.cm-content').cmTile.view, at = V.state.doc.toString().indexOf('item ') + 5; V.dispatch({ selection: { anchor: at } }); V.focus(); })()" }, { wait: 300 },
       { type: 'Fast' }, { until: { echoed: 'Fast' }, ms: 1500 }],
     steps: 'an empty \\item, built; type "Fast" after it: the word on the page at once, after the bullet' },
-  // user 2026-12-15 (the typing video): each key dropped the symbols' widths until the run answered, the gap after the sum flickered
   { kind: 'user', name: 'u-sum-keeps-its-gap', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nIt drops by $\\sum_{i} x$ and\n\nfalls by now.\n\\end{document}\n', word: { word: 'now.', fx: 1 },
     do: [{ click: { word: 'now.', fx: 1 } }, { type: ' $\\sum_i x' }, { wait: 2500 },
       { js: "(() => { window.__back = 0; let last = null; const look = () => { const c = document.querySelector('.pdf-caret'); if (c) { const b = c.getBoundingClientRect(); if (last && Math.abs(b.top - last.top) < 4) window.__back = Math.max(window.__back, last.left - b.left); last = b; } if (window.__back != null) requestAnimationFrame(look); }; look(); })()" },
       { type: 'x' }, { wait: 250 }, { type: 'x' }, { wait: 250 }, { type: 'x' }, { wait: 250 }, { type: 'x' }, { wait: 250 }, { js: "window.__back < 3 ? 'steady' : `the caret went back ${window.__back} px`" }],
     expect: [{ js: /^steady$/ }],
     steps: '"$\\sum_i x" typed on the page, then x four times: the caret only goes forward (was: back and forth by the gap after the sum)' },
-  // user 2026-12-15: the PDF in a tab of its own, which follows the builds while the pane shows another panel
   { kind: 'user', name: 'u-pdf-own-tab', pdf: true, source: '\\documentclass{article}\n\\begin{document}\nFirst page.\n\\newpage\nSecond page.\n\\end{document}\n',
     do: [{ settle: true }, { js: "(() => { const open = window.open; window.open = (...a) => (window.__pop = open.apply(window, a)); })()" }, { click: { sel: '#pdf-pop' } },
       { wait: 1500 }, { do: { press: { sel: '.side-tabs [data-panel=play-explain]' } } },
@@ -498,8 +437,6 @@ export default [
     do: [{ pdf: 'c003', at: 'mid' }, { key: 'ArrowDown' }, { type: 'Q' }, { wait: 600 }],
     expect: [{ has: /c005 c006 & c0Q07 c008/ }, { caretSync: true }],
     steps: 'click in the middle of a cell of the first row, Down, type Q: the middle of the cell below (was: its left edge, as far off as the paragraph indent)' },
-  // the caret's stops (user 2026-12-24): a completion leaves the caret in the empty braces, and Left and Right on the page
-  // enter them, the source caret along at each stop
   { ...PAGE, name: 'u-caret-completion-braces', source: AUTHOR.replace('\\textbf{}', ''),
     do: [{ pdf: 'A.' }, { type: '\\textb' }, { wait: 1500 }, { key: 'Enter' }, { wait: 800 }, { type: 'Q' }, { wait: 800 }],
     expect: [{ has: /\\author\{A\.\\textbf\{Q\} Student\}/ }, { caretSync: true }],

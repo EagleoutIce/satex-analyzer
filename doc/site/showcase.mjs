@@ -1,7 +1,3 @@
-// The editor widgets end to end in a built playground: per widget, its entry on an example
-// document (a code lens or the context menu), its dialog, one edit applied, the source changed.
-//   python3 -m http.server -d site-out 8000 & node doc/site/showcase.mjs http://localhost:8000/
-// SHOTS=dir keeps a screenshot of each step; ONLY=name runs the widgets whose name holds it.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
@@ -44,9 +40,7 @@ const shot = async (name) => {
   writeFileSync(join(process.env.SHOTS, `${name}.png`), Buffer.from(r.result.data, 'base64'));
 };
 
-/** The whole text of the open editor (playground.js keeps its view on the editor element). */
 const TEXT = `document.querySelector('.cm-editor').satexView.state.doc.toString()`;
-/** The example `file` open, analysed; `text` replaces its content. */
 async function open(file, text) {
   await raw('Page.navigate', { url: `${base}play/index.html#${file}` });
   await until(`return document.getElementById('play-status').dataset.done === 'ready'`, 240000);
@@ -61,11 +55,9 @@ async function open(file, text) {
   await sleep(1500);
   await until(`return ${QUIET}`, 120000);
 }
-/** The screen point of the `at`-th character of `needle` in the editor, scrolled into view. */
 const spot = (needle, at = 1) => js(`const v = document.querySelector('.cm-editor').satexView, i = v.state.doc.toString().indexOf(${JSON.stringify(needle)});
   if (i < 0) return null; v.dispatch({ selection: { anchor: i + ${at} }, scrollIntoView: true }); await new Promise((r) => setTimeout(r, 300));
   const c = v.coordsAtPos(i + ${at}); return c && [c.left + 1, (c.top + c.bottom) / 2];`);
-/** Clicks the code lens titled `title`, once the server sent it. */
 async function lens(title) {
   const sel = `[...document.querySelectorAll('.cm-lens')].find((b) => b.textContent === ${JSON.stringify(title)})`;
   if (!await until(`return !!${sel}`, 120000)) return `no lens; lenses: ${await js(`return [...document.querySelectorAll('.cm-lens')].map((b) => b.textContent).join()`)}`;
@@ -74,7 +66,6 @@ async function lens(title) {
   for (const type of ['mousePressed', 'mouseReleased']) await raw('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
   return '';
 }
-/** Right-clicks `needle` in the editor and picks the menu row whose label matches `entry`. */
 async function menu(needle, at, entry, name) {
   const p = await spot(needle, at);
   if (!p) return `no ${needle} in the editor`;
@@ -88,15 +79,12 @@ async function menu(needle, at, entry, name) {
   return '';
 }
 const VIEW = `document.getElementById('play-view')`, DIALOG = `document.querySelector('dialog.sd-dialog[open]')`;
-/** Sets an input's value as typing would. */
 const type = (sel, value) => js(`const e = ${sel}; e.value = ${JSON.stringify(value)}; e.dispatchEvent(new Event('input', { bubbles: true })); e.dispatchEvent(new Event('change', { bubbles: true }));`);
-/** The dialog's Apply, once the server previewed the edit (its TeX shows `want`). */
 async function applyDialog(want) {
   await until(`return ${DIALOG}?.querySelector('.sd-tex')?.textContent.includes(${JSON.stringify(want)})`, 30000);
   await js(`${DIALOG}.querySelector('.sd-primary').click()`);
 }
 
-// Each widget: the example (or a fixture typed over hello.tex), how its dialog opens, the edit, and what the source holds after.
 const fixture = (name) => readFileSync(new URL(`e2e/fixtures/${name}`, import.meta.url), 'utf8');
 const WIDGETS = [
   { name: 'table', file: 'paper.tex', entry: () => lens('Edit table…'), shown: DIALOG, want: '0.97',

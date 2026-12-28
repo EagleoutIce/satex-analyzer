@@ -1,9 +1,3 @@
-//! What satex says where a run ends must be what TeX says there: the message TeX
-//! prints, at the line TeX names, and nothing from past a fatal stop. Each case's
-//! expectation is pdfLaTeX's log (TeX Live 2026) for the same input.
-
-/// `satex lint` of `source` as a LaTeX document on disk: each finding as `line code message`, then the lines of its
-/// related places, each as `<line>`.
 pub(crate) fn lint(tag: &str, source: &str) -> Vec<String> {
     let dir = crate::support::tmp_root().join(format!("satex-tex-end-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -23,9 +17,6 @@ pub(crate) fn lint(tag: &str, source: &str) -> Vec<String> {
         .collect()
 }
 
-/// TeX's fatal stop ends the run, so no finding can come from past it, nor from a run
-/// end TeX never reached. Bug pinned: fontspec's fatal error under pdfTeX was followed by
-/// `expl-syntax-left-on`, a judgment of the run's end state.
 #[test]
 fn nothing_is_reported_past_a_fatal_stop() {
     if !crate::support::installed() || !crate::support::installed_file_has("fontspec.sty", "cannot-use-pdftex") {
@@ -37,8 +28,6 @@ fn nothing_is_reported_past_a_fatal_stop() {
     assert!(found.iter().all(|f| !f.contains("expl-syntax-left-on") && !f.starts_with("null")), "{found:#?}");
 }
 
-/// A group still open at `\end` is what TeX's log notes as "(\end occurred inside a
-/// group at level 1)"; the document is wrong though it compiles. Bug pinned: satex said nothing.
 #[test]
 fn a_group_open_at_the_end_is_said() {
     if !crate::support::installed() {
@@ -52,11 +41,6 @@ fn a_group_open_at_the_end_is_said() {
     assert!(found.iter().all(|f| !f.contains("open-at-end")), "{found:#?}");
 }
 
-/// E-TeX's log lists every group and conditional open at the end with the line the document was on as it
-/// opened ("simple group (level 1) entered at line 4"), also where a macro or a package holds the opener. A group that is
-/// open because TeX deleted its `}` belongs to that error. Checked with pdfLaTeX's logs.
-/// Bug pinned: only the innermost was said, at its token's place, so a `\begingroup` in a macro body or in latex.ltx was
-/// reported there or not at all, and a widened level hid the outer ones.
 #[test]
 fn each_level_open_at_the_end_stands_where_the_document_opened_it() {
     if !crate::support::installed() {
@@ -88,10 +72,6 @@ fn each_level_open_at_the_end_stands_where_the_document_opened_it() {
     );
 }
 
-/// One rule for every error: it stands where the document's text TeX was working on stands, and what a
-/// definition or an earlier line has to do with it is a related place. Errors and their causes as pdfLaTeX has them.
-/// Bug pinned: in text a command collects (a frame) the error stood at the frame, at the first command in it or in the
-/// macro's definition, and no place named the cause.
 #[test]
 fn an_error_stands_at_the_text_tex_was_at_and_names_its_cause() {
     if !crate::support::installed() {
@@ -104,7 +84,6 @@ fn an_error_stands_at_the_text_tex_was_at_and_names_its_cause() {
         let body = format!("\\begin{{frame}}{{Plan}}\n{body}\n\\end{{frame}}");
         article(head, &body).replace("{article}", "{beamer}")
     };
-    // the line and code of the finding, words of it, and the line of the cause
     let rows: [(&str, String, &str, &str, &str); 8] = [
         (
             "unit",
@@ -160,7 +139,6 @@ fn an_error_stands_at_the_text_tex_was_at_and_names_its_cause() {
         |(name, source, at, words, cause)| {
             let found = lint(&format!("stands-{name}"), source);
             let right = |f: &&String| f.starts_with(at) && f.contains(words) && f.ends_with(cause);
-            // said once
             let code = at.split(' ').nth(1).unwrap_or_default();
             let same = found.iter().filter(|f| f.contains(code) && f.contains(words)).count();
             (found.iter().filter(right).count() != 1 || same != 1).then(|| format!("{found:#?}"))
@@ -168,8 +146,6 @@ fn an_error_stands_at_the_text_tex_was_at_and_names_its_cause() {
     );
 }
 
-/// `\endinput` ends the main file at its line, so TeX's "no legal \end found" stands
-/// there, not at the file's last line it never read. Bug pinned: satex named the last line.
 #[test]
 fn the_missing_end_stands_where_the_input_stopped() {
     if !crate::support::installed() {
@@ -183,9 +159,7 @@ fn the_missing_end_stands_where_the_input_stopped() {
     assert!(!end.is_empty() && end.iter().all(|f| f.starts_with("4 ")), "{found:#?}");
 }
 
-/// A file that ends inside a skipped conditional is TeX's "Incomplete \iffalse; all
-/// text was ignored after line 4" (tex.web § 336), not the "File ended while scanning" of an
-/// argument scan. Bug pinned: satex said "File ended while scanning conditional text".
+/// tex.web § 336
 #[test]
 fn an_open_conditional_at_the_end_says_tex_words() {
     if !crate::support::installed() {
@@ -199,8 +173,7 @@ fn an_open_conditional_at_the_end_says_tex_words() {
     assert!(found.iter().all(|f| !f.contains("while scanning conditional")), "{found:#?}");
 }
 
-/// `\hrule` where TeX cannot take it gets TeX's own words, tex.web § 1095. Bug pinned:
-/// satex said "\hrule in a box is dropped", a text of its own.
+/// tex.web § 1095
 #[test]
 fn a_misplaced_hrule_says_tex_words() {
     if !crate::support::installed() {
@@ -214,9 +187,6 @@ fn a_misplaced_hrule_says_tex_words() {
     assert!(found.iter().all(|f| !f.contains("in a box is dropped")), "{found:#?}");
 }
 
-/// A listing that never ends reads the rest of the file as text, `\end{document}` too, and TeX stops with no
-/// word of the reason: the finding names the `\begin` and the `\end` spelled another way.
-/// Bug pinned: it said the ending is missing and pointed at nothing, with `\end{document}` in the last line.
 #[test]
 fn a_listing_left_open_to_the_end_is_named() {
     if !crate::support::installed_file_has("listings.sty", "\\lstnewenvironment") {
@@ -237,11 +207,6 @@ fn a_listing_left_open_to_the_end_is_named() {
     assert!(ends("listing-closed", "py").is_empty());
 }
 
-/// A caption's text is written to the `.lof` as its page goes out, and where that is satex assumes. What the
-/// text raises there stands at the text. A `\\` whose argument begins on the next line is TeX's to misread there: what
-/// follows the first error of a call stands no earlier than it.
-/// Bugs pinned: the caption's errors stood at `\end{figure}`, where TeX says nothing, and `Missing number` also in the
-/// row above the `[ms]` pdfTeX names.
 #[test]
 fn an_error_stands_at_the_text_that_raises_it() {
     if !crate::support::installed() {
@@ -260,9 +225,6 @@ fn an_error_stands_at_the_text_that_raises_it() {
     assert_eq!(raised("next-line", table), [5]);
 }
 
-/// Only what TeX says before an error can be its cause. A body a command takes whole raises its own errors at
-/// its `\begin`, above the `\end` that TeX has complained about already.
-/// Bug class pinned: what came first was read off the source's order, so TeX's first error "may follow from" a later one.
 #[test]
 fn an_error_never_follows_from_a_later_one() {
     if !crate::support::installed() {
@@ -281,8 +243,6 @@ fn an_error_never_follows_from_a_later_one() {
     }
 }
 
-/// A file TeX could not find may define a name used behind it, never one used before it.
-/// Bug class pinned: any missing file, even one read last, made every undefined name a mere warning.
 #[test]
 fn a_missing_file_excuses_only_what_is_used_behind_it() {
     if !crate::support::installed() {
@@ -296,12 +256,9 @@ fn a_missing_file_excuses_only_what_is_used_behind_it() {
         of.next().unwrap_or_else(|| panic!("{name}: {found:#?}")).contains("unless the file missing at")
     };
     assert_eq!((excused("\\before"), excused("\\behind")), (false, true), "{found:#?}");
-    // nor does the use before it follow from the gap the file leaves
     assert!(found.iter().all(|f| !(f.contains("\\before") && f.contains("may follow from"))), "{found:#?}");
 }
 
-/// TeX logs two errors where an undefined command stands in text before `\begin{document}`, and each is told.
-/// Bug class pinned: a finding hid the one raised error at its place, whatever that error was about.
 #[test]
 fn an_undefined_command_hides_no_other_error_at_its_place() {
     if !crate::support::installed() {
@@ -315,9 +272,6 @@ fn an_undefined_command_hides_no_other_error_at_its_place() {
     }
 }
 
-/// `\keys_set:nn` outside `\ExplSyntaxOn` is `\keys` and four characters: no package that defines a `\keys`
-/// repairs it, nor an escaped `_`. A command before a subscript stays an undefined command.
-/// Bug class pinned: a name cut by category codes was looked up as if the author had meant the piece.
 #[test]
 fn a_name_cut_by_category_codes_is_told_whole() {
     if !crate::support::installed() {
@@ -343,9 +297,6 @@ fn a_name_cut_by_category_codes_is_told_whole() {
     let _ = std::fs::remove_dir_all(dir);
 }
 
-/// `\msg_fatal:nn` says what is wrong, then stops TeX with a read from the terminal: one error. A `\read` that
-/// nothing announced is an error of its own.
-/// Bug class pinned: the stop of an error was a second error, listed before it.
 #[test]
 fn the_read_that_stops_a_fatal_message_is_no_second_error() {
     if !crate::support::installed() || !crate::support::installed_file_has("fontspec.sty", "cannot-use-pdftex") {
@@ -361,9 +312,6 @@ fn the_read_that_stops_a_fatal_message_is_no_second_error() {
     assert!(matches!(&bare[..], [one] if one.contains("cannot \\read from terminal")), "{bare:#?}");
 }
 
-/// The kernel's `\@title` before any `\title` is an error message, not a title, with and without tagging, which
-/// defines it anew. A title a class sets is one.
-/// Bug class pinned: any text a field's macro expands to was the field, so `LaTeX Error: No \title given` was the title.
 #[test]
 fn a_field_nothing_set_has_no_value() {
     if !crate::support::installed() || !crate::support::tagging_installed() {
@@ -380,9 +328,6 @@ fn a_field_nothing_set_has_no_value() {
     assert_eq!(fields("\\documentclass{article}\n\\makeatletter\\def\\@title{Tides}\\makeatother\n"), ["title=Tides"]);
 }
 
-/// At `\begin{document}` one list holds what many packages stored, with the options the document gave them. Only
-/// the command that raises the error and its arguments tell where its text was written.
-/// Bug class pinned: the first token of the document in the list was taken, babel's option for cleveref's error.
 #[test]
 fn an_error_of_a_shared_hook_names_no_text_of_another_package() {
     if !crate::support::installed() {

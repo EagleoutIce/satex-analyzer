@@ -181,7 +181,6 @@ Fix by showing the address the link opens, or a text that is no address.",
     },
 ];
 
-/// The host `text` shows a reader, where it is one address: with a scheme, `www.`, a path, or an ending `like` has too.
 fn shown_host(text: &str, like: &str) -> Option<String> {
     let text = text.trim();
     if text.is_empty() || text.contains(|c: char| c.is_whitespace() || c == '@' || c == '\\') {
@@ -194,13 +193,11 @@ fn shown_host(text: &str, like: &str) -> Option<String> {
     let labels: Vec<&str> = host.split('.').collect();
     let plain = |l: &&str| !l.is_empty() && l.chars().all(|c| c.is_alphanumeric() || c == '-');
     let ending = *labels.last().filter(|_| labels.len() > 1 && labels.iter().all(plain))?;
-    // a path after a dotted name whose ending is a word (`lab.example.xy/paper`)
     let path = text.contains('/') && ending.len() > 1 && ending.chars().all(char::is_alphabetic);
     let known = DOMAINS.split_whitespace().any(|d| d.eq_ignore_ascii_case(ending));
     (path || known || like.rsplit('.').next() == Some(ending) || labels[0] == "www").then_some(host)
 }
 
-/// Top-level domains no file ending is like.
 const DOMAINS: &str = include_str!("domains.txt");
 
 fn misleading_link(report: &mut Report) {
@@ -209,7 +206,6 @@ fn misleading_link(report: &mut Report) {
         let Some(source) = sources.get(&w.path) else { continue };
         let Some((from, to)) = bibdb::argument(source.body(), w.to + 1) else { continue };
         let Some(target) = net::host(&w.link()) else { continue };
-        // the text inside `\texttt{…}` and its like
         let shown = joined(&source.body()[from + 1..to]);
         let mut shown = shown.trim();
         while let Some((_, inner)) = shown.strip_prefix('\\').and_then(|s| s.strip_suffix('}')?.split_once('{')) {
@@ -227,7 +223,6 @@ fn misleading_link(report: &mut Report) {
     }
 }
 
-/// A link written in the document: the call, the argument's bytes in its file, the text.
 struct Written {
     span: Span,
     path: String,
@@ -236,18 +231,13 @@ struct Written {
     raw: String,
     command: String,
     doi: bool,
-    /// The call stands in another command's argument: TeX read it before the call.
     nested: bool,
-    /// `command` is a macro of the document that hands this argument to a link.
     passed: bool,
-    /// The argument is read as a verbatim text: `\url` where no hyperref rewrites `\_`, `\%` and `\#` in it.
     verbatim: bool,
-    /// `raw` is what the macros in the argument stand for: no edit of the argument writes it.
     computed: bool,
 }
 
 impl Written {
-    /// The link the call makes: `\%` and `\#` are the characters where they are escapes.
     fn link(&self) -> String {
         match self.verbatim && !self.nested {
             true => self.raw.clone(),
@@ -264,17 +254,14 @@ impl Written {
     }
 }
 
-/// Every address the document's own calls link, with its call.
 pub(super) fn addresses(report: &Report) -> Vec<(Span, String)> {
     linked(report).into_iter().map(|w| (w.span, w.raw)).collect()
 }
 
-/// The links of the calls `lints.links` names, in the document's own files.
 fn written(report: &Report) -> Vec<Written> {
     written_by(report, &[&report.analysis().settings.lints.links])
 }
 
-/// [`written`] for a security rule: a project adds commands to the user's list, and takes none away.
 fn linked(report: &Report) -> Vec<Written> {
     let settings = &report.analysis().settings;
     written_by(report, &[&settings.lints.links, &settings.users().lints.links])
@@ -297,7 +284,6 @@ fn written_by(report: &Report, cfgs: &[&LinkRules]) -> Vec<Written> {
         {
             continue;
         }
-        // the document's own calls, not a package's or a style's (`\url{#1}` in a definition)
         if !report.index().own(x.span.file) {
             continue;
         }
@@ -305,20 +291,17 @@ fn written_by(report: &Report, cfgs: &[&LinkRules]) -> Vec<Written> {
         let Some(text) = sources.get(&path) else { continue };
         let body = text.body();
         let Some(at) = text.offset(Pos::new(x.span.line, x.span.col)) else { continue };
-        // the call as written at its place, not one a macro of the document makes
         if !body[at..].strip_prefix('\\').is_some_and(|r| r.starts_with(name)) {
             continue;
         }
         let Some((open, close)) = bibdb::argument(body, at + 1 + name.len()) else { continue };
         let raw = joined(&body[open + 1..close]);
-        // the caller writes this link: `#1` of a macro's text is its parameter
         if has_parameter(&raw)
             && let Some(name) = macros.get(&x.span)
         {
             out.extend(passed(report, *name, raw.trim(), &macros).map(|w| Written { doi, ..w }));
             continue;
         }
-        // a macro in an expanded argument gives the link: its source is not the URL
         let computed = (name != "url" || x.tokenized) && has_command(&raw);
         let raw = if computed { expanded(analysis, &raw) } else { Some(raw) };
         let Some(raw) = raw else { continue };
@@ -339,13 +322,10 @@ fn written_by(report: &Report, cfgs: &[&LinkRules]) -> Vec<Written> {
     out
 }
 
-/// The links the document's calls of `name` write, where the macro hands its parameter `raw` (`#1`) to a link as it is.
-/// A call in another macro's text, or one whose arguments are not all braced, is left out.
 fn passed(report: &Report, name: Sym, raw: &str, macros: &HashMap<Span, Sym>) -> impl Iterator<Item = Written> {
     let analysis = report.analysis();
     let sources = report.edits().sources;
     let nth = raw.strip_prefix('#').and_then(|n| n.parse::<usize>().ok()).filter(|n| *n > 0);
-    // `\newcommand\x[1][d]` runs a helper under another name, so its optional argument never counts here
     let plain = analysis.env.meaning(name).as_macro().is_some_and(|m| m.undelimited().is_some());
     let command = analysis.interner.name(name).to_string();
     let calls = analysis.facts.expansions.iter().filter(move |x| {
@@ -363,7 +343,6 @@ fn passed(report: &Report, name: Sym, raw: &str, macros: &HashMap<Span, Sym>) ->
         let mut close = at + command.len();
         let mut open = close;
         for _ in 0..nth? {
-            // `argument` skips `[…]`, which a mandatory argument is not
             if !body[close + 1..].trim_start().starts_with('{') {
                 return None;
             }
@@ -388,8 +367,6 @@ fn passed(report: &Report, name: Sym, raw: &str, macros: &HashMap<Span, Sym>) ->
     })
 }
 
-/// Whether the call `x` runs a definition of the document's own that comes to no link command: `\renewcommand{\url}`
-/// with a text that only prints it. A command the project's settings add is what they say.
 fn unlinked(report: &Report, x: &crate::analysis::facts::Expansion) -> bool {
     let analysis = report.analysis();
     let known = LinkRules::default();
@@ -400,7 +377,6 @@ fn unlinked(report: &Report, x: &crate::analysis::facts::Expansion) -> bool {
     let text = defs.find_map(|d| d.mac.as_deref());
     links(analysis.interner.name(x.name))
         && text.is_some_and(|m| {
-            // through the document's own macros: a package's code names a link for reasons of its own
             let ours = |s: Sym| analysis.facts.defs.iter().any(|d| d.name == s && own(d.span));
             !crate::linter::shared::reaches(analysis, &m.replacement_text, &mut |s, _| match s != x.name
                 && links(analysis.interner.name(s))
@@ -411,7 +387,6 @@ fn unlinked(report: &Report, x: &crate::analysis::facts::Expansion) -> bool {
         })
 }
 
-/// `text` with each macro that is plain characters written out: `None` where another command stands in it.
 fn expanded(analysis: &Analysis, text: &str) -> Option<String> {
     let mut out = String::new();
     let mut rest = text;
@@ -420,7 +395,6 @@ fn expanded(analysis: &Analysis, text: &str) -> Option<String> {
         let name = &after[..after.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(after.len())];
         out.push_str(&rest[..at]);
         if name.is_empty() {
-            // `\%`, `\_`: [`Written::link`] reads it
             let end = after.chars().next().map_or(0, char::len_utf8);
             out.push('\\');
             out.push_str(&after[..end]);
@@ -439,7 +413,6 @@ fn expanded(analysis: &Analysis, text: &str) -> Option<String> {
     Some(out + rest)
 }
 
-/// Whether `text` names a command.
 fn has_command(text: &str) -> bool {
     text.match_indices('\\').any(|(at, _)| text[at + 1..].starts_with(|c: char| c.is_ascii_alphabetic()))
 }
@@ -461,7 +434,6 @@ fn joined(text: &str) -> String {
     out
 }
 
-/// Where the replacement texts of the document's own macros name a command, each with its macro.
 fn macro_text(report: &Report) -> HashMap<Span, Sym> {
     let own = report.analysis().facts.defs.iter().filter(|d| report.index().own(d.span.file));
     let tokens = own.filter_map(|d| Some((d.name, d.mac.as_deref()?)));
@@ -469,14 +441,12 @@ fn macro_text(report: &Report) -> HashMap<Span, Sym> {
     commands.filter(|(t, _)| t.cs().is_some()).map(|(t, name)| (t.span, name)).collect()
 }
 
-/// Whether `text` holds a parameter as a replacement text writes it: an unescaped `#` and a digit.
 fn has_parameter(text: &str) -> bool {
     text.match_indices('#').any(|(at, _)| {
         !text[..at].ends_with('\\') && text[at + 1..].starts_with(|c: char| c.is_ascii_digit() && c != '0')
     })
 }
 
-/// A link of an entry: the field's index and name, the link, and whether it is a DOI.
 struct Field {
     at: usize,
     name: String,
@@ -484,8 +454,6 @@ struct Field {
     doi: bool,
 }
 
-/// The links of `e`: `url`, `doi`, an `eprint` whose type `lints.links.eprint` resolves, and
-/// `\url{…}` and `\doi{…}` in other fields (`howpublished`, `note`).
 fn fields(e: &Entry, cfg: &LinkRules) -> Vec<Field> {
     let mut out = Vec::new();
     let archive = bibdb::field(e, "eprinttype").or_else(|| bibdb::field(e, "archiveprefix"));
@@ -517,9 +485,6 @@ fn fields(e: &Entry, cfg: &LinkRules) -> Vec<Field> {
     out
 }
 
-/// Whether the style prints `field` of `e`, with what would print it: `Some((false, how))`
-/// where it does not. `None` where the run does not say (biblatex's option is no style toggle,
-/// or the `.bst` has no function for the type).
 fn printed(analysis: &Analysis, bib: &Bib, e: &Entry, field: &str) -> Option<(bool, String)> {
     let model = &bib.model;
     if crate::analysis::machine::loaded(analysis, "biblatex") {
@@ -545,7 +510,6 @@ fn printed(analysis: &Analysis, bib: &Bib, e: &Entry, field: &str) -> Option<(bo
     None
 }
 
-/// The value `options` (`url=false, doi`) gives `key`: the last one, a bare key is true.
 fn option(options: &str, key: &str) -> Option<bool> {
     let mut found = None;
     for item in options.split(',') {
@@ -561,8 +525,6 @@ fn option(options: &str, key: &str) -> Option<bool> {
     found
 }
 
-/// The state of etoolbox's toggle `name` at the run's end: `\@firstoftwo` true,
-/// `\@secondoftwo` false, else unknown.
 fn toggle(analysis: &Analysis, name: &str) -> Option<bool> {
     let meaning = |n: &str| analysis.interner.lookup(n).map(|s| analysis.env.meaning(s));
     let now = meaning(name)?;
@@ -576,7 +538,6 @@ fn toggle(analysis: &Analysis, name: &str) -> Option<bool> {
     }
 }
 
-/// The entry's DOI: its `doi`, else a resolver link in its `url`. With the `url`'s index.
 fn doi_of(e: &Entry, cfg: &LinkRules) -> (Option<String>, Option<(usize, String)>) {
     let doi = bibdb::field(e, "doi").and_then(net::doi).filter(|d| net::valid_doi(d));
     let url = bibdb::written(e, false).find(|f| f.1 == "url");
@@ -606,7 +567,6 @@ fn malformed_doi(report: &mut Report) {
     let cfg = report.analysis().settings.lints.links.clone();
     bibdb::judge(report, false, |bib, db, e| {
         let mut out = Vec::new();
-        // biber hands a `doi` on verbatim, a `.bst` as TeX text
         let verbatim = bib.model.biblatex;
         for f in fields(e, &cfg).into_iter().filter(|f| f.doi) {
             let (Some(message), bare) = doi_fault(&f.link, verbatim && f.name == "doi") else { continue };
@@ -621,7 +581,6 @@ fn malformed_doi(report: &mut Report) {
     });
 }
 
-/// `text` with `\_` and its kin as the characters.
 fn unescaped(text: &str) -> String {
     let mut out = String::new();
     let mut chars = text.chars().peekable();
@@ -634,8 +593,6 @@ fn unescaped(text: &str) -> String {
     out
 }
 
-/// What is wrong with `text` as a DOI, and the bare DOI where it holds one. Unless
-/// `verbatim`, TeX reads the text: `\_` is the character there.
 fn doi_fault(text: &str, verbatim: bool) -> (Option<String>, Option<String>) {
     let read = if verbatim { text.trim().to_string() } else { unescaped(text.trim()) };
     match net::doi(text) {
@@ -648,7 +605,6 @@ fn doi_fault(text: &str, verbatim: bool) -> (Option<String>, Option<String>) {
 fn malformed_url(report: &mut Report) {
     for w in written(report).into_iter().filter(|w| !w.doi) {
         let raw = w.raw.trim();
-        // in an argument TeX read `%` and `#` already: a comment and a parameter
         let unescaped = |c: char| raw.match_indices(c).any(|(at, _)| !raw[..at].ends_with('\\'));
         let fault = match (w.nested, unescaped('%'), unescaped('#')) {
             (true, true, _) => Some("has a `%` in an argument, where it starts a comment".to_string()),
@@ -717,7 +673,6 @@ fn redundant_url(report: &mut Report) {
     });
 }
 
-/// The edits that delete fields `at` of `e`, merged where they touch.
 fn drops(db: &Db, e: &Entry, at: &[usize]) -> Vec<Edit> {
     let mut edits: Vec<Edit> = at.iter().map(|&i| bibdb::drop_field(db, e, i)).collect();
     edits.sort_by_key(|x| (x.start.line, x.start.col));
@@ -753,19 +708,13 @@ fn unprinted_link(report: &mut Report) {
     });
 }
 
-/// The hosts' answer to every link that stands as it is in a file of the project, `None` with the network off. The
-/// editor waits for none: late answers arrive at its next lint.
-///
-/// A request tells its host what it asks for, so none may depend on a file that is not the project's: a link that a
-/// macro makes is left out, and once such a file was read ([`private`]) each is, as the document may link one page or
-/// another by what it read.
+/// A request tells its host what it asks for, so no link may depend on a file outside the project.
 fn checked(report: &Report) -> Option<(Vec<Written>, HashMap<Probe, Answer>)> {
     let analysis = report.analysis();
     let cfg = &analysis.settings.lints.links;
     if !cfg.network || !private(analysis).is_empty() {
         return None;
     }
-    // what a run writes is no source: it holds what a macro made of it
     let main = analysis.main_path();
     let of_project = |path: &str| {
         let path = std::path::Path::new(path);
@@ -794,7 +743,6 @@ fn checked(report: &Report) -> Option<(Vec<Written>, HashMap<Probe, Answer>)> {
     Some((written, net::answers(&probes, &setup, std::time::Duration::from_secs(wait.into()))))
 }
 
-/// The characters a DOI keeps percent-encoded in a resolver URL (DOI Handbook 2.5.2.4).
 const ENCODE: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
     .add(b' ')
     .add(b'"')
@@ -810,7 +758,6 @@ const ENCODE: &percent_encoding::AsciiSet = &percent_encoding::CONTROLS
     .add(b'|')
     .add(b'\\');
 
-/// What [`checked`] asks of `link`: its host, or the resolver for a DOI. None for non-web links and non-DOIs.
 fn probe(link: &str, doi: bool, cfg: &LinkRules) -> Option<Probe> {
     if doi {
         let d = net::doi(link).filter(|d| net::valid_doi(d))?;
@@ -822,7 +769,6 @@ fn probe(link: &str, doi: bool, cfg: &LinkRules) -> Option<Probe> {
     (web && net::url_fault(url, false).is_none()).then(|| Probe { url: url.into(), first: false })
 }
 
-/// Runs `say` on the answer to every link: the document's at their calls, the entries' at their citations.
 fn network(report: &mut Report, say: impl Fn(&Answer, &str, bool) -> Option<(Severity, String, Option<String>)>) {
     let Some((written, answers)) = checked(report) else { return };
     let cfg = report.analysis().settings.lints.links.clone();
@@ -890,7 +836,6 @@ fn moved_link(report: &mut Report) {
 mod broken_input {
     use super::*;
 
-    /// A DOI, an option list or a text with escapes of any shape is read.
     #[test]
     fn no_link_field_is_too_broken() {
         const OWN: [&str; 12] = [",", "=", "url", "true", "10.", "/", "https://", "doi:", "#1", "_", "(", ")"];

@@ -1,10 +1,3 @@
-//! Key lists: pgfkeys, l3keys, kvoptions/xkeyval and package options, from the
-//! keys the run stored. Completion opens at `{`, `,` and `=` with nothing typed;
-//! a family goes on with its keys (`/demo` → `/demo/`, completion reopened).
-//! Hover shows a key's handler kind, initial and default value, definition site
-//! and the comment beside it. The view lists the same keys; a choice writes one
-//! where completion would.
-
 use super::{Cx, Hit, TypePlugin};
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::lsp::handlers;
@@ -38,7 +31,6 @@ impl TypePlugin for Keys {
     }
 
     fn complete(&self, cx: &Cx, hit: &Hit) -> Option<Vec<CompletionItem>> {
-        // a declared key's argument names the key (`\gls{⟨label⟩}`): the glossary plugin's
         if hit.names_key() {
             return None;
         }
@@ -83,8 +75,7 @@ impl TypePlugin for Keys {
     }
 }
 
-/// Whether the key at byte `at` of `line` is set again in its list: a later one wins, as keyval
-/// runs each key's code in the order written.
+/// a later key wins, as keyval runs each key's code in the order written
 fn repeats(line: &str, at: usize) -> Option<String> {
     let b = line.as_bytes();
     let (mut depth, mut open) = (0i32, None);
@@ -113,7 +104,6 @@ fn repeats(line: &str, at: usize) -> Option<String> {
             _ => {}
         }
     }
-    // the items at depth 0: (start, key)
     let (mut items, mut depth, mut from) = (Vec::new(), 0i32, open + 1);
     for i in open + 1..=close {
         match b.get(i) {
@@ -140,7 +130,6 @@ fn repeats(line: &str, at: usize) -> Option<String> {
     }
 }
 
-/// A snippet's text without its tab stops: `${1:x}` is `x`, `$1` nothing.
 fn plain(snippet: &str) -> String {
     let mut out = String::new();
     let mut rest = snippet;
@@ -158,7 +147,6 @@ fn plain(snippet: &str) -> String {
     out + rest
 }
 
-/// A family's item inserts its path with a `/` and reopens completion on its keys.
 fn continue_family(it: &mut CompletionItem) {
     let family = it.detail.as_deref().is_some_and(|d| d.contains("is family"));
     if !family || it.label.ends_with('/') {

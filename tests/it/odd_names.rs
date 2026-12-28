@@ -1,6 +1,3 @@
-//! No ending decides what a file is: a chapter and macro files of any name are read, linted, searched for clones,
-//! discovered and taken from an archive as `.tex` ones are. The search facts are pdfTeX's.
-
 use std::path::{Path, PathBuf};
 
 use satex::analysis::machine::{Analysis, Machine};
@@ -12,7 +9,6 @@ fn config() -> Config {
     Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() }
 }
 
-/// A project of `files` in a folder of its own.
 fn project(name: &str, files: &[(&str, &str)]) -> PathBuf {
     let dir = crate::support::tmp_root().join(format!("satex-names-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -28,7 +24,6 @@ fn analyze(dir: &Path) -> Analysis {
     Machine::analyze(&std::fs::read_to_string(&main).unwrap(), Some(&main), &config())
 }
 
-/// The book with its chapter and macros under the names `chapter` and `macros`.
 fn book(chapter: &str, macros: &str) -> PathBuf {
     let figure = |width: &str, image: &str, caption: &str| {
         format!(
@@ -45,7 +40,6 @@ fn book(chapter: &str, macros: &str) -> PathBuf {
     project(chapter, &[("main.tex", &main), (chapter, &figures), (macros, helpers)])
 }
 
-/// Every finding as its rule, file (by role) and line.
 fn findings(analysis: &Analysis, chapter: &str, macros: &str) -> Vec<String> {
     let mut all: Vec<String> = satex::linter::lint(analysis)
         .into_iter()
@@ -76,7 +70,6 @@ fn a_chapter_and_macros_of_any_name_are_analyzed_as_tex_ones() {
     }
 }
 
-/// A folder scan puts a source of a listed ending by what it says, and lists no other file nothing names.
 #[test]
 fn a_folder_scan_reads_what_files_say() {
     let dir = project(
@@ -95,8 +88,6 @@ fn a_folder_scan_reads_what_files_say() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// pdfTeX: `\input x` tries `x.tex`, then `x`, never an installed `x.sty`; a name with an ending reads that file,
-/// else that name with `.tex`.
 #[test]
 fn input_searches_as_the_engine_does() {
     let reads = |name: &str, body: &str, files: &[(&str, &str)]| -> Vec<String> {
@@ -118,7 +109,6 @@ fn input_searches_as_the_engine_does() {
     assert_eq!(reads("added", "\\input odd2.xyz ", &[("odd2.xyz.tex", "a")]), ["odd2.xyz.tex"]);
     assert_eq!(reads("sty", "\\input{x.sty}", &[("x.sty", "a"), ("x.sty.tex", "b")]), ["x.sty"]);
 
-    // `array` is installed as `array.sty` alone
     let main = "\\documentclass{article}\\begin{document}\\input array \\end{document}\n";
     let dir = project("installed", &[("main.tex", main)]);
     let analysis = analyze(&dir);
@@ -126,7 +116,6 @@ fn input_searches_as_the_engine_does() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A scan reads what documents input below its folder, a name without an ending too, and watches what it read.
 #[test]
 fn a_scan_follows_loads_inside_its_folder_and_watches_them() {
     let outer = project("outer", &[("secret.q7", "text\n")]);
@@ -147,7 +136,6 @@ fn a_scan_follows_loads_inside_its_folder_and_watches_them() {
     let _ = std::fs::remove_dir_all(&outer);
 }
 
-/// A file `\openin` reads is data: its repeated lines are no clones, even where their text is set.
 #[test]
 fn a_file_read_as_data_is_no_clone_source() {
     let line = "\\textbf{one} and \\emph{two} and \\texttt{three} make \\textsc{four} in \\textit{five}\n";

@@ -1,23 +1,13 @@
 // a table of cases names its columns in its first line, not in a type
 #![allow(clippy::type_complexity)]
-// Count allocations as the binary does, so `limits.memory` stops a runaway
-// analysis in a test instead of the machine running out.
 #[global_allocator]
 static ALLOCATOR: satex::analysis::budget::Counted = satex::analysis::budget::Counted;
 
-// One integration test binary: the modules below were standalone files before
-// the merge, so libtest schedules every test across all cores, and cargo links one binary, not 49.
-
-/// Parts a long list of documents splits into: `parts!` makes one test per part.
 pub const PARTS: usize = 8;
 
 // `parts!` names its eight tests by hand.
 const _: () = assert!(PARTS == 8);
 
-/// `$name::part_0` … `part_7`: one test per part `k` of [`PARTS`], each calling `$run(k)`.
-/// Run one after another, a test of many documents took minutes alone at the
-/// end of the suite, so its parts run side by side. Filters by the old name
-/// still match every part. A list of `test k` after `:` names another number of parts.
 macro_rules! parts {
     ($(#[$meta:meta])* $name:ident => $run:ident) => {
         parts!($(#[$meta])* $name => $run:
@@ -31,7 +21,6 @@ macro_rules! parts {
     };
 }
 
-/// Part `k` of `items`: every [`PARTS`]-th from the `k`-th, so the parts hold each item once.
 pub fn part<T>(items: impl IntoIterator<Item = T>, k: usize) -> impl Iterator<Item = T> {
     items.into_iter().skip(k).step_by(PARTS)
 }

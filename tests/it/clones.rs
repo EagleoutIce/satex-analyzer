@@ -1,6 +1,3 @@
-//! Code clones: blocks that repeat up to their values get one finding at the
-//! first place, holes listed, and a macro fix that keeps the document whole.
-
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::linter::apply;
@@ -13,7 +10,6 @@ const FIGURES: &str = "\
 \\begin{figure}[ht]\\centering\\includegraphics[width=.6\\linewidth]{example-image-c}\\caption{Gamma results}\\label{fig:c}\\end{figure}
 ";
 
-/// A table, and `extra` after its header row.
 fn table(extra: &str) -> String {
     format!(
         "\\begin{{table}}[ht]\n\\centering\n\\caption{{Timing}}\n\\begin{{tabular}}{{lrr}}\n\\toprule\nName & Count & Mean \\\\\n\\midrule\n{extra}alpha & 1 & 2 \\\\\n\\bottomrule\n\\end{{tabular}}\n\\end{{table}}\n"
@@ -75,9 +71,6 @@ fn errors(analysis: &Analysis) -> Vec<String> {
     codes
 }
 
-/// Three figures that differ in width, file, caption and label: one finding
-/// with four holes, and its fix gives a document with no new errors. (Two
-/// such figures save less text than a macro's eight arguments cost.)
 #[test]
 fn figures_differing_in_values_get_one_macro() {
     if !installed() {
@@ -115,7 +108,6 @@ fn figures_differing_in_values_get_one_macro() {
     let again = Machine::analyze(&fixed, Some(std::path::Path::new(&main)), &cfg);
     assert_eq!(errors(&again), before, "{fixed}");
     assert!(clones(&again).is_empty(), "{fixed}");
-    // The labels are still set: the macro does what the copies did.
     for label in ["fig:a", "fig:b", "fig:c"] {
         assert!(again.facts.occurrences.iter().any(|o| o.key == label), "{label} lost: {fixed}");
     }
@@ -133,7 +125,6 @@ fn exact_copies_are_one_finding() {
     assert!(message(&found[0]).starts_with("this block repeats unchanged at"), "{found:?}");
 }
 
-/// One inserted line keeps 30 of 34 tokens alike: a near copy at 0.85, none at 0.95.
 #[test]
 fn a_copy_with_an_inserted_line_is_near() {
     if !installed() {
@@ -157,7 +148,6 @@ fn short_boilerplate_is_no_clone() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// The packages repeat themselves plenty: none of it is the document's.
 #[test]
 fn library_code_is_never_read() {
     if !installed() {
@@ -167,8 +157,6 @@ fn library_code_is_never_read() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Ten differing numbers need more parameters than a macro takes, so this is no clone. It was
-/// once reported with a fix nobody could apply.
 #[test]
 fn more_holes_than_parameters_are_no_clone() {
     if !installed() {
@@ -187,9 +175,6 @@ fn more_holes_than_parameters_are_no_clone() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A macro must save text: a long block with one short value in two places
-/// does; a short line with three values in two places costs more in
-/// arguments than it shares, and is no clone.
 #[test]
 fn a_clone_must_save_more_than_its_arguments_cost() {
     if !installed() {
@@ -224,9 +209,6 @@ fn equal_macro_bodies_define_one_through_the_other() {
     assert_eq!(found[0]["edits"][0]["replacement"], "\\strong{#1}", "{found:?}");
 }
 
-/// `\\edef` and `\\xdef` store their expansion now, so equal values from different
-/// sources are no copy. Bug pinned: `\\edef\\last{\\thepage}` was made an alias of a counter that
-/// held the same number at the run's end.
 #[test]
 fn equal_values_of_two_edefs_are_no_copy() {
     if !installed() {
@@ -237,9 +219,6 @@ fn equal_values_of_two_edefs_are_no_copy() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Ten figures one after the other are one macro called ten times, not two halves of five, and each starts at
-/// its `\begin{figure}`. Bugs pinned: a block of several figures took the places and was then dropped for its many
-/// values, so ten figures got no finding and four only their halves, and a block started at the blank line before it.
 #[test]
 fn blocks_in_a_row_are_one_macro_at_every_place() {
     if !installed() {
@@ -263,7 +242,6 @@ fn blocks_in_a_row_are_one_macro_at_every_place() {
     }
 }
 
-/// A 300-page thesis worth of source: the search stays well under a second.
 #[test]
 fn a_thesis_sized_source_is_searched_fast() {
     let page = |i: usize| {
@@ -280,13 +258,10 @@ fn a_thesis_sized_source_is_searched_fast() {
     let groups = satex::linter::clones::groups_in(&source, &Clones::default());
     let took = crate::support::worked() - started;
     assert!(!groups.is_empty());
-    // Linear search takes a fraction of this; a quadratic one far more.
     const SEARCH_SECONDS: u64 = 10;
     assert!(took.as_secs() < SEARCH_SECONDS, "{} bytes took {took:?}", source.len());
 }
 
-/// Copied figures are worth acting on: the lint reports them, but an editor
-/// never offers to turn `clones` off as the project's style.
 #[test]
 fn clones_are_never_offered_as_style() {
     let (_project, analysis) = analyze("style", &document("", FIGURES), &config(Clones::default()));
@@ -296,10 +271,6 @@ fn clones_are_never_offered_as_style() {
     assert!(satex::linter::style_candidates(&records, &prompt).iter().all(|c| c["code"] != "clones"));
 }
 
-/// A name the document keeps in one command, typed out by hand
-/// elsewhere, is a copy that stays behind when the name changes. Pins the
-/// `spelled-out-macro` info for a one-word macro and a glossary entry's name,
-/// and silence for the uses that go through the command.
 #[test]
 fn a_word_a_command_sets_typed_out_is_reported() {
     if !crate::support::installed() {
@@ -315,14 +286,10 @@ fn a_word_a_command_sets_typed_out_is_reported() {
         .filter_map(|f| f.get("message").and_then(|m| m.as_str()).map(str::to_string))
         .collect();
     assert_eq!(found.len(), 2, "{found:?}");
-    // never an everyday word a macro holds (`\\branch` = `main`)
     assert!(!found.iter().any(|m| m.contains("main")), "{found:?}");
-    // never an internal scratch macro that happens to hold a word of the text (`\\reserved@a`, `\\@tempa`)
     assert!(!found.iter().any(|m| m.contains('@')), "{found:?}");
     assert!(found.iter().any(|m| m.contains("`\\model{}`")), "{found:?}");
     assert!(found.iter().any(|m| m.contains("`\\gls{cellr}`")), "{found:?}");
-    // In a moving caption (the list of figures) glossaries advises `\\glsentrytext`. With a short
-    // title, only that goes there, so `\\gls` stands.
     let caption = |cap: &str| {
         let source = format!(
             "\\documentclass{{article}}\n\\usepackage{{glossaries}}\n\\makenoidxglossaries\n\\newglossaryentry{{cellr}}{{name={{cellR}},description={{a cell}}}}\n\\begin{{document}}\n\\gls{{cellr}}\n\\begin{{figure}}\\caption{cap}\\end{{figure}}\n\\listoffigures\n\\end{{document}}\n"
@@ -340,9 +307,6 @@ fn a_word_a_command_sets_typed_out_is_reported() {
     assert!(short.len() == 1 && short[0].contains("`\\gls{cellr}`"), "{short:?}");
 }
 
-/// The fix writes the command in prose, where `_` and `:` are not letters. Pins
-/// silence for an expl3 name (`\my_word:`) under `\ExplSyntaxOn`: the fix would break the line,
-/// and an internal name must not be shown.
 #[test]
 fn a_word_set_by_a_name_the_prose_cannot_write_is_not_reported() {
     if !crate::support::installed() {
@@ -359,9 +323,6 @@ fn a_word_set_by_a_name_the_prose_cannot_write_is_not_reported() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// A script-written file of definitions (`stats.tex`) is data: its unused names are one
-/// finding, and its look-alike lines and equal values are no clones. Pins 1289 unused-definition
-/// and 334 clone findings on a thesis's generated statistics.
 #[test]
 fn a_file_of_definitions_is_one_finding_and_no_clones() {
     if !installed() {
@@ -381,9 +342,6 @@ fn a_file_of_definitions_is_one_finding_and_no_clones() {
     assert!(!rows.iter().any(|r| r["code"] == "clones"), "{rows:?}");
 }
 
-/// A block never begins inside the option of the environment before it: `figure`, `table` and
-/// `figure*` each begin after their `[t]`. Pins a macro that began with `[t]`: the PDF showed it
-/// as text, and the floats lost their placement.
 #[test]
 fn a_block_does_not_begin_with_an_option_of_the_environment_before_it() {
     if !installed() {

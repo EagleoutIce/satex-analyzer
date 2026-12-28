@@ -1,7 +1,6 @@
 use super::*;
 use crate::engine::builtins::Primitive as P;
 
-/// `ptex -ini` and `eptex -ini` answer alike for the engines with Unicode inside.
 #[test]
 fn the_ptex_family_has_the_measured_primitives() {
     for (engines, facts) in [([Engine::PTeX, Engine::UpTeX], "uptex"), ([Engine::EPTeX, Engine::EUpTeX], "euptex")] {
@@ -9,7 +8,6 @@ fn the_ptex_family_has_the_measured_primitives() {
         let facts = crate::util::read_to_string(facts).unwrap();
         for engine in engines {
             let mut ours: Vec<&str> = engine.table().keys().copied().collect();
-            // `\relax` was the probe's own mark
             ours.retain(|n| n.chars().all(|c| c.is_ascii_alphabetic()) && *n != "relax");
             let theirs: Vec<&str> = facts.lines().collect();
             let missing: Vec<_> = theirs.iter().filter(|n| !ours.contains(n)).collect();
@@ -32,7 +30,6 @@ fn every_primitive_of_every_engine_is_documented() {
 
 const TOY_MANUAL: Manual = Manual::new("The toy manual", "toy");
 
-/// An engine made of ε-TeX, with one primitive and one property of its own.
 const TOY: EngineDef = EngineDef {
     name: "toy",
     programs: &[program("toylatex", Kernel::Latex)],

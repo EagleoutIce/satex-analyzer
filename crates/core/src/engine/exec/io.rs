@@ -1,29 +1,25 @@
-//! Files and terminal: \write, \read, \openin, \message.
+//! Files and terminal: `\write`, `\read`, `\openin`, `\message`.
 
 use super::*;
 use crate::analysis::facts::Typed;
 use crate::analysis::machine::WriteText;
 use crate::code::Code;
 
-/// The `\write` stream that goes to the shell (TeX Live, "Shell escape").
 const SHELL_ESCAPE_STREAM: i64 = 18;
 
 impl Machine<'_> {
-    /// `\input⟨file name⟩` (tex.web § 537): the file is read next.
+    /// tex.web § 537
     pub(super) fn load_command(&mut self, span: Span, kind: LoadKind) {
         let name = self.read_file_name();
         self.load(&name, kind, span, Vec::new(), None);
     }
 
-    /// `\write⟨number⟩{…}` (tex.web § 1350): expanded at once after `\immediate`
-    /// (§ 1375), else at shipout (§ 1370), a whatsit till then. Stream 18 is the shell,
-    /// run only with shell escape.
+    /// tex.web § 1350, tex.web § 1375, tex.web § 1370
     pub(super) fn write_stream(&mut self, span: Span) {
         let immediate = std::mem::take(&mut self.prefixes.immediate);
         let stream = self.scan_number();
         let text = self.read_general_text();
         if !immediate {
-            // The text as a shipout now would expand it.
             let shown = crate::analysis::observe::shipped_later(self, &text);
             return self.written(WriteText {
                 stream,
@@ -37,14 +33,11 @@ impl Machine<'_> {
         self.scratch.line_prints = Some((self.edef_depth + 1, Vec::new()));
         let text = self.expand_write(&text, span);
         let prints = self.scratch.line_prints.take().map(|p| p.1).unwrap_or_default();
-        // A fatal stop leaves the text it was expanding unwritten.
         let Some(text) = text.filter(|_| !self.halted) else { return };
         self.write_text(stream, text, Some(prints), span);
     }
 
-    /// Expands a `\write` text as it is written (tex.web § 1370): in no mode, on no list,
-    /// up to the `}`. A `}` taken or made early is "Unbalanced write command" and writes
-    /// the text before it (§ 1371).
+    /// tex.web § 1370, tex.web § 1371
     pub(crate) fn expand_write(&mut self, text: &[Token], span: Span) -> Option<Vec<Token>> {
         use crate::engine::mode::{Last, Modes, Natural, TAIL};
         let empty = Natural { tail: [Last::Empty; TAIL], ..Natural::default() };
@@ -54,20 +47,17 @@ impl Machine<'_> {
         let mut out = self.expand_tokens(text.iter().copied().chain([end]).collect());
         self.mode = mode;
         self.natural.set_aside(list);
-        // A stopped run reads no more, so no brace is missing.
         if self.halted || self.out.exhausted {
             return Some(out);
         }
         match crate::engine::tex::group_end(&out, 0) {
             Some(at) if at + 1 == out.len() => _ = out.pop(),
-            // Text satex does not know may hold the brace.
             _ if out
                 .iter()
                 .any(|t| t.cs().is_some_and(|s| self.name(s).starts_with(crate::engine::tex::UNKNOWN_PREFIX))) => {}
             found => {
                 let text = "Unbalanced write command";
                 self.diagnose(Code::UnbalancedWrite, span, text.into());
-                // The `}` was taken: the scan ran into `\endwrite`, a fatal error.
                 self.halted |= found.is_none() && self.surely_run();
                 out.truncate(found?);
             }
@@ -75,9 +65,6 @@ impl Machine<'_> {
         Some(out)
     }
 
-    /// Writes an expanded `\write` text. Now (`immediate`), it records where the input line
-    /// is printed in it. Several texts: now a path per text, so each is held exactly; at
-    /// shipout a write per text, the files joined.
     pub(crate) fn write_text(
         &mut self,
         number: Option<i64>,
@@ -89,7 +76,6 @@ impl Machine<'_> {
             text.iter().enumerate().find_map(|(i, t)| self.one_of_members(*t).filter(|m| m.len() > 1).map(|m| (i, m)))
         {
             if immediate.is_none() {
-                // Past `limits.meaning_set` squared texts, each is unknown text of its class.
                 let bound = usize::from(self.cfg.limits.meaning_set).pow(2);
                 let n = text
                     .iter()
@@ -119,7 +105,6 @@ impl Machine<'_> {
         let file = self.as_written(&text);
         let line = crate::engine::tex::detokenize_in(&file, &self.out.interner, escape, &self.catcodes, to);
         let Some(prints) = immediate else { return self.write_line(number, &line) };
-        // Where the line stands in the print: TeX prints left to right.
         let place = |&(at, len): &(u32, u32)| {
             let (from, end) = (at as usize, (at + len) as usize);
             let before =
@@ -137,9 +122,7 @@ impl Machine<'_> {
         self.written(WriteText { stream: number, text: text.into(), line, later: None, lines, span });
     }
 
-    /// `text`, about to be printed, where satex knows how it prints: a path for each value of `\escapechar`, of
-    /// `\newlinechar` and of a one-character name's category that shows in it (tex.web §§ 59, 63, 262). Unknown text
-    /// where no path may part.
+    /// tex.web §§ 59, 63, 262
     pub(super) fn printable(&mut self, text: Vec<Token>, span: Span) -> Vec<Token> {
         let unknown = |m: &Self| vec![Token::new(Tok::Cs(m.unknown), span)];
         if !self.settle_letters(&text, span) {
@@ -169,8 +152,7 @@ impl Machine<'_> {
         text
     }
 
-    /// Whether each one-character name in `text` surely is a letter or surely none, which decides the space after it
-    /// (tex.web § 262). A path per category makes it so where one may part.
+    /// tex.web § 262
     pub(super) fn settle_letters(&mut self, text: &[Token], span: Span) -> bool {
         if self.catcodes.all_known() {
             return true;
@@ -186,7 +168,6 @@ impl Machine<'_> {
         true
     }
 
-    /// The character of the one-character name `sym`, where it may be a letter or not.
     pub(crate) fn undecided_letter(&self, sym: Sym) -> Option<char> {
         let name = crate::engine::tex::printed_name(self.name(sym));
         let mut chars = name.chars();
@@ -195,13 +176,11 @@ impl Machine<'_> {
         (cats & 1 << Catcode::Letter as u8 != 0).then_some(c)
     }
 
-    /// The character `\newlinechar` names, if it names one, in text that is [`Machine::settled`].
     pub(crate) fn newline_char(&mut self) -> Option<char> {
         self.int_parameter("newlinechar").and_then(crate::engine::tex::char_of)
     }
 
-    /// How the engine prints to a file, the log and the terminal: broken at `\newlinechar`
-    /// (tex.web §§ 59, 1370).
+    /// tex.web §§ 59, 1370
     fn file_selector(&mut self) -> crate::engine::tex::Selector {
         let newline = self.newline_char();
         let shows =
@@ -209,7 +188,6 @@ impl Machine<'_> {
         crate::engine::tex::Selector::File { newline, shows }
     }
 
-    /// `text` as the terminal shows it.
     fn terminal_text(&mut self, text: &[Token], span: Span) -> String {
         let text = self.printable(text.to_vec(), span);
         let (to, escape) = (self.file_selector(), self.escape_char());
@@ -223,8 +201,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Makes the write `w` whose text is expanded: a run of `\write`, or a replay of one
-    /// ([`Machine::write_again`]).
     pub(crate) fn written(&mut self, w: WriteText) {
         let open = self.memo_write_opens();
         if let Some(line) = &w.line {
@@ -238,19 +214,15 @@ impl Machine<'_> {
         self.memo_wrote(open, w);
     }
 
-    /// Where each line of an immediate write to a file came from ([`Analysis::origins`]), lines parting at
-    /// `\newlinechar` (tex.web § 58): the line's first token read from a file line by line, moved back by the
-    /// characters written before it (a copied line), else its first token.
+    /// tex.web § 58
     fn note_origins(&mut self, w: &WriteText) {
         let Some(name) = w.stream.and_then(|s| self.stream_file(s)).map(|n| Self::output_name(n)) else { return };
         if self.out.origins.is_none() || w.stream.is_some_and(|s| self.write_open(s) != Some(true)) {
             return;
         }
         let newline = self.newline_char();
-        // A line with no token of a file read, written while one is read, is made of the line last read.
         let read = self.carried.stream_read.and_then(|read| self.stream_place(read.0));
         let mut lines = Vec::new();
-        // The line's first token, its first token read from a file, the characters written so far.
         let (mut first, mut copied, mut before) = (None, None, 0u32);
         for t in w.text.iter() {
             match t.tok {
@@ -272,7 +244,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The place in its file of the line last read from `stream`, while it is open.
     fn stream_place(&mut self, stream: i64) -> Option<Span> {
         let (_, line, ..) = self.carried.stream_read.filter(|read| read.0 == stream)?;
         self.stream_open(Some(stream)).filter(|&open| open)?;
@@ -281,14 +252,9 @@ impl Machine<'_> {
         Some(Span { file, line: line as u32, col: 1 })
     }
 
-    /// `text` as a file or a `\scantokens` pseudo file holds it: unknown
-    /// text is one character that reads back as unknown text of its class
-    /// ([`crate::engine::tex::Mouth::next_with`]).
     pub(super) fn as_written(&mut self, text: &[Token]) -> Vec<Token> {
         let syms = self.typed_syms();
         let typed = crate::engine::env::typed!(self, syms);
-        // A whole typed number (no slice of one) keeps its interval, so a rerun
-        // reads the number it may be.
         let number = |t: &Token| {
             let sym = t.cs()?;
             let name = self.name(sym).strip_prefix(crate::engine::scan::TYPED_DIGITS)?;
@@ -300,7 +266,6 @@ impl Machine<'_> {
                     .map(|c| Token::new(Tok::Chr(c, Catcode::Other), t.span))
                     .collect(),
                 true => {
-                    // One of several texts: the class they share.
                     let c = typed
                         .classify(t)
                         .or_else(|| typed.one_of_class(t))
@@ -314,7 +279,6 @@ impl Machine<'_> {
             .collect()
     }
 
-    /// What a `\write` call records: its line, and the text as an occurrence.
     pub(super) fn write_facts(&mut self, number: Option<i64>, text: &[Token], immediate: bool, span: Span) {
         crate::analysis::observe::write(self, text, number.unwrap_or(-1));
         let (tokens, text) = (text, self.text_of(text));
@@ -333,7 +297,7 @@ impl Machine<'_> {
             self.occurrence_in(OccKind::ShellEscape, text, label, span, &context);
             return;
         };
-        // tex.web § 1370: a closed stream writes to the terminal and log, a message.
+        // tex.web § 1370
         let open = (0..128).contains(&stream) && self.write_open(stream) != Some(false);
         if immediate && stream != 18 && !open {
             let text = self.terminal_text(tokens, span);
@@ -358,19 +322,16 @@ impl Machine<'_> {
         self.occurrence(kind, text, Some(format!("stream {stream}")), span);
     }
 
-    /// `\font\name=⟨file⟩ at ⟨size⟩` (tex.web § 1256): the name becomes a font
-    /// identifier, which NFSS's `\ifx\font@name\relax` tests for.
+    /// tex.web § 1256
     pub(super) fn font_def(&mut self, by: Sym, span: Span) {
         self.load_font(by, span);
     }
 
-    /// `\openin⟨number⟩=⟨file name⟩` (tex.web § 1275). The name resolves as the
-    /// engine would, so `\ifeof` answers for real.
+    /// tex.web § 1275
     pub(super) fn open_in(&mut self, by: Sym, span: Span) {
         let stream = self.scan_stream(by, Names::Stream, span);
         self.read_equals();
         let name = self.read_file_name();
-        // web2c's pipe: the stream gives what the program prints, unless this build refuses to run it.
         if let Some(command) = name.strip_prefix('|') {
             return match self.program(command, "|", span) {
                 true => self.unknown_stream(stream),
@@ -379,7 +340,7 @@ impl Machine<'_> {
         }
         let base = self.base().to_path_buf();
         self.early_tool_file(&name);
-        // A file this run wrote is read as written (tex.web § 537), as `\input` does.
+        // tex.web § 537
         let path = match self.written_text(&name).flatten() {
             Some(_) => Some(base.join(name.trim())),
             None => {
@@ -387,22 +348,20 @@ impl Machine<'_> {
                 found.filter(|path| !self.elsewhere(path))
             }
         };
-        // The file takes its table number where its text is first read, not here, so a
-        // build file missing at the first run's `\openin` numbers alike in every run.
+        // The file takes its table number where its text is first read, so a build file missing at the first run's
+        // `\openin` is numbered alike in every run.
         if let Some(path) = &path {
             self.note_opened(&path.display().to_string());
             if let Some(stream) = stream {
                 self.carried.stream_paths.insert(stream, path.display().to_string());
             }
         }
-        // tex.web § 1275 only opens the file: its first `\read` takes the text
-        // ([`Machine::load_stream`]), so `\ifeof` after `\openin` reads none.
+        // tex.web § 1275
         if let Some(path) = path.as_ref().filter(|_| self.written_text(&name).is_none()) {
             self.note_found(path);
             crate::project::overlay::probed(path);
             return self.set_stream(stream, Some(vec![crate::analysis::machine::deferred_line(path)]));
         }
-        // A file this run surely wrote is open on unknown lines; one it may have written leaves the stream unknown.
         let Some(bytes) = self.input_bytes(&name) else {
             return match self.written_named(&name) {
                 Some(None) => self.set_stream(stream, Some(vec![crate::engine::tex::UNKNOWN_ANY.to_string()])),
@@ -412,7 +371,6 @@ impl Machine<'_> {
         if let Some(path) = path.as_ref().filter(|_| bytes.is_some()) {
             self.register_file(path.display().to_string(), LoadKind::Input);
         }
-        // The run's own text is read as it was written, unknown parts and all.
         let own = self.written_text(&name).flatten();
         let text = own.or_else(|| Some(crate::engine::source::decode(&bytes?))).map(|t| {
             let text = self.pick_text(by, span, t);
@@ -422,29 +380,26 @@ impl Machine<'_> {
         self.set_stream(stream, lines);
     }
 
-    /// `\read⟨number⟩to⟨cs⟩` (tex.web § 1225): one line becomes the replacement
-    /// text.
+    /// tex.web § 1225
     pub(super) fn read_line_into(&mut self, by: Sym, span: Span) {
         self.env.effective += 1;
         self.side_effects += 1;
-        // tex.web § 1213: only `\def` and its kin take `\long`, `\outer` and `\protected`.
+        // tex.web § 1213
         (self.prefixes.long, self.prefixes.outer, self.prefixes.protected) = (false, false, false);
         let stream = self.scan_number();
-        // tex.web § 1225: a missing `to` is inserted.
+        // tex.web § 1225
         self.scan_keyword("to");
         let Some(name) = self.read_r_token() else { return };
         self.pin_stream(stream, by, Some(span));
         self.load_stream(stream, by, span);
         let open = self.stream_open(stream);
-        // tex.web § 484: a closed stream reads the terminal, where the line typed is known (`answer`).
+        // tex.web § 484
         let mode = self.intern("interactionmode");
         let typed = (open == Some(false) && !self.cfg.answer.is_empty())
             .then(|| self.env.value(mode).as_int().filter(|&mode| mode > 1))
             .flatten()
             .map(|_| crate::engine::source::recode(&self.cfg.answer).into_owned());
         if open != Some(true) && typed.is_none() {
-            // An unpinned number may name an open stream, so it never ends the job.
-            // A missing file's prompt: go on without it, as Return does.
             if open == Some(false) && std::mem::take(&mut self.missing_prompt) {
                 let meaning = self.make_macro(ParameterText::default(), Vec::new());
                 self.define(name, meaning, by, DefMode::Declare, span);
@@ -453,8 +408,6 @@ impl Machine<'_> {
             if open == Some(false) && self.terminal_read_is_fatal(span) {
                 return;
             }
-            // A probe ends at a prompt: the answer is unknown, and a missing file's
-            // `\typein` would otherwise ask again until the budget is spent.
             if open == Some(false) && self.probe.is_some() {
                 self.probe_waits();
                 return;
@@ -469,18 +422,15 @@ impl Machine<'_> {
             return;
         }
         let stream = stream.expect("an open stream has a number");
-        // tex.web § 483: each line gets `\endlinechar`, read until braces
-        // balance. Past the file's end the line is empty, making `\par` (§ 486).
+        // tex.web § 483, tex.web § 486
         let mut body = Vec::new();
         let mut depth = 0i64;
         loop {
             let line = typed.clone().unwrap_or_else(|| self.take_stream_line(stream).unwrap_or_default());
-            // Where origins are kept, a line's tokens stand where the file holds them.
             let kept = self.out.origins.is_some() && typed.is_none();
             let from = kept.then(|| self.stream_place(stream)).flatten();
             for t in self.tokenize_line(&line, from.unwrap_or(span), from.is_some()) {
-                // tex.web § 336: an `\outer` macro ends the definition: a space stands
-                // for it, and a `}` is inserted.
+                // tex.web § 336
                 let outer = self.outer_name(t);
                 let parted = outer.is_some_and(|s| self.part_kind(s, t.span, crate::engine::env::outer_macro));
                 if let Some(outer) = if parted { self.outer_name(t) } else { outer } {
@@ -500,7 +450,7 @@ impl Machine<'_> {
                 }
                 match t.tok {
                     Tok::Chr(_, Catcode::Begin) => depth += 1,
-                    // tex.web § 483: an unmatched `}` aborts the line.
+                    // tex.web § 483
                     Tok::Chr(_, Catcode::End) if depth == 0 => break,
                     Tok::Chr(_, Catcode::End) => depth -= 1,
                     _ => {}
@@ -515,8 +465,7 @@ impl Machine<'_> {
         self.define(name, meaning, by, DefMode::Declare, span);
     }
 
-    /// tex.web § 484: in `\batchmode` and `\nonstopmode` a terminal read is
-    /// fatal. With the mode unknown the read may happen and the caller goes on.
+    /// tex.web § 484
     pub(crate) fn terminal_read_is_fatal(&mut self, span: Span) -> bool {
         let mode = self.intern("interactionmode");
         let Some(level) = self.env.value(mode).as_int() else { return false };
@@ -527,9 +476,8 @@ impl Machine<'_> {
         true
     }
 
-    /// tex.web § 93: the run ends here.
+    /// tex.web § 93
     pub(crate) fn fatal_error(&mut self, code: Code, message: String, span: Span) {
-        // On a join's unknown arm the state may differ (a stream closed): not certain TeX behavior.
         let severity = if self.took_unknown_arm() { Severity::Imprecision } else { Severity::Warning };
         self.diagnose_as(severity, code, span, message);
         self.halted = true;
@@ -539,14 +487,12 @@ impl Machine<'_> {
         self.read_file_name_quoted().0
     }
 
-    /// File name, as the file's own text spells it, and whether it has a `"` quoted part (for XeTeX `\font`).
     pub(crate) fn read_file_name_quoted(&mut self) -> (String, bool) {
         let (name, quoted) = self.scan_file_name();
         (crate::engine::source::file_name(&name).into_owned(), quoted)
     }
 
     fn scan_file_name(&mut self) -> (String, bool) {
-        // web2c's `scan_file_name`: the next non-blank non-relax non-call token begins the name.
         while let Some(t) = self.next_x_token() {
             if !self.is_spacer(t) && !self.is_relax(t) {
                 self.unread_uncounted(t);
@@ -554,18 +500,13 @@ impl Machine<'_> {
             }
         }
         match self.peek() {
-            // web2c's `scan_file_name_braced` (tex.ch): a braced name expands as `\edef`
-            // does, primitives too (`\openout\w{\jobname.mmz}`, memoize.sty).
             Some(t) if t.is_cat(Catcode::Begin) => {
                 let raw = self.read_undelimited();
                 let expanded = self.expand_tokens(Rc::from(raw));
                 (self.text_of(&expanded), false)
             }
             _ => {
-                // tex.web § 526: scanned with `get_x_token`, so `\@@input\jobname.aux`
-                // names the job. What the gullet cannot remove ends the name and stays.
-                // web2c's `more_name`: `"` toggles a quoted part and is not in the name;
-                // a space inside quotes is (`\@@input\@filef@und`).
+                // tex.web § 526
                 let mut name = String::new();
                 let (mut quoted, mut any_quote) = (false, false);
                 while let Some(t) = self.next_token() {
@@ -579,9 +520,7 @@ impl Machine<'_> {
                         }
                         continue;
                     }
-                    // tex.web § 526: a character of category up to 12 is part of the name,
-                    // `_` and braces too (`pgfplotsoldpgfsupp_loader.code.tex`). `more_name`
-                    // ends it at code 32 (§ 516), whatever the category, and the space is consumed.
+                    // tex.web § 526, tex.web § 516
                     let ch = match t.tok {
                         Tok::Chr(c, cat) => Some((c, cat)),
                         Tok::Cs(sym) => match self.env.meaning(sym) {
@@ -596,7 +535,6 @@ impl Machine<'_> {
                             any_quote = true;
                         }
                         Some((' ', _)) if quoted => name.push(' '),
-                        // web2c's pipe input `\input |"cmd"` (expl3's `\sys_get_shell:nnN` spaces it): the command is the quoted part after
                         Some((' ', _)) if name == "|" => {}
                         Some((' ', _)) => break,
                         Some((
@@ -623,8 +561,6 @@ impl Machine<'_> {
         }
     }
 
-    /// `\newif`: `\if⟨name⟩` with `\⟨name⟩true` defined (latex.ltx).
-    /// Primitive copies like expl3's `\if_false:` are not switches.
     pub(crate) fn is_switch(&self, sym: Sym) -> bool {
         if !matches!(self.env.meaning(sym).prim(), Some(Primitive::If(Cond::True | Cond::False))) {
             return false;
@@ -633,18 +569,14 @@ impl Machine<'_> {
         self.out.interner.lookup(&format!("{rest}true")).is_some_and(|t| self.env.is_defined(t))
     }
 
-    /// `\message` and `\errmessage` (tex.web § 1279): expand text like `\edef`.
+    /// tex.web § 1279
     pub(super) fn message(&mut self, by: Sym, span: Span) {
         let name = self.name(by).to_string();
         let Some((raw, expanded)) = self.read_expanded_text() else { return };
-        // tex.web § 1280: shown as `show_token_list` shows it, `\Join ` with its space.
+        // tex.web § 1280
         let text = self.terminal_text(&expanded, span);
-        // The message belongs to the command the file called, wherever the raising code is.
         let mut at = self.raised_at(span);
-        // Tokens stored earlier and run later raise errors at the later place: the text says where it was written.
         let mut written = self.written_runs(&expanded).into_vec();
-        // Text the message quotes from a later line: TeX had read on to it (a verbatim line, the `\end` a frame runs
-        // from its own code).
         let error = matches!(self.env.meaning(by).prim(), Some(Primitive::Message { error: true }));
         if error && let Some(read) = written.iter().find(|w| w.file == at.file && w.line > at.line) {
             at = *read;
@@ -662,7 +594,7 @@ impl Machine<'_> {
         if self.probe.is_none() && error {
             self.note_raised(&text, at);
             self.certain_error(&text, false, span);
-            // tex.web § 1283: `\errmessage` is one of the engine's errors.
+            // tex.web § 1283
             self.count_error(at);
         }
         if self.probe.is_none() {
@@ -675,8 +607,7 @@ impl Machine<'_> {
         }
     }
 
-    /// Where the page's open paragraph began, if the `\par` TeX puts before a vertical command (tex.web § 1094) does not end
-    /// it: the text that left vertical mode is the cause of what that `\par` says (LaTeX's "missing \item").
+    /// tex.web § 1094
     fn lasting_paragraph(&self) -> Option<Span> {
         use crate::engine::mode::Modes;
         let lasts = self.par_inserted.is_some_and(|(_, again)| again > 0);
@@ -684,7 +615,6 @@ impl Machine<'_> {
         self.out.facts.text.par_starts.last().filter(|_| lasts && on_page).map(|p| p.1)
     }
 
-    /// [`Typed`] of a text printed as `shown`: none where the tokens print another text than that.
     fn typed_runs(&mut self, text: &[Token], shown: &str) -> Typed {
         if !text.iter().any(|t| self.project_file(t.span.file)) {
             return Typed::default();
@@ -702,7 +632,6 @@ impl Machine<'_> {
         rest.map(|_| self.typed_in(pieces)).unwrap_or_default()
     }
 
-    /// [`Typed`] of a text whose tokens print as `pieces`: how many bytes each, and where it was read.
     pub(crate) fn typed_in(&self, pieces: impl IntoIterator<Item = (usize, Span)>) -> Typed {
         let (mut runs, mut at): (Vec<(u32, u32, Span)>, u32) = (Vec::new(), 0);
         for (bytes, span) in pieces {
@@ -717,9 +646,7 @@ impl Machine<'_> {
         runs.into()
     }
 
-    /// Where each run of `text`'s tokens read from a project file starts, one place per line.
     fn written_runs(&self, text: &[Token]) -> Box<[Span]> {
-        /// Runs kept: a message quoting more is quoting no one place.
         const RUNS: usize = 4;
         let mut runs: Vec<Span> = Vec::new();
         let mut inside = false;
@@ -734,9 +661,6 @@ impl Machine<'_> {
         runs.into()
     }
 
-    /// Attribute `text` to every name whose doing it still is: the macro call
-    /// stack, plus the command the file called (`self.file_call`). `\item` has
-    /// left the stack when `\makelabel` raises "Lonely \item", yet owns it.
     pub(crate) fn note_raised(&mut self, text: &str, at: Span) {
         let context: Rc<[Sym]> = Rc::from(self.env_stack.as_slice());
         let certain = self.exact();

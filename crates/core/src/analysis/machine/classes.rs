@@ -1,5 +1,4 @@
-//! Concrete tokens an abstract token may stand for, for every kind.
-//! Read by the conditionals and the scans.
+//! The concrete tokens an abstract token may stand for, read by the conditionals and scans.
 
 use super::Machine;
 use crate::engine::tex::{
@@ -7,28 +6,20 @@ use crate::engine::tex::{
 };
 use crate::engine::tex::{Meaning, Sym};
 
-/// The concrete tokens a token may be. Codes are exact, or an `UNKNOWN_*`
-/// range code ([`crate::engine::tex::may_equal_unknown_char`]).
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TokenClass {
     pub chars: Vec<(u32, Catcode)>,
-    /// Unknown characters it may be, by their class (typed text).
     pub text: TextClass,
-    /// Control sequences it may be. `None`: any.
     pub cs: Option<Vec<Sym>>,
-    /// It may be no token at all.
     pub empty: bool,
-    /// It may be several tokens.
     pub several: bool,
 }
 
-/// What `\if` and `\ifcat` compare: a character code and category.
-/// A control sequence gets code 256 (tex.web § 506), past every 8-bit
-/// character, as XeTeX's `too_big_usv` is past every Unicode one.
+/// A control sequence gets code 256 (tex.web § 506), as XeTeX's `too_big_usv` is past every Unicode
+/// one.
 pub(crate) type Operand = (u32, u8);
 pub(crate) const CONTROL_SEQUENCE: Operand = (0x11_0000, 16);
 
-/// The class of no token at all. Joining it with a class changes nothing.
 impl Default for TokenClass {
     fn default() -> Self {
         Self { chars: Vec::new(), text: TextClass::EMPTY, cs: Some(Vec::new()), empty: false, several: false }
@@ -36,7 +27,6 @@ impl Default for TokenClass {
 }
 
 impl TokenClass {
-    /// Any token, any number of them.
     pub fn any() -> Self {
         Self { chars: Vec::new(), text: TextClass::ANY, cs: None, empty: true, several: true }
     }
@@ -67,13 +57,11 @@ impl TokenClass {
         self.several |= other.several;
     }
 
-    /// The tokens of typed unknown text of `class`.
     pub(crate) fn of_text(class: TextClass, one: bool, cs: Vec<Sym>) -> Self {
         let cs = (!class.contains(TextClass::CS)).then_some(cs);
         Self { chars: Vec::new(), text: class, cs, empty: !one, several: true }
     }
 
-    /// The characters text of `class` may begin with, one code per range.
     fn text_chars(class: TextClass) -> Vec<(u32, Catcode)> {
         let mut chars = Vec::new();
         let other = Catcode::Other;
@@ -104,12 +92,10 @@ impl TokenClass {
         chars
     }
 
-    /// Whether it may hold a brace.
     pub fn may_brace(&self) -> bool {
         self.text.contains(TextClass::BRACE) || self.chars.iter().any(|c| matches!(c.1, Catcode::Begin | Catcode::End))
     }
 
-    /// Whether no token may be both.
     pub fn disjoint(&self, other: &Self) -> bool {
         let cs = match (&self.cs, &other.cs) {
             (Some(a), Some(b)) => a.iter().any(|s| b.contains(s)),
@@ -124,7 +110,6 @@ impl TokenClass {
         !cs && !xs.iter().any(meet)
     }
 
-    /// Whether a scan for `tok` may find it here.
     pub fn may_be(&self, tok: Tok) -> bool {
         match tok {
             Tok::Cs(sym) => self.cs.as_ref().is_none_or(|cs| cs.contains(&sym)),
@@ -139,8 +124,6 @@ impl TokenClass {
     }
 }
 
-/// Whether `\if` (`by_code`) or `\ifcat` may and must find two operands
-/// equal: `(may, must)`.
 fn compare(a: Operand, b: Operand, by_code: bool) -> (bool, bool) {
     if !by_code {
         return (a.1 == b.1, a.1 == b.1);
@@ -150,8 +133,6 @@ fn compare(a: Operand, b: Operand, by_code: bool) -> (bool, bool) {
     (may, a.0 == b.0 && !special(a.0))
 }
 
-/// `\if` or `\ifcat` over operand sets: true when every pair agrees,
-/// false when none can, else undecided (`None`).
 pub(crate) fn decide(xs: &[Operand], ys: &[Operand], by_code: bool) -> Option<bool> {
     let (mut may, mut must) = (false, true);
     for &x in xs {
@@ -169,8 +150,6 @@ pub(crate) fn decide(xs: &[Operand], ys: &[Operand], by_code: bool) -> Option<bo
 }
 
 impl Machine<'_> {
-    /// Whether two token lists can never be equal: not both may be empty,
-    /// and the first tokens they may hold differ in class.
     pub(crate) fn texts_differ(&self, x: &[Token], y: &[Token]) -> bool {
         let first = |text: &[Token]| {
             let mut class = TokenClass { empty: true, ..TokenClass::default() };
@@ -189,13 +168,10 @@ impl Machine<'_> {
         !(a.empty && b.empty) && a.disjoint(&b)
     }
 
-    /// The classes of `t`: of its first token when `first`, else of every
-    /// token it may hold.
     pub(crate) fn token_class(&self, t: Token, first: bool) -> TokenClass {
         let Tok::Cs(sym) = t.tok else { return TokenClass::one(t.tok) };
         let texts = match self.one_of_nested(t) {
             super::explore::Nested::Open(inner) => Some(inner),
-            // One the walk is inside of, or past the walk's budget: any class.
             super::explore::Nested::Again | super::explore::Nested::Deep => return TokenClass::any(),
             super::explore::Nested::No => None,
         };
@@ -206,7 +182,6 @@ impl Machine<'_> {
                 if text.is_empty() {
                     class.empty = true;
                 }
-                // A repetition lists itself as a member: skip it.
                 let mut may_be_empty = true;
                 for x in text.iter().filter(|x| x.tok != t.tok) {
                     let c = self.token_class(*x, first);
@@ -223,7 +198,6 @@ impl Machine<'_> {
             }
             return class;
         }
-        // Untyped unknown digits may start with a sign: any other-category char.
         if sym == self.unknown_digits || sym == self.unknown_more {
             let chars = vec![(crate::engine::tex::UNKNOWN_CHAR as u32, Catcode::Other)];
             let text = TextClass::DIGIT;
@@ -233,7 +207,6 @@ impl Machine<'_> {
             let other = |c: char| (c as u32, Catcode::Other);
             // Only a slice starting at the first digit has a known first digit (no leading zero).
             let num = self.typed_digits_of(sym).filter(|_| self.typed_slice(sym).is_none_or(|(.., i, _)| i == 0));
-            // One place holds the digits of its values.
             let place = self.typed_digits_of(sym).filter(|n| {
                 0 <= n.lo && n.hi <= 9 && self.typed_slice(sym).is_none_or(|(_, _, i, j)| j.checked_sub(i) == Some(1))
             });
@@ -243,7 +216,6 @@ impl Machine<'_> {
                 _ => ('0'..='9').map(other).collect(),
             };
             // Only a whole number that may be negative can start with `-`.
-            // Later digits, fractions and rests ([`Unk::Class`]) are plain digits.
             if num.is_some_and(|n| n.lo < 0) {
                 chars.push(other('-'));
             }
@@ -259,8 +231,6 @@ impl Machine<'_> {
         TokenClass::one(t.tok)
     }
 
-    /// Operands `\if` may read from `t` as first token, a control sequence by meaning.
-    /// `None` where a member must be expanded first, may be empty, or is any token.
     pub(crate) fn class_operands(&self, t: Token, noexpanded: bool) -> Option<Vec<Operand>> {
         let class = self.token_class(t, true);
         if class.empty {

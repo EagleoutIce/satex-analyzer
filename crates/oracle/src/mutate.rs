@@ -19,82 +19,53 @@ use crate::linter::fix::{Lexeme, Scan};
 use crate::project::config::Config;
 use crate::text::{Pos, Text};
 
-/// Which row of the run an operator changes: one field names the kind, its value which of them (`any` for all).
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Find {
-    /// A control sequence the document's text spells and the run executed. Parts: `escape`, `name`, `cs` (both), `arg`, `open`, `close` (the last braced argument).
     call: Option<String>,
-    /// An [`OccKind`] by name. Parts: `key`, and those of its call.
     occurrence: Option<String>,
-    /// A definition by this command. Parts: `by`, `name`, `body`.
     def: Option<String>,
-    /// A [`LoadKind`] by name. Part: `key`.
     load: Option<String>,
-    /// Characters set one after the other, as the document types them: these, or `digit`, `letter`.
     char: Option<String>,
-    /// A space token of the text.
     space: bool,
-    /// A character with a meaning to TeX. A `^` or `_` has the part `script`.
     token: Option<String>,
-    /// Inline math between `$`. Parts: `open`, `inner`, `close`.
     math: bool,
-    /// The environment's full rows (its column count of cells). Parts: `last` (the point after the last cell), `sep`.
     row: Option<String>,
-    /// The environment. Part: `column`, the letter of its last column.
     table: Option<String>,
-    /// `comment` (part `comment`), `text` or `blank`. Part: `end`.
     line: Option<String>,
 }
 
-/// Filters on the row.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Where {
-    /// `preamble` or `body`.
     part: Option<String>,
-    /// `main`, or the extension of another file of the document.
     file: Option<String>,
-    /// `text`, `math` or `vertical`: the modes the row was met in.
     mode: Option<String>,
-    /// The innermost environment is one of these.
     env: Vec<String>,
     not_env: Vec<String>,
-    /// The row's name or key is one of these, or none of those.
     is: Vec<String>,
     not: Vec<String>,
-    /// The fewest braced arguments, and the fewest characters of the last one.
     args: usize,
     long: usize,
-    /// Something of the document uses it: a reference, a citation, a call.
     used: bool,
-    /// What stands right before and after: `digit`, `letter`, `space`, `word` (a space and a letter), `end` (of the line),
-    /// `ref` (a reference's call), else these characters.
     before: Option<String>,
     after: Option<String>,
-    /// Only spaces lie between a call of this command and the row (its part `previous`).
     follows: Option<String>,
-    /// The part `inner` or `body` holds one of these characters.
     has: Option<String>,
-    /// Only the first of a `line`, `env` or `file`.
     once: Option<String>,
 }
 
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Put {
-    /// The part of the row to change; `before` and `after` are the points around it, `line` its lines when it stands
-    /// alone on them, `body` the point after `\begin{document}`.
+    /// `before` and `after` are the points around the row, `line` its lines when alone on them, `body` follows
+    /// `\begin{document}`.
     at: String,
-    /// The text to put there. `{part}` is the text of a part, `{other}` the key of another row of the same kind, `{swap}`
-    /// the changed part with two of its characters swapped.
     replace: String,
-    /// Change this part of every use as well.
     #[serde(default)]
     uses: bool,
 }
 
-/// One or several.
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(untagged)]
 pub enum Some1<T> {
@@ -120,39 +91,26 @@ impl<T> Some1<T> {
 #[derive(Clone, Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Add {
-    /// The rule, or `error` for any finding of that severity. Of several, one is enough.
     code: Some1<String>,
-    /// `site`, `use` and `def` (each of them), `new` (where text was moved or copied to), `later` (the later one of the
-    /// two rows alike), `rows` (each full row), `end` (the last line), `tex` (the line TeX names). Of several, one is enough.
     at: Some1<String>,
 }
 
-/// The findings of the mutant without those of the base.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Expect {
     add: Vec<Add>,
-    /// Rules that may come or go anywhere: right, but not the point.
     may: Vec<String>,
-    /// From the first error on anything may come or go: it follows.
     after: bool,
-    /// Nothing is claimed: only TeX's word counts.
     any: bool,
-    /// The edit takes a use away or renames: what comes or goes below a warning is its consequence.
     info: bool,
 }
 
-/// What TeX must say, checked when the truth is recorded.
 #[derive(Clone, Debug, Default, serde::Deserialize)]
 #[serde(rename_all = "lowercase", deny_unknown_fields)]
 pub enum Claim {
-    /// An error with one of these texts.
     Error(Some1<String>),
-    /// A warning with this text and no error.
     Warning(String),
-    /// No error.
     Silent,
-    /// No error, and the same page.
     Same,
     #[default]
     Any,
@@ -162,14 +120,12 @@ pub enum Claim {
 #[serde(deny_unknown_fields)]
 pub struct Op {
     pub id: String,
-    /// Why people do it, or why it must change nothing.
     pub why: String,
     #[serde(skip)]
     pub v: u32,
     find: Find,
     #[serde(default, rename = "where")]
     keep: Where,
-    /// Guards left out: `built`, `uncertain`, `in-definition` hold unless named here.
     #[serde(default)]
     allow: Vec<String>,
     put: Some1<Put>,
@@ -178,12 +134,10 @@ pub struct Op {
     #[serde(default, with = "serde_yaml_ng::with::singleton_map_recursive")]
     pub tex: Claim,
     pub class: Class,
-    /// Of a hundred places, how many may contradict the claim before the operator itself is wrong.
     #[serde(default)]
     pub tolerance: usize,
 }
 
-/// The operators of `yaml`, each with the hash of what makes its edits.
 pub fn operators(yaml: &str) -> Result<Vec<Op>, String> {
     let raw: Vec<serde_yaml_ng::Value> = serde_yaml_ng::from_str(yaml).map_err(|e| e.to_string())?;
     let read = |v: serde_yaml_ng::Value| {
@@ -196,33 +150,26 @@ pub fn operators(yaml: &str) -> Result<Vec<Op>, String> {
     raw.into_iter().map(read).collect()
 }
 
-/// A mutant, and the lines (in the changed text) its operator's claims speak of.
 #[derive(Clone, Debug)]
 pub struct Site {
     pub mutant: Mutant,
     pub places: BTreeMap<&'static str, Vec<(String, u32)>>,
 }
 
-/// A row of the run, with its parts in the source.
 #[derive(Clone, Debug, Default)]
 struct Row {
     file: usize,
     whole: Range<usize>,
     parts: BTreeMap<&'static str, Range<usize>>,
-    /// The name or key as the run knows it.
     key: String,
     modes: Option<Modes>,
     args: usize,
     certain: bool,
-    /// The parts `name` or `key` of what uses it, and its whole places.
     uses: Vec<(usize, Range<usize>, bool)>,
-    /// Lines a claim names.
     lines: Vec<(usize, u32)>,
 }
 
-/// A token and its bytes.
 type Lexed = (Lexeme, Range<usize>);
-/// An environment: file, name, `\begin{…}`, `\end{…}`.
 type Env = (usize, String, Range<usize>, Range<usize>);
 
 struct Source {
@@ -233,19 +180,13 @@ struct Source {
     lexemes: Vec<Lexed>,
 }
 
-/// The clean run, indexed by source place.
 pub struct Base<'a> {
     a: &'a Analysis,
     files: Vec<Source>,
-    /// In document order.
     envs: Vec<Env>,
-    /// Bodies of definitions.
     bodies: Vec<(usize, Range<usize>)>,
-    /// Places typeset as they stand.
     set: BTreeMap<(usize, usize), (char, usize)>,
-    /// Lines on several paths or in a loop.
     unsure: BTreeSet<(usize, u32)>,
-    /// Every call the text spells.
     calls: Vec<Row>,
     body: usize,
 }
@@ -321,7 +262,6 @@ impl<'a> Base<'a> {
         self.files.iter().find(|f| f.id == self.a.main_file)
     }
 
-    /// The place of `span` in a file of the document.
     fn at(&self, span: Span) -> Option<(usize, usize)> {
         let f = self.files.iter().position(|f| f.id == span.file)?;
         Some((f, self.files[f].text.offset(Pos::new(span.line, span.col))?))
@@ -340,13 +280,11 @@ impl<'a> Base<'a> {
         self.files[file].text.body().get(r.clone()).unwrap_or_default()
     }
 
-    /// The lexemes of `file` from byte `at` on.
     fn from(&self, file: usize, at: usize) -> &[Lexed] {
         let all = &self.files[file].lexemes;
         &all[all.partition_point(|(_, r)| r.start < at)..]
     }
 
-    /// The control sequence spelled at `span`: its name's characters.
     fn spelled(&self, span: Span, name: &str) -> Option<(usize, Range<usize>)> {
         let (f, at) = self.at(span)?;
         let rest = self.files[f].text.body()[at..].strip_prefix('\\')?;
@@ -356,7 +294,6 @@ impl<'a> Base<'a> {
         (rest.starts_with(name) && whole).then(|| (f, at + 1..at + 1 + name.len()))
     }
 
-    /// The group (`{…}`, or `[…]` with `open` `[`) that starts at the first lexeme of `rest` that is no space, and what follows it.
     fn group<'b>(&self, rest: &'b [Lexed], open: char) -> Option<(Range<usize>, &'b [Lexed])> {
         let spaces = rest.iter().take_while(|(l, _)| matches!(l.tok, Tok::Chr(_, Catcode::Space))).count();
         let rest = &rest[spaces..];
@@ -382,7 +319,6 @@ impl<'a> Base<'a> {
         None
     }
 
-    /// The arguments the text gives the call whose name ends at `at`, as far as the run saw the command read them.
     fn arguments(&self, file: usize, at: usize, shape: &str) -> (Vec<(char, Range<usize>)>, usize) {
         let (mut rest, mut out, mut end) = (self.from(file, at), Vec::new(), at);
         for item in shape.chars().filter(|c| "*[{".contains(*c)) {
@@ -400,11 +336,9 @@ impl<'a> Base<'a> {
         (out, end)
     }
 
-    /// The text of the definition `d` the document spells: its file, the range of all of it, and of its bodies.
     fn definition(&self, d: &Definition) -> Option<(usize, Range<usize>, Vec<Range<usize>>)> {
         let (f, at) = self.at(d.key).filter(|_| d.spelled)?;
         let mut rest = self.from(f, at);
-        // a name that a macro defines (`\newcommand{\x}`) is where the run places it: the command stands before
         if rest.first().is_some_and(|(_, r)| self.text(f, r).strip_prefix('\\') == Some(self.a.interner.name(d.name))) {
             let all = &self.files[f].lexemes;
             let skipped =
@@ -421,12 +355,10 @@ impl<'a> Base<'a> {
             rest = &rest[1..];
         }
         let environment = command.trim_end().ends_with("environment");
-        // the name, braced or bare
         rest = match self.group(rest, '{') {
             Some((_, after)) => after,
             None => rest.get(1..)?,
         };
-        // the parameters: all up to the body's brace
         let open = rest.iter().position(|(l, _)| matches!(l.tok, Tok::Chr(_, Catcode::Begin)))?;
         let paragraph = rest[..open].iter().any(|(l, _)| matches!(l.tok, Tok::Cs(_)));
         let mut bodies = Vec::new();
@@ -440,7 +372,6 @@ impl<'a> Base<'a> {
         (named && !paragraph).then(|| (f, start..bodies.last().map_or(start, |b| b.end), bodies))
     }
 
-    /// The environments whose `\begin` and `\end` the text spells, by nesting.
     fn environments(&self) -> Vec<Env> {
         let mut open: Vec<(usize, String, Range<usize>)> = Vec::new();
         let mut out = Vec::new();
@@ -465,7 +396,6 @@ impl<'a> Base<'a> {
         out
     }
 
-    /// The innermost environment around a place.
     fn env(&self, file: usize, at: usize) -> Option<&Env> {
         self.envs.iter().filter(|e| e.0 == file && e.2.end <= at && at <= e.3.start).max_by_key(|e| e.2.start)
     }
@@ -492,7 +422,6 @@ impl<'a> Base<'a> {
         Some(Row { file: f, whole: spelled.start - 1..end, parts, key, modes, args, certain, ..Row::default() })
     }
 
-    /// The call at `span` with the item of its comma list that spells `key`.
     fn keyed(&self, span: Span, key: &str, certain: bool) -> Option<Row> {
         let (f, at) = self.at(span)?;
         let name: String = match self.from(f, at).first()? {
@@ -503,7 +432,6 @@ impl<'a> Base<'a> {
         };
         let mut row = self.call(span, &name, None)?;
         row.certain = certain;
-        // a command the run saw read nothing (`\begin`) still has its text
         let mut rest = self.from(f, row.parts["name"].end);
         while let Some((r, after)) = self.group(rest, '{').or_else(|| self.group(rest, '[')) {
             rest = after;
@@ -531,7 +459,6 @@ impl<'a> Base<'a> {
         Some(row)
     }
 
-    /// The rows `find` names, in document order.
     fn rows(&self, find: &Find) -> Vec<Row> {
         let facts = &self.a.facts;
         let is = |want: &str, name: &str| want == "any" || want == name;
@@ -578,7 +505,6 @@ impl<'a> Base<'a> {
         if let Some(want) = &find.char {
             out.extend(self.set.iter().filter_map(|(&(f, at), &(_, i))| {
                 let body = self.files[f].text.body();
-                // a ligature (`--`) sets one character, placed at any of those typed
                 let at = (0..want.len())
                     .filter_map(|k| at.checked_sub(k))
                     .find(|&a| {
@@ -593,8 +519,6 @@ impl<'a> Base<'a> {
                     these => text.starts_with(these).then_some(these.len())?,
                 };
                 let spot = facts.text.at.get(i)?;
-                // read from the file itself, not out of a macro's argument
-                // (the file then stands at it, or right behind it)
                 let (site, span) = (facts.text.site.get(i)?, spot.span);
                 ((site.file, site.line) == (span.file, span.line)
                     && site.col.checked_sub(span.col).is_some_and(|d| d <= 1))
@@ -645,7 +569,6 @@ impl<'a> Base<'a> {
                     None if text.line(*line).trim().is_empty() => "blank",
                     None => "text",
                 };
-                // The runner reads the first, satex and the editors the others.
                 let told = text.line(*line).starts_with("%!") || magic[f].contains(line);
                 if is(want, kind) && !told {
                     out.push(Row { file: f, whole, parts, certain: true, ..Row::default() });
@@ -663,7 +586,6 @@ impl<'a> Base<'a> {
         out
     }
 
-    /// An entry of a `.bib` file: `@book{key,`.
     fn entry(&self, span: Span, key: &str) -> Option<Row> {
         let (f, at) = self.at(span)?;
         let body = self.files[f].text.body();
@@ -679,7 +601,6 @@ impl<'a> Base<'a> {
         })
     }
 
-    /// Where `rows` name `key`: the characters, or the whole row where its text does not spell it.
     fn used(&self, rows: &[Row], key: &str, part: &str) -> Vec<(usize, Range<usize>, bool)> {
         let mut out: Vec<_> = (rows.iter().filter(|r| r.key == key))
             .map(|r| (r.file, r.parts.get(part).unwrap_or(&r.whole).clone(), r.parts.contains_key(part)))
@@ -689,7 +610,6 @@ impl<'a> Base<'a> {
         out
     }
 
-    /// The calls and environments of the document whose meaning the package `name` made.
     fn uses_of_package(&self, name: &str, after: usize) -> Vec<(usize, Range<usize>, bool)> {
         let facts = &self.a.facts;
         let package = self.a.interner.lookup(name);
@@ -706,7 +626,6 @@ impl<'a> Base<'a> {
         out
     }
 
-    /// Live characters `want`: tokens of a line the run read, not typeset as they stand.
     fn tokens(&self, want: &str) -> Vec<Row> {
         let mut out = Vec::new();
         for (f, file) in self.files.iter().enumerate() {
@@ -732,7 +651,6 @@ impl<'a> Base<'a> {
         out
     }
 
-    /// Inline formulas: a `$` and the next one of the same paragraph, no `$$`.
     fn math(&self) -> Vec<Row> {
         let all = self.tokens("$");
         let mut out = Vec::new();
@@ -758,7 +676,6 @@ impl<'a> Base<'a> {
         out
     }
 
-    /// A `tabular`-like environment, `[pos]{spec}` after its `\begin`: itself, and its rows with as many cells as columns.
     fn table(&self, (f, key, begin, end): &Env) -> Option<(Row, Vec<Row>)> {
         let rest = self.from(*f, begin.end);
         let rest = self.group(rest, '[').map_or(rest, |(_, after)| after);
@@ -809,7 +726,6 @@ impl<'a> Base<'a> {
         Some((table, full))
     }
 
-    /// Why `op` leaves `row` out, if it does.
     fn skip(&self, op: &Op, row: &Row, refs: &BTreeSet<(usize, usize)>) -> Option<&'static str> {
         let (keep, f, at) = (&op.keep, row.file, row.whole.start);
         let (file, main) = (&self.files[f], self.files[f].id == self.a.main_file);
@@ -863,18 +779,15 @@ impl<'a> Base<'a> {
         Some(out)
     }
 
-    /// The call that ends right before `row`, spaces aside.
     fn previous(&self, row: &Row) -> Option<Row> {
         let before = self.text(row.file, &(0..row.whole.start)).trim_end().len();
         let calls = self.calls.iter().filter(|c| c.file == row.file && c.whole.start < row.whole.start);
-        // the run does not see every argument a command reads (`\caption`): the groups behind it are its own
         let ends = |c: &&Row| c.whole.end == before || self.arguments(c.file, c.whole.end, "[{").1 == before;
         let mut call = calls.clone().find(|c| c.whole.end == before).or_else(|| calls.into_iter().find(ends))?.clone();
         call.whole.end = before;
         Some(call)
     }
 
-    /// The lines of `whole` when nothing else stands on them, with their ends.
     fn lines(&self, file: usize, whole: &Range<usize>) -> Option<Range<usize>> {
         let body = self.files[file].text.body();
         let from = body[..whole.start].rfind('\n').map_or(0, |n| n + 1);
@@ -882,13 +795,11 @@ impl<'a> Base<'a> {
         (body[from..whole.start].trim().is_empty() && body[whole.end..to].trim().is_empty()).then_some(from..to)
     }
 
-    /// The part `at` of `row`: its file and characters.
     fn part(&self, row: &Row, at: &str) -> Option<(usize, Range<usize>)> {
         let r = match at {
             "whole" => row.whole.clone(),
             "before" => row.whole.start..row.whole.start,
             "after" => row.whole.end..row.whole.end,
-            // of several packages in one call the line stands for all of them
             "line" if row.parts.contains_key("key") && !row.parts.contains_key("single") => return None,
             "previous" => self.previous(row)?.whole.clone(),
             "line" => self.lines(row.file, &row.whole)?,
@@ -900,7 +811,6 @@ impl<'a> Base<'a> {
         Some((row.file, r))
     }
 
-    /// The text `put` leaves at `at`: `{part}` filled from the row.
     fn fill(&self, put: &Put, row: &Row, old: &str, other: Option<&str>) -> Result<String, &'static str> {
         let (mut out, mut rest) = (String::new(), put.replace.as_str());
         while let Some((before, after)) = rest.split_once('{') {
@@ -926,7 +836,6 @@ impl<'a> Base<'a> {
         Ok(out + rest)
     }
 
-    /// The mutant `op` makes of `row`, or why there is none.
     fn mutant(&self, op: &Op, row: &Row, rows: &[Row]) -> Result<Site, &'static str> {
         let mut edits: Vec<Edit> = Vec::new();
         let mut moved = None;
@@ -1016,7 +925,6 @@ fn lines(text: &str) -> isize {
     text.matches('\n').count() as isize
 }
 
-/// Where line `line` of `file` (whose text is `body`) stands after `edits`.
 fn shifted(edits: &[Edit], file: &str, body: &str, line: u32) -> u32 {
     let start = body.split_inclusive('\n').take(line.saturating_sub(1) as usize).map(str::len).sum::<usize>();
     let above = edits.iter().filter(|e| e.file == file && (e.at < start || e.at == start && e.old.is_empty()));
@@ -1024,7 +932,6 @@ fn shifted(edits: &[Edit], file: &str, body: &str, line: u32) -> u32 {
     (line as isize + moved).max(1) as u32
 }
 
-/// `text` with the first two neighbors that differ swapped, its first character kept.
 fn swapped(text: &str) -> Option<String> {
     let mut chars: Vec<char> = text.chars().collect();
     let i = (1..chars.len().saturating_sub(1)).find(|&i| chars[i] != chars[i + 1])?;
@@ -1032,10 +939,8 @@ fn swapped(text: &str) -> Option<String> {
     Some(chars.into_iter().collect())
 }
 
-/// How often an operator left a row out, by reason.
 pub type Skips = BTreeMap<(String, &'static str), usize>;
 
-/// The mutants `op` makes of the document, in document order.
 pub fn sites(base: &Base, op: &Op, skips: &mut Skips) -> Vec<Site> {
     let rows = base.rows(&op.find);
     let refs: BTreeSet<(usize, usize)> =
@@ -1071,7 +976,6 @@ pub fn sites(base: &Base, op: &Op, skips: &mut Skips) -> Vec<Site> {
     out
 }
 
-/// The text of the page, a line per paragraph.
 pub fn page(analysis: &Analysis) -> String {
     let mut out = String::from("page|");
     crate::queries::query::typeset_each(analysis, &mut |r| {
@@ -1081,12 +985,10 @@ pub fn page(analysis: &Analysis) -> String {
     out
 }
 
-/// What `satex lint` reports in the document's own files.
 pub fn found(analysis: &Analysis) -> Vec<Found> {
     found_in(&crate::linter::lint_document(analysis), &crate::project::paths::dir_of(analysis.main_path()))
 }
 
-/// The findings `rows` of a lint of the document in `dir`.
 pub fn found_in(rows: &[crate::queries::query::Record], dir: &Path) -> Vec<Found> {
     let text =
         |r: &crate::queries::query::Record, k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
@@ -1109,7 +1011,6 @@ pub fn found_in(rows: &[crate::queries::query::Record], dir: &Path) -> Vec<Found
     out
 }
 
-/// A finding without what an edit elsewhere moves: its place in the line, and the numbers it counts.
 type Key = (String, String, String, u32, String);
 
 fn key(f: &Found) -> Key {
@@ -1126,7 +1027,6 @@ fn key(f: &Found) -> Key {
 
 const ERROR: &str = "error";
 
-/// What contradicts the operator's claim or TeX's word in the findings of a mutant. Empty: SaTeX is right.
 pub fn verdict(op: &Op, site: &Site, tex: &Tex, doc: &Doc, base: &Step, step: &Step) -> Vec<(Kind, String)> {
     let m = &site.mutant;
     let shift = |f: &Found| {
@@ -1144,7 +1044,6 @@ pub fn verdict(op: &Op, site: &Site, tex: &Tex, doc: &Doc, base: &Step, step: &S
     });
     let said = |f: &Key| format!("{}:{}: {} {}: {}", f.2, f.3, f.1, f.0, f.4);
     let mut out = Vec::new();
-    // TeX's word, whatever the operator claims
     let errs: Vec<&Key> = added.iter().filter(|f| f.1 == ERROR).collect();
     let named = match tex {
         Tex::Error { file, line, .. } => Some((file.clone(), *line)),
@@ -1203,7 +1102,6 @@ pub fn verdict(op: &Op, site: &Site, tex: &Tex, doc: &Doc, base: &Step, step: &S
             ));
         }
     }
-    // what follows the first error is its echo
     let first = errs.iter().map(|f| f.3).chain(blamed.iter().map(|p| p.1)).min().unwrap_or(u32::MAX);
     let excused = |f: &Key| {
         let consequence = op.expect.info && f.1 != ERROR && f.1 != "warning";
@@ -1224,22 +1122,16 @@ pub fn verdict(op: &Op, site: &Site, tex: &Tex, doc: &Doc, base: &Step, step: &S
     out
 }
 
-/// What a sweep over a document did.
 #[derive(Default)]
 pub struct Swept {
     pub failures: Vec<Failure>,
-    /// Failures an entry of the ledger covers, by the entry's row.
     pub known: BTreeMap<usize, usize>,
     pub mutants: usize,
     pub skips: Skips,
-    /// Mutants per operator.
     pub sites: BTreeMap<String, usize>,
-    /// Steps run, and those fresh runs take, over all resumed steps.
     pub ran: (u64, u64),
 }
 
-/// Every mutant of `doc` that `pick` takes, applied and undone on `runner`, its findings held against operator and truth.
-/// A wrong one is run again fresh: right then, the kept state is at fault.
 pub fn sweep(
     doc: &Doc,
     base: &Base,
@@ -1321,7 +1213,6 @@ pub fn sweep(
     out
 }
 
-/// Operators, documents, truth and ledger of a checkout.
 pub struct Corpus {
     pub ops: Vec<Op>,
     pub docs: Vec<Doc>,
@@ -1344,7 +1235,6 @@ impl Corpus {
     }
 }
 
-/// Every edit on a run of its own.
 pub struct Fresh {
     dir: PathBuf,
     main: String,
@@ -1356,7 +1246,6 @@ pub struct Fresh {
 }
 
 impl Fresh {
-    /// `doc` written to `dir` and run with `cfg`.
     pub fn new(doc: &Doc, dir: &Path, cfg: Config) -> std::io::Result<Fresh> {
         write(dir, &doc.files)?;
         let (cfg, files) = (Rc::new(cfg), doc.files.clone());
@@ -1378,7 +1267,6 @@ impl Fresh {
     }
 }
 
-/// `files` below `dir`.
 pub fn write(dir: &Path, files: &Files) -> std::io::Result<()> {
     for (name, text) in files {
         let path = dir.join(name);
@@ -1388,8 +1276,6 @@ pub fn write(dir: &Path, files: &Files) -> std::io::Result<()> {
     Ok(())
 }
 
-/// A run of `files`, which stand in `dir` as `disk`. What differs stays in the overlay until [`step`] has linted it:
-/// rules read the files too.
 fn analyze(dir: &Path, main: &str, disk: &Files, files: &Files, cfg: &Config) -> Analysis {
     for (name, text) in files.iter().filter(|(n, t)| disk.get(*n) != Some(t)) {
         crate::project::overlay::set(&dir.join(name), text.clone());
@@ -1398,7 +1284,6 @@ fn analyze(dir: &Path, main: &str, disk: &Files, files: &Files, cfg: &Config) ->
     Machine::build(&mut checkpoints, &files[main], &dir.join(main), cfg, false)
 }
 
-/// What `analysis` found and said; the overlay of its run goes with it.
 fn step(analysis: &Analysis) -> Step {
     let step = Step {
         found: found(analysis),
@@ -1419,7 +1304,6 @@ impl Runner for Fresh {
         self.fresh()
     }
 
-    /// The step before is not run again: its texts are those of a run made already.
     fn undo(&mut self) -> Step {
         self.states.pop();
         match self.states.len() {

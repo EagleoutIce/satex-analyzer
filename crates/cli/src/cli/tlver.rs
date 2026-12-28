@@ -12,7 +12,6 @@ pub enum Action {
     /// local layer and rebuild the database.
     Extract {
         root: PathBuf,
-        /// The snapshot's name, as an image id. The folder's name by default.
         #[arg(long)]
         id: Option<String>,
         #[arg(long, default_value_t = 4)]
@@ -44,7 +43,7 @@ pub enum Action {
     },
     /// Write base and local layers as one pack, the file `fetch` reads.
     Pack { out: PathBuf },
-    /// Download the base pack, check its SHA-256, and rebuild.
+    /// Download the base pack, check its SHA-256 and rebuild.
     Fetch {
         /// A pack's URL or path. By default the release of this satex's extractor.
         #[arg(long)]
@@ -53,12 +52,13 @@ pub enum Action {
         #[arg(long)]
         sha256: Option<String>,
     },
-    /// Releases, files, and how many runs settled per release. With `--files`, also the files only partly extracted.
+    /// Releases, files, and how many runs finished per release. With `--files`, also the files only partly extracted.
     Report {
         #[arg(long)]
         files: bool,
     },
-    /// Each release's answer for control sequences (`\NewDocumentCommand`) and files (`tikz.sty`), as `satex query tlver`. Only this one has `--readers` and `--loads`.
+    /// What each release has for control sequences (`\NewDocumentCommand`) and files (`tikz.sty`), as `satex query tlver`
+    /// answers. Only this form has `--readers` and `--loads`.
     Query {
         names: Vec<String>,
         /// The files that read each name instead of those defining it.
@@ -175,7 +175,6 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
             let db = tlver::load(dir.parent().unwrap_or(&dir))?;
             let opened = start.elapsed();
             let years: Vec<String> = db.versions().iter().map(|v| v.year.to_string()).collect();
-            /// Columns of the name before the years.
             const LABEL: usize = 32;
             let mut out = format!("{:<LABEL$} {}\n", "", years.join(" "));
             let cell = |p: &tlver::Presence, i| match p.at(i) {
@@ -208,7 +207,6 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
     })
 }
 
-/// `satex query tlver NAME…`: one row per name and providing file, one field per release.
 pub fn lookup(cfg: &crate::Config, names: &[String]) -> Result<Vec<crate::queries::query::Record>, String> {
     let dir = dir(cfg)?;
     let db = tlver::load(dir.parent().unwrap_or(&dir)).map_err(|e| e.to_string())?;
@@ -236,8 +234,6 @@ pub fn lookup(cfg: &crate::Config, names: &[String]) -> Result<Vec<crate::querie
     Ok(rows)
 }
 
-/// The rows `name` has, by label: a package file's own, else one per file providing the name.
-/// The error says why there is none.
 fn providers(db: &dyn tlver::TlDb, name: &str) -> Result<Vec<(String, tlver::Presence)>, &'static str> {
     if name.contains('.') && !name.starts_with('\\') {
         return db.package(name).map(|p| vec![(name.to_string(), p.presence)]).ok_or("not in any release");
@@ -249,7 +245,6 @@ fn providers(db: &dyn tlver::TlDb, name: &str) -> Result<Vec<(String, tlver::Pre
     Ok(by_file(facts).into_iter().map(|(file, p)| (format!("{name} {}", base(file)), p)).collect())
 }
 
-/// One row per providing file: its rows of other kinds or flags join.
 fn by_file(facts: &[tlver::NameFact]) -> Vec<(&str, tlver::Presence)> {
     let mut by_file: Vec<(&str, tlver::Presence)> = Vec::new();
     for f in facts {
@@ -288,10 +283,8 @@ fn summary(store: &tlver::Store, path: &Path) -> String {
     )
 }
 
-/// The most bytes a pack's download may take.
 const MAX_PACK: u64 = 512 << 20;
 
-/// An `https://` URL's bytes through `curl`, or a local file's.
 pub(crate) fn get(url: &str) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
     if !url.contains("://") {
         let mut bytes = Vec::new();

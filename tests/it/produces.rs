@@ -8,12 +8,10 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Load};
 use satex::queries::query::{self, Record};
 
-/// No format, no packages: all the modeled primitives need, no TeX installation.
 fn analyze(source: &str) -> Analysis {
     Machine::analyze(source, None, &crate::support::bare())
 }
 
-/// The sample document, with everything it loads.
 fn sample() -> (Analysis, String) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project/paper.tex");
     let source = std::fs::read_to_string(&path).expect("tests/fixtures/project/paper.tex");
@@ -21,9 +19,6 @@ fn sample() -> (Analysis, String) {
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     (analysis, source)
 }
-
-// `PRELUDE` (INITEX catcodes, tex.web § 232) stays out of `analyze()`:
-// `query::produces` needs the exact `source` text, columns included.
 
 fn field<'a>(record: &'a Record, name: &str) -> &'a str {
     record.get(name).and_then(Json::as_str).unwrap_or_default()
@@ -45,7 +40,6 @@ fn a_literal_in_the_document_is_found_where_it_stands() {
     assert_eq!(source.len(), 2, "{found:?}");
     assert_eq!(source[0].get("col"), Some(&Json::from(12 + PRELUDE.len() as i64)));
     assert_eq!(field(source[0], "tag"), "input");
-    // The second occurrence is commented out, so it produces nothing.
     assert_eq!(field(source[1], "tag"), "comment");
     let body = found.iter().find(|r| field(r, "kind") == "macro body").expect("the macro body");
     assert_eq!(field(body, "name"), r"\price");
@@ -72,7 +66,6 @@ fn text_that_only_exists_after_expansion_is_still_answered() {
         return;
     }
     let (analysis, source) = sample();
-    // The title expands `\DocName`, so the text stands nowhere in the source.
     let found = query::produces(&analysis, &source, "A Sample Document");
     assert_eq!(kinds(&found), vec!["metadata"], "{found:?}");
     assert_eq!(field(&found[0], "name"), r"\title");
@@ -86,7 +79,6 @@ fn a_dimension_is_found_as_written_and_as_the_register_holds_it() {
     let written = query::produces(&analysis, source, "1.5cm");
     assert_eq!(kinds(&written), vec!["source"], "{written:?}");
     assert_eq!(written[0].get("col"), Some(&Json::from(12)));
-    // A dimension prints in points, whatever unit assigned it.
     let held = query::produces(&analysis, source, "42.67912pt");
     let value = held.iter().find(|r| field(r, "kind") == "value").expect("the register value");
     assert_eq!(field(value, "name"), r"\parindent");
@@ -98,7 +90,6 @@ fn a_text_that_occurs_nowhere_finds_nothing() {
     let source = r"\def\a{b}";
     let analysis = analyze(source);
     assert!(query::produces(&analysis, source, "nowhere-at-all").is_empty());
-    // An empty search would match everything, and answers nothing.
     assert!(query::produces(&analysis, source, "").is_empty());
 }
 
@@ -108,8 +99,6 @@ fn the_search_text_is_a_literal_not_a_pattern() {
     let analysis = analyze(&source);
     let found = query::produces(&analysis, &source, "(a|b)");
     assert_eq!(kinds(&found), vec!["macro body", "source"], "{found:?}");
-    // As a regex `a.b` matches `a|b` in that body. As a literal it matches
-    // nothing, nor does a class.
     assert!(query::produces(&analysis, &source, "a.b").is_empty());
     assert!(query::produces(&analysis, &source, r"[ab]").is_empty());
 }

@@ -1,7 +1,5 @@
-//! A cache directory carried to another run of a CI job: the checkout, the home folder, the TeX
-//! trees and the cache directory itself may each be somewhere else, a file may be edited, part of
-//! the cache may be gone. A run on it reports what a run on an empty cache reports, and reuses
-//! what the change left valid.
+//! A cache directory carried to another run of a CI job: the checkout, the home folder, the TeX trees and the cache
+//! directory itself may each be somewhere else, a file may be edited, part of the cache may be gone.
 
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -21,7 +19,6 @@ fn project(dir: &Path, main: &str) -> PathBuf {
     dir.to_path_buf()
 }
 
-/// What a run of `project` on `cache` reports, with the project's path left out, and what `-v` says.
 fn lint(project: &Path, cache: &Path, env: &[(&str, &Path)]) -> (String, String) {
     let mut command = crate::support::satex();
     command.args(["-v", "lint", "-f", "main.tex", "--format", "json"]).env("SATEX_CACHE", cache);
@@ -31,7 +28,6 @@ fn lint(project: &Path, cache: &Path, env: &[(&str, &Path)]) -> (String, String)
     (String::from_utf8_lossy(&out.stdout).replace(&at, "PROJECT"), String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
-/// The report of a run on a cache that holds the kernels alone.
 fn cold(project: &Path, tag: &str, env: &[(&str, &Path)]) -> String {
     lint(project, &crate::support::own_cache(scratch(tag)), env).0
 }
@@ -40,17 +36,12 @@ fn document_served(said: &str) -> bool {
     said.contains("cache document: reused")
 }
 
-/// The packages `-v` says a run read anew.
 fn rebuilt(said: &str) -> Vec<&str> {
     said.lines()
         .filter(|l| l.starts_with("satex: cache ") && l.contains(": rebuilt") && !l.contains(" document:"))
         .collect()
 }
 
-/// Where the cache directory lies says nothing about a document, and neither does the
-/// checkout's path about a package. Pinned bug: the document cache keyed on `SATEX_CACHE`, so a
-/// cache restored to another folder served no stored run. A checkout elsewhere runs the document
-/// again (a stored run names its files by their whole paths) from the packages' caches.
 #[test]
 fn a_moved_cache_and_a_moved_checkout_reuse_what_they_can() {
     if !crate::support::installed() {
@@ -78,8 +69,6 @@ fn a_moved_cache_and_a_moved_checkout_reuse_what_they_can() {
     assert_eq!(elsewhere, first, "the checkout's path changes no finding");
 }
 
-/// A served run must be the run of the files as they are now. An edited file and a
-/// cache with files missing (restored from an older key) each give the report of a cold run.
 #[test]
 fn an_edit_and_a_partial_cache_report_as_a_cold_run() {
     if !crate::support::installed() {
@@ -114,7 +103,6 @@ fn an_edit_and_a_partial_cache_report_as_a_cold_run() {
     assert_eq!(partial, edited, "a partial cache changes no finding");
 }
 
-/// A personal tree `dir/texmf` with one package, which defines `\fromhome`.
 #[cfg(unix)]
 fn home_with_tree(dir: &Path, package: bool) -> PathBuf {
     let at = dir.join("texmf/tex/latex/homepkg");
@@ -127,10 +115,6 @@ fn home_with_tree(dir: &Path, package: bool) -> PathBuf {
     dir.to_path_buf()
 }
 
-/// Kpathsea finds the personal tree by `HOME`, so another user's run reads other
-/// trees. Pinned bug: the trees `kpsewhich` named were kept per `kpsewhich` binary alone, and the
-/// document cache did not hold `HOME`: with a cache another user filled, a run never saw its own
-/// `~/texmf` and reported the other user's findings.
 #[cfg(unix)]
 #[test]
 fn another_home_reads_its_own_trees() {
@@ -157,10 +141,6 @@ fn another_home_reads_its_own_trees() {
     assert_ne!(served, without, "the tree under the new home is read");
 }
 
-/// An archive restores a tree with new file times and the same bytes, so times alone
-/// must not void a stored run, and bytes must. Pinned bug: a tree's `ls-R` was compared by size
-/// and times only, so on a CI runner (a restored TeX Live, a container layer) no stored run was
-/// ever served and the trees were indexed on every run.
 #[cfg(unix)]
 #[test]
 fn a_restored_tree_serves_and_a_changed_one_does_not() {
@@ -183,7 +163,6 @@ fn a_restored_tree_serves_and_a_changed_one_does_not() {
     let (restored, said) = lint(&dir, &cache, &env);
     assert!(document_served(&said), "the tree holds what it held: {said}");
     assert_eq!(restored, first);
-    // A package the document loads now comes from this tree.
     std::fs::create_dir_all(tree.join("tex/latex/url")).unwrap();
     std::fs::write(tree.join("tex/latex/url/url.sty"), "\\ProvidesPackage{url}\n\\newcommand\\url[1]{#1}\n").unwrap();
     std::fs::write(tree.join("ls-R"), format!("{listing}\n./tex/latex/url:\nurl.sty\n")).unwrap();
@@ -192,16 +171,12 @@ fn a_restored_tree_serves_and_a_changed_one_does_not() {
     assert_eq!(changed, cold(&dir, "tree-cold", &env), "the changed tree as on an empty cache");
 }
 
-/// A project with the package `own` beside it.
 fn owning(dir: PathBuf, main: &str) -> PathBuf {
     project(&dir, main);
     std::fs::write(dir.join("own.sty"), "\\ProvidesPackage{own}\n\\newcommand\\ownword{word}\n").unwrap();
     dir
 }
 
-/// The CI action restores one folder for whatever the next commit brings. Each project
-/// is linted on the cache both filled, then after a changed package and changed settings, and
-/// reports what a run on an empty cache reports.
 #[test]
 fn a_shared_cache_reports_as_a_cold_run_after_a_changed_package_or_config() {
     if !crate::support::installed() {
@@ -227,7 +202,6 @@ fn a_shared_cache_reports_as_a_cold_run_after_a_changed_package_or_config() {
     let first = projects.clone().map(|dir| same(&dir, "first"));
     for (dir, before) in projects.iter().zip(&first) {
         assert_eq!(&same(dir, "again"), before);
-        // the package loses its command, so the document's use of it is another finding
         std::fs::write(dir.join("own.sty"), "\\ProvidesPackage{own}\n").unwrap();
         assert_ne!(&same(dir, "package"), before, "the changed package is read");
         std::fs::write(dir.join("satex.yaml"), "lint_off: [undefined-control-sequence]\n").unwrap();
@@ -235,9 +209,6 @@ fn a_shared_cache_reports_as_a_cold_run_after_a_changed_package_or_config() {
     }
 }
 
-/// Another engine and another TeX tree have other kernels, which the restored folder
-/// lacks or must not use. Each is told apart by a command only it defines, and the run after goes
-/// back to what it reported before.
 #[test]
 fn another_engine_or_tree_takes_its_own_kernel() {
     if !crate::support::installed() {
@@ -250,7 +221,6 @@ fn another_engine_or_tree_takes_its_own_kernel() {
         "\\documentclass{article}\n\\usepackage{iftex}\n\\begin{document}\n\\fromtree\n\
          \\ifxetex\\fromxetex\\else\\frompdftex\\fi\n\\end{document}\n",
     );
-    // A tree whose `texsys.cfg` the kernel reads.
     let tree = root.join("texmf");
     std::fs::create_dir_all(tree.join("tex/latex/local")).unwrap();
     std::fs::write(tree.join("tex/latex/local/texsys.cfg"), "\\def\\fromtree{tree}\n").unwrap();
@@ -266,8 +236,6 @@ fn another_engine_or_tree_takes_its_own_kernel() {
     assert_eq!(lint(&dir, &cache, &[]).0, first);
 }
 
-/// A release ships kernels as a cache archive. `cache fetch` takes one only under its
-/// checksum, and a run then reads no `latex.ltx` and reports what a run that built its own reports.
 #[test]
 fn a_fetched_kernel_is_checked_and_spares_the_build() {
     use sha2::Digest;
@@ -301,10 +269,6 @@ fn a_fetched_kernel_is_checked_and_spares_the_build() {
     assert_eq!(report, cold(&dir, "fetch-cold", &[]));
 }
 
-/// A run that stores only its document grows the directory too, so the size bound
-/// applies there as after a package. Pinned bug: only a stored package pruned, so one stored run
-/// and its checkpoints per document piled up past `limits.cache_size`. What the run uses stays,
-/// and `satex cache prune --size` trims on demand.
 #[test]
 fn stored_runs_stay_within_the_size_bound() {
     if !crate::support::installed() {
@@ -339,11 +303,9 @@ fn stored_runs_stay_within_the_size_bound() {
             .filter(|e| e.path().extension().is_some_and(|x| x == "postcard"));
         files.filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()
     };
-    // Room for what is there and no more: the third run's store must drop an older one.
     let bound = size(&cache);
     run("c", Some(bound));
     let after = stored(&cache);
-    // each cache file and its size, newest last: which store ran past the bound
     let listing = |cache: &Path| {
         let mut all: Vec<_> = (std::fs::read_dir(cache).unwrap().flatten())
             .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.file_name(), e.metadata().ok()?.len())))
@@ -369,9 +331,6 @@ fn stored_runs_stay_within_the_size_bound() {
     assert_eq!(stored(&cache), Vec::<String>::new(), "`--size` trims below `limits.cache_size`");
 }
 
-/// A cache file cut short (a download that ended early, a full disk) must cost a
-/// rebuild, never a wrong answer, and CI wants to know before the run. `satex cache verify`
-/// removes what does not decode and keeps the rest.
 #[test]
 fn verify_removes_a_cut_cache_and_keeps_the_sound_ones() {
     if !crate::support::installed() {
@@ -408,9 +367,6 @@ fn verify_removes_a_cut_cache_and_keeps_the_sound_ones() {
     assert_eq!(lint(&dir, &cache, &[]).0, first);
 }
 
-/// A package reads a file whose name it computes, so the load stands in no text that names it. pdfLaTeX stops on the
-/// error raised in that file, and the document's `\usepackage` is where it stands, cold and cached.
-/// Bug: the load stood at expl3's own `\input`, from which none leads back, and the run was called complete (ctex's fontsets).
 #[test]
 fn an_error_in_a_file_a_package_computes_stands_at_the_documents_request() {
     if !crate::support::installed() {
@@ -462,7 +418,6 @@ fn an_error_in_a_file_a_package_computes_stands_at_the_documents_request() {
             assert!(raised.iter().all(|r| !r["message"].as_str().unwrap().contains("(deep)")), "{name}: {raised:?}");
             assert!(raised.iter().all(|r| r["line"] == 2 && r["severity"] == "error"), "{name}, {read}: {raised:?}");
         }
-        // the document changed: only the package is served now
         std::fs::write(dir.join("main.tex"), main.replace("\nx\n", "\nxy\n")).unwrap();
         let (json, _) = lint(&dir, &cache, &env);
         assert_eq!(json.contains("raised-error"), name != "quiet", "{name}, served package: {json}");

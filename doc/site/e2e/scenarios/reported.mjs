@@ -1,16 +1,10 @@
-// Faults users reported that no scenario held (tests/reports.yaml names each), done as the user did them (kinds/user.mjs).
 const BLIND = '\\documentclass{article}\n\\usepackage{blindtext}\n\\begin{document}\nA line.\n\n\\end{document}\n';
 const LINES = Array.from({ length: 150 }, (_, i) => `Line number ${i + 1} of the text.\n`).join('\n');
-/** The offers on screen after `ms`, their labels. */
 const offered = (ms) => `new Promise((r) => setTimeout(() => r([...document.querySelectorAll('.cm-tooltip-autocomplete li .cm-completionLabel')].map((x) => x.textContent).join(' ')), ${ms}))`;
-/** The ms from now until a finding's underline covers `text` in the editor, 'never' after 20 s. */
 const markedAfter = (text) => `new Promise((r) => { const t0 = performance.now(), look = () => { const dt = Math.round(performance.now() - t0);
   if ([...document.querySelectorAll('#play-editor [class*=cm-lintRange]')].some((x) => x.textContent.includes(${JSON.stringify(text)}))) r(dt); else if (dt > 20000) r('never'); else requestAnimationFrame(look); }; look(); })`;
-/** The part of the page in the middle of the PDF pane: page and tenth of its height. */
 const PLACE = `(() => { const v = document.querySelector('#play-pdf .pdf-pages').getBoundingClientRect(), y = v.top + v.height / 2; const i = [...document.querySelectorAll('#play-pdf .pdf-pages .pdf-page')].findIndex((e) => e.getBoundingClientRect().bottom >= y);
   const r = document.querySelectorAll('#play-pdf .pdf-pages .pdf-page')[i].getBoundingClientRect(); return i + 1 + ' ' + Math.round(10 * (y - r.top) / r.height); })()`;
-/** Whether the Typeset view sets `first` and `fifth` on one row. A word there is a span per glyph run: searched in the
- * text nodes joined. */
 const LINES_OF_CELL = `(() => { const nodes = [], walk = document.createTreeWalker(document.getElementById('play-typeset'), NodeFilter.SHOW_TEXT); for (let n; (n = walk.nextNode());) nodes.push(n);
   const all = nodes.map((n) => n.data).join(''), top = (w) => { let k = all.indexOf(w); if (k < 0) return null; for (const n of nodes) { if (k < n.length) { const r = document.createRange(); r.setStart(n, k); r.setEnd(n, k + 1); return Math.round(r.getBoundingClientRect().top); } k -= n.length; } };
   return top('first') === null ? 'no preview' : Math.abs(top('first') - top('fifth')) < 4 ? 'one line' : 'wrapped'; })()`;
@@ -61,7 +55,6 @@ export default [
         for (let n; (n = walk.nextNode());) { const a = at; at += n.length; if (at > from && a < to) { const s = getComputedStyle(n.parentElement); looks.add([s.color, s.fontStyle, s.fontWeight].join(' ')); } } return looks.size + ' ' + [...looks].some((l) => /italic/.test(l)); })()` }],
     expect: [{ js: /^1 false$/ }],
     steps: 'thesis.tex, chapter.tex: the text of \\lstinline|\\section{x} 100% & $| looks alike throughout, as code (was: a command, a comment in italics from the % on)' },
-  // the automatic build takes the letter before anyone could press Compile, so the wait is for the letter on a page
   { kind: 'user', name: 'u-tikz-edit-builds-fast', example: 'thesis.tex', do: [{ build: true }, { click: { sel: '#play-files-tree .file[data-name="chapter.tex"]' } }, { wait: 500 }, { editor: '{findings' }, { type: 's' }, { settle: true }, { build: true },
       { js: `(() => { let t0 = null; addEventListener('keydown', () => { t0 = performance.now(); }, { capture: true, once: true }); self.__drawn = new Promise((r) => { const look = () => { const dt = t0 === null ? 0 : Math.round(performance.now() - t0); if (t0 !== null && satexPdfWords().some((w) => w[5].includes('findingsss'))) r(dt); else if (dt > 60000) r('never'); else requestAnimationFrame(look); }; look(); }); return 'on'; })()` },
       { type: 's' }, { js: 'self.__drawn' }],
@@ -84,8 +77,6 @@ export default [
     do: [{ pdf: 'wombats', at: 'end' }, { type: 'Q' }, { wait: 500 }],
     expect: [{ has: /We measure wombatsQ here/ }],
     steps: 'amsart keeps the abstract and \\maketitle sets it; click the end of its word "wombats", type Q: written in the abstract (was: the click went to \\maketitle)' },
-  // a slide's title and item clicked and typed into at once, the source editor's cursor at the file's start before: the keys
-  // go into the clicked word, or nowhere with the reason said (a frame's title is an environment's argument), never elsewhere
   ...[['item', 'First', /^\\documentclass\{beamer\} ?\n[^]*> First main point[^]*\\end\{document\}\s*$/, /^/], ['title', 'Steps', /^\\documentclass\{beamer\} ?\n(?![^]*main)[^]*\{frame\}\{Steps\}/, /^Not typed here: “Steps” is not plain text/]].flatMap(([n, word, has, said]) => [false, true].map((built) => (
     { kind: 'user', name: `rep-slide-type-${n}${built ? '-building' : ''}`, example: 'slides.tex', pdf: true, word: { word }, do: [
       { editor: '\\documentclass', before: true }, ...(built ? [{ key: 'End' }, { type: ' ' }, { key: 'Home' }] : []), { pdf: word, soon: true }, { type: ' main' }, { wait: 500 },

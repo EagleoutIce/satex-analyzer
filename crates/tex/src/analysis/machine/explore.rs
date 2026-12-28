@@ -5,5 +5,4 @@
 //! join where they reach the same place. None is dropped. A branching command is a loop head: its joined state grows to
 //! a fixpoint and is widened after `widen_after` passes.
 
-/// The prefix of the names [`Machine::one_of`] makes.
 pub const ONE_OF: &str = "one of:";

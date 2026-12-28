@@ -1,6 +1,5 @@
-//! Preflight checks of the typeset page: lines and boxes TeX packs wider
-//! than they may be. Reported only where the run knew every width, on
-//! every visit ([`crate::analysis::facts::Overfull`]); never guessed.
+//! Lines and boxes TeX packs wider than they may be, reported only where the run knew every width on
+//! every visit ([`crate::analysis::facts::Overfull`]).
 
 use crate::analysis::facts::Code;
 use crate::analysis::facts::Wide;
@@ -92,7 +91,6 @@ out on purpose (`\\makebox[\\linewidth]{…}`), which TeX does not report.",
     },
 ];
 
-/// The places of `kind` that were surely overfull, in source order.
 fn sure(report: &Report, kind: Wide) -> Vec<(crate::engine::tex::Span, crate::analysis::facts::Overfull)> {
     let facts = &report.analysis().facts.overfull;
     let mut found: Vec<_> = facts
@@ -141,7 +139,6 @@ fn overfull_box(report: &mut Report) {
 
 fn wider_than_line(report: &mut Report) {
     for (span, o) in sure(report, Wide::Content) {
-        // No line was set up (text before `\begin{document}`): a width of nothing tells the user nothing.
         if o.target <= 0 {
             continue;
         }

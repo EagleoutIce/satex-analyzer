@@ -1,10 +1,3 @@
-// What no frame of a moving page may show, judged the same for every kind that samples frames (swap, motion):
-//   - a page in view without a drawn image (`blank`) or with a dimmed one (`dim`)
-//   - two drawn images on one page (`doubled`): two builds at once show their text twice wherever they differ
-//   - typed (echo) text over other typed text or over a page word its paper does not cover (`overlap`)
-
-/** The in-page half, `self.__frame`: `page(e)` one `.pdf-page` element's state, `echoes()` the echo's text and paper boxes
- * in client px, `overlaps()` the pairs of texts drawn over each other. */
 export const PROBE = `(() => { if (self.__frame) return;
   const rect = (r) => [r.left, r.top, r.right, r.bottom];
   const page = (e) => { const img = e.querySelector(':scope > img'); let op = img ? 1 : 0;
@@ -33,7 +26,6 @@ export const PROBE = `(() => { if (self.__frame) return;
   self.__frame = { page, echoes, overlaps };
 })()`;
 
-/** What `frames` (`{ t, pages: [__frame.page], over: __frame.overlaps() }`) break: one line per fault, with its count and first frame. */
 export function judgeFrames(frames) {
   const fails = [];
   const hit = (what, broken) => {

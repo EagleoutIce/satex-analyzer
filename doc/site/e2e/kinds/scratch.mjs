@@ -1,6 +1,3 @@
-// Scratch slices as a person uses them: thesis.tex, chapter.tex's figure sliced from the editor's context menu into a
-// scratch document (the root while it is open), its caption changed there, merged back through the preview, built.
-// `scratch`: `at` the line to right-click, `from` and `to` the text the scratch edit replaces, `lines` the region.
 import { sleep } from '../lib.mjs';
 import { compileState } from '../engine.mjs';
 
@@ -17,10 +14,8 @@ export async function scratch(p, sc) {
   await p.eval(`document.querySelector('#play-tabs [data-name="chapter.tex"]').click()`);
   if (!await p.until(`satexHealth().file === 'chapter.tex'`, 10000)) { fail('chapter.tex did not open'); return res; }
   const before = await p.eval(`satexHealth().text`);
-  // the root analyzed first, as when a person works on it: the slice reads that run
   await p.until(`(() => { const h = satexHealth(); return !h.running && !h.busy && !h.due && !h.queued && h.shown != null; })()`, 240000);
   res.info.rootRun = await p.eval(`document.getElementById('t-time')?.textContent ?? ''`);
-  // the caret on the caption line, a right click there: the menu's top-level row
   const at = await p.eval(`(() => { const v = ${view}, l = v.state.doc.line(v.state.doc.toString().split('\\n').findIndex((x) => x.includes(${J(sc.at)})) + 1);
     v.dispatch({ selection: { anchor: l.from + 4 }, scrollIntoView: true }); v.focus(); return true; })()`);
   await sleep(300);
@@ -37,11 +32,9 @@ export async function scratch(p, sc) {
   res.info.sliceMs = Date.now() - t0;
   res.info.banner = await p.eval(`document.getElementById('play-scratch').hidden ? null : document.getElementById('scratch-what').textContent`);
   if (res.info.banner !== `Scratch slice of chapter.tex:${sc.lines}`) fail(`the banner says ${J(res.info.banner)}`);
-  // the scratch document's own check, then the edit there
   const s0 = Date.now();
   await p.until(`(() => { const h = satexHealth(); return !h.running && !h.busy && !h.due && !h.queued && h.shown != null && h.shown === h.sent; })()`, 240000);
   res.info.checkMs = Date.now() - s0;
-  // the point of a scratch document: a fast cycle (timing bounds, failures in the perf tier only)
   if (res.info.sliceMs > (sc.sliceMs ?? 3000)) res.perf.push(`slice ${res.info.sliceMs} ms, want <= ${sc.sliceMs ?? 3000}`);
   if (res.info.checkMs > (sc.checkMs ?? 5000)) res.perf.push(`first check of the scratch document ${res.info.checkMs} ms, want <= ${sc.checkMs ?? 5000}`);
   res.info.run = await p.eval(`document.getElementById('t-time')?.textContent ?? ''`);
@@ -60,7 +53,6 @@ export async function scratch(p, sc) {
   const after = await p.eval(`satexHealth().text`), want = before.replace(sc.from, sc.to);
   if (after !== want) fail(`the source after the merge is not the original with the caption changed (${after.length} chars, want ${want.length})`);
   if (await p.eval(`!!document.querySelector('#play-tabs [data-name^="scratch-"]') || !document.getElementById('play-scratch').hidden`)) fail('the scratch tab or banner stayed');
-  // the merged project builds
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
   await p.eval(`(self.__e2eB = new Set([...document.querySelectorAll('#play-pdf .pdf-page img')].map((x) => x.__build).filter(Boolean)), document.getElementById('pdf-compile').click())`);
   await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build && !self.__e2eB.has(i.__build) && !document.querySelector('#play-pdf.pdf-running'); })()`, 120000);

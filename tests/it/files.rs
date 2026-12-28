@@ -5,18 +5,14 @@ use satex::project::config::{Config, Engine, Load};
 
 type Found = Vec<(String, u64, String)>;
 
-/// The `foreign-read` and `runnable-write` findings as code, line and message of a document with `body` in
-/// `project/`, beside which `outside/` holds `secret`, `.netrc` and `shared.tex`.
 fn found(name: &str, body: &str) -> Found {
     of(name, Engine::PdfTeX, &["foreign-read", "runnable-write"], body)
 }
 
-/// The findings of `rules` for `body` built by `engine`.
 fn of(name: &str, engine: Engine, rules: &[&str], body: &str) -> Found {
     document(name, engine, rules, &format!("\n\\begin{{document}}\n{body}\n"))
 }
 
-/// The findings of `rules` for an article with `rest` after its class.
 fn whole(name: &str, rules: &[&str], rest: &str) -> Found {
     document(name, Engine::PdfTeX, rules, rest)
 }
@@ -45,8 +41,6 @@ fn document(name: &str, engine: Engine, rules: &[&str], body: &str) -> Found {
     out
 }
 
-/// Any file a document can read is in its PDF, however the name is written (a path, up and over, a
-/// macro-built name) and whatever reads it. Pins such reads going unreported.
 #[test]
 fn a_read_outside_the_project_is_reported() {
     if !crate::support::installed() {
@@ -63,12 +57,10 @@ fn a_read_outside_the_project_is_reported() {
         assert_eq!(found.len(), 1, "{name}: {found:?}");
         assert_eq!(found[0].0, "foreign-read", "{name}");
         assert!(found[0].2.contains("outside"), "{found:?}");
-        // the line that names it, or the document's start where no line does
         assert_eq!(found[0].1, if name == "built" { 1 } else { 4 }, "{name}: {found:?}");
     }
 }
 
-/// Projects share TeX files, and everything a project or the installation holds is its own: no finding.
 #[test]
 fn shared_tex_files_and_own_files_are_no_foreign_read() {
     if !crate::support::installed() {
@@ -78,8 +70,6 @@ fn shared_tex_files_and_own_files_are_no_foreign_read() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// Text of a stranger's machine on the page leaves it with the PDF: the finding says so. A file whose lines only a
-/// macro holds is read, no more.
 #[test]
 fn a_foreign_file_set_on_the_page_is_said_to_be() {
     if !crate::support::installed() {
@@ -90,7 +80,6 @@ fn a_foreign_file_set_on_the_page_is_said_to_be() {
     assert!(!says("held", "\\newread\\f\\openin\\f=../outside/secret \\read\\f to\\line x"));
 }
 
-/// LuaTeX's Lua opens any file, one no search path names too. Pinned: `io.open` of an absolute path was "no such file".
 #[test]
 fn a_file_lua_opens_is_a_read() {
     if !crate::support::installed() {
@@ -101,8 +90,7 @@ fn a_file_lua_opens_is_a_read() {
     assert_eq!(found.len(), 1, "{found:?}");
 }
 
-/// A file is code by its name, whoever writes it. `\openout` gives a name without an ending `.tex` (tex.web § 1374):
-/// `Makefile.tex` runs nothing. Pinned: `\openout\f=latexmkrc` was reported, and Lua's writes were not.
+/// `\openout` gives a name without an ending `.tex` (tex.web § 1374), so `Makefile.tex` runs nothing.
 #[test]
 fn a_written_file_that_programs_run_is_reported() {
     if !crate::support::installed() {
@@ -149,9 +137,6 @@ fn a_written_file_that_programs_run_is_reported() {
     }
 }
 
-/// A program runs whichever way the engine starts it: `\write18`, a pipe in a file name (web2c), Lua. The call is a
-/// fact of the run, so a name built of pieces counts as one spelled out, and text that names a call does not.
-/// Pinned: pipes and Lua's calls went unreported.
 #[test]
 fn a_program_is_reported_however_it_is_run() {
     if !crate::support::installed() {
@@ -187,8 +172,6 @@ fn a_program_is_reported_however_it_is_run() {
     }
 }
 
-/// What a PDF does is in its objects, whichever command makes them: hyperref's `run:` link, a raw annotation, the
-/// catalog's open action, a `\special`. A name spelled `#4Caunch` or a path in UTF-16 is the same to a viewer.
 #[test]
 fn an_action_of_the_pdf_is_reported() {
     if !crate::support::installed() {
@@ -232,8 +215,6 @@ fn an_action_of_the_pdf_is_reported() {
     }
 }
 
-/// A reader trusts the address on the page. The host it names is held against the one the link opens. A text that only
-/// looks like an address (a file, a word) and the same host written shorter are fine.
 #[test]
 fn a_link_that_reads_as_another_host_is_reported() {
     if !crate::support::installed() {
@@ -273,8 +254,6 @@ fn a_link_that_reads_as_another_host_is_reported() {
     }
 }
 
-/// An override turns the shown order of a line around, so what an editor shows is not what TeX reads. A closed isolate is
-/// how Hebrew quotes Latin text, and a space without width in prose hides nothing.
 #[test]
 fn characters_that_hide_text_are_reported() {
     if !crate::support::installed() {
@@ -293,8 +272,6 @@ fn characters_that_hide_text_are_reported() {
     }
 }
 
-/// A callback runs when TeX ships a page, which satex does not follow, and a socket reaches another machine: the note says
-/// so where the document asks for it. A package's callbacks and a callback taken away are no news.
 #[test]
 fn lua_that_satex_cannot_judge_is_said_to_be_so() {
     if !crate::support::installed() {
@@ -330,9 +307,7 @@ fn lua_that_satex_cannot_judge_is_said_to_be_so() {
     assert!(found.len() == 1 && found[0]["message"].to_string().contains("`socket.tcp`"), "{found:?}");
 }
 
-/// A misspelled function is an error of Lua, which LuaTeX prints as an error of the document
-/// (`[\\directlua]:1: attempt to call a nil value (field 'flor')`, lualatex 1.24). Fault pinned: satex ran the chunk
-/// into the same error and only called the output unknown. What satex itself does not model is no error.
+/// lualatex 1.24: `[\directlua]:1: attempt to call a nil value (field 'flor')`.
 #[test]
 fn an_error_of_lua_is_an_error_of_the_document() {
     if !crate::support::installed() {
@@ -357,9 +332,6 @@ fn an_error_of_lua_is_an_error_of_the_document() {
     }
 }
 
-/// TeX makes one line of `\\directlua`'s argument, so a `--` comment hides all that follows. lualatex sets
-/// nothing for the first row and logs nothing. The last line's comment, a long comment, two hyphens in a string and
-/// the `luacode` environment hide nothing.
 #[test]
 fn a_lua_comment_that_hides_code_is_reported() {
     if !crate::support::installed() {
@@ -383,9 +355,7 @@ fn a_lua_comment_that_hides_code_is_reported() {
     assert!(found.is_empty(), "{found:?}");
 }
 
-/// `\newwrite` opens nothing, so the text lands in the log and the file the author looks for is not there
-/// (tex.web § 1370). pdflatex prints `the draft` on the terminal for the first row. The terminal asked for by number or
-/// `\typeout`, and a stream that is open, are right.
+/// tex.web § 1370: text written to a stream that is not open lands in the log.
 #[test]
 fn a_write_to_a_stream_that_is_not_open_is_reported() {
     if !crate::support::installed() {
@@ -397,12 +367,10 @@ fn a_write_to_a_stream_that_is_not_open_is_reported() {
         (format!("{open}\\immediate\\write\\notes{{the draft}}"), 0),
         (format!("{open}\\immediate\\closeout\\notes\n\\immediate\\write\\notes{{the draft}}"), 1),
         ("\\immediate\\write16{the draft}\\immediate\\write-1{x}\\typeout{y}".to_string(), 0),
-        // the run knows the stream, however the write is spelled
         ("\\newwrite\\notes\n\\newcommand\\note[1]{\\immediate\\write\\notes{#1}}\n\\note{the draft}".into(), 1),
         ("\\newwrite\\notes\n\\let\\out\\write\\immediate\\out\\notes{the draft}".into(), 1),
         (format!("{open}\\newcommand\\note[1]{{\\immediate\\write\\notes{{#1}}}}\n\\note{{the draft}}"), 0),
         ("\\chardef\\nine=9 \\immediate\\write9{the draft}".into(), 0),
-        // `\typeout` writes on a low stream, and a boolean is a low number too
         ("\\ExplSyntaxOn\\bool_new:N\\l_my_bool\\bool_new:N\\l_our_bool\\bool_set_true:N\\l_our_bool\\ExplSyntaxOff\n\\typeout{y}\\PackageWarning{a}{b}".into(), 0),
         ("\\makeatletter\\let\\zero\\z@\\count@=\\zero\\typeout{y}".into(), 0),
     ];

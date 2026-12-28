@@ -7,13 +7,11 @@ use crate::engine::tex::{Interner, Meaning, Sym};
 use crate::fixed::HashMap;
 use crate::project::config::Engine;
 
-/// The catalog without what the installed engine lacks (`\partokenname` came with TeX Live 2022).
 pub fn initial_meanings(it: &mut Interner, engine: Engine) -> HashMap<Sym, Meaning> {
     let binary = crate::project::paths::which(engine.as_str()).ok();
     initial_meanings_of(it, engine, binary.as_deref())
 }
 
-/// [`initial_meanings`] of the engine `binary`.
 pub fn initial_meanings_of(
     it: &mut Interner,
     engine: Engine,
@@ -42,7 +40,6 @@ pub fn absent_primitives(
 
 type AbsentSets = Vec<(Engine, Option<std::path::PathBuf>, &'static crate::fixed::HashSet<String>)>;
 
-/// `engine`'s set of `sets`, else what `ask` finds; `None` from it is unknown.
 fn remember_absent(
     sets: &mut AbsentSets,
     engine: Engine,
@@ -68,7 +65,6 @@ fn probe_absent(
     binary: Option<&std::path::Path>,
     kept: impl FnOnce(&str, &dyn Fn() -> Vec<String>) -> Vec<String>,
 ) -> Option<crate::fixed::HashSet<String>> {
-    // Knuth's TeX has no `\ifcsname` and a fixed catalog; without a binary there is none to ask.
     let Some(binary) = binary.filter(|_| engine.has_etex() || engine.has_ptex()) else {
         return Some(Default::default());
     };
@@ -77,15 +73,12 @@ fn probe_absent(
     absent_of(lines)
 }
 
-/// The catalog names of `engine` `binary` has, asked as [`absent_primitives`] asks: a release's
-/// own engine for the version database. `None` when the run gave no answer.
 pub fn engine_primitives(engine: Engine, binary: &std::path::Path) -> Option<Vec<String>> {
     let (names, probe) = probe_text(engine);
     let absent = absent_of(ask_engine(engine, binary, &probe)?)?;
     Some(names.into_iter().filter(|n| !absent.contains(n)).collect())
 }
 
-/// The catalog names an INITEX run can ask about, and the run's text.
 fn probe_text(engine: Engine) -> (Vec<String>, String) {
     let mut it = Interner::from_names(Vec::<String>::new());
     let mut names: Vec<String> = catalog(&mut it, engine).keys().map(|s| it.name(*s).to_string()).collect();
@@ -96,11 +89,8 @@ fn probe_text(engine: Engine) -> (Vec<String>, String) {
     (names, probe_run(engine, &body))
 }
 
-/// An INITEX run of `engine` writing what `body` writes to the answer file.
 pub fn probe_run(engine: Engine, body: &str) -> String {
     let mut probe = String::from("\\catcode`\\{=1 \\catcode`\\}=2 ");
-    // LuaTeX's INITEX starts with TeX's primitives only; a LaTeX format
-    // enables the rest the same way.
     if engine.props().lua.is_some() {
         probe.push_str("\\directlua{tex.enableprimitives('',tex.extraprimitives())}");
     }
@@ -110,18 +100,14 @@ pub fn probe_run(engine: Engine, body: &str) -> String {
     probe
 }
 
-/// The absent names of a probe's answer. No answer, or one without a working `\ifcsname`, says nothing.
 fn absent_of(lines: Vec<String>) -> Option<crate::fixed::HashSet<String>> {
     let (done, absent) = lines.split_last()?;
     (done == PROBED && !absent.iter().any(|n| n == "ifcsname")).then(|| absent.iter().cloned().collect())
 }
 
-/// The last line of a probe's answer that was not cut short.
 const PROBED: &str = "done";
 
-/// What `probe` wrote to `probe.out` in an INITEX run of `binary`, if it ran to its end.
 pub fn ask_engine(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec<String>> {
-    // a run killed from outside answers the next time
     ask_once(engine, binary, probe).or_else(|| ask_once(engine, binary, probe))
 }
 
@@ -146,7 +132,6 @@ fn ask_once(engine: Engine, binary: &std::path::Path, probe: &str) -> Option<Vec
     (lines.last()? == PROBED).then_some(lines)
 }
 
-/// A folder for one trial, under the cache: a later trial removes those of killed processes.
 fn trial_folder(name: &str) -> Option<std::path::PathBuf> {
     let kept = crate::project::paths::cache_dir().map(|d| d.join("satex-probes"));
     let made = kept.and_then(|root| crate::util::process_folder(&root, name).ok());
@@ -168,8 +153,6 @@ mod tests {
         assert!(remember_absent(&mut sets, engine, None, answer).contains("partokenname"));
     }
 
-    /// Bug: one run that wrote nothing (killed, or its folder removed by a process of the same number) warned the user,
-    /// who could do nothing.
     #[test]
     #[cfg(unix)]
     fn an_engine_that_fails_once_is_asked_again() {
@@ -184,12 +167,10 @@ mod tests {
         assert_eq!(ask_engine(Engine::PdfTeX, &binary, "\\end"), Some(vec![PROBED.to_string()]));
     }
 
-    /// Bug: a process killed in mid-trial (Ctrl-C, a killed server) left the trial's folder for good.
     #[test]
     #[cfg(target_os = "linux")]
     fn a_trial_cut_off_is_gone_after_the_next_one() {
         use std::os::unix::fs::PermissionsExt;
-        // the process that gets killed, and the one started after it: this test run again
         if let Some(engine) = std::env::var_os("SATEX_TEST_ENGINE") {
             ask_engine(Engine::PdfTeX, engine.as_ref(), "\\end");
             return;

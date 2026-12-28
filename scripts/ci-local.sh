@@ -16,7 +16,6 @@ commit=$(git rev-parse --verify "${1:-HEAD}^{commit}")
 content=$(git ls-tree -r "$commit" | scripts/ci-changes.sh --rust | sha256sum | cut -c1-32)
 if [ -n "$asked" ]; then [ -e "$passed/$content" ]; exit; fi
 
-# one source for the image: the workflow
 image=$(sed -n '/^  quick-linux:/,/^  [a-z]/s/^ *container: *//p' .github/workflows/ci.yml)
 # CI's `stable` is the newest one: the one this machine has, or newer
 toolchain=$(rustc --version | cut -d' ' -f2)
@@ -53,11 +52,9 @@ docker run --rm --init --network host --cpus "${CPUS:-16}" --memory "${MEMORY:-2
         rm -rf "$LIB_BINS" && mkdir -p "$LIB_BINS" && awk "/^lib/ { print \$2 }" target/bins.txt | xargs cp -t "$LIB_BINS"
         mkdir -p target/ci/tmp
         "$IT_BIN" --exact warm::the_suite_s_kernels_build > /dev/null
-        # every part runs: one round shows every failure
         failed=0
         scripts/ci-test.sh lib || failed=1
         target/ci/satex-doc --check || failed=1
-        # what the Pages job runs first: every example and package, in every kernel
         python3 doc/site/build.py --satex target/ci/satex --listings-only --work target/site-work --out target/site || failed=1
         scripts/ci-test.sh 1/1 || failed=1
         exit $failed' || status=$?

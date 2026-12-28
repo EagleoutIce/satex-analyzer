@@ -1,4 +1,4 @@
-//! `satex compile`: builds with latexmk or the engine and explains each logged error and warning. Code of the project
+//! `satex compile` builds with latexmk or the engine and explains each logged error and warning. Code the project brings
 //! (latexmkrc, arara lines, Makefile) runs only in a [`trusted`] folder.
 use crate::analysis::facts::Code;
 use crate::util::ends::Ends as _;
@@ -13,47 +13,34 @@ use crate::queries::query::Record;
 use crate::util::digest::bytes_hash;
 use serde_json::json;
 
-/// One message of the build log, where TeX says it arose.
 #[derive(Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 struct Logged {
     path: Option<PathBuf>,
     line: Option<u64>,
-    /// The column TeX stopped at, from its context line `l.⟨line⟩ ⟨text read⟩`.
     col: Option<u64>,
     error: bool,
     message: String,
 }
 
-/// A build done and its log read: what explaining it needs.
 pub struct Built {
     main: PathBuf,
     keep: PathBuf,
     job: String,
     logged: Vec<Logged>,
-    /// The engine's status, when it failed or wrote no PDF.
     failed: Option<String>,
-    /// The key of the explanation: the logged messages, the source, satex and its settings.
     #[cfg_attr(not(unix), allow(dead_code))]
     head: String,
-    /// The records the last explanation of this log gave, when nothing it read changed since.
     stored: Option<Vec<Record>>,
-    /// Held by a satex that explains aside ([`Built::resumed`]): one per job.
     explaining: Option<std::fs::File>,
 }
 
-/// Set for the `satex compile` a build starts aside to explain it ([`Built::aside`]). No build
-/// runs there; the analysis does, and the explanation is stored for the next `satex compile`.
 pub const ASIDE: &str = "SATEX_COMPILE_ASIDE";
 
 impl Built {
-    /// Whether explaining needs the analysis: a finding at a logged line explains it, unless a
-    /// stored explanation with unchanged inputs already does. Messages without a line never
-    /// start one ([`explain`] matches by line). `lint`: the analysis's findings are listed too.
     pub fn needs_analysis(&self, lint: bool) -> bool {
         self.stored.is_none() && (lint || self.logged.iter().any(|l| l.line.is_some()))
     }
 
-    /// Why the build failed, if it did: the engine's status and whether a PDF was written.
     pub fn failed(&self) -> Option<&str> {
         self.failed.as_deref()
     }
@@ -62,14 +49,10 @@ impl Built {
         self.keep.join(format!("{}.{ext}", self.job))
     }
 
-    /// Whether this satex explains a build aside: it waits for the analysis, no one waits for it.
     pub fn is_aside(&self) -> bool {
         self.explaining.is_some()
     }
 
-    /// Starts a detached, lowest-priority satex that analyzes the document and stores the
-    /// explanation of this build's messages ([`Built::resumed`]). The caller returns with the
-    /// PDF; the next `satex compile` of the same text reads the stored records.
     pub fn aside(&self) -> bool {
         let record = json!({ "logged": self.logged, "failed": self.failed, "main": self.main });
         let Ok(satex) = std::env::current_exe() else { return false };
@@ -87,8 +70,6 @@ impl Built {
         command.spawn().map(|mut child| std::thread::spawn(move || child.wait())).is_ok()
     }
 
-    /// In a satex started aside ([`ASIDE`]): the build to explain, as its starter recorded it.
-    /// `None`: not such a satex. `Some(None)`: nothing to explain (another satex has it, or the record is gone).
     pub fn resumed(context: &Context, system: Option<&str>) -> Option<Option<Built>> {
         std::env::var_os(ASIDE)?;
         let place = Place::of(context.analysis, system);
@@ -117,8 +98,6 @@ impl Built {
     }
 }
 
-/// Stops the satex explaining an earlier build of `job` aside: its text is no longer current.
-/// Its lock says it runs; its file names its pid.
 fn supersede(keep: &Path, job: &str) {
     let file = keep.join(format!("{job}.explaining"));
     if !file.is_file() || !matches!(super::cache::background::try_lock(&file), Ok(None)) {
@@ -130,7 +109,6 @@ fn supersede(keep: &Path, job: &str) {
     }
 }
 
-/// Where a document's build is: its main file, directory, job name and output directory.
 struct Place {
     main: PathBuf,
     dir: PathBuf,
@@ -138,14 +116,12 @@ struct Place {
     out_dir: Option<PathBuf>,
 }
 
-/// Whether a build of the document `main` may run what the project's files say: the user trusts its
-/// folder ([`trust::trusted`]) or named a `system` that is nothing but such files.
+/// make, l3build and arara run nothing but the project's files, so naming one is consent.
 fn trusted(settings: &crate::project::config::Config, system: Option<&str>, main: &Path) -> bool {
     matches!(system.unwrap_or(&settings.compile.system), "make" | "l3build" | "arara") || trust::trusted(settings, main)
 }
 
-/// Where a build in `dir` writes, as its build files say. An untrusted one's only below `dir`: the text
-/// of a Makefile or latexmkrc must not send a build's files anywhere else.
+/// An untrusted project's output stays below `dir`: its Makefile or latexmkrc must not send files elsewhere.
 pub fn output_dir(project: &crate::project::build_files::Project, dir: &Path, trusted: bool) -> Option<PathBuf> {
     let at = dir.join(project.output_dir()?.0);
     (trusted || trust::inside(dir, &at).is_some()).then_some(at)
@@ -154,13 +130,11 @@ pub fn output_dir(project: &crate::project::build_files::Project, dir: &Path, tr
 #[cfg(feature = "lsp")]
 use crate::lsp::output_holds;
 
-/// The editor's plugins judge an edit. Without them every edit builds.
 #[cfg(not(feature = "lsp"))]
 fn output_holds(_: &crate::analysis::machine::Analysis, _: &Path, _: &str, _: &[&str]) -> Option<&'static str> {
     None
 }
 
-/// Says what of the project's a build left out for want of trust.
 fn untrusted(what: &str) {
     Board::new().fresh("trust", &format!("{what} not run, --trust runs this folder's build files"));
 }
@@ -176,23 +150,15 @@ impl Place {
         Place { main, dir, job, out_dir }
     }
 
-    /// Where satex keeps its state of this build.
     fn keep(&self) -> PathBuf {
         self.at().join(KEEP)
     }
 
-    /// Where the build writes.
     fn at(&self) -> &Path {
         self.out_dir.as_ref().unwrap_or(&self.dir)
     }
 }
 
-/// `satex compile --watch`: after each build, wait until a file the build read changes contents
-/// (a touch or a save of the same text rebuilds nothing), then build and show the findings with
-/// what came and went. A burst of saves is one change; a change during a build is seen at its
-/// end; the build's own files are not watched. `first`: build before the first wait. `auto`:
-/// rebuild on changes, else only on the screen's `r`. On the full screen ([`super::board::Screen`])
-/// findings go to the screen, and to `show` once it quits.
 pub fn watch(
     context: &Context,
     system: Option<&str>,
@@ -210,16 +176,13 @@ pub fn watch(
     let mut shown: Vec<Record> = Vec::new();
     let (mut builds, mut files) = (0u32, Vec::new());
     let mut pending = first;
-    // the main text the PDF is of, and the run an edit is judged by ([`skips`]); without `first` the caller built it
     let mut built: Option<String> = if first { None } else { crate::util::read_to_string(&place.main).ok() };
     let mut judge: Option<Judge> = None;
-    // seconds of the last build: a run is made again only while it is the cheaper
     let mut building = 0.0;
     let ours = whole(context.analysis).then_some(context.source);
     let skip = context.analysis.settings.compile.skip;
     loop {
         if !pending {
-            // an edit is judged by a run of the built text, made again for a new text while the last run was cheaper than a build
             let stale = judge.as_ref().is_none_or(|j| Some(&j.text) != built.as_ref() && j.cheaper(building));
             if skip
                 && ours.is_none()
@@ -228,7 +191,7 @@ pub fn watch(
             {
                 judge = Some(Judge::start(text.clone(), place.main.clone(), context.analysis.settings.clone()));
             }
-            // a build that broke off read fewer files: the set only grows, so a fix there still rebuilds
+            // a build that broke off read fewer files, so the set only grows and a fix there still rebuilds
             files.extend(watched(&place, context.analysis));
             files.sort_unstable();
             files.dedup();
@@ -252,7 +215,6 @@ pub fn watch(
                 };
             let names: Vec<String> =
                 changed.iter().map(|f| f.strip_prefix(&place.dir).unwrap_or(f).display().to_string()).collect();
-            // a main file that is gone or mid-save builds nothing: wait for it
             if !place.main.is_file() {
                 let name = place.main.strip_prefix(&place.dir).unwrap_or(&place.main).display().to_string();
                 board.say("waiting", &format!("{name} is gone, the watch waits for it"));
@@ -262,7 +224,6 @@ pub fn watch(
                 let rule = "─".repeat(60);
                 anstream::eprintln!("{}", crate::util::style::paint(crate::util::style::SECONDARY, &rule));
             }
-            // the PDF stands where the run proves pdfTeX reads no changed byte
             let now = crate::util::read_to_string(&place.main).ok();
             let alone = changed == std::slice::from_ref(&place.main) && skip && !forced;
             let by = match (ours, &judge, built.as_deref().zip(now.as_deref())) {
@@ -288,7 +249,6 @@ pub fn watch(
         builds += 1;
         super::board::build_started();
         super::board::set(|v| v.watch = format!("building, build {builds}"));
-        // a build that cannot run says why; the next edit may fix it
         let done = match crate::util::guard::caught(|| build_only(context, system, false)) {
             Ok(Ok(done)) => done,
             Ok(Err(e)) => {
@@ -331,20 +291,15 @@ pub fn watch(
     }
 }
 
-/// Whether `run` read the document (a sketch reads nothing) to its end: what an edit is judged by.
 fn whole(run: &crate::analysis::machine::Analysis) -> bool {
     !run.facts.lines.is_empty() && !run.stopped()
 }
 
-/// The question to a [`Judge`]: the built text, the text now, where to answer.
 type Asked = (String, String, std::sync::mpsc::Sender<Option<&'static str>>);
 
-/// A run of the main file's `text`, made on a thread. It answers which plugin a build of an edit
-/// gives the PDF another build gave (`lsp::output_holds`). The watch never waits for it; until it
-/// is there, no edit is skipped.
+/// The watch never waits for this run. Until it ends, no edit is skipped.
 struct Judge {
     text: String,
-    /// The run's seconds, once it is there and whole.
     done: std::sync::Arc<std::sync::Mutex<Option<f64>>>,
     ask: std::sync::mpsc::Sender<Asked>,
 }
@@ -354,7 +309,6 @@ impl Judge {
         let (ask, asked) = std::sync::mpsc::channel::<Asked>();
         let done = std::sync::Arc::new(std::sync::Mutex::new(None));
         let (read, ready) = (text.clone(), done.clone());
-        // the analysis' depth needs the stack a run gets (`limits.stack`)
         let stack = cfg.limits.stack.as_u64() as usize;
         let _ = std::thread::Builder::new().stack_size(stack).spawn(move || {
             let started = std::time::Instant::now();
@@ -376,12 +330,10 @@ impl Judge {
         *lock(&self.done)
     }
 
-    /// Whether a new run is worth it: this one is done and took less than a build.
     fn cheaper(&self, build: f64) -> bool {
         self.secs().is_some_and(|s| s <= build)
     }
 
-    /// The plugin by which `now` builds the PDF `built` built, once the run is there.
     fn holds(&self, built: &str, now: &str) -> Option<&'static str> {
         self.secs()?;
         let (answer, answered) = std::sync::mpsc::channel();
@@ -390,13 +342,11 @@ impl Judge {
     }
 }
 
-/// Errors and warnings among `records`.
 fn tally(records: &[Record]) -> (usize, usize) {
     let errors = records.iter().filter(|r| r["severity"] == "error").count();
     (errors, records.len() - errors)
 }
 
-/// Each finding as `file:line  code  message`, errors first.
 fn messages(records: &[Record]) -> Vec<String> {
     let text = |r: &Record, k: &str| r.get(k).map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_string));
     let mut out: Vec<(bool, String)> = records
@@ -412,7 +362,6 @@ fn messages(records: &[Record]) -> Vec<String> {
     out.into_iter().map(|(_, m)| m).collect()
 }
 
-/// Errors and warnings per file, the most errors first.
 fn by_file(records: &[Record]) -> Vec<(String, usize, usize)> {
     let mut files: Vec<(String, usize, usize)> = Vec::new();
     for r in records {
@@ -427,8 +376,6 @@ fn by_file(records: &[Record]) -> Vec<(String, usize, usize)> {
     files
 }
 
-/// What a watch waits on: the files the build's engine read (`.fls`) and the analysis read,
-/// inside the project, minus the build's own files.
 fn watched(place: &Place, analysis: &crate::analysis::machine::Analysis) -> Vec<PathBuf> {
     let at = place.out_dir.clone().unwrap_or_else(|| place.dir.clone());
     let fls = crate::util::read_to_string(at.join(format!("{}.fls", place.job))).unwrap_or_default();
@@ -447,24 +394,18 @@ fn watched(place: &Place, analysis: &crate::analysis::machine::Analysis) -> Vec<
     files
 }
 
-/// The key of a build's explanation: the logged messages, the source, satex and its settings.
 fn head(logged: &[Logged], failed: &Option<String>, main: &Path, context: &Context) -> String {
     let settings = serde_json::to_vec(&context.analysis.settings).unwrap_or_default();
-    // keyed by the logged messages, not the log, whose first line holds the time
     let said =
         [format!("{logged:?}{failed:?}{main:?}").as_bytes(), context.source.as_bytes(), &settings].map(bytes_hash);
     format!("{}\t{said:016x?}\n", crate::util::program_id())
 }
 
-/// The build, explained by the findings of `context`'s analysis (rules only without `compile.explain`).
 pub fn run(context: &Context, system: Option<&str>, view: bool) -> Result<Output, String> {
     let built = build_only(context, system, view)?;
     Ok(explained(built, context.analysis, true))
 }
 
-/// Each logged message explained: by the stored records where they hold; else by satex's finding
-/// there, if `analysis` is the document's (`analyzed`; a sketch has none); else by the last
-/// analysis's finding of the same message; else by its rule. Stores what an analysis gave.
 pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, analyzed: bool) -> Output {
     if let Some(records) = built.stored {
         Board::new().note("satex: explained as the last build was, nothing the analysis read changed");
@@ -474,7 +415,6 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
     let wanted = built.needs_analysis(c.lint) && c.explain;
     let asked = wanted && analyzed;
     let findings = if asked { crate::linter::lint(analysis) } else { Vec::new() };
-    // what the last analysis said of a message this build repeats, while none of this text is there
     let earlier: Vec<Record> = match wanted && !analyzed {
         true => {
             crate::util::read_whole(built.file("explained.json")).ok().and_then(|j| serde_json::from_slice(&j).ok())
@@ -494,7 +434,6 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
             record
         })
         .collect();
-    // satex's own document findings that no log message carries, as `satex lint` lists them
     if analysis.settings.compile.lint {
         let own = |f: &Record| f.get("origin").and_then(|o| o.as_str()) == Some("document");
         records.extend(findings.iter().zip(&used).filter(|(f, u)| !**u && own(f)).map(|(f, _)| f.clone()));
@@ -504,15 +443,12 @@ pub fn explained(built: Built, analysis: &crate::analysis::machine::Analysis, an
         records.push(record(&built.main, None, true, Code::Build.as_str(), message, None));
     }
     #[cfg(unix)]
-    // a run a budget stopped gives findings of the time it had
     if asked && !analysis.stopped() {
         store(&built, analysis, &records);
     }
     Output::Lint(records)
 }
 
-/// Key: the head, then stamps of the files read and of the project tree (a looked-for file that
-/// is missing shows there). The records go beside it.
 #[cfg(unix)]
 fn store(built: &Built, analysis: &crate::analysis::machine::Analysis, records: &[Record]) {
     let (key, json) = (built.file("explained"), built.file("explained.json"));
@@ -530,7 +466,6 @@ fn store(built: &Built, analysis: &crate::analysis::machine::Analysis, records: 
     let _ = crate::util::write_atomic(&key, text.as_bytes());
 }
 
-/// The stored records of `head`'s explanation, when its key holds.
 #[cfg(unix)]
 fn stored(keep: &Path, job: &str, head: &str) -> Option<Vec<Record>> {
     let key = crate::util::read_to_string(keep.join(format!("{job}.explained"))).ok()?;
@@ -538,8 +473,6 @@ fn stored(keep: &Path, job: &str, head: &str) -> Option<Vec<Record>> {
     holds(key.strip_prefix(head)?, written).then_some(())?;
     serde_json::from_slice(&crate::util::read_whole(keep.join(format!("{job}.explained.json"))).ok()?).ok()
 }
-/// Stamps of where kpathsea finds files the project lacks: its `ls-R` databases and the search
-/// path's disk directories (no `!!`), to every level.
 #[cfg(unix)]
 fn kpathsea(dir: &Path) -> String {
     let ask = |args: &[&str]| crate::util::process::kpsewhich(args, Some(dir));
@@ -549,7 +482,6 @@ fn kpathsea(dir: &Path) -> String {
     key
 }
 
-/// The search path's directories kpathsea reads from disk, not from an `ls-R` (`!!`).
 #[cfg(unix)]
 fn searched<'a>(dir: &'a Path, path: &'a str) -> impl Iterator<Item = PathBuf> + 'a {
     let disk = path.trim().split(':').filter(|d| !d.starts_with("!!") && !d.is_empty() && *d != ".");
@@ -561,9 +493,7 @@ fn stored(_: &Path, _: &str, _: &str) -> Option<Vec<Record>> {
     None
 }
 
-/// The build with the tools this machine has, its log read.
 pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result<Built, String> {
-    // no tool this build starts outlives it
     #[cfg(not(target_os = "emscripten"))]
     super::group::die_together();
     let analysis = context.analysis;
@@ -573,24 +503,20 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let file = main.file_name().and_then(|f| f.to_str()).ok_or("the document has no file name")?;
     let project = &analysis.project;
     let trusted = trusted(&analysis.settings, system, &main);
-    // a text satex 0.2.5 kept is back in its place before its folder may go
+    // A text that satex 0.2.5 kept must be back in place before its folder may go.
     #[cfg(target_os = "linux")]
     super::warm::reclaim_all(&dir);
     let log_path = out_dir.clone().unwrap_or_else(|| dir.clone()).join(format!("{job}.log"));
     let engine = analysis.plugins.engine;
-    // latexmk runs LaTeX: a plain TeX file (`% !TeX program = tex`) runs its own program.
     let latex = analysis.plugins.kernel == crate::plugins::Kernel::Latex;
     let plain = analysis.plugins.kernel.is_plain_family();
     let develops = format!("{}-dev", engine.program());
     let program = match latex || analysis.plugins.program.is_empty() {
-        // `% !TeX program = pdflatex-dev`: the next LaTeX's format
         true if analysis.plugins.program.ends_with("-dev") => develops.as_str(),
         true => engine.program(),
         false => analysis.plugins.program.as_str(),
     };
-    // `context` picks its engine and reruns itself, and writes beside the document.
     let context_run = analysis.plugins.kernel == crate::plugins::Kernel::Context;
-    // The installation the settings name brings its programs; without one `PATH` says what builds.
     let named = analysis.distribution.discovery == crate::caches::distribution::Discovery::Configured
         || analysis.settings.texlive.year.is_some();
     let found = |p: &str| match named {
@@ -600,8 +526,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let context_program = context_run.then(|| at_home(found("context")));
     let program = context_program.as_deref().unwrap_or(program);
     let out_dir = out_dir.filter(|_| !context_run);
-    // Knuth's `tex` writes DVI only, so pdfTeX runs the same plain format. A document ending
-    // in `\bye` is plain TeX, whatever the engine's name.
+    // Knuth's `tex` writes DVI only, so pdfTeX runs the same plain format.
     let program = match program {
         "tex" => "pdftex",
         "pdflatex" if plain => "pdftex",
@@ -616,14 +541,12 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     // the project's own rc is code of the project's, the user's own is not
     let rc = brought.iter().find(|b| b.tool == "latexmk").filter(|_| !trusted);
     let asked = system.unwrap_or(&analysis.settings.compile.system);
-    // satex's own build yields to a build the project configures itself
     let configured = arara || project.files.iter().any(|f| f.tool == "latexmk" || f.tool == "tectonic");
     let asked = if asked == "satex" && configured { "auto" } else { asked };
     let mut preamble = String::new();
     let chosen = match asked {
         "auto" if arara && trusted && installed("arara") => "arara",
         "auto" if dir.join("Tectonic.toml").is_file() && installed("tectonic") => "tectonic",
-        // a latexmkrc is the project's own build, else satex's build does latexmk's work, faster
         "auto" if latex && configured && !(arara && !trusted) && rc.is_none() && installed("latexmk") => "latexmk",
         "satex" if context_run => "engine",
         "auto" if latex => "satex",
@@ -641,19 +564,17 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     if !trusted {
         no_links_out(place.at(), &job)?;
     }
-    // a build refused above left no file behind
     let old = trust::claim(&dir, place.at()).map_err(|e| format!("cannot create {}: {e}", place.keep().display()))?;
     if let Some(old) = old {
         Board::new().say("moved", &format!("{KEEP} of an older satex or a stranger to {}", old.display()));
     }
     // one build at a time per output directory: a second (a watch, the gui, another shell) waits
     let _lock = exclusive(&place.keep(), &job)?;
-    // an explanation of an earlier text is of no use now
     supersede(&place.keep(), &job);
     if recover(&place.keep(), &dir, &job) {
         Board::new().say("recovered", "the last build was cut off: the files it was writing are made anew");
     }
-    // the folders an rc left out names for TeX's searches are no code: the build still has them
+    // an untrusted rc's folders for TeX's search paths run no code, so the build keeps them
     let paths = &analysis.settings.paths;
     *lock(&PATHS) = match rc.is_some() {
         true => crate::project::paths::effective_all(project, paths, &dir)
@@ -663,11 +584,9 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             .collect(),
         false => Vec::new(),
     };
-    // every engine and tool of the build is that of the installation analyzed, `PATH` behind it
     if let Some(path) = analysis.distribution.bin.as_deref().filter(|_| named).and_then(with_bin) {
         lock(&PATHS).push(("PATH", path));
     }
-    // a first line at once: what builds, before any check or tool runs
     Board::new().say("build", &format!("{chosen} {file}"));
     if !trusted {
         let would = |b: &&trust::Brought| b.tool == "latexmk" || b.tool == "arara" && arara && asked == "auto";
@@ -679,7 +598,6 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             Board::new().say("trust", &format!("output folder {d} is outside the project, not used, --trust uses it"));
         }
     }
-    // these two have a line per step: the others keep the engine's output, and `-v` latexmk's
     QUIET.set(chosen == "satex" || (chosen == "latexmk" && analysis.settings.verbose == 0));
     VERBOSE.set(analysis.settings.verbose);
     super::board::set(|v| {
@@ -689,7 +607,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
         }
     });
     let status = match chosen {
-        // each reads its own config. Never `--verbose`: arara leaves each tool's input open, and TeX waits at `?` forever
+        // never `--verbose` for arara: it leaves each tool's input open, and TeX waits at `?` forever
         "arara" => build("arara", &[], file, &dir)?,
         "tectonic" => {
             let mut args = vec!["-X", "compile", "--synctex", "--keep-logs", "--keep-intermediates"];
@@ -698,9 +616,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
         }
         "make" => build("make", &[], "", &dir)?,
         "l3build" => build("l3build", &["doc"], "", &dir)?,
-        // latexmk reruns as needed and reads the latexmkrc; the engine is ours only where that names none.
+        // latexmk reads the latexmkrc. The engine is ours only where that names none.
         "latexmk" => {
-            // `-f`: past an error, so the references the later runs resolve are not reported.
             let rcs = if trusted { Vec::new() } else { user_rc_only(own_rc.as_deref()) };
             let at = out_dir.as_ref().filter(|_| !trusted).map(|d| format!("-outdir={}", d.display()));
             let mut args: Vec<&str> = rcs.iter().chain(&at).map(String::as_str).collect();
@@ -709,7 +626,6 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let runs;
             if !["pdf_mode", "pdflatex", "lualatex", "xelatex", "latex"].iter().any(|k| setting(k).is_some()) {
                 if engine.has_ptex() {
-                    // Their formats write DVI, which dvipdfmx turns into a PDF.
                     args.extend(["-e", "$dvipdf=q(dvipdfmx %O -o %D %S)", "-e"]);
                 }
                 if engine.has_ptex() || program.ends_with("-dev") {
@@ -719,7 +635,6 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                 }
                 args.push(engine.props().format.latexmk.flag);
             }
-            // the preamble from our format: latexmk's engine command (its rc's, with any `flock` or `-shell-escape`) gets `-fmt` first
             let command = setting("pdflatex").unwrap_or("pdflatex %O %S");
             let shell = command.contains("-shell-escape") || command.contains("--shell-escape");
             let now = crate::util::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
@@ -734,13 +649,11 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             }
             let keep = place.keep();
             let _ = std::fs::create_dir_all(&keep);
-            // the dump reads the preamble as latexmk's passes do: with the paths its rc sets
             if let Some(d) = dump.as_mut().filter(|d| !d.usable()) {
                 d.env = latexmk_env(&dir, &rcs);
             }
             let state = dump.as_ref().map_or_else(|| "none".to_string(), Dump::state);
-            // each pass asks for the format as it starts (unix: a shell runs the command), so a format
-            // dumped mid-run serves the next pass. Elsewhere the build's start decides.
+            // Unix runs the command through a shell, so each pass can ask for a format dumped mid-run.
             let fmt = match cfg!(unix) {
                 true => dump.as_ref().and_then(|_| {
                     let satex = std::env::current_exe().ok()?.display().to_string();
@@ -761,10 +674,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                     .filter(|f| !f.contains(['{', '}', '"', '%']))
                     .map(|f| format!("{PROGNAME} -fmt=\"{f}\"")),
             };
-            // a Perl string of its own: a `/` or `$` in it is not read as the substitution's
             let rule = fmt.map(|f| [format!("$satex_fmt = q{{{f}}}"), "$pdflatex =~ s/%O/$satex_fmt %O/".to_string()]);
-            // each engine pass latexmk starts goes through snapshots (cli::snap) if its command is one
-            // plain command (a `$(…)` for the format is one: the shell runs it first)
             let c = &analysis.settings.compile;
             let satex = std::env::current_exe().ok().map(|e| e.display().to_string());
             let keep_at = keep.canonicalize().map(|k| k.display().to_string()).ok();
@@ -785,9 +695,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             for e in rule.iter().flatten().chain(snap_rule.iter()) {
                 args.extend(["-e", e.as_str()]);
             }
-            // a line only the aux's next reader reads: `\@writefile` of a list the pass writes itself
+            // skips `.aux` lines that only the next run's reader reads: `\@writefile` of a list the pass writes itself
             args.extend(["-e", HASH_IGNORE]);
-            // latexmk would keep a PDF an older satex built from a format made another way
             let (way, made) = (keep.join(format!("{job}.way")), format!("{:016x}", format_way()));
             if dump.is_some() && crate::util::read_to_string(&way).ok().as_ref() != Some(&made) {
                 args.push("-g");
@@ -812,7 +721,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             super::board::Stats::store(&counted, &ran);
             if let Some(d) = dump.filter(|_| rule.is_some()) {
                 let log = crate::util::read_to_string(&log_path).unwrap_or_default();
-                // the format broke a pass the preamble does not: never again, the next build reads the preamble
+                // never again after the format broke a pass the preamble does not
                 if log.contains(BROKEN) {
                     d.refuse();
                 } else if log.contains(READ_FORMAT) {
@@ -825,7 +734,6 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let at = out_dir.clone().unwrap_or_else(|| dir.clone());
             let c = &analysis.settings.compile;
             let warm = c.warm && cfg!(target_os = "linux");
-            // the file as the engine reads it now: the analysis may be of an older text (a watch)
             let now = crate::util::read_to_string(&main).unwrap_or_else(|_| context.source.to_string());
             let (status, dumped) =
                 own(program, latex, &now, file, &job, &dir, &at, c, warm, &format_root(analysis, &place), trusted)?;
@@ -833,7 +741,6 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             status
         }
         "engine" if context_run => build(program, &["--nonstopmode"], file, &dir)?,
-        // The engine alone: rerun while the log asks, as cross-references need.
         _ => {
             let output = out_dir.as_ref().map(|d| format!("-output-directory={}", d.display()));
             let mut args = vec!["-interaction=nonstopmode", "-file-line-error"];
@@ -847,7 +754,6 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                 }
                 status = build(program, &args, file, &dir)?;
             }
-            // an `.xdv` here is an older build's: `xelatex` drove its own pages
             let dvi = crate::project::config::Engine::writes_dvi(program);
             let driven = if dvi { drive(program, &log_path, &dir)? } else { None };
             driven.filter(|_| status.success()).unwrap_or(status)
@@ -864,10 +770,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
         ),
         _ => format!("{}: {e}", log_path.display()),
     })?;
-    // a preamble read from a format said its messages while the format was dumped
     let mut logged = parse_log(&preamble, &dir);
     logged.extend(parse_log(&String::from_utf8_lossy(&log), &dir));
-    // the engine's word and the PDF decide, not whether the log names an error
     let pdf = log_path.with_extension("pdf").is_file();
     let failed = (!status.success() || !pdf).then(|| format!("{status}{}", if pdf { "" } else { ", no PDF" }));
     if failed.is_some() && Board::new().tty && QUIET.get() {
@@ -883,8 +787,6 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let head = head(&logged, &failed, &main, context);
     let keep = place.keep();
     let stored = stored(&keep, &job, &head).filter(|_| !logged.is_empty());
-    // the job's files beside the PDF, whichever tool wrote them (`.aux`, `.bbl`, `.blg`, `.glg`,
-    // a `-SAVE-ERROR` of biber's), to inspect in the files pane
     let out = out_dir.unwrap_or(dir);
     if let Ok(entries) = std::fs::read_dir(&out) {
         let mut files: Vec<(String, u64)> = entries
@@ -899,9 +801,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     Ok(Built { main, keep, job, logged, failed, head, stored, explaining: None })
 }
 
-/// Before a build: a surviving `.building` mark means the last build was cut off, and an output
-/// it wrote may end mid-line. The outputs of the last whole build (`.outputs`) changed since are
-/// removed; the passes make them anew. Only TeX's own outputs. Returns whether one was cut off.
+/// A surviving `.building` mark means the last build was cut off and its outputs may end mid-line.
 fn recover(keep: &Path, dir: &Path, job: &str) -> bool {
     let mark = keep.join(format!("{job}.building"));
     let since = std::fs::metadata(&mark).and_then(|m| m.modified()).ok();
@@ -921,7 +821,6 @@ fn recover(keep: &Path, dir: &Path, job: &str) -> bool {
     true
 }
 
-/// After a build that ran to its end: what it wrote, for [`recover`], and its mark taken away.
 fn finished(keep: &Path, dir: &Path, job: &str, out: Option<&Path>) {
     let fls = crate::util::read_to_string(out.unwrap_or(dir).join(format!("{job}.fls"))).unwrap_or_default();
     let mut outputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("OUTPUT ")).collect();
@@ -931,17 +830,14 @@ fn finished(keep: &Path, dir: &Path, job: &str, out: Option<&Path>) {
     let _ = std::fs::remove_file(keep.join(format!("{job}.building")));
 }
 
-/// Where preamble formats live: satex's cache (`cache.dir`), else the build's keep.
 fn format_root(analysis: &crate::analysis::machine::Analysis, place: &Place) -> PathBuf {
     let cache = crate::caches::format::enabled_cache_dir(&analysis.settings);
     cache.map(|c| c.join("formats")).unwrap_or_else(|| place.keep())
 }
 
-/// The build files a run reads back: equal before and after a pass, the references rest.
 const OWN: [&str; 16] =
     ["aux", "toc", "lof", "lot", "out", "bbl", "ind", "nav", "snm", "vrb", "gls", "acr", "nls", "loa", "lol", "thm"];
-/// A build file as the next pass reads it: an `.aux` without its `\@writefile` lines for lists in
-/// [`OWN`]. Those lists are compared on their own, as the pass writes them itself.
+/// An `.aux` is compared without the `\@writefile` lines of lists in [`OWN`], which are compared on their own.
 fn unread(ext: &str, text: Vec<u8>) -> Vec<u8> {
     if ext != "aux" {
         return text;
@@ -954,17 +850,14 @@ fn unread(ext: &str, text: Vec<u8>) -> Vec<u8> {
     text.split_inclusive(|&b| b == b'\n').filter(|l| !listed(l)).flatten().copied().collect()
 }
 
-/// Adds to latexmk's `.aux` hash ignore pattern the lines [`unread`] drops, on top of the rc's own.
 const HASH_IGNORE: &str = r"$hash_calc_ignore_pattern{aux} = join q!|!, grep { length } ($hash_calc_ignore_pattern{aux} // q!!), q!^\\\@writefile[{]!";
 
-/// latexmk's options to read no rc file but the user's `own`.
 fn user_rc_only(own: Option<&Path>) -> Vec<String> {
     let own = own.map(|rc| ["-r".to_string(), rc.display().to_string()]);
     std::iter::once("-norc".to_string()).chain(own.into_iter().flatten()).collect()
 }
 
-/// The environment latexmk runs its passes in, where it differs from satex's: its rc files run
-/// first (`ensure_path('TEXINPUTS', …)` sets the variable there).
+/// latexmk's rc files run first and may set variables (`ensure_path('TEXINPUTS', …)`).
 fn latexmk_env(dir: &Path, rcs: &[String]) -> Vec<(String, String)> {
     let print = r#"print STDOUT map { "$_=$ENV{$_}\0" } sort keys %ENV; exit 0;"#;
     let out = Command::new("latexmk")
@@ -983,12 +876,10 @@ fn latexmk_env(dir: &Path, rcs: &[String]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Whether a file of this extension is a build file a run reads back.
 pub fn rests(ext: &str) -> bool {
     OWN.contains(&ext)
 }
 
-/// Whether `file` is one a build writes, so no source to watch.
 pub fn is_build_output(file: &Path) -> bool {
     file.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         rests(e)
@@ -1012,16 +903,13 @@ pub fn is_build_output(file: &Path) -> bool {
     })
 }
 
-/// An error where a file that a build of `job` writes below `at` is a link out of the project: engines write through one,
-/// so a project could name a file of the user's. Beside the job's own files each chapter has an `.aux`. The state folder
-/// is [`trust::claim`]'s: no link in it is a stranger's, and none is written through.
+/// Engines write through links, so a project could make a build overwrite a file of the user's.
 fn no_links_out(at: &Path, job: &str) -> Result<(), String> {
     let written = |p: &Path| {
         let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
         let own = name.strip_prefix(job).is_some_and(|rest| rest.starts_with('.')) && is_build_output(p);
         own || name.ends_with(".aux")
     };
-    // deeper than chapters are kept, a walk costs more than the build saves
     let files = walkdir::WalkDir::new(at)
         .min_depth(1)
         .max_depth(3)
@@ -1039,11 +927,8 @@ fn no_links_out(at: &Path, job: &str) -> Result<(), String> {
     }
 }
 
-/// Where satex's build keeps its formats and the stamps of its tools' inputs.
 pub const KEEP: &str = trust::STATE;
 
-/// What a one-page document's `.aux` holds without references, as latexmk seeds it: a pass that
-/// reads and rewrites it is at rest. Kernels before 2020-10 (TeX Live 2019) write no `\@abspage@last`.
 fn seed() -> &'static str {
     static SEED: std::sync::OnceLock<&str> = std::sync::OnceLock::new();
     SEED.get_or_init(|| {
@@ -1054,11 +939,10 @@ fn seed() -> &'static str {
     })
 }
 
-/// [`seed`] of a kernel that writes `\@abspage@last`, and of an older one. Which it is takes a `kpsewhich`, half an
-/// edit's build: a build that finds an `.aux` asks only whether it is one of them.
+/// Kernels before 2020-10 (TeX Live 2019) write no `\@abspage@last`. Asking `kpsewhich` which kernel it is would cost
+/// half an edit's build.
 const SEEDS: [&str; 2] = ["\\relax \n\\gdef \\@abspage@last{1}\n", "\\relax \n"];
 
-/// The PDF of the pages a `program` that writes none left beside `log`: XeTeX's `.xdv`, a DVI of pTeX's formats.
 fn drive(program: &str, log: &Path, dir: &Path) -> Result<Option<std::process::ExitStatus>, String> {
     let (driver, pages) = match program {
         "xelatex" | "xetex" => ("xdvipdfmx", log.with_extension("xdv")),
@@ -1073,8 +957,6 @@ fn drive(program: &str, log: &Path, dir: &Path) -> Result<Option<std::process::E
     build(driver, args, &pages.display().to_string(), dir).map(Some)
 }
 
-/// satex's own build in `at`: at most `passes` engine passes until the build files rest, with the tools between them
-/// and the preamble dumped as a format. Gives the status and the dump's log.
 #[allow(clippy::too_many_arguments)]
 fn own(
     program: &str,
@@ -1094,22 +976,18 @@ fn own(
     let keep = at.join(KEEP);
     std::fs::create_dir_all(&keep).map_err(|e| format!("cannot create {}: {e}", keep.display()))?;
     let mut args = vec!["-interaction=nonstopmode".to_string(), "-file-line-error".into(), SYNCTEX.into()];
-    // the .fls names every file a pass reads and writes, for `current`
     args.push("-recorder".into());
-    // XeTeX hands pages to xdvipdfmx, which waits for none while a pass runs (a third to half of
-    // it). Passes keep the pages; the driver runs once after the last, as latexmk does.
+    // XeTeX's xdvipdfmx takes a third to half of a pass, so passes write `.xdv` and it runs once after the last, as latexmk does
     if matches!(program, "xelatex" | "xetex") {
         args.push("-no-pdf".into());
     }
     if at != dir {
         args.push(format!("-output-directory={}", at.display()));
     }
-    // memoize's option goes before the file, as latexmk's -usepretex does. A dumped preamble
-    // would not read it, so passes read the preamble themselves. pdfTeX reads a `%&format` line
-    // only from the file it is given.
+    // A dumped preamble would not read an option given before the file, and pdfTeX reads a `%&format` line only from
+    // the file it is given.
     let fls = at.join(format!("{job}.fls"));
     let memoize = memoize && !source.starts_with("%&");
-    // the document's own memoize, or memoize the build loads where pictures gain (`auto`), marked in the mark file
     let mark = keep.join(format!("{job}.memoize"));
     let log = at.join(format!("{job}.log"));
     let own = crate::plugins::memoize::may_load(source, &log) && !(mark.is_file() && !source.contains("memoize"));
@@ -1117,8 +995,6 @@ fn own(
         true => crate::plugins::memoize::auto(source, &dir.join(file), &fls, dir, c.memoize_pictures),
         false => None,
     };
-    // memoize gains only if its pictures cost less than its own work: the mark's timings with and
-    // without it decide; without it first
     let timed = |with: bool| -> Option<u64> {
         let text = crate::util::read_to_string(&mark).ok()?;
         text.lines().find_map(|l| l.strip_prefix(if with { "with " } else { "without " })?.parse().ok())
@@ -1130,14 +1006,12 @@ fn own(
         let _ = std::fs::remove_file(&mark);
     }
     let memoize = memoize && (pictures.is_some() || own);
-    // engine snapshots (cli::snap) take the warm engine's place
     let snaps = cfg!(target_os = "linux")
         && latex
         && !memoize
         && c.snapshots != "off"
         && snap_fits(source, file, c.snapshot_lines);
     let warm = warm && !snaps;
-    // a warm engine reads a pipe in the main file's stead (Linux only, cli::warm); elsewhere the pass reads the file
     #[cfg(target_os = "linux")]
     let (main, piped) = (file, super::warm::pipe(&keep, file).display().to_string());
     #[cfg(not(target_os = "linux"))]
@@ -1155,7 +1029,6 @@ fn own(
     if memoize {
         args.push(format!("-jobname={job}"));
     }
-    // why no format is dumped, where none is
     let none = match () {
         _ if !latex => Some("plain TeX"),
         _ if program != "pdflatex" => Some(program),
@@ -1174,23 +1047,18 @@ fn own(
         None => std::fs::remove_file(&pointer),
     };
     let formats = |args: &[String]| args.iter().any(|a| a.starts_with("-fmt="));
-    // the program's name only under an output directory: without one, the recorder's first file
-    // lands beside the format, where a warm engine's stays out of the stamped directories
+    // `-progname` only with an output directory: without one, a warm engine's recorder file would land in a stamped directory
     let named = (at != dir).then_some(PROGNAME);
     let read = |ext: &str| crate::util::read_whole(at.join(format!("{job}.{ext}"))).unwrap_or_default();
     let rested = || -> Vec<Vec<u8>> { OWN.iter().map(|e| unread(e, read(e))).collect() };
-    // Build files the last pass read (`.fls`). latexmk reruns only for changes to those, so an
-    // unread `.toc` lets the build rest.
     let read_back = || -> Vec<bool> {
         let fls = String::from_utf8_lossy(&read("fls")).into_owned();
         let inputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).collect();
         OWN.iter().map(|e| inputs.iter().any(|i| i.ends_with(&format!("{job}.{e}")))).collect()
     };
     let board = Board::new();
-    // a changed .bib reruns BibTeX first: its new .bbl is a changed input
     let (mut tooled, mut tool_failures, mut tool_broke) = tools(job, dir, at, &keep, trusted)?;
     let done = keep.join(format!("{job}.done"));
-    // a pass reads the same from the format as from the preamble: the format is no part of the key
     let way = format!("{:016x}", format_way());
     let head = format!("{}\n", [program, &args.join(" "), file, &clock_key(clock), &way].join("\t"));
     #[cfg(unix)]
@@ -1211,18 +1079,15 @@ fn own(
         return Ok((failing(status, tool_broke), said_by_tools(dumped, &tool_failures)));
     }
     let _ = std::fs::remove_file(&done);
-    // kpathsea's databases and search path, asked while the passes run
     let ask = |args: &[&str]| {
         Command::new("kpsewhich").args(args).envs(engine_env()).stdout(std::process::Stdio::piped()).spawn().ok()
     };
     let asked = [ask(&["-all", "ls-R"]), ask(&["-show-path=tex"])];
     let aux = at.join(format!("{job}.aux"));
-    // the link itself: a dangling one is no missing file
     if latex && aux.symlink_metadata().is_err() {
         crate::util::write_atomic(&aux, seed().as_ref()).map_err(|e| format!("{}: {e}", aux.display()))?;
     }
     let mut was = rested();
-    // the last build's pass count is the estimate; a build with no `.aux` of its own takes two or more
     let counted = keep.join(format!("{job}.passes"));
     let last: Option<u32> = crate::util::read_to_string(&counted).ok().and_then(|t| t.trim().parse().ok());
     let fresh = crate::util::read_whole(&aux).is_ok_and(|t| SEEDS.iter().any(|s| t == s.as_bytes()));
@@ -1247,7 +1112,6 @@ fn own(
     if !speedups.is_empty() {
         board.fresh("speedups", &speedups.join(", "));
     }
-    // a stale format is dumped aside: the passes read the preamble until it is there
     let format = match &dump {
         None => format!("none ({})", none.unwrap_or("no preamble")),
         Some(d) => d.state(),
@@ -1264,8 +1128,7 @@ fn own(
     super::board::previous(last_stats.clone());
     let (mut status, mut ran, mut rest) = (None, 0, false);
     let command = |args: &[String]| -> Vec<String> {
-        // web2c opens its input once to look for a `%&format` line; that open would take the pipe's
-        // text and TeX would wait for more. Our documents have no such line (`Dump::of`), so the look is told off.
+        // web2c opens its input once to look for a `%&format` line, which would consume the pipe and leave TeX waiting
         let last = ["-no-parse-first-line", piped_arg.as_str()];
         let words = [program].into_iter().chain(args.iter().map(String::as_str)).chain(last);
         words.map(str::to_string).collect()
@@ -1281,7 +1144,6 @@ fn own(
         formatted = formats(&args);
         super::board::pass_started(ran, super::board::Stats::like(&last_stats, ran as usize, formatted));
         let pass_args: Vec<&str> = args.iter().map(String::as_str).collect();
-        // the SyncTeX data names its inputs by their whole path
         let whole =
             |name: &str| format!("{}/./{name}", dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()).display());
         let followed = follow(at, job, &keep, warm.then(|| (piped.clone(), whole(main))));
@@ -1291,8 +1153,8 @@ fn own(
             .then(|| warmed(warm && formatted, &keep, dir, &command(&args), main, &at.join(format!("{job}.log"))))
             .flatten();
         if ran_warm.is_some() {
-            // the engine's name for its input is the main file's, as a fresh pass writes it: the log's
-            // command line has the name as given, without the `./` of an opened file
+            // A warm engine read a pipe, so the log and `.fls` are given the main file's name as a fresh pass writes
+            // it.
             let given = (format!("**{piped}"), format!(" %&-line parsing enabled.\n**{main}"));
             for (ext, name) in [("log", format!("./{main}")), ("fls", main.to_string())] {
                 let path = at.join(format!("{job}.{ext}"));
@@ -1311,7 +1173,6 @@ fn own(
         let failures;
         (tooled, failures, tool_broke) = tools(job, dir, at, &keep, trusted)?;
         tool_failures = failures;
-        // an extern made now leaves its page in this pass's PDF: one more pass drops it
         let mut extracted = false;
         for (args, script, extern_) in crate::plugins::memoize::extractions(job, at).into_iter().filter(|_| memoize) {
             build("pdftex", &args.each_ref().map(String::as_str), &script, at)?;
@@ -1319,18 +1180,14 @@ fn own(
         }
         let now = rested();
         let log = String::from_utf8_lossy(&read("log")).into_owned();
-        // mylatexformat replays the preamble's \openout at \begin{document}, which can break there
-        // (an \openout under \if, glossaries' \makeglossaries) where a plain run does not. The format
-        // is then unusable and the pass runs again on the preamble. A body that breaks where an
-        // empty pass does not also refuses the format. A pass that wrote no log ended as the engine
-        // read the format: the same holds.
+        // A pass that wrote no log died while reading the format, which counts as a broken format.
         let silent = file_stamp(&at.join(format!("{job}.log"))) == log_before;
         if let Some(d) = dump.take_if(|_| formatted && (silent || log.contains(BROKEN))) {
             d.refuse();
             args.retain(|a| !a.starts_with("-fmt=") && a != PROGNAME);
             continue;
         }
-        // one not there before the pass may be read by the next (a first `.toc`)
+        // A file not there before the pass may be read by the next one (a first `.toc`).
         let back = read_back();
         let moved: Vec<String> = (OWN.iter().zip(&back).zip(now.iter().zip(&was)))
             .filter(|((_, read), (n, w))| n != w && (**read || w.is_empty()))
@@ -1371,17 +1228,16 @@ fn own(
     if let Some(driven) = drive(program, &at.join(format!("{job}.log")), dir)?.filter(|_| status.success()) {
         status = driven;
     }
-    // the next build's passes read the format when it is there by now: its warm engine too
     if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
         args.extend(named.iter().map(|p| p.to_string()).chain([format!("-fmt={}", d.linked(&keep).display())]));
     }
     #[cfg(unix)]
     let read_fmt = dump.as_ref().filter(|_| formatted).map(|d| d.fmt.clone());
     let dumped = dump.filter(|_| formatted).map(|d| d.said()).unwrap_or_default();
-    // waited for also when unused: a long-lived `satex gui` keeps no zombies
+    // waited for also when unused, or a long-lived `satex gui` keeps zombies
     let [databases, path] = asked.map(|c| c.and_then(|c| c.wait_with_output().ok()).map(|o| o.stdout));
     let [databases, path] = [databases, path].map(|o| String::from_utf8_lossy(&o.unwrap_or_default()).into_owned());
-    // only a build that rested gives what its next one would, failed or not: what it read is its key
+    // Only a build that rested gives what the next would, failed or not.
     #[cfg(unix)]
     if rest {
         let raw = std::os::unix::process::ExitStatusExt::into_raw(status);
@@ -1393,7 +1249,6 @@ fn own(
     let secs = started.elapsed().as_secs_f64();
     let _ = crate::util::write_atomic(&counted, ran.to_string().as_bytes());
     super::board::Stats::store(&stats_path, &stats);
-    // a candidate's settled one-pass time, by whether memoize was loaded
     if tried
         && rest
         && ran == 1
@@ -1413,7 +1268,7 @@ fn own(
     board.tell("done", &format!("{ran} pass{} in {secs:.2} s, {settled}", if ran == 1 { "" } else { "es" }));
     #[cfg(not(target_os = "linux"))]
     let _ = (warm, command);
-    // only on a format: that is the start a warm engine saves, and the document has no `%&` line then
+    // A warm engine saves only the format's loading, so it needs a format.
     #[cfg(target_os = "linux")]
     if warm && formats(&args) {
         let held = super::warm::start(&keep, dir, &command(&args), main, &borrowed(&engine_env()));
@@ -1430,7 +1285,6 @@ fn own(
     Ok((failing(status, tool_broke), said_by_tools(dumped, &tool_failures)))
 }
 
-/// A build whose tool failed fails, as a TeX error does: its PDF is not what the sources mean.
 fn failing(status: std::process::ExitStatus, broke: bool) -> std::process::ExitStatus {
     if !(broke && status.success()) {
         return status;
@@ -1442,7 +1296,6 @@ fn failing(status: std::process::ExitStatus, broke: bool) -> std::process::ExitS
     failed
 }
 
-/// Appends what each tool said, so a missing Biber or a broken `.bib` is a build finding in every output format.
 fn said_by_tools(mut said: String, failures: &[String]) -> String {
     for f in failures {
         said.push_str(&format!("\n{f}\n"));
@@ -1459,8 +1312,6 @@ fn snap_fits(_: &str, _: &str, _: usize) -> bool {
     false
 }
 
-/// A pass of `program` with `args` through engine snapshots (`cli::snap`): its status and the
-/// snapshot it resumed. None where they cannot run.
 #[allow(clippy::too_many_arguments)]
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 fn snapped(
@@ -1510,15 +1361,12 @@ fn snapped(
     None
 }
 
-/// Whether the engine or kpathsea reads the variable `key`: TeX's own, and every lowercase one
-/// (it overrides a `texmf.cnf` setting of its name).
+/// A lowercase variable overrides the `texmf.cnf` setting of its name.
 pub(super) fn read_by_tex(key: &str) -> bool {
     ["TEX", "BIB", "BST", "KPSE", "MF", "SOURCE_DATE"].iter().any(|p| key.contains(p))
         || key.starts_with(|c: char| c.is_ascii_lowercase())
 }
 
-/// What tells this build from the last besides files: the environment TeX reads, and the clock
-/// at `clock`'s grain (`compile.clock`), unless fixed.
 fn clock_key(clock: &str) -> String {
     let fixed =
         std::env::var("FORCE_SOURCE_DATE").is_ok_and(|v| v == "1") && std::env::var("SOURCE_DATE_EPOCH").is_ok();
@@ -1531,8 +1379,7 @@ fn clock_key(clock: &str) -> String {
     format!("{grain} {}", environment(&[]))
 }
 
-/// The variables TeX reads, with `more`, as a key on disk: sealed, as a proxy's address or a token among them is no
-/// one's to read who gets the folder.
+/// Hashed, as it may hold a token or a proxy password that others who read the folder must not see.
 pub(super) fn environment(more: &[(&str, &str)]) -> String {
     let own = std::env::vars().filter(|(k, _)| read_by_tex(k)).map(|(k, v)| format!("{k}={v}"));
     let mut env: Vec<String> = own.chain(more.iter().map(|(k, v)| format!("{k}={v}"))).collect();
@@ -1540,8 +1387,6 @@ pub(super) fn environment(more: &[(&str, &str)]) -> String {
     trust::sealed(&env.join("\0"))
 }
 
-/// A file's key line: path, content hash and metadata ([`meta`]). A directory's: path with a slash
-/// (two when `deep`) and the hash of its names, to every level if `deep` (so a looked-for missing file shows).
 #[cfg(unix)]
 fn stamp(path: &Path, deep: bool) -> String {
     let meta = std::fs::metadata(path);
@@ -1561,7 +1406,6 @@ fn stamp(path: &Path, deep: bool) -> String {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
         for e in entries.flatten() {
             let name = e.file_name().to_string_lossy().into_owned();
-            // satex's own files and the history move with every build or commit
             if name == KEEP || name == ".git" {
                 continue;
             }
@@ -1577,13 +1421,9 @@ fn stamp(path: &Path, deep: bool) -> String {
     format!("{}{}\t{:016x}\n", path.display(), if deep { "//" } else { "/" }, bytes_hash(out.join("\n").as_bytes()))
 }
 
-/// The key of the build just run: every file its last pass read or wrote (`-recorder`), the
-/// format's dump when that pass read the format (`fmt`), the directories outside `dir` they lie in,
-/// `dir` and the search path's disk directories to every level, and kpathsea's `ls-R` databases.
-/// A file found nowhere would show there.
 #[cfg(unix)]
 fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, databases: &str, path: &str) -> String {
-    // the dump's only when the pass read the format: one dumped aside is still being written
+    // The format's `.fls` counts only when the pass read it: one dumped aside may still be being written.
     let fls = [Some(at.join(format!("{job}.fls"))), fmt.map(|f| PathBuf::from(format!("{}.fls", f.display())))];
     let store = fmt.and_then(Path::parent).unwrap_or(keep);
     let text: String = fls.iter().flatten().map(|f| crate::util::read_to_string(f).unwrap_or_default()).collect();
@@ -1594,7 +1434,6 @@ fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, data
         .filter(|p| !(p.starts_with(keep) || p.starts_with(store)) || p.extension().is_some_and(|e| e == "fmt"))
         .collect();
     files.extend(databases.lines().filter(|l| !l.is_empty()).map(PathBuf::from));
-    // the PDF too, where a driver wrote it after the pass: a build without it is not the last one's
     files.push(at.join(format!("{job}.pdf")));
     files.sort_unstable();
     files.dedup();
@@ -1602,7 +1441,6 @@ fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, data
     let mut dirs: Vec<PathBuf> = files
         .iter()
         .filter_map(|f| f.canonicalize().ok()?.parent().map(Path::to_path_buf))
-        // the format's own directory is read by no search: its `.fmt` is named whole (`-fmt=`)
         .filter(|d| !d.starts_with(&root) && !store.canonicalize().is_ok_and(|s| *d == s))
         .collect();
     dirs.sort_unstable();
@@ -1613,8 +1451,6 @@ fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, data
     key
 }
 
-/// The status of the build whose key in `done` still holds: head `head`, every stamp unchanged.
-/// Else what parts this build from it.
 #[cfg(unix)]
 fn current(done: &Path, head: &str) -> Result<i32, String> {
     let none = || "no settled build is recorded".to_string();
@@ -1631,12 +1467,10 @@ fn current(done: &Path, head: &str) -> Result<i32, String> {
     }
 }
 
-/// The first field by which the heads `was` and `now` of two keys differ.
 #[cfg(unix)]
 fn parted(was: &str, now: &str) -> &'static str {
     const FIELDS: [&str; 5] =
         ["the engine", "the engine's options", "the main file", "the environment TeX reads", "the engine or satex"];
-    // the clock field is `GRAIN ENVIRONMENT`
     let grain = |f: &str| f.rsplit_once(' ').map(|(g, _)| g.to_string());
     let mut fields = was.split('\t').zip(now.split('\t')).enumerate();
     match fields.find(|(_, (w, n))| w != n) {
@@ -1646,8 +1480,7 @@ fn parted(was: &str, now: &str) -> &'static str {
     }
 }
 
-/// A file's identity and change marks: device, inode, size, modification and change times in
-/// nanoseconds. Equal marks and an old enough change mean equal contents (git's index rule).
+/// Equal marks and an old enough change mean equal contents (git's index rule).
 #[cfg(unix)]
 fn meta(m: &std::fs::Metadata) -> String {
     use std::os::unix::fs::MetadataExt;
@@ -1655,25 +1488,21 @@ fn meta(m: &std::fs::Metadata) -> String {
     format!("{}:{}:{}:{}:{}", m.dev(), m.ino(), m.size(), ns(m.mtime(), m.mtime_nsec()), ns(m.ctime(), m.ctime_nsec()))
 }
 
-/// Whether every line of a key (`stamp`) stamps as it did, `written` when the key was.
 #[cfg(unix)]
 fn holds(key: &str, written: Option<std::time::SystemTime>) -> bool {
     !key.is_empty() && changed(key, written).is_none()
 }
 
-/// The path of the first line of `key` that no longer stamps as it did.
 #[cfg(unix)]
 fn changed(key: &str, written: Option<std::time::SystemTime>) -> Option<&str> {
     let gone = key.lines().find(|l| !stamps_so(l, written));
     gone.map(|l| l.split('\t').next().unwrap_or_default())
 }
 
-/// Whether the line `l` of a key written at `written` stamps as it did.
 #[cfg(unix)]
 fn stamps_so(l: &str, written: Option<std::time::SystemTime>) -> bool {
     let path = l.split('\t').next().unwrap_or_default();
-    // unchanged metadata holds, unless the file may have changed within the clock's grain
-    // after the stamp (git's racy rule): then its hash decides
+    // git's racy rule: a file changed within the clock's grain of the stamp keeps its metadata, so its hash decides
     if let [_, sum, was] = l.split('\t').collect::<Vec<_>>()[..] {
         let now = std::fs::metadata(path);
         let racy = |m: &std::fs::Metadata| {
@@ -1693,7 +1522,6 @@ fn stamps_so(l: &str, written: Option<std::time::SystemTime>) -> bool {
     stamp(Path::new(path), deep) == format!("{l}\n")
 }
 
-/// The pass `command` by the warm engine (`warm.rs`), named on stderr as a run is.
 #[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
 fn warmed(
     warm: bool,
@@ -1705,7 +1533,6 @@ fn warmed(
 ) -> Option<std::process::ExitStatus> {
     #[cfg(target_os = "linux")]
     if warm {
-        // the engine writes its terminal to a file of the keep: followed, as a fresh one's pipe is
         let out = keep.join("warm/out");
         let from = std::fs::metadata(&out).map_or(0, |m| m.len());
         let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -1739,13 +1566,10 @@ fn warmed(
 }
 
 thread_local! {
-    /// Whether this build's steps have their own lines, so the engine's output stays in its log.
     static QUIET: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// The `-v`s of this build.
     static VERBOSE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
 }
 
-/// The search paths this build gives its engines and tools ([`crate::project::paths::VARIABLES`]).
 static PATHS: std::sync::Mutex<Vec<(&'static str, String)>> = std::sync::Mutex::new(Vec::new());
 
 #[cfg(target_os = "linux")]
@@ -1753,42 +1577,32 @@ fn borrowed<'a>(env: &'a [(&'static str, String)]) -> Vec<(&'a str, &'a str)> {
     env.iter().map(|(k, v)| (*k, v.as_str())).collect()
 }
 
-/// `PATH` with `bin` before it.
 fn with_bin(bin: &Path) -> Option<String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let dirs = std::iter::once(bin.to_path_buf()).chain(std::env::split_paths(&path));
     std::env::join_paths(dirs).ok()?.into_string().ok()
 }
 
-/// What satex sets in the environment of each engine and tool.
 fn engine_env() -> Vec<(&'static str, String)> {
     std::iter::once((PRINT_LINE.0, PRINT_LINE.1.to_string())).chain(lock(&PATHS).iter().cloned()).collect()
 }
 
-/// Unwrapped log lines keep paths and messages whole. BibTeX refuses 20000 and more ("3 is a bad bad").
+/// Long enough that paths and messages are not wrapped. BibTeX refuses 20000 and more ("3 is a bad bad").
 const PRINT_LINE: (&str, &str) = ("max_print_line", "10000");
 
-/// One tool a pass asked for: the program and its arguments, what it reads and the file it writes.
 struct Tool {
     program: String,
     args: Vec<String>,
-    /// What it reads, hashed into its stamp: it runs again only when this changed.
     input: String,
-    /// The file it writes, in the output directory: it runs when this is missing.
     output: String,
-    /// Further files it writes: it runs when one is missing.
     more: Vec<String>,
 }
 
-/// The style file glossaries names in the `.aux`: xindy's (`.xdy`, a Lisp program) or makeindex's.
 fn glossary_style(aux: &str) -> Option<&str> {
     aux.lines().find_map(|l| l.strip_prefix("\\@istfilename{")?.strip_suffix('}'))
 }
 
-/// The databases bib2gls reads for the resources `aux` names, and the files it writes for them. A line is
-/// `\glsxtr@resource{options}{name}`: the databases are the option `src`, else `name`.
 fn bib2gls_resources(aux: &str) -> (Vec<&str>, Vec<String>) {
-    // a leading `{…}` group and what follows it
     fn group(text: &str) -> Option<(&str, &str)> {
         let mut depth = 0;
         for (i, b) in text.bytes().enumerate() {
@@ -1807,7 +1621,6 @@ fn bib2gls_resources(aux: &str) -> (Vec<&str>, Vec<String>) {
         let Some((options, rest)) = group(line) else { continue };
         let Some((name, _)) = group(rest) else { continue };
         outputs.push(format!("{name}.glstex"));
-        // the value of the last `src`, commas inside braces being its own
         let (mut depth, mut from, mut src) = (0, 0, None);
         for (i, b) in options.bytes().chain(*b",").enumerate() {
             match b {
@@ -1830,8 +1643,6 @@ fn bib2gls_resources(aux: &str) -> (Vec<&str>, Vec<String>) {
     (sources, outputs)
 }
 
-/// Runs the due tools (BibTeX, Biber, makeindex) at once; gives what ran, the errors, and whether one failed. A failed
-/// tool runs again only once its input changes.
 fn tools(
     job: &str,
     dir: &Path,
@@ -1839,12 +1650,11 @@ fn tools(
     keep: &Path,
     trusted: bool,
 ) -> Result<(Vec<String>, Vec<String>, bool), String> {
-    // files only: a device or a pipe an `.aux` names never ends
+    // Regular files only: reading a device or a pipe that an `.aux` names never ends.
     let load =
         |p: PathBuf| if p.is_file() { crate::util::read_to_string(p).unwrap_or_default() } else { String::new() };
     let read = |name: &str| load(at.join(name));
     let text = |ext: &str| read(&format!("{job}.{ext}"));
-    // the files a tool reads, beside the document or where kpathsea finds them: their edits rerun it
     let found = |file: String, format: &str| -> String {
         let beside = dir.join(&file);
         if beside.is_file() {
@@ -1854,10 +1664,8 @@ fn tools(
         search.arg(format!("-format={format}")).arg(&*crate::util::process::operand(&file));
         let out = search.envs(engine_env()).current_dir(dir).output();
         let path = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-        // found relative to the folder kpsewhich ran in
         if path.is_empty() { String::new() } else { load(dir.join(path)) }
     };
-    // `by` names the database to its tool ([`crate::plugins::bib::opened`])
     let bib = |by: &str, names: &mut dyn Iterator<Item = &str>| -> String {
         names.map(|n| found(crate::plugins::bib::opened(n.trim(), Some(by)), "bib")).collect()
     };
@@ -1865,7 +1673,6 @@ fn tools(
         std::fs::read_dir(at).into_iter().flatten().filter_map(|e| e.ok()?.file_name().into_string().ok()).collect();
     listed.sort();
     let stems = |ext: &str| -> Vec<String> {
-        // a file beside a log of its name is another job's, whose own build runs its tools
         let own = |stem: &&str| *stem == job || !listed.contains(&format!("{stem}.log"));
         listed.iter().filter_map(|n| n.strip_suffix(&format!(".{ext}"))).filter(own).map(str::to_string).collect()
     };
@@ -1880,7 +1687,6 @@ fn tools(
     let bcf = text("bcf");
     let mut runs: Vec<Tool> = Vec::new();
     if bcf.is_empty() {
-        // BibTeX reads the citations, databases and style an `.aux` names, and the databases
         for stem in stems("aux") {
             let aux = read(&format!("{stem}.aux"));
             if !aux.contains("\\bibdata{") {
@@ -1903,7 +1709,6 @@ fn tools(
         runs.push(tool("biber", &[&crate::util::process::operand(job)], input, format!("{job}.bbl")));
     }
     for stem in stems("idx") {
-        // an emptied index sets an empty one: no entry is no reason to keep the last
         runs.push(tool(
             "makeindex",
             &[&crate::util::process::operand(&stem)],
@@ -1911,7 +1716,6 @@ fn tools(
             format!("{stem}.ind"),
         ));
     }
-    // nomencl: its entries in `.nlo`, set by makeindex with its own style
     if at.join(format!("{job}.nlo")).is_file() {
         let (from, to) = (format!("{job}.nlo"), format!("{job}.nls"));
         runs.push(tool(
@@ -1921,7 +1725,6 @@ fn tools(
             to.clone(),
         ));
     }
-    // glossaries' `\makeglossaries` names its style in the `.aux`, the entries are in `.glo`, `.acn`, …
     let kinds = ["glo", "acn", "slo"];
     let ist = glossary_style(&aux);
     if let Some(ist) = ist.filter(|_| trusted)
@@ -1934,12 +1737,11 @@ fn tools(
             .unwrap_or("makeglossaries");
         runs.push(tool(program, &[&crate::util::process::operand(job)], glossaries, format!("{job}.gls")));
     } else if let Some(ist) = ist.filter(|s| !s.ends_with(".xdy")) {
-        // makeglossaries hands the names of the `.aux` to a shell: makeindex is run as it would, by satex
+        // makeglossaries passes names from the `.aux` to a shell, so satex runs makeindex itself
         let letters = aux.lines().any(|l| l == "\\@glsorder{letter}");
-        // `\@newglossary{type}{glg}{gls}{glo}`: the log, what is set, the entries
         for l in aux.lines().filter_map(|l| l.strip_prefix("\\@newglossary{")?.strip_suffix('}')) {
             let [_, log, set, entries] = l.split("}{").collect::<Vec<_>>()[..] else { continue };
-            // extensions, not a way out of the folder
+            // the names are extensions, so none can lead out of the folder
             if [log, set, entries].iter().any(|e| !e.chars().all(char::is_alphanumeric)) {
                 continue;
             }
@@ -1961,7 +1763,6 @@ fn tools(
             runs.push(tool("makeindex", &args, input + &read(ist), set.clone()));
         }
     }
-    // glossaries-extra's `record`: bib2gls reads the resources the `.aux` names, and their databases
     if aux.contains("\\glsxtr@resource") {
         let resources: String = aux.lines().filter(|l| l.starts_with("\\glsxtr@")).collect::<Vec<_>>().join("\n");
         let (sources, mut outputs) = bib2gls_resources(&aux);
@@ -1978,12 +1779,10 @@ fn tools(
             let hash = format!("{:016x}", bytes_hash(t.input.as_bytes()));
             let missing = std::iter::once(&t.output).chain(&t.more).any(|f| !at.join(f).is_file());
             let stale = missing || crate::util::read_to_string(&stamp).ok().as_deref() != Some(&hash);
-            // a failure of this very input, kept by an earlier run
             let broke = crate::util::read_to_string(stamp.with_extension("failed")).ok();
             let broke = broke.filter(|b| b.starts_with(&hash)).and_then(|b| Some(b.split_once('\n')?.1.to_string()));
             let run = stale && broke.is_none();
-            // the run overwrites the output, so the stamp of its earlier input goes first: a failed or cut-off run
-            // leaves none
+            // the old stamp goes first, so a failed or cut-off run leaves none
             if run {
                 let _ = std::fs::remove_file(&stamp);
             }
@@ -2003,7 +1802,6 @@ fn tools(
             true => t.program.clone(),
             false => format!("{} {}", t.program, t.output),
         };
-        // the databases' faults, said again on a build that skips the tool: its `.blg` stays
         let (said, erred) = placed(&t.program, &t.args[0], at, dir);
         failed.extend(said);
         if let Some(why) = broke {
@@ -2034,7 +1832,6 @@ fn tools(
             did.push(format!("{name} failed"));
             broken = true;
             let _ = crate::util::write_atomic(&stamp.with_extension("failed"), format!("{hash}\n{why}").as_bytes());
-            // an error at its place says why better than the tool's last words
             failed.extend((!erred).then(|| format!("! {why}.")));
             continue;
         }
@@ -2045,11 +1842,6 @@ fn tools(
     Ok((did, failed, broken))
 }
 
-/// What BibTeX or biber wrote to `⟨stem⟩.blg` about the databases, as TeX-style log lines
-/// (`file:line: message`, then `l.⟨line⟩`), and whether one is an error. BibTeX gives
-/// `Repeated entry---line 16 of file refs.bib` with the cut line below (` : `) and a `Warning--` its
-/// place on the next line. biber names a line of its UTF-8 copy of the data source it found last,
-/// or an entry by its key. What has no place in a database is said by the build or the analysis.
 fn placed(program: &str, stem: &str, at: &Path, dir: &Path) -> (Vec<String>, bool) {
     if !matches!(program, "bibtex" | "biber") {
         return (Vec::new(), false);
@@ -2093,7 +1885,6 @@ fn placed(program: &str, stem: &str, at: &Path, dir: &Path) -> (Vec<String>, boo
             ) else {
                 continue;
             };
-            // `BibTeX subsystem: …/x.utf8, line 61, syntax error: …`, else `… in entry 'a3' …`
             let numbered = said.split_once(", line ").and_then(|(_, r)| r.split_once(", "));
             let numbered = numbered.and_then(|(n, m)| Some((n.parse().ok()?, m.trim_start_matches("warning: "))));
             let keyed = || {
@@ -2108,11 +1899,8 @@ fn placed(program: &str, stem: &str, at: &Path, dir: &Path) -> (Vec<String>, boo
     (out, erred)
 }
 
-/// What a tool printed, and why it failed if it did.
 type Ran = (Vec<u8>, Option<String>);
 
-/// `program args` in `dir`, output kept and not shown, for tools that run side by side. A failure
-/// names its first error line, else the last line.
 fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Ran, String> {
     let out = Command::new(program)
         .args(args)
@@ -2132,7 +1920,6 @@ fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Ran, String> 
     let failure = (!out.status.success()).then(|| {
         let said = String::from_utf8_lossy(&text);
         let lines: Vec<&str> = said.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-        // bibtex marks each error `⟨what⟩---⟨where⟩`; `(There was 1 error message)` only counts them
         let marked = lines.iter().find(|l| program == "bibtex" && l.contains("---"));
         let error = || lines.iter().find(|l| l.to_lowercase().contains("error"));
         let why = marked.or_else(error).or(lines.last()).copied().unwrap_or("");
@@ -2141,57 +1928,35 @@ fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Ran, String> 
     Ok((text, failure))
 }
 
-/// A LaTeX preamble's format (mylatexformat) under the build's keep. No build waits for it: a stale
-/// one is dumped aside ([`Dump::aside`]), and passes read the preamble until the format is there and
-/// proven. A dump that fails, reports an error or breaks at `\begin{document}` is unusable.
 #[derive(Clone)]
 pub struct Dump {
-    /// The format file, without its extension.
     fmt: PathBuf,
-    /// The preamble's hash, the key's first line.
     head: String,
-    /// The preamble, for the proof.
     preamble: String,
     main: Option<PathBuf>,
     dir: PathBuf,
     file: String,
-    /// Where the formats of all projects are.
     root: PathBuf,
-    /// Dumped with shell escape, as the build's engine runs: a preamble's `\\write18` runs then.
     shell: bool,
-    /// The environment the dump runs in: latexmk's, where its rc sets `TEXINPUTS` (`ensure_path`).
     env: Vec<(String, String)>,
-    /// What a pass that reads the preamble itself leaves ([`Dump::proven`]), run once per dump.
     plain: std::cell::OnceCell<Option<Pass>>,
-    /// `compile.format_timeout`: seconds one TeX run of the dump may take, 0 none.
     timeout: u64,
 }
 
-/// How a build tells its aside dump `compile.format_timeout`.
 const TIMEOUT_VAR: &str = "SATEX_FORMAT_TIMEOUT";
-/// Starts of one preamble's dump that may crash before it counts as failing.
 const TRIES: u32 = 3;
 
-/// What a proof's pass left: its errors, and the characters and parameters as [`STATE`] lists them.
 type Pass = (Vec<String>, Vec<String>);
 
-/// `satex`'s first argument for [`Dump::aside`], then the directory, the main file, the job and the keep.
 pub const DUMP: &str = "--compile-dump";
-/// `satex`'s first argument for [`Dump::ask`], then as [`DUMP`]'s and the build's keep.
 pub const FORMAT: &str = "--compile-format";
-/// The engine's name beside `-fmt`. Without it web2c names the program after the format, as a whole
-/// path, and the recorder's first file (`out/⟨program⟩⟨pid⟩.fls`) cannot be opened.
+/// Without `-progname` web2c names the program after the format's whole path, and the recorder's file cannot be opened.
 const PROGNAME: &str = "-progname=pdflatex";
-/// What a pass's log says when it read a format of mylatexformat's.
 const READ_FORMAT: &str = "(mylatexformat)Info: start reading document";
 
 impl Dump {
-    /// The format of `source`'s preamble, or None if there is none to dump. It lives in `root`,
-    /// under a directory keyed by project and preamble: another never takes its place.
     fn of(source: &str, file: &str, job: &str, dir: &Path, root: &Path, shell: bool) -> Option<Dump> {
-        // A comment that names `\begin{document}` ends no preamble: what follows it counts for the key.
         let preamble = &source[..crate::engine::tex::uncommented_text(source).find("\\begin{document}")?];
-        // a `%&format` line picks a format of its own
         if source.starts_with("%&") {
             return None;
         }
@@ -2215,9 +1980,6 @@ impl Dump {
             plain: Default::default(),
             timeout: std::env::var(TIMEOUT_VAR).ok().and_then(|t| t.parse().ok()).unwrap_or(120),
         };
-        // Another project's format of this preamble whose files are as here (a copy of this project,
-        // the gui's build directory) serves as well: its key names the files in the project by
-        // their place in it.
         let suffix = format!("-{:016x}", bytes_hash(own.head.as_bytes()));
         let ready = |d: &Dump| d.fresh().is_some() && d.at("fmt").is_file();
         if ready(&own) {
@@ -2237,64 +1999,54 @@ impl Dump {
         self.at("key")
     }
 
-    /// The format's file of extension `ext`: appended, a job `a.b` keeps its dot.
     fn at(&self, ext: &str) -> PathBuf {
         PathBuf::from(format!("{}.{ext}", self.fmt.display()))
     }
 
-    /// A key line: the path as the recorder wrote it (relative for the project's own files, so a
-    /// copy elsewhere keeps the key) and its content hash in `dir`.
+    /// `path` stays as the recorder wrote it, relative in the project, so a copy of the project keeps the key.
     fn stamp(dir: &Path, path: &str) -> String {
         format!("{path}\t{:016x}\n", bytes_hash(&crate::util::read_whole(dir.join(path)).unwrap_or_default()))
     }
 
-    /// The key's lines after its head, if it is this preamble's and every file the dump read
-    /// (but the main one) is unchanged.
     fn fresh(&self) -> Option<String> {
         let stored = crate::util::read_to_string(self.key()).ok()?;
         let rest = stored.strip_prefix(&self.head)?;
         let same = |l: &str| {
-            // a note, not a file's line: those have a tab
             ((l.starts_with(UNUSABLE) || l.starts_with(CUT)) && !l.contains('\t'))
                 || Self::stamp(&self.dir, l.split('\t').next().unwrap_or_default()) == format!("{l}\n")
         };
         rest.lines().all(same).then(|| rest.to_string())
     }
 
-    /// Whether passes can read the format now: its key holds and no dump is writing it.
     fn usable(&self) -> bool {
         self.fresh().is_some_and(|rest| !rest.lines().any(|l| l.starts_with(UNUSABLE)))
             && self.at("fmt").is_file()
             && self.lock().is_some()
     }
 
-    /// The dump's lock, None while a dump holds it.
     fn lock(&self) -> Option<std::fs::File> {
         super::cache::background::try_lock(&self.at("dumping")).ok().flatten()
     }
 
-    /// The key, when it holds and its dump is done: a format, or a mark that there is none to use.
     fn done(&self) -> Option<String> {
         self.fresh().filter(|rest| self.at("fmt").is_file() || rest.contains(UNUSABLE))
     }
 
-    /// Why no pass may read the format, when the key says so.
     fn refused(&self) -> Option<String> {
         let rest = self.fresh()?;
         let why = rest.lines().find_map(|l| l.strip_prefix(UNUSABLE))?.trim_start_matches(':').trim();
         Some(if why.is_empty() { "the dump failed".into() } else { why.to_string() })
     }
 
-    /// The format as passes name it: a link in the keep. pdfTeX's recorder renames its file into the
-    /// output directory at the job's start, which fails across file systems (a disk cache, a tmpfs
-    /// project): the pass would leave no `.fls`.
+    /// pdfTeX's recorder renames its file into the output directory, which fails across file systems, so passes name the format
+    /// by a link in the keep.
     fn linked(&self, keep: &Path) -> PathBuf {
         let name = self.fmt.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let link = keep.join(format!("{name}.fmt"));
         #[cfg(unix)]
         {
             let target = self.at("fmt");
-            // passes only read it: a write through the link fails, and a new dump makes the file anew
+            // Passes only read the dump: a write through the link must fail.
             let mode = std::fs::metadata(&target).map(|m| m.permissions());
             if let Some(mut mode) = mode.ok().filter(|m| !m.readonly()) {
                 mode.set_readonly(true);
@@ -2315,8 +2067,6 @@ impl Dump {
         }
     }
 
-    /// The format's state for this build, short: used, unusable and why, or being dumped (a
-    /// stale one is dumped aside now).
     fn state(&self) -> String {
         if self.usable() {
             let _ = crate::util::write_atomic(&self.at("used"), b"");
@@ -2330,7 +2080,6 @@ impl Dump {
         if self.start() {
             return "building in background".into();
         }
-        // a dump holding its lock past its time hangs: stopped, and started again
         let (pid, since) = self.holder();
         let past = since.map(|t| t.elapsed().unwrap_or_default().as_secs());
         if self.timeout > 0 && past.is_some_and(|s| s > 4 * self.timeout) {
@@ -2340,7 +2089,6 @@ impl Dump {
                 unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
             }
             let _ = pid;
-            // the lock is free once the killed group has ended
             for _ in 0..40 {
                 if self.lock().is_some() {
                     break;
@@ -2357,7 +2105,6 @@ impl Dump {
         }
     }
 
-    /// The running dump's process (its group) and since when it runs, as it wrote them in its lock.
     fn holder(&self) -> (Option<u32>, Option<std::time::SystemTime>) {
         let text = crate::util::read_to_string(self.at("dumping")).unwrap_or_default();
         let mut words = text.split_whitespace().map(|w| w.parse::<u64>().ok());
@@ -2367,17 +2114,15 @@ impl Dump {
         (pid, since.or(mtime))
     }
 
-    /// Starts a detached dump of a stale format ([`Dump::aside`]) unless one runs. Returns whether it started one.
     fn start(&self) -> bool {
         let Some(lock) = self.lock() else { return false };
-        // whoever held it is gone, and its number may be another program's by now
+        // the holder is gone, and its pid may be another program's by now
         sign(&lock, "");
         if self.done().is_some() {
             return false;
         }
         drop(lock);
-        // no key until the dump is done: one that ends early is started again. One stopped from outside (a
-        // session's end, a shutdown) says nothing and is no fault of the preamble; one that crashed says why.
+        // A dump stopped from outside (session end, shutdown) is no fault of the preamble. One that crashed says why.
         let tries = crate::util::read_to_string(self.at("tries")).ok().and_then(|t| t.trim().parse::<u32>().ok());
         let crashed = std::fs::metadata(self.at("dump.err")).is_ok_and(|m| m.len() > 0);
         if crashed && tries.unwrap_or(0) >= TRIES {
@@ -2402,10 +2147,6 @@ impl Dump {
         true
     }
 
-    /// `satex --compile-dump DIR FILE JOB ROOT`: dumps and proves the format of `FILE`'s preamble,
-    /// then writes its key. One at a time per job. A preamble that does not dump whole dumps its
-    /// longest prefix that does (bisecting its lines, the first error's line first); passes read
-    /// the rest. The first failure's log stays beside the format.
     pub fn aside(dir: &Path, file: &str, job: &str, keep: &Path, shell: bool) {
         let Ok(source) = crate::util::read_whole(dir.join(file)) else { return };
         let Some(dump) = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, keep, shell) else { return };
@@ -2441,7 +2182,7 @@ impl Dump {
         if let Some(why) = &whole {
             let _ = crate::util::copy(dump.at("log"), dump.at("failed.log"));
             let lines = cuts(&dump.preamble);
-            // try the cut before the first error's line, else bisect: prefixes that dump are downward closed
+            // If a prefix dumps, every shorter one does, so bisect. The first error's line is tried first.
             let hint = dump.erred_at().and_then(|l| lines.iter().rposition(|&c| c as u64 <= l));
             let mut good = hint.filter(|&i| dump.attempt(Some(lines[i]), &run).is_none());
             if good.is_none() {
@@ -2454,7 +2195,6 @@ impl Dump {
                         Some(_) => hi = mid,
                     }
                 }
-                // the format on disk is the last attempt's
                 good = (lo >= 0)
                     .then_some(lo as usize)
                     .filter(|&i| last == Some(i as isize) || dump.attempt(Some(lines[i]), &run).is_none());
@@ -2478,8 +2218,6 @@ impl Dump {
         sign(&lock, "");
     }
 
-    /// Dumps the preamble, or its lines before `cut` (a copy ending in [`SKIP`]), and proves it.
-    /// None if usable, else the log's first error.
     fn attempt(&self, cut: Option<usize>, run: &dyn Fn(&str, &[&str]) -> bool) -> Option<String> {
         let _ = std::fs::remove_file(self.at("fmt"));
         let input = match cut {
@@ -2490,7 +2228,7 @@ impl Dump {
                 crate::util::write_atomic(&copy, text.as_bytes()).ok()?;
                 format!("\"{}\"", copy.display())
             }
-            // a name with a space is TeX's file name only quoted
+            // TeX takes a file name with a space only quoted.
             None if self.file.contains(' ') => format!("\"{}\"", self.file),
             None => crate::util::process::operand(&self.file).into_owned(),
         };
@@ -2517,26 +2255,20 @@ impl Dump {
         }
     }
 
-    /// The main file's line of the dump's first error, where it is in the main file.
     fn erred_at(&self) -> Option<u64> {
         let first = parse_log(&self.said(), &self.dir).into_iter().find(|l| l.error)?;
         (first.path?.canonicalize().ok() == self.main).then_some(first.line).flatten()
     }
 
-    /// Whether the format reads on into a document. mylatexformat replays the preamble's `\openout`
-    /// at `\begin{document}` and can break there (an `\openout` under `\if`, glossaries'
-    /// `\makeglossaries`), which a pass on the preamble does not. The proof: a draft pass with an
-    /// empty body on the format, in its own directory. The body lists what the preamble set
-    /// ([`STATE`]), which must match the preamble's own pass: a format that sets text differently
-    /// typesets another document.
+    /// mylatexformat replays the preamble's `\openout` at `\begin{document}`, which can break, so a draft pass on the format
+    /// must list the same [`STATE`] as one on the preamble.
     fn proven(&self, cut: bool, run: &dyn Fn(&str, &[&str]) -> bool) -> Result<(), String> {
         let at = self.at("proof");
         let probe = at.join(&self.file);
         let text = format!("{}\\begin{{document}}\n{STATE}\\end{{document}}\n", self.preamble);
         let job = self.fmt.file_name().map(|j| j.to_string_lossy().into_owned()).unwrap_or_default();
-        // a pass on the probe, with the format or without; None where the replay broke
         let pass = |format: bool| -> Option<Pass> {
-            // its own `.aux`, found before the build's: a pass may be writing that one
+            // The probe's own `.aux` is found before the build's, which a pass may be writing.
             let written = std::fs::create_dir_all(probe.parent().unwrap_or(&at)).is_ok()
                 && crate::util::write_atomic(&probe, text.as_bytes()).is_ok()
                 && crate::util::write_atomic(&at.join(format!("{job}.aux")), seed().as_ref()).is_ok();
@@ -2563,7 +2295,6 @@ impl Dump {
         let breaks = || "breaks at \\begin{document}".to_string();
         let (errors, state) = pass(true).ok_or_else(breaks)?;
         let plain = self.plain.get_or_init(|| pass(false)).as_ref().ok_or_else(breaks)?;
-        // a prefix's passes read the rest of the preamble: its errors are the plain pass's own
         if !errors.is_empty() && !(cut && errors.iter().all(|m| plain.0.contains(m))) {
             return Err(breaks());
         }
@@ -2573,8 +2304,6 @@ impl Dump {
         }
     }
 
-    /// `satex --compile-format DIR FILE JOB ROOT KEEP [shell]`: the engine's option that reads the
-    /// format, when a pass may now. A latexmk pass asks as it starts.
     pub fn ask(dir: &Path, file: &str, job: &str, root: &Path, keep: &Path, shell: bool) -> Option<String> {
         let source = crate::util::read_whole(dir.join(file)).ok()?;
         let dump = Dump::of(&String::from_utf8_lossy(&source), file, job, dir, root, shell)?;
@@ -2585,20 +2314,17 @@ impl Dump {
         })
     }
 
-    /// Marks the format unusable: a pass that read it broke where a pass on the preamble does not.
     fn refuse(&self) {
         let key = crate::util::read_to_string(self.key()).unwrap_or_default();
         let _ = crate::util::write_atomic(&self.key(), format!("{key}{UNUSABLE}: broke a pass\n").as_bytes());
     }
 
-    /// The dump's log: what the preamble said while the format was dumped.
     fn said(&self) -> String {
         crate::util::read_to_string(self.at("log")).unwrap_or_default()
     }
 }
 
-/// Removes all but the `most` formats used last under `root`, and all but the two last of each
-/// project: never `current`, one being dumped, or one used in the last minutes (a build reading it).
+/// Never removes `current`, a format being dumped or one used in the last minutes, which a build may be reading.
 fn prune(root: &Path, most: usize, current: Option<&Path>) {
     const RECENT: std::time::Duration = std::time::Duration::from_secs(300);
     let Ok(entries) = std::fs::read_dir(root) else { return };
@@ -2609,7 +2335,6 @@ fn prune(root: &Path, most: usize, current: Option<&Path>) {
         let meta = file.and_then(|f| f.metadata().ok()).or_else(|| std::fs::metadata(d).ok());
         meta.and_then(|m| m.modified().ok()).unwrap_or(std::time::UNIX_EPOCH)
     };
-    // `PROJECT-PREAMBLE` directories, newest first
     let mut all: Vec<(std::time::SystemTime, PathBuf)> = entries
         .flatten()
         .map(|e| e.path())
@@ -2641,13 +2366,10 @@ fn prune(root: &Path, most: usize, current: Option<&Path>) {
     }
 }
 
-/// The key's line of a format no pass may read.
 const UNUSABLE: &str = "unusable";
-/// The key's line of a format of a prefix of the preamble: where the passes read on, and why.
 const CUT: &str = "cut";
-/// A prefix's copy ends in this skip of `LINES` lines: the format's job reads that many lines as
-/// plain characters (no brace or `%` joins two lines), then continues as TeX does, where
-/// mylatexformat would look for an `\endofdump` the main file lacks.
+/// The format's job reads the skipped lines as plain characters (no brace or `%` joins two), where mylatexformat would look
+/// for an `\endofdump` the main file lacks.
 const SKIP: &str = r"\edef\SATEXat{\the\catcode`\@}\catcode`\@=11 %
 \begingroup\catcode`\^^M=13 %
 \gdef\MYLATEX@scanpreamble{\begingroup\count@=0 %
@@ -2661,13 +2383,10 @@ const SKIP: &str = r"\edef\SATEXat{\the\catcode`\@}\catcode`\@=11 %
 \endofdump
 ";
 
-/// How formats are made: another way makes old ones, and what was built from them, stale. The
-/// engine is part of it: a format is one executable's image, and another (another TeX Live in
-/// `PATH`, an in-place update) stops on it before it opens a log.
+/// The engine is part of it: a format is one executable's image, and another binary stops on it before it opens a log.
 fn format_way() -> u64 {
     let engine = crate::project::paths::which("pdftex").ok().and_then(|p| p.canonicalize().ok());
     let engine = engine.map(|p| format!("{} {}", p.display(), file_stamp(&p))).unwrap_or_default();
-    // another installation's `bin` is another engine
     let engine = lock(&PATHS)
         .iter()
         .filter(|(k, _)| *k == "PATH")
@@ -2677,13 +2396,11 @@ fn format_way() -> u64 {
     bytes_hash([CARRY, SKIP, STATE, &engine].concat().as_bytes())
 }
 
-/// A file's size and time, empty for one that is not there.
 pub(super) fn file_stamp(path: &Path) -> String {
     std::fs::metadata(path).map(|m| format!("{} {:?}", m.len(), m.modified().ok())).unwrap_or_default()
 }
 
-/// Read between mylatexformat and the preamble, so that the dump keeps what the preamble left: `@` is a letter again,
-/// no sample text preloads fonts, and the page is held without the `\vfill` TeX would end it with.
+/// Keeps in the dump what the preamble left: `@` is a letter again and the page is held without TeX's `\vfill`.
 const CARRY: &str = r"\makeatletter
 \let\MYLATEX@fontpreloading\relax
 \let\SATEX@endofdump\endofdump
@@ -2699,8 +2416,7 @@ const CARRY: &str = r"\makeatletter
 \expandafter\input\endinput%
 ";
 
-/// Lists into the log how each character reads, the registers, the parameters text is set
-/// with and the next color stack (pdfTeX dumps none: a package that makes one cannot be dumped).
+/// pdfTeX dumps no color stack, so a package that makes one cannot be dumped.
 const STATE: &str = r"{\edef\SATEXdepth{\the\prevdepth}\count255=0 \loop\immediate\write-1{satex state \the\count255:
 \the\catcode\count255 \space\the\lccode\count255 \space\the\uccode\count255 \space\the\mathcode\count255 \space\the\sfcode\count255}%
 \ifnum\count255<255 \advance\count255 by 1 \repeat
@@ -2712,8 +2428,6 @@ const STATE: &str = r"{\edef\SATEXdepth{\the\prevdepth}\count255=0 \loop\immedia
 \SATEXdepth,\ifdefined\pdfcolorstackinit\the\numexpr\pdfcolorstackinit page direct{}\relax\fi}}
 ";
 
-/// The lines (from 1) of a preamble a prefix may end before: after the `\documentclass` line,
-/// outside braces, environments and `\makeatletter`, as `%` comments and `\{` leave them.
 fn cuts(preamble: &str) -> Vec<usize> {
     let (mut depth, mut out, mut class) = (0i64, Vec::new(), false);
     for (i, line) in preamble.split('\n').enumerate() {
@@ -2745,14 +2459,11 @@ fn cuts(preamble: &str) -> Vec<usize> {
     }
     out
 }
-/// What a log names when the format's replay of the preamble broke.
 const BROKEN: &str = "\\MYLATEX@";
 
-/// SyncTeX uncompressed: pdfTeX's gzip costs a quarter of a long pass (1000 pages: 2.8 s without,
-/// 3.8 s with). [`follow`] compresses on another core.
+/// pdfTeX's gzip costs a quarter of a long pass. [`follow`] compresses on another core.
 const SYNCTEX: &str = "-synctex=-1";
 
-/// `text` with every `from` replaced by `to`.
 fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(text.len());
     let mut rest = text;
@@ -2765,9 +2476,7 @@ fn replaced(text: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     out
 }
 
-/// SyncTeX lines with the input `from` renamed `to`, as the engine would have written them. An
-/// `Input:` line gets the name. Each `!⟨bytes⟩` record counts the bytes since the record before;
-/// it loses the bytes taken out (`less`, kept across calls, and a record that got shorter counts for the next).
+/// An `!⟨bytes⟩` record counts the bytes since the record before, so renaming must take out what it removed.
 fn renamed(lines: &[u8], from: &[u8], to: &[u8], less: &mut i64) -> Vec<u8> {
     let mut out = Vec::with_capacity(lines.len());
     for line in lines.split_inclusive(|&b| b == b'\n') {
@@ -2790,14 +2499,12 @@ fn renamed(lines: &[u8], from: &[u8], to: &[u8], less: &mut i64) -> Vec<u8> {
     out
 }
 
-/// The compression of the SyncTeX data the next pass in `at` writes, running beside that pass.
 struct Followed {
     done: std::sync::Arc<std::sync::atomic::AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl Followed {
-    /// The pass ended: the rest is compressed and `job.synctex.gz` is in place.
     fn finish(mut self) {
         self.done.store(true, std::sync::atomic::Ordering::SeqCst);
         if let Some(thread) = self.thread.take() {
@@ -2806,17 +2513,11 @@ impl Followed {
     }
 }
 
-/// Follows the SyncTeX file the pass writes (`job.synctex(busy)`, renamed to `job.synctex` at its
-/// end) and feeds it to `gzip`: `job.synctex.gz` is whole when the pass is. Without gzip the
-/// uncompressed file stays, which viewers read too. A pass ending without SyncTeX data leaves the
-/// files as they were. `named`: an input's name the data may hold, and the name to put in its place
-/// (a warm engine's pipe).
 fn follow(at: &Path, job: &str, keep: &Path, named: Option<(String, String)>) -> Followed {
     use std::io::{Read, Write};
     use std::sync::atomic::Ordering;
     let name = |ext: &str| at.join(format!("{job}.{ext}"));
     let (busy, plain, gz) = (name("synctex(busy)"), name("synctex"), name("synctex.gz"));
-    // made in the state folder: a name beside the document may be the project's
     let packed = keep.join(format!("{job}.synctex.gz"));
     let _ = (std::fs::remove_file(&busy), std::fs::remove_file(&plain));
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2835,16 +2536,14 @@ fn follow(at: &Path, job: &str, keep: &Path, named: Option<(String, String)>) ->
         let Ok((next, out)) = crate::util::fresh_beside(&packed) else { return };
         let gzip = Command::new("gzip").arg("-c").stdin(std::process::Stdio::piped()).stdout(out).spawn();
         let Ok(mut gzip) = gzip else {
-            // the uncompressed data is the pass's: no older compressed file beside it
             let _ = (std::fs::remove_file(&next), std::fs::remove_file(&gz));
             return;
         };
         let mut pipe = gzip.stdin.take();
         let mut chunk = vec![0; 1 << 16];
         let mut whole = true;
-        // whole lines only: a name to replace is never cut in two
+        // Sends whole lines only, so a name to replace is never cut in two.
         let mut lines: Vec<u8> = Vec::new();
-        // bytes the renaming took out since the data's last `!` record
         let mut less = 0i64;
         let mut send = |bytes: &[u8]| match &named {
             Some((from, to)) => {
@@ -2873,7 +2572,6 @@ fn follow(at: &Path, job: &str, keep: &Path, named: Option<(String, String)>) ->
         whole &= send(&lines);
         drop(pipe.take());
         whole &= gzip.wait().is_ok_and(|s| s.success());
-        // an aborted pass removes its data: what was read of it is no file
         match whole && plain.is_file() {
             true => {
                 let _ = (std::fs::rename(&next, &gz), std::fs::remove_file(&plain));
@@ -2886,7 +2584,6 @@ fn follow(at: &Path, job: &str, keep: &Path, named: Option<(String, String)>) ->
     Followed { done, thread: Some(thread) }
 }
 
-/// Opens `pdf` in `viewer` (`auto`/`none`: the system's opener), detached.
 fn open_viewer(viewer: &str, pdf: &Path) {
     let program = match viewer {
         "auto" | "none" | "" if cfg!(target_os = "macos") => "open",
@@ -2907,9 +2604,7 @@ fn open_viewer(viewer: &str, pdf: &Path) {
     }
 }
 
-/// Holds `keep/job.lock` while the returned file lives: builds of one job in one output directory
-/// run in turn, as two engines writing one `.aux` would break each other. The lock dies with the
-/// process, so a killed build leaves none.
+/// two engines writing one `.aux` would break each other. The lock dies with the process
 fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
     std::fs::create_dir_all(keep).map_err(|e| format!("cannot create {}: {e}", keep.display()))?;
     let path = keep.join(format!("{job}.lock"));
@@ -2921,18 +2616,15 @@ fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
     Ok(file)
 }
 
-/// `text` as all that the lock file `held` holds: who has it.
 fn sign(mut held: &std::fs::File, text: &str) {
     use std::io::{Seek, Write};
     let _ = held.set_len(0).and_then(|()| held.rewind()).and_then(|()| held.write_all(text.as_bytes()));
 }
 
-/// Whether the board shows a run itself: the run's own lines stay off stderr.
 fn quiet_here(board: &Board) -> bool {
     board.tty && (QUIET.get() || super::board::screen())
 }
 
-/// Says the command of a pass, unless the board is the full screen. Returns whether it is quiet.
 fn say_command(board: &Board, program: &str, args: &[&str], file: &str) -> bool {
     let quiet = quiet_here(board);
     if !quiet {
@@ -2941,9 +2633,6 @@ fn say_command(board: &Board, program: &str, args: &[&str], file: &str) -> bool 
     quiet
 }
 
-/// One run of `program` on `file` in `dir`, its output feeding the board's progress. Output goes on
-/// to stderr off a terminal and, on one, for the systems without a line per step (arara, make):
-/// satex's own build, latexmk and the full screen hide it.
 fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::process::ExitStatus, String> {
     let board = Board::new();
     let quiet = say_command(&board, program, args, file);
@@ -2954,7 +2643,6 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
         .envs(engine_env())
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
-        // hidden, latexmk's notes still say its steps and what it failed on
         .stderr(match quiet && program != "latexmk" {
             true => std::process::Stdio::null(),
             false => std::process::Stdio::piped(),
@@ -2988,8 +2676,7 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
     }
     let status = child.wait().map_err(|e| format!("cannot run {program}: {e}"));
     super::board::ENGINE.store(0, std::sync::atomic::Ordering::SeqCst);
-    // what it said last is still read, but never waited for: an engine snapshot waiting for the next build holds the
-    // pipe open for hours
+    // never wait for the end: a waiting engine snapshot holds the pipe open for hours
     let ended = std::time::Instant::now();
     while errors.as_ref().is_some_and(|e| !e.is_finished()) && ended.elapsed().as_millis() < 100 {
         std::thread::sleep(std::time::Duration::from_millis(2));
@@ -2997,11 +2684,9 @@ fn build(program: &str, args: &[&str], file: &str, dir: &Path) -> Result<std::pr
     status
 }
 
-/// The `context` found on the `PATH`, resolved through its links to the distribution's own folder:
-/// LuaMetaTeX looks for its files beside the path it was called by, and does not follow a link there.
+/// LuaMetaTeX looks for its files beside the path it was called by and follows no link there.
 pub fn at_home(found: Option<PathBuf>) -> String {
     let mut path = found.unwrap_or_else(|| "context".into());
-    // the last link names the engine (`context -> luametatex`), which then runs without `context`
     while let Some(to) = std::fs::read_link(&path).ok().map(|to| path.with_file_name(to))
         && to.file_name() == path.file_name()
     {
@@ -3010,7 +2695,6 @@ pub fn at_home(found: Option<PathBuf>) -> String {
     path.display().to_string()
 }
 
-/// Appends to `message` what follows the first `)` of each next line `keep` takes.
 fn continued(lines: &mut std::iter::Peekable<std::str::Lines>, message: &mut String, keep: impl Fn(&str) -> bool) {
     while let Some(next) = lines.next_if(|l| keep(l)) {
         message.push(' ');
@@ -3018,22 +2702,18 @@ fn continued(lines: &mut std::iter::Peekable<std::str::Lines>, message: &mut Str
     }
 }
 
-/// A log's errors (`file:line: message`) and LaTeX, class and package warnings, each with the
-/// innermost `(file` TeX was reading.
 fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
     let mut out = Vec::new();
     let mut files: Vec<PathBuf> = Vec::new();
     let mut lines = log.lines().peekable();
     let mut missing = false;
     while let Some(line) = lines.next() {
-        // ConTeXt of TeX Live 2025 says what is wrong above the place: `! Undefined control sequence`
         let above = line
             .strip_prefix("! ")
             .filter(|_| lines.peek().and_then(|l| context_error(l)).is_some_and(|(.., message)| message.is_empty()));
         let line = if above.is_some() { lines.next().unwrap_or(line) } else { line };
         if let Some((path, number, message)) = context_error(line) {
             let message = above.unwrap_or(message);
-            // Lua's reason stands below
             let mut below = std::iter::once(message).chain(lines.by_ref());
             let reason = below.find(|l| !l.trim().is_empty()).unwrap_or_default();
             let col = context_stop(lines.clone().take(CONTEXT_LINES), number);
@@ -3049,7 +2729,6 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
             && let Some(end) = lines.clone().take_while(|l| !l.is_empty()).position(|l| l.starts_with(LUA_ENDS))
         {
             let below: Vec<&str> = lines.by_ref().take(end + 1).collect();
-            // a Lua file's own line, else the line TeX read the code in
             let (path, line) = match chunk.ends_with(".lua") {
                 true => (Some(dir.join(chunk)), Some(number)),
                 false => (files.last().cloned(), below.iter().find_map(|l| context_line(l))),
@@ -3059,13 +2738,11 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
             continue;
         }
         if let Some((path, number, message)) = file_line_error(line) {
-            // a tool's warning at its place ([`placed`])
             let (error, message) = match message.strip_prefix("Warning--") {
                 Some(m) => (false, m),
                 None => (true, message),
             };
             let mut message = message.to_string();
-            // A package error goes on in lines that start with `(package)`.
             continued(&mut lines, &mut message, |l| l.starts_with('(') && l.contains(')'));
             let col = lines.clone().take(8).find_map(|l| stopped_at(l, number));
             if message.starts_with("Undefined control sequence")
@@ -3081,7 +2758,6 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
         {
             let mut message = line[at..].to_string();
             continued(&mut lines, &mut message, |l| l.starts_with('(') || l.starts_with("  "));
-            // The end-of-run summaries repeat what was said where it arose.
             if message.starts_with("LaTeX Warning: There were") || message.contains("Label(s) may have changed") {
                 continue;
             }
@@ -3104,7 +2780,6 @@ fn parse_log(log: &str, dir: &Path) -> Vec<Logged> {
             });
             continue;
         }
-        // `Overfull \hbox (12.3pt too wide) in paragraph at lines 4--7`: by how much, where it begins
         if line.starts_with("Overfull \\") || line.starts_with("Underfull \\") {
             let number = ["at lines ", "at line "]
                 .iter()
@@ -3139,7 +2814,6 @@ fn fold_stop(logged: Vec<Logged>) -> Vec<Logged> {
             let Some(mut stop) = out.pop() else { continue };
             let file = |m: &str| m.contains("not found") || m.contains("can't find file");
             match out.iter_mut().rfind(|l| l.error).filter(|s| asked && file(&s.message)) {
-                // the missing file is where TeX asked for it
                 Some(missing) if missing.line.is_none() => {
                     (missing.path, missing.line, missing.col) = (stop.path, stop.line, stop.col);
                 }
@@ -3156,8 +2830,6 @@ fn fold_stop(logged: Vec<Logged>) -> Vec<Logged> {
     out
 }
 
-/// Without the warnings about a missing file that an error of the same file tells again: graphics warns that an image
-/// is not found, then raises the error.
 fn said_once(mut logged: Vec<Logged>) -> Vec<Logged> {
     let raised = logged.iter().filter(|l| l.error).filter_map(|l| missing_file(&l.message));
     let raised: Vec<String> = raised.map(str::to_string).collect();
@@ -3165,42 +2837,33 @@ fn said_once(mut logged: Vec<Logged>) -> Vec<Logged> {
     logged
 }
 
-/// The key a message quotes: `` `knuth84' ``.
 fn quoted(message: &str) -> Option<&str> {
     message.split_once('`').and_then(|(_, rest)| rest.split_once('\'')).map(|(key, _)| key)
 }
 
-/// The file a message says TeX did not find.
 fn missing_file(message: &str) -> Option<&str> {
     quoted(message).filter(|_| code_of(message) == Some(Code::UnresolvedFile))
 }
 
-/// How LuaTeX closes every error of Lua code, below its reason, the traceback and the text read.
 const LUA_ENDS: &str = "The lua interpreter ran into a problem";
 
-/// `[\directlua]:1: attempt to call a nil value` or `./tools.lua:3: …`: the chunk, its line and the reason.
 fn lua_error(line: &str) -> Option<(&str, u64, &str)> {
     let (head, message) = line.split_once(": ")?;
     let (chunk, number) = head.rsplit_once(':')?;
     Some((chunk, number.parse().ok()?, message))
 }
 
-/// The line of `l.12 \foo`, the text TeX stopped in.
 fn context_line(context: &str) -> Option<u64> {
     context.strip_prefix("l.")?.split_once(' ')?.0.parse().ok()
 }
 
-/// Whether a log names an error.
 #[cfg(target_os = "linux")]
 pub(super) fn has_error(log: &str, dir: &Path) -> bool {
     parse_log(log, dir).iter().any(|l| l.error)
 }
 
-/// How far below its message ConTeXt shows the text an error stopped in.
 const CONTEXT_LINES: usize = 40;
 
-/// ConTeXt's `tex error > tex error on line 3 in file ./main.tex: Undefined control sequence`, and
-/// `lua error > …`, whose message follows on the next line.
 fn context_error(line: &str) -> Option<(&str, u64, &str)> {
     let (_, said) = line.split_once(" error ")?;
     let (_, said) = said.split_once("> ")?;
@@ -3210,8 +2873,6 @@ fn context_error(line: &str) -> Option<(&str, u64, &str)> {
     (kind.chars().all(|c| c.is_ascii_alphabetic())).then_some((path, number.parse().ok()?, message.trim()))
 }
 
-/// What ConTeXt says without a line: a missing module, MetaPost's error, and the references listed
-/// as `missing`. Returns whether it is an error, and the message.
 fn context_unplaced(line: &str, missing: &mut bool) -> Option<(bool, String)> {
     let (kind, said) = line.split_once("> ")?;
     let said = said.trim();
@@ -3233,8 +2894,6 @@ fn context_unplaced(line: &str, missing: &mut bool) -> Option<(bool, String)> {
     }
 }
 
-/// The column ConTeXt stopped at: below `<line 3.2>` (file level 3, line 2) stands the text read
-/// without its indentation, and `2 >>  …` is the whole source line.
 fn context_stop<'a>(mut lines: impl Iterator<Item = &'a str>, number: u64) -> Option<u64> {
     lines.by_ref().find(|l| l.starts_with("<line ") && l.trim_end().ends_with(&format!(".{number}>")))?;
     let read = lines.next()?.trim_start();
@@ -3245,12 +2904,10 @@ fn context_stop<'a>(mut lines: impl Iterator<Item = &'a str>, number: u64) -> Op
     (!cut).then(|| stopped_after(&format!("{}{read}", " ".repeat(indent))))
 }
 
-/// `./chapter.tex:12: Undefined control sequence.`
 fn file_line_error(line: &str) -> Option<(&str, u64, &str)> {
     let (head, message) = line.split_once(": ")?;
     let (path, number) = head.rsplit_once(':')?;
     let number = number.parse().ok()?;
-    // a file name without a folder has an ending and no blank: `Package foo v1.2:3:` is a message
     let bare = Path::new(path).extension().is_some() && !path.contains(' ');
     (bare || path.contains('/')).then_some((path, number, message))
 }
@@ -3265,7 +2922,6 @@ fn undefined_in_body(context: &str) -> Option<String> {
     Some(format!("Undefined control sequence `{name}' in the body of `{call}`."))
 }
 
-/// The files a log line opens with `(path` and closes with `)`.
 fn track_files(line: &str, dir: &Path, files: &mut Vec<PathBuf>) {
     let mut rest = line;
     while let Some(i) = rest.find(['(', ')']) {
@@ -3288,7 +2944,6 @@ fn stopped_at(context: &str, line: u64) -> Option<u64> {
     (!read.starts_with("...")).then(|| stopped_after(read))
 }
 
-/// The column of the last token of `read`.
 fn stopped_after(read: &str) -> u64 {
     let n = read.chars().count();
     let word = read.chars().rev().take_while(|c| c.is_ascii_alphabetic() || *c == '@').count();
@@ -3296,17 +2951,12 @@ fn stopped_after(read: &str) -> u64 {
     (if control { n - word } else { n.max(1) }) as u64
 }
 
-/// A message without its numbers: the same message of another build, whose lines and pages moved.
 fn worded(message: &str) -> String {
     message.chars().filter(|c| !c.is_ascii_digit()).collect()
 }
 
-/// What follows an explanation taken from the analysis of an earlier text.
 const EARLIER: &str = " (said by the analysis of an earlier text)";
 
-/// The record for one logged message: satex's finding there, else what the last analysis said of
-/// the same message in that file (`earlier`, marked), else the rule's summary, else what TeX means
-/// by it ([`SAID`]). Also returns the index of the explaining finding.
 fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path) -> (Record, Option<usize>) {
     let path = logged.path.clone().filter(|p| p.is_file()).unwrap_or_else(|| main.to_path_buf());
     let same = |p: &str| Path::new(p).canonicalize().ok() == path.canonicalize().ok();
@@ -3315,8 +2965,7 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
     // the same rule, and the key the message quotes (`` `knuth84' ``). Only a rule's message quotes a key:
     // a tool's own quotes are its punctuation (BibTeX's `` `,' ``).
     let key = code.and(quoted(&logged.message));
-    // A message with no line (a file a dumped preamble looked for) is placed by its key alone. So is a missing
-    // file: TeX logs where it looked, the finding is where the document asks for it.
+    // TeX logs where it looked for a missing file, the finding stands where the document asks for it.
     let missing = missing_file(&logged.message).is_some();
     let here = |r: &&Record| r.get("path").and_then(|p| p.as_str()).is_some_and(same);
     let near = |r: &&Record| {
@@ -3329,17 +2978,14 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
     };
     let about = |r: &&Record| {
         let text = r.get("message").and_then(|m| m.as_str()).unwrap_or_default();
-        // a finding names a package without its file's extension
         let named = |k: &str| {
             text.contains(k)
                 || missing && k.rsplit_once('.').is_some_and(|(stem, _)| text.contains(&format!("`{stem}`")))
         };
-        // a missing image has a rule of its own
         let rule = r.get("code").and_then(|c| c.as_str());
         (code.is_none_or(|c| rule == Some(c.as_str())) || missing && rule == Some(Code::MissingGraphic.as_str()))
             && key.is_none_or(named)
     };
-    // TeX gives no place at a file's end: the finding that says TeX's own words has it
     let quoted = |r: &Record| {
         let said = logged.message.trim_end_matches('.');
         logged.line.is_none()
@@ -3349,7 +2995,6 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
     let by = findings.iter().position(|r| near(&r) && about(&r)).or_else(|| findings.iter().position(quoted));
     let finding = by.map(|i| &findings[i]);
     let by_rule = || {
-        // only a package or a class is installed
         let installed = |k: &str| k.is_load_file();
         if missing && !key.is_some_and(installed) {
             return Some("no folder TeX searches holds a file of this name: correct the name or add the file".into());
@@ -3357,7 +3002,6 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
         let rule = code.and_then(|c| crate::linter::all().find(|r| c == r.code)).map(|r| r.summary.to_string());
         rule.or_else(|| SAID.iter().find(|(text, _)| logged.message.contains(text)).map(|(_, why)| why.to_string()))
     };
-    // the same message in the same file: only its numbers may differ
     let before = || {
         let text = |r: &Record, key: &str| r.get(key).and_then(|m| m.as_str()).map(str::to_string);
         let again = |r: &&Record| {
@@ -3366,7 +3010,6 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
         };
         let fix = earlier.iter().find(again).and_then(|r| text(r, "fix"))?;
         let fix = fix.strip_suffix(EARLIER).unwrap_or(&fix).to_string();
-        // a rule's summary is no finding: it is said without the mark
         (Some(&fix) != by_rule().as_ref()).then(|| format!("{fix}{EARLIER}"))
     };
     let why = match finding {
@@ -3379,7 +3022,6 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
     };
     let code = finding.filter(|_| missing).and_then(|f| f.get("code")?.as_str()).or(code.map(Code::as_str));
     let code = code.unwrap_or(if logged.error { Code::TexError } else { Code::TexWarning }.as_str());
-    // an error stands where its cause is, which TeX may only pass later
     let found = finding.and_then(|f| f.get("line")?.as_u64());
     let line = if logged.error { found.or(logged.line) } else { logged.line.or(found) };
     let mut r = record(&path, line, logged.error, code, logged.message.clone(), why);
@@ -3389,7 +3031,6 @@ fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path
     (r, by)
 }
 
-/// What TeX and LaTeX mean by the messages no lint rule is about, in plain words.
 const SAID: [(&str, &str); 11] = [
     (
         "Underfull \\hbox",
@@ -3419,7 +3060,6 @@ const SAID: [(&str, &str); 11] = [
     ("Empty bibliography", "the bibliography has no entry: nothing was cited, or BibTeX or Biber did not run"),
 ];
 
-/// The lint rule a TeX or LaTeX message is.
 fn code_of(message: &str) -> Option<Code> {
     const NAMED: [(&str, Code); 8] = [
         ("Overfull \\hbox (", Code::OverfullLine),
@@ -3431,7 +3071,6 @@ fn code_of(message: &str) -> Option<Code> {
         ("Reference `", Code::UndefinedReference),
         ("Missing number", Code::MissingNumber),
     ];
-    // a box packed to a width (`detected at line`) is another rule than a paragraph's line
     if message.starts_with("Overfull \\hbox") && message.contains("detected at line") {
         return Some(Code::OverfullBox);
     }
@@ -3456,7 +3095,6 @@ fn record(path: &Path, line: Option<u64>, error: bool, code: &str, message: Stri
 
 #[cfg(test)]
 mod tests {
-    /// A file of any ending is named by the log; a version in a message is no file.
     #[test]
     fn a_log_line_names_a_file_of_any_ending() {
         let path = |line| super::file_line_error(line).map(|(path, ..)| path);
@@ -3465,7 +3103,6 @@ mod tests {
         assert_eq!(path("Package foo v1.2:3: text"), None);
     }
 
-    /// A build that runs again says why: the minute a document may read, else the first changed file.
     #[cfg(unix)]
     #[test]
     fn a_build_run_again_says_what_parted_it() {
@@ -3482,7 +3119,6 @@ mod tests {
         assert!(why.starts_with(&read.display().to_string()), "{why}");
     }
 
-    /// The options of a resource are a key list: `src` in any place, braced or not, else the resource's name.
     #[test]
     fn bib2gls_databases_of_a_resource_line() {
         let aux = "\\providecommand*{\\glsxtr@resource}[2]{}\n\
@@ -3496,7 +3132,6 @@ mod tests {
 
     use super::*;
 
-    /// Bug: three dumps killed with their session made the format "unusable", pointing at an empty file.
     #[test]
     fn only_a_dump_that_crashed_stops_being_started() {
         let dir = crate::util::TestDir::new("dump-tries");
@@ -3512,8 +3147,6 @@ mod tests {
         assert!(dump.refused().is_some_and(|why| why.contains("crashed")));
     }
 
-    /// The number in a lock that nobody holds is of a process long gone, and by now maybe of another program: it is
-    /// dropped, never signalled. Pins a hung dump's number that outlived its dump.
     #[cfg(unix)]
     #[test]
     fn a_lock_nobody_holds_names_no_process() {
@@ -3525,7 +3158,6 @@ mod tests {
         std::os::unix::process::CommandExt::process_group(&mut other, 0);
         let mut other = other.arg("60").spawn().unwrap();
         std::fs::write(dump.at("dumping"), format!("{} 1", other.id())).unwrap();
-        // no dump starts: this one crashed too often
         std::fs::write(dump.at("tries"), TRIES.to_string()).unwrap();
         std::fs::write(dump.at("dump.err"), "thread main panicked").unwrap();
         dump.state();
@@ -3548,8 +3180,6 @@ mod tests {
         assert!(old.1.ends_with("\\def\\v{old}\n"), "{}", old.1);
     }
 
-    /// A Lua error has no `!` in the log: its reason stands above, TeX's line below. Pins a LuaLaTeX
-    /// build that "failed without a TeX error", and a traceback read as errors of its own.
     #[test]
     fn a_lua_error_is_one_error_at_the_line_tex_read() {
         let end = "The lua interpreter ran into a problem, so the\nremainder of this lua chunk will be ignored.\n";
@@ -3587,8 +3217,6 @@ mod tests {
         assert_eq!(code_of(&got[1].message), Some(Code::UndefinedReference));
     }
 
-    /// An undefined name met in a macro's body stands only in TeX's first context line, `\\mymac ->\\frobnicate`.
-    /// The message names it, or the author searches the body. Bug pinned: the error at `\\mymac` named nothing.
     #[test]
     fn an_undefined_name_in_a_body_is_named() {
         let log = "./e.tex:4: Undefined control sequence.\n\\mymac ->\\frobnicate \n                     {x}\nl.4 Text \\mymac\n\n";
@@ -3598,8 +3226,6 @@ mod tests {
         assert_eq!(code_of(&got[0].message), Some(Code::UndefinedControlSequence));
     }
 
-    /// The column of TeX's context line is where it stopped: the control sequence's start, never a
-    /// fixed 1 (J22: compile said 2:1, lint 2:34).
     #[test]
     fn an_error_is_at_the_column_tex_stopped() {
         let log = "./c.tex:2: Undefined control sequence.\nl.2 Hello world, see \\cite{k}. \\undefinedmacro\n\n";
@@ -3609,8 +3235,6 @@ mod tests {
         assert_eq!(stopped_at("l.7 ...long \\x", 7), None);
     }
 
-    /// One mistake is one finding. Pins ConTeXt of TeX Live 2025, whose message stands on the line
-    /// above its place: it was an error without a line, and the place one without a message.
     #[test]
     fn a_context_error_said_above_its_place_is_one() {
         let log = "! Undefined control sequence\ntex error       > tex error on line 3 in file ./a.tex: \n\n<line 3.3> \n    \\no\n\n1     \\starttext\n3 >>  \\no\n";
@@ -3619,8 +3243,6 @@ mod tests {
         assert_eq!(said, [(Some(3), Some(1), "Undefined control sequence")]);
     }
 
-    /// ConTeXt words errors its own way, and Lua's reason stands a line below (LuaMetaTeX logs, TeX
-    /// Live 2026). Pins: a failed ConTeXt build had no error with a place.
     #[test]
     fn a_context_error_is_where_context_stopped() {
         let log = "tex error       > tex error on line 2 in file ./mid.tex: Undefined control sequence\n<line 3.2> \n    \
@@ -3636,8 +3258,6 @@ mod tests {
         assert!(got[0].message.contains("attempt to index a nil value"), "{got:?}");
     }
 
-    /// ConTeXt ends with success though a module or reference is missing, and gives MetaPost's error
-    /// no line. Pins: a build missing its module was said to have no problem.
     #[test]
     fn what_context_says_without_a_line_is_said() {
         let log = "modules         > 'nosuch' is not found\nmetafun         > log > error: Improper 'addto'\n\
@@ -3655,9 +3275,6 @@ mod tests {
         );
     }
 
-    /// Pins `satex compile` saying only "bibtex failed (exit 2): (Error may have been on previous line)" at main.tex,
-    /// and biber's errors at a line of its temporary copy, or none. The `.blg`s are those BibTeX 0.99e and biber 2.21
-    /// wrote; warnings stay warnings.
     #[test]
     fn bibliography_tools_are_heard_at_the_database_line() {
         let dir = crate::util::TestDir::new("blg");
@@ -3704,10 +3321,8 @@ mod tests {
         );
     }
 
-    /// `context` is often a link into TeX Live, itself linking to the engine. Called by the first,
-    /// ConTeXt finds no files; called as the engine, it is no `context`.
     #[test]
-    #[cfg(unix)] // the test builds its tree with symlinks
+    #[cfg(unix)]
     fn context_is_called_in_its_own_folder() {
         let dir = crate::util::TestDir::new("at-home");
         std::fs::create_dir_all(dir.join("live")).unwrap();
@@ -3729,10 +3344,6 @@ mod tests {
         assert!(got[0].message.contains("12.3pt too wide"), "{got:?}");
     }
 
-    /// SyncTeX counts, in each `!` record, the bytes since the record before. A warm engine writes
-    /// the pipe's name; swapping in the main file's name shortens it, and the next record must count
-    /// that difference less. A record that loses a digit passes one byte on. Pins: counts viewers
-    /// read stay right.
     #[test]
     fn synctex_data_renamed_counts_as_if_written_so() {
         let data = |name: &str, counts: [usize; 3]| {
@@ -3741,12 +3352,10 @@ mod tests {
                 counts[0], counts[1], counts[2]
             )
         };
-        // the first record counts the head (1000 with the pipe's name, 13 bytes longer than the file's)
         let (pipe, file) = ("/p/.satex-build/warm/in/d.tex", "/p/./d.tex");
         let less = pipe.len() - file.len();
         let (written, wanted) = (data(pipe, [1000, 9, 12]), data(file, [1000 - less, 8, 12]));
         let mut carried = 0;
-        // fed in two parts, as the follower reads it: what was taken out is carried over
         let (head, tail) = written.split_at(written.find("!1000").unwrap());
         let mut got = renamed(head.as_bytes(), pipe.as_bytes(), file.as_bytes(), &mut carried);
         got.extend(renamed(tail.as_bytes(), pipe.as_bytes(), file.as_bytes(), &mut carried));
@@ -3766,15 +3375,10 @@ mod tests {
             |message: &str| Logged { path: None, line: Some(4), col: None, error: false, message: message.into() };
         let why = |message: &str| explain(&logged(message), &findings, &[], main).0["fix"].as_str().map(str::to_owned);
         assert_eq!(why("Reference `sec:nope' on page 1 undefined").as_deref(), Some("no `\\label{sec:nope}` anywhere"));
-        // another key on that line: the rule's summary, not the finding about `sec:nope`
         assert!(why("Reference `sec:other' on page 1 undefined").is_some_and(|w| !w.contains("sec:nope")));
-        // a citation: no finding of its rule there, so none of the others either
         assert!(why("Citation `knuth84' on page 1 undefined").is_some_and(|w| !w.contains("TeX")));
     }
 
-    /// BibTeX's error stands at its database's line ([`placed`]), and the finding about that entry stands there
-    /// too, so it explains the message: one error with the tool's words and the finding's advice. Pins the
-    /// finding at the `\cite` line, leaving the message with only the rule's summary.
     #[test]
     fn a_finding_in_the_database_explains_the_tools_error() {
         let dir = crate::util::TestDir::new("explain-bib");
@@ -3800,9 +3404,6 @@ mod tests {
         assert_eq!(got["fix"], "`bad` breaks off. add the comma");
     }
 
-    /// A dumped preamble logs a missing package with no line. The analysis's finding about the same file
-    /// still explains it: one error, not that message and the finding beside it. Pins a second `satex
-    /// compile` that listed one missing package twice.
     #[test]
     fn a_message_without_a_line_is_explained_by_its_key() {
         satex_rules::linter::install();
@@ -3811,7 +3412,6 @@ mod tests {
         let logged = |message: &str| Logged { path: None, line: None, col: None, error: true, message: message.into() };
         let (got, by) = explain(&logged("LaTeX Error: File `gone.sty' not found."), &[found], &[], main);
         assert_eq!((by, got["line"].as_u64()), (Some(0), Some(2)));
-        // another file's message, or one with no key, is not this finding's
         assert_eq!(
             explain(&logged("LaTeX Error: File `other.sty' not found."), std::slice::from_ref(&got), &[], main).1,
             None
@@ -3819,8 +3419,6 @@ mod tests {
         assert_eq!(explain(&logged("Emergency stop."), &[got], &[], main).1, None);
     }
 
-    /// Bug: a misspelled package was reported at `\begin{document}`, where TeX noticed it, and a file ending inside an
-    /// argument at no line at all, while the analysis knew both causes.
     #[test]
     fn an_error_points_at_the_cause_the_analysis_knows() {
         let main = Path::new("main.tex");
@@ -3834,9 +3432,6 @@ mod tests {
         assert_eq!((by, got["line"].as_u64()), (Some(0), Some(3)));
     }
 
-    /// One missing package is one error: TeX's stop at the prompt for another name follows from it.
-    /// Pins four errors for one fault, and a missing `\input` after another error that was lost.
-    /// A stop for its own reason still counts.
     #[test]
     fn how_tex_stops_is_no_second_error() {
         let said = |log: &str| -> Vec<String> {
@@ -3852,7 +3447,6 @@ mod tests {
         let asked = stop("cannot \\read from terminal in nonstop modes");
         assert_eq!(said(&format!("{missing}{asked}")), ["LaTeX Error: File `gone.sty' not found."]);
         assert_eq!(said(&asked), ["Emergency stop: cannot \\read from terminal in nonstop modes"]);
-        // LaTeX says a missing `\input` file with no place: after another error it still counts, at the stop
         let unplaced = format!(
             "./a.tex:1: Undefined control sequence.\nl.1 \\foo\n\n! LaTeX Error: File `gone.tex' not found.\n\n{asked}"
         );
@@ -3874,7 +3468,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A log or SyncTeX data of a pass that was stopped anywhere is read as far as it goes.
     #[test]
     fn no_log_or_synctex_is_too_broken() {
         const OWN: [&str; 27] = [

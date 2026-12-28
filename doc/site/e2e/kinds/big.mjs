@@ -1,19 +1,10 @@
-// A book in the playground (scenarios/big.mjs): a generated document of several hundred pages is opened, typed in,
-// built, scrolled, and a build is dropped. What must hold whatever the machine's load (`fails`): the editor takes keys
-// while the analysis runs, the build lands, layers and page images exist only near the view, the page in view is
-// drawn after a scroll, a dropped build frees the server for the next one. What is timed (`perf`, failures in the perf
-// tier only): the longest frame while typing, landing and scrolling, a key's time to its frame.
-// Scenario fields: `pages` (about that many), `near` (pages that may hold layers or images at once), the bounds in ms:
-// `key`, `frame` (perf), `stall` (a frame this long fails anywhere), `drop` (the small build after a dropped big one).
 import { sleep, slow } from '../lib.mjs';
 
-/** A document of about `pages` pages: sections of generated paragraphs, each with a label and a reference to the last. */
 export function book(pages) {
   const words = 'the page line word text block field rule mark note part form list item unit step case line code name type'.split(' ');
   let seed = 7;
   const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
   const para = () => { const n = 70 + Math.floor(next() * 40), w = []; for (let i = 0; i < n; i++) w.push(words[Math.floor(next() * words.length)]); const s = w.join(' '); return `${s[0].toUpperCase()}${s.slice(1)}.`; };
-  // about six paragraphs to a page of the article class
   const sections = Math.ceil(pages / 2), out = ['\\documentclass{article}', '\\begin{document}', '\\tableofcontents'];
   for (let s = 1; s <= sections; s++) {
     out.push(`\\section{Part ${s}}\\label{sec:p${s}}`);
@@ -30,7 +21,6 @@ const WATCH = `(() => { if (self.__big) return; const B = self.__big = { gaps: [
 export async function big(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const d = p.drv, now = () => p.eval('performance.now()');
-  /** The longest frame between `t0` and now. */
   const frame = async (t0) => Math.round(Math.max(0, ...(await p.eval('self.__big.gaps')).filter(([t]) => t >= t0).map(([, ms]) => ms)));
   const bound = (what, ms, { perf = sc.frame, hard = sc.stall } = {}) => {
     res.info[what] = ms;
@@ -41,7 +31,6 @@ export async function big(p, sc) {
   await p.eval(WATCH);
   const text = book(sc.pages);
   res.info.chars = text.length;
-  // the text set, keys typed while its analysis runs: each shows within a frame or two, none waits for the run
   let t0 = await now();
   await d.act({ text });
   await sleep(300);
@@ -54,7 +43,6 @@ export async function big(p, sc) {
   const server = await p.eval(`fetch('/__satex/compile').then((r) => r.json()).then((j) => !!j.compile).catch(() => false)`);
   res.info.server = server;
   if (server) {
-    // the build lands: the pages, layers and images only near the view
     await d.act({ press: { sel: '.side-tabs [data-panel=play-pdf]' } });
     await d.act({ mark: 'builds' });
     t0 = await now();
@@ -69,7 +57,6 @@ export async function big(p, sc) {
     Object.assign(res.info, n);
     if (n.pages < sc.pages / 2) res.fails.push(`the build has ${n.pages} pages, the document about ${sc.pages}`);
     if (n.layered > sc.near || n.drawn > sc.near) res.fails.push(`${n.layered} pages hold layers and ${n.drawn} an image, at most ${sc.near} are near the view`);
-    // a scroll through the pages: no long frame, then the page in view is drawn
     t0 = await now();
     for (let i = 0; i < 40; i++) { await p.eval(`document.querySelector('.pdf-pages').scrollTop += 700`); await sleep(50); }
     bound('frame while scrolling', await frame(t0));
@@ -80,7 +67,6 @@ export async function big(p, sc) {
     res.info.seen = seen;
     n = await count();
     if (n.layered > sc.near) res.fails.push(`after the scroll ${n.layered} pages hold layers, at most ${sc.near} are near the view`);
-    // a zoom, by the button and by the wheel, keeps what stands in the middle: the page number must not move
     const mid = `(() => { const v = document.querySelector('.pdf-pages').getBoundingClientRect(), y = (v.top + v.bottom) / 2;
       const e = [...document.querySelectorAll('.pdf-page')].find((q) => q.getBoundingClientRect().bottom >= y), r = e.getBoundingClientRect();
       return +e.dataset.page + Math.max(0, (y - r.top) / r.height); })()`;
@@ -111,7 +97,6 @@ export async function big(p, sc) {
     if (!drop.pdf) res.fails.push(`the build after a dropped one gave no PDF (${drop.error})`);
     if (drop.ms > sc.drop) res.fails.push(`the build after a dropped one took ${drop.ms} ms > ${sc.drop} ms: the dropped build was not stopped`);
   }
-  // the analysis of the whole document ends, and the page stayed alive through it
   const quiet = await d.until('quiet', sc.limit ?? 900000, 1000);
   if (!quiet) res.fails.push(`the analysis did not end within ${(sc.limit ?? 900000) / 1000} s`);
   res.info.ms = Date.now() - p.t0;
@@ -120,10 +105,6 @@ export async function big(p, sc) {
   return res;
 }
 
-/** A question a click asks (Explain's, the PDF's click on generated text) while a run of the whole document goes on
- * (scenarios/big.mjs `asked-during-a-run`): answered within `answer` ms from the last finished run, never after the run.
- * The bug it pins: the worker's pause answered only the echo's questions, so a menu waited for the run's end
- * ("Waiting for the analysis to read the generated text…"). `into`: ms into the run the question is asked. */
 export async function asked(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} }, d = p.drv;
   await p.until('self.satexHealth && satexHealth().text?.length > 10', 60000);
@@ -131,7 +112,6 @@ export async function asked(p, sc) {
   await d.act({ text: book(sc.pages) });
   await sleep(1000);
   if (!await d.until('quiet', 600000, 1000)) { res.fails.push('the first run did not end'); return res; }
-  // a preamble line: the whole document runs again
   await d.act({ insert: { at: '\\begin{document}', k: 0, text: '\\newcommand\\zz{}\n' } });
   if (!await p.until('satexHealth().running > 0', 10000)) { res.fails.push('no run after the edit'); return res; }
   await sleep(sc.into);
@@ -155,11 +135,6 @@ const OFFERS = `(() => { if (self.__offers) return; const O = self.__offers = { 
     if (k !== last) { last = k; O.frames.push([performance.now(), li.length, JSON.parse(s)[1], typed]); } requestAnimationFrame(tick); };
   requestAnimationFrame(tick); })()`;
 
-/** Offers after a `\\` (scenarios/big.mjs `offers`): `sc.type` (a command's name, `sc.first` the item it must list first once two
- * letters are typed) typed at a hand's pace on a new line of `sc.example`, in each state of the page: `opening` (the
- * example opened a moment ago, its first run under way), `running` (a run of the whole document under way) and `rest`
- * (no run). A key's offer is the first frame whose list holds the name typed so far. Bounds in ms: `norm` for nine keys
- * of ten (perf tier), `most` for every key, anywhere (stretched by the machine's load): no state may wait for the worker. */
 export async function offers(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} }, d = p.drv;
   await p.until('self.satexHealth && satexHealth().text?.length > 10', 60000);
@@ -175,22 +150,18 @@ export async function offers(p, sc) {
     const waits = keys.map(([t], i) => {
       const name = sc.type.slice(1, i + 1).toLowerCase();
       const hit = frames.find(([ft, n, top, typed]) => ft >= t && n > 0 && typed === sc.type.slice(0, i + 1) && (name.length < 2 ? top.toLowerCase().includes(name) : top === sc.first));
-      // a list that came after the next key is that key's
       return hit && hit[0] <= (keys[i + 1]?.[0] ?? Infinity) + 1 ? Math.round(hit[0] - t) : hit ? null : Infinity;
     });
-    // a key overtaken by the next is judged by that one's offer; the last key must have one
     const seen = waits.filter((w) => w !== null), sorted = [...seen].sort((a, b) => a - b), p90 = sorted[Math.floor(sorted.length * 0.9)] ?? Infinity, most = Math.max(...seen);
     res.info[label] = { waits: waits.map((w) => w === Infinity ? 'none' : w), p90, most };
     if (waits.at(-1) == null || most > sc.most * slow()) res.fails.push(`${label}: an offer for "${sc.type}" took ${most === Infinity ? 'longer than the wait' : most + ' ms'} > ${sc.most} ms (per key: ${waits.map((w) => w === Infinity ? 'none' : w ?? '-').join(' ')})`);
     else if (p90 > sc.norm) res.perf.push(`${label}: offers for "${sc.type}" at the 90th percentile after ${p90} ms > ${sc.norm} ms`);
     await p.key('Escape');
   };
-  // opened a moment ago: nothing of this document is known yet
   await p.eval(`(async () => { document.querySelector('#play-examples [data-example="${sc.example}"]').click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('#play-replace[open] button[value=replace]')?.click(); })()`);
   await p.until(`satexHealth().example === ${JSON.stringify(sc.example)} && satexHealth().text?.includes(${JSON.stringify(sc.at)})`, 30000);
   await state('opening', true);
   if (!await d.until('quiet', 240000, 500)) { res.fails.push('the first run did not end'); return res; }
-  // a preamble line: the whole document runs again
   await d.act({ insert: { at: '\\begin{document}', k: 0, text: '\\newcommand\\zz{}\n' } });
   await p.until('satexHealth().running > 0', 10000);
   await sleep(150);

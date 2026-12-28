@@ -1,18 +1,13 @@
-//! Plain TeX jobs the engine runs clean (or with the errors listed), satex against `pdftex` (plain
-//! format): alignment preambles, `\valign`, and documents whose format only their ending or an input names.
-
-/// One document: its files (the first is the main file) and the lines `pdftex` raises errors at.
 struct Row {
     files: &'static [(&'static str, &'static str)],
     errors: &'static [u64],
 }
 
 const ROWS: &[Row] = &[
-    // § 777: a macro in a preamble is stored, not expanded; `#` inside its braces splits u and v (§ 783)
+    // § 777: a macro in a preamble is stored, not expanded, and `#` inside its braces splits u and v (§ 783)
     Row { files: &[("macro.tex", "\\def\\foo#1{[#1]}\n\\halign{\\foo{#}\\hfil&#\\cr a&b\\cr}\n\\bye\n")], errors: &[] },
     // §§ 324-325: the `u` part ends where its `{` is put back and read again, so the cell's `&` counts at level 0
     Row { files: &[("hbox.tex", "\\halign{\\hbox{#}\\cr a\\cr}\n\\bye\n")], errors: &[] },
-    // a template macro whose argument runs to a delimiter in the `v` part
     Row {
         files: &[(
             "delimited.tex",
@@ -22,7 +17,7 @@ const ROWS: &[Row] = &[
         )],
         errors: &[],
     },
-    // § 774: a `\valign` has a preamble too, periodic from its leading `&`; its cells are vertical lists
+    // § 774: a `\valign` has a preamble too, periodic from its leading `&`, and its cells are vertical lists
     Row {
         files: &[("valign.tex", "\\noindent\\valign\\bgroup&\\hbox to 1in{#\\hfil}\\cr a\\cr b\\cr\\egroup\n\\bye\n")],
         errors: &[],
@@ -32,9 +27,7 @@ const ROWS: &[Row] = &[
         files: &[("noalign.tex", "\\noindent\\valign{#\\cr a\\cr\n\\noalign{\\vskip1pt}b\\cr}\n\\bye\n")],
         errors: &[2],
     },
-    // a plain document ending in TeX's own `\end`: ifpdf.sty takes its plain branch
     Row { files: &[("ifpdf.tex", "\\input ifpdf.sty\n\\ifpdf\n\\else\n\\fi\n\\end\n")], errors: &[] },
-    // the ending stands in a macro file the document inputs
     Row {
         files: &[
             ("book.tex", "\\input bookmacros\n\\ifpdf\n\\else\n\\fi\nText.\n\\byebye\n"),
@@ -44,11 +37,6 @@ const ROWS: &[Row] = &[
     },
 ];
 
-/// Plain TeX documents must be read as the engine reads them. Each row is a document
-/// `pdftex` runs with the errors listed; satex must raise errors on exactly those lines. Pins:
-/// satex expanded a template's macro before its `#` (or counted the `u` part's last `{` after the
-/// part ended) and reported "Misplaced &"; it ran a `\valign` preamble as text ("macro parameter
-/// character #"); and it read a plain document ending in `\end` with LaTeX, whose `\end` wants an argument.
 #[test]
 fn plain_jobs_agree_with_the_engine() {
     if !crate::support::installed() {

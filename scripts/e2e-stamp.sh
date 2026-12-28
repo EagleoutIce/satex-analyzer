@@ -9,7 +9,6 @@ set -eu
 cd "$(git rev-parse --show-toplevel)"
 stamps=$(git rev-parse --path-format=absolute --git-common-dir)/e2e-green
 
-# The stamped tree HEAD equals but for the texts written after the run.
 stamped() {
     for s in "$stamps"/*; do
         [ -f "$s" ] || continue

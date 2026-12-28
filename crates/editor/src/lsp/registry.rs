@@ -1,23 +1,14 @@
-//! What clients take from the server instead of lists of their own: the commands satex's
-//! links and lenses run (a client trusts exactly these) and each type plugin's identity, its
-//! manager's label included. Sent in `initialize` (`capabilities.experimental.satex`), written by
-//! `satex-doc` to [`FILE`] for the clients' tests.
+//! What clients take from the server instead of lists of their own. A client trusts exactly these commands.
 
 use lsp_types::Command;
 use serde_json::{Value as Json, json};
 
-/// Where `satex-doc` writes [`registry`]: the VS Code extension's tests import it, the playground
-/// and the extension read the server's at runtime.
 pub const FILE: &str = "editors/vscode/src/registry.json";
 
-/// A client command a card's link, a lens or an action runs.
 #[derive(Clone, Copy)]
 pub enum Cmd {
-    /// A table, image or float dialog: `[{uri, position}]`.
     OpenDialog,
-    /// A plugin's view, or its manager: `[uri, position, plugin]`.
     OpenView,
-    /// Writes text over a range of the hovered file: `[uri, range, text, exact]`.
     ApplyEdit,
 }
 
@@ -32,17 +23,14 @@ impl Cmd {
         }
     }
 
-    /// The command for a lens, an action or a completion item.
     pub fn command(self, title: &str, args: Vec<Json>) -> Command {
         Command { title: title.into(), command: self.id().into(), arguments: Some(args) }
     }
 
-    /// A markdown link `[shown](command:…)` that runs it with `args`.
     pub fn link(self, shown: &str, args: Vec<Json>) -> String {
         format!("[{shown}]({})", self.target(args))
     }
 
-    /// [`Self::link`] with a tooltip.
     pub fn link_tip(self, shown: &str, args: Vec<Json>, tip: &str) -> String {
         format!("[{shown}]({} \"{tip}\")", self.target(args))
     }
@@ -52,7 +40,6 @@ impl Cmd {
     }
 }
 
-/// The registry: `{commands, plugins}`, each plugin `{name, category, features, about, manages?}`.
 pub fn registry() -> Json {
     json!({ "commands": Cmd::ALL.map(Cmd::id), "plugins": super::plugins::registry() })
 }
@@ -61,8 +48,6 @@ pub fn registry() -> Json {
 mod tests {
     use super::*;
 
-    /// Clients build their trusted commands and manager menus from `initialize`: the registry must
-    /// be there, whole. An empty one would leave every card link dead and every menu empty.
     #[test]
     fn initialize_sends_the_registry() {
         let sent = super::super::server_capabilities().experimental.unwrap_or_default();
@@ -71,7 +56,6 @@ mod tests {
         assert!(sent["satex"]["plugins"].as_array().is_some_and(|p| p.iter().any(|p| p["manages"].is_string())));
     }
 
-    /// A link's arguments stay inside it: a space or `)` in them would end the markdown link early.
     #[test]
     fn a_link_keeps_its_arguments_inside() {
         let link = Cmd::ApplyEdit.link("1 cm", vec![json!("file:///a b.tex"), json!(") ]")]);

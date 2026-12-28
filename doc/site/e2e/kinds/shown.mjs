@@ -1,10 +1,3 @@
-// What typing shows is what the build shows: at each place the words of the typing preview (playground.js
-// `satexPdfShown`) are held against the words of the build that lands, by position. One table per scenario
-// (`shown-<name>.md` beside the results): per step the farthest typed word and the farthest word of the page, in bp,
-// right after the last key and right before the landing. Where no preview is drawn (the text is the one the page was
-// built from again) the page as it stands at the last key is held against the build: a stale page fails.
-// Scenario fields: `source`, `places`: [{ place, word (a word target of probe.js), steps: [keys, …], at }], `max` the
-// bound in bp. A step's keys are typed as a burst; the next step starts once its build landed.
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sleep } from '../lib.mjs';
@@ -21,10 +14,8 @@ function joined(ws) {
   }
   return out;
 }
-/** Each word shown with the built word spelled alike nearest to it, `[text, dx, dy]`; those without one apart. */
 export function distances(shown, built) {
   const A = joined(shown), B = joined(built), pairs = [], used = new Set(), done = new Set(), far = (a, b) => Math.abs(a[0] - b[0]) * 1000 + Math.abs(a[1] - b[1]) + Math.abs(a[4] - b[4]);
-  // text typed over a space is drawn as one piece: held against the built words it spells
   for (const a of A.filter((q) => /\s/.test(q[5]))) {
     const t = a[5].trim().split(/\s+/), i = B.map((_, i) => i).filter((i) => t.every((x, j) => B[i + j]?.[5] === x)).sort((x, y) => far(a, B[x]) - far(a, B[y]))[0];
     if (i != null) B.splice(i, t.length, [...B[i].slice(0, 3), B[i + t.length - 1][3], B[i][4], a[5]]);
@@ -60,7 +51,6 @@ export async function shown(p, sc) {
       for (const k of typed) { await p.key(k); await sleep(12); }
       // (`bare`: the page as it stands at the last key, what a person sees where no preview is drawn)
       await p.eval(`(() => { const S = self.__shown; S.keys = performance.now(); S.bare = { ws: satexPdfShown(), ms: 0 }; return 0; })()`);
-      // the build of the text as typed, the preview gone
       const ok = await p.drv.until(['newBuild', 'built', { not: 'echo' }, { health: { due: false } }], 40000, 500);
       const got = await p.eval(`(() => { const S = self.__shown; S.on = false; const t = satexHealth().text; const seen = S.snaps.filter((q) => q.text === t).map(({ ws, ms }) => ({ ws, ms })); return { snaps: seen.length ? seen : [S.bare], drawn: seen.length, built: satexPdfWords() }; })()`);
       if (!ok) { res.fails.push(`${name}: the build did not land`); rows.push([name, 'no build', '', '', '']); continue; }

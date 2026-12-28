@@ -1,13 +1,8 @@
-// TikZ nodes from the PDF (pdfedit.ts `satexTikzMove`): fixtures. Moved from views.test.mjs; the runner is tests/run.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, load } from './harness.mjs';
 
-/** The site's directory: the fixtures' URLs are relative to it. */
 const SITE = new URL('../', import.meta.url);
-// TikZ nodes moved by drag (pdfedit.ts): `at (x,y)` keeps its units and digits on the 0.5 mm grid, a placed node gets
-// shifts that add up and go at zero, Alt places it at a fixed point, a path label moves by `pos=`.
-// Pins drags that wrote `at (1.7999999,2cm)` or dropped the `right=of` a node was placed by.
 test("TikZ nodes moved by drag (pdfedit.ts)", async () => {
   const T = self.satexTikzMove, pic = { scale: 1, x: 1, y: 1 }, mv = (s, m, p = pic) => T.move(s, 0, p, m)?.text;
   assert.equal(mv('\\node (a) at (1.50,2cm) {x};', { by: [0.33, -0.21] }), '\\node (a) at (1.85,1.8cm) {x};', 'the 0.5 mm grid, digits as written');
@@ -26,17 +21,12 @@ test("TikZ nodes moved by drag (pdfedit.ts)", async () => {
   assert.equal(T.posOn([0, 0], [10, 0], [3, 5]), 0.3);
   assert.deepEqual(T.clipped([0, 0], [2, 1], [10, 0], [3, 1]), [[2, 0], [7, 0]], 'cut where it leaves the boxes');
 });
-// TikZ nodes snapped, reshaped and labelled from the PDF (pdfedit.ts): a drag snaps a centre or an edge onto another
-// node's within the tolerance, else its gap onto an equal gap; the context menu rewrites only the node's or the path's
-// own keys. Pins a snap that pulled from beyond the tolerance, a shape change that left `circle` beside `ellipse`, a
-// label put after the target point (`(a) -- (b) node {…}` sits at the end, not midway).
 test("TikZ nodes snapped, reshaped and labelled from the PDF (pdfedit.ts)", async () => {
   const T = self.satexTikzMove, box = (l, t, w = 20, h = 10) => ({ l, t, r: l + w, d: t + h });
   const s = T.snap(box(0, 0), [48, 31], [box(50, 30), box(100, 80)], 3);
   assert.deepEqual(s.d, [50, 30], 'left and top edges onto the nearest node\'s');
   assert.deepEqual(s.guides.map((g) => [g.ax, g.at]), [[0, 50], [0, 60], [0, 70], [1, 30], [1, 35], [1, 40]], 'a guide for each line it shares');
   assert.deepEqual(T.snap(box(0, 0), [44, 0], [box(50, 30)], 3).d, [44, 0], 'beyond the tolerance: as dragged');
-  // in a row a, b 30 apart: the moved box after b snaps to the same gap
   const g = T.snap(box(0, 0), [99, 0], [box(0, 0), box(50, 0)], 3);
   assert.deepEqual(g.d, [100, 0], 'equal spacing');
   assert.deepEqual(g.gaps[0].segs.map((x) => x.slice(0, 2)), [[20, 50], [70, 100]]);

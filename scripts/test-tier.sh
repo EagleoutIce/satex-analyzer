@@ -54,7 +54,6 @@ times() { newer "$local_times" tests/times.txt; }
 mapfile -t slow < <(names tests/slow.txt)
 mapfile -t reds < <(names tests/known-red.txt)
 if [ "$tier" = reds ]; then
-    # Each alone, so one that runs away costs RED_SECONDS, not the run.
     for t in "${reds[@]}"; do
         if timeout "${RED_SECONDS:-300}" scripts/t.sh --exact "$t" >/dev/null 2>&1; then echo "GREEN $t"
         elif [ $? = 124 ]; then echo "TIMEOUT $t"; else echo "red $t"; fi
@@ -75,11 +74,9 @@ export RUST_MIN_STACK=${RUST_MIN_STACK:-$(sed -n 's/^RUST_MIN_STACK *= *"\([0-9]
 all=$("$it" --list 2>/dev/null | sed -n 's/: test$//p' | sort)
 stale=$(comm -23 <(printf '%s\n' "${slow[@]}" "${reds[@]}" | sort -u) <(echo "$all"))
 [ -z "$stale" ] || { echo "tests/slow.txt or tests/known-red.txt names tests that no longer exist:" >&2; echo "$stale" >&2; exit 1; }
-# Plus the tests that do not apply to this TeX Live (tests/texlive.yaml).
 tlskip=$(texlive_skips "$(texlive_year)")
 [ -z "$tlskip" ] || printf 'not on TeX Live %s: %s\n' "$(texlive_year)" "$tlskip" >&2
 skip=$(printf '%s\n' "${slow[@]}" "${reds[@]}" $(cut -f1 <<<"$tlskip") | sed '/^$/d' | sort -u)
-# The quick tier's set of the tests on stdin.
 quick_set() {
     local timed
     timed=$(join -a1 -1 1 -2 2 -o 0,2.1 -e - <(sort) <(times))
@@ -87,7 +84,6 @@ quick_set() {
       awk '$2 != "-" { m = $1; sub(/::.*/, "", m); print m, $2, $1 }' <<<"$timed" |
           sort -k1,1 -k2,2g | awk -v k="${QUICK_MIN:-1}" 'n[$1]++ < k { print $3 }'; } | sort -u
 }
-# The paths that differ from the pristine copy, else from HEAD.
 changed_files() {
     local base=${CHANGED_BASE:-../base}
     if [ -d "$base/src" ]; then
@@ -95,7 +91,6 @@ changed_files() {
             -e "s|^Only in (\\./\|$base/)([^:]*): (.*)\$|\\2/\\3|p" -e "s|^Only in (\\.\|$base): (.*)\$|\\2|p"
     else git diff --name-only HEAD; git ls-files -o --exclude-standard; fi
 }
-# The tests the changed files map to: stdout the filters, or `all`; `quick` when a src/ path has no rule.
 changed_filters() {
     local f glob rest hit all=0 quick=0 re='^tests/it/([a-z0-9_]+)\.rs$'
     while read -r f; do
@@ -158,8 +153,6 @@ shard() {
         echo "shard $(basename "$list" .list): killed (OOM?), rerunning its unfinished tests" >&2
     done
 }
-# Runs the tests on stdin as one phase: longest first onto the least loaded
-# shard (unmeasured tests count a second). Returns 1 if a test failed.
 libstarted=
 phase() {
     local d="$out/$1" list tests
@@ -205,7 +198,6 @@ ok=1
 if [ -n "$first" ]; then echo "$(echo "$first" | wc -l) failed last time first" >&2; phase 1 <<<"$first" || ok=0; fi
 if [ "$ok" = 0 ] && [ -n "${FAIL_FAST:-}" ]; then :
 elif [ "$tier" = changed ] || [ -n "${FAIL_FAST:-}" ]; then
-    # Cheap batch, then the dear one; unmeasured tests count as dear.
     cheap=$(join -1 1 -2 2 -o 0,2.1 <(echo "$rest" | sort) <(times) | awk -v q="${CHEAP_SECONDS:-1}" '$2 < q { print $1 }')
     dear=$(comm -23 <(echo "$rest" | sort) <(echo "$cheap" | sort))
     phase 2 <<<"$cheap" || ok=0
@@ -213,7 +205,6 @@ elif [ "$tier" = changed ] || [ -n "${FAIL_FAST:-}" ]; then
 else
     phase 2 <<<"$rest" || ok=0
 fi
-# The test FAIL_FAST stopped at, alone: its message died with its shard.
 for f in "$out"/*/stopped; do
     [ -e "$f" ] || continue
     t=$(cat "$f")
@@ -221,7 +212,6 @@ for f in "$out"/*/stopped; do
     echo "FAIL_FAST: stopped at $t, rerunning it alone for its message" >&2
     in_slot env RUSTC_BOOTSTRAP=1 "$it" --exact -Z unstable-options --report-time "${pass[@]}" "$t" >"${f%stopped}rerun.log" 2>&1 || true
 done
-# Merged result: one line per test, like libtest's, then the verdict.
 cat "$out"/*/*.log | grep -E '^test .* \.\.\. (ok|FAILED|ignored)' | sort -u >"$out/results"
 failed=$(sed -n 's/^test \(.*\) \.\.\. FAILED.*/\1/p' "$out/results")
 ran=$(sed -n 's/^test \(.*\) \.\.\. .*/\1/p' "$out/results" | sort -u)
@@ -242,7 +232,6 @@ if [ -f "$out/lib.out" ]; then
     [ "$(grep -c '^test result: ok' "$out/lib.out")" = "$(wc -l <<<"$lib")" ] || { grep -E '^test .* FAILED|^test result' "$out/lib.out"; echo "unit tests FAILED"; rc=1; }
     grep '^test result' "$out/lib.out" | sed 's/^/unit tests: /'
 fi
-# This run's seconds of the tests that passed replace the checkout's older ones.
 sed -nE 's/^test (\S+) \.\.\. ok <([0-9.]+)s>$/\2 \1/p' "$out/results" | sort -k2,2 >"$out/timed"
 if [ -s "$out/timed" ]; then
     newer "$out/timed" "$local_times" >"$out/local"

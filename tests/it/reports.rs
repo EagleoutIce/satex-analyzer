@@ -1,8 +1,4 @@
 //! `tests/reports.yaml`: every fault a user reported, with the tests that act as the user did.
-//!
-//! Completing `\usepackage` without its braces was reported four times. Each report got a test for the one command it
-//! named, or none, and the red ones sat in a known-red list. Here an entry without a test, with a test that is gone,
-//! or with one a known-red list excuses is a failure, so a reported fault can only be fixed.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -12,15 +8,11 @@ use std::process::Command;
 #[serde(deny_unknown_fields)]
 struct Report {
     id: String,
-    /// The first and the last day it was reported.
     seen: [String; 2],
     times: u32,
-    /// What must hold, in one sentence.
     must: String,
-    /// Scenarios of `doc/site/e2e`.
     #[serde(default)]
     e2e: Vec<String>,
-    /// Tests of this binary.
     #[serde(default)]
     it: Vec<String>,
 }
@@ -35,8 +27,6 @@ fn reports() -> Vec<Report> {
     crate::support::some(reports, "report in tests/reports.yaml")
 }
 
-/// The names in `doc/site/e2e/scenarios`, as patterns: a name built in a loop has a `${…}` that stands for anything.
-/// `run.mjs` holds the reported names against the real list.
 fn scenarios() -> regex::RegexSet {
     let name = regex::Regex::new(r#"\bname: *(?:'([^']+)'|"([^"]+)"|`([^`]+)`)"#).unwrap();
     let hole = regex::Regex::new(r"\\\$\\\{.*?\\\}").unwrap();
@@ -52,14 +42,12 @@ fn scenarios() -> regex::RegexSet {
     regex::RegexSet::new(patterns).unwrap()
 }
 
-/// The tests of this binary, as libtest lists them.
 fn tests() -> BTreeSet<String> {
     let out = Command::new(std::env::current_exe().unwrap()).arg("--list").output().unwrap();
     let list = String::from_utf8(out.stdout).unwrap();
     list.lines().filter_map(|l| l.strip_suffix(": test").map(str::to_string)).collect()
 }
 
-/// Every name a known-red list excuses, on any TeX Live.
 fn excused() -> BTreeSet<String> {
     let ledger: serde_json::Map<String, serde_json::Value> =
         serde_json::from_str(&read("doc/site/e2e/known-red.json")).unwrap();
@@ -73,7 +61,6 @@ fn excused() -> BTreeSet<String> {
     names
 }
 
-/// Fails with one line per fault.
 fn none(faults: Vec<String>, what: &str) {
     assert!(faults.is_empty(), "tests/reports.yaml, {what}:\n  {}", faults.join("\n  "));
 }
@@ -99,7 +86,6 @@ fn every_reported_fault_has_a_test_that_exists() {
     none(faults, "a fault without its test comes back unseen");
 }
 
-/// What this names is what a release waits for: fix it, no entry leaves the list for being red.
 #[test]
 fn no_reported_fault_is_a_known_red() {
     let excused = excused();
@@ -112,8 +98,6 @@ fn no_reported_fault_is_a_known_red() {
     none(faults, "a reported fault is fixed, never excused");
 }
 
-/// `scripts/release.sh` stops on a tree without a green browser run, whatever else is ready, and passes that point
-/// once the tree has its stamp. A later commit needs its own; a rewritten changelog does not.
 #[cfg(unix)]
 #[test]
 fn a_release_needs_the_green_run_of_its_tree() {
@@ -129,7 +113,6 @@ fn a_release_needs_the_green_run_of_its_tree() {
     }
     std::fs::write(dir.join("CHANGELOG.md"), "## Unreleased\n").unwrap();
     std::fs::write(dir.join("code"), "1\n").unwrap();
-    // The hooks and signing of the machine's own git are not this repository's.
     let run = |program: &str, args: &[&str]| {
         let out = Command::new(program)
             .args(args)

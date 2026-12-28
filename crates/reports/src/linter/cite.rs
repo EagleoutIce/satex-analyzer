@@ -6,11 +6,9 @@ use std::fmt::Write as _;
 
 use super::{Source, tex_web_section_line};
 
-/// The manuals of eTeX and XeTeX, which have no [`Source`]; `doc/src/wiki/primitive-coverage.md.in` cites the same.
 const ETEX_MANUAL_URL: &str = "https://mirrors.ctan.org/systems/doc/etex/etex_man.pdf";
 const XETEX_REFERENCE_URL: &str = "https://tug.org/xetex/";
 
-/// SaTeX's own semantics, as the site serves `SEMANTICS.md`.
 const SEMANTICS_URL: &str = "https://eagleoutice.github.io/satex-analyzer/SEMANTICS";
 
 /// The sources whose bare name is a citation. `tex.web` and `pdfTeX manual` only name the document.
@@ -22,8 +20,6 @@ const BARE: &[Source] = {
     ]
 };
 
-/// The sources whose name is an ordinary word too (`xcolor` a color, `chktex` a linter): a citation only with a
-/// section or a quoted title.
 const QUALIFIED: &[Source] = {
     use Source::*;
     &[
@@ -32,14 +28,12 @@ const QUALIFIED: &[Source] = {
     ]
 };
 
-/// A name the text may use, with the URL it resolves to and whether it is a citation on its own.
 struct Alias {
     name: &'static str,
     url: &'static str,
     always: bool,
 }
 
-/// The names of [`BARE`] and [`QUALIFIED`] sources and the other spellings, longest first.
 fn source_aliases() -> Vec<Alias> {
     let named = |always| move |s: &Source| Alias { name: s.as_str(), url: s.url(), always };
     let mut aliases: Vec<Alias> = BARE.iter().map(named(true)).chain(QUALIFIED.iter().map(named(false))).collect();
@@ -58,7 +52,6 @@ fn source_aliases() -> Vec<Alias> {
     aliases
 }
 
-/// The anchor a wiki gives a heading: lower case, punctuation dropped, spaces as `-`.
 pub fn anchor(heading: &str) -> String {
     heading
         .to_lowercase()
@@ -104,14 +97,12 @@ pub fn linkify_citations(markdown: &str) -> String {
                 in_fence = false;
                 is_run_fence = false;
             } else {
-                // Opening fence
                 out.push_str(line);
                 in_fence = true;
             }
             continue;
         }
         if in_fence {
-            // Check if this is the first line of a run fence
             if fence_content.is_empty() && trimmed.starts_with("$") && trimmed.contains("satex") {
                 is_run_fence = true;
             }
@@ -150,19 +141,16 @@ fn tex_web_numbers(cite: &str) -> Vec<(u32, bool)> {
     out
 }
 
-/// What `text` has after space, if it starts with any.
 fn spaced(text: &str) -> Option<&str> {
     Some(text.trim_start()).filter(|rest| rest.len() < text.len())
 }
 
-/// What `text` has after a section number, `12` or `3.1.4`; a full stop behind it is the sentence's.
 fn number(text: &str) -> Option<&str> {
     let rest = text.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.');
     let length = text[..text.len() - rest.len()].trim_end_matches('.').len();
     text.starts_with(|c: char| c.is_ascii_digit()).then(|| &text[length..])
 }
 
-/// What `text` has after numbers joined as in `448–460, 3.1 and 5`.
 fn numbers(text: &str) -> Option<&str> {
     let mut rest = number(text)?;
     loop {
@@ -182,7 +170,6 @@ fn section(text: &str) -> Option<&str> {
     })
 }
 
-/// What `text` has after `, "Macros"` or `, chapter 18`.
 fn title(text: &str) -> Option<&str> {
     let named = text.strip_prefix(',')?.trim_start();
     if let Some(quoted) = named.strip_prefix('"') {
@@ -193,26 +180,20 @@ fn title(text: &str) -> Option<&str> {
     Some(id.trim_start_matches(|c: char| c.is_ascii_digit() || c == '.'))
 }
 
-/// What `text` has after an edition and `manual`, as in `ChkTeX 1.7.9 manual`.
 fn qualifier(text: &str) -> &str {
     let text = spaced(text).and_then(number).unwrap_or(text);
     let manual = |word: &'static str| spaced(text)?.strip_prefix(word);
     manual("manual").or_else(|| manual("reference")).unwrap_or(text)
 }
 
-/// A piece of markdown that is, or may hold, a citation.
 enum Token<'a> {
-    /// A written link, by where it leads.
     Link(&'a str),
     Code,
-    /// A standard's number, `ISO 32000-1`.
     Iso,
     Name(&'a Alias, Option<&'a str>),
-    /// A section mark that names no source.
     Mark,
 }
 
-/// The token at the start of `here`, and what follows it.
 fn token<'a>(here: &'a str, after_word: bool, aliases: &'a [Alias]) -> Option<(Token<'a>, &'a str)> {
     match here.chars().next()? {
         '[' => {
@@ -220,7 +201,6 @@ fn token<'a>(here: &'a str, after_word: bool, aliases: &'a [Alias]) -> Option<(T
             Some((Token::Link(url), rest))
         }
         '`' => {
-            // A doubled mark takes single ones inside, on one line.
             let doubled = here.strip_prefix("``").and_then(|inside| {
                 let close = inside.match_indices("``").map(|(at, _)| at).find(|&at| at > 0)?;
                 (!inside[..close].contains('\n')).then(|| &inside[close + 2..])
@@ -305,7 +285,6 @@ fn linkify_prose(text: &str, aliases: &[Alias], last_url: &mut Option<String>) -
                 *last_url = Some(String::new());
                 out.push_str(matched);
             }
-            // after a `/` it is a part of a URL shown as output, `texdoc.org/serve/source2e/0`
             Token::Name(..) if text[..start].ends_with('/') => out.push_str(matched),
             Token::Name(entry, cite) => {
                 let tex_web_cite = (entry.name == "tex.web").then_some(cite).flatten().and_then(|cite| {
@@ -316,8 +295,6 @@ fn linkify_prose(text: &str, aliases: &[Alias], last_url: &mut Option<String>) -
                     out.push_str(&rendered);
                 } else if entry.always || cite.is_some() {
                     *last_url = Some(entry.url.to_string());
-                    // CTAN's TeXbook page has no anchor per chapter: the chapter
-                    // stays in the link text only.
                     let section = cite.and_then(|c| tex_web_numbers(c).first().map(|(n, _)| *n));
                     let url = match (entry.name, section) {
                         ("SEMANTICS", Some(n)) => semantics_section(&n.to_string())

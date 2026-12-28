@@ -97,7 +97,6 @@ pub const LUATEX: EngineDef = EngineDef {
                 revision: "luatexrevision",
                 banner: "\\luatexbanner",
             }),
-            // LuaTeX 1.24.0
             assumed: Assumed { version: 124, revision: "0", banner: None },
         },
         pdf: Pdf { marks_spaces: true, microtype: Some(["protrudechars", "adjustspacing"]) },
@@ -106,7 +105,6 @@ pub const LUATEX: EngineDef = EngineDef {
     ..EngineDef::EMPTY
 };
 
-// Other builds of LuaTeX: the same primitives.
 pub const LUAHBTEX: EngineDef = EngineDef {
     name: "luahbtex",
     title: "LuaHBTeX",

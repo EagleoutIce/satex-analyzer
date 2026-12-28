@@ -1,15 +1,9 @@
-// Moving text on thesis.tex (refactor.ts `moveText`, `sectionMove`, `inline`), each as a person does it, built by the
-// browser's pdfTeX and undone by one Ctrl+Z (the edit cores are unit-tested in tests/move.test.mjs):
-//   move-pdf-drag   a word double-clicked on the pages, dragged onto another word: its source moves there
-//   move-outline    a section's outline row: its menu's Move section up, then Alt+↓ on the row moves it back
-//   move-inline     the editor's menu on `\input{chapter}`: Refactor ▸ Inline chapter.tex
 import { sleep } from '../lib.mjs';
 import { open, file, build, word, mid, undo, text, written, toastNow } from './tikz.mjs';
 
 const J = JSON.stringify;
 const view = `document.querySelector('#play-editor .cm-editor').satexView`;
 
-/** The outline row of the section titled `title`: its centre on screen, the outline shown. */
 async function row(p, title) {
   await p.eval(`(() => { const d = document.getElementById('outline-body')?.closest('details'); if (d) d.open = true; })()`);
   if (!await p.until(`[...document.querySelectorAll('#outline-body a.o-head')].some((a) => a.textContent.includes(${J(title)}))`, 60000)) throw new Error(`no outline row ${title}`);
@@ -57,7 +51,6 @@ export async function move(p, sc) {
     if (!/\\section\{Terms\}[^]*\\input\{chapter\}/.test(t1)) fails.push(`up: ${J(t1.slice(t1.indexOf('\\clearpage'), t1.indexOf('\\printnoidx')))}`);
     const b = await build(p);
     if (!b.ok || /error|failed|stopped/i.test(b.status)) fails.push(`build: ${b.status.slice(0, 160)}`);
-    // back down by the keys on its row
     const r = await row(p, 'Terms');
     await p.eval(`[...document.querySelectorAll('#outline-body a.o-head')].find((a) => a.textContent.includes('Terms')).focus()`);
     await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'ArrowDown', code: 'ArrowDown', windowsVirtualKeyCode: 40, modifiers: 1 });

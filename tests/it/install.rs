@@ -1,5 +1,5 @@
-//! `satex install` and the package manager behind it, without a network:
-//! what is asked, what is not, and the commands that would be run.
+//! `satex install` and the package manager behind it, without a network: what is asked, what is not, and the commands
+//! that would be run.
 
 use crate::support::installed;
 use satex::plugins::packages::{Manager, Unasked, tree_writable};

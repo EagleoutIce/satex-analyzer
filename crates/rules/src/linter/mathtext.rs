@@ -238,18 +238,15 @@ Fix by moving the punctuation to the other side of the delimiter.",
     },
 ];
 
-/// A run of characters set in one known math mode, from one file, in ascending order.
 struct Region {
     start: usize,
     end: usize,
     mode: Modes,
     first: Span,
     last: Span,
-    /// Where the character set before the region stands, if earlier in the same file.
     after: Option<Span>,
 }
 
-/// The math the document set, split wherever the mode, file or source order breaks.
 fn regions(view: &View) -> Vec<Region> {
     let mut out: Vec<Region> = Vec::new();
     for i in 0..view.len() {
@@ -285,12 +282,10 @@ fn span_at(file: FileId, at: Pos) -> Span {
     Span::new(file, at.line, at.col)
 }
 
-/// A document file lexed with TeX's mouth, once for the whole rule.
 struct Lexed {
     path: String,
     scan: Scan,
     tokens: Vec<Lexeme>,
-    /// How far from a formula its delimiter is searched.
     near: usize,
 }
 
@@ -319,7 +314,6 @@ impl Lexed {
         self.scan.name(self.tokens.get(index)?)
     }
 
-    /// The first token from `from` on that is no space.
     fn skip_spaces(&self, mut from: usize) -> usize {
         while matches!(self.tokens.get(from).map(|l| l.tok), Some(Tok::Chr(_, Catcode::Space))) {
             from += 1;
@@ -327,9 +321,6 @@ impl Lexed {
         from
     }
 
-    /// Whether the run read the script character at `k` as one: it set no character there, and set
-    /// the next one in math. A region spans the math between its ends, so a macro body's text there
-    /// (`\cs_new:Npn` under `\ExplSyntaxOn`) is no formula the run read.
     fn read_as_script(&self, view: &View, file: FileId, k: usize) -> bool {
         let set = |i: usize| view.at_span(span_at(file, self.tokens[i].start));
         let next = (k + 1..self.tokens.len().min(k + 1 + self.near))
@@ -342,7 +333,6 @@ impl Lexed {
     }
 }
 
-/// The document files the rule reads, each lexed once.
 #[derive(Default)]
 struct Files(crate::fixed::HashMap<FileId, Option<Lexed>>);
 
@@ -392,7 +382,6 @@ fn math_shift_dollars(report: &mut Report) {
                 replace(lexed.path.clone(), lexed.tokens[close.start].start, lexed.tokens[close.end - 1].end, close_as),
             ]
         });
-        // at a paragraph's start `\[` sets a first line of its own (`\nointerlineskip\makebox`, ltmath.dtx)
         let starts = report.analysis.facts.text.par_starts.iter().any(|(start, _)| *start as usize == region.start);
         let applicability = if starts { Applicability::Unsafe } else { Applicability::Safe };
         findings.push((span_at(region.first.file, at), open_as, close_as, edit, applicability));
@@ -408,8 +397,6 @@ fn math_shift_dollars(report: &mut Report) {
     }
 }
 
-/// A region cut where two math shifts stand side by side between two set characters: the run saw one
-/// display close and the next open there (`$$ a $$ $$ b $$`), so each gets its own delimiters.
 fn split_displays(view: &View, lexed: &Lexed, whole: Region) -> Vec<Region> {
     let mut out: Vec<Region> = Vec::new();
     let mut previous = None;
@@ -438,7 +425,6 @@ fn split_displays(view: &View, lexed: &Lexed, whole: Region) -> Vec<Region> {
     out
 }
 
-/// The last run of math shift characters between the character set before the region and its first character.
 fn opening(lexed: &Lexed, region: &Region) -> Option<std::ops::Range<usize>> {
     let from = match region.after {
         Some(before) => lexed.at(Pos::of(before)),
@@ -456,7 +442,6 @@ fn opening(lexed: &Lexed, region: &Region) -> Option<std::ops::Range<usize>> {
     run.filter(|range| range.end == stop || !lexed.shift(range.end))
 }
 
-/// The first run of math shift characters after the region's last character.
 fn closing(lexed: &Lexed, region: &Region) -> Option<std::ops::Range<usize>> {
     let from = lexed.exactly(Pos::of(region.last))? + 1;
     let start = (from..(from + lexed.near).min(lexed.tokens.len())).find(|index| lexed.shift(*index))?;
@@ -467,9 +452,7 @@ fn closing(lexed: &Lexed, region: &Region) -> Option<std::ops::Range<usize>> {
     Some(start..end)
 }
 
-/// A script the source spells in a way TeX does not read as written.
 struct Script {
-    /// A note where the usual notation looks the same (`(a+b)^2`, `x_ij` for a product).
     severity: Severity,
     span: Span,
     name: &'static str,
@@ -542,7 +525,6 @@ fn character(lexeme: &Lexeme) -> Option<char> {
     }
 }
 
-/// The closing bracket right before the script at `k`, if one character and not set by a `\left`-family command.
 fn previous_bracket(analysis: &Analysis, lexed: &Lexed, k: usize) -> Option<String> {
     let previous = lexed.tokens.get(k.checked_sub(1)?)?;
     let bracket = match previous.tok {
@@ -550,7 +532,6 @@ fn previous_bracket(analysis: &Analysis, lexed: &Lexed, k: usize) -> Option<Stri
         Tok::Cs(_) => format!("\\{}", lexed.name(k - 1).filter(|name| *name == "}")?),
         _ => return None,
     };
-    // `\left( … \right)` is one atom that the script attaches to.
     let opened =
         k.checked_sub(2).and_then(|j| lexed.name(j)).is_some_and(|name| scans_delimiter(&meaning_of(analysis, name)));
     (!opened).then_some(bracket)
@@ -560,8 +541,6 @@ fn digit(lexed: &Lexed, at: usize) -> bool {
     lexed.tokens.get(at).and_then(character).is_some_and(|c| c.is_ascii_digit())
 }
 
-/// The characters after a `^` or `_` that read as one unit, though TeX takes the first alone: a number (`12`, `1.5`),
-/// or a word. A letter ends a number: `H_2O` sets as meant.
 fn script_run(lexed: &Lexed, from: usize) -> std::ops::Range<usize> {
     let start = lexed.skip_spaces(from);
     let character = |at: usize| lexed.tokens.get(at).and_then(character);
@@ -576,7 +555,6 @@ fn script_run(lexed: &Lexed, from: usize) -> std::ops::Range<usize> {
     start..end
 }
 
-/// The brace that closes the group the one at `at` opens, or opens the one it closes.
 fn partner(lexed: &Lexed, at: usize) -> Option<usize> {
     let step = |k: usize| match lexed.tokens[k].tok {
         Tok::Chr(_, Catcode::Begin) => 1i32,
@@ -614,7 +592,6 @@ fn delimiter_not_followed(report: &mut Report) {
             Tok::Chr(c, Catcode::Math) => (c, None),
             _ => continue,
         };
-        // One brace alone leaves the text unbalanced: both of a pair are written, or none.
         let pair = partner(lexed, next).filter(|&other| {
             let before = (0..other).rev().find(|&k| lexed.skip_spaces(k) == k);
             let name = before.and_then(|k| lexed.name(k));
@@ -655,7 +632,6 @@ fn math_still_open(report: &mut Report) {
         false => raised().take(1).collect(),
     };
     let found = !raised.is_empty();
-    // Each paragraph starts out of math, so it has a fault of its own; within one, the first `$` TeX puts in turns the rest.
     let mut paragraphs = crate::fixed::HashSet::default();
     raised.retain(|d| {
         let at = d.opened.or(d.origin).unwrap_or(d.span);
@@ -663,7 +639,6 @@ fn math_still_open(report: &mut Report) {
     });
     for d in raised {
         let end = d.origin.unwrap_or(d.span);
-        // The `$` TeX itself inserted for an earlier error has no character to blame: that error is reported.
         let opened = d.opened;
         if inserted_dollar_before(report, opened.unwrap_or(end), end) {
             continue;
@@ -682,7 +657,6 @@ fn math_still_open(report: &mut Report) {
     if found {
         return;
     }
-    // A run stopped by a limit did not reach the end of the text, and an argument that swallowed the end is the fault.
     let swallowed =
         |d: &crate::analysis::facts::Diagnostic| d.code == Code::RunawayArgument && d.message.starts_with("File ended");
     let cut = analysis.facts.diagnostics.iter().any(|d| d.code == Code::BudgetExhausted || swallowed(d));
@@ -702,21 +676,17 @@ fn math_still_open(report: &mut Report) {
     }
     let Some(span) = view.span(last) else { return };
     let message = "math mode was still on where the document's text ended";
-    // On a path where the mode may differ, TeX may not be in math there.
     match modes.within(Modes::ANY_MATH) {
         true => report.add(span, "unclosed", message.into(), fix),
         false => report.add_as(Severity::Warning, span, "unclosed", format!("{message} (may not be)"), fix),
     }
 }
 
-/// The blank line before `at`, 0 for none. `None` where the text is not at hand.
 fn paragraph_start(report: &Report, at: Span) -> Option<u32> {
     let (_, text) = report.edits().text(at.file)?;
     Some((1..at.line).rev().find(|&line| text.line(line).trim().is_empty()).unwrap_or(0))
 }
 
-/// Whether TeX inserted a `$` (`Missing $ inserted`) in the paragraph of `at`, where the formula opened, up to it or
-/// before `end`, where the paragraph ended. That may be in a package file, or at a line before `at` (a body set again).
 fn inserted_dollar_before(report: &Report, at: Span, end: Span) -> bool {
     let Some(from) = paragraph_start(report, at) else { return false };
     let to = if end.file == at.file { at.line.max(end.line.saturating_sub(1)) } else { at.line };
@@ -730,7 +700,6 @@ fn inserted_dollar_before(report: &Report, at: Span, end: Span) -> bool {
     })
 }
 
-/// LaTeX's four math delimiters, the mode each needs and whether it must be in it (source2e, ltmath.dtx).
 const DELIMITERS: [(&str, Modes, bool); 4] = [
     ("(", Modes::ANY_MATH, false),
     ("[", Modes::ANY_MATH, false),
@@ -761,7 +730,6 @@ fn math_mode_mismatch(report: &mut Report) {
         if !errors.contains_key(&expansion.span) || !seen.insert(expansion.span) {
             continue;
         }
-        // a title is also written to a file, in another mode than the one it is set in
         let known = mode.is_known() && !mode.is_empty() && mode.meets(*modes) != *on;
         let ran =
             if known { format!(", and the run was in {} mode", mode.names().join(" or ")) } else { String::new() };
@@ -779,7 +747,6 @@ fn math_mode_mismatch(report: &mut Report) {
         ));
     }
     for (span, message) in findings {
-        // The run reached `\@badmath` here: this is the error itself.
         let severity = match errors.get(&span) == Some(&true) {
             true => Severity::Error,
             false => Severity::Info,
@@ -816,7 +783,6 @@ fn math_operator_name(report: &mut Report) {
     }
 }
 
-/// The command setting `range`'s letters as an operator, if the document defines one and the letters were typed, not passed as an argument.
 fn operator(analysis: &Analysis, view: &View, edits: &Edits, range: std::ops::Range<usize>) -> Option<Rewrite> {
     let word = view.slice(range.clone());
     let (first, _) = view.literal(range.clone())?;
@@ -832,8 +798,6 @@ fn operator(analysis: &Analysis, view: &View, edits: &Edits, range: std::ops::Ra
     Some(Rewrite::new(range, "operator", message, name))
 }
 
-/// Whether the letters at `span` are a command's argument (`\DeclareMathOperator{\argmin}{arg\,min}`,
-/// `\frac{ab}{c}`): the innermost open brace follows a name or another argument. The command sets them, not the document.
 fn in_argument(edits: &Edits, span: Span) -> bool {
     let Some((_, text)) = edits.text(span.file) else { return false };
     let line = text.columns(span.line);
@@ -842,9 +806,7 @@ fn in_argument(edits: &Edits, span: Span) -> bool {
         match line[i] {
             '}' => depth += 1,
             '{' if depth > 0 => depth -= 1,
-            // `x_{sin}`: a script's group sets what it holds
             '{' if i > 0 && matches!(line[i - 1], '_' | '^') => return false,
-            // A brace right before the letters is passed on as it was.
             '{' => {
                 return i + 2 == span.col as usize
                     || i > 0 && (line[i - 1].is_alphabetic() || matches!(line[i - 1], '}' | ']' | '*'));
@@ -856,8 +818,6 @@ fn in_argument(edits: &Edits, span: Span) -> bool {
     false
 }
 
-/// Whether `\word` is defined here and its body sets exactly those letters, following the name `\protect` guards in
-/// it (source2e, ltdefns.dtx).
 fn sets_letters(analysis: &Analysis, word: &str) -> bool {
     let body = |name: &str| meaning_of(analysis, name).as_macro().filter(|m| m.arity() == 0).cloned();
     let Some(mac) = body(word) else { return false };
@@ -869,9 +829,6 @@ fn sets_letters(analysis: &Analysis, word: &str) -> bool {
     sets(&mac) || guards && body(&guarded).is_some_and(|m| sets(&m))
 }
 
-/// Whether a replacement text reaches `\mathop` (The TeXbook, chapter 17) through the macros it names.
-/// `\log` does, `\section` does not although its body holds the word `section`. A body that also reaches
-/// `\mathaccent` is an accent (`\vec` is `\mathaccentV{vec}17E`), not an operator.
 fn reaches_mathop(analysis: &Analysis, body: &[Token]) -> bool {
     use crate::engine::builtins::Syntax;
     let accents: Vec<Sym> = ["mathaccent", "Umathaccent"].iter().filter_map(|n| analysis.interner.lookup(n)).collect();
@@ -883,7 +840,6 @@ fn reaches_mathop(analysis: &Analysis, body: &[Token]) -> bool {
     operator && !accent
 }
 
-/// Whether a replacement text holds `word` as one run of character tokens.
 fn body_sets(body: &[Token], word: &str) -> bool {
     let mut run = String::new();
     for token in body {
@@ -935,7 +891,6 @@ fn ellipsis_dots(report: &mut Report) {
     }
 }
 
-/// The slip of two marks set side by side, `None` if none: the second of two equal ones or after `?` and `!`, else the first.
 fn extra_mark(a: char, b: char) -> Option<usize> {
     match (a, b) {
         ('.', '.') | (',', ',') | (';', ';') | ('?' | '!', '.') => Some(1),
@@ -950,17 +905,14 @@ fn doubled_punctuation(report: &mut Report) {
     for (i, a) in view.find(|c| crate::linter::text::PUNCTUATION.contains(c)) {
         let Some(b) = view.char_at(i + 1) else { continue };
         let Some(extra) = extra_mark(a, b) else { continue };
-        // Three or more periods are an ellipsis, left to `ellipsis-dots`.
         let (left, right) = (view.left(i, 1), view.right(i + 2));
         if a == '.' && (left == Some('.') || right == Some('.')) {
             continue;
         }
-        // `1..n` and `a..z` are ranges.
         let alnum = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
         if a == '.' && alnum(left) && alnum(right) {
             continue;
         }
-        // T1 joins `,,` into `„`, which is right only where a word starts
         let joins = view.in_ligature(i);
         let opens = !alnum(left) && right.is_some_and(|c| !c.is_whitespace());
         if !view.beside(i + 1) || !view.is_word_prose(i) || !view.is_word_prose(i + 1) || joins && opens {
@@ -979,7 +931,6 @@ fn doubled_punctuation(report: &mut Report) {
     }
 }
 
-/// Whether a chktex `CenterDots` character stands beside the dots.
 fn beside_operator(view: &View, at: usize, center: &str) -> bool {
     let sides = [view.before(at), view.after(at + 3)];
     sides.into_iter().flatten().any(|(_, c)| center.contains(c))
@@ -1010,14 +961,12 @@ fn dimension_times(report: &mut Report) {
     }
 }
 
-/// The first character set after a display, skipping the spaces and equation number the class adds.
 fn following(view: &View, from: usize, after: usize) -> Option<(usize, char)> {
     let at = (from..view.len().min(from + after))
         .find(|i| view.char_at(*i).is_some_and(|c| c != ' ') && view.is_ours(*i))?;
     Some((at, view.char_at(at)?))
 }
 
-/// `2x` as a word of its own: a factor, which `2\times` says. Not `0x`, which starts a hexadecimal number.
 fn factor(view: &View, at: usize) -> Option<String> {
     let start = view.word_range_before(at).start;
     let number = view.slice(start..at);
@@ -1028,7 +977,6 @@ fn factor(view: &View, at: usize) -> Option<String> {
     whole.then(|| view.shown(start..at + 1))
 }
 
-/// The number, the x and the number, when digits stand on both sides of `at` and TeX sets them as one run.
 fn between_numbers(view: &View, at: usize) -> Option<String> {
     let (left, _) = view.before(at).filter(|(_, c)| c.is_ascii_digit())?;
     let (right, _) = view.after(at + 1).filter(|(_, c)| c.is_ascii_digit())?;
@@ -1036,11 +984,9 @@ fn between_numbers(view: &View, at: usize) -> Option<String> {
         return None;
     }
     let start = left + 1 - view.word_before(left + 1).chars().count();
-    // `0x41` is a hexadecimal number.
     if view.slice(start..at) == "0" {
         return None;
     }
-    // A letter before the digits makes one identifier (`w120x5`), not a dimension.
     if view.char_at(start).is_some_and(char::is_alphabetic) {
         return None;
     }
@@ -1056,9 +1002,7 @@ fn math_punctuation(report: &mut Report) {
         let last = region.end - 1;
         match region.mode {
             Modes::MATH => {
-                // A `!` in math is a factorial (`$n!$`).
                 let Some(c) = view.char_at(last).filter(|c| *c != '!' && PUNCTUATION.contains(*c)) else { continue };
-                // A `.` or `?` followed by lowercase text ends no sentence: it belongs to the formula (`$use?$`).
                 let goes_on =
                     following(view, region.end, after).is_some_and(|(i, next)| next.is_lowercase() && !view.math(i));
                 if matches!(c, '.' | '?') && goes_on {

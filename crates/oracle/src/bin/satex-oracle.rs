@@ -1,19 +1,5 @@
-//! satex-oracle: checks SaTeX's analysis of plain-TeX programs against
-//! real `pdftex -ini -etex` runs ([`satex_oracle`]).
-//!
-//! `satex-oracle FILE.tex…` checks the files; `satex-oracle --generate
-//! FROM..TO` checks generated programs by seed, `--print SEED` prints one,
-//! `--save DIR` writes each program found uncovered there, and `--reduce`
-//! first cuts it down to what still shows its first violation.
-//!
-//! `satex-oracle --slice [--jobs N] [--sample N] [--seed S] [--trim] [--work
-//! DIR] PATH…` checks slices instead ([`satex_oracle::slice`]): every main
-//! file under each PATH is sliced at each line, and each standalone slice
-//! has to typeset its line exactly as the original.  The report goes to
-//! DIR/report.txt, and a second run resumes where one stopped.
-//!
-//! `satex-oracle --mutants record|verify|run …` holds known modifications of clean documents against TeX and SaTeX
-//! ([`satex_oracle::truth::command`]).
+//! Checks SaTeX against real `pdftex` runs: files, `--generate FROM..TO` programs, `--slice` PATHs
+//! (each slice must typeset its line as the original) and `--mutants` ([`satex_oracle::truth::command`]).
 
 use std::path::PathBuf;
 
@@ -99,7 +85,6 @@ fn main() {
     std::process::exit(i32::from(failed > 0));
 }
 
-/// The main files under `path`: a `.tex` file that starts a document.
 fn main_files(path: &std::path::Path) -> Vec<PathBuf> {
     let starts = |p: &std::path::Path| {
         let text = std::fs::read_to_string(p).unwrap_or_default();
@@ -151,7 +136,6 @@ fn slices(args: &[String]) -> i32 {
             }
         };
         let mut criteria = doc.criteria();
-        // A sample by seed: the same seed picks the same lines.
         if sample > 0 && criteria.len() > sample {
             let mut state = seed;
             let mut picked = Vec::new();

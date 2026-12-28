@@ -8,7 +8,6 @@ bindir="${RUNNER_TEMP:-$PWD}/satex-bin"
 mkdir -p "$bindir"
 
 if [ -n "${SATEX_BINARY:-}" ]; then
-  # every later step calls it `satex`, whatever the given file is named
   case "$SATEX_BINARY" in *.exe) name=satex.exe ;; *) name=satex ;; esac
   cp "$SATEX_BINARY" "$bindir/$name"
 else

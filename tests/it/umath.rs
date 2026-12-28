@@ -1,11 +1,10 @@
-//! LuaTeX's `\Umath` parameters. Expected values are what `luatex` (1.24, TeX Live 2026) printed.
+//! Expected values are what `luatex` (1.24, TeX Live 2026) printed.
 
 use crate::support::{PRELUDE, body, installed};
 use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Config, Engine, Load, Texmf};
 
-/// The math fonts and spacing of plain TeX, in its order.
 pub(crate) const PLAIN: &str = r"\font\tenrm=cmr10 \font\sevenrm=cmr7 \font\fiverm=cmr5
   \font\teni=cmmi10 \font\seveni=cmmi7 \font\fivei=cmmi5
   \font\tensy=cmsy10 \font\sevensy=cmsy7 \font\fivesy=cmsy5 \font\tenex=cmex10
@@ -28,12 +27,10 @@ pub(crate) fn run(engine: Engine, source: &str) -> Analysis {
     Machine::analyze(&format!("{PRELUDE}{PLAIN}{source}"), None, &cfg)
 }
 
-/// The text `expression` expands to after `source`.
 pub(crate) fn read(source: &str, expression: &str) -> String {
     body(&run(Engine::LuaTeX, &format!("{source}\\edef\\out{{{expression}}}")), "out")
 }
 
-/// The size of `\hbox{⟨source⟩}` for each case, all in one run.
 pub(crate) fn sizes(engine: Engine, cases: &[(&str, &str)]) {
     let name = |i: usize| format!("S{}{}", (b'a' + (i / 26) as u8) as char, (b'a' + (i % 26) as u8) as char);
     let text: String = cases
@@ -52,7 +49,6 @@ pub(crate) fn sizes(engine: Engine, cases: &[(&str, &str)]) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// Every parameter in every style reads as `umath.txt` has it, after `fonts`.
 fn table(section: &str, fonts: &str) {
     let text = include_str!("umath.txt");
     let rows = text.split_once(&format!("[{section}]\n")).expect("the section").1.lines();
@@ -74,9 +70,7 @@ fn table(section: &str, fonts: &str) {
     assert_eq!(got, rows);
 }
 
-/// mlist.c `fixup_math_parameters`: old-kind family 2 and 3 fonts give their `\fontdimen`s,
-/// and values made of them, to the parameters of their size's styles. Values `luatex` printed
-/// for plain TeX's fonts.
+/// mlist.c `fixup_math_parameters`
 #[test]
 fn old_math_fonts_give_the_parameters_their_fontdimens() {
     if installed() {
@@ -84,8 +78,7 @@ fn old_math_fonts_give_the_parameters_their_fontdimens() {
     }
 }
 
-/// A font luaotfload loads with `script=math` gives its `MATH` constants, in any family; one
-/// without it, and one of another script, changes nothing. Values `luatex` printed.
+/// Values `luatex` printed.
 #[test]
 fn an_opentype_math_font_gives_its_constants() {
     if !installed() {
@@ -99,9 +92,6 @@ fn an_opentype_math_font_gives_its_constants() {
     );
 }
 
-/// A parameter is assigned as a register is: in its group, outside with `\global`, with or
-/// without `=`. It is a number, a dimension or a muglue to whoever reads it, and a style
-/// command its style's number. Values `luatex` printed.
 #[test]
 fn a_parameter_is_assigned_and_read_as_a_quantity() {
     if !installed() {
@@ -120,9 +110,7 @@ fn a_parameter_is_assigned_and_read_as_a_quantity() {
     assert_eq!(read(r"\Umathradicaldegreeraise\scriptstyle 12 ", r"\the\Umathradicaldegreeraise\scriptstyle"), "12");
 }
 
-/// The space between atoms starts as TeX's table (tex.web § 764), by the muskips as they are;
-/// an assignment copies the value, so a later `\thickmuskip` does not change it. Values
-/// `luatex` printed.
+/// tex.web § 764
 #[test]
 fn a_spacing_parameter_follows_the_muskips_until_assigned() {
     if !installed() {
@@ -139,8 +127,6 @@ fn a_spacing_parameter_follows_the_muskips_until_assigned() {
     assert_eq!(read("", r"\the\Umathordopspacing\scriptstyle,\the\Umathordinnerspacing\scriptstyle"), "3.0mu,0.0mu");
 }
 
-/// An assignment in a style satex cannot name may have changed any parameter; a token that is
-/// no style command is put back, with the error LuaTeX raises, and stands for `\displaystyle`.
 #[test]
 fn an_unknown_style_leaves_every_parameter_unknown() {
     if !installed() {
@@ -157,8 +143,7 @@ fn an_unknown_style_leaves_every_parameter_unknown() {
     assert_eq!(read(source, r"\the\Umathquad\displaystyle"), "3.0pt");
 }
 
-/// A formula is set with the parameters, not with the fonts' `\fontdimen`s. Sizes `luatex`
-/// printed.
+/// Sizes `luatex` printed.
 #[test]
 fn a_formula_is_set_with_its_parameters() {
     if !installed() {
@@ -216,8 +201,7 @@ fn a_formula_is_set_with_its_parameters() {
     );
 }
 
-/// tex.web §§ 764, 766: an operator keeps its thin space beside an ordinary atom in a script,
-/// an inner atom does not. Sizes `tex` and `luatex` print alike.
+/// tex.web §§ 764, 766. `tex` and `luatex` print these sizes.
 #[test]
 fn a_script_keeps_the_space_of_an_operator_alone() {
     if !installed() {
@@ -236,8 +220,7 @@ fn a_script_keeps_the_space_of_an_operator_alone() {
     }
 }
 
-/// mlist.c `finalize_math_parameters`: the first formula fixes `\Umathspaceafterscript` at
-/// `\scriptspace`, and later changes of it do nothing. Values `luatex` printed.
+/// mlist.c `finalize_math_parameters`: the first formula fixes `\Umathspaceafterscript`. Values `luatex` printed.
 #[test]
 fn the_first_formula_fixes_the_space_after_scripts() {
     if !installed() {
@@ -250,9 +233,6 @@ fn the_first_formula_fixes_the_space_after_scripts() {
     assert_eq!(read(r"\setbox0\hbox{$\scriptspace=3pt x^2$}\setbox0\hbox{$x^2$}", r"\the\wd0"), "12.7014pt");
 }
 
-/// mlist.c: after a style command the muskips take that style's `\Umathquad`, else that of the
-/// size. satex does not tell the two apart, so where they differ the width is unknown, never
-/// the wrong one. `luatex` prints 22.91077pt.
 #[test]
 fn a_quad_of_one_style_alone_leaves_the_width_unknown() {
     if installed() {

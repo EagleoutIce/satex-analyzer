@@ -1,6 +1,5 @@
-//! Quick fixes for TeX's own errors: one table from the error's headline to the edit that repairs it,
-//! read off the source where the run raised it. A fix that gives the output TeX's recovery gives is
-//! safe; one that guesses what the text meant needs a review.
+//! Quick fixes for TeX's own errors, from the error's headline to an edit. A fix that gives the output of
+//! TeX's recovery is safe, one that guesses the meaning needs review.
 
 use crate::analysis::facts::Code;
 use crate::engine::builtins::{LoadKind, ModeCmd, Primitive, expandable};
@@ -9,14 +8,11 @@ use crate::linter::fix::{Applicability, Edit, Edits, Fix, Pos, Scan, insert};
 
 type Repair = fn(&Edits, Span, &str) -> Option<Vec<Fix>>;
 
-/// Each headline TeX (`print_err`) or LaTeX (`\@latex@error`) starts an error with, and its repair.
 const REPAIRS: [(&str, Repair); 18] = [
     ("File ended while scanning use of", close_argument),
     ("Paragraph ended before", close_argument),
     ("Too many }'s", drop_brace),
-    // this `$` closes a formula: the token it stands before is no part of one
     ("Missing $ inserted before", |_, _, _| None),
-    // the group is the template's, lost to the `}` TeX dropped before it
     ("Missing } inserted before the cell's end", |_, _, _| None),
     ("Missing $ inserted", wrap_math),
     ("Extra alignment tab", add_column),
@@ -33,9 +29,7 @@ const REPAIRS: [(&str, Repair); 18] = [
     ("Missing } inserted", close_group),
 ];
 
-/// The fixes for the error `message` raised at `span`, the likeliest first.
 pub fn repairs(edits: &Edits, span: Span, message: &str) -> Vec<Fix> {
-    // the first headline decides: a longer one that says "none" stands before the shorter it starts with
     let repair = REPAIRS.iter().find(|(head, _)| message.starts_with(head));
     repair.and_then(|(_, r)| r(edits, span, message)).unwrap_or_default()
 }
@@ -44,7 +38,6 @@ fn one(description: String, applicability: Applicability, edits: Vec<Edit>) -> O
     Some(vec![Fix::new(description, applicability, Some(edits))])
 }
 
-/// The character at `span`, with the file's path, when it is `want`.
 fn char_at(edits: &Edits, span: Span, want: char) -> Option<(String, Pos, Pos)> {
     let (path, text) = edits.text(span.file)?;
     let (start, end) = (Pos::of(span), Pos::new(span.line, span.col + 1));
@@ -60,7 +53,6 @@ struct Reach {
     end: Pos,
     depth: usize,
     line: Option<(Pos, usize)>,
-    /// The last token's end outside every group opened on the way.
     flat: Pos,
     closed: bool,
     par: bool,
@@ -105,7 +97,6 @@ fn reach(edits: &Edits, scan: &mut Scan, mut last: Pos) -> Reach {
 fn close_argument(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let (path, _, mut scan, cs) = edits.command(span)?;
     let name = scan.name(&cs)?.to_string();
-    // the arguments before it close; `[…]` are optional ones
     let r = loop {
         if scan.optional().is_some() {
             continue;
@@ -123,8 +114,6 @@ fn close_argument(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
         let description = format!("close the argument of `\\{name}` at the end of the {place}");
         Fix::new(description, Applicability::Unsafe, Some(vec![insert(&path, at, "}".repeat(depth + 1))]))
     };
-    // The line's end first: the paragraph's may lie past commands that end a
-    // paragraph through their own code (`\section`), which this scan does not see.
     let mut fixes: Vec<Fix> =
         r.line.filter(|(at, _)| *at != r.end).map(|(at, depth)| close(at, depth, "line")).into_iter().collect();
     fixes.push(close(r.end, r.depth, "paragraph"));
@@ -139,7 +128,6 @@ fn close_group(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     let (path, text) = edits.text(span.file)?;
     let mut scan = Scan::at(&text, Pos::of(span), edits.cats(span.file))?;
     let token = scan.advance()?;
-    // A command closed the group, yet a character stands here: a macro read on over it (a `\verb` in an argument).
     if scan.name(&token).is_none() && message.contains(" inserted before \\") {
         return None;
     }
@@ -153,7 +141,6 @@ fn close_group(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     // No `{` of the file's text is open: TeX inserted the group's `{` too (`$x^$`), and a
     // lone `}` would close nothing. The pair it stands for is written instead, for review.
     let mut before = Scan::at(&text, Pos::new(1, 1), edits.cats(span.file))?;
-    // Whether each open `{` follows `\left`, `\right` or `\middle`: a misplaced delimiter, not a group.
     let scans = |n: Option<&str>| {
         n.and_then(|n| edits.analysis.interner.lookup(n)).is_some_and(|s| {
             matches!(edits.analysis.env.meaning(s).prim(), Some(Primitive::Mode(ModeCmd::LeftRight { .. })))
@@ -169,14 +156,12 @@ fn close_group(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
         }
         after_delimiter = scans(before.name(&l));
     }
-    // `\left{ x \right}`: TeX's `}` before `\right` leaves the delimiter wrong and the source unbalanced
-    // once that is fixed, so the recovery is no repair; `delimiter-not-followed` fixes the delimiters.
+    // The recovery is no repair here: it would leave the source unbalanced once the delimiter is fixed.
     if open.last() == Some(&true) && scans(scan.name(&token)) {
         return None;
     }
     let depth = open.len();
     match depth {
-        // the `{` was a box's or a package's, and a pair of braces closes neither
         0 if !(edits.analysis.facts.occurrences.iter())
             .any(|o| o.span == span && o.key.starts_with("Missing { inserted")) =>
         {
@@ -194,7 +179,6 @@ fn close_group(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
 /// TeX ignores a `}` that closes no group (tex.web § 1069): deleting it
 /// changes nothing, except between two blanks, which become one.
 fn drop_brace(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
-    // After an abandoned call the brace may be the one that closes the argument the author opened.
     let facts = &edits.analysis.facts;
     let before = |at: Span| at.file == span.file && at < span;
     let cut = |text: &str| ["Paragraph ended before", "File ended while scanning"].iter().any(|h| text.starts_with(h));
@@ -253,7 +237,6 @@ fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
                     _ => end = scan.argument()?.end,
                 }
             }
-            // arguments not known: the `[…]` and `{…}` right after it, for a review
             while guess
                 && scan.peek().is_some_and(|l| {
                     l.start == end && matches!(l.tok, Tok::Chr('[', Catcode::Other) | Tok::Chr(_, Catcode::Begin))
@@ -268,13 +251,10 @@ fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     if !matches!(first.tok, Tok::Cs(_)) {
         end = scan.argument()?.end;
     }
-    // further scripts on the same nucleus
     while scan.peek().is_some_and(|l| matches!(l.tok, Tok::Chr(_, Catcode::Sup | Catcode::Sub)) && l.start == end) {
         scan.advance();
         end = scan.argument()?.end;
     }
-    // A formula's delimiters never split a word: a script inside one (`my_value`) is that character
-    // in the text, written as text.
     let body = text.body();
     let letter = |at: Option<usize>, after: bool| {
         at.and_then(|i| if after { body[i..].chars().next() } else { body[..i].chars().next_back() })
@@ -294,7 +274,6 @@ fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     one(format!("set it as a formula, `{open}…{close}`"), Applicability::Unsafe, edits)
 }
 
-/// The table environment last begun before `span` in its file, when it has not ended there.
 fn open_table<'a>(edits: &Edits<'a>, span: Span) -> Option<&'a crate::analysis::facts::Occurrence> {
     use crate::engine::builtins::OccKind;
     let tables = &edits.analysis.settings.conventions.tables.environments;
@@ -317,11 +296,9 @@ fn open_table<'a>(edits: &Edits<'a>, span: Span) -> Option<&'a crate::analysis::
 fn end_row(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let begin = open_table(edits, span)?;
     let (path, text) = edits.text(span.file)?;
-    // `\\` stands there already: it is no row end here (`\centering` made it a line's)
     if text.body()[..text.offset(Pos::of(span))?].trim_end().ends_with("\\\\") {
         return None;
     }
-    // the first one leaves its cell broken, and a later one may follow from that
     let misplaced = |key: &str| ["Misplaced \\noalign", "Misplaced \\omit"].iter().any(|h| key.starts_with(h));
     let mut errors = edits.analysis.facts.occurrences.iter().filter(|o| misplaced(&o.key)).map(|o| o.span);
     if errors.any(|at| at.file == span.file && at > begin.span && at < span) {
@@ -344,7 +321,6 @@ fn add_column(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     }
     scan.optional();
     let spec = scan.group()?;
-    // the last column: a letter at the top level and the groups right after it (`p{3cm}`)
     let (mut depth, mut column, mut taking) = (0usize, None::<(Pos, Pos)>, false);
     for l in &spec.inner {
         match l.tok {
@@ -371,7 +347,6 @@ fn escape_tab(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     one("write `\\&`".into(), Applicability::Unsafe, vec![Edit { path, start, end, replacement: "\\&".into() }])
 }
 
-/// Text before a `\begin{document}` the file never has, and no package loaded after it: the document starts there.
 fn begin_document(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let facts = &edits.analysis.facts;
     let begun = facts
@@ -390,11 +365,8 @@ fn begin_document(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     one("begin the document here".into(), Applicability::Unsafe, edits)
 }
 
-/// `\item` outside a list: this item and the lonely ones the run met right after it, each to where its text reaches, in an `itemize`.
 fn wrap_list(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     let (path, text) = edits.text(span.file)?;
-    // Inside `\begin{X}` of an undefined X (a misspelled list): the fix is X's name, not a new list.
-    // Its error is the last environment event before the item.
     use crate::engine::builtins::OccKind;
     let before = (edits.analysis.facts.occurrences.iter())
         .filter(|o| o.span.file == span.file && o.span < span)
@@ -415,13 +387,11 @@ fn wrap_list(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     let mut end = scan.advance()?.end;
     loop {
         let r = reach(edits, &mut scan, end);
-        // the paragraph ends inside a group (`{\large A line.\par}`), which the list leaves out
         if r.depth > 0 {
             end = r.flat;
             break;
         }
         end = r.end;
-        // past a paragraph's end, the next lonely item goes on the list
         let next = loop {
             let Some(l) = scan.peek().cloned().filter(|_| r.par) else { break None };
             if !matches!(l.tok, Tok::Chr(_, Catcode::Space)) && scan.name(&l) != Some("par") {
@@ -438,7 +408,6 @@ fn wrap_list(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
     one("put the items in an `itemize`".into(), Applicability::Unsafe, begin)
 }
 
-/// `\\` where no line is open: TeX drops it, so deleting it is safe. A space it asks for (`\\[1em]`) is most likely meant as `\vspace`.
 fn drop_newline(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let (path, text, mut scan, cs) = edits.command(span)?;
     if scan.name(&cs)? != "\\" {
@@ -447,7 +416,6 @@ fn drop_newline(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let star = scan.star();
     let Some(space) = scan.optional() else {
         let from = text.offset(cs.end)?;
-        // the star is a part of the command (`\\*`)
         let from = if star { from + text.body()[from..].find('*')? + 1 } else { from };
         let rest = text.body()[from..].split('\n').next()?;
         let end = text.pos(from + rest.len() - rest.trim_start().len());
@@ -534,7 +502,6 @@ fn brace_script(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     one(format!("brace the first scripted part: `{{…{script}…}}{script}`"), Applicability::Unsafe, edits)
 }
 
-/// Where the math atom ending `chars` starts: a `{…}` group, a command or one character.
 fn atom_start(chars: &[char]) -> Option<usize> {
     let end = chars.iter().rposition(|c| !c.is_whitespace())?;
     if chars[end] == '}' {

@@ -12,7 +12,6 @@ thread_local! {
     static ENCODING: Cell<Encoding> = const { Cell::new(Encoding::Utf8) };
 }
 
-/// What `engine` prints of a character as it is, started with a format or without one.
 pub fn shown_by(engine: Engine, format: bool) -> Shows {
     match engine.props().prints {
         Prints::All => Shows::All,
@@ -22,17 +21,14 @@ pub fn shown_by(engine: Engine, format: bool) -> Shows {
     }
 }
 
-/// The encoding in force on this thread.
 pub fn encoding() -> Encoding {
     ENCODING.with(Cell::get)
 }
 
-/// Whether an input character is a Unicode one, not a byte.
 pub fn reads_unicode() -> bool {
     encoding() != Encoding::Bytes
 }
 
-/// Whether a pTeX engine reads: its characters are kanji tokens or bytes ([`crate::engine::kanji`]).
 pub fn reads_kanji() -> bool {
     matches!(encoding(), Encoding::Uptex | Encoding::Euc)
 }
@@ -43,20 +39,16 @@ pub fn set_encoding(encoding: Encoding) {
     ENCODING.with(|cell| cell.set(encoding));
 }
 
-/// Run `f` under `encoding` and put the old one back.
 pub fn with<R>(encoding: Encoding, f: impl FnOnce() -> R) -> R {
     crate::util::slot::within(&ENCODING, encoding, f).0
 }
 
-/// What XeTeX reads bytes that make no character as.
 const REPLACEMENT: char = '\u{FFFD}';
 
-/// `bytes` past a UTF-8 byte order mark, where the engine's first column is.
 pub fn without_bom(bytes: &[u8]) -> &[u8] {
     bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(bytes)
 }
 
-/// The bytes of a file that are no UTF-8: how many, and the line and column of the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Invalid {
     pub bytes: usize,
@@ -64,10 +56,8 @@ pub struct Invalid {
     pub col: u32,
 }
 
-/// A file's bytes as the characters the engine reads, and those that were no UTF-8.
-/// A UTF-8 byte order mark at the start is no text: web2c's `input_line` skips it (texmfmp.c),
-/// so `\documentclass` after it is the first command.
-/// Characters satex keeps for itself are any character in it ([`foreign`]).
+/// Also returns what was no UTF-8. web2c's `input_line` skips a leading byte order mark
+/// (texmfmp.c). Characters satex keeps for itself become any character ([`foreign`]).
 pub fn decode_counted(bytes: &[u8]) -> (String, Option<Invalid>) {
     if encoding() == Encoding::Bytes {
         return (without_bom(bytes).iter().map(|&b| char::from(b)).collect(), None);
@@ -77,9 +67,7 @@ pub fn decode_counted(bytes: &[u8]) -> (String, Option<Invalid>) {
     (foreign(&text).unwrap_or(text), invalid)
 }
 
-/// What starts a character set of ISO-2022-JP: JIS X 0208 of 1978 and 1983, whose characters are two bytes.
 const JIS_IN: [&str; 2] = ["\x1b$@", "\x1b$B"];
-/// ASCII and JIS X 0201's Latin letters.
 const JIS_OUT: [&str; 2] = ["\x1b(B", "\x1b(J"];
 
 /// The characters of `text` a pTeX engine reads and the byte each starts at, with the ISO-2022-JP in it read as such:
@@ -106,13 +94,10 @@ fn kanji_chars(text: &str) -> impl Iterator<Item = (usize, char)> + '_ {
     })
 }
 
-/// Whether a pTeX engine reads `text` through [`kanji_chars`].
 fn has_jis(text: &str) -> bool {
     reads_kanji() && text.contains('\x1b') && JIS_IN.iter().any(|m| text.contains(m))
 }
 
-/// A file as the UTF-8 it is in: pTeX guesses EUC-JP and Shift_JIS (`guess_input_kanji_encoding` in texmf.cnf, on for
-/// the engines whose own characters are EUC), upTeX takes UTF-8. A file that is none of these stays as it is.
 fn legacy(bytes: &[u8]) -> Cow<'_, [u8]> {
     if encoding() != Encoding::Euc || std::str::from_utf8(bytes).is_ok() {
         return Cow::Borrowed(bytes);
@@ -123,7 +108,6 @@ fn legacy(bytes: &[u8]) -> Cow<'_, [u8]> {
         .map_or(Cow::Borrowed(bytes), |text| Cow::Owned(text.into_owned().into_bytes()))
 }
 
-/// [`decode_counted`] of a file a run wrote, whose unknown text reads back as such.
 pub fn decode_written(bytes: &[u8]) -> (String, Option<Invalid>) {
     let bytes = without_bom(bytes);
     if encoding() == Encoding::Bytes {
@@ -149,7 +133,6 @@ pub fn decode_written(bytes: &[u8]) -> (String, Option<Invalid>) {
                         col: line.chars().count() as u32 + 1,
                     }
                 });
-                // pTeX has a byte that is no part of a character as that byte.
                 let (c, len) = if reads_kanji() { (char::from(tail[0]), 1) } else { sequence(tail) };
                 first.bytes += len;
                 out.push(c);
@@ -159,10 +142,6 @@ pub fn decode_written(bytes: &[u8]) -> (String, Option<Invalid>) {
     }
 }
 
-/// The character XeTeX's `get_uni_c` (XeTeX_ext.c) reads at the start of `bytes`, which hold no UTF-8 there, and its
-/// length: a byte of 80 to BF is that character, an overlong form its number, and what is cut short or past U+10FFFF
-/// one replacement character. A surrogate is a character no text here holds, so any. LuaTeX stops with "String
-/// contains an invalid utf-8 sequence" instead, so the caller records a gap.
 fn sequence(bytes: &[u8]) -> (char, usize) {
     let lead = u32::from(bytes[0]);
     let (more, lead) = match lead {
@@ -183,14 +162,10 @@ fn sequence(bytes: &[u8]) -> (char, usize) {
     (char::from_u32(c).unwrap_or(any), more + 1)
 }
 
-/// The least web2c's `max_in_open` may be: files nested less deep always open.
 pub const INF_MAX_IN_OPEN: usize = 6;
 
-/// The engine slot of `\XeTeXdefaultencoding`: 0 UTF-8, 1 [`Foreign::Bytes`], else [`Foreign::Any`].
 pub const DEFAULT_ENCODING: &str = "input.encoding";
 
-/// How XeTeX turns a file into characters where satex does not: another encoding than UTF-8, one whose bytes below 80
-/// are ASCII or any, or `\XeTeXinputnormalization` 1 (composed) and others.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Foreign {
     Bytes,
@@ -200,7 +175,6 @@ pub enum Foreign {
 }
 
 impl Foreign {
-    /// By the name ICU takes, `None` for UTF-8. ICU skips case and punctuation in it.
     pub fn encoding(name: &str) -> Option<Foreign> {
         let name: String = name.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
         let over_ascii = ["bytes", "iso8859", "latin", "windows125", "cp125", "macintosh", "macroman", "koi8"];
@@ -210,7 +184,6 @@ impl Foreign {
         }
     }
 
-    /// Whether `c` stays itself whatever stands around it.
     fn keeps(self, c: char) -> bool {
         match self {
             _ if matches!(c, '\n' | '\r') => true,
@@ -224,8 +197,6 @@ impl Foreign {
         }
     }
 
-    /// `text` with what this reads otherwise as unknown text, in its place; `None` if it changes nothing. A character
-    /// may compose with the one before it.
     pub fn blur(self, text: &[char]) -> Option<Vec<char>> {
         let first = text.iter().position(|&c| !self.keeps(c))?;
         let mut out = text.to_vec();
@@ -241,8 +212,6 @@ impl Foreign {
     }
 }
 
-/// Where a file began to be read `how` ([`crate::engine::tex::Mouth::read_as`]): the characters before it, and whether
-/// that changed any after it.
 #[derive(Clone, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Reading {
     pub at: usize,
@@ -250,21 +219,16 @@ pub struct Reading {
     pub changed: bool,
 }
 
-/// `text` where no run of satex's wrote it: its [`reserved`](crate::engine::tex::reserved) characters stand for any.
-/// `None` for text without one.
 pub fn foreign(text: &str) -> Option<String> {
     use crate::engine::tex::{UNKNOWN_ANY, reserved};
-    // Each begins with this byte, which most files never hold.
     (text.as_bytes().contains(&0xF4) && text.contains(reserved))
         .then(|| text.replace(reserved, UNKNOWN_ANY.encode_utf8(&mut [0; 4])))
 }
 
-/// A file's bytes as the characters the engine reads.
 pub fn decode(bytes: &[u8]) -> String {
     decode_counted(bytes).0
 }
 
-/// Text already held as UTF-8 (read before the encoding was settled, or an editor's buffer), as the engine's characters.
 pub fn recode(text: &str) -> Cow<'_, str> {
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
     match encoding() {
@@ -285,27 +249,22 @@ pub fn read_text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| char::from(b)).collect())
 }
 
-/// Whether `bytes` are no text: an image or archive named by mistake. Compressed data holds a control byte in
-/// every ninth place, a text none, so a sixteenth of them decides. Bytes that are no UTF-8 say nothing: they are
-/// the letters of an 8-bit encoding (KOI8-R, Latin-1), which TeX reads. A stray NUL in a text is TeX's to report.
+/// Whether `bytes` are an image or archive named by mistake. Compressed data holds a control byte
+/// in every ninth place, so a sixteenth decides. Invalid UTF-8 says nothing, as 8-bit encodings are
+/// read.
 pub fn binary(bytes: &[u8]) -> bool {
     let control = |&&b: &&u8| b == 0x7F || b < b' ' && !b"\t\n\x0c\r".contains(&b);
     bytes.iter().filter(control).count() * 16 > bytes.len()
 }
 
-/// The bytes of the document piped in on stdin, which has no path to read them again from.
 static PIPED: std::sync::OnceLock<Vec<u8>> = std::sync::OnceLock::new();
 
-/// [`read_text`] of stdin's bytes, kept for [`recode_read`].
 pub fn read_piped(bytes: Vec<u8>) -> String {
     let text = read_text(bytes.clone());
     let _ = PIPED.set(bytes);
     text
 }
 
-/// [`recode`] of the document text [`read_text`] read from `path`, or from stdin when there is no path.
-/// Text read one character per byte is decoded from those bytes, as an `\input` file is (recoding would split each one).
-/// Only the text read counts: an editor's buffer is Unicode. With what of it is no UTF-8.
 pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> (Cow<'t, str>, Option<Invalid>) {
     // the disk's bytes, read past the overlay: this look is no read of the run's, so it records nothing
     let path = path.filter(|p| *p != std::path::Path::new(crate::project::overlay::NO_FILE));
@@ -320,11 +279,8 @@ pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> (Cow<'t
     }
 }
 
-/// `text` of a pTeX engine, which holds kanji beside the bytes of other characters, with those put together again.
-/// What spells no UTF-8 stands as it is, so a text is joined once however often this is asked.
 pub fn joined(text: &str) -> Cow<'_, str> {
     let byte = |c: char| u8::try_from(c).ok().filter(|b| !b.is_ascii());
-    // A character's first byte is one of these, and few texts hold any.
     if !reads_kanji() || !text.contains(|c: char| matches!(c, '\u{C2}'..='\u{F4}')) {
         return Cow::Borrowed(text);
     }
@@ -349,7 +305,6 @@ pub fn joined(text: &str) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// The bytes the engine writes for `text` it holds: the way back of [`decode`] and [`recode`].
 pub fn encode(text: &str) -> Cow<'_, [u8]> {
     if matches!(encoding(), Encoding::Utf8 | Encoding::Lua) || text.is_ascii() {
         return Cow::Borrowed(text.as_bytes());
@@ -370,7 +325,6 @@ pub fn encode(text: &str) -> Cow<'_, [u8]> {
     Cow::Owned(bytes)
 }
 
-/// [`encode`]d text as UTF-8, a byte that is none as `other` says.
 fn outside(text: &str, other: fn(u8) -> char) -> Cow<'_, str> {
     let Cow::Owned(bytes) = encode(text) else { return Cow::Borrowed(text) };
     let mut out = String::with_capacity(text.len());
@@ -381,9 +335,6 @@ fn outside(text: &str, other: fn(u8) -> char) -> Cow<'_, str> {
     Cow::Owned(out)
 }
 
-/// Text an 8-bit engine read byte by byte (`H\u{c3}\u{a4}rer`), as the file wrote it (`Härer`),
-/// so a key compares with a `.bib` file. A byte that is no UTF-8 is the Latin-1 character it is shown with.
-/// Bytes that spell a character satex keeps for itself are any character.
 pub fn as_written(text: &str) -> Cow<'_, str> {
     if reads_kanji() {
         return joined(text);
@@ -398,13 +349,10 @@ pub fn as_written(text: &str) -> Cow<'_, str> {
     Cow::Owned(outside(&text, char::from).into_owned())
 }
 
-/// The file the engine's `name` spells. A byte that is no UTF-8 fits no file satex can name.
 pub fn file_name(name: &str) -> Cow<'_, str> {
     outside(name, |_| REPLACEMENT)
 }
 
-/// Each byte a character of its own, as an 8-bit engine reads it. Unknown text a run wrote, and the mark
-/// between texts, stay one character each, so they read back as such.
 fn as_bytes(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len());
     let mut at = 0;
@@ -434,8 +382,6 @@ fn as_bytes(bytes: &[u8]) -> String {
     out
 }
 
-/// The byte offset in `line`, as the file writes it, of the satex column
-/// `col` (1-based).  A column past the line is its end.
 pub fn byte_of_col(line: &str, col: u32) -> usize {
     let skip = col.saturating_sub(1) as usize;
     match encoding() {
@@ -448,7 +394,6 @@ pub fn byte_of_col(line: &str, col: u32) -> usize {
     }
 }
 
-/// The satex column of a byte offset in `line`, as the file writes it.
 pub fn col_of_byte(line: &str, at: usize) -> u32 {
     let at = at.min(line.len());
     match encoding() {
@@ -459,13 +404,10 @@ pub fn col_of_byte(line: &str, at: usize) -> u32 {
         Encoding::Utf8 | Encoding::Lua | Encoding::Uptex | Encoding::Euc => {
             line[..line.floor_char_boundary(at)].chars().count() as u32 + 1
         }
-        // Every byte is a column of its own, the ones inside a character too.
         Encoding::Bytes => at as u32 + 1,
     }
 }
 
-/// How many columns `text` spans, as a [`Mouth`](crate::engine::tex::Mouth) counts
-/// them: bytes for an 8-bit engine, characters otherwise.
 pub fn columns(text: &str) -> usize {
     match encoding() {
         _ if has_jis(text) => kanji_chars(text).count(),
@@ -476,7 +418,6 @@ pub fn columns(text: &str) -> usize {
 
 #[cfg(test)]
 mod written_tests {
-    /// ptexenc's reading, as `ptex -ini` and `uptex -ini` print these files (TeX Live 2026).
     #[test]
     fn a_japanese_file_reads_in_its_encoding() {
         use super::{Encoding, byte_of_col, col_of_byte, columns, decode, recode, with};
@@ -488,7 +429,6 @@ mod written_tests {
             with(encoding, || {
                 assert_eq!((decode(text.as_bytes()).as_str(), decode(jis.as_bytes()).as_str()), (text, text));
                 assert_eq!(recode(jis), text);
-                // The columns are the engine's, the bytes the file's.
                 let line = jis.trim_end();
                 assert_eq!((columns(line), byte_of_col(line, 2), byte_of_col(line, 6)), (6, 4, line.len() - 1));
                 assert_eq!((col_of_byte(line, 4), col_of_byte(line, line.len() - 1)), (2, 6));
@@ -498,7 +438,6 @@ mod written_tests {
         with(Encoding::Uptex, || assert_eq!(decode(&euc[..3]), "[\u{b4}\u{c1}"));
     }
 
-    /// An 8-bit engine's bytes of UTF-8 text are the text the file wrote, and both ways back agree.
     #[test]
     fn bytes_of_utf8_read_back_as_written() {
         use super::{Encoding, as_written, decode, encode, file_name, recode, with};
@@ -512,7 +451,6 @@ mod written_tests {
                 assert_eq!(decode(&encode(&recode(text))), recode(text));
             }
         });
-        // No file forges a character of satex's own: not one it reads, not one it has the engine write byte by byte.
         let (forged, any) = ("a\u{10fffe}\u{10fef0}", "a\u{10fffa}\u{10fffa}");
         with(Encoding::Bytes, || {
             assert_eq!(recode(forged), "a\u{f4}\u{8f}\u{bf}\u{be}\u{f4}\u{8f}\u{bb}\u{b0}");
@@ -524,7 +462,6 @@ mod written_tests {
             assert_eq!((recode(forged).as_ref(), decode(forged.as_bytes()).as_str()), (any, any));
             assert_eq!(super::decode_written(forged.as_bytes()).0, forged);
         });
-        // A Unicode engine holds what the file wrote.
         with(Encoding::Utf8, || assert_eq!(as_written("\u{c3}\u{a4}"), "\u{c3}\u{a4}"));
     }
 }
@@ -533,7 +470,6 @@ mod written_tests {
 mod broken_input {
     use super::*;
 
-    /// Any bytes are a source file, and any column a place in a line.
     #[test]
     fn no_source_bytes_are_too_broken() {
         for bytes in crate::util::damaged("\u{feff}a é 😀 ^^ab\r\n%\n".as_bytes()) {

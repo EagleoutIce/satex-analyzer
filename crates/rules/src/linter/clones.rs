@@ -55,7 +55,6 @@ place. It is unsafe: the macro's name is a guess.",
 fn clones(report: &mut Report) {
     let analysis = report.analysis();
     let cfg = &analysis.settings.lints.clones;
-    // a run still reading has not seen every place: it would name some, then others
     if !cfg.enabled || analysis.prefix() {
         return;
     }
@@ -66,9 +65,7 @@ fn clones(report: &mut Report) {
     let start = report.index().document_start();
     let mut lexer = Lexer::new(cfg);
     let mut texts = Texts::default();
-    // A file that sets no text only defines (`stats.tex`, a script's output): its lines repeat by nature.
     let data_files = crate::linter::shared::definition_files(analysis, &report.edits());
-    // TeX source is what a load read, whatever its name: `\openin` and graphics register files too
     let loads = analysis.facts.loads.iter().filter(|l| !matches!(l.kind, LoadKind::Lua | LoadKind::Font));
     let loaded: HashSet<FileId> = loads.filter_map(|l| l.file).collect();
     for file in verbatim::files(analysis, sources) {
@@ -90,7 +87,7 @@ fn clones(report: &mut Report) {
     let Lexer { names, out: units, .. } = lexer;
     let search = Search::new(&units, &names, cfg);
     let mut taken: HashSet<String> = HashSet::default();
-    // a place no line of was run, set or stored (behind `\endinput`, in an arm never taken) is no copy
+    // A place no line of was run, set or stored is no copy.
     let lines = |at: Span| (at.file, at.line);
     let mut run: HashSet<(FileId, u32)> = analysis.facts.expansions.iter().map(|e| lines(e.span)).collect();
     run.extend(analysis.facts.text.at.iter().map(|s| lines(s.span)));
@@ -113,8 +110,6 @@ fn clones(report: &mut Report) {
     same_bodies(report);
 }
 
-/// The clone groups of `source` read as one LaTeX file's body: each group's
-/// places and holes, for tests and measurements without a run.
 pub fn groups_in(source: &str, cfg: &Clones) -> Vec<(usize, usize)> {
     let text = Rc::new(Text::new(source.to_string()));
     let mut lexer = Lexer::new(cfg);
@@ -123,13 +118,11 @@ pub fn groups_in(source: &str, cfg: &Clones) -> Vec<(usize, usize)> {
     search.groups(&Texts::from_iter([(0, text)])).iter().map(|g| (g.places.len(), g.holes.len())).collect()
 }
 
-/// What a hole is the value of: the key before its `=`, else the nearest command before it.
 fn label(search: &Search, at: u32, from: u32) -> String {
     let u = search.u;
     if at >= from + 2 && search.text(at - 1) == "=" && u[at as usize - 2].kind == Kind::Value {
         return format!("`{}`", search.text(at - 2));
     }
-    // Back over whole groups and options, and out of the one the hole is in.
     let mut depth = 0;
     for i in (from..at).rev() {
         let unit = u[i as usize];
@@ -167,13 +160,11 @@ fn finding(
             hole.iter().zip(places.iter()).map(|(&h, &p)| slice(region(search, p, h)).trim().to_string()).collect()
         })
         .collect();
-    // characters of a value, so a hole's values fit one line of the message
     const SHOWN: usize = 25;
     let shown = |v: &str| match v.is_empty() {
         true => "nothing".to_string(),
         false => crate::util::elide(&v.replace('\n', " "), SHOWN),
     };
-    // how many places and values the message lists: a block may repeat hundreds of times
     const LISTED: usize = 9;
     let listed = |mut all: Vec<String>, by: &str| {
         let more = all.len().saturating_sub(LISTED);
@@ -204,7 +195,6 @@ fn finding(
     report.add_fix_related(at, &name, message, fix, &related);
 }
 
-/// The fix: one `\newcommand` with a parameter per hole, used at every place.
 fn macro_fix(
     report: &Report,
     search: &Search,
@@ -217,7 +207,6 @@ fn macro_fix(
     let u = search.u;
     let places = &group.places;
     let n = group.holes.len();
-    // The macro's name, from the block's first environment or command.
     let analysis = report.analysis();
     let base: String = (places[0].0..places[0].1)
         .map(|i| search.text(i))
@@ -242,7 +231,6 @@ fn macro_fix(
     let slice = |(file, from, to): (FileId, Pos, Pos)| -> Option<String> {
         texts.get(&file).and_then(|t| t.slice(from, to)).map(str::to_string)
     };
-    // A `#` belongs to a definition, a comment would swallow the brace after a value.
     let commented = |text: &str| text.lines().any(|l| crate::engine::tex::comment_start(l).is_some());
     let param = (places[0].0..places[0].1).any(|i| u[i as usize].kind == Kind::Param);
     let holes_ok = group.holes.iter().all(|hole| {
@@ -254,7 +242,6 @@ fn macro_fix(
     if param || !holes_ok {
         return none();
     }
-    // The body: the first place with each hole a parameter.
     let t = places[0];
     let file = u[t.0 as usize].file;
     let mut body = String::new();
@@ -273,7 +260,6 @@ fn macro_fix(
     body.push_str(&rest);
     let arity = if n == 0 { String::new() } else { format!("[{n}]") };
     let definition = format!("\\newcommand{{\\{name}}}{arity}{{{body}}}\n");
-    // Before `\begin{document}` when every place is in the body, else before the first place.
     let edits_of = report.edits();
     let at_start = start.filter(|_| places.iter().all(|p| u[p.0 as usize].body));
     let (def_file, def_at) = match at_start {
@@ -300,14 +286,12 @@ fn macro_fix(
     Fix::new(advice, Applicability::Unsafe, Some(edits))
 }
 
-/// Two of the document's macros with the same body: the later one is defined through the earlier.
 fn same_bodies(report: &mut Report) {
     let analysis = report.analysis();
     let index = report.index();
     let mut seen: HashMap<String, (crate::engine::tex::Sym, Span)> = HashMap::default();
     let mut names: HashSet<crate::engine::tex::Sym> = HashSet::default();
     let mut found = Vec::new();
-    // two values of a data file that happen to be equal are no copy
     let data_files = crate::linter::shared::definition_files(analysis, &report.edits());
     for def in &analysis.facts.defs {
         if def.tag != "macro"
@@ -319,10 +303,8 @@ fn same_bodies(report: &mut Report) {
             continue;
         }
         let Some(mac) = def.mac.as_ref().filter(|m| !m.replacement_text.is_empty()) else { continue };
-        // Written with `\def` and its kin, or with `\newcommand`'s, whose body a fix can rewrite.
         let by = analysis.interner.name(def.by);
         let command = match analysis.env.meaning(def.by).prim() {
-            // `\edef` stores a value: equal ones are no copy.
             Some(crate::engine::builtins::Primitive::Def { expand: false, .. }) => None,
             None if matches!(by, "newcommand" | "renewcommand" | "providecommand") => {
                 report.edits().call_before(def.span, by)
@@ -346,7 +328,6 @@ fn same_bodies(report: &mut Report) {
     }
 }
 
-/// The edit that makes the body of the `\newcommand` at `span` read `call`.
 fn body_edit(edits: &crate::linter::fix::Edits, span: Span, call: &str) -> Option<Vec<Edit>> {
     let (path, text) = edits.text(span.file)?;
     let mut scan = Scan::at(&text, Pos::new(span.line, span.col), edits.cats(span.file))?;

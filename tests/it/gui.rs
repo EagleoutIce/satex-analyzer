@@ -1,5 +1,3 @@
-//! `satex gui` on a project, driven as the page's worker drives it (`doc/site/worker.js`, `LocalEngine`).
-
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
@@ -21,12 +19,10 @@ impl Drop for Gui {
 }
 
 impl Gui {
-    /// A server on a fresh project holding `files`, with a site of one page.
     fn start(name: &str, files: &[(&str, &str)]) -> Gui {
         Gui::with(name, files, &[])
     }
 
-    /// The same with `flags` before `gui`.
     fn with(name: &str, files: &[(&str, &str)], flags: &[&str]) -> Gui {
         let root = crate::support::scratch_dir(
             Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -67,7 +63,6 @@ impl Gui {
         Gui { child, port, token, dir: dir.canonicalize().unwrap(), root }
     }
 
-    /// One request: the status line, the headers and the body.
     fn ask(&self, method: &str, target: &str, headers: &str, body: &str) -> (String, String) {
         let mut stream = std::net::TcpStream::connect(("127.0.0.1", self.port)).unwrap();
         let head = format!("{method} {target} HTTP/1.1\r\n{headers}Content-Length: {}\r\n\r\n", body.len());
@@ -79,14 +74,11 @@ impl Gui {
         (head.to_string(), body.to_string())
     }
 
-    /// A request as the page sends it: its own host, the token's cookie.
     fn page(&self, method: &str, target: &str, body: &str) -> (String, String) {
         let headers = format!("Host: 127.0.0.1:{}\r\nCookie: satex-gui={}\r\n", self.port, self.token);
         self.ask(method, target, &headers, body)
     }
 
-    /// One language server message: the notifications of runs that ended
-    /// meanwhile, in order, then its replies. Status lines left out.
     fn lsp(&self, message: serde_json::Value) -> Vec<serde_json::Value> {
         let (head, body) = self.page("POST", "/__satex/lsp?s=t", &message.to_string());
         assert!(head.starts_with("HTTP/1.1 200"), "{head}");
@@ -102,12 +94,11 @@ impl Gui {
 fn gui_serves_only_its_own_browser() {
     let gui = Gui::start("token", &[("main.tex", "hello\\bye\n")]);
     let host = format!("Host: 127.0.0.1:{}\r\n", gui.port);
-    // no cookie, a wrong one, another host name (DNS rebinding): refused
+    // no cookie, a wrong one or another host name (DNS rebinding) is refused
     assert!(gui.ask("GET", "/__satex/local", &host, "").0.contains("403"));
     assert!(gui.ask("GET", "/__satex/local", &format!("{host}Cookie: satex-gui=0\r\n"), "").0.contains("403"));
     let rebound = format!("Host: evil.example:{}\r\nCookie: satex-gui={}\r\n", gui.port, gui.token);
     assert!(gui.ask("GET", "/__satex/local", &rebound, "").0.contains("403"));
-    // the printed address sets the cookie
     let (head, _) = gui.ask("GET", &format!("/play/?token={}", gui.token), &host, "");
     assert!(
         head.contains("303") && head.contains(&format!("satex-gui={}; HttpOnly; SameSite=Strict", gui.token)),
@@ -117,7 +108,6 @@ fn gui_serves_only_its_own_browser() {
     let local: serde_json::Value = serde_json::from_str(&local).unwrap();
     assert_eq!(local["dir"], gui.dir.to_string_lossy().as_ref());
     assert_eq!(local["files"][0][0], "main.tex");
-    // the page says it is local and fetches no package
     let (_, page) = gui.page("GET", "/play/", "");
     assert!(page.contains("\"local\"") && page.contains("\"packages\":[]"), "{page}");
 }
@@ -133,30 +123,25 @@ fn gui_reads_and_writes_inside_the_project_only() {
     assert!(gui.page("GET", &file(&gui.dir.join("../outside.tex")), "").0.contains("404"));
     assert!(gui.page("PUT", &file(&outside), "changed").0.contains("404"));
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "secret");
-    // a link inside the project to a file outside leads nowhere
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&outside, gui.dir.join("link.tex")).unwrap();
         assert!(gui.page("GET", &file(&gui.dir.join("link.tex")), "").0.contains("404"));
         assert!(gui.page("PUT", &file(&gui.dir.join("link.tex")), "changed").0.contains("404"));
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "secret");
-        // deleting a link deletes the link, never its target (it deleted the target, 2026-12-17)
         std::fs::write(gui.dir.join("target.tex"), "kept").unwrap();
         std::os::unix::fs::symlink(gui.dir.join("target.tex"), gui.dir.join("alias.tex")).unwrap();
         assert!(gui.page("DELETE", &file(&gui.dir.join("alias.tex")), "").0.contains("200"));
         assert!(gui.dir.join("alias.tex").symlink_metadata().is_err());
         assert_eq!(std::fs::read_to_string(gui.dir.join("target.tex")).unwrap(), "kept");
-        // a write through a dangling link is refused: it replaced the link by a plain file
         std::os::unix::fs::symlink(gui.dir.join("gone.tex"), gui.dir.join("dangling.tex")).unwrap();
         assert!(gui.page("PUT", &file(&gui.dir.join("dangling.tex")), "x").0.contains("404"));
         assert!(gui.dir.join("dangling.tex").symlink_metadata().unwrap().file_type().is_symlink());
     }
-    // a chunked body, read as none, emptied the file: refused
     let chunked =
         format!("Host: 127.0.0.1:{}\r\nCookie: satex-gui={}\r\nTransfer-Encoding: chunked\r\n", gui.port, gui.token);
     assert!(gui.ask("PUT", &file(&gui.dir.join("main.tex")), &chunked, "").0.contains("411"));
     assert!(std::fs::read_to_string(gui.dir.join("main.tex")).unwrap().contains("hello"));
-    // a decoded line break in a redirect's path stays encoded: no header of the asker's
     let (head, _) = gui.ask(
         "GET",
         &format!("/x%0D%0AX-Evil:%201?token={}", gui.token),
@@ -164,7 +149,6 @@ fn gui_reads_and_writes_inside_the_project_only() {
         "",
     );
     assert!(head.contains("303") && !head.lines().any(|l| l.starts_with("X-Evil")), "{head}");
-    // a new file in a new folder, and an edit that keeps the file's line ends
     assert!(gui.page("PUT", &file(&gui.dir.join("sub/new.tex")), "new").0.contains("200"));
     assert_eq!(std::fs::read_to_string(gui.dir.join("sub/new.tex")).unwrap(), "new");
     gui.page("PUT", &file(&gui.dir.join("crlf.tex")), "a\nc\n");
@@ -184,7 +168,6 @@ fn gui_language_server_answers_through_the_page_transport() {
     let text = "\\undefinedname\\bye\n";
     let open = serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen",
         "params": { "textDocument": { "uri": uri, "languageId": "latex", "version": 1, "text": text } } });
-    // nothing runs on an open: only the installation's names go out
     assert!(gui.lsp(open).iter().all(|m| m["method"] == "satex/names"));
     let out = gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": {} }));
     let published = out
@@ -195,9 +178,6 @@ fn gui_language_server_answers_through_the_page_transport() {
     assert!(said.contains("undefinedname"), "{said}");
 }
 
-/// Files landing outside the documents (a package bundle) keep the checkpoints whose lookups they leave alone.
-/// A name looked for and missed is looked for again, so an `\\input` of a file that came since reads it.
-/// Pins the checkpoint reuse after a bundle lands, which used to rerun the preamble after each fetch.
 #[test]
 fn gui_reads_a_file_that_landed_since_the_last_run() {
     let text = "\\input late\n\\latemacro\n";
@@ -221,15 +201,12 @@ fn gui_reads_a_file_that_landed_since_the_last_run() {
     assert!(!after.contains("latemacro"), "{after}");
 }
 
-/// Bug: an edit of the preamble ran twice in the playground, once for the edit and once for each package that landed
-/// meanwhile, asked for or not.
 #[test]
 fn gui_runs_once_when_files_land_that_no_run_asked_for() {
     let text = "\\undefinedname\n\\input late\n\\bye\n";
     let gui = Gui::start("landed-beside", &[("main.tex", text)]);
     let uri = format!("file://{}", gui.dir.join("main.tex").to_string_lossy());
     let flags = ["--no-packages", "--no-classes", "--set", "load.format=false", "--set", "texmf.kpsewhich=false"];
-    // beside the project, as the installation is: what lands in the project's own folder may be a new root
     let tree = gui.dir.with_extension("tree");
     std::fs::create_dir_all(&tree).unwrap();
     let search = format!("search_paths=[{}]", tree.display());
@@ -238,7 +215,6 @@ fn gui_runs_once_when_files_land_that_no_run_asked_for() {
     gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
     gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen",
         "params": { "textDocument": { "uri": uri, "languageId": "latex", "version": 1, "text": text } } }));
-    // the runs an analysis made, and the findings it sent last
     let analyzed = |params: serde_json::Value| {
         let out = gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": params }));
         let runs = out.iter().filter(|m| m["method"] == "satex/runInfo").count();
@@ -255,8 +231,6 @@ fn gui_runs_once_when_files_land_that_no_run_asked_for() {
     assert!(runs == 1 && after != before, "{runs} {after}");
 }
 
-/// Bug: a question sent with a new text (the fixes of findings just shown, the marks at the caret, a listing) ran the
-/// whole document before it answered, unseen by the page, which took no key's question meanwhile.
 #[test]
 fn gui_questions_start_no_run() {
     let text = |name: &str| {
@@ -303,8 +277,7 @@ fn gui_questions_start_no_run() {
 
 #[test]
 fn gui_runs_the_shown_document_first_and_no_other_unasked() {
-    // Documents that sort before `main.tex`: a folder of them must not run them all, nor start from the first.
-    // `main.tex` has the longest name in its text, so it is the longest document.
+    // `main.tex` has the longest name in its text.
     let doc = |n: &str| {
         let stem = n.trim_end_matches(".tex");
         format!("\\documentclass{{article}}\\begin{{document}}\\undefined{stem}\\end{{document}}\n")
@@ -325,9 +298,6 @@ fn gui_runs_the_shown_document_first_and_no_other_unasked() {
         let doc = serde_json::json!({ "uri": uri(n), "languageId": "latex", "version": 1, "text": doc(n) });
         gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } }));
     };
-    // The files published, in the order their runs ended: streamed lines first, then the replies.
-    // `satex/more` says other files wait: the page asks for them apart, so the shown file's findings never wait
-    // for an input no root reads any more (a minute in the browser).
     let analyze = |first: &str| -> Vec<String> {
         let mut all = gui
             .lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": { "first": uri(first) } }));
@@ -342,24 +312,17 @@ fn gui_runs_the_shown_document_first_and_no_other_unasked() {
     };
     open("main.tex");
     assert_eq!(analyze("main.tex"), ["main.tex"], "only the opened document runs");
-    // Nothing to run (the page went back to a file): its findings come again, ending the page's run.
-    // Without them the status said "Analyzing" for 10 s after a file switch.
     assert_eq!(analyze("main.tex"), ["main.tex"], "a run with nothing to do still answers the shown file");
-    // opened in turn, the shown one named: it runs first, then the latest opened
     for n in ["a.tex", "b.tex", "c.tex"] {
         open(n);
     }
     assert_eq!(analyze("a.tex"), ["a.tex", "c.tex", "b.tex"]);
 }
 
-/// What a `\\` offers never waits for a run: the page holds the names in force and offers them itself. The server
-/// sends them unasked (`satex/names`): those of no document when the first file opens, before any run, then each
-/// run's, only when they changed. Asked per `\\`, the list came after the run (seconds; user 2026-12-24).
 #[test]
 fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
     let text = |extra: &str, body: &str| {
         format!(
-            // no format gives these characters their meaning
             "\\catcode`\\{{=1 \\catcode`\\}}=2 \\catcode`\\#=6 \\documentclass{{article}}\n\\def\\quokka#1{{#1}}{extra}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
         )
     };
@@ -370,7 +333,6 @@ fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
     gui.page("POST", "/__satex/lsp/reset?s=t", &serde_json::json!({ "args": args, "cwd": gui.dir }).to_string());
     gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {} }));
     let uri = format!("file://{}", gui.dir.join("main.tex").to_string_lossy());
-    // The `satex/names` among a message's notifications: (its file, its names).
     let names = |out: Vec<serde_json::Value>| -> Vec<(serde_json::Value, Vec<String>)> {
         let sent = out.into_iter().filter(|m| m["method"] == "satex/names");
         sent.map(|m| {
@@ -401,7 +363,6 @@ fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
         gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didChange", "params": params }));
         names(analyze())
     };
-    // natively another thread builds the installation's index: its common names come with a later run's list, once
     let since = std::time::Instant::now();
     let mut version = 2;
     while !change(version, text("", &format!("x {version}"))).is_empty() {
@@ -413,8 +374,6 @@ fn gui_sends_the_names_in_force_before_the_first_run_and_when_they_change() {
     assert!(more.len() == 1 && has(&more[0].1, "\\wombat"), "a new name: the list again");
 }
 
-/// The page's editors leave alone what the run read verbatim and load nothing it has: `satex/names` says both, so
-/// neither is a list of names in the page.
 #[test]
 fn gui_names_say_what_was_loaded_and_read_verbatim() {
     if !crate::support::installed() {
@@ -429,7 +388,6 @@ fn gui_names_say_what_was_loaded_and_read_verbatim() {
     let open =
         serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } });
     gui.lsp(open);
-    // the page asks for the run itself
     let ran = gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": { "first": uri } }));
     let of_run = |m: &&serde_json::Value| m["method"] == "satex/names" && m["params"]["loaded"].is_array();
     let sent = ran.iter().find(of_run).expect("the run's names")["params"].clone();
@@ -442,8 +400,6 @@ fn gui_names_say_what_was_loaded_and_read_verbatim() {
     assert!(has(commands, "Verb") && !has(commands, "section") && !has(commands, "textbf"), "{commands}");
 }
 
-/// A chapter opened alone is offered what its root's text loads, before any run, under the root's name, where the page
-/// looks. Bug pinned: its own text loads nothing, so the page had the kernel's names only.
 #[test]
 fn gui_names_a_chapter_by_its_root_before_a_run() {
     if !crate::support::installed() {
@@ -462,7 +418,6 @@ fn gui_names_a_chapter_by_its_root_before_a_run() {
         out.into_iter().find(|m| m["method"] == "satex/names" && m["params"]["unread"] == true)
     };
     let mut sent = unread(gui.lsp(open));
-    // natively another thread builds the index: the next edit asks again
     let since = std::time::Instant::now();
     for version in 2.. {
         if sent.is_some() || since.elapsed().as_secs() > 60 {
@@ -482,10 +437,6 @@ fn gui_names_a_chapter_by_its_root_before_a_run() {
     }
 }
 
-/// In the first moment of a page, no run made, a kernel command is offered and written with the arguments the shipped
-/// index says a call reads under the text's class (`~caption`), unless a package the text loads defines it itself. Bug
-/// pinned: the names sent for the text left the kernel's out and a taken one was tried without the class first, so
-/// `\\captio`, Tab, `Q` wrote `\\captionQ`. `mm` is what no trial of `\\label` says: the answer is the index's, no run's.
 #[test]
 fn gui_says_what_kernel_commands_take_before_a_run() {
     if !crate::support::installed() {
@@ -493,7 +444,6 @@ fn gui_says_what_kernel_commands_take_before_a_run() {
     }
     let index =
         "article.cls#1\t=section#som\t~caption#om\t~label#mm\ncaption.sty#1\t=caption#som\nodd.sty#1\t=caption\n";
-    // the installation's trees beside it: the bundle holds no kernel
     let installed = satex::analysis::machine::Machine::analyze("", None, &crate::support::config());
     let roots = serde_json::json!(installed.distribution.roots);
     for (loads, takes) in [("", Some("om")), ("\\usepackage{caption}\n", Some("som")), ("\\usepackage{odd}\n", None)] {
@@ -529,9 +479,6 @@ fn gui_says_what_kernel_commands_take_before_a_run() {
     }
 }
 
-/// The arguments of the names offered first reach the page: not with the run's findings, whose names go out at once,
-/// but in the round `satex/more` asks for once the page is quiet. Bug pinned: the server of one thread never did its
-/// idle work, so `\\includegraphics` and `\\subsection` were written without braces in the browser alone.
 #[test]
 fn gui_sends_the_arguments_of_commands_once_the_page_is_quiet() {
     if !crate::support::installed() {
@@ -547,7 +494,6 @@ fn gui_sends_the_arguments_of_commands_once_the_page_is_quiet() {
     gui.lsp(
         serde_json::json!({ "jsonrpc": "2.0", "method": "textDocument/didOpen", "params": { "textDocument": doc } }),
     );
-    // asked as an item is taken, before a run: from the kernel, and from a load of the item's package
     let taken = |label: &str, package: Option<&str>| {
         let params = serde_json::json!({ "label": label, "data": { "fill": true, "uri": uri, "package": package } });
         let out = gui.lsp(
@@ -560,7 +506,6 @@ fn gui_sends_the_arguments_of_commands_once_the_page_is_quiet() {
     assert_eq!(taken("newcommand", None), 2);
     assert_eq!(taken("subsection", Some("article")), 1);
     assert_eq!(taken("includegraphics", Some("graphicx")), 1);
-    // an environment (`CompletionItemKind.Module`) gets its braces the same way
     let params = serde_json::json!({ "label": "tabular", "kind": 9, "data": { "fill": true, "uri": uri } });
     let out =
         gui.lsp(serde_json::json!({ "jsonrpc": "2.0", "id": 8, "method": "completionItem/resolve", "params": params }));
@@ -571,7 +516,6 @@ fn gui_sends_the_arguments_of_commands_once_the_page_is_quiet() {
     let ran = analyze(serde_json::json!({ "first": uri }));
     assert!(ran.iter().any(|m| m["method"] == "satex/more"), "the idle work waits for a quiet page");
     let quiet = analyze(serde_json::json!({}));
-    // tried ahead: what an author can type, not the thousands of names inside expl3 (it kept a core busy for minutes)
     let tried =
         quiet.iter().filter(|m| m["params"]["why"] == "its arguments").filter_map(|m| m["params"]["probe"].as_str());
     let untyped: Vec<&str> = tried.filter(|n| !satex::linter::shared::writable(n.trim_start_matches('\\'))).collect();
@@ -586,12 +530,8 @@ fn gui_sends_the_arguments_of_commands_once_the_page_is_quiet() {
     assert!(!again.iter().any(|m| m["method"] == "satex/more"), "done once: {again:?}");
 }
 
-/// The Typeset view does not wait for the lints: `satex/analyze` with `typeset` sends `satex/typesetRows`, of the text's version, before the findings,
-/// equal to what `satex/typeset` answers after the run.
-/// The rows must be the run's own, not a guess, and come before publishDiagnostics (2026-11-17).
 #[test]
 fn gui_sends_the_typeset_rows_before_the_findings() {
-    // no format is loaded: until a font is chosen, `\\nullfont` has none of the words (tex.web § 232)
     let text = "\\font\\f=cmr10 \\f\\documentclass{article}\\begin{document}\nSome words\\undefinedname{} here.\n\\end{document}\n";
     let gui = Gui::start("rows", &[("main.tex", text)]);
     let uri = format!("file://{}", gui.dir.join("main.tex").to_string_lossy());
@@ -618,9 +558,6 @@ fn gui_sends_the_typeset_rows_before_the_findings() {
     assert!(answer["result"].to_string().contains("Some words"), "{answer:?}");
 }
 
-/// Rows go out in parts of `lsp.rows_per_message`, whole with the last one, a paragraph preview as a patch, and the next
-/// run's rows without those before the edit: no message holds the document's rows, none resends them per key.
-/// Pins the playground's out-of-memory at 737 pages (2026-11-21): one message held every row (copied twice, 4.5 GB), and each preview resent them all.
 #[test]
 fn gui_sends_the_typeset_rows_in_parts_and_a_preview_as_a_patch() {
     if !crate::support::installed() {
@@ -653,7 +590,6 @@ fn gui_sends_the_typeset_rows_in_parts_and_a_preview_as_a_patch() {
         rows.map(|m| m["params"].clone()).collect::<Vec<_>>()
     };
     let rows_of = |m: &serde_json::Value| m["rows"].as_array().cloned().unwrap_or_default();
-    // the final rows of the messages `sent`: parts in turn, none over the limit, the last one says so
     let whole = |sent: &[serde_json::Value]| -> (u64, Vec<serde_json::Value>) {
         let parts: Vec<_> = sent.iter().filter(|m| m["preview"].is_null()).collect();
         assert!(parts.len() > 1, "more rows than one part holds: {sent:?}");
@@ -670,7 +606,6 @@ fn gui_sends_the_typeset_rows_in_parts_and_a_preview_as_a_patch() {
     };
     let (serial, base) = whole(&analyze("textDocument/didOpen", 1, text));
     assert_eq!(serde_json::Value::Array(base.clone()), asked(2), "the parts are the run's rows");
-    // a word typed in the second paragraph: its rows come first, as a patch of the rows above
     let edited = text.replacen("the edits change", "an edit changed", 1);
     let sent = analyze("textDocument/didChange", 2, &edited);
     let patch = sent.iter().find(|m| !m["patch"].is_null()).unwrap_or_else(|| panic!("no patch: {sent:?}"));
@@ -688,7 +623,6 @@ fn gui_sends_the_typeset_rows_in_parts_and_a_preview_as_a_patch() {
             && drop.iter().all(|&k| base[k]["detail"].to_string().contains("second")),
         "{patch}"
     );
-    // laid over the base it gives the edited run's own rows (the preview's run shipped none)
     let unplaced = |rows: Vec<serde_json::Value>| -> Vec<serde_json::Value> {
         let strip = |mut r: serde_json::Value| {
             r.as_object_mut().map(|o| o.remove("placed"));
@@ -698,7 +632,6 @@ fn gui_sends_the_typeset_rows_in_parts_and_a_preview_as_a_patch() {
     };
     let kept = base[at..].iter().enumerate().filter(|(k, _)| !drop.contains(&(at + k))).map(|(_, r)| r.clone());
     let patched: Vec<_> = base[..at].iter().cloned().chain(fresh).chain(kept).collect();
-    // the edited run's own rows: those before the edit stand (`keep` of the rows `base`), the rest come
     let (next, rest) = whole(&sent);
     let last = sent.iter().find(|m| m["preview"].is_null()).unwrap();
     let keep = last["keep"].as_u64().expect("rows kept") as usize;
@@ -709,9 +642,6 @@ fn gui_sends_the_typeset_rows_in_parts_and_a_preview_as_a_patch() {
     assert_eq!(unplaced(patched), unplaced(now), "{sent:?}");
 }
 
-/// A gui build copies what TeX may read, ignored files too: a generated, `.gitignore`d style went missing
-/// and the build stopped at "File `lib/gen.sty' not found" while the analysis found it.
-/// Hidden folders and ignored build files stay out; a tracked `.bbl` stays in.
 #[test]
 fn gui_builds_copy_ignored_inputs_but_no_build_files() {
     let dir = crate::support::scratch_dir(
@@ -743,15 +673,11 @@ fn gui_builds_copy_ignored_inputs_but_no_build_files() {
     assert_eq!(got, [".gitignore", ".latexmkrc", "fig/plot.pdf", "lib/gen.sty", "main.bbl", "main.tex"]);
 }
 
-/// A build runs what a project's files say (a `latexmkrc` is a Perl program), so a folder builds only on the user's first click,
-/// which is remembered.
-/// Otherwise a page with automatic builds would run any project the moment it was opened.
 #[test]
 fn the_first_build_of_a_folder_needs_the_users_click() {
     let sets = ["--set", "compile.max_request=1MiB"];
     let gui = Gui::with("trust", &[("main.tex", "\\documentclass{article}\n")], &sets);
     let build = |asked: bool| {
-        // no main file: past the question, the build ends before any TeX runs
         let ask = serde_json::json!({ "files": {}, "asked": asked });
         gui.page("POST", "/__satex/compile", &ask.to_string()).1
     };
@@ -763,8 +689,6 @@ fn the_first_build_of_a_folder_needs_the_users_click() {
     assert!(page().contains("\"trusted\":true"), "{}", page());
 }
 
-/// A build that gives no PDF must not pass an earlier build's pages off as its own.
-/// TeX that dies or sets no page leaves the old PDF in place, and the page showed it as this build's.
 #[test]
 fn a_build_without_pages_does_not_show_the_folders_pdf() {
     let gui = Gui::start("fatal", &[("main.tex", ""), ("main.pdf", "%PDF-1.4 of last week")]);
@@ -780,15 +704,12 @@ fn a_build_without_pages_does_not_show_the_folders_pdf() {
         let none = build(body);
         assert!(none["log"].as_str().unwrap().contains(says), "{}", none["log"]);
         assert!(none["pdf"].is_null() && none["words"].is_null(), "{} {}", none["pdf"], none["words"]);
-        // it is offered as what it is
         assert_eq!(none["older"], "main.pdf");
     }
     let one = build("one");
     assert!(one["pdf"] == "main.pdf" && one["older"].is_null(), "{} {}", one["pdf"], one["older"]);
 }
 
-/// The two page servers run programs, so each answers its own page only, through the one door `accept`.
-/// Otherwise the playground took a build from any web page the developer had open, and either server reserved memory for any length a request named.
 #[test]
 fn a_page_server_refuses_other_pages_and_oversized_requests() {
     use satex::cli::gui::http;
@@ -831,9 +752,6 @@ fn a_page_server_refuses_other_pages_and_oversized_requests() {
     server.join().unwrap();
 }
 
-/// A build's files keep the names and the text the project gave them, on the page's own address. Opened there they show,
-/// and run nothing: no page, no script, no picture that is a page. The page's own HTML takes no handler from a text.
-/// Pins an HTML file of a build that opened as a page of the server, with its cookie.
 #[test]
 fn a_file_of_a_build_is_no_page_of_the_server() {
     use satex::cli::gui::http;
@@ -869,8 +787,6 @@ fn a_file_of_a_build_is_no_page_of_the_server() {
     assert!(page.contains("Content-Type: text/html") && page.contains("script-src-attr 'none'"), "{page}");
 }
 
-/// Connections that say nothing cost a thread each, so there is an end to them.
-/// Pins a server that held 500 threads for 500 silent connections.
 #[test]
 fn a_page_server_holds_so_many_connections() {
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
@@ -885,7 +801,6 @@ fn a_page_server_holds_so_many_connections() {
         })
     });
     let mut asks: Vec<_> = (0..300).map(|_| std::net::TcpStream::connect(at).unwrap()).collect();
-    // the last one is closed by the server, the first ones wait for a word
     let last = asks.last_mut().unwrap();
     last.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
     assert!(!matches!(last.read(&mut [0; 1]), Ok(1..)) && HELD.load(SeqCst) < 300);
@@ -896,8 +811,6 @@ fn a_page_server_holds_so_many_connections() {
     again.write_all(b"x").unwrap();
 }
 
-/// The page's console runs `satex` too, so it is no way around the click: until the folder's first build it runs what
-/// reads the document, and nothing that builds.
 #[test]
 fn the_console_builds_only_where_the_user_did() {
     let gui = Gui::start("console", &[("main.tex", "\\def\\a{b}\\a\\end\n")]);
@@ -917,11 +830,8 @@ fn the_console_builds_only_where_the_user_did() {
     assert!(!run(&["compile", "none.tex"]).contains("Click Compile"), "{}", run(&["compile", "none.tex"]));
 }
 
-/// One `cargo playground` in a checkout serves `satex gui`, wherever its own binary was built.
-/// Pins an installed satex that searched only its own build folder for the pages.
 #[test]
 fn gui_finds_the_site_the_last_playground_build_left() {
-    // the checkout's own site goes first
     if Path::new(env!("CARGO_MANIFEST_DIR")).join("target/site/play/index.html").is_file() {
         return;
     }
@@ -930,7 +840,6 @@ fn gui_finds_the_site_the_last_playground_build_left() {
     for dir in [&cache, &site.join("play"), &root.join("project")] {
         std::fs::create_dir_all(dir).unwrap();
     }
-    // an older satex made it open to others
     std::fs::create_dir_all(cache.join("satex-gui")).unwrap();
     std::fs::write(site.join("play/index.html"), "<main></main>").unwrap();
     std::fs::write(root.join("project/main.tex"), "hello\\bye\n").unwrap();
@@ -960,8 +869,6 @@ fn gui_finds_the_site_the_last_playground_build_left() {
     }
 }
 
-/// "Set as root" is kept in the project's `satex.yaml`, comments left alone, and the next load starts there.
-/// Only a file of the project can be one. Pins a root the page forgot on reload.
 #[test]
 fn gui_keeps_the_chosen_root_in_the_projects_config() {
     let document = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
@@ -983,7 +890,6 @@ fn gui_keeps_the_chosen_root_in_the_projects_config() {
         assert!(set(outside).contains("error"), "{outside}");
     }
     assert_eq!(root(&gui), "main.tex");
-    // a `satex.yaml` that is a link out of the project is some other file of the user
     #[cfg(unix)]
     {
         let theirs = gui.root.join("theirs.yaml");
@@ -994,9 +900,6 @@ fn gui_keeps_the_chosen_root_in_the_projects_config() {
     }
 }
 
-/// A save is of the text the page read: a file another editor changed since is never overwritten.
-/// The save is refused (409) with the disk's text, and later saves go through once the page has it.
-/// Pins the J22 data loss: an autosave overwrote a line written on disk outside the gui (2026-12-17).
 #[test]
 fn gui_never_saves_over_a_file_changed_on_disk() {
     let gui = Gui::start("disk-changed", &[("chap.tex", "Hello.\n")]);
@@ -1008,12 +911,10 @@ fn gui_never_saves_over_a_file_changed_on_disk() {
     let (head, body) = gui.page("PUT", &file, "Hello. GUI more\n");
     assert!(head.contains("409") && body.contains("EXTERNAL"), "{head}\n{body}");
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "Hello. GUI\nEXTERNAL\n");
-    // the page shows the disk's text, and saves on top of it
     assert!(gui.page("PUT", &file, "Hello. GUI\nEXTERNAL\nnext\n").0.contains("200"));
     assert_eq!(std::fs::read_to_string(&path).unwrap(), "Hello. GUI\nEXTERNAL\nnext\n");
 }
 
-/// A file that cannot be written (not UTF-8) is refused with the reason, which the page shows: it failed in silence.
 #[test]
 fn gui_says_why_a_file_is_not_saved() {
     let gui = Gui::start("latin1", &[("main.tex", "x\n")]);

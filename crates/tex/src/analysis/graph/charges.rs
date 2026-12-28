@@ -8,21 +8,16 @@ use super::{ControlDep, DependencyGraph, EdgeKind, Vertex, VertexTag, charges};
 use crate::engine::env::{Made, NodeId};
 use crate::engine::tex::{Span, Sym};
 
-/// In a kept edge, the call the run was charged to: a replay's own. No graph has so many vertices.
 const CALLER: NodeId = NodeId(u32::MAX);
 
-/// The run's own call where that is another; a replay's is its own. In no [`Part`]: runs that share one
-/// are other calls.
 const OWN: NodeId = NodeId(u32::MAX - 1);
 
-/// The call the run's own was made in, if another: a global assignment at the run's end is its effect.
-/// As [`OWN`] in no [`Part`].
+/// The call the run's own was made in, if another: a global assignment at the run's end is its
+/// effect.
 const OUTER: NodeId = NodeId(u32::MAX - 2);
 
-/// An edge of a run, its ends vertices or the [`CALLER`].
 type Charge = (NodeId, NodeId, EdgeKind);
 
-/// Definitions a read found: one or two with no allocation, as nearly all have.
 #[derive(Debug, Clone, PartialEq)]
 enum Found {
     Few([Made; 2], u8),
@@ -49,16 +44,12 @@ impl Found {
     }
 }
 
-/// A read of a name: from, the name, how, when the name was last written, what it found.
 type Link = (NodeId, Sym, EdgeKind, u64, Found);
 
-/// For each name a kept effect's links read when it was written last, and what it found.
 type Reading = Rc<Vec<(u64, Found)>>;
 
-/// The first so many names a kept effect read, with their [`Reading`].
 type Reads = (Rc<Names>, usize, Reading);
 
-/// The links of a kept effect, those of one name in a row, and where each row ends.
 #[derive(Debug)]
 struct Names {
     links: Rc<[(NodeId, Sym, EdgeKind)]>,
@@ -66,75 +57,55 @@ struct Names {
 }
 
 impl Names {
-    /// The `i`th name's.
     fn of(&self, i: usize) -> &[(NodeId, Sym, EdgeKind)] {
         let from = i.checked_sub(1).map_or(0, |i| self.ends[i]);
         &self.links[from as usize..self.ends[i] as usize]
     }
 }
 
-/// The edges of a run and of the effects replayed in it. Shared, not copied: keeping an effect costs
-/// what its own run added.
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Edges {
-    /// In the order made, until they are [`Sorted`]: the same list then, held once.
     own: RefCell<Rc<[Charge]>>,
-    /// Where the document's call stands: a definition made there is made where the replay's stands.
     place: Span,
     parts: Box<[Part]>,
-    /// How deep `parts` go.
     depth: u32,
-    /// Whether an assignment has its effect on the [`CALLER`], in its parts too.
     side: bool,
-    /// `own` as a replay reads them: most effects are kept and never replayed.
     #[serde(skip)]
     sorted: OnceCell<Sorted>,
-    /// When they were made last.
     #[serde(skip)]
     charged: Cell<Turn>,
-    /// What another caller gets of them, `None` where its parts were made at several places.
     #[serde(skip)]
     again: OnceCell<Option<Again>>,
 }
 
-/// The own edges of some [`Edges`] by what they hang on.
 #[derive(Debug)]
 struct Sorted {
     /// Those hanging on no caller first, so a graph needs them once, then the others, then those of a vertex made at the caller's place ([`Edges::place`]).
     own: Rc<[Charge]>,
     ends: [u32; 2],
-    /// [`spot`]s of its vertices, its parts' too, but for those at `place`.
     spots: u64,
-    /// Apart, if `own` has others: those with no end at a token of the call's file, which a replay may place elsewhere.
     rest: Option<Part>,
 }
 
-/// What [`Edges`] a graph has already add to it for another caller: each once, its parts' too.
 #[derive(Debug)]
 struct Again {
-    /// From the caller, to it, and those of a vertex at its place.
     out: Box<[(NodeId, EdgeKind)]>,
     into: Box<[Charge]>,
     here: Box<[Charge]>,
 }
 
-/// So many edges at least are worth a part.
 const SHARED: usize = 8;
 
-/// A graph ([`CallLog::graph`]) and one stretch of it in which one call was charged, with where the document's call stands. Meanwhile no other call ran a definition, so the charge stays.
 type Turn = (u64, u64, Span);
 
-/// Parts deeper than this are copied: what walks them does so by recursion.
 const DEEPEST: u32 = 24;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Part(#[serde(with = "crate::fixed::shared")] Rc<Edges>);
 
 impl Part {
-    /// Whether a replay makes the same edges of both.
     fn alike(&self, other: &Part, graph: &DependencyGraph) -> bool {
         let (a, b) = (&self.0, &other.0);
-        // Two runs may log one set in two orders: compared in full only where all else is alike.
         let set = |e: &Edges| {
             let mut all = Vec::new();
             e.flat(&mut all);
@@ -147,10 +118,7 @@ impl Part {
     }
 }
 
-/// A bit for where a vertex of a run stands, given the call's `place`. Few bits are taken: only what
-/// stands in the call's file has one, by line.
 fn spot(place: Span, at: Span) -> u64 {
-    /// Bits for lines of the call's file. Other files share the rest.
     const LINE_BITS: u32 = 60;
     match at.file == place.file {
         true => 1 << (at.line % LINE_BITS),
@@ -158,7 +126,6 @@ fn spot(place: Span, at: Span) -> u64 {
     }
 }
 
-/// `all` by their class, each asked for once, in the order given, and where each class ends.
 fn in_classes<T: Copy, const N: usize>(all: &[T], mut class: impl FnMut(&T) -> usize) -> (Vec<T>, [usize; N]) {
     let of: Vec<u8> = all.iter().map(|x| class(x) as u8).collect();
     let mut out = Vec::with_capacity(all.len());
@@ -186,7 +153,6 @@ impl Edges {
             let place = self.place;
             let span = |v: NodeId| graph.vertex(v).filter(|_| v != CALLER).map(|v| v.span);
             let all = self.own.borrow().clone();
-            // Of those with an end at a token of the call's file, and of the others.
             let mut spots = [0, 0];
             let class = |e: &Charge| {
                 let at = [span(e.0), span(e.1)];
@@ -217,14 +183,12 @@ impl Edges {
                 (own, [first, ends[1] + ends[4] - ends[2]], spots[0] | spots[1], None)
             };
             let ends = ends.map(|n| n as u32);
-            // Another file's call has other lines in its bits.
             let of = |p: &Part| if p.0.place.file == place.file { p.0.sorted(graph).spots } else { !0 };
             let spots = self.parts.iter().chain(&rest).fold(spot, |all, p| all | of(p));
             Sorted { own, ends, spots, rest }
         })
     }
 
-    /// The same with each vertex as `end` finds it.
     fn moved(&self, end: &mut dyn FnMut(NodeId) -> Option<NodeId>) -> Option<Edges> {
         let parts = self.parts.iter().map(|p| Some(Part(Rc::new(p.0.moved(end)?)))).collect::<Option<_>>()?;
         let (own, place, depth, side) =
@@ -232,18 +196,15 @@ impl Edges {
         Some(Edges { own, place, parts, depth, side, ..Edges::default() })
     }
 
-    /// Whether all of them were made at `place`.
     fn all_at(&self, place: Span) -> bool {
         self.place == place && self.parts.iter().all(|p| p.0.all_at(place))
     }
 
-    /// Whether a vertex of them stands at the place they were made at.
     fn any_here(&self, graph: &DependencyGraph) -> bool {
         let here = |v: NodeId| graph.vertex(v).is_some_and(|v| v.span == self.place);
         self.own.borrow().iter().any(|e| here(e.0) || here(e.1)) || self.parts.iter().any(|p| p.0.any_here(graph))
     }
 
-    /// All but those that hang on no caller: where made at its place, to it, and from it.
     fn hanging(&self, graph: &DependencyGraph, [here, into, out]: [&mut Vec<Charge>; 3]) {
         let sorted = self.sorted(graph);
         let [first, last] = sorted.ends.map(|n| n as usize);
@@ -268,7 +229,6 @@ impl Edges {
                 edges.dedup();
                 edges
             });
-            // One entry per vertex, all its kinds: [`super::edges::Edges::add_all`] looks only at those the row had before.
             let mut row: Vec<(NodeId, EdgeKind)> = Vec::with_capacity(out.len());
             for (_, to, kind) in out {
                 let kind = EdgeKind(kind.0 & !EdgeKind::MENTION.0);
@@ -282,52 +242,39 @@ impl Edges {
         self.again.get_or_init(|| self.all_at(self.place).then(new)).as_ref()
     }
 
-    /// All of them, in one list.
     fn flat(&self, into: &mut Vec<Charge>) {
         into.extend(&self.own.borrow()[..]);
         self.parts.iter().for_each(|p| p.0.flat(into));
     }
 }
 
-/// When a kept effect's links were made last, and what they found.
 #[derive(Debug, Default, Clone)]
 struct LastRead(Turn, Reading);
 
-/// The links and makers of [`CallEdges`] by where their vertex stands.
 #[derive(Debug, Clone)]
 struct Heads {
-    /// From the first of `hang` on the names read by a vertex in the call's file, from the second
-    /// by one that a replay has elsewhere: at the caller's place, or a call itself.
     names: Rc<Names>,
     hang: [usize; 2],
-    /// From `here` on those made at the caller's place.
     makers: Rc<[(NodeId, u32)]>,
     here: u32,
-    /// [`spot`]s of the vertices in both that are not at the caller's place.
     spots: u64,
 }
 
-/// What a run added to the graph. An entry twice does no harm: an edge is added once.
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 pub struct CallEdges {
     /// The names read before written: a replay reads the definitions in force at its own place (equal values are not one definition).
     links: RefCell<Rc<[(NodeId, Sym, EdgeKind)]>>,
-    /// The definitions it ran, and how often.
     makers: RefCell<Rc<[(NodeId, u32)]>>,
-    /// Both as a replay reads them, which are then the lists above.
     #[serde(skip)]
     sorted: OnceCell<Heads>,
     edges: Part,
-    /// The edges that hang on its [`OWN`] call or the [`OUTER`] one.
     mine: Box<[Charge]>,
-    /// Whether those two were the [`CALLER`].
     one: [bool; 2],
     #[serde(skip)]
     found: RefCell<LastRead>,
 }
 
 impl CallEdges {
-    /// Whether a replay adds the same to the graph by both. Where the runs' calls stood counts only if a vertex stands there.
     pub fn alike(&self, other: &CallEdges, graph: &DependencyGraph) -> bool {
         let links = |e: &CallEdges| {
             let mut all = e.links.borrow().to_vec();
@@ -347,13 +294,11 @@ impl CallEdges {
             && self.edges.alike(&other.edges, graph)
     }
 
-    /// Whether a vertex that a name is read by, or that the run defined, stands at its call's place.
     fn any_here(&self, graph: &DependencyGraph) -> bool {
         let here = |v: NodeId| graph.vertex(v).is_some_and(|v| v.span == self.edges.0.place);
         self.links.borrow().iter().any(|l| here(l.0)) || self.makers.borrow().iter().any(|m| here(m.0))
     }
 
-    /// Its own: what it shares counts where it was kept.
     pub fn bytes(&self) -> usize {
         let edges = &self.edges.0;
         size_of_val(&self.links.borrow()[..])
@@ -364,12 +309,10 @@ impl CallEdges {
             + size_of_val(&edges.parts[..])
     }
 
-    /// Whether a replay knows the call each edge hangs on, where a run's own call and the one around it are the same charged call, as in `one`: an effect on a call that was both does not say which.
     pub fn fits(&self, one: [bool; 2]) -> bool {
         !self.edges.0.side || self.one == one
     }
 
-    /// The same with each vertex as `at` finds it.
     pub fn moved(&self, mut at: impl FnMut(NodeId) -> Option<NodeId>) -> Option<CallEdges> {
         let mut end = |v: NodeId| if v >= OUTER { Some(v) } else { at(v) };
         let edges = self.edges.0.moved(&mut end)?;
@@ -393,7 +336,6 @@ impl CallEdges {
                 _ => 2,
             });
             let mut ends = Vec::new();
-            // No row holds links of two classes.
             let hang = [0..first, first..last, last..links.len()].map(|class| {
                 let start = class.start;
                 links[class.clone()].sort_unstable_by_key(|l| (l.1, l.0, l.2.0));
@@ -415,7 +357,6 @@ impl CallEdges {
     }
 }
 
-/// Where the log stood when a record began: its graph, the record's number and the lists' lengths.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct LogMark {
     graph: u64,
@@ -423,26 +364,19 @@ pub struct LogMark {
     at: [usize; 5],
 }
 
-/// How many slots the tables of entries logged lately have.
 const LATELY: usize = 1 << 10;
 
-/// What the graph gets while calls are recorded: one log for all open records, each remembering where the log stood when it began ([`CallLog::open`]). An entry the innermost record holds is not logged again, so a loop's log grows by what is new.
 #[derive(Debug)]
 pub struct CallLog {
     on: bool,
-    /// The graph this is the log of: no two have one number, a copy has a new one.
     graph: u64,
-    /// How often the call charged changed ([`DependencyGraph::set_reader`]).
     pub turn: u64,
-    /// How many records began, and the innermost one open.
     opened: u64,
     inner: LogMark,
     edges: Vec<(NodeId, NodeId, EdgeKind)>,
     links: Vec<Link>,
     makers: Vec<(NodeId, u32)>,
-    /// The edges of effects replayed meanwhile.
     parts: Vec<Part>,
-    /// Their reads, and what those found: as many as stood where the replay found them.
     reads: Vec<Reads>,
     lately: [Vec<u32>; 3],
 }
@@ -466,7 +400,6 @@ impl Default for CallLog {
     }
 }
 
-/// No part of what a graph is: every two are equal, a copy starts empty, none is stored.
 impl Clone for CallLog {
     fn clone(&self) -> CallLog {
         CallLog::default()
@@ -479,7 +412,6 @@ impl PartialEq for CallLog {
     }
 }
 
-/// The entry of `log` like `x` that the innermost record holds, or `x`'s new one.
 fn logged<'a, T>(
     log: &'a mut Vec<T>,
     lately: &mut Vec<u32>,
@@ -489,7 +421,6 @@ fn logged<'a, T>(
     x: impl FnOnce() -> T,
 ) -> &'a mut T {
     lately.resize(LATELY, 0);
-    // the multiplier is 2^32 over the golden ratio
     let h = key.iter().fold(0u32, |h, k| (h ^ k).wrapping_mul(0x9E37_79B1).rotate_left(15));
     let slot = &mut lately[h as usize % LATELY];
     let mut at = *slot as usize;
@@ -502,13 +433,10 @@ fn logged<'a, T>(
 }
 
 impl CallLog {
-    /// Whether calls are recorded, as the number of the innermost record. What was logged under
-    /// one of a higher number lies within it: that one began later.
     pub fn record(&self) -> Option<u64> {
         self.on.then_some(self.inner.record)
     }
 
-    /// A record begins: where the log stands.
     pub fn open(&mut self) -> LogMark {
         self.on = true;
         self.opened += 1;
@@ -517,19 +445,16 @@ impl CallLog {
         self.inner
     }
 
-    /// The innermost record open is now the one opened at `mark`.
     pub fn back_to(&mut self, mark: LogMark) {
         if mark.graph == self.graph {
             self.inner = mark;
         }
     }
 
-    /// While `off`, open records hold nothing the graph gets.
     pub fn pause(&mut self, off: bool) {
         self.on = !off;
     }
 
-    /// No record is open.
     pub fn close(&mut self) {
         self.on = false;
         self.edges.clear();
@@ -584,7 +509,6 @@ impl CallLog {
         }
     }
 
-    /// What a record opened at `mark` holds, charged to `reader`. Names written after the assignment `began` are the run's own. What hangs on a vertex at its arguments' tokens (`gone` for a replay) is apart. `calls` are the run's own and the one around it. `None` where another graph took over meanwhile.
     pub fn since(
         &mut self,
         mark: LogMark,
@@ -598,7 +522,6 @@ impl CallLog {
             return None;
         }
         let [call, outer] = calls;
-        // No vertex in the log has the number of none.
         let [is_reader, is_call, is_outer] = [reader, call, outer].map(|v| v.unwrap_or(CALLER));
         let end = |v: NodeId| match v {
             v if v == is_reader => CALLER,
@@ -607,7 +530,6 @@ impl CallLog {
             _ => v,
         };
         let one = calls.map(|c| c.is_some() && c == reader);
-        // All but the names: which of them are a run's own depends on when it began.
         let mut edges: Vec<Charge> = self.edges.get(edge..)?.iter().map(|&(a, b, k)| (end(a), end(b), k)).collect();
         let mut parts = self.parts.get(part..)?.to_vec();
         let (own, reads) = (self.links.get(link..)?, self.reads.get(read..)?);
@@ -633,7 +555,6 @@ impl CallLog {
             }
         }
         let deep = |p: &Part| p.0.depth >= DEEPEST;
-        // In one list only what was made at one place.
         if parts.iter().any(|p| deep(p) && !p.0.all_at(place)) {
             return None;
         }
@@ -643,9 +564,7 @@ impl CallLog {
         let mine: Box<[Charge]> =
             edges.extract_if(.., |e| [e.0, e.1].iter().any(|v| [OWN, OUTER].contains(v))).collect();
         let edges = Part(Rc::new(Edges::new(edges, parts, place)));
-        // The run made them all, for this call.
         edges.0.charged.set((self.graph, self.turn, place));
-        // The records around this one hold its edges as it does, not once more.
         if self.edges.len() - edge >= SHARED {
             self.edges.truncate(edge);
             let raw = |v: NodeId| match v {
@@ -664,8 +583,6 @@ impl CallLog {
 }
 
 impl DependencyGraph {
-    /// Makes the edges a kept effect's run made, charged to the call being read for, whose sites
-    /// hang on `cds`. `defs` gives a name's definitions and when it was written last.
     pub fn charge_again<'e>(
         &mut self,
         kept: &CallEdges,
@@ -697,9 +614,6 @@ impl DependencyGraph {
         }
     }
 
-    /// The reads of names. Where one finds the definitions it found last, its edges are there, and
-    /// only another call is charged with their makers. Gives the uses that get no vertex here: a name
-    /// with no definition has none.
     fn link_again<'e>(
         &mut self,
         kept: &CallEdges,
@@ -719,10 +633,8 @@ impl DependencyGraph {
         if !known {
             found.1 = Rc::default();
         }
-        // Those that stay where they are go into the log as one.
         let stay = match moves {
             false => heads.hang[1],
-            // Only tokens of the call's file moved: the bits of the others are the last four.
             true if to.mask >> 60 == 0 => heads.hang[0],
             true => 0,
         };
@@ -736,7 +648,6 @@ impl DependencyGraph {
             }
             let moves = moves && hangs;
             let same = known && !moves && found.1[i].1.all() == defs;
-            // The call charged last meets the name as it did then.
             let met = same && last == now && found.1[i].0 == written;
             if same && log && found.1[i].0 != written {
                 Rc::make_mut(&mut found.1)[i].0 = written;
@@ -761,7 +672,6 @@ impl DependencyGraph {
                 }
                 continue;
             }
-            // What moved has its edges from another vertex.
             let here = (written, if moves { Found::new(&[]) } else { Found::new(defs) });
             let found = Rc::make_mut(&mut found.1);
             match known {
@@ -775,8 +685,6 @@ impl DependencyGraph {
         unmade
     }
 
-    /// [`Self::charge_maker`] for each of `defs`, its call noted in `calls`: most that a run read is one
-    /// call's, and one edge to it is enough.
     fn charge_makers(&mut self, reader: NodeId, defs: &[Made], calls: &mut Vec<(NodeId, EdgeKind)>) {
         for &def in defs {
             let Some(call) = def.by() else { continue };
@@ -787,7 +695,6 @@ impl DependencyGraph {
         }
     }
 
-    /// `def` as a replay has it: made at its own place if it was made at the run's.
     pub fn def_there(&mut self, kept: &CallEdges, def: Made, call: NodeId, cds: &[ControlDep], moved: Arrived) -> Made {
         let heads = kept.sorted(self);
         let from = if !moved.was.is_empty() { 0 } else { heads.here as usize };
@@ -803,7 +710,6 @@ impl DependencyGraph {
         There { own, call, reader: self.reader, was: Span::default(), cds, moved, mask: 0 }.of(&kept.edges.0)
     }
 
-    /// Vertex `v` of a run as a replay has it ([`There`]).
     fn there(&mut self, v: NodeId, to: &There) -> NodeId {
         match v {
             CALLER => return to.call,
@@ -831,11 +737,8 @@ impl DependencyGraph {
         self.push_site(tag, name, key, at, within, to.cds)
     }
 
-    /// An edge is added once, so there is nothing to add where `part` was charged this turn, and
-    /// for another call only what hangs on it. `log`: no part around it is logged.
     fn charge_part(&mut self, part: &Part, to: &There, unmade: &[NodeId], log: bool) {
         let to = &to.of(&part.0);
-        // What stands at a token that moved is this replay's alone.
         let moves = to.mask != 0 && part.0.sorted(self).spots & to.mask != 0;
         if log && !moves {
             self.calls.part(part);
@@ -880,34 +783,26 @@ impl DependencyGraph {
     }
 }
 
-/// Where a replay has what a run made at a token of its arguments, if its own stand elsewhere, and
-/// what it made at the document's call.
 #[derive(Clone, Copy)]
 pub struct Arrived<'a> {
-    /// The call the replay's own is made in.
     pub outer: NodeId,
     pub place: Span,
     pub was: &'a [Span],
     pub at: &'a dyn Fn(Span) -> Span,
 }
 
-/// Where a replay stands: its call and the one charged, where the document's call stood in the run,
-/// the conditionals around it, and where its arguments' tokens are.
 #[derive(Clone, Copy)]
 struct There<'a> {
     own: NodeId,
     call: NodeId,
-    /// `None` where nothing is read for: a read then charges the maker to the vertex that reads.
     reader: Option<NodeId>,
     was: Span,
     cds: &'a [ControlDep],
     moved: Arrived<'a>,
-    /// [`spot`]s of the tokens that moved, seen from `was`.
     mask: u64,
 }
 
 impl There<'_> {
-    /// For the edges of `part`, made where its run's call stood.
     fn of(&self, part: &Edges) -> Self {
         let was = part.place;
         let mask = match was.file == self.was.file && self.was != Span::default() {

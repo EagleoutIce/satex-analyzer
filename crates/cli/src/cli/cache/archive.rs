@@ -1,6 +1,3 @@
-//! `satex cache export` and `import`: the valid caches of a directory in one file, so a machine
-//! without the time or the TeX installation to build them can use them.
-
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
@@ -10,7 +7,6 @@ use crate::caches::format::{HASHES_FILE, cache_holds, cache_key, is_current_cach
 
 const MAGIC: &str = "satex-cache-archive";
 
-/// The file a bundle directory keeps its caches in.
 pub const BUNDLE_ARCHIVE: &str = "satex-cache.bin";
 
 #[derive(Serialize, Deserialize)]
@@ -20,18 +16,14 @@ struct Archive {
     entries: Vec<(String, Vec<u8>)>,
 }
 
-/// A directory names its [`BUNDLE_ARCHIVE`].
 fn archive_path(path: &Path) -> PathBuf {
     if path.is_dir() { path.join(BUNDLE_ARCHIVE) } else { path.to_path_buf() }
 }
 
-/// Whether a cache directory file belongs in an archive.
 fn exportable(name: &str) -> bool {
     name == HASHES_FILE || (name.ends_with(".postcard") && is_current_cache(name))
 }
 
-/// Writes the caches of `directory` to `target`: those holding a package of `only` (all, when it is
-/// empty) and none of `without`. The JSON line names what each cache holds.
 pub fn export(
     directory: &Path,
     target: &Path,
@@ -81,7 +73,6 @@ pub fn import(directory: &Path, source: &Path, json: bool, out: &mut impl Write)
     unpack(directory, &bytes, &source.display().to_string(), json, out)
 }
 
-/// [`import`] of an archive's bytes, `source` naming where they came from.
 pub fn unpack(directory: &Path, bytes: &[u8], source: &str, json: bool, out: &mut impl Write) -> Result<(), String> {
     let mut skipped: Vec<String> = Vec::new();
     let mut imported = 0usize;

@@ -1,8 +1,3 @@
-// Opens one example in the page's own engine, as a first visit does, and keeps what the engine stored for the next
-// one: the site ships it (build.py `visits`), so a first visit starts as a second.
-//   node visit.mjs SITE MANIFEST.json EXAMPLE OUT   (SITE: a file: URL ending in `/`)
-// Writes OUT/view.json: the files (their bytes in OUT/files, one after another), the findings and typeset rows shown, and
-// the bundles its run read beside those its packages name.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -20,7 +15,6 @@ const notes = [], SatexEngine = loadModule('worker.js');
 const engine = SatexEngine(module.exports, () => {}, null, () => {}, (m) => notes.push(m));
 await engine.init(site, manifest, { wasm: bytes(manifest.wasm), bundle: bytes(kernel.bundle) });
 
-// As playground.js opens it (`example`, `restart`, `flags`): the same folder, settings and texts are the same keys.
 const files = [example, ...manifest.projects[example] ?? []], texts = Object.fromEntries(files.map((n) => [n, manifest.texts[n]]));
 const dir = `/work/ex/${example.replace(/\.[^.]+$/, '')}`, uri = (n) => `file://${dir}/${n}`;
 const named = new Set(needed(manifest, kernel, Object.values(texts))), loaded = new Set();
@@ -38,7 +32,6 @@ await ask('initialize', { processId: null, rootUri: `file://${dir}`, capabilitie
 await tell('initialized');
 for (const n of [...files.slice(1), example]) await tell('textDocument/didOpen', { textDocument: { uri: uri(n), languageId: 'latex', version: 1, text: texts[n] } });
 await tell('satex/analyze', { first: uri(example), typeset: uri(example), files: true });
-// a file the run found absent and a bundle holds: the page fetches it and runs again (playground.js `absentBundles`)
 const holder = new Map(manifest.packages.filter((p) => p.kernel === kernel.id).flatMap((p) => p.files.map(([f]) => [f.split('/').pop(), p.id])));
 for (;;) {
   await tell('satex/analyze');
@@ -51,7 +44,6 @@ for (;;) {
 const rows = await ask('satex/typeset', { textDocument: { uri: uri(example) } });
 await tell('satex/keep');
 
-// what the page shows of them: each finding with its actions, as `satex/settled` sends them
 const findings = {};
 for (const { method, params } of notes) if (method === 'textDocument/publishDiagnostics') findings[params.uri.replace(`file://${dir}/`, '')] = { diagnostics: params.diagnostics };
 const start = { line: 0, character: 0 };
@@ -59,8 +51,6 @@ for (const [n, found] of Object.entries(findings)) {
   found.actions = found.diagnostics.length ? await ask('textDocument/codeAction', { textDocument: { uri: uri(n) }, range: { start, end: start }, context: { diagnostics: found.diagnostics } }) ?? [] : [];
 }
 const made = engine.caches().filter((c) => !shipped.has(c.path));
-// The run's own, with the verdicts of the small runs its findings and rows asked for (`kept-`): a package's caches come
-// with its bundle, in the form every document reads.
 const own = made.filter((c) => /^\/cache\/(build|checkpoints|kept)-/.test(c.path));
 mkdirSync(out, { recursive: true });
 writeFileSync(`${out}/files`, Buffer.concat(own.map((c) => engine.read(c.path).data)));

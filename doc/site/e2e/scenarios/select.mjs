@@ -1,7 +1,6 @@
 import { MARKUP, is, after, at } from './sources.mjs';
 
 export default [
-  // a drag over words, then Backspace / Delete / a character: one edit over the selection's source, painted over at once
   { kind: 'select', name: 'select-backspace', source: MARKUP, example: 'hello.tex', from: is('plain'), to: is('follows'), span: (t) => { const a = t.indexOf('plain text follows'); return [a, a + 'plain text follows'.length]; }, keys: ['Backspace'], gone: ['follows'],
     steps: 'a small doc; drag from "plain" to "follows" in the second paragraph; Backspace: all three words go in one edit, painted over before the rebuild' },
   { kind: 'select', name: 'select-type', source: MARKUP, example: 'hello.tex', from: is('second'), to: is('second'), span: (t) => { const a = t.indexOf('second'); return [a, a + 6]; }, keys: ['Z'], gone: ['second'],

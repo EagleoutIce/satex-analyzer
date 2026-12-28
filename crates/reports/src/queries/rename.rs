@@ -15,7 +15,6 @@ use crate::linter::fix::{Lexeme, Scan, Sources, editable};
 use crate::linter::verbatim;
 use crate::text::{Edit, Pos, Text};
 
-/// A stretch of source that spells the key.
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub struct Site {
     pub path: String,
@@ -23,17 +22,14 @@ pub struct Site {
     pub end: Pos,
 }
 
-/// What a rename would touch.
 pub struct Plan {
     pub key: String,
-    /// The subject is a key (`{step}`), not a control sequence (`\greet`).
     pub keyed: bool,
     pub sites: Vec<Site>,
     names: Vec<String>,
 }
 
 impl Plan {
-    /// The site the cursor stands in, if any.
     pub fn at(&self, path: &str, at: Pos) -> Option<&Site> {
         self.sites.iter().find(|s| s.path == path && s.start <= at && at <= s.end)
     }
@@ -47,7 +43,6 @@ fn cats(analysis: &Analysis, file: FileId) -> CatcodeTable {
     cats
 }
 
-/// The path of a span's file, when a rename may write to it.
 fn writable(analysis: &Analysis, file: FileId) -> Option<String> {
     let path = analysis.file_name(file).to_string();
     editable(analysis, &path).then_some(path)
@@ -60,7 +55,6 @@ fn scan_at(sources: &Sources, analysis: &Analysis, span: Span) -> Option<(String
     Some((path, text, scan))
 }
 
-/// Where `key` stands inside `name`, when it stands there once.
 fn offset(name: &str, key: &str) -> Option<u32> {
     let mut found = name.match_indices(key);
     let (at, _) = found.next()?;
@@ -71,17 +65,14 @@ fn site(path: &str, at: Pos, key: &str) -> Site {
     Site { path: path.to_string(), start: at, end: end_of(at, key) }
 }
 
-/// Where `word` ends when it starts at `at`.
 fn end_of(at: Pos, word: &str) -> Pos {
     Pos::new(at.line, at.col + word.chars().count() as u32)
 }
 
-/// Whether the text at `at` spells `word`.
 fn spelled_at(text: &Text, at: Pos, word: &str) -> bool {
     text.slice(at, end_of(at, word)) == Some(word)
 }
 
-/// The definitions one declaration made, and the key it declared.
 fn family<'a>(
     analysis: &'a Analysis,
     path: &str,
@@ -89,7 +80,6 @@ fn family<'a>(
     name: &str,
     is_command: bool,
 ) -> Result<(Vec<&'a Definition>, String, bool), String> {
-    // by name first: whether a file may be written costs a look at the disk
     let ours = |d: &&Definition| writable(analysis, d.span.file).is_some();
     let sym = analysis.interner.lookup(name);
     let spans: HashSet<Span> = if is_command {
@@ -98,7 +88,6 @@ fn family<'a>(
         if named.is_empty() {
             return Err(format!("`\\{name}` is not defined in this project"));
         }
-        // The binding under the cursor, not every macro of the name.
         let here = |span: Span| analysis.file_name(span.file) == path && Pos::of(span) == at;
         let bound = named.iter().find(|d| here(d.span)).map(|d| d.span).or_else(|| {
             let call = analysis.facts.expansions.iter().find(|e| Some(e.name) == sym && here(e.span))?;
@@ -114,8 +103,6 @@ fn family<'a>(
         defs.filter(|d| sym.is_some() && d.subject == sym).filter(ours).map(|d| d.span).collect()
     };
     let members: Vec<&Definition> = analysis.facts.defs.iter().filter(|d| spans.contains(&d.span)).collect();
-    // A key no declaration turned into a name: a label, a citation. An environment or a command
-    // whose definition the project may not edit is no such key: renaming it changes only its uses.
     if members.is_empty() {
         if let Some(owner) = defined_elsewhere(analysis, name) {
             return Err(format!(
@@ -139,8 +126,6 @@ fn family<'a>(
     Ok((members, key, keyed))
 }
 
-/// Who defines `name` when the run used it as an environment or it names a defined control
-/// sequence, and no file of the project does: the LaTeX kernel, else the file of its definition.
 fn defined_elsewhere(analysis: &Analysis, name: &str) -> Option<String> {
     let env = (analysis.facts.occurrences.iter())
         .any(|o| matches!(o.kind, OccKind::BeginEnvironment | OccKind::EndEnvironment) && o.key == name);
@@ -156,8 +141,6 @@ fn defined_elsewhere(analysis: &Analysis, name: &str) -> Option<String> {
     }
 }
 
-/// Where a declaration spells its key. The span is the name when a call read it
-/// (`\newcommand{\greet}`), the defining command otherwise.
 fn declaration(
     sources: &Sources,
     analysis: &Analysis,
@@ -180,7 +163,6 @@ fn declaration(
     if let Some(site) = keyed.then(|| spelled(Pos::of(span), &text)).flatten() {
         return Ok(site);
     }
-    // The span is the defining call: the name is one of its arguments.
     scan.advance();
     for _ in 0..4 {
         scan.star();
@@ -200,7 +182,6 @@ fn declaration(
     Err(unwritten())
 }
 
-/// Every use of a family member the source spells out.
 fn uses(
     analysis: &Analysis,
     sources: &Sources,
@@ -214,7 +195,6 @@ fn uses(
         let spelled = analysis.interner.name(use_.name);
         let Some((path, text, mut scan)) = scan_at(sources, analysis, use_.span) else { continue };
         let inside = offset(spelled, key).unwrap_or(0);
-        // A `\csname` site is recorded at the name's first character.
         let at = Pos::of(use_.span);
         if spelled_at(&text, at, spelled) {
             out.push(site(&path, Pos::new(at.line, at.col + inside), key));
@@ -225,9 +205,7 @@ fn uses(
             (Some(found), _) if found == spelled => {
                 out.push(site(&path, Pos::new(lexeme.start.line, lexeme.start.col + 1 + inside), key));
             }
-            // Out of an expansion: nothing of the name is written here.
             (Some(_), _) => {}
-            // A keyed family's names come out of the key, edited above.
             (None, Tok::Chr(_, Catcode::Letter | Catcode::Other)) if !keyed => {
                 return Err(format!(
                     "`\\{spelled}` is built while the document runs at {}:{}, where a rename cannot reach it",
@@ -240,9 +218,6 @@ fn uses(
     Ok(out)
 }
 
-/// The namespace an occurrence's name lives in, as the kind that defines its names: a label, a
-/// citation and a name a call declares (an environment, a counter, a glossary entry) may share
-/// one spelling.
 fn space(kind: OccKind) -> Option<OccKind> {
     match kind {
         OccKind::BeginEnvironment | OccKind::EndEnvironment => Some(OccKind::Key),
@@ -252,7 +227,6 @@ fn space(kind: OccKind) -> Option<OccKind> {
 
 const SPACES: [OccKind; 3] = [OccKind::Label, OccKind::BibItem, OccKind::Key];
 
-/// Where the databases spell the citation key: at its entry, and in the fields that name entries.
 fn database(analysis: &Analysis, sources: &Sources, key: &str) -> Result<Vec<Site>, String> {
     let mut out = Vec::new();
     for entry in crate::plugins::bib::known(analysis) {
@@ -269,7 +243,6 @@ fn database(analysis: &Analysis, sources: &Sources, key: &str) -> Result<Vec<Sit
             }
             let text = sources.get(path).ok_or_else(|| refused("which cannot be read"))?;
             let written = text.body().get(from..to).unwrap_or_default();
-            // the entry's key follows its opening delimiter, a field's value has its own
             let open = written.find(['{', '(', '"']).map_or(0, |i| i + 1);
             let end = if head == Some((from, to)) { written.find(',').unwrap_or(written.len()) } else { written.len() };
             let inner = written.get(open..end).unwrap_or_default().trim_end_matches(['}', '"', ')']);
@@ -284,7 +257,6 @@ fn database(analysis: &Analysis, sources: &Sources, key: &str) -> Result<Vec<Sit
     Ok(out)
 }
 
-/// Where `key` stands in `from..to` as a whole item of a comma list (`\cref{a, b}`).
 fn items(text: &Text, from: Pos, to: Pos, key: &str) -> Vec<Pos> {
     let (mut at, mut out) = (from, Vec::new());
     for item in text.slice(from, to).unwrap_or_default().split_inclusive(',') {
@@ -300,17 +272,12 @@ fn items(text: &Text, from: Pos, to: Pos, key: &str) -> Vec<Pos> {
     out
 }
 
-/// What [`keys`] finds: the sites, the commands that read the key, and the calls that use it and
-/// spell it nowhere, by command: a macro that holds it, or one that builds it.
 type Keys = (Vec<Site>, BTreeSet<String>, BTreeMap<String, Span>);
 
-/// Every call that reads the key of one namespace, and the commands that read it.
 fn keys(analysis: &Analysis, sources: &Sources, key: &str, of: OccKind) -> Keys {
     let (mut out, mut readers, mut unspelled) = (Vec::new(), BTreeSet::new(), BTreeMap::new());
     for occ in analysis.facts.occurrences.iter().filter(|o| o.key == key && space(o.kind) == Some(of)) {
         let Some((path, text, mut scan)) = scan_at(sources, analysis, occ.span) else { continue };
-        // A command that takes its argument as it is and reads it later (amsmath's `\label` in a
-        // display) is recorded at the key.
         let at = Pos::of(occ.span);
         let end = end_of(at, key);
         let after = text.slice(end, Pos::new(end.line, end.col + 1)).unwrap_or_default();
@@ -321,7 +288,6 @@ fn keys(analysis: &Analysis, sources: &Sources, key: &str, of: OccKind) -> Keys 
         let Some(call) = scan.advance() else { continue };
         let Some(reader) = scan.name(&call).map(str::to_string) else { continue };
         let before = out.len();
-        // `\newtheorem{thm}[x]{T}`: optionals around the key, or the key in one (`\newcounter{sub}[main]`).
         let mut optional = Vec::new();
         for _ in 0..3 {
             scan.star();
@@ -346,7 +312,6 @@ fn keys(analysis: &Analysis, sources: &Sources, key: &str, of: OccKind) -> Keys 
     (out, readers, unspelled)
 }
 
-/// Leaves the scan right after the name a declaration declares.
 fn skip_head(scan: &mut Scan, text: &Text, span: Span, name: &str, subject: Option<&str>) {
     let head = scan.peek().cloned();
     if head.as_ref().is_some_and(|l| scan.name(l) == Some(name)) {
@@ -376,8 +341,6 @@ fn skip_head(scan: &mut Scan, text: &Text, span: Span, name: &str, subject: Opti
     }
 }
 
-/// What a declaration defines, as the file writes it: the token `\let`
-/// copies, `\def`'s replacement text, or the groups after the name.
 fn body_tokens(analysis: &Analysis, scan: &mut Scan, by: Sym) -> Vec<Lexeme> {
     match analysis.env.meaning(by).prim() {
         Some(Primitive::Let { .. }) => {
@@ -412,8 +375,6 @@ fn body_tokens(analysis: &Analysis, scan: &mut Scan, by: Sym) -> Vec<Lexeme> {
     }
 }
 
-/// Family names inside a replacement text: a body that never expanded
-/// records no site of its own.
 fn bodies(
     analysis: &Analysis,
     sources: &Sources,
@@ -430,7 +391,6 @@ fn bodies(
         if !seen.insert(def.span) {
             continue;
         }
-        // Whichever name carries the subject says how the head is written.
         let at = analysis.facts.defs.iter().filter(|d| d.span == def.span);
         let head = at.clone().find(|d| d.subject.is_some()).unwrap_or(def);
         let name = analysis.interner.name(head.name).to_string();
@@ -449,7 +409,6 @@ fn bodies(
                     }
                     reader = Some(name);
                 }
-                // `\stepcounter{step}` in a body that never ran.
                 Tok::Chr(_, Catcode::Begin) => {
                     let ran = unspelled.contains_key(&name) || held.contains(&name);
                     if keyed && (ran || reader.as_deref().is_some_and(|r| readers.contains(r))) {
@@ -471,8 +430,6 @@ fn bodies(
     out
 }
 
-/// Every place a file of the project writes a family member's name. The run records a macro it expands, not a name a
-/// primitive reads (`\let\x\greet`, `\advance\c@step`). Verbatim text and comments stay.
 fn written(analysis: &Analysis, sources: &Sources, members: &[&Definition], key: &str) -> Vec<Site> {
     let names: BTreeSet<&str> = members.iter().map(|d| analysis.interner.name(d.name)).collect();
     let files = verbatim::files(analysis, sources);
@@ -502,7 +459,6 @@ fn written(analysis: &Analysis, sources: &Sources, members: &[&Definition], key:
                 if names.contains(name.as_str()) && !verbatim.holds(file.id, n, i as u32 + 1) {
                     out.push(site(&path, Pos::new(n, i as u32 + 2 + offset(&name, key).unwrap_or(0)), key));
                 }
-                // a control symbol is one character long
                 i = end.max(i + 2);
             }
         }
@@ -510,7 +466,6 @@ fn written(analysis: &Analysis, sources: &Sources, members: &[&Definition], key:
     out
 }
 
-/// Whether each name of the family has this one definition in the project, so every place that writes it means it.
 fn only_binding(analysis: &Analysis, members: &[&Definition], spans: &HashSet<Span>) -> bool {
     members.iter().all(|m| {
         let all = analysis.defs_of(m.name);
@@ -520,10 +475,7 @@ fn only_binding(analysis: &Analysis, members: &[&Definition], spans: &HashSet<Sp
     })
 }
 
-/// What a rename at `at` renames, without its sites ([`plan`] finds those): the key of a name
-/// the project declares, or of a key it spells (a label, a citation).
 pub fn target(analysis: &Analysis, path: &str, at: Pos, name: &str, is_command: bool) -> Result<String, String> {
-    // a label or a citation is the project's own, whatever else has its name
     if !is_command && SPACES[..2].iter().any(|s| spelled_in(analysis, name, *s)) {
         return Ok(name.to_string());
     }
@@ -534,13 +486,11 @@ pub fn target(analysis: &Analysis, path: &str, at: Pos, name: &str, is_command: 
     Ok(key)
 }
 
-/// Whether the document uses or defines `key` in a namespace.
 fn spelled_in(analysis: &Analysis, key: &str, of: OccKind) -> bool {
     analysis.facts.occurrences.iter().any(|o| o.key == key && space(o.kind) == Some(of))
         || of == OccKind::BibItem && crate::plugins::bib::known(analysis).iter().any(|e| e.key == key)
 }
 
-/// What a rename of the name at `at` would touch: the names of the one namespace it stands in.
 pub fn plan(
     analysis: &Analysis,
     sources: &Sources,
@@ -553,7 +503,6 @@ pub fn plan(
         let held: Vec<OccKind> = SPACES.into_iter().filter(|s| spelled_in(analysis, name, *s)).collect();
         for of in held.iter().copied().filter(|s| *s != OccKind::Key) {
             let plan = sites_of(analysis, sources, &[], name.to_string(), true, of);
-            // the only namespace with the name needs no site at the cursor
             if held.len() == 1 || plan.as_ref().is_ok_and(|p| p.at(path, at).is_some()) {
                 return plan;
             }
@@ -566,7 +515,6 @@ pub fn plan(
     sites_of(analysis, sources, &members, key, keyed, OccKind::Key)
 }
 
-/// Every site of a key in one namespace, with the names its declaration made.
 fn sites_of(
     analysis: &Analysis,
     sources: &Sources,
@@ -588,7 +536,6 @@ fn sites_of(
         sites.extend(database(analysis, sources, &key)?);
     }
     sites.extend(bodies(analysis, sources, members, &key, keyed, &readers, &mut unspelled));
-    // a keyed name set again (`\renewcommand\thestep`) is still the counter's
     if !members.is_empty() && (keyed || only_binding(analysis, members, &spans)) {
         sites.extend(written(analysis, sources, members, &key));
     }
@@ -610,8 +557,6 @@ fn sites_of(
     Ok(Plan { key, keyed, sites, names })
 }
 
-/// Whether `c` is a letter where `site` stands: an ASCII letter, or a character the last `\makeatletter` or `\catcode`
-/// of the site's file before it made one.
 fn letter_at(analysis: &Analysis, site: &Site, c: char) -> bool {
     c.is_ascii_alphabetic()
         || (analysis.facts.letters.iter())
@@ -620,7 +565,6 @@ fn letter_at(analysis: &Analysis, site: &Site, c: char) -> bool {
             .is_some_and(|l| l.2)
 }
 
-/// The edits the plan carries out, once `new_name` is known to be free.
 pub fn edits(plan: &Plan, analysis: &Analysis, new_name: &str) -> Result<Vec<Edit>, String> {
     let new_key = crate::engine::tex::bare_name(new_name);
     let valid = if plan.keyed {
@@ -635,7 +579,6 @@ pub fn edits(plan: &Plan, analysis: &Analysis, new_name: &str) -> Result<Vec<Edi
     if new_key == plan.key {
         return Ok(Vec::new());
     }
-    // A name the rename builds has to be free.
     let held: BTreeSet<&str> = plan.names.iter().map(String::as_str).collect();
     for name in &plan.names {
         let renamed = name.replacen(&plan.key, new_key, 1);

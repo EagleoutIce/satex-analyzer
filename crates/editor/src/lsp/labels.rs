@@ -1,10 +1,5 @@
-//! What a label points at, as its completion shows it: the kind of thing (the
-//! environment it stands in, `§` for a sectioning unit), its number and its title
-//! (a caption, the unit's heading, hyperref's name).
-//!
-//! All of it comes from the `.aux` files the build wrote (`\newlabel{key}{{number}{page}{title}{anchor}{}}`,
-//! and a float's `\contentsline{figure}{\numberline{1}{caption}}` for the list of
-//! figures), the environments the run saw open and close, and the unit the label stands in.
+//! What a label points at, as its completion shows it: the kind of thing (environment or `§`), its number and its title.
+//! All of it comes from the `.aux` files of the build, the environments the run saw and the unit the label stands in.
 
 use std::collections::HashMap;
 
@@ -15,11 +10,8 @@ use crate::engine::tex::Span;
 use crate::queries::outline::{clean, groups};
 
 pub struct Labels {
-    /// Each label's groups of `\newlabel`: number, page, then hyperref's title and anchor.
     written: HashMap<String, Vec<String>>,
-    /// A list entry's title by its level and number: `(figure, 2)`.
     contents: HashMap<(String, String), String>,
-    /// The environments, from `\begin` to `\end`.
     environments: Vec<(Span, Span, String)>,
 }
 
@@ -65,7 +57,6 @@ impl Labels {
         Labels { written, contents, environments }
     }
 
-    /// The number `key`'s `\newlabel` wrote, as typeset.
     pub fn number(&self, key: &str) -> Option<&str> {
         self.written.get(key).and_then(|g| g.first()).map(String::as_str).filter(|n| !n.is_empty())
     }

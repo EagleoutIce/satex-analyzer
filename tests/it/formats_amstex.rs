@@ -1,22 +1,17 @@
-//! AMS-TeX documents (`\input amstex`, `\documentstyle{amsppt}`, or the `amstex` program): satex against
-//! what the real `amstex` run says. The expectations were read off `amstex -file-line-error` once.
+//! AMS-TeX documents (`\input amstex`, `\documentstyle{amsppt}`, or the `amstex` program): satex against what the real
+//! `amstex` run says.
 
 use std::path::Path;
 
-/// One row per document. `errors` are the lines the engine raises an error at (empty: none).
 struct Row {
     file: &'static str,
     errors: &'static [u64],
 }
 
 const ROWS: &[Row] = &[
-    // \topmatter, \head, \proclaim, \demo, \Refs from amsppt.sty and \Bbb, \frac, \tag from amstex.tex
     Row { file: "amstex-clean.tex", errors: &[] },
-    // no \documentstyle: amstex.tex alone, \bold and \tag work, \Bbb would need amsppt's \loadmsbm
     Row { file: "amstex-plain-style.tex", errors: &[] },
-    // run by `amstex file.tex`, named by a magic comment, no `\input amstex` in the file
     Row { file: "amstex-format.tex", errors: &[] },
-    // one undefined command, found at its line
     Row { file: "amstex-error.tex", errors: &[4] },
 ];
 
@@ -37,10 +32,6 @@ fn scratch(name: &str) -> Option<std::path::PathBuf> {
     Some(dir)
 }
 
-/// AMS-TeX is a format on top of plain TeX, not LaTeX. Its documents open with `\documentstyle`
-/// (which LaTeX 2.09 shares) and end with `\enddocument`, so a reading as LaTeX reports a missing
-/// `\documentclass`. satex must run amstex.tex and amsppt.sty as code: reach the end and raise exactly
-/// the errors the `amstex` engine raises, at the lines it raises them.
 #[test]
 fn amstex_documents_agree_with_the_engine() {
     let Some(dir) = scratch("formats-amstex") else { return };
@@ -62,9 +53,6 @@ fn amstex_documents_agree_with_the_engine() {
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
-/// `\documentstyle{amsppt}` loads amsppt.sty through amstex.tex's own `\input`, so a command only
-/// that style defines (`\topmatter`'s `\title`, `\proclaim`) is known to the run. Pins: the typeset text
-/// carries the title (set in capitals by the style) and the theorem it typesets, which a run without the style would drop.
 #[test]
 fn the_amsppt_style_is_loaded() {
     let Some(dir) = scratch("formats-amstex-style") else { return };
@@ -77,8 +65,6 @@ fn the_amsppt_style_is_loaded() {
     }
 }
 
-/// The magic comment `% !TeX program = amstex` names the `amstex` program, so `satex compile`
-/// must run it (pdfTeX with the AMS-TeX format, which writes DVI like `etex`) and not pdflatex, which has no `\document`.
 #[test]
 fn compile_runs_the_amstex_program() {
     if satex::project::paths::which("amstex").is_err() {

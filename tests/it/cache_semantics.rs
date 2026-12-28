@@ -1,8 +1,5 @@
-//! A cache is keyed on the interpreter's source digest (`format::cache_key`),
-//! so a cache another build wrote is never read. What is left to check is
-//! that this build's own caches mean what a cold run computes: a replay of a
-//! fixed kernel and package yields every definition, diagnostic, expansion,
-//! load and graph size the run that wrote the caches did.
+//! A cache is keyed on the interpreter's source digest (`format::cache_key`), so a cache another build wrote is never
+//! read.
 
 use std::fmt::Write;
 
@@ -33,8 +30,6 @@ fn facts(analysis: &Analysis) -> String {
     text
 }
 
-/// The bug it pins: a cached kernel or package that replays other facts than
-/// the run that stored it, so a warm run answers differently from a cold one.
 #[test]
 fn a_replay_from_the_caches_keeps_every_fact() {
     let dir = crate::support::scratch_dir(

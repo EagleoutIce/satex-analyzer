@@ -9,8 +9,6 @@ use crate::project::paths::{dir_of, within};
 use crate::queries::query::Record;
 use std::path::{Path, PathBuf};
 
-/// Where the document's own files write the name of `file`, else the main file's start: a macro or a package may
-/// build the name.
 pub fn named_at(report: &Report, file: &Path) -> Span {
     let analysis = report.analysis();
     let name = file.file_name().unwrap_or_default().to_string_lossy();
@@ -18,11 +16,9 @@ pub fn named_at(report: &Report, file: &Path) -> Span {
     typed_at(report, &[&name, &stem]).unwrap_or(Span { file: analysis.main_file, line: 1, col: 1 })
 }
 
-/// The first place in the document's own files of the first of `words` they hold, an argument before running text.
 pub fn typed_at(report: &Report, words: &[&str]) -> Option<Span> {
     let own = (0..report.analysis().files.len() as crate::engine::tex::FileId).filter(|&f| report.index.own(f));
     let texts: Vec<_> = own.filter_map(|f| Some((f, report.edits().text(f)?.1))).collect();
-    // a brace on its line and no blank between: a name in an argument
     let argument = |body: &str, at: usize| {
         let open = body[..at].rfind(['{', '}', ' ', '\t', '\n']);
         open.is_some_and(|open| body[open..].starts_with('{'))
@@ -42,13 +38,11 @@ pub fn ending(file: &Path) -> String {
     file.extension().unwrap_or_default().to_string_lossy().to_lowercase()
 }
 
-/// The folder of the main file, links resolved.
 pub fn home(analysis: &Analysis) -> Option<PathBuf> {
     let main = analysis.files.get(analysis.main_file as usize)?;
     Some(dir_of(&Path::new(&main.path).canonicalize().ok()?).to_path_buf())
 }
 
-/// The files the run opened that neither the project nor the installation holds.
 pub fn foreign(analysis: &Analysis) -> Vec<PathBuf> {
     let real = |p: &Path| p.canonicalize().ok();
     let Some(home) = home(analysis) else { return Vec::new() };
@@ -60,24 +54,20 @@ pub fn foreign(analysis: &Analysis) -> Vec<PathBuf> {
     opened.into_iter().filter(|p| !homes.iter().any(|home| within(home, p))).collect()
 }
 
-/// [`foreign`] files of no kind that projects share: what `foreign-read` reports.
 pub fn unshared(analysis: &Analysis) -> Vec<PathBuf> {
     let kinds = &analysis.settings.lints.foreign_read.kinds;
     foreign(analysis).into_iter().filter(|file| !kinds.contains(&ending(file))).collect()
 }
 
-/// [`unshared`] files that are not of the project's repository either: what the run read there is not the project's
-/// to show or to send.
+/// What the run read there must not be shown or sent.
 pub fn private(analysis: &Analysis) -> Vec<PathBuf> {
     let mut files = unshared(analysis);
     files.retain(|file| !crate::project::paths::of_project(analysis.main_path(), file));
     files
 }
 
-/// Leaves out what the findings quote where the run read a file that is not the project's to show. A lint goes into
-/// logs and annotations others read, and a document can put such a file into a message by any macro
-/// (`\csname` of a line it read), so no word is trusted: a finding keeps its rule, its place and the rule's summary.
-/// A file of the project's repository is the project's.
+/// Lint output goes into logs, and a document can put a private file's line into any message: keep only rule, place and
+/// summary.
 pub fn withhold(analysis: &Analysis, records: &mut Vec<Record>) {
     let files = private(analysis);
     let Some(first) = files.first() else { return };
@@ -97,7 +87,6 @@ pub fn withhold(analysis: &Analysis, records: &mut Vec<Record>) {
     }
 }
 
-/// The files with characters on the page.
 pub fn typeset(analysis: &Analysis) -> std::collections::HashSet<PathBuf> {
     let files: std::collections::HashSet<_> = analysis.facts.text.at.iter().map(|s| s.span.file).collect();
     let path = |f| Path::new(analysis.file_name(f)).canonicalize().ok();

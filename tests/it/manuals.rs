@@ -1,5 +1,3 @@
-//! What the installed manuals give a package: its commands and a line about it.
-
 use satex::plugins::docs::{Dirs, PLUGINS, about, mine};
 use satex::project::config::DocsConfig;
 use std::collections::HashMap;
@@ -10,8 +8,6 @@ fn installed(file: &str) -> PathBuf {
     PathBuf::from(String::from_utf8_lossy(&out.stdout).trim())
 }
 
-/// What the manuals of `file` give, `None` where no documentation is
-/// installed (TeX Live's docker image has none): nothing to check then.
 fn mined(file: &str) -> Option<HashMap<String, satex::plugins::docs::Entry>> {
     let config = DocsConfig::default();
     let entries = mine(PLUGINS, &config, &Dirs::of(&config, &installed(file))?);
@@ -56,13 +52,11 @@ fn every_package_has_a_line_about_it() {
     }
 }
 
-/// The texts of every `\changes` in `source`, each on one line.
 fn change_notes(source: &str) -> Vec<String> {
     let doc: String = source.lines().map(|l| l.trim_start_matches('%').trim()).collect::<Vec<_>>().join(" ");
     doc.split("\\changes")
         .skip(1)
         .filter_map(|rest| {
-            // the third of its groups, braces nested
             let mut groups = Vec::new();
             let mut rest = rest.trim_start();
             while groups.len() < 3 && rest.starts_with('{') {
@@ -86,8 +80,6 @@ fn change_notes(source: &str) -> Vec<String> {
         .collect()
 }
 
-/// A description is a prose sentence, not a `\changes` note
-/// (`\changes{v1.0z}{1995/07/13}{… use \cs{relax} in the THEN case}`).
 #[test]
 fn descriptions_are_sentences_of_the_prose() {
     let words = |s: &str| {
@@ -108,7 +100,6 @@ fn descriptions_are_sentences_of_the_prose() {
             let Some(at) = &entry.at else { continue };
             let (notes, prose) = notes.entry(at.path.clone()).or_insert_with(|| {
                 let source = std::fs::read_to_string(&at.path).unwrap_or_default();
-                // Prose without `\changes` lines and command names: a sentence the prose says may repeat its note.
                 let prose: String = source.lines().filter(|l| !l.contains("\\changes")).collect::<Vec<_>>().join(" ");
                 let prose = prose
                     .split('\\')
@@ -129,9 +120,6 @@ fn descriptions_are_sentences_of_the_prose() {
     }
 }
 
-/// Site hover cards read `scope --all` of a document loading every package its pages name
-/// (doc/site/build.py `scope_cards`). `\draw` there is tikz-timing's `\let`, yet TikZ owns it
-/// and pgf's manual documents it.
 #[test]
 fn site_card_of_draw_names_tikz_and_its_manual() {
     // the manual's source, which TeX Live's docker image leaves out
@@ -161,8 +149,6 @@ fn site_card_of_draw_names_tikz_and_its_manual() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// pgf's manual sits in `doc/generic/pgf`, not beside its code: docs may live under another
-/// format folder. `command` and `key` entries use their pgfkeys path, without `(initially …)`.
 #[test]
 fn pgf_manual_documents_commands_and_keys() {
     let Some(e) = mined("tikz.sty") else { return };
@@ -173,12 +159,9 @@ fn pgf_manual_documents_commands_and_keys() {
     assert!(xshift.usage.as_deref().is_some_and(|u| u.starts_with("/tikz/xshift=⟨")), "{xshift:?}");
     assert!(xshift.text.is_some(), "{xshift:?}");
     assert!(e.keys().all(|k| !k.contains(" (")), "a note in a name");
-    // the code files of the same package share its manual
     assert!(mined("pgfcore.sty").is_some_and(|c| c.contains_key("pgfpathmoveto")));
 }
 
-/// intcalc runs from `tex/generic`, its `.dtx` stands in `source/latex`;
-/// makeidx's source announces `\DescribeMacro\printindex` without braces.
 #[test]
 fn sources_under_another_format_and_unbraced_anchors() {
     if let Some(e) = mined("intcalc.sty") {
@@ -190,8 +173,6 @@ fn sources_under_another_format_and_unbraced_anchors() {
     }
 }
 
-/// A primitive's manual is the engine's: the pdfTeX manual heads each of
-/// its primitives with it, TeX by Topic's glossary labels an item with it.
 #[test]
 fn engine_manuals_document_primitives() {
     let config = DocsConfig::default();
@@ -211,8 +192,6 @@ fn engine_manuals_document_primitives() {
     }
 }
 
-/// tcolorbox documents with `\begin{docCommand}{name}{args}` and siblings (also pgfplots-addons
-/// and tcolorbox libraries): commands, environments and keys with their prose.
 #[test]
 fn tcolorbox_manual_documents_commands_environments_keys() {
     let Some(e) = mined("tcolorbox.sty") else { return };
@@ -222,7 +201,6 @@ fn tcolorbox_manual_documents_commands_environments_keys() {
     assert!(e.get("tcbexternal").is_some_and(|x| x.text.is_some()), "{:?}", e.get("tcbexternal"));
 }
 
-/// Other common manual markup is mined too, with no per-package rules.
 #[test]
 fn common_packages_get_docs() {
     for (file, name) in
@@ -239,8 +217,6 @@ fn common_packages_get_docs() {
     }
 }
 
-/// `\usepackage{tikz,makeidx}` documents each listed package like two
-/// single `\usepackage` lines: the docs query holds the same entries.
 #[test]
 fn comma_lists_document_every_package() {
     use satex::analysis::machine::Machine;
@@ -264,10 +240,6 @@ fn comma_lists_document_every_package() {
     assert!(list.iter().any(|n| n == "tikzpicture") && list.iter().any(|n| n == "printindex"), "{}", list.len());
 }
 
-/// What a package's manuals say stands until one of them changes, so an index of all packages mines again
-/// only a package whose files changed: its text, a file more, or the class its headings are read from. The entries are
-/// those of an index that keeps nothing, for any number of threads. Bug pinned: `satex query library` mined every
-/// installed manual on each call, nearly all its time.
 #[test]
 fn an_index_mines_a_package_again_only_after_a_change() {
     use satex::plugins::docs::kept::mine_all;
@@ -294,7 +266,6 @@ fn an_index_mines_a_package_again_only_after_a_change() {
         ("", "", 3),
         ("", "", 0),
         ("source/latex/two/two.dtx", "% \\DescribeMacro{\\twoy}\n% Draws another.\n", 1),
-        // the same text written again is no change
         ("source/latex/two/two.dtx", "% \\DescribeMacro{\\twoy}\n% Draws another.\n", 0),
         ("source/latex/one/more.dtx", "% \\DescribeMacro{\\onez}\n% Draws more.\n", 1),
         ("tex/latex/own/own.cls", "\\newcommand\\part{\\secdef\\a\\b}\n", 2),
@@ -310,7 +281,6 @@ fn an_index_mines_a_package_again_only_after_a_change() {
         assert_eq!(entries, mine_all(None, &roots, &config, workers, &packages).0, "step {i}");
         assert!(entries.iter().all(|e| !e.is_empty()), "step {i}: {entries:?}");
     }
-    // other settings are another index
     let other = DocsConfig { describe: Vec::new(), ..config };
     assert_eq!(mine_all(Some(&cache), &roots, &other, 1, &packages).1, 3);
     let _ = std::fs::remove_dir_all(&root);

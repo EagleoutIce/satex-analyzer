@@ -1,52 +1,33 @@
-// The widgets' shared parts for the playground and the VS Code webview: one popup frame for every
-// dialog (full screen, detach into a movable panel, peek at the page under it, kept per name),
-// the table and image dialogs of `satex/dialog`, and a small store for what survives a reload.
-// `open(view, host)`: `view` is the server's `{kind, range, state, context}`; `host` writes and shows:
-//   host.apply(state, op?) -> Promise<{state?, edits, notes, text}>   (the server's `satex/dialogApply` through its
-//     snapshot printer, nothing written; `text`: the dialog's range as written then)
-//   host.commit(edits) -> void                                  (writes the edits)
-//   host.image(path) -> Promise<{url, kind: 'img'|'pdf'|null}>  (the figure's file, a PDF's first page as an image)
-//   host.parent: an element to render into (VS Code), else a modal <dialog>.
 export {};
 declare global {
-  /** A key the property editor knows: its value's type, default and choices. */
   interface PropKey { name: string; type: string; default?: string | null; choices?: string[] }
   interface Window { satexDialogs: typeof satexDialogs; satexStore: typeof satexDialogs.store }
 }
-/** The server's dialog: `kind`, the source range and the state the widget edits. */
 interface DlgView { kind: string; range?: unknown; state: Rec; context?: Rec }
-/** What a host (playground or webview) gives a dialog. */
 interface DlgHost {
   apply(state: unknown, op?: unknown): Promise<Rec | undefined>; commit(edits: unknown): void; image(path: string): Promise<{ url: string; kind: 'img' | 'pdf' | null }>;
   parent?: HTMLElement; feedback?: () => void; closed?: () => void; reopen?: () => void;
-  /** Puts a data file into the project and `body(its path)` in place of what the dialog edits. */
   keep?(name: string, text: string, body: (file: string) => string): Promise<boolean>;
-  /** Puts a figure's file into the project; `sure` asks before one of its name is written over. */
   upload?(path: string, name: string, bytes: Uint8Array, sure: () => Promise<boolean>): Promise<{ beside?: boolean } | undefined>;
   download?(path: string): Promise<{ saved?: boolean; url?: string; name?: string } | null | undefined>;
 }
-/** The image dialog's state: the `\\includegraphics` options as numbers and texts. */
 interface ImgState {
   file: string; natural: number[] | null; trim: number[] | null; angle: number | null; width: string | null; height: string | null; scale: number | null;
   keepaspectratio?: boolean; clip?: boolean; size_first?: boolean; decode: number[] | null; viewport?: boolean; unread?: string[]; alt?: string | null;
 }
-/** The undo model of a widget. */
 interface History {
   settle(): void; hold(on: boolean): void; undo(): boolean; redo(): boolean; reset(): void; rebase(): void; readonly changed: boolean; readonly dirty: boolean;
   controls(): HTMLButtonElement[]; keys(root: HTMLElement): void;
 }
-/** The Apply lifecycle of a widget. */
 interface Applier {
   wanted: boolean; error: string; readonly result: Rec | null; readonly waiting: boolean;
   change(op?: unknown): Promise<boolean>; apply(): void; cancel(): void;
 }
-/** A table cell, a row (rules before it, its cells, the `\\\\` after), a column and the table the dialog edits. */
 interface TCell { text: string; span: number; spec: string }
 interface TRow { before: string[]; inline: boolean; cells: TCell[]; end: string; comment: string; raw: string }
 interface TCol { align: string; arg: string; pre: string; post: string; package?: string | null }
 interface Tbl { rows: TRow[]; cols: TCol[]; seps: string[]; after: string[]; style: { aligned: boolean; spaced: boolean }; [more: string]: any }
 type Rect = [number, number, number, number];
-/** The cell covering a position of the grid: where it starts, how far it reaches. */
 interface Slot { r: number; i: number; c: number; span: number; rows: number; clean?: boolean }
 const satexDialogs = (() => {
   const CSS = `
@@ -274,12 +255,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return e;
   };
   const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x));
-  /** A TeX length's text as the editor colors it: control sequences (`.tok-cmd`, each a `.cs-tip`
-   * whose hover shows the name's card) and numbers (`.tok-num`). */
   const texTokens = (text: string) => esc(text).replace(/(\\(?:[A-Za-z@]+|.))|(-?(?:\d+\.?\d*|\.\d+))/g, (m, cs, n) =>
     cs ? `<span class="tok-cmd cs-tip" data-cs="${cs}">${cs}</span>` : `<span class="tok-num">${n}</span>`);
-  /** A text input for a TeX length, highlighted like the editor: a mirror over it paints the tokens,
-   * the input's own text is transparent; setting `value` repaints. */
   const texField = (input: HTMLInputElement) => {
     const hl = h('span', { class: 'sd-tex-hl', 'aria-hidden': 'true' });
     const box = h('span', { class: 'sd-tex-in' }, input, hl);
@@ -308,9 +285,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
   let styled = false;
   const style = () => { if (!styled && self.document) { document.head.append(h('style', {}, CSS)); styled = true; } };
 
-  // ------------------------------------------------------------ store
-
-  /** What survives a reload: JSON under `satex:<key>`, dropped when written by another layout version. */
   /** Two presses on one table cell within this many ms are a double click (opens the cell's input). */
   const DOUBLE_MS = 500;
   const VERSION = 1;
@@ -324,14 +298,10 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     set(key: string, value: unknown) {
       try { if (value == null) localStorage.removeItem(`satex:${key}`); else localStorage.setItem(`satex:${key}`, JSON.stringify({ v: VERSION, x: value })); } catch {}
     },
-    /** Forgets every kept view state (not the drafts). */
     clear() { try { for (const k of Object.keys(localStorage)) if (k.startsWith('satex:')) localStorage.removeItem(k); } catch {} },
   };
 
-  /** Drafts: every project's edits in one entry `{build, texts, lists, upload: {id, root, texts}}`, `texts` and `lists`
-   * the examples' changed files and file lists. A project is seen flat, `t:<file>` its texts and `l:<example>` its lists
-   * (`id` '' the examples, else the upload's). A tab writes only what it changed since it last wrote or read it, merged
-   * per entry into what is stored, and `take` gives what another tab changed: no tab undoes another's edits. */
+  // A project is seen flat: `t:<file>` holds its texts and `l:<example>` its file lists.
   type Flat = Record<string, string | string[]>;
   const DRAFTS = 'satex-drafts';
   const same = (a: unknown, b: unknown) => a === b || Array.isArray(a) && Array.isArray(b) && a.length === b.length && a.every((x, i) => x === b[i]);
@@ -339,21 +309,17 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
   const strip = (f: Flat, p: string) => Object.fromEntries(Object.entries(f).filter(([k]) => k.startsWith(p)).map(([k, v]) => [k.slice(p.length), v]));
   function drafts(build: string) {
     const read = (): Rec => { try { return JSON.parse(localStorage.getItem(DRAFTS) ?? 'null') ?? {}; } catch { return {}; } };
-    /** Project `id` in `d`; null when `d` holds another upload. */
     const flat = (d: Rec, id: string): Flat | null => id ? d.upload?.id === id ? pick(d.upload.texts, 't:') : null : { ...pick(d.texts, 't:'), ...pick(d.lists, 'l:') };
     let id = '', base: Flat = {};
-    /** Follows project `id`, as stored now (`now` what the tab shows, when it differs). */
     const track = (to: string, now?: Flat) => { id = to; base = { ...(now ?? flat(read(), id) ?? {}) }; for (const k in base) if (Array.isArray(base[k])) base[k] = [...base[k]]; };
     const keys = (a: Flat, b: Flat) => new Set([...Object.keys(a), ...Object.keys(b)]);
     return {
       KEY: DRAFTS, read, flat,
       track,
-      /** Writes what the tab changed (`now` against the last write or read); `root` the upload's. False when the browser refuses (full). */
       save(now: Flat, root?: string): boolean {
         let changed = [...keys(now, base)].filter((k) => !same(now[k], base[k]));
         if (!changed.length) return true;
         const d = read(), kept = flat(d, id), mine = kept ?? {};
-        // another upload took the place: this one is written whole
         if (!kept) changed = Object.keys(now);
         for (const k of changed) if (now[k] === undefined) delete mine[k]; else mine[k] = now[k];
         if (id) d.upload = { id, root, texts: strip(mine, 't:') }; else Object.assign(d, { texts: strip(mine, 't:'), lists: strip(mine, 'l:') });
@@ -362,7 +328,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         try {
           if (Object.keys(d.texts ?? {}).length || Object.keys(d.lists ?? {}).length || d.upload) localStorage.setItem(DRAFTS, JSON.stringify(d)); else localStorage.removeItem(DRAFTS);
         } catch {
-          // full: the stored copy stays, marked older than the edits of these files
           const old = read();
           try { localStorage.setItem(DRAFTS, JSON.stringify({ ...old, stale: [...new Set([...old.stale ?? [], ...changed.map((k) => k.slice(2))])] })); } catch {}
           return false;
@@ -370,20 +335,16 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         track(id, now);
         return true;
       },
-      /** What another tab changed that this one did not (`now` what it shows): key → value, undefined for back as shipped. */
       take(now: Flat): Record<string, string | string[] | undefined> {
         const theirs = flat(read(), id) ?? {}, out: Record<string, string | string[] | undefined> = {};
         for (const k of keys(theirs, base)) if (!same(theirs[k], base[k]) && same(now[k], base[k])) out[k] = theirs[k];
         for (const k in out) if (out[k] === undefined) delete base[k]; else base[k] = Array.isArray(out[k]) ? [...out[k] as string[]] : out[k] as string;
         return out;
       },
-      /** Forgets upload `id` (its tab opened another project). */
       drop(gone: string) { const d = read(); if (d.upload?.id !== gone) return; delete d.upload; try { localStorage.setItem(DRAFTS, JSON.stringify(d)); } catch {} },
     };
   }
 
-  /** The files of an example whose viewer edits a shared link of it replaces: edited (`texts` against `samples`, `had`
-   * the viewer's list against `shipped`) and set otherwise by the link (`p` its changed files, `l` its list). */
   const linkLoss = (texts: Rec, had: string[], shipped: string[], samples: Rec, link: { p: Rec; l?: string[] }) => {
     const will = link.l ?? shipped, at = (l: string[], n: string, t: unknown) => l.includes(n) ? t : undefined;
     return [...new Set([...had, ...will])].filter((n) => {
@@ -392,8 +353,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     });
   };
 
-  /** The lines of `b` against those of `a`: [kind, line], '+' added, '-' removed, ' ' kept. The common head and tail
-   * are cut first, then Myers' O(ND) diff; past `cap` differences the middle is all removed, then all added. */
   function lineDiff(a: string, b: string, cap = 2000): [string, string][] {
     const x = a.split('\n'), y = b.split('\n');
     let s = 0, e = 0;
@@ -410,7 +369,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         while (i < N && j < M && X[i] === Y[j]) i++, j++;
         v[off + k] = i;
         if (i < N || j < M) continue;
-        // back from the end: each step one edit, then the run of kept lines before it
         const out: [string, string][] = [];
         for (let D = d; D > 0; D--) {
           const V = trace[D], at = (q: number) => V[q + D + 1], q = i - j;
@@ -426,8 +384,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     mid ??= [...X.map((t): [string, string] => ['-', t]), ...Y.map((t): [string, string] => ['+', t])];
     return [...keep(x.slice(0, s)), ...mid, ...keep(x.slice(x.length - e))];
   }
-  /** Places lines on paragraphs: `spans` their `[first, last]` lines; `at(n, before)` the paragraph whose lines hold line
-   * `n` (the latest first line wins, then the earliest written), else with `before` the latest one starting before it, else -1. */
   function lineIndex(spans: number[][]) {
     const order = spans.map((_, i) => i).sort((a, b) => spans[a][0] - spans[b][0] || a - b), reach: number[] = [];
     order.forEach((p, i) => { reach[i] = Math.max(reach[i - 1] ?? -Infinity, spans[p][1]); });
@@ -435,7 +391,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       let lo = 0, hi = order.length;
       while (lo < hi) { const m = (lo + hi) >> 1; if (spans[order[m]][0] <= n) lo = m + 1; else hi = m; }
       let hit = -1;
-      // back while some paragraph before can still reach `n`; among equal first lines the earliest written
+      // Walk back only while an earlier paragraph can still reach `n`.
       for (let i = lo - 1; i >= 0 && reach[i] >= n; i--) {
         if (hit >= 0 && spans[order[i]][0] !== spans[hit][0]) break;
         if (spans[order[i]][1] >= n) hit = order[i];
@@ -447,8 +403,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     };
   }
 
-  // ------------------------------------------------------------ popup
-
   const ICON = {
     peek: '<svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z"/><circle cx="8" cy="8" r="2"/></svg>',
     free: '<svg viewBox="0 0 16 16"><rect x="2" y="4.5" width="9.5" height="9" rx="1.5"/><path d="M8 2h6v6M14 2 8.5 7.5"/></svg>',
@@ -456,8 +410,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     full: '<svg viewBox="0 0 16 16"><path d="M2 6V2h4M14 6V2h-4M2 10v4h4M14 10v4h-4"/></svg>',
     unfull: '<svg viewBox="0 0 16 16"><path d="M6 2v4H2M10 2v4h4M6 14v-4H2M10 14v-4h4"/></svg>',
   };
-  /** Gives `dlg` (a <dialog> with a header) the popup's tools: peek (hold, or Alt+P), detach into a
-   * movable, resizable panel (Alt+D), full screen (Alt+F); each dialog's mode and place are kept by `name`. */
   function enhance(dlg: HTMLDialogElement, name = dlg.id || 'dialog') {
     if (dlg.dataset.pop) return dlg;
     style();
@@ -474,7 +426,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const tools = h('span', { class: 'pop-tools' }, peek, free, full);
     const close = [...header.querySelectorAll(':scope > button')].pop();
     header.insertBefore(tools, close ?? null);
-    // every dialog's close: the same icon, size and title
     if (close?.getAttribute('aria-label') === 'close') { close.className = 'pop-close'; close.title = 'Close (Esc)'; close.innerHTML = '<svg viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8"/></svg>'; }
     const setFull = (on: boolean) => {
       dlg.classList.toggle('pop-full', on);
@@ -504,7 +455,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     peek.addEventListener('pointerdown', (e) => { e.preventDefault(); peek.setPointerCapture(e.pointerId); peeking(true); });
     for (const ev of ['pointerup', 'pointercancel']) peek.addEventListener(ev, () => peeking(false));
     peek.addEventListener('click', (e) => { if (e.detail === 0) peeking(!dlg.classList.contains('pop-peek')); });
-    // a peek ends with any key or click on the page
     addEventListener('pointerdown', () => { if (dlg.classList.contains('pop-peek') && !peek.matches(':active')) peeking(false); }, true);
     dlg.addEventListener('keydown', (e) => {
       if (!e.altKey || e.ctrlKey || e.metaKey) return;
@@ -529,13 +479,12 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const r = dlg.getBoundingClientRect();
       if (r.width && r.height) keep({ rect: { x: r.left, y: r.top, w: r.width, h: r.height } });
     }).observe(dlg);
-    // opened again: as it was left
     const restore = () => {
       const k = kept();
       if (k.full && !dlg.classList.contains('pop-full')) setFull(true);
       if (k.free && !dlg.classList.contains('pop-free') && k.rect) setFree(true, k.rect);
     };
-    // opened: the first field takes the focus, not a header tool (the browser's pick)
+    // Without this the browser focuses a header tool instead of the first field.
     const first = () => {
       if (!dlg.open || !(document.activeElement === dlg || header.contains(document.activeElement))) return;
       dlg.querySelector<HTMLElement>(':is(input:not([type=hidden], [hidden]), select, textarea):not(:disabled):not(header *, .tv-tools *)')?.focus({ preventScroll: true });
@@ -545,17 +494,11 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return dlg;
   }
 
-  /** The frame every widget shares: header (title, tools, close), body, footer with the primary action.
-   * `opts`: {name, title, sub, main, side, foot, actions: [button…], parent, onClose}. */
   const ICONS = {
     undo: '<svg viewBox="0 0 16 16"><path d="M5.5 3 2.5 6l3 3"/><path d="M2.5 6h7a4 4 0 0 1 0 8H7"/></svg>',
     redo: '<svg viewBox="0 0 16 16"><path d="M10.5 3l3 3-3 3"/><path d="M13.5 6h-7a4 4 0 0 0 0 8H9"/></svg>',
     feedback: '<svg viewBox="0 0 16 16"><path d="M2.5 3.5h11v7h-6l-3 2.5v-2.5h-2z"/><path d="M5.5 6.5h5M5.5 8.5h3"/></svg>',
   };
-  /** The undo model every widget shares: one stack of state snapshots per session. `settle()` records
-   * the state when it changed, `hold(true)` defers that over a gesture (typing a cell), `reset()` goes
-   * back to how the widget opened (undoable too). `controls()` gives the header's undo and redo buttons,
-   * `keys(root)` binds Ctrl+Z, Ctrl+Shift+Z and Ctrl+Y at the root, before a focused child, outside text fields (those keep their own undo). */
   function history(get: () => unknown, set: (state: any) => void): History {
     let first = JSON.stringify(get());
     const json = () => JSON.stringify(get()), undo: string[] = [], redo: string[] = [], subs: (() => void)[] = [];
@@ -568,10 +511,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       undo: () => go(undo, redo),
       redo: () => go(redo, undo),
       reset() { api.settle(); if (last === first) return; undo.push(last); redo.length = 0; last = first; set(JSON.parse(first)); told(); },
-      /** The state now becomes how the widget opened: its first draw or the server's first answer filled in fields, no edit. */
       rebase() { if (!undo.length) first = last = json(); },
       get changed() { return last !== first; },
-      /** Whether the state now (settled or not) differs from how the widget opened. */
       get dirty() { return json() !== first; },
       controls() {
         const b = (k: 'undo' | 'redo', title: string, f: () => unknown) => h('button', { type: 'button', class: 'sd-icon', title, 'aria-label': k, html: ICONS[k], onclick: f });
@@ -591,13 +532,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     };
     return api;
   }
-  /** `b` disabled with `why` as its title, back to its own title when `why` is falsy. */
   const gate = (b: HTMLButtonElement, why: string | null | false | undefined) => { b.dataset.was ??= b.title; b.disabled = !!why; b.title = why || b.dataset.was; };
-  /** What every widget's footer says about its keys. */
   const HINT = 'Enter applies, Esc cancels, Ctrl+Z undoes.';
 
-  /** The footer every dialog and view shares: a note and the keys, then Reset, Cancel and Apply (each only when given).
-   * The classes fit both styles (dialogs.js `.sd`, views.js `.tv`). */
   function footer({ note = '', hint, extra = [], reset, cancel, apply, label = 'Apply', tag = 'footer', cls = '' }: { note?: string; hint?: string; extra?: Node[]; reset?: (() => void) | null; cancel?: (() => unknown) | null; apply?: (() => void) | null; label?: string; tag?: 'footer' | 'div'; cls?: string }) {
     const b = (text: string, kind: string, title: string, f?: (() => unknown) | null) => f ? h('button', { type: 'button', class: `tv-button tv-${kind} sd-${kind}`, title, onclick: () => f() }, text) : null;
     hint ??= `${[apply && 'Enter applies', cancel && 'Esc cancels', 'Ctrl+Z undoes'].filter(Boolean).join(', ')}.`;
@@ -606,8 +543,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       b('Reset', 'ghost', 'Back to how the dialog opened', reset), b('Cancel', 'ghost', 'Close without writing (Esc)', cancel), ok);
     return { el, apply: ok as HTMLButtonElement };
   }
-  /** Asks in `root` (a dialog's or view's own element) whether to drop the changes: true to discard. One ask at a time:
-   * closing again while it asks (the X) is Discard; Escape (`back`) and Keep editing go back to the edits. */
   function discard(root: HTMLElement, text = 'Your changes are not written yet.', drop = 'Discard', stay = 'Keep editing'): Promise<boolean> {
     style();
     if (root.satexAsk) { root.satexDrop!(); return Promise.resolve(false); }
@@ -625,8 +560,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return (root.satexAsk = new Promise<boolean>((r) => { resolve = r; }));
   }
 
-  /** Escape in `root`: back one level. An open question in it (`.sd-confirm`: the unsaved bar, an import's ask) goes,
-   * the edits stay; with none, `close` (which asks first when something is unwritten). Never a discard unasked. */
   function back(root: HTMLElement, close: () => unknown) {
     const ask = [...root.querySelectorAll<HTMLElement>('.sd-confirm:not([hidden])')].pop();
     if (ask) ask.satexBack ? ask.satexBack() : (ask.hidden = true);
@@ -637,7 +570,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     style();
     const root = h('div', { class: 'sd' + (opts.parent ? ' sd-inline' : '') });
     let dlg: HTMLDialogElement | null = null;
-    /** Closes, after asking when `opts.dirty()` says there is something unwritten; `force` skips the ask (after Apply). */
     const close = async (force = false) => {
       if (force !== true && opts.dirty?.() && !(await discard(root))) return false;
       if (dlg) { dlg.close(); dlg.remove(); }
@@ -655,19 +587,16 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     );
     if (opts.parent) opts.parent.replaceChildren(root);
     else {
-      // one dialog per widget: opening it again replaces the open one, through its own close (unwritten edits ask
-      // first: Keep editing keeps the old one, the new one never shows)
+      // The old dialog closes through its own `close`, so unwritten edits still ask first.
       const olds = [...document.querySelectorAll<HTMLDialogElement>(`dialog.sd-dialog[data-pop="${opts.name ?? 'widget'}"]`)];
       const d = dlg = h('dialog', { class: 'sd-dialog', 'aria-label': opts.title }, root) as HTMLDialogElement;
       d.satexClose = close;
       document.body.append(d);
       enhance(d, opts.name ?? 'widget');
-      // Escape, modal or detached (a non-modal dialog gets no `cancel`): back one level; a field that used it is left alone
-      // (once per key: a `cancel` the same Escape still raises is the step already taken)
+      // A non-modal dialog gets no `cancel` event, so `keydown` handles Escape too, and only one step is taken per press.
       let esc = false;
       d.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !e.defaultPrevented) { e.preventDefault(); esc = true; setTimeout(() => { esc = false; }); back(root, close); } });
       d.addEventListener('cancel', (e) => { e.preventDefault(); if (!esc) back(root, close); });
-      // a clean one closes at once (its close awaits nothing): the new one shows in the same task
       const closing = olds.map((o) => o.satexClose ? o.satexClose() : (o.close(), o.remove(), true));
       if (olds.every((o) => !o.isConnected)) d.showModal();
       else Promise.all(closing).catch((e) => { console.error('closing the dialog before failed', e); return [false]; }).then((ok) => { if (ok.every(Boolean)) d.showModal(); else { d.remove(); opts.onClose?.(); } });
@@ -675,12 +604,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return { root, close, dialog: dlg, apply: foot.apply };
   }
 
-  /** The Apply lifecycle every widget shares (no DOM: views.test.mjs). `ask(op)` gets the server's
-   * `{edits, notes, state?}` for the state `get()` returns now; `change(op)` asks again after `delay` ms
-   * (an `op` at once), so typing asks once. `apply()` commits the answer to the latest state: at once
-   * when it is in, else when it lands (a pending ask flushed first), so Apply works before the first
-   * answer and never writes an older state. `told()` follows every step: `waiting`, `wanted`, `error`.
-   * While `wrong()` says something, Apply writes nothing. */
+  // No DOM in here: views.test.mjs runs it in node.
   function applier({ get, set, ask, commit, delay = 120, told = () => {}, wrong = () => '' }: { get: () => unknown; set: (state: any) => void; ask: (op?: unknown) => Promise<Rec | undefined> | Rec | undefined; commit: (edits: unknown) => void; delay?: number; told?: (a: Applier) => void; wrong?: () => string }): Applier {
     const key = () => JSON.stringify(get());
     let result: Rec | null = null, answered: string | null = null, timer: ReturnType<typeof setTimeout> | 0 = 0, queued: unknown = undefined, seq = 0, open = 0;
@@ -716,7 +640,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const r = await Promise.resolve().then(() => ask(op)).catch((e: Error) => ({ error: e.message } as Rec));
       open--;
       if (mine !== seq) { told(api); return false; }
-      // no answer (the server busy with a run): the last result stays, a wanted Apply says why it waits no more
       if (!r || r.error) { api.error = r?.error ?? 'No answer from the analysis. Apply again.'; api.wanted = false; told(api); return false; }
       api.error = '';
       result = r;
@@ -728,7 +651,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return api;
   }
 
-  /** The frame of a dialog that writes TeX: Apply writes the server's edits of the latest state; `render.main/side` fill it. */
   function frame(view: DlgView, host: DlgHost, title: string, render: Rec) {
     const tex = h('pre', { class: 'sd-tex', 'aria-label': 'the TeX written' });
     const notes = h('div', { class: 'sd-note', role: 'status' });
@@ -736,7 +658,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const wrong: () => string = render.wrong ?? (() => '');
     const life = applier({
       get: () => view.state, wrong,
-      // the server's state for an untouched widget (fields filled in) is how it opened, no edit
       set: (st: Rec) => { const clean = !hist.dirty; view.state = st; render.redraw(); if (clean) hist.rebase(); },
       ask: (op?: unknown) => host.apply(view.state, op),
       commit: (edits: unknown) => { host.commit(edits); p.close(true); },
@@ -759,10 +680,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     keys(p.root, hist, () => life.apply());
     return { refresh, history: hist, root: p.root, close: p.close, apply: () => life.apply() };
   }
-  /** Whether closing loses something: the state moved from how it opened and its answer, pending or in, writes edits. */
   const unwritten = (hist: History, life: Applier) => hist.dirty && (life.waiting || !!(life.result?.edits as unknown[] | undefined)?.length);
-  /** The keys every widget routes at its root, before a focused child sees them: Ctrl+Enter applies, Ctrl+Z / Ctrl+Shift+Z undo and redo.
-   * Plain Enter in a one-line field applies too, after the field: a field that takes Enter itself (a list's pick, a new row) prevents it. */
+  // A field that uses Enter itself must call `preventDefault`, else Enter also applies the dialog.
   function keys(root: HTMLElement, hist: History | undefined, apply: () => void) {
     route(root, (e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); e.stopPropagation(); apply(); } });
     root.addEventListener('keydown', (e) => {
@@ -775,8 +694,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     });
     hist?.keys(root);
   }
-  /** `on(keydown)` at `root` before its children, and for keys with no focus (a redrawn control drops it to the body)
-   * while `root` sits in the topmost open dialog; gone with `root`. */
   function route(root: HTMLElement, on: (e: KeyboardEvent) => void) {
     root.addEventListener('keydown', on as EventListener, true);
     const stray = (e: KeyboardEvent) => {
@@ -786,9 +703,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     addEventListener('keydown', stray, true);
   }
 
-  // ------------------------------------------------------------ properties: a key=value list (TikZ options, image options)
-
-  /** A key list split at its top-level commas (braces kept). */
   const splitKeys = (s = '') => {
     const out: string[] = [];
     let depth = 0, from = 0;
@@ -799,19 +713,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     }
     return out.filter(Boolean);
   };
-  /** `key=value` as `[key, value]`, the value's outer braces dropped; a bare key has value null. */
   const keyOf = (o: string): [string, string | null] => { const i = o.indexOf('='); return i < 0 ? [o.trim(), null] : [o.slice(0, i).trim(), o.slice(i + 1).trim().replace(/^\{([^]*)\}$/, '$1')]; };
-  /** An option's text again: a value with a comma or `=` in braces, no value a bare key. */
   const keyText = (k: string, v: string | null) => v == null ? k : `${k}=${/[,=]/.test(v) && !/^\{[^]*\}$/.test(v) ? `{${v}}` : v}`;
-  /**
-   * The property editor every widget shares: one row per option (`key | value | ↑ ↓ ×`) and "Add
-   * property", completed from `keys` (`{name, type, choices?, default?}`, the run's). The value's
-   * widget follows the key's type: a color (names of `colors`, a picker), a length (number and
-   * unit), a choice, a truth value, a node (`nodes`), none for a flag, text otherwise. `get()` gives
-   * the options now, `set(list)` takes them after each edit, `commit()` ends a gesture (an undo
-   * step). `skip(o)` hides options other fields show: they keep their places. A key added without
-   * its required value waits in the editor until it has one.
-   */
   function properties({ get, set, commit = () => {}, keys = [], colors = [], nodes = [], skip = () => false, label = 'Add property', css = () => null }: { get: () => string[]; set: (l: string[]) => void; commit?: () => void; keys?: PropKey[]; colors?: string[]; nodes?: string[]; skip?: (o: string) => unknown; label?: string; css?: (name: string) => string | null | undefined }) {
     style();
     const byName = new Map(keys.map((k): [string, PropKey] => [k.name, k]));
@@ -821,7 +724,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const keyList = h('datalist', { id: `${uid}-k` }, keys.map((k) => h('option', { value: k.name }, k.type === 'flag' ? '' : k.type)));
     const colorList = h('datalist', { id: `${uid}-c` }, colors.map((c) => h('option', { value: c })));
     const nodeList = h('datalist', { id: `${uid}-n` }, nodes.map((c) => h('option', { value: c })));
-    // the options shown, each with its index in all of them
     const rowsNow = () => get().map((o, i) => ({ o, i })).filter(({ o }) => !skip(o));
     const put = (i: number, text: string | null) => { const l = [...get()]; if (text == null) l.splice(i, 1); else l[i] = text; set(l); };
     const near = (i: number, d: number) => { const rows = rowsNow(); return rows[rows.findIndex((r) => r.i === i) + d]!.i; };
@@ -832,7 +734,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       e.addEventListener('change', () => commit());
       return e;
     };
-    /** The value's widget for key `k`: `change(v)` with the new value (null: none). */
     function widget(k: string, v: string | null, change: (v: string | null) => void): HTMLElement[] {
       const type = byName.get(k)?.type ?? (v == null ? 'flag' : 'text');
       const text = (val: string | null, attrs: Record<string, any> = {}) => input(val, { 'aria-label': `${k} value`, ...attrs }, (t, e) => { e.classList.toggle('sd-bad', !balanced(t)); if (balanced(t)) change(t.trim() === '' ? null : t.trim()); });
@@ -845,7 +746,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         return [s];
       }
       if (type === 'length') {
-        // an expression (`1cm+2pt`) already there stays plain text
         if (v != null && v.trim() && self.satexLengths.check(v) && !/^[-+]?[\d.]+$/.test(v.trim())) return [text(v)];
         const d = byName.get(k)?.default;
         return [self.satexLengths.field({ value: v ?? '', label: `${k} value`, bare: true, placeholder: d != null ? `default: ${d}` : 'a length: 2cm, 1.5in, 0.5\\linewidth', onvalue: (t: string) => change(t || null), oncommit: commit })];
@@ -873,7 +773,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
           btn('↓', `Move ${k} down`, () => swap(i, near(i, 1)), next == null),
           btn('×', `Remove ${k}`, () => { put(i, null); commit(); draw(); })));
     }
-    // a key added that needs a value first: written with its first value, among the others once the row loses focus
     function pendingRow(k: string) {
       let at: number | null = null;
       const val = h('div', { class: 'sd-prop-val' }, widget(k, '', (nv: string | null) => {
@@ -887,7 +786,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         h('span', { class: 'sd-prop-btns' }, btn('×', `Drop ${k}`, () => { if (at != null) put(at, null); waiting = waiting.filter((w) => w !== k); draw(); })));
       r.addEventListener('focusout', (e) => {
         if (at == null || r.contains(e.relatedTarget as Node)) return;
-        // this row alone is written anew: the focus may have left by a press on another row's button, and a replaced one gets no click
         const rows = rowsNow(), j = rows.findIndex((x) => x.i === at);
         if (j < 0) return;
         r.replaceWith!(row(rows[j]!, rows[j - 1]?.i, rows[j + 1]?.i));
@@ -902,7 +800,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (k.includes('=')) { const [kk, vv] = keyOf(k); set([...get(), keyText(kk, vv)]); }
       else {
         const key = byName.get(k);
-        // a flag, or a key with a default, is set by its name alone
         if (!key || key.type === 'flag' || key.default != null) set([...get(), k]);
         else waiting.push(k);
       }
@@ -924,19 +821,13 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return Object.assign(box, { refresh: draw });
   }
 
-  // ------------------------------------------------------------ escaping and validation (no DOM: views.test.mjs)
-
-  /** Plain text as TeX: every special escaped (`50% & co` is `50\% \& co`), through typing's printer (pdfedit.ts `escaped`). */
   const texText = (text: unknown) => String(text).replace(/[\\&%$#_{}~^<>|"]/g, (c) => c === '~' ? '\\textasciitilde{}' : c === '$' ? '\\$' : self.satexPdfEdit.escaped(c));
-  /** The pieces of `text` outside `$…$` (even) and inside (odd); escaped characters stay where they are. */
   const mathSplit = (text: unknown) => String(text).split(/((?<!\\)\$(?:\\.|[^$\\])*\$)/s);
-  /** The first thing that breaks `text` as any argument, else ''. */
   function argIssue(text: string) {
     if (!balanced(text)) return 'the braces { } do not match';
     const bare = String(text).replace(/\\./gs, '');
     return bare.includes('%') ? '% starts a comment: the rest of the line is lost' : bare.includes('#') ? '# is a macro parameter here' : '';
   }
-  /** The first thing that breaks `text` as TeX in running text (a field the user types TeX in), else ''. */
   function texIssue(text: string) {
     const arg = argIssue(text), bare = String(text).replace(/\\./gs, '');
     if (arg) return arg;
@@ -945,12 +836,10 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     if (/[_^]/.test(mathSplit(text).filter((_, k) => k % 2 === 0).join('').replace(/\\./gs, ''))) return '_ and ^ work in math only';
     return '';
   }
-  /** `text` with what `texIssue` finds escaped: % # & _ ^ and a lone $ outside math; math and commands kept. */
   function texSafe(text: string) {
     const parts = mathSplit(text);
     return parts.map((p, k) => k % 2 ? p : p.replace(/(\\.)|([%#&_$])|\^/gs, (m, cs, c) => cs ?? (c ? `\\${c}` : '\\^{}'))).join('');
   }
-  /** The checks a widget's field names (a server's field `check: [...]`); each says what is wrong, else ''. `taken`: the keys in use. */
   const CHECKS: Record<string, (v: any, taken?: string[]) => string> = {
     required: (v) => String(v).trim() ? '' : 'needed',
     balanced: (v) => balanced(v) ? '' : 'the braces { } do not match',
@@ -963,9 +852,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     length: (v) => self.satexLengths.check(v),
     integer: (v) => /^\s*-?\d+\s*$/.test(v) ? '' : 'a whole number',
     number: (v) => String(v).trim() && Number.isFinite(Number(v)) ? '' : 'a number',
-    // a date (ISO, `2020-02-30` is none): the day it names exists
     date: (v) => { const d = String(v).match(/^\s*(\d{4}-\d{2}-\d{2})/)?.[1]; const t = new Date(`${d}T00:00:00Z`); return !d || t.getTime() === t.getTime() && t.toISOString().startsWith(d) ? '' : `${d} is no day`; },
-    // bibliography fields, by the data model's datatypes (crates/editor/src/lsp/plugins/bibliography.rs `checks`)
     names: (v) => { const n = String(v).split(/\s+and(?=\s|$)/i); return n.some((x) => !x.trim()) ? 'a name is empty: names are joined by "and"' : n.find((x) => (x.replace(/\{[^{}]*\}/g, '').match(/,/g) ?? []).length > 2) ? 'a name has at most two commas: Last, Jr, First' : ''; },
     bibdate: (v) => { const p = '\\d{4}(-\\d{2}(-\\d{2})?)?[?~%]?'; if (!new RegExp(`^\\s*(${p})?(/(${p}|\\.\\.)?)?\\s*$`).test(v) || !String(v).trim()) return 'a date: 2020, 2020-05, 2020-05-17, or a range 2020/2021'; for (const d of String(v).match(/\d{4}-\d{2}(-\d{2})?/g) ?? []) { const t = new Date(`${d.length === 7 ? `${d}-01` : d}T00:00:00Z`); if (!(t.getTime() === t.getTime() && t.toISOString().startsWith(d))) return `${d} is no ${d.length === 7 ? 'month' : 'day'}`; } return ''; },
     datepart: (v) => /^\s*(\d+|[A-Za-z][\w-]*)\s*$/.test(v) ? '' : 'a number, or a constant such as jan',
@@ -976,7 +863,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     issn: (v) => { const d = String(v).replace(/[-\s]/g, '').toUpperCase(); return /^\d{7}[\dX]$/.test(d) && [...d].reduce((a, c, i) => a + (c === 'X' ? 10 : +c) * (8 - i), 0) % 11 === 0 ? '' : 'an ISSN: 1234-567X whose check digit fits'; },
     bibkeyref: (v, taken = []) => { const k = String(v).split(',').map((x) => x.trim()).find((x) => x && !taken.includes(x)); return k ? `no entry ${k}` : ''; },
   };
-  /** The first message of `rules` (names, `min:N`, `max:N`) on `value`, else ''. */
   function check(value: unknown, rules: string[] = [], taken: string[] = []) {
     for (const r of rules) {
       const [name, arg] = String(r).split(':');
@@ -986,8 +872,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     }
     return '';
   }
-  /** Checks `input` as it changes and shows the message under it; for a TeX slip, an Escape button that fixes it.
-   * `ok(all)`: whether it passes, showing also what only a submit shows (`needed`). */
   function guard(input: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, rules: string[], taken: string[] = []) {
     style();
     const say = h('span');
@@ -1009,14 +893,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return { msg, ok: (all = true) => show(all) };
   }
 
-  // ------------------------------------------------------------ table model (no DOM: views.test.mjs)
-
   const RULES = ['\\hline', '\\toprule', '\\midrule', '\\bottomrule'];
-  /** The text array's `>{a}>{b}` (or `<{…}`) injects: the groups' insides, joined. */
   const injected = (spec = '') => [...spec.matchAll(/[<>]\{((?:[^{}]|\{[^{}]*\})*)\}/g)].map((m) => m[1]).join('');
-  /** A column spec's alignment letter, its injects and argument left out (`>{\bf}r` is `r`, not the `b` of `\bf`). */
   const alignOf = (spec = '', letters = 'lcrSpmbX') => spec.replace(/[<>@!]\{(?:[^{}]|\{[^{}]*\})*\}|\{(?:[^{}]|\{[^{}]*\})*\}/g, '').replace(new RegExp(`[^${letters}]`, 'g'), '')[0] ?? 'l';
-  /** The CSS of what an inject sets for each cell, as far as a preview shows it: font switches, sizes, color, math, alignment. */
   const SWITCH: Record<string, string> = {
     bf: 'font-weight:bold', bfseries: 'font-weight:bold', textbf: 'font-weight:bold', boldmath: 'font-weight:bold',
     it: 'font-style:italic', itshape: 'font-style:italic', em: 'font-style:italic', sl: 'font-style:oblique', slshape: 'font-style:oblique', mathit: 'font-style:italic',
@@ -1031,17 +910,14 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
   const blank = (): TCell => ({ text: '', span: 1, spec: '' });
   const balanced = (t: string) => { let d = 0; for (const m of t.replace(/\\./g, '').matchAll(/[{}]/g)) if ((d += m[0] === '{' ? 1 : -1) < 0) return false; return d === 0; };
   const GROUP = String.raw`\s*\{(?:[^{}]|\{[^{}]*\})*\}`, OPT = String.raw`(?:\s*\[[^\]]*\])?`, GAP = String.raw`(?:\s|%[^\n]*\n)*`;
-  /** A command that stands between rows; the server reads the rules into `before`, the others into the next cell's text. */
   const BETWEEN = String.raw`\\(?:(?:end(?:first)?head|end(?:last)?foot|hline|newpage)(?![A-Za-z@])|(?:(?:top|mid|bottom)rule|addlinespace|(?:no)?pagebreak)(?![A-Za-z@])${OPT}|specialrule(?:${GROUP}){3}|(?:cline|cmidrule|morecmidrules|noalign|arrayrulecolor|SetRow)(?![A-Za-z@])${OPT}(?:\s*\([^)]*\))?${GROUP}|rowcolor(?![A-Za-z@])${OPT}${GROUP}(?:\[[^\]]*\]){0,2})`;
   const LEAD = new RegExp(`^(?:${GAP}${BETWEEN})+${GAP}`);
   /** longtable's section ends keep their place when rows move; a row's color goes with its row. */
   const isMark = (x: string) => /^\\end(first|last)?(head|foot)/.test(x), isOwn = (x: string) => /^\\(rowcolor|SetRow)/.test(x);
-  /** What opens a cell's text and is none of it (`\endhead`, `\rowcolor{gray}`), as written. */
   const lead = (c?: TCell) => c?.text.match(LEAD)?.[0] ?? '';
   const leads = (r: TRow) => lead(r.cells[0]).match(new RegExp(`%[^\\n]*|${BETWEEN}`, 'g')) ?? [];
   const bare = (c: TCell) => c.text.slice(lead(c).length);
   const MULTI = new RegExp(String.raw`^\\multicolumn\s*\{\s*(\d+)\s*\}\s*\{((?:[^{}]|\{[^{}]*\})*)\}\s*\{([\s\S]*)\}\s*$`);
-  /** Moves the row's `lead` to `before`, so its first cell can be merged, aligned or displaced; a `\multicolumn` behind it becomes the span it is. */
   function lift(row: TRow) {
     const c = row.cells[0], l = lead(c);
     if (!c || !l) return row;
@@ -1051,17 +927,14 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return row;
   }
   const wide = (r: TRow) => !!lead(r.cells[0]) && MULTI.test(bare(r.cells[0]!));
-  /** A row of one `\caption`: no columns, the column edits leave it. */
   const solo = (r: TRow) => r.cells.length === 1 && /^\s*\\caption\b/.test(bare(r.cells[0]!));
   const MR = /^(\\multirow\s*(?:\[[^\]]*\])?)\s*\{(\d+)\}(\s*(?:\[[^\]]*\])?\s*(?:\{[^{}]*\}|\*|=)\s*(?:\[[^\]]*\])?)\s*\{([\s\S]*)\}$/;
-  /** A cell's `\multirow[pos]{n}[struts]{width}[move]{text}`: [n, text, its text rewritten for another n and text] when it is one. */
   const multirow = (c: TCell): [number, string, (n: number, t: string) => string] | null => { const m = bare(c).trim().match(MR); return m && balanced(m[4]!) ? [+m[2]!, m[4]!, (n, t) => `${m[1]}{${n}}${m[3]}{${t}}`] : null; };
   const rowsOf = (c: TCell) => multirow(c)?.[0] ?? 1;
   const inner = (c: TCell) => multirow(c)?.[1] ?? bare(c);
   const setInner = (c: TCell, t: string) => { const m = multirow(c); c.text = lead(c) + (m ? m[2](m[0], t) : t); };
   const setRows = (c: TCell, n: number) => { const m = multirow(c), t = inner(c); c.text = lead(c) + (n > 1 ? m?.[2](n, t) ?? `\\multirow{${n}}{*}{${t}}` : t); };
   const width = (row: TRow) => row.cells.reduce((n, c) => n + Math.max(1, c.span), 0);
-  /** The index of the cell covering column `col`, and the column it starts at. */
   function cellAt(row: TRow, col: number): [number, number] {
     let at = 0;
     for (let i = 0; i < row.cells.length; i++) {
@@ -1071,7 +944,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     }
     return [-1, at];
   }
-  /** Per row and column: the cell there `{r, i, c, span, rows}` (a `\multirow` covers the rows below it). */
   function layout(s: Tbl): Slot[][] {
     const map: Slot[][] = s.rows.map(() => []);
     s.rows.forEach((row, r) => {
@@ -1088,7 +960,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     });
     return map;
   }
-  /** `[r0, c0, r1, c1]` grown until it holds whole cells, merged ones included. */
   function normalize(s: Tbl, [r0, c0, r1, c1]: Rect): Rect {
     [r0, r1] = [Math.min(r0, r1), Math.max(r0, r1)];
     [c0, c1] = [Math.min(c0, c1), Math.max(c0, c1)];
@@ -1104,9 +975,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     }
     return [r0, c0, r1, c1];
   }
-  /** Pads `row` to `n` columns with blank cells. */
   const pad = (row: TRow, n: number) => { while (width(row) < n) row.cells.push(blank()); };
-  /** Merges the cells of `row` over columns c0..c1 into one `\multicolumn`; returns it. */
   function mergeRow(s: Tbl, row: TRow, c0: number, c1: number): TCell {
     pad(row, c1 + 1);
     const [i0] = cellAt(row, c0), [i1] = cellAt(row, c1);
@@ -1117,8 +986,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     row.cells.splice(i0, i1 - i0 + 1, cell);
     return cell;
   }
-  /** The partial rules (`\cline{a-b}`, `\cmidrule(lr){a-b}`) of table `s`, each range (1-based) renumbered by `fix`;
-   * a rule whose range `fix` makes null goes. */
   function partial(s: Tbl, fix: (a: number, b: number) => [number, number] | null) {
     const redo = (x: string) => x.replace(/(\\(?:cline|cmidrule)(?:\s*\[[^\]]*\])?(?:\s*\([^)]*\))?\s*)\{\s*(\d+)\s*-\s*(\d+)\s*\}/g, (_, head, a, b) => { const r = fix(+a, +b); return r ? `${head}{${r[0]}-${r[1]}}` : ''; });
     const all = (list: string[]) => list.map(redo).filter((x) => x.trim());
@@ -1131,11 +998,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
   }
   const T = {
     injected, alignOf, injectStyle, partial, isMark, isOwn,
-    /** What stands between row `r` and the one above, what the server left in its first cell included. */
     between: (r: TRow) => [...r.before, ...leads(r)],
     multirow, rowsOf, inner, setInner, layout, normalize, cellAt, width, RULES,
-    /** The cell at row `r`, column `c` to write into: a short row (TeX ends it at its `\\` with fewer cells than
-     * columns) gets empty cells up to it, an `&` each; `n` the cells it had, for `unpad`. Null outside the table. */
     reach(s: Tbl, r: number, c: number): { o: Slot; n: number } | null {
       const row = s.rows[r];
       if (!row || c < 0 || c >= s.cols.length) return null;
@@ -1144,11 +1008,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const o = layout(s)[r]![c];
       return o ? { o, n } : null;
     },
-    /** Drops the blank cells `reach` added past the row's first `n`: an empty cell left as it was writes no `&`. */
     unpad(row: TRow, n: number) {
       while (row.cells.length > n && !inner(row.cells.at(-1)!).trim() && Math.max(1, row.cells.at(-1)!.span) === 1) row.cells.pop();
     },
-    /** Merges the block: a row span is a `\multicolumn`, a column span a `\multirow`, a block both. */
     merge(s: Tbl, rect: Rect) {
       s.rows.filter(wide).forEach(lift);
       const [r0, c0, r1, c1] = normalize(s, rect);
@@ -1165,7 +1027,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       }
       return true;
     },
-    /** Splits every merged cell in the block. */
     split(s: Tbl, rect: Rect) {
       s.rows.filter(wide).forEach(lift);
       const [r0, c0, r1, c1] = normalize(s, rect);
@@ -1178,7 +1039,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         }
       }
     },
-    /** Aligns the block: whole columns by their spec, else each cell by a `\multicolumn{n}{a}`. */
     align(s: Tbl, rect: Rect, a: string) {
       s.rows.filter(wide).forEach(lift);
       const [r0, c0, r1, c1] = normalize(s, rect);
@@ -1203,14 +1063,12 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     insertRow(s: Tbl, at: number): void {
       const rule = at === s.rows.length && s.rows.length && !s.rows.at(-1)!.end;
       if (rule) s.rows.at(-1)!.end = '\\\\';
-      // a \multirow over the place grows, the new row's cells as wide as it
       const over = [...new Set(layout(s)[at])].filter((o) => o && o.r < at), cells: TCell[] = [];
       for (const o of over) setRows(s.rows[o.r]!.cells[o.i]!, rowsOf(s.rows[o.r]!.cells[o.i]!) + 1);
       for (let c = 0; c < s.cols.length; c += cells.at(-1)!.span) { const o = over.find((x) => x.c === c); cells.push(o && o.span > 1 ? { text: '', span: o.span, spec: s.rows[o.r]!.cells[o.i]!.spec } : blank()); }
       const row: TRow = { before: [], inline: false, cells, end: '\\\\', comment: '', raw: '' }, next = s.rows[at];
       s.rows.splice(at, 0, row);
       if (!next) return;
-      // a rule ends the row above it (`\toprule` the table's top): it stays there, above the new row
       if (leads(next).some(isMark)) lift(next);
       row.before = next.before.filter((x) => !isOwn(x));
       next.before = next.before.filter(isOwn);
@@ -1218,13 +1076,11 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     },
     deleteRows(s: Tbl, r0: number, r1: number) {
       if (r1 - r0 + 1 >= s.rows.length) return false;
-      // a \multirow from above reaching in shrinks
       const map = layout(s);
       for (let c = 0; c < s.cols.length; c++) {
         const o = map[r0]?.[c];
         if (o && o.r < r0 && o.c === c) setRows(s.rows[o.r]!.cells[o.i]!, Math.max(1, o.rows - (Math.min(r1, o.r + o.rows - 1) - r0 + 1)));
       }
-      // one that starts here and reaches below goes on there, its text with it
       const next = s.rows[r1 + 1];
       for (const o of new Set(next && map[r1 + 1])) {
         const [i, at] = o && o.r >= r0 && o.r <= r1 ? cellAt(next!, o.c) : [-1, 0], to = next?.cells[i];
@@ -1255,7 +1111,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (c1 - c0 + 1 >= s.cols.length) return false;
       for (const r of s.rows) if (!solo(r) && (!c0 || wide(r))) lift(r);
       for (let c = c1; c >= c0; c--) {
-        // a partial rule over this column alone goes, one reaching over it shrinks
         partial(s, (a, b) => a === c + 1 && b === c + 1 ? null : [a > c + 1 ? a - 1 : a, b > c ? b - 1 : b]);
         s.cols.splice(c, 1);
         s.seps.splice(c === s.cols.length ? c : c + 1, 1);
@@ -1291,20 +1146,16 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         const [i] = cellAt(r, a), [j] = cellAt(r, b);
         [r.cells[i], r.cells[j]] = [r.cells[j]!, r.cells[i]!];
       }
-      // a partial rule under one of the two alone goes with it
       partial(s, (x, y) => x !== y ? [x, y] : x === a + 1 ? [b + 1, b + 1] : x === b + 1 ? [a + 1, a + 1] : [x, y]);
       return true;
     },
-    /** 'format': `&`s lined up, one space around; 'compact': no padding. Every row is written anew. */
     setStyle(s: Tbl, mode: string) {
       s.style.aligned = mode === 'format';
       s.style.spaced = mode === 'format';
       for (const r of s.rows) r.raw = '';
     },
     styleOf: (s: Tbl) => s.style.aligned ? 'format' : !s.style.spaced ? 'compact' : '',
-    /** The rows before the first rule below the top: the header. */
     header(s: Tbl): number { const k = s.rows.findIndex((r, i) => i > 0 && r.before.some((x) => RULES.includes(x.trim()))); return k > 0 && k <= 3 ? k : 0; },
-    /** TeX to the text it shows: specials unescaped, font commands and math shifts dropped. */
     plain(tex: unknown): string {
       let t = String(tex).replace(/\\textbackslash(\{\})?/g, '\u0001').replace(/\\textasciitilde(\{\})?/g, '\u0002').replace(/\\textasciicircum(\{\})?/g, '\u0003')
         .replace(/\\text(less|greater|bar|quotedbl)(?![A-Za-z])(\{\})?/g, (_, n: string) => ({ less: '<', greater: '>', bar: '|', quotedbl: '"' })[n]!);
@@ -1312,9 +1163,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       t = t.replace(/\\([&%$#_{}])/g, '\u0004$1').replace(/~/g, ' ').replace(/(?<!\u0004)[{}$]/g, '').replace(/\u0004/g, '');
       return t.replace(/\\,/g, ' ').replace(/\u0001/g, '\\').replace(/\u0002/g, '~').replace(/\u0003/g, '^').replace(/ /g, ' ').trim();
     },
-    /** Text to TeX: the specials escaped. */
     tex: texText as (text: unknown) => string,
-    /** CSV (or TSV with `sep` '\t') of the cells' text; a merged cell's text in its first column. */
     toCSV(s: Tbl, sep = ',', rect: Rect | null = null, raw = false): string {
       const [r0, c0, r1, c1] = rect ?? [0, 0, s.rows.length - 1, s.cols.length - 1];
       const map = layout(s), q = (v: string) => /["\n\r,;\t]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
@@ -1330,7 +1179,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       }
       return lines.join('\n');
     },
-    /** Rows of fields from CSV, TSV or `;`-separated text (the separator guessed from the first line). */
     parseCSV(text: string, by = ''): string[][] {
       const first = text.split('\n')[0]!;
       const sep = by || (first.includes('\t') ? '\t' : (first.split(';').length > first.split(',').length ? ';' : ','));
@@ -1348,16 +1196,13 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       while (rows.length > 1 && rows.at(-1)!.every((x) => x === '')) rows.pop();
       return rows;
     },
-    /** The cells of a clipboard: cells are copied with tabs, so one line without any is one value (`1,5`, `Smith, J.`). */
     pasted: (text: string, own = false) => T.parseCSV(text.replace(/\r?\n$/, ''), own || !/\n./.test(text) ? '\t' : ''),
-    /** The table as JSON: columns, header rows, each cell's text and TeX (with its span). */
     toJSON(s: Tbl) {
       return {
         format: 'satex-table', columns: s.cols.map((c) => ({ align: c.align, ...(c.arg ? { arg: c.arg } : {}) })), header: T.header(s),
         rows: s.rows.map((r) => r.cells.map((c) => ({ text: T.plain(inner(c)), tex: bare(c), ...(c.span > 1 ? { span: c.span } : {}), ...(c.spec ? { spec: c.spec } : {}) }))),
       };
     },
-    /** Replaces the rows (and columns, from JSON) by `rows` of cells; rules stay where they stood. */
     fill(s: Tbl, rows: TCell[][], cols: Partial<TCol>[] | null = null): void {
       const n = Math.max(1, cols?.length ?? 0, ...rows.map((r) => r.reduce((k, c) => k + Math.max(1, c.span ?? 1), 0)));
       const old = s.rows.map(lift), lastEnd = old.at(-1)?.end ?? '\\\\';
@@ -1369,23 +1214,18 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const outer = [s.seps[0] ?? '', s.seps.at(-1) ?? ''];
       s.seps = Array.from({ length: n + 1 }, (_, k) => k === 0 ? outer[0] : k === n ? outer[1] : s.seps[k] ?? '');
     },
-    /** Whether the first of `rows` names the columns: no number in it, one below it. */
     headed: (rows: string[][]) => rows.length > 1 && !rows[0]!.some((v) => T.numeric(v)) && rows.slice(1).some((r) => r.some((v) => T.numeric(v))),
-    /** `\\pgfplotstabletypeset` reading columns `cols` of `file`, set as a table of the document: `rows` as parsed,
-     * `header` whether the first names them, `rules` booktabs' names or `\\hline`. */
     pgfTable(file: string, text: string, cols: number[], header: boolean, booktabs: boolean): string {
       const rows = T.parseCSV(text.trim()), first = text.split('\n')[0]!;
       const sep = first.includes('\t') ? 'tab' : first.split(';').length > first.split(',').length ? 'semicolon' : 'comma';
       const body = rows.slice(header ? 1 : 0), words = cols.map((_, k) => k).filter((k) => { const c = cols[k]!; return !body.every((r) => T.numeric(r[c] ?? '') || !(r[c] ?? '').trim()); });
       const [top, mid, bottom] = booktabs ? ['\\toprule', '\\midrule', '\\bottomrule'] : ['\\hline', '\\hline', '\\hline'];
       const keys = [`col sep=${sep}`, ...(header ? [] : ['header=false']), `columns={${cols.map((c) => `[index]${c}`).join(',')}}`,
-        // (by place, not by name: a name may hold what a key cannot)
         ...words.map((c) => `display columns/${c}/.style={string type,column type=l}`),
         ...(header ? [`every head row/.style={before row=${top},after row=${mid}}`] : [`every head row/.style={output empty row,before row=${top}}`]),
         `every last row/.style={after row=${bottom}}`];
       return `\\pgfplotstabletypeset[\n${keys.map((k) => `  ${k},\n`).join('')}]{${file}}`;
     },
-    /** Imports CSV/TSV (text, escaped; `cols` the columns taken, else all) or this dialog's JSON (TeX as written); false when unreadable. */
     importText(s: Tbl, text: string, cols: number[] | null = null) {
       const t = text.trim();
       if (t.startsWith('{')) {
@@ -1400,8 +1240,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       T.fill(s, rows.map((r) => r.map((v) => ({ text: T.tex(v.trim()), span: 1, spec: '' }))));
       return true;
     },
-    /** Pastes `grid` (rows of TeX) with its top left at (r, c), growing the table as needed; a merged cell it has text
-     * for beyond the first cell is split. */
     paste(s: Tbl, r: number, c: number, grid: string[][]) {
       while (s.rows.length < r + grid.length) T.insertRow(s, s.rows.length);
       const w = Math.max(...grid.map((g) => g.length));
@@ -1417,9 +1255,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     numeric: (t: string) => /^\s*[+\-−]?(\d+([.,]\d*)?|[.,]\d+)([eE][+-]?\d+)?\s*$/.test(t),
   };
 
-  // ------------------------------------------------------------ table dialog
-
-  /** Column types: the ones the packages loaded give, the rest offered with the package they add. */
   const COLS = [
     ['l', 'left', null], ['c', 'center', null], ['r', 'right', null], ['p', 'paragraph p{width}', null],
     ['m', 'middle m{width}', 'array'], ['b', 'bottom b{width}', 'array'], ['X', 'fill X', 'tabularx'], ['S', 'number S', 'siunitx'],
@@ -1437,22 +1272,18 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const f = frame(view, host, ctx.math ? 'Edit alignment' : 'Edit table', {
       main, side, sub: `${t().env} · ${t().rows.length} × ${t().cols.length}`, redraw: () => draw(),
       foot: 'Drag or Shift+arrows to select. Type to edit a cell.',
-      // a cell's text that breaks the table (`50%`, `R&D`); what a group holds is the cell's own
       lint: () => t().rows.flatMap((r, i) => r.cells.map((c, j): [number, string] => [j, texIssue(c.text.replace(/\{(?:[^{}]|\{[^{}]*\})*\}/g, '{}'))]).filter(([, m]) => m)
         .map(([j, m]) => `cell ${i + 1},${j + 1}: ${m}, write it escaped (\\% \\& \\_)`)).slice(0, 3),
     });
-    /** Every edit: undoable, drawn, written. */
     const change = <R,>(fn: (s: Tbl) => R, op?: unknown): R => { const ok = fn(t()); draw(); f.refresh(op); return ok; };
     const rect = () => T.normalize(t(), [anchor[0]!, anchor[1]!, focus[0]!, focus[1]!]);
     const note = (m: string) => { msg.textContent = m; setTimeout(() => { if (msg.textContent === m) msg.textContent = ''; }, 4000); };
     const pkg = (name: string) => has(name) ? '' : ` (adds \\usepackage{${name}})`;
 
-    // the toolbar: output style and rewrites; the selection's actions float beside it
     const seg = (mode: string, label: string, title: string) => h('button', { type: 'button', 'data-style': mode, title, onclick: () => change((s) => T.setStyle(s, mode)) }, label);
     const styleSeg = h('span', { class: 'sd-seg', role: 'group', 'aria-label': 'how the rows are written' },
       seg('format', 'Format', 'Write one row per line with the & lined up'), seg('compact', 'Compact', 'Write one row per line without padding'));
     const msg = h('span', { class: 'sd-note', role: 'status' });
-    /** tabularray's form and back (server `tblr`/`tabular`): its label follows the table's environment. */
     const tabularray = () => /^(long|tall)?tblr$/.test(t().env);
     const convert = h('button', { type: 'button', 'data-op': 'convert', onclick: () => f.refresh(tabularray() ? 'tabular' : 'tblr') });
     main.append(h('div', { class: 'sd-bar' },
@@ -1467,7 +1298,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const wrap = h('div', { class: 'sd-wrap' }, bar, grid);
     main.append(wrap);
 
-    // the side: typeset preview, the data in and out
     const prev = h('div', { class: 'sd-prev', 'aria-label': 'the table as typeset' });
     const importBox = h('textarea', { placeholder: 'Paste CSV, TSV from a spreadsheet, or JSON exported here', 'aria-label': 'data to import', spellcheck: 'false' });
     const download = (name: string, text: string, type: string) => { const a = h('a', { href: URL.createObjectURL(new Blob([text], { type })), download: name }); document.body.append(a); a.click(); a.remove(); };
@@ -1477,12 +1307,10 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (!ok) return note('This is neither CSV nor JSON from this dialog');
       importBox.value = '';
       pasteBox.hidden = true;
-      // numbers become S columns when siunitx is loaded
       const s = t(), nums = s.cols.some((_, c) => s.rows.slice(T.header(s) || 1).every((r) => { const [i, at] = T.cellAt(r, c); return i >= 0 && at === c && (T.numeric(T.plain(r.cells[i].text)) || !r.cells[i].text.trim()); }));
       if (has('siunitx') && nums && /^[\s\d.,+\-]*$/.test(text) === false && !text.trim().startsWith('{')) f.refresh('siunitx');
       note(`Imported ${s.rows.length} row${s.rows.length === 1 ? '' : 's'} and ${s.cols.length} column${s.cols.length === 1 ? '' : 's'}`);
     };
-    // an import that replaces cells with text asks first, in place
     const ask = h('div', { class: 'sd-row sd-confirm', hidden: true });
     const importing = (text: string, name = 'table.csv') => {
       if (!text.trim()) return;
@@ -1494,7 +1322,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         h('button', { type: 'button', class: 'tv-button tv-primary sd-primary', onclick: () => { ask.hidden = true; doImport(text); } }, 'Replace'));
       ask.hidden = false;
     };
-    /** The step of a CSV import: which columns to take, and whether the cells go into the table or stay in the file. */
     const choosing = (text: string, name: string) => {
       const rows = T.parseCSV(text.trim()), n = Math.max(...rows.map((r) => r.length)), filled = t().rows.some((r) => r.cells.some((c) => c.text.trim()));
       const head = h('input', { type: 'checkbox', checked: T.headed(rows), onchange: () => label() });
@@ -1526,15 +1353,12 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       go.focus();
     };
     const fileIn = h('input', { type: 'file', accept: '.csv,.tsv,.txt,.json,text/csv,application/json', hidden: true, onchange: async () => { const fl = fileIn.files?.[0]; fileIn.value = ''; if (fl) importing(await fl.text(), fl.name); } });
-    // the clipboard when the browser allows it, else a box to paste into
     const pasteBox = h('div', { class: 'sd-import', hidden: true }, importBox, h('div', { class: 'sd-row' }, h('button', { type: 'button', class: 'tv-button tv-primary sd-primary', onclick: () => importing(importBox.value) }, 'Import')));
     const paste = async () => {
       let text = '';
       try { text = (await navigator.clipboard?.readText?.()) ?? ''; } catch {}
-      // no clipboard access or nothing on it: the box to paste into (an import error is the import's own)
       if (text.trim()) importing(text); else { pasteBox.hidden = false; importBox.focus(); }
     };
-    // a file dropped on the grid imports too
     wrap.addEventListener('dragover', (e) => { if (e.dataTransfer?.types?.includes('Files')) { e.preventDefault(); wrap.classList.add('sd-over'); } });
     wrap.addEventListener('dragleave', () => wrap.classList.remove('sd-over'));
     wrap.addEventListener('drop', async (e) => { const fl = e.dataTransfer?.files?.[0]; if (!fl) return; e.preventDefault(); wrap.classList.remove('sd-over'); importing(await fl.text(), fl.name); });
@@ -1553,7 +1377,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       h('p', { class: 'sd-muted' }, `Imported text is escaped for TeX (& % $ # _ { } ~ ^ \\). ${has('siunitx') ? 'Numeric columns become siunitx S columns. ' : ''}Rules stay where they were.`),
     );
 
-    /** The rule before row `k` (after the last, `k === rows.length`): a compact select for the row's gutter. */
     function ruleSel(k: number) {
       const s = t(), items = k < s.rows.length ? s.rows[k].before : s.after;
       const main = items.find((x) => RULES.includes(x)) ?? '';
@@ -1565,7 +1388,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       }) }, choices.map((c) => h('option', { value: c, selected: c === main }, c ? c.replace(/^\\|rule$/g, '') : '—')));
       return sel;
     }
-    /** The line between rows `k - 1` and `k`: its rule drawn, a `+` that inserts a row here. */
     function ruleRow(k: number, taken: Set<number>) {
       const s = t(), items = k < s.rows.length ? s.rows[k].before : s.after;
       const main = items.find((x) => RULES.includes(x)) ?? '';
@@ -1577,7 +1399,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     }
     function draw() {
       const s = t(), map = T.layout(s), n = s.cols.length;
-      // a delete or an undo may leave the selection past the table
       [anchor, focus] = [anchor, focus].map(inside) as [number[], number[]];
       for (const b of styleSeg.children) b.setAttribute('aria-pressed', String(b.dataset.style === T.styleOf(s)));
       convert.textContent = tabularray() ? '→ tabular' : '→ tblr';
@@ -1587,11 +1408,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         const ins = tag === 'th' ? h('button', { type: 'button', class: 'sd-ins', title: label, 'aria-label': label, onclick: (e: Event) => { e.stopPropagation(); change((s) => T.insertCol(s, k)); select([focus[0], k]); } }, '+') : null;
         return h(tag, { class: 'sd-vcol' + (s.seps[k]?.includes('|') ? ' on' : ''), title: 'Click to add or remove a vertical rule', onclick: () => change((s) => { s.seps[k] = s.seps[k].includes('|') ? s.seps[k].replace(/\|/g, '') : s.seps[k] + '|'; }) }, ins);
       };
-      /** A handle on a column's right edge: a drag sets its width as the PDF's column layer does (pdfedit.ts `snapWidth`):
-       * one screen pixel a CSS pixel of paper (0.75 bp), an l, c or r column starting at its longest cell (5 bp a character) and becoming a p column keeping its alignment. */
       const widthGrip = (c: TCol) => {
         const PE = self.satexPdfEdit as Window['satexPdfEdit'] | undefined;
-        // a first width in the document's convention (pdfedit.ts `convention`, `conventions.lengths` where it shows none)
         const conv = (self as any).satexTikzMove?.convention((self as any).satexHealth?.().text ?? '') ?? undefined;
         if (!PE || !(WIDTH.includes(c.align) || 'lcr'.includes(c.align) && c.align)) return null;
         const g = h('span', { class: 'sd-wgrip', role: 'slider', tabindex: '0', 'aria-label': 'column width', title: 'Drag to set the column width (Shift: finer)' });
@@ -1607,7 +1425,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
             g.onpointermove = g.onpointerup = null; out.hidden = true;
             if (!text) return;
             const w = text;
-            // the one spec rewrite the PDF's columns use (pdfedit.ts respec): an l, c or r keeps its alignment
             const r = PE.respec(align, w, pre + align);
             change(() => {
               c.arg = w;
@@ -1635,8 +1452,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         more.length ? h('optgroup', { label: 'adds a package' }, more.map(([a, nm, p]) => h('option', { value: a, selected: a === c.align }, `${nm} · ${p}`))) : null,
         known ? null : h('option', { value: c.align, selected: true }, c.align));
         const arg = WIDTH.includes(c.align) || c.align === 'S' ? h('input', { value: c.arg, 'aria-label': `column ${k + 1} ${c.align === 'S' ? 'options' : 'width'}`, placeholder: c.align === 'S' ? 'table-format=…' : 'width', oninput: (e: Event) => { c.arg = (e.target as HTMLInputElement).value; f.refresh(); } }) : null;
-        // array's injections: `>{…}` before and `<{…}` after each cell of the column, shown on the column alone (its
-        // header), so typing there redraws no cell and keeps the field
         const inject = (key: 'pre' | 'post', open: string, label: string) => texField(h('input', { value: T.injected(c[key]), class: 'sd-inject', 'aria-label': `column ${k + 1}: ${label.toLowerCase()}`, title: `${label}…${pkg('array')}`, placeholder: label === 'Insert before each cell' ? '>{…}' : '<{…}',
           oninput: (e: Event) => { const v = (e.target as HTMLInputElement).value; c[key] = v ? `${open}{${v}}` : ''; f.refresh(); } }));
         const del = n > 1 ? h('button', { type: 'button', class: 'sd-del', title: `Remove column ${k + 1}`, 'aria-label': `remove column ${k + 1}`, onclick: () => { change((s) => T.deleteCols(s, k, k)); select([focus[0], Math.min(k, t().cols.length - 1)]); } }, '−') : null;
@@ -1644,7 +1459,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
           h('div', { class: 'sd-injects' }, inject('pre', '>', 'Insert before each cell'), inject('post', '<', 'Insert after each cell')), del, widthGrip(c))];
       }), vbar(n));
       const rows: HTMLElement[] = [];
-      // grid columns a clean \multirow takes in the rule rows below its first
       const taken = s.rows.map(() => new Set<number>());
       const clean = (o: Slot) => { for (let j = 1; j < o.rows; j++) { const r = s.rows[o.r + j], [i, at] = T.cellAt(r, o.c); if (i < 0 || at !== o.c || Math.max(1, r.cells[i].span) !== o.span || T.inner(r.cells[i]).trim()) return false; } return true; };
       const skip = s.rows.map(() => new Set<number>());
@@ -1673,7 +1487,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
             'data-r': k, 'data-c': at, 'data-align': align, title: merged ? `merged: ${span > 1 ? `\\multicolumn{${span}}{${c.spec}}` : ''}${T.rowsOf(c) > 1 ? ` \\multirow{${T.rowsOf(c)}}` : ''}` : null,
           }, text ? text : h('span', { class: 'sd-ph' }, '·')));
         });
-        // a short row's missing cells: empty cells to select and type into (edit pads the row, T.reach)
         for (let at = T.width(r); at < n; at++) {
           if (map[k][at]) continue;
           const sel = !(k < r0 || k > r1 || at < c0 || at > c1);
@@ -1685,7 +1498,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       });
       const after = s.after.filter((x) => !RULES.includes(x)).map((x) => h('span', { class: 'sd-chip', title: x }, x));
       rows.push(ruleRow(s.rows.length, new Set()), h('tr', { class: 'sd-end' }, h('td', { class: 'sd-rh' }, h('span', { class: 'sd-gut' }, ruleSel(s.rows.length))), h('td', { colspan: 2 * n + 1, class: 'sd-muted sd-endtxt' }, after.length ? after : ''), h('td')));
-      // a redraw keeps a focused cell focused: keys typed next reach the grid, not the page's body
       const act = document.activeElement, inGrid = !editing && grid.contains(act), held = inGrid && !!act!.closest('td.sd-cell');
       const ctl = inGrid && !held ? act!.getAttribute('aria-label') : null;
       grid.replaceChildren(h('thead', {}, head), h('tbody', {}, rows));
@@ -1696,22 +1508,17 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     }
     const cellEl = ([r, c]: number[]) => grid.querySelector(`td.sd-cell[data-r="${r}"][data-c="${c}"]`) ?? (() => { const o = T.layout(t())[r]?.[c]; return o && grid.querySelector(`td.sd-cell[data-r="${o.r}"][data-c="${o.c}"]`); })();
     const inside = ([r, c]: number[]) => [Math.max(0, Math.min(t().rows.length - 1, r!)), Math.max(0, Math.min(t().cols.length - 1, c!))];
-    /** Moves the selection: `to` the new focus, the anchor stays when `extend`. */
     function select(to: number[], extend = false) {
       focus = to = inside(to);
       if (!extend) anchor = to;
       draw();
       cellEl(focus)?.focus({ preventScroll: false });
     }
-    /** Shows or hides the bar. Focus events do only this: a press moves the focus, and a button replaced or moved between
-     * press and release gets no click. Hidden it keeps its height. */
+    // Only hide or show here: a button replaced or moved between press and release gets no click.
     function showBar() {
-      // the cells' bar: focus on a cell or the bar, or nothing of the grid focused and the pointer over it; a column's
-      // fields (type, width, `>{…}`) select no cell
       const act = document.activeElement, mine = !!act?.closest('td.sd-cell') || bar.contains(act);
       bar.hidden = !!editing || !cellEl(focus) || !(mine || !wrap.contains(act) && wrap.matches(':hover'));
     }
-    /** The selection's actions, written anew as the selection or the table changes. */
     function fillBar() {
       const s = t(), [r0, c0, r1, c1] = rect(), one = r0 === r1 && c0 === c1, at = [...bar.children].indexOf(document.activeElement!);
       const map = T.layout(s);
@@ -1736,9 +1543,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     wrap.addEventListener('focusout', () => setTimeout(showBar, 0));
     wrap.addEventListener('focusin', showBar);
 
-    // editing in place: Enter, F2, a double click or typing opens the cell's TeX
     function edit(r: number, c: number, seed: string | null = null) {
-      // a short row's missing cell is written into too: the row gets its `&` (T.reach), dropped again when left empty
       const s = t(), got = T.reach(s, r, c);
       if (!got) return;
       const { o, n: had } = got, td = cellEl([o.r, o.c]), cell = s.rows[o.r].cells[o.i], was = T.inner(cell);
@@ -1760,14 +1565,14 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         f.refresh();
         f.history.hold(false);
         editing = null;
-        // the focus went elsewhere, maybe by a press on a button here: only this cell is written anew, nothing under the pointer
+        // Redraw only this cell: the focus may have left by a press on a button, which must not move under the pointer.
         if (left) { const x = T.inner(cell); td!.replaceChildren(x || h('span', { class: 'sd-ph' }, '·')); return preview(); }
         anchor = focus = [o.r, o.c];
         if (move) { const nx = move === 'down' ? [o.r + T.rowsOf(cell), o.c] : move === 'right' ? [o.r, o.c + Math.max(1, cell.span)] : [o.r, o.c - 1]; select(nx); }
         else { draw(); cellEl(focus)?.focus(); }
       };
       input.onkeydown = (e) => {
-        // the grid's own keys would act on the next cell: Tab skipped one, Enter opened it again
+        // Stop these keys here, else the grid's handler acts on them too: Tab would skip a cell and Enter reopen it.
         if (['Enter', 'Tab'].includes(e.key)) e.stopPropagation();
         if (e.key === 'Enter' && !e.ctrlKey && !e.metaKey) { e.preventDefault(); finish(true, 'down'); }
         else if (e.key === 'Tab') { e.preventDefault(); finish(true, e.shiftKey ? 'left' : 'right'); }
@@ -1777,8 +1582,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     }
     const at = (e: Event): [number, number] | null => { const td = (e.target as Element).closest?.<HTMLElement>('td.sd-cell'); return td ? [+td.dataset.r!, +td.dataset.c!] : null; };
     let dragging = false, last: { p: [number, number]; t: number } | null = null;
-    // a double click is a second press on the same cell within DOUBLE_MS: each press redraws the grid (select), so the
-    // cell first pressed is gone by the release and the browser fires neither click nor dblclick
+    // Double clicks are counted by hand: each press redraws the grid, so the browser fires neither `click` nor `dblclick`.
     grid.addEventListener('pointerdown', (e) => {
       const p = at(e);
       if (!p || e.button || editing && (e.target as Element).closest('input')) return;
@@ -1793,7 +1597,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     grid.addEventListener('pointerover', (e) => { const p = at(e); if (dragging && p && (p[0] !== focus[0] || p[1] !== focus[1])) select(p, true); });
     grid.addEventListener('keydown', (e) => {
       if (editing || !(e.target as Element).closest('td.sd-cell')) return;
-      // a short row's missing cell stands for one cell
       const s = t(), mod = e.ctrlKey || e.metaKey, o = T.layout(s)[focus[0]]?.[focus[1]] ?? { r: focus[0]!, c: focus[1]!, i: -1, span: 1, rows: 1 };
       const step = { ArrowUp: [-1, 0], ArrowDown: [1, 0], ArrowLeft: [0, -1], ArrowRight: [0, 1] }[e.key];
       if (step && e.altKey) {
@@ -1836,7 +1639,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       draw(); cellEl(focus)?.focus();
     });
 
-    /** The table as LaTeX sets it: alignment, spans, rules (booktabs' weights), vertical rules. */
     function preview() {
       const s = t(), map = T.layout(s), n = s.cols.length, html = (x: string) => esc(T.plain(x)).replace(/\^\{?(\w+)\}?/g, '<sup>$1</sup>');
       const rule = (items: string[]) => { const m = items.find((x) => RULES.includes(x)); return m === '\\toprule' || m === '\\bottomrule' ? '1.2px' : m === '\\midrule' ? '.7px' : m === '\\hline' ? '.5px' : ''; };
@@ -1852,10 +1654,9 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
           if (o && o.r < k) return '';
           const a = alignOf(c.spec || s.cols[at]?.align || 'l');
           const align = { c: 'center', r: 'right', S: 'center' }[a] ?? 'left';
-          // a column's width in any TeX unit (1in is 72.27pt and 96px); one relative to the page (`.3\\linewidth`) is not known here
           const pt = self.satexLengths.to(s.cols[at]?.arg ?? '', 'pt');
           const wide = ['p', 'm', 'b'].includes(a) && span === 1 ? `width:${pt != null && pt > 0 ? `${pt * 96 / 72.27}px` : '8em'};white-space:normal;` : a === 'X' ? 'width:100%;' : '';
-          // the column's injects (a \multicolumn's own spec instead), after its alignment so `\centering` wins as in LaTeX
+          // The injects come after the alignment so that `\centering` wins, as in LaTeX.
           const look = injectStyle(span > 1 || c.spec ? injected(c.spec) : `${injected(s.cols[at]?.pre)}${injected(s.cols[at]?.post)}`);
           const st = [`text-align:${align}`, look, top || part.has(at) ? `border-top:${top || '.5px'} solid` : '', k === s.rows.length - 1 && rule(s.after) ? `border-bottom:${rule(s.after)} solid` : '', at === 0 && vb(0) ? `border-left:${vb(0)}` : '', vb(at + span) ? `border-right:${vb(at + span)}` : '', wide].filter(Boolean).join(';');
           const rs = o && o.r === k && o.rows > 1 ? ` rowspan="${o.rows}" class="mr"` : '';
@@ -1898,7 +1699,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const kx = nat[0]! / w, ky = nat[1]! / hh, r = (v: number) => Math.max(0, Math.round(v * 100) / 100);
     return [r(x0 * kx - pad), r((hh - y1) * ky - pad), r((w - x1) * kx - pad), r(y0 * ky - pad)];
   };
-  /** The color channels `decodearray` maps of a raster's bytes: `gray`, `rgb`, `indexed`, `cmyk`, else null. */
   function colorModel(b?: Uint8Array | null): string | null {
     if (b?.[0] === 0x89 && b[1] === 0x50) return ({ 0: 'gray', 4: 'gray', 2: 'rgb', 6: 'rgb', 3: 'indexed' } as Record<number, string>)[b[25]!] ?? null;
     if (b?.[0] !== 0xff || b[1] !== 0xd8) return null;
@@ -1909,15 +1709,13 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     }
     return null;
   }
-  /** `decodearray` (n values, two per channel) maps channel value v to Dmin + v·(Dmax − Dmin) (PDF reference § 8.9.5.2): `tint` takes
-   * white to `rgb` by `strength`, `invert` swaps each pair; a color of a gray image is its own luminance. */
+  /** `decodearray` maps a channel value v to Dmin + v(Dmax − Dmin) (PDF reference § 8.9.5.2). `tint` maps white to
+      `rgb`, `invert` swaps the pairs. */
   const DECODE = {
     invert: (n: number) => Array(n / 2).fill([1, 0]).flat(),
     tint: (n: number, rgb: number[], strength: number) => (n === 2 ? [0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!] : rgb).flatMap((c) => [0, Math.round((1 - strength * (1 - c)) * 1000) / 1000]),
-    /** The preset `d` is, with its color: invert, tint, custom or none. */
     of: (d?: number[] | null): [string, number[]?] => !d?.length ? ['none'] : d.every((x, i) => x === (i % 2 ? 0 : 1)) ? ['invert'] : d.every((x, i) => i % 2 || x === 0) ? ['tint', d.length === 6 ? [d[1], d[3], d[5]] : [d[1], d[1], d[1]]] : ['custom'],
   };
-  /** A styled file picker in place of the browser's: a button and a drop zone that name the chosen file. */
   function picker({ accept, label, title, onfile }: { accept: string; label: string; title: string; onfile: (f: File) => unknown }) {
     const input = h('input', { type: 'file', accept, hidden: true, onchange: () => { const fl = input.files?.[0]; input.value = ''; if (fl) pick(fl); } });
     const name = h('span', { class: 'sd-drop-name' }, 'or drop a file here');
@@ -1929,7 +1727,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     zone.addEventListener('drop', (e) => { e.preventDefault(); zone.classList.remove('over'); const fl = e.dataTransfer?.files?.[0]; if (fl) pick(fl); });
     return zone;
   }
-  /** A range input whose track fills up to its value. */
   const slider = (attrs: Record<string, any>) => {
     const r = h('input', { type: 'range', class: 'sd-range', ...attrs });
     const fill = () => r.style.setProperty('--p', `${(+r.value - +r.min) / (+r.max - +r.min) * 100}%`);
@@ -1937,14 +1734,11 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     return Object.assign(r, { fill });
   };
   const unbraced = (v: string) => v.replace(/[{}]/g, '').trim();
-  /** What is wrong with `v` as a size, else ''. `width=5` is a TeX error (no unit); `\textwidth-2cm` or `\dimexpr…` has a
-   * command and is left to TeX, `!` is graphicx's natural size. */
   const sizeIssue = (v: string) => {
     const bare = unbraced(v), L = self.satexLengths;
     return argIssue(v) || (/[[\]]/.test(v) ? 'a size has no brackets [ ]' : !v.trim() || bare === '!' || bare.includes('\\') && !L.parts(bare) ? '' : bare ? L.check(bare) : L.MESSAGE);
   };
-  /** What is wrong with the image's fields: `[field, message, whether it stops Apply]`. What breaks the run or leaves no
-   * figure stops it, unless the document had it so already (`was`); a negative size is legal and only named. */
+  // A fault the document already had does not stop Apply.
   function imageIssues(st: ImgState, was?: ImgState): [keyof ImgState, string, boolean][] {
     const out: [keyof ImgState, string, boolean][] = [], L = self.satexLengths;
     const add = (k: keyof ImgState, m: string, stops = true) => { if (m) out.push([k, m, stops && (!was || JSON.stringify(st[k]) !== JSON.stringify(was[k]))]); };
@@ -1961,8 +1755,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     add('alt', argIssue(st.alt ?? ''));
     return out;
   }
-  /** The trim `t` after the handle `d` (`n`, `se`, …) or the whole frame (`move`) is dragged by `dx`, `dy` bp, in whole bp; at least
-   * 1 bp of the figure stays, and an edge not dragged keeps its value (`1cm` is 28.35 bp). */
   function dragged(d: string, t: number[], dx: number, dy: number, [W, H]: number[]) {
     let [l, b, r, tp] = t as [number, number, number, number];
     if (d === 'move') { const mx = Math.max(-l, Math.min(r, dx)), my = Math.max(-tp, Math.min(b, dy)); l += mx; r -= mx; tp += my; b -= my; }
@@ -1983,8 +1775,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const was = clone(s());
     let wrong = '';
     const f = frame(view, host, 'Edit figure', { main, side, sub: s().file, redraw: () => sync(), wrong: () => wrong, foot: 'Your crop, rotation, size and tint go into the \\includegraphics options.' });
-    let nat = s().natural; // [w, h] bp
-    let model: string | null = null; // the raster's channels, null for a PDF or an unread file
+    let nat = s().natural;
+    let model: string | null = null;
     const vector = /\.(pdf|eps|ps|mps)$/i.test(ctx.path ?? s().file);
     const stage = h('div', { class: 'sd-stage' });
     const crop = h('div', { class: 'sd-crop' });
@@ -1992,7 +1784,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     crop.append(...handles);
     const hole = h('div'), shade = h('div', { class: 'sd-shade' }, hole);
     const prevBox = h('div', { class: 'sd-prev-box' });
-    // the tint's live preview: decodearray's linear map per channel as an SVG filter
     const fid = `sd-decode-${++filters}`;
     const funcs = ['R', 'G', 'B'].map((c) => document.createElementNS('http://www.w3.org/2000/svg', `feFunc${c}`));
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -2003,10 +1794,8 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     let picture: HTMLImageElement | HTMLElement | null = null;
     const note = h('p', { class: 'sd-note', role: 'status' });
     const say = (m: string) => { note.textContent = m; };
-    // each field's input, the message under it, and how the state shows in it
     const shown: (() => void)[] = [], fields: [keyof ImgState, HTMLInputElement][] = [];
     const says = (k: keyof ImgState) => h('p', { class: 'sd-err', role: 'alert', id: `sd-${k}-e-${fid}`, 'data-e': k });
-    /** Ties `i` to the state: typing sets it, and a change from elsewhere (a drag, undo) shows, in the focused field too. */
     const bind = <T extends HTMLElement, V>(k: keyof ImgState, i: T, read: (v: string) => V, get: () => V, set: (v: V) => void, text: (v: V) => string = (v) => String(v ?? '')) => {
       const e = i as unknown as HTMLInputElement;
       fields.push([k, e]);
@@ -2015,7 +1804,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       shown.push(() => { if (document.activeElement !== e || read(e.value) !== get()) e.value = text(get()); });
       return i;
     };
-    /** A typed number, null when empty or not one. */
     const nbr = (v: string) => v.trim() && Number.isFinite(+v) ? +v : null;
     const num = (i: number, label: string) => [h('label', { for: `sd-trim-${i}-${fid}` }, label), bind('trim', h('input', { id: `sd-trim-${i}-${fid}`, type: 'number', step: 'any', class: 'sd-num', 'data-k': 'trim', 'data-i': i }),
       (v) => nbr(v) ?? 0, () => s().trim?.[i] ?? 0, (v) => { const st = s(); (st.trim ??= [0, 0, 0, 0])[i] = v; st.clip = true; }, fmt)];
@@ -2038,7 +1826,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const alt = h('textarea', { class: 'sd-alt', rows: 2, 'aria-label': 'alternative text', placeholder: 'What the figure shows' });
     bind('alt', alt, (v) => v, () => s().alt ?? '', (v) => { s().alt = v; });
     const pad = h('input', { type: 'number', step: '1', value: '0', class: 'sd-num', 'aria-label': 'padding in bp', title: 'Space to keep around the content, in bp. A negative value cuts into it.' });
-    // crop to content: the box of the pixels that differ from the background, read from the rendered figure
     const fit = h('button', { type: 'button', title: 'Trim the empty margins of the rendered figure', onclick: () => {
       const pic = picture as HTMLImageElement;
       if (pic?.tagName !== 'IMG' || !nat) return;
@@ -2057,19 +1844,16 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       s().clip = true;
       sync();
     } }, 'Trim to content');
-    // tint: decodearray, for a raster the driver reads it of
     const tintColor = h('input', { type: 'color', value: '#1f6feb', 'aria-label': 'tint color', oninput: () => setTint('tint') });
     const strength = slider({ min: 0, max: 100, step: 1, value: 60, 'aria-label': 'tint strength', oninput: () => setTint('tint') });
     const strengthOut = h('output', { class: 'sd-out' });
     const tintWhy = h('p', { class: 'sd-muted sd-why' });
     const preset = (mode: string, label: string, title: string) => h('button', { type: 'button', 'data-tint': mode, title, onclick: () => setTint(mode) }, label);
-    // a blocked tint says why where the buttons are, not only in the note below
     const tintSeg = h('span', { class: 'sd-seg', role: 'group', 'aria-label': 'tint' },
       preset('none', 'None', 'Show the colors as they are in the file'), preset('tint', 'Tint', 'Turn white into the color and keep black'),
       preset('invert', 'Invert', 'Invert each channel (decodearray 1 0)'),
       h('button', { type: 'button', disabled: true, title: 'Not possible: decodearray maps each channel on its own and cannot mix red, green and blue into gray' }, 'Grayscale'));
     const channels = () => (({ gray: 2, rgb: 6 }) as Record<string, number>)[model ?? ''] ?? 0;
-    /** Why decodearray cannot apply here, or null. */
     const tintBlocked = () => vector ? 'PDF and EPS figures are drawn, not sampled: the driver drops decodearray for them (pdftex.def, xetex.def, dvipdfmx.def).'
       : !ctx.decode ? `The graphics driver${ctx.driver ? ` ${ctx.driver}` : ''} of this run does not read decodearray: pdfTeX, LuaTeX, XeTeX and dvipdfmx do, dvips does not.`
       : model === 'indexed' ? 'A palette PNG: decodearray would remap the palette\'s indices, not its colors.'
@@ -2083,7 +1867,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       s().decode = mode === 'none' ? null : mode === 'invert' ? DECODE.invert(n) : DECODE.tint(n, rgbOf(tintColor.value), +strength.value / 100);
       sync();
     }
-    // the file: replaced by an upload (written to the project, its path into the text), or downloaded
     const replace = host.upload && picker({ accept: '.png,.jpg,.jpeg,.pdf,.eps,image/png,image/jpeg,application/pdf', label: 'Replace…', title: 'A new PNG, JPEG, PDF or EPS in place of this figure', onfile: async (fl) => {
       if (!/\.(png|jpe?g|pdf|eps)$/i.test(fl.name)) return say(`${fl.name}: graphicx reads PNG, JPEG, PDF or EPS here.`);
       if (wrong) return say(wrong);
@@ -2100,7 +1883,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     } });
     const download = h('button', { type: 'button', title: 'Download the figure\'s file', onclick: async () => {
       const got: { saved?: boolean; url?: string; name?: string } | null | undefined = host.download ? await host.download(ctx.path) : vector ? null : await host.image(ctx.path);
-      // an editor's host saves it itself
       if (got?.saved) return;
       if (!got?.url) return say('The file is not available here.');
       const a = h('a', { href: got.url, download: got.name ?? (ctx.path ?? s().file).split('/').pop() });
@@ -2110,7 +1892,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const field = (label: string, input: HTMLElement, id = input.id) => [h('label', { for: id }, label), input];
     side.append(
       h('h4', {}, 'File'),
-      // the name as written, and the format the run found for it (`example-image` is a PDF)
       row(h('span', { class: 'sd-chip sd-file', title: ctx.path ?? '' }, s().file, ...[(ctx.path ?? s().file).match(/\.(\w+)$/)?.[1]].filter(Boolean).map((x) => h('span', { class: 'sd-fmt', title: `the file the run reads is a ${x.toUpperCase()}` }, x.toUpperCase()))), ctx.path ? download : null),
       ...(replace ? [replace] : []),
       h('h4', {}, 'Trim ', h('span', { class: 'sd-unit' }, 'bp')),
@@ -2129,20 +1910,18 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       tintSeg,
       h('div', { class: 'sd-form sd-tint' }, h('label', {}, 'color'), tintColor, h('label', {}, 'strength'), h('div', { class: 'sd-row', style: 'margin:0;flex-wrap:nowrap' }, strength, strengthOut)),
       tintWhy,
-      // graphicx's `alt` key, where the run defines it: what a tagged PDF reads out in place of the figure
       ...(ctx.alt ? [h('h4', {}, 'Alternative text ', h('span', { class: 'sd-unit' }, 'alt')), alt, says('alt'),
         h('p', { class: 'sd-muted' }, ctx.tagging ? 'Tagging is on: screen readers read this out in place of the figure. Without it, the file name is read.' : 'Used once the document turns tagging on (\\DocumentMetadata{tagging=on}).')] : []),
       note, unread,
     );
-    /** The crop frame, once the figure has its size: before, all handles lie on one point and a press takes the wrong one. */
+    // Add the crop frame only once the figure has its size: before, all handles share one point.
     const framed = () => stage.append(shade, crop);
-    // the figure: a raster as it is, a PDF's first page as the host renders it
     (async () => {
       const got = ctx.path ? await host.image(ctx.path).catch(() => null) : null;
       if (got?.url && got.kind !== null) {
         picture = h('img', { src: got.url, alt: s().file, draggable: 'false' });
         picture.addEventListener('load', () => { nat ??= [(picture as HTMLImageElement).naturalWidth, (picture as HTMLImageElement).naturalHeight]; framed(); sync(); }, { once: true });
-        // shown before anything is waited for: the frame may come while the channels are read
+        // Show the picture before awaiting the colour read, else the frame may arrive first.
         stage.replaceChildren(picture);
         if (!vector) model = colorModel(new Uint8Array(await fetch(got.url).then((r) => r.arrayBuffer()).catch(() => new ArrayBuffer(0))));
       } else {
@@ -2154,7 +1933,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (picture.tagName !== 'IMG') { stage.replaceChildren(picture); framed(); }
       sync();
     })();
-    /** Display pixels per bp. */
     const k = () => (picture?.getBoundingClientRect().width || 1) / (nat?.[0] || 1);
     function sync() {
       const st = s(), [l, b, r, tp] = st.trim ?? [0, 0, 0, 0];
@@ -2164,7 +1942,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       keep.checked = !!st.keepaspectratio;
       clip.checked = !!st.clip;
       order.value = st.size_first ? 'upright' : 'rotated';
-      // a number field holding no number (`1e`) has no value to check
       const found = [...fields.filter(([, i]) => i.validity.badInput).map(([k]): [keyof ImgState, string, boolean] => [k, 'a number', true]), ...imageIssues(st, was)];
       for (const e of side.querySelectorAll('[data-e]')) {
         const m = found.find(([k]) => k === e.dataset.e);
@@ -2176,7 +1953,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const stop = found.find(([, , stops]) => stops);
       wrong = stop ? `${stop[0]}: ${stop[1]}` : '';
       unread.textContent = st.unread?.length ? `Kept as written, not shown here: ${st.unread.join(', ')}.` : '';
-      // tint: the preset the array is, the reason it cannot apply, the preview's filter
       const [mode, rgb] = DECODE.of(st.decode), blocked = tintBlocked();
       const ui = DECODE.tint(channels() || 6, rgbOf(tintColor.value), +strength.value / 100);
       if (mode === 'tint' && ui.join() !== st.decode!.join()) { tintColor.value = hexOf(rgb!); strength.value = '100'; }
@@ -2211,7 +1987,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       const holder = h('div', { style: `width:${rw * q}px;height:${rh * q}px;display:grid;place-items:center` }, box);
       prevBox.replaceChildren(holder, h('div', { class: 'sd-muted', style: 'margin-top:.3rem' }, `${fmt(rw)} × ${fmt(rh)} bp before the size keys`));
     }
-    // dragging: the frame moves, a handle moves its edges; the state's trim is in bp
     let drag: { d: string; x: number; y: number; t: number[] } | null = null;
     stage.addEventListener('pointerdown', (e) => {
       if (!nat || !picture) return;
@@ -2224,7 +1999,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     stage.addEventListener('pointermove', (e) => {
       if (!drag) return;
       const q = k(), now = dragged(drag.d, drag.t, (e.clientX - drag.x) / q, (e.clientY - drag.y) / q, nat!);
-      // nothing moved: a press beside a handle, or the whole figure's frame, is no crop
       if (now.join() === (s().trim ?? [0, 0, 0, 0]).join()) return;
       s().trim = now;
       s().clip = true;
@@ -2238,7 +2012,6 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     sync();
     return f;
   }
-  /** A float's placement: a toggle per letter the run's LaTeX tests, the written order kept. */
   function placement(view: DlgView, host: DlgHost) {
     const ctx = view.context ?? {}, letters = ctx.letters ?? [];
     const main = h('div', { class: 'sd-place' }), side = h('div');
@@ -2247,14 +2020,12 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
     const toggle = (c: string) => {
       const now = spec();
       let next = now.includes(c) ? now.replace(c, '') : now + c;
-      // H stands alone (float.sty): it never floats
       if (c === 'H' && !now.includes('H')) next = 'H';
       else if (c !== 'H') next = next.replace('H', '');
       view.state.spec = next;
       draw();
       f.refresh();
     };
-    // a chip names a command, else a counter (`topnumber` is `\c@topnumber`): its card shows when the run knows it
     const md = (t: string) => esc(t).replace(/`([^`]+)`/g, (_, c) => `<code class="cs-tip" data-cs="${c[0] === '\\' ? c : `\\c@${c}`}">${c}</code>`);
     function draw() {
       const on = spec();

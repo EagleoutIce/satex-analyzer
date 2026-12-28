@@ -13,7 +13,6 @@ use crate::analysis::machine::Analysis;
 use crate::engine::tex::{Meaning, Sym};
 use crate::queries::query::{Record, all_keys, defined_at};
 
-/// One row: the name, its kind, the files that define it (the one to load first) and its documentation.
 #[derive(Default)]
 struct Row {
     kind: &'static str,
@@ -21,16 +20,13 @@ struct Row {
     doc: Option<crate::plugins::docs::Entry>,
 }
 
-/// How many of a name's defining files a row lists.
 const FILES: usize = 4;
 
-/// The library index: a record per name and key ([`Row`]), names before keys, each sorted.
 pub fn library(analysis: &Analysis) -> Vec<Record> {
     let roots = &analysis.distribution.roots;
     let mut rows: BTreeMap<String, Row> = BTreeMap::new();
     if let Some(exports) = crate::linter::shared::exports(analysis) {
         for (name, files) in exports.every().filter(|(n, _)| writable(n)) {
-            // the package to load first, then the others that define it (a class's `\chapter`, a shim's copy)
             let first = exports.package_for(name).map(package_file);
             let mut all: Vec<String> = first.into_iter().collect();
             for f in files {
@@ -41,8 +37,6 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
             rows.insert(name.to_string(), Row { kind: "command", files: all, doc: None });
         }
     }
-    // the run's own definer first (the kernel's `\maketitle`, the class's `\section`, the engine's `\hbox`):
-    // many packages redefine such a name, none is where it comes from
     let class = analysis.files.iter().map(|f| file_name(&f.path)).find(|f| f.is_class_file());
     let read: std::collections::HashSet<String> = analysis.files.iter().map(|f| file_name(&f.path)).collect();
     for index in 0..analysis.interner.len() as u32 {
@@ -62,10 +56,8 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
                         .map(|f| file_name(&f.path))
                         .unwrap_or_else(|| "latex.ltx".into())
                 } else if analysis.facts.defs.iter().any(|d| d.name == sym && d.span.file == at.file) {
-                    continue; // the document's own
+                    continue;
                 } else {
-                    // made while the document ran, by no line of it: a file the run read that the index says defines
-                    // it (tikz's `tikzpicture`), else the class (KOMA's `\section` at `\begin{document}`), else the kernel
                     let listed = rows.get(name).and_then(|r| r.files.iter().find(|f| read.contains(f.as_str())));
                     listed.cloned().or_else(|| class.clone()).unwrap_or_else(|| "latex.ltx".into())
                 }
@@ -80,8 +72,6 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
     for row in rows.values_mut() {
         row.files.truncate(FILES);
     }
-    // `\foo` with `\endfoo` is environment `foo`
-    // ... defined by the same file
     let same = |n: &String| {
         let end = rows.get(&format!("end{n}")).map(|r| &r.files);
         end.is_some_and(|end| rows[n].files.first().is_some_and(|f| end.contains(f)))
@@ -95,7 +85,6 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
     }
     document(analysis, roots, &mut rows);
     let mut out: Vec<Record> = rows.into_iter().map(|(name, row)| record(&name, row)).collect();
-    // the run's keys, by path: `/tikz/draw`, `/pingu/hat`
     let mut keys: Vec<Record> = all_keys(analysis, None)
         .into_iter()
         .filter_map(|k| {
@@ -103,7 +92,6 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
             if k.get("internal") == Some(&Json::Bool(true)) || k.contains_key("value_of") {
                 return None;
             }
-            // the file that declared the key (a TikZ library), else the call that asked for it
             let at = k.get("defined").unwrap_or(&Json::Null);
             let file = at.get("file").or(k.get("file")).and_then(Json::as_str).map(file_name).unwrap_or_default();
             Some(record(path, Row { kind: "key", files: vec![file], doc: None }))
@@ -115,20 +103,16 @@ pub fn library(analysis: &Analysis) -> Vec<Record> {
     out
 }
 
-/// A path's file name: `tikz.sty` of `…/tex/latex/pgf/frontendlayer/tikz.sty`.
 fn file_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
-/// A row as a record: `name`, `kind`, `files`, and `text`, `usage` and `link` from its documentation,
-/// each when known. Without a link the page uses the first file's package on texdoc.org.
 fn record(name: &str, row: Row) -> Record {
     let mut r = Record::new();
     r.insert("name".into(), json!(name));
     r.insert("kind".into(), json!(row.kind));
     r.insert("files".into(), json!(row.files));
     let Some(doc) = row.doc else { return r };
-    // implementation prose ("Simple little shortcut.") is no user's description
     let text = doc.text.filter(|_| doc.audience == crate::plugins::docs::Audience::User);
     for (key, value) in
         [("text", text.map(|t| json!(t))), ("usage", doc.usage.map(|u| json!(u))), ("link", doc.link.map(|l| json!(l)))]
@@ -140,8 +124,6 @@ fn record(name: &str, row: Row) -> Record {
     r
 }
 
-/// Each row's documentation: its first file's package's documented sources mined, every package once and again only
-/// after a change ([`crate::plugins::docs::kept`]).
 fn document(analysis: &Analysis, roots: &[PathBuf], rows: &mut BTreeMap<String, Row>) {
     use crate::plugins::docs::{Dirs, kept::mine_all};
     let config = &analysis.settings.docs;
@@ -172,8 +154,6 @@ fn document(analysis: &Analysis, roots: &[PathBuf], rows: &mut BTreeMap<String, 
 mod tests {
     use super::*;
 
-    /// The index lists what a user writes, never a package's internals.
-    /// Pins `\@title` or `\__tl_tmp:w` offered by the search.
     #[test]
     fn only_public_names() {
         assert!(writable("section") && writable("tl_set:Nn") && writable("l_tmpa_tl") && writable("FancyQrLoad"));

@@ -1,22 +1,4 @@
 //! Differential test: `satex trace` against a real engine's own account of itself.
-//! `\tracingmacros=2`, `\tracingcommands=2` and e-TeX's `\tracingassigns=1` (with `\tracingonline=1`) make
-//! `pdftex -ini -etex` log every expansion, primitive and assignment. This parses that log and checks it
-//! against [`satex::analysis::machine::Analysis::trace`] for the same document.
-//!
-//! satex over-approximates (an undecided `\if…\fi` runs both arms, a widened loop goes on), so the relation
-//! is **containment** per kind of step:
-//!
-//! - **Execute**: every primitive `\tracingcommands` names must be an execute step in satex's trace, in order
-//!   (satex may run extra ones).
-//! - **Expand**: every macro `\tracingmacros` reports must appear, in order, among satex's `Expand` steps.
-//! - **Define/Assign**: only macro definitions (`into \name=macro:…`) are checked. Register lines (`\count3`)
-//!   do not match satex's symbols, so they are left to the `Execute` check of the primitive that made them.
-//!   `Define` and `Assign` are pooled, since the log cannot tell which satex used.
-//! - **Branch**: the engine's `{true}`/`{false}` after `{\ifnum}` and kin must be among satex's `Branch` steps
-//!   for that conditional (satex may also record the other arm).
-//! - **OpenGroup/CloseGroup**: unnamed, so only counts are compared: satex opens and closes at least as many groups.
-//!
-//! A step the engine took that satex's trace lacks is in `divergences`: a real gap in the interpreter, not a fixture to relax.
 
 use regex::Regex;
 
@@ -24,14 +6,9 @@ use satex::analysis::machine::{Machine, Step};
 use satex::plugins::Kernel;
 use satex::project::config::{Config, Engine};
 
-/// Catcodes and tracing switches every probe shares. Without a format, INITEX's catcodes apply (tex.web § 232),
-/// so `{`, `}` and `#` are set by hand.
 const PRELUDE: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \
 \\tracingonline=1 \\tracingmacros=2 \\tracingcommands=2 \\tracingassigns=1 ";
 
-/// A handful of small, real documents: a macro definition and call, a
-/// decided conditional, a loop that counts to a fixed bound, a box, an
-/// `\edef`, and a group whose definition does not escape it.
 const CASES: &[(&str, &str)] = &[
     ("macro-definition-and-call", "\\def\\a{XY}\n\\a\n"),
     ("conditional", "\\count0=1 \\ifnum\\count0=1 \\def\\b{P}\\else\\def\\b{Q}\\fi\n\\b\n"),
@@ -41,8 +18,6 @@ const CASES: &[(&str, &str)] = &[
     ("group", "{\\def\\a{X}}\n\\ifdefined\\a\\def\\c{D}\\else\\def\\c{U}\\fi\n"),
 ];
 
-/// What the engine's tracing said it did, in order: primitives run, macro definitions, expansions,
-/// and decided conditionals (with the arm). Groups are counted, not named.
 #[derive(Default, Debug)]
 struct EngineTrace {
     executed: Vec<String>,
@@ -53,8 +28,6 @@ struct EngineTrace {
     group_closes: u32,
 }
 
-/// Parse `pdftex -ini -etex`'s log for one probe into an [`EngineTrace`], up to the first `{\end}` line.
-/// Later lines are the page builder and output routine, which satex does not model.
 fn parse_engine_trace(log: &str) -> EngineTrace {
     let re_exec = Regex::new(r"^\{(?:[a-z]+(?: [a-z]+)*: )?(\\[A-Za-z@]+)\}$").unwrap();
     let re_assign_macro = Regex::new(r"^\{(?:globally )?into (\\[A-Za-z@]+)=macro:").unwrap();
@@ -97,8 +70,6 @@ fn parse_engine_trace(log: &str) -> EngineTrace {
     out
 }
 
-/// Run `pdftex -ini -etex` on `source` (with `\end` appended) and parse its
-/// log, or `None` when the run itself failed.
 fn engine_trace(source: &str, tag: &str) -> Option<EngineTrace> {
     let dir = crate::support::tmp_root().join(format!("satex-engine-trace-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).ok()?;
@@ -113,7 +84,6 @@ fn engine_trace(source: &str, tag: &str) -> Option<EngineTrace> {
     Some(parse_engine_trace(&log))
 }
 
-/// Whether `needle` occurs in `haystack` in order, not necessarily contiguous: the containment this test rests on.
 fn is_subsequence<T: PartialEq>(needle: &[T], haystack: &[T]) -> bool {
     let mut rest = haystack.iter();
     needle.iter().all(|want| rest.any(|have| have == want))
@@ -156,7 +126,6 @@ fn satex_trace_contains_every_step_a_real_engine_took() {
             .trace
             .iter()
             .filter(|e| e.kind == Step::Branch)
-            // the outcome after what a numeric test compared (`1 = 1: true`)
             .map(|e| (cs(e.name), e.detail.as_deref().unwrap_or("").rsplit(": ").next().unwrap_or("").to_string()))
             .collect();
         let (satex_opens, satex_closes) = analysis.trace.iter().fold((0u32, 0u32), |(o, c), e| match e.kind {

@@ -51,7 +51,7 @@ quiet() {
   local end="satex-$RANDOM$RANDOM$RANDOM$RANDOM"
   printf '::stop-commands::%s\n' "$end"
   cat "$1"
-  # on a line of its own, also after a last line without its end
+  # The newline first puts the end marker on its own line, also when the file lacks a final one.
   printf '\n::%s::\n' "$end"
 }
 # The output of a run: $1 the stdout file, $2 the stderr file. Both go to stdout: the runner reads two streams in no
@@ -61,7 +61,6 @@ show() {
   quiet "$2"
 }
 
-# One run on the file $1 (empty: satex discovers it) into the $2 SARIF file. Sets rc.
 run_one() {
   local sel=()
   [ -z "$1" ] || sel=(-f "$1")

@@ -1,7 +1,3 @@
-//! Every command honors `--format`, not just those routed through the shared renderer. `--format json`
-//! must parse for every subcommand, and a format a command has no rows for (`--format dot` on `lint`)
-//! must fail clearly rather than fall back to text.
-
 use std::process::Output;
 
 fn run(args: &[&str]) -> Output {
@@ -15,8 +11,6 @@ fn run(args: &[&str]) -> Output {
 
 const SAMPLE: &str = "tests/fixtures/project/paper.tex";
 
-/// Every subcommand, with the flags it needs against the sample document,
-/// given `--format json`: stdout must be one valid JSON value.
 #[test]
 fn every_command_honors_format_json() {
     let commands: &[&[&str]] = &[
@@ -48,8 +42,6 @@ fn every_command_honors_format_json() {
     }
 }
 
-/// A format that genuinely doesn't apply to a command errors clearly instead
-/// of silently printing text (or something else) anyway.
 #[test]
 fn inapplicable_formats_error_clearly() {
     let cases: &[&[&str]] = &[
@@ -63,10 +55,8 @@ fn inapplicable_formats_error_clearly() {
         &["lint", "-f", SAMPLE, "--format", "dot"],
         &["lint", "-f", SAMPLE, "--explain", "unguarded-recursion", "--format", "csv"],
         &["slice", "-f", SAMPLE, "\\ifdraft", "--format", "dot"],
-        // the cache actions print text or json, as `satex cache` does
         &["cache", "show", "--format", "csv"],
         &["cache", "prune", "--format", "markdown"],
-        // a script, a protocol: no records to format
         &["completions", "bash", "--format", "json"],
         &["lsp", "--format", "json"],
     ];
@@ -78,8 +68,6 @@ fn inapplicable_formats_error_clearly() {
     }
 }
 
-/// `--format github`/`--format sarif` are for diagnostics: `lint` takes
-/// them as well as `--format json` (covered above).
 #[test]
 fn diagnostics_formats_are_accepted_by_lint() {
     for command in ["lint"] {
@@ -94,8 +82,7 @@ fn diagnostics_formats_are_accepted_by_lint() {
     }
 }
 
-/// `\newcommand` looks for a star (`\@star@or@long`) in front of the control
-/// sequence it reads: a star wanted there is an item of its own.
+/// `\newcommand` looks for a star (`\@star@or@long`) in front of the control sequence it reads.
 #[test]
 fn newcommand_takes_a_star_before_its_name() {
     let output = run(&["query", "explain", "-f", SAMPLE, "\\newcommand", "--format", "json"]);
@@ -104,8 +91,6 @@ fn newcommand_takes_a_star_before_its_name() {
     assert!(signature.starts_with('s'), "{rows}");
 }
 
-/// Format environments (`itemize`, `\endtabular`'s pair) are no `\newenvironment`, yet `scope` names
-/// them: `\X` and `\endX` are both macros.
 #[test]
 fn scope_names_the_format_s_environments() {
     let output = run(&["query", "scope", "-f", SAMPLE, "--format", "json"]);
@@ -118,10 +103,6 @@ fn scope_names_the_format_s_environments() {
     assert_ne!(tag("\\input"), Some(serde_json::json!("environment")));
 }
 
-/// A flag another flag would override is refused, never dropped. `--fix` with a listing (`--rules`,
-/// `--explain`, `--chktex`, `--style`) printed the listing and left the file as it was, `--unsafe-fixes`
-/// alone changed nothing, `--fix --diff` wrote nothing, and `--diff` printed its diff under any
-/// `--format`. Each combination fails before a file is touched.
 #[test]
 fn lint_refuses_flags_that_would_be_ignored() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-lint-flags"));
@@ -145,8 +126,6 @@ fn lint_refuses_flags_that_would_be_ignored() {
     assert!(run(&["lint", "-f", path, "--unsafe-fixes", "--diff"]).status.success());
 }
 
-/// `query dependency-graph --format dot` prints one DOT graph: a note after the closing `}` (what the run could not
-/// follow) made it no graph Graphviz reads.
 #[test]
 fn dependencies_print_nothing_after_the_graph() {
     let out = run(&["query", "dependency-graph", "-f", SAMPLE, "--format", "dot"]);
@@ -154,10 +133,6 @@ fn dependencies_print_nothing_after_the_graph() {
     assert!(text.trim_end().ends_with('}'), "{text}");
 }
 
-/// `--stats` is where a user looks for why a run was slow, so its headline is the whole
-/// command's time with the phases named, not the analysis alone (a lint that took 26 s showed
-/// 0.07 s). `--stats-json` must call a run incomplete exactly when the text does: both read one
-/// coverage value (it said `"stopped": null` beside "incomplete: limits.steps ... stopped the run").
 #[test]
 fn the_stats_headline_is_the_whole_command_and_json_agrees_with_the_verdict() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-stats-headline"));
@@ -175,16 +150,11 @@ fn the_stats_headline_is_the_whole_command_and_json_agrees_with_the_verdict() {
     let json: serde_json::Value =
         serde_json::from_str(said.lines().rev().find(|l| l.starts_with('{')).unwrap()).unwrap();
     let total: f64 = headline.split('s').next().unwrap().trim().parse().unwrap();
-    // the headline is rounded to milliseconds
     assert!(total >= json["phases_ms"]["lint"].as_f64().unwrap_or(0.0) / 1000.0 - 0.001, "{headline}");
     assert!(text.contains("incomplete"), "the fixture must end incomplete\n{text}");
     assert!(json["stopped"].is_string(), "text says incomplete, json {}", json["stopped"]);
 }
 
-/// The per-line step counts and paths exist only where the run was counted (`--stats`).
-/// A run without them (served from the stored run, or `--stats-json` alone) must say so in
-/// `--stats-json` (`"counted": false`) instead of showing a phase table that looks complete, and a
-/// counted run says `true` and prints its hot lines.
 #[test]
 fn stats_json_says_whether_the_run_was_counted() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-stats-counted"));
@@ -201,15 +171,12 @@ fn stats_json_says_whether_the_run_was_counted() {
         let json = said.lines().rev().find(|l| l.starts_with('{')).map(|l| serde_json::from_str(l).unwrap());
         (said, json.unwrap_or(serde_json::Value::Null))
     };
-    // a plain run stores; the next is served from it and counted nothing
     run(&[]);
     let (said, json) = run(&[]);
     assert_eq!(json["counted"], false, "{said}");
-    // `--stats` is served too (document_cache::stats_is_served_from_the_stored_run) and says how to count
     let (said, json) = run(&["--stats"]);
     assert_eq!(json["counted"], false, "{said}");
     assert!(said.contains("cache.document=false"), "{said}");
-    // a run that steps counts: its hot lines are there
     let (said, json) = run(&["--stats", "--set", "cache.document=false"]);
     assert_eq!(json["counted"], true, "{said}");
     assert!(said.contains("hot steps"), "{said}");

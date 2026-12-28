@@ -1,7 +1,3 @@
-//! Figures: the files `\\includegraphics` reads (`Ty::File(Graphic)`). Their
-//! features live in [`crate::lsp::dialogs`]: a code lens and hover link to
-//! the crop, rotate and size dialog (`satex/dialog`), rotate and fit actions.
-
 use super::TypePlugin;
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::{FileKind, Ty};

@@ -6,10 +6,8 @@ use crate::fixed::HashSet;
 use crate::project::overlay::{self, Read};
 use crate::util::seen::{self, Parts};
 
-/// An answer the run keeps for whoever asks again. That one reads what was read to make it.
 pub struct Told<T>(OnceLock<(T, Made)>);
 
-/// What was read to make an answer.
 #[derive(Clone)]
 struct Made {
     parts: Parts,
@@ -47,7 +45,6 @@ impl<T> Told<T> {
         self.get().expect("made above")
     }
 
-    /// Takes over `prior`'s answer, for a run alike in what made it.
     pub fn take(&self, prior: &Self)
     where
         T: Clone,
@@ -58,7 +55,6 @@ impl<T> Told<T> {
     }
 }
 
-/// An answer of a layer above this crate, kept with the run it is about: its type is that layer's.
 pub struct Kept(Box<dyn Answer>);
 
 trait Answer {
@@ -80,7 +76,6 @@ impl Kept {
         Kept(Box::new(answer))
     }
 
-    /// The answer. Each slot holds one type, that of the layer that fills it.
     pub fn get<T: 'static>(&self) -> &T {
         (*self.0).any().downcast_ref().expect("a slot holds one type")
     }

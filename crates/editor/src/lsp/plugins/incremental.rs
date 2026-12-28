@@ -1,44 +1,30 @@
-//! Incremental plugins: whether the last run still holds after an edit, so
-//! `satex lsp` answers from it. Each decides from what the run read (`Facts::lines`,
-//! its expansions and definitions), never from the text alone. The text only says
-//! where the edit is. Whatever none takes is analyzed again.
+//! Incremental plugins: whether the last run still holds after an edit. Each decides from what the run read, never from the
+//! text alone.
 
 use super::TypePlugin;
 use crate::analysis::machine::Analysis;
 use crate::engine::tex::{DIRECTIVE, FileId, LineRead};
 
-/// One edit of a document against the text its last run read: the one
-/// replaced stretch that both texts differ in, on line `line`.
 pub(in crate::lsp) struct Edit<'a> {
     pub analysis: &'a Analysis,
     pub old: &'a str,
     pub new: &'a str,
     pub file: FileId,
-    /// The line (from 1) and the satex column of the first changed character.
     pub line: u32,
     pub col: u32,
-    /// Byte offsets: where the stretch starts, and where it ends in each text.
     pub start: usize,
     pub old_end: usize,
     pub new_end: usize,
 }
 
-/// What a plugin's yes means for the run's results.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::lsp) enum Reuse {
-    /// The run holds, and every position outside the edit is where it was:
-    /// the rules run again on the new text.
     Fresh,
-    /// The run holds with the columns after the edit on its line moved: the
-    /// rules run on the text the run read, their positions are moved.
     Shifted,
-    /// The run may not hold: its results stand, moved, until typing pauses.
     Provisional,
 }
 
 impl<'a> Edit<'a> {
-    /// The edit from `old` to `new` in `path`, the stretch as far left as the texts
-    /// allow. `None` if the texts are equal or the run did not read the file.
     pub fn new(analysis: &'a Analysis, path: &str, old: &'a str, new: &'a str) -> Option<Self> {
         if old == new {
             return None;
@@ -69,25 +55,20 @@ impl<'a> Edit<'a> {
         &self.new[self.start..self.new_end]
     }
 
-    /// Whether neither side of the edit ends a line.
     fn in_line(&self) -> bool {
         !self.removed().contains(['\n', '\r']) && !self.inserted().contains(['\n', '\r'])
     }
 
-    /// The edited line, in the old text and the new.
     fn lines(&self) -> (&str, &str) {
         let from = self.old[..self.start].rfind('\n').map_or(0, |i| i + 1);
         let end = |t: &'a str, at: usize| t[at..].find('\n').map_or(t.len(), |i| at + i);
         (&self.old[from..end(self.old, self.old_end)], &self.new[from..end(self.new, self.new_end)])
     }
 
-    /// How every read of line `line` went, when the run read it to its end.
     fn read(&self, line: u32) -> Option<&'a LineRead> {
         self.analysis.facts.lines.get(&(self.file, line))
     }
 
-    /// The edit's offsets in LSP terms: its line (from 0), the UTF-16
-    /// column it starts at and its old and new end columns.
     pub fn shift(&self) -> Shift {
         let from = self.old[..self.start].rfind('\n').map_or(0, |i| i + 1);
         let units = |s: &str| s.encode_utf16().count() as u32;
@@ -96,7 +77,6 @@ impl<'a> Edit<'a> {
     }
 }
 
-/// Where an edit moved the rest of its line.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub(in crate::lsp) struct Shift {
     pub line: u32,
@@ -106,7 +86,6 @@ pub(in crate::lsp) struct Shift {
 }
 
 impl Shift {
-    /// A position of the old text in the new: one inside the stretch goes to its start.
     pub fn moved(&self, line: u32, character: u32) -> u32 {
         match () {
             _ if line != self.line || character <= self.at => character,
@@ -115,7 +94,6 @@ impl Shift {
         }
     }
 
-    /// Moves every LSP position (`{line, character}`) in `value`.
     pub fn apply(&self, value: &mut serde_json::Value) {
         use serde_json::Value;
         match value {
@@ -136,7 +114,6 @@ impl Shift {
     }
 }
 
-/// `type_plugins.comment_edit`: an edit inside a comment.
 pub(super) struct CommentEdit;
 
 impl TypePlugin for CommentEdit {
@@ -171,7 +148,6 @@ impl TypePlugin for CommentEdit {
     }
 }
 
-/// `type_plugins.whitespace_edit`: spaces the run skipped, and lines it never read.
 pub(super) struct WhitespaceEdit;
 
 impl TypePlugin for WhitespaceEdit {
@@ -182,16 +158,13 @@ impl TypePlugin for WhitespaceEdit {
         &["reuse"],
         "spaces added beside a space every read skipped, and white space past the last line the run read"
     );
-    /// Two cases. Space copies put into a run where every read skipped one of its
-    /// spaces in state N or S (tex.web § 347): read under the same categories, they
-    /// are skipped too and the state stays. No `\par` comes of it, no line end is added.
-    /// Or white space no read reached: the line before the edit was never read to
-    /// its end, and the run stopped at no limit, so nothing at or after it was read.
+    /// Extra spaces where every read already skipped one (state N or S, tex.web § 347) are skipped too. White space after the
+    /// last line the run read to its end, with no limit hit, was never read.
     fn reuse(&self, e: &Edit) -> Option<Reuse> {
         if !e.removed().is_empty() || !e.inserted().chars().all(char::is_whitespace) {
             return None;
         }
-        // the first line has none before it: the run starts there, though `\bye` may end it unread
+        // the first line counts as read although `\bye` may leave it unread
         let read_past = e.line == 1 || e.analysis.facts.lines.keys().any(|&(f, l)| f == e.file && l + 1 >= e.line);
         if !read_past && !e.analysis.exhausted && e.analysis.limits.is_empty() {
             return Some(Reuse::Fresh);
@@ -201,7 +174,6 @@ impl TypePlugin for WhitespaceEdit {
         if !e.in_line() || !matches!(space, ' ' | '\t') || e.inserted().chars().any(|c| c != space) {
             return None;
         }
-        // A user pattern may match spaces: the rules must see the new text.
         if !patterns.patterns.is_empty() || !patterns.regexes.is_empty() {
             return None;
         }
@@ -211,7 +183,6 @@ impl TypePlugin for WhitespaceEdit {
     }
 }
 
-/// `type_plugins.typing`: a control word being typed that the run had undefined.
 pub(super) struct Typing;
 
 impl TypePlugin for Typing {
@@ -222,8 +193,8 @@ impl TypePlugin for Typing {
         &["reuse"],
         "letters typed into a control word the run met undefined: the last results stand until typing pauses"
     );
-    /// Provisional, never claimed sound: the run met the old name undefined on
-    /// every path, and nothing defines the new one. Results most likely stand. The run follows once typing pauses.
+    /// Never claimed sound: the run met the old name undefined on every path and nothing defines the new one. A run follows
+    /// once typing pauses.
     fn reuse(&self, e: &Edit) -> Option<Reuse> {
         let letters = |s: &str| s.chars().all(|c| c.is_ascii_alphabetic());
         if !e.in_line() || !letters(e.removed()) || !letters(e.inserted()) {
@@ -255,7 +226,6 @@ impl TypePlugin for Typing {
     }
 }
 
-/// The first enabled incremental plugin that takes `edit`, with its name.
 pub(in crate::lsp) fn decide(edit: &Edit) -> Option<(&'static str, Reuse)> {
     let cfg = &edit.analysis.settings.type_plugins;
     (super::PLUGINS.iter())
@@ -263,7 +233,6 @@ pub(in crate::lsp) fn decide(edit: &Edit) -> Option<(&'static str, Reuse)> {
         .find_map(|p| p.reuse(edit).map(|r| (p.name(), r)))
 }
 
-/// How often each plugin's reuse answered, for `satex/caches` and the log.
 static COUNTS: std::sync::Mutex<std::collections::BTreeMap<&'static str, u64>> =
     std::sync::Mutex::new(std::collections::BTreeMap::new());
 
@@ -271,7 +240,6 @@ pub(in crate::lsp) fn count(name: &'static str) {
     *crate::util::lock(&COUNTS).entry(name).or_default() += 1;
 }
 
-/// `reused <plugin> <times>` lines.
 pub(in crate::lsp) fn counts() -> Vec<String> {
     crate::util::lock(&COUNTS).iter().map(|(n, k)| format!("reused {n} {k}")).collect()
 }

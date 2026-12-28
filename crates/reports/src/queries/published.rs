@@ -14,10 +14,7 @@ fn lsp_severity(record: &Record) -> u8 {
     }
 }
 
-/// Findings as a language server publishes them: per file, the
-/// `Diagnostic`s and the `quickfix` `CodeAction`s that repair them, with
-/// positions 0-based and columns in UTF-16 code units, as the protocol
-/// counts them. An editor integration hands these on unchanged.
+/// Positions are 0-based, columns in UTF-16 code units.
 pub fn lsp(records: &[Record]) -> String {
     let render = Published::under(&|path| file_url(path));
     let mut files: Vec<(String, Vec<(&Record, Json)>)> = Vec::new();
@@ -40,9 +37,6 @@ pub fn lsp(records: &[Record]) -> String {
     serde_json::to_string_pretty(&out).unwrap_or_default()
 }
 
-/// The column just past what a finding at `col` is about: a command with
-/// the `{…}`/`[…]` groups that follow it on its line (to the line's end
-/// when one stays open, as a runaway argument does), else the word there.
 fn call_end(line: &str, col: u32) -> u32 {
     let start = crate::engine::source::byte_of_col(line, col).min(line.len());
     let rest = &line[start..];
@@ -84,12 +78,9 @@ fn call_end(line: &str, col: u32) -> u32 {
     crate::engine::source::col_of_byte(line, start + end)
 }
 
-/// Findings as the protocol has them: positions counted in the texts as first read, and the URI each path is published
-/// under.
 pub struct Published<'u> {
     sources: crate::linter::fix::Sources,
     uri: &'u dyn Fn(&str) -> String,
-    /// The URI of each path asked for: the server's looks at the disk.
     uris: std::cell::RefCell<crate::fixed::HashMap<String, String>>,
 }
 
@@ -114,7 +105,6 @@ impl<'u> Published<'u> {
         serde_json::json!({ "line": line, "character": character })
     }
 
-    /// The `Diagnostic` of `record`.
     pub fn diagnostic(&self, record: &Record) -> Json {
         let path = field(record, "path");
         let line = num(record, "line", 1);
@@ -152,11 +142,9 @@ impl<'u> Published<'u> {
         diagnostic
     }
 
-    /// The `CodeAction`s of a file's findings, each with its diagnostic, and the fixes of several at once.
     pub fn actions<'r>(&self, found: impl Iterator<Item = (&'r Record, &'r Json)>) -> Vec<Json> {
         let mut actions = Vec::new();
         for (record, diagnostic) in found {
-            // The finding's fix, and each other way to repair it (never in a fix-all).
             let others = record.get("alternatives").and_then(Json::as_array).into_iter().flatten();
             let fixes = std::iter::once((record, false)).chain(others.filter_map(Json::as_object).map(|a| (a, true)));
             for (fix, alternative) in fixes {
@@ -200,12 +188,6 @@ impl<'u> Published<'u> {
     }
 }
 
-/// The fixes of a file at once, per rule, per category and all of them: an
-/// action where a scope has several. Safe fixes only, and again with the
-/// unsafe ones where a scope has some (`data.unsafe`, never preferred).
-/// Edits merge in source order; one overlapping an earlier one waits for the
-/// next check. `data` names the scope (`rule`, `category`, `all`), its key and
-/// how many findings it fixes.
 pub fn fix_all(actions: &[Json]) -> Vec<Json> {
     fn field<'a>(a: &'a Json, k: &str) -> &'a str {
         a["diagnostics"][0]["data"][k].as_str().unwrap_or_default()
@@ -264,14 +246,12 @@ fn applied(mut actions: Vec<&Json>) -> Vec<&Json> {
         let edits = files.flat_map(|(f, e)| e.as_array().into_iter().flatten().map(move |e| (f.clone(), e)));
         edits.map(|(f, e)| (f, at(&e["range"]["start"]), at(&e["range"]["end"]), e["newText"].to_string())).collect()
     };
-    // As `--fix` has it: two different insertions at one place both go in, the same one twice once. A line two fixes
-    // ask for, the load of a package both need, stands for both.
+    // As `--fix`: two different insertions at one place both apply, the same one twice only once.
     let line = |r: &Range| r.1 == r.2 && r.3.contains("\\n");
     let overlaps =
         |a: &Range, b: &Range| a.0 == b.0 && ((a.1 < b.2 && b.1 < a.2) || (a.1 == a.2 && a == b && !line(a)));
     actions.sort_by_cached_key(|a| ranges(a).into_iter().map(|r| (r.0, r.1)).min());
-    // Those taken overlap nowhere, so they end in the order they start: only the last ones starting before a range's
-    // end may reach into it.
+    // Taken ranges never overlap, so only the last ones starting before a range's end can reach into it.
     let mut taken: std::collections::BTreeSet<Range> = Default::default();
     let clashes = |taken: &std::collections::BTreeSet<Range>, r: &Range| {
         let before = taken.range(..(r.0.clone(), r.2, (0, 0), String::new())).rev();

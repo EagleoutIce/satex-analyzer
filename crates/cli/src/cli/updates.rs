@@ -1,9 +1,5 @@
-//! `satex query updates`: whether each package the document loads is its newest release,
-//! and with `updates.changes`, what that release defines differently. The installed
-//! version is the run's `\ver@⟨file⟩`; the newest is the `updates.index` record
-//! (CTAN's JSON API). Changes come from running both releases, never from their text.
-//!
-//! Offline, a package without a fresh record is `unknown`, never `current`.
+//! `satex query updates`: whether each loaded package is its newest release. Offline, a package without a fresh record is
+//! `unknown`, never `current`.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -33,7 +29,6 @@ pub fn run(analysis: &Analysis, cfg: &Config) -> Result<Output, String> {
     Ok(Output::Records(rows))
 }
 
-/// One package's row: installed against newest, and the changes when asked for and outdated.
 fn check(name: &str, kind: LoadKind, path: &Path, installed: &str, cfg: &Config, dir: Option<&Path>) -> Record {
     let (date, version) = stamp(installed);
     let mut row = Record::new();
@@ -61,7 +56,7 @@ fn check(name: &str, kind: LoadKind, path: &Path, installed: &str, cfg: &Config,
     if status == "unknown" {
         row.insert("note".into(), json!("no release date to compare: the installed file or the index names none"));
     }
-    // a stale record may miss a newer release: it shows a package outdated, never current
+    // A stale record may miss a newer release: it may show a package outdated but never current.
     let status = if status == "current" && !fresh { "unknown" } else { status };
     row.insert("status".into(), json!(status));
     if !fresh {
@@ -76,7 +71,6 @@ fn check(name: &str, kind: LoadKind, path: &Path, installed: &str, cfg: &Config,
     row
 }
 
-/// The date (`YYYY-MM-DD`) and version (no `v`) of an identification text: `2025/02/06 v3.11 …`.
 pub fn stamp(text: &str) -> (String, String) {
     let mut words = text.split_whitespace();
     let date = words.next().unwrap_or_default().replace('/', "-");
@@ -84,8 +78,6 @@ pub fn stamp(text: &str) -> (String, String) {
     (date, version.unwrap_or_default().trim_start_matches('v').to_string())
 }
 
-/// The release record of `name` and whether it is fresh: from the cache within
-/// `refresh_days`, else from `index`, else the stale cache.
 fn release(name: &str, u: &UpdatesConfig, dir: Option<&Path>) -> Result<(Value, bool), String> {
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
         return Err(format!("`{name}` is no package name an index knows"));
@@ -109,7 +101,6 @@ fn release(name: &str, u: &UpdatesConfig, dir: Option<&Path>) -> Result<(Value, 
         Err(e) => return cached.map(|c| (c["record"].clone(), false)).ok_or(e),
     };
     if let Some(f) = file.filter(|_| !url.starts_with("file://")) {
-        // a cache that cannot be written only asks again next time
         let entry = json!({ "url": url, "fetched": now, "record": record });
         let _ = crate::util::write_atomic(&f, entry.to_string().as_bytes());
     }
@@ -126,7 +117,6 @@ fn limits(u: &UpdatesConfig) -> TemplatesConfig {
     }
 }
 
-/// The body at `url`: a `file://` path is read, anything else needs `updates.fetch`.
 fn bytes(url: &str, u: &UpdatesConfig) -> Result<Vec<u8>, String> {
     if let Some(p) = crate::util::url::from_file_url(url) {
         return crate::util::read_whole(p).map_err(|e| format!("{url}: {e}"));
@@ -137,7 +127,6 @@ fn bytes(url: &str, u: &UpdatesConfig) -> Result<Vec<u8>, String> {
     crate::lsp::templates::download(url, &limits(u)).map_err(|e| format!("{url}: {e}"))
 }
 
-/// The files of a release: a `file://` folder, else a zip.
 fn files(url: &str, u: &UpdatesConfig) -> Result<Vec<(String, Vec<u8>)>, String> {
     match crate::util::url::from_file_url(url).filter(|p| p.is_dir()) {
         Some(dir) => crate::lsp::templates::folder(&dir, &limits(u)),
@@ -145,7 +134,6 @@ fn files(url: &str, u: &UpdatesConfig) -> Result<Vec<(String, Vec<u8>)>, String>
     }
 }
 
-/// The newest release unpacked under the cache, once per version: the folder holding its `file`.
 fn unpacked(name: &str, file: &str, record: &Value, u: &UpdatesConfig, dir: &Path) -> Result<PathBuf, String> {
     let version: String = record["version"]["number"]
         .as_str()
@@ -155,7 +143,7 @@ fn unpacked(name: &str, file: &str, record: &Value, u: &UpdatesConfig, dir: &Pat
         .collect();
     let at = dir.join(name).join(version);
     if !at.is_dir() {
-        // the record's paths go into a URL: a plain absolute path, which can neither name a host nor climb
+        // the record's paths go into a URL: they may neither name a host nor climb
         let plain = |v: &&str| {
             v.starts_with('/')
                 && !v.contains("..")
@@ -189,8 +177,6 @@ fn unpacked(name: &str, file: &str, record: &Value, u: &UpdatesConfig, dir: &Pat
         .ok_or_else(|| format!("the release ships no {file}, only its sources"))
 }
 
-/// What the newest release defines differently from the installed one: each run alone with
-/// the package, the public names compared by meaning, the internal ones counted.
 fn changes(
     name: &str,
     kind: LoadKind,
@@ -225,7 +211,6 @@ fn changes(
     Ok(out)
 }
 
-/// The document that loads `name` alone, run in `dir` so a release there is the one read.
 fn probe(name: &str, kind: LoadKind, dir: &Path, cfg: &Config) -> Analysis {
     let source = match kind {
         LoadKind::Class => format!("\\documentclass{{{name}}}\n\\begin{{document}}\n\\end{{document}}\n"),
@@ -236,8 +221,6 @@ fn probe(name: &str, kind: LoadKind, dir: &Path, cfg: &Config) -> Analysis {
     Machine::analyze(&source, Some(&dir.join("satex-probe.tex")), &cfg)
 }
 
-/// What `package` defines, by shown name and whether it is internal, each with the digest of
-/// its definitions ([`Footprint`]). A pair `\x`/`\endx` is the environment `{x}`, an option is `[x]`.
 fn surface(a: &Analysis, package: &str) -> BTreeMap<(String, bool), BTreeSet<String>> {
     let footprint = Footprint::file(a, package).map(|file| Footprint::of(a, file)).unwrap_or_default();
     let defined = footprint.writes.iter().filter(|w| w.meaning && w.kind.as_deref() != Some("option"));

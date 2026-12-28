@@ -13,7 +13,6 @@ pub fn scope(context: &Context, at: Option<&str>, filter: Option<&str>, all: boo
 }
 
 pub fn explain(context: &Context, names: &[String], all: bool, at: Option<&str>) -> Result<Output, String> {
-    // the manuals are mined here once: the usage line takes its argument names from them
     for name in names {
         crate::queries::said::said(context.analysis, crate::engine::tex::bare_name(name), None, true);
     }
@@ -24,7 +23,6 @@ pub fn explain(context: &Context, names: &[String], all: bool, at: Option<&str>)
     })
 }
 
-/// Query knobs for [`slice`], bundled to keep the function's argument count down.
 pub struct SliceQuery<'a> {
     pub at: Option<&'a str>,
     pub where_: Option<&'a str>,
@@ -60,7 +58,6 @@ pub fn slice(
             (true, None, None) => "the criterion".into(),
         };
         let why = format!("{what} names nothing the run reached, so the slice is empty");
-        // `--out` asked for a project: none written is a failure, not a hint.
         return match out_dir {
             Some(dir) => Err(format!("{why}: nothing written to {}", dir.display())),
             None => Ok(Output::Partial(records, why)),
@@ -76,9 +73,6 @@ pub fn slice(
     Ok(Output::Records(records))
 }
 
-/// `slice --out DIR`: the reconstruction as the sliced main file, plus every
-/// local package, class, graphics or bibliography file it names, with paths
-/// preserved relative to the main file's own directory.
 fn write_project(
     context: &Context,
     records: &[query::Record],
@@ -89,11 +83,10 @@ fn write_project(
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
     let main_path = context.analysis.main_path();
     let main_name = main_path.file_name().map(std::path::PathBuf::from).unwrap_or_else(|| "main.tex".into());
-    // The slice is a copy beside the project: written over the document it was cut from, the document would be gone.
+    // a slice written over the document it was cut from would destroy it
     if crate::project::paths::same_file(&dir.join(&main_name), main_path) {
         return Err(format!("{} holds the document itself: name another folder", dir.display()));
     }
-    // A folder the document lies in holds more of the project: nothing there is written over.
     let ours = crate::project::paths::holds(dir, main_path);
     let put = |relative: &Path, bytes: &[u8]| -> Result<(), String> {
         let dest = dir.join(relative);
@@ -107,7 +100,6 @@ fn write_project(
         }
     };
     put(&main_name, text.as_bytes())?;
-    // A standalone slice carries its files inside.
     let files = match context.analysis.settings.slice.standalone {
         true => Vec::new(),
         false => query::project_files(context.analysis, &text),

@@ -1,5 +1,5 @@
-//! LuaTeX's own primitives besides the `\Umath` parameters: each expected value is what
-//! `luatex` (1.24, TeX Live 2026) printed for the same input.
+//! LuaTeX's own primitives besides the `\Umath` parameters: each expected value is what `luatex` (1.24, TeX Live 2026)
+//! printed for the same input.
 
 use crate::support::installed;
 use crate::umath::{read, sizes};
@@ -7,7 +7,6 @@ use satex::analysis::machine::Machine;
 use satex::plugins::Kernel;
 use satex::project::config::{Config, Engine};
 
-/// Each text expands, after its source, to what luatex printed.
 fn reads(cases: &[(&str, &str, &str)]) {
     let wrong: Vec<String> = cases
         .iter()
@@ -18,7 +17,6 @@ fn reads(cases: &[(&str, &str, &str)]) {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
-/// An attribute is a `\count` whose unset value is -"7FFFFFFF, and groups undo it.
 #[test]
 fn an_attribute_is_a_register() {
     reads(&[
@@ -28,7 +26,6 @@ fn an_attribute_is_a_register() {
     ]);
 }
 
-/// `\toksapp` and relatives add at either end, and the `e` forms expand a braced text only.
 #[test]
 fn token_lists_grow_at_both_ends() {
     reads(&[
@@ -39,8 +36,6 @@ fn token_lists_grow_at_both_ends() {
     ]);
 }
 
-/// What `\toksapp0` takes is a text, a token parameter, or a register: LuaTeX drops the token where the register's
-/// number should begin, and reads the number behind it. Fault pinned: `\toksapp7\toks8` ended satex's reading of the line.
 #[test]
 fn a_token_list_joined_from_a_register_drops_the_token_before_its_number() {
     let set = r"\toks0{q}\toks2{U}\toks7{a}\toks8{b}\toks12{T}\everypar{p}";
@@ -50,7 +45,6 @@ fn a_token_list_joined_from_a_register_drops_the_token_before_its_number() {
     }
 }
 
-/// `\boxdir` leaves `\afterassignment`'s token to the next assignment. Fault pinned: the token ran behind it.
 #[test]
 fn afterassignment_outlasts_boxdir() {
     reads(&[(
@@ -60,8 +54,6 @@ fn afterassignment_outlasts_boxdir() {
     )]);
 }
 
-/// The order of infinity is the last one read, also inside an expression (tex.web § 447, `cur_order`). Fault pinned:
-/// `plus\glueexpr7pt plus2fil\relax` stretched by 7pt.
 #[test]
 fn an_expression_leaves_its_order_of_infinity() {
     reads(&[
@@ -72,7 +64,6 @@ fn an_expression_leaves_its_order_of_infinity() {
     ]);
 }
 
-/// LuaTeX reads `\Umathcode` as a number. Fault pinned: XeTeX's "Can't use \Umathcode as a number", and 0.
 #[test]
 fn a_math_code_is_a_number() {
     reads(&[
@@ -82,25 +73,21 @@ fn a_math_code_is_a_number() {
     ]);
 }
 
-/// `\toksapp` is no assignment: `\afterassignment` waits for the next one.
 #[test]
 fn afterassignment_outlasts_toksapp() {
     reads(&[(r"\def\r{0}\def\a{\edef\r{\the\count1}}\count1=5 \afterassignment\a\toksapp0{b}\count1=6 ", r"\r", "6")]);
 }
 
-/// `\mathstyle` is the style's number, -1 outside a formula.
 #[test]
 fn mathstyle_outside_math() {
     reads(&[("", r"\mathstyle", "-1")]);
 }
 
-/// The parts of a math code: class, family and slot.
 #[test]
 fn the_parts_of_a_math_code() {
     reads(&[(r"\Umathcode`a=7 1 97 ", r"\Umathcharclass`a,\Umathcharfam`a,\Umathcharslot`a", "7,1,97")]);
 }
 
-/// A direction is one of four, by name or number, and any other number is 0.
 #[test]
 fn directions_have_names_and_numbers() {
     reads(&[
@@ -113,8 +100,6 @@ fn directions_have_names_and_numbers() {
     ]);
 }
 
-/// A code by language is global, and `\hyphenationmin` is -1 where it was never set. Fault pinned: `\prehyphenchar`
-/// was a parameter a group's end took back, the same for every language.
 #[test]
 fn hyphenation_codes_belong_to_a_language() {
     reads(&[
@@ -126,7 +111,6 @@ fn hyphenation_codes_belong_to_a_language() {
     ]);
 }
 
-/// `\letcharcode` lets the active character, within the group.
 #[test]
 fn letcharcode_lets_the_active_character() {
     reads(&[(
@@ -136,7 +120,6 @@ fn letcharcode_lets_the_active_character() {
     )]);
 }
 
-/// Assignments run while a text expands, and leave nothing in it.
 #[test]
 fn assignments_run_in_expansion() {
     reads(&[
@@ -146,13 +129,11 @@ fn assignments_run_in_expansion() {
     ]);
 }
 
-/// `\ifcondition` is nothing where it is read, and a conditional where one is skipped.
 #[test]
 fn ifcondition_counts_only_when_skipped() {
     reads(&[("", r"\ifcondition\iftrue T\else F\fi", "T"), ("", r"\iffalse\ifcondition\fi A\else B\fi C", "BC")]);
 }
 
-/// `\luadef` names a call, and only a protected one does not expand.
 #[test]
 fn luadef_names_a_call() {
     reads(&[
@@ -161,9 +142,6 @@ fn luadef_names_a_call() {
     ]);
 }
 
-/// A function satex cannot finish makes unknown what its own text may set, not all of Lua.
-/// Bug pinned: LaTeX's `\__shipout_finalize_box:` is such a function, and microtype's Lua no
-/// longer ran after it.
 #[test]
 fn a_stopped_function_keeps_the_other_globals() {
     let source = |body: &str| {
@@ -177,10 +155,6 @@ fn a_stopped_function_keeps_the_other_globals() {
     assert_ne!(read(&source("n=tex.getbox(1).width"), r"\directlua{tex.sprint(n)}"), "1");
 }
 
-/// A chunk satex stops has still told LuaTeX what it told it before: a callback registered is found, by the engine's
-/// own number, and a parameter set through `tex` is TeX's. Bugs pinned:
-/// `callback.register` ended the run before it kept the name, so `callback.find` gave nil as sure, its numbers
-/// counted from 1, and `tex.hsize = 65536` wrote a Lua field and left `\hsize`.
 #[test]
 fn what_lua_told_the_engine_is_kept() {
     let found = r#"\directlua{tex.sprint(tostring(callback.find("process_jobname")))}"#;
@@ -191,13 +165,11 @@ fn what_lua_told_the_engine_is_kept() {
         ("", r#"\directlua{tex.sprint(callback.register("wrapup_run", nil))}"#, "69"),
         ("", r#"\directlua{tex.sprint(select(2, callback.register("x", nil)))}"#, "No such callback exists."),
         (r"\directlua{tex.hsize = 65536}", r"\the\hsize", "1.0pt"),
-        // A callback that names the job as satex does changes nothing, so the chunk goes on.
         (
             r#"\directlua{callback.register("process_jobname", function(n) return n end) tex.count[7]=5}"#,
             r"\the\count7",
             "5",
         ),
-        // The value is the parameter's, not the name's.
         (
             r#"\outputmode=1 \let\outputmode\undefined \directlua{tex.enableprimitives("", {"outputmode"})}"#,
             r"\the\outputmode",
@@ -208,9 +180,6 @@ fn what_lua_told_the_engine_is_kept() {
     ]);
 }
 
-/// LuaTeX leaves each `\par` out of the string it hands Lua, so a chunk may hold blank lines, and
-/// `\luaescapestring` keeps it. Bug: luatexbase.sty's chunk with blank lines was a syntax error, the names it
-/// assigns became unknown, `require` with them, and the run broke at `\begin{document}`.
 #[test]
 fn a_blank_line_in_a_chunk_is_no_error() {
     reads(&[
@@ -220,13 +189,11 @@ fn a_blank_line_in_a_chunk_is_no_error() {
     ]);
 }
 
-/// LuaTeX's eTeX is 2.2 (pdfTeX's 2.6).
 #[test]
 fn versions() {
     reads(&[("", r"\the\eTeXversion\eTeXrevision", "2.2")]);
 }
 
-/// Saved boxes are numbered, and one is placed with its size, scaled to a length given.
 #[test]
 fn a_saved_box_is_placed_by_number() {
     if !installed() {
@@ -251,7 +218,6 @@ fn a_saved_box_is_placed_by_number() {
     );
 }
 
-/// The box commands by their LuaTeX names, and material that only LuaTeX has.
 #[test]
 fn boxes_and_text() {
     if !installed() {
@@ -269,9 +235,6 @@ fn boxes_and_text() {
     );
 }
 
-/// LuaTeX kerns and ligates when a list is packed, so whatever puts no node there leaves the word whole, a boundary
-/// stops its ligatures alone, and a kern goes over `\-`. Fault pinned: `\clearmarks` and a boundary behind a command
-/// cut the word off, and `\explicitdiscretionary` made the width unknown.
 #[test]
 fn a_word_goes_on_over_what_is_no_node() {
     if !installed() {
@@ -283,7 +246,6 @@ fn a_word_goes_on_over_what_is_no_node() {
     sizes(Engine::LuaTeX, &cases);
 }
 
-/// LuaTeX sets a math character in text without an error, in its family's font. Fault pinned: "Missing $ inserted".
 #[test]
 fn a_math_character_in_text_is_a_character() {
     if !installed() {
@@ -293,8 +255,6 @@ fn a_math_character_in_text_is_a_character() {
     reads(&[(r"\mathchardef\zq=65 \setbox0\vbox{\zq\xdef\r{\ifhmode H\else M\fi}}", r"\r", "H")]);
 }
 
-/// The characters of math by name build what the characters build, and `\Uleft` with no
-/// keyword is `\left`.
 #[test]
 fn math_by_name() {
     if !installed() {
@@ -311,12 +271,6 @@ fn math_by_name() {
     );
 }
 
-/// `tex.extraprimitives` names the primitives of the sets asked for, and ConTeXt's first Lua chunk (syst-ini.mkiv) asks
-/// for `core`, `tex`, `etex` and `luatex`, enables them under two prefixes, replaces `tex.enableprimitives` and calls
-/// `tex.permitmathobsolete`, all of which luatex 1.24 has (`hbox`, `directlua` and `protected` are in the set). Pins:
-/// the call and `tex.permitmathobsolete` were unknown, so that chunk, and every `\ctxlua` after it, ran as unknown output.
-/// `luatex -ini`: 65 names in `etex`, none in `omega`. A primitive is enabled where the name means nothing, so a
-/// `\let` name keeps its meaning, and a name that starts with the prefix gets no second one.
 #[test]
 fn the_primitives_of_the_sets_are_named() {
     if !installed() {
@@ -347,7 +301,6 @@ fn the_primitives_of_the_sets_are_named() {
     ]);
 }
 
-/// The group level behind each start of a formula, which a "Missing { inserted" raises. `\L` keeps it in `\l`.
 fn levels(engine: Engine, cases: &[(&str, &str)]) {
     for (formula, want) in cases {
         let source = format!(r"\def\L{{\xdef\l{{\the\currentgrouplevel}}}}\setbox7\hbox{{{formula}\L");
@@ -356,8 +309,6 @@ fn levels(engine: Engine, cases: &[(&str, &str)]) {
     }
 }
 
-/// `\Uroot` reads a degree, then a radicand, each a character or a group, "Missing {" where there is none. Fault pinned:
-/// the radicand was never asked for.
 #[test]
 fn a_root_reads_its_degree_and_its_radicand() {
     levels(
@@ -375,8 +326,6 @@ fn a_root_reads_its_degree_and_its_radicand() {
     );
 }
 
-/// `\Umathaccent` and XeTeX's radicals take an operand as `\mathaccent` and `\radical` do. Fault pinned: none was asked
-/// for, so no `{` was put in.
 #[test]
 fn a_unicode_accent_or_radical_takes_an_operand() {
     let accent = [(r"$\Umathaccent 0 0 1 ", "3"), (r"$\Umathaccent 0 0 1 a", "2")];
@@ -385,21 +334,17 @@ fn a_unicode_accent_or_radical_takes_an_operand() {
     levels(Engine::XeTeX, &[(r"$\XeTeXradical 0 1 ", "3"), (r"$\Uradical 0 1 ", "3"), (r"$\Uradical 0 1 a", "2")]);
 }
 
-/// `\Ustartmath` in a formula is an error, and ends the formula as a stop does. Fault pinned: the formula went on.
 #[test]
 fn a_formula_started_in_a_formula_ends_it() {
     levels(Engine::LuaTeX, &[(r"$\Ustartmath", "1"), (r"\Ustartmath\Ustartmath", "1")]);
 }
 
-/// The second fraction of a list ("Ambiguous") drops two tokens for its delimiters: here a `}` and a `{`. Fault pinned:
-/// it read three delimiters, each with an error.
 #[test]
 fn an_ambiguous_fraction_drops_two_tokens() {
     levels(Engine::LuaTeX, &[(r"${A\over B\Uskewedwithdelims..", "3"), (r"${A\over B\Uskewedwithdelims\relax}{", "3")]);
 }
 
-/// LuaTeX keeps one delimiter code, whichever primitive wrote it, family and character masked (textcodes.c). Fault
-/// pinned: `\delcode` read 0 behind `\Udelcode`, and `\Udelcodenum` stored a TeX82 code.
+/// LuaTeX keeps one delimiter code, whichever primitive wrote it, family and character masked (textcodes.c).
 #[test]
 fn delimiter_codes_read_back_packed() {
     reads(&[
@@ -413,8 +358,6 @@ fn delimiter_codes_read_back_packed() {
     ]);
 }
 
-/// `\pdfvariable` sets and reads the variable its name says, and leaves a name of none in the input. Fault pinned: any
-/// letters were taken for a name, and no value was kept.
 #[test]
 fn a_pdf_variable_keeps_its_value() {
     let level = r"\pdfvariable compresslevel";
@@ -429,13 +372,11 @@ fn a_pdf_variable_keeps_its_value() {
     ]);
 }
 
-/// `\primitive` before a name of no primitive leaves it ("Missing primitive name"). Fault pinned: the name was gone.
 #[test]
 fn a_name_of_no_primitive_stays() {
     reads(&[(r"\def\zq{M}", r"[\primitive\zq][\primitive a]", "[M][a]")]);
 }
 
-/// `\csname\endcsname` names nothing for `\lastnamedcs`. Fault pinned: it gave `\csname\endcsname` itself.
 #[test]
 fn no_name_leaves_no_last_named_command() {
     let set = r"\expandafter\let\expandafter\x\csname ab\endcsname";
@@ -445,14 +386,11 @@ fn no_name_leaves_no_last_named_command() {
     ]);
 }
 
-/// `\localbrokenpenalty` puts a node into the line, past which no kern goes: `AV` is not kerned.
 #[test]
 fn a_local_penalty_parts_a_kerned_pair() {
     reads(&[(r"\setbox0\hbox{A\localbrokenpenalty=1 V}", r"\the\wd0", "15.00003pt")]);
 }
 
-/// A `\par` in a `\mathchoice` list closes each list left ("Missing } inserted"), then the formula and its box (tex.web
-/// §§ 1047, 1064, 1174). Fault pinned: the second list stayed open.
 #[test]
 fn a_paragraph_end_closes_every_list_of_a_choice() {
     levels(
@@ -466,8 +404,6 @@ fn a_paragraph_end_closes_every_list_of_a_choice() {
     );
 }
 
-/// `\unless` before `\ifcondition` makes it a true test of its own: `\fi` closes one conditional, the other stays.
-/// Fault pinned: both arms were read.
 #[test]
 fn unless_makes_ifcondition_a_test() {
     let test = r"\unless\ifcondition";
@@ -477,7 +413,6 @@ fn unless_makes_ifcondition_a_test() {
     ]);
 }
 
-/// A Lua chunk that does not parse runs nothing, and LuaTeX goes on. Fault pinned: what it might have done was unknown.
 #[test]
 fn a_chunk_lua_cannot_parse_does_nothing() {
     reads(&[(
@@ -487,7 +422,7 @@ fn a_chunk_lua_cannot_parse_does_nothing() {
     )]);
 }
 
-/// What `\unskip` and `\unkern` uncover is the character it was (etex.ch `\lastnodetype`: 0, a ligature 7).
+/// etex.ch `\lastnodetype`: a character is 0, a ligature 7.
 #[test]
 fn a_character_uncovered_is_known() {
     let shown = r"\xdef\l{\the\lastnodetype}}";
@@ -499,7 +434,6 @@ fn a_character_uncovered_is_known() {
     }
 }
 
-/// `\boxmaxdepth` set in a box is the one it is packed with (tex.web § 1086). Fault pinned: such a box's size was unknown.
 #[test]
 fn a_box_is_packed_with_its_own_boxmaxdepth() {
     let boxes = [
@@ -513,15 +447,12 @@ fn a_box_is_packed_with_its_own_boxmaxdepth() {
     }
 }
 
-/// In LuaTeX the end of a `v` part is a command no token's category equals: `\ifcat\relax` is false there.
 #[test]
 fn a_template_that_ends_in_a_test_is_no_relax() {
     let row = r"\setbox7\vbox{\halign{#\ifcat\relax\cr A\cr}\xdef\l{T}\else\xdef\l{F}\fi";
     assert_eq!(crate::support::body(&crate::umath::run(Engine::LuaTeX, row), "l"), "F");
 }
 
-/// `\pdfvariable ⟨name⟩` expands to a token that is the parameter: an `\edef` keeps it, `\noexpand` stops it. Fault
-/// pinned: it ran as a command, so the text held `\pdfvariable` and the letters.
 #[test]
 fn a_pdf_variable_expands_to_its_parameter() {
     let read = r"\the\pdfvariable compresslevel";
@@ -534,8 +465,6 @@ fn a_pdf_variable_expands_to_its_parameter() {
     ]);
 }
 
-/// `\gtoksapp` and `\gtokspre` grow a list where it stands if the group itself set it and no other register shares it:
-/// the group's end undoes that. Fault pinned: they always wrote globally.
 #[test]
 fn a_global_append_grows_the_groups_own_list_in_place() {
     let group = |text: &str| format!(r"\toks8={{c}}\begingroup{text}\endgroup");
@@ -552,8 +481,6 @@ fn a_global_append_grows_the_groups_own_list_in_place() {
     }
 }
 
-/// `\scantextokens` reads its text as it goes: a category it sets holds for its rest, and line 1 is its first. Its end
-/// ends no argument and reads no `\everyeof`. Fault pinned: the whole text was made tokens first.
 #[test]
 fn scantextokens_reads_its_text_line_by_line() {
     reads(&[
@@ -564,8 +491,6 @@ fn scantextokens_reads_its_text_line_by_line() {
     ]);
 }
 
-/// tex.web §§ 891, 960: once a paragraph needed its second pass, `\patterns` is too late and skips its text. Fault
-/// pinned: the patterns were taken still.
 #[test]
 fn patterns_are_too_late_after_a_second_pass() {
     let run = |before: &str| {
@@ -578,13 +503,11 @@ fn patterns_are_too_late_after_a_second_pass() {
     assert!(run(r"\setbox1\vbox{\parshape=2 1pt 2pt 3pt 4pt \nullfont 2 ]\par}"));
 }
 
-/// `\special` takes the keyword `shipout` before its text. Fault pinned: the keyword and the text were typeset.
 #[test]
 fn a_special_takes_the_keyword_shipout() {
     reads(&[(r"\font\zf=cmr10 \setbox1\hbox{\zf\special shipout{abc}}", r"\the\wd1", "0.0pt")]);
 }
 
-/// LuaTeX 1.22 reads `old⟨number⟩` and typesets any other text, 1.24 ends the run.
 #[test]
 fn mathoption_ends_the_run_only_where_the_installed_luatex_does() {
     let engine = satex::project::config::Engine::LuaTeX;

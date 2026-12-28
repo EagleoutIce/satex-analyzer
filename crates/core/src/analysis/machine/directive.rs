@@ -1,5 +1,5 @@
-//! Directives in document comments (`%\satex@assert{…}`, `@assume`, `@configure`, `@scratch`) that TeX skips.
-//! The run checks or assumes a condition, or changes a setting, where it reads them (doc/src/wiki/lints.md.in, "Assertions").
+//! Directives in document comments (`%\satex@assert{…}`, `@assume`, `@configure`, `@scratch`), run
+//! where TeX would skip them (doc/src/wiki/lints.md.in, "Assertions").
 
 use super::*;
 use crate::analysis::facts::Code;
@@ -9,10 +9,8 @@ use crate::engine::tex::Directive;
 use crate::engine::value::{Num, Value};
 use std::borrow::Cow;
 
-/// Why a condition in an argument or a definition is not judged ([`Directive::stored`]).
 const STORED: &str = "which TeX reads before the code ahead of it has run";
-/// The directives: name, argument as a usage line, what it does. Hover,
-/// completion, the docs and the messages below read this table.
+/// Hover, completion, the docs and the messages read this table.
 pub const DIRECTIVES: [(&str, &str, &str); 4] = [
     ("assert", "{⟨condition⟩}", "Checks a condition on every path that reaches it."),
     ("assume", "{⟨condition⟩}", "Drops the paths where a condition fails."),
@@ -24,8 +22,6 @@ pub const DIRECTIVES: [(&str, &str, &str); 4] = [
     ),
 ];
 
-/// The forms an argument is written in, each with its grammar
-/// ([`clauses`], [`comparison`], [`has_unit`], [`Machine::operand`]).
 pub const FORMS: [(&str, &str); 5] = [
     ("condition", "⟨test⟩s joined by `or` and `and`, `and` binding tighter, each maybe after `not`"),
     ("test", "⟨operand⟩ ⟨relation⟩ ⟨operand⟩, or a TeX conditional such as `\\ifdefined\\x`"),
@@ -37,8 +33,7 @@ pub const FORMS: [(&str, &str); 5] = [
     ("value", "what the setting takes, as in `satex.yaml`"),
 ];
 
-/// The relations of a comparison: what is written, the one `\ifnum` reads,
-/// whether its answer is negated (`<=` is not `>`), and what it tests.
+/// `<=` is read as the negation of `>`.
 pub const RELATIONS: [(&str, char, bool, &str); 7] = [
     ("<", '<', false, "less than"),
     ("=", '=', false, "equal to"),
@@ -49,12 +44,10 @@ pub const RELATIONS: [(&str, char, bool, &str); 7] = [
     ("==", '=', false, "equal to"),
 ];
 
-/// `\satex@⟨name⟩` with its argument, as hover and messages show it.
 pub fn usage(name: &str) -> Option<String> {
     DIRECTIVES.iter().find(|(n, ..)| *n == name).map(|(n, arg, _)| format!("\\satex@{n}{arg}"))
 }
 
-/// The grammar of each form in `usage`, one line each: `⟨form⟩` and what it is.
 pub fn grammar(usage: &str) -> Vec<(String, String)> {
     let relations = || RELATIONS.iter().map(|(r, ..)| format!("`{r}`")).collect::<Vec<_>>().join(" ");
     let mut out: Vec<(String, String)> = Vec::new();
@@ -77,27 +70,21 @@ pub fn grammar(usage: &str) -> Vec<(String, String)> {
     out
 }
 
-/// An operand of a comparison: its source text and its tokens.
 type Operand = (String, Vec<Token>);
 
-/// One test of a condition: its answer on this path, and what an assumption
-/// learns of the register it read.
 struct Atom {
     holds: Option<bool>,
     narrow: Option<(Sym, Option<Value>, Option<Value>)>,
-    /// The operands of a comparison, for the witness.
     operands: Option<([Operand; 2], bool)>,
 }
 
 impl Machine<'_> {
-    /// Runs the directives the reader passed before `token`, which is put back and read after them.
     pub(super) fn run_directives(&mut self, token: Token) -> bool {
         self.restore_settings();
-        // A lookahead may have read past the comment, but the directive still runs before the next token.
-        // Check read-only first: a mutable borrow of a shared frame copies it.
+        // A lookahead may have read past the comment, but the directive still runs before the next
+        // token. Checked read-only first, since a mutable borrow of a shared frame copies it.
         let none = |f: &Frame| matches!(f, Frame::File { mouth, .. } if mouth.directives.is_empty());
         let top_file = || self.input.iter().rev().find(|f| matches!(f, Frame::File { .. }));
-        // Asked per step: while no directive was ever made, the walk down the stack finds none.
         if !crate::engine::tex::directives_seen() {
             crate::invariant!(top_file().is_none_or(none), "a directive made past Directive::new");
             return false;
@@ -117,7 +104,6 @@ impl Machine<'_> {
         true
     }
 
-    /// A file ended with directives not yet run: hand them to the enclosing file, or run them at the end of the main file.
     pub(super) fn pass_directives_on(&mut self, mouth: &mut Mouth) {
         if mouth.directives.is_empty() {
             return;
@@ -131,7 +117,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The innermost file being read.
     fn file_mouth(&mut self) -> Option<&mut Mouth> {
         self.input.iter_mut().rev().find_map(|f| match f {
             Frame::File { mouth, .. } => Some(Rc::make_mut(mouth)),
@@ -139,7 +124,6 @@ impl Machine<'_> {
         })
     }
 
-    /// Whether the directives read last stand in tokens TeX only stores: an argument, a definition's text.
     pub(super) fn place_directives(&mut self, stored: bool) {
         let Some(Frame::File { mouth, .. }) = self.input.last_mut() else { return };
         if mouth.directives.iter().any(|d| d.stored.is_none()) {
@@ -147,7 +131,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Directives in text a false conditional skips. They are reported as skipped, not run.
     pub(super) fn skip_directives(&mut self) {
         let Some(Frame::File { mouth, .. }) = self.input.last_mut() else { return };
         if mouth.directives.is_empty() {
@@ -161,7 +144,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Restores the settings of each group that a `%\satex@configure` changed and that has ended.
     pub(super) fn restore_settings(&mut self) {
         while let Some((depth, ..)) = self.settings_scopes.last()
             && self.env.depth() < *depth
@@ -197,11 +179,10 @@ impl Machine<'_> {
         }
     }
 
-    /// `%\satex@assert{cond}`: whether `cond` holds on this path.
     fn assert(&mut self, d: &Directive, text: &str) {
         let span = d.span;
         let Some(atoms) = self.condition(span, text) else { return };
-        // A named assumption may have left out what TeX does: decided under it, it is not proved.
+        // Decided under a named assumption, it is not proved.
         let assumed = self.assumptions();
         let (code, message) = match combine(&atoms) {
             _ if d.stored == Some(true) => {
@@ -222,8 +203,6 @@ impl Machine<'_> {
         self.diagnose_as(Severity::Info, code, span, message);
     }
 
-    /// `%\satex@assume{cond}`: paths where `cond` fails are dropped, and a
-    /// conjunction of comparisons narrows the registers they read.
     fn assume(&mut self, d: &Directive, text: &str) {
         let span = d.span;
         let Some(atoms) = self.condition(span, text) else { return };
@@ -254,8 +233,6 @@ impl Machine<'_> {
         self.diagnose(Code::Assumed, span, format!("`{text}` assumed: {note}"));
     }
 
-    /// `%\satex@configure{key=value, …}`: settings changed until the
-    /// current group ends.
     fn configure(&mut self, span: Span, text: &str) {
         let mut cfg = self.cfg.clone().into_owned();
         for setting in top_level_split(text, ',').into_iter().filter(|s| !s.trim().is_empty()) {
@@ -286,7 +263,6 @@ impl Machine<'_> {
                 );
                 return self.diagnose(Code::DirectiveInvalid, span, message);
             }
-            // what the run itself never reads (a rule, a report) is no setting of a stretch of text
             let all = |c: &Config| serde_json::to_string(c).unwrap_or_default();
             let run =
                 |c: &Config| (all(&c.interpretation(&|p| p.clone(), Default::default())), c.limits.clone(), c.clock);
@@ -301,11 +277,9 @@ impl Machine<'_> {
             self.settings_scopes.push((depth, self.cfg.clone(), self.limits.clone()));
         }
         // The current limits may already be lowered ([`Machine::degrade`]).
-        // Replace them only when the directive changed a limit.
         if cfg.limits != self.cfg.limits {
             self.limits = cfg.limits.clone();
         }
-        // `\year` and friends read the clock from now on. `clock=unknown` makes them any date.
         let clock = cfg.clock != self.cfg.clock;
         self.cfg = Cow::Owned(cfg);
         if clock {
@@ -314,7 +288,6 @@ impl Machine<'_> {
         }
     }
 
-    /// `text` as an `or` of `and`s of tests, each run on this path.
     #[allow(clippy::type_complexity)]
     fn condition(&mut self, span: Span, text: &str) -> Option<Vec<Vec<(bool, Atom)>>> {
         let mut out = Vec::new();
@@ -341,8 +314,6 @@ impl Machine<'_> {
         Some(out)
     }
 
-    /// One test: `a rel b` for ⟨number⟩s, or ⟨dimen⟩s when one is written
-    /// with a unit, or a TeX conditional such as `\ifdefined\x`.
     fn atom(&mut self, span: Span, text: &str) -> Result<Atom, String> {
         if let Some((lhs, relation, negate, rhs)) = comparison(text) {
             if lhs.trim().is_empty() || rhs.trim().is_empty() {
@@ -371,8 +342,7 @@ impl Machine<'_> {
         Ok(Atom { holds, narrow: None, operands: None })
     }
 
-    /// An operand's tokens. `\the<counter>` is the counter's value: how the
-    /// counter is printed (`\pagenumbering{roman}`) does not change it.
+    /// `\the<counter>` is the counter's value, however the counter is printed.
     fn operand(&mut self, text: &str, span: Span) -> Vec<Token> {
         let text = text.trim();
         if let Some(counter) = text.strip_prefix("\\the").filter(|c| !c.is_empty()) {
@@ -384,7 +354,6 @@ impl Machine<'_> {
         self.directive_tokens(text, span)
     }
 
-    /// `text` read as TeX under the current category codes, `@` a letter.
     fn directive_tokens(&mut self, text: &str, span: Span) -> Vec<Token> {
         let mut cats = self.catcodes.clone();
         cats.set('@', Catcode::Letter);
@@ -392,10 +361,7 @@ impl Machine<'_> {
         std::iter::from_fn(|| mouth.next(&cats, &mut self.out.interner)).map(|t| Token::new(t.tok, span)).collect()
     }
 
-    /// The conditional `cond` on `toks`, which must read them all and nothing behind them: its
-    /// answer and what an undecided one learns. Never forks.
     fn test(&mut self, cond: Cond, by: Sym, mut toks: Vec<Token>) -> Result<(Option<bool>, Option<Narrowing>), String> {
-        // no number, name or box holds it, so a complete test leaves it
         let end = Token::new(Tok::Cs(self.intern("relax")), Span::default());
         toks.push(end);
         let (result, mut rest) = self.isolated(toks, |m| {
@@ -417,7 +383,6 @@ impl Machine<'_> {
         }
     }
 
-    /// `f` reading `toks` and nothing else, and what it left of them.
     fn isolated<T>(&mut self, toks: Vec<Token>, f: impl FnOnce(&mut Self) -> T) -> (T, Vec<Token>) {
         self.input.push(Frame::Boundary);
         let base = self.input.len();
@@ -431,7 +396,6 @@ impl Machine<'_> {
         (result, rest)
     }
 
-    /// The named assumptions this path took (`forced-page-breaks`, ...), as `` `code` ``.
     fn assumptions(&self) -> Vec<String> {
         let mut codes: Vec<String> = (self.out.facts.diagnostics.iter())
             .filter(|d| d.severity == Severity::Assumption)
@@ -442,14 +406,10 @@ impl Machine<'_> {
         codes
     }
 
-    /// Whether this path is exact (approximated nothing). A failure on an exact
-    /// path happens in a real run of the document.
     fn exact_path(&mut self) -> bool {
         !self.approximated && !self.after_cut() && !self.took_unknown_arm()
     }
 
-    /// What the operands of each comparison are on this path, and the
-    /// choices it made.
     fn witness(&mut self, atoms: &[Vec<(bool, Atom)>]) -> String {
         let mut parts = Vec::new();
         for (_, atom) in atoms.iter().flatten() {
@@ -471,7 +431,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The value an operand scans to, as an interval when not known.
     fn value_text(&mut self, toks: Vec<Token>, dimen: bool) -> String {
         let (value, _) = self.isolated(toks, |m| {
             m.abs = None;
@@ -490,7 +449,6 @@ impl Machine<'_> {
     }
 }
 
-/// `assert{…}` as `("assert", "…")`: the letters, then a braced argument.
 fn split_directive(text: &str) -> Option<(&str, &str)> {
     let kind_end = text.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(text.len());
     let (kind, rest) = text.split_at(kind_end);
@@ -509,7 +467,6 @@ fn split_directive(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// `text` split at `sep` outside braces and brackets.
 fn top_level_split(text: &str, sep: char) -> Vec<&str> {
     let mut out = Vec::new();
     let (mut depth, mut start, mut escaped) = (0usize, 0, false);
@@ -530,12 +487,9 @@ fn top_level_split(text: &str, sep: char) -> Vec<&str> {
     out
 }
 
-/// `a or b and not c` as `[[a], [b, ¬c]]`: the words `or`, `and` and
-/// `not` outside braces join tests, `and` binding tighter. Each stands before a test.
 #[allow(clippy::type_complexity)]
 fn clauses(text: &str) -> Result<Vec<Vec<(bool, &str)>>, String> {
     let mut out: Vec<Vec<(bool, &str)>> = vec![Vec::new()];
-    // The test being read: whether it is negated, and where it starts and ends.
     let (mut negate, mut test) = (false, None::<(usize, usize)>);
     let mut at = 0;
     for word in top_level_split(text, ' ') {
@@ -557,7 +511,6 @@ fn clauses(text: &str) -> Result<Vec<Vec<(bool, &str)>>, String> {
     Ok(out)
 }
 
-/// Whether `arg` is what `%\satex@scratch` takes: `end`, or `begin ⟨file⟩:⟨from⟩-⟨to⟩`.
 fn scratch_lines(arg: &str) -> bool {
     let number = |n: &str| n.trim().parse::<u32>().is_ok();
     let lines = |of: &str| {
@@ -568,8 +521,6 @@ fn scratch_lines(arg: &str) -> bool {
     arg.trim() == "end" || arg.trim().strip_prefix("begin ").and_then(lines).unwrap_or(false)
 }
 
-/// `a rel b` outside braces and control sequence names: the operands, and
-/// the relation's `\ifnum` relation and negation ([`RELATIONS`]).
 fn comparison(text: &str) -> Option<(&str, char, bool, &str)> {
     let bytes = text.as_bytes();
     let (mut depth, mut i) = (0usize, 0);
@@ -583,7 +534,6 @@ fn comparison(text: &str) -> Option<(&str, char, bool, &str)> {
             b'{' => depth += 1,
             b'}' => depth = depth.saturating_sub(1),
             b'<' | b'>' | b'=' | b'!' if depth == 0 => {
-                // the longest relation written here; a lone `!` is none
                 let (r, relation, negate, _) =
                     RELATIONS.iter().filter(|(r, ..)| text[i..].starts_with(r)).max_by_key(|(r, ..)| r.len())?;
                 return Some((&text[..i], *relation, *negate, &text[i + r.len()..]));
@@ -595,8 +545,7 @@ fn comparison(text: &str) -> Option<(&str, char, bool, &str)> {
     None
 }
 
-/// Whether an operand is written with a unit: letters outside braces and
-/// control sequence names (`10pt`, `2\baselineskip` is a coerced register).
+/// `2\baselineskip` counts, as a coerced register.
 fn has_unit(text: &str) -> bool {
     let mut chars = text.chars().peekable();
     let mut depth = 0usize;
@@ -612,7 +561,6 @@ fn has_unit(text: &str) -> bool {
     false
 }
 
-/// Three-valued `or` of `and`s.
 fn combine(clauses: &[Vec<(bool, Atom)>]) -> Option<bool> {
     let mut any_open = false;
     for clause in clauses {
@@ -663,7 +611,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A `% satex:` directive typed half or wrong is reported, never the end of the run.
     #[test]
     fn no_directive_is_too_broken() {
         const OWN: [&str; 20] = [

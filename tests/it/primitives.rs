@@ -1,8 +1,4 @@
 //! Every engine primitive must be known for `\ifx`.
-//! Which engine has which name was probed against the TeX Live 2026 binaries
-//! (see `engine_catalogs_match_the_installed_engines` in `tests/it/engine.rs`),
-//! and the tables are checked against the TeX Live 2023 measurements in
-//! `doc/primitive-facts/*.tsv` (doc/primitive-facts.md).
 
 use satex::fixed::HashMap;
 
@@ -223,10 +219,9 @@ fn etex_extensions_are_known_by_every_engine_but_tex() {
 
 #[test]
 fn pdftex_parameters_and_kerning_codes_are_pdftex_only() {
-    // Probed against TeX Live 2026: plain `tex` has none of these, XeTeX and
-    // LuaTeX have only the protrusion and margin-kerning ones, and `\efcode`,
-    // `\letterspacefont` and `\tagcode` reach LuaTeX but not XeTeX
-    // (pdftex manual, "Primitives"; LuaTeX manual, "Changes from pdfTeX").
+    // Probed against TeX Live 2026: plain `tex` has none of these, XeTeX and LuaTeX have only the protrusion and
+    // margin-kerning ones, and `\efcode`, `\letterspacefont` and `\tagcode` reach LuaTeX but not XeTeX (pdftex manual,
+    // "Primitives". LuaTeX manual, "Changes from pdfTeX").
     for name in [
         "pdfpxdimen",
         "pdfdestmargin",
@@ -413,8 +408,8 @@ fn xetex_primitives_are_known_only_by_xetex() {
         "XeTeXupwardsmode",
         "XeTeXprotrudechars",
         "XeTeXcharglyph",
-        // XeTeX offers pdfTeX's string and file utilities without the prefix;
-        // pdfTeX itself only has the `\pdf…` spellings.
+        // XeTeX offers pdfTeX's string and file utilities without the prefix. pdfTeX itself only has the `\pdf…`
+        // spellings.
         "creationdate",
         "elapsedtime",
         "resettimer",
@@ -566,8 +561,6 @@ fn luatex_primitives_are_known_only_by_luatex() {
 
 #[test]
 fn directlua_reads_its_body_as_lua() {
-    // `\directlua{…}` must consume the general text, or its braces are read
-    // as a TeX group and the Lua inside is executed as TeX.
     let (it, table) = table(Engine::LuaTeX);
     assert_eq!(
         meaning(&it, &table, "directlua"),
@@ -582,9 +575,7 @@ fn directlua_reads_its_body_as_lua() {
 
 #[test]
 fn per_engine_counts_meet_the_documented_floor() {
-    // Only the engine's own primitives count; formats define the rest in their code. tex.web has 322
-    // (plus the frozen ones), e-TeX 60-odd, and pdfTeX, XeTeX and LuaTeX theirs: at least what
-    // doc/primitive-facts/*.tsv counts.
+    // Only the engine's own primitives count, at least as many as doc/primitive-facts/*.tsv lists.
     let floors = [(Engine::Tex, 322), (Engine::PdfTeX, 545), (Engine::XeTeX, 498), (Engine::LuaTeX, 722)];
     for (engine, floor) in floors {
         let (_, table) = table(engine);
@@ -593,10 +584,6 @@ fn per_engine_counts_meet_the_documented_floor() {
     }
 }
 
-// The tables against the measured engines (doc/primitive-facts.md).
-
-/// The measurement each satex engine is compared to: `pdflatex` runs pdfTeX
-/// with eTeX, which is `etex.tsv`.
 fn facts_file(engine: Engine) -> &'static str {
     match engine {
         Engine::Tex => "tex",
@@ -608,7 +595,6 @@ fn facts_file(engine: Engine) -> &'static str {
     }
 }
 
-/// One row of a facts file.
 struct Fact {
     name: String,
     command: String,
@@ -633,9 +619,7 @@ fn facts(engine: Engine) -> Vec<Fact> {
         .collect()
 }
 
-/// Names satex registers that the TeX Live 2023 engines lack: TeX Live 2025
-/// added them, and satex targets the newer engines. pdfTeX's grid snapping and fake space font the
-/// Debian build measured lacks, and TeX Live 2025 and 2026 have.
+/// TeX Live 2025 added these, which the TeX Live 2023 measurements lack.
 fn newer_than_the_facts(engine: Engine) -> &'static [&'static str] {
     match engine {
         Engine::Tex => &[],
@@ -696,12 +680,7 @@ fn parameter_kinds_match_the_measured_value_classes() {
                 Primitive::GlueParameter { mu: true } => "muglue",
                 Primitive::TokensParameter => "toks",
                 _ => {
-                    // The engine stores it in its parameter table, so satex
-                    // has to as well: `\catcodetable` alone is a Lua op that
-                    // reads back as the number of the table in force.  Only
-                    // LuaTeX's commands are its own; the other files borrow
-                    // them, and `\setlanguage` is no parameter outside LuaTeX
-                    // ("You can't use `\setlanguage' after \the").
+                    // `\catcodetable` alone is a Lua op that reads back as the number of the table in force.
                     let assigned = engine == Engine::LuaTeX
                         && matches!(
                             fact.command.as_str(),
@@ -744,9 +723,7 @@ fn parameters_start_where_the_measured_engines_start_them() {
                 || satex::engine::builtins::owned(&fact.name).is_some()
                 // An older installed engine has no such parameter: a run knows none.
                 || !satex::engine::builtins::primitive_names(engine).contains_key(&fact.name)
-                // The clock and the interaction the probe ran in.
                 || matches!(fact.name.as_str(), "year" | "month" | "day" | "time" | "interactionmode")
-                // The output plugin sets them, as the run's driver does.
                 || matches!(fact.name.as_str(), "pdfoutput" | "outputmode")
                 // Fixed at 1 in the LuaTeX satex targets, writable and 0 in
                 // LuaTeX 1.17.
@@ -778,10 +755,6 @@ fn parameters_start_where_the_measured_engines_start_them() {
     }
 }
 
-/// TeX opens the job's log before it reads the first line (tex.web § 534), so the log exists for `\IfFileExists`,
-/// `\pdffilesize` and `\pdffilemoddate`, its text unknown. Bug: satex had no such file. TeX Live 2022's pdfmanagement
-/// takes its XMP date from `\file_get_timestamp:nN {\jobname.log}`, got `\q_no_value`, and purified that quark, which
-/// expands to itself: 500M steps at `\end{document}` of a `\DocumentMetadata` document.
 #[test]
 fn the_jobs_log_exists_while_the_job_runs() {
     if !crate::support::installed() {
@@ -796,9 +769,6 @@ fn the_jobs_log_exists_while_the_job_runs() {
     assert!(crate::support::defined(&analysis, "sized"), "the log has no size");
 }
 
-/// `\openin` of a file the run surely wrote, its text unknown (the job's log), opens it: `\ifeof` right after it is
-/// false (tex.web § 1275), whatever the file holds. Bug: satex left such a stream unknown, so TeX Live 2022's
-/// `\IfFileExists` (through `\openin` and `\ifeof`) could not tell that `\jobname.log` exists.
 #[test]
 fn openin_of_the_jobs_log_is_not_at_its_end() {
     let analysis = crate::support::analyze_plain("\\openin1=\\jobname.log \\ifeof1 \\else\\def\\haslog{}\\fi\n");

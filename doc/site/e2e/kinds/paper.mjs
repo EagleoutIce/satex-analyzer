@@ -1,7 +1,3 @@
-// Page colours and the echo under overlays, per View > Pages mode and site theme: type into a tinted word (origins
-// on) and check from screenshots that the echo's row shows the page's paper with its tint (no white box), the typed
-// ink reads on it, the caret and the tint line read on the paper. Pages: one plain, one with \\pagecolor.
-// Scenario fields: `theme` ('light' | 'dark'), `modes` (the Pages modes, default all five).
 import { inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
 import { sleep } from '../lib.mjs';
@@ -18,7 +14,6 @@ Some \\textcolor{red}{red words here} and \\colorbox{yellow}{boxed words} close 
 On this coloured page \\greet{Walter wanders} along with a few more words.
 \\end{document}
 `;
-/** A PNG (8-bit RGB or RGBA, not interlaced) as {w, h, at(x, y) -> [r, g, b]}. */
 function png(file) {
   const b = readFileSync(file), w = b.readUInt32BE(16), h = b.readUInt32BE(20), ch = b[25] === 6 ? 4 : 3, idat = [];
   for (let o = 8; o < b.length;) { const n = b.readUInt32BE(o), t = b.toString('latin1', o + 4, o + 8); if (t === 'IDAT') idat.push(b.subarray(o + 8, o + 8 + n)); o += 12 + n; }
@@ -33,8 +28,6 @@ function png(file) {
   }
   return { w, h, at: (x, y) => { const o = Math.round(y) * st + Math.round(x) * ch; return [px[o], px[o + 1], px[o + 2]]; } };
 }
-/** Colours in a client rect: dominant (binned by 8, mean) and the one farthest from it with real presence, the
- * overlays' own colours (`skip`: a tint's line, the caret) aside. */
 function colours(img, [l, t, w, h], skip = []) {
   const bins = new Map();
   for (let y = Math.ceil(t); y < t + h; y++) for (let x = Math.ceil(l); x < l + w; x++) {
@@ -127,12 +120,9 @@ export async function paper(p, sc) {
       // the typed ink: the tints' lines and the caret over the echo are no ink (their contrast is checked below)
       const overlays = [...st.lines, st.caretBg].map(rgbOf).filter(Boolean), ca = colours(A, inner, overlays), cb = colours(B, inner);
       res.echoPaper = fmt(ca.dom); res.pagePaper = fmt(cb.dom);
-      // no white box: the echo's background is the paper (with its tint) the row showed before
       if (dist(ca.dom, cb.dom) > 18) res.fails.push(`echo paper ${fmt(ca.dom)} differs from the row's before ${fmt(cb.dom)}`);
-      // the paper a step outside the row, above it
       const above = colours(A, toClip([ce[0], ce[1] - 8 * w[4], ce[2], 4 * w[4]]));
       res.paper = fmt(above.dom);
-      // typed ink reads on its paper
       res.ink = fmt(ca.far); res.inkContrast = +contrast(ca.far, ca.dom).toFixed(2);
       if (res.inkContrast < 3) res.fails.push(`echo ink contrast ${res.inkContrast}`);
       const caretC = rgbOf(st.caretBg);
@@ -141,7 +131,6 @@ export async function paper(p, sc) {
       const line = rgbOf(st.tintLine);
       res.tintLineContrast = line ? +contrast(line, above.dom).toFixed(2) : null;
       if (line && res.tintLineContrast < 1.8) res.fails.push(`tint line contrast ${res.tintLineContrast}`);
-      // the tint went with the typed text: a relaid tint reaches the caret
       if (t === 'loool' || t === 'Walter') {
         const reach = st.tint.some(([l, , wd]) => st.caret && l <= st.caret[0] && l + wd >= st.caret[0] - 2);
         if (!reach) res.fails.push(`no relaid tint reaches the caret (tints ${J(st.tint.map((r) => r.map(Math.round)))}, caret ${J(st.caret?.map(Math.round))})`);

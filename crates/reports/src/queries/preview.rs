@@ -9,20 +9,15 @@ use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{Meaning, Sym};
 use crate::util::ends::Ends as _;
 
-/// The pgf parameter a key's code sets.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Stroke {
     Width,
     Dash,
     Arrows,
     Pattern,
-    /// A color: the key's value names one.
     Color,
-    /// A node: the key's value names one (`right of=a`).
     Node,
-    /// A node after `of` (positioning's `right=of a`).
     NodeOf,
-    /// A node shape, drawn by TeX as a sample node.
     Shape,
 }
 
@@ -37,42 +32,28 @@ impl Stroke {
         ("pgfsetfillcolor", Stroke::Color),
         ("pgfutil@colorlet", Stroke::Color),
         ("pgfutil@doifcolorelse", Stroke::Color),
-        // the color a node's text takes (tikz.code.tex `text`)
         ("tikz@textcolor", Stroke::Color),
-        // tikz's `right of` and the like, and positioning's `right=of`
         ("tikz@of", Stroke::Node),
         ("tikz@lib@place@handle@", Stroke::NodeOf),
     ];
 }
 
-/// How many macros deep a key's code is followed to a setter.
 const DEPTH: usize = 3;
-/// Pixels per TeX point in a drawn preview.
 const PX: f64 = 2.0;
-/// The tallest a typeset preview is drawn, in pixels.
 const MAX_PX: f64 = 96.0;
-/// The ink of every preview, readable on light and dark backgrounds.
 const INK: &str = "#888888";
-/// The text box (cm) a shape sample is drawn around. A minimum size on empty text would collapse a
-/// `trapezium` and stand a `single arrow` upright (its height is its length).
 pub const SAMPLE_W: f64 = 1.0;
 pub const SAMPLE_H: f64 = 0.5;
-/// The line an arrow sprite draws its tips on, in cm.
 const ARROW_W: f64 = 0.9;
-/// Room around an arrow sprite's line, in cm, half above and below: more than a thick tip reaches
-/// (`diamond` 0.28 cm back, 0.09 cm up).
 const TIP_ROOM: f64 = 0.3;
-/// The width, in points, a dash pattern is drawn with when the run left `\pgflinewidth` unknown.
 const UNKNOWN_WIDTH: f64 = 0.4;
 
-/// A completion's picture: what it sets, as text, and the SVG.
 pub struct Preview {
     pub text: String,
     pub svg: String,
 }
 
 impl Preview {
-    /// The item's documentation: the text, then the picture as an image.
     pub fn markdown(&self) -> String {
         let uri = percent_encoding::utf8_percent_encode(&self.svg, percent_encoding::NON_ALPHANUMERIC);
         format!("{}\n\n![preview](data:image/svg+xml;utf8,{uri})", crate::util::markdown::prose(&self.text))
@@ -83,7 +64,6 @@ fn body(analysis: &Analysis, sym: Sym) -> Option<std::rc::Rc<crate::engine::tex:
     analysis.env.meaning(sym).as_macro().cloned()
 }
 
-/// What a macro's text reaches of `table` (by command name) within `depth` expansions.
 fn reaches<T: Copy>(
     analysis: &Analysis,
     toks: &[crate::engine::tex::Token],
@@ -110,12 +90,10 @@ fn reaches<T: Copy>(
     out
 }
 
-/// The stored code of a pgfkeys path.
 fn code(analysis: &Analysis, path: &str) -> Option<std::rc::Rc<crate::engine::tex::MacroDef>> {
     body(analysis, analysis.interner.lookup(&format!("pgfk@{path}/.@cmd"))?)
 }
 
-/// The setters `path`'s code reaches.
 pub fn sets(analysis: &Analysis, path: &str) -> Vec<Stroke> {
     let reached = |m: std::rc::Rc<crate::engine::tex::MacroDef>| {
         reaches(analysis, &m.replacement_text, DEPTH, &mut BTreeSet::new(), &Stroke::SETTERS)
@@ -123,8 +101,6 @@ pub fn sets(analysis: &Analysis, path: &str) -> Vec<Stroke> {
     code(analysis, path).map_or(Vec::new(), reached)
 }
 
-/// What setting `path` to `value` hands pgf's setters: a style's keys
-/// followed, a code key's argument where its code reaches a setter.
 pub fn strokes(analysis: &Analysis, path: &str, value: Option<&str>, depth: usize) -> Vec<(Stroke, String)> {
     let Some(m) = code(analysis, path) else { return Vec::new() };
     let text = crate::engine::tex::detokenize(&m.replacement_text, &analysis.interner);
@@ -135,7 +111,6 @@ pub fn strokes(analysis: &Analysis, path: &str, value: Option<&str>, depth: usiz
         .map(|d| crate::engine::tex::detokenize(&d.replacement_text, &analysis.interner));
     let first = m.replacement_text.first().and_then(|t| t.cs()).map(|s| analysis.interner.name(s));
     let style = first == Some("pgfkeysalso");
-    // A code key set without a value has nothing to show.
     let Some(value) = value.map(str::to_string).or(default).or_else(|| style.then(String::new)) else {
         return Vec::new();
     };
@@ -160,7 +135,6 @@ pub fn strokes(analysis: &Analysis, path: &str, value: Option<&str>, depth: usiz
     reached.into_iter().map(|s| (s, value.clone())).collect()
 }
 
-/// A key list's items, split at its outer commas.
 fn items(list: &str) -> Vec<&str> {
     let (mut out, mut depth, mut from) = (Vec::new(), 0u32, 0);
     for (i, c) in list.char_indices() {
@@ -178,7 +152,6 @@ fn items(list: &str) -> Vec<&str> {
     out.into_iter().filter(|s| !s.trim().is_empty()).collect()
 }
 
-/// The value `\pgflinewidth` holds when the run ended, in points.
 fn line_width(analysis: &Analysis) -> Option<f64> {
     let sym = analysis.interner.lookup("pgflinewidth")?;
     let Meaning::Register(kind, n) = analysis.env.meaning(sym) else { return None };
@@ -187,7 +160,6 @@ fn line_width(analysis: &Analysis) -> Option<f64> {
     (num.lo == num.hi).then(|| num.lo as f64 / crate::engine::value::UNIT as f64)
 }
 
-/// A length in points: a dimension or the line width.
 fn points(analysis: &Analysis, s: &str) -> Option<f64> {
     let s = s.trim().trim_start_matches("\\the").trim();
     match s {
@@ -200,7 +172,6 @@ fn pt(x: f64) -> String {
     format!("{}pt", (x * 100.0).round() / 100.0)
 }
 
-/// A line `w` points wide, dashed by `dash` (point lengths, on first).
 fn line(w: f64, dash: &[f64]) -> String {
     let dash = match dash.is_empty() {
         true => String::new(),
@@ -209,7 +180,6 @@ fn line(w: f64, dash: &[f64]) -> String {
             format!(r#" stroke-dasharray="{}""#, px.join(" "))
         }
     };
-    // the sample's size and the line's margin, px
     const W: u32 = 64;
     const H: u32 = 12;
     const PAD: u32 = 2;
@@ -220,7 +190,6 @@ fn line(w: f64, dash: &[f64]) -> String {
     )
 }
 
-/// One run's pictures of keys, for a completion list. The keys of drawing commands are sought once.
 pub struct KeyPictures<'a> {
     analysis: &'a Analysis,
     shown: std::cell::OnceCell<BTreeMap<String, Shown>>,
@@ -235,7 +204,6 @@ impl<'a> KeyPictures<'a> {
         self.analysis
     }
 
-    /// The paths of the keys a drawing command shows.
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.shown().keys().map(String::as_str)
     }
@@ -244,8 +212,6 @@ impl<'a> KeyPictures<'a> {
         self.shown.get_or_init(|| shown_keys(self.analysis))
     }
 
-    /// The picture of setting `path` to `value`: its command drawing with it, else its width and dash drawn,
-    /// or its arrow tips or pattern from TeX's drawing.
     pub fn of_key(&self, path: &str, value: Option<&str>) -> Option<Preview> {
         if let Some(shown) = self.shown().get(path) {
             let svg = sprite_of(self.analysis, &sheet_key(KEY, &key_sprite(path, shown)))?;
@@ -255,7 +221,6 @@ impl<'a> KeyPictures<'a> {
     }
 }
 
-/// The picture of what setting `path` to `value` hands pgf's setters.
 fn computed(analysis: &Analysis, path: &str, value: Option<&str>) -> Option<Preview> {
     let found = strokes(analysis, path, value, DEPTH);
     let width = found.iter().find(|(s, _)| *s == Stroke::Width).and_then(|(_, v)| Some((v, points(analysis, v)?)));
@@ -270,7 +235,6 @@ fn computed(analysis: &Analysis, path: &str, value: Option<&str>) -> Option<Prev
     }
     let mut lengths = Vec::new();
     if let Some(dash) = &dash {
-        // TikZ's `on ⟨len⟩ off ⟨len⟩ …`, as its scanner splits it.
         let words = dash.split("phase").next().unwrap_or_default();
         for part in words.split("on").flat_map(|p| p.split("off")).map(str::trim).filter(|p| !p.is_empty()) {
             lengths.push(points(analysis, part).or(w).or_else(|| line_width(analysis))?);
@@ -287,12 +251,10 @@ fn computed(analysis: &Analysis, path: &str, value: Option<&str>) -> Option<Prev
     Some(Preview { text: text.join(", "), svg: line(w, &lengths) })
 }
 
-/// The arrow specs the run's declared tips make ([`tips`]).
 pub fn arrow_specs(analysis: &Analysis) -> Vec<String> {
     tips(analysis).iter().map(Tip::to_string).collect()
 }
 
-/// The declared tips: `-⟨end⟩` per end, and `⟨start⟩-` per start, with its end where the two differ (`<->`).
 fn tips(analysis: &Analysis) -> Vec<Tip> {
     let mut ends = BTreeSet::new();
     let mut starts = BTreeMap::new();
@@ -320,12 +282,11 @@ fn tips(analysis: &Analysis) -> Vec<Tip> {
 use plain::Plain;
 
 mod plain {
-    /// A name as the TeX source of a preview may hold it, made by [`Plain::of`] alone. Previews run without the
-    /// user's trust, so a name the document made up must say nothing else to TeX.
+    /// Previews run without the user's trust, so only [`Plain::of`] may make one: document names must say nothing else
+    /// to TeX.
     #[derive(Clone, PartialEq, Eq, Debug)]
     pub struct Plain(String);
 
-    /// What the names of the installed tips, patterns, shapes, keys, libraries and fonts hold beside letters and digits.
     const MARKS: &str = " -_.'*|<>()+:";
 
     impl Plain {
@@ -346,7 +307,6 @@ mod plain {
     }
 }
 
-/// The tips an arrow starts and ends with.
 struct Tip(Option<Plain>, Option<Plain>);
 
 impl std::fmt::Display for Tip {
@@ -359,7 +319,6 @@ impl std::fmt::Display for Tip {
     }
 }
 
-/// The names `⟨prefix⟩⟨name⟩` the run defines, `@` names aside.
 fn declared_names(analysis: &Analysis, prefix: &str, strip: &str) -> Vec<String> {
     let names = (0..analysis.interner.len() as u32).map(Sym).filter_map(|sym| {
         let name = analysis.interner.name(sym).strip_prefix(prefix)?;
@@ -369,17 +328,14 @@ fn declared_names(analysis: &Analysis, prefix: &str, strip: &str) -> Vec<String>
     names.collect::<BTreeSet<_>>().into_iter().collect()
 }
 
-/// The fill patterns the run declared.
 pub fn pattern_names(analysis: &Analysis) -> Vec<String> {
     declared_names(analysis, "pgf@pattern@name@", "meta@")
 }
 
-/// The node shapes the run declared: pgf defines `pgf@sh@s@⟨name⟩` for each.
 pub fn shape_names(analysis: &Analysis) -> Vec<String> {
     declared_names(analysis, "pgf@sh@s@", "")
 }
 
-/// The shapes the installation's libraries declare that the run lacks, each with its load.
 pub fn library_shapes(analysis: &Analysis) -> Vec<(String, String)> {
     let have = shape_names(analysis);
     let usable = |n: &str| !n.is_empty() && !n.contains(['#', '\\', '@']);
@@ -395,15 +351,12 @@ const SHAPE: &str = "shape";
 const KEY: &str = "key";
 const FONT: &str = "font";
 const MATH_FONT: &str = "mathfont";
-/// A page drawn only to compare with: never a sprite of the sheet.
 const BARE: &str = "bare";
 
-/// A sprite's key in `previews.json`: `arrow:-Stealth`.
 fn sheet_key(kind: &str, name: &str) -> String {
     format!("{kind}:{}", name.trim())
 }
 
-/// The kind a key was made with.
 fn kind_of(key: &str) -> &str {
     key.split_once(':').map_or("", |(kind, _)| kind)
 }
@@ -411,7 +364,6 @@ fn kind_of(key: &str) -> &str {
 #[derive(Default)]
 struct Sheet {
     svgs: BTreeMap<String, String>,
-    /// The file the sheet was read from, once read: the installation it was drawn with.
     loaded: Option<Option<std::path::PathBuf>>,
     busy: bool,
     failed: bool,
@@ -419,35 +371,27 @@ struct Sheet {
 
 static SHEET: Mutex<Sheet> = Mutex::new(Sheet { svgs: BTreeMap::new(), loaded: None, busy: false, failed: false });
 
-/// The sheet of the installation `analysis` ran on: TeX draws the sprites,
-/// so one drawn by another release (its tips, its `dvisvgm`) is not this one's.
+/// TeX draws the sprites, so another release's or `dvisvgm`'s sheet must not be reused.
 fn sheet_path(analysis: &Analysis) -> Option<std::path::PathBuf> {
     sheet_in(&analysis.settings, installation_key(analysis))
 }
 
-/// The sheet of installation `key` in the run's cache directory (`cache.dir`, `SATEX_CACHE`, the
-/// platform's). A project with its own cache never reads the user's sheet. None when the cache is off.
 fn sheet_in(cfg: &crate::project::config::Config, key: u64) -> Option<std::path::PathBuf> {
-    // the version of the sheet's keys and pictures
     crate::caches::format::enabled_cache_dir(cfg).map(|d| d.join(format!("previews-v4-{key:016x}.json")))
 }
 
-/// Whether `svg` is a whole sprite `key`: drawn, and an arrow's box reaches `TIP_ROOM` around `ARROW_W`
-/// (view box bp). A cut-off arrow, from a `dvisvgm` or an older satex, is neither kept nor read back.
+/// A cut-off arrow is neither kept nor read back.
 fn whole(key: &str, svg: &str) -> bool {
     if svg.is_empty() || kind_of(key) != ARROW {
         return !svg.is_empty();
     }
     let view = svg.split("viewBox=").nth(1).and_then(|v| v.get(1..)?.split(['\'', '"']).next()).unwrap_or_default();
     let size: Vec<f64> = view.split_whitespace().skip(2).filter_map(|n| n.parse().ok()).collect();
-    // 2% short of the box: rounding of the bounding box, not a cut tip
     const BOX_SLACK: f64 = 0.98;
     let bp = |cm: f64| cm * 72.0 / 2.54 * BOX_SLACK;
     matches!(size[..], [w, h] if w >= bp(ARROW_W + 2.0 * TIP_ROOM) && h >= bp(TIP_ROOM))
 }
 
-/// The installation a sprite is drawn with: its trees, release and format,
-/// and the `dvisvgm` on `PATH` ([`installation_hash`]).
 fn installation_key(analysis: &Analysis) -> u64 {
     static DVISVGM: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let dvisvgm = DVISVGM.get_or_init(|| {
@@ -458,25 +402,21 @@ fn installation_key(analysis: &Analysis) -> u64 {
     installation_hash(&d.roots, d.year, d.format_version.as_deref(), dvisvgm)
 }
 
-/// [`installation_key`] of its parts, hashed (FNV-1a) the same in every process.
 fn installation_hash(roots: &[std::path::PathBuf], year: Option<u32>, format: Option<&str>, dvisvgm: &str) -> u64 {
     let roots: Vec<String> = roots.iter().map(|r| r.display().to_string()).collect();
     let text = format!("{}\n{year:?}\n{format:?}\n{dvisvgm}", roots.join("\n"));
     fnv(text.as_bytes())
 }
 
-/// FNV-1a: the same in every process.
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// The sheet of `analysis`'s installation, read once; another
-/// installation's is set aside.
 fn load(sheet: &mut Sheet, analysis: &Analysis) {
     let path = sheet_path(analysis);
     if sheet.loaded.as_ref() != Some(&path) {
         *sheet = Sheet { loaded: Some(path.clone()), ..Sheet::default() };
-        // else the sheet a site build drew (`previews.json`, the playground's): no TeX draws one in the browser
+        // No TeX draws in the browser: it reads the sheet the site build drew.
         let read = |p: std::path::PathBuf| {
             Some(read_sheet(&p))
                 .filter(|s| !s.is_empty())
@@ -486,15 +426,12 @@ fn load(sheet: &mut Sheet, analysis: &Analysis) {
     }
 }
 
-/// The sprites drawn in the sheet at `path`. One TeX could not draw, or drew cut off ([`whole`]), is
-/// never read back: a later run tries it again.
 fn read_sheet(path: &std::path::Path) -> BTreeMap<String, String> {
     let read = crate::util::read(path).ok();
     let svgs = read.and_then(|b| serde_json::from_slice::<BTreeMap<String, String>>(&b).ok()).unwrap_or_default();
     svgs.into_iter().filter(|(key, svg)| whole(key, svg)).collect()
 }
 
-/// The picture of a tip, pattern or shape TeX drew ([`sprite_of`]).
 pub fn drawn(analysis: &Analysis, stroke: Stroke, name: &str) -> Option<Preview> {
     let (kind, what) = match stroke {
         Stroke::Arrows => (ARROW, "arrows"),
@@ -505,18 +442,14 @@ pub fn drawn(analysis: &Analysis, stroke: Stroke, name: &str) -> Option<Preview>
     Some(Preview { text: format!("{what}={}", name.trim()), svg })
 }
 
-/// The sample of offered font `name` (`type_plugins.font.fonts`) TeX set ([`sprite_of`]).
 pub fn font_sample(analysis: &Analysis, name: &str) -> Option<String> {
     sprite_of(analysis, &sheet_key(FONT, name))
 }
 
-/// A math font's sample as TeX set it: big operators and letters in it ([`MATH_SAMPLE`]).
 pub fn math_font_sample(analysis: &Analysis, name: &str) -> Option<String> {
     sprite_of(analysis, &sheet_key(MATH_FONT, name))
 }
 
-/// The sprite `key` of the sheet. One the sheet lacks is drawn in the
-/// background, with every other the run wants, for a later ask.
 fn sprite_of(analysis: &Analysis, key: &str) -> Option<String> {
     let mut sheet = crate::util::lock(&SHEET);
     load(&mut sheet, analysis);
@@ -527,7 +460,6 @@ fn sprite_of(analysis: &Analysis, key: &str) -> Option<String> {
             if !cfg!(target_os = "emscripten") && !sheet.busy && !sheet.failed {
                 sheet.busy = true;
                 let mut plan = wanted(analysis);
-                // a math font's sample costs a TeX run each: drawn only when one is asked for
                 let math = |w: &str| kind_of(w) == MATH_FONT;
                 if !math(key) {
                     plan.sprites.retain(|w, _| !math(w));
@@ -535,7 +467,6 @@ fn sprite_of(analysis: &Analysis, key: &str) -> Option<String> {
                 plan.sprites.retain(|w, _| !sheet.svgs.contains_key(w));
                 let path = sheet.loaded.clone().flatten();
                 std::thread::spawn(move || {
-                    // however it ends, the next one asked for starts another
                     let svgs = crate::util::guard::caught(|| render(&plan, path.as_deref())).ok().flatten();
                     let mut sheet = crate::util::lock(&SHEET);
                     if sheet.loaded.as_ref() == Some(&path) {
@@ -551,8 +482,7 @@ fn sprite_of(analysis: &Analysis, key: &str) -> Option<String> {
     }
 }
 
-/// The sheet written to `path`, without the sprites TeX did not draw whole
-/// ([`whole`]): a failure is this process's, never a later one's.
+/// A failed sprite is this process's failure and is never saved.
 fn save(path: Option<&std::path::Path>, svgs: &BTreeMap<String, String>) {
     let drawn: BTreeMap<&String, &String> = svgs.iter().filter(|(key, svg)| whole(key, svg)).collect();
     if let (Some(path), Ok(json)) = (path, serde_json::to_vec(&drawn)) {
@@ -560,14 +490,11 @@ fn save(path: Option<&std::path::Path>, svgs: &BTreeMap<String, String>) {
     }
 }
 
-/// The sprites a sheet holds by name, and what draws them. Every name in it that TeX reads is [`Plain`].
 struct Plan {
     sprites: BTreeMap<String, Sample>,
-    /// Seconds each TeX run may take (`compile.preview_timeout`).
     timeout: u32,
 }
 
-/// A load as TeX writes it: `\usepackage[draft]{demo}`, `\usetikzlibrary{arrows.meta}`.
 #[derive(Clone, PartialEq, Eq, Debug)]
 struct Origin {
     command: Plain,
@@ -598,21 +525,17 @@ impl std::fmt::Display for Origin {
     }
 }
 
-/// What TeX typesets for one sprite: the loads it needs, `setup` after them, and `body` on a page of its own.
-/// Samples with the same preamble share one TeX run.
 struct Sample {
     origins: Vec<Origin>,
     setup: String,
     body: String,
     engine: Engine,
-    /// The body without what the sprite is to show: a picture that looks the same shows nothing.
     bare: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Engine {
     Latex,
-    /// For OpenType fonts.
     Xetex,
 }
 
@@ -631,11 +554,9 @@ impl Sample {
     }
 }
 
-/// The samples a run wants of one kind of sprite, by name.
 type Samples = Vec<(String, Sample)>;
 type Renderer = fn(&Analysis) -> Samples;
 
-/// The typeset renderers: a sprite kind and what of it the run wants. A new kind is a function and a line here.
 const TYPESET: [(&str, Renderer); 6] = [
     (ARROW, arrow_samples),
     (PATTERN, pattern_samples),
@@ -645,7 +566,6 @@ const TYPESET: [(&str, Renderer); 6] = [
     (MATH_FONT, math_font_samples),
 ];
 
-/// What a TikZ sample loads: TikZ, the run's libraries and those that declare a shape the run lacks.
 fn tikz(analysis: &Analysis) -> Vec<Origin> {
     let more = library_shapes(analysis);
     let loads = libraries(analysis);
@@ -661,8 +581,8 @@ fn tikz(analysis: &Analysis) -> Vec<Origin> {
 fn arrow_samples(analysis: &Analysis) -> Samples {
     let origins = tikz(analysis);
     let sample = |tip: Tip| {
-        // a tip declared the old way (`\pgfarrowsdeclare`: the `arrows` library, `hooks`, `latex'`) adds nothing to the
-        // picture's bounding box, so the sprite cut it off: the points around the line keep room for any tip
+        // A tip declared by `\pgfarrowsdeclare` adds nothing to the bounding box, so the points around the line must
+        // leave room.
         let body = format!(
             "\\tikz{{\\path (-{TIP_ROOM}cm,-{h}cm) ({}cm,{h}cm);\\draw[ink,thick,{tip}] (0,0) -- ({ARROW_W}cm,0);}}", // not prose
             ARROW_W + TIP_ROOM,
@@ -673,7 +593,6 @@ fn arrow_samples(analysis: &Analysis) -> Samples {
     tips(analysis).into_iter().map(sample).collect()
 }
 
-/// A TikZ sample of each plain name, its body made by `body`.
 fn named_samples(analysis: &Analysis, names: Vec<String>, body: impl Fn(&Plain) -> String) -> Samples {
     let origins = tikz(analysis);
     let sample = |name: String| {
@@ -691,7 +610,6 @@ fn pattern_samples(analysis: &Analysis) -> Samples {
 
 fn shape_samples(analysis: &Analysis) -> Samples {
     let names = shape_names(analysis).into_iter().chain(library_shapes(analysis).into_iter().map(|(n, _)| n));
-    // around a box twice as wide as high: a shape that keeps its own proportions shows it
     named_samples(analysis, names.collect(), |name| {
         format!(
             "\\tikz\\node[draw=ink,fill=ink,fill opacity=.15,shape={{{name}}},inner sep=0pt] {{\\rule{{{SAMPLE_W}cm}}{{0pt}}\\rule{{0pt}}{{{SAMPLE_H}cm}}}};" // not prose
@@ -699,13 +617,10 @@ fn shape_samples(analysis: &Analysis) -> Samples {
     })
 }
 
-/// The text a font's sample sets.
 const FONT_SAMPLE: &str = "\\mbox{\\color{ink}Aa Bb 123}";
 
-/// The formula a math font's sample sets: big operators, then letters.
 const MATH_SAMPLE: &str = "\\mbox{\\color{ink}$\\displaystyle\\sum_{i}\\prod_{k}\\int f\\,dx\\; \\alpha+\\Gamma x$}"; // not prose
 
-/// Every offered font the installation has a package of, set with the package `type_plugins.font` writes.
 fn font_samples(analysis: &Analysis) -> Samples {
     let fonts = analysis.settings.type_plugins.font.fonts.iter();
     let samples = fonts.filter_map(|(name, spec)| {
@@ -724,7 +639,6 @@ fn font_samples(analysis: &Analysis) -> Samples {
     samples.collect()
 }
 
-/// The installation's math fonts: a package (pdfTeX), or an OpenType font (XeTeX, unicode-math).
 fn math_font_samples(analysis: &Analysis) -> Samples {
     let declared = crate::linter::shared::declared(analysis, "mathfont");
     let samples = declared.into_iter().filter_map(|(name, files)| {
@@ -744,8 +658,6 @@ fn math_font_samples(analysis: &Analysis) -> Samples {
     samples.collect()
 }
 
-/// Every tip, pattern and shape the run declared, every shape the installation's libraries declare and every
-/// offered font the installation has a package of, as sprite names, with what draws them ([`TYPESET`]).
 fn wanted(analysis: &Analysis) -> Plan {
     let sprites = TYPESET
         .iter()
@@ -754,15 +666,12 @@ fn wanted(analysis: &Analysis) -> Plan {
     Plan { sprites, timeout: analysis.settings.compile.preview_timeout }
 }
 
-/// Where a command draws.
 #[derive(Clone, Copy, PartialEq)]
 enum Draws {
     InPicture,
-    /// It opens a picture of its own.
     Picture,
 }
 
-/// The drawing commands of pgf and TikZ.
 const DRAWING: [(&str, Draws); 5] = [
     ("path", Draws::InPicture),
     ("scope", Draws::InPicture),
@@ -771,16 +680,13 @@ const DRAWING: [(&str, Draws); 5] = [
     ("pgfpicture", Draws::Picture),
 ];
 
-/// A command that hands its one optional argument to a key family and draws: `\pingu[…]` reads `/pingu`.
 struct Painter {
     command: String,
     family: String,
-    /// Holds the command's text (`\\pingu` of `\pingu`).
     sym: Sym,
     draws: Draws,
 }
 
-/// The `{…}` group `text` starts with, and what follows it.
 fn group(text: &str) -> Option<(&str, &str)> {
     let rest = text.trim_start().strip_prefix('{')?;
     let mut depth = 0u32;
@@ -795,7 +701,6 @@ fn group(text: &str) -> Option<(&str, &str)> {
     None
 }
 
-/// The family `text` hands `#1` to: `\pgfqkeys{/x}{…#1…}` or `\pgfkeys{/x/.cd,#1}`.
 fn handed(text: &str) -> Option<&str> {
     let after = |command: &'static str| text.match_indices(command).map(move |(i, _)| &text[i + command.len()..]);
     let quick = after("\\pgfqkeys").find_map(|rest| {
@@ -812,11 +717,9 @@ fn handed(text: &str) -> Option<&str> {
     quick.or_else(listed).map(str::trim).filter(|f| f.starts_with('/'))
 }
 
-/// The run's drawing commands whose family no other one reads: a family many read (`/tikz`) shows no one of them.
 fn painters(analysis: &Analysis) -> Vec<Painter> {
     let mut found = Vec::new();
     for sym in (0..analysis.interner.len() as u32).map(Sym) {
-        // `\newcommand`'s `\\x` and xparse's `\x code` hold the text of a command with an optional argument
         let name = analysis.interner.name(sym);
         let Some(command) = name.strip_prefix('\\').or_else(|| name.strip_suffix(" code")) else { continue };
         if command.is_empty() || !command.chars().all(|c| c.is_ascii_alphabetic()) {
@@ -837,7 +740,6 @@ fn painters(analysis: &Analysis) -> Vec<Painter> {
     found.into_iter().zip(keep).filter_map(|(p, keep)| keep.then_some(p)).collect()
 }
 
-/// The package whose file defined `sym`, as the run loaded it.
 fn package_of(analysis: &Analysis, sym: Sym) -> Option<Origin> {
     let package = analysis.facts.defs.iter().rev().find(|d| d.name == sym)?.package?;
     let name = analysis.interner.name(package);
@@ -846,22 +748,18 @@ fn package_of(analysis: &Analysis, sym: Sym) -> Option<Origin> {
     Origin::new("usepackage", name, &options)
 }
 
-/// A key of a drawing command: what its picture is typeset of.
 struct Shown {
     command: String,
     key: String,
     origin: Origin,
     draws: Draws,
-    /// A digest of the load and of the package's files.
     print: u64,
 }
 
-/// A key's sprite name: its path and what draws it, so that another picture of the path is another sprite.
 fn key_sprite(path: &str, shown: &Shown) -> String {
     format!("{path}@{:016x}", shown.print)
 }
 
-/// A digest of `origin` and of every file that defines something of `package`.
 fn package_print(analysis: &Analysis, origin: &Origin, package: Option<Sym>) -> u64 {
     let defining = analysis.facts.defs.iter().filter(|d| d.package == package).map(|d| usize::from(d.span.file));
     let mut text = origin.to_string().into_bytes();
@@ -873,19 +771,15 @@ fn package_print(analysis: &Analysis, origin: &Origin, package: Option<Sym>) -> 
     fnv(&text)
 }
 
-/// Whether a stored key can be given without a value.
 fn stands_alone(record: &crate::queries::query::Record) -> bool {
     let text = |f: &str| record.get(f).and_then(|v| v.as_str()).unwrap_or_default();
     match text("kind") {
         "is if" => true,
-        // a value it needs may have a default (`hat` alone takes its default color)
         "style" | "code" => !text("value").contains("#1") || record.get("default").is_some_and(|d| !d.is_null()),
         _ => false,
     }
 }
 
-/// By key path, the keys of the drawing commands of a package that need no value and are the package's own
-/// (no handlers or `@` internals).
 fn shown_keys(analysis: &Analysis) -> BTreeMap<String, Shown> {
     let mut out = BTreeMap::new();
     for painter in painters(analysis) {
@@ -935,7 +829,6 @@ fn key_samples(analysis: &Analysis) -> Samples {
     shown_keys(analysis).iter().filter_map(sample).collect()
 }
 
-/// The pgf and TikZ libraries the run loaded, by their files' names.
 pub fn libraries(analysis: &Analysis) -> Vec<String> {
     let mut out = BTreeSet::new();
     for info in &analysis.files {
@@ -950,8 +843,6 @@ pub fn libraries(analysis: &Analysis) -> Vec<String> {
     out.into_iter().collect()
 }
 
-/// Every sprite of `previews.json` the run needs, drawn now: what the
-/// `previews` query gives and the site ships for the playground.
 pub fn sheet(analysis: &Analysis) -> BTreeMap<String, String> {
     let mut plan = wanted(analysis);
     let mut sheet = crate::util::lock(&SHEET);
@@ -966,11 +857,8 @@ pub fn sheet(analysis: &Analysis) -> BTreeMap<String, String> {
     wanted.into_iter().filter_map(|w| Some((w.clone(), with_end(&w, sheet.svgs.get(&w)?)))).collect()
 }
 
-/// An arrow sprite with `data-end`: where its line ends in the view box (x), the point a tip must reach. The
-/// box reaches `TIP_ROOM` past it, so the box's edge is no reference. Other sprites stay as they are.
 fn with_end(key: &str, svg: &str) -> String {
     let at = |s: &str| -> Option<f64> { s.split("translate(").nth(1)?.split([',', ')']).next()?.parse().ok() };
-    // the first translate is the line's start; TeX's points (0.99626 bp) scale the line's length
     let scale = svg.split("scale(").nth(1).and_then(|s| s.split([',', ')']).next()?.parse::<f64>().ok()).unwrap_or(1.0);
     match (kind_of(key) == ARROW, at(svg), svg.find("<svg")) {
         (true, Some(x), Some(i)) if !svg.contains("data-end") => {
@@ -981,14 +869,10 @@ fn with_end(key: &str, svg: &str) -> String {
     }
 }
 
-/// Draws each sprite of `plan` on its own page with `latex` and `dvisvgm`, beside the sheet
-/// at `sheet`, `None` when they cannot run or the cache is off. A sprite TeX could not draw
-/// maps to nothing.
 fn render(plan: &Plan, sheet: Option<&std::path::Path>) -> Option<BTreeMap<String, String>> {
     let sheet = sheet?;
     crate::util::private_dir(sheet.parent()?).ok()?;
     let dir = crate::util::fresh_dir(&sheet.with_file_name("previews")).ok()?;
-    // one document per preamble and engine: its pages' bodies, by sprite key
     let mut docs: BTreeMap<(String, Engine), BTreeMap<String, String>> = BTreeMap::new();
     for (key, sample) in &plan.sprites {
         let pages = docs.entry((sample.preamble(), sample.engine)).or_default();
@@ -1014,7 +898,6 @@ fn render(plan: &Plan, sheet: Option<&std::path::Path>) -> Option<BTreeMap<Strin
     started.then_some(svgs)
 }
 
-/// Blanks each sprite of one document that looks like its bare page, and drops the bare pages.
 fn blank_unchanged(svgs: &mut BTreeMap<String, String>, sprites: &BTreeMap<String, Sample>) {
     for (key, sample) in sprites {
         let Some(bare) = &sample.bare else { continue };
@@ -1026,13 +909,11 @@ fn blank_unchanged(svgs: &mut BTreeMap<String, String>, sprites: &BTreeMap<Strin
     svgs.retain(|key, _| kind_of(key) != BARE);
 }
 
-/// Whether two sprites differ at most in how their ids are numbered.
 fn same_picture(a: &str, b: &str) -> bool {
     renumbered(a) == renumbered(b)
 }
 
-/// `svg` with each id, and every reference to it, replaced by the id's place among the ids.
-/// dvisvgm numbers its own by page, pgf's driver by document.
+/// dvisvgm numbers ids by page, pgf's driver by document, so both are renumbered before comparing.
 fn renumbered(svg: &str) -> String {
     static ID: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let id = ID.get_or_init(|| regex::Regex::new(r#"\bid=['"]([^'"]*)['"]"#).unwrap());
@@ -1047,22 +928,17 @@ fn renumbered(svg: &str) -> String {
     renamed.into_owned()
 }
 
-/// What lies in `dir`, a folder of this run alone.
 #[allow(clippy::disallowed_methods)] // no kept answer stands on it
 fn files(dir: &std::path::Path) -> impl Iterator<Item = std::path::PathBuf> {
     std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path())
 }
 
-/// What a drawing run came to.
 enum Drawing {
-    /// The programs ran: each wanted sprite, empty where no page showed it.
     Ran(BTreeMap<String, String>),
-    /// A program did not start: nothing is known of the sprites.
     NotStarted,
 }
 
 impl Drawing {
-    /// Of a program that gave no output: one stopped for running out of time did start.
     fn stopped(error: &std::io::Error, wanted: &[String]) -> Drawing {
         match error.kind() {
             std::io::ErrorKind::Interrupted => Drawing::empty(wanted),
@@ -1075,8 +951,6 @@ impl Drawing {
     }
 }
 
-/// Each of `pictures` on a page of its own after `preamble`, in `dir`, as the sprites `wanted`;
-/// by `engine`, each run stopped after `timeout` seconds.
 fn draw(
     dir: &std::path::Path,
     preamble: &str,
@@ -1088,7 +962,6 @@ fn draw(
     let tex = format!(
         "{preamble}\n\\pagestyle{{empty}}\\definecolor{{ink}}{{HTML}}{{{}}}\n\\begin{{document}}\n{}\n\\end{{document}}\n",
         INK.trim_start_matches('#'),
-        // Each page names its sprite: a library's error may ship a page of its own.
         pictures
             .iter()
             .enumerate()
@@ -1099,7 +972,6 @@ fn draw(
     if crate::util::write_atomic(&dir.join("previews.tex"), tex.as_bytes()).is_err() {
         return Drawing::NotStarted;
     }
-    // nothing in the source may start a program, run on, or reach a file by a path out of `dir`
     let run = |program: &str, args: &[&str]| {
         let start = std::time::Instant::now();
         let late = || (timeout > 0 && start.elapsed().as_secs() >= timeout.into()).then(|| "out of time".to_string());
@@ -1115,10 +987,8 @@ fn draw(
     if let Err(error) = ran {
         return Drawing::stopped(&error, wanted);
     }
-    // a page drawn: dvisvgm 2.6 (TeX Live 2019) ends well on an option it lacks
     let drawn = || files(dir).any(|f| f.extension() == Some("svg".as_ref()));
     let mut converted = false;
-    // that dvisvgm has no `--exact-bbox`; glyph-free sprites need none
     for exact in [&["--exact-bbox"][..], &[]] {
         let args = [exact, &["--no-fonts", "--page=1-", "--output=p%p.svg", output]].concat();
         match run("dvisvgm", &args) {
@@ -1135,7 +1005,6 @@ fn draw(
     }
     static MARK: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let mark = MARK.get_or_init(|| regex::Regex::new(r"<!--sprite (\d+)-->").unwrap());
-    // At the scale of the drawn lines: `PX` pixels per point.
     static SIZE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let size = SIZE.get_or_init(|| regex::Regex::new(r"(width|height)='([0-9.]+)pt'").unwrap());
     let mut svgs: BTreeMap<String, String> = wanted.iter().map(|w| (w.clone(), String::new())).collect();
@@ -1148,19 +1017,13 @@ fn draw(
         let tall = size.captures_iter(&svg).find(|c| &c[1] == "height").map_or(0.0, |c| points(&c));
         let scale = if tall * PX > MAX_PX { MAX_PX / tall } else { PX };
         let svg = size.replace_all(&svg, |c: &regex::Captures| format!("{}='{:.2}'", &c[1], points(c) * scale));
-        // a cut sprite is not drawn
         svgs.insert(w.clone(), Some(svg.into_owned()).filter(|svg| whole(w, svg)).unwrap_or_default());
     }
     Drawing::Ran(svgs)
 }
 
-/// The font size, in px, a formula preview is drawn at.
 const FORMULA_PX: f64 = 18.0;
 
-/// What the run set for the formula whose source stands between `from` and `to` (line, column)
-/// in `file`: the characters its text facts hold there (macros as the run expanded them) with
-/// their scripts, as text and SVG. A character the run could not know is a `?`; one only some
-/// paths set is faint. `None` where the run set no math there.
 pub fn formula(
     analysis: &Analysis,
     file: crate::engine::tex::FileId,
@@ -1174,15 +1037,12 @@ pub fn formula(
     let inside =
         |i: &usize| text.site[*i].file == file && (from..=to).contains(&(text.site[*i].line, text.site[*i].col));
     let mut own: Vec<usize> = (0..n).filter(inside).collect();
-    // a measurement (amsmath sets an `align` twice) sets text in boxes lost unused
     let (on_page, lost) = super::query::reach(text);
     own.retain(|&i| !lost[i]);
     if own.iter().any(|&i| on_page[i]) {
         own.retain(|&i| on_page[i]);
     }
     let is_math = |i: usize| text.math.binary_search_by_key(&(i as u32), |m| m.0).is_ok();
-    // what a macro's body set counts at its definition: the formula is all set from its first
-    // character here to its last, and the math right before and after (`\norm`'s `‖`)
     let (mut lo, mut hi) = (*own.first()?, *own.last()?);
     while lo > 0 && is_math(lo - 1) && is_math(lo) {
         lo -= 1;
@@ -1200,11 +1060,9 @@ pub fn formula(
     let chars: Vec<char> = text.chars.chars().skip(first).take(last + 1 - first).collect();
     let arms: BTreeSet<u32> = text.arms.iter().map(|a| a.0).collect();
     let mut marks = text.align.iter().skip_while(|(at, _)| (*at as usize) < first).peekable();
-    // each script open now: superscript or not, and where its text starts in `plain`
     let (mut plain, mut spans, mut scripts) = (String::new(), String::new(), Vec::<(bool, usize)>::new());
     let close = |plain: &mut String, scripts: &mut Vec<(bool, usize)>| {
         let Some((_, at)) = scripts.pop() else { return };
-        // a one-character script reads without braces
         match plain[at..].chars().count() == 1 {
             true => _ = plain.remove(at - 1),
             false => plain.push('}'),
@@ -1245,7 +1103,6 @@ pub fn formula(
     while !scripts.is_empty() {
         close(&mut plain, &mut scripts);
     }
-    // average advance of a glyph, in font sizes
     const GLYPH_ADVANCE: f64 = 0.62;
     let width = 8.0 + FORMULA_PX * GLYPH_ADVANCE * plain.chars().count() as f64;
     let height = FORMULA_PX * 2.4;
@@ -1259,8 +1116,6 @@ pub fn formula(
 mod tests {
     use super::*;
 
-    /// A sheet belongs to its installation: another TeX Live release, format or `dvisvgm` draws anew.
-    /// Pins that an older release's undrawable sprite is not kept after an upgrade.
     #[test]
     fn each_installation_has_its_own_sheet() {
         let roots = [std::path::PathBuf::from("/texlive/2022/texmf-dist")];
@@ -1270,8 +1125,6 @@ mod tests {
         assert_ne!(key(2022, "dvisvgm 2.13"), key(2022, "dvisvgm 3.4"));
     }
 
-    /// A sprite TeX did not draw (`""`) is this process's failure: it is
-    /// neither written nor read back, so a later run draws it again.
     #[test]
     fn an_undrawn_sprite_is_not_kept() {
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
@@ -1287,9 +1140,6 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    /// The sheet lives in the run's cache directory (`cache.dir`), as every cache does, and
-    /// nowhere when the cache is off. Pins a sheet always in the user's `~/.cache/satex`: a
-    /// test run read the cut tips a stale sheet there held.
     #[test]
     fn the_sheet_is_in_the_run_s_cache() {
         let mut cfg = crate::project::config::Config::default();
@@ -1317,7 +1167,6 @@ mod tests {
         assert!(!same_picture(&page(1, 2, 2), &page(7, 9, 7)));
     }
 
-    /// A plan's sprites as TeX draws them, `None` where `latex` or `dvisvgm` is not installed.
     fn rendered(name: &str, samples: Vec<(&str, Sample)>) -> Option<Option<BTreeMap<String, String>>> {
         let installed = |p: &str| std::process::Command::new(p).arg("--version").output().is_ok();
         if !installed("latex") || !installed("dvisvgm") {
@@ -1343,7 +1192,6 @@ mod tests {
         let body = "\\tikz{\\clip (0,0) circle (1); \\shade (0,0) rectangle (1,1);}";
         let mut compared = Sample::of(origins.clone(), body.into());
         compared.bare = Some(format!("{body}{{}}"));
-        // the same picture compared with nothing: it must be drawn
         let samples = vec![("key:compared", compared), ("key:alone", Sample::of(origins, body.into()))];
         if let Some(svgs) = rendered("shaded", samples) {
             let svgs = svgs.unwrap();
@@ -1352,7 +1200,6 @@ mod tests {
         }
     }
 
-    /// Pins a name of the document that stood in the source as it was, and could hold commands.
     #[test]
     fn only_a_plain_name_enters_the_source() {
         for name in
@@ -1373,9 +1220,6 @@ mod tests {
         assert_eq!((tip("", "Stealth"), tip("to reversed", "")), ("-Stealth".into(), "{to reversed}-".into()));
     }
 
-    /// An arrow sprite smaller than the box around its line is cut off and
-    /// not whole: the sheet holding one draws it again. Pins a stale sheet's
-    /// tips, 26.3 x 0.8 bp, shown as if drawn.
     #[test]
     fn a_cut_arrow_is_not_whole() {
         let svg = |w: f64, h: f64| format!("<svg width='1' viewBox='76.7 61.9 {w} {h}'></svg>");
@@ -1386,8 +1230,6 @@ mod tests {
         assert!(!whole("shape:circle", ""));
     }
 
-    /// A tip must reach where the sample's line ends, not the view box's edge: the box reaches `TIP_ROOM` further.
-    /// Pins tips drawn 0.3 cm short of a node's border (the Edit drawing canvas).
     #[test]
     fn an_arrow_sprite_names_its_line_end() {
         let svg =

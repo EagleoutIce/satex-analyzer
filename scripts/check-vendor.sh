@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# crates/tex/vendor is what it says: the upstream release, plus the SATEX.patch beside it, nothing else.
+# crates/tex/vendor holds the upstream releases plus the SATEX.patch beside each, nothing else.
 #   scripts/check-vendor.sh            checks (downloads the two releases, by their SHA-256)
 #   scripts/check-vendor.sh --write    writes each SATEX.patch from the vendored files, after a change to them
 # LPeg is built against the Lua headers, so its pristine tree has those too.

@@ -13,8 +13,7 @@ fn fresh(engine: Engine) -> std::path::PathBuf {
 
 const CTEX: &str = "\\documentclass{ctexart}\n\\begin{document}\n";
 
-/// A Chinese page: headings, punctuation set by its glyphs (xeCJK), a kanji defined by a macro, a formula.
-/// `most`: the steps past which its run is not done but cut or lost in forks, about twice the measured ones.
+/// `most` is about twice the measured steps, so a run past it is cut or lost in forks.
 fn chinese(engine: Engine, preamble: &str, end: &str, most: u64) {
     complete(engine, &chinese_page(preamble, end), most, &[]);
 }
@@ -26,7 +25,6 @@ fn chinese_page(preamble: &str, end: &str) -> String {
     )
 }
 
-/// The run of `source` ends within `most` steps, and its errors and warnings are `said`, those of the engine.
 fn complete(engine: Engine, source: &str, most: u64, said: &[&str]) {
     if !crate::support::installed() || !crate::support::ships_what_it_loads(std::path::Path::new("."), source) {
         return;
@@ -58,7 +56,6 @@ fn complete(engine: Engine, source: &str, most: u64, said: &[&str]) {
     assert!(!analysis.stopped() && steps < most, "{}: {steps} steps, {:?}", engine.as_str(), analysis.limits);
 }
 
-/// An unknown glyph bound sent xeCJK's punctuation over every digit a number may start with, and the run into errors.
 #[test]
 fn ctexart_is_complete_under_xetex() {
     chinese(Engine::XeTeX, CTEX, "", 10_000_000);
@@ -75,7 +72,6 @@ fn cjk_is_complete_under_pdftex() {
     chinese(Engine::PdfTeX, preamble, "\\end{CJK*}\n", 10_000_000);
 }
 
-/// `ctexart` under upLaTeX, whose format and kanji tokens are pTeX's. LaTeX warns of the font ctex lacks.
 #[test]
 fn ctexart_is_complete_under_uptex() {
     complete(Engine::EUpTeX, &chinese_page(CTEX, ""), 10_000_000, &["JY2/zhrm/m/sl"]);
@@ -90,15 +86,12 @@ fn jsarticle_is_complete_under_ptex() {
     complete(Engine::EPTeX, &format!("{JAPANESE}{page}\\end{{document}}\n"), 10_000_000, &[]);
 }
 
-/// pTeX's characters are those of JIS X 0208: platex stops at these four of the Chinese page (TeX Live 2026).
 #[test]
 fn a_character_outside_jis_is_an_error_under_ptex() {
     let lost = ["测 (U+6D4B)", "试 (U+8BD5)", "你 (U+4F60)", "书 (U+4E66)"];
     complete(Engine::EPTeX, &chinese_page(JAPANESE, ""), 10_000_000, &lost);
 }
 
-/// What `engine` without a format answers to kanji, codes, directions, JFM fonts and the end of a line, as
-/// `ptex -ini` and `uptex -ini` do (TeX Live 2026).
 fn kanji(engine: Engine, [yoko, tate]: [&str; 2], own: [&str; 4]) {
     if !crate::support::installed() || satex::project::paths::which(engine.as_str()).is_err() {
         return;
@@ -156,7 +149,6 @@ fn ptex_reads_kanji_as_euc() {
     kanji(Engine::EPTeX, ["min10", "tmin10"], own);
 }
 
-/// LuaHBTeX is LuaTeX but for its name and the HarfBuzz modules, as `luatex -ini` and `luahbtex -ini` say.
 #[test]
 fn luahbtex_says_what_it_is() {
     let source = [
@@ -172,8 +164,6 @@ fn luahbtex_says_what_it_is() {
     }
 }
 
-/// A document that names no engine runs on the one its class is written for. Pins that jsarticle, ujarticle,
-/// utarticle and jlreq were read as pdfLaTeX's, with an error per kanji.
 #[test]
 fn a_japanese_class_chooses_its_engine() {
     let dir = satex::util::TestDir::new("cjk-classes");
@@ -205,8 +195,6 @@ fn a_japanese_class_chooses_its_engine() {
     }
 }
 
-/// A finding stands where the reader looks for it, in a run made now and in one read from the cache. Pins
-/// that the stored run of a document whose class chose upLaTeX counted columns in bytes: `\ref` stood at 9, not at 23.
 #[test]
 fn a_stored_japanese_run_keeps_its_columns() {
     let source = "\\documentclass{ujarticle}\n\\begin{document}\n\\section{序論}\\label{s}\n\
@@ -230,8 +218,6 @@ fn a_stored_japanese_run_keeps_its_columns() {
     assert_eq!((columns(), columns()), ((Some(13), Some(23)), (Some(13), Some(23))));
 }
 
-/// ptex-base.ch: a direction set in a group is the list's, and the list's end or the alignment entry's gives it back;
-/// an entry itself may set none. Each row as eptex writes it.
 #[test]
 fn a_direction_set_in_a_group_holds_to_the_end_of_its_list() {
     let source = [
@@ -248,9 +234,6 @@ fn a_direction_set_in_a_group_holds_to_the_end_of_its_list() {
     assert_eq!(got, "yyyttyyttyty");
 }
 
-/// PTeX turns a box set in a list of another direction, so its size depends on who asks (ptex-manual.pdf,
-/// "Directions"). The values are those of `ptex -ini` (TeX Live 2026). Pins that one `\tate` anywhere made the size
-/// and the direction of every box unknown, and that `{\tate}` ended with its group.
 #[test]
 fn a_box_is_read_in_the_direction_of_the_list_around_it() {
     if !crate::support::installed() || satex::project::paths::which("eptex").is_err() {

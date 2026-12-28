@@ -1,5 +1,3 @@
-//! Asking for and downloading the packages a run lacked ([`crate::lsp::store`]).
-
 use std::io::{BufRead, Write};
 use std::path::Path;
 
@@ -13,7 +11,6 @@ fn say(out: &mut impl Write, text: &str) {
     let _ = writeln!(out, "{}", render::report(&format!("satex: {text}")));
 }
 
-/// [`offer`] on this process's terminal: a question only where a person sees it and can answer.
 pub fn after(analysis: &Analysis, cfg: &Config, may_ask: bool) -> bool {
     let quiet = crate::caches::background::opted_out(|name| std::env::var_os(name));
     let interactive = !quiet && ask::possible(may_ask);
@@ -21,8 +18,6 @@ pub fn after(analysis: &Analysis, cfg: &Config, may_ask: bool) -> bool {
     offer(analysis, cfg, interactive, global.as_deref(), &mut std::io::stdin().lock(), &mut std::io::stderr())
 }
 
-/// After a run: the packages it lacked are downloaded where `texmf.missing` allows it, asked once on an `interactive`
-/// terminal and recorded in `global`. Enter means not now. True when the run should be made again with them.
 pub fn offer(
     analysis: &Analysis,
     cfg: &Config,

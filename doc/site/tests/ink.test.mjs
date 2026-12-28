@@ -1,5 +1,3 @@
-// A drawn formula read by where its strokes stand (strokes.ts `formula`, `tex`): which strokes make one symbol, and what is
-// a script, a limit, a fraction or under a root. The symbols are named by the test: matching them is the browser's part.
 import assert from 'node:assert/strict';
 import { test } from './harness.mjs';
 
@@ -35,11 +33,9 @@ const cases = {
   '\\frac{1}{2}x': () => { line([0, .4], [.7, .4]); put('1', .25, .6); put('2', .15, -.8); put('x', .95, .1); },
   '2.3': () => row('2.3'),
 };
-// Each layout, with a shaky hand, reads as its TeX; a symbol of several strokes (`i`, `=`, `≤`, `÷`) is one, two symbols never are.
 for (const [want, draw] of Object.entries(cases)) test(`ink: ${want}`, () => {
   for (let k = 0; k < 10; k++) { draw(); assert.equal(read(), want); }
 });
-// Nothing drawn reads as nothing; a root with nothing under it yet is a root with an empty slot.
 test('ink: empty, and a root alone', () => {
   assert.equal(formula([]), null);
   assert.equal(tex(null, () => 'x'), '');

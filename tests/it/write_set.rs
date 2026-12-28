@@ -1,17 +1,10 @@
-//! What a loop of unknown bound may affect, per TeX state class. The written value covers etex's, untouched
-//! state stays exact, and the loop ends by a fixpoint, not a limit. Then type refinement from use, with
-//! `analysis.assume_compiles` on and off.
-//!
-//! Every probe runs `\lp` with `\n=\pdfelapsedtime` (unknown). etex runs the same source with `\n=3` (`\n=2` where
-//! noted). `\def\okX{}` marks what must hold, `\def\badX{}` what must not: satex defines every `ok` on some path and
-//! no `bad` on any. Failing rows are the to-do list: never ignore them.
+//! What a loop of unknown bound may affect, per TeX state class.
 
 use crate::support::PRELUDE;
 use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::Config;
 
-/// `\i` counts passes, `\n` is the unknown bound.
 const HEAD: &str = r"\countdef\i=200 \countdef\n=201 \n=\N \i=0 ";
 
 fn cfg(assume_compiles: bool) -> Config {
@@ -32,12 +25,10 @@ pub(crate) fn source(setup: &str, body: &str, check: &str) -> String {
     )
 }
 
-/// Every name defined on any path.
 fn defined(analysis: &Analysis) -> Vec<String> {
     analysis.facts.defs.iter().map(|d| analysis.interner.name(d.name).to_string()).collect()
 }
 
-/// The `\def\okX`/`\def\badX` markers a probe text names.
 fn markers(text: &str, kind: &str) -> Vec<String> {
     let pat = format!(r"\def\{kind}");
     let mut out: Vec<String> = text
@@ -53,7 +44,6 @@ fn markers(text: &str, kind: &str) -> Vec<String> {
     out
 }
 
-/// Diagnostics that say a limit, not a fixpoint, ended something.
 const CUT: &[&str] = &["limit-reached", "line-budget-cut", "nesting-widened", "recursion-widened", "budget-exhausted"];
 
 fn problems(analysis: &Analysis, text: &str) -> Option<String> {
@@ -76,7 +66,6 @@ fn problems(analysis: &Analysis, text: &str) -> Option<String> {
     (!why.is_empty()).then(|| why.join("; "))
 }
 
-/// One state class: (name, setup, loop body, check after the loop).
 pub(crate) type Row = (&'static str, &'static str, &'static str, &'static str);
 
 fn run_rows(rows: &[Row]) {
@@ -90,10 +79,8 @@ fn run_rows(rows: &[Row]) {
     );
 }
 
-/// Registers, by number and by computed number.
 pub(crate) const REGISTERS: &[Row] = &[
-    // etex: \count1=6, \count2=5. `\count1<0` is no `bad`: `\advance` has no overflow check (tex.web § 1238),
-    // so 2^30 passes wrap negative, and `\n` may be that large.
+    // `\count1<0` is no `bad`: `\advance` has no overflow check (tex.web § 1238), so 2^30 passes wrap negative.
     (
         "count",
         r"\count2=5 \count1=0 ",
@@ -107,7 +94,7 @@ pub(crate) const REGISTERS: &[Row] = &[
         r"\count\numexpr10+\i\relax=\i ",
         r"\ifnum\count13=3 \def\okA{}\fi \ifnum\count5=7 \else\def\badA{}\fi ",
     ),
-    // etex: \dimen1=3pt, \dimen2=3pt. `\dimen1<0pt` is reachable as for `count` (tex.web § 1238).
+    // `\dimen1<0pt` is reachable as for `count` (tex.web § 1238).
     (
         "dimen",
         r"\dimen2=3pt \dimen1=0pt ",
@@ -151,7 +138,6 @@ pub(crate) const REGISTERS: &[Row] = &[
     ),
 ];
 
-/// Meanings: token lists that grow, names built from numbers, callees chosen by number.
 pub(crate) const MEANINGS: &[Row] = &[
     // etex: \t=abxxx, \u=cd
     (
@@ -164,8 +150,8 @@ pub(crate) const MEANINGS: &[Row] = &[
     ("macro_digits", r"\def\d{7}", r"\edef\d{\d1}", r"\ifnum\d=7111 \def\okA{}\fi \ifnum\d<0 \def\badB{}\fi "),
     // etex: \f1..\f3 defined to their digit, \g3 not
     (
-        // etex: with `\N` below 2, `\f2` is `\relax` and `\ifnum\relax<0` is
-        // `0=0` after two errors, true: only a defined `\f2` is checked.
+        // With `\N` below 2, `\f2` is `\relax` and `\ifnum\relax<0` is true after two errors, so only a defined `\f2`
+        // is checked.
         "csname_family",
         "",
         r"\expandafter\edef\csname f\the\i\endcsname{\the\i}",
@@ -185,7 +171,7 @@ pub(crate) const MEANINGS: &[Row] = &[
         r"\use{h\the\i}",
         r"\ifnum\count23=1 \def\okA{}\fi \ifnum\count21=1 \def\okB{}\fi \ifnum\count29=4 \else\def\badA{}\fi ",
     ),
-    // etex: the callee defines a new name per pass; \k3 defined, \kk not
+    // etex: the callee defines a new name per pass. \k3 defined, \kk not
     (
         "callee_defines",
         r"\def\mk#1{\expandafter\def\csname k#1\endcsname{}}",
@@ -194,7 +180,6 @@ pub(crate) const MEANINGS: &[Row] = &[
     ),
 ];
 
-/// Character code tables (tex.web §§ 230-236).
 pub(crate) const CODES: &[Row] = &[
     // etex: \catcode131=11, ! stays 12, a stays 11
     (
@@ -247,7 +232,6 @@ pub(crate) const CODES: &[Row] = &[
     ),
 ];
 
-/// Parameters, fonts, interaction, waiting tokens, streams.
 pub(crate) const PARAMETERS: &[Row] = &[
     // etex: \everypar={axxx}, \everyhbox={keep}
     (
@@ -326,7 +310,7 @@ pub(crate) const PARAMETERS: &[Row] = &[
         r"\afterassignment\y ",
         r"\count9=0 \ifnum\count7=3 \def\okA{}\fi \ifnum\count8=4 \else\def\badA{}\fi ",
     ),
-    // etex: write streams opened and closed per pass; \read stream 9 untouched
+    // etex: write streams opened and closed per pass. \read stream 9 untouched
     (
         "streams",
         "",
@@ -335,7 +319,6 @@ pub(crate) const PARAMETERS: &[Row] = &[
     ),
 ];
 
-/// Typeset output, last items, nesting.
 pub(crate) const NESTING: &[Row] = &[
     // etex: horizontal mode, not inner
     ("mode", "", r"\ifodd\i\hbox{}\else\indent\fi ", r"\ifhmode\def\okA{}\fi \ifinner\def\badA{}\fi "),
@@ -387,15 +370,13 @@ fn modes_and_nesting() {
     run_rows(NESTING);
 }
 
-/// expl3 variables under the real kernel. `\\l_tmpa_tl` grows each pass, so no exact fixpoint exists: the loop is
-/// summarized (`recursion-widened`), which must still cover etex and stay exact for what the loop leaves alone.
 #[test]
 fn expl3_variables() {
     if !crate::support::kernel_has("\\ExplSyntaxOn") {
         return;
     }
-    // etex (latex format, \N=3): \l_tmpa_tl=abxxx, \g_tmpa_int=6, the others untouched.
-    // `\g_tmpa_int` may go negative: `\advance` wraps (tex.web § 1238) for a large `\N`.
+    // etex (latex format, \N=3): \l_tmpa_tl=abxxx, \g_tmpa_int=6. `\g_tmpa_int` may go negative, since `\advance` wraps
+    // (tex.web § 1238).
     let probe = r"\ExplSyntaxOn
 \tl_set:Nn \l_tmpa_tl {ab} \tl_set:Nn \l_tmpb_tl {keep} \int_gset:Nn \g_tmpb_int {5}
 \int_step_inline:nn {\N} { \tl_put_right:Nn \l_tmpa_tl {x} \int_gadd:Nn \g_tmpa_int {2} }
@@ -414,32 +395,25 @@ fn expl3_variables() {
     }
 }
 
-/// Type refinement from use. Each probe makes `\x` one of several texts (a join, or a widened loop) and reads it
-/// where TeX requires a type. `\isdig` marks the path where `\x` begins with a digit, `\islet` one with a letter.
-/// etex with `\n=3` takes the first (it compiles), with `\n=2` the second (it raises "Missing number" and goes on).
-/// (name, setup, loop body, the typed use, whether `\n=2` errs in etex)
 type Refine = (&'static str, &'static str, &'static str, &'static str, bool);
 
 const REFINE: &[Refine] = &[
-    // etex \n=3: \x=1, compiles; \n=2: \x=a, Missing number, \count1=0
+    // etex \n=3: \x=1, compiles. \n=2: \x=a, Missing number, \count1=0
     ("number_join", r"\def\x{}", r"\edef\x{\ifodd\i 1\else a\fi}", r"\count1=\x\relax ", true),
-    // etex \n=3: \x=1, compiles; \n=2: \x=a, Missing number, \ifnum 0>0
+    // etex \n=3: \x=1, compiles. \n=2: \x=a, Missing number, \ifnum 0>0
     ("ifnum_join", r"\def\x{}", r"\edef\x{\ifodd\i 1\else a\fi}", r"\ifnum\x>0 \fi ", true),
-    // etex \n=3: \x=1a1, \count1=1; \n=2: \x=1a, \count1=1: never an error
+    // etex \n=3: \x=1a1, \count1=1. \n=2: \x=1a, \count1=1: never an error
     ("number_widened", r"\def\x{}", r"\edef\x{\x\ifodd\i 1\else a\fi}", r"\count1=\x\relax ", false),
-    // etex \n=3: \x=1, \dimen1=1pt; \n=2: \x=a, Missing number, Illegal unit
+    // etex \n=3: \x=1, \dimen1=1pt. \n=2: \x=a, Missing number, Illegal unit
     ("dimen_join", r"\def\x{}", r"\edef\x{\ifodd\i 1\else a\fi}", r"\dimen1=\x pt\relax ", true),
 ];
 
 const CLASSIFY: &str = r"\def\first#1#2\end{\ifcat#1a\def\islet{}\fi\ifcat#11\def\isdig{}\fi}";
 
 fn refine_source(setup: &str, body: &str, use_: &str) -> String {
-    // The use, then the binding read again: a refinement must stick.
     source(&format!("{CLASSIFY}{setup}"), body, &format!(r"{use_}\expandafter\first\x\end "))
 }
 
-/// Every etex run is covered, the erring one included, and its error is reported, never assumed away.
-/// The probes are the document's own text, whose errors are kept whether or not library code is assumed to compile.
 fn refinement_kept(assume_compiles: bool) {
     crate::support::table(
         REFINE,
@@ -484,7 +458,6 @@ fn refinement_without_assume_compiles() {
     refinement_kept(false);
 }
 
-/// An error certain on every concrete run is real: reported and its path kept, with or without the assumption.
 #[test]
 fn certain_error_is_kept() {
     // etex: Missing number, \count1=0, then \okE is defined

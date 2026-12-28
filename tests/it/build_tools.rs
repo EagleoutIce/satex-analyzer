@@ -1,5 +1,3 @@
-//! The tools a build runs beside the engine, told from what the document writes and asks for.
-
 use satex::analysis::machine::Machine;
 use satex::project::config::Config;
 
@@ -12,8 +10,7 @@ fn tools(name: &str, head: &str, body: &str, cfg: &Config) -> Vec<&'static str> 
     Machine::analyze(&source, Some(&path), cfg).plugins.tools.iter().map(|t| t.as_str()).collect()
 }
 
-/// Checked with pdflatex (TeX Live 2026): the file each document writes for the tool, and the `No file m.…` of its log.
-/// Pins natbib naming BibTeX in a document without a bibliography, and `record` naming makeglossaries beside bib2gls.
+/// Checked with pdflatex (TeX Live 2026): the file each document writes and its log's `No file m.…` line.
 #[test]
 fn the_files_a_document_writes_and_asks_for_name_its_tools() {
     if !crate::support::installed() {
@@ -56,8 +53,6 @@ fn the_files_a_document_writes_and_asks_for_name_its_tools() {
     }
 }
 
-/// A package whose code is not read shows no files: `load.tools` names its tool, biblatex's `bib.backend` and
-/// `% !BIB program`.
 #[test]
 fn a_package_not_read_needs_the_tool_the_settings_name() {
     if !crate::support::installed() {

@@ -1,8 +1,3 @@
-// The crash shapes of tests/it/crash.rs on the playground's wasm build, under node: the worker's own binary and
-// its call stack, which is the JS engine's and far smaller than a native thread's.
-//   SATEX_CRASH_SHAPES=target/e2e/shapes scripts/t.sh crash::hostile     # writes the shapes
-//   node doc/site/e2e/crash.mjs target/site/play target/e2e/shapes       # exit 1 on a crash
-// A shape must end by itself: no RangeError (stack), no abort, no panic, no internal error.
 import { readFileSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -14,7 +9,6 @@ const glue = names.find((n) => /^satex(-[0-9a-f]+)?\.js$/.test(n)), wasm = names
 globalThis.require = createRequire(import.meta.url); globalThis.__filename = join(dir, glue); globalThis.__dirname = dir;
 vm.runInThisContext(`${readFileSync(join(dir, glue), 'utf8')}\nglobalThis.createSatex = createSatex;`, { filename: glue });
 const binary = readFileSync(join(dir, wasm));
-/** The bare engine, as the test runs it: no TeX files are needed. */
 const ARGS = ['lint', '-f', 'main.tex', '--no-config', '--no-packages', '--no-classes', '--set', 'load.format=false', '--set', 'texmf.kpsewhich=false', '--set', 'limits.steps=400000'];
 const DEATHS = ['panicked at', 'overflowed its stack', 'memory allocation of', 'internal-error', 'satex hit a bug', 'Aborted('];
 let failed = 0;

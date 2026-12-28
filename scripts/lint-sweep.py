@@ -65,10 +65,8 @@ MATH_RULES = {"math-operator-name", "math-punctuation", "dimension-times", "elli
 FONT_RULES = {"accent-on-dotted-letter", "missing-italic-correction", "stray-italic-correction", "zero-italic-correction"}
 # Triggers that are a formula themselves: inside `\texttt` they are math still.
 FORMULA = {"math-operator-name", "math-punctuation"}
-# A context where the rule's own trigger is still the mistake it names:
-# `\cref` sets its lowercase name at a sentence start.
-# A filler that is itself the mistake (`\cref` at a sentence start, a `\ref`
-# with a space in front), or sets a number the range rule rightly reads.
+# (rule, context) pairs where the filler is itself the mistake or sets something the rule rightly reads, such as
+# `\cref` at a sentence start.
 INTENDED = {("sentence-capital", "w-cref"), ("missing-nonbreaking-space", "w-ref"),
             ("missing-nonbreaking-space", "w-cite"), ("wrong-dash", "w-ref"), ("wrong-dash", "w-cref")}
 

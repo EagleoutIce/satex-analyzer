@@ -1,8 +1,5 @@
-//! The full-screen view of `satex compile` (ratatui on crossterm): panes for the passes, the
-//! engine's log, the diagnostics and the output files, redrawn ten times a second from the
-//! board's snapshot ([`board::snapshot`]). [`Caps`] detects the glyphs, colour level and OSC 8
-//! links once. Drawing is a pure function of the snapshot, the view state ([`Ui`]) and the
-//! capabilities, so tests draw it on a `TestBackend`.
+//! The full-screen view of `satex compile`. Drawing is a pure function of the board's snapshot, [`Ui`] and [`Caps`], so tests
+//! draw on a `TestBackend`.
 use super::board::{self, Now, Pass, QUIT, REBUILD, SCREEN, View};
 use crate::util::lock;
 use crate::util::plural;
@@ -25,7 +22,6 @@ use std::io::Write;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-/// How many colours the terminal shows.
 #[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
 pub enum Level {
     None,
@@ -34,7 +30,6 @@ pub enum Level {
     True,
 }
 
-/// What the terminal can show: Unicode glyphs, colours, OSC 8 links.
 #[derive(Clone, Copy, Debug)]
 pub struct Caps {
     pub unicode: bool,
@@ -43,11 +38,8 @@ pub struct Caps {
 }
 
 impl Caps {
-    /// ASCII, no colour, no links: what a dumb terminal gets.
     pub const PLAIN: Caps = Caps { unicode: false, color: Level::None, links: false };
 
-    /// From the environment, as the `supports-*` crates read it (`NO_COLOR`, `CLICOLOR_FORCE`,
-    /// `FORCE_HYPERLINK`, `TERM`, locale ...), for stderr, where the screen is drawn.
     pub fn detect() -> Caps {
         let color = match supports_color::on(supports_color::Stream::Stderr) {
             Some(c) if c.has_16m => Level::True,
@@ -63,35 +55,28 @@ impl Caps {
     }
 }
 
-/// The capabilities of this terminal, detected once.
 pub fn caps() -> Caps {
     static CAPS: OnceLock<Caps> = OnceLock::new();
     *CAPS.get_or_init(Caps::detect)
 }
 
-/// Whether the screen is the default here: an interactive, capable terminal that is not a CI log
-/// and not tiny.
 pub fn wanted() -> bool {
     let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
     let size = terminal_size::terminal_size_of(std::io::stderr()).map(|(w, h)| (w.0, h.0));
     capable() && var("CI").is_none() && size.is_some_and(|(w, h)| w >= 60 && h >= 16)
 }
 
-/// A terminal that can take the screen: stderr is one and `TERM` is not `dumb`.
 pub(super) fn capable() -> bool {
     crate::util::progress::terminal(std::io::stderr())
         && std::env::var("TERM").is_ok_and(|t| !t.is_empty() && t != "dumb")
 }
 
-/// Clears and forces a full redraw. Not `Terminal::clear`, which asks for the cursor (`ESC[6n`)
-/// and waits 2 s per call for an answer a multiplexer or serial console never gives. The
-/// board hides the cursor, so none is needed.
+/// Not `Terminal::clear`, which asks for the cursor and waits 2 s for an answer a multiplexer or serial console never gives.
 fn wipe<B: ratatui::backend::Backend>(term: &mut Terminal<B>) {
     let area = term.get_frame().area();
     let _ = term.resize(area);
 }
 
-/// The glyphs of one look.
 pub(super) struct Glyphs {
     pub(super) ok: &'static str,
     pub(super) bad: &'static str,
@@ -104,7 +89,6 @@ pub(super) struct Glyphs {
     track: &'static str,
     thumb: &'static str,
     pub(super) arrow: &'static str,
-    /// Eighths of a cell, for a bar that ends inside one; none in ASCII.
     eighths: &'static [&'static str],
 }
 
@@ -147,12 +131,10 @@ const ASCII: Glyphs = Glyphs {
     eighths: &[],
 };
 
-/// The glyphs and styles `caps` can show.
 pub(super) fn look(caps: Caps) -> (&'static Glyphs, Theme) {
     (if caps.unicode { &UNICODE } else { &ASCII }, Theme::new(caps.color))
 }
 
-/// The terminal's vocabulary for cells. Without colour, bold and dim carry the emphasis.
 pub(super) struct Theme {
     pub(super) dim: Style,
     pub(super) ok: Style,
@@ -182,7 +164,6 @@ impl Theme {
     }
 }
 
-/// An OSC 8 link the screen draws over cells it has drawn: `len` cells from (`x`, `y`).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
     pub x: u16,
@@ -191,7 +172,6 @@ pub struct Link {
     pub url: String,
 }
 
-/// One row of a pane: its line, and where in it a file name stands (column, width, address).
 struct Row {
     line: Line<'static>,
     link: Option<(usize, usize, String)>,
@@ -203,7 +183,6 @@ impl From<Line<'static>> for Row {
     }
 }
 
-/// A file's row: `lead` spans, then the name as a link when the file is there.
 fn file_row(
     lead: Vec<Span<'static>>,
     name: &str,
@@ -225,10 +204,8 @@ const LOG: usize = 1;
 const DIAG: usize = 2;
 const FILES: usize = 3;
 const NAMES: [&str; 4] = ["Passes", "Log", "Diagnostics", "Files"];
-/// The key that opens each pane.
 const KEYS: [char; 4] = ['p', 'l', 'd', 'f'];
 
-/// One pane's scroll: its first row, whether it follows the newest, and what the last frame drew.
 #[derive(Clone, Copy, Debug, Default)]
 struct Pane {
     pos: usize,
@@ -238,10 +215,8 @@ struct Pane {
     rect: Rect,
 }
 
-/// The view's own state: focus, scrolling, selection, help.
 #[derive(Clone, Debug, Default)]
 pub struct Ui {
-    /// The pane shown over the whole body; none: the summary.
     open: Option<usize>,
     focus: usize,
     pane: [Pane; 4],
@@ -256,7 +231,6 @@ impl Ui {
         Ui { pane: [0, 1, 2, 3].map(follow), ..Ui::default() }
     }
 
-    /// Moves the focused pane by `d` rows: its view, the diagnostics' selection.
     fn scroll(&mut self, n: usize, d: isize) {
         let p = &mut self.pane[n];
         let max = p.len.saturating_sub(p.rows);
@@ -284,7 +258,6 @@ impl Ui {
         (self.open, self.focus) = (Some(n), n);
     }
 
-    /// Opens pane `n`, or closes it when it is open.
     fn toggle(&mut self, n: usize) {
         match self.open == Some(n) {
             true => self.open = None,
@@ -297,7 +270,6 @@ impl Ui {
     }
 }
 
-/// What a key or mouse event asks of the loop.
 #[derive(Debug, PartialEq)]
 enum Act {
     None,
@@ -358,12 +330,10 @@ impl Ui {
     }
 }
 
-/// Bytes as `12.3 KiB`.
 fn size(bytes: u64) -> String {
     bytesize::ByteSize(bytes).to_string()
 }
 
-/// A bar of `width` cells: filled to `fraction`, else a block moving to and fro.
 fn gauge(fraction: Option<f64>, width: usize, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Span<'static>> {
     let (full, at) = match fraction {
         Some(f) => ((f.clamp(0.0, 1.0) * width as f64).round() as usize, 0),
@@ -376,7 +346,6 @@ fn gauge(fraction: Option<f64>, width: usize, tick: usize, g: &Glyphs, th: &Them
     let fill = |n: usize, s: &str| s.repeat(n);
     match fraction {
         Some(f) => {
-            // whole cells, then the eighths of the one it ends in
             let eighths = (f.clamp(0.0, 1.0) * width as f64 * 8.0).round() as usize;
             let (whole, part) = match g.eighths.is_empty() {
                 true => (full, ""),
@@ -393,18 +362,14 @@ fn gauge(fraction: Option<f64>, width: usize, tick: usize, g: &Glyphs, th: &Them
     }
 }
 
-/// A pass done: its time against the longest, then what it read and set and why it ran.
-/// E.g. `read 17 files → 3 pages`.
 fn read(p: &Pass, g: &Glyphs) -> String {
     format!("read {} {} {}", plural(p.stats.files as usize, "file"), g.arrow, plural(p.stats.pages as usize, "page"))
 }
 
-/// The widest [`read`] of `v`'s passes: the column the rows' reasons start after.
 fn read_width(v: &View, g: &Glyphs) -> usize {
     v.passes.iter().map(|p| read(p, g).chars().count()).max().unwrap_or(0)
 }
 
-/// `width`: the column of the reasons, so they align across the rows.
 fn pass_row(p: &Pass, longest: Option<f64>, width: usize, g: &Glyphs, th: &Theme) -> Row {
     let mut spans = vec![Span::styled(format!("{} ", g.ok), th.ok), Span::raw(format!("pass {:<2} ", p.n))];
     if let Some(longest) = longest {
@@ -414,7 +379,6 @@ fn pass_row(p: &Pass, longest: Option<f64>, width: usize, g: &Glyphs, th: &Theme
     spans.push(Span::raw(format!("{:>6.2} s  ", p.secs)));
     spans.push(Span::styled(format!("{:<width$}  ", read(p, g)), th.dim));
     spans.push(Span::raw(format!("{}  ", p.how)));
-    // why the next pass ran: the files this one changed
     let why = match p.why.trim() {
         "" => String::new(),
         w if w.split(',').all(|f| f.trim().contains('.') && !f.trim().contains(' ')) => format!("rerun: {w} changed"),
@@ -424,10 +388,8 @@ fn pass_row(p: &Pass, longest: Option<f64>, width: usize, g: &Glyphs, th: &Theme
     Row::from(Line::from(spans))
 }
 
-/// Cells of the files, pages, bytes and build gauges, which stand under each other.
 const BUILD_GAUGE: usize = 14;
 
-/// The running pass: a header and one gauge each of files, pages and bytes against the last build's.
 fn now_rows(now: &Now, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Row> {
     let spin = g.spin[tick % g.spin.len()];
     let share = now.fraction.map_or("  ?%".to_string(), |f| format!("{:>3}%", (f * 100.0) as u32));
@@ -461,15 +423,12 @@ fn now_rows(now: &Now, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Row> {
     ]
 }
 
-/// The longest pass's seconds, the scale of the bars: none for one pass, a bar of times only compares.
 fn longest(v: &View) -> Option<f64> {
     (v.passes.len() > 1).then(|| v.passes.iter().map(|p| p.secs).fold(0.0, f64::max).max(1e-3))
 }
 
-/// The running pass, the done ones, then the tools' rows.
 fn pass_pane(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     let (longest, width) = (longest(v), read_width(v, g));
-    // the running pass first, then the done ones newest first: what matters stays in view
     let mut rows: Vec<Row> = v.now.iter().flat_map(|n| now_rows(n, v.tick, g, th)).collect();
     rows.extend(v.passes.iter().rev().map(|p| pass_row(p, longest, width, g, th)));
     rows.extend(v.tools.iter().map(|t| Line::from(Span::styled(format!("{} {t}", g.dot), th.dim)).into()));
@@ -479,7 +438,6 @@ fn pass_pane(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     rows
 }
 
-/// The engine's output, or the board's own lines before it printed any.
 fn log_pane(v: &View, th: &Theme) -> Vec<Row> {
     let lines = if v.output.is_empty() { &v.log } else { &v.output };
     let style = |l: &str| match () {
@@ -490,12 +448,10 @@ fn log_pane(v: &View, th: &Theme) -> Vec<Row> {
     lines.iter().map(|l| Line::from(Span::styled(l.trim().to_string(), style(l))).into()).collect()
 }
 
-/// The directory the document is in: the files findings name are relative to it or to here.
 fn dir(v: &View) -> std::path::PathBuf {
     std::path::Path::new(&v.doc).parent().map(Into::into).unwrap_or_default()
 }
 
-/// A finding is `file:line  code  message`; the errors come first.
 fn diag_pane(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     let errors: usize = v.findings.iter().map(|f| f.1).sum();
     let dir = dir(v);
@@ -513,7 +469,6 @@ fn diag_pane(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     rows
 }
 
-/// The files the engine wrote.
 fn file_pane(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     let dir = dir(v);
     let mut rows: Vec<Row> = v
@@ -532,8 +487,6 @@ fn file_pane(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     rows
 }
 
-/// One pane in `area`: bordered, titled, its rows from the scroll position, a scrollbar when
-/// they do not fit. The links of the visible rows go to `links`.
 fn pane(
     f: &mut Frame,
     (area, n): (Rect, usize),
@@ -593,13 +546,9 @@ fn pane(
     }
 }
 
-/// The summary: the running pass (or the last build's passes and files), the findings, the
-/// newest log line.
 fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     let mut rows: Vec<Row> = match &v.now {
         Some(now) => now_rows(now, v.tick, g, th).into_iter().take(2).collect(),
-        // what the build made first, then the findings, then the passes: a short screen keeps the top
-        // (the engine's output: the tools' files are in the files pane)
         None => {
             file_pane(v, g, th).into_iter().zip(&v.files).filter(|(_, f)| f.1 > 0).map(|(r, _)| r).take(2).collect()
         }
@@ -628,10 +577,8 @@ fn summary(v: &View, g: &Glyphs, th: &Theme) -> Vec<Row> {
     rows
 }
 
-/// Findings the summary lists before it points at the pane.
 const SHOWN: usize = 5;
 
-/// The link of row `i` of `area` (column, width, url), cut to the area's width.
 fn push_link(links: &mut Vec<Link>, area: Rect, i: usize, link: Option<(usize, usize, String)>) {
     let Some((col, width, url)) = link else { return };
     let room = usize::from(area.width).saturating_sub(col);
@@ -640,7 +587,6 @@ fn push_link(links: &mut Vec<Link>, area: Rect, i: usize, link: Option<(usize, u
     }
 }
 
-/// `rows` from the top of `area`, without a frame; their links to `links`.
 fn bare(f: &mut Frame, area: Rect, rows: Vec<Row>, links: &mut Vec<Link>) {
     let mut lines = Vec::new();
     for (i, row) in rows.into_iter().take(usize::from(area.height)).enumerate() {
@@ -650,12 +596,10 @@ fn bare(f: &mut Frame, area: Rect, rows: Vec<Row>, links: &mut Vec<Link>) {
     f.render_widget(Paragraph::new(lines), area);
 }
 
-/// The whole screen for `v`. Returns the links to lay over what was drawn ([`overlay`]).
 pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
     let (g, th) = look(caps);
     let area = f.area();
     let mut links = Vec::new();
-    // any size shows something: the info line, the keys and the margins go first as rows run out
     let (info_rows, foot_rows) = (u16::from(area.height >= 6), u16::from(area.height >= 3));
     let [head, body, foot] =
         Layout::vertical([Constraint::Length(1 + info_rows), Constraint::Min(0), Constraint::Length(foot_rows)])
@@ -668,13 +612,11 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
         (None, Some(last)) => Span::styled(format!("{} {}", g.bad, last[3]), th.bad),
         (None, None) => Span::styled(format!("{spin} starting"), th.dim),
     };
-    // the last build's time and clock, also while the next one runs
     let took = v.history.first().map(|h| {
         let label = if v.now.is_some() { "last " } else { "" };
         Span::styled(format!("  {label}{} {} {}", h[2], g.dot, &h[0][..5.min(h[0].len())]), th.dim)
     });
     let title = Line::from(vec![Span::styled("satex compile ", th.bold), Span::styled(v.doc.clone(), th.bold)]);
-    // the time yields to the title on a narrow screen
     let room = usize::from(head.width).saturating_sub(title.width() + state.width() + 1);
     let took = took.filter(|t| t.width() <= room);
     let state = Line::from([Some(state), took].into_iter().flatten().collect::<Vec<_>>());
@@ -741,7 +683,6 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
     links
 }
 
-/// The keys, over the middle of the screen.
 fn help(f: &mut Frame, g: &Glyphs, th: &Theme) {
     let keys = [
         ("d l p f", "diagnostics, log, passes, files"),
@@ -766,7 +707,6 @@ fn help(f: &mut Frame, g: &Glyphs, th: &Theme) {
     f.render_widget(Paragraph::new(lines).block(block), area);
 }
 
-/// Writes the links over the cells just drawn: each one's text again, between OSC 8 start and end.
 fn overlay(backend: &mut CrosstermBackend<std::io::Stderr>, buf: &Buffer, links: &[Link]) -> std::io::Result<()> {
     for l in links {
         let cells: Vec<_> = (l.x..l.x + l.len).map(|x| (x, l.y, &buf[(x, l.y)])).collect();
@@ -777,21 +717,18 @@ fn overlay(backend: &mut CrosstermBackend<std::io::Stderr>, buf: &Buffer, links:
     Ok(())
 }
 
-/// The terminal's modes the screen sets, and gives back.
 #[cfg(unix)]
 const LEAVE: &str = style::LEAVE_SCREEN;
 
-/// Serializes drawing and the restore: nothing is drawn once the terminal is given back.
+/// nothing is drawn once the terminal is given back
 static DRAW: Mutex<()> = Mutex::new(());
-/// Findings picked with Enter where no editor is set: printed after the screen closes.
 static PICKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
 /// The terminal's settings and descriptor as they were, for a signal's restore: no lock, no
 /// allocation there.
 #[cfg(unix)]
 static RAW: OnceLock<(libc::c_int, libc::termios)> = OnceLock::new();
 
-/// SIGTERM or SIGHUP while the screen is up: the terminal back as it was, then the signal's own
-/// end (the whole group where this process leads it, as [`super::group::die_together`] has it).
+/// Signals the whole group where this process leads it, as [`super::group::die_together`] does.
 #[cfg(unix)]
 extern "C" fn on_signal(sig: libc::c_int) {
     // SAFETY: `write`, `tcsetattr`, `getpgrp`, `getpid`, `kill`, `signal` and `raise` are
@@ -809,7 +746,6 @@ extern "C" fn on_signal(sig: libc::c_int) {
     }
 }
 
-/// Whether the full screen's signal handler is installed ([`Screen::open`]).
 pub fn holds_signals() -> bool {
     #[cfg(unix)]
     return RAW.get().is_some();
@@ -817,7 +753,6 @@ pub fn holds_signals() -> bool {
     false
 }
 
-/// Saves the terminal's settings and takes SIGTERM and SIGHUP, so a kill gives the terminal back.
 #[cfg(unix)]
 fn catch_signals() {
     let Ok(tty) = std::fs::File::open("/dev/tty") else { return };
@@ -835,9 +770,6 @@ fn catch_signals() {
     }
 }
 
-/// The full screen, on stderr's terminal in raw mode on the alternate screen. A thread draws it
-/// and reads the keys; the build is never waited for. Ended by [`restore`], the drop, a panic,
-/// `q` (between builds: the watch sees [`QUIT`]) and Ctrl+C.
 pub struct Screen(Option<std::thread::JoinHandle<()>>);
 
 pub(super) type Term = Terminal<CrosstermBackend<std::io::Stderr>>;
@@ -852,11 +784,9 @@ fn leave() {
     let _ = disable_raw_mode();
 }
 
-/// Takes the terminal: raw mode, the alternate screen, and given back on a signal, a panic or [`restore`].
 pub(super) fn take() -> Option<Term> {
     #[cfg(unix)]
     catch_signals();
-    // a terminal that reports no size (a bare pty) gets the classic 80x24
     let sized = ratatui::crossterm::terminal::size().is_ok_and(|(w, h)| w > 0 && h > 0);
     let viewport =
         if sized { Viewport::Fullscreen } else { Viewport::Fixed(Rect::new(0, 0, SIZE.0 as u16, SIZE.1 as u16)) };
@@ -874,8 +804,6 @@ pub(super) fn take() -> Option<Term> {
 }
 
 impl Screen {
-    /// Takes the terminal. None (the lines stay): stderr is no terminal that can take it.
-    /// Unless `explicit`, a terminal that is [`wanted`] only.
     pub fn open(explicit: bool) -> Option<Screen> {
         if !capable() || !(explicit || wanted()) {
             return None;
@@ -894,8 +822,6 @@ impl Drop for Screen {
     }
 }
 
-/// Gives the terminal back as it was: main screen, cursor, cooked mode. Once. Then the findings
-/// picked without an editor.
 pub fn restore() {
     let _draw = lock(&DRAW);
     if !SCREEN.swap(false, std::sync::atomic::Ordering::SeqCst) {
@@ -906,7 +832,6 @@ pub fn restore() {
     picked.iter().for_each(|p| eprintln!("{p}"));
 }
 
-/// The loop: a frame, then the events of the next 100 ms.
 fn run(term: &mut Term) {
     let (caps, mut ui) = (caps(), Ui::new());
     let mut tick = 0;
@@ -958,8 +883,6 @@ fn run(term: &mut Term) {
     }
 }
 
-/// Enter on a finding opens it in `$VISUAL`/`$EDITOR` (the screen waits for it), else names it.
-/// On a file: its path.
 fn open(term: &mut Term, ui: &mut Ui, n: usize) {
     let view = board::snapshot();
     let pick = match n {
@@ -977,7 +900,6 @@ fn open(term: &mut Term, ui: &mut Ui, n: usize) {
         lock(&PICKED).push(at);
         return;
     };
-    // a path with spaces is one program, not a program and its options
     let mut words: Vec<&str> = match std::path::Path::new(&editor).is_file() {
         true => vec![&editor],
         false => editor.split_whitespace().collect(),
@@ -995,15 +917,12 @@ fn open(term: &mut Term, ui: &mut Ui, n: usize) {
     }
 }
 
-/// The arguments that open `file` at `line` (empty: none) in the editor `cmd`, after `configured` and
-/// `editors.txt`.
 fn editor_args(
     configured: &std::collections::BTreeMap<String, String>,
     cmd: &str,
     file: &str,
     line: &str,
 ) -> Vec<String> {
-    // `code.cmd` is `code`
     let name = std::path::Path::new(cmd).file_stem().and_then(|n| n.to_str()).unwrap_or(cmd);
     let known = include_str!("editors.txt").lines().filter(|l| !l.starts_with('#'));
     let template = configured
@@ -1011,7 +930,7 @@ fn editor_args(
         .map(String::as_str)
         .or_else(|| known.filter_map(|l| l.split_once(' ')).find(|(n, _)| *n == name).map(|(_, t)| t));
     match template.filter(|_| !line.is_empty()) {
-        // split before the path goes in: one with spaces stays one argument
+        // split before the path goes in, so a path with spaces stays one argument
         Some(t) => t.split_whitespace().map(|w| w.replace("{line}", line).replace("{file}", file)).collect(),
         None => vec![file.to_string()],
     }
@@ -1022,7 +941,7 @@ mod tests {
     use super::*;
     use ratatui::backend::TestBackend;
 
-    /// A terminal that never answers the cursor query: asking panics.
+    /// Panics on the cursor query, as a terminal that never answers it would hang it.
     struct Mute(TestBackend);
     impl ratatui::backend::Backend for Mute {
         type Error = std::convert::Infallible;
@@ -1061,9 +980,6 @@ mod tests {
         }
     }
 
-    /// Clearing sends no cursor query (`ESC[6n`). Bug pinned: `Terminal::clear` sent it, and a
-    /// terminal that never answers (a multiplexer, a serial console, a CI pty) held
-    /// `compile --tui` 2 s per clear, so the board never showed.
     #[test]
     fn each_editor_is_told_the_line_its_way() {
         let mut configured = std::collections::BTreeMap::new();
@@ -1071,7 +987,6 @@ mod tests {
         assert_eq!(args(&configured, "/usr/bin/vim"), "+7|a b.tex");
         assert_eq!(args(&configured, "windsurf"), "-g|a b.tex:7");
         assert_eq!(args(&configured, "code.cmd"), "-g|a b.tex:7");
-        // an editor satex does not know gets no flag it might take for a file
         assert_eq!(args(&configured, "myeditor"), "a b.tex");
         configured.insert("myeditor".to_string(), "--at={line} {file}".to_string());
         assert_eq!(args(&configured, "myeditor"), "--at=7|a b.tex");
@@ -1134,7 +1049,6 @@ mod tests {
         }
     }
 
-    /// The screen as the rows of text a user reads, trailing blanks cut, and the links drawn.
     fn show(view: &View, ui: &mut Ui, caps: Caps, (w, h): (u16, u16)) -> (String, Vec<Link>) {
         let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
         let mut links = Vec::new();
@@ -1144,7 +1058,7 @@ mod tests {
         (rows.map(|r| r.trim_end().to_string()).collect::<Vec<_>>().join("\n"), links)
     }
 
-    /// Compares `text` with tests/golden/`name`.txt; `BLESS=1` writes it instead.
+    /// `BLESS=1` writes the golden file instead
     fn golden(name: &str, text: &str) {
         let path = format!("{}/../../tests/golden/{name}.txt", env!("CARGO_MANIFEST_DIR"));
         if std::env::var_os("BLESS").is_some() {
@@ -1154,16 +1068,12 @@ mod tests {
         assert_eq!(text, want.trim_end_matches('\n'), "{text}");
     }
 
-    /// The summary at 120x30 with Unicode, as a build starts. Pins the first screen users see:
-    /// a change here is deliberate.
     #[test]
     fn the_wide_screen_in_unicode() {
         let (text, _) = show(&sample(), &mut Ui::new(), Caps { links: false, ..ALL }, (120, 30));
         golden("screen_wide", &text);
     }
 
-    /// The summary at 70x26 in ASCII: no box-drawing or braille glyph anywhere. Pins the
-    /// fallback of a terminal without Unicode.
     #[test]
     fn the_stacked_screen_in_ascii() {
         let (text, _) = show(&sample(), &mut Ui::new(), Caps::PLAIN, (70, 26));
@@ -1171,9 +1081,6 @@ mod tests {
         golden("screen_ascii", &text);
     }
 
-    /// A finished build names each pass and what it read and set; its time bar shows only when
-    /// there are passes to compare. Pins a lone full bar with an unlabelled size beside the PDF's
-    /// own, read as two sizes of one file (2026-12-17).
     #[test]
     fn a_done_pass_says_what_it_read_and_set() {
         let mut view = View { now: None, ..sample() };
@@ -1187,9 +1094,6 @@ mod tests {
         golden("screen_done", &short);
     }
 
-    /// Panes open on demand: the summary shows none, `l` opens the log over the body, Tab
-    /// moves to the next pane, `l` again or Esc goes back. A one-row screen still shows the
-    /// title. Pins a pane drawn unasked, a key opening another pane, and Esc quitting from one.
     #[test]
     fn panes_open_on_demand_and_the_tiniest_screen_shows_none() {
         let mut ui = Ui::new();
@@ -1205,16 +1109,12 @@ mod tests {
         let (back, _) = show(&sample(), &mut ui, ALL, (60, 14));
         assert!(!back.contains("3 Diagnostics"), "{back}");
         assert_eq!(ui.key(KeyEvent::from(KeyCode::Esc)), Act::Quit);
-        // never "too small": the state first, then what fits
         let (tiny, _) = show(&sample(), &mut ui, ALL, (20, 5));
         assert!(tiny.contains("satex") && !tiny.contains("too small"), "{tiny}");
         let (one, _) = show(&sample(), &mut ui, ALL, (30, 1));
         assert!(one.starts_with("satex compile"), "{one}");
     }
 
-    /// The log follows its end until scrolled, End follows again, Home shows the first line, a
-    /// page moves by the pane's height less one. Pins a log that jumps back while following or
-    /// cannot return to the end.
     #[test]
     fn the_log_follows_scrolls_and_follows_again() {
         let (mut ui, v) = (Ui::new(), sample());
@@ -1233,8 +1133,6 @@ mod tests {
         assert!(end.contains("chap60.tex") && end.contains("follow"), "{end}");
     }
 
-    /// j and k move the diagnostics' selection within the list, and Enter asks to open the
-    /// selected one. Pins a selection that leaves the list or opens another row.
     #[test]
     fn the_selection_moves_within_the_diagnostics_and_enter_opens_it() {
         let (mut ui, v) = (Ui::new(), sample());
@@ -1251,9 +1149,6 @@ mod tests {
         assert_eq!(ui.key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)), Act::Stop);
     }
 
-    /// With links on, existing files' names are `file://` links within the screen, in the
-    /// summary's findings and the files pane; without, none. Pins links that point at nothing
-    /// or are drawn on a terminal that cannot show them.
     #[test]
     fn existing_files_are_links_where_the_terminal_has_them() {
         let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")).join("target/scratch/tui-links");
@@ -1276,8 +1171,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Without colour no cell carries a colour, only modifiers: `NO_COLOR` is honoured by the
-    /// buffer itself, whatever the widgets asked for.
     #[test]
     fn no_colour_level_strips_every_colour() {
         let mut term = Terminal::new(TestBackend::new(100, 24)).unwrap();

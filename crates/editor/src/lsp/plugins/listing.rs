@@ -1,9 +1,3 @@
-//! Listing bodies: an environment the run read verbatim and listings set itself
-//! up in. Outside its escapes only what listings reads applies: the replacement
-//! sequences of its `literate=` key. Inside an escape (`escapeinside`,
-//! `escapechar`, `mathescape`) TeX runs, so the usual completion applies. The
-//! sequences and delimiters are the run's options in effect at the listing.
-
 use super::TypePlugin;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
@@ -23,8 +17,6 @@ impl TypePlugin for Listing {
     );
 }
 
-/// The items at `pos` in a listing's body outside its escapes: its literate sequences. `None`
-/// outside a listing or inside an escape, where completion goes on as anywhere.
 pub(crate) fn items(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<Vec<CompletionItem>> {
     if !analysis.settings.type_plugins.listing.enabled {
         return None;
@@ -61,9 +53,7 @@ pub(crate) fn items(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Op
     Some(items.collect())
 }
 
-/// The byte where the body of the listing around `pos` starts, and the run's ids of its
-/// `\begin` and `\end`: an environment whose `\begin` stopped `\` being an escape up to its end. The document's
-/// `\begin` may too, for a moment (biblatex reads its `.bbl` there); its `\end` the run then expands as a command.
+/// A listing is an environment whose `\begin` stopped `\` being an escape up to its `\end`.
 fn listing_at(
     analysis: &Analysis,
     doc: &Text,
@@ -79,8 +69,7 @@ fn listing_at(
         begins.filter(|o| o.span.file == file && verbatim(o.span)).map(|o| o.key.as_str()).collect();
     names.sort_unstable();
     names.dedup();
-    // listings ran there: it set its own state between `\begin` and `\end`, which a frame's or a
-    // verbatim environment's body never does
+    // listings set its own state between `\begin` and `\end`, which a frame's or verbatim environment's body never does
     let listings = |(b, e): (crate::engine::env::NodeId, crate::engine::env::NodeId)| {
         let ran = |d: &crate::analysis::facts::Definition| b < d.node && d.node < e;
         analysis.facts.defs.iter().any(|d| ran(d) && analysis.interner.name(d.name).starts_with("lst@"))
@@ -96,8 +85,6 @@ fn listing_at(
     (start <= doc.offset(pos)?).then_some((start, body.ids))
 }
 
-/// The run's definition of `name` made inside the listing (its own options), else the meaning
-/// it had when the run ended: what the listing reads.
 fn setting(
     analysis: &Analysis,
     name: &str,
@@ -110,7 +97,6 @@ fn setting(
     }
 }
 
-/// The last definition of `name` the run made between the listing's `\begin` and `\end`.
 fn defined_in<'a>(
     analysis: &'a Analysis,
     name: &str,
@@ -120,7 +106,6 @@ fn defined_in<'a>(
     analysis.facts.defs.iter().filter(|d| d.name == sym && begin < d.node && d.node < end).max_by_key(|d| d.node)
 }
 
-/// The `{open}{close}` pairs of each `\lst@Escape` in `text`, as `\lst@DefEsc` holds them.
 fn escapes(text: &str) -> Vec<(String, String)> {
     let plain = |s: &str| s.strip_prefix('\\').filter(|r| r.chars().count() == 1).unwrap_or(s).to_string();
     text.split("\\lst@Escape")
@@ -133,7 +118,6 @@ fn escapes(text: &str) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Whether the end of `text` stands between `open` and `close`.
 fn inside(text: &str, open: &str, close: &str) -> bool {
     if open == close {
         return text.matches(open).count() % 2 == 1;
@@ -145,8 +129,6 @@ fn inside(text: &str, open: &str, close: &str) -> bool {
     }
 }
 
-/// The `{sequence}{replacement}{length}` items of a `literate=` value, each sequence with what it
-/// becomes.
 fn sequences(literate: &str) -> Vec<(String, String)> {
     let mut groups = Vec::new();
     let mut rest = literate;

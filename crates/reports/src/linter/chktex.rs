@@ -6,12 +6,9 @@ use serde_json::json;
 
 use crate::linter::{Rule, Source};
 
-/// One of chktex's numbered warnings.
 pub struct Warning {
     pub number: u8,
-    /// chktex's own message, shortened to what it is about.
     pub title: &'static str,
-    /// Whether chktex reports it without `-w`.
     pub on: bool,
 }
 
@@ -68,7 +65,6 @@ pub static WARNINGS: &[Warning] = &[
     Warning { number: 49, title: "Expected math mode to be in another state here.", on: true },
 ];
 
-/// The satex rules that cite chktex warning `number`.
 pub fn covered_by(number: u8) -> Vec<&'static Rule> {
     let wanted = number.to_string();
     crate::linter::all()
@@ -76,8 +72,6 @@ pub fn covered_by(number: u8) -> Vec<&'static Rule> {
         .collect()
 }
 
-/// One row per chktex warning: what it is, whether chktex reports it by
-/// default, and the satex rules that cite it.
 pub fn coverage() -> Vec<crate::queries::query::Record> {
     WARNINGS
         .iter()

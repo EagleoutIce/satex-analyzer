@@ -1,5 +1,3 @@
-/// A single magic comment found in a source file, such as `% !TeX program =
-/// lualatex`. Collected into [`crate::plugins::Plugins::magic`].
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Magic {
     pub key: String,
@@ -7,27 +5,14 @@ pub struct Magic {
     pub line: usize,
 }
 
-/// Scan a source file's leading comment block (before its first line of code) for magic comments.
-///
-/// Recognizes:
-/// - TeXworks/TeXShop: `% !TeX program = <engine>`, `% !TeX root = <file>`,
-///   `% !TeX encoding = <encoding>`, `% !TeX spellcheck = <language>`
-/// - BibTeX selection: `% !BIB program = <tool>`
-/// - Arara directives: `% arara: <rule> { <options> }`
-///
-/// Returns them in order. No execution.
 pub fn scan(source: &str) -> Vec<Magic> {
     scan_with(source, &MagicConfig::default())
 }
 
-/// `magic:` in `satex.yaml`: which comments are magic.
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct MagicConfig {
-    /// Read `% arara:` directives as the build's steps.
     pub arara: bool,
-    /// The heads of `key = value` comments, matched ignoring case: `!TeX`
-    /// gives `% !TeX program = lualatex` the key `TeX program`.
     pub prefixes: Vec<String>,
 }
 
@@ -37,19 +22,15 @@ impl Default for MagicConfig {
     }
 }
 
-/// The value of the first comment with `key`, in any case.
 pub fn value<'a>(magic: &'a [Magic], key: &str) -> Option<&'a str> {
     magic.iter().find(|m| m.key.eq_ignore_ascii_case(key)).map(|m| m.value.as_str())
 }
 
-/// [`scan`] with the comments `cfg` makes magic.
 pub fn scan_with(source: &str, cfg: &MagicConfig) -> Vec<Magic> {
-    // the leading block ends at the first line with code
     let first_code = source
         .lines()
         .position(|l| !l[..crate::engine::tex::comment_start(l).unwrap_or(l.len())].trim().is_empty())
         .map_or(usize::MAX, |i| i + 1);
-    // the leading block has no code, so nothing in it is verbatim
     crate::engine::tex::real_comments(source, |_, _| false)
         .into_iter()
         .take_while(|(line, ..)| *line < first_code)
@@ -60,11 +41,8 @@ pub fn scan_with(source: &str, cfg: &MagicConfig) -> Vec<Magic> {
         .collect()
 }
 
-/// The keys editors read after a head (`% !TeX program = …`), TeXShop's `TS-program` among them.
 pub const KEYS: [&str; 5] = ["program", "root", "encoding", "spellcheck", "TS-program"];
 
-/// A comment line's head and key, `("!TeX", "program")` for `% !TeX program = lualatex`, known or
-/// not: what a check for a misspelled magic comment compares.
 pub fn head_and_key(line: &str) -> Option<(&str, &str)> {
     let rest = line.trim_start().strip_prefix('%')?.trim_start();
     let (head, tail) = rest.split_once(char::is_whitespace)?;
@@ -72,20 +50,16 @@ pub fn head_and_key(line: &str) -> Option<(&str, &str)> {
     (head.starts_with('!') && !key.is_empty() && !key.contains(char::is_whitespace)).then_some((head, key))
 }
 
-/// `content` after `prefix`, ignoring case: editors write `!TeX`, `!TEX` and
-/// `!tex` alike.
 fn directive<'a>(content: &'a str, prefix: &str) -> Option<&'a str> {
     let head = content.get(..prefix.len())?;
     head.eq_ignore_ascii_case(prefix).then(|| &content[prefix.len()..])
 }
 
-/// A magic comment's key and value, if `content` is one `cfg` knows.
 fn parse_magic_comment(content: &str, cfg: &MagicConfig) -> Option<(String, String)> {
     for prefix in &cfg.prefixes {
         if let Some(rest) = directive(content, &format!("{prefix} "))
             && let Some((key, value)) = rest.split_once('=')
         {
-            // TeXShop's `TS-program` is TeXworks' `program`.
             let key = key.trim();
             let key = if key.eq_ignore_ascii_case("TS-program") { "program" } else { key };
             return Some((format!("{} {key}", prefix.trim_start_matches('!')), value.trim().to_string()));
@@ -168,7 +142,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// Magic comments and `%` lines of any spelling are read without ending the run.
     #[test]
     fn no_magic_comment_is_too_broken() {
         const OWN: [&str; 12] =

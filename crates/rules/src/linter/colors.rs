@@ -160,14 +160,10 @@ styles, marks or labels.",
     },
 ];
 
-/// Color-definition findings apply here: a document and a package both define colors for their prose.
-/// Only the profiles [`crate::linter::text`] also treats as code stay silent.
 fn definitions_matter(analysis: &Analysis) -> bool {
     !matches!(analysis.settings.profile, Some(crate::project::config::Profile::Literate))
 }
 
-/// A name no document defines itself: one with `@` (built by code), or xcolor's `.`, the current color
-/// every `\color` sets. No finding names it.
 fn internal(name: &str) -> bool {
     name.contains('@') || name == "."
 }
@@ -185,7 +181,6 @@ fn undefined_color(report: &mut Report) {
         let line = |s: crate::engine::tex::Span| (s.file, s.line);
         let used = [Some(use_.span), use_.call].map(|s| s.map(line));
         raised.iter().find(|e| {
-            // a frame's body runs at its end: the error stands at one of its calls, the lookup at another
             let calls = [Some(e.span), e.expanded, e.site.map(|c| c.1), e.call.map(|c| c.1)];
             e.key.contains(&format!("`{}'", use_.name))
                 && calls.iter().flatten().any(|s| used.contains(&Some(line(*s))))
@@ -198,7 +193,6 @@ fn undefined_color(report: &mut Report) {
             continue;
         }
         let Some(error) = failed(use_) else { continue };
-        // where the name was written, if the call that fails only stored it (`\setbeamercolor`)
         let elsewhere = |w: &&crate::engine::tex::Span| (w.file, w.line) != (error.span.file, error.span.line);
         let written = error.written.iter().find(elsewhere);
         report.about(written.map(|_| report.at(error.span).noted("TeX stops here")).into_iter().collect());
@@ -247,7 +241,6 @@ fn conflicting_color_definition(report: &mut Report) {
         for pair in defs.windows(2) {
             let [first, second] = pair else { continue };
             let (Some(a), Some(b)) = (&first.value, &second.value) else { continue };
-            // A package's color is a default the document may recolor.
             if !first.certain
                 || !second.certain
                 || a == b
@@ -278,7 +271,6 @@ fn duplicate_color_value(report: &mut Report) {
     if !definitions_matter(analysis) {
         return;
     }
-    // An alias names an existing color on purpose: a role (`comments`) given a color (`orange`).
     let exact: Vec<&ColorDef> =
         analysis.facts.colors.iter().filter(|d| d.certain && d.value.is_some() && !d.alias).collect();
     let mut seen: crate::fixed::HashSet<&str> = crate::fixed::HashSet::default();
@@ -286,7 +278,6 @@ fn duplicate_color_value(report: &mut Report) {
         if doc.package.is_some() || internal(&doc.shown) || !seen.insert(doc.name.as_str()) {
             continue;
         }
-        // The first color defined before it with its value, never a package's internal one.
         let Some(other) = exact[..i].iter().find(|other| {
             other.name != doc.name && other.value == doc.value && !(other.package.is_some() && internal(&other.name))
         }) else {
@@ -335,12 +326,9 @@ fn unbalanced_color_stack(report: &mut Report) {
 
 const BLACK: Rgb = [0.0; 3];
 const WHITE: Rgb = [1.0; 3];
-/// Two colors this close in each component are one: half a step of an 8-bit channel.
 const SAME: f64 = 0.5 / 255.0;
-/// The steps a fix takes from a color towards black or white.
 const STEPS: u32 = 100;
 
-/// sRGB's transfer function undone: light, linear in each channel (IEC 61966-2-1).
 fn linear(v: f64) -> f64 {
     if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
 }
@@ -350,19 +338,16 @@ fn encoded(v: f64) -> f64 {
     if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }
 }
 
-/// WCAG 2's relative luminance.
 fn luminance(c: Rgb) -> f64 {
     let [r, g, b] = c.map(linear);
     0.2126 * r + 0.7152 * g + 0.0722 * b
 }
 
-/// WCAG 2's contrast ratio: the lighter luminance over the darker, each with 0.05 of flare.
 fn contrast(a: Rgb, b: Rgb) -> f64 {
     let (x, y) = (luminance(a), luminance(b));
     (x.max(y) + 0.05) / (x.min(y) + 0.05)
 }
 
-/// CIELAB under D65.
 fn lab(c: Rgb) -> [f64; 3] {
     let [r, g, b] = c.map(linear);
     let xyz = [
@@ -374,14 +359,12 @@ fn lab(c: Rgb) -> [f64; 3] {
     [116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)]
 }
 
-/// CIE76's Delta E: the distance in CIELAB.
 fn distance(a: Rgb, b: Rgb) -> f64 {
     let (p, q) = (lab(a), lab(b));
     (0..3).map(|i| (p[i] - q[i]).powi(2)).sum::<f64>().sqrt()
 }
 
-/// The deficiencies simulated, with the linear-RGB matrices of Machado, Oliveira and Fernandes
-/// (2009) at severity 1.
+/// Linear-RGB matrices of Machado, Oliveira and Fernandes (2009) at severity 1.
 const DEFICIENCIES: [(&str, [[f64; 3]; 3]); 3] = [
     ("protanopia", [[0.152286, 1.052583, -0.204868], [0.114503, 0.786281, 0.099216], [-0.003882, -0.048116, 1.051998]]),
     (
@@ -396,7 +379,6 @@ fn simulate(c: Rgb, m: &[[f64; 3]; 3]) -> Rgb {
     [0, 1, 2].map(|i| encoded(m[i][0] * l[0] + m[i][1] * l[1] + m[i][2] * l[2]))
 }
 
-/// Okabe and Ito's palette for color universal design (2008), black left out.
 const OKABE_ITO: [(&str, [u8; 3]); 7] = [
     ("orange", [230, 159, 0]),
     ("sky blue", [86, 180, 233]),
@@ -415,26 +397,20 @@ fn of_bytes(b: [u8; 3]) -> Rgb {
     b.map(|v| f64::from(v) / 255.0)
 }
 
-/// Within half an 8-bit step in every channel.
 fn same_color(a: Rgb, b: Rgb) -> bool {
     (0..3).all(|i| (a[i] - b[i]).abs() <= SAME)
 }
 
-/// The name the author knows `c` by: one they chose, else the value.
 fn shown_color(chosen: &[(String, Rgb)], c: Rgb) -> String {
     chosen.iter().find(|(_, n)| same_color(*n, c)).map_or_else(|| hex(c), |(name, _)| format!("`{name}`"))
 }
 
-/// The value of the last definition of `name`.
 fn color_value(analysis: &Analysis, name: &str) -> Option<Rgb> {
     analysis.facts.colors.iter().rev().find(|d| d.name == name)?.value.as_ref()?.rgb()
 }
 
-/// The name the text at `at` got its color `c` by: of the names with that value, the one the document's calls used
-/// last before it.
 fn color_name(analysis: &Analysis, at: Span, c: Rgb) -> Option<&str> {
     let before = |u: &&crate::analysis::facts::ColorUse| {
-        // the call's start: `span` is where it had been read to
         let call = u.call.unwrap_or(u.span);
         matches!(u.role, CsnameRole::Use) && call.file == at.file && (call.line, call.col) <= (at.line, at.col)
     };
@@ -443,8 +419,6 @@ fn color_name(analysis: &Analysis, at: Span, c: Rgb) -> Option<&str> {
     same.max_by_key(|u| u.call.unwrap_or(u.span)).map(|u| u.name.as_str())
 }
 
-/// The definition a color is read back from: the document's own last one with exactly that
-/// value, else a package's.
 fn definition(analysis: &Analysis, c: Rgb) -> Option<&ColorDef> {
     let same =
         |d: &&ColorDef| !internal(&d.shown) && d.value.as_ref().and_then(|v| v.rgb()).is_some_and(|v| same_color(v, c));
@@ -452,9 +426,6 @@ fn definition(analysis: &Analysis, c: Rgb) -> Option<&ColorDef> {
     defs.iter().rev().filter(same).find(|d| d.package.is_none()).or_else(|| defs.iter().rev().find(same))
 }
 
-/// The colors the author chose: defined in the document's files, or named in its own source line
-/// (`\\color{red}`, `\\definecolor{mine}…`), not through a theme or a macro the line calls
-/// (`\\usecolortheme`, `\\alert`).
 fn author_colors(report: &Report) -> Vec<(String, Rgb)> {
     let analysis = report.analysis();
     let edits = report.edits();
@@ -469,15 +440,13 @@ fn author_colors(report: &Report) -> Vec<(String, Rgb)> {
     used.chain(defined).collect()
 }
 
-/// A fix writing `c` into `def`'s own `\definecolor{name}{model}{spec}`, in its model. It stands only
-/// where the spec written there is the color the run stored.
+/// The fix stands only where the written spec is the color the run stored.
 fn respec(report: &Report, def: &ColorDef, c: Rgb, description: String) -> Fix {
     let edits = (|| {
         let span = (def.certain && def.package.is_none()).then_some(def.span)?;
         let edits = report.edits();
         let (path, text) = edits.text(span.file)?;
         let mut scan = crate::linter::fix::Scan::at(&text, Pos::of(span), edits.cats(span.file))?;
-        // the name's closing brace, then the model and the spec
         while !matches!(scan.advance()?.tok, crate::engine::tex::Tok::Chr(_, crate::engine::tex::Catcode::End)) {}
         let (model, spec) = (scan.group()?, scan.group()?);
         let (model, at) = (
@@ -493,7 +462,6 @@ fn respec(report: &Report, def: &ColorDef, c: Rgb, description: String) -> Fix {
             Some((_, new)) => {
                 Some(vec![Edit { path, start: spec.inner_start, end: spec.inner_end, replacement: new.clone() }])
             }
-            // a model that cannot hold `c` (`Gray`, `cmy`): both become `rgb`, which every package has
             None => {
                 let (_, new) = written.into_iter().find(|(m, _)| *m == "rgb")?;
                 Some(vec![
@@ -506,8 +474,6 @@ fn respec(report: &Report, def: &ColorDef, c: Rgb, description: String) -> Fix {
     Fix::new(description, Applicability::Unsafe, edits)
 }
 
-/// The color of `c`'s hue nearest to it, towards black or white whichever `on` lets reach
-/// further, with at least `need` of contrast against `on`.
 fn reaching(c: Rgb, on: Rgb, need: f64) -> Option<Rgb> {
     let to = if contrast(BLACK, on) >= contrast(WHITE, on) { BLACK } else { WHITE };
     (1..=STEPS).map(|k| f64::from(k) / f64::from(STEPS)).find_map(|t| {
@@ -516,16 +482,12 @@ fn reaching(c: Rgb, on: Rgb, need: f64) -> Option<Rgb> {
     })
 }
 
-/// Text of one color on one background, below the contrast it needs.
 struct Pale {
     fg: Rgb,
     bg: Rgb,
-    /// The background is the white page.
     page: bool,
-    /// Every place is large text.
     large: bool,
     certain: bool,
-    /// The first place, and how many more there are.
     span: Span,
     more: usize,
 }
@@ -535,12 +497,9 @@ fn low_contrast_color(report: &mut Report) {
     let limits = &analysis.settings.lints.low_contrast_color;
     let text = &analysis.facts.text;
     let states = &analysis.font_states;
-    // A page `\pagecolor` or the output routine colored where satex cannot read it is a
-    // background of unknown color.
     let paged = text.page_drawn
         || (analysis.facts.color_uses.iter())
             .any(|u| u.via.is_some_and(|v| crate::linter::shared::means(analysis, v, &["pagecolor"]).is_some()));
-    // Empty where nothing in the document has a background of its own.
     let filled = if text.backgrounds.is_empty() { 0 } else { text.at.len() };
     let mut under: Vec<Option<Option<u16>>> = vec![None; filled];
     for &(start, end, fill) in &text.backgrounds {
@@ -549,16 +508,12 @@ fn low_contrast_color(report: &mut Report) {
         }
     }
     let chosen = author_colors(report);
-    // Text in a box register no placed box carried never reached the page: a box measured and dropped,
-    // or one a path held that a join then left (a tcolorbox title). Its background is no page.
     let (on_page, lost) = crate::queries::query::reach(text);
     let mut boxed = vec![false; text.at.len()];
     for &(from, to) in &text.boxed {
         let end = boxed.len();
         boxed[(from as usize).min(end)..(to as usize).min(end)].fill(true);
     }
-    // The text color and the background of a character set in the font state `row` over `fill`,
-    // and whether it is large: `None` where one of the colors is not known.
     let colors = |row: u16, fill: Option<Option<u16>>| {
         let state = states.get(usize::from(row))?;
         let background = match fill {
@@ -574,7 +529,6 @@ fn low_contrast_color(report: &mut Report) {
     let need = |large: bool| if large { limits.large_ratio } else { limits.ratio };
     let readable = |(fg, bg, large): (Rgb, Rgb, bool)| contrast(fg, bg) >= need(large);
     let mut last = None;
-    // One finding per text color and background, at its first place: one definition mends them all.
     let mut pairs: Vec<Pale> = Vec::new();
     for run in text.runs() {
         let plain = under.get(run.at.clone()).is_none_or(|fills| fills.iter().all(Option::is_none));
@@ -612,7 +566,6 @@ fn low_contrast_color(report: &mut Report) {
     }
     for Pale { fg, bg, page, large, certain, span, more } in pairs {
         let (need, ratio) = (need(large), contrast(fg, bg));
-        // never pgf's `pgffillcolor`
         let named = color_name(analysis, span, fg).filter(|n| chosen.iter().any(|(c, _)| c == n));
         let name = named.map_or_else(|| shown_color(&chosen, fg), |n| format!("`{n}`"));
         let on = if page { "the page".to_string() } else { shown_color(&chosen, bg) };
@@ -640,7 +593,6 @@ fn low_contrast_color(report: &mut Report) {
     }
 }
 
-/// The deficiencies under which `a` and `b`, apart for normal vision, come closer than `below`.
 fn alike(a: Rgb, b: Rgb, apart: f64, below: f64) -> Vec<&'static str> {
     if distance(a, b) < apart {
         return Vec::new();
@@ -652,13 +604,11 @@ fn alike(a: Rgb, b: Rgb, apart: f64, below: f64) -> Vec<&'static str> {
 fn indistinct_colors(report: &mut Report) {
     let analysis = report.analysis();
     let limits = &analysis.settings.lints.indistinct_colors;
-    // a color the author chose (a theme's `alerted text.fg` beside its `example text.fg` is the theme's)
     let chosen = author_colors(report);
     if chosen.is_empty() {
         return;
     }
     let at = |s: Span| (s.file, s.line, s.col);
-    // Side by side: in one outermost environment below the document, or one paragraph's text.
     let regions = crate::linter::shared::environments(analysis, |key| key != "document");
     let mut outermost: Vec<(Span, Span)> = Vec::new();
     for (begin, end, _) in regions {
@@ -668,7 +618,6 @@ fn indistinct_colors(report: &mut Report) {
     }
     let mut uses: Vec<((bool, usize), Rgb, Span)> = Vec::new();
     for u in &analysis.facts.color_uses {
-        // the command that selects it, not where the reader stood behind its arguments
         let at_call = u.call.unwrap_or(u.span);
         if !matches!(u.role, CsnameRole::Use) || u.package.is_some() || internal(&u.name) {
             continue;
@@ -679,7 +628,6 @@ fn indistinct_colors(report: &mut Report) {
         }
     }
     let mut colored: crate::fixed::HashSet<(usize, [u8; 3])> = crate::fixed::HashSet::default();
-    // The first character with ink, set on every run, of each color in each paragraph.
     let text = &analysis.facts.text;
     for run in text.runs() {
         let Some(c) = color_of(analysis, run.font_state) else { continue };
@@ -709,7 +657,6 @@ fn indistinct_colors(report: &mut Report) {
             if names.is_empty() || !(mine(other) || mine(c)) || !report.wanted(span) || !reported.insert(pair) {
                 continue;
             }
-            // the author's name for each, else the value: never a package's internal one, never one name twice
             let (first, mut second) = (shown_color(&chosen, other), shown_color(&chosen, c));
             if first == second {
                 second = hex(c);
@@ -737,8 +684,7 @@ fn indistinct_colors(report: &mut Report) {
     }
 }
 
-/// The color of the font state `row`: black where no color was selected, `None` for the row of
-/// a state the run did not know, or a color it cannot read.
+/// Black where no color was selected. `None` for row 0 (a state the run did not know) or an unreadable color.
 fn color_of(analysis: &Analysis, row: u16) -> Option<Rgb> {
     let state = analysis.font_states.get(usize::from(row)).filter(|_| row != 0)?;
     if state.color.is_empty() { Some(BLACK) } else { driver_rgb(&state.color) }

@@ -1,5 +1,3 @@
-// The pages in motion under an edit (kinds/motion.mjs): keys before the caret stands, a landing, a picture's node, a
-// list item or a table row the build lacks.
 const doc = (body, pre = '') => `\\documentclass{article}\n${pre}\\begin{document}\n${body}\\end{document}\n`;
 const line = (i) => `Paragraph ${i} carries plain words over a few rows, so that a page holds several of them and the pages below are out of sight.\n\n`;
 const many = (n) => Array.from({ length: n }, (_, i) => line(i + 1)).join('');

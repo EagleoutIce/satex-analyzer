@@ -18,33 +18,25 @@ use crate::util::digest::{Digest, bytes_hash};
 use crate::util::parallel;
 use crate::util::stamp::Stamp;
 
-/// A file to read: its package, and whether only copies it takes part in are asked for.
 #[derive(Clone, Debug)]
 pub struct Source {
     pub path: PathBuf,
     pub package: String,
     pub subject: bool,
-    /// The folder it was found in: one cache file each.
     pub root: usize,
 }
 
-/// What the cache keeps of a file.
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Print {
     stamp: Stamp,
     bytes: u64,
-    /// The digest of its tokens, and how many they are.
     tokens: u64,
     count: u32,
-    /// Most of it is tables of data.
     table: bool,
-    /// The sources a file docstrip wrote names in its head.
     sources: Vec<String>,
-    /// The kept window hashes with the token each starts at, sorted.
     hashes: Vec<(u64, u32)>,
 }
 
-/// One place of a copy: an index into the sources, and its lines.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Place {
     pub source: usize,
@@ -52,39 +44,30 @@ pub struct Place {
     pub tokens: u32,
 }
 
-/// A file several packages hold.
 pub struct Whole {
     pub sources: Vec<usize>,
     pub tokens: u32,
-    /// Byte for byte, else equal but for comments and spaces.
     pub identical: bool,
 }
 
-/// What a copy changed of the first place.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Changes {
     pub names: u32,
     pub values: u32,
-    /// Tokens only one of the two places has.
     pub tokens: u32,
-    /// Tokens that are equal, with names renamed throughout.
     pub equal: u32,
 }
 
-/// A block and its copies, each compared with the first place.
 pub struct Block {
-    /// The first name the block defines, else its first command.
     pub name: String,
     pub first: Place,
     pub copies: Vec<(Place, Changes)>,
 }
 
-/// What two packages share: tokens, its part of the smaller package, and files and blocks.
 pub struct Shared {
     pub packages: [String; 2],
     pub tokens: u32,
     pub share: f64,
-    /// The part of the larger package.
     pub mutual: f64,
     pub files: usize,
     pub blocks: usize,
@@ -95,12 +78,9 @@ pub struct Found {
     pub files: usize,
     pub packages: usize,
     pub unreadable: Vec<PathBuf>,
-    /// Files left out as tables, and docstrip sources left out for the files written from them.
     pub tables: usize,
     pub literate: usize,
-    /// Windows that more than `partners` files hold, or one file more than `partners` times: not every pair is compared.
     pub capped: usize,
-    /// Tokens of each file, to say what part of it was copied.
     pub counts: Vec<u32>,
     pub whole: Vec<Whole>,
     pub blocks: Vec<Block>,
@@ -108,12 +88,10 @@ pub struct Found {
     pub families: Vec<(u32, Vec<String>)>,
 }
 
-/// Reads files for the search: their units and names, one token each.
 struct Reader<'a> {
     cfg: &'a PackageClones,
     pairs: Clones,
     definers: Regex,
-    /// An expl3 function (`\cs_new:Npn`), and what switches its syntax on.
     expl: [Regex; 2],
 }
 
@@ -136,14 +114,12 @@ impl<'a> Reader<'a> {
     }
 
     fn units(&self, bytes: &[u8]) -> (Vec<Unit>, Names) {
-        // a file that is not UTF-8 is Latin-1: each byte a character
         let body = std::str::from_utf8(bytes)
             .map_or_else(|_| bytes.iter().map(|&b| char::from(b)).collect(), str::to_string)
             .replace("\r\n", "\n")
             .replace('\r', "\n");
         let mut cats = CatcodeTable::latex();
         cats.set('@', Catcode::Letter);
-        // a part the package loads with the syntax on does not say so itself
         if self.expl[0].is_match(&body) && !self.expl[1].is_match(&body) {
             EXPL.iter().for_each(|&(c, on, _)| cats.set(c, on));
         }
@@ -159,7 +135,6 @@ impl<'a> Reader<'a> {
         (units, names)
     }
 
-    /// The names that follow a command which defines them.
     fn defined<'u>(&'u self, units: &'u [Unit], names: &'u Names) -> impl Iterator<Item = Unit> + 'u {
         let mut known: HashMap<u32, bool> = HashMap::default();
         let mut defines = move |id: u32| *known.entry(id).or_insert_with(|| self.definers.is_match(names.text(id)));
@@ -177,7 +152,6 @@ impl<'a> Reader<'a> {
         units.iter().filter(|u| u.kind != Kind::Cut).for_each(|u| all.word(exact(u)));
         let table = self.tables(&units);
         let mut hashes = Vec::new();
-        // as written, and with the file's own names blanked
         for blank in [false, true] {
             let word = |u: &Unit| match u.kind {
                 Kind::Value => 1,
@@ -189,7 +163,6 @@ impl<'a> Reader<'a> {
         hashes.retain(|&(_, at)| !table[at as usize / STRETCH]);
         hashes.sort_unstable();
         hashes.dedup();
-        // docstrip says so in the comment lines a generated file opens with
         const HEAD: usize = 4096;
         let head: String = String::from_utf8_lossy(&bytes[..bytes.len().min(HEAD)]).into_owned();
         let sources = match head.contains("docstrip") {
@@ -211,8 +184,6 @@ impl<'a> Reader<'a> {
         }
     }
 
-    /// Per [`STRETCH`] of units: a table has few shapes in its windows. One command with other values
-    /// each time is a table, and so is one shape with other names each time (at half the share).
     fn tables(&self, units: &[Unit]) -> Vec<bool> {
         let (k, least) = (self.pairs.seed, self.cfg.min_variety);
         let shapes = |part: &[Unit], named: bool| {
@@ -233,7 +204,6 @@ impl<'a> Reader<'a> {
             .collect()
     }
 
-    /// The smallest hash of every `window` in a row, the last of equal ones.
     fn winnow(&self, units: &[Unit], word: impl Fn(&Unit) -> u64, out: &mut Vec<(u64, u32)>) {
         let (k, w) = (self.pairs.seed, self.cfg.window.max(1));
         let mut from = 0;
@@ -262,10 +232,8 @@ fn mixed(hash: u64, word: u64) -> u64 {
     (hash ^ word).wrapping_mul(0x9e37_79b9_7f4a_7c15).rotate_left(29)
 }
 
-/// Units whose shapes are counted together.
 const STRETCH: usize = 256;
 
-/// The prints of the files, from the cache where path, size and time are as they were.
 fn prints(
     sources: &[Source],
     reader: &Reader,
@@ -279,7 +247,6 @@ fn prints(
     let mut out: Vec<Option<Print>> = vec![None; sources.len()];
     for root in roots {
         let of: Vec<usize> = (0..sources.len()).filter(|&i| sources[i].root == root).collect();
-        // the folder all its files are in names the cache file
         let folder = of
             .iter()
             .map(|&i| sources[i].path.clone())
@@ -310,7 +277,6 @@ fn prints(
             }
             out[i] = print;
         }
-        // a cache that cannot be written only reads the files again next time
         if let Some(file) = file.filter(|_| changed) {
             crate::caches::keep(&file, &(&key, keep));
         }
@@ -318,7 +284,6 @@ fn prints(
     Ok(out)
 }
 
-/// A pair of places in two files, in units, and what changed.
 struct Copy {
     files: [usize; 2],
     places: [(u32, u32); 2],
@@ -327,7 +292,6 @@ struct Copy {
     name: String,
 }
 
-/// Two files' units one after the other, the second's from `offset`, and the tokens before each.
 struct Both {
     units: Vec<Unit>,
     toks: Vec<u32>,
@@ -342,7 +306,6 @@ impl Both {
         both
     }
 
-    /// Puts a file after the first, in place of the one before.
     fn second(&mut self, units: &[Unit]) {
         self.units.truncate(self.offset as usize);
         self.toks.truncate(self.offset as usize + 1);
@@ -353,7 +316,6 @@ impl Both {
     }
 }
 
-/// The copies between two files, and the windows with too many places to compare all.
 fn compare(
     files: [usize; 2],
     both: &mut Both,
@@ -363,7 +325,6 @@ fn compare(
 ) -> (Vec<Copy>, Vec<u64>) {
     let offset = both.offset;
     let (mut seeds, mut capped) = (Vec::new(), Vec::new());
-    // each window of the file with fewer, looked up in the other
     let swap = hashes[1].len() < hashes[0].len();
     let [few, many] = if swap { [hashes[1], hashes[0]] } else { hashes };
     let mut rest = many;
@@ -394,7 +355,6 @@ fn compare(
         }
         let Some(block) = search.trim(&pair) else { continue };
         let (a, b) = block.a();
-        // what the balanced block leaves on both sides may hold another
         open.extend([part(&pair, from, a), part(&pair, b, to)].into_iter().flatten());
         if let Some(changes) = changes(&search, &block, reader.cfg)
             && !varied_too_little(stream, &block, reader)
@@ -402,7 +362,6 @@ fn compare(
             blocks.push((block, changes));
         }
     }
-    // the largest first, each place in one copy
     blocks.sort_by_key(|(p, c)| (std::cmp::Reverse(c.equal), p.a(), p.b()));
     let mut taken: Vec<[(u32, u32); 2]> = Vec::new();
     blocks.retain(|(p, _)| {
@@ -430,7 +389,6 @@ fn compare(
     (copies, capped)
 }
 
-/// The part of a pair whose first place is in `from..to`.
 fn part(pair: &Pair, from: u32, to: u32) -> Option<Pair> {
     let cut = |&(a, b, len): &(u32, u32, u32)| {
         let (lo, hi) = (a.max(from), (a + len).min(to));
@@ -440,15 +398,12 @@ fn part(pair: &Pair, from: u32, to: u32) -> Option<Pair> {
     (!segs.is_empty()).then_some(Pair { segs })
 }
 
-/// Whether most of a block is a table, judged on the block alone.
 fn varied_too_little(stream: &[Unit], block: &Pair, reader: &Reader) -> bool {
     let (from, to) = block.a();
     let tables = reader.tables(&stream[from as usize..to as usize]);
     2 * tables.iter().filter(|t| **t).count() > tables.len()
 }
 
-/// What differs between a pair's places, or nothing when too much does.
-/// A renamed name matches again on each later use of the same renaming; one use alone shows none.
 fn changes(search: &Search, pair: &Pair, cfg: &PackageClones) -> Option<Changes> {
     let mut out = Changes::default();
     let mut renamed: HashMap<u32, u32> = HashMap::default();
@@ -479,7 +434,6 @@ fn changes(search: &Search, pair: &Pair, cfg: &PackageClones) -> Option<Changes>
     .then_some(out)
 }
 
-/// The copies among `sources`, compared on `jobs` threads. With `cache` the files' hashes are kept in that folder.
 pub fn search(sources: &[Source], cfg: &PackageClones, jobs: usize, cache: Option<&Path>) -> Result<Found, String> {
     let reader = Reader::new(cfg)?;
     let prints = prints(sources, &reader, jobs, cache)?;
@@ -491,12 +445,10 @@ pub fn search(sources: &[Source], cfg: &PackageClones, jobs: usize, cache: Optio
         counts: prints.iter().map(|p| p.as_ref().map_or(0, |p| p.count)).collect(),
         ..Found::default()
     };
-    // docstrip wrote files of the same package from these: each copy shows once, in the written file
     let written: HashSet<(&str, &str)> = (prints.iter().enumerate())
         .flat_map(|(i, p)| p.iter().flat_map(move |p| p.sources.iter().map(move |s| (package(i), s.as_str()))))
         .collect();
     let mut totals: BTreeMap<&str, u32> = BTreeMap::new();
-    // files with the same tokens are read once: the first stands for the others
     let mut same: BTreeMap<(u64, u32), Vec<usize>> = BTreeMap::new();
     for (i, print) in prints.iter().enumerate() {
         let Some(print) = print else { continue };
@@ -524,7 +476,6 @@ pub fn search(sources: &[Source], cfg: &PackageClones, jobs: usize, cache: Optio
         }
     }
 
-    // the files that hold each window, in turn
     let asked: HashSet<u64> =
         (0..groups.len()).filter(|&g| subject[g]).flat_map(|g| print(g).hashes.iter().map(|h| h.0)).collect();
     let mut index: Vec<(u64, u32)> = (0..groups.len())
@@ -537,13 +488,11 @@ pub fn search(sources: &[Source], cfg: &PackageClones, jobs: usize, cache: Optio
     let allowed = |a: usize, b: usize| cfg.within || owners[a].len() > 1 || owners[a] != owners[b];
     let mut pairs: Vec<(u32, u32)> = Vec::new();
     let mut capped: HashSet<u64> = HashSet::default();
-    // pairs held before the first dedup: 128 MiB of them
     const TIDY: usize = 1 << 24;
     let mut tidy = TIDY;
     for run in index.chunk_by(|a, b| a.0 == b.0).filter(|r| r.len() > 1) {
         let mut over = false;
         for (i, &(_, a)) in run.iter().enumerate().filter(|(_, r)| subject[r.1 as usize]) {
-            // a later file, or an earlier one that does not ask itself
             let others = run[i + 1..].iter().chain(run[..i].iter().filter(|r| !subject[r.1 as usize]));
             let mut others = others.map(|r| r.1).filter(|&b| allowed(a as usize, b as usize));
             pairs.extend(others.by_ref().take(cfg.partners).map(|b| (a.min(b), a.max(b))));
@@ -602,7 +551,6 @@ pub fn search(sources: &[Source], cfg: &PackageClones, jobs: usize, cache: Optio
     Ok(found)
 }
 
-/// How much each two packages share, largest first, and the families.
 #[allow(clippy::type_complexity)]
 fn shared(
     groups: &[Vec<usize>],
@@ -612,7 +560,6 @@ fn shared(
     sources: &[Source],
     cfg: &PackageClones,
 ) -> (Vec<Shared>, Vec<(u32, Vec<String>)>) {
-    /// The copied parts of both packages' files, and the files and blocks they are.
     #[derive(Default)]
     struct Parts([Vec<(usize, u32, u32)>; 2], usize, usize);
     let package = |i: usize| sources[i].package.as_str();
@@ -658,7 +605,6 @@ fn shared(
         })
         .collect();
     out.sort_by(|x, y| y.tokens.cmp(&x.tokens).then_with(|| x.packages.cmp(&y.packages)));
-    // the largest pairs first: each that joins two families adds what it copied
     let mut family: BTreeMap<&str, usize> = BTreeMap::new();
     let mut families: Vec<(u32, Vec<String>)> = Vec::new();
     for pair in out.iter().filter(|p| p.mutual >= cfg.family_share) {
@@ -681,7 +627,6 @@ fn shared(
     (out, families)
 }
 
-/// The copies grouped by place: the largest, and every other copy of about the same place.
 fn blocks(mut copies: Vec<Copy>, groups: &[Vec<usize>], sources: &[Source], cfg: &PackageClones) -> Vec<Block> {
     copies.sort_by_key(|c| (std::cmp::Reverse(c.changes.equal), c.files, c.places));
     let mut at: HashMap<usize, Vec<(usize, usize)>> = HashMap::default();
@@ -690,7 +635,6 @@ fn blocks(mut copies: Vec<Copy>, groups: &[Vec<usize>], sources: &[Source], cfg:
     }
     let alike = |x: (u32, u32), y: (u32, u32)| {
         let common = x.1.min(y.1).saturating_sub(x.0.max(y.0));
-        // the same place: nine tenths of the longer one shared
         10 * common >= 9 * (x.1 - x.0).max(y.1 - y.0)
     };
     let mut used = vec![false; copies.len()];
@@ -701,7 +645,6 @@ fn blocks(mut copies: Vec<Copy>, groups: &[Vec<usize>], sources: &[Source], cfg:
         }
         let (file, place) = (copies[i].files[0], copies[i].places[0]);
         let mut members: Vec<(usize, (u32, u32))> = vec![(file, place)];
-        // of the equal files the first whose package is not the copy's
         let source = groups[file]
             .iter()
             .copied()
@@ -723,7 +666,6 @@ fn blocks(mut copies: Vec<Copy>, groups: &[Vec<usize>], sources: &[Source], cfg:
             used[j] = true;
             let (other, (from, to)) = (copy.files[1 - side], copy.places[1 - side]);
             members.push((other, (from, to)));
-            // every file that is the same as the one read
             for &source in &groups[other] {
                 if cfg.within || sources[source].package != sources[block.first.source].package {
                     let place = Place { source, lines: copy.lines[1 - side], tokens: to - from };
@@ -731,7 +673,6 @@ fn blocks(mut copies: Vec<Copy>, groups: &[Vec<usize>], sources: &[Source], cfg:
                 }
             }
         }
-        // copies between two of the others say nothing new
         for &(file, place) in &members[1..] {
             for &(j, side) in &at[&file] {
                 let (other, there) = (copies[j].files[1 - side], copies[j].places[1 - side]);

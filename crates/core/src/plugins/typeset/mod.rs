@@ -1,7 +1,5 @@
-//! Typesetting plugins: TeX's own algorithms run again on text the last run
-//! did not set, for the playground's echo of typed text. Each reads the run
-//! only through [`Facts`], the state it ended in: parameters, codes, fonts and
-//! hyphenation tables. `plugins.typeset.<name>` in `satex.yaml` switches each.
+//! TeX's own algorithms run again, from the run's end state, on text the last run did not set, for the playground's
+//! echo of typed text.
 
 pub mod commands;
 pub mod fontat;
@@ -20,15 +18,11 @@ use crate::project::config::TypesetSwitches;
 use serde_json::Value as Json;
 use std::rc::Rc;
 
-/// One plugin of the collection.
 pub struct Plugin {
-    /// Its key under `plugins.typeset`.
     pub name: &'static str,
-    /// The language server request it answers.
     pub request: &'static str,
     pub about: &'static str,
     pub enabled: fn(&TypesetSwitches) -> bool,
-    /// Its answer to the request's params, for a document at `path`.
     pub answer: fn(&mut Facts, &str, &Json) -> Json,
 }
 
@@ -73,14 +67,11 @@ pub const PLUGINS: [Plugin; 5] = [
     },
 ];
 
-/// `method`'s answer from a finished run of the document at `path`: `null`
-/// when its plugin is off.
 pub fn answer(analysis: &Analysis, method: &str, path: &str, params: &Json) -> Json {
     let on = |p: &&Plugin| p.request == method && (p.enabled)(&analysis.settings.plugins.typeset);
     PLUGINS.iter().find(on).map_or(Json::Null, |p| (p.answer)(&mut Facts::of(analysis), path, params))
 }
 
-/// A finished run's state, read only: what a typesetting plugin may see.
 pub struct Facts<'a> {
     pub analysis: &'a Analysis,
     fonts: Fonts<'a>,
@@ -92,23 +83,20 @@ impl<'a> Facts<'a> {
         Facts { analysis, fonts: Fonts::of(analysis), tables: None }
     }
 
-    /// A value as the run left it: `None` unbound.
     fn value(&self, name: &str) -> Option<Value> {
         let a = self.analysis;
         a.interner.lookup(name).filter(|&s| a.env.get(s).is_some()).map(|s| a.env.value(s))
     }
 
-    /// An engine slot ([`crate::engine::commands::ENGINE`]).
     pub(crate) fn engine_value(&self, key: &str) -> Option<Value> {
         self.value(&format!("{}{key}", crate::engine::commands::ENGINE))
     }
 
-    /// An integer parameter, 0 never set (tex.web § 240), `None` unknown.
+    /// tex.web § 240
     pub fn int(&self, name: &str) -> Option<i64> {
         self.value(name).map_or(Some(0), |v| v.as_int())
     }
 
-    /// A glue parameter, zero never set.
     pub fn glue(&self, name: &str) -> Option<Glue> {
         match self.value(name) {
             None => Some(Glue::default()),
@@ -121,7 +109,6 @@ impl<'a> Facts<'a> {
         self.value(name).map_or(Some(0), |v| v.as_dimen())
     }
 
-    /// A character's code in `table`; `None` once an unpinned write may have reached it.
     pub fn code(&self, table: CodeTable, c: char) -> Option<i64> {
         let code = crate::engine::exec::CODE;
         if self.value(&format!("{code}{}{code}any", table.as_str())).is_some() {
@@ -133,7 +120,7 @@ impl<'a> Facts<'a> {
         }
     }
 
-    /// A font's `\fontdimen` `k` (tex.web § 547), from its metrics.
+    /// tex.web § 547
     pub fn font_dimen(&mut self, font: u32, k: usize) -> Option<Scaled> {
         if let Some(v) = self.engine_value(&format!("font{font}.p{k}")) {
             return v.as_dimen();
@@ -156,7 +143,6 @@ impl Tables for Facts<'_> {
         self.fonts.metrics(u16::try_from(font).ok()?)
     }
 
-    /// The language in force at the run's end: its `\patterns` and `\hyphenation`.
     fn patterns(&mut self) -> Option<HyphTables> {
         if self.tables.is_none() {
             let language = match self.value("language") {
@@ -170,7 +156,6 @@ impl Tables for Facts<'_> {
                 None => Some("".into()),
             };
             let tables = language.and_then(|l| {
-                // One request hyphenates a paragraph once: no words to keep.
                 let p = crate::engine::hyph::parse_patterns(&text(&format!("patterns.{l}"))?, 0);
                 Some((Rc::new(p), crate::engine::hyph::parse_exceptions(&text(&format!("hyphenation.{l}"))?)))
             });
@@ -185,7 +170,6 @@ impl Tables for Facts<'_> {
     }
 }
 
-/// The metrics of the fonts the run set characters in, each TFM read once.
 pub struct Fonts<'a> {
     analysis: &'a Analysis,
     base: std::path::PathBuf,
@@ -198,8 +182,6 @@ impl<'a> Fonts<'a> {
         Fonts { analysis, base, read: Default::default() }
     }
 
-    /// The TFM the engine had loaded for a font state, and the size it was
-    /// loaded at.
     pub fn metrics(&mut self, font: u16) -> Option<(Rc<Metrics>, Scaled)> {
         let (analysis, base) = (self.analysis, &self.base);
         self.read
@@ -212,14 +194,12 @@ impl<'a> Fonts<'a> {
             .clone()
     }
 
-    /// The italic correction the font gives a character, which is the kern
-    /// `\/` appends after it (tex.web § 1113).
+    /// tex.web § 1113
     pub fn italic(&mut self, state: &crate::analysis::facts::FontState, c: char) -> Option<Scaled> {
         let (metrics, size) = self.metrics(state.font)?;
         Some(metrics.char_box(c as u32, size)?.italic)
     }
 
-    /// Whether the font has a ligature or a kern for `a` before `b`, or its program is not known.
     pub fn joins(&mut self, state: &crate::analysis::facts::FontState, a: char, b: char) -> bool {
         self.metrics(state.font).is_none_or(|(m, size)| m.lig_kern(a as u32, b as u32, size).is_some())
     }

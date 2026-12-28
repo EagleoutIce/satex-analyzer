@@ -21,7 +21,6 @@ case "$BUMP_TYPE" in
         ;;
 esac
 
-# Check for dirty working tree
 if ! git diff-index --quiet HEAD --; then
     echo "Error: working tree is dirty. Commit or stash changes first." >&2
     exit 1
@@ -32,22 +31,19 @@ if [ -n "$(git ls-files --others --exclude-standard)" ]; then
     exit 1
 fi
 
-# Every fault a user reported is a browser scenario: no release without all of them green on this very tree
+# no release without every browser scenario green on this tree
 scripts/e2e-stamp.sh check || exit 1
 
-# Get current version from Cargo.toml
 CURRENT_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
 if [ -z "$CURRENT_VERSION" ]; then
     echo "Error: could not read version from Cargo.toml" >&2
     exit 1
 fi
 
-# Parse version
 IFS='.' read -r MAJOR MINOR PATCH <<EOF
 $CURRENT_VERSION
 EOF
 
-# Compute next version
 case "$BUMP_TYPE" in
     patch)
         PATCH=$((PATCH + 1))
@@ -75,7 +71,6 @@ swap() {
     done
 }
 
-# Unreleased becomes the new version in CHANGELOG.md (fails when it is empty)
 awk '/^## Unreleased/ { u = 1; next } u && /^## / { exit } u && NF { found = 1 } END { exit !found }' CHANGELOG.md \
     || { echo "CHANGELOG.md: Unreleased is empty" >&2; exit 1; }
 # An entry is written before its commit has a hash: the link is due by the release
@@ -96,7 +91,6 @@ lines.append(f"# released {sys.argv[1]}: the {len(numbered)} numbered lines abov
 open(p, 'w').write('\n'.join(lines) + '\n')
 PY
 
-# Get commits since last tag
 LAST_TAG=$(git describe --tags --abbrev=0 2>/dev/null || echo "")
 
 if [ -z "$LAST_TAG" ]; then
@@ -109,12 +103,9 @@ if [ -n "$LAST_TAG" ] && [ "$(git log -1 --format=%ct -- doc/demo.gif)" -lt "$(g
     echo "Warning: doc/demo.gif is older than $LAST_TAG: scripts/record-demo.sh records it again" >&2
 fi
 
-# Create release notes directory if it doesn't exist
 mkdir -p doc/release-notes
 
-# Write release notes
 cat > "doc/release-notes/${NEW_VERSION}.md" <<EOF
-# $TITLE
 
 $(awk -v h="## v${NEW_VERSION} " 'index($0, h) == 1 { on = 1; next } on && /^## / { exit } on' CHANGELOG.md)
 
@@ -125,19 +116,16 @@ $COMMITS
 </details>
 EOF
 
-# Update Cargo.toml
 swap "^version = \"${CURRENT_VERSION}\"" "version = \"${NEW_VERSION}\"" Cargo.toml editors/intellij/build.gradle.kts
 swap "^\(satex-[a-z]* = .*version = \"=\)${CURRENT_VERSION}\"" "\1${NEW_VERSION}\"" Cargo.toml
 swap "^version: ${CURRENT_VERSION}$" "version: ${NEW_VERSION}" CITATION.cff
 (cd editors/vscode && npm version --no-git-tag-version --allow-same-version "$NEW_VERSION" > /dev/null)
 
-# Update Cargo.lock
 cargo update --offline --workspace
 
 # The bump changes no code: the prepared tree keeps the run's stamp, which release-tag.sh asks for
 scripts/e2e-stamp.sh bumped
 
-# Print summary
 echo "Prepared release v${NEW_VERSION}"
 echo ""
 echo "Files changed:"

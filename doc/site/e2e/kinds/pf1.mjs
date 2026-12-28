@@ -1,7 +1,3 @@
-// Two mouse behaviors of the page chrome, as a person does them (browser audit, 2026-12-23). Field: none.
-//  - the Insert button toggles: a second click closes its menu (the menu closed on the press, the click opened it again)
-//  - a drag over text in the Typeset view with Type on selects it like Shift+click: Delete then takes the source it spans
-//    (was: the browser's own selection, the key went to the body and nothing changed)
 import { sleep } from '../lib.mjs';
 
 const J = JSON.stringify;

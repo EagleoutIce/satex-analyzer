@@ -57,7 +57,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 KERNELS = ["tex", "pdftex", "xetex", "luatex"]
-# What like-for-like runs agree on. The first three are the result, the others how it was reached.
 RESULT, EFFORT = ["findings_id", "pages", "end"], ["steps", "runs"]
 # The settings a scenario adds, and whether its caches are primed.
 # No wall-clock limit: `limits.seconds` ends a build between two runs when the next one would not fit, so the
@@ -244,7 +243,6 @@ def measure(slots, doc, kernel, a, guard, reps, timeout):
     last = [None] * len(slots)
     # A rebuild takes other steps than the build before it, never another result.
     keys = RESULT + (EFFORT if a.scenario == "build" else [])
-    # What a cache gave: the same in two runs in a row means the caches have settled.
     state = lambda r: (r["stats"].get("cache"), r["served"])
     for n in range(a.prime if primed else 0):
         if a.scenario == "edit" and n:
@@ -359,7 +357,6 @@ def ab(a, docs, guard):
             name = str(a.names.get(doc, doc))
             c = compare(old, new, a)
             if a.max_ratio:
-                # a run that stopped early did other work: no ratio
                 whole = all(r["end"] for r in old + new)
                 what = "instructions" if c["instructions"] else "cpu"
                 ratio = statistics.median(n[what] / o[what] for o, n in zip(old, new))
@@ -374,7 +371,6 @@ def ab(a, docs, guard):
                 continue
             diff = differs(old[0], new[0], RESULT) + [d for d in differs(old[0], new[0], EFFORT) if d.split()[0] not in a.allow]
             problems += [f"{name} ({kernel}): new against old: {d}" for d in diff]
-            # which findings: the first few only in one of the two
             for sign, mine, other in (("-", old[0], new[0]), ("+", new[0], old[0])):
                 for item in [json.loads(i) for i in sorted(set(mine["_items"]) - set(other["_items"]))][:5]:
                     problems.append(f"  {sign} {item.get('code')} {item.get('file')}:{item.get('line')} {str(item.get('message'))[:100]}")

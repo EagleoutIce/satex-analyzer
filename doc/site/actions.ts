@@ -1,67 +1,36 @@
-// Page actions: what a right click on the PDF or the Typeset view offers on a thing drawn there (a TikZ node, path or
-// label, a forest node, a table column). Each plugin names the targets it serves and gives grouped menu items; an item
-// writes through the context the playground hands it (`ctx.write`: one undo step through the snapshot printer). The
-// playground only finds the target under the pointer and dispatches here. A plugin is switched per viewer (Playground
-// settings) and with its type plugin (`type_plugins.<name>.enabled`).
 export {};
 declare global {
-  /** A menu row: a choice (`run`), a submenu (`items`), radio state `on`, a color `swatch`, a picture `img` (SVG), a rule and caption `head` above it. */
   type PaItem = { label: string; run?: () => void; items?: PaItem[]; on?: boolean; swatch?: string; hint?: string; img?: string | null; sample?: PaSample; head?: string; title?: string; disabled?: boolean; bar?: PaBar };
-  /** Text set in a face the page loaded (`font`, a CSS family list): a font or math alphabet's sample. */
   type PaSample = { text: string; font: string } | { svg: string };
-  /** A toolbar row (the selection menu's first): toggles on or off, dropdowns at their current value. */
   type PaBar = { color?: { css: string | null; title: string; run: () => void }; toggles: { label: string; title: string; on: boolean; run: () => void }[]; selects: { title: string; value: string; options: [string, string, PaSample?][]; pick: (v: string) => void }[] };
-  /** A group of rows: a submenu row by its title, or its rows inline. */
   type PaGroup = { title: string; items: PaItem[]; inline?: boolean };
   type PaEdit = { from: number; to: number; now: string };
-  /** What the playground hands a plugin: the text the menu opened on, writes, a prompt, the run's facts. */
   interface PaCtx {
     text: string; all: string; x: number; y: number; facts: Rec | null;
-    /** Some file of the project opens a document: a preamble to add a line to. */
     preamble?: boolean;
     write(edits: (PaEdit | null)[]): Promise<boolean> | void; toast(msg: string): void; caret?(at: number): void;
     pick(prompt: string, done: (n: TikzNode) => void): void;
-    /** A line from forest node target `f` to the node clicked next, drawn after its tree. */
     forestLink?(f: Rec): void; colAlign(t: number, k: number, a: string, w?: string, h?: string): void; tableOp?(t: number, op: { what: string; act: string; at: number; to?: number }): void;
     scratch?(b: ScBlock): void;
-    /** Writes Insert's `kind` (refactor.ts `inserts`) at target `t`'s place and opens its widget. */
     insert?(kind: string, t: PaTarget): void;
-    /** Math at the Type caret (`inline`, `display`, `align`), and how inline math is written there (`\\(…\\)`, `$…$`). */
     math?(kind: string): void;
     mathInline?: string;
-    /** The open file's name, for where a style is defined. */
     file?: string;
-    /** The project's files, named from the root document's folder; `root`: the open file is the root. */
     files?: { root: boolean; has(name: string): boolean; add(name: string, text: string): void };
-    /** The project's own texts now, its root and the root's folder (refactorings across `\\input` files). */
     project?(): { texts: Record<string, string>; root: string; dir: string };
-    /** A plan across files written (refactor.ts `RfPlan`): the open file's part one undo step. */
     apply?(plan: RfPlan, fresh?: boolean): Promise<boolean>;
-    /** The file tree's rename of project file `name`, its `\\input` lines updated. */
     renameFile?(name: string): void;
-    /** Whether the grid of the picture at offset `at` shows; with `on` it is switched (this session). */
     grid?(at: number, on?: boolean): boolean;
-    /** The fonts the engine can set (the font widget's offers, crates/editor/src/lsp/plugins/font.rs): name, what it writes
-     * (`\\usepackage{…}` on pdfLaTeX, `\\setmainfont{…}` with fontspec), TeX's sample, and `main()` making it the main
-     * font; with `math` the math fonts (`\\usepackage{newtxmath}`, `\\setmathfont{…}` with unicode-math) instead. */
     fonts?(math?: boolean): Promise<{ title: string; detail: string; svg?: string | null; main(): void }[]>;
-    /** Whether a command is defined at the run's end (refactor.ts `scope`): every writer spells its command by it. */
     has?: Has;
-    /** TeX's pictures by `kind:name` (`arrow:-Stealth`), previews.json. */
     previews?: Record<string, string> | null;
   }
-  /** Lines `from`–`to` (1-based) of `file`: what a scratch document is sliced from; `what` names it in the menu. */
   type ScBlock = { file: string; from: number; to: number; what: string };
-  /** A scratch document's marked region: the file and lines it came from, its text now. */
   type ScRegion = { file: string; from: number; to: number; body: string };
-  /** Where a merge writes: `clean` at the lines it came from, `moved` where the original's lines now stand,
-   * `conflict` the original changed there (`theirs`), `same` nothing changed. */
   type ScMerge = { status: 'clean' | 'moved' | 'conflict' | 'same'; from: number; to: number; theirs: string };
   type PaTarget = { kind: string; [k: string]: any };
-  /** `category`: the Settings → Plugins group it is listed in (`page actions` when none). */
   interface PaPlugin { name: string; title: string; about: string; type: string; category?: string; targets: string[]; groups(t: PaTarget, ctx: PaCtx): PaGroup[] }
   interface Window {
-    /** Loads the samples' face, Latin Modern Math (playground.js pdfLmLoad). */
     satexLmLoad?: () => void;
     satexPageActions: {
       register(p: PaPlugin): void; plugins: PaPlugin[]; on(name: string, cfg?: Record<string, unknown>): boolean; setOn(name: string, on: boolean): void;
@@ -71,7 +40,6 @@ declare global {
       libEdit(text: string, all: string, loaded: string[], lib: string): { have: true } | { edit: PaEdit } | { line: string };
       load(text: string, all: string, name: string, lib: boolean, loaded?: string[]): { have: true } | { edit: PaEdit } | { line: string };
       colors(all: string, facts: Rec | null): { doc: [string, string][]; base: [string, string][]; more: [string, string][] };
-      /** One color menu for every place that picks a color: none, the document's, xcolor's, More, Mix…, Custom…. */
       colorRows(ctx: PaCtx, now: string | null, pick: (c: string | null) => void, none?: string): PaItem[];
       mix(expr: string, known: Map<string, number[]>): number[] | null; fontSet(font: string | undefined, size: string | null): string | null;
       cut(text: string, from: number, to: number): PaEdit;
@@ -90,7 +58,6 @@ declare global {
   const plugins: PaPlugin[] = [];
   const OFF = 'page-actions-off';
   const offSet = () => { try { return new Set<string>(self.satexStore?.get(OFF) ?? []); } catch { return new Set<string>(); } };
-  /** Whether plugin `name` is on: this viewer's switch and its type plugin's (`type_plugins.tikz.enabled` in `cfg`). */
   function on(name: string, cfg: Record<string, unknown> = {}) {
     const p = plugins.find((x) => x.name === name);
     return !!p && !offSet().has(name) && cfg[`type_plugins.${p.type}.enabled`] !== false;
@@ -100,27 +67,20 @@ declare global {
     if (yes) s.delete(name); else s.add(name);
     self.satexStore?.set(OFF, s.size ? [...s] : null);
   }
-  /** The groups of the plugins on for target `t`; groups of one title (Refactor from several plugins) are one. */
-  /** The editor's and the pages' menus share one order: a widget's own groups first, then these (Insert ▸, the
-   * selection's Format ▸ … Size ▸, Refactor ▸, Scratch ▸), each where it applies. */
   const ORDER = ['Insert', 'Format', 'Color', 'Font', 'Size', 'Refactor', 'Scratch'];
   const rank = (g: PaGroup) => g.inline ? 0 : ORDER.indexOf(g.title) + 1;
   const groups = (t: PaTarget, ctx: PaCtx, cfg: Record<string, unknown> = {}) => plugins.filter((p) => p.targets.includes(t.kind) && on(p.name, cfg)).flatMap((p) => p.groups(t, ctx))
     .reduce<PaGroup[]>((out, g) => { const o = out.find((x) => x.title === g.title && !x.inline && !g.inline); if (o) o.items = [...o.items, ...g.items]; else out.push(g); return out; }, [])
-    // a widget's group named like a shared one (a node's Color ▸) keeps its place: only source and block targets sort
     .map((g, i) => ({ g, i })).sort((a, b) => (/^(source|block|place|caret)$/.test(t.kind) ? rank(a.g) - rank(b.g) : 0) || a.i - b.i).map(({ g }) => g);
 
-  // ---------------------------------------------------------------- the menu
   const POPS = '.pa-menu, .tikz-input, .pa-mix';
-  /** What had the focus before the first menu, prompt or mixer opened: it gets it back when they close (the editor after
-   * Extract to \newcommand, the Type caret after a node's text); none when the page had it. */
+  // Focus goes back to what had it before the first of these pop-ups opened, not to the pop-up before.
   let back: HTMLElement | null = null;
   const hold = () => { const a = document.activeElement as HTMLElement | null; if (!a?.closest?.(POPS)) back = a && a !== document.body ? a : null; };
   const close = () => {
     for (const el of document.querySelectorAll(POPS)) el.remove();
     if (back?.isConnected && (!document.activeElement || document.activeElement === document.body)) back.focus({ preventScroll: true });
   };
-  /** One menu box of `rows` at screen point (x, y), nested under `parent` (a row) when given. */
   function box(rows: (PaItem | 'hr' | string)[], x: number, y: number, parent: HTMLElement | null) {
     const m = Object.assign(document.createElement('div'), { className: `pa-menu${parent ? ' pa-sub' : ''}` });
     m.setAttribute('role', 'menu');
@@ -144,14 +104,12 @@ declare global {
     (m as any).up = parent;
     return m;
   }
-  /** Toolbar `b` as one row of a menu, the editor's (playground.js showMenu) and the pages' alike: a toggle or a pick
-   * closes the menu (`done`), then writes. */
   function toolbar(b: PaBar, done: () => void): HTMLElement {
     const el = Object.assign(document.createElement('div'), { className: 'pa-bar' });
     el.setAttribute('role', 'toolbar');
     el.innerHTML = b.toggles.map((t, k) => `<button type="button" class="pa-tog pa-${esc(t.label.toLowerCase())}" data-k="${k}" aria-pressed="${t.on}" title="${esc(t.title)}">${esc(t.label)}</button>`).join('') +
       (b.color ? `<button type="button" class="pa-tog pa-col" title="${esc(b.color.title)}" aria-label="${esc(b.color.title)}"><i class="pa-sw"${b.color.css ? ` style="background:${esc(b.color.css)}"` : ''}></i></button>` : '') +
-      // a dropdown is a button opening a menu of its choices, each with its sample (a native select shows text only)
+      // Not a native select: it shows text only, and each choice here has a sample.
       b.selects.map((s, k) => `<button type="button" class="pa-dd" data-s="${k}" data-value="${esc(s.value)}" data-labels="${esc(s.options.map(([l]) => l).join('\n'))}" title="${esc(s.title)}" aria-label="${esc(s.title)}" aria-haspopup="menu">${esc(s.options.find(([, v]) => v === s.value)?.[0] ?? s.title)}</button>`).join('');
     el.addEventListener('click', (e) => {
       const x = (e.target as HTMLElement).closest?.('.pa-tog, .pa-dd') as HTMLElement | null;
@@ -163,8 +121,6 @@ declare global {
     });
     return el;
   }
-  /** Dropdown `s` of toolbar button `x` under it, the menu holding the toolbar left open: a pick closes both (`done`),
-   * a second click on `x`, Escape or a press elsewhere only the dropdown. */
   function drop(x: HTMLElement, s: PaBar['selects'][number], done: () => void) {
     const was = (x as any).sub;
     for (const o of [...document.querySelectorAll('.pa-drop')]) shut(o);
@@ -174,7 +130,6 @@ declare global {
     d.classList.add('pa-drop');
     x.setAttribute('aria-expanded', 'true');
     (x as any).sub = d;
-    // the pages' menu routes its rows' clicks and keys itself (open); the editor's menu (playground.js showMenu) does not
     d.addEventListener('click', (e) => { const b = (e.target as HTMLElement).closest?.('button[data-i]') as HTMLElement | null; if (b) { e.stopPropagation(); (d as any).acts[+b.dataset.i!].run(); } });
     d.addEventListener('keydown', (e) => {
       const bs = [...d.querySelectorAll('button')] as HTMLElement[], i = bs.indexOf(document.activeElement as HTMLElement);
@@ -189,15 +144,11 @@ declare global {
     addEventListener('pointerdown', away, true);
     (d.querySelector('button[aria-checked=true]') as HTMLElement | null ?? d.querySelector('button'))?.focus({ preventScroll: true });
   }
-  /** TeX's sample in the text's color: its ink (preview.rs INK, a gray that reads on both themes) as the page's `--fg`. */
   const inked = (svg: string) => svg.replace(/#888(?:888)?\b/gi, getComputedStyle(document.documentElement).getPropertyValue('--fg').trim() || '#000');
-  /** A row's face, in the pages' menu and the editor's alike (playground.js showMenu): swatch, picture, label, hint or ▸. */
   const face = (r: PaItem, q = '') => `${r.swatch ? `<i class="pa-sw" style="background:${esc(r.swatch)}"></i>` : ''}${r.img ? `<img class="pa-img" alt="" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(r.img))}">` : ''}<span>${q ? self.satexMark(r.label, q) : esc(r.label)}</span>${r.sample ? 'svg' in r.sample ? `<span class="pa-sample"><img alt="" src="data:image/svg+xml;charset=utf-8,${esc(encodeURIComponent(inked(r.sample.svg)))}"></span>` : (self.satexLmLoad?.(), `<span class="pa-sample" style="font-family:${esc(r.sample.font)}">${esc(r.sample.text)}</span>`) : ''}${r.items ? '<span class="pa-more">▸</span>' : r.hint ? `<small>${esc(r.hint)}</small>` : ''}`;
-  /** Opens the submenu of row `b`, its first row focused when `focus`. */
   function sub(b: HTMLElement, focus: boolean) {
     const m = b.closest('.pa-menu') as any, it: PaItem = m.acts[+b.dataset.i!];
     if (!it?.items) return;
-    // the row's own open submenu stays: a pointer moving over its row does not build it anew
     for (const o of [...document.querySelectorAll('.pa-sub')] as any[]) if (!isAbove(o, m) && !((b as any).sub && isAbove((b as any).sub, o))) shut(o);
     if (b.getAttribute('aria-expanded') !== 'true') {
       const r = b.getBoundingClientRect(), s = box(it.items, r.right + 2, r.top - 4, b);
@@ -206,10 +157,8 @@ declare global {
     }
     if (focus) ((b as any).sub?.querySelector('button') as HTMLElement | null)?.focus();
   }
-  /** Whether menu `o` is `m` or one `m` opened from. */
   const isAbove = (o: any, m: any): boolean => { for (let x = m; x; x = x.up?.closest('.pa-menu')) if (x === o) return true; return false; };
   function shut(s: any) { for (const o of [...document.querySelectorAll('.pa-sub')] as any[]) if (o !== s && isAbove(s, o)) o.remove(); s.up?.setAttribute('aria-expanded', 'false'); if (s.up) s.up.sub = null; s.remove(); }
-  /** The menu titled `title` of `groups` at (x, y): a group a submenu row, an inline one its rows between rules. */
   function open(x: number, y: number, title: string, gs: PaGroup[]) {
     hold();
     close();
@@ -254,7 +203,6 @@ declare global {
       e.preventDefault(); e.stopPropagation();
       go[e.key]();
     };
-    // the menus are many boxes: one listener on the document while one is open
     const off = () => { removeEventListener('click', click, true); removeEventListener('mouseover', over, true); removeEventListener('keydown', key, true); removeEventListener('pointerdown', down, true); };
     const down = (e: PointerEvent) => { if (!root(e)) { close(); off(); } };
     addEventListener('click', click, true); addEventListener('mouseover', over, true); addEventListener('keydown', key, true); addEventListener('pointerdown', down, true);
@@ -262,8 +210,6 @@ declare global {
     (m.querySelector('button') as HTMLElement | null)?.focus();
     return m;
   }
-  /** A one-line input at (x, y): Enter writes `done(value)` (a value unchanged only when `always`), Escape leaves it.
-   * `suggest`: rows listed under it as they come, those matching the typed text; a click or Down and Enter takes one. */
   function ask(x: number, y: number, value: string, what: string, done: (v: string) => void, always = false, suggest?: Promise<PaItem[]>) {
     hold();
     close();
@@ -298,7 +244,6 @@ declare global {
     addEventListener('pointerdown', away, true);
   }
 
-  // ---------------------------------------------------------------- colors and libraries
   /** xcolor's base colors (xcolor manual, § 4.1): offered when the run has not listed the colors. */
   const BASE: [string, number[]][] = [['black', [0, 0, 0]], ['darkgray', [.25, .25, .25]], ['gray', [.5, .5, .5]], ['lightgray', [.75, .75, .75]], ['white', [1, 1, 1]],
     ['red', [1, 0, 0]], ['orange', [1, .5, 0]], ['yellow', [1, 1, 0]], ['lime', [.75, 1, 0]], ['green', [0, 1, 0]], ['olive', [.5, .5, 0]], ['teal', [0, .5, .5]], ['cyan', [0, 1, 1]],
@@ -317,7 +262,6 @@ declare global {
     }
     return c;
   }
-  /** A `\definecolor` spec as rgb: models HTML, rgb, RGB, gray, cmy(k), hsb. */
   function spec(model: string, v: string): number[] | null {
     const n = v.split(',').map((x) => +x.trim());
     if (model === 'HTML' && /^[0-9A-Fa-f]{6}$/.test(v.trim())) return rgb(`#${v.trim()}`);
@@ -329,7 +273,6 @@ declare global {
     if (model === 'cmy' && n.length === 3) return n.map((x) => 1 - x);
     return null;
   }
-  /** The colors to offer: the document's own (`\definecolor`, `\colorlet`) first, xcolor's base ones, then the rest the run knows; each [name, css]. */
   function colors(all: string, facts: Rec | null) {
     const known = new Map<string, number[]>([...((facts?.colors ?? []) as Rec[]).filter((c) => /^#[0-9a-f]{6}$/i.test(c.hex ?? '')).map((c): [string, number[]] => [c.name, rgb(c.hex)])]);
     if (!known.size) for (const [n, c] of BASE) known.set(n, c);
@@ -343,14 +286,8 @@ declare global {
     const more = [...known].filter(([n]) => !doc.some(([d]) => d === n) && !base.some(([b]) => b === n)).map(([n, c]): [string, string] => [n, hex(c)]).sort((a, b) => a[0].localeCompare(b[0]));
     return { doc, base, more };
   }
-  /** `text` with its comments blanked, same length. */
   const uncommented = (text: string) => text.replace(/(?<!\\)((?:\\\\)*)%[^\n]*/g, (m, bs: string) => bs + ' '.repeat(m.length - bs.length));
-  /** The one printer of loads (crates/reports/src/linter/fix.rs `Edits::load`, the Rust planner), read without comments: how to have package `name`
-   * (`lib`: TikZ library `name`) loaded. Loaded already (the run's `loaded` or `satexRun`'s packages, which hold what
-   * other packages load; a call in the files), else a library joined
-   * to this file's last `\usetikzlibrary` list in its own separator, else its line after the preamble's last load or
-   * `\documentclass` (a library before `\begin{document}`); a file without `\begin{document}` (plain TeX, an `\input`
-   * file) gets the line to add by hand, never a write. */
+  // Mirrors the Rust planner (crates/reports/src/linter/fix.rs `Edits::load`). Comments are stripped first, so a commented load does not count.
   function loadEdit(text: string, all: string, name: string, lib: boolean, loaded: string[] = []): { have: true } | { edit: PaEdit } | { line: string } {
     const cmds = lib ? 'use(?:tikz|pgf)library' : 'usepackage|RequirePackage', every = uncommented(all);
     const named = (n: string) => new RegExp(`\\\\(?:${cmds})\\s*(?:\\[[^\\]]*\\])?\\s*\\{[^}]*(?<![\\w.-])${n.replace(/\./g, '\\.')}(?![\\w.-])`).test(every);
@@ -368,29 +305,22 @@ declare global {
   }
   const libEdit = (text: string, all: string, loaded: string[], lib: string) => loadEdit(text, all, lib, true, loaded);
   const SIZES = ['\\tiny', '\\scriptsize', '\\footnotesize', '\\small', '\\normalsize', '\\large', '\\Large', '\\LARGE', '\\huge', '\\Huge'];
-  /** A `font=` value with its size command replaced by `size` (null: none), the rest (`\bfseries`) kept; null when nothing is left. */
   function fontSet(font: string | undefined, size: string | null) {
     const rest = (font ?? '').replace(/^\{|\}$/g, '').replace(/\\(tiny|scriptsize|footnotesize|small|normalsize|large|Large|LARGE|huge|Huge)(?![A-Za-z])/g, '').trim();
     const v = `${size ?? ''}${rest}`;
     return v ? v : null;
   }
-  /** Removing `from`..`to`: its whole line when nothing else stands on it. */
   function cut(text: string, from: number, to: number): PaEdit {
     const a = text.lastIndexOf('\n', from - 1) + 1, e = text.indexOf('\n', to), b = e < 0 ? text.length : e + 1;
     return text.slice(a, from).trim() || text.slice(to, b).trim() ? { from, to, now: '' } : { from: a, to: b, now: '' };
   }
   self.satexPageActions = { register: (p) => { plugins.push(p); }, plugins, on, setOn, groups, open, close, ask, pops: POPS, bar: toolbar, face, libEdit, load: loadEdit, colors, colorRows, mix, fontSet, cut, styles };
 
-  // ---------------------------------------------------------------- the plugins
   const TM = () => self.satexTikzMove;
-  /** Radio rows: `[label, value]` each, `now` the value set, `pick` what a row writes. */
   const radio = (list: [string, string][], now: string, pick: (v: string) => void): PaItem[] => list.map(([label, v]) => ({ label, on: v === now, run: () => pick(v) }));
-  /** A row that asks for a value (`what`, e.g. `2pt`) and writes `done(v)`. */
   const custom = (ctx: PaCtx, label: string, what: string, value: string, done: (v: string) => void): PaItem => ({ label, run: () => ask(ctx.x, ctx.y, value, what, done) });
-  /** The color rows: the document's, xcolor's, the rest; a mix and a custom expression. `now` the color set, `pick` writes one (null: none). */
   function colorRows(ctx: PaCtx, now: string | null, pick0: (c: string | null) => void, none = 'Default'): PaItem[] {
     const c = colors(ctx.all, ctx.facts), names = [...c.doc, ...c.base, ...c.more].map(([n]) => n);
-    // a mix or an expression, or a change of a color the document defines: only here, that color everywhere, or a new named color
     const pick = (v: string | null) => v != null && v !== now && (!names.includes(v) || c.doc.some(([n]) => n === now)) && ctx.project && ctx.apply ? colorWhere(ctx, now, v, names, c.doc.some(([n]) => n === now), pick0) : pick0(v);
     const row = ([n, css]: [string, string]): PaItem => ({ label: n, swatch: css, on: n === now, run: () => pick(n) });
     return [{ label: none, on: now == null, run: () => pick(null) }, ...c.doc.map(row), ...c.base.map(row),
@@ -398,13 +328,9 @@ declare global {
       { label: 'Mix…', run: () => mixer(ctx, names, now, pick) },
       custom(ctx, 'Custom…', 'an xcolor expression, e.g. blue!30!white', now ?? '', (v) => pick(v.trim() || null))];
   }
-  /** `\\definecolor{name}…` or `\\colorlet{name}…` of the project: file and span. */
   const DEF = (name: string) => new RegExp(`\\\\(?:definecolor|colorlet)\\s*\\{${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\}(?:\\s*\\[[^\\]]*\\])?(?:\\s*\\{[^{}]*\\}){1,2}`);
-  /** Where color `v` goes: only at this place (`pick`), as color `now`'s new definition everywhere (`own`: the document
-   * defines it), or as a new named color defined in the root's preamble and used here. */
   function colorWhere(ctx: PaCtx, now: string | null, v: string, names: string[], own: boolean, pick: (c: string | null) => void) {
     const P = ctx.project!();
-    // `\\colorlet` and mixes are xcolor's: its load goes with every edit here, nothing written where it cannot go
     const apply = (plan: RfPlan, fresh?: boolean) => {
       const Q = ctx.project!(), x = loadEdit(Q.texts[Q.root] ?? '', Object.values(Q.texts).join('\n'), 'xcolor', false);
       if ('line' in x) return void ctx.toast(`\\colorlet needs ${x.line} in the preamble`);
@@ -423,7 +349,6 @@ declare global {
       name = name.trim();
       if (!/^[A-Za-z][A-Za-z0-9]*$/.test(name)) return ctx.toast('A color name is letters and digits');
       if (names.includes(name)) return ctx.toast(`${name} is a color already: pick another name`);
-      // the use first (its edit reads this text), then the definition on the text it left
       const file = ctx.file ?? '', before = P.texts[file], t0 = Date.now();
       pick(name);
       const define = () => {
@@ -440,7 +365,6 @@ declare global {
       { label: 'New color…', hint: 'a name', run: fresh },
     ] }]);
   }
-  /** The mixer: two colors and a share of the first (`a!p!b`), previewed, written by Apply. */
   function mixer(ctx: PaCtx, names: string[], now: string | null, pick: (c: string) => void) {
     hold();
     close();
@@ -465,10 +389,7 @@ declare global {
   const WIDTHS: [string, string][] = [['ultra thin (0.1pt)', 'ultra thin'], ['very thin (0.2pt)', 'very thin'], ['thin (0.4pt)', 'thin'], ['semithick (0.6pt)', 'semithick'],
     ['thick (0.8pt)', 'thick'], ['very thick (1.2pt)', 'very thick'], ['ultra thick (1.6pt)', 'ultra thick']];
   const DASHES: [string, string][] = [['solid', ''], ['dashed', 'dashed'], ['dotted', 'dotted'], ['densely dashed', 'densely dashed'], ['loosely dashed', 'loosely dashed'], ['densely dotted', 'densely dotted'], ['dash dot', 'dash dot']];
-  /** The value of key `name=` among `ks`. */
   const val = (ks: string[], name: string) => ks.map((k) => /^([^=]+?)\s*=\s*(.*)$/.exec(k)).find((m) => m?.[1] === name)?.[2];
-  /** A loaded library or its load: the edits to add with the change. Where another file holds the preamble (a chapter) the
-   * change is written and the toast says the line; with no preamble at all (plain TeX) nothing is (null). */
   function needs(ctx: PaCtx, lib: string | null, what: string): PaEdit[] | null {
     if (!lib) return [];
     const r = libEdit(ctx.text, ctx.all, ctx.facts?.libraries ?? [], lib);
@@ -477,12 +398,9 @@ declare global {
     ctx.toast(`${what} needs ${r.line} in the preamble: add that line where tikz is loaded`);
     return ctx.preamble ? [] : null;
   }
-  /** The named styles `text` defines (`\tikzset{box/.style={…}}`, a picture's options, `\forestset`, `\tikzstyle{box}=[…]`):
-   * name, body, 1-based line, and the comment lines right above the definition. `every …` styles are no names to apply. */
   function styles(text: string): { name: string; body: string; line: number; note: string }[] {
     const out: { name: string; body: string; line: number; note: string }[] = [], lines = text.split('\n');
     const lineOf = (i: number) => text.slice(0, i).split('\n').length;
-    // the prose comment above: commented-out code is no note
     const note = (line: number) => { const c: string[] = []; for (let l = line - 2; l >= 0 && /^\s*%/.test(lines[l]!); l--) c.unshift(lines[l]!.replace(/^\s*%+\s?/, '')); return c.filter((x) => !/^\s*\\/.test(x)).join(' ').trim(); };
     const group = (i: number, open: string, shut: string) => { for (let k = i, d = 0; k < text.length; k++) { if (text[k] === '\\') { k++; continue; } if (text[k] === open) d++; else if (text[k] === shut && !--d) return k; } return -1; };
     const scan = (from: number, to: number) => {
@@ -505,10 +423,7 @@ declare global {
     }
     return out;
   }
-  /** A key as compared: spaces around `=` and runs of spaces dropped. */
   const norm = (k: string) => k.trim().replace(/\s*=\s*/g, '=').replace(/\s+/g, ' ');
-  /** `s` (a statement written by a menu row) with the keys of part `i` that spell a document style's whole body (two keys
-   * or more, in any order) written as that style's name: `draw, rounded corners, fill=blue!10` becomes `box`. */
   function preferStyle(ctx: PaCtx, s: string | null, i: number) {
     const T = TM(), ks = s == null ? null : T.keysAt(s, i);
     if (!ks?.length) return s;
@@ -521,7 +436,6 @@ declare global {
     }
     return s;
   }
-  /** Rows applying the document's named styles to part `i` (-1: the path), each ticked where used, with where it is defined. */
   function namedRows(ctx: PaCtx, stmt: string, i: number, put: (s: string | null) => void): PaItem[] {
     const T = TM(), ks = T.keysAt(stmt, i) ?? [], own = styles(ctx.text), seen = new Set<string>();
     const all = [...own.map((x) => ({ ...x, where: `${ctx.file ?? 'this file'}:${x.line}` })), ...styles(ctx.all).filter((x) => !own.some((o) => o.name === x.name)).map((x) => ({ ...x, where: 'another file' }))]
@@ -529,7 +443,6 @@ declare global {
     return all.map((x) => ({ label: x.name, on: ks.includes(x.name), hint: `defined in ${x.where}`, title: `${x.note ? `${x.note}\n` : ''}${x.name}: ${x.body}`,
       run: () => put(T.set(stmt, i, `style:${x.name}`, ks.includes(x.name) ? [] : [x.name])) }));
   }
-  /** The style rows of part `i` of statement `stmt` (a node, a label; -1 the path): each group's rows writing through `put`. */
   function styleRows(ctx: PaCtx, stmt: string, i: number, put: (s: string | null) => void, path: boolean): PaItem[] {
     const T = TM(), c = colors(ctx.all, ctx.facts), names = [...c.doc, ...c.base, ...c.more].map(([n]) => n);
     const cur = (g: string) => T.current(stmt, i, g, path ? names : []), setG = (g: string, add: string[]) => put(T.set(stmt, i, g, add, path ? names : []));
@@ -553,7 +466,6 @@ declare global {
       ...(path ? [] : [len('inner sep', 'Inner sep', ['0pt', '2pt', '4pt', '8pt']), len('minimum width', 'Minimum width', ['1cm', '2cm', '3cm']), len('minimum height', 'Minimum height', ['0.5cm', '1cm', '2cm'])]),
     ];
   }
-  /** The text rows of part `i`: its text, color and font size. */
   function textRows(ctx: PaCtx, stmt: string, n: TikzNode, put: (s: string | null) => void): PaItem[] {
     const T = TM(), ks = T.keysAt(stmt, n.i) ?? [], font = val(ks, 'font'), size = SIZES.find((s) => (font ?? '').includes(s)) ?? '';
     return [
@@ -561,11 +473,9 @@ declare global {
       { label: 'Font size', items: radio([['default', ''], ...SIZES.map((s): [string, string] => [s.slice(1), s])], size, (v) => { const f = fontSet(font, v || null); put(T.set(stmt, n.i, 'font', f ? [`font=${f}`] : [])); }) },
     ];
   }
-  /** The menu's first row: the text, edited in place. */
   const editRow = (ctx: PaCtx, stmt: string, n: TikzNode, put: (s: string | null) => void): PaGroup =>
     ({ title: 'Edit', inline: true, items: [{ label: 'Edit text…', hint: 'double click', run: () => ask(ctx.x, ctx.y, n.text, `the text of ${n.name ? `node ${n.name}` : n.kind === 'label' ? 'the label' : 'the node'}`, (t) => put(TM().retext(stmt, n.i, t))) }] });
   const ROT: [string, string][] = [['0°', '0'], ['15°', '15'], ['45°', '45'], ['90°', '90'], ['180°', '180'], ['-45°', '-45'], ['-90°', '-90']];
-  /** The node's whole picture rotated (`rotate=` on it, or `rotate around` this node) and its nodes with it (`transform shape`). */
   function pictureRows(ctx: PaCtx, n: TikzNode): PaItem[] {
     const T = TM(), o = T.picOpts(ctx.text, n.pic.at!), ks = o?.keys ?? [], ROTS = /^(rotate|rotate around)\s*=/;
     const now = ks.find((k) => ROTS.test(k)) ?? '', deg = /^rotate\s*=\s*(-?[\d.]+)$/.exec(now)?.[1] ?? (now ? '' : '0'), shape = ks.includes('transform shape');
@@ -577,20 +487,14 @@ declare global {
       { label: 'Nodes turn with it', on: shape, run: () => write(shape ? [] : ['transform shape'], /^transform shape$/) },
     ];
   }
-  /** The name of node `n`, or a fresh one from `used` written onto it (`edits` gets that rewrite): a path end needs one.
-   * Null where no name is sure to be new. */
   function nameOf(ctx: PaCtx, n: TikzNode, edits: PaEdit[], used: TikzNames) {
     if (n.name) return n.name;
-    // two ends in one statement: the second name goes onto the first's rewrite
     const T = TM(), had = edits.find((e) => e.from === n.from && e.to === n.to), name = T.fresh(used, n.text), now = name && T.named(had?.now ?? ctx.text.slice(n.from, n.to), n.i, name);
     if (now) { if (had) had.now = now; else edits.push({ from: n.from, to: n.to, now }); }
     return now ? name : null;
   }
-  /** A use of node name `name` in a statement: a point `(name)`, an anchor `(name.east)`, a placement `of name`. */
   const refsTo = (name: string) => { const q = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); return new RegExp(`\\(\\s*${q}\\s*(\\.[^)]*)?\\)|\\bof\\s*=?\\s*${q}(?![\\w])`); };
-  /** Where the picture's statements start: the line after `\begin{tikzpicture}[…]`. */
   const bodyStart = (text: string, n: TikzNode) => { const o = TM().picOpts(text, n.pic.at!); const at = o ? o.to : n.pic.at!; const nl = text.indexOf('\n', at); return nl < 0 ? at : nl + 1; };
-  /** The order rows: a node's statement brought to the front (drawn last) or sent to the back, duplicated, deleted with its paths. */
   function arrangeRows(ctx: PaCtx, n: TikzNode, own: boolean): PaItem[] {
     const T = TM(), text = ctx.text, stmt = text.slice(n.from, n.to), alone = (() => { const e = cut(text, n.from, n.to); return e.from !== n.from || e.to !== n.to; })();
     const end = text.indexOf('\\end{tikzpicture}', n.from), endLine = text.lastIndexOf('\n', end - 1) + 1, line = (s: string) => `${/^\s*/.exec(text.slice(text.lastIndexOf('\n', n.from - 1) + 1, n.from))![0]}${s}\n`;
@@ -615,7 +519,6 @@ declare global {
         const name = n.name ? T.fresh(T.names(text), n.name) : null;
         if (n.name && !name) return ctx.toast('No new node name is sure: the picture names nodes by a macro');
         const copy = name ? stmt.replace(new RegExp(`\\(\\s*${n.name!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*\\)`), `(${name})`) : stmt;
-        // a new node stands relative to the one it copies (`below=of a`), else shifted from it
         const lib = n.name ? libEdit(text, ctx.all, ctx.facts?.libraries ?? [], 'positioning') : { line: '' }, e = text.indexOf('\n', n.to);
         const moved = (!('line' in lib) && T.place(copy, n.i, `below=of ${n.name}`)) || (T.move(copy, n.i, n.pic, { by: [0.5, -0.5] })?.text ?? copy);
         ctx.write([...('edit' in lib ? [lib.edit] : []), { from: e < 0 ? text.length : e + 1, to: e < 0 ? text.length : e + 1, now: line(moved) }]);
@@ -678,26 +581,20 @@ declare global {
   // the tips offered first, in this order (TikZ manual § 16.5: the classic ones, then arrows.meta's); the run's other declared tips follow
   const TIP_SEED = ['>', 'to', 'latex', 'stealth', '|', 'Stealth', 'Latex', 'To', 'Kite', 'Triangle', 'Circle', 'Square', 'Diamond', 'Ellipse', 'Rectangle', 'Turned Square',
     'Bar', 'Bracket', 'Parenthesis', 'Hooks', 'Rays', 'Straight Barb', 'Arc Barb', 'Tee Barb', 'Classical TikZ Rightarrow', 'Computer Modern Rightarrow', 'Implies'];
-  /** arrows.meta tips are capitalized; their variants are options (`Stealth[open]`), `open` only where the tip is filled. */
   const META = /^[A-Z]/, OPENS = /^(Stealth|Latex|Kite|Triangle|Circle|Square|Diamond|Ellipse|Rectangle|Turned Square)$/;
-  /** The start tip of end tip `t` as written: the classic `>` starts as `<`. */
   const startOf = (t: string) => (t === '>' ? '<' : t), endOf = (t: string) => (t === '<' ? '>' : t);
-  /** TeX's picture of node shape `k` from previews.json (`rounded`: shapes.misc's rounded rectangle), else null. */
   function shapeImg(ctx: PaCtx, k: string) {
     const P = ctx.previews ?? {};
     return (k === 'rounded' ? P['shape:rounded rectangle'] : P[`shape:${k}`]) ?? null;
   }
-  /** TeX's picture of one end (`-Stealth`, `Stealth-`) from previews.json or the run's tips, `open` drawn unfilled. */
   function tipImg(ctx: PaCtx, name: string, start: boolean, opts: string[]) {
     const T = TM(), spec = start ? T.tipSpec(startOf(name), '') : T.tipSpec('', name);
     const svg = ctx.previews?.[`arrow:${spec}`] ?? (start ? null : (ctx.facts?.tips ?? []).find((x: Rec) => x.name === name)?.svg) ?? null;
     if (!svg) return null;
-    // the tip's end of the sample, 12pt of it, so the tip shows large
     const box = svg.match(/viewBox='([^']*)'/)?.[1]!.trim().split(/\s+/).map(Number), cut = box?.length === 4 ? Math.min(box[2]!, 12) : 0;
     const crop = cut ? svg.replace(/viewBox='[^']*'/, `viewBox='${start ? box![0] : box![0]! + box![2]! - cut} ${box![1]} ${cut} ${box![3]}'`).replace(/(<svg[^>]*?) width='[^']*' height='[^']*'/, `$1 width='${cut * 2}' height='${box![3]! * 2}'`) : svg;
     return opts.includes('open') ? crop.replace(/<path d='(?!M0 0H)/g, "<path fill='none' d='") : crop;
   }
-  /** The rows of one end's submenu: none, the tips (current one ticked, each with its picture), then the current tip's variants. */
   function tipRows(ctx: PaCtx, now: string, start: boolean, pick: (t: string) => void): PaItem[] {
     const T = TM(), cur = T.tipParts(start ? endOf(now) : now), declared = (ctx.facts?.tips ?? []).map((x: Rec) => String(x.name));
     const more = declared.filter((n: string) => !TIP_SEED.includes(n) && !/[@{}=,]/.test(n));
@@ -709,8 +606,6 @@ declare global {
       ...(more.length ? [{ label: 'More of this document', items: more.map((n: string, i: number) => row(n, i)) }] : []),
       ...vary.map((f, i) => ({ label: f, head: i ? undefined : `${cur!.name} variant`, on: cur!.opts.includes(f), run: () => { const v = T.tipVary(now, f, !cur!.opts.includes(f)); if (v != null) pick(v); } }))];
   }
-  /** Tip rows of a path: the common pairs, then each end on its own. `now` the path's arrow key, `to` writes a new one. */
-  /** The arrow key a path's named style brings (`flow/.style={-Stealth, thick}`), the last style's that has one: its key and the style. */
   function styleTip(ctx: PaCtx, opts: string[]): [string, string] | null {
     const T = TM(), defs = styles(ctx.all);
     for (const k of [...opts].reverse()) {
@@ -722,7 +617,6 @@ declare global {
   }
   function tipGroup(ctx: PaCtx, now: string, to: (spec: string, metaNeeded: boolean) => void, from: string | null = null): PaItem[] {
     const T = TM(), [s, e] = T.tipEnds(now) ?? ['', ''], declared = new Set((ctx.facts?.tips ?? []).map((x: Rec) => String(x.name)));
-    // a run that declared arrows.meta's tips has the library
     const loaded = [...declared].some((d) => META.test(d)), meta = (t: string) => !loaded && META.test(T.tipParts(t)?.name ?? t);
     const put = (a: string, b: string) => to(T.tipSpec(a, b), meta(a) || meta(b));
     return [...TIPS.map(([label, v], i) => ({ label, head: i || !from ? undefined : `From style ${from}`, on: T.tipSpec(...(T.tipEnds(v) ?? ['', ''])) === T.tipSpec(s, e), run: () => put(...(T.tipEnds(v) ?? ['', ''])) })),
@@ -793,7 +687,6 @@ declare global {
           ...(ctx.forestLink ? [{ label: 'Draw a line to…', hint: 'click the other node', run: () => ctx.forestLink!(t.f) }] : [])] },
         ...(parent ? [{ title: 'Edge from parent', items: edgeRows(ctx, parent, n, write) }] : []),
         { title: 'Every node', items: [
-          // the run's strut key (forest plugin), toggled in `for tree`
           ...(ctx.facts?.strut ? [{ label: 'Strut every node', on: FOREST.forTreeKeys(tree).includes(ctx.facts.strut), run: () => write(() => { FOREST.forTreeToggle(tree, ctx.facts!.strut, !FOREST.forTreeKeys(tree).includes(ctx.facts!.strut)); }) }] : []),
           ((lvl: number) => { const w = FOREST.whereLevel(tree.pre, lvl), now = w ? tree.pre.slice(...w.keys) : '';
             return { label: `Style level ${lvl}…`, hint: now || 'where level', run: () => ask(ctx.x, ctx.y, now, `the keys of every node on level ${lvl} (draw, fill=…)`, (v) => write(() => { FOREST.setWhereLevel(tree, lvl, v); }), true) }; })(depth(tree.root, n)),
@@ -803,10 +696,7 @@ declare global {
       ];
     },
   });
-  /** A forest node's depth below `root` (its `level`), -1 when not under it. */
   const depth = (root: Rec, n: Rec): number => root === n ? 0 : root.children.reduce((d: number, c: Rec) => d >= 0 ? d : ((k) => k < 0 ? -1 : k + 1)(depth(c, n)), -1);
-  /** The edge into forest node `n` from `parent`: where it leaves the parent (all its edges) and arrives, the anchors of the
-   * run's shapes (forest plugin `anchors`), and its label (`edge label`) with its side. */
   function edgeRows(ctx: PaCtx, parent: Rec, n: Rec, write: (change: () => unknown) => void): PaItem[] {
     const FOREST = self.satexViews.forest, list: string[] = ctx.facts?.anchors ?? [], lab = FOREST.edgeLabel(n);
     const anchorRows = (x: Rec, key: string): PaItem[] => [{ label: 'default', on: FOREST.valOf(x, key) == null, run: () => write(() => { FOREST.setKey(x, key, null); }) },
@@ -818,7 +708,6 @@ declare global {
       ...(lab ? [{ label: 'Label side', items: ['left', 'right', 'above', 'below', 'auto'].map((sd) => ({ label: sd, on: lab.side === sd, run: () => write(() => { FOREST.setEdgeLabel(n, lab.text, sd); }) })) },
         { label: 'Remove label', run: () => write(() => { FOREST.setEdgeLabel(n, '', ''); }) }] : [])];
   }
-  /** The body of style `name`'s definition in `text` (`name/.style={…}`): its range inside the braces, null when not there. */
   function styleBody(text: string, name: string): [number, number] | null {
     const m = new RegExp(`(^|[,{\\s])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*/\\.style\\s*=\\s*\\{`).exec(text);
     if (!m) return null;
@@ -826,9 +715,7 @@ declare global {
     for (let k = a, d = 1; k < text.length; k++) { if (text[k] === '\\') { k++; continue; } if (text[k] === '{') d++; else if (text[k] === '}' && !--d) return [a, k]; }
     return null;
   }
-  /** The keys of a style body split at its top-level commas. */
   const bodyKeys = (b: string) => { const out = ['']; let d = 0; for (const c of b) { if (c === '{') d++; if (c === '}') d--; if (c === ',' && !d) out.push(''); else out[out.length - 1] += c; } return out.map((k) => k.trim()).filter(Boolean); };
-  /** The edit setting key `key` of style `name` in `text` to `value` (null: the key goes; '' a bare key), keeping its other keys. */
   function styleKeySet(text: string, name: string, key: string, value: string | null): PaEdit | null {
     const r = styleBody(text, name);
     if (!r) return null;
@@ -836,18 +723,13 @@ declare global {
     if (value != null) rest.splice(at < 0 ? rest.length : at, 0, value === '' ? key : `${key}=${value}`);
     return { from: r[0], to: r[1], now: rest.join(', ') };
   }
-  /** The value of key `key` in style `name` of `text` ('' bare, null absent). */
   const styleKeyOf = (text: string, name: string, key: string) => { const r = styleBody(text, name), k = r && bodyKeys(text.slice(r[0], r[1])).find((x) => x.split('=')[0]!.trim() === key); return k == null ? null : k.includes('=') ? k.slice(k.indexOf('=') + 1).trim() : ''; };
-  /** A feature model's look, set in its `\forestset` styles: level and sibling distance, which way it grows, arrow ends,
-   * and how far a group's arc bends. Each row one edit of the document's style definitions. */
   function fmLookRows(ctx: PaCtx): PaItem[] {
     const F = 'fm feature', t = ctx.text, set = (e: (PaEdit | null)[]) => { if (e.every(Boolean)) ctx.write(e); else ctx.toast('The feature model\'s styles are not in this file: change them where its \\forestset is'); };
     const len = (key: string, list: string[]): PaItem[] => list.map((v) => ({ label: v, on: styleKeyOf(t, F, key) === v, run: () => set([styleKeySet(t, F, key, v)]) }));
     const east = styleKeyOf(t, F, "grow'") === '0' || styleKeyOf(t, F, 'grow') === 'east', edge = styleKeyOf(t, F, 'edge');
-    /** The edit growing the tree `grow'=g` (null: down, forest's default) with its edges from anchor `pa` to `ca`. */
     const grow = (g: string | null, pa: string, ca: string) => { const r = styleBody(t, F); if (!r) return null; const ks = bodyKeys(t.slice(...r)).filter((k) => !/^(grow'?|parent anchor|child anchor)\s*=/.test(k));
       return { from: r[0], to: r[1], now: [...ks, ...(g == null ? [] : [`grow'=${g}`]), `parent anchor=${pa}`, `child anchor=${ca}`].join(', ') }; };
-    // the arc of `fm alternative` and `fm or`: one bend for both
     const bendOf = (n: string) => { const r = styleBody(t, n); return r && /bend right=(\d+)/.exec(t.slice(...r))?.[1]; };
     const bends = (deg: string) => ['fm alternative', 'fm or'].map((n) => { const r = styleBody(t, n); return r && { from: r[0], to: r[1], now: t.slice(...r).replace(/bend right=\d+/g, `bend right=${deg}`) }; });
     return [
@@ -858,8 +740,6 @@ declare global {
       { label: 'Group arcs', items: ['25', '35', '50'].map((d) => ({ label: `bend ${d}°`, on: bendOf('fm alternative') === d, run: () => set(bends(d)) })) },
     ];
   }
-  /** Tree `f` with preset `p` on (its key in `for tree`) and the preset's styles in a `\forestset` above `\begin{document}`
-   * once, as the forest widget writes them; one undo step. A file without `\begin{document}` is told the styles it lacks. */
   function toPreset(ctx: PaCtx, f: Rec, p: string) {
     const FOREST = self.satexViews.forest, P = FOREST.PRESETS[p], t = f.t;
     FOREST.setPreset(t, p);
@@ -875,23 +755,19 @@ declare global {
     ctx.write(edits);
   }
   const ALIGNS: Record<string, string> = { l: 'left', c: 'centered', r: 'right', p: 'top (paragraph)', m: 'middle (paragraph)', b: 'bottom (paragraph)' };
-  /** A paragraph's horizontal alignments (pdfedit.ts HALIGN), each with the letter it is as a natural-width column. */
   const HALIGNS: [string, string, string][] = [['j', 'justified', 'l'], ['l', 'left (\\raggedright)', 'l'], ['c', 'centered (\\centering)', 'c'], ['r', 'right (\\raggedleft)', 'r']];
   self.satexPageActions.register({
     name: 'table-column', title: 'Table columns', about: 'A column\'s alignment and width, rewritten in the column spec, and the table\'s column spacing', type: 'table', targets: ['table-column'],
     groups(t, ctx) {
       const col = t.col, kin = col?.spec && ['lcr', 'pmb', 'X'].find((s) => s.includes(col.align));
-      // the table's structure: the column's and, on a cell, its row's insert, delete and move (pdfedit.ts tableOp)
       const op = (what: string, act: string, at: number, to?: number) => () => ctx.tableOp?.(t.t, { what, act, at, to });
       const struct = !ctx.tableOp ? [] : [{ title: 'Column', items: [{ label: 'Insert left', run: op('col', 'insert', t.k) }, { label: 'Insert right', run: op('col', 'insert', t.k + 1) },
         { label: 'Move left', run: op('col', 'move', t.k, t.k - 1) }, { label: 'Move right', run: op('col', 'move', t.k, t.k + 1) }, { label: 'Delete column', run: op('col', 'delete', t.k) }] },
       ...(t.r == null ? [] : [{ title: 'Row', items: [{ label: 'Insert above', run: op('row', 'insert', t.r) }, { label: 'Insert below', run: op('row', 'insert', t.r + 1) },
         { label: 'Move up', run: op('row', 'move', t.r, t.r - 1) }, { label: 'Move down', run: op('row', 'move', t.r, t.r + 1) }, { label: 'Delete row', run: op('row', 'delete', t.r) }] }])];
       if (!kin) return struct;
-      // a paragraph's alignment as its `>{…}` sets it; an l, c or r column given a width keeps its own (pdfedit.ts respec)
       const h = self.satexPdfEdit.halign(col.spec.text ?? ''), para = kin !== 'lcr';
       const horiz = { title: 'Paragraph', inline: true, items: HALIGNS.map(([a, label]) => ({ label, on: para && a === h, run: () => ctx.colAlign(t.t, t.k, col.align, col.width, a) })) };
-      // the padding each side of every cell (\tabcolsep, an array's \arraycolsep): the table's own, else the run's
       const at = col.spec.range && t.env ? ctx.text.lastIndexOf(`\\begin{${t.env}}`, self.satexPdfEdit.offsetAt(ctx.text, col.spec.range.start)) : -1;
       const pad = at >= 0 ? self.satexPdfEdit.padding(ctx.text, at, t.env) : null, doc = pad && t.seps?.[pad.name];
       const space = pad ? [{ title: 'Spacing', items: [{ label: `default (${doc == null ? 'the document\'s' : `${+doc.toFixed(2)}pt`})`, on: pad.now == null, run: () => ctx.write(pad.edits(null)) },
@@ -906,23 +782,15 @@ declare global {
     },
   });
 
-  // ---------------------------------------------------------------- scratch slices
-  // A scratch document is the slice (`satex slice`) of some lines, their own text between two marker lines in it, so the
-  // edits made there map back to the lines they came from. Pure: the playground runs the slice and writes the merge.
-  // The markers are a satex directive (`%\satex@scratch{…}`): TeX skips the comment, the editor shows it as one.
   const MARK = '%\\satex@scratch', END = `${MARK}{end}`;
   const head = (file: string, from: number, to: number) => `${MARK}{begin ${file}:${from}-${to}} Merge back writes the lines up to the end marker there`;
   const ownLines = (text: string) => text.replace(/\n$/, '').split('\n');
   const region = (text: string, from: number, to: number) => text.split('\n').slice(from - 1, to).join('\n');
-  /** The scratch text: `slice` with its copy of lines `from`–`to` of `file` (`text`) replaced by those lines, whole, between
-   * the markers. Matched in order, the window with the most of the lines (then the shortest) wins, so a line that occurs
-   * twice (`\centering`) does not pull it apart. A file the slice reads whole by `\input` is written out in its place.
-   * Null when the slice holds none of the lines. */
+  // Matched in order, the window with the most lines wins, so a line that occurs twice (`\centering`) does not pick the wrong place.
   function build(slice: string, file: string, text: string, from: number, to: number, isRoot: boolean): string | null {
     const S = ownLines(slice), R = text.split('\n').slice(from - 1, to);
     const marked = [head(file, from, to), ...R, END];
     const own = R.map((l) => l.trim()).filter((l) => l && !l.startsWith('%'));
-    // the lines of `file` in the slice: after its `%% from` header, unless it is the root
     const start = isRoot ? 0 : S.indexOf(`%% from ${file}`) + 1;
     let best: [number, number, number] | null = null;
     for (let c = isRoot || start ? start : S.length; c < S.length; c++) {
@@ -933,7 +801,6 @@ declare global {
     }
     if (best) return [...S.slice(0, best[0]), ...marked, ...S.slice(best[1] + 1)].join('\n') + '\n';
     const stem = file.replace(/\.tex$/, '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), name = file.split('/').pop()!;
-    // a standalone slice's own copy of the file (`filecontents*`) goes: the file is written out where it is read
     const fc = S.findIndex((l) => /^\\begin\{filecontents\*?\}/.test(l) && l.trimEnd().endsWith(`{${name}}`)), fe = S.findIndex((l, i) => fc >= 0 && i > fc && /^\\end\{filecontents\*?\}/.test(l));
     if (fc >= 0 && fe > fc) S.splice(fc, fe - fc + 1);
     const load = S.findIndex((l) => new RegExp(`\\\\(?:input|include)\\s*\\{\\s*${stem}(?:\\.tex)?\\s*\\}`).test(l.replace(/%.*/, '')));
@@ -941,7 +808,6 @@ declare global {
     const all = text.split('\n');
     return [...S.slice(0, load), `%% from ${file}`, ...all.slice(0, from - 1), ...marked, ...all.slice(to), ...S.slice(load + 1)].join('\n') + '\n';
   }
-  /** A brace-balanced run of lines from 1-based `line` of `L`: a definition over several lines comes whole. */
   function balanced(L: string[], line: number): [number, number] {
     let depth = 0, b = line;
     for (; b <= L.length; b++) {
@@ -950,10 +816,7 @@ declare global {
     }
     return [line, Math.min(b, L.length)];
   }
-  /** The local scratch text: the root's preamble as it stands (the same prefix: its run resumes warm), the body's
-   * definitions the region needs, the region between the markers, the end. `defs` are the slice's definitions in the
-   * document's own files (`file`, 1-based `line`, `name`); one counts when the region or a kept line names it and it
-   * stands in the body outside the region. Null when the root has no `\begin{document}`. */
+  // Keeps the root's preamble unchanged so that the run resumes from its checkpoint.
   function local(texts: Record<string, string>, root: string, file: string, from: number, to: number, defs: { file: string; line: number; name: string }[]): string | null {
     const R = texts[root]!.split('\n'), begin = R.findIndex((l) => /^[^%]*\\begin\s*\{document\}/.test(l));
     if (begin < 0) return null;
@@ -977,15 +840,12 @@ declare global {
     const body = [...kept.values()].sort((x, y) => x[0].localeCompare(y[0]) || x[1] - y[1]).flatMap(([f, a, b]) => [`%% from ${f}:${a}`, ...texts[f]!.split('\n').slice(a - 1, b)]);
     return [...R.slice(0, begin + 1), ...body, ...(file === root ? [] : [`%% from ${file}`]), head(file, from, to), ...region, END, '\\end{document}', ''].join('\n');
   }
-  /** The marked region of a scratch text, null when a marker is gone. */
   function extract(text: string): ScRegion | null {
     const L = text.split('\n'), a = L.findIndex((l) => l.startsWith(`${MARK}{begin `)), b = L.findIndex((l, i) => i > a && l.startsWith(END));
     const m = a >= 0 && b > a && /^(.+):(\d+)-(\d+)\}/.exec(L[a]!.slice(MARK.length + 7));
     return m ? { file: m[1]!, from: +m[2]!, to: +m[3]!, body: L.slice(a + 1, b).join('\n') } : null;
   }
-  /** Where `mine` (the region's text, sliced from `base` at lines `from`–`to` of a file of `size` lines) goes in the file
-   * as it is now (`current`): the same lines when they still read `base`, else the one place they moved to, else a
-   * conflict on the lines that stand there now (shifted by what the file grew or shrank). */
+  // A region that changed where it stands is a conflict, never overwritten.
   function merge(base: string, mine: string, current: string, from: number, to: number, size: number): ScMerge {
     const C = current.split('\n'), n = to - from + 1;
     if (mine === base) return { status: 'same', from, to, theirs: region(current, from, to) };
@@ -996,11 +856,8 @@ declare global {
     const end = Math.max(from - 1, Math.min(C.length, to + C.length - size));
     return { status: 'conflict', from, to: end, theirs: region(current, from, end) };
   }
-  /** `current` with lines `from`–`to` (to = from - 1: none) replaced by `body`. */
   const apply = (current: string, from: number, to: number, body: string) => { const C = current.split('\n'); return [...C.slice(0, from - 1), ...body.split('\n'), ...C.slice(to)].join('\n'); };
   const FLOATS = /^(?:figure|table|wrapfigure|wraptable|sidewaysfigure|sidewaystable)\*?$/;
-  /** The block around 1-based `line` of `text`: the outermost figure or table, else the outermost display, else the
-   * paragraph (to the blank lines around it), named by its environment when it is one. `[from, to, what]`. */
   function block(text: string, line: number): [number, number, string] {
     const L = text.split('\n'), open: [string, number][] = [], around: [string, number, number][] = [];
     L.forEach((l, i) => {
@@ -1017,14 +874,12 @@ declare global {
     if (float) return [float[1], float[2], float[0].replace(/\*$/, '').replace(/^(?:wrap|sideways)/, '')];
     const display = outermost(self.satexEnv.display);
     if (display) return [display[1], display[2], 'equation'];
-    // a paragraph ends at a blank line, the document's frame, a heading or a page break
     const head = (i: number) => /^\s*\\(?:part|chapter|(?:sub)*section|(?:sub)?paragraph|clearpage|newpage|maketitle|tableofcontents)\b/.test(L[i - 1] ?? '');
     const blank = (i: number) => !L[i - 1]?.trim() || /\\(?:begin|end)\s*\{document\}/.test(L[i - 1]!) || head(i);
     let a = Math.max(1, Math.min(line, L.length)), b = a;
     if (blank(a)) return [a, a, head(a) ? 'heading' : 'line'];
     while (a > 1 && !blank(a - 1)) a--;
     while (b < L.length && !blank(b + 1)) b++;
-    // a paragraph that is one environment (a picture, a list, a tabular) is named by it
     return [a, b, around.find(([, x, y]) => x === a && y === b)?.[0].replace(/\*$/, '') ?? 'paragraph'];
   }
   self.satexScratch = { build, local, extract, merge, apply, block };

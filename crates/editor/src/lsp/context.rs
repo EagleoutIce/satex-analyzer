@@ -1,5 +1,4 @@
-//! ConTeXt's pictures: the keys that reach a reader who does not see them. graphicx's `alt` is no key there
-//! (TeX Live 2026: it does nothing).
+//! ConTeXt's pictures: graphicx's `alt` is no key there (TeX Live 2026: it does nothing).
 
 use lsp_types::{CompletionItem, CompletionItemKind, CompletionTextEdit, InsertTextFormat, Range, TextEdit};
 use serde_json::{Value as Json, json};
@@ -9,7 +8,6 @@ use super::tabular::group_end;
 use crate::analysis::machine::Analysis;
 use crate::text::{Pos, Text};
 
-/// Each key with what it reaches.
 const KEYS: [(&str, &str); 2] = [
     ("descriptiontext", "the export's alt text, not the PDF's /Alt"),
     ("alternativetext", "the PDF's /Alt, which the export falls back to"),
@@ -17,7 +15,6 @@ const KEYS: [(&str, &str); 2] = [
 
 const CALL: &str = "\\externalfigure";
 
-/// The keys of the options `before` ends in: `\externalfigure[file][name][…`.
 pub(super) fn completion(doc: &Text, before: &str, pos: Pos) -> Option<Vec<CompletionItem>> {
     let mut i = before.rfind(CALL)? + CALL.len();
     let mut closed = 0;
@@ -49,8 +46,6 @@ pub(super) fn completion(doc: &Text, before: &str, pos: Pos) -> Option<Vec<Compl
     Some(KEYS.iter().filter(|(key, _)| !options.contains(&format!("{key}="))).map(item).collect())
 }
 
-/// For each picture without text in the bytes `from..to`: `descriptiontext` to write, and in a tagged document
-/// `alternativetext` too.
 pub(super) fn describe(analysis: &Analysis, doc: &Text, uri: &str, from: usize, to: usize) -> Vec<Json> {
     let text = doc.body();
     let code = |l: &str| l.split('%').next().unwrap_or_default().contains("\\setuptagging");

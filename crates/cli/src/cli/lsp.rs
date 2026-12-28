@@ -1,6 +1,3 @@
-//! `satex lsp`: resolves the transport and config overrides from the CLI,
-//! then hands off to [`crate::lsp::serve`], which is the actual server.
-
 use std::path::Path;
 
 use crate::project::config::Config;

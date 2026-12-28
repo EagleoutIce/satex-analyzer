@@ -1,18 +1,12 @@
-//! The list rules: an `itemize` that counts its items by hand is an
-//! `enumerate`, one labelled with words a `description`; the fixes keep the
-//! look with enumitem keys where the default labels differ.
-
 use crate::support::installed;
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
 
-/// `code: message` and the fixed document, for every list finding on a document with `body`.
 fn found(name: &str, preamble: &str, body: &str) -> Vec<(String, String)> {
     let document = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
     linted(name, document)
 }
 
-/// [`found`] on a whole `document`.
 fn linted(name: &str, document: String) -> Vec<(String, String)> {
     let directory = crate::support::tmp_root().join("satex-lists").join(format!("{name}-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
@@ -39,7 +33,6 @@ fn linted(name: &str, document: String) -> Vec<(String, String)> {
     out
 }
 
-/// `document` with the `edits` to file `path`, the last first so earlier offsets hold.
 fn apply(document: &str, mut edits: Vec<satex::text::Edit>, path: &str) -> String {
     let text = satex::text::Text::new(document.to_string());
     edits.retain(|e| std::path::Path::new(&e.path).file_name() == std::path::Path::new(path).file_name());
@@ -52,13 +45,11 @@ fn apply(document: &str, mut edits: Vec<satex::text::Edit>, path: &str) -> Strin
     out
 }
 
-/// The body of a fixed document, between `\begin{document}` and `\end{document}`.
 fn body(fixed: &str) -> &str {
     let start = fixed.find("\\begin{document}\n").unwrap() + "\\begin{document}\n".len();
     fixed[start..fixed.rfind("\n\\end{document}").unwrap()].trim_end()
 }
 
-/// `1.`, `2.` by hand is enumerate's own top-level label: plain `enumerate`, safe.
 #[test]
 fn an_itemize_numbered_by_hand_becomes_an_enumerate() {
     if !installed() {
@@ -70,8 +61,6 @@ fn an_itemize_numbered_by_hand_becomes_an_enumerate() {
     assert_eq!(body(&found[0].1), "\\begin{enumerate}\n\\item One\n\\item Two\n\\end{enumerate}");
 }
 
-/// Another shape and a later start keep their look with enumitem's keys,
-/// and enumitem is loaded for them.
 #[test]
 fn other_labels_keep_their_shape_with_enumitem() {
     if !installed() {
@@ -88,7 +77,6 @@ fn other_labels_keep_their_shape_with_enumitem() {
     );
 }
 
-/// A count that goes on from the enumerate before it resumes that list.
 #[test]
 fn a_count_that_goes_on_resumes() {
     if !installed() {
@@ -103,7 +91,6 @@ fn a_count_that_goes_on_resumes() {
     assert!(found[0].0.ends_with("with enumitem's `[resume]`"), "{found:?}");
 }
 
-/// Inside an enumerate the default labels are `(a)`, `(b)`: no keys needed.
 #[test]
 fn a_nested_list_counts_at_its_depth() {
     if !installed() {
@@ -118,7 +105,6 @@ fn a_nested_list_counts_at_its_depth() {
     assert_eq!(found[0].0, "itemize-numbered: this `itemize` counts its items by hand: use `enumerate`");
 }
 
-/// Labels of words are a description; symbols, gaps and unlabelled items are fine.
 #[test]
 fn word_labels_make_a_description_and_symbols_stay() {
     if !installed() {
@@ -143,8 +129,6 @@ fn word_labels_make_a_description_and_symbols_stay() {
     }
 }
 
-/// Keys without the package that reads them do not compile. Where no place for the `\usepackage` is
-/// found, the fix offers nothing rather than the half that breaks the document.
 #[test]
 fn keys_are_not_written_without_their_package() {
     if !installed() {
@@ -158,7 +142,6 @@ fn keys_are_not_written_without_their_package() {
     assert_eq!(found[0].1, document);
 }
 
-/// A list in a macro's body is read where the document wrote it, not at the call that runs it.
 #[test]
 fn a_list_in_a_macro_body_is_read_there() {
     if !installed() {

@@ -1,27 +1,19 @@
-//! Every lint rule against 50 and more small documents (`tests/rules/RULE.txt`): where it must report, at the place
-//! marked `⟦!⟧`, and where it must stay quiet. Each case is one document, so no case hides another's finding.
-
 use satex::analysis::machine::Machine;
 use satex::project::config::{Config, Load};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-/// Where a finding starts.
 const MARK: &str = "⟦!⟧";
-/// Cases of each kind a rule needs at least: fewer leave a kind of place untried.
 const LEAST: usize = 25;
 
 struct Case {
     rule: String,
-    /// The rule, the case's number in its file, and what is special in it.
     id: String,
     fires: bool,
     sets: Vec<(String, String)>,
-    /// The main document first, as `main.tex`.
     files: Vec<(String, String)>,
 }
 
-/// `text` as a whole document: a class and a body are put around what has none.
 fn whole(text: &str) -> String {
     if text.contains("\\documentclass") || text.contains("\\bye") {
         return text.into();
@@ -59,7 +51,6 @@ fn cases(rule: &str, text: &str) -> Vec<Case> {
     out
 }
 
-/// The files of `case` without their marks, and each mark's file, line and column.
 fn unmarked(case: &Case) -> (Vec<(&str, String)>, BTreeSet<(String, u64, u64)>) {
     let mut places = BTreeSet::new();
     let mut files = Vec::new();
@@ -76,7 +67,6 @@ fn unmarked(case: &Case) -> (Vec<(&str, String)>, BTreeSet<(String, u64, u64)>) 
     (files, places)
 }
 
-/// What is wrong with satex's answer to `case`, if anything.
 fn wrong(case: &Case) -> Option<String> {
     let name: String = case.id.split(':').next()?.replace(' ', "-");
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("rule-cases").join(name));
@@ -88,7 +78,6 @@ fn wrong(case: &Case) -> Option<String> {
     }
     let mut cfg =
         Config { load: Load { classes: true, packages: true, ..Default::default() }, ..crate::support::config() };
-    // a rule that is off unless asked for is asked for
     let number = satex::linter::all().find(|r| case.rule == r.code).map_or("", |r| r.number());
     cfg.lint_off.retain(|off| *off != case.rule && *off != number);
     for (key, value) in &case.sets {
@@ -112,13 +101,11 @@ fn wrong(case: &Case) -> Option<String> {
     (found != places).then(|| format!("expected at {places:?}, found at {found:?}"))
 }
 
-/// `tests/rules`, or the folder `SATEX_RULE_CASES` names: cases not accepted yet.
 fn folder() -> PathBuf {
     std::env::var_os("SATEX_RULE_CASES")
         .map_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/rules"), PathBuf::from)
 }
 
-/// No case is accepted yet, so there is no `tests/rules` and nothing to check.
 fn none_yet() -> bool {
     std::env::var_os("SATEX_RULE_CASES").is_none() && !folder().exists()
 }
@@ -138,8 +125,6 @@ fn of(folder: &Path) -> Vec<Case> {
     files.iter().filter(|p| p.extension().is_some_and(|e| e == "txt")).flat_map(read).collect()
 }
 
-/// A rule is right when it speaks at the mistake and is quiet at what only looks like it.
-/// Pinned: for each rule, the places it must report and the look-alikes it must not.
 fn rules_speak_where_marked(k: usize) {
     if !crate::support::installed() || none_yet() {
         return;
@@ -149,8 +134,6 @@ fn rules_speak_where_marked(k: usize) {
 }
 parts!(each_rule_speaks_where_its_cases_say => rules_speak_where_marked);
 
-/// A rule without cases is a rule nobody checks.
-/// Pinned: each rule has at least [`LEAST`] cases that report and as many that do not, and no two are the same.
 #[test]
 fn each_rule_has_its_cases() {
     if none_yet() {
@@ -173,8 +156,6 @@ fn each_rule_has_its_cases() {
     assert!(lacking.is_empty(), "{} rules lack cases:\n{}", lacking.len(), lacking.join("\n"));
 }
 
-/// As [`rules_speak_where_marked`], for the rules whose cases are accepted before the others' are.
-/// Pinned: `hand-set-ordinal`, `comment-eats-space`, `footnote-before-punctuation` and `count-mismatch`.
 fn new_rules_speak_where_marked(k: usize) {
     if !crate::support::installed() {
         return;

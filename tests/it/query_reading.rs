@@ -1,9 +1,6 @@
-//! What a first reader of `satex query` sees.
-
 use crate::support::{analyze_latex, installed};
 use satex::queries::query::{self, Filter, Query};
 
-/// A kernel command run while a package loads (`\\def\\reserved@a`) defines in the kernel, not in the package.
 #[test]
 fn a_definitions_package_is_that_of_its_file() {
     if !installed() {
@@ -18,7 +15,6 @@ fn a_definitions_package_is_that_of_its_file() {
     assert!(!of("loading=geometry and file=latex.ltx").is_empty());
 }
 
-/// A heading's title is moved to the contents: text, not a key.
 #[test]
 fn a_heading_takes_text() {
     if !installed() {

@@ -1,5 +1,3 @@
-//! The commands of `satex`: their arguments, output and terminal, all over an analysis. The program parses and starts them.
-
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
 #[macro_use]

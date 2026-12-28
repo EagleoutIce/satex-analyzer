@@ -17,7 +17,7 @@ impl Machine<'_> {
         self.drop_prefixes(Some((p, by)), span);
         let unlist = matches!(p, Primitive::Typeset(crate::engine::builtins::Typeset::Plain));
         let taken = unlist && self.page_took_all();
-        // § 1105: `\unskip` takes waiting glue back before the page builder sees it (§ 1004).
+        // tex.web § 1105, tex.web § 1004
         if unlist && self.mode == crate::engine::mode::Modes::VERTICAL && self.name(self.env.identity(by)) == "unskip" {
             self.uncount_shrink("page.shrink", *self.main_tail);
         }
@@ -34,7 +34,6 @@ impl Machine<'_> {
         }
         if matches!(
             p,
-            // `\unskip`, `\unkern`, `\unpenalty` only remove an item.
             Primitive::Typeset(
                 crate::engine::builtins::Typeset::Number
                     | crate::engine::builtins::Typeset::Dimen
@@ -45,7 +44,6 @@ impl Machine<'_> {
                 | Primitive::Command(_)
                 | Primitive::AlignMark
                 | Primitive::AlignTab
-                // Lua run at once tells itself what it adds.
                 | Primitive::Lua(crate::engine::builtins::LuaOp::Late | crate::engine::builtins::LuaOp::LateCall)
                 | Primitive::Write
         ) && !self.immediate_whatsit(p)
@@ -55,14 +53,13 @@ impl Machine<'_> {
         {
             use crate::engine::builtins::PdfOp;
             *self.material |= match p {
-                // Objects and settings add no node (pdfTeX manual).
                 Primitive::Pdf(PdfOp::Object | PdfOp::Variable) => 0,
                 Primitive::Command(
                     crate::engine::builtins::Syntax::PdfXForm | crate::engine::builtins::Syntax::PdfXImage,
                 ) => 0,
-                // Between two rows its list tells what it brings (§ 785).
+                // tex.web § 785
                 Primitive::Mode(crate::engine::builtins::ModeCmd::NoAlign) if self.between_rows() => 0,
-                // Glue, kerns and penalties are no box (§ 1000). Whatsits are not counted either.
+                // tex.web § 1000
                 Primitive::Typeset(_)
                 | Primitive::Write
                 | Primitive::Pdf(PdfOp::Literal | PdfOp::Special)
@@ -76,9 +73,9 @@ impl Machine<'_> {
                         ..
                     }),
                 ) => crate::engine::mode::MATERIAL,
-                // tex.web §§ 1075, 1100: `\shipout` adds nothing, and an insertion is no box (§ 1000).
+                // tex.web §§ 1075, 1100, tex.web § 1000
                 Primitive::Mode(crate::engine::builtins::ModeCmd::ShipOut) => 0,
-                // What a `\noalign` holds counts itself (§ 785).
+                // tex.web § 785
                 Primitive::Mode(
                     crate::engine::builtins::ModeCmd::Insert { .. } | crate::engine::builtins::ModeCmd::NoAlign,
                 ) => crate::engine::mode::MATERIAL,
@@ -92,7 +89,8 @@ impl Machine<'_> {
                 "unkern" => crate::engine::mode::Removed::Kern,
                 _ => crate::engine::mode::Removed::Penalty,
             };
-            // § 1105: `\unskip` is an error only past glue, which is not followed.
+            // tex.web §§ 1105-1106: on the main vertical list only `\unskip` is silently ignored, the other removals
+            // are errors.
             if removed != crate::engine::mode::Removed::Glue && taken {
                 return self.you_cant(by, span);
             }
@@ -112,8 +110,7 @@ impl Machine<'_> {
         {
             self.read_foreign(how, true, by, span);
         }
-        // tex.web § 679: `\prevdepth` decides interline glue, so an empty list may take some.
-        // tex.web § 1086: `\boxmaxdepth` is read before the group ends.
+        // tex.web § 679, tex.web § 1086
         if p == Primitive::DimenParameter {
             let which = self.env.identity(by);
             let (prevdepth, boxmaxdepth) = (self.intern("prevdepth"), self.intern("boxmaxdepth"));
@@ -123,7 +120,7 @@ impl Machine<'_> {
                 n.prior |= which == prevdepth;
                 n.capped |= which == boxmaxdepth;
             }
-            // tex.web § 1245: `page_so_far` is no table entry, so global.
+            // tex.web § 1245
             if let Some(crate::engine::builtins::Owned::PageSoFar { .. }) =
                 crate::engine::builtins::owned(self.name(which))
             {
@@ -136,8 +133,7 @@ impl Machine<'_> {
                 }
             }
         }
-        // tex.web § 1269: the `\afterassignment` token returns after the assignment.
-        // LuaTeX's `\toksapp` and `\boxdir` end without it.
+        // tex.web § 1269
         let waits = matches!(
             p,
             Primitive::Command(crate::engine::builtins::Syntax::CombineToks(_))
@@ -151,13 +147,12 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 1214: `\globaldefs` decides an assignment's scope. An
-    /// unknown one leaves it open: the value is the assigned one, and the open groups may keep it or not.
+    /// tex.web § 1214
     pub(crate) fn scoped(&mut self, p: Primitive, span: Span, run: impl FnOnce(&mut Self)) {
         let scope = crate::engine::builtins::assignment(p) && self.apply_global_defs();
         let mark = self.env.assignments;
         run(self);
-        // tex.web § 1211: prefixes apply to this command alone, read or not.
+        // tex.web § 1211: prefixes survive only `\relax`, further prefixes and expansion.
         if !matches!(p, Primitive::Relax | Primitive::Prefix(_)) && !crate::engine::builtins::expandable(p) {
             self.prefixes = Default::default();
         }
@@ -171,17 +166,14 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 1375: `\immediate` before `\write`, `\openout` or
-    /// `\closeout` does it at once and leaves no whatsit on the list.
+    /// tex.web § 1375
     pub(super) fn immediate_whatsit(&self, p: Primitive) -> bool {
         use crate::engine::builtins::Syntax;
         self.prefixes.immediate
             && matches!(p, Primitive::Write | Primitive::Command(Syntax::OpenOut | Syntax::CloseOut))
     }
 
-    /// tex.web § 1212: a prefix before a command that is no assignment is
-    /// dropped ("You can't use a prefix with"). § 1375: `\immediate` looks
-    /// at one command only. `None` is a character.
+    /// tex.web § 1212, tex.web § 1375
     pub(crate) fn drop_prefixes(&mut self, command: Option<(Primitive, Sym)>, span: Span) {
         use Primitive as P;
         let p = command.map(|(p, _)| p);
@@ -222,7 +214,7 @@ impl Machine<'_> {
                 || crate::engine::builtins::assignment(p)
         }) {
             self.prefixes.immediate = false;
-            // tex.web § 1213: these make a macro, and nothing else is one.
+            // tex.web § 1213
             if shape
                 && !matches!(
                     p,
@@ -258,13 +250,10 @@ impl Machine<'_> {
                     self.unread(held);
                 }
             }
-            // Only `\ifx` sees this meaning. No control sequence has it.
             P::DontExpand => {}
             P::SkipCrossing { nested, to_fi } => self.skip_crossing(nested, to_fi, by, span),
             P::NoExpand => {
-                // tex.web § 367: the next token goes back behind a `dont_expand`
-                // marker, which reads as `\relax` (§ 358). The scanner is normal
-                // here, so a file may end before it (the `\everyeof{\noexpand}` idiom).
+                // tex.web § 367, tex.web § 358
                 let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Normal);
                 let next = self.next_token();
                 self.scanner = outer;
@@ -277,19 +266,16 @@ impl Machine<'_> {
                 }
             }
             P::Text(kind) => self.produce_text(kind, by, span),
-            // A ⟨general text⟩: `scan_left_brace` expands until the `{` (tex.web § 403, § 473).
+            // tex.web § 403, tex.web § 473
             P::Reinject => {
                 let body = self.read_general_text();
                 self.push_tokens(Rc::from(body));
             }
-            // e-TeX `\scantokens`: a pseudo file split at `\newlinechar`, each line
-            // ending in `\endlinechar`. `\everyeof` ends it (expl3's `\tl_set_rescan:Nnn` relies on that).
             P::ScanTokens { text: pseudo_text } => {
-                // Unknown text in it is read back as from a file the run wrote.
                 let body = self.read_general_text();
                 let body = self.printable(body, span);
                 let body = self.as_written(&body);
-                // etex.ch `pseudo_start`: printed to a string (tex.web § 59).
+                // tex.web § 59
                 let escape = self.escape_char();
                 let text = crate::engine::tex::detokenize_in(
                     &body,
@@ -299,23 +285,18 @@ impl Machine<'_> {
                     crate::engine::tex::Selector::NewString,
                 );
                 self.sync_end_line();
-                // XeTeX looks for it among UTF-16 units, so one past U+FFFF parts nothing.
                 let units = self.out.plugins.engine.has_xetex();
                 let newline = self.newline_char().filter(|c| !units || c.len_utf16() == 1);
-                // The last line ends too, but `pseudo_start` makes no empty line (etex.ch).
                 let mut lines: String = match newline {
                     Some(c) if c != '\n' => text.replace(c, "\n"),
                     _ => text,
                 };
-                // LuaTeX manual: `\scantextokens` adds no `\endlinechar` to it. Its end is no end of a file, so a
-                // definition or argument may go past it.
                 if pseudo_text {
                     lines.truncate(lines.trim_end_matches(' ').len());
                 } else if !lines.is_empty() && !lines.ends_with('\n') {
                     lines.push('\n');
                 }
                 let eof: Rc<[Token]> = Rc::from(Vec::new());
-                // An open input file until its `\everyeof` is read (etex.ch).
                 if !self.input_level_free(span) {
                     return;
                 }
@@ -323,8 +304,6 @@ impl Machine<'_> {
                 let mouth = Box::new(crate::engine::tex::Mouth::new(&lines, span.file));
                 self.push_pseudo(mouth, span, eof, pseudo_text);
             }
-            // pdfTeX's `\expanded` scans while expanding, so `\expanded{{#1\iffalse}}\fi …}`
-            // passes the `}` a test skips (expl3's key paths).
             P::Expanded => {
                 if self.open_text() {
                     let result = self.scan_expanded_body(false);
@@ -337,7 +316,6 @@ impl Machine<'_> {
                 self.push_tokens(Rc::from(kept));
             }
             P::Csname => self.build_csname(span),
-            // LuaTeX `\begincsname`: like `\csname`, but an undefined name stays undefined and leaves nothing in the input.
             P::BeginCsname => {
                 let Some(name) = self.scan_csname_text(span) else {
                     return self.unread_unknown(span);
@@ -349,12 +327,11 @@ impl Machine<'_> {
                 }
             }
             P::LastNamedCs => {
-                // Before the first name it leaves nothing.
                 if let Some(sym) = self.last_named_cs {
                     self.unread(Token::new(Tok::Cs(sym), span));
                 }
             }
-            // tex.web § 1135: "Extra \endcsname", ignored.
+            // tex.web § 1135
             P::Endcsname => self.diagnose(Code::ExtraEndcsname, span, "\\endcsname without \\csname".into()),
 
             P::If(crate::engine::builtins::Cond::Condition) => {}
@@ -364,12 +341,9 @@ impl Machine<'_> {
                 match next.cs().or_else(|| self.active_cs(next)).map(|sym| (sym, self.env.meaning(sym))) {
                     Some((sym, meaning)) if matches!(meaning.prim(), Some(P::If(c)) if c != Cond::Case) => {
                         let Some(P::If(cond)) = meaning.prim() else { unreachable!("matched above") };
-                        // LuaTeX's `\ifcondition`, nothing alone, is a false test here (probed).
                         let cond = if cond == Cond::Condition { Cond::False } else { cond };
                         self.conditional(cond, sym, span, true);
                     }
-                    // etex.ch: `\unless` before `\ifcase` or a non-conditional is an error, and the
-                    // token is read again. Before an unknown name it may open a conditional, so every arm runs.
                     Some((sym, Meaning::Unknown)) => {
                         let base = self.conds.len();
                         self.undecided(sym, span, base, None, None);
@@ -388,9 +362,9 @@ impl Machine<'_> {
             P::Fi => self.conditional_fi(span),
             P::BeginGroup => self.open_group(GroupKind::SemiSimple, span),
             P::EndGroup => self.close_group(GroupKind::SemiSimple, Token::new(Tok::Cs(by), span)),
-            // tex.web § 326: `\aftergroup`'s token is given back when the group ends.
+            // tex.web § 326
             P::Defer(Deferred::Group) => self.defer_after_group(),
-            // tex.web § 1269: holds one token until the next assignment.
+            // tex.web § 1269
             P::Defer(Deferred::Assignment) => {
                 let Some(token) = self.next_token() else { return };
                 self.after_assignment = Some(token);
@@ -406,7 +380,7 @@ impl Machine<'_> {
                 self.close_in(stream);
             }
             P::Read => self.read_line_into(by, span),
-            // tex.web § 1079: `\box⟨n⟩` is `make_box`, appended to the list. Only `\setbox` assigns.
+            // tex.web § 1079
             P::Register(RegKind::Box) => {
                 let n = self.scan_named(Names::Register, span);
                 let dims = self.box_dims(n);
@@ -416,7 +390,6 @@ impl Machine<'_> {
             P::Register(kind) => self.assign_numbered_register(kind, span),
             P::Arith(op) => self.arithmetic(op, span),
             P::IntegerParameter => {
-                // A copy such as `\tex_endlinechar:D` sets the parameter itself.
                 let by = self.env.identity(by);
                 if !self.owner_is_here(by, span) {
                     return;
@@ -432,18 +405,15 @@ impl Machine<'_> {
                 if let Some(stored) = stored {
                     self.note_assignment(by, stored, global, span);
                 }
-                // LuaTeX puts a node with them where a paragraph may be: no kern or ligature goes past it.
                 if matches!(self.name(by), "localbrokenpenalty" | "localinterlinepenalty")
                     && self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL)
                 {
                     self.append_item(crate::engine::mode::Item::Node(crate::engine::mode::LOCAL_PAR));
                 }
-                // The mouth appends `\endlinechar` to every line (tex.web § 240). expl3 sets an
-                // ignorable space, which ends a parameter text.
+                // tex.web § 240
                 if self.name(by) == "endlinechar" {
                     match value.and_then(|value| i32::try_from(value).ok()) {
                         Some(value) => self.set_end_line(value),
-                        // Unknown value: the mouth goes to the lattice top, not the old character.
                         None => self.set_end_line(crate::engine::tex::EndLineChar::UNKNOWN.0),
                     }
                 }
@@ -457,7 +427,7 @@ impl Machine<'_> {
                 let value = self.scan_dimen();
                 let global = self.prefixes.global || crate::engine::builtins::always_global(self.name(by));
                 self.env.set_value(by, value.map_or(Value::Unknown, Value::Dimen), global);
-                // tex.web § 1243: the vertical list's own, for its next box.
+                // tex.web § 1243
                 if self.name(by) == "prevdepth"
                     && let Some(n) = &mut *self.natural
                 {
@@ -472,12 +442,10 @@ impl Machine<'_> {
             P::CaseShift(table) => self.case_shift(table),
 
             P::Load(kind) => self.load_command(span, kind),
-            // Each path ends its own file (tex.web § 362).
+            // tex.web § 362
             P::Endinput => self.end_input(span),
 
-            // tex.web § 1054: latex.ltx keeps the engine's `\end` as `\@@end`.
-            // § 1094: horizontal mode goes to vertical mode first.
-            // § 1054: `its_all_over` is privileged, so an own list reports the illegal case and goes on.
+            // tex.web § 1054, latex.ltx § 1094, latex.ltx § 1054
             P::End => {
                 let token = Token::new(Tok::Cs(by), span);
                 let horizontal = self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL);
@@ -496,7 +464,7 @@ impl Machine<'_> {
             P::LuaCall { id, .. } => _ = crate::plugins::lua::call(self, Some(id.into()), false, by, span),
             P::Accent => {
                 if !self.mode.is_empty() && self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
-                    // tex.web § 1165: read as `\mathaccent`.
+                    // tex.web § 1165
                     self.mode_error(span, "Please use \\mathaccent for accents in math mode".into());
                     self.accent_or_radical(true, span);
                 } else if !self.horizontal_material(Token::new(Tok::Cs(by), span)) {
@@ -509,7 +477,7 @@ impl Machine<'_> {
                 self.peek_ends_calls();
                 self.ignore_spaces();
             }
-            // Scans a penalty, kern or glue item (tex.web § 1057, § 1060, § 1103); `\mkern` and `\mskip` in math units.
+            // tex.web § 1057, tex.web § 1060, tex.web § 1103
             P::Typeset(crate::engine::builtins::Typeset::Number) => self.append_penalty(span),
             P::Typeset(crate::engine::builtins::Typeset::Dimen) => {
                 if self.name(self.env.identity(by)) == "mkern" {
@@ -518,7 +486,7 @@ impl Machine<'_> {
                         Some(k) => {
                             let width = self.mu_width(k, self.math_style());
                             self.append_item(crate::engine::mode::Item::Kern(width));
-                            // tex.web § 424: `\lastkern` reads a math kern in mu, before § 717 converts it.
+                            // tex.web § 424, tex.web § 717
                             self.set_tail(crate::engine::mode::Last::Kern(k));
                         }
                         None => self.append_item(crate::engine::mode::Item::Unknown),
@@ -528,18 +496,16 @@ impl Machine<'_> {
                     self.append_item(crate::engine::mode::Item::Kern(kern));
                 }
             }
-            // tex.web §§ 1060, 732: `\mskip`'s glue is in math units, its
-            // width known in followed inline math (text style).
+            // tex.web §§ 1060, 732
             P::Typeset(crate::engine::builtins::Typeset::Glue) => {
                 let glue = self.scan_glue(true);
                 match glue.filter(|_| self.math_followed()) {
                     Some(g) => {
                         let width = self.mu_width(g.width, self.math_style());
-                        // Glue that neither stretches nor shrinks is one rigid box to the line breaker.
                         let rigid = g.stretch.amount == 0 && g.shrink.amount == 0;
                         let spec = width.filter(|_| rigid).map(|width| value::Glue { width, ..Default::default() });
                         self.append_item(crate::engine::mode::Item::glue(width, spec));
-                        // tex.web § 424: `\lastskip` reads it as muglue.
+                        // tex.web § 424
                         if let Some(crate::engine::mode::Last::Glue(w, ..)) = self.natural.map(|n| n.tail[0]) {
                             self.set_tail(crate::engine::mode::Last::Glue(w, Some(value::GlueHull::exact(&g)), true));
                         }
@@ -548,9 +514,8 @@ impl Machine<'_> {
                 }
             }
             P::Pdf(op) => crate::analysis::observe::pdf(self, op, by, span),
-            // The first two are illegal in every mode ([`crate::engine::builtins::legal_modes`]).
             P::LastItem(_) | P::Expr(_) | P::Relax | P::Typeset(_) => {}
-            // LuaTeX's `\aligntab` is an `&` (§ 785).
+            // tex.web § 785
             P::AlignTab => {
                 if !self.template_cell_end(Token::new(Tok::Cs(by), span), false) {
                     self.end_word();
@@ -559,7 +524,7 @@ impl Machine<'_> {
                     self.template_next_cell(false, span);
                 }
             }
-            // LuaTeX's `\alignmark` is a `#`, which no mode takes (§ 1045).
+            // tex.web § 1045
             P::AlignMark => {
                 let text = "You can't use `macro parameter character #' here".into();
                 self.diagnose(Code::MacroParameterCharacter, span, text);
@@ -574,18 +539,15 @@ impl Machine<'_> {
         }
     }
 
-    /// Whether a definition's scan reads `sym` as `#` (tex.web §§ 474, 476: it tests the command code, not
-    /// the token): a name `\let` to a parameter character (miniltx's `\@hash@`), and in LuaTeX `\alignmark`.
+    /// tex.web §§ 474, 476
     pub fn means_param(&self, sym: Sym) -> bool {
         self.env.is_param_char(sym)
             || (self.out.plugins.engine.has_luatex()
                 && matches!(self.env.meaning(sym), Meaning::Primitive(Primitive::AlignMark)))
     }
 
-    /// tex.web § 479: a `#` in a body must be followed by `#` or a parameter number.
-    /// Otherwise TeX says so and keeps the `#` as a character.
+    /// tex.web § 479
     pub(super) fn check_parameters(&mut self, name: Sym, body: &[Token], arity: u8) {
-        // A name that is a parameter character on some paths only: a path each.
         let param = |m: &mut Self, t: &Token| {
             t.is_cat(Catcode::Param)
                 || t.cs().is_some_and(|s| {
@@ -613,11 +575,9 @@ impl Machine<'_> {
         self.macro_after(None, parameter_text, body)
     }
 
-    /// [`Machine::make_macro`] for a new text of `name` ([`Body::after`]).
     fn macro_after(&self, name: Option<Sym>, parameter_text: ParameterText, body: Vec<Token>) -> Meaning {
         let mut replacement = crate::engine::tex::parameterize(body, parameter_text.arity, |sym| self.means_param(sym));
-        // `\def\a#1#{…}`: the `{` that ended the parameter text belongs to the
-        // replacement text as well (tex.web § 476).
+        // tex.web § 476
         if parameter_text.brace_end {
             let span = replacement.last().map(|t| t.span).unwrap_or_default();
             replacement.push(Token::new(Tok::Chr('{', Catcode::Begin), span));
@@ -633,11 +593,6 @@ impl Machine<'_> {
         }))
     }
 
-    /// Where a definition is placed: at the name's own place when a macro does the
-    /// defining for a name it was handed (expl3's `\cs_new:Npn`, `\DeclareRobustCommand`),
-    /// else at the defining command, whose name follows it on its line. Moved within its file, the fact
-    /// stays keyed on that command
-    /// ([`Machine::def_command`]): xcolor's `\aftergroupdef` is one site for all its names.
     pub(crate) fn definition_site(&mut self, span: Span) -> Span {
         self.skip_spaces();
         let at = |s: Span| (s.file, s.line);
@@ -653,15 +608,13 @@ impl Machine<'_> {
 
     pub(super) fn primitive_def(&mut self, by: Sym, span: Span, global: bool, expand: bool) {
         let span = self.definition_site(span);
-        // A prefix belongs to the command after it, so it is spent even when nothing is defined (tex.web § 1211).
+        // tex.web § 1211
         let Some(name) = self.read_r_token() else {
             self.prefixes = Default::default();
             return;
         };
-        // The parameter text ends at the `{`. Without one, the catcodes are not what the
-        // file assumed, and reading on would eat the rest of it.
         let mut pattern = Vec::new();
-        // tex.web § 473: `scanner_status` is `defining` from here on.
+        // tex.web § 473
         let outer = std::mem::replace(&mut self.scanner, crate::analysis::machine::Scanner::Defining);
         loop {
             if pattern.len() >= self.cfg.limits.expansion_tokens {
@@ -682,7 +635,7 @@ impl Machine<'_> {
                     self.scanner = outer;
                     return;
                 }
-                // tex.web § 475: "Missing { inserted", and the body is empty.
+                // tex.web § 475
                 Some(t) if t.is_cat(Catcode::End) => {
                     self.diagnose(Code::MissingLeftBrace, t.span, "Missing { inserted before }".into());
                     self.unread(t);
@@ -701,7 +654,6 @@ impl Machine<'_> {
                 }
                 param
             });
-            // Parted, the name has one kind here, and the text is read again.
             match apart.get() {
                 Some(sym) if self.part_kind(sym, span, crate::engine::env::param_char) => {}
                 _ => break parsed,
@@ -715,8 +667,7 @@ impl Machine<'_> {
             };
             self.diagnose(Code::MisnumberedParameter, at, text.into());
         }
-        // tex.web § 477: an `\edef` body is expanded up to its balancing `}`. A conditional
-        // satex cannot decide takes its true arm. The name's own text in the body is copied through.
+        // tex.web § 477
         let target = std::mem::replace(&mut self.copy_target, expand.then_some((name, self.edef_depth + 1)));
         let (mark, hole_mark) = (self.copies.len(), self.holes.len());
         let id = self.scan_begin();
@@ -757,7 +708,6 @@ impl Machine<'_> {
         }
     }
 
-    /// Puts `\⟨by⟩⟨name⟩` and the token held back, to be read again.
     fn unread_again(&mut self, by: Sym, name: Sym, span: Span, held: Option<Token>) {
         let (by, name) = (Token::new(Tok::Cs(by), span), Token::new(Tok::Cs(name), span));
         match held {
@@ -772,14 +722,12 @@ impl Machine<'_> {
             self.prefixes = Default::default();
             return;
         };
-        // Where the held token came from: a macro body, or the file.
         let mut held_from = None;
         let (source, held) = if future {
-            // tex.web § 1221: `\futurelet` reads with plain `get_token`. An `=` after the name is the first lookahead.
+            // tex.web § 1221
             let a = self.next_token();
             held_from = self.last_file;
             let b = self.next_token();
-            // Unknown rest, maybe empty: both paths re-read `\futurelet`.
             if let (Some(held), Some(more)) = (a, b)
                 && let Some((class, false)) = self.typed_text_of(more)
                 && self.split_rest(more, class)
@@ -787,8 +735,6 @@ impl Machine<'_> {
                 self.unread_again(by, name, span, Some(held));
                 return;
             }
-            // Bounded digits that may start with `-` split: a path for `-` and its magnitude,
-            // one for digits alone. The read after splits them by length.
             if let (Some(held), Some(more)) = (a, b)
                 && let Some(num) = more.cs().and_then(|sym| self.typed_digits_of(sym))
                 && num.lo < 0
@@ -804,8 +750,7 @@ impl Machine<'_> {
             });
             (b, a)
         } else {
-            // tex.web § 1221: optional spaces, an optional `=` of category 12, then at most one
-            // space. `\let\@sptoken= ` makes a space the meaning. An active `=` is the source.
+            // tex.web § 1221
             self.skip_spaces();
             let mut token = self.next_token();
             if token.is_some_and(|t| t.tok == Tok::Chr('=', Catcode::Other)) {
@@ -817,14 +762,11 @@ impl Machine<'_> {
             (token, None)
         };
         let Some(source) = source else { return };
-        // One of several texts: `\let` copies its first token, on a path per text.
         if self.split_one_of(source) {
             self.unread_again(by, name, span, held);
             return;
         }
-        // Past the split: a meaning of one of the texts' first tokens.
         let firsts = self.one_of_members(source).map(|texts| self.first_meanings(&texts));
-        // A text of ambient characters is copied whole: the copy holds them as holes too.
         let meaning = match source.cs().filter(|&s| self.env.tagged(s)) {
             _ if firsts.is_some() => Meaning::Unknown,
             Some(src) => self.env.meaning_to_move(src),
@@ -840,7 +782,7 @@ impl Machine<'_> {
         if global && self.scope(true) == Some(true) {
             self.prefixes.global = true;
         }
-        // A `\chardef` constant's value is copied with the meaning (tex.web § 1221).
+        // tex.web § 1221
         let constant = match (source.tok, &meaning) {
             (Tok::Cs(src), Meaning::Register(RegKind::Char | RegKind::MathChar | RegKind::UMathChar, _)) => {
                 Some(self.env.value(src))
@@ -848,7 +790,7 @@ impl Machine<'_> {
             _ => None,
         };
         let global = self.prefixes.global;
-        // tex.web § 1221 copies the `chr` code too: satex keeps the primitive, as it models some alike.
+        // tex.web § 1221
         let original = match source.tok {
             Tok::Cs(src) => Some(src),
             Tok::Chr(c, Catcode::Active) => Some(self.active_sym(c)),
@@ -862,7 +804,6 @@ impl Machine<'_> {
             watch.peek(name, source);
         }
         let unnumbered = matches!(meaning, Meaning::Register(k, crate::engine::tex::UNNUMBERED) if !k.is_constant());
-        // A name a join left with several meanings keeps them.
         let may = match source.tok {
             Tok::Cs(_) if let Some(firsts) = firsts => firsts,
             _ => self.let_may(source),
@@ -894,8 +835,7 @@ impl Machine<'_> {
         }
     }
 
-    /// What `\let` copies of `t` (tex.web § 1221): an active character is an
-    /// `eqtb` entry like a control sequence, so its current meaning.
+    /// tex.web § 1221
     pub(super) fn token_meaning(&mut self, t: Token) -> Meaning {
         match t.tok {
             Tok::Cs(src) => self.env.meaning(src),
@@ -908,22 +848,17 @@ impl Machine<'_> {
         }
     }
 
-    /// The meanings a join, or a typed name, left the name `t`.
     pub(super) fn let_may(&self, t: Token) -> Option<Rc<[Meaning]>> {
         let src = self.name_of(t)?;
         self.env.slot(src).and_then(|b| b.may.clone()).or_else(|| self.typed_meanings(src))
     }
 
-    /// The meanings one token taken from one of `texts` may have: those of
-    /// their first tokens. `None` where one is not known (an empty text,
-    /// an unknown meaning).
     pub(super) fn first_meanings(&mut self, texts: &[Rc<[Token]>]) -> Option<Rc<[Meaning]>> {
         let mut out: Vec<Meaning> = Vec::new();
         for text in texts {
             let first = *text.first()?;
             let meanings = match self.one_of_nested(first) {
                 crate::analysis::machine::explore::Nested::Open(nested) => self.first_meanings(&nested.texts)?.to_vec(),
-                // Text starting with its own token: the other texts' firsts.
                 crate::analysis::machine::explore::Nested::Again => continue,
                 crate::analysis::machine::explore::Nested::Deep => return None,
                 crate::analysis::machine::explore::Nested::No => match self.let_may(first) {

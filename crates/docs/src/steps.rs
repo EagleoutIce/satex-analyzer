@@ -10,15 +10,10 @@ use std::sync::{Arc, Mutex, OnceLock};
 use satex::queries::debug::Fields;
 use serde_json::Value;
 
-/// The most steps of a run and inside one command.
 const MOST: usize = 48;
 const INSIDE: usize = 10;
-/// The names last given a meaning, as many as the store shows.
 const NAMES: usize = 7;
 
-/// A trace record with only the fields a film reads. A run with
-/// `--include-internal` prints some 400 MB of JSON, and kept whole, four at once
-/// took the site build past its memory.
 #[derive(serde::Deserialize, serde::Serialize)]
 struct Record {
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -47,16 +42,13 @@ struct Record {
     state: Value,
 }
 
-/// A run's trace, once per file and kind, as [`Record`]s.
 fn trace(file: &str, what: &str) -> Result<Arc<Vec<Value>>, String> {
     static SEEN: OnceLock<Mutex<HashMap<String, Arc<Vec<Value>>>>> = OnceLock::new();
-    // a clock of its own: a picture that shows `\\time` was out of date a minute later
     let set = "--set limits.seconds=60 --set clock=2026-01-01T12:00:00";
     let command = format!("satex trace {what} --format json {set} -f {file}");
     if let Some(all) = SEEN.get_or_init(Mutex::default).lock().expect("traces").get(&command) {
         return Ok(all.clone());
     }
-    // one at a time: with the internal steps a run and its text take gigabytes
     static ALONE: Mutex<()> = Mutex::new(());
     let _alone = what.contains("internal").then(|| ALONE.lock().expect("traces"));
     let records: Vec<Record> =
@@ -70,14 +62,11 @@ fn num(r: &Value, key: &str) -> usize {
     r.num(key) as usize
 }
 
-/// On one line of a film: a digit after `#` would read as an escape of Mermaid's.
 fn flat(text: &str) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     text.replace('#', "#35;") // not prose
 }
 
-/// A meaning as `\meaning` words it, without the words all macros have. A meaning
-/// known as one of several is told as such.
 fn meaning(text: &str) -> (String, bool) {
     if text.contains("unknown") || text.contains("one of:") {
         return ("one of several texts".into(), true);
@@ -86,7 +75,6 @@ fn meaning(text: &str) -> (String, bool) {
     (flat(body.unwrap_or(text)), false)
 }
 
-/// The call as written: the name and the arguments it took.
 fn call(r: &Value) -> String {
     let mut out = r.text("name").to_string();
     for a in r["arguments"].as_array().into_iter().flatten().filter_map(Value::as_str) {
@@ -95,7 +83,6 @@ fn call(r: &Value) -> String {
     flat(&out)
 }
 
-/// What the command is, where it stands in the kernel or a package, and what it does.
 fn inner(steps: &[&Value], at: &str) -> String {
     let mut out = String::new();
     for r in steps {
@@ -118,8 +105,6 @@ fn inner(steps: &[&Value], at: &str) -> String {
     out
 }
 
-/// The steps the command at step `from` runs in its own body, up to step `to`:
-/// one level down, without the glue (`\expandafter`, `\fi`) that changes nothing.
 fn inside(all: &[Value], from: usize, to: usize) -> Vec<&Value> {
     let start = all.partition_point(|r| num(r, "index") <= from);
     let depth = start.checked_sub(1).map_or(0, |i| num(&all[i], "depth"));
@@ -128,7 +113,6 @@ fn inside(all: &[Value], from: usize, to: usize) -> Vec<&Value> {
     run.filter(|r| num(r, "depth") == depth + 1).filter(told).take(INSIDE).collect()
 }
 
-/// `{{inside: FILE LINE:COL}}`.
 pub fn inside_of(spec: &str) -> Result<String, String> {
     let (file, at) = spec.split_once(' ').ok_or("inside: FILE LINE:COL")?;
     let all = trace(file, "--include-internal")?;
@@ -142,7 +126,6 @@ pub fn inside_of(spec: &str) -> Result<String, String> {
     if found.is_empty() { Err(format!("inside: nothing runs inside {at}")) } else { Ok(inner(&found, &cols)) }
 }
 
-/// `{{steps: FILE}}`: the whole film.
 pub fn film(file: &str) -> Result<String, String> {
     let source = fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
     let lines: Vec<&str> = source.lines().collect();
@@ -152,7 +135,6 @@ pub fn film(file: &str) -> Result<String, String> {
         .filter(|r| r.text("path") == file && num(r, "line") > 0 && r.text("step") != "close-file")
         .cloned()
         .collect();
-    // the records of one command: it is read, it decides, it defines
     let same = |a: &Value, b: &Value| {
         let place = |r: &Value| (num(r, "line"), num(r, "col"));
         let near = num(b, "index") <= num(a, "index") + 2 || b.text("step") == "open-file";
@@ -162,14 +144,12 @@ pub fn film(file: &str) -> Result<String, String> {
     let mut out = format!(
         "source {file}\nalt The run of this document step by step: the input, what it becomes, and the state after it.\n\n"
     );
-    // the tokens of each line, which every step shows under its input
     out += &super::stdout_of(&format!("satex query tokens -f {file}"))?;
     out.push('\n');
     let mut state: BTreeMap<(char, String), (String, bool)> = BTreeMap::new();
     let mut latest: Vec<String> = Vec::new();
     let cut = steps.len().saturating_sub(MOST);
     for (k, step) in steps.iter().enumerate() {
-        // a long run keeps its start and its last step
         if cut > 0 && k >= MOST && k + 1 < steps.len() {
             continue;
         }
@@ -180,7 +160,6 @@ pub fn film(file: &str) -> Result<String, String> {
         let (open, branch) = (kind("condition"), kind("branch"));
         let undecided = open.is_some_and(|r| r.text("detail") == "undecided");
         let name = first.text("name");
-        // the next step of the document, past those inside this one
         let next = steps.get(k + 1).and_then(|s| s.first()).map_or(usize::MAX, |r| num(r, "index"));
         let here = inside(&all, num(last, "index"), next);
         let mut why: Vec<(usize, &str)> = Vec::new();

@@ -1,8 +1,4 @@
-//! The fast tier's differential oracle (`cfg.fast`): a document analysed with the tier on and off must
-//! leave the same analysis. The tier is TeX's gullet on concrete token lists, so it may only be
-//! cheaper, never different. Today the kernel is built with it, so these agree trivially. They gate
-//! the stage that turns the tier on in documents: the first document where it binds an argument,
-//! leaves a name or records otherwise than the full machine fails here.
+//! A document analysed with `cfg.fast` on and off must leave the same analysis.
 
 use std::path::PathBuf;
 
@@ -12,21 +8,16 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::OccKind;
 use satex::project::config::{Cache, Config};
 
-/// FNV-1a of a byte string: a short stand-in for a serialized graph in a row.
 fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100000001b3))
 }
 
-/// What a run leaves, as text: diagnostics in order, definitions, expansions and occurrences
-/// in order (their counts included), the dependency graph and the call graphs.
 fn digest(a: &Analysis) -> Vec<String> {
-    // The names in the order they were numbered, first: one numbered early shifts all after it.
     let name = |i: usize| a.interner.name(satex::engine::tex::Sym(i as u32));
     let mut rows: Vec<String> = (0..a.interner.len()).map(|i| format!("name|{i}|{}", name(i))).collect();
     rows.extend(crate::determinism::rows(a));
     rows.extend(crate::determinism::facts(a));
     let bytes = |what: &str, b: postcard::Result<Vec<u8>>| format!("{what}|{:x}", fnv(&b.expect("serializable")));
-    // The facts the rows above do not spell out, each as a sorted row or a digest of its own.
     let mut types: Vec<String> = a.facts.types.iter().map(|(at, ty)| format!("type|{at:?}|{ty:?}")).collect();
     types.sort();
     rows.extend(types);
@@ -38,14 +29,9 @@ fn digest(a: &Analysis) -> Vec<String> {
     rows.push(bytes("groups", postcard::to_allocvec(&a.facts.groups)));
     rows.push(bytes("spaces", postcard::to_allocvec(&a.facts.spaces)));
     rows.push(format!("steps|{}", a.steps));
-    // What the run gave up or kept: a tier that hides a path's place from the others or a call's end
-    // from its record shows here first.
     rows.push(format!("limits|{:?}", a.limits.iter().map(|l| (l.key, l.count)).collect::<Vec<_>>()));
     rows.push(format!("paths|{}|{}", a.peak_paths, a.exhausted));
-    // Kept, replayed, steps saved. The fourth counts the names the ended records read: the work of
-    // records, which a call the tier takes has none of.
     rows.push(format!("memo|{:?}", &a.call_memo[..3]));
-    // Each vertex with its edges, so a difference names the site; then the rest of the graph.
     let name = |v: &satex::analysis::graph::Vertex| a.interner.name(v.name).to_string();
     rows.extend(a.graph.vertices.iter().enumerate().map(|(i, v)| {
         format!("vertex|{i}|{}|{v:?}|{:?}", name(v), a.graph.outgoing(satex::engine::env::NodeId(i as u32)))
@@ -62,13 +48,10 @@ fn digest(a: &Analysis) -> Vec<String> {
     rows
 }
 
-/// Runs `source` as `doc.tex` in a project of its own, with the tier `fast`. Both runs share
-/// the suite's seeded kernel and nothing else, so only the setting differs.
 fn run(name: &str, source: &str, fast: bool) -> Analysis {
     run_set(name, source, fast, |_| {})
 }
 
-/// [`run`] with the settings `set` changes.
 fn run_set(name: &str, source: &str, fast: bool, set: impl Fn(&mut Config)) -> Analysis {
     let dir = crate::support::tmp_root().join(format!("satex-fast-oracle-{name}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
@@ -87,13 +70,10 @@ fn run_set(name: &str, source: &str, fast: bool, set: impl Fn(&mut Config)) -> A
     analysis
 }
 
-/// Fails when `source` leaves another analysis with the tier on than off, naming the first
-/// differing row. The run must leave something to compare.
 fn agree(name: &str, source: &str) {
     agree_of(name, run(name, source, true), run(name, source, false));
 }
 
-/// [`agree`] of the analysis `a` with the tier on and `b` with it off.
 fn agree_of(name: &str, a: Analysis, b: Analysis) {
     let (on, off) = (digest(&a), digest(&b));
     assert!(on.len() > 5, "{name}: the run left almost nothing to compare");
@@ -108,14 +88,10 @@ fn agree_of(name: &str, a: Analysis, b: Analysis) {
     }
 }
 
-/// Wraps a body in a LaTeX document.
 fn doc(preamble: &str, body: &str) -> String {
     format!("\\documentclass{{article}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n")
 }
 
-/// Plain macro calls with arguments, nested and recursive, are the bulk of what the
-/// tier expands. Pins an argument bound with another delimiter or an expansion count that
-/// depends on the tier.
 #[test]
 fn macros_and_arguments_agree() {
     if !installed() {
@@ -126,8 +102,6 @@ fn macros_and_arguments_agree() {
     agree("macros", &doc(pre, "\\a{p}{q} \\c \\c \\undefd"));
 }
 
-/// `\expandafter` reorders expansion, so a tier that expands too early or too late
-/// binds another argument. Pins the order of expansion around `\expandafter` and `\noexpand`.
 #[test]
 fn expandafter_agrees() {
     if !installed() {
@@ -140,9 +114,6 @@ fn expandafter_agrees() {
     );
 }
 
-/// A conditional decides which arm reads, and the skipped arm must not be seen at
-/// all. Pins `\if`, `\ifx`, `\ifnum`, `\ifdefined` and `\ifcsname` choosing arms, and an
-/// undecided one (an unknown count) that must leave both arms' effects.
 #[test]
 fn conditionals_agree() {
     if !installed() {
@@ -153,9 +124,6 @@ fn conditionals_agree() {
     agree("conditionals", &doc(pre, body));
 }
 
-/// `\csname` builds a name from expanded tokens, and the name it leaves (defined or
-/// `\relax`) is visible later. Pins a name built from a macro, and a lookup that must not
-/// define the name for good.
 #[test]
 fn csname_agrees() {
     if !installed() {
@@ -168,8 +136,6 @@ fn csname_agrees() {
     );
 }
 
-/// `\edef` expands as it stores, so its body is the tier's output made visible.
-/// Pins `\edef`/`\xdef` bodies with `\the`, `\number`, `\string` and `\noexpand`.
 #[test]
 fn edef_agrees() {
     if !installed() {
@@ -180,9 +146,6 @@ fn edef_agrees() {
     agree("edef", &doc(pre, "\\e \\g"));
 }
 
-/// Counts and dimensions are state the tier reads (`\the`, `\ifnum`) and the
-/// machine writes, in groups that must restore them. Pins a read of a register after a local
-/// assignment, a global one, and the group's end.
 #[test]
 fn counts_and_groups_agree() {
     if !installed() {
@@ -193,9 +156,6 @@ fn counts_and_groups_agree() {
     agree("groups", &doc(pre, body));
 }
 
-/// A package load runs real kernel and package code through the same tier, and
-/// what it defines is the document's. Pins `\usepackage` with options, `\newcommand` from the
-/// package and a use of what it defines.
 #[test]
 fn a_package_load_agrees() {
     if !installed() {
@@ -205,10 +165,6 @@ fn a_package_load_agrees() {
     agree("package", &doc(pre, "\\hl{x} \\textbf{y} \\section{S}\\label{s}\\ref{s}"));
 }
 
-/// The micro benchmarks' shape, a tail-recursive loop the user wrote, runs mostly in the
-/// tier once documents expand it: calls at the head, `\ifnum` over a count, `\expandafter` before
-/// `\fi`, `\ifx`, `\the` in `\edef`. Pins a call vertex, an expansion count, a conditional's arms or
-/// a read the tier records otherwise than the full machine.
 #[test]
 fn a_loop_the_user_wrote_agrees() {
     if !installed() {
@@ -218,10 +174,6 @@ fn a_loop_the_user_wrote_agrees() {
     agree("loop", &doc(pre, "\\l \\ifnum\\count1=40 done\\else\\ifodd\\count1 odd\\fi\\fi"));
 }
 
-/// A call at a command's head is where the call memo keeps and replays effects. When the
-/// tier expands such calls, the memo neither keeps nor replays them, yet the analysis must stay the
-/// same. Pins a fact, vertex or call count the memo leaves differently from the tier once a head call
-/// repeats with the same arguments and defines and reads names.
 #[test]
 fn calls_the_memo_would_keep_agree() {
     if !installed() {
@@ -231,10 +183,6 @@ fn calls_the_memo_would_keep_agree() {
     agree("memo", &doc(pre, "\\many \\set a \\get a \\the\\count1"));
 }
 
-/// A definition whose runs all stay short gets no kept effect, so its calls at a command's
-/// head are the tier's. Those of one worth a record stay the call memo's.
-/// Bug pinned: while the call memo was on, the tier refused every call at a command's head, also of
-/// definitions the memo had given up on, and each ran through the full machine.
 #[test]
 fn calls_the_memo_gave_up_on_agree() {
     let short = r"\def\add#1{\advance\count2 by #1 }\def\twice#1{\add{#1}\add{#1}}";
@@ -243,8 +191,6 @@ fn calls_the_memo_gave_up_on_agree() {
     agree("memo_gave_up", &doc(&format!("{short}\n{long}"), &body));
 }
 
-/// The same macro called line after line is no loop: TeX reads on between the calls, so
-/// past `limits.site_expansions` of them nothing is cut and both tiers leave the same analysis.
 #[test]
 fn calls_the_source_reads_on_between_agree() {
     let source = doc(r"\def\m{\n}\def\n{}\def\r{\m\m\m\m\m\m}", &"\\r\n".repeat(60));
@@ -252,11 +198,6 @@ fn calls_the_source_reads_on_between_agree() {
     agree_of("reads_on", of(true), of(false));
 }
 
-/// With `\advance` run by the tier, a loop's whole round is one run, and the write must leave
-/// the vertex, reads and value the full machine's `\advance` leaves. Pins the register forms (`\count`,
-/// `\countdef`, `\newcount`), `by`, operands from registers, macros and `\numexpr`, `\global`, a
-/// group's restore, `\afterassignment`, and what the tier gives back: an overflow, a division by zero,
-/// a register never set, a dimension.
 #[test]
 fn arithmetic_at_the_head_agrees() {
     if !installed() {
@@ -267,11 +208,6 @@ fn arithmetic_at_the_head_agrees() {
     agree("arith", &doc(pre, body));
 }
 
-/// A count set at a command's head (`\\count1=5`, `\\c 5`, `\\n=\\c`) is the other half of a
-/// loop's round: the tier must leave the full machine's definition vertex, the register's type at the
-/// name and the value. Pins both register forms with and without `=`, values from registers, macros
-/// and `\\numexpr`, `\\global`, a group's restore, and what is given back: a value that is no number, a
-/// register never named, `\\afterassignment`.
 #[test]
 fn counts_set_at_the_head_agree() {
     if !installed() {
@@ -282,11 +218,6 @@ fn counts_set_at_the_head_agree() {
     agree("set", &doc(pre, body));
 }
 
-/// An unknown number parts the run at each test, and paths join where one steps onto
-/// another's place, so with paths apart every step must be the full machine's. Pins the tier running
-/// `\fi` and what follows in one run past the place a parked path waits at: the paths never joined,
-/// the fork budget ran out and pgfmath reported a false "Missing number" (pgfmathfunctions.base.code.tex,
-/// `documents::pgfmath_parses_a_signed_random_count_and_adds`).
 #[test]
 fn paths_apart_join_where_they_meet() {
     if !installed() {
@@ -297,10 +228,6 @@ fn paths_apart_join_where_they_meet() {
     agree("apart", &doc(pre, body));
 }
 
-/// A kept call's record ends where its text's input frame goes, so a run that reads on past
-/// that end reads for the record what the caller reads after the call. Pins the tier taking a loop's
-/// tail and the caller's next commands in one run: the loop's record held the caller's reads and one
-/// replay less was made (`termination::a_kept_local_assignment_stays_in_its_group`).
 #[test]
 fn a_run_ends_where_a_call_ends() {
     if !installed() {
@@ -311,12 +238,6 @@ fn a_run_ends_where_a_call_ends() {
     agree("tail", &doc(pre, body));
 }
 
-/// A conditional the tier closes was read from a macro's text, so its end reaches into no
-/// file, whatever the machine read last. Pins the tier closing a `\\fi` right after the call's argument
-/// came from the file: the conditional got an extent down to the call's line, which the full machine
-/// never notes. The numbers here end at names (`\\x`, `\\y`), whose meaning the tier reads as
-/// `get_x_token` does. No case pins that read yet: a false test skips the name, and the records here
-/// are not kept.
 #[test]
 fn a_conditional_closed_reaches_into_no_file() {
     if !installed() {
@@ -327,10 +248,6 @@ fn a_conditional_closed_reaches_into_no_file() {
     agree("ends", &doc(pre, body));
 }
 
-/// `\\ifx` on a font whose file satex could not find asks whether the font exists, since it
-/// may be `\\nullfont`, and a call kept over the test depends on that answer. Pins the tier comparing the
-/// two meanings alone: every record around a font selection (`\\ifx\\font@name\\relax` in the kernel's
-/// `\\pickup@font`) lacked the font's `exists` field among the names it read.
 #[test]
 fn a_font_compared_is_asked_whether_it_exists() {
     if !installed() {
@@ -339,10 +256,6 @@ fn a_font_compared_is_asked_whether_it_exists() {
     agree("font", &doc("", "\\textbf{b} {\\itshape i \\large l} \\expandafter\\ifx\\the\\font\\nullfont n\\fi"));
 }
 
-/// The arms of pgfmath's digit tests part the run many times over and meet again after each
-/// `\\fi`, which only the full machine's single steps see. Pins the tier running while paths are apart:
-/// the arms never met, the fork budget ran out and the parser reported "Missing number" (the suite's
-/// `documents::pgfmath_parses_a_signed_random_count_and_adds`, its fixture read here).
 #[test]
 fn pgfmath_arms_meet_again() {
     if !installed() {
@@ -351,10 +264,6 @@ fn pgfmath_arms_meet_again() {
     agree("pgfarms", include_str!("../fixtures/documents/pgfmath_count_signed/main.tex"));
 }
 
-/// `\\relax` does nothing, but the main loop still ends the word before it, drops `\\immediate`,
-/// begins an alignment's row and records the use, and a call's record ends where its text does. Pins
-/// the tier taking `\\relax` at a command's head: each must come out as the full machine leaves it, in
-/// text, math, a row's start and a kept loop.
 #[test]
 fn relax_at_a_commands_head_does_what_the_main_loop_does() {
     if !installed() {
@@ -365,9 +274,6 @@ fn relax_at_a_commands_head_does_what_the_main_loop_does() {
     agree("relax", &doc(pre, body));
 }
 
-/// Commands typed in a file run without a start to come back to once the rest of their line shows they
-/// make no choice. The look at the line must give what the mouth then reads: names cut by a category,
-/// `^^` notation, a comment, spaces and the line's end each end it or are read alike.
 #[test]
 fn certain_commands_typed_in_a_file_agree() {
     if !installed() {
@@ -386,11 +292,6 @@ fn certain_commands_typed_in_a_file_agree() {
     );
 }
 
-/// A call typed in a file that no record wants is expanded by the recorder alone, its
-/// arguments checked by their characters only. Pins what those must tell apart: a space, a brace, a name
-/// or nothing before the argument, one going on in the next line, `^^` notation, an active character, a
-/// comment, a `\\par`, an `\\outer` name, a name never met; and texts that are empty, read on past their
-/// end, end a group or call further. Again and again, as the first calls are recorded.
 #[test]
 fn calls_typed_in_a_file_agree() {
     if !installed() {
@@ -411,10 +312,6 @@ fn calls_typed_in_a_file_agree() {
     );
 }
 
-/// A count written with digits makes no choice, so the main loop runs it once without a start
-/// to come back to. Pins the operand shapes that take this way (named and numbered registers, `=`, `by`,
-/// signs, spaces, a `\\relax` or a brace ending the number) and those that must not (a macro or an unknown
-/// value after the digits): each must leave what the full protocol leaves.
 #[test]
 fn counts_written_with_digits_agree() {
     if !installed() {
@@ -425,11 +322,6 @@ fn counts_written_with_digits_agree() {
     agree("countsdigits", &doc(pre, body));
 }
 
-/// A macro call at a command's head whose arguments lie whole and concrete in the list makes
-/// no choice, so the main loop runs it once without a start. Pins the calls that take this way
-/// (undelimited, delimited, braced, nested, kept by the call memo) and those that must not (an argument
-/// past the list's end, `\\par` in a short macro, an unknown value, an undecided test in the body): each
-/// must leave what the full protocol leaves.
 #[test]
 fn certain_calls_at_the_head_agree() {
     if !installed() {
@@ -440,10 +332,6 @@ fn certain_calls_at_the_head_agree() {
     agree("certaincalls", &doc(pre, body));
 }
 
-/// `\\let` and `\\def` whose name, operand or text lie whole in the list make no choice, so the
-/// main loop runs them once without a start. Pins the forms that take this way (`=`, a space, parameters,
-/// nested braces, `\\gdef`, a group around them) and those that must not (a text past the list's end, an
-/// `\\edef`, a `\\let` to a name of unknown meaning): each must leave what the full protocol leaves.
 #[test]
 fn certain_definitions_at_the_head_agree() {
     if !installed() {
@@ -454,10 +342,6 @@ fn certain_definitions_at_the_head_agree() {
     agree("certaindefs", &doc(pre, body));
 }
 
-/// Characters typeset in horizontal mode up to a brace or a primitive make no choice, so the
-/// main loop runs them once without a start. Pins words with ligatures and kerns, spaces, a group, a font
-/// change and a box around them, and the cases that must not take this way (a macro right after the word,
-/// vertical mode, math): each must leave what the full protocol leaves.
 #[test]
 fn certain_characters_agree() {
     if !installed() {
@@ -468,9 +352,6 @@ fn certain_characters_agree() {
     agree("certainchars", &doc(pre, body));
 }
 
-/// A dimension written with digits and a unit makes no choice, so the main loop runs its write
-/// once without a start. Pins fractions, commas, spaces before the unit, `by`, a `\\relax` after the unit,
-/// and the forms that must not take this way (`em`, `true`, a macro after the unit).
 #[test]
 fn dimensions_written_with_digits_agree() {
     if !installed() {
@@ -481,10 +362,6 @@ fn dimensions_written_with_digits_agree() {
     agree("dimensdigits", &doc(pre, body));
 }
 
-/// The command read next may lie in tokens given back (`\\expandafter`, a lookahead) or behind a
-/// list read to its end, and a `{` opens a group with nothing to decide. Pins certain commands read through
-/// those frames (a call whose arguments straddle two lists, a count write after a call's text, a group
-/// opened at a head): each must leave what the full protocol leaves.
 #[test]
 fn certain_commands_across_lists_agree() {
     if !installed() {
@@ -495,11 +372,6 @@ fn certain_commands_across_lists_agree() {
     agree("certainacross", &doc(pre, body));
 }
 
-/// `\\edef` whose body expands through characters, unexpandable commands, `\\noexpand`, `\\unexpanded`
-/// and parameterless macros makes no choice, nor does `\\global` before a certain assignment, `\\futurelet`
-/// over two certain tokens, or `{` in math. Pins those forms and the ones that must stay with the protocol
-/// (`\\the`, a macro with parameters, an unknown name in the body, `\\global` before a macro): each must leave
-/// what the full protocol leaves.
 #[test]
 fn certain_expanded_definitions_and_prefixes_agree() {
     if !installed() {
@@ -510,10 +382,6 @@ fn certain_expanded_definitions_and_prefixes_agree() {
     agree("certainedef", &doc(pre, body));
 }
 
-/// A macro whose text ends in a call leaves that call's arguments in the list below (expl3's
-/// `\clist_concat:NNN` is `\__clist_concat:NNNN \__kernel_tl_set:Nx` before its own arguments), so the head
-/// must be judged on tokens across lists. Pins such tail calls, with a list below that ends early, run with
-/// no start: each must leave what the full protocol leaves.
 #[test]
 fn certain_tail_calls_over_two_lists_agree() {
     if !installed() {
@@ -524,10 +392,6 @@ fn certain_tail_calls_over_two_lists_agree() {
     agree("certaintail", &doc(pre, body));
 }
 
-/// A head read from tokens given back or behind a list read to its end is refused by its meaning
-/// alone (`\\fi`, `\\ifx`, `\\begingroup`), before the tokens ahead are copied, and an expanding scan walks the
-/// input for its own braces only in a body. Pins such heads in those frames, a loop over them, and `\\edef`
-/// bodies with nested braces: each must leave what the full protocol leaves.
 #[test]
 fn heads_refused_by_meaning_across_lists_agree() {
     if !installed() {
@@ -538,9 +402,6 @@ fn heads_refused_by_meaning_across_lists_agree() {
     agree("refusedheads", &doc(pre, body));
 }
 
-/// A body is read in runs, and what `\\the`, `\\unexpanded` or a protected macro gives is stored as
-/// it stands, next to text that is expanded on. Pins a last token of a list given back (its list was dropped
-/// with the `}` behind it), an `\\xdef` that appends to itself, and a body whose text ends inside a call.
 #[test]
 fn bodies_read_in_runs_agree() {
     if !installed() {
@@ -551,9 +412,6 @@ fn bodies_read_in_runs_agree() {
     agree("bodies", &doc(pre, body));
 }
 
-/// A number may begin at a token put back, end at one, or stop at something only the full machine
-/// reads, after calls were expanded on its way. Pins a scan given up after an expansion (the expansion was
-/// lost), a list left open by `\\relax`, and `\\fontdimen` as a number where it was assigned and where not.
 #[test]
 fn numbers_read_in_runs_agree() {
     if !installed() {
@@ -564,9 +422,6 @@ fn numbers_read_in_runs_agree() {
     agree("numbers", &doc(pre, body));
 }
 
-/// A macro that calls itself inside a scan runs on in the tier while the loop checks do not watch,
-/// and one kept call holds another's scans. Pins a nested recursion in an `\\edef` and a number, and a kept
-/// call whose end lies within a scan begun in it.
 #[test]
 fn recursion_in_scans_agrees() {
     if !installed() {
@@ -576,8 +431,6 @@ fn recursion_in_scans_agrees() {
     agree("recursion", &doc(pre, "\\edef\\a{\\rep{300}}\\outer{40}2\\relax\\outer{40}3\\relax\\outer{41}4 \\u\\a"));
 }
 
-/// `\if` and `\ifcat` compare what stands after a `\noexpand` as it stands. Pins
-/// both operands behind one, one that comes out of a call, and a name `\let` to a character.
 #[test]
 fn operands_not_expanded_agree() {
     if !installed() {
@@ -588,9 +441,6 @@ fn operands_not_expanded_agree() {
     agree("noexpanded", &doc(pre, body));
 }
 
-/// Numbers that begin with numbers nest a scan in a scan. The full machine cuts them at
-/// `limits.nesting`, so the tier counts its own levels too. Pins a runaway `\\number` (the tier expanded
-/// ahead until the input stack was full) and a long chain that ends.
 #[test]
 fn numbers_in_numbers_are_cut_alike() {
     if !installed() {
@@ -601,11 +451,6 @@ fn numbers_in_numbers_are_cut_alike() {
     agree("nestednumbers", &doc("", &body));
 }
 
-/// A run of `\\relax` does nothing but leave records, so the main loop need not come round between
-/// two of them. What the loop does there must still hold: a word waiting before the first one ends, a prefix,
-/// `\\noexpand`, a math list, an alignment or a call whose text ends with one keeps its own rules, a recursion
-/// made of them is still bounded, and steps count alike.
-/// Pinned: a boundary between two commands that something waited for, skipped by whatever runs several at once.
 #[test]
 fn commands_one_after_another_agree() {
     if !installed() {
@@ -626,11 +471,6 @@ $a\\relax\\relax^\\relax b\\r$ \\halign{{#\\relax\\relax&\\relax#\\cr a\\r&b\\re
     agree("inplace", &doc("", &body));
 }
 
-/// Tokens put back are read again like any list, however many there are and whatever lies read out above or
-/// below them: a missed keyword (`plus`) puts back letters and the call behind them, `\\futurelet` two tokens,
-/// `\\afterassignment` one behind a used-up text, `\\noexpand` its token behind a marker. Pinned: `\\expandafter`
-/// in a run took that marker for the token it passes over and expanded the one `\\noexpand` protects.
-/// One that counts such a read twice, or ends the wrong frame, gives other steps or another depth.
 #[test]
 fn tokens_put_back_are_read_in_runs_alike() {
     agree(
@@ -655,12 +495,6 @@ fn tokens_put_back_are_read_in_runs_alike() {
     );
 }
 
-/// A package's load is kept with what it read, and served where those reads hold again. So a load
-/// read by the tier must leave the reads the full machine leaves: the same records when it is read, the same
-/// when served from a load the other kind of run kept, and it must not be served where a meaning it read has
-/// changed. The package tests macros it made and macros of the document, counts of its own and of the document,
-/// the job's name and clock, loops and arguments. Pinned: `\\ifx` in the tier noting no read of its operands, a
-/// count read there as a plain number, and a character of an engine input moved without its read.
 #[test]
 fn a_package_read_in_runs_is_kept_and_served_alike() {
     if !installed() {
@@ -711,7 +545,6 @@ fn a_package_read_in_runs_is_kept_and_served_alike() {
     for (state, before) in [("as it was", &one), ("with a macro changed", &two), ("with a count changed", &three)] {
         let full = run("full", before, false);
         same(&full, &run("tier", before, true), &format!("served {state}, each from its own"));
-        // Each from what the other kept.
         same(&full, &run("full", before, true), &format!("{state}, the tier from a load read in full"));
         same(&full, &run("tier", before, false), &format!("{state}, in full from a load read in runs"));
         let text = |rows: &[String]| {
@@ -723,12 +556,6 @@ fn a_package_read_in_runs_is_kept_and_served_alike() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A loop is known by where its choices begin: the lists under the command that chooses. So a
-/// command that starts a choice must begin where the full machine begins it. `\\setc` and `\\setd` test an
-/// unknown count in each round of a loop, after a call or an `\\fi` the tier takes at the command's head;
-/// `\\setb` computes with it, which the runs of one call site are joined for. Pinned: the tier read on into
-/// `\\ifnum`, met the unknown count and gave both back in a list of their own, so the next command began one
-/// level deeper. No round was known as the loop's and the run went on past its summary.
 #[test]
 fn choices_over_unknown_values_in_a_loop_agree() {
     if !installed() {
@@ -748,10 +575,6 @@ fn choices_over_unknown_values_in_a_loop_agree() {
     }
 }
 
-/// A scan the tier can read whole keeps no paths, so one it only begins parts later than the full machine's,
-/// behind what was read. Bodies, names and numbers here know their first part and then choose over an unknown
-/// value, alone, in a loop and in each other. Pinned: a choice known by where its scan began, so that its arms
-/// join elsewhere or a loop is met a round later.
 #[test]
 fn scans_begun_in_the_tier_and_parted_later_agree() {
     agree(
@@ -768,10 +591,6 @@ fn scans_begun_in_the_tier_and_parted_later_agree() {
     );
 }
 
-/// A call whose text is read out ends with the next command's read. The tier ends it itself and runs on, where
-/// it left every such command to the full machine. Calls here end in front of calls, choices and names, nested,
-/// at a group's end, in front of a kept call and with an assignment as last word. Pinned: a call ended a step
-/// early or late, so that what is kept or learned of it differs.
 #[test]
 fn calls_that_end_in_front_of_a_command_agree() {
     agree(
@@ -787,11 +606,6 @@ fn calls_that_end_in_front_of_a_command_agree() {
     );
 }
 
-/// A name formed at a command's head is a fact: what it is for, who wrote it, whether it was defined. The tier
-/// forms it itself, behind the records of the calls that spell it. Names here are spelled by calls and by
-/// arguments, undefined, registers, colours and labels, used at the head, behind `\\expandafter`, inside `\\edef`
-/// and in a loop. Pinned: records in another order, a name taken for a use where an `\\expandafter` makes it a
-/// definition, a fact of a name left out.
 #[test]
 fn names_formed_at_a_commands_head_agree() {
     agree(
@@ -808,10 +622,6 @@ fn names_formed_at_a_commands_head_agree() {
     );
 }
 
-/// With one path left, the tier runs a command with no start to come back to, so an operation it gives up
-/// halfway must leave no trace: the full machine runs it whole. Scans here expand calls and conditionals first
-/// and then meet an unknown count, an open test or a command the tier does not know, at the head and behind
-/// `\\expandafter`. Pinned: a conditional opened or closed by the dropped attempt and then once more by the full machine.
 #[test]
 fn operations_given_up_halfway_at_a_lone_head_agree() {
     agree(
@@ -828,10 +638,6 @@ fn operations_given_up_halfway_at_a_lone_head_agree() {
     );
 }
 
-/// Where a call's last word is a call that reads on, its effect is kept up to there. `\\expandafter` leaves that
-/// word in a list from the tier and among tokens put back from the full machine. The threshold is low, so that
-/// the effects of such short calls are kept at all. Pinned: the full machine kept none of them, so what was kept
-/// and replayed hung on the tier.
 #[test]
 fn effects_kept_up_to_a_last_word_agree() {
     let source = doc(
@@ -845,9 +651,6 @@ fn effects_kept_up_to_a_last_word_agree() {
     agree_of("last-word", of(true), of(false));
 }
 
-/// An expanding scan takes a run of plain characters in one go. What ends a run must still end it: a
-/// call, a brace, an active character, the end of a list, a `\\par`, the limit on what an expansion holds. Pins one
-/// token too many or too few taken there, in a body, a name and a number, and steps counted other than one by one.
 #[test]
 fn plain_runs_in_scans_agree() {
     if !installed() {
@@ -866,9 +669,6 @@ fn plain_runs_in_scans_agree() {
     }
 }
 
-/// Arguments that span lists are matched in a copy of the tokens ahead, a short one first. Pins an
-/// argument that ends at the copy's end (it may go on behind it), one only the long copy holds, and one longer
-/// than both.
 #[test]
 fn arguments_across_copies_agree() {
     if !installed() {
@@ -885,8 +685,6 @@ fn arguments_across_copies_agree() {
     agree("copies", &doc(pre, &body));
 }
 
-/// An alignment's state is kept under a name per level and column, found by those numbers. Pins two of
-/// them under one name: an alignment in a cell of another, or a column next to one, would take the other's template or width.
 #[test]
 fn alignments_in_alignments_keep_their_own_templates() {
     if !installed() {
@@ -897,9 +695,6 @@ fn alignments_in_alignments_keep_their_own_templates() {
     agree("nestedalign", &doc("", body));
 }
 
-/// Where a call's last word looks at what follows, or the call leaves a group open, its effect is kept up to the
-/// look, with the group: the tier, which may run the call's last expansions, must end it at the same token.
-/// Bug class pinned: what is kept hangs on which tier met the call's end.
 #[test]
 fn effects_kept_up_to_a_look_or_with_open_groups_agree() {
     let source = doc(
@@ -915,9 +710,6 @@ fn effects_kept_up_to_a_look_or_with_open_groups_agree() {
     agree_of("look", of(true), of(false));
 }
 
-/// A line written to the `.aux` runs in a sandbox asked only for the names it defines, so it records
-/// nothing else, and the tier forms and tests names there too. Pins a key lost or invented that way: names built
-/// by `\\csname` and a nested call, defined in one arm of a test, defined by an earlier line, and counted by a loop.
 #[test]
 fn names_a_written_line_defines_agree() {
     if !installed() {
@@ -939,15 +731,11 @@ fn names_a_written_line_defines_agree() {
     assert!(["one", "two", "sec:s"].iter().all(|k| keys.contains(k)), "{keys:?}");
 }
 
-/// The operand of `\\the` is written in the text of the macro that prints it, so its use belongs to that
-/// call, also where it is the text's last token. Bug class pinned: an operand put back to be read again ends the
-/// list it came from, and with it the call, before its use is recorded. The graph then lacks the call's edge to the register.
 #[test]
 fn the_operand_of_the_belongs_to_the_call_that_writes_it() {
     if !installed() {
         return;
     }
-    // The text of `\everymath` comes from a `\the`, no call's: there only the tiers are compared.
     let pre = r"\newtoks\t\t={u}\newcount\n\n=5 \newdimen\d\d=2pt \newskip\s\def\q{Q}";
     for (i, operand) in [r"\t", r"\n", r"\d", r"\s"].iter().enumerate() {
         for (k, after) in ["", "\\relax"].iter().enumerate() {
@@ -974,11 +762,7 @@ fn the_operand_of_the_belongs_to_the_call_that_writes_it() {
     }
 }
 
-/// In a cell a read may end the cell: an `&` or `\\cr` at the cell's own brace level brings the `v` part
-/// first (tex.web § 342), and the end of the `u` part sets that level (§ 324). The tier reads a cell's text up to
-/// there. Pins a token that ends the cell taken as an operand, skipped with a false test, passed as an argument,
-/// brought by a macro, `\\the` or `\\csname`, and a `u` part whose last token a look ahead takes, so that a cell
-/// ends elsewhere or not at all.
+/// tex.web § 342: an `&` or `\cr` at the cell's own brace level brings the `v` part first.
 #[test]
 fn cells_read_in_runs_end_where_they_end() {
     if !installed() {
@@ -1024,18 +808,12 @@ fn cells_read_in_runs_end_where_they_end() {
     agree("cellsalign", &doc(&format!("\\usepackage{{amsmath}}{pre}"), align));
 }
 
-/// What a run says and defines: its diagnostics, definitions and occurrences, in order. A replay leaves less of the
-/// dependency graph by design (the vertices of a call's inner steps), and numbers other names and meanings: these
-/// rows are what may not move.
 fn reports_of(a: &Analysis) -> Vec<String> {
     let said =
         |r: &String| r.starts_with(|c: char| c.is_ascii_uppercase()) || r.starts_with("def|") || r.starts_with("occ|");
     crate::determinism::rows(a).into_iter().filter(said).collect()
 }
 
-/// What differs when `source` leaves another analysis with kept effects (calls of at least 5 steps) than without:
-/// the final text of the macro `watch`, then the reports. Also says so when no call was replayed, since the test
-/// would pin nothing then.
 fn kept_effects_differ(name: &str, source: &str, watch: &str) -> Option<String> {
     let of = |on: bool| run_set(name, source, true, move |cfg| cfg.limits.call_memo_steps = if on { 5 } else { 0 });
     let (on, off) = (of(true), of(false));
@@ -1056,14 +834,9 @@ fn kept_effects_differ(name: &str, source: &str, watch: &str) -> Option<String> 
     ))
 }
 
-/// A kept effect stands for the run it came from, so a replayed call leaves what its run leaves: every
-/// register it wrote (scratch ones too, whatever group it wrote them in), the definitions, the reports. A later read
-/// of a register must see the value the run gave it. Pins a replay that makes only a run's net writes: a rerun that
-/// replayed calls its last run ran would read other values than a fresh run.
 #[test]
 fn a_replayed_call_leaves_what_its_run_leaves() {
     let note = r"\def\note{\xdef\seen{\seen\the\count1,\the\count2,\the\count3,\the\count4,\the\count5,\the\count31,\the\toks12,\the\toks13,\the\dimen151;}}";
-    // One kind of write each, then all.
     let writes = [
         r"\count31=#1 \count1=\count31 \advance\count1 by 1 ",
         r"\toks12={a#1}\dimen151=#1pt ",
@@ -1078,7 +851,7 @@ fn a_replayed_call_leaves_what_its_run_leaves() {
     sources.push(("all".into(), all));
     let mut differing = Vec::new();
     for (name, w) in sources {
-        // Padding steps: kept effects start at 5.
+        // Kept effects start at 5 steps, hence the padding.
         let call = format!(r"\def\w#1{{{w}\count9=1 \count9=2 \count9=3 \count9=4 \count9=5 }}{note}");
         let body = r"\w1\note\w2\note\w1\note\w2\note".repeat(4);
         differing.extend(kept_effects_differ(&name, &doc(&format!(r"\def\seen{{}}{call}"), &body), "seen"));
@@ -1086,8 +859,6 @@ fn a_replayed_call_leaves_what_its_run_leaves() {
     assert!(differing.is_empty(), "{}", differing.join("\n"));
 }
 
-/// The same for generated text, whose calls a rerun resumed inside replays by the dozen. Pins the reports
-/// of one `blindtext` document, whose graph had one vertex more in a rerun resumed late.
 #[test]
 fn replayed_generated_sections_report_what_their_runs_report() {
     if !installed() {
@@ -1097,11 +868,6 @@ fn replayed_generated_sections_report_what_their_runs_report() {
     assert_eq!(differing, None);
 }
 
-/// Inside an operation a `\\csname` that spells a defined name leaves its token at once, and what it notes
-/// waits for its place among the records. Names here are spelled by calls, digits and arguments in `\\edef`, in a
-/// number and in another name, held back by `\\expandafter`, undefined at first, registers, colours and labels, or
-/// unknown behind a call or a test: such a name is read again per spelling. Pinned: a note in another order, with
-/// another role, or left out; a step; an open test.
 #[test]
 fn names_formed_inside_operations_agree() {
     if !installed() {
@@ -1125,9 +891,6 @@ fn names_formed_inside_operations_agree() {
     agree("inner-names", &doc(pre, body));
 }
 
-/// `\\ifdim` and `\\the` read dimensions inside an operation: registers, signs, fractions and the `pt`
-/// behind the digits, whose letters are read again for each unit asked for. Other units, spaces and calls in
-/// between are the full machine's. Pinned: a step, a value or a token off by one.
 #[test]
 fn dimensions_inside_operations_agree() {
     if !installed() {

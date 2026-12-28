@@ -1,14 +1,11 @@
-//! Arithmetic packages compute what TeX computes: one row per case, one paragraph each. Expectations are what pdfTeX
-//! and LuaTeX of TeX Live 2022 to 2026 print. `\u` is a register satex cannot know.
+//! Arithmetic packages compute what TeX computes: one row per case, one paragraph each.
 
 use crate::support::installed;
 
 const UNKNOWN: &str = "\\newcount\\u \\u=\\pdfelapsedtime\\relax ";
 
-/// A row is `(setup, expression, printed)`.
 type Row = (&'static str, &'static str, &'static str);
 
-/// The paragraphs `satex query typeset` shows for one document holding `rows`.
 fn typeset(tag: &str, set: &[&str], preamble: &str, rows: &[Row]) -> Vec<String> {
     let body: String =
         rows.iter().map(|(s, e, _)| format!("\\begingroup {s}\\noindent [{e}]\\par\\endgroup\n")).collect();

@@ -1,8 +1,3 @@
-//! The same binary on the same document must say the same thing every time.
-//! A run differs when an order the analysis never fixed reaches the answer:
-//! a hash map walked for a decision, a parallel directory walk, a tie broken
-//! by filesystem listing order. Each test compares whole rows in order.
-
 use std::path::PathBuf;
 
 use crate::support::installed;
@@ -12,7 +7,6 @@ fn at(analysis: &Analysis, span: satex::engine::tex::Span) -> String {
     format!("{}:{}:{}", analysis.file_name(span.file), span.line, span.col)
 }
 
-/// Every diagnostic the run raised, as a report shows it, in report order.
 pub(crate) fn rows(analysis: &Analysis) -> Vec<String> {
     analysis
         .facts
@@ -25,8 +19,6 @@ pub(crate) fn rows(analysis: &Analysis) -> Vec<String> {
         .collect()
 }
 
-/// What the run recorded, in order. A document that diagnoses nothing still
-/// has thousands of these, so a wrongly ordered decision shows here.
 pub(crate) fn facts(analysis: &Analysis) -> Vec<String> {
     let name = |sym| analysis.interner.name(sym).to_string();
     let defs = analysis
@@ -51,7 +43,6 @@ fn scratch(name: &str) -> PathBuf {
     dir
 }
 
-/// Enough expl3 to reach the loops and undecided conditionals.
 const EXPL3: &str = r"\documentclass{article}
 \ExplSyntaxOn
 \seq_new:N \l_my_seq
@@ -69,8 +60,6 @@ x -- y
 \end{document}
 ";
 
-/// Two analyses in one process share the hash seed, so this catches an order
-/// that changes within a run, not only between runs.
 #[test]
 fn one_process_analyzing_twice_says_the_same() {
     if !installed() {
@@ -84,7 +73,6 @@ fn one_process_analyzing_twice_says_the_same() {
     assert!(facts(&first).len() > 100, "the run should record something for the comparison to mean anything");
 }
 
-/// A package that opens a stream while loading.
 const STREAM_STY: &str = r"\ProvidesPackage{detstream}
 \newread\det@in
 \immediate\openin\det@in=detstream.sty
@@ -92,9 +80,7 @@ const STREAM_STY: &str = r"\ProvidesPackage{detstream}
 \newcommand\detmacro[1]{(#1)}
 ";
 
-/// The run that builds the kernel goes on as one that loads it: a format
-/// keeps no streams (tex.web § 1299). Streams left set in the building run
-/// only keyed the package caches apart, so the third run was the first to replay them.
+/// tex.web § 1299: a format keeps no streams.
 #[test]
 fn the_runs_that_build_and_extend_the_cache_say_the_same() {
     if !installed() {
@@ -119,10 +105,6 @@ fn the_runs_that_build_and_extend_the_cache_say_the_same() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A fresh process draws a fresh `RandomState` seed, so every hash map is
-/// walked in another order. Both runs share one warmed cache directory, so
-/// nothing but the process differs. The clock is pinned: `now` is an input,
-/// and \pdfcreationdate shows its seconds.
 #[test]
 fn two_processes_agree() {
     if !installed() {
@@ -153,7 +135,6 @@ fn two_processes_agree() {
         assert!(serde_json::from_str::<serde_json::Value>(&said).is_ok(), "`query {query}` answers: {output:?}");
         said
     };
-    // The first run builds the caches; the compared runs both read them.
     let _ = run("diagnostics");
     for query in ["diagnostics", "definitions", "expansions", "occurrences", "gaps"] {
         let first = run(query);
@@ -166,12 +147,9 @@ fn two_processes_agree() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// The names of a set, walked through two hashers seeded differently, as
-/// `RandomState` does between processes, so the two orders really differ.
 fn two_orders(names: &[String]) -> (Vec<String>, Vec<String>) {
     use std::hash::{BuildHasher, Hasher};
 
-    /// A hasher whose seed the caller picks.
     #[derive(Clone, Copy, Default)]
     struct Seeded<const S: u64>;
 
@@ -200,8 +178,6 @@ fn two_orders(names: &[String]) -> (Vec<String>, Vec<String>) {
     (one.into_iter().cloned().collect(), two.into_iter().cloned().collect())
 }
 
-/// Each file declares its own `% !TeX root`, so the walk would otherwise pick
-/// the project's start. The two directories hold the same files in different orders.
 #[test]
 fn the_file_order_does_not_decide_the_declared_root() {
     let names: Vec<String> = (0..48).map(|i| format!("r{i:02}")).collect();
@@ -229,8 +205,6 @@ fn the_file_order_does_not_decide_the_declared_root() {
     let _ = std::fs::remove_dir_all(&second_dir);
 }
 
-/// The parallel walker finishes threads in no fixed order, so one directory
-/// is scanned repeatedly and every list compared.
 #[test]
 fn a_parallel_project_walk_reports_one_thing() {
     let dir = scratch("walk");
@@ -252,7 +226,6 @@ fn a_parallel_project_walk_reports_one_thing() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Forks over unknown numbers, for the load test below.
 const FORKS: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
 \count1=\pdfuniformdeviate 1000 \advance\count1 by -500
 \dimen1=\pdfuniformdeviate 200000000sp \advance\dimen1 by -100000000sp
@@ -264,9 +237,6 @@ const FORKS: &str = r"\catcode`\{=1 \catcode`\}=2 \catcode`\#=6
   \ifnum\count2<\pdfuniformdeviate 400 \expandafter\loop\fi}
 \loop";
 
-/// Cuts, widenings and precision loss count steps, never seconds or bytes,
-/// so a busy machine gives the same paths and findings as an idle one. The
-/// time limit is low, so a cut that read the clock would fall elsewhere under load.
 #[test]
 fn load_does_not_change_the_analysis() {
     let mut cfg = crate::support::bare();

@@ -1,5 +1,3 @@
-// The Draw dialog's pad (kinds/draw.mjs): taps, strokes, undo and redo, at phone width and in the dark theme.
-// `|` is the caret
 const OWN = '\\documentclass{article}\n\\newcommand{\\al}{\\alpha}\n\\begin{document}\nText |\n\\end{document}\n';
 export default [
   { kind: 'draw', name: 'draw-dot', check: 'dot',

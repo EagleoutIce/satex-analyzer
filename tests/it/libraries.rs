@@ -1,7 +1,5 @@
-//! Minimal reproducers for what the user's own libraries (tikzpingus, TeXCHR,
-//! xlistings, fancyqr, the lambda-calculus visualizer) exposed. Each test
-//! stands alone. The `#[ignore]`d one at the end runs the libraries themselves,
-//! when checked out.
+//! Minimal reproducers for what the user's own libraries (tikzpingus, TeXCHR, xlistings, fancyqr, the lambda-calculus
+//! visualizer) exposed.
 
 use crate::support::PRELUDE;
 use crate::support::bare;
@@ -15,7 +13,6 @@ fn analyze(source: &str) -> Analysis {
     Machine::analyze(&format!("{PRELUDE}{source}"), None, &bare())
 }
 
-/// With the LaTeX kernel, whose `\newcount` and relatives are its own code.
 fn analyze_kernel(source: &str) -> Analysis {
     Machine::analyze(
         source,
@@ -84,8 +81,7 @@ fn newcount_hands_out_the_next_register_number() {
 
 #[test]
 fn an_else_that_ends_the_test_of_its_own_conditional_waits_for_it() {
-    // supp-pdf.mkii: `\ifnum\expandafter\strip\meaning#2>20\else…\fi`, where
-    // the `\else` ends the number (tex.web § 510).
+    // supp-pdf.mkii: the `\else` ends the number (tex.web § 510).
     let analysis = analyze_kernel(
         r"\def\strip#1{\ifnum10<9#1 #1\else\expandafter\strip\fi}
 \newcount\qa
@@ -102,15 +98,13 @@ fn an_else_that_ends_the_test_of_its_own_conditional_waits_for_it() {
 
 #[test]
 fn the_relation_of_ifnum_is_read_with_expansion() {
-    // xcolor.sty's `\XC@getmodclr`: the `\fi` of an `\ifcase` stands between
-    // the number and the `>` (tex.web § 503).
+    // xcolor.sty's `\XC@getmodclr`: the `\fi` of an `\ifcase` stands between the number and the `>` (tex.web § 503).
     let analysis = analyze(r"\def\t#1{\ifnum\ifcase#1 0\or1 \fi>0 \def\r{yes}\else\def\r{no}\fi}\t1");
     assert_eq!(body(&analysis, "r"), "yes");
 }
 
 #[test]
 fn afterassignment_fires_after_a_named_register_assignment() {
-    // `\@defaultunits\@tempdimb=#2pt\relax\@nnil` in xcolor's `\rdivide`.
     let analysis = analyze_kernel(
         r"\def\strip#1\stop{}\newdimen\d
 \afterassignment\strip\d=255pt\relax\stop \def\after{yes}",
@@ -122,16 +116,12 @@ fn afterassignment_fires_after_a_named_register_assignment() {
 
 #[test]
 fn the_meaning_of_a_let_copy_of_a_primitive_names_the_primitive() {
-    // pgfkeys.code.tex compares `\string\expanded` with `\meaning` of its
-    // `\let` copy, and stops loading when they differ.
     let analysis = analyze(r"\let\e\expanded \edef\a{\string\expanded}\edef\b{\meaning\e}");
     assert_eq!(body(&analysis, "a"), body(&analysis, "b"));
 }
 
 #[test]
 fn a_package_sees_its_own_name_and_options() {
-    // xkeyval's `\ProcessOptionsX` (FiraSans.sty) reads `\@currname`,
-    // `\@currext` and `\opt@⟨name⟩.⟨ext⟩`.
     let directory = crate::support::tmp_root().join(format!("satex-currname-{}", std::process::id()));
     std::fs::create_dir_all(&directory).unwrap();
     std::fs::write(
@@ -156,8 +146,6 @@ fn a_package_sees_its_own_name_and_options() {
 
 #[test]
 fn a_macro_whose_expansion_is_over_is_not_re_entered() {
-    // pgfmath's `\expandafter\def\expandafter\pgfmathresult\expandafter{…}`
-    // run many times in a row: each expansion ends before the next begins.
     let mut source = String::from(r"\def\r{1}\def\step{\expandafter\def\expandafter\r\expandafter{\r}}");
     for _ in 0..100 {
         source.push_str(r"\step");
@@ -173,7 +161,6 @@ fn a_macro_whose_expansion_is_over_is_not_re_entered() {
 
 #[test]
 fn an_unknown_dimension_still_prints_its_unit() {
-    // pgfsys.code.tex: `\expandafter\Pgf@geT\the\pgf@x` with `\Pgf@geT#1pt`.
     let analysis = analyze_kernel(
         r"{\catcode`\p=12 \catcode`\t=12 \gdef\geT#1pt{#1}}\newdimen\d
 \ifnum\pdfuniformdeviate2=0 \d=1pt\else\d=2pt\fi \edef\v{\expandafter\geT\the\d}",
@@ -187,8 +174,7 @@ fn the_pgfkeys_query_lists_every_key_with_its_handler() {
     if satex::project::paths::which("kpsewhich").is_err() {
         return;
     }
-    // pgfkeys.code.tex needs `@` to be a letter (its own header says so);
-    // the kernel leaves it `other`, as pdflatex does.
+    // pgfkeys.code.tex needs `@` to be a letter (its own header says so), and the kernel leaves it `other`.
     let source = r"\makeatletter\input pgfkeys.code.tex
 \newif\ifdraft
 \pgfkeys{/demo/.is family, /demo,
@@ -217,10 +203,6 @@ fn the_pgfkeys_query_lists_every_key_with_its_handler() {
     assert!(keys.iter().all(|r| !r["key"].as_str().unwrap().ends_with("activetrue")));
 }
 
-/// A feature model of a pgfkeys family needs each choice key's values and whether a key takes a
-/// value at all. `.is choice` keeps its values as keys one level below it, `.is if` takes `true` and
-/// `false`, `.value required`/`.value forbidden` constrain the argument. Pins choice keys listed with
-/// no values while their values showed up as unrelated keys.
 #[test]
 fn a_pgf_choice_key_lists_its_values_and_its_argument_rule() {
     if satex::project::paths::which("kpsewhich").is_err() {
@@ -245,9 +227,6 @@ fn a_pgf_choice_key_lists_its_values_and_its_argument_rule() {
     assert!(field("/demo/plain", "argument").is_null());
 }
 
-/// l3keys keep a choice's values as `key code > ⟨path⟩/⟨value⟩`, booleans included, and the value rule
-/// as the checker `key check > ⟨path⟩` means. The `keys` query lists these keys as pgf's. Pins
-/// l3keys missing from the query and their choices missing from the rows.
 #[test]
 fn l3keys_show_their_choices_default_and_argument_rule() {
     let analysis = analyze_kernel(
@@ -269,10 +248,6 @@ fn l3keys_show_their_choices_default_and_argument_rule() {
     assert_eq!(field("lk/d", "default"), "3");
 }
 
-/// A package's options include those its `\DeclareOption*` passes to another package (graphicx hands
-/// `draft` to graphics), and a handler that takes any other option (inputenc's encodings) shows as `*`.
-/// Pins `controls` listing graphicx with only its one own option, inputenc with only `utf8x`, and amsmath
-/// (loaded by a class) with no `*`.
 #[test]
 fn offered_options_follow_passed_options_and_show_an_open_handler() {
     let directory = crate::support::tmp_root().join(format!("satex-offers-{}", std::process::id()));
@@ -284,7 +259,6 @@ fn offered_options_follow_passed_options_and_show_an_open_handler() {
     );
     write("pb.sty", "\\DeclareOption{two}{}\\DeclareOption{three}{}\\ProcessOptions\\relax\n");
     write("pc.sty", "\\DeclareOption{x}{}\\DeclareOption*{\\def\\pcany{\\CurrentOption}}\\ProcessOptions\\relax\n");
-    // a class without `\\DeclareOption*`: the kernel's own reset of the handler takes nothing
     write("pk.cls", "\\DeclareOption{y}{}\\ProcessOptions\\relax\\LoadClass{article}\n");
     let source = "\\documentclass{pk}\\usepackage{pa}\\usepackage{pc}\\begin{document}\\end{document}\n";
     let document = directory.join("doc.tex");
@@ -306,10 +280,6 @@ fn offered_options_follow_passed_options_and_show_an_open_handler() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// xkeyval's `\define@choicekey` and `\define@boolkey` keep their values in the list their code
-/// hands `\XKV@checkchoice`, and `\define@boolkey` also makes the switch `\ifKV@fam@key`, whose
-/// setters `\KV@fam@keytrue`/`…false` share the key store's prefix. Pins choice keys with no values
-/// and those setters listed as keys `frametrue` and `framefalse`.
 #[test]
 fn xkeyval_choice_and_bool_keys_list_their_values_and_no_setters() {
     let source = r"\documentclass{article}\usepackage{xkeyval}
@@ -335,8 +305,6 @@ fn xkeyval_choice_and_bool_keys_list_their_values_and_no_setters() {
     assert_eq!(choices("frame"), serde_json::json!(["false", "true"]));
 }
 
-/// `\kvsetkeys` (hyperref's `\hypersetup`) sets keys keyval's `\define@key` stored under `KV@`, not
-/// under a prefix spelled after the setter's name. Pins `options --for hypersetup` answering no keys.
 #[test]
 fn a_keyval_wrapper_finds_the_keys_under_kv() {
     let source = r"\documentclass{article}\usepackage{keyval,kvsetkeys}
@@ -358,10 +326,6 @@ fn a_keyval_wrapper_finds_the_keys_under_kv() {
     assert_eq!(keys, ["color", "title"], "{rows:?}");
 }
 
-/// A key belongs where it was declared: `.initial` and `.store in` define through pgfkeys' own code,
-/// and a later `n=7` in the document redefines the value. The declaring file (a TikZ library) is what
-/// the `library` query and go-to-definition name, and `initial` keeps the declared value. Pins keys
-/// placed at pgfkeys.code.tex or at the document's use, with the declared value lost.
 #[test]
 fn a_pgf_key_is_placed_where_it_was_declared() {
     if satex::project::paths::which("kpsewhich").is_err() {
@@ -386,9 +350,6 @@ fn a_pgf_key_is_placed_where_it_was_declared() {
     let _ = std::fs::remove_dir_all(&directory);
 }
 
-/// A switch nothing in the run was seen to depend on still answers `controls` by any spelling of its
-/// name (`my@x`, `ifmy@x`, `\ifmy@x`) with its value, as `controls` without a name lists it. Pins
-/// `controls Gin@draft` and `controls if@twoside` answering no rows while the list showed the switch.
 #[test]
 fn a_named_switch_answers_controls_by_any_spelling() {
     let analysis = analyze_kernel("\\makeatletter\\newif\\ifmy@x \\my@xtrue\n");
@@ -399,9 +360,6 @@ fn a_named_switch_answers_controls_by_any_spelling() {
     }
 }
 
-/// The value `controls` gives a switch is the one after `\ProcessOptions` on this run: the options given
-/// flip their switches, the others keep the package's initial value. pdflatex prints `TFT` for
-/// `\ifflip@utf`, `\ifflip@color`, `\ifflip@keep` with `[utf8,nocolor]`.
 #[test]
 fn switch_values_follow_the_options_given() {
     let directory = crate::support::tmp_root().join(format!("satex-flip-{}", std::process::id()));

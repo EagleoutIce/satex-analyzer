@@ -1,5 +1,5 @@
-//! TeX's line breaker (tex.web §§ 813-890, Knuth-Plass) for a paragraph with all items,
-//! metrics and parameters known. Anything else keeps the line-count interval of [`crate::engine::mode`].
+//! TeX's line breaker (tex.web §§ 813-890) for paragraphs whose items, metrics and parameters are all known. Others
+//! keep the line-count interval of [`crate::engine::mode`].
 
 use crate::analysis::facts::LineEnd;
 use crate::analysis::machine::Machine;
@@ -12,26 +12,18 @@ pub use satex_tex::engine::linebreak::*;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-/// The recorded lists, hash-consed: a list is the id of its last node. Copies share older lists.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct Arena {
     nodes: crate::fixed::Chunked<(Kp, u32, u32)>,
-    /// Per node: the characters set when it was last pushed, i.e. where a line breaks in the text.
-    /// Not part of the node, so lists stay shared.
     chars: crate::fixed::Chunked<u32>,
     index: crate::fixed::SharedMap<(Kp, u32), u32>,
-    /// Per list: the node a push onto it gave last. A repeated push (a second pass, a repeated
-    /// text) finds its node here, checked, without the walk through `index`.
     next: crate::fixed::Chunked<u32>,
     pub(crate) texts: crate::fixed::Chunked<std::rc::Rc<[crate::engine::tex::Token]>>,
 }
 
 impl Arena {
-    /// `self` with every list `other` holds, under `other`'s names, plus its own new ones past them.
-    /// Lists are asked for by name, so extra ones change nothing up to `most` (`limits.list_items`).
-    /// `None` where `other` holds over half of that bound, or is not `self` grown. The counts of its
-    /// lists stay `self`'s: an open paragraph shares its first items (the indent) with later ones, which
-    /// `other` counted last.
+    /// `self` plus the lists `other` adds, or `None` where `other` holds over half of `most` (`limits.list_items`) or
+    /// is not `self` grown. The counts of shared lists stay `self`'s.
     pub(crate) fn grown(&self, other: &Arena, most: usize) -> Option<Arena> {
         let same = other.nodes.starts_with(&self.nodes) && other.texts.starts_with(&self.texts);
         (same && other.nodes.len() <= most / 2).then(|| {
@@ -42,8 +34,6 @@ impl Arena {
         })
     }
 
-    /// The counts of the open list `id` where a run goes on from another run's state `then`: the items that
-    /// run pushed since both stood alike (`met`) count `by` characters more, the older ones as `mine`.
     pub(crate) fn recount(&mut self, mut id: u32, [mine, met, then]: [&Arena; 3], by: i64) {
         while let Some(i) = id.checked_sub(1).map(|i| i as usize) {
             let (Some(&(_, before, _)), Some(&counted)) = (self.nodes.get(i), then.chars.get(i)) else { return };
@@ -53,20 +43,16 @@ impl Arena {
         }
     }
 
-    /// Whether `self` holds every list of `other` under the same names.
     pub(crate) fn holds(&self, other: &Arena) -> bool {
         self.nodes.starts_with(&other.nodes) && self.texts.starts_with(&other.texts)
     }
 }
 
-/// `Kp::Box`'s `lig` of a character that is no ligature.
 pub(crate) const LIG_NONE: u32 = 0;
 
-/// A ligature whose letters are not followed.
 pub(crate) const LIG_OPEN: u32 = u32::MAX;
 
-/// Ligature `had` with letter `c` joined on (§ 143 `lig_ptr`): up to three
-/// codes below 256, their count in the top byte.
+/// Up to three letter codes below 256, their count in the top byte.
 pub(crate) fn lig_letter(had: u32, c: u32) -> u32 {
     let n = had >> 24;
     if had == LIG_OPEN || n >= 3 || c > 255 {
@@ -75,7 +61,6 @@ pub(crate) fn lig_letter(had: u32, c: u32) -> u32 {
     (had & 0xff_ffff) | c << (8 * n) | (n + 1) << 24
 }
 
-/// The letters of character `c` with `lig`; `None` where not followed.
 pub(crate) fn letters(c: u32, lig: u32) -> Option<Vec<u32>> {
     match lig {
         LIG_NONE => Some(vec![c]),
@@ -91,26 +76,22 @@ pub(crate) const DECENT: u8 = 2;
 const DEPLORABLE: i64 = 100000;
 
 impl Machine<'_> {
-    /// The last item of the recorded list `items` and the list before it.
     pub(crate) fn kp_last(&self, items: Option<u32>) -> Option<(Kp, u32)> {
         let id = items.filter(|&i| i > 0)?;
         let &(item, prev, _) = self.kp.nodes.get(id as usize - 1)?;
         Some((item, prev))
     }
 
-    /// `item` goes onto the paragraph's recorded list `items`.
     pub(crate) fn kp_push(&mut self, items: &mut Option<u32>, item: Kp) {
         let Some(prev) = *items else { return };
         let chars = self.out.facts.text.at.len() as u32;
         let a = &mut self.kp;
-        // A list whose nodes a restored path no longer holds is dropped.
         let Some(len) = (prev == 0).then_some(0).or_else(|| a.nodes.get(prev as usize - 1).map(|n| n.2)) else {
             *items = None;
             return;
         };
         let full = a.nodes.len() >= self.cfg.limits.list_items;
         if full || len as usize >= self.cfg.limits.paragraph_items {
-            // This list (or every later one) is not recorded. Reported, with the setting to raise.
             let key = if full { "list_items" } else { "paragraph_items" };
             self.limit_reached(key, self.position_span());
             *items = None;
@@ -138,14 +119,13 @@ impl Machine<'_> {
                 id
             }
         };
-        // Only a changed count unshares the chunk.
         if a.chars[id as usize - 1] != chars {
             a.chars[id as usize - 1] = chars;
         }
         *items = Some(id);
     }
 
-    /// tex.web §§ 656-657: the stretch and shrink of the recorded list `items`, per order.
+    /// tex.web §§ 656-657
     pub(crate) fn kp_glue(items: &[Kp]) -> [[Scaled; 4]; 2] {
         let mut total = [[0; 4]; 2];
         for k in items {
@@ -154,11 +134,9 @@ impl Machine<'_> {
                 total[1][usize::from(sho.min(3))] += sh;
             }
         }
-        // TeX adds in 32-bit words, and a sum past them wraps.
         total.map(|t| t.map(|s| Scaled::from(s as i32)))
     }
 
-    /// `\unskip` and relatives remove the recorded tail, if it is the item `last` names.
     pub(crate) fn kp_pop(
         &mut self,
         items: &mut Option<u32>,
@@ -183,7 +161,6 @@ impl Machine<'_> {
         }
     }
 
-    /// The characters set when each item of list `id` was pushed.
     fn kp_chars(&self, mut id: u32) -> Vec<u32> {
         let mut out = Vec::new();
         while id > 0 {
@@ -206,12 +183,10 @@ impl Machine<'_> {
         out
     }
 
-    /// [`Self::kp_list`], or `None` where the arena does not hold all of it.
     pub(crate) fn kp_held(&self, id: u32) -> Option<Vec<Kp>> {
         (id as usize <= self.kp.nodes.len()).then(|| self.kp_list(id))
     }
 
-    /// The items of a list of its own as one of the arena.
     pub(crate) fn kp_listed(&mut self, items: &[Kp], texts: &[Rc<[crate::engine::tex::Token]>]) -> Option<u32> {
         let mut list = Some(0);
         for &k in items {
@@ -221,7 +196,6 @@ impl Machine<'_> {
         list
     }
 
-    /// The page's list `id`, folded ([`fold_page`]).
     pub(crate) fn kp_folded(&mut self, id: u32) -> Option<u32> {
         let items = self.kp_list(id);
         let folded = fold_page(&items);
@@ -233,8 +207,7 @@ impl Machine<'_> {
         list
     }
 
-    /// The recorded list of the segment of `n` ending here and where its first line starts
-    /// (§ 879), where the list is the one the segment's summary counts.
+    /// tex.web § 879
     fn segment(&self, n: &Natural) -> Option<(Vec<Kp>, usize)> {
         let items = self.kp_list(n.para.items?);
         let start = if n.para.lines == (0, 0) { 0 } else { skip_discardable(&items, 0) };
@@ -243,15 +216,9 @@ impl Machine<'_> {
         (summary == [Some(w), Some(h), Some(d)]).then_some((items, start))
     }
 
-    /// pdfTeX with margin kerning or font expansion breaks lines satex does not follow. Each line
-    /// still holds whole every part of the list that has no breakpoint (§ 866), so the widest part
-    /// bounds a line from below: its characters and font kerns shrunk as far as `\pdffontexpand`
-    /// lets any font, a character hung into each margin as far as any `\lpcode` and `\rpcode`
-    /// of the list's, and nothing else on the line narrower than nothing. By how much that is
-    /// still wider than the line, with the line's width; `None` where it is not or is not known.
+    /// tex.web § 866
     pub(crate) fn stuck_part(&mut self, n: &Natural) -> Option<(Scaled, Scaled)> {
         let p = n.para;
-        // What moves or adds glue and kerns (`\pdfadjustinterwordglue`) is not in the list.
         let spaced = ["pdfadjustinterwordglue", "pdfprependkern", "pdfappendkern"];
         if p.lost
             || p.rough
@@ -266,17 +233,14 @@ impl Machine<'_> {
         let (items, start) = self.segment(n)?;
         let uchyph = self.int_parameter("uchyph")?;
         let (items, _) = hyphenate(&mut Set(self, p.language), &items, start, uchyph)?;
-        // A glue at its least: with it nothing on a line is below zero wide.
         let least = |w: Scaled, sh: Scaled, order: u8| (order == 0 || sh == 0).then_some(w - sh).filter(|l| *l >= 0);
         let mut around = 0;
         for (name, on_each) in [("leftskip", true), ("rightskip", true), ("parfillskip", false)] {
             let g = self.glue_parameter(name)?;
             around += least(g.width, g.shrink.amount, g.shrink.order)? * Scaled::from(on_each);
         }
-        // A part: what shrinks with its font, and its negative kerns.
         let (mut widest, mut part, mut chars) = (0, (0, 0), std::collections::BTreeSet::new());
-        // How many items a break before them takes away (§ 882), and whether a break sets
-        // characters the list does not name.
+        // tex.web § 882
         let (mut replaced, mut reset) = (0u8, false);
         for (i, k) in items[start..].iter().enumerate() {
             let gone = replaced > 0;
@@ -286,7 +250,6 @@ impl Machine<'_> {
                     chars.insert(c);
                     false
                 }
-                // The paragraph's indent: an empty box hangs no character out.
                 Kp::Box { w: 0.., h: 0, d: 0, chr: None, .. } if i == 0 && p.lines == (0, 0) => false,
                 Kp::Kern { explicit: false, .. } | Kp::Whatsit | Kp::Moved(_) | Kp::Mark(..) => false,
                 Kp::Kern { w: 0.., .. } | Kp::Penalty(_) => true,
@@ -308,7 +271,6 @@ impl Machine<'_> {
             }
             if ends || i + 1 == items.len() - start {
                 let at_least = part.0 * (1000 - shrink) / 1000 + part.1;
-                // Below zero, it would make room for the others on its line.
                 (at_least >= 0).then_some(())?;
                 (widest, part) = (widest.max(at_least), (0, 0));
             }
@@ -316,7 +278,7 @@ impl Machine<'_> {
         let mut hang = [0; 2];
         let mut fonts = std::collections::BTreeSet::new();
         for (font, c) in chars {
-            // A break in a word of the font sets its hyphen at the margin (§ 903).
+            // tex.web § 903
             let hyphen = fonts
                 .insert(font)
                 .then(|| self.font_field(font, "hyphenchar").as_int())
@@ -325,7 +287,6 @@ impl Machine<'_> {
             let quad = self.font_dimen(font, 6)?.as_dimen().filter(|q| *q >= 0)?;
             for c in [Some(c), hyphen].into_iter().flatten() {
                 let codes = if reset { [1000; 2] } else { self.margin_codes(font, c)? };
-                // pdfTeX `char_pw`: the code is thousandths of the quad, at most 1000, rounded.
                 hang = [0, 1].map(|side| hang[side].max(quad * codes[side].clamp(0, 1000) / 1000 + 1));
             }
         }
@@ -333,8 +294,7 @@ impl Machine<'_> {
         (excess > 0).then_some((excess, width))
     }
 
-    /// The lines the segment of `n` ending here breaks into, with the last line's fitness class,
-    /// where all is known. `last`: at `\par` (§ 816), else at a forced break.
+    /// tex.web § 816
     pub(crate) fn break_lines(&mut self, n: &Natural, last: bool) -> Option<(Vec<Broken>, u8)> {
         let p = n.para;
         if p.lost || p.rough && p.lines.1 > 0 {
@@ -356,8 +316,7 @@ impl Machine<'_> {
             breaks.push((at, params));
         }
         p.items?;
-        // § 826: reported once per paragraph; the break goes on with the shrink made finite.
-        // Glue in the list is counted as it comes (`Machine::shrink_found`).
+        // tex.web § 826
         if (skips[0] || skips[1] || last && skips[2])
             && let Some((_, at)) = self.file_call
         {
@@ -371,7 +330,6 @@ impl Machine<'_> {
         }
         let fit0 = if p.fit == UNFIT { DECENT } else { p.fit };
         if even.is_none() {
-            // Lines of several widths are not broken, but where no first line fits, a second pass is made.
             if no_first_line(items, start, fit0, last, &params) {
                 self.build_trie(Value::Int(1));
             }
@@ -383,7 +341,6 @@ impl Machine<'_> {
             self.build_trie(Value::Int(1));
         }
         let text = &self.out.facts.text;
-        // The paragraph's own start: the count before its first item, wherever the paragraph stands (a node's).
         let lead = |k: &Kp| match *k {
             Kp::Box { chr: Some((_, c)), lig, .. } => letters(c, lig).map(|l| l.len() as u32),
             _ => Some(0),
@@ -395,8 +352,6 @@ impl Machine<'_> {
         Some((b.lines, b.fit))
     }
 
-    /// The lines of a paragraph outside any horizontal list go into [`crate::analysis::facts::Text::lines`].
-    /// `None`: not known.
     pub(crate) fn note_line_ends(&mut self, ends: Option<Vec<(u32, LineEnd)>>) {
         if self.in_inner_list() {
             return;
@@ -411,23 +366,15 @@ impl Machine<'_> {
     }
 }
 
-/// What `line_break` reads beyond the list: codes, fonts and hyphenation tables. The machine
-/// answers from its state, a plugin from a finished run's.
 pub(crate) trait Tables {
-    /// `\lccode`, `None` unknown.
     fn lower(&mut self, c: u32) -> Option<i64>;
-    /// `\hyphenchar` of a font, `None` unknown.
     fn hyphen_char(&mut self, font: u32) -> Option<i64>;
-    /// A font's metrics and size.
     fn metrics(&mut self, font: u32) -> Option<(Rc<crate::engine::tfm::Metrics>, Scaled)>;
-    /// The language's patterns and exceptions.
     fn patterns(&mut self) -> Option<crate::engine::hyph::HyphTables>;
-    /// `\lefthyphenmin` and `\righthyphenmin` (§ 1091).
-    /// `None` where either is not known.
+    /// tex.web § 1091
     fn mins(&mut self) -> Option<(usize, usize)>;
 }
 
-/// The machine's state, and what the paragraph is hyphenated by ([`crate::engine::mode::Para::language`]).
 struct Set<'a, 'm>(&'a mut Machine<'m>, Option<crate::engine::hyph::Language>);
 
 impl Tables for Set<'_, '_> {
@@ -445,35 +392,31 @@ impl Tables for Set<'_, '_> {
     }
     fn mins(&mut self) -> Option<(usize, usize)> {
         let ([_, left, right], capitals) = self.1?;
-        // LuaTeX read `\uchyph` with the words, `hyphenate` takes the paragraph's end's.
         let luatex = self.0.out.plugins.engine.has_luatex();
         (!luatex || capitals == (self.0.int_parameter("uchyph")? > 0)).then_some((left.into(), right.into()))
     }
 }
 
-/// What [`line_break`] made: the lines, the last line's fitness class, the list it broke (hyphenated
-/// in the second pass), and each discretionary hyphen: its index, its word's first letter's index and
-/// the word's letters before it.
 pub(crate) struct Breaking {
     pub lines: Vec<Broken>,
     pub fit: u8,
     pub items: Vec<Kp>,
     pub points: Vec<(usize, usize, usize)>,
-    /// Whether the pass without hyphenation failed (§ 863).
+    /// tex.web § 863
     pub second: bool,
 }
 
-/// `items` as `line_break` starts on them (§ 816), and the pass over them.
+/// tex.web § 816
 fn first_pass(mut items: Vec<Kp>, start: usize, fit0: u8, last: bool, p: &Params) -> Option<(Vec<Kp>, Pass)> {
     if last {
-        // § 816: a final glue becomes `\penalty10000`, then `\parfillskip`.
+        // tex.web § 816
         if matches!(items.last(), Some(Kp::Glue { .. })) {
             items.pop();
         }
         items.push(Kp::Penalty(INF_PENALTY));
         items.push(Kp::glue(p.fill));
     }
-    // § 825: infinite shrink is an error TeX makes finite.
+    // tex.web § 825
     let infinite = |k: &Kp| matches!(*k, Kp::Glue { sho, sh, .. } if sho > 0 && sh != 0);
     if items.iter().chain(&[Kp::glue(p.left), Kp::glue(p.right)]).any(infinite) {
         return None;
@@ -486,14 +429,13 @@ fn first_pass(mut items: Vec<Kp>, start: usize, fit0: u8, last: bool, p: &Params
     Some((items, pass))
 }
 
-/// Whether the pass without hyphenation finds no feasible first line (§ 863), whatever the widths of later ones.
+/// tex.web § 863
 fn no_first_line(items: Vec<Kp>, start: usize, fit0: u8, last: bool, p: &Params) -> bool {
     first_pass(items, start, fit0, last, p)
         .is_some_and(|(items, pass)| p.pretolerance < 0 || matches!(pass.run(&items, p.pretolerance, false), Err(true)))
 }
 
-/// tex.web §§ 813-890 `line_break` of `items` from `start` (past a forced break, with the line
-/// before at fitness `fit0`), at `\par` when `last`.
+/// tex.web §§ 813-890
 pub(crate) fn line_break(
     items: Vec<Kp>,
     start: usize,
@@ -504,7 +446,7 @@ pub(crate) fn line_break(
 ) -> Option<Breaking> {
     let (items, pass) = first_pass(items, start, fit0, last, p)?;
     let done = |items, points, (lines, fit), second| Breaking { lines, fit, items, points, second };
-    // § 863: a pass without hyphenation, one with it, one with `\emergencystretch`.
+    // tex.web § 863
     if p.pretolerance >= 0
         && let Ok(r) = pass.run(&items, p.pretolerance, false)
     {
@@ -520,22 +462,16 @@ pub(crate) fn line_break(
     Some(done(hyphenated, points, r, true))
 }
 
-/// Where a discretionary went: its item, its word's first letter, the letters before it.
 type Placed = (usize, usize, usize);
 
-/// A discretionary's pre-break width, replaced items and post-break width.
 type Passed = (Dims, u8, Option<Dims>);
 
-/// §§ 894-918: the second pass's list, with a discretionary hyphen at each hyphenation point of
-/// each word after glue. `None` where a word is not followed exactly (ligatures with the hyphen,
-/// boundary characters, unknown codes or patterns).
+/// tex.web §§ 894-918
 fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option<(Vec<Kp>, Vec<Placed>)> {
     let (left, right) = t.mins()?;
     let tables = t.patterns();
     let mut out: Vec<Kp> = items[..start].to_vec();
-    // Discretionaries after an item, with the word's first letter and the letters before it.
     let mut points: HashMap<usize, (Dims, (usize, usize))> = HashMap::new();
-    // Discretionaries before an item: pre-break, replaced items, post-break.
     let mut passed: HashMap<usize, (Passed, (usize, usize))> = HashMap::new();
     let mut placed = Vec::new();
     let letters_at = |k: Option<&Kp>| match k {
@@ -546,7 +482,7 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
         if !matches!(items[i], Kp::Glue { .. }) {
             continue;
         }
-        // § 896: the first letter after the glue.
+        // tex.web § 896
         let mut s = i + 1;
         let (hf, c) = loop {
             match items.get(s) {
@@ -570,7 +506,7 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
             h @ 0..=255 => h as u32,
             _ => continue,
         };
-        // §§ 897-898: the letters, a ligature's all or none, font kerns between them.
+        // tex.web §§ 897-898
         let mut word = Vec::new();
         let mut at = Vec::new();
         let mut e = s;
@@ -599,7 +535,7 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
         if word.len() < left + right {
             continue;
         }
-        // § 899: what follows must permit hyphenation.
+        // tex.web § 899
         let ok = loop {
             match items.get(e) {
                 Some(Kp::Box { chr: Some(_), .. } | Kp::Kern { explicit: false, .. }) => e += 1,
@@ -614,7 +550,7 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
         }
         let hyf = crate::engine::hyph::hyf(tables.as_ref()?, &word);
         let (m, z) = t.metrics(hf)?;
-        // § 915: the pre-break text ends in the hyphen, then the font's right boundary.
+        // tex.web § 915
         let bchar = m.boundary_char();
         let hyphen_end = match bchar.and_then(|bc| m.lig_kern(hyf_char, bc, z)) {
             None => 0,
@@ -631,14 +567,13 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
             let Some(&Kp::Box { w, h, d, chr: Some((_, prev)), .. }) = items.get(k) else {
                 return None;
             };
-            // § 916: a left boundary program puts material at the start of the post-break text.
+            // tex.web § 916
             let first = letters_at(items.get(next)).and_then(|(_, l)| l)?[0];
             if m.left_boundary(first, z).is_some() {
                 return None;
             }
             let disc = if k == next {
-                // §§ 913-916, inside ligature `k`: its letters up to the point and the hyphen before
-                // the break, the rest after it, with its kern to the next letter.
+                // tex.web §§ 913-916
                 let l = letters_at(items.get(k)).and_then(|(_, l)| l)?;
                 let cut = j - at.iter().position(|&x| x == k)?;
                 let mut pre_letters = l[..cut].to_vec();
@@ -663,9 +598,7 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                 let pre = ((pre.0.0 + hyphen_end, pre.0.1, pre.0.2), pre.1);
                 (pre.0, 1 + kern, Some(post))
             } else {
-                // § 909: a kern with the hyphen, or with the next letter, passes the hyphen at this
-                // letter. The discretionary goes before it and replaces it and its kern (§§ 914-918).
-                // Its pre-break text is the letter, the kern with the hyphen, and the hyphen (§ 915).
+                // tex.web § 909, tex.web §§ 914-918, tex.web § 915
                 let with_hyphen = match m.lig_kern(prev, hyf_char, z) {
                     None => None,
                     Some(LigKern::Kern(x)) => Some(x),
@@ -683,7 +616,6 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                 let pre = (w + with_hyphen.unwrap_or(0) + b.width, h.max(b.height), d.max(b.depth));
                 (pre, 1 + u8::from(between.is_some()), None)
             };
-            // Two discretionaries at one item are not followed.
             if passed.insert(k, (disc, (s, j))).is_some() {
                 return None;
             }
@@ -703,15 +635,13 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
     Some((out, placed))
 }
 
-/// §§ 906-911 `reconstitute`: `letters` set with their ligatures and kerns (only `=:` followed),
-/// and the last character.
+/// tex.web §§ 906-911
 fn reconstitute(m: &crate::engine::tfm::Metrics, z: Scaled, letters: &[u32]) -> Option<(Dims, u32)> {
     let (items, last) = set_letters(m, z, 0, letters)?;
     Some((Kp::extent(&items), last))
 }
 
-/// `letters` as the main loop sets them (§§ 1034-1040): a box per character or `=:` ligature, its
-/// letters in `lig`, font kerns between; the last character. `None` for another ligature or a missing character.
+/// tex.web §§ 1034-1040
 pub(crate) fn set_letters(
     m: &crate::engine::tfm::Metrics,
     z: Scaled,
@@ -762,7 +692,7 @@ fn add(sums: &mut [i64; 6], k: Kp) {
     }
 }
 
-/// § 869: past a discretionary with a pre-break text, and its replacement too.
+/// tex.web § 869
 fn after_break(items: &[Kp], e: usize) -> usize {
     match items.get(e) {
         Some(Kp::Disc(_, r, _)) => e + 1 + usize::from(*r),
@@ -770,7 +700,7 @@ fn after_break(items: &[Kp], e: usize) -> usize {
     }
 }
 
-/// § 879: after a break, glue, penalties and explicit kerns are discarded.
+/// tex.web § 879
 fn skip_discardable(items: &[Kp], mut s: usize) -> usize {
     while matches!(items.get(s), Some(Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { explicit: true, .. })) {
         s += 1;
@@ -778,7 +708,7 @@ fn skip_discardable(items: &[Kp], mut s: usize) -> usize {
     s
 }
 
-/// § 668 `vpack`: width, natural height and depth of a vertical list, with depth at most `max`.
+/// tex.web § 668
 pub(crate) fn vpack(items: &[Kp], max: Scaled) -> [Scaled; 3] {
     let [mut w, mut x, mut d] = [0; 3];
     for k in items {
@@ -791,7 +721,7 @@ pub(crate) fn vpack(items: &[Kp], max: Scaled) -> [Scaled; 3] {
     if d > max { [w, x + d - max, max] } else { [w, x, d] }
 }
 
-/// §§ 826, 976: makes infinite shrink finite. Returns whether `k` had any, which is an error.
+/// tex.web §§ 826, 976
 fn finite_shrink(k: &mut Kp) -> bool {
     match k {
         Kp::Glue { sho, sh, .. } if *sho > 0 && *sh != 0 => std::mem::take(sho) > 0,
@@ -799,8 +729,7 @@ fn finite_shrink(k: &mut Kp) -> bool {
     }
 }
 
-/// §§ 970-974 `vert_break`: the best break of a vertical list for height `h` and depth `dmax`
-/// (the list's length if none), and how many glues it met shrank infinitely.
+/// tex.web §§ 970-974
 fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> (usize, usize) {
     let mut infinite = 0;
     let (mut cur, mut prev_dp, mut st, mut sh, mut best, mut least) = (0, 0, [0; 4], 0, 0, AWFUL);
@@ -813,7 +742,7 @@ fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> (usize, usize) {
             _ => None,
         };
         if let Some(pi) = pi.filter(|&p| p < INF_PENALTY) {
-            // § 975.
+            // tex.web § 975
             let b = match cur < h {
                 true if st[1..] != [0; 3] => 0,
                 true => badness(h - cur, st[0]),
@@ -851,7 +780,6 @@ fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> (usize, usize) {
     (best, infinite)
 }
 
-/// A recorded vertical list kept in the environment ([`Value::List`]).
 pub(crate) type VList = (Rc<[Kp]>, Rc<[Rc<[crate::engine::tex::Token]>]>);
 
 pub(crate) fn vlist(value: Value) -> Option<VList> {
@@ -861,7 +789,6 @@ pub(crate) fn vlist(value: Value) -> Option<VList> {
     }
 }
 
-/// `a` then `b` as one list, with the marks of `b` pointing past the texts of `a`.
 pub(crate) fn vlist_cat((items, texts): VList, b: Option<VList>) -> VList {
     let Some((more, more_texts)) = b else { return (items, texts) };
     let moved = more.iter().map(|k| match *k {
@@ -871,7 +798,7 @@ pub(crate) fn vlist_cat((items, texts): VList, b: Option<VList>) -> VList {
     (items.iter().copied().chain(moved).collect(), texts.iter().chain(more_texts.iter()).cloned().collect())
 }
 
-/// The marks of `list` a mark command may read (tex.web § 1012): each class's last and, with `first`, its first.
+/// tex.web § 1012
 pub(crate) fn marks((items, texts): VList, first: bool) -> VList {
     let mut of: std::collections::BTreeMap<i64, (usize, usize)> = Default::default();
     for (i, k) in items.iter().enumerate() {
@@ -889,7 +816,6 @@ pub(crate) fn marks((items, texts): VList, first: bool) -> VList {
     (kept.into(), said.into())
 }
 
-/// Whether part of `items` is folded ([`crate::engine::linebreak::fold_page`]): where it breaks is not known.
 pub(crate) fn folded(items: &[Kp]) -> bool {
     items.iter().any(|k| matches!(k, Kp::Box { kind: Kind::Lines, .. }))
 }
@@ -898,9 +824,7 @@ pub(crate) fn list_value(list: Option<VList>) -> Value {
     list.map_or(Value::Unknown, |(items, texts)| Value::List(items, texts))
 }
 
-/// §§ 977-979 `vsplit` to `h`: the part split off, the rest as `prune_page_top` (§ 968) leaves
-/// it below `\splittopskip` `top`, the items it discards (etex.ch `\splitdiscards`), and the
-/// number of glues in error.
+/// tex.web §§ 977-979, tex.web § 968
 pub(crate) fn vsplit_list(items: &[Kp], h: Scaled, dmax: Scaled, mut top: Glue) -> ([Vec<Kp>; 3], usize) {
     let mut items = items.to_vec();
     let (at, infinite) = vert_break(&mut items, h, dmax);
@@ -921,7 +845,7 @@ pub(crate) fn vsplit_list(items: &[Kp], h: Scaled, dmax: Scaled, mut top: Glue) 
     ([items, kept, disc], infinite)
 }
 
-/// § 108.
+/// tex.web § 108
 pub(crate) fn badness(t: i64, s: i64) -> i64 {
     if t == 0 {
         return 0;
@@ -939,15 +863,13 @@ pub(crate) fn badness(t: i64, s: i64) -> i64 {
     if r > 1290 { INF_BAD } else { (r * r * r + 0o400000) / 0o1000000 }
 }
 
-/// One line `line_break` made: its height, depth, its natural width less shrink against the line
-/// width (§ 664), the item it ends at (the list's length at the end), and its glue set (§§ 658, 664):
-/// the ratio (negative when it shrinks) and the stretch order.
+/// tex.web § 664, tex.web §§ 658, 664
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Broken {
     pub(crate) height: Scaled,
-    /// Its list's natural width, which `\unhbox` adds (§ 889).
+    /// tex.web § 889
     pub(crate) natural: Scaled,
-    /// It ends at a discretionary (§ 890 adds `\brokenpenalty`).
+    /// tex.web § 890
     pub(crate) disc: bool,
     pub(crate) depth: Scaled,
     pub(crate) excess: Scaled,
@@ -959,7 +881,6 @@ pub(crate) struct Broken {
 struct Pass {
     width: Scaled,
     bg: [i64; 6],
-    /// `\linepenalty`, `\adjdemerits`, double and final hyphen demerits, `\hyphenpenalty`, `\exhyphenpenalty`.
     dem: [i64; 6],
     start: usize,
     fit0: u8,
@@ -968,7 +889,7 @@ struct Pass {
 
 struct Active {
     start: usize,
-    /// The post-break text the line starts with (§ 840).
+    /// tex.web § 840
     post: Option<Dims>,
     fit: u8,
     hyphenated: bool,
@@ -977,8 +898,7 @@ struct Active {
 }
 
 impl Pass {
-    /// §§ 829-860, 863-875 with `\looseness`=0 and one line width. All active nodes are one class. The error: whether no
-    /// first line was feasible.
+    /// tex.web §§ 829-860, 863-875
     fn run(&self, items: &[Kp], threshold: i64, last_pass: bool) -> Result<(Vec<Broken>, u8), bool> {
         let n = items.len();
         let mut pre = vec![[0i64; 6]; n + 1];
@@ -986,7 +906,6 @@ impl Pass {
             pre[i + 1] = pre[i];
             add(&mut pre[i + 1], *k);
         }
-        // Break positions: (item, previous passive, pre-break box).
         let mut passive: Vec<(usize, Option<usize>, Option<Dims>)> = Vec::new();
         let mut active =
             vec![Active { start: self.start, post: None, fit: self.fit0, hyphenated: false, total: 0, passive: None }];
@@ -1002,7 +921,7 @@ impl Pass {
                     (0, false, None)
                 }
                 Some(Kp::Penalty(p)) if *p < INF_PENALTY => ((*p).max(EJECT_PENALTY), false, None),
-                // § 869: `try_break` at a discretionary's penalty, none at 10000 or more (§ 831).
+                // tex.web § 869, tex.web § 831
                 Some(Kp::Disc(b, ..)) => match if b.is_some() { hyph } else { ex } {
                     p if p >= INF_PENALTY => continue,
                     p => (p.max(EJECT_PENALTY), true, *b),
@@ -1048,7 +967,7 @@ impl Pass {
                 };
                 let mut artificial = false;
                 let stays = if b > INF_BAD || pi == EJECT_PENALTY {
-                    // § 854.
+                    // tex.web § 854
                     if last_pass && minimum == AWFUL && ri + 1 == count && kept.is_empty() {
                         artificial = true;
                     } else if b > threshold {
@@ -1061,7 +980,7 @@ impl Pass {
                 } else {
                     true
                 };
-                // § 859.
+                // tex.web § 859
                 let mut d = 0;
                 if !artificial {
                     d = line_pen + b;
@@ -1090,11 +1009,11 @@ impl Pass {
                 }
             }
             active = kept;
-            // § 836.
+            // tex.web § 836
             if minimum < AWFUL {
                 let limit = if adj.abs() >= AWFUL - minimum { AWFUL - 1 } else { minimum + adj.abs() };
                 let next = after_break(items, e);
-                // § 840: nothing is discarded after a post-break text.
+                // tex.web § 840
                 let post = match items.get(e) {
                     Some(&Kp::Disc(_, _, p)) => p,
                     _ => None,
@@ -1116,10 +1035,9 @@ impl Pass {
                 return Err(passive.is_empty());
             }
             if e == n {
-                // § 874: the fewest demerits, first on ties, among nodes made at the end.
+                // tex.web § 874
                 let ends = || active.iter().filter(|r| r.passive.is_some_and(|q| passive[q].0 == n));
-                // A forced break mid-paragraph keeps a node per fitness class (§ 836). With
-                // `\adjdemerits` the lines after it choose among them, which this segment cannot know.
+                // tex.web § 836
                 if !self.end_hyphenated && adj != 0 && ends().any(|r| ends().any(|o| o.fit != r.fit)) {
                     return Err(false);
                 }
@@ -1150,7 +1068,7 @@ impl Pass {
                                 (h, d) = (h.max(*kh), d.max(*kd));
                             }
                         }
-                        // § 889 `hpack`: natural width past its finite shrink (§ 664).
+                        // tex.web § 889, tex.web § 664
                         let mut s = pre[to];
                         for ((x, y), b) in s.iter_mut().zip(pre[from.min(to)]).zip(self.bg) {
                             *x += b - y;
@@ -1185,7 +1103,6 @@ impl Pass {
 }
 
 impl Machine<'_> {
-    /// `item` goes onto the current paragraph's recorded list. `None` stops following it.
     pub(crate) fn record_item(&mut self, item: Option<Kp>) {
         let Some(mut n) = *self.natural else { return };
         match item {
@@ -1195,12 +1112,10 @@ impl Machine<'_> {
         *self.natural = Some(n);
     }
 
-    /// Arena list `id` as a list of its own, with its marks' texts.
     pub(crate) fn vlist_of(&self, id: u32) -> VList {
         self.vlist(self.kp_list(id))
     }
 
-    /// `items` of the arena as a list of its own.
     pub(crate) fn vlist(&self, items: Vec<Kp>) -> VList {
         let mut texts = Vec::new();
         let items = items.into_iter().map(|k| match k {
@@ -1214,7 +1129,6 @@ impl Machine<'_> {
         (items.collect(), texts.into())
     }
 
-    /// The list in engine slot `key`. Empty before any.
     pub(crate) fn list_slot(&mut self, key: &str) -> Option<VList> {
         let sym = self.engine_sym(key);
         match self.env.get(sym) {
@@ -1228,11 +1142,7 @@ impl Machine<'_> {
     }
 }
 
-/// Where each line of `b` ends in the text. `items` is the list given to the breaker, `chars` the
-/// characters set when each item was pushed, `base` those before the segment, `now` at its end.
-/// Glue, character-less boxes, explicit kerns, penalties, whatsits and marks fix the count; a
-/// character box's count is its letters after the last such item (§ 1034). `None` where the counts
-/// do not rise along the lines (a list copied from a box, `\unhbox`).
+/// tex.web § 1034
 pub(crate) fn line_ends(items: &[Kp], chars: &[u32], b: &Breaking, base: u32, now: u32) -> Option<Vec<(u32, LineEnd)>> {
     use LineEnd as L;
     let fixed = |k: &Kp| {
@@ -1247,13 +1157,12 @@ pub(crate) fn line_ends(items: &[Kp], chars: &[u32], b: &Breaking, base: u32, no
                 | Kp::Mark(..)
         )
     };
-    // The count after each item of a list. Its fixed items, in order, have counts `anchors`.
     let after = |list: &[Kp], anchors: &mut dyn Iterator<Item = u32>| -> Option<Vec<u32>> {
         let mut pos = base;
         let mut out = vec![base];
         for k in list {
             match *k {
-                // `\parfillskip` and its penalty (§ 816) come after the given list.
+                // tex.web § 816
                 _ if fixed(k) => pos = anchors.next().unwrap_or(now),
                 Kp::Box { chr: Some((_, c)), lig, .. } => pos += letters(c, lig)?.len() as u32,
                 _ => {}
@@ -1271,7 +1180,6 @@ pub(crate) fn line_ends(items: &[Kp], chars: &[u32], b: &Breaking, base: u32, no
             None => (now, L::Line),
             Some(Kp::Disc(..)) => match b.points.iter().find(|p| p.0 == line.at) {
                 Some(&(_, s, j)) => (given[s] + j as u32, L::Hyphen),
-                // After an explicit hyphen: a character of the text.
                 None => (broken[line.at], L::Line),
             },
             Some(_) => (broken[line.at + 1], L::Line),

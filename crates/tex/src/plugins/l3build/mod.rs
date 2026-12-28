@@ -11,45 +11,30 @@ use crate::project::config::Engine;
 
 pub const FILE: &str = "build.lua";
 
-/// A variable of the configuration: l3build's are strings or lists of them.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum Var {
     Str(String),
     List(Vec<String>),
 }
 
-/// What a `build.lua` configures, and how satex learned it.
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct L3build {
     pub path: PathBuf,
     pub root: PathBuf,
-    /// `run`, `run, then read` when the run stopped early, or `read`.
     #[serde(with = "crate::fixed::leaked")]
     pub how: crate::fixed::Str,
     pub vars: BTreeMap<String, Var>,
-    /// Why the run stopped, when it did.
     pub error: Option<String>,
-    /// The test file patterns and whether tests are analyzed (`l3build:` in `satex.yaml`).
     pub tests: Vec<String>,
     pub checks: bool,
 }
 
-/// The variables a run reports (l3build manual, "Variables"): which module,
-/// where its files are, which engines check and typeset it.
 const REPORTED: [&str; 7] =
     ["module", "sourcefiledir", "supportdir", "testfiledir", "checkengines", "stdengine", "typesetexe"];
 
-/// Runs `build.lua` in a table whose unknown globals are a stub that absorbs every index, call and
-/// concatenation, so configuration written against l3build's functions (`options`, `uploadconfig`,
-/// `target_list`) still assigns its variables. Then `l3build-variables.lua` fills in the rest, as
-/// `l3build.lua` does after `dofile("build.lua")`. Returns why the file stopped, and every string or
-/// list-of-strings global with whether `build.lua` set it.
 const EVALUATOR: &str = include_str!("evaluate.lua");
 
 impl L3build {
-    /// The configuration of the bundle `dir` belongs to: the `build.lua` in it or the nearest
-    /// directory above, within the repository. l3build runs from the bundle's main directory while
-    /// its tests and documentation sit below it.
     pub fn read(dir: &Path, settings: &crate::project::config::L3buildConfig) -> Option<L3build> {
         let settings = settings.clone();
         if !settings.enabled {
@@ -85,7 +70,6 @@ impl L3build {
             Some((vars, error)) => {
                 config.how = if error.is_some() { "run, then read" } else { "run" };
                 config.vars = vars.iter().map(|(k, (v, _))| (k.clone(), v.clone())).collect();
-                // What the run did not reach is read from the file itself.
                 if let Some(error) = &error {
                     crate::project::config::warn(format!(
                         "satex: {}: {error}: only what it assigns before is used",
@@ -109,7 +93,6 @@ impl L3build {
                 config.vars.extend(written);
             }
         }
-        // `l3build --config` files, then the settings that override the bundle's.
         for file in &settings.config {
             if let Some(Ok(text)) = inside(root, file).map(|f| crate::util::read_to_string(&f)) {
                 let read = assignments(&text, &config.vars);
@@ -140,16 +123,12 @@ impl L3build {
         }
     }
 
-    /// A directory variable, relative to where `build.lua` is.
     pub fn dir(&self, key: &str) -> PathBuf {
         let value = self.string(key).unwrap_or(".");
         let joined = self.root.join(value);
         normalize(&joined)
     }
 
-    /// Where the files under development are: the source and support directories, and every
-    /// directory a `sourcefiles` pattern reaches into (l3build copies them flat into one directory
-    /// before it runs TeX).
     pub fn search_paths(&self) -> Vec<PathBuf> {
         let source = self.dir("sourcefiledir");
         let mut out = vec![source.clone()];
@@ -169,7 +148,6 @@ impl L3build {
         out
     }
 
-    /// The files a pattern list selects inside a directory variable.
     pub fn files(&self, dir: &str, patterns: &str) -> Vec<PathBuf> {
         self.select(dir, &self.list(patterns))
     }
@@ -186,13 +164,10 @@ impl L3build {
         out
     }
 
-    /// The batch files unpacking runs (`unpackfiles`): a load of a file one writes reads what it writes.
     pub fn batches(&self) -> Vec<PathBuf> {
         self.files("sourcefiledir", "unpackfiles")
     }
 
-    /// The documents l3build typesets: `typesetfiles`, looked for in the
-    /// documentation and source directories.
     pub fn documents(&self) -> Vec<PathBuf> {
         let mut out = self.files("docfiledir", "typesetfiles");
         for path in self.files("sourcefiledir", "typesetfiles") {
@@ -203,24 +178,18 @@ impl L3build {
         out
     }
 
-    /// The files it installs: what the package is to its users.
     pub fn library(&self) -> Vec<PathBuf> {
         self.files("sourcefiledir", "installfiles")
     }
 
-    /// The regression tests: the files `l3build.tests` selects in `testfiledir`
-    /// (l3build manual, "Regression testing").
     pub fn tests(&self) -> Vec<PathBuf> {
         self.select("testfiledir", &self.tests)
     }
 
-    /// The engines `l3build check` runs every test with.
     pub fn check_engines(&self) -> Vec<Engine> {
         self.list("checkengines").iter().filter_map(|name| Engine::from_program(name)).collect()
     }
 
-    /// The engine a file is run with: `typesetexe` for a document l3build
-    /// typesets, `stdengine` for a test or anything else it checks.
     pub fn engine_for(&self, file: Option<&Path>) -> Option<Engine> {
         let file = file.map(normalize);
         let typeset = file.as_ref().is_some_and(|file| self.documents().contains(file));
@@ -233,7 +202,6 @@ impl L3build {
         Engine::from_program(program.split_whitespace().next()?)
     }
 
-    /// The settings shown for the build file.
     pub fn settings(&self) -> Vec<(String, String)> {
         let mut out = vec![("evaluated".to_string(), self.how.to_string())];
         for key in REPORTED {
@@ -262,8 +230,6 @@ fn normalize(path: &Path) -> PathBuf {
     out
 }
 
-/// l3build's own defaults, where the installation keeps them.  The locator
-/// comes from the provider, since MiKTeX's is `miktex-kpsewhich`.
 fn defaults_file() -> Option<PathBuf> {
     let locator = super::Provider::kpsewhich_of(None)?;
     let output = std::process::Command::new(locator).arg("l3build-variables.lua").output().ok()?;
@@ -273,7 +239,6 @@ fn defaults_file() -> Option<PathBuf> {
 
 type Evaluated = (BTreeMap<String, (Var, bool)>, Option<String>);
 
-/// Whether `a` has the owner `dir` has.
 fn owned_alike(dir: &Path, a: &Path) -> bool {
     #[cfg(unix)]
     {
@@ -288,18 +253,14 @@ fn owned_alike(dir: &Path, a: &Path) -> bool {
     }
 }
 
-/// The file `name` of the bundle at `root`, links followed: `None` outside it.
 fn inside(root: &Path, name: &str) -> Option<PathBuf> {
     let path = std::fs::canonicalize(root.join(name)).ok()?;
     path.starts_with(std::fs::canonicalize(root).ok()?).then_some(path)
 }
 
-/// What `build`, whose text is `source`, sets when run for at most `seconds` (0: no limit). `None` when it did
-/// not run to its end: a file stopped once is not run again by this process until it changes.
 fn evaluate(root: &Path, build: &str, source: &str, defaults: Option<&Path>, seconds: u32) -> Option<Evaluated> {
     type Stopped = std::collections::HashSet<(PathBuf, Option<std::time::SystemTime>)>;
     static STOPPED: std::sync::Mutex<Option<Stopped>> = std::sync::Mutex::new(None);
-    // the script reads what it wants, unlogged
     crate::util::seen::note(crate::util::seen::OPEN);
     let path = root.join(build);
     let state = (path.clone(), std::fs::metadata(&path).and_then(|m| m.modified()).ok());
@@ -408,15 +369,10 @@ fn run_in(
     Ok((vars, error))
 }
 
-/// The assignments that need no Lua to read: `x = "…"`, `x = {"a", "b"}`,
-/// `x = x or …`, `..` between strings and variables already known, and
-/// `table.unpack(t)` inside a table.  Anything else leaves the variable out.
 pub fn assignments(text: &str, known: &BTreeMap<String, Var>) -> BTreeMap<String, Var> {
     let mut vars: BTreeMap<String, Var> = BTreeMap::new();
     let tokens = super::lua::lex(text);
     let mut at = 0;
-    // Only statements at the top level of the chunk: what a function body
-    // or a conditional assigns depends on how the file is run.
     let mut depth = 0usize;
     while at < tokens.len() {
         match tokens[at].as_str() {
@@ -520,7 +476,6 @@ fn term(tokens: &[String], at: &mut usize, lookup: &dyn Fn(&str) -> Option<Var>)
         return known.then_some(Var::List(items));
     }
     if token.chars().next().is_some_and(|c| c.is_alphabetic() || c == '_') {
-        // A call or a field is something only running the file decides.
         if tokens.get(*at).is_some_and(|t| matches!(t.as_str(), "(" | "." | ":" | "[")) {
             return None;
         }
@@ -569,7 +524,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A `build.lua` read for its assignments holds any Lua, ended or not.
     #[test]
     fn no_build_lua_is_too_broken() {
         const OWN: [&str; 15] =

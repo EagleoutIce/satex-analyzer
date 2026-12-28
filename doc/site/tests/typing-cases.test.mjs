@@ -1,17 +1,8 @@
-// Type mode (pdfedit.ts `key`): the examples fuzz and the spots that broke. Moved from views.test.mjs; the runner is tests/run.mjs.
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, load } from './harness.mjs';
 
-/** The site's directory: the fixtures' URLs are relative to it. */
 const SITE = new URL('../', import.meta.url);
-// Type mode keeps the source's structure: a property test over the site's examples and synthetic documents. From
-// thousands of carets where a page word can put one (plain text or math), random keys (letters, space, Backspace,
-// Delete, Enter, `{`, `}`, `$`, `\`, `_`, `^`, `%`, `&`) go through E.key, the one function the playground uses;
-// after each edit an independent reader checks: braces balanced, no group closed by typing, every command name,
-// environment, comment and math pair as before (commands typed since the caret was put may change), no new paragraph
-// inside a group, no new script outside math, no new `&` but by Enter. Pins `\section{… an }` left by typing into a
-// section title (a paragraph break inside the argument), a `$` inside `\(…\)`, `\` before a word renaming it.
 test("Type mode keeps the source's structure", async () => {
   const E = self.satexPdfEdit;
   const dir = new URL('./examples/', SITE);
@@ -45,7 +36,6 @@ raw { text % here
 \greet{World} % a comment
 \end{document}
 `);
-  // the independent reader: braces, commands, environments, comments, math, blank lines in groups, scripts, tabs
   const verbs = (t) => E.verbatim(t);
   const read = (t, mark = Infinity, end = t.length) => {
     const r = { depth: 0, low: 0, after: Infinity, cs: [], env: [], com: [], math: '', bad: 0, parIn: 0, script: 0, amp: 0, opens: [] };
@@ -77,7 +67,6 @@ raw { text % here
     if (r.math) r.bad++;
     return r;
   };
-  // a page word's caret: in or at the edge of a letter run not after a backslash, where Type mode puts one
   let seed = 0x5a7e;
   const rand = (n) => { seed = (seed * 1103515245 + 12345) >>> 0; return (seed >>> 8) % n; };
   const KEYS = [...'abcdefghijklmnopqrstuvwxyz', ' ', ' ', 'Backspace', 'Backspace', 'Delete', 'Ctrl+Backspace', 'Ctrl+Delete', 'Enter', 'Shift+Enter', '{', '}', '$', '\\', '\\', '_', '^', '%', '&'];
@@ -98,7 +87,6 @@ raw { text % here
         f = E.grow(f, a, b, body.length);
         at = a + step;
         edits++;
-        // (an empty call erased whole, the one command a key may take: nothing but it goes, and the run ends there)
         if (/Backspace|Delete/.test(k) && /^\\[A-Za-z@]+\*?(?:\[[^[\]{}]*\])?(?:\{\})+$/.test(was.slice(a, b))) {
           const r0 = read(was), r1 = read(t);
           if (r1.depth === r0.depth && r1.env.join() === r0.env.join() && r1.com.join() === r0.com.join() && r1.cs.length === r0.cs.length - 1) break;
@@ -114,7 +102,6 @@ raw { text % here
         if (r.parIn > base.parIn) why.push('paragraph in a group');
         if (r.script > base.script) why.push('script outside math');
         if (r.amp > read(was).amp && k !== 'Enter') why.push('alignment tab');
-        // what was typed closes no group it did not open
         if (body && read(t, a, a + body.length).after < read(was, Infinity, a).depth) why.push('typed text left its group');
         if (why.length) { fails.push({ why, k, at: a, before: was.slice(Math.max(0, a - 30), b + 30), after: t.slice(Math.max(0, a - 30), a + body.length + 30) }); t = was; at = Math.min(at, t.length); break; }
       }
@@ -123,9 +110,6 @@ raw { text % here
   assert.ok(edits > 2000, `the fuzz made ${edits} edits`);
   assert.deepEqual(fails.slice(0, 3), [], `${fails.length} Type-mode edits broke the source's structure`);
 });
-// Type mode's rules at the spots that broke: Enter in a section title (the bug: `\section{… an }` and a paragraph
-// break inside the argument, a runaway), `\` before a word (it renamed it `\Background`), `$` inside `\(…\)`, Backspace
-// at a group's edge, a comment's line end.
 test("Type mode's rules at the spots that broke", async () => {
   const E = self.satexPdfEdit;
   const t = '\\section{Background}\\label{sec:b}\nText % note\nmore \\(x\\) end.';
@@ -134,7 +118,6 @@ test("Type mode's rules at the spots that broke", async () => {
   assert.deepEqual(E.key(t, at('ground'), 'Shift+Enter'), [at('ground'), at('ground'), '\n', 1], 'Shift+Enter: a line break, a space');
   assert.deepEqual(E.key(t, at('Back'), '\\'), [at('Back'), at('Back'), '\\ ', 1], '`\\` keeps off the word after it');
   assert.equal(typeof E.key(t, at('Back'), 'Backspace'), 'string', "Backspace at a group's start keeps the brace");
-  // Ctrl+Backspace takes the word before the caret and the blanks after it, never a command's name; pins one character taken
   assert.deepEqual(E.key('one teh  x', 8, 'Ctrl+Backspace'), [4, 8, '', 0], 'Ctrl+Backspace: a word and its blanks');
   assert.deepEqual(E.key('one teh', 0, 'Ctrl+Delete'), [0, 3, '', 0], 'Ctrl+Delete: the word after');
   assert.deepEqual(E.key('a \\emph', 7, 'Ctrl+Backspace'), E.key('a \\emph', 7, 'Backspace'), 'a name: as Backspace');
@@ -144,29 +127,19 @@ test("Type mode's rules at the spots that broke", async () => {
   assert.deepEqual(E.key(t, at('x\\)'), '$'), [at('x\\)'), at('x\\)'), '', 3], '`$` elsewhere in it leaves the formula');
   assert.deepEqual(E.key(t, at('x\\)'), '%'), [at('x\\)'), at('x\\)'), '\\%', 2], '`%` in math is escaped');
   assert.equal(typeof E.key(t, at('sec:b', 2), 'a'), 'string', 'a label is a key');
-  // keys in a row, each on the text the one before left (the playground's order): Backspace right after a formula's
-  // `\)` takes its last character, and a formula of one character whole; Delete before `\(` the same from the front.
-  // Pins Backspace taking the `\)` alone (refused by the gate, so it did nothing) and a lone delimiter left behind.
   const typeKeys = (text, at, keys) => { let f = null; for (const k of keys) { const e = E.key(text, at, k, { fresh: f }); if (typeof e === 'string') continue; const [a, b, body, step] = e; text = text.slice(0, a) + body + text.slice(b); f = E.grow(f, a, b, body.length); at = a + step; } return [text, at]; };
-  // (Enter at the heading's end starts a paragraph after it; the keys after go there)
   const keyed = typeKeys(t, at('}'), [...' new', 'Enter', '}', '{', '$', 'x', '$', 'Backspace'])[0].split('\n');
   assert.deepEqual([keyed[0], keyed[1], keyed[2]], ['\\section{Background new}\\label{sec:b}', '', '\\}\\{']);
   const xy = 'a \\(xy\\) b', close = xy.indexOf('\\)') + 2, open = xy.indexOf('\\(');
   assert.equal(typeKeys(xy, close, ['Backspace'])[0], 'a \\(x\\) b', 'Backspace after `\\)`: the last character inside');
   assert.equal(typeKeys(xy, close, ['Backspace', 'Backspace'])[0], 'a  b', 'then the formula of one character whole');
   assert.equal(typeKeys(xy, open, ['Delete'])[0], 'a \\(y\\) b', 'Delete before `\\(`: the first character inside');
-  // `\` then `[` (or `(`) outside math opens a formula with its closer, the caret inside: the keys of a display typed
-  // by hand. Pins the `[` refused as a lone `\[` (the source kept `so \y=2`, the formula lost).
   const para = 'Some text so\n\nMore.', end = para.indexOf('\n');
   assert.deepEqual(typeKeys(para, end, [...' \\[y=2']), ['Some text so \\[y=2\\]\n\nMore.', end + 6], 'a display formula typed: \\[y=2\\], the caret before \\]');
   assert.equal(typeKeys(para, end, [...' \\(a'])[0], 'Some text so \\(a\\)\n\nMore.', 'inline the same');
-  // an environment typed by hand: its name goes into a fresh \\begin{…}, Enter writes the \\end{name} with it and puts
-  // the caret on the line between. Pins the `{` refused (`\\beginitemize\\}`) and a lone \\begin left behind.
   const envd = typeKeys('Some text.\n\nMore.', 10, ['Enter', ...'\\begin{itemize}', 'Enter']);
   assert.deepEqual(envd, ['Some text.\n\n\\begin{itemize}\n\n\\end{itemize}\n\nMore.', 28], 'the pair, the caret inside');
   assert.equal(typeof E.key('a \\begin{x} b \\end{x}', 9, 'y'), 'string', 'a name not being typed stays a name');
-  // a reference typed by hand: its key goes into the fresh \\ref{…} (and a citation's list into \\cite{…}); a key
-  // not typed since the caret was put stays a key. Pins the key refused (`\\ref{}`, preview wish 4, 2026-11-21).
   assert.equal(typeKeys('See it.', 3, [...' \\ref{sec:a}'])[0], 'See \\ref{sec:a} it.', 'a fresh key takes its name');
   assert.equal(typeKeys('See it.', 3, [...' \\cite{a, b}'])[0], 'See \\cite{a, b} it.', 'a citation list');
   assert.equal(typeof E.key('a \\ref{x} b', 8, 'y'), 'string', 'a key not being typed stays a key');
@@ -174,15 +147,12 @@ test("Type mode's rules at the spots that broke", async () => {
   assert.equal(typeKeys(t, at('}'), [...'$x', 'Backspace'])[0].split('\n')[0], '\\section{Background}\\label{sec:b}', 'the last character of a formula takes it');
   assert.equal(typeKeys('a pipeline. b', 'a pipeline'.length, [...'\\emph{q}'])[0], 'a pipeline\\emph{q}. b', '`\\` before `.`: its space goes once `{` ends the name');
   assert.equal(typeKeys('Some text', 4, [...'\\zz{a}'])[0], 'Some\\zz{a} text', '`\\` before a space: its own space, the text\'s kept. Pins `\\zz` refused as renaming `\\ `');
-  // a contents entry is written where its short title is, else its title; a starred section, a float-less caption none
   const texts = { 'a.tex': '\\section[Short]{Long}\\input{b}\\section*{No}\\caption{Lone}', 'b.tex': '\\begin{figure}\\caption[F]{Fig}\\end{figure}\\subsection{Sub}\n\\verb|\\section{v}|' };
   const got = (k) => E.entries(texts, 'a.tex', k).map(([f, a, b]) => `${f}:${texts[f].slice(a, b)}`);
   assert.deepEqual(got('toc'), ['a.tex:Short', 'b.tex:Sub']);
   assert.deepEqual(got('lof'), ['b.tex:F']);
   assert.deepEqual(got('lot'), []);
   assert.equal(E.key(texts['a.tex'], 'section[Sh'.length + 1, 'x')[2], 'x', 'a short title takes typing');
-  // typing into a contents entry whose heading has no short title writes one: the title copied into `[…]`, the
-  // caret at the clicked character of the copy. Pins the heading's own title staying as it was.
   const ed = (t, e) => t.slice(0, e[0]) + e[2] + t.slice(e[1]);
   const sub = 'x\\subsection{Pictures}\\label{p}', head = sub.indexOf('\\sub'), st = E.shortTitle(sub, head, 3);
   assert.equal(ed(sub, st), 'x\\subsection[Pictures]{Pictures}\\label{p}');
@@ -191,7 +161,6 @@ test("Type mode's rules at the spots that broke", async () => {
   assert.equal(ed('\\caption{A [b] c}', E.shortTitle('\\caption{A [b] c}', 0, 0)), '\\caption[{A [b] c}]{A [b] c}', 'a `]` in the title: the copy in braces');
   assert.equal(ed('\\section[Short]{Long}', E.bothTitles('\\section[Short]{Long}', 0)), '\\section{Short}', 'the heading takes the short title');
   assert.equal(ed('\\caption[{A [b]}] {L}', E.bothTitles('\\caption[{A [b]}] {L}', 0)), '\\caption{A [b]}', "the copy's braces go");
-  // generated text renamed: a line before \begin{document}, or the line written before; under babel in \captions<lang>
   const pre = '\\documentclass{article}\n\\begin{document}\nx\n\\end{document}';
   const r1 = E.renamed(pre, '\\contentsname', 'Inhalt');
   assert.equal(ed(pre, r1).split('\n')[1], '\\renewcommand{\\contentsname}{Inhalt}');
@@ -204,7 +173,6 @@ test("Type mode's rules at the spots that broke", async () => {
   assert.equal(ed(bab, r3).split('\n')[3], '\\addto\\captionsngerman{\\renewcommand{\\figurename}{Abb.}}', 'babel: in \\captions<lang>, the plain line is not the one in force');
   assert.equal(ed(ed(bab, r3), E.renamed(ed(bab, r3), '\\figurename', 'Abbildung', 'ngerman')).split('\n')[3], '\\addto\\captionsngerman{\\renewcommand{\\figurename}{Abbildung}}', 'babel: the captions line rewritten');
   assert.equal(E.renamed('no document', '\\contentsname', 'x'), null);
-  // dot leaders: the kernel's \@dotsep in the list's own file, tocloft's per entry kind; one line a setting
   const l1 = E.leaders(pre, 'lof', 'none', false);
   assert.equal(ed(pre, l1).split('\n')[2], '\\makeatletter\\addtocontents{lof}{\\protect\\renewcommand\\protect\\@dotsep{10000}}\\makeatother', 'after \\begin{document}: \\addtocontents writes the .aux');
   assert.equal(ed(ed(pre, l1), E.leaders(ed(pre, l1), 'lof', '8', false)).split('\n').filter((l) => /dotsep/.test(l)).join('|'), '\\makeatletter\\addtocontents{lof}{\\protect\\renewcommand\\protect\\@dotsep{8}}\\makeatother', 'the spacing rewrites the line');
@@ -213,8 +181,6 @@ test("Type mode's rules at the spots that broke", async () => {
   assert.equal(E.leaders(pre, 'lof', 'wide', false), null);
 });
 
-// Intuition: a footer cell typed in the PDF is the argument of the last call setting it on odd pages; Backspace next to
-// the page number takes its command whole, never one letter of `\thepage`. Pins typing after the number renaming it.
 test('footer cells: the call typed into, the page number taken whole', () => {
   const E = self.satexPdfEdit;
   const t = '\\usepackage{fancyhdr}\n\\fancyhf{}\n\\fancyfoot[LE,RO]{x}\n\\fancyfoot[C]{\\thepage}\n%\\cfoot{no}\n\\rfoot{r}\n';
@@ -232,9 +198,6 @@ test('footer cells: the call typed into, the page number taken whole', () => {
   assert.equal(E.footShown('\\thepage\\ x', '3'), '3 x');
 });
 
-// Intuition: a click on empty page space is a place in the source: past a line's end that paragraph's end, between
-// paragraphs a new one after the one above (a heading's line, a float's \end), between two lines of one paragraph its
-// nearest line. Pins Type mode answering "No text here" for every click off the words.
 test('blankPlace: empty page space mapped to the source', () => {
   const E = self.satexPdfEdit;
   const t = ['\\begin{document}', '\\section{Intro}', 'First para line one', 'line two.', '', 'Second para.', '\\begin{figure}', '\\caption{Cap}', '\\end{figure}', 'Third.', '\\end{document}'].join('\n');
@@ -258,14 +221,9 @@ test('blankPlace: empty page space mapped to the source', () => {
   // SyncTeX's line of a paragraph is often the blank line ending it, or \end{document}: the paragraph before
   assert.equal(E.blankPlace(t, rows.map((r) => r.line === 6 ? { ...r, line: 5 } : r.line === 10 ? { ...r, line: 11 } : r), 100, 300).at, off('Third.') + 6);
   assert.equal(E.blankPlace(t, [row(5, 130, 87), row(6, 160, 87)], 100, 150).at, off('line two.') + 9, 'the blank line after the first paragraph names it');
-  // written where shown: the text with the body in place keeps the paragraphs apart by blank lines
   const w = t.slice(0, b.at) + b.body + 'New' + t.slice(b.at);
   assert.ok(w.includes('line two.\n\nNew\n\nSecond'));
 });
-// Intuition: Enter in the page is a new paragraph as TeX sets one (a blank line in the source). At the end of a command's
-// argument (`\textbf{world|}`) the paragraph starts after the command, never inside its argument (refused there: the
-// key did nothing and the next text went into the bold); on an item's last line of a list the next `\item`; in math a
-// line of source only. Pins user report 2026-11-21 13:15 (Enter "does a newline in the code editor").
 test('Enter: a paragraph where TeX takes one', () => {
   const E = self.satexPdfEdit, ed = (t, e) => t.slice(0, e[0]) + e[2] + t.slice(e[1]);
   const bold = 'a \\textbf{world}\n';
@@ -279,10 +237,6 @@ test('Enter: a paragraph where TeX takes one', () => {
   assert.equal(typeof E.key('a \\textbf{wor ld}', 9, 'Enter'), 'string', 'inside an argument: refused');
 });
 
-// Intuition: a footnote is set at the page's foot but written inside its body paragraph. A click below the footnote's
-// text goes to the end of the note (its last row's end), never to a new body paragraph after the `\footnote{…}`.
-// A click below the body text, above the note, still starts a new paragraph after the body's.
-// Pins "Generally" typed below "Foobar chicken!!" landing as a new body paragraph (user 2026-11-22 18:54).
 test('blankPlace: below a footnote, the note\'s end', () => {
   const E = self.satexPdfEdit;
   const t = ['\\begin{document}', 'There is merit to this, you know?!', '\\footnote{Foobar chicken!!}', '', '\\end{document}'].join('\n');
@@ -297,9 +251,6 @@ test('blankPlace: below a footnote, the note\'s end', () => {
   assert.equal(E.blankPlace(u, [body, { ...note, words: [...note.words, word('and', 170, 698)] }, two], 150, 703).kind, 'end', 'between two rows of a note: the upper row\'s end');
 });
 
-// Intuition: a footnote is set apart from the paragraph it is written in, so the Type caret's paragraph inside one is
-// the note's text, and its page rows are those that spell that text (the mark aside). Pins the echo of text typed in
-// a footnote drawn on the body row, then the caret jumping to the foot when the build landed (e2e footnote).
 test('notes: the note around the caret and its rows', () => {
   const E = self.satexPdfEdit, t = 'Body here.\\footnote{A footnote text goes here.} More.';
   const arg = [t.indexOf('A footnote'), t.indexOf('.}') + 1];

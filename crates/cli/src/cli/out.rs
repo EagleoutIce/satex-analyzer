@@ -1,12 +1,8 @@
-//! Standard output: one writer that remembers the first error, so that a command whose output was
-//! lost fails ([`written`]) while each place that writes goes on as if it had been written.
-
 use std::io::{self, Write};
 use std::sync::Mutex;
 
 static FAILED: Mutex<Option<io::Error>> = Mutex::new(None);
 
-/// Remembers an error of standard output for [`written`].
 pub fn failed(error: &io::Error) {
     let mut first = crate::util::lock(&FAILED);
     first.get_or_insert_with(|| match error.raw_os_error() {
@@ -15,13 +11,10 @@ pub fn failed(error: &io::Error) {
     });
 }
 
-/// Standard output, colored as the terminal and `--color` say.
-///
-/// On a terminal, what `write!` formats goes through [`super::render::terminal_safe`]: a document's text and file names
-/// reach it from every command. Control codes satex means are written as bytes.
+/// On a terminal, `write!` output goes through [`super::render::terminal_safe`], as documents' text reaches it. Control codes
+/// satex means are written as bytes.
 pub struct Out(anstream::AutoStream<io::StdoutLock<'static>>, bool);
 
-/// Standard output for a command: what every `write!` of its text goes to.
 pub fn stdout() -> Out {
     Out(anstream::stdout().lock(), io::IsTerminal::is_terminal(&io::stdout()))
 }
@@ -47,7 +40,7 @@ impl Write for Out {
     }
 }
 
-/// Whether all output so far arrived. A reader that went away (`| head`) has what it wanted.
+/// a reader that went away (`| head`) has what it wanted
 pub fn written() -> Result<(), String> {
     let _ = stdout().flush();
     match crate::util::lock(&FAILED).as_ref() {

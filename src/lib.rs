@@ -40,11 +40,9 @@ pub use satex_editor::lsp;
 pub use satex_reports::queries;
 pub use satex_rules::linter;
 
-/// The digest of the source this build is made of.
 pub const SOURCE_ID: &str = env!("SATEX_SOURCE_ID");
 
-/// Joins the crates that do not know each other: the lint rules, and with an editor its plugins and its look at whether
-/// a page is still fresh. `main` calls it first. Without it a library user gets no plugin rows, and a page is set anew.
+/// Without this call a library user gets no plugin rows, and every page is typeset anew.
 pub fn install() {
     linter::install();
     #[cfg(feature = "lsp")]

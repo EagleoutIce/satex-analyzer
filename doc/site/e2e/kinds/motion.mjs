@@ -1,12 +1,3 @@
-// What a person sees while the pages move under an edit (scenarios/motion.mjs): every animation frame judged by
-// kinds/frames.mjs, and at the end the scenario's own asserts.
-// Fields: `source` (the root's text, `example` its file), `word` (a page word
-// target, clicked at its end at once) or `at` (the editor's caret, after this text), `unread` (no wait for the
-// analysis before the click), `keys` typed one by one (`Enter` a key), `ms` between them, `edit`
-// (`[from, to]` then replaced in the editor while the page keeps its caret).
-// Asserts: `has` (regex on the root's text), `still` (the pages' scroll keeps its place), `keeps` (a page word the echo
-// never reaches), `row` (`[typed, word]`: the
-// echo's text `typed` shows in some frame, always below the page word `word`), `never` (a regex no echo's text ever shows).
 import { sleep } from '../lib.mjs';
 import { load, settled } from '../engine.mjs';
 import { PROBE, judgeFrames } from './frames.mjs';
@@ -33,7 +24,6 @@ export async function motion(p, sc) {
   await p.eval(PROBE);
   await p.eval(SAMPLER);
   await p.mouse(...(sc.word ? [b[2] - 0.5, (b[1] + b[3]) / 2] : b));
-  // the caret where the analysis has read the line; a stale text's keys go at once
   if (sc.word && !sc.unread) await d.until('caret', 20000);
   for (const k of sc.keys) for (const ch of k === 'Enter' ? [k] : [...k]) { await p.key(ch); await sleep(sc.ms ?? 90); }
   if (sc.edit) { await sleep(500); await d.act({ replace: sc.edit }); }

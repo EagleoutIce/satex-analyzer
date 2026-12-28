@@ -1,8 +1,3 @@
-// Opens one example in the page's own engine, as a first visit does, and keeps what the engine stored for the next
-// one: the site ships it (build.py `visits`), so a first visit starts as a second.
-//   node visit.mjs SITE MANIFEST.json EXAMPLE OUT   (SITE: a file: URL ending in `/`)
-// Writes OUT/view.json: the files (their bytes in OUT/files, one after another), the findings and typeset rows shown, and
-// the bundles its run read beside those its packages name.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
@@ -20,7 +15,6 @@ const notes = [], SatexEngine = loadModule('worker.js');
 const engine = SatexEngine(module.exports, () => {}, null, () => {}, (m) => {notes.push(m); if(m.method==='satex/log')for(const l of m.params)process.stderr.write(`${((performance.now()-T0)/1000).toFixed(1)} ${l}\n`)});
 await engine.init(site, manifest, { wasm: bytes(manifest.wasm), bundle: bytes(kernel.bundle) });
 
-// As playground.js opens it (`example`, `restart`, `flags`): the same folder, settings and texts are the same keys.
 const files = [example, ...manifest.projects[example] ?? []], texts = Object.fromEntries(files.map((n) => [n, manifest.texts[n]]));
 const dir = `/work/ex/${example.replace(/\.[^.]+$/, '')}`, uri = (n) => `file://${dir}/${n}`;
 const named = new Set(needed(manifest, kernel, Object.values(texts))), loaded = new Set();
@@ -52,8 +46,6 @@ await tell('satex/keep');
 const findings = {};
 for (const m of notes) if (m.method === 'textDocument/publishDiagnostics') findings[m.params.uri.replace(`file://${dir}/`, '')] = m.params.diagnostics;
 const made = engine.caches().filter((c) => !shipped.has(c.path));
-// The run's own, with the verdicts of the small runs its findings and rows asked for (`kept-`): a package's caches come
-// with its bundle, in the form every document reads.
 const own = made.filter((c) => /^\/cache\/(build|checkpoints|kept)-/.test(c.path));
 mkdirSync(out, { recursive: true });
 writeFileSync(`${out}/files`, Buffer.concat(own.map((c) => engine.read(c.path).data)));

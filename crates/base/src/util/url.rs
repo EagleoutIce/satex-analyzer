@@ -2,9 +2,6 @@
 
 use std::path::{Path, PathBuf};
 
-/// How a host writes paths: what kpathsea splits a path list on, whether
-/// `\` separates directories, and whether a leading `C:` roots a path.
-/// Named rather than `cfg!`-tested inline, so one test run covers both.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Syntax {
     pub list: char,
@@ -21,8 +18,6 @@ impl Syntax {
         c == '/' || (self.backslash && c == '\\')
     }
 
-    /// Whether `text` starts with a drive specification, which roots what
-    /// follows it and so must survive trimming and rooting.
     pub fn has_drive(self, text: &str) -> bool {
         let bytes = text.as_bytes();
         self.drives && bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
@@ -34,7 +29,6 @@ impl Syntax {
 pub const URL_PATH: &percent_encoding::AsciiSet =
     &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~').remove(b'/').remove(b':');
 
-/// `text` as one URL component or command-link argument: only the unreserved set stays.
 pub fn encode(text: &str) -> String {
     percent_encoding::utf8_percent_encode(text, COMPONENT).to_string()
 }
@@ -42,26 +36,18 @@ pub fn encode(text: &str) -> String {
 const COMPONENT: &percent_encoding::AsciiSet =
     &percent_encoding::NON_ALPHANUMERIC.remove(b'-').remove(b'_').remove(b'.').remove(b'~');
 
-/// `path` as a `file://` URL: slash-separated, percent-encoded, without the
-/// extended-length prefix `fs::canonicalize` gives on Windows. Should be
-/// absolute; a relative path is rooted as it stands.
 pub fn file_url(path: &Path) -> String {
     url_in(&path.to_string_lossy(), NATIVE)
 }
 
-/// The local path a `file://` URL names, or `None` for another scheme.
-/// Round-trips with [`file_url`].
 pub fn from_file_url(url: &str) -> Option<PathBuf> {
     path_in(url, NATIVE).map(PathBuf::from)
 }
 
-/// The path `text` names: a `file://` URL decoded ([`from_file_url`]), anything else as it stands.
 pub fn path_of(text: &str) -> PathBuf {
     from_file_url(text).unwrap_or_else(|| text.into())
 }
 
-/// A drive letter upper-cased: VS Code sends `file:///c%3A/…` for a file the
-/// run recorded as `C:\…`, and the two have to name the same path.
 fn upper_drive(rooted: &str, syntax: Syntax) -> String {
     let body = rooted.strip_prefix('/').unwrap_or(rooted);
     if !syntax.has_drive(body) || !matches!(body.as_bytes().get(2), None | Some(b'/')) {
@@ -74,7 +60,6 @@ fn url_in(text: &str, syntax: Syntax) -> String {
     let mut path: String = text.chars().map(|c| if syntax.is_separator(c) { '/' } else { c }).collect();
     let mut authority = String::new();
     if syntax.drives {
-        // `\\?\C:\x` and `\\?\UNC\host\share` are what `canonicalize` returns, not URL syntax.
         if let Some(rest) = path.strip_prefix("//?/UNC/") {
             path = format!("//{rest}");
         } else if let Some(rest) = path.strip_prefix("//?/") {
@@ -96,7 +81,6 @@ fn url_in(text: &str, syntax: Syntax) -> String {
 
 fn path_in(url: &str, syntax: Syntax) -> Option<String> {
     let rest = url.strip_prefix("file://")?;
-    // `file://C:/x`, a drive where the host belongs, is the path it means.
     let rooted;
     let rest = if syntax.has_drive(rest) {
         rooted = format!("/{rest}");
@@ -134,9 +118,7 @@ mod tests {
         assert_eq!(url_in(r"C:\foo bar.tex", WINDOWS), "file:///C:/foo%20bar.tex");
         assert_eq!(url_in("c:/foo.tex", WINDOWS), "file:///C:/foo.tex");
         assert_eq!(path_in("file:///C:/foo.tex", WINDOWS).unwrap(), r"C:\foo.tex");
-        // VS Code encodes the colon and lower-cases the drive.
         assert_eq!(path_in("file:///c%3A/foo.tex", WINDOWS).unwrap(), r"C:\foo.tex");
-        // A drive where the host belongs is the path it means, not a share.
         assert_eq!(path_in("file://C:/a b/foo.tex", WINDOWS).unwrap(), r"C:\a b\foo.tex");
         for path in [r"C:\foo.tex", r"C:\Program Files\tex\a.sty", r"\\host\share\a.tex"] {
             assert_eq!(path_in(&url_in(path, WINDOWS), WINDOWS).unwrap(), path, "{path}");
@@ -152,7 +134,6 @@ mod tests {
     #[test]
     fn a_unix_url_round_trips_and_leaves_backslashes_alone() {
         assert_eq!(url_in("/home/a b.tex", UNIX), "file:///home/a%20b.tex");
-        // A backslash is an ordinary character in a Unix file name.
         assert_eq!(url_in(r"/home/a\b.tex", UNIX), "file:///home/a%5Cb.tex");
         for path in ["/home/a.tex", "/home/a b.tex", r"/home/a\b.tex", "/home/ü.tex"] {
             assert_eq!(path_in(&url_in(path, UNIX), UNIX).unwrap(), path, "{path}");
@@ -169,7 +150,6 @@ mod tests {
 mod broken_input {
     use super::*;
 
-    /// A URL or path an editor sends is read, whatever is escaped or cut in it.
     #[test]
     fn no_url_is_too_broken() {
         const OWN: [&str; 12] = ["file://", "/", ":", "c:", "C%3A", "%2", "%FF", "//?/", "UNC/", "localhost", "?", "#"];
