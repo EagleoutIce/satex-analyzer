@@ -106,7 +106,11 @@ fn a_package_s_unused_definition_is_reported_only_when_private() {
 }
 
 fn unused_private(source: &str) -> Vec<String> {
-    let analysis = analyze_as(Profile::Package, source, "demo.sty");
+    unused_private_in(source, "demo.sty")
+}
+
+fn unused_private_in(source: &str, file: &str) -> Vec<String> {
+    let analysis = analyze_as(Profile::Package, source, file);
     let unused = |r: &&satex::queries::query::Record| r["code"] == "unused-definition" && r["origin"] == "document";
     let mut names: Vec<String> =
         satex::linter::lint(&analysis).iter().filter(unused).filter_map(|r| Some(r["name"].as_str()?.into())).collect();
@@ -301,6 +305,23 @@ fn a_package_command_the_check_cannot_call_is_said_unchecked() {
         .collect();
     assert!(said.iter().any(|m| m.contains("\\upto")), "{findings:?}");
     assert!(!said.iter().any(|m| m.contains("\\good")), "{said:?}");
+}
+
+/// An option that is off by default, and a name in a regex. A comment is no use, and neither is a longer name.
+#[test]
+fn a_private_macro_named_in_code_the_run_passed_by_is_used() {
+    let source = "\\newif\\ifmy@nb\n\\ExplSyntaxOn\n\\cs_new_protected:Npn \\__my_begin:n #1 { [#1] }\n\
+                  \\legacy_if:nT { my@nb } { \\NewDocumentCommand \\Cell { m } { \\__my_begin:n {#1} } }\n\
+                  \\tl_const:Nn \\c__my_yield_tl { x } % \\c__my_yield_tl\n\\tl_const:Nn \\c__my_yields_tl { x }\n\
+                  \\cs_new_protected:Npn \\MyPlain #1\n{ \\tl_set:Nn \\l_tmpa_tl {#1}\n\
+                  \\regex_replace_all:nnN { a } { \\u{c__my_yields_tl} } \\l_tmpa_tl }\n\\ExplSyntaxOff\n";
+    let dir = crate::support::tmp_root().join("satex-passed-by");
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("demo.sty");
+    std::fs::write(&file, source).unwrap();
+    let unused = unused_private_in(source, file.to_str().unwrap());
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(unused, ["\\c__my_yield_tl"]);
 }
 
 #[test]

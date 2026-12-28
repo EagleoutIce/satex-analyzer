@@ -741,6 +741,12 @@ fn unused_definition(report: &mut Report) {
     let reportable: crate::fixed::LookupSet<Sym> = candidates.iter().map(|(def, _)| def.name).collect();
     let own = || analysis.facts.defs.iter().filter(|def| index.own_definition(def));
     let named = NamedByText::of(analysis, &reportable, own());
+    // A run of a package takes one arm of its options: code it passed by, or a regex, may still name the macro.
+    let written = matches!(
+        analysis.settings.profile,
+        Some(crate::project::config::Profile::Package | crate::project::config::Profile::Class)
+    )
+    .then(|| super::correctness::Written::of(report));
     let data_files = crate::linter::shared::definition_files(analysis, &report.edits());
     let mut data: BTreeMap<crate::engine::tex::FileId, Vec<(&crate::analysis::facts::Definition, String)>> =
         BTreeMap::new();
@@ -750,7 +756,8 @@ fn unused_definition(report: &mut Report) {
         report.add_fix(def.span, name, format!("{name} is never used"), fix);
     };
     for (def, name) in candidates {
-        if named.has(analysis, def.name) {
+        if named.has(analysis, def.name) || written.as_ref().is_some_and(|w| w.times(name.trim_start_matches('\\')) > 1)
+        {
             continue;
         }
         if data_files.contains(&def.span.file) {
