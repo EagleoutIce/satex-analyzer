@@ -334,7 +334,7 @@ fn stores_joined_keep_what_each_answer_read() {
     if !installed() {
         return;
     }
-    let mut kept = crate::support::config();
+    let mut kept = crate::support::unchanging(crate::support::config());
     kept.cache.answers = true;
     let document = |defs: &str, body: &str| {
         format!("\\documentclass{{article}}\n{defs}\\begin{{document}}\n{body}\n\\end{{document}}\n")

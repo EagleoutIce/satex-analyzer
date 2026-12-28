@@ -74,6 +74,19 @@ pub fn installed() -> bool {
     satex::project::paths::which("kpsewhich").is_ok()
 }
 
+/// Reads the installation's own trees. TeX running beside a test writes to the user's, and satex then rightly drops
+/// what it kept, which a test of what an edit keeps must not see.
+pub fn unchanging(mut cfg: Config) -> Config {
+    let tree = |name: &str| {
+        let said = std::process::Command::new("kpsewhich").arg(format!("-var-value={name}")).output();
+        PathBuf::from(String::from_utf8(said.expect("kpsewhich runs").stdout).expect("a path").trim())
+    };
+    let trees = ["TEXMFLOCAL", "TEXMFSYSCONFIG", "TEXMFSYSVAR", "TEXMFDIST"].map(tree);
+    assert!(trees[3].is_dir(), "TEXMFDIST is `{}`", trees[3].display());
+    cfg.texmf.roots = trees.into();
+    cfg
+}
+
 pub fn installed_file_has(file: &str, text: &str) -> bool {
     let Ok(out) = std::process::Command::new("kpsewhich").arg(file).output() else { return false };
     let path = String::from_utf8_lossy(&out.stdout).trim().to_string();

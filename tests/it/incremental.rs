@@ -4269,9 +4269,11 @@ fn an_edited_package_probes_only_what_the_edit_reaches() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("edited.sty");
-    let mut cfg = crate::support::config();
+    let mut cfg = crate::support::unchanging(crate::support::config());
     cfg.apply_profile(satex::project::config::Profile::Package).unwrap();
     cfg.cache.document = false;
+    // A failure then prints which names had the answers asked anew.
+    cfg.verbose = 2;
     let errors = |a: &Analysis| {
         let of =
             |r: &satex::queries::query::Record| (r["code"] == "package-call-error").then(|| r["message"].to_string());
