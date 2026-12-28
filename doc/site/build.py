@@ -22,7 +22,7 @@ import tlpdb_site
 from pkgdb import letters, shards
 from pkgdb.pack import first_with_results, results
 from pkgdb.package_pages import loads_of
-from pkgdb.schema import shard_of
+from pkgdb.schema import Column, shard_of
 from pkgdb.tlpdb import FIRST_RELEASE, fetch_lists, manifests, read, releases_in
 
 # what stands at the Database page's old address
@@ -3001,27 +3001,26 @@ def main():
 
 def database_window(data, db):
     """The showcase's window on the Database page: per command of DB_COMMANDS the packages that define it, the
-    first one with its facts, all read from the page's own data files in `data`. Empty without satex's facts."""
-    read = lambda name: json.loads((data / name).read_bytes())
+    first one with its facts, all read as the page reads them, by its manifest `data`. Empty without satex's facts."""
+    read = shards.reader(data)
     index, short = read("index.json"), read("short.json")
-    part = lambda name: read(name) if (data / name).is_file() else None
     rows, esc = index["packages"], html.escape
     link = lambda pkg, cmd="": f'{db}#p={urllib.parse.quote(pkg)}' + (f"&amp;c={urllib.parse.quote(cmd)}" if cmd else "")
-    facts = lambda name: read(f"p/{name}.json") if (data / f"p/{name}.json").is_file() else {}
+    facts = lambda name: read(f"p/{name}.json") or {}
     tabs, panels = [], []
     for cmd in DB_COMMANDS:
-        owners = letters.found("n", cmd, part) or []
-        page = facts(rows[owners[0]][0]) if owners else {}
+        owners = letters.found("n", cmd, read) or []
+        page = facts(rows[owners[0]][Column.NAME]) if owners else {}
         own = next((c for c in page.get("cmds", []) if c["n"] == cmd and c.get("use")), None)
         if not own:
             continue
-        first, used = rows[owners[0]][0], rows[owners[0]][8]
+        first, used = rows[owners[0]][Column.NAME], rows[owners[0]][Column.NEEDED_BY]
         release = next((v for v in reversed(read(f"d-{shard_of(first)}.json")[first].get("d", [])) if v), "")
         works = [y for y, how in page.get("works", {}).items() if how == "ok"]
         about = [release and f"version {release}", works and f"SaTeX loads it in TeX Live {', '.join(works)}", used and f"loaded by {used} packages"]
         hits = []
         for at in owners[:DB_HITS]:
-            name = rows[at][0]
+            name = rows[at][Column.NAME]
             sig = next((c for c in facts(name).get("cmds", []) if c["n"] == cmd), {})
             use = f'<code class="db-use">{esc(sig["use"])}</code>' if sig.get("use") else ""
             more = f'<span>{esc(", ".join(a for a in about if a))}</span>' if name == first else ""

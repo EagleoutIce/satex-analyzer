@@ -731,6 +731,22 @@ with tempfile.TemporaryDirectory() as d:
   assert.equal(to, '../db/index.html?q=tikz#p=pgf');
 });
 
+test('texlive: the landing page shows what the database it was built with says', () => {
+  const shown = python(`
+import json, pathlib, tempfile
+sys.path.insert(0, sys.argv[1]); import build as b
+from pkgdb import letters, schema, shards
+cmd = b.DB_COMMANDS[0]
+row = ["a", *[0] * schema.Column.NEEDED_BY]
+files = {"index.json": {"packages": [row]}, "short.json": ["Says a"], f"d-{schema.shard_of('a')}.json": {"a": {"d": ["2026-01-02"]}}, "p/a.json": {"cmds": [{"n": cmd, "use": cmd + "[x]"}], "works": {"2026": "ok"}}}
+files |= letters.split("n", {cmd: [0]}, lambda name: 0)
+with tempfile.TemporaryDirectory() as d:
+    folder = pathlib.Path(d, "data")
+    print(b.database_window(folder / shards.written({name: json.dumps(of).encode() for name, of in files.items()}, folder), "db/"))
+`, new URL('..', import.meta.url).pathname).toString();
+  for (const said of ['1 packages define', '[x]', 'Says a', 'version 2026-01-02', 'TeX Live 2026']) assert.ok(shown.includes(said), said);
+});
+
 test('texlive: what is not known is not zero', () => {
   const index = { years: [2025, 2026], releases: [], topics: [], licenses: [], shards: 1, packages: [['a', 3, 0, [], [], 1], ['b', 3, 0, [], [], 1, 0, 0, 0, [5, 0, 0, 90]]] }, d = T.decode(index, ['a.sty', 'b.sty']);
   assert.equal(d.packages[0].finds, null);

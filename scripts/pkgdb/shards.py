@@ -5,6 +5,7 @@ of the shards that hold `KIND/NAME.json` of all the packages whose name has that
 changes one shard, and an open page never meets a file of another build."""
 
 import collections
+import functools
 import gzip
 import hashlib
 import json
@@ -53,6 +54,26 @@ def written(files, folder):
     name = f"{hash_of(manifest)}.json"
     (folder / name).write_bytes(manifest)
     return name
+
+
+def reader(manifest):
+    """`read(name)`, the value of a file as [`written`] below the manifest at the path `manifest`, None for a name it has
+    not: what `store` of texlive.ts is to a page."""
+    found = json.loads(manifest.read_bytes())
+
+    @functools.cache
+    def value(name):
+        return json.loads(gzip.decompress((manifest.parent / f"{name}.bin").read_bytes()))
+
+    def read(name):
+        if name in found["one"]:
+            return value(found["one"][name])
+        kind, _, of = name.partition("/")
+        hashes = found["many"].get(kind)
+        shard = hashes and hashes[shard_of(of, len(hashes))]
+        return value(shard).get(of) if shard else None
+
+    return read
 
 
 def named_in(manifest):

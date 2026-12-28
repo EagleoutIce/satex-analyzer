@@ -38,9 +38,12 @@ PART_ENDINGS = {
 BLOCKS = {"runfiles": "code", "docfiles": "documentation", "srcfiles": "source"}  # their line holds `size=N`
 
 
+RELOCATED = "RELOC/"  # how a list of the network archive names the tree a package goes into, an installed one its name
+
+
 def parse(text):
     """name -> fields, for the packages of a tlpdb: its collections, schemes, settings and the programs of one
-    platform are none."""
+    platform are none. A file has the path it is installed at, whichever list names it."""
     out, collections_ = {}, {}
     for block in text.split("\n\n"):
         p = {"short": "", "long": [], "docs": [], "run": [], "src": [], "contact": {}, "deps": [], "blocks": {}}
@@ -48,6 +51,8 @@ def parse(text):
         for line in block.split("\n"):
             if line.startswith(" "):
                 path, _, rest = line.strip().partition(" ")
+                if path.startswith(RELOCATED):
+                    path = f"texmf-dist/{path.removeprefix(RELOCATED)}"
                 if section == "docfiles":
                     m = re.search(r'details="([^"]*)"', rest)
                     p["docs"].append((path, m[1] if m else ""))

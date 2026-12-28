@@ -160,7 +160,7 @@ def read(tree, p):
     """[`noted`] of the package `p` of the release installed at `tree`."""
     place = {}
     for path, _ in p["docs"]:
-        at = tree / "texmf-dist" / path.removeprefix("RELOC/").removeprefix("texmf-dist/")
+        at = tree / "texmf-dist" / path.removeprefix("texmf-dist/")
         if at.is_file():
             place.setdefault(at.name, at)
     readmes = [at for name, at in place.items() if re.fullmatch(r"readme(\.(md|txt|en|english))?", name.lower())]

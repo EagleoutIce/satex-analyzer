@@ -254,7 +254,7 @@ def containers(year, packages):
     files = collections.defaultdict(set)
     for name, p in packages.items():
         for f in p["run"]:
-            if re.match(r"(?:texmf-dist|RELOC)/(?:tex|bibtex)/", f):
+            if re.match(r"texmf-dist/(?:tex|bibtex)/", f):
                 files[f.rsplit("/", 1)[-1]].add(name)
     return {
         "release": year,

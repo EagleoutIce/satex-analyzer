@@ -122,6 +122,14 @@ class Shards(unittest.TestCase):
             self.assertNotEqual(first, second)
             self.assertEqual((len(before - after), len(after - before)), (1, 1))
 
+    def test_what_was_written_is_read_by_its_name(self):
+        files = self.PAGES | {"index.json": b'{"a":1}\n', "p/large.json": json.dumps(os.urandom(shards.ALONE).hex()).encode()}
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp, "1")
+            read = shards.reader(folder / shards.written(files, folder))
+            self.assertEqual({name: read(name) for name in files}, {name: json.loads(of) for name, of in files.items()})
+            self.assertEqual([read("p/none.json"), read("m/a.json"), read("none.json")], [None] * 3)
+
     def test_a_new_build_keeps_the_files_of_the_last_ones(self):
         with tempfile.TemporaryDirectory() as tmp:
             www, names = Path(tmp, "www"), []
@@ -147,6 +155,11 @@ class Lists(unittest.TestCase):
 
     def detail(self, name):
         return json.loads(self.files[f"d-{schema.shard_of(name)}.json"])[name]
+
+    def test_a_list_of_the_network_names_the_files_as_an_installed_one(self):
+        installed = entry("a")
+        self.assertIn("texmf-dist/", installed)
+        self.assertEqual(tlpdb.parse(installed.replace("texmf-dist/", "RELOC/")), tlpdb.parse(installed))
 
     def test_only_packages(self):
         self.assertEqual(sorted(self.rows), ["changed", "gone", "kept", "newname", "odd", "oldname"])

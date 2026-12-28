@@ -172,7 +172,7 @@ def readme_of(paths, folder):
 def installed(p, root):
     """`[[path, bytes or 0]…]` of all a package installs."""
     paths = sorted(
-        f.removeprefix("RELOC/").removeprefix("texmf-dist/") for f in [*p["run"], *(d for d, _ in p["docs"]), *p["src"]]
+        f.removeprefix("texmf-dist/") for f in [*p["run"], *(d for d, _ in p["docs"]), *p["src"]]
     )
     size = lambda f: (
         (Path(root, "texmf-dist", f).stat().st_size if Path(root, "texmf-dist", f).is_file() else 0) if root else 0
