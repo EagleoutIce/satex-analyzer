@@ -391,15 +391,14 @@ def minify_script(code):
     return minify_js(code.encode(), "worker.js")[0].decode() if MINIFY else code
 
 
-def environment_defaults():
-    """The script line that sets `satexConfig` to the schema's defaults, which a run's `satex/names` replaces."""
+def default_settings():
+    """The schema's defaults the scripts of a page use until a run's `satex/names` tells the document's own."""
     settings = json.loads((ROOT / "satex.schema.json").read_text())["properties"]
     config = {
         "math_environments": settings["conventions"]["properties"]["completion"]["properties"]["math_environments"],
         "verbatim": settings["lints"]["properties"]["early"]["properties"]["verbatim"],
     }
-    defaults = {key: node["default"] for key, node in config.items()}
-    return f"self.satexConfig={json.dumps(defaults)};\n".encode()
+    return {key: node["default"] for key, node in config.items()}
 
 
 def emit(out, name, data):
@@ -2581,7 +2580,7 @@ def main():
         "bibjs": emit(out, "bib.js", script("bib.js")),
         "dialogsjs": emit(out, "dialogs.js", script("dialogs.js")),
         "layersjs": emit(out, "layers.js", script("layers.js")),
-        "pdfeditjs": emit(out, "pdfedit.js", environment_defaults() + script("pdfedit.js")),
+        "pdfeditjs": emit(out, "pdfedit.js", script("pdfedit.js")),
         "mathlayoutjs": emit(out, "mathlayout.js", script("mathlayout.js")),
         "actionsjs": emit(out, "actions.js", script("actions.js")),
         "refactorjs": emit(out, "refactor.js", script("refactor.js")),
@@ -2596,7 +2595,7 @@ def main():
 
     def shell(root):
         """What the template's header and footer fill, for a page `root` up from the site's root."""
-        return {"root": root, "season": " ".join(root + x for x in penguins), "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"]),
+        return {"root": root, "settings": html.escape(json.dumps(default_settings())), "season": " ".join(root + x for x in penguins), "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"]),
                 "crate": cargo["name"], "date": built, **assets,
                 "opensearch": f'<link rel="search" type="application/opensearchdescription+xml" title="SaTeX Database" href="{root}opensearch.xml">' if TEXLIVE else "",
                 "texlivenav": f'<a href="{root}db/index.html">Database</a>' if TEXLIVE else ""}

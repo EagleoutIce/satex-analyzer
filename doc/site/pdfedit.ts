@@ -424,6 +424,7 @@ declare global {
     return line ? line.w : null;
   }
   const plain = (text: string) => !/[\\{}$&#^_~%\r\n]/.test(text);
+  self.satexConfig ??= JSON.parse(document.querySelector<HTMLMetaElement>('meta[name=satex-settings]')!.content);
   const settings = () => self.satexRun?.()?.config ?? self.satexConfig;
   const listed = (list: string[] | undefined, env: string) =>
     !!list && (list.includes(env) || list.includes(env.replace(/\*$/, '')));

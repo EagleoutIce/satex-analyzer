@@ -219,8 +219,6 @@ export async function browser(outDir) {
   return { cdp, close: () => { try { cdp.close(); } catch {} chrome.kill(); }, pid: chrome.pid };
 }
 
-const environmentDefaults = (dir) => execFileSync('python3',
-  ['-B', '-c', 'import sys, build; sys.stdout.buffer.write(build.environment_defaults())'], { cwd: dir });
 export const siteBody = (dir) => {
   const local = join(dir, '../../editors/vscode/node_modules/.bin/esbuild'), esbuild = process.env.ESBUILD || (existsSync(local) ? local : 'esbuild');
   return (u) => {
@@ -228,8 +226,7 @@ export const siteBody = (dir) => {
     if (!m) return null;
     const stem = m[1].replace(/-[0-9a-f]{12}$/, ''), ts = join(dir, `${stem}.ts`), own = join(dir, `${stem}.${m[2]}`);
     if (m[2] === 'js' && existsSync(ts)) {
-      const code = execFileSync(esbuild, ['--loader=ts', '--format=iife', '--log-level=error'], { input: readFileSync(ts) });
-      return stem === 'pdfedit' ? Buffer.concat([environmentDefaults(dir), code]) : code;
+      return execFileSync(esbuild, ['--loader=ts', '--format=iife', '--log-level=error'], { input: readFileSync(ts) });
     }
     return existsSync(own) ? readFileSync(own) : null;
   };
