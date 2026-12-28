@@ -785,24 +785,8 @@ const NO_CELL: Sym = Sym(u32::MAX);
 /// Equal keys name the same name.
 pub type NameKey = (KeyKind, StaticText, u64);
 
-/// A key compared by address, so an equal text elsewhere is a second entry.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct StaticText(pub &'static str);
-
-impl PartialEq for StaticText {
-    fn eq(&self, other: &Self) -> bool {
-        std::ptr::eq(self.0, other.0)
-    }
-}
-
-impl Eq for StaticText {}
-
-impl std::hash::Hash for StaticText {
-    fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
-        h.write_usize(self.0.as_ptr() as usize);
-        h.write_usize(self.0.len());
-    }
-}
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum KeyKind {
@@ -4214,6 +4198,16 @@ mod interner_tests {
 #[cfg(test)]
 mod keyed_tests {
     use super::*;
+
+    /// A build may store equal literals at two addresses.
+    #[test]
+    fn a_register_is_found_whatever_copy_of_its_kind_named_it() {
+        let copy: &'static str = Box::leak(String::from(RegKind::Count.as_str()).into_boxed_str());
+        let mut names = Interner::default();
+        let any = names.register('\u{2}', copy, -1);
+        assert_eq!(names.register_named(RegKind::Count, -1), Some(any));
+        assert!(names.registered(RegKind::Count.as_str(), -1));
+    }
 
     #[test]
     fn a_key_names_what_interning_its_name_gives_in_every_copy() {
