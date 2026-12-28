@@ -1,5 +1,3 @@
-//! The README and wiki pages `satex-doc` generates from doc/src must be up to date.
-
 use std::fs;
 
 use regex::Regex;
@@ -7,16 +5,25 @@ use regex::Regex;
 #[path = "../../crates/docs/src/pages.rs"]
 mod pages;
 
-/// Every generated Markdown page, from `satex-doc`'s own table: a page added there is covered here.
 fn generated_pages() -> Vec<&'static str> {
     let pages: Vec<_> = pages::TEMPLATES.iter().map(|(_, page)| *page).filter(|p| p.ends_with(".md")).collect();
     assert!(pages.contains(&"README.md"), "the table lists the pages");
     pages
 }
 
-/// Replaces every match of `re` with spaces (newlines kept as newlines), so
-/// a later scan sees the same offsets and line numbers as the original text
-/// but none of the masked content.
+/// A template missing in the table is never rendered again, and its page keeps the old text.
+#[test]
+fn every_template_is_in_the_table() {
+    let missing: Vec<_> = walkdir::WalkDir::new("doc/src")
+        .into_iter()
+        .map(|e| e.unwrap().into_path())
+        .filter(|p| p.extension().is_some_and(|e| ["in", "film", "map"].iter().any(|t| e == *t)))
+        .map(|p| p.to_str().unwrap().replace('\\', "/"))
+        .filter(|p| pages::TEMPLATES.iter().all(|(template, _)| template != p))
+        .collect();
+    assert!(missing.is_empty(), "not in crates/docs/src/pages.rs: {missing:?}");
+}
+
 fn mask(text: &str, re: &Regex) -> String {
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
@@ -29,9 +36,6 @@ fn mask(text: &str, re: &Regex) -> String {
     out
 }
 
-/// A showcase capture the site build could not take is only marked `failed` in its keys and the old picture stays:
-/// the build goes on, so a UI change that broke a shot's steps (the PDF views became a menu, the shot still pressed a
-/// hidden tab) went unseen. Every shot must have been taken from the current UI.
 #[test]
 fn every_showcase_capture_was_taken() {
     let keys = fs::read_to_string("doc/site/showcase/img/keys.json").unwrap();
@@ -44,25 +48,18 @@ fn every_showcase_capture_was_taken() {
     );
 }
 
-/// `linkify_citations` links every citation of an authoritative source (`tex.web § 211`,
 /// `[LuaTeX manual, "Macros"]`, `Source: ChkTeX 1.7.9 manual, § 8`). This catches a citation
-/// form the linker misses and leaves as bare text. Code blocks, code spans and link labels are
-/// masked first. What's left must hold neither a `§` nor a source name that only appears as a citation.
 #[test]
 fn generated_docs_have_no_bare_citations() {
     let fence_re = Regex::new(r"(?s)```.*?```").unwrap();
-    // Inline `[text](url)` and reference-style `[text][label]` links.
     let link_re = Regex::new(r"\[[^\]]*\](\([^)]*\)|\[[^\]]*\])").unwrap();
     let code_re = Regex::new(r"`[^`]*`").unwrap();
-    // Reference definitions, `[tw-347]: https://…/tex.web#L7326`.
     let definition_re = Regex::new(r"(?m)^\[[^\]]+\]:\s*\S+.*$").unwrap();
     let section_re = Regex::new("§").unwrap();
     // a clause of an ISO standard, which has no page to link
     let iso_re = Regex::new(r"ISO \d+(-\d+)? § [\d.]+").unwrap();
 
-    // Names that are always a citation here, with or without a section. Ordinary-word
-    // packages (`xcolor`, `chktex`, `latexmk`) are left out: they count only before a `§`,
-    // which `section_re` already checks.
+    // Ordinary-word packages (`xcolor`, `chktex`, `latexmk`) count only with a section.
     let distinctive_sources = [
         "tex.web",
         "The TeXbook",
@@ -121,10 +118,6 @@ fn generated_docs_have_no_bare_citations() {
     }
 }
 
-/// `{{run: ...}}` transcripts are real `satex` output against this checkout, so without
-/// `redact_paths` (in crates/docs/src/main.rs) they embed absolute paths: the checkout, `$HOME`,
-/// a personal texmf tree. The committed page would then be wrong for every other reader, and
-/// `generated_docs_are_up_to_date` fails from any worktree at another path. Guards the whole set.
 #[test]
 fn generated_docs_have_no_machine_specific_paths() {
     let checkout = std::env::current_dir().expect("current directory");
@@ -159,21 +152,16 @@ fn generated_docs_have_no_machine_specific_paths() {
     );
 }
 
-/// Prose is short sentences: no `;` or `—` joins two clauses. Code, tags and entities are
-/// masked first. A `—` alone in a table cell is a symbol, not a dash.
 #[test]
 fn prose_has_no_semicolons_or_em_dashes() {
     let masks = [
         Regex::new(r"(?s)```.*?```|<!--.*?-->").unwrap(),
-        // A table's empty cell; the dash alone after its `|`, so neighbors sharing one match too.
         Regex::new(r"<td[^>]*>\s*—\s*</td>|\|[ \t]*—[ \t]*").unwrap(),
         Regex::new(r"(?s)<pre.*?</pre>|<code.*?</code>|<script.*?</script>|<style.*?</style>").unwrap(),
         Regex::new(r"`[^`\n]*`").unwrap(),
-        // a character as a setting's value
         Regex::new("\"—\"").unwrap(),
         Regex::new(r"<[^>\n]*>").unwrap(),
         Regex::new(r"&#?\w+;").unwrap(),
-        // A link's target: a URL may hold `;`.
         Regex::new(r"\]\([^)\s]*\)").unwrap(),
     ];
     let joined = Regex::new(r"(?m);(\s|$)|—").unwrap();
@@ -204,7 +192,6 @@ fn prose_has_no_semicolons_or_em_dashes() {
             faults.push(format!("{page}:{line}: {}", text.lines().nth(line - 1).unwrap_or_default().trim()));
         }
     }
-    // A soft rule: a sentence that opens with "What" reads indirect. Said, not failed.
     let what = Regex::new(r"(?m)(^|[.!?]\s+)What ").unwrap();
     for page in &pages {
         let text = fs::read_to_string(page).unwrap_or_default();
@@ -217,9 +204,6 @@ fn prose_has_no_semicolons_or_em_dashes() {
     assert!(faults.is_empty(), "rephrase into short sentences:\n{}", faults.join("\n"));
 }
 
-/// One name per concept (defined in how-satex-works): a path starts at a fork and is joined,
-/// a build has rounds, a conditional has arms. Code, tags and link targets are masked first.
-/// A line where a discouraged word is right is listed with its page and a needle from that line.
 #[test]
 fn wiki_prose_uses_one_name_per_concept() {
     let masks = [
@@ -233,9 +217,7 @@ fn wiki_prose_uses_one_name_per_concept() {
     let discouraged =
         Regex::new(r"\b(analysis passes?|build runs?|build files?|snapshots?|branch(es)?|merg(e|es|ed)|reruns?)\b")
             .unwrap();
-    // (page, needle in the line): the word is the right one there
     let allowed = [
-        // git's own name: the branch a pull request asks to change
         ("ci", "reach the base branch"),
         ("configuration", "Mappings merge"),
         ("configuration", "build file"),
@@ -263,8 +245,6 @@ fn wiki_prose_uses_one_name_per_concept() {
     );
 }
 
-/// Every page a reader opens: generated and hand-written wiki pages, the developer and release guides, the
-/// semantics notes. One list, so a page added to any of them is covered by the checks below.
 fn all_pages() -> Vec<String> {
     let mut pages: Vec<String> = generated_pages().into_iter().map(String::from).collect();
     for entry in fs::read_dir("doc/wiki").unwrap().filter_map(Result::ok) {
@@ -280,8 +260,6 @@ fn all_pages() -> Vec<String> {
     pages
 }
 
-/// The code spans of a page as `(line, text)`: inline backticks, one or two on each side, and every line of a fenced
-/// block.
 fn code_spans(text: &str) -> Vec<(usize, String, bool)> {
     let inline = Regex::new(r"``(.+?)``|`([^`]+)`").unwrap();
     let mut spans = Vec::new();
@@ -302,9 +280,6 @@ fn code_spans(text: &str) -> Vec<(usize, String, bool)> {
     spans
 }
 
-/// A flag, subcommand or setting a page names but the program does not have is a stale claim: the page was
-/// right once, then the CLI changed. The program's own `completions json` is the source of truth (the clap
-/// command tree and the configuration keys), so nothing is read from the Rust source.
 #[test]
 fn pages_name_only_commands_flags_and_settings_that_exist() {
     let out = crate::support::satex().args(["completions", "json"]).output().expect("failed to run satex");
@@ -326,7 +301,6 @@ fn pages_name_only_commands_flags_and_settings_that_exist() {
     let is_setting = |path: &str| {
         let parts: Vec<&str> = path.split('.').collect();
         parts.len() > 1
-            // `texmf.cnf` and `gaps.ndjson` are files
             && !["cnf", "ndjson"].contains(&parts[parts.len() - 1])
             && tops.contains(parts[0])
             && parts.iter().all(|p| {
@@ -341,7 +315,6 @@ fn pages_name_only_commands_flags_and_settings_that_exist() {
         })
     };
 
-    // Flags the tree cannot know: hidden developer flags, and those of the other tools the pages tell you to run.
     let hidden_or_foreign = [
         ("doc/developing.md", "--lines"),
         ("doc/developing.md", "--dev"),
@@ -362,13 +335,11 @@ fn pages_name_only_commands_flags_and_settings_that_exist() {
         for (line, span, fenced) in code_spans(&text) {
             let words: Vec<&str> = span.split_whitespace().collect();
             let mut flags_ok: Option<Vec<String>> = None;
-            // after a word (`so satex left …`) a quoted message speaks of satex
             let prose = |at: usize| !fenced && at > 0 && words[at - 1].chars().all(char::is_alphabetic);
             if let Some(at) = words.iter().position(|w| *w == "satex")
                 && words.len() > at + 1
                 && !prose(at)
             {
-                // walk the command tree: a lowercase word that is no subcommand where one is expected is a typo
                 let mut node = &tree["command"];
                 let mut scope = longs(node);
                 for (i, w) in words.iter().enumerate().skip(at + 1) {
@@ -413,8 +384,6 @@ fn pages_name_only_commands_flags_and_settings_that_exist() {
     assert!(faults.is_empty(), "pages name things the program does not have:\n{}", faults.join("\n"));
 }
 
-/// A line number in a page goes stale with the next edit of that file: the developer guide named five and four
-/// were wrong. Name the function or type instead.
 #[test]
 fn pages_name_no_source_line_numbers() {
     let numbered = Regex::new(r"\b\w+\.(rs|ts|mjs|js):\d+|\(lines? \d+").unwrap();
@@ -430,9 +399,6 @@ fn pages_name_no_source_line_numbers() {
     assert!(faults.is_empty(), "name the symbol, not its line:\n{}", faults.join("\n"));
 }
 
-/// Prose that stands on two pages drifts apart on the first edit, and readers see the same words twice. A
-/// long paragraph belongs to one page, the others link to it. Pages that must repeat a paragraph go in
-/// `ALLOWED`, which should stay empty.
 #[test]
 fn no_long_paragraph_stands_on_two_pages() {
     const MIN_CHARS: usize = 200;

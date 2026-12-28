@@ -1,0 +1,6 @@
+\ProvidesPackage{fmpgfset}[2026/01/01 v1 feature model fixture: pgfkeys only a command sets]
+\RequirePackage{pgfopts}
+\pgfkeys{/fmpgfset/.is family, /fmpgfset/wide/.code={\def\fmpgfset@wide{#1}}}
+\pgfkeys{/fmpgfload/.is family, /fmpgfload/size/.code={\def\fmpgfset@size{#1}}}
+\newcommand\fmpgfset[1]{\pgfkeys{/fmpgfset/.cd,#1}}
+\ProcessPgfOptions{/fmpgfload}

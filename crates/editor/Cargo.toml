@@ -1,6 +1,6 @@
 [package]
 name = "satex-editor"
-description = "The language server and the editor features"
+description = "Language server: diagnostics, hovers, completion, renames and fixes in an editor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

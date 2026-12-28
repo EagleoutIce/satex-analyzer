@@ -1,20 +1,6 @@
-//! satex-playground: builds the site and its playground from this tree and serves it on localhost (`doc/developing.md`).
-//!
-//!   cargo playground [--port 8000] [--out target/site] [--dev]
-//!
-//! `--dev` serves the site's CSS, JS and playground page from the sources and reloads the open page on change
-//! (CSS without a reload). It reuses an existing build in `--out`, and builds only when none exists.
-//! The other pages and the wasm need a rebuild.
-//!
-//! Without `--dev`, the last build serves at once while the new one builds beside it (`.next`).
-//! It replaces the last one twice: first with the slow steps' last results (`build.py --fast`), then whole.
-//!
-//! The Compile button posts to this server, which builds the project with the machine's TeX
-//! (`crates/cli/src/cli/gui/compile.rs`). `satex gui` serves the same pages on a project.
-//!
-//! Needs what the site's workflow needs: Python 3, pandoc, pdftocairo, git, `rustup`. The Rust target
-//! `wasm32-unknown-emscripten` is added when missing, and the Emscripten SDK the workflow pins goes to
-//! `target/emsdk` unless `emcc` is on the `PATH` or `EMSDK` names one.
+//! Builds the site and its playground from this tree and serves them on localhost (`doc/developing.md`):
+//! `cargo playground [--port 8000] [--out target/site] [--dev] [--as-is]`.
+//! `--dev` serves CSS, JS and the playground page from the sources and reloads on change. `--as-is` builds nothing.
 
 #![forbid(unsafe_code)]
 
@@ -24,11 +10,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use satex::cli::gui::{compile, http};
 
-/// The cookie that carries the token.
 const COOKIE: &str = "satex-playground";
 
-/// The secret of this checkout's servers, kept in `target/playground-token/token`: a newer server asks the
-/// older one to quit with it, and the browser tests read it.
+/// A newer server uses it to ask an older one to quit.
 fn secret(root: &Path) -> Result<String, String> {
     let dir = root.join("target/playground-token");
     let file = dir.join("token");
@@ -43,7 +27,6 @@ fn secret(root: &Path) -> Result<String, String> {
     kept().ok_or_else(|| format!("{}: not written", file.display()))
 }
 
-/// When this process started: a build's last line says how long it took in all.
 static STARTED: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
 
 fn main() -> ExitCode {
@@ -61,19 +44,18 @@ fn main() -> ExitCode {
 fn run() -> Result<(), String> {
     let mut args = std::env::args().skip(1);
     let (mut port, mut out, mut profile) = ("8000".to_string(), PathBuf::from("target/site"), "playground");
-    let (mut dev, mut serving) = (false, true);
+    let (mut dev, mut serving, mut as_is) = (false, true, false);
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--port" => port = args.next().ok_or("--port needs a number")?,
             "--out" => out = args.next().ok_or("--out needs a directory")?.into(),
-            // What the published site ships: slower to build, faster to run.
             "--release" => profile = "release",
             "--dev" => dev = true,
-            // The whole build, then exit: for scripts and the pre-push check. A running server keeps its port.
+            "--as-is" => as_is = true,
             "--build-only" => serving = false,
             _ => {
                 return Err(format!(
-                    "unknown argument `{arg}`. Usage: cargo playground [--port N] [--out DIR] [--release] [--dev] [--build-only]"
+                    "unknown argument `{arg}`. Usage: cargo playground [--port N] [--out DIR] [--release] [--dev] [--as-is] [--build-only]"
                 ));
             }
         }
@@ -88,13 +70,14 @@ fn run() -> Result<(), String> {
     let token = secret(root)?;
     take_over(&port, &token);
     let port: u16 = port.parse().map_err(|_| format!("`{port}` is no port"))?;
-    if dev.is_some() && root.join(&out).join("play/index.html").is_file() {
+    let built = root.join(&out).join("play/index.html").is_file();
+    if built && (as_is || (dev.is_some() && !outdated(root, &root.join(&out)))) {
         let listener = http::bind(port)?;
         warm(root, &root.join(&out));
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         _ = PORT.set(port);
         let url = format!("http://127.0.0.1:{port}/play/?token={token}");
-        println!("playground: dev mode on the existing build in {} at {url}", out.display());
+        println!("playground: serving the existing build in {} at {url}", out.display());
         return serve(&root.join(&out), listener, dev, token);
     }
     let site = root.join(&out);
@@ -102,7 +85,6 @@ fn run() -> Result<(), String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     _ = PORT.set(port);
     let url = format!("http://127.0.0.1:{port}/play/?token={token}");
-    // A last build serves at once; this one replaces it when done.
     if site.join("play/index.html").is_file() {
         println!("playground: serving the last build at {url} while rebuilding. Ctrl+C stops");
         let next = site.clone();
@@ -136,22 +118,27 @@ fn finish(root: &Path, site: &Path, profile: &str, _lock: &std::fs::File) -> Res
     docs
 }
 
-/// Builds the site's examples ahead of the first Compile.
+fn outdated(root: &Path, site: &Path) -> bool {
+    let time = |p: &Path| p.metadata().ok().and_then(|m| m.modified().ok());
+    let Some(built) = time(&site.join("play/index.html")) else { return true };
+    ["doc", "crates", "src", "Cargo.toml", "Cargo.lock"].iter().any(|part| {
+        let files = walkdir::WalkDir::new(root.join(part)).into_iter().flatten().filter(|e| e.file_type().is_file());
+        files.filter_map(|e| time(e.path())).any(|t| t > built)
+    })
+}
+
 fn warm(root: &Path, site: &Path) {
     compile::warm(&compile::root(site), &root.join("doc/site/examples"));
 }
 
-/// A background build's end, said on stderr when it failed: the server keeps running.
 fn finished(result: Result<(), String>) {
     if let Err(message) = result {
         eprintln!("playground: {message}");
     }
 }
 
-/// The running `doc/site/build.py`, stopped when a newer server takes the port (both would share one work directory).
 static BUILD: AtomicU32 = AtomicU32::new(0);
 
-/// Runs `command`, stopped too when a newer server takes the port.
 fn tracked(command: &mut Command) -> Result<(), String> {
     let name = command.get_program().to_string_lossy().into_owned();
     let mut child = command.spawn().map_err(|e| format!("cannot run {name}: {e}"))?;
@@ -162,7 +149,6 @@ fn tracked(command: &mut Command) -> Result<(), String> {
     status.success().then_some(()).ok_or_else(|| format!("{name} failed ({status})"))
 }
 
-/// Ends the step [`tracked`] runs. build.py ends at once on SIGTERM.
 fn stop_build() {
     let build = BUILD.swap(0, Ordering::SeqCst);
     if build != 0 {
@@ -170,7 +156,6 @@ fn stop_build() {
     }
 }
 
-/// The README and the wiki pages from their templates (`satex-doc`), with the satex this build made.
 fn docs(root: &Path, profile: &str) -> Result<(), String> {
     say("README and wiki pages from doc/src");
     let built = target(root).join(profile);
@@ -182,15 +167,12 @@ fn docs(root: &Path, profile: &str) -> Result<(), String> {
     )
 }
 
-/// Where cargo puts its builds: `$CARGO_TARGET_DIR`, else `target`.
 fn target(root: &Path) -> PathBuf {
     std::env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from)
 }
 
-/// The port served, once one is.
 static PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 
-/// `doc/site/build.py` into `site.next`: `fast` leaves the slow steps to the next run.
 fn site_build(root: &Path, site: &Path, profile: &str, fast: bool) -> Result<(), String> {
     let target = target(root);
     let mut python = Command::new("python3");
@@ -200,21 +182,17 @@ fn site_build(root: &Path, site: &Path, profile: &str, fast: bool) -> Result<(),
         .arg(target.join(profile).join("satex"))
         .arg("--wasm")
         .arg(target.join("wasm32-unknown-emscripten").join(profile))
-        // The edit loop: package listings outlive an interpreter change.
         .args(["--keep-listings", "--out"])
         .arg(site.with_extension("next"))
         .arg("--work")
         .arg(site.with_file_name("site-work"))
         .env("SATEX_WASM_READY", target.join("playground-wasm.ready"))
-        // the search a browser adds from this site asks this site
         .envs(PORT.get().map(|port| ("SITE_URL", format!("http://127.0.0.1:{port}"))))
         .current_dir(root);
-    // the fast one serves for minutes only: no .gz beside each file
     python.arg(if fast { "--fast" } else { "--precompress" });
     tracked(&mut python).map_err(|e| format!("doc/site/build.py: {e}"))
 }
 
-/// `site.next` in place of `site`.
 fn swap(site: &Path) -> Result<(), String> {
     let old = site.with_extension("old");
     let _ = std::fs::remove_dir_all(&old);
@@ -226,8 +204,7 @@ fn swap(site: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Builds satex and the site without its slow steps into `site.next`, then swaps
-/// it in for `site`. The lock it returns holds until the whole build is done.
+/// Builds into `site.next` and swaps it in. The returned lock holds until the whole build is done.
 fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::File, String> {
     say("[1/4] toolchain: wasm32-unknown-emscripten, Emscripten SDK");
     let wasm = wasm_cargo()?;
@@ -268,14 +245,11 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
             ])
             .current_dir(root),
     )?;
-    // The site's runs need only the native build; it reads the wasm last,
-    // once `ready` names it built, so the two overlap.
     say("[3/4] satex, wasm, while [4/4] builds the site: pages, TeX files, caches");
     let ready = target.join("playground-wasm.ready");
     let _ = std::fs::remove_file(&ready);
     let (root_, site_) = (root.to_path_buf(), site.to_path_buf());
     let python = std::thread::spawn(move || site_build(&root_, &site_, profile, true));
-    // Quiet: its progress line would garble the site's; errors still show.
     let built = step(
         cargo()
             .args([
@@ -307,8 +281,7 @@ fn build(root: &Path, site: &Path, profile: &'static str) -> Result<std::fs::Fil
     Ok(lock)
 }
 
-/// Serves `site` on 127.0.0.1 like a static host (GitHub Pages): the type by extension, the `.gz` beside
-/// a file for gzip clients (`build.py --precompress`), pages revalidated, and hashed assets kept for good.
+/// Serves like GitHub Pages: `.gz` beside a file for gzip clients, hashed assets cached for good.
 fn serve(site: &Path, listener: std::net::TcpListener, dev: Option<PathBuf>, token: String) -> Result<(), String> {
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     let limit = satex::project::config::CompileConfig::default().max_request.as_u64();
@@ -328,14 +301,12 @@ fn respond(
     limit: u64,
     gate: &http::Token,
 ) -> std::io::Result<()> {
-    // the site's files are what any host serves; what runs something needs the token
     let admitted = |req: &http::Request| !req.path.starts_with("/__satex/") || gate.admits(req);
     let Some(req) = http::accept(&mut stream, port, limit, admitted)? else { return Ok(()) };
     if gate.enter(&mut stream, &req)? {
         return Ok(());
     }
     let (method, path) = (req.method.as_str(), req.path.as_str());
-    // a newer server asks for the port ([`take_over`])
     if method == "POST" && path == "/__satex/quit" {
         http::status(&mut stream, "200 OK", "x-satex-playground: quit\r\n")?;
         let _ = std::io::Write::flush(&mut stream);
@@ -351,7 +322,6 @@ fn respond(
     }
     let found = match path {
         "/__dev.js" => Some(("dev.js".into(), include_bytes!("../../doc/site/dev.js").to_vec())),
-        // version `dev`: it asks the network first
         "/play/sw.js" => std::fs::read_to_string(src.join("sw.js"))
             .ok()
             .map(|w| ("sw.js".into(), w.replace("__VERSION__", "dev").into_bytes())),
@@ -364,7 +334,6 @@ fn respond(
     }
 }
 
-/// Dev mode: a page gets the reload client.
 fn dev_inject(name: &str, body: Vec<u8>) -> Vec<u8> {
     if !name.ends_with(".html") {
         return body;
@@ -372,7 +341,6 @@ fn dev_inject(name: &str, body: Vec<u8>) -> Vec<u8> {
     String::from_utf8_lossy(&body).replace("</body>", "<script src=\"/__dev.js\"></script></body>").into_bytes()
 }
 
-/// Dev mode: the newest modification time under `dir`, for CSS and the rest.
 fn stamps(dir: &Path) -> (std::time::SystemTime, std::time::SystemTime) {
     let (mut css, mut rest) = (std::time::UNIX_EPOCH, std::time::UNIX_EPOCH);
     for e in walkdir::WalkDir::new(dir).into_iter().flatten().filter(|e| e.file_type().is_file()) {
@@ -383,7 +351,6 @@ fn stamps(dir: &Path) -> (std::time::SystemTime, std::time::SystemTime) {
     (css, rest)
 }
 
-/// Dev mode: an event stream that says `css` or `reload` when `dir` changes.
 fn watch(mut stream: std::net::TcpStream, dir: &Path) -> std::io::Result<()> {
     use std::io::Write;
     http::event_stream(&mut stream)?;
@@ -399,7 +366,6 @@ fn watch(mut stream: std::net::TcpStream, dir: &Path) -> std::io::Result<()> {
             ": \n\n"
         };
         seen = now;
-        // The idle comment also notices a closed page.
         stream.write_all(event.as_bytes())?;
         stream.flush()?;
     }
@@ -409,7 +375,6 @@ fn say(what: &str) {
     println!("playground: {what}");
 }
 
-/// Asks an older playground server on `port` to quit, so this one serves there.
 fn take_over(port: &str, token: &str) {
     use std::io::{Read, Write};
     let Ok(port) = port.parse::<u16>() else { return };
@@ -431,11 +396,7 @@ fn take_over(port: &str, token: &str) {
     }
 }
 
-/// A `cargo` whose `rustc` has the `wasm32-unknown-emscripten` standard library: the one on the `PATH`,
-/// or else rustup's default toolchain, with the target added when missing. A distribution's `rustc` may
-/// come first on the `PATH`, and a toolchain's `cargo` calls the first `rustc`.
 fn wasm_cargo() -> Result<Command, String> {
-    // `cargo run` names the `cargo` it is and the `rustc` it was told to use.
     let var = |name, default| std::env::var_os(name).unwrap_or_else(|| std::ffi::OsString::from(default));
     let libdir = Command::new(var("RUSTC", "rustc"))
         .args(["--print", "target-libdir", "--target", "wasm32-unknown-emscripten"])
@@ -463,8 +424,6 @@ fn wasm_cargo() -> Result<Command, String> {
     Ok(cargo)
 }
 
-/// The `PATH` with Emscripten's `emcc` on it: as is, with `$EMSDK`'s compiler in front,
-/// or with the SDK the workflow pins (installed under `target/emsdk` the first time).
 fn emscripten_path(root: &Path) -> Result<String, String> {
     let path = std::env::var("PATH").unwrap_or_default();
     if satex::project::paths::which("emcc").is_ok() {
@@ -481,7 +440,6 @@ fn emscripten_path(root: &Path) -> Result<String, String> {
     Ok(format!("{}:{}:{path}", compiler.display(), emsdk.display()))
 }
 
-/// The Emscripten version the site's workflow sets up: its `setup-emsdk` step's `with.version`.
 fn emsdk_version(root: &Path) -> Result<String, String> {
     let path = root.join(".github/workflows/pages.yml");
     let text = std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -494,7 +452,6 @@ fn emsdk_version(root: &Path) -> Result<String, String> {
         .ok_or_else(|| format!("{}: no setup-emsdk step with a version", path.display()))
 }
 
-/// The Emscripten SDK of `.github/workflows/pages.yml`, in `target/emsdk`.
 fn install_emsdk(root: &Path) -> Result<PathBuf, String> {
     let version = emsdk_version(root)?;
     let emsdk = root.join("target/emsdk");
@@ -520,8 +477,30 @@ fn step(command: &mut Command) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    /// The local playground build installs the Emscripten the site's CI uses: the workflow's step
-    /// must still be found, and name a version, not some other line's text.
+    /// A page edited after the build is served from a new one: `--dev` once kept pages two days old.
+    #[test]
+    fn a_build_older_than_its_sources_is_outdated() {
+        let root = satex::util::TestDir::new("playground-outdated");
+        let site = root.join("site");
+        let write = |p: &std::path::Path| {
+            std::fs::create_dir_all(p.parent().expect("a parent")).expect("folders");
+            std::fs::write(p, "x").expect("a file");
+        };
+        let at = |p: &std::path::Path, seconds| {
+            let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+            std::fs::File::options().write(true).open(p).and_then(|f| f.set_modified(time)).expect("a time");
+        };
+        let (page, source) = (site.join("play/index.html"), root.join("doc/site/template.html"));
+        write(&source);
+        assert!(super::outdated(&root, &site), "none built");
+        write(&page);
+        at(&page, 20);
+        at(&source, 10);
+        assert!(!super::outdated(&root, &site));
+        at(&source, 30);
+        assert!(super::outdated(&root, &site));
+    }
+
     #[test]
     fn the_workflow_names_the_emscripten_version() {
         let version = super::emsdk_version(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap();

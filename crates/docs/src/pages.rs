@@ -26,6 +26,7 @@ pub const TEMPLATES: &[(&str, &str)] = &[
     ("doc/src/wiki/other-tools.md.in", "doc/wiki/other-tools.md"),
     ("doc/src/wiki/domains.md.in", "doc/wiki/domains.md"),
     ("doc/src/wiki/challenges.md.in", "doc/wiki/challenges.md"),
+    ("doc/src/wiki/what-satex-does.md.in", "doc/wiki/what-satex-does.md"),
     ("doc/src/chktex-coverage.md.in", "doc/chktex-coverage.md"),
     ("doc/src/wiki/primitive-coverage.md.in", "doc/wiki/primitive-coverage.md"),
 ];

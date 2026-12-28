@@ -1,0 +1,3 @@
+\ProvidesExplPackage{fmlset}{2026/01/01}{1}{feature model fixture: l3keys only a command sets}
+\keys_define:nn { fmlset } { wide .tl_set:N = \l__fmlset_wide_tl }
+\NewDocumentCommand \fmlset { m } { \keys_set:nn { fmlset } {#1} }

@@ -1,0 +1,9 @@
+\ProvidesPackage{fmonly}[2026/01/01 v1 feature model fixture: a key reads what a load-only key wrote]
+\def\fmonly@log{0}
+\DeclareKeys[fmonly]
+  {
+    log .code = \def\fmonly@log{1},
+    log .usage = load,
+    names .code = \ifnum\fmonly@log>0 \def\fmonly@names{logged}\else\def\fmonly@names{plain}\fi,
+  }
+\ProcessKeyOptions[fmonly]

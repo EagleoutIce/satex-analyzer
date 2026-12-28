@@ -1,0 +1,10 @@
+\ProvidesPackage{fmsetup}[2026/01/01 v1 feature model fixture: one key family for the load, one for a command]
+\RequirePackage{keyval}
+\newcount\fmsetup@size
+\define@key{FMO}{size}[1]{\fmsetup@size=#1\relax}
+\define@key{FMO}{plain}[]{\def\fmsetup@plain{1}}
+\define@key{FMX}{stop}[]{\def\fmsetup@stop{1}}
+\newcommand\fmsetup[1]{\setkeys{FMX}{#1}}
+\edef\fmsetup@given{\noexpand\setkeys{FMO}{\@ptionlist{\@currname.\@currext}}}
+\fmsetup@given
+\let\@unprocessedoptions\relax

@@ -11,30 +11,24 @@ use crate::engine::builtins::{OccKind, Primitive};
 use crate::engine::tex::{FileId, MacroDef, Span, Sym, Tok, Token};
 use crate::linter::kept::Once;
 
-/// Whether the author can write `name` as a command: its characters are letters in the document (catcode 11),
-/// or it is one character (`\\,`). `@`, `_` and `:` (`\\reserved@a`, expl3's `\\l__foo_tl`) are letters only in
-/// package code, so a finding meant for the author never names such a command.
+/// Whether the author can write `name` as a command: document letters only, or one character. `@`, `_` and `:` are
+/// letters only in package code.
 pub fn writable(name: &str) -> bool {
     name.chars().count() == 1 || name.chars().all(char::is_alphabetic)
 }
 
-/// What starts satex's own name of a value, raw and as TeX prints it (tex.web § 49, [`crate::engine::tex::Interner::cs`]).
+/// How satex's own value names start, raw and as TeX prints them (tex.web § 49).
 const MARKS: [&str; 2] = ["\u{2}", "^^B"];
 
-/// Whether `text` may hold a name satex made itself: only then [`readable`] is asked about a whole record.
 pub fn names_internals(text: &str) -> bool {
     text.contains(|c| matches!(c, '\u{2}'..='\u{8}' | '\u{F0000}'..))
         || ["^^B", "\\^^C", "\\^^D"].iter().any(|m| text.contains(m))
 }
 
-/// A name of engine state ([`crate::engine::commands::ENGINE`]): the word its key begins with, and the rest of the key.
 static STATE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
     regex::Regex::new(r#"(?:\\?\x04|\\\^\^D)([A-Za-z_]+)([^\s\\{}`'"),\]]*)"#).expect("a valid pattern")
 });
 
-/// The state in TeX's words: the primitive its key begins with, and the number where the primitive takes one
-/// (`box.facts.44` is `\\box44`). A frozen primitive ([`crate::engine::tex::FROZEN`]) is the primitive.
-/// `None` for what TeX has no word for: satex's bookkeeping.
 fn state(name: &regex::Captures) -> Option<String> {
     use crate::engine::builtins::Syntax;
     let (word, rest) = (&name[1], &name[2]);
@@ -49,21 +43,15 @@ fn state(name: &regex::Captures) -> Option<String> {
     Some(format!("\\{word}{number}"))
 }
 
-/// Whether `name` names engine state, by TeX's word for it or satex's.
 pub fn names_state(name: &str) -> bool {
     STATE.captures(name).is_some_and(|c| c.get(0).is_some_and(|m| m.start() == 0) && &c[1] != "primitive")
 }
 
-/// Whether `name` names state TeX has no word for (`\u{4}page.wait`): a row about it says nothing to a user.
 pub fn is_bookkeeping(name: &str) -> bool {
     names_state(name) && STATE.captures(name).is_some_and(|c| state(&c).is_none())
 }
 
-/// `text` as the author reads it. An uncomputed name is held under satex's mark (`\u{2}unknown name:r@sec:…`),
-/// raw in TeX's messages or `^^B` as TeX prints it. It becomes its known head and `…` (`\\r@sec:…`); an unknown
-/// text becomes `…` alone.
-/// A register's own name (`\u{2}count3`) becomes the command that names it (`\\count3`), engine state the
-/// primitive it belongs to ([`state`]), a code table's entry `\\sfcode` and the character. Any other is `…`.
+/// Names satex made itself must never reach the author.
 pub fn readable(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -73,14 +61,13 @@ pub fn readable(text: &str) -> String {
         let Some((at, mark)) = marks.min() else { break };
         unknown = true;
         out.push_str(&rest[..at]);
-        // the mark (`unknown name:`), an unknown text's kind (`text of:`), then the name to a space or quote
         let body = &rest[at + mark..];
         let body = body.split_once(':').map_or(body, |(_, b)| b);
         let kind = [crate::analysis::machine::TYPED_TEXT, crate::analysis::machine::explore::ONE_OF]
             .into_iter()
             .find(|k| body.starts_with(k));
         let body = &body[kind.map_or(0, str::len)..];
-        // a set of names (`one of:[a, b]`) holds spaces: the name ends after its `]`
+        // `one of:[a, b]` holds spaces, so the name ends after `]`
         let from = if body.starts_with('[') { body.find(']').map_or(0, |i| i + 1) } else { 0 };
         let end = body[from..]
             .find(|c: char| c.is_whitespace() || matches!(c, '`' | '\'' | '"'))
@@ -89,7 +76,6 @@ pub fn readable(text: &str) -> String {
             None => body[..end].chars().take_while(|c| !c.is_control() && *c != '^').collect(),
             Some(_) => String::new(),
         };
-        // the escape TeX printed before a name with no known head belongs to the unknown
         if head.is_empty() && out.ends_with('\\') {
             out.pop();
         }
@@ -98,8 +84,6 @@ pub fn readable(text: &str) -> String {
         rest = &body[end..];
     }
     out.push_str(rest);
-    // a typed unknown digit's name (`\\-16384..16383#8970.8059.0`), a private-use mark (U+F0000 on), an unknown
-    // text's digest (32 hex digits): each the `…` of a value the run did not know, one `…` for a run of them
     static RAW: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"\\?-?\d+\.\.-?\d+#[0-9.]*\d|[\u{F0000}-\u{10FFFF}]|\b[0-9a-f]{32}\b")
             .expect("a valid pattern")
@@ -110,13 +94,11 @@ pub fn readable(text: &str) -> String {
         let kinds: Vec<&str> = crate::engine::tex::RegKind::ALL.iter().map(|k| k.as_str()).collect();
         regex::Regex::new(&format!(r"\\?(?:\x02|\^\^B)((?:{})\d+)", kinds.join("|"))).expect("a valid pattern")
     });
-    // a `\csname` that spelled one of several names, each after a NUL
     static NAMES: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         let of = &crate::analysis::machine::ONE_OF_NAMES[1..];
         regex::Regex::new(&format!(r#"(?:\\?\x02|\\\^\^B){of}((?:(?:\x00|\^\^@)[^\x00\s`'"^]*)+)"#))
             .expect("a valid pattern")
     });
-    // any other name of a value: words, and after a `:` what tells it from its like
     static OTHER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r#"(?:\\?\x02|\\\^\^B)(?:[a-z/]+(?: [a-z/]+){0,2}:[^\s`'"]*|([a-z/]+)(?: ([a-z/]+))?)"#)
             .expect("a valid pattern")
@@ -124,8 +106,6 @@ pub fn readable(text: &str) -> String {
     static CODE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?:\\?\x03|\\\^\^C)([A-Za-z]+)((?:\x03|\^\^C)any)?").expect("a valid pattern")
     });
-    // what is left of a name's inner marks: raw ones, and printed ones beside unknown text. A math note of a typeset
-    // row ([`crate::queries::query::MATH_NOTE`]) is no name, a view reads it.
     static INNER: std::sync::LazyLock<[regex::Regex; 2]> = std::sync::LazyLock::new(|| {
         let raw = format!(r"({})|[\x02-\x08]\d*", crate::queries::query::MATH_NOTE);
         [&*raw, r"\^\^[B-H]\d*"].map(|p| regex::Regex::new(p).expect("a valid pattern"))
@@ -139,21 +119,17 @@ pub fn readable(text: &str) -> String {
         format!("{{{}}}", names.join("|"))
     });
     let out = OTHER.replace_all(&out, |c: &regex::Captures| match (c.get(1), c.get(2)) {
-        // `job name` is `\jobname`
         (Some(a), Some(b)) if known(&format!("{}{}", a.as_str(), b.as_str())) => {
             format!("\\{}{}", a.as_str(), b.as_str())
         }
-        // a second word that ends the text is the name's, else it may be the text's
         (_, Some(b)) if b.end() < out.len() => format!("… {}", b.as_str()),
         _ => "…".to_string(),
     });
     let out = CODE.replace_all(&out, |c: &regex::Captures| {
-        // the character stands right behind the table's name
         let table = (1..=c[1].len()).rev().find(|&n| known(&c[1][..n]));
         match (table, c.get(2)) {
             (Some(n), None) => format!("\\{}`{}", &c[1][..n], &c[1][n..]),
             (Some(n), Some(_)) => format!("\\{}", &c[1][..n]),
-            // a document's own `\^^C`
             (None, _) if c[0].contains('^') => c[0].to_string(),
             (None, _) => "…".to_string(),
         }
@@ -164,32 +140,27 @@ pub fn readable(text: &str) -> String {
     RUN.replace_all(&out, "…").into_owned()
 }
 
-/// Whether `\\errmessage` raised the message, under any name (`\\tex_errmessage:D`, an alias): what stops a real
-/// run (tex.web § 1283).
+/// Whether `\errmessage` raised it, under any name. A real run stops there (tex.web § 1283).
 pub fn is_error(analysis: &Analysis, o: &crate::analysis::facts::Occurrence) -> bool {
     o.kind == OccKind::Message
         && o.detail.as_deref().and_then(|d| analysis.interner.lookup(d)).and_then(|d| analysis.env.meaning(d).prim())
             == Some(crate::engine::builtins::Primitive::Message { error: true })
 }
 
-/// Whether a class or package holds `s`, the project's own ones too.
 fn in_library(analysis: &Analysis, s: Span) -> bool {
     analysis.facts.loads.iter().any(|l| l.file == Some(s.file) && l.kind.is_package())
 }
 
-/// The parts of a message the document types itself (`\typeout{…}`, a file's name): they say nothing of the document.
 fn typed_by_document<'a>(analysis: &'a Analysis, o: &'a Occurrence) -> impl Iterator<Item = (usize, usize)> + 'a {
     o.typed.iter().filter(|(.., s)| !in_library(analysis, *s)).map(|&(from, to, _)| (from as usize, to as usize))
 }
 
-/// Where library code writes `phrase` in the message.
 fn phrase_at(analysis: &Analysis, o: &Occurrence, phrase: &str) -> Option<usize> {
     let typed = |at: usize| typed_by_document(analysis, o).any(|(from, to)| from < at + phrase.len() && at < to);
     o.key.match_indices(phrase).map(|(at, _)| at).find(|&at| !typed(at))
 }
 
-/// What `parse` reads in each message, with its place in run order, where the library's own words make it a message of
-/// that kind: `parse` takes it also with other letters in the parts the document types.
+/// `parse` must also accept other letters in the parts the document types.
 pub fn messages<'a, T>(
     analysis: &'a Analysis,
     parse: impl Fn(&str) -> Option<T> + 'a,
@@ -211,7 +182,6 @@ pub fn messages<'a, T>(
     })
 }
 
-/// The messages in which library code says `phrase`, with what follows it and what makes the message unsure.
 pub fn said<'a>(
     analysis: &'a Analysis,
     phrase: &'a str,
@@ -224,12 +194,11 @@ pub fn said<'a>(
     })
 }
 
-/// The messages of expl3's `module/name` (`\msg_new:nnn`), known by the words the run's definition of it gives them,
-/// up to its first parameter or command.
+/// Occurrences of the expl3 message `module/name`, matched by its defining text up to the first parameter or
+/// command.
 pub fn said_message<'a>(analysis: &'a Analysis, message: &str) -> Vec<(&'a Occurrence, Option<Unsure>)> {
     let Some((words, defined)) = message_words(analysis, message) else { return Vec::new() };
     let messages = analysis.facts.occurrences.iter().enumerate().filter(|(_, o)| o.kind == OccKind::Message);
-    // a document that rewords the message types those words itself
     let own = |o: &Occurrence| o.typed.iter().any(|(.., s)| *s == defined);
     messages
         .filter(|(_, o)| words.find(&o.key).is_some_and(|w| own(o) || phrase_at(analysis, o, w.as_str()).is_some()))
@@ -237,14 +206,11 @@ pub fn said_message<'a>(analysis: &'a Analysis, message: &str) -> Vec<(&'a Occur
         .collect()
 }
 
-/// What matches the words `module/name` begins with, over the line breaks expl3 wraps them with, and where the first of
-/// them is written.
 fn message_words(analysis: &Analysis, message: &str) -> Option<(regex::Regex, Span)> {
     let replacement = |name: &str| {
         let meaning = analysis.env.meaning(analysis.interner.lookup(name)?);
         Some(meaning.as_macro()?.replacement_text.clone())
     };
-    // untrimmed: the prefix `msg text > ` ends in a space
     let prefix = replacement("c__msg_text_prefix_tl")?;
     let prefix: String =
         prefix.iter().filter_map(|t| if let Tok::Chr(c, _) = t.tok { Some(c) } else { None }).collect();
@@ -252,27 +218,20 @@ fn message_words(analysis: &Analysis, message: &str) -> Option<(regex::Regex, Sp
     let end = body.iter().position(|t| !matches!(t.tok, Tok::Chr(..))).unwrap_or(body.len());
     let text = crate::engine::tex::text_of(&body[..end], &analysis.interner);
     let words: Vec<String> = text.split_whitespace().map(regex::escape).collect();
-    // a wrapped line starts with `(module)`
     let module = regex::escape(message.split_once('/')?.0);
     let gap = format!(r"\s+(?:\({module}\)\s+)?");
     let words = regex::Regex::new(&words.join(&gap)).ok().filter(|_| !words.is_empty())?;
     Some((words, body.first()?.span))
 }
 
-/// Why the message at `index` may not be said by every run.
 fn unsure_of(analysis: &Analysis, index: usize, o: &Occurrence) -> Option<Unsure> {
     doubt(analysis, index).or((!o.certain).then_some(Unsure::Undecided))
 }
 
-/// Where the document asked for what stands at `span`, and the file it reads there that led to it: up the loads
-/// from a library file to the document's request. A load no file's text asks for (a hook's code runs it) stands
-/// in library code: the document's call it ran under is where its errors are the author's.
-/// Where no text of the author asked (the document made for a package alone, what `load.expect` reads first), it
-/// stays where it stands: such a file is the job's or one a load reads, never one the run made up.
+/// Never stands in a file the run made up.
 pub fn requested_at<'a>(analysis: &'a Analysis, view: &super::text::View, at: Span) -> (Span, Option<&'a str>) {
     let written = |file| file == analysis.main_file || analysis.facts.loads.iter().any(|l| l.file == Some(file));
     let (mut span, mut via) = (at, None);
-    // a chain with no cycle passes each load at most once
     for _ in 0..=analysis.facts.loads.len() {
         if view.document(span.file) {
             return if written(span.file) { (span, via) } else { (at, None) };
@@ -284,20 +243,14 @@ pub fn requested_at<'a>(analysis: &'a Analysis, view: &super::text::View, at: Sp
     (at, None)
 }
 
-/// Why a finding is not in every run of the document.
 #[derive(Clone, PartialEq, Debug)]
 pub enum Unsure {
-    /// On a path the run could not decide.
     Undecided,
-    /// Only where a fact holds that the run could not decide, which this names.
     If(&'static str),
-    /// After a row the run rests on ([`Diagnostic::rest`]), which this names.
     After(Rest, String),
 }
 
 impl Unsure {
-    /// What a finding that would be an error is instead: possible where
-    /// TeX may raise it, a note where the analysis may have caused it.
     pub fn severity(&self) -> crate::linter::Severity {
         match self {
             Unsure::After(Rest::Gap, _) => crate::linter::Severity::Info,
@@ -305,7 +258,6 @@ impl Unsure {
         }
     }
 
-    /// What ends the message of a finding that is not certain.
     pub fn note(&self) -> String {
         match self {
             Unsure::Undecided => " (on a path the run could not decide: TeX may raise it)".into(),
@@ -316,23 +268,15 @@ impl Unsure {
     }
 }
 
-/// The first row before the `index`th occurrence (run order) that the run rests on from there
-/// ([`Diagnostic::rest`]: a limit, a cut, an engine error on an approximated path, a lost-state assumption).
-/// An error after it may be its echo, not TeX's.
+/// An error after a doubtful row may be its echo, not TeX's.
 pub fn doubt(analysis: &Analysis, index: usize) -> Option<Unsure> {
     gap_between(analysis, 0, index)
 }
 
-/// Whether code the run did not follow (an undecided conditional whose arms were skipped, a call
-/// or loop summarized, an expansion cut) lies between the `from`th and the `to`th occurrence:
-/// what it wrote there is unknown.
 pub fn skipped_between(analysis: &Analysis, from: usize, to: usize) -> bool {
     analysis.facts.skipped_between(from, to)
 }
 
-/// [`doubt`] between the `from`th and the `to`th occurrence: what the run
-/// may have lost there (a closer an open operator waits for). A gap before
-/// an assumption.
 pub fn gap_between(analysis: &Analysis, from: usize, to: usize) -> Option<Unsure> {
     let rows = analysis.facts.diagnostics.iter().filter(|d| (from..=to).contains(&d.after));
     let (rest, d) =
@@ -347,7 +291,7 @@ pub use crate::analysis::machine::{loaded, macro_text};
 pub fn first_loads(analysis: &Analysis) -> HashMap<&str, (Vec<String>, Span)> {
     let mut seen: HashMap<&str, (Vec<String>, Span)> = HashMap::default();
     for load in &analysis.facts.loads {
-        if load.kind.is_package() {
+        if load.kind.is_package() && load.status != crate::analysis::facts::LoadStatus::NotFound {
             seen.entry(&load.name).or_insert_with(|| (load.options.clone(), load.span));
         }
     }
@@ -362,13 +306,10 @@ pub fn definition_order(analysis: &Analysis) -> HashMap<Sym, Span> {
     first
 }
 
-/// Whether the occurrence is a label a reference can name (`\newlabel`, zref's). Other `.aux` keys (biblatex's
-/// back references) mark no place `\ref` or `\pageref` reads.
 pub fn referable(o: &Occurrence) -> bool {
     o.kind == OccKind::Label && o.detail.as_deref().is_none_or(|head| matches!(head, "newlabel" | "zref@newlabel"))
 }
 
-/// The arms of undecided conditionals the occurrence stands in.
 pub fn arms<'a>(analysis: &'a Analysis, o: &Occurrence) -> &'a [ControlDep] {
     analysis.graph.vertex(o.node).map_or(&[][..], |v| v.cds.as_slice())
 }
@@ -392,7 +333,6 @@ pub fn document_start(analysis: &Analysis) -> Option<Span> {
         .map(|o| o.span)
 }
 
-/// The command among `names` that `sym` is or, as a `\let` copy, means.
 pub fn means(analysis: &Analysis, sym: Sym, names: &[&'static str]) -> Option<&'static str> {
     let meaning = analysis.env.meaning(sym);
     let own = analysis.interner.name(sym);
@@ -406,8 +346,8 @@ pub fn means(analysis: &Analysis, sym: Sym, names: &[&'static str]) -> Option<&'
     })
 }
 
-/// Whether the code `body` comes to a command that `wanted` accepts, by its name or meaning, followed through each
-/// macro it names that `wanted` does not refuse. An alphabetic constant (`` `\. ``, tex.web § 442) is a number, not a call.
+/// Whether `body` reaches a command `wanted` accepts, following macros. A constant such as `` `\. `` (tex.web § 442)
+/// is not a call.
 pub fn reaches(
     analysis: &Analysis,
     body: &[Token],
@@ -419,7 +359,6 @@ pub fn reaches(
     };
     let mut seen: HashSet<Sym> = HashSet::default();
     let mut work = calls(body);
-    // Each macro once, so the walk ends.
     while let Some(sym) = work.pop() {
         if !seen.insert(sym) {
             continue;
@@ -434,13 +373,10 @@ pub fn reaches(
     false
 }
 
-/// The tables and figures the run entered and left, outermost first, each with its kind: a float
-/// is an environment whose code set `\@captype`, a table one that reaches `\@tabular`.
 pub(crate) fn objects(analysis: &Analysis) -> Vec<(Span, Span, String)> {
     let name = |sym| analysis.interner.name(sym);
     let mut floats: HashMap<&str, String> = HashMap::default();
     for def in analysis.facts.defs.iter().filter(|d| name(d.name) == "@captype") {
-        // `\captionof` in the text makes no object of the whole document
         let Some(env) = def.context.last().map(|&e| name(e)).filter(|&e| e != "document") else { continue };
         let Some(mac) = &def.mac else { continue };
         let kind = crate::engine::tex::text_of(&mac.replacement_text, &analysis.interner);
@@ -465,8 +401,6 @@ pub(crate) fn objects(analysis: &Analysis) -> Vec<(Span, Span, String)> {
     entered.into_iter().filter_map(|(b, e, key)| Some((b, e, kind(key)?))).collect()
 }
 
-/// The environments named as `keep` wants that the run entered and left: where each began and
-/// ended, outermost first.
 pub fn environments(analysis: &Analysis, keep: impl Fn(&str) -> bool) -> Vec<(Span, Span, &str)> {
     let mut marks: Vec<(Span, bool, &str)> = analysis
         .facts
@@ -490,8 +424,6 @@ pub fn environments(analysis: &Analysis, keep: impl Fn(&str) -> bool) -> Vec<(Sp
     out
 }
 
-/// A set of [`Sym`]s as a bitmap: the rules ask after names far more often
-/// than the run makes them.
 #[derive(Default)]
 pub struct Names(Vec<bool>);
 
@@ -510,17 +442,13 @@ impl Names {
     }
 }
 
-/// An answer and what it hangs on ([`Index::derived`]).
 pub(super) type Derived = (std::rc::Rc<dyn std::any::Any>, std::rc::Rc<super::kept::Basis>);
-/// [`Derived`] by type and key.
 pub(super) type Shared = HashMap<(std::any::TypeId, String), Derived>;
 
-/// Maps the rules would each rebuild over the fact list: built once per lint run and shared via
-/// [`crate::linter::Report`], lazily where a map costs more than its users.
+/// Built once per lint run, lazily.
 pub struct Index<'a> {
     analysis: &'a Analysis,
     sources: &'a super::fix::Sources,
-    /// Leftmost column of a load on each line it stands on.
     load_col: HashMap<(FileId, u32), u32>,
     expanded: Once<Names>,
     first_loads: Once<HashMap<&'a str, (Vec<String>, Span)>>,
@@ -540,11 +468,9 @@ pub struct Index<'a> {
     live: Once<Vec<bool>>,
     looked: Once<HashSet<crate::engine::env::NodeId>>,
     objects: Once<Vec<(Span, Span, String)>>,
-    /// The `.bib` databases and the style's model, for the rules on them.
     pub(crate) bib: Once<crate::linter::bibdb::Bib>,
-    /// What rules read off the whole run and more than one asks for ([`Index::derived`]), by type and key.
+    /// What rules read off the whole run, shared by [`Index::derived`].
     pub(super) derived: RefCell<Shared>,
-    /// The last lint: what it read off the run stands like its findings.
     last: Option<&'a super::kept::Last<'a>>,
 }
 
@@ -593,16 +519,13 @@ impl<'a> Index<'a> {
         }
     }
 
-    /// What a rule reads off the whole run (the tables, the references by number, a command's kin), made by the
-    /// first rule that asks under `key` and handed to the others of this lint: one place for all of them, where
-    /// each rule that made its own paid for the whole document again.
+    /// The first rule asking under `key` makes it for all.
     pub fn derived<T: 'static>(&self, key: &str, make: impl FnOnce() -> T) -> std::rc::Rc<T> {
         let id = (std::any::TypeId::of::<T>(), key.to_string());
         if let Some((found, basis)) = self.derived.borrow().get(&id) {
             self.sources.hang(basis);
             return found.clone().downcast().expect("stored under its type");
         }
-        // `make` may ask for another derivation: no borrow is held meanwhile
         let (made, basis) = self.last.and_then(|last| last.shared(&id)).unwrap_or_else(|| {
             let (made, basis) = self.sources.basis(|| std::rc::Rc::new(make()));
             (made, basis)
@@ -612,17 +535,14 @@ impl<'a> Index<'a> {
         made.downcast().expect("stored under its type")
     }
 
-    /// [`crate::queries::xref::Kin`] of `listed`, once per list.
     pub fn kin(&self, listed: &[String]) -> std::rc::Rc<crate::queries::xref::Kin> {
         self.derived(&listed.join("\n"), || crate::queries::xref::Kin::of(self.analysis, listed))
     }
 
-    /// [`crate::queries::xref::records_set`], once.
     pub fn records_set(&self) -> std::rc::Rc<HashMap<Span, (usize, bool)>> {
         self.derived("", || crate::queries::xref::records_set(self.analysis))
     }
 
-    /// [`written_definition`], against the prebuilt load lines.
     pub fn written_definition(&self, def: &crate::analysis::facts::Definition) -> bool {
         use crate::engine::builtins::Primitive as P;
         if self.load_col.get(&(def.span.file, def.span.line)).is_some_and(|col| *col <= def.span.col) {
@@ -631,7 +551,6 @@ impl<'a> Index<'a> {
         matches!(self.analysis.env.meaning(def.by).prim(), None | Some(P::Def { .. }))
     }
 
-    /// Every name the run expanded.
     pub fn expanded(&self) -> &Names {
         self.expanded.get_or_init(self.sources, || Names::of(self.analysis.facts.expansions.iter().map(|e| e.name)))
     }
@@ -640,10 +559,6 @@ impl<'a> Index<'a> {
         self.first_loads.get_or_init(self.sources, || first_loads(self.analysis))
     }
 
-    /// Each package load after that package's first, with the options the
-    /// first load gave, where it stands, and that load itself. Not one whose options the package acted on
-    /// again (xcolor's `table` loads colortbl then): that is neither a repetition nor a clash, unless they are the
-    /// first load's. Nor one whose file was read again: LaTeX loads anew what forgot its load, as fontenc does.
     pub fn reloads(&'a self) -> impl Iterator<Item = (&'a Load, &'a [String], Span, Option<&'a Load>)> {
         let loads = &self.analysis.facts.loads;
         use crate::analysis::facts::LoadStatus;
@@ -667,12 +582,10 @@ impl<'a> Index<'a> {
         self.labels.get_or_init(self.sources, || labels(self.analysis))
     }
 
-    /// The counter each label was set after.
     pub fn label_counters(&self) -> &crate::linter::numbering::LabelCounters<'a> {
         self.label_counters.get_or_init(self.sources, || crate::linter::numbering::LabelCounters::of(self.analysis))
     }
 
-    /// The macros the document's own files define, by name.
     fn macros(&self) -> &HashMap<Sym, Vec<&'a MacroDef>> {
         self.macros.get_or_init(self.sources, || {
             let mut out: HashMap<Sym, Vec<&'a MacroDef>> = HashMap::default();
@@ -683,7 +596,6 @@ impl<'a> Index<'a> {
         })
     }
 
-    /// The environments begun or ended at a place.
     fn ends(&self) -> &HashMap<Span, Vec<&'a str>> {
         self.ends.get_or_init(self.sources, || {
             let mut out: HashMap<Span, Vec<&'a str>> = HashMap::default();
@@ -698,9 +610,6 @@ impl<'a> Index<'a> {
         })
     }
 
-    /// The places of every token of the document's own macro bodies: also those kept under a name made from the
-    /// document's (`\\x` of an optional argument, xparse's `\x code`). A text a command stored under a name of its own
-    /// (a title, a hook's code) is none.
     pub fn bodies(&self) -> &HashSet<Span> {
         self.bodies.get_or_init(self.sources, || {
             let name = |d: &crate::analysis::facts::Definition| self.analysis.interner.name(d.name);
@@ -715,13 +624,10 @@ impl<'a> Index<'a> {
         })
     }
 
-    /// Where a macro body of the document's holds the command `o` came from, which the call at `o` runs, itself or
-    /// through others of its macros. A body command read before that call has no part in `o`.
     pub fn in_body(&self, o: &Occurrence) -> Option<Span> {
         let at = [Some(o.span), o.expanded].into_iter().flatten().find(|s| self.bodies().contains(s))?;
         let calls: Vec<(Sym, Span)> = o.site.into_iter().chain(o.call).collect();
         let mut names: Vec<Sym> = calls.iter().map(|c| c.0).collect();
-        // `\begin{x}` runs `\x`, and `\end{x}` runs `\endx`
         for name in calls.iter().filter_map(|c| self.ends().get(&c.1)).flatten() {
             names.extend(["", "end"].iter().filter_map(|k| self.analysis.interner.lookup(&format!("{k}{name}"))));
         }
@@ -740,26 +646,18 @@ impl<'a> Index<'a> {
         None
     }
 
-    /// Every place that may hold the command `o` came from, the call first, then the command of the call's own text
-    /// (in a frame's body), then the text of a macro or a hook.
     pub fn stands(&self, o: &Occurrence) -> impl Iterator<Item = Span> {
         [Some(o.span), o.site.map(|s| s.1), o.expanded].into_iter().flatten()
     }
 
-    /// Where the command `o` came from stands in a text the document wrote before the call that ran it and no macro
-    /// body holds: a hook's code run by `\begin{document}`, a title set by `\maketitle`.
     pub fn stored(&self, o: &Occurrence) -> Option<Span> {
         let call = o.call.map(|c| c.1).filter(|at| self.own(at.file))?;
         let later = |at: &Span| at.file == call.file && !at.before(call.line, call.col);
         o.expanded.filter(|at| self.own(at.file) && !later(at) && !self.bodies().contains(at))
     }
 
-    /// The document call an occurrence came out of, when its own text is
-    /// not the document's: a macro body or a package's code.
     pub fn call(&self, o: &Occurrence) -> Option<(Sym, Span)> {
         let foreign = !self.own(o.span.file) || self.bodies().contains(&o.span);
-        // The innermost command of the call's own text (`\begin{nb}` inside
-        // `\sbox{…}{…}`) is closer than the call, for an occurrence at it too.
         let outer = o.call.is_some_and(|(_, at)| at == o.span);
         let inner = o.site.filter(|(_, at)| (foreign || outer) && *at != o.span && self.own(at.file));
         inner.or(o.call.filter(|(_, at)| foreign && *at != o.span && self.own(at.file)))
@@ -769,16 +667,12 @@ impl<'a> Index<'a> {
         *self.document_start.get_or_init(self.sources, || document_start(self.analysis))
     }
 
-    /// The outermost table or figure around `span`, as `table@line:col`:
-    /// findings on one object share it.
     pub fn group(&self, span: Span) -> Option<String> {
         let objects = self.objects.get_or_init(self.sources, || objects(self.analysis));
         let (begin, _, kind) = objects.iter().find(|(b, e, _)| b.file == span.file && (*b..=*e).contains(&span))?;
         Some(format!("{kind}@{}:{}", begin.line, begin.col))
     }
 
-    /// [`Analysis::recursion`] runs two strongly-connected-component passes
-    /// over the call graph, and several rules want the same answer.
     pub fn recursion(&self) -> &[Recursion] {
         self.recursion.get_or_init(self.sources, || self.analysis.recursion())
     }
@@ -787,14 +681,12 @@ impl<'a> Index<'a> {
         self.load_spans.get_or_init(self.sources, || self.analysis.facts.loads.iter().map(|l| l.span).collect())
     }
 
-    /// The places of errors, and of the macro body commands they came from, each with the place it is reported at.
     pub fn error_spans(&self) -> &HashMap<Span, Span> {
         self.error_spans.get_or_init(self.sources, || {
             let errors = self.analysis.facts.occurrences.iter().filter(|o| is_error(self.analysis, o));
             let mut places: HashMap<Span, Span> = HashMap::default();
             for o in errors {
                 let body = self.in_body(o).filter(|at| *at != o.span);
-                // code kept in a hook runs from `\begin{document}`
                 let hook = o.expanded.filter(|at| Some(o.span) == self.document_start() && self.own(at.file));
                 [Some(o.span), body, hook].into_iter().flatten().for_each(|at| _ = places.entry(at).or_insert(o.span));
             }
@@ -802,14 +694,10 @@ impl<'a> Index<'a> {
         })
     }
 
-    /// Why an error at `span` is not in every run, if it is not: the facts recorded there (an occurrence, an engine
-    /// error's row, an undefined name), each certain or not ([`Unsure`]). A certain error fact backs every finding
-    /// at its place.
     pub fn unsure(&self, span: Span) -> Option<&Unsure> {
         let a = self.analysis;
         let build = || {
-            // The first gap and the first assumption in run order. A finding
-            // at such a row's own place reports the row: it does not rest on it.
+            // A finding at such a row's own place reports the row and does not rest on it.
             let first = |rest| {
                 let rows = a.facts.diagnostics.iter().filter(|d| d.rest() == Some(rest));
                 let d = rows.min_by_key(|d| d.after)?;
@@ -817,14 +705,12 @@ impl<'a> Index<'a> {
                 Some(((d.after, row, d.uses), [Some(d.span), d.origin], gap_between(a, 0, d.after)?))
             };
             let firsts = [first(Rest::Gap), first(Rest::Assumed)];
-            // a file that is not there is missing whatever an earlier gap hid
             let lacks = |d: &&crate::analysis::facts::Diagnostic| {
                 d.code.meaning().reach == crate::analysis::facts::Reach::Lacks
             };
             let lacking: crate::fixed::HashSet<Span> =
                 a.facts.diagnostics.iter().filter(lacks).map(|d| d.span).collect();
             let mut at: HashMap<Span, Option<Unsure>> = HashMap::default();
-            // `index`: the occurrences before the fact, and for a row its place among the rows. `met`: an expansion's place.
             let mut fact = |span: Span, error: bool, certain: bool, index: (usize, Option<usize>), met: usize| {
                 let rests = |((after, row, asked), own, _): &&((usize, usize, usize), [Option<Span>; 2], Unsure)| {
                     index.1.map_or(*after <= index.0, |at| *row < at)
@@ -852,9 +738,8 @@ impl<'a> Index<'a> {
                     .for_each(|span| fact(span, true, true, (d.after, Some(row)), usize::MAX));
             }
             use crate::analysis::facts::MeaningKind::Undefined;
-            // Expansions and vertices come in run order. An undefined name has no vertex, so the occurrences before
-            // the next expansion with one bound those before it. An expansion under an undecided conditional is
-            // also unsure: its place differs per run.
+            // Expansions come in run order. An undefined name has no vertex, so the next expansion with one bounds
+            // it. An expansion under an undecided conditional is unsure.
             let mut index = usize::MAX;
             for (met, e) in a.facts.expansions.iter().enumerate().rev() {
                 index = e.node.map_or(index, |n| occurrences.partition_point(|o| o.node <= n));
@@ -865,31 +750,24 @@ impl<'a> Index<'a> {
         self.unsure.get_or_init(self.sources, build).get(&span)?.as_ref()
     }
 
-    /// Whether `file` is the document's own ([`Analysis::project_file`], which compares
-    /// whole paths), kept per file rather than asked per finding.
     pub fn own(&self, file: FileId) -> bool {
         let own = || self.analysis.project_file(file);
         self.origins.borrow_mut().get_mut(file as usize).map_or_else(own, |slot| *slot.get_or_insert_with(own))
     }
 
-    /// `document` or `library`, as [`crate::queries::query::origin`] names [`Self::own`].
     pub fn origin(&self, file: FileId) -> &'static str {
         if self.own(file) { "document" } else { "library" }
     }
 
-    /// Whether the document wrote `def`: made outside any package, by a
-    /// command the document wrote, under a name its own files hold.
     pub fn own_definition(&self, def: &crate::analysis::facts::Definition) -> bool {
         def.package.is_none() && def.spelled && self.written_definition(def)
     }
 
-    /// Whether what `def` made may be read: its graph vertex is live.
     pub fn used_definition(&self, def: &crate::analysis::facts::Definition) -> bool {
         let live = self.live.get_or_init(self.sources, || live_vertices(self));
         live.get(def.node.index()).copied().unwrap_or(true)
     }
 
-    /// Whether anything read the meaning of `def` without running it: a test, `\meaning`, a `\let`.
     pub fn looked_at(&self, def: &crate::analysis::facts::Definition) -> bool {
         use crate::analysis::graph::{EdgeKind, VertexTag};
         let graph = &self.analysis.graph;
@@ -902,9 +780,6 @@ impl<'a> Index<'a> {
         read.contains(&def.node)
     }
 
-    /// Whether another name the same call defined calls `def`, which makes
-    /// `def` that name's implementation rather than a definition of its own:
-    /// `\newcommand` writes both `\fe` and its `\\fe`.
     pub fn implements_sibling(&self, def: &crate::analysis::facts::Definition) -> bool {
         let sites = self.sites.get_or_init(self.sources, || Sites::of(self.analysis));
         sites.group(def.span, def.by).any(|i| {
@@ -915,8 +790,6 @@ impl<'a> Index<'a> {
     }
 }
 
-/// The definitions grouped by the call that made them, as a chain through
-/// `next` so that the common one-definition site costs no allocation.
 struct Sites {
     head: HashMap<(Span, Sym), u32>,
     next: Vec<u32>,
@@ -943,16 +816,9 @@ impl Sites {
     }
 }
 
-/// The dependency-graph vertices a real read reaches: the least fixpoint of
-/// "live" over the graph's edges (a reader depends on what it reads).
-///
-/// A call, a test and a value are live.  A definition is live when a live
-/// vertex reads it, and then so is what it is defined by: its body, whose
-/// mentions it reads, and for `\let` the read of the meaning it copies.  A
-/// definition the document did not write is live whatever reads it, since
-/// the package that made it may read it later (`\lstset`'s literate text).
-/// The check a definer makes of the name it redefines (`\renewcommand`) is no use of it, unless it prints the text
-/// (`\meaning` in `\@onelevel@sanitize`, `\patchcmd`): what it defines is made of that.
+/// The graph vertices a real read reaches, as a least fixpoint. A definition is live when a live vertex reads it. A
+/// definition from a package is live anyway, as the package may read it later. The redefinition check of
+/// `\renewcommand` is no use unless it prints the text (`\patchcmd`).
 fn live_vertices(index: &Index) -> Vec<bool> {
     use crate::analysis::graph::{EdgeKind, VertexTag};
     let graph = &index.analysis.graph;
@@ -961,7 +827,6 @@ fn live_vertices(index: &Index) -> Vec<bool> {
     let env = &index.analysis.env;
     let defs = &index.analysis.facts.defs;
     let ours: HashSet<Sym> = defs.iter().filter(|d| index.own(d.span.file)).map(|d| d.name).collect();
-    // a test stands at the name or at the definer's call (`\ifcsname` in `\renewcommand`)
     let call = |def: &crate::analysis::facts::Definition| {
         let made = graph.outgoing(def.node).iter().filter(|(_, kind)| kind.intersects(EdgeKind::SIDE_EFFECT_ON_CALL));
         let by = made.filter_map(|(to, _)| graph.vertex(*to)).find(|v| v.name == def.by);
@@ -978,7 +843,6 @@ fn live_vertices(index: &Index) -> Vec<bool> {
     };
     let tag = |v: crate::engine::env::NodeId| graph.vertex(v).map(|v| v.tag);
     let definition = |v: crate::engine::env::NodeId| tag(v) == Some(VertexTag::VariableDefinition);
-    // The reads a definition is made of: live only with it.
     let mut made_of = vec![false; graph.len()];
     for v in (0..graph.len()).map(crate::engine::env::NodeId::at).filter(|&v| definition(v)) {
         for &(to, kind) in graph.outgoing(v) {
@@ -1000,7 +864,6 @@ fn live_vertices(index: &Index) -> Vec<bool> {
         live[v.index()] = true;
     }
     while let Some(v) = work.pop() {
-        // A definition passes life on to what makes it, a reader to what it reads.
         let follow = if definition(v) { EdgeKind::DEFINED_BY } else { EdgeKind::READS };
         for &(to, kind) in graph.outgoing(v) {
             if kind.intersects(follow) && !std::mem::replace(&mut live[to.index()], true) {
@@ -1011,8 +874,7 @@ fn live_vertices(index: &Index) -> Vec<bool> {
     live
 }
 
-/// A runaway (tex.web §§ 336, 396) in library code whose unclosed text is the document's own: the call at the
-/// diagnostic's origin opens a `{` that the file or paragraph ends inside. The message names that call.
+/// A runaway (tex.web §§ 336, 396) in library code whose unclosed `{` the document's call opened. Returns that call.
 pub fn own_runaway(analysis: &Analysis, d: &crate::analysis::facts::Diagnostic) -> Option<(Span, String)> {
     let at = d.origin.filter(|_| d.code == Code::RunawayArgument && !analysis.project_file(d.span.file))?;
     let text = crate::project::overlay::read_to_string(analysis.file_path(at.file)?).ok()?;
@@ -1020,8 +882,6 @@ pub fn own_runaway(analysis: &Analysis, d: &crate::analysis::facts::Diagnostic) 
     let rest = &text[start + crate::engine::source::byte_of_col(&text[start..], at.col)..];
     let name: String = rest.chars().skip(1).take_while(|c| c.is_ascii_alphabetic() || *c == '@').collect();
     let mut chars = rest.chars().skip(1 + name.len());
-    // Its arguments: `[…]` and `{…}` groups, up to a `}` that closes the
-    // last one opened. Only a macro not `\long` ends at a blank line.
     let par = d.message.starts_with("Paragraph ended");
     let (mut depth, mut blank) = (0u32, false);
     let end = loop {
@@ -1057,108 +917,76 @@ pub fn own_runaway(analysis: &Analysis, d: &crate::analysis::facts::Diagnostic) 
     Some((at, format!("{}: the argument of `\\{name}` opened here never closes, {end}", first.trim_end())))
 }
 
-/// The installed package that, with what it loads, defines `name` (no backslash), per the cached index of what
-/// each file defines ([`crate::caches::exports`]). It is a proposal the user accepts, never applied alone.
-/// Completion offers the same package ([`crate::caches::exports::Exports::package_for`]): of several, the most
-/// loaded, so `\includegraphics` is graphicx's.
+/// A proposal for the user to accept, never applied alone.
 pub fn providing_package(analysis: &Analysis, name: &str) -> Option<String> {
     let index = exports(analysis)?;
     let pick = index.package_for(name);
-    // A package defining it through a definer this run never saw (url's `\DeclareUrlCommand`) says so in its own
-    // run: at most `limits.provider_probes`, most loaded first.
     let tries = analysis.settings.limits.provider_probes as usize;
-    // The index's own pick is checked too: a `\def\foo` in a macro body (pdfpages) is no definition a load makes.
     let proposed = index.proposed(name, pick.as_deref());
-    // and must load clean under the document's class: beamer's `beamerbasetheorems` defines `theorem`, which an
-    // article cannot load.
+    // it must also load cleanly under the document's class
     let defines = |p: &String| defines(analysis, p, name);
-    // A proposal needs its run's word. The index's pick stands unless its run refutes it: one the clock stopped
-    // refutes nothing.
+    // The index's pick stands unless its run refutes it. A run the clock stopped refutes nothing.
     let found = first_defining(proposed.into_iter().take(tries).map(|p| (defines(&p), p)));
     found.or_else(|| pick.filter(|p| matches!(defines(p), (true, _) | (_, true))))
 }
 
-/// Whether `package` loads clean and then holds a `name` of its own, and whether the clock stopped its run, which
-/// leaves that open.
 fn defines(analysis: &Analysis, package: &str, name: &str) -> (bool, bool) {
     let run = probe(analysis, &[], package, "");
     (run.clean && run.own.contains(name), run.timed)
 }
 
-/// Whether the index's word that `package` defines `name` stands: its own run does not refute it. The index knows
-/// the installed file, and the project may have one of that name.
 pub fn defines_still(analysis: &Analysis, package: &str, name: &str) -> bool {
-    // one that could not be tried refutes nothing
     defines(analysis, package, name).0 || probe(analysis, &[], package, "").absent
 }
 
-/// The first of `runs`, each `((defines, timed), package)`, that defines the name. None where the clock stopped one
-/// before it: that one was preferred and its verdict is open, so the machine's load never changes a pick.
+/// The first run that defines the name. None if the clock stopped an earlier one, so machine load never changes the
+/// pick.
 fn first_defining(mut runs: impl Iterator<Item = ((bool, bool), String)>) -> Option<String> {
     runs.find(|&((defines, timed), _)| defines || timed).and_then(|((defines, _), p)| defines.then_some(p))
 }
 
-/// The installed packages that define `name` and all that `package` defines ([`Exports::wider`]).
-///
-/// [`Exports::wider`]: crate::caches::exports::Exports::wider
 pub fn wider_packages(analysis: &Analysis, package: &str, name: &str) -> Vec<String> {
     exports(analysis).map_or(Vec::new(), |e| e.wider(package, name))
 }
 
-/// The package documents load to get `package`, where that is another one ([`Exports::whole`]): graphicx for graphics.
-///
-/// [`Exports::whole`]: crate::caches::exports::Exports::whole
 pub fn whole_package(analysis: &Analysis, package: &str) -> Option<String> {
     exports(analysis)?.whole(package).map(str::to_string)
 }
 
-/// The package to offer for `name` of `package`: one that has all of it and is loaded more (xcolor for color, not amstex
-/// for amsfonts), else the one it is a part of ([`whole_package`]).
 fn instead(index: &crate::caches::exports::Exports, package: &str, name: &str) -> Option<String> {
     let loads = |p: &str| index.load_count(&package_file(p));
     let wider = index.wider(package, name).into_iter().find(|p| loads(p) > loads(package));
     wider.or_else(|| index.whole(package).map(str::to_string))
 }
 
-/// What one probe run said: whether its call ran clean, and the names the probed package's own
-/// files define (the package, or a file it reads itself, never one another package reads) and
-/// the run still holds at its end.
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Probed {
     clean: bool,
-    /// The package's file was not there to load (a bundle that fetches on demand), or the clock
-    /// stopped the probe: the call untried.
     absent: bool,
-    /// The clock stopped the probe: its verdict is open. It refutes nothing, and no package after it
-    /// in an order of preference wins over it, so the machine's load never changes a pick. Never kept.
+    /// The clock stopped the probe. It refutes nothing and no later package wins over it, so machine load never
+    /// changes a pick. Never cached.
     #[serde(skip)]
     timed: bool,
-    /// The package's own file was not there (a bundle not fetched yet): fetched, it can be tried. Never kept.
+    /// Never cached: fetched, it can be tried.
     #[serde(skip)]
     missing: bool,
     own: std::sync::Arc<HashSet<String>>,
-    /// Every name the package's files defined during the run, in a group too.
     made: std::sync::Arc<HashSet<String>>,
-    /// The limit that stopped the run: its verdict is no answer, and the rule says what it left unchecked.
     cut: Option<String>,
 }
 
-/// The file a LaTeX "File `⟨name⟩' not found" error names: a lookup that found nothing, not a
-/// fault of the code that made it.
 pub fn missing_file(message: &str) -> Option<&str> {
     let rest = &message[message.find("File `")? + "File `".len()..];
     Some(&rest[..rest.find("' not found")?])
 }
 
-/// Whether one of the packages `chosen` defines `name` while `call` runs (tikz's `\\node`, set only inside
-/// `tikzpicture`). No index lists it as an export, but the name is that package's. `Err`: not checked, as one of
-/// them is untried ([`Probed::absent`]), so it may define it; with the packages whose files were not there to
-/// load (the playground fetches them, then asks again), none where a clock stopped the probe.
+/// Whether one of `chosen` defines `name` while `call` runs (tikz's `
+/// ode` exists only inside `tikzpicture`). `Err` if one of them is untried, listing the packages whose files were
+/// missing (the playground fetches them and asks again).
 pub fn defined_by(analysis: &Analysis, chosen: &[String], name: &str, call: &str) -> Result<bool, Vec<String>> {
     made_by(chosen.iter().map(|p| (p.as_str(), probe(analysis, &[], p, call))), name)
 }
 
-/// [`defined_by`] over the probes of the chosen packages, in order.
 fn made_by<'a>(probes: impl IntoIterator<Item = (&'a str, Probed)>, name: &str) -> Result<bool, Vec<String>> {
     let (mut untried, mut missing) = (false, Vec::new());
     for (package, run) in probes {
@@ -1173,14 +1001,11 @@ fn made_by<'a>(probes: impl IntoIterator<Item = (&'a str, Probed)>, name: &str) 
     if untried { Err(missing) } else { Ok(false) }
 }
 
-/// A document of the run's class that loads `with`, then `package`, and makes `call`, run once per
-/// process for that text and the settings it runs under. Its step limits decide; one the clock
-/// (`limits.probe_seconds`) stopped is [`Probed::timed`], kept by nobody.
+/// One stopped by the clock is not cached.
 fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Probed {
     probe_beside(analysis, with, package, "", call)
 }
 
-/// [`probe`] with `own` in the preamble after the loads: definitions of the document's.
 fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, call: &str) -> Probed {
     let loads = loads(with, package);
     let text = trial(class_of(analysis), &loads, own, call);
@@ -1197,7 +1022,6 @@ fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, 
         Plan::Open(_) => return Probed::open(),
         Plan::Ahead => {
             return crate::caches::document::known(&text, roots, &settings).unwrap_or_else(|| {
-                // one beside definitions of the document's is no other ask's: left to this one
                 if own.is_empty() {
                     OPEN.set(Plan::Open(Trial { loads, call: call.into() }));
                 }
@@ -1223,15 +1047,12 @@ fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, 
     probed
 }
 
-/// The first installed class the run loads, else LaTeX's standard one. A class of the document's own loads its whole
-/// preamble, the package tried among it.
 fn class_of(analysis: &Analysis) -> &str {
     use crate::engine::builtins::LoadKind;
     let installed = |l: &&Load| l.kind == LoadKind::Class && l.file.is_some_and(|f| !analysis.project_file(f));
     analysis.facts.loads.iter().find(installed).map_or("article", |l| l.name.as_str())
 }
 
-/// What a trial of `package` beside `with` loads. One among them stays in its place: the trials of all of them are one.
 fn loads(with: &[String], package: &str) -> Vec<String> {
     let mut loads = with.to_vec();
     if with.iter().all(|p| p != package) {
@@ -1240,14 +1061,12 @@ fn loads(with: &[String], package: &str) -> Vec<String> {
     loads
 }
 
-/// The document of one trial ([`probe`]).
 fn trial(class: &str, loads: &[String], own: &str, call: &str) -> String {
     let loads: String = loads.iter().map(|p| format!("\\usepackage{{{p}}}\n")).collect();
     format!("\\documentclass{{{class}}}\n{loads}{own}\\begin{{document}}\n{call}\n\\end{{document}}\n")
 }
 
-/// [`crate::caches::document::once`] for a trial: one the clock stopped says nothing to keep, yet stands for this
-/// process. Each asker ran it again, three times the clock's limit in one lint.
+/// One the clock stopped is kept for this process only, so later askers do not rerun it.
 fn trial_once(
     text: &str,
     roots: &[std::path::PathBuf],
@@ -1256,14 +1075,12 @@ fn trial_once(
     judge: impl FnOnce(&Analysis) -> (Probed, bool),
 ) -> Probed {
     let probed = crate::caches::document::once(text, roots, settings, run, judge);
-    // one stopped as unwanted was not tried at all
     if probed.timed && !crate::analysis::probe::unwanted() {
         crate::caches::document::remember(text, roots, settings, &probed);
     }
     probed
 }
 
-/// The package or class `file` belongs to: the nearest up its chain of loads.
 fn owner(run: &Analysis, mut file: FileId) -> Option<&str> {
     for _ in 0..run.files.len() {
         let path = &run.files.get(usize::from(file))?.path;
@@ -1276,7 +1093,6 @@ fn owner(run: &Analysis, mut file: FileId) -> Option<&str> {
     None
 }
 
-/// The definitions the files of `package` make in this run.
 fn defs_from<'r>(run: &'r Analysis, package: &str) -> impl Iterator<Item = &'r Definition> {
     let own = package_file(package);
     let files: HashSet<FileId> = (0..run.files.len())
@@ -1286,20 +1102,16 @@ fn defs_from<'r>(run: &'r Analysis, package: &str) -> impl Iterator<Item = &'r D
     run.facts.defs.iter().filter(move |d| files.contains(&d.span.file))
 }
 
-/// The errors a run may raise and the warnings its classes and packages print.
 fn complaints(run: &Analysis) -> std::collections::BTreeSet<String> {
     let warns = |o: &&Occurrence| o.kind == OccKind::Message && o.key.contains(" Warning: ");
     let warnings = run.facts.occurrences.iter().filter(warns).map(|o| o.key.clone());
     run.facts.raised.iter().map(|e| e.text.clone()).chain(warnings).collect()
 }
 
-/// What the document's loads leave in some order of them, run without the rest of the document.
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Ordered {
     complaints: std::collections::BTreeSet<String>,
-    /// The names several files define, each with the file whose definition holds at the end.
     holds: std::collections::BTreeMap<String, String>,
-    /// The run reached its end.
     whole: bool,
 }
 
@@ -1318,8 +1130,6 @@ impl Ordered {
     }
 }
 
-/// Whether `package`'s definition of `name` holds once the document's class and packages are loaded as `loads`
-/// orders them, with no error or warning the document lacks. `false` where the run of them does not tell.
 pub fn holds_in_order(analysis: &Analysis, loads: &[&Load], package: &str, name: &str) -> bool {
     use crate::caches::document::{known, once, probing};
     let request = |l: &&Load| {
@@ -1330,7 +1140,6 @@ pub fn holds_in_order(analysis: &Analysis, loads: &[&Load], package: &str, name:
     let preamble: String = loads.iter().map(request).collect();
     let text = format!("{preamble}\\begin{{document}}\n\\end{{document}}\n");
     let mut settings = probing(&analysis.settings);
-    // the project's own packages stand beside the document
     settings.search_paths.extend(analysis.main_path().parent().map(std::path::Path::to_path_buf));
     let roots = &analysis.distribution.roots;
     let ordered = if crate::analysis::probe::leaves_trials() {
@@ -1348,11 +1157,8 @@ pub fn holds_in_order(analysis: &Analysis, loads: &[&Load], package: &str, name:
         && ordered.holds.get(name).is_some_and(|file| *file == package_file(package))
 }
 
-/// What the run of a [`trial`] of `loads` says, and whether another may take its word. The names are the last load's.
 fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
     let package = loads.last().map_or("", String::as_str);
-    // a file the probe's document does not have (`example-image` where the playground's bundle
-    // has not fetched it) says nothing about whether the package takes the call
     let fault = |e: &crate::analysis::facts::RaisedError| e.certain && missing_file(&e.text).is_none();
     let clean = !run.exhausted
         && !run.facts.raised.iter().any(fault)
@@ -1364,9 +1170,7 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
     let absent = run.facts.loads.iter().any(|l| {
         loads.contains(&l.name) && l.kind.is_package() && l.status == crate::analysis::facts::LoadStatus::NotFound
     });
-    // A probe a limit stopped is untried: it says nothing of what the package does.
     let hit = run.limits.iter().rfind(|l| matches!(l.key, "seconds" | "memory")).or(run.limits.last());
-    // named as the user sets them: the probe's own clock and steps
     let named = |key: &str| match key {
         "seconds" => "probe_seconds".to_string(),
         "steps" => "provider_steps".to_string(),
@@ -1374,7 +1178,6 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
     };
     let cut =
         run.stopped().then(|| hit.map_or("a limit".into(), |l| format!("limits.{} = {}", named(l.key), l.shown())));
-    // One the clock stopped says how loaded the machine was: for this ask only, a later one runs it again.
     let timed = run.limits.iter().any(|l| l.key == "seconds");
     let probed = Probed {
         clean: clean && cut.is_none(),
@@ -1385,12 +1188,10 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
         cut,
         timed,
     };
-    // Nor does one stopped as unwanted say what the package does, nor one whose package was not there yet.
     (probed, !timed && !absent && !crate::analysis::probe::unwanted())
 }
 
 impl Probed {
-    /// The answer to a trial not made yet: a search it is asked in ends.
     fn open() -> Probed {
         crate::util::seen::note(crate::util::seen::OPEN);
         let (own, made) = Default::default();
@@ -1398,14 +1199,12 @@ impl Probed {
     }
 }
 
-/// What a trial tries ([`probe`]).
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Trial {
     loads: Vec<String>,
     call: String,
 }
 
-/// Whether trials are made as they are asked for, or [`ahead`] looks for the first one still to make.
 #[derive(Clone, Default)]
 enum Plan {
     #[default]
@@ -1418,18 +1217,15 @@ thread_local!(static OPEN: std::cell::RefCell<Plan> = const { std::cell::RefCell
 
 thread_local!(static LEFT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) });
 
-/// How many trials this thread left so far ([`crate::analysis::probe::leaving_trials`]): an answer that raised it is a
-/// guess, and stands open.
+/// An answer that raised this count is a guess and must stay open.
 pub fn left() -> u64 {
     LEFT.get()
 }
 
-/// Whether an ask made now only plans trials ([`ahead`]): the next one may find them answered.
 pub(crate) fn planning() -> bool {
     OPEN.with_borrow(|plan| !matches!(plan, Plan::Off))
 }
 
-/// Plans no more when it goes, as when an ask unwinds.
 struct Planned;
 
 impl Drop for Planned {
@@ -1438,14 +1234,9 @@ impl Drop for Planned {
     }
 }
 
-/// The most trials run side by side: each loads the kernel and holds a document of its own.
 const SIDE_BY_SIDE: usize = 4;
 
-/// Makes the trials `ask` of each of `asks` will want, so that it finds them answered. Which those are hangs on
-/// answers, so each round runs the first open one of every ask. The trials of one package follow each other from one
-/// load of it, and packages go side by side. `call`: the call an ask tries once a package is found, run with the search.
-/// The asks still decide: a trial no one may keep (its clock ran out) they make themselves. None is made where they are
-/// left.
+/// Makes the trials the asks will want ahead of time. The asks still decide and redo those nobody may keep.
 pub fn ahead<A>(analysis: &Analysis, asks: &[A], ask: impl Fn(&A), call: impl Fn(&A) -> Option<String>) {
     use crate::project::overlay;
     if crate::analysis::probe::leaves_trials() {
@@ -1453,7 +1244,6 @@ pub fn ahead<A>(analysis: &Analysis, asks: &[A], ask: impl Fn(&A), call: impl Fn
     }
     let settings = crate::caches::document::probing(&analysis.settings);
     let (class, roots) = (class_of(analysis), &analysis.distribution.roots);
-    // A thread that finds no kernel in the cache builds its own, and one whose work may be stopped is asked here.
     let alone = crate::analysis::probe::held_here() || crate::caches::format::enabled_cache_dir(&settings).is_none();
     let workers = if alone { 1 } else { analysis.settings.limits.workers(SIDE_BY_SIDE) };
     let (started, encoding) = (crate::analysis::probe::run_started(), crate::engine::source::encoding());
@@ -1468,7 +1258,6 @@ pub fn ahead<A>(analysis: &Analysis, asks: &[A], ask: impl Fn(&A), call: impl Fn
             ask(a);
             let Plan::Open(open) = OPEN.take() else { return false };
             let also = call(a).filter(|_| open.call.is_empty()).map(|call| Trial { call, ..open.clone() });
-            // tried in an earlier round, and kept by no one
             if asked.contains(&open) && round.get(&open.loads).is_none_or(|calls| !calls.contains(&open.call)) {
                 return false;
             }
@@ -1496,7 +1285,6 @@ pub fn ahead<A>(analysis: &Analysis, asks: &[A], ask: impl Fn(&A), call: impl Fn
     }
 }
 
-/// The trials of `calls`, each on from the state the one before it reached with `loads` loaded.
 fn trials(
     class: &str,
     loads: &[String],
@@ -1515,29 +1303,19 @@ fn trials(
         };
         let judge = |run: &Analysis| {
             let (probed, keep) = judge(run, loads);
-            // states held beside the run weigh on `limits.memory`: a cut here may be none alone
             (probed.clone(), keep && (calls.len() == 1 || probed.cut.is_none()))
         };
         trial_once(&text, roots, settings, run, judge);
     }
 }
 
-/// The installed package to load for `name`: a code file's own package, else the one that defines
-/// it itself, the most loaded of several ([`crate::caches::exports::Exports::package_for`]).
 pub fn provider(analysis: &Analysis, name: &str) -> Option<String> {
-    // a name a code file defines is its package's (`tikzpicture` is tikz's, though forest `\let`s it)
     exports(analysis)?.package_for(name)
 }
 
-/// The installed package to load for `call`, a call of `name` the run lacks: of the packages that
-/// may provide it ([`crate::caches::exports::Exports::candidates`]), the most loaded under which the
-/// call runs clean, at most `limits.provider_probes` tried; else [`provider`]. Clean: a document of
-/// the run's class that loads it and makes the call reaches `\end{document}` with no certain error,
-/// TeX's verdict on the package's real code (graphics' `\includegraphics[width=1cm]{x}` reads to the
-/// end for `[llx,lly]`'s comma). `with`: the packages the same write loads for the call's other names.
-///
-/// A package of the name's own that defines it (`multirow` for `\multirow`) is taken untried: a trial of a whole
-/// table fails for faults of the table, and a package that merely loads it, stopped by the clock, would win.
+/// The installed package to load for `call` of `name`: the most loaded candidate under which the call runs without
+/// certain error, at most `limits.provider_probes` tried, else [`provider`]. `with`: packages loaded for the other
+/// names. A package named after `name` (`multirow`) is taken untried.
 pub fn provider_for(analysis: &Analysis, name: &str, call: &str, with: &[String]) -> Option<String> {
     let tries = analysis.settings.limits.provider_probes as usize;
     let first = provider(analysis, name);
@@ -1545,11 +1323,9 @@ pub fn provider_for(analysis: &Analysis, name: &str, call: &str, with: &[String]
         return first;
     }
     let others = exports(analysis)?.candidates(name).into_iter().filter_map(|f| f.package_stem().map(str::to_string));
-    // The usual provider first: the others are tried only when the call fails under it.
     let packages: Vec<String> =
         first.clone().into_iter().chain(others.filter(|p| Some(p) != first.as_ref())).take(tries).collect();
-    // alone too, when another name's provider beside it spoiled the call (the index names
-    // pgflibraryplotmarks for tikz's `\\node`; loaded first it broke the picture, and tcolorbox won)
+    // Tried alone too, as another provider beside it can spoil the call (pgflibraryplotmarks for tikz's `\node`).
     let verdict = |p: &str| {
         let run = probe(analysis, with, p, call);
         match !run.clean && !with.is_empty() && probe(analysis, &[], p, call).clean {
@@ -1560,11 +1336,8 @@ pub fn provider_for(analysis: &Analysis, name: &str, call: &str, with: &[String]
     pick(&packages, verdict, |p, of| package_loads(analysis, p, of)).or(first)
 }
 
-/// Of `packages`, in order, the first the call runs clean under ([`Probed::clean`]); else the first that
-/// could not be tried (not in a bundle yet) before one under which it failed: an untried package may take
-/// it, a failed one does not. A probe the clock stopped ends the search: its package stays the pick, so a
-/// loaded machine never lets a later one win. Of the untried, one that `loads` the first takes more calls
-/// (graphicx for graphics' `\includegraphics[width=1cm]{x}`).
+/// The first of `packages` under which the call runs clean, else the first untried, never a failed one. A
+/// clock-stopped probe ends the search so load never changes the pick.
 fn pick(
     packages: &[String],
     mut verdict: impl FnMut(&str) -> Probed,
@@ -1587,23 +1360,18 @@ fn pick(
     untried.iter().find(|p| **p != of && loads(p, of)).copied().or(Some(of)).cloned()
 }
 
-/// Whether `call` runs clean in a document that loads `package`, or the clock stopped its probe.
 pub fn takes(analysis: &Analysis, package: &str, call: &str) -> bool {
     let run = probe(analysis, &[], package, call);
     run.clean || run.timed
 }
 
-/// Whether `call`, met in a formula (`math`) or in text, may run there under `package`: not when it fails there and runs
-/// clean in the other mode (amsfonts' `\bold{x}` in text).
 pub fn fits(analysis: &Analysis, package: &str, call: &str, math: bool) -> bool {
     let run = |math| probe(analysis, &[], package, &if math { format!("${call}$") } else { call.to_string() });
     let here = run(math);
     here.clean || here.absent || !run(!math).clean
 }
 
-/// Whether the document cannot load `package` as it is: it makes a name new that the package has (siunitx' `\\unit`),
-/// which LaTeX refuses or the package loses. A trial with the names made in the preamble says so: a package may give a
-/// name only where it is free (siunitx' `\\ms`, at `\\begin{document}`).
+/// LaTeX refuses or loses a package that makes a name the document already has.
 pub fn takes_a_name(analysis: &Analysis, package: &str) -> bool {
     analysis.timings.made("names a package takes");
     let facts = &analysis.facts;
@@ -1617,19 +1385,14 @@ pub fn takes_a_name(analysis: &Analysis, package: &str) -> bool {
         let both: std::collections::BTreeSet<&str> = names.filter(|n| run.own.contains(*n)).collect();
         !both.is_empty() && {
             let made: String = both.iter().map(|n| format!("\\newcommand*\\{n}{{}}")).collect();
-            // siunitx sets `\ms` within its groups, and leaves the document's: what counts is the meaning in the text
             let kept = both.iter().map(|n| format!("\\ifx\\{n}\\empty\\else\\errmessage{{\\string\\{n}}}\\fi"));
             !probe_beside(analysis, &[], package, &format!("{made}\n"), &kept.collect::<String>()).clean
         }
     }
 }
 
-/// Whether the document writes a command that `from`, which it loads, defines and `to` does not (`\\verbatim` in a
-/// definition, which fancyvrb leaves to the kernel). Only such a command makes a trial of `to`.
 pub fn loses(report: &crate::linter::Report, from: &str, to: &str) -> bool {
     let analysis = report.analysis();
-    // Another meaning a call gives a name known before (wrapfig's `\\par` beside a figure) is no command of the package,
-    // unlike one its loading gives (verbatim's `\\verbatim`).
     let bodies: HashSet<Span> = defs_from(analysis, from)
         .filter_map(|d| d.mac.as_ref())
         .flat_map(|m| m.replacement_text.iter().map(|t| t.span))
@@ -1643,7 +1406,6 @@ pub fn loses(report: &crate::linter::Report, from: &str, to: &str) -> bool {
             && edits.command_name(e.span).is_some_and(|n| n == analysis.interner.name(e.name))
     };
     let mut used: HashSet<Sym> = analysis.facts.expansions.iter().filter(written).map(|e| e.name).collect();
-    // what its file is known to define needs no trial, which would load the document's class
     let file = package_file(to);
     if let Some(index) = exports(analysis).filter(|_| !used.is_empty()) {
         used.retain(|&name| !index.candidates(analysis.interner.name(name)).contains(&file));
@@ -1655,8 +1417,6 @@ pub fn loses(report: &crate::linter::Report, from: &str, to: &str) -> bool {
     new.clean && used.iter().any(|&name| !new.own.contains(analysis.interner.name(name)))
 }
 
-/// Names the installed packages define that `keep` takes (`env`: environments only), the `n` best by `rank`
-/// (lowest first), among equals the most widely used ([`crate::caches::exports::Exports::fame`]) and shortest, each with the package to load for it ([`crate::caches::exports::Exports::package_for`]).
 pub fn offered<K: Ord>(
     analysis: &Analysis,
     keep: impl Fn(&str) -> bool,
@@ -1670,15 +1430,11 @@ pub fn offered<K: Ord>(
     names.into_iter().filter_map(|n| Some((n.clone(), package_of(&index, &n)?))).take(n).collect()
 }
 
-/// The package to load for `name`: xcolor, not color, for `\\textcolor`, graphicx, not graphics, for
-/// `\\includegraphics` ([`instead`]), as the fix of `undefined-control-sequence` picks it.
 fn package_of(index: &crate::caches::exports::Exports, name: &str) -> Option<String> {
     let package = index.package_for(name)?;
     Some(instead(index, &package, name).unwrap_or(package))
 }
 
-/// The names `keep` takes that only a class not loaded has, the `n` best as in [`offered`], each with that class
-/// ([`crate::caches::exports::Exports::class_for`]).
 pub fn offered_classes<K: Ord>(
     analysis: &Analysis,
     keep: impl Fn(&str) -> bool,
@@ -1699,9 +1455,6 @@ fn of_class(index: &crate::caches::exports::Exports, name: String, class: String
     crate::caches::exports::Brought { name, package: class, args }
 }
 
-/// Of the names in `completion.common`, those the run did not define and `known` does not hold, each with the package
-/// to load for it, then those of a class (`\\chapter`): what authors type most, offered though not loaded. No
-/// environments: they are typed in `\\begin{`.
 pub fn common_unloaded(analysis: &Analysis, known: impl Fn(&str) -> bool) -> [Vec<crate::caches::exports::Brought>; 2] {
     let undefined = |n: &str| {
         let sym = analysis.interner.lookup(n);
@@ -1726,7 +1479,6 @@ pub fn common_unloaded(analysis: &Analysis, known: impl Fn(&str) -> bool) -> [Ve
     [packages.collect(), classes.collect()]
 }
 
-/// `names` with their packages, those left out that the tagging status calls incompatible while tagging is active or may be.
 pub fn compatible(analysis: &Analysis, names: Vec<(String, String)>) -> Vec<(String, String)> {
     if !crate::analysis::tagging::of(analysis).is_some_and(|t| t.active() != Some(false)) {
         return names;
@@ -1736,8 +1488,6 @@ pub fn compatible(analysis: &Analysis, names: Vec<(String, String)>) -> Vec<(Str
     names.into_iter().zip(codes).filter(|(_, c)| !matches!(c, Some(1 | 2))).map(|(f, _)| f).collect()
 }
 
-/// Whether a meaning of `name` requests packages: its replacement text names the kernel's
-/// `\@pkgextension`, as `\usepackage` and `\RequirePackage` do (latex.ltx, ltclass.dtx).
 pub fn requests_packages(analysis: &Analysis, name: Sym) -> bool {
     let Some(extension) = analysis.interner.lookup("@pkgextension") else { return false };
     analysis.facts.defs.iter().any(|def| {
@@ -1746,13 +1496,8 @@ pub fn requests_packages(analysis: &Analysis, name: Sym) -> bool {
     })
 }
 
-/// A name, its file, arguments, loads, and the package it is a part of with those that replace it ([`export_names`]).
 pub type Exported = (String, String, Option<String>, usize, [String; 2]);
 
-/// The names a document can write, each with the file to load for it
-/// ([`crate::caches::exports::Exports::names`]), the arguments the shipped index has for it
-/// ([`crate::caches::exports::Exports::arguments`]), how many files load it, and the package it is a part of and those
-/// that replace it, comma-separated: `satex query exports`, which the site build ships.
 pub fn export_names(analysis: &Analysis) -> Vec<Exported> {
     let Some(e) = exports(analysis) else { return Vec::new() };
     let mut instead: crate::fixed::HashMap<String, [String; 2]> = Default::default();
@@ -1768,7 +1513,6 @@ pub fn export_names(analysis: &Analysis) -> Vec<Exported> {
             let args = args.map(str::to_string);
             let loads = e.load_count(&file);
             let sty = |p: String| package_file(p);
-            // a `+name` names no definer to replace
             let instead = match name.starts_with(['+', '=']) {
                 true => Default::default(),
                 false => (instead.entry(file.clone()))
@@ -1783,7 +1527,6 @@ pub fn export_names(analysis: &Analysis) -> Vec<Exported> {
         .collect()
 }
 
-/// The files the preamble's text loads and the run has not read, as far as a run reads such files (`load`).
 pub fn unread(analysis: &Analysis, sources: &super::fix::Sources) -> Vec<String> {
     let load = &analysis.settings.load;
     let mut files = super::fix::Edits { analysis, sources }.listed();
@@ -1794,16 +1537,11 @@ pub fn unread(analysis: &Analysis, sources: &super::fix::Sources) -> Vec<String>
     files
 }
 
-/// The files that load others whatever their options, each with how many files load it and those it loads
-/// ([`crate::caches::exports::Exports::loading`]): rows without a name of `satex query exports`.
 pub fn export_loads(analysis: &Analysis) -> Vec<(String, usize, String)> {
     let Some(e) = exports(analysis) else { return Vec::new() };
     e.loading().map(|(f, loads)| (f.to_string(), e.load_count(f), loads.join(","))).collect()
 }
 
-/// The names that packages the preamble's text loads and the run has not read yet (an edit since, or no run yet, then
-/// its class's too) define, each with its package: in scope at the caret, though no run says so
-/// ([`crate::caches::exports::Exports::brought`]).
 pub fn brought(
     analysis: &Analysis,
     sources: &super::fix::Sources,
@@ -1817,8 +1555,6 @@ pub fn brought(
     exports_for(analysis, &files, &[]).map(|e| e.brought(&files, keep, env)).unwrap_or_default()
 }
 
-/// The names `keep` takes that `files`, which the text loads and no run has read, let a call read otherwise than the run
-/// says ([`crate::caches::exports::Exports::called`]).
 pub fn called(
     analysis: &Analysis,
     files: &[String],
@@ -1830,14 +1566,10 @@ pub fn called(
     exports_for(analysis, files, &[]).map(|e| e.called(files, keep)).unwrap_or_default()
 }
 
-/// The arguments `name` reads as `package` defines it, as letters ([`crate::caches::exports::Exports::arguments`]).
 pub fn export_arguments(analysis: &Analysis, name: &str, package: &str) -> Option<String> {
     exports(analysis)?.arguments(name, package).map(str::to_string)
 }
 
-/// The run of a document that only loads `package` (or the class of that name) under the class of `analysis`: what a
-/// name it defines means, before a run of the document says so. A run of the engine, under a [`probe`]'s limits. `None`
-/// where a limit ended it.
 pub fn loading(analysis: &Analysis, package: &str) -> Option<Analysis> {
     let class = !installed_package(analysis, package);
     let text = match class {
@@ -1849,27 +1581,19 @@ pub fn loading(analysis: &Analysis, package: &str) -> Option<Analysis> {
     (!run.stopped()).then_some(run)
 }
 
-/// Whether package `name` is installed: the exports index lists `name.sty`, or the installation's
-/// file index does (a package that only loads others, as `libertinus` does, defines no name of its own).
 pub fn installed_package(analysis: &Analysis, name: &str) -> bool {
     let file = package_file(name);
     exports(analysis).is_some_and(|e| e.files.contains(&file))
         || crate::caches::distribution::has_file(&analysis.distribution.roots, &file)
 }
 
-/// What a definer does to a name that already has a meaning.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Guard {
-    /// Raises `already defined` (`\newcommand`, `\NewDocumentCommand`, `\cs_new:Npn`).
     Refuses,
-    /// Keeps the meaning (`\providecommand`).
     Keeps,
-    /// Overwrites it (`\def`, `\DeclareRobustCommand`).
     Blind,
 }
 
-/// How `definer` treats a defined name, from its spelling: a `new` word refuses, `provide` keeps.
-/// The seam for the footprint's record of the test a definition reads.
 pub fn guard(definer: &str) -> Guard {
     let bare = definer.trim_start_matches('\\').to_lowercase();
     let words = bare.split(':').next().unwrap_or_default();
@@ -1882,38 +1606,29 @@ pub fn guard(definer: &str) -> Guard {
     }
 }
 
-/// How many installed files load the file named `file` (`x.sty`): 0 without an index.
 pub fn users_of(analysis: &Analysis, file: &str) -> usize {
     exports(analysis).map_or(0, |e| e.users_of(file))
 }
 
-/// Whether installed package `a` loads package `b`, itself or through what it loads.
 pub fn package_loads(analysis: &Analysis, a: &str, b: &str) -> bool {
     exports(analysis).is_some_and(|e| e.reaches(&package_file(a), &package_file(b)))
 }
 
-/// The load of the pgf or TikZ library that declares `name`, an arrow tip,
-/// shape or key a library error names: `\usetikzlibrary{arrows.meta}`.
 pub fn providing_library(analysis: &Analysis, name: &str) -> Option<String> {
     let tikz = loaded(analysis, "tikz");
-    // a load command the run defines: no `\usetikzlibrary` without TikZ
     let usable = |load: &String| {
         load_parts(load).and_then(|(cmd, _)| analysis.interner.lookup(cmd)).is_some_and(|s| analysis.env.is_defined(s))
     };
     let exports = exports(analysis)?;
-    // by its kind: a key `as node` is no macro `\\node`
     let kinded = crate::caches::exports::DECLARED.map(|kind| format!("{kind}:{name}"));
     let mut providers = kinded.iter().flat_map(|n| exports.providers(std::slice::from_ref(n)));
     providers.find_map(|(file, _)| library_load(&file, tikz).filter(usable))
 }
 
-/// The `kind` names (`mathfont`) the installation's files declare, each with the files declaring it.
 pub fn declared(analysis: &Analysis, kind: &str) -> Vec<(String, Vec<String>)> {
     exports(analysis).map_or(Vec::new(), |e| e.declared(kind))
 }
 
-/// The `kind` names (`arrow`) the installation's pgf and TikZ libraries declare, each with the load
-/// that brings it.
 pub fn library_declared(analysis: &Analysis, kind: &str) -> Vec<(String, String)> {
     let Some(index) = exports(analysis) else { return Vec::new() };
     let tikz = loaded(analysis, "tikz");
@@ -1924,8 +1639,6 @@ pub fn library_declared(analysis: &Analysis, kind: &str) -> Vec<(String, String)
         .collect()
 }
 
-/// The load of a library file: `\usetikzlibrary` reads pgf's libraries too, so a TikZ document
-/// asks for them with it.
 fn library_load(file: &str, tikz: bool) -> Option<String> {
     let stem = file.strip_suffix(".code.tex")?;
     let (lib, pgf) = match stem.strip_prefix("tikzlibrary") {
@@ -1935,7 +1648,6 @@ fn library_load(file: &str, tikz: bool) -> Option<String> {
     Some(format!("\\use{}library{{{lib}}}", if pgf { "pgf" } else { "tikz" }))
 }
 
-/// A load string's command and item: `\\usetikzlibrary{calc}` -> (`usetikzlibrary`, `calc`).
 pub fn load_parts(load: &str) -> Option<(&str, &str)> {
     let (cmd, rest) = load.trim().strip_prefix('\\')?.split_once('{')?;
     Some((cmd, rest.strip_suffix('}')?))
@@ -1945,14 +1657,12 @@ pub use crate::engine::tex::uncommented_text as uncommented;
 
 type NameIndex = std::sync::Arc<std::sync::OnceLock<std::sync::Arc<crate::caches::exports::Exports>>>;
 
-/// The index [`exports`] builds and the definers it is built with: by what the trees hold, as a server outlives an
-/// installed package. A run that knows a definer the index was built without has it built again with both, never
-/// with fewer: the first asker may be a run that loaded nothing (a server's blank one, without the
-/// `\newenvironment` a class calls), and its index would name amstex for `align` in every document after it.
+/// The export index and its definers. When a run knows a definer the index lacks, it is rebuilt with both, never
+/// fewer: an index built without `
+/// ewenvironment` would name amstex for `align`.
 fn index(analysis: &Analysis) -> (NameIndex, std::sync::Arc<Vec<String>>) {
     type Held = (u64, std::sync::Arc<Vec<String>>, NameIndex);
     static INDEX: std::sync::Mutex<Option<Held>> = std::sync::Mutex::new(None);
-    // a thread may still build it, and the trees it is of change: no answer made of it is kept
     crate::util::seen::note(crate::util::seen::OPEN);
     let id = crate::caches::distribution::index_id(&analysis.distribution.roots);
     let mine = run_definers(analysis);
@@ -1969,12 +1679,9 @@ fn index(analysis: &Analysis) -> (NameIndex, std::sync::Arc<Vec<String>>) {
     (index.clone(), definers.clone())
 }
 
-/// [`crate::caches::exports::definers`] of `analysis`, which reads the files its definitions stand in: kept for the
-/// runs that read the same ones. A bundle's index is shipped, whatever a run defines with.
 fn run_definers(analysis: &Analysis) -> std::sync::Arc<Vec<String>> {
     type Of = (u64, std::sync::Arc<Vec<String>>);
     static KEPT: std::sync::Mutex<Vec<Of>> = std::sync::Mutex::new(Vec::new());
-    /// A server's blank run and the runs of a few documents.
     const RUNS: usize = 8;
     if analysis.distribution.bundle.is_some() {
         return Default::default();
@@ -1994,8 +1701,6 @@ fn run_definers(analysis: &Analysis) -> std::sync::Arc<Vec<String>> {
     definers
 }
 
-/// The installation's index of what each file defines, built once and cached. The playground's bundle holds few
-/// packages, so it reads every installed name from `exports.tsv`, which the site build ships beside `ls-R`.
 pub fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::caches::exports::Exports>> {
     let shipped = || {
         let bundle = analysis.distribution.bundle.as_ref()?;
@@ -2010,9 +1715,7 @@ pub fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::caches::expo
     Some(index(analysis).0.get_or_init(build).clone())
 }
 
-/// The index for what loads of `files` bring and which file `names` are of: the whole one where it is there, else the
-/// shipped lines that say this ([`crate::caches::exports::Exports::of_part`]), kept for the next run. The whole takes a
-/// tenth of a second in a browser: it waits for a name typed or a quiet page.
+/// The whole index takes a tenth of a second in a browser, so it waits for a typed name or an idle page.
 fn exports_for(
     analysis: &Analysis,
     files: &[String],
@@ -2020,7 +1723,6 @@ fn exports_for(
 ) -> Option<std::sync::Arc<crate::caches::exports::Exports>> {
     type Part = (u64, Vec<String>, Vec<String>, std::sync::Arc<crate::caches::exports::Exports>);
     static PARTS: std::sync::Mutex<Vec<Part>> = std::sync::Mutex::new(Vec::new());
-    /// One for a document's loads, one for the common names it lacks, for two documents.
     const KEPT: usize = 4;
     let Some(bundle) = analysis.distribution.bundle.as_ref().filter(|_| index(analysis).0.get().is_none()) else {
         return exports(analysis);
@@ -2041,7 +1743,6 @@ fn exports_for(
     Some(part)
 }
 
-/// Reads the trees `analysis` found; apart from it, so another thread can.
 fn builder(analysis: &Analysis) -> impl FnOnce() -> crate::caches::exports::Exports + Send + use<> {
     let (roots, definers) = (analysis.distribution.roots.clone(), index(analysis).1);
     let cache = crate::caches::format::enabled_cache_dir(&analysis.settings);
@@ -2049,8 +1750,6 @@ fn builder(analysis: &Analysis) -> impl FnOnce() -> crate::caches::exports::Expo
     move || crate::caches::exports::Exports::of(&roots, cache.as_deref(), &definers, &limits)
 }
 
-/// Whether [`exports`] answers at once. If not, a thread builds the index, which takes seconds where none is cached:
-/// for what a user waits for.
 pub fn exports_ready(analysis: &Analysis) -> bool {
     let (index, _) = index(analysis);
     if index.get().is_some() || analysis.distribution.bundle.is_some() {
@@ -2063,11 +1762,9 @@ pub fn exports_ready(analysis: &Analysis) -> bool {
     }
     let build = builder(analysis);
     let run = move || {
-        // a panic there leaves the index unbuilt: the next asker tries again
         let _ = crate::util::guard::caught(|| _ = index.get_or_init(|| std::sync::Arc::new(build())));
         BUILDS.store(false, std::sync::atomic::Ordering::Release);
     };
-    // no thread to be had: built by whoever needs it
     let started = std::thread::Builder::new().name("exports".into()).spawn(run).is_ok();
     if !started {
         BUILDS.store(false, std::sync::atomic::Ordering::Release);
@@ -2075,9 +1772,6 @@ pub fn exports_ready(analysis: &Analysis) -> bool {
     !started
 }
 
-/// The document's files that only define (`stats.tex`, the numbers a script writes for the text to
-/// pick from): nine in ten of its non-blank, non-comment lines state a definition. Their unused
-/// names are their data, their repeated lines a table of values.
 pub fn definition_files(
     analysis: &crate::analysis::machine::Analysis,
     sources: &crate::linter::fix::Edits,
@@ -2090,13 +1784,11 @@ pub fn definition_files(
     lines
         .into_iter()
         .filter(|(file, defined)| {
-            // a shorter file keeps its warnings, however much of it defines
             const MIN_DEFINITIONS: usize = 20;
             if defined.len() < MIN_DEFINITIONS {
                 return false;
             }
             let Some((_, text)) = sources.text(*file) else { return false };
-            // no more is read than tells
             let most = defined.len() * 10 / 9;
             let written = (1..=text.line_count() as u32).filter(|&l| {
                 let t = text.line(l).trim();
@@ -2112,10 +1804,6 @@ pub fn definition_files(
 mod readable_tests {
     use super::readable;
 
-    /// What the run did not know shows as one `…`, never as satex's own names for it. Pins
-    /// fse-2027's "Suggested extra height (\-16384..16383#8970.8059.0… .\… pt)" and color models listed
-    /// as 32-digit digests.
-    /// Pins `calls` and `dependency-graph` printing `\^^Bunknown digits:…`: TeX's spelling of the mark passed the gate.
     #[test]
     fn unknown_values_read_as_one_ellipsis() {
         let raw = "Suggested extra height (\\-16384..16383#8970.8059.0\u{2}unknown name:text of:x .\\\u{2}unknown name:text of:y pt)";
@@ -2124,7 +1812,6 @@ mod readable_tests {
         assert_eq!(readable(hashed), "Undefined color model `…'");
         assert_eq!(readable("operator `\u{10fffc}'"), "operator `…'");
         assert_eq!(readable("width 3.5pt, 42 items"), "width 3.5pt, 42 items");
-        // Pins a package's l3build tests: "divide `…]\u{8}ds+ '" and "calculate `1/0.\… '" printed satex's bytes.
         let one_of = "divide `\\\u{2}unknown name:one of:[245f27822acc4a9e63a20e052daa6e22, \
                       bacbdd01d8bbacd1e2180721dad61bf7]\u{8}ds+ ' by zero";
         assert_eq!(readable(one_of), "divide `… ' by zero");
@@ -2134,7 +1821,6 @@ mod readable_tests {
             (r"\^^Bunknown name:text of:dslo_*^^D5", "…"),
             (r"\^^Bcount10", r"\count10"),
         ];
-        // Pins `typeset`: each math note of `marked` lost its mark, and the document view set formulas as text.
         let math = "\u{e000}\u{6}1\u{e001}∑\u{e000}\u{6}\u{e001}";
         assert_eq!(readable(&format!("{math} \u{6}4")), format!("{math} …"));
         for (name, read) in printed {
@@ -2144,9 +1830,6 @@ mod readable_tests {
         assert!(!super::names_internals(r"\straftat{2c23b40e24b957da589ac529572b5849}"));
     }
 
-    /// `\box44` is TeX's word for what satex keeps under `\^^Dbox.facts.44`. For `\^^Dpage.wait` it has
-    /// none, so a row about it is no answer. Pins `feature-model` listing `\^^Dmarks.hist` and `\^^Dpage.wait` under
-    /// `governs`, and `calls` a command `\^^Dpdfstring`. A document's own control characters stay.
     #[test]
     fn engine_state_reads_as_its_primitive() {
         let named = [
@@ -2184,8 +1867,6 @@ mod readable_tests {
 
 #[cfg(test)]
 mod probe_tests {
-    /// A trial is made once a process, whatever stopped it. Bug pinned: one the clock stopped was kept by
-    /// nobody, so every asker of a lint ran it again.
     #[test]
     fn a_trial_the_clock_stopped_is_made_once() {
         let cfg = crate::project::config::Config::default();
@@ -2201,18 +1882,9 @@ mod probe_tests {
         assert_eq!(runs, 1);
     }
 
-    /// A probe is bounded by `limits.provider_steps`, the same on every machine: past them the package does not
-    /// take the call, under any load. Pins a wall-clock budget (`probe_seconds`) that let a loaded machine change
-    /// the answer, which the memo then kept.
-    ///
-    /// A spawned thread gets 2 MiB by default. The run brings its own stack (`limits.stack`), so the
-    /// probe and kernel build take what they take on the command line. Pins a kernel build on a 2 MiB thread: the
-    /// stack's end cut its nesting, and it ran 13 minutes into 10 GB.
     #[test]
     fn a_probe_is_bounded_by_steps_not_the_clock() {
-        /// What a spawned thread has by default.
         const STACK: usize = 2 << 20;
-        /// A cold kernel build and two probes many times over, far below a hang.
         const LIMIT: std::time::Duration = std::time::Duration::from_secs(900);
         let (done, ended) = std::sync::mpsc::channel();
         let run = move || {
@@ -2223,8 +1895,6 @@ mod probe_tests {
         ended.recv_timeout(LIMIT).expect("the probes end in time, without a panic");
     }
 
-    /// A trial run the clock stopped says nothing about its package. Bug pinned: on a busy machine the next proposal won,
-    /// and `\mathbb` loaded amstex instead of amsfonts.
     #[test]
     fn no_package_wins_over_a_preferred_one_the_clock_stopped() {
         let first = |runs: &[(bool, bool)]| {
@@ -2234,9 +1904,6 @@ mod probe_tests {
         assert_eq!(first(&[(false, true), (true, false)]), None);
     }
 
-    /// Which package a fix loads must not depend on how busy the machine was. Pins CI's
-    /// `\mathbb` fix loading amstex: the clock stopped the probes of amsfonts, which then counted as
-    /// untried, and the next candidate ran clean.
     #[test]
     fn a_probe_the_clock_stopped_keeps_its_package_the_pick() {
         let probed = |clean, absent, timed| super::Probed {
@@ -2254,7 +1921,6 @@ mod probe_tests {
             _ => probed(true, false, false),
         };
         assert_eq!(super::pick(&packages, verdict, |_, _| false).as_deref(), Some("amsfonts"));
-        // a file not there to load is no verdict either, but a later package that takes the call wins
         let verdict = |p: &str| match p {
             "amsfonts" => probed(false, true, false),
             _ => probed(p == "amstex", false, false),
@@ -2262,9 +1928,6 @@ mod probe_tests {
         assert_eq!(super::pick(&packages, verdict, |_, _| false).as_deref(), Some("amstex"));
     }
 
-    /// A package whose probe never ran says nothing of the names its calls define. Pins the playground's
-    /// Insert ▸ Draw a figure loading pgflibraryplotmarks beside tikz for `\\node`: tikz not fetched yet, its probe
-    /// defined nothing, and the index's provider of `\\node` broke the picture, so no figure editor opened.
     #[test]
     fn an_untried_package_may_define_the_name() {
         let probed = |absent: bool, made: &[&str]| super::Probed {
@@ -2299,7 +1962,6 @@ mod probe_tests {
         cfg.limits.provider_steps = 1;
         let analysis = crate::analyze(doc, None, &cfg);
         let cut = super::probe(&analysis, &[], "tikz", call);
-        // a probe a limit stopped is untried: no verdict, and the cut names the steps, not the clock
         assert!(!cut.clean && cut.absent && !cut.timed, "cut by steps: untried, not refused");
         assert!(
             cut.cut.as_deref().is_some_and(|c| c.contains("provider_steps")),
@@ -2309,9 +1971,8 @@ mod probe_tests {
     }
 }
 
-/// The inline math delimiters to write in a file whose text is `body` (`conventions.math.inline`):
-/// `auto` takes `$` where the run defined no `\\(` (plain TeX) or the file sets inline math with
-/// `$` and never with `\\(`, else LaTeX's `\\(` (ltmath.dtx).
+/// The inline math delimiters for a file (`conventions.math.inline`). `auto` takes `$` if `\(` is undefined or the
+/// file only uses `$`, else `\(` (ltmath.dtx).
 pub fn inline_math(analysis: &Analysis, body: &str) -> (&'static str, &'static str) {
     const LATEX: (&str, &str) = ("\\(", "\\)");
     match analysis.settings.conventions.math.inline.as_str() {
@@ -2323,7 +1984,6 @@ pub fn inline_math(analysis: &Analysis, body: &str) -> (&'static str, &'static s
         .interner
         .lookup("(")
         .is_some_and(|s| !matches!(analysis.env.meaning(s), crate::engine::tex::Meaning::Undefined));
-    // `$` an inline formula opens: not `\\$`, not one of a display's `$$`
     let dollars = body.replace("\\\\", "").replace("\\$", "").replace("$$", "").contains('$');
     match !defined || (dollars && !body.contains("\\(")) {
         true => ("$", "$"),

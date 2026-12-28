@@ -39,10 +39,13 @@ cli lsp::store
 cli lsp::templates
 cli plugins::Kernel
 cli plugins::Kind
+cli plugins::Provider
 cli plugins::bib
 cli plugins::discovery
 cli plugins::memoize
 cli plugins::packages
+cli plugins::provider
+cli project::archive
 cli project::build_files
 cli project::config
 cli project::overlay
@@ -61,7 +64,6 @@ cli queries::verdict
 cli text::Pos
 cli text::Text
 cli tlver::*
-cli tlver::tlpdb
 cli util::TestDir
 cli util::copy
 cli util::cores
@@ -204,6 +206,7 @@ editor plugins::discovery
 editor plugins::docs
 editor plugins::magic
 editor plugins::packages
+editor plugins::provider
 editor plugins::typeset
 editor project::archive
 editor project::build_files
@@ -294,6 +297,7 @@ program cli::lsp
 program cli::missing
 program cli::new
 program cli::out
+program cli::package_list
 program cli::parse_filter
 program cli::parse_position
 program cli::query
@@ -393,6 +397,7 @@ reports plugins::bib
 reports plugins::discovery
 reports plugins::docs
 reports plugins::magic
+reports plugins::provider
 reports plugins::typeset
 reports project::build_files
 reports project::config
@@ -409,7 +414,6 @@ reports tlver::*
 reports tlver::VerSet
 reports tlver::extract
 reports tlver::load
-reports tlver::tlpdb
 reports util::color
 reports util::digest
 reports util::elide

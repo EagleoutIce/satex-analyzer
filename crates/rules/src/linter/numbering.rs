@@ -113,8 +113,6 @@ reads.",
     },
 ];
 
-/// What the source says about one display: the `\label`s in its body, and
-/// whether it governs its own number.  Neither leaves a fact.
 struct Body {
     labels: Vec<(Pos, String)>,
     tagged: bool,
@@ -122,7 +120,6 @@ struct Body {
 
 fn unreferenced_numbered_display(report: &mut Report) {
     let analysis = report.analysis();
-    // `\@captype` and `\@listctr` say the kernel gave the number to a caption or item inside, not to the environment.
     let numbered: HashSet<&str> =
         analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Numbered).map(|o| o.key.as_str()).collect();
     let mut inner: HashSet<&str> = HashSet::default();
@@ -140,10 +137,8 @@ fn unreferenced_numbered_display(report: &mut Report) {
     let closes = closes(analysis);
     let starred =
         |name: &str| analysis.interner.lookup(&format!("{name}*")).is_some_and(|sym| analysis.env.is_defined(sym));
-    // the display, its name, the message, the starring edit and the labels it drops
     type Found = (Span, String, String, Vec<Edit>, Vec<Span>);
     let mut findings: Vec<Found> = Vec::new();
-    // One body scan per candidate; the candidates are the document's displays. The rule stays linear in the source.
     let mut seen: HashSet<Span> = HashSet::default();
     for occurrence in &analysis.facts.occurrences {
         if occurrence.kind != OccKind::BeginEnvironment || !occurrence.certain {
@@ -171,7 +166,6 @@ fn unreferenced_numbered_display(report: &mut Report) {
         }
         let mut here: Vec<&str> =
             body.labels.iter().map(|(_, key)| key.as_str()).filter(|key| declared.contains_key(key)).collect();
-        // one key on two rows is one label to name: `duplicate-label` says the rest
         let mut named = crate::fixed::HashSet::default();
         here.retain(|key| named.insert(*key));
         let message = match here.as_slice() {
@@ -192,13 +186,11 @@ fn unreferenced_numbered_display(report: &mut Report) {
     }
     report.absent("referenced");
     for (span, name, message, edit, labels) in findings {
-        // Its labels stand with it: `unused-label` does not say them again ([`Meaning::covered_by`](crate::analysis::facts::Meaning)).
         let fix = Fix::new(format!("write the starred {name}"), Applicability::Unsafe, Some(edit));
         report.add_fix_related(span, &name, message, fix, &labels);
     }
 }
 
-/// Which `\end` closes each `\begin`, paired as the run met them, so a display nested in one of its own kind still finds its own.
 fn closes(analysis: &Analysis) -> HashMap<Span, Span> {
     let mut open: HashMap<&str, Vec<Span>> = HashMap::default();
     let mut out = HashMap::default();
@@ -216,8 +208,6 @@ fn closes(analysis: &Analysis) -> HashMap<Span, Span> {
     out
 }
 
-/// Where a `*` belongs in the `\begin{name}` or `\end{name}` at `span`, and
-/// where the command ends, when the source really spells it there.
 fn star_of(text: &Rc<Text>, span: Span, cs: &str, name: &str) -> Option<(Pos, Pos)> {
     let mut scan = Scan::at(text, Pos::new(span.line, span.col), CatcodeTable::latex())?;
     let head = scan.advance()?;
@@ -228,7 +218,6 @@ fn star_of(text: &Rc<Text>, span: Span, cs: &str, name: &str) -> Option<(Pos, Po
     (text.slice(group.inner_start, group.inner_end)?.trim() == name).then_some((group.inner_end, group.end))
 }
 
-/// The body between a display's halves, read as TeX's mouth reads the file: a label or tag only where the run read that command.
 fn read_body(text: &Rc<Text>, view: &View, file: FileId, from: Pos, to: Pos, tags: &[String]) -> Option<Body> {
     let mut scan = Scan::at(text, from, CatcodeTable::latex())?;
     let mut body = Body { labels: Vec::new(), tagged: false };
@@ -249,12 +238,10 @@ fn read_body(text: &Rc<Text>, view: &View, file: FileId, from: Pos, to: Pos, tag
     Some(body)
 }
 
-/// A hand-written name and the `\ref`s it stands in front of.
 struct Named {
     file: crate::engine::tex::FileId,
     path: String,
     line: u32,
-    /// Character columns, 0-based: the name's start and the end of the last `}`.
     start: usize,
     end: usize,
     word: String,
@@ -262,16 +249,13 @@ struct Named {
     source: String,
 }
 
-/// LaTeX's sectioning units, outermost first (`\part` to `\subparagraph`).
 const SECTIONING: [&str; 7] =
     ["part", "chapter", "section", "subsection", "subsubsection", "paragraph", "subparagraph"];
 
-/// One reference by number in the document's prose ([`number_refs`]).
 #[derive(Clone)]
 struct Site {
     span: Span,
     path: String,
-    /// The source line's characters, and where in it the call's `\` stands and the `}` that closes its label ends.
     line: Vec<char>,
     at: usize,
     end: usize,
@@ -279,7 +263,6 @@ struct Site {
 }
 
 impl Site {
-    /// [`name_before`] the reference, on the line above where it begins its own: the line, the name's start, the name.
     fn name(&self, edits: &Edits) -> Option<(u32, usize, String)> {
         if self.line[..self.at].iter().any(|c| !c.is_whitespace()) {
             return name_before(&self.line, self.at).map(|(start, word)| (self.span.line, start, word));
@@ -290,8 +273,6 @@ impl Site {
         name_before(&line, line.len()).map(|(start, word)| (above, start, word))
     }
 
-    /// Whether a noun in any language is tied to the reference: a word with a capital amid a sentence
-    /// (`steht in Abschnitt~\ref{a}`).
     fn tied_noun(&self) -> bool {
         let Some((start, word)) = name_before(&self.line, self.at).filter(|_| self.line[self.at - 1] == '~') else {
             return false;
@@ -300,26 +281,21 @@ impl Site {
         amid && word.starts_with(char::is_uppercase)
     }
 
-    /// The place of character `k` of the line.
     fn place(&self, k: usize) -> Pos {
         Pos::new(self.span.line, crate::engine::source::columns(&String::from_iter(&self.line[..k])) as u32 + 1)
     }
 }
 
-/// The word typed before each reference by number ([`Site::name`]), by where the reference stands.
 pub(crate) fn ref_words(report: &Report) -> HashMap<Span, String> {
     let edits = report.edits();
     ref_sites(report).iter().filter_map(|s| Some((s.span, s.name(&edits)?.2))).collect()
 }
 
-/// The [`ref_sites`] whose label has the number of what it stands at: a rule on a reference says nothing about the
-/// others, whose finding is at the label.
 fn sound_ref_sites(report: &Report) -> Vec<Site> {
     let misplaced = crate::linter::labels::misplaced(report);
     ref_sites(report).into_iter().filter(|s| !misplaced.contains_key(&s.label)).collect()
 }
 
-/// Shared by the rules on them ([`crate::linter::shared::Index::derived`]).
 fn ref_sites(report: &Report) -> Vec<Site> {
     report.index().derived("", || read_ref_sites(report)).to_vec()
 }
@@ -336,7 +312,6 @@ fn read_ref_sites(report: &Report) -> Vec<Site> {
         let chars_to = |col| text[..crate::engine::source::byte_of_col(text, col)].chars().count();
         let (at, end) = (chars_to(r.span.col), chars_to(r.close.col + 1));
         let line: Vec<char> = text.chars().collect();
-        // The word before it decides: one set in math, code or typewriter type (`\texttt{see \ref{a}}`) is no prose.
         let before = line.get(..at)?.iter().rposition(|c| !c.is_whitespace() && *c != '~');
         let col = |k: usize| crate::engine::source::columns(&String::from_iter(&line[..k])) as u32 + 1;
         let set = before.and_then(|k| view.at_span(Span { col: col(k), ..r.span }));
@@ -346,7 +321,6 @@ fn read_ref_sites(report: &Report) -> Vec<Site> {
     .collect()
 }
 
-/// The name tied or spaced directly before column `at`: letters with an optional period, and where it starts.
 fn name_before(line: &[char], at: usize) -> Option<(usize, String)> {
     let sep = at.checked_sub(1).filter(|&k| matches!(line[k], '~' | ' '))?;
     let mut start = sep;
@@ -362,10 +336,7 @@ fn name_before(line: &[char], at: usize) -> Option<(usize, String)> {
     (letters - start >= 2 && !odd).then_some((start, word))
 }
 
-/// Convention `tied-word-names-reference`: a word the document ties to its own references (`Abschnitt~\ref{a}`)
-/// names their kind, so no language needs a word list. Each word comes with the one counter of the labels it
-/// precedes. It counts before `conventions.ties.learned` references with one tied (a lone `text~\ref{a}` is no
-/// naming) and never before references of two kinds (`siehe~\ref`).
+/// Counts only past `conventions.ties.learned` tied references and never for two kinds.
 #[derive(Default)]
 struct Learned(HashMap<String, Vec<(Span, String, bool)>>, usize);
 
@@ -384,20 +355,17 @@ impl Learned {
         Self(words, least)
     }
 
-    /// The kind the document ties `word` to, from the references other than the one at `but`: a judgement of one
-    /// site may leave that site out, so a word is never evidence about the references it was learned from alone.
+    /// Leaves out the site at `but`, so a word is never evidence about the references it was learned from.
     fn kind_of(&self, word: &str, but: Option<Span>) -> Option<&str> {
         let uses: Vec<_> = self.0.get(&word.to_lowercase())?.iter().filter(|u| Some(u.0) != but).collect();
         let kind = uses.first()?.1.as_str();
         (uses.len() >= self.1 && uses.iter().any(|u| u.2) && uses.iter().all(|u| u.1 == kind)).then_some(kind)
     }
 
-    /// Whether the document ties `word` to references of any kind.
     fn names(&self, word: &str) -> bool {
         self.kind_of(word, None).is_some()
     }
 
-    /// The kind the other references of the document tie `word` to.
     fn kind_elsewhere(&self, word: &str, site: Span) -> Option<&str> {
         self.kind_of(word, Some(site))
     }
@@ -412,7 +380,6 @@ fn prefer_cleveref(report: &mut Report) {
         analysis.facts.defs.iter().filter_map(|d| analysis.interner.name(d.name).strip_prefix("c@")).collect();
     let mut found: Vec<Named> = Vec::new();
     for Site { span, path, line, at, end, label } in sound_ref_sites(report) {
-        // After a plural name, `, ` `and~` or `or~` carry the list on.
         let joined = found.last_mut().filter(|n| {
             let gap: String = line.get(n.end..at).unwrap_or_default().iter().collect();
             let bare: String = gap.chars().filter(|c| !matches!(c, ' ' | ',' | '~')).collect();
@@ -432,10 +399,7 @@ fn prefer_cleveref(report: &mut Report) {
             continue;
         }
         let Some((start, word)) = name_before(&line, at) else { continue };
-        // Only a word naming what the label counts is a reference name. A label of unknown kind may be named for any
-        // counter, unless its `\label` may stand where the run has not read.
         let named = match counters.get(label.as_str()) {
-            // cleveref names an appendix unit `\appendixname`, so `\Cref` would change the word.
             Some(c) if counters.appendix_unit(c, &label) => false,
             Some(c) => names_counter(analysis, cleveref, c, &word),
             None if report.unread("labelled").is_none() => {
@@ -466,14 +430,16 @@ fn prefer_cleveref(report: &mut Report) {
         let call = format!("{command}{{{labels}}}");
         let start = Pos::new(n.line, n.start as u32 + 1);
         let replace = replace(n.path, start, Pos::new(n.line, n.end as u32 + 1), call.clone());
-        // Loaded, it asks for nothing more.
         let mut fixed = edits.ensure_package("cleveref");
         fixed.iter_mut().for_each(|e| e.push(replace.clone()));
         let (name, message, load) = match cleveref {
             true => ("cleveref", format!("`{call}` prints `{}` itself", n.source), ""),
             false => (
                 "load",
-                format!("with cleveref, `{call}` prints `{}` itself", n.source),
+                format!(
+                    "`{}` writes the name by hand: cleveref's `{call}` sets one itself, maybe worded otherwise",
+                    n.source
+                ),
                 "load cleveref (after hyperref) and ",
             ),
         };
@@ -482,13 +448,10 @@ fn prefer_cleveref(report: &mut Report) {
     }
 }
 
-/// The float kinds the class and packages declared (`figure`, a `\newfloat`'s `algorithm`): `\@float{kind}` reads
-/// `\ftype@kind`.
 fn float_kinds(analysis: &Analysis) -> BTreeSet<&str> {
     analysis.facts.defs.iter().filter_map(|d| analysis.interner.name(d.name).strip_prefix("ftype@")).collect()
 }
 
-/// The counters the run stepped for a heading, and for an `\item`, whatever they are called.
 struct Stepped<'a> {
     headings: HashSet<&'a str>,
     items: HashSet<&'a str>,
@@ -502,11 +465,8 @@ impl<'a> Stepped<'a> {
     }
 }
 
-/// Kinds a bare number never says enough for: those with a name but not an equation (set in parentheses by convention),
-/// an item or a footnote.
 fn has_name(analysis: &Analysis, stepped: &Stepped<'_>, cleveref: bool, kind: &str) -> bool {
     use crate::linter::shared::macro_text;
-    // these stand as a number by convention; an item's counter is what the run stepped for one
     let quiet = matches!(kind, "equation" | "subequation" | "footnote" | "mpfootnote" | "page" | "line")
         || stepped.items.contains(kind);
     heads_its_name(analysis, kind)
@@ -516,8 +476,6 @@ fn has_name(analysis: &Analysis, stepped: &Stepped<'_>, cleveref: bool, kind: &s
                 || (cleveref && macro_text(analysis, &format!("cref@{kind}@name")).is_some()))
 }
 
-/// Whether one document call defined environment `kind` with its number `\the<kind>`: a theorem-like kind, whose head
-/// prints the name that call gave (`\newtheorem`, `\declaretheorem`), whatever the package keeps of it.
 fn heads_its_name(analysis: &Analysis, kind: &str) -> bool {
     let (defs, name) = (&analysis.facts.defs, |s| analysis.interner.name(s));
     let the = format!("the{kind}");
@@ -525,8 +483,6 @@ fn heads_its_name(analysis: &Analysis, kind: &str) -> bool {
     envs.any(|e| defs.iter().any(|t| t.span == e.span && name(t.name) == the))
 }
 
-/// The document's own one-argument commands that refer to a label, by the meaning the run gave them last: `Some(kind)`
-/// for one writing a kind's name before `\ref{#1}`, `None` for one handing it to `\cref`, `\Cref` or `\autoref`.
 fn own_ref_commands(analysis: &Analysis, cleveref: bool, kinds: &[&str]) -> Vec<(String, Option<String>)> {
     use crate::engine::tex::{Catcode, Meaning, Tok, text_of};
     let mut names: Vec<crate::engine::tex::Sym> =
@@ -534,7 +490,6 @@ fn own_ref_commands(analysis: &Analysis, cleveref: bool, kinds: &[&str]) -> Vec<
     names.sort_unstable_by_key(|n| n.0);
     names.dedup();
     let mut out = Vec::new();
-    // the reference commands this rule is about, a copy of one too
     let reference = |c| crate::linter::shared::means(analysis, c, &["ref", "cref", "Cref", "autoref"]);
     for sym in names {
         let Meaning::Macro(m) = analysis.env.meaning(sym) else { continue };
@@ -566,8 +521,6 @@ fn own_ref_commands(analysis: &Analysis, cleveref: bool, kinds: &[&str]) -> Vec<
     out
 }
 
-/// Whether the text before column `at` ends a sentence, or the line holds
-/// nothing before it and the line above ends one (or there is none).
 fn sentence_starts(lines: (&[char], Option<&str>), at: usize) -> bool {
     let before: String = lines.0[..at].iter().collect();
     let before = before.trim_end_matches([' ', '~']);
@@ -578,8 +531,6 @@ fn sentence_starts(lines: (&[char], Option<&str>), at: usize) -> bool {
     last.is_none_or(|c| matches!(c, '.' | '!' | '?'))
 }
 
-/// The environments each label sits in: `\newtheorem{lemma}[theorem]{Lemma}` counts with `theorem`, so the label's
-/// counter does not say `Lemma`, the environment does.
 fn label_environments(analysis: &Analysis) -> HashMap<&str, Vec<String>> {
     let envs = crate::linter::shared::environments(analysis, |_| true);
     let mut out: HashMap<&str, Vec<String>> = HashMap::default();
@@ -620,7 +571,6 @@ fn bare_reference(report: &mut Report) {
         if !has_name(analysis, &stepped, cleveref, kind) {
             continue;
         }
-        // In a table the column's header names what its cells number.
         if report.text().in_alignment(site.span) {
             continue;
         }
@@ -629,8 +579,6 @@ fn bare_reference(report: &mut Report) {
         if before.ends_with('(') || before.ends_with("\\S") || before.ends_with('§') {
             continue;
         }
-        // A name before it, right or wrong, is another rule's business, as is the environment the label sits in
-        // (`Lemma~\ref` of a lemma that counts as a theorem).
         if site.tied_noun() {
             continue;
         }
@@ -642,7 +590,6 @@ fn bare_reference(report: &mut Report) {
         }) {
             continue;
         }
-        // The next `\ref` of a list: `Sections~\ref{a} and~\ref{b}`, `\ref{a}--\ref{b}`.
         if let Some((span, end)) = previous
             && (span.file, span.line) == (site.span.file, site.span.line)
         {
@@ -658,14 +605,12 @@ fn bare_reference(report: &mut Report) {
     }
     for (site, kind, upper) in found {
         let key = &site.label;
-        // What the document itself writes for this kind, as the run left it.
         let own_kind = own.iter().find(|(_, k)| k.as_deref() == Some(kind.as_str()));
         let own_any = own.iter().find(|(_, k)| k.is_none());
         let call = match (own_kind.or(own_any), cleveref, hyperref) {
             (Some((name, _)), ..) => Some(format!("\\{name}{{{key}}}")),
             (None, true, _) => Some(crate::linter::xref::cref_call(upper, key)),
             (None, false, true) => Some(format!("\\autoref{{{key}}}")),
-            // Any other name would be text the author never wrote: only a hint then.
             _ => None,
         };
         let typed: String = site.line[site.at..site.end].iter().collect();
@@ -681,8 +626,6 @@ fn bare_reference(report: &mut Report) {
     }
 }
 
-/// The name a kind is called by on the page: its `\<kind>name` text, else cleveref's, else the counter's own name,
-/// capitalized like `word`.
 fn kind_name(analysis: &Analysis, cleveref: bool, kind: &str, word: &str) -> String {
     use crate::linter::shared::macro_text;
     let name = macro_text(analysis, &format!("{kind}name"))
@@ -727,9 +670,7 @@ fn reference_name_mismatch(report: &mut Report) {
         };
         let from_counter = appendix_word || comparable.iter().any(|c| names_counter(analysis, cleveref, c, &word));
         let Some(said) = said else { continue };
-        // A deeper unit may go by the general word: a subsection is a section.
         let general = matches!(said, "section" | "subsection") && rank(said) < rank(kind);
-        // A learned word of the label's own kind says nothing against it.
         if general || (!from_counter && said == kind.as_str()) {
             continue;
         }

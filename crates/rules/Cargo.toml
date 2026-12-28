@@ -1,6 +1,6 @@
 [package]
 name = "satex-rules"
-description = "The lint rules"
+description = "Lint rules, one function each over an analysis"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

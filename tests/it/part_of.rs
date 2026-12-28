@@ -1,5 +1,3 @@
-//! `part_of` of `query definitions`: the names one call makes, under the one it wrote.
-
 use std::collections::BTreeMap;
 
 use crate::support::{analyze_latex, installed};
@@ -12,13 +10,11 @@ fn rows(code: &str, filter: &str) -> Vec<Record> {
     rows.into_iter().filter(|r| r["origin"] == "document").collect()
 }
 
-/// Name to `part_of`, `""` for a main name, over the document's own definitions.
 fn owners(code: &str) -> BTreeMap<String, String> {
     let text = |r: &Record, field: &str| r[field].as_str().unwrap_or_default().to_string();
     rows(code, "tag!=none").iter().map(|r| (text(r, "name"), text(r, "part_of"))).collect()
 }
 
-/// `main` has no owner, every one of `parts` belongs to it, and the filter drops exactly the parts.
 #[track_caller]
 fn one_call(code: &str, main: &str, parts: &[&str]) {
     if !installed() {
@@ -35,7 +31,6 @@ fn one_call(code: &str, main: &str, parts: &[&str]) {
     assert_eq!(kept.len(), found.values().filter(|owner| owner.is_empty()).count(), "{found:?}");
 }
 
-/// Every one of `names` stands for itself.
 #[track_caller]
 fn all_main(code: &str, names: &[&str]) {
     if !installed() {
@@ -143,8 +138,7 @@ fn definitions_written_into_an_argument_are_main() {
     all_main(r"\makeatletter\@firstofone{\def\mya{}\def\myb{}}\makeatother", &[r"\mya", r"\myb"]);
 }
 
-/// The number of `\advance\n1` ends only at what the `\expandafter` behind it expands to, so the name is made with the
-/// count before it: `\v`, `\vi` and `\vii`, and no `\viii` (pdflatex, TeX Live 2026).
+/// `\advance\n1` reads on past the `\expandafter`, so the name is made with the count before it.
 #[test]
 fn a_loop_that_writes_no_name_has_no_parts() {
     all_main(
@@ -191,4 +185,25 @@ fn a_package_makes_its_parts_as_the_document_does() {
     assert_eq!(owner("\\c@step"), "");
     assert_eq!(owner("\\thestep"), "\\c@step");
     let _ = std::fs::remove_dir_all(&directory);
+}
+
+#[test]
+fn an_alias_without_a_body_says_what_it_means() {
+    if !installed() {
+        return;
+    }
+    let code = "\\let\\stop\\relax\n\\let\\nothing\\undefinedthing\n\\let\\letter=a\n\\let\\later\\relax\n\\let\\later\\hbox\n\\def\\body{x}\\let\\copy\\body\n";
+    let found: Vec<(String, Option<String>)> = rows(code, "tag=alias")
+        .iter()
+        .map(|r| (r["name"].as_str().unwrap().to_string(), r["means"].as_str().map(str::to_string)))
+        .collect();
+    let expected = [
+        ("\\stop", Some("\\relax")),
+        ("\\nothing", Some("undefined")),
+        ("\\letter", Some("a")),
+        ("\\later", None),
+        ("\\later", Some("\\hbox")),
+        ("\\copy", None),
+    ];
+    assert_eq!(found, expected.map(|(name, means)| (name.to_string(), means.map(str::to_string))));
 }

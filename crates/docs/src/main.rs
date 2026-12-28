@@ -7,12 +7,14 @@
 //!   {{run(10): CMD}}        As `run`, at most 10 output lines, then a count of the rest.
 //!   {{file: PATH}}          The file's content in a fenced block.
 //!   {{example: PATH}}       The file, beside what pdflatex typesets (seed 7) and what `satex lint` reports.
-//!   {{measured: PATH}}      The paragraphs `NAME: VALUE` of a file, as SaTeX computes and as pdflatex prints them.
+//!   {{measured: PATH}}      The paragraphs `NAME: VALUE, VALUE` of a file as a table, the first its head: SaTeX's values,
+//!                           beside them those pdflatex prints otherwise.
 //!   {{still-wrong}}         The examples with a ✗ row, linked by their heading.
 //!   {{rules}}               Lint rules table from `satex lint --rules --format json`.
 //!   {{queries}}             Query names from `satex query --list`.
 //!   {{version}}             Crate version from `satex --version`.
-//!   {{crates}}              The crates satex is built from and what an edit in each rebuilds, from the manifests.
+//!   {{crates}}              The crates satex is built from, from the manifests.
+//!   {{crate-notes}}         The same as notes on the boxes of `crates.map`.
 //!   {{type-table}}          Types from `Ty::all` and `Ty::about`.
 //!   {{primitives}}          Every primitive `crates/tex/src/engine/engines` declares, by engine, with its verdict
 //!                           and the deciding arm.
@@ -224,10 +226,11 @@ fn plugin_support() -> String {
     out
 }
 
-/// The crates and their dependencies, read from the manifests, so the page is the structure cargo builds.
-fn crates() -> Result<String, String> {
+/// The crates read from the manifests, each before those it needs: a table, or as `notes` a line per box of the map.
+fn crates(notes: bool) -> Result<String, String> {
     struct Crate {
         name: String,
+        folder: String,
         about: String,
         developers: bool,
         uses: BTreeSet<String>,
@@ -253,8 +256,13 @@ fn crates() -> Result<String, String> {
             Some(l[..end].to_string()).filter(|n| n.starts_with("satex-"))
         };
         let uses = table("[dependencies]").iter().filter_map(named).collect();
-        let krate =
-            Crate { name: field("name"), about: field("description"), developers: field("publish") == "false", uses };
+        let krate = Crate {
+            name: field("name"),
+            folder: path.parent().map(|p| p.display().to_string()).unwrap_or_default(),
+            about: field("description"),
+            developers: field("publish") == "false",
+            uses,
+        };
         all.insert(krate.name.clone(), krate);
     }
     // everything a crate is built on
@@ -273,13 +281,19 @@ fn crates() -> Result<String, String> {
     }
     let mut order: Vec<&Crate> = all.values().collect();
     order.sort_by_key(|c| (c.developers, std::cmp::Reverse(below[c.name.as_str()].len()), &c.name));
-    let mut out = String::from("| Crate | What it is | An edit there rebuilds |\n|---|---|---|\n");
+    let mut out = String::from(if notes { "" } else { "| Crate | What it is |\n|---|---|\n" });
     for c in &order {
-        let above = order.iter().filter(|o| !o.developers && below[o.name.as_str()].contains(c.name.as_str()));
-        let above: Vec<String> = above.map(|o| format!("`{}`", o.name.trim_start_matches("satex-"))).collect();
-        let above = if above.is_empty() { "only itself".to_string() } else { format!("itself, {}", above.join(", ")) };
         let developers = if c.developers { " (for developers, not published)" } else { "" };
-        let _ = writeln!(out, "| `{}` | {}{developers} | {above} |", c.name, c.about);
+        let Crate { name, folder, about, .. } = c;
+        let _ = if notes {
+            writeln!(out, "say {} {about}{developers}", name.trim_start_matches("satex-"))
+        } else {
+            writeln!(
+                out,
+                "| [`{name}`](../../{}) | {about}{developers} |",
+                if folder.is_empty() { "src" } else { folder }
+            )
+        };
     }
     Ok(out)
 }
@@ -953,7 +967,8 @@ fn expand(directive: &str) -> Result<String, String> {
         "version" => return version(),
         "types" => return Ok("![The types as a tree, the most general one at the left](img/types.svg)".into()),
         "type-table" => return Ok(type_table()),
-        "crates" => return crates(),
+        "crates" => return crates(false),
+        "crate-notes" => return crates(true),
         "plugin-support" => return Ok(plugin_support()),
         "primitives" => return primitives_table(),
         "limits" => return limits_table(),
@@ -1666,12 +1681,19 @@ fn measured(path: &str) -> Result<String, String> {
         serde_json::from_str(&stdout_of(&format!("satex query typeset --format json -f {path}"))?)
             .map_err(|e| format!("{path}: {e}"))?;
     let ours = rows.iter().filter(|r| r["kind"] == "paragraph").filter_map(|r| r["detail"].as_str());
-    let mut out = String::from("| | SaTeX | pdfTeX |\n|---|---|---|\n");
+    let mut out = String::new();
     for (ours, theirs) in ours.zip(&theirs) {
         let split = |text: &str| text.split_once(": ").map(|(a, b)| (a.trim().to_string(), b.trim().to_string()));
         let ((what, ours), (_, theirs)) =
             split(ours).zip(split(theirs)).ok_or_else(|| format!("{path}: no `NAME: VALUE`: {ours} / {theirs}"))?;
-        let _ = writeln!(out, "| {what} | {ours} | {theirs} |"); // to a string
+        // a value pdfTeX sees otherwise shows both
+        let cells: Vec<String> = ours
+            .split(", ")
+            .zip(theirs.split(", "))
+            .map(|(a, b)| if a == b { a.to_string() } else { format!("{a} (pdfTeX: {b})") })
+            .collect();
+        let head = if out.is_empty() { "|---".repeat(cells.len() + 1) + "|\n" } else { String::new() };
+        let _ = write!(out, "| {what} | {} |\n{head}", cells.join(" | ")); // to a string
     }
     Ok(out)
 }

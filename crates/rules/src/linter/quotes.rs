@@ -131,26 +131,20 @@ Fix by loading `\\usepackage{csquotes}` and writing `\\enquote{…}`.",
     },
 ];
 
-/// Which quotation character a mark is made of.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Left,
     Right,
-    /// A run holding both.
     Mixed,
-    /// `„`, which the font makes of `,,`: German opens with it and closes with ``` `` ```.
     Low,
     Straight,
-    /// An acute accent, U+00B4.
     Acute,
 }
 
-/// Where the mark stands in the sentence, decided by its neighbors.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Side {
     Open,
     Close,
-    /// Neither: an apostrophe, an elision, a mark the run cannot place.
     Inside,
 }
 
@@ -159,7 +153,6 @@ struct Mark {
     end: usize,
     kind: Kind,
     side: Side,
-    /// The width of the opening run this mark closes, when one is open.
     closes: Option<usize>,
 }
 
@@ -169,7 +162,6 @@ impl Mark {
     }
 }
 
-/// Marks set in English: by the `\languagename` each character was set in, or `english` if unknown.
 fn english_marks(report: &Report) -> Vec<Mark> {
     let (view, english) = (report.text(), &report.analysis.settings.conventions.quotes.english);
     let in_english = |m: &Mark| match view.font(m.start).map(|f| f.language.trim()).filter(|l| !l.is_empty()) {
@@ -179,7 +171,6 @@ fn english_marks(report: &Report) -> Vec<Mark> {
     marks(report).into_iter().filter(in_english).collect()
 }
 
-/// The opening ``` `` ``` set in a language that opens with `„` (`conventions.quotes.low`).
 fn english_in_german(report: &Report) -> Vec<Rewrite> {
     let (view, low) = (report.text(), &report.analysis.settings.conventions.quotes.low);
     let enquote = loaded(report.analysis, "csquotes");
@@ -197,11 +188,11 @@ fn english_in_german(report: &Report) -> Vec<Rewrite> {
     opened.filter_map(told).collect()
 }
 
-/// `'90s` and `rock 'n' roll`: an elision, not the start of a quotation.
-fn elision(view: &View, start: usize, end: usize) -> bool {
-    if end - start != 1 || view.char_at(start) != Some('\'') {
-        return false;
-    }
+fn apostrophe(view: &View, start: usize, end: usize) -> bool {
+    end - start == 1 && view.char_at(start) == Some('\'')
+}
+
+fn elision(view: &View, end: usize) -> bool {
     match view.char_at(end) {
         Some(c) if c.is_numeric() => true,
         _ => {
@@ -211,8 +202,6 @@ fn elision(view: &View, start: usize, end: usize) -> bool {
     }
 }
 
-/// A mark right after a command's `}` (`\citeauthor{key}'s`), where the text
-/// before it is not adjacent in the output.
 fn after_command(report: &Report, start: usize) -> bool {
     let view = report.text();
     let (Some(at), Some(before)) = (view.span(start), start.checked_sub(1).and_then(|i| view.span(i))) else {
@@ -227,7 +216,7 @@ fn after_command(report: &Report, start: usize) -> bool {
 
 fn side(report: &Report, start: usize, end: usize) -> Side {
     let view = report.text();
-    if elision(view, start, end) || after_command(report, start) {
+    if apostrophe(view, start, end) && (elision(view, end) || after_command(report, start)) {
         return Side::Inside;
     }
     let (left, right) = (view.left(start, 1), view.right(end));
@@ -240,11 +229,8 @@ fn side(report: &Report, start: usize, end: usize) -> Side {
     }
 }
 
-/// The width of an open `„`, no run's.
 const LOW: usize = usize::MAX;
 
-/// `the boys' toys` closes nothing: a `'` closes only a `` ` `` run of its width
-/// still open. `open` holds the unmatched widths.
 fn pair(open: &mut Vec<usize>, mark: &mut Mark) {
     match (mark.kind, mark.side) {
         (Kind::Low, Side::Open) => open.push(LOW),
@@ -253,7 +239,6 @@ fn pair(open: &mut Vec<usize>, mark: &mut Mark) {
             mark.side = Side::Inside;
         }
         (Kind::Left, Side::Open) => open.push(mark.len()),
-        // The quotation it closes says how wide the mark should have been.
         (Kind::Left, Side::Close) => mark.closes = open.pop(),
         (Kind::Right, Side::Close) => match open.iter().rposition(|width| *width == mark.len()) {
             Some(at) => open.truncate(at),
@@ -263,15 +248,12 @@ fn pair(open: &mut Vec<usize>, mark: &mut Mark) {
     }
 }
 
-/// Every quotation character the run set, in order, runs of `` ` `` and `'`
-/// gathered into one mark when TeX joined them.
 fn marks(report: &Report) -> Vec<Mark> {
     let view = report.text();
     let mut out = Vec::new();
     let (mut open, mut closers): (Vec<usize>, Vec<usize>) = (Vec::new(), Vec::new());
     let mut done = 0;
     for (i, c) in view.find(|c| matches!(c, '`' | '\'' | '"' | '\u{b4}' | ',')) {
-        // A quotation character in code or typewriter text is no quotation.
         if i < done || !view.text_mode(i) || !view.is_text(i) {
             continue;
         }
@@ -349,7 +331,6 @@ fn emit(report: &mut Report, findings: Vec<Rewrite>) {
     }
 }
 
-/// Wrap a replacement in backticks, unless it already holds some.
 fn shown(want: &str) -> String {
     match want.contains('`') {
         true => want.to_string(),
@@ -357,7 +338,6 @@ fn shown(want: &str) -> String {
     }
 }
 
-/// How the document should spell the mark instead, given what it loaded.
 fn advice(enquote: bool, want: &str) -> String {
     match enquote {
         true => format!("write {}, or `\\enquote{{…}}` from csquotes", shown(want)),
@@ -365,7 +345,6 @@ fn advice(enquote: bool, want: &str) -> String {
     }
 }
 
-/// A finding on the mark at `range`: rewritten to `want`, only told where its side is unknown.
 fn mark_finding(
     range: std::ops::Range<usize>,
     name: &'static str,
@@ -380,7 +359,6 @@ fn mark_finding(
     }
 }
 
-/// What a run of `n` marks of `kind` is, in words.
 fn named(kind: Kind, n: usize) -> String {
     let which = match kind {
         Kind::Left => "opening",
@@ -414,7 +392,6 @@ fn wrong_quote_character(report: &mut Report) {
                 let message = format!("{sets}{what}");
                 mark_finding(mark.start..mark.end, "straight", message, want.map(String::from), enquote)
             }
-            // chktex 19 is off by default: an acute accent for an apostrophe.
             Kind::Acute => Rewrite::new(
                 mark.start..mark.end,
                 "acute",
@@ -478,8 +455,6 @@ fn quote_ligature(report: &mut Report) {
         if n < analysis.settings.conventions.quotes.ligature {
             continue;
         }
-        // The double quotation is the outer one: the thin space goes after the
-        // two opening marks, before the two closing ones.
         let want = match mark.kind {
             Kind::Left => format!("``\\,{}", "`".repeat(n - 2)),
             Kind::Right => format!("{}\\,''", "'".repeat(n - 2)),
@@ -538,7 +513,6 @@ fn csquotes_available(report: &mut Report) {
     let marks = if count == 1 { "mark" } else { "marks" };
     let message =
         format!("hand-set quotes, csquotes not loaded: the document sets {count} quotation {marks} by hand{follows}");
-    // a limit that cut a paragraph hides no load, an end the run missed may
     if let Some(note) = report.unloaded("loaded") {
         return report.add_held(span, "csquotes", message, &note);
     }

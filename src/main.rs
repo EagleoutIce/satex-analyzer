@@ -129,12 +129,10 @@ struct Cli {
 }
 
 impl Cli {
-    /// Whether `--no-group` was given to `lint`.
     fn no_group(&self) -> bool {
         matches!(self.command, Some(Command::Lint { no_group: true, .. }))
     }
 
-    /// The subcommand, once `--version` has taken the command-less form.
     fn command(&self) -> &Command {
         self.command.as_ref().expect("a subcommand, which clap has already checked for")
     }
@@ -167,35 +165,28 @@ impl From<Color> for anstream::ColorChoice {
     }
 }
 
-/// satex counts what it allocates so `limits.memory` can stop a run before
-/// the machine has to.
 #[global_allocator]
 static ALLOCATOR: satex::analysis::budget::Counted = satex::analysis::budget::Counted;
 
-/// What `satex query explain` analyzes when it has no document of its own: the
-/// smallest one that still loads the kernel and a class, so a name from
-/// either has something to be explained in.
 const EMPTY_DOCUMENT: &str = "\\documentclass{article}\n\\begin{document}\n\\end{document}\n";
 
 fn main() {
     satex::util::set_program_id(env!("SATEX_SOURCE_ID"));
     satex::install();
     satex::project::paths::fix_path();
-    // a warm engine's reaper (crates/cli/src/cli/warm.rs): not a command of the user's
     #[cfg(target_os = "linux")]
     if let (Some(flag), Some(keep)) = (std::env::args_os().nth(1), std::env::args_os().nth(2))
         && flag == satex::cli::warm::REAP
     {
         return satex::cli::warm::reap(Path::new(&keep));
     }
-    // an engine pass latexmk starts through snapshots (crates/cli/src/cli/snap.rs)
     #[cfg(target_os = "linux")]
     if std::env::args_os().nth(1).is_some_and(|f| f == satex::cli::snap::WRAP) {
         let args: Vec<String> = std::env::args_os().skip(2).map(|a| a.to_string_lossy().into_owned()).collect();
         std::process::exit(satex::cli::snap::wrap(&args));
     }
-    // a reader that went away (`satex compile | head`) ends the run as SIGPIPE would, not as a panic:
-    // set after the guard's hook, which would keep a panic inside a guard from this one
+    // A closed pipe (`| head`) ends the run like SIGPIPE, not by a panic. Set after the guard's hook so it does not
+    // swallow guarded panics.
     satex::util::guard::install();
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -205,10 +196,7 @@ fn main() {
         }
         report(info)
     }));
-    // a format dumped aside of a build (crates/cli/src/cli/compile.rs): not a command of the user's
-    // seven: the flag, its five values and `shell`
     let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).take(7).collect();
-    // a latexmk pass asking for the format (crates/cli/src/cli/compile.rs): the option on stdout, or nothing
     if let [flag, dir, file, job, root, keep, rest @ ..] = &args[..]
         && flag == satex::cli::compile::FORMAT
     {
@@ -227,14 +215,12 @@ fn main() {
         let shell = rest.first().is_some_and(|s| s == "shell");
         return satex::cli::compile::Dump::aside(Path::new(dir), &text(file), &text(job), Path::new(keep), shell);
     }
-    // On a thread with `limits.stack` at its default, whatever stack the shell gives.
     #[cfg(not(target_os = "emscripten"))]
     let run = || {
         let stack = Config::default().limits.stack.as_u64() as usize;
         let run = std::thread::Builder::new().stack_size(stack).spawn(|| satex::util::guard::caught(run));
         match run.map_err(|e| e.to_string())?.join() {
             Ok(Ok(done)) => done,
-            // a bug outside the run and the rules, which report theirs as findings: said once, the exit code a panic's
             Ok(Err(bug)) => {
                 satex::util::progress::finish();
                 eprintln!("satex: {}", bug.message("in this command"));
@@ -244,7 +230,6 @@ fn main() {
         }
     };
     if let Err(message) = run().and_then(|()| satex::cli::out::written()) {
-        // no message glued to a live row, and none inside what stdout still holds
         satex::util::progress::finish();
         let _ = satex::cli::out::stdout().flush();
         let message = satex::util::message_text(&without_os_code(&message));
@@ -259,7 +244,6 @@ fn main() {
     }
 }
 
-/// `No such file or directory (os error 2)` as real tools say it: the code is noise.
 fn without_os_code(message: &str) -> String {
     let mut out = message.to_string();
     while let Some(at) = out.find(" (os error ") {
@@ -283,7 +267,6 @@ fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
     }
     if shell == "json" {
         let json = command_json(&cmd);
-        // The type lattice, for type hovers: each type, the one above it, and what it is.
         let types: Vec<serde_json::Value> = {
             use satex::analysis::roles::Ty;
             let name = |t: Ty| if t == Ty::Top { "any".to_string() } else { t.to_string() };
@@ -311,7 +294,6 @@ fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
     let shells = clap_complete::env::Shells::builtins();
     #[cfg(not(target_os = "emscripten"))]
     let sh = shells.completer(shell).ok_or_else(|| format!("unknown shell `{shell}`"))?;
-    // A person at a terminal wants the setup, a shell reading the output wants the script.
     #[cfg(not(target_os = "emscripten"))]
     if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
         return write!(out, "{}", completion_setup(shell)).map_err(|e| e.to_string());
@@ -320,13 +302,10 @@ fn completions(shell: &str, target: Option<&str>) -> Result<(), String> {
     sh.write_registration("COMPLETE", "satex", "satex", "satex", &mut out).map_err(|e| e.to_string())
 }
 
-/// What to do with `satex completions <shell>`: the line that loads the script, and where it belongs.
 fn completion_setup(shell: &str) -> String {
     let home = satex::project::paths::home_dir();
     let found = completion_file(home.as_deref().unwrap_or(Path::new("~")), shell);
-    // as a person writes it
     let shown = |file: &Path| match home.as_deref().and_then(|h| file.strip_prefix(h).ok()) {
-        // the shells read `/` on Windows too, and `\` there only as an escape
         Some(rest) => {
             let parts = rest.components().map(|c| c.as_os_str().to_string_lossy());
             std::iter::once("~".into()).chain(parts).collect::<Vec<_>>().join("/")
@@ -346,19 +325,15 @@ fn completion_setup(shell: &str) -> String {
     }
 }
 
-/// The project of the input file's folder.
 fn project_of(cli: &Cli, cfg: &Config) -> satex::project::build_files::Project {
     satex::project::build_files::Project::discover_with(&base_dir(cli.file.as_deref()), &cfg.l3build)
 }
 
-/// The startup file of `shell` under `home` and the completion hook line.
 fn completion_file(home: &Path, shell: &str) -> Option<(PathBuf, &'static str)> {
-    // each shell's own override of where it reads its configuration
     let moved = |var: &str| std::env::var_os(var).map(PathBuf::from).filter(|d| !d.as_os_str().is_empty());
     match shell {
         "bash" => Some((bash_file(home, cfg!(target_os = "macos")), "source <(COMPLETE=bash satex)")),
         "zsh" => Some((moved("ZDOTDIR").unwrap_or_else(|| home.into()).join(".zshrc"), "source <(COMPLETE=zsh satex)")),
-        // XDG: a relative path is not a configuration folder
         "fish" => {
             let config = moved("XDG_CONFIG_HOME").filter(|d| d.is_absolute()).unwrap_or_else(|| home.join(".config"));
             Some((config.join("fish/completions/satex.fish"), "COMPLETE=fish satex | source"))
@@ -367,8 +342,6 @@ fn completion_file(home: &Path, shell: &str) -> Option<(PathBuf, &'static str)> 
     }
 }
 
-/// The file an interactive bash reads under `home`. Where terminals start a login shell (macOS), that is the
-/// first of the login files, unless it sources `.bashrc` (bash manual, "Bash Startup Files").
 fn bash_file(home: &Path, login: bool) -> PathBuf {
     let rc = home.join(".bashrc");
     if !login {
@@ -381,7 +354,6 @@ fn bash_file(home: &Path, login: bool) -> PathBuf {
     if sources { rc } else { file.clone() }
 }
 
-/// The shell that started satex, by its parent's process name.
 fn parent_shell() -> Option<String> {
     #[cfg(unix)]
     {
@@ -393,12 +365,10 @@ fn parent_shell() -> Option<String> {
     None
 }
 
-/// The `$SHELL` name.
 fn env_shell() -> String {
     std::env::var("SHELL").unwrap_or_default().rsplit('/').next().unwrap_or("").to_string()
 }
 
-/// Whether `shell`'s startup file under `home` loads the completion.
 fn completion_set_up(home: &std::path::Path, shell: &str) -> bool {
     match completion_file(home, shell) {
         Some((file, _)) if shell == "fish" => file.exists(),
@@ -409,7 +379,6 @@ fn completion_set_up(home: &std::path::Path, shell: &str) -> bool {
     }
 }
 
-/// The shells installed on this machine or in use.
 fn known_shells(home: &std::path::Path) -> Vec<&'static str> {
     let used = [env_shell(), parent_shell().unwrap_or_default()];
     satex::cli::AUTO_SHELLS
@@ -419,7 +388,6 @@ fn known_shells(home: &std::path::Path) -> Vec<&'static str> {
         .collect()
 }
 
-/// After `--version`: one hint on stderr naming the shells without the completion.
 fn completion_hints() {
     let Some(home) = satex::project::paths::home_dir() else { return };
     let missing: Vec<&str> = known_shells(&home).into_iter().filter(|shell| !completion_set_up(&home, shell)).collect();
@@ -428,11 +396,8 @@ fn completion_hints() {
     }
 }
 
-/// Adds the completion hook to a shell's startup file, once: `target`, else
-/// every shell [`known_shells`] finds.
 fn install_completions(target: Option<&str>) -> Result<(), String> {
     let manual = |shell: &str| format!("no automatic setup for the shell `{shell}`: {}", completion_setup(shell));
-    // before a home is needed: PowerShell on Windows is told its line
     if let Some(shell) = target.filter(|s| !satex::cli::AUTO_SHELLS.contains(s)) {
         return Err(manual(shell).trim_end().to_string());
     }
@@ -448,7 +413,6 @@ fn install_completions(target: Option<&str>) -> Result<(), String> {
     }
     for shell in shells {
         let (file, line) = completion_file(&home, shell).ok_or_else(|| manual(shell))?;
-        // bytes, appended: a startup file in any encoding keeps every line, and one that cannot be read stays
         let text = match satex::util::read(&file) {
             Ok(text) => text,
             Err(e) if e.kind() == io::ErrorKind::NotFound => Vec::new(),
@@ -500,8 +464,7 @@ fn command_json(cmd: &clap::Command) -> serde_json::Value {
     })
 }
 
-/// Every `--set` in the order given: clap keeps only the last level's values of a global
-/// argument, so `satex --set a=1 lint --set b=2` lost `a=1`. `parsed` when the words hold no more.
+/// clap keeps only one level's `--set` values, so collect them all here.
 fn every_set(args: impl Iterator<Item = String>, parsed: Vec<String>) -> Vec<String> {
     let mut sets = Vec::new();
     let mut args = args.take_while(|a| a != "--");
@@ -515,8 +478,6 @@ fn every_set(args: impl Iterator<Item = String>, parsed: Vec<String>) -> Vec<Str
     if sets.len() > parsed.len() { sets } else { parsed }
 }
 
-/// `error` with the option a misspelled one means, where clap's own likeness finds none: it misses short
-/// names (`--fx`, `--fmt`) and offers to pass them as a value.
 fn suggested(mut error: clap::Error, words: impl Iterator<Item = String>) -> clap::Error {
     use clap::error::{ContextKind, ContextValue, ErrorKind};
     if error.kind() != ErrorKind::UnknownArgument || error.get(ContextKind::SuggestedArg).is_some() {
@@ -525,12 +486,10 @@ fn suggested(mut error: clap::Error, words: impl Iterator<Item = String>) -> cla
     let Some(ContextValue::String(given)) = error.get(ContextKind::InvalidArg) else { return error };
     let Some(given) = given.strip_prefix("--").map(str::to_string) else { return error };
     let mut root = <Cli as clap::CommandFactory>::command();
-    // the global options reach the subcommands
     root.build();
     let command = words.fold(&root, |at, word| at.find_subcommand(&word).unwrap_or(at));
     let longs: Vec<String> =
         command.get_arguments().filter(|a| !a.is_hide_set()).filter_map(|a| a.get_long()).map(str::to_string).collect();
-    // a typo, else an abbreviation
     let abbreviates = |long: &&String| {
         let mut letters = long.chars();
         long.chars().next() == given.chars().next() && given.chars().all(|c| letters.any(|l| l == c))
@@ -546,12 +505,10 @@ fn suggested(mut error: clap::Error, words: impl Iterator<Item = String>) -> cla
     error
 }
 
-/// The command line as help and completion show it ([`satex::cli::without_repeats`]).
 fn public() -> clap::Command {
     satex::cli::without_repeats(<Cli as clap::CommandFactory>::command())
 }
 
-/// clap's hooks for bash and zsh, with what they lack.
 #[cfg(not(target_os = "emscripten"))]
 #[derive(Debug)]
 enum Hooked {
@@ -591,7 +548,6 @@ impl clap_complete::env::EnvCompleter for Hooked {
         self.clap().write_registration(var, name, bin, completer, &mut script)?;
         let script = String::from_utf8_lossy(&script);
         let script = match self {
-            // a path is quoted as readline quotes file names: a space in one split the word
             Hooked::Bash => script.replacen(
                 "\n}\nif [[",
                 // not prose
@@ -599,7 +555,6 @@ impl clap_complete::env::EnvCompleter for Hooked {
                  compopt -o filenames 2> /dev/null\n    fi\n}\nif [[",
                 1,
             ),
-            // `compdef` is there once `compinit` ran, which a plain `.zshrc` does not do; `#compdef` stays first
             Hooked::Zsh => {
                 script.replacen('\n', "\n(( $+functions[compdef] )) || { autoload -Uz compinit && compinit }\n", 1)
             }
@@ -618,7 +573,6 @@ impl clap_complete::env::EnvCompleter for Hooked {
     }
 }
 
-/// `args` read by the tree help shows, or by the whole one where they name a command it no longer has.
 fn parse(args: Vec<std::ffi::OsString>) -> Result<Cli, clap::Error> {
     let mut shown = public();
     let parsed = shown.try_get_matches_from_mut(&args).and_then(|mut matches| {
@@ -644,13 +598,11 @@ fn run() -> Result<(), String> {
     let mut cli = match parse(std::env::args_os().collect()) {
         Ok(cli) => cli,
         Err(error) if error.use_stderr() => suggested(error, std::env::args().skip(1)).exit(),
-        // `--help`: clap's own exit drops an error of the output
         Err(help) => {
             let _ = help.print().inspect_err(satex::cli::out::failed);
             return Ok(());
         }
     };
-    // a query's words are names: a file among them would be passed over (`clones` compares folders)
     if let Some(Command::Query { name, args, .. }) = &cli.command
         && !matches!(name.as_deref(), Some("clones" | "dependency-graph"))
         && let Some(file) = args.iter().find(|a| names_an_input(Path::new(a)))
@@ -666,24 +618,20 @@ fn run() -> Result<(), String> {
             public().error(clap::error::ErrorKind::ArgumentConflict, why).exit();
         }
     }
-    // before a query that is a command of its own is folded into it, which drops what it does not take
     if let Some(Command::Query { name: Some(name), list: false, request: None, text, prefix, for_, args, .. }) =
         &cli.command
     {
         satex::cli::query::known(name, text.is_some(), prefix.is_some(), for_.as_deref(), args)?;
     }
-    // the queries that were commands: the command runs, and a hidden old name says what replaces it
     if let Some(note) = cli.command.as_ref().and_then(Command::alias_note) {
         anstream::eprintln!("{}", render::report(&format!("satex: {note}")));
     }
     cli.command = cli.command.take().map(|c| c.folded(cli.format));
-    // notices about the settings are for a run of the document
     if cli.version || cli.command.as_ref().is_none_or(|c| !c.needs_source() && !c.idles()) {
         satex::project::config::quiet();
     }
     let words = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned());
     cli.set = every_set(words, std::mem::take(&mut cli.set));
-    // `satex lint DOCUMENT` and `satex compile DOCUMENT`: the document as `-f` names it
     if let Some(Command::Compile { document: Some(doc), .. } | Command::Lint { document: Some(doc), .. }) = &cli.command
     {
         if let Some(f) = cli.file.as_ref().filter(|f| *f != doc) {
@@ -699,7 +647,6 @@ fn run() -> Result<(), String> {
     {
         command.check_format(cli.format)?;
     }
-    // accounting flags on a command that analyzes nothing would print nothing: told, not ignored
     if cli.command.as_ref().is_some_and(|c| !c.needs_analysis() && !matches!(c, Command::Cache { .. })) {
         for (given, flag) in [(cli.stats, "--stats"), (cli.timings, "--timings"), (cli.stats_json, "--stats-json")] {
             if given {
@@ -730,7 +677,6 @@ fn run() -> Result<(), String> {
         };
         return satex::cli::gui::run(&dir, *port, site.as_deref(), options);
     }
-    // `satex new`: the project written first, then the run below reads its main file
     #[cfg(feature = "lsp")]
     if let Some(Command::New { dir, template, from, options, list: false, force, no_check }) = &cli.command {
         let (cfg, _) = configure(&cli, None)?;
@@ -748,12 +694,10 @@ fn run() -> Result<(), String> {
         cli.file = Some(main);
     }
     anstream::ColorChoice::from(cli.color).write_global();
-    // Progress is for a person reading text, not for a program reading output.
     if !matches!(cli.format, Format::Text) {
         satex::util::progress::disable();
     }
 
-    // `satex -f main.tex` in a script must not pass for a checked document
     if let (None, false, Some(file)) = (&cli.command, cli.version, &cli.file) {
         let why = format!("no command: to check the document, run `satex lint -f {}`", file.display());
         public().error(clap::error::ErrorKind::MissingSubcommand, why).exit();
@@ -774,20 +718,15 @@ fn run() -> Result<(), String> {
         }
         return Ok(());
     }
-    // before anything of the document is in memory
     let _turn = std::env::var_os(satex::cli::compile::ASIDE).and_then(|_| satex::cli::cache::background::aside_turn());
-    // the pipe satex 0.2.5 left in the main file's place is no text piped in
+    // satex 0.2.5 could leave a pipe in place of the main file
     #[cfg(target_os = "linux")]
     cli.file.iter().for_each(|file| satex::cli::warm::reclaim(file));
-    // `-f -`, `/dev/stdin`, `<(…)`, a named pipe: a text piped in, read once, its folder the current one
     let stream = cli.file.clone().filter(|f| is_stream(f) && cli.command.as_ref().is_some_and(Command::needs_source));
     if stream.is_some() {
         cli.file = None;
     }
-    // A package given as a folder or an archive is analyzed as itself: `lint` checks each of its sources,
-    // documented sources and documents, any other command the one that stands for it. Its files stand
-    // on the search path ahead of the distribution. A pipe is neither: opening one waits for its writer, and
-    // reading it takes the text from the run.
+    // A pipe is neither: opening one would wait for its writer and consume the text.
     if let Some(file) = cli.file.clone().filter(|f| f.is_dir() || f.is_file())
         && cli.command.as_ref().is_some_and(Command::needs_source)
     {
@@ -803,7 +742,6 @@ fn run() -> Result<(), String> {
             return run_roots(&mut cli, roots, false);
         }
     }
-    // `cache build ./pkg` and `cache build pkg.tar.gz`: a package no installation has, by the names a document loads it under
     if let Some(Command::Cache { action: Some(CacheAction::Build { packages, .. }) }) = &mut cli.command {
         let given = std::mem::take(packages);
         let (mut names, mut set) = (Vec::new(), Vec::new());
@@ -825,16 +763,13 @@ fn run() -> Result<(), String> {
             *packages = names;
         }
     }
-    // `explain` and `scope` without a document run the smallest LaTeX
-    // document, so the kernel and class still define `\section` and the like.
     let explaining = matches!(cli.command, Some(Command::Explain { .. } | Command::Scope { .. }));
-    // `satex cache` reports the kernel and caches, never a project's documents or stdin
     let caching = matches!(cli.command, Some(Command::Cache { .. }));
     let named_stdin = stream.is_some();
     let reads_input = cli.file.is_none() && !caching && cli.command().needs_source();
     let here = std::env::current_dir().unwrap_or_default();
-    // A document piped in, read once. Empty stdin (`</dev/null`) is nothing piped. Unnamed, stdin is
-    // read only where no root document is: an editor's or CI's open pipe never holds a project's run.
+    // Empty stdin counts as none. Stdin is read only if no root document exists, so an open CI pipe cannot hang a
+    // project run.
     let found = (reads_input && !named_stdin).then(|| scan(&cli, &here, false));
     let unnamed = !satex::util::progress::terminal(io::stdin()) && found.as_ref().is_some_and(|f| f.roots().is_empty());
     let piped = match reads_input && (named_stdin || unnamed) {
@@ -853,12 +788,10 @@ fn run() -> Result<(), String> {
         let roots = input_for(found.unwrap_or_else(|| scan(&cli, &here, false)), &here, explaining)?;
         return run_roots(&mut cli, roots, explaining);
     }
-    // `satex cache` without a document: the smallest LaTeX document, for the kernel
     let smallest = explaining || (caching && cli.file.is_none());
     run_on(&mut cli, None, smallest, piped, false)
 }
 
-/// `satex lint geometry`: where no file is so named, the installation's package or class of that name is read.
 fn installed_by_name(cli: &mut Cli) -> Result<(), String> {
     let Some(path) = cli.file.clone().filter(|p| !p.exists() && p.components().count() == 1 && !is_stream(p)) else {
         return Ok(());
@@ -870,7 +803,6 @@ fn installed_by_name(cli: &mut Cli) -> Result<(), String> {
     };
     let trees = satex::caches::distribution::discover(&configure(cli, None)?.0.distribution_request());
     let Some(found) = names.iter().find_map(|n| trees.get(n)) else {
-        // any other ending names a file of this folder, which is reported as missing
         if path.extension().is_some() && !path.is_load_file() {
             return Ok(());
         }
@@ -887,8 +819,6 @@ fn installed_by_name(cli: &mut Cli) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether `-f path` names a stream, not a document with a folder of its own: `-`, a standard input
-/// or descriptor path (a redirect makes it look like a file), a pipe or device.
 fn is_stream(path: &Path) -> bool {
     path == Path::new("-")
         || path == Path::new("/dev/stdin")
@@ -897,8 +827,7 @@ fn is_stream(path: &Path) -> bool {
         || std::fs::metadata(path).is_ok_and(|m| !m.is_file() && !m.is_dir())
 }
 
-/// Whether a word of the command line is a file or folder meant as the input: one spelled as a path, or a
-/// file with an extension (a name a query takes has none that is also a file here). A switch or command name that happens to name a folder is not: on Windows `\a` is one too.
+/// A switch or command name that happens to name a folder is not an input (`\a` on Windows).
 fn names_an_input(path: &Path) -> bool {
     if path.to_string_lossy().starts_with('\\') && !path.to_string_lossy().starts_with("\\\\") {
         return false;
@@ -906,22 +835,18 @@ fn names_an_input(path: &Path) -> bool {
     (path.components().count() > 1 && path.exists()) || (path.extension().is_some() && path.is_file())
 }
 
-/// `path` as satex names it in a line of its own.
 fn name_of(path: &Path) -> String {
     satex::util::one_line(&path.display().to_string())
 }
 
-/// The command on each of `roots`: one root runs as `-f` would name it.
 fn run_roots(cli: &mut Cli, roots: Vec<PathBuf>, explaining: bool) -> Result<(), String> {
     if roots.len() < 2 {
         return run_on(cli, roots.into_iter().next(), explaining, None, false);
     }
-    // One document (JSON, SARIF, a table with its header) per run: several roots would concatenate them.
     if !cli.format.concatenates() {
         let names: Vec<String> = roots.iter().map(|p| name_of(p)).collect();
         return Err(format!("{} are each a root: name one with -f", names.join(", ")));
     }
-    // Several roots: each its own run, in turn; one that fails stops none of the others.
     let mut failed = Vec::new();
     for root in roots {
         anstream::eprintln!("{}", render::report(&format!("satex: root {}", name_of(&root))));
@@ -936,8 +861,6 @@ fn run_roots(cli: &mut Cli, roots: Vec<PathBuf>, explaining: bool) -> Result<(),
     }
 }
 
-/// The document an input file `path` is read through: none for a document, a literate source
-/// (`.dtx`, `.ins`), or a file no project document names.
 fn root_of_input(cli: &Cli, path: &std::path::Path, text: &str) -> Option<PathBuf> {
     use satex::plugins::discovery;
     let own = satex::project::literate::Literate::of(path).is_some() || path.is_load_file();
@@ -945,21 +868,17 @@ fn root_of_input(cli: &Cli, path: &std::path::Path, text: &str) -> Option<PathBu
         return None;
     }
     let dir = satex::project::paths::dir_of(path);
-    // The document stands beside the file or up to two folders above it, never past a repository's top. The
-    // folders below are not searched: `% !TeX root` names a document elsewhere.
+    // Never searches below the file or past a repository's top.
     let folders =
         dir.ancestors().take(3).scan(false, |top, d| (!std::mem::replace(top, d.join(".git").exists())).then_some(d));
     let named = || folders.filter_map(|d| scan(cli, d, true).reading_root(path)).next();
     discovery::declared_root(path, text).or_else(named).filter(|root| !satex::project::paths::same_file(root, path))
 }
 
-/// Whether the run read the file at `path`.
 fn reads(analysis: &Analysis, path: &Path) -> bool {
     analysis.files.iter().any(|f| satex::project::paths::same_file(Path::new(&f.path), path))
 }
 
-/// `root`'s `text` with `part` added to its `\\includeonly` list, spelled from `root`'s folder as
-/// `\\include` names it. `None` when no such list is there, or it names the part already.
 fn with_part(text: &str, root: &Path, part: &Path) -> Option<String> {
     let dir = std::fs::canonicalize(satex::project::paths::dir_of(root)).ok()?;
     let name = std::fs::canonicalize(part).ok()?.strip_prefix(&dir).ok()?.with_extension("");
@@ -972,8 +891,7 @@ fn with_part(text: &str, root: &Path, part: &Path) -> Option<String> {
     (!list.split(',').any(|p| p.trim() == name)).then(|| format!("{}{name},{}", &text[..at], &text[at..]))
 }
 
-/// One run of the command on `file`, on what `cli` names, or on the `piped` text.
-/// `alone`: `file` is analyzed as it is, never through a root that names it.
+/// `alone`: never analyzed through a root that names it.
 fn run_on(
     cli: &mut Cli,
     file: Option<PathBuf>,
@@ -997,9 +915,8 @@ fn run_on(
         }
         (None, None) => EMPTY_DOCUMENT.to_string(),
     };
-    // An input file (no `\\documentclass`) is read through the document that reads it, as the editor
-    // reads it: its `% !TeX root` line, else the first root a scan finds naming it. Alone, a chapter
-    // reads `\\section` as undefined.
+    // An input file is analyzed through the document that reads it (`% !TeX root`, else a scan). Alone, a chapter
+    // would read `\section` as undefined.
     let mut through = None;
     if let Some(path) = cli.file.clone().filter(|_| cli.command().needs_source() && !alone)
         && let Some(root) = root_of_input(cli, &path, &source)
@@ -1029,7 +946,7 @@ fn run_on(
     if cli.file.is_none() && cli.command().needs_source() {
         satex::project::overlay::set(Path::new(satex::project::overlay::NO_FILE), source.clone());
     }
-    // before the settings are read: a trusted folder's may raise a limit
+    // A trusted folder's settings may raise a limit, so trust comes first.
     if let Some(Command::Compile { trust: trust @ true, .. }) = &mut cli.command {
         *trust = false;
         use satex::project::{overlay::NO_FILE, trust};
@@ -1042,8 +959,6 @@ fn run_on(
         cfg.trace_lines = Some((from.0, to.0));
         (cfg.trace_col, cfg.trace_end_col) = (from.1, to.1);
     }
-    // Decoding follows the engine. `Machine::analyze` settles it again once the
-    // magic comments are read; `tokens` keeps this one.
     satex::engine::source::set_encoding(satex::plugins::Plugins::sniff_engine(&cfg, &source).encoding());
     #[cfg(feature = "lsp")]
     if let Some(Command::Lsp { port, host, lines, .. }) = &cli.command {
@@ -1059,12 +974,22 @@ fn run_on(
             write!(satex::cli::out::stdout(), "{}", satex::cli::tlver::run(action, &cfg).map_err(|e| e.to_string())?);
         return Ok(());
     }
-    if cli.command().asks_tlver() {
-        let Some(Command::Query { args, filter, .. }) = &cli.command else { unreachable!() };
+    if let (Some(asked), Some(Command::Query { name: Some(name), args, filter, text, prefix, for_, .. })) =
+        (cli.command().query_without_document(), &cli.command)
+    {
+        satex::cli::query::known(name, text.is_some(), prefix.is_some(), for_.as_deref(), args)?;
+        let package_list = || satex::cli::package_list::read(&cfg, cli.file.as_deref());
+        if asked == query::Query::PackageList && cli.format.is_text() && filter.is_none() {
+            let _ = write!(satex::cli::out::stdout(), "{}", satex::cli::package_list::text(&package_list()?)?);
+            return Ok(());
+        }
         let filter = satex::cli::parse_filter(filter.as_deref())?;
-        let records: Vec<_> =
-            satex::cli::tlver::lookup(&cfg, args)?.into_iter().filter(|r| filter.accepts(r)).collect();
-        let text = match cli.format.is_text() {
+        let mut records = match asked {
+            query::Query::PackageList => satex::cli::package_list::rows(&package_list()?)?,
+            _ => satex::cli::tlver::lookup(&cfg, args)?,
+        };
+        records.retain(|r| filter.accepts(r));
+        let text = match asked == query::Query::Tlver && cli.format.is_text() {
             true => satex::queries::compat::text(&records),
             false => rendered(&records, cli, cli.link_policy(false)),
         };
@@ -1083,8 +1008,6 @@ fn run_on(
         let _ = write!(satex::cli::out::stdout(), "{text}");
         return Ok(());
     }
-    // First start: may satex prepare caches in the background? Never for
-    // `satex cache …`, which does or reports that itself.
     if !matches!(cli.command, Some(Command::Cache { .. })) {
         satex::cli::cache::background::at_start(&cfg, !cli.command().reads_terminal());
     }
@@ -1166,7 +1089,6 @@ fn run_on(
         satex::util::progress::phase("reading the project");
     }
     let early = match (cli.command().lints_early() && cli.format.is_text(), cli.file.as_deref()) {
-        // what `lint` without `--all` shows: the document's own findings
         (true, Some(file)) => {
             satex::util::progress::phase("checking the text");
             let (_, mut records) = satex::linter::early::lint(&source, file, &cfg);
@@ -1176,20 +1098,15 @@ fn run_on(
         _ => Vec::new(),
     };
     let links = cli.link_policy(satex::util::progress::terminal(io::stderr()));
-    // as the run's findings look, under one line saying they are early
     let listing = move |shown: &[satex::queries::query::Record], early: bool| {
         let which = if early { "early findings" } else { "findings of the lines read so far" };
         let head = render::status(&format!("satex: {which}, to be confirmed by the analysis"));
         render::terminal_safe(&format!("{head}\n{}", render::lint(shown, links, true)))
     };
-    // What shows while the run goes on: the early findings, then those it hands on (`stream:`).
     let shown = std::sync::Arc::new(std::sync::Mutex::new(early.clone()));
-    // On a terminal the certain findings of the lines read so far join the list. `stream.command_line` hands on all of
-    // them, also where nobody watches: there the rules otherwise run once, when the last run of the build has ended.
     let asked = cfg.stream.command_line;
     let watched = satex::util::progress::terminal(io::stderr()) && satex::util::progress::terminal(io::stdout());
     let streams = cli.command().lints_early() && cli.format.is_text() && cfg.stream.enabled && (asked || watched);
-    // on a terminal one line counts them and `l` lists them
     let keys = match early.is_empty() && !streams {
         true => None,
         false => satex::util::progress::findings((!early.is_empty()).then(|| render::early_head(&early, &[], 1))),
@@ -1197,13 +1114,10 @@ fn run_on(
     if !early.is_empty() && keys.is_none() {
         anstream::eprint!("{}", listing(&early, true));
     }
-    // What the last pass found that another one may still change, and the pass that will say.
     let waiting = std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), 1u32)));
-    // Takes the findings of a prefix or of a whole pass (`ended`).
     let take = {
         let (shown, waiting, keyed) = (shown.clone(), waiting.clone(), keys.is_some());
         move |analysis: &Analysis, ended: bool| {
-            // without the key to open the list, only where asked for
             if !streams || !(keyed || asked) || (ended && !keyed) {
                 return;
             }
@@ -1241,20 +1155,14 @@ fn run_on(
         Box::new(move |prefix| take(&prefix, false))
     };
     let passed: satex::analysis::machine::Passed = Box::new(move |pass| take(pass, true));
-    // A build runs on a sketch, the analysis after it: only where a logged message needs a
-    // finding, and no stored explanation of that log has inputs as they are now.
     let mut compiled = None;
-    // a `--output` file that could not be written fails the run after the findings are shown
     let mut written: Result<(), String> = Ok(());
-    // The checkpoints the run leaves are written after the findings are said.
     let mut deferred = None;
     let analysis = if let Some(Command::Compile { system, incremental, view, watch, tui, no_tui, .. }) = &cli.command {
         let system = if *incremental { Some("satex") } else { system.as_deref() };
         let sketch = Analysis::sketch(&source, &cli.file.iter().cloned().collect::<Vec<_>>(), &cfg, Vec::new());
         let context = Context { analysis: &sketch, source: &source, format: cli.format, links };
         let held = satex::util::progress::hold(satex::cli::board::aside);
-        // the full screen: asked for, a watch's, or the default on a capable terminal. A one-shot
-        // build closes it with the build; `--tui` and `--watch` keep it until q.
         let screen = !*no_tui && cli.format.is_text() && std::env::var_os(satex::cli::compile::ASIDE).is_none();
         let linger = *tui || *watch;
         if let Some(_screen) = (screen && linger).then(|| satex::cli::board::Screen::open(true)).flatten() {
@@ -1265,7 +1173,6 @@ fn run_on(
             };
             return satex::cli::compile::watch(&context, system, &mut show, true, *watch);
         }
-        // a satex started aside explains the build its starter ran
         let build = match satex::cli::compile::Built::resumed(&context, system) {
             Some(None) => return Ok(()),
             Some(Some(build)) => build,
@@ -1281,7 +1188,6 @@ fn run_on(
             }
         };
         let needed = cfg.compile.explain && build.needs_analysis(cfg.compile.lint);
-        // the PDF is there: the analysis is waited for only where asked, else it runs aside
         let analyzed = needed && (cfg.compile.wait || build.is_aside());
         if needed && !analyzed && build.aside() {
             let note = "satex: the analysis explains the messages aside, `satex compile` shows it when done \
@@ -1307,18 +1213,15 @@ fn run_on(
     } else {
         Analysis::empty()
     };
-    // The key reader and the progress rows end here: what follows may ask on this terminal or run again.
     if let Some(keys) = keys {
         keys.end();
     }
     satex::util::progress::finish();
-    // A root counts only for what its run read: one whose text merely spells the file (a comment,
-    // another folder's file of that name) would report its own findings for the file's.
+    // A root counts only if its run read the file, not merely spells its name.
     if let Some(path) = through.filter(|p| {
         cli.command().needs_analysis() && !matches!(cli.command, Some(Command::Compile { .. })) && !reads(&analysis, p)
     }) {
         let root = cli.file.clone().unwrap_or_else(|| path.clone());
-        // a part `\includeonly` leaves out is read as the root reads it once listed there
         if let Some(text) = with_part(&source, &root, &path) {
             satex::util::progress::message(format_args!(
                 "satex: {} leaves out {}: read as if its \\includeonly listed it",
@@ -1335,12 +1238,11 @@ fn run_on(
         ));
         return run_on(cli, Some(path), explaining, None, true);
     }
-    // Packages the run lacked and may now have: the answer is the next run's.
     #[cfg(feature = "lsp")]
     if cli.command().needs_analysis() && satex::cli::missing::after(&analysis, &cfg, !cli.command().reads_terminal()) {
         return run_on(cli, None, explaining, again, alone);
     }
-    // The process ends with it: its memory goes back as a whole, not name by name.
+    // `ManuallyDrop`: the process ends, so memory goes back whole.
     let analysis = std::mem::ManuallyDrop::new(analysis);
     if cli.stats || cfg.verbose >= 1 {
         for line in analysis.cache_report() {
@@ -1348,12 +1250,9 @@ fn run_on(
         }
     }
     log_gaps(&analysis, &cfg);
-    // one line on the package caches, not one per package (`-v` lists them)
-    // the document's own cache is no package cache
     let packages = || analysis.package_caches.iter().filter(|(name, ..)| name != "document");
     let built = packages().filter(|(.., state)| state.ends_with("stored")).count();
     let reused = packages().filter(|(.., state)| satex::analysis::machine::cache_served(state)).count();
-    // every command that analyzes a document says it, `satex cache` lists the caches itself
     let analyzed = cli.command().needs_analysis() && !matches!(cli.command, Some(Command::Cache { .. }));
     if built + reused > 0 && cli.format.is_text() && analyzed {
         let fresh =
@@ -1374,8 +1273,6 @@ fn run_on(
     for note in analysis.limit_notes() {
         anstream::eprintln!("{}", render::report(&format!("satex: {note}")));
     }
-    // What the run could not follow reads as a note on the answer, so it goes
-    // after it.
     let unfollowed = match cfg.gaps.report && cli.format.is_text() {
         true => render::gaps(&analysis),
         false => String::new(),
@@ -1388,7 +1285,6 @@ fn run_on(
     }
     let mut output = match compiled {
         Some((built, analyzed)) => {
-            // the build's verdict is the run's: a failed build exits non-zero and says so
             if let Some(why) = built.failed() {
                 written = Err(format!("the build failed ({why})"));
             }
@@ -1396,7 +1292,6 @@ fn run_on(
         }
         #[cfg(feature = "lsp")]
         None if matches!(cli.command, Some(Command::Updates)) => satex::cli::updates::run(&analysis, &cfg)?,
-        // the text form ends with the environment: the JSON object gets it as a key
         None if matches!(cli.command, Some(Command::Summary { .. })) && cli.format == Format::Json => {
             let mut buf = Vec::new();
             let output = cli.command().run(&context, &mut buf)?;
@@ -1410,7 +1305,6 @@ fn run_on(
     };
     satex::util::progress::finish();
     let mut fixed = None;
-    // what `--fix` left is judged by the run of the fixed text
     let mut after = None;
     if let Output::Fixed { remaining, summary, changed } = output {
         if changed && let Some(path) = cli.file.as_deref() {
@@ -1425,18 +1319,14 @@ fn run_on(
         let project = project_of(cli, &cfg);
         let _ = write!(out, "{}", environment_text(&cfg, &project));
     }
-    // `lint` already says what the analysis could not follow, in its own shape;
-    // the generic footer would repeat it.
     let owns_gaps = (cli.format.is_text() && matches!(output, Output::Lint(_)))
         || cli.command().fixes()
         || cli.command().reports_gaps();
     let text = cli.format.is_text() && !cli.command().writes_document();
-    // the early findings' fate is detail: their line and `l` cover them
     let verdict = match &output {
         Output::Lint(records) if cfg.verbose >= 1 => satex::linter::early::verdict(&early, records, &analysis),
         _ => None,
     };
-    // never contradicted silently: what showed while the run went on and its end does not make
     let unchecked = if let Output::Lint(records) = &output { render::unchecked(records) } else { 0 };
     if let Output::Lint(records) = &output {
         let streamed = satex::util::lock(&shown)[early.len()..].to_vec();
@@ -1453,7 +1343,6 @@ fn run_on(
             anstream::eprintln!("{}", render::report(&note));
         }
     }
-    // an early finding the run could not check stays in the full list
     if let Output::Lint(records) = &mut output {
         let open: Vec<_> = satex::linter::early::unchecked(&early, records, &analysis).into_iter().cloned().collect();
         records.extend(open);
@@ -1465,19 +1354,16 @@ fn run_on(
         Output::Lint(records) if text && written.is_ok() => render::lint_end(judged, records),
         _ => String::new(),
     };
-    // `lint` is a check: what `lints.fail-on` names fails the run after the findings are shown
     if let (Output::Lint(records), Some(Command::Lint { fail_on, .. })) = (&output, &cli.command)
         && written.is_ok()
         && let Some(why) = satex::cli::lint::failure(records, judged, fail_on.unwrap_or(cfg.lints.fail_on))
     {
         written = Err(why);
     }
-    // on a terminal the findings' summary and the verdict are one line
     let tidy = |body: String| match end.is_empty() || !satex::util::progress::terminal(io::stdout()) {
         true => body,
         false => body.trim_end_matches('\n').to_string(),
     };
-    // an empty table prints nothing: said beside it, so a pipe still reads no line
     let empty = match (&output, &cli.command) {
         (Output::Records(r), Some(Command::Query { name: Some(name), .. })) if r.is_empty() => Some(name.as_str()),
         (Output::Records(r), Some(command)) if r.is_empty() => command.empty_name(),
@@ -1492,7 +1378,6 @@ fn run_on(
         };
         anstream::eprintln!("{}", render::report(&format!("satex: `{name}` has no results{why}")));
     }
-    // a terminal shows the first screens of a long answer, a pipe all of it
     let long = text
         && satex::util::progress::terminal(io::stdout())
         && matches!(&cli.command, Some(Command::Query { all: false, .. } | Command::Scope { all: false, .. }));
@@ -1503,7 +1388,6 @@ fn run_on(
     };
     let (body, hint) = match output {
         Output::Done | Output::Fixed { .. } => (String::new(), None),
-        // `compat`'s columns are the releases: no column list of the generic table knows them
         Output::Records(records)
             if text
                 && matches!(&cli.command, Some(Command::Query { name: Some(n), .. }) if n == "compat" || n == "tlver") =>
@@ -1514,7 +1398,6 @@ fn run_on(
         Output::Partial(records, hint) => (rendered_owned(records, cli, links), Some(hint)),
         Output::Detail(records) if text => (render::fields(&records, links), None),
         Output::DetailPartial(records, hint) if text => (render::fields(&records, links), Some(hint)),
-        // after `--fix`, the summary says what was done: no `no findings` above it
         Output::Lint(records) if text => {
             let listed = match &fixed {
                 Some(_) if records.is_empty() => String::new(),
@@ -1526,8 +1409,6 @@ fn run_on(
         Output::Detail(records) | Output::Lint(records) => (rendered_owned(records, cli, links), None),
         Output::DetailPartial(records, hint) => (rendered_owned(records, cli, links), Some(hint)),
     };
-    // JSON escapes what text would print raw.
-    // on a terminal the summary line (the last of body and end) breaks at words under its margin
     let (body, end) = match !end.is_empty() && satex::util::progress::terminal(io::stdout()) {
         true => {
             let all = format!("{body}{end}");
@@ -1538,7 +1419,6 @@ fn run_on(
         false => (body, end),
     };
     let _ = write!(out, "{}{}", safe_for(text, &body), safe_for(text, &end));
-    // a JSON document ends its line, and stands whole before anything goes to stderr
     if !text && !body.is_empty() && !body.ends_with('\n') {
         let _ = writeln!(out);
     }
@@ -1550,7 +1430,6 @@ fn run_on(
         let _ = out.flush();
         anstream::eprintln!("{}", render::report(&format!("satex: {verdict}")));
     }
-    // stdout stays what a program reads: outside text the hint goes to stderr
     if let Some(hint) = hint {
         match text {
             true => drop(writeln!(out, "{}", safe_for(text, &render::footer(&hint)))),
@@ -1566,7 +1445,6 @@ fn run_on(
         let _ = out.flush();
         later.store();
     }
-    // After the command, so that the phases it ran are in the table.
     if cfg.timings {
         let _ = out.flush();
         anstream::eprint!(
@@ -1580,7 +1458,6 @@ fn run_on(
     if cli.stats {
         let _ = out.flush();
         anstream::eprintln!("{}", render::report(&analysis.stats(started.elapsed())));
-        // `-vvvv` shows every line, for grouping by file.
         let hot = analysis.hotspots(if cli.verbose >= 4 { usize::MAX } else { 10 });
         if hot.is_empty() {
             let why = "satex: no hot steps or paths: this run was served from the stored run, which counted none (`--set cache.document=false` counts)";
@@ -1594,7 +1471,6 @@ fn run_on(
         let _ = out.flush();
         anstream::eprintln!("{}", render::stats_json(&analysis, started.elapsed(), unchecked));
     }
-    // a satex started aside has its starter's arguments, and the starter watches
     if let Some(Command::Compile { system, incremental, watch: true, .. }) = &cli.command
         && std::env::var_os(satex::cli::compile::ASIDE).is_none()
     {
@@ -1614,9 +1490,6 @@ fn run_on(
     written
 }
 
-/// The profile in force: `--profile`, else `profile:` from the discovered
-/// `satex.yaml` layers, else [`satex::project::config::Profile::detect`] on
-/// `source`. Before a source is read (`--version`), it sniffs `cli.file`.
 fn resolve_profile(
     cli: &Cli,
     file: Option<&Path>,
@@ -1631,9 +1504,6 @@ fn resolve_profile(
     if let Some(profile) = cfg.profile {
         return Ok(profile);
     }
-    // `cache build` analyzes the documents it writes itself: a class and
-    // its packages, never plain TeX. `lsp` serves LaTeX documents and reads
-    // no source up front.
     if file.is_none() && matches!(cli.command, Some(Command::Cache { .. } | Command::Lsp { .. })) {
         return Ok(Profile::Document);
     }
@@ -1648,17 +1518,12 @@ fn resolve_profile(
     Ok(Profile::detect(file, text))
 }
 
-/// `cfg`, and the files merged into it in order: built-in defaults, the global
-/// config, every `satex.yaml` from the filesystem root down to the document's
-/// directory, the profile's block, then `--config`. `--no-config` skips the
-/// files. `--set` is applied by the caller, so it is never listed.
+/// `--set` is applied by the caller, so it is not listed.
 fn configure(cli: &Cli, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), String> {
     let asked = requested(cli)?;
     configure_at(cli, asked.as_deref().or(cli.file.as_deref()), source)
 }
 
-/// `compile.trust` where `--config` or `--set` may say it: it holds from the first project file on. What is wrong with
-/// either is told when they are merged. A `--trust` not recorded yet counts too: the document is still looked for.
 fn trust(cli: &Cli) -> Option<bool> {
     if matches!(cli.command, Some(Command::Compile { trust: true, .. })) {
         return Some(true);
@@ -1673,8 +1538,6 @@ fn trust(cli: &Cli) -> Option<bool> {
     Some(own.compile.trust)
 }
 
-/// The settings of the files and flags for the folder `dir`, and the files: `--no-config` or its
-/// discovered layers, the block of the profile `profile` picks, `--config`, `--set`.
 fn layered(
     cli: &Cli,
     dir: &Path,
@@ -1700,8 +1563,6 @@ fn layered(
     Ok((cfg, layers))
 }
 
-/// The documents in and below `dir` (`top`: in it alone), found under the settings the command
-/// line gives that folder, as a run on one of them reads them. Settings it cannot read are told by that run.
 fn scan(cli: &Cli, dir: &Path, top: bool) -> satex::plugins::discovery::Discovery {
     #[cfg(target_os = "linux")]
     satex::cli::warm::reclaim_all(dir);
@@ -1714,7 +1575,6 @@ fn scan(cli: &Cli, dir: &Path, top: bool) -> satex::plugins::discovery::Discover
     found
 }
 
-/// [`configure`] for another document than the command line's: the language server's roots.
 fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<(Config, Vec<PathBuf>), String> {
     let profile = |cfg: &Config| resolve_profile(cli, file, cfg, source).map(Some);
     let (mut cfg, layers) = layered(cli, &base_dir(file), profile)?;
@@ -1734,7 +1594,6 @@ fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<
     cfg.verbose = cli.verbose;
     cfg.trace |= cli.command.as_ref().is_some_and(Command::wants_trace);
     if let Some(Command::Trace { lines, steps, from, to, include_internal, interactive, state, .. }) = &cli.command {
-        // the stepper's screen shows the state, its line mode counts the steps it hides
         #[cfg(not(target_os = "emscripten"))]
         let screen = *interactive && satex::cli::stepper::wanted();
         #[cfg(target_os = "emscripten")]
@@ -1766,7 +1625,6 @@ fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<
     if let Some(command) = &cli.command {
         cfg.opaque_conditionals.extend(command.opaque_conditionals());
     }
-    // below what the kernel needs, an allocation fails and Rust aborts: ask for more instead
     let least = bytesize::ByteSize::mib(48);
     if cfg.limits.memory.as_u64() > 0 && cfg.limits.memory < least {
         return Err(format!(
@@ -1786,8 +1644,6 @@ fn configure_at(cli: &Cli, file: Option<&Path>, source: Option<&str>) -> Result<
     Ok((cfg, layers))
 }
 
-/// Every plugin kind this build offers and what it can detect, shared by the
-/// text and json forms of `satex --version`.
 fn plugin_rows() -> Vec<(satex::plugins::Kind, Vec<String>)> {
     use satex::cli::format::Format as OutputFormat;
     use satex::plugins::{Kind, Output, Platform, Provider, tool::Tool};
@@ -1822,8 +1678,6 @@ fn discovery_list(cfg: &Config) -> Vec<String> {
     }
 }
 
-/// TEXINPUTS and the other kpathsea search-path variables, resolved for
-/// `cfg`/`project` against the current directory.
 fn effective_paths(
     cfg: &Config,
     project: &satex::project::build_files::Project,
@@ -1831,22 +1685,15 @@ fn effective_paths(
     satex::project::paths::effective_all(project, &cfg.paths, &project.root)
 }
 
-/// What TeX installation `cfg` resolves to here, without indexing its files:
-/// "no installation" when nothing was found (`texmf.kpsewhich: false` and
-/// `texmf.fallback: false` simulate that on a machine that has one), or
-/// how many trees and by what means otherwise.
 fn installation_summary(cfg: &Config, project: &satex::project::build_files::Project) -> String {
     let mut request = cfg.distribution_request();
     request.kpse_env = satex::project::paths::env_vars(&effective_paths(cfg, project));
     if satex::caches::distribution::locate(&request).0.is_empty() {
         return "no installation".to_string();
     }
-    // as `satex query project` and `lint -v` say it
     satex::caches::distribution::discover(&request).distribution.describe()
 }
 
-/// What `satex --version` prints: the build, the plugins it can use, and the
-/// profile, TeX installation and search paths this directory gives it.
 fn environment_text(cfg: &Config, project: &satex::project::build_files::Project) -> String {
     let mut out = String::new();
     let row = |out: &mut String, name: &str, value: &str| {
@@ -1936,8 +1783,6 @@ fn overview_text(cfg: &Config, layers: &[PathBuf]) -> String {
     out
 }
 
-/// Per engine: its primitives, and how many satex runs exactly,
-/// approximates soundly or leaves unmodeled ([`satex::engine::builtins::verdict`]).
 fn primitive_counts() -> Vec<(Engine, [usize; 4])> {
     use satex::engine::builtins::Verdict;
     let mut it = satex::engine::tex::Interner::default();
@@ -1959,7 +1804,6 @@ fn primitive_counts() -> Vec<(Engine, [usize; 4])> {
         .collect()
 }
 
-/// The same as [`overview_text`], structured for `--format json`.
 fn overview_json(
     cfg: &Config,
     project: &satex::project::build_files::Project,
@@ -1973,7 +1817,6 @@ fn overview_json(
         "commit": if commit.is_empty() { None } else { Some(commit) },
         "built": env!("SATEX_BUILD_TIME"),
         "source": env!("SATEX_SOURCE_ID"),
-        // what each cache file name carries (`satex cache`), without reading the kernel
         "cache_key": satex::caches::format::cache_key(),
         "repository": env!("CARGO_PKG_REPOSITORY"),
         "plugin_count": plugins.values().filter_map(|items| items.as_array()).map(Vec::len).sum::<usize>(),
@@ -1996,8 +1839,6 @@ fn overview_json(
     overview
 }
 
-/// Where the run looked, as `environment_text` shows it: the installation, the search paths and
-/// the output folder.
 fn environment_json(cfg: &Config, project: &satex::project::build_files::Project) -> serde_json::Value {
     serde_json::json!({
         "installation": installation_summary(cfg, project),
@@ -2015,9 +1856,6 @@ fn environment_json(cfg: &Config, project: &satex::project::build_files::Project
     })
 }
 
-/// Append what this run could not follow to the gap log: one JSON object per
-/// cause, with its document, so limits met across documents accumulate.
-/// `gaps.log: false` turns it off.
 fn log_gaps(analysis: &Analysis, cfg: &Config) {
     if !cfg.gaps.log {
         return;
@@ -2052,7 +1890,6 @@ fn rendered(records: &[query::Record], cli: &Cli, links: Links) -> String {
     cli.format.render(records, links, env!("CARGO_PKG_VERSION"))
 }
 
-/// `t` as the output shows it: a terminal sees no control codes, a pipe the text itself, uncopied.
 fn safe_for(text: bool, t: &str) -> std::borrow::Cow<'_, str> {
     if text { render::terminal_safe(t).into() } else { t.into() }
 }
@@ -2065,10 +1902,6 @@ fn rendered_owned(records: Vec<query::Record>, cli: &Cli, links: Links) -> Strin
     cli.format.render_owned(records, links, env!("CARGO_PKG_VERSION"), query.map_or(&[], query::Query::columns))
 }
 
-/// The documents to read when none is named: the roots in `dir`, each
-/// analyzed on its own; for `explain` and `scope`, none (the smallest
-/// document) when there is not exactly one. Files no root reads are named
-/// on stderr.
 fn input_for(
     found: satex::plugins::discovery::Discovery,
     dir: &Path,
@@ -2094,21 +1927,15 @@ fn input_for(
     }
 }
 
-/// `explain`/`scope` fell back to [`EMPTY_DOCUMENT`]: said once, on stderr,
-/// so a name that means nothing there is not a silent surprise.
 fn note_minimal_document(why: &str) {
     anstream::eprintln!("satex: no document named ({why}). Analyzing the smallest LaTeX document instead");
 }
 
-/// `--inject`: the text put at `--at` in the main file's `source`, or
-/// in another file through the overlay the run reads files from. The file,
-/// and the positions where the text begins and ends, bound the trace.
 type Injected = (Option<String>, (u32, u32), (u32, u32));
 
 fn inject(cli: &Cli, source: &mut String, text: &str, at: &str) -> Result<Injected, String> {
     let (file, pos) = satex::cli::split_file(at);
     let file = file.map(str::to_string);
-    // The main file named by its path is the main file: its text is `source`.
     let main = cli.file.as_deref().and_then(|p| p.canonicalize().ok());
     let file = file.filter(|name| base_dir(cli.file.as_deref()).join(name).canonicalize().ok() != main);
     let (line, col) = satex::cli::parse_position(pos, 0)?;
@@ -2116,8 +1943,6 @@ fn inject(cli: &Cli, source: &mut String, text: &str, at: &str) -> Result<Inject
     match &file {
         None => {
             let (with, to) = satex::cli::inject_text(source, line, col, text)?;
-            // What reads the main file again (the trace's source lines)
-            // reads it with the text in it too.
             if let Some(path) = cli.file.as_deref().and_then(|p| p.canonicalize().ok()) {
                 satex::project::overlay::set(&path, with.clone());
             }
@@ -2136,11 +1961,8 @@ fn inject(cli: &Cli, source: &mut String, text: &str, at: &str) -> Result<Inject
     }
 }
 
-/// How long stdin may stay silent before satex says it is waiting for it.
 const STDIN_NOTE_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
-/// All of stdin. A stdin that stays open and silent gets one note, so a run
-/// started from a pipe that never closes does not wait unexplained.
 fn read_stdin(longest: u64) -> Result<String, String> {
     let done = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let waiting = done.clone();
@@ -2157,12 +1979,10 @@ fn read_stdin(longest: u64) -> Result<String, String> {
     read.map(satex::engine::source::read_piped)
 }
 
-/// `limits.file` as set for this run.
 fn cfg_file_limit(cli: &Cli) -> Result<u64, String> {
     Ok(configure(cli, None)?.0.limits.file.as_u64())
 }
 
-/// All a pipe gives, an error past `longest` bytes (0: no limit).
 fn all_of(from: impl io::Read, longest: u64) -> Result<Vec<u8>, String> {
     let most = if longest == 0 { u64::MAX } else { longest };
     let mut buf = Vec::new();
@@ -2173,7 +1993,6 @@ fn all_of(from: impl io::Read, longest: u64) -> Result<Vec<u8>, String> {
     }
 }
 
-/// The config and limit flags as given, for the runs `satex gui` starts.
 #[cfg(not(target_os = "emscripten"))]
 fn config_flags(cli: &Cli) -> Vec<String> {
     let mut flags = Vec::new();
@@ -2196,7 +2015,6 @@ fn config_flags(cli: &Cli) -> Vec<String> {
     flags
 }
 
-/// The document a `query --request` names: its settings are those of that document's folder.
 fn requested(cli: &Cli) -> Result<Option<PathBuf>, String> {
     let Some(Command::Query { request: Some(request), .. }) = &cli.command else { return Ok(None) };
     satex::cli::query::request_file(request)
@@ -2209,7 +2027,6 @@ fn base_dir(path: Option<&Path>) -> PathBuf {
     }
 }
 
-/// `FROM:TO`, either end left out for open: `10:`, `:20`, `15`.
 fn range(text: &str) -> Result<(u64, u64), String> {
     let bad = || format!("`{text}` is no range: use FROM:TO");
     let number = |t: &str, open: u64| if t.trim().is_empty() { Ok(open) } else { t.trim().parse().map_err(|_| bad()) };
@@ -2227,7 +2044,6 @@ fn range(text: &str) -> Result<(u64, u64), String> {
 mod tests {
     use clap::Parser;
 
-    /// Someone who types `satex completions bash` wants the one line to add, not the script for the shell.
     #[cfg(not(target_os = "emscripten"))]
     #[test]
     fn a_terminal_gets_the_setup_line() {
@@ -2236,8 +2052,6 @@ mod tests {
         assert!(super::completion_setup("powershell").contains("Invoke-Expression"));
     }
 
-    /// A missing file is reported as "No such file or directory", the way real tools say it.
-    /// Bug pinned: every I/O error ended in the noise `(os error 2)`.
     #[test]
     fn io_errors_drop_the_os_code() {
         assert_eq!(
@@ -2247,9 +2061,6 @@ mod tests {
         assert_eq!(super::without_os_code("plain"), "plain");
     }
 
-    /// `satex gui` hands its config flags to every satex it starts, so
-    /// `--set` and `--config` apply there as on any other command. Bug
-    /// pinned: the page's language servers ignored them.
     #[test]
     fn gui_forwards_config_flags() {
         let cli = super::Cli::parse_from(["satex", "--set", "a.b=1", "--no-packages", "--max-steps", "9", "gui"]);
@@ -2258,24 +2069,18 @@ mod tests {
         assert!(super::config_flags(&plain).is_empty());
     }
 
-    /// `limits.threads` treats 0 as "satex chooses", so the flag must pass 0 on.
-    /// Bug pinned: `--threads 0` was raised to 1.
     #[test]
     fn threads_zero_stays_zero() {
         let cli = super::Cli::parse_from(["satex", "--no-config", "--threads", "0", "tokens"]);
         assert_eq!(super::configure(&cli, Some("")).unwrap().0.limits.threads, 0);
     }
 
-    /// A `--set` before the subcommand stays when another follows it. Bug pinned:
-    /// clap kept only the subcommand's, so `--set limits.steps=500 lint --set x=y` ran unbounded.
     #[test]
     fn every_set_keeps_both_levels() {
         let words = ["--set", "a=1", "lint", "--set=b=2", "--", "--set", "c"].map(String::from);
         assert_eq!(super::every_set(words.into_iter(), vec!["b=2".into()]), ["a=1", "b=2"]);
     }
 
-    /// A message that names a command (`satex query --list`) names one that exists: a renamed
-    /// command or option would leave such a hint behind.
     #[test]
     fn commands_named_in_messages_exist() {
         use clap::{Parser, error::ErrorKind};
@@ -2306,7 +2111,6 @@ mod tests {
         assert!(faults.is_empty(), "no such command:\n{}", faults.join("\n"));
     }
 
-    /// Bug: `lint --fx` and `--fmt` got the tip to pass them as a value, which would name a second document.
     #[test]
     fn a_misspelled_option_names_the_one_meant() {
         use clap::Parser;
@@ -2320,7 +2124,6 @@ mod tests {
         }
     }
 
-    /// `--help` is short sentences: no `;` or `—` joins two clauses.
     #[test]
     fn help_joins_no_clauses() {
         fn walk(cmd: &mut clap::Command, faults: &mut Vec<String>) {
@@ -2342,7 +2145,6 @@ mod tests {
         assert!(faults.is_empty(), "rephrase into short sentences:\n{}", faults.join("\n"));
     }
 
-    /// A login shell reads its first login file, not `.bashrc`, unless that file sources it.
     #[test]
     fn bash_completion_goes_where_the_shell_reads() {
         let home = std::env::temp_dir().join(format!("satex-bash-file-{}", std::process::id()));

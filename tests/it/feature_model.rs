@@ -1,25 +1,18 @@
-//! `satex query feature-model`: a package's features and their constraints, read off the run. The
-//! fixture packages under `tests/fixtures/fmodel` declare the same kinds of features in each
-//! dialect: LaTeX2e options, kvoptions, xkeyval, pgfkeys with pgfopts, and l3keys.
-
 use std::path::{Path, PathBuf};
 
 use satex::analysis::machine::{Analysis, Machine};
 use satex::queries::query::Record;
 use serde_json::Value as Json;
 
-/// The model of `package` in the run of `tests/fixtures/fmodel/main.tex`, which loads every fixture package.
 fn model(package: &str) -> Vec<Record> {
     let dir: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fmodel");
     let path = dir.join("main.tex");
     let source = std::fs::read_to_string(&path).expect("main.tex");
-    // `\ExecuteOptions` is read off its recorded argument
     let cfg = satex::project::config::Config { record_arguments: true, ..crate::support::discover(&dir) };
     let analysis: Analysis = Machine::analyze(&source, Some(&path), &cfg);
     satex::queries::features::feature_model(&analysis, &[package.to_string()]).expect("the package is found")
 }
 
-/// The model of `package` (the file itself with none) in the run of `source`, read as `file` of the fixture folder.
 fn model_of(source: &str, file: &str, package: Option<&str>) -> Result<Vec<Record>, String> {
     let dir: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fmodel");
     let cfg = satex::project::config::Config { record_arguments: true, ..crate::support::discover(&dir) };
@@ -39,10 +32,6 @@ fn has(r: &Record, field: &str, other: &str) -> bool {
     r[field].as_array().is_some_and(|a| a.iter().any(|v| v == other))
 }
 
-/// `\DeclareOption`s: `fast` runs `\ExecuteOptions{draft}`, so it implies `draft`; `draft` and
-/// `final` set one switch to opposite values, so each overrides the other; and `strict` errs after
-/// `draft`, so the two exclude each other though neither errs alone. A model that misses one of
-/// these lets a configurator offer a combination the package rejects.
 #[test]
 fn latex_options_imply_override_and_exclude() {
     let rows = model("fmopts");
@@ -51,12 +40,9 @@ fn latex_options_imply_override_and_exclude() {
     assert!(has(row(&rows, "fmopts/draft"), "sets", "\\iffm@draft=true"), "{rows:#?}");
     assert!(has(row(&rows, "fmopts/strict"), "excludes", "fmopts/draft"), "{rows:#?}");
     assert!(row(&rows, "fmopts/strict")["errors"].as_array().is_some_and(Vec::is_empty), "strict alone errs");
-    // `\DeclareOption*` takes any name: a feature of its own
     row(&rows, "fmopts/*");
 }
 
-/// kvoptions: a bool option, its complement and a void option that sets two others. The
-/// complement writes the same switch to the other value: they override each other.
 #[test]
 fn kvoptions_keys_are_options_with_types() {
     let rows = model("fmkv");
@@ -68,8 +54,6 @@ fn kvoptions_keys_are_options_with_types() {
     assert_eq!(compact["type"], "flag", "a void option is a flag");
 }
 
-/// An option whose code sets another key is an alias of it: `a5paper` applies `paper=a5`, the
-/// value its run left in the state `paper`'s own run writes.
 #[test]
 fn an_alias_option_applies_the_key_it_sets() {
     let rows = model("fmkv");
@@ -78,8 +62,6 @@ fn an_alias_option_applies_the_key_it_sets() {
     assert!(has(alias, "applies", "fmkv/paper=a5"), "{alias:#?}");
 }
 
-/// pgfkeys: a choice's values are alternatives under it, a style implies the keys it sets, a key
-/// that stores into another (`size` into `width`) implies it, and `.is if` is a boolean.
 #[test]
 fn pgfkeys_choices_styles_and_booleans() {
     let rows = model("fmpgf");
@@ -93,7 +75,6 @@ fn pgfkeys_choices_styles_and_booleans() {
     assert!(has(row(&rows, "/fmpgf/plain"), "excludes", "/fmpgf/fancy"), "{rows:#?}");
 }
 
-/// l3keys: `.choice:` values, `.bool_set:N` read as a boolean, `.meta:n` implying what it sets.
 #[test]
 fn l3keys_choices_booleans_and_meta_keys() {
     let rows = model("fmlkeys");
@@ -105,8 +86,6 @@ fn l3keys_choices_booleans_and_meta_keys() {
     assert!(has(quick, "implies", "fmlkeys/round/up") && has(quick, "implies", "fmlkeys/draft"), "{quick:#?}");
 }
 
-/// xkeyval: `\DeclareOptionX` and `\define@boolkey`/`\define@choicekey` in the package's own family
-/// are load options.
 #[test]
 fn xkeyval_keys_are_options() {
     let rows = model("fmxkv");
@@ -116,8 +95,6 @@ fn xkeyval_keys_are_options() {
     assert_eq!(row(&rows, "fmxkv/border")["default"], "1pt");
 }
 
-/// Whatever a feature's run could not follow is said: every feature with code has effects
-/// `exact`, `may` or `unknown`, never a silent nothing. The UVL and DOT renderings name every feature.
 #[test]
 fn every_feature_says_how_sure_its_effects_are() {
     for package in ["fmopts", "fmkv", "fmpgf", "fmlkeys", "fmxkv", "fmgrp", "fmload", "fmgov", "fmrel"] {
@@ -136,9 +113,6 @@ fn every_feature_says_how_sure_its_effects_are() {
     }
 }
 
-/// A key set at load (`paper=b5`) and again later (`\setkeys{fmkv}{paper=letter}`) holds the later
-/// value at the run's end, and both places are where it was applied. Pins `controls` showing the
-/// load-time value of a key the document changed afterwards.
 #[test]
 fn a_key_set_twice_holds_its_last_value() {
     let rows = model("fmkv");
@@ -148,10 +122,6 @@ fn a_key_set_twice_holds_its_last_value() {
     assert_eq!(paper["may"], false);
 }
 
-/// Options that write one name, each its own value, form a group: of `10pt,11pt,12pt` (one macro) and
-/// `leqno,reqno` (one switch) only one holds after `\ProcessOptions` (pdflatex: `[12pt,10pt]` leaves
-/// `12pt`, the later declared). The groups come from what the options write, not their names, and do not mix.
-/// `\ExecuteOptions{10pt,reqno}` makes those two the initial ones.
 #[test]
 fn options_writing_one_name_form_a_group() {
     let rows = model("fmgrp");
@@ -166,16 +136,12 @@ fn options_writing_one_name_form_a_group() {
     assert!(uvl.contains("\"fmgrp/10pt\" | \"fmgrp/11pt\" | \"fmgrp/12pt\""), "{uvl}");
 }
 
-/// A key with `.usage = load` may only be set while its package loads: set later, pdflatex says
-/// "Key "draft" may only be used during loading". The model says `usage: load` and gives what the key
-/// does at load, not the error its replaced code raises after it. A key without the rule stays settable.
 #[test]
 fn a_load_only_key_is_marked_not_an_error() {
     let rows = model("fmload");
     let draft = row(&rows, "fmload/draft");
     assert_eq!(draft["usage"], "load", "{draft:#?}");
     assert!(draft["errors"].as_array().is_some_and(Vec::is_empty), "{draft:#?}");
-    // what its load-time code writes, as the document leaves it (it never set the key)
     let wrote = draft["value"]
         .as_array()
         .is_some_and(|v| v.iter().any(|v| v.as_str().is_some_and(|v| v.starts_with("\\fmload@mode="))));
@@ -183,8 +149,6 @@ fn a_load_only_key_is_marked_not_an_error() {
     assert_eq!(row(&rows, "fmload/wide")["usage"], Json::Null);
 }
 
-/// kvoptions stores `\KVO@VOID@` as a void option's default: a sentinel its code tests for "no value",
-/// not a value a user writes. The key row shows no default and says the option takes no value.
 #[test]
 fn a_void_options_sentinel_is_no_default() {
     let dir: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fmodel");
@@ -197,9 +161,6 @@ fn a_void_options_sentinel_is_no_default() {
     assert_eq!(compact["argument"], "forbidden", "{compact:#?}");
 }
 
-/// What an option governs is the package's code under the switch it sets: `draft` sets `\iffmgov@draft`,
-/// under which fmgov defines `\fmgov@mode` and loads fmdep (pdflatex: `[draft]` loads fmdep.sty). The
-/// option's own code only sets the switch, so without this the model misses the load.
 #[test]
 fn an_option_governs_the_code_under_its_switch() {
     let rows = model("fmgov");
@@ -209,9 +170,6 @@ fn an_option_governs_the_code_under_its_switch() {
     assert!(!has(row(&rows, "fmgov/final"), "loads", "fmdep"), "{rows:#?}");
 }
 
-/// A model is the package's: the same through a document that gives options, one that does not load the
-/// package, and the `.sty` alone. Pins `strict` losing its exclusion of `draft`, and reading as "always an
-/// error", where the document itself gave `draft`: the options were tried on top of the document's.
 #[test]
 fn a_model_is_the_same_through_every_document() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fmodel");
@@ -240,9 +198,6 @@ fn a_model_is_the_same_through_every_document() {
     assert!(unknown.is_err_and(|e| e.contains("fmnowhere")), "a name no file has is an error, not an empty model");
 }
 
-/// What an option does shows as the option's: `*` runs the package's `\DeclareOption*`, a warning (pdflatex:
-/// "Unknown option"), not the kernel's error; `print` applies `final`, a flag without a value; `german`
-/// passes `ngerman` to babel, not a change of `\opt@babel.sty`; a length shows by its name.
 #[test]
 fn an_options_effects_read_as_a_package_author_says_them() {
     let rows = model("fmrel");
@@ -261,8 +216,6 @@ fn an_options_effects_read_as_a_package_author_says_them() {
     }
 }
 
-/// A name every body defines before it reads it (`\def\fmrel@tmp{x}\ifx\fmrel@tmp…`) carries nothing from one
-/// option to the next: it groups none. Pins hyperref's `\Hy@tempa` as a group of forty options.
 #[test]
 fn scratch_macros_group_no_options() {
     let rows = model("fmrel");
@@ -271,10 +224,6 @@ fn scratch_macros_group_no_options() {
     assert!(has(row(&rows, "fmrel/wide"), "overrides", "fmrel/narrow"), "{rows:#?}");
 }
 
-/// The code after `\ProcessOptions` acts on what an option stored, so it is part of what the option does, though
-/// no document gave the option: `draft` loads fmdep and defines `\fmrel@note` otherwise (pdflatex:
-/// `[draft]` loads fmdep.sty), and with `mono` the load errs ("draft needs color") though neither does alone.
-/// What is left to `\begin{document}` counts too.
 #[test]
 fn an_option_acts_through_the_rest_of_the_load() {
     let rows = model("fmrel");
@@ -287,8 +236,6 @@ fn an_option_acts_through_the_rest_of_the_load() {
     assert_eq!(row(&rows, "fmrel/final")["loads"], serde_json::json!([]));
 }
 
-/// Both values of a switch and every value of a choice are tried. `frame=false` loads fmdep, which setting
-/// `frame` alone never shows: a switch whose `false` does more than undo `true` has both values below it.
 #[test]
 fn every_value_of_a_key_is_tried() {
     let rows = model("fmrel");
@@ -296,7 +243,6 @@ fn every_value_of_a_key_is_tried() {
     assert_eq!((&off["kind"], &off["parent"]), (&"choice".into(), &"fmrel/frame".into()));
     assert!(has(off, "loads", "fmdep"), "{off:#?}");
     assert!(!has(row(&rows, "fmrel/frame"), "loads", "fmdep"), "{rows:#?}");
-    // a plain switch stays one feature
     let rows = model("fmxkv");
     assert!(!rows.iter().any(|r| r["feature"] == "fmxkv/shadow/false"), "{rows:#?}");
     let uvl = satex::queries::features::render(&rows, false);
@@ -305,9 +251,6 @@ fn every_value_of_a_key_is_tried() {
     }
 }
 
-/// No pair of options is left out in silence. The last of 60 options conflicts with the first 59, each through a
-/// switch of its own: more pairs that touch than the 400 a cap once let through. With `limits.feature_steps`
-/// too low, the options say how many they were not tried with.
 #[test]
 fn no_pair_is_left_out_in_silence() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("feature-pairs"));
@@ -335,16 +278,10 @@ fn no_pair_is_left_out_in_silence() {
     let found = rows(&cfg);
     let last = row(&found, &format!("fmmany/{}", name(n - 1)));
     assert!(last["note"].as_str().is_some_and(|n| n.contains("limits.feature_steps")), "{last:#?}");
-    // each option's own run counts too: hyperref's alone took minutes no limit held
     let said = |r: &Record| r.get("note").and_then(Json::as_str).is_some_and(|n| n.contains("its own run"));
     assert!(found.iter().all(|r| said(r) && r["effects"] == "unknown"), "{found:#?}");
 }
 
-/// What an option does hangs on no option tried before it, and its last command does what it does in a document.
-/// Four options of one code are four equal rows: the third once raised LaTeX's `Missing \begin{document}`, as
-/// all ran in one machine. Each loads fmtail, from beside the document wherever satex runs: a `\RequirePackage`
-/// at the end of an option's code found no next token to look at and loaded nothing. `more` adds to a list
-/// (`\edef\x{\x,…}`), which is state and no temporary.
 #[test]
 fn options_of_one_code_act_alike() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("feature-alike"));
@@ -368,8 +305,6 @@ fn options_of_one_code_act_alike() {
     assert!(has(row(&rows, "fmalike/more"), "value", "\\fmalike@list=x"), "{rows:#?}");
 }
 
-/// The table names the feature each row is about, and the queries whose fields the usual columns miss name
-/// theirs. Pins rows of `option` and `\ifmy@draft=true` that never said which option.
 #[test]
 fn a_table_shows_its_rows_subject() {
     use satex::cli::format::Format;
@@ -378,7 +313,6 @@ fn a_table_shows_its_rows_subject() {
     let links = satex::cli::render::Links(false);
     let text = Format::Text.render_owned(rows.clone(), links, "", Query::FeatureModel.columns());
     let csv = Format::Csv.render_owned(rows, links, "", Query::FeatureModel.columns());
-    // a terminal's bold stands before the first heading
     let head = text.lines().next().unwrap_or_default();
     let first = head.split_whitespace().next().unwrap_or_default();
     assert!(first.contains("feature") && text.contains("fmopts/strict"), "{text}");
@@ -388,9 +322,6 @@ fn a_table_shows_its_rows_subject() {
     }
 }
 
-/// The UVL is UVL: quoted names hold no quote or dot, strings no quote and are not empty, and each feature
-/// stands once. Pins `default ''`, `\'` in a default and a `constraints` section of comments alone, which
-/// the grammar refuses.
 #[test]
 fn uvl_follows_its_grammar() {
     for package in ["fmopts", "fmkv", "fmpgf", "fmlkeys", "fmxkv", "fmgrp", "fmrel"] {
@@ -411,7 +342,6 @@ fn uvl_follows_its_grammar() {
     }
 }
 
-/// A name with a line end is one name: written as it is, what follows would be a line of the model of its own.
 #[test]
 fn a_name_starts_no_line_of_the_model() {
     let mut rows = model("fmgrp");
@@ -422,8 +352,6 @@ fn a_name_starts_no_line_of_the_model() {
     assert!(uvl.contains("evil") && !uvl.lines().any(|l| l.trim().starts_with("evil")), "{uvl}");
 }
 
-/// What a package offers is read off the run that loads it alone, so asking again reads it back, and
-/// editing the package asks its runs anew. Bug pinned: every query made all trial runs again (geometry 7 s twice).
 #[test]
 fn a_model_asked_again_runs_no_package_and_an_edit_runs_it() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("fmodel-kept"));
@@ -457,7 +385,6 @@ fn hooked() -> Vec<Record> {
     model_of(source, "hooked.tex", Some("fmhook")).expect("the package is found")
 }
 
-/// An option runs while its file loads: what it leaves for the end of the load runs, and excludes nothing.
 #[test]
 fn an_option_is_tried_as_the_load_runs_it() {
     let rows = hooked();
@@ -467,7 +394,6 @@ fn an_option_is_tried_as_the_load_runs_it() {
     assert!(late["changes"][0]["from"] == "old" && late["changes"][0]["to"] == "late", "{late:#?}");
 }
 
-/// A register each option sets and reads for itself is no state: the two override nothing of each other.
 #[test]
 fn a_scratch_register_makes_no_override() {
     let rows = hooked();
@@ -475,7 +401,6 @@ fn a_scratch_register_makes_no_override() {
     assert!(!has(wide, "overrides", "fmhook/tall"), "{wide:#?}");
 }
 
-/// pgf stores a marker as the default of a key that needs a value: it is no default.
 #[test]
 fn a_required_value_is_said_not_given_as_a_default() {
     let rows = hooked();
@@ -483,7 +408,6 @@ fn a_required_value_is_said_not_given_as_a_default() {
     assert!(name["value_required"] == true && name["default"].is_null(), "{name:#?}");
 }
 
-/// An option that writes what holds anyway is where the package starts, though no `\ExecuteOptions` ran it.
 #[test]
 fn an_option_that_changes_nothing_is_initial() {
     let rows = hooked();
@@ -491,8 +415,6 @@ fn an_option_that_changes_nothing_is_initial() {
     assert_eq!(row(&rows, "fmhook/left")["initial"], false, "{rows:#?}");
 }
 
-/// Of two options that replace what the other set the later declared wins, whatever the order given; one that
-/// swaps what is there replaces nothing.
 #[test]
 fn the_later_declared_option_wins_and_a_transforming_one_rivals_none() {
     let rows = hooked();
@@ -502,8 +424,6 @@ fn the_later_declared_option_wins_and_a_transforming_one_rivals_none() {
     assert!(!has(row(&rows, "fmhook/turned"), "overrides", "fmhook/big"), "{rows:#?}");
 }
 
-/// inputenc's `\DeclareOption*` reads the name of an encoding: tried with unknown text, its run raises "Missing
-/// number", which no document raises that names one. So the row claims no error and says why.
 #[test]
 fn an_error_of_an_unknown_value_is_not_claimed() {
     let source = "\\documentclass{article}\\usepackage{inputenc}\\begin{document}\\end{document}";
@@ -511,4 +431,48 @@ fn an_error_of_an_unknown_value_is_not_claimed() {
     let any = row(&rows, "inputenc/*");
     assert!(any["errors"].as_array().is_some_and(Vec::is_empty), "{any:#?}");
     assert!(any["note"].as_str().is_some_and(|note| note.contains("unknown value")), "{any:#?}");
+}
+
+fn alone(package: &str) -> Vec<Record> {
+    let source = format!("\\documentclass{{article}}\\usepackage{{{package}}}\\begin{{document}}\\end{{document}}");
+    model_of(&source, &format!("{package}-alone.tex"), Some(package)).expect("the package is found")
+}
+
+/// tex.web § 232: a register starts at zero.
+#[test]
+fn a_register_that_was_never_assigned_holds_zero() {
+    let rows = alone("fmsetup");
+    let size = row(&rows, "fmsetup/size");
+    assert_eq!(size["value"], serde_json::json!(["\\fmsetup@size=0"]), "{size:#?}");
+    assert_eq!(size["changes"][0]["from"], "0", "{size:#?}");
+}
+
+/// pdflatex refuses `\usepackage[stop]{fmsetup}`, `\usepackage[wide]{fmlset}` and `\usepackage[wide]{fmpgfset}`.
+#[test]
+fn a_key_the_load_does_not_look_up_is_no_option() {
+    let kinds = |package: &str| -> std::collections::BTreeMap<String, String> {
+        let text = |r: &Record, field: &str| r[field].as_str().unwrap_or_default().to_string();
+        alone(package).iter().map(|r| (text(r, "feature"), text(r, "kind"))).collect()
+    };
+    let keyval = kinds("fmsetup");
+    assert_eq!((&*keyval["fmsetup/size"], &*keyval["fmsetup/plain"]), ("option", "option"), "{keyval:?}");
+    assert_eq!(keyval["fmsetup/FMX/stop"], "key", "{keyval:?}");
+    let l3keys = kinds("fmlset");
+    assert_eq!(l3keys["fmlset/wide"], "key", "{l3keys:?}");
+    let pgfkeys = kinds("fmpgfset");
+    assert_eq!(pgfkeys["/fmpgfset/wide"], "key", "{pgfkeys:?}");
+}
+
+/// pdflatex: `\usepackage[log,names]{fmonly}` passes in both orders.
+#[test]
+fn a_load_only_key_excludes_no_key_that_reads_what_it_wrote() {
+    let rows = alone("fmonly");
+    for feature in ["fmonly/log", "fmonly/names"] {
+        let key = row(&rows, feature);
+        assert_eq!(
+            (&key["excludes"], &key["may_exclude"]),
+            (&serde_json::json!([]), &serde_json::json!([])),
+            "{key:#?}"
+        );
+    }
 }

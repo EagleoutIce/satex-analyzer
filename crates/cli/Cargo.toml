@@ -1,6 +1,6 @@
 [package]
 name = "satex-cli"
-description = "The commands, their output and the server of `satex gui`"
+description = "Commands of `satex`, their output and the server of `satex gui`"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

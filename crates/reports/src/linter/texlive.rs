@@ -9,6 +9,7 @@ use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{Catcode, CatcodeTable, FileId, Span, Sym};
 use crate::linter::bibdb::file_name as base;
 use crate::linter::fix::{Edits, Pos, Scan, Sources};
+use crate::plugins::provider::packages::PackageList;
 use crate::project::config::Profile;
 use crate::tlver::{Avail, Presence, TlDb, VerSet};
 use crate::util::ends::{Ends as _, package_file};
@@ -574,7 +575,7 @@ pub fn complete(analysis: &Analysis) -> Result<(), String> {
     let mut wanted: std::collections::BTreeMap<std::path::PathBuf, Vec<String>> = Default::default();
     for path in analysis.facts.loads.iter().filter(|l| l.kind.is_package()).filter_map(|l| l.path.as_deref()) {
         let path = std::path::Path::new(path);
-        if let Some(root) = path.ancestors().find(|a| crate::project::overlay::is_file(&crate::tlver::tlpdb::file(a))) {
+        if let Some(root) = path.ancestors().find(|root| PackageList::of(root).is_some()) {
             wanted.entry(root.to_path_buf()).or_default().push(base(&path.to_string_lossy()).to_string());
         }
     }

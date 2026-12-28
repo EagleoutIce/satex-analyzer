@@ -1,6 +1,3 @@
-//! What a reader of the repository is told about it stays true: where the code is `unsafe`, which programs it starts and
-//! whom it talks to (doc/wiki/what-satex-does.md), and where the files no one can read come from.
-
 use std::collections::BTreeSet;
 use std::path::Path;
 
@@ -9,7 +6,6 @@ use sha2::{Digest, Sha256};
 
 const ROOT: &str = env!("CARGO_MANIFEST_DIR");
 
-/// Every Rust source that ships, as `(path, text)`.
 fn sources() -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut dirs = vec![Path::new(ROOT).join("src"), Path::new(ROOT).join("crates")];
@@ -18,7 +14,6 @@ fn sources() -> Vec<(String, String)> {
             let path = entry.path();
             let name = path.strip_prefix(ROOT).unwrap().to_string_lossy().replace('\\', "/");
             if path.is_dir() {
-                // the generators of the docs and of the tests' expectations ship to no one
                 if !["crates/docs", "crates/oracle"].contains(&name.as_str()) && !name.ends_with("/vendor") {
                     dirs.push(path);
                 }
@@ -30,7 +25,6 @@ fn sources() -> Vec<(String, String)> {
     out
 }
 
-/// The sources with a line of code matching `pattern`.
 fn files_with(pattern: &str) -> BTreeSet<String> {
     let pattern = Regex::new(pattern).unwrap();
     let code = |text: &str| text.lines().any(|l| !l.trim_start().starts_with("//") && pattern.is_match(l));
@@ -41,8 +35,6 @@ fn set(names: &[&str]) -> BTreeSet<String> {
     names.iter().map(ToString::to_string).collect()
 }
 
-/// Where `unsafe` is, all of it calls into C (libc, Lua, Emscripten), the global allocator, or one of two places that
-/// save a copy (`machine.rs`, `tex.rs`, `package_cache.rs`).
 const UNSAFE: &[&str] = &[
     "crates/base/src/util/keys.rs",
     "crates/base/src/util/mod.rs",
@@ -66,7 +58,6 @@ const UNSAFE: &[&str] = &[
     "crates/tex/src/project/paths.rs",
 ];
 
-/// `unsafe` stays where it is listed, each use says what upholds it, and every crate without any forbids it.
 #[test]
 fn unsafe_is_listed_and_explained() {
     let site = r"\bunsafe\s*(\{|impl\b|extern\b|fn\b)|#\[unsafe\(";
@@ -94,7 +85,6 @@ fn unsafe_is_listed_and_explained() {
     }
 }
 
-/// The files that start a program. A new one is a new line of doc/wiki/what-satex-does.md.
 const STARTS: &[&str] = &[
     "crates/base/src/util/process.rs",
     "crates/cli/src/cli/board.rs",
@@ -127,7 +117,6 @@ const STARTS: &[&str] = &[
     "src/bin/satex-vscode.rs",
 ];
 
-/// The files that listen or connect.
 const SOCKETS: &[&str] = &[
     "crates/cli/src/cli/gui/compile.rs",
     "crates/cli/src/cli/gui/http.rs",
@@ -136,7 +125,6 @@ const SOCKETS: &[&str] = &[
     "src/bin/satex-playground.rs",
 ];
 
-/// The files that run `curl`, the one way satex reaches another machine.
 const DOWNLOADS: &[&str] =
     &["crates/cli/src/cli/tlver.rs", "crates/editor/src/lsp/templates.rs", "crates/tex/src/plugins/links.rs"];
 
@@ -145,15 +133,13 @@ fn programs_and_network_are_listed() {
     assert_eq!(files_with(r"Command::new\("), set(STARTS), "programs");
     assert_eq!(files_with(r"\b(Tcp|Udp|Unix)(Listener|Stream|Socket|Datagram)\b"), set(SOCKETS), "sockets");
     assert_eq!(files_with(r#"Command::new\("curl"\)"#), set(DOWNLOADS), "downloads");
-    // no HTTP client of its own
     let lock = std::fs::read_to_string(Path::new(ROOT).join("Cargo.lock")).unwrap();
     for client in ["reqwest", "ureq", "hyper", "curl", "isahc", "attohttpc", "tokio"] {
         assert!(!lock.contains(&format!("name = \"{client}\"\n")), "{client}: say so on the page");
     }
 }
 
-/// The tracked files that are no text, by where they come from. Each with the SHA-256 it has: a changed one needs its
-/// source named again.
+/// A changed SHA-256 needs the file's source named again.
 const BINARIES: &[(&str, &str)] = &[
     // Gradle 8.10's wrapper, the sum gradle.org publishes for it
     (
@@ -162,11 +148,8 @@ const BINARIES: &[(&str, &str)] = &[
     ),
 ];
 
-/// Folders whose binary files are data a test or a page shows, never code: pictures, videos, fonts and their metrics
-/// (copies of TeX Live's; `kb.tfm` is `pltotf kb.pl`), sample PDFs and archives.
 const DATA: &[&str] = &["doc/", "editors/vscode/icon.png", "tests/compliance/files/", "tests/fixtures/"];
 
-/// What a data folder may hold: no format a machine runs.
 const INERT: &[&str] = &["png", "webm", "gif", "pdf", "eps", "tfm", "otf", "zip"];
 
 #[test]
@@ -174,6 +157,7 @@ fn binary_files_have_a_source() {
     let git = std::process::Command::new("git").args(["ls-files", "-z"]).current_dir(ROOT).output();
     // a checkout without git (a container that downloads the tree) has no list of its files
     let Some(git) = git.ok().filter(|o| o.status.success()) else { return };
+    let numbered = regex::Regex::new(r"-\d+").unwrap();
     for name in String::from_utf8_lossy(&git.stdout).split_terminator('\0') {
         let Ok(bytes) = std::fs::read(Path::new(ROOT).join(name)) else { continue };
         if !bytes.contains(&0) && std::str::from_utf8(&bytes).is_ok() {
@@ -184,12 +168,17 @@ fn binary_files_have_a_source() {
             assert_eq!(&now, sum, "{name}");
         } else {
             let kind = name.rsplit_once('.').map_or("", |(_, kind)| kind);
-            assert!(DATA.iter().any(|d| name.starts_with(d)) && INERT.contains(&kind), "{name}: where is it from?");
+            // packed data says what it is in the README of its folder
+            let (dir, file) = name.rsplit_once('/').unwrap_or((".", name));
+            let readme = std::fs::read_to_string(Path::new(ROOT).join(dir).join("README.md")).unwrap_or_default();
+            let written = [file.into(), numbered.replace(file, "-NN")];
+            let named = kind == "xz" && written.iter().any(|name| readme.contains(&format!("`{name}`")));
+            let inert = named || INERT.contains(&kind);
+            assert!(DATA.iter().any(|d| name.starts_with(d)) && inert, "{name}: where is it from?");
         }
     }
 }
 
-/// The documents a release is profiled on (release.yml) are there.
 #[test]
 fn profiled_documents_exist() {
     let list = std::fs::read_to_string(Path::new(ROOT).join("benches/pgo.txt")).unwrap();

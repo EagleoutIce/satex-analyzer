@@ -1,5 +1,3 @@
-//! The command line: one module per group of commands.
-
 pub mod ask;
 pub mod board;
 pub mod cache;
@@ -23,6 +21,7 @@ pub mod missing;
 #[cfg(feature = "lsp")]
 pub mod new;
 pub mod out;
+pub mod package_list;
 pub mod query;
 pub mod render;
 #[cfg(not(target_os = "emscripten"))]
@@ -49,28 +48,16 @@ pub use crate::cli::format::Format;
 use crate::cli::render::Links;
 use crate::queries::query::Record;
 
-/// What a [`Command`] returns to the CLI driver: records, records with a note on what was left out, or nothing.
 pub enum Output {
     Records(Vec<Record>),
-    /// One block per record, for detail views whose fields are too wide for a row.
     Detail(Vec<Record>),
-    /// `lint` findings, grouped by severity and apart from performance and precision notes.
     Lint(Vec<Record>),
-    /// [`Output::Lint`] after `lint --fix`: what remains, what was done, and whether a file changed.
-    Fixed {
-        remaining: Vec<Record>,
-        summary: String,
-        changed: bool,
-    },
-    /// Records plus a line naming what was left out, and the flag that shows it.
+    Fixed { remaining: Vec<Record>, summary: String, changed: bool },
     Partial(Vec<Record>, String),
-    /// [`Output::Detail`] plus a footer line, as [`Output::Partial`] adds to [`Output::Records`]: `explain` when a name has more definitions than shown.
     DetailPartial(Vec<Record>, String),
     Done,
 }
 
-/// Everything a [`Command`] needs to run: the finished [`Analysis`], the
-/// source text, and the output [`Format`].
 pub struct Context<'a> {
     pub analysis: &'a Analysis,
     pub source: &'a str,
@@ -82,8 +69,7 @@ pub struct Context<'a> {
 pub const UNTRUSTED: &str =
     "not built yet: a build may run programs this folder's files name. Click Compile to build it";
 
-/// One `satex` subcommand and its arguments, parsed by clap.
-/// [`Command::run`] dispatches it against a [`Context`].
+/// One `satex` subcommand and its arguments.
 #[derive(Clone, Subcommand)]
 pub enum Command {
     /// Run a query. `satex query --list` names them all.
@@ -142,13 +128,12 @@ pub enum Command {
         /// Replaces `texlive.min`, `max` and `years` of satex.yaml.
         #[arg(long, value_name = "RANGE")]
         texlive: Option<String>,
-        /// Run every query a JSON request names, against one analysis, and
-        /// print one answer per query in the same order. `-` reads stdin.
+        /// Answer all queries of a JSON request from one analysis, in the request's order. `-` reads stdin.
         /// See `doc/wiki/queries.md`.
         #[arg(long, value_name = "FILE", conflicts_with_all = ["name", "filter", "text", "prefix", "for_", "list"])]
         request: Option<String>,
     },
-    /// Context-sensitive lints for the input file. `--all` includes libraries.
+    /// Report mistakes and bad practice in the document. `--all` includes the packages.
     // One listing instead of the findings, or one way to fix: a flag another one overrides is refused.
     #[command(group(clap::ArgGroup::new("listing")), group(clap::ArgGroup::new("fixing")))]
     Lint {
@@ -187,7 +172,7 @@ pub enum Command {
         /// Print the fixes as a unified diff instead of writing them.
         #[arg(long, help_heading = "Fixes", group = "fixing", conflicts_with = "listing")]
         diff: bool,
-        /// Lint, then wait for a change to a file the run read (the document, its inputs, bibliography, local packages, `satex.yaml`) and lint again, until Ctrl+C. Each round resumes from the last run, as the language server does. The exit code is the last round's. `--format text` on a terminal replaces the previous findings and lists what is new and what is gone. Any other format prints one complete document per round on standard output: JSON, SARIF and LSP as one line each, the others ended by a line holding only a form feed (U+000C).
+        /// Lint again whenever a file the run read changes, until Ctrl+C. The exit code is the last round's. With `--format text` on a terminal, the findings replace the previous ones and say what is new and what is gone. Every other format prints one complete document per round. JSON, SARIF and LSP take one line each. The other formats end each round with a line holding only a form feed (U+000C).
         #[arg(short, long, help_heading = "Output",
             conflicts_with_all = ["fix", "diff", "rules", "explain", "chktex", "style"])]
         watch: bool,
@@ -200,14 +185,12 @@ pub enum Command {
         #[arg(long, value_name = "RANGE", help_heading = "Rules")]
         texlive: Option<String>,
         /// What makes the exit status 1: `error` (an error finding), `warning` (a warning too),
-        /// `incomplete` (an error finding or an incomplete run), `never`. Default: `lints.fail-on`
-        /// in satex.yaml, else `error`. A finding that a comment or a satex.yaml switched off does
-        /// not count.
+        /// `incomplete` (an error finding or a run that did not finish), `never`. Default: `lints.fail-on`
+        /// in satex.yaml, else `error`. A finding switched off by a comment or satex.yaml does not count.
         #[arg(long, value_name = "LEVEL", value_parser = fail_on, help_heading = "Output",
             conflicts_with_all = ["rules", "explain", "chktex", "style"])]
         fail_on: Option<crate::project::config::FailOn>,
     },
-    /// What the document and every file it loads contribute.
     Summary {
         /// Every file, and the names each one defines.
         #[arg(long)]
@@ -225,7 +208,7 @@ pub enum Command {
         /// Filter expression, for example `tag=switch and package~^my`.
         #[arg(long, value_name = "EXPR")]
         filter: Option<String>,
-        /// Include package and kernel internals, and every register and character meaning. They are hidden by default, so completion offers the hundred names worth offering, not the kernel's bookkeeping.
+        /// Also list package and kernel internals, registers and character meanings.
         #[arg(long)]
         all: bool,
     },
@@ -244,8 +227,8 @@ pub enum Command {
         #[arg(long, value_name = "WHERE")]
         at: Option<String>,
     },
-    /// Slice the document around a control sequence, environment or position:
-    /// a compilable reconstruction of the main file by default.
+    /// Cut the document down to what matters for a name or position. By default the result is a
+    /// main file that compiles.
     #[command(override_usage = "satex slice [OPTIONS] <NAME...|--at <[FILE:]LINE[:COL]>|--where <EXPR>>")]
     Slice {
         /// Control sequences, environment names or label keys to slice on.
@@ -267,13 +250,12 @@ pub enum Command {
         /// Implied by `--format json/csv/markdown`.
         #[arg(long)]
         list: bool,
-        /// Write a new project into DIR: the sliced main file. With
-        /// `slice.standalone: false` also every local package, class,
-        /// graphics or bibliography file it needs, with paths preserved.
+        /// Write the slice into DIR as a new project. With `slice.standalone: false` it also copies every
+        /// local package, class, graphics and bibliography file the slice needs.
         #[arg(long, value_name = "DIR")]
         out: Option<std::path::PathBuf>,
     },
-    /// Everything a switch, option or conditional governs. Without a name, the switches and options in effect. Several names answer in one table, with a `for` column per row.
+    /// What a switch, option or conditional governs. Without a name, lists the switches and options in effect.
     #[command(alias = "options")]
     Controls {
         /// A switch (`\ifdraft`), a package option, or any conditional.
@@ -294,7 +276,7 @@ pub enum Command {
         /// Slice the graph to the nodes of these lines.
         #[arg(long, value_name = "[FILE:]LINE[:COL]")]
         at: Option<String>,
-        /// Sum nothing into packages.
+        /// Keep packages apart instead of summing each into one node.
         #[arg(long)]
         all: bool,
     },
@@ -325,9 +307,8 @@ pub enum Command {
         /// default only the files of the document itself are shown.
         #[arg(long)]
         include_internal: bool,
-        /// Dev mode: give each step the abstract state it ran in (paths and
-        /// why they stay apart, stacks, mode, bindings). Best with
-        /// `--format json` or `csv`. Same as `--set trace_state=true`.
+        /// Show with each step the state it ran in: paths and why they stay apart, stacks, mode and
+        /// bindings. Best with `--format json` or `csv`. Same as `--set trace_state=true`.
         #[arg(long)]
         state: bool,
     },
@@ -337,7 +318,7 @@ pub enum Command {
         #[command(subcommand)]
         action: Option<CacheAction>,
     },
-    /// Build with the document's build system (arara directives, a Tectonic.toml, latexmk or the engine) and explain each log error and warning by what the analysis found there. A latexmkrc, arara directives and xindy styles are programs: they run only with --trust, else satex builds without them.
+    /// Build the document and explain each error and warning of the log. The build uses arara, Tectonic, latexmk or the engine. A latexmkrc, arara directives and xindy styles are programs, so they run only with --trust.
     Compile {
         /// The document to build, as `-f` names it.
         #[arg(value_name = "DOCUMENT")]
@@ -349,8 +330,7 @@ pub enum Command {
         /// Run what this folder's build files say (latexmkrc, arara directives, xindy styles), now and in later builds, and let its settings raise a limit.
         #[arg(long)]
         trust: bool,
-        /// Build incrementally: `--system satex` (a preamble format, reruns
-        /// only while the build files move).
+        /// Build with `--system satex`, which keeps the preamble in a format and reruns only while build files change.
         #[arg(short, long)]
         incremental: bool,
         /// Open the PDF in `compile.viewer` (the system's opener when that is
@@ -361,16 +341,15 @@ pub enum Command {
         /// until Ctrl+C, and say which findings came and went.
         #[arg(short, long)]
         watch: bool,
-        /// The full-screen view of the build (alternate screen): passes, log, diagnostics, files.
-        /// The default on a capable terminal. With it a one-shot build stays up until q. ? lists the keys.
+        /// Show passes, log, diagnostics and files full screen. This is the default on a capable terminal.
+        /// It stays open after the build until `q`. `?` lists the keys.
         #[arg(long, conflicts_with = "no_tui")]
         tui: bool,
         /// Labeled lines instead of the full screen.
         #[arg(long)]
         no_tui: bool,
     },
-    /// Install the packages the document loads that this machine does not
-    /// have. Asks first, never elevates, and is never run by `lint --fix`.
+    /// Install the packages the document loads that are missing here. Asks first and never elevates.
     Install {
         /// Install these packages instead of the ones the document needs.
         #[arg(value_name = "PACKAGE", value_parser = package_name)]
@@ -386,18 +365,17 @@ pub enum Command {
         #[arg(long)]
         usermode: bool,
     },
-    /// Whether each package the document loads is its newest release (`updates.index`), and
-    /// with `updates.changes` what the newest defines differently, from running both.
+    /// Whether each loaded package is its newest release (`updates.index`). With `updates.changes`, also
+    /// what the newest release defines differently.
     Updates,
     /// The TeX Live version database: which releases ship a file, a date, a command.
     Tlver {
         #[command(subcommand)]
         action: tlver::Action,
     },
-    /// Code that stands in more than one package: whole files, blocks and definitions copied, also
-    /// with names, values or comments changed, and how much each two packages share. Reads files
-    /// as TeX's mouth does and runs none. `satex query clones --installed` compares the installed
-    /// packages, `satex query clones DIR --installed` asks what DIR copies from them.
+    /// Find code that packages share: copied files, blocks and definitions, also with changed names,
+    /// values or comments. `satex query clones DIR --installed` shows what DIR copies from the installed
+    /// packages.
     Clones {
         /// Package folders, files or TEXMF trees. Compared with each other, or with `--against`
         /// and `--installed` only with those.
@@ -438,9 +416,7 @@ pub enum Command {
         #[arg(value_name = "TARGET", value_parser = ["bash", "zsh", "fish", "elvish", "powershell"])]
         target: Option<String>,
     },
-    /// A Language Server Protocol server: a thin facade over the queries and
-    /// lints above, driven by `initialize`/`didOpen`/`didChange` instead of
-    /// one-shot arguments. Stdio by default, `--port` switches to TCP.
+    /// A Language Server Protocol server for editors. Uses stdio, or TCP with `--port`.
     Lsp {
         /// Listen on this TCP port instead of stdio.
         #[arg(long, value_name = "N")]
@@ -451,14 +427,13 @@ pub enum Command {
         /// Stdio, the default: accepted because language clients pass it.
         #[arg(long, hide = true)]
         stdio: bool,
-        /// One message per line in, per message its status lines and then
-        /// the replies as one JSON array out: what `satex gui` speaks.
+        /// Read one message per line and answer each with its status lines and one JSON array of replies,
+        /// as `satex gui` does.
         #[arg(long, hide = true)]
         lines: bool,
     },
-    /// The browser playground on this machine: opens it on the project in
-    /// DIR, with the TeX packages installed here, the native language
-    /// server and the local TeX for the PDF. Edits are saved to the files.
+    /// Open the browser playground on the project in DIR, using the TeX installed here. Edits are saved
+    /// to the files.
     Gui {
         /// The project directory, or its root document. Default: the
         /// current directory.
@@ -479,10 +454,9 @@ pub enum Command {
         #[arg(long, hide = true)]
         dev: bool,
     },
-    /// A new project in DIR: a provider template (`--list` names them) or another project's
-    /// files (`--from`). The template's class comes from the TeX installation, or from its
-    /// provider over HTTPS into the cache (`templates:` in satex.yaml). Then a run reads the new
-    /// main file and reports the class or style and its version. Nothing in an archive runs.
+    /// Create a project in DIR from a template (`--list` names them) or from another project
+    /// (`--from`). The template's class comes from the TeX installation or is downloaded over HTTPS.
+    /// satex then reads the new main file and reports the class and its version.
     New {
         /// The folder of the new project.
         #[arg(value_name = "DIR")]
@@ -512,7 +486,6 @@ pub enum Command {
     },
 }
 
-/// `satex cache`'s further commands.
 #[derive(Clone, Subcommand)]
 pub enum CacheAction {
     /// Interpret the kernel, replacing its cache, and the given packages,
@@ -528,13 +501,12 @@ pub enum CacheAction {
         /// Prepare for this engine instead of the configured ones (repeatable).
         #[arg(long = "engine", value_name = "ENGINE")]
         engines: Vec<String>,
-        /// Interpret this preamble on top of the kernel and cache the
-        /// result, the way `mylatexformat` dumps a format from one, instead
-        /// of building any packages.
+        /// Cache the result of this preamble on top of the kernel, as `mylatexformat` dumps a format,
+        /// instead of building packages.
         #[arg(long, value_name = "PATH")]
         preamble: Option<std::path::PathBuf>,
-        /// Be the background builder (`cache.background`): the kernels and
-        /// the installed packages, one at a time, holding no build lock.
+        /// Run as the background builder (`cache.background`): builds the kernels and the installed
+        /// packages one at a time.
         #[arg(long, conflicts_with_all = ["packages", "refresh", "preamble"])]
         background: bool,
     },
@@ -550,9 +522,8 @@ pub enum CacheAction {
         #[arg(long, value_name = "NAME")]
         without: Vec<String>,
     },
-    /// Unpack archives into the cache directory, in order. A cache one holds
-    /// that this build cannot use is skipped with a line saying why. A
-    /// directory names its `satex-cache.bin`.
+    /// Unpack archives into the cache directory, in order. Caches this satex cannot use are skipped
+    /// with the reason. For a directory, its `satex-cache.bin` is read.
     Import {
         /// An archive, or a bundle directory holding one.
         #[arg(value_name = "ARCHIVE", required = true)]
@@ -573,8 +544,7 @@ pub enum CacheAction {
     },
     /// Delete every cache: the interpreted kernel and the package caches.
     Clear,
-    /// Apply the size and staleness pruning now: caches no build can use, then the
-    /// least recently used past the size.
+    /// Delete caches no build can use, then the least recently used ones above the size limit.
     Prune {
         /// Trim to this size instead of `limits.cache_size`, as `500MiB`.
         #[arg(long, value_name = "SIZE")]
@@ -594,16 +564,14 @@ pub enum CacheAction {
         #[command(subcommand)]
         action: tlver::Action,
     },
-    /// What the cache files of the named packages hold: one line per
-    /// variant (what keys it), its segments, and the bytes they take.
-    /// Then the documents an analysis is stored of, with size and age.
+    /// Show what each package cache holds (its variants, segments and bytes) and which documents
+    /// have a stored analysis.
     Show {
         /// Packages or classes (`scrbook.cls`) to show, or `document`. Without one, every cache is listed.
         packages: Vec<String>,
     },
 }
 
-/// The formats `lint` and `compile` print their findings in.
 const FINDINGS: [Format; 9] = [
     Format::Text,
     Format::Compact,
@@ -617,17 +585,14 @@ const FINDINGS: [Format; 9] = [
 ];
 const FINDINGS_HINT: &str = "text, compact, json, csv, markdown, github, sarif, lsp or texlog";
 
-/// The shells whose completion `install` sets up.
 pub const AUTO_SHELLS: [&str; 3] = ["bash", "zsh", "fish"];
 
-/// `--fail-on LEVEL`.
 fn fail_on(name: &str) -> Result<crate::project::config::FailOn, String> {
     use crate::project::config::FailOn;
     let all = FailOn::ALL.iter().map(|f| f.as_str()).collect::<Vec<_>>().join(", ");
     FailOn::parse(name).ok_or_else(|| format!("unknown level `{name}`, expected one of {all}"))
 }
 
-/// `--output FORMAT=FILE`: a format `lint` prints, and where.
 fn output_spec(spec: &str) -> Result<(Format, std::path::PathBuf), String> {
     use clap::ValueEnum;
     let (name, file) = spec.split_once('=').ok_or("expected FORMAT=FILE, for example sarif=lint.sarif")?;
@@ -642,7 +607,6 @@ fn output_spec(spec: &str) -> Result<(Format, std::path::PathBuf), String> {
 }
 
 impl Command {
-    /// Why this build cannot run the command: it was built without the language server.
     #[cfg(not(feature = "lsp"))]
     pub fn lacking(&self) -> Option<String> {
         let name = match self {
@@ -655,7 +619,7 @@ impl Command {
         Some(format!("`satex {name}` is not in this build, which leaves out the language server (feature `lsp`)"))
     }
 
-    /// What a hidden command, kept one release for `satex query NAME`, says to type instead.
+    /// The hint of a hidden command that is kept one release for `satex query NAME`.
     pub fn alias_note(&self) -> Option<String> {
         let old = match self {
             Command::Summary { .. } => "summary",
@@ -677,7 +641,6 @@ impl Command {
         Some(format!("satex {old} is now `satex query {old}`"))
     }
 
-    /// `satex query NAME` for a folded name, as the command that runs it.
     pub fn folded(self, format: Format) -> Command {
         let Command::Query {
             name: Some(name),
@@ -733,15 +696,15 @@ impl Command {
                 | Command::Completions { .. }
                 | Command::New { list: true, .. }
         ) && !matches!(self, Command::Cache { .. })
-            && !self.asks_tlver()
+            && self.query_without_document().is_none()
     }
 
-    /// `satex query tlver`: answered from the version database, no document read.
-    pub fn asks_tlver(&self) -> bool {
-        matches!(self, Command::Query { name: Some(n), .. } if n == "tlver")
+    /// The query of a `satex query` that asks no document, as [`query::Query::reads_document`] says.
+    pub fn query_without_document(&self) -> Option<crate::queries::query::Query> {
+        let Command::Query { name: Some(name), .. } = self else { return None };
+        crate::queries::query::Query::parse(name).filter(|query| !query.reads_document())
     }
 
-    /// A plain `lint` of the document: its early findings ([`crate::linter::early`]) print first.
     pub fn lints_early(&self) -> bool {
         matches!(
             self,
@@ -767,8 +730,7 @@ impl Command {
         matches!(self, Command::Trace { .. })
     }
 
-    /// Whether the command reads one document, says what it found and ends: its limits end the whole process, too
-    /// ([`crate::analysis::budget::hold`]). Not where it waits for a person, a request or a TeX run.
+    /// Such a command's limits end the whole process too ([`crate::analysis::budget::hold`]).
     pub fn ends_at_limits(&self) -> bool {
         match self {
             Command::Lint { watch, .. } => !watch,
@@ -782,19 +744,16 @@ impl Command {
         }
     }
 
-    /// Whether the command idles between requests (editor server, playground), so it hands freed memory back.
     pub fn idles(&self) -> bool {
         matches!(self, Command::Lsp { .. } | Command::Gui { .. })
     }
 
-    /// Whether to keep each argument a call read, as [`query::reads_arguments`] says (`record_arguments` in
-    /// `satex.yaml`, off by default: keeping every argument costs memory on large documents).
     pub fn wants_arguments(&self) -> bool {
         matches!(self, Command::Query { name: Some(n), request: None, .. } if query::reads_arguments(n))
             || matches!(self, Command::Trace { interactive: true, .. })
     }
 
-    /// Whether the command reads the terminal itself (`install`'s confirmation, the interactive trace, stdin requests, the playground), so the setup question must not take that input.
+    /// Such a command must not get the setup question, which would eat its input.
     pub fn reads_terminal(&self) -> bool {
         matches!(
             self,
@@ -805,8 +764,8 @@ impl Command {
         )
     }
 
-    /// Whether the command runs nothing the project names and writes no file but the document's own fixes. A command
-    /// not known to is one that may.
+    /// Whether the command runs nothing the project names and writes only fixes to the document. Unknown commands count as
+    /// writing.
     pub fn reads_only(&self) -> bool {
         match self {
             Command::Lint { output, .. } => output.is_empty(),
@@ -824,25 +783,21 @@ impl Command {
         }
     }
 
-    /// `lint --fix` or `--diff`: the output is a diff or the findings left
-    /// after fixing, which say themselves what the analysis could not follow.
     pub fn fixes(&self) -> bool {
         matches!(self, Command::Lint { fix: true, .. } | Command::Lint { diff: true, .. })
     }
 
-    /// Whether standard output is one document in a language of its own (DOT, LaTeX), which a note
-    /// after it would break: notes go to stderr.
+    /// a note after DOT or LaTeX on stdout would break it
     pub fn writes_document(&self) -> bool {
         matches!(self, Command::Dependencies { .. } | Command::Slice { list: false, out: None, .. })
             || matches!(self, Command::Query { name: Some(n), .. } if n == "feature-model")
     }
 
-    /// Whether the command's own output already lists the gaps. `query gaps` prints the records the footer would summarize, so the footer would repeat them and point at the command already running.
     pub fn reports_gaps(&self) -> bool {
         matches!(self, Command::Query { name: Some(n), request: None, .. } if n == "gaps")
     }
 
-    /// Whether `format` is printable by this command, matching the precedence of its own `run` (`--rules` before `--explain` before the findings). When not, a hint names what to try instead. `github` and `sarif` are for diagnostics (`lint`), `dot` for the dependency graph, everything else prints rows as text, json, csv or markdown.
+    /// the order of the checks follows `run` (`--rules` before `--explain`)
     pub fn check_format(&self, format: Format) -> Result<(), String> {
         let generic = matches!(format, Format::Text | Format::Json | Format::Csv | Format::Markdown);
         let (ok, hint): (bool, &str) = match self {
@@ -854,7 +809,6 @@ impl Command {
             Command::Summary { .. } | Command::Cache { .. } | Command::Install { .. } => {
                 (matches!(format, Format::Text | Format::Json), "text or json")
             }
-            // a script, a protocol, a server: no records to format
             Command::Completions { .. } | Command::Lsp { .. } | Command::Gui { .. } | Command::Tlver { .. } => {
                 (format == Format::Text, "text")
             }
@@ -867,7 +821,6 @@ impl Command {
             Command::Trace { .. } => (generic || format == Format::Compact, "text, json, csv, markdown or compact"),
             _ => (generic, "text, json, csv or markdown"),
         };
-        // `--help` lists every format: said which command takes one of a single command
         let elsewhere = match format {
             Format::Dot => " (dot is what `satex query dependency-graph` and `satex query feature-model` write)",
             Format::Uvl => " (uvl is what `satex query feature-model` writes)",
@@ -892,7 +845,6 @@ impl Command {
         }
     }
 
-    /// `--texlive` of `lint` or `query`.
     pub fn texlive(&self) -> Option<&str> {
         match self {
             Command::Lint { texlive, .. } | Command::Query { texlive, .. } => texlive.as_deref(),
@@ -965,12 +917,8 @@ impl Command {
                 let asked = crate::queries::graph_view::Asked { names, at: at.as_deref(), all: *all };
                 graph::run(context, &asked, out)
             }
-            // `main.rs` special-cases every `Cache { .. }` and
-            // `Lsp` before a `Context` exists, the same way it does
-            // `Query { request: Some(_) }`.
             Command::Cache { .. } => Ok(Output::Done),
             Command::Lsp { .. } | Command::Gui { .. } | Command::Completions { .. } => Ok(Output::Done),
-            // `main.rs` writes the project and lists the templates: the run read the new main file
             #[cfg(feature = "lsp")]
             Command::New { list: true, .. } => Ok(Output::Records(new::list())),
             #[cfg(feature = "lsp")]
@@ -985,14 +933,12 @@ impl Command {
                 install::run(context, packages, options, out)
             }
             Command::Tokens => tokens::run(context),
-            // `main.rs` runs them with the config
             Command::Updates | Command::Clones { .. } | Command::Tlver { .. } => Ok(Output::Done),
         }
     }
 }
 
-/// Whether the subcommand `sub` only repeats `satex query NAME`: named like a query, with no option `query`
-/// lacks (`trace` has its own).
+/// Whether `sub` only repeats `satex query NAME`: named like a query and without an option of its own.
 pub fn repeats_query(query: &clap::Command, sub: &clap::Command) -> bool {
     crate::queries::query::Query::parse(sub.get_name()).is_some()
         && sub
@@ -1001,9 +947,7 @@ pub fn repeats_query(query: &clap::Command, sub: &clap::Command) -> bool {
             .all(|l| query.get_arguments().any(|a| a.get_long() == Some(l)))
 }
 
-/// `root` as help, completion and suggestions know it: each command that [`repeats_query`] is gone, under a
-/// name nothing typed comes near. Hidden alone would not do: clap completes and suggests hidden commands where
-/// no other fits. Old scripts are parsed by the whole tree.
+/// Renames rather than `hide`s, as clap still suggests hidden commands. Old scripts parse with the unrenamed tree.
 pub fn without_repeats(mut root: clap::Command) -> clap::Command {
     let Some(query) = root.find_subcommand("query").cloned() else { return root };
     let repeats: Vec<String> =
@@ -1016,8 +960,7 @@ pub fn without_repeats(mut root: clap::Command) -> clap::Command {
     root
 }
 
-/// A package name, not a document: `satex install doc.tex` would install nothing and read every
-/// root of the folder to find one.
+/// `satex install doc.tex` would install nothing and read every root of the folder to find one
 fn package_name(name: &str) -> Result<String, String> {
     let file = name.ends_with(".tex") || name.contains('/') || std::path::Path::new(name).is_file();
     if file {
@@ -1030,12 +973,10 @@ fn package_name(name: &str) -> Result<String, String> {
 pub use crate::queries::query::{line_in, parse_position, split_file};
 pub use crate::queries::request::{inject_text, known_fields, parse_filter, parse_place};
 
-/// `value` as every command prints JSON: indented, with the line end after it.
 pub fn json_text(value: &impl serde::Serialize) -> Result<String, String> {
     serde_json::to_string_pretty(value).map(|text| text + "\n").map_err(|e| e.to_string())
 }
 
-/// The one file `--from`, `--to` and `--lines` agree on, if they name any.
 pub fn trace_file(specs: &[Option<&str>]) -> Result<Option<String>, String> {
     let mut found: Option<String> = None;
     for spec in specs.iter().flatten() {
@@ -1053,8 +994,6 @@ pub fn trace_file(specs: &[Option<&str>]) -> Result<Option<String>, String> {
 
 #[cfg(test)]
 mod position_tests {
-    /// `slice --at 40` names line 40 from its first column; it said "expected LINE:COL".
-    /// Lines count from 1: `scope --at 0` listed the end of the document as if no place was given.
     #[test]
     fn a_bare_line_is_its_first_column() {
         assert_eq!(super::parse_position("40", 1), Ok((40, 1)));
@@ -1064,8 +1003,6 @@ mod position_tests {
         }
     }
 
-    /// Pins three readers of the file part (one took `FILE:LINE` only with a range, two cut a Windows path at its
-    /// drive's colon) and three answers to a line past the end (everything, an empty slice, "nothing at").
     #[test]
     fn a_place_reads_one_way() {
         use crate::queries::query::At;

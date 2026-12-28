@@ -7,6 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::linter::clones::tree::{self, Changes, Place, Source};
+use crate::plugins::provider::packages::PackageList;
 use crate::project::config::{Config, PackageClones};
 use crate::queries::query::Record;
 use crate::util::plural;
@@ -141,13 +142,13 @@ fn tree_package(inside: &Path) -> String {
 
 /// The package of each file as TeX Live's own database, beside its tree, has it.
 fn owners(tree: &Path) -> HashMap<PathBuf, String> {
-    let folder = format!("{}/", name_of(tree));
-    let packages = tree.parent().and_then(crate::tlver::tlpdb::read).unwrap_or_default();
+    let folder = name_of(tree);
+    let packages = tree.parent().and_then(PackageList::of).map(|list| list.read()).unwrap_or_default();
     let mut out = HashMap::new();
     for p in packages {
-        for (_, file) in &p.files {
-            if let Some(file) = file.strip_prefix(&folder).or_else(|| file.strip_prefix("RELOC/")) {
-                out.insert(PathBuf::from(file), p.name.clone());
+        for file in &p.files {
+            if let Ok(inside) = Path::new(file.path.as_str()).strip_prefix(&folder) {
+                out.insert(inside.to_path_buf(), p.name.clone());
             }
         }
     }

@@ -1,11 +1,6 @@
-// Snapshots of an unmodified TeX engine (src/cli/snap.rs), loaded with LD_PRELOAD (Linux, glibc).
-// Built by build.rs into the binary.
-// Logs to $SX_SNAP_DIR/log what the engine opens: `R path meta` per read, `H path hash` (the
-// content before a write truncates a file read before), `W path` per write. When TeX opens an
-// `.aux` to write (`\begin{document}`, each `\include`), opens a project `.tex` file (`\input`) or has
-// read $SX_SNAP_LINES lines of them since the last pause, it flushes its output, logs the read positions
-// of its open inputs (`O path pos`), and forks: the copy (a holder) waits on cmd<k>; on `resume`
-// it forks a run that reopens every tracked file by name at its position and goes on from there.
+// Snapshots of an unmodified TeX engine (src/cli/snap.rs), loaded with LD_PRELOAD (Linux, glibc). Logs to
+// $SX_SNAP_DIR/log: `R path meta` per read, `H path hash` (content before a write truncates a read file), `W path` per
+// write, `O path pos` per open input at a pause. At a pause it forks a frozen holder, which forks a run per `resume`.
 #define _GNU_SOURCE
 #include <dirent.h>
 #include <dlfcn.h>
@@ -30,14 +25,10 @@
 static char dir[4096];
 static long until;
 static int logfd = -1, pauses;
-// lines of project files between pauses, and those read since the last one
 static long every, since;
-// CPU milliseconds of the pass before this process: a resumed run's are its holder's
 static long work0;
-// what each descriptor names: its path, whether written, its FILE when stdio opened it, a project `.tex`
 static struct { char *path; int write; FILE *fp; long pos; int tex; } fds[FDS];
 static char inherited[FDS];
-// hashes of the paths read: a write to one of them logs its content first (`H`)
 static uint64_t read_set[READS];
 static int reads;
 
@@ -63,7 +54,6 @@ static void say(const char *fmt, ...) {
   if (logfd >= 0 && n > 0 && n < (int)sizeof line) (void)!write(logfd, line, n);
 }
 
-// a line to the build, if one listens
 static int event(const char *fmt, ...) {
   char line[256], path[4200];
   va_list ap;
@@ -119,10 +109,9 @@ static uint64_t content(const char *path) {
   return h;
 }
 
-// a name as the log says it: `./a` is `a`
 static const char *named(const char *path) { return path[0] == '.' && path[1] == '/' ? path + 2 : path; }
 
-// before an open: a write to a file read before logs its content as read
+// A file read before is logged with its content before a write changes it.
 static void before(const char *path, int write) {
   if (logfd < 0 || !write) return;
   path = named(path);
@@ -131,7 +120,6 @@ static void before(const char *path, int write) {
   if (was_read(h) && stat(path, &st) == 0 && S_ISREG(st.st_mode)) say("H\t%s\t%016llx\n", path, (unsigned long long)content(path));
 }
 
-// a read's line: `R` at an open, `U` at a resumed run's reopen; path, metadata, descriptor
 static void opened_as(const char *kind, const char *path, int fd) {
   struct stat st;
   fstat(fd, &st);
@@ -140,7 +128,6 @@ static void opened_as(const char *kind, const char *path, int fd) {
       (long long)st.st_ctim.tv_sec, st.st_ctim.tv_nsec, fd);
 }
 
-// after an open: the descriptor's path, and the log's line
 static void after(int fd, const char *path, int write, FILE *fp) {
   if (logfd < 0 || fd < 0 || fd >= FDS || fd == logfd || !strncmp(path, "/proc/", 6) || !regular(fd)) return;
   path = named(path);
@@ -157,17 +144,14 @@ static void after(int fd, const char *path, int write, FILE *fp) {
   opened_as("R", path, fd);
   size_t n = strlen(path);
   fds[fd].tex = path[0] != '/' && n > 4 && !strcmp(path + n - 4, ".tex");
-  // an `\input` of the project: a pause before its first line, where lines were read since the last
   if (fds[fd].tex && since) pause_point();
 }
 
-// a line of a project file read: a pause every `every` of them
 static int counted(FILE *f, int c) {
   int fd = c == '\n' && f ? fileno(f) : -1;
   if (fd >= 0 && fd < FDS && fds[fd].path && fds[fd].tex && ++since >= every && every) pause_point();
   return c;
 }
-// `_IO_getc`, an old glibc's `getc`: today's
 #define GETC(name, real_name)                        \
   int name(FILE *f) {                                \
     static int (*real)(FILE *);                      \
@@ -190,7 +174,6 @@ static void forget(int fd) {
 static int writes(int flags) { return (flags & O_ACCMODE) != O_RDONLY; }
 static int fwrites(const char *mode) { return mode && (mode[0] != 'r' || strchr(mode, '+')); }
 
-// the resumed run: every tracked file reopened by name, at its position
 static void reopen(void) {
   for (int fd = 0; fd < FDS; fd++) {
     if (!fds[fd].path) continue;
@@ -202,7 +185,7 @@ static void reopen(void) {
     }
     if (!fds[fd].write) opened_as("U", fds[fd].path, fd);
     if (fds[fd].fp && !fds[fd].write) {
-      // stdio's read-ahead is of the old text: dropped, read again from the logical position
+      // stdio's read-ahead is of the old text
       fflush(fds[fd].fp);
       fseek(fds[fd].fp, fds[fd].pos, SEEK_SET);
       clearerr(fds[fd].fp);
@@ -212,7 +195,6 @@ static void reopen(void) {
   }
 }
 
-// the holder of snapshot k: frozen, it forks a resumed run per `resume`
 static void hold(int k, long w) {
   setsid();
   // once: in a run resumed from here the number is free, and a file TeX opens takes it
@@ -240,7 +222,7 @@ static void hold(int k, long w) {
     struct pollfd p = {cmd, POLLIN, 0};
     int r = poll(&p, 1, 5000);
     struct stat st;
-    // A folder made anew under the same name is another build's: nothing in it knows this process.
+    // A folder made anew under the same name is another build's.
     if (stat(dir, &st) != 0 || st.st_ino != own.st_ino || st.st_dev != own.st_dev || (until && time(NULL) > until)) _exit(0);
     if (r <= 0) continue;
     char line[64];
@@ -267,6 +249,9 @@ static FILE *(*real_fopen)(const char *, const char *);
 static FILE *(*real_fopen64)(const char *, const char *);
 
 static void pause_point(void) {
+  // set once a build did not answer in time: its late `go` must not end a later pause's wait
+  static int unanswered;
+  if (unanswered) return;
   int k = pauses++;
   struct timespec t;
   clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
@@ -283,13 +268,15 @@ static void pause_point(void) {
     hold(k, w);
   } else if (h > 0) {
     say("P\t%d\t%d\t%ld\n", k, (int)h, w);
-    // the build copies what the pass wrote so far, then says go; a build gone never does
     char path[4200], go[8];
     snprintf(path, sizeof path, "%s/go", dir);
-    int fd = raw(path, O_RDONLY | O_NONBLOCK, 0);
+    // O_RDWR: with a write end of its own, the last pause's writer closing late does not end this wait (POLLHUP)
+    int fd = raw(path, O_RDWR | O_NONBLOCK, 0);
     struct pollfd p = {fd, POLLIN, 0};
-    if (fd >= 0 && event("P %d %d\n", k, (int)h) && poll(&p, 1, 120000) > 0) (void)!read(fd, go, sizeof go);
+    unanswered = !(fd >= 0 && event("P %d %d\n", k, (int)h) && poll(&p, 1, 120000) > 0 && read(fd, go, sizeof go) > 0);
     if (fd >= 0) close(fd);
+    // the engine goes on: what the build would copy now is not this pause's
+    if (unanswered) kill(h, SIGKILL);
   }
 }
 
@@ -334,7 +321,6 @@ static int opened_fd(int fd, const char *path, int flags) {
   }
 OPEN(open, "open")
 OPEN(open64, "open64")
-// the fortified opens: no mode
 int __open_2(const char *path, int flags) { return open(path, flags); }
 int __open64_2(const char *path, int flags) { return open64(path, flags); }
 
@@ -352,9 +338,7 @@ int close(int fd) {
   return real(fd);
 }
 
-// a rename (`N old new`) takes a tracked descriptor's name along: web2c's recorder renames its
-// `doc<pid>.fls` while writing it, and a resumed run reopens it by its new name (by the old one it made
-// a stray file and left the job's own unwritten)
+// web2c's recorder renames its `.fls` while writing it, and a resumed run reopens it by the new name
 int rename(const char *from, const char *to) {
   static int (*real)(const char *, const char *);
   if (!real) real = dlsym(RTLD_NEXT, "rename");
@@ -371,7 +355,6 @@ int rename(const char *from, const char *to) {
   return r;
 }
 
-// a name looked for and not found (`M`): a file made there later parts the build from the snapshot
 static int looked(const char *path, int r) {
   if (r != 0 && errno == ENOENT && logfd >= 0 && path && strncmp(path, "/proc/", 6)) say("M\t%s\n", named(path));
   return r;

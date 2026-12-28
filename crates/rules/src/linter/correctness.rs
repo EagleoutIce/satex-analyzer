@@ -617,7 +617,6 @@ fn unguarded_recursion(report: &mut Report) {
     let recursive: std::collections::BTreeMap<Sym, (bool, &[Sym])> =
         report.index().recursion().iter().map(|r| (r.name, (r.observed, &r.cycle[..]))).collect();
     let prim = |token: &crate::engine::tex::Token| token.cs().and_then(|cs| analysis.env.meaning(cs).prim());
-    // Where the run cut a recursion, met a loop that never ends, or stopped at a limit, per name.
     let cut = |d: &&crate::analysis::facts::Diagnostic| {
         matches!(d.code, Code::RecursionWidened | Code::EndlessLoop | Code::LimitReached)
     };
@@ -631,15 +630,13 @@ fn unguarded_recursion(report: &mut Report) {
     let mut told: Vec<Span> = Vec::new();
     for def in &analysis.facts.defs {
         let Some(&(observed, cycle)) = recursive.get(&def.name) else { continue };
-        // A recursion that ended had a stop.
         if observed && !widened.contains_key(&def.name) {
             continue;
         }
         let Some(mac) = &def.mac else { continue };
-        // A test where the cycle's texts lead can end it: in another macro of the cycle
-        // (hyperref's `\HyPsd@GetTwoBytes` calls `\HyPsd@DoConvert`, which tests), or in a text
-        // that calls the name (`\@protected@testopt`, `\quark_if_recursion_tail_stop:N`).
-        // An unseen end is held to the cycle's own text.
+        // A test that ends the cycle may sit in another macro of it (hyperref's `\HyPsd@DoConvert`) or in a text
+        // that calls the name (`\@protected@testopt`). If the run did not see the end, only the cycle's own text
+        // counts.
         let guarded = match observed {
             true => mac.replacement_text.iter().any(|t| prim(t).is_some_and(is_test)),
             false => cycle.iter().any(|&name| reaches_test(analysis, name, &mut testing)),
@@ -647,7 +644,6 @@ fn unguarded_recursion(report: &mut Report) {
         if guarded {
             continue;
         }
-        // The cycle is real only where each name calls the next ([`called`]), back to this definition.
         let text = &mac.replacement_text;
         let mut reached: Vec<Sym> = called(analysis, text, cycle);
         let mut at = 0;
@@ -660,7 +656,6 @@ fn unguarded_recursion(report: &mut Report) {
             }
             at += 1;
         }
-        // A quark is compared, never expanded: its text is itself alone (`\quark_new:N`, the TeXbook's `\def\q{\q}`).
         let own = |t: &crate::engine::tex::Token| t.tok == Tok::Cs(def.name);
         let space = |t: &crate::engine::tex::Token| matches!(t.tok, Tok::Chr(_, crate::engine::tex::Catcode::Space));
         let quark = text.iter().all(|t| own(t) || space(t)) && held_elsewhere(analysis, def.name);
@@ -669,7 +664,6 @@ fn unguarded_recursion(report: &mut Report) {
         }
         told.extend(widened.get(&def.name));
         let name = report.cs(def.name);
-        // A macro nothing expands cannot loop: report it, but it does not break a run.
         let (severity, message) = if observed {
             (Severity::Error, format!("{name} reaches itself with no conditional to stop it"))
         } else {
@@ -681,9 +675,8 @@ fn unguarded_recursion(report: &mut Report) {
                 ),
             )
         };
-        // The loop runs where it was met, not where it is defined: that place decides.
-        // A limit that cut this text is no doubt, the texts hold no conditional to end the loop it cut:
-        // said where it cut, which a finding at the cut's own place does not rest on.
+        // Report the loop where it runs, not where it is defined. A limit that cut this text is still certain, as no
+        // conditional in the texts could end the loop.
         let limited = text.iter().map(|t| t.span).find(|s| limits.contains(s));
         match widened.get(&def.name).filter(|_| limited.is_none()).and_then(|site| report.index().unsure(*site)) {
             Some(unsure) => report.add_doubted(def.span, &name, message, unsure),
@@ -693,7 +686,6 @@ fn unguarded_recursion(report: &mut Report) {
             }
         }
     }
-    // Any other loop the run met in the state it was in before: an error where TeX surely runs it.
     for d in analysis.facts.diagnostics.iter().filter(|d| d.code == Code::EndlessLoop && !told.contains(&d.span)) {
         let severity = match d.severity {
             crate::analysis::facts::Severity::Warning => Severity::Error,
@@ -705,8 +697,7 @@ fn unguarded_recursion(report: &mut Report) {
     }
 }
 
-/// The names of `cycle` that `text` calls, where a name stands to be expanded. Not inside braces
-/// (`\unexpanded{\name}`), nor after a primitive that takes the name itself (`\global\let\name\relax`, `\string\name`).
+/// Not inside braces or after a primitive that takes the name itself (`\let`, `\string`).
 fn called(
     analysis: &crate::analysis::machine::Analysis,
     text: &[crate::engine::tex::Token],
@@ -740,7 +731,6 @@ fn takes_name(p: crate::engine::builtins::Primitive) -> bool {
     printed || matches!(p, Primitive::Def { .. } | Primitive::Let { .. } | Primitive::NoExpand)
 }
 
-/// Whether the text or the parameter text of a macro of another name holds `name`.
 fn held_elsewhere(analysis: &crate::analysis::machine::Analysis, name: Sym) -> bool {
     use crate::engine::tex::{ParamItem, Tok};
     let holds = |m: &crate::engine::tex::MacroDef| {
@@ -756,8 +746,6 @@ fn is_test(p: crate::engine::builtins::Primitive) -> bool {
     matches!(p, Primitive::If(_) | Primitive::Else | Primitive::Fi | Primitive::Unless)
 }
 
-/// Whether `name` can expand to a conditional through the macros its text names, by the meanings the run ends with.
-/// `known` caches each answer.
 fn reaches_test(
     analysis: &crate::analysis::machine::Analysis,
     name: Sym,
@@ -778,11 +766,9 @@ fn reaches_test(
     answer
 }
 
-/// What follows "is not defined here" where the document around a file is not known.
 const PREAMBLE_MAY: &str = ": the document that reads this file may load or define it";
 
 fn undefined_control_sequences(report: &mut Report) {
-    // A file that never loaded may define any name, so a name undefined behind it is only maybe undefined.
     let uses = &report.analysis.facts.expansions;
     let unread = (report.analysis.facts.diagnostics.iter())
         .find(|d| {
@@ -792,7 +778,6 @@ fn undefined_control_sequences(report: &mut Report) {
         .map(|d| (d.uses, report.place(d.origin.unwrap_or(d.span))));
     let fragment = report.analysis.preamble_unknown().is_some();
     let mut known: Option<Vec<String>> = None;
-    // Per name: other definitions, the package that defines it, and the nearest known name (looked up once).
     let mut elsewheres: crate::fixed::HashMap<Sym, Option<String>> = crate::fixed::HashMap::default();
     let mut found = Vec::new();
     let mut nearest: crate::fixed::HashMap<Sym, Option<String>> = crate::fixed::HashMap::default();
@@ -808,7 +793,7 @@ fn undefined_control_sequences(report: &mut Report) {
             continue;
         }
         let raw = report.analysis.interner.name(expansion.name);
-        // In every run only where no undecided conditional and no parted path encloses it.
+        // Certain only if no undecided conditional or parted path encloses it.
         let certain = expansion.meaning == MeaningKind::Undefined && expansion.cds.is_empty();
         let math = expansion.mode.test(crate::engine::mode::Modes::ANY_MATH) == Some(true);
         if certain
@@ -839,7 +824,6 @@ fn undefined_control_sequences(report: &mut Report) {
         };
         found.push((expansion, name, raw, elsewhere, severity, message));
     }
-    // each name's first place, where a package may define it
     let mut lacking: Vec<(Sym, &str, Span)> = Vec::new();
     for &(e, _, raw, ref elsewhere, severity, _) in &found {
         if severity == Severity::Error && elsewhere.is_none() && !lacking.iter().any(|l| l.0 == e.name) {
@@ -854,7 +838,6 @@ fn undefined_control_sequences(report: &mut Report) {
             true => fixes.get(&expansion.name).cloned().unwrap_or_default(),
             false => Some(Vec::new()),
         };
-        // still searched for: the mark stands already
         let Some(loads) = loads else {
             report.add_as(severity, expansion.span, &name, message, Some(unknown()));
             continue;
@@ -866,7 +849,6 @@ fn undefined_control_sequences(report: &mut Report) {
                 let near = (severity == Severity::Error
                     && raw.chars().count() >= 4
                     && report.index().own(expansion.span.file)
-                    // a package's name is no typo, even where the package cannot be loaded here
                     && super::shared::providing_package(report.analysis, raw).is_none())
                 .then(|| {
                     let known = known.get_or_insert_with(|| scope_names(report.analysis));
@@ -888,8 +870,6 @@ fn undefined_control_sequences(report: &mut Report) {
     }
 }
 
-/// The expl3 name the text spells at `at`, which category codes cut where it stands: read with `_` and `:` as letters
-/// it is a defined command, or it has a signature.
 fn expl3_name(report: &Report, at: Span) -> Option<String> {
     let (_, text) = report.edits().text(at.file)?;
     let line = text.columns(at.line);
@@ -902,11 +882,8 @@ fn expl3_name(report: &Report, at: Span) -> Option<String> {
     (word.contains('_') && (word.contains(':') || defined())).then(|| format!("\\{word}"))
 }
 
-/// How sure [`load_fixes`] is: the rules that offer it declare it.
 const LOAD_FIX: Applicability = Applicability::Unsafe;
 
-/// [`load_fixes`] of each name at its place, the trials they need made together ([`super::shared::ahead`]). `None`:
-/// a trial it needs is left to a later pass ([`super::shared::left`]).
 fn load_fixes_of(report: &Report, names: Vec<(&str, Span)>) -> Vec<Option<Vec<Fix>>> {
     let ask = |&(name, at): &(&str, Span)| _ = load_fixes(report, name, at);
     super::shared::ahead(report.analysis, &names, ask, |&(name, at)| call_at(report, name, at));
@@ -918,19 +895,14 @@ fn load_fixes_of(report: &Report, names: Vec<(&str, Span)>) -> Vec<Option<Vec<Fi
     names.into_iter().map(fixes).collect()
 }
 
-/// The call of `name` at `at` that only some packages take ([`call_with_arguments`]).
 fn call_at(report: &Report, name: &str, at: Span) -> Option<String> {
     call_with_arguments(&report.edits().text(at.file)?.1, at, name).filter(|w| w.1).map(|w| w.0)
 }
 
-/// Loads the installed package that defines `name`. Offered, never applied alone. A package that defines all it does
-/// and more takes its place (xcolor for `\textcolor`). Of several, the one whose definition takes the call at `at`
-/// as written (graphicx for `\includegraphics[width=…]`).
 fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<Fix> {
     let Some(mut package) = super::shared::providing_package(report.analysis, name) else { return Vec::new() };
     let written = report.edits().text(at.file).and_then(|(_, text)| call_with_arguments(&text, at, name));
     let call = written.as_ref().filter(|w| w.1).map(|w| w.0.clone());
-    // the index's own pick only: one a trial run found (url's `\path`) stays
     let indexed = super::shared::provider(report.analysis, name).as_ref() == Some(&package);
     if let Some(call) = call.as_ref().filter(|_| indexed) {
         package = super::shared::provider_for(report.analysis, name, call, &[]).unwrap_or(package);
@@ -941,12 +913,10 @@ fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<
         packages.retain(|p| super::shared::takes(report.analysis, p, call));
     }
     if packages.is_empty() {
-        // the package it is a part of loads it whatever its options: only a call as written may fail there
         let whole = super::shared::whole_package(report.analysis, &package)
             .filter(|p| call.as_ref().is_none_or(|call| super::shared::takes(report.analysis, p, call)));
         packages.push(whole.unwrap_or(package));
     }
-    // met in one mode only: a command of the other is no help there
     let mode = report.analysis.facts.expansions.iter().find(|e| e.span == at && e.meaning.undefined()).map(|e| e.mode);
     if let Some((call, _)) = written.as_ref().filter(|w| !w.0.ends_with(name))
         && let Some(math) = mode.and_then(|m| m.test(crate::engine::mode::Modes::ANY_MATH))
@@ -960,8 +930,6 @@ fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<
     packages.into_iter().filter_map(fix).collect()
 }
 
-/// The call of `name` at `at` with the groups that follow it on its line, and whether one is an optional
-/// argument: what packages defining one name differ in.
 fn call_with_arguments(text: &crate::text::Text, at: crate::engine::tex::Span, name: &str) -> Option<(String, bool)> {
     let call = text.body().get(text.offset(crate::text::Pos::of(at))?..)?.lines().next()?;
     let mut rest = call.strip_prefix('\\')?.strip_prefix(name)?;
@@ -985,10 +953,7 @@ fn call_with_arguments(text: &crate::text::Text, at: crate::engine::tex::Span, n
     Some((call[..call.len() - rest.len()].to_string(), option))
 }
 
-/// Where the run defined a name it reads undefined elsewhere: inside an environment of the document
-/// (`\draw` in a `tikzpicture`), or in a group at a line of it.
 fn defined_elsewhere(analysis: &crate::analysis::machine::Analysis, name: crate::engine::tex::Sym) -> Option<String> {
-    // where a use of it found it defined, else where it was defined
     let defined = |m: &MeaningKind| !m.undefined();
     let sites: Vec<crate::engine::tex::Span> = (analysis.facts.expansions.iter())
         .filter(|e| e.name == name && defined(&e.meaning))
@@ -1002,8 +967,6 @@ fn defined_elsewhere(analysis: &crate::analysis::machine::Analysis, name: crate:
     if let Some((f, _, env)) = sites.iter().find_map(around) {
         return Some(format!("inside `{env}` (line {})", f.line));
     }
-    // A definition the document spells, not one library code holds a moment: in a group when it is deeper
-    // than the document's own level there, else it only comes later.
     let begin = crate::linter::shared::document_start(analysis);
     let level = |at: crate::engine::tex::Span| match begin.is_some_and(|b| b.file == at.file && at < b) {
         true => 0,
@@ -1017,34 +980,25 @@ fn defined_elsewhere(analysis: &crate::analysis::machine::Analysis, name: crate:
     }
 }
 
-/// The names that are defined at the end of the run.
 fn scope_names(analysis: &crate::analysis::machine::Analysis) -> Vec<String> {
-    // A name with a space (LaTeX's robust inner `\\textbf `) cannot be typed.
     crate::queries::query::scope_names(analysis)
         .into_iter()
         .filter(|n| n.chars().count() > 1 && !n.contains(' '))
         .collect()
 }
 
-/// Every `\errmessage` a real run reaches, once per place and text, placed
-/// at the request that read the file raising it.
 const END_FIX: Applicability = Applicability::Safe;
 
-/// The environments of the kernel's `\begin{x} … ended by \end{y}`.
 fn ended_by(message: &str) -> Option<(String, String)> {
     let name = |open| between(message, open, "}").map(str::to_string);
     message.contains(" ended by ").then(|| Some((name("\\begin{")?, name("\\end{")?)))?
 }
 
-/// The run's `missing-end`, with the ending its kernel takes appended.
-/// A UTF-8 character in the source whose every byte the run expanded as an active character of
-/// its own, where `utf8` hands the bytes after the first to it as arguments.
 fn utf8_read_as_bytes(report: &mut Report) {
     let analysis = report.analysis();
     if analysis.plugins.engine.encoding() != crate::project::config::Encoding::Bytes {
         return;
     }
-    // A byte whose macro holds the byte itself hands it on for a later reader, as CJK's do in a heading.
     let byte_of = |name| analysis.interner.name(name).strip_prefix(crate::engine::tex::ACTIVE);
     let itself = |t: &crate::engine::tex::Token, byte: &str| match t.tok {
         crate::engine::tex::Tok::Chr(c, crate::engine::tex::Catcode::Active) => byte.chars().eq([c]),
@@ -1115,15 +1069,12 @@ fn open_at_end(report: &mut Report) {
         begins.map(|o| format!("\\begin{{{}}} on input line ", o.key))
     };
     let errors: Vec<_> = facts.occurrences.iter().filter(|o| crate::linter::shared::is_error(analysis, o)).collect();
-    // The kernel's own error names an environment whose end is missing, and a `}` that TeX deleted later in the
-    // text is what the group lacks.
     let told = |at: Span| {
         begun(at).any(|b| errors.iter().any(|o| o.key.contains(&b) && o.key.contains(" ended by ")))
             || errors
                 .iter()
                 .any(|o| o.key.starts_with("Extra }, or forgotten") && o.span.file == at.file && o.span > at)
     };
-    // A runaway that took the rest of the file took what closes the levels around it.
     let runaway = !facts.job_ended && facts.diagnostics.iter().any(|d| d.code == Code::RunawayArgument);
     let end = report.edits().text(analysis.main_file).and_then(|(_, text)| {
         let (_, line) = text.body().lines().zip(1u32..).filter(|(l, _)| !l.trim().is_empty()).last()?;
@@ -1131,12 +1082,10 @@ fn open_at_end(report: &mut Report) {
     });
     let mut seen = crate::fixed::HashSet::default();
     for d in facts.diagnostics.iter().filter(|d| d.code == Code::OpenAtEnd && exact(d)) {
-        // The levels one command opened are one fault.
         if !seen.insert(d.span) || told(d.span) || runaway && begun(d.span).next().is_some() {
             continue;
         }
         let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), d.span);
-        // the brace is what to repair; where the run noticed stays a place of the finding
         if let Some(end) = end {
             report.about(vec![report.at(end)]);
         }
@@ -1151,9 +1100,7 @@ fn open_at_end(report: &mut Report) {
     }
 }
 
-/// The marker of a left-out argument (ltcmd's `\c_novalue_tl`) among the set characters.
 fn printed_no_value(report: &mut Report) {
-    // A required argument left out (`r()`, `R()`) prints the marker too: TeX's error says so, and comes first.
     let analysis = report.analysis;
     let Some(marker) = crate::linter::shared::macro_text(analysis, "c_novalue_tl") else { return };
     let required = |o: &crate::analysis::facts::Occurrence| {
@@ -1165,7 +1112,6 @@ fn printed_no_value(report: &mut Report) {
     let view = report.text();
     let mut seen = std::collections::BTreeSet::new();
     let mut places = Vec::new();
-    // a command may set it in capitals
     let (chars, folded) = (view.chars().to_ascii_lowercase(), marker.to_ascii_lowercase());
     for (byte, _) in chars.match_indices(&folded) {
         let (start, end) = (view.at(byte), view.at(byte) + marker.len());
@@ -1174,7 +1120,6 @@ fn printed_no_value(report: &mut Report) {
         if typed || view.code(start) || !view.on_page(start) || !view.certain(start) {
             continue;
         }
-        // The marker comes from the kernel, so the text the definition sets beside it gives the place, else the call.
         let near = (0..4).flat_map(|k| [start.checked_sub(k), Some(end + k)]).flatten();
         let body = near.filter_map(|i| view.span(i)).find(|at| report.index().bodies().contains(at));
         let read = analysis.facts.text.site.get(start).copied();
@@ -1222,26 +1167,21 @@ fn at_outside_makeatletter(report: &mut Report) {
     }
 }
 
-/// Characters one font lacks with nothing but spaces set between them.
 struct Lost {
     first: Span,
     last: Span,
     font: Option<u16>,
     state: u16,
-    /// The characters the run had set when the last of them was dropped.
     here: u32,
     codes: Vec<u32>,
-    /// `codes` as a message shows them, a space where one was set.
     shown: String,
 }
 
 fn missing_character(report: &mut Report) {
-    /// Characters a message spells out before it breaks off.
     const SHOWN: usize = 24;
     let analysis = report.analysis();
     let (text, states) = (&analysis.facts.text, &analysis.font_states);
     let mut stretches: Vec<Lost> = Vec::new();
-    // A macro called again or a heading set twice drops the same characters: a place counts once per font.
     let mut seen = crate::fixed::HashSet::default();
     for &(here, span, code, state) in text.lost.iter().filter(|l| analysis.project_file(l.1.file)) {
         // Row 0 is the state before the first selection, unless the rows ran out.
@@ -1272,7 +1212,6 @@ fn missing_character(report: &mut Report) {
                 None => stretch.shown.push_str(&format!("^^{code:02x}")),
             }
             stretch.codes.push(code);
-            // a character of a macro's body stands where the body does, maybe above
             stretch.last = stretch.last.max(span);
         }
         stretch.here = here;
@@ -1287,7 +1226,6 @@ fn missing_character(report: &mut Report) {
             report.about(vec![Place { note: Some("the last of them".into()), ..report.at(last) }]);
         }
         if font == Some(0) {
-            // `\cf@encoding` is empty until the first `\selectfont`, which a class runs
             let chosen = !states[usize::from(state)].encoding.is_empty();
             let (why, help) = match analysis.plugins.kernel {
                 kernel if chosen || kernel.is_plain_family() => {
@@ -1302,7 +1240,6 @@ fn missing_character(report: &mut Report) {
             continue;
         }
         let name = font.and_then(|f| analysis.fonts.get(&u32::from(f))).map_or("in force", |f| &f.name);
-        // `[lmroman10-regular]:mapping=tex-text;`
         let name = name.strip_prefix('[').and_then(|f| f.split(']').next()).unwrap_or(name);
         let message = match codes[..] {
             [code] => {
@@ -1317,14 +1254,12 @@ fn missing_character(report: &mut Report) {
     }
 }
 
-/// What stands behind the `\end{document}` the run certainly ran, in that file: TeX never reads it.
 fn text_after_end(report: &mut Report) {
     let analysis = report.analysis();
     let ends = analysis.facts.occurrences.iter();
     let ends = ends.filter(|o| o.kind == OccKind::EndEnvironment && o.key == "document" && o.certain);
     let found = ends.filter(|o| report.index().own(o.span.file)).find_map(|o| {
         let (_, text) = report.edits().text(o.span.file)?;
-        // an end a macro's body ran stands nowhere in the file: nothing is said
         let mut scan = Scan::at(&text, Pos::new(o.span.line, o.span.col), CatcodeTable::latex())?;
         let head = scan.advance()?;
         (scan.name(&head)? == "end").then_some(())?;
@@ -1345,8 +1280,6 @@ fn text_after_end(report: &mut Report) {
     }
 }
 
-/// The innermost environment the document opened and never closed, which read on to the end of the file: where it
-/// opens, and the first `\end` behind it whose name is nearly its own.
 fn left_open(report: &Report) -> Option<Vec<super::Place>> {
     let analysis = report.analysis();
     let mut open: Vec<&crate::analysis::facts::Occurrence> = Vec::new();
@@ -1374,8 +1307,6 @@ fn left_open(report: &Report) -> Option<Vec<super::Place>> {
 
 fn missing_end(report: &mut Report) {
     let analysis = report.analysis();
-    // A row the run gave on a path it approximated (not a warning) is no
-    // certain end: noted, its fix left to the author.
     let found: Vec<(Span, String, bool)> = (analysis.facts.diagnostics.iter())
         .filter(|d| d.code == Code::MissingEnd)
         .map(|d| (d.span, d.message.clone(), d.severity == crate::analysis::facts::Severity::Warning))
@@ -1386,7 +1317,6 @@ fn missing_end(report: &mut Report) {
         true => "\\end{document}",
         false => "\\bye",
     };
-    // `\\end{documnet}`: the ending is there and gets its name back, a second one would be too many
     let endings = || crate::linter::shared::messages(analysis, ended_by).map(|(.., ended)| ended);
     let misspelled =
         endings().find(|(open, found)| open == "document" && closest(found, std::slice::from_ref(open)).is_some());
@@ -1396,20 +1326,15 @@ fn missing_end(report: &mut Report) {
             report.add(span, ending, message, Some(format!("`\\end{{{found}}}` misspells `\\end{{{open}}}`")));
             continue;
         }
-        // The file has its ending: the approximated run lost it, or an open environment took it
-        // (its own finding). There is nothing to append.
         let written = || {
-            // read, not edited: a piped text has no file to edit
             let text = report.edits().sources.get(analysis.file_name(span.file));
             text.is_some_and(|t| crate::linter::shared::uncommented(t.body()).contains(ending))
         };
-        // A runaway argument swallowed it: its own finding says which brace to close.
         let swallowed = analysis.facts.diagnostics.iter().any(|d| d.code == Code::RunawayArgument)
             || analysis.facts.occurrences.iter().any(|o| o.key.contains("File ended while scanning"));
         if (!exact || taken || swallowed) && written() {
             continue;
         }
-        // A file that ends with the ending already gets no second one.
         let ends = |t: &crate::text::Text| crate::linter::shared::uncommented(t.body()).trim_end().ends_with(ending);
         let edits = report
             .edits()
@@ -1417,7 +1342,6 @@ fn missing_end(report: &mut Report) {
             .filter(|(_, t)| !ends(t))
             .map(|(path, text)| vec![crate::linter::fix::append(path, &text, &format!("{ending}\n"))]);
         let fix = |applicability| Fix::new(format!("append `{ending}`"), applicability, edits);
-        // comments behind the last code are no part of what TeX set: the end is missing before them
         let code = report.edits().text(span.file).and_then(|(_, text)| {
             let body = text.body();
             let lines = body.lines().map(crate::engine::tex::uncommented).enumerate();
@@ -1445,12 +1369,9 @@ fn raised_errors(report: &mut Report) {
     let analysis = report.analysis();
     let view = report.text();
     let mut seen = crate::fixed::HashSet::default();
-    // A runaway in library code over the document's own unclosed text, in
-    // place of TeX's message about the library macro.
     let own: Vec<_> =
         analysis.facts.diagnostics.iter().filter(|d| exact(d)).filter_map(|d| own_runaway(analysis, d)).collect();
     for (i, o) in analysis.facts.occurrences.iter().enumerate() {
-        // A possible error of library code: library code is assumed to compile.
         let library_maybe = !o.certain && !view.document(o.span.file);
         if !crate::linter::shared::is_error(analysis, o) || library_maybe || !seen.insert((o.span, o.key.as_str())) {
             continue;
@@ -1458,7 +1379,6 @@ fn raised_errors(report: &mut Report) {
         if own.iter().any(|(at, _)| at.file == o.span.file && at.line == o.span.line) {
             continue;
         }
-        // The terminal read a call stops with behind its own message (`\msg_fatal:nn`) is that error's stop.
         if o.key == crate::analysis::machine::TERMINAL_READ {
             let before = analysis.facts.occurrences.iter().take(i);
             let said = before.filter(|p| crate::linter::shared::is_error(analysis, p)).last();
@@ -1467,7 +1387,6 @@ fn raised_errors(report: &mut Report) {
             }
         }
         let (mut span, mut via) = crate::linter::shared::requested_at(analysis, view, o.span);
-        // No load leads back from where it stands: it is its package's.
         if !view.document(span.file) {
             let package = o.package.map(|p| analysis.interner.name(p));
             let load = analysis.facts.loads.iter().find(|l| l.kind.is_package() && Some(l.name.as_str()) == package);
@@ -1477,15 +1396,11 @@ fn raised_errors(report: &mut Report) {
                 (span, via) = (at, by.or(Some(&load.name)));
             }
         }
-        // A file read more than once (beamer writes each fragile frame to the same one): the reading it came from
-        // is the one the document asked for last.
         let readings = || analysis.facts.loads.iter().filter(|l| l.file == Some(o.span.file)).nth(1);
         if let Some(last) = o.expanded.filter(|s| via.is_some() && view.document(s.file) && readings().is_some()) {
             span = report.index().in_body(o).map_or(last, |_| span);
         }
-        // The headline: what follows the first empty line is help.
         let headline = o.key.split("\n\n").next().unwrap_or_default();
-        // `\MessageBreak` starts a line with the package's name in parentheses, which the log needs and a sentence not
         let from = headline.split_once(" Error:").and_then(|(by, _)| {
             let mut words = by.rsplit(' ');
             let name = words.next()?;
@@ -1496,18 +1411,13 @@ fn raised_errors(report: &mut Report) {
             Some(name) => format!("reading {name}: {text}"),
             None => text,
         };
-        // A pgf or TikZ error about a name a library declares (`Unknown arrow tip kind 'Kite'`,
-        // a key `/tikz/x`): the library's load is the fix. No other error: a library cures no
-        // `Environment 'boxed' already defined`.
         let pgf = ["Package pgf", "Package tikz"].iter().any(|p| headline.starts_with(p));
         let named = quoted(&message).filter(|_| pgf).map(|q| q.rsplit('/').next().unwrap_or(q).to_string());
         let library = named.as_deref().and_then(|n| crate::linter::shared::providing_library(analysis, n));
         let causes = causes(report, o, headline, span);
         report.about(causes);
-        // Raised on one of several paths, or where the mode is unknown: a possible
-        // error, reported with less weight, never dropped.
-        // Behind a certain error the run only approximates TeX's recovery: a path it cannot decide is no
-        // evidence there, and the finding is a note.
+        // On only some paths the error is possible, not certain. After a certain error an undecided path is no
+        // evidence, so it is a note.
         if !o.certain {
             let mut before = analysis.facts.occurrences.iter().take(i);
             let (severity, why) = match before.find(|p| p.certain && crate::linter::shared::is_error(analysis, p)) {
@@ -1523,14 +1433,12 @@ fn raised_errors(report: &mut Report) {
                 let begin = crate::linter::shared::document_start(analysis);
                 let edits = library_fix(&report.edits(), &load)
                     .or_else(|| report.edits().insert_before(begin.unwrap_or(span), &load));
-                // a key (`/tikz/initial`) sets its text once it is known, an arrow tip has none
                 let key = quoted(&message).is_some_and(|q| q.contains('/'));
                 let applicability = if key { Applicability::Unsafe } else { Applicability::Safe };
                 let fix = Fix::new(format!("add `{load}`, which declares it"), applicability, edits);
                 report.add_fix(span, "", format!("{message} `{load}` declares it"), fix);
             }
             (None, None) => {
-                // what an undefined command or environment was to read says nothing of its own
                 let mut fixes = match view.lost_at(span) || expl3_name(report, span).is_some() {
                     true => Vec::new(),
                     false => super::repair::repairs(&report.edits(), span, &message),
@@ -1540,7 +1448,6 @@ fn raised_errors(report: &mut Report) {
             }
         }
     }
-    // XeTeX goes on with U+FFFD and says so in the log only
     for d in analysis.facts.diagnostics.iter().filter(|d| d.code == Code::InvalidUtf8 && exact(d)) {
         report.add_as(Severity::Warning, d.span, "", d.message.clone(), None);
     }
@@ -1550,9 +1457,6 @@ fn raised_errors(report: &mut Report) {
     }
 }
 
-/// Where else the document holds what the error `o` is about, on other lines than `at`, where TeX stopped: the text it
-/// quotes or the group it closes, the macro body that ran, the definition of a macro it names, and a package it names
-/// while loading or at the start.
 fn causes(report: &Report, o: &crate::analysis::facts::Occurrence, headline: &str, at: Span) -> Vec<super::Place> {
     let analysis = report.analysis();
     let index = report.index();
@@ -1568,7 +1472,6 @@ fn causes(report: &Report, o: &crate::analysis::facts::Occurrence, headline: &st
     };
     let mut places: Vec<(Span, &str)> = o.written.iter().map(|w| (*w, note(w))).collect();
     places.extend(index.in_body(o).map(|s| (s, "the command stands here")));
-    // `Use of \x doesn't match its definition.`
     let names =
         headline.split_whitespace().filter_map(|w| w.trim_matches(['`', '\'', '.', ':', ',']).strip_prefix('\\'));
     let defined = names.filter_map(|n| analysis.interner.lookup(n)).filter_map(|sym| {
@@ -1576,7 +1479,6 @@ fn causes(report: &Report, o: &crate::analysis::facts::Occurrence, headline: &st
         defs.filter(|d| d.name == sym && d.mac.is_some()).map(|d| d.span).find(|s| index.own(s.file))
     });
     places.extend(defined.map(|s| (s, "it is defined here")));
-    // A quoted name of its own kind (a key, a shape) is stored in a control sequence built around it.
     let around = |name: &str, q: &str| {
         name.rsplit_once(q).is_some_and(|(before, after)| {
             !before.is_empty()
@@ -1605,28 +1507,22 @@ fn causes(report: &Report, o: &crate::analysis::facts::Occurrence, headline: &st
     places.into_iter().map(|(s, note)| report.at(s).noted(note)).collect()
 }
 
-/// The name an error quotes in `'…'`: a pgf key, arrow or shape may be several words.
 fn quoted(message: &str) -> Option<&str> {
     let (_, rest) = message.split_once('\'')?;
     rest.split_once('\'').map(|(q, _)| q).filter(|q| !q.is_empty())
 }
 
-/// [`quoted`] where it is one word.
 fn single_quoted(message: &str) -> Option<&str> {
     quoted(message).filter(|q| !q.contains(' '))
 }
 
-/// An engine error raised on a path the analysis followed exactly.
 fn exact(d: &crate::analysis::facts::Diagnostic) -> bool {
     d.severity == crate::analysis::facts::Severity::Warning
 }
 
-/// Engine errors in library files, shown at the user's call that led there.
 fn caused_library_errors(report: &mut Report) {
     let analysis = report.analysis();
     let view = report.text();
-    // The error, the call it is shown at, its count, and the first error on
-    // an approximated path that the run raised before it, if any.
     type Row<'a> =
         (&'a crate::analysis::facts::Diagnostic, crate::engine::tex::Span, u32, Option<crate::engine::tex::Span>);
     let mut rows: Vec<Row> = Vec::new();
@@ -1646,7 +1542,6 @@ fn caused_library_errors(report: &mut Report) {
         if own || view.document(d.span.file) || !view.document(origin.file) {
             continue;
         }
-        // TeX's message printed for it on that line: `raised-error` reports it once.
         let printed = match d.code.meaning().fault {
             Fault::Tex(text) => text,
             _ => None,
@@ -1668,7 +1563,6 @@ fn caused_library_errors(report: &mut Report) {
         let times = if count > 1 { format!(" ({count} times)") } else { String::new() };
         let at = format!("{}:{}", analysis.short_name(d.span.file), d.span.line);
         let mut message = format!("error in {at}: {}, caused here{times}", d.message);
-        // An error on an approximated path, or after one, may not be TeX's.
         let exact = exact(d);
         match before {
             _ if !exact => message.push_str(" (the analysis approximated on the way: may not be TeX's)"),
@@ -1676,8 +1570,6 @@ fn caused_library_errors(report: &mut Report) {
                 .push_str(&format!(" (may follow from the analysis gap at {}: check that first)", report.place(first))),
             None => {}
         }
-        // An error only an approximated path raised is the analysis's, not
-        // a defect to fix: a precision note.
         match before {
             _ if !exact => report.add_imprecision(origin, d.code.as_str(), message),
             None => report.add_as(Severity::Error, origin, d.code.as_str(), message, None),
@@ -1686,8 +1578,6 @@ fn caused_library_errors(report: &mut Report) {
     }
 }
 
-/// The kernel's own error (latex.ltx `\begin`): `LaTeX Error: Environment
-/// ⟨name⟩ undefined.`
 fn undefined_environments(report: &mut Report) {
     let found = kernel_errors(report, |text| Some(crate::linter::verbatim::undefined_environment(text)?.to_string()));
     if report.analysis.preamble_unknown().is_some() {
@@ -1704,11 +1594,9 @@ fn undefined_environments(report: &mut Report) {
             report.add_doubted(span, &name, message, &cause);
             continue;
         }
-        // An environment is a pair `\X`/`\endX` (latex.ltx `\begin`): a near pair is a typo.
         let near = || {
             let names = scope_names(report.analysis);
             let set: crate::fixed::HashSet<&str> = names.iter().map(String::as_str).collect();
-            // `\renewenvironment{x}` of an unknown `x` defines `x` itself: no suggestion of the same name.
             let envs: Vec<String> =
                 names.iter().filter(|n| **n != name && set.contains(format!("end{n}").as_str())).cloned().collect();
             let other = closest(&name, &envs)?.to_string();
@@ -1723,7 +1611,6 @@ fn undefined_environments(report: &mut Report) {
             report.add_fixes(span, &name, message, loads);
             continue;
         }
-        // A name the file does not hold, like the byte of a pasted no-break space, is no environment to define.
         let unwritten = !name.is_ascii()
             && report.edits().text(span.file).is_some_and(|(_, t)| !t.line(span.line).contains(name.as_str()));
         match near() {
@@ -1734,8 +1621,6 @@ fn undefined_environments(report: &mut Report) {
     }
 }
 
-/// What to say of a file nothing holds, and what to do: a package or class is the installation's
-/// to have, any other file most likely the project's own.
 fn not_found(name: &str, package: bool, distribution: &str) -> (String, String) {
     let ways = if package { "install it" } else { "create it, correct the name" };
     let place = if package { "" } else { "beside the document or " };
@@ -1750,13 +1635,18 @@ fn unresolved_files(report: &mut Report) {
     let empty = report.analysis.distribution.indexed == 0;
     let absent = super::packages::absent(report);
     let analysis = report.analysis();
+    let named = |text: &str| Some(text.strip_prefix("No file ")?.strip_suffix('.')?.trim().to_string());
+    let absent_file = |text: &str| between(text, "LaTeX Error: File `", "' not found").map(str::to_string);
+    let told: crate::fixed::HashSet<String> =
+        crate::linter::shared::messages(analysis, |text| absent_file(text).or_else(|| named(text)))
+            .map(|(.., name)| name)
+            .collect();
     for load in &analysis.facts.loads {
-        let respelled = || {
-            let file = crate::plugins::packages::file_of(&load.name, load.kind);
-            load.status == LoadStatus::NotFound
-                && file.is_some_and(|f| super::packages::respelled(analysis, &f).is_some())
-        };
-        if load.name.is_empty() || crate::plugins::packages::installable_load(analysis, load) || respelled() {
+        let file = crate::plugins::packages::file_of(&load.name, load.kind).unwrap_or_else(|| load.name.clone());
+        let respelled = || load.status == LoadStatus::NotFound && super::packages::respelled(analysis, &file).is_some();
+        // The kernel's own words are reported below.
+        let twice = load.status == LoadStatus::NotFound && told.contains(&file);
+        if twice || load.name.is_empty() || crate::plugins::packages::installable_load(analysis, load) || respelled() {
             continue;
         }
         let message = match load.status {
@@ -1785,19 +1675,14 @@ fn unresolved_files(report: &mut Report) {
         } else {
             Some(not_found(&load.name, load.kind.is_package(), &distribution).1)
         };
-        // `\include` and `\IfFileExists` go on without the file: only a load or a primitive `\input` stops.
         let stops = load.kind.is_package() || load.kind == LoadKind::Input;
         let severity = if load.status == LoadStatus::NotFound && stops { absent } else { report.rule.severity };
         missing_file(report, severity, load.span, &load.name, message, fix);
     }
-    // The kernel's own error when `\IfFileExists` finds nothing (latex.ltx `\@missingfileerror`): `LaTeX Error: File
-    // `⟨name⟩' not found.` Its prompt names a default extension. Graphics has its own error, see `missing-graphic`.
     let missing = kernel_errors(report, |text| {
         text.contains("Default extension").then_some(())?;
-        between(text, "LaTeX Error: File `", "' not found").map(str::to_string)
+        absent_file(text)
     });
-    // Left to `uninstalled-package` and `unknown-package-name` only what they report: a `b.tex`
-    // some package ships, never asked for by them, was said by neither rule.
     let theirs = crate::plugins::packages::unresolved(analysis);
     for (span, name, _) in missing {
         if theirs.iter().any(|m| m.file == name)
@@ -1810,17 +1695,14 @@ fn unresolved_files(report: &mut Report) {
         let (message, hint) = not_found(&name, package, &distribution);
         missing_file(report, absent, span, &name, message, Some(hint));
     }
-    // `\include` and `\verbatiminput` go on without their file and only say so (latex.ltx `\@input@`); what the
-    // build writes itself (`.aux`, `.toc`) is missing in a first run as it should be.
-    let named = |text: &str| Some(text.strip_prefix("No file ")?.strip_suffix('.')?.trim().to_string());
-    // a tool makes `x.bbl` or `x.ind` of the `x.aux` or `x.idx` the run writes
+    // `\include` and `\verbatiminput` only say "No file" (latex.ltx `\@input@`). Files the build writes (`.aux`,
+    // `.toc`) are rightly missing in a first run.
     let stem = |file: &str| file.rsplit_once('.').map(|(stem, _)| stem.to_string());
     let built = |name: &String| {
         let made = |file: &str| file == name || !name.ends_with(".tex") && stem(file) == stem(name);
         analysis.written.iter().any(|(file, _)| made(file))
     };
     let skipped = kernel_errors(report, |text| named(text).filter(|name| !built(name)));
-    // the name is the document's where its call spells it, also around a macro's `#1`; a package asks for others
     let spelled: crate::fixed::HashSet<(Span, String)> = (analysis.facts.occurrences.iter())
         .filter(|o| o.kind == OccKind::Message)
         .filter_map(|o| Some((o, named(&o.key)?)))
@@ -1850,9 +1732,6 @@ fn unresolved_files(report: &mut Report) {
     }
 }
 
-/// An `unresolved-file` finding. When it is an error at a package load (no installed name is
-/// near it), deleting the load is offered too: LaTeX then goes on, and what the package would
-/// have defined is reported where it is used.
 fn missing_file(
     report: &mut Report,
     severity: Severity,
@@ -1862,11 +1741,9 @@ fn missing_file(
     hint: Option<String>,
 ) {
     let analysis = report.analysis;
-    // a file library code asks for is missing where the document asked for that code
     let fact = span;
     let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), span);
     let message = via.map_or_else(|| message.clone(), |via| format!("reading {via}: {message}"));
-    // the request stands at `span` even where the run recorded no load: `\usepackage`, not `\input`
     let package = name.is_package_file() || !name.contains('.');
     let edits = report.edits();
     let loads = |(_, _, scan, cs): (_, _, crate::linter::fix::Scan, _)| {
@@ -1905,9 +1782,6 @@ fn option_clash(report: &mut Report) {
     }
 }
 
-/// The kernel's `\@notdefinable`: `Command \⟨name⟩ already defined`.
-/// Definitions made under a document call of a `\new…` command that
-/// replace a meaning the name had, of names the document spells.
 fn new_redefines(report: &mut Report) {
     let analysis = report.analysis();
     let index = report.index();
@@ -1922,7 +1796,6 @@ fn new_redefines(report: &mut Report) {
     let mut seen = std::collections::BTreeSet::new();
     let made: Vec<&crate::analysis::facts::Definition> =
         analysis.facts.defs.iter().filter(|d| d.redefines && d.spelled && d.certain).collect();
-    // The definitions of each name made again: one pass over all, not one per made one.
     let mut of_name: crate::fixed::HashMap<crate::engine::tex::Sym, Vec<&crate::analysis::facts::Definition>> =
         made.iter().map(|d| (d.name, Vec::new())).collect();
     for d in &analysis.facts.defs {
@@ -1931,9 +1804,7 @@ fn new_redefines(report: &mut Report) {
         }
     }
     let same_name = |def: &crate::analysis::facts::Definition| of_name[&def.name].iter().copied();
-    // A declaration run again (captured into a cache, then run live, both
-    // recorded at the same vertex when the replay stands for the live run)
-    // meets only its own earlier definition: no other meaning is lost.
+    // A replayed and re-run declaration meets only its own earlier definition: nothing is lost.
     let rerun = |def: &crate::analysis::facts::Definition| {
         same_name(def).any(|d| d.node <= def.node && d.span == def.span && !std::ptr::eq(d, def))
     };
@@ -1942,8 +1813,6 @@ fn new_redefines(report: &mut Report) {
             continue;
         };
         let command = analysis.interner.name(call);
-        // Made inside that call: a plain `\\def` after it is the document's, and
-        // while a class loads every definition runs inside some macro.
         let inside = def.via.map(|v| analysis.interner.name(v)).is_some_and(|v| v == command || v == "e@alloc");
         // A register or switch declared again as one of its kind loses nothing but a register or a
         // truth value: by the same command, or as what the run tags alike (`\newif` on iftex's `\ifpdf`).
@@ -1961,7 +1830,6 @@ fn new_redefines(report: &mut Report) {
 fn already_defined(report: &mut Report) {
     let refused = kernel_errors(report, |text| command_said(text, " already defined"));
     let analysis = report.analysis();
-    // A name built from unknown text says nothing about the document.
     let kernel = refused.into_iter().filter(|(_, name, _)| !name.contains('\u{2}'));
     let kernel = kernel.map(|(span, name, doubt)| (span, name.clone(), format!("{name} is already defined"), doubt));
     let diagnosed = (analysis.facts.diagnostics.iter().filter(|d| d.code == Code::AlreadyDefined)).map(|d| {
@@ -1979,22 +1847,16 @@ fn already_defined(report: &mut Report) {
     }
 }
 
-/// What a refused `\newcommand{name}` at `span` meets: the definition it ran
-/// into, named by its package or place, and the fix that fits it. The same
-/// definition again needs no `\renew…` (`\providecommand` keeps it); one a
-/// package made is that package's, and overriding it changes the package too.
 fn refusal(report: &Report, span: Span, name: &str, message: String) -> (String, Fix) {
     let analysis = report.analysis();
     let sym = analysis.interner.lookup(name.trim_start_matches('\\'));
     let before = sym.and_then(|sym| {
         (analysis.facts.defs.iter())
             .filter(|d| d.name == sym && d.mac.is_some())
-            // Not what the refused call itself defines where the run could not tell whether TeX stops at it.
             .filter(|d| (d.span.file, d.span.line) != (span.file, span.line) || d.span.col < span.col)
             .max_by_key(|d| d.node)
     });
     let Some(before) = before else {
-        // refused for the name itself (`\end…`, ltdefns.dtx `\@ifdefinable`): there is nothing to renew
         if sym.is_none_or(|s| matches!(analysis.env.meaning(s), crate::engine::tex::Meaning::Undefined)) {
             return (
                 message,
@@ -2024,7 +1886,6 @@ fn refusal(report: &Report, span: Span, name: &str, message: String) -> (String,
         );
     }
     let (command, edits) = renamed(report, span, "new", "renew");
-    // The fix is the one action; the other way out (another name) and its cost go in the message.
     let message = match &owner {
         Some(package) => {
             format!("{message}. Pick another name, or renew it, which changes it where {package} uses it too")
@@ -2034,7 +1895,6 @@ fn refusal(report: &Report, span: Span, name: &str, message: String) -> (String,
     (message, Fix::new(format!("use `{command}{{{name}}}`"), Applicability::Unsafe, edits))
 }
 
-/// The arity and body text a `\newcommand{name}[n][default]{body}` at `span` gives.
 fn new_definition(report: &Report, span: Span) -> Option<(usize, String)> {
     let (_, text) = report.edits().text(span.file)?;
     let mut scan = crate::linter::fix::Scan::at(
@@ -2053,8 +1913,6 @@ fn new_definition(report: &Report, span: Span) -> Option<(usize, String)> {
     Some((arity, text.slice(body.inner_start, body.inner_end)?.to_string()))
 }
 
-/// The defining command at `span` with its `from` prefix turned into `to`: `\newcommand` where it has no such
-/// counterpart, and the edit where it has one.
 fn renamed(report: &Report, span: Span, from: &str, to: &str) -> (String, Option<Vec<crate::linter::fix::Edit>>) {
     let edits = report.edits();
     let edits = edits.command_name(span).and_then(|name| {
@@ -2065,7 +1923,6 @@ fn renamed(report: &Report, span: Span, from: &str, to: &str) -> (String, Option
     (command.unwrap_or_else(|| format!("\\{to}command")), edits)
 }
 
-/// The command an error names before `says`: `Command \x undefined` (ltdefns), `Command '\x' undefined` (ltcmd).
 fn command_said(text: &str, says: &str) -> Option<String> {
     text.match_indices("Command ").find_map(|(at, open)| {
         let name = &text[at + open.len()..];
@@ -2075,8 +1932,6 @@ fn command_said(text: &str, says: &str) -> Option<String> {
     })
 }
 
-/// The kernel's `\renew@command` of an unknown name: `Command \⟨name⟩
-/// undefined`.  It defines the name all the same (ltdefns).
 fn not_defined(report: &mut Report) {
     let missing = kernel_errors(report, |text| command_said(text, " undefined"));
     for (span, name, doubt) in missing {
@@ -2085,7 +1940,6 @@ fn not_defined(report: &mut Report) {
             continue;
         }
         let (command, edits) = renamed(report, span, "renew", "new");
-        // `\renewcommand` defines the name all the same, `\RenewDocumentCommand` does not: there the page changes
         let sym = report.analysis.interner.lookup(name.trim_start_matches('\\'));
         let made = report
             .analysis
@@ -2103,8 +1957,6 @@ fn not_defined(report: &mut Report) {
     }
 }
 
-/// The command that raised the message `o` about `name`: in a hook's code where the document wrote it, and before the
-/// name where the error stands at the name on a line of its own.
 fn erring_command(report: &Report, o: &Occurrence, name: &str) -> Span {
     let at = report.index().stored(o).unwrap_or(o.span);
     let command = o.site.or(o.call).map(|c| c.1).filter(|c| c.file == at.file && c.before(at.line, at.col));
@@ -2112,8 +1964,6 @@ fn erring_command(report: &Report, o: &Occurrence, name: &str) -> Span {
     command.filter(|_| names).unwrap_or(at)
 }
 
-/// The messages that match `parse`, once per place.
-/// With each, the place the run could not follow before it, if any.
 pub(super) fn kernel_errors(
     report: &Report,
     parse: impl Fn(&str) -> Option<String>,
@@ -2141,11 +1991,9 @@ fn undefined_reference(report: &mut Report) {
         })
         .collect();
     let keys: Vec<String> = known.keys().map(|k| k.to_string()).collect();
-    // One finding per site, naming each key it misses (`\\cref{a,b}`).
     let mut sites: Vec<(Span, Option<String>, Vec<String>)> = Vec::new();
     let mut at: crate::fixed::HashMap<Span, usize> = Default::default();
     for (span, via, key) in missing {
-        // `\\vref[see]{x}`: a command with no optional argument reads the `[` as its label
         if key == "[" {
             let message = "the label read here is `[`: the command takes no optional argument".to_string();
             report.add(span, &key, message, Some("drop the `[…]` before the label".to_string()));
@@ -2173,7 +2021,6 @@ fn undefined_reference(report: &mut Report) {
             report.add(span, &keys_here[0], message, hint);
             continue;
         };
-        // What the run defines, not what the text types: amsmath drops a `\\label` in `align*`.
         let message = format!("the run defines no label `{key}`{}{}", blank_in(key), via.unwrap_or_default());
         let fix = respell_fix(report, span, key, &keys);
         match fix {
@@ -2184,13 +2031,10 @@ fn undefined_reference(report: &mut Report) {
     reference_past_one_arm(report);
 }
 
-/// Why a key that looks declared is not: LaTeX keeps the blank after a key (before it, `\cite` alone drops one).
 pub(crate) fn blank_in(key: &str) -> &'static str {
     if key.trim() == key { "" } else { " (the blank is part of the key)" }
 }
 
-/// The key a typo misspells, among the `known` ones, written at the call at `span`:
-/// a reference or citation then points at an existing target, which may not be the meant one.
 pub(crate) fn respell_fix(report: &Report, span: Span, key: &str, known: &[String]) -> Option<Fix> {
     let blank = known.iter().map(String::as_str).find(|k| k.trim() == key.trim());
     let near = blank.or_else(|| closest(key, known)).filter(|near| *near != key)?;
@@ -2198,8 +2042,6 @@ pub(crate) fn respell_fix(report: &Report, span: Span, key: &str, known: &[Strin
     Some(Fix::new(format!("did you mean `{near}`?"), Applicability::Unsafe, Some(edits)))
 }
 
-/// A reference outside a conditional of the document that the run could not decide, with every label of its key inside
-/// one arm of it. A run that takes the other arm prints `??`.
 fn reference_past_one_arm(report: &mut Report) {
     let analysis = report.analysis();
     let occurrences = &analysis.facts.occurrences;
@@ -2234,14 +2076,10 @@ fn duplicate_label(report: &mut Report) {
     let mut repeats: Vec<(Span, String, Span)> = Vec::new();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label) {
         let earlier = before.entry(o.key.as_str()).or_default();
-        // two arms of one conditional are in no run together
         let f = earlier.iter().find(|f| ControlDep::meet(arms(analysis, f), arms(analysis, o))).copied();
         earlier.push(o);
-        // `\newlabel` warns about a name it defined before (ltxref.dtx
-        // `\@newl@bel`), as zref's does; other `.aux` names do not.
         let Some(f) = f.filter(|_| crate::linter::shared::referable(o)) else { continue };
         let at = report.site(f).0;
-        // one `\label` written again by another call (a saved box used twice) stands at that call
         let span = match report.site(o).0 {
             span if span == at && o.expanded != f.expanded => o.expanded.unwrap_or(span),
             span => span,
@@ -2250,8 +2088,6 @@ fn duplicate_label(report: &mut Report) {
             repeats.push((span, o.key.clone(), at));
         }
     }
-    // One finding per site: a call that writes several labels (a macro's
-    // `\label{nb:#1}` and `\label{cell:#1-a}`) names each repeated one.
     let mut sites: Vec<(Span, Vec<(String, Span)>)> = Vec::new();
     for (span, key, at) in repeats {
         match sites.iter_mut().find(|s| s.0 == span) {
@@ -2264,8 +2100,6 @@ fn duplicate_label(report: &mut Report) {
         let each: Vec<String> =
             labels.iter().map(|(key, at)| format!("`{key}` is already defined at {}", report.place(*at))).collect();
         let message = format!("label {}", each.join(", and "));
-        // This label renamed to a free name: references that resolved to it,
-        // the later one, now resolve to the first, so a reader checks them.
         let renamed = match labels.as_slice() {
             [(key, at)] => {
                 (2..).map(|n| format!("{key}-{n}")).find(|k| !first.contains_key(k.as_str())).and_then(|fresh| {
@@ -2285,7 +2119,6 @@ fn duplicate_label(report: &mut Report) {
 }
 
 fn catcode_escapes_group(report: &mut Report) {
-    // the table a document starts with is the kernel's: a kernel satex does not read (ConTeXt) says none
     if report.analysis.plugins.kernel.source().is_none() {
         return;
     }
@@ -2306,11 +2139,9 @@ fn catcode_escapes_group(report: &mut Report) {
             typed.contains(&o.expanded.unwrap_or(o.span)) && o.detail.as_ref().is_some_and(|d| *d == code.to_string())
         });
         let Some(at) = slip.map(|o| o.span) else { continue };
-        // A character the document never writes after it changes nothing there.
         if !written_after(report, character, at) {
             continue;
         }
-        // What a stopped run did not read may restore it.
         report.add_at_end(
             "restored",
             at,
@@ -2321,7 +2152,6 @@ fn catcode_escapes_group(report: &mut Report) {
     }
 }
 
-/// `character` as a reader can see it: a blank or control character by name.
 fn character_name(c: char) -> String {
     match c {
         ' ' => "the space character".to_string(),
@@ -2332,7 +2162,6 @@ fn character_name(c: char) -> String {
     }
 }
 
-/// Whether the document's text holds `character` after `at`: later in that file, or in another one.
 fn written_after(report: &Report, character: char, at: Span) -> bool {
     let files = report.analysis.files.iter().enumerate();
     files.filter(|(id, _)| crate::engine::tex::FileId::try_from(*id).is_ok_and(|id| report.index().own(id))).any(
@@ -2348,7 +2177,6 @@ fn written_after(report: &Report, character: char, at: Span) -> bool {
 }
 
 fn expl_syntax_left_on(report: &mut Report) {
-    // What `\ExplSyntaxOn` leaves, all of it: `_` and `:` letters, spaces ignored. A document may set one alone.
     use crate::engine::tex::Catcode::{Ignored, Letter};
     let cats = &report.analysis.catcodes;
     let on = cats.get('_') == Letter && cats.get(':') == Letter && cats.get(' ') == Ignored;
@@ -2356,7 +2184,6 @@ fn expl_syntax_left_on(report: &mut Report) {
         return;
     }
     let analysis = report.analysis();
-    // The call that made `_` a letter last. One that reads a file finds and leaves it as it was, if another did so.
     let letter = (Letter as u8).to_string();
     let made = analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Catcode && o.key == "_");
     let made: Vec<Span> = made.filter(|o| o.detail.as_deref() == Some(&letter)).map(|o| o.span).collect();
@@ -2374,15 +2201,10 @@ fn expl_syntax_left_on(report: &mut Report) {
     );
 }
 
-/// graphics.sty's `\Ginclude@graphics` raises `File `⟨name⟩' not found`
-/// when no extension in `\Gin@extensions` names a file on `\Ginput@path`.
-/// The lint reports what the real code said, once per call.
 fn missing_graphic(report: &mut Report) {
     let mut seen = crate::fixed::HashSet::default();
     let file = |text: &str| super::shared::missing_file(text).map(str::to_string);
     let missing: Vec<(Span, String)> = super::shared::messages(report.analysis, file)
-        // `\@missingfileerror`'s prompt is a file `\input` could not find,
-        // which `unresolved-file` reports.
         .filter(|(_, o, _)| !o.key.contains("Default extension"))
         .map(|(_, o, name)| (o.span, name))
         .filter(|found| seen.insert(found.clone()))
@@ -2411,8 +2233,6 @@ fn missing_graphic(report: &mut Report) {
     }
 }
 
-/// The project folder, relative to the main file's, that holds `name` in a format graphics tries
-/// (`\Gin@extensions`): what `\graphicspath` would need to find it.
 fn graphics_dir(report: &Report, name: &str) -> Option<String> {
     let analysis = report.analysis;
     let tried = crate::linter::shared::macro_text(analysis, "Gin@extensions").unwrap_or_default();
@@ -2433,8 +2253,7 @@ fn graphics_dir(report: &Report, name: &str) -> Option<String> {
     })
 }
 
-/// The programs a restricted build runs (`shell_escape_commands` in texmf.cnf), as the kpathsea program `locator`
-/// states them. `None` when nothing can be asked, which differs from an empty list.
+/// `None` (nothing to ask) differs from an empty list.
 pub(super) fn restricted_commands(locator: &Path) -> Option<&'static [String]> {
     static ASKED: std::sync::Mutex<Vec<(PathBuf, &'static [String])>> = std::sync::Mutex::new(Vec::new());
     let mut asked = crate::util::lock(&ASKED);
@@ -2457,7 +2276,6 @@ fn shell_escape_commands(locator: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// How the document hands a command to the shell, read off the occurrence.
 fn channel(detail: Option<&str>) -> String {
     match detail {
         Some("|") => "a pipe (`|`)".into(),
@@ -2480,7 +2298,6 @@ fn shell_escape(report: &mut Report) {
         let (how, via) = (channel(occurrence.detail.as_deref()), via.unwrap_or_default());
         let runs = format!("`{program}` runs through {how}{via}");
         let check = || Some(format!("check what `{}` does before you allow it", shortened(&occurrence.key)));
-        // the allowed list is kpsewhich's: only asked once a finding turns on the answer
         let allowed = |program| super::build::restricted(analysis).map(|allowed| allowed.contains(program));
         let (severity, message, help) = match mode {
             ShellEscape::None => {
@@ -2493,8 +2310,6 @@ fn shell_escape(report: &mut Report) {
                     check(),
                 ),
                 Some(true) => (Severity::Info, runs, None),
-                // Nothing to read texmf.cnf with, so the allowed list is
-                // unknown: say so rather than call the program disallowed.
                 None => (
                     Severity::Warning,
                     format!("{runs}, and satex found no kpathsea program to read shell_escape_commands from"),
@@ -2510,7 +2325,6 @@ fn shell_escape(report: &mut Report) {
     }
 }
 
-/// A command as a message shows it: its start.
 pub(super) fn shortened(command: &str) -> String {
     const SHOWN: usize = 60;
     match command.char_indices().nth(SHOWN) {
@@ -2519,8 +2333,6 @@ pub(super) fn shortened(command: &str) -> String {
     }
 }
 
-/// The `\begin{name}` or `\end{name}` (`command`) whose name the message `o` quotes, in the text of the call it was
-/// raised at: a command that takes its body whole (a frame) runs the `\end` from its own code.
 fn named_at(report: &Report, o: &crate::analysis::facts::Occurrence, command: &str, name: &str) -> Option<Span> {
     let call = o.call.map_or(o.span, |c| c.1);
     let head: Vec<char> = format!("\\{command}{{").chars().collect();
@@ -2533,7 +2345,6 @@ fn named_at(report: &Report, o: &crate::analysis::facts::Occurrence, command: &s
     })
 }
 
-/// Whether the text at `at` is `\begin{name}` or `\end{name}` (`command`).
 fn spells(report: &Report, at: Span, command: &str, name: &str) -> bool {
     let whole: Vec<char> = format!("\\{command}{{{name}}}").chars().collect();
     let line = report.edits().text(at.file).map(|(_, text)| text.columns(at.line));
@@ -2541,9 +2352,7 @@ fn spells(report: &Report, at: Span, command: &str, name: &str) -> bool {
     from.zip(line).is_some_and(|(from, line)| line.get(from..from + whole.len()) == Some(&whole[..]))
 }
 
-/// Whether TeX still reads `outer` while it reads `file`: the same one, or one that led to it.
 fn reading(analysis: &crate::analysis::machine::Analysis, mut file: FileId, outer: FileId) -> bool {
-    // a chain with no cycle passes each load at most once
     for _ in 0..=analysis.facts.loads.len() {
         if file == outer {
             return true;
@@ -2554,16 +2363,12 @@ fn reading(analysis: &crate::analysis::machine::Analysis, mut file: FileId, oute
     false
 }
 
-/// `\begin{a}` closed by `\end{b}`: chktex warnings 9 (mismatch), 10 (solo close), 15 (solo open), for environments.
-/// Occurrences are matched in source order with a stack, as chktex does for brackets. latex.ltx's `\@checkend` raises
-/// `\begin{x} on input line n ended by \end{y}`. The rule reports the errors the run raised.
 fn environment_mismatch(report: &mut Report) {
     let facts = &report.analysis.facts;
     let mismatches: Vec<(Span, String, String, String, bool, usize)> =
         crate::linter::shared::messages(report.analysis, ended_by)
             .map(|(i, o, (open, found))| (o.span, open, found, o.key.clone(), o.certain, i))
             .collect();
-    // Every other error the run raised, where the document led to it, with its place in run order: the occurrences before it.
     let engine = |code: Code| matches!(code.meaning().fault, Fault::Tex(_));
     let raised = |o: &crate::analysis::facts::Occurrence| {
         crate::linter::shared::is_error(report.analysis, o) && !o.key.contains(" ended by ")
@@ -2572,20 +2377,16 @@ fn environment_mismatch(report: &mut Report) {
         .filter_map(|d| Some((d.after, d.origin?)))
         .chain(facts.occurrences.iter().enumerate().filter(|(_, o)| raised(o)).map(|(at, o)| (at, o.span)))
         .collect();
-    // An error inside the environment before its `\end` may have ended it early (TeX's recovery, or over-approximated input), so the mismatch may be its consequence.
     let begin = |open: &str, end: Span| {
         let begins = facts.occurrences.iter().filter(|o| o.kind == OccKind::BeginEnvironment && o.key == open);
         begins.filter(|o| o.span.file == end.file && o.span < end).map(|o| o.span).max()
     };
-    // One raised after it is none, wherever it stands: a body taken whole raises its errors at its `\begin`.
+    // An error raised after the `\end` is no consequence, except in a body taken whole, which errs at its `\begin`.
     let cascade = |open: &str, end: Span, i: usize| {
         let begin = begin(open, end)?;
         errors.iter().filter(|(at, e)| *at <= i && begin < *e && *e < end).map(|(_, e)| *e).min()
     };
-    // The command of the document's text an occurrence came from, also inside a body a command takes whole (a frame).
     let place = |o: &crate::analysis::facts::Occurrence| o.site.map_or(o.span, |s| s.1);
-    // The environments open where occurrence `i` stands, outermost first, each by its own `\begin`'s occurrence, and
-    // what each `\end` before it closed. In the run's order, for a file read before the `\end` may have begun one.
     let opened = |i: usize| {
         let (mut open, mut closed): (Vec<usize>, Vec<(usize, usize)>) = Default::default();
         for (at, o) in facts.occurrences.iter().enumerate().take(i) {
@@ -2600,7 +2401,6 @@ fn environment_mismatch(report: &mut Report) {
         }
         (open, closed)
     };
-    // Whether each of the `open` environments `name` has an `\end` of its own that ran behind the `\end` at `end`.
     let ended_later = |report: &Report, name: &str, open: usize, end: Span| {
         let uses = &facts.expansions;
         let Some(here) = uses.iter().position(|e| e.span == end) else { return false };
@@ -2611,7 +2411,6 @@ fn environment_mismatch(report: &mut Report) {
         };
         ran("end") >= ran("begin") + open
     };
-    // An environment that takes its body whole (`align`) raises the error at its own `\begin`.
     let whole = |open: &str, at: Span| {
         facts.occurrences.iter().any(|o| o.kind == OccKind::BeginEnvironment && o.key == open && o.span == at)
     };
@@ -2621,7 +2420,6 @@ fn environment_mismatch(report: &mut Report) {
         let begin = named_at(report, &facts.occurrences[i], "begin", &open).or_else(|| begin(&open, span));
         let begin = begin.filter(|b| (b.file, b.line) != (span.file, span.line));
         report.about(begin.map(|b| report.at(b).noted("begun here")).into_iter().collect());
-        // Over-approximated: reported as a consequence to check, never as a certain fault.
         let cause = cascade(&open, span, i)
             .map(|at| Unsure::After(Rest::Gap, format!("the error at {}", report.place(at))))
             .or_else(|| crate::linter::shared::doubt(report.analysis(), i));
@@ -2645,7 +2443,6 @@ fn environment_mismatch(report: &mut Report) {
         let of = |at: usize| &facts.occurrences[at];
         let innermost = |name: &str| stack.iter().copied().rfind(|b| of(*b).key == name && of(*b).span != of(i).span);
         let (began, around) = (innermost(&open), innermost(&found));
-        // the document's own `\end` is no stray one: without it TeX finds no end
         let last = found == "document";
         let stray = || {
             let edits = report.edits().delete_command(end, &found);
@@ -2657,9 +2454,7 @@ fn environment_mismatch(report: &mut Report) {
             report.add_fix(span, &found, message, fix);
             continue;
         }
-        // What the document wrote for `open`: the outermost environment the same `\begin` opened (a column's minipage).
         let same = |b: usize| began.is_some_and(|began| place(of(b)) == place(of(began)));
-        // Both of one `\begin`: its own code ends them, out of order behind an earlier error. No text to mend.
         if around.is_some_and(same) {
             report.add(span, &found, message, None);
             continue;
@@ -2676,11 +2471,9 @@ fn environment_mismatch(report: &mut Report) {
             }
             continue;
         }
-        // `\end{found}` of an environment still open around `open` (always so for
-        // `document`): `open` lacks its end, so the fix closes it first; renaming
-        // would leave `found` unclosed.
+        // `found` is still open around `open` (always so for `document`), so close `open` first. Renaming would
+        // leave `found` unclosed.
         let closing = format!("\\end{{{open}}}");
-        // The `\end{Y}` written for the `\begin{Y}` that `open`'s own code made: it stands where `open`'s belongs.
         let taken = closed.iter().find(|(b, e)| {
             began.is_some_and(|began| *b > began) && same(*b) && spells(report, place(of(*e)), "end", &of(*e).key)
         });
@@ -2693,7 +2486,6 @@ fn environment_mismatch(report: &mut Report) {
         }
         let (title, edits) = match around.is_some() || last {
             true => match began.map(|b| of(b).span).filter(|b| !reading(report.analysis, span.file, b.file)) {
-                // begun in a file read to its end since: closed there, not in the one that read it
                 Some(b) => (
                     format!("close `\\begin{{{open}}}` at the end of {}", report.analysis.short_name(b.file)),
                     (report.edits().text(b.file))
@@ -2715,14 +2507,10 @@ fn environment_mismatch(report: &mut Report) {
     }
 }
 
-/// What the packages themselves say when an entry is missing: glossaries'
-/// `Glossary entry `⟨label⟩' has not been defined`, acro's `You've requested
-/// acronym `⟨label⟩'` and acronym's `Acronym ⟨label⟩ is not defined`.
 fn undefined_glossary_entry(report: &mut Report) {
     report.absent("declared");
     let analysis = report.analysis;
     let mut seen = crate::fixed::HashSet::default();
-    // glossaries' words and glossaries-extra's, then acronym's: what stands before the key and after it
     let forms =
         [("Glossary entry `", "' has not been defined"), ("requested acronym `", "'"), ("Acronym ", " is not defined")];
     for (before, after) in forms {
@@ -2743,8 +2531,7 @@ fn undefined_glossary_entry(report: &mut Report) {
     }
 }
 
-/// An expl3 function's name against what its definition tells it takes. No trial call: each copies the whole run, and
-/// a document's packages define hundreds. One whose text does not tell is not judged.
+/// No trial calls: each copies the whole run and packages define hundreds of functions.
 fn expl3_signature_mismatch(report: &mut Report) {
     let analysis = report.analysis();
     let mut seen = vec![false; analysis.facts.defs.iter().map(|d| d.name.0 as usize + 1).max().unwrap_or(0)];
@@ -2761,23 +2548,18 @@ fn expl3_signature_mismatch(report: &mut Report) {
         if !def.spelled || !analysis.project_file(def.span.file) {
             continue;
         }
-        // Only the meaning in force is what a call runs.
         let current = analysis.env.meaning(def.name);
         if !current.as_macro().is_some_and(|m| m.same_as(mac)) {
             continue;
         }
-        // interface3, "Conditionals": the branches may be left to the selector the test ends in
-        // (`\@firstoftwo`), which takes them after the function is done.
         let branches = name.chars().rev().take_while(|c| matches!(c, 'T' | 'F')).count();
         let least = (declared as usize).saturating_sub(branches);
         let Some(takes) = crate::analysis::probe::told(analysis, def.name).map(usize::from) else { continue };
-        // As many parameters as the name says, and a last call that reads on: the usual way to hand the rest over.
         if (least..=declared as usize).contains(&takes) || takes > declared as usize && mac.arity() == declared {
             continue;
         }
         let takes = plural(takes, "argument");
         let name = analysis.interner.cs(def.name);
-        // a primitive's definition stands at the definer (`\cs_set_nopar:Npn`): the name follows on its line
         let line = report.edits().text(def.span.file).map(|(_, text)| text.line(def.span.line).to_string());
         let named = line.as_deref().and_then(|line| {
             let from = crate::engine::source::byte_of_col(line, def.span.col);
@@ -2791,7 +2573,6 @@ fn expl3_signature_mismatch(report: &mut Report) {
     }
 }
 
-/// Each command the analyzed package or class defines, called on unknown arguments.
 fn package_call_error(report: &mut Report) {
     use crate::project::config::Profile;
     let analysis = report.analysis;
@@ -2810,7 +2591,6 @@ fn package_call_error(report: &mut Report) {
         let last = analysis.facts.defs.iter().rev().find(|d| d.name == sym).and_then(|d| d.mac.as_ref());
         analysis.env.meaning(sym).as_macro().zip(last).is_some_and(|(m, d)| m.same_as(d))
     };
-    // the definition the run ended with is the one a document calls
     let defs: Vec<(Sym, Span)> = defs.into_iter().filter(ended).collect();
     for (sym, error) in crate::analysis::probe::call_faults(analysis, &defs) {
         let Some(&(_, span)) = defs.iter().find(|d| d.0 == sym) else { continue };
@@ -2820,7 +2600,6 @@ fn package_call_error(report: &mut Report) {
     }
 }
 
-/// The fix that loads `load` (`\\usetikzlibrary{calc}`): [`super::fix::Edits::load`]. None where the run met no preamble.
 fn library_fix(edits: &super::fix::Edits, load: &str) -> Option<Vec<super::fix::Edit>> {
     let (cmd, lib) = crate::linter::shared::load_parts(load)?;
     edits.load(cmd, &[lib], "")

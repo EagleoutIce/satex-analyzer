@@ -6,15 +6,19 @@
 //! side                  the site keeps it in the sidebar beside the page
 //! alt TEXT              what a reader who sees no picture is told
 //! zone X Y W H TITLE    a frame around boxes
+//! say ID TEXT           the note the site shows on hovering the box
 //! box ID KIND X Y W H #ANCHOR TITLE | SUB | SUB    KIND is data, work, or chip for a small one; `-` for no anchor
 //! arrow X Y X Y [| LABEL [| DX DY]]   the label beside its middle, or that far from it
 //! ```
+use std::collections::BTreeMap;
 use std::fmt::Write as _;
 
 use crate::esc_attr as esc;
 
 pub fn svg(template: &str) -> Result<String, String> {
     let (mut size, mut alt, mut body, mut side) = (None, String::new(), String::new(), "");
+    let mut notes: BTreeMap<&str, &str> =
+        template.lines().filter_map(|l| l.strip_prefix("say ")?.split_once(' ')).collect();
     for line in template.lines().filter(|l| !l.trim().is_empty()) {
         let bad = || format!("map: bad line `{line}`");
         let words: Vec<&str> = line.split(' ').collect();
@@ -23,6 +27,7 @@ pub fn svg(template: &str) -> Result<String, String> {
             "size" => size = Some((num(1)?, num(2)?)),
             "alt" => alt = words[1..].join(" "),
             "side" => side = " data-side=\"\"",
+            "say" => {}
             "zone" => {
                 let (x, y, title) = (num(1)?, num(2)?, esc(&words[5..].join(" ")));
                 let _ = write!(
@@ -39,8 +44,9 @@ pub fn svg(template: &str) -> Result<String, String> {
                 let text = words.get(8..).ok_or_else(bad)?.join(" ");
                 let rows: Vec<&str> = text.split(" | ").collect();
                 let first = y + h / 2.0 - (rows.len() as f32 - 1.0) * 7.5 + 4.5;
+                let note = notes.remove(words[1]).map(|n| format!(" data-tip=\"{}\"", esc(n))).unwrap_or_default();
                 let mut drawn = format!(
-                    "<g class=\"mp-box mp-{}\"><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"{}\"/>",
+                    "<g class=\"mp-box mp-{}\"{note}><rect x=\"{x}\" y=\"{y}\" width=\"{w}\" height=\"{h}\" rx=\"{}\"/>",
                     words[2],
                     if words[2] == "data" { 4.0 } else { h / 2.0 }
                 );
@@ -87,6 +93,9 @@ pub fn svg(template: &str) -> Result<String, String> {
         }
         body.push('\n');
     }
+    if let Some(id) = notes.keys().next() {
+        return Err(format!("map: a note on `{id}`, which is no box"));
+    }
     let (w, h) = size.ok_or("map: no size")?;
     Ok(format!(
         "<svg class=\"map\"{side} width=\"{w}\" height=\"{h}\" style=\"--w:{w}\" viewBox=\"0 0 {w} {h}\" xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"{}\">\n<style>\n\
@@ -128,5 +137,8 @@ mod tests {
         assert_eq!(distinct.len(), to.len(), "two parts of the record or the state lead to one place");
         assert!(super::svg(&spec).expect("a picture").contains("<a href=\"#groups\">"));
         assert!(super::svg("zone 1 2 3 4 a\n").is_err(), "a picture needs its size");
+        let noted = "size 9 9\nsay a Reads \"x\"\nbox a data 1 2 3 4 - A\n";
+        assert!(super::svg(noted).expect("a picture").contains("data-tip=\"Reads &quot;x&quot;\""));
+        assert!(super::svg("size 9 9\nsay b no box\n").is_err(), "a note stands on a box");
     }
 }

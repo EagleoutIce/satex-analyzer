@@ -1,6 +1,6 @@
 [package]
 name = "satex-reports"
-description = "What is read from an analysis: queries, and what a lint rule and its fix are"
+description = "Reads an analysis: queries, and what a lint rule and its fix are"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -196,7 +196,6 @@ Fix by keeping only the arm the inner test selects.",
     },
 ];
 
-/// The PNGs the engine recodes, each once, at its first inclusion.
 fn transparent_image(report: &mut Report) {
     let analysis = report.analysis();
     let least = analysis.settings.lints.build_cost.pixels;
@@ -219,8 +218,7 @@ fn transparent_image(report: &mut Report) {
     }
 }
 
-/// The tests of a `\newif` switch inside an arm testing the same switch. Quiet where anything
-/// between the two may set it: an assignment, or a call reaching a macro that names it.
+/// Quiet where anything in between may set the switch.
 fn repeated_test(report: &mut Report) {
     use crate::analysis::facts::Conditional;
     use crate::engine::builtins::{Cond, Primitive};
@@ -278,14 +276,12 @@ fn repeated_test(report: &mut Report) {
 fn duplicate_package(report: &mut Report) {
     let analysis = report.analysis();
     for (load, options, at, first_load) in report.index().reloads() {
-        // one the class or a package made first is `redundant-package-load`'s
         if load.options.iter().any(|o| !options.contains(o))
             || super::packages::loaded_before(load, options, first_load).is_some()
         {
             continue;
         }
         let edits = report.edits().delete_load(load);
-        // The first load may be a package's own request (`tikz` loads `pgf`).
         let by =
             first_load.and_then(|l| l.by).map(|by| format!(" by {}", analysis.interner.name(by))).unwrap_or_default();
         report.add_fix(
@@ -297,12 +293,9 @@ fn duplicate_package(report: &mut Report) {
     }
 }
 
-/// A package none of whose bindings reaches the document: no name it defines is used, no
-/// register it sets is read while typesetting, and it changes no parameter TeX reads then.
 fn unused_package(report: &mut Report) {
     report.absent("used");
     let analysis = report.analysis();
-    // The document's own package loads: none of them, none unused.
     let own = |load: &&crate::analysis::facts::Load| {
         load.kind.is_package() && load.status == LoadStatus::Read && analysis.project_file(load.span.file)
     };
@@ -316,14 +309,10 @@ fn unused_package(report: &mut Report) {
     let consumed = consumed_names(analysis, &files);
     let mut bound: BTreeMap<Sym, BTreeSet<Sym>> = BTreeMap::new();
     let mut acts: BTreeSet<Sym> = BTreeSet::new();
-    // which packages' loads read each file, looked up once per binding
     let mut readers: crate::fixed::HashMap<crate::engine::tex::FileId, Vec<Sym>> = crate::fixed::HashMap::default();
     for (package, read) in files.iter().filter(|(package, _)| asked.iter().any(|(_, name)| name == *package)) {
         read.iter().for_each(|f| readers.entry(*f).or_default().push(*package));
     }
-    // The font values the text was set in (`T1`, `lmr`, `m`, `n`). A package setting a default
-    // to one acts on every character set so, whoever reads the default (`\\normalfont` at
-    // `\\begin{document}`), not only the document's own call: fontenc's `\\encodingdefault`.
     let states = analysis.facts.fonts_set();
     let set_in: crate::fixed::HashSet<&str> = (states.iter())
         .filter_map(|&state| analysis.font_states.get(state as usize).filter(|_| state != 0))
@@ -346,14 +335,11 @@ fn unused_package(report: &mut Report) {
     for (i, binding) in analysis.env.slots.iter().enumerate() {
         let Some(binding) = binding else { continue };
         let sym = Sym(i as u32);
-        // the name the definition was made under: a register's value lives in its `\\dimen` slot,
-        // its reads and uses name `\\textwidth`
         let Some((file, name)) =
             binding.defs.last().and_then(|d| analysis.graph.vertex(d.site)).map(|v| (v.span.file, v.name))
         else {
             continue;
         };
-        // only a binding a package's files made counts: the comparison with the format's after that
         let Some(packages) = readers.get(&file) else { continue };
         let format = analysis.kernel.as_ref().and_then(|k| k.slot(sym));
         let changed = format.is_none_or(|f| f.meaning != binding.meaning || f.value != binding.value);
@@ -367,7 +353,6 @@ fn unused_package(report: &mut Report) {
             }
         }
     }
-    // a meaning the document used and lost since (`\\appendix` puts another in its place) is bound no more
     let reads = crate::analysis::graph::EdgeKind::READS;
     // one the document's own definition replaced counts for the package, unless something else read it first
     // (`\\renewcommand` asks for it)
@@ -415,18 +400,13 @@ fn unused_package(report: &mut Report) {
     }
 }
 
-/// Whether `span` lies in the command written at `at` as long as `text` (`\\end{document}` is shorter).
 fn within_command(span: &Span, at: &Span, text: &str) -> bool {
     span.file == at.file && span.line == at.line && span.col >= at.col && span.col < at.col + text.len() as u32
 }
 
-/// The files each package's load read: its own and those it requested.
 fn package_files(analysis: &crate::analysis::machine::Analysis) -> BTreeMap<Sym, BTreeSet<crate::engine::tex::FileId>> {
     let mut files: BTreeMap<Sym, BTreeSet<crate::engine::tex::FileId>> = BTreeMap::new();
-    // who loaded each name first: a file counts for every load above it (`pgfplots.sty` inputs the
-    // code that defines `axis` through files of its own)
     let mut parent: BTreeMap<Sym, Sym> = BTreeMap::new();
-    // a load names its loader by file (`pgfplots.sty`), the package's own load by name (`pgfplots`)
     let mut named: BTreeMap<Sym, Sym> = BTreeMap::new();
     for load in &analysis.facts.loads {
         let Some(name) = analysis.interner.lookup(&load.name) else { continue };
@@ -441,7 +421,6 @@ fn package_files(analysis: &crate::analysis::machine::Analysis) -> BTreeMap<Sym,
     for load in &analysis.facts.loads {
         let (Some(file), Some(name)) = (load.file, analysis.interner.lookup(&load.name)) else { continue };
         let mut at = Some(name);
-        // a cycle of names stops at the first repeat
         let mut seen = BTreeSet::new();
         while let Some(n) = at.filter(|n| seen.insert(*n)) {
             files.entry(n).or_default().insert(file);
@@ -454,18 +433,12 @@ fn package_files(analysis: &crate::analysis::machine::Analysis) -> BTreeMap<Sym,
     files
 }
 
-/// The names the document consumes: what its own code calls, transitively through the macros it
-/// runs (`\begin{document}`'s hooks are the packages'), and registers code outside every package
-/// reads while typesetting (a class's `\textheight`, read by the kernel per page).
 fn consumed_names(
     analysis: &crate::analysis::machine::Analysis,
     packages: &BTreeMap<Sym, BTreeSet<crate::engine::tex::FileId>>,
 ) -> crate::fixed::HashSet<Sym> {
-    // The calls the document writes itself, not those its macros make, nor package loads:
-    // `\subfile` and `\import` read a file and are uses.
     let loads: crate::fixed::HashSet<Span> =
         analysis.facts.loads.iter().filter(|l| l.kind.is_package()).map(|l| l.span).collect();
-    // per file, not per call: the origin compares paths
     let in_document: Vec<bool> = (0..analysis.files.len()).map(|f| analysis.project_file(f as _)).collect();
     let own = |e: &&crate::analysis::facts::Expansion| {
         e.within.is_none()
@@ -477,7 +450,6 @@ fn consumed_names(
     let begun = document(crate::engine::builtins::OccKind::BeginEnvironment);
     let ended = document(crate::engine::builtins::OccKind::EndEnvironment);
     let typeset = begun.map_or(crate::engine::env::NodeId(u32::MAX), |o| o.node);
-    // the body's own calls, not those `\begin{document}` and `\end{document}` make: their hooks are the packages'
     let in_frame =
         |s: &Span| [begun, ended].into_iter().flatten().any(|o| within_command(s, &o.span, "\\begin{document}"));
     let in_body = |e: &&crate::analysis::facts::Expansion| e.node.is_some_and(|n| n > typeset) && !in_frame(&e.span);
@@ -495,8 +467,12 @@ fn consumed_names(
     let called = reached.iter().enumerate().filter(|r| *r.1).map(|(i, _)| graph.name(i));
     let read_by_packages: crate::fixed::HashSet<crate::engine::tex::FileId> =
         packages.values().flatten().copied().collect();
+    let theirs = |v: &crate::analysis::graph::Vertex| read_by_packages.contains(&v.span.file);
+    // The kernel's own reads for a command of the package, as `\newbox` reads `\allocationnumber`, use nothing.
     let outside = |from: crate::engine::env::NodeId| {
-        analysis.graph.vertex(from).is_some_and(|v| !read_by_packages.contains(&v.span.file))
+        let calls =
+            std::iter::successors(Some(from), |&n| analysis.graph.vertex(n)?.within.filter(|&caller| caller < n));
+        !calls.filter_map(|n| analysis.graph.vertex(n)).any(theirs)
     };
     let register = |sym: Sym| matches!(analysis.env.meaning(sym), crate::engine::tex::Meaning::Register(..));
     let read = (typeset.index()..analysis.graph.len())
@@ -517,7 +493,6 @@ fn recursive_macro(report: &mut Report) {
     let analysis = report.analysis();
     let index = report.index();
     let sites = index.definition_order();
-    // A cycle nothing expands costs nothing to run.
     let found: Vec<(Span, String, String)> = index
         .recursion()
         .iter()
@@ -544,7 +519,6 @@ fn package_after_preamble(report: &mut Report) {
     let analysis = report.analysis();
     let Some(end) = report.index().document_start() else { return };
     let late = analysis.facts.loads.iter().filter(|load| {
-        // A load at `\begin{document}` itself ran in its hooks, where LaTeX still takes one.
         let within = load.span == end || !behind_start(report, load.span, end);
         load.kind.is_package() && report.index().own(load.span.file) && !within
     });
@@ -564,10 +538,8 @@ fn package_after_preamble(report: &mut Report) {
     }
 }
 
-/// Whether `at` is read behind `\begin{document}` at `begin`: also in a file `\input` there.
 fn behind_start(report: &Report, mut at: Span, begin: Span) -> bool {
     let loads = &report.analysis().facts.loads;
-    // a chain with no cycle passes each load at most once
     for _ in 0..=loads.len() {
         if at.file == begin.file {
             return begin.before(at.line, at.col);
@@ -578,9 +550,6 @@ fn behind_start(report: &Report, mut at: Span, begin: Span) -> bool {
     false
 }
 
-/// Load requests the kernel refused after `\begin{document}`: `\@onlypreamble` points the
-/// command to `\@notprerr`, whose `\errmessage` stands at the call. It is a package request when
-/// a preamble meaning of it passes the kernel's `\@pkgextension`.
 fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate::analysis::facts::Load> {
     let analysis = report.analysis();
     let index = report.index();
@@ -590,7 +559,6 @@ fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate:
         |name: Sym| *asks.entry(name).or_insert_with(|| crate::linter::shared::requests_packages(analysis, name));
     let mut out = Vec::new();
     let mut seen = BTreeSet::new();
-    // where each error stands, by the command that raised it: a document macro's body may hold the request
     let errors = analysis.facts.occurrences.iter().filter(|o| crate::linter::shared::is_error(analysis, o));
     let mut raised: BTreeMap<Span, Span> = BTreeMap::new();
     for o in errors {
@@ -608,7 +576,6 @@ fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate:
             continue;
         }
         let Some((options, names)) = edits.load_request(span) else { continue };
-        // once per error: the call of a document macro and the request in its body both lead there
         if !seen.insert(at) {
             continue;
         }
@@ -633,8 +600,6 @@ fn refused_loads(report: &Report, begin: crate::engine::tex::Span) -> Vec<crate:
     out
 }
 
-/// How a message names the dependency file, and what its fix says where satex does not edit it.
-/// The document's own depp option may name any file.
 fn dependency_file(report: &Report, file: &std::path::Path) -> (String, &'static str) {
     let path = file.to_str().unwrap_or_default();
     match report.edits().sources.editable(report.analysis, path) {
@@ -685,9 +650,6 @@ fn unused_dependency(report: &mut Report) {
     }
 }
 
-/// The command that dumps a format from this document's preamble, as mylatexformat's manual gives
-/// it: the `ini` engine, the LaTeX format it starts from, then `mylatexformat.ltx` and the document.
-/// A name with a space reaches TeX in quotes of its own, which it needs around a file's name.
 fn dump_command(engine: crate::project::config::Engine, job: &str, file: &str) -> String {
     let crate::engine::engines::Dump { ini, format } = engine.props().format.dump;
     let file = if file.contains(' ') { format!("\"{file}\"") } else { file.to_string() };
@@ -697,7 +659,6 @@ fn dump_command(engine: crate::project::config::Engine, job: &str, file: &str) -
 
 fn preamble_cost(report: &mut Report) {
     let analysis = report.analysis;
-    // `\usepackage` lines only: the class is not a package the message counts.
     let direct = analysis
         .facts
         .loads
@@ -705,12 +666,10 @@ fn preamble_cost(report: &mut Report) {
         .filter(|l| l.kind == crate::engine::builtins::LoadKind::Package && l.span.file == analysis.main_file)
         .count();
     let (files, steps) = analysis.preamble_cost.unwrap_or((analysis.files.len(), analysis.tex_steps()));
-    // Only a preamble that is most of the build, and no small one, is worth a format.
     if !analysis.settings.lints.build_cost.costly(steps, analysis.tex_steps()) {
         return;
     }
     let span = report.index().document_start().unwrap_or_default();
-    // no `\\usepackage` of its own: the class is what reads the files (beamer's 375)
     let class = analysis.facts.loads.iter().find(|l| l.kind == crate::engine::builtins::LoadKind::Class);
     let read = crate::util::plural(files, "file");
     let share = steps * 100 / analysis.tex_steps().max(1);
@@ -721,8 +680,6 @@ fn preamble_cost(report: &mut Report) {
             crate::util::plural(direct, "package")
         ),
     };
-    // A format the build already starts from leaves nothing to suggest.
-    // nor does a text piped in, which has no file to name in the command
     if analysis.plugins.preload.is_some() || analysis.file_name(analysis.main_file) == crate::project::overlay::NO_FILE
     {
         report.add(span, "", message, None);
@@ -736,7 +693,6 @@ fn preamble_cost(report: &mut Report) {
     // TeX honors `%&` only as the very first line of the file, and the line names a format
     // that must exist: before the dump the fix is the advice alone.
     let dumped = crate::project::overlay::is_file(&name.with_extension("fmt"));
-    // TeX ends the line's name at a space, whatever quotes stand around it
     let line = (!job.contains(' ')).then(|| format!("%&{job}"));
     let start = line.as_ref().map(|l| format!(" or with `{l}` as the document's first line")).unwrap_or_default();
     let fmt = crate::plugins::packages::shell(&[format!("-fmt={job}")]);
@@ -758,7 +714,6 @@ fn includeonly_available<'a>(report: &mut Report<'a>) {
     let preamble = analysis.preamble_cost.map_or(0, |(_, steps)| steps);
     let body = analysis.tex_steps().saturating_sub(preamble);
     let only = analysis.interner.lookup("if@partsw").is_none() || analysis.includeonly();
-    // An `\include`d part is read with an `.aux` file of its own (ltfiles.dtx).
     let stem = |f: &'a str| std::path::Path::new(f).file_stem().and_then(|s| s.to_str());
     let aux: BTreeSet<&str> =
         analysis.facts.written_files.iter().filter(|f| f.ends_with(".aux")).filter_map(|f| stem(f)).collect();

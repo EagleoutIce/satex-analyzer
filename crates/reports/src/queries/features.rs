@@ -9,16 +9,16 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 
-use crate::analysis::machine::{Analysis, Machine, REGISTER_PREFIX};
+use crate::analysis::machine::{Analysis, Machine};
 use crate::caches::document::Kept;
 use crate::engine::builtins::LoadKind;
-use crate::engine::tex::Meaning;
+use crate::engine::tex::{Meaning, Sym, UNNUMBERED};
 use crate::project::config::Config;
-use crate::queries::interface::{Again, Dialect, Key, Kind, Ty, effects, fingerprint, offered_keys, stem};
+use crate::queries::interface::{
+    Again, Dialect, Key, Kind, Tried, Ty, effects, fingerprint, offered_keys, stem, unwritten,
+};
 use crate::queries::query::{Record, place};
 
-/// `satex query feature-model PKG…`: one record per feature of each named package, or of the
-/// packages the main file loads (the main file itself when it is one). Fails for a name no package or class has.
 pub fn feature_model(analysis: &Analysis, names: &[String]) -> Result<Vec<Record>, String> {
     let packages: Vec<String> = match names {
         [] => {
@@ -36,7 +36,6 @@ pub fn feature_model(analysis: &Analysis, names: &[String]) -> Result<Vec<Record
         names => names.to_vec(),
     };
     let mut out = Vec::new();
-    // One budget for the query: each package has an even share of what the ones before it left.
     let mut left = analysis.settings.limits.feature_steps;
     for (i, package) in packages.iter().enumerate() {
         let share = left / (packages.len() - i) as u64;
@@ -47,14 +46,10 @@ pub fn feature_model(analysis: &Analysis, names: &[String]) -> Result<Vec<Record
     Ok(out)
 }
 
-/// The file name the run of a package alone goes by.
 const SOURCE: &str = "satex-feature-model.tex";
 
-/// What a package's model says whatever document asks, kept on disk: its records without `value` and
-/// `applied`, each with what those read of the key.
 #[derive(Serialize, Deserialize)]
 struct Offered {
-    /// The steps its runs took off the query's budget.
     used: u64,
     features: Vec<Feature>,
 }
@@ -63,18 +58,14 @@ struct Offered {
 struct Feature {
     record: Record,
     id: String,
-    /// A load option the load can give, and whether only the load can (`\DeclareOption`).
     option: bool,
     declared: bool,
     code: Option<String>,
     stores: Vec<String>,
 }
 
-/// [`Offered`] by the run that loads `package` [`Alone`], or as an earlier query kept it: served while the
-/// settings, the installation's trees and every file that run read or looked for are unchanged.
 fn offered(document: &Analysis, package: &str, steps: u64) -> Result<Offered, String> {
     let asked = Alone::of(document, package).ok_or_else(|| format!("no package or class `{package}` is found"))?;
-    // all the runs are made from, besides the files they read
     let source = format!(
         "feature-model {package} {steps} {:?}",
         (asked.class, &asked.around, &asked.under, asked.cfg.engine, &asked.dir, asked.setup())
@@ -88,12 +79,13 @@ fn offered(document: &Analysis, package: &str, steps: u64) -> Result<Offered, St
     };
     document.timings.made("feature-model packages run");
     let began = std::time::Instant::now();
-    let (run, text) = asked.run();
+    let (run, before) = asked.run();
     let took = began.elapsed();
+    let tried = asked.tried(&run, &before);
+    let text = asked.source(&before, "");
     let (cfg, path) = (asked.cfg.clone(), asked.dir.join(SOURCE));
     let again = move || Machine::analyze(&text, Some(&path), &cfg);
-    let offered = read_off(&run, stem(package), steps, Some(Again { run: &again, took }));
-    // a run the clock or a newer text stopped is not what the files give
+    let offered = read_off(&run, stem(package), &tried, steps, Some(Again { run: &again, took }));
     if let Some(kept) = kept
         && crate::analysis::probe::whole(&asked.cfg)
     {
@@ -113,7 +105,6 @@ struct Alone<'d> {
     class: bool,
     dir: PathBuf,
     cfg: Config,
-    /// The class a package is loaded under, and the document's own where it differs.
     around: String,
     under: Option<String>,
 }
@@ -145,24 +136,58 @@ impl<'d> Alone<'d> {
         Some(Alone { document, root, class, dir, cfg, around, under })
     }
 
-    /// What the project around the run holds for it.
     fn setup(&self) -> u64 {
         let found = Machine::discovered(&self.cfg, &self.dir);
         crate::analysis::machine::setup_key(&self.cfg, "", &self.dir.join(SOURCE), &found)
     }
 
-    /// The run, and the text it is of.
+    fn source(&self, before: &str, options: &str) -> String {
+        let load = if self.class { "documentclass" } else { "usepackage" };
+        format!("{before}\\{load}{options}{{{}}}\n\\begin{{document}}\n\\end{{document}}\n", self.root)
+    }
+
+    fn analyze(&self, before: &str, options: &str) -> Analysis {
+        Machine::analyze(&self.source(before, options), Some(&self.dir.join(SOURCE)), &self.cfg)
+    }
+
+    /// Loads the package once more with every key that seems to be an option: TeX's own code runs the keys of the
+    /// families it reads the options with, and no key of another.
+    fn tried(&self, plain: &Analysis, before: &str) -> Tried {
+        let keys: Vec<Key> = offered_keys(plain, self.root, &Tried::default());
+        let seeming: BTreeSet<&str> = keys.iter().filter_map(|k| Some(k.stored.as_ref()?.0.as_str())).collect();
+        if seeming.is_empty() {
+            return Tried::default();
+        }
+        let plainly = |c: char| c.is_alphanumeric() || matches!(c, '-' | '.' | '/' | '@');
+        let given: Vec<(&Key, &str, Sym)> = (keys.iter())
+            .filter_map(|k| Some((k, k.stored.as_ref()?, k.code?)))
+            .filter(|(_, (_, name), _)| name.chars().all(plainly))
+            .map(|(k, (family, _), code)| (k, family.as_str(), code))
+            .collect();
+        let options: Vec<String> = given.iter().filter_map(|(k, ..)| k.as_option()).collect();
+        let with = self.analyze(before, &format!("[{}]", options.join(",")));
+        let count = |a: &Analysis, code: &str| -> u64 {
+            let code = a.interner.lookup(code);
+            a.facts.expansions.iter().filter(|e| Some(e.name) == code).map(|e| u64::from(e.count)).sum()
+        };
+        let ran = |code: Sym| {
+            let name = plain.interner.name(code);
+            count(&with, name) > count(plain, name)
+        };
+        let taken: BTreeSet<&str> = given.iter().filter(|(.., code)| ran(*code)).map(|(_, f, _)| *f).collect();
+        let whole = crate::queries::verdict::incomplete(&with, 0).is_none();
+        let sure = |family: &&str| whole && given.iter().any(|(_, f, _)| f == family);
+        let (refused, unsure): (Vec<&str>, Vec<&str>) = seeming.difference(&taken).copied().partition(sure);
+        let named = |families: Vec<&str>| families.into_iter().map(str::to_string).collect();
+        Tried { refused: named(refused), unsure: named(unsure) }
+    }
+
+    /// The run, and what stands before the load in its source.
     fn run(&self) -> (Analysis, String) {
-        let Alone { root, class, ref dir, ref cfg, ref around, ref under, document, .. } = *self;
+        let Alone { root, class, ref dir, ref around, ref under, document, .. } = *self;
         let mut resolver = crate::engine::loader::Resolver::for_project(&document.settings, &document.project);
         let mut is = |name: &str, kind: LoadKind| resolver.resolve(name, kind, dir).is_some();
-        let run = |before: &str| {
-            let source = match class {
-                true => format!("{before}\\documentclass{{{root}}}\n\\begin{{document}}\n\\end{{document}}\n"),
-                false => format!("{before}\\usepackage{{{root}}}\n\\begin{{document}}\n\\end{{document}}\n"),
-            };
-            (Machine::analyze(&source, Some(&dir.join(SOURCE)), cfg), source)
-        };
+        let run = |before: &str| (self.analyze(before, ""), before.to_string());
         let of = |class: &str| format!("\\documentclass{{{class}}}\n");
         let missing = |a: &Analysis| -> Vec<String> {
             let undefined = a.facts.expansions.iter().filter(|e| e.meaning.undefined() && e.cds.is_empty());
@@ -200,8 +225,6 @@ impl<'d> Alone<'d> {
     }
 }
 
-/// The records of `package`'s model: what it [`offered`], with the `value` and `applied` of `document`.
-/// Its runs take their steps off `steps`.
 fn model(document: &Analysis, package: &str, steps: &mut u64) -> Result<Vec<Record>, String> {
     let Offered { used, features } = offered(document, package, *steps)?;
     *steps -= used;
@@ -216,13 +239,11 @@ fn model(document: &Analysis, package: &str, steps: &mut u64) -> Result<Vec<Reco
     Ok(records.collect())
 }
 
-/// What the run `analysis` that loads `package` [`Alone`] says of its keys, internal ones aside, with their
-/// [`effects`], in at most `steps` steps.
-fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Again>) -> Offered {
+fn read_off(analysis: &Analysis, package: &str, tried: &Tried, mut steps: u64, again: Option<Again>) -> Offered {
     let all = steps;
-    let keys: Vec<Key> = offered_keys(analysis, package);
-    let effects = effects(analysis, package, &keys, &mut steps, again);
-    // A switch's two values stand below it only where setting it to `false` does more than undo `true`.
+    let keys: Vec<Key> = offered_keys(analysis, package, tried);
+    let effects = effects(analysis, package, &keys, tried, &mut steps, again);
+    // A switch's values stand below it only where `false` does more than undo `true`.
     let by_id: BTreeMap<&str, usize> = keys.iter().enumerate().map(|(i, k)| (k.id.as_str(), i)).collect();
     let acts = |i: usize| {
         let (e, id) = (&effects, &keys[i].id);
@@ -241,7 +262,6 @@ fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Ag
     };
     let shown: BTreeSet<usize> = (0..keys.len()).filter(shown).collect();
     let names = |set: &BTreeSet<usize>| {
-        // the value of a switch shown as one feature is the switch
         let of = |&j: &usize| if shown.contains(&j) { keys[j].id.clone() } else { keys[j].parent.clone() };
         json!(set.iter().map(of).collect::<BTreeSet<_>>())
     };
@@ -267,7 +287,6 @@ fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Ag
         record.insert("beats".into(), names(&effects.beats[i]));
         record.insert("excludes".into(), names(&effects.excludes[i]));
         record.insert("may_exclude".into(), names(&effects.may_exclude[i]));
-        // the groups it is in, by the names their keys write, and the keys of those groups
         let groups = effects.group_of[i].iter().map(|&g| &effects.groups[g]);
         record.insert("group".into(), json!(groups.clone().map(|(names, _)| names.join(" ")).collect::<Vec<_>>()));
         let others: BTreeSet<usize> =
@@ -290,6 +309,8 @@ fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Ag
                 format!("{unread} statements of the load not run to the end with it (`limits.feature_steps`)")
             }),
             (untried > 0).then(|| format!("not tried together with {untried} others (`limits.feature_steps`)")),
+            (key.stored.as_ref().is_some_and(|(family, _)| tried.unsure.contains(family)))
+                .then(|| "whether the load takes it as an option is not known".to_string()),
             effects.undecided[i].as_ref().map(|error| format!("not decided for an unknown value: {error}")),
         ];
         let said: Vec<String> = left_out.into_iter().flatten().collect();
@@ -309,26 +330,24 @@ fn read_off(analysis: &Analysis, package: &str, mut steps: u64, again: Option<Ag
     Offered { used: all - steps, features }
 }
 
-/// `\name=value` for each of `names` as `document` leaves it.
 fn held(document: &Analysis, names: &[String]) -> Vec<String> {
     let value = |name: &String| {
         let bare = name.strip_prefix('\\').unwrap_or(name);
         let sym = document.interner.lookup(bare);
-        // a register's name stands for the slot that holds its value
-        let slot = sym.and_then(|s| match document.env.meaning(s) {
-            Meaning::Register(kind, n) if !kind.is_constant() => {
-                document.interner.lookup(&format!("{REGISTER_PREFIX}{}{n}", kind.as_str()))
+        let value = sym.map_or("undefined".into(), |s| match document.env.meaning(s) {
+            Meaning::Register(kind, n) if !kind.is_constant() && n != UNNUMBERED => {
+                match document.interner.register_named(kind, n.into()) {
+                    Some(slot) => fingerprint(document, &document.env, slot),
+                    None => unwritten(document, &document.env, kind),
+                }
             }
-            _ => Some(s),
+            _ => fingerprint(document, &document.env, s),
         });
-        let value = slot.map_or("undefined".into(), |s| fingerprint(document, &document.env, s));
         format!("{name}={}", crate::linter::shared::readable(&value))
     };
     names.iter().map(value).collect()
 }
 
-/// The places `document` sets `key`: the load that gave the option, and each call outside the package's own
-/// files that ran its code.
 fn applied(document: &Analysis, package: &str, key: &Feature) -> Vec<Json> {
     let option = key.id.strip_prefix(&format!("{package}/")).filter(|_| key.option);
     let loads = (document.facts.loads.iter()).filter(|l| {
@@ -348,18 +367,15 @@ fn applied(document: &Analysis, package: &str, key: &Feature) -> Vec<Json> {
     places.into_iter().map(|at| json!(place(document, at))).collect()
 }
 
-/// The text of field `f`, empty where it is none.
 fn text(r: &Record, f: &str) -> String {
     r.get(f).and_then(Json::as_str).unwrap_or_default().to_string()
 }
 
-/// `id` as a quoted name of Graphviz.
 fn quote(id: &str) -> String {
     format!("\"{}\"", id.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
-/// The names of the features in UVL, whose quoted names hold no quote, dot or line end (the grammar's
-/// `ID_NOT_STRICT`): those become `_`, told apart by a number where two features would be one.
+/// UVL quoted names hold no quote, dot or line end.
 fn uvl_names(ids: impl Iterator<Item = String>) -> BTreeMap<String, String> {
     let mut used = BTreeSet::new();
     let mut out = BTreeMap::new();
@@ -373,7 +389,6 @@ fn uvl_names(ids: impl Iterator<Item = String>) -> BTreeMap<String, String> {
     out
 }
 
-/// `key` with `value` as a UVL attribute. Its strings hold no quote and are not empty: an empty one is the bare key.
 fn attribute(key: &str, value: &str) -> String {
     match value.is_empty() {
         true => key.to_string(),
@@ -381,7 +396,6 @@ fn attribute(key: &str, value: &str) -> String {
     }
 }
 
-/// How two features are tied, and whether surely.
 struct Tie {
     from: String,
     to: String,
@@ -389,8 +403,7 @@ struct Tie {
     sure: bool,
 }
 
-/// The model as UVL (the Universal Variability Language) or Graphviz: the tree of features with
-/// their types, and the constraints whose runs were exact. Those that only may hold are comments.
+/// Constraints that only may hold are written as comments.
 pub fn render(records: &[Record], dot: bool) -> String {
     let list = |r: &Record, f: &str| -> Vec<String> {
         r.get(f).and_then(Json::as_array).into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect()
@@ -406,7 +419,6 @@ pub fn render(records: &[Record], dot: bool) -> String {
     }
     let ids: BTreeSet<String> = records.iter().map(|r| text(r, "feature")).collect();
     let mut ties: Vec<Tie> = Vec::new();
-    // what it hands a package the model does not cover, or an option that package does not declare
     let mut passed: Vec<(String, String)> = Vec::new();
     for r in records {
         let (from, exact) = (text(r, "feature"), text(r, "effects") == "exact");
@@ -417,7 +429,6 @@ pub fn render(records: &[Record], dot: bool) -> String {
             ("overrides", "overrides", exact),
         ] {
             for to in list(r, field) {
-                // a symmetric relation once, and none to a feature a filter left out
                 if (rel != "=>" && to < from) || !ids.contains(&to) {
                     continue;
                 }
@@ -456,7 +467,6 @@ pub fn render(records: &[Record], dot: bool) -> String {
                 "excludes" => ("red", "none"),
                 _ => ("orange", "none"),
             };
-            // overriding is no constraint: both may be given
             let style = if sure && rel != "overrides" { "solid" } else { "dashed" };
             let _ = writeln!(
                 out,
@@ -476,7 +486,6 @@ pub fn render(records: &[Record], dot: bool) -> String {
         id: &str,
         depth: usize,
     ) {
-        // the values of a key are alternatives, the keys below it are options
         let (values, keys): (Vec<&Record>, Vec<&Record>) =
             children.get(id).into_iter().flatten().copied().partition(|k| text(k, "kind") == "choice");
         for (kids, word) in [(values, "alternative"), (keys, "optional")] {
@@ -532,7 +541,6 @@ pub fn render(records: &[Record], dot: bool) -> String {
         }
     }
     let mut lines: Vec<String> = Vec::new();
-    // the groups of keys the last given of holds, once each
     let mut groups: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
     for r in records {
         for g in list(r, "group") {
@@ -544,7 +552,6 @@ pub fn render(records: &[Record], dot: bool) -> String {
         lines.push(format!("// one holds, the last set ({g}): {}", members.join(" | ")));
     }
     for r in records {
-        // what always errs is no choice a document has
         let wrong = list(r, "errors");
         if let (Some(error), "exact", id) = (wrong.first(), text(r, "effects").as_str(), text(r, "feature")) {
             lines.push(format!("!{} // {}", names[&id], error.replace(['\n', '\r'], " ")));
@@ -552,7 +559,6 @@ pub fn render(records: &[Record], dot: bool) -> String {
     }
     for Tie { from, to, rel, sure } in &ties {
         let (a, b) = (&names[from], &names[to]);
-        // two keys that override each other may both be given: no constraint, the later one wins
         lines.push(match (*rel, sure) {
             ("=>", true) => format!("{a} => {b}"),
             ("=>", false) => format!("// may: {a} => {b}"),
@@ -562,13 +568,11 @@ pub fn render(records: &[Record], dot: bool) -> String {
         });
     }
     lines.extend(passed.iter().map(|(a, b)| format!("// passes: {} {}", names[a], quote(b))));
-    // a section of comments alone is empty, which the grammar has none of
     let rules = lines.iter().any(|l| !l.starts_with("//"));
     if rules {
         out.push_str("constraints\n");
     }
     for line in &lines {
-        // a name may hold a line end (`^^J`), which would start a statement of its own
         let _ = writeln!(out, "    {}", line.replace(['\n', '\r'], " "));
     }
     out
