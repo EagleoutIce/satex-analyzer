@@ -124,7 +124,7 @@ assumption  clock-assumed
 
 </div>
 
-SaTeX [runs these definitions](how-satex-works.md#3-macro-expansion). Related research on analyzing code that changes itself: [Dalla Preda, Giacobazzi and Debray](https://www2.cs.arizona.edu/~debray/Publications/metamorphism.html).
+SaTeX [runs these definitions](how-satex-works.md#3-macro-expansion). Related research on analyzing code that changes itself: [Dalla Preda, Giacobazzi and Debray](https://doi.org/10.1016/j.tcs.2015.02.024).
 
 <div class="ran-both agree-equal">
 
