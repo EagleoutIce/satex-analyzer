@@ -343,7 +343,7 @@ fn unused_label(report: &mut Report) {
         .index()
         .labels()
         .iter()
-        .filter(|(key, _)| !referenced.contains(*key))
+        .filter(|(key, o)| crate::linter::shared::referable(o) && !referenced.contains(*key))
         .filter(|(key, _)| !analysis.facts.written_files.contains(&format!("{key}.aux")))
         .map(|(key, o)| {
             let (span, via) = report.site(o);

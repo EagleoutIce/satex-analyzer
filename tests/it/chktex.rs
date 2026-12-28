@@ -1981,6 +1981,17 @@ fn a_label_from_a_macro_body_is_reported_at_the_call() {
     assert!(found[0].starts_with("4:1 ") && found[0].contains("via `\\greet`"), "{found:?}");
 }
 
+/// `\ref` reads what `\newlabel` notes. A package's own `.aux` command keeps something else.
+#[test]
+fn a_note_in_the_aux_file_under_another_command_is_no_label() {
+    let body = "\\documentclass{article}\n\\makeatletter\n\\def\\note#1#2{\\immediate\\write\\@auxout{\\string\\docname{#1}{#2}}}\n\
+                \\newcommand\\docname[2]{\\expandafter\\gdef\\csname doc@name@#1\\endcsname{#2}}\n\\makeatother\n\
+                \\begin{document}\n\\note{language}{opt.language}\ntext\\label{here}\n\\end{document}\n";
+    let Some(analysis) = latex(body) else { return };
+    let found = placed(&analysis, "unused-label");
+    assert!(found.len() == 1 && found[0].contains("`here`"), "{found:?}");
+}
+
 /// `\textcolor{shade}` in an index entry names a color. The index is no bibliography and declares nothing.
 #[test]
 fn an_argument_in_the_text_of_an_index_entry_is_no_key() {
