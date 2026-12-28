@@ -803,6 +803,26 @@ thread_local! {
     static LOOKED: std::cell::Cell<Option<(std::time::Instant, &'static std::panic::Location<'static>)>> =
         const { std::cell::Cell::new(None) };
     static LONGEST: std::cell::Cell<std::time::Duration> = const { std::cell::Cell::new(std::time::Duration::ZERO) };
+    static NEXT_LOOK: std::cell::Cell<NextLook> = const { std::cell::Cell::new(NextLook { skip: 0, stride: 1, last: None }) };
+}
+
+/// When [`pause`] reads the clock again: calls that come fast share a look, since a look costs more than their work.
+#[derive(Clone, Copy)]
+struct NextLook {
+    skip: u32,
+    stride: u32,
+    last: Option<std::time::Instant>,
+}
+
+impl NextLook {
+    /// So few that slow calls after fast ones wait for no more than this many of them.
+    const MOST: u32 = 8;
+
+    fn after(self, now: std::time::Instant, every: std::time::Duration) -> Self {
+        let fast = self.last.is_some_and(|last| now.duration_since(last) < every / Self::MOST);
+        let stride = if fast { (self.stride * 2).min(Self::MOST) } else { 1 };
+        NextLook { skip: stride - 1, stride, last: Some(now) }
+    }
 }
 
 #[track_caller]
@@ -843,8 +863,14 @@ pub fn pause() {
     if PAUSE.with_borrow(Option::is_none) {
         return;
     }
+    let look = NEXT_LOOK.get();
+    if look.skip > 0 {
+        NEXT_LOOK.set(NextLook { skip: look.skip - 1, ..look });
+        return;
+    }
     let (now, last) = (std::time::Instant::now(), LOOKED.get());
     let every = std::time::Duration::from_millis(PAUSE_EVERY.load(Ordering::Relaxed));
+    NEXT_LOOK.set(look.after(now, every));
     if last.is_some_and(|(at, _)| now.duration_since(at) < every) {
         return;
     }
@@ -1084,6 +1110,21 @@ mod tests {
         assert!(super::longest_stretch() >= Duration::from_millis(60), "{:?}", super::longest_stretch());
         super::pause();
         assert_eq!(looks.get(), 6);
+    }
+
+    #[test]
+    fn fast_calls_share_a_look_at_the_clock_and_slow_ones_do_not() {
+        use super::NextLook;
+        use std::time::{Duration, Instant};
+        let every = Duration::from_millis(80);
+        let (mut now, mut look) = (Instant::now(), NextLook { skip: 0, stride: 1, last: None });
+        for _ in 0..20 {
+            now += Duration::from_micros(1);
+            look = look.after(now, every);
+        }
+        assert_eq!(look.stride, NextLook::MOST);
+        look = look.after(now + Duration::from_millis(20), every);
+        assert_eq!((look.stride, look.skip), (1, 0));
     }
 
     #[test]
