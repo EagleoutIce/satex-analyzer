@@ -803,8 +803,9 @@ fn an_active_character_that_ate_its_space_is_reported_in_ot1() {
     let found = records("active-space-ot1", source, "command-terminated-space");
     let texts: Vec<_> = found.iter().map(|r| r["message"].as_str().unwrap_or_default()).collect();
     assert_eq!(found.len(), 3, "{found:?}");
-    for (text, set) in texts.iter().zip(["Hausünd", "Baumttest", "Dünd"]) {
-        assert!(text.contains(set), "{set}: {found:?}");
+    // Before a `t`, `"` takes it as its argument in babel-german 3.2, and is a quotation mark in 2.15.
+    for (text, sets) in texts.iter().zip([&["Hausünd"][..], &["Baumttest", "Baum”test"], &["Dünd"]]) {
+        assert!(sets.iter().any(|set| text.contains(&format!("`{set}`"))), "{sets:?}: {found:?}");
     }
     let space = |word: &str| source.lines().find_map(|l| l.find(word)).map(|at| at as u64 + word.len() as u64 + 1);
     assert_eq!(found[0]["col"].as_u64(), space("Haus\""), "{found:?}");
