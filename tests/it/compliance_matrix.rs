@@ -3,6 +3,7 @@ use std::fmt::Write as _;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Condvar, Mutex, PoisonError};
 
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::{self, Primitive, Verdict};
@@ -591,6 +592,26 @@ fn parallel<T: Send>(n: usize, threads: usize, work: impl Fn(usize) -> T + Sync)
     out.into_iter().map(|(_, t)| t).collect()
 }
 
+/// Runs `work` once a core is free of the other parts' work: however many parts one process runs, they fill the
+/// machine, and the last ones have what the ended ones leave.
+fn in_turn<T>(work: impl FnOnce() -> T) -> T {
+    static BUSY: Mutex<usize> = Mutex::new(0);
+    static FREED: Condvar = Condvar::new();
+    struct Turn;
+    impl Drop for Turn {
+        fn drop(&mut self) {
+            *BUSY.lock().unwrap_or_else(PoisonError::into_inner) -= 1;
+            FREED.notify_one();
+        }
+    }
+    let busy = BUSY.lock().unwrap_or_else(PoisonError::into_inner);
+    let mut busy = FREED.wait_while(busy, |busy| *busy >= cores()).unwrap_or_else(PoisonError::into_inner);
+    *busy += 1;
+    drop(busy);
+    let _turn = Turn;
+    work()
+}
+
 fn cores() -> usize {
     std::thread::available_parallelism().map_or(1, usize::from)
 }
@@ -885,10 +906,9 @@ fn engines_answer(k: usize) {
         let Some(banner) = banner else { continue };
         let cases = cases(engine);
         let batches = batches(&cases, k);
-        let threads = (cores() / crate::PARTS).max(1);
-        let recorded = parallel(batches.len(), threads, |n| {
+        let recorded = parallel(batches.len(), cores(), |n| {
             let tag = format!("record-{}-{}", binary(engine), batches[n].start);
-            record_batch(engine, &tag, &cases[batches[n].clone()])
+            in_turn(|| record_batch(engine, &tag, &cases[batches[n].clone()]))
         });
         let file = data().join(format!("answers/{}.txt", binary(engine)));
         if of_stored {
@@ -904,10 +924,10 @@ fn engines_answer(k: usize) {
             let differs: Vec<String> = differs.map(|(a, b)| format!("-{a}\n+{b}")).collect();
             assert!(stored == now, "{}: renew with\n  {RENEW}\n{}", file.display(), differs.join("\n"));
         } else {
-            let wrong = parallel(batches.len(), threads, |n| {
+            let wrong = parallel(batches.len(), cores(), |n| {
                 let range = batches[n].clone();
                 let tag = format!("live-{}-{}", binary(engine), range.start);
-                let found = check_batch(engine, &tag, &cases[range.clone()], &recorded[n]);
+                let found = in_turn(|| check_batch(engine, &tag, &cases[range.clone()], &recorded[n]));
                 found.into_iter().map(|(i, w)| (range.start + i, w)).collect::<Vec<_>>()
             });
             let checked = batches.iter().map(ExactSizeIterator::len).sum();
