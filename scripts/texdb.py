@@ -21,7 +21,7 @@ import json
 import sys
 from pathlib import Path
 
-from pkgdb.begin import OUT, ROOT
+from pkgdb.begin import OUT, ROOT, satex_option
 from pkgdb.collection import Part, collect, of_n
 from pkgdb.jobs import Job, argv_of
 from pkgdb.news import news
@@ -38,7 +38,7 @@ PACK = ROOT / "doc/site/texdb"
 def runs(sub, name, run, timeout):
     """A command that runs satex over packages, and what it leaves alone of the machine."""
     p = sub.add_parser(name, help=run.__doc__.split(". ")[0])
-    p.add_argument("--satex", type=Path, help="the program, the one built here or the installed one unless given")
+    satex_option(p)
     p.add_argument("--out", type=Path, default=OUT, help="the folder of the records, target/texdb unless given")
     p.add_argument("--tree", action="append", metavar="YEAR=ROOT", help="a TeX Live, the installed one unless given")
     p.add_argument("--cache", type=Path, help="satex's cache, OUT/cache unless given")
@@ -84,7 +84,7 @@ def arguments(argv=None):
     p.set_defaults(run=lambda args: main([*argv_of(args.job, args.newest), *args.more]))
 
     p = sub.add_parser("serve", help=serve.__doc__.split(". ")[0])
-    p.add_argument("--satex", type=Path)
+    satex_option(p)
     p.add_argument("--out", type=Path, default=OUT)
     p.add_argument("--port", type=int, default=8030)
     p.add_argument("--every", type=float, default=300, help="seconds between two looks for new records")
@@ -97,6 +97,7 @@ def arguments(argv=None):
     p.set_defaults(run=catalogue)
 
     p = sub.add_parser("pack")
+    satex_option(p)
     p.add_argument("--lists", type=Path, help="the folder of YEAR.gz package lists, OUT/lists unless given")
     p.add_argument("--out", type=Path, default=OUT, help="where `collect` keeps its records")
     p.add_argument("--to", type=Path, required=True)
@@ -109,6 +110,7 @@ def arguments(argv=None):
     p.set_defaults(run=check)
 
     p = sub.add_parser("news", help="what CTAN and TeX Live have that a pack does not know")
+    satex_option(p)
     p.add_argument("--pack", type=Path, required=True)
     p.add_argument("--years", type=lambda s: [int(y) for y in s.split(",")], required=True, help="the releases to run")
     p.add_argument("--full", action="store_true", help="every part of the collection in one run, not only the next")

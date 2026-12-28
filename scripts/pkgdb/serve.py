@@ -18,7 +18,7 @@ KEPT = 3  # manifests: an open page goes on with an older one until it asks what
 
 def serve(args):
     """Shows the database of OUT at http://127.0.0.1:PORT/db/ and takes in new records. An open page follows."""
-    out, satex = args.out.resolve(), satex_of(args)
+    out, satex = args.out.resolve(), satex_of(args.satex)
     www, over = out / "www", threading.Event()
 
     def renewed(before, offline=True):
@@ -63,9 +63,8 @@ def built(out, satex, offline):
     The lists of CTAN and MiKTeX are asked for unless `offline`, which goes on with those of the last time."""
     pack = out / "pack"
     if newest(out / "raw"):
-        subprocess.run(
-            [*ENDS, sys.executable, ROOT / "scripts/texdb.py", "pack", "--out", out, "--to", pack], check=True
-        )
+        packing = [ROOT / "scripts/texdb.py", "pack", "--satex", satex, "--out", out, "--to", pack]
+        subprocess.run([*ENDS, sys.executable, *packing], check=True)
     else:
         pack = ROOT / "doc/site/texdb"
     page = ["--database", pack, "--out", out / "www.new", "--work", out / "www.work"]

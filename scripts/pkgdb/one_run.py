@@ -78,7 +78,9 @@ def reduced(got, own, kernel, dist):
                 d["h"] = meaning(r)
     files += [rel(r) for r in got["files"] if mine(r) and rel(r) not in files]
     # how deep a load is depends on what satex had in its caches, whether the document asked for it does not
-    nested = lambda r: int(bool(r.get("depth")))
+    # a hook's load has no depth either, but does not stand where the run's first load, its own, does
+    start = next((r["file"] for r in got["dependencies"]), None)
+    nested = lambda r: int(bool(r.get("depth")) or r["file"] != start)
     return {
         "files": files,
         "defs": defs,

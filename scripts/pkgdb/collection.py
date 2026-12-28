@@ -35,7 +35,7 @@ from .package_pages import users_of
 from .progress import Progress
 from .records import finished, settled
 from .schema import FORMAT, KERNEL, NOT_RUN, Depth
-from .tlpdb import parse, plain_list, read, releases_in
+from .tlpdb import package_list, read, releases_in
 from .tree import digest, main_file, own_tex, starts, sums
 from .work import work_off
 
@@ -305,19 +305,18 @@ class Collection:
             yield task, limit
 
 
-def listed(out, tree):
+def listed(satex, out, tree):
     """The packages of a release. Its list stays in OUT/lists, for [`pack`]."""
-    text = tree.listed.read_text(encoding="utf-8", errors="replace")
     at = out / "lists" / f"{tree.year}.gz"
     at.parent.mkdir(exist_ok=True)
-    at.write_bytes(gzip.compress(plain_list(text).encode(), 9, mtime=0))
-    return parse(text)
+    at.write_bytes(gzip.compress(package_list(satex, tree.listed.read_bytes(), "text"), 9, mtime=0))
+    return read(satex, at)
 
 
-def lists_of(args, out, trees, last):
+def lists_of(args, runner, trees, last):
     """`{year: {package: its entry}}`, cut to what `args` ask for."""
-    lists = {year: listed(out, tree) for year, tree in trees.items()}
-    only = asked(out, "texlive") if args.asked else args.packages
+    lists = {year: listed(runner.satex, runner.out, tree) for year, tree in trees.items()}
+    only = asked(runner.out, "texlive") if args.asked else args.packages
     if only is not None:
         lists = {y: {n: p for n, p in of.items() if n in only} for y, of in lists.items()}
     if args.shard:
@@ -333,10 +332,10 @@ def collect(args):
         runner.newest = newest
         has_pack = args.pack and (args.pack / "meta.json").is_file()
         last = unpack(args.pack) if has_pack else {"pages": {}, "timing": {}}
-        lists = lists_of(args, out, trees, last)
+        lists = lists_of(args, runner, trees, last)
         (out / "machine.json").write_text(json.dumps(processor()), encoding="utf-8")
         kept = releases_in(out / "lists")
-        before = {y: read(kept[y - 1]) for y in trees if y - 1 in kept}
+        before = {y: read(runner.satex, kept[y - 1]) for y in trees if y - 1 in kept}
         users = needed_by(last["pages"], lists[max(trees)])
         todo = tasks(trees, lists, users, newest, before, args.first, last["pages"])
         collection = Collection(out, runner, trees, args.timeout, args.redo)

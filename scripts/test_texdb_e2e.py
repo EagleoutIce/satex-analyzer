@@ -149,7 +149,7 @@ class Whole(unittest.TestCase):
 
         self.facts()
         pack = self.at / "pack"
-        subprocess.run([sys.executable, self.clone / "scripts/texdb.py", "pack", "--to", pack], check=True)
+        subprocess.run(self.argv("pack", "--to", pack), check=True)
         subprocess.run([sys.executable, self.clone / "scripts/texdb.py", "check", pack], check=True)
         more = [str(word) for word in self.argv("collect", "--tree", f"{self.year}={self.tree}", "--packages", LATER)]
         with self.served() as address:

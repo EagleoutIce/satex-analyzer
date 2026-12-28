@@ -15,7 +15,6 @@ images() {
 
 case "${1:-}" in
 releases)
-  # for a CI matrix: ["2019",…,"latest"]
   images | awk '{ print ($2 ~ /:latest$/) ? "latest" : $1 }' | sed 's/.*/"&"/' | paste -sd, | sed 's/.*/[&]/'
   ;;
 plan)
@@ -56,7 +55,7 @@ tree)
     'cd /usr/local/texlive/*/ && tar -cf - texmf-dist/tex texmf-dist/bibtex texmf-dist/makeindex texmf-dist/fonts/tfm texmf-dist/web2c tlpkg/texlive.tlpdb release-texlive.txt bin/*/pdftex bin/*/xetex bin/*/luatex' \
     | tar -x -C tree
   mkdir -p cache/tlver/local
-  gzip -n9c tree/tlpkg/texlive.tlpdb > "cache/tlver/local/tlpdb-$YEAR.gz"
+  ./satex query package-list -f tree/tlpkg/texlive.tlpdb | gzip -n9 > "cache/tlver/local/tlpdb-$YEAR.gz"
   docker image rm "$IMAGE" > /dev/null
   ;;
 extract)

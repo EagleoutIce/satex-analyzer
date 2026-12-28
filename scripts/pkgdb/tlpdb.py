@@ -3,18 +3,16 @@
 import collections
 import datetime
 import gzip
+import json
 import lzma
 import re
+import subprocess
 import sys
 import urllib.request
 import zlib
 from pathlib import Path
 
 from .schema import IN_TL, ONLY, PART, WAS
-
-# binaries of one platform are packages of their own: `a2ping.x86_64-linux`, `asymptote.windows`
-ARCH = re.compile(r"\.(windows|win32|[a-z0-9_]+-[a-z0-9_]+)$")
-
 
 URL = re.compile(r"^https?://[^\s\"'<>\\]+$")
 
@@ -35,89 +33,32 @@ PART_ENDINGS = {
 }  # a CTAN entry named like such a file is part of the package holding it
 
 
-BLOCKS = {"runfiles": "code", "docfiles": "documentation", "srcfiles": "source"}  # their line holds `size=N`
+BLOCKS = {"runfiles": "code", "docfiles": "documentation", "srcfiles": "source"}  # the lists of a package's files
 
 
-RELOCATED = "RELOC/"  # how a list of the network archive names the tree a package goes into, an installed one its name
+def package_list(satex, data, form):
+    """What `satex query package-list` says of the list `data`, plain or packed. As `text` it is the list itself, without
+    what tells of one installation: its options, and the programs of its system."""
+    asked = [satex, "query", "package-list", "-f", "-", "--format", form]
+    return subprocess.run(asked, input=data, stdout=subprocess.PIPE, check=True).stdout
 
 
-def parse(text):
-    """name -> fields, for the packages of a tlpdb: its collections, schemes, settings and the programs of one
-    platform are none. A file has the path it is installed at, whichever list names it."""
-    out, collections_ = {}, {}
-    for block in text.split("\n\n"):
-        p = {"short": "", "long": [], "docs": [], "run": [], "src": [], "contact": {}, "deps": [], "blocks": {}}
-        section = None
-        for line in block.split("\n"):
-            if line.startswith(" "):
-                path, _, rest = line.strip().partition(" ")
-                if path.startswith(RELOCATED):
-                    path = f"texmf-dist/{path.removeprefix(RELOCATED)}"
-                if section == "docfiles":
-                    m = re.search(r'details="([^"]*)"', rest)
-                    p["docs"].append((path, m[1] if m else ""))
-                elif section == "srcfiles":
-                    p["src"].append(path)
-                elif section == "runfiles":
-                    p["run"].append(path)
-                continue
-            key, _, value = line.partition(" ")
-            section = key
-            if key in BLOCKS:
-                p["blocks"][key] = value
-            if key == "name":
-                p["name"] = value
-            elif key == "category":
-                p["category"] = value
-            elif key == "depend":
-                if "ARCH" in value:  # its programs, in a package of each system
-                    p["programs"] = True
-                else:
-                    p["deps"].append(value)
-            elif key == "revision":
-                p["rev"] = int(value)
-            elif key == "shortdesc":
-                p["short"] = value
-            elif key == "longdesc":
-                p["long"].append(value)
-            elif key in ("containersize", "doccontainersize"):
-                p["size" if key == "containersize" else "docsize"] = int(value)
-            elif key == "containerchecksum":
-                p["sum"] = value
-            elif key == "catalogue":
-                p["catalogue"] = value
-            elif key in (
-                "catalogue-version",
-                "catalogue-ctan",
-                "catalogue-license",
-                "catalogue-topics",
-                "catalogue-also",
-                "catalogue-alias",
-            ):
-                # the catalogue names a topic twice now and then
-                p[key[len("catalogue-") :]] = (
-                    " ".join(dict.fromkeys(value.split())) if key == "catalogue-topics" else value
-                )
-            elif key.startswith("catalogue-contact-"):
-                p["contact"][key[len("catalogue-contact-") :]] = value
-        name = p.get("name", "")
-        if p.get("category") in CATEGORIES and not name.startswith("00") and not ARCH.search(name):
-            out[name] = p
-        elif p.get("category") == "Collection":
-            collections_[name] = p["deps"]
-    for collection, held in sorted(collections_.items()):
-        for name in held:
-            if name in out:
-                out[name].setdefault("collection", collection)
+def parse(satex, data):
+    """name -> what the package list `data`, plain or packed, says of a package. Its collections and schemes are none."""
+    rows = json.loads(package_list(satex, data, "json"))
+    out = {row["name"]: row for row in rows if row["category"] in CATEGORIES}
     listed = any("docfiles" in p["blocks"] for p in out.values())
     for p in out.values():
         p["listed"] = listed
+    held = [(row["name"], name) for row in rows if row["category"] == "Collection" for name in row["deps"]]
+    for collection, name in sorted(held):
+        if name in out:
+            out[name].setdefault("collection", collection)
     return out
 
 
-def read(path):
-    data = path.read_bytes()
-    return parse((gzip.decompress(data) if path.suffix == ".gz" else data).decode("utf-8", "replace"))
+def read(satex, path):
+    return parse(satex, path.read_bytes())
 
 
 # The oldest TeX Live release the site and its database cover.
@@ -175,6 +116,11 @@ def releases_in(directory):
         if m:
             found[int(m[1])] = path
     return dict(sorted(found.items()))
+
+
+def releases_of(satex, directory):
+    """`{year: its packages}` of the lists in a folder."""
+    return {year: read(satex, path) for year, path in releases_in(directory).items()}
 
 
 def style_files(p, dev=True):
@@ -288,16 +234,3 @@ def differing(was, now):
 
 def ranked(counter, n=20):
     return [[k, v] for k, v in sorted(counter.items(), key=lambda x: (-x[1], x[0]))[:n] if v]
-
-
-def plain_list(text):
-    """A release's package list without what tells of one installation: its options, and the programs of its system."""
-    name = lambda block: (re.search(r"^name (.*)$", block, re.M) or [None, ""])[1]
-    return (
-        "\n\n".join(
-            b.strip("\n")
-            for b in text.replace("\r", "").split("\n\n")
-            if b.strip() and name(b) != "00texlive.installation" and not ARCH.search(name(b))
-        )
-        + "\n"
-    )

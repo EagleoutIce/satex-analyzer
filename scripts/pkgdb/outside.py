@@ -25,7 +25,7 @@ from .one_run import ERRORS, LOAD, answer, cost, elsewhere, engines_of, explain,
 from .remote import MOST_FETCHED, at_commit, extra_list, extra_name, fetch, fetched, unpacked
 from .records import finished, settled
 from .schema import FORMAT, ONLY, Depth
-from .tlpdb import place, read, releases_in
+from .tlpdb import place, releases_of
 from .work import work_off
 
 TEX = (".sty", ".cls", ".tex", ".def", ".cfg", ".code", ".ltx", ".dtx", ".ins", ".clo", ".fd")
@@ -155,7 +155,7 @@ def ctan(args):
     with runs_of(args, "ctan") as (runner, trees):
         tree = trees[max(trees)]
         entries = read_kept(out / "catalogue.json.gz")["packages"]
-        releases = {y: read(p) for y, p in releases_in(args.lists or out / "lists").items()}
+        releases = releases_of(runner.satex, args.lists or out / "lists")
         only = {key for key, (where, _) in place(entries, releases, entries).items() if where == ONLY}
         fresh = asked(out, "ctan")
         if args.asked:

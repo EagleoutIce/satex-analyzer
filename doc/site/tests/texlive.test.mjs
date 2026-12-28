@@ -1,5 +1,3 @@
-// The Database page (texlive.ts) on data scripts/tlpdb_site.py makes, its search on rows of the real lists, and that
-// script's own tests.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -13,11 +11,10 @@ const T = self.satexTexlive;
 const SCRIPTS = fileURLToPath(new URL('../../../scripts', import.meta.url));
 const python = (code, ...args) => execFileSync('python3', ['-c', `import sys; sys.path.insert(0, ${JSON.stringify(SCRIPTS)}); ${code}`, ...args], { env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });
 
-/** The data of the script tests' two releases: `name => parsed JSON`, and the `names` there are. */
 function data() {
   const dir = mkdtempSync(join(tmpdir(), 'tl-'));
   process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
-  python('import test_tlpdb_site as t, tlpdb_site as s; t.lists(sys.argv[1]); s.write(sys.argv[1], sys.argv[1] + "/out")', dir);
+  python('import test_tlpdb_site as t, tlpdb_site as s; t.lists(sys.argv[1]); s.write(t.SATEX, sys.argv[1], sys.argv[1] + "/out")', dir);
   const json = (name) => JSON.parse(readFileSync(join(dir, 'out', name), 'utf8'));
   return Object.assign(json, { names: () => readdirSync(join(dir, 'out')).filter((name) => name.endsWith('.json')) });
 }
@@ -116,16 +113,13 @@ const ENGINES = [['latex', ['pdflatex', 'xelatex', 'lualatex', 'platex', 'uplate
   ['tex', 'luatex'],
   1,
 ], ['context', ['context'], 0]];
-/** `[description, files]` of each as `decode` takes them. */
 const columns = (pairs) => [pairs.map((p) => p[1]), pairs.map((p) => p[0])];
-/** Rows of the real lists: those the queries touch in full, all others of CTAN and TeX Live by name. */
 const real = () => {
   const rest = F.rest.split(' '), d = T.decode({ ...F.index, packages: [...F.index.packages, ...rest.map((n) => [n, 0, 0, [], [], 0, 3, 3])] }, ...columns(F.short)), at = (n) => d.byName.get(n).at;
   const names = { '\\+fbox': [at('pgf')], '\\fbox': [at('fbox'), at('latex')], '\\section': [at('latex')], '\\toprule': [at('booktabs')], '\\tikz': [at('pgf')], '\\tikzset': [at('pgf')], '\\xmakefirstuc': [at('caption')], 'env:tabularx': [at('tools')], 'env:tikzcd': [at('tikz-cd')], 'env:algorithm': [at('algorithms'), at('algorithm2e')] };
   return { d, x: { names, text: { ...F.text, efbox: 'An \\fbox with options.' } } };
 };
 
-// What a person types and the package they mean: exact name, file, command, start of the name, words, typo.
 const FIRST = {
   tikz: 'pgf', TikZ: 'pgf', 'tikz.sty': 'pgf', '\\usepackage{tikz}': 'pgf', '\\usepackage[all]{hyperref}': 'hyperref', '\\documentclass{scrartcl}': 'scrartcl', pgf: 'pgf', tikzcd: 'tikz-cd', 'tikz-cd': 'tikz-cd',
   amsmath: 'amsmath', 'ams math': 'amsmath', amssymb: 'amsfonts', amsthm: 'amsthm', graphicx: 'graphicx', graphics: 'graphics', hyperref: 'hyperref', hyperrref: 'hyperref', hyperef: 'hyperref', HyperRef: 'hyperref',
@@ -185,7 +179,6 @@ test('texlive: chips of a distribution and of the releases since a year', () => 
 
 test('texlive: words find packages by what their text says, typos too', () => {
   const { d, x } = real(), wrong = [];
-  // what is asked, and packages that must be among the first five
   const ASKED = {
     'draw trees': ['forest', 'qtree'], 'chemical formulas': ['mhchem', 'chemformula'], 'two column layout': ['adjmulticol'], 'crossword puzzle': ['crossword', 'crosswrd'], 'gantt chart': ['pgfgantt'],
     'highlight source code': ['minted', 'listings'], 'exam questions': ['exams'],
@@ -205,7 +198,6 @@ test('texlive: a hit from text marks the words, also those of the index', () => 
   assert.equal(T.passage(d, 'draw trees', x, 'Drawing <binary> trees.'), '<mark>Drawing</mark> &lt;binary&gt; <mark>trees</mark>.');
   assert.match(T.passage(d, 'bibliograhy', x, `${'x y '.repeat(80)}A bibliography of all.`), /^… .*A <mark>bibliography<\/mark> of all\.$/);
   assert.equal(T.passage(d, 'draw trees', x, 'Nothing here.'), undefined);
-  // a word only a README has
   const at = d.byName.get('booktabs').at, index = { vocab: ['xylograph'], posts: { xylograph: [at, 6] } };
   assert.deepEqual(T.search(d, 'xylogrph', [], { ...x, index }).map((h) => h.p.name), ['booktabs']);
   assert.deepEqual(T.search(d, 'xylograph', [], x), []);
@@ -607,7 +599,6 @@ test('texlive: a file opens the package that holds it, an unknown name the neare
 });
 
 test('texlive: a class has a page with its own facts, its bundle the way there', () => {
-  // CTAN lists the class on its own, as part of latex
   const index = { ...real().d, packages: [['latex', 1, 1, [], [], 0], ['book', 0, 0, [], [], 0, 3, 1]] };
   const d = T.decode(index, ['alltt.sty book.cls', '']);
   const latex = d.byName.get('latex'), at = T.holder(d, 'book');
@@ -776,7 +767,6 @@ test('texlive: the page escapes what the lists say', async () => {
   Object.assign(globalThis, { setInterval() {}, location, sessionStorage, scrollY: 0, scrollTo() {}, ResizeObserver: class { observe() {} }, addEventListener: (t, f) => { if (t === 'popstate') pop = f; },
     IntersectionObserver: class { observe() {} disconnect() {} }, CSS: { escape: (s) => s },
     document: { addEventListener: (_, f) => { seen = f; }, title: '', activeElement: null, body: null, scripts: [{ src: 'https://a.org/texlive-1.js' }], querySelector: () => null, getElementById: () => null, documentElement: { classList: { toggle() {} } } }, history: { pushState() {}, replaceState() {} },
-    // the files of the build `now`, each by the build's name and its own
     fetch: async (url) => {
       const [, build, name] = /data\/(\w+)\.json$|data\/(\w+~.*)\.bin$/.exec(url) ?? [];
       if (url === 'now.json') return Response.json({ data: `data/${now}.json`, scripts });

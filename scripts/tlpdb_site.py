@@ -23,6 +23,7 @@ from pathlib import Path
 import texmap
 import texwords
 from pkgdb import superseded
+from pkgdb.begin import satex_of, satex_option
 from pkgdb.export import export
 from pkgdb.kinds import kinds, reads
 from pkgdb.pack import results
@@ -45,7 +46,7 @@ from pkgdb.schema import (
     shard_of,
 )
 from pkgdb.tree import own_tex
-from pkgdb.tlpdb import CATEGORIES, URL, differing, doc_files, manifests, place, ranked, read, releases_in, style_files
+from pkgdb.tlpdb import CATEGORIES, URL, differing, doc_files, manifests, place, ranked, releases_of, style_files
 
 TREE = 300  # files listed of a package
 
@@ -646,6 +647,7 @@ def word_index(manuals, index, shards, short, text, more):
 
 
 def write(
+    satex,
     directory,
     out,
     kernels=None,
@@ -659,10 +661,9 @@ def write(
 ):
     """The data files under `out`, `{file name: bytes}` as written. `sat` is the folder of
     satex's results (`results`)."""
-    found = releases_in(directory)
-    if not found:
+    releases = releases_of(satex, directory)
+    if not releases:
         raise FileNotFoundError(f"no YEAR.gz or YEAR.tlpdb in {directory}")
-    releases = {y: read(p) for y, p in found.items()}
     got = results(sat, releases) if sat else None
     users = users_of(got["pages"], releases[max(releases)]) if got else {}
     index, short, text, shards = build(
@@ -721,6 +722,7 @@ def write(
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    satex_option(ap)
     ap.add_argument("directory", type=Path)
     ap.add_argument("out", type=Path)
     ap.add_argument("--kernel", action="append", default=[], metavar="YEAR=DATE")
@@ -731,6 +733,7 @@ def main():
     ap.add_argument("--miktex", type=Path, help="MiKTeX's package-manifests.ini")
     args = ap.parse_args()
     files = write(
+        satex_of(args.satex),
         args.directory,
         args.out,
         {int(y): d for y, d in (k.split("=", 1) for k in args.kernel)},

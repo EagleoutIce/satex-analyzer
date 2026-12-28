@@ -1,10 +1,7 @@
-# Sourced by scripts/t.sh and scripts/ci-test.sh: picks the TeX Live the suite runs against and
-# names the tests that do not apply to it, both from tests/texlive.yaml.
-#   TEXLIVE=<year>  the installation tests/texlive.yaml lists for that year
-#   TEXLIVE=<dir>   an installation directory (holding bin/<platform> and texmf-dist)
-# Without TEXLIVE, whatever TeX Live is on PATH.
+# Sourced by scripts/t.sh and scripts/ci-test.sh. tests/texlive.yaml gives the TeX Live the suite runs against and the tests
+# that do not apply to it. TEXLIVE=<year> takes that year's installation from it, TEXLIVE=<dir> an installation directory
+# (holding bin/<platform> and texmf-dist), and without it the TeX Live on PATH is used.
 
-# Puts $TEXLIVE's binaries first on PATH.
 texlive_use() {
     [[ -n "${TEXLIVE-}" ]] || return 0
     local root=$TEXLIVE

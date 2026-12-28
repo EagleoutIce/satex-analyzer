@@ -10,13 +10,14 @@ from pathlib import Path
 
 import texwords
 
+from .begin import satex_of
 from .jobs import parts_after
 from .machine import read_kept
 from .one_run import lost
 from .package_pages import package_page, unsettled
 from .running import STEPS
 from .schema import NOT_RUN, ONLY, PACK_PARTS, SCHEMA, shard_of
-from .tlpdb import place, read, releases_in
+from .tlpdb import place, releases_of
 from .tree import starts
 
 
@@ -343,7 +344,7 @@ def not_lost(got, last):
 
 
 def packed(args):
-    releases = {y: read(p) for y, p in releases_in(args.lists or args.out / "lists").items()}
+    releases = releases_of(satex_of(args.satex), args.lists or args.out / "lists")
     got = gathered(args.out, releases)
     sizes = pack(not_lost(got, unpack(args.last)) if args.last else got, args.to)
     print(*(f"{n} {s}" for n, s in sizes.items()), f"{sum(sizes.values())} bytes in all", sep="\n")

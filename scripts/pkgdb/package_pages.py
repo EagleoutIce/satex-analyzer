@@ -204,12 +204,16 @@ def with_owners(cmds, runs):
         command["o"] = sorted({order[Path(f).name] for f in first})
 
 
+AGAIN = "already-loaded", "reconfigured"  # asked for a file that is not read for it
+
+
 def loaded_by(record):
     """`[kind, name, by, date, `[`load_state`]`]` of what a load reads beside plain files."""
+    read = {(kind, n) for kind, n, _, _, status, *_ in record["loads"] if status == "read"}
     return [
         [kind, n, by or "", day(version), load_state(status, certain)]
         for kind, n, by, version, status, depth, certain in record["loads"]
-        if n and depth and kind != "input"
+        if n and depth and kind != "input" and (status not in AGAIN or (kind, n) in read)
     ]
 
 
@@ -243,7 +247,7 @@ def engines_of(record):
 
 def load_state(status, certain):
     """Whether a load of a run read its file. One on a path the run could not decide may not be made at all."""
-    if status not in ("read", "already-loaded"):
+    if status != "read" and status not in AGAIN:
         return "missing"
     return "read" if certain else "undecided"
 

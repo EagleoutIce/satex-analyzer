@@ -44,7 +44,7 @@ from pkgdb import (
     tree,
     work,
 )
-from test_tlpdb_site import entry, lists, load
+from test_tlpdb_site import SATEX, entry, lists, load
 
 OWN = {"tex/latex/a/a.sty"}
 
@@ -73,7 +73,7 @@ class Runs(unittest.TestCase):
                 Path(tmp, "sat/exports-2020.json.gz").write_bytes(gzip.compress(json.dumps(index).encode()))
             for year in years:
                 Path(tmp, f"sat/kernel-{year}.json").write_text(json.dumps(["\\par"]))
-            files = tlpdb_site.write(tmp, Path(tmp, "out"), sat=Path(tmp, "sat"))
+            files = tlpdb_site.write(SATEX, tmp, Path(tmp, "out"), sat=Path(tmp, "sat"))
         return {n: json.loads(d) for n, d in files.items()}
 
     def test_broken_commands(self):
@@ -247,7 +247,7 @@ class Runs(unittest.TestCase):
                     ).encode()
                 )
             )
-            releases = {2020: tlpdb.read(Path(tlpdb_lists, "2020.tlpdb"))}
+            releases = tlpdb.releases_of(SATEX, tlpdb_lists)
             pack.pack(pack.gathered(sat, releases), Path(tmp, "packed"))
             pack.pack(pack.gathered(sat, releases), Path(tmp, "again"))
             self.assertEqual(
@@ -256,7 +256,7 @@ class Runs(unittest.TestCase):
             )
             ctan = [{"key": "only", "name": "only", "caption": "Only on CTAN"}, {"key": "newer", "name": "newer"}]
             made = [
-                tlpdb_site.write(tlpdb_lists, Path(tmp, out), ctan=ctan, sat=Path(tmp, at))
+                tlpdb_site.write(SATEX, tlpdb_lists, Path(tmp, out), ctan=ctan, sat=Path(tmp, at))
                 for out, at in (("o1", "sat"), ("o2", "packed"))
             ]
             self.assertEqual(*made)
@@ -473,6 +473,26 @@ class Runs(unittest.TestCase):
         page = package_pages.package_page("a", runs, [2020], {})
         self.assertEqual((page["uses"], page["loads"]), ({}, [["package", "b", "a", "", "undecided"]]))
 
+    def test_a_load_that_reads_nothing_is_none(self):
+        row = lambda kind, by, status: [kind, "k", by, "", status, 1, 1]
+        loads = lambda *rows: package_pages.loaded_by({"loads": list(rows)})
+        # another file of the same name stood for it
+        self.assertEqual(loads(row("input", "x", "read"), row("package", "g", "already-loaded")), [])
+        for again in ("already-loaded", "reconfigured"):
+            self.assertEqual(
+                loads(row("package", "x", "read"), row("package", "g", again)),
+                [["package", "k", "x", "", "read"], ["package", "k", "g", "", "read"]],
+            )
+        self.assertEqual(loads(row("package", "g", "not-found")), [["package", "k", "g", "", "missing"]])
+
+    def test_a_load_by_a_hook_is_kept(self):
+        row = lambda name, file, depth: {"kind": "package", "name": name, "by": None, "file": file, "depth": depth}
+        rows = [row("a", "<load.alone>", 0), row("hooked", "a.sty", 0), row("late", "latex.ltx", 0)]
+        got = dict.fromkeys(("side-effects", "files", "occurrences", "diagnostics"), [])
+        got["dependencies"] = [r | {"status": "read", "certain": True} for r in rows]
+        record = one_run.reduced(got, set(), set(), Path("/dist"))
+        self.assertEqual([r[1] for r in package_pages.loaded_by(record)], ["hooked", "late"])
+
     def test_a_page_names_why_a_run_has_no_result_and_not_that_there_was_none(self):
         why = lambda **runs: pack.origin({2026: {"a": {"rev": 2}}}, 2026, 2026, "a", 2, {"2026": {"a": runs}})["why"]
         self.assertIsNone(why(lint="not run"))
@@ -669,11 +689,13 @@ class Runs(unittest.TestCase):
         self.assertTrue(all(len(r) < 10 for r in index["packages"]))
 
 
-SATEX = """#!/usr/bin/python3
-import json, sys
+FAKE = """#!/usr/bin/python3
+import json, os, sys
 row = {"name": "\\\\x", "tag": "variable-definition", "path": "/DIST/tex/latex/a/a.sty", "line": 1, "body": "1"}
 if sys.argv[1] == "--version":
     said = {"version": "1", "commit": "c", "source": "s"}
+elif "package-list" in sys.argv:
+    os.execv("/SATEX", ["satex", *sys.argv[1:]])
 elif "--request" in sys.argv:
     request = json.load(open(sys.argv[sys.argv.index("--request") + 1]))
     rows = {"project": [{"kind": "document", "kernel": "2025-11-01"}]}
@@ -703,7 +725,7 @@ class Sources(unittest.TestCase):
             "srcfiles size=1\n texmf-dist/source/latex/a/a.dtx\n\n"
         )
         satex = root / "satex"
-        satex.write_text(SATEX.replace("/DIST", str(dist)))
+        satex.write_text(FAKE.replace("/DIST", str(dist)).replace("/SATEX", str(SATEX)))
         satex.chmod(0o755)
         return satex
 
@@ -747,7 +769,7 @@ class Sources(unittest.TestCase):
             ["extra", *common, "--list", str(pins)],
             ["ctan", *common],
         ]
-        for command in [*commands, ["pack", "--out", str(out), "--to", str(out / "pack")]]:
+        for command in [*commands, ["pack", "--satex", str(satex), "--out", str(out), "--to", str(out / "pack")]]:
             with (
                 mock.patch.object(sys, "argv", ["texdb.py", *command]),
                 mock.patch.object(outside, "fetched", found),
@@ -756,7 +778,7 @@ class Sources(unittest.TestCase):
             ):
                 args = texdb.arguments()
                 args.run(args)
-        return tlpdb_site.write(out / "lists", out / "site", sat=out / "pack")
+        return tlpdb_site.write(satex, out / "lists", out / "site", sat=out / "pack")
 
     def test_no_source_is_read_for_its_content(self):
         found = []
@@ -950,7 +972,7 @@ class News(unittest.TestCase):
             mock.patch.object(news, "check_texlive", side_effect=[texlive]),
             contextlib.redirect_stderr(io.StringIO()),
         ):
-            return news.checked(last, today, {})
+            return news.checked(SATEX, last, today, {})
 
     def test_the_first_check_only_learns(self):
         event = news.Event("2026-12-27", "ctan", "new", "a")
@@ -1011,7 +1033,7 @@ class Jobs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
             Path("satex").write_text("#!/bin/sh\necho '{}'\n")
             Path("satex").chmod(0o755)
-            self.assertEqual(begin.satex_of(argparse.Namespace(satex=Path("satex"))), Path(tmp, "satex").resolve())
+            self.assertEqual(begin.satex_of(Path("satex")), Path(tmp, "satex").resolve())
 
     def night(self, state, day, satex="1", ended=lambda job: (0, 0)):
         """`(what ran, the state after it)`. `ended` gives for a job what it left, None where it died."""
@@ -1238,7 +1260,7 @@ class Shards(unittest.TestCase):
                 for part in parts[::-1] if backwards else parts:
                     shutil.copytree(part, tmp / "all", dirs_exist_ok=True)
                 got = pack.gathered(
-                    tmp / "all", {y: tlpdb.read(p) for y, p in tlpdb.releases_in(tmp / "all/lists").items()}
+                    tmp / "all", tlpdb.releases_of(SATEX, tmp / "all/lists")
                 )
                 pack.pack(got, tmp / "pack")
                 self.assertEqual(sorted(got["pages"]), sorted(names))
@@ -1256,7 +1278,7 @@ class Shards(unittest.TestCase):
                     gzip.compress(b"\n\n".join(entry(n).encode() for n in ("alpha", "beta")))
                 )
                 (tmp / "kernel-2020.json").write_text("[]")
-                got = pack.gathered(tmp, {y: tlpdb.read(p) for y, p in tlpdb.releases_in(tmp / "lists").items()})
+                got = pack.gathered(tmp, tlpdb.releases_of(SATEX, tmp / "lists"))
                 pack.pack(got, tmp / "pack")
                 packs.append({p.name: p.read_bytes() for p in (tmp / "pack").iterdir()})
         self.assertEqual({name for name in packs[0] if packs[0][name] != packs[1][name]}, {"timing.json.xz"})
@@ -1467,7 +1489,7 @@ class Agnostic(unittest.TestCase):
                     "--jobs",
                     jobs,
                 )
-                call("pack", "--out", out, "--to", out / "pack")
+                call("pack", "--satex", SATEX, "--out", out, "--to", out / "pack")
                 call("check", out / "pack")
                 packs.append(
                     {p.name: p.read_bytes() for p in (out / "pack").iterdir() if not p.name.startswith("timing")}

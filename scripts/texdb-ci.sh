@@ -28,20 +28,23 @@ tree() {
   docker image rm "$image" >&2
 }
 
-# the last pack into the folder last
 last_pack() { python3 scripts/texdb.py latest --repo "$GH_REPO" --or doc/site/texdb --to last; }
 
-# the package list of each release into out/lists
 package_lists() {
   python3 scripts/texdb.py lists --repo "$GH_REPO" --years "$(IFS=,; echo "${YEARS[*]}")" --to out/lists
 }
 
-# the records of the runs before into the folder out
+# the package list of the release in tree, without what tells of its image
+tree_list() { target/release/satex query package-list -f tree/tlpkg/texlive.tlpdb | gzip -n; }
+
 last_records() {
   python3 scripts/texdb.py latest --repo "$GH_REPO" --name texdb-records --to records
   [ ! -d records ] || tar --zstd -xf records/records.tar.zst -C out
   rm -rf records
 }
+
+# an artifact keeps no mode
+[ ! -f target/release/satex ] || chmod +x target/release/satex
 
 case "${1:-}" in
 news)
@@ -60,7 +63,7 @@ newest)
   mkdir -p out/lists tree
   last_records
   tree "$NEWEST" bridge "$update" "texmf-dist/doc texmf-dist/source" | tar -xf - -C tree
-  gzip -nc tree/tlpkg/texlive.tlpdb > "out/lists/$NEWEST.gz"
+  tree_list > "out/lists/$NEWEST.gz"
   python3 scripts/texwords.py --tree "$NEWEST=tree" --lists out/lists --out out --jobs 4
   tar --zstd -cf part.tar.zst -C out "manuals-$NEWEST.json.gz"
   # satex reads no manual, but documented sources and examples
@@ -78,14 +81,12 @@ before)
   fi
   package_lists
   # the tree's own list is the one of what runs
-  gzip -nc tree/tlpkg/texlive.tlpdb > "out/lists/$YEAR.gz"
+  tree_list > "out/lists/$YEAR.gz"
   touch begun
   ;;
 collect)
-  chmod +x satex
   status=0
-  python3 scripts/texdb.py job "$JOB" --newest "$NEWEST" --satex satex --out out --tree "$YEAR=tree" || status=$?
-  # what this job made: no cache, and no archive is passed on
+  python3 scripts/texdb.py job "$JOB" --newest "$NEWEST" --out out --tree "$YEAR=tree" || status=$?
   (cd out && find . -path ./cache -prune -o -type f \( -name '*.gz' -o -name '*.json' \) -newer ../begun -print0) > made
   tar --zstd -cf part.tar.zst -C out --null -T made
   exit "$status"

@@ -19,9 +19,13 @@ OUT = ROOT / "target/texdb"  # where the commands keep their records unless told
 GB = 1 << 30
 
 
-def satex_of(args):
-    """The satex of `--satex`, else the one built here, else the installed one."""
-    found = args.satex or next(filter(Path.is_file, (ROOT / "target/release/satex",)), None) or shutil.which("satex")
+def satex_option(parser):
+    parser.add_argument("--satex", type=Path, help="the program, the one built here or the installed one unless given")
+
+
+def satex_of(named):
+    """The satex `named` by `--satex`, else the one built here, else the installed one."""
+    found = named or next(filter(Path.is_file, (ROOT / "target/release/satex",)), None) or shutil.which("satex")
     if not found:
         sys.exit("There is no satex: build it with `cargo build --release --bin satex`, or name one with --satex.")
     found = Path(found).resolve()  # a bare name would be looked up in PATH
@@ -46,7 +50,7 @@ def trees_of(args):
 def runs_of(args, part):
     """`(runner, trees)` of a command that runs satex, whose records are below OUT, in the folder `part` of it. One at
     a time writes there."""
-    satex, trees, out = satex_of(args), trees_of(args), args.out.resolve()
+    satex, trees, out = satex_of(args.satex), trees_of(args), args.out.resolve()
     out.mkdir(parents=True, exist_ok=True)
     free = shutil.disk_usage(out).free
     if free < args.min_disk * GB:

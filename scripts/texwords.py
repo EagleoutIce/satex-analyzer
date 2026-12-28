@@ -19,10 +19,9 @@ import unicodedata
 from pathlib import Path
 
 from pkgdb import letters, tlpdb
+from pkgdb.begin import satex_of, satex_option
 
 ROWS, COMMON, PASSAGE = 400, 2000, 300
-# what a word weighs in the name, short description or topics, in the description, the README, a command's text; in a
-# manual it is less, more for one it has often
 NAMED, DESCRIBED, README, COMMAND = 9, 7, 6, 5
 OFTEN = (3, 10, 30)
 PAGES, SECONDS, READMES = 60, 60, 2  # of a manual, for a manual, per package
@@ -172,13 +171,14 @@ def read(tree, p):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    satex_option(ap)
     ap.add_argument("--tree", required=True, help="YEAR=ROOT of an installation with documentation")
     ap.add_argument("--lists", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
     ap.add_argument("--jobs", type=int, default=2)
     args = ap.parse_args()
     year, root = args.tree.split("=", 1)
-    packages = tlpdb.read(tlpdb.releases_in(args.lists)[int(year)])
+    packages = tlpdb.read(satex_of(args.satex), tlpdb.releases_in(args.lists)[int(year)])
     kept = args.out / f"manuals-{year}.json.gz"
     have = json.loads(gzip.decompress(kept.read_bytes())) if kept.exists() else {}
     todo = [n for n, p in packages.items() if have.get(n, {}).get("rev") != p.get("rev")]

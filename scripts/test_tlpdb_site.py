@@ -6,9 +6,13 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import tlpdb_site as site
-from pkgdb import kinds, machine, schema, serve, shards, tlpdb
+from pkgdb import begin, collection, kinds, machine, schema, serve, shards, tlpdb
+
+
+SATEX = begin.satex_of(os.environ.get("TEXDB_SATEX"))
 
 
 def entry(
@@ -149,7 +153,7 @@ class Lists(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.tmp = tmp.name
         lists(self.tmp)
-        self.files = site.write(self.tmp, Path(self.tmp, "out"), {2020: "2020-10-01"})
+        self.files = site.write(SATEX, self.tmp, Path(self.tmp, "out"), {2020: "2020-10-01"})
         self.index = json.loads(self.files["index.json"])
         self.rows = {r[0]: r for r in self.index["packages"]}
 
@@ -158,8 +162,20 @@ class Lists(unittest.TestCase):
 
     def test_a_list_of_the_network_names_the_files_as_an_installed_one(self):
         installed = entry("a")
-        self.assertIn("texmf-dist/", installed)
-        self.assertEqual(tlpdb.parse(installed.replace("texmf-dist/", "RELOC/")), tlpdb.parse(installed))
+        network = installed.replace("texmf-dist/", "RELOC/") + "\nrelocated 1"
+        found = tlpdb.parse(SATEX, network.encode())
+        self.assertEqual(found["a"]["run"], ["texmf-dist/tex/latex/a/a.sty"])
+        self.assertEqual(found, tlpdb.parse(SATEX, installed.encode()))
+
+    def test_a_kept_list_tells_nothing_of_its_installation(self):
+        kept = []
+        for system, source in (("x86_64-linux", "/home/me/tlnet"), ("windows", "https://ctan.org")):
+            listed = Path(self.tmp, "texlive.tlpdb")
+            settings = f"name 00texlive.installation\ndepend opt_location:{source}"
+            listed.write_text("\n\n".join([settings, entry("a"), entry(f"a.{system}")]) + "\n")
+            collection.listed(SATEX, Path(self.tmp), SimpleNamespace(year=2021, listed=listed))
+            kept.append(gzip.decompress(Path(self.tmp, "lists/2021.gz").read_bytes()).decode())
+        self.assertEqual(kept, [entry("a") + "\n"] * 2)
 
     def test_only_packages(self):
         self.assertEqual(sorted(self.rows), ["changed", "gone", "kept", "newname", "odd", "oldname"])
@@ -197,14 +213,14 @@ class Lists(unittest.TestCase):
         self.assertEqual(json.loads(self.files["text.json"])["odd"], "Long text of two lines.")
 
     def test_same_bytes(self):
-        self.assertEqual(site.write(self.tmp, Path(self.tmp, "again"), {2020: "2020-10-01"}), self.files)
+        self.assertEqual(site.write(SATEX, self.tmp, Path(self.tmp, "again"), {2020: "2020-10-01"}), self.files)
 
     def test_no_lists(self):
         with tempfile.TemporaryDirectory() as empty, self.assertRaises(FileNotFoundError):
-            site.write(empty, Path(empty, "out"))
+            site.write(SATEX, empty, Path(empty, "out"))
 
     def test_ctan_adds_up(self):
-        files = site.write(self.tmp, Path(self.tmp, "ctan"), ctan=CTAN)
+        files = site.write(SATEX, self.tmp, Path(self.tmp, "ctan"), ctan=CTAN)
         index = json.loads(files["index.json"])
         ctan = index["ctan"]
         self.assertEqual(ctan, {"date": "", "total": 5, "tl": 1, "part": 1, "was": 1, "only": 2})
@@ -257,7 +273,7 @@ class Lists(unittest.TestCase):
                     ),
                 ),
             )
-            files = site.write(tmp, Path(tmp, "out"))
+            files = site.write(SATEX, tmp, Path(tmp, "out"))
         index = json.loads(files["index.json"])
         self.assertEqual((index["releases"][0]["kinds"], index["releases"][0]["total"]), ([1, 1, 1], 3))
         self.assertEqual(index["stats"]["needed"], [["b", 1]])
@@ -268,7 +284,7 @@ class Lists(unittest.TestCase):
                 tmp,
                 (("2019", [entry("a", topics="x")]), ("2020", [entry("a", topics="x tagged"), entry("b", topics="x")])),
             )
-            stats = json.loads(site.write(tmp, Path(tmp, "out"))["index.json"])["stats"]
+            stats = json.loads(site.write(SATEX, tmp, Path(tmp, "out"))["index.json"])["stats"]
         self.assertEqual(stats["topics"]["new"], [["x", 1]])
         self.assertEqual(stats["topicYears"], {"x": [1, 2]})
 
@@ -295,7 +311,7 @@ class Lists(unittest.TestCase):
         )
         miktex = tlpdb.manifests(text)
         self.assertEqual(sorted(miktex), ["alone", "kept", "miktex-tool", "other-name"])
-        files = site.write(self.tmp, Path(self.tmp, "mik"), ctan=CTAN, miktex=miktex, miktex_date="2020-12-20")
+        files = site.write(SATEX, self.tmp, Path(self.tmp, "mik"), ctan=CTAN, miktex=miktex, miktex_date="2020-12-20")
         index = json.loads(files["index.json"])
         self.assertEqual(
             index["dists"][1],
@@ -323,7 +339,7 @@ class Lists(unittest.TestCase):
                     ("2022", [entry("a", rev=4, version="2", topics="new")]),
                 ),
             )
-            files = site.write(tmp, Path(tmp, "out"))
+            files = site.write(SATEX, tmp, Path(tmp, "out"))
         self.assertEqual(
             json.loads(files[f"d-{schema.shard_of('a')}.json"])["a"]["ch"],
             {"1": ["documentation"], "2": [], "3": ["version", "documentation", "description"]},
@@ -332,9 +348,8 @@ class Lists(unittest.TestCase):
     def test_topics_of_the_catalogue(self):
         with tempfile.TemporaryDirectory() as tmp:
             lists(tmp, (("2019", [entry("b")]), ("2020", [entry("a", topics="x y x")])))
-            index = json.loads(
-                site.write(tmp, Path(tmp, "out"), names_of=[{"key": "x", "details": "the  x &amp; more"}])["index.json"]
-            )
+            names = [{"key": "x", "details": "the  x &amp; more"}]
+            index = json.loads(site.write(SATEX, tmp, Path(tmp, "out"), names_of=names)["index.json"])
         self.assertEqual(
             (index["topics"], index["topicNames"]), (["maths", "table", "x", "y"], ["", "", "The x & more", ""])
         )
@@ -351,7 +366,7 @@ class Lists(unittest.TestCase):
                     "files": [f"tex/latex/{user}/{user}.sty"]
                 }
                 machine.keep(Path(tmp, f"sat/raw/{user}/tex~latex~{user}~{user}.sty.2020.load.json.gz"), record)
-            files = site.write(tmp, Path(tmp, "out"), sat=Path(tmp, "sat"))
+            files = site.write(SATEX, tmp, Path(tmp, "out"), sat=Path(tmp, "sat"))
         self.assertEqual(json.loads(files["index.json"])["stats"]["needed"], [["a", 2]])
         self.assertEqual(json.loads(files[f"d-{schema.shard_of('a')}.json"])["a"]["needed"], ["b", "c"])
         self.assertEqual(

@@ -4,12 +4,13 @@ import copy
 import dataclasses
 import datetime
 import json
-import lzma
+import subprocess
 import sys
 import time
 import urllib.error
 import urllib.request
 
+from .begin import satex_of
 from .jobs import BY_HAND, NIGHT, jobs_of
 from .machine import keep, read_kept
 from .pack import unpack
@@ -125,12 +126,12 @@ def check_ctan(state, packages, today, until=float("inf")):
     return events
 
 
-def check_texlive(state, today):
+def check_texlive(satex, state, today):
     """Brings `state` up to date with TeX Live's network archive and gives the events."""
     data, modified = changed_since(f"{MIRROR}/{TEXLIVE}", state["modified"].get("texlive", ""))
     if data is None:
         return []
-    release = parse(lzma.decompress(data).decode("utf-8", "replace"))
+    release = parse(satex, data)
     # the archive serves a list without the catalogue at times
     if 2 * sum(bool(package.get("license")) for package in release.values()) < len(release):
         raise Damaged("most packages have no licence")
@@ -140,7 +141,7 @@ def check_texlive(state, today):
     return events
 
 
-def checked(last, today, packages, until=float("inf")):
+def checked(satex, last, today, packages, until=float("inf")):
     """The state after a check: the `last` one with the new events, and in `asked` the packages to be run. One that
     failed is among them for a week, then it waits for another satex or revision. A source that does not answer, or whose
     list is damaged, leaves its part as it was. The first check of a source only learns what is there."""
@@ -148,13 +149,13 @@ def checked(last, today, packages, until=float("inf")):
     fresh = []
     for name, at, check in (
         ("CTAN", "ctan", lambda: check_ctan(state, packages, today, until)),
-        ("TeX Live", "texlive", lambda: check_texlive(state, today)),
+        ("TeX Live", "texlive", lambda: check_texlive(satex, state, today)),
     ):
         first = not state[at]
         try:
             found = check()
             fresh += [] if first else found
-        except (OSError, ValueError, KeyError, lzma.LZMAError) as why:
+        except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as why:
             print(f"::warning::{name} was not checked: {why}", file=sys.stderr)
     shown = [e for e in state["events"] if e["date"] >= day_before(today, SHOWN)]
     asked = {(e.at, e.name) for e in fresh if e.what != "withdrawn"}
@@ -178,7 +179,7 @@ def news(args):
     last, packages = pack.get("news"), pack["catalogue"]["packages"]
     had, until = len(packages), time.monotonic() + args.seconds
     today = str(datetime.datetime.now(datetime.timezone.utc).date())
-    state = {"parts": {}} | checked(last, today, packages, until) | {"satex": args.sources}
+    state = {"parts": {}} | checked(satex_of(args.satex), last, today, packages, until) | {"satex": args.sources}
     jobs = jobs_of(args.years, state, args.full)
     state["jobs"] = jobs
     # new records are kept by the pack alone

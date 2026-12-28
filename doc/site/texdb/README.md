@@ -42,6 +42,7 @@ there is none. A run that a limit of time ended is never a fact, its package is 
   `archive/NAME.rREVISION.tar.xz` in `tlnet`; `files` `{file name: package, or several}` for TeX and BibTeX files. The
   newest release changes daily: a sum fits its revision only
 - `catalogue.json.xz`: CTAN's catalogue: `packages` `{key: record}` and `people` `{id: name}`
+- `tlpdb-NN.xz`: `texlive.tlpdb`, the package list of a TeX Live release, for when its servers do not answer
 - `news.json.xz`: The last check of CTAN and TeX Live, `null` before the first: `checked`, its date; `events` `[{date,
   at, what, name, before}]` of three months, `at` `ctan` or `texlive`, `what` `new`, `updated`, `renamed` (it was
   `before`) or `withdrawn`; `failed` `{at: {package: why}}`, those that keep an older record and are run again;
