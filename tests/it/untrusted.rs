@@ -1,6 +1,7 @@
 //! `satex compile` of a stranger's project: nothing of the project runs and nothing outside it changes until the user
 //! trusts the folder ([`satex::project::trust`]).
 #![cfg(unix)]
+use crate::support::missing;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -39,10 +40,6 @@ fn compile(root: &Path, file: &str, args: &[&str]) -> String {
 
 fn pwned(root: &Path) -> bool {
     walkdir::WalkDir::new(root).into_iter().flatten().any(|e| e.file_name() == "PWNED")
-}
-
-pub(crate) fn missing(tools: &[&str]) -> bool {
-    !crate::support::installed() || tools.iter().any(|t| satex::project::paths::which(t).is_err())
 }
 
 #[test]

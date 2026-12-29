@@ -262,6 +262,11 @@ pub fn tex_path(path: &Path) -> String {
     path.display().to_string().replace('\\', "/")
 }
 
+/// Whether TeX Live or one of the programs is not on this machine.
+pub fn missing(tools: &[&str]) -> bool {
+    !installed() || tools.iter().any(|t| satex::project::paths::which(t).is_err())
+}
+
 pub fn test_cache() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/test-cache")
 }

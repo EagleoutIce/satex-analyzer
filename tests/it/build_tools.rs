@@ -78,7 +78,7 @@ fn a_package_not_read_needs_the_tool_the_settings_name() {
 fn the_index_is_the_one_makeindex_makes() {
     use satex::engine::tex::UNKNOWN_ANY;
     use satex::plugins::tool::makeindex::{Options, Style, ind};
-    if crate::untrusted::missing(&["makeindex"]) {
+    if crate::support::missing(&["makeindex"]) {
         return;
     }
     const PIECES: [&str; 26] = [
