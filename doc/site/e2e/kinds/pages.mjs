@@ -50,6 +50,13 @@ export async function pages(p, sc) {
       for (const [where, text, px] of await p.eval(OUT)) res.fails.push(`${new URL(url).pathname} at ${width} px: "${text}" sticks ${px} px out of ${where}`);
     }
   }
+  const play = new URL('/play/', ctx.url).href;
+  for (const width of [1866, 1480]) {
+    await p.s('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false });
+    if (!await go(play)) { res.fails.push('/play/ does not load'); break; }
+    const off = await p.eval(`(() => { const r = document.querySelector('.play-split').getBoundingClientRect(); return Math.round(Math.max(r.left, innerWidth - r.right)); })()`);
+    if (off > 1) res.fails.push(`/play/ at ${width} px: ${off} px beside the playground stay empty`);
+  }
   res.info.pages = todo.size;
   return res;
 }

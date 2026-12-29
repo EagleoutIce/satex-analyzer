@@ -44,6 +44,8 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html { scroll-padding-top: 1rem; scrollbar-gutter: stable; }
+/* the playground fills the window and scrolls inside */
+html:has(> body.play) { scrollbar-gutter: auto; }
 /* the drawing pad inside another page has no frame of the site */
 .framed .draw-page > :is(.top, footer) { display: none; } .draw-page #draw-theme { display: none; } .framed .draw-page #draw-theme { display: inline-flex; }
 body {
