@@ -1377,20 +1377,20 @@
   let served = null, refineTimer = 0, restedAt = -1;
   /** The caret has not moved and nothing was typed since `at`. */
   const stayed = (at) => at.v === version && at.file === uri() && editor.cursor()[1] === at.head;
-  /** The server's list once the word rests, into the open list. Never during a run: `refreshKept` asks at its end. */
+  /** `then` once no run is going, where the caret still stands: one that falls into a run waits, it is never lost. */
+  function onceRested(at, ms, then) {
+    clearTimeout(refineTimer);
+    refineTimer = setTimeout(() => { if (!stayed(at)) return; if (running) return onceRested(at, REFINE_MS, then); then(); }, ms);
+  }
+  /** The server's list once the word rests, into the open list, or opening one where the page's own had none. */
   function refine(ask) {
     const at = { v: version, file: uri(), head: editor.cursor()[1] };
-    clearTimeout(refineTimer);
-    refineTimer = setTimeout(() => {
-      if (running || !stayed(at)) return;
-      ask().then((r) => { if (!r.length || !stayed(at)) return; if (document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); else if (retryCompletion) editor.complete?.(); });
-    }, restedAt === version ? 0 : REFINE_MS);
+    onceRested(at, restedAt === version ? 0 : REFINE_MS,
+      () => ask().then((r) => { if (!r.length || !stayed(at)) return; if (document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); else if (retryCompletion) editor.complete?.(); }));
   }
   /** Typed on in a list of the page's own: once the word rests, the list is asked again (`refine` then asks the server). */
   function typedOn() {
-    clearTimeout(refineTimer);
-    const at = { v: version, file: uri(), head: editor.cursor()[1] };
-    refineTimer = setTimeout(() => { if (running || !stayed(at)) return; restedAt = version; editor.refresh?.(); }, REFINE_MS);
+    onceRested({ v: version, file: uri(), head: editor.cursor()[1] }, REFINE_MS, () => { restedAt = version; editor.refresh?.(); });
   }
   /** Whether the last answer of `completions` was the page's own (the kept items), the server's still to come. */
   let answerKept = false;
@@ -1704,7 +1704,7 @@
     }
     /** previews.json's pictures once read (`paPreviews`): the list shows them where the server sent none. */
     let sheet = null;
-    const sheetPreview = (label) => { if (sheet === null) { sheet = false; paPreviews().then((got) => { sheet = got ?? false; }); } return sheet ? previewOf(sheet, label) : undefined; };
+    const sheetPreview = (label) => { if (sheet === null) { sheet = false; paPreviews().then((got) => { sheet = got; }); } return sheet ? previewOf(sheet, label) : undefined; };
     /** Draw's symbols as a second sheet, read when a command list first asks. */
     let glyphs = null;
     const readGlyphs = async () => {

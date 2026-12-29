@@ -253,7 +253,8 @@ await run('network', async () => {
   await A.send('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   await dropCaches();
   for (const ex of ['context.tex', 'option-clash.tex', 'spacing.tex']) await answered(A, `network-fail ${ex}`, () => exampleClick(A, ex));
-  let h = await settle(A, 'network-fail');
+  // the page is idle while the failing downloads are still retried, its findings rightly dimmed until the run without them
+  let h = await settle(A, 'network-fail', (h) => !h.listStale);
   consistent('network-fail', h, { example: 'spacing.tex' });
   const needs = async (pkg) => { await A.js(`document.querySelector('.cm-content').focus()`); await A.key('Home', 2, 'Home'); await A.key('End', 0, 'End'); await A.send('Input.insertText', { text: `\n\\usepackage{${pkg}}` }); };
   await needs('todonotes');
