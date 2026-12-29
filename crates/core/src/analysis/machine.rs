@@ -3435,6 +3435,8 @@ struct LineGuard {
     lines: LookupMap<GuardKey, (u64, u8)>,
     cuts: u32,
     forks: LookupMap<(GuardKey, Span), SiteForks>,
+    /// The line whose undecided choices passed `limits.site_forks` last.
+    widened: Option<GuardKey>,
     held: HeldCharges,
     peak: u64,
     tally: LookupMap<(FileId, u32), u64>,

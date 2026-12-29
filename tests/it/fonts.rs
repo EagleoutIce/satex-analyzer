@@ -755,3 +755,46 @@ fn a_font_luaotfload_finds_nowhere_is_the_null_font() {
     );
     assert_eq!(found, "F");
 }
+
+/// A TeX tree of its own with Latin Modern, with or without XeTeX's ligature mapping.
+fn tree_with_mapping(name: &str, mapping: bool) -> Option<Config> {
+    let tree = crate::support::scratch_dir(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/fonts").join(name),
+    );
+    let mut files = vec!["fonts/opentype/public/lm/lmroman10-regular.otf"];
+    files.extend(mapping.then_some("fonts/misc/xetex/fontmapping/base/tex-text.map"));
+    for file in files {
+        let from = std::process::Command::new("kpsewhich").arg(file.rsplit('/').next()?).output().ok()?;
+        let from = String::from_utf8(from.stdout).ok()?.trim().to_string();
+        std::fs::create_dir_all(tree.join(file).parent()?).ok()?;
+        std::fs::copy(from, tree.join(file)).ok()?;
+    }
+    Some(Config {
+        engine: Some(Engine::XeTeX),
+        load: Load { packages: false, classes: false, inputs: false, format: false, ..Default::default() },
+        texmf: Texmf { kpsewhich: false, fallback: false, bundle: Some(tree), ..Default::default() },
+        ..crate::support::config()
+    })
+}
+
+const MAPPED: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\font\\f=\"[lmroman10-regular]:mapping=tex-text;\" at 10pt \\f
+\\setbox0\\hbox{a}\\edef\\letter{\\the\\wd0}\\setbox0\\hbox{--}\\edef\\dash{\\the\\wd0}";
+
+#[test]
+fn a_font_without_its_mapping_keeps_the_letters_it_does_not_map() {
+    let (Some(with), Some(without)) = (tree_with_mapping("mapped", true), tree_with_mapping("unmapped", false)) else {
+        return;
+    };
+    let body = |cfg: &Config, name| crate::support::body(&Machine::analyze(MAPPED, None, cfg), name);
+    // xetex: 5.0pt
+    assert_eq!((body(&with, "letter"), body(&without, "letter")), ("5.0pt".into(), "5.0pt".into()));
+    assert!(body(&without, "dash").contains('?'), "a ligature may be set: {}", body(&without, "dash"));
+}
+
+#[test]
+fn a_mapping_read_for_a_font_is_a_file_of_the_run() {
+    let Some(cfg) = tree_with_mapping("listed", true) else { return };
+    let analysis = Machine::analyze(MAPPED, None, &cfg);
+    let paths: Vec<_> = analysis.files.iter().map(|f| f.path.clone()).collect();
+    assert!(paths.iter().any(|p| p.ends_with("tex-text.map")), "{paths:?}");
+}

@@ -4094,8 +4094,15 @@ impl Machine<'_> {
     ) -> Option<Rc<crate::engine::native::Shaping>> {
         let base = self.base().to_path_buf();
         let mapping = |m: &str| {
-            let path = self.resolver_mut().font(m, "map", &base)?;
-            crate::engine::native::mapping_inputs(&crate::project::overlay::read_to_string(&path).ok()?)
+            let Some(path) = self.resolver_mut().font(m, "map", &base) else {
+                // Without its source a compiled mapping may map any character. Without either, only the
+                // ligatures an engine has built in are left, all of punctuation.
+                let compiled = self.resolver_mut().font(m, "tec", &base).is_some();
+                return (!compiled).then(|| ('!'..='~').filter(char::is_ascii_punctuation).map(u32::from).collect());
+            };
+            let source = crate::project::overlay::read_to_string(&path).ok()?;
+            self.register_file(path.display().to_string(), crate::engine::builtins::LoadKind::Font);
+            crate::engine::native::mapping_inputs(&source)
         };
         crate::engine::native::Shaping::new(map, features, lua, heights, mapping).map(Rc::new)
     }

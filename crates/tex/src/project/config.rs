@@ -115,6 +115,9 @@ pub struct Limits {
     pub text_line_steps: u64 = 128_000_000,
         /// Multiplies `site_forks` inside a value scan, whose arms join again where the scan ends.
     pub scan_site_factor: u32 = 16,
+        /// What a step counts for `line_steps` once `site_forks` widened a choice of the line: past it the line
+        /// works on unknown values.
+    pub widened_step_cost: u64 = 16,
         /// How many nested calls are recorded for learning and summaries.
     pub call_rec_depth: u16 = 64,
         /// Undecided choices in output routines a run follows both ways before `analysis.assume_page_one_arm`

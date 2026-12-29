@@ -2076,6 +2076,25 @@ fn work_on_waiting_paths_counts_against_the_line_budget() {
     assert!(cut(&run(1, free.steps)), "the walks of the waiting paths are charged to the line");
 }
 
+#[test]
+fn a_line_whose_choices_were_widened_uses_its_budget_up_sooner() {
+    let work = "\\def\\work{\\ifnum\\count2<9000 \\advance\\count2 1 \\expandafter\\work\\fi}";
+    let choices = "\\def\\choose{\\ifnum\\pdfuniformdeviate2=0 \\count3=1 \\else\\count3=2 \\fi}";
+    let start = format!("\\catcode`\\{{=1 \\catcode`\\}}=2 {work}{choices}\n");
+    let run = |line: &str, cost: u64, line_steps: u64| {
+        let mut cfg = cfg(1_000_000_000);
+        (cfg.limits.site_forks, cfg.limits.widened_step_cost, cfg.limits.line_steps) = (1, cost, line_steps);
+        Machine::analyze(&format!("{start}{line}\n"), None, &cfg)
+    };
+    let cut =
+        |a: &satex::analysis::machine::Analysis| a.facts.diagnostics.iter().any(|d| d.code == Code::LineBudgetCut);
+    let (exact, widened) = ("\\work".to_string(), format!("{}\\work", "\\choose".repeat(12)));
+    let enough = 4 * run(&widened, 1, 0).steps;
+    assert!(!cut(&run(&widened, 1, enough)), "without a cost the line is read whole");
+    assert!(cut(&run(&widened, 16, enough)), "with it the line is cut");
+    assert!(!cut(&run(&exact, 16, enough)), "a line without a choice keeps its budget");
+}
+
 /// tex.web § 479: a `#` with no parameter after it stays a `#` character.
 #[test]
 fn a_hash_with_no_parameter_stays_a_character() {

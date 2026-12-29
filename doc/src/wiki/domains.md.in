@@ -333,6 +333,8 @@ The analysis ends even on a runaway loop because the work per source line is lim
 
 Past `limits.line_steps` (in the body `limits.text_line_steps`) the running commands are abandoned, what they assigned is unknown, and the rest of the line is read (`line-budget-cut`). If the line runs over again, it is skipped (`stalled-line-skipped`), and after `limits.line_overruns` cuts the run stops (`budget-exhausted`).
 
+Once `limits.site_forks` widened a choice on a line, the line works on unknown values and finds little more. Each further step then counts `limits.widened_step_cost` times.
+
 ### Where floats and marks land
 
 SaTeX does not place lines on pages, so it cannot know where a float fits or where `\pdfsavepos` ends up. These points are assumed.

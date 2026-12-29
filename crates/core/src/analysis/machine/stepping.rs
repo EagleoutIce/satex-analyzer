@@ -954,6 +954,12 @@ impl<'a> Machine<'a> {
         // Paths that part without end are each compared with each other, so a step is charged more
         // with the square of their number.
         let spent = spent * (1 + (self.waiting.pow(2) / WAITING_PER_STEP.pow(2)) as u64);
+        // What a line does after its choices were widened is work on unknown values: it grows without end and finds
+        // little, so it uses the line's budget up sooner than exact work.
+        let spent = match self.guard.widened == Some(key) {
+            true => spent.saturating_mul(self.limits.widened_step_cost.max(1)),
+            false => spent,
+        };
         let entry = self.guard.lines.entry(key).or_default();
         entry.0 += spent;
         if entry.0 > self.guard.peak {
@@ -1036,6 +1042,7 @@ impl<'a> Machine<'a> {
         if *count <= limit {
             return false;
         }
+        self.guard.widened = Some(key.0);
         if *count == limit + 1 {
             let file = self.out.short_name(site.file).to_string();
             let at = self.position_span();
