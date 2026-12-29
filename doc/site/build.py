@@ -818,7 +818,7 @@ def kernel_caches(satex, work, project, kernel, flags):
     archive = work / f"satex-cache-{kernel}.bin"
     stamp = archive.with_suffix(".key")
     texts = [(project / n).read_text() for n in [SAMPLE, *projects()[SAMPLE]]]
-    want = f"{KEY} {digest(json.dumps([FORMAT_FAMILY[kernel], SAMPLE, *texts, *AS_SERVER]).encode())}"
+    want = f"{KEY} used {digest(json.dumps([FORMAT_FAMILY[kernel], SAMPLE, *texts, *AS_SERVER]).encode())}"
     built = stamp.read_text() if stamp.is_file() else None
     if archive.is_file() and built == want:
         return archive
@@ -830,13 +830,17 @@ def kernel_caches(satex, work, project, kernel, flags):
     alone.mkdir(parents=True)
     shared.mkdir(parents=True, exist_ok=True)
     own = f"format-{FORMAT_FAMILY[kernel]}-"
+    before = time.time() - 60
     for f in shared.glob(own + "*"):
-        shutil.copy2(f, alone / f.name)
+        os.utime(shutil.copy2(f, alone / f.name), (before, before))
     kenv = dict(os.environ, SATEX_CACHE=str(alone))
     proc([str(satex), *flags, *AS_SERVER, "lint", "-f", SAMPLE], cwd=project, env=kenv, capture_output=True, check=False)
-    # another kernel's format the sample's run built (XeTeX's, ~25 MB) is no part of this one's first download
+    # A run touches the format it reads. Neither another kernel's (XeTeX's, ~25 MB) nor one of other files is part of the first download
+    used = [f for f in alone.glob(own + "*.postcard") if f.stat().st_mtime > before + 30]
+    if not used:
+        sys.exit(f"playground: the example loads no {kernel} kernel")
     for f in alone.glob("format-*"):
-        if not f.name.startswith(own):
+        if f not in used:
             f.unlink()
     run(str(satex), "cache", "export", str(archive), env=kenv)
     stamp.write_text(want)
