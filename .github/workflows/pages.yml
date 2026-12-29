@@ -149,6 +149,13 @@ jobs:
       - name: Build satex
         run: cargo build --locked --profile ci --features tools -p satex-analyzer -p satex-docs --bin satex --bin satex-doc # the server's features: one library build
 
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: satex-listing
+          path: target/ci/satex
+          retention-days: 1
+          overwrite: true
+
       # Failing, the checked-in pages are used and `report` is red.
       - name: Generate the documentation
         id: docs
@@ -169,8 +176,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           SATEX_WASM_READY: wasm.ready
+          SATEX_LISTINGS_READY: listings-1.ready listings-2.ready listings-3.ready listings-4.ready
         run: |
           python3 scripts/ci-await-artifact.py wasm wasm wasm-build wasm.ready &
+          for i in 1 2 3 4; do
+            python3 scripts/ci-await-artifact.py "listings-$i" "Files read by packages ($i/4)" "site-work/listings-$i" "listings-$i.ready" &
+          done
           # stopped with all it started, before the step's own limit: what is done is saved whole for the next run
           timeout --kill-after=60 125m python3 doc/site/build.py --satex target/ci/satex --wasm wasm-build --work site-work --out site
 
@@ -225,6 +236,45 @@ jobs:
         id: lacks
         run: |
           { echo "text<<END-OF-LACKS"; cat site-work/left-out.txt; echo "END-OF-LACKS"; } >> "$GITHUB_OUTPUT"
+
+  # The longest part of the build, shared out: which files each package reads. `generate` lists itself what is missing here.
+  listings:
+    name: Files read by packages (${{ matrix.share }}/4)
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        share: [1, 2, 3, 4]
+    permissions:
+      contents: read
+      actions: read
+    container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
+    steps:
+      - *tools
+      - *checkout
+      - *trusted
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: *remembered
+          key: *memory
+          restore-keys: *memories
+      - name: List the files
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci-await-artifact.py satex-listing generate target/ci satex.ready
+          chmod +x target/ci/satex
+          # a document that fails is tried again by `generate`, which reports it
+          python3 doc/site/build.py --satex target/ci/satex --listings-only --share ${{ matrix.share }}/4 --work site-work --out site || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: listings-${{ matrix.share }}
+          path: site-work/listings.json
+          retention-days: 1
+          overwrite: true
 
   # The page without the slow data (`--fast`: the last run's caches, cards and lists), so that a fault of the page shows
   # in minutes. `e2e` runs the same scenarios again on the whole site before it deploys.

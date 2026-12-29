@@ -937,7 +937,20 @@ def language_sets(satex, work, held):
     return {name: (found, sorted(n for n in {*needs.get(name, ()), "more"} if n in files and n != name)) for name, found in files.items()}
 
 
-def bundle(satex, work, listings_only=False):
+def shared_listings(work, ready):
+    """Takes over what other jobs listed (`--share`), each once its file of `ready` exists. What one did not list is
+    listed here, so a job that failed only costs time."""
+    for i, flag in enumerate(map(Path, ready.split()), 1):
+        while not flag.exists():
+            time.sleep(1)
+        part = work / f"listings-{i}" / "listings.json"
+        if flag.read_text() == "ok" and part.is_file():
+            LISTINGS.update({k: v for k, v in json.loads(part.read_text()).items() if k not in LISTINGS or LISTINGS[k]["inputs"] != v["inputs"]})
+        else:
+            print(f"playground: warning: no listings of share {i}, listing its files here", file=sys.stderr)
+
+
+def bundle(satex, work, listings_only=False, share=None):
     """Builds the download bundles. A kernel's holds the TeX files and cache entries of the default sample, a package's
     or class's what loading it adds on top of the bundles it `needs`."""
     docs = sources()
@@ -979,13 +992,16 @@ def bundle(satex, work, listings_only=False):
             else:
                 absent.setdefault(kernel, []).append(it)
 
+    shared_listings(work, os.environ.get("SATEX_LISTINGS_READY", ""))
+    # every share lists the examples: their packages are the second round
+    mine = lambda jobs: jobs[share[0] - 1::share[1]] if share else jobs
     listed_names = installed(package_names())
-    take([(kernel, flags, doc) for kernel, _, flags in KERNELS for doc in docs if runs_on(kernel, doc)] + probe(listed_names), "[4/4] files read by examples and packages")
+    take([(kernel, flags, doc) for kernel, _, flags in KERNELS for doc in docs if runs_on(kernel, doc)] + mine(probe(listed_names)), "[4/4] files read by examples and packages")
     more = installed(list(dict.fromkeys(sorted(f"{p.stem}.cls" if p.suffix == ".cls" else p.stem
                                                for (_, it), paths in list(reads.items()) if it in {d.name for d in docs}
                                                for p in paths if p.suffix in (".sty", ".cls")))))
     more = [n for n in more if n not in listed_names]
-    take(probe(more), "[4/4] files read by their packages")
+    take(mine(probe(more)), "[4/4] files read by their packages")
     if listings_only:
         return
     libraries = {q for p in dist.glob("tex/*/pgf") for q in p.rglob("*") if re.fullmatch(r"(?:tikz|pgf)library.*\.code\.tex", q.name)}
@@ -2589,6 +2605,8 @@ def main():
     ap.add_argument("--database", type=Path, metavar="PACK", help="only the Database page, of this pack of scripts/texdb.py")
     ap.add_argument("--listings-only", action="store_true",
                     help="only run satex over every example and package in every kernel, and fail if one crashes or lists a name no file has")
+    ap.add_argument("--share", metavar="I/N", type=lambda s: tuple(map(int, s.split("/"))),
+                    help="with --listings-only: only the I-th of N parts of the packages, for jobs that run at the same time")
     ap.add_argument("--fresh", action="store_true", help="redo every satex run instead of reusing WORK/listings.json and WORK/memo")
     ap.add_argument("--keep-listings", action="store_true",
                     help="reuse the files each package was listed to read across satex builds (a development loop: "
@@ -2628,7 +2646,7 @@ def main():
         # a listing with a name no file has is an older satex's fault: listed again
         LISTINGS.update((k, v) for k, v in json.loads(listings.read_text()).items() if isinstance(v, dict) and all(map(str.isprintable, v["paths"])))
     if args.listings_only:
-        bundle(SATEX, work, listings_only=True)
+        bundle(SATEX, work, listings_only=True, share=args.share)
         sys.exit("\n".join(["satex is at fault:", *sorted(FAULTS)]) if FAULTS else None)
 
     cargo = (lambda m: m["package"] | m["workspace"]["package"])(tomllib.loads((ROOT / "Cargo.toml").read_text()))
