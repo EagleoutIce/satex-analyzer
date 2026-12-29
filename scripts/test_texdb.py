@@ -46,6 +46,7 @@ from pkgdb import (
     remote,
     running,
     schema,
+    tagging,
     tlpdb,
     totals,
     tree,
@@ -63,6 +64,32 @@ def lint(seconds, *findings):
         "stats": {"steps": 10, "cpu": seconds, "exhausted": False, "stopped": None},
         "lint": list(findings),
     }
+
+
+class Tagging(unittest.TestCase):
+    def test_the_list_fills_in_what_ctan_does_not_say(self):
+        known = {"a.sty": 4, "a-more.sty": 2, "b1.sty": 4, "b2.sty": 1, "c.sty": 0, "d.cls": 3, "e.sty": 4}
+        files = {"a": ["a.sty", "a-more.sty"], "b": ["b1.sty", "b2.sty"], "c": ["c.sty"], "d": ["d.cls"], "e": ["e.sty"]}
+        newest = {n: {"topics": "tagged-pdf-incompatible" if n == "e" else "maths"} for n in files}
+        entries = {"d": {"topics": "class"}, "z": {}}
+        given = tagging.told({2025: {}, 2026: newest}, entries, known, lambda p: files[next(n for n in newest if newest[n] is p)])
+        self.assertEqual(given, 4)
+        of = {n: p["topics"].split() for n, p in newest.items()}
+        self.assertEqual(of["a"], ["maths", "tagged-pdf"], "the file it is named for")
+        self.assertEqual(of["b"], ["maths", "tagged-pdf-partially"], "its files differ")
+        self.assertEqual(of["c"], ["maths"], "unchecked says nothing")
+        self.assertEqual(of["d"], ["maths", "tagged-pdf-partially"])
+        self.assertEqual(of["e"], ["tagged-pdf-incompatible"], "CTAN's own word stays")
+        self.assertEqual(entries, {"d": {"topics": ["class", "tagged-pdf-partially"]}, "z": {}})
+
+    def test_satex_reads_the_list(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            at = Path(tmp)
+            (at / tagging.LIST).write_text(
+                "\\makeatletter\n\\def\\say#1#2{\\expandafter\\chardef\\csname t@status@#1\\endcsname#2\\relax}\n"
+                "\\say{one_two.sty}{4}\\say{b.cls}{0}\n\\makeatother\n"
+            )
+            self.assertEqual(tagging.statuses(SATEX, at), {"one_two.sty": 4, "b.cls": 0})
 
 
 class Runs(unittest.TestCase):

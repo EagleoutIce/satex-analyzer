@@ -15,7 +15,7 @@ SITE = ROOT / "doc" / "site"
 sys.path.insert(0, str(ROOT / "scripts"))
 import bench_releases
 import tlpdb_site
-from pkgdb import letters, shards
+from pkgdb import letters, shards, tagging
 from pkgdb.pack import first_with_results, results
 from pkgdb.package_pages import loads_of
 from pkgdb.schema import Column, shard_of
@@ -2096,10 +2096,13 @@ def texlive(satex, work, out, repo):
     known = database_facts(work)
     if not known:
         print("texlive: no facts from satex, scripts/texdb.py collect makes them", file=sys.stderr)
+    tagged = tagging.statuses(satex, work)
+    if not tagged:
+        left_out("the LaTeX Project's list of tagged PDF: this TeX has none")
     files = tlpdb_site.write(
         satex, lists, packed, kernels, json.loads(ctan[0].read_bytes()) if ctan else None, ctan[1] if ctan else "", known,
         manifests(miktex[0].read_text(errors="replace")) if miktex else None, miktex[1] if miktex else "",
-        json.loads(topics[0].read_bytes()) if topics else None)
+        json.loads(topics[0].read_bytes()) if topics else None, tagged=tagged)
     data = f"data/{shards.written(files, out / 'db/data')}"
     sizes = {n: len(gzip.compress(files[n], 9, mtime=0)) for n in ("index.json", "text.json")}
     print(f"texlive: {len(releases_in(lists))} releases, first download {sizes['index.json'] // 1024} KiB gz, "

@@ -23,7 +23,7 @@ from pathlib import Path
 
 import texmap
 import texwords
-from pkgdb import superseded
+from pkgdb import superseded, tagging
 from pkgdb.begin import satex_of, satex_option
 from pkgdb.export import export
 from pkgdb.kinds import kinds, reads
@@ -678,14 +678,17 @@ def write(
     miktex_date="",
     names_of=None,
     root=None,
+    tagged=None,
 ):
     """The data files under `out`, `{file name: bytes}` as written. `sat` is the folder of
-    satex's results (`results`)."""
+    satex's results (`results`), `tagged` what [`tagging.statuses`] gave."""
     releases = releases_of(satex, directory)
     if not releases:
         raise FileNotFoundError(f"no YEAR.gz or YEAR.tlpdb in {directory}")
     got = results(sat, releases) if sat else None
     users = users_of(got["pages"], releases[max(releases)]) if got else {}
+    if tagged:
+        tagging.told(releases, got and got["catalogue"]["packages"], tagged, style_files)
     index, short, text, shards = build(
         releases,
         kernels,

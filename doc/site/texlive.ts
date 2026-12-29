@@ -1078,7 +1078,7 @@ function chipText(d: Data, [k, v]: Chip): string {
   if (k === 'usedby') return `used by ${v}`;
   if (k === 'by') return `by ${v}`;
   if (k === 'tagging' && TAGGED.includes(v.replace(/^!/, ''))) {
-    const word = { supported: 'supported', partly: 'partly', unsupported: 'not supported', unknown: 'unknown' }[v.replace(/^!/, '') as 'partly'];
+    const word = { supported: 'supported', partly: 'partly', unsupported: 'not supported', unknown: 'not tested' }[v.replace(/^!/, '') as 'partly'];
     return v[0] === '!' ? `not tagging ${word}` : `tagging ${word}`;
   }
   if (k === 'state') return { tl: `in TeX Live ${d.years[d.years.length - 1]}`, part: 'part of another package', was: 'gone from TeX Live', ctan: 'only on CTAN', git: 'on GitHub' }[v] ?? v;
@@ -1524,9 +1524,9 @@ function overview(d: Data): View {
   const byUse = (a: Pkg, b: Pkg) => b.needed - a.needed || (a.low < b.low ? -1 : 1), used = (l: Pkg[], look = ''): Item[] => [...l].sort(byUse).slice(0, LINES).map((p) => ({ label: p.name, href: link({ p: p.name }), n: p.needed, look, title: `${p.short}, used by ${some(p.needed, 'package')}` }));
   const styles = d.packages.filter((p) => p.where === 0 && p.files.length), kinds = ([['works', 'green', ['tagged-pdf']], ['in part', 'amber', ['tagged-pdf-partially']], ['does not', 'red', ['tagged-pdf-incompatible', 'tagged-pdf-unsupported']]] as [string, string, string[]][]).map(([t, look, keys]) => { const known = keys.filter((k) => d.topics.includes(k)), chips = known.map((k): Chip => ['topic', k]); return { t, look, chips, l: chips.length ? styles.filter(filter(d, chips)) : [] }; });
   if (kinds.some((k) => k.l.length)) {
-    const all = [...kinds, { t: 'unknown', look: 'grey', chips: [['has', 'untagged']] as Chip[], l: styles.filter(filter(d, [['has', 'untagged']])) }], uses = all.map((k) => k.l.reduce((s, p) => s + p.needed, 0)), most = [Math.max(...all.map((k) => k.l.length), 1), Math.max(...uses, 1)];
+    const all = [...kinds, { t: 'not tested', look: 'grey', chips: [['has', 'untagged']] as Chip[], l: styles.filter(filter(d, [['has', 'untagged']])) }], uses = all.map((k) => k.l.reduce((s, p) => s + p.needed, 0)), most = [Math.max(...all.map((k) => k.l.length), 1), Math.max(...uses, 1)];
     const bar = (n: number, i: number) => `<i><b style="width:${(100 * n / most[i]).toFixed(1)}%"></b></i><em>${num(n)}</em>`;
-    figs.push(`<section class="tl-card tl-two"><h3>Tagged PDF</h3><p class="tl-cols" aria-hidden="true"><span></span><span>packages</span><span>uses</span></p><ol>${all.map((k, i) => `<li class="${mark('square', k.look)}"><a href="${esc(search_('', k.chips, '-needed'))}" aria-label="${esc(`${k.t}: ${some(k.l.length, 'package')}, ${num(uses[i])} uses`)}"><span class="tl-name">${esc(k.t)}</span>${bar(k.l.length, 0)}${bar(uses[i], 1)}</a></li>`).join('')}</ol></section>`);
+    figs.push(`<section class="tl-card tl-two"><h3 title="The packages of TeX Live with a file to load, as the LaTeX Project and CTAN say. Not tested: neither says anything of them yet.">Tagged PDF</h3><p class="tl-cols" aria-hidden="true"><span></span><span>packages</span><span>uses</span></p><ol>${all.map((k, i) => `<li class="${mark('square', k.look)}"><a href="${esc(search_('', k.chips, '-needed'))}" aria-label="${esc(`${k.t}: ${some(k.l.length, 'package')}, ${num(uses[i])} uses`)}"><span class="tl-name">${esc(k.t)}</span>${bar(k.l.length, 0)}${bar(uses[i], 1)}</a></li>`).join('')}</ol></section>`);
     const not = all[2];
     if (not.l.length) figs.push(`<div class="tl-column">${figs.pop()}${answer('Most used without tagging support', search_('', not.chips, '-needed'), not.l.length, used(not.l, mark('square', 'red')))}</div>`);
   }
