@@ -106,6 +106,7 @@ interface Data extends Omit<Index, 'packages'> {
 }
 type Rows = Record<string, number[]>;
 interface Lists {
+  programs?: Rows;
   common?: { loads?: number[]; changes?: number[]; bad?: Rows; open?: Rows; changed?: Rows };
   bad?: Rows;
   rules?: Rows;
@@ -126,7 +127,7 @@ interface Lists {
 type Names = Record<string, number[]>;
 type Past = Record<string, [row: number, came: Span, went: Span | 0, changed: Span[]][]>;
 type Span = [before: number, after: number];
-interface Extra { cols?: string[]; past?: Past | null; ever?: Names; year?: number; sigs?: Map<string, Map<string, Cmd>>; text?: Record<string, string>; index?: Index_ | null; quotes?: Map<string, [string, string, string][]>; names?: Names; cut?: boolean; lists?: Lists | null; quick?: boolean }
+interface Extra { cols?: string[]; past?: Past | null; ever?: Names; year?: number; sigs?: Map<string, Map<string, Cmd>>; text?: Record<string, string>; index?: Index_ | null; quotes?: Map<string, [string, string, string][]>; names?: Names; inside?: Record<string, Record<string, string[]>>; cut?: boolean; lists?: Lists | null; quick?: boolean }
 type Chip = [string, string];
 interface Hit { p: Pkg; tier: number; why: string; as?: string; score?: number }
 interface NameHit { name: string; p: Pkg; note?: string; near?: boolean }
@@ -183,6 +184,8 @@ interface Cmd {
   gives?: string;
   was?: [until: number, use: string][];
   o?: number[];
+  /** Where alone it works: environments, and commands whose argument or group it is. */
+  in?: string[];
 }
 type Place_ = [path: string, line?: number];
 interface Issue { k: string; t?: string; n?: string; other?: string; how?: string; at?: Place_; theirs?: Place_; args?: boolean }
@@ -216,6 +219,10 @@ interface Sat {
   when?: Record<string, string>;
   analyzed?: Analyzed;
   tagging?: string;
+  /** How a file not loaded by its name is loaded, what the main one asks for first, and what it launches. */
+  via?: Record<string, string>;
+  demands?: string;
+  programs?: { run: string[]; asks: boolean; allowed: boolean | null };
   lint?: [string, string, string, number, string][];
   lintAll?: number;
   issues?: Issue[];
@@ -227,12 +234,12 @@ interface PageOptions { root: HTMLElement; base: string }
 interface Lookup { commands: { name: string; by: string[] }[]; packages: { name: string; short: string }[] }
 interface Api {
   find_(base: string): (q: string) => Promise<Lookup>;
-  decode(i: Index, files?: string[], short?: string[]): Data; search(d: Data, q: string, chips?: Chip[], x?: Extra): Hit[]; named(d: Data, q: string, names: Names): NameHit[]; offers(d: Data, q: string, chips: Chip[], x?: Extra): Chip[]; arguments(use: string): string; groups(l: NameHit[]): Group[]; find(d: Data, q: string, c: Chip[], x: Extra, sort: string): Found; read(d: Data, q: string, x?: Extra): Query; marked(t: string, q: string): string; line(g: Group, x: Extra, all?: boolean): string;
+  decode(i: Index, files?: string[], short?: string[]): Data; search(d: Data, q: string, chips?: Chip[], x?: Extra): Hit[]; named(d: Data, q: string, names: Names): NameHit[]; offers(d: Data, q: string, chips: Chip[], x?: Extra): Chip[]; arguments(use: string): string; mirrors(text: string): string; differing(text: string, at: string, date: string): string; groups(l: NameHit[]): Group[]; find(d: Data, q: string, c: Chip[], x: Extra, sort: string): Found; read(d: Data, q: string, x?: Extra): Query; marked(t: string, q: string): string; line(g: Group, x: Extra, all?: boolean): string;
   history(d: Data, p: Pkg, x: Detail): Step[];
   stem(word: string): string;
   passage(d: Data, q: string, x: Extra, text: string): string | undefined;
   startOf: typeof startOf;
-  stepped: typeof stepped; foldedAtFirst: typeof foldedAtFirst; moved: typeof moved; picker: typeof picker; rows: typeof rows; sorted: typeof sorted;
+  results: typeof results; stepped: typeof stepped; foldedAtFirst: typeof foldedAtFirst; moved: typeof moved; picker: typeof picker; rows: typeof rows; sorted: typeof sorted;
   hue(c: Chip): string;
   group(topic: string): string;
   related(d: Data, p: Pkg, n?: number): Pkg[];
@@ -332,7 +339,7 @@ function colour(k: string, v: string): string {
     case 'format': case 'engine': case 'sole': return family(v.toLowerCase());
     case 'severity': return severe(v);
     case 'fails': case 'bad': return 'red';
-    case 'has': return v === 'clean' ? 'green' : v === 'open' || v === 'foreign' ? 'grey' : v === 'analyzed' || v === 'unlinted' ? 'blue' : 'amber';
+    case 'has': return v === 'clean' ? 'green' : v === 'open' || v === 'foreign' || v === 'unloadable' ? 'grey' : v === 'analyzed' || v === 'unlinted' ? 'blue' : 'amber';
     case 'broken': case 'options': case 'gone': return 'magenta';
     case 'rule': case 'dated': return 'amber';
     case 'same': return v.startsWith('bad') ? 'red' : v.startsWith('changed') ? 'amber' : 'grey';
@@ -347,9 +354,13 @@ const HAS: Record<string, string> = {
   unlinted: 'not linted yet',
   open: 'not analyzed yet',
   foreign: 'for a format SaTeX does not read',
+  unloadable: 'no file for any engine',
   untagged: 'tagged PDF unknown',
   undated: 'last version without a date',
   clash: 'name clash',
+  runs: 'runs programs',
+  allowed: 'runs only programs TeX Live allows',
+  beyond: 'runs programs TeX Live does not allow',
   superseded: 'loads a superseded package',
   replacement: 'has a successor',
 };
@@ -533,13 +544,14 @@ function keeps(d: Data, [kind, v]: Chip, lists?: Lists | null): ((p: Pkg) => boo
       return (p) => at > 0 && (p.present ? p.present >> at === 0 : p.where === 2 && at === d.years.length - 1);
     case 'dated': { const [a, b = a] = v.split('-').map(Number); return (p) => p.year >= a && p.year <= b && listed(p); }
     case 'has':
+      if (v === 'runs' || v === 'allowed' || v === 'beyond') return lists?.programs ? rows(lists.programs[v]) : null;
       if (v === 'findings') return (p) => (p.finds ?? 0) > 0;
       if (v === 'clean') return (p) => p.finds === 0;
       if (v === 'unlinted') return (p) => p.cmds !== null && p.finds === null;
       if (v === 'analyzed') return (p) => p.cmds !== null;
       if (v === 'open') return (p) => p.where === 0 && waits(d, p);
-      if (v === 'foreign') return (p) => p.where === 0 && p.cmds === null && p.loads > 0 && !waits(d, p);
       if (v === 'unloadable') return (p) => p.cmds === null && p.where === 0 && !p.loads;
+      if (v === 'foreign') return (p) => p.where === 0 && p.cmds === null && p.loads > 0 && !waits(d, p);
       if (v === 'undated') return (p) => listed(p) && !(p.year > 1900);
       if (v === 'untagged') return (p) => p.where === 0 && p.files.length > 0 && !p.topics.some((t) => /^tagged-pdf/.test(d.topics[t]));
       if (v === 'replacement') {
@@ -641,7 +653,7 @@ const LEGEND: Group_[] = [
     at: (d) => ['new', 'gone', 'broken', 'options'].flatMap((k) => chipsOf(k, d.years.slice(-1))),
   },
   { name: 'Tagging', look: 'teal', kinds: ['tagging'], at: () => chipsOf('tagging', TAGGED) },
-  { name: 'Facts', look: 'red', kinds: ['has'], at: () => chipsOf('has', ['findings', 'clean', 'analyzed', 'open', 'replacement', 'clash']) },
+  { name: 'Facts', look: 'red', kinds: ['has'], at: () => chipsOf('has', ['findings', 'clean', 'analyzed', 'open', 'replacement', 'clash', 'runs', 'allowed', 'beyond']) },
   { name: 'Topic', look: 'grey', kinds: ['topic'], at: topicsByUse },
 ];
 const groupOfKind = (kind: string): Group_ =>
@@ -1078,6 +1090,7 @@ function vocabulary(d: Data, lists?: Lists | null): Chip[] {
     ...all('lacks', distributions(d)),
     ...(known ? all('has', ['findings', 'clean', 'analyzed', 'open']) : []),
     ...(sat?.clash ? all('has', ['clash']) : []),
+    ...all('has', ['runs', 'allowed', 'beyond'].filter((k) => lists?.programs?.[k]?.length)),
     ...(d.stats.instead?.length ? all('has', ['superseded', 'replacement']) : []),
     ...all('new', later),
     ...all('since', years.slice(1)),
@@ -1399,9 +1412,16 @@ function analyses(
         foreign,
         'foreign',
       ]] as const).map(([t, n, k]): Badge => [t, n, hue(['has', k]), search_('', [['has', k]], '-day')]);
-  return `<div class="tl-sum-top"><h3>Analyzed by SaTeX${when}</h3></div><div class="tl-badges">${
+  const none = Object.keys(WHATS).map((k): Badge => {
+    const chips: Chip[] = [['has', 'unloadable'], ['kind', k]];
+    return [WHATS[k][0], d.packages.filter(filter(d, chips)).length, hue(['kind', k]), search_('', chips)];
+  });
+  const rest = none.some((b) => b[1])
+    ? `<div class="tl-sum-top"><h3>No file for any engine</h3></div><div class="tl-badges">${none.map(badge).join('')}</div>`
+    : '';
+  return `<div class="tl-sum-top"><h3>Analyzed by SaTeX${when} <span class="muted">of the ${num(run + open + foreign)} with a file to load, ${num(d.packages.length)} packages in all</span></h3></div><div class="tl-badges">${
     done.map(badge).join('')
-  }</div>${parts(done)}`;
+  }</div>${parts(done)}${rest}`;
 }
 function overview(d: Data): View {
   const last = d.years.length - 1, newest = d.years[last], first = d.years[0], sat = d.stats.sat, c = d.ctan, plots: Plots = {}, one = (k: string, v: string | number) => search_('', [[k, String(v)]]);
@@ -1575,6 +1595,8 @@ function call(c: Cmd, asked = '', year = 0): string | null {
 }
 const scope = (c: Cmd) => `${c.k === 'function' ? tag('function', 'fx') : ''}${c.gives ? tag(`gives ${c.gives}`, 'ok') : ''}`;
 
+/** `in tikzpicture, \\tikz{…}`: a name with a backslash works inside what it is given. */
+const within_ = (l: string[]) => `in ${l.map((n) => n.startsWith('\\') ? `${n}{…}` : n).join(', ')}`;
 function command(c: Cmd, s: Sat, p: Pkg, on: string): string {
   const id = idOf(c), name = shownName(id), chips: string[] = [];
   for (const [year, t] of Object.entries(s.tls ?? {}).sort((a, b) => Number(b[0]) - Number(a[0]))) {
@@ -1585,6 +1607,7 @@ function command(c: Cmd, s: Sat, p: Pkg, on: string): string {
   if (c.k && c.k !== 'macro' && c.k !== 'environment' && c.k !== 'function') chips.push(tag(KIND[c.k] ?? c.k, 'fx'));
   for (const [until, use] of c.was ?? []) if (use !== c.use) chips.push(tag(`until ${until}: ${use}`, 'muted'));
   if (scope(c)) chips.push(scope(c));
+  if (c.in?.length) chips.push(tag(within_(c.in), 'fx', 'it works only there'));
   if (c.maybe) chips.push(tag('not always defined', 'muted', 'defined on some paths only'));
   for (const f of c.fx ?? []) { const [t, ...more] = Array.isArray(f) ? f : [f]; chips.push(tag(String(t), 'fx', more.join(' '))); }
   const sig = `<a class="tl-sig" href="${esc(link({ p: p.page ?? p.name, c: id }))}">${call(c) ?? `<b>${esc(name)}</b>`}</a>`;
@@ -1616,8 +1639,9 @@ function line(g: Group, x: Extra, all = false, asked = '', one = false): string 
   };
   const other = ways.length > 1 && !ways.at(-1)![0] ? ways.pop()![1] : [];
   return ways.map(([sig, l], i) => {
+    const only = l.map((p) => x.inside?.[g.name]?.[p.at]), where = only.length && only.every(Boolean) ? `<span class="tl-tag tl-fx">${esc(within_([...new Set(only.flatMap((w) => w!))]))}</span>` : '';
     const c = seen(l[0]), also = i === ways.length - 1 && other.length ? ` <span class="muted">also in</span> ${by(other)}` : '';
-    return `<div><span class="tl-how"><a class="tl-sig" href="${esc(link({ p: l[0].name, c: g.name }))}">${sig || `<b>${marked(shownName(g.name), asked)}</b>`}</a>${c ? scope(c) : ''}</span>${one ? '' : `<span class="tl-by">${by(l)}${also}</span>${g.by.length === 1 ? `<span class="tl-what1">${esc(l[0].short)}</span>` : ''}`}</div>`;
+    return `<div><span class="tl-how"><a class="tl-sig" href="${esc(link({ p: l[0].name, c: g.name }))}">${sig || `<b>${marked(shownName(g.name), asked)}</b>`}</a>${c ? scope(c) : ''}${where}</span>${one ? '' : `<span class="tl-by">${by(l)}${also}</span>${g.by.length === 1 ? `<span class="tl-what1">${esc(l[0].short)}</span>` : ''}`}</div>`;
   }).join('');
 }
 const unread = (g: Group, x: Extra, all = false) => g.by.filter((p) => p.cmds !== null).slice(0, all ? undefined : 12).filter((p) => !x.sigs?.has(p.name));
@@ -1638,7 +1662,7 @@ function dists(d: Data, p: Pkg, x: Detail | null): string {
     list.push(cell(t.name, is && mik ? `https://miktex.org/packages/${encodeURIComponent(name)}` : '', !is ? 'not included' : s?.in ? within(s.in) : s?.date ? `of ${esc(s.date)}` : 'included', is ? 'green' : 'grey', '', is && mik ? `miktex packages install ${name}` : ''));
   });
   const key = x?.catalogue ?? x?.key ?? p.name, on = onCtan(p, x);
-  if (p.where < 4) list.push(cell('CTAN', on || !x ? `https://ctan.org/pkg/${encodeURIComponent(key)}` : '', !on && x ? 'not included' : x && !x.ctan && p.where !== 3 ? 'listed' : 'included', on || !x ? 'green' : 'grey',  x?.ctan ? `</div><div><a href="${esc(`https://ctan.org/tex-archive${encodeURI(x.ctan)}`)}" rel="noopener">${esc(x.ctan)}</a>` : ''));
+  if (p.where < 4) list.push(cell('CTAN', on || !x ? `https://ctan.org/pkg/${encodeURIComponent(key)}` : '', !on && x ? 'not included' : x && !x.ctan && p.where !== 3 ? 'listed' : 'included', on || !x ? 'green' : 'grey',  x?.ctan ? `</div><div><a class="tl-dist-at" href="${esc(`https://ctan.org/tex-archive${encodeURI(x.ctan)}`)}" rel="noopener">${esc(x.ctan)}</a>` : ''));
   else if (x?.url) list.push(cell('Repository', x.url, esc(x.url.replace(/^https?:\/\/(www\.)?/, '')), 'violet', ''));
   return `<ul class="tl-dists" aria-label="where it comes from">${list.join('')}</ul>`;
 }
@@ -1734,14 +1758,15 @@ function answered(state = 'ask'): { answer: Answer; words: string } {
   const words = at < 0 ? '' : state.slice(at + 2).replace(/\s+/g, ' ').trim();
   return { answer: (at < 0 ? state : state.slice(0, at)) as Answer, words };
 }
-function engineRow(d: Data, p: Pkg, x: Detail): string {
+function engineRow(d: Data, p: Pkg, x: Detail, asked = false): string {
   const states = x.engines ?? {};
   const runs = (d.engines ?? []).flatMap(([, l]) => l).filter((e) => e in states)
     .map((e) => ({ name: engine_(e), ...answered(states[e]) }));
   if (!runs.length) return '';
   const badge = (run: typeof runs[number]) => {
     const { look, text } = ANSWERS[run.answer];
-    return `<li class="tl-e-${look}"><b>${run.name}</b> <span>${text}</span></li>`;
+    // a file that says what it needs first is not broken
+    return `<li class="tl-e-${asked && look !== 'ok' ? 'ask' : look}"><b>${run.name}</b> <span>${asked && look !== 'ok' ? 'asks for something first' : text}</span></li>`;
   };
   const said = [...Map.groupBy(runs.filter((run) => run.words), (run) => run.words)];
   const quotes = said.map(([words, of]) =>
@@ -1787,10 +1812,13 @@ function keyTree(s: Sat, own: string[], most: number): { n: number; html: string
   let left = most;
   const row = (k: Key) => {
     const n = last(k.n), vals = k.choices?.length ? k.choices : k.type === 'bool' ? ['true', 'false'] : null, type = vals ? vals.slice(0, 12).map(esc).join(' <i>|</i> ') + (vals.length > 12 ? ' <i>…</i>' : '') : k.type === 'flag' || !k.type || k.type === 'choice' ? '' : `⟨${esc(k.type)}⟩`;
-    const chips = [typeof k.default === 'string' && k.default && !(k.type === 'bool' && k.default === 'true') ? tag(`default: ${k.default}`, 'fx', 'its value when written without one') : '', k.default === 1 ? tag('on', 'ok', 'set without being asked for') : '', k.initial ? tag(`initial: ${k.initial}`, 'fx') : '', ...(k.needs ?? []).map((o) => tag(`needs ${o}`, 'fx')), ...(k.not ?? []).map((o) => tag(`not with ${o}`, 'warn')), ...[k.loads ?? []].flat().map((o) => `<a class="tl-tag tl-fx" href="${esc(link({ p: String(o) }))}">loads ${esc(o)}</a>`)].filter(Boolean);
-    return `<li class="tl-cmd"><code><b>${n === '*' ? 'any other' : esc(n)}</b>${type ? ` = ${type}` : ''}</code>${chips.length ? `<div class="tl-chips">${chips.join('')}</div>` : ''}${k.doc ? `<p>${prose(k.doc)}</p>` : ''}</li>`;
+    const bare = typeof k.default === 'string' && k.default && !(k.type === 'bool' && k.default === 'true') ? k.default : '';
+    const chips = [k.default === 1 ? tag('on', 'ok', 'set without being asked for') : '', ...(k.needs ?? []).map((o) => tag(`needs ${o}`, 'fx')), ...(k.not ?? []).map((o) => tag(`not with ${o}`, 'warn')), ...[k.loads ?? []].flat().map((o) => `<a class="tl-tag tl-fx" href="${esc(link({ p: String(o) }))}">loads ${esc(o)}</a>`)].filter(Boolean);
+    const unset = [k.initial ? tag(`initial: ${k.initial}`, 'fx') : '', bare ? tag(`default: ${bare}`, 'fx', 'its value when written without one') : ''].filter(Boolean).join(' ');
+    return `<li class="tl-cmd tl-key"><code class="tl-kn"><b>${n === '*' ? 'any other' : esc(n)}</b></code><span class="tl-kt">${type}</span><span class="tl-kd">${unset}</span><div class="tl-kw">${k.doc ? `<p>${prose(k.doc)}</p>` : ''}${chips.length ? `<div class="tl-chips">${chips.join('')}</div>` : ''}</div></li>`;
   };
-  const html = by.map(([f, l]) => { const part = l.slice(0, Math.max(0, left)); left -= part.length; const list = `<ul class="tl-cmds tl-keys">${part.map(row).join('')}</ul>`; return !part.length ? '' : by.length === 1 || !f ? list : `<details class="tl-family"><summary>${code(f)} <span class="tl-n">${num(l.length)}</span></summary>${list}</details>`; }).join('');
+  const heading = '<li class="tl-key tl-key-head" aria-hidden="true"><span>Name</span><span>Takes</span><span>Value</span><span>What it does</span></li>';
+  const html = by.map(([f, l]) => { const part = l.slice(0, Math.max(0, left)); left -= part.length; const list = `<ul class="tl-cmds tl-keys">${heading}${part.map(row).join('')}</ul>`; return !part.length ? '' : by.length === 1 || !f ? list : `<details class="tl-family"><summary>${code(f)} <span class="tl-n">${num(l.length)}</span></summary>${list}</details>`; }).join('');
   return { n: all.size, html, more: all.size > most };
 }
 
@@ -1965,11 +1993,28 @@ function partsShown(d: Data, p: Pkg, s: Sat | null | undefined): string {
   }</section>`;
 }
 
+/** The other files loaded in a way of their own, and what the main one says it needs. */
+function asksFor(s: Sat | null | undefined, main: string): string {
+  const other = Object.entries(s?.via ?? {}).filter(([file]) => file !== main);
+  return `${other.map(([file, how]) => `<p class="tl-via">Load ${code(file)} with ${copy(how)}</p>`).join('')}${
+    s?.demands ? `<p class="tl-open">It says how it wants to be loaded: <q>${esc(s.demands)}</q></p>` : ''
+  }`;
+}
+/** What the files launch with shell escape, and whether TeX Live's restricted shell lets them. */
+function launched(of: Sat['programs']): string {
+  if (!of?.run.length) return '';
+  const link_ = (v: string, text: string, look: string, title: string) => `<a class="tl-tag tl-${look}" href="${esc(search_('', [['has', v]]))}" title="${title}">${esc(text)}</a>`;
+  return `<p class="tl-runs">${link_('runs', `runs programs: ${of.run.join(', ')}`, 'warn', of.asks ? 'it behaves differently with shell escape off' : 'it launches them without asking whether it may')} ${
+    of.allowed ? link_('allowed', 'all on TeX Live’s list for the restricted shell', 'ok', 'from that release’s shell_escape_commands')
+    : of.allowed === false ? link_('beyond', 'not all on TeX Live’s list for the restricted shell', 'warn', 'from that release’s shell_escape_commands')
+    : tag('not known whether TeX Live allows them', 'muted')
+  }</p>`;
+}
 function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null, long = '', on = '', all = false, file = ''): View {
   if (file) [p, x, s] = narrowed(d, { p, file }, x, s);
   const last = d.years.length - 1, newest = d.years[last], plots: Plots = {}, sections: string[] = [];
   const as = file ? self.satexQuery.stem(file) : '', main = file || (s?.main ?? mainFile(p));
-  const load = main?.endsWith('.sty') ? `\\usepackage{${self.satexQuery.stem(main)}}` : main?.endsWith('.cls') ? `\\documentclass{${self.satexQuery.stem(main)}}` : '';
+  const load = s?.via?.[main ?? ''] ?? (main?.endsWith('.sty') ? `\\usepackage{${self.satexQuery.stem(main)}}` : main?.endsWith('.cls') ? `\\documentclass{${self.satexQuery.stem(main)}}` : '');
   const badge = file ? partOf(p, file) : `${
     tag(
       p.where === 1 && x?.in
@@ -1985,7 +2030,7 @@ function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null
       : ` <a href="${esc(search_('', [['kind', p.what]]))}">${esc(WHATS[p.what]?.[0] ?? p.what)}</a>`
   }`;
   const top = `${crumbs(...(on || as ? [[p.name, link({ p: p.name })], [on ? shownName(on) : as]] : [[p.name]]) as [string, string?][])}
-<div class="tl-head"><h2 tabindex="-1">${esc(as || p.name)}</h2>${badge}</div><p class="tl-short">${esc(x?.short ?? p.short)}</p>${load ? `<p class="tl-load">${copy(load)}</p>` : ''}`;
+<div class="tl-head"><h2 tabindex="-1">${esc(as || p.name)}</h2>${badge}</div><p class="tl-short">${esc(x?.short ?? p.short)}</p>${load ? `<p class="tl-load">${copy(load)}</p>` : ''}${asksFor(s, main ?? '')}${launched(s?.programs)}`;
   if (!x) return { title: as ? `${as}, in ${p.name}` : p.name, html: `${top}${dists(d, p, null)}` };
 
   const version = [...x.v ?? []].reverse().find((v) => v) ?? x.at?.version ?? '', goes: [string, string][] = [], at = x.ctan ? `https://ctan.org/tex-archive${encodeURI(x.ctan)}` : '', go = (url: string, label: string) => { if (/^https?:/.test(url)) goes.push([url, label]); };
@@ -2111,7 +2156,7 @@ function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null
           d.byName.has(x.instead) ? to('p', x.instead, esc(x.instead)) : esc(x.instead)
         }, says CTAN.${p.needed ? ` <a href="${esc(stillUse(p.name, p.needed)[1])}">${stillUse(p.name, p.needed)[0]}</a>` : ''}</p>`
         : ''
-    }${engineRow(d, p, x)}${origin(d, p, x, s)}${dists(d, p, x)}${
+    }${engineRow(d, p, x, !!s?.demands && !s.via?.[s.main ?? ''])}${origin(d, p, x, s)}${dists(d, p, x)}${
       links.length ? `<p class="tl-gos">${links.join('')}</p>` : ''
     }${story}<dl class="tl-facts">${facts.join('')}</dl>${sections.join('')}`,
   };
@@ -2348,7 +2393,8 @@ function cellOf(d: Data, x: Extra, p: Pkg, [k, label]: Columns[number]): string 
       default: { const n = sortValue(d, p, k) as number | null; return n === null ? null : num(n); }
     }
   }, v = value();
-  return `<td class="tl-c-${k}${v === null ? ' tl-none' : ''}" data-l="${esc(label.toLowerCase())}">${v ?? '<span class="muted" title="not known">–</span>'}</td>`;
+  const why = (k === 'cmds' || k === 'day') && p.cmds === null ? k === 'cmds' ? 'not known, the package is not analyzed' : 'not analyzed' : 'not known';
+  return `<td class="tl-c-${k}${v === null ? ' tl-none' : ''}" data-l="${esc(label.toLowerCase())}">${v ?? `<span class="muted" title="${why}">–</span>`}</td>`;
 }
 function rows(d: Data, f: Found, x: Extra, from: number, n: number): string {
   const { words, cols } = f;
@@ -2402,8 +2448,15 @@ function results(d: Data, q: string, chips: Chip[], x: Extra, sort: string, show
   return { title: [q.trim(), ...chips.map((c) => chipText(d, c))].filter(Boolean).join(', '), html: `<h2 class="tl-heard">Results</h2>${missing.length ? `<p class="tl-open">${x.lists === undefined ? 'Loading the lists…' : `No data for: ${esc(missing.map((c) => chipText(d, c)).join(', '))}.`}</p>` : ''}
 ${cmds.length ? `<section class="tl-which"><h3>Commands <span class="tl-n">${count}</span> <span class="tl-to-near">${looksOn(d, q, x, f) ? '' : toSimilar(f)}</span></h3><ul class="tl-plain">${lines(cmds.slice(0, some_), x, f.name, f.one)}</ul>${cmds.length > some_ ? `<button type="button" class="button ghost small tl-most">${x.cut ? 'Show more' : `Show all ${count}`}</button>` : ''}</section>` : ''}
 ${f.elsewhere.length ? `<section class="tl-which"><h3>In other packages</h3><ul class="tl-plain">${lines(f.elsewhere, x, f.name)}</ul></section>` : ''}
-<p class="${lacks ? 'tl-lacks' : 'muted tl-count'}" role="status">${lacks || matched}${longer(d, chips, x.lists)}${unrun}</p>
+<p class="${lacks ? 'tl-lacks' : 'muted tl-count'}" role="status">${lacks || matched}${longer(d, chips, x.lists)}${unrun}</p>${partly(r, x)}
 ${hits.length ? `${picker(x.cols)}<table class="tl-results"><thead><tr>${head}</tr></thead><tbody>${rows(d, f, x, 0, shown)}</tbody></table>${hits.length > shown ? '<button type="button" class="button ghost small tl-more">Show more</button>' : ''}` : ''}<div class="tl-near">${missing.length ? '' : similar(f, x, looksOn(d, q, x, f))}</div>` };
+}
+
+/** A pattern looks only at the command names fetched: where those are not all it may find, that is said. */
+function partly(r: Query, x: Extra): string {
+  if (!x.cut || !r.branches.some((b) => b.like)) return '';
+  const start = startOf(r);
+  return `<p class="muted tl-partly">Commands were searched only in the names loaded so far, not in all${start ? ` that start with ${code(start)}` : ''}. More letters after ^ search all that start with them.</p>`;
 }
 
 /** How many packages matched, left out where the commands are the answer. */
@@ -2430,6 +2483,34 @@ function inconsistencies(d: Data, list: [number, string, string][] | null, kind:
   const label: Record<string, string> = { clash: 'name clash', gone: 'command gone', sig: 'signature changed' }, by = Map.groupBy(list, (i) => i[1]), of = kind ? by.get(kind) ?? [] : list;
   return { title, html: `${top}<h2>${title}</h2><div class="tl-badges">${[['', list.length] as const, ...[...by].map(([k, l]) => [k, l.length] as const)].map(([k, n]) => `<a class="tl-tag tl-${k === kind ? 'info' : 'muted'}" href="${esc(link(k ? { v: 'issues', k } : { v: 'issues' }))}"${k === kind ? ' aria-current="true"' : ''}><b>${num(n)}</b> ${esc(k ? label[k] ?? k : 'all')}</a>`).join('')}</div>
 <ul class="tl-plain tl-issues">${of.slice(0, shown).map(([at, k, text]) => `<li>${to('p', d.packages[at]?.name ?? '', esc(d.packages[at]?.name))} ${tag(label[k] ?? k, mark('triangle', 'amber'))} ${esc(text)}</li>`).join('')}</ul>${of.length > shown ? '<button type="button" class="button ghost small tl-more">Show more</button>' : ''}` };
+}
+
+function table(text: string): Record<string, string>[] {
+  const rows: string[][] = [[]];
+  let cell = '', quoted_ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quoted_) { if (c !== '"') cell += c; else if (text[i + 1] === '"') { cell += c; i++; } else quoted_ = false; }
+    else if (c === '"') quoted_ = true;
+    else if (c === ',' || c === '\n') { rows[rows.length - 1].push(cell.replace(/\r$/, '')); cell = ''; if (c === '\n') rows.push([]); }
+    else cell += c;
+  }
+  if (cell || rows[rows.length - 1].length) rows[rows.length - 1].push(cell);
+  const [head, ...rest] = rows;
+  return rest.filter((l) => l.length === head.length).map((l) => Object.fromEntries(l.map((c, i) => [head[i], c])));
+}
+const CHECK = 'https://eagleoutice.github.io/ctan-check/';
+const MIRRORS: [string, string][] = [['MODIFIED', 'red'], ['DAMAGED', 'red'], ['OUTDATED', 'amber'], ['MISSING', 'amber'], ['DIFFERS', 'blue'], ['INCOMPLETE', 'grey'], ['OK', 'green'], ['BLOCKED', 'grey'], ['DOWN', 'grey']];
+const FOUND: Record<string, string> = { bad: 'other content', size: 'other size', damaged: 'broken', docs: 'docs or pictures', link: 'link' };
+function mirrors(text: string): string {
+  const l = table(text), n = Map.groupBy(l, (m) => m.status), last = l.map((m) => m.checked ?? '').sort().at(-1) ?? '', known = MIRRORS.filter(([k]) => n.has(k));
+  if (!known.length || !/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(last)) return '';
+  return `<section class="tl-card tl-mirrors"><h3><a href="${CHECK}" rel="noopener">CTAN mirrors</a> <span class="tl-n">${num(known.reduce((s, [k]) => s + n.get(k)!.length, 0))}</span></h3><div class="tl-badges">${known.map(([k, look]) => `<span class="tl-tag ${mark('circle', look)}"><b>${num(n.get(k)!.length)}</b> ${k}</span>`).join('')}</div><p class="tl-src">ctan-check, ${last.slice(0, 16).replace('T', ' ')} UTC</p></section>`;
+}
+function differing(text: string, at: string, date: string): string {
+  const own = at.replace(/^\/|\/$/g, ''), l = own ? table(text).filter((f) => FOUND[f.finding] && f.mirror && (f.path === own || f.path === `${own}.zip` || f.path.startsWith(`${own}/`))) : [];
+  if (!l.length) return '';
+  return sec('mirrors', 'On CTAN mirrors', l.length, `<ul class="tl-plain">${l.map((f) => { const host = f.mirror.replace(/^\w+:\/\//, ''), kind = /^(.*), (?:size|time|md5)=/.exec(f.details)?.[1]; return `<li>${tag(FOUND[f.finding], mark('triangle', f.problem === 'SECURITY' ? 'red' : 'amber'))} ${code(f.path)} on <a href="${CHECK}mirror/${esc(host.replace(/[^\w.-]/g, '_'))}.html" rel="noopener">${esc(host)}</a>${kind ? ` <span class="muted">${esc(kind)}</span>` : ''}</li>`; }).join('')}</ul><p class="tl-src"><a href="${CHECK}" rel="noopener">ctan-check</a>, ${esc(date)}</p>`);
 }
 
 interface State { q: string; chips: Chip[]; sort: string; p?: string; c?: string; s?: string; y?: string; v?: string; k?: string; file?: string; as?: string; o?: string }
@@ -2475,10 +2556,10 @@ const MANY = 12;
 const said = (k: string, text: string) => k === 'topic' || k === 'tagging' ? text.replace(/^(topic|tagging) /, '') : text;
 function filterRows(groups: Shown[], folded: (group: Shown) => boolean, needles: Record<string, string> = {}): string {
   const toggle = ({ of: [k, v, text, , n], on, not, unasked }: Shown['filters'][number]) => {
-    const name = esc(`${k}:${v}`), without = esc(`without ${text}`);
-    return `<span class="tl-pair"><button type="button" class="tl-chip" data-filter="${name}" aria-pressed="${on}"${not ? ' data-excluded' : ''} aria-label="${
-      not ? without : packages_(text, n)
-    }">${not ? `<s>${esc(said(k, text))}</s>` : esc(said(k, text))}${unasked ? ' <small>0 analyzed</small>' : counted(n)}</button><button type="button" class="tl-not" data-not="${name}" aria-pressed="${!!not}" aria-label="${without}" title="Leave out: ${esc(text)}">−</button></span>`;
+    const name = esc(`${k}:${v}`), shown = esc(said(k, text)), next = not ? 'click to take it back' : on ? 'click to leave it out' : 'click to ask for it, twice to leave it out';
+    return `<button type="button" class="tl-chip" data-filter="${name}" aria-pressed="${on}"${not ? ' data-excluded' : ''} aria-label="${
+      not ? esc(`without ${text}`) : packages_(text, n)
+    }" title="${next}${not ? '' : ', or press -'}">${not ? `not <s>${shown}</s>` : shown}${unasked ? ' <small>0 analyzed</small>' : counted(n)}</button>`;
   };
   const group = (g: Shown) => {
     const { name, look, shape, few, filters } = g,
@@ -2491,7 +2572,7 @@ function filterRows(groups: Shown[], folded: (group: Shown) => boolean, needles:
     const searched = open && filters.length > MANY && !filters.some((f) => f.row), needle = (needles[name] ?? '').trim().toLowerCase();
     const found = filters.filter((f) => f.on || f.not || open && (!needle || `${f.of[1]} ${f.of[2]}`.toLowerCase().includes(needle)));
     const listed_ = searched ? found.filter((f, i) => f.on || f.not || i < MANY) : found;
-    const field = searched ? `<input type="search" class="tl-find" data-find="${label}" value="${esc(needles[name] ?? '')}" placeholder="search ${esc(name.toLowerCase())}" aria-label="search the values of ${label}">` : '';
+    const field = searched ? `<input type="search" class="tl-seek" data-find="${label}" value="${esc(needles[name] ?? '')}" placeholder="search ${esc(name.toLowerCase())}" aria-label="search the values of ${label}">` : '';
     const rows_ = [...Map.groupBy(listed_, (f) => f.row ?? '')].map(([format, l]) => {
       if (!format) return l.map(toggle).join('');
       const all = filters.filter((f) => f.row === format);
@@ -2612,7 +2693,7 @@ class Letters<T> {
 function engine(base: string, say: (s: Say) => void): Engine {
   const here = new Set<string>(), x: Extra = { sigs: new Map() }, quotes = new Map<string, [string, string, string][]>();
   const data = store(base, () => say({ id: 0, gone: true }));
-  const names = new Letters<number[]>(data, 'n'), past = new Letters<Past[string]>(data, 'e'), words = new Letters<number[]>(data, 'w');
+  const names = new Letters<number[]>(data, 'n'), inside = new Letters<Record<string, string[]>>(data, 'in'), past = new Letters<Past[string]>(data, 'e'), words = new Letters<number[]>(data, 'w');
   const maybe = <T>(name: string) => data.get<T>(name).then((of) => { here.add(name); return of; }).catch(() => null);
   const ready = Promise.all([data.get<Index>('index.json'), maybe<string[]>('files.json')]).then(([i, files]) => decode(i!, files ?? []));
   let described: Promise<boolean> | undefined;
@@ -2684,9 +2765,10 @@ function engine(base: string, say: (s: Say) => void): Engine {
       for (const command of [...(sat?.cmds ?? []).map((c) => c.n), ...(when ? gone : [])]) own[command] = [at];
     }
     const starts = [start, ...Object.keys(own).map(plainName)], had = x.names;
-    const read = await Promise.all([names.read([start], true), when ? past.read(starts, true) : false]);
+    const read = await Promise.all([names.read([start], true), when ? past.read(starts, true) : false, inside.read([start], true)]);
     if (had && !read.includes(true) && !within.length) return false;
     x.names = { ...own, ...names.values };
+    x.inside = inside.values;
     x.cut = !within.length && names.more(start);
     if (when) [x.past, x.ever] = [past.values, undefined];
     return true;
@@ -2966,6 +3048,15 @@ function page(o: PageOptions): void {
   const unquoted = () => view.querySelectorAll('[data-quote]').forEach((row) => quotes.observe(row));
   const most = new IntersectionObserver((l) => { if (l.some((e) => e.isIntersecting)) furthest(); }, { rootMargin: '800px' }), listed = () => view.querySelector('.tl-which ul')?.children.length ?? 0;
   const furthest = () => { if (!grows) { grows = true; hand.cmds(turn, listed()); } };
+  const checked = new Map<string, Promise<string>>();
+  const check = (name: string) => { let p = checked.get(name); if (!p) checked.set(name, p = fetch(CHECK + name, { signal: AbortSignal.timeout(5000), credentials: 'omit' }).then((r) => r.ok ? r.text() : '').catch(() => '')); return p; };
+  const mirrored = async () => {
+    const at = view.querySelector('.tl-dist-at')?.textContent, id = turn, facts = view.querySelector('.tl-facts');
+    if (!(at && facts) && location.hash.length > 1) return;
+    const all = await check('mirrors.csv'), day = table(all).map((m) => m.checked ?? '').sort().at(-1)?.slice(0, 10) ?? '';
+    const put_ = at ? /^\d{4}-\d\d-\d\d$/.test(day) ? differing(await check(`history/${day}-files.csv`), at, day) : '' : mirrors(all);
+    if (put_ && id === turn && !view.querySelector('.tl-mirrors, #s-mirrors')) (at ? view.querySelector('.tl-facts') : view.querySelector('.tl-lists'))?.insertAdjacentHTML('afterend', put_);
+  };
   const models_ = () => {
     const at = view.querySelector<HTMLElement>('[data-models]'), name = at?.dataset.models ?? '';
     if (!at) return;
@@ -2979,6 +3070,23 @@ function page(o: PageOptions): void {
   };
   const nameOfPart = (part: HTMLDetailsElement) => part.id || (part.querySelector('summary')?.textContent ?? '');
   const opened = () => [...view.querySelectorAll<HTMLDetailsElement>('details[open]')].map(nameOfPart);
+  const PARTS = 'satex-db-sections';
+  const kept = (): Record<string, number> => { try { return JSON.parse(localStorage.getItem(PARTS) ?? '{}'); } catch { return {}; } };
+  const keep = (id: string, how: number) => { try { localStorage.setItem(PARTS, JSON.stringify({ ...kept(), [id]: how })); } catch { } };
+  const parts = () => [...view.querySelectorAll<HTMLElement>('.tl-sec[id], #s-parts, #s-graph, #s-docs')];
+  /** A section switched off stays off (0), one folded (1) or unfolded (2) stays so. What a link points at is shown. */
+  const shownParts = () => {
+    const all = parts(), had = kept(), asked = state().s;
+    view.querySelector('.tl-secs')?.remove();
+    if (all.length < 2) return;
+    for (const part of all) {
+      const how = had[part.id], wanted = part.id === `s-${asked}` || !!part.querySelector('.tl-on');
+      part.hidden = how === 0 && !wanted;
+      if (part instanceof HTMLDetailsElement && how && !wanted) part.open = how === 2;
+    }
+    const name = (part: HTMLElement) => part.querySelector('h3')?.textContent || part.getAttribute('aria-label') || part.id.slice(2);
+    all[0].insertAdjacentHTML('beforebegin', `<div class="tl-secs" role="group" aria-label="sections shown"><span>Sections</span>${all.map((part) => `<button type="button" data-part="${esc(part.id)}" aria-pressed="${!part.hidden}">${esc(name(part))}</button>`).join('')}</div>`);
+  };
   const put = (v: View) => {
     if (v.html === html) return;
     const had = view.contains(document.activeElement) ? document.activeElement! : null, on = had?.tagName === 'H2' ? 'h2' : had?.hasAttribute('href') ? `a[href="${CSS.escape(had.getAttribute('href')!)}"]` : '';
@@ -2990,6 +3098,7 @@ function page(o: PageOptions): void {
     plots = v.plots ?? {};
     view.innerHTML = html = v.html;
     for (const part of view.querySelectorAll('details')) if (open.includes(nameOfPart(part))) part.open = true;
+    shownParts();
     if (focus_) { view.querySelector<HTMLElement>(`.tl-pick ${focus_}`)?.focus(); focus_ = ''; }
     draw();
     pick();
@@ -2997,6 +3106,7 @@ function page(o: PageOptions): void {
     const next = shown && view.querySelector('.tl-more');
     if (next) more.observe(next);
     unsigned();
+    mirrored();
     unquoted();
     const models = view.querySelector('[data-models]');
     if (state().o || state().s === 'options') models_();
@@ -3019,7 +3129,7 @@ function page(o: PageOptions): void {
   const needles: Record<string, string> = {};
   const filters = () => {
     const on = document.activeElement as HTMLElement | null, held = legend_.contains(on) ? { ...on!.dataset } : null;
-    const same = (b: HTMLElement) => (['filter', 'not', 'all', 'fold', 'find', 'format'] as const).every((k) => b.dataset[k] === held![k]);
+    const same = (b: HTMLElement) => (['filter', 'all', 'fold', 'find', 'format'] as const).every((k) => b.dataset[k] === held![k]);
     set_(legend_, filterRows(groups_, folded, needles));
     if (!held) return;
     const next = [...legend_.querySelectorAll<HTMLElement>('button, input')].find(same) ?? input;
@@ -3166,7 +3276,7 @@ function page(o: PageOptions): void {
   };
   const named_chip = (name: string) => groups_.flatMap((g) => g.filters.filter(({ of: [k, v] }) => `${k}:${v}` === name));
   legend_.addEventListener('input', (e) => {
-    const field = (e.target as HTMLElement).closest<HTMLInputElement>('.tl-find');
+    const field = (e.target as HTMLElement).closest<HTMLInputElement>('.tl-seek');
     if (field) { needles[field.dataset.find!] = field.value; filters(); }
   });
   // `-` on a chip leaves its value out
@@ -3189,9 +3299,18 @@ function page(o: PageOptions): void {
       fold = t.closest<HTMLElement>('.tl-fold'),
       tool = t.closest<HTMLElement>('[data-tool]'),
       s = state();
+    const summary = t.closest('.tl-sec[id] > summary')?.parentElement as HTMLDetailsElement | undefined;
+    if (summary) keep(summary.id, summary.open ? 1 : 2);
     if (t.closest('[data-again]')) again();
-    else if (chip) toggle(named_chip(chip.dataset.filter!), chip.dataset.excluded !== undefined);
-    else if (t.closest('[data-not]')) toggle(named_chip(t.closest<HTMLElement>('[data-not]')!.dataset.not!), true);
+    else if (t.closest('[data-part]')) {
+      const b = t.closest<HTMLElement>('[data-part]')!, on = b.ariaPressed !== 'true', part = parts().find((p) => p.id === b.dataset.part);
+      // switched on again it is as the page has it
+      keep(b.dataset.part!, on ? part instanceof HTMLDetailsElement && !part.open ? 1 : 2 : 0);
+      b.ariaPressed = String(on);
+      if (part) part.hidden = !on;
+    }
+    // off, with, without, off
+    else if (chip) toggle(named_chip(chip.dataset.filter!), chip.ariaPressed === 'true' || chip.dataset.excluded !== undefined);
     else if (t.closest('[data-format]')) {
       const b = t.closest<HTMLElement>('[data-format]')!;
       toggle(groups_.find((g) => g.name === b.dataset.allOf)!.filters.filter((f) => f.row === b.dataset.format));
@@ -3319,6 +3438,8 @@ function page(o: PageOptions): void {
 }
 
 self.satexTexlive = {
+  mirrors,
+  differing,
   find_: (base) => lookup(store(new URL(base, location.href).href, () => {})),
   sound,
   decode,
@@ -3335,6 +3456,7 @@ self.satexTexlive = {
   history: history_,
   stem: wordStem,
   startOf,
+  results,
   stepped,
   foldedAtFirst,
   moved,

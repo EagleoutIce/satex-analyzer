@@ -322,7 +322,8 @@ test('texlive: a value is asked for, left out or neither, and formats and progra
   assert.deepEqual(step('tikz', [['kind', '!font']], 'kind', 'font', true), { text: 'tikz', chips: [] }, 'a second time takes it back');
   const out = of([['kind', '!font']]);
   assert.match(out.html, /data-filter="kind:font" aria-pressed="false" data-excluded aria-label="without Fonts"/);
-  assert.match(out.html, /data-not="kind:font" aria-pressed="true"/);
+  assert.match(out.html, />not <s>Fonts<\/s>/);
+  assert.equal(out.html.match(/data-filter="kind:font"/g).length, 1, 'one control for a value');
   assert.ok(out.groups.every((g) => g.name !== 'Format'));
   const engine = of([]).groups.find((g) => g.name === 'Engine');
   assert.deepEqual(engine.filters.map((f) => `${f.row} ${f.of[1]}`), ['latex pdflatex', 'latex xelatex', 'plain tex']);
@@ -340,6 +341,35 @@ test('texlive: a command of another case never stands before the letters as type
   const { d } = real(), of = (names) => T.named(d, '\\draw', Object.fromEntries(names.map((n) => [n, [0]]))).map((h) => h.name);
   assert.deepEqual(of(['\\Draw', '\\drawline']), ['\\drawline', '\\Draw']);
   assert.deepEqual(of(['\\Draw', '\\drawline', '\\draw']), ['\\draw', '\\Draw', '\\drawline']);
+});
+
+test('texlive: a command says where alone it works, in its row and in the search', () => {
+  const { d } = real(), sat = { analyzed: {}, cmds: [{ n: '\\draw', use: '\\draw', in: ['tikzpicture', '\\tikz'] }, { n: '\\everywhere' }] };
+  const html = T.pkg(d, d.byName.get('hyperref'), { v: [], r: [] }, sat).html;
+  assert.equal(html.match(/in tikzpicture, \\tikz\{…\}/g)?.length, 1);
+  const row = (x) => T.line({ name: '\\draw', by: [d.packages[0]] }, x);
+  assert.match(row({ inside: { '\\draw': { [d.packages[0].at]: ['tikzpicture'] } } }), /in tikzpicture/);
+  assert.doesNotMatch(row({}), /in tikzpicture/);
+});
+
+test('texlive: how a file is loaded, what it asks for and what it launches', () => {
+  const { d: all } = real(), d = { ...all, engines: [['latex', ['pdflatex'], 1]] }, p = d.byName.get('hyperref'), x = { v: [], r: [], engines: { pdflatex: 'fails: no' } };
+  const sat = { analyzed: {}, main: 'hyperref.sty', via: { 'hyperref.sty': '\\usepackage{a}\n\\usepackage{hyperref}', 'x.utils.sty': '\\useforestlibrary{x}' }, programs: { run: ['inkscape'], asks: true, allowed: false } };
+  const said = (s) => T.pkg(d, p, x, s).html;
+  assert.match(said(sat), /\\usepackage\{a\}/);
+  assert.match(said(sat), /Load <code>x\.utils\.sty<\/code> with/);
+  assert.match(said(sat), /runs programs: inkscape/);
+  assert.match(said(sat), /has=beyond/);
+  assert.match(said({ ...sat, via: {}, demands: 'Needs X' }), /asks for something first/);
+  const lists = { programs: { runs: [p.at], allowed: [], beyond: [p.at] } };
+  assert.deepEqual(T.search(d, '', [['has', 'beyond']], { lists }).map((h) => h.p.name), ['hyperref']);
+});
+
+test('texlive: a pattern that searched only some of the command names says so', () => {
+  const { d } = real(), html = (q, cut) => T.results(d, q, [], { names: {}, cut }, '', 10).html;
+  assert.match(html('/foo.*bar/', true), /only in the names loaded so far/);
+  assert.doesNotMatch(html('/foo.*bar/', false), /loaded so far/);
+  assert.doesNotMatch(html('tikz', true), /loaded so far/);
 });
 
 test('texlive: tagged PDF in four words, unknown is not unsupported', () => {
@@ -504,7 +534,7 @@ test('texlive: packages by the day of their analysis', () => {
   );
   assert.match(
     words(T.overview(d).html),
-    /Analyzed by SaTeX last on 27 Dec 2026 2 analyzed 1 not analyzed yet 1 for a format SaTeX does not read/,
+    /Analyzed by SaTeX last on 27 Dec 2026 of the 4 with a file to load, 5 packages in all 2 analyzed 1 not analyzed yet 1 for a format SaTeX does not read/,
   );
 });
 
@@ -995,8 +1025,8 @@ test('texlive: a pattern anchored at letters says which names to fetch', () => {
 test('texlive: keys as a tree, a clash by what it means, the documentation first', () => {
   const { d } = real(), p = d.byName.get('hyperref'), other = d.packages.find((q) => q.needed > 50 && q !== p).name, page = (s, x = {}) => T.pkg(d, p, { v: [], r: [], ...x }, { cmds: [], ...s }).html, plain = (h) => h.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
   const v = page({ keys: [{ n: 'hyperref/x@y' }, { n: 'hyperref/colorlinks', kind: 'option', type: 'bool', default: 'true', initial: 'false', doc: 'Colours the text of links.', not: ['ocgcolorlinks'] }, { n: 'hyperref/Field/align', kind: 'key', type: 'value' }, { n: 'hyperref/Field/style', kind: 'key', type: 'choice' }, { n: 'hyperref/Field/style/round', kind: 'key', type: 'flag' }] }), t = plain(v);
-  assert.match(t, /Options and keys 3 .*colorlinks = true \| false initial: false not with ocgcolorlinks Colours the text of links\./);
-  assert.match(t, /Field 2 .*style = round/, 'a value is no key of its own');
+  assert.match(t, /Options and keys 3 Name Takes Value What it does colorlinks true \| false initial: false Colours the text of links\. not with ocgcolorlinks/);
+  assert.match(t, /Field 2 .*style round/, 'a value is no key of its own');
   assert.match(plain(page({ keys: [{ n: '/errors/x' }, { n: 'mine' }] })), /Options and keys 1 .*mine/, 'no keys of others');
   const clash = (n, more) => ({ k: 'clash', n, other, ...more });
   const c = page({ issues: [clash('\\foo', {}), clash('\\bar', { how: 'wraps' })] });
@@ -1151,4 +1181,24 @@ test('texlive: a name says how each package stands to it, the strongest first', 
   const lists = { redefines: { '\\section': [[at('hyperref'), 'hyperref.sty', 7]] }, mentions: { '\\section': [at('caption')] } };
   const hits = T.search(d, '\\section', [], { ...x, lists }).map((h) => [h.p.name, h.why]);
   assert.deepEqual(hits.slice(1), [['hyperref', 'redefines \\section, hyperref.sty:7'], ['caption', '\\section named in its description, not analyzed yet']]);
+});
+
+test('texlive: the check of the mirrors in its own words, nothing when its files are not as known', () => {
+  const list = 'web,checked,status,warning\nhttps://a.org/ctan,2026-12-25T12:48:08Z,OK,\nhttp://b.org,2026-12-24T01:00:00Z,OUTDATED,"44 hours, behind"\n', html = T.mirrors(list);
+  assert.match(html.replace(/<[^>]+>/g, ''), /^CTAN mirrors 21 OUTDATED1 OKctan-check, 2026-12-25 12:48 UTC$/);
+  for (const bad of ['', '<!doctype html>\n<p>gone', 'web,checked,state\na,b,c\n', 'web,checked,status\na,never,OK\n']) assert.equal(T.mirrors(bad), '');
+  const files = 'mirror,problem,path,size,modified,md5,finding,details\nhttps://a.org/ctan,check,macros/latex/contrib/foo.zip,1,"2026/01/01 00:00:00",x,damaged,"fails its own check, size=1 time=x"\nhttps://a.org/ctan,check,macros/latex/contrib/foobar/x.sty,1,,x,damaged,\nhttps://a.org/ctan,check,macros/latex/contrib/foo/README,1,,x,minor,"only dates, size=2"\n';
+  const one = T.differing(files, '/macros/latex/contrib/foo', '2026-12-25');
+  assert.match(one, /broken<\/span> <code>macros\/latex\/contrib\/foo\.zip<\/code> on <a href="[^"]*mirror\/a\.org_ctan\.html"/);
+  assert.ok(!/foobar|README/.test(one), 'not of another package, not what is harmless');
+  assert.equal(T.differing(files, '/fonts/x', ''), '');
+  assert.equal(T.differing(files, '', ''), '');
+});
+
+test('texlive: the overview says of how many packages the analyzed are, and names those no engine has a file for', () => {
+  const { d } = real(), none = d.packages.filter((p) => p.cmds === null && p.where === 0 && !p.loads);
+  const said = T.overview(d).html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(said, new RegExp(`with a file to load, ${d.packages.length.toLocaleString('en')} packages in all`));
+  assert.equal(T.search(d, '', [['has', 'unloadable']]).length, none.length);
+  assert.equal(said.includes('No file for any engine'), none.length > 0);
 });

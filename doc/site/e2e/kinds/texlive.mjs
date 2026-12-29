@@ -63,7 +63,7 @@ export async function texlive(p, sc) {
   };
   const overview = `location.hash.length < 2 && document.querySelector('.tl-plot svg')`, first = `document.querySelector('.tl-results th a')?.textContent`;
   const unfold = `document.querySelectorAll('.tl-fold[aria-expanded="false"]').forEach((b) => b.click())`;
-  const chips = `(${unfold}, [...document.querySelectorAll('.tl-chip[aria-pressed="true"]')].map((c) => c.firstChild.textContent).join('|'))`;
+  const chips = `(${unfold}, [...document.querySelectorAll('.tl-chip[aria-pressed="true"]')].map((c) => c.getAttribute('aria-label').replace(/, [\\d,]+ packages?$/, '')).join('|'))`;
   const type = async (text) => { await p.eval(`document.getElementById('tl-search').focus()`); await p.s('Input.insertText', { text }); };
   const take = async (label) => {
     const there = `[...document.querySelectorAll('.tl-offer')].find((b) => b.firstChild.textContent === ${J(label)})`;
@@ -238,6 +238,9 @@ export async function texlive(p, sc) {
   await until('beamer for beemer', `${first} === 'beamer'`);
   await p.eval(`location.hash = ''`);
   if (!await until('overview again', overview)) return res;
+  // the chart shows CTAN at first, the bars of the releases are behind its TeX Live button
+  await p.eval(`document.querySelector('[data-way="releases"]')?.click()`);
+  if (!await until('the bars of the releases', `document.querySelector('[data-plot=releases] a')`)) return res;
   await p.eval(`[...document.querySelectorAll('[data-plot=releases] a')].at(-1).dispatchEvent(new MouseEvent('click', { bubbles: true }))`);
   if (!await until('release', `/^TeX Live 20/.test(document.querySelector('#tl-view h2')?.textContent) && document.querySelector('.tl-sec[open] .tl-names a')`)) return res;
   await check('release');

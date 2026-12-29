@@ -91,9 +91,10 @@ function line(row: Row, shown: Shown): string {
     row.may ? 'not always there' : '',
   ].filter(Boolean).map((text) => `<span class="tl-tag">${esc(text)}</span>`);
   const more = about(row, shown.link);
-  return `${entry(row, shown)}${button(row)}${shapeOf(row)} ${marks.join(' ')} ${said(row, RULES, shown.link).join(' · ')}${
+  // name, what it takes and what it does stand in columns
+  return `${entry(row, shown)}${button(row)}<span>${shapeOf(row)}</span><span>${marks.join(' ')} ${said(row, RULES, shown.link).join(' · ')}${
     more ? ` <details><summary>what it sets</summary><ul>${more}</ul></details>` : ''
-  }</li>`;
+  }</span></li>`;
 }
 
 const MANY = 24;
