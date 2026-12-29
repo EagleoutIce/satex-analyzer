@@ -1,6 +1,8 @@
 """python3 -m unittest discover -s scripts -p 'test_texdb.py'"""
 
 import argparse
+import ast
+import collections
 import contextlib
 import dataclasses
 import datetime
@@ -1329,8 +1331,31 @@ class Jobs(unittest.TestCase):
             mock.patch.object(remote.time, "sleep"),
             mock.patch("sys.stderr"),
         ):
-            remote.patiently(lambda: remote.fetched("o/r", 7, archive))
+            remote.patiently(lambda: remote.artifact_into("o/r", 7, archive))
         self.assertEqual(archive.getvalue(), b"right")
+
+    def test_an_archive_of_a_repository_is_fetched_once(self):
+        packed, asked = io.BytesIO(), []
+        with tarfile.open(fileobj=packed, mode="w:gz") as t:
+            of = tarfile.TarInfo("own-1/own.sty")
+            of.size = 2
+            t.addfile(of, io.BytesIO(b"%%"))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(remote, "fetch", lambda url, _: asked.append(url) or packed.getvalue()),
+        ):
+            for _ in range(2):
+                root, size = outside.unpacked_from_git("https://example.org/a/own", "c" * 40, Path(tmp, "own"))
+                self.assertEqual(((root / "own.sty").read_bytes(), size), (b"%%", len(packed.getvalue())))
+        self.assertEqual(len(asked), 1)
+
+    def test_no_script_defines_a_name_twice(self):
+        for path in Path(__file__).parent.rglob("*.py"):
+            tree = ast.parse(path.read_text())
+            for scope in [tree, *(n for n in ast.walk(tree) if isinstance(n, ast.ClassDef))]:
+                own = [n for n in scope.body if isinstance(n, (ast.FunctionDef, ast.ClassDef)) and not n.decorator_list]
+                twice = [n for n, k in collections.Counter(n.name for n in own).items() if k > 1]
+                self.assertEqual(twice, [], f"{path.name}: the later one takes the place of the first")
 
     def test_an_archive_of_ctan_is_fetched_once_a_version(self):
         asked = []

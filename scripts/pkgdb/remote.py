@@ -219,7 +219,7 @@ def latest(args):
         if not found:
             raise LookupError("no run made one")
         with tempfile.TemporaryFile() as archive:
-            patiently(lambda: fetched(args.repo, found["id"], archive))
+            patiently(lambda: artifact_into(args.repo, found["id"], archive))
             zipfile.ZipFile(archive).extractall(args.to)
         if args.name == PACK:
             unpack(args.to)
@@ -242,7 +242,7 @@ def patiently(ask, waits=(5, 30, 120)):
     return ask()
 
 
-def fetched(repo, number, archive):
+def artifact_into(repo, number, archive):
     """Writes the artifact of that number into the file `archive`, from its start."""
     archive.seek(0)
     archive.truncate()
