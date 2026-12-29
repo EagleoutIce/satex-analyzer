@@ -59,8 +59,10 @@ docker run --rm --init --network host --cpus "${CPUS:-16}" --memory "${MEMORY:-2
         scripts/ci-test.sh lib || failed=1
         target/ci/satex-doc --check || failed=1
         python3 scripts/feature-coverage.py target/ci/satex || failed=1
-        python3 doc/site/build.py --satex target/ci/satex --listings-only --work target/site-work --out target/site || failed=1
+        # beside the tests, which wait for nothing of it
+        python3 doc/site/build.py --satex target/ci/satex --listings-only --work target/site-work --out target/site > target/listings.log 2>&1 & listings=$!
         scripts/ci-test.sh 1/1 || failed=1
+        wait $listings || { failed=1; tail -40 target/listings.log; }
         exit $failed' || status=$?
 [ $status = 0 ] || { echo "ci-local: $(git rev-parse --short "$commit") would fail on CI, logs in $work/tree/target" >&2; exit $status; }
 mkdir -p "$passed"
