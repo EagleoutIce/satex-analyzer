@@ -744,6 +744,8 @@ pub struct Facts {
     pub csnames: Seen<crate::fixed::HashMap<Span, CsnameRole>, { seen::CSNAMES }>,
     pub slots: Seen<crate::fixed::HashMap<Span, String>, { seen::CSNAMES }>,
     pub groups: Seen<Vec<(Span, Span)>, { seen::GROUPS }>,
+    #[serde(default)]
+    pub ended: Seen<Vec<Ended>, { seen::GROUPS }>,
     pub raised: Seen<Vec<RaisedError>, { seen::DIAGNOSTICS }>,
     pub spaces: Seen<crate::fixed::HotMap<Span, crate::engine::mode::Modes>, { seen::SPACES }>,
     pub kept_spaces: Seen<crate::fixed::HotMap<Span, ()>, { seen::SPACES }>,
@@ -768,6 +770,18 @@ pub struct Facts {
     /// comment column all of them had, the spaces all of them skipped.
     pub lines:
         Seen<crate::fixed::HashMap<(crate::engine::tex::FileId, u32), crate::engine::tex::LineRead>, { seen::LINES }>,
+}
+
+/// A group of the project's files that defined something, as places of the document.
+#[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Ended {
+    /// Where the document stood when the group opened, and when it had ended.
+    pub open: Span,
+    pub close: Span,
+    /// The level of the group.
+    pub depth: u16,
+    /// Every path ends the group.
+    pub certain: bool,
 }
 
 #[derive(PartialEq, Clone, Debug, serde::Serialize, serde::Deserialize)]

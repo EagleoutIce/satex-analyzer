@@ -1364,6 +1364,7 @@ impl<'a> Machine<'a> {
         let capped = nest.is_some_and(|n| n.level) && self.natural.is_none_or(|n| n.capped);
         self.scratch.max_depth = capped.then(|| self.dimen_parameter("boxmaxdepth"));
         let level = self.env.group_level();
+        self.note_ending(span);
         let popped = self.unsave();
         let plain = kind == GroupKind::SemiSimple && nest.is_none() && popped.as_ref().is_some_and(Vec::is_empty);
         if let Some(after) = popped {
@@ -1377,6 +1378,46 @@ impl<'a> Machine<'a> {
             self.note_group_closed(level, token, plain);
         }
         self.sync_end_line();
+    }
+
+    /// Keeps what the innermost group's end restores, for the questions about a place of the document.
+    fn note_ending(&mut self, closer: Span) {
+        // a package's groups are no places of the document, and its cache does not carry them
+        if self.package_capture.is_some() || self.package().is_some() {
+            return;
+        }
+        let mut sites = self.env.open_group_sites().rev();
+        let (Some(open), parent) = (sites.next(), sites.next()) else { return };
+        drop(sites);
+        if !self.own_file(open.file) {
+            return;
+        }
+        let typed = self.within.is_empty() && self.own_file(closer.file);
+        // one that a call opened inside another of its own and closed again is seen from no place
+        if !typed && parent == Some(open) && self.stood_at(closer) == open {
+            return;
+        }
+        if !self.env.ends_a_definition() {
+            return;
+        }
+        // the group holds up to and at a typed closer, else up to what the call has read of the file
+        let read = || {
+            let here = self.input.iter().rev().find_map(|frame| match frame {
+                Frame::File { mouth, .. } => Some(mouth.here()),
+                _ => None,
+            })?;
+            (here.file == open.file).then(|| Span { col: here.col.saturating_sub(1), ..here })
+        };
+        let close = match typed {
+            true => closer,
+            false => read().unwrap_or_else(|| self.stood_at(closer)),
+        };
+        let (depth, certain) = (self.env.group_level() as u16, self.surely_run());
+        let end = crate::analysis::facts::Ended { open, close, depth, certain };
+        // a loop ends the same group over and over
+        if self.out.facts.ended.last() != Some(&end) {
+            self.out.facts.ended.push(end);
+        }
     }
 
     /// tex.web § 281. Returns the group's `\aftergroup` tokens.

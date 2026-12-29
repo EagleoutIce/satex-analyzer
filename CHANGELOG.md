@@ -15,6 +15,10 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `feat` **Inner commands.** The package database finds commands that work only inside an environment or a command, such as `\draw`.
 - `feat` **Inner meanings.** The database page shows where a command works or means something else, and the search names the place.
 - `feat` **Manual examples.** Hovers and `query docs` show how a package's manual uses a command.
+- `fix` **Group ends.** `explain --at` and `scope --at` drop what a group's end undid.
+- `fix` **Trial errors.** `explain` no longer blames a command for the preamble it is tried in.
+- `fix` **Use counts.** A use counts for every definition in force at it.
+- `perf` **PSTricks under LuaTeX.** Packages that load PSTricks end in seconds, as SaTeX runs its Lua to the end, and Lua that stops no longer makes other Lua functions unknown.
 - `feat` **Bibliography styles.** SaTeX runs your `.bst` file and writes the list that BibTeX writes.
 - `feat` **Index styles.** The index is sorted and written as makeindex does it, with your `.ist` file and options.
 - `feat` **Early widening.** A number that moves in every pass of a loop gets its full range in the third pass, and the others in that loop stay exact.

@@ -1871,6 +1871,7 @@ impl Machine<'_> {
             vars: _,
             letters: _,
             groups: _,
+            ended: _,
             spaces: _,
             kept_spaces: _,
             paragraph_enders: _,

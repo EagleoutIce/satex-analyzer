@@ -5281,19 +5281,28 @@ pub fn scope_unsorted(
     let cut = before.and_then(|at| places.next_call(at));
     let visible = |def: &crate::analysis::facts::Definition| match before {
         None => true,
-        Some((file, line, col)) if placed(def.span.file) => analysis.visible_in(def.span, file, line, col),
+        Some((file, line, col)) if placed(def.span.file) => {
+            analysis.visible_in(made_at(analysis, def), file, line, col)
+        }
         Some(_) => cut.is_none_or(|cut| def.node < cut),
     };
     let holds = |d: &crate::analysis::facts::Definition| {
-        lasting(d, &places.top) || (before.is_some() && analysis.project_file(d.span.file))
+        let here = before.filter(|at| placed(at.0)).and_then(|at| held_at(analysis, d, at));
+        match here {
+            Some(held) => Some(held != Held::Gone),
+            None => {
+                (lasting(d, &places.top) || (before.is_some() && analysis.project_file(d.span.file))).then_some(true)
+            }
+        }
     };
     let latest = |sym: Sym, of: &[usize]| {
         let mut passing = None;
         for &i in of.iter().rev().filter(|&&i| visible(&defs[i])) {
-            if holds(&defs[i]) {
-                return Some(i);
+            match holds(&defs[i]) {
+                Some(true) => return Some(i),
+                Some(false) => {}
+                None => passing = passing.or(Some(i)),
             }
-            passing = passing.or(Some(i));
         }
         passing.filter(|_| !analysis.kernel_sites.contains_key(&sym))
     };
@@ -6408,18 +6417,31 @@ impl Window {
     }
 }
 
-fn uses_in(analysis: &Analysis, sym: Sym, window: Window) -> u32 {
+/// The uses of `sym` in `window`; with `def` those that read it, as every definition in force at a use is read.
+fn uses_in(analysis: &Analysis, sym: Sym, window: Window, def: Option<NodeId>) -> u32 {
+    use crate::analysis::graph::EdgeKind;
+    let defs: std::collections::HashSet<NodeId> =
+        def.map(|_| analysis.defs_of(sym).iter().map(|&i| analysis.facts.defs[i].node).collect()).unwrap_or_default();
+    let reads = |e: &crate::analysis::facts::Expansion| {
+        let def = def?;
+        let edges = analysis.graph.outgoing(e.node?);
+        let mut read = edges.iter().filter(|(n, kind)| kind.intersects(EdgeKind::READS) && defs.contains(n)).peekable();
+        read.peek()?;
+        Some(read.any(|(n, _)| *n == def))
+    };
     let boundary = explain_boundary(analysis, &ExplainAt::Preamble).ok().flatten();
     analysis
         .facts
         .expansions
         .iter()
         .filter(|e| e.name == sym)
-        .filter(|e| match (window, boundary, e.node) {
-            (Window::All, ..) | (_, None, _) => true,
-            (Window::Preamble | Window::Start, Some(b), Some(n)) => n < b,
-            (Window::Document, Some(b), Some(n)) => n >= b,
-            (_, Some(_), None) => false,
+        .filter(|e| {
+            reads(e).unwrap_or_else(|| match (window, boundary, e.node) {
+                (Window::All, ..) | (_, None, _) => true,
+                (Window::Preamble | Window::Start, Some(b), Some(n)) => n < b,
+                (Window::Document, Some(b), Some(n)) => n >= b,
+                (_, Some(_), None) => false,
+            })
         })
         .map(|e| e.count)
         .sum()
@@ -6577,7 +6599,7 @@ fn record_for_def(analysis: &Analysis, def: &crate::analysis::facts::Definition,
     }
     if !matches!(analysis.env.meaning(def.name), crate::engine::tex::Meaning::Register(kind, _) if !kind.is_constant())
     {
-        record.insert("uses".into(), json!(uses_in(analysis, def.name, window)));
+        record.insert("uses".into(), json!(uses_in(analysis, def.name, window, Some(def.node))));
     }
     if let Some(mac) = def.mac.as_deref() {
         insert_expands(&mut record, analysis, def.name, mac);
@@ -7039,6 +7061,82 @@ fn site_alternatives(analysis: &Analysis, mac: Option<&crate::engine::tex::Macro
     Some(may.iter().filter_map(|m| m.as_macro()).map(|m| analysis.spelled(&m.replacement_text)).collect())
 }
 
+/// Where the document stood as `def` was made: at the call, where its text was written earlier or elsewhere.
+fn made_at(analysis: &Analysis, def: &crate::analysis::facts::Definition) -> Span {
+    let text = def.span;
+    match def.call {
+        Some(call)
+            if analysis.project_file(call.file)
+                && (call.file != text.file || (text.line, text.col) < (call.line, call.col)) =>
+        {
+            call
+        }
+        _ => text,
+    }
+}
+
+#[derive(PartialEq, Clone, Copy)]
+enum Held {
+    Here,
+    /// Restored by a group end that some paths do not reach.
+    Maybe,
+    Gone,
+}
+
+/// Whether `def` holds at `at` by the groups around: `None` where only the guess by depth ([`lasting`]) is left.
+fn held_at(
+    analysis: &Analysis,
+    def: &crate::analysis::facts::Definition,
+    (file, line, col): (FileId, u32, u32),
+) -> Option<Held> {
+    let before = |span| analysis.visible_in(span, file, line, col);
+    if def.global {
+        return Some(Held::Here);
+    }
+    let made = made_at(analysis, def);
+    // what a group made or replaced is gone with it
+    let within = |end: &&crate::analysis::facts::Ended| {
+        def.depth >= end.depth
+            && made.file == end.open.file
+            && (made.line, made.col) >= (end.open.line, end.open.col)
+            && (made.line, made.col) <= (end.close.line, end.close.col)
+    };
+    let mut around = false;
+    let mut gone = None;
+    for end in analysis.facts.ended.iter().filter(within) {
+        match before(end.close) {
+            true => gone = Some(if end.certain || gone == Some(Held::Gone) { Held::Gone } else { Held::Maybe }),
+            false => around |= before(end.open),
+        }
+    }
+    // made in a group still open, or written by the document in one
+    gone.or_else(|| (around || analysis.project_file(def.span.file)).then_some(Held::Here))
+}
+
+/// The definitions that may give `sym` its meaning at a place, latest first: back to one that surely holds.
+/// The flag says whether there is one.
+fn defs_at_place(
+    analysis: &Analysis,
+    sym: Sym,
+    at @ (file, line, col): (FileId, u32, u32),
+) -> (Vec<&crate::analysis::facts::Definition>, bool) {
+    let top = file_depths(analysis);
+    let held = |d: &'_ crate::analysis::facts::Definition| {
+        let guess = || if lasting(d, &top) { Held::Here } else { Held::Gone };
+        held_at(analysis, d, at).unwrap_or_else(guess)
+    };
+    let seen = |d: &&crate::analysis::facts::Definition| {
+        d.name == sym && analysis.visible_in(made_at(analysis, d), file, line, col)
+    };
+    let found = analysis.facts.defs.iter().filter(seen).map(|d| (held(d), d));
+    let mut defs: Vec<_> = found.filter(|(held, _)| *held != Held::Gone).collect();
+    // one that a command makes of itself is not what the reader of the name sees
+    defs.sort_by_key(|(_, d)| std::cmp::Reverse((d.via != Some(sym), d.node)));
+    let sure = defs.iter().position(|(held, d)| d.certain && *held == Held::Here);
+    defs.truncate(sure.map_or(defs.len(), |sure| sure + 1));
+    (defs.into_iter().map(|(_, d)| d).collect(), sure.is_some())
+}
+
 fn def_at(analysis: &Analysis, sym: Sym, boundary: Option<NodeId>) -> Option<&crate::analysis::facts::Definition> {
     let top = file_depths(analysis);
     let defs = || analysis.facts.defs.iter().filter(|d| d.name == sym).filter(|d| boundary.is_none_or(|b| d.node <= b));
@@ -7328,10 +7426,24 @@ fn explain_most(
             reached.sort_by_key(|d| d.node);
             reached.dedup_by_key(|d| d.node);
             // The definition the use read beats the latest one, as a group may have restored it.
-            match reached.last().copied().or_else(|| def_at(analysis, sym, boundary)) {
+            let mut unsure = false;
+            if let (true, ExplainAt::At(place)) = (reached.is_empty(), at)
+                && let Some(file) = place.file(analysis)
+            {
+                let (found, sure) = defs_at_place(analysis, sym, (file, place.line, place.col.min(u32::MAX - 1)));
+                (reached, unsure) = (found, !sure);
+                unsure &= !reached.is_empty();
+                reached.reverse();
+            } else if reached.is_empty() {
+                reached.extend(def_at(analysis, sym, boundary));
+            }
+            match reached.last().copied() {
                 Some(def) => {
                     let mut record = record_for_def(analysis, def, window);
                     record.insert("when".into(), json!(at.to_string()));
+                    if unsure {
+                        record.insert("defined".into(), json!("on some paths"));
+                    }
                     if reached.len() > 1 {
                         let one_of: Vec<serde_json::Value> = reached
                             .iter()
@@ -8393,7 +8505,16 @@ mod tests {
             };
             let lasting = lasting(def, &top) || analysis.project_file(def.span.file);
             let had = lasts.get(&def.name).copied().unwrap_or(false);
-            if visible && (lasting || (!had && !analysis.kernel_sites.contains_key(&def.name))) {
+            // what a group that ends before the place made is gone with it
+            let at_of = |s: crate::engine::tex::Span| (s.line, s.col);
+            let undone = !def.global
+                && facts.ended.iter().any(|group| {
+                    group.open.file == def.span.file
+                        && def.depth >= group.depth
+                        && (at_of(group.open)..=at_of(group.close)).contains(&at_of(def.span))
+                        && analysis.visible_in(group.close, file, line, col)
+                });
+            if visible && !undone && (lasting || (!had && !analysis.kernel_sites.contains_key(&def.name))) {
                 latest.insert(def.name, i);
                 lasts.insert(def.name, lasting || had);
             }

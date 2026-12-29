@@ -21,7 +21,7 @@ impl Analysis {
             probes: _, faults: _, context_probes: _, role_sources: _, tagging: _, probed_roles: _, bib: _,
             scope_rows: _, explained: _, said: _ } = prior;
         let Facts { defs, touched, job_ended, written_files, absent, found, unread, raw_read, shapes, types, length_fonts, vars,
-            letters, expansions, loads, occurrences, literals, diagnostics, skips, csnames, slots, groups, raised, spaces,
+            letters, expansions, loads, occurrences, literals, diagnostics, skips, csnames, slots, groups, ended: _, raised, spaces,
             kept_spaces, paragraph_enders, reads, overfull, conditionals, quantities, colors, items, label_counters, color_uses,
             color_stack, text, lines } = facts;
         let DependencyGraph { vertices, .. } = graph;

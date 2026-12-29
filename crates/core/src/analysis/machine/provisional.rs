@@ -301,6 +301,15 @@ pub(super) fn splice_sites(
     expansions.then_some(()).ok_or("expansions")
 }
 
+/// The group ends of the new run, then those the kept run met after `at`. A row told twice says nothing new.
+fn ends<T: PartialEq + Clone>(new: &[T], at: &[T], end: &mut Vec<T>) -> bool {
+    let Some(rest) = end.get(at.len()..) else { return false };
+    let mut rows = [new, rest].concat();
+    rows.dedup();
+    *end = rows;
+    true
+}
+
 trait Rows<T> {
     fn row(&self, i: usize) -> Option<&T>;
     fn count(&self) -> usize;
@@ -699,7 +708,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         cached_files, preamble: _, kernel: _, timings: _, started: _, caching: _, hot: _, probes: _, faults: _, sandboxes: _, context_probes: _, run: _, since: _, stored,
         role_sources: _, tagging: _, probed_roles: _, bib: _, defined: _, scope_rows: _, explained: _, said: _, build_pending: _, build_files: _, origins: _ } = end;
     let crate::analysis::facts::Facts { defs: _, touched: _, job_ended: _, written_files, absent, found, unread: _, raw_read, shapes, types, length_fonts, vars,
-        letters, expansions: _, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, raised, spaces,
+        letters, expansions: _, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, ended, raised, spaces,
         kept_spaces, paragraph_enders, conditionals, quantities, colors, items, color_uses, color_stack, text,
         overfull, lines: line_reads, label_counters: _, reads } = facts;
     *stored = None;
@@ -786,7 +795,8 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (rows(&*n.literals, &at_literals, &mut **literals, |r| span(&r.at)), "literals"),
         (n.diagnostics.len() == a.diagnostics.len() && rows(&*n.diagnostics, &said, &mut **diagnostics, |r| span(&r.span)), "diagnostics"),
         (n.skips == a.skips, "skips"), (n.touched == a.touched, "touched"),
-        (rows(&*n.groups, &*a.groups, &mut **groups, |r| span(&r.0)), "groups"), (rows(&*n.raised, &*a.raised, &mut **raised, |r| span(&r.span)), "raised"),
+        (rows(&*n.groups, &*a.groups, &mut **groups, |r| span(&r.0)), "groups"),
+        (ends(&n.ended, &a.ended, ended), "group ends"), (rows(&*n.raised, &*a.raised, &mut **raised, |r| span(&r.span)), "raised"),
         (rows(&*n.conditionals, &*a.conditionals, &mut **conditionals, |r| span(&r.at)), "conditionals"),
         (rows(&*n.quantities, &*a.quantities, &mut **quantities, |r| span(&r.span)), "quantities"),
         (rows(&n.colors, &a.colors, colors, |r| span(&r.span)), "colors"), (rows(&n.items, &a.items, items, |r| span(&r.span)), "items"),

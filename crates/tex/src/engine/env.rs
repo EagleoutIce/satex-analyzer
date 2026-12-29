@@ -2815,6 +2815,16 @@ impl Env {
         self.marks.last().map(|m| m.kind)
     }
 
+    /// Whether the end of the innermost group undoes a definition.
+    pub fn ends_a_definition(&self) -> bool {
+        let Some(mark) = self.marks.last() else { return false };
+        let defined = |entry: &Entry| match entry {
+            Entry::Meaning { sym, .. } => self.peek(*sym).is_some_and(|b| !b.defs.is_empty()),
+            Entry::Catcode { .. } => false,
+        };
+        self.journal[mark.journal..].iter().any(defined)
+    }
+
     /// Restores assignments and returns the `\aftergroup` tokens (tex.web § 269). What it undoes
     /// was already counted as it was written.
     pub fn pop_group(&mut self, catcodes: &mut CatcodeTable) -> Option<Vec<Token>> {

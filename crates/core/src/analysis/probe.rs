@@ -493,6 +493,10 @@ fn probe_within(analysis: &Analysis, sym: Sym, base: &Base, share: u64) -> Optio
         let kept = crate::util::lock(&analysis.probes).get(&(sym, base.at)).cloned();
         return Some(kept.unwrap_or(Kept { found, reads: None, files: Vec::new(), steps: 0 })).filter(fits);
     }
+    // a short trial ends before it ever looks at the clock
+    if past_run_deadline(&analysis.settings) {
+        return None;
+    }
     let spent = Spent::within(base.cfg, share);
     let prober = Prober { spent, ..Prober::new(*base, sym) };
     let kept = crate::util::progress::because("its arguments", || prober.answer());

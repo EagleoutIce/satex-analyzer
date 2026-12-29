@@ -69,6 +69,10 @@ impl<'a> Machine<'a> {
         let file = self.register_file("\u{2}probe".into(), LoadKind::Input);
         self.rebase_steps(0);
         self.note_reads();
+        // A trial stands where its run stopped, and what that place does to each paragraph is not the command's:
+        // LaTeX's preamble refuses text there. A command that sets `\everypar` itself sets it in the trial.
+        let everypar = self.intern("everypar");
+        self.env.set_value(everypar, crate::engine::value::Value::Toks(Vec::new().into()), false);
         (self.halted, self.out.exhausted) = (false, false);
         self.probe = Some(Box::new(crate::analysis::probe::Watch::new(file, sym)));
         self.input.push(Frame::file(Mouth::new(text, file)));

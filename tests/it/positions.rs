@@ -722,3 +722,138 @@ fn an_optional_arguments_call_shows_no_bare_argument_number() {
     assert!(said.contains("optional argument") && !said.contains("{2}"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_position_sees_what_its_groups_leave() {
+    let dir = crate::support::tmp_root().join(format!("satex-positions-groups-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = r"\documentclass{article}
+\def\s{0}
+\newenvironment{e}{\def\s{env}\def\inenv{1}}{}
+\begin{document}
+\begingroup\def\s{1}
+  {\def\s{2}
+    x
+  }
+  x
+  \global\def\g{g}
+\endgroup
+x
+\begin{e}
+  x
+\end{e}
+x
+\bgroup\def\s{b}
+x
+\egroup
+x
+\textbf{a {\def\s{arg}\s} b}
+x
+\ifnum\pdfuniformdeviate2=0 \begingroup\fi
+\def\s{maybe}
+x
+\ifnum\pdfuniformdeviate2=0 \endgroup\fi
+x
+\end{document}
+";
+    std::fs::write(dir.join("main.tex"), source).unwrap();
+    let bodies = |name: &str, at: &str| -> Vec<String> {
+        let Ok(rows) = run(&dir, &["query", "explain", name, "--at", at]) else { return Vec::new() };
+        let Some(row) = rows.first() else { return Vec::new() };
+        let all = row["one_of"].as_array().cloned().unwrap_or_else(|| vec![row.clone()]);
+        all.iter().filter_map(|r| r["body"].as_str().map(String::from)).collect()
+    };
+    for (at, body) in [("7:5", "2"), ("9:3", "1"), ("12:1", "0"), ("14:3", "env"), ("16:1", "0"), ("18:1", "b")] {
+        assert_eq!(bodies("\\s", at), [body], "at {at}");
+    }
+    for (at, body) in [("20:1", "0"), ("21:25", "arg"), ("22:1", "0")] {
+        assert_eq!(bodies("\\s", at), [body], "at {at}");
+    }
+    assert_eq!(bodies("\\g", "12:1"), ["g"]);
+    assert_eq!(bodies("\\inenv", "14:3"), ["1"]);
+    assert!(bodies("\\inenv", "16:1").is_empty());
+    let either = bodies("\\s", "27:1");
+    let has = |b: &str| either.iter().any(|e| e == b);
+    assert!(has("maybe") && (has("0") || has("⟨?⟩")), "{either:?}");
+    let shown = |at: &str| {
+        let rows = run(&dir, &["query", "scope", "--at", at]).unwrap();
+        names(&rows).contains(&"\\inenv")
+    };
+    assert!(shown("14:3") && !shown("16:1"));
+}
+
+#[test]
+fn a_command_of_an_environment_ends_with_it() {
+    let dir = crate::support::tmp_root().join(format!("satex-positions-tikz-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = "\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\nx\n\\begin{tikzpicture}\n\
+                  \\fill (0,0) circle (1pt);\n\\end{tikzpicture}\nx\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), source).unwrap();
+    let of = |at: &str| {
+        let out = crate::support::satex()
+            .args(["--no-config", "query", "explain", "\\fill", "--at", at, "--format", "json", "-f"])
+            .arg(dir.join("main.tex"))
+            .output()
+            .unwrap();
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+        rows[0]["package"].as_str().unwrap_or("tikz").to_string()
+    };
+    assert_eq!([of("4:1"), of("6:3"), of("8:1")], ["kernel", "tikz", "kernel"]);
+}
+
+fn explained(dir: &std::path::Path, file: &str, name: &str) -> Vec<serde_json::Value> {
+    let out = crate::support::satex()
+        .args(["--no-config", "--set", "clock=unknown", "query", "explain", name, "--format", "json", "-f"])
+        .arg(dir.join(file))
+        .output()
+        .unwrap();
+    serde_json::from_slice(&out.stdout).unwrap()
+}
+
+#[test]
+fn a_preamble_macro_that_sets_text_has_no_error_of_its_trial_and_counts_every_use_it_may_serve() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-positions-drink-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("late.sty"), "\\ProvidesPackage{late}\n\\AtBeginDocument{\\renewcommand\\drink{Tea}}\n")
+        .unwrap();
+    let package = "\\documentclass{article}\n\\usepackage{late}\n\\newcommand\\drink{Coffee}\n\\begin{document}\n\
+                   We have \\drink.\n\\end{document}\n";
+    std::fs::write(dir.join("package.tex"), package).unwrap();
+    let invitation = "\\documentclass{article}\n\\newcommand\\drink{Coffee}\n\
+                      \\newcommand\\invite{At ten there is \\drink}\n\\begin{document}\n\\invite.\n\n\
+                      \\ifnum\\month=12 \\renewcommand\\drink{Punch}\\fi\n\\invite!\n\\end{document}\n";
+    std::fs::write(dir.join("invitation.tex"), invitation).unwrap();
+    for file in ["package.tex", "invitation.tex"] {
+        for row in explained(&dir, file, "\\drink") {
+            assert!(row["error"].is_null(), "{file}: {row}");
+        }
+    }
+    let rows = explained(&dir, "invitation.tex", "\\drink");
+    let uses: Vec<(u64, u64)> =
+        rows.iter().map(|r| (r["line"].as_u64().unwrap(), r["uses"].as_u64().unwrap())).collect();
+    // one record for the place in `\invite`: its uses count for both definitions it may read
+    assert!(uses.len() == 2 && uses.iter().all(|&(_, n)| n >= 2), "{uses:?}");
+}
+
+#[test]
+fn a_trial_is_not_in_the_surroundings_of_the_place_it_runs_from() {
+    let dir = crate::support::tmp_root().join(format!("satex-positions-trial-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let error = |file: &str, source: &str, name: &str| -> Vec<bool> {
+        std::fs::write(dir.join(file), source).unwrap();
+        explained(&dir, file, name).iter().map(|r| !r["error"].is_null()).collect()
+    };
+    let plain = "\\everypar{\\errmessage{no text here}}\n\\def\\word{text}\n\\def\\own{\\errmessage{mine}}\n\\bye\n";
+    assert_eq!(error("plain.tex", plain, "\\word"), [false]);
+    assert_eq!(error("plain.tex", plain, "\\own"), [true]);
+    if !crate::support::installed() {
+        return;
+    }
+    let latex = "\\documentclass{article}\n\\newcommand\\word{text}\n\\newcommand\\own{\\PackageError{a}{mine}{}}\n\
+                 \\begin{document}\nx\n\\end{document}\n";
+    assert_eq!(error("latex.tex", latex, "\\word"), [false]);
+    assert_eq!(error("latex.tex", latex, "\\own"), [true]);
+}
