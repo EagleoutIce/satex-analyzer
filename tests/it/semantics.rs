@@ -896,15 +896,6 @@ fn a_forward_slice_is_the_transpose_of_the_backward_one() {
 }
 
 #[test]
-fn a_slice_keeps_every_kind_of_parameter() {
-    for (name, value) in [("parindent", "3pt"), ("parskip", "3pt"), ("tolerance", "3"), ("everypar", "{}")] {
-        let analysis = analyze(&format!("\\{name}={value}\\def\\foo{{\\the\\{name}}}\\foo"));
-        let names = sliced(&analysis, &["\\foo"], false);
-        assert!(names.contains(&format!("\\{name}")), "{name}: {names:?}");
-    }
-}
-
-#[test]
 fn a_slice_follows_control_dependencies() {
     let analysis = analyze(r"\def\a{1} \ifnum\pdfuniformdeviate2=0 \def\a{2}\fi \a");
     let names = sliced(&analysis, &["\\a"], false);

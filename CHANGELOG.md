@@ -10,7 +10,6 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 ### Changed behavior
 - `feat` **Template settings.** The new lint rule `template-setting`, off by default, names each place where a document changes a length of its class or a package, such as `\itemsep`.
 - `feat` **Plain messages.** Findings and warnings are shorter and say "possibly" where SaTeX is not sure.
-- `fix` **Lengths in slices.** `satex slice` and the dependency graph keep assignments to `\parindent`, `\hsize` and TeX's other dimensions.
 - `fix` **Typing after umlauts.** The language server no longer stops when letters are typed or deleted after an umlaut or emoji.
 - `fix` **Tagging status.** The package database also takes the status of a package from the LaTeX Project's own list.
 - `fix` **Shared caches.** A package that another document stored brings no false errors any more.

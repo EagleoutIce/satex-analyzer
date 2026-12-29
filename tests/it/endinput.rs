@@ -283,7 +283,7 @@ fn endinput_past_the_choice_limit_is_reported() {
     assert!(!definition(&analysis, "two").expect("read").certain, "the file may have ended");
     let reported = diagnosed(&analysis, "undecided-condition");
     assert_eq!(reported.len(), 1, "{reported:?}");
-    assert!(reported[0].contains("taken as unknown text"), "{}", reported[0]);
+    assert!(reported[0].contains("read as unknown text"), "{}", reported[0]);
 }
 
 #[test]

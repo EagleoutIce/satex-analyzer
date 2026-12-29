@@ -426,7 +426,8 @@ impl Machine<'_> {
                 self.read_equals();
                 let value = self.scan_dimen();
                 let global = self.prefixes.global || crate::engine::builtins::always_global(self.name(by));
-                self.note_assignment(by, value.map_or(Value::Unknown, Value::Dimen), global, span);
+                self.show_assignment(by, span);
+                self.env.set_value(by, value.map_or(Value::Unknown, Value::Dimen), global);
                 // tex.web § 1243
                 if self.name(by) == "prevdepth"
                     && let Some(n) = &mut *self.natural

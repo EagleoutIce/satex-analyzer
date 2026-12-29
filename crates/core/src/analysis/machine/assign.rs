@@ -107,6 +107,13 @@ impl<'a> Machine<'a> {
         }
     }
 
+    /// The assignment is in the graph, but no later read names it as its definition: a package that sets `\hsize` for
+    /// its own work is not used by the paragraphs after it.
+    pub fn show_assignment(&mut self, name: Sym, span: Span) {
+        let within = self.within.last().map(|(_, node)| *node);
+        self.out.graph.push(VertexTag::VariableDefinition, name, span, within, &self.cds);
+    }
+
     pub fn set_catcode(&mut self, character: char, catcode: Catcode, global: Option<bool>) {
         match global {
             None => self.leak_catcode_recs(),

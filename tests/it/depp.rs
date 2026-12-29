@@ -125,7 +125,7 @@ fn a_dependency_file_outside_the_documents_folder_is_left_alone() {
     for name in ["../outside.txt".to_string(), crate::support::tex_path(&outside)].into_iter().chain(links) {
         // (the terminal's width wraps the hint wherever the path's length puts it)
         let said = fixed(&name).split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(said.contains("it is not in the document's folder"), "{name}: {said}");
+        assert!(said.contains("it is outside the document's folder"), "{name}: {said}");
         assert_eq!(std::fs::read_to_string(&outside).unwrap(), "hard latex\n", "{name}");
     }
     std::fs::write(dir.join("inside.txt"), "hard latex\n").unwrap();
