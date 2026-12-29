@@ -1,14 +1,15 @@
 name: Package database
 
-# The pack of every TeX package that the site's database pages and satex read (doc/site/texdb/README.md). Each night takes
-# the next part of what is missing or new. Nothing is published here: the Pages workflow takes the last job's artifact.
+# The pack of every TeX package that the site's database pages and satex read (doc/site/texdb/README.md). Each night goes
+# on with all releases side by side: only what has no record yet or has changed is run. Nothing is published here: the
+# Pages workflow runs after it and takes the last job's artifact.
 on:
   schedule:
     - cron: "41 4 * * *"
   workflow_dispatch:
     inputs:
       full:
-        description: "Every part in one run, with more jobs and more time, not only the next part"
+        description: "Every part, also those with nothing new, with more jobs at once"
         type: boolean
         default: false
       again:
@@ -173,7 +174,7 @@ jobs:
         run: scripts/texdb-ci.sh collect
       - id: name
         if: ${{ !cancelled() }}
-        run: echo "of=$YEAR-${SHARD//\//of}" >> "$GITHUB_OUTPUT"
+        run: echo "of=$YEAR-$SHARD" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: ${{ !cancelled() }}
         with:

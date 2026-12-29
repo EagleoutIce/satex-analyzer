@@ -953,6 +953,16 @@ class News(unittest.TestCase):
         with self.assertRaises(news.Damaged):
             news.texlive_events({"a": 1, "b": 1}, {"a": 2}, "2026-12-27")
 
+    def test_a_list_without_the_catalogue_still_tells_the_revisions(self):
+        """TeX Live's archive serves such a list at times: no licence, but every name and revision."""
+        state = {"modified": {}, "texlive": {"a": 1, "b": 1}}
+        listed = entry("a", rev=2) + "\n\n" + entry("b")
+        served = "\n".join(line for line in listed.split("\n") if not line.startswith("catalogue-")).encode()
+        self.assertNotIn(b"catalogue-license", served)
+        with mock.patch.object(news, "changed_since", return_value=(served, "today")):
+            found = news.check_texlive(SATEX, state, "2026-12-29")
+        self.assertEqual([(e.what, e.name) for e in found], [("updated", "a")])
+
     def test_a_revision_of_tex_live(self):
         with mock.patch.object(news, "LEAST", 0):
             events = news.texlive_events({"a": 1, "b": 1, "c": 1}, {"a": 1, "b": 2, "d": 1}, "2026-12-27")
@@ -1044,53 +1054,90 @@ class Jobs(unittest.TestCase):
             for job in state["jobs"]:
                 if (left := ended(job)) is not None:
                     jobs.keep_left(out, job.year, job.shard, *left)
-            ran = [job.shard if job.shard.isalpha() else str(job.year) for job in state["jobs"]]
+            ran = [job.shard if job.shard in jobs.ELSEWHERE else str(job.year) for job in state["jobs"]]
             return sorted(set(ran)), state | {"parts": jobs.parts_after(out, state)}
 
-    def test_from_nothing_each_night_does_the_next_part_until_all_is_done(self):
-        state, did = {"parts": {}}, []
-        for day in (1, 2, 3, 4):
-            ran, state = self.night(state, day)
-            did.append(ran)
-        self.assertEqual(did, [["2026"], ["ctan", "extra"], ["2025"], []])
+    def test_from_nothing_a_night_goes_on_with_every_part_until_all_is_done(self):
+        ran, state = self.night({"parts": {}}, 1)
+        self.assertEqual(ran, ["2025", "2026", "ctan", "extra"])
+        self.assertEqual(self.night(state, 2)[0], [])
 
     def test_a_part_without_time_for_all_goes_on_the_next_night(self):
-        ran, state = self.night({"parts": {}}, 1, ended=lambda job: (5, 0))
-        self.assertEqual((ran, state["parts"]["2026"]["missing"]), (["2026"], 20))
-        self.assertEqual(self.night(state, 2)[0], ["2026"])
+        ran, state = self.night({"parts": {}}, 1, ended=lambda job: (5 * (job.year == 2025), 0))
+        of_2025 = sum(job.year == 2025 for job in state["jobs"])
+        self.assertEqual(state["parts"]["2025"]["missing"], 5 * of_2025)
+        self.assertEqual(self.night(state, 2)[0], ["2025"])
 
-    def test_a_night_that_dies_loses_its_own_jobs_only(self):
-        _, first = self.night({"parts": {}}, 1)
-        dies = lambda job: None
+    def test_a_job_that_dies_loses_its_own_part_only(self):
+        dies = lambda job: None if job.year == 2025 else (0, 0)
+        ran, first = self.night({"parts": {}}, 1, ended=dies)
+        self.assertEqual((first["parts"]["2025"]["missing"], first["parts"]["2026"]["missing"]), (None, 0))
         ran, second = self.night(first, 2, ended=dies)
-        self.assertEqual(ran, ["ctan", "extra"])
-        self.assertEqual(second["parts"]["2026"], first["parts"]["2026"])
-        ran, third = self.night(second, 3, ended=dies)
-        self.assertEqual(ran, ["ctan", "extra"], "they are tried once more")
-        self.assertEqual(self.night(third, 4)[0], ["2025"], "and then do not keep the others waiting")
+        self.assertEqual((ran, second["parts"]["2025"]["died"]), (["2025"], 2))
 
-    def test_another_satex_makes_all_due_again_after_what_is_missing(self):
-        state = {"parts": {}}
-        for day in (1, 2):
-            _, state = self.night(state, day)
-        ran, state = self.night(state, 3, "2")
-        self.assertEqual(ran, ["2025"])
-        ran, state = self.night(state, 4, "2", lambda job: (0, 7))
-        self.assertEqual((ran, state["parts"]["2026"]["stale"]), (["2026"], 28))
-        self.assertEqual(self.night(state, 5, "2")[0], ["ctan", "extra"], "the longest ago")
+    def test_another_satex_makes_all_due_again(self):
+        _, state = self.night({"parts": {}}, 1)
+        ran, state = self.night(state, 2, "2", lambda job: (0, 7))
+        self.assertEqual(ran, ["2025", "2026", "ctan", "extra"])
+        self.assertEqual(state["parts"]["ctan"]["stale"], 7)
+
+    def test_jobs_go_where_the_most_runs_wait(self):
+        never = {"load": schema.NOT_RUN}
+        waiting = {
+            "2026": {f"{letter}{i}": never for letter in "abcxyz" for i in range(50)},
+            "2025": {"a": never, "1b": never},
+        }
+        found = jobs.jobs_of([2025, 2026], {"parts": {}, "asked": self.NONE, "satex": "1"}, False, waiting)
+        of = {2025: [], 2026: []}
+        for job in found:
+            if job.shard not in jobs.ELSEWHERE:
+                of[job.year].append(job.shard)
+        self.assertEqual((of[2025], of[2026]), (["a-z"], ["a-a", "b-b", "c-c", "d-d", "e-e", "f-x", "y-y", "z-z"]))
+
+    def test_every_name_is_in_one_range_of_letters(self):
+        for waiting in ({}, {"a": 9}, {"z": 9}, {"m": 1, "p": 300, "t": 2}, dict.fromkeys("abcdefghijklmnopqrstuvwxyz", 3)):
+            for most in (1, 2, 4, 12, 26):
+                ranges = jobs.by_letters(waiting, most)
+                self.assertLessEqual(len(ranges), most)
+                self.assertEqual("".join(map(jobs.letters, ranges)), "abcdefghijklmnopqrstuvwxyz")
+        self.assertEqual([jobs.letter_of(name) for name in ("Beamer", "12many", "élan")], ["b", "a", "a"])
+        for wrong in ("2/3", "c-a", "a", "a-é"):
+            self.assertRaises(ValueError, jobs.letters, wrong)
 
     def test_what_is_asked_for_has_a_job_beside_the_others(self):
         parts = {"2026": {"missing": 0, "stale": 0, "died": 0, "ran": "2026-12-01", "satex": "1"}}
         asked = {"texlive": ["a"], "ctan": ["b"]}
         _, state = self.night({"parts": parts, "asked": asked}, 2, ended=lambda job: (int(job.asked), 0))
-        self.assertEqual([job.asked for job in state["jobs"]], [False, False, True])
+        self.assertEqual([job.asked for job in state["jobs"] if job.shard in jobs.ELSEWHERE or job.asked][-1:], [True])
         self.assertEqual(state["parts"]["2026"], parts["2026"] | {"missing": 1})
 
     def test_a_run_by_hand_is_every_part_with_more_time(self):
         state = {"parts": {}, "asked": self.NONE, "satex": "1"}
         found = jobs.jobs_of([2025, 2026], state, True)
-        self.assertEqual(len(found), 4 + 4 + 2)
-        self.assertGreater(found[0].minutes, jobs.jobs_of([2025, 2026], state, False)[0].minutes)
+        self.assertEqual({job.shard for job in found}, {"a-z", "ctan", "extra"}, "without a pack nothing says where to cut")
+        self.assertGreater(jobs.BY_HAND.at_once, jobs.NIGHT.at_once)
+
+    def test_the_summary_says_of_how_many_and_what_is_left(self):
+        never = {"load": schema.NOT_RUN}
+        got = {
+            "meta": {"releases": {"2025": {}, "2026": {}}},
+            "open": {"2025": {"a": never, "b": never}, "2026": {"b": never | {"lint": schema.NOT_RUN}}},
+            "timing": {"costs": {"2026": {"a": 1.0}}},
+            "catalogue": {"packages": {"a": {}, "x": {}}},
+            "ctan": {},
+            "git": [],
+            "news": {"parts": {"2026": {"missing": 2}, "extra": {"missing": 0}}},
+        }
+        self.assertEqual(
+            [*pack.progress(got)],
+            [
+                "TeX Live 2025: 0 of 2 packages run, 2 wait for their first run",
+                "TeX Live 2026: 1 of 2 packages run, 1 wait for their first run, 1 wait for their lint",
+                "CTAN: 0 packages run that TeX Live does not have, 2 known in all",
+                "Elsewhere: 0 packages run",
+                "Not done yet, the next run goes on with: 2025, 2026, ctan",
+            ],
+        )
 
     def test_more_packages_without_a_run_than_the_jobs_said_are_a_fault(self):
         never = {"load": schema.NOT_RUN}
@@ -1207,11 +1254,11 @@ class Jobs(unittest.TestCase):
         """As texdb-ci.sh starts it: the options of the machine stand behind those of the job."""
         made = []
         with mock.patch.object(texdb, "collect", made.append), mock.patch.object(texdb, "ctan", made.append):
-            for shard, asked in (("2/4", False), ("ctan", True)):
+            for shard, asked in (("d-f", False), ("ctan", True)):
                 job = json.dumps({"year": 2025, "shard": shard, "asked": asked, "minutes": 3})
                 texdb.main(["job", job, "--newest", "2026", "--satex", "s", "--tree", "2025=t"])
         found, ctan = made
-        self.assertEqual((found.command, found.shard, found.newest, found.seconds), ("collect", (2, 4), 2026, 180))
+        self.assertEqual((found.command, found.shard, found.newest, found.seconds), ("collect", "def", 2026, 180))
         self.assertEqual((ctan.command, ctan.asked), ("ctan", True))
         for args in made:
             self.assertEqual((str(args.satex), args.tree, args.jobs, args.always), ("s", ["2025=t"], 4, 4))
@@ -1240,14 +1287,13 @@ class Shards(unittest.TestCase):
     def test_a_pack_is_the_same_however_it_was_dealt(self):
         names = ["alpha", "beta", "gamma", "delta", "eps", "zeta", "eta", "theta"]
         own = {n: {"run": [f"texmf-dist/tex/latex/{n}/{n}.sty"], "docs": []} for n in names}
-        costs = {"alpha": 100.0, "beta": 3.0, "gamma": 2.5}
         packs = set()
-        for cut, backwards in ((1, False), (3, False), (3, True), (7, False)):
+        for shards, backwards in ((["a-z"], False), (["a-b", "c-d", "e-z"], False), (["a-b", "c-d", "e-z"], True)):
             with tempfile.TemporaryDirectory() as tmp:
                 tmp, parts, seen = Path(tmp), [], []
                 for year in (2019, 2020):
-                    for k in range(1, cut + 1):
-                        mine = collection.dealt(own, costs, k, cut)
+                    for k, shard in enumerate(shards):
+                        mine = collection.beginning_with(own, jobs.letters(shard))
                         seen += [(year, n) for n in mine]
                         parts.append(tmp / f"{year}-{k}")
                         self.records(parts[-1], year, mine)
@@ -1302,17 +1348,11 @@ class Shards(unittest.TestCase):
             },
         )
 
-    def test_dealing_ends_alike(self):
-        own = {f"p{i}": {"run": [f"texmf-dist/tex/latex/p/p{i}.sty"], "docs": []} for i in range(40)} | {
-            "doc": {"run": [], "docs": ["x"]}
-        }
-        costs = {f"p{i}": float(i % 7 + 1) for i in range(40)}
-        parts = [collection.dealt(own, costs, k, 4) for k in range(1, 5)]
-        sums = [sum(costs[n] for n in part) for part in parts]
-        self.assertLess(max(sums) - min(sums), 8)
-        self.assertEqual(sum(map(len, parts)), 40)  # one without code is nobody's
-        self.assertEqual(collection.of_n("2/3"), (2, 3))
-        self.assertRaises(argparse.ArgumentTypeError, collection.of_n, "4/3")
+    def test_a_shard_is_the_packages_of_its_letters(self):
+        names = ["amsmath", "Beamer", "cite", "12many"]
+        own = {name: {"run": [f"texmf-dist/tex/latex/p/{name}.sty"], "docs": []} for name in names}
+        self.assertEqual([*collection.beginning_with(own, "ab")], ["amsmath", "Beamer", "12many"])
+        self.assertRaises(argparse.ArgumentTypeError, collection.range_of, "4/3")
 
 
 class Models(unittest.TestCase):

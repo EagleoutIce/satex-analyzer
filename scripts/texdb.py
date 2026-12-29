@@ -22,7 +22,7 @@ import sys
 from pathlib import Path
 
 from pkgdb.begin import OUT, ROOT, satex_option
-from pkgdb.collection import Part, collect, of_n
+from pkgdb.collection import Part, collect, range_of
 from pkgdb.jobs import Job, argv_of
 from pkgdb.news import news
 from pkgdb.outside import ctan, extra
@@ -67,10 +67,10 @@ def arguments(argv=None):
     sub = ap.add_subparsers(dest="command", required=True)
     p = runs(sub, "collect", collect, 90)
     p.add_argument("--limit", type=int, default=1 << 30, help="runs to make at most")
-    p.add_argument("--shard", type=of_n, metavar="K/N", help="the Kth of N parts of the packages, dealt by their cost")
+    p.add_argument("--shard", type=range_of, metavar="A-C", help="only packages whose names begin with these letters")
     p.add_argument("--packages", type=names, metavar="A,B", help="only these")
     p.add_argument("--first", type=names, default=(), metavar="A,B.sty", help="packages and files to begin with")
-    p.add_argument("--pack", type=Path, default=PACK, help="the last pack: what packages cost and how many load them")
+    p.add_argument("--pack", type=Path, default=PACK, help="the last pack: how many load a package")
     p.add_argument("--newest", type=int, help="the newest release of all, where another collection has it")
 
     p = runs(sub, "ctan", ctan, 60)

@@ -8,8 +8,6 @@ import gzip
 import functools
 import hashlib
 import json
-import re
-import statistics
 import sys
 import threading
 import time
@@ -17,7 +15,7 @@ from pathlib import Path
 
 from . import models
 from .begin import runs_of
-from .jobs import keep_left
+from .jobs import keep_left, letter_of, letters
 from .machine import Cut, keep, processor, read_kept
 from .news import asked
 from .one_run import (
@@ -94,27 +92,16 @@ def needed_by(pages, packages):
     return {name: len(of) for name, of in needed.items()}
 
 
-def dealt(packages, costs, k, n):
-    """The `k`th of `n` parts of a release's packages, those with something to run. Every shard deals the same way:
-    the dearest first, each to the part with the least so far. `costs` {package: seconds} are the last pack's, a
-    package it has none of costs the median."""
-    runs = [name for name in packages if starts(packages[name])]
-    usual = statistics.median(costs.values()) if costs else 1
-    cost = lambda name: costs.get(name, usual)
-    parts, mine = [0] * n, set()
-    for name in sorted(runs, key=lambda name: (-cost(name), name)):
-        part = min(range(n), key=lambda i: (parts[i], i))
-        parts[part] += cost(name)
-        if part == k - 1:
-            mine.add(name)
-    return {name: p for name, p in packages.items() if name in mine}
+def beginning_with(packages, shard):
+    """Those of a release's packages whose names begin with a letter of the `shard`."""
+    return {name: p for name, p in packages.items() if letter_of(name) in shard}
 
 
-def of_n(text):
-    m = re.fullmatch(r"([1-9]\d*)/([1-9]\d*)", text)
-    if not m or int(m[1]) > int(m[2]):
-        raise argparse.ArgumentTypeError("K/N, such as 2/5")
-    return int(m[1]), int(m[2])
+def range_of(text):
+    try:
+        return letters(text)
+    except ValueError as why:
+        raise argparse.ArgumentTypeError(str(why)) from None
 
 
 class Part(enum.StrEnum):
@@ -313,15 +300,14 @@ def listed(satex, out, tree):
     return read(satex, at)
 
 
-def lists_of(args, runner, trees, last):
+def lists_of(args, runner, trees):
     """`{year: {package: its entry}}`, cut to what `args` ask for."""
     lists = {year: listed(runner.satex, runner.out, tree) for year, tree in trees.items()}
     only = asked(runner.out, "texlive") if args.asked else args.packages
     if only is not None:
         lists = {y: {n: p for n, p in of.items() if n in only} for y, of in lists.items()}
     if args.shard:
-        costs = last["timing"].get("costs", {})
-        lists = {y: dealt(of, costs.get(str(y), {}), *args.shard) for y, of in lists.items()}
+        lists = {y: beginning_with(of, args.shard) for y, of in lists.items()}
     return lists
 
 
@@ -332,7 +318,7 @@ def collect(args):
         runner.newest = newest
         has_pack = args.pack and (args.pack / "meta.json").is_file()
         last = unpack(args.pack) if has_pack else {"pages": {}, "timing": {}}
-        lists = lists_of(args, runner, trees, last)
+        lists = lists_of(args, runner, trees)
         (out / "machine.json").write_text(json.dumps(processor()), encoding="utf-8")
         kept = releases_in(out / "lists")
         before = {y: read(runner.satex, kept[y - 1]) for y in trees if y - 1 in kept}
@@ -346,6 +332,6 @@ def collect(args):
         there = len(collection.kept - collection.made)
         print(f"{len(collection.made)} runs made, {there} there before, {missing + stale} left", flush=True)
         if args.shard:
-            keep_left(out, max(trees), "{}/{}".format(*args.shard), missing, stale)
+            keep_left(out, max(trees), f"{args.shard[0]}-{args.shard[-1]}", missing, stale)
         if missing + stale and not collection.made:
             sys.exit(f"{missing + stale} runs are due and none was made")

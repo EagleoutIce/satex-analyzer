@@ -11,7 +11,7 @@ from pathlib import Path
 import texwords
 
 from .begin import satex_of
-from .jobs import parts_after
+from .jobs import parts_after, parts_of
 from .machine import read_kept
 from .one_run import lost
 from .package_pages import package_page, unsettled
@@ -364,6 +364,26 @@ def lacking(got):
             yield f"{part}: {never} packages have no run, its jobs had no time for {last['missing']}"
 
 
+def progress(got):
+    """How far the collection is, a line for each release and place: what has a result, of how many, and what the next
+    runs go on with."""
+    for year in got["meta"]["releases"]:
+        waits = got["open"].get(year, {})
+        never = {name for name, runs in waits.items() if runs.get("load") == NOT_RUN}
+        ran = got["timing"]["costs"].get(year, {}).keys() - never
+        lints = sum(runs.get("lint") == NOT_RUN for runs in waits.values())
+        then = [f"{n} wait for their {of}" for n, of in ((len(never), "first run"), (lints, "lint")) if n]
+        yield f"TeX Live {year}: {len(ran)} of {len(ran | never)} packages run{''.join(f', {t}' for t in then)}"
+    known = len(got["catalogue"]["packages"])
+    yield f"CTAN: {len(got['ctan'])} packages run that TeX Live does not have, {known} known in all"
+    yield f"Elsewhere: {sum(bool(e['page']) for e in got['git'])} packages run"
+    parts = (got["news"] or {}).get("parts", {})
+    todo = [part for part, last in parts.items() if last["missing"] != 0]
+    unseen = [part for part in parts_of(map(int, got["meta"]["releases"])) if part not in parts]
+    if waiting := sorted({*todo, *unseen}):
+        yield f"Not done yet, the next run goes on with: {', '.join(waiting)}"
+
+
 def check(args):
     """Ends with an error where a pack is not whole: a place on the machine that made it, what is [`lacking`], or a
     package of the pack `--was` that has less than it had there and is not named as open with the reason."""
@@ -403,18 +423,7 @@ def check(args):
                 elif name not in waits:
                     if gone := sorted(years - set(now.get("works", ()))):
                         wrong.append(f"{name}: nothing of {', '.join(gone)}")
-    runs = {y: len(of) for y, of in sorted(got["timing"]["costs"].items())}
-    print(
-        f"{len(got['pages'])} packages of TeX Live, {len(got['ctan'])} that only CTAN has, "
-        f"{sum(bool(e['page']) for e in got['git'])} from elsewhere"
-    )
-    print(
-        *(
-            f"{y}: {runs.get(y, 0)} packages run, {len(got['open'].get(y, ()))} with a run that is open"
-            for y in got["meta"]["releases"]
-        ),
-        sep="\n",
-    )
+    print(*progress(got), sep="\n")
     if wrong:
         sys.exit("\n".join([*wrong[:40], f"{len(wrong)} faults"]))
 

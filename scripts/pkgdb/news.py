@@ -132,9 +132,7 @@ def check_texlive(satex, state, today):
     if data is None:
         return []
     release = parse(satex, data)
-    # the archive serves a list without the catalogue at times
-    if 2 * sum(bool(package.get("license")) for package in release.values()) < len(release):
-        raise Damaged("most packages have no licence")
+    # at times the archive's list lacks the catalogue's words: names and revisions are all that counts here
     revisions = {name: package["rev"] for name, package in release.items()}
     events = texlive_events(state["texlive"], revisions, today)
     state["modified"]["texlive"], state["texlive"] = modified, revisions
@@ -180,7 +178,7 @@ def news(args):
     had, until = len(packages), time.monotonic() + args.seconds
     today = str(datetime.datetime.now(datetime.timezone.utc).date())
     state = {"parts": {}} | checked(satex_of(args.satex), last, today, packages, until) | {"satex": args.sources}
-    jobs = jobs_of(args.years, state, args.full)
+    jobs = jobs_of(args.years, state, args.full, pack["open"])
     state["jobs"] = jobs
     # new records are kept by the pack alone
     changed = bool(jobs) or len(packages) != had or not last or state["events"][-1:] != last["events"][-1:]
