@@ -76,7 +76,8 @@ fn status_index(item: &LoadStatus) -> u8 {
 /// Tells a later store that a node is still the one the replay stopped at.
 fn node_id(node: &Node) -> u64 {
     let mut hash = Digest::new();
-    hash.put(&(node.end, node.last, node.steps));
+    // The effect holds places in `names` and `paths`: two recordings may differ in these alone.
+    hash.put(&(node.end, node.last, node.steps, &node.names, &node.paths));
     hash.write(&node.reads);
     hash.write(&node.effect);
     hash.0
@@ -852,7 +853,8 @@ pub(super) struct Log {
     pub(super) touched: HashMap<(Span, Sym), (Expansion, u32)>,
     sites: Vec<((Span, Sym), u32)>,
     pub(super) conditionals: (Vec<crate::analysis::facts::Conditional>, crate::fixed::LookupMap<Span, usize>),
-    site_modes: HashMap<(Span, Sym), (crate::engine::mode::Modes, Vec<ControlDep>)>,
+    /// With whether the meaning the first use met is the one from before the segment.
+    site_modes: HashMap<(Span, Sym), (crate::engine::mode::Modes, Vec<ControlDep>, bool)>,
     first_seen: HashSet<(Span, Sym)>,
     pub(super) shapes: Vec<(Sym, String)>,
     pub(super) gaps_seen: Vec<(Code, Sym)>,
@@ -3178,6 +3180,35 @@ impl Machine<'_> {
         Ok((provisional, shift, known, syms))
     }
 
+    /// The unknown numbers a segment names and does not bind: made by the segment before it, or by this load on a path
+    /// taken back, since a rewind keeps them. A segment may be served without the one before it, and a number no one
+    /// bound is an undefined command.
+    fn unbound_digits(&self, named: &[u32], effect: &Effect) -> Vec<(Sym, Option<CachedBinding>, u8)> {
+        let bound: HashSet<Sym> = effect.bindings.iter().map(|(sym, ..)| *sym).collect();
+        let digits = named.iter().map(|&i| Sym(i)).filter(|sym| self.typed_digits_of(*sym).is_some());
+        let mut all: Vec<Sym> =
+            digits.flat_map(|sym| [Some(sym), self.typed_slice(sym).map(|s| s.0)]).flatten().collect();
+        all.sort();
+        all.dedup();
+        let made = |sym: Sym| {
+            let b = self.env.slot(sym)?;
+            let binding = CachedBinding {
+                meaning: b.meaning.clone(),
+                value: b.value.clone(),
+                defs: Vec::new(),
+                certain: b.certain,
+                global: true,
+                local: false,
+                splice: None,
+                edit: None,
+                may: None,
+                amb: None,
+            };
+            Some((sym, Some(binding), ReadKind::Meaning.bit() | ReadKind::Value.bit()))
+        };
+        all.into_iter().filter(|sym| !bound.contains(sym)).filter_map(made).collect()
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn apply_segment(
         &mut self,
@@ -3395,6 +3426,10 @@ impl Machine<'_> {
             self.out.calls.replay(*event);
         }
 
+        let ahead: HashSet<Sym> = match self.package_capture.is_some() {
+            true => st.expansions.iter().map(|e| e.name).filter(|&name| !self.env.meaning_written(name)).collect(),
+            false => HashSet::default(),
+        };
         let lasts: Vec<(i64, i64)> =
             st.moved.iter().map(|(c, _, after, _)| (*after, shift.get(c).copied().unwrap_or(0))).collect();
         let mut written = Vec::with_capacity(st.bindings.len());
@@ -3546,46 +3581,52 @@ impl Machine<'_> {
                 true => Vec::new(),
                 false => self.resolve_cds(&st, &mut ids, &reached, before, site, &e.cds),
             };
-            self.note_replayed_site(key, e.mode, &cds);
+            let unmet = self.package_capture.as_ref().is_some_and(|rec| !rec.log.touched.contains_key(&key));
+            let made = match &e.fact {
+                Some(f) if existing.is_none() || unmet => {
+                    let node = f.node.and_then(|n| self.resolve_one(&st, &mut ids, &reached, before, site, n));
+                    let of = |id: Option<NodeId>| id.or(node).map_or(MeaningKind::Unknown, MeaningKind::Macro);
+                    let meaning = match f.meaning {
+                        (0, _) => MeaningKind::Primitive,
+                        (1, Some(n)) => of(self.resolve_one(&st, &mut ids, &reached, before, site, n)),
+                        (2, _) => MeaningKind::Register,
+                        (3, _) => MeaningKind::Char,
+                        (4, _) => MeaningKind::Undefined,
+                        (6, _) => MeaningKind::UndefinedApproximated,
+                        (7, _) => MeaningKind::UndefinedOnArm,
+                        (8, _) => {
+                            let slot = before.slots.get(e.name.0 as usize);
+                            of(slot.and_then(|b| b.as_ref()?.defs.first().map(|d| d.site)))
+                        }
+                        _ => MeaningKind::Unknown,
+                    };
+                    Some(Expansion {
+                        name: e.name,
+                        span: key.0,
+                        package: f.package,
+                        node,
+                        meaning,
+                        within: f.within,
+                        arguments: if self.cfg.record_arguments { f.arguments.clone() } else { Vec::new() },
+                        cds: cds.clone(),
+                        count: e.count,
+                        mode: e.mode,
+                        depth: f.depth,
+                        tokenized: f.tokenized,
+                    })
+                }
+                _ => None,
+            };
+            let ahead = matches!(e.fact, Some(CachedFact { meaning: (8, _), .. })) && ahead.contains(&e.name);
+            self.note_replayed_site(key, e.mode, &cds, made.as_ref(), ahead);
             if let Some(fact) = existing {
                 self.out.facts.expansions[fact].again(e.count, e.mode, &cds);
                 sites.push((key, fact, e.repeats, e.current));
                 continue;
             }
-            let Some(f) = &e.fact else { continue };
-            let node_id = f.node.and_then(|n| self.resolve_one(&st, &mut ids, &reached, before, site, n));
-            let meaning = match f.meaning {
-                (0, _) => MeaningKind::Primitive,
-                (1, Some(n)) => self
-                    .resolve_one(&st, &mut ids, &reached, before, site, n)
-                    .map_or(MeaningKind::Unknown, MeaningKind::Macro),
-                (2, _) => MeaningKind::Register,
-                (3, _) => MeaningKind::Char,
-                (4, _) => MeaningKind::Undefined,
-                (6, _) => MeaningKind::UndefinedApproximated,
-                (7, _) => MeaningKind::UndefinedOnArm,
-                (8, _) => {
-                    let known =
-                        before.slots.get(e.name.0 as usize).and_then(|b| b.as_ref()?.defs.first().map(|d| d.site));
-                    known.or(node_id).map_or(MeaningKind::Unknown, MeaningKind::Macro)
-                }
-                _ => MeaningKind::Unknown,
-            };
+            let Some(made) = made else { continue };
             let fact = self.out.facts.expansions.len();
-            self.out.facts.expansions.push(Expansion {
-                name: e.name,
-                span: key.0,
-                package: f.package,
-                node: node_id,
-                meaning,
-                within: f.within,
-                arguments: if self.cfg.record_arguments { f.arguments.clone() } else { Vec::new() },
-                cds,
-                count: e.count,
-                mode: e.mode,
-                depth: f.depth,
-                tokenized: f.tokenized,
-            });
+            self.out.facts.expansions.push(made);
             self.expansion_sites
                 .insert_mut(key, Site { repeats: e.repeats, progress: 0, source: 0, unread: 1, ..Site::fresh(fact) });
             sites.push((key, fact, e.repeats, e.current));
@@ -4306,19 +4347,27 @@ impl Machine<'_> {
         }
     }
 
-    fn note_replayed_site(&mut self, key: (Span, Sym), mode: crate::engine::mode::Modes, cds: &[ControlDep]) {
+    /// `made` is the segment's own first use, which an earlier package's use of the same line is not.
+    fn note_replayed_site(
+        &mut self,
+        key: (Span, Sym),
+        mode: crate::engine::mode::Modes,
+        cds: &[ControlDep],
+        made: Option<&Expansion>,
+        ahead: bool,
+    ) {
         let Some(rec) = self.package_capture.as_ref() else { return };
         if let Some(site) = self.expansion_sites.get(&key)
             && site.fact() < rec.expansions_start
             && !rec.log.touched.contains_key(&key)
         {
-            let fact = Expansion { count: 0, ..self.out.facts.expansions[site.fact()].clone() };
-            let count = self.out.facts.expansions[site.fact()].count;
+            let met = &self.out.facts.expansions[site.fact()];
+            let (fact, count) = (Expansion { count: 0, ..made.unwrap_or(met).clone() }, met.count);
             if let Some(rec) = self.package_capture.as_mut() {
                 rec.log.touched.insert(key, (fact, count));
             }
         }
-        self.note_site(key.0, key.1, mode, Some(cds));
+        self.note_site(key.0, key.1, mode, Some((cds, ahead)));
     }
 
     pub(super) fn note_site(
@@ -4326,18 +4375,18 @@ impl Machine<'_> {
         span: Span,
         name: Sym,
         mode: crate::engine::mode::Modes,
-        cds: Option<&[ControlDep]>,
+        replayed: Option<(&[ControlDep], bool)>,
     ) -> bool {
         let Some(rec) = self.package_capture.as_mut() else { return false };
-        let cds = cds.unwrap_or(&self.cds);
+        let (cds, ahead) = replayed.unwrap_or_else(|| (&self.cds, !self.env.meaning_written(name)));
         match rec.log.site_modes.entry((span, name)) {
             std::collections::hash_map::Entry::Occupied(mut met) => {
-                let (modes, all) = met.get_mut();
+                let (modes, all, _) = met.get_mut();
                 *modes = modes.union(mode);
                 crate::analysis::facts::keep_common(all, cds);
                 return false;
             }
-            std::collections::hash_map::Entry::Vacant(met) => _ = met.insert((mode, cds.to_vec())),
+            std::collections::hash_map::Entry::Vacant(met) => _ = met.insert((mode, cds.to_vec(), ahead)),
         }
         let count =
             self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact()].count);
@@ -4864,6 +4913,7 @@ impl Machine<'_> {
             if made.last().is_none_or(|&(row, _)| row < site_state.fact()) {
                 made.push((site_state.fact(), expansions.len()));
             }
+            let (mode, all, ahead) = rec.log.site_modes.get(key).cloned().unwrap_or_default();
             let template = match rec.log.touched.get(key) {
                 Some((fact, _)) => fact,
                 None => current,
@@ -4874,9 +4924,7 @@ impl Machine<'_> {
                 node: template.node.map(vref),
                 meaning: match template.meaning {
                     MeaningKind::Primitive => (0, None),
-                    MeaningKind::Macro(id) if template.node == Some(id) && !self.env.meaning_written(key.1) => {
-                        (8, None)
-                    }
+                    MeaningKind::Macro(_) if ahead => (8, None),
                     MeaningKind::Macro(id) => (1, Some(vref(id))),
                     MeaningKind::Register => (2, None),
                     MeaningKind::Char => (3, None),
@@ -4890,7 +4938,6 @@ impl Machine<'_> {
                 depth: template.depth,
                 tokenized: template.tokenized,
             });
-            let (mode, all) = rec.log.site_modes.get(key).cloned().unwrap_or_default();
             expansions.push(CachedExpansion {
                 name: key.1,
                 span: span_out(key.0, site),
@@ -5116,7 +5163,7 @@ impl Machine<'_> {
         }
         let ended = self.out.facts.touched[m.touched..].iter();
         let ended = ended.map(|(file, t)| (Span { file: *file, line: 0, col: 0 }, t.clone())).collect();
-        let effect = Effect {
+        let mut effect = Effect {
             names: self.out.interner.touches()[m.names..].to_vec(),
             files: self.out.files[m.files..]
                 .iter()
@@ -5275,8 +5322,18 @@ impl Machine<'_> {
             files: HashMap::default(),
             file_order: Vec::new(),
         };
-        let ((reads, effect), mode) = codec::with(encode(), || (postcard::to_allocvec(&reads), encode_effect(&effect)));
-        let Mode::Encode { sym_order, file_order, .. } = mode else { return None };
+        let encoded = |effect: &Effect| {
+            let (bytes, mode) = codec::with(encode(), || (postcard::to_allocvec(&reads), encode_effect(effect)));
+            let Mode::Encode { sym_order, file_order, .. } = mode else { return None };
+            Some((bytes, sym_order, file_order))
+        };
+        let (mut bytes, mut sym_order, mut file_order) = encoded(&effect)?;
+        let unbound = self.unbound_digits(&sym_order, &effect);
+        if !unbound.is_empty() {
+            effect.bindings.extend(unbound);
+            (bytes, sym_order, file_order) = encoded(&effect)?;
+        }
+        let (reads, effect) = bytes;
         let names = sym_order.iter().map(|i| self.out.interner.name(Sym(*i))).collect();
         let paths = file_order
             .iter()
@@ -5545,6 +5602,19 @@ mod tests {
         assert_eq!(file.trees[0].nodes.len(), 1, "the other tree was not written into");
         let mut file = CacheFile { trees: vec![tree("mine", vec![node(7)])] };
         assert_eq!(append_target(&mut file, &root_of("mine"), &[], Some(0), id).map(|t| t.0), None);
+    }
+
+    #[test]
+    fn a_recording_continues_no_other_that_differs_only_in_its_names() {
+        let named = |name: &str| Node { names: std::iter::once(name).collect(), ..node(1) };
+        let read_from = |path: &str| Node { paths: vec![path.to_string()], ..node(1) };
+        let continued = |stands: Node<'static>, read: Node<'static>| {
+            let mut file = CacheFile { trees: vec![tree("mine", vec![stands])] };
+            append_target(&mut file, &root_of("mine"), &[], Some(0), Some(node_id(&read)))
+        };
+        assert_eq!(continued(named("one"), named("one")), Some((0, Some(0))));
+        assert_eq!(continued(named("one"), named("two")), None);
+        assert_eq!(continued(read_from("one"), read_from("two")), None);
     }
 
     #[test]
@@ -5961,6 +6031,36 @@ mod tests {
         assert_eq!(state_of(&runs[1].0, "namey").as_deref(), Some("cached"), "{:?}", runs[1].0.package_caches);
         assert!(!runs[0].1.is_empty(), "the reading run records each load's end");
         assert_eq!(runs[1].1, runs[0].1, "the counters at each load's end, read vs served");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_segment_binds_every_unknown_number_it_names() {
+        if !installed() {
+            return;
+        }
+        let _serial = crate::util::lock(&SERIAL);
+        let dir = project("numbered");
+        let package = "\\ProvidesPackage{numbered}\n\\edef\\one{\\pdfuniformdeviate 1000 }\n\
+\\newcommand\\two[1]{\\edef#1{\\pdfuniformdeviate 77 \\one}}\n\\two\\three\n";
+        std::fs::write(dir.join("numbered.sty"), package).expect("numbered.sty");
+        let doc = "\\documentclass{article}\n\\usepackage{numbered}\n\\begin{document}\\relax\\end{document}\n";
+        let path = cache_of(&analyze(&dir, doc), "numbered").expect("the package is stored");
+        let bytes = std::fs::read(&path).expect("the cache file");
+        let file = decode(&path, &bytes).expect("it decodes");
+        let mut numbers = 0;
+        for node in file.trees.iter().flat_map(|t| &t.nodes) {
+            let effect =
+                decode_effect(&node.effect, &own_syms(node), &[0; 64], &Relocated::default(), 1).expect("an effect");
+            let bound: Vec<u32> = effect.bindings.iter().map(|(sym, ..)| sym.0).collect();
+            for (i, name) in
+                node.names.iter().enumerate().filter(|(_, n)| n.starts_with(crate::engine::scan::TYPED_DIGITS))
+            {
+                numbers += 1;
+                assert!(bound.contains(&(i as u32)), "{name:?} is named only");
+            }
+        }
+        assert!(numbers > 1, "the package draws numbers");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

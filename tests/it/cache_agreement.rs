@@ -823,3 +823,113 @@ fn a_load_that_clears_a_title_field_replays_alike() {
     assert_eq!(fields(&cold), ["author=B"], "cold");
     assert_eq!(fields(&cold), fields(&warm), "warm replay");
 }
+
+/// Tests, editors and jobs share one cache, so a run finds any part of it filled, by itself or by another document.
+fn agrees_in_every_state_of_the_cache(name: &str, source: &str, neighbour: &str, own_halves: bool) {
+    if !installed() {
+        return;
+    }
+    let dir = seeded(name);
+    let cache = dir.join("cache");
+    let said = || crate::incremental::said_but_steps(&analyze(&dir, source, &config(&dir)));
+    let packages = || {
+        let files = std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.path());
+        let is = |p: &PathBuf| {
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            name.starts_with("package-") && name.ends_with(".postcard")
+        };
+        let mut all: Vec<PathBuf> = files.filter(is).collect();
+        all.sort();
+        all
+    };
+    let cold = said();
+    let own = packages();
+    assert!(own.len() > 3, "the run stored packages: {own:?}");
+    let mut wrong = Vec::new();
+    let mut compare = |state: &str, now: &[String]| {
+        if let Some((at, now, was)) = satex_oracle::session::first_difference(now, &cold) {
+            wrong.push(format!("{state}: line {at} says {now:?}, not {was:?}"));
+        }
+    };
+    compare("full", &said());
+    for part in 0..if own_halves { 2 } else { 0 } {
+        own.iter().skip(part).step_by(2).for_each(|p| std::fs::remove_file(p).unwrap());
+        compare(["every second package", "every other second package"][part], &said());
+    }
+    packages().iter().for_each(|p| std::fs::remove_file(p).unwrap());
+    analyze(&dir, neighbour, &config(&dir));
+    compare("filled by another document", &said());
+    let theirs: Vec<(PathBuf, Vec<u8>)> =
+        packages().into_iter().map(|p| (p.clone(), std::fs::read(p).unwrap())).collect();
+    own.iter().for_each(|p| _ = std::fs::remove_file(p));
+    said();
+    for part in 0..2 {
+        theirs.iter().skip(part).step_by(2).for_each(|(p, bytes)| std::fs::write(p, bytes).unwrap());
+        compare(["half of it from another document", "all of it from another document"][part], &said());
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_document_reads_the_same_in_every_state_of_the_cache() {
+    let source = crate::incremental::every_kind_of_line(2);
+    let neighbour = "\\documentclass[11pt]{report}\n\\usepackage[dvipsnames]{xcolor}\n\\usepackage{amsmath,graphicx}\n\
+        \\begin{document}\n\\chapter{A}\n\\end{document}\n";
+    agrees_in_every_state_of_the_cache("states", &source, neighbour, true);
+}
+
+#[test]
+fn a_tagged_document_reads_the_same_in_every_state_of_the_cache() {
+    let tagged = |class: &str, body: &str| {
+        format!(
+            "\\DocumentMetadata{{lang=en,tagging=on}}\n\\documentclass{{{class}}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
+    };
+    let (source, neighbour) = (tagged("article", "\\section{A}"), tagged("report", "\\chapter{B} $x$"));
+    agrees_in_every_state_of_the_cache("tagged-states", &source, &neighbour, false);
+}
+
+/// A package's first use of a line of the kernel is its own, whatever used the line before it where it was stored.
+#[test]
+fn a_package_stored_after_any_other_reads_the_same() {
+    if !installed() {
+        return;
+    }
+    let source = crate::incremental::every_kind_of_line(1);
+    let said = |dir: &Path| -> Vec<String> {
+        let here = dir.display().to_string();
+        let lines = crate::incremental::said_but_steps(&analyze(dir, &source, &config(dir)));
+        lines.into_iter().map(|line| line.replace(&here, "")).collect()
+    };
+    let of = |name: &str, before: Option<&str>| {
+        let dir = seeded(name);
+        if let Some(packages) = before {
+            let text = format!("\\documentclass{{article}}\n{packages}\n\\begin{{document}}\nx\n\\end{{document}}\n");
+            analyze(&dir, &text, &config(&dir));
+        }
+        let said = said(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        said
+    };
+    let cold = of("stored-cold", None);
+    let mut wrong = Vec::new();
+    for (i, packages) in [
+        "\\usepackage{xcolor}\\usepackage{amsmath}",
+        "\\usepackage[dvipsnames]{xcolor}\\usepackage{amsmath}",
+        "\\usepackage[demo]{graphicx}\\usepackage{amsmath}",
+        "\\usepackage[margin=2cm]{geometry}\\usepackage{amsmath}",
+        "\\usepackage[T1]{fontenc}\\usepackage{amsopn}",
+        "\\usepackage[utf8]{inputenc}\\usepackage[ngerman]{babel}\\usepackage{amsmath}",
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        if let Some((_, now, was)) =
+            satex_oracle::session::first_difference(&of(&format!("stored-{i}"), Some(packages)), &cold)
+        {
+            wrong.push(format!("after {packages}: {now:?}, not {was:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}

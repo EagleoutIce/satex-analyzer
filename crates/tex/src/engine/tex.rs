@@ -805,7 +805,7 @@ pub enum KeyKind {
 
 pub const OWN_NAME: char = '\u{2}';
 
-#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default, Clone, PartialEq, Hash, Serialize, Deserialize)]
 pub struct Texts {
     text: String,
     #[serde(with = "ends")]

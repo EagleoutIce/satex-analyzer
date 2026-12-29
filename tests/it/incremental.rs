@@ -2410,7 +2410,7 @@ fn carried_build_with(tag: &str, text: &str, files: &[(&str, &str)], carry: u8) 
     runs
 }
 
-fn said_but_steps(analysis: &Analysis) -> Vec<String> {
+pub(crate) fn said_but_steps(analysis: &Analysis) -> Vec<String> {
     said(analysis).into_iter().filter(|l| !l.starts_with("steps|")).collect()
 }
 
@@ -4024,7 +4024,7 @@ fn every_kind(k: usize) -> String {
     )
 }
 
-fn every_kind_of_line(sections: usize) -> String {
+pub(crate) fn every_kind_of_line(sections: usize) -> String {
     let body: String = (0..sections).map(every_kind).collect();
     format!(
         "\\documentclass{{article}}\n\\usepackage{{amsmath,xcolor}}\n\\newcommand\\term[1]{{\\emph{{#1}}}}\n\
@@ -4183,7 +4183,8 @@ fn a_float_keeps_its_text_where_a_rerun_goes_on_from_the_run_before() {
     let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
     let _ = std::fs::remove_dir_all(&dir);
     assert!(run.build_runs > 1, "the heading reaches the table of contents in a rerun");
-    assert_eq!(first_difference(&said(&run), &said(&full)), None);
+    // A package another test stores in between is replayed with the steps of its recording.
+    assert_eq!(first_difference(&said_but_steps(&run), &said_but_steps(&full)), None);
 }
 
 #[test]
