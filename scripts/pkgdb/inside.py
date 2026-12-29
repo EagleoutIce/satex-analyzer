@@ -1,0 +1,226 @@
+"""The commands a package has only inside one of its environments, or inside the argument of one of its commands.
+
+The places are its environments, those of the packages it loads, which it may add to (an `axis` in a picture), and
+its commands with a braced argument. A document enters each place and satex says what stands there. A name belongs there if the package's files
+define it, it has no meaning before the place, and it has one inside. Every place gets a run of its own: what satex
+says of a later position may still hold what an earlier group defined, and one that fails can spoil what follows."""
+
+import hashlib
+import re
+from pathlib import Path
+
+from .one_run import EXPLAINED, raised
+from .schema import public
+from .tree import extension
+
+RECIPE = 1  # another number makes every record of this step again
+PROBE_LINE = "x"
+MOST_FOREIGN = 30  # environments of other packages that are tried
+MOST_COMMANDS = 80  # whose argument is tried, documented ones first, the others are named as not tried
+
+
+def preamble_of(path):
+    """How a document loads the file, None for one that no document of its own loads."""
+    if found := extension(path):
+        return f"\\documentclass{{article}}\n{found[0]}"
+    stem, ending = Path(path).stem, Path(path).suffix
+    if ending == ".cls":
+        return f"\\documentclass{{{stem}}}"
+    return f"\\documentclass{{article}}\n\\usepackage{{{stem}}}" if ending == ".sty" else None
+
+
+def argument(word):
+    """A value for a mandatory argument, by the word the signature calls it."""
+    word = word.lower()
+    if re.search("width|height|length|len|dim|size|sep", word):
+        return "5cm"
+    return "c" if re.search("col|spec|preamble|format|align", word) else "1"
+
+
+def filled(entry, without_last=False):
+    """The mandatory arguments of a call, each `{value}`."""
+    usage = re.sub(r"\\(begin|end)\{[^}]*\}", "", entry.get("usage") or "")
+    words = re.findall(r"(?<!\[)\{⟨?([^{}⟩]*)⟩?\}", usage)
+    n = (entry.get("args") or "").count("m") - without_last
+    return "".join(f"{{{argument(words[i] if i < len(words) else '')}}}" for i in range(max(n, 0)))
+
+
+class Place:
+    """An environment, or a command and its last argument. `outer` are the places it is entered in."""
+
+    def __init__(self, name, entry, environment, outer=(), foreign=False):
+        self.name, self.outer = name, tuple(outer)
+        # what only an argument or another package's place has counts where a manual names it
+        self.gated = foreign or not environment or any(o.gated for o in self.outer)
+        if environment:
+            word = name[1:]
+            self.label, self.open, self.close = word, f"\\begin{{{word}}}{filled(entry)}", f"\\end{{{word}}}"
+        else:
+            self.label, self.open, self.close = name, f"{name}{filled(entry, True)}{{%", "}"
+
+    def lines(self):
+        inner = [self.open, PROBE_LINE, self.close]
+        for outer in reversed(self.outer):
+            inner = [outer.open, *inner, outer.close]
+        return inner
+
+
+def environment(name, entry, defined):
+    """Whether satex calls it an environment, shows it as one, or there is its end as well."""
+    if entry.get("tag") == "environment" or (entry.get("usage") or "").startswith("\\begin{"):
+        return True
+    return "\\end" + name[1:] in defined
+
+
+def places(record):
+    """The environments and the commands with a braced argument among what a load defines. A command whose arguments
+    satex could not see the end of is tried with one as well."""
+    environments, commands, defs = [], [], record["defs"]
+    ends = {*defs, *record.get("others", ()), *record.get("there", ())}  # an end is often made by LaTeX itself
+    for name, d in sorted(defs.items()):
+        if not public(name) or name.startswith("\\end") and "\\" + name[4:] in defs:
+            continue
+        if environment(name, d, ends):
+            environments.append(Place(name, d, True))
+        elif re.fullmatch(r"\\[A-Za-z]+\*?", name) and "tag" in d:
+            if "m" in (d.get("args") or "") or (d.get("takes") or {}).get("unseen"):
+                commands.append(Place(name, d, False))
+    return environments, commands
+
+
+def foreign(record, kernel):
+    """The environments that a load leaves and its files do not define, by name and end."""
+    there = {*record.get("there", ()), *record["others"]} - set(record["defs"]) - kernel
+    names = (n for n in there if public(n) and not n.startswith("\\end") and "\\end" + n[1:] in there)
+    return [Place(n, {}, True, foreign=True) for n in sorted(names)][:MOST_FOREIGN]
+
+
+class Inside:
+    def __init__(self, runner, tree, preamble, own, record, root, limit, engine, settings):
+        self.runner, self.tree, self.preamble, self.own = runner, tree, preamble, own
+        self.root, self.limit, self.engine, self.settings = root, limit, engine, settings
+        self.outer = set(record["defs"]) | set(record["others"]) | runner.kernel(tree, engine)[0]
+        self.found = {"files": [], "defs": {}, "places": {}, "untried": [], "docs": {}}
+
+    def ask(self, lines, queries, probe=False):
+        """The answers for a document of the preamble and these lines, and the name satex knows it by."""
+        text = "\n".join([self.preamble, "\\begin{document}", PROBE_LINE, *lines, "\\end{document}", ""])
+        name = f"inside-{hashlib.sha256(text.encode()).hexdigest()[:16]}"
+        at = self.runner.written(self.tree, name, "latex2e", text)
+        got, why, _ = self.runner.ask(self.tree, at, queries, self.engine, self.limit, probe=probe, **self.settings)
+        return got, why, at.name
+
+    def defined(self, place):
+        """The new names that a document that enters `place` defines in the package's files, and its first error.
+        None where the run did not end."""
+        got, why, file = self.ask(place.lines(), [{"type": "definitions"}, {"type": "occurrences"}])
+        if got is None:
+            return None, why
+        rel = lambda r: (r.get("path") or "").removeprefix(f"{self.root}/")
+        names = {r["name"] for r in got["definitions"] if public(r["name"]) and rel(r) in self.own} - self.outer
+        return names, next((e[0] for e in raised(got) if Path(e[1]).name == file), "")
+
+    def standing(self, lines, line, names, probe):
+        """`{name: record}` of those of `names` that have a meaning at `line` of the document of `lines`, the errors
+        of the run, None where it did not end."""
+        asked = sorted({*names, *("\\end" + n[1:] for n in names)})
+        queries = [{"type": "explain", "names": asked, "at": f"{line}:1"}, {"type": "occurrences"}]
+        queries.append({"type": "docs"})
+        got, why, file = self.ask(lines, queries, probe)
+        if got is None:
+            return None, why
+        errors = [e for e in raised(got) if Path(e[1]).name == file]
+        # a primitive has a record without a `tag`
+        there = {r["name"]: r for r in got["explain"] if r.get("tag") != "undefined"}
+        for r in got["docs"]:  # what the manuals say of the names, as [`described`] keeps it
+            if "\\" + r["name"] in there:
+                self.found["docs"][r["name"]] = [r["audience"], (r.get("text") or "")[:300]]
+        return there, errors[0][0] if errors else ""
+
+    def enter(self, place, names):
+        """Records what stands inside `place`, and returns `{name: record}` of the environments new there."""
+        lines = place.lines()
+        # the preamble, `\begin{document}`, the first probe line, then the openings
+        line = self.preamble.count("\n") + 4 + len(place.outer) + 1
+        there, error = self.standing(lines, line, names, True)
+        if there is None:  # asking what each takes is the dear part
+            there, error = self.standing(lines, line, names, False)
+        if there is None:
+            self.found["places"][place.label] = error[:200]
+            return {}
+        self.found["places"][place.label] = error[:200]
+        kept = {}
+        for name, r in sorted(there.items()):
+            at = (r.get("path") or "").removeprefix(f"{self.root}/")
+            if name not in names or at not in self.own:
+                continue
+            kept[name] = r
+            # else it is mostly what a command or a package keeps for itself
+            if place.gated and name not in self.found["defs"]:
+                if self.found["docs"].get(name[1:], ("",))[0] != "user":
+                    continue
+            if name.startswith("\\end") and "\\" + name[4:] in there:
+                continue  # the end of an environment is no command of its own
+            if any(o.label in self.found["defs"].get(name, {}).get("in", ()) for o in place.outer):
+                continue  # the place around it has it already
+            if at not in self.found["files"]:
+                self.found["files"].append(at)
+            said = {k: r[k] for k in EXPLAINED if r.get(k) not in (None, "", [])}
+            entry = self.found["defs"].setdefault(
+                name, said | {"f": self.found["files"].index(at), "l": r.get("line") or 0, "in": []}
+            )
+            if place.label not in entry["in"]:
+                entry["in"].append(place.label)
+        return {n: r for n, r in kept.items() if environment(n, r, there)}
+
+    def candidates(self, places):
+        """`{place: new names it may define}`, each place tried by itself."""
+        found = {}
+        for place in places:
+            names, why = self.defined(place)
+            self.found["places"][place.label] = why[:200]
+            if names:
+                found[place] = names
+        return found
+
+    def run(self, environments, commands):
+        self.found["untried"] = [p.label for p in commands[MOST_COMMANDS:]]
+        found = self.candidates(environments + commands[:MOST_COMMANDS])
+        if not found:
+            return self.found
+        names = set().union(*found.values())
+        before, why = self.standing([], self.preamble.count("\n") + 3, names, False)
+        if before is None:
+            return {"failed": why[:300]}
+        entered = {p.label for p in environments}
+        for place, of in found.items():
+            if not (new := of - before.keys()):
+                continue
+            # an environment that exists only there is a place of its own
+            for name, r in self.enter(place, new).items():
+                if not place.outer:
+                    nested = Place(name, r, True, [place])
+                    if nested.label not in entered:
+                        entered.add(nested.label)
+                        deeper = (self.defined(nested)[0] or set()) - before.keys() - self.outer
+                        if deeper:
+                            self.enter(nested, deeper)
+        return self.found
+
+
+def inside_run(runner, tree, path, own, record, root, limit, settings=None, skip=()):
+    """The kept record of the step for one file whose load left `record`. `skip` are places another file's run has."""
+    environments, commands = places(record)
+    environments = [p for p in environments if p.name not in skip]
+    commands = [p for p in commands if p.name not in skip]
+    documented = record.get("docs", {})
+    commands.sort(key=lambda p: (documented.get(p.name[1:], ("",))[0] != "user", p.name))
+    preamble = preamble_of(path)
+    if preamble is None or record["form"] != "latex2e":
+        environments, commands = [], []
+    engine = record["engine"]
+    walk = Inside(runner, tree, preamble or "", own, record, root, limit, engine, settings or {})
+    if preamble and record["form"] == "latex2e":
+        kernel = runner.kernel(tree, engine)[0]
+        environments += [p for p in foreign(record, kernel) if p.name not in skip]
+    return walk.run(environments, commands) | {"recipe": RECIPE}

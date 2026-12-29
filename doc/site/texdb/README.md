@@ -95,6 +95,8 @@ there is none. A run that a limit of time ended is never a fact, its package is 
 - `doc`, `man`: The manual's words, and 1 where a manual describes it
 - `maybe`: 1: satex is not certain of the arguments
 - `fx`: Names it defines
+- `in` (list): Where the command stands, absent if everywhere: environment names, and `\name` for the argument of a
+  command. Only the innermost ones. The site's search has the same by name in `in/`: `{name: {row: places}}`
 
 ## What satex says of an engine
 

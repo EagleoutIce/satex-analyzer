@@ -156,6 +156,24 @@ def command(name, entry, documented):
     return {k: v for k, v in fields.items() if v is not None and v != []}
 
 
+def only_inside(runs, documented, known, files):
+    """The commands that stand only inside an environment or a command's argument, by [`inside_run`]'s records: each
+    with `in`, the places where it does."""
+    found = {}
+    for (_, y, stage), r in sorted(runs.runs.items(), key=lambda of: (of[0][0] != runs.main, of[0][0])):
+        if y != runs.newest or stage != "inside" or "failed" in r:
+            continue
+        for name, entry in r.get("defs", {}).items():
+            if name in known:
+                continue
+            path = r["files"][entry["f"]]
+            if path not in files:
+                files.append(path)
+            made = found.setdefault(name, command(name, entry, documented) | {"f": files.index(path), "in": []})
+            made["in"] += [place for place in entry["in"] if place not in made["in"]]
+    return found
+
+
 def commands(runs, documented):
     """The commands the package defines, those it sets anew, and the files both are in."""
     own, changed, files = {}, {}, []
@@ -175,6 +193,7 @@ def commands(runs, documented):
             if path not in files:
                 files.append(path)
             (changed if anew else own)[name] = command(name, entry, documented) | {"f": files.index(path)}
+    own |= only_inside(runs, documented, own.keys() | changed.keys(), files)
     return own, changed, files
 
 
@@ -382,10 +401,13 @@ def package_page(package, records, years, kernels, revisions={}):
         return None
     first, name, loaded = runs.first, Path(runs.main).name, runs.loaded.values()
     documented = {}
+    for (_, y, stage), r in runs.runs.items():
+        if y == runs.newest and stage == "inside":
+            documented |= r.get("docs", {})
     for r in loaded:
         documented |= r.get("docs", {})
     own, changed, files = commands(runs, documented)
-    with_owners([*own.values(), *changed.values()], runs)
+    with_owners([c for c in (*own.values(), *changed.values()) if "in" not in c], runs)
     effects = collections.Counter((f"catcode of {c}", what) for r in loaded for c, _, what in r["catcodes"] if c != "@")
     page = {
         "tl": runs.newest,

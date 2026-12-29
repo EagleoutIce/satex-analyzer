@@ -34,7 +34,18 @@ class Names:
         for package, page in pages.items():
             for command in page["cmds"]:
                 owners[command["n"]].add(package)
-        self.clash = {name: sorted(of) for name, of in owners.items() if len(of) > 1 and name not in kernel}
+        # what stands only inside an environment does not clash where two packages are loaded
+        outside = collections.defaultdict(set)
+        for package, page in pages.items():
+            for command in page["cmds"]:
+                if "in" not in command:
+                    outside[command["n"]].add(package)
+        self.clash = {name: sorted(of) for name, of in outside.items() if len(of) > 1 and name not in kernel}
+        self.inside = collections.defaultdict(dict)  # name: {row: the places it stands in}
+        for package, page in pages.items():
+            for command in page["cmds"]:
+                if "in" in command:
+                    self.inside[command["n"]][str(rows[package])] = command["in"]
         self.at = {name: [rows[o] for o in sorted(of, key=self.weight)] for name, of in sorted(owners.items())}
         if KERNEL in rows:
             for name in filter(public, kernel):
@@ -75,7 +86,7 @@ def compared(command, page, other):
 
 def clashes_of(name, page, pages, names):
     """The issues of a page's commands that other packages define, and how many of its commands those are."""
-    shared = [c for c in sorted({c["n"] for c in page["cmds"]}) if set(names.clash.get(c, ())) - {name}]
+    shared = [c for c in sorted({c["n"] for c in page["cmds"] if "in" not in c}) if set(names.clash.get(c, ())) - {name}]
     issues = []
     for command in shared[:SHOWN]:
         for other in [o for o in names.by_use(command) if o != name][:5]:
@@ -201,6 +212,8 @@ def export(got, releases, index, shards, lists_):
     if names.at:
         by_use = lambda name: names.order(name, names.at[name])
         files |= letters.split("n", names.at, by_use) | letters.inside(names.at, by_use)
+        if names.inside:
+            files |= letters.split("in", dict(names.inside), by_use)
     if pages:
         index["stats"]["sat"] = totals(pages, releases[years[-1]], names.clash, years[-1]) | {
             "releases": per_year,

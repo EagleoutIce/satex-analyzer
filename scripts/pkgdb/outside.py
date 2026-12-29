@@ -16,6 +16,7 @@ import zipfile
 from pathlib import Path
 
 from .begin import runs_of
+from .inside import inside_run
 from .jobs import keep_left, letter_of
 from .collection import Part
 from .machine import keep, read_kept
@@ -24,7 +25,7 @@ from .news import asked
 from .one_run import ERRORS, LOAD, answer, cost, elsewhere, engines_of, explain, reduced
 from .remote import MOST_FETCHED, at_commit, extra_list, extra_name, fetch, fetched, unpacked
 from .records import finished, settled
-from .schema import FORMAT, ONLY, Depth
+from .schema import FORMAT, NOT_RUN, ONLY, Depth
 from .tlpdb import place, releases_of
 from .work import work_off
 
@@ -92,6 +93,13 @@ def load(runner, tree, source, path, limit):
     return record
 
 
+def inside(runner, tree, source, path, limit, loaded):
+    """[`inside_run`] after the load, whose record says which environments and commands there are."""
+    if "defs" not in loaded:
+        return {"failed": loaded.get("failed", NOT_RUN)}
+    return inside_run(runner, tree, path, source.own, loaded, source.root, limit, source.settings)
+
+
 def lint(runner, tree, source, path, limit):
     args = ["lint", "--format", "json", "--stats-json", "-f", str(source.start(path, runner.cache))]
     got, err, cpu = runner.run(tree, args, limit, source.found)
@@ -103,13 +111,16 @@ def outside(runner, tree, root, kept, label, newest, limit, release, digest):
     (style, stage) of each run made."""
     source, key = Source(runner, tree, root, limit), f"{FORMAT} {digest}"
     for path in source.paths:
-        for stage, run in (("load", load), ("lint", lint)) if newest else (("load", load),):
-            at = kept / f"{path.replace('/', '~')}.{label}.{stage}.json.gz"
+        kept_as = lambda stage: kept / f"{path.replace('/', '~')}.{label}.{stage}.json.gz"
+        stages = (("load", load), ("inside", inside), ("lint", lint)) if newest else (("load", load),)
+        for stage, run in stages:
+            at = kept_as(stage)
             old = read_kept(at)
             if settled(old, key, limit) and old["satex"] == runner.version:
                 continue
             spent = runner.spent[threading.get_ident()]
-            record = run(runner, tree, source, path, limit)
+            loaded = (read_kept(kept_as("load")) or {},) if stage == "inside" else ()
+            record = run(runner, tree, source, path, limit, *loaded)
             if path not in source.styles:
                 record.setdefault("own", sorted(Path(f).name for f in source.own if f.endswith(".dtx")))
             record |= {"kernel": runner.kernel(tree, "pdftex")[1], "at": [path, release, stage]}

@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import models
+from . import inside, models
 from .begin import runs_of
 from .jobs import keep_left, letter_of, letters
 from .machine import Cut, keep, processor, read_kept
@@ -64,9 +64,9 @@ def tasks(years, lists, users, newest, before={}, first=(), shown=()):
     the last pack, whose check fails where one is lost, then the others. Of each part the main files come first, those
     of the packages with the most `users`, `{package: how many need it}`, before others, then the other files so. Of a
     file the newest release goes first.
-    The lints come after all loads. An old release has the feature models of the one `before` it, `{year: its
+    The lints come after all loads, and before them what stands only inside environments and arguments. An old release has the feature models of the one `before` it, `{year: its
     list}`, where that has the same files."""
-    found, lints = [], []
+    found, inner, lints = [], [], []
     place = {name: at for at, name in enumerate(first)}
     for year in years:
         for name, package in lists[year].items():
@@ -79,8 +79,9 @@ def tasks(years, lists, users, newest, before={}, first=(), shown=()):
                 at = soon, name not in shown, path != main, -users.get(name, 0), name, path, newest - year
                 found.append((at, Task(year, name, path, "load", own, revision, not same, depth)))
                 if year == newest:
+                    inner.append((at, Task(year, name, path, "inside", own, revision)))
                     lints.append((at, Task(year, name, path, "lint", own, revision)))
-    return [task for of in (found, lints) for _, task in sorted(of, key=lambda x: x[0])]
+    return [task for of in (found, inner, lints) for _, task in sorted(of, key=lambda x: x[0])]
 
 
 def needed_by(pages, packages):
@@ -154,6 +155,8 @@ class Collection:
         """Whether the kept record `old` of a run does not answer it."""
         if not settled(old, self.digest(task.year, task.own), limit) or self.changed(task.year, old):
             return True
+        if task.stage == "inside" and "failed" not in old and old.get("recipe") != inside.RECIPE:
+            return True
         if task.stage != "load" or "defs" not in old:
             return False
         unconfirmed = task.package != KERNEL and old.get("checked") != CHECKED
@@ -185,6 +188,8 @@ class Collection:
             if "defs" not in loaded:
                 return {"failed": loaded.get("failed", NOT_RUN)}  # the load's reason
             set_up(runner, tree, task.path, loaded)
+            if task.stage == "inside":
+                return self.inside(task, loaded, limit)
             return lint_run(runner, tree, task.path, task.own, limit)
         if usable and not cut_off(old):
             record = old
@@ -205,6 +210,30 @@ class Collection:
         if max(task.depth, old["depth"] if old and "defs" in old else Depth.LOADED) == Depth.EXPLAINED:
             self.explain(task, record)
         return record
+
+    def inside(self, task, loaded, limit):
+        """What stands only inside the environments and arguments of the package, the last release's record where the
+        files and the recipe are the same."""
+        before = read_kept(kept_at(self.out, task.year - 1, task.package, task.path, task.stage))
+        if before and before["key"] == self.digest(task.year, task.own) and before.get("recipe") == inside.RECIPE:
+            if "defs" in before and before["satex"] == self.runner.version and not self.changed(task.year, before):
+                return before
+        skip = self.entered_by_others(task, loaded)
+        tree = self.trees[task.year]
+        return inside.inside_run(self.runner, tree, task.path, task.own, loaded, tree.dist, limit, skip=skip)
+
+    def entered_by_others(self, task, loaded):
+        """The names of the places that a file of the package before this one has too, the same definition."""
+        loads = {}
+        for at in task.kept_at(self.out).parent.glob(f"*.{task.year}.load.json.gz"):
+            path = at.name.rsplit(".", 4)[0].replace("~", "/")
+            if (record := read_kept(at)) and "defs" in record and record["key"] == loaded["key"]:
+                loads[path] = record
+        loads[task.path] = loaded
+        main = main_file(task.package, sorted(loads))
+        order = sorted(loads, key=lambda path: (path != main, path))
+        earlier = {(n, *definition(loads[p], n)) for p in order[: order.index(task.path)] for n in loads[p]["defs"]}
+        return {n for n in loaded["defs"] if (n, *definition(loaded, n)) in earlier}
 
     def explained(self, task):
         """The [`definition`]s whose arguments a run of the package told. Kept records are read for the first."""

@@ -27,6 +27,7 @@ from pkgdb import (
     collection,
     columns,
     export,
+    inside,
     jobs,
     letters,
     machine,
@@ -1648,6 +1649,95 @@ def read_quietly(path):
         return b""
 
 
+NEST = r"""\ProvidesPackage{nest}
+\newenvironment{canvas}{\def\draw{d}\newenvironment{axis}{\def\plot{p}}{}}{}
+\newenvironment{sheet}[1]{\def\cell{#1}}{}
+\newcommand\sketch[1]{\begingroup\def\draw{d}\def\scratch{.}#1\endgroup}
+\newcommand\twice[1]{#1#1}
+"""
+
+
+class OnlyInside(unittest.TestCase):
+    """Commands that stand only inside an environment or a command's argument."""
+
+    def test_the_places_of_a_load(self):
+        defs = {
+            "\\a": {"tag": "environment", "args": "om", "usage": "\\begin{a}[⟨o⟩]{⟨width⟩} … \\end{a}"},
+            "\\enda": {"tag": "macro"},
+            "\\b": {},
+            "\\endb": {},
+            "\\c": {"tag": "macro", "args": "m"},
+            "\\d": {"tag": "macro", "args": "o"},
+        }
+        environments, commands = inside.places({"defs": defs})
+        self.assertEqual([p.open for p in environments], ["\\begin{a}{5cm}", "\\begin{b}"])
+        self.assertEqual([p.lines() for p in commands], [["\\c{%", "x", "}"]])
+
+    def test_the_environments_of_other_packages(self):
+        record = {"defs": {}, "others": ["\\pic", "\\endpic", "\\list", "\\endlist", "\\endinput"], "there": []}
+        self.assertEqual([p.label for p in inside.foreign(record, {"\\list", "\\endlist"})], ["pic"])
+
+    def test_what_stands_inside_by_satex(self):
+        root = os.environ.get("TEXDB_TREE", "").partition("=")[2]
+        if not root:
+            found = subprocess.run(["kpsewhich", "-var-value=SELFAUTOPARENT"], capture_output=True, text=True)
+            root = found.stdout.strip()
+        with tempfile.TemporaryDirectory() as tmp:
+            dist, out = Path(tmp, "src").resolve(), Path(tmp, "out")
+            dist.mkdir()
+            out.mkdir()
+            (dist / "nest.sty").write_text(NEST)
+            runner = running.Runner(SATEX, out, work.Room(out, load=1e9))
+            of = tree.Tree(2026, root)
+            names = ["\\canvas", "\\endcanvas", "\\sheet", "\\endsheet", "\\sketch", "\\twice"]
+            defs = {n: {"tag": "macro", "args": ""} for n in names}
+            defs["\\sheet"] = {"tag": "environment", "args": "m"}
+            defs["\\sketch"] = defs["\\twice"] = {"tag": "macro", "args": "m"}
+            load_ = {"defs": defs, "others": [], "engine": "pdftex", "form": "latex2e", "docs": {}}
+            got = inside.inside_run(runner, of, "nest.sty", {"nest.sty"}, load_, dist, 90, {"dirs": [str(dist)]})
+        found = {name: entry["in"] for name, entry in got["defs"].items()}
+        self.assertEqual(found["\\draw"], ["canvas", "\\sketch"])
+        self.assertEqual((found["\\plot"], found["\\axis"], found["\\cell"]), (["axis"], ["canvas"], ["sheet"]))
+        # no manual names it and no environment has it
+        self.assertNotIn("\\scratch", found)
+        self.assertEqual(got["places"]["\\twice"], "")
+        self.assertEqual(got["recipe"], inside.RECIPE)
+
+    def test_the_page_and_the_search_say_where(self):
+        def record(*names):
+            defs = {n: {"tag": "macro", "f": 0, "l": 2, "in": where} for n, where in names}
+            return {"files": ["tex/latex/a/a.sty"], "defs": defs, "places": {}, "docs": {}, "s": 1.0}
+
+        runs = {("a", 2020, "load"): load({"\\x": "\\x"}), ("b", 2020, "load"): load({"\\y": "\\y"})}
+        runs["b", 2020, "load"]["files"] = ["tex/latex/b/b.sty"]
+        runs["a", 2020, "inside"] = record(("\\draw", ["canvas"]))
+        runs["b", 2020, "inside"] = record(("\\draw", ["sheet", "\\y"])) | {"files": ["tex/latex/b/b.sty"]}
+        files = Runs.export(self, runs, "ab")
+        cmds = {c["n"]: c.get("in") for c in files["p/a.json"]["cmds"]}
+        self.assertEqual(cmds, {"\\draw": ["canvas"], "\\x": None})
+        rows = [r[0] for r in files["index.json"]["packages"]]
+        where = {k: v for name, of in files.items() if name.startswith("in/") for k, v in of.items()}
+        self.assertEqual(where, {"\\draw": {str(rows.index("a")): ["canvas"], str(rows.index("b")): ["sheet", "\\y"]}})
+        named = {k: v for name, of in files.items() if name.startswith("n/") for k, v in of.items()}
+        self.assertEqual(sorted(named["\\draw"]), sorted([rows.index("a"), rows.index("b")]))
+        self.assertEqual([i for i in files["issues.json"] if i[1] == "clash"] if "issues.json" in files else [], [])
+
+    def test_a_record_is_made_again_for_another_recipe_and_goes_on_to_the_next_release(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            runner = mock.Mock(version="v")
+            of = collection.Collection(out, runner, {2025: None, 2026: None}, 90, collection.Part.ALL)
+            task = collection.Task(2026, "a", "a.sty", "inside", frozenset())
+            old = {"key": of.digest(2026, task.own), "recipe": inside.RECIPE, "satex": "v", "defs": {}, "limit": 90}
+            with mock.patch.object(of, "digest", return_value=old["key"]):
+                self.assertFalse(of.missing(task, old, 90))
+                self.assertTrue(of.missing(task, old | {"recipe": inside.RECIPE - 1}, 90))
+                before = collection.kept_at(out, 2025, "a", "a.sty", "inside")
+                before.parent.mkdir(parents=True)
+                machine.keep(before, old)
+                self.assertEqual(of.inside(task, {}, 90), old)
+
+
 class Reading(unittest.TestCase):
     def test_public(self):
         self.assertEqual(
@@ -1775,7 +1865,7 @@ class Reading(unittest.TestCase):
                 (2019, "a", "load"),
                 (2020, "more", "load"),
                 (2019, "more", "load"),
-                *((2020, name, "lint") for name in ("b", "a", "more")),
+                *((2020, name, stage) for stage in ("inside", "lint") for name in ("b", "a", "more")),
             ],
         )
         for first, begins in ((("a",), "a"), (("more.sty", "a"), "more")):
