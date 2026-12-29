@@ -14,7 +14,7 @@ from .one_run import EXPLAINED, raised
 from .schema import public
 from .tree import extension
 
-RECIPE = 1  # another number makes every record of this step again
+RECIPE = 2  # another number makes every record of this step again
 PROBE_LINE = "x"
 MOST_FOREIGN = 30  # environments of other packages that are tried
 MOST_COMMANDS = 80  # whose argument is tried, documented ones first, the others are named as not tried
@@ -51,7 +51,7 @@ class Place:
 
     def __init__(self, name, entry, environment, outer=(), foreign=False):
         self.name, self.outer = name, tuple(outer)
-        # what only an argument or another package's place has counts where a manual names it
+        # what only an argument or another package's place has counts where it is an environment or has words
         self.gated = foreign or not environment or any(o.gated for o in self.outer)
         if environment:
             word = name[1:]
@@ -71,6 +71,11 @@ def environment(name, entry, defined):
     if entry.get("tag") == "environment" or (entry.get("usage") or "").startswith("\\begin{"):
         return True
     return "\\end" + name[1:] in defined
+
+
+def manual(entry):
+    """Whether satex has its words from a manual."""
+    return (entry.get("does_from") or "").endswith("manual")
 
 
 def places(record):
@@ -156,9 +161,9 @@ class Inside:
             if name not in names or at not in self.own:
                 continue
             kept[name] = r
-            # else it is mostly what a command or a package keeps for itself
-            if place.gated and name not in self.found["defs"]:
-                if self.found["docs"].get(name[1:], ("",))[0] != "user":
+            # else it is mostly what a command or a package keeps for itself: no environment, and no words on it
+            if place.gated and name not in self.found["defs"] and not environment(name, r, there):
+                if not r.get("does") and self.found["docs"].get(name[1:], ("",))[0] != "user":
                     continue
             if name.startswith("\\end") and "\\" + name[4:] in there:
                 continue  # the end of an environment is no command of its own
@@ -215,7 +220,8 @@ def inside_run(runner, tree, path, own, record, root, limit, settings=None, skip
     environments = [p for p in environments if p.name not in skip]
     commands = [p for p in commands if p.name not in skip]
     documented = record.get("docs", {})
-    commands.sort(key=lambda p: (documented.get(p.name[1:], ("",))[0] != "user", p.name))
+    known = lambda name: manual(record["defs"][name]) or documented.get(name[1:], ("",))[0] == "user"
+    commands.sort(key=lambda p: (not known(p.name), p.name))
     preamble = headed(record["via"]) if record.get("via") else preamble_of(path)
     if preamble is None or record["form"] != "latex2e":
         environments, commands = [], []

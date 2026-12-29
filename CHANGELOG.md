@@ -10,6 +10,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 ### Changed behavior
 - `feat` **One search.** The search in the header finds documentation, lint rules, commands and packages on every page.
 - `fix` **Page frame.** All pages keep one width, and Draw has the header of the other pages.
+- `feat` **Plain engines.** The package database says for each file for plain TeX in which engines it loads.
 - `feat` **Inner commands.** The package database finds commands that work only inside an environment or a command, such as `\draw`.
 - `feat` **Early widening.** A number that moves in every pass of a loop gets its full range in the third pass, and the others in that loop stay exact.
 - `fix` **Unset registers.** A counter or length that only one arm of an undecided test sets counts as zero in the other arm, as in TeX. It was unknown before.

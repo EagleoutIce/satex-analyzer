@@ -89,6 +89,9 @@ class PackageRuns:
     def __init__(self, package, runs, years):
         self.package, self.years, self.newest, self.runs = package, years, years[-1], runs
         found = {f: r for (f, y, s), r in runs.items() if y == self.newest and s == "load" and "failed" not in r}
+        for f, r in found.items():  # the further engines of a file for plain TeX have a run of their own
+            if more := runs.get((f, self.newest, "engines"), {}).get("said"):
+                found[f] = r | {"said": more | r["said"]}
         users = collections.Counter(f for g, r in found.items() for f in set(r["files"]) & found.keys() - {g})
         self.main = main_file(package, sorted(found), users)
         # the main file comes first: what two files say of one name is taken from it

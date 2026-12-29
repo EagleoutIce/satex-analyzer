@@ -1742,6 +1742,42 @@ class OnlyInside(unittest.TestCase):
                 self.assertEqual(of.inside(task, {}, 90), old)
 
 
+class PlainEngines(unittest.TestCase):
+    """A file for plain TeX is answered for under each engine that runs the format."""
+
+    PATH = "tex/plain/a/a.tex"
+
+    def test_only_what_is_missing_is_asked(self):
+        asked = []
+
+        def ask(_tree, _file, _queries, engine, *_, **__):
+            asked.append(engine)
+            raised = {"kind": "message", "detail": "errmessage", "key": "no e-TeX", "file": "a.tex", "line": 1}
+            return {"occurrences": [raised] if engine == "tex" else [], "diagnostics": []}, "", 0
+
+        def kernel(_tree, engine, form):
+            if engine == "xetex":
+                raise machine.Cut("no kernel")
+
+        runner = mock.Mock(ask=ask, kernel=kernel)
+        got = one_run.engines_run(runner, None, self.PATH, {"said": {"pdftex": {"answer": "ok"}}}, 9)
+        self.assertEqual(asked, ["tex", "luatex", "ptex", "uptex", "euptex"])
+        self.assertEqual(sorted(got["said"]), sorted(asked))
+        self.assertEqual(got["said"]["tex"]["answer"], "error")
+
+    def test_a_file_for_plain_tex_has_the_run_and_the_page_has_its_answers(self):
+        lists_ = {2020: {"a": {"run": [f"texmf-dist/{self.PATH}"]}, "b": {"run": ["texmf-dist/tex/latex/b/b.sty"]}}}
+        found = collection.tasks([2020], lists_, {}, 2020)
+        self.assertEqual([t.package for t in found if t.stage == "engines"], ["a"])
+        first = load({}) | {"form": "plain", "files": [self.PATH]}
+        more = {"said": {"ptex": {"answer": "ok"}, "tex": {"answer": "error", "error": "no"}}}
+        runs = {(self.PATH, 2020, "load"): first, (self.PATH, 2020, "engines"): more}
+        record = package_pages.PackageRuns("a", runs, [2020]).first
+        self.assertEqual(
+            package_pages.engines_of(record), {"pdftex": "ok", "ptex": "ok", "tex": "fails: no"}
+        )
+
+
 class Reading(unittest.TestCase):
     def test_public(self):
         self.assertEqual(

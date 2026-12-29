@@ -100,8 +100,9 @@ there is none. A run that a limit of time ended is never a fact, its package is 
 
 ## What satex says of an engine
 
-A program that is absent was not asked: of an older release those after the first that loads the file, and those of
-Japanese for a file that no other loads.
+A program that is absent was not analyzed: of an older release those after the first that loads the file, and those of
+Japanese for a LaTeX file that no other loads. A file for plain TeX is asked in `tex`, `pdftex`, `xetex`, `luatex`,
+`ptex`, `uptex` and `euptex`.
 
 - `ok`: It loads
 - `fails: MESSAGE (FILE, line N)`: It raises this error, and loads in another program

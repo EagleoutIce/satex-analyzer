@@ -4,8 +4,9 @@ import json
 from pathlib import Path
 
 from .loaders import demand, met, preamble_of
+from .machine import Cut
 from .running import RAISED, left, meaning
-from .schema import KERNEL, Answer, public
+from .schema import KERNEL, PROGRAMS, Answer, public
 from .tree import extension, opening
 
 BRIEF = 30  # seconds of computing for the question what a few names mean
@@ -312,6 +313,25 @@ def elsewhere(ask, engines, here, every=True):
 
 SHELL = {"shell_escape": "full"}
 ERRORS = [{"type": "occurrences"}]  # what [`answer`] goes by
+
+
+def engines_run(runner, tree, path, loaded, limit):
+    """The answers for a file for plain TeX under each engine that runs that format and that its load has not asked,
+    `loaded` the load's record. An engine without a kernel gets no answer: it is not analyzed yet. None is left out
+    for what another says, a file may be made for pTeX alone."""
+    full, form = runner.start(tree, path), opening(path)[0]
+    settings = SHELL if loaded.get("shell") else {}
+    said = {}
+    for engine in PROGRAMS[form]:
+        if engine in loaded.get("said", {}):
+            continue
+        try:
+            runner.kernel(tree, engine, form)  # built before, on no file's time
+        except Cut:
+            continue
+        got, why, _ = runner.ask(tree, full, ERRORS, engine, limit, more=settings)
+        said[engine] = answer(got, why)
+    return {"form": form, "said": said}
 
 
 def tried(runner, tree, full, form, queries, limit):

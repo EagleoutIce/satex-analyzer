@@ -23,6 +23,7 @@ from .one_run import (
     confirm,
     definition,
     described,
+    engines_run,
     explain,
     lint_run,
     load_run,
@@ -34,7 +35,7 @@ from .progress import Progress
 from .records import finished, settled
 from .schema import FORMAT, KERNEL, NOT_RUN, Depth
 from .tlpdb import package_list, read, releases_in
-from .tree import STYLE, digest, main_file, own_tex, starts, sums
+from .tree import STYLE, digest, main_file, opening, own_tex, starts, sums
 from .work import work_off
 
 
@@ -82,6 +83,8 @@ def tasks(years, lists, users, newest, before={}, first=(), shown=()):
                     inner.append((at, Task(year, name, path, "inside", own, revision)))
                     lints.append((at, Task(year, name, path, "lint", own, revision)))
                     shells.append((at, Task(year, name, path, "shell", own, revision)))
+                    if opening(path) and opening(path)[0] == "plain":
+                        inner.append((at, Task(year, name, path, "engines", own, revision)))
     return [task for of in (found, inner, lints, shells) for _, task in sorted(of, key=lambda x: x[0])]
 
 
@@ -159,6 +162,8 @@ class Collection:
             return True
         if task.stage == "inside" and "failed" not in old and old.get("recipe") != inside.RECIPE:
             return True
+        if task.stage == "engines" and cut_off(old) and old.get("limit", 0) < limit:
+            return True
         if task.stage != "load" or "defs" not in old:
             return False
         if (via := self.hosted.get(Path(task.path).name)) and old.get("via") != via:
@@ -193,6 +198,9 @@ class Collection:
         old = read_kept(task.kept_at(self.out))
         again = self.redo == Part.MODELS
         usable = old and old["key"] == key and (again or old["satex"] == runner.version) and "defs" in old
+        if task.stage == "engines":
+            loaded = read_kept(dataclasses.replace(task, stage="load").kept_at(self.out)) or {}
+            return engines_run(runner, tree, task.path, loaded, limit)
         if task.stage != "load":
             loaded = read_kept(dataclasses.replace(task, stage="load").kept_at(self.out)) or {}
             if "defs" not in loaded:
