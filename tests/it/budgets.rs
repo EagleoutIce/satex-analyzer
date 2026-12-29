@@ -8,7 +8,7 @@ const SLOT_SLACK: u64 = 10;
 const MEMORY_LIMIT: u64 = 64_000_000;
 
 fn fresh(name: &str) -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/budgets").join(name);
+    let dir = crate::support::tmp_root().join("budgets").join(name);
     crate::support::scratch_dir(dir)
 }
 

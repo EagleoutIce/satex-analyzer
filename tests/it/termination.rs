@@ -556,7 +556,7 @@ fn a_join_never_folds_code_into_data() {
 \exp_args:NNo \str_set_convert:Nnnn \l_tmpa_str \l_tmpb_str {utf8}{}
 \ExplSyntaxOff
 \begin{document}x\end{document}";
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/termination/join-code");
+    let dir = crate::support::tmp_root().join("termination/join-code");
     let cfg = Config {
         cache: satex::project::config::Cache {
             dir: Some(crate::support::scratch_dir(dir)),
@@ -671,9 +671,7 @@ fn a_summarized_loop_leaves_the_rest_of_the_document_read() {
     if !crate::support::installed() {
         return;
     }
-    let dir = crate::support::scratch_dir(
-        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/termination/rest-read"),
-    );
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("termination/rest-read"));
     std::fs::write(dir.join("rest.tex"), r"\def\reached{yes}").unwrap();
     let source = format!(
         r"\documentclass{{article}}
@@ -715,7 +713,7 @@ fn a_summarized_loop_consumes_no_source_text() {
 Plain text after the loop.
 \section{After}\label{sec:after}
 \end{document}";
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/termination/no-gobble");
+    let dir = crate::support::tmp_root().join("termination/no-gobble");
     let cfg = Config {
         cache: satex::project::config::Cache {
             dir: Some(crate::support::scratch_dir(dir)),
@@ -825,7 +823,7 @@ mod convergence {
         if !crate::support::installed() {
             return None;
         }
-        let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/convergence").join(name);
+        let dir = crate::support::tmp_root().join("convergence").join(name);
         let dir = crate::support::scratch_dir(dir);
         let main = dir.join("main.tex");
         std::fs::write(&main, source).expect("the document is written");
@@ -2117,7 +2115,7 @@ fn expl3_run(body: &str, scratch: &str) -> satex::analysis::machine::Analysis {
     let source = format!(
         "\\documentclass{{article}}\n\\ExplSyntaxOn\n{body}\n\\ExplSyntaxOff\n\\begin{{document}}\nText.\n\\end{{document}}"
     );
-    let dir = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/termination").join(scratch);
+    let dir = crate::support::tmp_root().join("termination").join(scratch);
     let mut cfg = Config {
         cache: satex::project::config::Cache {
             dir: Some(crate::support::scratch_dir(dir)),

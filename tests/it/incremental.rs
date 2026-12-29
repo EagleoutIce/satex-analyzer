@@ -3808,6 +3808,11 @@ fn constant_calls_around_new_arguments_replay_alike() {
     }
 }
 
+/// What an edit keeps is asked of trees that stay as they are: TeX runs of other tests write to the user's own.
+fn still() -> satex::project::config::Config {
+    crate::support::unchanging(crate::support::config())
+}
+
 fn chapters(dir: &Path) -> String {
     let words = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"];
     for c in 1..=4 {
@@ -3832,7 +3837,7 @@ fn a_word_typed_in_an_included_chapter_meets_the_last_run_after_it() {
     let dir = crate::support::tmp_root().join("incremental-chapters-edit");
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
-    let mut cfg = crate::support::config();
+    let mut cfg = still();
     cfg.limits.checkpoint_meet_steps = 0;
     let edits = [
         (2, "gamma", "delta", true),
@@ -3874,7 +3879,7 @@ fn a_run_with_little_to_skip_looks_for_no_way_into_the_last_one() {
     };
     let mut seen = Vec::new();
     for (least, keep) in [(0, false), (u64::MAX, false), (u64::MAX, true)] {
-        let mut cfg = crate::support::config();
+        let mut cfg = still();
         (cfg.cache.rejoin_steps, cfg.limits.checkpoint_steps) = (least, 1 << 12);
         let mut checkpoints = Checkpoints::new(&cfg);
         let mut last = None;
@@ -3907,8 +3912,8 @@ fn a_word_typed_in_a_chapter_gives_the_full_runs_count_of_justified_characters()
     let dir = crate::support::tmp_root().join("incremental-chapters-count");
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
-    for meet_steps in [0, crate::support::config().limits.checkpoint_meet_steps] {
-        let mut cfg = crate::support::config();
+    for meet_steps in [0, still().limits.checkpoint_meet_steps] {
+        let mut cfg = still();
         cfg.limits.checkpoint_meet_steps = meet_steps;
         let text = chapters(&dir);
         std::fs::write(&main, &text).unwrap();
@@ -3945,7 +3950,7 @@ fn same_graph_as_off(defs: &str, body: &str) -> u64 {
     let text =
         format!("\\documentclass{{article}}\n{COUNTING}{defs}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let [on, off] = [5, 0].map(|least| {
-        let mut cfg = crate::support::config();
+        let mut cfg = still();
         cfg.limits.call_memo_steps = least;
         Machine::analyze(&text, None, &cfg)
     });
@@ -4071,7 +4076,7 @@ fn keys_in_every_kind_of_line(k: usize, (of, at_section, share): (usize, usize, 
     let text = every_kind_of_line(of);
     let dir = crate::support::tmp_root().join(format!("incremental-every-kind-{of}-{k}"));
     let _ = std::fs::remove_dir_all(&dir);
-    let cfg = crate::support::config();
+    let cfg = still();
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
     let mut wrong = Vec::new();
@@ -4129,7 +4134,7 @@ fn a_key_that_changes_a_file_the_build_reads_runs_what_uses_it() {
     let dir = crate::support::tmp_root().join("incremental-written-otherwise");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let (main, cfg) = (dir.join("main.tex"), crate::support::config());
+    let (main, cfg) = (dir.join("main.tex"), still());
     let mut wrong = Vec::new();
     for at in ["Heading @", "\\caption{Shown@"] {
         let at = at.replace('@', &AT.to_string());
@@ -4166,7 +4171,7 @@ fn a_float_keeps_its_text_where_a_rerun_goes_on_from_the_run_before() {
     let dir = crate::support::tmp_root().join("incremental-float-rejoin");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    let (main, cfg) = (dir.join("main.tex"), crate::support::config());
+    let (main, cfg) = (dir.join("main.tex"), still());
     let heading = format!("Heading {AT}");
     let place = text.find(&heading).unwrap() + heading.len();
     let edited = format!("{}x{}", &text[..place], &text[place..]);
@@ -4192,7 +4197,7 @@ fn a_run_stopped_for_a_newer_key_leaves_the_last_finished_one() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
-    let cfg = crate::support::config();
+    let cfg = still();
     let mut checkpoints = Checkpoints::new(&cfg);
     std::fs::write(&main, &text).unwrap();
     let typed = |keys: &str| text.replacen("Plain6", &format!("Plain6{keys}"), 1);
@@ -4226,7 +4231,7 @@ fn the_first_key_of_a_burst_places_the_states_for_the_others() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
-    let cfg = crate::support::config();
+    let cfg = still();
     let mut checkpoints = Checkpoints::new(&cfg);
     std::fs::write(&main, &text).unwrap();
     let typed = |keys: &str| text.replacen("Plain6", &format!("Plain6{keys}"), 1);
@@ -4267,7 +4272,7 @@ fn an_edited_package_probes_only_what_the_edit_reaches() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("edited.sty");
-    let mut cfg = crate::support::unchanging(crate::support::config());
+    let mut cfg = still();
     cfg.apply_profile(satex::project::config::Profile::Package).unwrap();
     cfg.cache.document = false;
     // A failure then prints which names had the answers asked anew.
@@ -4319,7 +4324,7 @@ fn the_first_key_in_a_new_place_runs_a_small_share() {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
-    let mut cfg = crate::support::config();
+    let mut cfg = still();
     cfg.limits.checkpoint_steps /= 10;
     cfg.stream.enabled = true;
     (cfg.stream.after_ms, cfg.stream.every_ms) = (0, 0);
@@ -4476,7 +4481,7 @@ fn once_otherwise(k: usize) {
         ("a heading out of a caption", caption, vec![("\\section{S}", "")]),
         ("a table that spanned pages", spanning, vec![("\\end{longtable}", "\\end{verse}")]),
     ];
-    let cfg = crate::support::config();
+    let cfg = still();
     let mut wrong = Vec::new();
     for (name, text, edits) in crate::part(rows, k) {
         let doc = doc(name, &[("main.tex", text)]);
@@ -4504,7 +4509,7 @@ fn answers_do_not_tell_the_order_edges_were_added_in() {
     }
     use satex::queries::query::{Filter, Query, run};
     let doc = doc("edges", &[("main.tex", MAIN), ("chapter.tex", CHAPTER), ("appendix.tex", APPENDIX)]);
-    let cfg = crate::support::config();
+    let cfg = still();
     let dir = crate::support::scratch_dir(kept_dir(&doc, "edges"));
     let mut session = Session::open(&doc, &dir, &cfg).expect("the document is written");
     let m = change(&doc.files, "deleted", Class::Global, ("main.tex", "\\ifodd\\pdfuniformdeviate 7\n", ""));
@@ -4564,7 +4569,7 @@ fn each_document(
         let worker = std::thread::spawn({
             let (corpus, docs, stop) = (corpus.clone(), docs[next..].to_vec(), stop.clone());
             move || {
-                let cfg = crate::support::config();
+                let cfg = still();
                 let begins = say.clone();
                 let begins = Box::new(move |run| drop(begins.send(Said::Begins(run))));
                 let work = || {
@@ -4615,7 +4620,7 @@ fn a_run_without_an_end_is_named_and_the_next_document_checked() {
         return;
     }
     let docs = ["stuck", "next"].map(|id| doc(id, &[("main.tex", "one two")]));
-    drop(opened(&docs[1], "bound", &crate::support::config(), (1, 0)));
+    drop(opened(&docs[1], "bound", &still(), (1, 0)));
     let bound = crate::support::under_load(Duration::from_secs(3));
     let (wrong, tally) = each_document(&Arc::new(corpus()), docs.to_vec(), Set::Every, bound, |doc, _, cfg, _| {
         let mut checked = opened(doc, "bound", cfg, (1, 0));
@@ -4870,7 +4875,7 @@ fn every_place(k: usize) {
         ("heading, read back", "main.tex", "\\chapter{One}", "\\chapter{Ones}", "\\chapter{Onesy}"),
         ("label, read back", "late.tex", "\\label{two}", "\\label{twos}", "\\label{two}"),
     ];
-    let cfg = crate::support::config();
+    let cfg = still();
     let (mut wrong, mut tally, start) = (Vec::new(), Tally::default(), std::time::Instant::now());
     for (place, file, before, one, two) in crate::part(places, k) {
         let doc = doc(&format!("project {place}"), &files);
@@ -4909,7 +4914,7 @@ fn a_failing_chain_reduces_to_the_edit_and_the_line_that_matter() {
 }
 
 fn typed_behind(checkpoints: &mut Checkpoints, main: &Path, text: &str, at: &str, typed: &str) -> (Analysis, u64) {
-    let cfg = crate::support::config();
+    let cfg = still();
     let place = text.find(at).unwrap_or_else(|| panic!("no {at:?}")) + at.len();
     let edited = format!("{}{typed}{}", &text[..place], &text[place..]);
     std::fs::write(main, &edited).unwrap();
@@ -4939,7 +4944,7 @@ fn a_word_typed_in_a_long_document_runs_its_paragraph() {
     };
     let dir = crate::support::tmp_root().join("incremental-long");
     std::fs::create_dir_all(&dir).unwrap();
-    let (main, cfg) = (dir.join("main.tex"), crate::support::config());
+    let (main, cfg) = (dir.join("main.tex"), still());
     let steps = |text: &str| {
         std::fs::write(&main, text).unwrap();
         Machine::build(&mut Checkpoints::new(&cfg), text, &main, &cfg, true).tex_steps()
@@ -4978,7 +4983,7 @@ fn a_word_typed_in_a_document_built_again_numbers_what_it_changed() {
         format!("{head}{sections}{rest}\\end{{document}}\n")
     };
     let dir = crate::support::tmp_root().join("incremental-numbered");
-    let cfg = crate::support::config();
+    let cfg = still();
     let [(short, _), (long, vertices)] = [PARAGRAPHS, 2 * PARAGRAPHS].map(|paragraphs| {
         let main = dir.join(paragraphs.to_string()).join("main.tex");
         std::fs::create_dir_all(main.parent().unwrap()).unwrap();
@@ -5009,7 +5014,7 @@ fn a_word_typed_before_a_heading_meets_the_last_run_in_it() {
     let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
     let dir = crate::support::tmp_root().join("incremental-headed");
     std::fs::create_dir_all(&dir).unwrap();
-    let (main, cfg) = (dir.join("main.tex"), crate::support::config());
+    let (main, cfg) = (dir.join("main.tex"), still());
     let mut checkpoints = Checkpoints::new(&cfg);
     std::fs::write(&main, &text).unwrap();
     Machine::build(&mut checkpoints, &text, &main, &cfg, true);
@@ -5043,7 +5048,7 @@ Some words40 here.
 ";
     let dir = crate::support::tmp_root().join("incremental-joined-aux");
     std::fs::create_dir_all(&dir).unwrap();
-    let (main, cfg) = (dir.join("main.tex"), crate::support::config());
+    let (main, cfg) = (dir.join("main.tex"), still());
     let mut checkpoints = Checkpoints::new(&cfg);
     std::fs::write(&main, text).unwrap();
     let first = Machine::build(&mut checkpoints, text, &main, &cfg, true);
@@ -5068,7 +5073,7 @@ fn a_rerun_goes_on_right_behind_the_contents_it_read() {
     );
     let dir = crate::support::tmp_root().join("incremental-behind-contents");
     std::fs::create_dir_all(&dir).unwrap();
-    let (main, cfg) = (dir.join("main.tex"), crate::support::config());
+    let (main, cfg) = (dir.join("main.tex"), still());
     let mut checkpoints = Checkpoints::new(&cfg);
     std::fs::write(&main, &text).unwrap();
     Machine::build(&mut checkpoints, &text, &main, &cfg, true);
@@ -5107,7 +5112,7 @@ fn chaptered(chapters: usize, moved: &str, word: Option<&str>, rejoin: bool) -> 
         format!("\\documentclass{{report}}\n\\begin{{document}}\n\\tableofcontents\n{includes}\\end{{document}}\n");
     let main = dir.join("main.tex");
     std::fs::write(&main, &text).unwrap();
-    let mut cfg = crate::support::config();
+    let mut cfg = still();
     (cfg.cache.rejoin, cfg.cache.rejoin_steps, cfg.limits.checkpoint_steps) = (rejoin, 0, 1);
     let mut checkpoints = Checkpoints::new(&cfg);
     let mut a = Machine::build(&mut checkpoints, &text, &main, &cfg, word.is_some());
@@ -5189,7 +5194,7 @@ fn counted(seen: &str, rejoin: bool) -> (Vec<String>, u64) {
     );
     let main = dir.join("main.tex");
     std::fs::write(&main, &text).unwrap();
-    let mut cfg = crate::support::config();
+    let mut cfg = still();
     (cfg.cache.rejoin, cfg.cache.rejoin_steps, cfg.limits.checkpoint_steps) = (rejoin, 0, 1);
     (cfg.limits.build_runs, cfg.limits.build_widen_after) = (5, 5);
     let mut checkpoints = Checkpoints::new(&cfg);
@@ -5230,7 +5235,7 @@ fn settled(start: &str) -> (u32, bool, bool) {
     );
     let main = dir.join("main.tex");
     std::fs::write(&main, &text).unwrap();
-    let mut cfg = crate::support::config();
+    let mut cfg = still();
     (cfg.limits.build_runs, cfg.limits.build_widen_after) = (4, 2);
     let a = Machine::analyze_build(&text, Some(&main), &cfg);
     satex::project::overlay::clear();
@@ -5279,7 +5284,7 @@ fn a_run_deeper_on_the_stack_than_the_one_it_resumes_ends_alike() {
     let dir = crate::support::tmp_root().join("incremental-deeper");
     std::fs::create_dir_all(&dir).unwrap();
     let main = dir.join("main.tex");
-    let mut cfg = crate::support::config();
+    let mut cfg = still();
     cfg.limits.stack = bytesize::ByteSize::mib(4);
     let mut checkpoints = Checkpoints::new(&cfg);
     std::fs::write(&main, text).unwrap();
@@ -5301,7 +5306,7 @@ fn a_key_before_a_loop_in_a_line_meets_the_same_round() {
     ];
     let dir = crate::support::tmp_root().join("incremental-line-loop");
     std::fs::create_dir_all(&dir).unwrap();
-    let (main, cfg) = (dir.join("main.tex"), crate::support::config());
+    let (main, cfg) = (dir.join("main.tex"), still());
     for round in rounds {
         for before in ["Some words here.\n", "Some words here. "] {
             let rest: String = (0..20).map(|i| format!("Later {i}.\n\n")).collect();
@@ -5336,7 +5341,7 @@ fn a_second_pass_meets_the_first_behind_a_file_only_it_finds() {
         let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{notes}\n\n{words}\\end{{document}}\n");
         let main = dir.join("main.tex");
         std::fs::write(&main, &text).unwrap();
-        let mut cfg = crate::support::config();
+        let mut cfg = still();
         (cfg.cache.rejoin, cfg.cache.rejoin_steps, cfg.limits.checkpoint_steps) = (rejoin, 0, 1);
         cfg.cache.rejoin_apart = 0;
         let mut checkpoints = Checkpoints::new(&cfg);
@@ -5361,7 +5366,7 @@ fn held_behind(first: &str, paragraphs: usize, passes: u16, rejoin: bool) -> (Ve
         format!("\\documentclass{{article}}\n{counts}\n\\begin{{document}}\n{first}\n\n{body}\\end{{document}}\n");
     let main = dir.join("main.tex");
     std::fs::write(&main, &text).unwrap();
-    let mut cfg = crate::support::config();
+    let mut cfg = still();
     (cfg.cache.rejoin, cfg.cache.rejoin_steps, cfg.limits.checkpoint_steps) = (rejoin, 0, 1);
     (cfg.limits.build_runs, cfg.limits.build_widen_after) = (passes, passes);
     let mut checkpoints = Checkpoints::new(&cfg);

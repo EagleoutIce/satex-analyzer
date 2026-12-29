@@ -131,9 +131,7 @@ fn analyzed(
         return None;
     }
     let mut cfg = crate::support::discover(&root);
-    cfg.cache.dir = Some(crate::support::scratch_dir(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch").join(format!("documents-{id}")),
-    ));
+    cfg.cache.dir = Some(crate::support::scratch_dir(crate::support::tmp_root().join(format!("documents-{id}"))));
     edit(&mut cfg);
     crate::support::seed_kernel(&cfg);
     // A cut fails the fixture: an open one must not hold up the suite.
@@ -289,11 +287,7 @@ fn memoize_pictures(name: &str, edits: &[(&str, &str)], drop: &[&str]) -> Option
     static CACHE: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     cfg.cache.dir = Some(
         CACHE
-            .get_or_init(|| {
-                crate::support::scratch_dir(
-                    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/documents-memoize_pictures"),
-                )
-            })
+            .get_or_init(|| crate::support::scratch_dir(crate::support::tmp_root().join("documents-memoize_pictures")))
             .clone(),
     );
     crate::support::seed_kernel(&cfg);
@@ -976,9 +970,7 @@ fn analyze_with_library(id: &str, main: &str) -> Option<Analysis> {
     let path = root.join(main);
     let mut cfg = crate::support::discover(&root);
     cfg.search_paths = vec![dir(id).join("lib")];
-    cfg.cache.dir = Some(crate::support::scratch_dir(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch").join(format!("documents-{id}")),
-    ));
+    cfg.cache.dir = Some(crate::support::scratch_dir(crate::support::tmp_root().join(format!("documents-{id}"))));
     crate::support::seed_kernel(&cfg);
     Some(Machine::analyze(&std::fs::read_to_string(&path).expect("fixture source"), Some(&path), &cfg))
 }
@@ -1145,9 +1137,8 @@ fn pgfmath_signed_random_count_plus_a_constant_stays_in_range() {
     );
     let source = fixture.replace("\\gdef\\SatexReachedEnd{}", &checks);
     let mut cfg = crate::support::discover(&root);
-    cfg.cache.dir = Some(crate::support::scratch_dir(
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/documents-pgfmath_count_signed"),
-    ));
+    cfg.cache.dir =
+        Some(crate::support::scratch_dir(crate::support::tmp_root().join("documents-pgfmath_count_signed")));
     crate::support::seed_kernel(&cfg);
     let a = Machine::analyze(&source, Some(&path), &cfg);
     assert!(defined(&a, "SatexReachedEnd"), "the end is reached on every path");
