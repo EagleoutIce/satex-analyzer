@@ -372,6 +372,22 @@ test('texlive: a pattern that searched only some of the command names says so', 
   assert.doesNotMatch(html('tikz', true), /loaded so far/);
 });
 
+test('texlive: a name that means something else inside, environments, and what was not tried', () => {
+  const { d } = real(), p = d.byName.get('hyperref');
+  const sat = { analyzed: {}, untried: 2, cmds: [
+    { n: '\\fill', use: '\\fill' }, { n: '\\fill', use: '\\fill', in: ['tikzpicture'], again: 1 },
+    { n: '\\item', use: '\\item', also: ['itemize'] }, { n: 'env:tcolorbox', k: 'environment', use: '\\begin{tcolorbox}' },
+  ] };
+  const html = T.pkg(d, p, { v: [], r: [] }, sat).html, ids = [...html.matchAll(/ id="(c-[^"]*)"/g)].map((m) => m[1]);
+  assert.equal(new Set(ids).size, ids.length, 'no anchor twice');
+  assert.match(html, /means something else in itemize/);
+  assert.match(html, /2 commands with an argument were not tried/);
+  assert.match(html, /id="s-environments"[\s\S]*\\begin\{tcolorbox\}/);
+  const [a, b] = d.packages, row = T.line({ name: '\\fill', by: [a, b] }, { inside: { '\\fill': { [b.at]: ['tikzpicture'] } } });
+  assert.match(row, new RegExp(`>${b.name}</a> <span class="muted">\\(in tikzpicture\\)`));
+  assert.doesNotMatch(row, new RegExp(`>${a.name}</a> <span class="muted">`));
+});
+
 test('texlive: tagged PDF in four words, unknown is not unsupported', () => {
   const { d } = real(), topics = ['tagged-pdf', 'tagged-pdf-partially', 'tagged-pdf-incompatible'];
   const e = { ...d, topics: [...d.topics, ...topics], packages: d.packages.slice(0, 8).map((p, i) => ({ ...p, at: i, files: i === 7 ? [] : ['a.sty'], topics: i < 3 ? [d.topics.length + i] : [] })) };

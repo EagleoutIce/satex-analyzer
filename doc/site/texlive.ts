@@ -186,6 +186,9 @@ interface Cmd {
   o?: number[];
   /** Where alone it works: environments, and commands whose argument or group it is. */
   in?: string[];
+  /** The name has another meaning outside `in`, and the places where it means something else. */
+  again?: 1;
+  also?: string[];
 }
 type Place_ = [path: string, line?: number];
 interface Issue { k: string; t?: string; n?: string; other?: string; how?: string; at?: Place_; theirs?: Place_; args?: boolean }
@@ -223,6 +226,8 @@ interface Sat {
   via?: Record<string, string>;
   demands?: string;
   programs?: { run: string[]; asks: boolean; allowed: boolean | null };
+  /** Commands with an argument that were not tried for the places they work in. */
+  untried?: number;
   lint?: [string, string, string, number, string][];
   lintAll?: number;
   issues?: Issue[];
@@ -874,16 +879,19 @@ function groups(l: NameHit[]): Group[] {
 
 /** What the site's own search shows of the database: the commands `q` names and the packages it finds. */
 function lookup(data: Store): (q: string) => Promise<Lookup> {
-  const names = new Letters<number[]>(data, 'n');
+  const names = new Letters<number[]>(data, 'n'), inside = new Letters<Record<string, string[]>>(data, 'in');
   let ready: Promise<Data> | null = null;
   return async (q) => {
     ready ??= Promise.all([data.get<Index>('index.json'), data.get<string[]>('files.json').catch(() => []), data.get<string[]>('short.json').catch(() => [])])
       .then(([i, files, short]) => decode(i!, files ?? [], short ?? [])).catch((e) => { ready = null; throw e; });
     // a name's file goes by its letters, without `\`, `env:`, `fn:` or `key:`
     const d = await ready, typed = plainName(nameOf(q) ?? q), word = /^[\w@*:/-]+$/.test(typed) ? typed : '';
-    if (word) await names.read([word, `\\${word}`], true);
+    if (word) await Promise.all([names, inside].map((l) => l.read([word, `\\${word}`], true)));
     const commands = groups(named(d, q, names.values)).slice(0, 8)
-      .map((g) => ({ name: g.name, by: [...new Set(g.by.map((p) => p.name))] }));
+      .map((g) => {
+      const by = [...new Set(g.by)], { each } = placed_(inside.values, g.name, by);
+      return { name: g.name, by: by.map((p, i) => each[i] ? `${p.name} (${each[i]})` : p.name) };
+    });
     const packages = search(d, q, [], { names: names.values }).slice(0, 8).map((h) => ({ name: h.p.name, short: h.p.short }));
     return { commands, packages };
   };
@@ -1607,12 +1615,13 @@ function command(c: Cmd, s: Sat, p: Pkg, on: string): string {
   if (c.k && c.k !== 'macro' && c.k !== 'environment' && c.k !== 'function') chips.push(tag(KIND[c.k] ?? c.k, 'fx'));
   for (const [until, use] of c.was ?? []) if (use !== c.use) chips.push(tag(`until ${until}: ${use}`, 'muted'));
   if (scope(c)) chips.push(scope(c));
-  if (c.in?.length) chips.push(tag(within_(c.in), 'fx', 'it works only there'));
+  if (c.in?.length) chips.push(tag(within_(c.in), 'fx', c.again ? 'there it means this, outside something else' : 'it works only there'));
+  if (c.also?.length) chips.push(tag(`means something else ${within_(c.also)}`, 'muted'));
   if (c.maybe) chips.push(tag('not always defined', 'muted', 'defined on some paths only'));
   for (const f of c.fx ?? []) { const [t, ...more] = Array.isArray(f) ? f : [f]; chips.push(tag(String(t), 'fx', more.join(' '))); }
   const sig = `<a class="tl-sig" href="${esc(link({ p: p.page ?? p.name, c: id }))}">${call(c) ?? `<b>${esc(name)}</b>`}</a>`;
   const path = c.f === undefined ? undefined : s.files?.[c.f];
-  return `<div id="${esc(cmdId(id))}">${sig}${path ? ` <small class="tl-at">${self.satexPlace(path, c.l)}</small>` : ''}${
+  return `<div id="${esc(cmdId(id))}${c.again ? '-in' : ''}">${sig}${path ? ` <small class="tl-at">${self.satexPlace(path, c.l)}</small>` : ''}${
     chips.length ? `<div class="tl-chips">${chips.join('')}</div>` : ''
   }</div>`;
 }
@@ -1625,23 +1634,28 @@ function commandList(list: Cmd[], s: Sat, p: Pkg, on: string): string {
   };
   return [...Map.groupBy(list, (c) => sound(c.doc) || idOf(c)).values()].map(entry).join('');
 }
+/** Where alone each of `by` has the name, `''` for everywhere. */
+const placed_ = (inside: Extra['inside'], name: string, by: Pkg[]) => {
+  const at = by.map((p) => inside?.[name]?.[p.at]), all = at.length > 0 && at.every(Boolean);
+  return { each: at.map((l) => l ? within_(l) : ''), all: all ? within_([...new Set(at.flatMap((l) => l!))]) : '' };
+};
 function line(g: Group, x: Extra, all = false, asked = '', one = false): string {
   const seen = (p: Pkg) => x.sigs?.get(p.name)?.get(g.name), ways = [...Map.groupBy(g.by, (p) => { const c = seen(p); return c ? call(c, asked, x.year) ?? '' : ''; })].sort((a, b) => Number(!a[0]) - Number(!b[0]));
-  const of = (p: Pkg) => {
-    const note = g.notes?.get(p);
+  const of = (p: Pkg, said = false) => {
+    const note = [g.notes?.get(p), said ? '' : esc(placed_(x.inside, g.name, [p]).all)].filter(Boolean).join(', ');
     return `<a href="${esc(link({ p: p.name, c: g.name }))}">${esc(p.name)}</a>${
       note ? ` <span class="muted">(${note})</span>` : ''
     }`;
   };
-  const by = (l: Pkg[]) => {
+  const by = (l: Pkg[], said = false) => {
     const most = all ? l.length : 6, rest = l.length - most;
-    return `${l.slice(0, most).map(of).join(' ')}${rest > 0 ? ` <button type="button" data-by="${esc(g.name)}" aria-label="show ${num(rest)} more packages">+${num(rest)}</button>` : ''}`;
+    return `${l.slice(0, most).map((p) => of(p, said)).join(' ')}${rest > 0 ? ` <button type="button" data-by="${esc(g.name)}" aria-label="show ${num(rest)} more packages">+${num(rest)}</button>` : ''}`;
   };
   const other = ways.length > 1 && !ways.at(-1)![0] ? ways.pop()![1] : [];
   return ways.map(([sig, l], i) => {
-    const only = l.map((p) => x.inside?.[g.name]?.[p.at]), where = only.length && only.every(Boolean) ? `<span class="tl-tag tl-fx">${esc(within_([...new Set(only.flatMap((w) => w!))]))}</span>` : '';
+    const where = placed_(x.inside, g.name, l).all;
     const c = seen(l[0]), also = i === ways.length - 1 && other.length ? ` <span class="muted">also in</span> ${by(other)}` : '';
-    return `<div><span class="tl-how"><a class="tl-sig" href="${esc(link({ p: l[0].name, c: g.name }))}">${sig || `<b>${marked(shownName(g.name), asked)}</b>`}</a>${c ? scope(c) : ''}${where}</span>${one ? '' : `<span class="tl-by">${by(l)}${also}</span>${g.by.length === 1 ? `<span class="tl-what1">${esc(l[0].short)}</span>` : ''}`}</div>`;
+    return `<div><span class="tl-how"><a class="tl-sig" href="${esc(link({ p: l[0].name, c: g.name }))}">${sig || `<b>${marked(shownName(g.name), asked)}</b>`}</a>${c ? scope(c) : ''}${where ? `<span class="tl-tag tl-fx">${esc(where)}</span>` : ''}</span>${one ? '' : `<span class="tl-by">${by(l, !!where)}${also}</span>${g.by.length === 1 ? `<span class="tl-what1">${esc(l[0].short)}</span>` : ''}`}</div>`;
   }).join('');
 }
 const unread = (g: Group, x: Extra, all = false) => g.by.filter((p) => p.cmds !== null).slice(0, all ? undefined : 12).filter((p) => !x.sigs?.has(p.name));
@@ -2097,6 +2111,7 @@ function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null
     const fold = open.length > 40;
     if (open.length > 12) sections.push(`<label class="tl-narrow"${fold ? ' data-fold' : ''}><input type="search" id="tl-only" placeholder="Filter ${some(open.length, 'command')} and the options" aria-label="filter commands and options" autocomplete="off" spellcheck="false"></label>`);
     list('commands', 'Commands', rest, !fold);
+    if (s.untried) sections.push(`<p class="muted tl-untried">${some(s.untried, 'command with an argument was', 'commands with an argument were')} not tried for where ${s.untried === 1 ? 'its' : 'their'} inner commands work.</p>`);
     list('environments', 'Environments', env, !fold);
     const moved = Array.isArray(s.changed) ? s.changed : [];
     list('changed', 'Commands it changes', moved, !fold && moved.length <= 40);

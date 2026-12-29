@@ -13,6 +13,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `fix` **Environment search.** The package database lists each environment by itself and finds it as `env:NAME`.
 - `feat` **Plain engines.** The package database says for each file for plain TeX in which engines it loads.
 - `feat` **Inner commands.** The package database finds commands that work only inside an environment or a command, such as `\draw`.
+- `feat` **Inner meanings.** The database page shows where a command works or means something else, and the search names the place.
 - `feat` **Early widening.** A number that moves in every pass of a loop gets its full range in the third pass, and the others in that loop stay exact.
 - `fix` **Unset registers.** A counter or length that only one arm of an undecided test sets counts as zero in the other arm, as in TeX. It was unknown before.
 - `fix` **Shared ends.** An undecided choice between three texts keeps an end that two of them share with those two only.

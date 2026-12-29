@@ -2458,7 +2458,7 @@ interface Stream {
         const commands = got?.commands.toSorted((a, b) => fit(a.name) - fit(b.name)) ?? [], packages = got?.packages.toSorted((a, b) => fit(a.name) - fit(b.name)) ?? [];
         const names = (title: string, kind: RegExp) => group(title, commands.filter((c) => kind.test(c.name)).map((c) => option(to(`q=${encodeURIComponent(c.name)}`),
           `<code>${marked(c.name.startsWith('\\') ? c.name : c.name.startsWith('env:') ? `\\begin{${bare(c.name)}}` : bare(c.name), mark)}</code>`, '',
-          esc(`in ${c.by.slice(0, 4).join(', ')}${c.by.length > 4 ? ` and ${c.by.length - 4} more` : ''}`))));
+          esc(`from ${c.by.slice(0, 4).join(', ')}${c.by.length > 4 ? ` and ${c.by.length - 4} more` : ''}`))));
         const data = names('Commands', /^\\/) + names('Environments', /^env:/) + names('Keys and functions', /^(?:key|fn):/) +
           group('Packages', packages.map((p) => option(to(`p=${encodeURIComponent(p.name)}`), marked(p.name, mark), '', marked(p.short, mark))));
         // a command, or a name the database has as typed, is what was asked for
