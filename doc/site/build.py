@@ -2073,7 +2073,7 @@ def playground(satex, wasm, work, out):
     sources_ = [(d.name, d.read_bytes()) for d in sources()] + [(c, (d.parent / c).read_bytes()) for d in sources() for c in projects()[d.name]]
     tables, packages, samples, project = memo(
         work, "bundle", [STAMP, offered, sources_, tree_digest(ROOT / "samples"), (SITE / "playground.yaml").read_text(),
-                         inspect.getsource(bundle)],
+                         (SITE / "bundle-extra.txt").read_text(), inspect.getsource(bundle)],
         lambda: bundle(satex, work), key=VIEW, stale=True)
     # A `--fast` build may hold a kernel cache of another key, which does not load. Replace each with this key's archive.
     for (kernel, _, flags), files in zip(KERNELS, tables):
@@ -2100,9 +2100,9 @@ def playground(satex, wasm, work, out):
         packed = gz(data)
         compat = {"years": years, "bundle": emit(out, "play/tlver.tlv.gz", packed), "label": "TeX Live releases", "size": len(packed),
                   "id": "compat", "files": [["/cache/tlver/db.tlv", len(data)]]}
-    # The `.satex-docs` files move to the later archives. What each package defines stays in the first download, as completion needs it before the first run.
+    # The `.satex-docs` files and the drawn previews move to the later archives. What each package defines stays in the first download, as completion needs it before the first run.
     for files, later in zip(tables, caches):
-        later.update({p: files.pop(p) for p in [*files] if p.endswith(".satex-docs")})
+        later.update({p: files.pop(p) for p in [*files] if p.endswith(".satex-docs") or p == "/cache/previews.json"})
     with concurrent.futures.ThreadPoolExecutor(os.cpu_count()) as pool:
         packs = list(pool.map(lambda files: gz(b"".join(files.values())), [*tables, *caches, *(f for _, _, f, _ in packages)]))
     kernels = []

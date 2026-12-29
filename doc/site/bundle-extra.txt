@@ -9,3 +9,5 @@ TEXMFSYSVAR tex/generic/config/language.*
 TEXMFDIST web2c/fmtutil.cnf
 # The empty file Return at a missing-file prompt reads (latex.ltx): without it the prompt never ends.
 TEXMFDIST tex/latex/tools/.tex
+# The ligatures of `mapping=tex-text`, which fontspec gives every font: XeTeX's engine reads them.
+TEXMFDIST fonts/misc/xetex/fontmapping/base/tex-text.map

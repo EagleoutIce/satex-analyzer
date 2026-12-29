@@ -106,6 +106,9 @@ for (const entry of manifest.kernels.slice(1)) {
   const said = run.lines.map((l) => l[1]);
   const summary = said.find((l) => /^(no findings|\d+ (errors?|warnings?|infos?|hints?|suggestions?)\b)/.test(l));
   const cut = said.find((l) => /^incomplete:/.test(l));
+  // A limit is reached where a line grows without end, long before the run is slow enough to be stopped.
+  const reached = said.filter((l) => /^satex: limits\.\w+ = .* was reached/.test(l));
+  check(`${entry.label} kernel reaches no limit`, !reached.length, reached.join(' | '));
   check(`${entry.label} kernel`, typeof run.status === 'number' && run.status <= 1 && summary && !cut,
     `${Math.round(performance.now() - t)} ms with loading, ${summary ?? 'no summary'}${summary && !cut ? '' : `; status ${run.status}, the run said:\n  ${said.slice(-20).join('\n  ')}`}`);
 }
