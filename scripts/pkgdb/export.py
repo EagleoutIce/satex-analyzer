@@ -25,6 +25,40 @@ def with_times(got):
             of[name]["analyzed"] |= {"day": day, "took": took}
 
 
+def shown_as_environment(command):
+    """Whether satex calls it an environment or shows it between `\\begin` and `\\end`."""
+    return command.get("k") == "environment" or (command.get("use") or "").startswith("\\begin{")
+
+
+def with_environments(page):
+    """Makes each environment of a page a row of its own, `env:NAME`. The commands `\\NAME` and `\\endNAME` it is
+    made of are no further rows, except where the manual's words call one of them a command. The names of what changed
+    between releases follow."""
+    renamed, ends = {}, set()
+    for key in ("cmds", "changed"):
+        rows = []
+        for command in page.get(key, []):
+            name = command["n"]
+            if name.startswith("\\") and shown_as_environment(command):
+                bare = name[1:]
+                renamed[name], ends = f"env:{bare}", ends | {f"\\end{bare}"}
+                if re.search(rf"\\{re.escape(bare)}(?![A-Za-z])", command.get("doc") or ""):
+                    rows.append(command)
+                command = command | {"n": f"env:{bare}", "k": "environment"}
+            rows.append(command)
+        if key in page:
+            page[key] = rows
+    called = lambda c: re.search(rf"{re.escape(c['n'])}(?![A-Za-z])", c.get("doc") or "")
+    for key in ("cmds", "changed"):
+        if key in page:
+            page[key] = [c for c in page[key] if c["n"] not in ends or called(c)]
+    new = lambda names: [renamed.get(n, n) for n in names if n not in ends]
+    for change in page.get("tls", {}).values():
+        change["gone"], change["new"] = new(change["gone"]), new(change["new"])
+        change["sig"] = [[renamed.get(n, n), *said] for n, *said in change["sig"] if n not in ends]
+    return renamed.keys() | ends
+
+
 class Names:
     """Who defines each command, by the runs, and which of them more than one package does."""
 
@@ -180,6 +214,11 @@ def export(got, releases, index, shards, lists_):
     `{file name: value}`. Only what a run showed is there. A package without a finished run stays without a page."""
     years, kernel = sorted(releases), set(got["kernel"])
     with_times(got)
+    by_page = {name: with_environments(page) for name, page in got["pages"].items()}
+    for page in [*got["ctan"].values(), *(e["page"] for e in got["git"] if e["page"])]:
+        with_environments(page)
+    # LaTeX's own environments are rows of its page, not names of commands as well
+    kernel -= by_page.get(KERNEL, set())
     undated = [n for of in ("pages", "ctan") for n, page in got[of].items() if not page["analyzed"].get("day")]
     if undated:
         some = ", ".join(sorted(undated)[:5])

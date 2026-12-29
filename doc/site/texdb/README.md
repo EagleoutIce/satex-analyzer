@@ -86,7 +86,7 @@ there is none. A run that a limit of time ended is never a fact, its package is 
 
 ## A command
 
-- `n`, `k`: The name with its `\`, and what it is: `macro`, `environment`, `register`, `primitive`
+- `n`, `k`: The name with its `\`, or `env:NAME` for an environment on the site, and what it is: `macro`, `environment`, `register`, `primitive`
 - `args`: Its arguments, a letter each: `m` in braces, `o` in brackets, `s` a star, `l` up to a brace, `d…`, `r…`,
   `e…` as xparse has them. `""`: it takes none. As in `satex query explain`
 - `sig`, `use`: The same with defaults as xparse writes it, and a call to show. `use` is `""` for one that takes

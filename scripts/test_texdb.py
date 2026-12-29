@@ -1742,6 +1742,23 @@ class OnlyInside(unittest.TestCase):
                 self.assertEqual(of.inside(task, {}, 90), old)
 
 
+class Environments(Runs):
+    """An environment is a row of its own, `env:NAME`, on its page and in the name index."""
+
+    def test_the_rows_and_the_search(self):
+        runs = {("a", 2020, "load"): load({n: n for n in ("\\box", "\\endbox", "\\two", "\\endtwo", "\\ender")})}
+        defs = runs["a", 2020, "load"]["defs"]
+        defs["\\box"] |= {"tag": "alias", "usage": "\\begin{box} … \\end{box}"}
+        defs["\\two"] |= {"tag": "environment", "does": "\\two{x} also works.", "does_from": "a manual"}
+        files = Runs.export(self, runs)
+        rows = {c["n"]: c.get("k") for c in files["p/a.json"]["cmds"]}
+        self.assertEqual(
+            rows, {"env:box": "environment", "env:two": "environment", "\\two": "environment", "\\ender": "macro"}
+        )
+        named = {k for name, of in files.items() if name.startswith("n/") for k in of}
+        self.assertEqual({n for n in named if n != "\\par"}, set(rows))
+
+
 class PlainEngines(unittest.TestCase):
     """A file for plain TeX is answered for under each engine that runs the format."""
 
