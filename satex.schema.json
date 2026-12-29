@@ -6407,6 +6407,17 @@
           ],
           "x-example": "`\\loop\\advance\\c by1 ... \\repeat` with unknown bound: c becomes a range after 3 rounds"
         },
+        "widened_step_cost": {
+          "default": 16,
+          "description": "what a step counts for line_steps once site_forks widened a choice of the line",
+          "minimum": 0,
+          "type": "integer",
+          "x-affects": [
+            "precision",
+            "speed"
+          ],
+          "x-example": "a line that measures text in a font without metrics ends after 8 million steps, not 128 million"
+        },
         "write_log": {
           "default": 1048576,
           "description": "writes logged since the last token read from a file before the log keeps one entry per name and group depth",

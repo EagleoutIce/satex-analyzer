@@ -1644,9 +1644,11 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
     #! affects: precision, speed
     #! example: a text naming the one before it twenty times, eight deep, is not walked 20^8 times
   scan_site_factor: 16  # site_forks inside a value scan, as a factor: its arms join where the scan ends
-  widened_step_cost: 16  # what a step counts for line_steps once site_forks widened a choice of the line
     #! affects: precision, speed
     #! example: expl3's walker over an unknown file name widens instead of forking per token without end
+  widened_step_cost: 16  # what a step counts for line_steps once site_forks widened a choice of the line
+    #! affects: precision, speed
+    #! example: a line that measures text in a font without metrics ends after 8 million steps, not 128 million
   replay_steps: 50000  # how long satex may rerun a line the document wrote to a file, to learn the labels in it
     #! affects: precision, speed
     #! example: a huge `\write` to the `.aux` is read without its labels past this
