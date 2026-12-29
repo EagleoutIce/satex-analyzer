@@ -128,10 +128,10 @@ export async function texlive(p, sc) {
   }
 
   await type('tikz');
-  if (!await until('pgf first for tikz', `${first} === 'tikz' && document.querySelector('.tl-why')?.textContent.startsWith('part of pgf')`)) return res;
+  if (!await until('pgf first for tikz', `${first} === 'tikz' && document.querySelector('.tl-why')?.textContent.includes('part of pgf')`)) return res;
   await check('results');
   await p.key('Enter');
-  if (!await until('package', `document.querySelector('#tl-view h2')?.textContent === 'pgf' && document.querySelector('.tl-line-up li')`)) return res;
+  if (!await until('package', `document.querySelector('#tl-view h2')?.textContent === 'tikz' && /part of pgf/.test(document.querySelector('.tl-head')?.textContent) && document.querySelector('.tl-line-up li')`)) return res;
   await sleep(200);
   await check('package');
   await p.shot(`${sc.name}-package.png`);
@@ -229,7 +229,7 @@ export async function texlive(p, sc) {
   }
 
   await p.eval(`location.hash = 'p=tikz'`);
-  if (!await until('tikz, in pgf', `document.querySelector('#tl-view h2')?.textContent === 'tikz, in pgf' && !!document.querySelector('[data-plot=life] svg')`)) return res;
+  if (!await until('tikz, in pgf', `document.querySelector('#tl-view h2')?.textContent === 'tikz' && /part of pgf/.test(document.querySelector('.tl-head')?.textContent) && !!document.querySelector('[data-plot=life] svg')`)) return res;
   await p.eval(`location.hash = 'p=tikzz'`);
   if (!await until('what is near tikzz', `/tikzz/.test(document.querySelector('.tl-head h2')?.textContent) && !!document.querySelector('.tl-results a[href="#p=pgf"]')`)) return res;
   await check('an unknown name');
