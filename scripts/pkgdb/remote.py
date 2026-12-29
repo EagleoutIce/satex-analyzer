@@ -1,6 +1,7 @@
 """What comes from elsewhere: CTAN's catalogue, archives, repositories and the kept pack."""
 
 import hashlib
+import http.client
 import io
 import json
 import os
@@ -208,25 +209,45 @@ def is_ours(artifact):
 
 def latest(args):
     """Puts the artifact NAME of the last run of texdb.yml on the default branch that made one into `--to`. Where there
-    is none, or a pack that this program does not read, `--to` gets what `--or` has, and the reason is printed."""
+    is none, or a pack that this program does not read, `--to` gets what `--or` has, and the reason is printed. An
+    artifact that is there but does not come ends the program: a run that went on without it would start anew, and what
+    it makes would take the place of all that was found."""
     shutil.rmtree(args.to, ignore_errors=True)
     try:
-        listing = json.loads(asked(args.repo, f"actions/artifacts?name={args.name}&per_page=30").read())
+        listing = json.loads(patiently(lambda: asked(args.repo, f"actions/artifacts?name={args.name}&per_page=30").read()))
         found = next(filter(is_ours, listing["artifacts"]), None)
         if not found:
             raise LookupError("no run made one")
         with tempfile.TemporaryFile() as archive:
-            with asked(args.repo, f"actions/artifacts/{found['id']}/zip") as answer:
-                shutil.copyfileobj(answer, archive)
+            patiently(lambda: fetched(args.repo, found["id"], archive))
             zipfile.ZipFile(archive).extractall(args.to)
         if args.name == PACK:
             unpack(args.to)
-    except (OSError, LookupError, ValueError, SystemExit) as why:
+    except (LookupError, ValueError, SystemExit) as why:
         shutil.rmtree(args.to, ignore_errors=True)
         if args.fallback:
             shutil.copytree(args.fallback, args.to)
         return print(f"no {args.name} of texdb.yml ({type(why).__name__}: {why}), {args.fallback or 'nothing'} instead")
     print(f"the {args.name} of {found['created_at']}")
+
+
+def patiently(ask, waits=(5, 30, 120)):
+    """What `ask` gives, asked again after each of the `waits` where the network fails."""
+    for wait in waits:
+        try:
+            return ask()
+        except (OSError, http.client.HTTPException) as why:
+            print(f"{type(why).__name__}: {why}, again in {wait} s", file=sys.stderr)
+            time.sleep(wait)
+    return ask()
+
+
+def fetched(repo, number, archive):
+    """Writes the artifact of that number into the file `archive`, from its start."""
+    archive.seek(0)
+    archive.truncate()
+    with asked(repo, f"actions/artifacts/{number}/zip") as answer:
+        shutil.copyfileobj(answer, archive)
 
 
 def asked(repo, path):

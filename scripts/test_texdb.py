@@ -1250,6 +1250,43 @@ class Jobs(unittest.TestCase):
             self.assertEqual(self.latest(tmp, "texdb-records", [fork, branch, gone, ours]), ["records.tar.zst"])
             self.assertEqual(self.latest(tmp, "texdb-pack", [ours]), ["kept"], "what is no pack is not taken")
 
+    def test_records_that_do_not_come_stop_the_run(self):
+        """A run without them would replace all that was found by what it makes itself."""
+        asked, slept = [], []
+
+        def fails(_, path):
+            asked.append(path)
+            raise OSError("no network")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(remote, "asked", fails),
+            mock.patch.object(remote.time, "sleep", slept.append),
+            mock.patch("sys.stderr"),
+        ):
+            Path(tmp, "own").mkdir()
+            for more in ([], ["--or", str(Path(tmp, "own"))]):
+                with self.assertRaises(OSError):
+                    texdb.main(["latest", "--repo", "o/r", "--name", "texdb-records", "--to", str(Path(tmp, "to")), *more])
+        self.assertEqual((len(asked), slept), (8, [5, 30, 120] * 2))
+
+    def test_an_archive_that_broke_off_is_read_from_its_start(self):
+        class Broken(io.BytesIO):
+            def read(self, *_):
+                if self.tell():
+                    raise OSError("broke off")
+                return super().read(2)
+
+        answers = [Broken(b"wrong"), io.BytesIO(b"right")]
+        archive = io.BytesIO()
+        with (
+            mock.patch.object(remote, "asked", lambda *_: answers.pop(0)),
+            mock.patch.object(remote.time, "sleep"),
+            mock.patch("sys.stderr"),
+        ):
+            remote.patiently(lambda: remote.fetched("o/r", 7, archive))
+        self.assertEqual(archive.getvalue(), b"right")
+
     def test_a_job_becomes_the_command_with_its_options(self):
         """As texdb-ci.sh starts it: the options of the machine stand behind those of the job."""
         made = []
