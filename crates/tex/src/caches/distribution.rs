@@ -79,9 +79,14 @@ impl Installation {
 }
 
 impl Distribution {
-    /// All but whether the index was at hand, which says nothing about what is in the trees.
+    /// What is in the trees: not whether the index was at hand, nor when a file was last written.
     pub fn read(&self) -> Distribution {
-        Distribution { index_cached: false, ..self.clone() }
+        let mut read = Distribution { index_cached: false, ..self.clone() };
+        for tree in Arc::make_mut(&mut read.installation.trees) {
+            let marks = tree.directories.iter_mut().map(|(_, mark)| mark);
+            marks.chain([&mut tree.ls_r]).for_each(|mark| mark.stamp = mark.stamp.map(|_| Stamp::default()));
+        }
+        read
     }
 
     pub fn describe(&self) -> String {
@@ -971,6 +976,32 @@ mod tests {
         }
         assert!(table.iter().all(|(name, paths)| paths.eq(at(name))));
         assert_eq!(Table::default().get("a").count(), 0);
+    }
+
+    #[test]
+    fn trees_unpacked_again_read_the_same() {
+        let dir = crate::util::TestDir::new("unpacked");
+        let tree = dir.join("own");
+        let unpack = || {
+            _ = std::fs::remove_dir_all(&tree);
+            std::fs::create_dir_all(tree.join("tex")).unwrap();
+            std::fs::write(tree.join("tex/a.sty"), "").unwrap();
+        };
+        let found = || {
+            cache_entries().lock().unwrap().retain(|(known, _)| known != std::slice::from_ref(&tree));
+            discover(&Request { roots: vec![tree.clone()], ..Request::default() }).distribution
+        };
+        let bytes = |d: &Distribution| postcard::to_allocvec(d).unwrap();
+        unpack();
+        let first = found();
+        unpack();
+        // A stamp says nothing until the last change is some seconds old.
+        std::thread::sleep(std::time::Duration::from_millis(2100));
+        let again = found();
+        assert_ne!(bytes(&first), bytes(&again), "the stamps are others");
+        assert_eq!(bytes(&first.read()), bytes(&again.read()));
+        std::fs::write(tree.join("tex/b.sty"), "").unwrap();
+        assert_ne!(bytes(&first.read()), bytes(&found().read()), "a file came");
     }
 
     #[test]

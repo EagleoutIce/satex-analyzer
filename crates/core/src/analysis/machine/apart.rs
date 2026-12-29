@@ -41,8 +41,9 @@ impl Analysis {
             ((self.document_depth, self.preamble_cost) == (*document_depth, *preamble_cost), "steps before the document"),
             (same(&self.format.as_ref().map(FormatInfo::read), &format.as_ref().map(FormatInfo::read)), "format"),
             (same(&(&self.entry, &self.config, &self.metadata), &(entry, config, metadata)), "preamble"),
-            (same(&(&self.literate, &self.project, &self.plugins, self.distribution.read()),
-                &(literate, project, plugins, distribution.read())), "setup"),
+            (same(&(&self.literate, &self.project), &(literate, project)), "project"),
+            (same(&self.plugins, plugins), "programs"),
+            (same(&self.distribution.read(), &distribution.read()), "distribution"),
             (same(&self.settings, settings) && same(self.settings.users(), settings.users()), "settings"),
             (bound(self.preamble.as_ref().map(|p| &p.0), preamble.as_ref().map(|p| &p.0))
                 && self.preamble.as_ref().map(|p| &p.1) == preamble.as_ref().map(|p| &p.1)

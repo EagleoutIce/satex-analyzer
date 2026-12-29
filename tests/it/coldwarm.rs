@@ -1029,7 +1029,7 @@ fn where_the_index_of_the_trees_came_from_tells_no_runs_apart() {
     b.distribution.index_cached = !a.distribution.index_cached;
     assert_eq!(b.apart(&a).err(), None);
     b.distribution.indexed += 1;
-    assert_eq!(b.apart(&a).err().as_deref(), Some("setup"));
+    assert_eq!(b.apart(&a).err().as_deref(), Some("distribution"));
 }
 
 #[test]

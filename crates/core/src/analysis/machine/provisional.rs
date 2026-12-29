@@ -719,8 +719,8 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
             _ => false,
         }, "calls"),
         (rows(&new.files, &at.files, files, |_| window.is_none()), "files"),
-        (same(&(new.main_file, &new.literate, &new.project, &new.plugins, &new.distribution, new.document_depth),
-            &(at.main_file, &at.literate, &at.project, &at.plugins, &at.distribution, at.document_depth)), "setup"),
+        (same(&(new.main_file, &new.literate, &new.project, &new.plugins, new.distribution.read(), new.document_depth),
+            &(at.main_file, &at.literate, &at.project, &at.plugins, at.distribution.read(), at.document_depth)), "setup"),
         (same(&(new.preamble_cost, &new.entry, new.format.as_ref().map(FormatInfo::read), &new.config, &new.metadata),
             &(at.preamble_cost, &at.entry, at.format.as_ref().map(FormatInfo::read), &at.config, &at.metadata))
             && new.kernel_sites == at.kernel_sites, "preamble"),
