@@ -32,7 +32,7 @@ concurrency:
 
 jobs:
   wasm:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -61,7 +61,7 @@ jobs:
           overwrite: true
 
   generate:
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     outputs:
@@ -137,7 +137,13 @@ jobs:
             site-work/memo
             site-work/listings.json
             site-work/satex-cache-*
-          key: site-memo-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}
+          # Each entry names what it was made from, so what is left of other sources' runs is right to go on from. The
+          # second name: a cache cannot be replaced, and the first held one of a cancelled run.
+          key: &memory site-memo-2-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}-whole
+          restore-keys: &memories |
+            site-memo-2-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}-
+            site-memo-2-
+            site-memo-3b2ef9b9
 
       - name: Build satex
         run: cargo build --locked --profile ci --features tools -p satex-analyzer -p satex-docs --bin satex --bin satex-doc # the server's features: one library build
@@ -157,6 +163,7 @@ jobs:
         run: python3 scripts/texdb.py latest --repo "$GITHUB_REPOSITORY" --to site-work/texdb-pack
 
       - name: Build the site
+        id: site
         timeout-minutes: 130
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -166,17 +173,23 @@ jobs:
           # stopped with all it started, before the step's own limit: what is done is saved whole for the next run
           timeout --kill-after=60 125m python3 doc/site/build.py --satex target/ci/satex --wasm wasm-build --work site-work --out site
 
-      # saved even when the build failed or ran out of time: the next run goes on from there
+      # Saved even when the build failed or ran out of time: the next run goes on from there. A cancelled one has too
+      # little, and what it saved would keep the whole one out.
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         if: always()
         with:
           path: *fetched
           key: site-fetched-${{ github.run_id }}
       - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
-        if: always() && steps.memo.outputs.cache-hit != 'true'
+        if: steps.site.outcome == 'success' && steps.memo.outputs.cache-hit != 'true'
         with:
           path: *remembered
-          key: ${{ steps.memo.outputs.cache-primary-key }}
+          key: *memory
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: failure() && steps.site.outcome == 'failure'
+        with:
+          path: *remembered
+          key: site-memo-2-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No `continue-on-error`: a wasm that stops on a small document must never deploy.
       - name: Check that the analyzer runs in the browser build
@@ -216,7 +229,7 @@ jobs:
   # in minutes. `e2e` runs the same scenarios again on the whole site before it deploys.
   early:
     name: The page, early
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -238,8 +251,8 @@ jobs:
       - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: *remembered
-          key: site-memo-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}
-          restore-keys: site-memo-
+          key: *memory
+          restore-keys: *memories
       - name: Build satex and the playground's server
         run: cargo build --locked --profile ci --features tools -p satex-analyzer -p satex-docs --bin satex --bin satex-doc --bin satex-playground
       - *database
@@ -392,7 +405,7 @@ jobs:
           node doc/site/chaos.mjs http://localhost:8001/
 
   publish:
-    needs: [generate, early-e2e, e2e]
+    needs: [generate, e2e] # `early-e2e` runs the same on the page before: its red tells sooner, and stops nothing
     concurrency:
       group: pages
       cancel-in-progress: false
