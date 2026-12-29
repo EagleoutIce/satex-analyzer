@@ -75,6 +75,7 @@ class Runner:
         self.satex, self.out, self.room = Path(satex).resolve(), out, room
         self.engines = {}  # path: the engine it loads in
         self.formats = {}  # path: the format it is for, where that is not LaTeX
+        self.via = {}  # release and path: the preamble a file is loaded by, where it is not loaded as its name says
         self.setup = {}  # path: settings its runs have
         self.spent = collections.Counter()  # thread: seconds of computing
         self.cache = cache or out / "cache"
@@ -140,6 +141,8 @@ class Runner:
     def start(self, tree, path):
         """The file a run of `path` begins with: itself, else a document that reads it."""
         form, text = opening(path)
+        if via := self.via.get((tree.year, path)):
+            form, text = latex_reads(via)
         if text is None:
             return tree.dist / path
         return self.written(tree, path.replace("/", "~"), form, text)

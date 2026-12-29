@@ -9,6 +9,7 @@ import hashlib
 import re
 from pathlib import Path
 
+from .loaders import headed
 from .one_run import EXPLAINED, raised
 from .schema import public
 from .tree import extension
@@ -215,7 +216,7 @@ def inside_run(runner, tree, path, own, record, root, limit, settings=None, skip
     commands = [p for p in commands if p.name not in skip]
     documented = record.get("docs", {})
     commands.sort(key=lambda p: (documented.get(p.name[1:], ("",))[0] != "user", p.name))
-    preamble = preamble_of(path)
+    preamble = headed(record["via"]) if record.get("via") else preamble_of(path)
     if preamble is None or record["form"] != "latex2e":
         environments, commands = [], []
     engine = record["engine"]

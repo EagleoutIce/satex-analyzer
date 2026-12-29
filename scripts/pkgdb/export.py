@@ -225,6 +225,14 @@ def export(got, releases, index, shards, lists_):
         }
         as_rows = lambda found: sorted(rows[n] for n in found)
         lists_ |= listed(pages, names.clash, rows) | {"options": remodeled}
+        # the packages by what they launch, for filters
+        ran = {name: page["programs"] for name, page in pages.items() if page.get("programs")}
+        lists_["programs"] = {
+            "runs": as_rows(ran),
+            "allowed": as_rows(n for n, of in ran.items() if of["allowed"]),
+            "beyond": as_rows(n for n, of in ran.items() if of["allowed"] is False),
+            "asks": as_rows(n for n, of in ran.items() if of["asks"]),
+        }
         lists_["bad"] = {y: as_rows(of) for y, of in bad.items()}
         lists_["common"] = {
             k: {y: as_rows(names_) for y, names_ in of.items() if names_} if isinstance(of, dict) else as_rows(of)

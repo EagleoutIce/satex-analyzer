@@ -3,13 +3,15 @@
 import json
 from pathlib import Path
 
+from .loaders import demand, met, preamble_of
 from .running import RAISED, left, meaning
 from .schema import KERNEL, Answer, public
-from .tree import opening
+from .tree import extension, opening
 
 BRIEF = 30  # seconds of computing for the question what a few names mean
 
 
+PROMPTED = "! LaTeX Error: File "
 AT_ONCE, FIRST, LAST = (
     32,
     12,
@@ -19,11 +21,18 @@ AT_ONCE, FIRST, LAST = (
 
 def raised(got):
     """The errors of a run, as `[message, file, line]`."""
-    return [
-        [r["key"][:300], r["file"], r.get("line") or 0]
-        for r in got["occurrences"]
-        if r["kind"] == "message" and r.get("detail") in RAISED
-    ]
+    out = []
+    for r in got["occurrences"]:
+        if r["kind"] != "message":
+            continue
+        message = r["key"]
+        if r.get("detail") not in RAISED:
+            # LaTeX asks for a file that is not there in a prompt, not with `\errmessage`
+            if not message.lstrip().startswith(PROMPTED):
+                continue
+            message = message.strip().removeprefix("! ").split("\n")[0]
+        out.append([message[:300], r["file"], r.get("line") or 0])
+    return out
 
 
 LUA = ("lua-output", "lua-function")  # what satex says where it cannot tell what Lua gives
@@ -333,11 +342,22 @@ def load_run(runner, tree, package, path, own, limit):
     if tree.year == runner.newest:
         queries += [{"type": q} for q in ("catcodes", "keys", "tagging")]
     got, engine, settings, said = tried(runner, tree, full, form, queries, limit)
+    via = runner.via.get((tree.year, path)) or (extended := extension(path)) and extended[0]
+    asked = None
+    # a file that refuses on purpose is loaded once more with what it asks for, where satex names that
+    if not isinstance(got, str) and (wish := demand(raised(got))) and not via and path.endswith((".sty", ".cls")):
+        if text := met(runner, tree, path, wish, limit):
+            full = runner.written(tree, path.replace("/", "~") + "~met", form, text)
+            again = tried(runner, tree, full, form, queries, limit)
+            if not isinstance(again[0], str) and not raised(again[0]):
+                (got, engine, settings, said), via, asked = again, preamble_of(text), wish
     names, kernel = runner.kernel(tree, engine, form)
     if isinstance(got, str):
         return {"kernel": kernel, "failed": got[:300]}
     record = {"kernel": kernel, "form": form, "engine": engine, "said": said, "shell": bool(settings)}
-    record |= reduced(got, own, names, tree.dist)
+    record |= reduced(got, own, names, tree.dist) | {"met": True}
+    record |= {"via": via} if via else {}
+    record |= {"demanded": asked} if asked else {}
     set_up(runner, tree, path, record)
     if package != KERNEL:
         confirm(runner, tree, path, own, record, made_last(got))
@@ -351,6 +371,9 @@ def load_run(runner, tree, package, path, own, limit):
 def set_up(runner, tree, path, record):
     """Gives the further runs of a file the engine and the settings of its kept load."""
     full = str(runner.start(tree, path))
+    if via := record.get("via"):
+        runner.via[tree.year, path] = via
+        full = str(runner.start(tree, path))
     runner.engines[full] = record["engine"]
     if record["shell"]:
         runner.setup[full] = SHELL

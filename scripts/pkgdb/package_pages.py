@@ -6,8 +6,10 @@ import json
 import re
 from pathlib import Path
 
+from .loaders import demand
 from .models import history
 from .one_run import CHECKED
+from .programs import merged
 from .schema import KERNEL, LATEX_OF, Answer, Depth, day, loading, public, takes, usage_of, usage_shape, version_of
 from .tree import STYLE, main_file, own_files
 
@@ -87,7 +89,8 @@ class PackageRuns:
     def __init__(self, package, runs, years):
         self.package, self.years, self.newest, self.runs = package, years, years[-1], runs
         found = {f: r for (f, y, s), r in runs.items() if y == self.newest and s == "load" and "failed" not in r}
-        self.main = main_file(package, sorted(found))
+        users = collections.Counter(f for g, r in found.items() for f in set(r["files"]) & found.keys() - {g})
+        self.main = main_file(package, sorted(found), users)
         # the main file comes first: what two files say of one name is taken from it
         self.loaded = {f: found[f] for f in sorted(found, key=lambda f: (f != self.main, f))}
 
@@ -440,6 +443,10 @@ def package_page(package, records, years, kernels, revisions={}):
         page["run"] = run
         if (findings := lint_of(runs)) is not None:
             page |= {"lint": findings[:100], "lintAll": len(findings)}
+    # how each file is loaded that is not loaded by its name, and what a file says it needs
+    page["programs"] = merged(r for (_, y, s), r in records.items() if y == runs.newest and s == "shell")
+    page["via"] = {Path(f).name: r["via"] for f, r in runs.loaded.items() if r.get("via")}
+    page["demands"] = first.get("demanded") or (demand(first["errors"]) if not unsettled(first) else "") or None
     if first["engine"] != "pdftex":
         page["runsin"] = [LATEX_OF[engine] for engine in loading(first)]
         page["only"] = page["runsin"][0] if len(page["runsin"]) == 1 else None

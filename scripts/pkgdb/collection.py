@@ -13,7 +13,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import inside, models
+from . import inside, loaders, models, programs
 from .begin import runs_of
 from .jobs import keep_left, letter_of, letters
 from .machine import Cut, keep, processor, read_kept
@@ -34,7 +34,7 @@ from .progress import Progress
 from .records import finished, settled
 from .schema import FORMAT, KERNEL, NOT_RUN, Depth
 from .tlpdb import package_list, read, releases_in
-from .tree import digest, main_file, own_tex, starts, sums
+from .tree import STYLE, digest, main_file, own_tex, starts, sums
 from .work import work_off
 
 
@@ -66,7 +66,7 @@ def tasks(years, lists, users, newest, before={}, first=(), shown=()):
     file the newest release goes first.
     The lints come after all loads, and before them what stands only inside environments and arguments. An old release has the feature models of the one `before` it, `{year: its
     list}`, where that has the same files."""
-    found, inner, lints = [], [], []
+    found, inner, lints, shells = [], [], [], []
     place = {name: at for at, name in enumerate(first)}
     for year in years:
         for name, package in lists[year].items():
@@ -81,7 +81,8 @@ def tasks(years, lists, users, newest, before={}, first=(), shown=()):
                 if year == newest:
                     inner.append((at, Task(year, name, path, "inside", own, revision)))
                     lints.append((at, Task(year, name, path, "lint", own, revision)))
-    return [task for of in (found, inner, lints) for _, task in sorted(of, key=lambda x: x[0])]
+                    shells.append((at, Task(year, name, path, "shell", own, revision)))
+    return [task for of in (found, inner, lints, shells) for _, task in sorted(of, key=lambda x: x[0])]
 
 
 def needed_by(pages, packages):
@@ -131,6 +132,7 @@ class Collection:
         self.out, self.runner, self.trees, self.limit, self.redo = out, runner, trees, limit, redo
         self.made, self.kept = set(), set()
         self.known, self.lock = {}, threading.Lock()
+        self.hosted = {}  # file name: the preamble that loads it, as [`loaders.hosted`] says
         self.loads = {}  # release and file: set when the load has ended, which the lint goes by
 
     @functools.lru_cache(maxsize=None)
@@ -159,6 +161,14 @@ class Collection:
             return True
         if task.stage != "load" or "defs" not in old:
             return False
+        if (via := self.hosted.get(Path(task.path).name)) and old.get("via") != via:
+            return True
+        # one that refuses and was never offered what it asks for
+        refused = Path(task.path).suffix in STYLE and loaders.demand(old.get("errors"))
+        # or whose missing file was not yet read as the error it is
+        gone = not old.get("errors") and any(load[4] == "not-found" and load[6] for load in old.get("loads", ()))
+        if not old.get("met") and (refused or gone):
+            return True
         unconfirmed = task.package != KERNEL and old.get("checked") != CHECKED
         if unconfirmed or task.modeled and models.due(task.path, old, old.get("limit", 0) < limit):
             return True
@@ -190,6 +200,8 @@ class Collection:
             set_up(runner, tree, task.path, loaded)
             if task.stage == "inside":
                 return self.inside(task, loaded, limit)
+            if task.stage == "shell":
+                return programs.launched(runner, tree, task.path, loaded["engine"], limit)
             return lint_run(runner, tree, task.path, task.own, limit)
         if usable and not cut_off(old):
             record = old
@@ -354,6 +366,12 @@ def collect(args):
         users = needed_by(last["pages"], lists[max(trees)])
         todo = tasks(trees, lists, users, newest, before, args.first, last["pages"])
         collection = Collection(out, runner, trees, args.timeout, args.redo)
+        if last["pages"]:
+            runner.ready(trees, newest, args.jobs)
+            collection.hosted = loaders.hosted(runner, trees[max(trees)], last["pages"])
+            for task in todo:
+                if via := collection.hosted.get(Path(task.path).name):
+                    runner.via[task.year, task.path] = via
         with Progress(out, runner, todo).kept_up():
             runner.ready(trees, newest, args.jobs)
             collection.run(todo, args.jobs, args.limit)

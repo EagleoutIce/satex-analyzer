@@ -2,6 +2,7 @@
 
 import argparse
 import contextlib
+import dataclasses
 import datetime
 import gzip
 import io
@@ -22,6 +23,7 @@ from unittest import mock
 
 import texdb
 import tlpdb_site
+import verdicts
 from pkgdb import (
     begin,
     collection,
@@ -30,6 +32,7 @@ from pkgdb import (
     inside,
     jobs,
     letters,
+    loaders,
     machine,
     models,
     news,
@@ -37,6 +40,7 @@ from pkgdb import (
     outside,
     pack,
     package_pages,
+    programs,
     remote,
     running,
     schema,
@@ -1865,7 +1869,7 @@ class Reading(unittest.TestCase):
                 (2019, "a", "load"),
                 (2020, "more", "load"),
                 (2019, "more", "load"),
-                *((2020, name, stage) for stage in ("inside", "lint") for name in ("b", "a", "more")),
+                *((2020, name, stage) for stage in ("inside", "lint", "shell") for name in ("b", "a", "more")),
             ],
         )
         for first, begins in ((("a",), "a"), (("more.sty", "a"), "more")):
@@ -1989,6 +1993,69 @@ class Reading(unittest.TestCase):
             while (left := alive()) and time.monotonic() - began < 5:
                 time.sleep(0.05)
             self.assertEqual(left, [])
+
+
+class Verdicts(unittest.TestCase):
+    def test_a_probe_tells_which_command_reads_a_name_with_a_hole(self):
+        pages = {
+            "host": {"cmds": [{"n": "\\use", "args": "som"}, {"n": "\\two", "args": "mm"}]},
+            "host-ext": {"own": {"host-lib-a.b.sty": {"engines": {"pdflatex": "error: x"}}}},
+        }
+        self.assertEqual(loaders.candidates(pages), {"host": {("host-ext", "host-lib-a.b.sty")}})
+        said = {"dependencies": [{"status": "not-found", "name": "host-lib-zzqaqzz"}]}
+        runner = mock.Mock(written=lambda *_: "x.tex", ask=lambda *_, **__: (said, "", 0))
+        self.assertEqual(
+            loaders.hosted(runner, None, pages), {"host-lib-a.b.sty": "\\usepackage{host}\n\\use{a.b}"}
+        )
+
+    def test_a_refusal_is_told_from_a_break(self):
+        self.assertTrue(loaders.demand([["Class x Error: no degree given"]]))
+        self.assertTrue(loaders.demand([["LaTeX Error: This file needs \\DocumentMetadata."]]))
+        self.assertFalse(loaders.demand([["Undefined control sequence \\y"]]))
+        text = loaders.met(None, None, "a.cls", "This file needs \\DocumentMetadata.", 1)
+        self.assertEqual(loaders.preamble_of(text), "\\DocumentMetadata{}\n\\documentclass{a}")
+
+    def test_the_main_file_is_the_one_the_others_load_then_the_most_like_name(self):
+        files = ["a/p-lib-x-debug.sty", "a/p-lib-x.sty", "a/p-lib-utils.sty"]
+        self.assertEqual(tree.main_file("p-ext", files[:2]), files[1])
+        self.assertEqual(tree.main_file("p-ext", files, {files[2]: 2}), files[2])
+
+    def test_records_of_the_recipe_before_stay_valid(self):
+        """Only a load that refused, or missed a file unnoticed, or has another preamble now is made again."""
+        with tempfile.TemporaryDirectory() as tmp:
+            c = collection.Collection(Path(tmp), mock.Mock(), {}, 9, collection.Part.ALL)
+            c.digest = lambda *_: "k"
+            task = collection.Task(2026, "a", "tex/latex/a/a.sty", "load", frozenset(), modeled=False)
+            kept = {"key": "k", "limit": 9, "defs": {}, "depth": 2, "checked": one_run.CHECKED, "errors": [], "said": {}}
+            self.assertFalse(c.missing(task, kept, 9))
+            for stage, record in ("lint", {}), ("inside", {"recipe": inside.RECIPE}):
+                self.assertFalse(c.missing(dataclasses.replace(task, stage=stage), {"key": "k"} | record, 9))
+            refused = kept | {"errors": [["Class a Error: no", "a.sty", 1]]}
+            gone = kept | {"loads": [["package", "b", "a", "", "not-found", 0, 1]]}
+            for of in refused, gone:
+                self.assertTrue(c.missing(task, of, 9))
+                self.assertFalse(c.missing(task, of | {"met": True}, 9))
+            c.hosted = {"a.sty": "\\usepackage{h}"}
+            self.assertTrue(c.missing(task, kept, 9))
+            self.assertFalse(c.missing(task, kept | {"via": "\\usepackage{h}"}, 9))
+
+    def test_the_programs_a_load_launches_are_told_for_each_shell(self):
+        said = {"full": ["'ink' -V", "rm x"], "restricted": ["ink -V"], "none": []}
+        line = lambda of: {"occurrences": [{"kind": "shell-escape", "key": k} for k in said[of]]}
+        ask = lambda *_, more, **__: (line(more["shell_escape"]), "", 0)
+        runner = mock.Mock(start=lambda *_: "x", setup={}, ask=ask)
+        with mock.patch.object(programs, "allowed_by", lambda *_: frozenset({"ink"})):
+            got = programs.launched(runner, None, "a.sty", "pdftex", 1)["programs"]
+        self.assertEqual(got, {"run": ["ink", "rm"], "restricted": ["ink"], "asks": True, "allowed": False})
+        self.assertEqual(programs.merged([{"programs": got}, {"programs": {"run": []}}])["run"], ["ink", "rm"])
+        self.assertIsNone(programs.merged([{"programs": {"run": []}}]))
+
+    def test_a_sample_of_verdicts_is_compared_with_an_engine(self):
+        page = lambda said: {"main": "a.sty", "own": {"a.sty": {"engines": {"pdflatex": said}}}}
+        found = list(verdicts.verdicts({"a": page("ok"), "b": page("error: x"), "c": page("open: y")}))
+        self.assertEqual([v[3] for v in found], [True, False])
+        compared, differences = verdicts.compare(verdicts.sample(found, 9, 1), 60, lambda *_: (True, ""))
+        self.assertEqual((compared, [v[0] for v, _ in differences]), (2, ["b"]))
 
 
 if __name__ == "__main__":

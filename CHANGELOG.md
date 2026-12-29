@@ -15,6 +15,8 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `feat` **Package lists.** `satex query package-list -f texlive.tlpdb` lists the packages of a TeX distribution with their files.
 - `fix` **Page loops.** A loop that waits for the page builder, as in `multicols`, is no longer reported as endless.
 - `fix` **Outline.** Chapters and parts keep their number and title in every class, and notes a class writes into the `.toc` file are no headings.
+- `feat` **Launched programs.** The package database says which programs a package runs and whether TeX Live allows them all.
+- `fix` **Loading libraries.** The package database loads a library through the package that reads it and says what a refusing package asks for.
 - `fix` **Missing packages.** `query dependencies` also lists a package or file that was not found, and names the package behind a load that waits for `\begin{document}`.
 - `fix` **Options that work together.** `query feature-model` no longer says that two options exclude each other when one of them only acts while the package loads.
 - `fix` **Real options only.** `query feature-model` tries the options of a package, and a key that only a command such as `\setlist` takes is listed as a key.

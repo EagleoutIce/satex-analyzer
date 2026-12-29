@@ -1,5 +1,6 @@
 """An installed TeX tree and the files of a package in it."""
 
+import difflib
 import functools
 import hashlib
 import re
@@ -70,8 +71,9 @@ FORMAT_OF = {
 }
 READ = {"latex", "latex209", "plain", "amstex", GENERIC}  # those whose files satex reads
 
-# How the users of a file that extends a package load it, by its place and name. Nothing in the file says so: this
-# stands in for a question to satex, which package reads the files of a name with a hole.
+# How the users of a file that extends a package load it, by its place and name. [`loaders.hosted`] asks satex which
+# command reads which files. These rows stay for what that does not find: babel and biblatex take the name in an
+# option, not an argument, and the TikZ and pgfplots libraries are looked for in ways satex records only in part.
 EXTENDS = (
     (r".*/tikzlibrarypgfplots\.([\w.+-]+)\.code\.tex", r"\\usepackage{pgfplots}\n\\usepgfplotslibrary{\1}"),
     (r".*/tikzlibrary([\w.+-]+)\.code\.tex", r"\\usepackage{tikz}\n\\usetikzlibrary{\1}"),
@@ -139,7 +141,10 @@ def places(root, tree, runner):
     )
 
 
-def main_file(package, files):
-    """The file a package is known by: the one of its name, else a class, else the first by name."""
+def main_file(package, files, users={}):
+    """The file a package is known by: the one of its name, else a class, else the one most of its other files load
+    (`users`, `{file: how many}`), else the one with the most like name."""
     stem = lambda f: Path(f).stem.lower()
-    return min(files, key=lambda f: (stem(f) != package.lower(), not f.endswith(".cls"), f)) if files else None
+    like = lambda f: difflib.SequenceMatcher(None, package.lower(), stem(f)).ratio()
+    key = lambda f: (stem(f) != package.lower(), not f.endswith(".cls"), -users.get(f, 0), -like(f), f)
+    return min(files, key=key) if files else None
