@@ -867,7 +867,8 @@ function lookup(data: Store): (q: string) => Promise<Lookup> {
   return async (q) => {
     ready ??= Promise.all([data.get<Index>('index.json'), data.get<string[]>('files.json').catch(() => []), data.get<string[]>('short.json').catch(() => [])])
       .then(([i, files, short]) => decode(i!, files ?? [], short ?? [])).catch((e) => { ready = null; throw e; });
-    const d = await ready, word = /^[\\]?[\w@*:-]+$/.test(q) ? q.replace(/^\\/, '') : '';
+    // a name's file goes by its letters, without `\`, `env:`, `fn:` or `key:`
+    const d = await ready, typed = plainName(nameOf(q) ?? q), word = /^[\w@*:/-]+$/.test(typed) ? typed : '';
     if (word) await names.read([word, `\\${word}`], true);
     const commands = groups(named(d, q, names.values)).slice(0, 8)
       .map((g) => ({ name: g.name, by: [...new Set(g.by.map((p) => p.name))] }));

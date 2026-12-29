@@ -2370,6 +2370,7 @@ interface Stream {
 
   const searchUrl = document.querySelector<HTMLMetaElement>('meta[name="satex-docs"]')?.content;
   if (searchUrl) {
+    type Lookup = Awaited<ReturnType<ReturnType<typeof window.satexTexlive.find_>>>;
     type Section = [at: string, page: string, heading: string, text: string];
     const MOST = 30, AROUND = 70, TRY = ['\\label', 'catcode', 'unknown values', 'unused macro', 'VS Code', 'satex.yaml', 'why is this undecided'];
     const docsRoot = searchUrl.replace(/[^/]*$/, '');
@@ -2405,7 +2406,10 @@ interface Stream {
     try { light(JSON.parse(sessionStorage.getItem(FOUND) ?? '[]')); sessionStorage.removeItem(FOUND); } catch { }
     addEventListener('pointerdown', () => light([]));
     addEventListener('keydown', (e) => { if (e.key === 'Escape') light([]); });
+    // whether the reader chose a hit by hand: what arrives later must not move the choice then
+    let chosen = false;
     const search = async () => {
+      chosen = false;
       const turn = ++asked, words = input.value.toLowerCase().split(/\s+/).filter(Boolean);
       input.removeAttribute('aria-activedescendant');
       if (!words.length) {
@@ -2413,7 +2417,9 @@ interface Stream {
         return;
       }
       let all: Section[];
-      try { all = await load(); } catch { if (turn === asked) hits.innerHTML = '<p>The search index could not be loaded.</p>'; return; }
+      // without the docs' index the database still answers
+      let lost = '';
+      try { all = await load(); } catch { all = []; lost = '<p>The search index could not be loaded.</p>'; }
       if (turn !== asked) return;
       const found: [number, Section][] = [];
       for (const s of all) {
@@ -2441,24 +2447,32 @@ interface Stream {
           return option(docsRoot + at, marked(heading || page, mark), heading ? page : '', marked(cut, mark));
         })) + (l.length > most ? `<p>${l.length - most} more. Add a word to narrow the search.</p>` : '');
       };
-      const show = (data: string | null) => {
+      // the database's name without its kind, and how well it is what was typed: 0 as typed, 1 in other case, 2 neither
+      const bare = (name: string) => name.replace(/^(?:\\|env:|fn:|key:\/?)/, ''), want = bare(q.replace(/^\\begin\{([^}]*)\}?$/, '$1'));
+      const fit = (name: string) => bare(name) === want ? 0 : bare(name).toLowerCase() === want.toLowerCase() ? 1 : 2;
+      const show = (got: Lookup | null, failed = false) => {
+        const at = hits.querySelector('a[aria-selected="true"]')?.getAttribute('href');
         n = 0;
-        const docs = sections('Docs', false, dbPage ? 8 : MOST) + sections('Lint rules', true, dbPage ? 5 : MOST);
-        // a command is looked for in the database first
-        hits.innerHTML = (q.startsWith('\\') ? (data ?? '') + docs : docs + (data ?? '')) || (data === null && dbPage ? '<p>Searching…</p>' : '<p>Nothing found.</p>');
-        choose(hits.querySelector('a'));
+        const docs = sections('Docs', false, dbPage ? 5 : MOST) + sections('Lint rules', true, dbPage ? 3 : MOST);
+        const to = (hash: string) => `${dbPage!.href.split('#')[0]}#${hash}`;
+        const commands = got?.commands.toSorted((a, b) => fit(a.name) - fit(b.name)) ?? [], packages = got?.packages.toSorted((a, b) => fit(a.name) - fit(b.name)) ?? [];
+        const names = (title: string, kind: RegExp) => group(title, commands.filter((c) => kind.test(c.name)).map((c) => option(to(`q=${encodeURIComponent(c.name)}`),
+          `<code>${marked(c.name.startsWith('\\') ? c.name : c.name.startsWith('env:') ? `\\begin{${bare(c.name)}}` : bare(c.name), mark)}</code>`, '',
+          esc(`in ${c.by.slice(0, 4).join(', ')}${c.by.length > 4 ? ` and ${c.by.length - 4} more` : ''}`))));
+        const data = names('Commands', /^\\/) + names('Environments', /^env:/) + names('Keys and functions', /^(?:key|fn):/) +
+          group('Packages', packages.map((p) => option(to(`p=${encodeURIComponent(p.name)}`), marked(p.name, mark), '', marked(p.short, mark))));
+        // a command, or a name the database has as typed, is what was asked for
+        const first = q.startsWith('\\') || [...commands, ...packages].some((x) => fit(x.name) < 2);
+        const wait = !dbPage || got ? '' : `<p role="status">${failed ? 'The database could not be loaded.' : 'Looking in the database…'}</p>`;
+        hits.innerHTML = (first ? data + docs : docs + data) + lost + wait || '<p>Nothing found.</p>';
+        choose((chosen ? [...hits.querySelectorAll('a')].find((a) => a.getAttribute('href') === at) : null) ?? hits.querySelector('a'));
       };
       show(null);
       if (!dbPage) return;
-      let got: Awaited<ReturnType<ReturnType<typeof window.satexTexlive.find_>>>;
-      try { got = await (await database())(q); } catch { if (turn === asked) show('<p>The database could not be loaded.</p>'); return; }
-      if (turn !== asked) return;
-      const at = (hash: string) => `${dbPage.href.split('#')[0]}#${hash}`;
-      // numbered after the docs, whose numbers the last `show` gave
-      n = 100;
-      show(group('Commands', got.commands.map((c) => option(at(`q=${encodeURIComponent(c.name)}`), `<code>${marked(c.name, mark)}</code>`, '',
-        esc(`in ${c.by.slice(0, 4).join(', ')}${c.by.length > 4 ? ` and ${c.by.length - 4} more` : ''}`)))) +
-        group('Packages', got.packages.map((p) => option(at(`p=${encodeURIComponent(p.name)}`), marked(p.name, mark), '', marked(p.short, mark)))));
+      try {
+        const got = await (await database())(q);
+        if (turn === asked) show(got);
+      } catch { if (turn === asked) show(null, true); }
     };
     const dbPage = document.querySelector<HTMLAnchorElement>('#site-nav a[href$="db/index.html"]');
     let lookup: Promise<ReturnType<typeof window.satexTexlive.find_>> | null = null;
@@ -2473,14 +2487,14 @@ interface Stream {
       })));
       return window.satexTexlive.find_(new URL(data, now).href);
     })().catch((e) => { lookup = null; throw e; });
-    const open = () => { if (box.open) return; box.showModal(); input.select(); search(); load().catch(() => {}); };
+    const open = () => { if (box.open) return; box.showModal(); input.value ||= document.querySelector<HTMLInputElement>('#tl-search')?.value ?? ''; input.select(); search(); load().catch(() => {}); };
     input.addEventListener('input', search);
     box.addEventListener('keydown', (e) => {
       const at = hits.querySelector<HTMLAnchorElement>('a[aria-selected="true"]');
       if (e.key === 'Enter' && e.target === input && !e.isComposing) { e.preventDefault(); at?.click(); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         if (e.target === input && (e.key === 'ArrowUp' ? input.selectionStart! > 0 : input.selectionEnd! < input.value.length)) return;
-        e.preventDefault(); const as = [...hits.querySelectorAll('a')], i = at ? as.indexOf(at) : -1; choose(as[(i + (e.key === 'ArrowDown' ? 1 : as.length - 1)) % as.length]); }
+        e.preventDefault(); chosen = true; const as = [...hits.querySelectorAll('a')], i = at ? as.indexOf(at) : -1; choose(as[(i + (e.key === 'ArrowDown' ? 1 : as.length - 1)) % as.length]); }
     });
     hits.addEventListener('click', (e) => {
       const to = (e.target as Element).closest('a'), example = (e.target as Element).closest('.docs-try button');
