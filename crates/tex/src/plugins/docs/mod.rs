@@ -4,6 +4,7 @@
 //! the analysis thread: a missing or broken file yields nothing, and a lookup never waits. A
 //! package's entries are mined once per process.
 
+pub mod examples;
 pub mod kept;
 mod l3doc;
 mod labels;
@@ -11,6 +12,7 @@ mod ltxdoc;
 pub mod markup;
 pub mod mined;
 pub mod texdoc;
+mod verbatim;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -42,6 +44,9 @@ pub struct Entry {
     pub link: Option<(String, String)>,
     /// Where it is documented.
     pub at: Option<Place>,
+    /// Where the manual shows it in use, best first.
+    #[serde(default)]
+    pub examples: Vec<examples::Example>,
 }
 
 /// A place in a documented source: its file, 1-based line and the heading it stands under.
@@ -72,6 +77,13 @@ pub const PLUGINS: &[&dyn DocPlugin] =
     &[&ltxdoc::Ltxdoc, &l3doc::L3doc, &labels::Labels, &texdoc::Texdoc, &mined::Mined];
 
 impl Dirs {
+    /// The tree both stand under.
+    fn root(&self) -> Option<PathBuf> {
+        let dir = self.source.as_ref().or(self.doc.as_ref())?;
+        let top = |p: &&Path| p.file_name().is_some_and(|n| n == "source" || n == "doc");
+        dir.ancestors().find(top)?.parent().map(Path::to_path_buf)
+    }
+
     /// The documented sources of the package `file` belongs to: the deepest `⟨root⟩/source/⟨path…⟩`
     /// and `⟨root⟩/doc/⟨path…⟩` for `⟨root⟩/tex/⟨path⟩/f.sty` that exist (TDS). The format folder may
     /// differ: pgf runs from `tex/latex/pgf`, its manual is in `doc/generic/pgf`. Another format's
@@ -138,7 +150,7 @@ fn stem(p: &Path) -> String {
 /// Every entry `plugins` find in `dirs`, by name: a user entry before an
 /// implementation one, then the first found.
 pub fn mine(plugins: &[&dyn DocPlugin], config: &DocsConfig, dirs: &Dirs) -> HashMap<String, Entry> {
-    let mut entries = Vec::new();
+    let (mut entries, mut texts) = (Vec::new(), Vec::new());
     for file in dirs.files(config) {
         let Ok(bytes) = read(&file) else { continue };
         let text = String::from_utf8_lossy(&bytes);
@@ -151,6 +163,9 @@ pub fn mine(plugins: &[&dyn DocPlugin], config: &DocsConfig, dirs: &Dirs) -> Has
                     crate::util::progress::note!("satex: {}", bug.message(&format!("reading {}", file.display())))
                 }
             }
+        }
+        if file.extension().is_none_or(|e| e != mined::EXTENSION) {
+            texts.push((file, text.into_owned()));
         }
     }
     for plugin in plugins {
@@ -185,6 +200,9 @@ pub fn mine(plugins: &[&dyn DocPlugin], config: &DocsConfig, dirs: &Dirs) -> Has
                 out.insert(e.name.clone(), e);
             }
         }
+    }
+    if let Err(bug) = crate::util::guard::caught(|| examples::link(config, dirs.root().as_deref(), &texts, &mut out)) {
+        eprintln!("satex: {}", bug.message("finding the examples"));
     }
     out
 }
@@ -438,6 +456,7 @@ mod tests {
                 usage: None,
                 text: Some("Slow.".into()),
                 audience: Audience::User,
+                examples: Vec::new(),
                 from: file.to_string_lossy().into(),
                 link: None,
                 at: None,

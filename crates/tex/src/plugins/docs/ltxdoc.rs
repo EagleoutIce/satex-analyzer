@@ -23,6 +23,7 @@ impl DocPlugin for Ltxdoc {
             from: from.clone(),
             link: None,
             at: Some(places.at(at)),
+            examples: Vec::new(),
         };
         for env in &config.ltxdoc_environments {
             for (at, opts, list, after) in anchors(&doc, env) {

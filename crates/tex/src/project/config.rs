@@ -1020,6 +1020,11 @@ pub struct DocsConfig {
     pub depth: usize,
     /// How many lines after an `ltxdoc` anchor its usage line may stand.
     pub usage_lines: usize,
+    /// More environments of a manual whose body is an example of use, besides those that what the manual loads
+    /// defines to show their body as it is.
+    pub example_environments: Vec<String>,
+    /// The most lines an example of use may have. A longer one is left out.
+    pub example_lines: usize,
     /// The commands (without their backslash) that announce the documentation of a command or environment, as `\DescribeMacro{\x}` does.
     pub describe: Vec<String>,
     /// The `ltxdoc` environments that document a command's code, `macro` in `\begin{macro}{\x}`.
@@ -1065,6 +1070,8 @@ impl Default for DocsConfig {
             reads: strs(&["\\DocInput", "\\DocInclude", "\\input", "\\include"]),
             depth: 3,
             usage_lines: 12,
+            example_environments: Vec::new(),
+            example_lines: 20,
             describe: strs(&["DescribeMacro", "DescribeEnv", "cmditem"]),
             usage_environments: strs(&["command", "environment", "key", "stylekey"]),
             ltxdoc_environments: strs(&["macro"]),

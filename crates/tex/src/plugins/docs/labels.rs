@@ -40,6 +40,7 @@ impl DocPlugin for Labels {
                     usage: None,
                     text: Some(text),
                     audience: Audience::User,
+                    examples: Vec::new(),
                     from: from.clone(),
                     link: None,
                     at: Some(places.at(at)),

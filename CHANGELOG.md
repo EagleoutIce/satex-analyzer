@@ -14,6 +14,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `feat` **Plain engines.** The package database says for each file for plain TeX in which engines it loads.
 - `feat` **Inner commands.** The package database finds commands that work only inside an environment or a command, such as `\draw`.
 - `feat` **Inner meanings.** The database page shows where a command works or means something else, and the search names the place.
+- `feat` **Manual examples.** Hovers and `query docs` show how a package's manual uses a command.
 - `feat` **Bibliography styles.** SaTeX runs your `.bst` file and writes the list that BibTeX writes.
 - `feat` **Index styles.** The index is sorted and written as makeindex does it, with your `.ist` file and options.
 - `feat` **Early widening.** A number that moves in every pass of a loop gets its full range in the third pass, and the others in that loop stay exact.

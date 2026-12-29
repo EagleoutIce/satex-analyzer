@@ -9,7 +9,7 @@ const FREE: &str = "
     cache.index.packages clock package_clones.definers package_clones.files package_clones.folders package_clones.ignore compile.clock compile.snapshots
     depp.renames depp.rules docs.comment_markers docs.declaration_commands docs.declaration_environments
     docs.declare_environments docs.describe docs.doc_root docs.option_declarers docs.option_tables
-    docs.engine_manuals docs.extensions docs.l3doc_environments docs.labels
+    docs.engine_manuals docs.example_environments docs.extensions docs.l3doc_environments docs.labels
     docs.ltxdoc_environments docs.named_environments docs.reads docs.source_root
     docs.usage_blocks docs.usage_environments expand_in_reports l3build.config l3build.engines
     l3build.files l3build.module l3build.tests latex_alternatives lint_off lints.clones.ignore

@@ -261,6 +261,8 @@ Every key with its default. `load.packages` means `packages:` under `load:`. Lin
 | `docs.describe` | `["DescribeMacro", "DescribeEnv", "cmditem"]` | the commands that announce the documentation of a command or environment, without the backslash |
 | `docs.doc_root` | `"doc"` | the folder of a TDS tree that holds the manuals |
 | `docs.engine_manuals` | `["doc/pdftex/manual", "doc/etex/base", "doc/pla…` | the folders of the TeX installation that document its primitives, searched in this order |
+| `docs.example_environments` | `[]` | more environments of a manual whose body is an example of use, besides those defined to show their body as it is |
+| `docs.example_lines` | `20` | the most lines of an example of use, a longer one is left out |
 | `docs.extensions` | `["dtx", "tex", "satex-docs"]` | the extensions of the files mined |
 | `docs.inline` | `false` | also read the package's own .sty comments for what its commands do. Not supported yet: it changes nothing |
 | `docs.l3doc_environments` | `["function", "variable"]` | the l3doc environments that document a function or variable |

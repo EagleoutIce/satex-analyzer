@@ -113,6 +113,7 @@ fn record(name: &str, row: Row) -> Record {
     r.insert("kind".into(), json!(row.kind));
     r.insert("files".into(), json!(row.files));
     let Some(doc) = row.doc else { return r };
+    let doc_of = doc.clone();
     let text = doc.text.filter(|_| doc.audience == crate::plugins::docs::Audience::User);
     for (key, value) in
         [("text", text.map(|t| json!(t))), ("usage", doc.usage.map(|u| json!(u))), ("link", doc.link.map(|l| json!(l)))]
@@ -120,6 +121,10 @@ fn record(name: &str, row: Row) -> Record {
         if let Some(value) = value {
             r.insert(key.into(), value);
         }
+    }
+    let examples = crate::plugins::docs::mined::examples(&doc_of);
+    if !examples.is_empty() {
+        r.insert("examples".into(), json!(examples));
     }
     r
 }

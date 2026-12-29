@@ -31,6 +31,7 @@ impl DocPlugin for L3doc {
                         from: from.clone(),
                         link: None,
                         at: Some(places.at(at)),
+                        examples: Vec::new(),
                     });
                 }
             }

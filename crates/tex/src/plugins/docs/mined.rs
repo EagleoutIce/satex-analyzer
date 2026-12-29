@@ -7,6 +7,7 @@ use std::path::Path;
 
 use serde_json::{Value as Json, json};
 
+use super::examples::Example;
 use super::{Audience, Entry, Place};
 
 pub struct Mined;
@@ -35,7 +36,17 @@ fn entry(row: &Json) -> Option<Entry> {
         let line = at.get("line").and_then(Json::as_u64).unwrap_or(1) as usize;
         Place { path: text("path").unwrap_or_default(), line, section: text("section") }
     });
+    let own = at.as_ref().map(|p| p.path.as_str());
+    let example = |row: &Json| {
+        let line = row.get("line")?.as_u64()? as usize;
+        let text = row.get("text")?.as_str()?.to_string();
+        let file = row.get("file").and_then(Json::as_str);
+        let path = file.filter(|file| Some(*file) != own).map(str::to_string);
+        Some(Example { path, line, end: line + text.matches('\n').count(), text: Some(text) })
+    };
+    let examples = row.get("examples").and_then(Json::as_array).into_iter().flatten().filter_map(example).collect();
     Some(Entry {
+        examples,
         name: text("name")?,
         usage: text("usage"),
         text: text("text"),
@@ -49,6 +60,7 @@ fn entry(row: &Json) -> Option<Entry> {
 /// `entry` as a row of a `.satex-docs` file.
 pub fn row(entry: &Entry) -> Json {
     json!({
+        "examples": examples(entry),
         "name": entry.name,
         "usage": entry.usage,
         "text": entry.text,
@@ -57,6 +69,14 @@ pub fn row(entry: &Entry) -> Json {
         "link": entry.link.as_ref().map(|(label, url)| [label, url]),
         "at": entry.at.as_ref().map(|p| json!({ "path": p.path, "line": p.line, "section": p.section })),
     })
+}
+
+/// The examples of `entry` with their text, file and first line.
+pub fn examples(entry: &Entry) -> Vec<Json> {
+    let own = entry.at.as_ref().map_or("", |p| p.path.as_str());
+    let row =
+        |e: &Example| Some(json!({ "text": e.text(own)?, "file": e.path.as_deref().unwrap_or(own), "line": e.line }));
+    entry.examples.iter().filter_map(row).collect()
 }
 
 #[cfg(test)]
@@ -74,6 +94,7 @@ mod tests {
             from: "pkg".into(),
             link: Some(("pkg manual".into(), "https://texdoc.org/pkg/pkg".into())),
             at: Some(Place { path: "pkg.dtx".into(), line: 7, section: Some("Usage".into()) }),
+            examples: vec![Example { path: None, line: 9, end: 10, text: Some("\\bar{x}\n\\bar{y}".into()) }],
         };
         let text = Json::Array(vec![row(&entry)]).to_string();
         let mut out = Vec::new();

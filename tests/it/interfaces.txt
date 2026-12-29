@@ -207,6 +207,7 @@ editor plugins::docs
 editor plugins::magic
 editor plugins::packages
 editor plugins::provider
+editor plugins::tool
 editor plugins::typeset
 editor project::archive
 editor project::build_files

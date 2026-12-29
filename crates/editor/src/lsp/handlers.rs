@@ -318,6 +318,9 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
         let from = mined.as_ref().filter(|m| m.text.is_none()).map(|m| format!(" {}", extracted_from_manual(m)));
         markdown.push_str(&format!("{}{}\n\n", code(usage), from.unwrap_or_default()));
     }
+    if let Some(m) = &mined {
+        markdown.push_str(&example_of(m));
+    }
     if let Some(comment) = text(&record, "comment") {
         markdown.push_str(&format!("{} {}\n\n", prose(&comment), extracted("from the source comment")));
     }
@@ -606,6 +609,7 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             }
             _ => {}
         }
+        markdown.push_str(&found.manual.as_ref().map(example_of).unwrap_or_default());
         let package = text("package").or_else(|| text("class"));
         if let Some(owner) =
             found.owner.as_deref().filter(|o| package.is_some_and(|p| p != *o) && record.get("chain").is_none())
@@ -865,6 +869,15 @@ fn extracted_from_manual(m: &crate::plugins::docs::Entry) -> String {
     };
     let place = m.at.as_ref().map(|p| format!(" {}", code(&format!("{}:{}", p.path, p.line)))).unwrap_or_default();
     format!("{}{place}", extracted(&origin))
+}
+
+/// The first of the manual's examples that is short enough for a hover.
+fn example_of(m: &crate::plugins::docs::Entry) -> String {
+    let own = m.at.as_ref().map_or("", |p| p.path.as_str());
+    let short = m.examples.iter().find(|e| e.end.saturating_sub(e.line) < 8);
+    let Some((example, text)) = short.and_then(|e| Some((e, e.text(own)?))) else { return String::new() };
+    let place = code(&format!("{}:{}", example.path.as_deref().unwrap_or(own), example.line));
+    format!("```latex\n{text}\n```\n{} {place}\n\n", extracted("example from the manual"))
 }
 
 fn documented(analysis: &Analysis, record: &Record) -> Option<crate::knowledge::doccomment::DocComment> {
