@@ -1045,6 +1045,19 @@ class Jobs(unittest.TestCase):
             Path("satex").chmod(0o755)
             self.assertEqual(begin.satex_of(Path("satex")), Path(tmp, "satex").resolve())
 
+    def test_a_satex_older_than_its_sources_is_not_taken(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for at, when in (("target/release/satex", 10), ("target/fast/satex", 20), ("src/a.rs", 15)):
+                (root / at).parent.mkdir(parents=True, exist_ok=True)
+                (root / at).write_text("")
+                os.utime(root / at, (when, when))
+            self.assertEqual(begin.built(root), root / "target/fast/satex", "the newest, whatever its profile")
+            os.utime(root / "src/a.rs", (30, 30))
+            self.assertIsNone(begin.built(root))
+            with mock.patch.object(begin, "built", return_value=None), self.assertRaises(SystemExit):
+                begin.satex_of(None)
+
     def night(self, state, day, satex="1", ended=lambda job: (0, 0)):
         """`(what ran, the state after it)`. `ended` gives for a job what it left, None where it died."""
         with tempfile.TemporaryDirectory() as tmp:

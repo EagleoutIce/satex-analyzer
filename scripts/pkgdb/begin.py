@@ -20,14 +20,27 @@ GB = 1 << 30
 
 
 def satex_option(parser):
-    parser.add_argument("--satex", type=Path, help="the program, the one built here or the installed one unless given")
+    parser.add_argument("--satex", type=Path, help="the program, the newest one built here unless given")
+
+
+def built(root=ROOT):
+    """The newest satex built below `root`, None where a source is newer than it."""
+    made = max(root.glob("target/*/satex"), key=lambda at: at.stat().st_mtime, default=None)
+    named = [at for name in ("Cargo.toml", "Cargo.lock", "build.rs") if (at := root / name).is_file()]
+    folders = [folder for top in ("src", "crates") for folder in os.walk(root / top)]
+    code = [Path(folder, name) for folder, _, names in folders for name in names]
+    stands = made and all(at.stat().st_mtime <= made.stat().st_mtime for at in named + code)
+    return made if stands else None
 
 
 def satex_of(named):
-    """The satex `named` by `--satex`, else the one built here, else the installed one."""
-    found = named or next(filter(Path.is_file, (ROOT / "target/release/satex",)), None) or shutil.which("satex")
+    """The satex `named` by `--satex`, else the one built from the sources here. An installed one is never taken
+    unasked: it may be older than what calls it."""
+    found = named or built()
     if not found:
-        sys.exit("There is no satex: build it with `cargo build --release --bin satex`, or name one with --satex.")
+        sys.exit(
+            "There is no satex built from these sources: run `cargo build --release --bin satex`, or name one with --satex."
+        )
     found = Path(found).resolve()  # a bare name would be looked up in PATH
     if not said_by([str(found), "--version", "--format", "json"], 20, {"PATH": "/usr/bin:/bin"}).startswith("{"):
         sys.exit(f"{found} does not say its version, so it is no satex that runs here.")

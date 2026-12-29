@@ -45,6 +45,8 @@ done
 
 echo "pre-push: type-checking the site's scripts..."
 ./scripts/typecheck-site.sh
+# Some of the tests ask satex: the one of these sources, never the installed one.
+[ -n "${TEXDB_SATEX:-}" ] || { cargo build --quiet --locked --profile fast --bin satex && export TEXDB_SATEX="$root/target/fast/satex"; }
 if command -v esbuild >/dev/null; then node doc/site/views.test.mjs; else echo "pre-push: no esbuild, the site's unit tests are left to CI"; fi
 
 echo "pre-push: checking the documentation's links..."

@@ -48,7 +48,8 @@ last_records() {
 kept_tree() { echo "texdb-tree-$1-${IMAGE[$1]:0:12}"; }
 
 # an artifact keeps no mode
-[ ! -f target/release/satex ] || chmod +x target/release/satex
+# built from this commit's sources, as its key says, whatever day the archive gives it
+[ ! -f target/release/satex ] || { chmod +x target/release/satex; touch target/release/satex; }
 
 case "${1:-}" in
 news)
