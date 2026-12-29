@@ -164,18 +164,23 @@ def command(name, entry, documented):
 
 def only_inside(runs, documented, known, files):
     """The commands that stand only inside an environment or a command's argument, by [`inside_run`]'s records: each
-    with `in`, the places where it does."""
+    with `in`, the places where it does, and `again` where the name means something else outside. A command of
+    `known`, `{name: its row}`, that means something else inside gets `also`, those places."""
     found = {}
     for (_, y, stage), r in sorted(runs.runs.items(), key=lambda of: (of[0][0] != runs.main, of[0][0])):
         if y != runs.newest or stage != "inside" or "failed" in r:
             continue
         for name, entry in r.get("defs", {}).items():
             if name in known:
+                if entry.get("again"):
+                    also = known[name].setdefault("also", [])
+                    also += [place for place in entry["in"] if place not in also]
                 continue
             path = r["files"][entry["f"]]
             if path not in files:
                 files.append(path)
-            made = found.setdefault(name, command(name, entry, documented) | {"f": files.index(path), "in": []})
+            made = command(name, entry, documented) | {"f": files.index(path), "in": []}
+            made = found.setdefault(name, made | ({"again": 1} if entry.get("again") else {}))
             made["in"] += [place for place in entry["in"] if place not in made["in"]]
     return found
 
@@ -199,7 +204,7 @@ def commands(runs, documented):
             if path not in files:
                 files.append(path)
             (changed if anew else own)[name] = command(name, entry, documented) | {"f": files.index(path)}
-    own |= only_inside(runs, documented, own.keys() | changed.keys(), files)
+    own |= only_inside(runs, documented, own | changed, files)
     return own, changed, files
 
 
@@ -434,6 +439,10 @@ def package_page(package, records, years, kernels, revisions={}):
         "shell": first["shell"] or None,
         "tls": changes(runs, kernels),
         "issues": [],
+        "untried": sum(
+            len(r.get("untried", ())) for (_, y, stage), r in runs.runs.items() if (y, stage) == (runs.newest, "inside")
+        )
+        or None,
         "unsure": package != KERNEL
         and any(r.get("checked") != CHECKED and any(map(public, r["redefines"])) for r in loaded),
     }

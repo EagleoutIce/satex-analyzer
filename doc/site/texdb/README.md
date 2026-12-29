@@ -97,6 +97,9 @@ there is none. A run that a limit of time ended is never a fact, its package is 
 - `fx`: Names it defines
 - `in` (list): Where the command stands, absent if everywhere: environment names, and `\name` for the argument of a
   command. Only the innermost ones. The site's search has the same by name in `in/`: `{name: {row: places}}`
+- `also` (list): Places where the command means something else. `again`: 1: the name exists elsewhere with another
+  meaning, the row is the one in `in`
+- `untried` (number, of a page): Commands whose argument was not tried as a place
 
 ## What satex says of an engine
 

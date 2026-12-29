@@ -1658,6 +1658,14 @@ NEST = r"""\ProvidesPackage{nest}
 \newenvironment{sheet}[1]{\def\cell{#1}}{}
 \newcommand\sketch[1]{\begingroup\def\draw{d}\def\scratch{.}#1\endgroup}
 \newcommand\twice[1]{#1#1}
+\def\shared{s}
+\def\same{s}
+\def\canvaspaint{%
+  % the colour a canvas takes
+  \def\shared{t}%
+  % set again as it is
+  \def\same{s}}
+\expandafter\def\expandafter\canvas\expandafter{\canvas\canvaspaint}
 """
 
 
@@ -1694,18 +1702,36 @@ class OnlyInside(unittest.TestCase):
             runner = running.Runner(SATEX, out, work.Room(out, load=1e9))
             of = tree.Tree(2026, root)
             names = ["\\canvas", "\\endcanvas", "\\sheet", "\\endsheet", "\\sketch", "\\twice"]
+            names += ["\\shared", "\\same", "\\canvaspaint"]
             defs = {n: {"tag": "macro", "args": ""} for n in names}
             defs["\\sheet"] = {"tag": "environment", "args": "m"}
             defs["\\sketch"] = defs["\\twice"] = {"tag": "macro", "args": "m"}
-            load_ = {"defs": defs, "others": [], "engine": "pdftex", "form": "latex2e", "docs": {}}
+            load_ = {"defs": defs, "others": [], "engine": "pdftex", "form": "latex2e", "docs": {"shared": ["user", "a colour"]}}
             got = inside.inside_run(runner, of, "nest.sty", {"nest.sty"}, load_, dist, 90, {"dirs": [str(dist)]})
         found = {name: entry["in"] for name, entry in got["defs"].items()}
         self.assertEqual(found["\\draw"], ["canvas", "\\sketch"])
+        # another meaning inside is told, the same one set again is not
+        self.assertEqual((found["\\shared"], got["defs"]["\\shared"]["again"]), (["canvas"], 1))
+        self.assertNotIn("\\same", found)
         self.assertEqual((found["\\plot"], found["\\axis"], found["\\cell"]), (["axis"], ["canvas"], ["sheet"]))
         # no manual names it and no environment has it
         self.assertNotIn("\\scratch", found)
         self.assertEqual(got["places"]["\\twice"], "")
         self.assertEqual(got["recipe"], inside.RECIPE)
+
+    def test_commands_that_open_a_place_are_tried_first(self):
+        rows = (("\\far", "\\near"), ("\\near", "\\bgroup"), ("\\no", "\\x"))
+        calls = [{"name": n, "callee": c} for n, c in rows]
+        self.assertEqual(inside.steps_to(calls, ["\\bgroup"]), {"\\bgroup": 0, "\\near": 1, "\\far": 2})
+
+    def test_a_row_that_means_something_else_inside(self):
+        entry = {"tag": "macro", "f": 0, "l": 2, "in": ["canvas"], "again": 1}
+        record = {"files": ["tex/latex/a/a.sty"], "defs": {"\\x": entry, "\\fill": entry}, "docs": {}, "s": 1.0}
+        runs = {("a", 2020, "load"): load({"\\x": "\\x"}), ("a", 2020, "inside"): record | {"untried": ["\\y"]}}
+        page = Runs.export(self, runs)["p/a.json"]
+        cmds = {c["n"]: (c.get("in"), c.get("also"), c.get("again")) for c in page["cmds"]}
+        self.assertEqual(cmds, {"\\x": (None, ["canvas"], None), "\\fill": (["canvas"], None, 1)})
+        self.assertEqual(page["untried"], 1)
 
     def test_the_page_and_the_search_say_where(self):
         def record(*names):
