@@ -1,0 +1,24 @@
+# Features no test of the gate names (scripts/feature-coverage.py). Only ever remove lines.
+lsp satex/style
+lsp textDocument/inlayHint
+query catcodes
+query exports
+query feature-model
+rule comment-eats-space
+rule expected-load
+rule preamble-unknown
+rule recursive-macro
+rule tagging-unsupported-engine
+setting analysis.assume_environment
+setting analysis.assume_forced_page_breaks
+setting analysis.assume_packages_close_groups
+setting analysis.assume_unknown_char_catcode
+setting analysis.assume_variable_kind_shape
+setting conventions.math_symbols
+setting editors
+setting expand_in_reports
+setting keep_freed
+setting platform
+setting trace_end_col
+setting trace_state
+setting trace_steps

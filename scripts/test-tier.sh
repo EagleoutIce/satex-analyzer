@@ -15,8 +15,9 @@
 #            without arguments runs its integration tests in one process)
 #   slow     only tests/slow.txt
 #   reds     each known red alone under RED_SECONDS (300): which turned green
-#   measure  fast and slow with timings: rewrites tests/times.txt and
-#            tests/slow.txt (SLOW_SECONDS or more, default 20)
+#   measure  fast and slow with timings: rewrites tests/times.txt and names the
+#            tests of SLOW_SECONDS (30) or more that tests/slow.txt lacks
+#            (its head says which of them stay in the gate)
 # Every run records what failed in target/scratch/last-failed.txt (one name per
 # line); the next run starts with those tests, and FAIL_FAST=1 (always with
 # changed) runs the rest in cheap-then-dear batches and stops after the first
@@ -242,8 +243,9 @@ if [ "$tier" = measure ]; then
     # seconds here, eight minutes where the model is not built yet.
     sed -nE 's/^test (\S+) \.\.\. \S+ <([0-9.]+)s>$/\2 \1/p' "$out/results" >"$out/new"
     newer "$out/new" tests/times.txt >"$out/merged" && cp "$out/merged" tests/times.txt
-    awk -v s="${SLOW_SECONDS:-20}" '$1 >= s || $2 ~ /^lean::/ {print $2}' tests/times.txt | sort >tests/slow.txt
-    echo "tests/times.txt: $(wc -l <tests/times.txt) tests, tests/slow.txt: $(wc -l <tests/slow.txt)"
+    awk -v s="${SLOW_SECONDS:-30}" '$1 >= s {print $2}' tests/times.txt | sort |
+        comm -23 - <(names tests/slow.txt | sort) | sed 's/^/as slow as tests\/slow.txt takes, in the gate: /'
+    echo "tests/times.txt: $(wc -l <tests/times.txt) tests"
 fi
 [ -n "${KEEP:-}" ] && echo "logs: $out" || rm -rf "$out"
 exit $rc

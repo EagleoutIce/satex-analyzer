@@ -5,8 +5,10 @@ on:
   push:
     branches: [main]
   pull_request:
-  # The full tier (several TeX Live versions, the exhaustive compliance cross product) is too slow for every push, so it
-  # runs at release time or by hand.
+  # The full tier (several TeX Live versions, the exhaustive compliance cross product, tests/slow.txt) is too slow for
+  # every push, so it runs every night (01:23 UTC), at release time and by hand.
+  schedule:
+    - cron: '23 1 * * *'
   release:
     types: [published]
   workflow_dispatch:
@@ -34,6 +36,7 @@ jobs:
       rust: ${{ steps.detect.outputs.rust }}
       links: ${{ steps.detect.outputs.links }}
       citations: ${{ steps.detect.outputs.citations }}
+      compliance: ${{ steps.detect.outputs.compliance }}
       tree: ${{ steps.detect.outputs.tree }}
     steps:
       # A pull request checks out its merge commit, whose first parent is the base. A push is compared
@@ -76,7 +79,9 @@ jobs:
   build-linux:
     name: Build the tests and kernels
     needs: changes
-    if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'pull_request' || github.event_name == 'schedule') &&
+      needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
@@ -110,13 +115,13 @@ jobs:
           # The tests' features (crates/core's dev-dependencies) for the programs too: without them each crate is
           # compiled a second time, which the last lines refuse.
           cargo build --locked --profile ci --workspace --bins --features satex-tex/counts,satex-cli/default --message-format=json > programs.json
-          cargo test --locked --profile ci --workspace --no-run --test it --lib --bins --test library --test apart --message-format=json > tests.json
-          jq -r 'select(.profile.test == true and .executable != null) | "\(if .target.name == "it" then "test" else "lib" end) \(.executable)"' tests.json > bins.txt
+          # The unit tests are built by job `unit`, beside this one: nothing waits for them.
+          cargo test --locked --profile ci --workspace --features satex-tex/counts,satex-cli/default --no-run --test it --message-format=json > tests.json
+          jq -r 'select(.profile.test == true and .executable != null) | "test \(.executable)"' tests.json > bins.txt
           cat bins.txt
           twice=$(cat programs.json tests.json | jq -r 'select(.reason == "compiler-artifact" and .profile.test == false and .fresh == false and (.target.name | startswith("satex"))) | "\(.target.kind[0]) \(.target.name)"' | sort | uniq -d)
           if [ -n "$twice" ]; then echo "::error::compiled twice, the programs' features differ from the tests': $twice"; exit 1; fi
           cp "$(awk '$1 == "test" {print $2}' bins.txt)" target/ci/it-bin
-          mkdir -p target/ci/lib-bins && awk '$1 == "lib" {print $2}' bins.txt | xargs cp -t target/ci/lib-bins
 
       # How long each test took in the last run on main: the shards are dealt by it, all by this one copy.
       - name: Restore the tests' times
@@ -133,7 +138,6 @@ jobs:
             target/ci/satex
             target/ci/satex-doc
             target/ci/it-bin
-            target/ci/lib-bins
             target/ci/times.txt
           key: tests-${{ github.run_id }}-${{ github.run_attempt }}
 
@@ -180,14 +184,14 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/12', '2/12', '3/12', '4/12', '5/12', '6/12', '7/12', '8/12', '9/12', '10/12', '11/12', '12/12', compliance]
+        # 14, the longest about 260 s of tests by tests/times.txt: with the build the run ends within 20 minutes
+        shard: ['1/14', '2/14', '3/14', '4/14', '5/14', '6/14', '7/14', '8/14', '9/14', '10/14', '11/14', '12/14', '13/14', '14/14', compliance]
     env:
       SATEX_REQUIRE_TEX: '1'
       IT_BIN: ${{ github.workspace }}/target/ci/it-bin
-      LIB_BINS: ${{ github.workspace }}/target/ci/lib-bins
     steps:
       - name: Install poppler
-        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends poppler-utils
+        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends poppler-utils python3
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
@@ -198,7 +202,6 @@ jobs:
             target/ci/satex
             target/ci/satex-doc
             target/ci/it-bin
-            target/ci/lib-bins
             target/ci/times.txt
           key: ${{ needs.build-linux.outputs.binaries }}
           fail-on-cache-miss: true
@@ -234,9 +237,9 @@ jobs:
           retention-days: 1
           overwrite: true
 
-      - name: Unit tests
+      - name: Every feature has a test in the gate
         if: matrix.shard == 'compliance'
-        run: bash scripts/ci-test.sh lib
+        run: python3 scripts/feature-coverage.py target/ci/satex
 
       # The wiki, README and schema are generated from doc/src and the code:
       # a change that leaves a generated page behind fails here, never later.
@@ -263,12 +266,37 @@ jobs:
         run: |
           ! grep -E 'has overflowed its stack|\(signal: (4|6|7|8|11),|memory allocation of [0-9]+ bytes failed' "${CI_LOG_DIR:-target}/ci-test-reds.log"
 
+  unit:
+    name: Unit tests
+    needs: changes
+    if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
+    env:
+      SATEX_REQUIRE_TEX: '1'
+    steps:
+      - name: Install a C toolchain
+        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential poppler-utils
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: unit-linux
+          cache-on-failure: true
+      - run: bash scripts/ci-test.sh lib
+
   # Where TeX Live is the release the answers in tests/compliance were stored for: elsewhere there is nothing to
   # compare them with. A new TeX Live is a new image here and `SATEX_COMPLIANCE=record`.
   answers:
     name: The stored answers are the engines' (${{ matrix.part }})
     needs: [changes, build-linux]
-    if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
+    # they ask the engines alone, so only a change of the cases or of the image can turn them: else nightly
+    if: >-
+      needs.changes.outputs.rust == 'true' && (github.event_name == 'schedule' ||
+      ((github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.compliance == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # the parts of one job run past its limit on a runner's cores
@@ -286,7 +314,6 @@ jobs:
             target/ci/satex
             target/ci/satex-doc
             target/ci/it-bin
-            target/ci/lib-bins
             target/ci/times.txt
           key: ${{ needs.build-linux.outputs.binaries }}
           fail-on-cache-miss: true
@@ -356,11 +383,11 @@ jobs:
         run: python3 scripts/bench.py --ab "$RUNNER_TEMP/satex-bin/satex" target/release/satex --max-ratio 1.15 --pairs 3 --on-load warn
 
   # The newest TeX Live, reported but not blocking: the main jobs pin
-  # TL2025-historic, and this shows how far satex is from the current kernel.
+  # TL2025-historic, and this shows how far satex is from the current kernel. Nightly: it ends after the gate would.
   newest-texlive:
     name: Test newest TeX Live (non-blocking)
     needs: [changes, build-linux]
-    if: (github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.rust == 'true'
+    if: github.event_name == 'schedule' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     continue-on-error: true
@@ -376,7 +403,6 @@ jobs:
             target/ci/satex
             target/ci/satex-doc
             target/ci/it-bin
-            target/ci/lib-bins
             target/ci/times.txt
           key: ${{ needs.build-linux.outputs.binaries }}
           fail-on-cache-miss: true
@@ -395,8 +421,9 @@ jobs:
         run: echo "::warning title=Newest TeX Live::tests fail on texlive/texlive:latest, see the Test step's log"
 
   # Every tier runs it. The non-blocking reports at its end take half as long as the tests, so only the release tier has them.
+  # In two halves, as each half's build alone takes most of the 20 minutes there.
   other:
-    name: Test ${{ matrix.os }}
+    name: Test ${{ matrix.os }} (${{ matrix.part }})
     needs: changes
     if: needs.changes.outputs.rust == 'true'
     runs-on: ${{ matrix.os }}
@@ -406,6 +433,10 @@ jobs:
       fail-fast: false
       matrix:
         os: [macos-latest, windows-latest]
+        part: [unit, suite]
+    env:
+      # the nightly, release and hand-started runs take tests/slow.txt too
+      SATEX_ALL_TESTS: ${{ (github.event_name != 'push' && github.event_name != 'pull_request') && '1' || '' }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
@@ -435,7 +466,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
-          shared-key: quick-${{ matrix.os }}
+          shared-key: quick-${{ matrix.os }}-${{ matrix.part }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: true
 
@@ -455,14 +486,19 @@ jobs:
       # Only the modules that need no distribution or only what scheme-basic has, as most others assume a LaTeX kernel and fail
       # on a missing package. `distribution_guard::` reports what is left out. All integration tests are one `it` binary, so the
       # module filters select from it and `--lib` needs its own run.
+      - name: Unit tests
+        if: matrix.part == 'unit'
+        shell: bash
+        env:
+          SATEX_REQUIRE_TEX: '1'
+        run: cargo test --locked --profile ci --no-fail-fast --workspace --lib --bins --test library --test apart
+
       - name: Test
+        if: matrix.part == 'suite'
         shell: bash
         env:
           SATEX_REQUIRE_TEX: '1'
         run: |
-          # Integration tests run even after unit tests fail, so one round shows every failure.
-          failed=0
-          cargo test --locked --profile ci --no-fail-fast --workspace --lib --bins --test library --test apart || failed=1
           bash scripts/ci-test.sh quick \
             distribution_guard:: \
             engine:: \
@@ -477,13 +513,12 @@ jobs:
             primitives:: \
             termination:: \
             tex_compliance:: \
-            trace_range:: || failed=1
-          exit $failed
+            trace_range::
 
       # What the typesetting sets depends on the package versions, and these runners install the latest
       # ones: reported here, blocking on Linux, whose image pins TL2025-historic.
       - name: Typesetting on the latest packages (non-blocking)
-        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        if: matrix.part == 'suite' && github.event_name != 'push' && github.event_name != 'pull_request'
         shell: bash
         continue-on-error: true
         env:
@@ -491,16 +526,17 @@ jobs:
         run: "bash scripts/ci-test.sh quick differential::"
 
       - name: The engines' stored answers
-        if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+        if: matrix.part == 'suite' && github.event_name != 'push' && github.event_name != 'pull_request'
         shell: bash
         run: cargo test --locked --workspace --profile ci --no-fail-fast --test it -- 'compliance_matrix::satex_answers'
 
   passed:
     name: Mark the tree as passed
-    needs: [changes, quick-linux, answers, other, lint]
+    needs: [changes, quick-linux, unit, answers, other, lint]
     if: >-
       always() && needs.changes.outputs.rust == 'true' &&
-      needs.quick-linux.result == 'success' && needs.answers.result == 'success' &&
+      needs.quick-linux.result == 'success' && needs.unit.result == 'success' &&
+      (needs.answers.result == 'success' || needs.answers.result == 'skipped') &&
       needs.other.result == 'success' && needs.lint.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -514,10 +550,12 @@ jobs:
 
   full-linux:
     name: Full ubuntu-latest ${{ matrix.tl }} (${{ matrix.shard }})
-    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'schedule' || github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 150
     container: ${{ matrix.container }}
+    env:
+      SATEX_ALL_TESTS: '1'
     strategy:
       fail-fast: false
       matrix:

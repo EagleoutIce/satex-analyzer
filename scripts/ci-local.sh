@@ -1,24 +1,27 @@
 #!/usr/bin/env bash
 # CI's blocking Linux jobs on this machine, in the image CI runs them in: what passes here passes there.
-#   scripts/ci-local.sh [COMMIT]         tests COMMIT (HEAD): unit tests, generated pages, the site's packages, every shard
+#   scripts/ci-local.sh [COMMIT]         tests COMMIT (HEAD): unit tests, generated pages, the site's packages, every
+#                                        test but tests/slow.txt, and that each feature has one
+#   scripts/ci-local.sh --all [COMMIT]   the slow tests too (CI's nightly and release tier)
 #   scripts/ci-local.sh --passed COMMIT  whether COMMIT passed; .githooks/pre-push asks it
 # Only what is committed is tested. A pass is kept by the content of the files the Rust jobs read
 # (scripts/ci-changes.sh), so a commit that edits only a changelog needs no second run.
 # The container uses the host's network: a bridge needs a module a kernel updated without a restart lacks.
-# Env: THREADS (8) tests at once, CPUS (16), MEMORY (24g).
+# Env: THREADS (14) tests at once, CPUS (16), MEMORY (24g).
 set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 passed=$(realpath "$(git rev-parse --git-common-dir)")/satex-ci-passed
 
-asked=
+asked= all=
 [ "${1-}" != --passed ] || { asked=1; shift; }
+[ "${1-}" != --all ] || { all=1; shift; }
 commit=$(git rev-parse --verify "${1:-HEAD}^{commit}")
-content=$(git ls-tree -r "$commit" | scripts/ci-changes.sh --rust | sha256sum | cut -c1-32)
+# CI's `stable` is the newest one: the one this machine has, or newer
+toolchain=$(rustc --version | cut -d' ' -f2)
+content=$({ echo "$toolchain"; git ls-tree -r "$commit" | scripts/ci-changes.sh --rust; } | sha256sum | cut -c1-32)
 if [ -n "$asked" ]; then [ -e "$passed/$content" ]; exit; fi
 
 image=$(sed -n '/^  quick-linux:/,/^  [a-z]/s/^ *container: *//p' .github/workflows/ci.yml)
-# CI's `stable` is the newest one: the one this machine has, or newer
-toolchain=$(rustc --version | cut -d' ' -f2)
 docker build --quiet --network host --tag satex-ci-local - >/dev/null <<EOF
 FROM $image
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential poppler-utils jq curl ca-certificates python3 && rm -rf /var/lib/apt/lists
@@ -39,7 +42,7 @@ docker run --rm --init --network host --cpus "${CPUS:-16}" --memory "${MEMORY:-2
     --volume "$work/tree:$work/tree" --workdir "$work/tree" --volume "$work/home:/github/home" \
     --volume "$work/cargo:/cargo" --tmpfs /tmp:exec,size=12g \
     --env HOME=/github/home --env CARGO_HOME=/cargo --env CARGO_INCREMENTAL=0 --env RUST_BACKTRACE=1 \
-    --env CI=true --env GITHUB_ACTIONS=true --env SATEX_REQUIRE_TEX=1 --env RUST_TEST_THREADS="${THREADS:-8}" \
+    --env CI=true --env GITHUB_ACTIONS=true --env SATEX_REQUIRE_TEX=1 --env RUST_TEST_THREADS="${THREADS:-14}" --env SATEX_ALL_TESTS="$all" \
     --env OWNER="$(id -u):$(id -g)" satex-ci-local bash -euo pipefail -c '
         # root here as on CI; the files go back to their owner
         trap "chown -R $OWNER . /github/home /cargo" EXIT
@@ -55,6 +58,7 @@ docker run --rm --init --network host --cpus "${CPUS:-16}" --memory "${MEMORY:-2
         failed=0
         scripts/ci-test.sh lib || failed=1
         target/ci/satex-doc --check || failed=1
+        python3 scripts/feature-coverage.py target/ci/satex || failed=1
         python3 doc/site/build.py --satex target/ci/satex --listings-only --work target/site-work --out target/site || failed=1
         scripts/ci-test.sh 1/1 || failed=1
         exit $failed' || status=$?

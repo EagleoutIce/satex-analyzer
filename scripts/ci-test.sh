@@ -5,6 +5,7 @@
 #   scripts/ci-test.sh lib
 #   scripts/ci-test.sh reds     the known-red tests, at most ${REDS_SECONDS:-1200} s
 #   scripts/ci-test.sh quick <filters>   the given modules, without the doc feature
+# Shards and `quick` leave out tests/slow.txt, which the nightly and release tier run with SATEX_ALL_TESTS=1.
 # Tests are dealt longest first onto the least loaded shard by the seconds in tests/times.txt, over which
 # those of the last run on main (target/ci/times.txt, handed over by CI) stand, so the shards end together.
 # A shard writes its own to ${CI_LOG_DIR:-target}/times-shard-K.txt. `compliance` asks the installed
@@ -25,6 +26,7 @@ tl=$(texlive_year)
 skipped=$(texlive_skips "$tl")
 while IFS=$'\t' read -r t why; do [[ -z "$t" ]] || echo "not on TeX Live $tl (tests/texlive.yaml): $t: $why"; done <<<"$skipped"
 skipped=$(cut -f1 <<<"$skipped" | sed '/^$/d')
+slow=$([[ -n "${SATEX_ALL_TESTS-}" ]] || grep -v '^#' tests/slow.txt || true)
 
 profile="${CARGO_PROFILE:-ci}"
 # The integration test binary and the folder of unit test binaries, one a crate: prebuilt ones when
@@ -106,9 +108,20 @@ gated() {
 
 if [[ "${1-}" == quick ]]; then
     shift
-    # An open known red may hang, so it runs only in `reds`.
-    skips=(); while read -r t; do skips+=(--skip "$t"); done < <({ grep -v '^#' tests/known-red.txt; echo "$skipped"; } | sed '/^$/d')
-    gated quick it "$@" "${skips[@]}"
+    # An open known red may hang, so it runs only in `reds`. By exact name, as `--skip` would take a
+    # name for every test it is a part of.
+    # (macOS's bash has no `mapfile`)
+    tests=(); while read -r t; do tests+=("$t"); done < <(LC_ALL=C comm -23 \
+        <(it "$@" --list 2>/dev/null | sed -n 's/: test$//p' | LC_ALL=C sort) \
+        <(printf '%s\n' "$(grep -v '^#' tests/known-red.txt)" "$skipped" "$slow" | LC_ALL=C sort -u))
+    (( ${#tests[@]} )) || { echo "$0: no test matches $*" >&2; exit 1; }
+    # in pieces: Windows ends a command line at 32767 characters
+    pieces() {
+        local i rc=0
+        for ((i = 0; i < ${#tests[@]}; i += 200)); do it --exact "${tests[@]:i:200}" || rc=1; done
+        return "$rc"
+    }
+    gated quick pieces
     exit
 fi
 if [[ "${1-}" == compliance ]]; then
@@ -142,6 +155,7 @@ times=(tests/times.txt)
 [[ ! -f target/ci/times.txt ]] || times+=(target/ci/times.txt)
 # Longest first onto the least loaded shard, by those seconds (an unmeasured test counts
 # 60 s if tests/slow.txt names it, else one); every shard computes the same deal.
+# A test in no list is run.
 mapfile -t tests < <(
     it --list 2>/dev/null | sed -n 's/: test$//p' | LC_ALL=C sort |
         awk '
@@ -150,7 +164,7 @@ mapfile -t tests < <(
             FILENAME == "tests/known-red.txt" || FILENAME == "/dev/fd/3" { red[$0] = 1; next }
             $0 in red { next }
             { print ($0 in t ? t[$0] : ($0 in slow ? 60 : 1)), $0 }
-        ' "${times[@]}" tests/slow.txt tests/known-red.txt /dev/fd/3 - 3<<<"$skipped"$'\n'"$tlreds" |
+        ' "${times[@]}" tests/slow.txt tests/known-red.txt /dev/fd/3 - 3<<<"$skipped"$'\n'"$tlreds"$'\n'"$slow" |
         LC_ALL=C sort -k1,1gr -k2,2 |
         awk -v k="$k" -v n="$n" '
             { b = 1; for (i = 2; i <= n; i++) if (s[i] < s[b]) b = i; s[b] += $1; if (b == k) print $2 }
