@@ -407,9 +407,16 @@ pub fn source(path: &str, src: &Path) -> Option<(String, Vec<u8>)> {
         let out = std::process::Command::new(tool)
             .args(["--loader=ts", "--format=iife", "--log-level=error"])
             .stdin(crate::util::open(&ts).ok()?)
-            .output()
-            .ok()?;
-        return out.status.success().then(|| (name.to_string(), out.stdout));
+            .output();
+        // Never the script of the last build in its place: the page would run old code without a word.
+        let why = match out {
+            Ok(out) if out.status.success() => return Some((name.to_string(), out.stdout)),
+            Ok(out) => String::from_utf8_lossy(&out.stderr).trim().to_string(),
+            Err(e) => format!("esbuild does not run: {e}"),
+        };
+        let why = format!("{} is not built: {why}", ts.display());
+        eprintln!("{why}");
+        return Some((name.to_string(), format!("throw new Error({});\n", serde_json::Value::from(why)).into_bytes()));
     }
     let file: PathBuf = src.join(format!("{stem}.{ext}"));
     (matches!(ext, "css" | "js") && file.is_file())
@@ -419,6 +426,15 @@ pub fn source(path: &str, src: &Path) -> Option<(String, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_script_that_is_not_built_says_so() {
+        let dir = crate::util::TestDir::new("unbuilt");
+        std::fs::write(dir.join("a.ts"), "let = ;").unwrap();
+        let (name, body) = source("a-d8283f8c8028.js", &dir).unwrap();
+        let body = String::from_utf8(body).unwrap();
+        assert!(name.starts_with("a") && body.starts_with("throw new Error(\"") && body.contains("a.ts"), "{body}");
+    }
 
     #[test]
     fn hashed_assets_are_kept_and_pages_asked_again() {
