@@ -203,7 +203,7 @@ impl TypePlugin for Typing {
         let (old, new) = e.lines();
         let line_at = e.start - e.old[..e.start].rfind('\n').map_or(0, |i| i + 1);
         let word = old[..line_at].trim_end_matches(|c: char| c.is_ascii_alphabetic());
-        let slash = word.len().checked_sub(1).filter(|&i| word[i..].starts_with('\\'))?;
+        let slash = word.strip_suffix('\\')?.len();
         let name = |line: &str| -> String { line[slash + 1..].chars().take_while(char::is_ascii_alphabetic).collect() };
         let (was, now) = (name(old), name(new));
         if now.is_empty() || was == now {

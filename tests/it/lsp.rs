@@ -6620,6 +6620,22 @@ fn incremental_edits_that_must_run_again() {
 }
 
 #[test]
+fn letters_typed_after_a_letter_of_several_bytes() {
+    for before in ["ö", "😀", "\\\"o"] {
+        let text = |word: &str| INC.replace("{world}", &format!("{{w{before}{word}}}"));
+        let (mut server, uri, _, dir) = open_unsaved("inc-bytes", &text("rld"));
+        for (version, word) in [(2, "rlds"), (3, "rld")] {
+            server.notify(
+                "textDocument/didChange",
+                json!({ "textDocument": { "uri": uri, "version": version }, "contentChanges": [{ "text": text(word) }] }),
+            );
+            while server.published()["params"]["version"] != version {}
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[test]
 fn incremental_typing_an_undefined_name_waits_for_the_pause() {
     let new = INC.replace("\\nope\n", "\\nopex\n");
     let (mut server, uri, _, dir) = open_unsaved("inc-typing", INC);
