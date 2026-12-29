@@ -32,6 +32,10 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `perf` **LuaLaTeX packages.** A package opened where it is installed uses the same prepared kernel as every other project, and a package loaded in one folder is not run again in another. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `perf` **Trial calls.** With `cache.answers`, what a trial call of a command found also serves other TeX Live releases, unless the call asked the installation. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 - `fix` **Environment braces.** Completing `\begin{align}` writes no braces. An environment gets one pair for each argument its `\begin` reads, your own environments included. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
+- `fix` **Fonts without a mapping.** A font whose `mapping=` file is not installed keeps the exact sizes of its letters. Before, a drawing in XeLaTeX could take minutes.
+- `perf` **Unknown sizes.** A line that works on values SaTeX does not know gives up 16 times sooner, set by `limits.widened_step_cost`.
+- `fix` **XeLaTeX in the playground.** The sample thesis is read to its end with XeLaTeX and LuaLaTeX.
+- `fix` **Suggestions.** The playground refreshes an open suggestion list also when the word was typed during a run.
 - `fix` **Menu cursor.** The cursor keeps its place when a menu or dialog of the playground closes on a slow machine.
 - `perf` **Page count.** An edit that changes the number of pages shows its findings about 13 % faster in the playground.
 - `perf` **First check.** Learning what each installed file defines now uses up to 8 threads, 5 times faster on a machine that has them. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
