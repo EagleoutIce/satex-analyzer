@@ -1020,6 +1020,19 @@ fn built_and_served_agree(name: &str, of: &str) {
 }
 
 #[test]
+fn where_the_index_of_the_trees_came_from_tells_no_runs_apart() {
+    if !installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\nA\n\\end{document}\n";
+    let [a, mut b] = [(); 2].map(|()| Machine::analyze(text, None, &crate::support::config()));
+    b.distribution.index_cached = !a.distribution.index_cached;
+    assert_eq!(b.apart(&a).err(), None);
+    b.distribution.indexed += 1;
+    assert_eq!(b.apart(&a).err().as_deref(), Some("setup"));
+}
+
+#[test]
 fn a_paper_says_the_same_where_its_run_builds_the_kernel() {
     built_and_served_agree("paper", "samples/paper.tex");
 }

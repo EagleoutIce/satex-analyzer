@@ -79,6 +79,11 @@ impl Installation {
 }
 
 impl Distribution {
+    /// All but whether the index was at hand, which says nothing about what is in the trees.
+    pub fn read(&self) -> Distribution {
+        Distribution { index_cached: false, ..self.clone() }
+    }
+
     pub fn describe(&self) -> String {
         let year = self.year.map_or_else(|| "unknown".into(), |y| y.to_string());
         let format = self.format_version.as_deref().unwrap_or("unknown");
