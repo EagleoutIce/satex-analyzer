@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <OpenSearchDescription xmlns="http://a9.com/-/spec/opensearch/1.1/">
   <ShortName>SaTeX</ShortName>
-  <LongName>SaTeX Database: TeX Live and CTAN</LongName>
+  <LongName>SaTeX: CTAN package database</LongName>
   <Description>LaTeX packages by name, command, topic, or the words of their manuals</Description>
   <Tags>LaTeX TeX CTAN packages</Tags>
   <InputEncoding>UTF-8</InputEncoding>

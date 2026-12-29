@@ -3133,7 +3133,7 @@ function page(o: PageOptions): void {
     held ||= had?.id === 'tl-only';
     if (box_ && only) { box_.value = only; if (held) box_.focus({ preventScroll: true }); narrow(); }
     if (box_) held = false;
-    document.title = `${v.title ? `${v.title} · ` : ''}TeX Live and CTAN · SaTeX`;
+    document.title = `${v.title ? `${v.title} · ` : ''}CTAN package database · SaTeX`;
   };
   const drawn_ = new Map<HTMLElement, string>();
   const set_ = (at: HTMLElement, now: string) => {

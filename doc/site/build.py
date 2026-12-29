@@ -2722,7 +2722,7 @@ def main():
     assets["cards"] = emit(out, "cs-cards.json", json.dumps(card_data, ensure_ascii=False, separators=(",", ":")).encode())
     sections = [s for d in written for s in search_sections(*d)]
     if TEXLIVE:
-        sections.append(["db/index.html#", "Database", "TeX Live and CTAN packages", "TeX Live releases, commands, signatures, effects, findings, packages added removed updated, versions, documentation, license, CTAN, texdoc"])
+        sections.append(["db/index.html#", "Database", "CTAN package database", "TeX Live releases, commands, signatures, effects, findings, packages added removed updated, versions, documentation, license, CTAN, texdoc"])
     assets["docsearch"] = emit(out, "docs.json", json.dumps(sections, ensure_ascii=False, separators=(",", ":")).encode())
     assets["cli"] = emit(out, "cli.json", run(str(args.satex.resolve()), "completions", "json").encode())
     print(f"cards: {len(card_data)} of {len(names)} control sequences named in code spans", file=sys.stderr)
