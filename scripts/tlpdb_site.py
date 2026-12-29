@@ -9,6 +9,7 @@ name hash). `--ctan` is the list https://ctan.org/json/2.0/packages: each entry 
 The same input gives the same bytes.
 """
 
+import contextlib
 import argparse
 import collections
 import datetime
@@ -40,6 +41,7 @@ from pkgdb.schema import (
     KINDS,
     ONLY,
     PART,
+    ENGINES,
     PROGRAMS,
     SHARDS,
     WAS,
@@ -476,10 +478,11 @@ def optional(shards, users):
                 shards[shard_of(user)][user].setdefault("when", {})[name] = option
 
 
-def replaced(index, shards, text):
+def replaced(index, shards, lists_, text):
     """`stats.instead`: `[old, the end of its chain of successors, how many packages need the old one, since which
     year or ""]`, `insteadTorn` those whose sources contradict one another. Each page gets `instead` with
-    `insteadSince` and `insteadBy`, who says so, and a successor `replaces`."""
+    `insteadSince` and `insteadBy`, who says so, and a successor `replaces`. `superseded` in lists.json: the rows that load
+    one of the old ones."""
     names = {n.lower(): n for shard_ in shards for n in shard_}
     edges = []
     for row, said in zip(index["packages"], text):
@@ -490,6 +493,9 @@ def replaced(index, shards, text):
     index["stats"]["instead"] = sorted(rows, key=lambda r: (-r[2], r[0]))
     if torn:
         index["stats"]["insteadTorn"] = torn
+    rank = {row[0]: i for i, row in enumerate(index["packages"])}
+    users = {user for old in of for user in shards[shard_of(old)].get(old, {}).get("needed", ())}
+    lists_["superseded"] = sorted(rank[user] for user in users - set(of) if user in rank)
     for old, (new, since, by) in of.items():
         if old in shards[shard_of(old)]:
             shards[shard_of(old)][old] |= {
@@ -544,6 +550,8 @@ def catalogued(index, shards, lists_, text, kept, last):
         }
         if links:
             d["contact"] = links | d.get("contact", {})
+        if number := (e.get("version") or {}).get("number"):
+            d["onCtan"] = number
         if date := (e.get("version") or {}).get("date"):
             d.setdefault("at", {}).setdefault("date", date)
     if people:
@@ -553,8 +561,8 @@ def catalogued(index, shards, lists_, text, kept, last):
 def by_kind(index, shards, lists_, runs, releases):
     """Each row's kind, an index into `kinds` (-1: not known), the formats it is for, a mask over `formats` (0: not
     known), and those with an engine that can load a file of it, a mask over `engines`, which has `[format, programs,
-    whether satex reads it, how many packages each program loads, None: it was not run]`, and `answered` in `stats`:
-    how many packages an engine has answered for. `runs` {package CTAN alone has: the files its runs began with}. All
+    whether satex reads it]`. `programs` has `[engine, its programs, how many packages it loads]`, and `answered` in
+    `stats` is how many packages an engine has answered for. `runs` {package CTAN alone has: the files its runs began with}. All
     kinds of one are in its page's `kinds`."""
     known, release = {}, releases[max(releases)]
     for year in sorted(releases):
@@ -566,11 +574,9 @@ def by_kind(index, shards, lists_, runs, releases):
             known[name] = [its, ["latex"]]
     index["columns"] = [column.name.lower() for column in Column]
     asked = lists_["engines"]
-    loads = lambda of: len(of.get(Answer.LOADS, ()))
-    index["engines"] = [
-        [form, programs, int(form in ANALYZED), [loads(asked[p]) if p in asked else None for p in programs]]
-        for form, programs in PROGRAMS.items()
-    ]
+    loads = lambda programs: {row for p in programs for row in asked.get(p, {}).get(Answer.LOADS, ())}
+    index["engines"] = [[form, programs, int(form in ANALYZED)] for form, programs in PROGRAMS.items()]
+    index["programs"] = [[engine, programs, len(loads(programs))] for engine, programs in ENGINES.items()]
     answered = {row for of in asked.values() for answer in DECIDED for row in of.get(answer, ())}
     index["stats"]["answered"] = len(answered)
     index["kinds"], index["formats"] = list(KINDS), sorted({f for _, fs in known.values() for f in fs})
@@ -584,6 +590,18 @@ def by_kind(index, shards, lists_, runs, releases):
         fill(row, Column.LOADABLE, sum(1 << list(PROGRAMS).index(f) for f in loadable))
         if len(its) > 1 and name in shards[shard_of(name)]:
             shards[shard_of(name)][name]["kinds"] = its
+
+
+def day_of(year, dates):
+    """The newest of `dates` in `year`, in days since 1970. 0: none of them names a day of that year."""
+    days = [0]
+    for date in dates:
+        if found := re.match(r"(\d{4})[-/](\d\d)[-/](\d\d)(?!\d)", date or ""):
+            y, month, day = map(int, found.groups())
+            with contextlib.suppress(ValueError):
+                if y == year:
+                    days.append((datetime.date(y, month, day) - datetime.date(1970, 1, 1)).days)
+    return max(days)
 
 
 def last_versions(index, shards, entries):
@@ -607,6 +625,8 @@ def last_versions(index, shards, entries):
             year = 0
         if year:
             fill(row, Column.YEAR, year)
+            if changed := day_of(year, [*d.get("d", ()), given]):
+                fill(row, Column.CHANGED, changed)
 
 
 def shard_has(shards, name):
@@ -684,6 +704,7 @@ def write(
     replaced(
         index,
         shards,
+        lists_,
         [
             f"{s[0] or ''}. {of if isinstance(of := text.get(r[0], ''), str) else ' '.join(of)}"
             for r, s in zip(index["packages"], short)

@@ -269,9 +269,9 @@ export async function page(cdp, url, outDir) {
   let loaded = () => {};
   cdp.on('Page.loadEventFired', (_p, sid) => { if (sid === sessionId) loaded(); });
   const errors = [];
-  cdp.on('Runtime.exceptionThrown', (p, sid) => { if (sid === sessionId) errors.push(p.exceptionDetails?.exception?.description?.split('\n')[0] ?? p.exceptionDetails?.text); });
+  cdp.on('Runtime.exceptionThrown', (p, sid) => { if (sid === sessionId) errors.push(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text); });
   const consoleLog = [];
-  cdp.on('Runtime.consoleAPICalled', (p, sid) => { if (sid === sessionId && /warn|error/.test(p.type)) consoleLog.push(p.args.map((x) => x.value ?? x.description ?? '').join(' ').slice(0, 200)); });
+  cdp.on('Runtime.consoleAPICalled', (p, sid) => { if (sid === sessionId && /warn|error/.test(p.type)) consoleLog.push(p.args.map((x) => x.value ?? x.description ?? '').join(' ').slice(0, 2000)); });
   const workerLog = [], kids = new Set(), t0 = Date.now(), blocked = ['*/__dev/events*'];
   cdp.on('Target.attachedToTarget', (p, sid) => {
     if (sid !== sessionId) return;

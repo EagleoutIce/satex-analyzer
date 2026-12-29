@@ -51,9 +51,7 @@ a | b \gdef\Maybe{}</code></pre>
 
 <section class="band alt" id="plugins">
   <h2>Editor plugins</h2>
-  <p class="sub">Switch any plugin off in <code>satex.yaml</code> or in the playground’s settings.</p>
-  <ul class="pt-groups" data-plugin-groups hidden></ul>
-  <details class="plugins-fold" data-fold="plugins"><summary>Show every plugin</summary><div class="plugin-tiles" data-plugin-tiles hidden></div></details>
+  <p>{{plugincount}} plugins edit tables, colors, lengths and drawings in place, or complete and explain what is under the cursor. <a href="wiki/type-plugins.html">See them all →</a></p>
 </section>
 
 <section class="band" id="install">
@@ -77,17 +75,25 @@ a | b \gdef\Maybe{}</code></pre>
 <section class="band alt" id="formats">
   <h2>TeX formats</h2>
   <p>SaTeX detects the format, or reads it from a <code>% !TeX program</code> line.</p>
-  <div class="table-wrap"><table class="compare formats">
-    <thead><tr><th scope="col">Format</th><th scope="col">Programs</th><th scope="col">State</th></tr></thead>
-    <tbody>
-      <tr><th scope="row">LaTeX</th><td><code>pdflatex</code>, <code>latex</code>, <code>xelatex</code>, <code>lualatex</code> and their <code>-dev</code> formats, with expl3</td><td class="yes">supported</td></tr>
-      <tr><th scope="row">Plain TeX</th><td><code>tex</code>, <code>etex</code>, <code>pdftex</code>, <code>xetex</code>, <code>luatex</code>, <code>luahbtex</code>, and macro packages on plain TeX</td><td class="yes">supported</td></tr>
-      <tr><th scope="row">AMS-TeX</th><td><code>amstex</code>, with the <code>amsppt</code> style</td><td class="yes">supported</td></tr>
-      <tr><th scope="row">Japanese and Chinese</th><td><code>platex</code>, <code>uplatex</code>, <code>ptex</code>, <code>uptex</code>, <code>eptex</code>, <code>euptex</code>. Chinese also with <code>ctex</code> on XeLaTeX</td><td>new: kanji, vertical text and Japanese classes are read, lines broken at kanji are unknown</td></tr>
-      <tr><th scope="row">OpTeX, Texinfo</th><td>documents on OpTeX or that load <code>texinfo</code></td><td>experimental: results differ from the engine in places</td></tr>
-      <tr><th scope="row">ConTeXt</th><td><code>context</code></td><td>experimental: its commands count as unknown, <code>satex compile</code> builds the PDF</td></tr>
-    </tbody>
-  </table></div>
+  <ul class="formats">
+    <li><header><h3>LaTeX</h3><span class="state state-full">supported</span></header>
+      <p class="programs"><code>pdflatex</code> <code>latex</code> <code>xelatex</code> <code>lualatex</code></p>
+      <p>With expl3, and the <code>-dev</code> formats.</p></li>
+    <li><header><h3>Plain TeX</h3><span class="state state-full">supported</span></header>
+      <p class="programs"><code>tex</code> <code>etex</code> <code>pdftex</code> <code>xetex</code> <code>luatex</code> <code>luahbtex</code></p>
+      <p>With macro packages on plain TeX.</p></li>
+    <li><header><h3>AMS-TeX</h3><span class="state state-full">supported</span></header>
+      <p class="programs"><code>amstex</code></p>
+      <p>With the <code>amsppt</code> style.</p></li>
+    <li><header><h3>Japanese and Chinese</h3><span class="state state-new">new</span></header>
+      <p class="programs"><code>platex</code> <code>uplatex</code> <code>ptex</code> <code>uptex</code> <code>eptex</code> <code>euptex</code></p>
+      <p>Reads kanji, vertical text and Japanese classes. Line breaks at kanji are unknown. Chinese also works with <code>ctex</code> on XeLaTeX.</p></li>
+    <li><header><h3>OpTeX and Texinfo</h3><span class="state state-trial">experimental</span></header>
+      <p>For documents on OpTeX or that load <code>texinfo</code>. Results differ from the engine in places.</p></li>
+    <li><header><h3>ConTeXt</h3><span class="state state-trial">experimental</span></header>
+      <p class="programs"><code>context</code></p>
+      <p>Its commands count as unknown. <code>satex compile</code> builds the PDF.</p></li>
+  </ul>
 </section>
 
 <section class="band" id="compare">

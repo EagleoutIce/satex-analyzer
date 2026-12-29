@@ -1343,25 +1343,7 @@ interface Stream {
   const tileBoxes = document.querySelectorAll<HTMLElement>('[data-plugin-tiles]');
   if (tileBoxes.length) fetch(new URL('type-plugins.json', SITE_ROOT)).then((r) => r.ok ? r.json() : []).catch(() => []).then((data) => {
     for (const box of tileBoxes) { box.innerHTML = data.length ? pluginTiles(data) : ''; box.hidden = !data.length; }
-    const n = data.reduce((sum: number, c: Rec) => sum + c.plugins.length, 0);
-    for (const s of document.querySelectorAll('.plugins-fold > summary')) if (n) s.textContent = `Show all ${n} plugins in ${data.length} group${data.length === 1 ? '' : 's'}`;
-    for (const ul of document.querySelectorAll('[data-plugin-groups]')) {
-      ul.innerHTML = data.map((c: Rec) => `<li><button type="button" data-group="${esc(c.name)}" title="${esc(c.about.replace(/`/g, ''))}"><b>${esc(c.name)}</b> <span class="pt-count">${c.plugins.length}</span></button></li>`).join('');
-      ul.hidden = !data.length;
-      ul.onclick = (e: MouseEvent) => {
-        const g = (e.target as Element).closest('[data-group]'), fold = ul.nextElementSibling;
-        if (!g || !fold) return;
-        fold.open = true;
-        const at = [...fold.querySelectorAll('.plugin-tiles h3')].find((h) => h.textContent === g.dataset.group);
-        (at?.closest('section') ?? fold).scrollIntoView({ behavior: 'smooth', block: 'start' });
-      };
-    }
   });
-  for (const fold of document.querySelectorAll('details[data-fold]')) {
-    const key = `satex-fold-${fold.dataset.fold}`;
-    try { fold.open = localStorage.getItem(key) === 'open'; } catch {}
-    fold.addEventListener('toggle', () => { try { localStorage.setItem(key, fold.open ? 'open' : 'closed'); } catch {} });
-  }
   document.addEventListener('mouseout', (e) => {
     const el = (e.target as Element).closest?.('a[href*="lints.html#"], code');
     if (el && !el.closest('.tip') && !e.relatedTarget?.closest?.('.tip') && tips.card.el.querySelector('.rule-tip')) tips.card.hide(200);
@@ -2392,9 +2374,9 @@ interface Stream {
     const MOST = 30, AROUND = 70, TRY = ['\\label', 'catcode', 'unknown values', 'unused macro', 'VS Code', 'satex.yaml', 'why is this undecided'];
     const docsRoot = searchUrl.replace(/[^/]*$/, '');
     const box = Object.assign(document.createElement('dialog'), { className: 'docs-search', innerHTML:
-      '<input type="search" placeholder="Search the docs" aria-label="search the docs" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="docs-hits">' +
+      '<input type="search" placeholder="Search" aria-label="search" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="docs-hits">' +
       '<div id="docs-hits" role="listbox" aria-label="results"></div>' });
-    box.setAttribute('aria-label', 'search the docs');
+    box.setAttribute('aria-label', 'search');
     document.body.append(box);
     const input = box.querySelector('input')!, hits = box.querySelector<HTMLElement>('#docs-hits')!;
     let index: Promise<Section[]> | null = null, asked = 0;
@@ -2446,15 +2428,51 @@ interface Stream {
         if (score) found.push([s[0].startsWith('changelog') ? score / 4 : score, s]);
       }
       found.sort((a, b) => b[0] - a[0]);
-      const mark = anyOf(words), db = document.querySelector<HTMLAnchorElement>('#site-nav a[href*="texlive/"]'), q = input.value.trim();
-      const none = db ? `<a role="option" id="docs-hit-0" href="${esc(`${db.href}#q=${encodeURIComponent(q)}`)}"><b>Nothing in the docs</b><span>Look up “${esc(q)}” in the database</span></a>` : '<p>Nothing found.</p>';
-      hits.innerHTML = found.slice(0, MOST).map(([, [at, page, heading, text]], i) => {
-        const first = Math.max(0, text.search(mark)), from = Math.max(0, first - AROUND);
-        const cut = `${from ? '…' : ''}${text.slice(from, first + 2 * AROUND)}${text.length > first + 2 * AROUND ? '…' : ''}`;
-        return `<a role="option" id="docs-hit-${i}" href="${esc(docsRoot + at)}" aria-selected="false"><b>${marked(heading || page, mark)}</b>${heading ? `<small>${esc(page)}</small>` : ''}<span>${marked(cut, mark)}</span></a>`;
-      }).join('') + (found.length > MOST ? `<p>${found.length - MOST} more. Add a word to narrow the search.</p>` : '') || none;
-      choose(hits.querySelector('a'));
+      const mark = anyOf(words), q = input.value.trim();
+      let n = 0;
+      const option = (href: string, title: string, small: string, text: string) =>
+        `<a role="option" id="docs-hit-${n++}" href="${esc(href)}" aria-selected="false"><b>${title}</b>${small ? `<small>${esc(small)}</small>` : ''}<span>${text}</span></a>`;
+      const group = (name: string, l: string[]) => l.length ? `<p class="docs-group">${name}</p>${l.join('')}` : '';
+      const sections = (name: string, rule: boolean, most: number) => {
+        const l = found.filter(([, s]) => s[0].startsWith('wiki/lint') === rule);
+        return group(name, l.slice(0, most).map(([, [at, page, heading, text]]) => {
+          const first = Math.max(0, text.search(mark)), from = Math.max(0, first - AROUND);
+          const cut = `${from ? '…' : ''}${text.slice(from, first + 2 * AROUND)}${text.length > first + 2 * AROUND ? '…' : ''}`;
+          return option(docsRoot + at, marked(heading || page, mark), heading ? page : '', marked(cut, mark));
+        })) + (l.length > most ? `<p>${l.length - most} more. Add a word to narrow the search.</p>` : '');
+      };
+      const show = (data: string | null) => {
+        n = 0;
+        const docs = sections('Docs', false, dbPage ? 8 : MOST) + sections('Lint rules', true, dbPage ? 5 : MOST);
+        // a command is looked for in the database first
+        hits.innerHTML = (q.startsWith('\\') ? (data ?? '') + docs : docs + (data ?? '')) || (data === null && dbPage ? '<p>Searching…</p>' : '<p>Nothing found.</p>');
+        choose(hits.querySelector('a'));
+      };
+      show(null);
+      if (!dbPage) return;
+      let got: Awaited<ReturnType<ReturnType<typeof window.satexTexlive.find_>>>;
+      try { got = await (await database())(q); } catch { if (turn === asked) show('<p>The database could not be loaded.</p>'); return; }
+      if (turn !== asked) return;
+      const at = (hash: string) => `${dbPage.href.split('#')[0]}#${hash}`;
+      // numbered after the docs, whose numbers the last `show` gave
+      n = 100;
+      show(group('Commands', got.commands.map((c) => option(at(`q=${encodeURIComponent(c.name)}`), `<code>${marked(c.name, mark)}</code>`, '',
+        esc(`in ${c.by.slice(0, 4).join(', ')}${c.by.length > 4 ? ` and ${c.by.length - 4} more` : ''}`)))) +
+        group('Packages', got.packages.map((p) => option(at(`p=${encodeURIComponent(p.name)}`), marked(p.name, mark), '', marked(p.short, mark)))));
     };
+    const dbPage = document.querySelector<HTMLAnchorElement>('#site-nav a[href$="db/index.html"]');
+    let lookup: Promise<ReturnType<typeof window.satexTexlive.find_>> | null = null;
+    // the database page's scripts and name lists, fetched at the first search only
+    const database = () => lookup ??= (async () => {
+      const now = new URL('now.json', dbPage!.href);
+      const r = await fetch(now);
+      if (!r.ok) throw new Error(String(r.status));
+      const { data, scripts }: { data: string; scripts: string[] } = await r.json();
+      if (!window.satexTexlive) await Promise.all(scripts.map((src) => new Promise((ok, no) => {
+        document.head.append(Object.assign(document.createElement('script'), { src: new URL(`../${src}`, now).href, async: false, onload: ok, onerror: no }));
+      })));
+      return window.satexTexlive.find_(new URL(data, now).href);
+    })().catch((e) => { lookup = null; throw e; });
     const open = () => { if (box.open) return; box.showModal(); input.select(); search(); load().catch(() => {}); };
     input.addEventListener('input', search);
     box.addEventListener('keydown', (e) => {

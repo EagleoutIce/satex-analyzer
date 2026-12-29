@@ -147,7 +147,7 @@ test('texlive: a hit says why', () => {
   assert.equal(why('beemer'), 'similar name');
   assert.equal(why('hyperref'), '');
   const all = T.search(d, '\\fbox', [], x).map((h) => h.why);
-  assert.ok(all.length > 1 && all.slice(1).every((w) => /^(mentions|defines) \\fbox$/.test(w)), 'who mentions it comes after');
+  assert.ok(all.length > 1 && all.slice(1).every((w) => /^(\\fbox named in its description(, not analyzed yet)?|defines \\fbox)$/.test(w)), 'who mentions it comes after');
   assert.deepEqual(T.named(d, '\\tikz', x.names).map((h) => [h.name, h.p.name]), [['\\tikz', 'pgf'], ['\\tikzset', 'pgf']]);
 });
 
@@ -210,8 +210,13 @@ test('texlive: the stems the index is made with', () => {
 
 test('texlive: a kind has one shape and what it says one colour', () => {
   assert.equal(T.hue(['tagging', 'compatible']).split(' ')[2], T.hue(['topic', 'tagged-pdf']).split(' ')[2]);
-  assert.equal(T.hue(['format', 'lualatex']), T.hue(['engine', 'lualatex']));
+  assert.equal(T.hue(['format', 'lualatex']).split(' ')[2], T.hue(['engine', 'lualatex']).split(' ')[2]);
   assert.notEqual(T.hue(['format', 'latex']), T.hue(['format', 'context']));
+  const shape = (...c) => T.hue(c).split(' ')[1];
+  assert.equal(new Set([['kind', 'class'], ['format', 'latex'], ['engine', 'XeTeX'], ['ships', 'miktex'], ['new', '2026'], ['has', 'findings'], ['topic', 'maths']].map((c) => shape(...c))).size, 7, 'a shape a group');
+  assert.equal(shape('state', 'ctan'), shape('ships', 'miktex'), 'one group, one shape');
+  const { d } = real(), group = T.filterGroups({ ...d, dists: [{ key: 'texlive', name: 'TeX Live' }] }, []).find((g) => g.name === 'Distribution');
+  assert.ok(group.filters.every((f) => f.of[3].includes(`tl-${group.shape} `)), 'the chips wear what their group does');
   assert.deepEqual(['font-otf', 'pgf-tikz', 'chemistry', 'japanese', 'tagged-pdf-incompatible', 'no-such'].map(T.group), ['fonts', 'graphics', 'science', 'languages', 'not tagged', 'other']);
 });
 
@@ -238,7 +243,6 @@ test('texlive: the box offers the filters the words name', () => {
   const { d, x } = real(), s = (q, chips = []) => T.offers(d, q, chips, x).map((c) => c.join());
   assert.ok(s('maths').includes('topic,maths'));
   assert.ok(!s('maths', [['topic', 'maths']]).includes('topic,maths'), 'one already chosen is not offered');
-  assert.ok(s('topic: gra').includes('topic,graphics'));
   assert.ok(s('new in 2025').includes('new,2025'));
   assert.deepEqual(s('\\top'), []);
   assert.deepEqual(s(''), [], 'the legend has the ones at hand');
@@ -247,35 +251,121 @@ test('texlive: the box offers the filters the words name', () => {
 test('texlive: a filter taken stays in its place, one that is not at hand joins its group', () => {
   const { d } = real(), of = (...chips) => T.filterGroups(d, chips);
   const group = (l, name) => l.find((g) => g.name === name)?.filters.map((f) => [f.of[1], f.on]);
-  const none = of(), taken = of(['kind', 'class'], ['topic', 'chess'], ['license', 'lppl']);
+  const none = of(), taken = of(['kind', 'class'], ['topic', 'chess'], ['license', 'lppl'], ['same', 'loads']);
   assert.deepEqual(group(taken, 'Kind').map((f) => f[0]), group(none, 'Kind').map((f) => f[0]));
   assert.deepEqual(group(taken, 'Kind').filter((f) => f[1]), [['class', true]]);
-  assert.deepEqual(group(taken, 'Topic').at(-1), ['chess', true]);
-  assert.deepEqual([group(none, 'License'), group(taken, 'License')], [undefined, [['lppl', true]]]);
+  assert.deepEqual(group(taken, 'Topic').filter((f) => f[1]), [['chess', true]]);
+  assert.equal(group(taken, 'License'), undefined, 'a chip that the box says gets no pill of its own');
+  assert.deepEqual(group(taken, 'Same'), [['loads', true]], 'one that it cannot say does');
   const html = T.filterRows(taken, (g) => g.name === 'Topic');
   assert.match(html, /data-filter="kind:class" aria-pressed="true"/);
-  assert.match(html, /data-fold="Topic" aria-expanded="false">Topic <small>1 of 4</);
-  assert.doesNotMatch(html, /data-filter="topic:/, 'folded to its header');
-  assert.match(html, /data-all="License" aria-pressed="true"/);
+  assert.match(html, /data-fold="Topic" aria-expanded="false">Topic <small>1 of \d+</);
+  assert.deepEqual(html.match(/data-filter="topic:[^"]*/g), ['data-filter="topic:chess'], 'folded, the ones on stay');
 });
 
-test('texlive: numbers of engines that stand on few packages say so', () => {
-  const { d } = real(), all = d.packages.filter((p) => p.loads).length, latex = ['latex', ['pdflatex', 'xelatex'], 1, [4, 5]];
-  const lists = { engines: { pdflatex: { ok: [0] }, xelatex: { ok: [0] } } };
-  const header = (answered, ...chips) => {
-    const groups = T.filterGroups({ ...d, engines: [latex], stats: { ...d.stats, answered } }, chips, lists);
-    return /Engine <small>([^<]*)/.exec(T.filterRows(groups, (g) => g.few !== undefined));
-  };
-  assert.equal(header(21)[1], '21 checked');
-  assert.equal(header(21, ['engine', 'xelatex'])[1], '1 on, 21 checked');
-  assert.equal(header(all)[1], '2');
+test('texlive: the chips are engines, each with its programs, and say how many were analyzed', () => {
+  const { d } = real(), all = d.packages.filter((p) => p.loads).length, latex = ['latex', ['pdflatex', 'xelatex'], 1];
+  const lists = { engines: { pdflatex: { ok: [0] }, pdftex: { ok: [1] }, xelatex: { ok: [0] } } };
+  const programs = [['pdfTeX', ['pdftex', 'pdflatex'], 2], ['XeTeX', ['xetex', 'xelatex'], 1], ['pTeX', ['ptex', 'platex'], 0]];
+  const groups = (answered, ...chips) => T.filterGroups({ ...d, engines: [latex], programs, stats: { ...d.stats, answered } }, chips, lists);
+  const header = (answered, ...chips) => /Engine <small>([^<]*)/.exec(T.filterRows(groups(answered, ...chips), () => false))[1];
+  assert.equal(header(21), '21 analyzed so far');
+  assert.equal(header(21, ['engine', 'XeTeX']), '1 on, 21 analyzed so far');
+  assert.equal(header(all), '2');
+  const marks = groups(all).find((g) => g.name === 'Engine').filters;
+  assert.deepEqual(marks.map((f) => [f.of[1], !!f.unasked]), [['pdflatex', false], ['xelatex', false]]);
+  const more = T.filterGroups({ ...d, engines: [latex, ['plain', ['pdftex', 'ptex'], 1]] }, [], lists), rows = T.filterRows(more, () => false);
+  assert.deepEqual(more.find((g) => g.name === 'Engine').filters.map((f) => [f.of[1], !!f.unasked]), [['pdflatex', false], ['xelatex', false], ['pdftex', false], ['ptex', true]], 'every program has its chip');
+  assert.match(rows, /data-filter="engine:ptex"[^>]*>pTeX <small>0 analyzed</);
+  const folded = T.filterRows(groups(all, ['engine', 'xelatex']), (g) => g.name !== 'Kind');
+  assert.match(folded, /data-filter="engine:xelatex"/, 'a filter that is on stays in sight');
+  assert.doesNotMatch(folded, /engine:pdflatex|any within/);
+});
+
+test('texlive: the chosen columns in their order, sorting with the unknown last both ways', () => {
+  const { d, x } = real(), some = d.packages.slice(0, 6).map((p, i) => ({ ...p, year: [2024, 0, 2019, 2026, 0, 2022][i], changed: i === 3 ? 20500 : null, where: i === 1 ? 3 : i === 2 ? 2 : 0, present: i === 2 ? 3 : p.present }));
+  const hits = some.map((p) => ({ p, tier: 0, why: '' })), by = (sort) => T.sorted(d, hits, sort).map((h) => some.indexOf(h.p));
+  assert.deepEqual(by('changed'), [2, 5, 0, 3, 1, 4]);
+  assert.deepEqual(by('-changed'), [3, 0, 5, 2, 1, 4]);
+  assert.deepEqual(T.moved(['a', 'b', 'c'], 'c', -1), ['a', 'c', 'b']);
+  assert.deepEqual(T.moved(['a', 'b', 'c'], 'a', -1), ['a', 'b', 'c']);
+  assert.deepEqual(T.moved(['a', 'b', 'c'], 'z', 1), ['a', 'b', 'c']);
+  const found = T.find(d, '', [], { cols: ['size', 'license', 'nothing'] }, '-changed');
+  assert.deepEqual(found.cols.map((c) => c[0]), ['size', 'license', 'changed'], 'what the address sorts by shows too');
+  assert.deepEqual(T.find(d, '', [], x, '').cols.map((c) => c[0]), ['engines', 'changed', 'cmds', 'day', 'size']);
+  const html = T.rows(d, { ...found, hits }, {}, 0, 6);
+  assert.match(html, /data-l="last change">2019</, 'a year where no day is known');
+  assert.match(html, /data-l="last change">16 Feb 2026</);
+  assert.match(html, />only on CTAN</);
+  assert.match(html, />gone since 2021</);
+  assert.doesNotMatch(html, /tl-c-state/);
+  assert.match(T.picker(['size']), /data-col="size" draggable="true"><label><input type="checkbox" checked>/);
+  assert.match(T.picker(['size']), /data-col="engines"><label><input type="checkbox"> /);
+});
+
+test('texlive: a mark for every program, grouped by format', () => {
+  const { d } = real(), p = { ...d.packages[0], where: 0, loads: 3, cmds: 2 }, e = { ...d, engines: [['latex', ['pdflatex', 'platex'], 1], ['plain', ['ptex', 'uptex', 'euptex'], 1]] };
+  const found = T.find(e, '', [], { cols: ['engines'] }, ''), lists = { engines: { ptex: { ok: [p.at] }, uptex: { fails: [p.at] } } };
+  const html = T.rows(e, { ...found, hits: [{ p, tier: 0, why: '' }] }, { lists }, 0, 1);
+  assert.deepEqual([...html.matchAll(/<i class="tl-e-(\w+)"[^>]*>([^<]*)</g)].map((m) => `${m[2]} ${m[1]}`), ['pdf ask', 'p ask', 'p ok', 'up bad', 'e-up ask']);
+  assert.match(html, /aria-label="[^"]* upTeX"/);
+});
+
+test('texlive: a value is asked for, left out or neither, and formats and programs stand in one group', () => {
+  const { d } = real(), e = { ...d, engines: [['latex', ['pdflatex', 'xelatex'], 1], ['plain', ['tex'], 1]] };
+  const of = (chips, needles) => ({ groups: T.filterGroups(e, chips), html: T.filterRows(T.filterGroups(e, chips), () => false, needles) });
+  const value = (chips, k, v) => of(chips).groups.flatMap((g) => g.filters).filter((f) => f.of[0] === k && f.of[1] === v);
+  const step = (text, chips, k, v, out) => T.stepped(text, chips, value(chips, k, v), out);
+  assert.deepEqual(step('tikz', [], 'kind', 'font', false), { text: 'tikz kind:font', chips: [] });
+  assert.deepEqual(step('tikz', [], 'kind', 'font', true), { text: 'tikz -kind:font', chips: [] });
+  assert.deepEqual(step('tikz', [['kind', 'font']], 'kind', 'font', true).chips, [], 'left out instead of asked for');
+  assert.deepEqual(step('tikz', [['kind', '!font']], 'kind', 'font', true), { text: 'tikz', chips: [] }, 'a second time takes it back');
+  const out = of([['kind', '!font']]);
+  assert.match(out.html, /data-filter="kind:font" aria-pressed="false" data-excluded aria-label="without Fonts"/);
+  assert.match(out.html, /data-not="kind:font" aria-pressed="true"/);
+  assert.ok(out.groups.every((g) => g.name !== 'Format'));
+  const engine = of([]).groups.find((g) => g.name === 'Engine');
+  assert.deepEqual(engine.filters.map((f) => `${f.row} ${f.of[1]}`), ['latex pdflatex', 'latex xelatex', 'plain tex']);
+  assert.match(of([]).html, /data-format="latex" data-all-of="Engine" aria-pressed="false"[^>]*>LaTeX</);
+  assert.ok(of([['format', 'latex']]).groups.find((g) => g.name === 'Engine').filters.some((f) => f.of[0] === 'format' && f.on), 'an old link shows its chip there');
+});
+
+test('texlive: a program stays the program it is, its family is written with its capitals', () => {
+  const { d } = real(), e = { ...d, engines: [['latex', ['pdflatex'], 1], ['plain', ['pdftex'], 1]], programs: [['pdfTeX', ['pdftex', 'pdflatex'], 1]] };
+  const of = (text) => JSON.stringify(T.read(e, text).uses);
+  assert.match(of('engine:pdftex'), /"pdftex"/);
+});
+
+test('texlive: a command of another case never stands before the letters as typed', () => {
+  const { d } = real(), of = (names) => T.named(d, '\\draw', Object.fromEntries(names.map((n) => [n, [0]]))).map((h) => h.name);
+  assert.deepEqual(of(['\\Draw', '\\drawline']), ['\\drawline', '\\Draw']);
+  assert.deepEqual(of(['\\Draw', '\\drawline', '\\draw']), ['\\draw', '\\Draw', '\\drawline']);
+});
+
+test('texlive: tagged PDF in four words, unknown is not unsupported', () => {
+  const { d } = real(), topics = ['tagged-pdf', 'tagged-pdf-partially', 'tagged-pdf-incompatible'];
+  const e = { ...d, topics: [...d.topics, ...topics], packages: d.packages.slice(0, 8).map((p, i) => ({ ...p, at: i, files: i === 7 ? [] : ['a.sty'], topics: i < 3 ? [d.topics.length + i] : [] })) };
+  const lists = { tagging: { incompatible: [3], 'partially-compatible': [0], unknown: [4] } }, at = (v, l) => T.search(e, '', [['tagging', v]], { lists: l }).map((h) => h.p.at).sort();
+  assert.deepEqual(['supported', 'partly', 'unsupported', 'unknown'].map((v) => at(v, {})), [[0], [1], [2], [3, 4, 5, 6]]);
+  assert.deepEqual(['supported', 'partly', 'unsupported', 'unknown'].map((v) => at(v, lists)), [[], [0, 1], [2, 3], [4, 5, 6]]);
+  assert.equal(T.chipText(e, ['tagging', 'unsupported']), 'tagging not supported');
+});
+
+test('texlive: a group with many values has a field to search them', () => {
+  const { d } = real(), e = { ...d, topics: Array.from({ length: 30 }, (_, i) => `t-${i}`), packages: d.packages.map((p, i) => ({ ...p, topics: [i % 30] })) };
+  const html = (needle) => T.filterRows(T.filterGroups(e, []), (g) => g.name !== 'Topic', { Topic: needle });
+  assert.match(html(''), /data-find="Topic"/);
+  assert.equal(html('').match(/data-filter="topic:/g).length, 12);
+  assert.match(html(''), /tl-rest">\+18</);
+  assert.deepEqual(html('t-29').match(/data-filter="topic:[^"]*/g), ['data-filter="topic:t-29']);
+  assert.doesNotMatch(html('<x>'), /<x>/);
 });
 
 test('texlive: what says nothing yet is not there: a filter without a package, plots of few analyzed ones', () => {
   const { d: all } = real(), d = { ...all, packages: all.packages.map((p) => ({ ...p, finds: null })) };
-  const findings = (chips = []) => T.filterGroups(d, chips).find((g) => g.name === 'Findings')?.filters.map((f) => f.of[1]);
-  assert.ok(T.filterGroups(all, []).some((g) => g.name === 'Findings'));
-  assert.equal(findings(), undefined);
+  const findings = (chips = []) => T.filterGroups(d, chips).find((g) => g.name === 'Facts')?.filters.map((f) => f.of[1]).filter((v) => v === 'findings' || v === 'clean') ?? [];
+  assert.ok(T.filterGroups(all, []).some((g) => g.name === 'Facts' && g.filters.some((f) => f.of[1] === 'clean')));
+  assert.deepEqual(findings(), []);
   assert.deepEqual(findings([['has', 'findings']]), ['findings'], 'one that is taken can be left');
   const map = { nodes: ['pgf'], used: [9], edges: [], more: [], at: [] }, classes = [['scrartcl.cls', 7], ['beamer.cls', 4], ['article.cls', 1]];
   const of = (answered) => T.overview({ ...d, stats: { ...d.stats, map, classes, answered } });
@@ -324,8 +414,8 @@ test('texlive: what a run found is shown, and what it did not find is not', () =
   const some = { cmds: [{ n: '\\href' }], issues: [{ k: 'other', t: 'x' }] },
     part = html({ ...some, unchecked: ['signatures', 'lint'] });
   assert.match(html({ cmds: [{ n: '\\href', doc: 'a =`\\toprule`=, b' }] }), /a <code>\\toprule<\/code>, b/);
-  assert.match(part, /SaTeX(?:'|&#39;)s findings<\/h3> <span class="tl-n">1 \+ \?</);
-  assert.match(html({ unchecked: ['lint'] }), /SaTeX(?:'|&#39;)s findings<\/h3> <span class="tl-n">\?</);
+  assert.match(part, /SaTeX(?:'|&#39;)s findings<\/h3> <span class="tl-n">1, not linted</);
+  assert.match(html({ unchecked: ['lint'] }), /SaTeX(?:'|&#39;)s findings<\/h3> <span class="tl-n">not linted</);
   assert.match(html({ ...some, issues: [], lint: [] }), /SaTeX(?:'|&#39;)s findings<\/h3> <span class="tl-n">0<.*None\./s);
   const said = (doc) => /<p>([^]*?)<\/p>/.exec(html({ cmds: [{ n: '\\href', doc }] }).split('id="c-')[1])[1];
   assert.equal(said('such as =`\\midrule` = =`\\addlinespace`[.5em] `\\midrule`=.'), 'such as <code>\\midrule</code> <code>\\addlinespace</code>[.5em] <code>\\midrule</code>.');
@@ -404,9 +494,8 @@ test('texlive: packages by the day of their analysis', () => {
     list('day', '2026-12'),
     list('day', '2026-11-23'),
     list('has', 'open'),
-    list('has', 'unloadable'),
     list('has', 'foreign'),
-  ], ['ab', 'a', 'b', 'c', 'f', 'm']);
+  ], ['ab', 'a', 'b', 'c', 'm']);
   assert.equal(T.chipText(d, ['day', '2026-11-23']), 'analyzed on 23 Nov 2026');
   assert.equal(
     T.find(d, '', [], {}, '-day').hits.map((h) => h.p.name).join(''),
@@ -415,7 +504,7 @@ test('texlive: packages by the day of their analysis', () => {
   );
   assert.match(
     words(T.overview(d).html),
-    /Analyzed by SaTeX last on 27 Dec 2026 2 analyzed 1 not analyzed yet 1 for a format SaTeX does not read No file for any engine 1 Fonts/,
+    /Analyzed by SaTeX last on 27 Dec 2026 2 analyzed 1 not analyzed yet 1 for a format SaTeX does not read/,
   );
 });
 
@@ -431,14 +520,11 @@ test('texlive: a description keeps its lists, code its placeholders, a date its 
     html({}, { cmds: [{ n: '\\href', doc: 'It is `\\k{`⟨a⟩`/.cd,`⟨b⟩`}`, and `x` ⟨c⟩ `y`' }] }),
     /It is <code>\\k\{⟨a⟩\/\.cd,⟨b⟩\}<\/code>, and <code>x<\/code> ⟨c⟩ <code>y<\/code>/,
   );
-  assert.match(html({ d: d.years.map(() => '2020-01-12') }), /tl-date">2020-01-12</);
+  const dates = d.years.map(() => '2020-01-12');
+  assert.match(html({ d: dates }), /<dd>1 of 12 Jan 2020 in TeX Live 2026</);
+  assert.match(html({ d: dates, onCtan: '2' }), /in TeX Live 2026, 2 on CTAN</);
+  assert.doesNotMatch(html({ d: dates, onCtan: '1' }), /on CTAN</);
   assert.match(words(html({ tree: [['tex/a', 1]], treeAll: 669 })), /1 of 669 files shown\. Show all/);
-});
-
-test('texlive: a year no filter knows is answered with those there are', () => {
-  const { d } = real();
-  assert.match(T.read(d, 'gone:1999 ').wrong[0][1], /^no gone “1999”, only \d{4}, .*2026$/);
-  assert.equal(T.read(d, 'license:xyzzy ').wrong[0][1], 'no license “xyzzy”');
 });
 
 test('texlive: gone from TeX Live and gone since its newest release are the same packages', () => {
@@ -474,8 +560,8 @@ test('texlive: an author is a name, a filter says how many it keeps', () => {
     words(T.pkg(d, p, { v: [], r: [], authors: [['A. Bee', 0], ['C. Dee', 1]] }, null).html),
     /Authors A\. Bee , C\. Dee (?!,?\s*\d)/,
   );
-  const e = { ...d, packages: [...d.packages], engines: [['latex', ['pdflatex', 'xelatex'], 1, [7, 5]]] };
-  assert.equal(T.size(e, ['engine', 'xelatex']), 5);
+  const e = { ...d, packages: [...d.packages], programs: [['XeTeX', ['xetex', 'xelatex'], 5]] };
+  assert.equal(T.size(e, ['engine', 'XeTeX']), 5, 'the number before the lists are there');
 });
 
 test('texlive: links of one kind are told apart', () => {
@@ -529,11 +615,32 @@ test('texlive: no line of the map crosses a package or its name', () => {
 });
 
 test('texlive: the year of the last version is a filter', () => {
-  const { d } = real(), of = (l) => ({ ...d, packages: d.packages.map((p, i) => ({ ...p, where: 0, year: l(i) })) }), v = T.overview(of((i) => i % 3 ? 2024 : 1995));
-  assert.equal(v.plots.dated.n[0] + v.plots.dated.n[24], d.packages.length);
-  assert.ok(T.drawn(v.plots.dated, 330).includes('dated=1-2000'));
-  assert.equal(T.search(of((i) => i % 3 ? 2024 : 1995), '', [['dated', '2024']]).length, v.plots.dated.n[24]);
-  assert.ok(!T.overview(of((i) => i < 50 ? 2024 : 0)).plots.dated, 'not of a handful');
+  const { d } = real(), of = (l) => ({ ...d, ctan: d.ctan ?? {}, packages: d.packages.map((p, i) => ({ ...p, where: 0, year: l(i) })) }), v = T.overview(of((i) => i % 3 ? 2024 : 1995));
+  assert.equal(v.plots.ctan.n[0] + v.plots.ctan.n[24], d.packages.length);
+  assert.ok(T.drawn(v.plots.ctan, 330).includes('dated=1-2000'));
+  assert.ok(!T.overview(of((i) => i < 50 ? 2024 : 0)).plots.ctan, 'not of a handful');
+});
+
+test('texlive: the first chart switches between CTAN, a distribution and the releases, and counts what the filter finds', () => {
+  const { d } = real(), years = [1995, 2024, 0, 2026];
+  const e = { ...d, ctan: {}, dists: [{ key: 'texlive', name: 'TeX Live' }, { key: 'miktex', name: 'MiKTeX' }], packages: d.packages.map((p, i) => ({ ...p, where: i % 5, ships: i % 2, year: years[i % 4] })) };
+  const all = { ...e, packages: [...e.packages, ...e.packages, ...e.packages] }, v = T.overview(all);
+  assert.deepEqual([...v.html.matchAll(/<figure (hidden )?class="tl-fig" data-fig="(ctan|miktex|releases)"/g)].map((m) => [m[2], !m[1]]), [['ctan', true], ['miktex', false], ['releases', false]], 'CTAN first');
+  for (const way of ['ctan', 'miktex']) {
+    const { n, chips } = v.plots[way], hits = (...c) => T.search(all, '', [...chips, ...c]).length;
+    assert.equal(n.reduce((a, b) => a + b), hits(['dated', '1-2026']), `${way}: every dated one in a bar`);
+    assert.equal(n[24], hits(['dated', '2024']), way);
+    assert.equal(n[0], hits(['dated', '1-2000']), way);
+  }
+  assert.equal(T.chipText(all, ['ships', 'ctan']), 'on CTAN');
+});
+
+test('texlive: only Kind is unfolded at first, and old place links show their chip', () => {
+  assert.deepEqual(['Kind', 'Format', 'Distribution'].map((n) => T.foldedAtFirst(n, false)), [false, true, true]);
+  assert.equal(T.foldedAtFirst('Kind', true), true);
+  const { d } = real(), groups = T.filterGroups(d, [['state', 'was']]);
+  assert.ok(!groups.some((g) => g.name === 'Place'));
+  assert.ok(groups.find((g) => g.name === 'Distribution').filters.some((f) => f.on && f.of[0] === 'state'));
 });
 
 test('texlive: a package over the releases: what is not known is not said', () => {
@@ -559,32 +666,25 @@ test('texlive: more than forty commands are folded behind their filter', () => {
   assert.match(v(40), /id="s-commands" open/);
 });
 
-test('texlive: loads on one side, who uses it on the other, the rest as a number', () => {
-  const { d } = real(), names = d.packages.slice(0, 40).map((p) => p.name), p = { ...d.byName.get('hyperref'), needed: 350 }, v = T.pkg(d, p, { v: [], r: [], uses: names.slice(0, 5), needed: names });
-  const g = v.plots.graph;
-  assert.ok(g.loads.length <= 12 && g.needs.length <= 12 && g.needs.length + g.more[1] === 350);
-  for (const w of [260, 900]) { const svg = T.drawn(g, w); assert.match(svg, />\+ 343 more</); assert.equal(svg.match(/<a class="tl-node/g).length, g.loads.length + g.needs.length + 1); }
-  assert.match(v.html, /href="#loads=hyperref&amp;sort=-needed">Used by 350</, 'and all a click away');
+test('texlive: what a load brings is a tree, each under the one that loads it', () => {
+  const { d } = real(), p = { ...d.byName.get('booktabs'), needed: 0 };
+  const loads = [['package', 'graphicx', 'booktabs', '', 'read'], ['package', 'graphics', 'graphicx', '', 'read'], ['package', 'trig', 'graphics', '', 'read'], ['package', 'keyval', 'trig', '', 'read'], ['package', 'xcolor', 'booktabs', '', 'read']];
+  const page = (more = {}, x = {}) => T.pkg(d, p, { v: [], r: [], ...x }, { cmds: [], loads, ...more }).html;
+  const html = page({ when: { xcolor: 'table' } });
+  assert.match(html, /<li><span><a href="#p=graphicx"[^>]*>graphicx<\/a><\/span><ul class="tl-needs"><li><span><a href="#p=graphics"/);
+  assert.match(html, /<li class="tl-cond"><span>.*?xcolor<\/a> <small>only with the option table</);
+  assert.match(html, /<summary>\+ 1 more<\/summary>/, 'the fourth level is folded');
+  assert.match(T.pkg(d, p, { v: [], r: [] }, { cmds: [] }).html, /^(?![^]*id="s-graph")/, 'nothing to show, no picture');
+  const old = T.pkg({ ...d, stats: { ...d.stats, instead: [['trig', 'graphics', 1]] } }, p, { v: [], r: [] }, { cmds: [], loads }).html;
+  assert.match(old, /superseded by <a href="#p=graphics">/);
 });
 
-test('texlive: a load under a condition is dashed, counted apart and named', () => {
-  const { d } = real(), page = (when, uses = ['xcolor', 'ifxetex', 'pgf']) => T.pkg(d, { ...d.byName.get('booktabs'), needed: 0 }, { v: [], r: [], uses, when }), g = page({ xcolor: 'table', pgf: 'tikz' }).plots.graph;
-  assert.deepEqual([g.loads[0][2], g.some, g.opts], [undefined, 2, true], 'the plain ones first');
-  for (const w of [260, 900]) {
-    const svg = T.drawn(g, w);
-    assert.equal(svg.match(/tl-dashed/g).length, 2);
-    assert.match(svg, />loads 1 · 2 with options</);
-    assert.match(svg, /loaded with the option table/);
-  }
-  assert.match(T.drawn(page({ pgf: '' }).plots.graph, 900), />loads 2 · 1 under a condition</);
-  const test = page({ xcolor: 'table, \\ifpdf \\else', pgf: '\\IfFileExists{x, y.sty}' });
-  assert.match(T.drawn(test.plots.graph, 900), />loads 1 · 2 under a condition</);
-  assert.match(T.drawn(test.plots.graph, 900), /loaded with the option table or behind \\ifpdf \\else"/);
-  assert.match(T.drawn(test.plots.graph, 900), /loaded behind \\IfFileExists\{x, y\.sty\}"/);
-  assert.doesNotMatch(T.drawn(page().plots.graph, 900), /tl-dashed| · /);
-  assert.doesNotMatch(page().html, /id="s-loads"/, 'no list beside a graph that shows all');
-  const run = T.pkg(d, d.byName.get('booktabs'), { v: [], r: [], uses: ['pgf'], when: { xcolor: 'table' } }, { cmds: [], loads: [['package', 'pgf', '', '', 'read']] }).plots.graph;
-  assert.deepEqual(run.loads.map((l) => [l[0], l[2]]), [['pgf', undefined], ['xcolor', 'table']], 'a run without the option');
+test('texlive: who loads a package is said in packages, the rest a link away', () => {
+  const { d } = real(), names = d.packages.slice(0, 40).map((p) => p.name), p = { ...d.byName.get('hyperref'), needed: 350 };
+  const { html } = T.pkg(d, p, { v: [], r: [], needed: names });
+  assert.match(html, /<h3>Used by<\/h3><p>350 packages load it<\/p>/);
+  assert.equal(html.match(/<ul class="tl-builders">(.*?)<\/ul>/)[1].match(/<li>/g).length, 8);
+  assert.match(html, /href="#loads=hyperref&amp;sort=-needed">All 350</);
 });
 
 test('texlive: a file opens the package that holds it, an unknown name the nearest', () => {
@@ -615,11 +715,15 @@ test('texlive: a class has a page with its own facts, its bundle the way there',
   assert.match(html, /part of <a href="#p=latex">/);
   assert.match(html, /href="#p=book&amp;c=%5Cchapter"/);
   assert.match(html, /data-page="book" data-main="book.cls" data-alone/);
-  assert.match(html, /<h3>Options and keys<\/h3> <span class="tl-tag tl-warn"[^>]*>WIP<\/span><\/summary><p>Work in progress: what options do together can still be wrong\.<\/p>/);
+  assert.match(html, /<h3>Options and keys<\/h3><\/summary><p>Rules between options are not checked against TeX yet\.<\/p>/);
   assert.match(html, /of book/);
   assert.doesNotMatch(html, /alltt|LuaLaTeX/);
   const bundle = T.pkg(d, latex, { v: [], r: [] }, sat).html;
-  assert.match(bundle, /<h4>Classes<\/h4><ul class="tl-names"><li><a href="#p=book">book<\/a>/);
+  assert.match(bundle, /<li><a href="#p=book"><code>\\documentclass\{book\}/, 'one row a file');
+  const own = { 'latex.cls': { users: [], loads: [['package', 'alltt', 'latex']] }, 'alltt.sty': { users: [], ident: '2021/01/29 v2.0g defines alltt environment' }, 'book.cls': ran };
+  const parts = T.pkg(d, latex, { v: [], r: [] }, { ...sat, main: 'latex.cls', own }).html;
+  assert.match(parts, /<span>defines alltt environment<\/span>.*?<\/ul><\/details>/, 'what only the package loads is folded away');
+  assert.match(parts, /1 internal file</);
 });
 
 test('texlive: a page names CTAN and a manual only as the lists do', () => {
@@ -645,8 +749,8 @@ test('texlive: of two files with one name the address says whose', () => {
 test('texlive: a topic that repeats a fact is left out', () => {
   const { d } = real(), t = (n) => d.topics.indexOf(n), p = { ...d.byName.get('hyperref'), topics: [t('luatex'), t('tagged-pdf'), t('hyper')] }, topics = (s) => [...T.pkg(d, p, { v: [], r: [] }, { cmds: [], ...s }).html.matchAll(/href="#topic=([^"]+)"/g)].map((m) => m[1]);
   assert.deepEqual(topics({ tagging: 'compatible', only: 'lualatex' }), ['hyper']);
-  assert.deepEqual(topics({ tagging: 'unchecked' }), ['luatex', 'tagged-pdf', 'hyper']);
-  assert.doesNotMatch(T.pkg(d, p, { v: [], r: [] }, { cmds: [], tagging: 'unchecked' }).html, /<dt>Tagged PDF/);
+  assert.deepEqual(topics({ tagging: 'unchecked' }), ['tagged-pdf', 'luatex', 'hyper'], 'its support is a row of its own');
+  assert.match(T.pkg(d, p, { v: [], r: [] }, { cmds: [], tagging: 'unchecked' }).html, /<dt>Tagged PDF<\/dt><dd><a href="#topic=tagged-pdf">supported</, 'as CTAN lists it');
   const fx = T.pkg(d, p, { v: [], r: [] }, { cmds: [], effects: [' ', '\t', '\ufeff', '\u0301', '_'].map((c) => [`catcode of ${c}`, 'was Other', 1]) }).html;
   for (const said of ['space', 'tab', 'U+FEFF', '◌\u0301', '_']) assert.ok(fx.includes(`catcode of ${said}<`), said);
 });
@@ -707,7 +811,7 @@ with tempfile.TemporaryDirectory() as d:
     for name in ("index.html", "db/index.html", "wiki/a.html", "draw/index.html", "texlive/index.html"):
         root = "../" * name.count("/"); (out / name).parent.mkdir(exist_ok=True)
         text = f'<head><link rel="search" href="{root}opensearch.xml"></head>' + (f["header"] + "<main></main>" + f["footer"]).replace("{{repository}}", "https://r").replace("{{root}}", root).replace("{{texlivenav}}", f'<a href="{root}db/index.html">Database</a>')
-        (out / name).write_text(b.MOVED if name.startswith("texlive") else text if not name.startswith("draw") else text.split("<header")[0])
+        (out / name).write_text(b.MOVED if name.startswith("texlive") else text)
     at = out / "wiki/a.html"; at.write_text(at.read_text().replace(*sys.argv[2].split("|")) if sys.argv[2] else at.read_text())
     try: b.check_chrome(out, True); print("whole")
     except sem.Missing as e: print(e)
@@ -848,18 +952,6 @@ test('texlive: a command once with all its packages, a line for each way to call
   assert.match(T.line({ name: '\\foo', by: d.packages.slice(0, 9) }, {}), /data-by="\\foo"[^>]*>\+3</, 'the rest a key away');
 });
 
-test('texlive: the check of the mirrors in its own words, nothing when its files are not as known', () => {
-  const list = 'web,checked,status,warning\nhttps://a.org/ctan,2026-12-25T12:48:08Z,OK,\nhttp://b.org,2026-12-24T01:00:00Z,OUTDATED,"44 hours, behind"\n', html = T.mirrors(list);
-  assert.match(html.replace(/<[^>]+>/g, ''), /^CTAN mirrors 21 OUTDATED1 OKctan-check, 2026-12-25 12:48 UTC$/);
-  for (const bad of ['', '<!doctype html>\n<p>gone', 'web,checked,state\na,b,c\n', 'web,checked,status\na,never,OK\n']) assert.equal(T.mirrors(bad), '');
-  const files = 'mirror,problem,path,size,modified,md5,finding,details\nhttps://a.org/ctan,check,macros/latex/contrib/foo.zip,1,"2026/01/01 00:00:00",x,damaged,"fails its own check, size=1 time=x"\nhttps://a.org/ctan,check,macros/latex/contrib/foobar/x.sty,1,,x,damaged,\nhttps://a.org/ctan,check,macros/latex/contrib/foo/README,1,,x,minor,"only dates, size=2"\n';
-  const one = T.differing(files, '/macros/latex/contrib/foo', '2026-12-25');
-  assert.match(one, /broken<\/span> <code>macros\/latex\/contrib\/foo\.zip<\/code> on <a href="[^"]*mirror\/a\.org_ctan\.html"/);
-  assert.ok(!/foobar|README/.test(one), 'not of another package, not what is harmless');
-  assert.equal(T.differing(files, '/fonts/x', ''), '');
-  assert.equal(T.differing(files, '', ''), '');
-});
-
 test('texlive: kinds, formats and what replaces what', () => {
   const { d } = real(), rows = [['foo', 1, 0, [], [], 1], ['bar', 1, 0, [], [], 1], ['font-a', 1, 0, [0], [], 1], ['x-beamer', 1, 0, [], [], 1], ['tool', 1, 0, [], [], 1]], i = { years: [2026], releases: [], topics: ['font-serif'], licenses: [], shards: 1, packages: rows }, short = [['', 'foo.cls foo-x.sty'], ['', 'bar.sty extra.cls'], ['', 'font-a.sty'], ['', 'beamerthemex.sty'], ['', '']];
   assert.deepEqual(T.decode(i, ...columns(short)).packages.map((p) => p.what), ['class', 'package', 'font', 'theme', 'other'], 'by files and topics where the data does not say');
@@ -868,40 +960,8 @@ test('texlive: kinds, formats and what replaces what', () => {
   assert.deepEqual(T.search(given, '', [['format', 'context'], ['kind', 'bib']]).map((h) => h.p.name).sort(), ['font-a', 'x-beamer']);
   assert.equal(T.chipText(given, ['format', 'context']), 'ConTeXt');
   const list = [['caption2', 'caption', 5, '3.0'], ['a', 'b', 4], ['b', 'c', 3, 2020], ['x', 'y', 2], ['y', 'x', 1]], html = T.overview({ ...d, stats: { ...d.stats, instead: list } }).html, text = html.slice(html.indexOf('Superseded')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  assert.match(text, /^Superseded 3 caption2 → caption 3\.0 5 a → c 4 b → c 2020 3 /, 'the end of the chain, no loop');
-});
-
-test('texlive: filters written in the query are the chips', () => {
-  const { d } = real(),
-    lists = {
-      engines: {
-        xelatex: { ok: [1, 2, 3], fails: [4] },
-        pdflatex: { ok: [2], fails: [1] },
-        lualatex: { ok: [1, 2], fails: [] },
-      },
-    },
-    e = { ...d, engines: ENGINES };
-  const r = (q) => T.read(e, q, lists), chips = (q) => r(q).chips.map((c) => c.join(' ')).join();
-  assert.equal(chips('kind:class tikz engine:XeLaTeX'), 'kind class,engine xelatex');
-  assert.equal(r('kind:class tikz engine:XeLaTeX').words, 'tikz');
-  assert.equal(r('kind:class tikz').done, 'tikz', 'a filter that is finished leaves the box');
-  assert.equal(r('tikz kind:class').done, 'tikz kind:class', 'one at the end may go on');
-  assert.equal(r('tikz kind:class ').done, 'tikz ');
-  assert.equal(chips('-kind:font licence:lppl1.3 in:2022 -loads:PGF '), 'kind !font,license lppl1.3,in 2022,loads !pgf');
-  assert.equal(r('kind:cla').open.v, 'cla', 'half a value asks for nothing yet');
-  assert.deepEqual(T.offers(e, 'kind:cl', [], { lists }).map((c) => c.join()), ['kind,class']);
-  assert.deepEqual(r('kind:clss x').wrong, [['kind:clss', 'no kind “clss”', 'kind:class']]);
-  assert.deepEqual(r('licens:mit ').wrong, [['licens:mit', 'no filter “licens”', 'license:mit']]);
-  assert.equal(r('https://ctan.org').wrong.length, 0);
-  assert.equal(r('cmd:section').words, '\\section');
-  assert.equal(r('env:tikz').words, 'env:tikz');
-  assert.equal(r('"draw tre').open.k, 'phrase');
-  for (const c of [['kind', '!font'], ['topic', 'maths'], ['loads', 'pgf'], ['in', '2022'], ['engine', 'xelatex']]) assert.equal(chips(`${T.written(c)} `), c.join(' '), 'there and back');
-  const at = (...c) => T.search(e, '', c, { lists }).map((h) => h.p.at).sort((a, b) => a - b);
-  assert.deepEqual(at(['engine', 'xelatex']), [1, 2, 3], 'all that load with it, not only with it');
-  assert.deepEqual(at(['engine', 'xelatex'], ['engine', '!pdflatex']), [1, 3]);
-  assert.deepEqual(at(['sole', 'xelatex']), [], 'the others must have failed, not be unchecked');
-  assert.ok(!at(['unrun', 'xelatex']).some((n) => n > 0 && n < 5));
+  assert.match(text, /^Superseded 3 caption2 → caption 3\.0 5 still use it a → c 4 still use it b → c 2020 3 still use it /, 'the end of the chain, no loop');
+  assert.match(html, /<a class="tl-more-of" href="#loads=caption2&amp;sort=-needed">/);
 });
 
 test('texlive: phrases, words left out, patterns, letters in order', () => {
@@ -912,19 +972,24 @@ test('texlive: phrases, words left out, patterns, letters in order', () => {
   if (!/["\\*]/.test(words)) assert.ok(n(`"${words}"`).includes(p.name));
   assert.ok(n('/^pgf/').every((s, i) => i || /^pgf/.test(s)) && n('/^pgf/')[0].startsWith('pgf'));
   assert.equal(n('pg*')[0].slice(0, 2), 'pg');
-  const names = { '\\includegraphics': [1], '\\include@graphics': [1], '\\section': [2], '\\section*': [2], '\\subsection': [2] }, cmds = (q, ...more) => T.groups(T.named(d, q, names, undefined, null, ...more)).map((g) => g.name);
+  const names = { '\\includegraphics': [1], '\\include@graphics': [1], '\\section': [2], '\\section*': [2], '\\subsection': [2] }, cmds = (q) => T.groups(T.named(d, q, names)).map((g) => g.name);
   assert.deepEqual(cmds('\\inclgr'), ['\\includegraphics', '\\include@graphics'], 'those for the author first');
   assert.equal(cmds('includgraphics')[0], '\\includegraphics', 'a word with a typo');
   assert.deepEqual(cmds('\\section*'), ['\\section*']);
   assert.deepEqual(cmds('\\sub*'), ['\\subsection']);
   assert.deepEqual(cmds('/section$/'), ['\\section', '\\subsection']);
-  assert.deepEqual(cmds(`in:${d.packages[2].name}`, true).length, 3, 'a package alone lists what it has');
+  assert.deepEqual(cmds(`in:${d.packages[2].name}`).length, 3, 'a package alone lists what it has');
   assert.equal(T.marked('includegraphics', 'graph'), 'include<mark>graph</mark>ics');
   assert.equal(T.marked('\\toprule', 'toprule'), '\\<mark>toprule</mark>', 'the whole name is a match, too');
   assert.equal(T.marked('includegraphics', 'inclgr'), '<mark>incl</mark>ude<mark>gr</mark>aphics');
   assert.equal(T.marked('<b>', 'x'), '&lt;b&gt;');
-  assert.equal(T.pieces('-kind:font "a b" \\x /^a/').filter((b) => b.k !== 'gap').map((b) => b.k).join(), 'field,phrase,command,pattern');
-  assert.equal(T.pieces('a  b:"c d" "e').map((b) => b.t).join(''), 'a  b:"c d" "e', 'no letter is lost');
+});
+
+test('texlive: a pattern anchored at letters says which names to fetch', () => {
+  const { d } = real(), start = (q) => T.startOf(T.read(d, q));
+  assert.equal(start('/^\\\\pgfmath.*set/'), 'pgfmath');
+  assert.equal(start('/^pgf/'), 'pgf');
+  for (const q of ['/^ab?c/', '/^a|b/', '/set$/', '/pgf/']) assert.equal(start(q), '', q);
 });
 
 test('texlive: keys as a tree, a clash by what it means, the documentation first', () => {
@@ -933,16 +998,22 @@ test('texlive: keys as a tree, a clash by what it means, the documentation first
   assert.match(t, /Options and keys 3 .*colorlinks = true \| false initial: false not with ocgcolorlinks Colours the text of links\./);
   assert.match(t, /Field 2 .*style = round/, 'a value is no key of its own');
   assert.match(plain(page({ keys: [{ n: '/errors/x' }, { n: 'mine' }] })), /Options and keys 1 .*mine/, 'no keys of others');
-  const c = page({ issues: [{ k: 'clash', t: `\\foo is also defined by ${other}` }, { k: 'clash', n: '\\bar', other, how: 'wraps', file: 'x.sty', after: 'works' }] });
+  const clash = (n, more) => ({ k: 'clash', n, other, ...more });
+  const c = page({ issues: [clash('\\foo', {}), clash('\\bar', { how: 'wraps' })] });
   assert.match(plain(c), /Names other packages define too 2 /);
-  assert.match(plain(c), /not compared yet \\foo/);
-  assert.match(plain(c), /x\.sty one loads the other \\bar loaded after: works/);
+  assert.match(plain(c), /\\foo not compared .*\\bar one loads the other/);
   assert.ok(!/name clash/.test(c) && c.includes(`href="#p=${other}"`), 'only another meaning is a finding');
-  assert.match(plain(page({ issues: [{ k: 'clash', n: '\\bar', other, how: 'differs' }] })), /SaTeX(?:'|&#39;)s findings .*name clash .*another meaning/);
+  const at = ['tex/latex/a/a.sty', 7], theirs = ['tex/latex/b/b.sty', 9];
+  const two = [clash('\\same', { how: 'same' }), clash('\\bar', { how: 'differs', args: true, at, theirs })];
+  const found = page({ issues: two });
+  assert.match(plain(found), /SaTeX(?:'|&#39;)s findings 1 .*1 name clash \\bar other arguments hyperref a\.sty:7 , /);
+  assert.match(found, /href="https:\/\/git\.texlive\.info\/texlive\/tree\/Master\/texmf-dist\/tex\/latex\/b\/b\.sty#n9"/);
   const g = page({ cmds: [{ n: '\\href', use: '\\href{⟨url⟩}{⟨text⟩}', doc: 'Makes the text a link to the address.' }, { n: '\\x', use: '\\x', doc: '^^A%% x.dtx -- part of something' }] }, { docs: [['hyperref.pdf', ''], ['hyperref-doc.pdf', 'Manual, PDF version']] });
   assert.match(g, /class="tl-manual" href="[^"]*hyperref-doc\.pdf/);
   assert.ok(g.indexOf('tl-guide') < g.indexOf('tl-dists'));
-  assert.equal(g.slice(g.indexOf('tl-first'), g.indexOf('</section>')).match(/<li>/g).length, 1, 'a file\'s head is no documentation');
+  assert.doesNotMatch(g, /the manual names/, 'no command is picked where the manual names none');
+  const cmds = [{ n: '\\x', use: '\\x', doc: '^^A%% x.dtx -- part of something' }];
+  assert.doesNotMatch(page({ cmds }, { told: ['\\x'] }), /x\.dtx/, 'a file\'s head is no documentation');
 });
 
 test('texlive: a release asks what the command was then', () => {
@@ -977,8 +1048,8 @@ test('texlive: a package that was tried and a release that was not run say so', 
   assert.match(tried, /Not analyzed: stopped after 15 s/);
   assert.doesNotMatch(tried, /not analyzed yet/i);
   const page = T.pkg(d, p, { v: [], r: [] }, { cmds: [], analyzed: { of: 2026 }, unchecked: ['signatures', 'lint'] }).html;
-  assert.equal(page.match(/not checked/g).length, 1, 'said once');
-  assert.match(page, /arguments and lint not checked/);
+  assert.equal(page.match(/not linted/g).length, 1, 'said once');
+  assert.match(page, /arguments not analyzed/);
   const e = { ...d, stats: { ...d.stats, sat: { ...d.stats.sat, years: { 2023: 'list', 2025: 'run' } } } };
   assert.match(T.release(e, 2023, '').html, /SaTeX has not analyzed this release yet/);
   assert.doesNotMatch(T.release(e, 2025, '').html, /has not analyzed/);
@@ -1073,4 +1144,11 @@ test('texlive: options tried together', () => {
   assert.deepEqual(states('a/z', 'a/x'), { 'a/z': 'clash', 'a/x': 'clash', 'a/w': 'replaced' });
   assert.equal(M.latex('a.cls', rows, given('a/x', '/a/k')), '\\documentclass[x]{a}\n\\pgfkeys{/a/k={1, 2}}');
   assert.equal(M.latex('a.sty', rows, given('a/k')), null);
+});
+
+test('texlive: a name says how each package stands to it, the strongest first', () => {
+  const { d, x } = real(), at = (n) => d.byName.get(n).at;
+  const lists = { redefines: { '\\section': [[at('hyperref'), 'hyperref.sty', 7]] }, mentions: { '\\section': [at('caption')] } };
+  const hits = T.search(d, '\\section', [], { ...x, lists }).map((h) => [h.p.name, h.why]);
+  assert.deepEqual(hits.slice(1), [['hyperref', 'redefines \\section, hyperref.sty:7'], ['caption', '\\section named in its description, not analyzed yet']]);
 });

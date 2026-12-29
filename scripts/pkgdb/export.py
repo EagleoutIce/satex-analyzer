@@ -9,7 +9,7 @@ from pathlib import Path
 from . import columns, letters, models
 from .package_pages import loads_of
 from .schema import GIT, KERNEL, NOT_RUN, ONLY, Column, field, fill, public, shard_of
-from .totals import by_engine, by_year, common, history, listed, nature, totals
+from .totals import by_engine, by_year, common, defined_on, history, listed, nature, place_of, totals
 
 SHOWN = 50  # issues of one kind on a page
 
@@ -60,6 +60,19 @@ class Names:
         return [[n, len(self.clash[n]), 0, self.by_use(n)[:5]] for n in top]
 
 
+def compared(command, page, other):
+    """What two pages' runs show of a command both define: how the definitions stand, where each is, and whether the
+    usage differs."""
+    a, b = defined_on(page, command), defined_on(other, command)
+    facts = {
+        "how": nature(command, page, other),
+        "at": place_of(page, a),
+        "theirs": place_of(other, b),
+        "args": bool(a and b and a.get("use") != b.get("use")),
+    }
+    return {k: v for k, v in facts.items() if v}
+
+
 def clashes_of(name, page, pages, names):
     """The issues of a page's commands that other packages define, and how many of its commands those are."""
     shared = [c for c in sorted({c["n"] for c in page["cmds"]}) if set(names.clash.get(c, ())) - {name}]
@@ -67,8 +80,7 @@ def clashes_of(name, page, pages, names):
     for command in shared[:SHOWN]:
         for other in [o for o in names.by_use(command) if o != name][:5]:
             issue = {"k": "clash", "n": command, "other": other, "t": f"{command} is also defined by {other}"}
-            how = nature(command, page, pages[other]) if other in pages else None
-            issues.append(issue | ({"how": how} if how else {}))
+            issues.append(issue | (compared(command, page, pages[other]) if other in pages else {}))
     return issues, len(shared)
 
 
@@ -210,6 +222,7 @@ def export(got, releases, index, shards, lists_):
     files |= ctan_pages(got["ctan"], index, rows, median) | git_pages(got["git"], index, shards, median)
     engines = with_engines(got, index, shards)
     lists_["engines"] = by_engine(engines, {row[Column.NAME]: i for i, row in enumerate(index["packages"])})
+    lists_["redefines"] = redefining(pages | got["ctan"], {row[Column.NAME]: i for i, row in enumerate(index["packages"])})
     for name, runs in got["open"].get(str(years[-1]), {}).items():
         # without a page nothing else says that it was tried
         if name in rows and name not in pages and runs.get("load", NOT_RUN) != NOT_RUN:
@@ -217,6 +230,16 @@ def export(got, releases, index, shards, lists_):
     if got.get("news"):
         files["news.json"] = {k: got["news"][k] for k in ("checked", "events", "failed")}
     return files
+
+
+def redefining(pages, rows):
+    """`{command: [[row, file, line]]}` of the commands a package sets anew."""
+    out = collections.defaultdict(list)
+    for name, page in pages.items():
+        changed = page.get("changed")
+        for command in changed if isinstance(changed, list) else ():
+            out[command["n"]].append([rows[name], Path(page["files"][command["f"]]).name, command["l"]])
+    return dict(sorted(out.items()))
 
 
 def with_engines(got, index, shards):

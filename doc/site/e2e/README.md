@@ -46,7 +46,7 @@ node doc/site/e2e/run.mjs --port 8472 --tier quick
 | `E2E_WARM_MS` | how long to wait for a fresh server to build its TeX caches, default 30 min |
 | `E2E_DUMPFRAMES=1` | typing scenarios write their frames, boxes and words as JSON |
 
-Each run writes `results.md`, `results.json`, a screenshot per failure and, when the language server stopped, a crash repro (`crash/<scenario>/`: every text sent, the timeline, the worker log) into its own directory. Runs side by side never share a directory or a browser profile.
+Each run writes `results.md`, `results.json` (with each page error's stack, `pageErrors`, and the first console warnings, `console`), a screenshot per failure and, when the language server stopped, a crash repro (`crash/<scenario>/`: every text sent, the timeline, the worker log) into its own directory. Runs side by side never share a directory or a browser profile.
 
 ## Tiers
 

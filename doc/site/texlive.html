@@ -13,6 +13,8 @@
 <meta name="satex-docs" content="{{root}}{{docsearch}}">
 <script src="{{root}}{{escapejs}}" defer></script>
 <script src="{{root}}{{sitejs}}" defer></script>
+<script src="{{root}}{{relationsjs}}" defer></script>
+<script src="{{root}}{{queryjs}}" defer></script>
 <script src="{{root}}{{modeljs}}" defer></script>
 <script src="{{root}}{{optionsjs}}" defer></script>
 <script src="{{root}}{{texlivejs}}" defer></script>
@@ -25,20 +27,30 @@
   <search id="tl-top">
     <div id="tl-box">
       <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L14 14"/></svg>
-      <div id="tl-in"><div id="tl-paint" aria-hidden="true"></div><input type="text" id="tl-search" placeholder="Package, \command, words, or kind:class" aria-label="search packages, files, commands, topics, licenses and the words of manuals" aria-describedby="tl-keys" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search"></div>
+      <div id="tl-in">
+        <div id="tl-paint" aria-hidden="true"></div>
+        <input type="text" id="tl-search" role="combobox" aria-expanded="false" aria-controls="tl-complete" aria-autocomplete="list"
+          placeholder="Package, \command, words, or kind:class" aria-describedby="tl-keys"
+          aria-label="search packages, files, commands, topics, licenses and the words of manuals"
+          autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="search">
+        <div id="tl-removes"></div>
+      </div>
       <kbd aria-hidden="true" title="press / to search">/</kbd>
       <button type="button" id="tl-ask" aria-label="how to search" title="How to search">?</button>
       <button type="button" id="tl-clear" aria-label="clear the search" title="Clear (Esc)" hidden><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8"/></svg></button>
     </div>
-    <span id="tl-keys" class="tl-heard">Arrow down goes to the hits, Enter opens the first, Escape clears.</span>
+    <ul id="tl-complete" role="listbox" aria-label="completions" hidden></ul>
+    <span id="tl-keys" class="tl-heard">Ctrl and Space lists completions, Arrow down goes to the hits, Enter opens the first, Escape clears.</span>
     <p id="tl-wrong" role="status" hidden></p>
-    <div id="tl-offers" role="group" aria-label="filters for the words typed"></div>
     <div id="tl-legend" role="group" aria-label="filters"></div>
   </search>
   <div id="tl-view"><p class="muted">Loading…</p></div>
   <dialog id="tl-help" aria-labelledby="tl-help-t">
     <h2 id="tl-help-t">Search</h2><button type="button" data-shut aria-label="close">×</button>
-    <p><button type="button" data-try="draw trees -beamer">draw trees -beamer</button> words, none with a minus<br><button type="button" data-try='"commutative diagram"'>"commutative diagram"</button> a phrase<br><button type="button" data-try="tikz*">tikz*</button> any letters<br><button type="button" data-try="/^\\pgfmath.*set/">/^\\pgfmath.*set/</button> a regular expression, for names</p>
+    <p>Words find packages, a <code>\</code> finds commands. Terms side by side must all match. Join alternatives with <code>or</code>, group them with brackets, and leave something out with <code>not</code> or <code>-</code>.</p>
+    <ul class="tl-examples"></ul>
+    <h3>Fields</h3>
+    <p>Years, dates and numbers take <code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code> and ranges as <code>2020..2023</code>. Several values: <code>kind:class,theme</code>.</p>
     <dl></dl>
   </dialog>
   <div id="tl-tip" role="tooltip" hidden></div>

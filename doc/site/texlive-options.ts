@@ -49,16 +49,10 @@ function said(row: Row, words: Words, link: Link): string[] {
 }
 
 const UNSURE: Partial<Record<string, string>> = {
-  may: 'SaTeX had to guess some values, so these rules may not always hold',
   unknown: 'SaTeX could not follow what it does',
 };
 
-/** TeX Live's own copy of a file, at a line. It is today's: an old release may have had other lines. */
-const source = (row: Row) => `https://tug.org/svn/texlive/trunk/Master/texmf-dist/${row.path}?view=markup#l${row.line}`;
-const place = (row: Row) =>
-  row.path && row.line
-    ? `defined in <a href="${esc(source(row))}" target="_blank" rel="noopener">${esc(last(row.path))}, line ${row.line}</a>`
-    : '';
+const place = (row: Row) => row.path && row.line ? `defined in ${self.satexPlace(row.path, row.line)}` : '';
 
 function about(row: Row, link: Link): string {
   const parts = [...said(row, INSIDE, link), UNSURE[row.effects ?? ''] ?? '', place(row)];

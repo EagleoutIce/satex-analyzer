@@ -20,6 +20,17 @@ ANALYZED = ("latex", "plain", "amstex")  # the formats satex has
 LATEX_OF = {"pdftex": "pdflatex", "xetex": "xelatex", "luatex": "lualatex", "eptex": "platex", "euptex": "uplatex"}
 
 
+# the engines a reader knows, each with the programs that are it
+ENGINES = {
+    "TeX": ("tex",),
+    "pdfTeX": ("pdftex", LATEX_OF["pdftex"]),
+    "XeTeX": ("xetex", LATEX_OF["xetex"]),
+    "LuaTeX": ("luatex", LATEX_OF["luatex"]),
+    "pTeX": ("ptex", LATEX_OF["eptex"]),
+    "upTeX": ("uptex", "euptex", LATEX_OF["euptex"]),
+}
+
+
 class Answer(enum.StrEnum):
     """What satex says of a package's main file under a program. One that is not named was not asked."""
 
@@ -136,6 +147,7 @@ class Column(enum.IntEnum):
     FORMATS = 14  # a bit for each of `formats`, 0: not known
     LOADABLE = 15  # a bit for each format of `engines` that has a file of it to load
     ANALYZED = 16  # the day of its last analysis, in days since 1970, 0: not known
+    CHANGED = 17  # the day of the last version, in days since 1970, 0: at most YEAR is known
 
 
 def fill(row, column, value):

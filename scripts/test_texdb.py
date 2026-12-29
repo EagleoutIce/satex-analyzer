@@ -625,6 +625,18 @@ class Runs(unittest.TestCase):
         )
         self.assertEqual(how(page(), page("2", main="b.sty")), (None,) * 2)
 
+    def test_a_clash_names_both_definitions(self):
+        page = lambda path, use: {
+            "main": path,
+            "files": [path],
+            "cmds": [{"n": "\\x", "f": 0, "l": 3, "h": use, "use": use}],
+            "loads": [],
+        }
+        self.assertEqual(
+            export.compared("\\x", page("a.sty", "\\x{a}"), page("b.sty", "\\x")),
+            {"how": "differs", "at": ["a.sty", 3], "theirs": ["b.sty", 3], "args": True},
+        )
+
     def test_the_history_of_a_command(self):
         page = {
             "ran": [2019, 2022, 2025],

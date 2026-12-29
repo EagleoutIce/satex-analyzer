@@ -115,6 +115,22 @@ test('an edit waits for its build only as long as the last one overran', () => {
   assert.deepEqual([rest(400), rest(1000), rest(1200), rest(9000), rest(400, false)], [0, 0, 200, 1000, 1000]);
 });
 
+test('a hover answered after the text got shorter shows nothing', async () => {
+  const doc = (text) => ({ length: text.length, lineAt: (at) => { if (at > text.length) throw new RangeError(`Invalid position ${at}`); return { number: 1, from: 0, text }; } });
+  let answer;
+  const hoverCard = new Function('lsp', `const running = 0, keptHovers = new Map(), hoverActions = [], explainedLast = new Map(), manifest = {}, state = {}, self = { satexMade: { of: () => null } };
+    const push = () => {}, uri = () => 'u', wordAt = () => [0, 4, 'word', false], position = (d, o) => ({ line: d.lineAt(o).number - 1, character: o }), findingsAt = () => [], typedTools = () => [], card = (v) => v;
+    ${part('async function hoverCard(v, pos)')}\nreturn hoverCard;`)(() => new Promise((ok) => { answer = ok; }));
+  const shown = async (after) => {
+    const view = { state: { doc: doc('some words here') } }, card = hoverCard(view, 9);
+    if (after) view.state.doc = after;
+    answer({ contents: 'about it' });
+    return (await card)?.html;
+  };
+  assert.match(await shown(null), /about it/);
+  assert.equal(await shown(doc('some')), undefined);
+});
+
 test('a finding at the caret shows once the keys rest', () => {
   assert.match(part('const typingRest ='), /play\.check_delay/);
   let now = 0;

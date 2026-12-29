@@ -1816,9 +1816,9 @@
     async function hoverCard(v, pos) {
       // The server has the text; it answers from its last analysis at once.
       push();
-      const line = v.state.doc.lineAt(pos), word = wordAt(line.text, pos - line.from);
+      const text = v.state.doc, line = text.lineAt(pos), word = wordAt(line.text, pos - line.from);
       const key = word?.[3] ? `${uri()}|${word[2]}` : null;
-      const asking = lsp('textDocument/hover', { textDocument: { uri: uri() }, position: position(v.state.doc, pos) }).catch(() => null)
+      const asking = lsp('textDocument/hover', { textDocument: { uri: uri() }, position: position(text, pos) }).catch(() => null)
         .then((r) => { if (key && r) keptHovers.set(key, r); return r; });
       const result = running && keptHovers.has(key) ? keptHovers.get(key) : await asking;
       const c = result?.contents;
@@ -1830,7 +1830,7 @@
         opens += `<p class="sd-hover-open"><a href="#" class="sd-open" data-position="${escape(JSON.stringify(pos))}">${escape(title)}</a></p>`;
         return '';
       }).replace(/(?: · )?\[[^\]]+\]\(command:satex\.openView\?[^)\s]+\)/g, '').trim(); // a widget's link: its button below
-      const p = position(v.state.doc, pos), found = findingsAt(p.line, p.character);
+      const p = position(text, pos), found = findingsAt(p.line, p.character);
       const tools = value && !running ? await typedTools(p) : [];
       // a command: the same card as the Explain panel, the server's Markdown until its records are there
       // (during a run the last records it was explained with: the card stays the same card when the run ends, never the
@@ -1841,13 +1841,15 @@
       if (!value && !opens && !found.length && running && word?.[3]) return { from: line.from + word[0], to: line.from + word[1], html: `<div class="hover hover-busy muted">\\${escape(word[2])}: the hover shows once the analysis under way ends</div>` };
       if (!value && !opens && !found.length) return null;
       // the card stays over the word it is of: in a finding's range, each word has its own hover
-      const range = result?.range, [from, to] = range ? [at(v.state.doc, range.start), at(v.state.doc, range.end)]
+      const range = result?.range, [from, to] = range ? [at(text, range.start), at(text, range.end)]
         : word ? [line.from + word[0], line.from + word[1]] : found.length ? span(found[0][0].range) : [pos, pos];
       const widgets = tools.filter((t) => t[3]);
       const buttons = widgets.length ? `<div class="hover-tools">${widgets.map(([label, , i]) => `<button type="button" class="small ghost" data-tool="${i}">${escape(label)}</button>`).join('')}</div>` : '';
       // the name among every package's names and their manuals: one quiet line
       const lib = word?.[3] ? `<a class="hover-lib muted" href="../search/?q=${encodeURIComponent(word[2])}${manifest.local ? `&file=${encodeURIComponent(state.root ?? '')}` : ''}" target="_blank" rel="noopener">Search the library for \\${escape(word[2])} ↗</a>` : '';
       const body = (macro || (value ? card(value) : '')) + (macro || value ? lib : '');
+      // typed or replaced while the server answered: the card would stand in another text
+      if (v.state.doc !== text) return null;
       // the card's value links are of the text the hover answered
       const texts = self.satexMade.of(result), made = texts ? ` data-made="${++cardSeq}"` : '';
       if (texts) { cardTexts.set(cardSeq, texts); cardTexts.delete(cardSeq - 8); }

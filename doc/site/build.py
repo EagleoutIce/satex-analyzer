@@ -625,7 +625,7 @@ def bind_commit_links(body):
 
 
 def check_chrome(out, database):
-    """Checks that every page has the same header, footer and search entry, except Draw, `texlive/` and
+    """Checks that every page has the same header, footer and search entry, except `texlive/` and
     `play/texfiles/`."""
     bad, seen = [], {}
     for f in sorted(out.rglob("*.html")):
@@ -635,8 +635,6 @@ def check_chrome(out, database):
         text, root = f.read_text(), "../" * name.count("/")
         if database and not re.search(rf'<link\b[^>]*rel="?search"?[^>]*href="?{re.escape(root)}opensearch\.xml', text):
             bad.append(f"{name} does not name opensearch.xml")
-        if name == "draw/index.html":
-            continue
         for part, mark in (("header", 'class="?top'), ("footer", "")):
             found = [m for m in re.findall(rf"<{part}\b.*?</{part}>", text, re.S) if re.search(mark, m) and (mark or "MIT license" in m)]
             if len(found) != 1:
@@ -2009,11 +2007,13 @@ def database_page(out, data, values):
         "first": str(FIRST_RELEASE),
         "data": data,
         "texlivejs": emit(out, "texlive.js", script("texlive.js")),
+        "relationsjs": emit(out, "texlive-relations.js", script("texlive-relations.js")),
+        "queryjs": emit(out, "texlive-query.js", script("texlive-query.js")),
         "modeljs": emit(out, "texlive-model.js", script("texlive-model.js")),
         "optionsjs": emit(out, "texlive-options.js", script("texlive-options.js")),
     }
     (out / "db/index.html").write_text(minify_html(fill((SITE / "texlive.html").read_text(), values)))
-    now = {"data": data, "scripts": [values["modeljs"], values["optionsjs"], values["texlivejs"]]}
+    now = {"data": data, "scripts": [values["relationsjs"], values["queryjs"], values["modeljs"], values["optionsjs"], values["texlivejs"]]}
     (out / "db/now.json").write_text(json.dumps(now))
     (out / "texlive").mkdir()
     (out / "texlive/index.html").write_text(MOVED)
@@ -2742,6 +2742,7 @@ def main():
         db = re.search(r'href="([^"]+)"', nav)[1] if nav else ""
         parts["showcase"] = showcase(out, live, out / Path(db).parent / lists_data if db else None, db)
         parts["compilestats"] = compile_stats(SITE / "bench/compile.json")
+        parts["plugincount"] = str(sum(len(category["plugins"]) for category in manifest["typePlugins"]))
         page("index.html", "Static Analysis for (La)TeX and Friends", fill((SITE / "home.html").read_text(), {
             **assets, **parts, "texlivelink": f'<a class="button ghost" href="{db}">Database</a>' if db else "", "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"])}), side=False)
     home()
@@ -2750,7 +2751,7 @@ def main():
     if TEXLIVE:
         database_page(out, lists_data, {**shell("../"), **chrome("../")})
     (out / "draw").mkdir(exist_ok=True)
-    (out / "draw/index.html").write_text(minify_html(fill((SITE / "draw.html").read_text(), {**shell("../"), "symbols": manifest["symbols"]})))
+    (out / "draw/index.html").write_text(minify_html(fill((SITE / "draw.html").read_text(), {**shell("../"), **chrome("../"), "symbols": manifest["symbols"]})))
     if not args.docs_only:
         (out / "search").mkdir(exist_ok=True)
         lib = emit(out, "library.json", library(args.satex.resolve(), work))

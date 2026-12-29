@@ -92,14 +92,25 @@ def common(pages, years):
     return out, names
 
 
+def defined_on(page, name):
+    """The command `name` as `page` shows it, None where it does not."""
+    return next((c for k in ("cmds", "changed") for c in page.get(k, ()) if c["n"] == name), None)
+
+
+def place_of(page, command):
+    """`[path, line]` of the definition of a [`defined_on`] command, None where the runs name none."""
+    if not command or "f" not in command:
+        return None
+    return [page["files"][command["f"]], command.get("l")]
+
+
 def nature(name, page, other):
     """How the definitions of a name in two packages stand to each other, by what the runs of both show: they are the
     `same` or it `differs`. `wraps`: one of the two loads the other, and their definitions were not compared: it may wrap the
     other's or replace it (bookmark and hyperref's `\\ReadBookmarks`). None: not known."""
-    of = lambda p: next((c for k in ("cmds", "changed") for c in p.get(k, ()) if c["n"] == name), None)
     files = lambda p: {Path(f).name for f in p["files"]} | {p["main"]}
     loads = lambda p: {n + (".cls" if kind == "class" else ".sty") for kind, n, *_ in p.get("loads", ())}
-    a, b = of(page), of(other)
+    a, b = defined_on(page, name), defined_on(other, name)
     if loads(page) & files(other) or loads(other) & files(page):
         return "wraps"
     if not a or not b or "h" not in a or "h" not in b:

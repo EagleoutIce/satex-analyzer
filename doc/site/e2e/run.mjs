@@ -112,6 +112,8 @@ async function runner(url) {
     const bare = r.hung || r.dead ? null : await soon(p?.eval(`({ n: self.__e2e.bareFrames, at: self.__e2e.bare.slice(0, 3) })`));
     if (bare?.n) r.fails.push(`overlay over a page with no drawn image in ${bare.n} frames: ${JSON.stringify(bare.at)}`);
     r.pageErrors = (p?.errors ?? []).slice(0, 5);
+    // CodeMirror catches what a key's handler throws and only logs it
+    r.console = (p?.consoleLog ?? []).slice(0, 5);
     if (!r.hung) await soon(p?.close());
     p = null;
     r.ms = Date.now() - t0; r.area = sc.area; r.round = round;

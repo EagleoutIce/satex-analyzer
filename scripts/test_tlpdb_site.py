@@ -391,6 +391,17 @@ class Lists(unittest.TestCase):
         site.last_versions(index, shards, {"dated": {"version": {"date": "2025-08-29"}}})
         self.assertEqual({r[0]: (r + [0] * 13)[12] for r in index["packages"]}, {n: y for n, (_, _, y) in rows.items()})
 
+    def test_the_day_of_the_last_change_is_one_the_data_names(self):
+        self.assertEqual(site.day_of(2025, ["2024-01-02", "2025/03/04", "2025-02-01 v2", "2025-13-01", "", None]), 20151)
+        self.assertEqual(site.day_of(2023, ["2024-01-02", "2023", "2023-1-1"]), 0, "a year alone names no day")
+        index = {"years": [2020, 2025], "packages": [["full"], ["year"]]}
+        shards = [{} for _ in range(schema.SHARDS)]
+        for name in ("full", "year"):
+            shards[schema.shard_of(name)][name] = {"key": name}
+        entries = {"full": {"version": {"date": "2025-03-04"}}, "year": {"version": {"date": "2025"}}}
+        site.last_versions(index, shards, entries)
+        self.assertEqual([schema.field(r, schema.Column.CHANGED) for r in index["packages"]], [20151, 0])
+
     def test_the_kernels_release(self):
         self.assertEqual(
             [site.latex_release(v) for v in ("2020-10-01-PL4", "2021-11-15 PL1", "2023-11-01", "", "pre-release 1")],
