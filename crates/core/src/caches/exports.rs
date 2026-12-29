@@ -166,7 +166,9 @@ impl Exports {
     pub fn of(roots: &[PathBuf], cache: Option<&Path>, definers: &[String], limits: &Limits) -> Exports {
         let stamps = crate::caches::distribution::stamps_for(roots, cache);
         let file = cache.map(|dir| {
-            let mut joined: String = roots.iter().map(|r| r.display().to_string()).collect();
+            // What a build reads out of a package is its own: an older one's answer is not taken.
+            let mut joined = crate::caches::format::cache_key().to_string();
+            roots.iter().for_each(|r| _ = write!(joined, "\0{}", r.display()));
             definers.iter().for_each(|d| _ = write!(joined, "\0{d}"));
             dir.join(format!("exports-v{VERSION}-{:08x}.postcard", crate::caches::format::digest(joined.as_bytes())))
         });
