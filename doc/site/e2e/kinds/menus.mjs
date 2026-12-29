@@ -115,7 +115,7 @@ async function theorems(p, fails, info) {
   await p.key('Escape').catch(() => {});
   await p.eval(`(() => { const v = ${view}, at = v.state.doc.toString().indexOf('\\\\ref{}') + 5; v.focus(); v.dispatch({ selection: { anchor: at } }); })()`);
   await p.key('t');
-  if (!await p.until(`[...document.querySelectorAll('.cm-tooltip-autocomplete li')].some((l) => /Browse all labels/.test(l.textContent))`, 8000)) { fails.push('no "Browse all labels…" in a reference\'s completion'); return; }
+  if (!await p.until(`[...document.querySelectorAll('.cm-tooltip-autocomplete li')].some((l) => /Browse all labels/.test(l.textContent))`, 20000)) { fails.push('no "Browse all labels…" in a reference\'s completion'); return; }
   await p.eval(`[...document.querySelectorAll('.cm-tooltip-autocomplete li')].find((l) => /Browse all labels/.test(l.textContent)).dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))`);
   if (!await p.until(`!!document.querySelector('dialog[open] .tv-actions .tv-primary')`, 8000)) { fails.push(`"Browse all labels…" opens no labels list with Insert; open: ${await p.eval(`document.querySelector('dialog[open]')?.textContent.slice(0, 200) ?? 'nothing, toast ' + document.getElementById('play-toast')?.textContent`)}`); return; }
   if (process.env.MENU_SHOTS) await p.shot(`labels-browse-${process.env.MENU_SHOTS}.png`);

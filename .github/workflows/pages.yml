@@ -25,10 +25,11 @@ on:
 permissions:
   contents: read
 
-# A push takes the place of the one before it. Only the deployment itself is never interrupted (`publish`).
+# A push waits for the run before it, and only the newest one waits: cancelling it would leave the site old while pushes
+# come faster than a run ends.
 concurrency:
   group: pages-${{ github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'push' }}
+  cancel-in-progress: false
 
 jobs:
   wasm:
