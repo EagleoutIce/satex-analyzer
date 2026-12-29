@@ -105,6 +105,7 @@ def fetch_lists(lists, repo, kept, years=None):
                 print(f"texlive: {year} not from {url}: {e}", file=sys.stderr)
         last = kept / f"tlpdb-{year}.xz"
         if last.exists() and not (path.exists() and whole_list(gzip.decompress(path.read_bytes()))):
+            print(f"::warning::texlive: the package list of {year} is the one of the last pack", file=sys.stderr)
             path.write_bytes(gzip.compress(lzma.decompress(last.read_bytes()), 9, mtime=0))
     return [year for year in years if not (lists / f"{year}.gz").exists()]
 

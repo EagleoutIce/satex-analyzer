@@ -145,9 +145,9 @@ class Runner:
         return self.written(tree, path.replace("/", "~"), form, text)
 
     def written(self, tree, name, form, text):
-        """A document of `form` for a release, written once for all threads."""
+        """A document of `form` for a release, written once a run for all threads: an earlier run's may be another."""
         at = self.cache / "starts" / str(tree.year) / f"{name}.tex"
-        if not at.exists():
+        if str(at) not in self.formats:
             at.parent.mkdir(parents=True, exist_ok=True)
             part = at.with_suffix(f".{threading.get_ident()}")
             part.write_bytes(text.encode())
