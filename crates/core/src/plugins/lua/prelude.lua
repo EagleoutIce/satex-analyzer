@@ -205,7 +205,7 @@ lua = partly({ get_functions_table = function() return satex.functions end,
   newtable = function() return {} end, bytecode = {}, name = {},
   version = satex.jit and "Lua 5.1" or "Lua 5.3" }, "lua")
 lua.setbytecode, lua.getbytecode = function(n, f) lua.bytecode[n] = f end, function(n) return lua.bytecode[n] end
-font = partly({ id = libs.font.id }, "font")
+font = partly({ id = libs.font.id, define = function() return satex.new_font() end }, "font")
 -- `kpse.new`: another program's search, which finds what satex does not know.
 kpse = partly({ find_file = libs.kpse.find_file, new = function() return marker end }, "kpse")
 lfs = partly({
@@ -216,13 +216,13 @@ lfs = partly({
 pdf = partly({ getcreationdate = libs.pdf.getcreationdate }, "pdf")
 md5 = partly({ sum = libs.md5.sum }, "md5")
 unicode = { utf8 = partly({ char = utf8.char }), ascii = partly(), latin1 = partly(), grapheme = partly() }
--- Status values are unknown; its functions fail.
+-- Status values LuaTeX has are unknown; its functions fail.
 status = setmetatable({}, { __index = function(_, k)
   local f = libs.status[k]
   if f then return f() end
   local nth = ({ banner = 1, luatex_version = 2, luatex_revision = 3 })[k]
   if nth then return (select(nth, satex.release())) end
-  return marker
+  return lacking(fields.status[k])
 end })
 
 -- LuaTeX manual, "Callbacks": registering one whose effect satex does not
@@ -330,6 +330,12 @@ do
       end
     end
   end
+  -- What only makes values of its arguments, with the number of values it gives, -1 if that differs.
+  for name, n in pairs { byte = -1, char = 1, find = -1, format = 1, gsub = 2, len = 1, lower = 1, match = -1, rep = 1,
+    reverse = 1, sub = 1, upper = 1 } do
+    string[name] = satex.pure(string[name], n)
+  end
+  tostring, tonumber = satex.pure(tostring, 1), satex.pure(tonumber, 1)
   string.bytes = walking(function(s, i) return byte(s, i), nil, 1 end)
   string.characters = walking(function(s, i) return sub(s, i, i), nil, 1 end)
   string.bytepairs = walking(function(s, i) return byte(s, i), byte(s, i + 1), 2 end)
@@ -391,14 +397,24 @@ node = partly({
 -- A node the program made itself, which no list of TeX's holds: what is done to it changes nothing of TeX, and what it
 -- holds is unknown. Every function that gives or takes one of TeX's nodes is unknown.
 local own = { __index = function() return marker end, __newindex = function() end, __name = "luatex.node" }
-local function a_node() return satex.userdata(own) end
-local function on_own(n) if type(n) ~= "userdata" or getmetatable(n) ~= own then unknown() end end
+local whatsit = { __index = own.__index, __newindex = own.__newindex, __name = own.__name }
+local function a_node(kind)
+  return satex.userdata((kind == "whatsit" or kind == node_types.whatsit) and whatsit or own)
+end
+local function on_own(n)
+  local of = type(n) == "userdata" and getmetatable(n)
+  if of ~= own and of ~= whatsit then unknown() end
+  return of
+end
 local node_field = getmetatable(node).__index
 getmetatable(node).__index = function(t, name)
   local known = node_field(t, name)
   if known ~= unknown_function then return known end
   if name == "new" then return a_node end
-  if name == "copy" then return function(n) on_own(n) return a_node() end end
+  if name == "copy" then return function(n) return satex.userdata(on_own(n)) end end
+  if name == "write" then
+    return function(...) for _, n in ipairs { ... } do satex.append(on_own(n) == whatsit) end end
+  end
   if find(name, "^set") or name == "unset_attribute" or name == "free" then return on_own end
   return known
 end

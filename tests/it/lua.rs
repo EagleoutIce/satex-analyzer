@@ -40,6 +40,107 @@ fn a_conditional_print_is_a_gap_not_a_guess() {
 }
 
 #[test]
+fn a_stopped_run_leaves_the_functions_it_does_not_write() {
+    let source = |write: &str| {
+        format!(
+            r"\directlua{{lua.get_functions_table()[1] = function() tex.sprint('\string\\def\string\\old{{}}') end}}
+\directlua{{local t = lua.get_functions_table() if os.clock() > 1 then end {write} end}}
+\luafunction1 "
+        )
+    };
+    let kept = ["t[2] = print", "(t)[2] = print", "(lua.get_functions_table())[2] = print"];
+    for write in kept {
+        let analysis = primitives(&source(&format!("do {write}")));
+        assert!(defined(&analysis, "old"), "{write}");
+    }
+    for write in ["do t[1] = print", "do local k = tex.count[1] t[k] = print", "for k = 1, 2 do t[k] = print end do"] {
+        let analysis = primitives(&source(write));
+        assert!(!defined(&analysis, "old"), "{write}");
+    }
+}
+
+#[test]
+fn a_function_number_ltluatex_hands_out_is_no_other_function() {
+    let analysis = primitives(
+        r"\directlua{lua.get_functions_table()[1] = function() tex.sprint('\string\\def\string\\old{}') end}
+\directlua{local last = 1
+  local function new_luafunction() last = last + 1 lua.get_functions_table()[last] = false return last end
+  if os.clock() > 1 then end
+  local new = new_luafunction() lua.get_functions_table()[new] = print}
+\luafunction1 ",
+    );
+    assert!(defined(&analysis, "old"));
+}
+
+#[test]
+fn a_font_lua_makes_takes_the_next_number() {
+    if !crate::support::installed() {
+        return;
+    }
+    let cfg = Config { engine: Some(Engine::LuaHBTeX), ..crate::support::config() };
+    let source = r"\documentclass{article}\directlua{made = font.define{name = 'x'}}\font\later=cmr9\relax
+\directlua{if font.id('later') == made + 1 then tex.sprint('\string\\def\string\\after{}') end}\begin{document}\end{document}";
+    let analysis = Machine::analyze(source, None, &cfg);
+    assert!(defined(&analysis, "after"));
+}
+
+#[test]
+fn what_only_makes_a_value_of_an_unknown_one_runs_on() {
+    let ends = |code: &str| {
+        let analysis = primitives(&format!(r"\directlua{{{code} tex.sprint('\string\\def\string\\end{{}}')}}"));
+        defined(&analysis, "end")
+    };
+    for code in [
+        "local s = string.format('at', os.clock())",
+        "local a, b = string.find(tostring(os.clock()), ':', 1, true)",
+        "local s = status.filename .. tostring(os.clock())",
+        "node.write(node.new('whatsit', 'special'))",
+        "local r = status.readstate or status",
+        "local r = string.match(tostring(os.clock()), 'x')",
+    ] {
+        assert!(ends(code), "{code}");
+    }
+    let tested = "if string.find(tostring(os.clock()), 'x') then tex.sprint('\\string\\\\def\\string\\\\a{}') end";
+    let analysis = primitives(&format!(r"\directlua{{{tested}}}"));
+    assert!(!defined(&analysis, "a") && !undefined(&analysis, "a"));
+    assert!(!ends("local t = {string.find(tostring(os.clock()), 'x')}"), "how many values is unknown");
+}
+
+#[test]
+fn a_file_is_found_by_the_format_lua_names() {
+    if !crate::support::installed() {
+        return;
+    }
+    let analysis = primitives(
+        r"\directlua{local f = io.open(kpse.find_file('tex.pro', 'PostScript header')) or os.exit(1)
+  if f:read('a'):find('TeXDict') then tex.sprint('\string\\def\string\\read{}') end
+  if not kpse.find_file('tex.pro') then tex.sprint('\string\\def\string\\input{}') end}
+\directlua{if kpse.find_file('no-such-file', 'map') then tex.sprint('\string\\def\string\\map{}') end}",
+    );
+    assert!(defined(&analysis, "read") && defined(&analysis, "input"));
+    assert!(!defined(&analysis, "map") && !undefined(&analysis, "map"), "maps have folders of their own");
+}
+
+#[test]
+fn lua_reads_no_file_outside_through_the_tex_tree() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-lua-outside-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let secret = dir.join("secret.pro");
+    std::fs::write(&secret, "x").unwrap();
+    let analysis = primitives(&format!(
+        r"\directlua{{local tree = kpse.find_file('tex.pro', 'PostScript header'):match('.*/')
+  local f = io.open(tree .. tree:gsub('[^/]+', '..'):sub(2) .. '{}')
+  tex.sprint(f and '\string\\def\string\\read{{}}' or '\string\\def\string\\none{{}}')}}",
+        crate::support::tex_path(&secret).trim_start_matches('/')
+    ));
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(!defined(&analysis, "read") && !defined(&analysis, "none"), "whether it is there stays unknown");
+}
+
+#[test]
 fn a_run_is_not_safer() {
     let analysis =
         primitives(r"\directlua{if status.safer_option == 0 then tex.print('\string\\def\string\\a{}') end}");
@@ -1053,6 +1154,8 @@ fn packages_with_a_lua_module_load_without_an_error() {
         ("luacolor", "luacolor.lua", ""),
         ("lua-ul", "lua-ul.lua", ""),
         ("luamplib", "luamplib.lua", "return cachedir"),
+        // Its Lua runs PostScript from a header file, and paths explode where that stops.
+        ("pst-key", "luapstricks.lua", "'PostScript header'"),
     ] {
         if !crate::support::installed_file_has(module, has) {
             continue;

@@ -8,7 +8,7 @@ use crate::engine::tex::{ParamItem, RegKind};
 use crate::engine::value::Value;
 use std::borrow::Cow;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum LuaKey {
     Name(String),
     Number(i64),

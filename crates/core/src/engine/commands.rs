@@ -3401,6 +3401,16 @@ impl Machine<'_> {
         Some(())
     }
 
+    /// A font of which nothing is known but its number, given.
+    pub(crate) fn unknown_font(&mut self) -> Option<i64> {
+        let (font, _) = self.font_place("made by Lua", |_, _| false)?;
+        self.font_added(font);
+        for field in ["name", "size", "dsize", "native", "exists", "params", "hyphenchar", "skewchar"] {
+            self.set_font_field(font, field, Value::Unknown);
+        }
+        self.font_order(font).map(i64::from)
+    }
+
     fn copy_font(&mut self, font: u32) -> Option<u32> {
         let (copy, _) = self.font_place(&format!("{font} copied"), |_, _| false)?;
         self.font_added(copy);

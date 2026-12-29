@@ -327,6 +327,7 @@ LUA_API void  (satex_storing) (lua_State *L, int idx);
 LUA_API void  (satex_reading) (lua_State *co);
 LUA_API int   (satex_step) (lua_State *L);
 LUA_API int   (satex_userdata) (lua_State *L);
+LUA_API int   (satex_pure) (lua_State *L);
 LUA_API int   (satex_stampfield) (lua_State *L);
 LUA_API int   (satex_is_stale) (void);
 #if defined(_MSC_VER)

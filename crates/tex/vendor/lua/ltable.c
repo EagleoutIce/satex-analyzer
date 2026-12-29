@@ -191,15 +191,21 @@ static Node *satex_node (Table *t, const TValue *slot) {
 }
 
 
+/* satex: 'slot' of 't' has the stamp 'stamp', with it the whole array part. */
+void luaH_satexstamp (Table *t, const TValue *slot, unsigned int stamp) {
+  Node *n = satex_node(t, slot);
+  if (n != NULL) n->satex_stamp = stamp;
+  else t->satex_array = stamp;
+}
+
+
 /* satex: 'slot' of 't', older than the run, is stored to, nil if 'gone'.
 ** The registry is the host's, no state. */
 void satex_stored (lua_State *L, Table *t, const TValue *slot, int gone) {
   unsigned int stamp = G(L)->satex_stamp;
-  Node *n;
   if (t == hvalue(&G(L)->l_registry)) return;
   satex_wrote(L);
-  if ((n = satex_node(t, slot)) != NULL) n->satex_stamp = stamp;
-  else t->satex_array = stamp;
+  luaH_satexstamp(t, slot, stamp);
   if (gone) t->satex_gone = stamp;
 }
 

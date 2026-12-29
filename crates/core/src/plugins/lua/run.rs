@@ -5,12 +5,13 @@
 
 use super::reach::{Place, Reached, Root, Source, Sources, Write};
 use super::{Module, Print};
-use crate::analysis::machine::{Machine, Unk};
+use crate::analysis::machine::{LateLua, LuaKey, Machine, Unk, Whatsit};
 use crate::engine::builtins::{CodeTable, LoadKind, OccKind, Primitive};
 use crate::engine::tex::{Catcode, LineState, Meaning, RegKind, Span, Tok, Token};
 use crate::engine::value::{Value, parse_dimen};
 use crate::project::config::ShellEscape;
 use crate::util::digest::Digest;
+use crate::util::kpathsea::{Format, HEADER};
 use mlua::chunk::ChunkMode;
 use mlua::{
     AnyUserData, IntoLua, IntoLuaMulti, Lua as State, MetaMethod, MultiValue, StdLib, Table, UserData, UserDataMethods,
@@ -32,6 +33,15 @@ fn marker(_: &State) -> R<LV> {
     Ok(LV::LightUserData(mlua::LightUserData(satex_unknown_address())))
 }
 
+impl IntoLua for &LuaKey {
+    fn into_lua(self, lua: &State) -> R<LV> {
+        match self {
+            LuaKey::Name(name) => name.as_str().into_lua(lua),
+            LuaKey::Number(n) => Ok(LV::Integer(*n)),
+        }
+    }
+}
+
 fn is_unknown(v: &LV) -> bool {
     matches!(v, LV::LightUserData(p) if std::ptr::eq(p.0, satex_unknown_address()))
 }
@@ -48,6 +58,7 @@ unsafe extern "C-unwind" {
     fn satex_fields(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_upvalues(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_userdata(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
+    fn satex_pure(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_held(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_whole(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_step(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
@@ -99,6 +110,9 @@ const AFTER_CHOICE: &[&str] = &[
     "tex.cprint",
     "tex.getcatcode",
 ];
+
+/// Calls that only answer: about something unknown, the answer is unknown.
+const ANSWERS: &[&str] = &["font.id", "satex.font_provides", "satex.register_get", "tex.sp", "md5.sum"];
 
 const ANONYMOUS: char = '\u{4}';
 
@@ -517,6 +531,8 @@ const OPS: &[(&str, Op)] = &[
     ("satex.chdir", chdir),
     ("satex.parameter_set", parameter_set),
     ("satex.font_provides", font_provides),
+    ("satex.new_font", new_font),
+    ("satex.append", append),
     ("font.id", font_id),
     ("token.scan_string", scan_string),
     ("token.scan_argument", scan_argument),
@@ -676,6 +692,8 @@ fn new_state(memory: u64, steps: u64, jit: bool) -> R<State> {
     // SAFETY: `lua_CFunction`s of this state's Lua (vendor/lua/lapi.c).
     satex.set("userdata", unsafe { lua.create_c_function(satex_userdata) }?)?;
     // SAFETY: as above.
+    satex.set("pure", unsafe { lua.create_c_function(satex_pure) }?)?;
+    // SAFETY: as above.
     satex.set("held", unsafe { lua.create_c_function(satex_held) }?)?;
     // SAFETY: as above.
     let mark = unsafe { lua.create_c_function(satex_mark) }?;
@@ -741,7 +759,7 @@ fn taint(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
         None => name.to_string(),
     };
     let here: Vec<Write> = writes.iter().map(|w| renamed(w, &source)).collect();
-    let mut tables: Vec<(Vec<Table>, &Option<String>, bool)> = Vec::new();
+    let mut tables: Vec<(Vec<Table>, &Option<LuaKey>, bool)> = Vec::new();
     for write in &here {
         if let Write::Field { places: Some(places), key, kept } = write {
             let found = places.iter().map(|p| tables_at(lua, &upvalues, p)).collect::<R<Vec<_>>>()?;
@@ -752,11 +770,11 @@ fn taint(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
     for (found, key, kept) in tables {
         for table in found {
             if let Some(key) = key.as_ref().filter(|_| kept)
-                && set(&table.raw_get::<LV>(key.as_str())?)
+                && set(&table.raw_get::<LV>(key)?)
             {
                 continue;
             }
-            fields.call::<()>((table, key.as_deref(), kept))?;
+            fields.call::<()>((table, key.as_ref(), kept))?;
         }
     }
     for write in &here {
@@ -768,7 +786,7 @@ fn taint(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
             }
             Write::Globals => shared.all.set(true),
             Write::Upvalue { source, name } => _ = upvalues.call::<LV>((source.as_str(), name.as_str(), true))?,
-            Write::Field { places: None, key: Some(key), .. } => fields.call::<()>((LV::Nil, key.as_str()))?,
+            Write::Field { places: None, key: Some(key), .. } => fields.call::<()>((LV::Nil, key))?,
             Write::Field { .. } => {}
         }
     }
@@ -791,11 +809,11 @@ fn stamp(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
             Write::Upvalue { source, name } => {
                 upvalues.call::<LV>((source.as_str(), name.as_str(), false, true)).map(drop)?;
             }
-            Write::Field { places: None, key, .. } => field.call::<()>((LV::Nil, key.as_deref()))?,
-            Write::Field { places: Some(places), key, .. } => {
+            Write::Field { places: None, key, .. } => field.call::<()>((LV::Nil, key.as_ref()))?,
+            Write::Field { places: Some(places), key, kept } => {
                 for place in places {
                     for table in tables_at(lua, &upvalues, place)? {
-                        field.call::<()>((table, key.as_deref()))?;
+                        field.call::<()>((table, key.as_ref(), *kept))?;
                     }
                 }
             }
@@ -933,15 +951,19 @@ fn enter(
                 }
                 _ => {}
             }
+            let f = |lua, args: MultiValue| match args.iter().any(is_unknown) && ANSWERS.contains(name) {
+                true => ret(lua, marker(lua)?),
+                false => f(&run, lua, args),
+            };
             if again.is_some() {
-                return f(&run, lua, args);
+                return f(lua, args);
             }
             if crate::analysis::budget::over() {
                 return unknown(lua);
             }
             let shared = lua.app_data_ref::<Shared>().ok_or_else(|| mlua::Error::runtime("satex: no state"))?;
             let (asked, before) = (asked(&*run.borrow().m, name, &args), shared.runs.borrow().len());
-            let result = f(&run, lua, args);
+            let result = f(lua, args);
             let runs = shared.runs.borrow_mut().split_off(before);
             let mut run = run.borrow_mut();
             let answer = answered(&result, shared.failed.get());
@@ -1267,6 +1289,9 @@ fn mark_unfinished(m: &mut Machine, lua: &State, shared: &Shared, writes: &Taint
         settled.0 == shared.last.get() && writes.is_subset(&settled.1)
     };
     let whole = settled || taint(lua, shared, writes).is_ok();
+    if !settled && m.cfg.verbose >= 4 {
+        crate::util::progress::note!("satex: what the stopped Lua may have written: {writes:?}, all told: {whole}");
+    }
     if !settled {
         walk(m, lua, writes);
     }
@@ -2536,6 +2561,23 @@ fn font_id<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) ->
     ret(lua, known(lua, id)?)
 }
 
+/// `font.define`: the next number, for a font nothing is known of.
+fn new_font<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
+    let order = run.borrow_mut().m.unknown_font();
+    ret(lua, known(lua, order)?)
+}
+
+/// `node.write` of a node the program made: an item of any size, and a whatsit may run Lua when its page is shipped.
+fn append<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let mut run = run.borrow_mut();
+    let (span, by) = (run.span, run.m.intern("node.write"));
+    run.m.adds_anything();
+    if matches!(arg(&args, 0), LV::Boolean(true)) {
+        run.m.defer(Whatsit::Lua { code: LateLua::Function(None), by, span });
+    }
+    ret(lua, ())
+}
+
 fn font_provides<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let id = int(lua, &arg(&args, 0))?;
     let asked: Vec<String> = args.iter().skip(1).map(|v| text(lua, v)).collect::<R<_>>()?;
@@ -2615,8 +2657,14 @@ fn loader_callbacks<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiVal
 
 fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
-    let kind = match arg(&args, 1) {
-        LV::String(s) if s.to_str().is_ok_and(|s| s == "lua") => LoadKind::Lua,
+    let format = match arg(&args, 1) {
+        LV::Nil | LV::Boolean(_) | LV::Integer(_) => "tex".to_string(),
+        format => text(lua, &format)?,
+    };
+    let kind = match format.as_str() {
+        "lua" => LoadKind::Lua,
+        "tfm" => LoadKind::Font,
+        fonts if fonts.ends_with(" fonts") => LoadKind::Font,
         _ => LoadKind::Input,
     };
     let mut run = run.borrow_mut();
@@ -2625,7 +2673,7 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     }
     let base = run.m.base().to_path_buf();
     let path = match kind {
-        LoadKind::Lua => {
+        LoadKind::Lua | LoadKind::Font => {
             let found = run.m.resolver_mut().resolve(&name, kind, &base);
             if found.as_ref().is_some_and(|path| run.m.elsewhere(path)) {
                 return unknown(lua);
@@ -2633,6 +2681,15 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
             found
         }
         _ => known(lua, run.m.find_input(&name))?,
+    };
+    let path = match path {
+        None if format == HEADER => {
+            let made = run.m.resolver_mut().distribution().find(Format::Header, &name);
+            made.or_else(|| run.m.resolver_mut().resolve(&name, LoadKind::Font, &base))
+        }
+        // Another format has folders of its own.
+        None if kind == LoadKind::Input && format != "tex" => return ret(lua, marker(lua)?),
+        path => path,
     };
     ret(lua, path.map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string()))
 }
@@ -2702,7 +2759,13 @@ fn read_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
             .m
             .resolver_mut()
             .resolve(file, LoadKind::Input, &base)
-            .filter(|found| found.canonicalize().ok() == given.canonicalize().ok()),
+            .filter(|found| found.canonicalize().ok() == given.canonicalize().ok())
+            .or_else(|| {
+                // As the file system reads the path, so `..` leads out of no tree.
+                let at = given.canonicalize().ok().filter(|at| at.is_file())?;
+                let mut roots = run.m.out.distribution.roots.iter().filter_map(|root| root.canonicalize().ok());
+                roots.any(|root| at.starts_with(root)).then(|| given.to_path_buf())
+            }),
         _ => known(lua, run.m.find_input(&name))?,
     };
     let Some(path) = path else {

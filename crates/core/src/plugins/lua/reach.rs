@@ -27,8 +27,8 @@ enum Bind {
 
 enum Target {
     Name { at: usize, kept: bool },
-    Field { prefix: Range<usize>, key: Option<String>, by: Option<usize>, kept: bool },
-    Handed { table: usize, key: Option<String>, kept: bool },
+    Field { prefix: Range<usize>, key: Option<Key>, by: Option<usize>, kept: bool },
+    Handed { table: usize, key: Option<Key>, kept: bool },
     Any,
 }
 
@@ -50,7 +50,7 @@ pub(crate) enum Write {
     Global { name: String, kept: bool },
     Globals,
     Upvalue { source: String, name: String },
-    Field { places: Option<Vec<Place>>, key: Option<String>, kept: bool },
+    Field { places: Option<Vec<Place>>, key: Option<Key>, kept: bool },
 }
 
 pub(super) struct Source {
@@ -82,6 +82,12 @@ fn at(t: &[String], k: usize) -> &str {
 
 fn before(t: &[String], k: usize) -> &str {
     k.checked_sub(1).map_or("", |k| at(t, k))
+}
+
+/// A key a program spells: `x` in `t["x"]`, 35 in `t[35]`.
+fn spelled(token: &str) -> Option<Key> {
+    let name = token.strip_prefix('"').map(|name| Key::Name(name.to_string()));
+    name.or_else(|| token.parse().ok().map(Key::Number))
 }
 
 /// Lua manual § 3.4
@@ -338,7 +344,12 @@ impl Source {
                     _ if local => {}
                     true => writes.push((
                         k,
-                        Target::Field { prefix: k + 1..name - 1, key: Some(t[name].clone()), by: None, kept: false },
+                        Target::Field {
+                            prefix: k + 1..name - 1,
+                            key: Some(Key::Name(t[name].clone())),
+                            by: None,
+                            kept: false,
+                        },
                     )),
                     false => writes.push((k, Target::Name { at: name, kept: false })),
                 }
@@ -428,7 +439,7 @@ impl Source {
             for (_, n) in WRITERS.iter().filter(|(writer, _)| *writer == name) {
                 let key = (handed.get(1).filter(|_| name == "rawset"))
                     .filter(|&&key| at(&t, key + 1) == ",")
-                    .and_then(|&key| t[key].strip_prefix('"').map(str::to_string));
+                    .and_then(|&key| spelled(&t[key]));
                 writes.extend(handed.get(*n).map(|&table| (k, Target::Handed { table, key, kept })));
             }
         }
@@ -439,11 +450,8 @@ impl Source {
 
     fn key(&self, k: usize) -> Option<Key> {
         let t = &self.tokens;
-        if let Some(name) = at(t, k).strip_prefix('"') {
-            return Some(Key::Name(name.to_string()));
-        }
-        if let Ok(n) = at(t, k).parse() {
-            return Some(Key::Number(n));
+        if let Some(key) = spelled(at(t, k)) {
+            return Some(key);
         }
         let [one] = &self.given.get(at(t, k)).filter(|_| !self.varied.contains(&t[k]))?[..] else { return None };
         let value = one.at.start + if at(t, one.at.start) == t[k] && at(t, one.at.start + 1) == "or" { 2 } else { 0 };
@@ -452,7 +460,12 @@ impl Source {
         at(t, value).strip_prefix('"').filter(|_| one.local && whole).map(|name| Key::Name(name.to_string()))
     }
 
-    fn allocated(&self, k: usize) -> bool {
+    /// Whether the write at `k`, to a field named by the variable `by`, makes a field: `new_luafunction` gives a number
+    /// no function has, and clears its place itself.
+    fn allocated(&self, k: usize, by: Option<usize>) -> bool {
+        let allocator =
+            self.given.get("new_luafunction").into_iter().flatten().any(|g| g.function && g.at.contains(&k));
+        let Some(k) = by.filter(|_| !allocator) else { return allocator };
         let t = &self.tokens;
         let given = self.given.get(&t[k]).map_or(&[][..], Vec::as_slice);
         let new = |g: &Given| {
@@ -559,14 +572,16 @@ fn assigned(t: &[String], k: usize, writes: &mut Vec<(usize, Target)>) {
             None => Target::Name { at: start, kept },
             Some(last) => {
                 let literal = if t[last] == "[" { end == last + 3 } else { true };
-                let key = at(t, last + 1).strip_prefix('"').or((t[last] != "[").then_some(at(t, last + 1)));
+                let key = match t[last].as_str() {
+                    "[" => spelled(at(t, last + 1)).filter(|_| literal),
+                    _ => Some(Key::Name(at(t, last + 1).to_string())),
+                };
                 let appends = t[last] == "["
                     && at(t, last + 1) == "#"
                     && t.get(last + 2..end - 1)
                         .and_then(|key| key.strip_prefix(&t[start..last]))
                         .is_some_and(|k| k == ["+", "1"]);
                 let by = Some(last + 1).filter(|&k| t[last] == "[" && literal && is_name(&t[k]));
-                let key = key.filter(|_| literal).map(str::to_string);
                 Target::Field { prefix: start..last, key, by, kept: kept || appends }
             }
         };
@@ -848,8 +863,11 @@ fn written(tables: &mut Tables, s: usize, target: &Target) -> Vec<Write> {
             }];
         }
         Target::Field { prefix, key, by, kept } if is_name(&source.tokens[prefix.start]) => {
-            let kept = *kept || by.is_some_and(|by| source.allocated(by));
+            let kept = *kept || source.allocated(prefix.start, *by);
             (tables.prefix(s, prefix.start, prefix.end).0, key, kept)
+        }
+        Target::Field { prefix, key, by, kept } if closing(&source.tokens, prefix.start) + 1 == prefix.end => {
+            (tables.value(s, prefix.start + 1), key, *kept || source.allocated(prefix.start, *by))
         }
         Target::Field { key, kept, .. } => {
             tables.told = false;
@@ -864,10 +882,17 @@ fn written(tables: &mut Tables, s: usize, target: &Target) -> Vec<Write> {
         && whole(one, "_G")
         && one.path.is_empty()
     {
-        return vec![key.clone().map_or(Write::Globals, |name| Write::Global { name, kept })];
+        return vec![match key {
+            Some(Key::Name(name)) => Write::Global { name: name.clone(), kept },
+            _ => Write::Globals,
+        }];
     }
     places.retain(|p| !whole(p, "tex"));
-    let any = (!tables.told && key.is_some()).then(|| Write::Field { places: None, key: key.clone(), kept: false });
+    let any = (!tables.told && matches!(key, Some(Key::Name(_)))).then(|| Write::Field {
+        places: None,
+        key: key.clone(),
+        kept: false,
+    });
     let told = (!places.is_empty()).then(|| Write::Field { places: Some(places), key: key.clone(), kept });
     let root = match target {
         Target::Field { prefix, .. } if is_name(&source.tokens[prefix.start]) => Some(prefix.start),
@@ -1120,24 +1145,31 @@ mod tests {
             root: Root::Global("t".into()),
             path: path.iter().map(|f| f.map(str::to_string)).collect(),
         };
-        let places = |text: &str| -> Vec<(Option<Vec<Place>>, Option<String>)> {
+        let places = |text: &str| -> Vec<(Option<Vec<Place>>, Option<Key>)> {
             let field = |w| match w {
                 Write::Field { places, key, .. } => Some((places, key)),
                 _ => None,
             };
             of(&[text]).writes.into_iter().filter_map(field).collect()
         };
-        let v = || Some("v".to_string());
+        let v = || Some(Key::Name("v".into()));
         for (text, place, key) in [
             ("t.v = 1", global(&[]), v()),
             ("t['v'] = 1", global(&[]), v()),
             ("t[k] = 1", global(&[]), None),
+            ("t[35] = 1", global(&[]), Some(Key::Number(35))),
+            ("(t)[35] = 1", global(&[]), Some(Key::Number(35))),
             ("t.a.v = 1", global(&[Some("a")]), v()),
             ("t[k].v = 1", global(&[None]), v()),
             ("function t.v() end", global(&[]), v()),
             ("rawset(t, 'v', 1)", global(&[]), v()),
             ("local insert = table.insert insert(t, 1)", global(&[]), None),
             ("lua.get_functions_table()[k] = 1", Place { root: Root::Functions, path: Vec::new() }, None),
+            (
+                "(lua.get_functions_table())[35] = 1",
+                Place { root: Root::Functions, path: Vec::new() },
+                Some(Key::Number(35)),
+            ),
         ] {
             assert_eq!(places(text), [(Some(vec![place]), key)], "{text}");
         }
@@ -1159,7 +1191,12 @@ mod tests {
         }
         let kept =
             |text: &str| of(&[text]).writes.iter().any(|w| matches!(w, Write::Field { key: None, kept: true, .. }));
-        for text in ["t[#t+1] = 1", "table.insert(t, 1)", "local id = luatexbase.new_luafunction'x' t[id] = f"] {
+        for text in [
+            "t[#t+1] = 1",
+            "table.insert(t, 1)",
+            "local id = luatexbase.new_luafunction'x' t[id] = f",
+            "local function new_luafunction() t[c[n]] = false return c[n] end",
+        ] {
             assert!(kept(text), "{text}: a new field");
         }
         for text in ["t[#t] = 1", "table.insert(t, 1, 1)", "local id = 3 t[id] = f"] {
