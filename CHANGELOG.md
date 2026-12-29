@@ -18,6 +18,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `fix` **Options that work together.** `query feature-model` no longer says that two options exclude each other when one of them only acts while the package loads.
 - `fix` **Real options only.** `query feature-model` tries the options of a package, and a key that only a command such as `\setlist` takes is listed as a key.
 - `fix` **cleveref.** The advice to use `\cref` no longer claims which word it prints.
+- `fix` **Texts before a brace.** The usage of a macro defined with `#1#2#{` shows its first argument as required. It was shown as optional.
 - `fix` **Quotation marks.** A double quote after a closing brace is counted too.
 - `feat` **Aliases.** `query definitions` has the column `means`: what an alias stands for.
 - `fix` **Resumed builds.** `satex compile` waits for its own signal at each pause of the engine and no longer keeps files of a later moment.

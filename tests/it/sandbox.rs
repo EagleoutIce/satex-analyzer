@@ -92,6 +92,22 @@ fn a_call_on_trial_says_what_is_read() {
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// tex.web § 476: `#{` reads up to a brace that it leaves there.
+#[test]
+fn what_stands_before_a_text_up_to_a_brace_is_no_option() {
+    if !support::installed() {
+        return;
+    }
+    let run = run(&document(
+        "\\def\\body#1#2{}\n\\def\\until#1#{\\body{#1}}\n\\def\\one#1#2#{\\body{#2}}\n\\def\\two#1#2#3#{\\body{#3}}\n\
+        \\makeatletter\n\\def\\option{\\@ifnextchar[\\given{\\given[]}}\n\\def\\given[#1]#2#{\\body{#2}}\n\\makeatother\n",
+    ));
+    for (name, want) in [("until", "lm"), ("one", "mlm"), ("two", "mmlm"), ("option", "olm")] {
+        let found = probe::takes(&run, sym(&run, name)).unwrap_or_else(|| panic!("\\{name}: no answer"));
+        assert_eq!(probe::raw_of(&found.spec.items), want, "\\{name}: {found:?}");
+    }
+}
+
 /// tex.web §§ 501-509
 #[test]
 fn a_conditional_takes_its_test() {
@@ -135,10 +151,18 @@ const TRIAL_LIMIT: &str = "20";
 const TRIAL_JOBS: usize = 4;
 const SEED: u64 = 0x5a7e_2026;
 
+/// The marker in the `n`-th argument. One token: a macro may hand its argument on without braces, as
+/// `\declare@commandcopy@do` does with the command it is for.
+fn marker(n: usize) -> String {
+    format!("\\satexarg{}", "i".repeat(n))
+}
+
 fn trial(name: &str, letters: &str) -> String {
-    let groups: String = (1..=letters.matches('m').count()).map(|n| format!("{{\\satexarg{{{n}}}}}")).collect();
+    let markers: Vec<String> = (1..=letters.matches('m').count()).map(marker).collect();
+    let groups: String = markers.iter().map(|m| format!("{{{m}}}")).collect();
+    let defined: String = markers.iter().map(|m| format!("\\def{m}{{}}")).collect();
     format!(
-        "\\documentclass{{article}}\n\\makeatletter\n\\def\\satexmark{{\\relax}}\n\\def\\satexarg#1{{}}\n\
+        "\\documentclass{{article}}\n\\makeatletter\n\\def\\satexmark{{\\relax}}\n{defined}\n\
         \\begin{{document}}\n\\setbox\\z@\\vbox{{\\tracingonline\\z@ \\tracingmacros\\@ne \\tracingcommands\\@ne \
         \\immediate\\write\\m@ne{{SATEX-CALL}}\\{name}{groups}\\satexmark\\immediate\\write\\m@ne{{SATEX-DONE}}}}\n\
         \\end{{document}}\n"
@@ -162,12 +186,11 @@ fn verdict(log: &str, mandatory: usize) -> Option<Vec<String>> {
     }
     for n in 1..=mandatory {
         // the main loop's own `{`, then the argument's marker at once: nobody read the group
-        let left = lines.windows(3).any(|w| {
-            w[0].starts_with("{begin-group character")
-                && w[1].starts_with("\\satexarg #1->")
-                && w[2] == format!("#1<-{n}")
-        });
-        if left && !bound(&format!("\\satexarg {{{n}}}")) {
+        let marker = format!("{} ", marker(n));
+        let left = lines
+            .windows(2)
+            .any(|w| w[0].starts_with("{begin-group character") && w[1].starts_with(&format!("{marker}->")));
+        if left && !bound(&marker) {
             wrong.push(format!("reads fewer: argument {n} is left to the main loop"));
         }
     }

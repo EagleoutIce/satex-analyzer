@@ -1646,13 +1646,18 @@ impl<'b> Prober<'b> {
                     d.at == at && d.want == Want::Literal && d.text.chars().next() == extra.chars().next()
                 })
             };
+            // What stands before a text up to a brace was read by itself: an extra that ends the demand went into it.
+            let before_brace =
+                plain.demand.as_ref().is_some_and(|d| d.at > at && d.want == Want::Until && d.text == "{");
             let adds = |extra: &str| {
                 self.run(&prefix, extra)
                     .filter(|(n, w)| {
                         !w.delimited.contains(&at)
                             && *n == base + extra.len()
                             && (same_demand(&plain, w, extra.len())
-                                || (!refused(extra) && w.demand.as_ref().is_none_or(|d| d.at >= at + extra.len())))
+                                || (!before_brace
+                                    && !refused(extra)
+                                    && w.demand.as_ref().is_none_or(|d| d.at >= at + extra.len())))
                     })
                     .map(|(_, w)| w)
             };
