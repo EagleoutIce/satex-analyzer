@@ -1,6 +1,6 @@
 name: Pages
 
-# A release starts it on main (release.yml), as github-pages deploys from main only.
+# A run of the package database starts it, so that what it found goes online. A release starts it on main (release.yml), as github-pages deploys from main only.
 on:
   push:
     branches: [main]
@@ -16,6 +16,10 @@ on:
       - '.github/workflows/wiki.yml'
       - '.github/workflows/bench.yml'
       - '.github/dependabot.yml'
+  workflow_run:
+    workflows: [Package database]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -28,6 +32,7 @@ concurrency:
 
 jobs:
   wasm:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -56,6 +61,7 @@ jobs:
           overwrite: true
 
   generate:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 180
     outputs:
@@ -210,6 +216,7 @@ jobs:
   # in minutes. `e2e` runs the same scenarios again on the whole site before it deploys.
   early:
     name: The page, early
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -407,7 +414,7 @@ jobs:
   report:
     name: The deployed site is whole
     needs: [generate, checks, publish]
-    if: ${{ !cancelled() }}
+    if: ${{ !cancelled() && needs.generate.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
