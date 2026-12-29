@@ -187,7 +187,7 @@ body.doc main pre { margin: .7rem 0; padding: .6rem .85rem; font-size: 13.5px; }
 .copyable { position: relative; }
 .copy-code { position: absolute; top: .35rem; right: .35rem; padding: 0 .5rem; font-size: .72rem; opacity: .6; }
 .copy-code:is(:hover, :focus-visible) { opacity: 1; }
-@media (max-width: 40rem) { body.doc main .copyable pre { padding-top: 1.9rem; } }
+@media (max-width: 52rem) { body.doc main .copyable pre { padding-top: 1.9rem; } }
 [data-more~=left] { mask-image: linear-gradient(to right, transparent, black 2.5rem); }
 [data-more~=right] { mask-image: linear-gradient(to left, transparent, black 2.5rem); }
 [data-more="left right"] { mask-image: linear-gradient(to right, transparent, black 2.5rem, black calc(100% - 2.5rem), transparent); }
@@ -1226,6 +1226,8 @@ details[open] > .cfg-subhead::before { rotate: 45deg; }
 .draw-about { font-size: .8rem; max-width: 26rem; } .draw-tools { display: flex; gap: .3rem; align-items: center; align-self: stretch; } .draw-tools .pill svg { width: .95rem; height: .95rem; }
 .draw-pop { position: fixed; inset: auto 1rem 1rem auto; margin: 0; } .draw-about summary { cursor: pointer; }
 html:not(.framed) .draw-page > .draw-solo { width: 100%; max-width: 84rem; margin: 0 auto; padding-inline: 0; height: calc(100dvh - 4.5rem); min-height: 34rem; }
+/* there the list is as long as its symbols, and the footer follows it */
+@media (max-width: 52rem) { html:not(.framed) .draw-page > .draw-solo { height: auto; min-height: 0; } }
 html:not(.framed) .draw-page .draw-top { margin-inline: 0; } html:not(.framed) .draw-page .draw-box { padding-inline: 0; }
 .draw-page { margin: 0; background: var(--bg); color: var(--fg); } .draw-solo { height: 100dvh; margin: 0; padding: .5rem 1rem; box-sizing: border-box; display: flex; flex-direction: column; } .draw-solo .draw-box { flex: 1; min-height: 0; } .draw-box > .draw-results { max-height: 100%; }
 .draw-acts .pill:hover:not(:disabled), .draw-more-pill:hover { border-color: var(--border); color: var(--accent); }
@@ -1527,6 +1529,7 @@ dialog[autofocus]:focus-visible { outline: none; }
   .draw-box { flex-direction: column; gap: .6rem; }
   .draw-pad { width: min(100%, 44dvh, 24rem); align-self: center; }
   .draw-solo .draw-list { max-height: none !important; overflow: visible; }
+  .draw-solo :is(.draw-box, .draw-results, .draw-list) { flex: none; min-height: auto; }
   .draw-solo .draw-results { overflow: visible; }
   .draw-what { flex-wrap: wrap; white-space: normal; row-gap: .1rem; }
   .draw-what .lib-pkg { flex: 1 0 100%; order: 1; white-space: nowrap; }
