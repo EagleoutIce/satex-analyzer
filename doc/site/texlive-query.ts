@@ -756,7 +756,8 @@ function brackets(tokens: Token[]): Map<number, number> {
 
 // ---------------------------------------------------------------------------------------------------- completion
 
-interface Item { put: string; label: string; about: string; count?: number | null; chip?: Chip }
+/** `from`, where it replaces more than the word at the caret. */
+interface Item { put: string; label: string; about: string; count?: number | null; chip?: Chip; from?: number }
 interface Completion { from: number; to: number; items: Item[]; pick: boolean }
 interface Source {
   catalog: Catalog;
@@ -815,7 +816,11 @@ async function complete(s: Source, text: string, caret: number): Promise<Complet
     items.push(...fields.slice(0, low ? 6 : FIELDS.length).map((f) => item(`${f.name}:`, `${f.name}:`, f.about)));
     if (low) {
       const offered = s.offers(start).slice(0, 4);
-      items.push(...offered.map((c) => item(written(c) + space, written(c), s.text(c), { chip: c })));
+      const named = tokens[at - 1]?.kind === 'space' && tokens[at - 2]?.kind === 'word' ? tokens[at - 2] : undefined;
+      const field = named && fieldOf(named.text);
+      // `topic table`: the filter takes the place of both words
+      const both = ([kind]: Chip) => field && (field.chip || field.name) === kind ? { from: named.at } : {};
+      items.push(...offered.map((c) => item(written(c) + space, written(c), s.text(c), { chip: c, ...both(c) })));
     }
     if (low.length > 1) {
       const packages = candidates(s.catalog, byName.get('loads')!, start, 5)
@@ -1008,7 +1013,7 @@ function attach({ input, paint, removes, list, wrong, help }: BoxParts, host: Bo
     const c = offered, chosen = c?.items[n];
     if (!c || !chosen) return;
     close();
-    replace(c.from, c.to, chosen.put);
+    replace(chosen.from ?? c.from, c.to, chosen.put);
   };
 
   /** Whether the key was one of the box's own. */

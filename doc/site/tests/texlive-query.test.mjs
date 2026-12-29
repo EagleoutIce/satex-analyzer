@@ -191,3 +191,15 @@ test('query: completion at each position', async () => {
   assert.ok((await offered('|')).includes('kind:'));
   assert.ok(!(await offered('|')).includes('since:'), 'old spellings are not offered');
 });
+
+test('query: a filter chosen behind the name of its field takes the place of both', async () => {
+  const s = { ...source(), offers: (words) => 'table'.startsWith(words) ? [['topic', 'table']] : [] };
+  const put = async (text) => {
+    const c = await Q.complete(s, text, text.length), i = c.items.find((o) => o.chip?.[0] === 'topic');
+    return text.slice(0, i.from ?? c.from) + i.put;
+  };
+  assert.equal(await put('topic table'), 'topic:table ');
+  assert.equal(await put('beamer topic tab'), 'beamer topic:table ');
+  assert.equal(await put('license table'), 'license topic:table ', 'another field stays');
+  assert.equal(await put('long table'), 'long topic:table ');
+});
