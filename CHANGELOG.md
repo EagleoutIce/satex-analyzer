@@ -9,6 +9,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 
 ### Changed behavior
 - `feat` **One search.** The search in the header finds documentation, lint rules, commands and packages on every page.
+- `fix` **Cut-off builds.** `satex compile` and the playground build again after a build was killed.
 - `fix` **Page frame.** All pages keep one width, and Draw has the header of the other pages.
 - `fix` **Environment search.** The package database lists each environment by itself and finds it as `env:NAME`.
 - `feat` **Plain engines.** The package database says for each file for plain TeX in which engines it loads.

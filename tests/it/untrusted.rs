@@ -315,6 +315,37 @@ fn an_upgrade_loses_no_text() {
 }
 
 #[test]
+fn a_state_moved_aside_stops_no_later_build() {
+    if missing(&["pdflatex"]) {
+        return;
+    }
+    let root = project("aside-format", &[("doc.tex", DOC)]);
+    let (at, state) = (root.join("project"), root.join("project/.satex-build"));
+    // the preamble is dumped once a few builds have shown it to stay
+    let built = |n: &u32| {
+        std::fs::write(at.join("doc.tex"), DOC.replace("Hi.", &format!("Build {n}."))).unwrap();
+        compile(&root, "doc.tex", &[]);
+        state.join("doc.fmt").is_symlink()
+    };
+    assert!((1..6).any(|n| built(&n)), "no format");
+    // a build cut off, of a satex that marked its folder otherwise
+    std::fs::remove_file(state.join("owner")).unwrap();
+    std::fs::write(state.join("doc.building"), "").unwrap();
+    let said = compile(&root, "doc.tex", &[]);
+    let [old] = &aside(&root)[..] else { panic!("{said}") };
+    std::fs::write(at.join("doc.tex"), DOC.replace("Hi.", "Again.")).unwrap();
+    std::fs::remove_file(at.join("doc.pdf")).unwrap();
+    let said = compile(&root, "doc.tex", &[]);
+    assert!(at.join("doc.pdf").is_file(), "{said}");
+    // a link that is not satex's own is still refused
+    let theirs = root.join("outside/doc.fmt");
+    std::fs::write(&theirs, "4").unwrap();
+    std::os::unix::fs::symlink(&theirs, old.join("doc.fmt")).unwrap();
+    let said = compile(&root, "doc.tex", &[]);
+    assert!(said.contains("is a link out of the project") && old.join("doc.fmt").is_symlink(), "{said}");
+}
+
+#[test]
 fn a_folder_the_user_named_is_never_emptied() {
     if missing(&["pdflatex"]) {
         return;

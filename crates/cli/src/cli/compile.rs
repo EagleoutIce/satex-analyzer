@@ -561,6 +561,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             ));
         }
     };
+    drop_old_format_links(place.at(), &format_root(analysis, &place));
     if !trusted {
         no_links_out(place.at(), &job)?;
     }
@@ -901,6 +902,22 @@ pub fn is_build_output(file: &Path) -> bool {
             ]
             .contains(&e)
     })
+}
+
+/// A state folder moved aside (`trust::claim`) holds satex's link to a format in its cache `formats`, which
+/// [`no_links_out`] would take for a stranger's. Any other link stays, for that check to refuse.
+fn drop_old_format_links(at: &Path, formats: &Path) {
+    let entries = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path());
+    let old = |p: &PathBuf| {
+        let name = p.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix(KEEP));
+        name.is_some_and(|rest| rest.starts_with(".old-")) && p.symlink_metadata().is_ok_and(|m| m.is_dir())
+    };
+    for link in entries(at).filter(old).flat_map(|d| entries(&d)) {
+        let to = std::fs::read_link(&link).ok();
+        if to.is_some_and(|to| to.extension().is_some_and(|e| e == "fmt") && to.ancestors().nth(2) == Some(formats)) {
+            let _ = std::fs::remove_file(&link);
+        }
+    }
 }
 
 /// Engines write through links, so a project could make a build overwrite a file of the user's.
