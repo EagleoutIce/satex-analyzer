@@ -160,7 +160,7 @@ impl Machine<'_> {
             self.diagnose(
                 Code::UnknownGlobaldefs,
                 span,
-                "\\globaldefs holds a number satex does not know, so the assignment is local or global".into(),
+                "\\globaldefs is unknown: the assignment may be local or global".into(),
             );
             self.env.maybe_global(mark);
         }
@@ -426,7 +426,7 @@ impl Machine<'_> {
                 self.read_equals();
                 let value = self.scan_dimen();
                 let global = self.prefixes.global || crate::engine::builtins::always_global(self.name(by));
-                self.env.set_value(by, value.map_or(Value::Unknown, Value::Dimen), global);
+                self.note_assignment(by, value.map_or(Value::Unknown, Value::Dimen), global, span);
                 // tex.web § 1243
                 if self.name(by) == "prevdepth"
                     && let Some(n) = &mut *self.natural

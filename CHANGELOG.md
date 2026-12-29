@@ -8,6 +8,11 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstrip on `.dtx` sources, ships a GitHub Action and reads hand-drawn figures and formulas in the playground. `satex compile` runs a project's own build files only in folders you trust, safe fixes no longer change the page, and what only one branch or a skipped part may set is no longer taken as sure.
 
 ### Changed behavior
+- `feat` **Template settings.** The new lint rule `template-setting`, off by default, names each place where a document changes a length of its class or a package, such as `\itemsep`.
+- `feat` **Plain messages.** Findings and warnings are shorter and say "possibly" where SaTeX is not sure.
+- `fix` **Lengths in slices.** `satex slice` and the dependency graph keep assignments to `\parindent`, `\hsize` and TeX's other dimensions.
+- `fix` **Typing after umlauts.** The language server no longer stops when letters are typed or deleted after an umlaut or emoji.
+- `fix` **Tagging status.** The package database also takes the status of a package from the LaTeX Project's own list.
 - `fix` **Shared caches.** A package that another document stored brings no false errors any more.
 - `fix` **Narrow database page.** The chart of changed commands keeps its numbers apart, and the logo keeps its width.
 - `feat` **Packages per release.** The first chart of the database page shows new, updated and unchanged packages again.

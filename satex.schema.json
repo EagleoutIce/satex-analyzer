@@ -6459,7 +6459,8 @@
     "lint_off": {
       "default": [
         "analysis-imprecision",
-        "assertion-proved"
+        "assertion-proved",
+        "template-setting"
       ],
       "description": "rules that never report, by code or number",
       "items": {
@@ -9412,6 +9413,7 @@
             "lint_off": {
               "default": [
                 "analysis-imprecision",
+                "template-setting",
                 "unused-label",
                 "microtype-available",
                 "preamble-cost",
@@ -9487,6 +9489,7 @@
             "lint_off": {
               "default": [
                 "analysis-imprecision",
+                "template-setting",
                 "unused-label",
                 "microtype-available",
                 "preamble-cost",
@@ -9550,6 +9553,7 @@
             "lint_off": {
               "default": [
                 "analysis-imprecision",
+                "template-setting",
                 "unused-label",
                 "microtype-available",
                 "preamble-cost",
@@ -9611,6 +9615,7 @@
             "lint_off": {
               "default": [
                 "analysis-imprecision",
+                "template-setting",
                 "unused-label",
                 "microtype-available",
                 "hand-set-quantity",
@@ -9631,6 +9636,7 @@
             "lint_off": {
               "default": [
                 "analysis-imprecision",
+                "template-setting",
                 "preamble-cost",
                 "primitive-tex-command",
                 "dead-definition",

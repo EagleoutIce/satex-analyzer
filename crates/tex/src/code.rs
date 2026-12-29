@@ -491,6 +491,7 @@ codes! {
     TaggingTestphase = "tagging-testphase": LintOnly,
     TaggingUnsupportedEngine = "tagging-unsupported-engine": LintOnly,
     TaggingWithoutLanguage = "tagging-without-language": LintOnly,
+    TemplateSetting = "template-setting": LintOnly { placed: true },
     TerminalRead = "terminal-read": Followed Imprecision,
     TerminalReadFatal = "terminal-read-fatal": Followed Warning { fault: Fault::Error },
     TexError = "tex-error": LintOnly,

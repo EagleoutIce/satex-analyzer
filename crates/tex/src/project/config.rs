@@ -2137,7 +2137,7 @@ area! {
         pub output: Option<crate::plugins::Output> = None,
         pub at_letter: bool = false,
         #[serde(default)]
-        pub lint_off: Vec<String> = vec![Code::AnalysisImprecision.to_string(), Code::AssertionProved.to_string()],
+        pub lint_off: Vec<String> = [Code::AnalysisImprecision, Code::AssertionProved, Code::TemplateSetting].map(|c| c.to_string()).into(),
         #[serde(default)]
         pub project: Project = Project::default(),
         #[serde(default)]
@@ -2495,7 +2495,7 @@ impl Default for Profiles {
         let package = parse(
             "at_letter: true\n\
              lints: {unused-definition: {report_public: false}, clones: {enabled: false}}\n\
-             lint_off: [analysis-imprecision, unused-label, microtype-available, preamble-cost, \
+             lint_off: [analysis-imprecision, template-setting, unused-label, microtype-available, preamble-cost, \
                comment-marker, primitive-tex-command, unused-package, redundant-package-load, unused-color, \
                unintended-escape, \
                user-pattern, unreferenced-numbered-display, build-shell-escape-missing, \
@@ -2516,11 +2516,11 @@ impl Default for Profiles {
             literate,
             test: parse(
                 "lints: {clones: {enabled: false}}\n\
-                 lint_off: [analysis-imprecision, preamble-cost, primitive-tex-command, dead-definition, \
+                 lint_off: [analysis-imprecision, template-setting, preamble-cost, primitive-tex-command, dead-definition, \
                    build-engine-mismatch, build-engine-options, build-bibliography-unneeded]\n",
             ),
             plain: parse(
-                "lint_off: [analysis-imprecision, unused-label, microtype-available, hand-set-quantity, math-shift-dollars]\n",
+                "lint_off: [analysis-imprecision, template-setting, unused-label, microtype-available, hand-set-quantity, math-shift-dollars]\n",
             ),
         }
     }

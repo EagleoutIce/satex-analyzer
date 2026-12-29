@@ -1,8 +1,13 @@
 //! Lines and boxes TeX packs wider than they may be, reported only where the run knew every width on
 //! every visit ([`crate::analysis::facts::Overfull`]).
 
-use crate::analysis::facts::Code;
-use crate::analysis::facts::Wide;
+use std::collections::{BTreeSet, HashSet};
+use std::path::Path;
+
+use crate::analysis::facts::{Code, Definition, Wide};
+use crate::analysis::graph::VertexTag;
+use crate::engine::builtins::Primitive;
+use crate::engine::tex::{Catcode, FileId, MacroDef, Meaning, RegKind, Span, Sym, Tok};
 use crate::engine::value::render_dimen;
 use crate::linter::fix::{Applicability, Fix};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -88,6 +93,35 @@ out on purpose (`\\makebox[\\linewidth]{…}`), which TeX does not report.",
         fixes: &[Applicability::Unsafe],
         engines: &[],
         run: wider_than_line,
+    },
+    Rule {
+        code: Code::TemplateSetting,
+        since: "0.2.11",
+        category: Category::Style,
+        severity: Severity::Info,
+        summary: "setting of the template changed by hand",
+        explanation: "\
+A class and its packages choose the lengths of a document: the space between
+the items of a list (`\\itemsep`), between paragraphs (`\\parskip`), around
+floats (`\\textfloatsep`), the text block, the stretch of the lines.  A
+journal or an examiner that gives a template mostly forbids to change them,
+and a change in the middle of the text is easy to forget.
+
+The rule names each place of the document's own files that assigns a length
+of TeX, the class or a package, or that redefines one of their macros holding
+a number, such as `\\baselinestretch`.  A length or macro the document makes
+itself is not one, nor is what the project's own class or package sets: that
+is the template.  What a package sets for a key, as
+`\\geometry{margin=1cm}`, is not reported.
+
+The rule is off by default: take it out of `lint_off` in `satex.yaml`
+(`lint_off: []` turns every rule on).
+
+Fix by deleting the change, or by making it once in the preamble or the class.",
+        references: &[],
+        fixes: &[],
+        engines: &[],
+        run: template_setting,
     },
 ];
 
@@ -177,5 +211,63 @@ fn wider_than_line(report: &mut Report) {
                 report.add(span, Code::WiderThanLine.as_str(), message, Some("scale it to `\\linewidth`".to_string()))
             }
         }
+    }
+}
+
+/// A macro that holds a number, as `\baselinestretch` does.
+fn holds_number(def: &Definition) -> bool {
+    let text = |m: &MacroDef| {
+        m.replacement_text
+            .iter()
+            .map(|t| match t.tok {
+                Tok::Chr(c, _) => Some(c),
+                _ => None,
+            })
+            .collect::<Option<String>>()
+    };
+    def.arity() == 0 && def.mac.as_ref().and_then(|m| text(m)).is_some_and(|t| t.trim().parse::<f64>().is_ok())
+}
+
+fn template_setting(report: &mut Report) {
+    let analysis = report.analysis();
+    // the project's own class and packages are the template
+    let document = |file: FileId| {
+        let path = Path::new(analysis.file_name(file));
+        analysis.project_file(file) && !path.extension().is_some_and(|e| e == "cls" || e == "sty")
+    };
+    let mut own: HashSet<Sym> = HashSet::new();
+    let mut found: BTreeSet<(Span, Sym)> = BTreeSet::new();
+    for def in analysis.facts.defs.iter().filter(|d| analysis.project_file(d.span.file)) {
+        if !def.redefines {
+            own.insert(def.name);
+        } else if document(def.span.file) && def.spelled && holds_number(def) {
+            found.insert((def.span, def.name));
+        }
+    }
+    for v in analysis.graph.vertices.iter().filter(|v| v.tag == VertexTag::VariableDefinition) {
+        let length = || {
+            matches!(
+                analysis.env.meaning(v.name),
+                Meaning::Register(RegKind::Dimen | RegKind::Skip, _)
+                    | Meaning::Primitive(Primitive::DimenParameter | Primitive::GlueParameter { mu: false })
+            )
+        };
+        let named = || analysis.interner.name(v.name).chars().all(|c| c.is_ascii_alphabetic());
+        // `\itemsep`, `\setlength{\itemsep}` and `\advance\itemsep`, not what an environment sets for itself
+        let written = || {
+            let edits = report.edits();
+            let Some((_, _, mut scan, first)) = edits.command(v.span) else { return false };
+            let name = Some(analysis.interner.name(v.name));
+            let next = std::iter::from_fn(|| scan.advance())
+                .find(|l| !matches!(l.tok, Tok::Chr(_, Catcode::Space | Catcode::Begin)));
+            scan.name(&first) == name || next.is_some_and(|l| scan.name(&l) == name)
+        };
+        if document(v.span.file) && named() && length() && written() {
+            found.insert((v.span, v.name));
+        }
+    }
+    for (span, sym) in found.into_iter().filter(|(_, sym)| !own.contains(sym)) {
+        let name = report.cs(sym);
+        report.add(span, &name, format!("`{name}` of the template is changed here"), None);
     }
 }
