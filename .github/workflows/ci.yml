@@ -37,6 +37,7 @@ jobs:
       links: ${{ steps.detect.outputs.links }}
       citations: ${{ steps.detect.outputs.citations }}
       compliance: ${{ steps.detect.outputs.compliance }}
+      packages: ${{ steps.detect.outputs.packages }}
       tree: ${{ steps.detect.outputs.tree }}
     steps:
       # A pull request checks out its merge commit, whose first parent is the base. A push is compared
@@ -420,6 +421,55 @@ jobs:
         if: steps.test.outcome == 'failure'
         run: echo "::warning title=Newest TeX Live::tests fail on texlive/texlive:latest, see the Test step's log"
 
+  # The package database, with the satex that `build-linux` built.
+  packages:
+    name: Package database (${{ matrix.part }})
+    needs: [changes, build-linux]
+    if: needs.changes.outputs.rust == 'true' && needs.changes.outputs.packages == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [scripts, from a clone to an open page]
+    container:
+      image: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
+      options: --shm-size=2g
+    env:
+      TEXDB_SATEX: ${{ github.workspace }}/target/ci/satex
+    steps:
+      - name: Install Chromium
+        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends chromium git ca-certificates poppler-utils
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - name: Restore the binaries
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            target/ci/satex
+            target/ci/satex-doc
+            target/ci/it-bin
+            target/ci/times.txt
+          key: ${{ needs.build-linux.outputs.binaries }}
+          fail-on-cache-miss: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Install esbuild
+        run: |
+          npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12
+          echo "ESBUILD=$RUNNER_TEMP/esbuild/node_modules/.bin/esbuild" >> "$GITHUB_ENV"
+      - if: matrix.part == 'scripts'
+        run: cd scripts && python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texwords
+      - if: matrix.part == 'scripts'
+        run: node doc/site/views.test.mjs texlive
+      - if: matrix.part != 'scripts'
+        run: python3 scripts/test_texdb_e2e.py --satex "$TEXDB_SATEX"
+        env:
+          CHROME: /usr/bin/chromium
+
   # Every tier runs it. The non-blocking reports at its end take half as long as the tests, so only the release tier has them.
   # In two halves, as each half's build alone takes most of the 20 minutes there.
   other:
@@ -532,11 +582,12 @@ jobs:
 
   passed:
     name: Mark the tree as passed
-    needs: [changes, quick-linux, unit, answers, other, lint]
+    needs: [changes, quick-linux, unit, answers, packages, other, lint]
     if: >-
       always() && needs.changes.outputs.rust == 'true' &&
       needs.quick-linux.result == 'success' && needs.unit.result == 'success' &&
       (needs.answers.result == 'success' || needs.answers.result == 'skipped') &&
+      (needs.packages.result == 'success' || needs.packages.result == 'skipped') &&
       needs.other.result == 'success' && needs.lint.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -686,7 +737,7 @@ jobs:
       - run: node --check doc/site/playground.js
       # A script that does not parse should fail here, not after the site is built.
       - run: for f in doc/site/*.mjs doc/site/e2e/*.mjs; do node --check "$f" || exit 1; done
-      # These need satex: texdb-test.yml and pages.yml run them.
+      # These need satex: job `packages` and pages.yml run them.
       - run: node doc/site/views.test.mjs --except texlive
 
   link-check:

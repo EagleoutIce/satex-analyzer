@@ -9,9 +9,9 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-rust=false links=false citations=false compliance=false
+rust=false links=false citations=false compliance=false packages=false
 # compliance: the inputs of the engines' answers, which satex's own source is not among
-emit() { printf 'rust=%s\nlinks=%s\ncitations=%s\ncompliance=%s\n' "$rust" "$links" "$citations" "$compliance"; }
+emit() { printf 'rust=%s\nlinks=%s\ncitations=%s\ncompliance=%s\npackages=%s\n' "$rust" "$links" "$citations" "$compliance" "$packages"; }
 
 # A Markdown page is a test input only if satex-doc generates it from
 # doc/src/<page>.in (tests/it/docs.rs checks those are up to date).
@@ -36,7 +36,7 @@ if [[ "${1-}" == --rust ]]; then
 fi
 
 if [[ -z "${1-}" || "$1" =~ ^0+$ ]] || ! files=$(git diff --name-only "$1" HEAD 2>/dev/null); then
-    rust=true links=true citations=true compliance=true
+    rust=true links=true citations=true compliance=true packages=true
     emit
     exit
 fi
@@ -47,10 +47,15 @@ while IFS= read -r f; do
         *.md | lychee.toml) links=true ;;
     esac
     case "$f" in
-        .github/workflows/ci.yml | scripts/ci-changes.sh) rust=true links=true citations=true compliance=true ;;
+        .github/workflows/ci.yml | scripts/ci-changes.sh) rust=true links=true citations=true compliance=true packages=true ;;
         tests/compliance/* | tests/it/compliance_matrix.rs | scripts/ci-test.sh) compliance=true ;;
         .github/tools.sha256 | scripts/ci-fetch.sh | scripts/links.sh) links=true ;;
         SEMANTICS.md | doc/src/tex-web-*) citations=true ;;
+    esac
+    case "$f" in
+        scripts/pkgdb/* | scripts/*texdb* | scripts/tlpdb_site.py | scripts/texmap.py | scripts/texwords.py | scripts/test_*.py | \
+            crates/tex/src/plugins/provider/* | crates/cli/src/cli/package_list.rs | tests/texdb/* | doc/site/build.py | \
+            doc/site/texlive* | doc/site/tests/texlive.test.mjs | doc/site/texdb/* | doc/site/e2e/database.mjs) packages=true ;;
     esac
     if concerns_rust "$f"; then rust=true; fi
 done <<<"$files"
