@@ -416,7 +416,7 @@ pub fn source(path: &str, src: &Path) -> Option<(String, Vec<u8>)> {
         };
         let why = format!("{} is not built: {why}", ts.display());
         eprintln!("{why}");
-        return Some((name.to_string(), format!("throw new Error({});\n", serde_json::Value::from(why)).into_bytes()));
+        return Some((name.to_string(), format!("throw new Error({})\n", serde_json::Value::from(why)).into_bytes()));
     }
     let file: PathBuf = src.join(format!("{stem}.{ext}"));
     (matches!(ext, "css" | "js") && file.is_file())
