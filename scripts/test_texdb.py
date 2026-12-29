@@ -1349,6 +1349,18 @@ class Jobs(unittest.TestCase):
                 self.assertEqual(((root / "own.sty").read_bytes(), size), (b"%%", len(packed.getvalue())))
         self.assertEqual(len(asked), 1)
 
+    def test_the_archive_of_one_package_ends_no_shard(self):
+        def fetched(url, _):
+            raise {"big": remote.TooLarge("larger"), "odd": ValueError("odd"), "gone": OSError("gone")}[Path(url).stem]
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(outside, "fetch", fetched), mock.patch("sys.stderr"):
+            runner = mock.Mock(out=Path(tmp), cache=Path(tmp))
+            for key in ("big", "odd", "gone"):
+                outside.from_ctan(runner, None, key, f"/fonts/{key}", {"satex": 1}, 1)
+            of = {key: outside.read_kept(Path(tmp, key, "done.json.gz")) for key in ("big", "odd", "gone")}
+        self.assertEqual(of["big"], {"satex": 1, "note": "larger"})
+        self.assertEqual((of["odd"], of["gone"]), ({"failed": "odd"}, {"failed": "gone"}))
+
     def test_no_script_defines_a_name_twice(self):
         for path in Path(__file__).parent.rglob("*.py"):
             tree = ast.parse(path.read_text())

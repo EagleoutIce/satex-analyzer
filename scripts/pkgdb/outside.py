@@ -23,7 +23,7 @@ from .machine import keep, read_kept
 from .models import feature_model
 from .news import asked
 from .one_run import ERRORS, LOAD, answer, cost, elsewhere, engines_of, explain, reduced
-from .remote import MOST_FETCHED, at_commit, extra_list, extra_name, fetch, fetched, unpacked
+from .remote import MOST_FETCHED, TooLarge, at_commit, extra_list, extra_name, fetch, fetched, unpacked
 from .records import finished, settled
 from .schema import FORMAT, NOT_RUN, ONLY, Depth
 from .tlpdb import place, releases_of
@@ -243,9 +243,10 @@ def from_ctan(runner, tree, key, path, mark, limit, kept=None):
         with unpacked_from_ctan(runner, tree, path, limit, kept) as (root, digest):
             about = {"archive": digest}
             runs = len(list(outside(runner, tree, root, done.parent, tree.year, True, limit, str(tree.year), digest)))
-    except NoPackage as why:
+    except (NoPackage, TooLarge) as why:
         about = {"note": str(why)}
-    except (OSError, zipfile.BadZipFile) as why:  # the network or the archive: tried again next time
+    # the network or what one archive holds: tried again next time, and no reason to leave out the packages after it
+    except (OSError, ValueError, zipfile.BadZipFile) as why:
         print(f"{key}: {why}", file=sys.stderr, flush=True)
         keep(done, (read_kept(done) or {}) | {"failed": str(why)[:200]})
         return

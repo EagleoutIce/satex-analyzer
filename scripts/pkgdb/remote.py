@@ -163,6 +163,10 @@ def lists(args):
         print(f"::warning::TeX Live {year}: no package list")
 
 
+class TooLarge(ValueError):
+    """More bytes than are fetched of one address."""
+
+
 def fetch(url, most):
     """The bytes behind an https address, `most` at most."""
     with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=60) as r:
@@ -170,7 +174,7 @@ def fetch(url, most):
             raise ValueError(f"{url} leads to {r.url}")
         data = r.read(most + 1)
     if len(data) > most:
-        raise ValueError(f"{url}: more than {most >> 20} MiB")
+        raise TooLarge(f"the archive is larger than {most >> 20} MiB")
     return data
 
 
