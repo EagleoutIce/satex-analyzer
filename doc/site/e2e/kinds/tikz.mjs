@@ -68,6 +68,15 @@ async function written(p, t0, idle = 8000, ms = 180000) {
   return (await p.drv.health()).text ?? t1;
 }
 const toastNow = (p) => p.drv.run({ toast: true });
+/** The toast once it says `want`, else the last one: what a write loads is said by a second answer, after its text. */
+async function toastOf(p, want, ms = 60000) {
+  const until = Date.now() + ms;
+  for (;;) {
+    const said = await toastNow(p);
+    if (want.test(said) || Date.now() > until) return said;
+    await sleep(250);
+  }
+}
 
 async function act0(results, p, name, at, path, want, o = {}) {
   const r = { name, fails: [], info: {} };
@@ -85,7 +94,8 @@ async function act0(results, p, name, at, path, want, o = {}) {
     if (!t1) throw new Error(`text unchanged (toast: ${await toastNow(p)})`);
     if (!want.test(t1)) r.fails.push(`text: want ${want}, got ${J(o.excerpt ? o.excerpt(t1) : t1.slice(Math.max(0, t1.search(/\\begin\{tikzpicture\}/)), t1.indexOf('\\end{tikzpicture}') + 17))}`);
     if (o.after) await o.after(t1);
-    if (o.toast && !o.toast.test(await toastNow(p))) r.fails.push(`toast: want ${o.toast}, got ${J(await toastNow(p))}`);
+    const said = o.toast && await toastOf(p, o.toast);
+    if (o.toast && !o.toast.test(said)) r.fails.push(`toast: want ${o.toast}, got ${J(said)}`);
     if (o.compile !== false) {
       const b = await build(p);
       r.info.status = b.status.slice(0, 100);
