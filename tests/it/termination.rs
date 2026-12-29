@@ -531,7 +531,10 @@ fn a_cut_inside_each_round_hides_no_outer_nesting() {
     let analysis = Machine::analyze(source, None, &cfg(200_000));
     let codes: Vec<_> = analysis.facts.diagnostics.iter().map(|d| d.code.as_str()).collect();
     assert!(!codes.contains(&"limit-reached"), "{codes:?}");
-    assert!(analysis.facts.diagnostics.iter().any(|d| d.message.contains("TeX stops here")), "{codes:?}");
+    assert!(
+        analysis.facts.diagnostics.iter().any(|d| d.message.contains("TeX and the analysis stop here")),
+        "{codes:?}"
+    );
     assert!(analysis.steps < CUT_STEPS, "{} steps", analysis.steps);
 }
 
