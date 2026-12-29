@@ -416,7 +416,9 @@ fn load(sheet: &mut Sheet, analysis: &Analysis) {
     let path = sheet_path(analysis);
     if sheet.loaded.as_ref() != Some(&path) {
         *sheet = Sheet { loaded: Some(path.clone()), ..Sheet::default() };
-        // No TeX draws in the browser: it reads the sheet the site build drew.
+    }
+    if sheet.svgs.is_empty() {
+        // No TeX draws in the browser: it reads the sheet the site build drew, which may arrive after the first ask.
         let read = |p: std::path::PathBuf| {
             Some(read_sheet(&p))
                 .filter(|s| !s.is_empty())
