@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .loaders import headed
 from .one_run import EXPLAINED, raised
+from .programs import allowed_by, allows, programs_of, together
 from .schema import public
 from .tree import extension
 
@@ -106,7 +107,7 @@ class Inside:
         self.runner, self.tree, self.preamble, self.own = runner, tree, preamble, own
         self.root, self.limit, self.engine, self.settings = root, limit, engine, settings
         self.outer = set(record["defs"]) | set(record["others"]) | runner.kernel(tree, engine)[0]
-        self.found = {"files": [], "defs": {}, "places": {}, "untried": [], "docs": {}}
+        self.found = {"files": [], "defs": {}, "places": {}, "untried": [], "docs": {}, "run": {}}
 
     def ask(self, lines, queries, probe=False):
         """The answers for a document of the preamble and these lines, and the name satex knows it by."""
@@ -122,9 +123,27 @@ class Inside:
         got, why, file = self.ask(place.lines(), [{"type": "definitions"}, {"type": "occurrences"}])
         if got is None:
             return None, why
+        self.launched(place, got["occurrences"], file)
         rel = lambda r: (r.get("path") or "").removeprefix(f"{self.root}/")
         names = {r["name"] for r in got["definitions"] if public(r["name"]) and rel(r) in self.own} - self.outer
         return names, next((e[0] for e in raised(got) if Path(e[1]).name == file), "")
+
+    def launched(self, place, occurrences, file):
+        """Keeps the programs that run in `place`: those asked for on its own lines, not by the end of the document."""
+        first = self.preamble.count("\n") + 4
+        own = range(first, first + len(place.lines()))
+        lines = [
+            r["key"]
+            for r in occurrences
+            if r["kind"] == "shell-escape" and (at := r.get("expanded"))
+            and at["file"] == file and at["line"] in own
+        ]  # fmt: skip
+        if lines:
+            allowed = allowed_by(self.runner, self.tree)
+            self.found["run"][place.label] = {
+                "run": sorted({p for line in lines for p in programs_of(line)}),
+                "allowed": together(allows(line, allowed) for line in lines),
+            }
 
     def standing(self, lines, line, names, probe):
         """`{name: record}` of those of `names` that have a meaning at `line` of the document of `lines`, the errors

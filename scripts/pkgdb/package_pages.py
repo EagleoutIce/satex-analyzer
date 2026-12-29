@@ -447,7 +447,8 @@ def package_page(package, records, years, kernels, revisions={}):
         if (findings := lint_of(runs)) is not None:
             page |= {"lint": findings[:100], "lintAll": len(findings)}
     # how each file is loaded that is not loaded by its name, and what a file says it needs
-    page["programs"] = merged(r for (_, y, s), r in records.items() if y == runs.newest and s == "shell")
+    of_stage = lambda stage: [r for (_, y, s), r in records.items() if y == runs.newest and s == stage]
+    page["programs"] = merged(of_stage("shell"), of_stage("inside"))
     page["via"] = {Path(f).name: r["via"] for f, r in runs.loaded.items() if r.get("via")}
     page["demands"] = first.get("demanded") or (demand(first["errors"]) if not unsettled(first) else "") or None
     if first["engine"] != "pdftex":

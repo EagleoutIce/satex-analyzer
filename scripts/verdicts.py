@@ -18,8 +18,10 @@ import time
 from pathlib import Path
 
 from pkgdb.loaders import document, headed
+from pkgdb.pack import unpack
 
 PROGRAMS = ("pdflatex", "lualatex", "xelatex")
+AGREEMENT = 0.95  # the share of agreeing verdicts below which a warning is printed
 ERROR = re.compile(r"^(! .*|.*:\d+: .*)$", re.M)
 
 
@@ -27,7 +29,7 @@ def pages_of(pack):
     """`{name: page}`."""
     if pack.is_file():
         return json.loads(pack.read_text(encoding="utf-8"))
-    return {at.stem: json.loads(at.read_text(encoding="utf-8")) for at in sorted(pack.glob("p/*.json"))}
+    return unpack(pack)["pages"]
 
 
 def verdicts(pages):
@@ -101,6 +103,7 @@ def main(argv=None):
     ap.add_argument("--sample", type=int, default=200, help="verdicts to compare at most")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--seconds", type=float, default=60, help="begin no run after this long")
+    ap.add_argument("--at-least", type=float, default=AGREEMENT, help="warn where a smaller share agrees")
     args = ap.parse_args(argv)
     if not args.pack.exists():
         sys.exit(f"{args.pack}: no pack")
@@ -108,7 +111,11 @@ def main(argv=None):
     compared, differences = compare(sample(found, args.sample, args.seed), args.seconds)
     if not compared:
         sys.exit(f"{args.pack}: no verdict could be compared")
-    print(f"{compared - len(differences)} of {compared} verdicts agree with the engines, of {len(found)} in the pack")
+    agree = compared - len(differences)
+    print(f"{agree} of {compared} verdicts agree with the engines, of {len(found)} in the pack")
+    if agree < args.at_least * compared:
+        # GitHub shows this form as a warning of the run, which goes on
+        print(f"::warning::only {agree / compared:.0%} of the verdicts agree, {args.at_least:.0%} expected", file=sys.stderr)
     for (name, file, program, loads, _), (_, error) in differences:
         said = "loads" if loads else "does not load"
         print(f"{name} ({file}, {program}): the page says it {said}, the engine says {error or 'it loads'}")

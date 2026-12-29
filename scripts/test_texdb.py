@@ -2055,7 +2055,12 @@ class Verdicts(unittest.TestCase):
             "host-ext": {"own": {"host-lib-a.b.sty": {"engines": {"pdflatex": "error: x"}}}},
         }
         self.assertEqual(loaders.candidates(pages), {"host": {("host-ext", "host-lib-a.b.sty")}})
+        other = {"main": "host-zz.ldf", "engines": {"pdflatex": "error: x"}}
+        self.assertEqual(loaders.candidates(pages | {"host-zz": other})["host"] - {("host-ext", "host-lib-a.b.sty")},
+                         {("host-zz", "host-zz.ldf")})  # fmt: skip
         said = {"dependencies": [{"status": "not-found", "name": "host-lib-zzqaqzz"}]}
+        said |= {"files": [{"path": "t/host-lib-a.b.sty"}], "occurrences": []}
+        self.assertEqual(list(loaders.recipes("h", [], "h-fr.ldf")), ["\\usepackage[fr]{h}"])
         runner = mock.Mock(written=lambda *_: "x.tex", ask=lambda *_, **__: (said, "", 0))
         self.assertEqual(
             loaders.hosted(runner, None, pages), {"host-lib-a.b.sty": "\\usepackage{host}\n\\use{a.b}"}
@@ -2102,6 +2107,46 @@ class Verdicts(unittest.TestCase):
         self.assertEqual(got, {"run": ["ink", "rm"], "restricted": ["ink"], "asks": True, "allowed": False})
         self.assertEqual(programs.merged([{"programs": got}, {"programs": {"run": []}}])["run"], ["ink", "rm"])
         self.assertIsNone(programs.merged([{"programs": {"run": []}}]))
+        entered = {"run": {"minted": {"run": ["ink"], "allowed": True}}}
+        self.assertEqual(programs.merged([], [entered])["inside"], {"minted": ["ink"]})
+
+    def test_a_program_run_inside_an_environment_is_kept_with_its_place(self):
+        walk = inside.Inside.__new__(inside.Inside)
+        walk.preamble, walk.runner, walk.tree, walk.found = "a\nb", None, None, {"run": {}}
+        said = lambda key, line: {"kind": "shell-escape", "key": key, "expanded": {"file": "d.tex", "line": line}}
+        with mock.patch.object(inside, "allowed_by", lambda *_: frozenset({"ink"})):
+            place = mock.Mock(label="pic", lines=lambda: ["o", "x", "c"])
+            walk.launched(place, [said("rm a", 3), said("ink -V", 5), said("rm b", 8)], "d.tex")
+        self.assertEqual(walk.found["run"], {"pic": {"run": ["ink"], "allowed": True}})
+
+    def test_each_program_of_a_line_is_named_and_allowed_as_tex_does_it(self):
+        listed = frozenset({"kpsewhich", "ink"})
+        for line, names, allowed in (
+            ("kpsewhich a.cls", ["kpsewhich"], True),
+            (" kpsewhich a.cls", ["kpsewhich"], True),
+            ('kpsewhich "a b.cls"', ["kpsewhich"], True),
+            ('kpsewhich "a;b|c"', ["kpsewhich"], True),
+            ("cd x && ink -V", ["cd", "ink"], False),
+            ("ink a | tee b", ["ink", "tee"], False),
+            ("ink; rm a", ["ink", "rm"], False),
+            ("ink & rm a", ["ink", "rm"], False),
+            ("ink a\nrm b", ["ink", "rm"], False),
+            ("A=1 ink a", ["ink"], False),
+            ("ink a > out 2>&1", ["ink"], True),
+            ("'ink' -V", ["ink"], False),
+            ('"ink" -V', ["ink"], False),
+            ("/usr/bin/ink -V", ["ink"], False),
+            ("kpsewhich 'a.cls'", ["kpsewhich"], False),
+            ('kpsewhich "a"x', ["kpsewhich"], False),
+            ("ink \x02", ["ink", "?"], None),
+            ("\x02 a", ["?", "?"], None),
+            ("ink $(rm a)", ["ink", "rm", "?"], None),
+            ('ink "a', ["?"], None),
+        ):
+            with self.subTest(line=line):
+                got = programs.programs_of(line)
+                self.assertEqual(sorted(set(got) - {"$"}), sorted(set(names)))
+                self.assertEqual(programs.allows(line, listed), allowed)
 
     def test_a_sample_of_verdicts_is_compared_with_an_engine(self):
         page = lambda said: {"main": "a.sty", "own": {"a.sty": {"engines": {"pdflatex": said}}}}
@@ -2109,6 +2154,25 @@ class Verdicts(unittest.TestCase):
         self.assertEqual([v[3] for v in found], [True, False])
         compared, differences = verdicts.compare(verdicts.sample(found, 9, 1), 60, lambda *_: (True, ""))
         self.assertEqual((compared, [v[0] for v, _ in differences]), (2, ["b"]))
+
+    def test_a_file_that_fails_only_by_itself_counts_as_loading(self):
+        ask = lambda tree, at, queries, engine, limit, more: ({"occurrences": []}, "", 0)
+        runner = mock.Mock(written=lambda *_: "d.tex", ask=ask)
+        said = {"pdftex": {"answer": "error", "error": "x"}, "xetex": {"answer": "open"}}
+        got = one_run.by_a_document(runner, None, "a/b.sty", said, {}, 1)
+        self.assertEqual(got, {"pdftex": {"answer": "ok"}, "xetex": {"answer": "open"}})
+
+    def test_too_little_agreement_warns_and_does_not_fail(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            at = Path(tmp, "pages.json")
+            at.write_text("{}")
+            found = (("a", "a.sty", "pdflatex", True, None), ("x", ""))
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(verdicts, "compare", lambda *_: (2, [found])):
+                with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                    verdicts.main([str(at)])
+        self.assertIn("1 of 2 verdicts agree", out.getvalue())
+        self.assertIn("::warning::only 50%", err.getvalue())
 
 
 if __name__ == "__main__":

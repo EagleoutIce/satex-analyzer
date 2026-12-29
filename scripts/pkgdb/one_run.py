@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from .loaders import demand, met, preamble_of
+from .loaders import demand, document, met, preamble_of
 from .machine import Cut
 from .running import RAISED, left, meaning
 from .schema import KERNEL, PROGRAMS, Answer, public
@@ -334,6 +334,18 @@ def engines_run(runner, tree, path, loaded, limit):
     return {"form": form, "said": said}
 
 
+def by_a_document(runner, tree, path, said, settings, limit):
+    """`said` with `ok` for each engine in which the file fails by itself and loads from a document, as TeX reads it:
+    satex run on the file has its name for `\\jobname`."""
+    at = runner.written(tree, path.replace("/", "~") + "~doc", "latex2e", document(path))
+    for engine, of in said.items():
+        if of["answer"] == Answer.ERROR:
+            got = runner.ask(tree, at, ERRORS, engine, limit, more=settings)[0]
+            if got is not None and not raised(got):
+                said[engine] = {"answer": Answer.LOADS}
+    return said
+
+
 def tried(runner, tree, full, form, queries, limit):
     """`(rows, engine, settings, `[`elsewhere`]`)` of a load in pdfTeX, with a shell where it raises an error without
     one, else in the first other engine that loads the file. The rows are the reason where there are none."""
@@ -374,10 +386,15 @@ def load_run(runner, tree, package, path, own, limit):
     names, kernel = runner.kernel(tree, engine, form)
     if isinstance(got, str):
         return {"kernel": kernel, "failed": got[:300]}
+    loads_so = False
+    if raised(got) and not via and not demand(raised(got)) and path.endswith((".sty", ".cls")):
+        by_a_document(runner, tree, path, said, settings, limit)
+        loads_so = said[engine]["answer"] == Answer.LOADS
     record = {"kernel": kernel, "form": form, "engine": engine, "said": said, "shell": bool(settings)}
     record |= reduced(got, own, names, tree.dist) | {"met": True}
     record |= {"via": via} if via else {}
     record |= {"demanded": asked} if asked else {}
+    record |= {"errors": []} if loads_so else {}
     set_up(runner, tree, path, record)
     if package != KERNEL:
         confirm(runner, tree, path, own, record, made_last(got))

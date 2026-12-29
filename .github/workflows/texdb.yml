@@ -269,6 +269,15 @@ jobs:
         run: scripts/texdb-ci.sh pack
       - name: Check
         run: scripts/texdb-ci.sh check | tee -a "$GITHUB_STEP_SUMMARY"
+      # the newest release with its engines, where this run made it
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: texdb-tree
+        continue-on-error: true
+      - name: Compare verdicts with the engines
+        timeout-minutes: 3
+        continue-on-error: true
+        run: scripts/texdb-ci.sh verdicts | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: texdb-pack

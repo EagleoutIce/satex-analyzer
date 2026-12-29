@@ -123,5 +123,10 @@ pack)
   python3 scripts/texdb.py pack --out out --to pack --last last
   ;;
 check) python3 scripts/texdb.py check pack --was last ;;
-*) echo "usage: texdb-ci.sh news|newest|before|collect|join|pack|check" >&2; exit 2 ;;
+verdicts)
+  [ -f tree.tar.zst ] || { echo "no release with engines in this run: verdicts not compared"; exit 0; }
+  mkdir -p tree && tar --zstd -xf tree.tar.zst -C tree
+  PATH="$(echo "$PWD"/tree/bin/*/):$PATH" timeout 150 python3 scripts/verdicts.py pack --seconds 90
+  ;;
+*) echo "usage: texdb-ci.sh news|newest|before|collect|join|pack|check|verdicts" >&2; exit 2 ;;
 esac

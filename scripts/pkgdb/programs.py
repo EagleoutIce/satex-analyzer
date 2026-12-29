@@ -2,11 +2,14 @@
 
 import functools
 import re
+import shlex
 
 from .machine import said_by
 
-# the first word of a command line, without quotes and folders
-PROGRAM = re.compile(r"""\s*["']?(?:[^\s"'<>|;&]*/)?([^\s"'<>|;&/]+)""")
+UNKNOWN = "\x02"  # stands in a line for what satex could not tell
+ASSIGNMENT = re.compile(r"[A-Za-z_]\w*=")
+# the characters between the programs of a line, and those of a redirection, whose next word is a file
+SEPARATORS, REDIRECTIONS = set(";&|()"), set("<>")
 ASKED = [{"type": "occurrences"}]
 
 
@@ -17,10 +20,45 @@ def allowed_by(runner, tree):
     return frozenset(said.strip().strip(",").split(",")) if said.strip() else None
 
 
-def program(line):
-    """`?` for a command line whose program satex could not tell."""
-    m = PROGRAM.match(line)
-    return m[1] if m and not {"\x02", "\\"} & set(m[1]) else "?"
+def programs_of(line):
+    """The programs a shell runs for a command line, without folders, `?` where the line does not say."""
+    found = []
+    for part in line.split("\n"):
+        words = shlex.shlex(part, posix=True, punctuation_chars=True)
+        words.whitespace_split = True
+        try:
+            words = list(words)
+        except ValueError:  # a quote without its end
+            return [*found, "?"]
+        start, target = True, False
+        for word in words:
+            if set(word) <= SEPARATORS | REDIRECTIONS:
+                target = bool(set(word) & REDIRECTIONS)
+                start = start or not target
+            elif target:
+                target = False
+            elif start and not ASSIGNMENT.match(word):
+                name = word.rsplit("/", 1)[-1]
+                found.append("?" if not name or {UNKNOWN, "\\", "$", "`"} & set(name) else name)
+                start = False
+    return found + ["?"] if {UNKNOWN, "`"} & set(line) or "$(" in line else found
+
+
+def quoted_well(line):
+    """Whether TeX's restricted shell can quote the arguments of a line: no `'`, and after a closing `"` a blank or
+    the end."""
+    return "'" not in line and re.fullmatch(r'(?:[^"]|"[^"]*"(?=\s|$))*', line) is not None
+
+
+def allows(line, allowed):
+    """Whether a line is one program of the release's list, as `shell_cmd_is_allowed` in TeX Live's texmfmp.c takes
+    it: the name is the text up to the first blank. A line of several programs never is, though TeX would hand the
+    rest to the first one as words. None: not known."""
+    found = programs_of(line)
+    if "?" in found or allowed is None:
+        return None
+    words = line.split()
+    return len(found) == 1 and words[0] in allowed and quoted_well(line)
 
 
 def launched(runner, tree, path, engine, limit):
@@ -34,32 +72,43 @@ def launched(runner, tree, path, engine, limit):
         got, why, _ = runner.ask(tree, full, ASKED, engine, limit, more=more)
         if got is None:
             return why
-        return sorted({program(r["key"]) for r in got["occurrences"] if r["kind"] == "shell-escape"})
+        return sorted({r["key"] for r in got["occurrences"] if r["kind"] == "shell-escape"})
 
-    said = {"run": under("full")}
-    if said["run"] and isinstance(said["run"], list):
-        said |= {"restricted": under("restricted"), "none": under("none")}
-    if why := next((of for of in said.values() if isinstance(of, str)), None):
+    lines = {"run": under("full")}
+    if lines["run"] and isinstance(lines["run"], list):
+        lines |= {"restricted": under("restricted"), "none": under("none")}
+    if why := next((of for of in lines.values() if isinstance(of, str)), None):
         return {"failed": why[:300]}
+    said = {shell: sorted({p for line in of for p in programs_of(line)}) for shell, of in lines.items()}
     if not said["run"]:
         return {"programs": said}
-    allowed, unasked = allowed_by(runner, tree), said.pop("none")
-    said["asks"] = unasked != said["run"]
-    beyond = allowed is not None and set(said["run"]) - allowed - {"?"}
-    said["allowed"] = False if beyond else None if allowed is None or "?" in said["run"] else True
+    said["asks"] = said.pop("none") != said["run"]
+    said["allowed"] = together(allows(line, allowed_by(runner, tree)) for line in lines["run"])
     return {"programs": said}
 
 
-def merged(records):
-    """What [`launched`] found of all files of a package, None where none launches any."""
+def together(answers):
+    """False where one is, else None where one is not known."""
+    answers = set(answers)
+    return False if False in answers else None if None in answers else True
+
+
+def merged(records, inside=()):
+    """What [`launched`] found of all files of a package and what runs `inside` their environments and arguments, by
+    the records of that step. None where nothing is launched."""
     found = [r["programs"] for r in records if r.get("programs", {}).get("run")]
+    places = {}
+    for r in inside:
+        for place, of in r.get("run", {}).items():
+            places[place] = sorted({*places.get(place, ()), *of["run"]})
+            found.append(of)
     if not found:
         return None
     union = lambda key: sorted({p for of in found for p in of.get(key, ())})
-    allowed = [of["allowed"] for of in found]
-    return {
+    said = {
         "run": union("run"),
         "restricted": union("restricted"),
-        "asks": any(of["asks"] for of in found),
-        "allowed": False if False in allowed else None if None in allowed else True,
+        "asks": any(of.get("asks") for of in found),
+        "allowed": together(of["allowed"] for of in found),
     }
+    return said | ({"inside": places} if places else {})

@@ -31,7 +31,9 @@ def candidates(pages):
             definers[c["n"]].add(name)
     out = collections.defaultdict(set)
     for name, page in pages.items():
-        for file, about in (page.get("own") or {}).items():
+        # a page lists its styles and classes, its main file may be another
+        main = {page["main"]: {"engines": page.get("engines")}} if page.get("main") else {}
+        for file, about in (main | (page.get("own") or {})).items():
             said = (about.get("engines") or {}).values()
             if not said or any(s == "ok" for s in said):
                 continue
@@ -77,21 +79,43 @@ def patterns(runner, tree, host, commands, limit=60):
     return found
 
 
+def reads(runner, tree, preamble, file, limit):
+    """Whether a document with this preamble reads `file` without an error. A command may only look for a file, as one
+    that declares a module does."""
+    text = latex_reads(preamble)[1]
+    path = runner.written(tree, f"reads-{hashlib.sha256(text.encode()).hexdigest()[:12]}", "latex2e", text)
+    got = runner.ask(tree, path, [{"type": "files"}, {"type": "occurrences"}], limit=limit, more={})[0]
+    if got is None or any(r["kind"] == "message" and r.get("detail") in RAISED for r in got["occurrences"]):
+        return False
+    return any(Path(r.get("path") or r.get("name") or "").name == file for r in got["files"])
+
+
+def recipes(host, read, file):
+    """The preambles that may load `file` through `host`: a call of a command that reads names like it, longest first,
+    and the rest of its name after the host's as the host's option."""
+    for command, prefix, suffix in read:
+        if file.startswith(prefix) and file.endswith(suffix) and len(file) > len(prefix + suffix):
+            call = f"{command}{{{file[len(prefix) : -len(suffix) or None]}}}"
+            if Path(file).suffix != ".sty":  # what only styles read: there @ is a letter
+                call = f"\\makeatletter\n{call}\n\\makeatother"
+            yield f"\\usepackage{{{host}}}\n{call}"
+    if rest := re.fullmatch(rf"{re.escape(host)}[-_]([A-Za-z0-9-]+)", Path(file).stem):
+        yield f"\\usepackage[{rest[1]}]{{{host}}}"
+
+
 def hosted(runner, tree, pages):
-    """`{file name: preamble}` of the files of [`candidates`] that a command of their host asks for by name."""
+    """`{file name: preamble}` of the files of [`candidates`] that a run of one of their [`recipes`] reads without an
+    error."""
     out = {}
     for host, files in sorted(candidates(pages).items()):
         commands = [c["n"] for c in pages[host].get("cmds", ()) if one_argument(c)]
-        if not commands:
-            continue
         # a few a run: one command can take what follows it
         read = [p for at in range(0, len(commands), FEW) for p in patterns(runner, tree, host, commands[at : at + FEW])]
         read.sort(key=lambda p: -len(p[1]))
         for _, file in sorted(files):
-            for command, prefix, suffix in read:
-                if file.startswith(prefix) and file.endswith(suffix) and len(file) > len(prefix + suffix):
-                    out.setdefault(file, f"\\usepackage{{{host}}}\n{command}{{{file[len(prefix) : -len(suffix) or None]}}}")
-                    break
+            if file not in out:
+                if found := next((p for p in recipes(host, read, file) if reads(runner, tree, p, file, 60)), None):
+                    out[file] = found
     return out
 
 
