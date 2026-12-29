@@ -397,6 +397,28 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  # A document for each package the playground loads on demand: every 8th on a push, all of them with the daily run.
+  # Beside `checks`, whose time they would take.
+  packages:
+    name: Packages on demand (${{ matrix.part }})
+    needs: generate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ['1/4', '2/4', '3/4', '4/4']
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: ./.github/actions/built-site
+      - env:
+          PACKAGES: ${{ matrix.part }}
+          QUICK: ${{ github.event_name == 'push' && '1' || '' }}
+        run: |
+          python3 -m http.server -d site 8000 > /dev/null 2>&1 &
+          sleep 2
+          node doc/site/test.mjs http://localhost:8000/
+
   # late or failing, these do not stop the deploy
   checks:
     name: Test and stress the playground
@@ -422,8 +444,7 @@ jobs:
         continue-on-error: true
         env:
           CHROME: /usr/bin/chromium
-          # every 8th package on demand: all of them take longer than this step has
-          QUICK: '1'
+          PACKAGES: none # job `packages`
           TEXDB_SATEX: ${{ github.workspace }}/target/ci/satex
         run: |
           python3 -m http.server -d site 8000 > /dev/null 2>&1 &
@@ -466,7 +487,7 @@ jobs:
   # that does not answer after the deployment turns this run red.
   report:
     name: The deployed site is whole
-    needs: [generate, checks, publish]
+    needs: [generate, checks, packages, publish]
     if: ${{ !cancelled() && needs.generate.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -477,6 +498,7 @@ jobs:
           DOCS: ${{ needs.generate.outputs.docs }}
           TESTS: ${{ needs.checks.outputs.tests }}
           STRESS: ${{ needs.checks.outputs.stress }}
+          PACKAGES: ${{ needs.packages.result }}
           LACKS: ${{ needs.generate.outputs.lacks }}
           SITE: https://eagleoutice.github.io/satex-analyzer
         run: |
@@ -486,6 +508,7 @@ jobs:
           [ "$DOCS" = success ] || fail "the documentation was not generated ($DOCS): the checked-in pages are online"
           [ "$TESTS" = success ] || fail "the playground's tests: $TESTS"
           [ "$STRESS" = success ] || fail "the playground's stress test: $STRESS"
+          [ "$PACKAGES" = success ] || fail "the packages on demand: $PACKAGES"
           while IFS= read -r line; do [ -z "$line" ] || fail "the site lacks $line"; done <<< "$LACKS"
           if [ "$DEPLOYED" = success ]; then
             for page in "" play/ draw/ search/ db/ texlive/ bench/ changelog.html wiki/how-satex-works.html; do

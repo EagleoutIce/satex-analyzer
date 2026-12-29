@@ -67,6 +67,13 @@ const firstRun = async (name, opened) => {
   const caches = (await say('satex/caches', { textDocument: { uri: `file://${dir}/${name}` } }, 2)).find((m) => m.id === 2)?.result ?? [];
   return { dir, heard, caches };
 };
+if (process.env.PACKAGES && process.env.PACKAGES !== 'none') {
+  const [part, of] = process.env.PACKAGES.split('/').map(Number);
+  if (!(part >= 1 && part <= of)) throw new Error(`PACKAGES=${process.env.PACKAGES}: a part is k/n, or none`);
+  for (const kernel of manifest.kernels.slice(1)) await engine.bundle(base, kernel, await packedBytes(kernel));
+  await packages(part, of);
+  process.exit(failed ? 1 : 0);
+}
 const kernelOf = (text) => /^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*tex\b/m.test(text) ? manifest.kernels.find((k) => k.id === 'plain') : manifest.kernels[0];
 const kernelsLoaded = new Set([manifest.kernels[0].id]);
 for (const name of manifest.samples) {
@@ -135,26 +142,32 @@ check('a set holds each language tried', !unheld.length, `${languages.length} se
   }
 }
 
-const unresolved = (run, id) => run.lines.some((l) => l[1].includes(`\`${id}\` is not in this installation`) || l[1].includes(`\`${id}.sty\` is not in this installation`));
-const usePackage = (id) => new TextEncoder().encode(`\\documentclass{article}\n\\usepackage{${id}}\n\\begin{document}\nText.\n\\end{document}\n`);
-const packageRun = (id, kernel) => engine.run([...kernel.args, 'lint', '-f', 'probe.tex'], { '/work/probe.tex': usePackage(id) });
+function unresolved(run, id) { return run.lines.some((l) => l[1].includes(`\`${id}\` is not in this installation`) || l[1].includes(`\`${id}.sty\` is not in this installation`)); }
+function usePackage(id) { return new TextEncoder().encode(`\\documentclass{article}\n\\usepackage{${id}}\n\\begin{document}\nText.\n\\end{document}\n`); }
+function packageRun(id, kernel) { return engine.run([...kernel.args, 'lint', '-f', 'probe.tex'], { '/work/probe.tex': usePackage(id) }); }
 const micro = offered.find((p) => p.name === 'microtype' && p.kernel === manifest.kernels[0].id);
 check('microtype is offered on demand', !!micro && micro.size < 2 ** 20, micro ? `${micro.files.length} files, ${micro.size} bytes` : offered.map((p) => p.id).join(' '));
 check('the first download stays small', manifest.kernels[0].size < 8 * 2 ** 20, `${manifest.kernels[0].size} bytes`);
 if (micro) check('microtype is missing before its bundle', unresolved(await packageRun('microtype', manifest.kernels[0]), 'microtype'));
-t = performance.now();
-for (const entry of offered) await engine.bundle(base, entry, await packedBytes(entry));
-const stillMissing = [];
-const sampled = offered.filter((p) => !p.label.endsWith('.cls')).filter((_, i) => !process.env.QUICK || i % 8 === 0);
-for (const entry of sampled) {
-  const kernel = manifest.kernels.find((k) => k.id === entry.kernel);
-  let run;
-  try { run = await packageRun(entry.name, kernel); } catch (e) { console.log(`FAIL ${entry.id} aborted the engine: ${e.message}`); throw e; }
-  if (!(typeof run.status === 'number' && run.status <= 1 && !unresolved(run, entry.name))) stillMissing.push(entry.id);
+if (process.env.PACKAGES !== 'none') await packages();
+
+/** Every package on demand is loaded by a document of its own; with QUICK every 8th, and of those with PACKAGES=k/n the
+ *  k-th of n parts. */
+async function packages(part = 1, of = 1) {
+  t = performance.now();
+  for (const entry of offered) await engine.bundle(base, entry, await packedBytes(entry));
+  const stillMissing = [];
+  const sampled = offered.filter((p) => !p.label.endsWith('.cls')).filter((_, i) => !process.env.QUICK || i % 8 === 0).filter((_, i) => i % of === part - 1);
+  for (const entry of sampled) {
+    const kernel = manifest.kernels.find((k) => k.id === entry.kernel);
+    let run;
+    try { run = await packageRun(entry.name, kernel); } catch (e) { console.log(`FAIL ${entry.id} aborted the engine: ${e.message}`); throw e; }
+    if (!(typeof run.status === 'number' && run.status <= 1 && !unresolved(run, entry.name))) stillMissing.push(entry.id);
+  }
+  const left = offered.filter((p) => !sampled.includes(p)).map((p) => p.id);
+  console.log(`packages on demand: ${sampled.length} tried, ${left.length} left${left.length ? `: ${left.join(' ')}` : ''}`);
+  check(`${sampled.length} of ${offered.length} packages on demand resolve`, offered.length >= 20 && sampled.length && !stillMissing.length, `${Math.round(performance.now() - t)} ms; missing ${stillMissing.join(' ')}`);
 }
-const left = offered.filter((p) => !sampled.includes(p)).map((p) => p.id);
-console.log(`packages on demand: ${sampled.length} tried, ${left.length} left${left.length ? `: ${left.join(' ')}` : ''}`);
-check(`${sampled.length} of ${offered.length} packages on demand resolve`, offered.length >= 20 && !stillMissing.length, `${Math.round(performance.now() - t)} ms; missing ${stillMissing.join(' ')}`);
 
 {
   const second = (await load(null, manifest.worker))(await load(manifest.js));
