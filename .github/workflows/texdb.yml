@@ -166,9 +166,20 @@ jobs:
         with:
           name: texdb-tree
       - name: Take the last run's records and the release
+        id: before
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/texdb-ci.sh before
+      - name: Keep the release for the next runs
+        if: steps.before.outputs.tree
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ steps.before.outputs.tree }}
+          path: keep/tree.tar.zst
+          compression-level: 0
+          retention-days: 90
+          overwrite: true # each job of the year makes the same one
+        continue-on-error: true
       # what its time does not reach is named as open in the pack, and the next night goes on with it
       - name: Run
         run: scripts/texdb-ci.sh collect
@@ -182,6 +193,38 @@ jobs:
           path: part.tar.zst
           compression-level: 0
           retention-days: 7
+      - name: Keep CTAN's archives for the next runs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && startsWith(matrix.job.shard, 'ctan-') }}
+        with:
+          name: texdb-archives-${{ matrix.job.shard }}
+          path: out/archives
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: ignore
+        continue-on-error: true
+
+  # The jobs of CTAN cover all letters whenever one runs. What a failed one had is fetched from CTAN again.
+  archives:
+    name: Keep CTAN's archives
+    needs: [news, collect]
+    if: ${{ !cancelled() && contains(needs.news.outputs.jobs, '"ctan-') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: texdb-archives-*
+          path: archives
+          merge-multiple: true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: texdb-archives
+          path: archives
+          compression-level: 0
+          retention-days: 90
+          if-no-files-found: ignore
 
   pack:
     name: Pack and check

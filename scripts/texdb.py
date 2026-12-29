@@ -62,18 +62,23 @@ def names(text):
     return text.split(",")
 
 
+def shard_option(p):
+    p.add_argument("--shard", type=range_of, metavar="A-C", help="only packages whose names begin with these letters")
+
+
 def arguments(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     sub = ap.add_subparsers(dest="command", required=True)
     p = runs(sub, "collect", collect, 90)
     p.add_argument("--limit", type=int, default=1 << 30, help="runs to make at most")
-    p.add_argument("--shard", type=range_of, metavar="A-C", help="only packages whose names begin with these letters")
+    shard_option(p)
     p.add_argument("--packages", type=names, metavar="A,B", help="only these")
     p.add_argument("--first", type=names, default=(), metavar="A,B.sty", help="packages and files to begin with")
     p.add_argument("--pack", type=Path, default=PACK, help="the last pack: how many load a package")
     p.add_argument("--newest", type=int, help="the newest release of all, where another collection has it")
 
     p = runs(sub, "ctan", ctan, 60)
+    shard_option(p)
     p.add_argument("--lists", type=Path, help="the folder of YEAR.gz package lists, OUT/lists unless given")
     p = runs(sub, "extra", extra, 300)
     p.add_argument("--list", type=Path, default=Path(__file__).with_name("packages-extra.txt"))

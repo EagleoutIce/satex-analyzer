@@ -47,13 +47,20 @@ def by_letters(waiting, most):
 
 
 class Job(typing.NamedTuple):
-    """A job of a run: the packages of a release whose names begin with the letters of its `shard`, `A-C`, or those of
-    `ctan` or `extra`. Of them it runs what has no record, then what another satex made, or only those `asked` for."""
+    """A job of a run: the packages of a release whose names begin with the letters of its `shard`, `A-C`, those only
+    CTAN has with `ctan-A-C`, or those of `extra`. Of them it runs what has no record, then what another satex made, or
+    only those `asked` for."""
 
     year: int
     shard: str
     asked: bool
     minutes: int
+
+
+def part_of(job):
+    """The part of the collection that a [`Job`] works on."""
+    place = job.shard.split("-")[0]
+    return place if place in ELSEWHERE else str(job.year)
 
 
 def parts_of(years):
@@ -75,7 +82,7 @@ def dealt(parts, waiting, at_once):
     most runs waiting."""
     jobs = dict.fromkeys(parts[:at_once], 1)
     for _ in range(at_once - len(jobs)):
-        more = [part for part in jobs if part not in ELSEWHERE and jobs[part] < len(string.ascii_lowercase)]
+        more = [part for part in jobs if part != "extra" and jobs[part] < len(string.ascii_lowercase)]
         if not more:
             break
         jobs[max(more, key=lambda part: waiting[part].total() / jobs[part])] += 1
@@ -105,11 +112,12 @@ def jobs_of(years, state, everything, open_runs={}):
     jobs = []
     taken = dealt(parts, waiting, budget.at_once)
     for part, most in taken.items():
-        if part in ELSEWHERE:
+        if part == "extra":
             jobs.append(Job(newest, part, False, budget.minutes))
-        else:
-            jobs += [Job(int(part), shard, False, budget.minutes) for shard in by_letters(waiting[part], most)]
-    for at, part, shard in (("texlive", str(newest), "a-z"), ("ctan", "ctan", "ctan")):
+            continue
+        year, place = (newest, "ctan-") if part == "ctan" else (int(part), "")
+        jobs += [Job(year, place + shard, False, budget.minutes) for shard in by_letters(waiting[part], most)]
+    for at, part, shard in (("texlive", str(newest), "a-z"), ("ctan", "ctan", "ctan-a-z")):
         if state["asked"][at] and part not in taken:
             jobs.append(Job(newest, shard, True, budget.minutes))
     return jobs
@@ -119,8 +127,10 @@ def argv_of(job, newest):
     """The command line of a job on a machine it has for itself."""
     own = ["--jobs", "4", "--always", "4", "--min-disk", "3", "--for", str(60 * job.minutes)]
     own += ["--asked"] if job.asked else []
-    if job.shard in ELSEWHERE:
-        return [job.shard, *own]
+    if job.shard == "extra":
+        return ["extra", *own]
+    if part_of(job) == "ctan":
+        return ["ctan", *own, "--shard", job.shard.removeprefix("ctan-")]
     return ["collect", *own, "--newest", str(newest), "--shard", job.shard]
 
 
@@ -141,8 +151,7 @@ def parts_after(out, state):
     parts, ran = dict(state["parts"]), {}
     for job in (Job(*job) for job in state["jobs"]):
         said = read_kept(left_at(out, job.year, job.shard)) or {}
-        part = job.shard if job.shard in ELSEWHERE else str(job.year)
-        ran.setdefault((part, job.asked), []).append(said if said.get("checked") == state["checked"] else None)
+        ran.setdefault((part_of(job), job.asked), []).append(said if said.get("checked") == state["checked"] else None)
     for (part, asked), said in ran.items():
         last, whole = parts.get(part), None not in said
         missing = sum(of["missing"] for of in said) if whole else None

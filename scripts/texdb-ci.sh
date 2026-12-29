@@ -43,6 +43,10 @@ last_records() {
   rm -rf records
 }
 
+# The tree of a release that is out never changes: one job makes it from the image, the runs after take what it kept.
+# Its name has the image's digest, so that another image makes another.
+kept_tree() { echo "texdb-tree-$1-${IMAGE[$1]:0:12}"; }
+
 # an artifact keeps no mode
 [ ! -f target/release/satex ] || chmod +x target/release/satex
 
@@ -77,7 +81,19 @@ before)
   if [ -f tree.tar.zst ]; then
     tar --zstd -xf tree.tar.zst -C tree && rm tree.tar.zst
   else
-    tree "$YEAR" none true "" | tar -xf - -C tree
+    # neither is needed: without them all comes from where it is
+    python3 scripts/texdb.py latest --repo "$GH_REPO" --name "$(kept_tree "$YEAR")" --to kept || rm -rf kept
+    if [ -f kept/tree.tar.zst ]; then
+      tar --zstd -xf kept/tree.tar.zst -C tree
+    else
+      tree "$YEAR" none true "" | tar -xf - -C tree
+      mkdir -p keep && tar -cf - -C tree . | zstd -T0 -3 -q -o keep/tree.tar.zst
+      echo "tree=$(kept_tree "$YEAR")" >> "$GITHUB_OUTPUT"
+    fi
+    rm -rf kept
+  fi
+  if [[ "${SHARD:-}" = ctan-* ]]; then
+    python3 scripts/texdb.py latest --repo "$GH_REPO" --name texdb-archives --to out/archives || rm -rf out/archives
   fi
   package_lists
   # the tree's own list is the one of what runs

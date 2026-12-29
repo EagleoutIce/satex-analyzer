@@ -169,6 +169,14 @@ def checked(satex, last, today, packages, until=float("inf")):
     }
 
 
+def waiting_at_ctan(state, packages, run):
+    """`{package: runs}` of about those that only CTAN has and that no job has `run`: no list here tells the ones that
+    TeX Live has under another name."""
+    if state["parts"].get("ctan", {}).get("missing") == 0:
+        return {}
+    return {name: ("load", "lint") for name in packages if name not in state["texlive"] and name not in run}
+
+
 def news(args):
     """Asks CTAN and TeX Live what changed since the last pack, for the runs in OUT/news.json.gz. Says as
     `changed=true|false` whether there is anything to do, as `jobs=[…]` which [`Job`]s are to run, and `at_once` how many
@@ -178,7 +186,7 @@ def news(args):
     had, until = len(packages), time.monotonic() + args.seconds
     today = str(datetime.datetime.now(datetime.timezone.utc).date())
     state = {"parts": {}} | checked(satex_of(args.satex), last, today, packages, until) | {"satex": args.sources}
-    jobs = jobs_of(args.years, state, args.full, pack["open"])
+    jobs = jobs_of(args.years, state, args.full, pack["open"] | {"ctan": waiting_at_ctan(state, packages, pack["ctan"])})
     state["jobs"] = jobs
     # new records are kept by the pack alone
     changed = bool(jobs) or len(packages) != had or not last or state["events"][-1:] != last["events"][-1:]

@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 
 from .begin import runs_of
-from .jobs import keep_left
+from .jobs import keep_left, letter_of
 from .collection import Part
 from .machine import keep, read_kept
 from .models import feature_model
@@ -122,20 +122,47 @@ class NoPackage(ValueError):
     """What CTAN has under a name holds no style and no class. Its text says why."""
 
 
+def archive_of(path, single, kept):
+    """The bytes CTAN has at a path. The file `kept`, where one is named, holds them for the next run."""
+    if kept and kept.is_file():
+        return kept.read_bytes()
+    data = fetch("https://mirrors.ctan.org" + urllib.parse.quote(path) + ("" if single else ".zip"), MOST_FETCHED)
+    if kept:
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        half = kept.with_suffix(".half")
+        half.write_bytes(data)
+        half.replace(kept)
+    return data
+
+
+def kept_for(archives, key, entry):
+    """The file in `archives` for a package as its record describes it, None for a record without a version: nothing
+    would tell that such a package has changed."""
+    if not any((entry.get("version") or {}).values()):
+        return None
+    of = json.dumps([entry.get("ctan"), entry["version"]], sort_keys=True)
+    return archives / f"{key}-{hashlib.sha256(of.encode()).hexdigest()[:16]}"
+
+
 @contextlib.contextmanager
-def unpacked_from_ctan(runner, tree, path, limit):
+def unpacked_from_ctan(runner, tree, path, limit, kept=None):
     """The folder of a CTAN path's files, gone when the block ends. satex unpacks an archive with its own checks."""
     single, at = Path(path).suffix in (".sty", ".cls"), runner.cache / f"ctan-{threading.get_ident()}.archive"
     if Path(path).suffix and not single:
         raise NoPackage("one file, no package")
-    data = fetch("https://mirrors.ctan.org" + urllib.parse.quote(path) + ("" if single else ".zip"), MOST_FETCHED)
+    data = archive_of(path, single, kept)
     folder = runner.cache / "archives" / hashlib.sha256(data).hexdigest()[:32]
     try:
         if single:
             folder.mkdir(parents=True, exist_ok=True)
             (folder / Path(path).name).write_bytes(data)
         else:
-            names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+            try:
+                names = zipfile.ZipFile(io.BytesIO(data)).namelist()
+            except zipfile.BadZipFile:
+                if kept:
+                    kept.unlink(missing_ok=True)
+                raise
             if not any(n.lower().endswith((".sty", ".cls", ".ins")) for n in names):
                 raise NoPackage("no style and no class")
             at.write_bytes(data)
@@ -157,9 +184,15 @@ def ctan(args):
         entries = read_kept(out / "catalogue.json.gz")["packages"]
         releases = releases_of(runner.satex, args.lists or out / "lists")
         only = {key for key, (where, _) in place(entries, releases, entries).items() if where == ONLY}
-        fresh = asked(out, "ctan")
+        if args.shard:
+            only = {key for key in only if letter_of(key) in args.shard}
+        fresh = asked(out, "ctan") & only
+        archives = out / "archives"
+        kept = {key: kept_for(archives, key, entries[key]) for key in only}
+        for at in {*archives.glob("*")} - {*kept.values()} | {kept[key] for key in fresh if kept[key]}:
+            at.unlink(missing_ok=True)
         if args.asked:
-            only &= fresh
+            only = fresh
         path_of = lambda key: (entries[key].get("ctan") or {}).get("path", "")
         macros_first = lambda key: (not path_of(key).startswith("/macros/"), "209" in path_of(key), key)
 
@@ -174,11 +207,14 @@ def ctan(args):
         missing = [key for key in keys if due(key, marks)]
         stale = [key for key in keys if args.redo == Part.ALL and key not in missing and due(key, ["satex"])]
         todo = missing + stale
-        make = lambda key: from_ctan(runner, tree, key, path_of(key), mark_of(runner, entries[key]), args.timeout)
+        make = lambda key: from_ctan(
+            runner, tree, key, path_of(key), mark_of(runner, entries[key]), args.timeout, kept[key]
+        )
         made = {*work_off(runner.room, todo, make, args.jobs)}
         left = len(todo) - len(made)
         print(f"{len(made)} packages run, {left} left", flush=True)
-        keep_left(out, tree.year, "ctan", *(len({*of} - made) for of in (missing, stale)))
+        shard = f"ctan-{args.shard[0]}-{args.shard[-1]}" if args.shard else "ctan-a-z"
+        keep_left(out, tree.year, shard, *(len({*of} - made) for of in (missing, stale)))
         if todo and not made:
             sys.exit(f"{left} packages are due and none was run")
 
@@ -189,11 +225,11 @@ def mark_of(runner, entry):
     return {"satex": runner.version, "format": FORMAT, "version": version}
 
 
-def from_ctan(runner, tree, key, path, mark, limit):
+def from_ctan(runner, tree, key, path, mark, limit, kept=None):
     """The runs of one package only CTAN has."""
     done, runs, about = runner.out / key / "done.json.gz", 0, {}
     try:
-        with unpacked_from_ctan(runner, tree, path, limit) as (root, digest):
+        with unpacked_from_ctan(runner, tree, path, limit, kept) as (root, digest):
             about = {"archive": digest}
             runs = len(list(outside(runner, tree, root, done.parent, tree.year, True, limit, str(tree.year), digest)))
     except NoPackage as why:

@@ -1054,7 +1054,7 @@ class Jobs(unittest.TestCase):
             for job in state["jobs"]:
                 if (left := ended(job)) is not None:
                     jobs.keep_left(out, job.year, job.shard, *left)
-            ran = [job.shard if job.shard in jobs.ELSEWHERE else str(job.year) for job in state["jobs"]]
+            ran = [jobs.part_of(job) for job in state["jobs"]]
             return sorted(set(ran)), state | {"parts": jobs.parts_after(out, state)}
 
     def test_from_nothing_a_night_goes_on_with_every_part_until_all_is_done(self):
@@ -1079,7 +1079,8 @@ class Jobs(unittest.TestCase):
         _, state = self.night({"parts": {}}, 1)
         ran, state = self.night(state, 2, "2", lambda job: (0, 7))
         self.assertEqual(ran, ["2025", "2026", "ctan", "extra"])
-        self.assertEqual(state["parts"]["ctan"]["stale"], 7)
+        of_ctan = sum(jobs.part_of(job) == "ctan" for job in state["jobs"])
+        self.assertEqual(state["parts"]["ctan"]["stale"], 7 * of_ctan)
 
     def test_jobs_go_where_the_most_runs_wait(self):
         never = {"load": schema.NOT_RUN}
@@ -1090,9 +1091,23 @@ class Jobs(unittest.TestCase):
         found = jobs.jobs_of([2025, 2026], {"parts": {}, "asked": self.NONE, "satex": "1"}, False, waiting)
         of = {2025: [], 2026: []}
         for job in found:
-            if job.shard not in jobs.ELSEWHERE:
+            if jobs.part_of(job) not in jobs.ELSEWHERE:
                 of[job.year].append(job.shard)
         self.assertEqual((of[2025], of[2026]), (["a-z"], ["a-a", "b-b", "c-c", "d-d", "e-e", "f-x", "y-y", "z-z"]))
+
+    def test_what_only_ctan_has_is_dealt_by_letters_too(self):
+        packages, state = {"a1": {}, "b": {}, "m": {}, "x": {}, "t": {}}, {"parts": {}, "texlive": {"t": 1}}
+        waiting = news.waiting_at_ctan(state, packages, {"x": {}})
+        self.assertEqual([*waiting], ["a1", "b", "m"])
+        never = {f"{letter}{i}": ("load", "lint") for letter in "abcdefghijklmnopqrstuvwxyz" for i in range(50)}
+        state = {"parts": {}, "asked": self.NONE, "satex": "1"}
+        found = jobs.jobs_of([2025, 2026], state, False, {"ctan": never})
+        of_ctan = [job.shard.removeprefix("ctan-") for job in found if jobs.part_of(job) == "ctan"]
+        self.assertGreater(len(of_ctan), 2)
+        self.assertEqual("".join(map(jobs.letters, of_ctan)), "abcdefghijklmnopqrstuvwxyz")
+        self.assertEqual(len(found), jobs.NIGHT.at_once)
+        done = {"parts": {"ctan": {"missing": 0}}, "texlive": {}}
+        self.assertEqual(news.waiting_at_ctan(done, packages, {}), {}, "what is left are names TeX Live has otherwise")
 
     def test_every_name_is_in_one_range_of_letters(self):
         for waiting in ({}, {"a": 9}, {"z": 9}, {"m": 1, "p": 300, "t": 2}, dict.fromkeys("abcdefghijklmnopqrstuvwxyz", 3)):
@@ -1108,13 +1123,13 @@ class Jobs(unittest.TestCase):
         parts = {"2026": {"missing": 0, "stale": 0, "died": 0, "ran": "2026-12-01", "satex": "1"}}
         asked = {"texlive": ["a"], "ctan": ["b"]}
         _, state = self.night({"parts": parts, "asked": asked}, 2, ended=lambda job: (int(job.asked), 0))
-        self.assertEqual([job.asked for job in state["jobs"] if job.shard in jobs.ELSEWHERE or job.asked][-1:], [True])
+        self.assertEqual([job.asked for job in state["jobs"] if jobs.part_of(job) in jobs.ELSEWHERE or job.asked][-1:], [True])
         self.assertEqual(state["parts"]["2026"], parts["2026"] | {"missing": 1})
 
     def test_a_run_by_hand_is_every_part_with_more_time(self):
         state = {"parts": {}, "asked": self.NONE, "satex": "1"}
         found = jobs.jobs_of([2025, 2026], state, True)
-        self.assertEqual({job.shard for job in found}, {"a-z", "ctan", "extra"}, "without a pack nothing says where to cut")
+        self.assertEqual({job.shard for job in found}, {"a-z", "ctan-a-z", "extra"}, "without a pack nothing says where to cut")
         self.assertGreater(jobs.BY_HAND.at_once, jobs.NIGHT.at_once)
 
     def test_the_summary_says_of_how_many_and_what_is_left(self):
@@ -1287,16 +1302,31 @@ class Jobs(unittest.TestCase):
             remote.patiently(lambda: remote.fetched("o/r", 7, archive))
         self.assertEqual(archive.getvalue(), b"right")
 
+    def test_an_archive_of_ctan_is_fetched_once_a_version(self):
+        asked = []
+        entry = {"ctan": {"path": "/macros/a b"}, "version": {"number": "1", "date": "2026-01-01"}}
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(outside, "fetch", lambda url, _: asked.append(url) or b"zip"),
+        ):
+            for version in ("1", "1", "2"):
+                at = outside.kept_for(Path(tmp), "a", entry | {"version": {"number": version}})
+                self.assertEqual(outside.archive_of("/macros/a b", False, at), b"zip")
+            self.assertEqual(asked, ["https://mirrors.ctan.org/macros/a%20b.zip"] * 2)
+            self.assertEqual(len([*Path(tmp).iterdir()]), 2, "nothing half written stays")
+            for version in ({}, None, {"number": "", "date": ""}):
+                self.assertIsNone(outside.kept_for(Path(tmp), "a", entry | {"version": version}))
+
     def test_a_job_becomes_the_command_with_its_options(self):
         """As texdb-ci.sh starts it: the options of the machine stand behind those of the job."""
         made = []
         with mock.patch.object(texdb, "collect", made.append), mock.patch.object(texdb, "ctan", made.append):
-            for shard, asked in (("d-f", False), ("ctan", True)):
+            for shard, asked in (("d-f", False), ("ctan-x-z", True)):
                 job = json.dumps({"year": 2025, "shard": shard, "asked": asked, "minutes": 3})
                 texdb.main(["job", job, "--newest", "2026", "--satex", "s", "--tree", "2025=t"])
         found, ctan = made
         self.assertEqual((found.command, found.shard, found.newest, found.seconds), ("collect", "def", 2026, 180))
-        self.assertEqual((ctan.command, ctan.asked), ("ctan", True))
+        self.assertEqual((ctan.command, ctan.shard, ctan.asked), ("ctan", "xyz", True))
         for args in made:
             self.assertEqual((str(args.satex), args.tree, args.jobs, args.always), ("s", ["2025=t"], 4, 4))
 
