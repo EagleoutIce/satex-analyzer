@@ -126,17 +126,16 @@ fn lua_reads_no_file_outside_through_the_tex_tree() {
     if !crate::support::installed() {
         return;
     }
-    let dir = crate::support::tmp_root().join(format!("satex-lua-outside-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let secret = dir.join("secret.pro");
-    std::fs::write(&secret, "x").unwrap();
+    // Not in the temporary directory: on Windows it may be on another drive, where no `..` leads.
+    let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/it/lua.rs");
+    assert!(file.is_file());
+    let outside = crate::support::tex_path(&file);
+    let outside = outside.split_once(":/").map_or(outside.trim_start_matches('/'), |(_, path)| path);
     let analysis = primitives(&format!(
         r"\directlua{{local tree = kpse.find_file('tex.pro', 'PostScript header'):match('.*/')
-  local f = io.open(tree .. tree:gsub('[^/]+', '..'):sub(2) .. '{}')
-  tex.sprint(f and '\string\\def\string\\read{{}}' or '\string\\def\string\\none{{}}')}}",
-        crate::support::tex_path(&secret).trim_start_matches('/')
+  local f = io.open(tree .. tree:gsub('[^/]+', '..'):sub(2) .. '{outside}')
+  tex.sprint(f and '\string\\def\string\\read{{}}' or '\string\\def\string\\none{{}}')}}"
     ));
-    std::fs::remove_dir_all(&dir).unwrap();
     assert!(!defined(&analysis, "read") && !defined(&analysis, "none"), "whether it is there stays unknown");
 }
 
