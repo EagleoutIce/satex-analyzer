@@ -8,6 +8,10 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstrip on `.dtx` sources, ships a GitHub Action and reads hand-drawn figures and formulas in the playground. `satex compile` runs a project's own build files only in folders you trust, safe fixes no longer change the page, and what only one branch or a skipped part may set is no longer taken as sure.
 
 ### Changed behavior
+- `fix` **Shared caches.** A package that another document stored brings no false errors any more.
+- `fix` **Narrow database page.** The chart of changed commands keeps its numbers apart, and the logo keeps its width.
+- `feat` **Packages per release.** The first chart of the database page shows new, updated and unchanged packages again.
+- `fix` **Folded filters.** A search folds the filters of the database page, and only the search box stays in view.
 - `feat` **One search.** The search in the header finds documentation, lint rules, commands and packages on every page.
 - `fix` **Cut-off builds.** `satex compile` and the playground build again after a build was killed.
 - `fix` **Babel languages.** The playground loads every babel language on demand, also for Compile.

@@ -396,6 +396,19 @@ const WHATS: Record<string, [string, string]> = {
   doc: ['Manuals', 'blue'],
   other: ['Others', 'grey'],
 };
+/** What each program and format is, for who points at its name. */
+const ABOUT: Record<string, string> = {
+  latex: 'Lamport\'s macros over TeX, with document classes and packages',
+  pdflatex: 'LaTeX run by pdfTeX, 8-bit fonts, writes PDF', xelatex: 'LaTeX run by XeTeX, Unicode and the fonts of the system', lualatex: 'LaTeX run by LuaTeX, Unicode, system fonts and Lua code',
+  platex: 'LaTeX run by e-pTeX, for Japanese with vertical text', uplatex: 'LaTeX run by e-upTeX, for Japanese in Unicode',
+  plain: 'Knuth\'s own small set of macros over TeX, without classes or packages',
+  tex: 'Knuth\'s original program, writes DVI', pdftex: 'TeX that writes PDF, with microtypography', xetex: 'TeX with Unicode and the fonts of the system', luatex: 'pdfTeX with Unicode and Lua built in',
+  ptex: 'TeX for Japanese, with vertical text', uptex: 'pTeX in Unicode, also for Chinese and Korean', euptex: 'upTeX with the extensions of e-TeX',
+  amstex: 'Spivak\'s macros for mathematics over plain TeX, made for the AMS before amsmath',
+  context: 'a system of its own beside LaTeX, by PRAGMA ADE, for full control of the layout',
+  optex: 'plain TeX for LuaTeX by Petr Olšák, with fonts, colors, references and slides built in',
+};
+const about = (v: string) => ABOUT[v.toLowerCase().replace(/[^a-z]/g, '')];
 const FORMATS: Record<string, string> = {
   latex: 'LaTeX',
   context: 'ConTeXt',
@@ -608,8 +621,8 @@ function keeps(d: Data, [kind, v]: Chip, lists?: Lists | null): ((p: Pkg) => boo
 
 type Group_ = { name: string; look: string; kinds: string[]; at(d: Data): Chip[] };
 const chipsOf = (k: string, values: (string | number)[]) => values.map((v): Chip => [k, String(v)]);
-/** A group of filters starts folded, but for Kind on a wide screen. */
-const foldedAtFirst = (name: string, phone: boolean) => phone || name !== 'Kind';
+/** A group of filters starts folded, but for Kind on a wide screen where nothing is searched: the results come first. */
+const foldedAtFirst = (name: string, phone: boolean, searched = false) => phone || searched || name !== 'Kind';
 /** How well a package works with tagged PDF. What nothing says is unknown, never unsupported. */
 const TAGGED = ['supported', 'partly', 'unsupported', 'unknown'];
 const taggedAs = (status: string) => taggedWords(status) === 'not supported' ? 'unsupported' : taggedWords(status) === 'partly supported' ? 'partly' : 'supported';
@@ -1233,14 +1246,6 @@ function columns(w: number, years: (number | string)[], label: string, unit: str
     return shot(c?.tip ?? `${years[i]}: not known`, c?.href, `<rect class="tl-hit" x="${x(i) - band / 2}" y="${PAD.t}" width="${band}" height="${base - PAD.t}"/>${up}${c && band >= 34 ? `<text class="tl-sum-of" x="${x(i).toFixed(1)}" y="${(y(sum(c)) - 5).toFixed(1)}" text-anchor="middle">${c.top ?? num(sum(c))}</text>` : ''}`);
   }).join('') + `<g aria-hidden="true">${rows}</g>`);
 }
-function bars(w: number, s: { h?: number; from: number; n: number[]; label: string; look: string; chips?: Chip[] }): string {
-  const h = s.h ?? TALL, scale = ticks(Math.max(...s.n), 4), [axes, , y] = frame(w, h, scale, [], 'packages', num, 'year of the last version'), band = (w - PAD.l - PAD.r) / s.n.length, base = y(0), every = band >= 34 ? 1 : band * 5 >= 40 ? 5 : 10;
-  return svg(w, h, s.label, axes + s.n.map((n, i) => {
-    const year = s.from + i, x = PAD.l + band * (i + .5), name = i ? String(year) : `${year} and before`;
-    return `${i && year % every === 0 || !i && every < 10 ? `<text aria-hidden="true" x="${x.toFixed(1)}" y="${h - PAD.b + 15}" text-anchor="middle">${i ? year : `≤${String(year).slice(2)}`}</text>` : ''}${shot(`${name}: ${some(n, 'package')}`, search_('', [['dated', i ? String(year) : `1-${year}`], ...s.chips ?? []], '-needed'), `<rect class="tl-hit" x="${(x - band / 2).toFixed(1)}" y="${PAD.t}" width="${band.toFixed(1)}" height="${base - PAD.t}"/>${n ? column(x, Math.max(2, band - 2), s.look, y(n), Math.max(1, base - y(n))) : ''}`)}`;
-  }).join(''));
-}
-
 interface Life { href: string; years: number[]; at: ({ version: string; date: string; first: boolean; changed: boolean; tip: string } | null)[]; came: (number | null)[]; went: (number | null)[]; from: number[]; tips: string[]; works: (string | null)[] }
 const outcome = (v: string | null, ok = 'ok') => v === null ? '' : v === '' ? 'cannot be decided' : v === 'ok' ? ok : `error: ${v}`;
 const sign = (x: number, y: number, v: string | null) => v === '' ? `<circle class="tl-w-ran" cx="${x}" cy="${y}" r="9"/><text class="tl-w-ask" x="${x}" y="${y + 4}" text-anchor="middle">?</text>` : v === null ? '' : v === 'ok' ? `<circle class="tl-w-ok" cx="${x}" cy="${y}" r="9"/><path class="tl-w-sign" d="M${x - 4} ${y}l3 3.2 5.4-6"/>` : `<circle class="tl-w-bad" cx="${x}" cy="${y}" r="9"/><path class="tl-w-sign" d="M${x - 3.4} ${y - 3.4}l6.8 6.8m0-6.8l-6.8 6.8"/>`;
@@ -1314,30 +1319,31 @@ const whenOf = (w?: string, set = (t: string) => t) => {
 };
 
 function moves(w: number, s: { years: number[]; pairs: [number, number][]; rows: Moved[] }): string {
-  const { years, pairs } = s, list = [...new Set(s.rows.map((m) => m[0]))].slice(0, LINES), top = 22, longest = Math.max(...list.map((n) => n.length)) * 7.4 + 12, name = Math.min(longest, w * .34), cell = (w - name - 34) / Math.max(1, years.length - 1), high = pairs.some(([a, b]) => cell * (years.indexOf(b) - years.indexOf(a)) < 84), row = high ? 38 : 30;
-  const x = (y: number) => name + 17 + cell * Math.max(0, years.indexOf(y)), known = new Set(pairs.flat()), cut = (t: string) => { const n = Math.floor(name / 7.4) - 1; return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+  const { years, pairs } = s, list = [...new Set(s.rows.map((m) => m[0]))].slice(0, LINES), top = 22, longest = Math.max(...list.map((n) => n.length)) * 7.4 + 12, step = (name: number) => (w - name - 34) / Math.max(1, years.length - 1);
+  // The numbers of neighbouring releases need their width: where it is short, a name stands above its row.
+  const beside = Math.min(longest, w * .34), shown = s.rows.filter((m) => list.includes(m[0])), digits = Math.max(...shown.flatMap((m) => [m[3] + m[4], m[5]]).map((n) => num(n).length)) + 1, across = (name: number) => Math.min(...pairs.map(([a, b]) => step(name) * (years.indexOf(b) - years.indexOf(a)))) - 3;
+  const above = across(beside) < digits * 7.4, name = above ? 0 : beside, cell = step(name), high = across(name) < 2 * digits * 7.4 + 8, title = above ? 18 : 0, tall = high ? 38 : 30, row = tall + title;
+  const x = (y: number) => name + 17 + cell * Math.max(0, years.indexOf(y)), known = new Set(pairs.flat()), cut = (t: string) => { const n = Math.floor((name || w) / 7.4) - 1; return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
   const axis = years.map((y) => `<text class="${known.has(y) ? 'tl-side' : 'tl-gap'}" x="${x(y).toFixed(1)}" y="13" text-anchor="middle">${cell < 34 ? `’${String(y).slice(2)}` : y}</text>${known.has(y) ? `<line class="tl-grid" x1="${x(y).toFixed(1)}" x2="${x(y).toFixed(1)}" y1="${top - 4}" y2="${top + list.length * row}"/>` : ''}`).join('');
   return svg(w, top + list.length * row + 2, `commands gone, changed and new per package, ${years[0]} to ${years[years.length - 1]}`, `<g aria-hidden="true">${axis}</g>${list.map((n, i) => {
-    const y = top + i * row, of = s.rows.filter((m) => m[0] === n);
-    return `<a class="tl-row-link" href="${esc(link({ p: n, s: 'history' }))}"><text class="tl-row-of" x="0" y="${y + row / 2 + 4}">${esc(cut(n))}</text></a>${pairs.map(([from, to]) => {
+    const y = top + i * row + title, of = s.rows.filter((m) => m[0] === n);
+    return `<a class="tl-row-link" href="${esc(link({ p: n, s: 'history' }))}"><text class="tl-row-of" x="0" y="${above ? y - 4 : y + tall / 2 + 4}">${esc(cut(n))}</text></a>${pairs.map(([from, to]) => {
       const m = of.find((o) => o[1] === from && o[2] === to), x0 = x(from) + 1.5, wide = x(to) - x(from) - 3, mid = x0 + wide / 2;
-      if (!m) return `<line class="tl-still" x1="${(mid - 5).toFixed(1)}" x2="${(mid + 5).toFixed(1)}" y1="${y + row / 2}" y2="${y + row / 2}"/>`;
+      if (!m) return `<line class="tl-still" x1="${(mid - 5).toFixed(1)}" x2="${(mid + 5).toFixed(1)}" y1="${y + tall / 2}" y2="${y + tall / 2}"/>`;
       const [, , , gone, changed, added] = m, lost = gone + changed, less = lost ? `−${num(lost)}` : '', more = added ? `+${num(added)}` : '', both = less && more;
-      const text = (t: string, k: string, tx: number, ty: number) => t ? `<text class="tl-under tl-u-${k}" x="${tx.toFixed(1)}" y="${ty}" text-anchor="middle">${t}</text>` : '';
-      return shot(`${n}, ${from} to ${to}\n${num(gone)} commands gone\n${num(changed)} with changed arguments\n${num(added)} new`, link({ p: n, s: 'history' }), `<rect class="tl-move${lost ? ' tl-lost' : ''}" style="--s:${Math.round(6 + 16 * Math.min(1, Math.log2(1 + (lost || added)) / 6))}%" x="${x0.toFixed(1)}" y="${y + 1}" width="${wide.toFixed(1)}" height="${row - 2}" rx="4"/>${both && high ? text(less, 'removed', mid, y + 15) + text(more, 'added', mid, y + 31) : both ? text(less, 'removed', mid - 20, y + row / 2 + 4) + text(more, 'added', mid + 20, y + row / 2 + 4) : text(less, 'removed', mid, y + row / 2 + 4) + text(more, 'added', mid, y + row / 2 + 4)}`);
+      const text = (t: string, k: string, tx: number, ty: number) => t && t.length * 7.4 <= wide + 3 ? `<text class="tl-under tl-u-${k}" x="${tx.toFixed(1)}" y="${ty}" text-anchor="middle">${t}</text>` : '';
+      return shot(`${n}, ${from} to ${to}\n${num(gone)} commands gone\n${num(changed)} with changed arguments\n${num(added)} new`, link({ p: n, s: 'history' }), `<rect class="tl-move${lost ? ' tl-lost' : ''}" style="--s:${Math.round(6 + 16 * Math.min(1, Math.log2(1 + (lost || added)) / 6))}%" x="${x0.toFixed(1)}" y="${y + 1}" width="${wide.toFixed(1)}" height="${tall - 2}" rx="4"/>${both && high ? text(less, 'removed', mid, y + 15) + text(more, 'added', mid, y + 31) : both ? text(less, 'removed', mid - digits * 3.7 - 1.5, y + tall / 2 + 4) + text(more, 'added', mid + digits * 3.7 + 1.5, y + tall / 2 + 4) : text(less, 'removed', mid, y + tall / 2 + 4) + text(more, 'added', mid, y + tall / 2 + 4)}`);
     }).join('')}`;
   }).join('')}`);
 }
 
 type Spec =
   | { t: 'columns'; years: (number | string)[]; label: string; unit: string; cols: (Col | null)[]; parts: [string, string][]; under?: [string, string, (string | null)[]][]; h?: number }
-  | { t: 'bars'; h?: number; from: number; n: number[]; label: string; look: string; chips?: Chip[] }
   | { t: 'life' } & Life
   | { t: 'map' } & Map_ & { look: string[] }
   | { t: 'moves'; years: number[]; pairs: [number, number][]; rows: Moved[] }
-const drawn = (s: Spec, w: number): string => s.t === 'columns' ? columns(w, s.years, s.label, s.unit, s.cols, s.under, s.h) : s.t === 'bars' ? bars(w, s) : s.t === 'life' ? life(w, s) : s.t === 'map' ? atlas(w, s) : moves(w, s);
+const drawn = (s: Spec, w: number): string => s.t === 'columns' ? columns(w, s.years, s.label, s.unit, s.cols, s.under, s.h) : s.t === 'life' ? life(w, s) : s.t === 'map' ? atlas(w, s) : moves(w, s);
 function numbers(s: Spec): (string | number)[][] {
-  if (s.t === 'bars') return [['year', 'packages'], ...s.n.map((n, i) => [i ? String(s.from + i) : `to ${s.from}`, n])];
   if (s.t === 'life') {
     return [
       ['TeX Live', 'version', 'new commands', 'commands gone', 'loads in SaTeX'],
@@ -1449,21 +1455,20 @@ function overview(d: Data): View {
       parts(whole)
     }${analyses(d, badge, parts, run, open)}</section>`;
 
-  const changes = (k: string, name: string, f: (r: Release) => number, sign: string): [string, string, (string | null)[]] => [k, name, d.releases.map((r, i) => i ? `${sign}${num(f(r))}` : null)];
-  plots.releases = { t: 'columns', years: d.years, label: 'packages per release', unit: 'packages', parts: PARTS, h: 290, under: [changes('added', 'new', (r) => r.added, '+'), changes('removed', 'removed', (r) => r.removed, '−')], cols: d.releases.map((r, i) => ({ up: i ? [['same', r.total - r.added - r.updated], ['updated', r.updated], ['added', r.added]] : [['same', r.total]], href: link({ y: r.year }), tip: [`${r.year}: ${num(r.total)} packages`, ...(i ? [`${num(r.updated)} updated`, `${num(r.added)} new`, `${num(r.removed)} removed`] : [])].join('\n') })) };
-  // CTAN and MiKTeX are known as they are today, TeX Live by its releases
-  const from = 2000, ways: [name: string, label: string, title: string, key: string][] = [];
-  const dated = (name: string, label: string, title: string, chips: Chip[], in_: (p: Pkg) => boolean) => {
-    const all = d.packages.filter((p) => listed(p) && in_(p)), n = Array<number>(newest - from + 1).fill(0);
-    for (const p of all) if (p.year > 1900) n[Math.max(0, Math.min(p.year, newest) - from)]++;
-    const without = all.length - n.reduce((a, b) => a + b, 0);
-    if (all.length - without < ENOUGH) return;
-    plots[name] = { t: 'bars', from, n, label: `${title} by the year of their last version`, look: 'updated', h: 290, chips };
-    ways.push([name, label, title, `<span class="tl-key"><a href="${esc(search_('', [['has', 'undated'], ...chips], '-needed'))}">${num(without)} without a date</a></span>`]);
+  // TeX Live alone tells a package's history: CTAN and MiKTeX show that of the packages they have
+  const ways: [name: string, label: string, title: string, key: string][] = [];
+  const history = (name: string, label: string, title: string, rows: Release[], unknown = 0, lead = (y: number) => link({ y })) => {
+    const under = (k: string, of: string, f: (r: Release) => number, sign: string): [string, string, (string | null)[]] => [k, of, rows.map((r, i) => i ? `${sign}${num(f(r))}` : null)];
+    plots[name] = { t: 'columns', years: d.years, label: `${title} per release`, unit: 'packages', parts: PARTS, h: 290, under: [under('added', 'new', (r) => r.added, '+'), under('removed', 'removed', (r) => r.removed, '−')], cols: rows.map((r, i) => ({ up: i ? [['same', r.total - r.added - r.updated], ['updated', r.updated], ['added', r.added]] : [['same', r.total]], href: lead(r.year), tip: [`${r.year}: ${num(r.total)} packages`, ...(i ? [`${num(r.updated)} updated`, `${num(r.added)} new`, `${num(r.removed)} removed`] : [])].join('\n') })) };
+    ways.push([name, label, title, legend(PARTS) + (unknown ? `<span class="tl-key" title="never in TeX Live, whose releases this chart counts">+ ${num(unknown)} without a release</span>` : '')]);
   };
-  if (c) dated('ctan', 'CTAN', 'Packages on CTAN', [['ships', 'ctan']], () => true);
-  (d.dists ?? []).forEach((x, k) => k && dated(x.key, x.name, `Packages in ${x.name}`, [['ships', x.key]], (p) => shipped(p, k)));
-  ways.push(['releases', 'TeX Live', 'Packages in TeX Live', legend(PARTS)]);
+  const of = (name: string, label: string, title: string, chips: Chip[], in_: (p: Pkg) => boolean) => {
+    const all = d.packages.filter(in_), known = all.filter((p) => p.present), n = (f: (p: Pkg) => boolean) => known.reduce((t, p) => t + Number(f(p)), 0);
+    if (known.length >= ENOUGH) history(name, label, title, d.years.map((year, i) => ({ year, total: n((p) => has(p, i)), added: n((p) => addedAt(p, i)), removed: n((p) => removedAt(p, i)), updated: n((p) => has(p, i) && !addedAt(p, i) && (p.updated >> i & 1) === 1) })), all.length - known.length, (y) => search_('', [['in', String(y)], ...chips], '-needed'));
+  };
+  if (c) of('ctan', 'CTAN', 'Packages on CTAN', [['ships', 'ctan']], listed);
+  (d.dists ?? []).forEach((x, k) => k && of(x.key, x.name, `Packages in ${x.name}`, [['ships', x.key]], (p) => shipped(p, k)));
+  history('releases', 'TeX Live', 'Packages in TeX Live', d.releases);
   const switch_ = (on: string) => ways.length > 1 ? `<span class="tl-ways" role="group" aria-label="Packages of">${ways.map(([name, label]) => `<button type="button" data-way="${name}" aria-pressed="${name === on}">${esc(label)}</button>`).join('')}</span>` : '';
   const wide = [`<div class="tl-switched">${ways.map(([name, , title, key], i) => figure(name, title, plots[name], 290, switch_(name) + key).replace('<figure ', i ? '<figure hidden ' : '<figure ')).join('')}</div>`], m = d.stats.map;
   const known = (d.stats.answered ?? 0) >= ENOUGH;
@@ -2520,7 +2525,7 @@ const FOUND: Record<string, string> = { bad: 'other content', size: 'other size'
 function mirrors(text: string): string {
   const l = table(text), n = Map.groupBy(l, (m) => m.status), last = l.map((m) => m.checked ?? '').sort().at(-1) ?? '', known = MIRRORS.filter(([k]) => n.has(k));
   if (!known.length || !/^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(last)) return '';
-  return `<section class="tl-card tl-mirrors"><h3><a href="${CHECK}" rel="noopener">CTAN mirrors</a> <span class="tl-n">${num(known.reduce((s, [k]) => s + n.get(k)!.length, 0))}</span></h3><div class="tl-badges">${known.map(([k, look]) => `<span class="tl-tag ${mark('circle', look)}"><b>${num(n.get(k)!.length)}</b> ${k}</span>`).join('')}</div><p class="tl-src">ctan-check, ${last.slice(0, 16).replace('T', ' ')} UTC</p></section>`;
+  return `<p class="tl-mirrors" title="ctan-check, ${last.slice(0, 16).replace('T', ' ')} UTC"><a href="${CHECK}" rel="noopener">${num(known.reduce((s, [k]) => s + n.get(k)!.length, 0))} CTAN mirrors</a>${known.map(([k, look]) => `<span class="tl-q ${mark('circle', look)}"><b>${num(n.get(k)!.length)}</b> ${k.toLowerCase()}</span>`).join('')}</p>`;
 }
 function differing(text: string, at: string, date: string): string {
   const own = at.replace(/^\/|\/$/g, ''), l = own ? table(text).filter((f) => FOUND[f.finding] && f.mirror && (f.path === own || f.path === `${own}.zip` || f.path.startsWith(`${own}/`))) : [];
@@ -2574,7 +2579,7 @@ function filterRows(groups: Shown[], folded: (group: Shown) => boolean, needles:
     const name = esc(`${k}:${v}`), shown = esc(said(k, text)), next = not ? 'click to take it back' : on ? 'click to leave it out' : 'click to ask for it, twice to leave it out';
     return `<button type="button" class="tl-chip" data-filter="${name}" aria-pressed="${on}"${not ? ' data-excluded' : ''} aria-label="${
       not ? esc(`without ${text}`) : packages_(text, n)
-    }" title="${next}${not ? '' : ', or press -'}">${not ? `not <s>${shown}</s>` : shown}${unasked ? ' <small>0 analyzed</small>' : counted(n)}</button>`;
+    }" title="${k === 'engine' && about(v) ? esc(`${text}: ${about(v)}\n`) : ''}${next}${not ? '' : ', or press -'}">${not ? `not <s>${shown}</s>` : shown}${unasked ? ' <small>0 analyzed</small>' : counted(n)}</button>`;
   };
   const group = (g: Shown) => {
     const { name, look, shape, few, filters } = g,
@@ -2591,7 +2596,7 @@ function filterRows(groups: Shown[], folded: (group: Shown) => boolean, needles:
     const rows_ = [...Map.groupBy(listed_, (f) => f.row ?? '')].map(([format, l]) => {
       if (!format) return l.map(toggle).join('');
       const all = filters.filter((f) => f.row === format);
-      return `<span class="tl-format"><button type="button" class="tl-whole-format" data-format="${esc(format)}" data-all-of="${label}" aria-pressed="${all.every((f) => f.on)}" title="All of ${esc(FORMATS[format] ?? format)}">${esc(FORMATS[format] ?? format)}</button>${l.map(toggle).join('')}</span>`;
+      return `<span class="tl-format"><button type="button" class="tl-whole-format" data-format="${esc(format)}" data-all-of="${label}" aria-pressed="${all.every((f) => f.on)}" title="${esc(`${FORMATS[format] ?? format}${about(format) ? `: ${about(format)}` : ''}\nclick for all of it`)}">${esc(FORMATS[format] ?? format)}</button>${l.map(toggle).join('')}</span>`;
     }).join('');
     const more = found.length - listed_.length;
     return `<div class="tl-group tl-s-${shape} tl-k-${look}${on ? ' tl-some' : ''}" role="group" aria-label="${label}">
@@ -2985,7 +2990,10 @@ function page(o: PageOptions): void {
   );
   let base = new URL(o.base, location.href).href, data = store(base, () => renew()), turn = 0, plots: Plots = {}, html = '', shown = 0, waits = false, groups_: Shown[] = [];
   const phone = matchMedia('(max-width: 48rem)').matches, folds = new Map<string, boolean>();
-  const folded = ({ name }: Shown) => folds.get(name) ?? foldedAtFirst(name, phone);
+  let searched = false;
+  const folded = ({ name }: Shown) => folds.get(name) ?? foldedAtFirst(name, phone, searched);
+  /** A search that begins or ends folds the groups anew; one opened during it stays open. */
+  const searching = (now: boolean) => { if (now !== searched) { searched = now; folds.clear(); } };
   const COLS = 'satex-db-columns';
   const chosen = (): string[] | undefined => { try { const l: unknown = JSON.parse(localStorage.getItem(COLS) ?? 'null'); return Array.isArray(l) ? l.map(String) : undefined; } catch { return undefined; } };
   /** Keeps a choice of columns and draws the table anew, the focus staying on the control used. */
@@ -3145,6 +3153,7 @@ function page(o: PageOptions): void {
   const filters = () => {
     const on = document.activeElement as HTMLElement | null, held = legend_.contains(on) ? { ...on!.dataset } : null;
     const same = (b: HTMLElement) => (['filter', 'all', 'fold', 'find', 'format'] as const).every((k) => b.dataset[k] === held![k]);
+    searching(state().q.trim() !== '');
     set_(legend_, filterRows(groups_, folded, needles));
     if (!held) return;
     const next = [...legend_.querySelectorAll<HTMLElement>('button, input')].find(same) ?? input;

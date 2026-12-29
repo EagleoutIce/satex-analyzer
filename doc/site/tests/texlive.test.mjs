@@ -276,6 +276,7 @@ test('texlive: the chips are engines, each with its programs, and say how many w
   assert.deepEqual(marks.map((f) => [f.of[1], !!f.unasked]), [['pdflatex', false], ['xelatex', false]]);
   const more = T.filterGroups({ ...d, engines: [latex, ['plain', ['pdftex', 'ptex'], 1]] }, [], lists), rows = T.filterRows(more, () => false);
   assert.deepEqual(more.find((g) => g.name === 'Engine').filters.map((f) => [f.of[1], !!f.unasked]), [['pdflatex', false], ['xelatex', false], ['pdftex', false], ['ptex', true]], 'every program has its chip');
+  assert.match(rows, /data-filter="engine:ptex"[^>]*title="pTeX: TeX for Japanese/, 'a name says what it is');
   assert.match(rows, /data-filter="engine:ptex"[^>]*>pTeX <small>0 analyzed</);
   const folded = T.filterRows(groups(all, ['engine', 'xelatex']), (g) => g.name !== 'Kind');
   assert.match(folded, /data-filter="engine:xelatex"/, 'a filter that is on stays in sight');
@@ -660,30 +661,25 @@ test('texlive: no line of the map crosses a package or its name', () => {
   }
 });
 
-test('texlive: the year of the last version is a filter', () => {
-  const { d } = real(), of = (l) => ({ ...d, ctan: d.ctan ?? {}, packages: d.packages.map((p, i) => ({ ...p, where: 0, year: l(i) })) }), v = T.overview(of((i) => i % 3 ? 2024 : 1995));
-  assert.equal(v.plots.ctan.n[0] + v.plots.ctan.n[24], d.packages.length);
-  assert.ok(T.drawn(v.plots.ctan, 330).includes('dated=1-2000'));
-  assert.ok(!T.overview(of((i) => i < 50 ? 2024 : 0)).plots.ctan, 'not of a handful');
-});
-
-test('texlive: the first chart switches between CTAN, a distribution and the releases, and counts what the filter finds', () => {
-  const { d } = real(), years = [1995, 2024, 0, 2026];
-  const e = { ...d, ctan: {}, dists: [{ key: 'texlive', name: 'TeX Live' }, { key: 'miktex', name: 'MiKTeX' }], packages: d.packages.map((p, i) => ({ ...p, where: i % 5, ships: i % 2, year: years[i % 4] })) };
-  const all = { ...e, packages: [...e.packages, ...e.packages, ...e.packages] }, v = T.overview(all);
+test('texlive: the first chart switches between CTAN, a distribution and the releases, each by new, updated and unchanged', () => {
+  const { d } = real(), e = { ...d, ctan: {}, dists: [{ key: 'texlive', name: 'TeX Live' }, { key: 'miktex', name: 'MiKTeX' }], packages: d.packages.filter((p) => p.present).map((p, i) => ({ ...p, where: i % 5, ships: Number(i % 3 > 0) })) };
+  const all = { ...e, packages: Array.from({ length: Math.ceil(2000 / e.packages.length) }, () => e.packages).flat() }, v = T.overview(all);
   assert.deepEqual([...v.html.matchAll(/<figure (hidden )?class="tl-fig" data-fig="(ctan|miktex|releases)"/g)].map((m) => [m[2], !m[1]]), [['ctan', true], ['miktex', false], ['releases', false]], 'CTAN first');
-  for (const way of ['ctan', 'miktex']) {
-    const { n, chips } = v.plots[way], hits = (...c) => T.search(all, '', [...chips, ...c]).length;
-    assert.equal(n.reduce((a, b) => a + b), hits(['dated', '1-2026']), `${way}: every dated one in a bar`);
-    assert.equal(n[24], hits(['dated', '2024']), way);
-    assert.equal(n[0], hits(['dated', '1-2000']), way);
-  }
+  for (const [way, ship] of [['ctan', ['ships', 'ctan']], ['miktex', ['ships', 'miktex']]]) v.plots[way].cols.forEach(({ up, tip }, i) => {
+    const year = String(all.years[i]), hits = T.search(all, '', [ship, ['in', year]]).length, parts = Object.fromEntries(up);
+    assert.equal(up.reduce((a, [, n]) => a + n, 0), hits, `${way} ${year}: the bar is what the filter finds`);
+    assert.ok(tip.startsWith(`${year}: `));
+    if (i) assert.equal(parts.added, T.search(all, '', [ship, ['new', year]]).length, `${way} ${year}: the new ones`);
+    assert.ok(up.every(([, n]) => n >= 0));
+  });
+  assert.ok(!T.overview({ ...e, packages: e.packages.slice(0, 50) }).plots.ctan, 'not of a handful');
   assert.equal(T.chipText(all, ['ships', 'ctan']), 'on CTAN');
 });
 
 test('texlive: only Kind is unfolded at first, and old place links show their chip', () => {
   assert.deepEqual(['Kind', 'Format', 'Distribution'].map((n) => T.foldedAtFirst(n, false)), [false, true, true]);
   assert.equal(T.foldedAtFirst('Kind', true), true);
+  assert.equal(T.foldedAtFirst('Kind', false, true), true);
   const { d } = real(), groups = T.filterGroups(d, [['state', 'was']]);
   assert.ok(!groups.some((g) => g.name === 'Place'));
   assert.ok(groups.find((g) => g.name === 'Distribution').filters.some((f) => f.on && f.of[0] === 'state'));
@@ -1201,7 +1197,7 @@ test('texlive: a name says how each package stands to it, the strongest first', 
 
 test('texlive: the check of the mirrors in its own words, nothing when its files are not as known', () => {
   const list = 'web,checked,status,warning\nhttps://a.org/ctan,2026-12-25T12:48:08Z,OK,\nhttp://b.org,2026-12-24T01:00:00Z,OUTDATED,"44 hours, behind"\n', html = T.mirrors(list);
-  assert.match(html.replace(/<[^>]+>/g, ''), /^CTAN mirrors 21 OUTDATED1 OKctan-check, 2026-12-25 12:48 UTC$/);
+  assert.match(html.replace(/<[^>]+>/g, ''), /^2 CTAN mirrors1 outdated1 ok$/);
   for (const bad of ['', '<!doctype html>\n<p>gone', 'web,checked,state\na,b,c\n', 'web,checked,status\na,never,OK\n']) assert.equal(T.mirrors(bad), '');
   const files = 'mirror,problem,path,size,modified,md5,finding,details\nhttps://a.org/ctan,check,macros/latex/contrib/foo.zip,1,"2026/01/01 00:00:00",x,damaged,"fails its own check, size=1 time=x"\nhttps://a.org/ctan,check,macros/latex/contrib/foobar/x.sty,1,,x,damaged,\nhttps://a.org/ctan,check,macros/latex/contrib/foo/README,1,,x,minor,"only dates, size=2"\n';
   const one = T.differing(files, '/macros/latex/contrib/foo', '2026-12-25');

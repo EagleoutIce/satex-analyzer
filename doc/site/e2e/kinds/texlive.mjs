@@ -58,6 +58,8 @@ export async function texlive(p, sc) {
   const check = async (what) => {
     const [n, plots] = await p.eval(PLOTS), cards = await p.eval(CARDS), wide = await p.eval('document.documentElement.scrollWidth - innerWidth');
     if (wide > 0) fail(`${what}: ${wide} px wider than the window`);
+    const logo = await p.eval(`(() => { const i = document.querySelector('.brand img'), r = i.getBoundingClientRect(); return i.naturalWidth && Math.round(100 * r.width / (r.height * i.naturalWidth / i.naturalHeight)); })()`);
+    if (logo < 95) fail(`${what}: the logo is squeezed to ${logo} % of its width`);
     for (const b of [...plots, ...cards]) fail(`${what}: ${b}`);
     return n;
   };
@@ -198,10 +200,13 @@ export async function texlive(p, sc) {
 
   await p.eval(`location.hash = ''`);
   if (!await until('overview for the tools', overview)) return res;
-  if (await p.eval(`document.querySelectorAll('.tl-fig, .tl-card').length`) > 12) fail('more panels than the twelve asked for');
+  // the mirrors come from another site, whenever it answers
+  const own = await p.eval(`[...document.querySelectorAll('.tl-fig, .tl-card')].map((e) => e.querySelector('h3')?.textContent)`);
+  res.info.panels = own.join(', ');
+  if (own.length > 12) fail(`${own.length} panels, twelve were asked for: ${own.join(', ')}`);
   if (await p.eval(`[...document.querySelectorAll('.tl-fig:not(.tl-out)')].some((f) => !f.querySelector('.tl-heard tbody tr') || f.querySelectorAll('.tl-tools button[aria-label]').length !== 2)`)) fail('a plot without its numbers');
 
-  if (!await p.eval(`(() => { const b = document.getElementById('tl-top'); return b.scrollWidth <= b.clientWidth + 8; })()`)) fail('filters are cut off');
+  if (!await p.eval(`(() => { const b = document.getElementById('tl-legend'); return b.scrollWidth <= b.clientWidth + 8; })()`)) fail('filters are cut off');
   if (await p.eval(`!!document.querySelector('.tl-spot')`)) {
     await p.eval(`document.querySelector('.tl-spot').focus()`);
     const lit = () => p.eval(`[document.activeElement.dataset.k, document.querySelector('.tl-lit') ? 1 : 0, document.querySelector('.tl-spot.tl-near[data-k="' + document.activeElement.dataset.k + '"]') ? 1 : 0].join()`);
@@ -237,8 +242,9 @@ export async function texlive(p, sc) {
 
   await p.eval(`location.hash = 'q=beemer'`);
   await until('beamer for beemer', `${first} === 'beamer'`);
-  await p.eval(`location.hash = ''`);
-  if (!await until('overview again', overview)) return res;
+  await until('every group of filters folded while searching', `!!document.querySelector('.tl-fold') && !document.querySelector('.tl-fold[aria-expanded="true"]')`);
+  await p.eval(`document.querySelector('main h1 a').click()`);
+  if (!await until('the heading leads back to the overview', `${overview} && !document.getElementById('tl-search').value`)) return res;
   // the chart shows CTAN at first, the bars of the releases are behind its TeX Live button
   await p.eval(`document.querySelector('[data-way="releases"]')?.click()`);
   if (!await until('the bars of the releases', `document.querySelector('[data-plot=releases] a')`)) return res;
