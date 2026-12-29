@@ -66,7 +66,7 @@ export async function texlive(p, sc) {
   const chips = `(${unfold}, [...document.querySelectorAll('.tl-chip[aria-pressed="true"]')].map((c) => c.getAttribute('aria-label').replace(/, [\\d,]+ packages?$/, '')).join('|'))`;
   const type = async (text) => { await p.eval(`document.getElementById('tl-search').focus()`); await p.s('Input.insertText', { text }); };
   const take = async (label) => {
-    const there = `[...document.querySelectorAll('.tl-offer')].find((b) => b.firstChild.textContent === ${J(label)})`;
+    const there = `[...document.querySelectorAll('#tl-complete li')].find((b) => b.querySelector('span').textContent === ${J(label)})`;
     if (!await p.until(`!!${there}`, 10000)) { fail(`the box does not offer ${label}`); return false; }
     await p.eval(`${there}.scrollIntoView({ inline: 'nearest', block: 'nearest' }), ${there}.click()`);
     return true;
@@ -149,16 +149,15 @@ export async function texlive(p, sc) {
   if (!await take(table)) return res;
   const count = `Number(document.querySelector('.tl-count')?.textContent.replace(/[^0-9]/g, '') ?? NaN)`;
   if (!await until('a chip', `${chips} === ${J(table)} && ${count} > 0`)) return res;
-  const one = await p.eval(count);
+  const one = await p.eval(count), box = `document.getElementById('tl-search').value.trim()`, both = `${box} === 'topic:table license:lppl1.3c'`;
   await type('lppl1.3c');
   if (!await take('license lppl1.3c')) return res;
-  if (!await until('two chips', `${chips} === ${J(`${table}|license lppl1.3c`)} && ${count} < ${one}`)) return res;
   // booktabs is both in every release: none means the lists were built without the catalogue's topics and licences
-  if (!await p.eval(`${count} > 0`)) { fail('no package has the topic and the licence: the lists lack the catalogue'); return res; }
+  if (!await until('two chips', `${both} && ${count} > 0 && ${count} < ${one}`)) return res;
   await check('chips');
   await p.shot(`${sc.name}-chips.png`);
   await p.key('Backspace');
-  if (!await until('the filter as text', `document.getElementById('tl-search').value === 'license:lppl1.3c' && ${chips} === ${J(table)} && ${count} < ${one}`)) return res;
+  if (!await until('the last filter marked', `${both} && getSelection().toString().trim() === 'license:lppl1.3c'`)) return res;
   await p.key('Backspace');
   if (!await until('one chip after Backspace', `${chips} === ${J(table)} && ${count} === ${one}`)) return res;
   const toggle = `document.querySelector('.tl-chip[data-filter="kind:class"]')`;
@@ -168,24 +167,26 @@ export async function texlive(p, sc) {
   }
   await p.eval(`history.go(-2)`);
   if (!await until('the search before the toggles', `${chips} === ${J(table)} && ${count} === ${one}`)) return res;
-  await p.eval('history.back()');
-  if (!await until('two chips after Back', `${chips} === ${J(`${table}|license lppl1.3c`)}`)) return res;
+  await p.eval('history.forward()');
+  if (!await until('the first toggle after Forward', `${box} === 'topic:table kind:class'`)) return res;
+  await p.eval(`location.hash = 'q=topic:table+license:lppl1.3c'`);
+  if (!await until('the filters of an address', `${both} && ${count} > 0`)) return res;
   await p.reload();
-  if (!await until('the chips after a reload', `${chips} === ${J(`${table}|license lppl1.3c`)} && ${count} > 0`)) return res;
+  if (!await until('the chips after a reload', `${both} && ${count} > 0`)) return res;
 
   await p.eval(`location.hash = 'q=booktabs'`);
   if (!await until('booktabs', `${first} === 'booktabs'`)) return res;
   await p.eval(`document.getElementById('tl-search').focus()`);
   await p.key('End');
   await type(' kind:');
-  if (!await until('the values of a field', `[...document.querySelectorAll('.tl-offer')].some((b) => b.firstChild.textContent === 'Classes') && ${first} === 'booktabs'`)) return res;
+  if (!await until('the values of a field', `[...document.querySelectorAll('#tl-complete li')].some((b) => b.querySelector('span').textContent === 'Packages') && ${first} === 'booktabs'`)) return res;
   await type('packge ');
   if (!await until('the slip named', `document.querySelector('#tl-wrong button')?.textContent === 'kind:package'`)) return res;
   await p.eval(`document.querySelector('#tl-wrong button').click()`);
-  if (!await until('the filter from the text', `${chips} === 'Packages' && document.getElementById('tl-search').value.trim() === 'booktabs' && ${first} === 'booktabs' && document.getElementById('tl-wrong').hidden`)) return res;
+  if (!await until('the filter from the text', `${chips} === 'Packages' && ${box} === 'booktabs kind:package' && ${first} === 'booktabs' && document.getElementById('tl-wrong').hidden`)) return res;
 
   await p.s('Page.navigate', { url: `${url}?q=table&license=lppl1.3c&topic=table` });
-  if (!await until('the search of a link', `${chips} === ${J(`${table}|license lppl1.3c`)} && document.getElementById('tl-search').value === 'table' && ${count} > 0`)) return res;
+  if (!await until('the search of a link', `/table/.test(${box}) && /license:lppl1.3c/.test(${box}) && ${count} > 0`)) return res;
 
   await p.s('Page.navigate', { url: `${url}?q=draw+tres` });
   if (!await until('a search in the text', `${count} > 5 && [...document.querySelectorAll('.tl-results tbody tr')].slice(0, 5).every((e) => e.querySelector('mark'))`)) return res;

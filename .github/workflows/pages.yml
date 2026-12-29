@@ -357,6 +357,46 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  # Every scenario once a day, with the run the package database starts: `e2e` has only the quick ones, and what never runs
+  # goes stale unseen. Red here stops no deployment.
+  e2e-all:
+    name: All browser scenarios (${{ matrix.shard }})
+    needs: generate
+    if: github.event_name != 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    # Chromium keeps a page's images in /dev/shm, 64 MB in a container by default: the tab dies on the thesis.
+    container:
+      image: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
+      options: --shm-size=2g
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['1/10', '2/10', '3/10', '4/10', '5/10', '6/10', '7/10', '8/10', '9/10', '10/10']
+    env:
+      # one page takes 3 to 4 GB beside TeX and the server, on 16 GB and 4 cores
+      E2E_JOBS: '1'
+      E2E_LIMIT_S: '4500'
+      E2E_SITE: site
+      E2E_SERVER: target/ci/satex-playground
+    steps:
+      - name: Install Chromium
+        run: |
+          apt-get -o Acquire::Retries=5 update
+          apt-get -o Acquire::Retries=5 install -y --no-install-recommends chromium git ca-certificates curl poppler-utils
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - uses: ./.github/actions/built-site
+      - name: Run the scenarios
+        run: scripts/e2e.sh full --shard ${{ matrix.shard }} --out target/e2e/ci
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: failure()
+        with:
+          name: e2e-all-${{ strategy.job-index }}
+          path: target/e2e
+          retention-days: 7
+          overwrite: true
+
   # late or failing, these do not stop the deploy
   checks:
     name: Test and stress the playground
