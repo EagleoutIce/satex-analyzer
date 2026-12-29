@@ -1643,10 +1643,11 @@ fn unresolved_files(report: &mut Report) {
             .collect();
     for load in &analysis.facts.loads {
         let file = crate::plugins::packages::file_of(&load.name, load.kind).unwrap_or_else(|| load.name.clone());
-        let respelled = || load.status == LoadStatus::NotFound && super::packages::respelled(analysis, &file).is_some();
+        let respelled = || load.status == LoadStatus::NotFound && super::packages::respelled(report, &file).is_some();
         // The kernel's own words are reported below.
         let twice = load.status == LoadStatus::NotFound && told.contains(&file);
-        if twice || load.name.is_empty() || crate::plugins::packages::installable_load(analysis, load) || respelled() {
+        let elsewhere = || crate::plugins::packages::installable_load(analysis, load) || respelled();
+        if twice || load.name.is_empty() || super::packages::may_not_load(report, &file) || elsewhere() {
             continue;
         }
         let message = match load.status {
@@ -1685,10 +1686,11 @@ fn unresolved_files(report: &mut Report) {
     });
     let theirs = crate::plugins::packages::unresolved(analysis);
     for (span, name, _) in missing {
-        if theirs.iter().any(|m| m.file == name)
-            && (crate::plugins::packages::installable(analysis, &name).is_some()
-                || super::packages::respelled(analysis, &name).is_some())
-        {
+        let elsewhere = || {
+            crate::plugins::packages::installable(analysis, &name).is_some()
+                || super::packages::respelled(report, &name).is_some()
+        };
+        if super::packages::may_not_load(report, &name) || theirs.iter().any(|m| m.file == name) && elsewhere() {
             continue;
         }
         let package = name.is_load_file();
@@ -1743,8 +1745,11 @@ fn missing_file(
     let analysis = report.analysis;
     let fact = span;
     let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), span);
-    let message = via.map_or_else(|| message.clone(), |via| format!("reading {via}: {message}"));
+    // the asking file may be over already
+    let via = via.or_else(|| super::packages::package_asking_for(report, name));
     let package = name.is_package_file() || !name.contains('.');
+    let stops = if severity == Severity::Error && package { ", and LaTeX stops here" } else { "" };
+    let message = via.map_or_else(|| message.clone(), |via| format!("reading {via}: {message}{stops}"));
     let edits = report.edits();
     let loads = |(_, _, scan, cs): (_, _, crate::linter::fix::Scan, _)| {
         let name = scan.name(&cs).and_then(|n| analysis.interner.lookup(n));

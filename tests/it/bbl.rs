@@ -9,9 +9,14 @@ fn typeset_under(engine: &str, tag: &str, doc: &str, bib: &str) -> Vec<String> {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-bbl-{tag}")));
     std::fs::write(dir.join("main.tex"), doc).unwrap();
     std::fs::write(dir.join("refs.bib"), bib).unwrap();
+    typeset_in(engine, &dir)
+}
+
+/// The paragraphs of `main.tex` in `dir`.
+pub(crate) fn typeset_in(engine: &str, dir: &std::path::Path) -> Vec<String> {
     let engine = format!("engine={engine}");
     let args = ["query", "typeset", "--format", "json", "--set", &engine, "-f", "main.tex"];
-    let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+    let out = crate::support::satex().args(args).current_dir(dir).output().unwrap();
     let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
     let paragraphs = rows.iter().filter(|r| r["kind"] == "paragraph");
     let text = |r: &serde_json::Value| r["detail"].as_str().unwrap().replace('·', "");
@@ -219,4 +224,96 @@ fn a_longer_control_entry_is_read_by_what_writes_it() {
     );
     let got = typeset("longer-control", &doc, bib);
     assert_eq!(got[0], "Ni 2018.", "{got:?}");
+}
+
+const DATABASE: &str = r#"
+@string{press = {A Press}}
+@preamble{"\providecommand{\noop}[1]{}"}
+@article{jour, author = {Knuth, Donald E. and van der Roe, Pat and de la Vallée Poussin, Charles}, title = {The {\TeX}book: A Look at {\'E}tudes}, journal = "J. of " # press, year = 1998, volume = 3, number = 2, pages = {358--361}, month = jan}
+@book{book, editor = {{\"O}zg{\"u}r, Ay{\c s}e and others}, title = {Long Titles Are Not {Short}}, publisher = press, year = {2001}, edition = {Second}, address = {Bonn}}
+@inproceedings{in1, author = {Ada Lovelace}, title = {Notes on Engines}, crossref = {Proc}, pages = {1-9}}
+@inproceedings{in2, author = {Ada Lovelace and Charles Babbage}, title = {More Notes}, crossref = {Proc}, pages = 12}
+@proceedings{Proc, editor = {Charles Babbage}, title = {Proc Engines}, booktitle = {Engine Conf}, year = {1843}, publisher = {Analytical Press}, organization = {Engineers}}
+@misc{misc, title = {Anon.}, howpublished = {Online}, note = {See there!}}
+@phdthesis{phd, author = {Jean-Paul {de} Sartre, Jr.}, title = {What? A thesis}, school = {Univ.}, year = {1999a}, type = {Diss.}}
+@techreport{tech, author = {{The ATLAS Collaboration}}, title = {Report}, institution = {CERN}, number = {7}, year = 2010}
+@newtype{odd, author = {A. B. See}, title = {Odd}, year = 2000}
+"#;
+
+/// The `.bbl` of satex's run of a style and the one of `bibtex`. Only the white space may differ, since BibTeX
+/// breaks long lines.
+fn bbl_of(style: &str, dir: &std::path::Path) -> Option<(String, String)> {
+    use satex::plugins::bib::{Backend, Entry, bst, database, model};
+    let found = std::process::Command::new("kpsewhich").arg(format!("{style}.bst")).output().ok()?;
+    let text = std::fs::read(String::from_utf8(found.stdout).ok()?.trim()).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    let keys = ["jour", "misc", "in1", "book", "phd", "in2", "tech", "odd"];
+    let cites: String = keys.iter().map(|key| format!("\\citation{{{key}}}\n")).collect();
+    std::fs::write(dir.join("m.aux"), format!("{cites}\\bibdata{{refs}}\n\\bibstyle{{{style}}}\n")).unwrap();
+    std::fs::write(dir.join("refs.bib"), DATABASE).unwrap();
+    let _ = std::fs::remove_file(dir.join("m.bbl"));
+    crate::support::tool_runs("bibtex", &["m"], dir);
+    let words = |text: &str| {
+        text.replace(satex::engine::tex::UNKNOWN_ANY, "\u{FFFD}").split_whitespace().collect::<Vec<_>>().join(" ")
+    };
+    let theirs = words(&String::from_utf8_lossy(&std::fs::read(dir.join("m.bbl")).ok()?));
+    let (known, preamble) = database([DATABASE], Backend::Bibtex, &model::bst(&text).macros);
+    let cited: Vec<Entry> = keys.iter().filter_map(|key| known.iter().find(|e| e.key == *key).cloned()).collect();
+    let listed = bst::with_parents(&cited, &known);
+    let limits = crate::support::config().limits;
+    let ours = bst::bbl(&text, &listed.iter().collect::<Vec<_>>(), &preamble, &limits);
+    Some((ours.map_or("not followed".into(), |ours| words(&ours)), theirs))
+}
+
+/// Checked against the installed BibTeX. The styles use what the language has, its errors too: values of the wrong
+/// kind (`jbact`, `newapave`), names no function has (`IEEJtran`) and text after the last command (`gost2008`).
+#[test]
+fn a_style_writes_what_bibtex_writes() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-bbl-styles"));
+    let styles = [
+        "plain",
+        "alpha",
+        "abbrv",
+        "unsrt",
+        "plainnat",
+        "apalike",
+        "jurabib",
+        "IEEEtran",
+        "amsalpha",
+        "siam",
+        "newapave",
+        "jbact",
+        "IEEJtran",
+        "gost2008",
+        "plain-fr",
+        "ACM-Reference-Format",
+    ];
+    for style in styles {
+        let Some((ours, theirs)) = bbl_of(style, &dir) else { continue };
+        assert_eq!(ours, theirs, "{style}");
+    }
+}
+
+/// Checked with pdflatex and bibtex (TeX Live 2026): no error. The style writes arguments into `\bibitem[…]` that
+/// the `\cite` takes apart.
+#[test]
+fn a_cite_reads_the_label_its_style_wrote() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-bbl-label"));
+    let own = r"\documentclass{article}
+\usepackage{jurabib}
+\begin{document}
+A\cite[348, 349]{jour}.
+\bibliographystyle{jurabib}
+\bibliography{refs}
+\end{document}
+";
+    std::fs::write(dir.join("main.tex"), own).unwrap();
+    std::fs::write(dir.join("refs.bib"), DATABASE).unwrap();
+    let out = crate::support::satex().args(["lint", "--format", "json", "-f", "main.tex"]).current_dir(&dir).output();
+    let findings: Vec<serde_json::Value> = serde_json::from_slice(&out.unwrap().stdout).unwrap();
+    let errors: Vec<_> = findings.iter().filter(|finding| finding["category"] == "correctness").collect();
+    assert!(errors.is_empty(), "{errors:?}");
 }

@@ -3,7 +3,6 @@
 
 use std::path::{Path, PathBuf};
 
-use super::NameStyle;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::OccKind;
 use crate::engine::tex::uncommented_text as uncommented;
@@ -11,7 +10,8 @@ use crate::util::kpathsea::Format;
 
 #[derive(Default, Clone, Debug)]
 pub struct Model {
-    pub names: NameStyle,
+    /// The `.bst` file.
+    pub style: Option<std::rc::Rc<str>>,
     pub types: Vec<String>,
     pub fields: Vec<String>,
     pub of_type: Vec<(String, Vec<String>)>,
@@ -25,8 +25,6 @@ pub struct Model {
     pub common: Vec<String>,
     pub defined: Vec<String>,
     pub exclusive: Vec<(String, Vec<Vec<String>>)>,
-    pub sorts: bool,
-    pub sentence_case: Vec<String>,
     pub checks: Vec<(String, String, String)>,
     pub inherit: Vec<Inherit>,
     pub biblatex: bool,
@@ -103,7 +101,7 @@ pub fn of(analysis: &Analysis, path: &str) -> Model {
     let installed = |name: &str| read(crate::caches::distribution::tex_file(roots, name));
     let style = analysis.facts.occurrences.iter().find(|o| o.kind == OccKind::BibStyle);
     let mut model = match style.and_then(|s| read(style_file(analysis, path, &format!("{}.bst", s.key), None))) {
-        Some(text) => Model { bibtex: true, ..bst(&text) },
+        Some(text) => Model { bibtex: true, style: Some(text.as_str().into()), ..bst(&text) },
         None => {
             let biblatex = analysis.facts.loads.iter().find(|l| l.name == "biblatex");
             let dm = biblatex.and_then(|l| l.path.as_deref()).and_then(|p| Path::new(p).parent());
@@ -231,7 +229,6 @@ pub fn bst(text: &str) -> Model {
     let mut of_type = Vec::new();
     let mut required = Vec::new();
     let (mut exclusive, mut uncrossed, mut reached) = (Vec::new(), Vec::new(), Vec::<String>::new());
-    let mut sentence_case = Vec::new();
     for t in &types {
         let (mut seen, mut out, mut todo) = (vec![t.clone()], Vec::<String>::new(), vec![t.clone()]);
         while let Some(f) = todo.pop() {
@@ -258,9 +255,6 @@ pub fn bst(text: &str) -> Model {
             }
         }
         exclusive.push((t.clone(), either));
-        if bodies.iter().any(|b| seen.iter().any(|s| s == b.0) && b.1.contains("title \"t\" change.case$")) {
-            sentence_case.push(t.clone());
-        }
         reached.extend(seen);
         let body = bodies.iter().find(|b| b.0 == *t).map_or("", |b| b.1);
         let (mut needs, mut bare): (Vec<Vec<String>>, Vec<Vec<String>>) = (Vec::new(), Vec::new());
@@ -295,22 +289,7 @@ pub fn bst(text: &str) -> Model {
         common.extend(words(body).into_iter().filter(|w| fields.contains(w)));
     }
     let defined = bodies.iter().map(|b| b.0.to_string()).collect();
-    let sorts = text.lines().any(|l| l.trim() == "SORT");
-    Model {
-        names: NameStyle::of(bodies.iter().map(|b| b.1)),
-        types,
-        fields,
-        of_type,
-        required,
-        uncrossed,
-        macros,
-        common,
-        defined,
-        exclusive,
-        sorts,
-        sentence_case,
-        ..Model::default()
-    }
+    Model { types, fields, of_type, required, uncrossed, macros, common, defined, exclusive, ..Model::default() }
 }
 
 pub fn datamodel(text: &str) -> Model {

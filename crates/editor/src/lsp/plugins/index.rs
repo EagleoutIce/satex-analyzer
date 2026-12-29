@@ -1,6 +1,7 @@
 use super::{Cx, Hit, TypePlugin, call_at, edit_of, put};
 use crate::analysis::roles::{KeyKind, Ty};
 use crate::engine::builtins::OccKind;
+use crate::plugins::tool::makeindex::{Char, characters};
 use serde_json::{Value as Json, json};
 use std::ops::Range;
 
@@ -92,18 +93,17 @@ struct Key {
     encap: Option<Range<usize>>,
 }
 
-/// makeindex: `!` separates levels, `@` a sort key, `|` the encapsulator, `"` quotes, braces hide all three.
+/// makeindex: `!` separates levels, `@` a sort key, `|` the encapsulator, braces hide all three.
 fn parse(key: &str) -> Key {
-    let (mut levels, mut start, mut at, mut depth, mut quoted) = (Vec::new(), 0, None, 0i32, false);
+    let (mut levels, mut start, mut at, mut depth) = (Vec::new(), 0, None, 0i32);
     let mut encap = None;
     let level = |start: usize, at: Option<usize>, end: usize| Level {
         whole: start..end,
         text: at.map_or(start, |a| a + 1)..end,
     };
-    for (i, c) in key.char_indices() {
+    for (i, c) in characters(key, '"', '\\') {
+        let Char::Plain(c) = c else { continue };
         match c {
-            _ if quoted => quoted = false,
-            '"' => quoted = true,
             '{' => depth += 1,
             '}' => depth -= 1,
             '!' if depth == 0 => {

@@ -10,7 +10,7 @@ use crate::analysis::facts::{Definition, Load};
 use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{CatcodeTable, Sym};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, Scan};
-use crate::plugins::packages::{Manager, Provided, installable, shell, tree_writable, unresolved};
+use crate::plugins::packages::{Manager, Provided, file_of, installable, shell, tree_writable, unresolved};
 use crate::project::config::PackageSource;
 
 pub static RULES: &[Rule] = &[
@@ -207,11 +207,16 @@ fn uninstalled_packages(report: &mut Report) {
     }
     let usermode = tree_writable(&analysis.distribution.roots) == Some(false);
     for missing in unresolved(analysis) {
+        if may_not_load(report, &missing.file) {
+            continue;
+        }
         let Provided::By(package) = manager.provides(&missing.file) else { continue };
         let command = shell(&manager.install_command(std::slice::from_ref(&package), usermode));
         let message = format!("`{}` is not installed here, and `{package}` ships {}", missing.name, missing.file);
         let fix = Some(format!("run `{command}`, or `satex install`"));
-        report.add_as(absent(report), missing.span, &missing.name, message, fix);
+        let (span, via) = crate::linter::shared::requested_at(analysis, report.text(), missing.span);
+        let message = via.map_or_else(|| message.clone(), |via| format!("reading {via}: {message}"));
+        report.add_lifted(missing.span, absent(report), span, &missing.name, message, fix);
     }
 }
 
@@ -239,8 +244,36 @@ pub(crate) fn absent(report: &Report) -> Severity {
     if distribution.indexed == 0 || distribution.bundle.is_some() { report.rule.severity } else { Severity::Error }
 }
 
-pub(crate) fn respelled(analysis: &crate::analysis::machine::Analysis, file: &str) -> Option<String> {
+/// The installed package that asks for the file, if it is not the document.
+fn asking_package<'a>(report: &'a Report, load: &Load) -> Option<&'a str> {
+    let analysis = report.analysis();
+    let by = load.by.map(|by| analysis.interner.name(by));
+    let asker = analysis.facts.loads.iter().find(|asker| Some(asker.name.as_str()) == by)?;
+    asker.file.is_some_and(|file| !report.text().document(file)).then_some(asker.name.as_str())
+}
+
+pub(crate) fn package_asking_for<'a>(report: &'a Report, file: &'a str) -> Option<&'a str> {
+    loads_of(report, file).find_map(|load| asking_package(report, load))
+}
+
+fn loads_of<'a>(report: &'a Report, file: &'a str) -> impl Iterator<Item = &'a Load> {
+    let names_it =
+        move |load: &&Load| file_of(&load.name, load.kind).is_some_and(|name| name == file || load.name == file);
+    report.analysis().facts.loads.iter().filter(names_it)
+}
+
+/// Whether a package asks for the file, in a load that the run does not know to happen.
+pub(crate) fn may_not_load(report: &Report, file: &str) -> bool {
+    loads_of(report, file).any(|load| !load.certain && asking_package(report, load).is_some())
+}
+
+/// The installed name nearest to one the document asks for. What a package asks for is no slip of the author's.
+pub(crate) fn respelled(report: &Report, file: &str) -> Option<String> {
+    let analysis = report.analysis();
     let (stem, extension) = file.rsplit_once('.')?;
+    if package_asking_for(report, file).is_some() {
+        return None;
+    }
     if !LOADED.contains(&extension) {
         return None;
     }
@@ -255,7 +288,7 @@ pub(crate) fn respelled(analysis: &crate::analysis::machine::Analysis, file: &st
 fn unknown_package_names(report: &mut Report) {
     let analysis = report.analysis();
     for missing in unresolved(analysis) {
-        let Some(near) = respelled(analysis, &missing.file) else { continue };
+        let Some(near) = respelled(report, &missing.file) else { continue };
         let edits = rename_load(report, missing.span, &missing.name, &near, "");
         let message = format!("`{}` is not installed, but `{near}` is", missing.name);
         let fix = Fix::new(format!("load `{near}`"), Applicability::Unsafe, edits);

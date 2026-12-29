@@ -746,6 +746,28 @@ fn a_file_a_package_misses_is_missing_at_the_document_s_load() {
     assert!(message.starts_with("reading zzneeds: ") && message.contains("zzabsentfromanytree"), "{message}");
 }
 
+/// `zzneeds` asks for a name near the one of an installed package: no slip of the document's author.
+#[test]
+fn a_near_name_a_package_asks_for_is_missing_too() {
+    if !installed() {
+        return;
+    }
+    let package = "\\ProvidesPackage{zzneeds}\n\\RequirePackage{xcolorr}\n";
+    let source =
+        |load: &str| format!("\\documentclass{{article}}\n{load}\n\\begin{{document}}\nText.\n\\end{{document}}\n");
+    let run = |id: &str, load: &str| with_library_package(id, ("zzneeds", package), &source(load));
+    let (code, line, message) = only_error(&run("needs-near", "\\usepackage{zzneeds}"));
+    assert_eq!((code.as_str(), line), ("unresolved-file", 2));
+    assert!(message.starts_with("reading zzneeds: `xcolorr.sty`") && message.contains("LaTeX stops"), "{message}");
+    for (id, load) in [
+        ("needs-guarded", "\\IfFileExists{xcolorr.sty}{\\usepackage{zzneeds}}{}"),
+        ("needs-undecided", "\\ifdim\\pdfuniformdeviate100pt>50pt \\usepackage{zzneeds}\\fi"),
+    ] {
+        let found = run(id, load);
+        assert!(found.iter().all(|finding| finding["code"] != "unresolved-file"), "{id}: {found:?}");
+    }
+}
+
 #[test]
 fn an_error_of_what_the_file_expects_is_not_the_file_s() {
     if !installed() {

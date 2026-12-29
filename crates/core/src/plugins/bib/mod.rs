@@ -12,6 +12,8 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+pub mod bst;
+
 pub mod convert;
 
 pub mod model;
@@ -446,6 +448,7 @@ pub struct Style<'a> {
     pub sort_names: Option<(usize, usize)>,
     pub prefix: bool,
     pub model: model::Model,
+    pub limits: crate::project::config::Limits,
     pub preamble: String,
     pub missing: Vec<&'a str>,
 }
@@ -467,8 +470,9 @@ pub fn virtual_bbl(entries: &[&Entry], style: &Style) -> String {
             biber_bbl(&entries, list, style).replacen("\\refsection", &format!("{preamble}\\refsection"), 1)
         }
         None => {
-            if style.model.sorts {
-                entries.sort_by_cached_key(|e| bibtex_key(e));
+            if let Some(text) = &style.model.style {
+                let made = bst::bbl(text, &entries, &style.preamble, &style.limits);
+                return made.unwrap_or_else(|| format!("{}\n", crate::engine::tex::UNKNOWN_ANY));
             }
             let preamble = Some(&style.preamble).filter(|p| !p.is_empty());
             preamble.map_or_else(String::new, |p| format!("{p}\n")) + &bibtex_bbl(&entries, style)
@@ -516,14 +520,6 @@ fn year_of(e: &Entry) -> String {
     field(e, &["year"]).map(str::to_string).or_else(date).unwrap_or_default()
 }
 
-fn bibtex_key(e: &Entry) -> String {
-    let title = sortify(field(e, &["title"]).unwrap_or_default());
-    let title = ["a ", "an ", "the "].iter().find_map(|a| title.strip_prefix(a)).unwrap_or(&title).to_string();
-    let name =
-        name_key(e).unwrap_or_else(|| sortify(field(e, &["key"]).unwrap_or(&e.key[..e.key.floor_char_boundary(3)])));
-    format!("{name}    {}    {title}", sortify(&year_of(e)))
-}
-
 fn biber_key(e: &Entry, template: &str, style: &Style) -> Vec<String> {
     let title = || sortify(field(e, &["sorttitle", "title"]).unwrap_or_default());
     let mut key: Vec<String> = Vec::new();
@@ -540,36 +536,6 @@ fn biber_key(e: &Entry, template: &str, style: &Style) -> Vec<String> {
         }
     }
     key
-}
-
-fn sentence_case(text: &str) -> String {
-    let (mut out, mut depth, mut special, mut colon, mut command) = (String::new(), 0, false, 0, false);
-    for (i, c) in text.char_indices() {
-        match c {
-            '{' => {
-                depth += 1;
-                special |= depth == 1 && text[i + 1..].starts_with('\\');
-            }
-            '}' => {
-                depth -= 1;
-                special &= depth > 0;
-            }
-            _ => {}
-        }
-        command = c == '\\' || (command && c.is_alphabetic());
-        let keep = i == 0 || (depth > 0 && !special) || command || colon == 2;
-        if keep {
-            out.push(c)
-        } else {
-            out.extend(c.to_lowercase())
-        }
-        colon = match c {
-            ':' if depth == 0 => 1,
-            c if c.is_whitespace() && colon > 0 => 2,
-            _ => 0,
-        };
-    }
-    out
 }
 
 pub fn bcf_datalist(bcf: Option<&str>) -> Option<&str> {
@@ -672,12 +638,13 @@ fn field<'a>(e: &'a Entry, names: &[&str]) -> Option<&'a str> {
     e.fields.iter().find(|(n, v)| names.contains(&n.as_str()) && !v.is_empty()).map(|(_, v)| v.as_str())
 }
 
+/// The list where the style is not at hand.
 fn bibtex_bbl(entries: &[&Entry], style: &Style) -> String {
     let mut out = format!("\\begin{{thebibliography}}{{{}}}\n", "9".repeat(entries.len().to_string().len()));
     for e in entries {
         let (who, more) = listed(field(e, &["author", "editor"]).unwrap_or_default());
         let year = year_of(e);
-        let written = &style.model.names;
+        let written = NameStyle::default();
         let author = written.list(&who, more, &written.format);
         if style.natbib {
             let cut = who.len() > 2 || more;
@@ -693,9 +660,7 @@ fn bibtex_bbl(entries: &[&Entry], style: &Style) -> String {
         }
         out.push_str(&format!("{}\n", sentence(&safe(&author))));
         if let Some(title) = field(e, &["title"]) {
-            let lower = style.model.sentence_case.contains(&e.kind);
-            let title = if lower { sentence_case(title) } else { title.to_string() };
-            out.push_str(&format!("\\newblock {}\n", sentence(&safe(&title))));
+            out.push_str(&format!("\\newblock {}\n", sentence(&safe(title))));
         }
         let venue = field(e, &["journal", "journaltitle", "booktitle", "publisher", "school", "institution"]);
         let tail = [venue.map(safe), Some(year).filter(|y| !y.is_empty())].into_iter().flatten().collect::<Vec<_>>();
@@ -1032,12 +997,6 @@ mod tests {
     }
 
     #[test]
-    fn sentence_case_lowers_what_bibtex_lowers() {
-        assert_eq!(sentence_case("LaTeX: A Document {P}reparation System"), "Latex: A document {P}reparation system");
-        assert_eq!(sentence_case("Über {\\\"O}l a:B"), "Über {\\\"o}l a:b");
-    }
-
-    #[test]
     fn the_database_expands_strings_in_order() {
         let a =
             "@string{j = {J.}}\n@string{jj = j # \" Two\"}\n@misc{x, journal = jj # { 3}, note = nosuch, year = 1999}";
@@ -1105,9 +1064,6 @@ mod tests {
         );
         let all: Vec<&Entry> = db.iter().collect();
         let order = |bbl: String| ["{a}", "{b}", "{c}"].map(|k| bbl.find(k).unwrap());
-        let bst = model::Model { sorts: true, ..Default::default() };
-        let o = order(virtual_bbl(&all, &Style { model: bst, ..Style::default() }));
-        assert!(o[2] < o[0] && o[0] < o[1], "{o:?}");
         let o = order(virtual_bbl(&all, &Style { list: Some("ydnt/global"), ..Style::default() }));
         assert!(o[2] < o[1] && o[1] < o[0], "{o:?}");
         let o = order(virtual_bbl(&all, &Style { list: Some("anyt/global"), ..Style::default() }));

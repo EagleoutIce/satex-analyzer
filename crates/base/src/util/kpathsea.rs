@@ -5,6 +5,7 @@ pub enum Format {
     Bib,
     Bst,
     DevTex,
+    Ist,
     Web2c,
 }
 
@@ -14,6 +15,7 @@ impl Format {
             Format::Bib => "bibtex/bib",
             Format::Bst => "bibtex/bst",
             Format::DevTex => "tex/latex-dev",
+            Format::Ist => "makeindex",
             Format::Web2c => "web2c",
         }
     }
@@ -23,6 +25,7 @@ impl Format {
             Format::Bib => Some("bib"),
             Format::Bst => Some("bst"),
             Format::DevTex => None,
+            Format::Ist => Some("ist"),
             Format::Web2c => Some("web2c files"),
         }
     }

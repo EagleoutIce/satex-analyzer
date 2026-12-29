@@ -186,7 +186,8 @@ impl Project {
     }
 }
 
-const LATEXMK_KEYS: [&str; 8] = ["biber", "pdf_mode", "pdflatex", "lualatex", "xelatex", "latex", "out_dir", "aux_dir"];
+const LATEXMK_KEYS: [&str; 9] =
+    ["biber", "makeindex", "pdf_mode", "pdflatex", "lualatex", "xelatex", "latex", "out_dir", "aux_dir"];
 
 fn set(out: &mut Vec<(String, String)>, name: &str, value: String) {
     match out.iter_mut().find(|(known, _)| known == name) {

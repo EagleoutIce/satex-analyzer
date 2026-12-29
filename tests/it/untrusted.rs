@@ -41,7 +41,7 @@ fn pwned(root: &Path) -> bool {
     walkdir::WalkDir::new(root).into_iter().flatten().any(|e| e.file_name() == "PWNED")
 }
 
-fn missing(tools: &[&str]) -> bool {
+pub(crate) fn missing(tools: &[&str]) -> bool {
     !crate::support::installed() || tools.iter().any(|t| satex::project::paths::which(t).is_err())
 }
 

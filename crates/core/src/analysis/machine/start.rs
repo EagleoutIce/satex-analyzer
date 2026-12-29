@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::analysis::facts::Code;
+use crate::plugins::tool::makeindex;
 use crate::util::ends::{Ends as _, class_file, package_file};
 use crate::util::slot::Held;
 
@@ -1437,12 +1438,11 @@ impl<'a> Machine<'a> {
         if cited.is_empty() {
             return Some((at, None));
         }
-        let to = |parent: &str, kind: &str, f: &str| match model.biblatex {
-            true => model.inherited(parent, kind, f),
-            false => vec![f.to_string()],
+        let to = |parent: &str, kind: &str, f: &str| model.inherited(parent, kind, f);
+        let inherited: Vec<crate::plugins::bib::Entry> = match model.biblatex {
+            true => cited.iter().map(|e| crate::plugins::bib::inherit(e, &known, to)).collect(),
+            false => crate::plugins::bib::bst::with_parents(&cited, &known),
         };
-        let inherited: Vec<crate::plugins::bib::Entry> =
-            cited.iter().map(|e| crate::plugins::bib::inherit(e, &known, to)).collect();
         let cited: Vec<&crate::plugins::bib::Entry> = inherited.iter().collect();
         let loaded = |name: &str| analysis.facts.loads.iter().any(|l| l.name == name);
         let written =
@@ -1469,104 +1469,42 @@ impl<'a> Machine<'a> {
         let sort_names = number("maxsortnames").zip(number("minsortnames"));
         let (dates, prefix, natbib) = (on("labeldateparts"), on("useprefix"), loaded("natbib"));
         missing.retain(|_| control.is_none());
-        let style = crate::plugins::bib::Style { list, dates, natbib, sort_names, prefix, model, preamble, missing };
+        let limits = analysis.settings.limits.clone();
+        let style =
+            crate::plugins::bib::Style { list, dates, natbib, sort_names, prefix, model, limits, preamble, missing };
+
         let text = crate::plugins::bib::virtual_bbl(&cited, &style);
         Some((at, Some(text)))
     }
 
-    fn index_entry(entry: &str, marks: IndexMarks) -> (Vec<String>, Vec<String>, Option<String>) {
-        let (mut keys, mut shown) = (Vec::new(), Vec::new());
-        let (mut key, mut text, mut after_actual) = (String::new(), String::new(), false);
-        let mut chars = entry.chars();
-        let mut format = None;
-        while let Some(c) = chars.next() {
-            match c {
-                c if c == marks.quote => {
-                    if let Some(c) = chars.next() {
-                        if !after_actual {
-                            key.push(c);
-                        }
-                        text.push(c);
-                    }
-                }
-                c if c == marks.level => {
-                    keys.push(std::mem::take(&mut key).to_lowercase());
-                    shown.push(std::mem::take(&mut text));
-                    after_actual = false;
-                }
-                c if c == marks.actual && !after_actual => {
-                    after_actual = true;
-                    text.clear();
-                }
-                c if c == marks.encap => {
-                    format = Some(chars.collect::<String>());
-                    break;
-                }
-                c => {
-                    if !after_actual {
-                        key.push(c);
-                    }
-                    text.push(c);
-                }
-            }
-        }
-        keys.push(key.to_lowercase());
-        shown.push(text);
-        (keys, shown, format)
+    /// The options makeindex runs with here and its style, or `None` for a style file that cannot be read.
+    fn index_style(analysis: &Analysis, path: &Path) -> (makeindex::Options, Option<makeindex::Style>) {
+        let mut options = makeindex::Options::read(analysis.project.setting("makeindex").unwrap_or_default());
+        // makeindex(1) reads JOB.mst by itself, and doc.sty's manual asks for gind.ist
+        let own = Machine::job_file(path, "mst");
+        let doc = || analysis.files.iter().any(|f| f.path.ends_with("/doc.sty")).then(|| "gind.ist".to_string());
+        let own = || crate::project::overlay::is_file(&own).then(|| own.to_string_lossy().into_owned());
+        options.style = options.style.or_else(own).or_else(doc);
+        let Some(name) = &options.style else { return (options, Some(makeindex::Style::default())) };
+        let near = Machine::base_of(Some(path)).join(name);
+        let found = match crate::project::overlay::is_file(&near) {
+            true => Some(near),
+            false => analysis.distribution.find(crate::util::kpathsea::Format::Ist, name),
+        };
+        let bytes = found.and_then(|file| crate::project::overlay::read_bytes(&file).ok());
+        let style = bytes.map(|bytes| makeindex::Style::read(&crate::engine::source::decode(&bytes)));
+        (options, style)
     }
 
-    pub(super) fn virtual_ind(analysis: &Analysis, path: &Path) -> Option<(PathBuf, Option<String>)> {
+    pub(super) fn virtual_ind(analysis: &Analysis, path: &Path) -> Made {
         let at = Machine::job_file(path, "ind");
         let idx = analysis.written.iter().find(|(name, _)| name.ends_with(".idx")).and_then(|(_, t)| t.as_deref());
-        let Some(idx) = idx else { return Some((at, None)) };
-        let mut entries: Vec<(Vec<String>, Vec<String>, String)> = Vec::new();
-        let marks = match analysis.files.iter().any(|f| f.path.ends_with("/doc.sty")) {
-            true => IndexMarks::GIND,
-            false => IndexMarks::DEFAULT,
+        let Some(idx) = idx.filter(|idx| !idx.is_empty()) else { return Some((at, None)) };
+        let text = match Machine::index_style(analysis, path) {
+            (options, Some(style)) => makeindex::ind(idx, &style, &options),
+            (_, None) => Some(format!("{}\n", crate::engine::tex::UNKNOWN_ANY)),
         };
-        for line in idx.lines() {
-            let Some(rest) = line.trim().strip_prefix("\\indexentry{") else { continue };
-            let Some((entry, page)) = rest.rsplit_once("}{") else { continue };
-            let page = page.trim_end_matches('}');
-            let (keys, shown, format) = Self::index_entry(entry, marks);
-            let page = match format {
-                Some(f) if !f.starts_with('(') && !f.starts_with(')') => format!("\\{f}{{{page}}}"),
-                _ => page.to_string(),
-            };
-            entries.push((keys, shown, page));
-        }
-        if entries.is_empty() {
-            return Some((at, None));
-        }
-        entries.sort_by(|a, b| a.0.cmp(&b.0));
-        let mut text = String::from("\\begin{theindex}\n");
-        let (mut last, mut letter): (Vec<String>, Option<char>) = (Vec::new(), None);
-        for (keys, shown, page) in &entries {
-            let first = keys[0].chars().next();
-            if letter.is_some() && first != letter {
-                text.push_str("\n  \\indexspace\n");
-            }
-            letter = first;
-            if *keys == last {
-                if !text.ends_with(&format!(", {page}")) {
-                    text.push_str(&format!(", {page}"));
-                }
-                continue;
-            }
-            for (level, item) in
-                shown.iter().enumerate().skip(keys.iter().zip(&last).take_while(|(a, b)| a == b).count())
-            {
-                let cmd = ["item", "subitem", "subsubitem"][level.min(2)];
-                text.push_str(&format!("\n  \\{cmd} {item}"));
-                if level + 1 < shown.len() {
-                    continue;
-                }
-                text.push_str(&format!(", {page}"));
-            }
-            last.clone_from(keys);
-        }
-        text.push_str("\n\n\\end{theindex}\n");
-        Some((at, Some(text)))
+        Some((at, text))
     }
 
     pub fn discovered(cfg: &Config, base: &Path) -> crate::plugins::Discovery {
@@ -2109,14 +2047,6 @@ impl Deferred<'_> {
     }
 }
 
-#[derive(Clone, Copy)]
-struct IndexMarks {
-    actual: char,
-    quote: char,
-    level: char,
-    encap: char,
-}
-
 fn control_place(writer: &[Token], it: &Interner, key: &str) -> Option<usize> {
     let mut text = String::new();
     for token in writer {
@@ -2130,11 +2060,6 @@ fn control_place(writer: &[Token], it: &Interner, key: &str) -> Option<usize> {
     let listed = text.split_once("options")?.1.split_once('{')?.1;
     let name = format!("blx@{key}");
     listed.split(':').position(|part| part.split(['\\', ' ']).any(|word| word == name))
-}
-
-impl IndexMarks {
-    const GIND: Self = Self { actual: '=', quote: '!', level: '>', encap: '|' };
-    const DEFAULT: Self = Self { actual: '@', quote: '"', level: '!', encap: '|' };
 }
 
 #[cfg(test)]
@@ -2152,28 +2077,6 @@ mod tests {
         assert!(bug.code == Code::InternalError && bug.message.contains("making the bibliography"), "{}", bug.message);
         let (made, bug) = Machine::contained("", None, || Some((at, None)));
         assert!(made.is_some() && bug.is_none());
-    }
-
-    #[test]
-    fn a_doc_index_entry_splits_by_the_gind_style() {
-        let (keys, shown, format) =
-            Machine::index_entry(r"environments>save=\ttfamily save|hdpindex{usage}", IndexMarks::GIND);
-        assert_eq!(keys, ["environments", "save"]);
-        assert_eq!(shown, ["environments", r"\ttfamily save"]);
-        assert_eq!(format.as_deref(), Some("hdpindex{usage}"));
-        let (keys, shown, _) = Machine::index_entry(r"x=\verb*&!\x&", IndexMarks::GIND);
-        assert_eq!(
-            (keys.as_slice(), shown.as_slice()),
-            (["x".to_string()].as_slice(), [r"\verb*&\x&".to_string()].as_slice())
-        );
-    }
-
-    #[test]
-    fn a_default_index_entry_splits_by_the_default_style() {
-        let (keys, shown, format) = Machine::index_entry(r#"b@\emph{B}!c"!d"#, IndexMarks::DEFAULT);
-        assert_eq!(keys, ["b", "c!d"]);
-        assert_eq!(shown, [r"\emph{B}", "c!d"]);
-        assert_eq!(format, None);
     }
 
     #[test]
@@ -2206,11 +2109,6 @@ mod broken_input {
     #[test]
     fn no_index_entry_is_too_broken() {
         const OWN: [&str; 9] = ["\\indexentry{", "}{", "!", "@", "|", "\"", "|(", "|)", "="];
-        for text in crate::util::broken(&OWN, 14, 10_000) {
-            for marks in [IndexMarks::DEFAULT, IndexMarks::GIND] {
-                Machine::index_entry(&text, marks);
-            }
-        }
         let mut cfg = crate::Config::default();
         cfg.load.format = false;
         let mut analysis = crate::analyze("", None, &cfg);

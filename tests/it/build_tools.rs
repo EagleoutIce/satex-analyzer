@@ -71,3 +71,94 @@ fn a_package_not_read_needs_the_tool_the_settings_name() {
     assert_eq!(unread(&[("bib.backend", "bibtex")], "biblatex", ""), "bibtex");
     assert_eq!(unread(&[], "biblatex", "% !BIB program = bibtex\n"), "bibtex");
 }
+
+/// Every entry under every style and set of options, as satex and as makeindex sort and write them. Only the white
+/// space may differ, since makeindex breaks long lines.
+#[test]
+fn the_index_is_the_one_makeindex_makes() {
+    use satex::engine::tex::UNKNOWN_ANY;
+    use satex::plugins::tool::makeindex::{Options, Style, ind};
+    if crate::untrusted::missing(&["makeindex"]) {
+        return;
+    }
+    const PIECES: [&str; 26] = [
+        "\\\"U", "\"!", "\"@", "\"\"", "\\\\\"!", "\"|", "!", "@", "|", "a", "B", "b", "Z", "é", "7", "12", "*", " ",
+        "+!", "=", ">", "\\b{} ", "{x}", "textbf", "|(", "|)",
+    ];
+    const PAGES: [&str; 16] =
+        ["1", "2", "3", "4", "9", "10", "i", "ii", "iv", "c", "d", "A", "1-1", "1-2", "2-1", "A-3"];
+    let styles = [
+        "",
+        "quote '+'\nactual '='\nlevel '>'\n",
+        "headings_flag 1\nheading_prefix \"{\\\\bf \"\nheading_suffix \"}\\n\"\nitem_01 \"\\n \\\\first \"\n",
+        "suffix_2p \"f.\"\nsuffix_mp \"ff.\"\ndelim_t \".\"\n% a comment\npage_precedence \"nrRaA\"\nescape '*'\n",
+    ];
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("build-tools-makeindex"));
+    let mut state = 1_u64;
+    let mut below = |n: usize| {
+        state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        (state >> 33) as usize % n
+    };
+    for round in 0..8 {
+        let mut idx = String::new();
+        for _ in 0..500 {
+            let entry: String = (0..=below(5)).map(|_| PIECES[below(PIECES.len())]).collect();
+            idx += &format!("\\indexentry{{{entry}}}{{{}}}\n", PAGES[below(PAGES.len())]);
+        }
+        let style = styles[round % styles.len()];
+        std::fs::write(dir.join("own.ist"), style).unwrap();
+        // with -l makeindex reads past the end of a key that ends in a space
+        let inner_spaces = idx.replace(' ', "x y");
+        for (options, idx) in [("", &idx), ("-c", &idx), ("-l", &inner_spaces), ("-r", &idx), ("-g", &idx)] {
+            std::fs::write(dir.join("m.idx"), idx).unwrap();
+            let _ = std::fs::remove_file(dir.join("m.ind"));
+            let command = format!("-q -s own.ist {options} m.idx");
+            crate::support::tool_runs("makeindex", &command.split_whitespace().collect::<Vec<_>>(), &dir);
+            let made = std::fs::read(dir.join("m.ind")).unwrap_or_default();
+            let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+            // of a letter `é` makeindex writes the first byte as the heading, which satex says it does not know
+            let made = words(&String::from_utf8_lossy(&made)).replace('\u{FFFD}', &UNKNOWN_ANY.to_string());
+            let ours = ind(idx, &Style::read(style), &Options::read(&command)).unwrap_or_default();
+            assert_eq!(words(&ours), made, "{command}\n{style}\n{idx}");
+        }
+    }
+}
+
+/// Checked with pdflatex and `makeindex` (TeX Live 2026), run as each `latexmkrc` says: no error, and this index.
+#[test]
+fn an_index_is_read_back_as_the_styles_marks_say() {
+    if !crate::support::installed() {
+        return;
+    }
+    let german = "quote '+'\nactual '='\n";
+    let cases = [
+        (
+            "default",
+            "",
+            "",
+            r#"\index{\"Uber}\index{x\"Uber|textbf}\index{a"!b!c@d}"#,
+            &["Über, 1", "a!b", "d, 1", "xÜber, 1"][..],
+        ),
+        (
+            "named",
+            "$makeindex = 'makeindex -s g.ist %O -o %D %S';\n",
+            "g.ist",
+            r#"\index{\"Uber!x}"#,
+            &["Über", "x, 1"],
+        ),
+        ("beside", "", "main.mst", r#"\index{a+!b=c}"#, &["c, 1"]),
+    ];
+    for (name, latexmkrc, style, index, wanted) in cases {
+        let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("build-tools-index-{name}")));
+        std::fs::write(dir.join("latexmkrc"), latexmkrc).unwrap();
+        if !style.is_empty() {
+            std::fs::write(dir.join(style), german).unwrap();
+        }
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{makeidx}}\\makeindex\n\\begin{{document}}\nA{index}\n\\printindex\n\\end{{document}}\n"
+        );
+        std::fs::write(dir.join("main.tex"), &source).unwrap();
+        let paragraphs = crate::bbl::typeset_in("pdftex", &dir);
+        assert_eq!(paragraphs[2..], *wanted, "{name}");
+    }
+}

@@ -1,7 +1,5 @@
 //! Names as BibTeX reads and writes them (bibtex.web, `num.names$` and `format.name$`).
 
-use crate::engine::tex::UNKNOWN_ANY;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Name {
     pub family: String,
@@ -32,35 +30,6 @@ impl Default for NameStyle {
 }
 
 impl NameStyle {
-    pub(super) fn of<'a>(bodies: impl Iterator<Item = &'a str>) -> NameStyle {
-        let unknown = NameStyle {
-            and: UNKNOWN_ANY.to_string(),
-            serial: String::new(),
-            others: UNKNOWN_ANY.to_string(),
-            ..NameStyle::default()
-        };
-        let mut lists =
-            bodies.filter(|b| b.contains("format.name$") && b.contains("\"others\"") && b.contains("while$"));
-        let Some(body) = lists.next() else { return unknown };
-        let pieces: Vec<&str> = body.split('"').collect();
-        let literals: Vec<(usize, &str)> = pieces.iter().enumerate().skip(1).step_by(2).map(|(i, l)| (i, *l)).collect();
-        let format =
-            literals.iter().find(|(i, _)| pieces.get(i + 1).is_some_and(|p| p.trim().starts_with("format.name$")));
-        let others = literals.iter().position(|l| l.1 == "others").and_then(|at| literals.get(at + 1));
-        let (Some(&(_, format)), Some(&(_, others))) = (format, others) else { return unknown };
-        let and = literals.iter().map(|l| l.1).find(|l| {
-            *l != others && l.starts_with(' ') && l.ends_with(' ') && l.chars().any(|c| c.is_alphabetic() || c == '&')
-        });
-        let serial = if literals.iter().any(|l| l.1 == ",") { "," } else { "" };
-        NameStyle {
-            format: format.to_string(),
-            and: and.map_or_else(|| unknown.and.clone(), String::from),
-            serial: serial.to_string(),
-            others: others.to_string(),
-            ..NameStyle::default()
-        }
-    }
-
     pub(super) fn list(&self, who: &[Name], more: bool, template: &str) -> String {
         let mut out = String::new();
         let count = who.len() + usize::from(more);
@@ -148,7 +117,7 @@ fn lower(word: &str) -> bool {
     for (i, c) in word.char_indices() {
         match c {
             '{' if depth == 0 && word[i + 1..].starts_with('\\') => {
-                let body = &word[i + 2..];
+                let body = super::first_letter(&word[i..]).get(2..).unwrap_or_default();
                 let end = body.find(|c: char| !c.is_alphabetic()).unwrap_or(body.len());
                 let command = &body[..end];
                 let letter =
@@ -249,14 +218,26 @@ pub fn format_name(name: &Name, template: &str) -> String {
         let Some(close) = close else { return out };
         let group = &rest[open + 1..close];
         rest = &rest[close + 1..];
-        let Some(at) = group.find(['f', 'v', 'l', 'j']) else { continue };
-        let letter = group[at..].chars().next().unwrap_or('l');
+        let mut depth = 0;
+        let letter = group.char_indices().find(|(_, c)| {
+            depth += match c {
+                '{' => 1,
+                '}' => -1,
+                _ => 0,
+            };
+            depth == 0 && c.is_ascii_alphabetic()
+        });
+        let Some((at, letter)) = letter else {
+            out.push_str(group);
+            continue;
+        };
         let full = group[at + 1..].starts_with(letter);
         let part = match letter {
             'f' => name.given.as_str(),
             'v' => von,
             'l' => last,
-            _ => name.suffix.as_str(),
+            'j' => name.suffix.as_str(),
+            _ => continue,
         };
         if part.is_empty() {
             continue;
