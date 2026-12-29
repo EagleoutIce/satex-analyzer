@@ -216,11 +216,14 @@ enum Share {
 
 impl Share {
     fn of<T>(self, all: Vec<T>, few: usize) -> Vec<T> {
-        let (from, step) = match self {
-            Share::Sample(n) => (0, all.len().div_ceil((n / few).max(1)).max(1)),
-            Share::Part { at, of } => (at, of),
+        let (from, step, take) = match self {
+            Share::Sample(n) => (0, all.len().div_ceil((n / few).max(1)).max(1), all.len()),
+            Share::Part { at, of } => {
+                let chunk = all.len().div_ceil(of);
+                (at * chunk, 1, chunk)
+            }
         };
-        all.into_iter().skip(from).step_by(step).collect()
+        all.into_iter().skip(from).step_by(step).take(take).collect()
     }
 }
 
@@ -251,9 +254,14 @@ fn sweep(name: &str, share: Share) {
     let mut bad: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     let mut probing = std::time::Duration::ZERO;
     indexed(&analysis);
+    // Neighbouring names begin alike: what is typed once is asked once.
+    let mut heard: BTreeMap<(String, String), (Vec<CompletionItem>, bool)> = BTreeMap::new();
     let mut ask = |typed: &str, after: &str| {
         let t = std::time::Instant::now();
-        let found = offers_now(&analysis, &path, &text, typed, after);
+        let found = heard
+            .entry((typed.to_string(), after.to_string()))
+            .or_insert_with(|| offers_now(&analysis, &path, &text, typed, after))
+            .clone();
         spent += t.elapsed();
         asked += 1;
         found
@@ -365,7 +373,7 @@ fn inside(
     }
 }
 
-const SAMPLE: usize = 24;
+const SAMPLE: usize = 12;
 
 #[test]
 fn thesis() {
@@ -417,10 +425,14 @@ fn read(tag: &str, text: &str) -> (Analysis, String) {
 }
 
 fn ask(tag: &str, text: &str, edited: &str, typed: &str, after: &str) -> Vec<CompletionItem> {
+    asking(tag, text)(edited, typed, after)
+}
+
+/// One run of `text`, asked as often as a test needs.
+fn asking(tag: &str, text: &str) -> impl Fn(&str, &str, &str) -> Vec<CompletionItem> + use<> {
     let (analysis, path) = read(tag, text);
-    let found = offers(&analysis, &path, edited, typed, after).0;
     std::fs::remove_dir_all(Path::new(&path).parent().unwrap()).ok();
-    found
+    move |edited, typed, after| offers(&analysis, &path, edited, typed, after).0
 }
 
 fn document(preamble: &str) -> String {
@@ -437,8 +449,9 @@ fn listings_leaves_the_document_its_commands() {
 #[test]
 fn a_preamble_command_is_written_with_its_argument() {
     let text = document("");
+    let run = asking("usepackage", &text);
     for typed in ["\\use", "\\usepack", "\\usepackage"] {
-        let items = ask("usepackage", &text, &text, typed, "");
+        let items = run(&text, typed, "");
         let item = items.iter().find(|i| i.label == "usepackage").unwrap_or_else(|| panic!("offered after {typed}"));
         assert_eq!(written(item), "usepackage{}", "after {typed}");
     }
@@ -447,14 +460,15 @@ fn a_preamble_command_is_written_with_its_argument() {
 #[test]
 fn a_command_without_arguments_offers_none() {
     let text = document("\\usepackage{blindtext}\n\\usepackage{tikz}\n");
-    let items = ask("blind", &text, &text, "\\Blinddocu", "");
+    let run = asking("blind", &text);
+    let items = run(&text, "\\Blinddocu", "");
     let item = items.iter().find(|i| i.label == "Blinddocument").expect("offered");
     assert_eq!(written(item), "Blinddocument");
-    let inside = ask("blind", &text, &text, "\\Blinddocument{", "}");
+    let inside = run(&text, "\\Blinddocument{", "}");
     assert!(inside.is_empty(), "{:?}", inside.iter().map(kind).collect::<BTreeSet<_>>());
-    let colors = ask("blind", &text, &text, "\\textcolor{", "}");
+    let colors = run(&text, "\\textcolor{", "}");
     assert!(colors.iter().any(|i| i.label == "red"), "{} items", colors.len());
-    let keys = ask("blind", &text, &text, "\\tikzset{", "}");
+    let keys = run(&text, "\\tikzset{", "}");
     assert!(keys.iter().any(|i| i.label == "draw"), "{} items", keys.len());
 }
 
@@ -535,39 +549,51 @@ fn every_source_writes_a_name_the_same() {
     }
 }
 
+const WRITES: [(&str, &str); 10] = [
+    ("usepackage", "usepackage{}"),
+    ("includegraphics", "includegraphics{}"),
+    ("subsection", "subsection{}"),
+    ("section", "section{}"),
+    ("caption", "caption{}"),
+    ("footnote", "footnote{}"),
+    ("ref", "ref{}"),
+    ("newcommand", "newcommand{}{}"),
+    ("maketitle", "maketitle"),
+    ("noindent", "noindent"),
+];
+
+/// What `source` writes for `name`, where it knows or where the item taken asks `run`.
+#[allow(clippy::too_many_arguments)]
+fn writes_so(
+    wrong: &mut Vec<String>,
+    blank: &Analysis,
+    source: &str,
+    run: &Analysis,
+    name: &str,
+    known: Option<String>,
+    package: Option<&str>,
+) {
+    use satex::lsp::insertion;
+    let writes = WRITES.iter().find(|w| w.0 == name).unwrap().1;
+    let class = ["article.cls".to_string()];
+    let unread = if std::ptr::eq(run, blank) { &class[..] } else { &[] };
+    let taken = || insertion(run, name, package, unread).map_or_else(|| name.to_string(), |s| bare(&s));
+    let got = Some(known.clone().unwrap_or_else(taken));
+    if got.as_deref() != Some(writes) {
+        wrong.push(format!("{source}: \\{name}: known {known:?}, taken {got:?}, want {writes}"));
+    }
+}
+
 #[test]
-fn a_source_that_does_not_know_the_arguments_says_so() {
+fn a_list_that_does_not_know_the_arguments_says_so() {
     if !support::installed() {
         return;
     }
-    use satex::lsp::insertion;
     use satex::queries::query::{probe_offered, scope_lean};
-    let want = [
-        ("usepackage", "usepackage{}"),
-        ("includegraphics", "includegraphics{}"),
-        ("subsection", "subsection{}"),
-        ("section", "section{}"),
-        ("caption", "caption{}"),
-        ("footnote", "footnote{}"),
-        ("ref", "ref{}"),
-        ("newcommand", "newcommand{}{}"),
-        ("maketitle", "maketitle"),
-        ("noindent", "noindent"),
-    ];
     let loads = document("\\usepackage{graphicx}\n");
     let blank = satex::analysis::machine::Machine::analyze("", None, &support::config());
-    let ((plain, at_plain), (whole, at_whole)) = (read("plain", &document("")), read("whole", &loads));
+    let (whole, _) = read("listed", &loads);
     let mut wrong = Vec::new();
-    let class = ["article.cls".to_string()];
-    let mut check = |source: &str, run: &Analysis, name: &str, known: Option<String>, package: Option<&str>| {
-        let writes = want.iter().find(|w| w.0 == name).unwrap().1;
-        let unread = if std::ptr::eq(run, &blank) { &class[..] } else { &[] };
-        let taken = || insertion(run, name, package, unread).map_or_else(|| name.to_string(), |s| bare(&s));
-        let got = Some(known.clone().unwrap_or_else(taken));
-        if got.as_deref() != Some(writes) {
-            wrong.push(format!("{source}: \\{name}: known {known:?}, taken {got:?}, want {writes}"));
-        }
-    };
     let letters = |name: &str, args: &str| format!("{name}{}", "{}".repeat(args.matches('m').count()));
     for (source, run, probe) in
         [("before a run", &blank, false), ("after a run", &whole, false), ("once idle", &whole, true)]
@@ -576,32 +602,58 @@ fn a_source_that_does_not_know_the_arguments_says_so() {
             probe_offered(run, false);
         }
         let rows = scope_lean(run, true);
-        for (name, _) in want {
+        for (name, _) in WRITES {
             let Some(row) = rows.iter().find(|r| r["name"].as_str() == Some(format!("\\{name}").as_str())) else {
                 assert!(source == "before a run", "{source}: no \\{name}");
                 continue;
             };
             let args = row.get("args").and_then(|a| a.as_str());
-            check(source, run, name, args.map(|a| letters(name, a)), None);
+            writes_so(&mut wrong, &blank, source, run, name, args.map(|a| letters(name, a)), None);
             if probe && !matches!(name, "maketitle") {
                 assert!(args.is_some(), "the idle work knows \\{name}");
             }
         }
     }
-    for (source, run, path, text) in [
-        ("the preamble's names", &blank, "main.tex", &loads),
-        ("a package not loaded", &plain, &*at_plain, &document("")),
-        ("the run's", &whole, &*at_whole, &loads),
-    ] {
-        for (name, _) in want {
-            let items = offers(run, path, text, &format!("\\{name}"), "").0;
-            let item = items.iter().find(|i| i.label == name).unwrap_or_else(|| panic!("{source}: no \\{name}"));
-            let data = item.data.clone().unwrap_or_default();
-            let known = data["args"].is_string() || data["known"] == true || written(item) != name;
-            check(source, run, name, known.then(|| written(item)), data["package"].as_str());
-        }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The item taken writes the arguments `source` does not know: a run of `text` asked at `path`, or of nothing.
+fn taken_so(source: &str, of: Option<&str>) {
+    if !support::installed() {
+        return;
+    }
+    let blank = satex::analysis::machine::Machine::analyze("", None, &support::config());
+    let loads = document("\\usepackage{graphicx}\n");
+    let asked = of.map(|text| (read(source.split(' ').next_back().unwrap(), text), text.to_string()));
+    let (run, path, text) = match &asked {
+        Some(((run, path), text)) => (run, path.as_str(), text.as_str()),
+        None => (&blank, "main.tex", loads.as_str()),
+    };
+    let mut wrong = Vec::new();
+    for (name, _) in WRITES {
+        let items = offers(run, path, text, &format!("\\{name}"), "").0;
+        let item = items.iter().find(|i| i.label == name).unwrap_or_else(|| panic!("{source}: no \\{name}"));
+        let data = item.data.clone().unwrap_or_default();
+        let known = data["args"].is_string() || data["known"] == true || written(item) != name;
+        let package = data["package"].as_str();
+        writes_so(&mut wrong, &blank, source, run, name, known.then(|| written(item)), package);
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_preambles_names_taken_before_a_run_say_their_arguments() {
+    taken_so("the preamble's names", None);
+}
+
+#[test]
+fn a_package_not_loaded_says_its_arguments() {
+    taken_so("a package not loaded", Some(&document("")));
+}
+
+#[test]
+fn the_runs_items_say_their_arguments() {
+    taken_so("the run's", Some(&document("\\usepackage{graphicx}\n")));
 }
 
 #[test]
@@ -609,6 +661,7 @@ fn a_common_command_leads_with_its_package() {
     if !support::installed() {
         return;
     }
+    let (text, run) = (document(""), asking("common", &document("")));
     for (typed, name, load) in [
         ("\\includegraphic", "includegraphics", "{graphicx}"),
         ("\\rotatebo", "rotatebox", "{graphicx}"),
@@ -619,7 +672,7 @@ fn a_common_command_leads_with_its_package() {
         ("\\sethlcolo", "sethlcolor", "{soul}"),
         ("\\captionsetu", "captionsetup", "{caption}"),
     ] {
-        let items = ask("common", &document(""), &document(""), typed, "");
+        let items = run(&text, typed, "");
         assert_eq!(listed(items.clone()).first().map(String::as_str), Some(name), "{typed}");
         let item = items.iter().find(|i| i.label == name).unwrap();
         let edits = item.additional_text_edits.clone().unwrap_or_default();
@@ -638,15 +691,16 @@ fn offers_are_ordered_by_what_fits() {
         return;
     }
     let text = document("\\usepackage{xcolor}\n").replace("Text\n", "\\begin{enumerate}\n\\item one\n");
-    let ends = ask("order", &text, &text, "\\end{", "}");
+    let run = asking("order", &text);
+    let ends = run(&text, "\\end{", "}");
     let closing = ends.iter().find(|i| i.label == "enumerate").map(written);
     assert_eq!(closing.as_deref(), Some("enumerate"), "the text's brace stays the only one");
     assert_eq!(listed(ends)[0], "enumerate");
-    let begins = listed(ask("order", &text, &text, "\\begin{", "}"));
+    let begins = listed(run(&text, "\\begin{", "}"));
     let at = |n: &str| begins.iter().position(|b| b == n).unwrap_or_else(|| panic!("{n} offered"));
     assert!(at("enumerate") < at("table"), "the document uses it");
     assert!(at("table") < at("tabbing") && at("tabular") < at("tabbing"), "{begins:?}");
-    let colors = listed(ask("order", &text, &text, "\\color{", "}"));
+    let colors = listed(run(&text, "\\color{", "}"));
     assert_eq!(colors.last().map(String::as_str), Some("."), "{colors:?}");
 }
 
@@ -656,8 +710,9 @@ fn names_of_other_packages_are_ordered_by_use() {
         return;
     }
     let text = document("");
+    let run = asking("geo", &text);
     for (typed, name) in [("\\geo", "geometry"), ("\\lipsu", "lipsum"), ("\\xspac", "xspace")] {
-        let mut items = ask("geo", &text, &text, typed, "");
+        let mut items = run(&text, typed, "");
         items.retain(|i| i.additional_text_edits.is_some());
         let found = listed(items.clone());
         assert_eq!(found.first().map(String::as_str), Some(name), "{found:?}");

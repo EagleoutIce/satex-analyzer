@@ -4028,15 +4028,11 @@ fn every_kind_of_line(sections: usize) -> String {
     )
 }
 
-#[test]
-fn a_key_in_every_kind_of_line_takes_the_last_runs_rest() {
+/// Every kind of line and of key, on a report of `of` sections, typed in section `at`.
+fn keys_in_every_kind_of_line(k: usize, (of, at_section, share): (usize, usize, u64)) {
     if !installed() {
         return;
     }
-    const AT: usize = 3;
-    const OF: usize = 12;
-    /// The second key at a place runs at most this share of the document.
-    const SHARE: u64 = 10;
     let edits: [(&str, [&str; 2], bool); 26] = [
         ("Plain@", ["x", "xy"], true),
         ("Noted@", ["x", "xy"], true),
@@ -4072,52 +4068,54 @@ fn a_key_in_every_kind_of_line_takes_the_last_runs_rest() {
         ("Heading @", ["x", "xy"], false),
         ("\\caption{Shown@", ["x", "xy"], false),
     ];
-    let text = every_kind_of_line(OF);
-    let dir = crate::support::tmp_root().join("incremental-every-kind");
+    let text = every_kind_of_line(of);
+    let dir = crate::support::tmp_root().join(format!("incremental-every-kind-{of}-{k}"));
     let _ = std::fs::remove_dir_all(&dir);
     let cfg = crate::support::config();
-    let check = |edits: &[(&str, [&str; 2], bool)], dir: std::path::PathBuf| {
-        std::fs::create_dir_all(&dir).unwrap();
-        let main = dir.join("main.tex");
-        let mut wrong = Vec::new();
-        for &(at, keys, meets) in edits {
-            let mut checkpoints = Checkpoints::new(&cfg);
-            std::fs::write(&main, &text).unwrap();
-            let first = Machine::build(&mut checkpoints, &text, &main, &cfg, true);
-            let (_, kept) = satex::linter::lint_document_keeping(&first, None);
-            let mut linted = (first, kept);
-            let at = at.replace('@', &AT.to_string());
-            let from = text.find(&format!("Plain{AT} ")).unwrap() - 60;
-            let place = from + text[from..].find(&at).unwrap() + at.len();
-            for (n, key) in keys.into_iter().enumerate() {
-                let edited = format!("{}{key}{}", &text[..place], &text[place..]);
-                std::fs::write(&main, &edited).unwrap();
-                let run = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
-                let (met, (ran, all)) = (checkpoints.converged.clone(), checkpoints.ran);
-                let (found, kept) = satex::linter::lint_document_keeping(&run, Some((&linted.0, &linted.1)));
-                let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
-                let differs = first_difference(&said(&run), &said(&full));
-                if differs.is_some() || found != satex::linter::lint_document(&full) {
-                    wrong.push(format!("{key:?} after {at:?}: not a fresh run's result, from {differs:?}"));
-                }
-                if n == 1 && meets && (met.is_none() || ran * SHARE > all) {
-                    wrong.push(format!("{key:?} after {at:?}: met {met:?}, ran {ran} of {all} steps"));
-                }
-                linted = (run, kept);
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let mut wrong = Vec::new();
+    for (at, keys, meets) in crate::part(edits, k) {
+        let mut checkpoints = Checkpoints::new(&cfg);
+        std::fs::write(&main, &text).unwrap();
+        let first = Machine::build(&mut checkpoints, &text, &main, &cfg, true);
+        let (_, kept) = satex::linter::lint_document_keeping(&first, None);
+        let mut linted = (first, kept);
+        let at = at.replace('@', &at_section.to_string());
+        let from = text.find(&format!("Plain{at_section} ")).unwrap() - 60;
+        let place = from + text[from..].find(&at).unwrap() + at.len();
+        for (n, key) in keys.into_iter().enumerate() {
+            let edited = format!("{}{key}{}", &text[..place], &text[place..]);
+            std::fs::write(&main, &edited).unwrap();
+            let run = Machine::build(&mut checkpoints, &edited, &main, &cfg, true);
+            let (met, (ran, all)) = (checkpoints.converged.clone(), checkpoints.ran);
+            let (found, kept) = satex::linter::lint_document_keeping(&run, Some((&linted.0, &linted.1)));
+            let full = Machine::build(&mut Checkpoints::new(&cfg), &edited, &main, &cfg, true);
+            let differs = first_difference(&said(&run), &said(&full));
+            if differs.is_some() || found != satex::linter::lint_document(&full) {
+                wrong.push(format!("{key:?} after {at:?}: not a fresh run's result, from {differs:?}"));
             }
+            if n == 1 && meets && (met.is_none() || ran * share > all) {
+                wrong.push(format!("{key:?} after {at:?}: met {met:?}, ran {ran} of {all} steps"));
+            }
+            linted = (run, kept);
         }
-        wrong
-    };
-    const AT_ONCE: usize = 6;
-    let wrong: Vec<String> = std::thread::scope(|s| {
-        let (check, dir) = (&check, &dir);
-        let some = edits.chunks(edits.len().div_ceil(AT_ONCE)).enumerate();
-        let run: Vec<_> = some.map(|(n, some)| s.spawn(move || check(some, dir.join(n.to_string())))).collect();
-        run.into_iter().flat_map(|t| t.join().expect("the places are checked")).collect()
-    });
+    }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+/// Twelve sections, where the second key at a place runs at most a tenth of the document.
+fn keys_in_a_long_report(k: usize) {
+    keys_in_every_kind_of_line(k, (12, 3, 10));
+}
+parts!(a_key_in_every_kind_of_line_takes_the_last_runs_rest => keys_in_a_long_report);
+
+/// The same on four sections, for the gate: a section is a larger share of them.
+fn keys_in_a_short_report(k: usize) {
+    keys_in_every_kind_of_line(k, (4, 2, 3));
+}
+parts!(a_key_in_every_kind_of_line_of_a_short_report => keys_in_a_short_report);
 
 #[test]
 fn a_key_that_changes_a_file_the_build_reads_runs_what_uses_it() {
@@ -4434,8 +4432,7 @@ fn conclude(what: &str, tally: &Tally, start: std::time::Instant, wrong: &[Strin
     assert!(wrong.is_empty(), "{} wrong:\n{}", wrong.len(), wrong.join("\n"));
 }
 
-#[test]
-fn edits_whose_run_once_said_otherwise() {
+fn once_otherwise(k: usize) {
     if !installed() {
         return;
     }
@@ -4481,7 +4478,7 @@ fn edits_whose_run_once_said_otherwise() {
     ];
     let cfg = crate::support::config();
     let mut wrong = Vec::new();
-    for (name, text, edits) in rows {
+    for (name, text, edits) in crate::part(rows, k) {
         let doc = doc(name, &[("main.tex", text)]);
         let mut checked = opened(&doc, "rows", &cfg, (1, 0));
         let mut files = doc.files.clone();
@@ -4497,6 +4494,8 @@ fn edits_whose_run_once_said_otherwise() {
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
+
+parts!(edits_whose_run_once_said_otherwise => once_otherwise);
 
 #[test]
 fn answers_do_not_tell_the_order_edges_were_added_in() {
@@ -4530,14 +4529,34 @@ enum Said {
     Ends(Vec<String>, Tally),
 }
 
-fn each_of_part(k: usize, of: usize, check: Check) -> (Vec<String>, Tally) {
-    let corpus = Arc::new(corpus());
-    let docs = corpus.docs.iter().skip(k).step_by(of).cloned().collect();
-    // With a cold cache a run builds kernels and packages first.
-    each_document(&corpus, docs, crate::support::under_load(Duration::from_secs(60)), check)
+/// What a sweep over the corpus runs: every document with a share of its mutants, or for the gate so many of the
+/// documents with recorded truth, the shortest first.
+#[derive(Clone, Copy, PartialEq)]
+enum Set {
+    Every,
+    Gate(usize),
 }
 
-fn each_document(corpus: &Arc<Corpus>, docs: Vec<Doc>, bound: Duration, check: Check) -> (Vec<String>, Tally) {
+fn each_of_part(k: usize, of: usize, set: Set, check: Check) -> (Vec<String>, Tally) {
+    let corpus = Arc::new(corpus());
+    let mut docs: Vec<&Doc> = corpus.docs.iter().collect();
+    if let Set::Gate(n) = set {
+        docs.retain(|d| corpus.truth.contains_key(&d.id));
+        docs.sort_by_key(|d| d.files.values().map(String::len).sum::<usize>());
+        docs.truncate(n);
+    }
+    let docs = docs.into_iter().skip(k).step_by(of).cloned().collect();
+    // With a cold cache a run builds kernels and packages first.
+    each_document(&corpus, docs, set, crate::support::under_load(Duration::from_secs(60)), check)
+}
+
+fn each_document(
+    corpus: &Arc<Corpus>,
+    docs: Vec<Doc>,
+    set: Set,
+    bound: Duration,
+    check: Check,
+) -> (Vec<String>, Tally) {
     let (mut wrong, mut tally, mut next) = (Vec::new(), Tally::default(), 0);
     while next < docs.len() {
         let (say, heard) = mpsc::channel();
@@ -4550,7 +4569,7 @@ fn each_document(corpus: &Arc<Corpus>, docs: Vec<Doc>, bound: Duration, check: C
                 let begins = Box::new(move |run| drop(begins.send(Said::Begins(run))));
                 let work = || {
                     for doc in docs {
-                        let (wrong, tally) = check(&doc, &corpus, &cfg);
+                        let (wrong, tally) = check(&doc, &corpus, &cfg, set);
                         if say.send(Said::Ends(wrong, tally)).is_err() {
                             return;
                         }
@@ -4588,7 +4607,7 @@ fn each_document(corpus: &Arc<Corpus>, docs: Vec<Doc>, bound: Duration, check: C
     (wrong, tally)
 }
 
-type Check = fn(&Doc, &Corpus, &satex::project::config::Config) -> (Vec<String>, Tally);
+type Check = fn(&Doc, &Corpus, &satex::project::config::Config, Set) -> (Vec<String>, Tally);
 
 #[test]
 fn a_run_without_an_end_is_named_and_the_next_document_checked() {
@@ -4598,7 +4617,7 @@ fn a_run_without_an_end_is_named_and_the_next_document_checked() {
     let docs = ["stuck", "next"].map(|id| doc(id, &[("main.tex", "one two")]));
     drop(opened(&docs[1], "bound", &crate::support::config(), (1, 0)));
     let bound = crate::support::under_load(Duration::from_secs(3));
-    let (wrong, tally) = each_document(&Arc::new(corpus()), docs.to_vec(), bound, |doc, _, cfg| {
+    let (wrong, tally) = each_document(&Arc::new(corpus()), docs.to_vec(), Set::Every, bound, |doc, _, cfg, _| {
         let mut checked = opened(doc, "bound", cfg, (1, 0));
         checked.apply(&change(&doc.files, "typed", Class::Global, ("main.tex", "two", "too")));
         if doc.id == "stuck" {
@@ -4626,16 +4645,44 @@ fn corpus() -> Corpus {
     Corpus::read(Path::new(env!("CARGO_MANIFEST_DIR"))).expect("the operators and the ledger")
 }
 
+/// The operators `doc` stands for in the gate: each operator once, spread over the documents whose truth has a place
+/// for it (`every_operator_has_places_with_truth` in mutation.rs: each has one).
+fn gate_operators<'c>(corpus: &'c Corpus, doc: &Doc) -> Vec<&'c str> {
+    let holds = |id: &str, op: &str| corpus.truth[id].rows.iter().any(|r| r.op == op && !r.refuted);
+    let ops = corpus.ops.iter().enumerate().filter(|(i, op)| {
+        let holders: Vec<&String> = corpus.truth.keys().filter(|id| holds(id, &op.id)).collect();
+        !holders.is_empty() && *holders[i % holders.len()] == doc.id
+    });
+    ops.map(|(_, op)| op.id.as_str()).collect()
+}
+
 fn mutants_on_the_kept_state(k: usize) {
+    mutants_on_kept(k, 2 * crate::PARTS, Set::Every);
+}
+
+/// Every operator once, each step against a fresh run.
+fn operators_on_the_kept_state(k: usize) {
+    mutants_on_kept(k, crate::PARTS, Set::Gate(usize::MAX));
+}
+
+fn mutants_on_kept(k: usize, of: usize, set: Set) {
     if !installed() {
         return;
     }
     let start = std::time::Instant::now();
-    let (wrong, tally) = each_of_part(k, 2 * crate::PARTS, |doc, corpus, cfg| {
+    let (wrong, tally) = each_of_part(k, of, set, |doc, corpus, cfg, set| {
         let (picked, fresh) = shares();
-        let mut checked = opened(doc, "one", cfg, fresh);
+        let mut checked = opened(doc, "one", cfg, if set == Set::Every { fresh } else { (1, 0) });
         let base = checked.runner.analysis.clone();
-        for m in mutants_of(doc, &base, corpus).iter().filter(|m| pick(picked.1, picked.0, &doc.id, m)) {
+        let all = mutants_of(doc, &base, corpus);
+        let mutants: Vec<&Mutant> = match set {
+            Set::Every => all.iter().filter(|m| pick(picked.1, picked.0, &doc.id, m)).collect(),
+            Set::Gate(_) => gate_operators(corpus, doc)
+                .into_iter()
+                .map(|op| all.iter().find(|m| m.op == op).unwrap_or_else(|| panic!("{}: no place for {op}", doc.id)))
+                .collect(),
+        };
+        for m in mutants {
             checked.apply(m);
             checked.undo();
         }
@@ -4647,18 +4694,21 @@ fn mutants_on_the_kept_state(k: usize) {
 parts!(a_mutant_on_the_kept_state_says_what_a_fresh_run_says => mutants_on_the_kept_state:
     part_0 0, part_1 1, part_2 2, part_3 3, part_4 4, part_5 5, part_6 6, part_7 7, part_8 8, part_9 9,
     part_10 10, part_11 11, part_12 12, part_13 13, part_14 14, part_15 15);
+parts!(each_operator_on_the_kept_state_says_what_a_fresh_run_says => operators_on_the_kept_state);
 
 const CHAIN: usize = 4;
+/// Documents whose edits the gate chains and types: the six shortest with recorded truth.
+const GATE_DOCS: usize = 6;
 
-fn chains(k: usize) {
+fn chains(k: usize, set: Set) {
     if !installed() {
         return;
     }
     let start = std::time::Instant::now();
-    let (wrong, tally) = each_of_part(k, crate::PARTS, |doc, corpus, cfg| {
+    let (wrong, tally) = each_of_part(k, crate::PARTS, set, |doc, corpus, cfg, set| {
         let (picked, fresh) = shares();
         let mut rng = Lcg(doc.id.bytes().fold(picked.1, |h, b| h.wrapping_mul(31).wrapping_add(b.into())));
-        if picked.0 > 1 && rng.below(picked.0 as usize / CHAIN) > 0 {
+        if set == Set::Every && picked.0 > 1 && rng.below(picked.0 as usize / CHAIN) > 0 {
             return Default::default();
         }
         let mut checked = opened(doc, "chains", cfg, fresh);
@@ -4721,18 +4771,25 @@ fn chains(k: usize) {
     });
     conclude("chains", &tally, start, &wrong);
 }
-parts!(edits_in_any_order_say_what_a_fresh_run_says => chains);
+fn every_chain(k: usize) {
+    chains(k, Set::Every);
+}
+fn gate_chain(k: usize) {
+    chains(k, Set::Gate(GATE_DOCS));
+}
+parts!(edits_in_any_order_say_what_a_fresh_run_says => every_chain);
+parts!(a_few_documents_edited_in_any_order_say_what_a_fresh_run_says => gate_chain);
 
-fn typed(k: usize) {
+fn typed(k: usize, set: Set) {
     if !installed() {
         return;
     }
     const ASKS: [u32; 4] = [0, 1, 7, 40];
     let start = std::time::Instant::now();
-    let (wrong, tally) = each_of_part(k, crate::PARTS, |doc, corpus, cfg| {
+    let (wrong, tally) = each_of_part(k, crate::PARTS, set, |doc, corpus, cfg, set| {
         let (picked, fresh) = shares();
         let mut rng = Lcg(doc.id.bytes().fold(picked.1, |h, b| h.wrapping_mul(31).wrapping_add(b.into())));
-        if picked.0 > 1 && rng.below(picked.0 as usize / CHAIN) > 0 {
+        if set == Set::Every && picked.0 > 1 && rng.below(picked.0 as usize / CHAIN) > 0 {
             return Default::default();
         }
         let mut checked = opened(doc, "typed", cfg, fresh);
@@ -4766,12 +4823,18 @@ fn typed(k: usize) {
     println!("{} runs overtaken", tally.overtaken);
     conclude("typed", &tally, start, &wrong);
 }
-parts!(a_word_typed_and_overtaken_ends_as_a_fresh_run => typed);
+fn every_typed(k: usize) {
+    typed(k, Set::Every);
+}
+fn gate_typed(k: usize) {
+    typed(k, Set::Gate(GATE_DOCS));
+}
+parts!(a_word_typed_and_overtaken_ends_as_a_fresh_run => every_typed);
+parts!(a_few_words_typed_and_overtaken_end_as_fresh_runs => gate_typed);
 
 const MOST_KEYS: usize = 12;
 
-#[test]
-fn an_edit_at_every_place_of_a_project_says_what_a_fresh_run_says() {
+fn every_place(k: usize) {
     if !installed() {
         return;
     }
@@ -4809,7 +4872,7 @@ fn an_edit_at_every_place_of_a_project_says_what_a_fresh_run_says() {
     ];
     let cfg = crate::support::config();
     let (mut wrong, mut tally, start) = (Vec::new(), Tally::default(), std::time::Instant::now());
-    for (place, file, before, one, two) in places {
+    for (place, file, before, one, two) in crate::part(places, k) {
         let doc = doc(&format!("project {place}"), &files);
         let mut checked = opened(&doc, "places", &cfg, (1, 0));
         let first = change(&doc.files, place, Class::Global, (file, before, one));
@@ -4823,6 +4886,7 @@ fn an_edit_at_every_place_of_a_project_says_what_a_fresh_run_says() {
     }
     conclude("places", &tally, start, &wrong);
 }
+parts!(an_edit_at_every_place_of_a_project_says_what_a_fresh_run_says => every_place);
 
 #[test]
 fn a_failing_chain_reduces_to_the_edit_and_the_line_that_matter() {

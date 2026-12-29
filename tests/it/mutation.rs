@@ -125,13 +125,37 @@ fn walkdir(dir: std::path::PathBuf) -> String {
     files.filter(|p| p.extension().is_some_and(|e| e == "rs")).filter_map(|p| std::fs::read_to_string(p).ok()).collect()
 }
 
+/// The rules a document's `%^` marks name.
+fn marked_codes(text: &str) -> impl Iterator<Item = &str> {
+    text.lines().filter_map(|l| {
+        let mark = l.trim_start().strip_prefix("%^")?.trim_start_matches(|c: char| c.is_ascii_digit());
+        mark.split_whitespace().next()?.trim_end_matches(':').split('@').next()
+    })
+}
+
+/// For the gate: every marked rule in one document at least, the shortest first that shows one not yet shown.
+fn covering(mut docs: Vec<satex_oracle::mutant::Doc>) -> Vec<satex_oracle::mutant::Doc> {
+    let mut shown = std::collections::BTreeSet::new();
+    docs.sort_by_key(|d| (d.files[&d.main].len(), d.id.clone()));
+    docs.retain(|d| marked_codes(&d.files[&d.main]).filter(|c| shown.insert(c.to_string())).count() > 0);
+    docs
+}
+
 fn marked(k: usize) {
+    agree_with_marks(k, |docs| docs);
+}
+
+fn marked_once(k: usize) {
+    agree_with_marks(k, covering);
+}
+
+fn agree_with_marks(k: usize, of: fn(Vec<satex_oracle::mutant::Doc>) -> Vec<satex_oracle::mutant::Doc>) {
     use satex_oracle::{mutate, truth};
     if !crate::support::installed() {
         return;
     }
     let docs = truth::marked(std::path::Path::new(env!("CARGO_MANIFEST_DIR")));
-    let docs = crate::support::some(docs, "marked document");
+    let docs = crate::support::some(of(docs), "marked document");
     let rows: Vec<_> = crate::part(docs, k).collect();
     crate::support::table(
         &rows,
@@ -147,6 +171,7 @@ fn marked(k: usize) {
     );
 }
 parts!(marked_documents_agree => marked);
+parts!(a_document_of_every_marked_rule_agrees => marked_once);
 
 struct Rng(u64);
 
@@ -210,12 +235,22 @@ fn mutate(source: &str, rng: &mut Rng) -> String {
 }
 
 const RANDOM_MUTANTS: usize = 4000;
+/// For the gate: every kind of edit on every entry of the corpus, several times over.
+const FIRST_MUTANTS: usize = 700;
 
 fn runs_end(k: usize) {
+    end_within_budget(RANDOM_MUTANTS, k);
+}
+
+fn first_runs_end(k: usize) {
+    end_within_budget(FIRST_MUTANTS, k);
+}
+
+fn end_within_budget(mutants: usize, k: usize) {
     let cfg = config();
     let mut rng = Rng(0x5A7E_C0DE_1234_5678);
     // Every part draws the whole sequence, so a seed names the same mutant in each.
-    let sources = (0..RANDOM_MUTANTS).map(|seed| (seed, mutate(CORPUS[seed % CORPUS.len()], &mut rng)));
+    let sources = (0..mutants).map(|seed| (seed, mutate(CORPUS[seed % CORPUS.len()], &mut rng)));
     for (seed, source) in crate::part(sources, k) {
         let analysis = Machine::analyze(&source, None, &cfg);
         assert!(
@@ -232,6 +267,7 @@ fn runs_end(k: usize) {
     }
 }
 parts!(mutants_never_run_away => runs_end);
+parts!(the_first_mutants_never_run_away => first_runs_end);
 
 fn fingerprint(analysis: &Analysis) -> Vec<String> {
     let mut out: Vec<String> = analysis
