@@ -2532,7 +2532,7 @@
     glue: 'Mark the glue that may stretch or shrink (\\hfill, \\vfill, \\parskip, \\hskip … plus …): hover one for its spec',
     ligs: 'Mark the ligatures the fonts set: the letters, then the glyph they join to',
     findings: 'Mark the paragraphs with findings; hover a mark for them',
-    maybe: 'Show text that may be typeset or not: where the run could not decide a conditional (\\ifdraft), both cases, with a switch per conditional to see one. Off: only text that is surely typeset',
+    maybe: 'Show text that may be typeset or not: both cases of a conditional that can go either way (\\ifdraft), with a switch per conditional to see one. Off: only text that is surely typeset',
     origins: 'Tint the words not written where they are set by where typing goes: a macro\'s definition, its argument, or elsewhere in your files',
     math: 'Tint what the run set in math mode, inline and display',
   };

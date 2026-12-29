@@ -1051,13 +1051,13 @@ interface Stream {
       `<span class="ts-pick" role="group" aria-label="the case of ${esc(name)}">` +
       ['both', 'true', 'false'].map((a, i) => `<button type="button" data-arm="${a}" aria-pressed="${a === now}" title="${esc(arm[a])}">${esc(i ? label(i - 1) : 'all')}</button>`).join('') + '</span></span>';
   }).join('');
-  const unknownTip = (note: string) => (note === '⟨?⟩' ? '' : `the run knows only ${note.slice(1, -1)}; `) + UNKNOWN_TIP;
-  const UNKNOWN_TIP = 'an unknown value: the run could not compute it (a clock, an input, a count it lost track of), so any text may stand here. Edit what sets it in the editor';
-  const maybeTip = (c: Rec) => `may be typeset: depends on ${c.test || c.parted || c.mark} (line ${c.line}), which the run could not decide`;
+  const unknownTip = (note: string) => (note === '⟨?⟩' ? '' : `SaTeX knows only ${note.slice(1, -1)}; `) + UNKNOWN_TIP;
+  const UNKNOWN_TIP = 'unknown here (from a clock or an input, say): any text may stand here. Edit what sets it in the editor';
+  const maybeTip = (c: Rec) => `typeset or not, depending on ${c.test || c.parted || c.mark} (line ${c.line})`;
   const choiceTip = (c: Rec) => {
     const name = c.test || c.parted || c.mark, say = (t: string) => t ? `“${t}”` : 'empty';
-    return c.arms && !c.test ? `${name} is ${say(c.arms[0])} or ${say(c.arms[1])} here: the run could not decide which (line ${c.line}), so both are kept`
-      : `the text when ${name} is true, or when it is false: the run could not decide it (line ${c.line}), so both are kept`;
+    return c.arms && !c.test ? `${name} is ${say(c.arms[0])} or ${say(c.arms[1])} here (line ${c.line}): SaTeX keeps both`
+      : `the text when ${name} is true, or when it is false (line ${c.line}): SaTeX keeps both`;
   };
   const choiceSpaces = (h: string) => h.replace(/(<span class="ts-choice[^>]*><span class="ts-arm ts-arm-true">)([^<]*)(<\/span><span class="ts-arm ts-arm-false">)([^<]*)(<\/span><\/span>)/g,
     (m, a, x: string, b, y: string, e) => (x.endsWith(' ') || !x) && (y.endsWith(' ') || !y) && (x || y) ? `${a}${x.trimEnd()}${b}${y.trimEnd()}${e} ` : m);
