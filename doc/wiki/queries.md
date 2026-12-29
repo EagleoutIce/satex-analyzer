@@ -119,7 +119,7 @@ switch       \drafttrue                              \draftt…            paper
 environment  \endmybanner                            \begin{…            mypackage.sty       @ mypackage.sty:39:17
 macro        \hello                                  \hello              preamble.tex        @ preamble.tex:1:1
 switch       \ifdraft                                \ifdraft  Always …  paper.tex           @ paper.tex:3:7
-… 10776 more lines omitted
+… 10747 more lines omitted
 ```
 
 ### explain

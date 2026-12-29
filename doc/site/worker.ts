@@ -1,4 +1,4 @@
-interface Entry { bundle: string; label: string; size: number; id: string; files: [string, number][] }
+interface Entry { bundle: string; label: string; size: number; id: string; files: [string, number][]; unlisted?: boolean }
 interface Store {
   load(space: string): Promise<[string, Uint8Array][]>; put(space: string, entries: [string, Uint8Array][]): Promise<unknown>; remove(space: string, paths: string[]): Promise<unknown>;
   bundle?(name: string): Promise<Uint8Array | null>; keepBundle?(name: string, data: Uint8Array): Promise<unknown>; unbundle?(name: string): Promise<unknown>;
@@ -293,7 +293,18 @@ function SatexEngine(createSatex: (o: Rec) => Promise<Mod>, progress: (label: st
       }
       offset += size;
     }
-    live(entry.files.map(([path]) => path));
+    const paths = entry.files.map(([path]) => path);
+    live(entry.unlisted ? [...paths, ...list(paths)] : paths);
+  }
+  /** satex finds in the bundle's tree what its `ls-R` names: a set the first download does not list adds its files.
+   * Returns the database's path when it changed. */
+  function list(paths: string[]): string[] {
+    const root = '/texmf.bundle/', database = `${root}ls-R`, was = files.get(database);
+    if (!was) return [];
+    const more = paths.filter((p) => p.startsWith(root)).map((p) => `./${p.slice(root.length, p.lastIndexOf('/'))}:\n${p.slice(p.lastIndexOf('/') + 1)}\n\n`);
+    files.set(database, new TextEncoder().encode(new TextDecoder().decode(was) + more.join('')));
+    times.set(database, now());
+    return [database];
   }
   const bundle = async (base: string, entry: Entry, given?: Uint8Array | null, fetching = obtain(base, entry, given)) => unpack(entry, await fetching);
 
@@ -494,7 +505,9 @@ if (typeof cjs === 'object' && cjs.exports) {
       unbundle: (name: string) => bundles('readwrite', (b) => b.delete(name)),
       pruneBundles: async (keep: Set<string>) => {
         const names = (await bundles('readonly', (b) => b.getAllKeys())).result as string[];
-        if (names.some((n) => !keep.has(n))) await bundles('readwrite', (b) => { for (const n of names) if (!keep.has(n)) b.delete(n); });
+        // the languages' sets are in a list of their own, which the manifest does not name one by one
+        const old = names.filter((n) => !keep.has(n) && !n.startsWith('play/lang/'));
+        if (old.length) await bundles('readwrite', (b) => { for (const n of old) b.delete(n); });
       },
     };
   };

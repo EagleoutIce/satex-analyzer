@@ -6235,6 +6235,7 @@
     let body = got?.records?.length ? SCR.local(state.texts, root, file, from, to, defs) : null;
     if (!body) {
       // no run to slice from: the console's `satex slice`, whole
+      await languages(named(projectTexts()));
       const need = unlanded(wanted_(named(projectTexts()), state.kernel, true));
       if (need.length) await land(need);
       const data = await runCommand({ type: 'run', args: [...flags(), 'slice', '--at', at, '-f', root], edits: edits(), cwd: state.dir }).catch(() => null);
@@ -6347,6 +6348,7 @@
     cmd.textContent = `satex ${words(args.value).filter((x) => x !== 'satex').join(' ')}`;
     try {
       // a run before the project's packages are in would say they are missing
+      await languages(named(projectTexts()));
       const need = unlanded(wanted_(named(projectTexts()), state.kernel, true));
       if (need.length) await land(need);
       const data = await runCommand({ type: 'run', args: a, edits: edits(), cwd: state.dir });
@@ -6640,6 +6642,7 @@
     await followRoot();
     if (stale()) return false;
     const names = named(projectTexts());
+    await languages(names);
     // another project's findings go now, not once its downloads end (which they may never)
     for (const u of Object.keys(diagnostics)) if (!u.startsWith(`file://${state.dir}/`)) delete diagnostics[u];
     lostFiles('');
@@ -7326,6 +7329,20 @@
   const fetchedPackages = new Map(); // id -> its load
   // kernel/file name -> the bundle holding it (`pgfmath.sty` comes with tikz)
   const HOLDER = new Map((manifest.packages ?? []).flatMap((p) => (p.files ?? []).map(([f]) => [`${p.kernel}/${f.split('/').pop()}`, p.id])));
+  /** Babel's languages come on demand: the list of their sets is fetched once a name asks for one of babel's files. */
+  let spoken = null;
+  function languages(names) {
+    if (manifest.local || !manifest.languages || !names.some((n) => /\.(ldf|ini)$|^babel-/.test(n))) return;
+    return spoken ??= local(manifest.languages).then((data) => {
+      for (const e of JSON.parse(new TextDecoder().decode(data))) {
+        PACKAGES.set(e.id, e);
+        for (const [f] of e.files) for (const k of manifest.kernels) {
+          const key = `${k.id}/${f.split('/').pop()}`;
+          if (!HOLDER.has(key)) HOLDER.set(key, e.id);
+        }
+      }
+    }).catch(() => { spoken = null; });
+  }
   /** The compatibility check (`texlive-compat`) is of packages and classes, and of any document once `texlive` is set. */
   const packageRoot = () => /\.(sty|cls)$/.test(state.root ?? '');
   const compatAsked = () => packageRoot() || Object.keys(configSet).some((k) => k.startsWith('texlive.'));
@@ -7362,7 +7379,7 @@
       const entry = PACKAGES.get(id);
       if (!entry || todo.has(id)) return;
       todo.add(id);
-      entry.needs.forEach((n) => add(`${kernel}/${n}`));
+      entry.needs.forEach((n) => add(id.startsWith('lang/') ? n : `${kernel}/${n}`));
     };
     for (const n of names) {
       const held = HOLDER.get(`${kernel}/${n}`) ?? HOLDER.get(`${kernel}/${n}.sty`) ?? HOLDER.get(`${kernel}/${n}.cls`);
@@ -7373,7 +7390,7 @@
   /** The project's own texts: another example's are no package this one waits for. */
   const projectTexts = () => state.files.filter((n) => !(n in state.ro) && n in state.texts).map((n) => state.texts[n]);
   /** The packages and classes the project's own files name. */
-  const named = (texts) => [...new Set(texts.flatMap((t) => [...String(t).matchAll(NAMED)].flatMap((m) => m[1].split(',').map((x) => x.trim()).filter(Boolean))))];
+  const named = (texts) => [...new Set([...texts.flatMap((t) => [...String(t).matchAll(NAMED)].flatMap((m) => m[1].split(',').map((x) => x.trim()).filter(Boolean))), ...self.satexLanguageFiles(texts)])];
   /** What a build compiles: a package or class root has no pages of its own, so a project file that loads it. */
   function buildRoot() {
     const root = state.root ?? state.file, stem = root.split('/').pop().replace(/\.(sty|cls)$/, '');
@@ -16758,6 +16775,7 @@
     const texts = projectTexts();
     prefetched = prefetched.then(async () => {
       if (k !== state.kernel) await loadKernel(k);
+      await languages(named(texts));
       // those a background load still fetches too: a check on a part of what a package needs tells nothing
       const ids = unlanded(wanted_(named(texts), k, true));
       // the check may have run before the files were there: it runs again, the server sees them at once
@@ -16961,8 +16979,9 @@
     const request = { file: path(state.root ?? state.file), queries: [{ type: 'files' }] };
     const records = (await lsp('workspace/executeCommand', { command: 'satex/query', arguments: [request] }).catch(() => null))?.[0]?.records ?? [];
     if (records.length) rootFiles = { file: request.file, records };
-    const kernel = manifest.kernels[state.kernel].id;
-    const held = records.filter((r) => r.kind === 'absent').map((r) => r.file).filter((f) => HOLDER.has(`${kernel}/${f}`));
+    const kernel = manifest.kernels[state.kernel].id, absent = records.filter((r) => r.kind === 'absent').map((r) => r.file);
+    await languages(absent);
+    const held = absent.filter((f) => HOLDER.has(`${kernel}/${f}`));
     return wanted_(held, state.kernel, true);
   }
   /** Of `ids`, those not in yet: never asked for, or still downloading, in the background too. */

@@ -1469,9 +1469,13 @@ interface Stream {
     return { manifest, base, ask, lsp, have: new Set([manifest.kernels[0].id]), kernel: null, open: new Set() };
   }
   const start = () => (engine ??= boot().catch((e) => { say(`SaTeX did not load: ${esc(e.message)}`, true); engine = null; throw e; }));
-  function wanted(e: Eng, kernel: Rec, text: string) {
-    const byId = new Map<string, Rec>((e.manifest.packages ?? []).map((p: Rec): [string, Rec] => [p.id, p])), picked = new Map<string, Rec>();
-    const pick = (id: string) => { const p = byId.get(id); if (p && !picked.has(id) && !e.have.has(id)) { picked.set(id, p); p.needs.forEach((n: string) => pick(`${kernel.id}/${n}`)); } };
+  let spoken: Promise<Rec[]> | null = null;
+  async function wanted(e: Eng, kernel: Rec, text: string) {
+    const files = new Set(self.satexLanguageFiles([text]));
+    const languages: Rec[] = files.size && e.manifest.languages ? await (spoken ??= fetch(e.base + e.manifest.languages).then((r) => r.json()).catch(() => { spoken = null; return []; })) : [];
+    const byId = new Map<string, Rec>([...e.manifest.packages ?? [], ...languages].map((p: Rec): [string, Rec] => [p.id, p])), picked = new Map<string, Rec>();
+    const pick = (id: string) => { const p = byId.get(id); if (p && !picked.has(id) && !e.have.has(id)) { picked.set(id, p); p.needs.forEach((n: string) => pick(id.startsWith('lang/') ? n : `${kernel.id}/${n}`)); } };
+    for (const p of languages) if (p.files.some(([f]: [string]) => files.has(f.split('/').pop()!))) pick(p.id);
     for (const m of text.matchAll(NAMED)) for (const n of m[1]!.split(',').map((x) => x.trim())) { pick(`${kernel.id}/${n}`); pick(`${kernel.id}/${n}.cls`); }
     return [...picked.values()];
   }
@@ -1501,7 +1505,7 @@ interface Stream {
       fig.classList.toggle('busy', now !== shown);
       const e = await start();
       const kernel = PLAIN.test(now) ? e.manifest.kernels.find((k: Rec) => k.id === 'plain') : e.manifest.kernels[0];
-      const more = wanted(e, kernel, now);
+      const more = await wanted(e, kernel, now);
       if (more.length) { tell(`Loading ${esc(more.map((p: Rec) => p.label).join(', '))}…`); await e.ask({ type: 'bundles', base: e.base, entries: more }); more.forEach((p: Rec) => e.have.add(p.id)); }
       if (mine !== version) return;
       tell('Analyzing…');

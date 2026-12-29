@@ -14,6 +14,10 @@ const PLAIN = '\\documentclass{article}\n\\begin{document}\n\\section{One}\nA li
 const DECK = '\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\nOpening words.\n\\end{frame}\n\\begin{frame}\n\\only<1>{Early text.}\\only<2>{Late text.}\n\\end{frame}\n\\end{document}\n';
 
 export default [
+  { kind: 'user', name: 'u-babel-ngerman', pdf: true, source: '\\documentclass{article}\n\\usepackage[ngerman]{babel}\n\\begin{document}\nHeute ist der \\today.\n\\end{document}\n', word: { word: 'Heute' },
+    do: [{ js: `satexPdfWords().map((w) => w[5]).join(' ')` }],
+    expect: [{ noFinding: /./ }, { built: true }, { js: /\d\. (Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember) \d{4}/ }],
+    steps: 'babel with ngerman, whose files are a set fetched on demand: no finding, the build has no error and \\today is German on the page (was: unknown option on the \\usepackage line, an English date)' },
   { kind: 'user', name: 'u-new-file-name-of-another-example', source: PLAIN,
     do: [...NEW_FILE, { type: 'chapter.tex' }, { key: 'Enter' }, { wait: 300 }, { js: `document.activeElement.className` }, { key: 'Escape' }, ...NEW_FILE, { type: 'mine' }, { key: 'Enter' }, { wait: 500 }, { type: 'Typed.' }],
     expect: [{ js: /^tnamebox$/ }, { has: /^Typed\.$/ }],

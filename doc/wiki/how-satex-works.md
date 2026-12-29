@@ -359,7 +359,7 @@ Round 2 writes the same as round 1, so the build is done.
 
 Findings, queries and `satex trace` (the list of macro calls) show the last round. `satex lint -v` prints one line per round. The editor can show the findings of an early round, marked as provisional, while a long build is still running (`lsp.provisional`).
 
-Programs outside TeX are not run. SaTeX writes the `.bbl` file itself from your `.bib` files and the bibliography style ([`plugins/bib`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/plugins/bib/mod.rs)). After a `\write18` that your settings allow to run, the files that the command names as output are unknown. If it names none, any file may hold unknown text from then on. Lua code in LuaTeX documents is run, but it only reads files. Writes and program starts are noted, not done.
+Programs outside TeX are not run. SaTeX writes the `.bbl` file itself from your `.bib` files and the bibliography style ([`plugins/bib`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/plugins/bib/mod.rs)). For BibTeX it runs your `.bst` file. It writes the `.ind` file as makeindex does, with the style and options that `$makeindex` in `latexmkrc` names, or `JOB.mst`. Where it cannot follow a style, the file is unknown. After a `\write18` that your settings allow to run, the files that the command names as output are unknown. If it names none, any file may hold unknown text from then on. Lua code in LuaTeX documents is run, but it only reads files. Writes and program starts are noted, not done.
 
 ### Documented sources
 

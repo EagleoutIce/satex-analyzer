@@ -55,6 +55,15 @@ assert.equal(stamp(4, '/work/b.tex'), stamp(2, '/work/b.tex'), 'without the edit
   assert.equal(new TextDecoder().decode(node.contents), 'Shared');
   assert.equal(new TextDecoder().decode(engine.read('/work/a.tex').data), 'shared', 'a write into it reaches no other instance');
 }
+// a bundle the first download does not list (a language) names its files in the tree's database as it lands
+{
+  const eng = SatexEngine(createSatex), root = '/texmf.bundle/', database = `${root}ls-R`, was = './tex:\na.tex\n\n';
+  const part = (path, body) => [{ bundle: 'x', label: path, size: body.length, id: path, files: [[path, body.length]] }, text(body)];
+  const [first, bytes] = part(database, was), [set, more] = part(`${root}tex/generic/babel-x/x.ldf`, 'x');
+  await eng.bundle('', first, bytes);
+  await eng.bundle('', { ...set, unlisted: true }, more);
+  assert.equal(new TextDecoder().decode(eng.read(database).data), `${was}./tex/generic/babel-x:\nx.ldf\n\n`);
+}
 console.log('worker.test.mjs: ok');
 
 {

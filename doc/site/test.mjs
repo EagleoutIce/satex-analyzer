@@ -113,6 +113,28 @@ for (const entry of manifest.kernels.slice(1)) {
     `${Math.round(performance.now() - t)} ms with loading, ${summary ?? 'no summary'}${summary && !cut ? '' : `; status ${run.status}, the run said:\n  ${said.slice(-20).join('\n  ')}`}`);
 }
 
+// Babel's languages come on demand (build.py `language_sets`), from a list of their own.
+const languages = JSON.parse(await text(manifest.languages));
+const holding = (name) => languages.filter((e) => e.files.some(([f]) => f.endsWith(`/${name}`)));
+const sets = (names) => [...new Set(names.flatMap((n) => [`${n}.ldf`, `babel-${n}.tex`]).flatMap(holding))];
+const unheld = ['ngerman', 'german', 'french', 'spanish', 'italian', 'greek', 'russian', 'ukrainian', 'vietnamese', 'english', 'british'].filter((n) => !holding(`babel-${n}.tex`).length);
+check('a set holds each language tried', !unheld.length, `${languages.length} sets, ${languages.reduce((n, e) => n + e.size, 0)} bytes; missing ${unheld.join(' ')}`);
+{
+  const babel = offered.find((p) => p.id === `${manifest.kernels[0].id}/babel`);
+  const eng = (await load(null, manifest.worker))(await load(manifest.js), () => {});
+  await eng.init(base, manifest, given);
+  await eng.bundles(base, [babel, ...babel.needs.map((n) => offered.find((p) => p.id === `${manifest.kernels[0].id}/${n}`))], local ? await Promise.all([babel, ...babel.needs.map((n) => offered.find((p) => p.id === `${manifest.kernels[0].id}/${n}`))].map(packedBytes)) : undefined);
+  for (const [options, encoding] of [['ngerman'], ['french,ngerman'], ['german, provide=*'], ['greek'], ['russian', 'T2A']]) {
+    const names = options.split(/[, ]+/), needs = new Set(sets(names));
+    for (const e of needs) e.needs.forEach((id) => needs.add(languages.find((x) => x.id === id)));
+    for (const e of needs) await eng.bundle(base, e, await packedBytes(e));
+    const source = `\\documentclass{article}\n${encoding ? `\\usepackage[${encoding}]{fontenc}\n` : ''}\\usepackage[${options}]{babel}\n\\begin{document}\n\\today\n\\end{document}\n`;
+    const run = await eng.run([...manifest.kernels[0].args, 'lint', '-f', 'lang.tex'], { '/work/lang.tex': new TextEncoder().encode(source) });
+    const said = run.lines.map((l) => l[1]), found = said.filter((l) => /is not in this installation|unknown option|^error/i.test(l));
+    check(`babel[${options}] analyzes`, run.status === 0 && !found.length, `status ${run.status}${found.length || run.status ? `\n  ${said.slice(-20).join('\n  ')}` : ''}`);
+  }
+}
+
 const unresolved = (run, id) => run.lines.some((l) => l[1].includes(`\`${id}\` is not in this installation`) || l[1].includes(`\`${id}.sty\` is not in this installation`));
 const usePackage = (id) => new TextEncoder().encode(`\\documentclass{article}\n\\usepackage{${id}}\n\\begin{document}\nText.\n\\end{document}\n`);
 const packageRun = (id, kernel) => engine.run([...kernel.args, 'lint', '-f', 'probe.tex'], { '/work/probe.tex': usePackage(id) });

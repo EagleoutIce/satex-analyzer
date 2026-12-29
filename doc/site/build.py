@@ -873,6 +873,70 @@ def in_place(files):
     return {p: d for path, data in files.items() for p, d in (cache_files(data) if path.endswith("/satex-cache.bin") else {path: data}).items()}
 
 
+@functools.cache
+def metrics_in(dist):
+    return {p.stem: p for p in dist.glob("fonts/tfm/**/*.tfm")}
+
+
+@functools.cache
+def fonts_named(dist, path):
+    """The metrics of every size a font table in `path` names (amsmath's `<8>cmex8`): one document reads a few of them."""
+    if path.suffix not in (".sty", ".cls", ".fd", ".def", ".ltx"):
+        return set()
+    tables = re.findall(r"\\DeclareFontShape(.*?)(?:\n\s*\n|\Z)", path.read_text("latin-1"), re.S)
+    metrics = metrics_in(dist)
+    return {metrics[n] for t in tables for n in re.findall(r"[A-Za-z][\w-]*", t) if n in metrics}
+
+
+def language_sets(satex, work, held):
+    """`{set: {bundle path: bytes}}` of what babel loads by a language's name, beyond `held` (the kernels' files and
+    babel's bundle): one set per language package of TeX Live's package list, with what loading its `.ldf` files
+    reads, one per locale folder of babel, and `more`, babel's other files, which each of them may read."""
+    dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
+    db = read(satex, dist.parent / "tlpkg/texlive.tlpdb")
+    bundled = lambda p: f"/texmf.bundle/{p.relative_to(dist).as_posix()}"
+    runs = lambda name: [p for f in db[name]["run"] if f.startswith(f"{dist.name}/tex/") and (p := dist / f.partition("/")[2]).is_file()]
+    sets = {name.removeprefix("babel-"): set(runs(name)) for name in db if name.startswith("babel-")}
+    for path in runs("babel"):
+        folder = path.parent.name if path.parent.parent.name == "locale" else "more"
+        # `locale/invalid` maps a name to the locale of another tag
+        if folder == "invalid" and (tag := re.search(r"\\BabelBeforeIni\{([a-z]+)", path.read_text("latin-1"))):
+            folder = tag[1] if (path.parents[1] / tag[1]).is_dir() else folder
+        sets.setdefault(folder if folder == "more" else f"locale-{folder}", set()).add(path)
+    probes = work / "language-probes"
+    shutil.rmtree(probes, ignore_errors=True)
+    probes.mkdir(parents=True)
+    env = dict(os.environ, SATEX_CACHE=str(work / "cache-install"))
+    def loads(job):
+        _, option, encodings = job
+        doc = probes / f"language-{option}{'-'.join(['', *encodings])}.tex"
+        fontenc = f"\\usepackage[{','.join([*encodings, 'T1'])}]{{fontenc}}\n" if encodings else ""
+        doc.write_text(f"\\documentclass{{article}}\n{fontenc}\\usepackage[{option}]{{babel}}\n\\begin{{document}}\n\\today\n\\end{{document}}\n")
+        found = {(probes / p).resolve() for p in files_read(satex, KERNELS[0][2], doc, probes, env)}
+        found |= set(kpsewhich(files_read(satex, KERNELS[0][2], doc, probes, env, absent=True), probes).values())
+        found = {p for p in found if p.is_relative_to(dist) and p.is_file()}
+        return found | {m for p in found for m in fonts_named(dist, p)}
+    # a language of another script is written with its own font encoding (`[T2A]{fontenc}`): the ones its `.ldf`
+    # names and TeX Live has a definition of are loaded beside it
+    encodings = lambda p: sorted(w for w in set(re.findall(r"\b[A-Z]+[0-9A-Z]*\b", re.sub(r"(?<!\\)%.*", "", p.read_text("latin-1"))))
+                                 if f"{w.lower()}enc.def" in defined and w != "T1")
+    defined = {p.name for p in dist.glob("tex/**/*enc.def")}
+    ldfs = {p.stem: (name, p) for name, paths in sets.items() for p in sorted(paths) if p.suffix == ".ldf" and not name.startswith("locale-") and name != "more"}
+    # each with the default encoding and with its own ones beside it: either reads files the other does not
+    options = [(name, stem, e) for stem, (name, p) in ldfs.items() for e in ([[]] + [encodings(p)] * bool(encodings(p)))]
+    # what a document reads without any language, the format's files among them, is not a language's
+    own = set().union(loads(("", "", [])), *sets.values())
+    for (name, _, _), found in zip(options, parallel("[4/4] babel's languages", options, loads)):
+        sets[name] |= found - own
+    save_listings()
+    # a locale may name the `.ldf` that defines its language (`russian` is `russianb.ldf`): its set needs that one's
+    named = lambda p: re.findall(r"\\BabelDefinitionFile\{\w*\}\{([\w-]+)\}", p.read_text("latin-1"))
+    needs = {name: {ldfs[n][0] for p in paths if p.suffix == ".tex" for n in named(p) if n in ldfs} for name, paths in sets.items() if name.startswith("locale-")}
+    files = {name: found for name, paths in sorted(sets.items())
+             if (found := {bundled(p): p.read_bytes() for p in sorted(paths) if bundled(p) not in held})}
+    return {name: (found, sorted(n for n in {*needs.get(name, ()), "more"} if n in files and n != name)) for name, found in files.items()}
+
+
 def bundle(satex, work, listings_only=False):
     """Builds the download bundles. A kernel's holds the TeX files and cache entries of the default sample, a package's
     or class's what loading it adds on top of the bundles it `needs`."""
@@ -885,16 +949,6 @@ def bundle(satex, work, listings_only=False):
     env = dict(os.environ, SATEX_CACHE=str(work / "cache-install"))
     bundled = lambda p: f"/texmf.bundle/{p.relative_to(dist).as_posix()}"
 
-    metrics = {p.stem: p for p in dist.glob("fonts/tfm/**/*.tfm")}
-
-    @functools.cache
-    def fonts_named(path):
-        """The metrics of every size a font table in `path` names (amsmath's `<8>cmex8`): one document reads a few of them."""
-        if path.suffix not in (".sty", ".cls", ".fd", ".def", ".ltx"):
-            return set()
-        tables = re.findall(r"\\DeclareFontShape(.*?)(?:\n\s*\n|\Z)", path.read_text("latin-1"), re.S)
-        return {metrics[n] for t in tables for n in re.findall(r"[A-Za-z][\w-]*", t) if n in metrics}
-
     def listed(job):
         flags, doc, cwd = job
         read = {(cwd / e).resolve() for e in files_read(satex, flags, doc, cwd, env) if (cwd / e).resolve().is_relative_to(dist)}
@@ -902,7 +956,7 @@ def bundle(satex, work, listings_only=False):
         by_name = (".sty", ".cls", ".tex", ".ltx", ".mkii", ".pat", ".pdf", ".png", ".jpg")
         option = lambda p: (p.relative_to(dist).parts[0] == "tex" and p.suffix not in by_name) or p.suffix in (".tfm", ".vf")
         images = {q for p in read if p.suffix == ".sty" for q in p.parent.iterdir() if q.suffix in (".pdf", ".png", ".jpg")}
-        return read | images | {m for p in read for m in fonts_named(p)} | {q for p in read if option(p) for q in p.parent.glob(f"*{p.suffix}")}
+        return read | images | {m for p in read for m in fonts_named(dist, p)} | {q for p in read if option(p) for q in p.parent.glob(f"*{p.suffix}")}
 
     absent = {}
     reads = {}
@@ -1164,7 +1218,7 @@ def exports_run(satex, work, held):
 def library(satex, work):
     """The library search's index (search.html): every name the installation's packages, classes and kernel define and the
     keys of a run loading TikZ, each with its manual's text (`satex query library`)."""
-    return memo(work, "library", [], lambda: library_run(satex, work), key=BINARY, stale=True)
+    return memo(work, "library", [inspect.getsource(library_run)], lambda: library_run(satex, work), key=BINARY, stale=True)
 
 
 def library_run(satex, work):
@@ -1172,6 +1226,8 @@ def library_run(satex, work):
     doc.parent.mkdir(parents=True, exist_ok=True)
     doc.write_text("\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\n\\end{document}\n")
     rows = json.loads(run(str(satex), "--format", "json", "query", "library", "-f", str(doc), cwd=doc.parent))
+    # the search shows no examples: a third of the download
+    rows = [{k: v for k, v in row.items() if k != "examples"} for row in rows]
     return json.dumps(rows, ensure_ascii=False, separators=(",", ":")).encode()
 
 
@@ -1666,7 +1722,7 @@ def tex_core(tar, added):
     return files, bytes(blob)
 
 
-def tex_mirror(out, tables, packages, core, pdftex_map, compiles):
+def tex_mirror(out, tables, packages, languages, core, pdftex_map, compiles):
     """The package mirror `play/texfiles/`: what Compile needs for the offered packages and examples beyond the core.
     Returns the virtual fonts TeX Live lacks."""
     have, size = {Path(p).name for p, _ in core}, 0
@@ -1678,7 +1734,7 @@ def tex_mirror(out, tables, packages, core, pdftex_map, compiles):
             have.add(name)
             size += len(data)
             (keep / name).write_bytes(data)
-    sets = [files for (kernel, _, _), files in zip(KERNELS, tables) if kernel == "pdftex"] + [files for kernel, _, files, _ in packages if kernel == "pdftex"]
+    sets = [files for (kernel, _, _), files in zip(KERNELS, tables) if kernel == "pdftex"] + [files for kernel, _, files, _ in packages if kernel == "pdftex"] + languages
     metrics = {Path(p).name for p, _ in core if p.endswith(".tfm")}
     for files in sets:
         for path, data in files.items():
@@ -1887,7 +1943,7 @@ def mermaid(out, work):
         return emit(out, "vendor/mermaid.min.js", t.extractfile("package/dist/mermaid.min.js").read())
 
 
-def browser_tex(satex, out, work, tables, packages, project):
+def browser_tex(satex, out, work, tables, packages, languages, project):
     """The manifest's `tex`, or None when a download fails: Compile on a static host then says it has none."""
     obtain = lambda name: pinned(work / "browser-tex", name, *TEX_FILES[name])
     try:
@@ -1904,7 +1960,7 @@ def browser_tex(satex, out, work, tables, packages, project):
     packed = gz(blob)
     texts = [(d.name, d.read_bytes()) for d in sources()] + [(c, (d.parent / c).read_bytes()) for d in sources() for c in projects()[d.name]]
     compiles = memo(work, "compile-reads", [texts, installation_stamp(), inspect.getsource(compile_reads)], lambda: compile_reads(work, project))
-    novf = tex_mirror(out, tables, packages, files, map_, compiles)
+    novf = tex_mirror(out, tables, packages, [found for found, _ in languages.values()], files, map_, compiles)
     with tarfile.open(fileobj=io.BytesIO(pdfjs)) as t:
         lib, worker, pdfjs_licence = (t.extractfile(f"package/{n}").read() for n in ("legacy/build/pdf.min.mjs", "legacy/build/pdf.worker.min.mjs", "LICENSE"))
     with tarfile.open(fileobj=io.BytesIO(tar)) as t:
@@ -2128,6 +2184,19 @@ def playground(satex, wasm, work, out):
                       "size": len(packed), "bundle": emit_local(out, f"play/pkg/{kernel}-{name}.bin.gz", packed),
                       "manual": name.removesuffix(".cls") in documented,
                       "files": [[path, len(data)] for path, data in files.items()]})
+    # languages come on demand (escape.ts `satexLanguageFiles`): a list of their own, so the first download stays as it is
+    held = {p for files in [*tables, *(f for k, n, f, _ in packages if (k, n) == ("pdftex", "babel"))] for p in files}
+    languages = memo(work, "languages", [STAMP, sorted(held), inspect.getsource(language_sets), inspect.getsource(fonts_named)],
+                     lambda: language_sets(satex, work, held), key=VIEW, stale=True)
+    spoken = []
+    for name, (files, needs) in languages.items():
+        packed = gz(b"".join(files.values()))
+        spoken.append({"id": f"lang/{name}", "label": "babel's shared files" if name == "more" else f"the language {name.removeprefix('locale-')}",
+                       "needs": [f"lang/{n}" for n in needs], "unlisted": True, "size": len(packed),
+                       "bundle": emit_local(out, f"play/lang/{name}.bin.gz", packed), "files": [[path, len(data)] for path, data in files.items()]})
+    sizes = [e["size"] for e in spoken]
+    print(f"playground: {len(sizes)} language sets, {sum(sizes) / 2**20:.1f} MiB gz in all, {max(sizes, default=0) // 1024} KiB the largest", file=sys.stderr)
+
     def facts():
         """What satex says about itself: its queries, which of them name their file, its rules, its completions."""
         listed = json.loads(run(str(satex), "query", "--list", "--format", "json"))
@@ -2160,8 +2229,8 @@ def playground(satex, wasm, work, out):
         "wasm": emit_local(out, "play/satex.wasm", wasm_bytes), "wasmSize": len(wasm_bytes),
         "kernels": kernels, "packages": extra, "seeds": seeds(satex, work, project, packages), "unavailable": UNAVAILABLE, "queries": queries, "queryAbout": query_about, "filtered": filtered, "rules": rules,
         "programs": {program: e["kernel"] for e in json.loads((ROOT / "doc/site/engines.json").read_text()) for program in e["programs"]},
-        "compat": compat, "firstRelease": FIRST_RELEASE,
-        "tex": browser_tex(satex, out, work, tables, packages, project), "tips": [t[0] for t in json.loads((SITE / "tips.json").read_text())],
+        "compat": compat, "firstRelease": FIRST_RELEASE, "languages": emit_local(out, "play/lang/index.json", json.dumps(spoken).encode()),
+        "tex": browser_tex(satex, out, work, tables, packages, languages, project), "tips": [t[0] for t in json.loads((SITE / "tips.json").read_text())],
         "completion": completion, "samples": [s for s in samples if s not in carried()], "sample": SAMPLE, "texts": sample_texts(project, samples), "root": "../",
         "commands": {name: command for name, command in commands().items() if command != "lint"}, "projects": {n: p for n, p in projects().items() if n not in carried()}, "plugins": plugins(), "typePlugins": tiles,
         "symbols": emit(out, "play/symbols.json", json.dumps({**table, "glyphs": emit(out, "play/glyphs.bin.gz", gz(table["glyphs"])),
@@ -3064,7 +3133,7 @@ def offline(out):
         manifest["js"], manifest["wasm"], manifest["schema"], manifest["symbols"], manifest["kernels"][0]["bundle"], *[v["bundle"] for n, v in manifest["visits"].items() if n == manifest["sample"]], *filter(None, [((manifest["tex"] or {}).get("shipped") or {}).get("at")]), symbols["glyphs"], *symbols["fonts"], "rules.json"})
     packages = sorted(manifest["packages"], key=lambda p: p["id"])
     kernels = manifest["kernels"]
-    more = [[e["bundle"], e["size"]] for e in [*(k["caches"] for k in kernels[:1] if "caches" in k), *kernels[1:], *(k["caches"] for k in kernels[1:] if "caches" in k), *packages, *(v for n, v in manifest["visits"].items() if n != manifest["sample"])]]
+    more = [[e["bundle"], e["size"]] for e in [*(k["caches"] for k in kernels[:1] if "caches" in k), *kernels[1:], *(k["caches"] for k in kernels[1:] if "caches" in k), *packages, *json.loads((out / manifest["languages"]).read_text()), *(v for n, v in manifest["visits"].items() if n != manifest["sample"])]]
     listing = {"core": core, "more": more}
     version = digest(json.dumps(listing).encode() + page.encode() + script("sw.js"))
     (out / "play/offline.json").write_text(json.dumps({"version": version, **listing}))

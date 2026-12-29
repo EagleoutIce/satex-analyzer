@@ -4923,6 +4923,7 @@
           "x-affects": [
             "output"
           ],
+          "x-example": "add `codeexample` for the manual of PGF",
           "x-plugin": "docs"
         },
         "example_lines": {
