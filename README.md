@@ -18,7 +18,7 @@ $ satex lint -f doc/src/readme/typo.tex
 correctness (1)
 
   ▲ C037 undefined-reference (1)
-    typo.tex:5:5  the run defines no label `sec:intor`
+    typo.tex:5:5  label `sec:intor` is never defined
       5 │ See \secref{intor}.
         │     ^^^^^^^
         = hint: add `\label{sec:intor}` where it belongs
@@ -35,7 +35,7 @@ style (1)
 complete: the run reached the end
 ```
 
-[ChkTeX](https://www.nongnu.org/chktex/) reads the source text and reports nothing for this file. The same run also explains a macro, cuts out the part of a document behind a name and feeds your editor.
+While [ChkTeX](https://www.nongnu.org/chktex/) checks the source text as well, it cannot find this mistake, because the name `sec:intor` appears nowhere in the file. SaTeX sees it because it expands `\secref`. With the same analysis, SaTeX explains what a macro does, cuts out the part of a document behind a name and answers your editor.
 
 <p align="center"><b><a href="https://eagleoutice.github.io/satex-analyzer/">Website</a> · <a href="https://eagleoutice.github.io/satex-analyzer/play/">Try it in the browser</a> · <a href="https://eagleoutice.github.io/satex-analyzer/changelog.html">Changelog</a></b></p>
 

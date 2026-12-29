@@ -1,4 +1,4 @@
-use crate::analysis::facts::{Code, Fault};
+use crate::analysis::facts::{APPROXIMATED, Code, Fault};
 use crate::util::ends::Ends as _;
 use std::path::{Path, PathBuf};
 
@@ -669,10 +669,7 @@ fn unguarded_recursion(report: &mut Report) {
         } else {
             (
                 Severity::Warning,
-                format!(
-                    "{name} names itself in its replacement text with no conditional to stop it. \
-                     Nothing expands it, so this is read off the text"
-                ),
+                format!("{name} names itself in its replacement text with no conditional to stop it (never expanded)"),
             )
         };
         // Report the loop where it runs, not where it is defined. A limit that cut this text is still certain, as no
@@ -812,15 +809,15 @@ fn undefined_control_sequences(report: &mut Report) {
             false => None,
         };
         let (severity, message) = if expansion.meaning == MeaningKind::UndefinedApproximated {
-            (Severity::Info, format!("`{name}` is undefined on a path the analysis approximated"))
+            (Severity::Info, format!("`{name}` may be undefined (approximated)"))
         } else if !certain {
-            (Severity::Warning, format!("`{name}` is undefined on a path satex could not decide"))
+            (Severity::Warning, format!("`{name}` may be undefined"))
         } else if let Some(inside) = &elsewhere {
-            (Severity::Error, format!("`{name}` is undefined here: the run defines it only {inside}"))
+            (Severity::Error, format!("`{name}` is undefined here: it is defined only {inside}"))
         } else if let Some((_, at)) = unread.as_ref().filter(|(asked, _)| *asked <= met) {
             (Severity::Warning, format!("`{name}` is undefined unless the file missing at {at} defines it"))
         } else {
-            (Severity::Error, format!("`{name}` is never defined in this run"))
+            (Severity::Error, format!("`{name}` is never defined"))
         };
         found.push((expansion, name, raw, elsewhere, severity, message));
     }
@@ -1358,7 +1355,7 @@ fn missing_end(report: &mut Report) {
                 crate::linter::Severity::Info,
                 span,
                 ending,
-                format!("{message} (the analysis approximated on the way: may not be TeX's)"),
+                format!("{message}{APPROXIMATED}"),
                 fix(Applicability::Unsafe),
             ),
         }
@@ -1421,10 +1418,10 @@ fn raised_errors(report: &mut Report) {
         if !o.certain {
             let mut before = analysis.facts.occurrences.iter().take(i);
             let (severity, why) = match before.find(|p| p.certain && crate::linter::shared::is_error(analysis, p)) {
-                Some(p) => (Severity::Info, format!("after the error at {}", report.place(p.span))),
-                None => (Severity::Warning, "TeX may raise it".to_string()),
+                Some(p) => (Severity::Info, format!(" (possibly, after the error at {})", report.place(p.span))),
+                None => (Severity::Warning, Unsure::Undecided.note()),
             };
-            report.add_as(severity, span, "", format!("{message} (on a path the run could not decide: {why})"), None);
+            report.add_as(severity, span, "", format!("{message}{why}"), None);
             continue;
         }
         match (crate::linter::shared::doubt(analysis, i), library) {
@@ -1565,7 +1562,7 @@ fn caused_library_errors(report: &mut Report) {
         let mut message = format!("error in {at}: {}, caused here{times}", d.message);
         let exact = exact(d);
         match before {
-            _ if !exact => message.push_str(" (the analysis approximated on the way: may not be TeX's)"),
+            _ if !exact => message.push_str(APPROXIMATED),
             Some(first) => message
                 .push_str(&format!(" (may follow from the analysis gap at {}: check that first)", report.place(first))),
             None => {}
@@ -2021,12 +2018,12 @@ fn undefined_reference(report: &mut Report) {
     for (span, via, keys_here) in sites {
         let [key] = keys_here.as_slice() else {
             let named: Vec<String> = keys_here.iter().map(|k| format!("`{k}`")).collect();
-            let message = format!("the run defines no labels {}{}", named.join(" and "), via.unwrap_or_default());
+            let message = format!("labels {} are never defined{}", named.join(" and "), via.unwrap_or_default());
             let hint = Some("add a `\\label` for each where it belongs".to_string());
             report.add(span, &keys_here[0], message, hint);
             continue;
         };
-        let message = format!("the run defines no label `{key}`{}{}", blank_in(key), via.unwrap_or_default());
+        let message = format!("label `{key}` is never defined{}{}", blank_in(key), via.unwrap_or_default());
         let fix = respell_fix(report, span, key, &keys);
         match fix {
             Some(fix) => report.add_fix(span, key, message, fix),
@@ -2151,7 +2148,7 @@ fn catcode_escapes_group(report: &mut Report) {
             "restored",
             at,
             &character.to_string(),
-            format!("{} still has category code {code} at the end of the run", character_name(character)),
+            format!("{} still has category code {code} at the end of the document", character_name(character)),
             Some("restore it, or make the change inside {…}".to_string()),
         );
     }
@@ -2201,7 +2198,7 @@ fn expl_syntax_left_on(report: &mut Report) {
         "switched off",
         at,
         "\\ExplSyntaxOn",
-        format!("{via}expl3 syntax is still in force at the end of the run"),
+        format!("{via}expl3 syntax is still in force at the end of the document"),
         Some("add `\\ExplSyntaxOff`".into()),
     );
 }
@@ -2317,7 +2314,7 @@ fn shell_escape(report: &mut Report) {
                 Some(true) => (Severity::Info, runs, None),
                 None => (
                     Severity::Warning,
-                    format!("{runs}, and satex found no kpathsea program to read shell_escape_commands from"),
+                    format!("{runs}, and no kpathsea program was found to read shell_escape_commands from"),
                     None,
                 ),
             },
@@ -2433,7 +2430,7 @@ fn environment_mismatch(report: &mut Report) {
             continue;
         }
         if !certain {
-            let message = format!("{message} (on some of the paths the analysis followed)");
+            let message = format!("{message}{}", Unsure::Undecided.note());
             report.add_as(Severity::Info, span, &found, message, None);
             continue;
         }

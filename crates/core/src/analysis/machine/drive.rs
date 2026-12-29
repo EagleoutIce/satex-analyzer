@@ -1,7 +1,7 @@
 //! The main loop: lines, calls, progress and errors.
 
 use super::*;
-use crate::analysis::facts::Code;
+use crate::analysis::facts::{APPROXIMATED, Code};
 
 const PROGRESS_EVERY: u64 = 2048;
 
@@ -864,7 +864,7 @@ impl<'a> Machine<'a> {
             self.dropping = Some(match certain {
                 true => text.to_string(),
                 false => {
-                    format!("{} (the analysis approximated on the way: may not be TeX's)", shown_unknowns(text))
+                    format!("{}{APPROXIMATED}", shown_unknowns(text))
                 }
             });
         }
@@ -995,7 +995,11 @@ impl<'a> Machine<'a> {
         self.tex_errors += 1;
         if self.tex_errors == MAX_ERRORS {
             let certain = self.surely_run() && !self.out.facts.diagnostics.iter().any(|d| d.rest().is_some());
-            let then = if certain { ", and so does satex" } else { ". The run gives up the expansion and reads on" };
+            let then = if certain {
+                ", and the analysis stops here"
+            } else {
+                ". The expansion is dropped and reading goes on"
+            };
             self.hundredth_error(at, then);
             self.halted |= certain;
             self.tex_errors = 0;
@@ -1083,7 +1087,7 @@ impl<'a> Machine<'a> {
         let free = open < most;
         if !free && self.surely_run() {
             let msg =
-                format!("TeX capacity exceeded, sorry [text input levels={most}]: TeX stops here, and so does satex");
+                format!("TeX capacity exceeded, sorry [text input levels={most}]: TeX and the analysis stop here");
             self.diagnose(Code::CapacityExceeded, span, msg);
             self.halted = true;
         } else if !free {

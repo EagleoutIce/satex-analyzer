@@ -221,8 +221,7 @@ fn stray_italic_correction(report: &mut Report) {
             findings.push(Stray {
                 span,
                 name: "repeated",
-                message: "nothing was set since the \\/ before, so this one finds a kern at the end of the list \
-                          and adds zero (tex.web § 1113)"
+                message: "nothing was set since the \\/ before, so this one adds a kern of zero (tex.web § 1113)"
                     .into(),
                 applicability: match prev_char(&spots, span) {
                     Some((_, at)) if !keeps_space(view, at) => Applicability::Safe,
@@ -236,7 +235,7 @@ fn stray_italic_correction(report: &mut Report) {
             findings.push(Stray {
                 span,
                 name: "punctuation",
-                message: format!("the next character the run set is `{c}`, which the correction pushes away"),
+                message: format!("the correction pushes the next `{c}` away"),
                 applicability: Applicability::Unsafe,
             });
         }

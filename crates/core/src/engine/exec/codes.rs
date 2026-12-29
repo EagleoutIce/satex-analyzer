@@ -72,7 +72,7 @@ impl Machine<'_> {
             return self.diagnose(
                 Code::UnknownCharCode,
                 span,
-                format!("\\{} of a character satex could not pin down: {what}", table.as_str()),
+                format!("\\{} of an unknown character: {what}", table.as_str()),
             );
         };
         if let [character] = chars[..] {
@@ -225,8 +225,7 @@ impl Machine<'_> {
             return self.diagnose(
                 Code::RegionCatcodes,
                 span,
-                "a \\catcode in a skipped expansion lost its operands to the cut. Categories are assumed unchanged"
-                    .into(),
+                "a \\catcode in a skipped expansion lost its operands: categories are assumed unchanged".into(),
             );
         }
         if chars.as_ref().is_some_and(Vec::is_empty) {
@@ -258,9 +257,11 @@ impl Machine<'_> {
                     None => self.set_catcodes_reach(part, cats, span),
                 }
             }
-            return self.diagnose(Code::UnknownCatcode,
+            return self.diagnose(
+                Code::UnknownCatcode,
                 span,
-                "\\catcode of a character or with a value satex could not pin down. Each category it may name is its old one or the one assigned".into(),
+                "\\catcode of an unknown character or value: each category it may name stays or takes the new one"
+                    .into(),
             );
         };
         self.set_catcode(ch, catcode, global);

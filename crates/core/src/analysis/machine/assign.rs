@@ -168,7 +168,7 @@ impl<'a> Machine<'a> {
     fn structural_kept(&mut self, span: Span) {
         self.diagnose(Code::UnknownCharCatcode,
             span,
-            "\\catcode of a character satex could not pin down: structural characters are assumed to keep their categories (`analysis.assume_unknown_char_catcode`)".into(),
+            "\\catcode of an unknown character: structural characters are assumed to keep their categories (`analysis.assume_unknown_char_catcode`)".into(),
         );
     }
 

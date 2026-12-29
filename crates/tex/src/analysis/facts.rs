@@ -617,6 +617,9 @@ impl Text {
 
 pub use crate::code::{Code, Fault, Meaning, Needs, Reach, Repeat, Severity, Trust};
 
+/// Ends a message the analysis reached by approximating.
+pub const APPROXIMATED: &str = " (approximated: may be spurious)";
+
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 pub enum Rest {
     Assumed,

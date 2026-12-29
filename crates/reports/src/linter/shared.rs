@@ -260,9 +260,9 @@ impl Unsure {
 
     pub fn note(&self) -> String {
         match self {
-            Unsure::Undecided => " (on a path the run could not decide: TeX may raise it)".into(),
-            Unsure::If(fact) => format!(" (only if {fact}, which the run could not decide)"),
-            Unsure::After(Rest::Assumed, cause) => format!(" (holds if {cause} holds)"),
+            Unsure::Undecided => " (possibly)".into(),
+            Unsure::If(fact) => format!(" (only if {fact})"),
+            Unsure::After(Rest::Assumed, cause) => format!(" (if {cause} holds)"),
             Unsure::After(Rest::Gap, cause) => format!(" (may follow from {cause}: check that first)"),
         }
     }

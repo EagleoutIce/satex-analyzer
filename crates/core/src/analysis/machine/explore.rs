@@ -771,7 +771,7 @@ impl Machine<'_> {
                                     Severity::Assumption,
                                     Code::UnjoinedLookahead,
                                     span,
-                                    "paths a look ahead parted into end apart past the choices one command may make. They are joined, as deep in conditionals and groups as the deepest".into(),
+                                    "too many undecided choices in one command: the paths of a look ahead end apart and are joined, as deep in conditionals and groups as the deepest".into(),
                                 );
                                 joined
                             }
@@ -779,7 +779,7 @@ impl Machine<'_> {
                                 if arm.is_none() || stale {
                                     self.diagnose(Code::UnjoinedLookahead,
                                         span,
-                                        "paths a look ahead parted into end apart in different files past the choices one command may make. The first is followed".into(),
+                                        "too many undecided choices in one command: the paths of a look ahead end in different files, and only the first is followed".into(),
                                     );
                                 }
                                 let k = arm.unwrap_or(0).min(configs.len() - 1);

@@ -604,7 +604,7 @@ fn dependency_file(report: &Report, file: &std::path::Path) -> (String, &'static
     let path = file.to_str().unwrap_or_default();
     match report.edits().sources.editable(report.analysis, path) {
         true => (file.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string(), ""),
-        false => (path.to_string(), " yourself: it is not in the document's folder, so satex leaves it alone"),
+        false => (path.to_string(), " yourself: it is outside the document's folder"),
     }
 }
 
@@ -640,7 +640,7 @@ fn unused_dependency(report: &mut Report) {
         report.add_fix(
             at,
             &declared.package,
-            format!("{name}:{} lists {}, but nothing the run reads comes from it", declared.line, declared.package),
+            format!("{name}:{} lists {}, but nothing is read from it", declared.line, declared.package),
             Fix::new(
                 format!("delete `{}` from {name} if nothing else needs it{left}", declared.package),
                 Applicability::Unsafe,

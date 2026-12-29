@@ -152,10 +152,7 @@ fn an_undefined_name_past_an_approximation_is_a_possible_error() {
     found.sort();
     assert_eq!(
         found,
-        [
-            "error `\\undefinedbaz` is never defined in this run",
-            "info `\\undefinedfoo` is undefined on a path the analysis approximated"
-        ]
+        ["error `\\undefinedbaz` is never defined", "info `\\undefinedfoo` may be undefined (approximated)"]
     );
 }
 
@@ -180,10 +177,10 @@ fn a_misspelled_command_suggests_the_nearest_name() {
     assert_eq!(
         found,
         [
-            "`\\Textbf` is never defined in this run did you mean `\\textbf`?",
-            "`\\mymacor` is never defined in this run did you mean `\\mymacro`?",
-            "`\\qwertzuiop` is never defined in this run define `\\qwertzuiop` or load the package that provides it",
-            "`\\sectoin` is never defined in this run did you mean `\\section`?",
+            "`\\Textbf` is never defined did you mean `\\textbf`?",
+            "`\\mymacor` is never defined did you mean `\\mymacro`?",
+            "`\\qwertzuiop` is never defined define `\\qwertzuiop` or load the package that provides it",
+            "`\\sectoin` is never defined did you mean `\\section`?",
         ]
     );
 }
@@ -273,7 +270,7 @@ fn a_name_read_under_assumed_category_codes_is_no_certain_error() {
             .filter(|f| f.contains("{y"))
             .collect::<Vec<_>>()
     };
-    assert_eq!(severity("", 0), ["error `\\x{y` is never defined in this run"]);
+    assert_eq!(severity("", 0), ["error `\\x{y` is never defined"]);
     // The budget is exactly what the run without the loop takes, so only the loop's line is cut.
     let plain = {
         let source = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
@@ -284,7 +281,7 @@ fn a_name_read_under_assumed_category_codes_is_no_certain_error() {
     let assumed = severity("\\begingroup\\catcode`\\{=11 \\spin\\endgroup", plain);
     assert_eq!(assumed.len(), 1, "{assumed:?}");
     assert!(
-        assumed[0].starts_with("info `\\x{y` is never defined in this run (may follow from the analysis gap at"),
+        assumed[0].starts_with("info `\\x{y` is never defined (may follow from the analysis gap at"),
         "{assumed:?}"
     );
 }
@@ -5703,7 +5700,7 @@ fn a_picture_command_outside_its_picture_says_where_it_is_defined() {
         .filter(|f| f.get("code").and_then(|c| c.as_str()) == Some("undefined-control-sequence"))
         .map(|f| f["message"].as_str().unwrap_or_default().to_string())
         .collect();
-    assert_eq!(found, ["`\\draw` is undefined here: the run defines it only inside `tikzpicture` (line 4)"]);
+    assert_eq!(found, ["`\\draw` is undefined here: it is defined only inside `tikzpicture` (line 4)"]);
 }
 
 #[test]

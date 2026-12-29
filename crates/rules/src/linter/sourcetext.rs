@@ -555,8 +555,8 @@ fn unescaped_percent(report: &mut Report) {
             span,
             "%",
             match closes_more(&lost) {
-                true => format!("`%` starts a comment, so the run drops `{lost}` and a closing `}}` with it"),
-                false => format!("`%` starts a comment, so the run drops `{lost}`"),
+                true => format!("`%` starts a comment, so `{lost}` and a closing `}}` are dropped"),
+                false => format!("`%` starts a comment, so `{lost}` is dropped"),
             },
             Fix::new("write `\\%`", Applicability::Unsafe, edits),
         );
@@ -673,7 +673,7 @@ fn ignored_verbatim_tail(report: &mut Report) {
         report.add_fix(
             span,
             &name,
-            format!("`{tail}` stands after `\\end{{{name}}}` and the run set none of it"),
+            format!("`{tail}` stands after `\\end{{{name}}}` and none of it is typeset"),
             Fix::new("move the text to the next line", Applicability::Unsafe, edits),
         );
     }

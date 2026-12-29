@@ -174,7 +174,7 @@ pub fn no_steps(analysis: &crate::analysis::machine::Analysis, cfg: &Config, sou
             None => f == analysis.main_file,
         });
         let Some(id) = id else {
-            return format!("the run read no file `{}`", cfg.trace_file.as_deref().unwrap_or_default());
+            return format!("no file `{}` was read", cfg.trace_file.as_deref().unwrap_or_default());
         };
         let name = analysis.short_name(id);
         let text = match id == analysis.main_file {

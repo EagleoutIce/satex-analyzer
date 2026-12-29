@@ -12,7 +12,7 @@ For a document whose line 3 is `See \ref{fig:a} and  the end .`, with no such la
 
 ```text
   ▲ C037 undefined-reference (1)
-    main.tex:3:5  the run defines no label `fig:a`
+    main.tex:3:5  label `fig:a` is never defined
       3 │ See \ref{fig:a} and  the end .
         │     ^^^^
         = hint: add `\label{fig:a}` where it belongs
@@ -59,7 +59,7 @@ A comment affects only its own file, and only comments in your files count. `--f
 
 `satex lint --rules` lists all rules. In [`satex.yaml`](configuration.md), `lint_off: [NAME, …]` turns rules off and `lints.⟨name⟩` tunes one.
 
-Two rules are off by default, as there is mostly nothing to fix: `analysis-imprecision` (where SaTeX approximated) and `assertion-proved`. Packages, classes and plain TeX files have further rules off ([profiles](configuration.md#profiles)).
+Three rules are off by default: `analysis-imprecision` (where SaTeX approximated), `assertion-proved` and `template-setting`, which names each place where your document changes a length of the class or a package. Packages, classes and plain TeX files have further rules off ([profiles](configuration.md#profiles)).
 
 `satex lint --style` lists the style rules your files break at least `lints.style-prompt.min_findings` times. You may be doing that on purpose and want the rule off. An editor asks you about them ([style prompt](lsp.md)).
 
@@ -315,6 +315,7 @@ Each rule links to its explanation. The columns show the engines a rule is limit
 | S075 | [`tagging-testphase`](#tagging-testphase) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | deprecated testphase of tagging | 0.2.8 | — |
 | C060 | [`tagging-unsupported-engine`](#tagging-unsupported-engine) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | <span class="eng" title="only under xetex, tex">xetex, tex</span> | — | engine does not support tagging | 0.2.5 | — |
 | C059 | [`tagging-without-language`](#tagging-without-language) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> | tagging without a language | 0.2.5 | — |
+| S082 | [`template-setting`](#template-setting) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | — | setting of the template changed by hand | 0.2.11 | — |
 | C079 | [`texlive-compat`](#texlive-compat) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | not in every TeX Live release supported | 0.2.11 | — |
 | C081 | [`texlive-name-clash`](#texlive-name-clash) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | a name other TeX Live packages define too | 0.2.11 | — |
 | C093 | [`text-after-end`](#text-after-end) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | text after the document's end | 0.2.11 | — |
@@ -364,7 +365,7 @@ Each rule links to its explanation. The columns show the engines a rule is limit
 ## Explanations
 
 <div class="fold" id="category-style">
-<h3 class="fold-head"><b>style</b> (81 rules)</h3>
+<h3 class="fold-head"><b>style</b> (82 rules)</h3>
 
 ### abbreviation-space
 
@@ -1235,6 +1236,20 @@ satex asks the run which values loaded something, so an older LaTeX, where the p
 The fix writes `tagging=on`, with the same effect. It is left out where the call sets `tagging` itself.
 
 See [latex-lab § documentmetadata-support](https://ctan.org/pkg/latex-lab).
+
+### template-setting
+
+<p class="badges"><code class="num" title="rule number">S082</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-style">style</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**setting of the template changed by hand**
+
+A class and its packages choose the lengths of a document: the space between the items of a list (`\itemsep`), between paragraphs (`\parskip`), around floats (`\textfloatsep`), the text block, the stretch of the lines. A journal or an examiner that gives a template mostly forbids to change them, and a change in the middle of the text is easy to forget.
+
+The rule names each place of the document's own files that assigns a length of TeX, the class or a package, or that redefines one of their macros holding a number, such as `\baselinestretch`. A length or macro the document makes itself is not one, nor is what the project's own class or package sets: that is the template. What a package sets for a key, as `\geometry{margin=1cm}`, is not reported.
+
+The rule is off by default: take it out of `lint_off` in `satex.yaml` (`lint_off: []` turns every rule on).
+
+Fix by deleting the change, or by making it once in the preamble or the class.
 
 ### uncited-bibliography-entry
 

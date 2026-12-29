@@ -1317,7 +1317,7 @@ impl Machine<'_> {
                     }
                     return self.diagnose(Code::UnknownParshape,
                         span,
-                        "\\parshape was given a number satex could not pin down: its lines are unknown, and the dimensions written after it were read as them".into(),
+                        "\\parshape got an unknown number: its lines are unknown, and the dimensions written after it were read as them".into(),
                     );
                 };
                 if !self.shape_fits(lines) {
@@ -1441,7 +1441,7 @@ impl Machine<'_> {
                     return self.diagnose(
                         Code::UnknownPenalties,
                         span,
-                        format!("\\{name} was given a number satex could not pin down, so its penalties were not read"),
+                        format!("\\{name} got an unknown number: its penalties were not read"),
                     );
                 };
                 if !self.shape_fits(count) {

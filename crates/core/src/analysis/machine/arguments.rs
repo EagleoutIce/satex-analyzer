@@ -253,7 +253,7 @@ impl<'a> Machine<'a> {
             let span = self.position_span();
             self.diagnose(Code::ArgumentNestingWidened,
                 span,
-                format!("argument reads nested deeper than limits.nesting ({}): the argument is unknown text, and what it would take stays to be read", self.cfg.limits.nesting),
+                format!("argument reads nested deeper than limits.nesting ({}): the argument is unknown text and its input is left unread", self.cfg.limits.nesting),
             );
             self.approximated = true;
             return vec![self.unknown_text(Unk::Any, span)];
@@ -353,7 +353,7 @@ impl<'a> Machine<'a> {
                 self.read_whole.insert(sym);
                 self.diagnose(Code::DigitsReadAsOneToken,
                     t.span,
-                    "a number of unknown digits was read as one argument where TeX reads its first digit, since no more paths may part. The macro is assumed to put it back together whole".into(),
+                    "path limit reached: a number of unknown digits is read as one argument, not just its first digit, and the macro is assumed to put it back whole".into(),
                 );
                 vec![t]
             }
@@ -402,7 +402,7 @@ impl<'a> Machine<'a> {
                 }
                 self.diagnose(Code::RestOrNextArgument,
                     t.span,
-                    "unknown text that may be empty was read as an argument where no more paths may part: the argument is its first token or the argument after it, which stays to be read".into(),
+                    "path limit reached: unknown text that may be empty is read as an argument. The argument is its first token or the next argument, which is left unread".into(),
                 );
                 match next {
                     Some((read, _)) => vec![self.unknown_text(Unk::Of(&[&[first], &read]), t.span)],
@@ -423,7 +423,7 @@ impl<'a> Machine<'a> {
                 false => {
                     self.diagnose(Code::OneOfReadAsOneToken,
                         t.span,
-                        "text that is one of several was read as one argument. Where its texts have more tokens than one, the rest is assumed not to matter".into(),
+                        "one of several texts was read as one argument: any tokens past the first are assumed not to matter".into(),
                     );
                     vec![t]
                 }
@@ -478,9 +478,10 @@ impl<'a> Machine<'a> {
     }
 
     pub(super) fn longest_digits(&mut self, t: Token) {
-        self.diagnose(Code::DigitsReadLongest,
+        self.diagnose(
+            Code::DigitsReadLongest,
             t.span,
-            "no more paths may part over unknown digits read one by one: they are taken to have the most digits they may".into(),
+            "path limit reached: unknown digits read one by one are taken to be as many as possible".into(),
         );
     }
 
@@ -662,7 +663,8 @@ impl<'a> Machine<'a> {
             && self.scan_stop.is_none()
             && let Some(scan) = self.scans.iter().rposition(|a| a.text)
         {
-            let message = "an argument may end inside unknown text, but no more paths may part: the expansion it is in is taken as unknown text";
+            let message =
+                "path limit reached: an argument may end inside unknown text, so its whole expansion is unknown text";
             self.diagnose(Code::UnforkedArgumentEnd, span, message.into());
             self.scan_stop = Some(scan);
         }
@@ -689,7 +691,7 @@ impl<'a> Machine<'a> {
         }
         self.end_refused(
             span,
-            "an argument may end inside unknown text, but no more paths may part: it is read to its real end, as unknown text, and what the other end runs may have run",
+            "path limit reached: an argument that may end inside unknown text is read to its real end as unknown text. What follows the other end may have run",
         );
         out
     }

@@ -568,7 +568,7 @@ impl<'a> Machine<'a> {
         let (span, limit) = (self.position_span(), self.limits.scan_forks);
         self.diagnose(Code::UndecidedNumber,
             span,
-            format!("a number was scanned through more than {limit} undecided choices (limits.scan_forks): the expansion around it leaves unknown text, and what it assigned is unknown"),
+            format!("a number took more than {limit} undecided choices (limits.scan_forks): the text and assignments of the expansion around it are unknown"),
         );
         match text {
             Some(t) => self.scan_stop = Some(t),

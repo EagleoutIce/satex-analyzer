@@ -2972,7 +2972,7 @@ fn worded(message: &str) -> String {
     message.chars().filter(|c| !c.is_ascii_digit()).collect()
 }
 
-const EARLIER: &str = " (said by the analysis of an earlier text)";
+const EARLIER: &str = " (from an earlier version of the text)";
 
 fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path) -> (Record, Option<usize>) {
     let path = logged.path.clone().filter(|p| p.is_file()).unwrap_or_else(|| main.to_path_buf());

@@ -1096,7 +1096,7 @@ impl<'a> Machine<'a> {
             let turned = (cycled > 0 || vagued > 0) && self.turn_page_arms(last.rest.stepped);
             let carried = self.loop_cut.take_if(|(s, _)| !turned && *s == sym).map(|(_, cycle)| cycle);
             if carried == Some(false) {
-                let reason = "it carries a loop over unknown text that meets a state it was in before".into();
+                let reason = "its loop over unknown text repeats a state".into();
                 return self.cut_call(sym, span, "widen_after", false, reason);
             }
             // tex.web § 366: a state seen before repeats forever.
@@ -1137,7 +1137,7 @@ impl<'a> Machine<'a> {
                 match self.loop_carrier(since) {
                     Some(carrier) if carrier != sym && vagued == after => self.loop_cut = Some((carrier, false)),
                     _ => {
-                        let reason = "re-entered in the state it was in but for which unknown text it walks".into();
+                        let reason = "it repeats its state over different unknown text".into();
                         return self.cut_call(sym, span, "widen_after", false, reason);
                     }
                 }
@@ -1186,12 +1186,12 @@ impl<'a> Machine<'a> {
                     let certain = self.surely_run();
                     // TeX stops at its hundredth error (tex.web § 82) long before its stacks fill.
                     if erring >= stacked && certain {
-                        self.hundredth_error(self.raised_at(span), ", and so does satex");
+                        self.hundredth_error(self.raised_at(span), ", and the analysis stops here");
                     } else {
                         if erring >= stacked {
                             self.possible_tex_error(HUNDREDTH, span);
                         }
-                        let ends = if certain { ": TeX stops here, and so does satex" } else { "" };
+                        let ends = if certain { ": TeX and the analysis stop here" } else { "" };
                         let msg = format!("TeX capacity exceeded, sorry (\\{} never returns){ends}", self.name(sym));
                         self.diagnose(Code::CapacityExceeded, span, msg);
                     }

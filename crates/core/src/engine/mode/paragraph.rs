@@ -59,11 +59,9 @@ impl Machine<'_> {
                 self.push_inserted(sym, tokens, span);
             }
             Some(_) => {}
-            None => self.diagnose(
-                Code::UnknownTokenList,
-                span,
-                format!("\\{name} is unknown here, and what it holds was not run"),
-            ),
+            None => {
+                self.diagnose(Code::UnknownTokenList, span, format!("\\{name} is unknown here: its code was not run"))
+            }
         }
     }
 
@@ -750,7 +748,7 @@ impl Machine<'_> {
             let (severity, message) = match self.assumes("assume_compiles", |a| a.assume_compiles) {
                 true => (
                     Severity::Assumption,
-                    "\\par was put before this command and the paragraph did not end. As in a run that compiles, it is assumed to have ended",
+                    "\\par before this command did not end the paragraph: assumed ended, as the document compiles",
                 ),
                 false => (
                     Severity::Warning,
@@ -1181,7 +1179,7 @@ impl Machine<'_> {
     }
 
     pub(super) fn breaks_cut(&mut self, span: Span) {
-        let message = "more ways to break pages here than satex follows: page numbers from here on may differ";
+        let message = "too many possible page breaks here: page numbers from here on may differ";
         self.diagnose(Code::PageBreaksCut, span, message.into());
     }
 

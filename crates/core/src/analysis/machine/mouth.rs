@@ -1232,7 +1232,7 @@ impl<'a> Machine<'a> {
         }
         let msg = format!("TeX capacity exceeded, sorry [grouping levels={most}]");
         if self.surely_run() && !self.env.many_groups() {
-            let msg = format!("{msg}: TeX stops here, and so does satex");
+            let msg = format!("{msg}: TeX and the analysis stop here");
             self.diagnose(Code::CapacityExceeded, span, msg);
             self.halted = true;
         } else {
@@ -1262,8 +1262,7 @@ impl<'a> Machine<'a> {
             self.diagnose(
                 Code::UnbalancedPath,
                 token.span,
-                "a closer met any number of open groups and no more paths could part. One of them is assumed to close"
-                    .into(),
+                "path limit reached: this group end is assumed to close one of the open groups".into(),
             );
         }
         let typed = crate::engine::env::typed!(self, syms);

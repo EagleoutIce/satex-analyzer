@@ -261,7 +261,7 @@ SaTeX typesets `Hello {Bob|Alice}! full`. It keeps both texts, so it knows that 
 
 Is the document tagged, and what are its language and PDF version? SaTeX asks TeX at `\begin{document}` and keeps one of: empty (no code set it), one text, one of several texts (one may be empty), or unknown. A join is the union, and more than `limits.value_set` values become unknown, so no widening is needed.
 
-A rule asking about such a property gets yes, no or not decided. It reports a fault as certain for yes, adds "which the run could not decide" for not decided, and stays silent only for no. So a document tagged on one path still gets the tagging findings.
+A rule asking about such a property gets yes, no or not decided. It reports a fault as certain for yes, adds "only if …" for not decided, and stays silent only for no. So a document tagged on one path still gets the tagging findings.
 
 A rule that reads a package warning must not be fooled by your own `\typeout` of the same words. Every token knows its file, so SaTeX counts a message as a package's only if the phrase comes from package code.
 
@@ -477,8 +477,8 @@ An **error** means that every run of your document has it. A warning or info mea
 | What SaTeX knows at the place | Finding | Note |
 |---|---|---|
 | all certain | error | none |
-| an undecided path | warning | "on a path the run could not decide: TeX may raise it" |
-| after an assumption | warning | "holds if the assumption at … holds" |
+| an undecided path | warning | "(possibly)" |
+| after an assumption | warning | "(if the assumption at … holds)" |
 | after something SaTeX could not follow | info | "may follow from the analysis gap at …: check that first" |
 
 Such uncertainty lasts for the rest of the run, because unknown text that SaTeX treated as doing nothing may have defined a name or ended the job. A missing `\end{document}` after such an event is reported as `analysis-ended-early`, not as `missing-end`. Settings about the surroundings in `satex.yaml`, such as the clock or stubs, and that package code compiles, are taken as given.

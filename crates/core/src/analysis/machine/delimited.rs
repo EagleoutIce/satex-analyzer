@@ -933,7 +933,7 @@ impl<'a> Machine<'a> {
                         } else {
                             self.end_refused(
                                 d.span,
-                                "a `-` required where no more paths may part: the number is taken to be negative",
+                                "path limit reached: a `-` is required here, so the number is taken to be negative",
                             );
                             let rest = self.digits_in(crate::engine::scan::magnitude(num), d.span);
                             self.unread_all(&rest);
@@ -970,7 +970,7 @@ impl<'a> Machine<'a> {
                             None => {
                                 self.end_refused(
                                     t.span,
-                                    "required text may begin inside unknown text or after it, but no more paths may part: it is taken to begin inside, and what follows is read as unknown text",
+                                    "path limit reached: required text that may begin inside unknown text or after it is taken to begin inside, and what follows is read as unknown text",
                                 );
                                 fuzzy.get_or_insert(t.span);
                             }

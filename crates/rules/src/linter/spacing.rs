@@ -446,7 +446,7 @@ fn command_terminated_space(report: &mut Report) {
     for (at, path, name, set, next, active) in findings {
         if active {
             let message = format!(
-                "space eaten after the active character `{name}`: what it runs read the next word's first token as its argument, and the run set `{set}`"
+                "space eaten after the active character `{name}`: the next word's first token became its argument, which sets `{set}`"
             );
             report.add(
                 at,
@@ -460,7 +460,7 @@ fn command_terminated_space(report: &mut Report) {
         report.add_fix(
             at,
             "swallowed",
-            format!("space eaten after {name}: the run set `{set}`. If `{set}` is meant, write `{name}{{}}{next}`"),
+            format!("space eaten after {name}: this sets `{set}`. If `{set}` is meant, write `{name}{{}}{next}`"),
             Fix::new(format!("write `{name}{{}}` so the space survives"), Applicability::Unsafe, Some(edits)),
         );
     }
@@ -898,7 +898,7 @@ fn double_space(report: &mut Report) {
         pairs.push(i);
     }
     for i in pairs {
-        let message = "the run appended two interword spaces in a row, so both reached the page".to_string();
+        let message = "two interword spaces in a row both reach the page".to_string();
         report.rewrite(Rewrite::new(i..i + 1, "twice", message, "").fix("delete one of the spaces").at(Severity::Info));
     }
 }
@@ -1002,7 +1002,7 @@ fn comment_eats_space(report: &mut Report) {
         report.add_fix(
             at,
             "comment",
-            format!("the comment takes the line end with it: the run set `{set}` without a space"),
+            format!("the comment takes the line end with it: `{set}` is set without a space"),
             Fix::new("put a space before the `%`", Applicability::Unsafe, Some(write_over(&path, at, 0, " "))),
         );
     }

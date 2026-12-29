@@ -10,7 +10,7 @@ For a document whose line 3 is `See \ref{fig:a} and  the end .`, with no such la
 
 ```text
   ▲ C037 undefined-reference (1)
-    main.tex:3:5  the run defines no label `fig:a`
+    main.tex:3:5  label `fig:a` is never defined
       3 │ See \ref{fig:a} and  the end .
         │     ^^^^
         = hint: add `\label{fig:a}` where it belongs
@@ -57,7 +57,7 @@ A comment affects only its own file, and only comments in your files count. `--f
 
 `satex lint --rules` lists all rules. In [`satex.yaml`](configuration.md), `lint_off: [NAME, …]` turns rules off and `lints.⟨name⟩` tunes one.
 
-Two rules are off by default, as there is mostly nothing to fix: `analysis-imprecision` (where SaTeX approximated) and `assertion-proved`. Packages, classes and plain TeX files have further rules off ([profiles](configuration.md#profiles)).
+Three rules are off by default: `analysis-imprecision` (where SaTeX approximated), `assertion-proved` and `template-setting`, which names each place where your document changes a length of the class or a package. Packages, classes and plain TeX files have further rules off ([profiles](configuration.md#profiles)).
 
 `satex lint --style` lists the style rules your files break at least `lints.style-prompt.min_findings` times. You may be doing that on purpose and want the rule off. An editor asks you about them ([style prompt](lsp.md)).
 

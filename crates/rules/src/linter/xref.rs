@@ -9,7 +9,7 @@ use crate::engine::tex::Span;
 use crate::fixed::{HashMap, HashSet};
 use crate::linter::fix::{Applicability, Edit, Fix, Pos, insert};
 use crate::linter::numbering::names_counter;
-use crate::linter::shared::{loaded, macro_text};
+use crate::linter::shared::{Unsure, loaded, macro_text};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 pub(crate) use crate::queries::xref::label_text;
 use regex::Regex;
@@ -565,7 +565,7 @@ fn undefined_cref_format(report: &mut Report) {
     }
     for (kind, span, sure) in types {
         let severity = if sure { Severity::Warning } else { Severity::Hint };
-        let maybe = if sure { "" } else { " on some paths of the analysis" };
+        let maybe = if sure { String::new() } else { Unsure::Undecided.note() };
         let plain = !kind.is_empty() && kind.chars().all(|c| c.is_alphanumeric() || "@*-_:.".contains(c));
         if !plain {
             let message = format!("cleveref has no format for this reference's label type{maybe}, so it prints `??`");

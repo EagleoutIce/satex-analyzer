@@ -251,7 +251,7 @@ fn undefined_citation(report: &mut Report) {
         return;
     }
     let unread = bib.unread().next().map(|l| match l.name.contains(crate::engine::tex::written_join) {
-        true => " (the run does not know the name of a database: it may be declared there)".to_string(),
+        true => " (a database name is unknown: it may be declared there)".to_string(),
         false => format!(" (database `{}` was not read: it may be declared there)", l.name),
     });
     let gap = (report.unread("declared").into_iter().chain(unread))

@@ -749,11 +749,7 @@ impl Machine<'_> {
             }
             None => {
                 self.ship_pending();
-                self.diagnose(
-                    Code::UnknownTokenList,
-                    span,
-                    "\\output is unknown here, and what it holds was not run".into(),
-                )
+                self.diagnose(Code::UnknownTokenList, span, "\\output is unknown here: its code was not run".into())
             }
         }
     }

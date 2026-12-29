@@ -288,7 +288,7 @@ impl Machine<'_> {
             self.diagnose(
                 Code::UnknownWriteStream,
                 span,
-                "\\write to a stream satex could not pin down. The shell and every open file may get it".into(),
+                "\\write to an unknown stream: the shell and every open file may get it".into(),
             );
             let label = Some("an unknown stream".to_string());
             self.occurrence(OccKind::Write, text.clone(), label.clone(), span);
@@ -412,7 +412,7 @@ impl Machine<'_> {
                 self.probe_waits();
                 return;
             }
-            let what = if open == Some(false) { "the terminal" } else { "a stream satex could not pin down" };
+            let what = if open == Some(false) { "the terminal" } else { "an unknown stream" };
             self.diagnose(
                 Code::TerminalRead,
                 span,

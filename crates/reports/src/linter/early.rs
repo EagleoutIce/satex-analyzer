@@ -321,7 +321,7 @@ pub fn verdict(early: &[Record], last: &[Record], run: &Analysis) -> Option<Stri
     let open = unchecked(early, last, run).len();
     let mut out = format!("early findings: {confirmed} confirmed");
     if open > 0 {
-        out += &format!(", {open} unchecked (the run did not read their part)");
+        out += &format!(", {open} unchecked (their part was not read)");
     }
     if !gone.is_empty() {
         let places: Vec<String> = gone.iter().map(|r| line(r).replacen("early ", "", 1)).collect();

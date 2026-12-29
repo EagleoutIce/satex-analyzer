@@ -2,7 +2,7 @@
 //! so a formula opened by a macro or environment counts like a `$` one.
 //! The source is read only where the spelling is the finding.
 
-use crate::analysis::facts::Code;
+use crate::analysis::facts::{APPROXIMATED, Code};
 use crate::fixed::{HashMap, HashSet};
 
 use crate::analysis::machine::Analysis;
@@ -10,6 +10,7 @@ use crate::engine::builtins::{ModeCmd, Primitive};
 use crate::engine::mode::Modes;
 use crate::engine::tex::{Catcode, CatcodeTable, FileId, Meaning, Span, Sym, Tok, Token};
 use crate::linter::fix::{Applicability, Edit, Edits, Fix, Lexeme, Pos, Scan, insert, replace};
+use crate::linter::shared::Unsure;
 use crate::linter::text::{PUNCTUATION, Rewrite, View};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
 
@@ -648,7 +649,7 @@ fn math_still_open(report: &mut Report) {
         let severity = match d.severity {
             Seen::Warning => Severity::Error,
             _ => {
-                message.push_str(" (the analysis approximated on the way: may not be TeX's)");
+                message.push_str(APPROXIMATED);
                 Severity::Warning
             }
         };
@@ -678,7 +679,9 @@ fn math_still_open(report: &mut Report) {
     let message = "math mode was still on where the document's text ended";
     match modes.within(Modes::ANY_MATH) {
         true => report.add(span, "unclosed", message.into(), fix),
-        false => report.add_as(Severity::Warning, span, "unclosed", format!("{message} (may not be)"), fix),
+        false => {
+            report.add_as(Severity::Warning, span, "unclosed", format!("{message}{}", Unsure::Undecided.note()), fix)
+        }
     }
 }
 
@@ -731,8 +734,7 @@ fn math_mode_mismatch(report: &mut Report) {
             continue;
         }
         let known = mode.is_known() && !mode.is_empty() && mode.meets(*modes) != *on;
-        let ran =
-            if known { format!(", and the run was in {} mode", mode.names().join(" or ")) } else { String::new() };
+        let ran = if known { format!(", but the mode is {}", mode.names().join(" or ")) } else { String::new() };
         let name = report.cs(expansion.name);
         let state = match on {
             true => "on",
@@ -742,7 +744,7 @@ fn math_mode_mismatch(report: &mut Report) {
             expansion.span,
             format!(
                 "`{name}` expects math mode to be {state} here{ran}: \
-                 a real run reports `Bad math environment delimiter`"
+                 TeX reports `Bad math environment delimiter`"
             ),
         ));
     }

@@ -688,7 +688,7 @@ fn a_tagging_state_the_run_cannot_decide_is_said_as_such() {
         assert_eq!(t.active(), sure, "{state}: {:?}", t.tagging);
         let said = found(&a, "tagging-incompatible-package");
         assert_eq!(said.is_empty(), sure == Some(false), "{state}: {said:?}");
-        assert!(said.iter().all(|m| m.contains("could not decide") == sure.is_none()), "{state}: {said:?}");
+        assert!(said.iter().all(|m| m.contains("(only if tagging is on)") == sure.is_none()), "{state}: {said:?}");
     }
 }
 

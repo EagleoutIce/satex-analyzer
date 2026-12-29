@@ -31,7 +31,7 @@ impl TypePlugin for Overlay {
         Some(match shown.as_slice() {
             [] => {
                 let count = crate::util::plural(n, "slide");
-                format!("Overlay {written}: the run set none of the material visibly on the frame's {count}.")
+                format!("Overlay {written}: none of the material shows on the frame's {count}.")
             }
             s => format!(
                 "Overlay {written}: shows on slide{} {} of {n}.",

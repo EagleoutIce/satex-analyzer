@@ -232,7 +232,7 @@ impl Machine<'_> {
         self.approximated = true;
         if self.scanning == 0 && self.env.slot(sym).is_some_and(|b| b.may.is_some()) {
             let name = self.out.interner.cs(sym).to_string();
-            let message = format!("{name} may expand here, and is read as if it did not");
+            let message = format!("{name} may expand here: assumed not to");
             let gap = crate::analysis::facts::Severity::Unsupported;
             self.note_gap_as(gap, Code::UnexpandedName, sym, span, message);
         }
@@ -1980,7 +1980,7 @@ impl Machine<'_> {
         self.approximated = true;
         self.undecided_scan();
         if self.scanning == 0 {
-            let message = format!("unknown text may hold the keyword `{keyword}` here, and is read as if it did not");
+            let message = format!("unknown text may hold the keyword `{keyword}` here: assumed not to");
             self.in_doubt(t, &message);
         }
     }
@@ -2188,7 +2188,7 @@ impl Machine<'_> {
                     true
                 });
             if !parted {
-                self.in_doubt(t, "unknown text may go on an expression here, and is read as if it ended it");
+                self.in_doubt(t, "unknown text may continue an expression here: assumed to end it");
             }
             match taken.unwrap_or(arms[0]) {
                 (true, more) => {
@@ -2204,7 +2204,7 @@ impl Machine<'_> {
         let ends =
             |t: Token| matches!(t.tok, Tok::Chr('+' | '-' | '*' | '/' | ')', Catcode::Other)) || self.is_relax(t);
         if let (Some(t), false) = (ran, token.is_none_or(ends)) {
-            self.in_doubt(t, "unknown text may end inside an expression here, and is read as if no operand went on");
+            self.in_doubt(t, "unknown text may end inside an expression here: assumed not to continue an operand");
         }
         (token, open)
     }

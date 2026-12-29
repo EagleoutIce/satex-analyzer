@@ -807,7 +807,7 @@ impl Machine<'_> {
         let scan = self.scans.iter().rposition(|a| a.text);
         let taken = if scan.is_some() { "The expansion it is in" } else { "It" };
         let message = format!(
-            "\\{} could not be decided past the choices one command may make. {taken} is taken as unknown text",
+            "\\{} has too many undecided choices for one command. {taken} is read as unknown text",
             self.name(by)
         );
         self.diagnose(Code::UndecidedCondition, span, message);
@@ -1115,9 +1115,10 @@ impl Machine<'_> {
             unfold(self, 1);
             Rc::make_mut(&mut self.conds).last_mut().expect("alike").many = true;
         } else {
-            self.diagnose(Code::UnbalancedPath,
+            self.diagnose(
+                Code::UnbalancedPath,
                 span,
-                "a closer met any number of open conditionals and no more paths could part. It is assumed to be one of them"
+                "path limit reached: this \\else, \\or or \\fi is assumed to belong to one of the open conditionals"
                     .into(),
             );
         }

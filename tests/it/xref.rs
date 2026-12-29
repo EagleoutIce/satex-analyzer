@@ -515,9 +515,10 @@ fn a_label_before_the_caption_under_the_caption_package() {
 
 #[test]
 fn a_label_in_a_starred_display_is_said_for_what_it_is() {
-    for (env, code, said) in
-        [("align*", "undefined-reference", "defines no label `eq:a`"), ("gather*", "unnumbered-label", "empty number")]
-    {
+    for (env, code, said) in [
+        ("align*", "undefined-reference", "label `eq:a` is never defined"),
+        ("gather*", "unnumbered-label", "empty number"),
+    ] {
         let body = format!(
             "\\usepackage{{amsmath}}\n\\begin{{document}}\n\\begin{{{env}}}a=b\\label{{eq:a}}\\end{{{env}}}\nSee \\eqref{{eq:a}}.\n\\end{{document}}\n"
         );
