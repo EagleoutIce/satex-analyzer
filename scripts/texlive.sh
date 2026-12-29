@@ -2,7 +2,15 @@
 # that do not apply to it. TEXLIVE=<year> takes that year's installation from it, TEXLIVE=<dir> an installation directory
 # (holding bin/<platform> and texmf-dist), and without it the TeX Live on PATH is used.
 
+# A run of the suite changes no tree that satex reads: a font that TeX makes on its way goes to a folder of its own, as a
+# file that comes to a tree is a change, after which satex rightly reads anew what a test expects it to keep.
 texlive_use() {
+    export VARTEXFONTS=${VARTEXFONTS:-$PWD/target/scratch/varfonts}
+    mkdir -p "$VARTEXFONTS"
+    # nor does a tree appear: the user's own is there from the first run of a new machine
+    local own
+    own=$([[ -z "${CI-}" ]] || kpsewhich -var-value=TEXMFVAR 2>/dev/null || true)
+    [[ -z "$own" ]] || mkdir -p "$own" 2>/dev/null || true
     [[ -n "${TEXLIVE-}" ]] || return 0
     local root=$TEXLIVE
     if [[ "$root" =~ ^[0-9]{4}$ ]]; then
