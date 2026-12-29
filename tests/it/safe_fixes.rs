@@ -164,8 +164,9 @@ fn breaks(name: &str, files: &Files, keep: &dyn Fn(&Record) -> bool, applies: bo
     (is.as_ref() != Some(&was)).then(|| format!("the page read {was:?}, now {is:?}\n{texts}"))
 }
 
-#[test]
-fn a_safe_fix_keeps_what_the_page_reads() {
+parts!(a_safe_fix_keeps_what_the_page_reads => safe_fixes_keep);
+
+fn safe_fixes_keep(k: usize) {
     let rows = triggers();
     let safe = satex::linter::all().filter(|r| r.fixes.contains(&Applicability::Safe)).map(|r| r.code.as_str());
     let untried: Vec<&str> = safe.filter(|code| !rows.iter().any(|(rule, _)| rule == code)).collect();
@@ -173,7 +174,7 @@ fn a_safe_fix_keeps_what_the_page_reads() {
     if !crate::support::installed() {
         return;
     }
-    let rows: Vec<(usize, (&str, Files))> = rows.into_iter().enumerate().collect();
+    let rows: Vec<(usize, (&str, Files))> = crate::part(rows.into_iter().enumerate(), k).collect();
     crate::support::table(
         &rows,
         |(_, (rule, _))| rule,
@@ -442,8 +443,9 @@ fn a_package_is_offered_for_the_mode_its_command_runs_in() {
     }
 }
 
-#[test]
-fn fixing_twice_changes_nothing_more() {
+parts!(fixing_twice_changes_nothing_more => fixing_twice);
+
+fn fixing_twice(k: usize) {
     if !crate::support::installed() {
         return;
     }
@@ -454,8 +456,8 @@ fn fixing_twice_changes_nothing_more() {
         ("misspelled", doc(article("\\usepackge{amsmath}\n", "\\begin{align}\n  a &= b\n\\end{align}"))),
         ("included", vec![("doc.tex", article("", "\\input{part}")), ("part.tex", "\\begin{quote}\nOpen\n".into())]),
     ];
-    let rows: Vec<(usize, (&str, Files))> =
-        triggers().into_iter().chain(once_changed()).chain(more).enumerate().collect();
+    let all = triggers().into_iter().chain(once_changed()).chain(more).enumerate();
+    let rows: Vec<(usize, (&str, Files))> = crate::part(all, k).collect();
     crate::support::table(
         &rows,
         |(_, (name, _))| name,

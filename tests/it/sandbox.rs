@@ -146,7 +146,7 @@ fn an_error_first_or_a_cut_call_is_no_whole_answer() {
     assert_eq!(spins.spec.items, [ArgType::Mandatory], "{spins:?}");
 }
 
-const TRIAL_SECONDS: u64 = 60;
+const GATE_TRIALS: usize = 160;
 const TRIAL_LIMIT: &str = "20";
 const TRIAL_JOBS: usize = 4;
 const SEED: u64 = 0x5a7e_2026;
@@ -199,6 +199,16 @@ fn verdict(log: &str, mandatory: usize) -> Option<Vec<String>> {
 
 #[test]
 fn tex_reads_what_the_sandbox_says() {
+    tex_reads(GATE_TRIALS);
+}
+
+/// Slow (tests/slow.txt): every command there is.
+#[test]
+fn tex_reads_every_command_as_the_sandbox_says() {
+    tex_reads(usize::MAX);
+}
+
+fn tex_reads(most: usize) {
     let tools = ["kpsewhich", "pdflatex", "timeout"].map(|tool| satex::project::paths::which(tool).is_ok());
     if tools.contains(&false) {
         return;
@@ -219,14 +229,13 @@ fn tex_reads_what_the_sandbox_says() {
     for i in (1..names.len()).rev() {
         names.swap(i, next() % (i + 1));
     }
-    let started = std::time::Instant::now();
-    let root = support::scratch_dir(support::tmp_root().join(format!("sandbox-tex-{}", std::process::id())));
+    let root = support::scratch_dir(support::tmp_root().join(format!("sandbox-tex-{most}-{}", std::process::id())));
     let (mut wrong, mut checked, mut open, mut tried) = (Vec::new(), 0, 0, 0);
     let mut names = names.into_iter();
-    while started.elapsed().as_secs() < TRIAL_SECONDS {
+    while tried < most {
         let batch: Vec<(String, String)> = (names.by_ref())
             .filter_map(|(name, sym)| Some((name, probe::takes(&run, sym).as_ref().and_then(letters)?)))
-            .take(TRIAL_JOBS)
+            .take(TRIAL_JOBS.min(most - tried))
             .collect();
         if batch.is_empty() {
             break;

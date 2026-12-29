@@ -1532,8 +1532,21 @@ fn a_robust_command_argument_is_no_definition_body() {
     assert!(!format!("{record:?}").contains("definition body"), "{record:?}");
 }
 
+/// How many of a query's rows the blocking gate prints, beside every row that holds a mark of satex's.
+const PRINTED: usize = 2000;
+
 #[test]
 fn no_query_prints_an_internal_name_of_an_unknown_value() {
+    no_internal_name_is_printed(PRINTED);
+}
+
+/// Slow (tests/slow.txt): every row of every query is printed.
+#[test]
+fn no_row_of_any_query_prints_an_internal_name() {
+    no_internal_name_is_printed(usize::MAX);
+}
+
+fn no_internal_name_is_printed(printed_rows: usize) {
     if !installed() {
         return;
     }
@@ -1561,7 +1574,7 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
     for name in ["documentclass", "section", "hypersetup", "at"] {
         answers.push((format!("options {name}"), query::options(&a, name)));
     }
-    let dir = crate::support::tmp_root().join(format!("satex-own-names-{}", std::process::id()));
+    let dir = crate::support::tmp_root().join(format!("satex-own-names-{printed_rows}-{}", std::process::id()));
     let copied = "\\def\\who{\\ifx\\a\\b\\c\\else\\setbox4\\hbox{\\d}\\marks3{\\e}\\fi}\n".repeat(20);
     for package in ["one", "two"] {
         std::fs::create_dir_all(dir.join(package)).unwrap();
@@ -1619,7 +1632,10 @@ fn no_query_prints_an_internal_name_of_an_unknown_value() {
     assert!(kinds.contains(&'\u{2}') && kinds.contains(&'\u{4}'), "{kinds:?}");
     for (name, rows) in answers {
         let named = Query::ALL.iter().find(|(n, _)| *n == name).map_or(&[][..], |(_, q)| q.columns());
-        let records = satex::cli::render::shown(rows);
+        // `Debug` writes a mark as `\u{..}`
+        let picked =
+            rows.into_iter().enumerate().filter(|(i, r)| *i < printed_rows || format!("{r:?}").contains("\\u{"));
+        let records = satex::cli::render::shown(picked.map(|(_, r)| r).collect());
         let json = query::render_json(&records);
         for (form, text) in
             [("table", table(&records, Links(false), named)), ("fields", fields(&records, Links(false)))]

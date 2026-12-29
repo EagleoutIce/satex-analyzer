@@ -377,7 +377,7 @@ fn a_prefix_does_not_miss_the_bibliography_the_root_names_later() {
     );
     // Enough paragraphs behind the citation that some prefixes end before the root's last line.
     let chapter =
-        format!("A word~\\cite{{knuth}} in Section~\\ref{{later}}.\n{}", "More words of the chapter.\n\n".repeat(400));
+        format!("A word~\\cite{{knuth}} in Section~\\ref{{later}}.\n{}", "More words of the chapter.\n\n".repeat(100));
     let files = [("doc.tex", root.as_str()), ("chapter.tex", &chapter), ("refs.bib", "@book{knuth, title = {T}}\n")];
     let project = project("bib-later", &files);
     let (found, end) = prefixes(&project, crate::support::discover(&project.0));

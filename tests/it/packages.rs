@@ -500,12 +500,24 @@ fn classes(analysis: &Analysis) -> Vec<&str> {
     analysis.facts.loads.iter().filter(class).map(|l| l.name.as_str()).collect()
 }
 
+/// One of each kind: read with lualatex, read after another package, said nothing of.
 #[test]
 fn a_package_is_not_read_under_a_class_that_only_loads_it() {
+    read_under_no_class(&["luakeys", "doclicense", "tikz-3dplot"]);
+}
+
+/// Slow (tests/slow.txt): the two that take longest, of the same kind as luakeys.
+#[test]
+fn a_large_lua_package_is_not_read_under_a_class_that_only_loads_it() {
+    read_under_no_class(&["luamplib", "luaotfload"]);
+}
+
+#[cfg(test)]
+fn read_under_no_class(names: &[&str]) {
     if !installed() {
         return;
     }
-    for name in ["luamplib", "luaotfload", "luakeys", "doclicense", "tikz-3dplot"] {
+    for &name in names {
         let Some((analysis, said)) = alone(name) else { continue };
         assert_eq!(classes(&analysis), ["article"], "{name}: {said:?}");
         match name {
