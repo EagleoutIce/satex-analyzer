@@ -352,7 +352,8 @@ fn messages(records: &[Record]) -> Vec<String> {
     let mut out: Vec<(bool, String)> = records
         .iter()
         .map(|r| {
-            let at = format!("{}:{}", text(r, "file").unwrap_or_default(), text(r, "line").unwrap_or_default());
+            let line = r.get("line").and_then(|l| l.as_u64()).map_or(String::new(), |l| format!(":{l}"));
+            let at = text(r, "file").unwrap_or_default() + &line;
             let code = text(r, "code").unwrap_or_default();
             let message = text(r, "message").unwrap_or_default().replace('\n', " ");
             (r["severity"] != "error", format!("{at:<28} {code:<6} {message}"))
@@ -1793,7 +1794,7 @@ fn tools(
         .into_iter()
         .map(|t| {
             let stamp = keep.join(format!("{job}.{}-{}", t.program, t.output));
-            let hash = format!("{:016x}", bytes_hash(t.input.as_bytes()));
+            let hash = format!("{:016x}", bytes_hash(format!("{}{:?}", t.input, tool_env(at, dir)).as_bytes()));
             let missing = std::iter::once(&t.output).chain(&t.more).any(|f| !at.join(f).is_file());
             let stale = missing || crate::util::read_to_string(&stamp).ok().as_deref() != Some(&hash);
             let broke = crate::util::read_to_string(stamp.with_extension("failed")).ok();
@@ -1808,7 +1809,7 @@ fn tools(
         .collect();
     let ran: Vec<Result<Ran, String>> = std::thread::scope(|scope| {
         let started: Vec<_> = (due.iter().filter(|d| d.4))
-            .map(|(t, ..)| scope.spawn(move || quiet_run(&t.program, &t.args, at)))
+            .map(|(t, ..)| scope.spawn(move || quiet_run(&t.program, &t.args, at, dir)))
             .collect();
         started.into_iter().map(|h| h.join().unwrap_or_else(|_| Err("a tool's thread failed".into()))).collect()
     });
@@ -1918,11 +1919,37 @@ fn placed(program: &str, stem: &str, at: &Path, dir: &Path) -> (Vec<String>, boo
 
 type Ran = (Vec<u8>, Option<String>);
 
-fn quiet_run(program: &str, args: &[String], dir: &Path) -> Result<Ran, String> {
+/// The variables by which the tools of a build find the document's own files. One that runs in the output directory `at`
+/// looks in the document's `dir` too, and what a value names relative to that stays there.
+fn tool_env(at: &Path, dir: &Path) -> Vec<(&'static str, String)> {
+    let full = |p: &Path| std::path::absolute(p).unwrap_or_else(|_| p.into());
+    let (at, dir) = (full(at), full(dir));
+    if at == dir {
+        return Vec::new();
+    }
+    let given = engine_env();
+    let rooted = |entry: &str| match entry {
+        "" => String::new(),
+        e if e.starts_with(['/', '$', '~', '!']) || Path::new(e).is_absolute() => e.to_string(),
+        e => dir.join(e).display().to_string(),
+    };
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    ["BIBINPUTS", "BSTINPUTS", "INDEXSTYLE", "TEXINPUTS"]
+        .map(|name| {
+            let set = given.iter().find(|(k, _)| *k == name).map(|(_, v)| v.clone());
+            let set = set.or_else(|| std::env::var(name).ok()).unwrap_or_default();
+            let set: Vec<String> = set.split(sep).map(rooted).collect();
+            (name, [".".to_string(), dir.display().to_string()].into_iter().chain(set).collect::<Vec<_>>().join(sep))
+        })
+        .into()
+}
+
+fn quiet_run(program: &str, args: &[String], at: &Path, dir: &Path) -> Result<Ran, String> {
     let out = Command::new(program)
         .args(args)
-        .current_dir(dir)
+        .current_dir(at)
         .envs(engine_env())
+        .envs(tool_env(at, dir))
         .stdin(std::process::Stdio::null())
         .output()
         .map_err(|e| match e.kind() {

@@ -43,7 +43,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `feat` **More facts.** New `query outline`, `definitions` columns `means` and `part_of`, and `explain` field `left_out`. [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
 
 ### Compile
-- `fix` **Build tools.** `satex compile` runs the right tools and passes, builds again after a killed build and loses no `\input` text (`load.tools`). [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
+- `fix` **Build tools.** `satex compile` runs the right tools and passes, finds a `.bib` from an output folder and loses no `\input` text (`load.tools`). [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
 - `feat` **Build report.** `satex compile` names the PDF and its pages, and `-vvv` says why it ran again. [`4ba79e2`](https://github.com/EagleoutIce/satex-analyzer/commit/4ba79e2) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51) [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 
 ### Command line and configuration

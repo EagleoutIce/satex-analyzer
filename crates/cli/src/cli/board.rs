@@ -2,7 +2,7 @@
 //! full screen (`cli/screen.rs`) or, with `--no-tui`, progress lines. All read one [`View`].
 pub use crate::queries::records::file_url;
 use crate::util::lock;
-use crate::util::progress::{NOT_DONE, SIZE};
+use crate::util::progress::{self, NOT_DONE, SIZE};
 use crate::util::style::{self, CLEAR_LINE, STRONG};
 use std::io::Write;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -642,23 +642,6 @@ fn waiting_under(root: u32) -> String {
     }
 }
 
-pub fn bar(fraction: Option<f64>, width: usize, tick: usize) -> String {
-    let inner = width.saturating_sub(2).max(1);
-    let cells: String = match fraction {
-        Some(f) => {
-            let full = ((f.clamp(0.0, 1.0) * inner as f64).round() as usize).min(inner);
-            "#".repeat(full) + &"-".repeat(inner - full)
-        }
-        None => {
-            let span = inner.saturating_sub(3).max(1);
-            let at = tick % (2 * span);
-            let at = if at < span { at } else { 2 * span - at };
-            (0..inner).map(|i| if (at..at + 3).contains(&i) { '=' } else { ' ' }).collect()
-        }
-    };
-    format!("[{cells}]")
-}
-
 pub fn timing(now: &Now) -> String {
     if let Some((quiet, on)) = &now.stall {
         let on = if on.is_empty() { "no output".to_string() } else { on.clone() };
@@ -676,7 +659,7 @@ pub fn pass_of(now: &Now) -> String {
 }
 
 pub fn progress_line(now: &Now, width: usize, tick: usize) -> String {
-    let share = now.fraction.map_or("  ?%".to_string(), |f| format!("{:>3}%", (f * 100.0) as u32));
+    let share = now.fraction.map_or(String::new(), |f| format!("{:>3}%", (f * 100.0) as u32));
     let all = now.overall.map_or(String::new(), |o| format!(" ({}% of all)", (o * 100.0) as u32));
     let counts = match now.fraction {
         None => format!(
@@ -687,10 +670,12 @@ pub fn progress_line(now: &Now, width: usize, tick: usize) -> String {
         Some(_) => String::new(),
     };
     let page = now.page.map(|p| format!(" p.{p}")).unwrap_or_default();
-    let head = format!("{} ", pass_of(now));
+    let spin = progress::glyphs().spin;
+    let head = format!("{} {} ", spin[tick % spin.len()], pass_of(now));
     let text = format!(" {share}{all}{counts}{page} {} {}", timing(now), now.file);
     let room = width.saturating_sub(head.chars().count() + text.chars().count()).clamp(8, 32);
-    cut(&format!("{head}{}{text}", bar(now.fraction, room, tick)), width)
+    let (done, open) = progress::glyphs().track(now.fraction.unwrap_or(0.0), room);
+    cut(&format!("{head}{done}{open}{text}"), width)
 }
 
 fn cut(text: &str, width: usize) -> String {
@@ -800,14 +785,6 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_share_spins_within_its_bar() {
-        let frames: Vec<String> = (0..20).map(|t| bar(None, 12, t)).collect();
-        assert!(frames.iter().all(|f| f.chars().count() == 12 && f.matches('=').count() == 3), "{frames:?}");
-        assert!(frames.windows(2).any(|w| w[0] != w[1]));
-        assert_eq!(bar(Some(0.5), 12, 0), "[#####-----]");
-    }
-
-    #[test]
     fn latexmk_runs_are_passes_and_tools() {
         build_started();
         let out = "Latexmk: applying rule 'pdflatex'...\nRule 'pdflatex':  Reasons for rerun\n\
@@ -857,7 +834,7 @@ mod tests {
         let first =
             Now { pass: 1, secs: 1.0, meter: Stats { files: 4, pages: 2, ..Stats::default() }, ..Now::default() };
         let line = progress_line(&first, 100, 0);
-        assert!(line.starts_with("pass 1 ") && line.contains("?%") && line.contains("4 files 2 pages"), "{line}");
+        assert!(line.contains(" pass 1 ") && !line.contains('%') && line.contains("4 files 2 pages"), "{line}");
         let known = Now {
             pass: 2,
             of: Some(3),
@@ -870,7 +847,7 @@ mod tests {
         };
         let line = progress_line(&known, 100, 0);
         assert!(
-            line.starts_with("pass 2/3 ")
+            line.contains(" pass 2/3 ")
                 && line.contains("50%")
                 && line.contains("60% of all")
                 && line.contains("eta 1.0 s"),

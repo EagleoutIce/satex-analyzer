@@ -195,17 +195,29 @@ impl Total {
     }
 }
 
-struct Glyphs {
-    spin: &'static [&'static str],
+/// How each progress display of satex looks, be it drawn here or by the board of `satex compile`.
+pub struct Glyphs {
+    pub spin: &'static [&'static str],
     ok: &'static str,
     sub: &'static str,
     cells: (&'static str, &'static str, &'static str),
 }
 
-fn glyphs() -> &'static Glyphs {
-    static UTF8: Glyphs =
-        Glyphs { spin: &["◐", "◓", "◑", "◒"], ok: "✓", sub: "└", cells: ("━", "╸", "─") };
-    static ASCII: Glyphs = Glyphs { spin: &["|", "/", "-", "\\"], ok: "+", sub: "`-", cells: ("=", "-", "-") };
+pub static UTF8: Glyphs =
+    Glyphs { spin: &["◐", "◓", "◑", "◒"], ok: "✓", sub: "└", cells: ("━", "╸", "─") };
+pub static ASCII: Glyphs = Glyphs { spin: &["|", "/", "-", "\\"], ok: "+", sub: "`-", cells: ("=", "-", "-") };
+
+impl Glyphs {
+    /// The done and the open part of a bar of `n` cells.
+    pub fn track(&self, share: f64, n: usize) -> (String, String) {
+        let halves = (share.clamp(0.0, 1.0) * 2.0 * n as f64) as usize;
+        let (full, half) = (halves / 2, halves % 2);
+        let (on, part, off) = self.cells;
+        (on.repeat(full) + &part.repeat(half), off.repeat(n - full - half))
+    }
+}
+
+pub fn glyphs() -> &'static Glyphs {
     static UNICODE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     #[cfg(not(target_os = "emscripten"))]
     let ask = || {
@@ -496,10 +508,8 @@ fn fit(line: &str, width: usize) -> String {
 }
 
 fn cells(share: f64, n: usize) -> String {
-    let halves = (share.clamp(0.0, 1.0) * 2.0 * n as f64) as usize;
-    let (full, half) = (halves / 2, halves % 2);
-    let (on, part, off) = glyphs().cells;
-    format!("{}{}{SECONDARY}{}{SECONDARY:#}", on.repeat(full), part.repeat(half), off.repeat(n - full - half))
+    let (done, open) = glyphs().track(share, n);
+    format!("{done}{SECONDARY}{open}{SECONDARY:#}")
 }
 
 pub fn phase(text: &str) {

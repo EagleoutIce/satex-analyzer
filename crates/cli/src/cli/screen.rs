@@ -3,7 +3,7 @@
 use super::board::{self, Now, Pass, QUIT, REBUILD, SCREEN, View};
 use crate::util::lock;
 use crate::util::plural;
-use crate::util::progress::{NOT_DONE, SIZE};
+use crate::util::progress::{self, NOT_DONE, SIZE};
 use crate::util::style;
 use ratatui::backend::{Backend, CrosstermBackend};
 use ratatui::buffer::Buffer;
@@ -81,39 +81,31 @@ pub(super) struct Glyphs {
     pub(super) ok: &'static str,
     pub(super) bad: &'static str,
     pub(super) warn: &'static str,
-    spin: &'static [&'static str],
-    pub(super) full: &'static str,
-    pub(super) empty: &'static str,
+    pub(super) bar: &'static progress::Glyphs,
     pub(super) dot: &'static str,
     pub(super) border: border::Set<'static>,
     track: &'static str,
     thumb: &'static str,
     pub(super) arrow: &'static str,
-    eighths: &'static [&'static str],
 }
 
 const UNICODE: Glyphs = Glyphs {
     ok: "✓",
     bad: "✗",
     warn: "!",
-    spin: &["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"],
-    full: "█",
-    empty: "░",
+    bar: &progress::UTF8,
     dot: "·",
     border: border::ROUNDED,
     track: "│",
     thumb: "┃",
     arrow: "→",
-    eighths: &["▏", "▎", "▍", "▌", "▋", "▊", "▉"],
 };
 
 const ASCII: Glyphs = Glyphs {
     ok: "+",
     bad: "x",
     warn: "!",
-    spin: &["|", "/", "-", "\\"],
-    full: "#",
-    empty: "-",
+    bar: &progress::ASCII,
     dot: "*",
     border: border::Set {
         top_left: "+",
@@ -128,7 +120,6 @@ const ASCII: Glyphs = Glyphs {
     track: "|",
     thumb: "#",
     arrow: "->",
-    eighths: &[],
 };
 
 pub(super) fn look(caps: Caps) -> (&'static Glyphs, Theme) {
@@ -334,32 +325,10 @@ fn size(bytes: u64) -> String {
     bytesize::ByteSize(bytes).to_string()
 }
 
-fn gauge(fraction: Option<f64>, width: usize, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Span<'static>> {
-    let (full, at) = match fraction {
-        Some(f) => ((f.clamp(0.0, 1.0) * width as f64).round() as usize, 0),
-        None => {
-            let span = width.saturating_sub(3).max(1);
-            let t = tick % (2 * span);
-            (3.min(width), if t < span { t } else { 2 * span - t })
-        }
-    };
-    let fill = |n: usize, s: &str| s.repeat(n);
-    match fraction {
-        Some(f) => {
-            let eighths = (f.clamp(0.0, 1.0) * width as f64 * 8.0).round() as usize;
-            let (whole, part) = match g.eighths.is_empty() {
-                true => (full, ""),
-                false => (eighths / 8, g.eighths.get((eighths % 8).wrapping_sub(1)).copied().unwrap_or("")),
-            };
-            let rest = width.saturating_sub(whole + usize::from(!part.is_empty()));
-            vec![Span::styled(fill(whole, g.full) + part, th.ok), Span::styled(fill(rest, g.empty), th.dim)]
-        }
-        None => vec![
-            Span::styled(fill(at, g.empty), th.dim),
-            Span::styled(fill(full, g.full), th.ok),
-            Span::styled(fill(width.saturating_sub(at + full), g.empty), th.dim),
-        ],
-    }
+/// The bar of `satex lint`. A share that is not known yet has an empty track.
+fn gauge(fraction: Option<f64>, width: usize, g: &Glyphs, th: &Theme) -> Vec<Span<'static>> {
+    let (done, open) = g.bar.track(fraction.unwrap_or(0.0), width);
+    vec![Span::raw(done), Span::styled(open, th.dim)]
 }
 
 fn read(p: &Pass, g: &Glyphs) -> String {
@@ -373,7 +342,7 @@ fn read_width(v: &View, g: &Glyphs) -> usize {
 fn pass_row(p: &Pass, longest: Option<f64>, width: usize, g: &Glyphs, th: &Theme) -> Row {
     let mut spans = vec![Span::styled(format!("{} ", g.ok), th.ok), Span::raw(format!("pass {:<2} ", p.n))];
     if let Some(longest) = longest {
-        spans.extend(gauge(Some(p.secs / longest), 8, 0, g, th));
+        spans.extend(gauge(Some(p.secs / longest), 8, g, th));
         spans.push(Span::raw(" "));
     }
     spans.push(Span::raw(format!("{:>6.2} s  ", p.secs)));
@@ -391,19 +360,22 @@ fn pass_row(p: &Pass, longest: Option<f64>, width: usize, g: &Glyphs, th: &Theme
 const BUILD_GAUGE: usize = 14;
 
 fn now_rows(now: &Now, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Row> {
-    let spin = g.spin[tick % g.spin.len()];
-    let share = now.fraction.map_or("  ?%".to_string(), |f| format!("{:>3}%", (f * 100.0) as u32));
-    let page = now.page.map(|p| format!(" p.{p}")).unwrap_or_default();
-    let mut head = vec![Span::styled(format!("{spin} "), th.bold), Span::raw(format!("{:<9}", board::pass_of(now)))];
-    head.extend(gauge(now.fraction, 8, tick, g, th));
-    head.push(Span::raw(format!(" {share} {}{page} ", board::timing(now))));
-    head.push(Span::styled(now.file.clone(), th.name));
+    let spin = g.bar.spin[tick % g.bar.spin.len()];
+    let mut head = vec![Span::raw(format!("{spin} "))];
+    head.extend((!now.file.is_empty()).then(|| Span::styled(format!("{}  ", now.file), th.bold)));
+    let share = now.overall.or(now.fraction);
+    head.extend(gauge(share, BUILD_GAUGE, g, th));
+    head.push(Span::raw(share.map_or(String::new(), |f| format!(" {:>3}%", (f * 100.0) as u32))));
+    head.push(Span::styled(format!("  {}", board::timing(now)), th.dim));
+    let mut said = vec![board::pass_of(now)];
+    said.extend(now.fraction.filter(|_| now.overall.is_some()).map(|f| format!("{}%", (f * 100.0) as u32)));
+    said.extend(now.page.map(|p| format!("page {p}")));
     let (m, last) = (now.meter, now.last);
     let item = |name: &str, a: u64, b: Option<u64>, show: &dyn Fn(u64) -> String| {
         let mut spans = vec![Span::styled(format!("      {name:<6}"), th.dim)];
         match b.filter(|&b| b > 0) {
             Some(b) => {
-                spans.extend(gauge(Some((a as f64 / b as f64).min(NOT_DONE)), BUILD_GAUGE, tick, g, th));
+                spans.extend(gauge(Some((a as f64 / b as f64).min(NOT_DONE)), BUILD_GAUGE, g, th));
                 spans.push(Span::raw(format!(" {}/{}", show(a), show(b))));
             }
             None => spans.push(Span::raw(show(a))),
@@ -411,12 +383,9 @@ fn now_rows(now: &Now, tick: usize, g: &Glyphs, th: &Theme) -> Vec<Row> {
         Row::from(Line::from(spans))
     };
     let n = |v: u64| v.to_string();
-    let mut all = vec![Span::styled(format!("      {:<6}", "build"), th.dim)];
-    all.extend(gauge(now.overall, BUILD_GAUGE, tick, g, th));
-    all.push(Span::raw(now.overall.map_or(String::new(), |o| format!(" {}%", (o * 100.0) as u32))));
     vec![
         Row::from(Line::from(head)),
-        Row::from(Line::from(all)),
+        Row::from(Line::from(Span::styled(format!("  {}", said.join(&format!(" {} ", g.dot))), th.dim))),
         item("files", m.files.into(), last.map(|l| l.files.into()), &n),
         item("pages", m.pages.into(), last.map(|l| l.pages.into()), &n),
         item("bytes", m.bytes, last.map(|l| l.bytes), &size),
@@ -604,7 +573,7 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
     let [head, body, foot] =
         Layout::vertical([Constraint::Length(1 + info_rows), Constraint::Min(0), Constraint::Length(foot_rows)])
             .areas(area);
-    let spin = g.spin[v.tick % g.spin.len()];
+    let spin = g.bar.spin[v.tick % g.bar.spin.len()];
     let state = match (&v.now, v.history.first()) {
         (Some(now), _) => Span::styled(format!("{spin} pass {}", now.pass), th.bold),
         (None, Some(last)) if last[3].starts_with("ok") => Span::styled(format!("{} {}", g.ok, last[3]), th.ok),
@@ -1086,10 +1055,10 @@ mod tests {
         let mut view = View { now: None, ..sample() };
         let (one, _) = show(&view, &mut Ui::new(), Caps { unicode: true, ..Caps::PLAIN }, (120, 30));
         let row = one.lines().find(|l| l.contains("pass 1")).expect(&one).to_string();
-        assert!(row.contains("read 41 files → 9 pages") && !row.contains('█'), "{row}");
+        assert!(row.contains("read 41 files → 9 pages") && !row.contains('━'), "{row}");
         view.passes.push(Pass { n: 2, secs: 1.0, ..view.passes[0].clone() });
         let (two, _) = show(&view, &mut Ui::new(), Caps { unicode: true, ..Caps::PLAIN }, (120, 30));
-        assert!(two.lines().any(|l| l.contains("pass 2") && l.contains('█')), "{two}");
+        assert!(two.lines().any(|l| l.contains("pass 2") && l.contains('━')), "{two}");
         let (short, _) = show(&view, &mut Ui::new(), Caps { unicode: true, ..Caps::PLAIN }, (100, 12));
         golden("screen_done", &short);
     }

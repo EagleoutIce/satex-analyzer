@@ -2026,3 +2026,42 @@ fn a_japanese_document_builds_through_dvipdfmx() {
 fn which(program: &str) -> bool {
     satex::project::paths::which(program).is_ok()
 }
+
+/// The tools run in the output directory, and still find the bibliography and the styles beside the document.
+#[test]
+#[cfg(unix)]
+fn tools_find_the_documents_files_from_the_output_directory() {
+    let tools = ["pdflatex", "kpsewhich", "biber", "bibtex"];
+    if !crate::support::installed()
+        || tools.iter().any(|t| satex::project::paths::which(t).is_err())
+        || !crate::support::installed_file_has("biblatex.sty", "")
+    {
+        return;
+    }
+    let rows = [
+        ("biber", "\\usepackage[backend=biber]{biblatex}\n\\addbibresource{refs.bib}\n", "\\printbibliography"),
+        ("bibtex", "", "\\bibliographystyle{own}\\bibliography{refs}"),
+    ];
+    for (tool, head, tail) in rows {
+        let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-compile-out-{tool}")));
+        let doc = format!(
+            "\\documentclass{{article}}\n{head}\\begin{{document}}\nSee \\cite{{knuth}}.\n{tail}\n\\end{{document}}\n"
+        );
+        std::fs::write(dir.join("doc.tex"), doc).unwrap();
+        std::fs::write(dir.join("latexmkrc"), "$pdf_mode = 1;\n$out_dir = 'build';\n").unwrap();
+        std::fs::write(dir.join("refs.bib"), "@book{knuth, author={D. Knuth}, title={T}, year={1984}}\n").unwrap();
+        let plain = std::process::Command::new("kpsewhich").arg("plain.bst").output().unwrap().stdout;
+        std::fs::copy(String::from_utf8_lossy(&plain).trim(), dir.join("own.bst")).unwrap();
+        let out = crate::support::satex()
+            .env("SATEX_CACHE", own_cache(&dir))
+            .args(["compile", "-f", "doc.tex", "--no-tui", "--system", "satex"])
+            .args(["--set", "limits.seconds=0", "--set", "compile.explain=false"])
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert!(out.status.success(), "{tool}\n{said}");
+        let bbl = std::fs::read_to_string(dir.join("build/doc.bbl")).unwrap_or_default();
+        assert!(bbl.contains("knuth"), "{tool}: {bbl}\n{said}");
+    }
+}

@@ -423,13 +423,14 @@ pub fn draw(f: &mut Frame, s: &Stepper, caps: Caps) {
     let count = format!("step {} of {} ", s.at + 1, s.steps.len());
     let room = usize::from(head.width).saturating_sub(place.chars().count() + count.len() + 4).min(40);
     let full = if s.steps.len() < 2 { room } else { s.at * room / (s.steps.len() - 1) };
+    let (done, open) = g.bar.track(full as f64 / room.max(1) as f64, room);
     let gap = usize::from(head.width).saturating_sub(place.chars().count() + count.len() + room + 2);
     f.render_widget(
         Line::from(vec![
             Span::styled(place, th.bold),
             Span::raw(" ".repeat(gap)),
-            Span::styled(g.full.repeat(full), th.bold),
-            Span::styled(g.empty.repeat(room - full), th.dim),
+            Span::styled(done, th.bold),
+            Span::styled(open, th.dim),
             Span::raw("  "),
             Span::styled(count, th.dim),
         ]),
