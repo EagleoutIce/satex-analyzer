@@ -1657,8 +1657,10 @@ fn unresolved_files(report: &mut Report) {
         crate::linter::shared::messages(analysis, |text| absent_file(text).or_else(|| named(text)))
             .map(|(.., name)| name)
             .collect();
-    // without a format nothing that follows can be told, so this is said once, where the document begins
-    if let Some(none) = analysis.facts.diagnostics.iter().find(|d| d.code == Code::NoFormat) {
+    // Without a format no undefined name can be told, so this is said once, where the document begins. A document of
+    // primitives only needs none.
+    let asks = || analysis.facts.expansions.iter().any(|e| e.meaning.undefined());
+    if let Some(none) = analysis.facts.diagnostics.iter().find(|d| d.code == Code::NoFormat).filter(|_| asks()) {
         let at = Span::new(analysis.main_file, 1, 1);
         let fix = "install TeX Live or MiKTeX, or set texmf.roots or texlive.root in satex.yaml";
         let message = format!("no TeX installation found: {}", none.message);
@@ -1674,7 +1676,11 @@ fn unresolved_files(report: &mut Report) {
             continue;
         }
         let message = match load.status {
-            LoadStatus::NotFound if empty => format!("no TeX installation to search in: {distribution}"),
+            LoadStatus::NotFound if empty => format!(
+                "{} `{}` is not beside the document, and no TeX installation was found",
+                load.kind.as_str(),
+                load.name
+            ),
             LoadStatus::NotFound => {
                 let (message, _) = not_found(&load.name, load.kind.is_package(), &distribution);
                 // TeX asks for another name, and stops where it cannot ask (tex.web § 530)

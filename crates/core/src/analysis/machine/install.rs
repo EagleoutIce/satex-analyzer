@@ -334,7 +334,7 @@ impl<'a> Machine<'a> {
                 );
                 return false;
             }
-            self.run_without_format();
+            // asked for without a format: the primitives are all there is, and nothing is missing
             return false;
         };
         let source = self

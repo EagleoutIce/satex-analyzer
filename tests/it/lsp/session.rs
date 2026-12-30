@@ -660,12 +660,12 @@ fn a_package_installed_while_the_server_runs_is_found() {
     let main = dir.join("a.tex");
     server.open_text(&main, &format!("{CATCODES}\\input zzmark \\zzmark\n\\begin{{document}}\n"));
     let said = |server: &mut Server| server.published()["params"]["diagnostics"].to_string();
-    while !said(&mut server).contains("C039") {}
+    while !said(&mut server).contains("`zzmark`") {}
     std::fs::create_dir_all(tree.join("own")).unwrap();
     std::fs::write(tree.join("own/zzmark.tex"), "\\def\\zzmark{\\zzcame}\n").unwrap();
     loop {
         let now = said(&mut server);
-        if !now.contains("C039") && now.contains("begin") {
+        if !now.contains("`zzmark`") && now.contains("begin") {
             break;
         }
     }
