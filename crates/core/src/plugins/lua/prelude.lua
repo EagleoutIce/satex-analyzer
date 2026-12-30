@@ -188,6 +188,24 @@ t.scale = function(v, f)
   return t.round(v * f)
 end
 t.getmodevalues = function() return listed("tex.getmodevalues") end
+-- LuaTeX manual, "Nesting": of the semantic nest, satex knows the mode of its top. An inner mode is negative.
+local modes = inverse("tex.getmodevalues")
+local top = setmetatable({}, {
+  __index = function(_, k)
+    if k ~= "mode" then return marker end
+    local name, inner = satex.mode()
+    local n = modes[name]
+    if not n then return marker end
+    return inner and -n or n
+  end,
+  __newindex = function() unknown() end,
+})
+t.nest = setmetatable({}, {
+  __index = function(_, k) if k == "top" then return top end return marker end,
+  __newindex = function() unknown() end,
+  __len = function() unknown() end,
+})
+t.forcehmode = function(indented) satex.forcehmode(indented == true) end
 t.runtoks = function(f)
   if type(f) ~= "function" then unknown() end
   satex.capture(true)

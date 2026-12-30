@@ -1285,6 +1285,37 @@ fn a_callback_of_the_font_loader_is_not_one_of_a_package() {
     assert!(crate::support::body(&analysis, "added").contains("yes"));
 }
 
+/// `\textasciigrave` asks `tex.nest.top.mode`, and in vertical mode comes again after `tex.forcehmode`.
+/// The modes as lualatex 1.24 prints them.
+#[test]
+fn lua_knows_the_mode_and_starts_a_paragraph() {
+    let source = r#"\documentclass{article}
+\newcommand\Mode[1]{\xdef#1{\directlua{tex.sprint(tex.nest.top.mode)}}}
+\begin{document}
+\Mode\Vert
+\everypar{\gdef\Par{started}}\textasciigrave\ifhmode\gdef\After{horizontal}\fi\Mode\Hor
+\setbox0\hbox{\Mode\Inner$\Mode\Math$}$$\Mode\Display$$
+\setbox0\vbox{\Mode\InnerVert}
+\end{document}
+"#;
+    let cfg = Config { engine: Some(Engine::LuaHBTeX), ..crate::support::config() };
+    let analysis = Machine::analyze(source, None, &cfg);
+    let wanted = [
+        ("Vert", "1"),
+        ("Par", "started"),
+        ("After", "horizontal"),
+        ("Hor", "134"),
+        ("Inner", "-134"),
+        ("Math", "-267"),
+        ("Display", "267"),
+        ("InnerVert", "-1"),
+    ];
+    for (name, body) in wanted {
+        assert_eq!(crate::support::body(&analysis, name).trim_end(), body, "{name}");
+    }
+    assert!(analysis.facts.diagnostics.iter().all(|d| d.code != Code::UnknownTextRun));
+}
+
 #[test]
 fn a_tagged_lualatex_document_is_wholly_analyzed() {
     for first in ["\\DocumentMetadata{}", "\\RequirePackage{pdfmanagement-testphase}\\DocumentMetadata{}"] {

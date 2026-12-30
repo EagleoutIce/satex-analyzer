@@ -153,8 +153,11 @@ impl<'a> Machine<'a> {
     }
 
     pub(super) fn names_math_char(&self, sym: Sym) -> bool {
-        matches!(self.env.meaning(sym), Meaning::Register(crate::engine::tex::RegKind::MathChar, _))
-            || self.math_char_command(sym).is_some()
+        matches!(
+            self.env.meaning(sym),
+            Meaning::Register(crate::engine::tex::RegKind::MathChar | crate::engine::tex::RegKind::UMathChar, _)
+                | Meaning::Char(_, Catcode::Letter | Catcode::Other)
+        ) || self.math_char_command(sym).is_some()
     }
 
     pub(super) fn adds_no_atom(&self, sym: Sym) -> bool {
@@ -163,7 +166,9 @@ impl<'a> Machine<'a> {
             Meaning::Primitive(P::Register(
                 crate::engine::tex::RegKind::MathChar | crate::engine::tex::RegKind::UMathChar,
             )) => false,
-            Meaning::Register(crate::engine::tex::RegKind::MathChar, _) => true,
+            // tex.web §§ 1151, 1154
+            Meaning::Register(crate::engine::tex::RegKind::MathChar | crate::engine::tex::RegKind::UMathChar, _)
+            | Meaning::Char(_, Catcode::Letter | Catcode::Other) => true,
             Meaning::Primitive(P::Command(crate::engine::builtins::Syntax::Number))
                 if self.math_char_command(sym).is_some()
                     || matches!(self.name(self.env.identity(sym)), "mathaccent" | "radical") =>

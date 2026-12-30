@@ -595,6 +595,8 @@ const OPS: &[(&str, Op)] = &[
     ("satex.font_slot_of_name", font_slot_of_name),
     ("satex.new_font", new_font),
     ("satex.append", append),
+    ("satex.mode", mode),
+    ("satex.forcehmode", force_hmode),
     ("font.id", font_id),
     ("token.scan_string", scan_string),
     ("token.scan_argument", scan_argument),
@@ -2766,6 +2768,35 @@ fn append<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> 
     run.m.adds_anything();
     if matches!(arg(&args, 0), LV::Boolean(true)) {
         run.m.defer(Whatsit::Lua { code: LateLua::Function(None), by, span });
+    }
+    ret(lua, ())
+}
+
+/// The mode's name in `tex.getmodevalues` and whether it is an inner one.
+fn mode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
+    use crate::engine::mode::Modes;
+    let mode = run.borrow().m.mode;
+    let kinds = [
+        (Modes::ANY_VERTICAL, Modes::INTERNAL_VERTICAL, "vertical"),
+        (Modes::ANY_HORIZONTAL, Modes::RESTRICTED_HORIZONTAL, "horizontal"),
+        (Modes::ANY_MATH, Modes::MATH, "math"),
+    ];
+    match kinds.iter().find(|(any, ..)| mode.is_known() && mode.meets(*any)) {
+        Some(&(_, inner, name)) => ret(lua, (name, mode == inner)),
+        None => ret(lua, marker(lua)?),
+    }
+}
+
+/// `tex.forcehmode`: `new_graf` in vertical mode, else nothing.
+fn force_hmode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    use crate::engine::mode::Modes;
+    let mut run = run.borrow_mut();
+    if !run.m.mode.is_known() {
+        return unknown(lua);
+    }
+    if run.m.mode.within(Modes::ANY_VERTICAL) {
+        let span = run.span;
+        run.m.new_graf(span, matches!(arg(&args, 0), LV::Boolean(true)));
     }
     ret(lua, ())
 }

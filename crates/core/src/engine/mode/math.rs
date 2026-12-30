@@ -311,7 +311,7 @@ impl Machine<'_> {
     /// tex.web § 755
     pub(super) fn math_italic(&mut self, font: u32, c: u32, text: bool) -> Dim {
         if let Some(shaping) = self.native_shaping(font) {
-            return if shaping.math_upright(c) { Dim::exact(0) } else { Dim::ANY };
+            return self.font_size(font).and_then(|z| shaping.math_italic(c, z)).unwrap_or(Dim::ANY);
         }
         let known = self.font_metrics(font).zip(self.font_size(font));
         let Some((m, z)) = known else { return Dim::ANY };
@@ -364,6 +364,26 @@ impl Machine<'_> {
             return;
         };
         self.math_atom(class, fam, ch);
+    }
+
+    /// A character `\Umathchardef` defined, in math.
+    pub(crate) fn umath_char(&mut self, code: Option<i64>) {
+        let parts = code.map(crate::engine::commands::umath_parts);
+        self.tail_class(parts.map(|p| p.0));
+        if self.natural.is_none() {
+            return;
+        }
+        let fam = self.intern("fam");
+        let family = parts.and_then(|(class, family, _)| match self.env.value(fam) {
+            _ if class != 7 => Some(family),
+            Value::Int(f) if (0..256).contains(&f) => Some(f),
+            Value::Int(_) => Some(family),
+            _ => None,
+        });
+        match parts.zip(family) {
+            Some(((class, _, ch), family)) => self.math_atom(class, family, ch as u32),
+            None => *self.natural = None,
+        }
     }
 
     /// tex.web § 1151
@@ -765,9 +785,9 @@ impl Machine<'_> {
         let font = self.family_font(by, fam);
         let known = font.and_then(|f| Some((f, self.font_metrics(f)?, self.font_size(f)?)));
         let Some((font, m, z, b)) = known.and_then(|(f, m, z)| Some((f, m.clone(), z, m.char_box(ch, z)?))) else {
-            let first = accent.is_none() && n.math_prev.is_none() && t != 1;
+            let plain = accent.is_none() && t != 1;
             *self.natural =
-                font.filter(|_| first).and_then(|font| self.native_atom(n, t, [fam, font.into(), ch.into()]));
+                font.filter(|_| plain).and_then(|font| self.native_atom(n, t, [fam, font.into(), ch.into()]));
             return;
         };
         // tex.web § 752, tex.web § 755
@@ -839,17 +859,21 @@ impl Machine<'_> {
         *self.natural = Some(n);
     }
 
-    /// A character of an OpenType math font that begins a formula or follows a box. LuaTeX sets one without an italic
-    /// correction as its glyph.
+    /// A character of an OpenType math font. LuaTeX sets its glyph and, unless scripts follow, its italic correction,
+    /// also before another character: such a font has no kerns between them.
     fn native_atom(&mut self, mut n: Natural, t: u8, [fam, font, ch]: [i64; 3]) -> Option<Natural> {
         let (font, ch) = (font as u32, ch as u32);
         if !self.out.plugins.engine.has_luatex() {
             return None;
         }
-        let shaping = self.native_shaping(font).filter(|s| s.math_upright(ch))?;
-        let size = self.font_size(font)?;
-        let b = shaping.glyph_box(ch, size);
+        let (shaping, size) = (self.native_shaping(font)?, self.font_size(font)?);
+        shaping.math_italic(ch, size)?;
+        let b = shaping.math_box(ch, size)?;
         let [w, h, d] = [b.width.known()?, b.height.known()?, b.depth.known()?].map(Dim::exact);
+        if let Some(prev) = n.math_prev {
+            let (_, font, ch) = prev.filter(|&(_, f, _)| self.native_shaping(f).is_some())?;
+            n.along = n.along.extended_by(self.math_italic(font, ch, false));
+        }
         let space = self.begin_atom(&mut n, t);
         n.along = n.along.extended_by(space).extended_by(w);
         (n.height, n.depth) = (n.height.max(h), n.depth.max(d));

@@ -107,7 +107,7 @@ impl Machine<'_> {
     }
 
     /// tex.web § 1091
-    pub(super) fn new_graf(&mut self, span: Span, indented: bool) {
+    pub(crate) fn new_graf(&mut self, span: Span, indented: bool) {
         self.set_engine("par.shrink", Value::Int(0), true);
         let on_page = self.mode == Modes::VERTICAL;
         if on_page && !self.page_empty() {

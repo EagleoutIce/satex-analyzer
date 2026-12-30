@@ -3408,6 +3408,41 @@ fn ragged_lines_of_an_opentype_font_have_their_height() {
     }
 }
 
+/// LuaTeX sets a character of an OpenType math font as its glyph and its italic correction, in small sizes the
+/// alternate glyph that `+ssty=0` asks for.
+#[test]
+fn a_character_of_an_opentype_math_font_has_its_size() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"% !TeX program = lualatex
+\documentclass{article}
+\usepackage{unicode-math}
+\setmathfont{Latin Modern Math}
+\newcommand\Size[2]{\setbox0\hbox{#2}\xdef#1{\the\wd0/\the\ht0/\the\dp0}}
+\begin{document}
+\Size\Ma{$1$}\Size\Mb{$+$}\Size\Mc{$\hbox{a}=$}\Size\Md{$f$}\Size\Me{$xy$}\Size\Mf{$\varepsilon$}
+\Size\Mg{\scriptsize$\varepsilon$}\Size\Mh{\scriptsize$x$}\Size\Mi{\tiny$1$}
+\end{document}",
+    );
+    // As lualatex prints them.
+    let sizes = [
+        ("Ma", "5.0pt/6.66pt/0.0pt"),
+        ("Mb", "7.78pt/5.83pt/0.83pt"),
+        ("Mc", "15.55771pt/4.48pt/0.11pt"),
+        ("Md", "5.79999pt/7.05pt/2.05pt"),
+        ("Me", "10.9pt/4.42pt/2.05pt"),
+        ("Mf", "4.66pt/4.53pt/0.22pt"),
+        ("Mg", "3.78pt/3.157pt/0.14pt"),
+        ("Mh", "4.536pt/3.087pt/0.07pt"),
+        ("Mi", "3.405pt/3.33pt/0.0pt"),
+    ];
+    for (name, size) in sizes {
+        assert_eq!(body(&analysis, name), size, "{name}");
+    }
+}
+
 /// tex.web §§ 970-977. Sizes are the installed pdflatex's, and TeX Live 2019's microtype protrudes `A` and `--` less.
 #[test]
 fn left_protrusion_of_a_line_is_known() {

@@ -1051,7 +1051,7 @@ T node.whatsits 33 pdf_link_state
 T tex.getmodevalues 0 unset
 T tex.getmodevalues 1 vertical
 T tex.getmodevalues 134 horizontal
-T tex.getmodevalues 267 math)
+T tex.getmodevalues 267 math
 T callback.register 1 find_write_file
 T callback.register 2 find_output_file
 T callback.register 3 find_image_file

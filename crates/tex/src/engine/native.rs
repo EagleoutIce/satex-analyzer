@@ -40,6 +40,8 @@ pub struct GlyphBox {
 enum On {
     Certain,
     Maybe,
+    /// luaotfload's `+tag=n`, the alternate asked for, counted from 0.
+    Nth(u16),
 }
 
 type LigKey = (u16, usize, u16);
@@ -49,6 +51,10 @@ pub struct Shaping {
     pairs: Vec<u16>,
     liga: Vec<u16>,
     others: Vec<(u8, u16)>,
+    /// `GSUB` lookups of alternates alone, with the one asked for.
+    choices: Vec<(u16, u16)>,
+    /// luaotfload's `mode=base`: the features change the characters themselves, which math reads.
+    base: bool,
     all_loose: bool,
     /// The texts the font's mapping reads.
     mapped: Vec<Vec<u32>>,
@@ -109,12 +115,13 @@ fn scaled(units: (i64, i64), size: i64, upem: i64) -> Dim {
     Dim::range(lo, hi)
 }
 
-/// Text the default shaper sets glyph by glyph: Latin, digits, punctuation, kana and Han with their full-width forms
+/// Text the default shaper sets glyph by glyph: Latin, Greek without accents, mathematical letters, digits, punctuation,
+/// kana and Han with their full-width forms
 /// (no marks, ignorables, compatibility characters or special scripts, as Hangul is one).
 fn plain(c: u32) -> bool {
-    matches!(c, 0x21..=0x7e | 0xa1..=0xac | 0xae..=0x2af | 0x1e00..=0x1eff | 0x2010..=0x2027 | 0x2030..=0x205e
+    matches!(c, 0x21..=0x7e | 0xa1..=0xac | 0xae..=0x2af | 0x391..=0x3a9 | 0x3b1..=0x3c9 | 0x1e00..=0x1eff | 0x2010..=0x2027 | 0x2030..=0x205e
         | 0x3001..=0x3029 | 0x3041..=0x3096 | 0x309b..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff
-        | 0xff01..=0xff9d | 0x20000..=0x2a6df | 0x2a700..=0x2ebef | 0x30000..=0x323af)
+        | 0xff01..=0xff9d | 0x1d400..=0x1d7ff | 0x20000..=0x2a6df | 0x2a700..=0x2ebef | 0x30000..=0x323af)
 }
 
 impl Shaping {
@@ -136,15 +143,17 @@ impl Shaping {
             on.insert(Tag::from_bytes(t), if certain { On::Certain } else { On::Maybe });
         }
         let (mut script, mut language, mut mapped, mut harf) = (None, None, Vec::new(), false);
-        let mut itlc = Some(true);
+        let (mut itlc, mut base) = (Some(true), false);
         for item in features.split([';', ',']).map(str::trim).filter(|s| !s.is_empty()) {
             let (key, value) = item.split_once('=').map_or((item, None), |(k, v)| (k.trim(), Some(v.trim())));
             match (key, value) {
                 ("mapping", Some(m)) => mapped.extend(mapping(m)?),
                 ("script", Some(s)) => script = Some(tag(s)?),
                 ("language", Some(l)) => language = Some(tag(l)?),
-                ("mode", Some(mode @ ("node" | "base" | "harf"))) => harf = mode == "harf",
+                ("mode", Some(mode @ ("node" | "base" | "harf"))) => (harf, base) = (mode == "harf", mode == "base"),
                 ("color", _) | ("shaper", Some("ot")) => {}
+                // It sets `\fontdimen`s, no glyph (luaotfload-features.lua).
+                ("mathfontdimen", _) if lua => {}
                 ("+tlig" | "tlig" | "+trep" | "trep", None | Some("yes" | "true")) if lua => {
                     mapped.extend(mapping("tex-text")?)
                 }
@@ -154,6 +163,7 @@ impl Shaping {
                         (Some(b'-'), None) => (&k[1..], On::Certain),
                         (_, None | Some("yes" | "true")) => (k, On::Certain),
                         (_, Some("no" | "false")) => (k, On::Certain),
+                        (Some(b'+'), Some(n)) if lua => (&k[1..], n.parse().map_or(On::Maybe, On::Nth)),
                         (_, Some(_)) => (k.trim_start_matches('+'), On::Maybe),
                     };
                     let t = tag(name)?;
@@ -173,6 +183,8 @@ impl Shaping {
             pairs: Vec::new(),
             liga: Vec::new(),
             others: Vec::new(),
+            choices: Vec::new(),
+            base: lua && base,
             all_loose: false,
             mapped,
             glyph_heights,
@@ -215,6 +227,11 @@ impl Shaping {
                     s.pairs.push(index);
                 } else if state == On::Certain && plain_flags && k == 0 && all(LIGA) {
                     s.liga.push(index);
+                } else if let On::Nth(n) = state
+                    && k == 0
+                    && all(ALTERNATE)
+                {
+                    s.choices.push((index, n));
                 } else {
                     s.others.push((k as u8, index));
                 }
@@ -296,6 +313,29 @@ impl Shaping {
         if face.tables().gdef.and_then(|d| d.glyph_class(gid)) == Some(ttf_parser::gdef::GlyphClass::Mark) {
             return true;
         }
+        self.choices.iter().any(|&(i, _)| self.alternate(i, gid, 0).is_some()) || self.read_by_others(gid)
+    }
+
+    /// The `n`th alternate `lookup` has for `g`, `g` where it has fewer, `None` where it has none.
+    fn alternate(&self, lookup: u16, g: GlyphId, n: u16) -> Option<GlyphId> {
+        let lookup = self.map.face()?.tables().gsub?.lookups.get(lookup)?;
+        lookup.subtables.into_iter::<Sub>().find_map(|s| {
+            let Sub::Alternate(s) = s else { return None };
+            Some(s.alternate_sets.get(s.coverage.get(g)?)?.alternates.get(n).unwrap_or(g))
+        })
+    }
+
+    /// The glyph a math font sets for `c` (font-oto.lua, `basesubstitutions`), `None` where unknown.
+    fn math_glyph(&self, c: u32) -> Option<GlyphId> {
+        let g = GlyphId(self.glyph(c)?);
+        let mut chosen = self.choices.iter().filter_map(|&(i, n)| self.alternate(i, g, n));
+        let Some(to) = chosen.next() else { return Some(g) };
+        (self.base && chosen.next().is_none()).then_some(to)
+    }
+
+    fn read_by_others(&self, gid: GlyphId) -> bool {
+        let g = gid.0;
+        let Some(face) = self.map.face() else { return true };
         let tables = [face.tables().gsub, face.tables().gpos];
         self.contexts_ask(gid, Ask::Free).is_some()
             || self.others.iter().any(|&(k, i)| {
@@ -584,24 +624,41 @@ impl Shaping {
             let marked = t & GLYPH == 0 && !plain(t & !LOOSE);
             return GlyphBox { advance: None, width: any(0, false), height: any(1, marked), depth: any(2, marked) };
         };
+        let mut b = self.sized(g, size);
+        if !self.glyph_heights {
+            (b.height, b.depth) = (any(1, false), any(2, false));
+        }
+        b
+    }
+
+    fn sized(&self, g: u16, size: i64) -> GlyphBox {
         let adv = i64::from(self.map.advances.get(usize::from(g)).or(self.map.advances.last()).copied().unwrap_or(0));
         let (lo, hi) = self.bounds().get(usize::from(g)).copied().unwrap_or_default();
         let width = self.item(adv, size);
-        if !self.glyph_heights {
-            return GlyphBox { advance: Some(adv), width, height: any(1, false), depth: any(2, false) };
-        }
         let bottom = self.extent(lo.into(), size);
         let (height, depth) = (self.extent(hi.into(), size), Dim::range(-bottom.hi, -bottom.lo));
         GlyphBox { advance: Some(adv), width, height, depth }
     }
 
-    /// Whether `c` of a math font has no italic correction. A font without a `MATH` table is set by TeX's old rules.
-    pub fn math_upright(&self, c: u32) -> bool {
-        let face = self.map.face();
-        let italics = face.as_ref().and_then(|f| f.tables().math).and_then(|m| m.glyph_info);
-        self.glyph(c)
-            .zip(italics)
-            .is_some_and(|(g, i)| i.italic_corrections.and_then(|v| v.get(GlyphId(g))).is_none_or(|v| v.value == 0))
+    /// `glyph_box` of `c` in math, `None` where the glyph is not known.
+    pub fn math_box(&self, c: u32, size: i64) -> Option<GlyphBox> {
+        let g = self.math_glyph(c)?;
+        if self.choices.is_empty() || self.glyph(c) == Some(g.0) && !self.loose(c) {
+            return Some(self.glyph_box(c, size));
+        }
+        let text = self.mapped.iter().any(|text| *text == [c]);
+        let base = GlyphId(self.glyph(c)?);
+        let known = plain(c) && !text && !self.all_loose && self.glyph_heights;
+        (known && !self.read_by_others(base) && !self.read_by_others(g)).then(|| self.sized(g.0, size))
+    }
+
+    /// The italic correction of `c` in a math font, `None` without a `MATH` table: TeX's old rules set such a font.
+    pub fn math_italic(&self, c: u32, size: i64) -> Option<Dim> {
+        let glyph = self.math_glyph(c)?;
+        let face = self.map.face()?;
+        let italics = face.tables().math?.glyph_info?.italic_corrections;
+        let units = italics.and_then(|v| v.get(glyph)).map_or(0, |v| v.value.into());
+        Some(if units == 0 { Dim::exact(0) } else { self.item(units, size) })
     }
 
     /// luaotfload's `font-imp-italics`: the kern of `\/` after `t`. TeX still sees the letters a ligature is made of.
@@ -955,10 +1012,12 @@ impl Query<'_> {
 
 const PAIR: u8 = 2;
 const LIGA: u8 = 4;
+const ALTERNATE: u8 = 8;
 
 fn sub_kind(s: Sub) -> u8 {
     match s {
         Sub::Ligature(_) => LIGA,
+        Sub::Alternate(_) => ALTERNATE,
         _ => 1,
     }
 }
@@ -1014,7 +1073,11 @@ fn lookups(table: &LayoutTable, on: &HashMap<Tag, On>, script: Option<Tag>, lang
             let Some(f) = table.features.get(i) else { continue };
             for l in f.lookup_indices {
                 let e = found.entry(l).or_insert(state);
-                *e = if *e == On::Certain || state == On::Certain { On::Certain } else { On::Maybe };
+                *e = match (*e, state) {
+                    (On::Certain, _) | (_, On::Certain) => On::Certain,
+                    (a, b) if a == b => a,
+                    _ => On::Maybe,
+                };
             }
         }
         per.push(found);
@@ -1022,8 +1085,8 @@ fn lookups(table: &LayoutTable, on: &HashMap<Tag, On>, script: Option<Tag>, lang
     let mut out: HashMap<u16, On> = HashMap::default();
     for found in &per {
         for &l in found.keys() {
-            let everywhere = per.iter().all(|f| f.get(&l) == Some(&On::Certain));
-            out.insert(l, if everywhere { On::Certain } else { On::Maybe });
+            let everywhere = per.iter().all(|f| f.get(&l) == found.get(&l));
+            out.insert(l, found.get(&l).copied().filter(|_| everywhere).unwrap_or(On::Maybe));
         }
     }
     let mut out: Vec<_> = out.into_iter().collect();

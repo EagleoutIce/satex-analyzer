@@ -121,6 +121,10 @@ impl<'a> Machine<'a> {
                     if self.mode.within(crate::engine::mode::Modes::ANY_MATH) {
                         self.math_code_char(code);
                     }
+                } else if kind == crate::engine::tex::RegKind::UMathChar
+                    && self.mode.within(crate::engine::mode::Modes::ANY_MATH)
+                {
+                    self.umath_char(self.env.value(sym).as_int());
                 } else if matches!(kind, crate::engine::tex::RegKind::MathChar | crate::engine::tex::RegKind::UMathChar)
                 {
                     self.text_math_char(sym, kind, span);
