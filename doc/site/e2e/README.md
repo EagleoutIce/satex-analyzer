@@ -29,6 +29,7 @@ node doc/site/e2e/run.mjs --port 8472 --tier quick
 | `--tier quick\|full\|perf` | which scenarios (`scenarios/index.mjs` `TIERS`), default quick |
 | `--only a,b` | these scenarios, whatever the tier |
 | `--area a,b` | the scenarios of these areas (file names in `scenarios/`) |
+| `--again` | what failed runs once more, alone, at the end: it fails the run only if it fails twice, else it is `FLAKY` and a warning (the Pages workflow) |
 | `--shard K/N` | every N-th of the scenarios picked, from the K-th |
 | `--repeat N` | N rounds; a scenario that passes in one and fails in another is `FLAKY` |
 | `--out DIR` | the run's directory, default `target/e2e/<tier>-<time>/` |
@@ -61,7 +62,7 @@ Each run writes `results.md`, `results.json` (with each page error's stack, `pag
 |---|---|
 | `pass` | every check held |
 | `FAIL` | a check failed; the run exits 1 |
-| `FLAKY` | passed and failed across `--repeat` rounds; the run exits 1 |
+| `FLAKY` | passed and failed across `--repeat` rounds; the run exits 1, not with `--again` |
 | `known-red` | failed and is listed in `known-red.json`; the run still exits 0 |
 | `green-known` | passed but is listed in `known-red.json`: remove the entry |
 

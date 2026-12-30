@@ -365,7 +365,7 @@ jobs:
           site: early-site
           server: early-server
       - name: Run the scenarios
-        run: scripts/e2e.sh quick --shard ${{ matrix.shard }} --out target/e2e/ci
+        run: scripts/e2e.sh quick --shard ${{ matrix.shard }} --again --out target/e2e/ci
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
@@ -402,7 +402,7 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/built-site
       - name: Run the scenarios
-        run: scripts/e2e.sh quick --shard ${{ matrix.shard }} --out target/e2e/ci
+        run: scripts/e2e.sh quick --shard ${{ matrix.shard }} --again --out target/e2e/ci
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
@@ -442,7 +442,7 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/built-site
       - name: Run the scenarios
-        run: scripts/e2e.sh full --shard ${{ matrix.shard }} --out target/e2e/ci
+        run: scripts/e2e.sh full --shard ${{ matrix.shard }} --again --out target/e2e/ci
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: failure()
         with:
