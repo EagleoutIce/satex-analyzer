@@ -14502,6 +14502,12 @@
       const te = (t) => t.e - /\}*$/.exec(B.slice(t.s, t.e))[0].length;
       // (by the change, not the caret: one moved back by an arrow key into the words before it leaves them as they are)
       let A = [...para].reverse().find((t) => te(t) <= Math.max(g.at, P) && (te(t) < P || te(t) === P && !/\S/.test(g.text[te(t)] ?? ' ')));
+      // a change in a display the build holds, or in the first word after it: laid on from the word before the display,
+      // which is laid out again. The page's row there stands as high as the letters typed so far (`o` of `ok` 3 pt higher), and
+      // a glyph of the display (a denominator) stands on no row of the paragraph
+      const shown = A && [A.s, ...[...B.slice(A.e, P).matchAll(/\\\[|\$\$|\\begin\{[a-z]+\*?\}/g)].map((m) => A.e + m.index + m[0].length)].map((at) => PE.displayAt(B, at)).find((r) => r && r.s < P && !/\S\s/.test(B.slice(r.e, P)));
+      const before = shown && [...para].reverse().find((t) => te(t) <= shown.s);
+      if (before) A = before;
       if (A) A = { ...A, e: te(A) };
       // typing at a paragraph's start (after Enter), or into its first word (`Itconverges|more`): the text stands from
       // there (that word's start), on that word's row
@@ -14509,7 +14515,7 @@
       // a command between A and the change (`about \\model{} here,|`) sets words no source word pairs with, which the
       // text from A drops, a display's closer (`\\]⏎and,|`) starts a row of its own: the echo starts at the first word
       // after it, the row before it as the page set it
-      const N = A && /\\[A-Za-z@\]]|\$\$/.test(B.slice(A.e, P)) && para.find((t) => t.s > A.e && t.s <= P && !/\\/.test(B.slice(t.s, P)));
+      const N = A && !before && /\\[A-Za-z@\]]|\$\$/.test(B.slice(A.e, P)) && para.find((t) => t.s > A.e && t.s <= P && !/\\/.test(B.slice(t.s, P)));
       if (N) A = { s: N.s, e: N.s, w: [N.w[0], N.w[1], N.w[2], N.w[1], N.w[4], ''] };
       // a word the build broke at its row's end (`din-` / `go`) ends on the next row: the echo sets it whole again, from its
       // start (after its first part, at the row's edge, all that follows went a row down as the build landed)
@@ -14532,7 +14538,7 @@
       // fraction the build holds half of, are no formula), and stands as the page set it where the change comes after it:
       // the echo starts at its left edge or its right one, on the text's baseline, never at a glyph inside it
       const inl = A && !D ? PE.inlineAt(B, P) : null, inside = inl && P < inl.e;
-      const calls = A && !D && !inside ? pdfCallsOf(B, P) : [], done = calls.findLast(([s, e]) => s >= A.s && e <= P), within = calls.find(([s, e]) => s < P && P < e);
+      const calls = A && !D && !inside && !before ? pdfCallsOf(B, P) : [], done = calls.findLast(([s, e]) => s >= A.s && e <= P), within = calls.find(([s, e]) => s < P && P < e);
       if (done && done[1] > A.e - 1) {
         const last = pdfCallWords(b, para, done).filter((v) => !para.some((t) => t.w === v && t.s >= done[1])).at(-1);
         if (last && (A.s >= done[0] || last[1] > A.w[1] || last[4] > A.w[4] + 4)) {
@@ -14613,7 +14619,7 @@
       // may get), else the paragraph's widest row
       const hb = face ? face.box : pdfLineBox(b.boxes, pdfImgWords(img).filter((v) => Math.abs(v[4] - w[4]) < 1).sort((x, y) => x[1] - y[1]));
       const onPage = para.filter((t) => t.w[0] === w[0]), right = Math.max(hb ? hb.x + hb.w : 0, ...onPage.map((t) => t.w[3])), left = Math.min(hb ? hb.x : Infinity, ...onPage.map((t) => t.w[1]));
-      const bases = [...new Set(onPage.map((t) => Math.round(t.w[4] * 4) / 4))].sort((p, q) => p - q), steps = bases.slice(1).map((v, i) => v - bases[i]).filter((d) => d > f.size * 0.8 && d < f.size * 2.5).sort((p, q) => p - q);
+      const bases = [...new Set(onPage.filter((t) => !shown || t.s < shown.s || t.s >= shown.e).map((t) => Math.round(t.w[4] * 4) / 4))].sort((p, q) => p - q), steps = bases.slice(1).map((v, i) => v - bases[i]).filter((d) => d > f.size * 0.8 && d < f.size * 2.5).sort((p, q) => p - q);
       const skip = steps.length ? steps[steps.length >> 1] : f.size * 1.2;
       // a new paragraph (Enter) as the page sets them: its indent the common one of rows that start right of the
       // margin by under 3 em, its gap what baselines further apart than a line add; else 1.5 em and none
