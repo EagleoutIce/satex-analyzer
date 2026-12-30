@@ -112,6 +112,8 @@ export async function dated(p, sc) {
   const banner = () => p.eval(`document.querySelector('#play-pdf .pdf-fail')?.textContent ?? ''`);
   const build = async () => { await p.eval(`(self.__e2eG = document.querySelector('#play-pdf .pdf-page img')?.__build ?? null, document.getElementById('pdf-compile').click())`); return p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build && i.__build !== self.__e2eG && !document.querySelector('#play-pdf.pdf-running'); })()`, 90000); };
   if (!await build()) { res.fails.push('setup: the first build never landed'); return res; }
+  // the first page is there before the bar has the build's result
+  await p.until(`!/compiling/.test(document.getElementById('pdf-status').textContent)`, 20000);
   const bar0 = await p.eval(`document.getElementById('pdf-status').textContent`);
   if (!/error/.test(bar0)) { res.fails.push(`setup: the build did not fail: ${J(bar0)}`); return res; }
   await setText(p, sc.fixed);
@@ -121,6 +123,7 @@ export async function dated(p, sc) {
   if (old && !/older text/.test(old)) res.fails.push(`the old build's banner does not say it is of an older text: ${J(old)}`);
   if (/error/.test(bar) && !/older text/.test(bar)) res.fails.push(`the bar counts the old build's errors as the text's: ${J(bar)}`);
   if (!await build()) { res.fails.push('the second build never landed'); return res; }
+  await p.until(`!/compiling/.test(document.getElementById('pdf-status').textContent)`, 20000);
   const now = await banner(), bar1 = await p.eval(`document.getElementById('pdf-status').textContent`);
   if (now || /error|older/.test(bar1)) res.fails.push(`the build of the fixed text still shows a failure: ${J(now || bar1)}`);
   return res;
