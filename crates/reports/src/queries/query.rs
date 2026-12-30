@@ -2741,13 +2741,19 @@ fn expansions_among(analysis: &Analysis, keep: impl Fn(&crate::analysis::facts::
         .expansions
         .iter()
         .filter(|use_| keep(use_))
-        .map(|use_| {
+        // one row per meaning the name had at the place
+        .flat_map(|use_| {
+            let other = use_.also().iter().map(|a| a.1).sum();
+            let own = Some((use_.meaning, use_.count.saturating_sub(other))).filter(|o| o.1 > 0);
+            own.into_iter().chain(use_.also().iter().copied()).map(move |(meaning, count)| (use_, meaning, count))
+        })
+        .map(|(use_, meaning, count)| {
             let mut record = place(analysis, use_.span);
             record.insert("name".into(), json!(analysis.interner.cs(use_.name)));
-            record.insert("meaning".into(), json!(use_.meaning.as_str()));
+            record.insert("meaning".into(), json!(meaning.as_str()));
             record.insert(
                 "definition".into(),
-                match use_.meaning {
+                match meaning {
                     crate::analysis::facts::MeaningKind::Macro(def) => json!(def),
                     _ => Json::Null,
                 },
@@ -2755,7 +2761,7 @@ fn expansions_among(analysis: &Analysis, keep: impl Fn(&crate::analysis::facts::
             record.insert("package".into(), symbol(analysis, use_.package));
             record.insert("within".into(), symbol(analysis, use_.within));
             record.insert("node".into(), json!(use_.node));
-            record.insert("count".into(), json!(use_.count));
+            record.insert("count".into(), json!(count));
             record.insert("mode".into(), json!(use_.mode.names()));
             record.insert(
                 "arguments".into(),

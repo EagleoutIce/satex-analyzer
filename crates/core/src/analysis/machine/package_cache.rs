@@ -270,6 +270,12 @@ impl Packed for CachedExpansion {
         to.num(u64::from(self.mode.bits()) << 1 | u64::from(self.current));
         to.num(self.repeats.into());
         to.list(&self.cds);
+        to.num(self.also.len() as u64);
+        for (meaning, n) in &self.also {
+            to.num(meaning.0.into());
+            meaning.1.pack(to);
+            to.num((*n).into());
+        }
     }
     fn unpack(from: &mut Unpacker) -> Option<CachedExpansion> {
         let (name, span, fact, count) = (Sym::unpack(from)?, from.span()?, Packed::unpack(from)?, from.num()? as u32);
@@ -283,6 +289,9 @@ impl Packed for CachedExpansion {
             repeats: from.num()? as u32,
             current: mode & 1 != 0,
             cds: from.list()?,
+            also: (0..from.num()?)
+                .map(|_| Some(((from.num()? as u8, Packed::unpack(from)?), from.num()? as u32)))
+                .collect::<Option<_>>()?,
         })
     }
 }
@@ -377,12 +386,16 @@ struct CachedExpansion {
     cds: Vec<(VRef, u32)>,
     repeats: u32,
     current: bool,
+    also: Vec<(CachedMeaning, u32)>,
 }
+
+/// A [`MeaningKind`] with its definition by vertex.
+type CachedMeaning = (u8, Option<VRef>);
 
 struct CachedFact {
     package: Option<Sym>,
     node: Option<VRef>,
-    meaning: (u8, Option<VRef>),
+    meaning: CachedMeaning,
     within: Option<Sym>,
     arguments: Vec<Box<[Token]>>,
     depth: u16,
@@ -845,13 +858,16 @@ struct CacheFile<'a> {
     trees: Vec<Tree<'a>>,
 }
 
+/// A site and what its row counted before the segment: all uses and those of other kinds.
+type Base = ((Span, Sym), u32, Vec<(MeaningKind, u32)>);
+
 #[derive(Clone, Default)]
 pub(super) struct Log {
     pub(super) definitions: Vec<(Definition, bool)>,
     pub(super) defined_at: HashMap<(Sym, Span), Vec<usize>>,
     children: Vec<(String, String)>,
     pub(super) touched: HashMap<(Span, Sym), (Expansion, u32)>,
-    sites: Vec<((Span, Sym), u32)>,
+    sites: Vec<Base>,
     pub(super) conditionals: (Vec<crate::analysis::facts::Conditional>, crate::fixed::LookupMap<Span, usize>),
     /// With whether the meaning the first use met is the one from before the segment.
     site_modes: HashMap<(Span, Sym), (crate::engine::mode::Modes, Vec<ControlDep>, bool)>,
@@ -3702,25 +3718,31 @@ impl Machine<'_> {
                 false => self.resolve_cds(&st, &mut ids, &reached, before, site, &e.cds),
             };
             let unmet = self.package_capture.as_ref().is_some_and(|rec| !rec.log.touched.contains_key(&key));
+            let slot = |m: &mut Self, ids: &mut [Option<NodeId>], kind: CachedMeaning, node: Option<NodeId>| {
+                let of = |id: Option<NodeId>| id.or(node).map_or(MeaningKind::Unknown, MeaningKind::Macro);
+                match kind {
+                    (0, _) => MeaningKind::Primitive,
+                    (1, Some(n)) => of(m.resolve_one(&st, ids, &reached, before, site, n)),
+                    (2, _) => MeaningKind::Register,
+                    (3, _) => MeaningKind::Char,
+                    (4, _) => MeaningKind::Undefined,
+                    (6, _) => MeaningKind::UndefinedApproximated,
+                    (7, _) => MeaningKind::UndefinedOnArm,
+                    (8, _) => {
+                        let slot = before.slots.get(e.name.0 as usize);
+                        of(slot.and_then(|b| b.as_ref()?.defs.first().map(|d| d.site)))
+                    }
+                    _ => MeaningKind::Unknown,
+                }
+            };
+            let also: Vec<_> = e.also.iter().map(|&(kind, n)| (slot(self, &mut ids, kind, None), n)).collect();
+            let mut first = None;
             let made = match &e.fact {
-                Some(f) if existing.is_none() || unmet => {
+                Some(f) => {
                     let node = f.node.and_then(|n| self.resolve_one(&st, &mut ids, &reached, before, site, n));
-                    let of = |id: Option<NodeId>| id.or(node).map_or(MeaningKind::Unknown, MeaningKind::Macro);
-                    let meaning = match f.meaning {
-                        (0, _) => MeaningKind::Primitive,
-                        (1, Some(n)) => of(self.resolve_one(&st, &mut ids, &reached, before, site, n)),
-                        (2, _) => MeaningKind::Register,
-                        (3, _) => MeaningKind::Char,
-                        (4, _) => MeaningKind::Undefined,
-                        (6, _) => MeaningKind::UndefinedApproximated,
-                        (7, _) => MeaningKind::UndefinedOnArm,
-                        (8, _) => {
-                            let slot = before.slots.get(e.name.0 as usize);
-                            of(slot.and_then(|b| b.as_ref()?.defs.first().map(|d| d.site)))
-                        }
-                        _ => MeaningKind::Unknown,
-                    };
-                    Some(Expansion {
+                    let meaning = slot(self, &mut ids, f.meaning, node);
+                    first = Some((meaning, e.count.saturating_sub(e.also.iter().map(|a| a.1).sum())));
+                    (existing.is_none() || unmet).then(|| Expansion {
                         name: e.name,
                         span: key.0,
                         package: f.package,
@@ -3733,14 +3755,17 @@ impl Machine<'_> {
                         mode: e.mode,
                         depth: f.depth,
                         tokenized: f.tokenized,
+                        also: (!also.is_empty()).then(|| Box::new(also.clone())),
                     })
                 }
-                _ => None,
+                None => None,
             };
             let ahead = matches!(e.fact, Some(CachedFact { meaning: (8, _), .. })) && ahead.contains(&e.name);
             self.note_replayed_site(key, e.mode, &cds, made.as_ref(), ahead);
             if let Some(fact) = existing {
-                self.out.facts.expansions[fact].again(e.count, e.mode, &cds);
+                let row = &mut self.out.facts.expansions[fact];
+                row.again(e.count, e.mode, &cds);
+                first.into_iter().chain(also).for_each(|(meaning, n)| row.was(meaning, n));
                 sites.push((key, fact, e.repeats, e.current));
                 continue;
             }
@@ -4508,9 +4533,9 @@ impl Machine<'_> {
             }
             std::collections::hash_map::Entry::Vacant(met) => _ = met.insert((mode, cds.to_vec(), ahead)),
         }
-        let count =
-            self.expansion_sites.get(&(span, name)).map_or(0, |site| self.out.facts.expansions[site.fact()].count);
-        rec.log.sites.push(((span, name), count));
+        let met = self.expansion_sites.get(&(span, name)).map(|site| &self.out.facts.expansions[site.fact()]);
+        let (count, also) = met.map_or_else(Default::default, |row| (row.count, row.also().to_vec()));
+        rec.log.sites.push(((span, name), count, also));
         true
     }
 
@@ -5023,11 +5048,22 @@ impl Machine<'_> {
                 own: (d.spelled, d.stated),
             })
             .collect();
+        let cached_meaning = |meaning: MeaningKind, ahead: bool| match meaning {
+            MeaningKind::Primitive => (0, None),
+            MeaningKind::Macro(_) if ahead => (8, None),
+            MeaningKind::Macro(id) => (1, Some(vref(id))),
+            MeaningKind::Register => (2, None),
+            MeaningKind::Char => (3, None),
+            MeaningKind::Undefined => (4, None),
+            MeaningKind::Unknown => (5, None),
+            MeaningKind::UndefinedApproximated => (6, None),
+            MeaningKind::UndefinedOnArm => (7, None),
+        };
         let definitions = merge_sites(definitions);
         let now = self.site_progress();
         let mut expansions = Vec::new();
         let mut made: Vec<(usize, usize)> = Vec::new();
-        for (key, base) in &rec.log.sites {
+        for (key, count, base) in &rec.log.sites {
             let Some(site_state) = self.expansion_sites.get(key) else { continue };
             let current = &self.out.facts.expansions[site_state.fact()];
             if made.last().is_none_or(|&(row, _)| row < site_state.fact()) {
@@ -5042,27 +5078,27 @@ impl Machine<'_> {
             let fact = first.then(|| CachedFact {
                 package: template.package,
                 node: template.node.map(vref),
-                meaning: match template.meaning {
-                    MeaningKind::Primitive => (0, None),
-                    MeaningKind::Macro(_) if ahead => (8, None),
-                    MeaningKind::Macro(id) => (1, Some(vref(id))),
-                    MeaningKind::Register => (2, None),
-                    MeaningKind::Char => (3, None),
-                    MeaningKind::Undefined => (4, None),
-                    MeaningKind::Unknown => (5, None),
-                    MeaningKind::UndefinedApproximated => (6, None),
-                    MeaningKind::UndefinedOnArm => (7, None),
-                },
+                meaning: cached_meaning(template.meaning, ahead),
                 within: template.within,
                 arguments: template.arguments.clone(),
                 depth: template.depth,
                 tokenized: template.tokenized,
             });
+            let also = (current.also().iter())
+                .map(|&(m, n)| {
+                    (
+                        cached_meaning(m, false),
+                        n.saturating_sub(base.iter().find(|b| b.0.same_kind(m)).map_or(0, |b| b.1)),
+                    )
+                })
+                .filter(|a| a.1 > 0)
+                .collect();
             expansions.push(CachedExpansion {
+                also,
                 name: key.1,
                 span: span_out(key.0, site),
                 fact,
-                count: current.count.saturating_sub(*base),
+                count: current.count.saturating_sub(*count),
                 mode,
                 cds: cds(if first && template.meaning.undefined() { &template.cds } else { &all }),
                 repeats: site_state.repeats,
@@ -5483,7 +5519,7 @@ impl Machine<'_> {
         rec.log.site_modes.clear();
         rec.log.conditionals = Default::default();
         rec.log.repeated.clear();
-        for (key, _) in std::mem::take(&mut rec.log.sites) {
+        for (key, ..) in std::mem::take(&mut rec.log.sites) {
             rec.log.first_seen.insert(key);
         }
         if lists.is_some() {

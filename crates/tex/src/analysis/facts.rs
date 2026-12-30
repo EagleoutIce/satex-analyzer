@@ -98,7 +98,7 @@ impl RaisedError {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MeaningKind {
     Primitive,
     Macro(NodeId),
@@ -113,6 +113,10 @@ pub enum MeaningKind {
 impl MeaningKind {
     pub fn undefined(self) -> bool {
         matches!(self, MeaningKind::Undefined | MeaningKind::UndefinedApproximated | MeaningKind::UndefinedOnArm)
+    }
+
+    pub fn same_kind(self, other: MeaningKind) -> bool {
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
     }
 
     pub fn as_str(self) -> &'static str {
@@ -145,9 +149,34 @@ pub struct Expansion {
     pub depth: u16,
     #[serde(default)]
     pub tokenized: bool,
+    /// The uses, of `count`, that the name had another kind of meaning at than `meaning`, each kind
+    /// with its first. Definitions are not told apart: which came first depends on the cache.
+    pub also: Also,
 }
 
+/// Boxed, as few rows have any and every row is moved about.
+#[allow(clippy::box_collection)]
+pub type Also = Option<Box<Vec<(MeaningKind, u32)>>>;
+
 impl Expansion {
+    pub fn was(&mut self, meaning: MeaningKind, n: u32) {
+        if !meaning.same_kind(self.meaning) && n > 0 {
+            let also = self.also.get_or_insert_default();
+            match also.iter_mut().find(|a| a.0.same_kind(meaning)) {
+                Some(a) => a.1 = a.1.saturating_add(n),
+                None => also.push((meaning, n)),
+            }
+        }
+    }
+
+    pub fn also(&self) -> &[(MeaningKind, u32)] {
+        self.also.as_deref().map_or(&[], Vec::as_slice)
+    }
+
+    pub fn also_count(&self, meaning: MeaningKind) -> u32 {
+        self.also().iter().find(|a| a.0.same_kind(meaning)).map_or(0, |a| a.1)
+    }
+
     pub fn again(&mut self, n: u32, mode: crate::engine::mode::Modes, cds: &[ControlDep]) {
         (self.count, self.mode) = (self.count.saturating_add(n), self.mode.union(mode));
         if !self.meaning.undefined() {

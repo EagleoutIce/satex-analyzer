@@ -295,6 +295,13 @@ impl<'a> Machine<'a> {
         Some(fact)
     }
 
+    /// The row counts a use whose meaning may not be its own (`\nfss@catcodes`, later `\relax`).
+    #[cold]
+    fn count_other(&mut self, fact: usize, span: Span, name: Sym, meaning: MeaningKind) {
+        self.note_use(calls::Use::Was(span, name, meaning), 1);
+        self.out.facts.expansions[fact].was(meaning, 1);
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn count_site(
         &mut self,
@@ -330,7 +337,22 @@ impl<'a> Machine<'a> {
             let (meaning, cds) = fact_of(m);
             let (package, within, mode, depth) = (m.package(), within(m), m.mode, m.env.group_level() as u16);
             let tokenized = tokenized || m.takes_parameters(name);
-            Expansion { name, span, package, node, meaning, within, arguments, cds, count, mode, depth, tokenized }
+            let also = None;
+            Expansion {
+                name,
+                span,
+                package,
+                node,
+                meaning,
+                within,
+                arguments,
+                cds,
+                count,
+                mode,
+                depth,
+                tokenized,
+                also,
+            }
         };
         let earlier = self.package_capture.as_ref().filter(|_| reached).and_then(|capture| {
             let site = self.expansion_sites.get(&(span, name)).filter(|site| site.fact() < capture.expansions_start)?;
@@ -341,7 +363,11 @@ impl<'a> Machine<'a> {
             capture.log.touched.insert((span, name), earlier);
         }
         if !watch && let Some(fact) = self.site_fact(span, name) {
-            self.out.facts.expansions[fact].again(1, self.mode, &self.cds);
+            let row = &mut self.out.facts.expansions[fact];
+            row.again(1, self.mode, &self.cds);
+            if !row.meaning.same_kind(meaning) {
+                self.count_other(fact, span, name, fact_of(self).0);
+            }
             return None;
         }
         let (active, written) = (self.open_depth(name) > 0, self.env.assignments);
@@ -358,8 +384,13 @@ impl<'a> Machine<'a> {
             let read = self.source_progress;
             site.unread = if site.source == read { site.unread.saturating_add(1) } else { 1 };
             site.source = read;
-            self.out.facts.expansions[site.fact()].again(1, self.mode, &self.cds);
-            return Some(site.clone());
+            let site = site.clone();
+            let row = &mut self.out.facts.expansions[site.fact()];
+            row.again(1, self.mode, &self.cds);
+            if !row.meaning.same_kind(meaning) {
+                self.count_other(site.fact(), span, name, fact_of(self).0);
+            }
+            return Some(site);
         }
         let made = fact(self, 1, arguments);
         let fact = self.out.facts.expansions.len();
@@ -406,8 +437,21 @@ impl<'a> Machine<'a> {
         tokenized: bool,
     ) {
         let arguments = Vec::new();
-        let made =
-            Expansion { name, span, package, node, meaning, within, arguments, cds, count: 0, mode, depth, tokenized };
+        let made = Expansion {
+            name,
+            span,
+            package,
+            node,
+            meaning,
+            within,
+            arguments,
+            cds,
+            count: 0,
+            mode,
+            depth,
+            tokenized,
+            also: None,
+        };
         let site = Site::fresh(self.out.facts.expansions.len());
         self.push_site((span, name), made, site);
     }

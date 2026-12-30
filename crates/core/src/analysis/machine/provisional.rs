@@ -194,10 +194,13 @@ pub(super) fn expansion_rerun(
     at: &crate::analysis::facts::Expansion,
     end: &crate::analysis::facts::Expansion,
 ) -> Option<crate::analysis::facts::Expansion> {
-    let bare = |e: &crate::analysis::facts::Expansion| crate::analysis::facts::Expansion { count: 0, ..e.clone() };
-    (bare(mine) == bare(at) && end.count >= at.count).then(|| crate::analysis::facts::Expansion {
-        count: mine.count.saturating_add(end.count - at.count),
-        ..end.clone()
+    use crate::analysis::facts::Expansion;
+    let bare = |e: &Expansion| Expansion { count: 0, also: None, ..e.clone() };
+    (bare(mine) == bare(at) && end.count >= at.count).then(|| {
+        let count = mine.count.saturating_add(end.count - at.count);
+        let mut out = Expansion { count, also: mine.also.clone(), ..end.clone() };
+        end.also().iter().for_each(|&(m, n)| out.was(m, n.saturating_sub(at.also_count(m))));
+        out
     })
 }
 

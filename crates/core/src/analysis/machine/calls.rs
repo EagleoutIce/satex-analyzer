@@ -166,6 +166,8 @@ impl MemoStart {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub(crate) enum Use {
     Expansion(Span, Sym, crate::engine::mode::Modes),
+    /// An expansion's meaning, where its row's is another.
+    Was(Span, Sym, crate::analysis::facts::MeaningKind),
     Definition(super::DefSite),
     Type(Span, crate::analysis::roles::Ty),
     Slot(Span, Sym),
@@ -192,7 +194,7 @@ impl Use {
 
     fn mix(&self) -> u64 {
         let (at, n) = match *self {
-            Use::Expansion(at, name, ..) => (at, name.0),
+            Use::Expansion(at, name, ..) | Use::Was(at, name, _) => (at, name.0),
             Use::Definition((at, name, ..)) => (at, !name.0),
             Use::Type(at, _) => (at, u32::MAX),
             Use::Slot(at, prefix) => (at, !prefix.0 ^ 1),
@@ -571,7 +573,11 @@ impl Memo {
     fn met_or_wrote(&self) -> Spots {
         let mut at: Vec<Span> = Vec::new();
         at.extend(self.uses.iter().filter_map(|(u, _)| match *u {
-            Use::Expansion(at, ..) | Use::Type(at, _) | Use::Slot(at, _) | Use::Definition((at, ..)) => Some(at),
+            Use::Expansion(at, ..)
+            | Use::Was(at, ..)
+            | Use::Type(at, _)
+            | Use::Slot(at, _)
+            | Use::Definition((at, ..)) => Some(at),
             Use::Call(..) => None,
         }));
         self.writes.iter().for_each(|w| at.extend(spans_of(&w.1)));
@@ -3680,7 +3686,9 @@ impl Machine<'_> {
         });
         let boxes = boxes.collect();
         carried.extend(uses.iter().filter_map(|(u, _)| match *u {
-            Use::Type(at, _) | Use::Slot(at, _) | Use::Expansion(at, ..) => held.has(&at).then_some(at),
+            Use::Type(at, _) | Use::Slot(at, _) | Use::Expansion(at, ..) | Use::Was(at, ..) => {
+                held.has(&at).then_some(at)
+            }
             Use::Definition(..) | Use::Call(..) => None,
         }));
         let carried = Spots::of(carried);
@@ -3792,6 +3800,7 @@ impl Machine<'_> {
                 .map(|&(u, n)| {
                     let here = match u {
                         Use::Expansion(at, name, mode) => Use::Expansion(moved.at(at), name, mode),
+                        Use::Was(at, name, was) => Use::Was(moved.at(at), name, was),
                         Use::Type(at, ty) => Use::Type(moved.at(at), ty),
                         Use::Slot(at, p) => Use::Slot(moved.at(at), p),
                         Use::Call(_, name, seen, 1) => self.callee(name, seen),
@@ -3804,6 +3813,12 @@ impl Machine<'_> {
         for (i, &(key, n)) in uses.iter().enumerate() {
             let (at, name, mode) = match key {
                 Use::Expansion(at, name, mode) => (at, name, mode),
+                Use::Was(at, name, was) => {
+                    if let Some(fact) = self.met_fact(&memo, i, at, name) {
+                        self.out.facts.expansions[fact].was(was, n);
+                    }
+                    continue;
+                }
                 Use::Type(at, ty) => {
                     // Not noted here, because [`Self::note_uses`] below counts it and it would
                     // count twice.
@@ -4107,7 +4122,7 @@ impl Machine<'_> {
                             Some(Use::Definition(site)) => self.definition_sites.get(&site).is_some(),
                             _ => false,
                         },
-                        Use::Type(..) | Use::Slot(..) | Use::Call(..) => true,
+                        Use::Was(..) | Use::Type(..) | Use::Slot(..) | Use::Call(..) => true,
                     })
             },
             &|| {

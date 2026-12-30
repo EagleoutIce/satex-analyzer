@@ -1076,6 +1076,26 @@ fn a_definition_carries_its_source_comment() {
     assert!(text.contains("⟨arg1⟩ is the name to greet"), "{text}");
 }
 
+#[test]
+fn the_expansions_at_one_place_are_counted_per_meaning() {
+    let dir = crate::support::scratch_dir(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/scratch/explain-meanings"),
+    );
+    let file = dir.join("a.tex");
+    let source = "\\def\\x{a}\n\\def\\run{\\x}\n\\run\\run\n\\let\\x\\relax\n\\run\\run\\run\n\\def\\x{b}\n\\run\n";
+    std::fs::write(&file, source).unwrap();
+    let out = crate::support::satex()
+        .args(["query", "expansions", "--all", "--format", "json", "--no-packages", "--no-classes", "-f"])
+        .arg(&file)
+        .output()
+        .expect("satex runs");
+    let rows: Vec<Json> = serde_json::from_slice(&out.stdout).expect("the rows are JSON");
+    let of_x: Vec<(&str, u64)> = (rows.iter().filter(|r| r["name"] == "\\x"))
+        .map(|r| (r["meaning"].as_str().unwrap_or_default(), r["count"].as_u64().unwrap_or_default()))
+        .collect();
+    assert_eq!(of_x, [("macro", 3), ("primitive", 3)]);
+}
+
 fn chain_of(record: &Record) -> Vec<(String, String)> {
     let steps = record.get("chain").and_then(Json::as_array).cloned().unwrap_or_default();
     steps

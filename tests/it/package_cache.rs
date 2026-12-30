@@ -116,7 +116,10 @@ fn every_fact(a: &Analysis) -> Vec<(&'static str, Vec<String>)> {
             "expansions",
             f.expansions
                 .iter()
-                .map(|e| format!("{} {:?} {} {} {:?}", n(e.name), e.span, e.meaning.as_str(), e.count, o(e.within)))
+                .map(|e| {
+                    let also: Vec<_> = e.also().iter().map(|a| (a.0.as_str(), a.1)).collect();
+                    format!("{} {:?} {} {} {:?} {also:?}", n(e.name), e.span, e.meaning.as_str(), e.count, o(e.within))
+                })
                 .collect(),
         ),
         (
