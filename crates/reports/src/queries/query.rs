@@ -6142,7 +6142,8 @@ fn shape_of(
                     }
                     A::Until(delimiter) if delimiter == "{" => {
                         n += 1;
-                        body.push_str(&slot(n, '{'));
+                        // no brace round it: a bare number would read as part of the text
+                        body.push_str(&named.map_or_else(|| format!("⟨arg{n}⟩"), |f| f(n, '{')));
                     }
                     A::Until(delimiter) => {
                         n += 1;

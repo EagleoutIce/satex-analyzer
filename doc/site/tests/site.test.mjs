@@ -473,6 +473,7 @@ test("usage with defaults", () => {
   assert.equal(names('\\newcommand*?⟨cs⟩[0][2]{3}'), 'slot cs, opt arg1, opt arg2, mand arg3');
   assert.equal(names('\\newtheorem{1}[2]{3}'), 'mand arg1, opt arg2, mand arg3');
   assert.equal(names('\\greet{⟨text⟩}'), 'mand text', 'a named argument has its bracket\'s kind');
+  assert.equal(names('\\t⟨arg1⟩{2}{3}'), 'slot arg1, mand arg2, mand arg3', 'text up to a brace');
   assert.equal(names('\\a[b]'), '', 'text in brackets alone is no argument');
 });
 

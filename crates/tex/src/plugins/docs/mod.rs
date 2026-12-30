@@ -17,6 +17,7 @@ mod verbatim;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::plugins::provider::packages::PackageList;
 use crate::project::config::DocsConfig;
@@ -283,14 +284,34 @@ fn provided(code: &str) -> Option<String> {
 }
 
 type Entries = Arc<HashMap<String, Entry>>;
+/// When the folder of the sources and that of the manual last changed.
+type Stamp = [Option<SystemTime>; 2];
+/// How long a package counts as having no manual.
+const AGAIN: Duration = Duration::from_secs(1);
+
+fn stamp(dirs: &Dirs) -> Stamp {
+    [&dirs.source, &dirs.doc].map(|d| std::fs::metadata(d.as_ref()?).ok()?.modified().ok())
+}
+
+impl State {
+    /// The slot of `dirs`, unless it is from an older state of the folders.
+    fn slot(&self, dirs: &Dirs) -> Option<Option<Entries>> {
+        match self.slots.get(dirs)? {
+            None => Some(None),
+            Some((then, entries)) => (*then == stamp(dirs)).then(|| Some(entries.clone())),
+        }
+    }
+}
+
 type Subscriber = Box<dyn Fn(&[String]) + Send + Sync>;
 
 #[derive(Default)]
 struct State {
-    /// Each directory's package, found once.
-    dirs: HashMap<PathBuf, Option<Dirs>>,
-    /// Each package: `None` while queued or mined.
-    slots: HashMap<Dirs, Option<Entries>>,
+    /// Each directory's package. One without a manual is looked for again after [`AGAIN`]: the browser gets
+    /// the manuals after the first run.
+    dirs: HashMap<PathBuf, (Option<Dirs>, Instant)>,
+    /// Each package: `None` while queued or mined, else its entries and the state of its folders they are from.
+    slots: HashMap<Dirs, Option<(Stamp, Entries)>>,
     queue: std::collections::VecDeque<Dirs>,
     working: bool,
 }
@@ -337,8 +358,8 @@ impl Index {
         }
         {
             let mut state = crate::util::lock(&self.state);
-            match state.slots.get(&dirs) {
-                Some(slot) => return slot.as_ref()?.get(name).cloned(),
+            match state.slot(&dirs) {
+                Some(slot) => return slot?.get(name).cloned(),
                 None => state.slots.insert(dirs.clone(), None),
             };
         }
@@ -350,15 +371,23 @@ impl Index {
         !crate::util::lock(&self.subscribers).is_empty()
     }
 
-    /// The documented sources of `file`'s package, found once per directory.
+    /// The documented sources of `file`'s package.
     pub fn dirs(&self, file: &Path) -> Option<Dirs> {
         let mut state = crate::util::lock(&self.state);
-        state.dirs.entry(file.parent()?.to_path_buf()).or_insert_with(|| Dirs::of(&self.config, file)).clone()
+        let folder = file.parent()?;
+        if let Some((dirs, then)) = state.dirs.get(folder)
+            && (dirs.as_ref().is_some_and(|d| d.doc.is_some()) || then.elapsed() < AGAIN)
+        {
+            return dirs.clone();
+        }
+        let dirs = Dirs::of(&self.config, file);
+        state.dirs.insert(folder.to_path_buf(), (dirs.clone(), Instant::now()));
+        dirs
     }
 
     pub fn knows(&self, name: &str) -> bool {
         let state = crate::util::lock(&self.state);
-        state.slots.values().flatten().any(|e| e.contains_key(name))
+        state.slots.values().flatten().any(|(_, e)| e.contains_key(name))
     }
 
     /// The entries of `dirs` when mined; else queues them. Where no
@@ -366,8 +395,8 @@ impl Index {
     fn start(self: &Arc<Self>, dirs: Dirs, inline: bool) -> Option<Entries> {
         {
             let mut state = crate::util::lock(&self.state);
-            if let Some(slot) = state.slots.get(&dirs) {
-                return slot.clone();
+            if let Some(slot) = state.slot(&dirs) {
+                return slot;
             }
             state.slots.insert(dirs.clone(), None);
             state.queue.push_back(dirs.clone());
@@ -402,8 +431,10 @@ impl Index {
     }
 
     fn fill(&self, dirs: Dirs) -> Entries {
+        // before the reading: a file that comes meanwhile is read next time
+        let then = stamp(&dirs);
         let entries = Arc::new(mine(self.plugins, &self.config, &dirs));
-        crate::util::lock(&self.state).slots.insert(dirs, Some(entries.clone()));
+        crate::util::lock(&self.state).slots.insert(dirs, Some((then, entries.clone())));
         let names: Vec<String> = entries.keys().cloned().collect();
         {
             let subscribers = crate::util::lock(&self.subscribers);
@@ -462,6 +493,26 @@ mod tests {
                 at: None,
             });
         }
+    }
+
+    /// The playground fetches the manuals after its first run, which had asked for them already.
+    #[test]
+    fn a_manual_that_comes_later_is_read() {
+        let root = tree("later");
+        let doc = root.join("doc/latex/pkg");
+        std::fs::remove_dir(&doc).unwrap();
+        let index = Index::new(PLUGINS, DocsConfig::default());
+        let sty = root.join("tex/latex/pkg/pkg.sty");
+        assert!(index.lookup_now(&sty, "foo").is_none());
+        let row = |name: &str| format!(r#"[{{"name": "{name}", "text": "Draws {name}."}}]"#);
+        std::fs::create_dir_all(&doc).unwrap();
+        std::fs::write(doc.join("pkg.satex-docs"), row("foo")).unwrap();
+        std::thread::sleep(AGAIN);
+        assert_eq!(index.lookup_now(&sty, "foo").unwrap().text.as_deref(), Some("Draws foo."));
+        std::thread::sleep(Duration::from_millis(20));
+        std::fs::write(doc.join("more.satex-docs"), row("bar")).unwrap();
+        assert_eq!(index.lookup_now(&sty, "bar").unwrap().text.as_deref(), Some("Draws bar."));
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

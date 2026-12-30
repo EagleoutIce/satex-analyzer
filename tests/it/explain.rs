@@ -616,12 +616,13 @@ fn forms_a_lookahead_leads_to() {
 \def\st{\@ifstar\sta\stb}\def\sta#1#2{}\def\stb#1{}
 \makeatother",
     );
-    assert_calls(&analysis, &[("brace", r"\brace1{2}", "lm"), ("nx", r"\nx[1]", "o"), ("st", r"\st*?{1}", "sm")]);
+    assert_calls(&analysis, &[("brace", r"\brace⟨arg1⟩{2}", "lm"), ("nx", r"\nx[1]", "o"), ("st", r"\st*?{1}", "sm")]);
     let forms = |name: &str| explain_one(&analysis, name).get("forms").cloned();
     assert_eq!(forms("nx"), Some(json!(["u{.}"])));
     assert_eq!(forms("st"), Some(json!(["smm"])));
 }
 
+/// The playground showed xcolor's as `\textcolor1{2}{3}`.
 #[test]
 fn a_text_up_to_a_group_leaves_the_arguments_after_it() {
     if !installed() {
@@ -636,7 +637,7 @@ fn a_text_up_to_a_group_leaves_the_arguments_after_it() {
     );
     assert_calls(
         &analysis,
-        &[("mine", r"\mine1{2}{3}", "lmm"), ("two", r"\two1{2}", "lm"), ("cdef", r"\cdef{1}2{3}", "mlm")],
+        &[("mine", r"\mine⟨arg1⟩{2}{3}", "lmm"), ("two", r"\two⟨arg1⟩{2}", "lm"), ("cdef", r"\cdef{1}2{3}", "mlm")],
     );
 }
 

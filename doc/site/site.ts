@@ -674,7 +674,7 @@ interface Stream {
       if (!k && (!open || !close || +arg !== n + 1)) return m;
       n = k ? +k : n + 1;
       if (ty) types[`arg${n}`] = ty;
-      kinds[`arg${n}`] = open === '[' ? 'opt' : !opt ? 'mand' : open === '{' && /[^A-Za-z0-9\s\]})>]/.test(all[at - 1] ?? '') ? 'emb' : 'opt';
+      if (open) kinds[`arg${n}`] = open === '[' ? 'opt' : !opt ? 'mand' : open === '{' && /[^A-Za-z0-9\s\]})>]/.test(all[at - 1] ?? '') ? 'emb' : 'opt';
       return `${open}\uE000${n}\uE001${close}${opt}`;
     }).replace(/^(\\[A-Za-z@]+)\*\??/, '$1\uE002');
     const html = slots(tex(marked), kinds).replace(/\uE000(\d+)\uE001/g, (m, k) => slot(`arg${k}`, kinds[`arg${k}`], types[`arg${k}`]))

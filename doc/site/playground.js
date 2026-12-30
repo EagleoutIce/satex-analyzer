@@ -4547,7 +4547,7 @@
    * says of it in the current text, run in the worker and kept per name and text version.
    * The language server's hover fills in until the run is back. */
   const explainBody = $('explain-body'), explainOff = $('explain-off');
-  var explainTimer = 0, explained = '';
+  var explainTimer = 0, explained = '', explainedAs = [];
   const explanations = new Map(); // `name|file|version|kernel` -> records
   /** `hover`: `at` is under the mouse, which off a command leaves the card as it is (the way to the panel crosses text). */
   function explainSoon(at, hover = false) {
@@ -4580,6 +4580,17 @@
         .then((r) => { const rs = r?.[0]?.records ?? []; if (rs.length) explainedLast.set(name, rs); return rs; }).catch(() => []).finally(() => { if (early) explanations.delete(k); }));
     }
     return explanations.get(k);
+  }
+  /** Manuals landed after the run: what was said without them is asked again, the open card too. satex looks for a
+   * manual it did not find once a second. */
+  function manualsLanded(entries) {
+    if (!entries.some((e) => e.files?.some(([p]) => p.endsWith('.satex-docs')))) return;
+    setTimeout(() => {
+      explanations.clear();
+      if (!explained || !explainBody.querySelector('.xcard')) return;
+      explained = '';
+      explainName(...explainedAs);
+    }, 1100);
   }
   /** The same for many names in one query, filling the same cache. */
   async function explainMany(names) {
@@ -4618,6 +4629,7 @@
     explainBody.classList.remove('off');
     if (k === explained && !records) return;
     explained = k;
+    explainedAs = [name, at];
     if (!records && at) {
       lsp('textDocument/hover', { textDocument: { uri: uri() }, position: at }).then((result) => {
         const c = result?.contents, value = typeof c === 'string' ? c : c?.value ?? '';
@@ -7480,6 +7492,7 @@
       const largest = [...entries].sort((a, b) => b.size - a.size).map((e) => `${e.label}: ${size(e.size)}`);
       status.title = [`${size(entries.reduce((n, e) => n + e.size, 0))} for this document:`, ...largest].join('\n');
     }
+    manualsLanded(entries);
     status.dataset.packages = [...fetchedPackages.keys()].join(' ');
     loadedList.push(...entries.map((e) => `${e.label} ${size(e.size)}`));
     loadedBytes += entries.reduce((n, e) => n + e.size, 0);

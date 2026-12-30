@@ -55,7 +55,7 @@ export const TIERS = {
     'u-ts-wider-column', 'u-editor-echo-after-command', 'u-pdf-ref-where', 'gen-index-term', 'braces-not-loaded', 'u-locate-menu',
     'landing-live-click', 'winter-landing-1280', 'winter-landing-390', 'caption', 'u-pdf-ctrl-left-words', 'u-pdf-finding-fix-hover', 'draw-plus', 'u-pages-after-failure',
     'examples-offline', 'examples-offline-2', 'files-lost', 'cold-first-findings', 'u-tags', 'u-unknown-marked-soon', 'emph', 'table-empty-cell-type', 'edit-type-dbl',
-    'u-pdf-finding-mark-word', 'u-insert-forest-tree', 'u-tikz-edit-builds-fast', 'gen-foot-number', 'u-explain-stays', 'ts-show-menu',
+    'u-pdf-finding-mark-word', 'u-insert-forest-tree', 'u-tikz-edit-builds-fast', 'gen-foot-number', 'u-explain-has-manual', 'u-explain-stays', 'ts-show-menu',
     'crash-panic', 'u-tab-enters-a-tab', 'u-pdf-zoom-keeps-place', 'u-lstinline-is-code', 'u-crop-image', 'tab-memory', 'u-root-from-scratch',
     'swap-failed-build', 'u-pdf-abstract-by-maketitle', 'u-babel-ngerman',
     'math-display-preview', 'select-backspace', 'col-align', 'newpara-pdf', 'phone-chrome', 'layout', 'pages-fit', 'texlive-plots', 'texlive-browse', 'texlive-phone-dark',
