@@ -1711,10 +1711,13 @@
        tm = fasttm(L, hvalue(t)->metatable, TM_INDEX);  /* table's metamethod */
        if (tm == NULL) {  /* no metamethod? */
          setnilvalue(val);  /* result is nil */
-@@ -210,14 +211,18 @@
+@@ -210,14 +211,21 @@
        lua_assert(ttisnil(slot));  /* old value must be nil */
        tm = fasttm(L, h->metatable, TM_NEWINDEX);  /* get metamethod */
        if (tm == NULL) {  /* no metamethod? */
++        /* satex: nil for a key that is not there changes nothing */
++        if (slot == luaO_nilobject && ttisnil(val) && ttisstring(key) &&
++            !(h->satex_open & (SATEX_LISTED | SATEX_MISSING))) return;
 +        satex_guard(L, h);
          if (slot == luaO_nilobject)  /* no previous entry? */
            slot = luaH_newkey(L, h, key);  /* create one */
@@ -1730,7 +1733,7 @@
        /* else will try the metamethod */
      }
      else {  /* not a table; check metamethod */
-@@ -245,9 +250,10 @@
+@@ -245,9 +253,10 @@
  ** and it uses 'strcoll' (to respect locales) for each segments
  ** of the strings.
  */
@@ -1742,7 +1745,7 @@
    const char *r = getstr(rs);
    size_t lr = tsslen(rs);
    for (;;) {  /* for each segment */
-@@ -363,10 +369,12 @@
+@@ -363,10 +372,12 @@
  */
  int luaV_lessthan (lua_State *L, const TValue *l, const TValue *r) {
    int res;
@@ -1756,7 +1759,7 @@
    else if ((res = luaT_callorderTM(L, l, r, TM_LT)) < 0)  /* no metamethod? */
      luaG_ordererror(L, l, r);  /* error */
    return res;
-@@ -383,10 +391,12 @@
+@@ -383,10 +394,12 @@
  */
  int luaV_lessequal (lua_State *L, const TValue *l, const TValue *r) {
    int res;
@@ -1770,7 +1773,7 @@
    else if ((res = luaT_callorderTM(L, l, r, TM_LE)) >= 0)  /* try 'le' */
      return res;
    else {  /* try 'lt': */
-@@ -400,12 +410,32 @@
+@@ -400,12 +413,32 @@
  }
  
  
@@ -1803,7 +1806,7 @@
    if (ttype(t1) != ttype(t2)) {  /* not the same variant? */
      if (ttnov(t1) != ttnov(t2) || ttnov(t1) != LUA_TNUMBER)
        return 0;  /* only numbers can be equal with different variants */
-@@ -435,6 +465,8 @@
+@@ -435,6 +468,8 @@
      case LUA_TTABLE: {
        if (hvalue(t1) == hvalue(t2)) return 1;
        else if (L == NULL) return 0;
@@ -1812,7 +1815,7 @@
        tm = fasttm(L, hvalue(t1)->metatable, TM_EQ);
        if (tm == NULL)
          tm = fasttm(L, hvalue(t2)->metatable, TM_EQ);
-@@ -446,7 +478,7 @@
+@@ -446,7 +481,7 @@
    if (tm == NULL)  /* no TM? */
      return 0;  /* objects are different */
    luaT_callTM(L, tm, t1, t2, L->top, 1);  /* call TM */
@@ -1821,7 +1824,7 @@
  }
  
  
-@@ -519,8 +551,10 @@
+@@ -519,8 +554,10 @@
    switch (ttype(rb)) {
      case LUA_TTABLE: {
        Table *h = hvalue(rb);
@@ -1832,7 +1835,7 @@
        setivalue(ra, luaH_getn(h));  /* else primitive len */
        return;
      }
-@@ -668,7 +702,7 @@
+@@ -668,7 +705,7 @@
        break;
      }
      case OP_LE: case OP_LT: case OP_EQ: {
@@ -1841,7 +1844,7 @@
        L->top--;
        if (ci->callstatus & CIST_LEQ) {  /* "<=" using "<" instead? */
          lua_assert(op == OP_LE);
-@@ -830,12 +864,15 @@
+@@ -830,12 +867,15 @@
        }
        vmcase(OP_GETUPVAL) {
          int b = GETARG_B(i);
@@ -1858,7 +1861,7 @@
          gettableProtected(L, upval, rc, ra);
          vmbreak;
        }
-@@ -846,14 +883,18 @@
+@@ -846,14 +886,18 @@
          vmbreak;
        }
        vmcase(OP_SETTABUP) {
@@ -1878,7 +1881,7 @@
          setobj(L, uv->v, ra);
          luaC_upvalbarrier(L, uv);
          vmbreak;
-@@ -1056,7 +1097,7 @@
+@@ -1056,7 +1100,7 @@
        }
        vmcase(OP_NOT) {
          TValue *rb = RB(i);
@@ -1887,7 +1890,7 @@
          setbvalue(ra, res);
          vmbreak;
        }
-@@ -1111,7 +1152,7 @@
+@@ -1111,7 +1155,7 @@
          vmbreak;
        }
        vmcase(OP_TEST) {
@@ -1896,7 +1899,7 @@
              ci->u.l.savedpc++;
            else
            donextjump(ci);
-@@ -1119,7 +1160,7 @@
+@@ -1119,7 +1163,7 @@
        }
        vmcase(OP_TESTSET) {
          TValue *rb = RB(i);
@@ -1905,7 +1908,7 @@
            ci->u.l.savedpc++;
          else {
            setobjs2s(L, ra, rb);
-@@ -1217,6 +1258,8 @@
+@@ -1217,6 +1261,8 @@
          TValue *pstep = ra + 2;
          lua_Integer ilimit;
          int stopnow;
@@ -1914,7 +1917,7 @@
          if (ttisinteger(init) && ttisinteger(pstep) &&
              forlimit(plimit, &ilimit, ivalue(pstep), &stopnow)) {
            /* all values are integer */
-@@ -1277,6 +1320,8 @@
+@@ -1277,6 +1323,8 @@
          for (; n > 0; n--) {
            TValue *val = ra+n;
            luaH_setint(L, h, last--, val);

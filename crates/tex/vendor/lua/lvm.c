@@ -211,6 +211,9 @@ void luaV_finishset (lua_State *L, const TValue *t, TValue *key,
       lua_assert(ttisnil(slot));  /* old value must be nil */
       tm = fasttm(L, h->metatable, TM_NEWINDEX);  /* get metamethod */
       if (tm == NULL) {  /* no metamethod? */
+        /* satex: nil for a key that is not there changes nothing */
+        if (slot == luaO_nilobject && ttisnil(val) && ttisstring(key) &&
+            !(h->satex_open & (SATEX_LISTED | SATEX_MISSING))) return;
         satex_guard(L, h);
         if (slot == luaO_nilobject)  /* no previous entry? */
           slot = luaH_newkey(L, h, key);  /* create one */
