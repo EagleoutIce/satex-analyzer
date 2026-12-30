@@ -19,16 +19,16 @@ export function displaySpace(h: number, d: number, em: number) {
 }
 /** `pen` is the penalty of a break after the piece (a relation or binary operator). `mg` marks a math space, where TeX
     does not break. `held` keeps the last space, which an \hbox would drop. */
-type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; disp?: number; dshort?: number; below?: number; bshort?: number; pad?: number; st?: number; sh?: number; hy?: boolean; hw?: number; pen?: number; mg?: boolean; tie?: boolean; held?: boolean };
+type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; env?: boolean; disp?: number; dshort?: number; below?: number; bshort?: number; pad?: number; st?: number; sh?: number; hy?: boolean; hw?: number; pen?: number; mg?: boolean; tie?: boolean; held?: boolean };
 /** A piece of a typed formula: the box mathlayout.ts drew (its glyphs `[text, x, y, scale, face, stretch]`, in em) and the
  * fonts it is measured in; `mg`: it follows a piece of the same formula. */
 type MathPiece = { math?: { g: [string, number, number, number, string, number?][] }; M?: { metric(t: string, face: string): number[] }; mg?: boolean };
-type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null; skips?: Skips | null; passes?: Passes | null; first?: number };
+type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; topsep?: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null; skips?: Skips | null; passes?: Passes | null; first?: number };
 /** A glue: its width, stretch and its order, shrink and its order (tex.web §150), in bp. */
 type Glue5 = [number, number, number, number, number];
 type Skips = { left: Glue5; right: Glue5; fill: Glue5 };
 type Passes = { pretolerance: number; tolerance: number; emergency: number };
-type Prose = { t: string; gap: boolean; par: boolean; ctx: string; brk?: boolean; dim?: boolean; tie?: boolean; box?: unknown };
+type Prose = { t: string; gap: boolean; par: boolean; ctx: string; brk?: boolean; env?: boolean; dim?: boolean; tie?: boolean; box?: unknown };
 type Spelled = string | { t: string; box: unknown } | undefined;
 type RefSet = { t: string; sure: boolean };
 type RefRow = { path?: string; marked?: string; detail?: string; keys?: { at: number; key: string; kind: string; role?: string }[]; sites?: { at: number; line: number; col: number; path?: string }[]; origins?: { at: number; line?: number; source?: string }[] };
@@ -628,7 +628,7 @@ declare global {
     return i < at ? scan(text, i, at, copy(st)) : copy(st);
   }
   const LONG = /^(footnote|footnotetext|marginpar)$/;
-  const KEYS = /^(label|ref|eqref|pageref|autoref|[cC]ref|nameref|cite\w*|nocite|input|include|includegraphics|usepackage|documentclass|bibliography(style)?|url)$/;
+  const KEYS = /^(label|ref|eqref|pageref|autoref|[cC]ref|nameref|cite\w*|nocite|input|include|includegraphics|usepackage|documentclass|bibliography(style)?|url|color|textcolor|colorbox|pagecolor)$/;
   function editable(text: string, from: number, to: number, keys: [number, number][], read?: Scan): string | null {
     if (from < 0 || to > text.length || from > to) return 'it is outside the text';
     const v = verbatimAt(text, from);
@@ -1066,7 +1066,9 @@ declare global {
   }
   function listPar(text: string, at: number): [number, number] | null {
     const lists = envsAt(text, at).filter((e) => /^(itemize|enumerate|description|quote)$/.test(e)), last = envsAt(text, at).at(-1);
-    return lists.length && last === lists.at(-1) ? [0, [0.4, 0.2][lists.length - 1] ?? 0] : null;
+    // (between items article's \itemsep and \parsep, by depth; a quote's paragraphs have \parsep alone)
+    const gap = last === 'quote' ? [0.4, 0.2] : [0.8, 0.4, 0.2];
+    return lists.length && last === lists.at(-1) ? [0, gap[lists.length - 1] ?? 0] : null;
   }
   function listAt(text: string, at: number): string | null {
     const env = envsAt(text, at).at(-1) ?? '';
@@ -1389,7 +1391,7 @@ declare global {
           const s = !q.par && !sunk && (slots.shift() ?? (ri < line.rows.length ? take() : null));
           const at = q.disp != null ? (line.left + line.right - q.n) / 2 : line.left + (q.par ? line.indent : 0);
           short = q.disp != null && r.out.every((o) => o.x + o.n + (q.pad ?? 0) <= at);
-          const dy = line.skip + (short ? q.dshort ?? q.disp! : q.disp ?? after ?? (q.par ? line.parskip : 0));
+          const dy = line.skip + (short ? q.dshort ?? q.disp! : q.disp ?? after ?? (q.par ? line.parskip : 0)) + (q.env ? line.topsep ?? 0 : 0);
           rows.push(r = s ? { x: s.x, from: s.from, dy: 0, par: false, out: [] } : { x: at, from: -1, dy, par: !!q.par, out: [] });
           x = r.x - (own ? 0 : q.gap);
           gaps = own ? 0 : -q.gap;
@@ -1803,7 +1805,10 @@ declare global {
   }
   const ENV_ARGS = /(?:\[[^\]]*\]|\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*\})*/y;
   const ITEM_ARGS = /\s*(\[[^\]]*\]\s*)?/y;
-  const BLOCKS = /\\(?:par|item|chapter|(?:sub)*section|(?:sub)?paragraph)(?![A-Za-z@])|\\\\|\\(?:begin|end)\s*\{(?:itemize|enumerate|description|quote|quotation|center|flushleft|flushright|figure|table)\*?\}/;
+  // (the environments that start and end on a row of their own)
+  const OWN_ROWS = 'itemize|enumerate|description|quote|quotation|center|flushleft|flushright';
+  const OWN_ROW = new RegExp(String.raw`^\\(?:begin|end)\s*\{(?:${OWN_ROWS})\*?\}`);
+  const BLOCKS = new RegExp(String.raw`\\(?:par|item|chapter|(?:sub)*section|(?:sub)?paragraph)(?![A-Za-z@])|\\\\|\\(?:begin|end)\s*\{(?:${OWN_ROWS}|figure|table)\*?\}`);
   const breaksRow = (text: string) => BLOCKS.test(text);
   function prose(raw: string, refs?: (cmd: string, arg: string) => RefSet, outer: string[] = [], sym?: (name: string) => Spelled): Prose[] {
     const re = /(?<!\\)(%[^\n]*)|(\\\\\*?(?:\s*\[[^\]]*\])?)|\\(?:begin|end)\s*\{[^{}]*\}|\\([A-Za-z@]+)\*?\s*\{|\\([A-Za-z@]+)\*?|\\(?=[^A-Za-z@\s])|[{}$^_]|[\s~]+|[^]/gu;
@@ -1831,6 +1836,7 @@ declare global {
         continue;
       }
       if (brk) { if (cur.t || cur.brk || !out.length) next(false); cur.brk = true; continue; }
+      if (OWN_ROW.test(x)) { if (cur.t || !out.length) next(false); cur.brk = cur.env = true; }
       if (/^\\begin/.test(x)) { ENV_ARGS.lastIndex = re.lastIndex; ENV_ARGS.exec(raw); re.lastIndex = ENV_ARGS.lastIndex; continue; }
       if (com || x[0] === '\\' && !arg && !cmd) continue;
       if (cmd) { const sp = /[ \t]*(?:\n(?![ \t]*\n))?[ \t]*/y; sp.lastIndex = re.lastIndex; sp.exec(raw); re.lastIndex = sp.lastIndex; }

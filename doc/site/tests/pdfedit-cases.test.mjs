@@ -588,7 +588,8 @@ test('a formula and a command typed by hand', () => {
 
 test('a new paragraph in a list takes the list\'s indent and gap', () => {
   const PE = self.satexPdfEdit, t = 'a\n\\begin{itemize}\n\\item one\n\\begin{enumerate}\n\\item two\n\\begin{tabular}{l}x\\end{tabular}\n\\end{enumerate}\n\\end{itemize}\nb', at = (w) => PE.listPar(t, t.indexOf(w));
-  assert.deepEqual(['a', 'one', 'two', 'x', 'b'].map(at), [null, [0, 0.4], [0, 0.2], null, null]);
+  // article's \itemsep + \parsep: 8pt at depth 1, 4pt at depth 2
+  assert.deepEqual(['a', 'one', 'two', 'x', 'b'].map(at), [null, [0, 0.8], [0, 0.4], null, null]);
 });
 test('every helper the page calls on the PDF editing module is there', () => {
   const PE = self.satexPdfEdit, page = readFileSync(new URL('playground.js', SITE), 'utf8');

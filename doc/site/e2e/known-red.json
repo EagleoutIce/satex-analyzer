@@ -33,27 +33,6 @@
     "since": "2026-11-19",
     "why": "a click after a ligature (`fi` in `fine`) lands one character early, the typed word is not set where expected; the landing jump as the others"
   },
-  "tc-type-begin-arg": {
-    "kind": "ux",
-    "owner": "server (Rust: environment effects for the echo) + Type-mode echo",
-    "since": "2026-11-19",
-    "match": "^caret jumped",
-    "why": "the echo no longer prints the environment's name, but sets \\begin{center} Quokka \\end{center} on the row typed in, while TeX starts a centred row a \\topsep lower: the caret jumps ~50 px as the build lands. A fix without a name table needs the run to report, per environment name, what its begin code leaves: the vertical space it adds (\\topsep, \\partopsep, \\parskip as \\@trivlist adds them, ltlists.dtx) and the paragraph shape it sets (\\leftskip, \\rightskip, \\parfillskip: \\centering's 0pt plus 1fil), e.g. in the page view's run lengths or a satex/envEffect query"
-  },
-  "tc-type-begin-enter": {
-    "kind": "ux",
-    "owner": "server (Rust: environment effects for the echo) + Type-mode echo",
-    "since": "2026-11-19",
-    "match": "^caret jumped",
-    "why": "the same root as tc-type-begin-arg: the echo sets the environment's body on the row typed in, TeX a centred row a \\topsep lower"
-  },
-  "enter-in-list": {
-    "kind": "ux",
-    "owner": "preview (echo of a typed \\item)",
-    "why": "Enter on an item's line writes the next \\item (source right), but the echo sets the typed item's words on the row typed in, not as a new item a row lower with its label: the caret jumps when the build lands",
-    "since": "2026-11-21",
-    "match": "caret jumped"
-  },
   "listing": {
     "kind": "ux",
     "owner": "caretcomp",

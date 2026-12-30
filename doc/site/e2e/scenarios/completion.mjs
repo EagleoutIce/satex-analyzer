@@ -56,7 +56,10 @@ export default [
     noBuild: /usepackage|caption|includegraphics|textcolor|toprule/.test(c.name),
     // a heading, a note or a page of filler is set away from where it is typed: the caret goes there as the build lands
     bolds: /textbf|section/.test(c.name),
-    moves: /section|footnote|Blinddocument|usepackage|caption|toprule/.test(c.name), example: 'hello.tex', word: is('second'), src: /a second/, keys: [` ${c.type}`, 'Tab', c.args ? 'Q' : ' Q'], speed: 'human', settle: true, expect: () => null,
+    // (graphicx's and xcolor's loads set the paper from TeX's A4 to the class's letter: the whole page moves)
+    // a footnote is set at 8pt, the clicked word at 10pt
+    sizes: /footnote/.test(c.name) ? [1, 0.8] : undefined,
+    moves: /section|footnote|Blinddocument|usepackage|caption|includegraphics|textcolor|toprule/.test(c.name), example: 'hello.tex', word: is('second'), src: /a second/, keys: [` ${c.type}`, 'Tab', c.args ? 'Q' : ' Q'], speed: 'human', settle: true, expect: () => null,
     contains: [new RegExp(`a second \\${c.name}${c.args ? `\\{Q\\}${'\\{\\}'.repeat(c.args - 1)}` : ' Q'}`), ...(c.load ? [new RegExp(`\\\\usepackage\\{${/\{(.*)\}/.exec(c.load)[1]}\\}`)] : [])],
     steps: `MARKUP, Type mode; click the end of "second"; " ${c.type}", Tab, "Q": ${c.args ? 'Q in the first braces' : 'the bare name, then Q'}${c.load ? ', the load in the preamble' : ''} (was: a name whose arguments no run had said yet was written bare)`,
   })),

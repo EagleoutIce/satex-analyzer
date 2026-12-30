@@ -291,7 +291,7 @@ async function typeScenario(p, sc) {
     // (a page's own face that drew no word, only a formula's letters or digits, says nothing of the word's width; nor
     // does another font that drew none, where the keys type a formula: an index is smaller than the word)
     const face = (f) => /px '?"?g_/.test(f), spells = (f) => frames.some((x) => x.echoes.some((e) => (e.wide ?? [[w[5], f]]).some(([t, font]) => font === f && /\p{L}{3}/u.test(t))));
-    const formula = sc.keys?.some((k) => /\$|\\\(/.test(k)), off = (f) => (spells(f) || !face(f) && !formula) && Math.abs(ratio(f) - 1) > (sc.fit ?? 0.12);
+    const formula = sc.keys?.some((k) => /\$|\\\(/.test(k)), off = (f) => (spells(f) || !face(f) && !formula) && (sc.sizes ?? [1]).every((s) => Math.abs(ratio(f) / s - 1) > (sc.fit ?? 0.12));
     // (`sc.bolds`: the keys type bold, which the upright word clicked cannot measure)
     const bad = a.fonts.filter((f) => off(f) && !(sc.bolds && /^bold /.test(f)) && !(face(f) && a.fonts.some((o) => o !== f && face(o) && !off(o))));
     const style = sc.style ? a.fonts.filter((f) => !sc.style.test(f) && !/px '?"?g_/.test(f)) : [];

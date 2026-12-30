@@ -166,7 +166,10 @@ self.__fzEnd = (view, tok, mid, h) => {
   const root = document.getElementById(view === 'pdf' ? 'play-pdf' : 'play-typeset');
   if (view === 'ts') {
     let best = null;
-    for (const t of root.querySelectorAll('p.ts .ts-text')) { const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); for (let n = w.nextNode(); n; n = w.nextNode()) { let i = -1; while ((i = n.data.indexOf(tok, i + 1)) >= 0) { const g = document.createRange(); g.setStart(n, i + tok.length - 1); g.setEnd(n, i + tok.length); const b = g.getBoundingClientRect(); if (Math.abs(b.top + b.height / 2 - mid) < h) best = b.right; } } }
+    // (a formula is drawn glyph by glyph: the token is found across the text nodes)
+    for (const t of root.querySelectorAll('p.ts .ts-text')) { const w = document.createTreeWalker(t, NodeFilter.SHOW_TEXT), nodes = []; for (let n = w.nextNode(); n; n = w.nextNode()) nodes.push(n);
+      const all = nodes.map((n) => n.data).join('');
+      for (let i = -1; (i = all.indexOf(tok, i + 1)) >= 0;) { let k = i + tok.length - 1; let j = 0; while (k >= nodes[j].data.length) k -= nodes[j++].data.length; const n = nodes[j], g = document.createRange(); g.setStart(n, k); g.setEnd(n, k + 1); const b = g.getBoundingClientRect(); if (Math.abs(b.top + b.height / 2 - mid) < h) best = b.right; } }
     return best;
   }
   const ctx = (self.__fzC ??= document.createElement('canvas').getContext('2d'));

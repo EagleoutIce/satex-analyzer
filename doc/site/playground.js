@@ -8426,6 +8426,9 @@
     // a page with no image yet (a placeholder the overlay replaced) gets one
     // swapped at once, never faded over: two builds' images at once show their text doubled wherever the layouts differ
     if (old) old.replaceWith(img); else el.prepend(img);
+    // (a page of another paper takes its shape with its image: taken with the list, the old image and its caret were
+    // squeezed into it for a frame)
+    if (el.style.aspectRatio) el.style.aspectRatio = `${img.getAttribute('width')} / ${img.getAttribute('height')}`;
     pdfRastersDraw(el, img, img.__rasters);
     pdfPaperMark(el);
     if (old?.__url) URL.revokeObjectURL(old.__url);
@@ -8619,7 +8622,6 @@
       img.insertAdjacentHTML('afterend', pdfLinks(+el.dataset.page));
       was.__fails = 0;
       was.hidden = false;
-      was.style.aspectRatio = el.style.aspectRatio;
       el.replaceWith(was);
       old.delete(el.dataset.page);
       kept.set(was, img);
@@ -14770,7 +14772,16 @@
       const own = { own: true, x: head[0]?.[1] ?? w[3], n: w, row: [...head.map((v) => ({ w: v })), ...row, ...keptW.map((v) => ({ w: v }))], pieces: [] };
       const redo = all ? up.slice(all.from).map((ws) => ({ own: false, x: ws[0][1], n: ws[0], row: ws.map((v) => ({ w: v })), pieces: [] })) : [];
       if (redo.length) { slots = [...redo.slice(1), own, ...later]; start = redo[0].x; }
-      const flow = PE.reflow(all ? all.pieces : [...lead, ...tagged], start, { right: mid && !fits && !all ? right + line[0][1] - left : right, left, indent, skip, parskip, rows: slots, pull: dl < 0, fit: fits || !!all, skips, passes, first: redo.length ? (all.from ? 0 : in0) : first, breaks: all ? all.breaks : pdfRunBreaks(ran, [...lead, ...tagged, ...later.flatMap((r) => r.pieces)]) ?? (texWords && pdfTexBreaks(fkey, texWords.map((t, i) => (texW[i] != null ? [t, Math.round(texW[i] * 65536 * 72.27 / 72)] : t)), tagged, later, line[0][1] - left, pdfPos(g.text, A.s).line)) });
+      const flow = PE.reflow(all ? all.pieces : [...lead, ...tagged], start, { right: mid && !fits && !all ? right + line[0][1] - left : right, left, indent, skip, parskip, topsep: 0.8 * f.size, rows: slots, pull: dl < 0, fit: fits || !!all, skips, passes, first: redo.length ? (all.from ? 0 : in0) : first, breaks: all ? all.breaks : pdfRunBreaks(ran, [...lead, ...tagged, ...later.flatMap((r) => r.pieces)]) ?? (texWords && pdfTexBreaks(fkey, texWords.map((t, i) => (texW[i] != null ? [t, Math.round(texW[i] * 65536 * 72.27 / 72)] : t)), tagged, later, line[0][1] - left, pdfPos(g.text, A.s).line)) });
+      // a row the typed text's break opens in a centred environment (`\\begin{center}⏎Quokka`, empty as built) stands centred, as
+      // the build will set it: left at the margin, the caret jumped half the word's width as it landed
+      for (const fr of flow.rows) {
+        const at = fr.from === -1 && fr.out[0]?.brk && (fr.out.find((q) => q.at != null)?.at ?? (fr.out.some((q) => q.ix === into) ? g.at : null));
+        if (typeof at !== 'number' || !PE.centeredAt(g.text, at)) continue;
+        const d = (left + right - Math.min(...fr.out.map((q) => q.x)) - Math.max(...fr.out.map((q) => q.x + q.n))) / 2;
+        for (const q of fr.out) q.x += d;
+        fr.x += d;
+      }
       const rows = [];
       // (the height of the rows opened so far: a paragraph break typed opens one above rows of the page)
       let opened = 0;
@@ -15109,7 +15120,7 @@
   /** Page image `img`'s colours over `l..r` x `t..d` (bp), each `[r, g, b]`: `paper` the commonest, `ink` the commonest
    * of those far from it (the text's own colour). Colours bin by 16 a channel, a bin's colour its pixels' mean; a
    * region larger than `max` px a side is scaled down first. Null where the page cannot be read. */
-  function pdfColours(img, l, t, r, d, max = 0) {
+  function pdfColours(img, l, t, r, d, max = 0, share = 0.7) {
     try {
       const k = img.naturalWidth / pageSize(img)[0], sx = Math.max(0, Math.floor(l * k)), sy = Math.max(0, Math.floor(t * k));
       const sw = Math.min(img.naturalWidth - sx, Math.ceil((r - l) * k)), sh = Math.min(img.naturalHeight - sy, Math.ceil((d - t) * k));
@@ -15124,18 +15135,19 @@
       }
       const all = [...bins.values()].map(([n, R, G, B]) => [n, [R / n, G / n, B / n].map(Math.round)]).sort((a, b) => b[0] - a[0]), paper = all[0][1];
       const far = (q) => Math.hypot(q[0] - paper[0], q[1] - paper[1], q[2] - paper[2]), reach = Math.max(...all.map(([, q]) => far(q)));
-      return { paper, ink: reach > 60 ? all.find(([, q]) => far(q) >= 0.7 * reach)[1] : null };
+      return { paper, ink: reach > 60 ? all.find(([, q]) => far(q) >= share * reach)[1] : null };
     } catch { return null; } // a page that cannot be read (tainted, not decoded): white paper, black ink
   }
   function pdfRgb(q, none = '#fff') { return q ? `rgb(${q.join(' ')})` : none; }
   /** Page word `v`'s ink per character on its page image (null where a character shows none): a link's footnote mark
-   * or a `\\textcolor` letter keeps its own colour when the echo redraws the word. Once per word and image. */
+   * or a `\\textcolor` letter keeps its own colour when the echo redraws the word. Once per word and image.
+   * (A glyph's ink is its fullest colour: a thin one's commonest dark pixels are its grey edge, `in` drawn `i` `n`.) */
   const pdfInksOf = new WeakMap();
   function pdfWordInks(img, v) {
     let memo = pdfInksOf.get(img);
     if (memo?.src !== img.currentSrc) pdfInksOf.set(img, memo = { src: img.currentSrc, by: new Map() });
     const key = v.join(' ');
-    if (!memo.by.has(key)) { const xs = pdfBounds(img, v); memo.by.set(key, [...v[5].normalize('NFKC')].map((_, i) => pdfColours(img, xs[i], v[2], xs[i + 1], v[4] + 0.5)?.ink ?? null)); }
+    if (!memo.by.has(key)) { const xs = pdfBounds(img, v); memo.by.set(key, [...v[5].normalize('NFKC')].map((_, i) => pdfColours(img, xs[i], v[2], xs[i + 1], v[4] + 0.5, 0, 0.9)?.ink ?? null)); }
     return memo.by.get(key);
   }
   /** Text `t` that stands for page word `v` (`v` edited into `t`) as runs `[text, ink]`: the characters `t` shares with
@@ -15310,7 +15322,7 @@
    * argument it is, else the one it inherits (prose's `ctx`). */
   const pdfOuterCtx = (text, from, at) => PE.scan(text, from, at, PE.start()).groups.reduce((out, [, c]) => [...out, c || out.at(-1) || ''], []);
   function pdfPieces(text, from, to, verb, width, gap, M, outer = [], cased = (t) => t) {
-    /** @type {{ gap: number, n: number, t?: string, math?: any, M?: any, disp?: number, dshort?: number, below?: number, par?: any, brk?: boolean, ctx?: any, at?: number }[]} */
+    /** @type {{ gap: number, n: number, t?: string, math?: any, M?: any, disp?: number, dshort?: number, below?: number, par?: any, brk?: boolean, env?: boolean, ctx?: any, at?: number }[]} */
     const out = [];
     for (const r of verb ? [{ s: from, e: to, kind: '' }] : PE.mathRuns(text, from, to)) {
       if (r.kind) {
@@ -15335,7 +15347,7 @@
       const spelled = (n) => self.satexMath?.sym?.(n)?.[0] ?? pdfCommandBox(n);
       for (const q of PE.prose(raw, pdfRefSet(text), outer, spelled)) {
         if (q.box) { out.push({ gap: q.gap ? gap : 0, n: q.box.w * M.em, math: q.box, M }); continue; }
-        out.push({ gap: q.gap ? gap : 0, n: width(cased(q.t), q.ctx), t: cased(q.t), par: q.par, ...(q.brk && { brk: true }), ...(q.ctx && { ctx: q.ctx }), ...(q.dim && { dim: true }), ...(q.tie && { tie: true }) });
+        out.push({ gap: q.gap ? gap : 0, n: width(cased(q.t), q.ctx), t: cased(q.t), par: q.par, ...(q.brk && { brk: true }), ...(q.env && { env: true }), ...(q.ctx && { ctx: q.ctx }), ...(q.dim && { dim: true }), ...(q.tie && { tie: true }) });
       }
     }
     return out.length ? out : [{ gap: 0, n: 0, t: '' }];
@@ -16098,9 +16110,14 @@
     // name before the caret takes the list's first, as a Tab on the shown list would
     // Enter right after a typed `\\name` (keys faster than the list): the same, so `\\begin` Enter gets its `{…}` and list
     const named = e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.metaKey && /\\[A-Za-z@]+$/.test(g0.text.slice(Math.max(0, g0.at - 64), g0.at));
-    // a kept item that does not start with the letters typed (`\\NoCaseC` in `\\AddToNoCaseChangeList`) is a guess: Tab asks
-    // the server like a Tab before any list (in the key queue, the keys after it wait behind it), the server's own is taken
-    const weak = e.key === 'Tab' && !!pdfMenu && !pdfMenu.arg && !!pdfMenu.items?.[pdfMenu.sel]?.kept && !prefixed(pdfMenu.items[pdfMenu.sel], g0.text.slice(pdfMenu.from + 1, g0.at));
+    // an item that does not start with the letters typed is a guess where it was kept (`\\NoCaseC` in
+    // `\\AddToNoCaseChangeList`), or where no item of the list shown does and none was chosen (`\\toprul`: \\topfigrule
+    // before the unloaded package's \\toprule was asked for): Tab asks the server like a Tab before any list (in the key
+    // queue, the keys after it wait behind it), the server's own is taken. So is one of a list whose server answer is
+    // still to come (a run under way: `\\textcolonmonetary` alone before the unloaded `\\textcolor` was said)
+    const sel = e.key === 'Tab' && pdfMenu && !pdfMenu.arg ? pdfMenu.items?.[pdfMenu.sel] : null, letters = sel ? g0.text.slice(pdfMenu.from + 1, g0.at) : '';
+    const guess = !!sel && !prefixed(sel, letters) && (!!sel.kept || !pdfMenu.sel && !pdfMenu.items.some((i) => prefixed(i, letters)));
+    const weak = guess || !!sel && !pdfMenu.sel && !!pdfMenu.early && sel.label !== letters;
     if ((!pdfMenu || weak) && (e.key === 'Tab' || named) && !e.shiftKey && !PE.cells(g0.text, g0.at)) {
       e.preventDefault();
       self.__tabAt = performance.now();
@@ -16122,8 +16139,11 @@
         // a pick waited for (`weak`) lands only where it was taken: the queue lets later keys pass a wait over its bound,
         // and the pick would replace them
         const here = () => editor.text() === t && pdfCaretNow()?.at === c.at;
-        const all = await pdfFull(pdfOrKept(await (weak ? completions(p, p.character, '\\', uri(), true) : pdfWithin(completions(p, p.character, '\\', uri())))), from, m[1], weak, true);
-        const item = all.length && pdfMenuItems(all, m[1]).find((i) => prefixed(i, m[1]));
+        const got = await (guess ? completions(p, p.character, '\\', uri(), true) : pdfWithin(completions(p, p.character, '\\', uri(), weak)));
+        // (a server that says nothing in time leaves what the list showed, the keys waiting no longer than the queue holds them)
+        const all = weak && !guess && !got?.length ? [] : await pdfFull(pdfOrKept(got), from, m[1], weak, true);
+        // (no name starts so anywhere: what the list showed is all there is, but never a kept guess)
+        const item = all.length && pdfMenuItems(all, m[1]).find((i) => prefixed(i, m[1])) || (weak && !(guess && sel.kept) ? sel : null);
         pdfMenuOff();
         if (named && pdfWhole(item, m[1])) pdfEnter(false);
         else if (item && here()) pdfMenuApply(item, from, true);
@@ -16274,7 +16294,7 @@
     pdfMenu.el.onmousedown = (e) => { e.preventDefault(); const li = e.target.closest('li'); if (li) pdfMenuPick(+li.dataset.i); };
     pdfMenuDraw();
     // a list answered before the server (kept items, a run under way) takes the server's own once it answers
-    if (!fresh) pdfMenuLate(from, n[1]);
+    if (!fresh) { pdfMenu.early = true; pdfMenuLate(from, n[1]); }
   }
   /** The server's own list at the end of `\\name` typed from `from`, asked after the list shows (it waits for a run under
    * way): the names' shapes, descriptions and snippets for the open list, its selection kept on its item. Its answer is
@@ -16283,6 +16303,7 @@
     const p = pdfPos(pdfSeen().text, from + 1 + name.length);
     const got = await completions(p, p.character - name.length, '\\', uri(), true);
     const now = pdfSeen(), typed = now.text.slice(from + 1, now.at);
+    if (pdfMenu?.from === from && typed === name) pdfMenu.early = false;
     if (!pdfCaret || pdfMenu?.from !== from || pdfMenu.arg || !got?.length || !typed.startsWith(name)) return;
     const have = new Set(got.map((i) => i.label));
     const items = pdfMenuItems([...got, ...pdfMenu.items.filter((i) => i.label !== 'textbackslash' && !have.has(i.label))], typed);
