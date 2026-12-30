@@ -38,7 +38,9 @@ fn bytes_of(text: &str) -> String {
 fn tokens(text: &str, engine: Engine) -> Vec<(char, u8, u32)> {
     let analysis = Analysis::empty();
     let context = Context { analysis: &analysis, source: text, format: Format::Json, links: Links(false) };
-    let out = source::with(engine.encoding(), || Command::Tokens.run(&context, &mut Vec::new()).unwrap());
+    let out = source::with(engine.encoding(), || {
+        Command::Tokens { names: vec![], filter: None }.run(&context, &mut Vec::new()).unwrap()
+    });
     let Output::Records(records) = out else { panic!("`tokens` answers with records") };
     records
         .iter()
