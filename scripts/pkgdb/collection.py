@@ -7,6 +7,7 @@ import enum
 import gzip
 import functools
 import hashlib
+import itertools
 import json
 import sys
 import threading
@@ -30,7 +31,7 @@ from .one_run import (
     set_up,
 )
 from .pack import unpack
-from .package_pages import users_of
+from .package_pages import loads_of, users_of
 from .progress import Progress
 from .records import finished, settled
 from .schema import FORMAT, KERNEL, NOT_RUN, Depth
@@ -51,6 +52,7 @@ class Task:
     revision: int = 0
     modeled: bool = True  # whether its feature model is asked for
     depth: Depth = Depth.LOADED
+    named: bool = False  # by hand, before all else
 
     def kept_at(self, out):
         return kept_at(out, self.year, self.package, self.path, self.stage)
@@ -61,13 +63,14 @@ def kept_at(out, year, package, path, stage):
 
 
 def tasks(years, lists, users, newest, before={}, first=(), shown=()):
-    """The [`Task`]s of releases, soonest first: the files and packages named in `first`, then the packages `shown` by
-    the last pack, whose check fails where one is lost, then the others. Of each part the main files come first, those
-    of the packages with the most `users`, `{package: how many need it}`, before others, then the other files so. Of a
-    file the newest release goes first.
-    The lints come after all loads, and before them what stands only inside environments and arguments. An old release has the feature models of the one `before` it, `{year: its
-    list}`, where that has the same files."""
-    found, inner, lints, shells = [], [], [], []
+    """The [`Task`]s of releases: all loads, then the second stages, each soonest first. [`Collection.queued`] takes
+    from both in turn. First in each are the files and packages named in `first`. `users`, `{package or file: how many
+    need it}`, says which others come next. Loads go: the packages `shown` by the last pack, whose check fails where one
+    is lost, then all main files before the others, of a file the newest release first. The second stages go file by
+    file, those that most packages load first, among equals the main files, what is inside environments and arguments
+    before the lint. An old release has the feature models of the one `before` it, `{year: its list}`, where that has
+    the same files."""
+    found, deeper = [], []
     place = {name: at for at, name in enumerate(first)}
     for year in years:
         for name, package in lists[year].items():
@@ -77,15 +80,16 @@ def tasks(years, lists, users, newest, before={}, first=(), shown=()):
             depth = Depth.EXPLAINED if year == newest else Depth.LOADED
             for path in files:
                 soon = min(place.get(name, len(place)), place.get(Path(path).name, len(place)))
-                at = soon, name not in shown, path != main, -users.get(name, 0), name, path, newest - year
-                found.append((at, Task(year, name, path, "load", own, revision, not same, depth)))
+                named, used = soon < len(place), -users.get(name, 0)
+                task = functools.partial(Task, year, name, path, own=own, revision=revision, named=named)
+                at = soon, name not in shown, path != main, used, name, path, newest - year
+                found.append((at, task(stage="load", modeled=not same, depth=depth)))
                 if year == newest:
-                    inner.append((at, Task(year, name, path, "inside", own, revision)))
-                    lints.append((at, Task(year, name, path, "lint", own, revision)))
-                    shells.append((at, Task(year, name, path, "shell", own, revision)))
-                    if opening(path) and opening(path)[0] == "plain":
-                        inner.append((at, Task(year, name, path, "engines", own, revision)))
-    return [task for of in (found, inner, lints, shells) for _, task in sorted(of, key=lambda x: x[0])]
+                    plain = ["engines"] if opening(path) and opening(path)[0] == "plain" else []
+                    for rank, stage in enumerate(["inside", *plain, "lint", "shell"]):
+                        at = soon, -users.get(Path(path).name, 0), path != main, used, name, path, rank
+                        deeper.append((at, task(stage=stage)))
+    return [task for of in (found, deeper) for _, task in sorted(of, key=lambda x: x[0])]
 
 
 def needed_by(pages, packages):
@@ -322,10 +326,39 @@ class Collection:
         """At most `most` runs, `jobs` at once. Each of the [`rounds`] ends before the next begins, which goes by its
         records."""
         for version, part in self.rounds():
-            due = self.announced(self.due(todo, self.limit, version, part))
+            due = self.announced(self.queued(todo, self.limit, version, part))
             self.made |= set(
                 work_off(self.runner.room, due, lambda run: self.in_turn(*run), jobs, most - len(self.made))
             )
+
+    def queued(self, todo, limit, version=None, part=Part.ALL):
+        """[`Collection.due`] in the order of the runs: what is named, then one load and one run of a second stage in
+        turn, so that half of the time goes to new files and half to what is known of them. A load that such a run
+        waits for goes right before it."""
+        named = [task for task in todo if task.named]
+        loads = [task for task in todo if not task.named and task.stage == "load"]
+        deeper = [task for task in todo if not task.named and task.stage != "load"]
+        of_file = {(task.year, task.path): task for task in todo if task.stage == "load"}
+        handed = set()
+
+        def new(run):
+            if run not in handed:
+                handed.add(run)
+                yield run
+
+        def after_loads():
+            for run in self.due(deeper, limit, version, part):
+                load = of_file.get((run[0].year, run[0].path))
+                yield from self.due([load] if load else [], limit, version, part)
+                yield run
+
+        for run in self.due(named, limit, version, part):
+            yield from new(run)
+        ends = object()
+        for turn in itertools.zip_longest(self.due(loads, limit, version, part), after_loads(), fillvalue=ends):
+            for run in turn:
+                if run is not ends:
+                    yield from new(run)
 
     def left(self, todo):
         """How many runs without a record, and how many records of another satex, there was no time for."""
@@ -372,6 +405,7 @@ def collect(args):
         kept = releases_in(out / "lists")
         before = {y: read(runner.satex, kept[y - 1]) for y in trees if y - 1 in kept}
         users = needed_by(last["pages"], lists[max(trees)])
+        users |= {file: len(of) for file, of in loads_of(last["pages"]).items()}
         todo = tasks(trees, lists, users, newest, before, args.first, last["pages"])
         collection = Collection(out, runner, trees, args.timeout, args.redo)
         if last["pages"]:

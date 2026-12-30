@@ -2012,7 +2012,7 @@ class Reading(unittest.TestCase):
                 (2019, "a", "load"),
                 (2020, "more", "load"),
                 (2019, "more", "load"),
-                *((2020, name, stage) for stage in ("inside", "lint", "shell") for name in ("b", "a", "more")),
+                *((2020, name, stage) for name in ("b", "a", "more") for stage in ("inside", "lint", "shell")),
             ],
         )
         for first, begins in ((("a",), "a"), (("more.sty", "a"), "more")):
@@ -2023,6 +2023,29 @@ class Reading(unittest.TestCase):
         lists = {2020: {n: {"run": [f"texmf-dist/tex/latex/{n}/{n}{i}.sty" for i in (1, 2)]} for n in "abc"}}
         found = collection.tasks([2020], lists, {"a": 9, "b": 5, "c": 1}, 2020, {}, ("c",), {"b": {}})
         self.assertEqual([Path(task.path).stem for task in found[:6]], ["c1", "c2", "b1", "b2", "a1", "a2"])
+
+    def queued(self, tasks, done=()):
+        """The runs in their order, those `done` recorded."""
+        of = collection.Collection(Path("out"), None, {}, 9, collection.Part.ALL)
+        of.due = lambda todo, limit, *_: ((task, limit) for task in todo if (task.package, task.stage) not in done)
+        return [(task.package, task.stage) for task, _ in of.queued(tasks, 9)]
+
+    def test_the_second_stages_do_not_wait_for_all_loads(self):
+        lists = {2020: {n: {"run": [f"texmf-dist/tex/latex/{n}/{n}.sty"]} for n in "abcd"}}
+        found = collection.tasks([2020], lists, {"a": 9, "b": 5, "c": 1}, 2020)
+        stages = [("inside"), ("lint"), ("shell")]
+        # `a` and `b` are loaded: their second stages take turns with the loads of `c` and `d`
+        self.assertEqual(
+            self.queued(found, {("a", "load"), ("b", "load")})[:6],
+            [("c", "load"), ("a", "inside"), ("d", "load"), ("a", "lint"), ("a", "shell"), ("b", "inside")],
+        )
+        # a load that is due goes before the first run that waits for it, and once
+        order = self.queued(found, {(n, "load") for n in "bcd"})
+        self.assertEqual(order[:3], [("a", "load"), ("a", "inside"), ("a", "lint")])
+        self.assertEqual(order.count(("a", "load")), 1)
+        self.assertEqual(len(order), 1 + 4 * len(stages))
+        named = collection.tasks([2020], lists, {"a": 9}, 2020, {}, ("d",))
+        self.assertEqual(self.queued(named)[:4], [("d", stage) for stage in ("load", *stages)])
 
     def test_names_too_many_for_a_file_go_on_by_their_letters(self):
         used = {"\\tikz": 9, "env:table": 8} | {f"\\t{letter}{n}": 1 for letter in "ab" for n in range(12000)}
