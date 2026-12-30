@@ -335,7 +335,7 @@ export async function page(cdp, url, outDir) {
     },
     key: async (k) => {
       const ctrl = /^Ctrl\+/.test(k) ? 2 : 0; k = k.replace(/^Ctrl\+/, '');
-      let named = { Backspace: [8, 'Backspace'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], Tab: [9, 'Tab'], Delete: [46, 'Delete'], Home: [36, 'Home'], End: [35, 'End'] }[k];
+      let named = { Backspace: [8, 'Backspace'], Enter: [13, 'Enter'], Escape: [27, 'Escape'], ArrowLeft: [37, 'ArrowLeft'], ArrowRight: [39, 'ArrowRight'], ArrowUp: [38, 'ArrowUp'], ArrowDown: [40, 'ArrowDown'], Tab: [9, 'Tab'], Delete: [46, 'Delete'], Home: [36, 'Home'], End: [35, 'End'], F6: [117, 'F6'] }[k];
       // sent as a letter the browser refuses it, with a message that names no key
       if (!named && [...k].length > 1) throw new Error(`no key code for ${k}: add it here`);
       if (ctrl) named ??= [k.toUpperCase().charCodeAt(0), `Key${k.toUpperCase()}`];

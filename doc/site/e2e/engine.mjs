@@ -1,3 +1,4 @@
+import { pickExample } from './page.mjs';
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { sleep, HOLD_ANALYZER } from './lib.mjs';
@@ -28,7 +29,7 @@ const J = JSON.stringify;
 const ROOTS = {};
 async function load(p, sc) {
   const ex = sc.example ?? 'thesis.tex', d = p.drv;
-  await d.act({ press: { sel: `[data-example="${ex}"]` } });
+  await pickExample(d, ex);
   await d.until([{ health: { example: ex, file: ex } }, { srcMatch: '^[^]{11}' }], 20000);
   await sleep(400);
   // An earlier scenario may have left the example edited.

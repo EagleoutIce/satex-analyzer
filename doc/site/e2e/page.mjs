@@ -5,6 +5,16 @@ export const PROBE = readFileSync(new URL('probe.js', import.meta.url), 'utf8');
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ease = (t) => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
 
+/** Opens an example as a person does: its row, once listed, with the file tree opened first where the screen is too narrow to show it. */
+export async function pickExample(d, name) {
+  const row = `[data-example="${name}"]`;
+  if (!await d.until({ sel: row }, 30000)) throw new Error(`no example ${name} listed`);
+  const folded = await d.cond({ hidden: '#play-tree' });
+  if (folded) await d.act({ press: { sel: '#play-treetoggle' } });
+  await d.act({ press: { sel: row } });
+  if (folded) await d.act({ press: { sel: '#play-treetoggle' } });
+}
+
 export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}) {
   let at = [1, 1];
   const d = {

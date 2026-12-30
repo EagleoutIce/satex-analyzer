@@ -71,9 +71,12 @@ export async function start(p, sc) {
   await p.key(to);
   if (!await p.until('__new', 60000)) { res.fails.push('the edit shows on no page'); return res; }
   const ms = Math.round(await p.eval('__new - __key'));
-  const ran = await p.eval(`document.querySelector('#play-pdf [data-view=commands]')?.textContent ?? ''`);
+  // the page's image can stand before the build's last part, which lists its commands
+  const commands = `document.querySelector('#play-pdf .pdf-text[data-view=commands]')?.textContent ?? ''`;
+  await p.until(`/pdflatex/.test(${commands})`, 30000);
+  const ran = await p.eval(commands);
   Object.assign(res.info, { ms });
-  if (!/pdflatex/.test(ran)) res.fails.push('setup: no command of the build listed, so none is seen to dump no format');
+  if (!/pdflatex/.test(ran)) res.fails.push(`setup: no command of the build listed, so none is seen to dump no format: ${JSON.stringify(ran.slice(0, 400))}`);
   if (/ -ini\b/.test(ran)) res.fails.push('a body edit dumped the format again');
   if (ms > sc.ms) res.perf.push(`the edit shows after ${ms} ms > ${sc.ms} ms`);
   return res;

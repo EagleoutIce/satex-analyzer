@@ -2237,7 +2237,10 @@ def playground(satex, wasm, work, out):
         plugged = {ex: json.loads(run(str(satex), "query", "type-plugins", "--format", "json", "-f", ex, cwd=project, env=env)) for ex in roots(EXAMPLES)}
         return queries, [q for q in queries if per_file(q)], rules, json.loads(run(str(satex), "completions", "json")), about, plugged
     queries, filtered, rules, completion, query_about, plugged = memo(work, "facts", [tree_digest(project), inspect.getsource(facts)], facts, key=BINARY, stale=True)
-    table, files = memo(work, "symbols", [ICON_PACKAGES, inspect.getsource(icons), inspect.getsource(emoji), inspect.getsource(symbols), inspect.getsource(comprehensive), inspect.getsource(categories), GLYPH],
+    listed = comprehensive_reads(Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve())
+    if not listed:
+        left_out("most of the drawing pad's symbols, LaTeX's own names among them: the Comprehensive LaTeX Symbol List needs its documentation, pdftohtml and pdftoppm")
+    table, files = memo(work, "symbols", [listed, ICON_PACKAGES, inspect.getsource(icons), inspect.getsource(emoji), inspect.getsource(symbols), inspect.getsource(comprehensive), inspect.getsource(categories), GLYPH],
                         lambda: symbols(satex, project, dict(os.environ, SATEX_CACHE=str(work / f"cache-{KERNELS[0][0]}"))), key=VIEW, stale=True)
     table["weight"] = {**established(work, sorted({row[5] for row in table["rows"]})), "kernel": 1, "unicode-math": 1}
     (out / "rules.json").write_text(json.dumps(rules))
@@ -2374,12 +2377,17 @@ def symbol_piece(cols, gap):
     return piece[0], piece[-1]
 
 
+def comprehensive_reads(dist):
+    """Whether the symbol list can be read here: a TeX tree without documentation lacks its PDF."""
+    return (dist / "doc/latex/comprehensive/symbols-a4.pdf").is_file() and all(shutil.which(p) for p in ("pdftohtml", "pdftoppm"))
+
+
 def comprehensive(dist):
     r"""The symbols of the Comprehensive LaTeX Symbol List, read from its PDF since that shows them in any font:
     [command, package, kind, table title, glyph bitmap] per table row."""
     pdf = dist / "doc/latex/comprehensive/symbols-a4.pdf"
     source = dist / "doc/latex/comprehensive/source/symbols.tex"
-    if not pdf.is_file() or not shutil.which("pdftohtml") or not shutil.which("pdftoppm"):
+    if not comprehensive_reads(dist):
         return []
     import io
     import numpy

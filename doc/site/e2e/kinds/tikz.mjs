@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { setText } from '../engine.mjs';
+import { pickExample } from '../page.mjs';
 import { sleep } from '../lib.mjs';
 
 const J = JSON.stringify;
@@ -7,7 +8,7 @@ async function open(p, example) {
   await p.block(['*/__satex/compile*']);
   await p.reload();
   if (!await p.drv.until({ sel: '#play-status[data-done=ready]' }, 120000)) throw new Error('the playground did not start');
-  await p.drv.act({ press: { sel: `[data-example="${example}"]` } });
+  await pickExample(p.drv, example);
   await p.drv.until([{ health: { example } }, { srcMatch: '^[^]{11}' }], 30000);
 }
 async function file(p, name) {

@@ -48,7 +48,7 @@ export async function move(p, sc) {
     await p.drv.menu(['Move section up']);
     const t1 = await written(p, t0);
     if (!t1) throw new Error(`text unchanged (toast: ${await toastNow(p)})`);
-    if (!/\\section\{Terms\}[^]*\\input\{chapter\}/.test(t1)) fails.push(`up: ${J(t1.slice(t1.indexOf('\\clearpage'), t1.indexOf('\\printnoidx')))}`);
+    if (!/\\input\{chapter\}\n\\section\{Terms\}[^]*\\section\{Results\}/.test(t1)) fails.push(`up: ${J(t1.slice(t1.indexOf('\\clearpage'), t1.indexOf('\\printnoidx')))}`);
     const b = await build(p);
     if (!b.ok || /error|failed|stopped/i.test(b.status)) fails.push(`build: ${b.status.slice(0, 160)}`);
     const r = await row(p, 'Terms');

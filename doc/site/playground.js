@@ -2404,8 +2404,11 @@
         holds.delete(h);
         if (h.ours.empty || h.ours.apply(h.doc).toString() !== doc().toString()) return;
         const sel = ev.state.selection;
+        // the text ends as it stands, so the places do too: mapped through the undo and redo they moved past the write
+        const stood = [...places].map((p) => [p, p.o]);
         ev.dispatch({ changes: h.ours.invert(h.doc), annotations: st.Transaction.addToHistory.of(false) });
         ev.dispatch({ changes: h.ours, selection: sel, userEvent: 'pdf.insert' });
+        for (const [p, o] of stood) p.o = o;
       },
       /** What changed since the text was `before`, as one undo step: back off the history, then forward on it. */
       squash: (before) => {
@@ -10940,6 +10943,11 @@
     toast.off(WRITE_WAITING);
     // the text moved on during the round trip: null, the caller may print again
     if (uri() !== target || version !== v) return uri() === target ? null : false;
+    // no answer: no finished run of this text yet (typed a moment ago), so asked again after it, as `openDialog` does
+    if (!r && how?.say && !how.waited && (runDue() || !(target in diagnostics))) {
+      await new Promise((ok) => { whenRun(WRITE_WAITING, ok); if (!runDue()) analyze(); });
+      return uri() === target && version === v ? pdfWrite(target, node, body, { ...how, waited: true }) : null;
+    }
     // `how.say`: a refusal without a note is said too (a menu's write that does nothing looks like a lost click)
     if (!r?.edits?.length) { if (r?.notes?.length || how?.say) toast(r?.notes?.length ? r.notes.join('; ') : 'The language server wrote nothing for this change'); return false; }
     const h = r.later ? editor.holdSteps() : null;

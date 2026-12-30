@@ -332,7 +332,7 @@ const family = (n: string) =>
     ? 'teal'
     : 'grey';
 const severe = (s: string) => /^error/.test(s) ? 'red' : /^warn/.test(s) ? 'amber' : 'blue';
-const tagged = (s: string) => /^compatible/.test(s) ? 'green' : /^part/.test(s) ? 'amber' : /incompatible|unsupported/.test(s) ? 'red' : 'grey';
+const tagged = (s: string) => /^(?:compatible|supported)/.test(s) ? 'green' : /^part/.test(s) ? 'amber' : /incompatible|unsupported/.test(s) ? 'red' : 'grey';
 const hue = ([kind, value]: Chip) => mark(shapeOf(kind), value[0] === '!' ? 'grey' : colour(kind, value));
 function colour(k: string, v: string): string {
   switch (k) {
@@ -2577,7 +2577,7 @@ const said = (k: string, text: string) => k === 'topic' || k === 'tagging' ? tex
 function filterRows(groups: Shown[], folded: (group: Shown) => boolean, needles: Record<string, string> = {}): string {
   const toggle = ({ of: [k, v, text, , n], on, not, unasked }: Shown['filters'][number]) => {
     const name = esc(`${k}:${v}`), shown = esc(said(k, text)), next = not ? 'click to take it back' : on ? 'click to leave it out' : 'click to ask for it, twice to leave it out';
-    return `<button type="button" class="tl-chip" data-filter="${name}" aria-pressed="${on}"${not ? ' data-excluded' : ''} aria-label="${
+    return `<button type="button" class="tl-chip tl-k-${colour(k, v)}" data-filter="${name}" aria-pressed="${on}"${not ? ' data-excluded' : ''} aria-label="${
       not ? esc(`without ${text}`) : packages_(text, n)
     }" title="${k === 'engine' && about(v) ? esc(`${text}: ${about(v)}\n`) : ''}${next}${not ? '' : ', or press -'}">${not ? `not <s>${shown}</s>` : shown}${unasked ? ' <small>0 analyzed</small>' : counted(n)}</button>`;
   };
@@ -2605,7 +2605,7 @@ function filterRows(groups: Shown[], folded: (group: Shown) => boolean, needles:
     }" aria-label="all of ${label}" title="All of ${label}"></button><button type="button" class="tl-fold" data-fold="${label}" aria-expanded="${
       open
     }">${label} <small>${held}</small></button></span>${
-      open || on ? `<span class="tl-toggles">${field}${rows_}${more ? `<small class="tl-rest">+${num(more)}</small>` : ''}</span>` : ''
+      open || on ? `<span class="tl-toggles" data-of="${label}">${field}${rows_}${more ? `<small class="tl-rest">+${num(more)}</small>` : ''}</span>` : ''
     }</div>`;
   };
   return groups.map(group).join('');
@@ -3162,7 +3162,8 @@ function page(o: PageOptions): void {
   };
   const toggle = (values: Shown['filters'], out = false) => {
     const s = state(), { text, chips: kept } = stepped(input.value, s.chips, values, out);
-    input.value = text;
+    // the next word typed stands apart from the filter put in
+    input.value = text.replace(/(\S)$/, '$1 ');
     typing.close();
     go(input.value, kept, true, s.sort, true);
   };

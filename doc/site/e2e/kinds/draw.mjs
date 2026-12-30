@@ -172,7 +172,7 @@ export async function draw(p, sc) {
   if (sc.check === 'figure') {
     r.shot = await p.shot(`${sc.name}-pad.png`);
     await p.click('#draw-figure');
-    if (!await p.until(`document.querySelector('dialog[open] .tv-canvas')?.dataset.tool === 'draw'`, 60000)) { fail('Figure does not open the figure editor with the pen'); return r; }
+    if (!await p.until(`document.querySelector('dialog[open] .tv-canvas')?.dataset.tool === 'draw'`, 60000)) { fail(`Figure does not open the figure editor with the pen: ${J(await p.eval(`({ toast: document.getElementById('play-toast')?.textContent, dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.id || d.className), tool: document.querySelector('dialog[open] .tv-canvas')?.dataset.tool, text: satexHealth().text.slice(-160) })`))}`); await p.shot(`${sc.name}-failed.png`); return r; }
     if (await p.eval(`document.getElementById('play-draw').open`)) fail('the symbol dialog stayed open');
     if (!(await p.eval('satexHealth().text')).includes('\\begin{tikzpicture}')) fail('no picture at the caret');
     if (await p.eval(`document.documentElement.scrollWidth > innerWidth`)) fail('the page scrolls sideways');

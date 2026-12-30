@@ -73,12 +73,15 @@ jobs:
       actions: read
     container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
     steps:
-      # pdftocairo turns the logo into SVG, the encoders make the showcase's AVIF, WebP and MP4
+      # pdftocairo turns the logo into SVG, the encoders make the showcase's AVIF, WebP and MP4. The image has no
+      # documentation: the drawing pad reads its symbols from the Comprehensive LaTeX Symbol List's PDF.
       - &tools
         name: Install the build tools
         run: |
           apt-get -o Acquire::Retries=5 update
-          apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential git xz-utils ca-certificates python3 pandoc poppler-utils curl ffmpeg webp libavif-bin
+          apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential git xz-utils ca-certificates python3 pandoc poppler-utils curl ffmpeg webp libavif-bin python3-numpy python3-pil
+          tlmgr option docfiles 1
+          tlmgr install --reinstall comprehensive || echo "::warning::no Comprehensive LaTeX Symbol List: build.py names it as left out"
 
       # With the tags: build.py stars the version when what the site ships differs from the release's tag.
       - &checkout

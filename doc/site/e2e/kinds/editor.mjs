@@ -1,9 +1,10 @@
 import { sleep } from '../lib.mjs';
+import { pickExample } from '../page.mjs';
 
 const J = JSON.stringify;
 const started = (p) => p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000);
 const example = async (p, name) => {
-  await p.eval(`document.querySelector('[data-example=${J(name)}]').click()`);
+  await pickExample(p.drv, name);
   return p.until(`satexHealth().example === ${J(name)} && satexHealth().text?.length > 10`, 20000);
 };
 
@@ -39,6 +40,7 @@ export async function close(p, sc) {
   const fail = (m) => res.fails.push(m);
   if (!await started(p) || !await example(p, sc.example)) { fail('the playground did not start'); return res; }
   if (sc.text) await (await import('../engine.mjs')).setText(p, sc.text);
+  if (sc.file) await (await import('./tikz.mjs')).file(p, sc.file);
   const open = `self.satexOpen(${J({ widget: sc.widget, at: sc.at, k: sc.k ?? 0 })})`;
   if (!await p.until(`(self.__e2eOpen ??= ${open}.then((v) => (self.__e2eOpen = null, v))) && document.querySelector('#play-view[open], dialog.sd-dialog[open]')`, 120000)) { fail('the widget did not open'); return res; }
   await sleep(1500);
@@ -46,6 +48,7 @@ export async function close(p, sc) {
   const x = `(() => { const d = [...document.querySelectorAll('dialog[open]')].pop(); (d.querySelector('#view-close') ?? d.querySelector('header [aria-label=close]')).click(); })()`;
   const act = async () => { if (sc.how === 'escape') await p.key('Escape'); else await p.eval(x); await sleep(400); };
   if (sc.shows && !await p.until(`!!document.querySelector(${J(sc.shows)})`, 30000)) { await p.shot(`${sc.name}.png`); fail(`the widget does not show ${sc.shows}`); }
+  const written = await p.eval('satexHealth().text');
   if (sc.edit) {
     const [key, value] = sc.edit;
     await p.eval(`(() => { const i = document.querySelector('#play-view input[data-key=${key}]'); i.focus(); i.value = ${J(value)}; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); })()`);
@@ -55,9 +58,18 @@ export async function close(p, sc) {
     await p.shot(`${sc.name}-ask.png`);
     if (!res.info.asked.open || !res.info.asked.ask) fail(`an edit, then ${sc.how ?? 'close'}: no question ${J(res.info.asked)}`);
   }
-  await act();
+  if (sc.how === 'escape') {
+    // Escape never discards unasked: on the question it goes back to the edits, the next one asks again
+    await act();
+    const back = await p.eval(state);
+    if (!back.open || back.ask) fail(`Escape on the question does not go back to the edits: ${J(back)}`);
+    await act();
+    if (!await p.eval(`(() => { const b = document.querySelector('dialog[open] .sd-discard .sd-danger'); b?.click(); return !!b; })()`)) fail('the second question has no Discard');
+    await sleep(400);
+  } else await act();
   res.info.closed = await p.eval(state);
   if (res.info.closed.open || res.info.closed.ask) fail(`${sc.edit ? 'closing again' : 'closing untouched'} left ${J(res.info.closed)}`);
+  if (await p.eval('satexHealth().text') !== written) fail('closing wrote to the document');
   return res;
 }
 
@@ -497,6 +509,7 @@ export async function busylist(p, sc) {
 
 export async function overtaken(p, sc) {
   const fails = [], view = `document.querySelector('#play-editor .cm-editor').satexView`;
+  if (!await started(p) || !await example(p, 'hello.tex')) return { name: sc.name, fails: ['the playground did not start'], perf: [], info: {} };
   await p.until(`satexHealth().example && satexHealth().text?.length > 5`, 30000);
   await p.drv.until({ findingsCurrent: true }, 60000);
   await p.eval(`(() => { self.__dropped = 0; const post = Worker.prototype.postMessage, heard = new WeakSet(); Worker.prototype.postMessage = function (m, ...r) {

@@ -6,15 +6,15 @@ export default [
   { kind: 'gutter', name: 'gutter-marker-dark', example: 'hello.tex', dark: true, card: /already-defined/,
     steps: 'as gutter-marker, dark' },
   ...[['page', 'hello.tex', '\\documentclass', 1], ['image', 'hello.tex', '\\includegraphics', 2, FIGURE], ['float', 'hello.tex', '\\begin{figure}', 2, FIGURE],
-    ['color', 'colors.tex', '\\definecolor', 14], ['tikz', 'chapter.tex', '\\begin{tikzpicture}', 3], ['forest', 'proofs.tex', '\\begin{forest}', 3]].map(([widget, example, at, k, text]) => (
-    { kind: 'close', name: `close-untouched-${widget}`, example, widget, at, k, text, steps: `${text ? 'a figure as hello.tex' : example}; open the ${widget} widget, close it untouched: no discard question` })),
+    ['color', 'colors.tex', '\\definecolor', 14], ['tikz', 'thesis.tex', '\\begin{tikzpicture}', 3, undefined, 'chapter.tex'], ['forest', 'proofs.tex', '\\begin{forest}', 3]].map(([widget, example, at, k, text, file]) => (
+    { kind: 'close', name: `close-untouched-${widget}`, example, file, widget, at, k, text, steps: `${text ? 'a figure as hello.tex' : file ? `${file} of ${example}` : example}; open the ${widget} widget, close it untouched: no discard question` })),
   { kind: 'close', name: 'drawing-of-a-macro', example: 'hello.tex', widget: 'tikz', at: '\\begin{tikzpicture}', k: 3, shows: '#play-view .tv-canvas .ts-sketch path[fill="#ff0000"]',
     text: '\\documentclass{article}\n\\usepackage{tikz}\n\\newcommand\\bird{\\fill[red] (0,0) circle (1);}\n\\begin{document}\n\\begin{tikzpicture}\n\\bird\n\\node[draw] (a) at (3,0) {A};\n\\end{tikzpicture}\n\\end{document}\n',
     steps: 'a picture of a macro that draws a disc and a node; open the drawing editor: the disc the run drew stands behind the node; close untouched: no question' },
   { kind: 'close', name: 'close-edited-x', example: 'hello.tex', widget: 'page', at: '\\documentclass', k: 1, edit: ['top', '3cm'], how: 'close',
     steps: 'hello.tex; Page layout, top margin 3cm, X: the question; X again: closed, nothing written' },
   { kind: 'close', name: 'close-edited-esc', example: 'hello.tex', widget: 'page', at: '\\documentclass', k: 1, edit: ['top', '3cm'], how: 'escape',
-    steps: 'hello.tex; Page layout, top margin 3cm, Esc: the question; Esc again: closed, nothing written' },
+    steps: 'hello.tex; Page layout, top margin 3cm, Esc: the question; Esc again: back to the edit; Esc, Discard: closed, nothing written' },
   { kind: 'editorkeys', name: 'wrap-selection-and-line-start', steps: 'a long line and a short one; select a word, press $: wrapped; the caret from the long line\'s end to the short line: scrolled back' },
   { kind: 'busylist', name: 'complete-while-busy' },
   { kind: 'overtaken', name: 'panels-while-typing', steps: 'type, open the caches dialog or the library, type on: each lists \\greet' },

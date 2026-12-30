@@ -11,17 +11,28 @@ async function setText(p, t) {
   return build(p);
 }
 async function editorMenu(p, a, b, path) {
+  // the rewrites come with the run's answer: a menu opened during a run lacks them, and takes them in only with no
+  // submenu open, which the pointer resting on a row has
+  await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 180000);
   await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: ${a}, head: ${b} }, scrollIntoView: true }); v.focus(); })()`);
   await sleep(300);
   const c = await p.eval(`(() => { const v = ${view}, r = v.coordsAtPos(${b > a ? `${a} + 1` : a}); return r && [r.left + 1, (r.top + r.bottom) / 2]; })()`);
   if (!c) throw new Error('the selection is not on screen');
   for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: c[0], y: c[1], button: 'right', clickCount: 1 });
   if (!await p.until(`!document.getElementById('play-ctx').hidden`, 8000)) throw new Error('no editor menu');
+  // late rows come in only with no submenu open, and the menu opens under the pointer: rested on the last row
+  const last = await p.eval(`(() => { const r = document.querySelector('#play-ctx > li:last-child').getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; })()`);
+  await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: last[0], y: last[1] });
+  if (!await p.until(`![...document.querySelectorAll('#play-ctx > li')].some((l) => /after the analysis/.test(l.textContent))`, 90000)) throw new Error('the menu never got its rewrites');
   for (const [i, label] of path.entries()) {
     const opt = label.endsWith('?'), want = label.replace(/\?$/, '');
-    const at = await p.eval(`(() => { const boxes = [...document.querySelectorAll('#play-ctx, #play-ctx .ctx-nested')], box = boxes.at(-1);
-      const li = [...box.querySelectorAll(':scope > li')].find((l) => l.firstChild?.textContent?.trim() === ${J(want)});
-      if (!li) return { no: [...box.querySelectorAll(':scope > li')].map((l) => l.firstChild?.textContent) }; const r = li.getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; })()`);
+    // a submenu opens a moment after its row is hovered, later while the page is busy, and another one may still stand:
+    // waited for is the row itself
+    const row = `(() => { const boxes = [...document.querySelectorAll('#play-ctx, #play-ctx .ctx-nested')], box = ${i} ? boxes.at(-1) : boxes[0];
+      const li = [...box.querySelectorAll(':scope > li:not(.ctx-head)')].find((l) => l.firstChild?.textContent?.trim() === ${J(want)} && (${i === path.length - 1} || l.classList.contains('ctx-sub')));
+      if (!li) return null; const r = li.getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; })()`;
+    const at = await p.until(row, opt ? 3000 : 10000)
+      ?? { no: await p.eval(`[...document.querySelectorAll('#play-ctx li')].map((l) => l.firstChild?.textContent)`) };
     if (!Array.isArray(at)) { if (opt) continue; throw new Error(`no ${J(want)} in ${J(at?.no)}`); }
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
     await sleep(160);
