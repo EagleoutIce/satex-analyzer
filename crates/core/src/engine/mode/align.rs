@@ -470,7 +470,7 @@ impl Machine<'_> {
         match self.env.read_value(sym).map(|b| b.value.clone()) {
             None => 0,
             Some(value) => value.as_int().unwrap_or_else(|| {
-                let message = "the alignment's cell is not known here, read as its first".to_string();
+                let message = "the alignment's cell is unknown here, read as its first".to_string();
                 self.note_gap_with(Code::OpenAlignment, sym, self.read_at, message);
                 0
             }),

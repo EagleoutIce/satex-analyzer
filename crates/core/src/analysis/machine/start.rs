@@ -1258,7 +1258,7 @@ impl<'a> Machine<'a> {
             analysis.facts.diagnostics.push(finding(
                 Code::BibUnreadable,
                 Span::default(),
-                format!("cannot read {}: the citations from it are not known", file.display()),
+                format!("cannot read {}: the citations from it are unknown", file.display()),
             ));
         }
         for (at, text) in made.into_iter().flatten() {

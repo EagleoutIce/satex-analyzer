@@ -1274,7 +1274,7 @@ fn a_name_only_library_code_defines_for_a_moment_is_never_defined() {
     let source = "\\documentclass{article}\n\\usepackage{hyperref}\n\\usepackage[nameinlink]{cleveref}\n\
                   \\newcommand{\\todo}[1]{\\textcolor{red}{#1}}\n\\begin{document}\n\\todo{fix}\n\\end{document}\n";
     let found = said(source, &crate::support::config(), "undefined-control-sequence");
-    assert!(found.len() == 1 && found[0].contains("never defined"), "{found:?}");
+    assert!(found.len() == 1 && found[0].contains("is undefined"), "{found:?}");
 }
 
 #[test]

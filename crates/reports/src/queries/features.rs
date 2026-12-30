@@ -310,7 +310,7 @@ fn read_off(analysis: &Analysis, package: &str, tried: &Tried, mut steps: u64, a
             }),
             (untried > 0).then(|| format!("not tried together with {untried} others (`limits.feature_steps`)")),
             (key.stored.as_ref().is_some_and(|(family, _)| tried.unsure.contains(family)))
-                .then(|| "whether the load takes it as an option is not known".to_string()),
+                .then(|| "whether the load takes it as an option is unknown".to_string()),
             effects.undecided[i].as_ref().map(|error| format!("not decided for an unknown value: {error}")),
         ];
         let said: Vec<String> = left_out.into_iter().flatten().collect();

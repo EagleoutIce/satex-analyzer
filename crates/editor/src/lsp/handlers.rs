@@ -634,7 +634,7 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         let sites = super::unreached::sites(analysis, &path, name);
         if sites.is_empty() {
             if analysis.plugins.kernel.is_experimental() {
-                let kernel = "Not known: ConTeXt's kernel is not interpreted.";
+                let kernel = "Unknown: ConTeXt's kernel is not interpreted.";
                 return Some(format!("### {title}\n\n{kernel}\n\n"));
             }
             let does = query::describe(name)?;
@@ -3509,7 +3509,7 @@ fn command_items(
             continue;
         }
         let Some(read) = read else {
-            let said = "arguments not known, writes the name only";
+            let said = "arguments unknown, writes the name only";
             item.detail = item.detail.take().map(|d| match d.rsplit_once("  (") {
                 Some((usage, by)) => format!("{usage}, {said}  ({by}"),
                 None => format!("{d}, {said}"),

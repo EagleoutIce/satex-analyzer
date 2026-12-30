@@ -10,7 +10,7 @@ For a document whose line 3 is `See \ref{fig:a} and  the end .`, with no such la
 
 ```text
   ▲ C037 undefined-reference (1)
-    main.tex:3:5  label `fig:a` is never defined
+    main.tex:3:5  label `fig:a` is undefined
       3 │ See \ref{fig:a} and  the end .
         │     ^^^^
         = hint: add `\label{fig:a}` where it belongs

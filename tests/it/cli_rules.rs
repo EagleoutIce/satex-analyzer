@@ -370,7 +370,7 @@ fn an_input_file_is_linted_through_its_root() {
         .unwrap();
     let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(stderr.contains("through its root") && stderr.contains("main.tex"), "{stderr}");
-    assert!(!stdout.contains("never defined") && !stdout.contains("Missing \\begin{document}"), "{stdout}");
+    assert!(!stdout.contains("is undefined") && !stdout.contains("Missing \\begin{document}"), "{stdout}");
 }
 
 #[test]
@@ -672,7 +672,7 @@ fn a_chapter_in_a_subfolder_is_read_through_its_root() {
         .unwrap();
     let (stdout, stderr) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     assert!(stderr.contains("read through its root"), "{stderr}");
-    assert!(!stdout.contains("never defined") && !stdout.contains("begin{document}"), "{stdout}");
+    assert!(!stdout.contains("is undefined") && !stdout.contains("begin{document}"), "{stdout}");
 }
 
 #[test]

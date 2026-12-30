@@ -50,7 +50,7 @@ impl<'a> Machine<'a> {
         outputs.insert(MOVED.to_string(), None);
         outputs.insert(ANY_OUTPUT.to_string(), None);
         let message =
-            "`lfs.chdir` changes the directory of the run: the document's files read from here on are not known";
+            "`lfs.chdir` changes the directory of the run: the document's files read from here on are unknown";
         self.note_gap_with(Code::LuaDirectory, by, span, message.into());
     }
 

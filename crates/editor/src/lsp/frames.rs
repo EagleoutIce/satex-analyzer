@@ -111,7 +111,7 @@ mod stream {
                 None if line.trim().is_empty() => match size {
                     Some(_) => break,
                     None if begun => {
-                        return Err("the client sent a message without Content-Length, so its end is not known".into());
+                        return Err("the client sent a message without Content-Length, so its end is unknown".into());
                     }
                     None => continue,
                 },

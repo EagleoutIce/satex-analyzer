@@ -148,7 +148,7 @@ fn the_cli_shows_findings_while_the_run_goes_on_and_names_what_its_end_took_back
     let row = stderr.find("onlyinthefirstrun").unwrap_or_else(|| panic!("{stderr}"));
     let back = stderr.find("its end took back 1: doc.tex:4").unwrap_or_else(|| panic!("{stderr}"));
     assert!(so_far < row && row < back, "{stderr}");
-    assert!(stderr.matches("`\\stays` is never defined").count() == 1, "a finding shows once: {stderr}");
+    assert!(stderr.matches("`\\stays` is undefined").count() == 1, "a finding shows once: {stderr}");
     assert!(stdout.contains("stays") && !stdout.contains("onlyinthefirstrun"), "{stdout}");
 }
 

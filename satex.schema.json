@@ -8298,7 +8298,7 @@
             "precision",
             "speed"
           ],
-          "x-example": "`\\newcommand\\x{1}`\noff: `\\newcommand` is unknown"
+          "x-example": "`\\newcommand\\x{1}`\noff: `\\newcommand` is undefined"
         },
         "inputs": {
           "default": true,

@@ -45,7 +45,7 @@ that open and close it in one environment.",
         since: "0.1.0",
         category: Category::Correctness,
         severity: Severity::Warning,
-        summary: "unknown optional content group",
+        summary: "undefined optional content group",
         explanation: "\
 `/OC /name BDC` refers to `/name` in the page's `/Properties` resources, which
 maps it to an optional content group (PDF 32000, § 8.11.3.2).  A name that no

@@ -75,9 +75,13 @@ const COLUMNS: [&str; 64] = [
 
 fn cell(column: &str, record: &Record, links: Links) -> (String, String) {
     let Some(value) = record.get(column) else { return (String::new(), String::new()) };
-    let text = plain(value);
+    let mut text = plain(value);
     if text.is_empty() {
         return (text.clone(), text);
+    }
+    // A manual's or a comment's sentence is quoted, so that nobody takes it for SaTeX's words.
+    if let Some(from) = record.get("does_from").and_then(Json::as_str).filter(|f| column == "does" && *f != "satex") {
+        text = format!("“{text}” ({from})");
     }
     let style = value_style(column, &text);
     let shown = linked(column, &text, record, links);
@@ -1947,7 +1951,7 @@ mod tests {
         let path = dir.join("doc.tex");
         std::fs::write(&path, "x\n\tsee \\foo here\n").unwrap();
         let mut record =
-            finding_record("error", "correctness", "undefined-control-sequence", "never defined", Some("define it"));
+            finding_record("error", "correctness", "undefined-control-sequence", "undefined", Some("define it"));
         record.insert("path".into(), Json::from(path.display().to_string()));
         record.insert("line".into(), Json::from(2));
         record.insert("col".into(), Json::from(6));

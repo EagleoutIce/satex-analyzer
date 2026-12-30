@@ -12,7 +12,7 @@ For a document whose line 3 is `See \ref{fig:a} and  the end .`, with no such la
 
 ```text
   ▲ C037 undefined-reference (1)
-    main.tex:3:5  label `fig:a` is never defined
+    main.tex:3:5  label `fig:a` is undefined
       3 │ See \ref{fig:a} and  the end .
         │     ^^^^
         = hint: add `\label{fig:a}` where it belongs
@@ -332,7 +332,7 @@ Each rule links to its explanation. The columns show the engines a rule is limit
 | C048 | [`undefined-cref-format`](#undefined-cref-format) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | cleveref has no name for this label | 0.2.0 | — |
 | C016 | [`undefined-environment`](#undefined-environment) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | undefined environment | 0.1.0 | — |
 | C017 | [`undefined-glossary-entry`](#undefined-glossary-entry) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | glossary entry never declared | 0.1.0 | — |
-| C036 | [`undefined-optional-content`](#undefined-optional-content) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | unknown optional content group | 0.1.0 | — |
+| C036 | [`undefined-optional-content`](#undefined-optional-content) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | undefined optional content group | 0.1.0 | — |
 | C037 | [`undefined-reference`](#undefined-reference) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | reference to an undefined label | 0.1.0 | — |
 | C080 | [`unescaped-percent`](#unescaped-percent) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | percent sign starts a comment | 0.2.11 | — |
 | C018 | [`unguarded-recursion`](#unguarded-recursion) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | recursion that never stops | 0.1.0 | — |
@@ -454,7 +454,7 @@ Two figures that differ only in the width, the file, the caption and the label a
 
 The rule reads the document's own files token by token, as TeX reads them, with comments and spaces dropped. A run of letters and other characters is a value. Blocks that match up to their values are clones, and so are blocks that match after a few inserted or deleted tokens (`lints.clones.similarity`). The finding stands at the first block and names the other places. Its message lists each hole, the places where the blocks differ, with the values there.
 
-A clone shares at least `min_tokens` tokens, and its values take at most `max_value_share` of it, so paragraphs and lists of items are no clones. Library code is never read. Two of the document's macros with the same body are reported too.
+A clone shares at least `min_tokens` tokens, and its values take at most `max_value_share` of it, so paragraphs and lists of items are no clones. Library code is never read. Two of the document's macros with the same replacement text are reported too.
 
 A clone is reported only when a macro saves text: the shared characters each further place drops must exceed `parameter_cost` (12) per argument at every call by `min_saved` (20). Two places of a short line with three values are no clone. Fifty characters with one short value are. A clone needing more than `max_parameters` (TeX allows 9) is not reported at all.
 
@@ -990,7 +990,7 @@ See [tex.web § 664](https://github.com/TeX-Live/texlive-source/blob/a786ab98962
 
 TeX breaks a paragraph into lines and packs each to the line width ([tex.web § 889](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17420)). A line whose natural width still exceeds the width once all its glue has shrunk sticks out into the right margin, and TeX writes `Overfull \hbox (…pt too wide) in paragraph` to the log ([§ 666](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L13130)).
 
-satex runs TeX's own line breaker ([§§ 813](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)) on the paragraph, so it reports exactly the lines TeX reports, at the user's line that ended the paragraph, by the same amount. It stays silent where any width, font or parameter is not known and where the paragraph may be set differently on another path. Where character protrusion or font expansion (microtype) is on, pdfTeX breaks the lines differently, and satex reports only a part of the paragraph without a breakpoint (a long word of a font that does not hyphenate) that is wider than the line however far its font shrinks and its ends hang into the margins: by at least the amount it names.
+satex runs TeX's own line breaker ([§§ 813](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L15997)–[890](https://github.com/TeX-Live/texlive-source/blob/a786ab9896278c5f20c8bee97c7b850b88d3f1c9/texk/web2c/tex.web#L17438)) on the paragraph, so it reports exactly the lines TeX reports, at the user's line that ended the paragraph, by the same amount. It stays silent where any width, font or parameter is unknown and where the paragraph may be set differently on another path. Where character protrusion or font expansion (microtype) is on, pdfTeX breaks the lines differently, and satex reports only a part of the paragraph without a breakpoint (a long word of a font that does not hyphenate) that is wider than the line however far its font shrinks and its ends hang into the margins: by at least the amount it names.
 
 Fix the text, not the measure: allow a hyphenation point in the long word (`\-`, or `\hyphenation{…}`), let the paragraph space out (`\begin{sloppypar}` or `\emergencystretch`), or rephrase it. satex never rewrites the text itself.
 
@@ -2398,7 +2398,7 @@ See [btxdoc § 2.1](https://ctan.org/pkg/bibtex).
 
 **citation key not in the bibliography**
 
-No `\bibitem` and no entry of the `.bib` databases `\bibliography` names declares this key, so LaTeX prints `?` and warns `Citation … undefined`. Citations are observed rather than listed: a citation command writes its key to the `.aux` for the bibliography program (`\citation{⟨key⟩}`) and reads the name the entry defines when the file is read back (`\b@⟨key⟩`). Any line written so is a citation. Without any bibliography every citation is undefined. Nothing is reported while a named database cannot be found, and only a note while a file of the document was not read or a database's name or text is not known.
+No `\bibitem` and no entry of the `.bib` databases `\bibliography` names declares this key, so LaTeX prints `?` and warns `Citation … undefined`. Citations are observed rather than listed: a citation command writes its key to the `.aux` for the bibliography program (`\citation{⟨key⟩}`) and reads the name the entry defines when the file is read back (`\b@⟨key⟩`). Any line written so is a citation. Without any bibliography every citation is undefined. Nothing is reported while a named database cannot be found, and only a note while a file of the document was not read or a database's name or text is unknown.
 
 BibTeX takes `Knot` and `knot` for one key, stops at the second spelling with `Case mismatch error between cite keys` and leaves it undefined.
 
@@ -2472,7 +2472,7 @@ See [glossaries § Defining glossary entries](https://ctan.org/pkg/glossaries).
 
 <p class="badges"><code class="num" title="rule number">C036</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.1.0</span></p>
 
-**unknown optional content group**
+**undefined optional content group**
 
 `/OC /name BDC` refers to `/name` in the page's `/Properties` resources, which maps it to an optional content group ([PDF 32000, § 8.11.3.2](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf)). A name that no `\pdfpageresources`, `\pdfobj` or `pdf:` object mentions is unknown to the viewer, and the content is shown or hidden at its whim. The rule is silent while the run observed no such resources at all.
 
@@ -2669,7 +2669,7 @@ There is nothing to fix in the document. Raising the limits in `satex.yaml` or n
 
 **assertion not decided**
 
-The condition of `%\satex@assert` is neither true on every path nor false on an exact one: a value it reads is not known, a path approximated, or no path reads the assertion. `%\satex@assume` can narrow what it reads.
+The condition of `%\satex@assert` is neither true on every path nor false on an exact one: a value it reads is unknown, a path approximated, or no path reads the assertion. `%\satex@assume` can narrow what it reads.
 
 See [Assertions](#assertions).
 
@@ -2691,7 +2691,7 @@ Fix by naming the document in the first lines, as in `% !TeX root = ../main.tex`
 
 **document not fully read**
 
-A file the document's own `\input`, `\include` or `\subfile` names exists but the run never read it, a scan read on past the document's end, or a limit stopped the run before it. Every finding about what that part defines, typesets or references is then missing, and findings that something is never defined or never used may be wrong.
+A file the document's own `\input`, `\include` or `\subfile` names exists but the run never read it, a scan read on past the document's end, or a limit stopped the run before it. Every finding about what that part defines, typesets or references is then missing, and findings that something is undefined or never used may be wrong.
 
 It also names what a rule meant to check and did not: a trial run of a package that a limit stopped, a package command the package check could not call, a rule the clock left out. That rule's findings lack those parts.
 

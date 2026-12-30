@@ -760,7 +760,7 @@ impl<'a> Machine<'a> {
         self.diagnose(
             Code::RecursionWidened,
             span,
-            format!("\\{}: {reason}. What it would expand to and assign is not known", self.name(sym)),
+            format!("\\{}: {reason}. What it would expand to and assign is unknown", self.name(sym)),
         );
         // A nesting recursion is cut back to where it began, never past the current file: the text
         // its rounds stacked would run only after it returned.

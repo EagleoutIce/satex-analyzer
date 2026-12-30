@@ -384,7 +384,7 @@ impl<'a> Machine<'a> {
                         Code::ArgumentEndsInUnknown,
                         t.span,
                         "a delimited argument ran into the end of a group after unknown text. \
-                         Where it really ends is not known"
+                         Where it really ends is unknown"
                             .into(),
                     );
                     return self.unknown_argument(&out, t.span);

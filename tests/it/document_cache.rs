@@ -579,7 +579,7 @@ fn checkpoints_on_disk_are_not_resumed_under_another_texinputs() {
             .current_dir(&dir)
             .output()
             .expect("satex runs");
-        String::from_utf8_lossy(&out.stdout).contains("`\\who` is never defined")
+        String::from_utf8_lossy(&out.stdout).contains("`\\who` is undefined")
     };
     assert_eq!([undefined("a"), undefined("b"), undefined("a")], [false, true, false]);
     let _ = std::fs::remove_dir_all(dir);

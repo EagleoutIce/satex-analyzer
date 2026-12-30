@@ -437,7 +437,7 @@ Hehe
 
 Undecided:
 
-- l.5: a character not known
+- l.5: an unknown character
 
 <details><summary>Step through the run</summary>
 

@@ -722,7 +722,7 @@ impl<'a> Report<'a> {
         Some(match gap {
             Gap::Fatal(at) => format!(" (TeX stops at {}: nothing after it is read)", self.place(at)),
             Gap::Skipped(d) if d.code == Code::PreambleUnknown => {
-                format!(" (it may be {later} in the document that reads this file, which is not known)")
+                format!(" (it may be {later} in the document that reads this file, which is unknown)")
             }
             Gap::Skipped(d) => format!(" (it may be {later} later: at {}, {})", self.place(d.span), d.message),
             Gap::IncludeOnly => format!(" (it may be {later} in a part `\\includeonly` leaves out: its `.aux` stays)"),

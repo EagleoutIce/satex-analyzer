@@ -118,7 +118,7 @@ pub fn verdict(p: Primitive) -> Judgment {
 
         P::Accent => at!(
             V::Exact,
-            "tex.web §§ 1123-1125 for TFM fonts: the accent box, its shift by the x-height, the kerns and the character after the assignments. Widens where the font, either character or what follows is not known",
+            "tex.web §§ 1123-1125 for TFM fonts: the accent box, its shift by the x-height, the kerns and the character after the assignments. Widens where the font, either character or what follows is unknown",
         ),
         P::Pdf(PdfOp::Variable) => at!(
             V::Approximated,
@@ -210,7 +210,7 @@ fn last_item_verdict(item: LastItem) -> Judgment {
         ),
         L::Badness => at!(
             V::Approximated,
-            "tex.web § 646 `last_badness` of the last box packed to a size. Unknown where its list's glue is not known",
+            "tex.web § 646 `last_badness` of the last box packed to a size. Unknown where its list's glue is unknown",
         ),
         L::InputLineNo | L::EtexVersion | L::PdftexVersion | L::GroupLevel | L::GroupType => {
             at!(V::Exact, "read from state satex already tracks")
@@ -490,7 +490,7 @@ fn material_verdict(m: Material) -> Judgment {
         M::Hyphen => at!(V::Exact, "tex.web § 1117: a discretionary that breaks before the font's `\\hyphenchar`"),
         M::Discards(_) => at!(
             V::Approximated,
-            "etex.ch: the items the page builder or `\\vsplit` discarded while `\\savingvdiscards` was positive. Unknown where those are not known",
+            "etex.ch: the items the page builder or `\\vsplit` discarded while `\\savingvdiscards` was positive. Unknown where those are unknown",
         ),
         M::Glyph => at!(V::Approximated, "a glyph of unknown size. An error in a TFM font"),
         M::Align => at!(V::Approximated, "cells set by their templates (tex.web §§ 777-791), `\\valign` size unknown"),

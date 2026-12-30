@@ -201,7 +201,7 @@ fn undefined_color(report: &mut Report) {
             severity,
             *written.unwrap_or(&error.span),
             &use_.name,
-            format!("color `{}` is used but never defined", use_.name),
+            format!("color `{}` is used but undefined", use_.name),
             None,
         );
     }

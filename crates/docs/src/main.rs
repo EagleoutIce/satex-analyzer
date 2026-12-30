@@ -1564,7 +1564,7 @@ fn example(path: &str) -> Result<String, String> {
                 why.push(match (test.is_empty(), reads.is_empty()) {
                     _ if !cycle.is_empty() => format!("- l.{line}: {cycle}"),
                     _ if !parted.is_empty() => format!("- l.{line}: set on each path from {parted}"),
-                    (true, _) => format!("- l.{line}: a character not known"),
+                    (true, _) => format!("- l.{line}: an unknown character"),
                     (false, true) => format!("- l.{line}: `{test}`"),
                     (false, false) => format!("- l.{line}: `{test}`, reads {}", reads.join(", ")),
                 });

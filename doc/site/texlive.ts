@@ -1245,7 +1245,7 @@ function columns(w: number, years: (number | string)[], label: string, unit: str
   return svg(w, h, label, axes + cols.map((c, i) => {
     let at = 0;
     const y = at_, up = (c?.up ?? []).map(([k, n]) => { if (!n) return ''; const low = y(at), high = y(at += n); return column(x(i), bw, k, high, Math.max(1, low - high - (at < sum(c) ? 1 : 0))); }).join('');
-    return shot(c?.tip ?? `${years[i]}: not known`, c?.href, `<rect class="tl-hit" x="${x(i) - band / 2}" y="${PAD.t}" width="${band}" height="${base - PAD.t}"/>${up}${c && band >= 34 ? `<text class="tl-sum-of" x="${x(i).toFixed(1)}" y="${(y(sum(c)) - 5).toFixed(1)}" text-anchor="middle">${c.top ?? num(sum(c))}</text>` : ''}`);
+    return shot(c?.tip ?? `${years[i]}: unknown`, c?.href, `<rect class="tl-hit" x="${x(i) - band / 2}" y="${PAD.t}" width="${band}" height="${base - PAD.t}"/>${up}${c && band >= 34 ? `<text class="tl-sum-of" x="${x(i).toFixed(1)}" y="${(y(sum(c)) - 5).toFixed(1)}" text-anchor="middle">${c.top ?? num(sum(c))}</text>` : ''}`);
   }).join('') + `<g aria-hidden="true">${rows}</g>`);
 }
 interface Life { href: string; years: number[]; at: ({ version: string; date: string; first: boolean; changed: boolean; tip: string } | null)[]; came: (number | null)[]; went: (number | null)[]; from: number[]; tips: string[]; works: (string | null)[] }
@@ -1375,7 +1375,7 @@ interface View { html: string; plots?: Plots; title?: string }
 const slot = (name: string, h: number | string = TALL) => `<div class="tl-plot" data-plot="${name}" data-h="${h}"></div>`;
 const TOOLS = '<div class="tl-tools"><button type="button" data-tool="csv" title="Download as CSV" aria-label="download the numbers as CSV"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.8 7L8 10.2 11.2 7M3 13.5h10"/></svg></button><button type="button" data-tool="raw" title="Open the numbers in a new tab" aria-label="open the numbers in a new tab"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9 2.5h4.5V7M13.2 2.8L7.5 8.5M6.5 3.5H3v9.5h9.5V9.5"/></svg></button></div>';
 const figure = (name: string, title: string, s: Spec, h = TALL, key = '') => {
-  const [head, ...rows] = numbers(s), f = (c: string | number) => typeof c === 'number' ? num(c) : c || 'not known';
+  const [head, ...rows] = numbers(s), f = (c: string | number) => typeof c === 'number' ? num(c) : c || 'unknown';
   return `<figure class="tl-fig" data-fig="${name}"><figcaption><h3>${esc(title)}</h3>${key}</figcaption>${slot(name, h)}${TOOLS}<table class="tl-heard"><caption>${esc(title)}</caption><thead><tr>${head.map((c) => `<th scope="col">${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c, i) => i ? `<td>${esc(f(c))}</td>` : `<th scope="row">${esc(c)}</th>`).join('')}</tr>`).join('')}</tbody></table></figure>`;
 };
 const legend = (parts: [string, string][]) => `<span class="tl-key">${parts.map(([k, t]) => `<span><i class="tl-b-${k}"></i>${esc(t)}</span>`).join('')}</span>`;
@@ -2036,7 +2036,7 @@ function launched(of: Sat['programs']): string {
   return `<p class="tl-runs">${link_('runs', `runs programs: ${of.run.join(', ')}`, 'warn', of.asks ? 'it behaves differently with shell escape off' : 'it launches them without asking whether it may')} ${
     of.allowed ? link_('allowed', 'all on TeX Live’s list for the restricted shell', 'ok', 'from that release’s shell_escape_commands')
     : of.allowed === false ? link_('beyond', 'not all on TeX Live’s list for the restricted shell', 'warn', 'from that release’s shell_escape_commands')
-    : tag('not known whether TeX Live allows them', 'muted')
+    : tag('unknown whether TeX Live allows them', 'muted')
   }</p>`;
 }
 function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null, long = '', on = '', all = false, file = ''): View {
@@ -2424,7 +2424,7 @@ function cellOf(d: Data, x: Extra, p: Pkg, [k, label]: Columns[number]): string 
       default: { const n = sortValue(d, p, k) as number | null; return n === null ? null : num(n); }
     }
   }, v = value();
-  const why = (k === 'cmds' || k === 'day') && p.cmds === null ? k === 'cmds' ? 'not known, the package is not analyzed' : 'not analyzed' : 'not known';
+  const why = (k === 'cmds' || k === 'day') && p.cmds === null ? k === 'cmds' ? 'unknown, the package is not analyzed' : 'not analyzed' : 'unknown';
   return `<td class="tl-c-${k}${v === null ? ' tl-none' : ''}" data-l="${esc(label.toLowerCase())}">${v ?? `<span class="muted" title="${why}">–</span>`}</td>`;
 }
 function rows(d: Data, f: Found, x: Extra, from: number, n: number): string {
@@ -2500,7 +2500,7 @@ function countLine({ hits, cmds, near, one }: Found, asksName: boolean): string 
 function undefinedIn(d: Data, pkg: string, name: string): string {
   const what = name.startsWith('env:') ? `environment ${name.slice(4)}` : shownName(name);
   return d.byName.get(pkg)?.cmds === null
-    ? `SaTeX has not analyzed ${esc(pkg)}, so what it defines is not known.`
+    ? `SaTeX has not analyzed ${esc(pkg)}, so what it defines is unknown.`
     : `${esc(pkg)} defines no ${code(what)} after loading.`;
 }
 

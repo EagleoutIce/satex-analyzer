@@ -822,7 +822,7 @@ will look undefined",
         let part = if only { "preamble" } else { "body" };
         let message = format!(
             "`{name}` has no `\\documentclass`, and no document that reads it was found: it is read in the {part} of a \
-             document of class `{class}`, and what the real preamble loads and defines is not known"
+             document of class `{class}`, and what the real preamble loads and defines is unknown"
         );
         let whole = Span::new(self.out.main_file, 1, 1);
         self.diagnose(Code::PreambleUnknown, whole, message);

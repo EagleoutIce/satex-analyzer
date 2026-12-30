@@ -3097,7 +3097,7 @@ impl Machine<'_> {
             }
         }
         if reads.flows.iter().any(|e| e.eval(&leaf).is_none()) {
-            return Err("a value it passes on is not known here".into());
+            return Err("a value it passes on is unknown here".into());
         }
         for (sym, len, room) in &reads.copies {
             let Some(sym) = here(*sym) else { return Err("a text it copied is gone".into()) };
@@ -3398,7 +3398,7 @@ impl Machine<'_> {
         let leaf = |sym: Sym| self.env.slot(sym).and_then(|b| b.value.as_int());
         let source =
             |sym: Sym| self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).map(|m| m.replacement_text.rc());
-        let unknown = ("a value it passes on is not known here", false);
+        let unknown = ("a value it passes on is unknown here", false);
         let mut values: HashMap<Sym, i64> = HashMap::default();
         let mut texts: HashMap<Sym, (Rc<[Token]>, Vec<Hole>)> = HashMap::default();
         for (sym, b, _) in &st.bindings {
@@ -3563,7 +3563,7 @@ impl Machine<'_> {
             match (&b.amb, b.amb.as_ref().and_then(|_| texts.remove(sym))) {
                 (Some(Amb::Text(_)), Some((text, holes))) => {
                     meaning =
-                        with_text(&meaning, |_| Some(text)).ok_or(("a value it passes on is not known here", true))?;
+                        with_text(&meaning, |_| Some(text)).ok_or(("a value it passes on is unknown here", true))?;
                     ambs.insert(*sym, Amb::Text(holes));
                 }
                 (Some(amb), _) => _ = ambs.insert(*sym, amb.clone()),

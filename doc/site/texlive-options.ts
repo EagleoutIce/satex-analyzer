@@ -175,7 +175,7 @@ function empty(history: History, year: string): string {
 }
 
 const FATES: Record<Fate, string> = {
-  none: 'not there', new: 'new', same: 'as before', changed: 'changed', gone: 'gone', open: 'not known',
+  none: 'not there', new: 'new', same: 'as before', changed: 'changed', gone: 'gone', open: 'unknown',
 };
 const sign = (fate: Fate, label = '') => `<i class="tl-fate tl-fate-${fate}"${label && ` role="img" aria-label="${label}"`}></i>`;
 
@@ -218,7 +218,7 @@ function ticks(history: History, years: string[]): string {
   const changed = new Set(history.steps.map((s) => s.year));
   const tick = (year: string) => {
     const n = history.sizes[history.in[year]] ?? null;
-    const says = `${n === null ? 'not known' : count(n, 'option')}${changed.has(year) ? ', changed' : ''}`;
+    const says = `${n === null ? 'unknown' : count(n, 'option')}${changed.has(year) ? ', changed' : ''}`;
     return `<span title="${esc(says)}"${changed.has(year) ? ' class="on"' : ''}>${esc(year)}<small>${n ?? '?'}</small></span>`;
   };
   return `<span class="tl-ticks">${years.map(tick).join('')}</span>`;

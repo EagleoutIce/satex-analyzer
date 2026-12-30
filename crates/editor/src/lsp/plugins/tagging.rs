@@ -167,7 +167,7 @@ fn title(cx: &Cx, t: Option<&Tagging>) -> Option<Json> {
     };
     Some(json!({
         "title": "Title",
-        "detail": match &t.title { Val::Text(v) => v.clone(), Val::Empty => "none: viewers show the file name".into(), Val::OneOf(_) => "one of several titles, by the path the run takes".into(), Val::Unknown => "not known: the run did not reach the end".into() },
+        "detail": match &t.title { Val::Text(v) => v.clone(), Val::Empty => "none: viewers show the file name".into(), Val::OneOf(_) => "one of several titles, by the path the run takes".into(), Val::Unknown => "unknown: the run did not reach the end".into() },
         "badge": (missing && t.ua().is_some()).then_some("no title"),
         "search": "title pdftitle metadata",
         "facets": { "kind": "metadata" },

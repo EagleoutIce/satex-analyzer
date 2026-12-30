@@ -829,7 +829,7 @@ fn undefined_control_sequences(report: &mut Report) {
         } else if let Some(inside) = &elsewhere {
             (Severity::Error, format!("`{name}` is undefined here: it is defined only {inside}"))
         } else {
-            (Severity::Error, format!("`{name}` is never defined"))
+            (Severity::Error, format!("`{name}` is undefined"))
         };
         found.push((expansion, name, raw, elsewhere, severity, message));
     }
@@ -2050,12 +2050,12 @@ fn undefined_reference(report: &mut Report) {
     for (span, via, keys_here) in sites {
         let [key] = keys_here.as_slice() else {
             let named: Vec<String> = keys_here.iter().map(|k| format!("`{k}`")).collect();
-            let message = format!("labels {} are never defined{}", named.join(" and "), via.unwrap_or_default());
+            let message = format!("labels {} are undefined{}", named.join(" and "), via.unwrap_or_default());
             let hint = Some("add a `\\label` for each where it belongs".to_string());
             report.add(span, &keys_here[0], message, hint);
             continue;
         };
-        let message = format!("label `{key}` is never defined{}{}", blank_in(key), via.unwrap_or_default());
+        let message = format!("label `{key}` is undefined{}{}", blank_in(key), via.unwrap_or_default());
         let fix = respell_fix(report, span, key, &keys);
         match fix {
             Some(fix) => report.add_fix(span, key, message, fix),

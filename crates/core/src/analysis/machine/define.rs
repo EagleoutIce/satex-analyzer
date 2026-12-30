@@ -138,7 +138,7 @@ impl<'a> Machine<'a> {
             self.diagnose(
                 Code::UnknownName,
                 span,
-                "a name built from unknown text was defined. Which one is not known".into(),
+                "a name built from unknown text was defined. Which one is unknown".into(),
             );
         } else if !self.pinned.contains(&name) {
             self.numbered_may_be(name, &meaning, |p, s| {

@@ -44,7 +44,7 @@ See [Assertions](#assertions).",
         summary: "assertion not decided",
         explanation: "\
 The condition of `%\\satex@assert` is neither true on every path nor false on
-an exact one: a value it reads is not known, a path approximated, or no path
+an exact one: a value it reads is unknown, a path approximated, or no path
 reads the assertion.  `%\\satex@assume` can narrow what it reads.
 
 See [Assertions](#assertions).",

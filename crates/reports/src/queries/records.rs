@@ -16,7 +16,7 @@ pub fn plain(value: &Json) -> String {
             match map.get("max").and_then(Json::as_u64) {
                 Some(max) if max == min => min.to_string(),
                 Some(max) => format!("{min}-{max}"),
-                None if map.contains_key("unseen") && min == 0 => "not known".into(),
+                None if map.contains_key("unseen") && min == 0 => "unknown".into(),
                 None if map.contains_key("unseen") => format!("at least {min}, the end not seen"),
                 None => format!("{min}+"),
             }

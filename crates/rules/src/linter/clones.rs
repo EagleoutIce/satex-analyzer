@@ -35,7 +35,7 @@ there.
 
 A clone shares at least `min_tokens` tokens, and its values take at most
 `max_value_share` of it, so paragraphs and lists of items are no clones.
-Library code is never read. Two of the document's macros with the same body
+Library code is never read. Two of the document's macros with the same replacement text
 are reported too.
 
 A clone is reported only when a macro saves text: the shared characters each
@@ -321,7 +321,7 @@ fn same_bodies(report: &mut Report) {
     for (span, name, first, at, arity, command) in found {
         let (name, first) = (report.cs(name), report.cs(first));
         let call: String = std::iter::once(first.clone()).chain((1..=arity).map(|i| format!("{{#{i}}}"))).collect();
-        let message = format!("`{name}` has the same body as `{first}`, defined at {}", report.place(at));
+        let message = format!("`{name}` has the same replacement text as `{first}`, defined at {}", report.place(at));
         let edits = command.and_then(|at| body_edit(&report.edits(), at, &call));
         let fix = Fix::new(format!("define `{name}` as `{call}`"), Applicability::Unsafe, edits);
         report.add_fix(span, &name, message, fix);

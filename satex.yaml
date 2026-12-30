@@ -20,7 +20,7 @@ load:  # which files the run follows from the document
   format: true  # start from the installation's LaTeX format. Off, only TeX's primitives are known
     #! affects: precision, speed
     #! example: `\newcommand\x{1}`
-    #! example: off: `\newcommand` is unknown
+    #! example: off: `\newcommand` is undefined
   skip: []  # packages to leave unread, their commands then look undefined
     #! affects: precision, speed
     #! example: `skip: [tikz]`

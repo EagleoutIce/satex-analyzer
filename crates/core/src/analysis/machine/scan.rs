@@ -1281,7 +1281,7 @@ impl<'a> Machine<'a> {
             return self.horizontal_material(token);
         }
         if math && self.env.list_code() == Some(crate::engine::mode::group::ALIGN) && self.templates_lost() {
-            let text = "the alignment's templates are not followed here: whether its cells are formulas is not known";
+            let text = "the alignment's templates are not followed here: whether its cells are formulas is unknown";
             let by = token.cs().unwrap_or(self.unknown);
             self.note_gap_with(Code::OpenAlignment, by, token.span, text.into());
             return false;

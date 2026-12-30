@@ -18,7 +18,7 @@ $ satex lint -f doc/src/readme/typo.tex
 correctness (1)
 
   ▲ C037 undefined-reference (1)
-    typo.tex:5:5  label `sec:intor` is never defined
+    typo.tex:5:5  label `sec:intor` is undefined
       5 │ See \secref{intor}.
         │     ^^^^^^^
         = hint: add `\label{sec:intor}` where it belongs

@@ -165,7 +165,7 @@ fn lint_without_an_installation_still_answers() {
     // the reader has to be told why `\documentclass` is unknown
     assert!(out.contains("no TeX installation found") && code == 1, "{code} {out}{err}");
     // one cause, and nothing that only follows from it
-    assert!(!out.contains("never defined") && !out.contains("no font"), "{out}");
+    assert!(!out.contains("is undefined") && !out.contains("no font"), "{out}");
 }
 
 #[test]

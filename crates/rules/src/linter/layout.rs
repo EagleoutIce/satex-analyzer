@@ -30,7 +30,7 @@ has shrunk sticks out into the right margin, and TeX writes
 satex runs TeX's own line breaker (§§ 813-890) on the paragraph, so it
 reports exactly the lines TeX reports, at the user's line that ended the
 paragraph, by the same amount. It stays silent where any width, font or
-parameter is not known and where the paragraph may be set differently on
+parameter is unknown and where the paragraph may be set differently on
 another path. Where character protrusion or font expansion (microtype) is
 on, pdfTeX breaks the lines differently, and satex reports only a part of
 the paragraph without a breakpoint (a long word of a font that does not

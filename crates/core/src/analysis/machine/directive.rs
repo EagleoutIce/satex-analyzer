@@ -444,7 +444,7 @@ impl Machine<'_> {
         match value {
             Some(n) if n.lo == n.hi => show(n.lo),
             Some(n) => format!("in [{}, {}]", show(n.lo), show(n.hi)),
-            None => "not known".into(),
+            None => "unknown".into(),
         }
     }
 }

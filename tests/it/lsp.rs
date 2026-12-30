@@ -797,7 +797,7 @@ fn an_offer_nobody_asked_about_does_not_say_its_arguments_are_unknown() {
     let items = complete(&mut server, &uri, 2, 2);
     for name in ["textbf", "textit", "textsc"] {
         let it = items.iter().find(|i| i["label"] == name).unwrap_or_else(|| panic!("{:?}", labels(&items)));
-        assert!(!it["detail"].as_str().unwrap_or_default().contains("not known"), "{it}");
+        assert!(!it["detail"].as_str().unwrap_or_default().contains("arguments unknown"), "{it}");
     }
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
@@ -1128,7 +1128,7 @@ fn a_context_document_is_told_what_is_unknown() {
             let at = json!({ "textDocument": { "uri": uri }, "position": { "line": 1, "character": 2 } });
             let id = server.request("textDocument/hover", at);
             let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
-            assert!(hover.contains("Not known") && !hover.contains("Typesets"), "{hover}");
+            assert!(hover.contains("Unknown") && !hover.contains("Typesets"), "{hover}");
         }
         server.shutdown();
     }

@@ -205,7 +205,7 @@ fn equal_macro_bodies_define_one_through_the_other() {
     let preamble = "\\newcommand\\strong[1]{\\textbf{#1}}\n\\newcommand\\heavy[1]{\\textbf{#1}}\n";
     let found = found("bodies", &document(preamble, "\\strong{a} \\heavy{b}\n"), Clones::default());
     assert_eq!(found.len(), 1, "{found:?}");
-    assert!(message(&found[0]).starts_with("`\\heavy` has the same body as `\\strong`"), "{found:?}");
+    assert!(message(&found[0]).starts_with("`\\heavy` has the same replacement text as `\\strong`"), "{found:?}");
     assert_eq!(found[0]["edits"][0]["replacement"], "\\strong{#1}", "{found:?}");
 }
 

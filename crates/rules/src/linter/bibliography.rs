@@ -26,7 +26,7 @@ the name the entry defines when the file is read back (`\\b@⟨key⟩`).  Any li
 written so is a citation.  Without any bibliography every citation is
 undefined.  Nothing is reported while a named database cannot be found, and
 only a note while a file of the document was not read or a database's name or
-text is not known.
+text is unknown.
 
 BibTeX takes `Knot` and `knot` for one key, stops at the second spelling with
 `Case mismatch error between cite keys` and leaves it undefined.

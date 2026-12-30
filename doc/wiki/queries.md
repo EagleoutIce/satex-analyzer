@@ -4,7 +4,7 @@
 
 # Queries
 
-A query answers a question about your document, such as where a command comes from or which files it reads. `satex query NAME -f FILE` runs one, and `satex query --list` names them all. The examples analyze `samples/paper.tex`.
+A query answers a question about your document, such as where a command comes from or which files it reads. `satex query NAME -f FILE` runs one. `satex query --list` names them all with an example each, and `satex query NAME --help` explains one. A name after the query keeps the rows about it, such as `satex query files article.cls`. The examples analyze `samples/paper.tex`.
 
 The answer is a table. All queries take these options:
 
@@ -188,9 +188,9 @@ key                       dialect  kind         target                    argume
 
 ### exports
 
-Which package do I have to load to get a command? `satex query exports -f main.tex --filter 'name=toprule'`
+Which package do I have to load to get a command? `satex query exports '\toprule'`. And what does a package define? `satex query exports booktabs`
 
-The rows cover the commands, environments, TikZ arrow tips, shapes and keys of all installed packages, read from their files without running them. `file` is what to load. A row `+name` is another package to try if the first one fails, and `=name` one that defines the name too. Rows with an empty `name` describe a package: what it always loads (`always`) and how many files load it (`loads`).
+The rows cover the commands, environments, TikZ arrow tips, shapes and keys of all installed packages, read from their files without running them. `file` is what to load. `role` is `first` for the package to load, `fallback` for another to try if that one fails, and `also` for a file that defines the name too. Rows with an empty `name` describe a package: what it always loads (`always`) and how many files load it (`loads`).
 
 ### library
 

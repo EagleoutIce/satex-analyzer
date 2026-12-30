@@ -150,10 +150,7 @@ fn an_undefined_name_past_an_approximation_is_a_possible_error() {
         })
         .collect();
     found.sort();
-    assert_eq!(
-        found,
-        ["error `\\undefinedbaz` is never defined", "info `\\undefinedfoo` may be undefined (approximated)"]
-    );
+    assert_eq!(found, ["error `\\undefinedbaz` is undefined", "info `\\undefinedfoo` may be undefined (approximated)"]);
 }
 
 #[test]
@@ -177,10 +174,10 @@ fn a_misspelled_command_suggests_the_nearest_name() {
     assert_eq!(
         found,
         [
-            "`\\Textbf` is never defined did you mean `\\textbf`?",
-            "`\\mymacor` is never defined did you mean `\\mymacro`?",
-            "`\\qwertzuiop` is never defined define `\\qwertzuiop` or load the package that provides it",
-            "`\\sectoin` is never defined did you mean `\\section`?",
+            "`\\Textbf` is undefined did you mean `\\textbf`?",
+            "`\\mymacor` is undefined did you mean `\\mymacro`?",
+            "`\\qwertzuiop` is undefined define `\\qwertzuiop` or load the package that provides it",
+            "`\\sectoin` is undefined did you mean `\\section`?",
         ]
     );
 }
@@ -270,7 +267,7 @@ fn a_name_read_under_assumed_category_codes_is_no_certain_error() {
             .filter(|f| f.contains("{y"))
             .collect::<Vec<_>>()
     };
-    assert_eq!(severity("", 0), ["error `\\x{y` is never defined"]);
+    assert_eq!(severity("", 0), ["error `\\x{y` is undefined"]);
     // The budget is exactly what the run without the loop takes, so only the loop's line is cut.
     let plain = {
         let source = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
@@ -280,10 +277,7 @@ fn a_name_read_under_assumed_category_codes_is_no_certain_error() {
     assert!(plain < SPIN_PASSES, "the loop's line must cost more than the plain run: {plain}");
     let assumed = severity("\\begingroup\\catcode`\\{=11 \\spin\\endgroup", plain);
     assert_eq!(assumed.len(), 1, "{assumed:?}");
-    assert!(
-        assumed[0].starts_with("info `\\x{y` is never defined (may follow from the analysis gap at"),
-        "{assumed:?}"
-    );
+    assert!(assumed[0].starts_with("info `\\x{y` is undefined (may follow from the analysis gap at"), "{assumed:?}");
 }
 
 /// pdflatex warns about a duplicate only for `\newlabel`, not for a tikzmark written to the `.aux` twice.
