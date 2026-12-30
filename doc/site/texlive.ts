@@ -23,7 +23,9 @@ interface Dist { key: string; name: string; version?: string; packages?: number;
 interface Ship { name?: string; since?: number; until?: number; in?: string; collection?: string; date?: string }
 interface Release { year: number; total: number; added: number; removed: number; updated: number; size?: number; kernel?: string; patch?: number }
 interface Broken { from: number; to: number; gone: number; sig: number; added: number; packages: number; top: [string, number][] }
-interface Common { loads?: { packages: number; years: number[]; ok: number[]; bad: number[]; names?: [string, Record<string, string | [string, string, string?]>][] }; changes?: { packages: number; pairs: { from: number; to: number; lost: number; altered: number; grew: number; gone: number; added: number }[]; rows?: Moved[] } }
+/** The kind, the message, what it needs, and what the TeX of the release says. */
+type Stopped = [string, string, string?, string?];
+interface Common { loads?: { packages: number; years: number[]; ok: number[]; bad: number[]; names?: [string, Record<string, string | Stopped>][] }; changes?: { packages: number; pairs: { from: number; to: number; lost: number; altered: number; grew: number; gone: number; added: number }[]; rows?: Moved[] } }
 type Moved = [name: string, from: number, to: number, gone: number, changed: number, added: number];
 interface SatRelease { ok: number; bad: number; findings?: number; packages?: number }
 interface SatStats {
@@ -1488,7 +1490,6 @@ function overview(d: Data): View {
   const failed = (loads?.names ?? []).filter(([, of]) => Object.values(of).some((v) => Array.isArray(v)));
   if (loads && failed.length >= 3) {
     // the last word is what the release's own engine does with the same document: `error` as SaTeX says, `ok` it loads there
-    type Stopped = [string, string, string?, string?];
     const stopped = (of: Record<string, string | Stopped>) => Object.keys(of).sort().reverse().map((y) => of[y]).filter((v): v is Stopped => Array.isArray(v));
     const why = (of: Record<string, string | Stopped>) => { const l = stopped(of), said = l.find((v) => v[1]), text = l.find((v) => v[2])?.[2] || said?.[1].replace(/^(?:(?:Package|Class) \S+|LaTeX) Error: /, '').replace(/\.? See the .*$/, '') || ''; return said?.[3] === 'error' && !l.find((v) => v[2]) ? `refuses: ${text}` : text; };
     // what SaTeX alone says comes first, what TeX says too last
@@ -1507,7 +1508,9 @@ function overview(d: Data): View {
                 ? ['ok', 'loads']
                 : !Array.isArray(v)
                 ? ['', 'cannot be decided']
-                : ['error', { ok: 'error in SaTeX: TeX loads it', error: 'stops with an error, under TeX too' }[v[3] ?? ''] ?? 'stops with an error'];
+                : v[3] === 'error'
+                ? ['', 'stops with an error, under TeX too']
+                : ['error', v[3] === 'ok' ? 'error in SaTeX: TeX loads it' : 'stops with an error'];
               return `<td title="${t}"><svg viewBox="0 0 20 20" aria-hidden="true">${
                 sign(10, 10, k)
               }</svg><span class="tl-heard">${t}</span></td>`;
