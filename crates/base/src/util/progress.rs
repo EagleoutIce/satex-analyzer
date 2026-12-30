@@ -605,9 +605,10 @@ fn packages_said(mut packages: Vec<Package>, why: Option<&str>) -> String {
         None => String::new(),
     };
     let (good, loud) = (SUCCESS, STRONG);
-    let mut said = format!("{good}{} of {} cached{good:#}{dim}{after}{dim:#}", served.len(), packages.len());
+    let mut said = format!("{good}{} of {} from the cache{good:#}{dim}{after}{dim:#}", served.len(), packages.len());
     if !new.is_empty() {
-        said += &format!("  {loud}{} new{loud:#}{dim}: {}{dim:#}", new.len(), named(&new));
+        // stored as each load ended: the next run has them
+        said += &format!("  {loud}{} cached now{loud:#}{dim}: {}{dim:#}", new.len(), named(&new));
     }
     paint(&said)
 }
@@ -1404,12 +1405,14 @@ mod tests {
         let said = anstream::adapter::strip_str(&said).to_string();
         let at = |t: &str| said.find(t).unwrap_or_else(|| panic!("no {t} in {said}"));
         assert!(
-            at("1 of 3 cached") < at("2 new") && at("2 new") < at("slow 1.4s") && at("slow") < at("quick"),
+            at("1 of 3 from the cache") < at("2 cached now")
+                && at("2 cached now") < at("slow 1.4s")
+                && at("slow") < at("quick"),
             "{said}"
         );
         assert!(said.contains("one") && !said.contains(".sty"), "{said}");
         let many = super::packages_said((0..99).map(|n| load(n, &format!("p{n}"), None)).collect(), None);
-        assert!(many.contains("99 of 99 cached") && many.contains("p0") && !many.contains("p50"), "{many}");
+        assert!(many.contains("99 of 99 from the cache") && many.contains("p0") && !many.contains("p50"), "{many}");
     }
 
     #[test]
@@ -1454,7 +1457,10 @@ mod tests {
         let read = |order| super::Package { order, name: format!("p{order}"), read: Some(10) };
         let said = super::packages_said((0..98).map(read).collect(), Some("first run of this satex build"));
         let said = anstream::adapter::strip_str(&said).to_string();
-        assert!(said.starts_with("0 of 98 cached (first run of this satex build)  98 new: p0"), "{said}");
+        assert!(
+            said.starts_with("0 of 98 from the cache (first run of this satex build)  98 cached now: p0"),
+            "{said}"
+        );
     }
 
     #[test]
