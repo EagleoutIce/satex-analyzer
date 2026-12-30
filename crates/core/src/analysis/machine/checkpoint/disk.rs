@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// The encoding, apart from the interpreter's [`format::cache_key`] in the file name.
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// The reach of zstd's matches, as a power of two: a whole [`BLOCK`].
 const WINDOW_LOG: u32 = BLOCK.trailing_zeros();
@@ -453,13 +453,13 @@ impl<'a> Checkpoints<'a> {
     }
 
     /// Writes these checkpoints for the next process, then keeps all such files within
-    /// `limits.checkpoint_disk`. Left out are states holding what no file can (a Lua state, a
-    /// package being recorded) and an end the run did not reach, which no run goes on from.
+    /// `limits.checkpoint_disk`. Left out are states holding what no file can (a Lua state its
+    /// runs do not give, a package being recorded) and an end the run did not reach, which no run goes on from.
     pub fn to_disk(&self, path: &Path, packing: Packing) {
         let Some(dir) = dir(self.cfg) else { return };
         crate::util::progress::phase("storing checkpoints");
-        const HELD: &str = "a Lua state or a load being recorded";
-        let unwritable = |m: &Machine| m.lua.live() || m.package_capture.is_some() || !m.suspended.is_empty();
+        const HELD: &str = "a Lua state cut short or a load being recorded";
+        let unwritable = |m: &Machine| !m.lua.writable() || m.package_capture.is_some() || !m.suspended.is_empty();
         let list: Vec<&Checkpoint> = self.list.iter().filter(|c| !unwritable(&c.machine)).collect();
         let end = self.end.as_deref().filter(|m| !m.out.exhausted && !unwritable(m));
         if self.cfg.verbose >= 2 {

@@ -547,7 +547,9 @@ impl<'a> Machine<'a> {
     /// Without what belongs to the run only: its stack base would be measured against another run's.
     /// Its clock is set where it is resumed.
     pub(super) fn kept(&self) -> Self {
-        Machine { stack_base: 0, ..self.clone() }
+        let mut kept = Machine { stack_base: 0, ..self.clone() };
+        crate::plugins::lua::run::keep(&mut kept);
+        kept
     }
 
     pub(super) fn hand_preview(&mut self, drive: Drive) {
@@ -2930,10 +2932,6 @@ impl<'a> Checkpoints<'a> {
     ) -> (Option<(Machine<'a>, crate::engine::tex::FileId)>, Option<Edit>, Vec<Checkpoint<'a>>) {
         let (mut holds, mut edit, mut old) = (HashMap::default(), None, Vec::new());
         while let Some(checkpoint) = self.list.pop() {
-            if !crate::plugins::lua::in_step(&checkpoint.machine) {
-                old.push(checkpoint);
-                continue;
-            }
             let (mut input, mut drive) = (checkpoint.machine.input.clone(), checkpoint.drive.clone());
             if let Err(changed) = reread(
                 &checkpoint.machine.out,
@@ -2956,6 +2954,10 @@ impl<'a> Checkpoints<'a> {
                 continue;
             }
             let mut m = Machine::clone(&checkpoint.machine);
+            if !crate::plugins::lua::run::resumes(&mut m) {
+                old.push(checkpoint);
+                continue;
+            }
             m.env.touched.set_clock(checkpoint.clock, m.out.steps);
             m.input = input;
             // `limits.seconds` bounds the whole build. It only stops a run, never changes its result.

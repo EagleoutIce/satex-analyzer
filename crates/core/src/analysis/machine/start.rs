@@ -423,6 +423,7 @@ impl<'a> Machine<'a> {
             suspended: Vec::new(),
             rehearsals: Default::default(),
             rehearsal: None,
+            asked_load: None,
             popping_in_read: false,
             reading_command: false,
             head_call: false,

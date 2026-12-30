@@ -688,6 +688,59 @@ fn a_cut_run_goes_on_from_its_last_checkpoint_in_the_next_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The state itself is on no disk, but its runs give it again.
+#[test]
+fn an_edit_goes_on_from_a_checkpoint_with_a_lua_state_in_the_next_process() {
+    use satex::analysis::machine::Checkpoints;
+    if !installed() {
+        return;
+    }
+    let dir = project("lua-resume");
+    let mut cfg = config(&dir);
+    cfg.engine = Some(satex::project::config::Engine::LuaTeX);
+    (cfg.limits.seconds, cfg.limits.build_runs) = (3600, 1);
+    crate::support::seed_kernel(&cfg);
+    let doc = dir.join("doc.tex");
+    let line = "\\directlua{n = n + 1}\\loop\\advance\\count255 1 \\ifnum\\count255<\\numexpr\\count255/7*7+3\\relax\\repeat three\\par\n";
+    let text = |last: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\directlua{{n = 1 t = {{size = 7}}}}\n\\begin{{document}}\n{}{last}\n\
+             \\directlua{{token.set_macro('seen', n .. '-' .. t.size, 'global')}}\n\\end{{document}}\n",
+            line.repeat(40)
+        )
+    };
+    fn build<'a>(checkpoints: &mut Checkpoints<'a>, source: &str, cfg: &'a Config, doc: &std::path::Path) -> Analysis {
+        std::fs::write(doc, source).expect("the document");
+        let run = Machine::build(checkpoints, source, doc, cfg, false);
+        assert!(!run.stopped(), "{:?}", run.limits);
+        run
+    }
+    let steps = build(&mut Checkpoints::new(&cfg), &text("one"), &cfg, &doc).steps;
+    cfg.limits.checkpoint_steps = steps / 64;
+    let mut first = Checkpoints::from_disk(&cfg, &doc);
+    build(&mut first, &text("one"), &cfg, &doc);
+    first.to_disk(&doc, satex::analysis::machine::Packing::Fast);
+    let mut next = Checkpoints::from_disk(&cfg, &doc);
+    let resumed = build(&mut next, &text("other"), &cfg, &doc);
+    let (ran, all) = next.ran;
+    let at = next.resumed.as_ref().map_or(0, |at| at.1);
+    assert!(at > 20 && ran < all / 2, "ran {ran} of {all} steps from line {at}");
+    let whole = build(&mut Checkpoints::new(&cfg), &text("other"), &cfg, &doc);
+    let seen = |a: &Analysis| {
+        let sym = a.interner.lookup("seen")?;
+        let meaning = a.env.meaning(sym);
+        let chars = meaning.as_macro()?.replacement_text.iter().filter_map(|t| match t.tok {
+            satex::engine::tex::Tok::Chr(c, _) => Some(c),
+            _ => None,
+        });
+        Some(chars.collect::<String>())
+    };
+    assert_eq!(seen(&whole).as_deref(), Some("41-7"));
+    assert_eq!(seen(&resumed), seen(&whole));
+    assert!(matches!(differs_unordered(&whole, &resumed), None | Some("env")));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_edited_document_keeps_one_entry() {
     if !installed() {

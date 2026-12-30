@@ -25,13 +25,22 @@ fn top<T, K: Ord>(items: impl Iterator<Item = T>, n: usize, key: impl FnMut(&T) 
     out
 }
 
+#[derive(Clone)]
+struct Open {
+    file: FileId,
+    since: Instant,
+    inside: Duration,
+    /// The cache that served parts of it, and how long that took.
+    served: Option<(std::path::PathBuf, Duration)>,
+}
+
 #[derive(Clone, Default)]
 pub struct Timings {
     enabled: bool,
     phases: Vec<(Phase, Duration)>,
     open: Option<(Phase, Instant)>,
     files: Vec<(Duration, u64)>,
-    stack: Vec<(FileId, Instant, Duration)>,
+    stack: Vec<Open>,
     calls: crate::fixed::HashMap<Sym, u64>,
     site: Option<(FileId, u32)>,
     site_tokens: u64,
@@ -76,16 +85,34 @@ impl Timings {
     }
 
     pub fn enter_file(&mut self, file: FileId) {
-        self.stack.push((file, Instant::now(), Duration::ZERO));
+        self.stack.push(Open { file, since: Instant::now(), inside: Duration::ZERO, served: None });
     }
 
     pub fn leave_file(&mut self) {
-        let Some((file, since, children)) = self.stack.pop() else { return };
+        let Some(Open { file, since, inside, served }) = self.stack.pop() else { return };
         let total = since.elapsed();
         if let Some(parent) = self.stack.last_mut() {
-            parent.2 += total;
+            parent.inside += total;
         }
-        self.file_slot(file).0 += total.saturating_sub(children);
+        let own = total.saturating_sub(inside);
+        self.file_slot(file).0 += own;
+        if let Some((cache, took)) = served {
+            crate::util::progress::package_ran(&cache, own.saturating_sub(took));
+        }
+    }
+
+    /// A cache served a part of the file read now.
+    pub fn served(&mut self, cache: &std::path::Path, took: Duration) {
+        if let Some(open) = self.stack.last_mut() {
+            open.served.get_or_insert_with(|| (cache.into(), Duration::ZERO)).1 += took;
+        }
+    }
+
+    /// `of` ran beside this one and stands where the run goes on.
+    pub fn leave_to(&mut self, of: &Timings) {
+        while self.stack.len() > of.stack.len() {
+            self.leave_file();
+        }
     }
 
     fn file_slot(&mut self, file: FileId) -> &mut (Duration, u64) {
@@ -182,7 +209,7 @@ impl Timings {
         if self.site.is_some() {
             self.site_tokens += 1;
         }
-        if let Some(&(file, _, _)) = self.stack.last() {
+        if let Some(file) = self.stack.last().map(|open| open.file) {
             self.file_slot(file).1 += 1;
         }
     }

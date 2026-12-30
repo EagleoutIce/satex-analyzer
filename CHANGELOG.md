@@ -30,6 +30,8 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `feat` **Plain messages.** Messages are shorter, say "possibly" when unsure, and what only follows from a missing file is counted, not listed. [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
 
 ### Analysis
+- `perf` **LuaLaTeX caches.** A second LuaLaTeX run takes its preamble from the caches, and an edit in the body goes on near the edit.
+- `feat` **Partly cached.** The progress line names packages that still loaded for long although a part was cached.
 - `fix` **Wrapper signatures.** `\newcommand\logo[1]{\includegraphics{#1}}` takes one argument, not three.
 - `fix` **Crashes and hangs.** SaTeX crashed or ran for minutes on `l3doc.dtx`, `pgfplots`, acmart, named pipes and more. [`f18063c`](https://github.com/EagleoutIce/satex-analyzer/commit/f18063c) [`a304a4b`](https://github.com/EagleoutIce/satex-analyzer/commit/a304a4b) [`b122c0b6`](https://github.com/EagleoutIce/satex-analyzer/commit/b122c0b6)
 - `fix` **Undecided code.** What one branch or skipped code may set is no longer taken as sure, and a counter one arm sets is zero in the other. [`a304a4b`](https://github.com/EagleoutIce/satex-analyzer/commit/a304a4b) [`acbe80a`](https://github.com/EagleoutIce/satex-analyzer/commit/acbe80a) [`5003b43`](https://github.com/EagleoutIce/satex-analyzer/commit/5003b43)

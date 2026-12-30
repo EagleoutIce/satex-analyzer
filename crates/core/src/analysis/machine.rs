@@ -2675,7 +2675,10 @@ pub struct Machine<'a> {
     #[serde(skip)]
     rehearsals: package_cache::Rehearsals<'a>,
     #[serde(skip)]
-    rehearsal: Option<(FileId, bool)>,
+    rehearsal: Option<package_cache::Following>,
+    /// Asked by the last command of the main loop, which reads it next.
+    #[serde(skip)]
+    asked_load: Option<Box<Asked>>,
     popping_in_read: bool,
     reading_command: bool,
     head_call: bool,
@@ -2752,6 +2755,8 @@ pub struct Machine<'a> {
     #[serde(skip)]
     checkpoints: checkpoint::Taker<'a>,
 }
+
+type Asked = (String, LoadKind, Span, Vec<String>, Option<String>);
 
 #[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum JoinAt {

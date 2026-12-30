@@ -574,6 +574,8 @@ struct Package {
     order: usize,
     name: String,
     read: Option<u64>,
+    /// How long parts of it ran that no cache held, where the rest was served.
+    again: Option<u64>,
 }
 
 static PACKAGES: Mutex<BTreeMap<PathBuf, Package>> = Mutex::new(BTreeMap::new());
@@ -581,9 +583,19 @@ static PACKAGES: Mutex<BTreeMap<PathBuf, Package>> = Mutex::new(BTreeMap::new())
 pub fn package(cache: &Path, name: &str, read: Option<std::time::Duration>) {
     let mut packages = lock(&PACKAGES);
     let order = packages.len();
-    let entry = packages.entry(cache.into()).or_insert_with(|| Package { order, name: name.into(), read: None });
+    let entry =
+        packages.entry(cache.into()).or_insert_with(|| Package { order, name: name.into(), read: None, again: None });
     // a load is stored again at each pause (for a package inside it), each time with the time since it began
     entry.read = entry.read.max(read.map(|read| read.as_millis() as u64));
+}
+
+/// The served package at `cache` ran for `took` outside its cache and the packages it loads.
+pub fn package_ran(cache: &Path, took: std::time::Duration) {
+    const NAMED_MS: u64 = 100;
+    let ms = took.as_millis() as u64;
+    if let Some(package) = lock(&PACKAGES).get_mut(cache).filter(|p| ms >= NAMED_MS && p.read.is_none()) {
+        package.again = package.again.max(Some(ms));
+    }
 }
 
 pub fn packages(dir: &Path) -> (usize, usize) {
@@ -596,16 +608,17 @@ pub fn packages(dir: &Path) -> (usize, usize) {
 fn packages_said(mut packages: Vec<Package>, why: Option<&str>) -> String {
     const NAMED: usize = 4;
     let dim = SECONDARY;
-    packages.sort_by_key(|p| (std::cmp::Reverse(p.read), p.order));
+    packages.sort_by_key(|p| (std::cmp::Reverse(p.read.or(p.again)), p.order));
     let named = |some: &[&Package]| {
         let named = some.iter().take(NAMED).map(|p| {
             let name = crate::util::one_line(p.name.without_sty());
-            p.read.map_or(name.to_string(), |ms| format!("{name} {}", span(ms)))
+            p.read.or(p.again).map_or(name.to_string(), |ms| format!("{name} {}", span(ms)))
         });
         let more = (some.len() > NAMED).then(|| "…".to_string());
         named.chain(more).collect::<Vec<String>>().join(", ")
     };
-    let (new, served): (Vec<&Package>, Vec<&Package>) = packages.iter().partition(|p| p.read.is_some());
+    let (new, known): (Vec<&Package>, Vec<&Package>) = packages.iter().partition(|p| p.read.is_some());
+    let (partly, served): (Vec<&Package>, Vec<&Package>) = known.into_iter().partition(|p| p.again.is_some());
     if packages.is_empty() {
         return String::new();
     }
@@ -616,6 +629,9 @@ fn packages_said(mut packages: Vec<Package>, why: Option<&str>) -> String {
     };
     let (good, loud) = (SUCCESS, STRONG);
     let mut said = format!("{good}{} of {} from the cache{good:#}{dim}{after}{dim:#}", served.len(), packages.len());
+    if !partly.is_empty() {
+        said += &format!("  {loud}{} partly{loud:#}{dim}: {}{dim:#}", partly.len(), named(&partly));
+    }
     if !new.is_empty() {
         // stored as each load ended: the next run has them
         said += &format!("  {loud}{} cached now{loud:#}{dim}: {}{dim:#}", new.len(), named(&new));
@@ -1408,7 +1424,7 @@ mod tests {
 
     #[test]
     fn loaded_packages_are_counted_and_named() {
-        let load = |order: usize, name: &str, read| super::Package { order, name: name.into(), read };
+        let load = |order: usize, name: &str, read| super::Package { order, name: name.into(), read, again: None };
         assert_eq!(super::packages_said(Vec::new(), None), "");
         let few = vec![load(0, "one.sty", None), load(1, "quick", Some(200)), load(2, "slow.sty", Some(1400))];
         let said = super::packages_said(few, None);
@@ -1423,6 +1439,20 @@ mod tests {
         assert!(said.contains("one") && !said.contains(".sty"), "{said}");
         let many = super::packages_said((0..99).map(|n| load(n, &format!("p{n}"), None)).collect(), None);
         assert!(many.contains("99 of 99 from the cache") && many.contains("p0") && !many.contains("p50"), "{many}");
+    }
+
+    #[test]
+    fn a_served_package_that_ran_for_long_is_not_counted_as_cached() {
+        let cache = |name: &str| std::path::PathBuf::from(format!("/nonexistent-ran-again/{name}"));
+        for (name, ms) in [("whole", 20), ("slow.sty", 3100)] {
+            super::package(&cache(name), name, None);
+            super::package_ran(&cache(name), std::time::Duration::from_millis(ms));
+        }
+        let packages = super::lock(&super::PACKAGES);
+        let here = packages.iter().filter(|(path, _)| path.starts_with("/nonexistent-ran-again"));
+        let said = super::packages_said(here.map(|(_, p)| p.clone()).collect(), None);
+        let said = anstream::adapter::strip_str(&said).to_string();
+        assert_eq!(said, "1 of 2 from the cache: whole  1 partly: slow 3.1s");
     }
 
     #[test]
@@ -1464,7 +1494,7 @@ mod tests {
 
     #[test]
     fn a_run_with_nothing_cached_says_so_and_why() {
-        let read = |order| super::Package { order, name: format!("p{order}"), read: Some(10) };
+        let read = |order| super::Package { order, name: format!("p{order}"), read: Some(10), again: None };
         let said = super::packages_said((0..98).map(read).collect(), Some("first run of this satex build"));
         let said = anstream::adapter::strip_str(&said).to_string();
         assert!(

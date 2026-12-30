@@ -194,6 +194,11 @@ struct Shared {
     runs: RefCell<Vec<Rc<LuaRun>>>,
     ran: Cell<u64>,
     settled: RefCell<(i64, Taint)>,
+    /// A file's text and its functions' texts by number.
+    #[allow(clippy::type_complexity)]
+    functions: RefCell<crate::fixed::HashMap<String, (String, crate::fixed::HashMap<usize, Option<String>>)>>,
+    /// The names of all tokens Lua was given, which it may still hold.
+    given: RefCell<crate::fixed::HashSet<crate::engine::tex::Sym>>,
 }
 
 impl Shared {
@@ -268,6 +273,8 @@ enum Kept {
     Unknown(Lacks),
     Token(Token),
     Tokens(Vec<Token>),
+    /// By name.
+    Fields(Vec<(Vec<u8>, Kept)>),
 }
 
 /// A source stands by its file's name and a chunk by its text, which are the same in the next run.
@@ -303,6 +310,17 @@ fn source_text(lua: &State, name: &str) -> Option<String> {
         }
         None => crate::project::overlay::read_to_string(name.as_ref()).ok(),
     }
+}
+
+fn function_text(lua: &State, of: &Origin) -> Option<String> {
+    let text = source_text(lua, &of.file)?;
+    let shared = lua.app_data_ref::<Shared>()?;
+    let mut files = shared.functions.borrow_mut();
+    let (was, functions) = files.entry(of.file.clone()).or_default();
+    if *was != text {
+        (*was, *functions) = (text, Default::default());
+    }
+    functions.entry(of.nth).or_insert_with(|| super::function_text(was, of.nth)).clone()
 }
 
 pub(super) enum Code<'t> {
@@ -441,7 +459,7 @@ pub fn in_step(m: &Machine) -> bool {
         _ => None,
     };
     let last = m.lua.state.as_ref().and_then(|lua| Some(lua.app_data_ref::<Shared>()?.last.get()));
-    here == Some(last.unwrap_or(0))
+    here == Some(last.or(m.lua.past.as_ref().map(|past| past.last)).unwrap_or(0))
 }
 
 fn common(m: &Machine, shared: &Shared) -> Option<usize> {
@@ -644,7 +662,7 @@ const OPS: &[(&str, Op)] = &[
     ("satex.argument", argument),
     ("status.kpse_used", kpse_used),
     ("status.filename", filename),
-    ("callback.jobname", job_name),
+    (NAMES_JOB, names_job),
     ("lfs.attributes", attributes),
     ("md5.sum", md5_sum),
 ];
@@ -818,9 +836,114 @@ fn state(m: &mut Machine) -> Option<State> {
                 undump.call::<()>((*n, lua.create_string(text).ok()?)).ok()?;
             }
         }
+        if let Some(past) = m.lua.past.take() {
+            let shared = lua.app_data_ref::<Shared>()?;
+            past.give(m, &lua, &shared);
+        }
         m.lua.state = Some(lua);
     }
     m.lua.state.clone()
+}
+
+/// The runs that made a state, for a copy that goes on without the run's own.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(in crate::plugins) struct Past {
+    #[serde(with = "crate::fixed::shared::all")]
+    runs: Vec<Rc<LuaRun>>,
+    ran: u64,
+    last: i64,
+    /// The state of a run that went on from here, which this one follows.
+    #[serde(skip)]
+    ahead: Option<State>,
+}
+
+impl Past {
+    /// A state its runs do not give again is no path's.
+    fn give(&self, m: &Machine, lua: &State, shared: &Shared) {
+        shared.ran.set(self.ran);
+        if !rerun(m, lua, shared, &self.runs) || shared.last.get() != self.last {
+            shared.last.set(-1);
+            shared.chain.borrow_mut().clear();
+        }
+        shared.least.set(shared.chain.borrow().len());
+    }
+}
+
+/// A checkpoint also keeps what gives its state again, as the run changes the one state.
+pub(crate) fn keep(m: &mut Machine) {
+    if let Some(lua) = m.lua.state.as_ref().filter(|_| in_step(m)) {
+        m.lua.past = lua.app_data_ref::<Shared>().map(|shared| {
+            let runs = shared.runs.borrow().clone();
+            Rc::new(Past { runs, ran: shared.ran.get(), last: shared.last.get(), ahead: None })
+        });
+    }
+}
+
+/// The state is one for all copies of a run. Afterwards this one has its own, made when Lua next runs.
+pub(crate) fn part(m: &mut Machine) {
+    keep(m);
+    if m.lua.past.is_some() {
+        m.lua.state = None;
+    }
+}
+
+/// Whether this run of a checkpoint can go on: it has the state it was taken with, or its runs give it again.
+pub(crate) fn resumes(m: &mut Machine) -> bool {
+    if m.lua.past.is_none() || m.lua.state.is_some() && in_step(m) {
+        m.lua.past = None;
+        return in_step(m);
+    }
+    m.lua.state = None;
+    let kept = m.lua.past.clone();
+    let stands = state(m).is_some() && in_step(m);
+    if !stands {
+        (m.lua.state, m.lua.past) = (None, kept);
+    }
+    stands
+}
+
+/// `m` was copied from `of` earlier and is about to run what `of` has run since.
+pub(crate) fn follow(m: &mut Machine, of: &Machine) {
+    if let Some(past) = &mut m.lua.past {
+        Rc::make_mut(past).ahead = of.lua.state.clone();
+    }
+}
+
+/// Whether the state followed has run these runs next. Equal hashes are equal states.
+fn followed(m: &mut Machine, runs: &[Rc<LuaRun>]) -> bool {
+    let Some(past) = m.lua.past.as_ref().filter(|past| past.ahead.is_some() && in_step(m)) else { return false };
+    let alike = past.ahead.as_ref().and_then(|lua| lua.app_data_ref::<Shared>()).is_some_and(|shared| {
+        let theirs = shared.runs.borrow();
+        let theirs = theirs.get(past.runs.len()..past.runs.len() + runs.len());
+        theirs.is_some_and(|theirs| theirs.iter().zip(runs).all(|(a, b)| a.last == b.last))
+    });
+    if alike && let Some(past) = &mut m.lua.past {
+        let past = Rc::make_mut(past);
+        past.runs.extend_from_slice(runs);
+        past.ran += 1;
+        past.last = runs.last().map_or(past.last, |run| run.last);
+    }
+    alike
+}
+
+/// `m` followed `of` to here and takes its state, unless they number a token's name or a file apart.
+pub(crate) fn hand_over(m: &mut Machine, of: &Machine) {
+    let Some(past) = &mut m.lua.past else { return };
+    let past = Rc::make_mut(past);
+    let Some(lua) = past.ahead.take() else { return };
+    let Some(shared) = lua.app_data_ref::<Shared>() else { return };
+    let files = |(a, b): (&crate::analysis::machine::FileInfo, &crate::analysis::machine::FileInfo)| a.path == b.path;
+    let (ours, theirs) = (&m.out.interner, &of.out.interner);
+    let named = |sym: &crate::engine::tex::Sym| (sym.0 as usize) < ours.len() && ours.name(*sym) == theirs.name(*sym);
+    if shared.last.get() == past.last
+        && m.out.files.iter().zip(&of.out.files).all(files)
+        && shared.given.borrow().iter().all(named)
+    {
+        *shared.runs.borrow_mut() = std::mem::take(&mut past.runs);
+        shared.ran.set(past.ran);
+        drop(shared);
+        (m.lua.state, m.lua.past) = (Some(lua), None);
+    }
 }
 
 /// A global set again (`n = 1`, not `n = n or {}`) is removed so that `__index` reads it as unknown. A field or local
@@ -1468,7 +1591,7 @@ pub(super) fn function(m: &mut Machine, id: i64, bytecode: bool, span: Span) -> 
     let origin = origin(m, id, bytecode);
     let text = origin.as_ref().and_then(|o| {
         let lua = m.lua.state.as_ref()?;
-        super::function_text(&source_text(lua, &o.file)?, o.nth).or_else(|| lines(lua, &o.file, o.lines.0, o.lines.1))
+        function_text(lua, o).or_else(|| lines(lua, &o.file, o.lines.0, o.lines.1))
     });
     let what = What::Function(id, bytecode);
     enter(m, span, what.clone(), text, origin, |lua| what.run(lua))
@@ -1476,7 +1599,8 @@ pub(super) fn function(m: &mut Machine, id: i64, bytecode: bool, span: Span) -> 
 
 pub(crate) fn mark(m: &Machine) -> (usize, u64) {
     let shared = m.lua.state.as_ref().and_then(|lua| lua.app_data_ref::<Shared>());
-    shared.map_or((0, 0), |shared| (shared.runs.borrow().len(), shared.ran.get()))
+    let past = m.lua.past.as_ref().map_or((0, 0), |past| (past.runs.len(), past.ran));
+    shared.map_or(past, |shared| (shared.runs.borrow().len(), shared.ran.get()))
 }
 
 /// `Some(None)` if no Lua ran, `None` if the state is not what the runs made of it for this path.
@@ -1492,6 +1616,9 @@ pub(crate) fn since(m: &Machine, from: (usize, u64)) -> Option<Option<Vec<Rc<Lua
 /// Each library call gets its kept answer if it asks the same. `false` if one did not: the state is then rebuilt from
 /// the earlier runs.
 pub(crate) fn replay(m: &mut Machine, runs: &[Rc<LuaRun>]) -> bool {
+    if m.lua.depth == 0 && followed(m, runs) {
+        return true;
+    }
     let Some(lua) = state(m).filter(|_| in_step(m)) else { return false };
     let Some(shared) = lua.app_data_ref::<Shared>() else { return false };
     shared.ran.set(shared.ran.get() + 1);
@@ -1502,17 +1629,8 @@ pub(crate) fn replay(m: &mut Machine, runs: &[Rc<LuaRun>]) -> bool {
     let (last, ran) = (shared.last.replace(-1), shared.ran.get());
     let kept = shared.runs.borrow()[..before].to_vec();
     if m.lua.depth == 0 {
-        m.lua.state = None;
-        if let Some(lua) = state(m)
-            && let Some(shared) = lua.app_data_ref::<Shared>()
-        {
-            shared.ran.set(ran);
-            if !rerun(m, &lua, &shared, &kept) || shared.last.get() != last {
-                shared.last.set(-1);
-                shared.chain.borrow_mut().clear();
-            }
-            shared.least.set(shared.chain.borrow().len());
-        }
+        (m.lua.state, m.lua.past) = (None, Some(Rc::new(Past { runs: kept, ran, last, ahead: None })));
+        let _ = state(m);
     }
     false
 }
@@ -1540,6 +1658,12 @@ fn run_again(m: &Machine, lua: &State, shared: &Shared, run: &LuaRun, outer: boo
                     k == Some(c.op.into()) && asked(m, name, &args) == c.args
                 });
                 match call.filter(|c| c.runs.iter().all(|run| run_again(m, lua, shared, run, false))) {
+                    Some(call) if OPS.get(usize::from(call.op)).is_some_and(|(name, _)| *name == NAMES_JOB) => {
+                        let (raw, shown) = job_names(m);
+                        let names = names_as(&args, &raw, &shown);
+                        same.set(same.get() && matches!(&call.answer, Answer::Values(v) if matches!(v[..], [Kept::Bool(b)] if b == names)));
+                        given(m, lua, &call.answer)
+                    }
                     Some(call) => given(m, lua, &call.answer),
                     None => {
                         same.set(false);
@@ -1609,6 +1733,28 @@ fn put_token(hash: &mut Digest, m: &Machine, t: Token) {
     }
 }
 
+fn put_kept(hash: &mut Digest, m: &Machine, v: &Kept) {
+    match v {
+        Kept::Nil => hash.put(&13u8),
+        Kept::Unknown(kind) => hash.put(&(14u8, *kind as u8)),
+        Kept::Bool(b) => hash.put(&(1u8, b)),
+        Kept::Int(n) => hash.put(&(2u8, n)),
+        Kept::Text(s) => hash.put(&(4u8, s)),
+        Kept::Token(t) => put_token(hash, m, *t),
+        Kept::Tokens(list) => {
+            hash.put(&(5u8, list.len()));
+            list.iter().for_each(|t| put_token(hash, m, *t));
+        }
+        Kept::Fields(fields) => {
+            hash.put(&(15u8, fields.len()));
+            for (name, v) in fields {
+                hash.put(name);
+                put_kept(hash, m, v);
+            }
+        }
+    }
+}
+
 fn put_answer(hash: &mut Digest, m: &Machine, answer: &Answer) {
     match answer {
         Answer::Module(at) => {
@@ -1619,20 +1765,39 @@ fn put_answer(hash: &mut Digest, m: &Machine, answer: &Answer) {
         Answer::Unknown => hash.put(&11u8),
         Answer::Values(values) => {
             hash.put(&(12u8, values.len()));
-            values.iter().for_each(|v| match v {
-                Kept::Nil => hash.put(&13u8),
-                Kept::Unknown(kind) => hash.put(&(14u8, *kind as u8)),
-                Kept::Bool(b) => hash.put(&(1u8, b)),
-                Kept::Int(n) => hash.put(&(2u8, n)),
-                Kept::Text(s) => hash.put(&(4u8, s)),
-                Kept::Token(t) => put_token(hash, m, *t),
-                Kept::Tokens(list) => {
-                    hash.put(&(5u8, list.len()));
-                    list.iter().for_each(|t| put_token(hash, m, *t));
-                }
-            })
+            values.iter().for_each(|v| put_kept(hash, m, v));
         }
     }
+}
+
+/// None for what no other run could be given, such as a table that holds itself.
+fn kept(v: &LV) -> Option<Kept> {
+    kept_within(v, MOST_NESTED)
+}
+
+const MOST_NESTED: usize = 16;
+
+fn kept_within(v: &LV, levels: usize) -> Option<Kept> {
+    let levels = levels.checked_sub(1)?;
+    Some(match v {
+        LV::Nil => Kept::Nil,
+        LV::Boolean(b) => Kept::Bool(*b),
+        LV::Integer(n) => Kept::Int(*n),
+        LV::String(s) => Kept::Text(s.as_bytes().to_vec()),
+        LV::Table(t) if t.raw_len() == 0 && t.pairs::<LV, LV>().next().is_some() => {
+            let field = |(name, v): (mlua::LuaString, LV)| Some((name.as_bytes().to_vec(), kept_within(&v, levels)?));
+            let mut fields = t.pairs().map(|pair| field(pair.ok()?)).collect::<Option<Vec<_>>>()?;
+            fields.sort_by(|a, b| a.0.cmp(&b.0));
+            Kept::Fields(fields)
+        }
+        LV::Table(t) => {
+            let list: Vec<Token> = t.sequence_values::<LV>().map(|v| token_of(&v.ok()?)).collect::<Option<_>>()?;
+            // A key beside the list's would be lost.
+            (t.pairs::<LV, LV>().count() == list.len()).then_some(Kept::Tokens(list))?
+        }
+        v if let Some(kind) = lacks(v) => Kept::Unknown(kind),
+        v => Kept::Token(token_of(v)?),
+    })
 }
 
 fn answered(result: &R<MultiValue>, failed: bool) -> Answer {
@@ -1644,18 +1809,28 @@ fn answered(result: &R<MultiValue>, failed: bool) -> Answer {
     if let (Some(LV::Function(_)), Some(LV::Integer(file))) = (values.front(), values.back()) {
         return Answer::Module(Span::new(*file as crate::engine::tex::FileId, 1, 1));
     }
-    let kept = |v: &LV| {
-        Some(match v {
-            LV::Nil => Kept::Nil,
-            LV::Boolean(b) => Kept::Bool(*b),
-            LV::Integer(n) => Kept::Int(*n),
-            LV::String(s) => Kept::Text(s.as_bytes().to_vec()),
-            LV::Table(t) => Kept::Tokens(t.sequence_values::<LV>().map(|v| token_of(&v.ok()?)).collect::<Option<_>>()?),
-            v if let Some(kind) = lacks(v) => Kept::Unknown(kind),
-            v => Kept::Token(token_of(v)?),
-        })
-    };
     values.iter().map(kept).collect::<Option<_>>().map_or(Answer::Unknown, Answer::Values)
+}
+
+fn value_of(lua: &State, v: &Kept) -> R<LV> {
+    Ok(match v {
+        Kept::Nil => LV::Nil,
+        Kept::Bool(b) => LV::Boolean(*b),
+        Kept::Int(n) => LV::Integer(*n),
+        Kept::Text(s) => LV::String(lua.create_string(s)?),
+        Kept::Unknown(kind) => unknown_of(*kind),
+        Kept::Token(t) => token_value(lua, *t)?,
+        Kept::Tokens(list) => {
+            LV::Table(lua.create_sequence_from(list.iter().map(|t| token_value(lua, *t)).collect::<R<Vec<_>>>()?)?)
+        }
+        Kept::Fields(fields) => {
+            let table = lua.create_table()?;
+            for (name, v) in fields {
+                table.raw_set(lua.create_string(name)?, value_of(lua, v)?)?;
+            }
+            LV::Table(table)
+        }
+    })
 }
 
 fn given(m: &Machine, lua: &State, answer: &Answer) -> R<MultiValue> {
@@ -1666,22 +1841,7 @@ fn given(m: &Machine, lua: &State, answer: &Answer) -> R<MultiValue> {
             let path = m.out.files.get(at.file as usize).map_or("", |f| &f.path);
             ret(lua, (loaded(lua, path)?, path, at.file))
         }
-        Answer::Values(values) => values
-            .iter()
-            .map(|v| {
-                Ok(match v {
-                    Kept::Nil => LV::Nil,
-                    Kept::Bool(b) => LV::Boolean(*b),
-                    Kept::Int(n) => LV::Integer(*n),
-                    Kept::Text(s) => LV::String(lua.create_string(s)?),
-                    Kept::Unknown(kind) => unknown_of(*kind),
-                    Kept::Token(t) => token_value(lua, *t)?,
-                    Kept::Tokens(list) => LV::Table(
-                        lua.create_sequence_from(list.iter().map(|t| token_value(lua, *t)).collect::<R<Vec<_>>>()?)?,
-                    ),
-                })
-            })
-            .collect(),
+        Answer::Values(values) => values.iter().map(|v| value_of(lua, v)).collect(),
     }
 }
 
@@ -1731,6 +1891,9 @@ fn value<T: IntoLua>(lua: &State, v: Option<T>) -> R<MultiValue> {
 }
 
 fn token_value(lua: &State, t: Token) -> R<LV> {
+    if let (Tok::Cs(sym), Some(shared)) = (t.tok, lua.app_data_ref::<Shared>()) {
+        shared.given.borrow_mut().insert(sym);
+    }
     Ok(LV::UserData(lua.create_userdata(LTok(t))?))
 }
 
@@ -2594,9 +2757,21 @@ fn filename<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R
     ret(lua, if relative { format!("./{name}") } else { name.to_string() })
 }
 
-fn job_name<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
-    let run = run.borrow();
-    ret(lua, (crate::engine::source::recode(&run.m.job_name()).into_owned(), run.m.job_name_text()))
+const NAMES_JOB: &str = "callback.names_job";
+
+/// Asked again by a repeated run ([`run_again`]), so that the state does not depend on the job's name.
+fn names_job<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let (raw, shown) = job_names(run.borrow().m);
+    ret(lua, names_as(&args, &raw, &shown))
+}
+
+fn job_names(m: &Machine) -> (String, String) {
+    (crate::engine::source::recode(&m.job_name()).into_owned(), m.job_name_text())
+}
+
+fn names_as(args: &MultiValue, raw: &str, shown: &str) -> bool {
+    let LV::Function(f) = arg(args, 0) else { return false };
+    f.call::<LV>(raw).is_ok_and(|name| name.as_string().is_some_and(|name| name.as_bytes() == shown.as_bytes()))
 }
 
 fn argument<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
@@ -2889,11 +3064,9 @@ fn loader_field<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
 }
 
 fn loader_callbacks<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
-    let table = lua.create_table()?;
-    for (name, kind) in &installed_loader(run.borrow_mut().m).callbacks {
-        table.set(name.as_str(), kind.as_str())?;
-    }
-    ret(lua, table)
+    let loader = installed_loader(run.borrow_mut().m);
+    let named = loader.callbacks.iter().flat_map(|(name, kind)| [name.as_str(), kind.as_str()]);
+    named.map(|text| text.into_lua(lua)).collect()
 }
 
 fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {

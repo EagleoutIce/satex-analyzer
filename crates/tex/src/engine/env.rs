@@ -205,7 +205,8 @@ fn either_level(x: u32, y: u32) -> u32 {
     }
 }
 
-type Journal = Vec<Entry>;
+/// The save stack (tex.web § 268). A path's snapshot shares it but for the chunks written since.
+type Journal = crate::fixed::Chunked<Entry>;
 
 const COPIED_PER_WALK: usize = 16;
 
@@ -235,6 +236,7 @@ pub struct Env {
     /// Group level of each slot's binding, 0 for level one (tex.web § 221 `eq_level`). With
     /// [`LOWER`] set it means this level or a lower one.
     level: crate::fixed::Chunked<u32>,
+    #[serde(with = "crate::fixed::flat")]
     journal: Journal,
     marks: Rc<Vec<Mark>>,
     undo: Undo,
@@ -680,7 +682,11 @@ pub fn outer_macro(m: &Meaning) -> bool {
 }
 
 pub fn param_char(m: &Meaning) -> bool {
-    matches!(m, Meaning::Char(_, crate::engine::tex::Catcode::Param))
+    matches!(
+        m,
+        Meaning::Char(_, crate::engine::tex::Catcode::Param)
+            | Meaning::Primitive(crate::engine::builtins::Primitive::AlignMark)
+    )
 }
 
 pub fn skip_role(m: &Meaning) -> u8 {
@@ -1918,24 +1924,20 @@ impl Env {
     pub fn shares_list(&self, sym: Sym) -> bool {
         let Some(Value::Toks(list)) = self.peek(sym.0).map(|b| &b.value) else { return false };
         let same = |b: &Binding| matches!(&b.value, Value::Toks(l) if std::rc::Rc::ptr_eq(l, list));
-        let mut journal = self.journal.clone();
-        let mut saved = std::iter::from_fn(|| journal.pop());
-        saved.any(|e| matches!(&e, Entry::Meaning { old: Some(old), .. } if same(old)))
+        let mut saved = self.journal.iter().rev();
+        saved.any(|e| matches!(e, Entry::Meaning { old: Some(old), .. } if same(old)))
             || (0..self.slots.len() as u32).any(|i| i != sym.0 && self.peek(i).is_some_and(&same))
     }
 
     /// The global binding a local assignment in the innermost group saved for `sym`:
     /// what the group's end restores (tex.web § 283), and the assignment that made it.
     pub fn saved_global(&self, sym: u32) -> Option<(Binding, u64)> {
-        let (from, mut journal) = (self.marks.last()?.journal, self.journal.clone());
-        while journal.len() > from {
-            if let Some(Entry::Meaning { sym: s, old, level, stamp, .. }) = journal.pop()
-                && s == sym
-            {
-                return old.filter(|_| level == 0).map(|old| (old, stamp));
+        self.journal.iter_from(self.marks.last()?.journal).rev().find_map(|entry| match entry {
+            Entry::Meaning { sym: s, old, level, stamp, .. } if *s == sym => {
+                Some(old.clone().filter(|_| *level == 0).map(|old| (old, *stamp)))
             }
-        }
-        None
+            _ => None,
+        })?
     }
 
     pub fn after_len(&self) -> usize {
@@ -1955,12 +1957,10 @@ impl Env {
             return None;
         }
         let mut out = Opened { groups: marks.iter().map(|m| (m.kind, m.opened)).collect(), ..Default::default() };
-        let mut journal = self.journal.clone();
-        while journal.len() > marks[0].journal {
-            let Entry::Meaning { sym, old, level, stamp, .. } = journal.pop()? else { return None };
-            out.saved.entry(sym).or_default().push((old, top_level(level), stamp));
+        for entry in self.journal.iter_from(marks[0].journal) {
+            let Entry::Meaning { sym, old, level, stamp, .. } = entry else { return None };
+            out.saved.entry(*sym).or_default().push((old.clone(), top_level(*level), *stamp));
         }
-        out.saved.values_mut().for_each(|v| v.reverse());
         Some(out)
     }
 
@@ -2155,7 +2155,11 @@ impl Env {
 
     pub fn is_param_char(&self, sym: Sym) -> bool {
         self.touch_kind(sym.0);
-        self.memo_log_kind(sym.0).is_some_and(|b| b.any(param_char))
+        let is = self.memo_log_kind(sym.0).is_some_and(|b| b.any(param_char));
+        if is && self.noting.get() {
+            self.note_read(sym, ReadKind::Meaning);
+        }
+        is
     }
 
     pub fn skip_prim(&self, sym: Sym) -> Option<crate::engine::builtins::Primitive> {
@@ -2306,7 +2310,7 @@ impl Env {
     }
 
     fn saves(&self, from: usize) -> String {
-        format!("{:?}{:?}", self.marks, &self.journal[from.min(self.journal.len())..])
+        format!("{:?}{:?}", self.marks, self.journal.iter_from(from).collect::<Vec<_>>())
     }
 
     pub fn bound_otherwise(&self, other: &Env) -> Vec<u32> {
@@ -2385,12 +2389,7 @@ impl Env {
     }
 
     fn saved_since(&self, from: usize) -> Vec<Entry> {
-        let mut journal = self.journal.clone();
-        let mut saved = Vec::new();
-        while journal.len() > from {
-            saved.push(journal.pop().expect("length checked"));
-        }
-        saved
+        self.journal.iter_from(from).rev().cloned().collect()
     }
 
     fn clamp_levels(&mut self, saved: &[Entry]) {
@@ -2658,13 +2657,13 @@ impl Env {
     fn resave(&mut self, change: impl Fn(u32, &Option<Binding>, u32, u64) -> Option<(Option<Binding>, u32)>) {
         self.walked.add(self.journal.len() / COPIED_PER_WALK);
         let (now, logged, mut changed) = (self.assignments, self.undo_floor().is_some(), false);
-        for (k, entry) in self.journal.iter_mut().enumerate() {
-            if let Entry::Meaning { sym, old, level, alias, stamp } = entry
+        for k in 0..self.journal.len() {
+            if let Entry::Meaning { sym, old, level, alias, stamp } = &self.journal[k]
                 && let Some((binding, to)) = change(*sym, old, *level, *stamp)
                 && !(to == *level && same_slot(old, &binding))
             {
                 let new = Entry::Meaning { sym: *sym, old: binding, level: to, alias: *alias, stamp: now };
-                let before = std::mem::replace(entry, new);
+                let before = std::mem::replace(&mut self.journal[k], new);
                 changed = true;
                 if logged {
                     self.undo.journal.push(JournalUndo::Set(k, before));
@@ -2822,7 +2821,7 @@ impl Env {
             Entry::Meaning { sym, .. } => self.peek(*sym).is_some_and(|b| !b.defs.is_empty()),
             Entry::Catcode { .. } => false,
         };
-        self.journal[mark.journal..].iter().any(defined)
+        self.journal.iter_from(mark.journal).any(defined)
     }
 
     /// Restores assignments and returns the `\aftergroup` tokens (tex.web § 269). What it undoes
@@ -3409,7 +3408,7 @@ impl Env {
             map.get_or_insert_with(|| Changed::collect(trail.map(|e| entry(e.0)), walked)).clone()
         });
         let low = self.lows.get(fork.level).copied().unwrap_or(fork.depth);
-        self.walked.add((self.journal.len() + self.marks.len()) / COPIED_PER_WALK);
+        self.walked.add(self.marks.len() / COPIED_PER_WALK);
         PathEnv { slots, journal: self.journal.clone(), marks: self.marks.clone(), low, corr: self.corr.clone() }
     }
 
@@ -3948,12 +3947,13 @@ impl Env {
             Entry::Meaning { stamp, .. } => *stamp,
             Entry::Catcode { .. } => 0,
         };
-        let below = a.journal[..base].iter().zip(&b.journal[..base]).filter(|(x, y)| stamp(x) != stamp(y));
-        let above = a.journal[base..].iter().chain(&b.journal[base..]);
-        let entries = below.map(|(x, _)| x).chain(above);
+        let below = a.journal.differing(&b.journal, |x, y| x.map(stamp) == y.map(stamp));
+        let below = below.into_iter().filter(|k| *k < base).map(|k| &a.journal[k]);
+        let entries = below.chain(a.journal.iter_from(base)).chain(b.journal.iter_from(base));
         slots.extend(entries.filter_map(|e| Some(e.slot()).filter(|s| !s.0).map(|s| s.1)));
         self.walked.add(a.journal.len() + b.journal.len() - 2 * base);
-        let mut journal = a.journal[..base].to_vec();
+        let mut journal = a.journal.clone();
+        journal.truncate(base);
         if slots.is_empty() && a.journal.len() == base && b.journal.len() == base {
             return journal;
         }
@@ -3979,9 +3979,10 @@ impl Env {
             }
             Entry::Meaning { sym, old: joined, level, alias, stamp: now }
         };
-        for (k, entry) in journal.iter_mut().enumerate() {
-            if !entry.slot().0 && slots.contains(&entry.slot().1) {
-                *entry = either(entry, group_at(&a.marks, k));
+        for k in 0..journal.len() {
+            let (catcode, slot) = journal[k].slot();
+            if !catcode && slots.contains(&slot) {
+                journal[k] = either(&journal[k], group_at(&a.marks, k));
             }
         }
         let mut y = segments(&b.journal, &b.marks, base).into_iter();
@@ -4057,7 +4058,7 @@ impl Entry {
 
 fn segments(journal: &Journal, marks: &[Mark], base: usize) -> Vec<Vec<Entry>> {
     let mut segments = vec![Vec::new(); marks.len() + 1];
-    for (k, entry) in journal.iter().skip(base).cloned().enumerate() {
+    for (k, entry) in journal.iter_from(base).cloned().enumerate() {
         segments[group_at(marks, base + k)].push(entry);
     }
     segments

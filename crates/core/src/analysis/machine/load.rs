@@ -192,14 +192,18 @@ impl<'a> Machine<'a> {
 
     /// latex.ltx loads packages and classes through `\input` too (ltclass.dtx).
     pub fn load(&mut self, name: &str, kind: LoadKind, span: Span, options: Vec<String>, required: Option<String>) {
-        let mut copy = self.rehearsable().then(|| Box::new(self.clone()));
-        if let Some(copy) = &mut copy {
-            copy.env.watch_apart();
+        let copied = self.rehearsable();
+        // Read next, it stands on one path, where it may be cached or served. A run with Lua is then
+        // taken over by its copy, as the Lua it runs is not cheap enough to run twice.
+        if (copied && self.lua.live() || self.beside_paths()) && self.at_command() {
+            self.asked_load = Some(Box::new((name.to_string(), kind, span, options, required)));
+            return;
         }
+        let copy = copied.then(|| self.copied());
         let asked = copy.is_some().then(|| (name.to_string(), kind, span, options.clone(), required.clone()));
         self.load_file(name, kind, span, options, required);
         if let (Some(copy), Some(asked)) = (copy, asked) {
-            self.keep_rehearsal(copy, asked);
+            self.keep_rehearsal(copy, asked, false);
         }
     }
 

@@ -1231,13 +1231,12 @@ fn after_edit(name: &str, base: &[String], edited: &[String], hit: &[&str], miss
     for package in hit {
         assert_eq!(served(&warm, package), Some(true), "{package} is served after {name}: {:?}", warm.package_caches);
     }
+    // What follows the changed read may still be served.
+    let whole = |name: &str| {
+        warm.package_caches.iter().filter(|(n, ..)| n == name).all(|(.., s)| satex::analysis::machine::cache_served(s))
+    };
     for package in miss {
-        assert_eq!(
-            served(&warm, package),
-            Some(false),
-            "{package} is read again after {name}: {:?}",
-            warm.package_caches
-        );
+        assert!(!whole(package), "{package} is read again after {name}: {:?}", warm.package_caches);
     }
     let cold = run_cold(&dir, &source);
     same_facts(&cold, &warm);
@@ -2692,6 +2691,85 @@ fn a_served_package_runs_the_lua_of_a_package_it_loads_once() {
                  tostring(n), 'global')}\n\\begin{document}x\\end{document}\n";
     for _ in 0..2 {
         assert_eq!(text_of(&analyze(&dir, alone, &cfg), "seen").as_deref(), Some("110"));
+    }
+}
+
+/// Code after a load inside an open conditional is not at rest, so only a run served the load records it.
+#[test]
+fn what_follows_a_load_inside_a_conditional_is_served_with_lua_too() {
+    if !installed() {
+        return;
+    }
+    // The steps a second run reads itself: they do not grow with what the package runs.
+    let live = |turns: usize| {
+        let loops = format!("\\newcount\\turns\n\\loop\\ifnum\\turns<{turns} \\advance\\turns1 \\repeat\n");
+        let text = format!(
+            "\\directlua{{n = 1}}\n\\iftrue\n\\RequirePackage{{luainner}}\n{loops}\\fi\n\\directlua{{n = n + 1 kept = n}}"
+        );
+        let (dir, cfg) = lua_project(&format!("lua-conditional-{turns}"), &text);
+        std::fs::write(dir.join("luainner.sty"), "\\ProvidesPackage{luainner}\n\\directlua{n = n + 10}\n")
+            .expect("luainner.sty");
+        let cold = analyze(&dir, &lua_document(""), &cfg);
+        let warm = analyze(&dir, &lua_document("\\def\\other{1}"), &cfg);
+        assert_eq!(text_of(&cold, "seen").as_deref(), Some("12"), "{:?}", cold.package_caches);
+        assert_eq!(text_of(&warm, "seen").as_deref(), Some("12"), "{:?}", warm.package_caches);
+        let read: Vec<_> = warm.package_caches.iter().filter(|(.., s)| s != "cached").collect();
+        assert!(read.is_empty(), "read again: {read:?}");
+        warm.steps - warm.served_steps
+    };
+    let (few, many) = (live(3), live(3000));
+    assert!(many < few + 1000, "{few} steps read after 3 turns, {many} after 3000");
+}
+
+#[test]
+fn a_load_a_lua_package_asks_for_is_served_as_it_was_read() {
+    if !installed() {
+        return;
+    }
+    let (dir, cfg) = lua_project(
+        "lua-taken-over",
+        "\\directlua{n = 1}\n\\RequirePackage{luainner}\n\\undefinedafter\n\\directlua{n = n + 1 kept = n}",
+    );
+    std::fs::write(
+        dir.join("luainner.sty"),
+        "\\ProvidesPackage{luainner}\n\\undefinedinside\n\\directlua{n = n + 10}\n",
+    )
+    .expect("luainner.sty");
+    let source = lua_document("");
+    let cold = analyze(&dir, &source, &cfg);
+    let warm = analyze(&dir, &source, &cfg);
+    assert_eq!(served(&warm, "luapkg"), Some(true), "{:?}", warm.package_caches);
+    assert_eq!(cold.steps, warm.steps);
+    assert_eq!(differing_facts(&cold, &warm), Vec::<String>::new());
+}
+
+/// The format's `process_jobname` callback is asked about the job's name.
+#[test]
+fn a_document_of_another_name_is_served_a_package_that_runs_lua() {
+    if !installed() {
+        return;
+    }
+    let (dir, cfg) = lua_project("lua-other-name", "\\directlua{kept = 1}");
+    let source = lua_document("");
+    for (name, warm) in [("first.tex", false), ("other-one.tex", true), ("with space.tex", true)] {
+        std::fs::write(dir.join(name), &source).expect("a document");
+        let run = Machine::analyze(&source, Some(&dir.join(name)), &cfg);
+        assert_eq!(served(&run, "luapkg"), Some(warm), "{name}: {:?}", run.package_caches);
+        assert_eq!(text_of(&run, "seen").as_deref(), Some("1"), "{name}: {:?}", run.package_caches);
+    }
+}
+
+#[test]
+fn a_table_lua_was_given_has_its_fields_when_its_run_is_repeated() {
+    if !installed() {
+        return;
+    }
+    let chunk = "local a = lfs.attributes('data.txt') size = a and a.size";
+    let (dir, cfg) = lua_project("lua-fields", &format!("\\directlua{{{chunk}}}\n\\directlua{{kept = size}}"));
+    std::fs::write(dir.join("data.txt"), "one").expect("data.txt");
+    for before in ["", "\\def\\other{1}", "\\def\\other{2}"] {
+        let run = analyze(&dir, &lua_document(before), &cfg);
+        assert_eq!(text_of(&run, "seen").as_deref(), Some("3"), "{:?}", run.package_caches);
     }
 }
 

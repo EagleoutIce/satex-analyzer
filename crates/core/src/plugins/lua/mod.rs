@@ -24,6 +24,9 @@ pub struct Lua {
     read: HashSet<PathBuf>,
     #[serde(skip)]
     pub(super) state: Option<mlua::Lua>,
+    /// What gives the state again where a copy of the run has none of its own.
+    #[serde(with = "crate::fixed::shared::opt")]
+    pub(super) past: Option<Rc<run::Past>>,
     pub(super) depth: usize,
     #[serde(skip)]
     pub(super) written: Option<(Span, bool)>,
@@ -32,7 +35,12 @@ pub struct Lua {
 
 impl Lua {
     pub fn live(&self) -> bool {
-        self.state.is_some()
+        self.state.is_some() || self.past.is_some()
+    }
+
+    /// Whether another process can go on from here.
+    pub fn writable(&self) -> bool {
+        self.state.is_none() || self.past.is_some()
     }
 }
 

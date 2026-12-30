@@ -1124,8 +1124,21 @@ impl Clone for Rehearsals<'_> {
 
 pub(super) struct Rehearsal<'a> {
     parent: FileId,
+    /// Files open where it was asked, if the main loop made the copy, on one path.
+    open: Option<u16>,
+    /// Steps where the asked file had ended.
+    ended: Option<u64>,
     run: Box<Machine<'a>>,
-    asked: (String, LoadKind, Span, Vec<String>, Option<String>),
+    asked: super::Asked,
+}
+
+/// A run that reads what another run has read.
+#[derive(Clone, Copy)]
+pub(super) struct Following {
+    parent: FileId,
+    stored: bool,
+    /// It follows until no more files are open.
+    pub(super) until: Option<u16>,
 }
 
 #[derive(Clone)]
@@ -1553,7 +1566,7 @@ impl Machine<'_> {
             "the run traces"
         } else if !self.cfg.opaque_conditionals.is_empty() && self.project_file(file) {
             "its switches are left undecided"
-        } else if self.on_paths() || !self.cds.is_empty() || self.conds.iter().any(|c| c.dep) {
+        } else if self.beside_paths() || !self.cds.is_empty() || self.conds.iter().any(|c| c.dep) {
             "it is loaded under a conditional"
         } else if self.mode != crate::engine::mode::Modes::VERTICAL {
             "it is loaded inside a paragraph or a box"
@@ -1770,6 +1783,10 @@ impl Machine<'_> {
         let mut hash = Digest::new();
         hash.put(&read_as);
         parts.push(("the encoding it is read in".into(), hash.0));
+        // What it defines is then recorded beside what other paths may have defined.
+        if self.on_paths() {
+            parts.push(("a path that ended before".into(), 1));
+        }
         parts
     }
 
@@ -2268,6 +2285,7 @@ impl Machine<'_> {
             suspended: _,
             rehearsals: _,
             rehearsal: _,
+            asked_load: _,
             copy_target: _,
             copies: _,
             holes: _,
@@ -2502,22 +2520,85 @@ impl Machine<'_> {
     pub(super) fn rehearsable(&self) -> bool {
         self.package_capture.is_some()
             && self.rehearsal.is_none()
-            && !self.lua.live()
+            && crate::plugins::lua::in_step(self)
             && !self.input.iter().any(|f| matches!(f, Frame::Boundary))
     }
 
-    pub(super) fn keep_rehearsal(
-        &mut self,
-        copy: Box<Self>,
-        asked: (String, LoadKind, Span, Vec<String>, Option<String>),
-    ) {
+    pub(super) fn copied(&self) -> Box<Self> {
+        let mut copy = Box::new(self.clone());
+        copy.env.watch_apart();
+        crate::plugins::lua::run::part(&mut copy);
+        copy
+    }
+
+    pub(super) fn keep_rehearsal(&mut self, copy: Box<Self>, asked: super::Asked, main: bool) {
         let Some(parent) = copy.package_capture.as_ref().map(|rec| rec.file) else { return };
         let cut = self.package_capture.as_ref().is_none_or(|rec| rec.file != parent)
             && self.suspended.last().is_some_and(|s| s.file == parent);
         if cut {
             self.rehearsals.0.retain(|r| r.parent != parent);
-            self.rehearsals.0.push(Rehearsal { parent, run: copy, asked });
+            let open = main.then_some(copy.file_depth);
+            self.rehearsals.0.push(Rehearsal { parent, open, ended: None, run: copy, asked });
         }
+    }
+
+    pub(super) fn may_take_over(&self) -> bool {
+        self.rehearsals.0.last().is_some_and(|r| r.ended.is_some())
+    }
+
+    pub(super) fn rehearsals_at_end(&mut self) {
+        let (depth, steps) = (self.file_depth, self.out.steps);
+        let over = |r: &&mut Rehearsal| r.ended.is_none() && r.open.is_some_and(|open| depth <= open);
+        self.rehearsals.0.iter_mut().filter(over).for_each(|r| r.ended = Some(steps));
+    }
+
+    /// The load is stored now, so the copy made before it is served the load and has the parent's
+    /// recording still open. It goes on in place of this run, which read the load live, and
+    /// nothing after the load is read twice.
+    pub(super) fn take_over(&mut self) -> bool {
+        if !self.may_take_over() {
+            return false;
+        }
+        let Some(Rehearsal { parent, open: Some(open), ended, mut run, asked }) = self.rehearsals.0.pop() else {
+            return false;
+        };
+        // Resumed already, or cut otherwise.
+        if self.suspended.last().is_none_or(|s| s.file != parent) || self.package_capture.is_some() {
+            return false;
+        }
+        let name = asked.0.clone();
+        run.rehearsal = Some(Following { parent, stored: false, until: Some(open) });
+        (run.asked_load, run.step_depth, run.replayable) = (Some(Box::new(asked)), 0, false);
+        crate::plugins::lua::run::follow(&mut run, self);
+        run.drive(super::Unit::Command, |_| false);
+        run.rehearsal = None;
+        crate::plugins::lua::run::hand_over(&mut run, self);
+        if self.cfg.verbose >= 3 {
+            crate::util::progress::note!(
+                "satex: {name}: {} goes on from its cache: {} at {:?} steps, {ended:?} read live",
+                self.out.file_name(parent),
+                run.file_depth == open && !run.halted && !run.out.exhausted,
+                run.out.steps
+            );
+        }
+        if run.file_depth != open || run.halted || run.out.exhausted {
+            return false;
+        }
+        std::mem::swap(self, &mut run);
+        let mut old = run;
+        self.checkpoints = std::mem::take(&mut old.checkpoints);
+        self.rehearsals = std::mem::take(&mut old.rehearsals);
+        (self.script, self.choices) = (std::mem::take(&mut old.script), std::mem::take(&mut old.choices));
+        (self.runs, self.replayable, self.unit, self.lone) = (old.runs, old.replayable, old.unit, old.lone);
+        (self.step_depth, self.stack_base, self.waiting) = (old.step_depth, old.stack_base, old.waiting);
+        (self.cached_lines, self.progress_next) = (old.cached_lines, old.progress_next);
+        let was = std::mem::replace(&mut self.out.timings, std::mem::take(&mut old.out.timings));
+        self.out.timings.leave_to(&was);
+        self.out.hot = old.out.hot.take();
+        self.out.package_caches = std::mem::take(&mut old.out.package_caches);
+        self.out.cached_files = std::mem::take(&mut old.out.cached_files);
+        (self.out.served_steps, self.out.caching) = (old.out.served_steps, old.out.caching);
+        true
     }
 
     pub(super) fn rehearse(&mut self, parent: FileId, node: Option<u32>, node_id: Option<u64>) {
@@ -2528,11 +2609,11 @@ impl Machine<'_> {
             rec.chain.clear();
             (rec.parent, rec.parent_id, rec.resume) = (node, node_id, None);
         }
-        run.rehearsal = Some((parent, false));
+        run.rehearsal = Some(Following { parent, stored: false, until: None });
         run.load_file(&name, kind, span, options, required);
         (run.step_depth, run.replayable) = (0, false);
         let written = |m: &Machine| m.package_capture.as_ref().is_some_and(|r| r.file == parent && !r.chain.is_empty());
-        run.drive(super::Unit::Command, |m| m.rehearsal.is_some_and(|(_, done)| done) || written(m) || m.halted);
+        run.drive(super::Unit::Command, |m| m.rehearsal.is_some_and(|r| r.stored) || written(m) || m.halted);
     }
 
     /// Every run does this, recording or not.
@@ -2629,7 +2710,9 @@ impl Machine<'_> {
         // Nothing the cache reads to choose segments may count as a read of the load.
         self.watch_flush();
         let quiet = self.env.watch_quiet(true);
+        let (cache, clock) = (load.cache.clone(), std::time::Instant::now());
         let end = self.replay_chain(load, resume, lines);
+        self.out.timings.served(&cache, clock.elapsed());
         self.env.watch_quiet(quiet);
         end
     }
@@ -3090,8 +3173,10 @@ impl Machine<'_> {
         exact.into_iter().for_each(|sym| self.env.note_read(sym, ReadKind::Value));
         for (sym, len, room) in &reads.copies {
             let Some(sym) = here(self, *sym) else { continue };
-            match (self.env.written_part(sym, ReadKind::Meaning), self.package_capture.as_mut()) {
-                (false, Some(rec)) => {
+            let kept = !self.env.written_part(sym, ReadKind::Meaning)
+                || self.env.splice(sym).is_some() && self.env.carries(sym) && !self.on_paths();
+            match self.package_capture.as_mut() {
+                Some(rec) if kept => {
                     let entry = rec.seg_copies.entry(sym).or_insert((*len as usize, *room));
                     entry.1 = entry.1.min(*room);
                 }
@@ -3236,7 +3321,22 @@ impl Machine<'_> {
         if !st.children.is_empty() {
             self.leave_load();
         }
+        // A load that kept a text this one was handed keeps it where this one kept it.
+        let mut outer: HashMap<Sym, (usize, usize)> = HashMap::default();
         if self.package_capture.is_some() {
+            if !self.on_paths() {
+                for (sym, b, _) in &st.bindings {
+                    if b.as_ref().is_some_and(|b| b.splice.is_some())
+                        && let Some(text) =
+                            self.env.slot(*sym).and_then(|b| crate::engine::env::copied_text(&b.meaning))
+                        && let Some(splice) = self.env.splice_of(*sym, text.len())
+                    {
+                        outer.insert(*sym, splice);
+                    }
+                }
+                let apart = |d: &&CachedDefinition| d.splice.is_none() && d.mac.is_some();
+                st.definitions.iter().filter(apart).for_each(|d| _ = outer.remove(&d.name));
+            }
             let spliced = st
                 .bindings
                 .iter()
@@ -3244,7 +3344,8 @@ impl Machine<'_> {
             let defined = st.definitions.iter().filter(|d| d.splice.is_some() || d.edit.is_some()).map(|d| d.name);
             let texts: Vec<Sym> = spliced.chain(defined).collect();
             let paused = self.env.pause_reads(false);
-            texts.into_iter().for_each(|sym| self.env.note_read(sym, ReadKind::Meaning));
+            let read = texts.into_iter().filter(|sym| !outer.contains_key(sym));
+            read.for_each(|sym| self.env.note_read(sym, ReadKind::Meaning));
             self.env.pause_reads(paused);
         }
         let (modes, list, tail) = st.scalars.builder.0;
@@ -3563,6 +3664,9 @@ impl Machine<'_> {
                 if holes {
                     rec.log.def_holes.insert(rec.log.definitions.len() - 1, d.holes.clone());
                 }
+                if let (Some(at), Some((from, len))) = (d.splice, outer.get(&d.name)) {
+                    rec.log.def_splices.insert(rec.log.definitions.len() - 1, (at as usize + from, *len));
+                }
             }
             match existing {
                 Some(i) => self.definition_again(i, fact.certain, fact.mac, Rc::new(fact.cds)),
@@ -3570,6 +3674,12 @@ impl Machine<'_> {
                     self.definition_sites.insert_mut(def_site, self.out.facts.defs.len());
                     self.out.facts.defs.push(fact);
                 }
+            }
+        }
+        for (sym, b, _) in &st.bindings {
+            if let (Some(at), Some((from, len))) = (b.as_ref().and_then(|b| b.splice), outer.get(sym)) {
+                self.env.set_splice(*sym, at as usize + from, *len);
+                self.env.note_carrying(*sym);
             }
         }
         let mut sites = Vec::with_capacity(st.expansions.len());
@@ -4525,8 +4635,8 @@ impl Machine<'_> {
 
     pub(super) fn finish_recording(&mut self, suspend: bool) -> Option<(Option<u32>, Option<u64>)> {
         let rec = self.package_capture.take()?;
-        if let Some((file, done)) = &mut self.rehearsal {
-            *done |= *file == rec.file;
+        if let Some(follows) = &mut self.rehearsal {
+            follows.stored |= follows.parent == rec.file;
         }
         // Outside `limits.seconds`, and counted once, when the outermost load's recording ends.
         if !suspend && self.suspended.is_empty() {

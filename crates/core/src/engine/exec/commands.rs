@@ -543,8 +543,6 @@ impl Machine<'_> {
     /// tex.web §§ 474, 476
     pub fn means_param(&self, sym: Sym) -> bool {
         self.env.is_param_char(sym)
-            || (self.out.plugins.engine.has_luatex()
-                && matches!(self.env.meaning(sym), Meaning::Primitive(Primitive::AlignMark)))
     }
 
     /// tex.web § 479

@@ -435,6 +435,17 @@ fn a_choice_made_in_a_load_joins_the_same_built_and_served() {
 }
 
 fn at_two_clocks(tag: &str, package: &str, body: &str, built: &str, served: &str) -> [Analysis; 3] {
+    at_two_clocks_in(None, tag, package, body, built, served)
+}
+
+fn at_two_clocks_in(
+    engine: Option<satex::project::config::Engine>,
+    tag: &str,
+    package: &str,
+    body: &str,
+    built: &str,
+    served: &str,
+) -> [Analysis; 3] {
     let dir = crate::support::tmp_root().join(format!("coldwarm-{tag}"));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
@@ -447,6 +458,7 @@ fn at_two_clocks(tag: &str, package: &str, body: &str, built: &str, served: &str
     std::fs::write(&main, &text).unwrap();
     let mut cfg = crate::support::config();
     cfg.cache.document = false;
+    cfg.engine = engine;
     let mut run = |cache: &str, clock: &str| {
         cfg.clock = clock.parse().unwrap();
         cfg.cache.dir = Some(dir.join(cache));
@@ -586,6 +598,23 @@ fn a_seed_made_of_the_clock_is_served_while_its_test_comes_out_alike() {
     assert_eq!(known(&served), "01", "at midnight the product is 0 and the seed 1");
     assert_ne!(own_cache(&served), "cached", "the test comes out differently: read again");
     assert_eq!(difference(&said(&alone), &said(&served)), "", "served at midnight vs read at it");
+}
+
+/// LuaTeX asks each token of a body whether it means `\\alignmark`, which is not a look at its text.
+#[test]
+fn a_body_that_names_the_seed_does_not_look_at_it_with_lua_either() {
+    if !installed() {
+        return;
+    }
+    let package = "\\newcount\\clk\n\\begingroup\n\\clk=\\time\n\\multiply\\clk by\\year\n\\xdef\\seed{\\the\\clk}\n\\endgroup\n\
+                   \\def\\setseed#1{\\def\\seed{#1}}\n\\let\\mark=\\alignmark\n\\def\\one\\mark1{<\\mark1>}";
+    let body = "\\edef\\said{\\one{a}}\\def\\wanted{<a>}\\ifx\\said\\wanted \\def\\served{}\\fi";
+    let luatex = Some(satex::project::config::Engine::LuaTeX);
+    let [_, served, alone] =
+        at_two_clocks_in(luatex, "clock-seed-lua", package, body, "2026-01-01T12:00Z", "2027-06-15T08:30Z");
+    assert_eq!(crate::support::presence(&served, "served"), "1", "`\\alignmark` is a parameter character");
+    assert_eq!(own_cache(&served), "cached", "{:?}", served.package_caches);
+    assert_eq!(difference(&said(&alone), &said(&served)), "", "served at another minute vs read at it");
 }
 
 #[test]

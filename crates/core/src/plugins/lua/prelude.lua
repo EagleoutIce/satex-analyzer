@@ -284,12 +284,6 @@ for _, n in ipairs {
   "vpack_quality",
 } do typesets[n] = true end
 local registered, numbers = {}, inverse("callback.register")
--- `process_jobname`: whether `f` names the job as satex's `\jobname` does, as lualatexquotejobname.lua's quotes do.
-local function same_job(f)
-  local raw, shown = libs.callback.jobname()
-  local ok, name = rawpcall(f, raw)
-  return ok and not is_unknown(name) and name == shown
-end
 callback = partly({
   register = function(name, f)
     local number = numbers[name]
@@ -304,7 +298,9 @@ callback = partly({
       if ty == "function" then satex.typesets(f) end
       return number
     end
-    if not harmless[name] and not (name == "process_jobname" and ty == "function" and same_job(f)) then unknown() end
+    -- Whether `f` names the job as satex's `\jobname` does, as lualatexquotejobname.lua's quotes do.
+    local names = name == "process_jobname" and ty == "function" and libs.callback.names_job(f)
+    if not harmless[name] and not names then unknown() end
     return number
   end,
   find = function(name) return registered[name] end,
@@ -515,8 +511,11 @@ function starts.luaotfload()
     for _, name in ipairs { "luaotfload@noligature", "luaotfload_color_attribute", "luaotfload.letterspace_done" } do
       luatexbase.new_attribute(name)
     end
-    for name, ty in pairs(satex.loader_callbacks()) do
-      if not luatexbase.callbacktypes[name] then luatexbase.create_callback(name, ty, unknown_function) end
+    local named = pack(satex.loader_callbacks())
+    for i = 1, named.n, 2 do
+      if not luatexbase.callbacktypes[named[i]] then
+        luatexbase.create_callback(named[i], named[i + 1], unknown_function)
+      end
     end
     -- Each of the loader's own descriptions starts with its name.
     local text = satex_unknown_loader_text

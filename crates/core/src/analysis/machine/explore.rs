@@ -282,6 +282,11 @@ pub(super) struct Paths {
 }
 
 impl Paths {
+    fn one(&self) -> bool {
+        let all = [&self.parked, &self.done, &self.arrived, &self.job_ends, &self.input_ends];
+        self.fork.is_none() && self.shelved.is_empty() && all.iter().all(|paths| paths.is_empty())
+    }
+
     fn waiting(&self) -> impl Iterator<Item = &Config> {
         self.parked.iter().chain(&self.arrived).chain(&self.done)
     }
@@ -508,6 +513,11 @@ impl Machine<'_> {
         self.parted || self.arm
     }
 
+    /// Other paths are live, unlike where one ended long ago ([`Self::on_paths`]).
+    pub(super) fn beside_paths(&self) -> bool {
+        self.arm || self.parted && !(self.lone && self.waiting == 0)
+    }
+
     pub(super) fn drive(&mut self, unit: Unit, done: impl Fn(&Self) -> bool) {
         // A nested drive runs on its enclosing path, so that path's arms hold here too.
         let enclosing = self.enclosing_unknown_arm;
@@ -533,6 +543,21 @@ impl Machine<'_> {
         let entered_by = self.parted_by.clone().filter(|_| !paths.top);
         let mut ended = false;
         while !self.out.exhausted {
+            let main = !ended && paths.top && self.step_depth == 0 && paths.one();
+            if !main && let Some(asked) = self.asked_load.take() {
+                let (name, kind, span, options, required) = *asked;
+                self.load_file(&name, kind, span, options, required);
+            }
+            if main {
+                if self.rehearsal.is_some_and(|r| r.until.is_some_and(|open| self.file_depth <= open))
+                    && self.asked_load.is_none()
+                {
+                    break;
+                }
+                if self.take_over() {
+                    mark = self.out.steps;
+                }
+            }
             if !ended && paths.top {
                 crate::util::progress::pause();
                 self.env.touched.tick(self.out.steps);
@@ -1224,6 +1249,8 @@ impl Machine<'_> {
             || self.halted
             || self.out.exhausted
             || self.rehearsal.is_some()
+            || self.asked_load.is_some()
+            || self.may_take_over()
             || self.checkpoints.watching()
             || self.cfg.trace_state
             || self.cfg.verbose >= 4
@@ -1243,7 +1270,19 @@ impl Machine<'_> {
         true
     }
 
+    /// The main loop runs this command on one path, and nothing of it is left after a load.
+    pub(super) fn at_command(&self) -> bool {
+        self.step_depth <= 1
+            && self.lone
+            && matches!(self.unit, Unit::Command)
+            && self.scans.is_empty()
+            && self.script.is_empty()
+            && self.choices.is_empty()
+    }
+
     fn run_certain(&mut self, paths: &mut Paths) -> Option<Next> {
+        let asked = self.asked_load.take();
+        let copy = (asked.is_some() && self.rehearsable()).then(|| self.copied());
         if self.undo_mark != NO_UNDO {
             self.undo_mark = self.undo.len();
         }
@@ -1258,8 +1297,17 @@ impl Machine<'_> {
         let from = self.raised_mark();
         self.raise_run(true);
         self.trim_raised(from);
-        let going = match self.fast_lone() {
-            true => true,
+        let going = match asked.is_some() || self.fast_lone() {
+            true => {
+                if let Some(asked) = asked {
+                    let (name, kind, span, options, required) = (*asked).clone();
+                    self.load_file(&name, kind, span, options, required);
+                    if let Some(copy) = copy {
+                        self.keep_rehearsal(copy, *asked, true);
+                    }
+                }
+                true
+            }
             false if self.certain_head() => self.typed_call() || self.command(),
             false => {
                 self.raise_run(false);

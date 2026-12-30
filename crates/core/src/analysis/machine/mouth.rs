@@ -790,6 +790,7 @@ impl<'a> Machine<'a> {
                     self.file_call = self.file_calls.pop().and_then(|(_, call, _)| call);
                 }
                 self.file_depth = self.file_depth.saturating_sub(1);
+                self.rehearsals_at_end();
                 let ended = |l: usize| self.out.facts.loads.get(l).is_some_and(|load| load.file == Some(mouth.file));
                 if self.identifying.is_some_and(ended) {
                     self.identifying = None;
