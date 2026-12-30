@@ -31,8 +31,9 @@ if [ -n "$(git ls-files --others --exclude-standard)" ]; then
     exit 1
 fi
 
-# no release without every browser scenario green on this tree
-scripts/e2e-stamp.sh check || exit 1
+# no release without every browser scenario green on this tree. RELEASE_STAMP_LATER=1: they run on the release commit
+# itself (scripts/e2e.sh release), and release-tag.sh refuses the tag until they are green
+[ -n "${RELEASE_STAMP_LATER:-}" ] || scripts/e2e-stamp.sh check || exit 1
 
 CURRENT_VERSION=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -1)
 if [ -z "$CURRENT_VERSION" ]; then
@@ -124,7 +125,7 @@ swap "^version: ${CURRENT_VERSION}$" "version: ${NEW_VERSION}" CITATION.cff
 cargo update --offline --workspace
 
 # The bump changes no code: the prepared tree keeps the run's stamp, which release-tag.sh asks for
-scripts/e2e-stamp.sh bumped
+[ -n "${RELEASE_STAMP_LATER:-}" ] || scripts/e2e-stamp.sh bumped
 
 echo "Prepared release v${NEW_VERSION}"
 echo ""
