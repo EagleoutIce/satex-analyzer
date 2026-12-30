@@ -102,7 +102,7 @@ gated() {
     begun=$(grep -cE '^running [0-9]+ tests?$' "$log" || true) done=$(grep -c '^test result: ' "$log" || true)
     [[ $begun -gt 0 && $begun == "$done" ]] || { echo "$0: the test binary did not finish" >&2; return 1; }
     # one test binary only: the start of a second would be taken for the end of the test before it
-    [[ $name != shard-* ]] || took "$log.times" >"$logs/times-$name.txt"
+    [[ $name != shard-* || $begun -gt 1 ]] || took "$log.times" >"$logs/times-$name.txt"
     [[ -z "$new" ]] || { echo "failing, not known red:"; printf '  %s\n' $new; return 1; }
 }
 
@@ -172,4 +172,16 @@ mapfile -t tests < <(
 )
 (( ${#tests[@]} > 0 )) || { echo "$0: shard $k/$n is empty" >&2; exit 1; }
 
-gated "shard-$k" it --exact "${tests[@]}"
+# The full tier's tests keep so much in one process that it outgrows the runner, so it takes several, each with its
+# part of the long and of the short ones.
+processes=${SHARD_PROCESSES:-$([[ -n "${SATEX_ALL_TESTS-}" ]] && echo 6 || echo 1)}
+parted() {
+    { set +x; } 2>/dev/null
+    local i j rc=0 part
+    for ((i = 0; i < processes; i++)); do
+        part=(); for ((j = i; j < ${#tests[@]}; j += processes)); do part+=("${tests[j]}"); done
+        (( ${#part[@]} == 0 )) || it --exact "${part[@]}" || rc=1
+    done
+    return "$rc"
+}
+gated "shard-$k" parted
