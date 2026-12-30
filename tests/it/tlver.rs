@@ -90,6 +90,18 @@ fn a_second_compat_query_leaves_the_database_alone() {
     let first = compat();
     assert!(first.1.iter().any(|(p, _)| p.ends_with("db.tlv")), "{:?}", first.1);
     assert_eq!(compat(), first);
+    // a class with and without its ending, and no "no" about what the data may only lack
+    let asked = ["article.cls", "article", r"\nosuchcommand", "nosuch.code.tex"];
+    let mut command = crate::support::satex();
+    command.env("SATEX_CACHE", &cache).args(["query", "tlver", "--format", "json"]).args(asked).current_dir(&dir);
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&command.output().unwrap().stdout).unwrap();
+    let answer = |name: &str| {
+        let row = rows.iter().find(|r| r["use"] == name).and_then(|r| r.as_object());
+        row.and_then(|r| r.iter().find(|(k, _)| *k != "use")).and_then(|(_, v)| v.as_str())
+    };
+    // `article.sty` was asked for by `article` alone
+    let said = ["article.cls", "article.sty", r"\nosuchcommand", "nosuch.code.tex"].map(answer);
+    assert_eq!(said, [Some("ok"), Some("ok"), Some("?"), Some("?")], "{rows:?}");
     std::fs::remove_file(cache.join("tlver/db.tlv")).unwrap();
     assert_eq!(compat().0, first.0);
 }
