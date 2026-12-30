@@ -24,8 +24,8 @@ impl Machine<'_> {
             None | Some((Value::Unknown, true)) => None,
             _ => Some(" ".to_string()),
         };
-        // tex.web § 935
-        let text = if patterns { text } else { self.expand_tokens(Rc::from(text)) };
+        // tex.web §§ 935, 960: both expand what they read, as the active bytes of the converters of hyph-utf8.
+        let text = self.expand_tokens(Rc::from(text));
         let engine = self.out.plugins.engine;
         for t in text {
             let c = match t.tok {

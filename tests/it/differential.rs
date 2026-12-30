@@ -951,6 +951,39 @@ fn hyphenation_points_match_showhyphens() {
     assert_eq!(text, ["dependencies hyphen-ation type-setting paragraph analysis Uncer-tainty as-sociate"]);
 }
 
+/// `\patterns` expands what it reads (tex.web § 960), as the active bytes by which hyph-utf8 converts to an 8-bit
+/// encoding. Read as they stand, they left every such language without patterns, and a break after each letter.
+#[test]
+fn the_lines_of_languages_with_accents_are_pdflatexs() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("accent-patterns"));
+    for (language, words) in [
+        ("ngerman", "Die Trägerraketen, Straßenbahnhaltestellen, Übungsgrößen, Maßstäbe und Schließfächer"),
+        ("french", "Les événements du développement, hétérogénéité, particulièrement considérablement"),
+        ("swedish", "Självständigheten och återvändsgränder, överenskommelser, utvecklingsmöjligheter"),
+    ] {
+        let text = format!(
+            "\\documentclass{{article}}\n\\usepackage[T1]{{fontenc}}\n\\usepackage[{language}]{{babel}}\n\
+             \\pagestyle{{empty}}\n\\begin{{document}}\n\\hsize=55pt\\parindent0pt\\tolerance9999\\raggedright\n{words}\n\
+             \\end{{document}}\n"
+        );
+        std::fs::write(dir.join(format!("{language}.tex")), text).unwrap();
+        let run = |program: &mut std::process::Command, args: &[&str]| {
+            program.current_dir(&dir).args(args).output().expect("it runs").stdout
+        };
+        let pdf = format!("{language}.pdf");
+        run(&mut std::process::Command::new("pdflatex"), &["-interaction=batchmode", language]);
+        let set = run(&mut std::process::Command::new("pdftotext"), &["-layout", &pdf, "-"]);
+        let set = String::from_utf8_lossy(&set).replace('\u{fb01}', "fi");
+        let set: Vec<&str> = set.lines().map(str::trim).filter(|l| !l.is_empty() && *l != "\u{c}").collect();
+        let file = format!("{language}.tex");
+        let rows = run(&mut crate::support::satex(), &["query", "typeset", "-f", &file, "--format", "json"]);
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&rows).expect("json");
+        let ours: Vec<&str> =
+            rows.iter().flat_map(|r| r["linebreaks"].as_array()).flatten().filter_map(|l| l.as_str()).collect();
+        assert!(ours.len() > 5 && ours == set, "{language}: {ours:?}\n{set:?}");
+    }
+}
+
 #[test]
 fn the_arms_of_a_conditional_are_hyphenated_apart() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hyphenation-arms");
