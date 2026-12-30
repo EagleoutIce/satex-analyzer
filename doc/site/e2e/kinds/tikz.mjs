@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { setText } from '../engine.mjs';
 import { pickExample } from '../page.mjs';
-import { sleep } from '../lib.mjs';
+import { sleep, HOLD_ANALYZER } from '../lib.mjs';
 
 const J = JSON.stringify;
 async function open(p, example) {
@@ -88,7 +88,12 @@ async function act0(results, p, name, at, path, want, o = {}) {
     if (!rows) throw new Error('no menu');
     r.info.rows = rows.join(' | ');
     if (o.shot) await p.shot(`${name}-menu.png`);
+    if (o.held) await p.eval(HOLD_ANALYZER);
     await choose(p, path);
+    if (o.held) {
+      if (!await p.until(`/Waiting for the analyzer/.test(document.getElementById('play-toast').textContent)`, 5000)) r.fails.push('nothing says the write waits');
+      await p.eval('self.__releaseAnalyzer()');
+    }
     if (o.shot) { await sleep(150); }
     if (o.then) await o.then();
     const t1 = await written(p, t0);
@@ -453,7 +458,8 @@ export async function tikz(p, sc) {
       await p.eval(`document.querySelectorAll('.pa-menu').forEach((e) => e.remove())`);
       void t0;
     }
-    await act(p, 'thesis-node-diamond', node('SaTeX'), ['Shape', 'Diamond'], /\\node \(satex\) \[diamond, right of=tex\] \{SaTeX\};/, { toast: /\\usetikzlibrary\{shapes\.geometric\}/, compile: false, shot: true });
+    // the analyzer answers late: its waiting note must not end the one that names the library to load
+    await act(p, 'thesis-node-diamond', node('SaTeX'), ['Shape', 'Diamond'], /\\node \(satex\) \[diamond, right of=tex\] \{SaTeX\};/, { toast: /\\usetikzlibrary\{shapes\.geometric\}/, compile: false, shot: true, held: true });
     await act(p, 'thesis-add-edge', node('findings'), ['Arrange', 'Add edge from this node…'], /\\draw\[->\] \(out\) -- \(tex\);\n  \\end\{tikzpicture\}/, { then: async () => { await sleep(200); const [x, y] = mid(await word(p, 'file')); await p.mouse(x, y); } });
   }
   if (sc.session === 'figure') {

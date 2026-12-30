@@ -421,8 +421,15 @@
   const typeUsed = () => persist('satex-type-hinted', '1');
   /** A note's text as shown: a server title's code spans (`\textbf`) without their backticks. */
   const noteText = (text) => String(text).replace(/`([^`\n]+)`/g, '$1');
-  function toast(text, ms = 2600) {
-    toastBox.textContent = noteText(text);
+  /** A note that stays up (`ms` null: a wait) keeps the one it covers, which `toast.off` shows again. */
+  let toastUnder = null, toastStays = false;
+  const toast = (text, ms = 2600) => toastShow([noteText(text)], ms);
+  /** `now`: its nodes, a button among them. */
+  function toastShow(now, ms) {
+    if (ms != null) toastUnder = null;
+    else if (toastBox.classList.contains('on') && !toastStays) toastUnder = [...toastBox.childNodes];
+    toastStays = ms == null;
+    toastBox.replaceChildren(...now);
     // above whatever bar stands at the page's bottom (a phone's status bar and tabs), as tall as it measures now
     const bar = document.querySelector('.statusbar')?.getBoundingClientRect();
     toastBox.style.setProperty('--bar-h-bottom', `${bar && bar.height ? Math.max(0, Math.round(innerHeight - bar.top)) : 0}px`);
@@ -432,7 +439,13 @@
   }
   const GEN_WAIT = 'Waiting for the analysis to read the generated text…', READ_WAIT = 'Waiting for the analysis to read this text…';
   /** Ends note `text`; a newer note shown meanwhile (a failure said while waiting) stays. */
-  toast.off = (text) => { if (toastBox.textContent !== noteText(text)) return; clearTimeout(toastTimer); toastBox.classList.remove('on'); };
+  toast.off = (text) => {
+    if (toastBox.textContent !== noteText(text)) return;
+    clearTimeout(toastTimer);
+    toastBox.classList.remove('on');
+    if (toastUnder) toastShow(toastUnder, 2600);
+    toastStays = false;
+  };
   /** One row of the timing pop-up: a line of text, `items` folded under it. */
   const timing = (id, text, title = '', items = null) => {
     const dd = Object.assign($(id), { title });
