@@ -3470,6 +3470,57 @@ fn a_height_is_open_where_microtype_may_move_the_breaks() {
     assert_eq!(body(&analysis, "After"), "29.97223pt/24.97221pt");
 }
 
+/// Font expansion and protruding margins decide where lines break. Depths of a `[t]` box as pdflatex prints them, without
+/// both, with protrusion and with both, set by hand, since each TeX Live's microtype sets other codes.
+#[test]
+fn lines_break_as_margins_and_font_expansion_let_them() {
+    let text = [
+        "A plain line, that ends in a dot. Then more.",
+        "Alpha beta, gamma",
+        "``Quoted text'' again",
+        "Unexpectedly straightforward affairs, all of them.",
+    ];
+    let cases = [
+        (text[0], "50.0pt", ["48.0pt", "48.0pt", "36.0pt"]),
+        (text[0], "50.5pt", ["48.0pt", "36.0pt", "36.0pt"]),
+        (text[0], "54.0pt", ["36.0pt", "36.0pt", "36.0pt"]),
+        (text[0], "71.0pt", ["36.0pt", "36.0pt", "24.0pt"]),
+        (text[1], "51.0pt", ["25.94444pt", "13.94444pt", "13.94444pt"]),
+        (text[1], "84.5pt", ["13.94444pt", "13.94444pt", "1.94444pt"]),
+        (text[1], "85.5pt", ["13.94444pt", "1.94444pt", "1.94444pt"]),
+        (text[2], "77.5pt", ["13.94444pt", "13.94444pt", "1.94444pt"]),
+        (text[2], "84.0pt", ["13.94444pt", "1.94444pt", "13.94444pt"]),
+        (text[2], "85.0pt", ["13.94444pt", "1.94444pt", "1.94444pt"]),
+        (text[3], "53.0pt", ["48.0pt", "36.0pt", "36.0pt"]),
+        (text[3], "80.5pt", ["36.0pt", "36.0pt", "25.94444pt"]),
+        (text[3], "97.5pt", ["25.94444pt", "24.0pt", "24.0pt"]),
+    ];
+    let margins = ["", r"\pdfprotrudechars=2 ", r"\pdfprotrudechars=2 \pdfadjustspacing=2 "];
+    let mut source = String::from(
+        r"\documentclass{article}
+\pdffontexpand\font 20 20 5 autoexpand
+\rpcode\font`.=700 \rpcode\font`,=500 \rpcode\font`-=700 \lpcode\font`A=50 \lpcode\font92=500
+\newsavebox\Set
+\begin{document}
+",
+    );
+    let name =
+        |case: usize, set: usize| format!("Depth{}{}", char::from(b'a' + case as u8), char::from(b'a' + set as u8));
+    for (i, (text, width, _)) in cases.iter().enumerate() {
+        for (j, set) in margins.iter().enumerate() {
+            source += &format!(
+                "{{{set}\\sbox\\Set{{\\parbox[t]{{{width}}}{{\\raggedright {text}}}}}\\xdef\\{}{{\\the\\dp\\Set}}}}\n",
+                name(i, j)
+            );
+        }
+    }
+    let analysis = analyze(&(source + r"\end{document}"));
+    for (i, (text, width, depths)) in cases.iter().enumerate() {
+        let found = [0, 1, 2].map(|j| body(&analysis, &name(i, j)));
+        assert_eq!(found, *depths, "{text} in {width}");
+    }
+}
+
 /// tex.web §§ 970-977. Sizes are the installed pdflatex's, and TeX Live 2019's microtype protrudes `A` and `--` less.
 #[test]
 fn left_protrusion_of_a_line_is_known() {

@@ -1492,7 +1492,7 @@ impl Machine<'_> {
         self.env.get(unpinned).is_some()
     }
 
-    fn font_field_set(&mut self, font: u32, field: Key) -> bool {
+    pub(crate) fn font_field_set(&mut self, font: u32, field: Key) -> bool {
         if self.font_unpinned_written(font, field) {
             return true;
         }
@@ -2410,6 +2410,10 @@ impl Machine<'_> {
         Some([code("lpcode")?, code("rpcode")?])
     }
 
+    pub(crate) fn expansion_code(&mut self, font: u32, c: u32) -> Option<i64> {
+        self.font_entry_value(FontParam::CharCode(1000), font, &format!("efcode.{c}"))?.as_int()
+    }
+
     fn font_entry_value(&mut self, param: FontParam, font: u32, field: &str) -> Option<Value> {
         let stored = self.font_field(font, Key::Text(field));
         if !matches!(stored, Value::Unknown) {
@@ -3116,9 +3120,22 @@ impl Machine<'_> {
                 );
             }
             Syntax::FontExpand => {
-                self.scan_font_ident();
-                let [_, shrink, step] = [(); 3].map(|()| self.scan_int());
-                self.scan_keyword("autoexpand");
+                let font = self.scan_font_ident();
+                let [stretch, shrink, step] = [(); 3].map(|()| self.scan_int());
+                let auto = self.scan_keyword("autoexpand");
+                // pdftex.web, `read_expand_font`
+                let step_most = step.map(|s| s.clamp(0, 100)).filter(|s| *s > 0 && auto);
+                let limit = |n: Option<i64>, most| n.zip(step_most).map(|(n, s)| n.clamp(0, most) / s * s);
+                let limits = [
+                    ("expandstretch", limit(stretch, 1000)),
+                    ("expandshrink", limit(shrink, 500)),
+                    ("expandstep", step_most),
+                ];
+                if let Some(font) = font {
+                    for (field, n) in limits {
+                        self.set_font_field(font, field, n.map_or(Value::Unknown, Value::Int));
+                    }
+                }
                 let most = shrink
                     .zip(self.fixed_engine_int("fontexpand"))
                     .map_or(Value::Unknown, |(s, m)| Value::Int(s.max(m)));

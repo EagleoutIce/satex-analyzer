@@ -5,6 +5,7 @@ use crate::analysis::facts::LineEnd;
 use crate::analysis::machine::Machine;
 use crate::code::Code;
 use crate::engine::builtins::CodeTable;
+use crate::engine::commands::Key;
 use crate::engine::mode::Natural;
 use crate::engine::tfm::LigKern;
 use crate::engine::value::{Glue, Scaled, Value};
@@ -232,7 +233,7 @@ impl Machine<'_> {
         let shrink = self.fixed_engine_int("fontexpand")?.clamp(0, 1000);
         let (items, start) = self.segment(n)?;
         let uchyph = self.int_parameter("uchyph")?;
-        let (items, _) = hyphenate(&mut Set(self, p.language), &items, start, uchyph)?;
+        let (items, ..) = hyphenate(&mut Set(self, p.language), &items, start, uchyph)?;
         let least = |w: Scaled, sh: Scaled, order: u8| (order == 0 || sh == 0).then_some(w - sh).filter(|l| *l >= 0);
         let mut around = 0;
         for (name, on_each) in [("leftskip", true), ("rightskip", true), ("parfillskip", false)] {
@@ -336,10 +337,21 @@ impl Machine<'_> {
             return None;
         }
         let chars = self.kp_chars(p.items?);
-        let b = line_break(items.clone(), start, fit0, last, &params, &mut Set(self, p.language))?;
-        if !self.margins_at_most(1) {
-            self.breaks_in_margins(&items, start, fit0, last, &params, p.language, &b)?;
-        }
+        let plain = self.margins_at_most(1);
+        let margins = if plain { None } else { self.margins(&items) };
+        let exact = margins.and_then(|mut m| {
+            line_break(items.clone(), start, fit0, last, &params, Some(&mut m), &mut Set(self, p.language))
+        });
+        let b = match exact {
+            Some(b) => b,
+            None => {
+                let b = line_break(items.clone(), start, fit0, last, &params, None, &mut Set(self, p.language))?;
+                if !plain {
+                    self.breaks_in_margins(&items, start, fit0, last, &params, p.language, &b)?;
+                }
+                b
+            }
+        };
         if b.second {
             self.build_trie(Value::Int(1));
         }
@@ -353,6 +365,70 @@ impl Machine<'_> {
         let ends = base.and_then(|base| line_ends(&items, &chars, &b, base, at));
         self.note_line_ends(ends);
         Some((b.lines, b.fit))
+    }
+
+    /// What pdfTeX's protruding margins and font expansion add to a line, where every code is known.
+    fn margins(&mut self, items: &[Kp]) -> Option<Margins> {
+        if !self.out.plugins.engine.has_pdftex() || self.out.plugins.engine.has_luatex() {
+            return None;
+        }
+        let protrudes = self.int_parameter("pdfprotrudechars")? > 1;
+        let expands = self.int_parameter("pdfadjustspacing")? > 1;
+        let mut m = Margins::default();
+        let mut fonts = std::collections::BTreeSet::new();
+        for k in items {
+            let Kp::Box { chr: Some((font, c)), .. } = *k else { continue };
+            let hyphen = match fonts.insert(font) {
+                true => {
+                    if expands && self.font_field_set(font, Key::Static("expandstep")) {
+                        let field = |m: &mut Self, f| m.font_field(font, f).as_int();
+                        let [stretch, shrink, step] =
+                            ["expandstretch", "expandshrink", "expandstep"].map(|f| field(self, f));
+                        let (limits, step) = ([stretch?, shrink?], step?);
+                        // Fonts of other limits in one paragraph are a fatal error.
+                        let steps = limits.map(|l| l / step);
+                        (m.steps.is_none_or(|s| s == steps)).then_some(())?;
+                        m.steps = Some(steps);
+                        m.fonts.insert(font, (limits, self.font_metrics(font)?, self.font_size(font)?));
+                    }
+                    u32::try_from(self.font_field(font, "hyphenchar").as_int()?).ok()
+                }
+                false => None,
+            };
+            for c in [Some(c), hyphen].into_iter().flatten() {
+                if m.chars.contains_key(&(font, c)) {
+                    continue;
+                }
+                let quad = self.font_dimen(font, 6)?.as_dimen()?;
+                let codes = if protrudes { self.margin_codes(font, c)? } else { [0; 2] };
+                let factor = match m.fonts.contains_key(&font) {
+                    true => self.expansion_code(font, c)?.max(0),
+                    false => 0,
+                };
+                m.chars.insert((font, c), (codes.map(|code| over(quad, code)), factor));
+            }
+        }
+        if expands && items.iter().any(|k| matches!(k, Kp::Box { chr: None, kind: Kind::Any, .. })) {
+            for by in ["textfont", "scriptfont", "scriptscriptfont"] {
+                let by = self.intern(by);
+                for family in 0..16 {
+                    let font = self.family_font(by, family);
+                    m.formulas |= font.is_none_or(|f| self.font_field_set(f, Key::Static("expandstep")));
+                }
+            }
+        }
+        if protrudes {
+            for font in fonts {
+                let quad = self.font_dimen(font, 6)?.as_dimen()?;
+                for c in 0..256 {
+                    for (side, code) in self.margin_codes(font, c)?.into_iter().enumerate() {
+                        let [least, most] = &mut m.any[side];
+                        (*least, *most) = ((*least).min(over(quad, code)), (*most).max(over(quad, code)));
+                    }
+                }
+            }
+        }
+        Some(m)
     }
 
     /// Whether the lines end where `b` has them however far characters protrude and the font shrinks (pdfTeX manual,
@@ -427,7 +503,7 @@ impl Machine<'_> {
         let narrowest = width + least[0] + least[1];
         let mut with = |width| {
             let params = Params { width, ..*params };
-            line_break(items.to_vec(), start, fit0, last, &params, &mut Set(self, language)).filter(|b| !b.second)
+            line_break(items.to_vec(), start, fit0, last, &params, None, &mut Set(self, language)).filter(|b| !b.second)
         };
         let (wide, narrow) = (with(widest)?, with(narrowest)?);
         let ends = |b: &Breaking| b.lines.iter().map(|l| l.at).collect::<Vec<_>>();
@@ -514,8 +590,9 @@ fn first_pass(mut items: Vec<Kp>, start: usize, fit0: u8, last: bool, p: &Params
 
 /// tex.web § 863
 fn no_first_line(items: Vec<Kp>, start: usize, fit0: u8, last: bool, p: &Params) -> bool {
-    first_pass(items, start, fit0, last, p)
-        .is_some_and(|(items, pass)| p.pretolerance < 0 || matches!(pass.run(&items, p.pretolerance, false), Err(true)))
+    first_pass(items, start, fit0, last, p).is_some_and(|(items, pass)| {
+        p.pretolerance < 0 || matches!(pass.run(&items, None, p.pretolerance, false), Err(true))
+    })
 }
 
 /// tex.web §§ 813-890
@@ -525,23 +602,30 @@ pub(crate) fn line_break(
     fit0: u8,
     last: bool,
     p: &Params,
+    mut margins: Option<&mut Margins>,
     tables: &mut impl Tables,
 ) -> Option<Breaking> {
     let (items, pass) = first_pass(items, start, fit0, last, p)?;
     let done = |items, points, (lines, fit), second| Breaking { lines, fit, items, points, second };
     // tex.web § 863
     if p.pretolerance >= 0
-        && let Ok(r) = pass.run(&items, p.pretolerance, false)
+        && let Ok(r) = pass.run(&items, margins.as_deref(), p.pretolerance, false)
     {
         return Some(done(items, Vec::new(), r, false));
     }
-    let (hyphenated, points) = hyphenate(tables, &items, start, p.uchyph)?;
-    if let Ok(r) = pass.run(&hyphenated, p.tolerance, p.emergency <= 0) {
+    let known = |m: Option<&Margins>| m.is_none_or(|m| !m.open.get()).then_some(());
+    known(margins.as_deref())?;
+    let (hyphenated, points, discs) = hyphenate(tables, &items, start, p.uchyph)?;
+    if let Some(m) = &mut margins {
+        m.discs = discs;
+    }
+    if let Ok(r) = pass.run(&hyphenated, margins.as_deref(), p.tolerance, p.emergency <= 0) {
         return Some(done(hyphenated, points, r, true));
     }
+    known(margins.as_deref())?;
     let mut third = pass;
     third.bg[1] += p.emergency;
-    let r = (p.emergency > 0).then(|| third.run(&hyphenated, p.tolerance, true).ok()).flatten()?;
+    let r = (p.emergency > 0).then(|| third.run(&hyphenated, margins.as_deref(), p.tolerance, true).ok()).flatten()?;
     Some(done(hyphenated, points, r, true))
 }
 
@@ -549,14 +633,20 @@ type Placed = (usize, usize, usize);
 
 type Passed = (Dims, u8, Option<Dims>);
 
+/// The items before and after a break, for each place of one.
+type Discs = HashMap<usize, [Vec<Kp>; 2]>;
+
+type Hyphenated = (Vec<Kp>, Vec<Placed>, Discs);
+
 /// tex.web §§ 894-918
-fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option<(Vec<Kp>, Vec<Placed>)> {
+fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option<Hyphenated> {
     let (left, right) = t.mins()?;
     let tables = t.patterns();
     let mut out: Vec<Kp> = items[..start].to_vec();
     let mut points: HashMap<usize, (Dims, (usize, usize))> = HashMap::new();
     let mut passed: HashMap<usize, (Passed, (usize, usize))> = HashMap::new();
     let mut placed = Vec::new();
+    let (mut parts, mut discs) = (HashMap::<usize, [Vec<Kp>; 2]>::new(), Discs::new());
     let letters_at = |k: Option<&Kp>| match k {
         Some(&Kp::Box { chr: Some((f, c)), lig, .. }) => Some((f, letters(c, lig))),
         _ => None,
@@ -641,6 +731,17 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
             Some(LigKern::Lig { .. }) => return None,
         };
         let b = m.char_box(hyf_char, z)?;
+        let mut hyphen = vec![Kp::Box {
+            w: b.width,
+            h: b.height,
+            d: b.depth,
+            chr: Some((hf, hyf_char)),
+            lig: LIG_NONE,
+            line: None,
+            kind: Kind::Any,
+        }];
+        let kern = |w: Scaled| (w != 0).then_some(Kp::Kern { w, explicit: false });
+        hyphen.extend(kern(hyphen_end));
         let b = crate::engine::tfm::CharBox { width: b.width + hyphen_end, ..b };
         for j in left..=word.len() - right {
             if hyf[j].is_multiple_of(2) {
@@ -661,16 +762,22 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                 let cut = j - at.iter().position(|&x| x == k)?;
                 let mut pre_letters = l[..cut].to_vec();
                 pre_letters.push(hyf_char);
-                let pre = reconstitute(&m, z, &pre_letters)?;
-                let (kern, follow) = match items.get(k + 1) {
+                let (mut before, last) = set_letters(&m, z, hf, &pre_letters)?;
+                let pre = (Kp::extent(&before), last);
+                before.extend(kern(hyphen_end));
+                let (follows, follow) = match items.get(k + 1) {
                     Some(&Kp::Kern { explicit: false, .. }) => (1, items.get(k + 2)),
                     n => (0, n),
                 };
-                let (mut post, last) = reconstitute(&m, z, &l[cut..])?;
+                let (mut rest, last) = set_letters(&m, z, hf, &l[cut..])?;
+                let mut post = Kp::extent(&rest);
                 match letters_at(follow) {
                     Some((f, l)) if f == hf => match m.lig_kern(last, l?[0], z) {
                         None => {}
-                        Some(LigKern::Kern(x)) => post.0 += x,
+                        Some(LigKern::Kern(x)) => {
+                            post.0 += x;
+                            rest.extend(kern(x));
+                        }
                         Some(LigKern::Lig { .. }) => return None,
                     },
                     Some(_) => return None,
@@ -679,7 +786,8 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                     None => {}
                 }
                 let pre = ((pre.0.0 + hyphen_end, pre.0.1, pre.0.2), pre.1);
-                (pre.0, 1 + kern, Some(post))
+                parts.insert(k, [before, rest]);
+                (pre.0, 1 + follows, Some(post))
             } else {
                 // tex.web § 909, tex.web §§ 914-918, tex.web § 915
                 let with_hyphen = match m.lig_kern(prev, hyf_char, z) {
@@ -694,9 +802,12 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                 };
                 if with_hyphen.is_none() && between.is_none() {
                     points.insert(k, ((b.width, b.height, b.depth), (s, j)));
+                    parts.insert(k, [hyphen.clone(), Vec::new()]);
                     continue;
                 }
                 let pre = (w + with_hyphen.unwrap_or(0) + b.width, h.max(b.height), d.max(b.depth));
+                let before = [items[k]].into_iter().chain(kern(with_hyphen.unwrap_or(0))).chain(hyphen.clone());
+                parts.insert(k, [before.collect(), Vec::new()]);
                 (pre, 1 + u8::from(between.is_some()), None)
             };
             if passed.insert(k, (disc, (s, j))).is_some() {
@@ -707,21 +818,17 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
     for (i, k) in items.iter().enumerate().skip(start) {
         if let Some(&((pre, r, post), (s, j))) = passed.get(&i) {
             placed.push((out.len(), s, j));
+            discs.extend(parts.remove(&i).map(|p| (out.len(), p)));
             out.push(Kp::Disc(Some(pre), r, post));
         }
         out.push(*k);
         if let Some(&(pre, (s, j))) = points.get(&i) {
             placed.push((out.len(), s, j));
+            discs.extend(parts.remove(&i).map(|p| (out.len(), p)));
             out.push(Kp::Disc(Some(pre), 0, None));
         }
     }
-    Some((out, placed))
-}
-
-/// tex.web §§ 906-911
-fn reconstitute(m: &crate::engine::tfm::Metrics, z: Scaled, letters: &[u32]) -> Option<(Dims, u32)> {
-    let (items, last) = set_letters(m, z, 0, letters)?;
-    Some((Kp::extent(&items), last))
+    Some((out, placed, discs))
 }
 
 /// tex.web §§ 1034-1040
@@ -960,6 +1067,155 @@ pub(crate) struct Broken {
     pub(crate) set: (f64, u8),
 }
 
+/// pdftex.web, `round_xn_over_d`, per mille.
+fn over(x: Scaled, n: i64) -> Scaled {
+    let y = (x.abs() * n.abs() * 2 + 1000) / 2000;
+    if (x < 0) == (n < 0) { y } else { -y }
+}
+
+/// The least and the most, which differ where a box may end in any character.
+type Span = [Scaled; 2];
+
+/// What a line gains by protruding characters and by the stretch and shrink of its fonts (pdftex.web, `try_break`).
+#[derive(Default)]
+pub(crate) struct Margins {
+    /// The widths a character protrudes by at the left and at the right, and its `\efcode`.
+    chars: HashMap<(u32, u32), ([Scaled; 2], i64)>,
+    any: [Span; 2],
+    /// How far a font stretches and shrinks, with its kerns.
+    fonts: HashMap<u32, ([i64; 2], Rc<crate::engine::tfm::Metrics>, Scaled)>,
+    /// A formula may use a font that stretches.
+    formulas: bool,
+    /// The steps up to the most a font stretches and shrinks.
+    steps: Option<[i64; 2]>,
+    /// The items before and after the break of a hyphenated place.
+    discs: Discs,
+    /// A line cost another amount within what is known: no break is certain.
+    open: std::cell::Cell<bool>,
+}
+
+impl Margins {
+    fn spread(&self, items: &[Kp], i: usize) -> [Span; 2] {
+        let chr = |i: usize| match items.get(i) {
+            Some(Kp::Box { chr, .. }) => *chr,
+            _ => None,
+        };
+        let font = |c: (u32, u32)| self.fonts.get(&c.0).zip(self.chars.get(&c)).map(|(f, c)| (f, c.1));
+        // `char_stretch`, `kern_stretch`: the width in the widest and the narrowest font against the width set.
+        let give = |set: Scaled, own: Scaled, [st, sh]: [i64; 2], factor| {
+            [over(over(own, 1000 + st) - set, factor), over(set - over(own, 1000 - sh), factor)]
+        };
+        match items[i] {
+            Kp::Box { w, chr: Some(c), .. } => {
+                font(c).map(|((limits, ..), factor)| give(w, w, *limits, factor).map(|g| [g.max(0); 2]))
+            }
+            Kp::Box { w, h, d, kind: Kind::Any, .. } if self.formulas && h + d > 0 && w > 0 => {
+                let most = |side: usize| self.fonts.values().map(|(l, ..)| l[side]).max().unwrap_or(0);
+                Some([0, 1].map(|side| [0, over(w, most(side)) + 1000]))
+            }
+            Kp::Kern { w, explicit: false } => {
+                let (l, r) = i.checked_sub(1).and_then(chr).zip(chr(i + 1)).filter(|(l, r)| l.0 == r.0).unzip();
+                l.zip(r).and_then(|(l, r)| font(l).map(|f| (f, l.1, r.1))).map(|(((limits, m, z), factor), l, r)| {
+                    // The kern of the two characters as they stand: one before a ligature belongs to the ligature's
+                    // first letter, and counts as none.
+                    let own = match m.lig_kern(l, r, *z) {
+                        Some(LigKern::Kern(w)) => w,
+                        _ => 0,
+                    };
+                    give(w, own, *limits, factor).map(|g| [g; 2])
+                })
+            }
+            _ => None,
+        }
+        .unwrap_or_default()
+    }
+
+    fn total(&self, items: &[Kp]) -> [Span; 2] {
+        (0..items.len()).fold([[0; 2]; 2], |sum, i| plus(sum, self.spread(items, i)))
+    }
+
+    /// `find_protchar_left`, `find_protchar_right`: how far the first item from the margin that is no empty one
+    /// protrudes, and what it adds to the shrink of the fonts and takes from their stretch.
+    fn edge<'k>(&self, side: usize, from_margin: impl Iterator<Item = &'k Kp>) -> [Span; 2] {
+        let any = || [self.any[side], if self.steps.is_some() { [0, self.any[0][1]] } else { [0; 2] }];
+        for k in from_margin {
+            return match *k {
+                Kp::Box { chr: Some(c), lig, .. } => match self.chars.get(&c) {
+                    // `cal_margin_kern_var` takes the ligature itself for no character, so its left protrusion, at
+                    // either end, is what the narrower font seems to win.
+                    Some((pw, factor)) => {
+                        let twice = lig != LIG_NONE && *factor > 0 && self.fonts.contains_key(&c.0);
+                        [[pw[side]; 2], [if twice { pw[0] } else { 0 }; 2]]
+                    }
+                    None => any(),
+                },
+                Kp::Box { w: 0, h: 0, d: 0, .. } | Kp::Penalty(_) | Kp::Whatsit | Kp::Moved(_) | Kp::Mark(..) => {
+                    continue;
+                }
+                Kp::Box { h: 0, d: 0, .. } | Kp::Box { kind: Kind::V | Kind::Lines, .. } => Default::default(),
+                Kp::Kern { w, explicit } if w == 0 || !explicit => continue,
+                Kp::Disc(None, 0, None) => continue,
+                // `\hskip 0pt` is passed over only where TeX shares the one zero glue.
+                Kp::Box { .. } | Kp::Glue { w: 0, st: 0, sh: 0, .. } => any(),
+                Kp::Kern { .. } | Kp::Disc(..) | Kp::Glue { .. } => Default::default(),
+            };
+        }
+        Default::default()
+    }
+
+    /// The sum of [`Self::edge`] at both ends of the line `from..to`, after the break at `disc` where it has one.
+    fn edges(&self, items: &[Kp], from: usize, disc: Option<usize>, to: usize) -> Option<[Span; 2]> {
+        let left = match disc {
+            Some(i) => self.edge(0, self.discs.get(&i)?[1].iter().take(1)),
+            None => self.edge(0, items[from.min(to)..to].iter()),
+        };
+        let right = match items.get(to) {
+            Some(Kp::Disc(Some(_), ..)) => self.edge(1, self.discs.get(&to)?[0].iter().rev().take(1)),
+            _ => self.edge(1, items[from.min(to)..to].iter().rev()),
+        };
+        Some(plus(left, right))
+    }
+
+    /// The least and the most a line lacks once its fonts have stretched or shrunk.
+    fn lacks(&self, short: Span, give: [Span; 2]) -> Span {
+        let Some(steps) = self.steps else { return short };
+        let one = |short: Scaled, give: [Scaled; 2]| {
+            let side = usize::from(short < 0);
+            match (short.abs(), give[side]) {
+                (0, _) | (_, ..=0) => short,
+                (lack, give) => {
+                    let left = if give > lack { give / steps[side].max(1) / 2 } else { lack - give };
+                    if short < 0 { -left } else { left }
+                }
+            }
+        };
+        let [stretch, shrink] = give;
+        if [short, stretch, shrink].iter().all(|s| s[0] == s[1]) {
+            return [one(short[0], [stretch[0], shrink[0]]); 2];
+        }
+        // Of a line short by `lack`, what is left where the fonts may give enough, and where they may not.
+        let left = |lack: Span, side: usize| {
+            let ([least, most], step) = (give[side], 2 * steps[side].max(1));
+            let enough = (most > lack[0]).then_some([least.max(lack[0]) / step, most / step]);
+            let too_little = (least <= lack[1]).then_some([(lack[0] - most).max(0), lack[1] - least.max(0)]);
+            match (enough, too_little) {
+                (Some(a), Some(b)) => [a[0].min(b[0]), a[1].max(b[1])],
+                (a, b) => a.or(b).unwrap_or(lack),
+            }
+        };
+        let up = (short[1] > 0).then(|| left([short[0].max(0), short[1]], 0));
+        let down = (short[0] < 0).then(|| left([(-short[1]).max(0), -short[0]], 1)).map(|l| [-l[1], -l[0]]);
+        match (down, up) {
+            (Some(d), Some(u)) => [d[0], u[1]],
+            (d, u) => d.or(u).unwrap_or(short),
+        }
+    }
+}
+
+fn plus(a: [Span; 2], b: [Span; 2]) -> [Span; 2] {
+    [0, 1].map(|side| [0, 1].map(|end| a[side][end] + b[side][end]))
+}
+
 #[derive(Clone, Copy)]
 struct Pass {
     width: Scaled,
@@ -974,24 +1230,62 @@ struct Active {
     start: usize,
     /// tex.web § 840
     post: Option<Dims>,
+    disc: Option<usize>,
     fit: u8,
     hyphenated: bool,
-    total: i64,
+    /// The least and the most, as the lines' costs are known.
+    total: [i64; 2],
     passive: Option<usize>,
 }
 
 impl Pass {
     /// tex.web §§ 829-860, 863-875
-    fn run(&self, items: &[Kp], threshold: i64, last_pass: bool) -> Result<(Vec<Broken>, u8), bool> {
+    fn run(
+        &self,
+        items: &[Kp],
+        margins: Option<&Margins>,
+        threshold: i64,
+        last_pass: bool,
+    ) -> Result<(Vec<Broken>, u8), bool> {
         let n = items.len();
+        let mut spread = vec![[[0; 2]; 2]; if margins.is_some() { n + 1 } else { 0 }];
+        if let Some(m) = margins {
+            (0..n).for_each(|i| spread[i + 1] = plus(spread[i], m.spread(items, i)));
+        }
+        // What the line `from..to` lacks, with its natural width and after a break at `disc`.
+        let lacks = |natural: Scaled, from: usize, disc: Option<usize>, to: usize| -> Option<Span> {
+            let short = self.width - natural;
+            let Some(m) = margins else { return Some([short; 2]) };
+            let [protrudes, twice] = m.edges(items, from, disc, to)?;
+            let mut give = [0, 1].map(|side| [0, 1].map(|x| spread[to.max(from)][side][x] - spread[from][side][x]));
+            if let Some(i) = disc {
+                give = plus(give, m.total(&m.discs.get(&i)?[1]));
+            }
+            if matches!(items.get(to), Some(Kp::Disc(Some(_), ..))) {
+                give = plus(give, m.total(&m.discs.get(&to)?[0]));
+            }
+            give = plus(give, [[-twice[1], -twice[0]], twice]);
+            Some(m.lacks(protrudes.map(|p| short + p), give))
+        };
+        let open = || {
+            margins.inspect(|m| m.open.set(true));
+            false
+        };
         let mut pre = vec![[0i64; 6]; n + 1];
         for (i, k) in items.iter().enumerate() {
             pre[i + 1] = pre[i];
             add(&mut pre[i + 1], *k);
         }
         let mut passive: Vec<(usize, Option<usize>, Option<Dims>)> = Vec::new();
-        let mut active =
-            vec![Active { start: self.start, post: None, fit: self.fit0, hyphenated: false, total: 0, passive: None }];
+        let mut active = vec![Active {
+            start: self.start,
+            post: None,
+            disc: None,
+            fit: self.fit0,
+            hyphenated: false,
+            total: [0; 2],
+            passive: None,
+        }];
         let [line_pen, adj, double, fin, hyph, ex] = self.dem;
         for e in self.start..=n {
             let (pi, hyphenated, brk) = match items.get(e) {
@@ -1011,9 +1305,9 @@ impl Pass {
                 },
                 _ => continue,
             };
-            let mut minimal = [AWFUL; 4];
+            let mut minimal = [[AWFUL; 2]; 4];
             let mut best: [Option<usize>; 4] = [None; 4];
-            let mut minimum = AWFUL;
+            let mut minimum = [AWFUL; 2];
             let mut kept = Vec::new();
             let count = active.len();
             for (ri, r) in std::mem::take(&mut active).into_iter().enumerate() {
@@ -1025,67 +1319,78 @@ impl Pass {
                     *x += y;
                 }
                 s[0] += brk.map_or(0, |b| b.0) + r.post.map_or(0, |p| p.0);
-                let shortfall = self.width - s[0];
-                let (b, fit) = if shortfall > 0 {
-                    if s[2] != 0 || s[3] != 0 || s[4] != 0 {
-                        (0, DECENT)
-                    } else if shortfall > 7230584 && s[1] < 1663497 {
-                        (INF_BAD, 0)
+                let cost = |shortfall: Scaled| {
+                    if shortfall > 0 {
+                        if s[2] != 0 || s[3] != 0 || s[4] != 0 {
+                            (0, DECENT)
+                        } else if shortfall > 7230584 && s[1] < 1663497 {
+                            (INF_BAD, 0)
+                        } else {
+                            let b = badness(shortfall, s[1]);
+                            (
+                                b,
+                                if b > 99 {
+                                    0
+                                } else if b > 12 {
+                                    1
+                                } else {
+                                    DECENT
+                                },
+                            )
+                        }
                     } else {
-                        let b = badness(shortfall, s[1]);
-                        (
-                            b,
-                            if b > 99 {
-                                0
-                            } else if b > 12 {
-                                1
-                            } else {
-                                DECENT
-                            },
-                        )
+                        let b = if -shortfall > s[5] { INF_BAD + 1 } else { badness(-shortfall, s[5]) };
+                        (b, if b > 12 { 3 } else { DECENT })
                     }
-                } else {
-                    let b = if -shortfall > s[5] { INF_BAD + 1 } else { badness(-shortfall, s[5]) };
-                    (b, if b > 12 { 3 } else { DECENT })
                 };
+                let [least, most] = lacks(s[0], r.start, r.disc, e).ok_or_else(open)?;
+                let (ends, fits): (Vec<i64>, Vec<u8>) = [least, most].map(cost).into_iter().unzip();
+                let (b, fit) = ([ends[0].min(ends[1]), ends[0].max(ends[1])], fits[0]);
+                let b = if least < 0 && most > 0 { [0, b[1]] } else { b };
+                let class = |b: i64| (b > INF_BAD, b > threshold);
+                if class(b[0]) != class(b[1]) || !class(b[0]).1 && fits[0] != fits[1] {
+                    return Err(open());
+                }
                 let mut artificial = false;
-                let stays = if b > INF_BAD || pi == EJECT_PENALTY {
+                let stays = if b[0] > INF_BAD || pi == EJECT_PENALTY {
                     // tex.web § 854
-                    if last_pass && minimum == AWFUL && ri + 1 == count && kept.is_empty() {
+                    if last_pass && minimum[0] == AWFUL && ri + 1 == count && kept.is_empty() {
                         artificial = true;
-                    } else if b > threshold {
+                    } else if b[0] > threshold {
                         continue;
                     }
                     false
-                } else if b > threshold {
+                } else if b[0] > threshold {
                     kept.push(r);
                     continue;
                 } else {
                     true
                 };
                 // tex.web § 859
-                let mut d = 0;
+                let mut d = [0; 2];
                 if !artificial {
-                    d = line_pen + b;
-                    d = if d.abs() >= 10000 { 100000000 } else { d * d };
-                    if pi > 0 {
-                        d += pi * pi;
-                    } else if pi < 0 && pi > EJECT_PENALTY {
-                        d -= pi * pi;
+                    if line_pen + b[0] < 0 && b[0] != b[1] {
+                        return Err(open());
                     }
+                    let mut more = if pi > EJECT_PENALTY { pi.signum() * pi * pi } else { 0 };
                     if hyphenated && r.hyphenated {
-                        d += if e < n { double } else { fin };
+                        more += if e < n { double } else { fin };
                     }
                     if (i16::from(fit) - i16::from(r.fit)).abs() > 1 {
-                        d += adj;
+                        more += adj;
                     }
+                    let squared = |d: i64| if d.abs() >= 10000 { 100000000 } else { d * d };
+                    d = b.map(|b| squared(line_pen + b) + more);
                 }
-                d += r.total;
-                if d <= minimal[usize::from(fit)] {
-                    minimal[usize::from(fit)] = d;
+                d = [d[0] + r.total[0], d[1] + r.total[1]];
+                let least = &mut minimal[usize::from(fit)];
+                if d[1] <= least[0] {
+                    *least = d;
                     passive.push((e, r.passive, brk));
                     best[usize::from(fit)] = Some(passive.len() - 1);
-                    minimum = minimum.min(d);
+                    minimum = [0, 1].map(|x| minimum[x].min(d[x]));
+                } else if d[0] <= least[1] {
+                    return Err(open());
                 }
                 if stays {
                     kept.push(r);
@@ -1093,8 +1398,8 @@ impl Pass {
             }
             active = kept;
             // tex.web § 836
-            if minimum < AWFUL {
-                let limit = if adj.abs() >= AWFUL - minimum { AWFUL - 1 } else { minimum + adj.abs() };
+            if minimum[0] < AWFUL {
+                let limit = minimum.map(|m| if adj.abs() >= AWFUL - m { AWFUL - 1 } else { m + adj.abs() });
                 let next = after_break(items, e);
                 // tex.web § 840
                 let post = match items.get(e) {
@@ -1102,13 +1407,18 @@ impl Pass {
                     _ => None,
                 };
                 for fit in 0..4u8 {
-                    if minimal[usize::from(fit)] <= limit {
+                    let total = minimal[usize::from(fit)];
+                    if total[0] <= limit[1] && total[1] > limit[0] {
+                        return Err(open());
+                    }
+                    if total[1] <= limit[0] {
                         active.push(Active {
                             start: if post.is_some() { next } else { skip_discardable(items, next) },
                             post,
+                            disc: post.and(Some(e)),
                             fit,
                             hyphenated,
-                            total: minimal[usize::from(fit)],
+                            total,
                             passive: best[usize::from(fit)],
                         });
                     }
@@ -1126,8 +1436,10 @@ impl Pass {
                 }
                 let mut bestr: Option<&Active> = None;
                 for r in ends() {
-                    if bestr.is_none_or(|b| r.total < b.total) {
-                        bestr = Some(r);
+                    match bestr {
+                        Some(b) if r.total[0] >= b.total[1] => {}
+                        Some(b) if r.total[1] >= b.total[0] => return Err(open()),
+                        _ => bestr = Some(r),
                     }
                 }
                 let r = bestr.ok_or(false)?;
@@ -1138,7 +1450,7 @@ impl Pass {
                     q = passive[i].1;
                 }
                 ends.reverse();
-                let (mut from, mut post) = (self.start, None);
+                let (mut from, mut post, mut after) = (self.start, None, None);
                 let lines = ends
                     .into_iter()
                     .map(|(to, brk)| {
@@ -1157,7 +1469,10 @@ impl Pass {
                             *x += b - y;
                         }
                         let ends = [brk, post].into_iter().flatten().map(|b| b.0).sum::<Scaled>();
-                        let (natural, width) = (s[0] + ends, self.width);
+                        // The width without what the margins and the fonts take, so far as it is known.
+                        let taken =
+                            lacks(s[0] + ends, from.min(to), after, to).map_or(0, |l| s[0] + ends + l[1] - self.width);
+                        let (natural, width) = (s[0] + ends - taken, self.width);
                         let excess = natural - width - s[5];
                         let set = match (1..=4).rev().find(|&o| s[o] != 0) {
                             Some(o) if natural < width => ((width - natural) as f64 / s[o] as f64, o as u8 - 1),
@@ -1170,6 +1485,7 @@ impl Pass {
                             Some(&Kp::Disc(_, _, p)) => p,
                             _ => None,
                         };
+                        after = post.and(Some(to));
                         from = after_break(items, to);
                         if post.is_none() {
                             from = skip_discardable(items, from);

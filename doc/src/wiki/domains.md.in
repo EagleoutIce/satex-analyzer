@@ -212,7 +212,7 @@ Some things are read but not measured: several kanji in a row (pTeX and upTeX), 
 
 ### Paragraphs and line breaking
 
-The number of lines decides `\prevgraf` and page breaks. If everything in a paragraph in a vertical box is known, SaTeX breaks it as TeX does (tex.web §§ 813–890). Otherwise it keeps a range from one line to one per breakpoint, rounded up to a power of two, so that one more word usually gives the same range and later work can be [reused](#reanalyzing-after-an-edit). A paragraph that needs hyphenation also has an unknown number of lines. With `\parshape` or `\hangindent` the line width is unknown, unless all lines are the same (`limits.parshape_lines`).
+The number of lines decides `\prevgraf` and page breaks. If everything in a paragraph in a vertical box is known, SaTeX breaks it as TeX does (tex.web §§ 813–890). Under pdfTeX that includes protruding margins and font expansion as in `try_break` (pdftex.web). Where a formula may use a font that stretches, a line's cost is a range, and the breaks are known only if that range decides none of them. Otherwise it keeps a range from one line to one per breakpoint, rounded up to a power of two, so that one more word usually gives the same range and later work can be [reused](#reanalyzing-after-an-edit). A paragraph that needs hyphenation also has an unknown number of lines. With `\parshape` or `\hangindent` the line width is unknown, unless all lines are the same (`limits.parshape_lines`).
 
 ## Unknown text
 

@@ -93,7 +93,7 @@ pub fn lines(
         }
         font = space;
     }
-    let broken = line_break(items, 0, crate::engine::linebreak::DECENT, true, &params, facts)?;
+    let broken = line_break(items, 0, crate::engine::linebreak::DECENT, true, &params, None, facts)?;
     let mut out = Vec::new();
     for b in &broken.lines {
         let glues = broken.items[..b.at].iter().filter(|k| matches!(k, Kp::Glue { .. })).count();
@@ -310,7 +310,7 @@ mod tests {
     #[test]
     fn total_fit_breaks_a_list() {
         let list = words(&[30, 30, 30, 30, 30, 20, 30]);
-        let b = line_break(list, 0, crate::engine::linebreak::DECENT, true, &params(100 * PT), &mut NoTables)
+        let b = line_break(list, 0, crate::engine::linebreak::DECENT, true, &params(100 * PT), None, &mut NoTables)
             .expect("a fit without hyphenation");
         let ends: Vec<usize> = b.lines.iter().map(|l| l.at).collect();
         assert_eq!(*ends.last().unwrap(), b.items.len());
@@ -328,7 +328,7 @@ mod tests {
     fn unknown_hyphenation_is_no_answer() {
         let list = words(&[150, 10]);
         let p = Params { pretolerance: 100, ..params(100 * PT) };
-        assert!(line_break(list, 0, crate::engine::linebreak::DECENT, true, &p, &mut NoTables).is_none());
+        assert!(line_break(list, 0, crate::engine::linebreak::DECENT, true, &p, None, &mut NoTables).is_none());
     }
 
     #[test]
