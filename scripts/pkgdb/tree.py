@@ -119,9 +119,10 @@ def opening(path):
 
 def starts(p):
     """The files a package's runs begin with: its styles and classes and what extends a package, without any those an
-    [`opening`] reads."""
+    [`opening`] reads. A font description (`.fd`) comes last: LaTeX reads it once its encoding is declared."""
     own = sorted(own_tex(p))
-    return [*own_files(p), *filter(extension, own)] or [f for f in own if opening(f)]
+    alone = [f for f in own if opening(f)]
+    return [*own_files(p), *filter(extension, own)] or [f for f in alone if not f.endswith(".fd")] or alone
 
 
 def own_tex(p):

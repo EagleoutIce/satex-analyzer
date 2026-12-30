@@ -2223,6 +2223,11 @@ class Verdicts(unittest.TestCase):
         text = loaders.met(None, None, "a.cls", "This file needs \\DocumentMetadata.", 1)
         self.assertEqual(loaders.preamble_of(text), "\\DocumentMetadata{}\n\\documentclass{a}")
 
+    def test_a_font_description_is_read_by_its_encoding_not_alone(self):
+        at = "texmf-dist/tex/latex/p/"
+        self.assertEqual(tree.starts({"run": [at + "b1cmr.fd", at + "b1enc.def"]}), ["tex/latex/p/b1enc.def"])
+        self.assertEqual(tree.starts({"run": [at + "t1abc.fd"]}), ["tex/latex/p/t1abc.fd"])
+
     def test_the_main_file_is_the_one_the_others_load_then_the_most_like_name(self):
         files = ["a/p-lib-x-debug.sty", "a/p-lib-x.sty", "a/p-lib-utils.sty"]
         self.assertEqual(tree.main_file("p-ext", files[:2]), files[1])
