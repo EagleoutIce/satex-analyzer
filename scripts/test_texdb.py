@@ -754,6 +754,19 @@ print(json.dumps(said))
 """
 
 
+class Answers(unittest.TestCase):
+    def test_a_query_that_failed_is_not_one_without_records(self):
+        none, stopped = [{"code": "x"}], [{"code": "budget-exhausted", "message": "steps"}]
+        said = lambda **of: [{"type": kind, **answer} for kind, answer in of.items()]
+        whole = said(definitions={"records": []}, diagnostics={"records": none})
+        self.assertEqual(running.answers(whole), ({"definitions": [], "diagnostics": none}, ""))
+        self.assertEqual(running.answers(said(diagnostics={"records": stopped}))[1], "stopped, steps")
+        for lost in ({"error": "takes no limit"}, {"records": None}, {}):
+            for kind in ("definitions", "diagnostics"):
+                why = running.answers(said(**{"docs": {"records": []}, kind: lost}))[1]
+                self.assertIn(kind, why)
+
+
 class Sources(unittest.TestCase):
     """What a TeX file says is satex's to tell: the collector opens one for its digest alone."""
 

@@ -49,6 +49,15 @@ def cut(diagnostics):
     return next((f"stopped, {r['message'][:200]}" for r in diagnostics if r.get("code") == "budget-exhausted"), "")
 
 
+def answers(said):
+    """`{query: its records}` of what satex printed, and why it is no whole answer, "" for one that is. A query that
+    failed has no records, which is not the same as none."""
+    if lacks := next((a for a in said if not isinstance(a.get("records"), list)), None):
+        return {}, f"no answer to {lacks.get('type')}: {str(lacks.get('error'))[:200]}"
+    got = {a["type"]: a["records"] for a in said}
+    return got, cut(got.get("diagnostics", ()))
+
+
 def tidied(value, roots):
     """A record without the places on this machine: `roots` are the folders it was made from, the longest first."""
     if isinstance(value, str):
@@ -243,8 +252,8 @@ class Runner:
         self.last[threading.get_ident()] += f" # {request.read_text(encoding='utf-8')}"
         if not isinstance(got, list):
             return None, err, seconds
-        got = {a["type"]: a.get("records") or [] for a in got}
-        return (None, why, seconds) if (why := cut(got["diagnostics"])) else (got, err, seconds)
+        got, why = answers(got)
+        return (None, why, seconds) if why else (got, err, seconds)
 
     def kernel(self, tree, engine, form="latex2e"):
         """The names the kernel and article.cls define. Builds the kernel's cache, which no package's time limit has
