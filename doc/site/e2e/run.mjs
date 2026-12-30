@@ -144,7 +144,7 @@ function report(sc, r) {
   r.status = !fails.length ? (known ? 'green-known' : 'pass') : known && !r.hung && fails.every(covered) ? 'known-red' : 'FAIL';
   (runs.get(sc.name) ?? runs.set(sc.name, []).get(sc.name)).push(r);
   const note = r.status === 'known-red' ? ` (known red, ${known.kind}, ${known.owner}: ${known.why})` : r.status === 'green-known' ? ' (listed in known-red.json: remove it)' : '';
-  console.log(`${r.status.padEnd(11)} ${sc.name} ${(r.ms / 1000).toFixed(1)} s${note}${fails.map((f) => '\n    ' + f.slice(0, 400)).join('')}${tier !== 'perf' && r.perf.length ? `\n    (perf: ${r.perf.join('; ').slice(0, 200)})` : ''}`);
+  console.log(`${r.status.padEnd(11)} ${sc.name} ${(r.ms / 1000).toFixed(1)} s${note}${fails.map((f) => '\n    ' + f.slice(0, 400)).join('')}${(r.notes ?? []).map((n) => `\n    (note: ${n})`).join('')}${tier !== 'perf' && r.perf.length ? `\n    (perf: ${r.perf.join('; ').slice(0, 200)})` : ''}`);
   if (r.hung) hung = sc.name;
 }
 
@@ -199,7 +199,7 @@ keep(TIMES, JSON.stringify({ ...times, ...Object.fromEntries([...runs].map(([n, 
 const rows = picked.filter((sc) => runs.has(sc.name)).map((sc) => [sc.name, runs.get(sc.name)]).map(([name, rs]) => {
   const st = new Set(rs.map((r) => r.status === 'green-known' ? 'pass' : r.status === 'known-red' ? 'FAIL' : r.status));
   const status = st.size > 1 ? 'FLAKY' : rs[0].status;
-  return { name, area: rs[0].area, status, ms: Math.round(rs.reduce((s, r) => s + r.ms, 0) / rs.length), fails: [...new Set(rs.flatMap((r) => r.fails))], perf: [...new Set(rs.flatMap((r) => r.perf))], shot: rs.find((r) => r.shot)?.shot, runs: rs };
+  return { name, area: rs[0].area, status, ms: Math.round(rs.reduce((s, r) => s + r.ms, 0) / rs.length), fails: [...new Set(rs.flatMap((r) => r.fails))], perf: [...new Set(rs.flatMap((r) => r.perf))], notes: [...new Set(rs.flatMap((r) => r.notes ?? []))], shot: rs.find((r) => r.shot)?.shot, runs: rs };
 });
 const count = (s) => rows.filter((r) => r.status === s).length;
 const secs = Math.round((Date.now() - started) / 1000);
@@ -207,7 +207,7 @@ const esc = (s) => String(s).replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const md = [`# e2e ${tier} ${new Date().toISOString()} (${secs} s, ${repeat} round${repeat > 1 ? 's' : ''})`, '',
   `${count('pass')} pass · ${count('FAIL')} FAIL · ${count('FLAKY')} flaky · ${count('known-red')} known red · ${count('green-known')} known red now green`, '',
   '| scenario | area | result | s | failures | perf | shot |', '|---|---|---|---|---|---|---|',
-  ...rows.map((r) => `| ${r.name} | ${r.area} | ${r.status} | ${(r.ms / 1000).toFixed(1)} | ${esc(r.fails.join('<br>').slice(0, 600))} | ${esc(r.perf.join('<br>').slice(0, 200))} | ${r.shot ? relative(OUT, r.shot) : ''} |`)].join('\n');
+  ...rows.map((r) => `| ${r.name} | ${r.area} | ${r.status} | ${(r.ms / 1000).toFixed(1)} | ${esc([...r.fails, ...r.notes.map((n) => `note: ${n}`)].join('<br>').slice(0, 600))} | ${esc(r.perf.join('<br>').slice(0, 200))} | ${r.shot ? relative(OUT, r.shot) : ''} |`)].join('\n');
 keep(join(OUT, 'results.md'), md + '\n');
 keep(join(OUT, 'results.json'), JSON.stringify(rows, null, 1));
 console.log(`\n${count('pass')}/${rows.length} pass, ${count('FAIL')} fail, ${count('FLAKY')} flaky, ${count('known-red')} known red${count('green-known') ? `, ${count('green-known')} known red now green (remove from known-red.json)` : ''} · ${secs} s · ${join(OUT, 'results.md')}`);

@@ -14804,15 +14804,19 @@
         for (const q of fr.out) q.x += d;
         fr.x += d;
       }
+      /** @type {any[]} */
       const rows = [];
       // (the height of the rows opened so far: a paragraph break typed opens one above rows of the page)
       let opened = 0;
       for (const fr of flow.rows) {
         const prev = rows.at(-1), L = fr.from === -2 ? redo[0] ?? own : slots[fr.from];
+        // (`undecided`: the fit cannot tell where TeX breaks here)
+        /** @type {any} */
         let r;
         if (L?.own) r = { img, w: own.n, row: own.row, x: Math.min(fr.x, head[0]?.[1] ?? fr.x), f, k, out: fr.out };
         else if (L) { const nimg = page(L.n[0]); r = { img: nimg, w: null, row: L.row, x: Math.min(fr.x, L.x), f: pdfFontOf(nimg, L.n), k: nimg.naturalWidth / pageSize(nimg)[0], out: fr.out, n: L.n }; }
         else { const o = prev.n ?? prev.w, n = [o[0], fr.x, o[2] + fr.dy, fr.x, o[4] + fr.dy, '']; r = { img: prev.img, w: null, row: [], x: fr.x, f: { ...prev.f, base: prev.f.base + fr.dy }, k: prev.k, out: fr.out, n, extra: true, dy: fr.dy }; }
+        if (fr.undecided) r.undecided = true;
         if (r.extra) opened += r.dy;
         else if (opened) r = pdfRowDown(r, opened);
         rows.push(r);
@@ -15070,8 +15074,8 @@
   }
   /** Paints over page image `img` the rest of a row from `x` (bp): its words (`row`'s, and `w`'s height) covered,
    * then each piece of `out` at its `x`: a text `t` in font `f`, or a word `w` as the page drew it, moved. Ink past `edge` (bp) is only erased. */
-  /** @param {{ img: any, w: any, row: any[], x: number, f: any, k: number, out: any[], n?: any, hue?: any, edge?: number }} piece */
-  function pdfEchoPaint({ img, w, row, x: x0, f, k, out, n, hue: given = null, edge = Infinity }) {
+  /** @param {{ img: any, w: any, row: any[], x: number, f: any, k: number, out: any[], n?: any, hue?: any, edge?: number, undecided?: boolean }} piece */
+  function pdfEchoPaint({ img, w, row, x: x0, f, k, out, n, hue: given = null, edge = Infinity, undecided = false }) {
     const [pw, ph] = pageSize(img), all = [...(w ? [w] : []), ...(n ? [n] : []), ...row.map((t) => t.w)];
     if (!all.length) return;
     // the row's band painted over; a formula taller than it reaches past, over the page
@@ -15091,6 +15095,8 @@
     const bot = Math.max(fill, deep, ...math.map((q) => f.base + q.math.d * q.M.em + 1));
     const cv = document.createElement('canvas'), W = Math.ceil((x1 - x0) * k), H = Math.ceil((bot - top) * k), cg = cv.getContext('2d');
     Object.assign(cv, { width: W, height: H, className: 'pdf-echo' });
+    // the fit cannot tell here where TeX breaks (PE.reflow): the landing build may set the row otherwise
+    if (undecided) cv.dataset.undecided = '';
     cg.fillStyle = pdfRgb(hue?.paper);
     cg.fillRect(0, (band[0] - top) * k, W, (fill - band[0]) * k);
     cg.fillStyle = pdfRgb(hue?.ink, '#000');

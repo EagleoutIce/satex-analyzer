@@ -33,7 +33,7 @@ type Spelled = string | { t: string; box: unknown } | undefined;
 type RefSet = { t: string; sure: boolean };
 type RefRow = { path?: string; marked?: string; detail?: string; keys?: { at: number; key: string; kind: string; role?: string }[]; sites?: { at: number; line: number; col: number; path?: string }[]; origins?: { at: number; line?: number; source?: string }[] };
 type RefFacts = { calls: Map<string, string>; shapes: Map<string, { g: number[]; pre: string; post: string } | false>; kinds: Map<string, string>; defs: Set<string>; labels: Map<string, string[]>; bib: Map<string, string[]>; undef: string };
-type Flow<P> = { rows: { x: number; from: number; dy: number; par: boolean; out: (P & { x: number })[] }[]; freed: number[] };
+type Flow<P> = { rows: { x: number; from: number; dy: number; par: boolean; out: (P & { x: number })[]; undecided?: boolean }[]; freed: number[] };
 declare global {
   interface Window {
     satexPdfEdit: {
@@ -1244,6 +1244,8 @@ declare global {
   const PASSES: Passes = { pretolerance: 100, tolerance: 200, emergency: 0 };
   /** TeX's badness of a line whose glue takes ratio `r`: a whole number (tex.web §108), so lines hardly shrunk tie. */
   const badness = (r: number) => { const t = Math.trunc(297 * Math.abs(r)); return t > 1290 ? 10000 : Math.floor((t ** 3 + 0x20000) / 0x40000); };
+  /** Whether TeX may break before piece `j` (`cuts`: at hyphenation points too; `text`: the last piece that takes room). */
+  const breakable = (pieces: Piece[], j: number, cuts: boolean, text: number) => { const q = pieces[j]!, p = pieces[j - 1]!; return q.gap > 0 && !q.mg && !q.tie && j <= text || !!p.hy && (cuts || !p.hw) || p.pen != null; };
   /** TeX's total-fit line breaking over one paragraph (Knuth and Plass, tex.web §§ 829-890). Returns the piece starting
       each later line and each line's glue ratio, or null when nothing fits `tolerance`. `over` allows overfull lines as
       TeX's last pass does (§854), `cuts` allows hyphenation breaks. */
@@ -1253,7 +1255,7 @@ declare global {
     // TeX drops the space at a paragraph's end (§ 816).
     const text = lastSet(pieces);
     pieces.forEach((q, j) => { if (j > text) { W.push(W[j]!); S.push(S[j]!); H.push(H[j]!); return; } W.push(W[j]! + q.n + (j ? q.gap : 0)); S.push(S[j]! + (j ? st(q) : 0)); H.push(H[j]! + (j ? sh(q) : 0)); });
-    const can = (j: number) => { const q = pieces[j]!, p = pieces[j - 1]!; return q.gap > 0 && !q.mg && !q.tie && j <= text || !!p.hy && (cuts || !p.hw) || p.pen != null; };
+    const can = (j: number) => breakable(pieces, j, cuts, text);
     const ends = [[skips.left, skips.right], [skips.left, skips.right, skips.fill]].map((gs) => ({
       w: gs.reduce((m, g) => m + g[0], 0), st: gs.reduce((m, g) => m + (g[2] ? 0 : g[1]), emergency), sh: gs.reduce((m, g) => m + (g[4] ? 0 : g[3]), 0), fil: gs.some((g) => g[2] > 0 && g[1] > 0) }));
     type Node = { d: number; from: number; was: number; r: number } | null;
@@ -1326,6 +1328,25 @@ declare global {
   }
   /** The least a line's glue is set: all of its shrink (tex.web §664), and a tenth for words measured a little wide. */
   const TIGHTEST = -1.1;
+  /** How far (bp) the echo's measure of a line may be off TeX's: 0.5 seen on a word (a page's font subset has no kerns:
+   * `Quokka`), 0.17 on a formula. */
+  const MEASURE_ERR = 0.5;
+  /** Whether a line from piece `a`, `L` wide, may end within MEASURE_ERR of what TeX accepts (all of its shrink, or its
+   * stretch at \pretolerance or \tolerance): the echo cannot tell there where TeX breaks. */
+  function undecided(all: Piece[], a: number, L: number, p: Passes, skips: Skips): boolean {
+    const most = [p.pretolerance, p.tolerance].filter((t) => t >= 0).map((t) => Math.cbrt(t / 100)), text = lastSet(all);
+    const fil = [skips.left, skips.right].some((g) => g[2] > 0 && g[1] > 0);
+    let w = skips.left[0] + skips.right[0], str = skips.left[1] + skips.right[1], shr = skips.left[3] + skips.right[3];
+    for (let j = a; j < all.length; j++) {
+      const q = all[j]!, b = j + 1, last = b === all.length;
+      if (j <= text) { w += q.n + (j > a ? q.gap : 0); if (j > a) { str += q.st ?? q.gap / 2; shr += q.sh ?? q.gap / 3; } }
+      if (!last && !breakable(all, b, true, text)) continue;
+      const free = L - w - (!last && q.hy ? q.hw ?? 0 : 0);
+      if (Math.abs(free + shr) <= MEASURE_ERR || !last && !fil && most.some((r) => Math.abs(free - r * str) <= MEASURE_ERR)) return true;
+      if (free + shr < -L / 4) break;
+    }
+    return false;
+  }
   function reflow<P extends Piece>(pieces: P[], x0: number, line: Line<P>): Flow<P> {
     const all = line.fit && !pieces.some((q) => q.par || q.brk || q.disp != null) ? [...pieces, ...line.rows.flatMap((r) => r.pieces)] : null;
     const sk = line.skips ?? PLAIN, fil = sk.left[1] > 0, at0 = fil ? line.left + (line.first ?? 0) : x0 - sk.left[0];
@@ -1348,7 +1369,7 @@ declare global {
         }
         const end = all[b - 1];
         if (b < all.length && end?.hy && end.hw !== 0) out.push({ gap: 0, n: end.hw ?? 0, t: '-', x } as unknown as P & { x: number });
-        return { x: start, from: li ? (slot ? li - 1 : -1) : -2, dy: li && !slot ? line.skip : 0, par: false, out };
+        return { x: start, from: li ? (slot ? li - 1 : -1) : -2, dy: li && !slot ? line.skip : 0, par: false, out, ...(undecided(all, a, line.right - l, line.passes ?? PASSES, sk) && { undecided: true }) };
       });
       return { rows, freed: line.rows.map((_, i) => i).filter((i) => i >= starts.length - 1) };
     }
