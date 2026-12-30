@@ -337,7 +337,7 @@ impl Machine<'_> {
         }
         let chars = self.kp_chars(p.items?);
         let b = line_break(items.clone(), start, fit0, last, &params, &mut Set(self, p.language))?;
-        if self.out.plugins.engine.has_luatex() && !self.breaks_plainly() {
+        if !self.margins_at_most(1) {
             self.breaks_in_margins(&items, start, fit0, last, &params, p.language, &b)?;
         }
         if b.second {
@@ -359,6 +359,8 @@ impl Machine<'_> {
     /// "Micro-typographic extensions"). Each only makes a line as good as wider lines are. Where the glue ends every line
     /// with infinite stretch, a line that fits costs the same in any width and one too long costs less in a wider one.
     /// So breaks that are best in the widest lines, and fit without shrinking in the narrowest, are best in all between.
+    /// One line costs less than two where no penalty rewards a break and it need shrink only a little. One without a place to
+    /// break before its last box has one line in any width.
     #[allow(clippy::too_many_arguments)]
     fn breaks_in_margins(
         &mut self,
@@ -371,7 +373,21 @@ impl Machine<'_> {
         b: &Breaking,
     ) -> Option<()> {
         let endless = |g: &Glue| g.stretch.order > 0 && g.stretch.amount > 0;
-        if b.second || !(endless(&params.left) || endless(&params.right)) {
+        let rewarded = |k: &Kp| matches!(*k, Kp::Penalty(p) if p < 0);
+        let one = last && b.lines.len() == 1 && !items.iter().any(rewarded);
+        // Only the second pass has tried every hyphen.
+        if one && b.second && params.fill.width == 0 && params.fill.shrink.amount == 0 {
+            let boxed = |k: &Kp| matches!(k, Kp::Box { .. });
+            let held = |k: &Kp| boxed(k) || matches!(k, Kp::Whatsit | Kp::Mark(..) | Kp::Kern { explicit: false, .. });
+            let body = &b.items[start..];
+            let end = body.iter().rposition(boxed).map_or(0, |i| i + 1);
+            let empty = |k: &Kp| !matches!(k, Kp::Disc(Some(pre), ..) if pre.0 != 0);
+            if body[..end].iter().all(held) && body[end..].iter().all(empty) {
+                return Some(());
+            }
+        }
+        let one = one && !b.second && endless(&params.fill);
+        if b.second || !(one || endless(&params.left) || endless(&params.right)) {
             return None;
         }
         let chars: std::collections::BTreeSet<(u32, u32)> =
@@ -391,6 +407,22 @@ impl Machine<'_> {
                 true => 0,
                 false => self.fixed_engine_int("fontexpand")?.clamp(0, 900),
             };
+        if one {
+            let shrinks = |g: Glue| if g.shrink.order == 0 { g.shrink.amount.max(0) } else { 0 };
+            let body = &items[start..items.len() - usize::from(matches!(items.last(), Some(Kp::Glue { .. })))];
+            let inner = body.iter().map(|k| if let Kp::Glue { sh, sho: 0, .. } = *k { sh.max(0) } else { 0 });
+            let give = inner.sum::<Scaled>() + shrinks(params.left) + shrinks(params.right) + shrinks(params.fill);
+            // pdftex.web, `try_break`: where the font shrinks enough, up to half a step of it is left to the glue.
+            let step = if shrink == 0 { 0 } else { self.fixed_engine_int("fontexpandstep")? };
+            let left = (width + most[0] + most[1]) * shrink / 1000 * step / 1000 + 1;
+            let short = (b.lines[0].natural - width - least[0] - least[1]).max(if shrink == 0 { 0 } else { left });
+            let bad = if short <= 0 { Some(0) } else { (short <= give).then(|| badness(short, give)) };
+            let penalty = params.dem[0];
+            if bad.is_some_and(|b| b <= params.pretolerance && penalty > 0 && (penalty + b).pow(2) < 2 * penalty.pow(2))
+            {
+                return Some(());
+            }
+        }
         let widest = (width + most[0] + most[1]) * 1000 / (1000 - shrink) + 1;
         let narrowest = width + least[0] + least[1];
         let mut with = |width| {

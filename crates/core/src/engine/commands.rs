@@ -3117,12 +3117,15 @@ impl Machine<'_> {
             }
             Syntax::FontExpand => {
                 self.scan_font_ident();
-                let [_, shrink, _] = [(); 3].map(|()| self.scan_int());
+                let [_, shrink, step] = [(); 3].map(|()| self.scan_int());
                 self.scan_keyword("autoexpand");
                 let most = shrink
                     .zip(self.fixed_engine_int("fontexpand"))
                     .map_or(Value::Unknown, |(s, m)| Value::Int(s.max(m)));
                 self.set_engine("fontexpand", most, true);
+                let part = shrink.zip(step).map(|(s, n)| n.clamp(1, 1000) * 1000 / s.max(1) + 1);
+                let most = part.zip(self.fixed_engine_int("fontexpandstep"));
+                self.set_engine("fontexpandstep", most.map_or(Value::Unknown, |(p, m)| Value::Int(p.max(m))), true);
             }
             Syntax::ReadLine => self.read_line_verbatim(by, span),
             Syntax::PdfAnnot => {

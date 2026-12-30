@@ -591,9 +591,15 @@ impl Machine<'_> {
     }
 
     pub(crate) fn breaks_plainly(&mut self) -> bool {
+        self.margins_at_most(0)
+    }
+
+    /// Whether protrusion and font expansion are at `most`: at 1 they change lines, but no break (pdfTeX manual,
+    /// `\pdfprotrudechars`, `\pdfadjustspacing`).
+    pub(crate) fn margins_at_most(&mut self, most: i64) -> bool {
         ["pdfprotrudechars", "pdfadjustspacing", "protrudechars", "adjustspacing", "XeTeXprotrudechars"]
             .iter()
-            .all(|p| self.int_parameter(p).is_some_and(|v| v <= 0))
+            .all(|p| self.int_parameter(p).is_some_and(|v| v <= most))
     }
 
     pub(crate) fn note_content(&mut self, item: &Item) {

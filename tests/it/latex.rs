@@ -3443,6 +3443,33 @@ fn a_character_of_an_opentype_math_font_has_its_size() {
     }
 }
 
+/// With microtype, margins and font expansion change where pdfTeX breaks lines, so a height is stated only where they
+/// cannot. Sizes as pdflatex prints them.
+#[test]
+fn a_height_is_open_where_microtype_may_move_the_breaks() {
+    let long = "Otto Anna, Karl. Egon, Willi - und ein paar andere, die auch noch kommen";
+    let source = format!(
+        r"\documentclass{{article}}
+\usepackage{{microtype}}
+\newcommand\Size[2]{{\setbox0\hbox{{#2}}\xdef#1{{\the\ht0/\the\dp0}}}}
+\begin{{document}}
+\Size\Long{{\parbox{{83pt}}{{{long}}}}}
+\Size\Short{{\parbox{{200pt}}{{One short line, that fits.}}}}
+\Size\Ragged{{\parbox{{200pt}}{{\raggedright One short line,\\ and another.}}}}
+\Size\Tight{{\parbox{{105pt}}{{One short line, that fits.}}}}
+\pdfprotrudechars=1 \pdfadjustspacing=1
+\Size\After{{\parbox{{83pt}}{{{long}}}}}
+\end{{document}}"
+    );
+    let analysis = analyze(&source);
+    let found = body(&analysis, "Long");
+    assert!(found == "23.97223pt/18.97221pt" || found.contains('⟨') || found.contains("unknown"), "{found}");
+    assert_eq!(body(&analysis, "Short"), "6.94444pt/1.94444pt");
+    assert_eq!(body(&analysis, "Ragged"), "11.97223pt/6.97221pt");
+    assert_eq!(body(&analysis, "Tight"), "6.94444pt/1.94444pt");
+    assert_eq!(body(&analysis, "After"), "29.97223pt/24.97221pt");
+}
+
 /// tex.web §§ 970-977. Sizes are the installed pdflatex's, and TeX Live 2019's microtype protrudes `A` and `--` less.
 #[test]
 fn left_protrusion_of_a_line_is_known() {
