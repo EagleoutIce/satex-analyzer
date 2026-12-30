@@ -233,7 +233,16 @@ fn a_bundle_offers_packages_from_its_shipped_names() {
         &satex::queries::query::Filter::Always,
     )
     .iter()
-    .map(|r| (r["name"].as_str().unwrap_or_default().to_string(), r["file"].as_str().unwrap_or_default().to_string()))
+    .flat_map(|r| {
+        let text = |k: &str| r.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        // the index's marks, as `exports_run` in doc/site/build.py writes them
+        let marked = |role: &str| match role {
+            "fallback" => format!("+{}", text("name")),
+            "also" => format!("={}", text("name")),
+            _ => text("name"),
+        };
+        text("role").split(", ").map(|role| (marked(role), text("file"))).collect::<Vec<_>>()
+    })
     .collect();
     assert!(names.iter().any(|(n, f)| n == "toprule" && f == "booktabs.sty"), "{} names", names.len());
     assert!(names.iter().all(|(n, _)| !n.contains(['@', '_'])));
