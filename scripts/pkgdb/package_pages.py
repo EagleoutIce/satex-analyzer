@@ -62,7 +62,13 @@ def counted(finding):
 
 def unsettled(record):
     """Whether a run's error may come of what satex could not follow."""
-    return bool(record["errors"]) and record["said"][record["engine"]]["answer"] == Answer.OPEN
+    if not record["errors"]:
+        return False
+    said = record["said"]
+    # one that refuses, or stops under TeX too, where another engine could not be followed may be made for that one
+    stopped = demand(record["errors"]) or record.get("tex") == "error"
+    other = stopped and not loading(record) and any(s["answer"] == Answer.OPEN for s in said.values())
+    return bool(other) or said[record["engine"]]["answer"] == Answer.OPEN
 
 
 RAISING = (
@@ -411,7 +417,7 @@ def releases_of(runs, file):
             count = sum(public(n) and not runs.sets_anew(r, n) for n in r["defs"])
             out["years"][year] = [not error, count]
         if out["works"].get(year) != "ok":
-            out["why"][year] = [on_one_line(error, 100).strip(), takes(r)]
+            out["why"][year] = [on_one_line(error, 100).strip(), takes(r), *([r["tex"]] if r.get("tex") else [])]
     return {k: {y: v for y, v in of.items() if v} for k, of in out.items()} | {
         "ran": [y for y, _ in runs.by_year(file)]
     }
@@ -459,6 +465,7 @@ def package_page(package, records, years, kernels, revisions={}):
         "tagging": first["tagging"].get(name),
         "engines": engines_of(first),
         "shell": first["shell"] or None,
+        "built": first.get("built"),
         "tls": changes(runs, kernels),
         "issues": [],
         "untried": sum(

@@ -210,7 +210,7 @@ interface Own extends Pick<Sat, 'ident' | 'loads' | 'works' | 'ran' | 'tls'> {
   users: string[];
 }
 interface Sat {
-  tl?: number; main?: string; ident?: string; run?: { steps?: number; ms?: number; rel?: number; complete?: boolean; stopped?: string; lintMs?: number }; files?: string[]; cmds?: Cmd[]; changed?: Cmd[] | 'unchecked'; only?: string; runsin?: string[] | null; shell?: boolean | null; works?: Record<string, string>; ran?: (number | string)[];
+  tl?: number; main?: string; ident?: string; run?: { steps?: number; ms?: number; rel?: number; complete?: boolean; stopped?: string; lintMs?: number }; files?: string[]; cmds?: Cmd[]; changed?: Cmd[] | 'unchecked'; only?: string; runsin?: string[] | null; shell?: boolean | null; built?: boolean | null; works?: Record<string, string>; ran?: (number | string)[];
   modeled?: string[];
   own?: Record<string, Own>;
   keys?: Key[];
@@ -1487,20 +1487,27 @@ function overview(d: Data): View {
   }
   const failed = (loads?.names ?? []).filter(([, of]) => Object.values(of).some((v) => Array.isArray(v)));
   if (loads && failed.length >= 3) {
-    const why = (of: Record<string, string | [string, string, string?]>) => { const l = Object.keys(of).sort().reverse().map((y) => of[y]).filter((v) => Array.isArray(v)); return l.find((v) => v[2])?.[2] || l.find((v) => v[1])?.[1]?.replace(/^(?:(?:Package|Class) \S+|LaTeX) Error: /, '').replace(/\.? See the .*$/, '') || ''; };
+    // the last word is what the release's own engine does with the same document: `error` as SaTeX says, `ok` it loads there
+    type Stopped = [string, string, string?, string?];
+    const stopped = (of: Record<string, string | Stopped>) => Object.keys(of).sort().reverse().map((y) => of[y]).filter((v): v is Stopped => Array.isArray(v));
+    const why = (of: Record<string, string | Stopped>) => { const l = stopped(of), said = l.find((v) => v[1]), text = l.find((v) => v[2])?.[2] || said?.[1].replace(/^(?:(?:Package|Class) \S+|LaTeX) Error: /, '').replace(/\.? See the .*$/, '') || ''; return said?.[3] === 'error' && !l.find((v) => v[2]) ? `refuses: ${text}` : text; };
+    // what SaTeX alone says comes first, what TeX says too last
+    const rank = ([, of]: typeof failed[number]) => { const l = stopped(of); return l.some((v) => v[3] === 'ok') ? 0 : l.some((v) => !v[3]) ? 1 : 2; };
+    failed.sort((a, b) => rank(a) - rank(b));
     figs.push(
-      `<section class="tl-fig tl-out"><figcaption><h3>Packages with an error in SaTeX</h3></figcaption>
+      `<section class="tl-fig tl-out"><figcaption><h3>Packages that stop with an error</h3></figcaption>
 <table><thead><tr><th scope="col"><span class="tl-heard">package</span></th>${
         loads.years.map((y) => `<th scope="col">${y}</th>`).join('')
       }</tr></thead><tbody>${
         failed.slice(0, LINES).map(([name, of]) =>
           `<tr><th scope="row">${to('p', name, esc(name))}${why(of) ? ` <small>${esc(why(of))}</small>` : ''}</th>${
             loads.years.map((y) => {
-              const [k, t] = of[y] === undefined
+              const v = of[y];
+              const [k, t] = v === undefined
                 ? ['ok', 'loads']
-                : Array.isArray(of[y])
-                ? ['error', 'error']
-                : ['', 'cannot be decided'];
+                : !Array.isArray(v)
+                ? ['', 'cannot be decided']
+                : ['error', { ok: 'error in SaTeX: TeX loads it', error: 'stops with an error, under TeX too' }[v[3] ?? ''] ?? 'stops with an error'];
               return `<td title="${t}"><svg viewBox="0 0 20 20" aria-hidden="true">${
                 sign(10, 10, k)
               }</svg><span class="tl-heard">${t}</span></td>`;
@@ -2073,6 +2080,7 @@ function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null
   fact('Download', size ? esc(bytes(size)) : '');
   fact('See also', (x.also ?? '').split(/[\s,]+/).filter(Boolean).map((n) => d.byName.has(n) ? to('p', n, esc(n)) : esc(n)).join(', '));
   if (s?.shell) fact('Needs', '<code>-shell-escape</code>');
+  if (s?.built) fact('Used', 'read while a format is built');
   const support = s?.tagging && !/^un/.test(s.tagging) ? s.tagging : p.topics.map((t) => d.topics[t]).find((n) => /^tagged-pdf/.test(n));
   if (support) fact('Tagged PDF', `<a href="${esc(search_('', [support === s?.tagging ? ['tagging', support] : ['topic', support]]))}">${taggedWords(support)}</a>`);
 

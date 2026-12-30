@@ -76,6 +76,7 @@ class Runner:
         self.engines = {}  # path: the engine it loads in
         self.formats = {}  # path: the format it is for, where that is not LaTeX
         self.via = {}  # release and path: the preamble a file is loaded by, where it is not loaded as its name says
+        self.users, self.definers = {}, {}  # of the last pack: by file name, by command
         self.setup = {}  # path: settings its runs have
         self.spent = collections.Counter()  # thread: seconds of computing
         self.cache = cache or out / "cache"

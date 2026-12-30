@@ -3,7 +3,7 @@
 import json
 from pathlib import Path
 
-from .loaders import demand, document, met, preamble_of
+from .loaders import demand, document, format_file, met, preamble_of, preceded, tex_says
 from .machine import Cut
 from .running import RAISED, left, meaning
 from .schema import KERNEL, PROGRAMS, Answer, public
@@ -218,6 +218,7 @@ def cost(got, err, cpu):
 
 
 CHECKED = 2  # what [`confirm`] does, counted up when it does more
+ASKED = 1  # what a load that fails is asked again, counted up when it is asked more: such a record is made anew
 
 
 def made_last(got):
@@ -304,7 +305,8 @@ def elsewhere(ask, engines, here, every=True):
     said = {"pdftex": here}
     for engine in engines:
         works = any(of["answer"] == Answer.LOADS for of in said.values())
-        if works and not every or not works and engine in JAPANESE:
+        # one that refuses may well be made for another format
+        if works and not every or not works and engine in JAPANESE and not demand([[here.get("error", "")]]):
             break
         got, why, _ = ask(engine)
         said[engine] = answer(got, why)
@@ -375,14 +377,17 @@ def load_run(runner, tree, package, path, own, limit):
         queries += [{"type": q} for q in ("catcodes", "keys", "tagging")]
     got, engine, settings, said = tried(runner, tree, full, form, queries, limit)
     via = runner.via.get((tree.year, path)) or (extended := extension(path)) and extended[0]
-    asked = None
-    # a file that refuses on purpose is loaded once more with what it asks for, where satex names that
-    if not isinstance(got, str) and (wish := demand(raised(got))) and not via and path.endswith((".sty", ".cls")):
-        if text := met(runner, tree, path, wish, limit):
+    asked, used = None, None
+    # one that does not load is loaded once more, with what it asks for where satex names that, or after what its
+    # message names
+    if not isinstance(got, str) and (errors := raised(got)) and not via:
+        wish = demand(errors)
+        text = met(runner, tree, path, wish, limit) if wish and path.endswith((".sty", ".cls")) else None
+        if text := text or preceded(runner, path, errors[0][0]):
             full = runner.written(tree, path.replace("/", "~") + "~met", form, text)
             again = tried(runner, tree, full, form, queries, limit)
             if not isinstance(again[0], str) and not raised(again[0]):
-                (got, engine, settings, said), via, asked = again, preamble_of(text), wish
+                (got, engine, settings, said), via, asked, used = again, preamble_of(text), wish or errors[0][0], text
     names, kernel = runner.kernel(tree, engine, form)
     if isinstance(got, str):
         return {"kernel": kernel, "failed": got[:300]}
@@ -395,6 +400,14 @@ def load_run(runner, tree, package, path, own, limit):
     record |= {"via": via} if via else {}
     record |= {"demanded": asked} if asked else {}
     record |= {"errors": []} if loads_so else {}
+    record["asked"] = ASKED
+    if record["errors"] and path.endswith(".tex") and format_file(runner, tree, path, settings, limit):
+        record |= {"errors": [], "built": True}
+        said[engine] = {"answer": Answer.LOADS}
+    if record["errors"]:
+        text = used or opening(path)[1] or document(path)  # what satex reads: None is a style or class by itself
+        if verdict := tex_says(runner, tree, text, engine, form, BRIEF):
+            record["tex"] = verdict
     set_up(runner, tree, path, record)
     if package != KERNEL:
         confirm(runner, tree, path, own, record, made_last(got))

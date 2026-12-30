@@ -4,13 +4,18 @@ asked of satex: no name of a package or a command is written here."""
 import collections
 import hashlib
 import re
+import shutil
+import subprocess
+import tempfile
 from pathlib import Path
 
 from .running import RAISED
+from .schema import LATEX_OF
 from .tree import STYLE, latex_reads
 
 PROBE_NAME = re.compile(r"zzq([a-j]+)qzz")
 UNDEFINED = re.compile(r"Undefined control sequence (\\[A-Za-z]+)")
+TEX_ERROR = re.compile(r"^(! |[^:\n]+:\d+: )", re.M)
 # what LaTeX itself writes where a file refuses on purpose: `\PackageError`, `\ClassError`, `\NeedsTeXFormat`
 REFUSAL = re.compile(r"(Fatal )?(Package|Class) \S+ Error:|LaTeX Error: This file needs ")
 METADATA = "\\DocumentMetadata"
@@ -146,6 +151,76 @@ def met(runner, tree, path, message, limit):
              and r.get("package") == stem}  # fmt: skip
     named = [w for w in re.findall(r"[\w-]+", message) if w in names]
     return document(path, options=named[0]) if named else None
+
+
+def read_by(path, before=""):
+    """A document that reads `path` as its ending says, after the preamble lines `before`."""
+    name, stem = Path(path).name, Path(path).stem
+    if path.endswith(".cls"):
+        head = f"{before.replace('usepackage', 'RequirePackage')}\\documentclass{{{stem}}}"
+    else:
+        read = f"\\usepackage{{{stem}}}" if path.endswith(".sty") else f"\\makeatletter\n\\input{{{name}}}\n\\makeatother"
+        head = f"\\documentclass{{article}}\n{before}{read}"
+    return f"{head}\n\\begin{{document}}\nx\n\\end{{document}}\n"
+
+
+def preceded(runner, path, message):
+    """A document that loads first what a load's `message` asks for, None where it names nothing: a package that the
+    last pack shows to define the undefined command, or one that a refusal names, the most used of them."""
+    named = [f for c in UNDEFINED.findall(message) for f in runner.definers.get(c, ())]
+    if refusal := REFUSAL.match(message):
+        named += [f"{word}.sty" for word in re.findall(r"[\w-]+", message[refusal.end() :])]
+    named = [f for f in named if f in runner.users and Path(f).stem.lower() != Path(path).stem.lower()]
+    if not named:
+        return None
+    first = max(named, key=lambda f: (runner.users[f], f))
+    return read_by(path, f"\\usepackage{{{Path(first).stem}}}\n")
+
+
+def format_file(runner, tree, path, settings, limit):
+    """Whether only INITEX reads a file of TeX: with braces and `#` set and no format it loads, with plain TeX's format
+    it does not."""
+    codes = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode`\\^=7\n"
+    at = runner.written(tree, path.replace("/", "~") + "~ini", "plain", f"{codes}\\input{{{Path(path).name}}}\n\\end\n")
+
+    def loads(more):
+        got = runner.ask(tree, at, [{"type": "occurrences"}], limit=limit, more=settings | more)[0]
+        return None if got is None else not any(r["kind"] == "message" and r.get("detail") in RAISED for r in got["occurrences"])
+
+    return loads({"kernel": "none"}) is True and loads({"kernel": "plain"}) is False
+
+
+def confined(args, *writes):
+    """`args` run without a network and with the disk read-only but for `writes`, None where this machine cannot."""
+    box = shutil.which("bwrap")
+    if not box:
+        return None
+    binds = [part for at in writes for part in ("--bind", str(at), str(at))]
+    return [box, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", *binds, "--unshare-all", "--die-with-parent", *args]
+
+
+def tex_says(runner, tree, text, engine, form, limit):
+    """`ok` or `error` as the release's own engine reads the document `text`, None where it has none or does not end.
+    It runs the package's code, so only where it can be [`confined`]."""
+    name = LATEX_OF.get(engine) if form == "latex2e" else engine
+    program = name and shutil.which(name, path=str(tree.bin))
+    if not program:
+        return None
+    fonts = Path(runner.cache).resolve() / "texmf-var"
+    fonts.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=runner.cache) as folder:
+        (Path(folder) / "v.tex").write_text(text, encoding="utf-8")
+        folder = str(Path(folder).resolve())
+        args = confined([program, "-no-shell-escape", "-interaction=nonstopmode", "v.tex"], folder, fonts)
+        if not args:
+            return None
+        env = runner.env(tree) | {"HOME": folder, "TEXMFVAR": str(fonts)}
+        try:
+            subprocess.run(args, cwd=folder, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=limit)
+            log = (Path(folder) / "v.log").read_text(encoding="utf-8", errors="replace")
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+    return "error" if TEX_ERROR.search(log) else "ok"
 
 
 def headed(preamble):

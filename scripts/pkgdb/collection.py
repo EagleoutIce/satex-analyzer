@@ -1,6 +1,7 @@
 """The order of the runs, their shards, and what is made again."""
 
 import argparse
+import collections
 import dataclasses
 import datetime
 import enum
@@ -20,6 +21,7 @@ from .jobs import keep_left, letter_of, letters
 from .machine import Cut, keep, processor, read_kept
 from .news import asked
 from .one_run import (
+    ASKED,
     CHECKED,
     confirm,
     definition,
@@ -92,6 +94,16 @@ def tasks(years, lists, users, newest, before={}, first=(), shown=()):
     return [task for of in (found, deeper) for _, task in sorted(of, key=lambda x: x[0])]
 
 
+def definers_of(pages):
+    """`{command: the styles that define it}`."""
+    found = collections.defaultdict(set)
+    for page in pages.values():
+        for c in page.get("cmds", ()):
+            if (main := page.get("main", "")).endswith(".sty"):
+                found[c["n"]].add(main)
+    return dict(found)
+
+
 def needed_by(pages, packages):
     """`{package: how many others need it}`, as TeX Live says or a file of theirs loads it."""
     needed = {name: set(of) for name, of in users_of(pages, packages).items()}
@@ -125,6 +137,11 @@ def made_by(record):
     """`{part of a record: the satex that made it}`."""
     model = record.get("model")
     return {Part.ALL: record["satex"]} | ({Part.MODELS: model.get("satex", record["satex"])} if model else {})
+
+
+def asked_less(record):
+    """Whether a load failed that was asked less than [`ASKED`] asks."""
+    return bool(record.get("errors")) and record.get("asked") != ASKED
 
 
 def cut_off(record):
@@ -176,7 +193,7 @@ class Collection:
         refused = Path(task.path).suffix in STYLE and loaders.demand(old.get("errors"))
         # or whose missing file was not yet read as the error it is
         gone = not old.get("errors") and any(load[4] == "not-found" and load[6] for load in old.get("loads", ()))
-        if not old.get("met") and (refused or gone):
+        if not old.get("met") and (refused or gone) or asked_less(old):
             return True
         unconfirmed = task.package != KERNEL and old.get("checked") != CHECKED
         if unconfirmed or task.modeled and models.due(task.path, old, old.get("limit", 0) < limit):
@@ -215,7 +232,7 @@ class Collection:
             if task.stage == "shell":
                 return programs.launched(runner, tree, task.path, loaded["engine"], limit)
             return lint_run(runner, tree, task.path, task.own, limit)
-        if usable and not cut_off(old):
+        if usable and not cut_off(old) and not asked_less(old):
             record = old
         else:
             record = load_run(runner, tree, task.package, task.path, task.own, limit)
@@ -406,6 +423,8 @@ def collect(args):
         before = {y: read(runner.satex, kept[y - 1]) for y in trees if y - 1 in kept}
         users = needed_by(last["pages"], lists[max(trees)])
         users |= {file: len(of) for file, of in loads_of(last["pages"]).items()}
+        runner.users = {file: users.get(file, 0) for page in last["pages"].values() for file in page.get("own", ())}
+        runner.definers = definers_of(last["pages"])
         todo = tasks(trees, lists, users, newest, before, args.first, last["pages"])
         collection = Collection(out, runner, trees, args.timeout, args.redo)
         if last["pages"]:

@@ -452,6 +452,21 @@ test('texlive: what changed per package, the breaking first, over all releases',
   assert.equal(T.chipText(data, chips[1]), `commands changed in ${y}, of the 60 compared`);
 });
 
+test('texlive: a package that stops with an error says whether TeX does too', () => {
+  const { d } = real(), bad = (...tex) => ['bad', 'Package x Error: no', '', ...tex];
+  const names = [['tex', { 2025: bad('error') }], ['old', { 2025: ['bad', 'Package x Error: no', ''] }], ['ours', { 2025: bad('ok') }], ['lua', { 2025: ['bad', 'Package x Error: no', 'LuaTeX only'] }]];
+  const loads = { names, years: [2025], bad: [4], ok: [0], packages: 50 };
+  const html = T.overview({ ...d, stats: { ...d.stats, sat: { common: { loads } } } }).html;
+  const table = html.slice(html.indexOf('Packages that stop with an error'));
+  const row = (name) => table.split('<tr>').find((r) => r.includes(`>${name}</a>`));
+  assert.ok(!html.includes('with an error in SaTeX'), 'the heading blames nobody');
+  assert.ok(row('ours').includes('error in SaTeX: TeX loads it'));
+  assert.ok(row('tex').includes('stops with an error, under TeX too') && row('tex').includes('refuses: no'));
+  assert.ok(row('old').includes('title="stops with an error"') && !row('old').includes('refuses'), 'data of an older run');
+  assert.ok(row('lua').includes('LuaTeX only'));
+  assert.ok(table.indexOf('>ours</a>') < table.indexOf('>old</a>') && table.indexOf('>old</a>') < table.indexOf('>tex</a>'));
+});
+
 test('texlive: what a run found is shown, and what it did not find is not', () => {
   const { d } = real(), html = (s) => T.pkg(d, d.byName.get('hyperref'), { v: [], r: [] }, { cmds: [], works: { [d.years.at(-1)]: 'ok' }, ...s }).html;
   assert.match(html({ shell: true }), /<code>-shell-escape<\/code>/);
@@ -800,7 +815,7 @@ test('texlive: a topic that repeats a fact is left out', () => {
 test('texlive: only settled failures are named, by their cause', () => {
   const { d } = real(), html = (names) => T.overview({ ...d, stats: { ...d.stats, sat: { common: { loads: { packages: 60, years: [2025, 2026], ok: [59, 58], bad: [0, 3], names } } } } }).html;
   const bad = ['bad', 'Package a Error: x < y. See the a package documentat', ''], v = html([['hyperref', { 2025: 'open', 2026: bad }], ['tools', { 2026: ['bad', 'raw', 'LuaTeX only'] }], ['booktabs', { 2026: bad }], ['pgf', { 2026: 'open' }]]);
-  assert.match(v, /<a href="#p=hyperref">hyperref<\/a> <small>x &lt; y<\/small><\/th><td title="cannot be decided">.*?<td title="error">/);
+  assert.match(v, /<a href="#p=hyperref">hyperref<\/a> <small>x &lt; y<\/small><\/th><td title="cannot be decided">.*?<td title="stops with an error">/);
   assert.match(v, /tools<\/a> <small>LuaTeX only<\/small>/);
   assert.doesNotMatch(v, />raw<|<th scope="row"><a href="#p=pgf">/);
   for (const names of [undefined, [], [['pgf', { 2026: 'open' }], ['tools', { 2026: bad }]]]) assert.doesNotMatch(html(names), /do not load/, 'fewer than three rows are no panel');

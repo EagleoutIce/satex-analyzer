@@ -21,7 +21,8 @@ on:
         type: boolean
         default: false
 
-# The code of all these packages is read by satex, which runs no program of theirs.
+# The code of all these packages is read by satex, which runs no program of theirs. Real TeX reads it only in a sandbox
+# without a network (`confined` in scripts/pkgdb/loaders.py), and not at all where there is none.
 # No job that runs it has a secret or may write anything.
 permissions:
   contents: read

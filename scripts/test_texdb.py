@@ -2205,7 +2205,9 @@ class Verdicts(unittest.TestCase):
             gone = kept | {"loads": [["package", "b", "a", "", "not-found", 0, 1]]}
             for of in refused, gone:
                 self.assertTrue(c.missing(task, of, 9))
-                self.assertFalse(c.missing(task, of | {"met": True}, 9))
+                self.assertFalse(c.missing(task, of | {"met": True, "asked": one_run.ASKED}, 9))
+            # one that failed before the runs asked what they ask now
+            self.assertTrue(c.missing(task, refused | {"met": True}, 9))
             c.hosted = {"a.sty": "\\usepackage{h}"}
             self.assertTrue(c.missing(task, kept, 9))
             self.assertFalse(c.missing(task, kept | {"via": "\\usepackage{h}"}, 9))
@@ -2286,6 +2288,76 @@ class Verdicts(unittest.TestCase):
                     verdicts.main([str(at)])
         self.assertIn("1 of 2 verdicts agree", out.getvalue())
         self.assertIn("::warning::only 50%", err.getvalue())
+
+
+class Stopped(unittest.TestCase):
+    """What a load that ends in an error is said to be."""
+
+    def said(self, errors, engine="pdftex", **engines):
+        return {"errors": [[errors, "a.sty", 1]] if errors else [], "engine": engine,
+                "said": {k: {"answer": v} for k, v in engines.items()}}  # fmt: skip
+
+    def test_one_that_refuses_beside_an_engine_that_could_not_be_followed_is_not_settled(self):
+        refused = "Package a Error: LuaTeX is required"
+        unsettled, open_, error = package_pages.unsettled, schema.Answer.OPEN, schema.Answer.ERROR
+        self.assertTrue(unsettled(self.said(refused, pdftex=error, luatex=open_)))
+        self.assertFalse(unsettled(self.said(refused, pdftex=error, luatex=error)))
+        self.assertFalse(unsettled(self.said(refused, pdftex=error, xetex=schema.Answer.LOADS, luatex=open_)))
+        self.assertFalse(unsettled(self.said("Undefined control sequence \\x", pdftex=error, luatex=open_)))
+        undefined = self.said("Undefined control sequence \\x", pdftex=error, luatex=open_)
+        self.assertTrue(unsettled(undefined | {"tex": "error"}))
+        self.assertFalse(unsettled(undefined | {"tex": "ok"}))
+        self.assertFalse(unsettled(self.said("", pdftex=schema.Answer.LOADS, luatex=open_)))
+
+    def test_one_that_refuses_is_asked_in_the_engines_of_japanese_too(self):
+        engines = one_run.engines_of
+        ask = lambda engine: ({"occurrences": [], "diagnostics": []}, "", 0)
+        refused = {"answer": schema.Answer.ERROR, "error": "LaTeX Error: This file needs format `pLaTeX2e'"}
+        broken = {"answer": schema.Answer.ERROR, "error": "Undefined control sequence \\x"}
+        failing = lambda engine: (None, "no", 0)
+        self.assertIn("eptex", one_run.elsewhere(failing, ["xetex", "eptex"], refused))
+        self.assertNotIn("eptex", one_run.elsewhere(failing, ["xetex", "eptex"], broken))
+
+    def test_what_a_message_names_is_loaded_first(self):
+        runner = argparse.Namespace(
+            users={"hyperref.sty": 40, "datetime2.sty": 9, "here.sty": 1, "a.sty": 3},
+            definers={"\\ProvidesDateTimeModule": {"datetime2.sty"}},
+        )
+        first = lambda path, message: loaders.preceded(runner, path, message)
+        said = first("x/a.sty", "Package a Error: hyperref must be loaded here before a")
+        self.assertIn("\\usepackage{hyperref}\n\\usepackage{a}\n", said)
+        said = first("x/datetime2-bg.ldf", "Undefined control sequence \\ProvidesDateTimeModule")
+        self.assertIn("\\usepackage{datetime2}\n\\makeatletter\n\\input{datetime2-bg.ldf}", said)
+        self.assertIn("\\RequirePackage{hyperref}\n\\documentclass{a}", first("x/a.cls", "Class a Error: load hyperref"))
+        # a message that is no refusal names nothing, nor does one that names the file itself
+        self.assertIsNone(first("x/b.sty", "Missing number near hyperref"))
+        self.assertIsNone(first("x/a.sty", "Package a Error: a is broken"))
+
+    def test_a_file_that_only_initex_reads(self):
+        def format_file(loads):
+            at = lambda *_: "x"
+            ask = lambda *_, more, **__: ({"occurrences": [] if loads[more["kernel"]] else [RAISED]}, "", 0)
+            runner = argparse.Namespace(written=at, ask=ask)
+            return loaders.format_file(runner, None, "tex/plain/a.tex", {}, 9)
+
+        RAISED = {"kind": "message", "detail": "errmessage", "key": "no"}
+        self.assertTrue(format_file({"none": True, "plain": False}))
+        self.assertFalse(format_file({"none": True, "plain": True}))  # loads anywhere: no file of a format
+        self.assertFalse(format_file({"none": False, "plain": False}))
+
+    def test_the_engine_of_the_release_says_the_same_or_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bin = Path(tmp, "bin")
+            bin.mkdir()
+            (bin / "pdflatex").write_text('#!/bin/sh\ncase "$(cat v.tex)" in *bad*) echo "! no" > v.log;; *) echo fine > v.log;; esac\n')
+            (bin / "pdflatex").chmod(0o755)
+            runner = argparse.Namespace(cache=Path(tmp), env=lambda tree: {"PATH": "/usr/bin:/bin"})
+            tree_ = argparse.Namespace(bin=bin)
+            says = lambda text, engine="pdftex": loaders.tex_says(runner, tree_, text, engine, "latex2e", 9)
+            with mock.patch.object(loaders, "confined", lambda args, *writes: args):
+                self.assertEqual((says("bad"), says("good"), says("good", "luatex")), ("error", "ok", None))
+            with mock.patch.object(loaders.shutil, "which", lambda name, path=None: path and f"{path}/{name}"):
+                self.assertIsNone(says("bad"))  # no sandbox, no run
 
 
 class CheckPack(unittest.TestCase):
