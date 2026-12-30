@@ -489,12 +489,15 @@ impl Query {
 
     pub fn none(self) -> &'static str {
         match self {
-            Query::Trace => "`satex trace` shows the run's steps",
+            Query::Trace => "`satex trace` shows the run's steps, this query needs `--set trace=true`",
             Query::Gaps => "the run left nothing uninterpreted",
             Query::Keys => "the run declared no key",
             Query::Catcodes => "the run changed no category code",
             Query::Recursion => "no macro calls itself",
-            Query::Diagnostics => "the run reported nothing",
+            Query::Diagnostics => "the run reported nothing, `satex lint` lists the document's mistakes",
+            Query::Produces => {
+                "no macro's text holds it. A number or heading that TeX puts together is in `satex query outline`"
+            }
             Query::Tlver => "`satex cache tlver fetch` downloads the version database",
             _ => "the run found none in this document",
         }

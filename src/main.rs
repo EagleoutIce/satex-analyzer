@@ -634,6 +634,12 @@ fn run() -> Result<(), String> {
     if let Some(note) = cli.command.as_ref().and_then(Command::alias_note) {
         anstream::eprintln!("{}", render::report(&format!("satex: {note}")));
     }
+    if let Some(Command::Query { name: Some(name), args, filter, .. }) = &cli.command
+        && name == "summary"
+        && (!args.is_empty() || filter.is_some())
+    {
+        return Err("`summary` is one text on the whole document, for rows use `satex query files`".into());
+    }
     cli.command = cli.command.take().map(|c| c.folded(cli.format));
     if cli.version || cli.command.as_ref().is_none_or(|c| !c.needs_source() && !c.idles()) {
         satex::project::config::quiet();
@@ -1302,7 +1308,9 @@ fn run_on(
             satex::cli::compile::explained(built, &analysis, analyzed)
         }
         #[cfg(feature = "lsp")]
-        None if matches!(cli.command, Some(Command::Updates)) => satex::cli::updates::run(&analysis, &cfg)?,
+        None if matches!(cli.command, Some(Command::Updates { .. })) => {
+            satex::cli::updates::run(&analysis, &cfg)?.about(cli.command())?
+        }
         None if matches!(cli.command, Some(Command::Summary { .. })) && cli.format == Format::Json => {
             let mut buf = Vec::new();
             let output = cli.command().run(&context, &mut buf)?;

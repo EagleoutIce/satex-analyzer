@@ -107,6 +107,8 @@ fn a_name_after_a_query_keeps_the_rows_about_it() {
         assert!(rows.iter().any(|r| r["name"] == "toprule"), "{package}: {rows:?}");
         assert!(rows.iter().all(|r| r["file"] == "booktabs.sty"), "{package}: {rows:?}");
     }
+    assert_eq!(ask("tokens", "\\foo").len(), 2, "its definition and its call");
+    assert!(ask("scope", "\\foo").iter().all(|r| r["name"] == "\\foo"));
     let draw = ask("exports", "\\draw");
     assert!(draw[0]["file"] == "tikz.sty" && draw[0]["role"] == "first", "{draw:?}");
     let mut files: Vec<_> = draw.iter().map(|r| r["file"].as_str()).collect();

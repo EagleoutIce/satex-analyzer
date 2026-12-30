@@ -58,6 +58,29 @@ pub enum Output {
     Done,
 }
 
+impl Output {
+    /// The rows that the names and the filter of `satex query tokens`, `updates` or `scope` ask for.
+    pub fn about(self, command: &Command) -> Result<Output, String> {
+        let (query, names, filter) = match command {
+            Command::Tokens { names, filter } => ("tokens", names, filter.as_deref()),
+            Command::Updates { names, filter } => ("updates", names, filter.as_deref()),
+            Command::Scope { names, .. } => ("scope", names, None),
+            _ => return Ok(self),
+        };
+        let filter = parse_filter(filter)?;
+        let kept = |mut rows: Vec<Record>| {
+            known_fields(&filter, &rows, "record")?;
+            rows.retain(|r| filter.accepts(r));
+            query::of_names(query, rows, names)
+        };
+        Ok(match self {
+            Output::Records(rows) => Output::Records(kept(rows)?),
+            Output::Partial(rows, why) => Output::Partial(kept(rows)?, why),
+            other => other,
+        })
+    }
+}
+
 pub struct Context<'a> {
     pub analysis: &'a Analysis,
     pub source: &'a str,
@@ -212,6 +235,8 @@ pub enum Command {
         /// Also list package and kernel internals, registers and character meanings.
         #[arg(long)]
         all: bool,
+        #[arg(skip)]
+        names: Vec<String>,
     },
     /// What a control sequence means and where it comes from.
     Explain {
@@ -368,7 +393,12 @@ pub enum Command {
     },
     /// Whether each loaded package is its newest release (`updates.index`). With `updates.changes`, also
     /// what the newest release defines differently.
-    Updates,
+    Updates {
+        #[arg(skip)]
+        names: Vec<String>,
+        #[arg(skip)]
+        filter: Option<String>,
+    },
     /// The TeX Live version database: which releases ship a file, a date, a command.
     Tlver {
         #[command(subcommand)]
@@ -402,7 +432,12 @@ pub enum Command {
         all: bool,
     },
     /// The token stream the mouth produces.
-    Tokens,
+    Tokens {
+        #[arg(skip)]
+        names: Vec<String>,
+        #[arg(skip)]
+        filter: Option<String>,
+    },
     /// Print the shell completion script: bash, zsh, fish, elvish or
     /// powershell. Values complete from the running binary. `install
     /// [bash|zsh|fish]` registers it in that shell's startup file. Without a
@@ -614,7 +649,7 @@ impl Command {
             Command::Lsp { .. } => "lsp",
             Command::Gui { .. } => "gui",
             Command::New { .. } => "new",
-            Command::Updates => "updates",
+            Command::Updates { .. } => "updates",
             _ => return None,
         };
         Some(format!("`satex {name}` is not in this build, which leaves out the language server (feature `lsp`)"))
@@ -627,8 +662,8 @@ impl Command {
             Command::Scope { .. } => "scope",
             Command::Explain { .. } => "explain",
             Command::Controls { .. } => "controls",
-            Command::Tokens => "tokens",
-            Command::Updates => "updates",
+            Command::Tokens { .. } => "tokens",
+            Command::Updates { .. } => "updates",
             Command::Clones { .. } => "clones",
             Command::Tlver { action: tlver::Action::Query { readers: false, loads: false, .. } } => {
                 return Some("satex tlver query is now `satex query tlver`".into());
@@ -663,12 +698,12 @@ impl Command {
         let (names, all) = (args.clone(), *all);
         match name.as_str() {
             "summary" => Command::Summary { all, depth: *depth },
-            "scope" => Command::Scope { at: at.clone(), filter: filter.clone(), all },
+            "scope" => Command::Scope { at: at.clone(), filter: filter.clone(), all, names },
             "explain" => Command::Explain { names, all, at: at.clone() },
             "controls" => Command::Controls { names, all },
-            "tokens" => Command::Tokens,
+            "tokens" => Command::Tokens { names, filter: filter.clone() },
             "dependency-graph" if format == Format::Dot => Command::Dependencies { names, at: at.clone(), all },
-            "updates" => Command::Updates,
+            "updates" => Command::Updates { names, filter: filter.clone() },
             "clones" => Command::Clones {
                 paths: names.into_iter().map(Into::into).collect(),
                 installed: *installed,
@@ -724,7 +759,7 @@ impl Command {
     }
 
     pub fn needs_analysis(&self) -> bool {
-        self.needs_source() && !matches!(self, Command::Tokens)
+        self.needs_source() && !matches!(self, Command::Tokens { .. })
     }
 
     pub fn wants_trace(&self) -> bool {
@@ -779,7 +814,7 @@ impl Command {
             | Command::Dependencies { .. }
             | Command::Trace { .. }
             | Command::Clones { .. }
-            | Command::Tokens => true,
+            | Command::Tokens { .. } => true,
             _ => false,
         }
     }
@@ -838,9 +873,9 @@ impl Command {
     pub fn empty_name(&self) -> Option<&'static str> {
         match self {
             Command::Trace { .. } => Some("trace"),
-            Command::Updates => Some("updates"),
+            Command::Updates { .. } => Some("updates"),
             Command::Scope { .. } => Some("scope"),
-            Command::Tokens => Some("tokens"),
+            Command::Tokens { .. } => Some("tokens"),
             Command::Dependencies { .. } => Some("dependencies"),
             _ => None,
         }
@@ -902,7 +937,9 @@ impl Command {
                 lint::run(context, selection, fixing, out)
             }
             Command::Summary { all, depth } => summary::run(context, *all, *depth, out),
-            Command::Scope { at, filter, all } => inspect::scope(context, at.as_deref(), filter.as_deref(), *all),
+            Command::Scope { at, filter, all, .. } => {
+                inspect::scope(context, at.as_deref(), filter.as_deref(), *all)?.about(self)
+            }
             Command::Explain { names, all, at } => inspect::explain(context, names, *all, at.as_deref()),
             Command::Slice { names, at, where_, forward, list, out: out_dir } => {
                 let query = inspect::SliceQuery {
@@ -933,8 +970,8 @@ impl Command {
                 let options = install::Options { yes: *yes, dry_run: *dry_run, usermode: *usermode };
                 install::run(context, packages, options, out)
             }
-            Command::Tokens => tokens::run(context),
-            Command::Updates | Command::Clones { .. } | Command::Tlver { .. } => Ok(Output::Done),
+            Command::Tokens { .. } => tokens::run(context)?.about(self),
+            Command::Updates { .. } | Command::Clones { .. } | Command::Tlver { .. } => Ok(Output::Done),
         }
     }
 }
