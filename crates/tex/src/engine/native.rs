@@ -1002,8 +1002,8 @@ impl Query<'_> {
             }
             C::Format3 { backtrack_coverages, input_coverages, lookahead_coverages, lookups, .. } => {
                 let at = |k: u16, g| if k == 0 { first(g) } else { covers!(input_coverages, k - 1, g) };
-                let before = |g| (backtrack_coverages.len() > 0).then(|| covers!(backtrack_coverages, 0, g));
-                let after = |g| (lookahead_coverages.len() > 0).then(|| covers!(lookahead_coverages, 0, g));
+                let before = |g| (!backtrack_coverages.is_empty()).then(|| covers!(backtrack_coverages, 0, g));
+                let after = |g| (!lookahead_coverages.is_empty()).then(|| covers!(lookahead_coverages, 0, g));
                 self.rule(input_coverages.len(), *lookups, &at, [&before, &after])
             }
         }
