@@ -119,6 +119,7 @@ def arguments(argv=None):
     p.add_argument("--pack", type=Path, required=True)
     p.add_argument("--years", type=lambda s: [int(y) for y in s.split(",")], required=True, help="the releases to run")
     p.add_argument("--full", action="store_true", help="every part of the collection in one run, not only the next")
+    p.add_argument("--minutes", type=int, help="how long each job runs satex, the first of what waits in a short one")
     p.add_argument("--sources", default="", help="names the state of satex's sources: another one makes all due again")
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--for", dest="seconds", type=float, default=FOREVER, help="ask no record after this many seconds")

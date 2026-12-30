@@ -186,7 +186,8 @@ def news(args):
     had, until = len(packages), time.monotonic() + args.seconds
     today = str(datetime.datetime.now(datetime.timezone.utc).date())
     state = {"parts": {}} | checked(satex_of(args.satex), last, today, packages, until) | {"satex": args.sources}
-    jobs = jobs_of(args.years, state, args.full, pack["open"] | {"ctan": waiting_at_ctan(state, packages, pack["ctan"])})
+    waiting = pack["open"] | {"ctan": waiting_at_ctan(state, packages, pack["ctan"])}
+    jobs = jobs_of(args.years, state, args.full, waiting, args.minutes)
     state["jobs"] = jobs
     # new records are kept by the pack alone
     changed = bool(jobs) or len(packages) != had or not last or state["events"][-1:] != last["events"][-1:]

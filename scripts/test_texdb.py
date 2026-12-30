@@ -1203,6 +1203,9 @@ class Jobs(unittest.TestCase):
         found = jobs.jobs_of([2025, 2026], state, True)
         self.assertEqual({job.shard for job in found}, {"a-z", "ctan-a-z", "extra"}, "without a pack nothing says where to cut")
         self.assertGreater(jobs.BY_HAND.at_once, jobs.NIGHT.at_once)
+        short = jobs.jobs_of([2025, 2026], state, True, minutes=40)
+        self.assertEqual({job.minutes for job in short}, {40})
+        self.assertEqual({job.minutes for job in found}, {jobs.BY_HAND.minutes})
 
     def test_the_summary_says_of_how_many_and_what_is_left(self):
         never = {"load": schema.NOT_RUN}

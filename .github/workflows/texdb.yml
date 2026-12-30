@@ -16,6 +16,10 @@ on:
         description: "Run nothing: only pack and check the records that the last run kept"
         type: boolean
         default: false
+      minutes:
+        description: "How long each part runs satex, for a short run of what waits first (300 unless given)"
+        type: string
+        default: ""
       again:
         description: "With it, run every package again, whatever the last run found"
         type: boolean
@@ -35,6 +39,7 @@ concurrency:
 env:
   FULL: ${{ inputs.full || inputs.again || false }}
   AGAIN: ${{ inputs.again || false }}
+  MINUTES: ${{ inputs.minutes }}
   GH_REPO: ${{ github.repository }}
 
 # with `pipefail`, unlike the default

@@ -102,11 +102,12 @@ def due_in(years, state):
     return [part for *_, part in sorted(found)]
 
 
-def jobs_of(years, state, everything, open_runs={}):
+def jobs_of(years, state, everything, open_runs={}, minutes=None):
     """The [`Job`]s of a run, for all parts that are due side by side, so that no release waits for another: of
     `everything`, else of what is due. A part has the more of them the more runs `open_runs` names there. The packages
-    asked for have one of their own in each place that these leave out."""
+    asked for have one of their own in each place that these leave out. Each has `minutes`, else the budget's."""
     budget, newest = BY_HAND if everything else NIGHT, max(years)
+    budget = budget._replace(minutes=minutes or budget.minutes)
     parts = parts_of(years) if everything else due_in(years, state)
     waiting = {part: waiting_in(open_runs, part) for part in parts}
     jobs = []

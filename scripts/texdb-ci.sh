@@ -56,6 +56,7 @@ news)
   last_pack
   full=()
   [ "$FULL" != true ] || full=(--full)
+  [ -z "${MINUTES:-}" ] || full+=(--minutes "$MINUTES")
   sources=$(git rev-parse HEAD:src HEAD:crates | tr -d '\n')
   python3 scripts/texdb.py news --pack last --out news --years "$(IFS=,; echo "${YEARS[*]}")" --sources "$sources" \
     "${full[@]}" --for 12600 |
