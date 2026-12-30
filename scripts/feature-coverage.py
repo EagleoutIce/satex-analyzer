@@ -45,8 +45,9 @@ def gate_source(path):
 
 
 tests = root / "tests/it"
+# a file of cases is named after its rule (tests/it/rules)
 source = "\n".join(
-    gate_source(p) if p.suffix == ".rs" else p.read_text(errors="replace")
+    gate_source(p) if p.suffix == ".rs" else f"{p.stem}\n{p.read_text(errors='replace')}"
     for p in sorted(tests.rglob("*"))
     if p.is_file() and p.suffix in (".rs", ".txt") and p.name != "interfaces.txt"
 )

@@ -4,7 +4,6 @@ lsp textDocument/inlayHint
 query catcodes
 query exports
 query feature-model
-rule comment-eats-space
 rule expected-load
 rule preamble-unknown
 rule recursive-macro
