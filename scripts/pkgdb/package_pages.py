@@ -60,6 +60,21 @@ def counted(finding):
     )
 
 
+ENGINE = re.compile(r"(?i)\blua|\bxe\(?(la)?\)?tex|pdf\(?(la)?\)?tex|\bengine")  # a message about the engine
+NAMED = re.compile(r"(?:Fatal )?(?:Package|Class) (\S+) Error:")
+
+
+def own_refusal(record):
+    """Whether TeX too stops where a file of the package raises an error of its own, not one about the engine: it
+    loads only with what the message asks for. An error in another loaded package's name is that one's."""
+    message = demand(record["errors"])
+    if not (named := NAMED.match(message)) or record.get("tex") != "error" or ENGINE.search(message):
+        return False
+    own = record.get("files", ())
+    others = {Path(n).stem for _, n, *_ in record.get("loads", ())} - {Path(f).stem for f in own}
+    return Path(record["errors"][0][1] or "").name in {Path(f).name for f in own} and named[1] not in others
+
+
 def unsettled(record):
     """Whether a run's error may come of what satex could not follow."""
     if not record["errors"]:
@@ -68,6 +83,7 @@ def unsettled(record):
     # one that refuses, or stops under TeX too, where another engine could not be followed may be made for that one
     stopped = demand(record["errors"]) or record.get("tex") == "error"
     other = stopped and not loading(record) and any(s["answer"] == Answer.OPEN for s in said.values())
+    other = other and not own_refusal(record)
     return bool(other) or said[record["engine"]]["answer"] == Answer.OPEN
 
 

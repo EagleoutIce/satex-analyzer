@@ -16,7 +16,7 @@ from .begin import satex_of
 from .jobs import parts_after, parts_of
 from .machine import read_kept
 from .one_run import lost
-from .package_pages import package_page, unsettled
+from .package_pages import ENGINE, NAMED, package_page, unsettled
 from .running import STEPS
 from .schema import NOT_RUN, ONLY, PACK_PARTS, SCHEMA, shard_of
 from .tlpdb import place, releases_of
@@ -424,17 +424,47 @@ def lost_releases(got, name, now, years):
     return [Fault(name, ", ".join(of), why, todo) for why, of in by_reason.items()], notes
 
 
+def kind_of(error):
+    """What an error that is not settled asks of whoever reads it."""
+    if ENGINE.search(error):
+        return "asks for another engine, whose load satex could not follow"
+    if error.startswith(("LaTeX Error: File `", "I can't find file")):
+        return "a file is missing"
+    if NAMED.match(error):
+        return "a package or class refuses"
+    return "may be satex's own fault"
+
+
+def left_open(got):
+    """`{kind: [(package, releases, error)]}` of the loads that are not settled, with the error of the newest one."""
+    of = collections.defaultdict(list)
+    for year, waits in sorted(got["open"].items()):
+        for name, runs in waits.items():
+            if runs.get("load") == UNSETTLED:
+                of[name].append(year)
+    out = collections.defaultdict(list)
+    for name, years in sorted(of.items()):
+        page = got["pages"].get(name) or got["ctan"].get(name) or {}
+        error = page.get("why", {}).get(years[-1], [""])[0]
+        out[kind_of(error)].append((name, ", ".join(years), error))
+    return out
+
+
 def one_line(text):
     """For a workflow command and a cell of a table."""
     return re.sub(r"\s+", " ", text).replace("%", "%25")
 
 
-def report(faults, notes, lines):
+def report(faults, notes, lines, left):
     """Prints how far the collection is, the notes and each fault as an annotation of GitHub, and writes all of it as
-    the step's summary. GitHub shows few annotations of a step, the table has all."""
+    the step's summary. GitHub shows few annotations of a step, the table has all. `left` of [`left_open`] is one
+    warning with the counts and a table: what was not settled before is no fault."""
     print(*lines, sep="\n")
     for note in notes:
         print(f"::notice::{one_line(note)}")
+    counts = [f"{len(of)} {kind}" for kind, of in sorted(left.items(), key=lambda k: -len(k[1]))]
+    if left:
+        print(f"::warning::{one_line(f'{sum(map(len, left.values()))} packages not settled: ' + '; '.join(counts))}")
     for f in faults:
         print(f"::error::{one_line(f'{f.package}, release {f.releases}: {f.reason}. To do: {f.todo}')}")
     if at := os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -443,6 +473,10 @@ def report(faults, notes, lines):
         if faults:
             text += [f"### {len(faults)} faults", "", "| package | release | reason | to do |", "|---|---|---|---|"]
             text += [f"| {' | '.join(map(cell, (f.package, f.releases, f.reason, f.todo)))} |" for f in faults]
+        if left:
+            text += ["", "### Not settled", "", *(f"- {c}" for c in counts), ""]
+            text += ["| package | release | kind | error |", "|---|---|---|---|"]
+            text += [f"| {' | '.join(map(cell, (n, y, k, e)))} |" for k, of in sorted(left.items()) for n, y, e in of]
         if notes:
             text += ["", "### No faults", "", *(f"- {cell(note)}" for note in notes)]
         with open(at, "a", encoding="utf-8") as out:
@@ -498,7 +532,7 @@ def check(args):
                         lost_, said = lost_releases(got, name, now, gone)
                         faults += lost_
                         notes += said
-    report(faults, notes, list(progress(got)))
+    report(faults, notes, list(progress(got)), left_open(got))
     if not any(f.broken for f in faults) and (at := os.environ.get("GITHUB_OUTPUT")):
         with open(at, "a", encoding="utf-8") as out:
             print("whole=true", file=out)

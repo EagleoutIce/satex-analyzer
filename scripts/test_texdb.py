@@ -2346,6 +2346,30 @@ class Stopped(unittest.TestCase):
         self.assertFalse(unsettled(undefined | {"tex": "ok"}))
         self.assertFalse(unsettled(self.said("", pdftex=schema.Answer.LOADS, luatex=open_)))
 
+    def test_a_refusal_of_the_package_itself_is_settled_where_tex_says_it_too(self):
+        def stops(message, at="a.cls", loads=(), tex="error", luatex=schema.Answer.OPEN):
+            record = self.said(message, pdftex=schema.Answer.ERROR, luatex=luatex)
+            record |= {"errors": [[message, at, 1]], "files": ["tex/latex/a/a.cls"], "tex": tex}
+            return not package_pages.unsettled(record | {"loads": [["package", n, "a.cls"] for n in loads]})
+
+        journal = "Class Springer-SVJour Error: No valid journal specified in option list."
+        self.assertTrue(stops(journal))
+        self.assertTrue(stops("Package em Error: OT1 encoding not useable with em.sty.", loads=["fontenc"]))
+        self.assertFalse(stops(journal, tex="ok"))
+        self.assertFalse(stops(journal, tex=None))
+        # another file raises it, or the message is that of another package
+        self.assertFalse(stops("Package web Error: The web package is required for this package.", at="web.sty"))
+        self.assertFalse(stops("Package etoolbox Error: Boolean '\\ifcbx:omiteditor' undefined.", loads=["etoolbox"]))
+        for engine in (
+            "Package a Error: This package requires Lua(HB)(La)TeX.",
+            "Fatal Package fontspec Error: The fontspec package requires either XeTeX or (fontspec) LuaTeX.",
+            "Package unicode-math Error: Cannot be run with pdftex!",
+            "Package a Error: runs only with xelatex and lualatex!.",
+        ):
+            self.assertFalse(stops(engine), engine)
+        self.assertFalse(stops("LaTeX Error: File `styles/joufonts.sty' not found."))
+        self.assertFalse(stops("Undefined control sequence \\defversion"))
+
     def test_one_that_refuses_is_asked_in_the_engines_of_japanese_too(self):
         engines = one_run.engines_of
         ask = lambda engine: ({"occurrences": [], "diagnostics": []}, "", 0)
@@ -2408,7 +2432,7 @@ class CheckPack(unittest.TestCase):
         page = package_pages.package_page("a", runs, [2019, 2020], {})
         self.assertEqual((page["main"], page["works"], page["ran"]), ("a.sty", {"2019": "ok", "2020": "ok"}, [2019, 2020]))
 
-    def checked(self, pages, was):
+    def checked(self, pages, was, errors={}):
         """`(exit message, printed, step summary, step outputs)` of the check of `pages` after a pack with `was`."""
         page = lambda works, revs: {"works": dict.fromkeys(works, "ok"), "revs": dict.fromkeys(revs, 1), "ran": []}
         with tempfile.TemporaryDirectory() as tmp:
@@ -2422,6 +2446,9 @@ class CheckPack(unittest.TestCase):
                     "news": None,
                 }
                 got |= {k: {} for k in ("ctan", "open", "dates", "manuals", "containers")} | {"kernel": []}
+                for name, error in errors.items():
+                    got["pages"].setdefault(name, page((), ()))["why"] = {"2020": [error, ""]}
+                    got["open"].setdefault("2020", {})[name] = {"load": pack.UNSETTLED}
                 pack.pack(got, Path(tmp, folder))
             env = {"GITHUB_STEP_SUMMARY": f"{tmp}/summary", "GITHUB_OUTPUT": f"{tmp}/output"}
             said, failed = io.StringIO(), ""
@@ -2447,6 +2474,28 @@ class CheckPack(unittest.TestCase):
         self.assertEqual((failed, output), ("2 faults", "whole=true\n"))
         self.assertIn("::error::b, release 2019: no finished run", said)
         self.assertIn("| a | 2019 | no finished run", summary)
+
+    def test_what_was_not_settled_before_is_a_warning_with_counts(self):
+        of = {"a": (("2020",), ("2020",))}
+        errors = {
+            "nexus": "Package unicode-math Error: Cannot be run with pdftex!",
+            "jou": "LaTeX Error: File `styles/joufonts.sty' not found.",
+            "bardi": "Package babel Error: You have used an old interface to call babel",
+            "gb": "Undefined control sequence \\defversion",
+            "hy": "Patterns can be loaded only by INITEX",
+        }
+        failed, said, summary, _ = self.checked(of, of, errors)
+        self.assertEqual(failed, "")
+        self.assertIn("::warning::5 packages not settled: 2 may be satex's own fault; ", said)
+        for part in ("1 asks for another engine", "1 a file is missing", "1 a package or class refuses"):
+            self.assertIn(part, said)
+        self.assertIn("| gb | 2020 | may be satex's own fault | Undefined control sequence", summary)
+
+    def test_a_release_that_is_newly_not_settled_is_a_fault(self):
+        both = {"a": (("2019", "2020"), ("2019", "2020"))}
+        now = {"a": (("2019",), ("2019", "2020"))}
+        failed, _, summary, _ = self.checked(now, both, {})
+        self.assertEqual(failed, "1 faults")
 
     def test_a_pack_with_far_fewer_pages_is_not_published(self):
         of = (("2020",), ("2020",))
