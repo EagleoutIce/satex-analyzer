@@ -12,7 +12,7 @@ python3 scripts/test_texdb_e2e.py  # both on six small packages, in two minutes,
 `collect` leaves other work its room: one satex at a time unless `--jobs` says more, more than one only while the load
 is low, none without free memory and disk. `target/texdb/status.txt` says how far it is, what failed and why. Useful:
 `--first pgf,book.cls`, `--packages geometry`, `--tree 2025=/usr/local/texlive/2025` for each release to compare,
-`--help` for the rest. `.github/workflows/texdb.yml` runs the same program each night.
+`--help` for the rest. `.github/workflows/texdb.yml` runs the same program every six hours.
 
 Every run of satex has the same few environment variables, none of them yours, and no texmf tree beside the release's.
 `serve` fetches the package lists of CTAN and MiKTeX. With `--offline` in a fresh clone it says "no CTAN list" and

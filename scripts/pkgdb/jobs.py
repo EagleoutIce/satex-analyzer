@@ -14,9 +14,9 @@ class Budget(typing.NamedTuple):
     minutes: int
 
 
-# GitHub runs 20 jobs of an account at once and ends one after six hours. A night leaves some of them to the other
-# workflows.
-NIGHT, BY_HAND = Budget(14, 300), Budget(16, 300)
+# GitHub runs 20 jobs of an account at once, and the other workflows need some of them. The database is published when a
+# run ends, so a run is short and the next one goes on with the rest (`schedule` in .github/workflows/texdb.yml).
+NIGHT, BY_HAND = Budget(12, 180), Budget(16, 180)
 ELSEWHERE = "ctan", "extra"  # the parts that are no release of TeX Live
 
 

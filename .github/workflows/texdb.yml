@@ -1,11 +1,11 @@
 name: Package database
 
-# The pack of every TeX package that the site's database pages and satex read (doc/site/texdb/README.md). Each night goes
+# The pack of every TeX package that the site's database pages and satex read (doc/site/texdb/README.md). Each run goes
 # on with all releases side by side: only what has no record yet or has changed is run. Nothing is published here: the
 # Pages workflow runs after it and takes the last job's artifact.
 on:
   schedule:
-    - cron: "41 4 * * *"
+    - cron: "41 4,10,16,22 * * *"
   workflow_dispatch:
     inputs:
       full:
