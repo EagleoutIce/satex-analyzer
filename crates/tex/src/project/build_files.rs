@@ -244,30 +244,54 @@ fn output_directory_flag(text: &str) -> Option<String> {
     None
 }
 
-/// A Perl string of literals, `getcwd()`/`cwd()` and `$ENV{variable}`, which is `old` so far, joined by `.`, as a
-/// latexmkrc spells a path. `None` for any other.
+/// A Perl string of literals, `getcwd()`/`cwd()` and `$ENV{variable}`, which is `old` so far, joined by `.`, with
+/// `||` and `//` for a default and parentheses, as a latexmkrc spells a path. `None` for any other.
 fn perl_string(text: &str, cwd: &Path, (variable, old): (&str, &str)) -> Option<String> {
     let own = ["", "'", "\""].map(|quote| format!("$ENV{{{quote}{variable}{quote}}}"));
-    let mut out = String::new();
     let mut rest = text.trim();
+    perl_or(&mut rest, &cwd.display().to_string(), &own, old)
+}
+
+fn perl_or(rest: &mut &str, cwd: &str, own: &[String], old: &str) -> Option<String> {
+    let mut out = String::new();
+    loop {
+        let value = perl_joined(rest, cwd, own, old);
+        // the default is read only where nothing stands before it
+        if out.is_empty() {
+            out = value?;
+        }
+        match rest.strip_prefix("||").or_else(|| rest.strip_prefix("//")) {
+            Some(after) => *rest = after.trim_start(),
+            None => return Some(out),
+        }
+    }
+}
+
+fn perl_joined(rest: &mut &str, cwd: &str, own: &[String], old: &str) -> Option<String> {
+    let mut out = String::new();
     loop {
         if let Some(after) =
             ["Cwd::getcwd()", "getcwd()", "Cwd::cwd()", "cwd()"].iter().find_map(|c| rest.strip_prefix(c))
         {
-            out.push_str(&cwd.display().to_string());
-            rest = after;
+            out.push_str(cwd);
+            *rest = after;
         } else if let Some(after) = own.iter().find_map(|own| rest.strip_prefix(own.as_str())) {
             out.push_str(old);
-            rest = after;
+            *rest = after;
+        } else if let Some(after) = rest.strip_prefix('(') {
+            *rest = after.trim_start();
+            out.push_str(&perl_or(rest, cwd, own, old)?);
+            *rest = rest.strip_prefix(')')?;
         } else {
             let quote = rest.chars().next().filter(|c| *c == '\'' || *c == '"')?;
             let end = rest[1..].find(quote)? + 1;
             let interpolated = own.iter().filter(|_| quote == '"');
             out.push_str(&interpolated.fold(rest[1..end].to_string(), |text, own| text.replace(own.as_str(), old)));
-            rest = &rest[end + 1..];
+            *rest = &rest[end + 1..];
         }
-        match rest.trim_start().strip_prefix('.') {
-            Some(after) => rest = after.trim_start(),
+        *rest = rest.trim_start();
+        match rest.strip_prefix('.') {
+            Some(after) => *rest = after.trim_start(),
             None => return Some(out),
         }
     }
@@ -289,8 +313,12 @@ fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
         if let Some(rest) = line.strip_prefix("$ENV{") {
             let Some((name, tail)) = rest.split_once('}') else { continue };
             let variable = unquoted(name);
-            let value = tail.trim_start().strip_prefix('=');
-            let value = value.and_then(|value| perl_string(value, cwd, (variable, value_of(&out, variable))));
+            let (tail, old) = (tail.trim_start(), value_of(&out, variable));
+            let read = |value: &str| perl_string(value, cwd, (variable, old));
+            let value = match tail.strip_prefix(".=") {
+                Some(more) => read(more).map(|more| format!("{old}{more}")),
+                None => tail.strip_prefix('=').and_then(read),
+            };
             if let Some(value) = value.filter(|value| tracked(variable) && !value.is_empty()) {
                 set(&mut out, variable, value);
             }
@@ -446,6 +474,14 @@ mod tests {
             ("latexmkrc", "$ENV{TEXINPUTS} = \"./sty:$ENV{TEXINPUTS}\";\n", "./sty"),
             ("latexmkrc", "$ENV{TEXINPUTS} = './a:';\n$ENV{TEXINPUTS} = './b:' . $ENV{TEXINPUTS};\n", "./b ./a"),
             ("latexmkrc", "$ENV{TEXINPUTS} = './a:';\n$ENV{TEXINPUTS} = './b:';\n", "./b"),
+            ("latexmkrc", "$ENV{'TEXINPUTS'} = '..:' . ($ENV{'TEXINPUTS'} || '');\n", ".."),
+            (
+                "latexmkrc",
+                "$ENV{TEXINPUTS} = './a:';\n$ENV{TEXINPUTS} = './b:' . ($ENV{TEXINPUTS} // '');\n",
+                "./b ./a",
+            ),
+            ("latexmkrc", "$ENV{TEXINPUTS} = $ENV{TEXINPUTS} || './c:';\n", "./c"),
+            ("latexmkrc", "$ENV{TEXINPUTS} = './a:';\n$ENV{TEXINPUTS} .= './b:';\n", "./a ./b"),
             ("Makefile", "export TEXINPUTS := ./sty\n", "./sty"),
             ("Makefile", "export TEXINPUTS ::= ./sty\n", "./sty"),
             ("Makefile", "TEXINPUTS += ./sty\n", "./sty"),
