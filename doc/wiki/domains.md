@@ -412,7 +412,7 @@ If only one path says `\global`, or `\globaldefs` is unknown ([tex.web §§ 279]
 
 ### Paths dropped because of an error
 
-With `analysis.assume_compiles` (on by default), a path on which package or kernel code raises a certain error is dropped if another path compiles (`assumed-compiles`). Your own files never drop a path. This is wrong if your document does take the path, and then values from it are missing.
+With `analysis.assume_compiles` (on by default), a path on which package or kernel code raises a certain error is dropped if another path compiles (`assumed-compiles`). When one of several texts is expanded, a text it fails on is left out in the same way. Your own files never drop a path. This is wrong if your document does take the path, and then values from it are missing.
 
 ## Where precision is lost
 

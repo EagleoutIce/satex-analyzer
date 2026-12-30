@@ -533,6 +533,23 @@ fn the_page_total_counts_the_topskip_glue() {
 #[test]
 fn a_box_on_the_page_freezes_the_goal_and_widens_the_rest() {
     for engine in ENGINES {
+        // tex.web § 1003, as the engines show it: what is deeper than `\maxdepth` counts into the total.
+        for (set, depth, total) in [
+            ("", "0.0pt", "0.0pt"),
+            ("\\dp0=2pt \\maxdepth=0pt ", "0.0pt", "2.0pt"),
+            ("\\dp0=2pt \\maxdepth=5pt ", "2.0pt", "0.0pt"),
+            ("\\dp0=9pt \\maxdepth=5pt ", "5.0pt", "4.0pt"),
+        ] {
+            let page = format!("\\setbox0=\\hbox{{}}{set}\\box0 ");
+            let found = ["\\pagedepth", "\\pagetotal"].map(|read| the(engine, &page, read));
+            // Past the goal of 0pt the page may have broken, so the total may be a range.
+            assert_eq!(found[0], depth, "{engine:?} {set}");
+            assert!(
+                found[1] == total || total != "0.0pt" && found[1].contains("unknown"),
+                "{engine:?} {set}: {}",
+                found[1]
+            );
+        }
         // A rule waits on the contribution list, so etex still reads the empty page (tex.web §§ 994, 1056).
         for (name, empty) in PAGE_SO_FAR {
             assert_eq!(the(engine, "\\hrule ", &format!("\\{name}")), empty, "{engine:?} \\{name} after \\hrule");
@@ -543,8 +560,7 @@ fn a_box_on_the_page_freezes_the_goal_and_widens_the_rest() {
                     assert_eq!(the(engine, contributed, "\\pagegoal"), "0.0pt", "{engine:?} after {contributed}");
                     continue;
                 }
-                if name == "pagetotal" && contributed.contains("hbox") {
-                    assert_eq!(the(engine, contributed, "\\pagetotal"), "0.0pt", "{engine:?}");
+                if name == "pagetotal" || name == "pagedepth" {
                     continue;
                 }
                 assert!(

@@ -851,8 +851,12 @@ impl<'a> Machine<'a> {
             out.push(self.unknown_text(Unk::Any, t.span));
             return true;
         };
-        let expanded: Option<Vec<Rc<[Token]>>> =
-            opened.texts.iter().map(|x| self.expand_member(x.clone()).map(Rc::from)).collect();
+        // A text library code fails on is not the one that stands here, unless it fails on each.
+        let expanded = self.expand_each(&opened.texts, true);
+        let expanded = match expanded.as_deref() {
+            Some([]) => self.expand_each(&opened.texts, false),
+            _ => expanded,
+        };
         drop(opened);
         let Some(mut expanded) = expanded else {
             if !self.split_one_of(t) {
@@ -866,6 +870,33 @@ impl<'a> Machine<'a> {
             _ => out.push(self.one_of(expanded, t.span)),
         }
         true
+    }
+
+    fn expand_each(&mut self, texts: &[Rc<[Token]>], refutable: bool) -> Option<Vec<Rc<[Token]>>> {
+        let mut expanded = Vec::with_capacity(texts.len());
+        for text in texts {
+            if !refutable || self.dropping.is_some() {
+                expanded.push(self.expand_member(text.clone())?.into());
+                continue;
+            }
+            self.raise_run(true);
+            let (from, errors) = (self.raised_mark(), self.tex_errors);
+            let outer = std::mem::replace(&mut self.enclosing_unknown_arm, true);
+            let out = self.expand_member(text.clone());
+            self.enclosing_unknown_arm = outer;
+            let refuted = self.dropping.take().is_some();
+            (self.dropping_possible, self.dropping_breaks) = (false, false);
+            if refuted {
+                let raised = self.raised_rows(from..self.raised_mark());
+                self.retract(&raised);
+                self.tex_errors = errors;
+            }
+            self.raise_run(false);
+            if !refuted {
+                expanded.push(out?.into());
+            }
+        }
+        Some(expanded)
     }
 
     fn expand_member(&mut self, text: Rc<[Token]>) -> Option<Vec<Token>> {

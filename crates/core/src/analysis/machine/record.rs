@@ -292,7 +292,7 @@ impl<'a> Machine<'a> {
     /// between two names. Returns whether the arm may be no run at all.
     fn library_error(&mut self, text: &str, code: Code, span: Span) -> bool {
         let joined = self.blind || self.on_joined || self.took_unknown_arm();
-        let contained = self.approximated && code.meaning().breaks;
+        let contained = self.approximated && code.meaning().breaks && !self.scratch.member;
         if self.refute_if(joined && !contained, text, span) {
             return true;
         }
@@ -336,6 +336,15 @@ impl<'a> Machine<'a> {
             _ => None,
         };
         match code.meaning().fault {
+            // One of several texts goes with its error.
+            Fault::Tex(text)
+                if self.scratch.member && {
+                    let text = text.map_or_else(|| message.clone(), str::to_string);
+                    self.library_error(&text, code, span)
+                } =>
+            {
+                return;
+            }
             Fault::Tex(text)
                 if self.scratch.approximations != self.scratch.approximations_at_command
                     || self.behind_cut()
