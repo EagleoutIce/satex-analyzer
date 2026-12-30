@@ -396,7 +396,10 @@ pub fn which(name: impl AsRef<std::ffi::OsStr>) -> Result<PathBuf, NotOnPath> {
 /// Drops the `PATH` entries that name no fixed folder (an empty one, `.`): in a project's folder they find the
 /// project's own `kpsewhich`. For this process and all it starts, so a program is never named by satex's caller.
 /// Called first in `main`, before any thread.
-pub fn fix_path() {
+///
+/// # Safety
+/// No other thread of the process runs yet.
+pub unsafe fn fix_path() {
     let Some(path) = std::env::var_os("PATH") else { return };
     let all: Vec<PathBuf> = std::env::split_paths(&path).collect();
     let mut fixed: Vec<&Path> = all.iter().map(PathBuf::as_path).filter(|d| d.is_absolute()).collect();
@@ -406,7 +409,7 @@ pub fn fix_path() {
     if fixed != all
         && let Ok(fixed) = std::env::join_paths(fixed)
     {
-        // SAFETY: no other thread runs yet that could read the environment meanwhile
+        // SAFETY: the function's own contract: no thread reads the environment meanwhile
         unsafe { std::env::set_var("PATH", fixed) };
     }
 }

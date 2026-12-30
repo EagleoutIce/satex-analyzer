@@ -3478,6 +3478,10 @@ fn plain(value: &mut serde_yaml_ng::Value) {
     }
 }
 
+/// The YAML reader takes time quadratic in how deep `[` and `{` nest (40 000 deep: 20 s), and its own depth limit
+/// comes after that. Counting them all bounds the depth whatever is quoted.
+const MOST_BRACKETS: usize = 4096;
+
 /// Reads `path` as YAML, gives its keys one spelling ([`plain`]), resolves `<<:` merge keys and
 /// rewrites legacy keys ([`migrate_legacy`]). The first step of [`Config::read`],
 /// [`Config::merge`] and [`merge_file`].
@@ -3488,6 +3492,9 @@ fn read_config_value(path: &Path) -> Result<serde_yaml_ng::Value, String> {
         false => crate::util::open_given(path).and_then(std::io::read_to_string),
     };
     let text = read.map_err(|e| format!("{}: {e}", path.display()))?;
+    if text.bytes().filter(|&b| matches!(b, b'[' | b'{')).nth(MOST_BRACKETS).is_some() {
+        return Err(format!("{}: more than {MOST_BRACKETS} brackets, not read", path.display()));
+    }
     let mut value: serde_yaml_ng::Value =
         serde_yaml_ng::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     plain(&mut value);

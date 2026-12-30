@@ -719,10 +719,10 @@ struct Sections<'a> {
 const PARALLEL_BYTES: usize = 1 << 20;
 const MAX_THREADS: usize = 8;
 
-struct Moved<T>(T);
+struct Moved(Option<Chunk>);
 // SAFETY: a chunk's `Rc`s are made by the thread that decodes it and reach no other value. That thread is
-// joined before the chunk is touched, so no count is shared.
-unsafe impl<T> Send for Moved<T> {}
+// joined before the chunk is touched, so no count is shared. One type only: this holds for no other value.
+unsafe impl Send for Moved {}
 
 fn chunked<T: Serialize>(items: &[T], per: usize) -> Result<Vec<Vec<u8>>, postcard::Error> {
     items.chunks(per).map(postcard::to_allocvec).collect()

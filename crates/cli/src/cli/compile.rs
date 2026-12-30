@@ -673,7 +673,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                     .as_ref()
                     .filter(|d| d.usable())
                     .map(|d| d.linked(&keep).display().to_string())
-                    .filter(|f| !f.contains(['{', '}', '"', '%']))
+                    .filter(|f| stands_for_itself(f, true))
                     .map(|f| format!("{PROGNAME} -fmt=\"{f}\"")),
             };
             let rule = fmt.map(|f| [format!("$satex_fmt = q{{{f}}}"), "$pdflatex =~ s/%O/$satex_fmt %O/".to_string()]);
@@ -683,7 +683,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let snap_rule = satex
                 .zip(keep_at)
                 .filter(|_| cfg!(target_os = "linux") && latex && c.snapshots != "off" && snap_fits(&now, file, c.snapshot_lines))
-                .filter(|(s, k)| !format!("{s}{k}").contains(|ch: char| ch.is_whitespace() || "{}'\"".contains(ch)))
+                .filter(|(s, k)| stands_for_itself(s, false) && stands_for_itself(k, false))
                 .map(|(s, k)| {
                     let (grain, hours, lines) = (&c.snapshots, c.snapshot_hours, c.snapshot_lines);
                     let wrap = format!(
@@ -1319,6 +1319,14 @@ fn said_by_tools(mut said: String, failures: &[String]) -> String {
         said.push_str(&format!("\n{f}\n"));
     }
     said
+}
+
+/// Whether latexmk and the shell it starts read `word`, a path put into a command of theirs, as the text it is: in
+/// double quotes (`quoted`) or bare. A folder's name is not the user's word, and `$(…)` in one would run.
+fn stands_for_itself(word: &str, quoted: bool) -> bool {
+    let special = |c: char| "{}%\"$`".contains(c) || cfg!(unix) && c == '\\';
+    let apart = |c: char| c.is_whitespace() || "';&|<>()[]*?#~!".contains(c);
+    !word.contains(|c: char| special(c) || !quoted && apart(c))
 }
 
 #[cfg(target_os = "linux")]
@@ -2152,7 +2160,8 @@ impl Dump {
     fn holder(&self) -> (Option<u32>, Option<std::time::SystemTime>) {
         let text = crate::util::read_to_string(self.at("dumping")).unwrap_or_default();
         let mut words = text.split_whitespace().map(|w| w.parse::<u64>().ok());
-        let pid = words.next().flatten().map(|p| p as u32);
+        // a number no process can have names none, and is never cut to another one's
+        let pid = words.next().flatten().and_then(|p| i32::try_from(p).ok()).map(|p| p as u32);
         let since = words.next().flatten().map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
         let mtime = std::fs::metadata(self.at("dumping")).and_then(|m| m.modified()).ok();
         (pid, since.or(mtime))
@@ -3139,6 +3148,18 @@ fn record(path: &Path, line: Option<u64>, error: bool, code: &str, message: Stri
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_path_in_a_shell_command_starts_nothing() {
+        let fits = |word: &str, quoted| super::stands_for_itself(word, quoted);
+        assert!(fits("/home/a/thesis-2/.satex/x.fmt", false) && fits("/home/a/My Thesis (1)/x.fmt", true));
+        for name in ["$(touch x)", "`id`", "a\"b", "a{b", "100%", "$HOME"] {
+            assert!(!fits(name, true) && !fits(name, false), "{name}");
+        }
+        for name in ["a b", "a;b", "a&b", "a|b", "a>b", "a(b)", "a'b"] {
+            assert!(fits(name, true) && !fits(name, false), "{name}");
+        }
+    }
+
     #[test]
     fn a_log_line_names_a_file_of_any_ending() {
         let path = |line| super::file_line_error(line).map(|(path, ..)| path);

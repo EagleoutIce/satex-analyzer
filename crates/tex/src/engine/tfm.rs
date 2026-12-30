@@ -63,6 +63,12 @@ pub struct CharBox {
     pub italic: Scaled,
 }
 
+/// The `i`th big-endian halfword, `None` past the end of the file.
+fn halfword(bytes: &[u8], i: usize) -> Option<usize> {
+    let b = bytes.get(2 * i..2 * i + 2)?;
+    Some(usize::from(u16::from_be_bytes([b[0], b[1]])))
+}
+
 fn fix_word(bytes: &[u8], at: usize) -> Option<i64> {
     let word: [u8; 4] = bytes.get(at..at + 4)?.try_into().ok()?;
     Some(i64::from(i32::from_be_bytes(word)))
@@ -70,15 +76,12 @@ fn fix_word(bytes: &[u8], at: usize) -> Option<i64> {
 
 impl Metrics {
     pub fn parse(bytes: &[u8]) -> Option<Metrics> {
-        const JFM_IDS: [u16; 2] = [11, 9];
-        let id = u16::from_be_bytes([*bytes.first()?, *bytes.get(1)?]);
+        const JFM_IDS: [usize; 2] = [11, 9];
+        let half = |i| halfword(bytes, i);
+        let id = half(0)?;
         if JFM_IDS.contains(&id) {
             return Self::parse_jfm(bytes, id == JFM_IDS[1]);
         }
-        let half = |i: usize| -> Option<usize> {
-            let b = bytes.get(2 * i..2 * i + 2)?;
-            Some(usize::from(u16::from_be_bytes([b[0], b[1]])))
-        };
         let [_lf, lh, bc, ec, nw, nh, nd, ni, nl, nk, ne, np] =
             [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(|i| half(i).unwrap_or(0));
         let header = 4 * PREAMBLE_HALFWORDS / 2;
@@ -123,9 +126,9 @@ impl Metrics {
     /// A JFM file: two more halfwords lead, and the character types follow the header (jfm.pdf).
     fn parse_jfm(bytes: &[u8], tate: bool) -> Option<Metrics> {
         const LEAD: usize = 4;
-        let types = usize::from(u16::from_be_bytes([bytes[2], *bytes.get(3)?]));
+        let types = halfword(bytes, 1)?;
         let tfm = bytes.get(LEAD..)?;
-        let header = usize::from(u16::from_be_bytes([*tfm.get(2)?, *tfm.get(3)?]));
+        let header = halfword(tfm, 1)?;
         let at = 4 * (PREAMBLE_HALFWORDS / 2 + header);
         let table = tfm.get(at..at + 4 * types)?;
         let rest: Vec<u8> = [&tfm[..at], &tfm[at + 4 * types..]].concat();
@@ -663,7 +666,14 @@ mod broken_input {
         valid.extend([255, 65, 128, 0, 128, 65, 128, 0]);
         valid.extend([0; 4 * 4]);
         assert!(Metrics::parse(&valid).is_some());
-        for bytes in crate::util::damaged(&valid) {
+        // the same font as a JFM file: an id and a count of one character type lead
+        let mut jfm = vec![0, 11, 0, 1];
+        jfm.extend(&valid[..32]);
+        jfm.extend([0, 65, 0, 1]);
+        jfm.extend(&valid[32..]);
+        assert!(Metrics::parse(&jfm).is_some_and(|font| font.japanese() == Some(false)));
+        let cuts = (0..6).map(|n| jfm[..n].to_vec());
+        for bytes in crate::util::damaged(&valid).into_iter().chain(crate::util::damaged(&jfm)).chain(cuts) {
             let Some(font) = Metrics::parse(&bytes) else { continue };
             font.char_range();
             font.boundary_char();

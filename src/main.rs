@@ -173,7 +173,8 @@ const EMPTY_DOCUMENT: &str = "\\documentclass{article}\n\\begin{document}\n\\end
 fn main() {
     satex::util::set_program_id(env!("SATEX_SOURCE_ID"));
     satex::install();
-    satex::project::paths::fix_path();
+    // SAFETY: the first call of `main`, no thread is started yet
+    unsafe { satex::project::paths::fix_path() };
     #[cfg(target_os = "linux")]
     if let (Some(flag), Some(keep)) = (std::env::args_os().nth(1), std::env::args_os().nth(2))
         && flag == satex::cli::warm::REAP

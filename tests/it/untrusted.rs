@@ -634,3 +634,22 @@ fn trust_on_the_command_line_covers_the_settings_of_that_run() {
         assert!(!said.contains("limits.steps"), "{args:?}: {said}");
     }
 }
+
+/// The settings file of a project is the project's word: nested ever deeper it must not hold the run.
+#[test]
+fn a_settings_file_nested_without_end_is_not_read() {
+    let read = |name: &str, yaml: &str| {
+        let root = project(name, &[("satex.yaml", yaml)]);
+        satex::project::config::Config::read(&root.join("project/satex.yaml"))
+    };
+    let deep = |open: &str, close: &str| format!("a: {}{}\n", open.repeat(100_000), close.repeat(100_000));
+    let quoted = format!("a: {}\n", "[\"]\",".repeat(100_000));
+    let started = std::time::Instant::now();
+    for yaml in [deep("[", "]"), deep("{", "}"), deep("[{", "}]"), quoted] {
+        assert!(read("deep-yaml", &yaml).is_none());
+    }
+    // minutes, were they parsed
+    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    let broad = |brackets: usize| format!("engine: pdftex\n# {}\n", "[".repeat(brackets));
+    assert!(read("broad-yaml", &broad(4096)).is_some() && read("broad-yaml", &broad(4097)).is_none());
+}
