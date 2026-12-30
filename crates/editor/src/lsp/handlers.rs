@@ -3487,7 +3487,7 @@ fn command_items(
         // a probe the answer has no time for is left where it is, as nobody else is answered meanwhile
         let ask = || {
             let math = if i < probes { crate::analysis::probe::needs_math(analysis, sym) } else { None };
-            (query::call_items(analysis, sym, i < probes), math)
+            (query::call_items_least(analysis, sym, i < probes), math)
         };
         let Some((read, math)) =
             (if i < probes { crate::analysis::probe::in_time(analysis, sym, ask) } else { Some(ask()) })
@@ -3579,6 +3579,10 @@ fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env:
             it.insert_text_format = Some(InsertTextFormat::SNIPPET);
         }
         it.data = Some(serde_json::json!({ "package": package, "args": args }));
+        // only a shipped index says them: an editor asks once the name is taken
+        if args.is_none() && !env {
+            ask_when_taken(&mut it);
+        }
         it
     };
     let sources = crate::linter::fix::Sources::default();
@@ -3748,7 +3752,7 @@ pub fn insertion(analysis: &Analysis, name: &str, package: Option<&str>, unread:
         (sym, package) = (None, Some(told.package));
     }
     let package = package.as_deref();
-    if let Some(read) = sym.and_then(|sym| query::call_items(analysis, sym, true)) {
+    if let Some(read) = sym.and_then(|sym| query::call_items_least(analysis, sym, true)) {
         let roles = crate::analysis::roles::roles(analysis, name);
         return Some(signature_snippet(name, &read, &roles).map_or_else(|| name.to_string(), |(_, snippet)| snippet));
     }
@@ -3783,7 +3787,10 @@ fn wrap_math(
     let range = Range { start: to_lsp(doc, start), end: to_lsp(doc, pos) };
     for it in items.iter_mut().filter(|i| i.data.as_ref().is_some_and(|d| d["math"] == true)) {
         let body = it.insert_text.take().unwrap_or_else(|| it.label.clone());
-        let new_text = format!("{open}\\{body}$0{close}");
+        // a second `$0` would be a second caret
+        let caret = if body.contains("$0") { "" } else { "$0" };
+        let new_text = format!("{open}\\{body}{caret}{close}");
+        it.sort_text = it.sort_text.take().map(|s| format!("}}{s}"));
         it.text_edit = Some(lsp_types::CompletionTextEdit::Edit(TextEdit { range, new_text }));
         it.insert_text_format = Some(InsertTextFormat::SNIPPET);
         it.filter_text = Some(format!("\\{}", it.label));

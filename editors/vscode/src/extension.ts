@@ -20,6 +20,7 @@ import { settings } from './settings';
 import { lightBulb, manage, openView } from './views';
 import { adopt, applyLink, offline, trust } from './web';
 import { widgets } from './widgets';
+import { askWhenTaken, inWord, Offer } from './completions';
 
 const RELEASES = 'https://github.com/EagleoutIce/satex-analyzer/releases';
 let client: LanguageClient | undefined;
@@ -313,21 +314,25 @@ async function warnPeers(context: vscode.ExtensionContext, others: string[]): Pr
     await offer('info', 'SaTeX: reload the window to stop the removed copy.', 'reload');
 }
 
-/** The arguments of environment `name`, taken from a list before a run said them (the item's command): a field each
- * after its `\begin{name}`, `pkg` the package the server loads where the document lacks it. */
-async function fillEnvironment(name: string, pkg: string | null): Promise<void> {
+/** The arguments of command or environment `name`, taken from a list before a run said them (the item's command): a
+ * field each after its `\name` or `\begin{name}`, `pkg` the package the server loads where the document lacks it. */
+async function fillArguments(name: string, pkg: string | null, command: boolean): Promise<void> {
     const editor = vscode.window.activeTextEditor;
     if (!editor || !client) { return; }
-    const document = editor.document, opened = `\\begin{${name}}`;
+    const document = editor.document, opened = command ? `\\${name}` : `\\begin{${name}}`;
     let line = editor.selection.active.line;
     while (line >= 0 && !document.lineAt(line).text.includes(opened)) { line--; }
     if (line < 0) { return; }
     const data = { fill: true, uri: client.code2ProtocolConverter.asUri(document.uri), package: pkg };
-    const item = await client.sendRequest<{ data?: { insert?: string } }>('completionItem/resolve', { label: name, kind: 9, data });
-    const insert = item.data?.insert, text = document.lineAt(line).text;
+    const kind = command ? 3 : 9;
+    const item = await client.sendRequest<{ data?: { insert?: string } }>('completionItem/resolve', { label: name, kind, data });
+    let insert = item.data?.insert;
+    if (command) { insert = insert?.startsWith(name) ? insert.slice(name.length) : undefined; }
+    const text = document.lineAt(line).text;
     const end = text.lastIndexOf(opened) + opened.length;
     // arguments written meanwhile stay as they are
-    if (insert && text.slice(end).trim() === '') { await editor.insertSnippet(new vscode.SnippetString(insert), new vscode.Position(line, end)); }
+    const written = command ? /^[A-Za-z@{[*]/.test(text.slice(end)) : text.slice(end).trim() !== '';
+    if (insert && !written) { await editor.insertSnippet(new vscode.SnippetString(insert), new vscode.Position(line, end)); }
 }
 
 /** The commands and the Actions view, there from the start: a window without a server still restarts, opens settings and says why. */
@@ -341,7 +346,7 @@ function registerCommands(context: vscode.ExtensionContext): vscode.Disposable[]
         command('satex.traceClose', () => steps.clear()),
         command('satex.traceAtCursor', traceAtCursor),
         command('satex.compile', compile),
-        command('satex.fillEnvironment', fillEnvironment),
+        command('satex.fillArguments', fillArguments),
         command('satex.focus', () => vscode.commands.executeCommand('workbench.actions.view.problems')),
         command('satex.caches', showCaches),
         // the table and image dialogs (crates/editor/src/lsp/dialogs.rs): `satex/dialog` in a webview
@@ -399,13 +404,11 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                     trust(document, hover);
                     return hover;
                 },
-                // an environment whose arguments no run has said yet: taken, it asks for them
                 provideCompletionItem: async (document, position, context, token, next) => {
                     const list = await next(document, position, context, token);
-                    for (const item of (Array.isArray(list) ? list : list?.items ?? []) as (vscode.CompletionItem & { data?: { known?: boolean; package?: string } })[]) {
-                        if (item.data?.known !== false) { continue; }
-                        const name = typeof item.label === 'string' ? item.label : item.label.label;
-                        item.command = { title: 'arguments', command: 'satex.fillEnvironment', arguments: [name, item.data.package ?? null] };
+                    for (const item of (Array.isArray(list) ? list : list?.items ?? []) as Offer[]) {
+                        inWord(item);
+                        askWhenTaken(item);
                     }
                     return list;
                 },

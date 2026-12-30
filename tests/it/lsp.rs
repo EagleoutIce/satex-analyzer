@@ -8556,6 +8556,50 @@ fn a_math_command_completed_in_text_is_set_in_math() {
 }
 
 #[test]
+fn a_math_command_in_text_stands_behind_the_text_commands() {
+    let text = "\\documentclass{article}\n\\begin{document}\nSee \\f\n\n\\(\\f\\)\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("math-behind", text);
+    let order = |server: &mut Server, line, col| {
+        let items = complete(server, &uri, line, col);
+        let at = |label: &str| labels(&items).iter().position(|l| *l == label).unwrap_or_else(|| panic!("{label}"));
+        (at("flat"), at("fussy"))
+    };
+    let (flat, fussy) = order(&mut server, 2, 6);
+    assert!(fussy < flat, "in text: {fussy} {flat}");
+    let (flat, fussy) = order(&mut server, 4, 4);
+    assert!(flat < fussy, "in a formula: {flat} {fussy}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_command_read_in_part_still_writes_its_braces() {
+    // beamer's `\section<mode>*[short]{title}`: the probe sees the title, not the end
+    let text = "\\documentclass{beamer}\n\\begin{document}\n\\sectio\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("read-in-part", text);
+    let items = complete(&mut server, &uri, 2, 7);
+    let section = items.iter().find(|i| i["label"] == "section").unwrap_or_else(|| panic!("{:?}", labels(&items)));
+    assert!(section["insertText"].as_str().is_some_and(|w| w.starts_with("section{")), "{section}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_command_of_a_package_not_loaded_asks_for_its_braces() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\hre\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("unloaded-braces", text);
+    let items = complete(&mut server, &uri, 2, 4);
+    let href = items.iter().find(|i| i["label"] == "href").unwrap_or_else(|| panic!("{:?}", labels(&items)));
+    assert_eq!(href["data"]["known"], false, "{href}");
+    let data = json!({ "fill": true, "uri": uri, "package": href["data"]["package"] });
+    let id = server.request("completionItem/resolve", json!({ "label": "href", "kind": 3, "data": data }));
+    let insert = server.response(id)["result"]["data"]["insert"].clone();
+    assert!(insert.as_str().is_some_and(|i| i.starts_with("href{")), "{insert}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_math_command_typed_whole_in_text_is_set_in_math() {
     let lines = ["Let's look at \\sum and more", "In \\(x\\) the \\sum", "Then \\(y\\) \\sum"];
     let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{}\n\\end{{document}}\n", lines.join("\n\n"));

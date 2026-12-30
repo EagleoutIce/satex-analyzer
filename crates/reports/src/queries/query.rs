@@ -5776,9 +5776,29 @@ pub fn call_items(analysis: &Analysis, sym: Sym, probe: bool) -> Option<Vec<crat
     items_of(found)
 }
 
-/// [`call_items`] without a probe, else as a run before said ([`crate::analysis::probe::taken_before`]).
+/// What a call surely writes: [`call_items`], else the braces a probe that did not see the end read for sure.
+pub fn call_items_least(analysis: &Analysis, sym: Sym, probe: bool) -> Option<Vec<crate::engine::tex::ArgType>> {
+    let found = match probe {
+        true => crate::analysis::probe::takes(analysis, sym),
+        false => crate::analysis::probe::taken(analysis, sym).flatten(),
+    };
+    least_of(found?)
+}
+
+/// [`call_items_least`] without a probe, else as a run before said ([`crate::analysis::probe::taken_before`]).
 pub fn call_items_before(analysis: &Analysis, sym: Sym) -> Option<Vec<crate::engine::tex::ArgType>> {
-    call_items(analysis, sym, false).or_else(|| crate::analysis::probe::taken_before(analysis, sym).and_then(items_of))
+    call_items_least(analysis, sym, false)
+        .or_else(|| crate::analysis::probe::taken_before(analysis, sym).and_then(least_of))
+}
+
+fn least_of(mut found: crate::analysis::probe::Probed) -> Option<Vec<crate::engine::tex::ArgType>> {
+    use crate::engine::tex::ArgType as A;
+    if !found.complete {
+        let read = found.spec.items.iter().take_while(|i| matches!(i, A::Star | A::Optional(_) | A::Mandatory)).count();
+        found.spec.items.truncate(read);
+        found.complete = found.spec.items.contains(&A::Mandatory);
+    }
+    items_of(found)
 }
 
 fn items_of(found: crate::analysis::probe::Probed) -> Option<Vec<crate::engine::tex::ArgType>> {

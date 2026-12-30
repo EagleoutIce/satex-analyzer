@@ -3053,14 +3053,19 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                 })
             });
             let mut result = result.unwrap_or(lsp_types::CompletionResponse::Array(Vec::new()));
-            if docs.get(&uri).is_some_and(|d| d.analysis.is_none()) {
-                result = lsp_types::CompletionResponse::List(lsp_types::CompletionList {
-                    is_incomplete: true,
-                    items: match result {
+            // no run has read the document yet: what its text introduces comes from the text
+            if let Some(doc) = docs.get(&uri).filter(|d| d.analysis.is_none()) {
+                let mut items = offers::Offers::own(&uri, &doc.text, pos);
+                let had: HashSet<String> = items.iter().map(|i| i.label.clone()).collect();
+                items.extend(
+                    match result {
                         lsp_types::CompletionResponse::Array(items) => items,
                         lsp_types::CompletionResponse::List(list) => list.items,
-                    },
-                });
+                    }
+                    .into_iter()
+                    .filter(|i| !had.contains(&i.label)),
+                );
+                result = lsp_types::CompletionResponse::List(lsp_types::CompletionList { is_incomplete: true, items });
             }
             let items = match &mut result {
                 lsp_types::CompletionResponse::Array(items) => items,

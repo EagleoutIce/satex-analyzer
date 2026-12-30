@@ -2,15 +2,18 @@
 //! wait for nothing the engine does.
 
 use std::collections::HashSet;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use lsp_types::{CompletionItem, CompletionList, CompletionTextEdit, InsertTextFormat, Position, Uri};
+use regex::Regex;
 
 use crate::fixed::HashMap;
 
 const SHOWN: usize = 200;
 const COLD: &str = "*Still working this out: hover again for more.*\n";
 const KEPT: usize = 64;
+/// Bytes of a bibliography a cold list reads.
+const BIB_READ: u64 = 1 << 20;
 
 #[derive(Default)]
 pub(super) struct Offers {
@@ -74,6 +77,65 @@ impl Place {
             .map(move |(i, kind)| &text[i + kind.len()..])
             .map(move |rest| &rest[..rest.find(|c: char| !part(c)).unwrap_or(rest.len())])
             .filter(move |word| !word.is_empty() && *word != self.typed)
+    }
+}
+
+fn offer(word: &str, args: Option<&str>, sort_text: String) -> CompletionItem {
+    let mut item = CompletionItem { label: word.to_string(), sort_text: Some(sort_text), ..Default::default() };
+    let writes = args.map(|a| super::handlers::letters_snippet(word, a));
+    if let Some(writes) = writes.filter(|w| w != word) {
+        (item.insert_text, item.insert_text_format) = (Some(writes), Some(InsertTextFormat::SNIPPET));
+    }
+    item
+}
+
+/// What `text` and its bibliographies introduce for `place`, with the arguments a command's definer says.
+fn introduced(uri: &Uri, text: &str, place: &Place) -> Vec<(String, Option<String>)> {
+    static DEFS: LazyLock<[Regex; 5]> = LazyLock::new(|| {
+        [
+            r"\\(?:[gex]?def|[A-Za-z]*(?:[Nn]ew|[Pp]rovide|[Dd]eclare)[A-Za-z]*\*?)\s*\{?\s*\\([A-Za-z@]+)\s*\}?((?:#\d)*)(?:\[(\d)\](\[)?)?(?:\s*\{([ !+a-zA-Z]*)\})?",
+            r"\\[A-Za-z]*(?:[Nn]ew|[Pp]rovide)[A-Za-z]*[Ee]nvironment\*?\s*\{([^}]+)\}",
+            r"\\label\s*\{([^}]+)\}",
+            r"\\bibitem(?:\[[^\]]*\])?\s*\{([^}]+)\}",
+            r"\\(?:bibliography|addbibresource)\s*(?:\[[^\]]*\])?\{([^}]+)\}",
+        ]
+        .map(|r| Regex::new(r).expect("valid regex"))
+    });
+    let [command, environment, label, item, database] = &*DEFS;
+    let code: String = text.lines().map(|l| [super::handlers::uncommented(l), "\n"].concat()).collect();
+    let named = |re: &Regex| re.captures_iter(&code).map(|c| (c[1].to_string(), None)).collect::<Vec<_>>();
+    match place.kind.as_str() {
+        "\\" => command
+            .captures_iter(&code)
+            .map(|c| {
+                let group = |i: usize| c.get(i).map_or("", |m| m.as_str());
+                let count = match group(3).parse::<usize>() {
+                    Ok(n) => n.saturating_sub(usize::from(!group(4).is_empty())),
+                    Err(_) => group(2).matches('#').count().max(group(5).matches('m').count()),
+                };
+                (group(1).to_string(), Some("m".repeat(count)))
+            })
+            .collect(),
+        "\\begin{" | "\\end{" => named(environment),
+        k if k.ends_with("ref{") => named(label),
+        k if k.contains("cite") => {
+            let mut keys = named(item);
+            let dir = super::handlers::uri_to_path(uri).and_then(|p| p.parent().map(std::path::Path::to_path_buf));
+            for found in database.captures_iter(&code) {
+                for file in found[1].split(',').map(str::trim) {
+                    let file = dir.as_deref().map(|d| d.join(file).with_extension("bib"));
+                    let Some(bytes) = file.and_then(|f| crate::util::head(&f, BIB_READ).ok()) else { continue };
+                    let entries = String::from_utf8_lossy(&bytes);
+                    keys.extend(entries.lines().filter_map(|l| {
+                        let (kind, rest) = l.trim_start().strip_prefix('@')?.split_once('{')?;
+                        let text = ["string", "preamble", "comment"].iter().any(|s| kind.eq_ignore_ascii_case(s));
+                        (!text).then(|| (rest.split(',').next().unwrap_or_default().trim().to_string(), None))
+                    }));
+                }
+            }
+            keys
+        }
+        _ => Vec::new(),
     }
 }
 
@@ -184,6 +246,17 @@ impl Offers {
         out
     }
 
+    /// What the text itself introduces for the place, ahead of what a run that did not read it can list.
+    pub(super) fn own(uri: &Uri, text: &str, pos: Position) -> Vec<CompletionItem> {
+        let Some(place) = Place::at(text, pos) else { return Vec::new() };
+        let mut had = HashSet::new();
+        (introduced(uri, text, &place).into_iter())
+            .filter(|(word, _)| *word != place.typed && place.fits(word) && had.insert(word.clone()))
+            .enumerate()
+            .map(|(i, (word, args))| offer(&word, args.as_deref(), format!("!{i:04}")))
+            .collect()
+    }
+
     pub(super) fn known(&self, uri: &Uri, text: &str, pos: Position) -> CompletionList {
         let Some(place) = Place::at(text, pos) else {
             return CompletionList { is_incomplete: true, items: Vec::new() };
@@ -198,21 +271,19 @@ impl Offers {
             names = run.into_iter().flat_map(|n| n.iter()).collect();
             names.sort_by_key(|&n| (!n.0.starts_with(&place.typed), &n.0));
         }
-        let args: HashMap<&str, &str> =
-            names.iter().filter_map(|(n, a, _)| Some((n.as_str(), a.as_deref()?))).collect();
-        let words = place.words(text).map(|w| (0, w)).chain(names.iter().map(|(n, ..)| (1, n.as_str())));
+        let own = introduced(uri, text, &place);
+        let args: HashMap<&str, &str> = (names.iter().filter_map(|(n, a, _)| Some((n.as_str(), a.as_deref()?))))
+            .chain(own.iter().filter_map(|(n, a)| Some((n.as_str(), a.as_deref()?))))
+            .collect();
+        let words = (own.iter().map(|(n, _)| (0, n.as_str())))
+            .chain(place.words(text).map(|w| (0, w)))
+            .chain(names.iter().map(|(n, ..)| (1, n.as_str())));
         for (rank, word) in words {
             if items.len() >= SHOWN {
                 break;
             }
             if place.fits(word) && had.insert(word.to_string()) {
-                let sort_text = Some(format!("~{rank}{:04}", items.len()));
-                let mut item = CompletionItem { label: word.to_string(), sort_text, ..Default::default() };
-                let writes = args.get(word).map(|a| super::handlers::letters_snippet(word, a));
-                if let Some(writes) = writes.filter(|w| w != word) {
-                    (item.insert_text, item.insert_text_format) = (Some(writes), Some(InsertTextFormat::SNIPPET));
-                }
-                items.push(item);
+                items.push(offer(word, args.get(word).copied(), format!("~{rank}{:04}", items.len())));
             }
         }
         CompletionList { is_incomplete: true, items }
@@ -260,6 +331,27 @@ mod tests {
         assert_eq!(labels(&list), ["section"]);
         let list = offers.known(&uri, &format!("\\begin{{fi\n{text}"), end("\\begin{fi"));
         assert_eq!(labels(&list), ["figure"]);
+    }
+
+    #[test]
+    fn a_cold_start_lists_what_the_text_defines() {
+        let uri: Uri = "file:///a.tex".parse().unwrap();
+        let text = "\\newcommand\\one[1]{#1}\\newcommand{\\opt}[2][d]{}\\def\\onedef#1{}\n\
+                    \\NewDocumentCommand{\\onedoc}{s m m}{}\\newenvironment{mine}{}{}\\label{eq:a}\\bibitem[x]{knuth}\n";
+        let offers = Offers::default();
+        let of = |typed: &str| {
+            let list = offers.known(&uri, &format!("{typed}\n{text}"), end(typed));
+            let written = |i: &CompletionItem| i.insert_text.clone().unwrap_or_else(|| i.label.clone());
+            list.items.iter().map(written).collect::<Vec<_>>()
+        };
+        assert_eq!(of("\\one"), ["one{$1}$0", "onedef{$1}$0", "onedoc{$1}{$2}$0"]);
+        assert_eq!(of("\\opt"), ["opt{$1}$0"]);
+        assert_eq!(of("\\begin{mi"), ["mine"]);
+        assert_eq!(of("\\cref{"), ["eq:a"]);
+        assert_eq!(of("\\citep{kn"), ["knuth"]);
+        let text = format!("\\on\n{text}");
+        let own = Offers::own(&uri, &text, end("\\on"));
+        assert_eq!(own.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["one", "onedef", "onedoc"]);
     }
 
     #[test]

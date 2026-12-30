@@ -9,7 +9,10 @@ export class Uri {
     static joinPath(u: Uri, ...parts: string[]) { return new Uri([u.fsPath, ...parts].join('/')); }
     toString() { return `file://${this.fsPath}`; }
 }
-export class Position { constructor(readonly line: number, readonly character: number) {} }
+export class Position { constructor(readonly line: number, readonly character: number) {} translate(l = 0, c = 0) { return new Position(this.line + l, this.character + c); } }
+export class SnippetString { constructor(readonly value: string) {} }
+export class TextEdit { constructor(readonly range: unknown, readonly newText: string) {} static insert(at: Position, text: string) { return new TextEdit(new Range(at, at), text); } }
+export enum CompletionItemKind { Function = 2, Module = 8 }
 export class Range {
     readonly start: Position; readonly end: Position;
     constructor(a: number | Position, b: number | Position, c = 0, d = 0) {
