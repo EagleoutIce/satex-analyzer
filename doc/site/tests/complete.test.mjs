@@ -326,3 +326,13 @@ test('braces said late go behind the \\begin of their environment, the caret in 
   assert.equal(bracesLate('', 'alignat*', doc, at), null);
   assert.equal(bracesLate('{$1}', 'alignat*', '\\begin{alignat*}{2}\n', 20), null);
 });
+
+test('a shape once shown stays while an answer says the arguments are not known', () => {
+  const { remember, shaped } = self.satexViews.complete;
+  const memo = new Map(), shape = { detail: '{⟨arg⟩}' }, later = { label: 'textbf', doc: 'Sets text in bold.', insertText: 'textbf', data: { args: null } };
+  remember(memo, [{ label: 'textbf', doc: 'Sets text in bold.', labelDetails: shape, data: { known: true, args: 'm' } }]);
+  assert.deepEqual(shaped(memo, later).labelDetails, shape);
+  remember(memo, [later]);
+  assert.deepEqual(shaped(memo, later).labelDetails, shape, 'an answer without them does not forget them');
+  assert.equal(shaped(memo, { label: 'textbf', data: { known: true, args: '' } }).labelDetails, undefined, 'known to take none: none');
+});

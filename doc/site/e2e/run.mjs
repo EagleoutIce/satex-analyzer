@@ -40,6 +40,7 @@ import { layout } from './kinds/layout.mjs';
 import { motion } from './kinds/motion.mjs';
 import { texlive } from './kinds/texlive.mjs';
 import { pages } from './kinds/pages.mjs';
+import { firstLanding, firstPlay, firstDb, firstDbDraw } from './kinds/first-visit.mjs';
 import { SCENARIOS, TIERS } from './scenarios/index.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -59,7 +60,7 @@ const PINS = [...readFileSync(join(ROOT, 'tests/reports.yaml'), 'utf8').matchAll
 const REPORTED = new Set(PINS.flat());
 for (const pins of PINS) if (!pins.some((n) => TIERS.quick.includes(n))) throw new Error(`tests/reports.yaml: none of ${pins.join(', ')} is in the quick tier`);
 for (const n of REPORTED) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(`tests/reports.yaml: no scenario ${n}`);
-const RUN = { ...KINDS, pages, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, season, user, big, swap, menus, cold, offline, lostFiles, tabWaits, offers, shown, start, layout, motion, texlive };
+const RUN = { ...KINDS, pages, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, season, user, big, swap, menus, cold, offline, lostFiles, tabWaits, offers, shown, start, layout, motion, texlive, firstLanding, firstPlay, firstDb, firstDbDraw };
 
 const SIDE_BY_SIDE = new Set(['type', 'click', 'tint', 'select', 'col', 'forest', 'complete', 'dbl', 'foot', 'echo', 'gutter', 'close']);
 
@@ -94,7 +95,7 @@ async function runner(url) {
     // A fresh browser context per scenario, so that no caret, cache or edit leaks between them.
     watch(p = await page(b.cdp, url, OUT));
     ctx.opened = watch;
-    if (!['cold', 'pages'].includes(kind) && !await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000)) throw new Error('the playground did not start');
+    if (!['cold', 'pages', 'firstLanding', 'firstPlay', 'firstDb', 'firstDbDraw'].includes(kind) && !await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000)) throw new Error('the playground did not start');
   };
   const run = async (sc, round) => {
     const t0 = Date.now();

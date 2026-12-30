@@ -4069,8 +4069,14 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     return { from: end, to: end, insert: text, caret: end + caret };
   };
   const argShape = (i: Completion): string => i.labelDetails?.detail ?? '';
+  /** `i`, with the arguments `memo` knows it takes where an answer says they are not known (not asked since the last
+   * run): what a list showed beside a name stays there. */
+  const shaped = <T extends Completion>(memo: Map<string, Completion>, i: T): T => {
+    const had = memo.get(i.label)?.labelDetails;
+    return had && !argShape(i) && unknown(i) ? { ...i, labelDetails: had } : i;
+  };
   const remember = (memo: Map<string, Completion>, items: Completion[]) => {
-    for (const { textEdit: _, sortText: _s, ...i } of items) if (argShape(i) || docOf(i)) memo.set(i.label, i);
+    for (const { textEdit: _, sortText: _s, ...i } of items) if (argShape(i) || docOf(i)) memo.set(i.label, shaped(memo, i));
   };
   const recall = <T extends Completion>(memo: Map<string, Completion> | undefined, i: T): T => {
     const m = memo?.get(i.label);
@@ -4232,6 +4238,6 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
     }
     return out;
   };
-  return { selection, followRows, rowsWin, rowsOf, complete: { rank, scattered, prefixed, kept, remember, recall, shapeOf: argShape, reselect, settled, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, unknown, itemWriting, argumentsLate, bracesLate, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, glyphSheet, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
+  return { selection, followRows, rowsWin, rowsOf, complete: { rank, scattered, prefixed, kept, remember, recall, shaped, shapeOf: argShape, reselect, settled, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, snippet, unknown, itemWriting, argumentsLate, bracesLate, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, glyphSheet, tikzTarget }, loads: { unlanded, lacked }, find: { fuzzy, grep }, tipBag, yaml, history: { historyEvent }, render, RENDER, hue, passes, masterDetail, usesView, fold, SPEC, mix, colorBand, oklch, drawing: { expandStyles, STYLE_DEF, parse, emit, plain, mermaidIn, mermaidOut, mermaidLoss, layout, importMermaid, tipsOf, toMatrix, cellPlaces, toLayer, picOptions, picXf, relocate, relPos, nearestAnchor, anchorAt, tipMarker, shapeSample, shapeList, cycle, gridGap, written, readingName, nextName, STYLE }, forest: forestFns, circuit: { parse: cParse, body: cBody, emit: cEmit }, page: { pageOf, pageBox, textArea, styleNow, taggedNote, pageNodes, numberNodes, numberInForce, headerOf, headerCalls, headerNodes, footSetup, fmtRead, fmtWrite, styleNodes, styleSet, styleEdits }, dev: { traceCsv, stateHtml }, templates: { fill, filled, chosen } };
 })();
 self.satexViews = satexViews;

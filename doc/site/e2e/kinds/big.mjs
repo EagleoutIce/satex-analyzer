@@ -148,13 +148,13 @@ export async function offers(p, sc) {
     await sleep(1200 * slow());
     const { keys, frames } = await p.eval(`({ keys: __offers.keys.filter((k) => k[0] >= ${t0}), frames: __offers.frames.filter((f) => f[0] >= ${t0}) })`);
     const waits = keys.map(([t], i) => {
-      const name = sc.type.slice(1, i + 1).toLowerCase();
-      const hit = frames.find(([ft, n, top, typed]) => ft >= t && n > 0 && typed === sc.type.slice(0, i + 1) && (name.length < 2 ? top.toLowerCase().includes(name) : top === sc.first));
-      return hit && hit[0] <= (keys[i + 1]?.[0] ?? Infinity) + 1 ? Math.round(hit[0] - t) : hit ? null : Infinity;
+      // the first offer that fits the text as typed up to this key, or further: a key typed before it came waits for it too
+      const hit = frames.find(([ft, n, top, typed]) => ft >= t && n > 0 && typed.length > i && sc.type.startsWith(typed) && (typed.length < 3 ? top.toLowerCase().includes(typed.slice(1).toLowerCase()) : top === sc.first));
+      return hit ? Math.round(hit[0] - t) : Infinity;
     });
-    const seen = waits.filter((w) => w !== null), sorted = [...seen].sort((a, b) => a - b), p90 = sorted[Math.floor(sorted.length * 0.9)] ?? Infinity, most = Math.max(...seen);
+    const sorted = [...waits].sort((a, b) => a - b), p90 = sorted[Math.floor(sorted.length * 0.9)] ?? Infinity, most = Math.max(...waits);
     res.info[label] = { waits: waits.map((w) => w === Infinity ? 'none' : w), p90, most };
-    if (waits.at(-1) == null || most > sc.most * slow()) res.fails.push(`${label}: an offer for "${sc.type}" took ${most === Infinity ? 'longer than the wait' : most + ' ms'} > ${sc.most} ms (per key: ${waits.map((w) => w === Infinity ? 'none' : w ?? '-').join(' ')})`);
+    if (most > sc.most * slow()) res.fails.push(`${label}: an offer for "${sc.type}" took ${most === Infinity ? 'longer than the wait' : most + ' ms'} > ${sc.most} ms (per key: ${waits.map((w) => w === Infinity ? 'none' : w).join(' ')})`);
     else if (p90 > sc.norm) res.perf.push(`${label}: offers for "${sc.type}" at the 90th percentile after ${p90} ms > ${sc.norm} ms`);
     await p.key('Escape');
   };

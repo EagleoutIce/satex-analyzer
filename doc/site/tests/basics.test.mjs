@@ -104,6 +104,9 @@ test('the engine of a named program is satex\'s, whatever folder names it', () =
     assert.deepEqual(engineWhy(`% !TeX program = ${program}\n`), [kernel, 'magic comment', program]);
   assert.deepEqual(engineWhy('% !TeX program = /usr/bin/XeLaTeX.exe\n'), ['xetex', 'magic comment', 'xelatex']);
   assert.deepEqual(engineWhy('% !TeX program = tectonic\n'), ['pdftex', 'default', 'tectonic']);
+  // a comment names the engine, the text its format (\bye and no class: plain TeX)
+  assert.deepEqual(engineWhy('% !TeX program = pdftex\nx\n\\bye\n'), ['plain', 'magic comment', 'pdftex']);
+  assert.deepEqual(engineWhy('% !TeX program = xelatex\nx\n\\bye\n'), ['xetex', 'magic comment', 'xelatex']);
 });
 
 test('the settings say which environments hold math or verbatim text', () => {

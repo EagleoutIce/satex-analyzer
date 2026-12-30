@@ -8,6 +8,8 @@ const PAGEY = `(() => { const s = document.querySelector('#play-pdf .pdf-pages')
 const WORDS = (re) => `JSON.stringify(satexPdfWords().filter((w) => ${re}.test(w[5])).map((w) => [w[0], Math.round(w[1]), Math.round(w[4]), w[5]]).slice(0, 40))`;
 const ECHO = `JSON.stringify([...document.querySelectorAll('#play-pdf .pdf-echo')].map((x) => x.textContent + '|' + (x.__texts ?? []).map((q) => q.t).join(' ')))`;
 const TOAST = `document.querySelector('#play-toast')?.textContent`;
+// the footer's caret is there once the page layout was read: the keys wait for it
+const CARET = { until: { sel: '#play-pdf .pdf-caret' }, ms: 30000 };
 const TABLE = String.raw`\documentclass{article}
 \usepackage{array}
 \begin{document}
@@ -26,15 +28,15 @@ export default [
   { name: 'gloss-type-builds', word: is('typesetting'), src: (t) => t.indexOf('typesetting system') + 'typesetting'.length, keys: ['n', 'n', 'Pause', 'g', 'g', 'Pause', 'x'], pauseMs: 7000, minBuilds: 1,
     expect: () => null, contains: [/description=\{the typesettingnnggx system/],
     steps: 'thesis.tex, PDF, Type on; click the end of "typesetting" in the glossary (page 4); type n, n, a pause for the build, g, g, a pause, x: the pages never scroll, the caret never jumps' },
-  { kind: 'user', name: 'gen-foot-number', pdf: true, example: 'thesis.tex', source: FANCY, word: is('Contents'),
-    do: [{ pdf: '2', page: 2, nth: 1 }, { wait: 800 }, { js: ECHO }, { shot: 'end' }],
+  { kind: 'user', name: 'gen-foot-number', pdf: true, settle: true, example: 'thesis.tex', source: FANCY, word: is('Contents'),
+    do: [{ pdf: '2', page: 2, nth: -1 }, CARET, { wait: 800 }, { js: ECHO }, { shot: 'end' }],
     expect: [{ js: /^\[\]$/ }],
     steps: 'the thesis with fancyhdr\'s \\fancyfoot[C]{\\thepage}; PDF, Type on; click the page number 2 at the foot of page 2: no echo over it (it drew "2" beside the page\'s own: "23")' },
-  { kind: 'user', name: 'gen-foot-type', pdf: true, example: 'thesis.tex', source: FANCY, word: is('Contents'),
-    do: [{ pdf: '2', page: 2, nth: 1 }, { wait: 800 }, { type: 'x' }, { wait: 800 }, { js: ECHO }, { shot: 'end' }],
+  { kind: 'user', name: 'gen-foot-type', pdf: true, settle: true, example: 'thesis.tex', source: FANCY, word: is('Contents'),
+    do: [{ pdf: '2', page: 2, nth: -1 }, CARET, { type: 'x' }, { wait: 800 }, { js: ECHO }, { shot: 'end' }],
     expect: [{ has: /\\fancyfoot\[C\]\{\\thepage\{\}x\}/ }, { js: /2x/ }],
     steps: 'the thesis with fancyhdr; click the end of the page number on page 2 and type x: the footer\'s call reads \\thepage{}x, the echo 2x' },
-  { kind: 'user', name: 'gen-foot-empty-page', pdf: true, example: 'thesis.tex', source: FANCY, word: is('Contents'),
+  { kind: 'user', name: 'gen-foot-empty-page', pdf: true, settle: true, example: 'thesis.tex', source: FANCY, word: is('Contents'),
     do: [{ js: `document.querySelector('#play-pdf .pdf-page[data-page="1"]').scrollIntoView({ block: 'end' })` }, { wait: 300 }, { click: { page: 1, fx: 0.5, fy: 0.837 } }, { wait: 600 }, { js: `${ECHO} + ' ' + ${TOAST}` }, { shot: 'end' }],
     expect: [{ js: /^\[\] Not typed here: page 1 prints no footer/ }],
     steps: 'the thesis with fancyhdr; click where the footer stands on the title page (empty page style): "Not typed here", no 1 drawn' },

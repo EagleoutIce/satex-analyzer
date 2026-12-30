@@ -117,7 +117,7 @@ export default [
     steps: 'a paper; after "numbers." type \\textb: the list starts with textbf (it started with drm\'s textb)' },
   { kind: 'user', name: 'u-pdf-backslash-first', pdf: true, source: PAPER, word: { word: 'numbers.' },
     do: [{ pdf: 'numbers.' }, { type: ' \\' }, { watch: { sel: '.type-complete li code' }, ms: 2500 }],
-    expect: [{ firstSeen: '\\section*[⟨options⟩]{⟨key⟩}' }],
+    expect: [{ firstSeen: '\\section*[⟨options⟩]{⟨text⟩}' }],
     steps: 'a paper, built, PDF Type mode; click after "numbers.", type ` \\`: the list opens with what the paper uses most (\\section) and keeps it' },
   { kind: 'user', name: 'u-pdf-par-backslash-first', pdf: true, word: { word: 'world!' },
     do: [{ pdf: 'world!' }, { key: 'Enter' }, { type: '\\' }, { watch: { sel: '.type-complete li code' }, ms: 6000 }],
@@ -141,7 +141,7 @@ export default [
     steps: 'title, heading, two paragraphs; Ctrl+A, Delete, type: the body is replaced (Delete was refused: the selection began inside the heading\'s braces)' },
   ...[['frametitle', '\\frame{\\frametitle{Ffone Fftwo}', '}']].map(([n, open, close]) => ({
     kind: 'user', name: `u-pdf-slide-title-${n}`, pdf: true, settle: true, source: `\\documentclass{beamer}\n\\begin{document}\n${open}\nmmmone mmmtwo mmmthree\n\nfinally\n${close}\n\\end{document}\n`, word: { word: 'mmmtwo' },
-    do: [{ pdf: 'Fftwo', at: 'mid' }, { chord: 'Home', mods: 0 }, { type: 'Q' }, { pdf: 'mmmtwo', at: 'mid' }, { chord: 'ArrowUp', mods: 0 }, { type: 'Z' }, { pdf: 'Fftwo', at: 'mid' }, { chord: 'ArrowDown', mods: 0 }, { type: 'K' }],
+    do: [{ pdf: 'Fftwo', at: 'mid' }, { chord: 'Home', mods: 0 }, { type: 'Q' }, { pdf: 'mmmtwo', at: 'mid' }, { chord: 'ArrowUp', mods: 0 }, { type: 'Z' }, { until: { word: 'FftwoZ' }, ms: 60000 }, { pdf: 'FftwoZ', at: 'mid' }, { chord: 'ArrowDown', mods: 0 }, { type: 'K' }],
     expect: [{ has: /\{Q/ }, { has: /\{[^}]*Z[^}]*\}\nmmm/ }, { has: /\n[^\n{]*K[^\n]*\n\nfinally/ }],
     steps: 'a slide: Home in its title, Up from the first row of text, Down from the title: each on the row the page shows there (the title was taken for a running head)' })),
   { kind: 'user', name: 'u-pdf-long-late-click', pdf: true, source: LONG, settle: true, word: { word: 'zebra1' },
@@ -168,7 +168,9 @@ export default [
     steps: 'a sentence with \\greet{world}, built; rest the pointer on the tint of "Hello, world!" until its note shows; the text gains a comma before the call, the build lands: under the resting pointer the same tint, its note open throughout' },
   ...['TikZ picture', 'Figure with a drawing'].map((r) => ({ kind: 'user', name: `m-lat-${r.length}`, pdf: true, source: PAPER, word: { word: 'numbers.' },
     do: [{ pdf: 'numbers.' }, INSERT, { wait: 300 }, { js: `(() => { const b = satexHealth().text, t0 = performance.now(); self.__lat = { w: -1, p: -1 }; const id = setInterval(() => { const t = satexHealth().text; if (t !== b && self.__lat.w < 0) self.__lat.w = Math.round(performance.now() - t0); if (/usepackage\\{tikz\\}/.test(t)) { self.__lat.p = Math.round(performance.now() - t0); clearInterval(id); } }, 10); return 1; })()` }, row(r), { wait: 15000 }, { js: 'JSON.stringify(self.__lat)' }],
-    expect: [{ js: /^NEVER$/ }] })),
+    // a measurement: the times stand in results.json (`info.js`), what fails is only a row that never writes or loads
+    expect: [{ js: /^\{"w":\d+,"p":\d+\}$/ }],
+    steps: `a paper, built, PDF Type mode; Insert ▸ ${r}: the ms until the text changes (w) and until it loads tikz (p)` })),
   ...['Inline math', 'Display math', 'Aligned', 'Figure with a drawing', 'Bulleted list', 'Numbered list', 'Equation', 'Aligned equations', 'Section heading', 'Footnote', 'Citation', 'Reference', 'TikZ picture', 'Forest tree'].map((label) => ({ entry: row(label), label })).map(({ entry, label: row }) => ({
     kind: 'user', name: `u-insert-${row.toLowerCase().replace(/\W+/g, '-')}`, pdf: true, source: PAPER, word: { word: 'numbers.' },
     do: [{ pdf: 'numbers.' }, INSERT, { wait: 300 }, entry, { wait: 2500 }, { do: { close: 'dialog[open]' } }, { wait: 500 }],

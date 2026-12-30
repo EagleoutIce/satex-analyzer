@@ -51,6 +51,7 @@ Each run writes `results.md`, `results.json` (with each page error's stack, `pag
 ## Tiers
 
 - `quick`: one scenario for each fault a user reported (`run.mjs` checks it) and a few behaviors no report covers, within about eight minutes.
+- `first-visit` (an area, in `quick` but for the search of `\draw` until the package data has it): the gate of a newcomer's visit, `--area first-visit`. The landing page, the playground and the database at 1280 and 390 px, light and dark, from an empty cache. Each step has a time limit (`kinds/first-visit.mjs`), and a visit has no page error, console error, failed request or main-thread task over 200 ms. The command line and the language server have theirs in `tests/it/first_visit.rs`.
 - `full`: every scenario. Timing bounds are reported beside a pass but fail nothing.
 - `perf`: the typing scenarios whose timing bounds fail there: echo draw p95 ≤ 8 ms, the last key in the source ≤ 200 ms. The book (`book-300-pages`): a key ≤ 100 ms and a frame ≤ 250 ms while it is analyzed, built and scrolled. Machine load moves these, so they are their own tier and never a correctness failure.
 

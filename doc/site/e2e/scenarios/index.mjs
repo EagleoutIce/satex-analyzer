@@ -40,10 +40,11 @@ import layout from './layout.mjs';
 import motion from './motion.mjs';
 import texlive from './texlive.mjs';
 import pages from './pages.mjs';
+import firstVisit from './first-visit.mjs';
 
 const AREAS = { 'typing-pdf': typingPdf, 'titles-footnotes': titles, math, clicks, select, edits, 'tints-typeset': tints, widgets,
   completion, 'double-click': dbl, 'footer-blank': foot, 'echo-paragraphs': newpara, 'follow-highlight': follow,
-  'dark-mode': dark, 'tikz-actions': tikz, refactor, 'crash-recovery': crash, editor, fuzz, sync, scratch, 'cold-start': cold, insert, robust, draw, landing, user, big, swap, menus, pf1, pf4, 'typeset-clicks': tsClicks, 'page-edits': pageEdits, generated, braces, reported, shown, layout, motion, texlive, pages };
+  'dark-mode': dark, 'tikz-actions': tikz, refactor, 'crash-recovery': crash, editor, fuzz, sync, scratch, 'cold-start': cold, insert, robust, draw, landing, user, big, swap, menus, pf1, pf4, 'typeset-clicks': tsClicks, 'page-edits': pageEdits, generated, braces, reported, shown, layout, motion, texlive, pages, 'first-visit': firstVisit };
 
 export const SCENARIOS = Object.entries(AREAS).flatMap(([area, list]) => list.map((sc) => ({ area, ...sc })));
 
@@ -57,7 +58,9 @@ export const TIERS = {
     'u-pdf-finding-mark-word', 'u-insert-forest-tree', 'u-tikz-edit-builds-fast', 'gen-foot-number', 'u-explain-stays', 'ts-show-menu',
     'crash-panic', 'u-tab-enters-a-tab', 'u-pdf-zoom-keeps-place', 'u-lstinline-is-code', 'u-crop-image', 'tab-memory', 'u-root-from-scratch',
     'swap-failed-build', 'u-pdf-abstract-by-maketitle', 'u-babel-ngerman',
-    'math-display-preview', 'select-backspace', 'col-align', 'newpara-pdf', 'phone-chrome', 'layout', 'pages-fit', 'texlive-plots', 'texlive-browse', 'texlive-phone-dark'],
+    'math-display-preview', 'select-backspace', 'col-align', 'newpara-pdf', 'phone-chrome', 'layout', 'pages-fit', 'texlive-plots', 'texlive-browse', 'texlive-phone-dark',
+    // TikZ's `\draw` comes with the next package data, which a red scenario here would keep from being published
+    ...firstVisit.map((sc) => sc.name).filter((name) => !name.startsWith('first-db-draw'))],
   perf: ['prose-burst', 'title-human', 'caption', 'burst-3rows', 'math-burst', 'bold', 'cold-first-findings', 'cold-first-key', 'book-300-pages', 'offers-in-every-state', 'start-document'],
 };
 

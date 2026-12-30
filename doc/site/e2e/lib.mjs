@@ -296,6 +296,7 @@ export async function page(cdp, url, outDir) {
   await s('Page.navigate', { url });
   const api = {
     s, errors, consoleLog, workerLog, t0, crashed,
+    sids: () => [sessionId, ...kids],
     heaps: async () => (await Promise.all([sessionId, ...kids].map((k) => cdp.send('HeapProfiler.collectGarbage', {}, k)
       .then(() => cdp.send('Runtime.getHeapUsage', {}, k)).catch(() => null)))).filter(Boolean)
       .map((h) => ({ js: h.usedSize, buffers: h.backingStorageSize })),

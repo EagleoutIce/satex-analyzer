@@ -32,7 +32,7 @@ export default [
     expect: [{ js: /^false$/ }],
     steps: 'the card of \\section shown, then the whole text replaced: the card goes (was: it stayed over the new text and no other hover showed)' },
   { kind: 'user', name: 'u-beamer-step-of-the-caret', pdf: true, source: DECK, word: { word: ['1', 'Opening'] },
-    do: [{ editor: 'Early' }, { wait: 1500 }, { js: `self.__step = document.querySelector('#play-pdf .pdf-frame .pdf-step').textContent` },
+    do: [{ editor: 'Early' }, { until: { sel: '#play-pdf .pdf-frame .pdf-step' }, ms: 60000 }, { wait: 1500 }, { js: `self.__step = document.querySelector('#play-pdf .pdf-frame .pdf-step').textContent` },
       { text: '\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\nOne page.\n\\end{frame}\n\\end{document}\n' }, { build: true }, { js: `self.__step + ' ' + document.querySelector('.pdf-page-of').textContent` }],
     expect: [{ js: /^1\/2 \/ 1$/ }],
     steps: 'a frame of two overlay steps, the caret in the first one\'s text: that step is shown; then a deck of one page: the page field says / 1 (was: the last step always, the old page count)' },

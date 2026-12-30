@@ -1155,7 +1155,7 @@
   function checking() { phase(`Analyzing ${state.file}…`); checkStart = performance.now(); }
 
   /** Completion order and the lists kept for a busy worker (views.ts `complete`). */
-  const { rank, scattered, prefixed, kept: keptList, remember, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, unknown, itemWriting, argumentsLate, bracesLate, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, glyphSheet, tikzTarget, settled } = self.satexViews.complete;
+  const { rank, scattered, prefixed, kept: keptList, remember, shaped, shapeOf, reselect, controlSymbol, lettersAt, isLetter, nameBefore, typeable, whole, unknown, itemWriting, argumentsLate, bracesLate, mathItem, docOf, plainSnippet, bare, mathWrap, opensArgument, stepsOver, previewOf, glyphSheet, tikzTarget, settled } = self.satexViews.complete;
   const MATH_LOOKBACK = 20000; // chars read before a place to find its paragraph's math
   /** Whether offset `at` of `text` is in math (`$…$`, `\\(…\\)`, `\\[…\\]`, a math environment), read from the paragraph's start
    * as pdfedit.ts `scan` reads it: math commands rank first there. */
@@ -1418,7 +1418,7 @@
         asked.clear();
         asked.set(k, lsp('textDocument/completion', { textDocument: { uri: file }, position }).then((r) => {
           if (during && r != null) keptShown = true;
-          [lastItems, lastWord] = [Object.assign((Array.isArray(r) ? r : r?.items) ?? [], { incomplete: !!r?.isIncomplete }), word];
+          [lastItems, lastWord] = [Object.assign(((Array.isArray(r) ? r : r?.items) ?? []).map((i) => shaped(commandMemo, i)), { incomplete: !!r?.isIncomplete }), word];
           if (place && lastItems.length) commandItems.set(place, lastItems);
           if (place === '\\' && lastItems.length) { remember(commandMemo, lastItems); keepSeed(lastItems); }
           // a dropped question (a newer text came) is no answer
@@ -1437,7 +1437,10 @@
         if (r?.length) return r;
         keptShown = answerKept = true;
         if (r == null) answer.then((r) => { if (!r.length || !stayed(at)) return; if (document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); else if (retryCompletion) editor.complete?.(); });
-        return now;
+        if (now.length || place !== '\\' || file !== uri()) return now;
+        // nothing kept either (a project just opened, its first run under way): the names its own texts write, as a Tab
+        const text = editor.text(), head = offsetIn(text, position), from = offsetIn(text, { line: position.line, character: start });
+        return writtenNames(text.slice(0, from) + text.slice(head));
       });
     };
     // nothing sent of this root yet: the page has the kernel's names only, not the class's nor the packages'
@@ -2997,7 +3000,9 @@
     const key = runKey();
     if (running > 0 && pageAsk.of === uri()) return pageAsk.got;
     if (pageAsk.key !== key) pageAsk = { key, of: uri(), got: lsp('satex/view', { textDocument: { uri: uri() }, position: { line: 0, character: 0 } }).catch(() => null)
-      .then((views) => (views ?? []).find((v) => v.plugin === 'page')?.sections?.find((x) => x.kind === 'page') ?? null) };
+      .then((views) => (views ?? []).find((v) => v.plugin === 'page')?.sections?.find((x) => x.kind === 'page') ?? null)
+      // no layout yet is no answer to keep: the next ask asks again
+      .then((s) => { if (!s && pageAsk.key === key) pageAsk.key = null; return s; }) };
     return pageAsk.got;
   }
   /** The font widget's offers (crates/editor/src/lsp/plugins/font.rs) for Custom… in the format bar (text fonts) and in math's
@@ -3191,7 +3196,8 @@
     const box = range.getBoundingClientRect(), y = box.top + box.height / 2;
     const at = (x) => tsSpotAt({ type: 'click', target, clientX: x, clientY: y });
     const start = at(box.left + 0.5), end = at(box.right - 0.5);
-    if (start.put && end.put) tsSelect(start, end);
+    // a word with no place for a selection (a macro's own text) keeps the caret where the click put it
+    if (start.put && end.put && caretSpot(end, true)) tsSelect(start, end);
   }
   typesetBody.addEventListener('click', (e) => {
     if (tsDragged) { tsDragged = false; e.stopImmediatePropagation(); return; }
@@ -3650,8 +3656,8 @@
       range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
       // the server offers the fixes of the findings a request lists, by the code it gave them (`publish` swapped it)
       context: { diagnostics: ds.map((d) => ({ range: d.range, message: d.message, code: d.number ?? d.code })) } }).catch(() => []);
-    // a newer text was sent while the fixes were asked for
-    if (outdated({ uri: target, version: of })) return;
+    // a newer text was sent, or another project opened, while the fixes were asked for
+    if (outdated({ uri: target, version: of }) || !target.startsWith(`file://${state.dir}/`)) return;
     diagnosticVersions[target] = of;
     ranOn('findings', target, of);
     fixAlls[target] = (actions ?? []).filter((a) => a.data?.scope);
@@ -6142,7 +6148,8 @@
   /** What a line's words ask: a query by its name, `explain` for `query explain`, else the subcommand. */
   const queried = (w) => w[0] === 'query' && manifest.queries.includes(w[1]) ? w[1] : w[0];
   /** Plain `lint` repeats what the language server shows: it runs only when asked to. */
-  const plainLint = (line = ranLine) => words(line).filter((x) => x !== 'satex').join(' ') === 'lint';
+  // (before the first run, the command box's line: a page loaded again restores its build)
+  const plainLint = (line = ranLine || args.value) => words(line).filter((x) => x !== 'satex').join(' ') === 'lint';
   /** Records a run printed as JSON: one table per record shape (the keys a record has),
    * a single record as a card, each place a chip that opens it. The text output stays
    * behind a collapsed "raw" toggle. */
@@ -6589,7 +6596,7 @@
   }
   // The engine follows the root by satex's own rule (crates/core/src/plugins/mod.rs `sniff_engine`, `Kernel::detect`): a
   // `% !TeX program =` comment names it, else pdfTeX, the default of satex and latexmk; the text's opening picks the
-  // plain or ConTeXt kernel. No guess from packages: fontspec on pdfTeX fails here as it does there.
+  // plain or ConTeXt kernel, also under a comment naming pdfTeX. No guess from packages: fontspec on pdfTeX fails here as it does there.
   // Choosing in the selector overrides it until the root changes.
   let manualKernel = false, following = false;
   /** Each program's kernel, from satex's own list (doc/site/engines.json). */
@@ -6598,9 +6605,11 @@
   function engineWhy(text = '') {
     // the program as satex names it (`program_name`): no folder, no `.exe`
     const program = text.match(/^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*(\S+)/m)?.[1].split(/[/\\]/).pop().toLowerCase().replace(/\.exe$/, '');
-    if (Object.hasOwn(ENGINES, program ?? '')) return [ENGINES[program], 'magic comment', program];
+    const plain = /\\bye\b/.test(text) && !/\\documentclass/.test(text), named = Object.hasOwn(ENGINES, program ?? '') && ENGINES[program];
+    // (the plain bundle is pdfTeX's: it stands for the plain format of that engine)
+    if (named) return [named === 'pdftex' && plain ? 'plain' : named, 'magic comment', program];
     if (/^\s*\\start(?:text|product)\b/m.test(text) && !/\\documentclass/.test(text)) return ['context', 'its opening', program];
-    return /\\bye\b/.test(text) && !/\\documentclass/.test(text) ? ['plain', 'its opening', program] : ['pdftex', 'default', program];
+    return plain ? ['plain', 'its opening', program] : ['pdftex', 'default', program];
   }
   const engineOf = (text) => engineWhy(text)[0];
   // an engine offered on another kernel's bundle (ConTeXt on LuaTeX's) names itself in `engine`
@@ -6642,6 +6651,7 @@
     following = true;
     pdfOwner();
     sync();
+    const began = wanted();
     await followRoot();
     if (stale()) return false;
     const names = named(projectTexts());
@@ -6713,6 +6723,8 @@
     synced = version;
     typedSincePush = false;
     following = false;
+    // the text asks for another engine than at the start: typed or pasted while it was under way (`sync` waits for it)
+    if (!manualKernel && wanted() !== began) return restart();
     return true;
   }
 
@@ -10338,8 +10350,11 @@
     if (words.length < 2) return;
     // a plain occurrence up to case (`\\MakeUppercase`): no part of a name or a longer word, not in a comment
     const low = lowered[0] === src ? lowered[1] : (lowered = [src, src.toLowerCase()])[1], hay = low.length === src.length ? low : src, as = (w) => hay === src ? w : w.toLowerCase();
-    const plain = (w, from) => {
-      for (let a = hay.indexOf(as(w), from); a >= 0; a = hay.indexOf(as(w), a + 1)) {
+    // (searched up to `to` only: a word that does not follow is never looked for to the end of a long file)
+    const plain = (w, from, to = hay.length) => {
+      const part = hay.slice(from, to + w.length), find = as(w);
+      for (let k = part.indexOf(find); k >= 0; k = part.indexOf(find, k + 1)) {
+        const a = from + k;
         const before = src.slice(src.lastIndexOf('\n', a - 1) + 1, a);
         if (/[\p{L}\p{N}@]/u.test(src[a - 1] ?? '') || /\\[A-Za-z@]*$/.test(before) || /[\p{L}\p{N}]/u.test(src[a + w.length] ?? '') || /(^|[^\\])%/.test(before)) continue;
         return a;
@@ -10350,8 +10365,8 @@
     for (let a = plain(words[0][0], 0); a >= 0; a = plain(words[0][0], a + 1)) {
       const got = [[words[0], a]];
       for (const w of words.slice(1)) {
-        const end = got.at(-1)[1] + got.at(-1)[0][0].length, b = plain(w[0], end);
-        if (b >= 0 && b - end <= 24) got.push([w, b]);
+        const end = got.at(-1)[1] + got.at(-1)[0][0].length, b = plain(w[0], end, end + 24);
+        if (b >= 0) got.push([w, b]);
       }
       if (got.length > best.length) best = got;
     }

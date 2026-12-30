@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { test, rng } from './harness.mjs';
 
 const D = self.satexDialogs;
@@ -44,4 +45,19 @@ test('the line index places a finding as the paragraph scan did', () => {
       assert.equal(at(n, before), want, `${JSON.stringify(spans)} ${n} ${before}`);
     }
   }
+});
+
+test('the words of made text are placed in a long file without reading it to its end for each', () => {
+  const page = readFileSync(new URL('../playground.js', import.meta.url), 'utf8');
+  const code = page.slice(page.indexOf('let lowered = [null'), page.indexOf('const callEnding ='));
+  // a book: the first word stands on every line, the second only at the very end
+  const src = `${'the line of text\n'.repeat(40000)}the other words\n`, state = { file: 'a.tex', texts: { 'a.tex': src } };
+  const argMoved = new Function('state', 'editor', 'tsWords', 'pdfPos', `${code} return argMoved;`)(state, { text: () => src },
+    (t) => [...t.matchAll(/[\p{L}\p{N}]+/gu)], (s, a) => ({ line: s.slice(0, a).split('\n').length - 1, character: a - s.lastIndexOf('\n', a - 1) - 1 }));
+  const chars = [...'the other words'].map((c) => ({ c, path: 'a.tex', made: true }));
+  const t = performance.now();
+  argMoved(chars, 0, chars.length);
+  assert.ok(performance.now() - t < 2000, `${performance.now() - t} ms`);
+  assert.deepEqual(chars[4].from, { path: 'a.tex', line: 40001, col: 5 });
+  assert.equal(chars[4].made, false);
 });
