@@ -228,7 +228,7 @@ check('completion marks the document\'s own commands', items.find((i) => i.label
 const nl = source.split('\n').findIndex((l) => l.includes('\\newcommand'));
 const [hover] = await lsp('textDocument/hover', { textDocument: { uri }, position: { line: nl, character: 3 } }, 3);
 const card = hover?.result?.contents?.value ?? '';
-check('hover shows a usage line, no raw signature', /⟨arg1⟩/.test(card) && !/signature:/.test(card), card.split('\n').filter(Boolean).slice(0, 3).join(' | '));
+check('hover shows a usage line, no raw signature', /⟨command⟩/.test(card) && !/signature:/.test(card), card.split('\n').filter(Boolean).slice(0, 3).join(' | '));
 
 const unsaved = samples[demo].replace('\\begin{document}', '\\def\\foo{}\n\\begin{document}');
 const pub = (await edit(3, unsaved))

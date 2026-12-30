@@ -81,6 +81,7 @@ jobs:
           apt-get -o Acquire::Retries=5 update
           apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential git xz-utils ca-certificates python3 pandoc poppler-utils curl ffmpeg webp libavif-bin python3-numpy python3-pil
           tlmgr option docfiles 1
+          tlmgr update --self || true  # an older tlmgr installs nothing
           tlmgr install --reinstall comprehensive || echo "::warning::no Comprehensive LaTeX Symbol List: build.py names it as left out"
 
       # With the tags: build.py stars the version when what the site ships differs from the release's tag.
