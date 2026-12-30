@@ -242,14 +242,19 @@ jobs:
         if: matrix.shard == 'compliance'
         run: python3 scripts/feature-coverage.py target/ci/satex
 
+      - name: The list of a run's faults
+        if: ${{ !cancelled() && matrix.shard == 'compliance' }}
+        run: python3 scripts/test_ci_findings.py
+
+      # Each check runs whatever the one before it said: a run names all that is wrong.
       # The wiki, README and schema are generated from doc/src and the code:
       # a change that leaves a generated page behind fails here, never later.
       - name: Generated docs are up to date
-        if: matrix.shard == 'compliance'
+        if: ${{ !cancelled() && matrix.shard == 'compliance' }}
         run: target/ci/satex-doc --check
 
       - name: Check citations against the live upstream commit
-        if: matrix.shard == 'compliance' && needs.changes.outputs.citations == 'true'
+        if: ${{ !cancelled() && matrix.shard == 'compliance' && needs.changes.outputs.citations == 'true' }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: target/ci/satex-doc --check-citations
@@ -257,13 +262,13 @@ jobs:
       # The known-red tests: the shards leave them out (an open one may hang), here they run
       # time-boxed and non-blocking, and one that passes now is named.
       - name: Known reds (non-blocking)
-        if: matrix.shard == 'compliance'
+        if: ${{ !cancelled() && matrix.shard == 'compliance' }}
         continue-on-error: true
         run: bash scripts/ci-test.sh reds
 
       # A known red may fail but not crash: a crash ends the test binary and hides the other results.
       - name: No crash in the known reds
-        if: matrix.shard == 'compliance'
+        if: ${{ !cancelled() && matrix.shard == 'compliance' }}
         run: |
           ! grep -E 'has overflowed its stack|\(signal: (4|6|7|8|11),|memory allocation of [0-9]+ bytes failed' "${CI_LOG_DIR:-target}/ci-test-reds.log"
 
@@ -463,7 +468,7 @@ jobs:
           echo "ESBUILD=$RUNNER_TEMP/esbuild/node_modules/.bin/esbuild" >> "$GITHUB_ENV"
       - if: matrix.part == 'scripts'
         run: cd scripts && python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texwords
-      - if: matrix.part == 'scripts'
+      - if: ${{ !cancelled() && matrix.part == 'scripts' }}
         run: node doc/site/views.test.mjs texlive
       - if: matrix.part != 'scripts'
         run: python3 scripts/test_texdb_e2e.py --satex "$TEXDB_SATEX"
@@ -701,7 +706,8 @@ jobs:
       # `#[cfg(windows)]` code is only compiled on Windows, so a Linux-only
       # clippy never sees it fail to build.
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets --all-features -- -D warnings
+        if: ${{ !cancelled() }}
+        run: cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
 
   # Published advisories and licences of the dependencies (deny.toml), on every change: a new advisory fails
   # the next run whatever it changed.
@@ -827,3 +833,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: target/ci/satex-doc --check-citations
+
+  # Every fault of the run in one list, on its summary page: also of the jobs that report without blocking.
+  findings:
+    name: What failed, in one list
+    needs: [changes, build-linux, quick-linux, unit, answers, times, speed, newest-texlive, packages, other, passed, full-linux, lint, audit, site-check, link-check, citation-drift]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci-findings.py
+        env:
+          GH_TOKEN: ${{ github.token }}

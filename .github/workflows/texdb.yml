@@ -283,3 +283,21 @@ jobs:
           name: texdb-pack
           path: pack
           retention-days: 90
+
+  # Every fault of the run in one list, on its summary page: also of the jobs that report without blocking.
+  findings:
+    name: What failed, in one list
+    needs: [binary, news, newest, collect, archives, pack]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci-findings.py
+        env:
+          GH_TOKEN: ${{ github.token }}

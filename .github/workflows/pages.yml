@@ -500,9 +500,11 @@ jobs:
         run: |
           python3 -m http.server -d site 8000 > /dev/null 2>&1 &
           sleep 2
-          node doc/site/views.test.mjs
-          node doc/site/worker.test.mjs
-          node doc/site/test.mjs http://localhost:8000/
+          bad=0 # every part runs, whatever the one before it said
+          node doc/site/views.test.mjs || bad=1
+          node doc/site/worker.test.mjs || bad=1
+          node doc/site/test.mjs http://localhost:8000/ || bad=1
+          exit "$bad"
 
       # Switches, typing and undo storms, a killed worker, failing downloads, two tabs: no hang, no stale view.
       - name: Stress the playground
@@ -567,3 +569,21 @@ jobs:
             done
           fi
           exit "$bad"
+
+  # Every fault of the run in one list, on its summary page: also of the jobs that report without blocking.
+  findings:
+    name: What failed, in one list
+    needs: [wasm, generate, listings, early, early-e2e, e2e, e2e-all, packages, checks, publish, report]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: python3 scripts/ci-findings.py
+        env:
+          GH_TOKEN: ${{ github.token }}
