@@ -181,7 +181,9 @@ class Collection:
         """Whether the kept record `old` of a run does not answer it."""
         if not settled(old, self.digest(task.year, task.own), limit) or self.changed(task.year, old):
             return True
-        if task.stage == "inside" and "failed" not in old and old.get("recipe") != inside.RECIPE:
+        if task.stage == "inside" and "failed" not in old and (
+            old.get("recipe") != inside.RECIPE or self.skipped_in_vain(task, old)
+        ):
             return True
         if task.stage == "engines" and cut_off(old) and old.get("limit", 0) < limit:
             return True
@@ -261,10 +263,13 @@ class Collection:
                 return before
         skip = self.entered_by_others(task, loaded)
         tree = self.trees[task.year]
-        return inside.inside_run(self.runner, tree, task.path, task.own, loaded, tree.dist, limit, skip=skip)
+        run = inside.inside_run(self.runner, tree, task.path, task.own, loaded, tree.dist, limit, skip=skip)
+        return run | {"skipped": sorted(skip)}
 
-    def entered_by_others(self, task, loaded):
-        """The names of the places that a file of the package before this one has too, the same definition."""
+    def entered_by_others(self, task, loaded, assumed=False):
+        """The names whose place the run of an earlier file of the package has entered, the same definition. A file whose
+        run is still to come takes no place from this one. `assumed`: as if every earlier file had entered all of its
+        places, what records without `skipped` were made by."""
         loads = {}
         for at in task.kept_at(self.out).parent.glob(f"*.{task.year}.load.json.gz"):
             path = at.name.rsplit(".", 4)[0].replace("~", "/")
@@ -273,8 +278,26 @@ class Collection:
         loads[task.path] = loaded
         main = main_file(task.package, sorted(loads))
         order = sorted(loads, key=lambda path: (path != main, path))
-        earlier = {(n, *definition(loads[p], n)) for p in order[: order.index(task.path)] for n in loads[p]["defs"]}
-        return {n for n in loaded["defs"] if (n, *definition(loaded, n)) in earlier}
+        entered = set()
+        for path in order[: order.index(task.path)]:
+            defs = loads[path]["defs"]
+            if not assumed:
+                done = read_kept(kept_at(self.out, task.year, task.package, path, "inside")) or {}
+                if done.get("key") != loaded["key"] or done.get("recipe") != inside.RECIPE:
+                    continue
+                places = done.get("places", {}).keys()  # an environment's is its name without `\\`
+                defs = [n for n in defs if {n, n[1:]} & places]
+            entered |= {(n, *definition(loads[path], n)) for n in defs}
+        return {n for n in loaded["defs"] if (n, *definition(loaded, n)) in entered}
+
+    def skipped_in_vain(self, task, old):
+        """Whether the run left out the place of an environment that no other file of the package has entered."""
+        loaded = read_kept(kept_at(self.out, task.year, task.package, task.path, "load")) or {}
+        if "defs" not in loaded or loaded["key"] != old["key"]:
+            return False
+        skipped = set(old["skipped"]) if "skipped" in old else self.entered_by_others(task, loaded, assumed=True)
+        skipped = {n for n in skipped if "\\end" + n[1:] in loaded["defs"]}
+        return bool(skipped and skipped - self.entered_by_others(task, loaded))
 
     def explained(self, task):
         """The [`definition`]s whose arguments a run of the package told. Kept records are read for the first."""

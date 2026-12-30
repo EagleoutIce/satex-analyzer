@@ -1829,6 +1829,27 @@ class OnlyInside(unittest.TestCase):
         self.assertEqual(sorted(named["\\draw"]), sorted([rows.index("a"), rows.index("b")]))
         self.assertEqual([i for i in files["issues.json"] if i[1] == "clash"] if "issues.json" in files else [], [])
 
+    def test_only_a_run_that_entered_a_place_spares_another_file_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp)
+            of = collection.Collection(out, mock.Mock(), {}, 90, collection.Part.ALL)
+            picture = {"\\tikzpicture": {"f": 0, "l": 1}, "\\endtikzpicture": {"f": 0, "l": 2}}
+            loaded = {"key": "k", "defs": picture, "files": ["tikz.code.tex"]}
+            task = collection.Task(2026, "pgf", "tex/latex/tikz.sty", "inside", frozenset())
+            library = "tex/generic/library.code.tex"  # before tikz.sty, and its own run comes much later
+            at = collection.kept_at(out, 2026, "pgf", library, "load")
+            at.parent.mkdir(parents=True)
+            machine.keep(at, loaded)
+            self.assertEqual(of.entered_by_others(task, loaded), set())
+            machine.keep(collection.kept_at(out, 2026, "pgf", task.path, "load"), loaded)
+            for old in {}, {"skipped": ["\\tikzpicture"]}:
+                self.assertTrue(of.skipped_in_vain(task, {"key": "k"} | old), old)
+            self.assertFalse(of.skipped_in_vain(task, {"key": "k", "skipped": []}))
+            done = {"key": "k", "recipe": inside.RECIPE, "places": {"tikzpicture": ""}}
+            machine.keep(collection.kept_at(out, 2026, "pgf", library, "inside"), done)
+            self.assertEqual(of.entered_by_others(task, loaded), {"\\tikzpicture"})
+            self.assertFalse(of.skipped_in_vain(task, {"key": "k"}))
+
     def test_a_record_is_made_again_for_another_recipe_and_goes_on_to_the_next_release(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)
