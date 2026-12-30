@@ -870,6 +870,41 @@ mod convergence {
         )
     }
 
+    /// Runs `line` twenty times with `\Any` unknown and known. The unknown run reads every line whole, for at most
+    /// `factor` times the steps.
+    fn an_unknown_size_costs_little(name: &str, preamble: &str, line: &str, factor: u64) {
+        const LINES: usize = 20;
+        let run = |kind: &str, any: &str| {
+            let preamble = format!("{preamble}\n\\newdimen\\Size \\newcommand\\Any{{{any}}}\\newcount\\Lines");
+            let body = format!("{line}\\global\\advance\\Lines1 \n").repeat(LINES) + "\\xdef\\Read{\\the\\Lines}";
+            latex(&format!("{name}-{kind}"), &document(&preamble, &body), |_| {})
+        };
+        let Some((known, unknown)) = run("known", "50pt").zip(run("unknown", "\\pdfuniformdeviate 6553600 sp")) else {
+            return;
+        };
+        for a in [&known, &unknown] {
+            converged(a, u64::MAX);
+            assert!(a.limits.is_empty() && !a.exhausted, "{:?}", a.limits.iter().map(|h| h.key).collect::<Vec<_>>());
+            assert!(crate::support::diagnosed(a, "stalled-line-skipped").is_empty());
+            assert_eq!(crate::support::body(a, "Read"), LINES.to_string(), "every line is read to its end");
+        }
+        eprintln!("{name}: {} steps, {} known, {} forks", unknown.steps, known.steps, unknown.forks);
+        assert!(unknown.steps <= factor * known.steps, "{} steps, {} known", unknown.steps, known.steps);
+    }
+
+    #[test]
+    fn a_pgfmath_expression_of_an_unknown_size_reads_its_lines_whole() {
+        let line = "\\Size=\\Any\\pgfmathsetmacro\\x{sqrt(\\Size)*sin(\\Size)/3+veclen(\\Size,2)}\\x";
+        an_unknown_size_costs_little("pgfmath", "\\usepackage{tikz}", line, 4);
+    }
+
+    #[test]
+    fn a_loop_up_to_an_unknown_size_reads_its_lines_whole() {
+        let line = "\\Size=\\Any\\count0=0 \\loop\\ifdim\\Size>\\count0pt \\advance\\count0 by1 \
+                    \\ifodd\\count0 a\\else b\\fi\\repeat";
+        an_unknown_size_costs_little("loop", "", line, 4);
+    }
+
     /// `\cs_new:cpe` finds each name free, so it never takes the error path that wraps a message over unknown text.
     #[test]
     fn nested_expl3_maps_defining_names_with_an_unknown_part() {

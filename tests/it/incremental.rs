@@ -732,6 +732,73 @@ fn a_rerun_rejoins_the_last_run_past_an_aux_with_more_lines() {
     assert_eq!(graph_and_facts(&a), graph_and_facts(&full), "the rejoined run's graph and facts are a full run's");
 }
 
+/// A run that stores a package goes on from a copy made before the load. The uses noted so far must count in it.
+#[test]
+fn a_run_that_stored_its_packages_keeps_what_it_used() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("incremental-stored-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let words = "Some words in a paragraph.\n\n".repeat(12);
+    let text = |edited: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{graphicx}}\n\\begin{{document}}\n\\def\\late{{1}}\n\
+             \\label{{one}}\n{words}{edited}\n\n{words}\\edef\\got{{\\late}}\n\\end{{document}}\n"
+        )
+    };
+    let build = |runs| {
+        let mut cfg = labeled_config();
+        cfg.engine = Some(satex::project::config::Engine::LuaTeX);
+        cfg.cache.dir = Some(dir.join(format!("cache-{runs}")));
+        (cfg.limits.build_runs, cfg.limits.checkpoint_steps, cfg.limits.checkpoints) = (runs, 1, 64);
+        crate::support::seed_kernel(&cfg);
+        cfg
+    };
+    let cfg = build(8);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let a = Machine::build(&mut checkpoints, &text("Middle."), &main, &cfg, false);
+    assert_eq!(a.build_runs, 2);
+    assert!(checkpoints.skipped > 0, "the rerun ran its body again");
+    let cfg = build(1);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    for (edited, got) in [("Middle.", "1"), ("\\def\\late{2}Middle.", "2")] {
+        satex::project::overlay::clear();
+        let a = Machine::build(&mut checkpoints, &text(edited), &main, &cfg, false);
+        assert_eq!(crate::support::body(&a, "got"), got);
+    }
+    satex::project::overlay::clear();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A run that stores a package goes on from a copy made before the load, and still knows what it uses.
+#[test]
+fn an_edit_after_a_run_that_stored_its_packages_reaches_the_lines_below() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("incremental-stored-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let mut cfg = labeled_config();
+    (cfg.engine, cfg.cache.dir) = (Some(satex::project::config::Engine::LuaTeX), Some(dir.join("cache")));
+    (cfg.limits.build_runs, cfg.limits.checkpoint_steps, cfg.limits.checkpoints) = (1, 1, 64);
+    crate::support::seed_kernel(&cfg);
+    let mut checkpoints = Checkpoints::new(&cfg);
+    let words = "Some words in a paragraph.\n\n".repeat(12);
+    for (edited, got) in [("Middle.", "1"), ("\\def\\late{2}Middle.", "2")] {
+        let text = format!(
+            "\\documentclass{{article}}\n\\usepackage{{graphicx}}\n\\begin{{document}}\n\\def\\late{{1}}\n\
+             {words}{edited}\n\n{words}\\edef\\got{{\\late}}\n\\end{{document}}\n"
+        );
+        let a = Machine::build(&mut checkpoints, &text, &main, &cfg, false);
+        satex::project::overlay::clear();
+        assert_eq!(crate::support::body(&a, "got"), got);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_rerun_rejoins_past_a_read_of_a_label_whose_line_only_moved() {
     if !installed() {

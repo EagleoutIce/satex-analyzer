@@ -1,0 +1,13 @@
+\documentclass{article}
+\usepackage{microtype,amsmath}
+\newsavebox\bx
+\def\f{Let $a+b=c$ and $\sum_{i=1}^{n} i = \frac{n(n+1)}{2}$, then $x \le y \Rightarrow f(x) \le f(y)$ for all $x, y \in X$. }
+\begin{document}
+\setbox\bx\vbox{\hsize=5cm \f\f\f\par}\ifdim\ht\bx>80pt tall\fi
+\setbox\bx\hbox{\parbox{7cm}{\f\f}}\ifdim\ht\bx>40pt tall\fi
+\parbox{6cm}{\f\f}\fbox{\parbox{4cm}{\f}}
+\begin{align}
+  a &= b + c \\
+  d &= \left(\frac{e}{f}\right)^2
+\end{align}
+\end{document}

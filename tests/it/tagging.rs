@@ -282,7 +282,7 @@ fn an_fp_sum_over_an_unknown_position_stays_on_few_paths() {
     if !crate::support::installed() {
         return;
     }
-    let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn\n\\tl_gset:Ne \\x {\\dim_to_decimal_in_bp:n {\\the\\pdflastxpos sp}}\n\\tl_gset:Ne \\y {\\fp_eval:n {\\x + 10}}\n\\tl_gset:Ne \\z {\\fp_eval:n {\\y + \\x}}\n\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
+    let source = "\\documentclass{article}\n\\begin{document}\n\\pdfsavepos\n\\ExplSyntaxOn\n\\tl_gset:Ne \\x {\\dim_to_decimal_in_bp:n {\\the\\pdflastxpos sp}}\n\\tl_gset:Ne \\y {\\fp_eval:n {\\x + 10}}\n\\tl_gset:Ne \\z {\\fp_eval:n {\\y + \\x}}\n\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
     // A fresh cache's first run peaks while it loads the packages, so only the body counts.
     let cfg = crate::support::unknown_positions(crate::support::config());
     satex::analysis::machine::Machine::analyze(source, None, &cfg);
@@ -297,7 +297,7 @@ fn an_fp_eval_of_an_unknown_integer_stays_on_few_paths() {
     if !crate::support::installed() {
         return;
     }
-    let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn\\tl_gset:Ne\\x{\\int_use:N\\pdflastxpos}\\tl_gset:Ne\\y{\\fp_eval:n{\\x}}\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
+    let source = "\\documentclass{article}\n\\begin{document}\n\\pdfsavepos\n\\ExplSyntaxOn\\tl_gset:Ne\\x{\\int_use:N\\pdflastxpos}\\tl_gset:Ne\\y{\\fp_eval:n{\\x}}\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
     let cfg = crate::support::unknown_positions(crate::support::config());
     satex::analysis::machine::Machine::analyze(source, None, &cfg);
     let a = satex::analysis::machine::Machine::analyze(source, None, &cfg);
@@ -311,7 +311,7 @@ fn an_fp_eval_of_an_unknown_integer_forks_only_on_its_length() {
     if !crate::support::installed() {
         return;
     }
-    let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn\\tl_gset:Ne\\x{\\int_use:N\\pdflastxpos}\\tl_gset:Ne\\y{\\fp_eval:n{\\x}}\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
+    let source = "\\documentclass{article}\n\\begin{document}\n\\pdfsavepos\n\\ExplSyntaxOn\\tl_gset:Ne\\x{\\int_use:N\\pdflastxpos}\\tl_gset:Ne\\y{\\fp_eval:n{\\x}}\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
     let cfg = crate::support::unknown_positions(crate::support::config());
     satex::analysis::machine::Machine::analyze(source, None, &cfg);
     let a = satex::analysis::machine::Machine::analyze(source, None, &cfg);
@@ -341,7 +341,7 @@ fn an_fp_eval_of_an_unknown_integer_covers_its_digits() {
     if !crate::support::installed_file_has("expl3-code.tex", "\\cs_gset_nopar:Npe") {
         return;
     }
-    let source = "\\documentclass{article}\n\\begin{document}\n\\ExplSyntaxOn\\tl_gset:Ne\\x{\\int_use:N\\pdflastxpos}\\tl_gset:Ne\\y{\\fp_eval:n{\\x}}\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
+    let source = "\\documentclass{article}\n\\begin{document}\n\\pdfsavepos\n\\ExplSyntaxOn\\tl_gset:Ne\\x{\\int_use:N\\pdflastxpos}\\tl_gset:Ne\\y{\\fp_eval:n{\\x}}\\ExplSyntaxOff\n\\gdef\\after{reached}\n\\end{document}\n";
     let cfg = crate::support::unknown_positions(crate::support::config());
     let a = satex::analysis::machine::Machine::analyze(source, None, &cfg);
     let y = a.interner.lookup("y").and_then(|sym| a.env.slot(sym)).expect("\\y is defined");

@@ -1,0 +1,17 @@
+\documentclass[twoside]{book}
+\usepackage{microtype,graphicx,subcaption,wrapfig,enumitem,fancyhdr,geometry}
+\pagestyle{fancy}
+\newsavebox\bx
+\begin{document}
+\chapter{Floats}
+\begin{figure}
+\begin{subfigure}{.45\textwidth}\rule{\linewidth}{2cm}\caption{Left, The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.}\end{subfigure}\hfill
+\begin{subfigure}{.45\textwidth}\rule{\linewidth}{2cm}\caption{Right}\end{subfigure}
+\caption{Both}\end{figure}
+\begin{wrapfigure}{r}{4cm}\rule{4cm}{3cm}\caption{The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.}\end{wrapfigure}
+The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.
+\begin{itemize}[leftmargin=*]\item The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\item The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\end{itemize}
+\setbox\bx\hbox{\begin{minipage}{6cm}\begin{enumerate}\item The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\item The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\end{enumerate}\end{minipage}}
+\ifdim\ht\bx>100pt \clearpage\fi
+The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.
+\end{document}

@@ -3,6 +3,8 @@ use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Cache, Load};
 use std::path::PathBuf;
 
+mod documents;
+
 const SLACK_PERCENT: u64 = 20;
 const SLOT_SLACK: u64 = 10;
 const MEMORY_LIMIT: u64 = 64_000_000;

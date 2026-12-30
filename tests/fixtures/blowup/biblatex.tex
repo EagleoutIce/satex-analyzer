@@ -1,0 +1,13 @@
+\begin{filecontents}[overwrite]{blowup-refs.bib}
+@book{alpha, author={Alpha, Ann and Beta, Bob}, title={A Long Title of a Book on Program Analysis and Its Uses}, publisher={Press}, year={2001}}
+@article{gamma, author={Gamma, Gil}, title={On Joins}, journal={Journal of Examples}, year={2002}, volume={3}, pages={1--20}, doi={10.1000/x}}
+@inproceedings{delta, author={Delta, Dee}, title={Widening}, booktitle={Proceedings of a Meeting}, year={2003}, url={https://example.org/widening}}
+\end{filecontents}
+\documentclass{article}
+\usepackage{microtype}
+\usepackage[style=authoryear,backend=biber]{biblatex}
+\addbibresource{blowup-refs.bib}
+\begin{document}
+The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. \textcite{alpha} wrote; \autocite{gamma,delta}; \parencite[12]{gamma}.
+\printbibliography
+\end{document}

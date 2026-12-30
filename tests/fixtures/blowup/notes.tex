@@ -1,0 +1,11 @@
+\documentclass{article}
+\usepackage{microtype}
+\newcount\rounds
+\begin{document}
+\loop
+\section{Part}
+The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\footnote{The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.} The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\marginpar{\raggedright\footnotesize A margin note of several lines.} The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.
+
+The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\footnote{Short.} The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.
+\advance\rounds1 \ifnum\rounds<6 \repeat
+\end{document}

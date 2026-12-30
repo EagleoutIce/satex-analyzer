@@ -1,0 +1,13 @@
+\documentclass{article}
+\usepackage{microtype}\usepackage[skins]{tcolorbox}
+\newsavebox\bx
+\newcount\rounds
+\def\measure#1{\setbox\bx\vbox{\hsize=#1 The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\par}\ifdim\ht\bx>60pt tall\else short\fi
+  \setbox\bx\hbox{\parbox{#1}{\raggedright The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.}}\ifdim\ht\bx>30pt tall\else short\fi}
+\begin{document}
+\measure{4cm}\measure{6cm}\measure{9cm}
+\begin{tcolorbox}[title=Note]The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\end{tcolorbox}
+\begin{tcolorbox}[enhanced,width=7cm]The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\end{tcolorbox}
+\setbox\bx\hbox{\begin{minipage}{5cm}The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.\end{minipage}}
+\rounds=0 \loop\ifdim\ht\bx>\rounds pt \message{over}\fi\advance\rounds1 \ifnum\rounds<8 \repeat
+\end{document}

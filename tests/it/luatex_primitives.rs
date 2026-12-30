@@ -372,6 +372,18 @@ fn a_pdf_variable_keeps_its_value() {
     ]);
 }
 
+/// No format sets the backend's token lists. Of its numbers one may.
+#[test]
+fn a_format_leaves_the_backends_token_lists_empty() {
+    if !installed() {
+        return;
+    }
+    let cfg = Config { engine: Some(Engine::LuaTeX), ..crate::support::config() };
+    let source = r"\documentclass{article}\edef\zq{[\the\pdfvariable pageattr][\the\pdfvariable pkmode]}\begin{document}\end{document}";
+    let analysis = Machine::analyze(source, None, &cfg);
+    assert_eq!(crate::support::body(&analysis, "zq"), "[][]");
+}
+
 #[test]
 fn a_name_of_no_primitive_stays() {
     reads(&[(r"\def\zq{M}", r"[\primitive\zq][\primitive a]", "[M][a]")]);

@@ -1,0 +1,13 @@
+\documentclass{article}
+\usepackage{microtype,tabularx,booktabs}
+\newsavebox\bx
+\begin{document}
+\setbox\bx\hbox{\begin{tabularx}{11cm}{l>{\raggedright\arraybackslash}XX}
+\toprule Name & Ragged & Justified \\ \midrule
+one & The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. & The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. \\
+two & The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. & $x^2 + y^2$ and words that fill more than one line of the column \\
+\bottomrule
+\end{tabularx}}
+\ifdim\ht\bx>50pt tall\fi
+\usebox\bx
+\end{document}

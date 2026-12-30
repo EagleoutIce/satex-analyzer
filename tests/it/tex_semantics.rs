@@ -361,6 +361,8 @@ pin! {
     rf_fam_math: r#"\catcode`\$=3 \fam=3 \setbox0\hbox{$\xdef\R{\the\fam}$}"# => r#"-1"#;
     /// `\deadcycles` is global (`alter_integer`) (tex.web § 1246).
     rf_global_deadcycles: r#"{\deadcycles=2 }\edef\R{\the\deadcycles}"# => r#"2"#;
+    /// A bad `\spacefactor` changes nothing (tex.web § 1243).
+    rf_bad_spacefactor: r#"\setbox0\hbox{{\spacefactor=2000 \spacefactor=0 \spacefactor=40000 \xdef\R{\the\spacefactor}}}"# => r#"2000"#;
     /// `\spacefactor` is global (`alter_aux`) (tex.web § 1243).
     rf_global_spacefactor: r#"\setbox0\hbox{{\spacefactor=2000 }\xdef\R{\the\spacefactor}}"# => r#"2000"#;
     /// `\prevdepth` is global (`alter_aux`) (tex.web § 1243).
@@ -2302,4 +2304,81 @@ fn a_number_partly_out_of_range_may_be_zero() {
         ),
     ];
     texts_stay_possible(ZERO_OR_ONE, &rows);
+}
+
+/// A format's own `true` dimensions fix no magnification for the job (tex.web § 286, § 288). Log of each line:
+/// `\mag=2000 \dimen0=1truein` is `36.135pt`, also in a group and for a later `\mag=3000`.
+#[test]
+fn true_units_use_the_magnification_of_the_job() {
+    if !crate::support::installed() {
+        return;
+    }
+    let cfg = Config { engine: Some(PdfTeX), kernel: Some(Kernel::Plain), ..crate::support::config() };
+    for (src, expected) in [
+        (r"\mag=2000 \dimen0=1truein \edef\R{\the\dimen0,\the\mag}", "36.135pt,2000"),
+        (r"\begingroup\global\mag=2000 \endgroup \setbox0\hbox{\dimen0=1truein \xdef\R{\the\dimen0}}", "36.135pt"),
+        (r"\mag=2000 \dimen0=1truein \mag=3000 \dimen0=1truein \edef\R{\the\dimen0,\the\mag}", "36.135pt,2000"),
+        (r"\mag=-5 \dimen0=1truein \edef\R{\the\dimen0,\the\mag}", "72.26999pt,1000"),
+    ] {
+        let analysis = Machine::analyze(src, None, &cfg);
+        assert_eq!(crate::support::last_body(&analysis, "R").replace(' ', ""), expected, "{src}");
+    }
+}
+
+pin! {
+    /// A paragraph's end resets `\parshape` (tex.web § 1070).
+    par_resets_parshape: r#"\parshape 1 0pt 30pt \vrule\par \edef\R{\the\parshape}"# => "0";
+    par_resets_parshape_in_a_group: r#"\begingroup\parshape 1 0pt 30pt \vrule\par \xdef\R{\the\parshape}\endgroup"# => "0";
+    par_resets_parshape_in_a_box: r#"\setbox0\vbox{\parshape 1 0pt 30pt \vrule\par \xdef\R{\the\parshape}}"# => "0";
+    par_resets_parshape_twice: r#"\parshape 1 0pt 30pt \vrule\par \parshape 1 0pt 30pt \vrule\par \edef\R{\the\parshape}"# => "0";
+    /// No page was shipped with a saved position.
+    no_position_before_pdfsavepos: r#"\edef\R{\the\pdflastxpos,\the\pdflastypos}"# => "0,0";
+    no_position_in_a_box: r#"\setbox0\hbox{\xdef\R{\the\pdflastxpos,\the\pdflastypos}}"# => "0,0";
+}
+
+/// After a `\pdfsavepos` the position is layout's: here the assumed middle of the page.
+#[test]
+fn a_saved_position_is_not_zero() {
+    for src in [r"\pdfsavepos", r"\setbox0\hbox{\pdfsavepos}", r"\begingroup\let\s\pdfsavepos\s\endgroup"] {
+        let analysis = analyze_plain(&format!(r"\pdfpagewidth=100pt {src} \edef\R{{\the\pdflastxpos}}"));
+        assert_eq!(crate::support::last_body(&analysis, "R").replace(' ', ""), "3276800", "{src}");
+    }
+}
+
+// Page totals, marks and delayed writes: the values are pdfTeX's logs.
+pin! {
+    page_total_counts_a_kern_behind_a_rule:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \output={\xdef\R{\the\pagetotal}\shipout\box255}\hrule height 4pt \kern 2pt \penalty-10000"# => r#"12.0pt"#;
+    page_total_counts_glue_between_rules:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \output={\xdef\R{\the\pagetotal}\shipout\box255}\hrule height 4pt \vskip 2pt \penalty 3 \hrule height 1pt \penalty-10000"# => r#"13.0pt"#;
+    page_total_takes_topskip_once:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \output={\xdef\R{\the\pagetotal}\shipout\box255}\hrule height 4pt \hrule height 1pt \penalty-10000"# => r#"11.0pt"#;
+    page_total_of_rules_in_a_group:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \output={\xdef\R{\the\pagetotal}\shipout\box255}\begingroup\hrule height 4pt \endgroup {\kern 2pt}\hrule height 1pt \penalty-10000"# => r#"13.0pt"#;
+    page_total_takes_depth_past_maxdepth:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \output={\xdef\R{\the\pagetotal}\shipout\box255}\hrule height 5pt depth 3pt \penalty-10000"# => r#"12.0pt"#;
+    page_total_counts_excess_depth_outside_output:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \hrule height 5pt depth 3pt \penalty0 \edef\R{\the\pagetotal,\the\pagedepth}"# => r#"12.0pt,1.0pt"#;
+    page_total_counts_excess_depth_of_two_boxes:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \hrule height 5pt depth 3pt \penalty0 \setbox0\hbox{\vrule height 6pt depth 4pt}\box0 \edef\R{\the\pagetotal,\the\pagedepth}"# => r#"22.0pt,1.0pt"#;
+    page_total_in_a_box:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \hrule height 14pt \penalty0 \setbox0\vbox{\setbox1\hbox{\xdef\R{\the\pagetotal}}}"# => r#"14.0pt"#;
+    page_total_in_a_written_text:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \hrule height 14pt depth 3pt \penalty0 \immediate\openout4=satexpt.tex \immediate\write4{\the\pagetotal,\ifdim\pagetotal>15pt big\else small\fi}\immediate\closeout4 \openin6=satexpt.tex \read6 to\x \edef\R{\x}"# => r#"16.0pt,big"#;
+    page_depth_is_zero_in_the_output_routine:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \output={\xdef\R{\the\pagedepth}\shipout\box255}\hrule height 5pt depth 3pt \penalty-10000"# => r#"0.0pt"#;
+    page_holds_no_inserts_after_a_forced_break:
+        r#"\vsize=100pt \maxdepth=1pt \topskip=10pt \parindent=0pt \parskip=0pt \count100=0 \dimen100=40pt \output={\xdef\R{\the\insertpenalties}\shipout\box255}\hrule height 10pt \insert100{\hrule height 30pt}\penalty-10000"# => r#"0"#;
+    last_skip_behind_a_mark:
+        r#"\setbox0\hbox{\hskip2pt\mark{m}\xdef\R{\the\lastskip,\the\lastnodetype}}"# => r#"0.0pt,5"#;
+    last_node_type_of_a_mark_in_a_vbox:
+        r#"\setbox0\vbox{\kern1pt\mark{m}\xdef\R{\the\lastnodetype,\the\lastkern}}"# => r#"5,0.0pt"#;
+    last_node_type_of_a_mark_in_a_group:
+        r#"\setbox0\hbox{\begingroup\mark{a}\endgroup{\mark{}}\xdef\R{\the\lastnodetype}}"# => r#"5"#;
+    a_delayed_write_on_the_page_waits_for_the_page:
+        r#"\immediate\openout4=satexw.tex \write4{delayed}\shipout\hbox{}\immediate\closeout4 \openin6=satexw.tex \read6 to\x \edef\R{\meaning\x}"# => r#"macro:->\par"#;
+    a_shipped_box_writes_before_the_page:
+        r#"\immediate\openout4=satexw.tex \write4{page}\shipout\hbox{\write4{box}}\immediate\closeout4 \openin6=satexw.tex \read6 to\x \read6 to\y \edef\R{\x,\meaning\y}"# => r#"box ,macro:->\par"#;
+    a_delayed_write_of_a_shipped_group_waits:
+        r#"\immediate\openout4=satexw.tex {\write4{page}}\shipout\vbox{\hbox{}}\shipout\hbox{}\immediate\closeout4 \openin6=satexw.tex \read6 to\x \edef\R{\meaning\x}"# => r#"macro:->\par"#;
 }

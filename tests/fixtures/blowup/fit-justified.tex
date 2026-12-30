@@ -1,0 +1,13 @@
+\documentclass{article}
+\usepackage[english]{babel}
+\usepackage{microtype,tikz}
+\usetikzlibrary{fit,positioning,calc}
+\begin{document}
+\begin{tikzpicture}
+\node[draw,text width=4cm] (a) {The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. Internationalisation and characterisation.};
+\node[draw,text width=45mm,right=of a] (b) {The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. Representative implementations.};
+\node[draw,fit=(a)(b),inner sep=3pt] (f) {};
+\coordinate (m) at ($(f.north)!.5!(f.south)$);
+\draw (m) -| (a.south);
+\end{tikzpicture}
+\end{document}

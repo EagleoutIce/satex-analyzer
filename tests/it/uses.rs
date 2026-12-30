@@ -389,13 +389,15 @@ fn nothing_is_absent_while_a_part_is_missing() {
     }
 }
 
+/// Without the class any length may be meant. A package or input that is not there stops TeX, so what the class set stays.
 #[test]
-fn a_file_not_read_leaves_the_font_and_the_lengths_open() {
+fn a_class_not_read_leaves_the_font_and_the_lengths_open() {
     let shown = "{[\\the\\hsize][\\the\\parindent][\\fontname\\font][\\the\\fontdimen6\\font]}";
     let rows = [
         ("class", "\\documentclass{article}", false),
-        ("package", "\\documentclass{article}\\usepackage{nosuch}", true),
         ("input", "\\input{nosuch}", true),
+        ("package", "\\documentclass{article}\\usepackage{nosuch}", true),
+        ("later-input", "\\documentclass{article}\\input{nosuch}", true),
     ];
     for (tag, load, classes) in rows {
         let source = format!("{load}\n\\edef\\before{shown}\n\\setbox0\\hbox{{A}}\\hsize=3cm \\edef\\after{shown}\n");
@@ -406,7 +408,8 @@ fn a_file_not_read_leaves_the_font_and_the_lengths_open() {
         let [before, after] = ["before", "after"].map(|name| crate::support::last_body(&analysis, name));
         assert!(before.starts_with('['), "{tag}: {before}");
         for known in ["nullfont", "0.0pt", "345.0pt", "15.0pt", "cmr10"] {
-            assert!(!before.contains(known), "{tag}: {before} holds no {known}");
+            let stays = classes && !matches!(known, "nullfont" | "0.0pt");
+            assert_eq!(before.contains(known), stays, "{tag}: {before} and {known}");
         }
         assert!(after.starts_with("[85.35826pt]"), "{tag}: a length set later is known: {after}");
     }

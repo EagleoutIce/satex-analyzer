@@ -2740,7 +2740,7 @@ fn digit_reversal_over_unknown_digits_converges() {
         r"\def\empty{}\def\gobble#1{}\def\firstofone#1{#1}",
         r"\def\rev#1#2#3\nil{\ifx\empty#3\empty#2#1\expandafter\gobble\else\expandafter\firstofone\fi{\rev{#2#1}#3\nil}}",
         r"\def\zap#1{\ifx0#1\expandafter\zap\else#1\fi}",
-        r"\edef\f{\the\pdflastxpos}",
+        r"\pdfsavepos\edef\f{\the\pdflastxpos}",
         r"\edef\r{\expandafter\rev\expandafter{\expandafter}\f\nil}",
         r"\edef\z{\expandafter\zap\f\empty}",
         r"\def\after{ok}",

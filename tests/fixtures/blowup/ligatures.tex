@@ -1,0 +1,17 @@
+\documentclass{article}
+\usepackage[T1]{fontenc}
+\usepackage{lmodern,microtype,tikz}
+\usetikzlibrary{fit}
+\begin{document}
+\setbox0\vbox{\hsize=6cm The quick invented fox walks over a difficult bridge and finds
+an efficient office behind the mountains, where nobody waits for letters.}
+\typeout{P:height=\the\ht0}
+\begin{tikzpicture}
+  \foreach \i in {1,...,15}
+    \node[draw,text width=2.2cm] (n\i) at (\i,0) {The office finds a difficult efficient affluent file.};
+  \node[draw,fit=(n1)(n2)(n3)(n4)(n5)(n6)(n7)(n8)] (f) {};
+  \foreach \i in {1,...,15} \draw[->] (n\i) -- (f);
+  \path (f.north east); \pgfgetlastxy\px\py
+  \typeout{P:fit=\px/\py}
+\end{tikzpicture}
+\end{document}

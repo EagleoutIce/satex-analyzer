@@ -1,0 +1,22 @@
+\documentclass{article}
+\usepackage{tikz}
+\usetikzlibrary{fit}
+\begin{document}
+\begin{tikzpicture}
+  \foreach \i in {1,...,15}
+    \node[draw] (n\i) at (\i,0) {$\mathbf{x}$};
+  \node[draw,fit=(n1)(n2)(n3)(n4)(n5)(n6)(n7)(n8)] (f) {};
+  \foreach \i in {1,...,15} \draw[->] (n\i) -- (f);
+  \path (f.north east); \pgfgetlastxy\px\py
+  \typeout{P:fit=\px/\py}
+\end{tikzpicture}
+Between the pictures stands some text.
+\begin{tikzpicture}
+  \foreach \i in {1,...,15}
+    \node[draw] (n\i) at (\i,0) {$\mathsf{y}_\i$};
+  \node[draw,fit=(n1)(n2)(n3)(n4)(n5)(n6)(n7)(n8)] (f) {};
+  \foreach \i in {1,...,15} \draw[->] (n\i) -- (f);
+  \path (f.north east); \pgfgetlastxy\px\py
+  \typeout{P:fit=\px/\py}
+\end{tikzpicture}
+\end{document}

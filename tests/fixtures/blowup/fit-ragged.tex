@@ -1,0 +1,13 @@
+\documentclass{article}
+\usepackage{microtype,tikz}
+\usetikzlibrary{fit,positioning}
+\begin{document}
+\begin{tikzpicture}
+\node[draw,text width=3cm,align=flush left] (a) {The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.};
+\node[draw,text width=35mm,align=flush right,right=of a] (b) {The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.};
+\node[draw,text width=3cm,align=flush center,below=of a] (c) {The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.};
+\node[draw,dashed,fit=(a)(b)(c),inner sep=4pt] (f) {};
+\node[draw,fit=(f)] (g) {};
+\draw[->] (g.south) -- ++(0,-1);
+\end{tikzpicture}
+\end{document}

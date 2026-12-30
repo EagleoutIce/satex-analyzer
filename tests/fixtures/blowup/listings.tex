@@ -1,0 +1,18 @@
+\documentclass{article}
+\usepackage{microtype,listings,xcolor,caption}
+\lstset{basicstyle=\ttfamily\small,keywordstyle=\color{blue},numbers=left,frame=single,breaklines=true,columns=flexible}
+\begin{document}
+\lstlistoflistings
+\begin{lstlisting}[language=C,caption={A program},label=l:c]
+#include <stdio.h>
+int main(void) { /* a comment that is long enough to be broken onto a second line of the listing frame */
+  for (int i = 0; i < 10; i++) printf("%d\n", i);
+  return 0;
+}
+\end{lstlisting}
+\begin{lstlisting}[language=Python,caption=Python]
+def f(x):
+    return x ** 2  # square
+\end{lstlisting}
+Listing~\ref{l:c} and \lstinline[language=C]|int x = 3;| inline. The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.
+\end{document}

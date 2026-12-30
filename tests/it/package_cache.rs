@@ -884,7 +884,8 @@ fn the_state_a_package_passes_by_does_not_key_its_cache() {
             "own",
         ),
         ("writes", "\\immediate\\write3{\\def\\string\\M{line}}", open, read_back, false, "M", "line"),
-        ("ships", "\\shipout\\hbox{x}", held, read_back, false, "held", "yes"),
+        // The `\write` waits for its page, not for the box shipped here.
+        ("ships", "\\shipout\\hbox{x}", held, read_back, false, "held", ""),
         ("level", "\\edef\\M{\\the\\currentiflevel}", "\\iftrue", "\\fi", false, "M", "*"),
         ("type", "\\edef\\M{\\the\\currentiftype}", "\\iftrue", "\\fi", false, "M", "13"),
         ("branch", "\\edef\\M{\\the\\currentifbranch}", "\\iftrue", "\\fi", false, "M", "-1"),

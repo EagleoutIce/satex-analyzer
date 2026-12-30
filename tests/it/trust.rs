@@ -56,6 +56,7 @@ const UNSAFE: &[&str] = &[
     "crates/tex/src/engine/tex.rs",
     "crates/tex/src/plugins/lua/run.rs",
     "crates/tex/src/project/paths.rs",
+    "src/main.rs",
 ];
 
 #[test]

@@ -1,0 +1,12 @@
+\documentclass{report}
+\usepackage{microtype,amsmath,hyperref,cleveref}
+\begin{document}
+\tableofcontents\listoffigures
+\chapter{One}\label{c:one}
+The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. See \cref{c:two,s:a}, \Cref{e:a,e:b} and page~\pageref{f:1}.
+\section{A}\label{s:a}
+\begin{equation}a=b\label{e:a}\end{equation}\begin{equation}b=c\label{e:b}\end{equation}
+\begin{figure}\centering\rule{2cm}{1cm}\caption{The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.}\label{f:1}\end{figure}
+\chapter{Two}\label{c:two}
+The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends. \Cref{c:one}, \cref{f:1}, \autoref{s:a}, \nameref{c:one}, \url{https://example.org/a/long/path/to/break}.
+\end{document}

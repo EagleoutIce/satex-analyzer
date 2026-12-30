@@ -1,4 +1,4 @@
-use crate::support::{analyze_latex, defined, undefined};
+use crate::support::{analyze_latex, defined, installed, undefined};
 use satex::analysis::facts::Code;
 use satex::analysis::machine::{Analysis, Machine};
 use satex::engine::builtins::{LoadKind, OccKind};
@@ -37,6 +37,47 @@ fn an_extension_reads_its_general_texts() {
 fn a_conditional_print_is_a_gap_not_a_guess() {
     let analysis = primitives(r"\directlua{if os.clock() > 1 then tex.print('\string\\def\string\\a{}') end}");
     assert!(!undefined(&analysis, "a") && !defined(&analysis, "a"));
+}
+
+/// A box's node is known to be there and to be itself, and nothing else of it is known.
+#[test]
+fn a_box_lua_only_hands_on_stays_as_it_was() {
+    let after = |code: &str| {
+        let analysis = primitives(&format!(
+            r"\setbox1\hbox{{a}}\directlua{{local n, void = tex.getbox(1), tex.box[2] {code} tex.sprint('\string\\def\string\\a{{}}')}}"
+        ));
+        defined(&analysis, "a")
+    };
+    assert!(after("local m = (function(...) return ... end)(n) if not (m == n) or void then tex.setbox(1, m) end"));
+    for unsure in ["if tex.getbox(1) == n then end", "n.width = 1", "tex.box[1] = nil"] {
+        assert!(!after(unsure), "{unsure}");
+    }
+}
+
+/// Nil for a key that is not there changes nothing, so a run may do it after a test of an unknown.
+#[test]
+fn a_nil_for_a_missing_key_ends_no_run() {
+    let after = |code: &str| {
+        let ends = r"tex.sprint('\string\\def\string\\a{}')";
+        defined(
+            &primitives(&format!(r"\directlua{{t = {{}}}}\directlua{{if os.clock() > 1 then end {code} {ends}}}")),
+            "a",
+        )
+    };
+    assert!(after("t.x = nil"));
+    assert!(!after("t.x = 1"));
+}
+
+/// LaTeX hands each page to a Lua callback: with none registered the page and its breaks stay known.
+#[test]
+fn a_page_lualatex_ships_out_is_followed() {
+    if !installed() {
+        return;
+    }
+    let cfg = Config { engine: Some(Engine::LuaHBTeX), ..crate::support::config() };
+    let source = r"\documentclass{article}\begin{document}Text.\end{document}";
+    let analysis = Machine::analyze(source, None, &cfg);
+    assert_eq!(analysis.forks, 0);
 }
 
 #[test]
@@ -1333,7 +1374,7 @@ fn a_tagged_lualatex_document_is_wholly_analyzed() {
                 )
             })
             .collect();
-        assert!(wrong.is_empty() && analysis.stopped.is_empty(), "{first}: {wrong:?}");
+        assert!(wrong.is_empty() && analysis.stopped.is_empty(), "{first}: {wrong:?}, stopped {:?}", analysis.stopped);
     }
 }
 

@@ -1218,7 +1218,7 @@ fn a_mode_split_after_a_joined_fi_is_no_loop() {
 #[test]
 fn copies_of_a_typed_number_are_one_text() {
     let analysis = analyze(
-        r"\count1=\pdflastypos \ifnum\count1<4 \count1=4 \fi
+        r"\pdfsavepos\count1=\pdflastypos \ifnum\count1<4 \count1=4 \fi
           \edef\x{\the\count1}\edef\a{\x x}\edef\b{\x x}
           \ifx\a\b \gdef\same{}\else \gdef\differ{}\fi
           \edef\c{\the\count1}\count1=\pdflastxpos \ifnum\count1<4 \count1=4 \fi \edef\d{\the\count1}
@@ -1233,14 +1233,14 @@ fn copies_of_a_typed_number_are_one_text() {
 #[test]
 fn digits_of_any_length_part_into_few_lengths_above_any_small_bound() {
     let analysis = analyze(
-        r"\count1=\pdflastypos \ifnum\count1<4 \count1=4 \fi
+        r"\pdfsavepos\count1=\pdflastypos \ifnum\count1<4 \count1=4 \fi
           \edef\x{\the\count1}\def\f#1#2\end{\gdef\got{#1}\gdef\rest{#2}}\expandafter\f\x\end",
     );
     assert!(with_code(&analysis, "digits-read-as-one-token").is_empty());
     let lengths = usize::from(analysis.settings.limits.digit_lengths);
     assert!(analysis.peak_paths <= lengths, "{} paths", analysis.peak_paths);
     let negative = analyze(
-        r"\count1=\pdflastypos \ifnum\count1>0 \count1=0 \fi
+        r"\pdfsavepos\count1=\pdflastypos \ifnum\count1>0 \count1=0 \fi
           \edef\x{\the\count1}\def\f#1#2\end{\gdef\got{#1}\gdef\rest{#2}}\expandafter\f\x\end",
     );
     let signs = ["-", "0"].len();
@@ -1250,7 +1250,7 @@ fn digits_of_any_length_part_into_few_lengths_above_any_small_bound() {
 #[test]
 fn the_rest_of_a_number_of_open_length_has_no_known_width() {
     let analysis = analyze(
-        r"\count1=\pdflastypos \ifnum\count1<4 \count1=4 \fi \edef\x{\the\count1}
+        r"\pdfsavepos\count1=\pdflastypos \ifnum\count1<4 \count1=4 \fi \edef\x{\the\count1}
           \def\f#1#2\end{\count2=#1#2\relax \ifnum\count2=4 \gdef\four{}\fi}\expandafter\f\x\end",
     );
     assert!(crate::support::maybe_defined(&analysis, "four"), "{:?}", with_code(&analysis, "raised-error"));
@@ -1260,7 +1260,7 @@ fn the_rest_of_a_number_of_open_length_has_no_known_width() {
 fn no_double_dash_starts_in_a_printed_number() {
     let args = |delimiter: &str| {
         analyze(&format!(
-            r"\count1=\pdflastypos \ifnum\count1>0 \count1=0 \fi \edef\x{{\the\count1}}
+            r"\pdfsavepos\count1=\pdflastypos \ifnum\count1>0 \count1=0 \fi \edef\x{{\the\count1}}
               \def\f#1{delimiter}#2\end{{\gdef\one{{#1}}\gdef\two{{#2}}}}\expandafter\f\x{delimiter}\end"
         ))
     };

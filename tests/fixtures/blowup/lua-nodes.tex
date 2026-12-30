@@ -1,0 +1,15 @@
+% !TeX program = lualatex
+\documentclass{article}
+\usepackage{microtype,tikz}
+\begin{document}
+Some text comes first.
+
+\begin{tikzpicture}[box/.style={draw, text width=100pt, inner sep=4pt}]
+  \foreach \i/\text in {0/Donald Knuth\\\itshape written anew,1/{Several people, one company},2/A formatted word \hfill 1990}
+    \node[box] (n\i) at (0,60*\i pt) {\footnotesize\text};
+  \foreach \i in {0,1,2} \node[box, align=left] (m\i) at (150pt,60*\i pt) {Words set to the left in lines};
+  \foreach \i in {0,1,2} \draw[->] (n\i) -- (m\i);
+  \path (n1.north east); \pgfgetlastxy\px\py
+  \typeout{P:node=\px/\py}
+\end{tikzpicture}
+\end{document}

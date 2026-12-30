@@ -22,6 +22,7 @@ cli linter::all
 cli linter::apply
 cli linter::clones
 cli linter::early
+cli linter::explanation
 cli linter::fix
 cli linter::label
 cli linter::lint

@@ -1,0 +1,12 @@
+\documentclass{article}
+\usepackage{microtype,pgfplots}
+\pgfplotsset{compat=1.17}
+\begin{document}
+\begin{figure}
+\begin{tikzpicture}\begin{axis}[xlabel=$x$,ylabel=$f(x)$,legend pos=north west,width=7cm]
+\addplot[blue,domain=0:6,samples=12]{sin(deg(x))};\addlegendentry{sine}
+\addplot[red,mark=*]coordinates{(0,0)(1,1)(2,4)(3,9)};\addlegendentry{squares}
+\end{axis}\end{tikzpicture}
+\caption{The analysis of a program visits each statement once and joins what it knows where two paths meet again, so that a loop ends.}
+\end{figure}
+\end{document}

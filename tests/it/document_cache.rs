@@ -741,6 +741,43 @@ fn an_edit_goes_on_from_a_checkpoint_with_a_lua_state_in_the_next_process() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// The end of a run with Lua is stored, so an edit runs only up to where both runs meet. An edit that changes the Lua
+/// state runs on to what reads it.
+#[test]
+fn an_edit_of_a_lua_document_goes_on_from_the_stored_end() {
+    use satex::analysis::machine::Checkpoints;
+    if !installed() {
+        return;
+    }
+    let dir = project("lua-end");
+    let mut cfg = config(&dir);
+    cfg.engine = Some(satex::project::config::Engine::LuaTeX);
+    (cfg.limits.seconds, cfg.limits.build_runs, cfg.limits.checkpoint_steps) = (3600, 1, 1000);
+    crate::support::seed_kernel(&cfg);
+    let doc = dir.join("doc.tex");
+    let filler = "\\loop\\advance\\count255 1 \\ifnum\\count255<\\numexpr\\count255/7*7+3\\relax\\repeat words\\par\n"
+        .repeat(40);
+    let text = |edited: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\directlua{{n = 1}}\n\\begin{{document}}\n{filler}{edited}\\par\n{filler}\
+             \\directlua{{token.set_macro('seen', n, 'global')}}\n\\edef\\got{{\\seen}}\n\\end{{document}}\n"
+        )
+    };
+    fn build<'a>(checkpoints: &mut Checkpoints<'a>, source: &str, cfg: &'a Config, doc: &Path) -> String {
+        std::fs::write(doc, source).expect("the document");
+        crate::support::body(&Machine::build(checkpoints, source, doc, cfg, false), "got")
+    }
+    for (edited, seen, spliced) in [("two", "1", true), ("\\directlua{n = 2}", "2", false)] {
+        let mut first = Checkpoints::from_disk(&cfg, &doc);
+        build(&mut first, &text("one"), &cfg, &doc);
+        first.to_disk(&doc, satex::analysis::machine::Packing::Fast);
+        let mut next = Checkpoints::from_disk(&cfg, &doc);
+        assert_eq!(build(&mut next, &text(edited), &cfg, &doc), seen);
+        assert_eq!(next.converged.is_some(), spliced, "{edited}: {:?} of the steps", next.ran);
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_edited_document_keeps_one_entry() {
     if !installed() {

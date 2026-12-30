@@ -1,0 +1,19 @@
+\documentclass{article}
+\usepackage{microtype}
+\ExplSyntaxOn
+\seq_new:N \l_b_seq
+\int_new:N \l_b_int
+\newsavebox \bx
+\NewDocumentCommand \items { m }
+ {
+  \clist_map_inline:nn {#1} { \seq_put_right:Nn \l_b_seq {##1} }
+  \seq_map_inline:Nn \l_b_seq { \setbox \bx \vbox { \hsize 3cm ##1~is~a~word~among~many~words~of~a~line~that~breaks.\par }
+    \dim_compare:nNnTF { \ht \bx } > { 20pt } { [tall] } { [short] } }
+ }
+\NewDocumentCommand \squares { m }
+ { \int_step_inline:nn {#1} { \int_set:Nn \l_b_int { \int_eval:n { ##1 * ##1 } } \int_use:N \l_b_int \c_space_tl } }
+\ExplSyntaxOff
+\begin{document}
+\items{alpha,beta,gamma,delta,epsilon,zeta}
+\squares{25}
+\end{document}

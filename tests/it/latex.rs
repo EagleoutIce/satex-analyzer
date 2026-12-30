@@ -3521,6 +3521,183 @@ fn lines_break_as_margins_and_font_expansion_let_them() {
     }
 }
 
+/// What stands at a margin decides how far a line protrudes: the empty box of an indent, which LaTeX takes with `\lastbox`
+/// and sets again, what a box ends with, a formula, a break of its own. The numbers of lines at 25 widths are pdflatex's.
+#[test]
+fn margins_look_into_boxes_and_past_glue() {
+    let cases = [
+        (r"Avery plain text, indented as LaTeX does it. Then more.", "5444444333333333332222222"),
+        (r"\noindent\hspace{4pt}Avery word after glue, then more words.", "4433333222222222222222222"),
+        (r"\noindent\hskip0pt Avery word after no glue, then more words.", "4333333332222222222222222"),
+        (r"\noindent\strut Avery word after a strut, then more words.", "4444333333322222222222222"),
+        // Passed over: a box with nothing but a whatsit in it.
+        (
+            r"\noindent\hbox{\pdfsavepos}Avery, then,\hbox{\hbox{\pdfsavepos}} more.\hbox{\pdfsavepos} Also a last, one.",
+            "3222222222222222222221111",
+        ),
+        (r"\noindent\mbox{A box,} then \mbox{more.} And a \mbox{last one,} here", "3333322222222222222222222"),
+        (r"\noindent\hbox to 0pt{\hss.}Avery word \rlap{,} laps, and \llap{.}more", "3222222222222221111111111"),
+        (r"\leavevmode\setbox1\copy2 \lastbox words after a box that is gone. Then more", "4433333333322222222222222"),
+        (
+            r"\noindent Some/\discretionary{a.}{b}{c}more/\discretionary{x.}{}{}words, and then more",
+            "4333332222222222222222211",
+        ),
+        (r"\noindent Words \(x\) with \(\hbox{\Huge W.}\) and more words then", "4443333322222222222222222"),
+    ];
+    let mut source = String::from(
+        r"\documentclass{article}
+\newcommand\Codes{\rpcode\font`.=700 \rpcode\font`,=500 \rpcode\font`-=700 \lpcode\font`A=1000 \lpcode\font`W=80 }
+\pdffontexpand\font 20 20 5 autoexpand \Codes {\Huge\Codes}
+\pdfprotrudechars=2 \pdfadjustspacing=2 \parindent=9pt \rightskip=0pt plus 1fil
+\setbox2\hbox{A}
+\begin{document}
+",
+    );
+    for (case, (text, _)) in cases.iter().enumerate() {
+        for step in 0..25u8 {
+            let (width, name) = (60 + 4 * u32::from(step), lines_at(case, step));
+            source += &format!(r"\setbox0\vbox{{\hsize={width}pt {text}\par\xdef\{name}{{\the\prevgraf}}}}");
+        }
+    }
+    let analysis = analyze(&(source + r"\end{document}"));
+    for (case, (text, lines)) in cases.iter().enumerate() {
+        for (step, line) in lines.chars().enumerate() {
+            let found = body(&analysis, &lines_at(case, step as u8));
+            // Of `\\discretionary` only the sizes are kept, and a formula may end in any font.
+            let open = case > 7 && found.contains("unknown digits:1..");
+            assert!(found == line.to_string() || open, "{text}: {found} for {line}");
+        }
+    }
+}
+
+/// luatex, `try_break`, `char_stretch`: fonts of OpenType files protrude, stretch and are hyphenated by their own glyphs.
+/// Bug pinned: under LuaTeX no line with microtype was known, so each node of a set width forked a picture. The lines
+/// are lualatex's. At 60pt the fonts shrink the third text's first word enough, and what is over is left as stretch.
+#[test]
+fn margins_and_hyphens_of_lualatex_are_known() {
+    let cases = [
+        (r"Avery plain text, indented as LaTeX does it. Then more.", "4443333333333332222222222"),
+        (r"\raggedright Avery plain text, indented as LaTeX does it. Then more.", "5444444333333333222222222"),
+        (
+            r"\noindent Self-contained words. Unexpectedly straightforward, interactively chosen.",
+            "4444444444433333333333332",
+        ),
+        (r"\noindent\itshape An official finding, offered again, sufficiently different.", "4444333333333322222222222"),
+        (
+            r"\noindent\fontencoding{OT1}\fontfamily{cmr}\selectfont Unexpectedly straightforward, difficult findings.",
+            "3333333333222222222222222",
+        ),
+    ];
+    if !crate::support::installed_file_has("lmroman10-regular.otf", "") {
+        return;
+    }
+    let mut source = String::from("\\documentclass{article}\n\\usepackage{microtype}\n\\begin{document}\n");
+    for (case, (text, _)) in cases.iter().enumerate() {
+        for step in 0..25u8 {
+            let (width, name) = (60 + 4 * u32::from(step), lines_at(case, step));
+            source += &format!(r"\setbox0\vbox{{\hsize={width}pt\relax {text}\par\xdef\{name}{{\the\prevgraf}}}}");
+        }
+    }
+    let engine = Some(satex::project::config::Engine::LuaHBTeX);
+    let cfg = satex::project::config::Config { engine, ..crate::support::config() };
+    let analysis = Machine::analyze(&(source + r"\end{document}"), None, &cfg);
+    for (case, (text, lines)) in cases.iter().enumerate() {
+        for (step, line) in lines.chars().enumerate() {
+            let found = body(&analysis, &lines_at(case, step as u8));
+            // How far a ligature without a character of its own protrudes is not known.
+            let open = case == 3 && found.contains("unknown digits:1..");
+            assert!(found == line.to_string() || open, "{text} {step}: {found} for {line}");
+        }
+    }
+}
+
+fn lines_at(case: usize, step: u8) -> String {
+    format!("Lines{}{}", char::from(b'a' + case as u8), char::from(b'a' + step))
+}
+
+/// tex.web § 720: the fonts at a formula's end set it, and a family no character has asked for yet changes nothing.
+#[test]
+fn the_first_use_of_a_math_alphabet_has_a_size() {
+    let uses =
+        [r"\mathbf{x}", r"\mathit{ab}", r"a=\mathtt{b}", r"\mathsf{a}_{\mathsf{b}}", r"\hbox{$\mathbf{y}$}\mathbf{z}"];
+    for (i, text) in uses.iter().enumerate() {
+        let analysis = analyze(&format!(
+            r"\documentclass{{article}}\begin{{document}}\sbox0{{${text}$}}\edef\First{{\the\wd0}}\sbox0{{${text}$}}\edef\Again{{\the\wd0}}\end{{document}}"
+        ));
+        let first = body(&analysis, "First");
+        assert!(first.ends_with("pt") && !first.contains("unknown"), "{i} {text}: {first}");
+        assert_eq!(first, body(&analysis, "Again"), "{text}");
+    }
+    // A family read before it changes keeps the formula open.
+    let analysis = analyze(
+        r"\documentclass{article}\begin{document}\sbox0{$a$}\font\big=cmr17 \sbox0{$1\textfont0=\big 1$}\edef\Late{\the\wd0}\end{document}",
+    );
+    let late = body(&analysis, "Late");
+    assert!(late.contains("unknown") || late == "15.84982pt", "{late}");
+}
+
+/// pdftex.web, `hpack`: only the characters of a formula's own fonts stretch with the line, so of most formulas the
+/// width is all a line needs. Justified and ragged, in ten widths.
+#[test]
+fn a_formula_leaves_the_lines_around_it_known() {
+    if !installed() {
+        return;
+    }
+    let cases = [
+        (r"As \(\textrm{cellR}_{\color{gray}}\)\xspace{} such,", ["6554443333", "7654443333"]),
+        (r"As $R_{\ref{a}}$ and $\alpha+x$ such,", ["6655444333", "7655444333"]),
+        (r"As $\frac{x}{y}$ such,", ["6554443333", "6654443333"]),
+        (r"As $12$ such,", ["6554443333", "6654443333"]),
+        (r"As \marginnote{x} such,", ["6554443333", "6554443333"]),
+    ];
+    let mut source = String::from(
+        r"\documentclass{article}\usepackage[T1]{fontenc}\usepackage{lmodern,microtype,marginnote,xspace,xcolor}\begin{document}\section{A}\label{a}",
+    );
+    let shapes = ["", r"\raggedright"];
+    for (case, (text, _)) in cases.iter().enumerate() {
+        for (shape, set) in shapes.iter().enumerate() {
+            for step in 0..10u8 {
+                let (width, name) = (100 + 17 * u32::from(step), lines_at(2 * case + shape, step));
+                source += &format!(
+                    r"\setbox0\vbox{{\hsize={width}pt{set} {text} we define a valid order to be any order that throws no errors, under the assumption that errors are thrown when met.\par\xdef\{name}{{\the\prevgraf}}}}"
+                );
+            }
+        }
+    }
+    let analysis = analyze(&(source + r"\end{document}"));
+    for (case, (text, lines)) in cases.iter().enumerate() {
+        for (shape, lines) in lines.iter().enumerate() {
+            let found: Vec<_> = (0..10).map(|step| body(&analysis, &lines_at(2 * case + shape, step))).collect();
+            let open = |f: &String| f.contains("unknown digits:1..");
+            for (found, line) in found.iter().zip(lines.chars()) {
+                assert!(*found == line.to_string() || open(found), "{text} {}: {found} for {line}", shapes[shape]);
+            }
+            // The figures of the text font stretch and protrude, and `\ref` may show some.
+            let most = if text.contains("$12$") || text.contains("ref") { 10 } else { 0 };
+            let count = found.iter().filter(|f| open(f)).count();
+            assert!(count <= most, "{text} {}: {count} of 10 open: {found:?}", shapes[shape]);
+        }
+    }
+}
+
+/// tex.web §§ 903-918: a break inside a ligature shows characters that the list has not.
+#[test]
+fn a_break_inside_a_ligature_has_known_margins() {
+    if !installed() {
+        return;
+    }
+    let text = r"The office finds a difficult, efficient and affluent chief behind the different mountains";
+    let mut source =
+        String::from(r"\documentclass{article}\usepackage[T1]{fontenc}\usepackage{lmodern,microtype}\begin{document}");
+    for step in 0..25u8 {
+        let (width, name) = (70 + 5 * u32::from(step), lines_at(0, step));
+        source += &format!(r"\setbox0\vbox{{\hsize={width}pt {text}\par\xdef\{name}{{\the\prevgraf}}}}");
+    }
+    let analysis = analyze(&(source + r"\end{document}"));
+    let found: Vec<_> = (0..25).map(|step| body(&analysis, &lines_at(0, step))).collect();
+    assert_eq!(found.concat(), "5555444444433333333333332");
+}
+
 /// tex.web §§ 970-977. Sizes are the installed pdflatex's, and TeX Live 2019's microtype protrudes `A` and `--` less.
 #[test]
 fn left_protrusion_of_a_line_is_known() {
@@ -7587,6 +7764,29 @@ fn a_listing_records_the_special_characters_it_changes() {
     };
     let (few, many) = (count(2), count(12));
     assert!((many - few) / 10 <= 20, "{} category changes recorded for each `\\lstinline`", (many - few) / 10);
+}
+
+/// A sign outside the letters is as wide as its glyph; one the shaper normalizes to another stays open.
+#[test]
+fn a_symbol_of_an_opentype_font_has_a_known_width() {
+    if !installed() {
+        return;
+    }
+    for engine in ["lualatex", "xelatex"] {
+        let analysis = analyze(&format!(
+            r#"% !TeX program = {engine}
+\documentclass{{article}}
+\usepackage{{fontspec}}
+\setmonofont{{lmmono10-regular.otf}}
+\begin{{document}}
+\def\W#1#2{{\setbox0\hbox{{\ttfamily #2}}\xdef#1{{\the\wd0}}}}
+\W\Pa{{\textvisiblespace}}\W\Pb{{\texteuro}}\W\Pc{{\char"2190 }}\W\Pd{{x\textvisiblespace x}}\W\Pe{{\char"2126 }}
+\end{{document}}"#
+        ));
+        let found = ["Pa", "Pb", "Pc", "Pd", "Pe"].map(|n| body(&analysis, n));
+        assert_eq!(found[..4], ["5.25pt", "5.25pt", "5.25pt", "15.75pt"], "{engine}");
+        assert!(found[4].contains("unknown"), "{engine}: {}", found[4]);
+    }
 }
 
 /// Lines of an OpenType font are broken by its glyphs' widths and kerns. Each paragraph's width and
