@@ -673,7 +673,7 @@ mod broken_input {
         jfm.extend(&valid[32..]);
         assert!(Metrics::parse(&jfm).is_some_and(|font| font.japanese() == Some(false)));
         let cuts = (0..6).map(|n| jfm[..n].to_vec());
-        for bytes in crate::util::damaged(&valid).into_iter().chain(crate::util::damaged(&jfm)).chain(cuts) {
+        for bytes in crate::util::damaged(&valid).chain(crate::util::damaged(&jfm)).chain(cuts) {
             let Some(font) = Metrics::parse(&bytes) else { continue };
             font.char_range();
             font.boundary_char();

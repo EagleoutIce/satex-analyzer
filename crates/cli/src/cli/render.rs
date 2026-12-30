@@ -1523,7 +1523,11 @@ pub fn sarif(records: &[Record], version: &str) -> String {
             result
         })
         .collect();
-    let report = serde_json::json!({
+    let cut: Vec<Json> = (records.iter())
+        .filter(|r| field(r, "name") == crate::cli::lint::INCOMPLETE)
+        .map(|r| serde_json::json!({ "level": "warning", "message": { "text": field(r, "message") } }))
+        .collect();
+    let mut report = serde_json::json!({
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
         "runs": [{
@@ -1532,6 +1536,11 @@ pub fn sarif(records: &[Record], version: &str) -> String {
             "results": results,
         }],
     });
+    // § 3.20: the analysis did not run to its end.
+    if !cut.is_empty() {
+        report["runs"][0]["invocations"] =
+            serde_json::json!([{ "executionSuccessful": false, "toolExecutionNotifications": cut }]);
+    }
     serde_json::to_string_pretty(&report).unwrap_or_default()
 }
 

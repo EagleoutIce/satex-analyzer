@@ -1,3 +1,4 @@
+use crate::analysis::facts::Code;
 use std::io::Write;
 
 use super::{Context, Format, Output, parse_filter};
@@ -47,6 +48,34 @@ pub fn failure(records: &[Record], analysis: &crate::analysis::machine::Analysis
             fail_on.as_str()
         )),
     }
+}
+
+/// The `name` of the finding that says a run was cut short.
+pub const INCOMPLETE: &str = "incomplete-run";
+
+/// What every format owes a run that did not read the whole document: the findings its text alone already gives, added
+/// to `records`, and the finding that says so. A format without a closing line would otherwise read as clean.
+pub fn close(records: &mut Vec<Record>, analysis: &crate::analysis::machine::Analysis, source: &str) -> Option<Record> {
+    if !analysis.coverage().complete() || analysis.stopped() {
+        let main = analysis.main_path();
+        if main.is_file() {
+            let (_, mut early) = crate::linter::early::lint(source, main, &analysis.settings);
+            early.retain(|r| r["origin"] == "document");
+            let open: Vec<_> =
+                crate::linter::early::unchecked(&early, records, analysis).into_iter().cloned().collect();
+            records.extend(open);
+        }
+    }
+    let why = crate::cli::render::incomplete(analysis, crate::cli::render::unchecked(records))?;
+    let rule = crate::linter::explanation(Code::UnreadDocument.as_str())?;
+    let main = analysis.main_path();
+    let record = serde_json::json!({
+        "code": rule.code, "number": rule.number(), "category": rule.category.as_str(), "severity": "info",
+        "name": INCOMPLETE, "reference": "", "origin": "build", "fix": null,
+        "file": main.file_name().unwrap_or_default().to_string_lossy(), "path": main.display().to_string(),
+        "line": 1, "col": 1, "message": format!("incomplete: {why}"),
+    });
+    record.as_object().cloned()
 }
 
 pub fn run(

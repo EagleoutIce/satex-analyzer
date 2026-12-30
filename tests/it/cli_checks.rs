@@ -299,3 +299,52 @@ fn verbose_names_only_files_as_read() {
     let odd: Vec<&str> = said.lines().filter(|l| l.contains('\u{fffd}') || l.contains('\u{2}')).collect();
     assert!(said.contains("satex: reading a.tex") && odd.is_empty(), "{odd:?}\n{said}");
 }
+
+/// A run cut short gives the same findings and exit code in every format, and each says it was cut.
+#[test]
+fn a_stopped_run_is_not_clean_in_any_format() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics{nofile.png}\n\
+                \\newcount\\turns\\loop\\ifnum\\turns<200000 \\advance\\turns1 \\repeat\n\\end{document}\n";
+    let dir = folder("stopped", &[("a.tex", text)]);
+    let run = |format: &str| {
+        let args = ["lint", "-f", "a.tex", "--set", "limits.steps=300000", "--set", "cache.document=false"];
+        satex(&dir, &[&args[..], &["--format", format]].concat())
+    };
+    let (code, out, err) = run("text");
+    assert!(code == 1 && out.contains("missing-graphic") && out.contains("incomplete: "), "{code} {out}{err}");
+    for format in ["json", "sarif", "compact", "github", "csv"] {
+        let (other, out, err) = run(format);
+        assert_eq!(other, code, "{format}: {out}{err}");
+        assert!(out.contains("missing-graphic") || out.contains("C009"), "{format}: {out}");
+        assert!(out.contains("incomplete: "), "{format}: {out}");
+        assert_eq!(format == "sarif", out.contains("\"executionSuccessful\": false"), "{format}: {out}");
+    }
+}
+
+/// A file that is there and cannot be read (here: over `limits.file`) is not an empty one: a stream on it holds
+/// unknown lines, and what errs after a class that was left out is not sure.
+#[test]
+fn a_file_that_is_not_read_is_not_an_empty_file() {
+    if !crate::support::installed() {
+        return;
+    }
+    let big = "%".repeat(5 << 20);
+    let (data, class) = (format!("5\n{big}\n"), format!("\\def\\fromclass{{}}\n{big}\n"));
+    let read = "\\documentclass{article}\n\\begin{document}\n\\openin3=data.txt \\read3 to\\line \
+                \\count1=\\line\\relax\n\\end{document}\n";
+    let loaded = "\\documentclass{big}\n\\begin{document}\n\\fromclass\n\\end{document}\n";
+    let files = [("data.txt", &data[..]), ("big.cls", &class), ("read.tex", read), ("class.tex", loaded)];
+    let dir = folder("unread", &files);
+    for main in ["read.tex", "class.tex"] {
+        let args = ["lint", "-f", main, "--set", "limits.file=4MiB", "--format", "json"];
+        let (_, out, err) = satex(&dir, &args);
+        let found: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {out}{err}"));
+        // The one sure error is that the file is not read.
+        let sure: Vec<_> =
+            found.iter().filter(|r| r["severity"] == "error" && r["code"] != "unread-document").collect();
+        assert!(sure.is_empty(), "{main}: {sure:?}");
+    }
+}

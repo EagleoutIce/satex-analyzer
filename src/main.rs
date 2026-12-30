@@ -1348,8 +1348,15 @@ fn run_on(
         let open: Vec<_> = satex::linter::early::unchecked(&early, records, &analysis).into_iter().cloned().collect();
         records.extend(open);
     }
-    if let (Output::Lint(records), Some(Command::Lint { output: files, .. })) = (&output, &cli.command) {
-        written = satex::cli::watch::write_outputs(files, records, judged, !cli.no_group());
+    let marker = match &mut output {
+        Output::Lint(records) => satex::cli::lint::close(records, judged, &source),
+        _ => None,
+    };
+    if let (Output::Lint(records), Some(Command::Lint { output: files, .. })) = (&output, &cli.command)
+        && !files.is_empty()
+    {
+        let all: Vec<_> = records.iter().chain(&marker).cloned().collect();
+        written = satex::cli::watch::write_outputs(files, &all, judged, !cli.no_group());
     }
     let end = match &output {
         Output::Lint(records) if text && written.is_ok() => render::lint_end(judged, records),
@@ -1360,6 +1367,12 @@ fn run_on(
         && let Some(why) = satex::cli::lint::failure(records, judged, fail_on.unwrap_or(cfg.lints.fail_on))
     {
         written = Err(why);
+    }
+    // Text ends with the verdict's line instead.
+    if let Output::Lint(records) = &mut output
+        && !text
+    {
+        records.extend(marker);
     }
     let tidy = |body: String| match end.is_empty() || !satex::util::progress::terminal(io::stdout()) {
         true => body,

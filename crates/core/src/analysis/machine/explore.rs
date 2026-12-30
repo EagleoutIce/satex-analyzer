@@ -746,7 +746,8 @@ impl Machine<'_> {
                     if ended && !drive_end && !self.out.exhausted {
                         self.end_with_the_job(&mut paths, &fork);
                     }
-                    self.halted |= !drive_end;
+                    // Paths that ran out of input halt nothing: a missing `\end{document}` is still to be said.
+                    self.halted |= !drive_end && (!ended || self.input_left());
                     self.env.unfork(fork);
                     break;
                 }

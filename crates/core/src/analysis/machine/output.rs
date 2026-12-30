@@ -549,7 +549,11 @@ impl<'a> Machine<'a> {
         self.out.facts.raw_read.insert(path.display().to_string());
         let (known, file) = (self.out.files.len(), self.register_file(path.display().to_string(), LoadKind::Input));
         self.first_read(file, known);
-        let bytes = crate::project::overlay::read_held(&path).unwrap_or_default();
+        // A file that cannot be read holds unknown lines, not none.
+        let Ok(bytes) = crate::project::overlay::read_held(&path) else {
+            crate::project::overlay::noted(&path);
+            return self.unknown_stream(stream);
+        };
         let text = crate::project::overlay::decode(&path, &bytes).0;
         // A text with every line known is read line by line. A join of runs is read whole.
         let file = match text.chars().any(crate::engine::tex::written_join) {

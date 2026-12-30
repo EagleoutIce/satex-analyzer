@@ -312,8 +312,12 @@ impl<'a> Machine<'a> {
                     invalid = bad;
                     Some(text)
                 }
-                Err(_) => {
+                Err(why) => {
                     status = LoadStatus::Unreadable;
+                    // Said here, not at the end: what errs after this load may follow from it, class or package too.
+                    let text =
+                        format!("{name} exists but is not read ({why}): what it defines and typesets is missing");
+                    self.diagnose(Code::FileNotRead, span, text);
                     None
                 }
             });

@@ -3912,3 +3912,30 @@ fn a_number_out_of_its_range_is_tex_s_error() {
         assert!(raised.iter().any(|r| r.starts_with(error)), "{text}: {raised:?}");
     }
 }
+
+/// A file that ends right after the `\fi` of a conditional nothing decides lacks its `\end{document}` on every path.
+#[test]
+fn an_undecided_conditional_at_the_end_of_the_file_does_not_hide_the_missing_end() {
+    let head = "\\documentclass{article}\n\\begin{document}\n\\ifodd\\pdfuniformdeviate2\n x\n";
+    for tail in ["\\fi", "\\fi\n", "\\else y\\fi\n", "\\fi\\relax\n", "\\fi\n\n"] {
+        let analysis = crate::support::analyze_latex(&format!("{head}{tail}"));
+        assert!(diagnosed(&analysis, "missing-end").len() == 1, "{tail:?}: {:?}", analysis.facts.diagnostics);
+    }
+    let ended = crate::support::analyze_latex(&format!("{head}\\fi\n\\end{{document}}\n"));
+    assert!(diagnosed(&ended, "missing-end").is_empty());
+}
+
+/// What is said of an arm nothing decides carries that, whichever rule or query says it.
+#[test]
+fn a_finding_and_a_row_of_an_undecided_arm_say_so() {
+    let source = "\\documentclass{article}\n\\begin{document}\n\\ifodd\\pdfuniformdeviate2\n\
+                  \\label{dup}\\label{dup}\n\\section{Maybe}\n\\fi\n\\section{Sure}\n\\end{document}\n";
+    let analysis = crate::support::analyze_latex(source);
+    let found = satex::linter::lint(&analysis);
+    let twice = found.iter().find(|r| r["code"] == "duplicate-label").expect("duplicate-label");
+    assert!(twice["message"].as_str().unwrap().contains("(possibly)"), "{twice:?}");
+    let rows = query::run(&analysis, Query::Outline, &Filter::Always);
+    let certain = |title: &str| rows.iter().find(|r| r["title"] == title).map(|r| r.get("certain").cloned());
+    assert_eq!(certain("Maybe"), Some(Some(false.into())), "{rows:?}");
+    assert_eq!(certain("Sure"), Some(None), "{rows:?}");
+}

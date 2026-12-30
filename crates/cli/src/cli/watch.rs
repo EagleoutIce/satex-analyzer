@@ -210,7 +210,11 @@ fn round<'a>(
     let context = Context { analysis: &analysis, source: &source, format: args.format, links: args.links };
     let mut sink = std::io::sink();
     match args.command.run(&context, &mut sink) {
-        Ok(Output::Lint(records)) => Round::Done(Box::new(analysis), records),
+        Ok(Output::Lint(mut records)) => {
+            let marker = super::lint::close(&mut records, &analysis, &source);
+            records.extend(marker.filter(|_| !args.format.is_text()));
+            Round::Done(Box::new(analysis), records)
+        }
         Ok(_) => Round::Failed("this command gives no findings".into()),
         Err(e) => Round::Failed(e),
     }

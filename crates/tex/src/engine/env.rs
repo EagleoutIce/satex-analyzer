@@ -2162,6 +2162,17 @@ impl Env {
         is
     }
 
+    /// The names below `names` that are `\outer` or a parameter character. Scanning asks that of every token and
+    /// records no read of a name that is neither, so what is kept of a run is keyed by the whole set.
+    pub fn special_kinds(&self, names: usize) -> Vec<(Sym, bool, bool)> {
+        let kinds = |s| {
+            let binding = self.peek(s)?;
+            let (outer, param) = (binding.any(outer_macro), binding.any(param_char));
+            (outer || param).then_some((Sym(s), outer, param))
+        };
+        (0..names as u32).filter_map(kinds).collect()
+    }
+
     pub fn skip_prim(&self, sym: Sym) -> Option<crate::engine::builtins::Primitive> {
         if self.noting.get() {
             self.note_read(sym, ReadKind::Skip);

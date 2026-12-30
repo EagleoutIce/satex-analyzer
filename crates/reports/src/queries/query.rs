@@ -2905,6 +2905,9 @@ fn side_effects(analysis: &Analysis) -> Vec<Record> {
             record.insert("tag".into(), json!(vertex.tag.as_str()));
             record.insert("by".into(), json!(caused_by.render(&analysis.interner)));
             record.insert("detail".into(), json!(format!("while expanding at {}", caused_by.span)));
+            if !vertex.cds.is_empty() {
+                record.insert("certain".into(), json!(false));
+            }
             Some(record)
         })
         .collect()

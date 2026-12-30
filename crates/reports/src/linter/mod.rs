@@ -527,7 +527,13 @@ impl<'a> Report<'a> {
         if !self.wanted(span) {
             return;
         }
-        let unsure = self.index.unsure(fact).filter(|_| severity == Severity::Error);
+        // An error is only possible behind a gap or in an arm nothing decides. Whatever else a correctness rule says
+        // of such an arm is about a run that may not happen.
+        let claims = self.rule.category == Category::Correctness;
+        let unsure = (self.index.unsure(fact)).filter(|u| {
+            severity == Severity::Error
+                || claims && severity == Severity::Warning && matches!(u, shared::Unsure::Undecided)
+        });
         let record = crate::queries::query::place(self.analysis, span);
         let (origin, group) = (self.index.origin(span.file), self.index.group(span));
         self.finish(Spot { record, origin, group, unsure, related }, severity, name, message, fix, edits);
@@ -580,7 +586,10 @@ impl<'a> Report<'a> {
         let unsure = unsure.filter(|_| held.is_none());
         let (severity, message) = match (&held, unsure) {
             (Some(note), _) => (Severity::Info, format!("{message}{note}")),
-            (None, Some(unsure)) => (unsure.severity(), format!("{message}{}", unsure.note())),
+            (None, Some(unsure)) => {
+                let kept = if severity == Severity::Error { unsure.severity() } else { severity };
+                (kept, format!("{message}{}", unsure.note()))
+            }
             (None, None) => (severity, message),
         };
         let (fix, edits) = if held.is_some() { (None, None) } else { (fix, edits) };

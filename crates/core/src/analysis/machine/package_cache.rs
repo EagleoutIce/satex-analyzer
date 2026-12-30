@@ -1765,6 +1765,13 @@ impl Machine<'_> {
         let mut hash = Digest::new();
         hash.put(&self.env.depth());
         parts.push(("the group level".into(), hash.0));
+        let mut special: Vec<(&str, bool, bool)> = (self.env.special_kinds(self.out.interner.len()).into_iter())
+            .map(|(sym, outer, param)| (self.name(sym), outer, param))
+            .collect();
+        special.sort_unstable();
+        let mut hash = Digest::new();
+        hash.put(&special);
+        parts.push(("the \\outer and parameter names".into(), hash.0));
         let roots = self.cache_roots();
         let mut hash = Digest::new();
         hash.put(&(roots.canonical(path), crate::caches::format::content_hash(Path::new(path))));

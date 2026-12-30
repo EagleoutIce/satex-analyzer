@@ -136,6 +136,9 @@ pub fn outline(analysis: &Analysis) -> Vec<Record> {
             row.insert("page".into(), json!(line.and_then(|l| l.page.as_deref())));
         }
         row.insert("title".into(), json!(title));
+        if !o.certain {
+            row.insert("certain".into(), json!(false));
+        }
         listed.push(letters(title));
         rows.push((order.of_span(o.span), row));
     }

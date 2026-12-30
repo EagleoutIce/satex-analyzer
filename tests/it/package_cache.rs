@@ -804,6 +804,31 @@ fn the_same_package_after_a_different_preamble_is_served_and_reports_what_readin
     same_facts(&cold, &warm);
 }
 
+/// tex.web §§ 336, 479: a name is read for being `\outer` or a macro parameter character without being expanded, so
+/// that it is neither has to key the cache as well.
+#[test]
+fn a_name_read_as_not_outer_or_no_parameter_keys_the_cache() {
+    let cases = [
+        ("outer-def", "\\def\\y{\\x}", "\\def\\x{\\def\\leaked{}}", "\\outer\\def\\x{\\def\\leaked{}}"),
+        ("outer-arg", "\\def\\eat#1{}\\eat{\\x}", "\\def\\x{}", "\\outer\\def\\x{}"),
+        ("outer-skip", "\\iffalse\\x\\fi", "\\def\\x{}", "\\outer\\def\\x{}"),
+        ("param-edef", "\\edef\\y{\\x}", "\\let\\x\\relax", "\\catcode`\\*=6 \\let\\x=*"),
+    ];
+    for (name, body, plain, special) in cases {
+        let dir = project(&format!("special-{name}"));
+        std::fs::write(dir.join("outer.sty"), format!("\\ProvidesPackage{{outer}}\n{body}\n")).expect("outer.sty");
+        for (before, after) in [(plain, special), (special, plain)] {
+            let _ = std::fs::remove_dir_all(dir.join("cache/packages"));
+            run(&dir, &preamble(before));
+            let warm = run(&dir, &preamble(after));
+            let cold = run_cold(&dir, &preamble(after));
+            assert_eq!(definitions(&cold), definitions(&warm), "{name} after {before}: {:?}", warm.package_caches);
+            assert_eq!(diagnostics(&cold), diagnostics(&warm), "{name} after {before}: {:?}", warm.package_caches);
+            assert_eq!(defined(&cold, "leaked"), defined(&warm, "leaked"), "{name} after {before}");
+        }
+    }
+}
+
 #[test]
 fn a_stream_the_package_never_reads_does_not_key_its_cache() {
     let dir = project("open-stream");

@@ -463,7 +463,9 @@ impl<'a> Machine<'a> {
             let inputs = crate::util::plural(unread.len(), "project input");
             crate::util::progress::note!("satex: {inputs} never read");
         }
-        for (span, name, _) in unread {
+        let said: HashSet<Span> =
+            self.out.facts.diagnostics.iter().filter(|d| d.code == Code::FileNotRead).map(|d| d.span).collect();
+        for (span, name, _) in unread.into_iter().filter(|u| !said.contains(&u.0)) {
             self.diagnose(
                 Code::FileNotRead,
                 span,
