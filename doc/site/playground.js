@@ -14414,6 +14414,9 @@
     if (!open && P >= g.at && (B === g.text || P >= Math.max(PE.paragraph(g.text, g.at)[1], PE.paragraph(B, p)[1]))) {
       // the build is the text up to the caret: the caret in the word that holds it, else before the next one
       const t = para.find((t) => t.s <= g.at && g.at <= t.e), next = para.find((t) => t.s >= g.at), prev = para.findLast((t) => t.e <= g.at);
+      // a table's cell whose word did not pair (its rows are no paragraph): the word echo places the caret, never
+      // the call path (`\\multicolumn{2}{c}{Heading|}` put it at the word's start)
+      if (!t && PE.cells(g.text, g.at)) return false;
       // where the click put it, on the build it clicked, while no key moved it: the clicked glyph's own box, never
       // another word spelled alike (`2000` … `2004` set from one macro line)
       // verbatim the build's words did not pair with (`\twice{ab}` read as `ab`): the column-based caret places it
@@ -14509,7 +14512,10 @@
       w = A.w;
       const img = page(w[0]), [pw, ph] = pageSize(img), k = img.naturalWidth / pw;
       const row = D ? D.words.map((v) => ({ s: D.s, e: D.s, w: v })) : para.filter((t) => t.s >= A.e && t.w[0] === w[0] && Math.abs(t.w[4] - w[4]) < 1), kept = row.filter((t) => t.s >= (inside ? Math.max(edit, inl.e) : edit));
-      const rest = own0?.w && out.slice(out.indexOf(own0.w) + 1).filter((v) => pdfOnRow(v, w)), F = rest?.length && edit <= within[1] ? { s: within[1], w: rest[0] } : kept[0];
+      // (not where the source spells words the call sets after it, `\\greet{loool Das …}`: typed to the call's end and
+      // kept too, they stood twice)
+      const after = own0?.w && out.slice(out.indexOf(own0.w) + 1), bySource = after && para.some((t) => t !== own0 && t.s >= within[0] && t.s < within[1] && after.includes(t.w));
+      const rest = after && !bySource && after.filter((v) => pdfOnRow(v, w)), F = rest?.length && edit <= within[1] ? { s: within[1], w: rest[0] } : kept[0];
       // the rest of the word the change ends in (never into markup: `is \\end{document}` stays out)
       const end = (x) => x + /^[^\s~\\]*/.exec(g.text.slice(x))[0].length, last = row.at(-1);
       // the change ends at the caret where the text after it is the build's end as it was: an insertion before a
@@ -14801,7 +14807,7 @@
         const v = tok ? tok.w : pw0.map((u) => u.w).filter((x) => x[5].normalize('NFKC').includes(t)).sort((x, y) => dist(x) - dist(y))[0];
         if (!v) continue;
         const im = page(v[0]), i = v[5].normalize('NFKC').indexOf(t), inks = im?.naturalWidth && i >= 0 && pdfWordInks(im, v).slice(i, i + t.length);
-        if (inks) { const runs = [...t].map((ch, j) => [ch, inks[j]?.join(' ') ?? '']).reduce((o, [ch, k]) => (o.at(-1)?.[1] === k ? (o.at(-1)[0] += ch, o) : [...o, [ch, k]]), []); q.inks = runs.map(([x, k]) => [x, k ? k.split(' ').map(Number) : null]); }
+        if (inks) q.inks = pdfRunsOfInk(t, (j) => inks[j]);
         else q.inks = pdfInkRuns(im, v, t) ?? undefined;
       }
       let hue0 = like && pdfColours(pdfImg(like[0]), like[1] - 12, like[2], like[3] + 12, like[4]);
@@ -15097,13 +15103,19 @@
     while (a < old.length && a < t.length && old[a] === t[a]) a++;
     while (b < old.length - a && b < t.length - a && old.at(-1 - b) === t.at(-1 - b)) b++;
     const near = (i) => inks.slice(0, i + 1).findLast(Boolean) ?? inks.find(Boolean);
+    const runs = pdfRunsOfInk(t, (i) => i < a ? near(i) : i >= t.length - b ? near(old.length - (t.length - i)) : near(Math.max(0, a - 1)));
+    return runs.length > 1 ? runs : null;
+  }
+  /** Text `t` as runs `[text, ink]` of one ink, `ink(i)` that of its character `i`. Glyphs of one colour read a shade apart
+   * (antialiasing): one run, so the word is drawn whole and kerned (`in` was drawn `i` `n`). */
+  function pdfRunsOfInk(t, ink) {
     const runs = [];
     [...t].forEach((ch, i) => {
-      const k = i < a ? near(i) : i >= t.length - b ? near(old.length - (t.length - i)) : near(Math.max(0, a - 1));
-      const ink = k ? k.join(' ') : '';
-      if (runs.at(-1)?.[1] === ink) runs.at(-1)[0] += ch; else runs.push([ch, ink]);
+      const k = ink(i) ?? null, was = runs.at(-1)?.[1];
+      if (runs.length && (k === was || k && was && k.every((v, j) => Math.abs(v - was[j]) <= 48))) runs.at(-1)[0] += ch;
+      else runs.push([ch, k]);
     });
-    return runs.length > 1 ? runs.map(([x, k]) => [x, k ? k.split(' ').map(Number) : null]) : null;
+    return runs;
   }
   /** Echo `el` (an element or HTML) into page `host` under its overlays: after the page image, its rasters and the
    * echo drawn before it, so tints, highlights and marks stay over the echoed row. */
@@ -16029,7 +16041,7 @@
       const { from, ask, p } = pdfMenuAsk;
       pdfQueue(async () => {
         const got = pdfOrKept(await pdfWithin(ask)), c = pdfCaretNow(), n = c && /^\\([A-Za-z@]*)$/.exec(editor.text().slice(from, c.at));
-        const all = n ? await pdfFull(got, from, n[1]) : got, item = n && all.length && pdfMenuItems(all, n[1]).find((i) => prefixed(i, n[1]));
+        const all = n ? await pdfFull(got, from, n[1], false, true) : got, item = n && all.length && pdfMenuItems(all, n[1]).find((i) => prefixed(i, n[1]));
         pdfMenuOff();
         if (e.key === 'Enter' && n && pdfWhole(item, n[1])) pdfEnter(false);
         else if (item) pdfMenuApply(item, from, true);
@@ -16046,6 +16058,7 @@
     const weak = e.key === 'Tab' && !!pdfMenu && !pdfMenu.arg && !!pdfMenu.items?.[pdfMenu.sel]?.kept && !prefixed(pdfMenu.items[pdfMenu.sel], g0.text.slice(pdfMenu.from + 1, g0.at));
     if ((!pdfMenu || weak) && (e.key === 'Tab' || named) && !e.shiftKey && !PE.cells(g0.text, g0.at)) {
       e.preventDefault();
+      self.__tabAt = performance.now();
       pdfQueue(async () => {
         const c = pdfCaretNow(), t = editor.text(), m = c && /\\([A-Za-z@]+)$/.exec(t.slice(Math.max(0, c.at - 64), c.at));
         // in an argument with a list (`\\begin{cent`): its first item, before the list showed
@@ -16064,11 +16077,11 @@
         // a pick waited for (`weak`) lands only where it was taken: the queue lets later keys pass a wait over its bound,
         // and the pick would replace them
         const here = () => editor.text() === t && pdfCaretNow()?.at === c.at;
-        const all = await pdfFull(pdfOrKept(await (weak ? completions(p, p.character, '\\', uri(), true) : pdfWithin(completions(p, p.character, '\\', uri())))), from, m[1], weak);
+        const all = await pdfFull(pdfOrKept(await (weak ? completions(p, p.character, '\\', uri(), true) : pdfWithin(completions(p, p.character, '\\', uri())))), from, m[1], weak, true);
         const item = all.length && pdfMenuItems(all, m[1]).find((i) => prefixed(i, m[1]));
         pdfMenuOff();
         if (named && pdfWhole(item, m[1])) pdfEnter(false);
-        else if (item && (!weak || here())) pdfMenuApply(item, from, true);
+        else if (item && here()) pdfMenuApply(item, from, true);
         else if (!item && all.length) pdfMenuShow();
       });
       return;
@@ -16151,10 +16164,14 @@
   /** The items an answer gave, else the kept ones: a Tab takes the list's first item without the worker. */
   const pdfOrKept = (got) => got?.length ? got : keptFor('\\') ?? [];
   /** The list for `\\name` typed from `from`: `all`, asked at the `\\`, holds the server's best few hundred only (`incomplete`),
-   * so a name typed on is asked again where it ends: `\\sum` found no `\\sum` among the best names for `\\`. */
-  async function pdfFull(all, from, name, wait = false) {
-    if (!all.incomplete || !name) return all;
+   * so a name typed on is asked again where it ends: `\\sum` found no `\\sum` among the best names for `\\`. For a Tab
+   * (`pick`) a list still without the name is asked of the server itself: a run under way answers from the list it kept,
+   * which holds no name of an unloaded package (`\\Blinddocumen`: Tab did nothing). */
+  async function pdfFull(all, from, name, wait = false, pick = false) {
+    // (the list at the `\\` names no command of an unloaded package either, cut or whole)
+    if (!name || !all.incomplete && !(pick && !all.some((i) => prefixed(i, name)))) return all;
     const p = pdfPos(editor.text(), from + 1 + name.length), ask = completions(p, p.character - name.length, '\\', uri(), wait), more = pdfOrKept(await (wait ? ask : pdfWithin(ask)));
+    if (pick && !wait && !more.some((i) => prefixed(i, name))) return pdfFull(all, from, name, true, true);
     return more.length ? more : all;
   }
   /** Once the run under way ends (5 s at most): the server answers a completion then. */

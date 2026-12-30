@@ -85,13 +85,17 @@ function analyse(frames, keyTimes, sc, ins, marker) {
         // Subtract scrolling. A caret whose source offset moved went with its text and is no jump.
         const mdy = dy + dScroll;
         if (f.keys === prev.keys && f.at === prev.at && (Math.abs(dx) > 4 || Math.abs(mdy) > 3)) { r.jumps++; const m = Math.max(Math.abs(dx), Math.abs(mdy)); if (m > r.maxJump) { r.maxJump = Math.round(m); r.jumpFrame = { from: prev.caret, to: f.caret, t: Math.round(f.t), keys: f.keys, echoes: prev.echoes.map((e) => [e.kind, e.text.slice(0, 50), e.r, e.at, e.fonts.map((f) => f.slice(0, 40))]) }; } }
-        if (f.keys > prev.keys && sc.forward && Math.abs(mdy) < 3 && dx < -4) r.back++;
+        // (a justified line set anew as TeX would, a word come up after a hyphen: the words before the caret move left with it)
+        const reset = () => prev.echoes.some((e) => e.at?.some(([t, x]) => t && f.echoes.some((g) => g.at?.some(([u, y]) => u === t && x - y > 4))));
+        if (f.keys > prev.keys && sc.forward && Math.abs(mdy) < 3 && dx < -4 && !reset()) r.back++;
       }
       if (f.keys === prev.keys && f.scroll != null && prev.scroll != null && f.scroll !== prev.scroll) { r.scrollJumps++; r.maxScroll = Math.max(r.maxScroll, Math.abs(f.scroll - prev.scroll)); }
       for (let i = 0; i < f.imgs.length; i++) { if (prev.imgs[i] && prev.imgs[i][1] !== f.imgs[i][1]) r.swaps++; }
       if (f.caretPage && f.imgs.some((m) => String(m[0]) === f.caretPage && m[2] === 0)) r.blank++;
       const rs = f.echoes.map((e) => e.r).filter(Boolean).sort((p, q) => p[1] - q[1]);
-      for (let i = 1; i < rs.length; i++) if (rs[i][1] > rs[i - 1][1] + 1) { const d = rs[i - 1][1] + rs[i - 1][3] - rs[i][1]; if (d > r.overlap) { r.overlap = d; r.overlapOf = [rs[i - 1], rs[i], f.echoes.map((e) => [e.text, e.r])]; } }
+      // (a canvas that draws no text, a table laid out again under the word's, is no row of text)
+      const rows = f.echoes.filter((e) => e.text.trim()).map((e) => e.r).filter(Boolean).sort((p, q) => p[1] - q[1]);
+      for (let i = 1; i < rows.length; i++) if (rows[i][1] > rows[i - 1][1] + 1) { const d = rows[i - 1][1] + rows[i - 1][3] - rows[i][1]; if (d > r.overlap) { r.overlap = d; r.overlapOf = [rows[i - 1], rows[i], f.echoes.map((e) => [e.text, e.r])]; } }
       if (sc.right != null) for (const e of rs) r.past = Math.max(r.past, e[0] + e[2] - sc.right);
       r.rows = Math.max(r.rows, new Set(rs.map((e) => Math.round(e[1]))).size);
     }
@@ -266,15 +270,15 @@ async function typeScenario(p, sc) {
   if (res.mathClip) res.info.landShot = await p.shot(`${sc.name}-landed.png`, res.mathClip, 3);
   for (const s of sc.contains ?? []) if (!(s instanceof RegExp ? s.test(text) : text.includes(s))) res.fails.push(`source lacks ${J(s)}: ${J(text.slice(at0 - 20, at0 + 40))}`);
   if (!c1) res.fails.push('caret gone after typing');
-  if (!comp.ok) res.fails.push(`compile: ${J(comp)}`);
+  if (!comp.ok && !sc.noBuild) res.fails.push(`compile: ${J(comp)}`);
   if (a.dup) res.fails.push(`echo duplicated ${J(sc.marker)} ${a.dup}x: ${J(a.dupText)}`);
-  if (a.jumps) res.fails.push(`caret jumped ${a.jumps}x without a key (max ${a.maxJump}px, ${J(a.jumpFrame)})`);
+  if (a.jumps && !sc.moves) res.fails.push(`caret jumped ${a.jumps}x without a key (max ${a.maxJump}px, ${J(a.jumpFrame)})`);
   if (a.back) res.fails.push(`caret stepped back ${a.back}x while typing forward`);
-  if (a.scrollJumps) res.fails.push(`pages scrolled ${a.scrollJumps}x (max ${a.maxScroll}px) while typing`);
+  if (a.scrollJumps && !sc.moves) res.fails.push(`pages scrolled ${a.scrollJumps}x (max ${a.maxScroll}px) while typing`);
   if (a.overlap > 3) res.fails.push(`echo rows overlap by ${a.overlap.toFixed(1)}px (${J(a.overlapOf)})`);
   if (a.past > 4) res.fails.push(`echo ${a.past.toFixed(1)}px past the text's right edge`);
   if (sc.rows && a.rows < sc.rows) res.fails.push(`echo wrapped into ${a.rows} rows, want ${sc.rows}`);
-  if (a.flicker) res.fails.push(`caret vanished ${a.flicker}x mid-typing`);
+  if (a.flicker && !sc.moves) res.fails.push(`caret vanished ${a.flicker}x mid-typing`);
   if (a.blank) res.fails.push(`caret page blank in ${a.blank} frames`);
   for (const re of sc.ever ?? []) if (!frames.some((f) => f.echoes.some((e) => re.test(e.text)))) res.fails.push(`no frame shows ${re}`);
   for (const re of sc.never ?? []) { const bad = frames.filter((f) => f.echoes.some((e) => re.test(e.text))); if (bad.length) res.fails.push(`${bad.length} frames show ${re}: ${J(bad[0].echoes.map((e) => [e.kind, e.text.slice(0, 60)]))}`); }
@@ -288,7 +292,8 @@ async function typeScenario(p, sc) {
     // does another font that drew none, where the keys type a formula: an index is smaller than the word)
     const face = (f) => /px '?"?g_/.test(f), spells = (f) => frames.some((x) => x.echoes.some((e) => (e.wide ?? [[w[5], f]]).some(([t, font]) => font === f && /\p{L}{3}/u.test(t))));
     const formula = sc.keys?.some((k) => /\$|\\\(/.test(k)), off = (f) => (spells(f) || !face(f) && !formula) && Math.abs(ratio(f) - 1) > (sc.fit ?? 0.12);
-    const bad = a.fonts.filter((f) => off(f) && !(face(f) && a.fonts.some((o) => o !== f && face(o) && !off(o))));
+    // (`sc.bolds`: the keys type bold, which the upright word clicked cannot measure)
+    const bad = a.fonts.filter((f) => off(f) && !(sc.bolds && /^bold /.test(f)) && !(face(f) && a.fonts.some((o) => o !== f && face(o) && !off(o))));
     const style = sc.style ? a.fonts.filter((f) => !sc.style.test(f) && !/px '?"?g_/.test(f)) : [];
     if (bad.length || style.length) { a.fontBad = bad.length + style.length; res.fails.push(`echo font: ${J(a.fonts.map((f) => f.slice(0, 60)))} width ratio ${a.fonts.map((f) => ratio(f).toFixed(2)).join('/')}${style.length && sc.style ? ` not ${sc.style}` : ''}`); }
   }

@@ -156,6 +156,8 @@ async function tableRows(name, word, keys, doc = TABLE_DOC, skip = [], row = fal
   if (!w || before.length < (row ? 3 : 6)) { fails.push(`${name}: table words ${J(before.map((v) => v[5]))}`); return p.close(); }
   await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
+  // the echo lays a table out by its columns, which the analyzer answers: up once its chips stand under the pointer
+  if (!row && !await p.until(`(${CHIPS}).length > 0`, 60000)) { fails.push(`${name}: setup: no column chips at the table clicked`); return p.close(); }
   await sleep(300);
   // fast keys: the echo is read before a build of them lands (Type mode builds whatever the automatic compile says)
   await type(p, keys, 20);
