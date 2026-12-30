@@ -13040,7 +13040,18 @@
     const img = pdfImg(page), root = pdf.root ?? state.root ?? state.file;
     if (!img?.naturalWidth) return;
     if (!await showFile(root)) return;
-    const s = await pageSection();
+    let s = await pageSection();
+    // no run has said it yet: asked again while one is due, unless something else was clicked, typed or built meanwhile
+    if (!s) {
+      const now = () => [uri(), version, pdf, pdfCaret], was = now();
+      toast(READ_WAIT, null);
+      for (let idle = 0; !s && idle < 4; idle = runDue() ? 0 : idle + 1) {
+        await new Promise((ok) => setTimeout(ok, 500));
+        if (now().some((x, i) => x !== was[i])) return toast.off(READ_WAIT);
+        s = await pageSection();
+      }
+      toast.off(READ_WAIT);
+    }
     if (!s) return toast('The analysis has not read the page layout yet: click again once it ran');
     const [pw, ph] = pageSize(img), block = pdfBlocks().get(page), area = self.satexViews.page.textArea(s);
     const l = block?.l ?? area?.left ?? pw * 0.2, r = block?.r ?? area?.right ?? pw * 0.8, third = (v) => (v < l + (r - l) / 3 ? 0 : v > r - (r - l) / 3 ? 2 : 1);
