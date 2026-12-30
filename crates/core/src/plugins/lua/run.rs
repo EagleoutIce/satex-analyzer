@@ -2439,7 +2439,7 @@ fn luatex_engine<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue)
 
 fn release<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
     let release = run.borrow_mut().m.release(crate::project::config::Engine::LuaTeX);
-    ret(lua, (known(lua, release.banner.clone())?, release.version, release.revision.clone()))
+    ret(lua, (known(lua, release.banner.clone())?, release.version, release.revision.clone(), release.development))
 }
 
 fn os_date<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {

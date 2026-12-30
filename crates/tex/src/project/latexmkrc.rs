@@ -43,15 +43,8 @@ impl Latexmkrc {
         let text = crate::project::overlay::read_to_string(path).ok()?;
         let mut rc =
             Latexmkrc { path: path.to_path_buf(), settings: Vec::new(), tex_cmds: None, dependencies: Vec::new() };
-        let mut pod = false;
-        let lines = text.lines().zip(1u32..).filter(|(line, _)| {
-            let mark = line.strip_prefix('=').filter(|l| l.starts_with(|c: char| c.is_ascii_alphabetic()));
-            let inside = pod || mark.is_some();
-            pod = inside && !mark.is_some_and(|m| m.starts_with("cut"));
-            !inside
-        });
-        for (code, line) in lines.flat_map(|(raw, line)| statements(perl_code(raw)).into_iter().map(move |s| (s, line)))
-        {
+        for (code, line) in &perl_statements(&text) {
+            let line = *line;
             if let Some(rest) = code.strip_prefix('$')
                 && let Some((key, value)) = rest.split_once('=')
                 && !key.ends_with(['.', '!', '=', '<', '>'])
@@ -97,6 +90,49 @@ impl Latexmkrc {
     pub fn place(&self) -> (&Path, u32) {
         (&self.path, 1)
     }
+}
+
+/// The statements of a Perl file with their first lines: one may run over several lines, and what `if` or `unless`
+/// behind it decides is left out, as nothing here asks the machine it runs on.
+pub fn perl_statements(text: &str) -> Vec<(String, u32)> {
+    let (mut out, mut pod) = (Vec::new(), false);
+    let (mut open, mut first) = (String::new(), 1);
+    for (raw, line) in text.lines().zip(1u32..).take_while(|(l, _)| !matches!(l.trim_end(), "__END__" | "__DATA__")) {
+        let mark = raw.strip_prefix('=').filter(|l| l.starts_with(|c: char| c.is_ascii_alphabetic()));
+        let inside = pod || mark.is_some();
+        pod = inside && !mark.is_some_and(|m| m.starts_with("cut"));
+        let code = if inside { "" } else { perl_code(raw).trim() };
+        if open.is_empty() {
+            first = line;
+        } else if !code.is_empty() {
+            open.push(' ');
+        }
+        open.push_str(code);
+        // a quote left open is more than this reader knows: its line stands alone
+        let odd = ['\'', '"'].iter().any(|q| code.matches(*q).count() % 2 == 1);
+        if odd || open.ends_with([';', '{', '}']) || open.len() > MOST_OF_A_STATEMENT {
+            out.extend(statements(&std::mem::take(&mut open)).into_iter().map(|s| (s.to_string(), first)));
+        }
+    }
+    out.extend(statements(&open).into_iter().map(|s| (s.to_string(), first)));
+    out.retain(|(s, _)| !decided_later(s));
+    out
+}
+
+const MOST_OF_A_STATEMENT: usize = 1 << 14;
+
+fn decided_later(statement: &str) -> bool {
+    let mut quote = None;
+    statement.char_indices().any(|(at, c)| {
+        match quote {
+            Some(open) => quote = (c != open).then_some(open),
+            None if c == '\'' || c == '"' => quote = Some(c),
+            None => {
+                return at > 0 && c == ' ' && [" if ", " unless "].iter().any(|word| statement[at..].starts_with(word));
+            }
+        }
+        false
+    })
 }
 
 pub fn perl_code(line: &str) -> &str {

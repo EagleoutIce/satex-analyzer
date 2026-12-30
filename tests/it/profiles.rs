@@ -296,6 +296,26 @@ fn a_package_a_document_loads_is_linted_by_the_package_rules() {
 }
 
 #[test]
+fn a_picture_is_no_source() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("picture-no-source"));
+    let pdf = b"%PDF-1.5\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 9 9]>>endobj\n% XXX \xb8U\xfc\ntrailer<</Root 1 0 R>>\n%%EOF\n";
+    std::fs::write(dir.join("pic.pdf"), pdf).unwrap();
+    std::fs::write(dir.join("part.tex"), "% XXX here\nx\n").unwrap();
+    let main = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics{pic.pdf}\\input{part}\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), main).unwrap();
+    let out = crate::support::satex().args(["lint", "--format", "json", "-f", "main.tex"]).current_dir(&dir).output();
+    let rows: serde_json::Value = serde_json::from_slice(&out.unwrap().stdout).unwrap();
+    let files: Vec<&str> = (rows.as_array().into_iter().flatten())
+        .filter(|r| r["code"] == "comment-marker")
+        .filter_map(|r| r["file"].as_str())
+        .collect();
+    assert_eq!(files, ["part.tex"], "{rows}");
+}
+
+#[test]
 fn a_wrapper_that_inputs_a_document_loads_its_class_and_packages() {
     if !crate::support::installed() {
         return;

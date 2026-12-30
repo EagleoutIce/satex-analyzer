@@ -240,8 +240,12 @@ fn unbalanced_brackets(report: &mut Report) {
         }
     }
     for (i, c) in view.find(|c| pair_of(c).is_some()) {
-        let Some(pair) = pair_of(c).filter(|_| view.is_prose(i)) else { continue };
         let Some(span) = view.span(i) else { continue };
+        // one that only some paths set leaves the count open
+        if view.is_ours(i) && !view.certain(i) && !view.code(i) {
+            unplaced.insert(span.file);
+        }
+        let Some(pair) = pair_of(c).filter(|_| view.is_prose(i)) else { continue };
         if in_body.contains(&span) || sets[&span] > 1 {
             continue;
         }

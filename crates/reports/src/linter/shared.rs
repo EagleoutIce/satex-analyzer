@@ -248,12 +248,15 @@ pub enum Unsure {
     Undecided,
     If(&'static str),
     After(Rest, String),
+    /// Behind an error of the document, which is certain itself.
+    AfterError(String),
 }
 
 impl Unsure {
     pub fn severity(&self) -> crate::linter::Severity {
         match self {
             Unsure::After(Rest::Gap, _) => crate::linter::Severity::Info,
+            Unsure::AfterError(_) => crate::linter::Severity::Error,
             _ => crate::linter::Severity::Warning,
         }
     }
@@ -263,7 +266,9 @@ impl Unsure {
             Unsure::Undecided => " (possibly)".into(),
             Unsure::If(fact) => format!(" (only if {fact})"),
             Unsure::After(Rest::Assumed, cause) => format!(" (if {cause} holds)"),
-            Unsure::After(Rest::Gap, cause) => format!(" (may follow from {cause}: check that first)"),
+            Unsure::After(Rest::Gap, cause) | Unsure::AfterError(cause) => {
+                format!(" (may follow from {cause}: check that first)")
+            }
         }
     }
 }

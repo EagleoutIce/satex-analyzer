@@ -203,16 +203,14 @@ fn value_of<'a>(set: &'a [(String, String)], name: &str) -> &'a str {
 fn latexmk_settings(path: &Path, cwd: &Path) -> Vec<(String, String)> {
     let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
     let mut out = Vec::new();
-    for line in text.lines() {
-        let line = line.trim();
+    for (line, _) in &crate::project::latexmkrc::perl_statements(&text) {
         let Some(rest) = line.strip_prefix('$') else { continue };
         let Some((key, value)) = rest.split_once('=') else { continue };
         let key = key.trim();
         if !LATEXMK_KEYS.contains(&key) {
             continue;
         }
-        // a bare value ends at the statement's `;` or a `#` comment
-        let bare = || value.split([';', '#']).next().unwrap_or_default().trim().to_string();
+        let bare = || value.trim().to_string();
         set(&mut out, key, perl_string(value, cwd, ("", "")).unwrap_or_else(bare));
     }
     out
@@ -308,8 +306,7 @@ fn unquoted(text: &str) -> &str {
 fn latexmkrc_paths(path: &Path, cwd: &Path) -> Vec<(String, String)> {
     let Ok(text) = crate::util::read_to_string(path) else { return Vec::new() };
     let mut out: Vec<(String, String)> = Vec::new();
-    for raw in text.lines() {
-        let line = raw.trim();
+    for (line, _) in &crate::project::latexmkrc::perl_statements(&text) {
         if let Some(rest) = line.strip_prefix("$ENV{") {
             let Some((name, tail)) = rest.split_once('}') else { continue };
             let variable = unquoted(name);
@@ -445,6 +442,8 @@ mod tests {
     fn the_settings_are_those_latexmk_runs_with() {
         let p = found("later", &[("latexmkrc", "$pdf_mode = 1;\n$pdf_mode = 4;\n")]);
         assert_eq!(p.engine(), Some(Engine::LuaTeX));
+        let p = found("modifier", &[("latexmkrc", "$pdf_mode = 4;\n$pdf_mode = 1 if $^O eq 'MSWin32';\n")]);
+        assert_eq!(p.engine(), Some(Engine::LuaTeX));
         let p = found("hidden", &[(".latexmkrc", "$pdf_mode = 4;\n"), ("latexmkrc", "$pdf_mode = 5;\n")]);
         assert_eq!(p.engine(), Some(Engine::LuaTeX));
     }
@@ -482,6 +481,11 @@ mod tests {
             ),
             ("latexmkrc", "$ENV{TEXINPUTS} = $ENV{TEXINPUTS} || './c:';\n", "./c"),
             ("latexmkrc", "$ENV{TEXINPUTS} = './a:';\n$ENV{TEXINPUTS} .= './b:';\n", "./a ./b"),
+            ("latexmkrc", "$pdflatex = 'pdflatex %O %S';ensure_path('TEXINPUTS', './a');\n", "./a"),
+            ("latexmkrc", "ensure_path(\n  'TEXINPUTS',\n  './a', # one\n  './b'\n);\n", "./a ./b"),
+            ("latexmkrc", "$ENV{TEXINPUTS} = './a:'\n  . './b:';\n", "./a ./b"),
+            ("latexmkrc", "$ENV{TEXINPUTS} = './a:';\n__END__\n$ENV{TEXINPUTS} = './b:';\n", "./a"),
+            ("latexmkrc", "$x = 'it;\n$ENV{TEXINPUTS} = './a:';\n", "./a"),
             ("Makefile", "export TEXINPUTS := ./sty\n", "./sty"),
             ("Makefile", "export TEXINPUTS ::= ./sty\n", "./sty"),
             ("Makefile", "TEXINPUTS += ./sty\n", "./sty"),

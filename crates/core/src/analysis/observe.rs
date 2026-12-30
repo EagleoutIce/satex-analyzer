@@ -1666,8 +1666,13 @@ pub fn relate(m: &mut Machine) {
             hits.any(|(_, p, s)| *built.entry((p, s)).or_insert_with_key(|(p, s)| built_by_macros(m, p, s)))
         };
         let reads = reads_at.get(&line.span).into_iter().flatten();
-        for name in reads.filter(|name| !m.is_unknown_name(**name)) {
-            let hit = within(m.name(*name), &keys).filter(|(_, p, s)| !p.is_empty() || !s.is_empty());
+        // `\tf@toc` is the number of the list's file, and `doc.toc` that file
+        let job = format!("{}.", m.job_name());
+        let number = |name: Sym| matches!(m.env.meaning(name), crate::engine::tex::Meaning::Register(..));
+        for name in reads.filter(|name| !m.is_unknown_name(**name) && !number(**name)) {
+            let hit = within(m.name(*name), &keys)
+                .filter(|(_, p, s)| !p.is_empty() || !s.is_empty())
+                .filter(|(_, p, _)| !p.ends_with(&job));
             if let Some((key, prefix, suffix)) = hit.map(with_blanks) {
                 let at = shape(&mut shapes, &prefix, &suffix);
                 shapes[at].3.get_or_insert_with(|| line.head.clone());

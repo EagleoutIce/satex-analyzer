@@ -664,6 +664,10 @@ impl Diagnostic {
     pub fn rest(&self) -> Option<Rest> {
         rest(self.severity, self.code)
     }
+
+    pub fn approximates(&self) -> bool {
+        approximates(self.severity, self.code)
+    }
 }
 
 /// Two runs that differ by an edit hold such rows alike, apart from places on the edited lines

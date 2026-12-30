@@ -459,6 +459,9 @@ An **error** means that every run of your document has it. A warning or info mea
 | all certain | error | none |
 | an undecided path | warning | "(possibly)" |
 | after an assumption | warning | "(if the assumption at … holds)" |
-| after something SaTeX could not follow | info | "may follow from the analysis gap at …: check that first" |
+| after something SaTeX could not follow, such as a missing file | withheld | "may follow from the analysis gap at …: check that first" |
+| an undecided path after an approximation | withheld | "(possibly, after the approximation at …)" |
+
+A withheld finding has the category `precision`. `satex lint` only counts these, and `--filter category=precision` lists them.
 
 Such uncertainty lasts for the rest of the run, because unknown text that SaTeX treated as doing nothing may have defined a name or ended the job. A missing `\end{document}` after such an event is reported as `analysis-ended-early`, not as `missing-end`. Settings about the surroundings in `satex.yaml`, such as the clock or stubs, and that package code compiles, are taken as given.

@@ -271,7 +271,7 @@ impl Machine<'_> {
         let build = self.build_of(engine);
         let distribution = self.resolver_mut().distribution();
         let year = distribution.year.map(|year| format!(" (TeX Live {year})")).unwrap_or_default();
-        let Assumed { version, revision, banner } = engine.props().release.assumed;
+        let Assumed { version, revision, banner, development } = engine.props().release.assumed;
         let banner = if engine.props().lua.is_some() {
             let (major, minor) = (version / 100, version % 100);
             Some(format!("This is {}, Version {major}.{minor}.0{year}", build.def().title))
@@ -284,7 +284,7 @@ impl Machine<'_> {
                 "satex: no `{name}` of the installation can be asked: assuming version {version}, revision {revision}"
             ));
         }
-        Arc::new(Release { version, revision: revision.to_string(), banner })
+        Arc::new(Release { version, revision: revision.to_string(), banner, development })
     }
 
     fn pdftex_banner(&mut self) -> Option<String> {

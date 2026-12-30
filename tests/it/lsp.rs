@@ -755,6 +755,55 @@ fn completion_offers_images_graphics_can_read() {
 }
 
 #[test]
+fn input_offers_what_tex_can_read() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\input{}\n\\end{document}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-readable-{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("build")).unwrap();
+    std::fs::write(dir.join("build/main.pdf"), "%PDF-1.5\n").unwrap();
+    std::fs::write(dir.join("photo.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR").unwrap();
+    std::fs::write(dir.join("chapter.tex"), "x").unwrap();
+    std::fs::write(dir.join("numbers.dat"), "1 2").unwrap();
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let mut server = serve(&dir, true);
+    let (uri, _) = open_file(&mut server, &dir, "main.tex");
+    let items = complete(&mut server, &uri, 2, 7);
+    let names = labels(&items);
+    for (name, offered) in
+        [("chapter", true), ("numbers.dat", true), ("main", false), ("build/main.pdf", false), ("photo.png", false)]
+    {
+        assert_eq!(names.contains(&name), offered, "{name}: {names:?}");
+    }
+    drop(server);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_key_before_others_leaves_the_brace_to_them() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\cite{al,beta}\n\\cite{al , beta}\n\\cite{beta,al}\n\\begin{thebibliography}{9}\\bibitem{alpha}A\\bibitem{beta}B\\end{thebibliography}\n\\cite{beta,al\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("citelist", text);
+    for (line, col, written) in [(2, 8, "alpha"), (3, 8, "alpha"), (4, 13, "alpha"), (6, 13, "alpha}")] {
+        let items = complete(&mut server, &uri, line, col);
+        let it = items.iter().find(|i| i["label"] == "alpha").unwrap_or_else(|| panic!("{:?}", labels(&items)));
+        assert_eq!(it["textEdit"]["newText"], written, "line {line}");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_loaded_environment_is_offered_from_its_first_letters() {
+    let text =
+        "\\documentclass{article}\n\\usepackage{tabularx,booktabs}\n\\begin{document}\n\\begin{ta}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("firstletters", text);
+    for typed in 0..=2 {
+        let names = complete(&mut server, &uri, 3, 7 + typed);
+        assert!(labels(&names).contains(&"tabularx"), "{typed}: {:?}", labels(&names));
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn completion_lists_project_files_first_for_input() {
     let text = "\\documentclass{article}\n\\newcommand\\take[1]{\\input{#1}}\n\\input{chapter}\\take{chapter}\n\\begin{document}\n\\end{document}\n\\input{}\n\\include{}\n\\take{}\n";
     let dir = crate::support::tmp_root().join(format!("satex-lsp-inputs-{}", std::process::id()));
@@ -4117,6 +4166,18 @@ fn units_read_a_blank_before_the_unit() {
     assert!(md.starts_with("### `2.5 cm`"), "{md}");
     let prose = at(&mut server, &uri, "textDocument/hover", 2, col(text, 2, "in the", 1));
     assert!(!prose.to_string().contains("### `2 in`"), "{prose}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// typearea defines the switch `\\if@twoside`, which the class's header reads.
+#[test]
+fn a_switch_in_the_header_is_no_header_system() {
+    let text = "\\documentclass{scrartcl}\n\\begin{document}\nText\n\\end{document}\n";
+    let (mut server, uri, dir) = open_set("page-koma", text, &[]);
+    let views = at(&mut server, &uri, "satex/view", 0, 2);
+    let s = &views.as_array().unwrap().iter().find(|v| v["plugin"] == "page").expect("a page view")["sections"][0];
+    assert!(s["header"]["refuse"].is_null(), "{}", s["header"]);
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }

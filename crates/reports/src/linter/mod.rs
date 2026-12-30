@@ -657,7 +657,6 @@ impl<'a> Report<'a> {
 
     fn echoes(&self, cause: &shared::Unsure) -> bool {
         matches!(cause, shared::Unsure::After(crate::analysis::facts::Rest::Gap, _))
-            && self.analysis.preamble_unknown().is_some()
     }
 
     pub fn echo(&self, index: usize) -> bool {

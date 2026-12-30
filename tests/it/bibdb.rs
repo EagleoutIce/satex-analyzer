@@ -487,6 +487,18 @@ fn a_source_map_keeps_the_data_model_rules_silent() {
 }
 
 #[test]
+fn the_list_a_command_opens_and_writes_to_is_no_citation() {
+    let own = "\\makeatletter\\renewcommand\\tableofcontents{\\addtocontents{toc}{\\relax}\\section*{C}\\@starttoc{toc}}\\makeatother\n\\tableofcontents\\section{A}\\cite{a}\\cite{gone}";
+    for biblatex in [true, false] {
+        let found = lint("own-toc", biblatex, own, "@misc{a, title={A}, author={B}, year={2020}}\n");
+        if !found.is_empty() {
+            let keys: Vec<String> = said(&found, "undefined-citation").into_iter().map(|(_, m)| m).collect();
+            assert!(keys.len() == 1 && keys[0].contains("gone"), "{biblatex}: {keys:?}");
+        }
+    }
+}
+
+#[test]
 fn a_cite_key_with_an_umlaut_matches_its_entry() {
     let bib = "@article{Härer2020,\n  author={J. Härer},\n  title={T},\n  journaltitle={J},\n  journal={J},\n  date={2020},\n  year={2020}\n}\n";
     for biblatex in [true, false] {

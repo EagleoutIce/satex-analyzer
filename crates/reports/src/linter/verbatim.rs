@@ -33,7 +33,8 @@ pub fn files(analysis: &Analysis, sources: &Sources) -> Vec<File> {
             continue;
         }
         seen.insert(path.clone());
-        let Some(text) = sources.get(&path) else { continue };
+        // a picture or a PDF is read for its size, not as source
+        let Some(text) = sources.get(&path).filter(|t| !crate::util::is_binary(t.body().as_bytes())) else { continue };
         out.push(File { id, text });
     }
     out

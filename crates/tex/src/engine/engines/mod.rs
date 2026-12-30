@@ -227,6 +227,7 @@ pub struct Assumed {
     pub version: i64,
     pub revision: &'static str,
     pub banner: Option<&'static str>,
+    pub development: Option<i64>,
 }
 
 pub struct Lua {
@@ -289,7 +290,10 @@ impl Props {
             dump: Dump { ini: "", format: "" },
             latexmk: Latexmk { command: "", flag: "" },
         },
-        release: Release { macros: None, assumed: Assumed { version: 0, revision: "", banner: None } },
+        release: Release {
+            macros: None,
+            assumed: Assumed { version: 0, revision: "", banner: None, development: None },
+        },
         pdf: Pdf { marks_spaces: false, microtype: None },
     };
 }

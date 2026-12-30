@@ -43,7 +43,7 @@ pub const PDFTEX: EngineDef = EngineDef {
                 revision: "pdftexrevision",
                 banner: "\\pdftexbanner",
             }),
-            assumed: Assumed { version: 140, revision: "29", banner: None },
+            assumed: Assumed { version: 140, revision: "29", banner: None, development: None },
         },
         pdf: Pdf { marks_spaces: true, microtype: Some(["pdfprotrudechars", "pdfadjustspacing"]) },
         ..ETEX.props

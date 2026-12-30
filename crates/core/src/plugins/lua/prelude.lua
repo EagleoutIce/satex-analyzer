@@ -220,10 +220,18 @@ unicode = { utf8 = partly({ char = utf8.char }), ascii = partly(), latin1 = part
 status = setmetatable({}, { __index = function(_, k)
   local f = libs.status[k]
   if f then return f() end
-  local nth = ({ banner = 1, luatex_version = 2, luatex_revision = 3 })[k]
+  local nth = ({ banner = 1, luatex_version = 2, luatex_revision = 3, development_id = 4 })[k]
   if nth then return (select(nth, satex.release())) end
   return lacking(fields.status[k])
 end })
+-- `status.list`: every value at once.
+libs.status.list = function()
+  return function()
+    local all = {}
+    for k, ty in pairs(fields.status) do if ty ~= "function" then all[k] = status[k] end end
+    return all
+  end
+end
 
 -- LuaTeX manual, "Callbacks": registering one whose effect satex does not
 -- read is harmless; any other makes what follows unknown.

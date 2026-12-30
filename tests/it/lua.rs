@@ -1194,3 +1194,24 @@ fn the_libraries_answer_what_packages_ask_first() {
     assert!(!defined(&analysis, "one") && !undefined(&analysis, "one"));
     assert!(!defined(&analysis, "same") && !undefined(&analysis, "same"));
 }
+
+#[test]
+fn status_list_holds_what_status_does() {
+    let analysis = primitives(
+        r"\directlua{local all = status.list()
+if all.development_id == status.development_id and all.development_id > 7000 and all.luatex_version == status.luatex_version
+  and all.list == nil and all['no such field'] == nil then tex.print('\string\\gdef\string\\ok{}') end}
+\ifnum\directlua{tex.print(status.list()['development_id'])} >7560 \def\late{}\fi",
+    );
+    assert!(defined(&analysis, "ok") && defined(&analysis, "late"));
+}
+
+#[test]
+fn a_tagged_document_leaves_no_group_open_in_lualatex() {
+    let source =
+        "\\DocumentMetadata{}\n\\documentclass{article}\n\\usepackage{array}\n\\begin{document}\nx\n\\end{document}\n";
+    let cfg = Config { engine: Some(Engine::LuaHBTeX), ..crate::support::config() };
+    let analysis = Machine::analyze(source, None, &cfg);
+    let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::RaisedError).collect();
+    assert!(raised.is_empty(), "{raised:?}");
+}

@@ -440,7 +440,9 @@ fn other_header_system(a: &Analysis) -> Option<String> {
             names.push(word.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '@').collect());
         }
     }
-    names.iter().filter_map(|n| a.interner.lookup(n)).find_map(|sym| {
+    // a switch (`\if@twoside`) sets nothing in a header
+    let macros = |sym: &crate::engine::tex::Sym| a.env.meaning(*sym).as_macro().is_some();
+    names.iter().filter_map(|n| a.interner.lookup(n)).filter(macros).find_map(|sym| {
         let by = a.facts.defs.iter().rev().find(|d| d.name == sym)?.package?;
         let by = a.interner.name(by);
         let by = by.package_stem().unwrap_or(by);

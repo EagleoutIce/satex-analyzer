@@ -95,9 +95,9 @@ pub const LUATEX: EngineDef = EngineDef {
             macros: Some(ReleaseMacros {
                 version: "luatexversion",
                 revision: "luatexrevision",
-                banner: "\\luatexbanner",
+                banner: "\\luatexbanner|\\directlua{tex.write(status.development_id or '')}",
             }),
-            assumed: Assumed { version: 124, revision: "0", banner: None },
+            assumed: Assumed { version: 124, revision: "0", banner: None, development: Some(7724) },
         },
         pdf: Pdf { marks_spaces: true, microtype: Some(["protrudechars", "adjustspacing"]) },
         ..ETEX.props

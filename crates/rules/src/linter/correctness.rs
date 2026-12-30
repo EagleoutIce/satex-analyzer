@@ -2,7 +2,7 @@ use crate::analysis::facts::{APPROXIMATED, Code, Fault};
 use crate::util::ends::Ends as _;
 use std::path::{Path, PathBuf};
 
-use crate::analysis::facts::{LoadStatus, MeaningKind, Occurrence, Rest};
+use crate::analysis::facts::{LoadStatus, MeaningKind, Occurrence};
 use crate::analysis::graph::ControlDep;
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::tex::{CatcodeTable, FileId, Span, Sym};
@@ -808,14 +808,23 @@ fn undefined_control_sequences(report: &mut Report) {
                 .clone(),
             false => None,
         };
-        let (severity, message) = if expansion.meaning == MeaningKind::UndefinedApproximated {
-            (Severity::Info, format!("`{name}` may be undefined (approximated)"))
-        } else if !certain {
+        // the missing file is the finding, what it would define are its echoes
+        if certain
+            && elsewhere.is_none()
+            && let Some((_, at)) = unread.as_ref().filter(|(asked, _)| *asked <= met)
+        {
+            let message = format!("`{name}` is undefined unless the file missing at {at} defines it");
+            report.add_imprecision(expansion.span, &name, message);
+            continue;
+        }
+        if expansion.meaning == MeaningKind::UndefinedApproximated {
+            report.add_imprecision(expansion.span, &name, format!("`{name}` may be undefined (approximated)"));
+            continue;
+        }
+        let (severity, message) = if !certain {
             (Severity::Warning, format!("`{name}` may be undefined"))
         } else if let Some(inside) = &elsewhere {
             (Severity::Error, format!("`{name}` is undefined here: it is defined only {inside}"))
-        } else if let Some((_, at)) = unread.as_ref().filter(|(asked, _)| *asked <= met) {
-            (Severity::Warning, format!("`{name}` is undefined unless the file missing at {at} defines it"))
         } else {
             (Severity::Error, format!("`{name}` is never defined"))
         };
@@ -1416,6 +1425,13 @@ fn raised_errors(report: &mut Report) {
         // On only some paths the error is possible, not certain. After a certain error an undecided path is no
         // evidence, so it is a note.
         if !o.certain {
+            // behind an approximation the paths part because of it, not because of the document
+            if let Some(gap) = analysis.facts.diagnostics.iter().find(|d| d.after <= i && d.approximates()) {
+                let at = report.place(gap.origin.unwrap_or(gap.span));
+                let note = format!(" (possibly, after the approximation at {at}: {})", gap.code);
+                report.add_imprecision(span, "", format!("{message}{note}"));
+                continue;
+            }
             let mut before = analysis.facts.occurrences.iter().take(i);
             let (severity, why) = match before.find(|p| p.certain && crate::linter::shared::is_error(analysis, p)) {
                 Some(p) => (Severity::Info, format!(" (possibly, after the error at {})", report.place(p.span))),
@@ -2423,7 +2439,7 @@ fn environment_mismatch(report: &mut Report) {
         let begin = begin.filter(|b| (b.file, b.line) != (span.file, span.line));
         report.about(begin.map(|b| report.at(b).noted("begun here")).into_iter().collect());
         let cause = cascade(&open, span, i)
-            .map(|at| Unsure::After(Rest::Gap, format!("the error at {}", report.place(at))))
+            .map(|at| Unsure::AfterError(format!("the error at {}", report.place(at))))
             .or_else(|| crate::linter::shared::doubt(report.analysis(), i));
         if let Some(cause) = cause {
             report.add_doubted(span, &found, message, &cause);

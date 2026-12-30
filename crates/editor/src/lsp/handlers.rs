@@ -1663,12 +1663,9 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
                 {
                     rest = after[..end].trim_end().chars().count();
                 }
-                let close = if after[after.char_indices().nth(rest).map_or(after.len(), |(i, _)| i)..].starts_with('}')
-                {
-                    ""
-                } else {
-                    "}"
-                };
+                let behind = &after[after.char_indices().nth(rest).map_or(after.len(), |(i, _)| i)..];
+                // before a comma the list goes on: its brace stands behind the last entry
+                let close = if behind.trim_start().starts_with(['}', ',']) { "" } else { "}" };
                 let range = Range {
                     start: to_lsp(doc, Pos::new(pos.line, pos.col - crate::engine::source::columns(typed) as u32)),
                     end: to_lsp(doc, Pos::new(pos.line, pos.col + rest as u32)),
@@ -2694,7 +2691,17 @@ fn files(analysis: &Analysis, kinds: impl Iterator<Item = Exts>, typed: &str) ->
         found.sort_by(|a, b| (a.0, a.1, &a.2).cmp(&(b.0, b.1, &b.2)));
         let mut seen = BTreeSet::new();
         found.retain(|f| seen.insert(f.2.clone()));
-        found.truncate(shown);
+        // TeX reads any file, but the document would read itself without end, and a binary file is none to read
+        let main = Path::new(analysis.file_name(analysis.main_file));
+        let folder = crate::project::paths::dir_of(main);
+        let readable = |f: &FileHit| {
+            f.3.is_some()
+                || f.1 != 0
+                || !exts.contains(&"")
+                || (main.strip_prefix(&folder).map_or(main, |m| m).with_extension("") != Path::new(&f.2)
+                    && !binary(&folder.join(&f.2)))
+        };
+        let found: Vec<FileHit> = found.into_iter().filter(readable).take(shown).collect();
         let listed: Vec<String> = exts.iter().filter(|e| !e.is_empty()).map(|e| format!(".{e}")).collect();
         let detail = |n: &str| match n.rsplit_once('.').filter(|(_, e)| !e.contains('/')) {
             Some((stem, ext)) => loader(analysis, ext, stem),
@@ -2813,6 +2820,13 @@ fn loader(analysis: &Analysis, ext: &str, stem: &str) -> Option<String> {
     })
 }
 
+fn binary(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = Vec::new();
+    let read = std::fs::File::open(path).and_then(|f| f.take(1024).read_to_end(&mut head));
+    read.is_ok() && crate::util::is_binary(&head)
+}
+
 fn project_files(analysis: &Analysis, exts: &[&str]) -> Vec<String> {
     let root = &crate::project::paths::dir_of(Path::new(analysis.file_name(analysis.main_file)));
     let mut out = Vec::new();
@@ -2912,7 +2926,12 @@ pub(super) fn environments(analysis: &Analysis, pos: Pos) -> Vec<(String, bool)>
         }
         let Some(begin) = analysis.interner.lookup(base) else { continue };
         let user = |s| analysis.env.is_defined(s) && analysis.env.meaning(s).prim().is_none();
-        if !user(begin) || !user(end) || later(begin) {
+        // tabularx reads its body up to `\end{tabularx}` and lets `\endtabularx` be `\relax`
+        let idle = |s| {
+            analysis.env.meaning(s).prim() == Some(crate::engine::builtins::Primitive::Relax)
+                && !analysis.defs_of(s).is_empty()
+        };
+        if !user(begin) || !(user(end) || idle(end)) || later(begin) {
             continue;
         }
         let listed = list.is_some_and(|l| body_reach(analysis, base, REACH, true).contains(&l));

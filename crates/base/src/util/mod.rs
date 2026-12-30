@@ -205,6 +205,11 @@ pub fn read(path: impl AsRef<std::path::Path>) -> std::io::Result<Vec<u8>> {
     if out.len() as u64 > most { Err(refused(path, too_long())) } else { Ok(out) }
 }
 
+/// Whether a file that starts with `head` is no text, as a picture's or a PDF's.
+pub fn is_binary(head: &[u8]) -> bool {
+    head.starts_with(b"%PDF") || head.iter().take(1024).any(|byte| *byte == 0)
+}
+
 pub fn read_to_string(path: impl AsRef<std::path::Path>) -> std::io::Result<String> {
     String::from_utf8(read(path)?).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))
 }

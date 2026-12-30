@@ -2682,6 +2682,17 @@ fn sharp_s_and_umlauts_are_the_same_text_under_ot1_and_t1() {
 }
 
 #[test]
+fn a_bracket_closed_in_either_arm_is_balanced() {
+    let of = |name: &str, line: &str| {
+        let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{line}\n\\end{{document}}\n");
+        findings(&on_disk(name, &source, true).expect("kernel").analysis, "unbalanced-brackets")
+    };
+    let either = "A text (here \\ifnum\\pdfuniformdeviate2=0 a)\\else b)\\fi{} and more.";
+    assert_eq!(of("bracket-either", either), Vec::<String>::new());
+    assert_eq!(of("bracket-open", "A text (here and more.").len(), 1);
+}
+
+#[test]
 fn a_typed_numeric_argument_is_code_to_the_prose_rules() {
     let source = "\\documentclass{article}\n\\begin{document}\n\\begin{tabular}{|c|c|}\\hline a&b\\\\\\cline{1-1,2-2} c&d\\\\\\hline\\end{tabular}\n\\end{document}\n";
     let doc = on_disk("cline", source, true).expect("kernel");

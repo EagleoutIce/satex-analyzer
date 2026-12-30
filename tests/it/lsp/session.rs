@@ -246,7 +246,7 @@ fn files_on_disk_are_followed() {
     std::fs::write(&part, "\\def\\other{}\n").unwrap();
     server.settles(&main, &["C015 3"], "edited");
     std::fs::remove_file(&part).unwrap();
-    server.settles(&main, &["C015 3", "C039 2"], "deleted");
+    server.settles(&main, &["C039 2"], "deleted");
     std::fs::write(dir.join("late.tex"), "\\def\\hello{}\n").unwrap();
     std::fs::rename(dir.join("late.tex"), &part).unwrap();
     server.settles(&main, &[], "renamed into place");
@@ -660,12 +660,12 @@ fn a_package_installed_while_the_server_runs_is_found() {
     let main = dir.join("a.tex");
     server.open_text(&main, &format!("{CATCODES}\\input zzmark \\zzmark\n\\begin{{document}}\n"));
     let said = |server: &mut Server| server.published()["params"]["diagnostics"].to_string();
-    while !said(&mut server).contains("zzmark") {}
+    while !said(&mut server).contains("C039") {}
     std::fs::create_dir_all(tree.join("own")).unwrap();
     std::fs::write(tree.join("own/zzmark.tex"), "\\def\\zzmark{\\zzcame}\n").unwrap();
     loop {
         let now = said(&mut server);
-        if !now.contains("zzmark") && now.contains("begin") {
+        if !now.contains("C039") && now.contains("begin") {
             break;
         }
     }

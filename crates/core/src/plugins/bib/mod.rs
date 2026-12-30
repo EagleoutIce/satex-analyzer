@@ -261,8 +261,9 @@ fn read(text: &str, by: Backend, mut strings: Option<&mut Strings>) -> Vec<Entry
     let (mut line, mut counted, mut from) = (1u32, 0, 0);
     while let Some(at) = text[from..].find('@').map(|i| from + i) {
         from = at + 1;
-        let rest = &text[from..];
-        let kind_len = rest.find(|c: char| !c.is_ascii_alphanumeric()).unwrap_or(rest.len());
+        // `@ misc{` and `@misc-x{` are entries as well (bibtex.web § 236)
+        let rest = text[from..].trim_start();
+        let kind_len = rest.find(|c: char| !identifier(c) || c == '@').unwrap_or(rest.len());
         let kind = rest[..kind_len].to_ascii_lowercase();
         let after = rest[kind_len..].trim_start();
         let Some(open) = after.chars().next().filter(|c| *c == '{' || *c == '(') else { continue };
@@ -994,6 +995,16 @@ mod tests {
         assert_eq!(e[1].fields, [("author".into(), "A".into())]);
         assert_eq!(e[1].fault.map(|f| &text[f.0..f.0 + 5]), Some("title"));
         assert_eq!(e[3].fault.map(|f| &text[f.0..f.0 + 5]), Some("@arti"));
+    }
+
+    #[test]
+    fn an_entry_type_is_any_name_after_blanks() {
+        let text = "@misc-x{a, title={A}}\n@\nmisc{b, title={B}}\n@ misc{c, title={C}}\n@misc\n{d, title={D}}\n\
+                    mail me@home.org (soon), @, @ @misc{e, title={E}}\n";
+        let e = entries(text);
+        let read: Vec<(&str, &str, u32)> = e.iter().map(|e| (e.key.as_str(), e.kind.as_str(), e.line)).collect();
+        assert_eq!(read[..4], [("a", "misc-x", 1), ("b", "misc", 2), ("c", "misc", 4), ("d", "misc", 5)]);
+        assert_eq!(read.last(), Some(&("e", "misc", 7)));
     }
 
     #[test]

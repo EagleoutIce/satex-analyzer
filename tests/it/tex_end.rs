@@ -243,6 +243,23 @@ fn an_error_never_follows_from_a_later_one() {
     }
 }
 
+/// The one cause is shown, its hundreds of echoes are counted.
+#[test]
+fn a_missing_file_is_one_finding() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("one-missing-file"));
+    let body: String = ('a'..='z').map(|c| format!("\\own{c}{{x}} \\begin{{env{c}}}y\\end{{env{c}}}\n")).collect();
+    let source =
+        format!("\\documentclass{{article}}\n\\usepackage{{gone}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
+    std::fs::write(dir.join("main.tex"), source).unwrap();
+    let out = crate::support::satex().args(["lint", "--color", "never", "-f", "main.tex"]).current_dir(&dir).output();
+    let text = String::from_utf8(out.unwrap().stdout).unwrap();
+    assert!(text.contains("gone") && text.contains("withheld"), "{text}");
+    assert!(!text.contains("\\owna") && !text.contains("enva"), "{text}");
+}
+
 #[test]
 fn a_missing_file_excuses_only_what_is_used_behind_it() {
     if !crate::support::installed() {

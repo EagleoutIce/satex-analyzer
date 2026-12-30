@@ -61,6 +61,8 @@ pub struct Release {
     pub version: i64,
     pub revision: String,
     pub banner: Option<String>,
+    /// LuaTeX's `status.development_id`
+    pub development: Option<i64>,
 }
 
 pub fn on_path(engine: Engine) -> Option<Arc<Release>> {
@@ -93,11 +95,16 @@ fn ask(engine: Engine, binary: &Path, cache: Option<&Path>) -> Option<Release> {
         crate::engine::builtins::ask_engine(engine, binary, &probe).unwrap_or_default()
     });
     let [version, revision, banner @ .., _done] = lines.as_slice() else { return None };
-    let banner = banner.concat();
+    let mut banner = banner.concat();
+    let development = engine.props().lua.as_ref().and_then(|_| banner.rfind('|')).and_then(|at| {
+        let id = banner.split_off(at);
+        id[1..].trim().parse().ok()
+    });
     Some(Release {
         version: version.trim().parse().ok()?,
         revision: revision.trim().to_string(),
         banner: (!banner.is_empty()).then_some(banner),
+        development,
     })
 }
 
