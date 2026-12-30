@@ -1374,7 +1374,11 @@ fn a_tagged_lualatex_document_is_wholly_analyzed() {
                 )
             })
             .collect();
-        assert!(wrong.is_empty() && analysis.stopped.is_empty(), "{first}: {wrong:?}, stopped {:?}", analysis.stopped);
+        // LaTeX 2026-11-01 loads the management itself: loaded before it, LuaLaTeX ends at its 100th error too.
+        let twice = first.contains("testphase")
+            && crate::support::installed_file_has("documentmetadata-support.ltx", "{pdfmanagement-init}");
+        assert_eq!(analysis.stopped.is_empty(), !twice, "{first}: stopped {:?}", analysis.stopped);
+        assert!(wrong.is_empty() || twice, "{first}: {wrong:?}");
     }
 }
 
