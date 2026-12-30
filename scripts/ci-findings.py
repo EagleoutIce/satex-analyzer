@@ -57,7 +57,7 @@ def rust(lines):
 def compiler(lines):
     """rustc, clippy, rustdoc."""
     for i, line in enumerate(lines):
-        if re.match(r"error(\[E\d+\])?: ", line) and not re.search(r"aborting due|could not (compile|document)|test failed, to rerun|\d+ targets? failed|euid-obtained home", line):
+        if re.match(r"error(\[E\d+\])?: ", line) and not re.search(r"aborting due|could not (compile|document)|test failed, to rerun|\d+ targets? failed|\$HOME|home directory", line):
             at = next((t for t in after(lines, i, r"^error", 6) if t.startswith("--> ")), "")
             yield line.strip(), [at[4:]] if at else []
 
