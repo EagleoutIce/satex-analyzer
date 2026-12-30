@@ -179,6 +179,7 @@ impl<'a> Machine<'a> {
                 cached_files: Default::default(),
                 preamble: None,
                 kernel: None,
+                lua: Default::default(),
                 probes: Default::default(),
                 faults: Default::default(),
                 sandboxes: Default::default(),

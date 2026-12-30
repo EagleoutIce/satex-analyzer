@@ -73,6 +73,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `perf` **Browser speed.** A tab takes half the memory, the Files diff is 20 and Typeset 70 times faster. [`f057246`](https://github.com/EagleoutIce/satex-analyzer/commit/f057246) [`4f00e7e`](https://github.com/EagleoutIce/satex-analyzer/commit/4f00e7e) [`5315d26`](https://github.com/EagleoutIce/satex-analyzer/commit/5315d26)
 
 ### Editors
+- `fix` **Own macros.** Under LuaTeX, `satex query explain` and completion now show the arguments of your own macros, such as `\logo{...}`.
 - `fix` **Braces while typing.** Offers such as `\footnote` keep their braces with every key and have them from the first one.
 - `feat` **Better hovers.** A hover names the arguments, what the command does and where it comes from.
 - `fix` **Editing help.** Completion, hovers, quick fixes, renames and the outline land right, also after umlauts and unsaved. [`53de339`](https://github.com/EagleoutIce/satex-analyzer/commit/53de339) [`044d027`](https://github.com/EagleoutIce/satex-analyzer/commit/044d027) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)

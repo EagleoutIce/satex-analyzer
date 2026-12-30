@@ -911,7 +911,7 @@ impl<'a> Machine<'a> {
         self.scratch.arg_site = site;
         crate::analysis::observe::between_angles(self, &m.parameter_text, &arguments);
         let abandoned = self.scan_abandoned;
-        if let Some(watch) = &mut self.probe {
+        if self.probe.is_some() {
             let text = &m.parameter_text;
             let delimited: Vec<bool> = (1..=arguments.len())
                 .map(|n| {
@@ -923,7 +923,9 @@ impl<'a> Machine<'a> {
                     })
                 })
                 .collect();
-            watch.bound(sym, &arguments, &delimited);
+            let own = |t: &Token| if self.of_probe(t) { *t } else { Token { span: Span::default(), ..*t } };
+            let read: Vec<Vec<Token>> = arguments.iter().map(|text| text.iter().map(own).collect()).collect();
+            self.probe.iter_mut().for_each(|watch| watch.bound(sym, &read, &delimited));
         }
         if self.runaway == Runaway::Ended {
             (self.runaway, self.arm_assumed, self.approximated) = (Runaway::No, false, true);

@@ -563,6 +563,8 @@ impl<'a> Machine<'a> {
         m.out.files = analysis.files.clone();
         m.out.entry = analysis.entry.clone();
         m.out.document_depth = analysis.document_depth;
+        m.out.lua = analysis.lua.clone();
+        m.lua.sandboxed = true;
         (m.env, m.out.graph) = (env, analysis.graph.beside());
         *m.catcodes = catcodes;
         m.typed_syms = analysis.interner.typed.clone();

@@ -7,7 +7,7 @@ use crate::analysis::graph::DependencyGraph;
 use crate::util::seen::*;
 
 impl Analysis {
-    /// Every field is listed, so a new one is decided here.
+    /// Every field is listed, so a new one is decided here. The names the Lua runs set tell its state apart.
     #[rustfmt::skip]
     pub fn apart(&self, prior: &Analysis) -> Result<Parts, String> {
         let Analysis { interner, graph, calls, observed, files, main_file, literate, project, plugins, distribution, document_depth,
@@ -15,7 +15,7 @@ impl Analysis {
             facts, exhausted, stopped, limits, written, written_runs, origins, preamble, kernel,
             cached_files: _, trace: _, typeset: _, steps: _, step_epoch: _, load_steps: _, served_steps: _, lines: _, journal_size: _,
             held_tokens_left: _, loop_heads: _, peak_paths: _, peak_output_paths: _, forks: _, output_forks: _, call_memo: _,
-            call_memo_carried: _, hot: _, joined_slots: _, memory_reported: _, untyped: _, package_caches: _, class_caches: _,
+            call_memo_carried: _, hot: _, lua: _, joined_slots: _, memory_reported: _, untyped: _, package_caches: _, class_caches: _,
             build_runs: _, timings: _, started: _, caching: _, build_pending: _, build_files: _, stored: _, run: _, since: _, sandboxes: _,
             defined: _,
             probes: _, faults: _, context_probes: _, role_sources: _, tagging: _, probed_roles: _, bib: _,

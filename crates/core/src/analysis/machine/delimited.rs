@@ -1119,8 +1119,8 @@ impl<'a> Machine<'a> {
             let ty = if boxed { crate::analysis::roles::Ty::Box } else { ty };
             crate::analysis::observe::arg_type(self, token.span, ty);
         }
-        if let Some(watch) = &mut self.probe
-            && token.span.file == watch.file
+        if self.of_probe(&token)
+            && let Some(watch) = &mut self.probe
         {
             let entry = (token.span.col.saturating_sub(1) as usize, what.to_string());
             if !watch.scanned.contains(&entry) {
@@ -1130,12 +1130,10 @@ impl<'a> Machine<'a> {
     }
 
     pub(super) fn probe_wants(&mut self, found: &[Token], wanted: &[Tok], want: crate::analysis::probe::Want) {
-        let Some(watch) = &self.probe else { return };
-        let file = watch.file;
-        if watch.demand.is_some() {
+        if self.probe.as_ref().is_none_or(|watch| watch.demand.is_some()) {
             return;
         }
-        let Some(at) = found.iter().find(|t| t.span.file == file).map(|t| t.span.col.saturating_sub(1) as usize) else {
+        let Some(at) = found.iter().find(|t| self.of_probe(t)).map(|t| t.span.col.saturating_sub(1) as usize) else {
             return;
         };
         let toks: Vec<Token> = wanted.iter().map(|t| Token::new(*t, Span::default())).collect();

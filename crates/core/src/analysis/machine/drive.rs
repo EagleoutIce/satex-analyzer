@@ -111,10 +111,17 @@ impl<'a> Machine<'a> {
         self.halted = true;
     }
 
+    /// Whether `token` is of the text a probe gives. Unknown text that satex made stands where the reading stood, which
+    /// may be in that text too.
+    pub(super) fn of_probe(&self, token: &Token) -> bool {
+        self.probe.as_ref().is_some_and(|watch| watch.file == token.span.file)
+            && !token.cs().is_some_and(|sym| self.is_unknown_marker(sym))
+    }
+
     pub(crate) fn probe_read(&self) -> Option<usize> {
         let file = self.probe.as_ref()?.file;
         let given = self.input.iter().filter_map(|f| if let Frame::Returned(ts) = f { Some(ts) } else { None });
-        let given = given.flatten().filter(|t| t.span.file == file && self.recent_file_spans.contains(&t.span));
+        let given = given.flatten().filter(|t| self.of_probe(t) && self.recent_file_spans.contains(&t.span));
         given
             .map(|t| t.span.col.saturating_sub(1) as usize)
             .min()
@@ -137,10 +144,10 @@ impl<'a> Machine<'a> {
         // A group where a command awaits its operand is that command's math field, up to the brace
         // that closes it (tex.web § 1151 `scan_math`).
         let awaited = self.math_operand.is_some() && matches!(token.tok, Tok::Chr(_, Catcode::Begin));
-        let Some(watch) = &mut self.probe else { return false };
-        if token.span.file != watch.file {
+        if !self.of_probe(&token) {
             return false;
         }
+        let Some(watch) = &mut self.probe else { return false };
         if let Some(depth) = watch.operand.or(awaited.then_some(0)) {
             let depth = match token.tok {
                 Tok::Chr(_, Catcode::Begin) => depth + 1,

@@ -190,8 +190,7 @@ struct Shared {
     chunks: RefCell<Vec<Rc<str>>>,
     sources: RefCell<crate::fixed::HashMap<String, Rc<Source>>>,
     reached: RefCell<crate::fixed::HashMap<u64, Rc<Reached>>>,
-    /// Running them again on a fresh state gives this state.
-    runs: RefCell<Vec<Rc<LuaRun>>>,
+    record: Rc<Record>,
     ran: Cell<u64>,
     settled: RefCell<(i64, Taint)>,
     /// A file's text and its functions' texts by number.
@@ -199,6 +198,78 @@ struct Shared {
     functions: RefCell<crate::fixed::HashMap<String, (String, crate::fixed::HashMap<usize, Option<String>>)>>,
     /// The names of all tokens Lua was given, which it may still hold.
     given: RefCell<crate::fixed::HashSet<crate::engine::tex::Sym>>,
+}
+
+/// What a run's Lua state is made of, kept with its [`Analysis`](crate::analysis::machine::Analysis), so that a sandbox
+/// can make the state again.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Record {
+    pub dumped: Rc<Vec<(i64, Vec<u8>)>>,
+    /// Running them again on a fresh state gives this state.
+    #[serde(with = "shared_runs")]
+    runs: RefCell<Vec<Rc<LuaRun>>>,
+    /// Inside an outermost run, whose own writes no entry of `runs` tells yet.
+    #[serde(skip)]
+    open: Cell<bool>,
+    /// The states sandboxes made, by the runs each stands after. `None`: the runs did not go the same way again.
+    #[serde(skip)]
+    made: RefCell<Vec<(usize, Option<State>)>>,
+}
+
+mod shared_runs {
+    use super::{LuaRun, Rc, RefCell};
+    use crate::fixed::shared::all;
+
+    pub fn serialize<S: serde::Serializer>(runs: &RefCell<Vec<Rc<LuaRun>>>, s: S) -> Result<S::Ok, S::Error> {
+        all::serialize(&runs.borrow(), s)
+    }
+
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<RefCell<Vec<Rc<LuaRun>>>, D::Error> {
+        all::deserialize(d).map(RefCell::new)
+    }
+}
+
+/// One for each state a probe starts from.
+const MADE: usize = 3;
+
+impl Record {
+    pub(crate) fn of(dumped: Rc<Vec<(i64, Vec<u8>)>>) -> Rc<Record> {
+        Rc::new(Record { dumped, ..Default::default() })
+    }
+
+    /// The runs behind a path whose last one is `last`.
+    fn behind(&self, last: i64) -> Option<usize> {
+        let at = self.runs.borrow().iter().rposition(|run| run.last == last).map(|i| i + 1);
+        at.or((last == 0).then_some(0)).filter(|_| !self.open.get())
+    }
+
+    /// Sandboxes share the state while no trial changed it.
+    fn state(&self, m: &Machine, last: i64) -> Option<State> {
+        let n = self.behind(last)?;
+        let whole = |lua: &State| {
+            let Some(shared) = lua.app_data_ref::<Shared>() else { return false };
+            let runs = shared.record.runs.borrow();
+            let same = runs[n..].iter().all(|run| run.last == last && run.taint.is_empty());
+            same && shared.last.get() == last && shared.dispatch.borrow().is_empty()
+        };
+        if let Some((_, lua)) = self.made.borrow().iter().find(|(at, lua)| *at == n && lua.as_ref().is_none_or(whole)) {
+            return lua.clone();
+        }
+        let past = Past { runs: self.runs.borrow()[..n].to_vec(), ran: 0, last, ahead: None };
+        let lua = fresh_state(m, &self.dumped).filter(|lua| {
+            lua.app_data_ref::<Shared>().is_some_and(|shared| {
+                past.give(m, lua, &shared);
+                shared.last.get() == last
+            })
+        });
+        let mut made = self.made.borrow_mut();
+        made.retain(|(at, _)| *at != n);
+        if made.len() == MADE {
+            made.remove(0);
+        }
+        made.push((n, lua.clone()));
+        lua
+    }
 }
 
 impl Shared {
@@ -452,14 +523,23 @@ const UNFINISHED: &str = "lua unfinished";
 
 /// False for a checkpoint copy whose state went on without it.
 pub fn in_step(m: &Machine) -> bool {
+    let last = m.lua.state.as_ref().and_then(|lua| Some(lua.app_data_ref::<Shared>()?.last.get()));
+    last_run(m) == Some(last.or(m.lua.past.as_ref().map(|past| past.last)).unwrap_or(0))
+}
+
+fn last_run(m: &Machine) -> Option<i64> {
     let slot = m.out.interner.lookup(LAST_RUN).and_then(|slot| m.env.peek(slot.0));
-    let here = match slot.map(|b| &b.value) {
+    match slot.map(|b| &b.value) {
         None => Some(0),
         Some(Value::Int(n)) => Some(*n),
         _ => None,
-    };
-    let last = m.lua.state.as_ref().and_then(|lua| Some(lua.app_data_ref::<Shared>()?.last.get()));
-    here == Some(last.or(m.lua.past.as_ref().map(|past| past.last)).unwrap_or(0))
+    }
+}
+
+/// This path did what no entry of [`Record`] tells, so it is no longer behind the runs up to its last one.
+fn strayed(m: &mut Machine) {
+    let slot = m.intern(LAST_RUN);
+    m.env.set_value(slot, Value::Unknown, true);
 }
 
 fn common(m: &Machine, shared: &Shared) -> Option<usize> {
@@ -684,9 +764,9 @@ fn dispatch(lua: &State, k: usize, mut args: MultiValue) -> R<MultiValue> {
     d.call(args)
 }
 
-fn new_state(memory: u64, steps: u64, jit: bool) -> R<State> {
+fn new_state(memory: u64, steps: u64, jit: bool, record: Rc<Record>) -> R<State> {
     let lua = bounded(StdLib::UTF8 | StdLib::COROUTINE, memory, steps, 0)?;
-    lua.set_app_data(Shared::default());
+    lua.set_app_data(Shared { record, ..Default::default() });
     lua.set_named_registry_value(FUNCTIONS, lua.create_table()?)?;
     let unknown_mt = lua.create_table()?;
     for mm in
@@ -820,29 +900,42 @@ fn lua_memory(m: &Machine) -> u64 {
 
 fn state(m: &mut Machine) -> Option<State> {
     if m.lua.state.is_none() {
-        let lua = new_state(lua_memory(m), m.cfg.lua.steps, m.out.plugins.runs_luajit()).ok()?;
-        let kind = match m.out.plugins.platform {
-            super::super::Platform::Linux | super::super::Platform::Macos => "unix",
-            super::super::Platform::Windows => "windows",
-        };
-        let os: Table = lua.globals().raw_get("os").ok()?;
-        os.raw_set("type", kind).ok()?;
-        if m.assumes("assume_environment", |a| a.assume_environment) {
-            let getenv = lua.create_function(|lua, args| dispatch(lua, op("satex.getenv"), args)).ok()?;
-            os.raw_set("getenv", getenv).ok()?;
-        }
-        if let Ok(undump) = lua.named_registry_value::<mlua::Function>(UNDUMP) {
-            for (n, text) in m.lua.dumped.iter() {
-                undump.call::<()>((*n, lua.create_string(text).ok()?)).ok()?;
+        let record = m.out.lua.clone();
+        let lua = match m.lua.past.take() {
+            None if m.lua.sandboxed => record.state(m, last_run(m)?)?,
+            past => {
+                let lua = fresh_state(m, &record.dumped)?;
+                if let Some(past) = past {
+                    past.give(m, &lua, &*lua.app_data_ref::<Shared>()?);
+                }
+                lua
             }
-        }
-        if let Some(past) = m.lua.past.take() {
-            let shared = lua.app_data_ref::<Shared>()?;
-            past.give(m, &lua, &shared);
-        }
+        };
+        m.out.lua = lua.app_data_ref::<Shared>()?.record.clone();
         m.lua.state = Some(lua);
     }
     m.lua.state.clone()
+}
+
+fn fresh_state(m: &Machine, dumped: &Rc<Vec<(i64, Vec<u8>)>>) -> Option<State> {
+    let record = Record::of(dumped.clone());
+    let lua = new_state(lua_memory(m), m.cfg.lua.steps, m.out.plugins.runs_luajit(), record).ok()?;
+    let kind = match m.out.plugins.platform {
+        super::super::Platform::Linux | super::super::Platform::Macos => "unix",
+        super::super::Platform::Windows => "windows",
+    };
+    let os: Table = lua.globals().raw_get("os").ok()?;
+    os.raw_set("type", kind).ok()?;
+    if m.assumes("assume_environment", |a| a.assume_environment) {
+        let getenv = lua.create_function(|lua, args| dispatch(lua, op("satex.getenv"), args)).ok()?;
+        os.raw_set("getenv", getenv).ok()?;
+    }
+    if let Ok(undump) = lua.named_registry_value::<mlua::Function>(UNDUMP) {
+        for (n, text) in dumped.iter() {
+            undump.call::<()>((*n, lua.create_string(text).ok()?)).ok()?;
+        }
+    }
+    Some(lua)
 }
 
 /// The runs that made a state, for a copy that goes on without the run's own.
@@ -873,7 +966,7 @@ impl Past {
 pub(crate) fn keep(m: &mut Machine) {
     if let Some(lua) = m.lua.state.as_ref().filter(|_| in_step(m)) {
         m.lua.past = lua.app_data_ref::<Shared>().map(|shared| {
-            let runs = shared.runs.borrow().clone();
+            let runs = shared.record.runs.borrow().clone();
             Rc::new(Past { runs, ran: shared.ran.get(), last: shared.last.get(), ahead: None })
         });
     }
@@ -913,7 +1006,7 @@ pub(crate) fn follow(m: &mut Machine, of: &Machine) {
 fn followed(m: &mut Machine, runs: &[Rc<LuaRun>]) -> bool {
     let Some(past) = m.lua.past.as_ref().filter(|past| past.ahead.is_some() && in_step(m)) else { return false };
     let alike = past.ahead.as_ref().and_then(|lua| lua.app_data_ref::<Shared>()).is_some_and(|shared| {
-        let theirs = shared.runs.borrow();
+        let theirs = shared.record.runs.borrow();
         let theirs = theirs.get(past.runs.len()..past.runs.len() + runs.len());
         theirs.is_some_and(|theirs| theirs.iter().zip(runs).all(|(a, b)| a.last == b.last))
     });
@@ -939,8 +1032,9 @@ pub(crate) fn hand_over(m: &mut Machine, of: &Machine) {
         && m.out.files.iter().zip(&of.out.files).all(files)
         && shared.given.borrow().iter().all(named)
     {
-        *shared.runs.borrow_mut() = std::mem::take(&mut past.runs);
+        *shared.record.runs.borrow_mut() = std::mem::take(&mut past.runs);
         shared.ran.set(past.ran);
+        m.out.lua = shared.record.clone();
         drop(shared);
         (m.lua.state, m.lua.past) = (Some(lua), None);
     }
@@ -1076,6 +1170,10 @@ fn enter(
 ) -> Option<Printed> {
     let starts = m.lua.depth < m.cfg.lua.depth && m.cfg.lua.run;
     let written = m.lua.written.take();
+    for name in [LAST_RUN, UNFINISHED] {
+        let slot = m.intern(name);
+        m.env.note_read(slot, crate::engine::env::ReadKind::Value);
+    }
     let lua = state(m)?;
     let outer = m.lua.depth == 0;
     let mut lacks = None;
@@ -1098,12 +1196,9 @@ fn enter(
             }
             return None;
         }
-        for name in [LAST_RUN, UNFINISHED] {
-            let slot = m.intern(name);
-            m.env.note_read(slot, crate::engine::env::ReadKind::Value);
-        }
         let shared = lua.app_data_ref::<Shared>()?;
         shared.ran.set(shared.ran.get() + 1);
+        shared.record.open.set(true);
         (shared.failed.replace(false), shared.failed_writes.take())
     };
     let steps = m.cfg.limits.steps.saturating_sub(m.out.steps).min(m.cfg.lua.steps);
@@ -1160,9 +1255,9 @@ fn enter(
                 return unknown(lua);
             }
             let shared = lua.app_data_ref::<Shared>().ok_or_else(|| mlua::Error::runtime("satex: no state"))?;
-            let (asked, before) = (asked(&*run.borrow().m, name, &args), shared.runs.borrow().len());
+            let (asked, before) = (asked(&*run.borrow().m, name, &args), shared.record.runs.borrow().len());
             let result = f(lua, args);
-            let runs = shared.runs.borrow_mut().split_off(before);
+            let runs = shared.record.runs.borrow_mut().split_off(before);
             let mut run = run.borrow_mut();
             let answer = answered(&result, shared.failed.get());
             if result.is_ok() && matches!(answer, Answer::Unknown) {
@@ -1308,6 +1403,9 @@ fn enter(
                 }
             }
         }
+        if wrote && spoiled || lacks.is_some() && (wrote || failed) {
+            strayed(m);
+        }
         failed
     };
     if lost {
@@ -1385,7 +1483,7 @@ fn enter(
         if kept || failed {
             let what = if lost { What::Lost } else { what.clone() };
             let calls = kept.then_some(calls);
-            shared.runs.borrow_mut().push(Rc::new(LuaRun {
+            shared.record.runs.borrow_mut().push(Rc::new(LuaRun {
                 what,
                 calls,
                 failed,
@@ -1393,6 +1491,9 @@ fn enter(
                 last: shared.last.get(),
             }));
         }
+    }
+    if outer && let Some(shared) = lua.app_data_ref::<Shared>() {
+        shared.record.open.set(false);
     }
     if failed {
         return None;
@@ -1533,11 +1634,12 @@ pub(super) fn may_have_written(m: &mut Machine, writes: &Taint) {
     let taint = writes.iter().map(|w| renamed(w, &|name| kept_source(&lua, name))).collect();
     shared.ran.set(shared.ran.get() + 1);
     if !here {
+        strayed(m);
         return may_lack(m, &lua, &shared, &taint);
     }
     mark_unfinished(m, &lua, &shared, &taint);
     let last = shared.last.get();
-    shared.runs.borrow_mut().push(Rc::new(LuaRun { what: What::Lost, calls: None, failed: true, taint, last }));
+    shared.record.runs.borrow_mut().push(Rc::new(LuaRun { what: What::Lost, calls: None, failed: true, taint, last }));
 }
 
 pub(super) fn chunk(m: &mut Machine, code: &str, span: Span) -> Option<Printed> {
@@ -1600,7 +1702,7 @@ pub(super) fn function(m: &mut Machine, id: i64, bytecode: bool, span: Span) -> 
 pub(crate) fn mark(m: &Machine) -> (usize, u64) {
     let shared = m.lua.state.as_ref().and_then(|lua| lua.app_data_ref::<Shared>());
     let past = m.lua.past.as_ref().map_or((0, 0), |past| (past.runs.len(), past.ran));
-    shared.map_or(past, |shared| (shared.runs.borrow().len(), shared.ran.get()))
+    shared.map_or(past, |shared| (shared.record.runs.borrow().len(), shared.ran.get()))
 }
 
 /// `Some(None)` if no Lua ran, `None` if the state is not what the runs made of it for this path.
@@ -1609,7 +1711,7 @@ pub(crate) fn since(m: &Machine, from: (usize, u64)) -> Option<Option<Vec<Rc<Lua
         return Some(None);
     }
     let shared = m.lua.state.as_ref()?.app_data_ref::<Shared>()?;
-    let runs = shared.runs.borrow().get(from.0..)?.to_vec();
+    let runs = shared.record.runs.borrow().get(from.0..)?.to_vec();
     in_step(m).then_some(Some(runs))
 }
 
@@ -1622,12 +1724,12 @@ pub(crate) fn replay(m: &mut Machine, runs: &[Rc<LuaRun>]) -> bool {
     let Some(lua) = state(m).filter(|_| in_step(m)) else { return false };
     let Some(shared) = lua.app_data_ref::<Shared>() else { return false };
     shared.ran.set(shared.ran.get() + 1);
-    let before = shared.runs.borrow().len();
+    let before = shared.record.runs.borrow().len();
     if rerun(m, &lua, &shared, runs) {
         return true;
     }
     let (last, ran) = (shared.last.replace(-1), shared.ran.get());
-    let kept = shared.runs.borrow()[..before].to_vec();
+    let kept = shared.record.runs.borrow()[..before].to_vec();
     if m.lua.depth == 0 {
         (m.lua.state, m.lua.past) = (None, Some(Rc::new(Past { runs: kept, ran, last, ahead: None })));
         let _ = state(m);
@@ -1638,7 +1740,7 @@ pub(crate) fn replay(m: &mut Machine, runs: &[Rc<LuaRun>]) -> bool {
 fn rerun(m: &Machine, lua: &State, shared: &Shared, runs: &[Rc<LuaRun>]) -> bool {
     runs.iter().all(|run| {
         let same = run_again(m, lua, shared, run, m.lua.depth == 0);
-        shared.runs.borrow_mut().push(run.clone());
+        shared.record.runs.borrow_mut().push(run.clone());
         same
     })
 }
@@ -3021,7 +3123,7 @@ pub(super) fn late(m: &mut Machine, code: &str, span: Span) {
         return;
     }
     let memory = (m.cfg.limits.memory.as_u64() / 4).min(m.cfg.lua.memory.as_u64());
-    let Ok(lua) = new_state(memory, m.cfg.lua.steps, m.out.plugins.runs_luajit()) else { return };
+    let Ok(lua) = new_state(memory, m.cfg.lua.steps, m.out.plugins.runs_luajit(), Rc::default()) else { return };
     let run = RefCell::new(Run::new(m, span));
     let _ = lua.scope(|scope| {
         let d = scope.create_function(|lua, mut args: MultiValue| {

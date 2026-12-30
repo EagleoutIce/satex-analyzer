@@ -9557,6 +9557,15 @@ fn includegraphics_item_carries_its_optional_arguments() {
 }
 
 #[test]
+fn an_own_macro_is_offered_with_its_argument_under_luatex() {
+    let text = "% !TEX program = lualatex\n\\documentclass{article}\n\\usepackage{graphicx}\n\\newcommand\\logo[1]{\\includegraphics{#1}}\n\\begin{document}\n\\log\n\\end{document}\n";
+    let found = shapes_of("shape-luatex", text, &["logo"]);
+    let (signature, snippet) = &found[0];
+    assert!(signature.starts_with("{⟨") && signature.matches('⟨').count() == 1, "{signature}");
+    assert!(snippet.starts_with("logo{${1:") && snippet.ends_with("}$0"), "{snippet}");
+}
+
+#[test]
 fn document_command_items_carry_their_delimiters() {
     if !crate::support::kernel_has("\\NewDocumentCommand") {
         return;

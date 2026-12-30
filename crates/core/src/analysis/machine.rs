@@ -582,6 +582,8 @@ pub struct Analysis {
     pub cached_files: crate::fixed::HashSet<FileId>,
     pub preamble: Option<Box<(Env, CatcodeTable)>>,
     pub kernel: Option<Box<Env>>,
+    #[serde(default)]
+    pub lua: Rc<crate::plugins::lua::run::Record>,
     #[serde(skip)]
     pub probes: Seen<
         crate::fixed::Mutex<HashMap<(Sym, crate::analysis::probe::State), crate::analysis::probe::Found>>,

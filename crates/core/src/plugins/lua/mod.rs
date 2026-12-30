@@ -30,7 +30,8 @@ pub struct Lua {
     pub(super) depth: usize,
     #[serde(skip)]
     pub(super) written: Option<(Span, bool)>,
-    pub dumped: Rc<Vec<(i64, Vec<u8>)>>,
+    /// The state is made again from [`run::Record`] when the first Lua runs.
+    pub sandboxed: bool,
 }
 
 impl Lua {
@@ -46,7 +47,8 @@ impl Lua {
 
 pub fn fresh(m: &mut Machine) {
     let dumped = Rc::new(run::dump(m));
-    m.lua = Lua { dumped, ..Default::default() };
+    m.lua = Lua::default();
+    m.out.lua = run::Record::of(dumped);
     run::fresh(m);
 }
 

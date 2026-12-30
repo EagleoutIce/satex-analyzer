@@ -24,7 +24,7 @@ fn rows_in(analysis: &Analysis) -> Vec<String> {
         typeset, limits, exhausted, stopped, written, origins, graph, calls, observed, env, preamble_cost,
         untyped, joined_slots: _,
         interner: _, project: _, plugins: _, distribution: _, format: _, config: _, settings: _, kernel_sites: _,
-        kernel: _,
+        kernel: _, lua: _,
         timings: _, lines: _, steps: _, step_epoch: _, load_steps: _, served_steps: _, started: _, caching: _, journal_size: _,
         held_tokens_left: _, loop_heads: _, peak_paths: _, peak_output_paths: _, forks: _, output_forks: _,
         call_memo: _, call_memo_carried: _, hot: _, memory_reported: _, package_caches: _, class_caches: _,

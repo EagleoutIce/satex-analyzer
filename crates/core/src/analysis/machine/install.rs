@@ -415,7 +415,7 @@ impl<'a> Machine<'a> {
                     self.out.facts.found.extend(found.map(|p| p.display().to_string()));
                     self.restore_format_diagnostics(&cached);
                     let definers = cached.definers().to_vec();
-                    self.lua.dumped = Rc::new(cached.lua().to_vec());
+                    self.out.lua = crate::plugins::lua::run::Record::of(Rc::new(cached.lua().to_vec()));
                     self.start_calls(cached.calls());
                     cached.names_files(super::package_cache::kernel_paths(self, cached.files().len()));
                     let deltas = cached.install(&mut self.out.interner, &mut self.env);
@@ -616,7 +616,7 @@ will look undefined",
                 format
                     .diagnosed(&self.out.facts.diagnostics, &self.gaps)
                     .with_definers(definers)
-                    .with_lua(self.lua.dumped.to_vec())
+                    .with_lua(self.out.lua.dumped.to_vec())
                     .with_catcodes(kernel.clone())
                     .with_typed(&typed)
                     .with_digests(

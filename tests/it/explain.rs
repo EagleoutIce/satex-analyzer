@@ -1717,3 +1717,80 @@ fn a_call_with_text_behind_it_looks_no_further_than_the_body() {
         assert_eq!(str_field(&record, "signature"), Some(expected), "{definition}");
     }
 }
+
+fn signatures_under_luatex(source: &str, rows: &[(&str, &str)]) {
+    let cfg = Config { engine: Some(satex::project::config::Engine::LuaTeX), ..crate::support::config() };
+    let analysis = Machine::analyze(source, None, &cfg);
+    for (name, expected) in rows {
+        let record = explain_one(&analysis, name);
+        assert_eq!(str_field(&record, "signature"), Some(*expected), "\\{name}");
+    }
+}
+
+#[test]
+fn a_command_that_runs_lua_reads_what_it_reads_in_the_document() {
+    if !installed() {
+        return;
+    }
+    let source = r#"\documentclass{article}
+\usepackage{graphicx}
+\newcommand\logo[1]{\includegraphics{#1}}
+\newcommand\boxed[1]{\fbox{\includegraphics[width=1cm]{#1}}}
+\newcommand\there[1]{\IfFileExists{#1}{yes}{no}}
+\begin{document}
+x
+\end{document}"#;
+    signatures_under_luatex(source, &[("logo", "m"), ("boxed", "m"), ("there", "m"), ("includegraphics", "soom")]);
+}
+
+#[test]
+fn a_trial_has_the_lua_functions_of_the_document() {
+    if !installed() {
+        return;
+    }
+    let source = r#"\documentclass{article}
+\makeatletter
+\directlua{function one() tex.sprint("1") end count = 0
+  function step() count = count + 1 tex.sprint(count) end}
+\newcommand\w[1]{\ifnum\directlua{one()}=1 \expandafter\@firstofone\else\expandafter\@gobbletwo\fi{#1}}
+\newcommand\own{\ifnum\directlua{one()}=1 \expandafter\@gobble\else\expandafter\@gobbletwo\fi}
+\newcommand\first{\ifnum\directlua{step()}=1 \expandafter\@gobble\else\expandafter\@gobbletwo\fi}
+\newcommand\again{\ifnum\directlua{step()}=1 \expandafter\@gobble\else\expandafter\@gobbletwo\fi}
+\newcommand\late{\ifnum\directlua{two()}=2 \expandafter\@gobble\else\expandafter\@gobbletwo\fi}
+\makeatother
+\begin{document}
+\directlua{function two() tex.sprint("2") end}
+x
+\end{document}"#;
+    // Each trial starts from the document's state, whatever the one before it did to `count`.
+    let rows = [("w", "m"), ("own", "m"), ("first", "m"), ("again", "m"), ("first", "m"), ("late", "m")];
+    signatures_under_luatex(source, &rows);
+}
+
+#[test]
+fn text_of_an_unknown_test_is_none_of_the_callers() {
+    if !installed() {
+        return;
+    }
+    let either = r"\ifnum\pdfuniformdeviate2=1 a\else b\fi";
+    let rows = [
+        (r"\newcommand\w[1]{\edef\zz{\expandafter\@firstofone\expandafter{\expanded{TEST}}}}", "m"),
+        (r"\newcommand\w[1]{\expandafter\@firstofone\expandafter{\expanded{TEST}}}", "m"),
+        (r"\newcommand\w[1]{\expandafter\@firstofone\expandafter{\csname new TEST\endcsname}}", "m"),
+        (r"\newcommand\w[1]{\expandafter\@firstofone\expandafter{\romannumeral0TEST}}", "m"),
+        (r"\newcommand\w[1]{\@firstofone{\expanded{TEST}}}", "m"),
+        (r"\newcommand\w[1]{\expandafter\@gobbletwo\expanded{{TEST}}{x}}", "m"),
+        (r"\newcommand\w[2]{\expandafter\@firstofone\expandafter{\expanded{TEST#2}}}", "mm"),
+        (r"\newcommand\w[2][x]{\expandafter\@firstofone\expandafter{\expanded{TEST#1}}}", "O{x}m"),
+        // What follows the unknown text still reads the caller's.
+        (r"\newcommand\w[1]{\expanded{TEST}\@gobble}", "mm"),
+        (r"\newcommand\w{\expandafter\@gobbletwo\expandafter{\expanded{TEST}}}", "m"),
+        (r"\newcommand\w{\expandafter\@gobble\expandafter{\expanded{TEST}}}", ""),
+    ];
+    for (definition, expected) in rows {
+        let definition = definition.replace("TEST", either);
+        let analysis = analyze_kernel(&format!(r"\makeatletter{definition}\makeatother"));
+        let record = explain_one(&analysis, "w");
+        assert_eq!(str_field(&record, "signature").unwrap_or_default(), expected, "{definition}");
+    }
+}
