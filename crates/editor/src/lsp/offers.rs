@@ -9,6 +9,7 @@ use lsp_types::{CompletionItem, CompletionList, CompletionTextEdit, InsertTextFo
 use crate::fixed::HashMap;
 
 const SHOWN: usize = 200;
+const COLD: &str = "*Still working this out: hover again for more.*\n";
 const KEPT: usize = 64;
 
 #[derive(Default)]
@@ -17,7 +18,8 @@ pub(super) struct Offers {
     names: HashMap<Option<Uri>, Arc<Vec<Name>>>,
 }
 
-pub(super) type Name = (String, Option<String>);
+/// A command, the arguments it takes and the package it is from.
+pub(super) type Name = (String, Option<String>, Option<String>);
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Place {
@@ -75,6 +77,21 @@ impl Place {
     }
 }
 
+/// Whether `line` gives `\name` or the environment `name` a meaning, by the words of the usual definers.
+fn defines(line: &str, name: &str) -> bool {
+    let line = line.split('%').next().unwrap_or_default();
+    [format!("\\{name}"), format!("{{{name}}}")].iter().any(|target| {
+        line.match_indices(target.as_str()).any(|(at, _)| {
+            let next = line[at + target.len()..].chars().next();
+            let maker = line[..at].trim_end().trim_end_matches(['{', '*']).rsplit('\\').next().unwrap_or_default();
+            let maker = maker.to_ascii_lowercase();
+            let makes = ["new", "renew", "provide", "declare"].iter().any(|w| maker.starts_with(w));
+            !next.is_some_and(|c| c.is_alphabetic())
+                && (makes || ["def", "gdef", "edef", "xdef", "let"].contains(&maker.as_str()))
+        })
+    })
+}
+
 impl Offers {
     /// Items that also edit elsewhere are not kept, as they only hold at this place.
     pub(super) fn keep(&mut self, uri: &Uri, text: &str, pos: Position, items: &[CompletionItem]) {
@@ -114,6 +131,59 @@ impl Offers {
         self.names.remove(&Some(uri.clone()));
     }
 
+    /// The hover of a command, environment or package from the text and the names at hand, for while no run can say.
+    pub(super) fn hover(&self, uri: &Uri, line: &str, col: u32, text: &str) -> Option<String> {
+        let (name, command) = super::handlers::word_at(line, col)?;
+        if !command {
+            let before = &line[..crate::engine::source::byte_of_col(line, col).min(line.len())];
+            let call = before.rfind('\\').map_or("", |i| &before[i + 1..]);
+            let kind = match call.split(['{', '[']).next().unwrap_or_default() {
+                "usepackage" | "RequirePackage" => "Package",
+                "documentclass" | "LoadClass" => "Class",
+                "begin" | "end" => "Environment",
+                _ => return None,
+            };
+            let about = match kind {
+                "Environment" => self.about(uri, &name, text),
+                _ => format!("[texdoc {name}](https://texdoc.org/serve/{name}/0)\n\n"),
+            };
+            return Some(format!("### {kind} `{name}`\n\n{about}{COLD}"));
+        }
+        let about = self.about(uri, &name, text);
+        (!about.is_empty()).then(|| format!("### `\\{name}`\n\n{about}{COLD}"))
+    }
+
+    fn about(&self, uri: &Uri, name: &str, text: &str) -> String {
+        let mut out = String::new();
+        let own = text.lines().enumerate().find(|(_, l)| defines(l, name));
+        if let Some(does) = crate::queries::query::describe(name).filter(|_| own.is_none()) {
+            out.push_str(&format!("{does}\n\n"));
+        }
+        let run = self.names.get(&Some(uri.clone())).or_else(|| self.names.get(&None));
+        let known = run.and_then(|n| n.iter().find(|n| n.0 == name));
+        match (own, known) {
+            (Some((at, line)), _) => {
+                let line = crate::util::markdown::block(line.trim());
+                out.push_str(&format!("Defined in the document, line {}:\n{line}\n\n", at + 1));
+            }
+            (None, Some((_, args, package))) => {
+                if let Some(args) = args {
+                    let sig = format!("\\{name}{}", super::handlers::usage(args));
+                    out.push_str(&format!("{}\n\n", crate::util::markdown::code(&sig)));
+                }
+                match package.as_deref() {
+                    Some("kernel") => out.push_str("From the LaTeX kernel\n\n"),
+                    Some(p) => {
+                        out.push_str(&format!("From package `{p}` · [texdoc {p}](https://texdoc.org/serve/{p}/0)\n\n"))
+                    }
+                    None => {}
+                }
+            }
+            _ => {}
+        }
+        out
+    }
+
     pub(super) fn known(&self, uri: &Uri, text: &str, pos: Position) -> CompletionList {
         let Some(place) = Place::at(text, pos) else {
             return CompletionList { is_incomplete: true, items: Vec::new() };
@@ -128,8 +198,9 @@ impl Offers {
             names = run.into_iter().flat_map(|n| n.iter()).collect();
             names.sort_by_key(|&n| (!n.0.starts_with(&place.typed), &n.0));
         }
-        let args: HashMap<&str, &str> = names.iter().filter_map(|(n, a)| Some((n.as_str(), a.as_deref()?))).collect();
-        let words = place.words(text).map(|w| (0, w)).chain(names.iter().map(|(n, _)| (1, n.as_str())));
+        let args: HashMap<&str, &str> =
+            names.iter().filter_map(|(n, a, _)| Some((n.as_str(), a.as_deref()?))).collect();
+        let words = place.words(text).map(|w| (0, w)).chain(names.iter().map(|(n, ..)| (1, n.as_str())));
         for (rank, word) in words {
             if items.len() >= SHOWN {
                 break;
@@ -213,14 +284,30 @@ mod tests {
     }
 
     #[test]
+    fn a_hover_without_a_run_says_what_the_text_and_names_say() {
+        let uri: Uri = "file:///a.tex".parse().unwrap();
+        let text = "\\usepackage{csquotes}\n\\newcommand\\hi[1]{Hello #1}\n\\hi{x} \\enquote{y} \\zzz\n";
+        let mut offers = Offers::default();
+        offers.unread(&uri, vec![("enquote".into(), Some("m".into()), Some("csquotes".into()))]);
+        let at = |line: usize, col: u32| offers.hover(&uri, text.lines().nth(line).unwrap(), col, text);
+        let package = at(0, 15).unwrap();
+        assert!(package.starts_with("### Package `csquotes`") && package.contains("texdoc csquotes"), "{package}");
+        let own = at(2, 2).unwrap();
+        assert!(own.contains("Defined in the document, line 2") && own.contains("hover again for more"), "{own}");
+        let brought = at(2, 9).unwrap();
+        assert!(brought.contains("`\\enquote{⟨arg1⟩}`") && brought.contains("From package `csquotes`"), "{brought}");
+        assert_eq!(at(2, 22), None);
+    }
+
+    #[test]
     fn names_follow_the_run() {
         let uri: Uri = "file:///a.tex".parse().unwrap();
         let mut offers = Offers::default();
-        let names = |n: &[&str]| Arc::new(n.iter().map(|n| (n.to_string(), None)).collect::<Vec<_>>());
+        let names = |n: &[&str]| Arc::new(n.iter().map(|n| (n.to_string(), None, None)).collect::<Vec<_>>());
         offers.named(None, names(&["relax", "@relax", "norelax"]));
         assert_eq!(labels(&offers.known(&uri, "\\rel", end("\\rel"))), ["relax", "norelax"]);
         assert_eq!(labels(&offers.known(&uri, "\\@rel", end("\\@rel"))), ["@relax"]);
-        offers.unread(&uri, vec![("relate".into(), Some("om".into()))]);
+        offers.unread(&uri, vec![("relate".into(), Some("om".into()), None)]);
         let list = offers.known(&uri, "\\rel", end("\\rel"));
         assert_eq!(labels(&list), ["relate", "relax", "norelax"]);
         assert_eq!(list.items[0].insert_text.as_deref(), Some("relate{$1}$0"));

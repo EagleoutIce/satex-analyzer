@@ -343,3 +343,11 @@ verbatim	Environment that prints its text exactly.
 verse	Environment for poetry.
 vline	Draws a vertical line in a table cell.
 vspace	Inserts vertical space.
+enquote	Puts text in quotation marks that fit the language and the nesting level.
+textquote	Puts a quotation in quotation marks, with an optional source behind it.
+blockquote	Quotes text inline if it is short, else as a displayed block.
+toprule	Draws the heavy rule at the top of a table.
+midrule	Draws the light rule below a table head.
+bottomrule	Draws the heavy rule at the bottom of a table.
+cref	Refers to a label and names what it numbers.
+Cref	Refers to a label and names what it numbers, capitalized for the start of a sentence.

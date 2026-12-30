@@ -249,7 +249,7 @@ fn an_editor_session_answers_from_open_to_fix() {
 
     let hover = timed("hover", ANSWER, || ask(&mut server, "textDocument/hover", at(3, 3)));
     let said = hover["contents"]["value"].as_str().unwrap_or_default();
-    assert!(said.contains("greet{⟨arg1⟩}"), "hover: {hover}");
+    assert!(said.contains("greet{⟨text⟩}"), "hover: {hover}");
 
     let actions = timed("fix", ANSWER, || {
         let params = json!({ "textDocument": { "uri": uri }, "range": undefined["range"], "context": { "diagnostics": [undefined] } });

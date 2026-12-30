@@ -1154,8 +1154,10 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
     let here = |i: usize| text.site[i].file == at.file;
     let n = text.site.len().min(text.at.len());
     let start = (0..n).rev().find(|&i| here(i) && pos(&text.site[i]) <= pos(&at)).map_or(0, |i| i + 1);
-    let own = (start..n).find(|&i| here(i) && !boxed(i)).map(|i| pos(&text.site[i]))?;
-    if next.is_some_and(|n| own > n) {
+    let first = (start..n).find(|&i| here(i) && !boxed(i))?;
+    let own = pos(&text.site[first]);
+    // a formula is shown drawn, not as its letters
+    if next.is_some_and(|n| own > n) || text.at[first].modes.bits() & crate::engine::mode::Modes::ANY_MATH.bits() != 0 {
         return None;
     }
     let end = (start..n).find(|&i| here(i) && pos(&text.site[i]) > own).unwrap_or(n);
@@ -1203,7 +1205,8 @@ pub fn typeset_by(analysis: &Analysis, at: Span) -> Option<String> {
     if shown == PREVIEW {
         out.push_str(" …");
     }
-    (!out.is_empty()).then_some(out)
+    // a glyph slot no encoding names would print as a control character
+    (!out.is_empty() && !out.contains(char::is_control)).then_some(out)
 }
 
 /// One text per arm of the choice at `on` that sets something, and an empty one if another arm may set nothing
@@ -4402,7 +4405,7 @@ pub fn switches(analysis: &Analysis, all: bool) -> Vec<Record> {
         record.insert("detail".into(), json!("set later"));
         out.push(record);
     }
-    out.extend(offered_options(analysis, all));
+    out.extend(offered_options(analysis, all, None));
     out
 }
 
@@ -4434,7 +4437,13 @@ const OFFERED_SHOWN: usize = 8;
 
 const FOUND_SHOWN: usize = 8;
 
-fn offered_options(analysis: &Analysis, all: bool) -> Vec<Record> {
+/// The options one package offers, without the work of listing every package's.
+pub fn offered_by(analysis: &Analysis, package: &str) -> Option<String> {
+    let row = offered_options(analysis, false, Some(package)).into_iter().next()?;
+    row.get("value")?.as_str().map(str::to_string)
+}
+
+fn offered_options(analysis: &Analysis, all: bool, only: Option<&str>) -> Vec<Record> {
     let mut by_package: BTreeMap<String, Span> = BTreeMap::new();
     for def in analysis.facts.defs.iter().filter(|d| d.tag == "option") {
         if let Some(package) = def.package.map(|p| analysis.interner.name(p)) {
@@ -4444,6 +4453,7 @@ fn offered_options(analysis: &Analysis, all: bool) -> Vec<Record> {
     for load in &analysis.facts.loads {
         by_package.entry(load.name.clone()).or_insert(load.span);
     }
+    by_package.retain(|package, _| only.is_none_or(|only| only == package));
     // Options the package runs itself via `\ExecuteOptions` (clsguide § 4.4), a `key=value` under its key.
     let mut defaults: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let execute = analysis.interner.lookup("ExecuteOptions");

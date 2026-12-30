@@ -65,6 +65,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `perf` **Browser speed.** A tab takes half the memory, the Files diff is 20 and Typeset 70 times faster. [`f057246`](https://github.com/EagleoutIce/satex-analyzer/commit/f057246) [`4f00e7e`](https://github.com/EagleoutIce/satex-analyzer/commit/4f00e7e) [`5315d26`](https://github.com/EagleoutIce/satex-analyzer/commit/5315d26)
 
 ### Editors
+- `feat` **Better hovers.** A hover names the arguments, what the command does and where it comes from.
 - `fix` **Editing help.** Completion, hovers, quick fixes, renames and the outline land right, also after umlauts and unsaved. [`53de339`](https://github.com/EagleoutIce/satex-analyzer/commit/53de339) [`044d027`](https://github.com/EagleoutIce/satex-analyzer/commit/044d027) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
 - `fix` **Server and plugins.** Bad messages no longer end the server, and the VS Code and IntelliJ plugins work and respect trust. [`36eada3`](https://github.com/EagleoutIce/satex-analyzer/commit/36eada3) [`679cc8b6`](https://github.com/EagleoutIce/satex-analyzer/commit/679cc8b6) [`dffbfdc`](https://github.com/EagleoutIce/satex-analyzer/commit/dffbfdc)
 - `feat` **Editor additions.** Hovers show manual examples (`query docs`), and VS Code gets `satex: Manage…` and `satex: Open Widget…`. [`70cbf79`](https://github.com/EagleoutIce/satex-analyzer/commit/70cbf79) [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f)

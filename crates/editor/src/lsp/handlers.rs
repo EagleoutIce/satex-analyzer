@@ -319,7 +319,7 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
         markdown.push_str(&format!("{}{}\n\n", code(usage), from.unwrap_or_default()));
     }
     if let Some(m) = &mined {
-        markdown.push_str(&example_of(m));
+        markdown.push_str(&example_of(m, key));
     }
     if let Some(comment) = text(&record, "comment") {
         markdown.push_str(&format!("{} {}\n\n", prose(&comment), extracted("from the source comment")));
@@ -360,7 +360,8 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
     }
     let line = site("line").or_else(|| record.get("line")).and_then(Json::as_u64);
     if let (Some(path), Some(n)) = (defined_path, line) {
-        markdown.push_str(&format!("{}\n\n", code(&format!("{path}:{n}"))));
+        let short = code(&format!("{}:{n}", path.rsplit(['/', '\\']).next().unwrap_or(&path)));
+        markdown.push_str(&format!("[{short}]({}#L{n})\n\n", uri_text(&path)));
     }
     if let Some((doc, url)) = mined.and_then(|m| m.link) {
         markdown.push_str(&format!("{}\n\n", link(&doc, &url)));
@@ -495,18 +496,79 @@ const MEANINGS: usize = 4;
 
 pub fn placed(analysis: &Analysis, mut markdown: String, name: &str, path: &str, at: Pos) -> String {
     let first = markdown.find("\n\n").map_or(0, |i| i + 2);
-    let set = typesets(analysis, name, path, at);
+    let mut set = typesets(analysis, name, path, at);
+    markdown = text_named(markdown, &mut set, path, at);
+    // a box standing for an unset glyph shows nothing
+    if set.contains('⬚') {
+        set.clear();
+    }
     let usage = markdown.find(&format!("\n`\\{name}")).map(|i| i + 1);
     let after = |from: usize| markdown[from..].find("\n\n").map_or(markdown.len(), |i| from + i + 2);
-    let at_sig = usage.map_or_else(|| after(first), after);
+    let from = ["\n\nFrom ", "\n\nDefined in ", "\n\nEngine primitive"].iter().filter_map(|h| markdown.find(h)).min();
+    let at_sig = from.map_or_else(|| usage.map_or_else(|| after(first), after), |i| after(i + 2));
     markdown.insert_str(at_sig.min(markdown.len()), &set);
     if let Some(syntax) = crate::knowledge::primitives::syntax(analysis, name, path, at.line, at.col) {
         markdown.insert_str(first, &syntax);
+        // the syntax says it all: no second signature
+        let after = first + syntax.len();
+        if let Some(i) = markdown[after..].find(&format!("`\\{name}")).map(|i| i + after) {
+            let end = markdown[i..].find("\n\n").map_or(markdown.len(), |j| i + j + 2);
+            markdown.replace_range(i..end, "");
+        }
     }
     markdown
 }
 
+/// What the call typesets says something only where it is neither what its arguments hold as written
+/// nor what stands behind it; an argument nothing names that it typesets is its text.
+fn text_named(mut markdown: String, set: &mut String, path: &str, at: Pos) -> String {
+    let Ok(source) = crate::project::overlay::read_to_string(Path::new(path)) else { return markdown };
+    let line = source.lines().nth(at.line.saturating_sub(1) as usize).unwrap_or_default();
+    let before = &line[..crate::engine::source::byte_of_col(line, at.col).min(line.len())];
+    let Some(from) = before.rfind('\\') else { return markdown };
+    let mut rest = line[from + 1..].trim_start_matches(char::is_alphabetic);
+    rest = rest.strip_prefix('*').unwrap_or(rest);
+    let mut given = String::new();
+    for n in 1..=9 {
+        if let Some((_, after)) = rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
+            rest = after;
+            continue;
+        }
+        let Some((inner, after)) = rest.strip_prefix('{').and_then(|r| r.split_once('}')) else { break };
+        rest = after;
+        given.push_str(inner);
+        if !inner.is_empty() && inner.chars().all(char::is_alphanumeric) && set.contains(inner) {
+            markdown = markdown.replace(&format!("{{⟨arg{n}⟩}}"), "{⟨text⟩}");
+        }
+    }
+    let shown = set.split('`').nth(1).unwrap_or_default().trim();
+    // the arguments as written, what stands behind the call, or code the run could not set
+    let behind = !shown.is_empty() && (rest.trim_start().starts_with(shown) || shown.len() > 2 && rest.contains(shown));
+    // a command that looks ahead sets the source that follows it
+    let letters = |t: &str| t.chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let next = source.lines().skip(at.line as usize).take(2).collect::<String>();
+    let ahead = letters(shown).len() > 2 && letters(&format!("{rest}{next}")).contains(&letters(shown));
+    if !given.is_empty() && shown == given.trim() || behind || ahead || shown.contains('\\') {
+        set.clear();
+    }
+    markdown
+}
+
+/// The text of a hover as a client reads it, without what the server notes in it for itself.
+pub fn read_as(mut markdown: String) -> String {
+    if let Some(from) = markdown.find(NOTE)
+        && let Some(end) = markdown[from..].find("-->")
+    {
+        markdown.replace_range(from..from + end + "-->".len(), "");
+        return read_as(markdown);
+    }
+    markdown
+}
+
+const NOTE: &str = "<!--";
+
 pub fn markdown_hover(markdown: String) -> Hover {
+    let markdown = read_as(markdown);
     Hover {
         contents: HoverContents::Markup(MarkupContent { kind: MarkupKind::Markdown, value: markdown }),
         range: None,
@@ -580,27 +642,44 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         }
         markdown.push_str(&format!("### {title}: not reached by the analysis\n\n"));
         for site in &sites {
-            markdown.push_str(&format!("{} (source scan)\n\n", code(&format!("{}:{}", site.path, site.pos.line))));
+            let file = site.path.rsplit(['/', '\\']).next().unwrap_or(&site.path);
+            let short = code(&format!("{file}:{}", site.pos.line));
+            let link = format!("[{short}]({}#L{})", uri_text(&site.path), site.pos.line);
+            markdown.push_str(&format!("{link} (source scan)\n\n"));
         }
-        markdown.push_str(&crate::queries::knowledge::about(&topics(analysis, name, &records)));
+        markdown.push_str(&about(&topics(analysis, name, &records)));
     }
     for (n, record) in records.iter().enumerate() {
         if n == 1 {
-            markdown.push_str(&crate::queries::knowledge::about(&topics(analysis, name, &records)));
+            markdown.push_str(&about(&topics(analysis, name, &records)));
             markdown.push_str(&format!("{MORE_DEFINITIONS}\n\n"));
         }
         let text = |key: &str| record.get(key).and_then(Json::as_str);
+        // a further meaning says when it holds and where it is from
+        if n > 0 && record.get("one_of").is_none() {
+            let from = from_line(analysis, record, None);
+            match text("when") {
+                Some(w) => markdown.push_str(&format!("### {title}: {}\n\n{from}", prose(w))),
+                None => markdown.push_str(&format!("- {}\n", from.trim().replace("\n\n", " "))),
+            }
+            if let Some(chain) = record.get("chain").filter(|c| owners_differ(c)) {
+                markdown.push_str(&format!("Redefined by: {}\n\n", chain_line(chain)));
+            }
+            continue;
+        }
         let at = text("path").zip(record.get("line").and_then(Json::as_u64)).map(|(p, l)| (p, l as usize));
         let found = crate::queries::said::said(analysis, name, at, false);
         match text("when") {
             Some(w) => markdown.push_str(&format!("### {title}: {}\n\n", prose(w))),
             None => markdown.push_str(&format!("### {title}\n\n")),
         }
+        let internal = found.via.as_ref().is_some_and(|v| v.contains('@') && !name.contains('@'));
         let via = found.via.as_ref().map(|v| format!(" (as {})", code(v))).unwrap_or_default();
-        match (text("does").filter(|_| text("does_from").is_none()), &found.text) {
+        match (text("does").filter(|_| text("does_from").is_none()), found.text.as_ref().filter(|_| !internal)) {
             (Some(does), _) => markdown.push_str(&format!("{}\n\n", prose(does))),
             (None, Some((does, Source::Satex))) => markdown.push_str(&format!("{does}\n\n")),
-            (None, Some((does, Source::Manual))) => {
+            // what an environment's name copies, as `\document` does after the preamble, says nothing of it
+            (None, Some((does, Source::Manual))) if !compares(does) && (via.is_empty() || !title.contains("begin")) => {
                 let from = found.manual.as_ref().map(extracted_from_manual).unwrap_or_default();
                 markdown.push_str(&format!("{}{via} {from}\n\n", prose(does)));
             }
@@ -609,7 +688,19 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             }
             _ => {}
         }
-        markdown.push_str(&found.manual.as_ref().map(example_of).unwrap_or_default());
+        let own = own_definition(analysis, record);
+        let types = arg_types(record);
+        let absent = left_out(record);
+        let signature = found
+            .usage
+            .clone()
+            .or_else(|| text("usage").filter(|u| u.contains('⟨')).map(str::to_string))
+            .or_else(|| text("signature").filter(|s| !s.is_empty()).map(|sig| format!("\\{name}{}", usage(sig))));
+        let signature = signature.map(|sig| if own { sig } else { optional_named(&sig) });
+        if let Some(sig) = &signature {
+            markdown.push_str(&format!("{}\n\n", code(sig)));
+        }
+        markdown.push_str(&from_line(analysis, record, found.manual.as_ref()));
         let package = text("package").or_else(|| text("class"));
         if let Some(owner) =
             found.owner.as_deref().filter(|o| package.is_some_and(|p| p != *o) && record.get("chain").is_none())
@@ -625,13 +716,6 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         if !same.is_empty() {
             markdown.push_str(&format!("This is {}: a step of one steps the other.\n\n", same_counter(&same)));
         }
-        if let Some(usage) = found.usage.as_deref() {
-            markdown.push_str(&format!("{}\n\n", code(usage)));
-        } else if let Some(usage) = text("usage").filter(|u| u.contains('⟨')) {
-            markdown.push_str(&format!("{}\n\n", code(usage)));
-        } else if let Some(sig) = text("signature").filter(|s| !s.is_empty()) {
-            markdown.push_str(&format!("{}\n\n", code(&format!("\\{name}{}", usage(sig)))));
-        }
         if let Some(one_of) = record.get("one_of").and_then(Json::as_array) {
             markdown.push_str("Here it holds one of, by path:\n");
             for alt in one_of {
@@ -646,22 +730,45 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             Some(alts) => alts.iter().filter_map(|a| a.get("chain")).filter(|c| c.is_array()).collect(),
             None => record.get("chain").into_iter().collect(),
         };
-        for chain in chains {
+        for chain in chains.into_iter().filter(|c| owners_differ(c)) {
             markdown.push_str(&format!("Redefined by: {}\n\n", chain_line(chain)));
         }
         let doc = documented(analysis, record);
         let said = |n: &str| doc.as_ref()?.params.iter().find(|(k, _)| format!("⟨arg{k}⟩") == n).map(|(_, t)| t);
-        let types = arg_types(record);
-        let absent = left_out(record);
+        let mut names = placeholders(signature.as_deref().unwrap_or_default());
+        let numbered = |(i, p): (usize, &&str)| p.strip_prefix("arg").is_none_or(|k| k.parse() == Ok(i + 1));
+        // a star or a hidden argument shifts the numbers, so no name is taken over
+        if signature.as_deref().is_some_and(|sig| sig.contains("*?")) || !names.iter().enumerate().all(numbered) {
+            names.clear();
+        }
+        let named = |n: usize| {
+            names.get(n - 1).filter(|p| !unnamed(p)).map_or_else(|| format!("⟨arg{n}⟩"), |p| format!("⟨{p}⟩"))
+        };
         for n in 1..=9 {
             let arg = &format!("⟨arg{n}⟩");
             let find = |list: &[(String, String)]| list.iter().find(|(a, _)| a == arg).map(|(_, t)| t.clone());
             let facts: Vec<String> = find(&types).into_iter().chain(find(&absent)).collect();
-            if facts.is_empty() {
+            // a commented argument keeps its number: the comment is its name
+            // where the numbers do not map, the type still finds the signature's name
+            let fits =
+                facts.first().map(|f| format!("⟨{f}⟩")).filter(|f| signature.as_ref().is_some_and(|s| s.contains(f)));
+            let label = if said(arg).is_some() { arg.clone() } else { fits.unwrap_or_else(|| named(n)) };
+            // a default alone under a number says less than the names the signature has
+            let unplaced = label.starts_with("⟨arg") && types.iter().all(|(a, _)| a != arg);
+            if unplaced
+                && said(arg).is_none()
+                && placeholders(signature.as_deref().unwrap_or_default()).iter().any(|p| !unnamed(p))
+            {
+                continue;
+            }
+            // what the name already says is not said again
+            if facts.is_empty() || (said(arg).is_none() && facts.iter().all(|f| label == format!("⟨{f}⟩"))) {
                 continue;
             }
             let comment = said(arg).map(|t| format!(": {}", prose(t))).unwrap_or_default();
-            markdown.push_str(&format!("- {} {}{comment}\n", code(arg), facts.join(", ")));
+            // a default that is another argument is named like it
+            let facts = (1..=9).fold(facts.join(", "), |f, k| f.replace(&format!("`#{k}`"), "the argument behind it"));
+            markdown.push_str(&format!("- {} {facts}{comment}\n", code(&label)));
         }
         let untyped: Vec<_> = doc
             .iter()
@@ -678,75 +785,182 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             markdown.push('\n');
         }
         if let Some(doc) = &doc {
-            if !doc.text.is_empty() {
+            let silent = text("does").is_none() && found.text.is_none() || own;
+            if silent && doc.text.split_whitespace().filter(|w| w.chars().any(char::is_alphabetic)).count() > 1 {
                 markdown.push_str(&format!("{} {}\n\n", prose(&doc.text), extracted("from the source comment")));
             }
-            if !doc.example.is_empty() {
+            if silent && !doc.example.is_empty() {
                 markdown.push_str(&format!("{}\n\n", block(&doc.example.join("\n"))));
             }
         } else if text("body").and_then(|b| b.split_whitespace().next()).is_some_and(|w| w.ends_with("-cmd")) {
             markdown.push_str("A text command: what it sets depends on the font encoding in use.\n\n");
-        } else if let Some(pretty) =
-            text("pretty").filter(|_| text("tag") != Some("primitive") && analysis.settings.type_plugins.pretty.enabled)
-        {
-            let most = analysis.settings.type_plugins.pretty.lines;
-            let lines: Vec<&str> = pretty.lines().collect();
-            let cut = if lines.len() > most {
-                format!("\n… {}", crate::util::plural(lines.len() - most, "more line"))
-            } else {
-                String::new()
-            };
-            markdown.push_str(&format!(
-                "Expands to\n{}\n\n",
-                block(&format!("{}{cut}", lines[..lines.len().min(most)].join("\n")))
-            ));
-        } else if let Some(body) = text("body").filter(|b| {
-            text("tag") != Some("primitive")
-                && *b != format!("\\{name}")
-                && !b.is_empty()
-                && text("signature").is_some_and(|s| !s.is_empty())
-        }) {
-            let pretty = &analysis.settings.type_plugins.pretty;
-            let (shown, more) = first_lines(body, pretty.width, pretty.lines);
-            let cut =
-                if more > 0 { format!("\n… {}", crate::util::plural(more, "more character")) } else { String::new() };
-            markdown.push_str(&format!("Expands to\n{}\n\n", block(&format!("{shown}{cut}"))));
-        } else if let Some(body) = text("body").filter(|b| {
-            text("signature").is_none_or(str::is_empty)
-                && text("tag") != Some("primitive")
-                && *b != format!("\\{name}")
-                && !b.is_empty()
-                && b.chars().count() <= analysis.settings.conventions.completion.body
-        }) {
-            markdown.push_str(&format!("Expands to {}\n\n", code(body)));
         }
-        let spoke = text("does").is_some() || found.text.is_some() || doc.as_ref().is_some_and(|d| !d.text.is_empty());
-        if let (false, Some(file), Some(line)) = (spoke, text("file"), record.get("line").and_then(Json::as_u64)) {
-            markdown.push_str(&format!("{} Defined at {}.\n\n", found.none(), code(&format!("{file}:{line}"))));
+        if doc.as_ref().is_none_or(|d| d.example.is_empty()) || !own {
+            markdown.push_str(&expansion(analysis, name, record, own));
         }
-        let mut foot = Vec::new();
-        if let (Some(file), Some(line)) = (text("file"), record.get("line").and_then(Json::as_u64)) {
-            foot.push(code(&format!("{file}:{line}")));
-        }
-        if let Some((doc, url)) = found.manual.as_ref().and_then(|m| m.link.as_ref()) {
-            foot.push(link(doc, url));
-        } else if let (Some(doc), Some(url)) = (text("documentation"), text("reference")) {
-            foot.push(link(doc, url));
-        } else if let Some(doc) = text("documentation") {
-            markdown.push_str(&format!("{}\n\n", prose(doc)));
-        }
-        if !foot.is_empty() {
-            markdown.push_str(&format!("{}\n\n", foot.join(" · ")));
+        markdown.push_str(&found.manual.as_ref().map(|m| example_of(m, name)).unwrap_or_default());
+        // noted, so that it is looked up again once a manual is mined, and not stored
+        if text("does").is_none() && found.text.is_none() && doc.as_ref().is_none_or(|d| d.text.is_empty()) {
+            markdown.push_str(&format!("{NOTE}{}-->", found.none()));
         }
     }
     if records.len() == 1 {
-        markdown.push_str(&crate::queries::knowledge::about(&topics(analysis, name, &records)));
+        markdown.push_str(&about(&topics(analysis, name, &records)));
     }
     if left > 0 {
         let all = code(&format!("satex query explain {name}"));
         markdown.push_str(&format!("{left} more meanings, listed by {all}.\n\n"));
     }
     Some(markdown)
+}
+
+/// A sentence that only likens the command to others, is a usage line, or tells of internal
+/// macros says nothing of what the command does.
+fn compares(sentence: &str) -> bool {
+    let first = sentence.split([' ', ',']).next().unwrap_or_default();
+    ["Like", "As", "Similarly", "Similar", "Unlike", "Also", "Likewise"].contains(&first)
+        || ["In contrast", "In addition"].iter().any(|o| sentence.starts_with(o))
+        || sentence.strip_prefix("`\\").and_then(|s| s.split('`').next()).is_some_and(|c| c.contains(['{', '[']))
+        || sentence.split('`').skip(1).step_by(2).any(|code| code.starts_with('\\') && code.contains('@'))
+}
+
+/// The first topic's first paragraph.
+fn about(names: &[String]) -> String {
+    let all = crate::queries::knowledge::about(names);
+    let mut parts = all.split("\n\n");
+    match (parts.next(), parts.next()) {
+        // a line such as "Balanced text of any kind." tells no more than the name
+        (Some(head), Some(first)) if first.len() > 40 => format!("{head}\n\n{first}\n\n"),
+        _ => String::new(),
+    }
+}
+
+/// The `⟨…⟩` of a signature, in order.
+fn placeholders(sig: &str) -> Vec<&str> {
+    sig.split('⟨').skip(1).filter_map(|p| Some(p.split_once('⟩')?.0)).collect()
+}
+
+fn unnamed(placeholder: &str) -> bool {
+    placeholder.strip_prefix("arg").is_some_and(|n| n.parse::<u8>().is_ok())
+}
+
+/// An optional argument nothing names is an option.
+fn optional_named(sig: &str) -> String {
+    let mut parts = sig.split("[⟨arg");
+    let mut out = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        match part.split_once('⟩').filter(|(n, _)| n.parse::<u8>().is_ok()) {
+            Some((_, rest)) => out.push_str(&format!("[⟨option⟩{rest}")),
+            None => out.push_str(&format!("[⟨arg{part}")),
+        }
+    }
+    out
+}
+
+fn file_link(analysis: &Analysis, record: &Record) -> Option<String> {
+    let text = |key: &str| record.get(key).and_then(Json::as_str);
+    let (file, line) = (text("file")?, record.get("line").and_then(Json::as_u64)?);
+    let shown = code(&format!("{file}:{line}"));
+    let path = (text("path").map(str::to_string))
+        .or_else(|| analysis.file_names().into_iter().map(|f| f.to_string()).find(|f| f.ends_with(file)));
+    Some(path.map_or_else(|| shown.clone(), |p| format!("[{shown}]({}#L{line})", uri_text(&p))))
+}
+
+/// Whether the definition stands in the document's own files, not in the distribution's.
+fn own_definition(analysis: &Analysis, record: &Record) -> bool {
+    let text = |key: &str| record.get(key).and_then(Json::as_str);
+    let installed = |p: &str| analysis.distribution.roots.iter().any(|r| Path::new(p).starts_with(r));
+    text("package") == Some("document") || text("path").is_some_and(|p| !installed(p))
+}
+
+/// Where a command is from: its package, class or the kernel, the definition and the documentation.
+fn from_line(analysis: &Analysis, record: &Record, manual: Option<&crate::plugins::docs::Entry>) -> String {
+    let text = |key: &str| record.get(key).and_then(Json::as_str);
+    // a record that names no package is of the file that defines it
+    let stem = text("file").and_then(|f| f.strip_suffix(".sty").or_else(|| f.strip_suffix(".cls"))).unwrap_or_default();
+    let package = text("class").or_else(|| text("package")).filter(|p| !p.is_empty()).unwrap_or(stem);
+    let meaning = text("name").and_then(|n| analysis.interner.lookup(n.trim_start_matches('\\')));
+    let primitive = meaning.is_some_and(|s| analysis.env.meaning(s).prim().is_some()) && text("body").is_none();
+    let class = analysis.facts.loads.iter().any(|l| l.name == package && !l.kind.is_package());
+    let package = if own_definition(analysis, record) { "document" } else { package };
+    let from = match package {
+        _ if text("tag") == Some("primitive") || primitive => "Engine primitive".to_string(),
+        "" => String::new(),
+        "document" => "Defined in the document".to_string(),
+        _ if text("file").is_some_and(|f| f.ends_with(".ltx")) => "From the LaTeX kernel".to_string(),
+        "kernel" => "From the LaTeX kernel".to_string(),
+        name => format!("From {} {}", if class { "class" } else { "package" }, code(name)),
+    };
+    let mut parts: Vec<String> = [from].into_iter().filter(|f| !f.is_empty()).collect();
+    parts.extend(file_link(analysis, record));
+    let mut after = String::new();
+    if let Some((doc, url)) = manual.and_then(|m| m.link.as_ref()) {
+        parts.push(link(doc, url));
+    } else if let (Some(doc), Some(url)) = (text("documentation"), text("reference")) {
+        parts.push(link(doc, url));
+    } else if let Some(doc) = text("documentation") {
+        after = format!("{}\n\n", prose(doc));
+    }
+    match parts.is_empty() {
+        true => after,
+        false => format!("{}\n\n{after}", parts.join(" · ")),
+    }
+}
+
+/// Whether a chain of redefinitions says more than one package's own steps.
+fn owners_differ(chain: &Json) -> bool {
+    let steps = chain.as_array().map_or(&[][..], Vec::as_slice);
+    let owner = |s: &Json| s.get("package").and_then(Json::as_str).map(str::to_string);
+    let first = steps.first().and_then(owner);
+    first.is_none() || steps.iter().any(|s| owner(s) != first)
+}
+
+/// What a command expands to, where it is the document's own or short. A robust command's wrapper
+/// `\protect \x ` is followed to the definition behind it.
+fn expansion(analysis: &Analysis, name: &str, record: &Record, own: bool) -> String {
+    let text = |key: &str| record.get(key).and_then(Json::as_str);
+    let text_command = text("body")
+        .and_then(|b| b.split_whitespace().next())
+        .is_some_and(|w| w.ends_with("-cmd") || !own && w.starts_with("\\__cmd_"));
+    if text("tag") == Some("primitive") || text_command {
+        return String::new();
+    }
+    let pretty = &analysis.settings.type_plugins.pretty;
+    if let Some(shown) = text("pretty").filter(|_| own && pretty.enabled) {
+        let lines: Vec<&str> = shown.trim().lines().collect();
+        if let [line] = lines[..] {
+            return format!("Expands to {}\n\n", code(line));
+        }
+        let cut = match lines.len() > pretty.lines {
+            true => format!("\n… {}", crate::util::plural(lines.len() - pretty.lines, "more line")),
+            false => String::new(),
+        };
+        return format!(
+            "Expands to\n{}\n\n",
+            block(&format!("{}{cut}", lines[..lines.len().min(pretty.lines)].join("\n")))
+        );
+    }
+    let Some(mut body) = text("body").map(str::to_string) else { return String::new() };
+    if body.trim_end() == format!("\\protect \\{name}") {
+        let inner = query::explain_first(analysis, &format!("{name} "), 1).ok().and_then(|(r, _)| r.into_iter().next());
+        body = inner.and_then(|r| Some(r.get("body")?.as_str()?.to_string())).unwrap_or_default();
+    }
+    if body.is_empty() || body.trim_end() == format!("\\{name}") {
+        return String::new();
+    }
+    if own {
+        let (shown, more) = first_lines(&body, pretty.width, pretty.lines);
+        if more == 0 && !shown.contains('\n') {
+            return format!("Expands to {}\n\n", code(&shown));
+        }
+        let cut =
+            if more > 0 { format!("\n… {}", crate::util::plural(more, "more character")) } else { String::new() };
+        return format!("Expands to\n{}\n\n", block(&format!("{shown}{cut}")));
+    }
+    match body.chars().count() <= analysis.settings.conventions.completion.body && !body.contains('\n') {
+        true => format!("Expands to {}\n\n", code(&body)),
+        false => String::new(),
+    }
 }
 
 fn typesets(analysis: &Analysis, name: &str, path: &str, at: Pos) -> String {
@@ -771,7 +985,9 @@ fn topics(analysis: &Analysis, name: &str, records: &[Record]) -> Vec<String> {
         )
         .collect();
     if let Some(meaning) = analysis.interner.lookup(name).map(|s| analysis.env.meaning(s)) {
-        out.extend(crate::analysis::roles::Ty::of_meaning(&meaning).map(|t| t.to_string()));
+        // a character stands for a number, which is no argument of it
+        let ty = crate::analysis::roles::Ty::of_meaning(&meaning);
+        out.extend(ty.filter(|t| *t != crate::analysis::roles::Ty::Number).map(|t| t.to_string()));
         if let Some(crate::engine::builtins::Primitive::Register(k)) = meaning.prim() {
             out.push(k.as_str().to_string());
         }
@@ -867,17 +1083,19 @@ fn extracted_from_manual(m: &crate::plugins::docs::Entry) -> String {
         Some((_, url)) => format!("from the {}{section}", link(&format!("{manual} manual"), url)),
         None => format!("from the {}{section}", prose(&format!("{manual} manual"))),
     };
-    let place = m.at.as_ref().map(|p| format!(" {}", code(&format!("{}:{}", p.path, p.line)))).unwrap_or_default();
-    format!("{}{place}", extracted(&origin))
+    extracted(&origin)
 }
 
 /// The first of the manual's examples that is short enough for a hover.
-fn example_of(m: &crate::plugins::docs::Entry) -> String {
+fn example_of(m: &crate::plugins::docs::Entry, name: &str) -> String {
     let own = m.at.as_ref().map_or("", |p| p.path.as_str());
-    let short = m.examples.iter().find(|e| e.end.saturating_sub(e.line) < 8);
-    let Some((example, text)) = short.and_then(|e| Some((e, e.text(own)?))) else { return String::new() };
-    let place = code(&format!("{}:{}", example.path.as_deref().unwrap_or(own), example.line));
-    format!("```latex\n{text}\n```\n{} {place}\n\n", extracted("example from the manual"))
+    // `\cmd{\x}` in a documentation's prose only names `\x`
+    let mentioned = format!("{{\\{name}}}");
+    let short = m.examples.iter().filter(|e| e.end.saturating_sub(e.line) < 6);
+    let text = short
+        .filter_map(|e| e.text(own))
+        .find(|t| !t.contains(&mentioned) && !t.contains("{macrocode}") && !t.contains("\n<*"));
+    text.map_or_else(String::new, |text| format!("Example from the manual:\n```latex\n{text}\n```\n\n"))
 }
 
 fn documented(analysis: &Analysis, record: &Record) -> Option<crate::knowledge::doccomment::DocComment> {
@@ -1181,19 +1399,15 @@ pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) 
         md.push_str(&format!("{}\n\n", prose(provided)));
     }
     let mut lines = Vec::new();
-    let offered = query::switches(analysis, false);
-    let offers = offered.iter().find(|r| {
-        r.get("tag").and_then(Json::as_str) == Some("offers")
-            && r.get("name").and_then(Json::as_str) == Some(&load.name)
-    });
-    match offers.and_then(|r| r.get("value")?.as_str()) {
-        Some(value) => lines.push(format!("**options:** {}", prose(value))),
+    match query::offered_by(analysis, &load.name) {
+        Some(value) => lines.push(format!("**options:** {}", prose(&value))),
         None if !load.options.is_empty() => lines.push(format!("**given:** {}", prose(&load.options.join(", ")))),
         None => {}
     }
     let Some(file) = load.file else {
         md.push_str(&lines.join("\n\n"));
-        md.push_str(&format!("\n\n{}\n", prose(load.path.as_deref().unwrap_or("not found"))));
+        let found = if load.path.is_some() { "found, not read" } else { "not found" };
+        md.push_str(&format!("\n\n{found} · {}\n", package_links(analysis, &load.name, load.path.as_deref())));
         return Some(md);
     };
     let mut defined: Vec<&str> = analysis
@@ -1203,6 +1417,7 @@ pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) 
         .filter(|d| d.span.file == file && !matches!(d.tag, "option" | "key"))
         .map(|d| analysis.interner.name(d.name))
         .filter(|n| !n.is_empty() && !analysis.settings.conventions.is_internal(n))
+        .filter(|n| n.chars().all(|c| c.is_ascii_alphabetic() || c == '*'))
         .collect();
     defined.sort();
     defined.dedup();
@@ -1230,8 +1445,15 @@ pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) 
     if !found.is_empty() {
         md.push_str(&format!("\n\n{}", found.join("\n")));
     }
-    md.push_str(&format!("\n\n{}\n", code(&format!("{}:1", analysis.short_name(file)))));
+    let short = code(&format!("{}:1", analysis.short_name(file)));
+    let at = load.path.as_deref().map_or_else(|| short.clone(), |p| format!("[{short}]({}#L1)", uri_text(p)));
+    md.push_str(&format!("\n\n{at} · {}\n", package_links(analysis, &load.name, load.path.as_deref())));
     Some(md)
+}
+
+fn package_links(analysis: &Analysis, name: &str, path: Option<&str>) -> String {
+    let manual = link(&format!("texdoc {name}"), &format!("https://texdoc.org/serve/{name}/0"));
+    format!("{manual} · {}", link("CTAN", &query::ctan(analysis, name, path)))
 }
 
 fn typed_target(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, word: &str) -> Option<Location> {

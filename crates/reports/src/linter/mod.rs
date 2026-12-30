@@ -1524,6 +1524,7 @@ fn style_question(rule: &str, names: &[String]) -> String {
     format!("{uses} Treat this as the project's style and turn off `{rule}`?")
 }
 
+/// A finding's rule in one line, for a hover.
 pub fn rule_markdown(rule: &Rule) -> String {
     let shape = match rule.severity {
         Severity::Error => "◆",
@@ -1531,28 +1532,7 @@ pub fn rule_markdown(rule: &Rule) -> String {
         Severity::Info => "●",
         Severity::Hint => "✓",
     };
-    let engines: Vec<&str> = rule.engines.iter().map(|e| e.as_str()).collect();
-    let mut badges = vec![
-        format!("`{}`", rule.number()),
-        format!("{shape} default: {}", rule.severity.as_str()),
-        rule.category.as_str().to_string(),
-        format!("since {}", rule.since),
-    ];
-    badges.extend((!engines.is_empty()).then(|| format!("only {}", engines.join(", "))));
-    badges.extend(rule.fixes.iter().map(|f| format!("{} fix", f.as_str())));
-    let mut out = format!(
-        "#### [{}]({})\n\n{}\n\n**{}**\n\n{}",
-        rule.code,
-        url(rule.code.as_str()),
-        badges.join(" · "),
-        rule.summary,
-        cite::linkify_citations(rule.explanation).trim()
-    );
-    if !rule.references.is_empty() {
-        let refs: Vec<String> = rule.references.iter().map(|r| format!("[{}]({})", r.cite(), r.url())).collect();
-        out.push_str(&format!("\n\nSee {}.", refs.join(", ")));
-    }
-    out
+    format!("{shape} `{}` {} ([{}]({}))", rule.number(), rule.summary, rule.code, url(rule.code.as_str()))
 }
 
 pub fn explanation(code: &str) -> Option<&'static Rule> {

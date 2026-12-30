@@ -229,7 +229,13 @@ pub(super) fn link(
         if shown {
             over = (b.file, b.end);
         }
-        shown && b.body.len() <= config.example_lines && b.body.iter().any(|l| l.contains('\\')) && complete(&b.body)
+        // one that holds the package's code documents it, and is no example
+        let code = b.body.iter().any(|l| l.contains("{macrocode}") || l.starts_with("<*"));
+        shown
+            && !code
+            && b.body.len() <= config.example_lines
+            && b.body.iter().any(|l| l.contains('\\'))
+            && complete(&b.body)
     });
     let bodies: Vec<String> = all.iter().map(|b| unindented(&b.body)).collect();
     let uses: Vec<_> = bodies.iter().map(|b| used(b)).collect();
@@ -249,9 +255,12 @@ pub(super) fn link(
                 let distance = own
                     .filter(|(path, _)| block.file == Path::new(path))
                     .map_or(usize::MAX, |(_, line)| line.abs_diff(block.begin));
-                let missing = wanted.saturating_sub(uses[at][&(*kind, name)]);
+                // without its arguments it is named there, not used (`\cmd{\cref}`)
+                if uses[at][&(*kind, name)] < wanted {
+                    continue;
+                }
                 // within a screen of the description is beside it
-                found.push(((missing, distance > 60, block.body.len(), distance), at));
+                found.push(((distance > 60, block.body.len(), distance), at));
             }
         }
         found.sort_unstable();

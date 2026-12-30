@@ -652,13 +652,13 @@ fn rule_cards(req: &Request, findings: &Findings) -> Option<String> {
     codes.dedup();
     let cards: Vec<String> =
         codes.iter().filter_map(|c| crate::linter::explanation(c)).map(crate::linter::rule_markdown).collect();
-    (!cards.is_empty()).then(|| cards.join("\n\n---\n\n"))
+    (!cards.is_empty()).then(|| cards.join("  \n"))
 }
 
 fn with_cards(mut response: Response, cards: Option<String>) -> Response {
     let (Some(cards), Ok(result)) = (cards, response.response_result.as_mut()) else { return response };
     match result.pointer_mut("/contents/value").and_then(|v| v.as_str().map(str::to_string).zip(Some(v))) {
-        Some((text, value)) => *value = Json::String(format!("{cards}\n\n---\n\n{text}")),
+        Some((text, value)) => *value = Json::String(format!("{}\n\n---\n\n{cards}", text.trim_end())),
         None => *result = serde_json::json!({ "contents": { "kind": "markdown", "value": cards } }),
     }
     response
@@ -720,7 +720,12 @@ fn known(method: &str, params: Json, text: &str, hovers: &Hovers) -> Result<Json
         }
         "textDocument/hover" => {
             let (uri, pos) = at(params_of(params)?);
-            hover_known(uri, pos, text, hovers).unwrap_or_default()
+            hover_known(uri.clone(), pos, text, hovers).unwrap_or_else(|| {
+                let doc = read(text);
+                let at = handlers::to_pos(&doc, pos);
+                let cold = crate::util::lock(&hovers.offers).hover(&uri, doc.line(at.line), at.col, text);
+                serde_json::to_value(cold.map(handlers::markdown_hover)).unwrap_or(Json::Null)
+            })
         }
         "completionItem/resolve" => params,
         "textDocument/codeAction" => Json::Array(Vec::new()),
@@ -1565,8 +1570,9 @@ impl Engine {
         let mut names = crate::queries::query::scope_names(analysis);
         names.retain(|n| n.chars().all(|c| c.is_alphabetic() || c == '@'));
         let rows = if told { names_offered(analysis, None, false) } else { Vec::new() };
-        let mut args: HashMap<String, Option<String>> = names_with_arguments(&rows).into_iter().collect();
-        let names = names.into_iter().map(|n| (args.remove(&n).flatten(), n)).map(|(args, n)| (n, args));
+        let mut told: HashMap<String, offers::Name> =
+            names_with_arguments(&rows).into_iter().map(|n| (n.0.clone(), n)).collect();
+        let names = names.into_iter().map(|n| told.remove(&n).unwrap_or((n, None, None)));
         let names = std::sync::Arc::new(names.collect::<Vec<_>>());
         let mut offers = crate::util::lock(&self.hovers.offers);
         match of.is_empty() {
@@ -2932,7 +2938,10 @@ fn unread_names(
 fn names_with_arguments(rows: &[crate::queries::query::Record]) -> Vec<offers::Name> {
     let free = rows.iter().filter(|r| r.get("load") != Some(&Json::Bool(true)) && !r.contains_key("class"));
     let field = |r: &crate::queries::query::Record, k: &str| r.get(k).and_then(Json::as_str).map(str::to_string);
-    free.filter_map(|r| Some((field(r, "name")?.trim_start_matches('\\').to_string(), field(r, "args")))).collect()
+    free.filter_map(|r| {
+        Some((field(r, "name")?.trim_start_matches('\\').to_string(), field(r, "args"), field(r, "package")))
+    })
+    .collect()
 }
 
 fn path_of(docs: &HashMap<Uri, Doc>, uri: &Uri) -> String {
@@ -2992,13 +3001,13 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                     };
                     let link = with_link(dialogs::hover_link(analysis, text, &path, uri.as_str(), pos), formula);
                     let markdown = markdown.map(|m| handlers::placed(analysis, m, &name, &path, at));
-                    return with_link(markdown, link).map(handlers::markdown_hover);
+                    return with_link(link, markdown).map(handlers::markdown_hover);
                 }
                 let link = with_link(dialogs::hover_link(analysis, text, &path, uri.as_str(), pos), formula);
                 match (handlers::hover(analysis, text, &path, pos), link) {
                     (Some(mut h), Some(link)) => {
                         if let lsp_types::HoverContents::Markup(m) = &mut h.contents {
-                            m.value = format!("{link}\n\n---\n\n{}", m.value);
+                            m.value = format!("{}\n\n---\n\n{link}", m.value.trim_end());
                         }
                         Some(h)
                     }
@@ -3123,7 +3132,7 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
             if let Some(Some(markdown)) = markdown {
                 item.documentation = Some(lsp_types::Documentation::MarkupContent(lsp_types::MarkupContent {
                     kind: lsp_types::MarkupKind::Markdown,
-                    value: markdown,
+                    value: handlers::read_as(markdown),
                 }));
             }
             let _ = reply.send(*item);

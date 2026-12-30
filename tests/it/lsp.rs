@@ -2011,7 +2011,7 @@ fn hover_and_signature_help_show_argument_types() {
         json!({ "textDocument": { "uri": uri }, "position": { "line": 4, "character": 2 } }),
     );
     let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
-    assert!(hover.contains("- `⟨arg1⟩` glue"), "{hover}");
+    assert!(hover.contains("{⟨glue⟩}"), "{hover}");
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2030,8 +2030,9 @@ fn hover_shows_what_the_call_typesets() {
     let hi = hover(&mut server, 12);
     assert!(hi.contains("**Typesets `Hello you` here**") && !hi.contains("Hello me"), "{hi}");
     assert!(hi.find("`\\hi") < hi.find("Typesets"), "the signature leads: {hi}");
+    // only the argument again says nothing
     let c = hover(&mut server, 4);
-    assert!(c.contains("Typesets `") && c.contains(" here**"), "{c}");
+    assert!(!c.contains("Typesets `c`"), "{c}");
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2112,7 +2113,7 @@ fn hover_shows_the_active_definition_and_folds_the_others() {
     let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
     let (main, more) = hover.split_once("#### More definitions").unwrap_or((&hover, ""));
     assert!(main.contains(": preamble"), "{hover}");
-    assert!(main.contains("- `⟨arg1⟩` options") && main.contains("- `⟨arg2⟩` class (.cls)"), "{hover}");
+    assert!(main.contains("- `⟨options⟩` options") && main.contains("{⟨class (.cls)⟩}"), "{hover}");
     assert!(more.contains(": document") && !more.contains(": preamble"), "{hover}");
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
@@ -2336,7 +2337,7 @@ fn keys_are_labels_or_citations() {
         json!({ "textDocument": { "uri": uri }, "position": { "line": 2, "character": col("\\ref") - 2 } }),
     );
     let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
-    assert!(hover.contains("- `⟨arg1⟩` label") && hover.contains("#### About *label*"), "{hover}");
+    assert!(hover.contains("{⟨label⟩}") && hover.contains("#### About *label*") && !hover.contains("⟨arg"), "{hover}");
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -2478,7 +2479,7 @@ fn bibliography_arguments_are_typed_as_files() {
         );
         let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
         let kind = if line == 3 { "bibliography style (.bst)" } else { "bibliography database (.bib)" };
-        assert!(hover.contains(&format!("- `⟨arg1⟩` {kind}")) && !hover.contains("#### About *key*"), "{hover}");
+        assert!(hover.contains(&format!("{{⟨{kind}⟩}}")) && !hover.contains("#### About *key*"), "{hover}");
     }
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
@@ -2957,8 +2958,7 @@ fn hover_shows_the_mined_manual() {
     until(
         "\\@latex@error",
         &[
-            "for use in the LaTeX core. *(from the [source2e manual](https://texdoc.org/serve/source2e/0), § General commands)* `",
-            "lterror.dtx:",
+            "for use in the LaTeX core. *(from the [source2e manual](https://texdoc.org/serve/source2e/0), § General commands)*",
             "[texdoc source2e](https://texdoc.org/serve/source2e/0)",
         ],
     );
@@ -2966,7 +2966,7 @@ fn hover_shows_the_mined_manual() {
     let package = ["you can add new commands", "*(from the [xspace manual](https://texdoc.org/", "[texdoc xspace]"];
     until("\\xspaceaddexceptions", &package);
     until("\\ifthenelse", &["Tests a condition and chooses code.\n", "[texdoc ifthen]"]);
-    until("{alltt}", &["*(from the [alltt manual]", "§ Introduction)*", "alltt.dtx:"]);
+    until("{alltt}", &["*(from the [alltt manual]", "§ Introduction)*", "[`alltt.sty:"]);
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -3000,10 +3000,7 @@ fn hover_documentation_falls_back_along_one_chain() {
         panic!("{name}: {wanted:?} not in\n{last}");
     };
     until("\\samedash", &["Prints a fancy dash. (as `\\fancydash`) *(from the source comment)*"]);
-    until(
-        "\\plain",
-        &["No documentation found (tried ", "the comment above its definition). Defined at `main.tex:7`."],
-    );
+    until("\\plain", &["Defined in the document · [`main.tex:7`](file://"]);
     let pgf = std::process::Command::new("kpsewhich").args(["-var-value", "TEXMFDIST"]).output();
     let pgf = pgf.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     if documented_sources_installed() {
@@ -3442,8 +3439,8 @@ fn a_loading_commands_last_optional_argument_is_a_release_date() {
             json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": 4 } }),
         );
         let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
-        assert!(hover.contains("- `⟨arg3⟩` date, at least"), "line {line}: {hover}");
-        assert!(hover.contains("- `⟨arg1⟩` options"), "{hover}");
+        assert!(hover.contains("`⟨date, at least⟩` date, at least"), "line {line}: {hover}");
+        assert!(hover.contains("`⟨options⟩` options"), "{hover}");
     }
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
@@ -3832,7 +3829,10 @@ fn no_question_waits_for_a_cold_start() {
             let why = answer["error"]["message"].as_str().unwrap_or_default();
             assert!(why.contains("still being analyzed"), "{method}: {answer}");
         } else {
-            assert_eq!(answer["result"], *known, "{method}: {answer}");
+            // a hover says what the text says of the command
+            let cold =
+                answer["result"]["contents"]["value"].as_str().is_some_and(|h| h.contains("hover again for more"));
+            assert!(answer["result"] == *known || *method == "textDocument/hover" && cold, "{method}: {answer}");
         }
     }
     drop(server);
@@ -5380,11 +5380,11 @@ fn a_finding_s_hover_keeps_the_word_s_hover() {
     let on_cs = hover_md(&at(&mut server, &uri, "textDocument/hover", 2, col(text, 2, "\\label", 2)));
     let macro_at = on_cs.find("\\label").filter(|_| on_cs.contains("---"));
     assert!(card(&on_cs).is_some() && macro_at.is_some(), "{on_cs}");
-    assert!(card(&on_cs) < on_cs.rfind("---"), "the finding comes first: {on_cs}");
+    assert!(card(&on_cs) > on_cs.rfind("---"), "the finding comes last: {on_cs}");
     assert!(on_cs.contains("`\\label{⟨"), "the signature: {on_cs}");
     let on_key = hover_md(&at(&mut server, &uri, "textDocument/hover", 2, col(text, 2, "sec:x", 2)));
     let key_at = on_key.find("Label `sec:x`");
-    assert!(card(&on_key).is_some() && key_at.is_some() && card(&on_key) < key_at, "{on_key}");
+    assert!(card(&on_key).is_some() && key_at.is_some() && card(&on_key) > key_at, "{on_key}");
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }
@@ -9940,7 +9940,7 @@ fn hover_shows_the_comment_of_the_documents_own_macro() {
     let entry = card(2, 4);
     assert!(entry.contains("raw index file"), "{entry}");
     let bare = card(4, 3);
-    assert!(bare.contains("No documentation found (tried"), "{bare}");
+    assert!(bare.contains("Defined in the document") && !bare.contains("No documentation"), "{bare}");
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -10213,6 +10213,40 @@ fn a_hover_shows_the_letter_an_accent_builds() {
     );
     let shown = server.response(id)["result"].to_string();
     assert!(shown.contains("1 Einführung"), "{shown}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The command comes first: its sentence, its signature, where it is from; no local path in the text, no wrapper as
+/// an expansion, no slot characters, and a finding stands last in one line.
+#[test]
+fn a_hover_is_short_and_in_order() {
+    let lines = [
+        "\\documentclass{article}",
+        "\\usepackage[T1]{fontenc}",
+        "\\usepackage{csquotes,booktabs}",
+        "\\begin{document}",
+        "\\enquote{a} \\textbf{b} \\hskip1pt",
+        "\\begin{tabular}{l}\\toprule a\\end{tabular}",
+        "\\end{document}",
+    ];
+    let (mut server, uri, _, dir) = open_loaded("hover-order", &(lines.join("\n") + "\n"));
+    let mut hover = |name: &str| {
+        let line = lines.iter().position(|l| l.contains(name)).unwrap();
+        let character = (lines[line].find(name).unwrap() + 2) as u32;
+        hover_md(&at(&mut server, &uri, "textDocument/hover", line as u32, character))
+    };
+    for name in ["\\enquote", "\\textbf", "\\toprule"] {
+        let md = hover(name);
+        let at = |part: &str| md.find(part).unwrap_or_else(|| panic!("{name}: no {part} in\n{md}"));
+        assert!(at(&format!("`{name}")) < at("\nFrom "), "{md}");
+        // links may name a file, the text does not
+        let text: String = md.split("](").map(|p| p.split_once(')').map_or(p, |(_, rest)| rest)).collect();
+        assert!(!text.contains("/texmf") && !md.contains("No documentation"), "{md}");
+        assert!(!md.contains("Expands to `\\protect"), "{md}");
+        assert!(!md.contains(char::from(16)) && !md.contains("Typesets `a`"), "{md}");
+    }
+    assert!(hover("\\enquote").contains("From package `csquotes`"));
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
