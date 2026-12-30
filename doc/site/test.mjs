@@ -176,10 +176,14 @@ async function packages(part = 1, of = 1) {
   const home = await text('index.html');
   const tabs = [...home.matchAll(/<button role="tab"[^>]*id="ex-tab-\d+">([^<]+)<\/button>/g)].map((m) => m[1]).filter((n) => n.endsWith('.tex'));
   const built = [...home.matchAll(/id="ex-\d+"[^]*?<script type="application\/json" class="ex-data">(.*?)<\/script>/gs)].map((m) => JSON.parse(m[1]).lints.map((d) => `${d.code}@${d.start[0] + 1}`).sort().join());
-  const kernel = manifest.kernels[0];
+  const plain = manifest.kernels.find((k) => k.id === 'plain');
+  await second.bundle(base, plain, await packedBytes(plain));
+  await second.bundles(base, plain.caches ? [plain.caches] : [], local && plain.caches ? [await bytes(plain.caches.bundle)] : undefined);
   fetchedHere.clear();
   for (const [i, name] of tabs.entries()) {
     t = performance.now();
+    // as site.ts picks it
+    const kernel = /^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*tex\b/m.test(texts[name]) ? plain : manifest.kernels[0];
     const entries = await fetchFor(second, kernel, [name, ...(manifest.projects?.[name] ?? [])]);
     const run = await second.run([...kernel.args, 'lint', '--format', 'lsp', '-f', name]);
     const found = JSON.parse(run.lines.filter((l) => l[0] === 'out').map((l) => l[1]).join('\n') || '[]')
