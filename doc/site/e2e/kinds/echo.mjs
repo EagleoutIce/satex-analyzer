@@ -103,6 +103,9 @@ const DEMO = "\\documentclass{article}\n\\usepackage[paperwidth=9cm,paperheight=
 const TS1 = HEAD + '\nsuch a thing this is\n\\end{document}\n';
 const KEEP = ['Hello, world!', 'What do you thing', 'about', 'such a thing this is'];
 
+// px a row may reach over the picture unseen: layout rounds its two edges apart (a real cut here is 2 px and more)
+const UNSEEN = 1;
+
 async function paraPicture(name, ms) {
   const p = await open(DEMO, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
@@ -119,13 +122,15 @@ async function paraPicture(name, ms) {
   const sample = () => p.eval(`(() => { const ws = satexPdfWords(), img = document.querySelector('#play-pdf .pdf-page img'), r = img.getBoundingClientRect(), k = r.width / (img.naturalWidth * 72 / ws.dpi);
     const d = ws.find((x) => x[5] === 'data'), f = ws.find((x) => x[5] === 'fast.' || x[5] === 'step.');
     const built = img.__build?.text === satexHealth().text;
-    const rows = [...document.querySelectorAll('#play-pdf .pdf-echo:not(.pdf-push)')].filter((e) => (e.__texts ?? []).some((q) => /\\S/.test(q.t))).map((e) => e.getBoundingClientRect()).filter((b) => f && b.top > r.top + f[4] * k + 1);
-    return { blen: img.__build?.text?.length, built, push: !!document.querySelector('#play-pdf .pdf-push'), dataTop: d ? r.top + (d[2] - 3) * k : null, rows: rows.map((b) => [Math.round(b.top), Math.round(b.bottom)]) }; })()`);
+    // how far down a row's paper hides the page (a share of its height): its last pixel row mostly opaque
+    const paper = (cv) => { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; for (let y = cv.height - 1; y >= 0; y--) { let n = 0; for (let x = 0; x < cv.width; x++) n += d[(y * cv.width + x) * 4 + 3] === 255; if (n > cv.width / 2) return (y + 1) / cv.height; } return 0; };
+    const rows = [...document.querySelectorAll('#play-pdf .pdf-echo:not(.pdf-push)')].filter((e) => (e.__texts ?? []).some((q) => /\\S/.test(q.t))).filter((e) => f && e.getBoundingClientRect().top > r.top + f[4] * k + 1);
+    return { blen: img.__build?.text?.length, built, push: !!document.querySelector('#play-pdf .pdf-push'), dataTop: d ? r.top + (d[2] - 3) * k : null, rows: rows.map((e) => { const b = e.getBoundingClientRect(); return [Math.round(b.top), Math.round(b.top + paper(e) * b.height)]; }) }; })()`);
   const bad = [], builds = new Set();
   const check = async (label) => {
     const s = await sample();
     builds.add(s.blen);
-    if (!s.built && s.dataTop != null && s.rows.some(([t, b]) => b > s.dataTop) && !s.push) {
+    if (!s.built && s.dataTop != null && s.rows.some(([t, b]) => b > s.dataTop + UNSEEN) && !s.push) {
       bad.push([label, s, await p.eval('[ document.querySelectorAll(".pdf-push").length, [...document.querySelectorAll("#play-pdf .pdf-echo")].map((e) => e.className + " " + e.tagName)]'), await p.eval(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'), b = i.__build?.text ?? '', t = satexHealth().text, a = b.indexOf('per step') >= 0 ? b.slice(b.indexOf('fast.'), b.indexOf('\\begin{tikz')) : b.slice(b.indexOf('fast.'), b.indexOf('\\begin{tikz')); return a; })()`)]);
       if (bad.length === 1) { const a = await wordBox(p, 'With'); if (a) await p.shot(name + '-bad.png', { x: a[0] - 20, y: a[1] - 30, width: 360, height: 220 }, 2); }
     }

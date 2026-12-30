@@ -402,6 +402,9 @@ test("Typing in the PDF", async () => {
   assert.deepEqual(E.paragraph(doc, doc.indexOf('three')), [5, 19]);
   assert.deepEqual(E.paragraph(doc, 1), [0, 3]);
   const fig = 'Text above.\n\\begin{figure}\n\\caption{From here}\n\\end{figure}\nAfter.';
+  // the blank line that ends a paragraph belongs to it: a typed line break moves the first change of a build there
+  assert.deepEqual(E.paragraph(doc, 4), [0, 3]);
+  assert.deepEqual(E.paragraph(doc, 20), [5, 19]);
   const [c0, c1] = E.paragraph(fig, fig.indexOf('here'));
   assert.equal(fig.slice(c0, c1), '\\caption{From here}');
   assert.equal(fig.slice(...E.paragraph(fig, 3)), 'Text above.');

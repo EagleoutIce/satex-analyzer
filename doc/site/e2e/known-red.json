@@ -47,13 +47,6 @@
     "match": "^caret jumped",
     "why": "the echo draws $\\sum_i x_42$ right (∑ in the math fallback, x italic, 42 lowered: the check this scenario guards), but once the build lands the caret after the closing $ goes to the formula's start (76 px back): the formula's source tokens pair with its first page word, so the caret's word is ∑, not x42 (pdfTypeDraw, B === g.text)"
   },
-  "page-foot": {
-    "kind": "ux",
-    "owner": "main (night sweep 2026-11-23: red on 40766a3d's site too)",
-    "since": "2026-11-23",
-    "match": "^caret\\ jumped",
-    "why": "pre-existing: caret jumped 1x without a key (max 343px, {'from':[904.1,762.8,1.5,9.7],'to':[1247.6,749.7,1.5,9.7],'t':12403,'keys':175,'echoes':[['canvas',' quokka zebu wom b"
-  },
   "fz-hyphen": {
     "kind": "ux",
     "owner": "main (night sweep 2026-11-23: red on 40766a3d's site too)",

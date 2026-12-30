@@ -1,7 +1,7 @@
 import { pickExample } from './page.mjs';
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, HOLD_ANALYZER } from './lib.mjs';
+import { sleep, HOLD_ANALYZER, HOLD_RUN } from './lib.mjs';
 
 export const ctx = { out: 'target/e2e/out' };
 const EXAMPLES = new URL('../examples/', import.meta.url);
@@ -285,7 +285,8 @@ async function typeScenario(p, sc) {
   if (sc.maxLag != null && a.maxLag > sc.maxLag) res.fails.push(`echo lag ${a.maxLag} chars (allowed ${sc.maxLag})`);
   if (a.fonts.length && !sc.math) {
     const landed = await p.eval(`(() => { const ws = satexPdfWords(); return ws.map((w) => { const img = document.querySelector('#play-pdf .pdf-page[data-page="' + w[0] + '"] img'); return img ? [w[5], (w[3] - w[1]) * img.getBoundingClientRect().width / (img.naturalWidth * 72 / ws.dpi)] : null; }).filter(Boolean); })()`).catch(() => []);
-    const own = (f) => { for (const e of frames.flatMap((x) => x.echoes).reverse()) for (const [t, font, n] of e.wide ?? []) { const b = font === f && /^\p{L}{3,}$/u.test(t) && landed.find((x) => x[0].replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '') === t && x[0].length - t.length < 2); if (b) return n / b[1]; } return null; };
+    // (never against a word the breaker cut, `cas-`: its hyphen is no letter of the echo's piece)
+    const own = (f) => { for (const e of frames.flatMap((x) => x.echoes).reverse()) for (const [t, font, n] of e.wide ?? []) { const b = font === f && /^\p{L}{3,}$/u.test(t) && landed.find((x) => x[0].replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '') === t && x[0].length - t.length < 2 && !/[-\u2010]$/.test(x[0])); if (b) return n / b[1]; } return null; };
     const pageW = w[2] - w[0], ratios = new Map(a.fonts.map((f) => [f, own(f) ?? (a.fits.get(f) ?? 0) / pageW])), ratio = (f) => ratios.get(f);
     res.info.fontRatio = a.fonts.map((f) => [f.slice(0, 40), +ratio(f).toFixed(3)]);
     // (a page's own face that drew no word, only a formula's letters or digits, says nothing of the word's width; nor
@@ -363,9 +364,16 @@ async function tints(p) {
     }
     return out; })()`);
 }
+/** The most builds bareScenario's one compile opens: the one the page makes as it loads, and the click's. */
+const BARE_BUILDS = 2;
 async function bareScenario(p, sc) {
   const res = { name: sc.name, kind: 'bare', fails: [], perf: [], info: {} };
-  await p.eval(`(() => { const T = self.satexTex, open = T.open; T.open = async (...a) => { const v = await open(...a); if (!v) return v; const draw = v.draw; v.draw = (n) => ${J(sc.fail)}.includes(n) ? Promise.reject(new Error('e2e: draw fails')) : draw(n); return v; }; })()`);
+  // hooked before the page's scripts: a PDF the page builds as it loads is opened before a later hook (every draw passed)
+  await p.s('Page.addScriptToEvaluateOnNewDocument', { source: `{ let T; const tries = self.__tries = []; Object.defineProperty(self, 'satexTex', { configurable: true, get: () => T, set: (t) => { T = t; const open = t.open;
+    t.open = async (...a) => { const v = await open(...a); if (!v) return v; const draw = v.draw, own = {}; tries.push(own);
+      v.draw = (n) => ${J(sc.fail)}.includes(n) ? (own[n] = (own[n] ?? 0) + 1, Promise.reject(new Error('e2e: draw fails'))) : draw(n); return v; }; } }); }` });
+  await p.s('Page.reload');
+  if (!await p.until(`self.__tries && document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000)) { res.fails.push('the playground did not start again'); return res; }
   await p.eval(`document.querySelector('[data-example=${J(sc.example ?? 'thesis.tex')}]').click()`);
   await p.until(`satexHealth().file === ${J(sc.example ?? 'thesis.tex')} && satexHealth().text?.length > 10`, 20000);
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
@@ -377,15 +385,18 @@ async function bareScenario(p, sc) {
   const st = await p.eval(`(() => { const q = (n) => document.querySelector('#play-pdf .pdf-page[data-page="' + n + '"]'), vis = (pg) => [...pg.querySelectorAll('.pdf-orig')].filter((e) => e.checkVisibility({ visibilityProperty: true })).length;
     return { failed: ${J(sc.fail)}.map((n) => ({ n, drawn: !!q(n).querySelector('img.pdf-drawn'), tints: q(n).querySelectorAll('.pdf-orig').length, shown: vis(q(n)) })), ok: { drawn: !!q(${sc.ok}).querySelector('img.pdf-drawn'), shown: vis(q(${sc.ok})) } }; })()`);
   res.info.state = st;
-  const warns = p.consoleLog.filter((l) => /e2e: draw fails/.test(l)).length;
-  res.info.retries = warns;
+  // per build: each may try a page 3 times, and one build may follow the one the page made as it loaded
+  const tries = await p.eval(`self.__tries`);
+  res.info.tries = tries;
   for (const f of st.failed) {
     if (f.drawn) res.fails.push(`page ${f.n}: marked drawn though its draw failed`);
     if (f.shown) res.fails.push(`page ${f.n}: ${f.shown} tints shown over the page with no image`);
     if (!f.tints) res.info.note = `page ${f.n} has no tints to hide (the check is weaker)`;
   }
   if (!st.ok.drawn || !st.ok.shown) res.fails.push(`page ${sc.ok}: drawn ${st.ok.drawn}, ${st.ok.shown} tints shown (want both)`);
-  if (warns > 3 * sc.fail.length) res.fails.push(`a failing page was drawn ${warns}x (want at most 3 tries a page)`);
+  if (!tries.some((t) => Object.keys(t).length)) res.fails.push('no draw failed: the check saw nothing');
+  for (const t of tries) for (const [n, k] of Object.entries(t)) if (k > 3) res.fails.push(`failing page ${n} was drawn ${k}x of one build (want at most 3)`);
+  if (tries.length > BARE_BUILDS) res.fails.push(`${tries.length} builds opened (want at most ${BARE_BUILDS}: the page drawn again and again)`);
   res.shot = await p.shot(`${sc.name}.png`);
   const seen = await p.eval(`new Promise((ok) => { const E = self.__e2e, n0 = E.bareFrames, st = document.createElement('style'); st.textContent = '.pdf .pdf-page > :not(img) { visibility: visible !important; }'; document.head.append(st);
     setTimeout(() => { const n = E.bareFrames - n0; st.remove(); requestAnimationFrame(() => requestAnimationFrame(() => { E.bareFrames = n0; E.bare.length = 0; ok(n); })); }, 300); })`);
@@ -468,6 +479,7 @@ async function completeScenario(p, sc) {
   const raw = (key, code, mod = 0) => ['rawKeyDown', 'keyUp'].reduce((q, type) => q.then(() => p.s('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, modifiers: mod })), Promise.resolve());
   await p.eval(`document.querySelector('.cm-content').focus()`);
   await raw('End', 35, 2); await raw('ArrowUp', 38); await raw('Home', 36);
+  await p.eval(HOLD_RUN);
   await p.key('Enter');
   await raw('ArrowUp', 38);
   if (!await p.until(`satexHealth().running > 0`, 8000)) { res.fails.push('setup: the edit started no run'); return res; }
@@ -480,8 +492,9 @@ async function completeScenario(p, sc) {
   res.info.ms = Date.now() - t0;
   const text = got || await p.eval(`satexHealth().text`), at = [...before].findIndex((c, i) => c !== text[i]);
   res.info.made = J(text.slice(Math.max(0, at - 10), at + 40));
+  await p.eval('self.__releaseRun()');
   if (!got) res.fails.push(`text ${res.info.made}, want ${sc.want}`);
-  if (!res.info.running && !sc.idle) res.fails.push(`the run ended before the check (${res.info.ms} ms): no run was going on`);
+  if (!res.info.running && !sc.idle) res.fails.push(`the page counts no run while its answer is held (${res.info.ms} ms)`);
   if (sc.clean) {
     await sleep(600);
     const left = await p.eval(`[...document.querySelectorAll('.cm-content .cm-linked, .cm-content .cm-snippetField')].map((e) => e.className + ' ' + JSON.stringify(e.textContent.slice(0, 30)))`);

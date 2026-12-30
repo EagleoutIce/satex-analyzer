@@ -1577,8 +1577,9 @@ declare global {
   function paragraph(text: string, at: number): [number, number] {
     let p0 = 0;
     for (let nl = text.lastIndexOf('\n', at - 1); nl > 0;) { const up = text.lastIndexOf('\n', nl - 1); if (up >= 0 && !/[^ \t]/.test(text.slice(up + 1, nl))) { p0 = nl + 1; break; } nl = up; }
-    const after = /\n[ \t]*\n/.exec(text.slice(at));
-    let p1 = after ? at + after.index : text.length;
+    // on the blank line that ends a paragraph (a typed line break moves the first change there): that paragraph, not the next too
+    const end = text[at - 1] === '\n' && /^[ \t]*\n/.test(text.slice(at)) ? at - 1 : at, after = /\n[ \t]*\n/.exec(text.slice(end));
+    let p1 = after ? end + after.index : text.length;
     const edge = /\\(begin|end)\s*\{|\\(part|chapter|(sub)*section|paragraph)\*?\s*[[{]/, l0 = text.lastIndexOf('\n', at - 1) + 1, e0 = text.indexOf('\n', at);
     for (let e = l0 - 1; e > p0;) { const s = text.lastIndexOf('\n', e - 1) + 1; if (edge.test(text.slice(s, e))) { p0 = e + 1; break; } e = s - 1; }
     for (let s = e0 < 0 ? p1 : e0 + 1; s < p1;) { const e = text.indexOf('\n', s), end = e < 0 || e > p1 ? p1 : e; if (edge.test(text.slice(s, end))) { p1 = Math.max(s - 1, at); break; } s = end + 1; }

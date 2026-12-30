@@ -7505,7 +7505,7 @@
     const k = Math.max(0, views.findIndex(([v]) => v === view)), shown = views[k][2], before = k ? views[k - 1][2] : null;
     const a = Math.min(alt, (shown?.length ?? 1) - 1), text = shown?.[a], prev = before?.[Math.min(a, before.length - 1)];
     const lines = text == null ? 0 : text.split('\n').filter(Boolean).length, short = name.split('/').pop();
-    const body = text == null ? '<p class="muted">Not known: the build wrote text SaTeX could not follow here.</p>'
+    const body = text == null ? '<p class="muted">Unknown: the build wrote text SaTeX could not follow here.</p>'
       : `<pre>${(prev == null ? text.split('\n').map((l) => [' ', l]) : lineDiff(prev, text)).filter(([, l], i, all) => l || i < all.length - 1)
         .map(([d, l]) => `<span class="wf-l${d === '+' ? ' wf-add' : d === '-' ? ' wf-del' : ''}">${commandRefs(marked(l)) || ' '}</span>`).join('')}</pre>`;
     const changed = prev != null && text != null && prev !== text;
@@ -14145,6 +14145,31 @@
     const around = pdfBy(bs, 'page', (x) => x.page).get(ws[0][0])?.filter((y) => y.kind === '(' && y.y >= t && y.y <= d + 0.5 && y.x - 1 <= l && r <= y.x + y.w + 1).sort((p, q) => p.w - q.w) ?? [];
     return around.find((y) => l - y.x > 1 || y.x + y.w - r > 1) ?? around.at(-1) ?? pdfLineBox(bs, ws.slice(1));
   }
+  /** How far below the baseline text `t` in font `f` reaches (bp). */
+  function pdfDepth(f, t) {
+    const ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d');
+    // (measured large: a small font's ink is told in whole pixels; a round letter's overshoot is no depth)
+    ctx.font = `${100 * f.size}px ${f.family}`;
+    const d = ctx.measureText(t).actualBoundingBoxDescent / 100;
+    return d > f.size / 20 ? d : 0;
+  }
+  /** Where the paper that erases a row (`l..r`, baseline `base`, band down to `d`, bp) ends: the pdf word boxes reach
+   * further down than the row's ink, and what stands close under it (a picture at \\lineskip, 1 pt) lost its top. So,
+   * where the band holds ink again below the first blank pixel row under the baseline, that row; else `d`. */
+  function pdfFillEnd(img, l, r, base, d, paper) {
+    const k = img.naturalWidth / pageSize(img)[0], x = Math.max(0, Math.floor(l * k)), y = Math.ceil((base + 0.25) * k);
+    const w = Math.min(img.naturalWidth - x, Math.ceil((r - l) * k)), h = Math.min(img.naturalHeight, Math.ceil(d * k)) - y;
+    if (!paper || w <= 0 || h <= 0) return d;
+    const px = pdfPixelsAt(img, x, y, w, h).data;
+    let gap = null;
+    for (let j = 0; j < h; j++) {
+      let ink = false;
+      for (let p = j * w * 4, end = p + w * 4; p < end && !ink; p += 4) ink = Math.abs(px[p] - paper[0]) + Math.abs(px[p + 1] - paper[1]) + Math.abs(px[p + 2] - paper[2]) > 48;
+      if (!ink) gap ??= j;
+      else if (gap != null) return (y + gap) / k;
+    }
+    return d;
+  }
   /** How much deeper the box around row `ws` of build `b` gets when the row's text, in font `f`, is `now`: a vbox that
    * ends right below its last line is as deep as that line (tex.web § 668); 0 where the row ends no box. */
   function pdfSag(b, ws, f, now) {
@@ -14152,10 +14177,7 @@
     const [pg, l, t, , d] = ws[0], on = pdfBoxesOn(pg, b), row = (q) => q.x - 1 <= l && ws.at(-1)[3] <= q.x + q.w + 1;
     const last = on.find((q) => q.kind === '(' && q.y >= t && q.y <= d + 0.5 && row(q) && on.some((v) => v.kind === '[' && row(v) && Math.abs(v.y + v.d - q.y - q.d) < 0.05));
     if (!last) return 0;
-    const ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d');
-    // (measured large: a small font's ink is told in whole pixels; a round letter's overshoot is no depth)
-    ctx.font = `${100 * f.size}px ${f.family}`;
-    const deep = (t) => { const d = ctx.measureText(t).actualBoundingBoxDescent / 100; return d > f.size / 20 ? d : 0; };
+    const deep = (t) => pdfDepth(f, t);
     // (a line deeper than its letters holds a strut, which stays)
     const strut = last.d > deep(ws.map((v) => v[5]).join(' ')) + f.size / 20 ? last.d : 0, sag = Math.max(strut, deep(now)) - last.d;
     return Math.abs(sag) > f.size / 20 ? sag : 0;
@@ -15054,19 +15076,23 @@
     if (!all.length) return;
     // the row's band painted over; a formula taller than it reaches past, over the page
     const band = [Math.min(...all.map((v) => v[2])) - 1, Math.max(...all.map((v) => v[4])) + 1.5], math = out.filter((q) => q.math);
-    const top = Math.min(band[0], ...math.map((q) => f.base - q.math.h * q.M.em - 1)), bot = Math.max(band[1], ...math.map((q) => f.base + q.math.d * q.M.em + 1));
+    const top = Math.min(band[0], ...math.map((q) => f.base - q.math.h * q.M.em - 1));
     // (as far as something is drawn: a space after a full row's last word, the caret's empty piece after it, stand
     // past the edge and TeX drops them)
     const laidEnd = Math.max(x0, ...out.filter((q) => q.n > 0 || q.math).map((q) => q.x + q.n)) + 1;
     const oldEnd = Math.max(x0, ...row.map((t) => t.w[3])) + 1;
     // (an overfull line's ink past the text's edge is only erased, no part of the row laid out)
     const x1 = Math.max(laidEnd, Math.min(oldEnd, edge + 1));
-    const cv = document.createElement('canvas'), W = Math.ceil((x1 - x0) * k), H = Math.ceil((bot - top) * k), cg = cv.getContext('2d');
-    Object.assign(cv, { width: W, height: H, className: 'pdf-echo' });
     // the page's own paper and ink about the row (a coloured page, a \\colorbox, coloured text)
     const hue = given ?? pdfColours(img, x0 - 12, band[0], x1 + 12, band[1]);
+    const fill = pdfFillEnd(img, x0, x1, f.base, band[1], hue?.paper);
+    // (below a fill cut short the canvas is clear, as far as the new glyphs' descenders reach)
+    const deep = fill < band[1] ? Math.min(band[1], f.base + Math.max(0, ...out.map((q) => pdfDepth(f, q.t ?? q.w?.[5] ?? ''))) + 0.3) : fill;
+    const bot = Math.max(fill, deep, ...math.map((q) => f.base + q.math.d * q.M.em + 1));
+    const cv = document.createElement('canvas'), W = Math.ceil((x1 - x0) * k), H = Math.ceil((bot - top) * k), cg = cv.getContext('2d');
+    Object.assign(cv, { width: W, height: H, className: 'pdf-echo' });
     cg.fillStyle = pdfRgb(hue?.paper);
-    cg.fillRect(0, (band[0] - top) * k, W, (band[1] - band[0]) * k);
+    cg.fillRect(0, (band[0] - top) * k, W, (fill - band[0]) * k);
     cg.fillStyle = pdfRgb(hue?.ink, '#000');
     cg.font = `${f.size * k}px ${f.family}`;
     const moved = [];
@@ -15097,7 +15123,7 @@
     pdfLaid.set(cv, { text: pdfSeen().text, t: band[0], d: band[1], x0, x1, moved, typed: typed.filter((q) => q.at != null), base: (w ?? n ?? all[0])[4], drawn: typed.map((q) => [q.x, q.x + q.n, q.t ?? '']) });
     pdfUnder(img.parentElement, cv);
     if (oldEnd > x1) {
-      const place = pdfPlace(x1 / pw, band[0] / ph, (oldEnd - x1) / pw, (band[1] - band[0]) / ph);
+      const place = pdfPlace(x1 / pw, band[0] / ph, (oldEnd - x1) / pw, (fill - band[0]) / ph);
       const paper = pdfRgb(hue?.paper);
       pdfUnder(img.parentElement, `<span class="pdf-echo pdf-erased" style="${place};background:${paper}"></span>`);
     }
