@@ -5720,7 +5720,10 @@ pub fn probe_used(analysis: &Analysis, near: Option<(FileId, u32)>, left: &mut u
     used.sort_by_key(|u| u.0);
     let mut seen = crate::fixed::HashSet::<Sym>::default();
     let environments = likely_environments(analysis).into_iter().map(|sym| (sym, true));
-    for (sym, environment) in environments.chain(used.into_iter().map(|(_, sym)| (sym, false))) {
+    // what most documents type next, so its braces are known by then
+    let common = analysis.settings.conventions.completion.common.iter().filter_map(|n| analysis.interner.lookup(n));
+    let commands = used.into_iter().map(|(_, sym)| sym).chain(common).map(|sym| (sym, false));
+    for (sym, environment) in environments.chain(commands) {
         if *left == 0 {
             break;
         }
@@ -5766,11 +5769,20 @@ pub fn letters_of(read: &[crate::engine::tex::ArgType]) -> Option<String> {
 
 /// `None` while not known, never "reads nothing".
 pub fn call_items(analysis: &Analysis, sym: Sym, probe: bool) -> Option<Vec<crate::engine::tex::ArgType>> {
-    use crate::engine::tex::ArgType as A;
     let found = match probe {
         true => crate::analysis::probe::takes(analysis, sym),
         false => crate::analysis::probe::taken(analysis, sym).flatten(),
     }?;
+    items_of(found)
+}
+
+/// [`call_items`] without a probe, else as a run before said ([`crate::analysis::probe::taken_before`]).
+pub fn call_items_before(analysis: &Analysis, sym: Sym) -> Option<Vec<crate::engine::tex::ArgType>> {
+    call_items(analysis, sym, false).or_else(|| crate::analysis::probe::taken_before(analysis, sym).and_then(items_of))
+}
+
+fn items_of(found: crate::analysis::probe::Probed) -> Option<Vec<crate::engine::tex::ArgType>> {
+    use crate::engine::tex::ArgType as A;
     let bare = found.bare.clone();
     let mut items = found.whole()?;
     for (i, item) in items.iter_mut().enumerate() {

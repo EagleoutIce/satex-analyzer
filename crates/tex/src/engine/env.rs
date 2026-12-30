@@ -2324,8 +2324,15 @@ impl Env {
         format!("{:?}{:?}", self.marks, self.journal.iter_from(from).collect::<Vec<_>>())
     }
 
-    pub fn bound_otherwise(&self, other: &Env) -> Vec<u32> {
-        self.slots_apart(other, |_, _| false)
+    /// Slots bound otherwise in `other`, whose names are the same up to `alike`: a text with a later name is another text.
+    pub fn bound_otherwise(&self, other: &Env, alike: u32) -> Vec<u32> {
+        self.slots_apart(other, |a, b| {
+            let one = matches!((&a.meaning, &b.meaning), (Meaning::Macro(p), Meaning::Macro(q)) if Rc::ptr_eq(p, q));
+            !one && names_past(&a.meaning, alike)
+                || a.may.iter().flat_map(|may| may.iter()).any(|m| names_past(m, alike))
+                || !matches!((&a.value, &b.value), (Value::Toks(p), Value::Toks(q)) if Rc::ptr_eq(p, q))
+                    && value_past(&a.value, alike)
+        })
     }
 
     pub fn differing(&self, other: &Env) -> Vec<u32> {
@@ -4304,6 +4311,27 @@ fn same_meaning(x: &Binding, y: &Binding) -> bool {
             (Some(p), Some(q)) => p.len() == q.len() && p.iter().all(|m| q.contains(m)),
             _ => false,
         }
+}
+
+fn tok_past(tok: Tok, alike: u32) -> bool {
+    matches!(tok, Tok::Cs(sym) if sym.0 >= alike)
+}
+
+fn names_past(meaning: &Meaning, alike: u32) -> bool {
+    let Meaning::Macro(m) = meaning else { return false };
+    use crate::engine::tex::ParamItem;
+    let given = |i: &ParamItem| matches!(i, ParamItem::Lit(tok) | ParamItem::Param(_, tok) if tok_past(*tok, alike));
+    m.parameter_text.items.iter().any(given) || m.replacement_text.iter().any(|t| tok_past(t.tok, alike))
+}
+
+fn value_past(value: &Value, alike: u32) -> bool {
+    match value {
+        Value::Toks(text) => text.iter().any(|t| tok_past(t.tok, alike)),
+        Value::List(_, texts) => texts.iter().any(|text| text.iter().any(|t| tok_past(t.tok, alike))),
+        Value::OneOf(all) | Value::Facts(all) => all.iter().any(|v| value_past(v, alike)),
+        Value::Breaks(_) => true,
+        _ => false,
+    }
 }
 
 fn one_meaning(a: &Meaning, b: &Meaning) -> bool {

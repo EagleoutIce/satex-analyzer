@@ -2463,6 +2463,16 @@ impl Engine {
     }
 
     fn probe_idle(&mut self, analysis: &Rc<Analysis>) -> bool {
+        // names an answer had no time for were asked for, so they count towards no budget
+        if !crate::util::lock(&analysis.sandboxes.left).is_empty() {
+            let waits = self.interrupts();
+            let ask = || self.serving(|_| crate::queries::query::probe_left(analysis));
+            let done = crate::analysis::probe::abandonable(waits, ask).is_some();
+            crate::analysis::answers::save(analysis, true);
+            if !done {
+                return false;
+            }
+        }
         let (mut names, time) = self.probes_left;
         if names == 0 || time.is_zero() {
             return true;
@@ -2481,7 +2491,6 @@ impl Engine {
         };
         let done = crate::analysis::probe::abandonable(Box::new(waits), || {
             self.serving(|engine| {
-                crate::queries::query::probe_left(analysis);
                 let caret = engine.caret_place();
                 let near = caret.and_then(|(path, line)| Some((type_at::file_of(analysis, &path)?, line)));
                 crate::queries::query::probe_used(analysis, near, &mut names);

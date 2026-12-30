@@ -120,17 +120,35 @@ pub fn in_time<T>(analysis: &Analysis, sym: Sym, f: impl FnOnce() -> T) -> Optio
     let over = move || crate::util::progress::late() || outer.as_ref().is_some_and(|c| c());
     let found = abandonable(Box::new(over), f);
     if found.is_none() {
-        let mut left = crate::util::lock(&analysis.sandboxes.left);
-        left.retain(|s| *s != sym);
-        left.push(sym);
+        leave(analysis, vec![sym]);
     }
     found
+}
+
+/// Names to probe while nobody waits for an answer, the first of them first.
+pub fn leave(analysis: &Analysis, syms: Vec<Sym>) {
+    let mut left = crate::util::lock(&analysis.sandboxes.left);
+    left.retain(|s| !syms.contains(s));
+    left.extend(syms.into_iter().rev());
 }
 
 pub fn carry_left(old: &Analysis, new: &Analysis) {
     let left = std::mem::take(&mut *crate::util::lock(&old.sandboxes.left));
     let names = left.into_iter().filter_map(|sym| new.interner.lookup(old.interner.name(sym)));
     crate::util::lock(&new.sandboxes.left).extend(names);
+    let alike = new.interner.alike(&old.interner) as u32;
+    let mut before = std::mem::take(&mut *crate::util::lock(&old.sandboxes.before));
+    let asked: Vec<Sym> = crate::util::lock(&old.probes).keys().map(|(sym, _)| *sym).collect();
+    let said = asked.into_iter().filter_map(|sym| Some((sym, taken(old, sym).flatten()?)));
+    before.extend(said.filter(|(_, found)| found.complete && !found.refused()));
+    before.retain(|sym, _| sym.0 < alike && old.env.meaning(*sym) == new.env.meaning(*sym));
+    *crate::util::lock(&new.sandboxes.before) = before;
+}
+
+/// What a call of `sym` read in a run before this one, where `sym` is still defined the same. The state it reads may
+/// differ now (`\footnote` after an edit), so this serves an offer until the probe has answered, and no finding.
+pub fn taken_before(analysis: &Analysis, sym: Sym) -> Option<Probed> {
+    crate::util::lock(&analysis.sandboxes.before).get(&sym).cloned()
 }
 
 pub fn abandon_if_stale() {
@@ -514,6 +532,7 @@ pub struct Sandboxes {
     pub(crate) asks: super::answers::Asks,
     pub count: std::sync::Mutex<u32>,
     pub left: std::sync::Mutex<Vec<Sym>>,
+    before: std::sync::Mutex<crate::fixed::HashMap<Sym, Probed>>,
     bare: BareCalls,
     cfg: std::sync::OnceLock<&'static Config>,
     math: std::sync::Mutex<crate::fixed::HashMap<Sym, Kept<Option<bool>>>>,
@@ -631,13 +650,15 @@ impl Kept<()> {
 pub type Found = Kept<Option<Probed>>;
 
 pub fn carry_ends(old: &Analysis, new: &Analysis) {
-    if !new.interner.holds(&old.interner) || old.document_depth != new.document_depth {
+    if old.document_depth != new.document_depth {
         return;
     }
+    // A command name being typed is another name with each key: what stands on the names before it stays
+    let alike = new.interner.alike(&old.interner) as u32;
     let Some(standing) = Standing::between(old, new) else { return };
     let bindings = [State::End, State::Preamble, State::Start].map(|at| {
         let ((was, codes), (is, now)) = (at.bindings(old)?, at.bindings(new)?);
-        let differs = || is.bound_otherwise(was).into_iter().collect::<crate::fixed::HashSet<u32>>();
+        let differs = || is.bound_otherwise(was, alike).into_iter().collect::<crate::fixed::HashSet<u32>>();
         (codes == now).then(|| {
             let differs = differs();
             let by_kind = |s: &&u32| is.kind(**s).is_none_or(|k| was.kind(**s) != Some(k));
@@ -651,12 +672,17 @@ pub fn carry_ends(old: &Analysis, new: &Analysis) {
             return false;
         };
         let undefined = |name: &String| new.interner.lookup(name).is_none_or(|s| env.peek(s.0).is_none());
-        let alike = |r: &Reads| differs.is_disjoint(&r.syms) && kinds.is_disjoint(&r.kinds);
-        let stands = reads.is_some_and(|r| alike(r) && r.made.iter().all(undefined));
+        let shared = |r: &Reads| r.syms.iter().chain(&r.kinds).all(|s| *s < alike);
+        let same = |r: &Reads| shared(r) && differs.is_disjoint(&r.syms) && kinds.is_disjoint(&r.kinds);
+        let stands = reads.is_some_and(|r| same(r) && r.made.iter().all(undefined));
         if let Some(reads) = reads.filter(|_| !stands && new.settings.verbose >= 2) {
-            rebound
-                .borrow_mut()
-                .extend(reads.syms.intersection(differs).map(|s| new.interner.name(Sym(*s)).to_string()));
+            rebound.borrow_mut().extend(
+                reads
+                    .syms
+                    .intersection(differs)
+                    .filter(|s| **s < alike)
+                    .map(|s| new.interner.name(Sym(*s)).to_string()),
+            );
         }
         stands
     });

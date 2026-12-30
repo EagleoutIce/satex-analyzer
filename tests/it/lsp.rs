@@ -5409,6 +5409,37 @@ fn command_items_carry_their_signature() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+/// Each key makes another name of the command being typed. The braces known for the offer stay with the next key.
+#[test]
+fn a_key_keeps_the_braces_of_the_offers() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = |typed: &str| {
+        format!("\\documentclass{{article}}\n\\begin{{document}}\nText {typed}\n\nMore.\n\\end{{document}}\n")
+    };
+    let (mut server, uri, dir) = open_set("key-keeps-braces", &text(""), &[]);
+    let mut braced = |typed: &str, version: i64| {
+        change(&mut server, &uri, version, &text(typed));
+        let items = complete(&mut server, &uri, 2, 5 + typed.len() as u32);
+        let item = items.iter().find(|i| i["label"] == "footnote").cloned().unwrap_or_default();
+        item["insertText"].as_str().unwrap_or_default().contains('{')
+    };
+    let until = std::time::Instant::now() + crate::support::under_load(std::time::Duration::from_secs(60));
+    let mut version = 2;
+    while !braced("\\foo", version) {
+        assert!(std::time::Instant::now() < until, "no braces for `\\foo`");
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        version += 1;
+    }
+    for typed in ["\\foot", "\\footn", "\\footno", "\\footnot"] {
+        version += 1;
+        assert!(braced(typed, version), "`{typed}` lost the braces of `\\footnote`");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn kernel_command_items_carry_their_braces() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\em\n\\end{document}\n";

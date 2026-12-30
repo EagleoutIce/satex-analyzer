@@ -3452,12 +3452,23 @@ fn command_items(
     });
     let probes = analysis.settings.conventions.completion.signatures;
     let mut left = false;
+    // names this answer has no time to probe, the likeliest first: asked while the editor waits for no answer
+    let mut unread = Vec::new();
     let mut out: Vec<CompletionItem> = Vec::new();
     for (i, (mut item, row)) in items.enumerate() {
         crate::util::progress::pause();
         left = left || crate::util::progress::late();
         if left {
             item.detail = item.detail.take().map(|package| format!("  ({package})"));
+            if let Some(sym) = analysis.interner.lookup(&item.label).filter(|_| i < probes) {
+                if let Some(read) = query::call_items_before(analysis, sym) {
+                    let roles = crate::analysis::roles::roles(analysis, &item.label);
+                    with_signature(&mut item, &read, &roles);
+                }
+                if crate::analysis::probe::taken(analysis, sym).is_none() {
+                    unread.push(sym);
+                }
+            }
             out.push(item);
             continue;
         }
@@ -3482,7 +3493,11 @@ fn command_items(
             (if i < probes { crate::analysis::probe::in_time(analysis, sym, ask) } else { Some(ask()) })
         else {
             left = true;
+            unread.push(sym);
             item.detail = Some(format!("  ({by})"));
+            if let Some(read) = query::call_items_before(analysis, sym) {
+                with_signature(item, &read, &roles);
+            }
             continue;
         };
         if let (Some(math), Some(data)) = (math, item.data.as_mut()) {
@@ -3501,36 +3516,41 @@ fn command_items(
             });
             continue;
         };
-        if let Some(data) = item.data.as_mut() {
-            data["args"] = serde_json::json!(query::letters_of(&read));
-            data["known"] = serde_json::json!(true);
-        }
-        if item.command.is_none() {
-            item.insert_text = Some(item.label.clone());
-            item.insert_text_format = Some(InsertTextFormat::PLAIN_TEXT);
-        }
-        let Some((signature, snippet)) = signature_snippet(&item.label, &read, &roles) else { continue };
-        let split =
-            item.detail.as_deref().and_then(|d| d.rsplit_once("  (")).map(|(u, by)| (u.to_string(), by.to_string()));
-        let by = split.map(|(usage, by)| {
-            if usage == format!("\\{}", item.label) {
-                item.detail = Some(format!("{usage}{signature}  ({by}"));
-            }
-            by.trim_end_matches(')').to_string()
-        });
-        item.label_details = Some(lsp_types::CompletionItemLabelDetails { detail: Some(signature), description: by });
-        if item.command.is_none() {
-            item.insert_text = Some(snippet);
-            item.insert_text_format = Some(InsertTextFormat::SNIPPET);
-            item.command = Some(lsp_types::Command {
-                title: "signature".into(),
-                command: "editor.action.triggerParameterHints".into(),
-                arguments: None,
-            });
-        }
+        with_signature(item, &read, &roles);
     }
+    crate::analysis::probe::leave(analysis, unread);
     extend_new(&mut out, signature);
     (out, more || left)
+}
+
+fn with_signature(item: &mut CompletionItem, read: &[ArgType], roles: &[crate::analysis::roles::Role]) {
+    if let Some(data) = item.data.as_mut() {
+        data["args"] = serde_json::json!(query::letters_of(read));
+        data["known"] = serde_json::json!(true);
+    }
+    if item.command.is_none() {
+        item.insert_text = Some(item.label.clone());
+        item.insert_text_format = Some(InsertTextFormat::PLAIN_TEXT);
+    }
+    let Some((signature, snippet)) = signature_snippet(&item.label, read, roles) else { return };
+    let split =
+        item.detail.as_deref().and_then(|d| d.rsplit_once("  (")).map(|(u, by)| (u.to_string(), by.to_string()));
+    let by = split.map(|(usage, by)| {
+        if usage == format!("\\{}", item.label) {
+            item.detail = Some(format!("{usage}{signature}  ({by}"));
+        }
+        by.trim_end_matches(')').to_string()
+    });
+    item.label_details = Some(lsp_types::CompletionItemLabelDetails { detail: Some(signature), description: by });
+    if item.command.is_none() {
+        item.insert_text = Some(snippet);
+        item.insert_text_format = Some(InsertTextFormat::SNIPPET);
+        item.command = Some(lsp_types::Command {
+            title: "signature".into(),
+            command: "editor.action.triggerParameterHints".into(),
+            arguments: None,
+        });
+    }
 }
 
 fn unloaded_items(analysis: &Analysis, doc: &Text, path: &str, typed: &str, env: bool) -> Vec<CompletionItem> {
