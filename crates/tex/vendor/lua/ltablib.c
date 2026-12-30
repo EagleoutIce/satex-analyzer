@@ -168,7 +168,7 @@ static void addfield (lua_State *L, luaL_Buffer *b, lua_Integer i) {
   satex_spend(L, 1);
   lua_geti(L, 1, i);
   if (lua_type(L, -1) == LUA_TLIGHTUSERDATA &&
-      lua_touserdata(L, -1) == (void *)&satex_unknown_tag)
+      satex_istag(lua_touserdata(L, -1)))
     luaL_error(L, "satex: unknown");
   if (!lua_isstring(L, -1))
     luaL_error(L, "invalid value (%s) at index %d in table for 'concat'",

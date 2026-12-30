@@ -205,7 +205,14 @@ lua = partly({ get_functions_table = function() return satex.functions end,
   newtable = function() return {} end, bytecode = {}, name = {},
   version = satex.jit and "Lua 5.1" or "Lua 5.3" }, "lua")
 lua.setbytecode, lua.getbytecode = function(n, f) lua.bytecode[n] = f end, function(n) return lua.bytecode[n] end
-font = partly({ id = libs.font.id, define = function() return satex.new_font() end }, "font")
+font = partly({
+  id = libs.font.id,
+  current = function(...)
+    if select("#", ...) > 0 then unknown() end
+    return satex.current_font()
+  end,
+  define = function() return satex.new_font() end,
+}, "font")
 -- `kpse.new`: another program's search, which finds what satex does not know.
 kpse = partly({ find_file = libs.kpse.find_file, new = function() return marker end }, "kpse")
 lfs = partly({
@@ -213,7 +220,14 @@ lfs = partly({
   isfile = function(p) return libs.lfs.attributes(p, "mode") == "file" end,
   isdir = function(p) return libs.lfs.attributes(p, "mode") == "directory" end,
 }, "lfs")
-pdf = partly({ getcreationdate = libs.pdf.getcreationdate }, "pdf")
+local backend = { getcreationdate = libs.pdf.getcreationdate }
+-- LuaTeX manual, "The PDF backend": these texts have no interaction with TeX's token lists of the same names.
+for _, name in ipairs { "catalog", "info", "names", "trailer", "pageattributes", "pageresources", "pagesattributes" } do
+  local text
+  backend["set" .. name] = function(s) text = s end
+  backend["get" .. name] = function() return text end
+end
+pdf = partly(backend, "pdf")
 md5 = partly({ sum = libs.md5.sum }, "md5")
 unicode = { utf8 = partly({ char = utf8.char }), ascii = partly(), latin1 = partly(), grapheme = partly() }
 -- Status values LuaTeX has are unknown; its functions fail.
@@ -343,7 +357,7 @@ do
     reverse = 1, sub = 1, upper = 1 } do
     string[name] = satex.pure(string[name], n)
   end
-  tostring, tonumber = satex.pure(tostring, 1), satex.pure(tonumber, 1)
+  tonumber = satex.pure(tonumber, 1)
   string.bytes = walking(function(s, i) return byte(s, i), nil, 1 end)
   string.characters = walking(function(s, i) return sub(s, i, i), nil, 1 end)
   string.bytepairs = walking(function(s, i) return byte(s, i), byte(s, i + 1), 2 end)
@@ -486,6 +500,9 @@ function starts.luaotfload()
     for name, ty in pairs(satex.loader_callbacks()) do
       if not luatexbase.callbacktypes[name] then luatexbase.create_callback(name, ty, unknown_function) end
     end
+    -- Each of the loader's own descriptions starts with its name.
+    local text = satex_unknown_loader_text
+    local entry = setmetatable({}, { __index = function(_, k) return k == "func" and marker or text end })
     for _, name in ipairs {
       "define_font", "find_opentype_file", "find_truetype_file", "finish_pdffile", "glyph_info", "glyph_stream_provider",
       "hpack_filter", "post_linebreak_filter", "pre_linebreak_filter", "wrapup_run",
@@ -496,7 +513,7 @@ function starts.luaotfload()
       -- not hold, under whatever field (`description`, since 2026-11 `identifier`). The other table `in_callback` reads has
       -- the name.
       for _, lists in ipairs(satex.held(luatexbase.in_callback)) do
-        if lists[name] == nil then lists[name] = { setmetatable({}, { __index = function() return marker end }) } end
+        if lists[name] == nil then lists[name] = { entry } end
       end
     end
     if rawget(_G, "fonts") == nil then rawset(_G, "fonts", loader_table({}, "fonts")) end
@@ -511,6 +528,8 @@ function starts.luaotfload()
       provides_script = function(id, script) return provides(id, script) end,
       provides_language = function(id, script, language) return provides(id, script, language) end,
       provides_feature = function(id, script, language, feature) return provides(id, script, language, feature) end,
+      font_has_glyph = function(id, c) return satex.font_has_glyph(id, c) end,
+      slot_of_name = function(id, name) return satex.font_slot_of_name(id, name) end,
     }, "aux")
     loader_table(loader, "luaotfload")
   end

@@ -3320,6 +3320,94 @@ fn a_uniform_parshape_keeps_the_lines_known() {
     }
 }
 
+/// Libertinus sets `f` before some letters by a contextual rule, which leaves all others as they are.
+/// Each text and the `\wd/\ht/\dp` lualatex prints, `None` where the rule acts.
+#[test]
+fn a_contextual_rule_of_an_opentype_font_leaves_other_letters_known() {
+    if !installed() {
+        return;
+    }
+    let cases = [
+        ("Hisato", Some("26.68001pt/6.47pt/0.1pt")),
+        ("fi", Some("5.6pt/6.98pt/0.02pt")),
+        ("ff", Some("5.82pt/6.98pt/0.02pt")),
+        (r"\fontspec{TeX Gyre Termes}\itshape f\/", Some("4.44pt/6.78pt/2.07pt")),
+        (r"\fontspec{TeX Gyre Termes}\itshape i\/", Some("2.95999pt/6.43pt/0.11pt")),
+        ("fT", None),
+    ];
+    let name = |i: usize| format!("P{}", char::from(b'a' + i as u8));
+    let texts: Vec<String> = cases.iter().enumerate().map(|(i, (t, _))| format!("\\D\\{}{{{t}}}", name(i))).collect();
+    let analysis = analyze(&format!(
+        r"% !TeX program = lualatex
+\documentclass{{article}}
+\usepackage{{fontspec}}
+\setmainfont{{Libertinus Serif}}
+\newcommand\D[2]{{\setbox0\hbox{{#2}}\xdef#1{{\the\wd0/\the\ht0/\the\dp0}}}}
+\begin{{document}}
+{}
+\end{{document}}",
+        texts.join("\n")
+    ));
+    for (i, (text, size)) in cases.iter().enumerate() {
+        let found = body(&analysis, &name(i));
+        match size {
+            Some(size) => assert_eq!(found, *size, "{text}"),
+            None => assert!(found.contains("unknown"), "{text}: {found}"),
+        }
+    }
+}
+
+#[test]
+fn left_protrusion_of_a_line_in_an_opentype_font_is_known() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"% !TeX program = lualatex
+\documentclass{article}
+\usepackage{fontspec}
+\usepackage{microtype}
+\begin{document}
+\setbox1=\vbox{\noindent A\par}
+\setbox3=\vbox{\global\setbox1=\vsplit1 to 12pt \unvbox1 \global\setbox1=\lastbox}
+\edef\Ma{\leftmarginkern1 }
+\setbox1=\vbox{\noindent Text\par}
+\setbox3=\vbox{\global\setbox1=\vsplit1 to 12pt \unvbox1 \global\setbox1=\lastbox}
+\edef\Mb{\leftmarginkern1 }
+\begin{quote}
+Text.
+\end{quote}
+\end{document}",
+    );
+    // As lualatex prints them.
+    assert_eq!((body(&analysis, "Ma"), body(&analysis, "Mb")), ("-0.38pt".to_string(), "-0.36pt".to_string()));
+    let raised = crate::support::diagnosed(&analysis, "raised-error");
+    assert!(raised.is_empty(), "{raised:?}");
+}
+
+/// Ragged lines end where they do whatever the characters protrude, so a wrapped box has its height.
+#[test]
+fn ragged_lines_of_an_opentype_font_have_their_height() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze(
+        r"% !TeX program = lualatex
+\documentclass{article}
+\usepackage{fontspec}
+\usepackage{microtype}
+\newcommand\Size[2]{\setbox0\hbox{\parbox[t]{#1}{\raggedright
+  A box with a few short words that wrap, and a last one.}}\xdef#2{\the\ht0/\the\dp0}}
+\begin{document}
+\Size{60pt}\Ma\Size{83pt}\Mb\Size{140pt}\Mc
+\end{document}",
+    );
+    // As lualatex prints them.
+    for (name, size) in [("Ma", "7.16pt/48.11pt"), ("Mb", "7.16pt/36.11pt"), ("Mc", "7.16pt/13.94pt")] {
+        assert_eq!(body(&analysis, name), size, "{name}");
+    }
+}
+
 /// tex.web §§ 970-977. Sizes are the installed pdflatex's, and TeX Live 2019's microtype protrudes `A` and `--` less.
 #[test]
 fn left_protrusion_of_a_line_is_known() {
@@ -7386,4 +7474,76 @@ fn a_listing_records_the_special_characters_it_changes() {
     };
     let (few, many) = (count(2), count(12));
     assert!((many - few) / 10 <= 20, "{} category changes recorded for each `\\lstinline`", (many - few) / 10);
+}
+
+/// Lines of an OpenType font are broken by its glyphs' widths and kerns. Each paragraph's width and
+/// text with the `\ht/\dp` lualatex prints, and whether SaTeX must know them.
+#[test]
+fn a_paragraph_of_an_opentype_font_has_known_lines() {
+    if !installed() {
+        return;
+    }
+    let words = "A paragraph of several words that wraps onto more than one line in this box.";
+    let easy = "This is an easy justified paragraph. It has many short words in it, so one pass is all it may need.";
+    let cases = [
+        ("4cm", format!(r"\raggedright {words}"), ("42.98pt/0.12pt", true)),
+        (
+            "4cm",
+            r"\raggedright AVATAR, Wolken. Ta Te To Ya fi fl ffi office affine, waffle and more words here to wrap."
+                .into(),
+            ("42.98pt/2.34pt", true),
+        ),
+        ("4cm", r"\noindent\raggedright office\ affine\ AVATAR.".into(), ("6.98pt/0.12pt", true)),
+        ("6cm", easy.into(), ("30.98pt/2.32pt", true)),
+        ("9cm", easy.into(), ("18.98pt/2.34pt", true)),
+        (
+            "4cm",
+            "A justified paragraph needs hyphenation when the line is narrow and words are exceptionally long.".into(),
+            ("42.98pt/2.38pt", false),
+        ),
+    ];
+    opentype_paragraphs("", &cases);
+}
+
+/// microtype's protrusion and expansion fit more on a line than the widths say: a paragraph that
+/// wraps stays open rather than wrong, one that breaks only where it is told to stays known.
+#[test]
+fn a_protruded_paragraph_of_an_opentype_font_is_known_where_it_need_not_break() {
+    if !installed() {
+        return;
+    }
+    let cases = [
+        ("9cm", r"\raggedright One short line.".into(), ("6.98pt/0.1pt", true)),
+        ("9cm", r"\raggedright One short line,\\ and another.".into(), ("18.98pt/0.13pt", true)),
+        (
+            "4cm",
+            r"\raggedright A paragraph of several words that wraps onto more than one line in this box.".into(),
+            ("30.98pt/0.12pt", false),
+        ),
+    ];
+    opentype_paragraphs(r"\usepackage{microtype}", &cases);
+}
+
+fn opentype_paragraphs(preamble: &str, cases: &[(&str, String, (&str, bool))]) {
+    let name = |i: usize| format!("P{}", char::from(b'a' + i as u8));
+    let texts: Vec<String> =
+        cases.iter().enumerate().map(|(i, (w, t, _))| format!("\\D\\{}{{{w}}}{{{t}}}", name(i))).collect();
+    let analysis = analyze(&format!(
+        r"% !TeX program = lualatex
+\documentclass{{article}}
+\usepackage{{fontspec}}
+\setmainfont{{Libertinus Serif}}
+{preamble}
+\newcommand\D[3]{{\setbox0\vbox{{\hsize=#2\relax #3\par}}\xdef#1{{\the\ht0/\the\dp0}}}}
+\begin{{document}}
+{}
+\end{{document}}",
+        texts.join("\n")
+    ));
+    for (i, (_, text, size)) in cases.iter().enumerate() {
+        let found = body(&analysis, &name(i));
+        let (size, must) = size;
+        let open = found.contains("unknown") || found.contains('⟨');
+        assert!(found == *size || open && !must, "{text}: {found}, lualatex {size}");
+    }
 }

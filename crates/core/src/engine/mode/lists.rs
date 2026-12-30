@@ -943,6 +943,7 @@ impl Machine<'_> {
                 }
                 self.native_settle(false);
                 let size = self.font_size(font);
+                self.native_kern(&shaping.kern_item(kern, size));
                 let Some(n) = self.natural.as_mut() else { return };
                 match size {
                     Some(z) if shaping.per_glyph() => n.along = n.along.extended_by(shaping.item(kern, z)),
@@ -961,6 +962,7 @@ impl Machine<'_> {
                     Some(_) => None,
                     None => Some(Dim::exact(0)),
                 };
+                self.native_kern(&kern.filter(|_| shaping.per_glyph()));
                 if let Some(n) = self.natural.as_mut() {
                     match kern {
                         Some(k) => n.along = n.along.extended_by(k),
@@ -972,13 +974,31 @@ impl Machine<'_> {
         };
         let Some(mut n) = *self.natural else { return };
         if let Some(next) = next {
+            if n.para.items == Some(0) && n.pending.is_none() {
+                n.para.head = Some((font, crate::engine::mode::OPEN_GLYPH));
+            }
             n.pending = Some((font, next));
             n.pushed(Last::Char(None));
         }
         n.ligature = None;
-        n.para.items = None;
+        if !shaping.per_glyph() {
+            n.para.items = None;
+        }
         n.space_factor = self.space_factor_after(c, n.space_factor);
         *self.natural = Some(n);
+    }
+
+    /// The kern before the next glyph as the line breaker sees it, `None` where its size or place is not known.
+    fn native_kern(&mut self, kern: &Option<Dim>) {
+        let Some(mut items) = self.natural.map(|n| n.para.items) else { return };
+        match kern.and_then(|k| k.known()) {
+            Some(0) => return,
+            Some(w) => self.kp_push(&mut items, crate::engine::linebreak::Kp::Kern { w, explicit: false }),
+            None => items = None,
+        }
+        if let Some(n) = self.natural.as_mut() {
+            n.para.items = items;
+        }
     }
 
     pub(super) fn native_settle(&mut self, flush: bool) -> bool {
@@ -987,8 +1007,13 @@ impl Machine<'_> {
         let Some(shaping) = self.native_shaping(font) else { return false };
         let Some(mut n) = *self.natural else { return false };
         n.pending = None;
+        if n.para.head == Some((font, crate::engine::mode::OPEN_GLYPH)) {
+            n.para.head = (t & crate::engine::native::LOOSE == 0).then_some((font, t));
+        }
         let size = self.font_size(font);
         let b = size.map(|z| shaping.glyph_box(t, z));
+        let mut items = n.para.items.filter(|_| shaping.per_glyph());
+        self.native_item(&mut items, font, t, b.as_ref());
         match (&b, size) {
             (Some(b), Some(_)) => {
                 let width = match b.advance {
@@ -1014,9 +1039,35 @@ impl Machine<'_> {
                 n.tail[0] = Last::Char(Some((font, t)));
             }
         }
-        n.para.items = None;
+        n.para.items = items;
         *self.natural = Some(n);
         true
+    }
+
+    fn native_item(
+        &mut self,
+        items: &mut Option<u32>,
+        font: u32,
+        t: u32,
+        size: Option<&crate::engine::native::GlyphBox>,
+    ) {
+        use crate::engine::linebreak::{Kp, LIG_NONE, LIG_OPEN};
+        use crate::engine::native::{GLYPH, LOOSE};
+        let known =
+            size.filter(|_| t & LOOSE == 0).and_then(|b| Some((b.width.known()?, b.height.known()?, b.depth.known()?)));
+        let Some((w, h, d)) = known else {
+            *items = None;
+            return;
+        };
+        // Which letters may be broken in a ligature is not known here, so no word with one is hyphenated.
+        let lig = if t & GLYPH == 0 { LIG_NONE } else { LIG_OPEN };
+        self.kp_push(items, Kp::Box { w, h, d, chr: Some((font, t)), lig, line: None, kind: Default::default() });
+        // tex.web § 1039
+        match self.font_field(font, "hyphenchar") {
+            Value::Int(h) if h == i64::from(t) => self.kp_push(items, Kp::Disc(None, 0, None)),
+            Value::Int(_) => {}
+            _ => *items = None,
+        }
     }
 
     /// tex.web §§ 1122-1125

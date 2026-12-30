@@ -127,6 +127,11 @@ fn the_engine_the_build_selects_has_to_be_the_one_the_document_needs() {
     assert!(has(&found, "build-engine-mismatch@latexmkrc:1"), "{found:?}");
     let found = findings("engine-agrees", "$pdf_mode = 4;\n", document);
     assert!(!found.iter().any(|f| f.starts_with("build-engine-mismatch")), "{found:?}");
+    // the missing file may define the name, so nothing says that the document needs another engine
+    let document =
+        "\\documentclass{article}\n\\begin{document}\n\\input{gone}\n\\directlua{tex.print('x')}\n\\end{document}\n";
+    let found = findings("engine-unsure", rc, document);
+    assert!(!found.iter().any(|f| f.starts_with("build-engine-mismatch")), "{found:?}");
 }
 
 #[test]

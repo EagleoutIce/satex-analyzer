@@ -337,6 +337,9 @@ impl Machine<'_> {
         }
         let chars = self.kp_chars(p.items?);
         let b = line_break(items.clone(), start, fit0, last, &params, &mut Set(self, p.language))?;
+        if self.out.plugins.engine.has_luatex() && !self.breaks_plainly() {
+            self.breaks_in_margins(&items, start, fit0, last, &params, p.language, &b)?;
+        }
         if b.second {
             self.build_trie(Value::Int(1));
         }
@@ -350,6 +353,54 @@ impl Machine<'_> {
         let ends = base.and_then(|base| line_ends(&items, &chars, &b, base, at));
         self.note_line_ends(ends);
         Some((b.lines, b.fit))
+    }
+
+    /// Whether the lines end where `b` has them however far characters protrude and the font shrinks (pdfTeX manual,
+    /// "Micro-typographic extensions"). Each only makes a line as good as wider lines are. Where the glue ends every line
+    /// with infinite stretch, a line that fits costs the same in any width and one too long costs less in a wider one.
+    /// So breaks that are best in the widest lines, and fit without shrinking in the narrowest, are best in all between.
+    #[allow(clippy::too_many_arguments)]
+    fn breaks_in_margins(
+        &mut self,
+        items: &[Kp],
+        start: usize,
+        fit0: u8,
+        last: bool,
+        params: &Params,
+        language: Option<crate::engine::hyph::Language>,
+        b: &Breaking,
+    ) -> Option<()> {
+        let endless = |g: &Glue| g.stretch.order > 0 && g.stretch.amount > 0;
+        if b.second || !(endless(&params.left) || endless(&params.right)) {
+            return None;
+        }
+        let chars: std::collections::BTreeSet<(u32, u32)> =
+            (items.iter()).filter_map(|k| if let Kp::Box { chr, .. } = k { *chr } else { None }).collect();
+        let (mut least, mut most) = ([0; 2], [0; 2]);
+        for (font, c) in chars {
+            let quad = self.font_dimen(font, 6)?.as_dimen().filter(|q| *q >= 0)?;
+            for (side, code) in self.margin_codes(font, c)?.into_iter().enumerate() {
+                let far = quad * code.clamp(-1000, 1000) / 1000;
+                least[side] = least[side].min(far - 1);
+                most[side] = most[side].max(far + 1);
+            }
+        }
+        let width = params.width;
+        let shrink =
+            match ["pdfadjustspacing", "adjustspacing"].iter().all(|p| self.int_parameter(p).is_some_and(|v| v <= 0)) {
+                true => 0,
+                false => self.fixed_engine_int("fontexpand")?.clamp(0, 900),
+            };
+        let widest = (width + most[0] + most[1]) * 1000 / (1000 - shrink) + 1;
+        let narrowest = width + least[0] + least[1];
+        let mut with = |width| {
+            let params = Params { width, ..*params };
+            line_break(items.to_vec(), start, fit0, last, &params, &mut Set(self, language)).filter(|b| !b.second)
+        };
+        let (wide, narrow) = (with(widest)?, with(narrowest)?);
+        let ends = |b: &Breaking| b.lines.iter().map(|l| l.at).collect::<Vec<_>>();
+        let fits = narrow.lines.iter().all(|l| l.natural <= narrowest);
+        (fits && ends(&wide) == ends(&narrow) && ends(b) == ends(&narrow)).then_some(())
     }
 
     pub(crate) fn note_line_ends(&mut self, ends: Option<Vec<(u32, LineEnd)>>) {

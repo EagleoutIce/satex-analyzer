@@ -469,29 +469,51 @@ fn styled_files(files: Vec<PathBuf>, name: &str, style: &str) -> Vec<PathBuf> {
         sub => style_bit(sub),
     };
     let wanted = sanitized(name);
-    let faces: Vec<(u8, u8)> = (files.iter())
+    let faces: Vec<(u8, u8, Option<f32>)> = (files.iter())
         .map(|file| {
             let faces = font_names(file);
-            let [face] = &faces[..] else { return (u8::MAX, 0) };
+            let [face] = &faces[..] else { return (u8::MAX, 0, None) };
             let family = if face.typographic.is_empty() { &face.families } else { &face.typographic };
             let of_family = !family.is_empty() && family.iter().all(|f| sanitized(f) == wanted);
             let may = face.windows.iter().map(kind).reduce(|a, b| a | b).unwrap_or(u8::MAX);
             let slanted = may & 12 != 0;
             let upright = || crate::engine::otf::load(file).is_some_and(|f| f.italic_angle == 0.0);
-            let sure = of_family && face.windows.iter().all(|w| kind(w) == may) && (slanted || upright());
-            (may, if sure { may } else { 0 })
+            let of_kind = of_family && face.windows.iter().all(|w| kind(w) == may);
+            let medium = face.windows.iter().any(|w| sanitized(w) == "medium");
+            let score = (of_kind && may == 1).then(|| regular_score(file, medium)).flatten();
+            (may, if of_kind && (slanted || upright()) { may } else { 0 }, score)
         })
         .collect();
     let group =
         |file: &PathBuf| (file.parent().map(Path::to_path_buf), file.extension().map(|e| e.to_ascii_lowercase()));
     let mut groups: HashMap<_, u8> = HashMap::default();
-    for (file, (_, sure)) in files.iter().zip(&faces) {
+    for (file, (_, sure, _)) in files.iter().zip(&faces) {
         *groups.entry(group(file)).or_default() |= sure;
     }
     if !groups.values().all(|have| needed.iter().all(|n| have & n != 0)) {
         return files;
     }
-    files.into_iter().zip(faces).filter(|(_, (may, _))| may & needed[0] != 0).map(|(file, _)| file).collect()
+    // Of the upright faces of a family luaotfload takes the one of the lowest score.
+    let best = |a: &PathBuf| {
+        let of_group = files.iter().zip(&faces).filter(|(b, _)| group(b) == group(a));
+        of_group.filter_map(|(_, face)| face.2).min_by(f32::total_cmp)
+    };
+    let loses = |file: &PathBuf, score: Option<f32>| {
+        needed[0] == 1 && score.zip(best(file)).is_some_and(|(own, best)| own > best)
+    };
+    let kept = files.iter().zip(&faces).filter(|(file, (may, _, score))| may & needed[0] != 0 && !loses(file, *score));
+    kept.map(|(file, _)| file.clone()).collect()
+}
+
+/// luaotfload-database.lua's `regular_score` of a face whose subfamily names it regular, or `medium`.
+fn regular_score(file: &Path, medium: bool) -> Option<f32> {
+    let map = crate::engine::otf::load(file)?;
+    let face = map.face()?;
+    let (weight, width) = (f32::from(face.weight().to_number()), f32::from(face.width().to_number()));
+    let heavy = if weight > 500.0 { 1000.0 } else { 0.0 };
+    let named = if medium { 1000.0 } else { 0.0 };
+    let slant = 10000.0 * (map.italic_angle as f32).powi(2);
+    Some(slant + 0.01 * (weight - 400.0).powi(2) + (width - 5.0).powi(2) + heavy + named)
 }
 
 const MOST_FACES: usize = 40;

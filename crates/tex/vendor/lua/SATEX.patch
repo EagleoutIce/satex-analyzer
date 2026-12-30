@@ -478,7 +478,7 @@
 -    if (lua_type(L, -2) == LUA_TSTRING) {  /* ignore non-string keys */
 +    if (lua_type(L, -2) == LUA_TSTRING &&  /* ignore non-string keys */
 +        !(lua_type(L, -1) == LUA_TLIGHTUSERDATA &&  /* satex: and the unknown value */
-+          lua_touserdata(L, -1) == (void *)&satex_unknown_tag)) {
++          satex_istag(lua_touserdata(L, -1)))) {
        if (lua_rawequal(L, objidx, -1)) {  /* found object? */
          lua_pop(L, 1);  /* remove value (but keep name) */
          return 1;
@@ -489,7 +489,7 @@
 +/* satex: an argument that is the unknown value fails as unknown. */
 +static void satex_checkarg (lua_State *L, int arg) {
 +  if (lua_type(L, arg) == LUA_TLIGHTUSERDATA &&
-+      lua_touserdata(L, arg) == (void *)&satex_unknown_tag)
++      satex_istag(lua_touserdata(L, arg)))
 +    luaL_error(L, "satex: unknown");
 +}
 +
@@ -534,11 +534,18 @@
        luaL_error(L, "'__tostring' must return a string");
 --- a/lauxlib.h
 +++ b/lauxlib.h
-@@ -124,6 +124,7 @@
+@@ -124,6 +124,14 @@
  #define luaL_checkstring(L,n)	(luaL_checklstring(L, (n), NULL))
  #define luaL_optstring(L,n,d)	(luaL_optlstring(L, (n), (d), NULL))
  
-+extern char satex_unknown_tag;
++#ifndef satex_istag
++/* satex: the unknown values by what is known of them: 0 nothing, 1 a whole
++** number, 2 one not negative, 3 a string, 4 the digits of 1, 5 those of 2,
++** 6 a string that starts with "luaotfload". */
++extern char satex_unknown_tag[7];
++#define satex_kind(p)	((size_t)(p) - (size_t)satex_unknown_tag)
++#define satex_istag(p)	(satex_kind(p) < 7)
++#endif
  #define luaL_typename(L,i)	lua_typename(L, lua_type(L,(i)))
  
  #define luaL_dofile(L, fn) \
@@ -578,17 +585,21 @@
    lua_rawset(L, 1);
    return 1;
  }
-@@ -199,6 +203,9 @@
+@@ -199,6 +203,13 @@
  
  
  static int luaB_type (lua_State *L) {
 +  if (lua_type(L, 1) == LUA_TLIGHTUSERDATA &&
-+      lua_touserdata(L, 1) == (void *)&satex_unknown_tag)
-+    return luaL_error(L, "satex: unknown");
++      satex_istag(lua_touserdata(L, 1))) {
++    size_t kind = satex_kind(lua_touserdata(L, 1));
++    if (kind == 0) return luaL_error(L, "satex: unknown");
++    lua_pushstring(L, kind < 3 ? "number" : "string");
++    return 1;
++  }
    int t = lua_type(L, 1);
    luaL_argcheck(L, t != LUA_TNONE, 1, "value expected");
    lua_pushstring(L, lua_typename(L, t));
-@@ -225,6 +232,7 @@
+@@ -225,6 +236,7 @@
  
  static int luaB_next (lua_State *L) {
    luaL_checktype(L, 1, LUA_TTABLE);
@@ -596,6 +607,18 @@
    lua_settop(L, 2);  /* create a 2nd argument if there isn't one */
    if (lua_next(L, 1))
      return 2;
+@@ -445,6 +457,11 @@
+ 
+ static int luaB_tostring (lua_State *L) {
+   luaL_checkany(L, 1);
++  if (lua_type(L, 1) == LUA_TLIGHTUSERDATA && satex_istag(lua_touserdata(L, 1))) {
++    size_t kind = satex_kind(lua_touserdata(L, 1));  /* satex: as unknown, but a string */
++    lua_pushlightuserdata(L, satex_unknown_tag + (kind >= 3 ? kind : kind + 3));
++    return 1;
++  }
+   luaL_tolstring(L, 1, NULL);
+   return 1;
+ }
 --- a/lcorolib.c
 +++ b/lcorolib.c
 @@ -57,6 +57,7 @@
@@ -646,11 +669,11 @@
  }
  
  
-+char satex_unknown_tag = 0;
++char satex_unknown_tag[7] = {0, 0, 0, 0, 0, 0, 0};
 +
 +/* Its address for the host: a data symbol may link to another copy. */
 +void *satex_unknown_address (void) {
-+  return &satex_unknown_tag;
++  return satex_unknown_tag;
 +}
 +
 +l_noret satex_unknown (lua_State *L) {
@@ -898,16 +921,23 @@
    g->GCdebt = (g->GCdebt + nsize) - realosize;
 --- a/lobject.h
 +++ b/lobject.h
-@@ -180,6 +180,25 @@
+@@ -180,6 +180,33 @@
  
  #define l_isfalse(o)	(ttisnil(o) || (ttisboolean(o) && bvalue(o) == 0))
  
 +/* satex: the unknown value is the light userdata pointing at
 +** 'satex_unknown_tag'.  Testing it, comparing it, using it as a key or
 +** asking its type raises "satex: unknown" (see satex's lua_run.rs). */
-+extern char satex_unknown_tag;
++#ifndef satex_istag
++/* satex: the unknown values by what is known of them: 0 nothing, 1 a whole
++** number, 2 one not negative, 3 a string, 4 the digits of 1, 5 those of 2,
++** 6 a string that starts with "luaotfload". */
++extern char satex_unknown_tag[7];
++#define satex_kind(p)	((size_t)(p) - (size_t)satex_unknown_tag)
++#define satex_istag(p)	(satex_kind(p) < 7)
++#endif
 +#define satex_isunknown(o) \
-+  (ttislightuserdata(o) && pvalue(o) == (void *)&satex_unknown_tag)
++  (ttislightuserdata(o) && satex_istag(pvalue(o)))
 +LUAI_FUNC l_noret satex_unknown (struct lua_State *L);
 +/* satex: what a run that stopped may have written to a table (lapi.c
 +** 'satex_fields'): a key may have come or gone, so walking it is unknown */
@@ -919,12 +949,13 @@
 +/* its fields are the engine's registers and parameters, not Lua state */
 +#define SATEX_ENGINE	8
 +LUAI_FUNC int satex_choose (struct lua_State *L);
-+#define l_isfalseL(L,o)	(satex_isunknown(o) ? satex_choose(L) : l_isfalse(o))
++/* a number or string is true whatever it is */
++#define l_isfalseL(L,o)	(satex_isunknown(o) ? satex_kind(pvalue(o)) == 0 && satex_choose(L) : l_isfalse(o))
 +
  
  #define iscollectable(o)	(rttype(o) & BIT_ISCOLLECTABLE)
  
-@@ -346,6 +365,7 @@
+@@ -346,6 +373,7 @@
  typedef struct Udata {
    CommonHeader;
    lu_byte ttuv_;  /* user value's tag */
@@ -932,7 +963,7 @@
    struct Table *metatable;
    size_t len;  /* number of bytes */
    union Value user_;  /* user value */
-@@ -417,6 +437,7 @@
+@@ -417,6 +445,7 @@
    int sizelocvars;
    int linedefined;  /* debug information  */
    int lastlinedefined;  /* debug information  */
@@ -940,7 +971,7 @@
    TValue *k;  /* constants used by the function */
    Instruction *code;  /* opcodes */
    struct Proto **p;  /* functions defined inside the function */
-@@ -491,6 +512,7 @@
+@@ -491,6 +520,7 @@
  typedef struct Node {
    TValue i_val;
    TKey i_key;
@@ -948,7 +979,7 @@
  } Node;
  
  
-@@ -499,6 +521,12 @@
+@@ -499,6 +529,12 @@
    lu_byte flags;  /* 1<<p means tagmethod(p) is not present */
    lu_byte lsizenode;  /* log2 of size of 'node' array */
    unsigned int sizearray;  /* size of 'array' array */
@@ -1553,7 +1584,7 @@
 +  satex_spend(L, 1);
    lua_geti(L, 1, i);
 +  if (lua_type(L, -1) == LUA_TLIGHTUSERDATA &&
-+      lua_touserdata(L, -1) == (void *)&satex_unknown_tag)
++      satex_istag(lua_touserdata(L, -1)))
 +    luaL_error(L, "satex: unknown");
    if (!lua_isstring(L, -1))
      luaL_error(L, "invalid value (%s) at index %d in table for 'concat'",
@@ -1739,16 +1770,40 @@
    else if ((res = luaT_callorderTM(L, l, r, TM_LE)) >= 0)  /* try 'le' */
      return res;
    else {  /* try 'lt': */
-@@ -406,6 +416,8 @@
+@@ -400,12 +410,32 @@
+ }
+ 
+ 
++/* satex: whether what is known of the unknown 'u' rules out that it is 'o'. */
++static int satex_differs (const TValue *u, const TValue *o) {
++  size_t kind = satex_kind(pvalue(u));
++  if (kind == 0) return 0;
++  if (satex_isunknown(o)) {
++    size_t other = satex_kind(pvalue(o));
++    return other != 0 && (kind < 3) != (other < 3);
++  }
++  if (kind < 3)
++    return !ttisnumber(o) || (kind == 2 && ttisinteger(o) && ivalue(o) < 0);
++  return !ttisstring(o) ||
++         (kind == 6 && strncmp(svalue(o), "luaotfload", 10) != 0);
++}
++
++
+ /*
+ ** Main operation for equality of Lua values; return 't1 == t2'.
+ ** L == NULL means raw equality (no metamethods)
  */
  int luaV_equalobj (lua_State *L, const TValue *t1, const TValue *t2) {
    const TValue *tm;
-+  if (L != NULL && (satex_isunknown(t1) || satex_isunknown(t2)))
++  if (L != NULL && (satex_isunknown(t1) || satex_isunknown(t2))) {
++    if (satex_isunknown(t1) ? satex_differs(t1, t2) : satex_differs(t2, t1))
++      return 0;
 +    return satex_choose(L);
++  }
    if (ttype(t1) != ttype(t2)) {  /* not the same variant? */
      if (ttnov(t1) != ttnov(t2) || ttnov(t1) != LUA_TNUMBER)
        return 0;  /* only numbers can be equal with different variants */
-@@ -435,6 +447,8 @@
+@@ -435,6 +465,8 @@
      case LUA_TTABLE: {
        if (hvalue(t1) == hvalue(t2)) return 1;
        else if (L == NULL) return 0;
@@ -1757,7 +1812,7 @@
        tm = fasttm(L, hvalue(t1)->metatable, TM_EQ);
        if (tm == NULL)
          tm = fasttm(L, hvalue(t2)->metatable, TM_EQ);
-@@ -446,7 +460,7 @@
+@@ -446,7 +478,7 @@
    if (tm == NULL)  /* no TM? */
      return 0;  /* objects are different */
    luaT_callTM(L, tm, t1, t2, L->top, 1);  /* call TM */
@@ -1766,7 +1821,7 @@
  }
  
  
-@@ -519,8 +533,10 @@
+@@ -519,8 +551,10 @@
    switch (ttype(rb)) {
      case LUA_TTABLE: {
        Table *h = hvalue(rb);
@@ -1777,7 +1832,7 @@
        setivalue(ra, luaH_getn(h));  /* else primitive len */
        return;
      }
-@@ -668,7 +684,7 @@
+@@ -668,7 +702,7 @@
        break;
      }
      case OP_LE: case OP_LT: case OP_EQ: {
@@ -1786,7 +1841,7 @@
        L->top--;
        if (ci->callstatus & CIST_LEQ) {  /* "<=" using "<" instead? */
          lua_assert(op == OP_LE);
-@@ -830,12 +846,15 @@
+@@ -830,12 +864,15 @@
        }
        vmcase(OP_GETUPVAL) {
          int b = GETARG_B(i);
@@ -1803,7 +1858,7 @@
          gettableProtected(L, upval, rc, ra);
          vmbreak;
        }
-@@ -846,14 +865,18 @@
+@@ -846,14 +883,18 @@
          vmbreak;
        }
        vmcase(OP_SETTABUP) {
@@ -1823,7 +1878,7 @@
          setobj(L, uv->v, ra);
          luaC_upvalbarrier(L, uv);
          vmbreak;
-@@ -1056,7 +1079,7 @@
+@@ -1056,7 +1097,7 @@
        }
        vmcase(OP_NOT) {
          TValue *rb = RB(i);
@@ -1832,7 +1887,7 @@
          setbvalue(ra, res);
          vmbreak;
        }
-@@ -1111,7 +1134,7 @@
+@@ -1111,7 +1152,7 @@
          vmbreak;
        }
        vmcase(OP_TEST) {
@@ -1841,7 +1896,7 @@
              ci->u.l.savedpc++;
            else
            donextjump(ci);
-@@ -1119,7 +1142,7 @@
+@@ -1119,7 +1160,7 @@
        }
        vmcase(OP_TESTSET) {
          TValue *rb = RB(i);
@@ -1850,7 +1905,7 @@
            ci->u.l.savedpc++;
          else {
            setobjs2s(L, ra, rb);
-@@ -1217,6 +1240,8 @@
+@@ -1217,6 +1258,8 @@
          TValue *pstep = ra + 2;
          lua_Integer ilimit;
          int stopnow;
@@ -1859,7 +1914,7 @@
          if (ttisinteger(init) && ttisinteger(pstep) &&
              forlimit(plimit, &ilimit, ivalue(pstep), &stopnow)) {
            /* all values are integer */
-@@ -1277,6 +1302,8 @@
+@@ -1277,6 +1320,8 @@
          for (; n > 0; n--) {
            TValue *val = ra+n;
            luaH_setint(L, h, last--, val);

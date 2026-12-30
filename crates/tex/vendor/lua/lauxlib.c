@@ -50,7 +50,7 @@ static int findfield (lua_State *L, int objidx, int level) {
   while (lua_next(L, -2)) {  /* for each pair in table */
     if (lua_type(L, -2) == LUA_TSTRING &&  /* ignore non-string keys */
         !(lua_type(L, -1) == LUA_TLIGHTUSERDATA &&  /* satex: and the unknown value */
-          lua_touserdata(L, -1) == (void *)&satex_unknown_tag)) {
+          satex_istag(lua_touserdata(L, -1)))) {
       if (lua_rawequal(L, objidx, -1)) {  /* found object? */
         lua_pop(L, 1);  /* remove value (but keep name) */
         return 1;
@@ -166,7 +166,7 @@ LUALIB_API void luaL_traceback (lua_State *L, lua_State *L1,
 /* satex: an argument that is the unknown value fails as unknown. */
 static void satex_checkarg (lua_State *L, int arg) {
   if (lua_type(L, arg) == LUA_TLIGHTUSERDATA &&
-      lua_touserdata(L, arg) == (void *)&satex_unknown_tag)
+      satex_istag(lua_touserdata(L, arg)))
     luaL_error(L, "satex: unknown");
 }
 

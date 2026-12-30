@@ -30,7 +30,52 @@ unsafe extern "C" {
 /// Arithmetic, concatenation, length and indexing give it again. The patched VM fails the run when it is tested,
 /// compared, used as a key or converted.
 fn marker(_: &State) -> R<LV> {
-    Ok(LV::LightUserData(mlua::LightUserData(satex_unknown_address())))
+    Ok(unknown_of(Lacks::Any))
+}
+
+/// What is known of an unknown value: its offset from the VM's tag.
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub(super) enum Lacks {
+    Any,
+    Whole,
+    Natural,
+    Text,
+    /// The digits of such a number, as `tostring` gives them.
+    WholeText,
+    NaturalText,
+    /// A string that starts with `luaotfload`.
+    LoaderText,
+}
+
+const LACKS: [Lacks; 7] =
+    [Lacks::Any, Lacks::Whole, Lacks::Natural, Lacks::Text, Lacks::WholeText, Lacks::NaturalText, Lacks::LoaderText];
+
+impl Lacks {
+    /// Whether it prints as a number, and if so whether one not negative.
+    fn digits(self) -> Option<bool> {
+        match self {
+            Lacks::Whole | Lacks::WholeText => Some(false),
+            Lacks::Natural | Lacks::NaturalText => Some(true),
+            Lacks::Any | Lacks::Text | Lacks::LoaderText => None,
+        }
+    }
+}
+
+fn unknown_of(kind: Lacks) -> LV {
+    LV::LightUserData(mlua::LightUserData(satex_unknown_address().cast::<u8>().wrapping_add(kind as usize).cast()))
+}
+
+fn lacks(v: &LV) -> Option<Lacks> {
+    let LV::LightUserData(p) = v else { return None };
+    LACKS.into_iter().find(|&kind| matches!(unknown_of(kind), LV::LightUserData(of) if std::ptr::eq(of.0, p.0)))
+}
+
+/// A number the machine holds, with its sign where it is not known.
+fn number(lua: &State, n: Option<i64>, num: Option<crate::engine::value::Num>) -> R<MultiValue> {
+    match n {
+        Some(n) => ret(lua, n),
+        None => ret(lua, unknown_of(if num.is_some_and(|num| num.lo >= 0) { Lacks::Natural } else { Lacks::Whole })),
+    }
 }
 
 impl IntoLua for &LuaKey {
@@ -43,7 +88,7 @@ impl IntoLua for &LuaKey {
 }
 
 fn is_unknown(v: &LV) -> bool {
-    matches!(v, LV::LightUserData(p) if std::ptr::eq(p.0, satex_unknown_address()))
+    lacks(v).is_some()
 }
 
 // SAFETY: `lua_CFunction`s of the vendored Lua and LPeg, with their C signature
@@ -112,7 +157,16 @@ const AFTER_CHOICE: &[&str] = &[
 ];
 
 /// Calls that only answer: about something unknown, the answer is unknown.
-const ANSWERS: &[&str] = &["font.id", "satex.font_provides", "satex.register_get", "tex.sp", "md5.sum"];
+const ANSWERS: &[&str] = &[
+    "font.id",
+    "satex.current_font",
+    "satex.font_provides",
+    "satex.font_has_glyph",
+    "satex.font_slot_of_name",
+    "satex.register_get",
+    "tex.sp",
+    "md5.sum",
+];
 
 const ANONYMOUS: char = '\u{4}';
 
@@ -211,7 +265,7 @@ enum Kept {
     Bool(bool),
     Int(i64),
     Text(Vec<u8>),
-    Unknown,
+    Unknown(Lacks),
     Token(Token),
     Tokens(Vec<Token>),
 }
@@ -506,6 +560,11 @@ impl<'r, 'a> Run<'r, 'a> {
 enum Pending {
     Print(Print),
     Tokens(Vec<Token>),
+    /// The digits of a number, `line` as `tex.print` ends one.
+    Number {
+        natural: bool,
+        line: bool,
+    },
     Unknown,
 }
 
@@ -530,7 +589,10 @@ const OPS: &[(&str, Op)] = &[
     ("satex.typesets", typesets),
     ("satex.chdir", chdir),
     ("satex.parameter_set", parameter_set),
+    ("satex.current_font", current_font),
     ("satex.font_provides", font_provides),
+    ("satex.font_has_glyph", font_has_glyph),
+    ("satex.font_slot_of_name", font_slot_of_name),
     ("satex.new_font", new_font),
     ("satex.append", append),
     ("font.id", font_id),
@@ -628,11 +690,19 @@ fn new_state(memory: u64, steps: u64, jit: bool) -> R<State> {
         MetaMethod::BNot,
         MetaMethod::Shl,
         MetaMethod::Shr,
-        MetaMethod::Concat,
         MetaMethod::Len,
     ] {
         unknown_mt.set(mm.name(), lua.create_function(|lua, _: MultiValue| marker(lua))?)?;
     }
+    // Joining numbers and strings gives a string. Another value may have its own way to join.
+    let joined = lua.create_function(|_, args: MultiValue| {
+        let plain = |v: &LV| match lacks(v) {
+            Some(kind) => kind != Lacks::Any,
+            None => matches!(v, LV::String(_) | LV::Integer(_) | LV::Number(_)),
+        };
+        Ok(unknown_of(if args.iter().all(plain) { Lacks::Text } else { Lacks::Any }))
+    })?;
+    unknown_mt.set(MetaMethod::Concat.name(), joined)?;
     lua.set_type_metatable::<mlua::LightUserData>(Some(unknown_mt));
     let libraries = lua.create_table()?;
     for (k, (name, _)) in OPS.iter().enumerate() {
@@ -646,6 +716,9 @@ fn new_state(memory: u64, steps: u64, jit: bool) -> R<State> {
             }
         };
         table.set(field, lua.create_function(move |lua, args: MultiValue| dispatch(lua, k, args))?)?;
+    }
+    for (kind, name) in LACKS.into_iter().zip(HOLES) {
+        lua.globals().raw_set(name, unknown_of(kind))?;
     }
     let satex: Table = libraries.get("satex")?;
     satex.set("marker", marker(&lua)?)?;
@@ -1217,7 +1290,16 @@ fn enter(
                     tokens.extend(super::print_tokens(m, &print, ends && i + 1 == n, &mut state, span))
                 }
                 Pending::Tokens(t) => tokens.extend(t),
-                Pending::Unknown => {
+                Pending::Number { natural, line } if m.catcodes.cat('0') == Some(Catcode::Other) => {
+                    let hi = crate::engine::value::WORD_MAX;
+                    let lo = if natural { 0 } else { -hi };
+                    tokens.extend(m.digits_in(crate::engine::value::Num::range(lo, hi), span));
+                    if line && !(ends && i + 1 == n) {
+                        tokens.push(Token::new(Tok::Chr(' ', Catcode::Space), span));
+                    }
+                    state = LineState::New;
+                }
+                Pending::Unknown | Pending::Number { .. } => {
                     unknown = true;
                     tokens.push(m.unknown_text(of, span));
                 }
@@ -1537,7 +1619,7 @@ fn put_answer(hash: &mut Digest, m: &Machine, answer: &Answer) {
             hash.put(&(12u8, values.len()));
             values.iter().for_each(|v| match v {
                 Kept::Nil => hash.put(&13u8),
-                Kept::Unknown => hash.put(&14u8),
+                Kept::Unknown(kind) => hash.put(&(14u8, *kind as u8)),
                 Kept::Bool(b) => hash.put(&(1u8, b)),
                 Kept::Int(n) => hash.put(&(2u8, n)),
                 Kept::Text(s) => hash.put(&(4u8, s)),
@@ -1567,7 +1649,7 @@ fn answered(result: &R<MultiValue>, failed: bool) -> Answer {
             LV::Integer(n) => Kept::Int(*n),
             LV::String(s) => Kept::Text(s.as_bytes().to_vec()),
             LV::Table(t) => Kept::Tokens(t.sequence_values::<LV>().map(|v| token_of(&v.ok()?)).collect::<Option<_>>()?),
-            v if is_unknown(v) => Kept::Unknown,
+            v if let Some(kind) = lacks(v) => Kept::Unknown(kind),
             v => Kept::Token(token_of(v)?),
         })
     };
@@ -1590,7 +1672,7 @@ fn given(m: &Machine, lua: &State, answer: &Answer) -> R<MultiValue> {
                     Kept::Bool(b) => LV::Boolean(*b),
                     Kept::Int(n) => LV::Integer(*n),
                     Kept::Text(s) => LV::String(lua.create_string(s)?),
-                    Kept::Unknown => marker(lua)?,
+                    Kept::Unknown(kind) => unknown_of(*kind),
                     Kept::Token(t) => token_value(lua, *t)?,
                     Kept::Tokens(list) => LV::Table(
                         lua.create_sequence_from(list.iter().map(|t| token_value(lua, *t)).collect::<R<Vec<_>>>()?)?,
@@ -1817,6 +1899,101 @@ fn scan_argument<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiVal
     text_value(run.m, lua, &body)
 }
 
+/// The names a chunk reads the unknown values by ([`Lacks`]).
+const HOLES: [&str; 7] = [
+    "satex_unknown",
+    "satex_unknown_whole",
+    "satex_unknown_natural",
+    "satex_unknown_text",
+    "satex_unknown_whole_text",
+    "satex_unknown_natural_text",
+    "satex_unknown_loader_text",
+];
+
+/// The Lua code of `text`: a number not known stands as the unknown number, and a string it stands in as an unknown
+/// string, since digits end none.
+pub(super) fn code(m: &Machine, text: &[Token]) -> String {
+    let hole = |t: &Token| {
+        let sym = t.cs().filter(|&s| m.is_unknown_marker(s))?;
+        m.typed_digits_of(sym).map(|num| if num.lo >= 0 { NATURAL_HOLE } else { WHOLE_HOLE })
+    };
+    let mut code = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.iter().position(|t| hole(t).is_some()) {
+        code.push_str(&crate::engine::tex::lua_string(&rest[..at], &m.out.interner));
+        code.extend(hole(&rest[at]));
+        rest = &rest[at + 1..];
+    }
+    if code.is_empty() && rest.len() == text.len() {
+        return crate::engine::tex::lua_string(text, &m.out.interner);
+    }
+    code.push_str(&crate::engine::tex::lua_string(rest, &m.out.interner));
+    fill(&code)
+}
+
+/// No characters, so no file has them.
+const WHOLE_HOLE: char = '\u{fdd1}';
+const NATURAL_HOLE: char = '\u{fdd2}';
+
+fn fill(code: &str) -> String {
+    let is_hole = |c: char| matches!(c, WHOLE_HOLE | NATURAL_HOLE);
+    let name = |c: char, text: usize| HOLES[text + if c == NATURAL_HOLE { 2 } else { 1 }];
+    let word = |c: char| c.is_alphanumeric() || matches!(c, '_' | '.') || is_hole(c);
+    let chars: Vec<char> = code.chars().collect();
+    let long = |at: usize| {
+        let level = chars[at + 1..].iter().take_while(|&&c| c == '=').count();
+        (chars.get(at + 1 + level) == Some(&'[')).then_some(level)
+    };
+    let closed = |from: usize, level: usize| {
+        let end: Vec<char> = format!("]{}]", "=".repeat(level)).chars().collect();
+        (from..chars.len()).find(|&i| chars[i..].starts_with(&end)).map_or(chars.len(), |i| i + end.len())
+    };
+    let mut out = String::with_capacity(code.len());
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let comment = c == '-' && chars.get(i + 1) == Some(&'-');
+        let end = match c {
+            '-' if comment => match chars.get(i + 2).filter(|&&c| c == '[').and_then(|_| long(i + 2)) {
+                Some(level) => closed(i + 2, level),
+                None => (i..chars.len()).find(|&j| chars[j] == '\n').unwrap_or(chars.len()),
+            },
+            '"' | '\'' => {
+                let mut j = i + 1;
+                while j < chars.len() && chars[j] != c && chars[j] != '\n' {
+                    j += 1 + usize::from(chars[j] == '\\');
+                }
+                (j + 1).min(chars.len())
+            }
+            '[' if let Some(level) = long(i) => closed(i, level),
+            _ => {
+                let alone = is_hole(c) && !(i > 0 && word(chars[i - 1])) && !chars.get(i + 1).is_some_and(|&c| word(c));
+                match alone {
+                    true => out.push_str(&format!("({})", name(c, 0))),
+                    false => out.push(c),
+                }
+                i += 1;
+                continue;
+            }
+        };
+        let part = &chars[i..end];
+        match !comment && part.iter().any(|&c| is_hole(c)) {
+            true => {
+                let whole = match part {
+                    ['"' | '\'', c, _] => name(*c, 3),
+                    _ => HOLES[3],
+                };
+                out.push_str(&format!("({whole}"));
+                out.extend(part.iter().filter(|&&c| c == '\n'));
+                out.push(')');
+            }
+            false => out.extend(part),
+        }
+        i = end;
+    }
+    out
+}
+
 pub(super) fn general_text(m: &mut Machine, expand: bool) -> Vec<Token> {
     let body = m.read_general_text();
     if expand { m.expand_tokens(Rc::from(body)) } else { body }
@@ -1842,8 +2019,11 @@ fn tex_sp<'r, 'a>(_: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<
 }
 
 fn scan_int<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
-    let n = run.borrow_mut().m.scan_int();
-    value(lua, n)
+    let (n, num) = {
+        let m = &mut run.borrow_mut().m;
+        (m.scan_int(), m.abs)
+    };
+    number(lua, n, num)
 }
 
 fn scan_dimen<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
@@ -2103,7 +2283,19 @@ fn put(run: &mut Run, lua: &State, v: &LV, strings: impl Fn(Vec<String>, Span) -
     for same in leaves.chunk_by(|a, b| is_text(a) && is_text(b)) {
         let pending = match &same[0] {
             v if is_text(v) => strings(same.iter().map(|v| text(lua, v)).collect::<R<_>>()?, run.span),
-            v => token_of(v).map_or(Pending::Unknown, |t| Pending::Tokens(vec![t])),
+            v => match (token_of(v), lacks(v).and_then(Lacks::digits)) {
+                (Some(t), _) => Pending::Tokens(vec![t]),
+                (None, Some(natural)) => match strings(vec!["0".into()], run.span) {
+                    Pending::Print(Print { lines, table, .. }) if table.is_none_or(|n| n < 0) => {
+                        Pending::Number { natural, line: lines }
+                    }
+                    Pending::Tokens(t) if matches!(t[..], [Token { tok: Tok::Chr(_, Catcode::Other), .. }]) => {
+                        Pending::Number { natural, line: false }
+                    }
+                    _ => Pending::Unknown,
+                },
+                (None, _) => Pending::Unknown,
+            },
         };
         run.out.push(pending);
     }
@@ -2171,7 +2363,7 @@ fn tex_index<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
             match run.m.env.meaning(sym) {
                 Meaning::Primitive(crate::engine::builtins::Primitive::IntegerParameter) => {
                     let v = run.m.int_parameter(&key);
-                    value(lua, v)
+                    number(lua, v, None)
                 }
                 _ => ret(lua, marker(lua)?),
             }
@@ -2234,7 +2426,7 @@ fn register_get<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
         RegKind::Count => value.as_int(),
         _ => value.as_dimen(),
     };
-    self::value(lua, n)
+    number(lua, n, value.num().map(|(_, num)| num))
 }
 
 fn register_set<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
@@ -2578,11 +2770,29 @@ fn append<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> 
     ret(lua, ())
 }
 
+fn current_font<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
+    let m = &mut run.borrow_mut().m;
+    let id = m.current_font().and_then(|font| m.font_order(font));
+    value(lua, id)
+}
+
 fn font_provides<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let id = int(lua, &arg(&args, 0))?;
     let asked: Vec<String> = args.iter().skip(1).map(|v| text(lua, v)).collect::<R<_>>()?;
     let answer = run.borrow_mut().m.font_provides(id, &asked);
     ret(lua, known(lua, answer)?)
+}
+
+fn font_has_glyph<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let (id, c) = (int(lua, &arg(&args, 0))?, int(lua, &arg(&args, 1))?);
+    let answer = run.borrow_mut().m.font_has_glyph(id, c);
+    ret(lua, known(lua, answer)?)
+}
+
+fn font_slot_of_name<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let (id, name) = (int(lua, &arg(&args, 0))?, text(lua, &arg(&args, 1))?);
+    let slot = known(lua, run.borrow_mut().m.font_slot_of_name(id, &name))?;
+    ret(lua, slot.map_or(LV::Boolean(false), |slot| LV::Integer(slot.into())))
 }
 
 fn file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {

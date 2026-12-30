@@ -10,8 +10,10 @@ use std::cell::{OnceCell, RefCell};
 use std::rc::Rc;
 use ttf_parser::gpos::{PairAdjustment, PositioningSubtable as Pos, SingleAdjustment, ValueRecord};
 use ttf_parser::gsub::SubstitutionSubtable as Sub;
-use ttf_parser::opentype_layout::LayoutTable;
-use ttf_parser::{GlyphId, Tag};
+use ttf_parser::opentype_layout::{
+    ChainedContextLookup, ChainedSequenceRule, ContextLookup, LayoutTable, SequenceLookupRecord, SequenceRule,
+};
+use ttf_parser::{GlyphId, LazyArray16, Tag};
 
 pub const GLYPH: u32 = 1 << 29;
 pub const LOOSE: u32 = 1 << 30;
@@ -48,14 +50,20 @@ pub struct Shaping {
     liga: Vec<u16>,
     others: Vec<(u8, u16)>,
     all_loose: bool,
-    mapped: Vec<u32>,
+    /// The texts the font's mapping reads.
+    mapped: Vec<Vec<u32>>,
     glyph_heights: bool,
     lua: bool,
     harf: bool,
+    /// Whether luaotfload's `itlc` is on, `None` where its amount is another.
+    itlc: Option<bool>,
     legacy_kern: Option<bool>,
     touched: RefCell<HashMap<u16, bool>>,
     kerns: RefCell<HashMap<(u16, u16), Option<i64>>>,
     ligatures: RefCell<HashMap<LigKey, Option<Option<u32>>>>,
+    parts: RefCell<HashMap<u32, Option<Rc<[u16]>>>>,
+    meets: RefCell<HashMap<(u16, u16), Option<u16>>>,
+    after: RefCell<HashMap<u16, bool>>,
     absorbed: OnceCell<Vec<u8>>,
     bounds: OnceCell<Vec<(i16, i16)>>,
     hull: OnceCell<Option<[(i64, i64); 3]>>,
@@ -104,7 +112,7 @@ fn scaled(units: (i64, i64), size: i64, upem: i64) -> Dim {
 /// Text the default shaper sets glyph by glyph: Latin, digits, punctuation, kana and Han with their full-width forms
 /// (no marks, ignorables, compatibility characters or special scripts, as Hangul is one).
 fn plain(c: u32) -> bool {
-    matches!(c, 0x21..=0x7e | 0xa1..=0xac | 0xae..=0x2af | 0x2010..=0x2027 | 0x2030..=0x205e
+    matches!(c, 0x21..=0x7e | 0xa1..=0xac | 0xae..=0x2af | 0x1e00..=0x1eff | 0x2010..=0x2027 | 0x2030..=0x205e
         | 0x3001..=0x3029 | 0x3041..=0x3096 | 0x309b..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff
         | 0xff01..=0xff9d | 0x20000..=0x2a6df | 0x2a700..=0x2ebef | 0x30000..=0x323af)
 }
@@ -115,7 +123,7 @@ impl Shaping {
         features: &str,
         lua: bool,
         glyph_heights: bool,
-        mut mapping: impl FnMut(&str) -> Option<Vec<u32>>,
+        mut mapping: impl FnMut(&str) -> Option<Vec<Vec<u32>>>,
     ) -> Option<Shaping> {
         let face = map.face()?;
         let raw = face.raw_face();
@@ -128,6 +136,7 @@ impl Shaping {
             on.insert(Tag::from_bytes(t), if certain { On::Certain } else { On::Maybe });
         }
         let (mut script, mut language, mut mapped, mut harf) = (None, None, Vec::new(), false);
+        let mut itlc = Some(true);
         for item in features.split([';', ',']).map(str::trim).filter(|s| !s.is_empty()) {
             let (key, value) = item.split_once('=').map_or((item, None), |(k, v)| (k.trim(), Some(v.trim())));
             match (key, value) {
@@ -148,6 +157,10 @@ impl Shaping {
                         (_, Some(_)) => (k.trim_start_matches('+'), On::Maybe),
                     };
                     let t = tag(name)?;
+                    if name == "itlc" {
+                        let off = k.starts_with('-') || matches!(v, Some("no" | "false"));
+                        itlc = (off || matches!(state, On::Certain)).then_some(!off);
+                    }
                     if k.starts_with('-') || matches!(v, Some("no" | "false")) {
                         on.remove(&t);
                     } else {
@@ -156,7 +169,6 @@ impl Shaping {
                 }
             }
         }
-        mapped.sort_unstable();
         let mut s = Shaping {
             pairs: Vec::new(),
             liga: Vec::new(),
@@ -166,10 +178,14 @@ impl Shaping {
             glyph_heights,
             lua,
             harf,
+            itlc,
             legacy_kern: None,
             touched: RefCell::default(),
             kerns: RefCell::default(),
             ligatures: RefCell::default(),
+            parts: RefCell::default(),
+            meets: RefCell::default(),
+            after: RefCell::default(),
             absorbed: OnceCell::new(),
             bounds: OnceCell::new(),
             hull: OnceCell::new(),
@@ -195,9 +211,7 @@ impl Shaping {
                 };
                 let kinds: Vec<u8> = (0..lookup.subtables.len()).filter_map(kind).collect();
                 let all = |want: u8| !kinds.is_empty() && kinds.iter().all(|&x| x == want);
-                if kinds.contains(&CONTEXT) {
-                    s.all_loose = true;
-                } else if state == On::Certain && plain_flags && k == 1 && all(PAIR) {
+                if state == On::Certain && plain_flags && k == 1 && all(PAIR) {
                     s.pairs.push(index);
                 } else if state == On::Certain && plain_flags && k == 0 && all(LIGA) {
                     s.liga.push(index);
@@ -264,7 +278,7 @@ impl Shaping {
             return true;
         }
         let c = t & !GLYPH;
-        if t & GLYPH == 0 && (!plain(c) || self.mapped.binary_search(&c).is_ok()) {
+        if t & GLYPH == 0 && (!plain(c) || self.mapped.iter().any(|text| *text == [c])) {
             return true;
         }
         let Some(g) = self.glyph(t) else { return true };
@@ -283,20 +297,139 @@ impl Shaping {
             return true;
         }
         let tables = [face.tables().gsub, face.tables().gpos];
-        self.others.iter().any(|&(k, i)| {
-            let Some(lookup) = tables[usize::from(k)].and_then(|t| t.lookups.get(i)) else { return true };
-            (0..lookup.subtables.len()).any(|j| {
-                if k == 0 {
-                    lookup.subtables.get::<Sub>(j).is_none_or(|s| s.coverage().contains(gid))
-                } else {
-                    lookup.subtables.get::<Pos>(j).is_none_or(|s| match s {
-                        Pos::MarkToBase(_) | Pos::MarkToLigature(_) | Pos::MarkToMark(_) => false,
-                        Pos::Pair(p) => p.coverage().contains(gid) || pair_second(&p, gid),
-                        s => s.coverage().contains(gid),
-                    })
-                }
+        self.contexts_ask(gid, Ask::Free).is_some()
+            || self.others.iter().any(|&(k, i)| {
+                let Some(lookup) = tables[usize::from(k)].and_then(|t| t.lookups.get(i)) else { return true };
+                (0..lookup.subtables.len()).any(|j| {
+                    if k == 0 {
+                        lookup.subtables.get::<Sub>(j).is_none_or(|s| match s {
+                            Sub::Context(_) | Sub::ChainContext(_) => false,
+                            s => s.coverage().contains(gid),
+                        })
+                    } else {
+                        lookup.subtables.get::<Pos>(j).is_none_or(|s| match s {
+                            Pos::MarkToBase(_) | Pos::MarkToLigature(_) | Pos::MarkToMark(_) => false,
+                            Pos::Context(_) | Pos::ChainContext(_) => false,
+                            Pos::Pair(p) => p.coverage().contains(gid) || pair_second(&p, gid),
+                            s => s.coverage().contains(gid),
+                        })
+                    }
+                })
             })
-        }) || self.absorbed().get(usize::from(g)).is_none_or(|&b| b & 2 != 0)
+            || self.absorbed().get(usize::from(g)).is_none_or(|&b| b & 2 != 0)
+    }
+
+    /// The first lookup in use with a contextual rule that may change `g`, by what stands next to it.
+    fn contexts_ask(&self, g: GlyphId, ask: Ask) -> Option<u16> {
+        let Some(face) = self.map.face() else { return Some(0) };
+        let tables = [face.tables().gsub, face.tables().gpos];
+        let space = self.map.glyphs.get(&32).and_then(|&g| u16::try_from(g).ok()).map(GlyphId);
+        let asked = self.others.iter().filter(|&&(k, i)| {
+            let table = tables[usize::from(k)];
+            let Some(lookup) = table.and_then(|t| t.lookups.get(i)) else { return false };
+            // A lookup that skips letters may read one further away.
+            let skips = lookup.flags.ignore_base_glyphs() || lookup.flags.ignore_ligatures();
+            let query = Query { g, ask, space, skips, table, gsub: k == 0 };
+            (0..lookup.subtables.len()).any(|j| match k {
+                0 => match lookup.subtables.get::<Sub>(j) {
+                    Some(Sub::Context(c)) => query.context(&c),
+                    Some(Sub::ChainContext(c)) => query.chain(&c),
+                    _ => false,
+                },
+                _ => match lookup.subtables.get::<Pos>(j) {
+                    Some(Pos::Context(c)) => query.context(&c),
+                    Some(Pos::ChainContext(c)) => query.chain(&c),
+                    _ => false,
+                },
+            })
+        });
+        // `GPOS` applies after all of `GSUB`.
+        asked.map(|&(k, i)| if k == 0 { i } else { u16::MAX }).min()
+    }
+
+    /// Whether `c` right after `left` makes the font's mapping act on either, or a contextual rule of a lookup before
+    /// `until`: one after it finds the ligature the two became.
+    fn meet(&self, left: u32, gl: u16, c: u32, gc: u16, until: Option<u16>) -> bool {
+        let mapped = self.mapped.iter().any(|text| match left & GLYPH {
+            0 => text.windows(2).any(|w| w == [left, c]),
+            _ => text.iter().skip(1).any(|&m| m == c),
+        });
+        let parts = if left & GLYPH == 0 { None } else { self.parts(left) };
+        let right = GlyphId(gc);
+        mapped
+            || [gl].iter().chain(parts.iter().filter_map(|p| p.last())).any(|&l| {
+                let first = *self.meets.borrow_mut().entry((l, gc)).or_insert_with(|| {
+                    let asks = [(GlyphId(l), Ask::Right(right)), (right, Ask::Left(GlyphId(l)))];
+                    asks.into_iter().filter_map(|(g, ask)| self.contexts_ask(g, ask)).min()
+                });
+                first.is_some_and(|i| until.is_none_or(|until| i < until))
+            })
+    }
+
+    /// The glyphs the ligature `t` is made of, where one entry of its lookup alone makes it.
+    fn parts(&self, t: u32) -> Option<Rc<[u16]>> {
+        let of = || {
+            let face = self.map.face()?;
+            let lookup = face.tables().gsub?.lookups.get(self.lookup_of(t)?)?;
+            let mut found = None;
+            for sub in lookup.subtables.into_iter::<Sub>() {
+                let Sub::Ligature(l) = sub else { return None };
+                for g in 0..self.map.num_glyphs as u16 {
+                    let Some(set) = l.coverage.get(GlyphId(g)).and_then(|i| l.ligature_sets.get(i)) else { continue };
+                    for lig in set.into_iter().filter(|lig| lig.glyph.0 == t as u16) {
+                        let parts: Rc<[u16]> = [g].into_iter().chain(lig.components.into_iter().map(|c| c.0)).collect();
+                        if found.replace(parts).is_some() {
+                            return None;
+                        }
+                    }
+                }
+            }
+            found
+        };
+        self.parts.borrow_mut().entry(t).or_insert_with(of).clone()
+    }
+
+    fn lookup_of(&self, ligature: u32) -> Option<u16> {
+        self.liga.get(((ligature >> 16 & 0x1fff) as usize).checked_sub(1)?).copied()
+    }
+
+    /// What `c` makes of the ligature `t`, as the font lists longer ligatures first: `None` nothing, `Some(None)` unknown.
+    fn grown(&self, t: u32, c: u16) -> Option<Option<u32>> {
+        let parts = self.parts(t);
+        let of = |parts: &[u16]| {
+            let face = self.map.face()?;
+            let lookup = face.tables().gsub?.lookups.get(self.lookup_of(t)?)?;
+            for sub in lookup.subtables.into_iter::<Sub>() {
+                let Sub::Ligature(l) = sub else { return Some(None) };
+                let Some(set) = l.coverage.get(GlyphId(parts[0])).and_then(|i| l.ligature_sets.get(i)) else {
+                    continue;
+                };
+                for lig in set {
+                    if lig.glyph.0 == t as u16 {
+                        return None;
+                    }
+                    let mut more = lig.components.into_iter().map(|g| g.0);
+                    if parts[1..].iter().chain([&c]).all(|&g| more.next() == Some(g)) {
+                        let whole = more.next().is_none();
+                        return Some(whole.then(|| t & !0xffff | u32::from(lig.glyph.0)));
+                    }
+                }
+            }
+            None
+        };
+        parts.map_or(Some(None), |parts| of(&parts))
+    }
+
+    /// Whether a rule may act on `c` for what stands before it.
+    fn reads_before(&self, c: u32) -> bool {
+        self.mapped.iter().any(|text| text.iter().skip(1).any(|&m| m == c))
+            || self.glyph(c).is_none_or(|g| {
+                *self
+                    .after
+                    .borrow_mut()
+                    .entry(g)
+                    .or_insert_with(|| self.contexts_ask(GlyphId(g), Ask::AnyLeft).is_some())
+            })
     }
 
     fn absorbed(&self) -> &Vec<u8> {
@@ -329,18 +462,23 @@ impl Shaping {
         let absorbed =
             |c: u32| self.glyph(c).is_none_or(|g| self.absorbed().get(usize::from(g)).is_none_or(|&b| b != 0));
         if ll || lc {
-            let next = if lc || absorbed(c) { c | LOOSE } else { c };
+            let next = if lc || absorbed(c) || self.reads_before(c) { c | LOOSE } else { c };
             return Step::Next { left_loose: true, kern: 0, next };
         }
         let (Some(gl), Some(gc)) = (self.glyph(left), self.glyph(c)) else { unreachable!("loose checks the map") };
-        {
-            let from = if left & GLYPH == 0 { 0 } else { (left >> 16 & 0x1fff) as usize };
-            let lig = *self.ligatures.borrow_mut().entry((gl, from, gc)).or_insert_with(|| self.ligature(gl, from, gc));
-            match lig {
-                Some(Some(lig)) if !self.loose(lig) => return Step::Lig(lig),
-                Some(_) => return Step::Next { left_loose: true, kern: 0, next: c | LOOSE },
-                None => {}
-            }
+        let from = if left & GLYPH == 0 { 0 } else { (left >> 16 & 0x1fff) as usize };
+        let grown = if left & GLYPH == 0 { None } else { self.grown(left, gc) };
+        let lig = grown.or_else(|| {
+            *self.ligatures.borrow_mut().entry((gl, from, gc)).or_insert_with(|| self.ligature(gl, from, gc))
+        });
+        let until = lig.flatten().and_then(|lig| self.lookup_of(lig));
+        if self.meet(left, gl, c, gc, until) {
+            return Step::Next { left_loose: true, kern: 0, next: c | LOOSE };
+        }
+        match lig {
+            Some(Some(lig)) if !self.loose(lig) => return Step::Lig(lig),
+            Some(_) => return Step::Next { left_loose: true, kern: 0, next: c | LOOSE },
+            None => {}
         }
         match self.kern(gl, gc) {
             Some(k) => Step::Next { left_loose: false, kern: k, next: c },
@@ -363,15 +501,20 @@ impl Shaping {
             // Each subtable covering `a` is tried in turn, and the first matching entry applies.
             for l in subs().filter(|_| k >= from) {
                 let Some(i) = l.coverage.get(GlyphId(a)) else { continue };
+                // A longer one listed first is what a later letter makes of the shorter ([`Shaping::grown`]).
+                let mut longer = false;
                 for lig in l.ligature_sets.get(i)? {
                     match lig.components.get(0) {
                         Some(x) if x.0 == b && lig.components.len() == 1 && !earlier_takes_b => {
                             return Some(Some(GLYPH | (k as u32 + 1) << 16 | u32::from(lig.glyph.0)));
                         }
-                        Some(x) if x.0 == b => return Some(None),
+                        Some(x) if x.0 == b => longer = true,
                         None => return Some(None),
                         _ => {}
                     }
+                }
+                if longer {
+                    return Some(None);
                 }
             }
             earlier_takes_b |= subs().any(|l| l.coverage.contains(GlyphId(b)));
@@ -452,6 +595,31 @@ impl Shaping {
         GlyphBox { advance: Some(adv), width, height, depth }
     }
 
+    /// Whether `c` of a math font has no italic correction. A font without a `MATH` table is set by TeX's old rules.
+    pub fn math_upright(&self, c: u32) -> bool {
+        let face = self.map.face();
+        let italics = face.as_ref().and_then(|f| f.tables().math).and_then(|m| m.glyph_info);
+        self.glyph(c)
+            .zip(italics)
+            .is_some_and(|(g, i)| i.italic_corrections.and_then(|v| v.get(GlyphId(g))).is_none_or(|v| v.value == 0))
+    }
+
+    /// luaotfload's `font-imp-italics`: the kern of `\/` after `t`. TeX still sees the letters a ligature is made of.
+    pub fn italic(&self, t: u32, size: i64) -> Option<i64> {
+        let last = if t & GLYPH == 0 { None } else { Some(*self.parts(t)?.last()?) };
+        if !self.lua || self.harf || last.is_none() && self.loose(t) {
+            return None;
+        }
+        let g = last.or_else(|| self.glyph(t))?;
+        let face = self.map.face()?;
+        if !self.itlc? || face.italic_angle() == 0.0 {
+            return Some(0);
+        }
+        let right = face.glyph_bounding_box(GlyphId(g)).map_or(0, |b| i64::from(b.x_max));
+        let adv = i64::from(*self.map.advances.get(usize::from(g)).or(self.map.advances.last())?);
+        self.extent((right - adv + 20).max(0), size).known()
+    }
+
     pub fn node_box(&self, g: i64, size: i64) -> Option<[Dim; 3]> {
         let g = usize::try_from(g).ok()?;
         let &(lo, hi) = self.bounds().get(g)?;
@@ -497,7 +665,7 @@ impl Shaping {
     pub fn lacks(&self, c: u32) -> bool {
         let silent = matches!(c, 0..=0x20 | 0x7f..=0xa0 | 0xad | 0x300..=0x36f | 0x2000..=0x200f | 0x2028..=0x202f
             | 0x205f..=0x206f | 0x3000 | 0xfe00..=0xfe0f | 0xfeff | 0xe0000..);
-        !silent && !self.map.glyphs.contains_key(&c) && self.mapped.binary_search(&c).is_err()
+        !silent && !self.map.glyphs.contains_key(&c) && !self.mapped.iter().flatten().any(|&m| m == c)
     }
 
     pub fn per_glyph(&self) -> bool {
@@ -512,6 +680,11 @@ impl Shaping {
     fn extent(&self, units: i64, size: i64) -> Dim {
         let upem = i64::from(self.map.units_per_em.max(1));
         rounded(units, size, upem, if self.lua { Rule::Nearest } else { Rule::Single })
+    }
+
+    /// The kern `units` between two glyphs set one by one.
+    pub fn kern_item(&self, units: i64, size: Option<i64>) -> Option<Dim> {
+        size.filter(|_| self.per_glyph()).map(|z| if units == 0 { Dim::exact(0) } else { self.item(units, z) })
     }
 
     pub fn word(&self, units: i64, size: i64, loose: bool) -> Dim {
@@ -624,21 +797,168 @@ impl Shaping {
                 bottom = (bottom.0.min(d), bottom.1.max(d));
             }
         }
-        let width = (grow * (amin + kx.0).min(0), grow * (amax + kx.1));
+        // Its kern with the glyph before was taken for the glyph it was when read.
+        let before = kx.1 - kx.0;
+        let width = ((grow * (amin + kx.0)).min(0) - before, grow * (amax + kx.1) + before);
         let height = (top.0 + ky.0, if marks { i64::MAX } else { top.1 + ky.1 });
         let depth = (bottom.0 - ky.1, if marks { i64::MAX } else { bottom.1 - ky.0 });
         Some([width, height, depth])
     }
 }
 
+/// What a lookup a contextual rule names may do to one glyph.
+#[derive(Clone, Copy, PartialEq)]
+enum Acts {
+    /// It reads glyph by glyph, this one or not.
+    Alone(bool),
+    /// It reads several glyphs, of the rule's input or after it: this one or not.
+    Spans(bool),
+}
+
+impl Acts {
+    fn of(table: Option<LayoutTable>, gsub: bool, index: u16, g: GlyphId) -> Acts {
+        let Some(table) = table else { return Acts::Spans(true) };
+        let Some(lookup) = table.lookups.get(index) else { return Acts::Alone(false) };
+        let (mut alone, mut read) = (true, false);
+        for j in 0..lookup.subtables.len() {
+            let (single, reads) = match (gsub, lookup.subtables.get::<Sub>(j), lookup.subtables.get::<Pos>(j)) {
+                (true, Some(Sub::Single(s)), _) => (true, s.coverage().contains(g)),
+                (true, Some(Sub::Alternate(s)), _) => (true, s.coverage.contains(g)),
+                (true, Some(Sub::Ligature(l)), _) => {
+                    let mut ligatures = l.ligature_sets.into_iter().flatten();
+                    (false, l.coverage.contains(g) || ligatures.any(|l| l.components.into_iter().any(|c| c == g)))
+                }
+                (false, _, Some(Pos::Single(s))) => (true, s.coverage().contains(g)),
+                (false, _, Some(Pos::Pair(p))) => (false, p.coverage().contains(g) || pair_second(&p, g)),
+                _ => (false, true),
+            };
+            (alone, read) = (alone && single, read || reads);
+        }
+        if alone { Acts::Alone(read) } else { Acts::Spans(read) }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Ask {
+    /// Whatever stands next to it, or next to a space.
+    Free,
+    /// With this glyph right after it.
+    Right(GlyphId),
+    /// With this glyph right before it, by a rule that reads nothing after it.
+    Left(GlyphId),
+    /// The same with any glyph before it.
+    AnyLeft,
+}
+
+struct Query<'a> {
+    g: GlyphId,
+    ask: Ask,
+    space: Option<GlyphId>,
+    skips: bool,
+    table: Option<LayoutTable<'a>>,
+    gsub: bool,
+}
+
+/// By index, since `ttf_parser`'s iterators end at a set the font leaves out.
+macro_rules! any_rule {
+    ($sets:expr, $holds:expr) => {
+        (0..$sets.len())
+            .filter_map(|i| $sets.get(i))
+            .any(|set| (0..set.len()).filter_map(|i| set.get(i)).any(|rule| $holds(rule)))
+    };
+}
+
+macro_rules! covers {
+    ($coverages:expr, $k:expr, $g:expr) => {
+        $coverages.get($k).is_none_or(|c| c.contains($g))
+    };
+}
+
+impl Query<'_> {
+    /// `later` is the count of input glyphs after the first, `at(k, g)` whether the input may hold `g` at `k`, `sides` the
+    /// same of the glyph before the input and the one after, `None` where the rule reads none there.
+    fn rule(
+        &self,
+        later: u16,
+        records: LazyArray16<SequenceLookupRecord>,
+        at: &dyn Fn(u16, GlyphId) -> bool,
+        sides: [&dyn Fn(GlyphId) -> Option<bool>; 2],
+    ) -> bool {
+        let acts =
+            |r: SequenceLookupRecord| (r.sequence_index, Acts::of(self.table, self.gsub, r.lookup_list_index, self.g));
+        let named: Vec<(u16, Acts)> = records.into_iter().map(acts).collect();
+        let spans = named.iter().any(|(_, a)| matches!(a, Acts::Spans(_)));
+        if matches!(self.ask, Ask::Free) && named.iter().any(|&(_, a)| a == Acts::Spans(true)) {
+            return true;
+        }
+        let acted = |k: u16| spans || named.contains(&(k, Acts::Alone(true)));
+        (0..=later).filter(|&k| !named.is_empty() && acted(k) && at(k, self.g)).any(|k| {
+            let right = |g| if k < later { Some(at(k + 1, g)) } else { sides[1](g) };
+            let left = |g| if k > 0 { Some(at(k - 1, g)) } else { sides[0](g) };
+            let (reads_right, reads_left) = (right(self.g).is_some(), left(self.g).is_some());
+            match self.ask {
+                Ask::Free if self.skips || !reads_right && !reads_left => true,
+                Ask::Free => self.space.is_some_and(|s| if reads_right { right(s) } else { left(s) } == Some(true)),
+                Ask::Right(g) => right(g) == Some(true),
+                Ask::Left(g) => !reads_right && left(g) == Some(true),
+                Ask::AnyLeft => !reads_right && reads_left,
+            }
+        })
+    }
+
+    fn context(&self, c: &ContextLookup) -> bool {
+        let first = |g| c.coverage().contains(g);
+        let none: &dyn Fn(GlyphId) -> Option<bool> = &|_| None;
+        match c {
+            ContextLookup::Format1 { sets, .. } => any_rule!(sets, |r: SequenceRule| {
+                let at = |k: u16, g: GlyphId| if k == 0 { first(g) } else { r.input.get(k - 1) == Some(g.0) };
+                self.rule(r.input.len(), r.lookups, &at, [none, none])
+            }),
+            ContextLookup::Format2 { classes, sets, .. } => any_rule!(sets, |r: SequenceRule| {
+                let at = |k: u16, g| if k == 0 { first(g) } else { r.input.get(k - 1) == Some(classes.get(g)) };
+                self.rule(r.input.len(), r.lookups, &at, [none, none])
+            }),
+            ContextLookup::Format3 { coverages, lookups, .. } => {
+                let at = |k: u16, g| if k == 0 { first(g) } else { covers!(coverages, k - 1, g) };
+                self.rule(coverages.len(), *lookups, &at, [none, none])
+            }
+        }
+    }
+
+    fn chain(&self, c: &ChainedContextLookup) -> bool {
+        use ChainedContextLookup as C;
+        let first = |g| c.coverage().contains(g);
+        match c {
+            C::Format1 { sets, .. } => any_rule!(sets, |r: ChainedSequenceRule| {
+                let at = |k: u16, g: GlyphId| if k == 0 { first(g) } else { r.input.get(k - 1) == Some(g.0) };
+                let side = |s: LazyArray16<u16>, g: GlyphId| s.get(0).map(|x| x == g.0);
+                self.rule(r.input.len(), r.lookups, &at, [&|g| side(r.backtrack, g), &|g| side(r.lookahead, g)])
+            }),
+            C::Format2 { backtrack_classes, input_classes, lookahead_classes, sets, .. } => {
+                any_rule!(sets, |r: ChainedSequenceRule| {
+                    let at =
+                        |k: u16, g| if k == 0 { first(g) } else { r.input.get(k - 1) == Some(input_classes.get(g)) };
+                    let before = |g| r.backtrack.get(0).map(|x| x == backtrack_classes.get(g));
+                    let after = |g| r.lookahead.get(0).map(|x| x == lookahead_classes.get(g));
+                    self.rule(r.input.len(), r.lookups, &at, [&before, &after])
+                })
+            }
+            C::Format3 { backtrack_coverages, input_coverages, lookahead_coverages, lookups, .. } => {
+                let at = |k: u16, g| if k == 0 { first(g) } else { covers!(input_coverages, k - 1, g) };
+                let before = |g| (backtrack_coverages.len() > 0).then(|| covers!(backtrack_coverages, 0, g));
+                let after = |g| (lookahead_coverages.len() > 0).then(|| covers!(lookahead_coverages, 0, g));
+                self.rule(input_coverages.len(), *lookups, &at, [&before, &after])
+            }
+        }
+    }
+}
+
 const PAIR: u8 = 2;
 const LIGA: u8 = 4;
-const CONTEXT: u8 = 7;
 
 fn sub_kind(s: Sub) -> u8 {
     match s {
         Sub::Ligature(_) => LIGA,
-        Sub::Context(_) | Sub::ChainContext(_) | Sub::ReverseChainSingle(_) => CONTEXT,
         _ => 1,
     }
 }
@@ -646,7 +966,6 @@ fn sub_kind(s: Sub) -> u8 {
 fn pos_kind(s: Pos) -> u8 {
     match s {
         Pos::Pair(_) => PAIR,
-        Pos::Context(_) | Pos::ChainContext(_) => CONTEXT,
         _ => 1,
     }
 }
@@ -713,8 +1032,8 @@ fn lookups(table: &LayoutTable, on: &HashMap<Tag, On>, script: Option<Tag>, lang
     out
 }
 
-pub fn mapping_inputs(source: &str) -> Option<Vec<u32>> {
-    Some(mapping_pairs(source)?.into_iter().flat_map(|(from, _)| from).collect())
+pub fn mapping_inputs(source: &str) -> Option<Vec<Vec<u32>>> {
+    Some(mapping_pairs(source)?.into_iter().map(|(from, _)| from).collect())
 }
 
 pub fn mapping_pairs(source: &str) -> Option<Vec<(Vec<u32>, Vec<u32>)>> {

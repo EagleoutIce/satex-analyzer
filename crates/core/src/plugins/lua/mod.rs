@@ -68,7 +68,8 @@ pub fn primitive(m: &mut Machine, op: LuaOp, by: Sym, span: Span) {
                 code.iter().filter(|t| !matches!(t.tok, Tok::Chr(c, _) if c.is_whitespace())).map(|t| t.span).collect();
             let of_document = text.iter().copied().find(|s| m.own_file(s.file));
             let whole = text.iter().all(|s| m.own_file(s.file));
-            let code = crate::engine::tex::lua_string(&without_par(m, &code), &m.out.interner);
+            let code = without_par(m, &code);
+            let code = run::code(m, &code);
             let late = op == LuaOp::Late;
             m.occurrence(OccKind::Lua, code.trim().to_string(), late.then(|| "latelua".to_string()), span);
             if late {

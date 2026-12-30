@@ -204,8 +204,12 @@ static int luaB_collectgarbage (lua_State *L) {
 
 static int luaB_type (lua_State *L) {
   if (lua_type(L, 1) == LUA_TLIGHTUSERDATA &&
-      lua_touserdata(L, 1) == (void *)&satex_unknown_tag)
-    return luaL_error(L, "satex: unknown");
+      satex_istag(lua_touserdata(L, 1))) {
+    size_t kind = satex_kind(lua_touserdata(L, 1));
+    if (kind == 0) return luaL_error(L, "satex: unknown");
+    lua_pushstring(L, kind < 3 ? "number" : "string");
+    return 1;
+  }
   int t = lua_type(L, 1);
   luaL_argcheck(L, t != LUA_TNONE, 1, "value expected");
   lua_pushstring(L, lua_typename(L, t));
@@ -453,6 +457,11 @@ static int luaB_xpcall (lua_State *L) {
 
 static int luaB_tostring (lua_State *L) {
   luaL_checkany(L, 1);
+  if (lua_type(L, 1) == LUA_TLIGHTUSERDATA && satex_istag(lua_touserdata(L, 1))) {
+    size_t kind = satex_kind(lua_touserdata(L, 1));  /* satex: as unknown, but a string */
+    lua_pushlightuserdata(L, satex_unknown_tag + (kind >= 3 ? kind : kind + 3));
+    return 1;
+  }
   luaL_tolstring(L, 1, NULL);
   return 1;
 }

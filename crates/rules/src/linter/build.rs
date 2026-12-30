@@ -554,7 +554,9 @@ fn shell_escape_unneeded(report: &mut Report) {
     }
 }
 
-fn engines_needed(analysis: &Analysis) -> Vec<(Engine, String)> {
+/// Uses the run is sure of: behind a part it left out, an example's code may only look run.
+fn engines_needed(report: &Report) -> Vec<(Engine, String)> {
+    let analysis = report.analysis();
     let mut it = Interner::default();
     let tables: Vec<(Engine, crate::fixed::HashMap<crate::engine::tex::Sym, crate::engine::tex::Meaning>)> =
         Engine::latex_choices()
@@ -570,7 +572,7 @@ fn engines_needed(analysis: &Analysis) -> Vec<(Engine, String)> {
         let runs = expansion.meaning == crate::analysis::facts::MeaningKind::Primitive
             && analysis.project_file(at.file)
             && !analysis.facts.conditionals.iter().any(tested);
-        if !(expansion.meaning.undefined() || runs) {
+        if !(expansion.meaning.undefined() || runs) || report.index().unsure(at).is_some() {
             continue;
         }
         let name = analysis.interner.name(expansion.name);
@@ -602,7 +604,7 @@ fn engine_mismatch(report: &mut Report) {
         .iter()
         .find(|m| m.key.eq_ignore_ascii_case("TeX program"))
         .and_then(|m| program_engine(&m.value).map(|engine| (engine, m.value.trim().to_string())));
-    let needed = engines_needed(analysis);
+    let needed = engines_needed(report);
     let pdfoutput = analysis.interner.lookup("pdfoutput").and_then(|sym| {
         let site = analysis.graph.vertices.iter().rev().find(|v| {
             v.name == sym

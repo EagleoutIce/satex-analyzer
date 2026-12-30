@@ -1861,9 +1861,30 @@ impl Machine<'_> {
     }
 
     pub(crate) fn font_provides(&mut self, k: i64, asked: &[String]) -> Option<bool> {
+        self.ask_loader_font(k, |face| face.provides(asked), Some(false))
+    }
+
+    /// luaotfload's `aux.slot_of_name`: `None` within where the font has no glyph of that name.
+    pub(crate) fn font_slot_of_name(&mut self, k: i64, name: &str) -> Option<Option<u32>> {
+        self.ask_loader_font(k, |face| Some(face.slot_of_name(name)), None)
+    }
+
+    /// luaotfload's `aux.font_has_glyph`, but for the slots it gives glyphs no character has.
+    pub(crate) fn font_has_glyph(&mut self, k: i64, c: i64) -> Option<bool> {
+        let c = u32::try_from(c).ok().filter(|&c| c < 0xf0000)?;
+        self.ask_loader_font(k, |face| Some(face.glyphs.contains_key(&c)), None)
+    }
+
+    /// What every file that may be the font loaded as number `k` answers alike.
+    fn ask_loader_font<T: PartialEq>(
+        &mut self,
+        k: i64,
+        ask: impl Fn(&crate::engine::otf::CharMap) -> Option<T>,
+        no_opentype: Option<T>,
+    ) -> Option<T> {
         let font = u32::try_from(self.engine_int(&format!("fontat.{k}"))?).ok()?;
         if self.font_native(font) == Some(false) {
-            return Some(false);
+            return no_opentype;
         }
         let name = self.font_name(font).filter(|_| self.luaotfload_font(font))?;
         let read = !name.contains("mode=") || name.contains("mode=node") || name.contains("mode=base");
@@ -1876,9 +1897,9 @@ impl Machine<'_> {
                 .map(|file| crate::engine::otf::load(file))
                 .collect::<Option<Vec<_>>>()?,
         };
-        let mut answers = faces.iter().map(|face| face.provides(asked));
+        let mut answers = faces.iter().map(|face| ask(face));
         let first = answers.next()??;
-        answers.all(|answer| answer == Some(first)).then_some(first)
+        answers.all(|answer| answer.as_ref() == Some(&first)).then_some(first)
     }
 
     fn font_loaded(&mut self, font: u32) -> bool {
@@ -2267,10 +2288,14 @@ impl Machine<'_> {
         !self.out.plugins.engine.has_xetex() || self.font_native(font) == Some(false)
     }
 
+    /// `c` is a character, or a glyph shaping gave ([`crate::engine::native::GLYPH`]).
     fn margin_key(&mut self, font: u32, c: u32) -> Option<u32> {
-        match self.keyed_by_char(font) {
-            true => Some(c),
-            false => Some(self.native_charmap(font)?.glyphs.get(&c).copied().unwrap_or(0)),
+        let glyph = (c & crate::engine::native::GLYPH != 0).then_some(c & 0xffff);
+        match (self.keyed_by_char(font), glyph) {
+            (true, None) => Some(c),
+            (true, Some(glyph)) => self.native_charmap(font)?.slot(glyph),
+            (false, Some(glyph)) => Some(glyph),
+            (false, None) => Some(self.native_charmap(font)?.glyphs.get(&c).copied().unwrap_or(0)),
         }
     }
 
@@ -4108,7 +4133,8 @@ impl Machine<'_> {
                 // Without its source a compiled mapping may map any character. Without either, only the
                 // ligatures an engine has built in are left, all of punctuation.
                 let compiled = self.resolver_mut().font(m, "tec", &base).is_some();
-                return (!compiled).then(|| ('!'..='~').filter(char::is_ascii_punctuation).map(u32::from).collect());
+                let marks = ('!'..='~').filter(char::is_ascii_punctuation);
+                return (!compiled).then(|| marks.map(|c| vec![u32::from(c)]).collect());
             };
             let source = crate::project::overlay::read_to_string(&path).ok()?;
             self.register_file(path.display().to_string(), crate::engine::builtins::LoadKind::Font);

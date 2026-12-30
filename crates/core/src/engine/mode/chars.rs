@@ -135,8 +135,12 @@ impl Machine<'_> {
         let Some(n) = *self.natural else { return };
         match n.tail[0] {
             Last::Char(Some((font, c))) => {
-                let bx = self.font_size(font).zip(self.font_metrics(font)).and_then(|(z, m)| m.char_box(c, z));
-                self.append_item(Item::Kern(bx.map(|b| b.italic)));
+                let size = self.font_size(font);
+                let italic = match self.native_shaping(font) {
+                    Some(shaping) => size.and_then(|z| shaping.italic(c, z)),
+                    None => size.zip(self.font_metrics(font)).and_then(|(z, m)| m.char_box(c, z)).map(|b| b.italic),
+                };
+                self.append_item(Item::Kern(italic));
             }
             Last::Char(None) | Last::Unknown(_) => self.append_item(Item::Kern(None)),
             _ => {}

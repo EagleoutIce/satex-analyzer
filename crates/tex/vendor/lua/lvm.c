@@ -410,14 +410,32 @@ int luaV_lessequal (lua_State *L, const TValue *l, const TValue *r) {
 }
 
 
+/* satex: whether what is known of the unknown 'u' rules out that it is 'o'. */
+static int satex_differs (const TValue *u, const TValue *o) {
+  size_t kind = satex_kind(pvalue(u));
+  if (kind == 0) return 0;
+  if (satex_isunknown(o)) {
+    size_t other = satex_kind(pvalue(o));
+    return other != 0 && (kind < 3) != (other < 3);
+  }
+  if (kind < 3)
+    return !ttisnumber(o) || (kind == 2 && ttisinteger(o) && ivalue(o) < 0);
+  return !ttisstring(o) ||
+         (kind == 6 && strncmp(svalue(o), "luaotfload", 10) != 0);
+}
+
+
 /*
 ** Main operation for equality of Lua values; return 't1 == t2'.
 ** L == NULL means raw equality (no metamethods)
 */
 int luaV_equalobj (lua_State *L, const TValue *t1, const TValue *t2) {
   const TValue *tm;
-  if (L != NULL && (satex_isunknown(t1) || satex_isunknown(t2)))
+  if (L != NULL && (satex_isunknown(t1) || satex_isunknown(t2))) {
+    if (satex_isunknown(t1) ? satex_differs(t1, t2) : satex_differs(t2, t1))
+      return 0;
     return satex_choose(L);
+  }
   if (ttype(t1) != ttype(t2)) {  /* not the same variant? */
     if (ttnov(t1) != ttnov(t2) || ttnov(t1) != LUA_TNUMBER)
       return 0;  /* only numbers can be equal with different variants */

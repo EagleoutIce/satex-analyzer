@@ -304,11 +304,12 @@ fn a_native_word_shaping_may_change_is_an_interval() {
     let out = out_in(
         Engine::XeTeX,
         r#"\XeTeXuseglyphmetrics=1 \font\x="[lmroman10-regular]:mapping=tex-text;" at 10pt \x
-        \setbox0\hbox{office}\edef\a{\the\wd0}\setbox1\hbox{x--y}
-        \edef\out{\ifdim\wd0<22.21pt N\fi\ifdim\wd0>22.21pt N\fi\ifdim\wd1<15.56pt N\fi\ifdim\wd1>15.56pt N\fi|\a}"#,
+        \setbox0\hbox{office}\edef\a{\the\wd0}\setbox1\hbox{x--y}\edef\b{\the\wd1}
+        \edef\out{\ifdim\wd0<22.21pt N\fi\ifdim\wd0>22.21pt N\fi\ifdim\wd1<15.56pt N\fi\ifdim\wd1>15.56pt N\fi|\a|\b}"#,
     );
-    let (tests, width) = out.split_once('|').expect("both parts");
-    assert!(!tests.contains('N') && width.contains("unknown"), "{out}");
+    // xetex: `22.21pt`, whose ligatures nothing else in the font reads, and `15.56pt`, whose dashes the mapping joins.
+    let [tests, ligatures, mapped] = out.split('|').collect::<Vec<_>>()[..] else { panic!("{out}") };
+    assert!(!tests.contains('N') && ligatures == "22.21pt" && mapped.contains("unknown"), "{out}");
 }
 
 #[test]

@@ -310,6 +310,9 @@ impl Machine<'_> {
 
     /// tex.web § 755
     pub(super) fn math_italic(&mut self, font: u32, c: u32, text: bool) -> Dim {
+        if let Some(shaping) = self.native_shaping(font) {
+            return if shaping.math_upright(c) { Dim::exact(0) } else { Dim::ANY };
+        }
         let known = self.font_metrics(font).zip(self.font_size(font));
         let Some((m, z)) = known else { return Dim::ANY };
         let Some(b) = m.char_box(c, z) else { return Dim::ANY };
@@ -762,7 +765,9 @@ impl Machine<'_> {
         let font = self.family_font(by, fam);
         let known = font.and_then(|f| Some((f, self.font_metrics(f)?, self.font_size(f)?)));
         let Some((font, m, z, b)) = known.and_then(|(f, m, z)| Some((f, m.clone(), z, m.char_box(ch, z)?))) else {
-            *self.natural = None;
+            let first = accent.is_none() && n.math_prev.is_none() && t != 1;
+            *self.natural =
+                font.filter(|_| first).and_then(|font| self.native_atom(n, t, [fam, font.into(), ch.into()]));
             return;
         };
         // tex.web § 752, tex.web § 755
@@ -832,6 +837,25 @@ impl Machine<'_> {
         n.math_prev = prev.map(Some);
         n.math_box = prev.is_none().then_some(Nucleus::plain(size[1], size[2]));
         *self.natural = Some(n);
+    }
+
+    /// A character of an OpenType math font that begins a formula or follows a box. LuaTeX sets one without an italic
+    /// correction as its glyph.
+    fn native_atom(&mut self, mut n: Natural, t: u8, [fam, font, ch]: [i64; 3]) -> Option<Natural> {
+        let (font, ch) = (font as u32, ch as u32);
+        if !self.out.plugins.engine.has_luatex() {
+            return None;
+        }
+        let shaping = self.native_shaping(font).filter(|s| s.math_upright(ch))?;
+        let size = self.font_size(font)?;
+        let b = shaping.glyph_box(ch, size);
+        let [w, h, d] = [b.width.known()?, b.height.known()?, b.depth.known()?].map(Dim::exact);
+        let space = self.begin_atom(&mut n, t);
+        n.along = n.along.extended_by(space).extended_by(w);
+        (n.height, n.depth) = (n.height.max(h), n.depth.max(d));
+        n.atoms.push(t, fam, ch);
+        (n.math_prev, n.math_box) = (Some(Some((fam, font, ch))), None);
+        Some(n)
     }
 
     /// tex.web § 1165, tex.web § 1163

@@ -22,6 +22,7 @@ pub struct CharMap {
     pub min_overlap: Option<u16>,
     pub layout: [Vec<Script>; 2],
     data: Vec<u8>,
+    slots: std::cell::OnceCell<Vec<u32>>,
 }
 
 /// A script's default language features and its tagged languages. Required
@@ -99,6 +100,27 @@ impl CharMap {
     pub fn glyph_index(&self, name: &str) -> u32 {
         let face = ttf_parser::Face::parse(&self.data, 0).ok();
         face.and_then(|f| f.glyph_index_by_name(name)).map_or(0, |g| g.0.into())
+    }
+
+    pub fn slot_of_name(&self, name: &str) -> Option<u32> {
+        self.slot(self.face()?.glyph_index_by_name(name)?.0.into())
+    }
+
+    /// The slot luaotfload gives a glyph: its lowest character, or without one the next of the private plane, counted
+    /// in glyph order (fontloader `unifyglyphs`).
+    pub fn slot(&self, glyph: u32) -> Option<u32> {
+        const PRIVATE: u32 = 0xF0000;
+        let slots = self.slots.get_or_init(|| {
+            let mut slots = vec![None; self.num_glyphs as usize];
+            for (&c, &g) in self.glyphs.range(..PRIVATE) {
+                if let Some(slot) = slots.get_mut(g as usize) {
+                    slot.get_or_insert(c);
+                }
+            }
+            let mut private = PRIVATE..;
+            slots.into_iter().filter_map(|slot| slot.or_else(|| private.next())).collect::<Vec<_>>()
+        });
+        slots.get(glyph as usize).copied()
     }
 
     pub fn provides(&self, asked: &[String]) -> Option<bool> {
@@ -360,6 +382,7 @@ pub fn parse(data: Vec<u8>) -> Option<CharMap> {
         min_overlap: face.tables().math.and_then(|m| m.variants).map(|v| v.min_connector_overlap),
         layout,
         data: Vec::new(),
+        slots: std::cell::OnceCell::new(),
     };
     map.data = data;
     Some(map)

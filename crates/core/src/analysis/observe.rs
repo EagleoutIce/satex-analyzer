@@ -2074,6 +2074,10 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
             if m.scan_keyword("useobjnum") {
                 m.scan_number();
             }
+            // LuaTeX manual, "\\pdfextension".
+            if m.out.plugins.engine.has_luatex() {
+                m.scan_keyword("uncompressed");
+            }
             if m.scan_keyword("stream") && m.scan_keyword("attr") {
                 let attributes = m.read_general_text();
                 record_pdf(m, &attributes, "object", span);

@@ -916,6 +916,31 @@ fn a_fonts_scripts_do_not_hang_on_its_features() {
     assert!(defined(&analysis, "known"), "{:?}", crate::support::codes(&analysis));
 }
 
+/// Slots as `lualatex` answers them: a character, one of the private plane, and none. The regular face of a family is
+/// not its semibold one, though both are named regular.
+#[test]
+fn a_glyphs_name_has_the_slot_luaotfload_gives_it() {
+    let slots = |font: &str, asked: &str| {
+        let analysis = analyze_latex(&format!(
+            "% !TeX program = lualatex\n\\documentclass{{article}}\n\\font\\x=\"{font}\" at 10pt \\x\n\
+             \\directlua{{local function slot(name) return tostring(luaotfload.aux.slot_of_name(font.current(), name, true)) end\n\
+             tex.print('\\string\\\\gdef\\string\\\\slots{{' .. {asked} .. '}}')}}\n\\begin{{document}}\\end{{document}}\n",
+        ));
+        crate::support::body(&analysis, "slots")
+    };
+    if crate::support::installed() && crate::support::installed_file_has("lmroman10-regular.otf", "") {
+        let asked = "slot('quoteright') .. ',' .. slot('ncedilla') .. ',' .. slot('nope') \
+                     .. ',' .. tostring(luaotfload.aux.font_has_glyph(font.current(), 398)) \
+                     .. ',' .. tostring(luaotfload.aux.font_has_glyph(font.current(), 1488))";
+        assert_eq!(slots("[lmroman10-regular.otf]:mode=node;", asked), "8217,983057,false,true,false");
+    }
+    if crate::support::installed() && crate::support::installed_file_has("LibertinusSerif-Semibold.otf", "") {
+        let file = slots("[LibertinusSerif-Regular.otf]:mode=node;", "slot('f_i')");
+        assert_eq!(slots("name:Libertinus Serif:mode=node;", "slot('f_i')"), file);
+        assert!(file.starts_with("98"), "{file}");
+    }
+}
+
 #[test]
 fn a_fonts_scripts_are_those_of_the_face_its_style_opens() {
     if !crate::support::installed() || !crate::support::installed_file_has("FreeSerif.otf", "") {
@@ -1204,6 +1229,78 @@ if all.development_id == status.development_id and all.development_id > 7000 and
 \ifnum\directlua{tex.print(status.list()['development_id'])} >7560 \def\late{}\fi",
     );
     assert!(defined(&analysis, "ok") && defined(&analysis, "late"));
+}
+
+/// A number one of many, which TeX and Lua hand each other as digits.
+#[test]
+fn a_number_not_known_stays_a_number_through_lua() {
+    let analysis = primitives(
+        r#"\directlua{tex.enableprimitives('',tex.extraprimitives())}\countdef\nn=20 \nn=\uniformdeviate 1000\relax
+\directlua{local t = token.scan_int() held = t}\nn
+\edef\given{\directlua{tex.cprint(12, tostring(held))}}
+\edef\counted{\directlua{tex.print(tex.count[20])}}
+\edef\passed{\directlua{local t = { a = "\the\nn 0 R", b = \the\nn} tex.print('c')}}
+\ifnum\given>5 \def\size{big}\else\def\size{small}\fi \def\after{}"#,
+    );
+    for (name, digits) in [("given", "unknown digits:0.."), ("counted", "unknown digits:")] {
+        let text = crate::support::body(&analysis, name);
+        assert!(text.contains(digits), "{name}: {text}");
+    }
+    assert_eq!(crate::support::body(&analysis, "passed"), "c");
+    assert!(defined(&analysis, "after"));
+    let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::RaisedError).collect();
+    assert!(raised.is_empty(), "{raised:?}");
+}
+
+#[test]
+fn text_with_an_unknown_number_stays_text_in_lua() {
+    let analysis = primitives(
+        r#"\directlua{tex.enableprimitives('',tex.extraprimitives())}\countdef\nn=20 \nn=\uniformdeviate 1000\relax
+\directlua{pdf.setpageresources("/F " .. tex.count[20] .. " 0 R") held = pdf.getpageresources()}
+\edef\kind{\directlua{tex.print(type(held))}}
+\edef\same{\directlua{tex.print((held == 1 or tex.count[20] == "1") and "yes" or "no")}}
+\edef\truth{\directlua{tex.print(held and "yes" or "no")}}
+\outputmode=1
+\immediate\pdfextension obj useobjnum \nn uncompressed stream attr{/Type /X} {abc}\def\after{}"#,
+    );
+    for (name, text) in [("kind", "string"), ("same", "no"), ("truth", "yes")] {
+        assert_eq!(crate::support::body(&analysis, name).trim_end(), text, "{name}");
+    }
+    let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::RaisedError).collect();
+    assert!(raised.is_empty() && defined(&analysis, "after"), "{raised:?}");
+}
+
+/// In TeX Live 2026 the list of `pre_linebreak_filter` is `luaotfload.node_processor` alone.
+#[test]
+fn a_callback_of_the_font_loader_is_not_one_of_a_package() {
+    let source = r#"\documentclass{article}
+\edef\there{\directlua{tex.print(luatexbase.in_callback("pre_linebreak_filter", "mine") and "yes" or "no")}}
+\directlua{luatexbase.add_to_callback("pre_linebreak_filter", function(h) return h end, "mine")}
+\edef\added{\directlua{tex.print(luatexbase.in_callback("pre_linebreak_filter", "mine") and "yes" or "no")}}
+\begin{document}\end{document}
+"#;
+    let cfg = Config { engine: Some(Engine::LuaHBTeX), ..crate::support::config() };
+    let analysis = Machine::analyze(source, None, &cfg);
+    assert_eq!(crate::support::body(&analysis, "there").trim_end(), "no");
+    assert!(crate::support::body(&analysis, "added").contains("yes"));
+}
+
+#[test]
+fn a_tagged_lualatex_document_is_wholly_analyzed() {
+    for first in ["\\DocumentMetadata{}", "\\RequirePackage{pdfmanagement-testphase}\\DocumentMetadata{}"] {
+        let source = format!("{first}\n\\documentclass{{article}}\n\\begin{{document}}\nx\n\\end{{document}}\n");
+        let cfg = Config { engine: Some(Engine::LuaHBTeX), ..crate::support::config() };
+        let analysis = Machine::analyze(&source, None, &cfg);
+        let wrong: Vec<_> = (analysis.facts.diagnostics.iter())
+            .filter(|d| {
+                matches!(
+                    d.code,
+                    Code::RaisedError | Code::UnknownTextRun | Code::UnbalancedGroup | Code::RepeatedFailure
+                )
+            })
+            .collect();
+        assert!(wrong.is_empty() && analysis.stopped.is_empty(), "{first}: {wrong:?}");
+    }
 }
 
 #[test]

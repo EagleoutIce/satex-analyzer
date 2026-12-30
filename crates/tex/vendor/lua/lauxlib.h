@@ -124,7 +124,14 @@ LUALIB_API void (luaL_requiref) (lua_State *L, const char *modname,
 #define luaL_checkstring(L,n)	(luaL_checklstring(L, (n), NULL))
 #define luaL_optstring(L,n,d)	(luaL_optlstring(L, (n), (d), NULL))
 
-extern char satex_unknown_tag;
+#ifndef satex_istag
+/* satex: the unknown values by what is known of them: 0 nothing, 1 a whole
+** number, 2 one not negative, 3 a string, 4 the digits of 1, 5 those of 2,
+** 6 a string that starts with "luaotfload". */
+extern char satex_unknown_tag[7];
+#define satex_kind(p)	((size_t)(p) - (size_t)satex_unknown_tag)
+#define satex_istag(p)	(satex_kind(p) < 7)
+#endif
 #define luaL_typename(L,i)	lua_typename(L, lua_type(L,(i)))
 
 #define luaL_dofile(L, fn) \

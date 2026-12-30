@@ -257,7 +257,10 @@ impl Machine<'_> {
         if before.prior || before.first.may_be() || n.para.below != Last::Empty {
             return;
         }
-        let head = before.para.items.and_then(|i| self.kp_list(i).first().copied());
+        let head = match before.para.items.and_then(|i| self.kp_list(i).first().copied()) {
+            Some(crate::engine::linebreak::Kp::Box { chr, .. }) => chr,
+            _ => before.para.head,
+        };
         let [width, reach] = self.line_shape();
         let (Some(w), true, h, d) = (width.known(), n.first.is_held(), n.first.value(), n.para.depth) else { return };
         if reach != width || w < 0 || n.para.lost || n.para.lines != (1, 1) || n.para.along != h {
@@ -269,9 +272,7 @@ impl Machine<'_> {
             return;
         }
         let kern = match head {
-            Some(crate::engine::linebreak::Kp::Box { chr: Some((font, c)), .. }) if sized => {
-                self.left_margin_kern(font, c)
-            }
+            Some((font, c)) if sized => self.left_margin_kern(font, c),
             _ => None,
         };
         after.emptied();
@@ -292,7 +293,8 @@ impl Machine<'_> {
     }
 
     pub(super) fn left_margin_kern(&mut self, font: u32, c: u32) -> Option<Scaled> {
-        if self.int_parameter("pdfprotrudechars")? <= 0 {
+        let xetex = self.out.plugins.engine.has_xetex();
+        if self.int_parameter(if xetex { "XeTeXprotrudechars" } else { "pdfprotrudechars" })? <= 0 {
             return Some(0);
         }
         let lp = self.lp_code(font, c)?;

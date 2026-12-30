@@ -183,9 +183,16 @@ typedef struct lua_TValue {
 /* satex: the unknown value is the light userdata pointing at
 ** 'satex_unknown_tag'.  Testing it, comparing it, using it as a key or
 ** asking its type raises "satex: unknown" (see satex's lua_run.rs). */
-extern char satex_unknown_tag;
+#ifndef satex_istag
+/* satex: the unknown values by what is known of them: 0 nothing, 1 a whole
+** number, 2 one not negative, 3 a string, 4 the digits of 1, 5 those of 2,
+** 6 a string that starts with "luaotfload". */
+extern char satex_unknown_tag[7];
+#define satex_kind(p)	((size_t)(p) - (size_t)satex_unknown_tag)
+#define satex_istag(p)	(satex_kind(p) < 7)
+#endif
 #define satex_isunknown(o) \
-  (ttislightuserdata(o) && pvalue(o) == (void *)&satex_unknown_tag)
+  (ttislightuserdata(o) && satex_istag(pvalue(o)))
 LUAI_FUNC l_noret satex_unknown (struct lua_State *L);
 /* satex: what a run that stopped may have written to a table (lapi.c
 ** 'satex_fields'): a key may have come or gone, so walking it is unknown */
@@ -197,7 +204,8 @@ LUAI_FUNC l_noret satex_unknown (struct lua_State *L);
 /* its fields are the engine's registers and parameters, not Lua state */
 #define SATEX_ENGINE	8
 LUAI_FUNC int satex_choose (struct lua_State *L);
-#define l_isfalseL(L,o)	(satex_isunknown(o) ? satex_choose(L) : l_isfalse(o))
+/* a number or string is true whatever it is */
+#define l_isfalseL(L,o)	(satex_isunknown(o) ? satex_kind(pvalue(o)) == 0 && satex_choose(L) : l_isfalse(o))
 
 
 #define iscollectable(o)	(rttype(o) & BIT_ISCOLLECTABLE)

@@ -367,6 +367,8 @@ impl Interline {
     }
 }
 
+pub const OPEN_GLYPH: u32 = u32::MAX;
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct Para {
     pub lines: (u32, u32),
@@ -386,6 +388,10 @@ pub struct Para {
     pub awkward: bool,
     pub fresh: bool,
     pub items: Option<u32>,
+    /// The glyph shaped text begins the list with ([`crate::engine::native`]), which keeps no `items`. [`OPEN_GLYPH`]
+    /// until it is settled.
+    #[serde(default)]
+    pub head: Option<(u32, u32)>,
     pub fit: u8,
     /// On an empty page, the `\topskip` the first box or line is topped up to (tex.web § 1001).
     pub top: Option<Dim>,
@@ -432,6 +438,7 @@ impl Para {
             below: self.below.merge(other.below),
             fresh: self.fresh && other.fresh,
             items: if self.items == other.items { self.items } else { None },
+            head: self.head.filter(|_| self.head == other.head),
             vlist: if self.vlist == other.vlist { self.vlist } else { None },
             led: self.led || other.led,
             wide: self.wide || other.wide,
