@@ -1668,6 +1668,8 @@ impl<'a> Machine<'a> {
             next.out.timings.after(m.out.timings);
             return (next, id);
         }
+        // tex.web § 286: a format carries `\mag` but not the magnification its own `true` dimensions used.
+        m.set_engine(crate::engine::scan::MAG_SET, crate::engine::value::Value::Int(0), true);
         m.install_clock();
         m.install_ambient();
         m.env.sets = set_limits(&m.cfg.limits);

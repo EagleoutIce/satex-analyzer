@@ -64,7 +64,7 @@ pub(super) type Parted = (u64, u64, u64);
 
 pub(super) fn comparable_state(m: &Machine, lax: bool, since: Parted) -> super::PathState {
     let from = since.0;
-    let mut p = super::PathState { source_progress: 0, doc_mark: 0, ..m.save_path() };
+    let mut p = super::PathState { source_progress: 0, lines_read: 0, doc_mark: 0, ..m.save_path() };
     let view = |r: &Rc<super::calls::CallRec>| Rc::new(r.alike_view(lax).ending_view(*m.natural.peek(), m.input.len()));
     p.call_recs = Rc::new(p.call_recs.iter().map(view).collect());
     let ago = |(at, by, read): super::LoopId| match read > from {

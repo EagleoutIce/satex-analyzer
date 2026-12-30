@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::code::Code;
+use crate::engine::linebreak::End;
 
 /// tex.web § 1054
 const END_PENALTY: i64 = -0o10000000000;
@@ -9,6 +10,7 @@ const END_PENALTY: i64 = -0o10000000000;
 impl Machine<'_> {
     /// tex.web § 1075
     pub(super) fn box_end(&mut self, context: BoxContext, state: BoxState, dims: [Dim; 3]) {
+        let ends = std::mem::take(&mut self.scratch.box_ends);
         crate::analysis::observe::box_break(self);
         let dims = if self.turned() { [Dim::ANY; 3] } else { dims };
         if let BoxContext::Direct | BoxContext::Shift(_) = context {
@@ -25,12 +27,15 @@ impl Machine<'_> {
                     if state != BoxState::Unknown {
                         m.set_box_dims(register, dims);
                     }
+                    if state == BoxState::HBox {
+                        m.set_box_ends(register, ends);
+                    }
                 });
             }
-            BoxContext::Direct => self.append_box(state, dims),
+            BoxContext::Direct => self.append_box(state, dims, ends),
             BoxContext::Shift(shift) => {
                 let dims = self.shifted(dims, shift);
-                self.append_box(state, dims);
+                self.append_box(state, dims, ends);
                 // tex.web § 1081
                 if let Some(n) = &mut *self.natural
                     && n.tail[0] == Last::Box
@@ -44,7 +49,7 @@ impl Machine<'_> {
                 if state != BoxState::Void {
                     self.ship_mag(state != BoxState::Unknown);
                 }
-                self.ship_pending();
+                self.ship_box();
             }
             BoxContext::Leaders => {
                 self.fetched.clear();
@@ -116,7 +121,7 @@ impl Machine<'_> {
     }
 
     /// tex.web § 1076
-    pub(crate) fn append_box(&mut self, state: BoxState, dims: [Dim; 3]) {
+    pub(crate) fn append_box(&mut self, state: BoxState, dims: [Dim; 3], ends: [End; 2]) {
         let ranges = std::mem::take(&mut self.fetched);
         crate::analysis::observe::background(self, &ranges, dims[0]);
         crate::analysis::observe::posed(self, &ranges);
@@ -147,7 +152,7 @@ impl Machine<'_> {
                 }
             }
         }
-        self.box_tail(state);
+        self.box_tail(state, ends);
         if alone && let Some(n) = &mut *self.natural {
             n.emptied();
             n.tail[0] = Last::Box;
@@ -156,8 +161,11 @@ impl Machine<'_> {
     }
 
     /// tex.web § 1080
-    pub(super) fn box_tail(&mut self, kind: BoxState) {
+    pub(super) fn box_tail(&mut self, kind: BoxState, ends: [End; 2]) {
         let math = self.mode.meets(Modes::ANY_MATH);
+        if math && kind == BoxState::HBox {
+            self.formula_box_ends(ends);
+        }
         if let Some(n) = &mut *self.natural
             && n.tail[0] == Last::Other
             && !math
@@ -168,19 +176,23 @@ impl Machine<'_> {
                 _ => Last::Other,
             };
         }
-        self.record_kind(kind);
+        self.record_kind(kind, ends);
+    }
+
+    pub(super) fn last_ends(&self, items: Option<u32>) -> [End; 2] {
+        crate::engine::linebreak::ends_of(self.kp_last(items).as_ref().map(|(k, _)| k))
     }
 
     /// tex.web § 1026
-    fn record_kind(&mut self, state: BoxState) {
+    pub(super) fn record_kind(&mut self, state: BoxState, ends: [End; 2]) {
         use crate::engine::linebreak::{Kind, Kp};
         let as_kind = match state {
-            BoxState::HBox => Kind::H,
+            BoxState::HBox => Kind::H(ends),
             BoxState::VBox => Kind::V,
             _ => return,
         };
-        let vertical = self.list_kind() == Some(false) || self.mode == Modes::VERTICAL;
-        let Some(mut n) = self.natural.filter(|_| vertical) else { return };
+        let list = self.list_kind().is_some() || self.mode == Modes::VERTICAL;
+        let Some(mut n) = self.natural.filter(|_| list) else { return };
         if let Some((Kp::Box { w, h, d, chr: None, lig, line, kind: Kind::Any }, before)) = self.kp_last(n.para.items) {
             n.para.items = Some(before);
             self.kp_push(&mut n.para.items, Kp::Box { w, h, d, chr: None, lig, line, kind: as_kind });
@@ -353,10 +365,11 @@ impl Machine<'_> {
         if self.fixed_engine_int("page.inserts") == Some(0) {
             return self.set_insert_penalties(Some(0));
         }
-        self.set_insert_penalties(None);
         let held = self.int_parameter("holdinginserts").map(|h| h > 0);
         // tex.web § 1020
         let (here, forced) = (forced, forced && self.fixed_engine_int("page.insert.splits") == Some(0));
+        // tex.web §§ 1014, 1018: it counts the inserts held over.
+        self.set_insert_penalties((forced && held == Some(false)).then_some(0));
         let mut rests = false;
         if held != Some(true) && self.fixed_engine_int("page.insert.any") != Some(0) {
             self.weaken_boxes(true);
@@ -567,11 +580,25 @@ impl Machine<'_> {
             (_, Item::Penalty(_) | Item::Zero | Item::Mark(_) | Item::Node(_)) | (false, Item::Rule { .. }) => return,
             (true, _) if waits && self.page_empty() => Value::Int(1),
             (true, _) if waits && self.page_wait() != Some(None) => return,
-            (true, _) if waits => self.page_length().value(),
+            (true, _) if waits => self.page_length().extended_by(self.page_excess()).value(),
             (true, _) => return self.clear_engine("page.wait"),
             (false, _) => Value::Unknown,
         };
         self.set_engine("page.wait", wait, true);
+    }
+
+    /// tex.web § 1003: depth past `\maxdepth` counts into the page total.
+    pub(crate) fn page_excess(&mut self) -> Dim {
+        let max = self.page_frozen("maxdepth", "page.maxdepth");
+        self.main_depth.reduced_by(max).at_least_zero()
+    }
+
+    /// tex.web § 1003
+    pub(crate) fn page_depth(&mut self) -> Option<Dim> {
+        let max = self.page_frozen("maxdepth", "page.maxdepth");
+        let depth = *self.main_depth;
+        let depth = Dim::range(depth.lo.min(max.lo), depth.hi.min(max.hi));
+        (self.page_wait() == Some(None) && !depth.is_any()).then_some(depth)
     }
 
     pub(crate) fn page_wait(&mut self) -> Option<Option<Dim>> {
@@ -638,6 +665,9 @@ impl Machine<'_> {
         let total = self.intern("pagetotal");
         let total = self.page_dimension(total).filter(|_| penalty <= EJECT_PENALTY);
         self.set_engine("page.out.pagetotal", total.unwrap_or(Value::Unknown), true);
+        // tex.web § 991
+        self.set_engine("page.out.pagedepth", Dim::exact(0).value(), true);
+        self.page_writes_taken();
         let deepest = self.page_frozen("maxdepth", "page.maxdepth");
         let filled = self.page_length().hi > goal.lo;
         self.page_so_far_moved(true);
@@ -790,7 +820,7 @@ impl Machine<'_> {
         self.unread(end);
         let hsize = self.dimen_parameter("hsize");
         self.append_item(Item::Box([hsize, Dim::exact(0), Dim::exact(0)]));
-        self.box_tail(BoxState::HBox);
+        self.box_tail(BoxState::HBox, [End::Empty; 2]);
         let stretch = crate::engine::value::Stretch { amount: crate::engine::value::UNIT, order: 2 };
         self.append_item(Item::glue(Some(0), Some(crate::engine::value::Glue { stretch, ..Default::default() })));
         let before = self.natural.map_or([Last::UNKNOWN; TAIL], |n| n.tail);
@@ -1006,10 +1036,26 @@ impl Machine<'_> {
     }
 
     pub(crate) fn page_length(&self) -> Dim {
-        match *self.natural {
+        self.page_length_of(*self.natural)
+    }
+
+    fn page_length_of(&self, natural: Option<Natural>) -> Dim {
+        match natural {
             Some(n) if self.mode == Modes::VERTICAL => n.along,
             Some(n) => n.para.along,
             None => Dim::ANY,
+        }
+    }
+
+    /// `\pagetotal` is of the main list, also read in a box (tex.web § 982): its length, and whether it has a first box.
+    pub(crate) fn main_length(&self, natural: Option<Natural>) -> (Dim, First) {
+        let Some(nest) = self.env.nests().flatten().next() else {
+            return (self.page_length_of(natural), natural.map_or_else(First::default, |n| n.first));
+        };
+        match nest.natural {
+            Some(n) if nest.mode == Modes::VERTICAL => (n.along, n.first),
+            Some(n) if nest.mode == Modes::HORIZONTAL && nest.list == Modes::VERTICAL => (n.para.along, n.first),
+            _ => (Dim::ANY, First::default()),
         }
     }
 
@@ -1055,7 +1101,7 @@ impl Machine<'_> {
     }
 
     pub(super) fn kp_of(&self, item: &Item, horizontal: bool) -> Option<Option<crate::engine::linebreak::Kp>> {
-        use crate::engine::linebreak::Kp;
+        use crate::engine::linebreak::{Kind, Kp};
         let known = |d: Option<Option<Scaled>>| d.flatten();
         match *item {
             Item::Penalty(Some(..=EJECT_PENALTY)) if self.mode == Modes::HORIZONTAL => None,
@@ -1076,7 +1122,8 @@ impl Machine<'_> {
                     |d: Option<Option<Scaled>>, running: bool| if running { d.unwrap_or(Some(0)) } else { known(d) };
                 let (width, height, depth) =
                     (across(width, !horizontal), across(height, horizontal), across(depth, horizontal));
-                Some(width.zip(height).zip(depth).map(|((w, h), d)| Kp::boxed(w, h, d)))
+                let rule = |((w, h), d)| Kp::Box { w, h, d, chr: None, lig: 0, line: None, kind: Kind::Rule };
+                Some(width.zip(height).zip(depth).map(rule))
             }
             _ => Some(None),
         }

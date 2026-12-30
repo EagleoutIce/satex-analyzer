@@ -2,7 +2,6 @@
 
 use super::Facts;
 use crate::engine::builtins::CodeTable;
-use crate::engine::linebreak::Tables;
 use crate::engine::tex::{Meaning, RegKind};
 use serde_json::{Value as Json, json};
 

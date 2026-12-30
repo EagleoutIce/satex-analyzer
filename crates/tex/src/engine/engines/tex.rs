@@ -455,7 +455,7 @@ const PRIMITIVES: &[Entry] = &[
     primitive("ignorespaces", P::IgnoreSpaces, "Skips following space tokens."),
     primitive("prevgraf", P::IntegerParameter, "Number of lines of the previous paragraph.")
         .range(0, 0, WORD_MAX, None),
-    primitive("spacefactor", P::IntegerParameter, "Current space factor.").range(1000, 1, 32767, Some(1000)),
+    primitive("spacefactor", P::IntegerParameter, "Current space factor.").range(1000, 1, 32767, None),
     primitive("prevdepth", P::DimenParameter, "Depth of the last box on the vertical list."),
     primitive("pagegoal", P::DimenParameter, "Height the current page aims for."),
     primitive("deadcycles", P::IntegerParameter, "Number of output routine runs without a shipout."),

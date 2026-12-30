@@ -1117,6 +1117,10 @@ impl<'a> Machine<'a> {
         {
             return Err("diagnostics raised");
         }
+        // Lua reads its state without noting a use of a binding.
+        if !crate::plugins::lua::run::alike(self, old) {
+            return Err("Lua state");
+        }
         // Token and assignment counts differ by the edit, so compare them only with marks taken since or before the edit.
         let parted = self.checkpoints.on.as_ref().map_or((0, 0, 0), |t| t.parted);
         let (mine, theirs) =
@@ -1275,7 +1279,7 @@ impl<'a> Machine<'a> {
         let ours = (0..taking.prior.stale.len()).filter(|&i| taking.prior.stale[i].run == old.run);
         let (ours, stale): (Vec<usize>, Vec<&Checkpoint>) = ours.map(|i| (i, &taking.prior.stale[i])).unzip();
         let ahead = |i: usize| -> Result<&Uses, &'static str> {
-            let u = stale[i].used.as_deref().ok_or("no state ahead")?;
+            let u = stale[i].used.as_deref().ok_or("uses not kept")?;
             let (clock, reads) = i.checked_sub(1).map_or((old.clock, old.reads), |p| (stale[p].clock, stale[p].reads));
             if u.since > clock {
                 return Err("uses not kept");
@@ -1458,8 +1462,9 @@ impl<'a> Machine<'a> {
         }
         let alone = |t: &Checkpoint, u: &Uses| -> Result<(), &'static str> {
             let t = &t.machine;
-            // The one Lua state went on with this run, so the target's is not there to go on from.
-            if !crate::plugins::lua::in_step(t) {
+            // The stretch goes on from the Lua state compared. The one state went on with this run, so the target needs
+            // its runs to give its own again.
+            if !crate::plugins::lua::run::alike(self, c) || !(crate::plugins::lua::in_step(t) || t.lua.writable()) {
                 return Err("Lua state");
             }
             let reads = |slot: usize| t.streams_read[slot].get() > uses;
@@ -1582,6 +1587,9 @@ impl<'a> Machine<'a> {
         let stretch = taking.prior.log.get(old.reads..target.reads).ok_or("read log")?.to_vec();
         let more_lists = self.kp.holds(&t.kp);
         let mut end = Box::new(t.clone());
+        if !crate::plugins::lua::in_step(&end) {
+            crate::plugins::lua::run::part(&mut end);
+        }
         let window = None;
         let moved = provisional::splice_out(&self.out, &c.out, &mut end.out, window, since.2, false)?;
         match joined {
@@ -2668,7 +2676,11 @@ impl<'a> Checkpoints<'a> {
         if self.cfg.limits.call_memo_carry > 0 && super::IN_BUILD.get() {
             self.memo_carry = Some(m.export_memos());
         }
-        self.end = (!unwanted).then(|| Rc::new(m.clone()));
+        self.end = (!unwanted).then(|| {
+            let mut end = m.clone();
+            crate::plugins::lua::run::keep(&mut end);
+            Rc::new(end)
+        });
         laps.lap("end kept");
         drop(laps);
         let (clock, verbose) = (std::time::Instant::now(), self.cfg.verbose >= 2);

@@ -112,7 +112,8 @@ impl Machine<'_> {
             Item::Glue(..) => self.open_spaces.extend(self.taken_space.take()),
             _ => {}
         }
-        let fresh = self.page_empty();
+        // tex.web § 1000: a rule that waits for the page builder is on the page before what follows it.
+        let fresh = self.page_empty() && self.fixed_engine_int("page.rule") != Some(1);
         if matches!(item, Item::Glue(_, Some(g)) if infinite_shrink(&g)) {
             self.count_shrink(Shrinks::ONE);
             // tex.web § 1000
@@ -162,7 +163,7 @@ impl Machine<'_> {
             };
         }
         // tex.web § 1001, tex.web § 973
-        if self.mode == Modes::VERTICAL && self.page_empty() {
+        if self.mode == Modes::VERTICAL && fresh {
             match item {
                 Item::Node(_) => self.set_engine("page.mark", Value::Int(1), true),
                 Item::Box([_, h, _]) => {
@@ -223,6 +224,7 @@ impl Machine<'_> {
         }
         // tex.web §§ 1076, 736, tex.web § 755, tex.web § 764
         if let (Item::Box([w, h, d]), true) = (&item, self.mode.within(Modes::ANY_MATH)) {
+            self.formula_takes_box();
             n.math_box = (h.lo == h.hi && d.lo == d.hi).then_some(Nucleus::plain(h.lo, d.lo));
             self.next_atom(&mut n);
             n.along = n.along.extended_by(*w);
@@ -293,7 +295,7 @@ impl Machine<'_> {
         let horizontal = match kind {
             Some(h) => h,
             None if self.mode == Modes::VERTICAL => {
-                if self.page_empty() && matches!(item, Item::Glue(..) | Item::Kern(_) | Item::Penalty(_)) {
+                if fresh && self.page_empty() && matches!(item, Item::Glue(..) | Item::Kern(_) | Item::Penalty(_)) {
                     return self.save_discard(self.kp_of(&item, false).flatten());
                 }
                 // tex.web § 1001
@@ -331,6 +333,12 @@ impl Machine<'_> {
         }
         let unknown = if horizontal { Last::UNKNOWN } else { Last::unknown(Some(false)) };
         match item {
+            // tex.web § 1101: a mark is on the list it is made in.
+            Item::Mark(Some(_)) => {
+                n.para.awkward |= n.para.fresh;
+                n.para.fresh = false;
+                n.push_sizeless(kind, Last::Node(MARK));
+            }
             Item::Zero | Item::Mark(_) => {
                 // tex.web § 879
                 n.para.awkward |= n.para.fresh;
@@ -532,7 +540,14 @@ impl Machine<'_> {
                 if k == 0 {
                     return;
                 }
+                let mut items = self.natural.and_then(|n| n.para.items);
                 self.append_item(Item::Box([along, h, d]));
+                if let (Some((list, _)), Some(_)) = (&list, &items) {
+                    list.iter().for_each(|&k| self.kp_push(&mut items, k));
+                    if let Some(n) = &mut *self.natural {
+                        n.para.items = items;
+                    }
+                }
                 if let Some(n) = &mut *self.natural {
                     for _ in 1..k {
                         n.pushed(Last::Other);
@@ -933,8 +948,13 @@ impl Machine<'_> {
         };
         let next = match step {
             Some(Step::Lig(glyph)) => {
+                use crate::engine::linebreak::{LIG_NONE, LIG_OPEN, lig_letter};
                 let Some(n) = self.natural.as_mut() else { return };
-                n.pending = Some((font, glyph));
+                let had = match n.pending {
+                    Some((_, left)) if left & crate::engine::native::GLYPH == 0 => lig_letter(LIG_NONE, left),
+                    _ => n.ligature.unwrap_or(LIG_OPEN),
+                };
+                (n.pending, n.ligature) = (Some((font, glyph)), Some(lig_letter(had, c)));
                 None
             }
             Some(Step::Next { left_loose, kern, next }) => {
@@ -977,10 +997,9 @@ impl Machine<'_> {
             if n.para.items == Some(0) && n.pending.is_none() {
                 n.para.head = Some((font, crate::engine::mode::OPEN_GLYPH));
             }
-            n.pending = Some((font, next));
+            (n.pending, n.ligature) = (Some((font, next)), None);
             n.pushed(Last::Char(None));
         }
-        n.ligature = None;
         if !shaping.per_glyph() {
             n.para.items = None;
         }
@@ -1007,13 +1026,14 @@ impl Machine<'_> {
         let Some(shaping) = self.native_shaping(font) else { return false };
         let Some(mut n) = *self.natural else { return false };
         n.pending = None;
+        let letters = n.ligature.take();
         if n.para.head == Some((font, crate::engine::mode::OPEN_GLYPH)) {
             n.para.head = (t & crate::engine::native::LOOSE == 0).then_some((font, t));
         }
         let size = self.font_size(font);
         let b = size.map(|z| shaping.glyph_box(t, z));
         let mut items = n.para.items.filter(|_| shaping.per_glyph());
-        self.native_item(&mut items, font, t, b.as_ref());
+        self.native_item(&mut items, font, (t, letters), b.as_ref());
         match (&b, size) {
             (Some(b), Some(_)) => {
                 let width = match b.advance {
@@ -1048,7 +1068,7 @@ impl Machine<'_> {
         &mut self,
         items: &mut Option<u32>,
         font: u32,
-        t: u32,
+        (t, letters): (u32, Option<u32>),
         size: Option<&crate::engine::native::GlyphBox>,
     ) {
         use crate::engine::linebreak::{Kp, LIG_NONE, LIG_OPEN};
@@ -1059,8 +1079,7 @@ impl Machine<'_> {
             *items = None;
             return;
         };
-        // Which letters may be broken in a ligature is not known here, so no word with one is hyphenated.
-        let lig = if t & GLYPH == 0 { LIG_NONE } else { LIG_OPEN };
+        let lig = if t & GLYPH == 0 { LIG_NONE } else { letters.unwrap_or(LIG_OPEN) };
         self.kp_push(items, Kp::Box { w, h, d, chr: Some((font, t)), lig, line: None, kind: Default::default() });
         // tex.web § 1039
         match self.font_field(font, "hyphenchar") {

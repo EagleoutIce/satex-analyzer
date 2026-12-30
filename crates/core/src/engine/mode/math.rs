@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::code::Code;
-use crate::engine::linebreak::Kp;
+use crate::engine::commands::Key;
+use crate::engine::linebreak::{End, Kind, Kp};
 use crate::engine::umath::{MathParam, size_style, style_number};
 
 const CHAIN: usize = 256;
@@ -21,14 +22,119 @@ const FORMULA_END_READS: [&str; 9] = [
     "relpenalty",
 ];
 
+/// Beside the bits of [`Machine::font_bit`].
+const UNSEEN_BOX: i64 = 1 << 48;
+/// The last box, until its ends are told ([`Machine::formula_box_ends`]).
+const LAST_BOX: i64 = 1 << 49;
+/// How far the characters at the ends of the formula's boxes protrude at the left and at the right.
+const FORMULA_ENDS: [&str; 2] = ["math.left", "math.right"];
+
 impl Machine<'_> {
     pub(super) fn formula_depth(&self) -> usize {
         self.env.nests().filter(|n| n.is_some_and(|n| n.code == Some(group::MATH_SHIFT))).count()
     }
 
     pub(super) fn formula_opens(&mut self) {
-        let sym = self.engine_sym_fmt(format_args!("math.reads.{}", self.formula_depth()));
-        self.env.set_value(sym, Value::Int(0), true);
+        let depth = self.formula_depth();
+        for (key, none) in [("math.reads", Value::Int(0)), ("math.fonts", Value::Int(0))]
+            .into_iter()
+            .chain(FORMULA_ENDS.map(|side| (side, Value::Dimen(0))))
+        {
+            let sym = self.engine_sym_fmt(format_args!("{key}.{depth}"));
+            self.env.set_value(sym, none, true);
+        }
+    }
+
+    /// The font of a family as a formula is set in it: noted, so that only a change of a font already read counts.
+    pub(crate) fn formula_font(&mut self, by: Sym, family: i64) -> Option<u32> {
+        self.formula_holds(self.font_bit(by, family));
+        self.family_font(by, family)
+    }
+
+    pub(super) fn formula_holds(&mut self, bit: i64) {
+        let depth = self.formula_depth();
+        if depth > 0 {
+            let key = self.engine_sym_fmt(format_args!("math.fonts.{depth}"));
+            if let Some(bits) = self.env.value(key).as_int().filter(|bits| bits & bit == 0) {
+                self.env.set_value(key, Value::Int(bits | bit), true);
+            }
+        }
+    }
+
+    pub(super) fn formula_takes_box(&mut self) {
+        let key = self.engine_sym_fmt(format_args!("math.fonts.{}", self.formula_depth()));
+        let more = self.env.value(key).as_int().is_some_and(|bits| bits & LAST_BOX != 0);
+        self.formula_holds(if more { UNSEEN_BOX } else { LAST_BOX });
+    }
+
+    /// The box just put into the formula ends so.
+    pub(super) fn formula_box_ends(&mut self, ends: [End; 2]) {
+        let mut spans = [Some([0; 2]); 2];
+        for (side, end) in ends.into_iter().enumerate() {
+            spans[side] = match end {
+                End::Bare | End::Empty => Some([0; 2]),
+                End::Within(lo, hi) => Some([lo, hi]),
+                End::Char(font, c, crate::engine::linebreak::LIG_NONE) => {
+                    self.protrusion(font, c, side).map(|w| [w.min(0), w.max(0)])
+                }
+                _ => None,
+            };
+        }
+        let [Some(left), Some(right)] = spans else { return };
+        let depth = self.formula_depth();
+        let key = self.engine_sym_fmt(format_args!("math.fonts.{depth}"));
+        let Some(bits) = self.env.value(key).as_int().filter(|bits| bits & LAST_BOX != 0) else { return };
+        self.env.set_value(key, Value::Int(bits & !LAST_BOX), true);
+        for (name, [lo, hi]) in FORMULA_ENDS.into_iter().zip([left, right]) {
+            let key = self.engine_sym_fmt(format_args!("{name}.{depth}"));
+            let had = self.env.value(key);
+            let all = Dim::of(&had).join(Dim::range(lo.into(), hi.into()));
+            self.env.set_value(key, all.value(), true);
+        }
+    }
+
+    /// `char_pw` of pdftex.web, as [`Machine::margins`] rounds it.
+    fn protrusion(&mut self, font: u32, c: u32, side: usize) -> Option<i32> {
+        let quad = self.font_dimen(font, 6)?.as_dimen()?;
+        i32::try_from(crate::engine::linebreak::over(quad, self.margin_codes(font, c)?[side])).ok()
+    }
+
+    /// What a line meets in the formula that ends here. Only its characters of text size stretch with the
+    /// line, none of a box in it or of a script, and what protrudes at a margin has a code or stands in a box.
+    pub(super) fn formula_kind(&mut self) -> Kind {
+        let key = self.engine_sym_fmt(format_args!("math.fonts.{}", self.formula_depth()));
+        let Some(bits) = self.env.value(key).as_int() else { return Kind::Any };
+        let mut ends = [End::Any; 2];
+        if bits & (UNSEEN_BOX | LAST_BOX) == 0 {
+            for (end, name) in ends.iter_mut().zip(FORMULA_ENDS) {
+                let key = self.engine_sym_fmt(format_args!("{name}.{}", self.formula_depth()));
+                let span = Dim::of(&self.env.value(key));
+                *end = match (i32::try_from(span.lo), i32::try_from(span.hi)) {
+                    (Ok(0), Ok(0)) => End::Bare,
+                    (Ok(lo), Ok(hi)) if !span.is_any() => End::Within(lo, hi),
+                    _ => End::Any,
+                };
+            }
+        }
+        for (size, by) in ["textfont", "scriptfont", "scriptscriptfont"].into_iter().enumerate() {
+            let by = self.intern(by);
+            for family in (0..16).filter(|f| bits & 1 << (size as i64 * 16 + f) != 0) {
+                let Some(font) = self.family_font(by, family) else { return Kind::Any };
+                if size == 0 && self.font_field_set(font, Key::Static("expandstep")) {
+                    return Kind::Any;
+                }
+                if self.font_field_set(font, Key::Static("margins")) {
+                    ends = [End::Any; 2];
+                }
+            }
+        }
+        Kind::H(ends)
+    }
+
+    /// Families past 15 share the bits of the others.
+    fn font_bit(&self, by: Sym, family: i64) -> i64 {
+        let size = ["textfont", "scriptfont"].iter().position(|n| *n == self.name(by)).unwrap_or(2);
+        1 << (size as i64 * 16 + (family & 15))
     }
 
     pub(crate) fn formula_param<T>(&mut self, name: &str, read: impl FnOnce(&mut Self, &str) -> T) -> Option<T> {
@@ -60,9 +166,9 @@ impl Machine<'_> {
         })
     }
 
-    /// tex.web § 720: TeX sets a formula with the fonts at its end, so one that may have read another family has no
-    /// known size.
-    pub(crate) fn family_changes(&mut self, global: bool) {
+    /// tex.web § 720: TeX sets a formula with the fonts at its end, so one that has read another font of the family has
+    /// no known size. One set in a group inside the formula is another at its end.
+    pub(crate) fn family_changes(&mut self, by: Sym, family: Option<i64>, global: bool) {
         let depth = self.formula_depth();
         let own = match global {
             true => self.env.list_code() == Some(group::MATH_SHIFT),
@@ -70,6 +176,12 @@ impl Machine<'_> {
         };
         let fresh = own && self.natural.is_some_and(|n| n.tail[0] == Last::Empty && n.numerator.is_none());
         for depth in if global { 1 } else { depth.max(1) }..=depth - usize::from(fresh && depth > 0) {
+            let key = self.engine_sym_fmt(format_args!("math.fonts.{depth}"));
+            let read =
+                self.env.value(key).as_int().zip(family).is_none_or(|(bits, f)| bits & self.font_bit(by, f) != 0);
+            if !read && (own || global) {
+                continue;
+            }
             self.set_engine(&format!("math.reads.{depth}"), Value::Unknown, true);
         }
     }
@@ -243,10 +355,17 @@ impl Machine<'_> {
                 if let Some(back) = m.math_bin.take() {
                     self.take_back(&mut m, back);
                 }
-                let (surround, odd) = self.scratch.formula_end.take().unwrap_or((Dim::ANY, true));
+                let (surround, odd, kind) = self.scratch.formula_end.take().unwrap_or((Dim::ANY, true, Kind::Any));
                 let last = self.prev_italic(m.math_prev);
                 m.along = m.along.extended_by(last);
-                let pieces = self.math_pieces(&m, surround);
+                let mut pieces = self.math_pieces(&m, surround);
+                for k in pieces.iter_mut().flatten() {
+                    if let Kp::Box { w, h, d, kind: of @ Kind::Any, .. } = k
+                        && (*w, *h, *d) != (0, 0, 0)
+                    {
+                        *of = kind;
+                    }
+                }
                 Self::math_lost(&mut m);
                 let width = m.along.extended_by(surround);
                 let items = self.natural.and_then(|n| n.para.items);
@@ -261,6 +380,15 @@ impl Machine<'_> {
                     if let Some(n) = &mut *self.natural {
                         n.para.items = items;
                     }
+                }
+                if let (None, Some(n)) = (&pieces, *self.natural)
+                    && let Some((Kp::Box { w, h, d, chr: None, lig, line, kind: Kind::Any }, before)) =
+                        self.kp_last(n.para.items)
+                    && (w, h, d) != (0, 0, 0)
+                {
+                    let mut items = Some(before);
+                    self.kp_push(&mut items, Kp::Box { w, h, d, chr: None, lig, line, kind });
+                    *self.natural = Some(Natural { para: Para { items, ..n.para }, ..n });
                 }
                 self.math_off(surround, m.math_breaks, odd, pieces.is_some());
                 if let Some(n) = self.natural.as_mut() {
@@ -411,7 +539,7 @@ impl Machine<'_> {
         let font = parts.and_then(|(class, family, _)| {
             let family = self.family_of(class, family)?;
             let by = self.intern("textfont");
-            self.family_font(by, family)
+            self.formula_font(by, family)
         });
         match parts.and_then(|p| u32::try_from(p.2).ok()).zip(font) {
             Some((c, font)) => {
@@ -782,7 +910,7 @@ impl Machine<'_> {
             n.math_pending.take().unwrap_or(if class == 7 { 0 } else { class as u8 })
         };
         let by = self.size_font(n.style >> 1);
-        let font = self.family_font(by, fam);
+        let font = self.formula_font(by, fam);
         let known = font.and_then(|f| Some((f, self.font_metrics(f)?, self.font_size(f)?)));
         let Some((font, m, z, b)) = known.and_then(|(f, m, z)| Some((f, m.clone(), z, m.char_box(ch, z)?))) else {
             let plain = accent.is_none() && t != 1;
@@ -932,7 +1060,7 @@ impl Machine<'_> {
             clr += half((yd - (h + d + clr)).max(0));
             return Some([yw + w.max(0), (h + clr + rule + kern.max(0)).max(0), (yd - h - clr).max(d)]);
         }
-        let f = self.family_font(by, i64::from(code >> 8 & 0xf))?;
+        let f = self.formula_font(by, i64::from(code >> 8 & 0xf))?;
         let (m, at) = (self.font_metrics(f)?, self.font_size(f)?);
         let mut c = Some(code & 0xff).filter(|&c| m.has_char(c))?;
         for _ in 0..CHAIN {
@@ -1018,7 +1146,7 @@ impl Machine<'_> {
             }
             for s in (0..=size).rev() {
                 let by = self.size_font(s);
-                let g = self.family_font(by, i64::from(z))?;
+                let g = self.formula_font(by, i64::from(z))?;
                 if g == 0 {
                     continue;
                 }
@@ -1347,7 +1475,7 @@ impl Machine<'_> {
     /// tex.web §§ 755-758, tex.web § 1151, tex.web § 720
     pub(super) fn math_script_char(&mut self, n: Natural, sup: bool, fam: i64, c: u32) {
         let by = self.size_font(((n.style >> 1) + 1).min(2));
-        let script = self.family_font(by, fam).and_then(|f| self.font_metrics(f)?.char_box(c, self.font_size(f)?));
+        let script = self.formula_font(by, fam).and_then(|f| self.font_metrics(f)?.char_box(c, self.font_size(f)?));
         let Some(b) = script else {
             *self.natural = None;
             return;

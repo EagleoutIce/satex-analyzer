@@ -215,6 +215,41 @@ impl<'a> Machine<'a> {
         None
     }
 
+    /// tex.web § 1374: a `\write` on the current page waits for the page, not for another box shipped before it.
+    pub(crate) fn ship_box(&mut self) {
+        let on_page = |w: &Whatsit| matches!(w, Whatsit::Write { page: true, .. });
+        let mut held = Vec::new();
+        if !self.output_active()
+            && let [alt] = self.pending.as_slice()
+            && alt.iter().any(on_page)
+        {
+            held = alt.iter().filter(|w| on_page(w)).cloned().collect();
+            let rest = alt.iter().filter(|w| !on_page(w)).cloned().collect();
+            self.pending = Rc::new(vec![rest]);
+        }
+        self.ship_pending();
+        held.into_iter().for_each(|w| self.defer(w));
+    }
+
+    /// tex.web § 1017: the page's `\write`s are in `\box255` now.
+    pub(crate) fn page_writes_taken(&mut self) {
+        if !self.pending.iter().any(|alt| alt.iter().any(|w| matches!(w, Whatsit::Write { page: true, .. }))) {
+            return;
+        }
+        for alt in Rc::make_mut(&mut self.pending) {
+            *alt = alt
+                .iter()
+                .cloned()
+                .map(|mut w| {
+                    if let Whatsit::Write { page, .. } = &mut w {
+                        *page = false;
+                    }
+                    w
+                })
+                .collect();
+        }
+    }
+
     /// tex.web §§ 1370, 1374: deferred whatsits run in order, in the environment at shipout.
     pub(crate) fn ship_pending(&mut self) {
         let dead = self.intern("deadcycles");
@@ -248,7 +283,7 @@ impl<'a> Machine<'a> {
 
     pub(super) fn run_whatsit(&mut self, what: &Whatsit, maybe: bool) {
         match what {
-            Whatsit::Write { stream, text, span } => {
+            Whatsit::Write { stream, text, span, .. } => {
                 // The file grows in state no slot holds, so two equal writes in a row are no loop.
                 self.env.effective += 1;
                 let running = !self.halted;

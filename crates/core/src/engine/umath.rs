@@ -219,10 +219,10 @@ impl Machine<'_> {
         let size = size_of(style);
         let display = style < TEXT;
         let by = self.size_font(size);
-        let extension = self.family_font(by, 3).is_some_and(|f| f != 0);
+        let extension = self.formula_font(by, 3).is_some_and(|f| f != 0);
         let mut dimen = |family: i64, size: u8, k: u32| {
             let by = self.size_font(size);
-            let font = self.family_font(by, family)?;
+            let font = self.formula_font(by, family)?;
             self.font_dimen(font, k as usize)?.as_dimen()
         };
         Some(Value::Dimen(match rule {

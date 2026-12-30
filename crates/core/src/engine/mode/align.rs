@@ -217,7 +217,18 @@ impl Machine<'_> {
                 if let Some(g) = glue.glue() {
                     crate::analysis::observe::glue(self, g, self.mode.meets(Modes::ANY_VERTICAL));
                 }
+                // The scan of the glue has the last word on it.
+                let own = std::mem::take(&mut self.scratch.own_glue) && glue.glue() == Some(Default::default());
                 self.append_item(Item::Glue(Dim::range(glue.width.lo, glue.width.hi), Some(glue)));
+                if own
+                    && let Some(mut n) = *self.natural
+                    && let Some((k, before)) = self.kp_last(n.para.items)
+                    && k == crate::engine::linebreak::Kp::glue(Default::default())
+                {
+                    n.para.items = Some(before);
+                    self.kp_push(&mut n.para.items, crate::engine::linebreak::Kp::OWN_ZERO);
+                    *self.natural = Some(n);
+                }
             }
             // tex.web § 1060
             Material::Fil(crate::engine::builtins::FI) => self.append_item(Item::Unknown),
@@ -1283,6 +1294,7 @@ impl Machine<'_> {
                     }
                     Some(Last::Box) => {
                         let mut n = self.natural.expect("tail read");
+                        self.scratch.box_ends = self.last_ends(n.para.items);
                         let dims = [n.along, n.height, n.depth];
                         n.along = Dim::exact(0);
                         n.height = Dim::exact(0);
@@ -1327,6 +1339,7 @@ impl Machine<'_> {
                             }
                             _ => [Dim::ANY; 3],
                         };
+                        self.scratch.box_ends = self.last_ends(self.natural.and_then(|n| n.para.items));
                         match (self.list_kind(), &mut *self.natural) {
                             (Some(true), Some(n)) => {
                                 n.along = Dim::ANY;

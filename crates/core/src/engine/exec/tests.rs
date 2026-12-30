@@ -578,18 +578,24 @@ impl Machine<'_> {
             }
             // tex.web §§ 1003-1004, tex.web § 1001
             "pagetotal" => {
-                let l = self.page_length();
-                let l = self.page_wait().map_or(Dim::exact(0).join(l), |w| w.unwrap_or(l));
+                let (l, first) = self.main_length(*self.natural);
+                let waits = self.page_wait();
+                let l = match waits {
+                    Some(Some(w)) => w,
+                    _ => {
+                        let l = l.extended_by(self.page_excess());
+                        if waits.is_none() { Dim::exact(0).join(l) } else { l }
+                    }
+                };
                 // tex.web § 1005
                 let goal = self.page_goal();
                 let goal = if goal.lo > 0 { goal.lo } else { goal.hi };
                 let l = if l.hi > goal { l.join(Dim::exact(0)) } else { l };
-                let first = self.natural.is_some_and(|n| n.first.is_held());
-                let top = if first { 0 } else { self.glue_parameter("topskip")?.width.max(0) };
+                let top = if first.is_held() { 0 } else { self.glue_parameter("topskip")?.width.max(0) };
                 (!l.is_any()).then(|| l.extended_by(Dim::range(0, top)).value())
             }
             // tex.web § 1004
-            "pagedepth" => None,
+            "pagedepth" => self.page_depth().map(Dim::value),
             _ if self.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) => {
                 self.page_goal().known().filter(|v| *v > 0).map(|v| Dim::range(0, v).value())
             }

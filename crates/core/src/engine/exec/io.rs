@@ -40,7 +40,10 @@ impl Machine<'_> {
     /// tex.web § 1370, tex.web § 1371
     pub(crate) fn expand_write(&mut self, text: &[Token], span: Span) -> Option<Vec<Token>> {
         use crate::engine::mode::{Last, Modes, Natural, TAIL};
-        let empty = Natural { tail: [Last::Empty; TAIL], ..Natural::default() };
+        // `\pagetotal` is not of the list set aside, which is no read of it yet.
+        let (along, first) = self.main_length(*self.natural.peek());
+        let mut empty = Natural { tail: [Last::Empty; TAIL], first, ..Natural::default() };
+        empty.para.along = along;
         let mode = std::mem::replace(&mut self.mode, Modes::NONE);
         let list = self.natural.set_aside(Some(empty));
         let end = Token::new(Tok::Chr('}', Catcode::End), span);
@@ -209,7 +212,9 @@ impl Machine<'_> {
         }
         self.write_facts(w.stream, &w.text, w.line.is_some(), w.span);
         if let Some(text) = w.later.clone() {
-            self.defer(crate::analysis::machine::Whatsit::Write { stream: w.stream, text, span: w.span });
+            use crate::engine::mode::Modes;
+            let page = self.mode == Modes::VERTICAL || self.mode == Modes::HORIZONTAL && self.list == Modes::VERTICAL;
+            self.defer(crate::analysis::machine::Whatsit::Write { stream: w.stream, text, span: w.span, page });
         }
         self.memo_wrote(open, w);
     }

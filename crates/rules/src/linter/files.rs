@@ -237,7 +237,6 @@ fn write_without_open(report: &mut Report) {
 fn unread_lua(report: &mut Report) {
     let analysis = report.analysis();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Lua) {
-        let (at, via) = report.site(o);
         if !report.index().own(o.span.file) {
             continue;
         }
@@ -250,6 +249,7 @@ fn unread_lua(report: &mut Report) {
             }
             _ => continue,
         };
+        let (at, via) = report.site(o);
         let help = Some("read what it does if you did not write it".to_string());
         report.add_as(severity, at, &o.key, message + &via.unwrap_or_default(), help);
     }

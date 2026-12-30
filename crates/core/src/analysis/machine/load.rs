@@ -585,10 +585,13 @@ impl<'a> Machine<'a> {
         });
     }
 
-    /// The current font and every length parameter may be anything. Meanings, catcodes and other
-    /// parameters are assumed unchanged.
+    /// Without the class, the current font and every length parameter may be anything. A package or input that is not
+    /// there is assumed to change nothing: TeX stops at it, and the run is said to be incomplete.
     fn leave_lengths_open(&mut self) {
         use crate::engine::builtins::Primitive::{DimenParameter, GlueParameter};
+        if self.out.facts.loads.iter().any(|l| l.kind == LoadKind::Class && l.status == LoadStatus::Read) {
+            return;
+        }
         self.set_engine("font", Value::Unknown, true);
         for sym in self.env.bound() {
             let meaning = self.env.peek(sym.0).map(|b| &b.meaning);

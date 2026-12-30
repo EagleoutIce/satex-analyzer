@@ -139,7 +139,7 @@ fn push_letters(
     if codes.iter().any(|&c| !m.has_char(c)) || m.left_boundary(*codes.first()?, z).is_some() {
         return None;
     }
-    let (set, _) = set_letters(&m, z, f, &codes)?;
+    let (set, _) = set_letters(&crate::engine::linebreak::Shapes::Tfm(m, z), f, &codes)?;
     let hyphen = facts.hyphen_char(f)?;
     let mut at = 0;
     for item in set {
@@ -284,7 +284,7 @@ mod tests {
         fn hyphen_char(&mut self, _: u32) -> Option<i64> {
             None
         }
-        fn metrics(&mut self, _: u32) -> Option<(std::rc::Rc<crate::engine::tfm::Metrics>, Scaled)> {
+        fn shapes(&mut self, _: u32) -> Option<crate::engine::linebreak::Shapes> {
             None
         }
         fn patterns(&mut self) -> Option<crate::engine::hyph::HyphTables> {

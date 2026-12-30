@@ -10,9 +10,11 @@ impl Machine<'_> {
         if acting.is_empty() {
             return;
         }
+        // Asked before `end_graf` leaves horizontal mode.
+        let certain = acting == self.mode;
         crate::analysis::observe::close_overhang(self);
         self.end_graf();
-        self.normal_paragraph(acting == self.mode);
+        self.normal_paragraph(certain);
     }
 
     /// tex.web § 970
@@ -488,6 +490,9 @@ impl Machine<'_> {
             if kind == BoxState::VBox {
                 self.set_box_held(register, [n.held, n.boxes]);
             }
+            if let (BoxState::HBox, Some(id)) = (kind, n.para.items) {
+                self.set_box_ends(register, crate::engine::linebreak::End::both(&self.kp_list(id)));
+            }
             if nest.code == Some(group::VBOX) && nest.to == Packing::Natural && !n.capped {
                 match (n.tail[0], n.line) {
                     (Last::Empty, _) => self.set_box_line(register, None),
@@ -528,7 +533,11 @@ impl Machine<'_> {
             let dims = self.shifted(dims, nest.shift);
             self.note_content(&Item::Box(dims));
             self.append_item(Item::Box(dims));
-            self.box_tail(kind);
+            let list = n.para.items.filter(|_| {
+                kind == BoxState::HBox && (self.list_kind() == Some(true) || self.mode.meets(Modes::ANY_MATH))
+            });
+            let ends = list.map(|id| crate::engine::linebreak::End::both(&self.kp_list(id)));
+            self.box_tail(kind, ends.unwrap_or_default());
             if nest.code == Some(group::ADJUSTED_HBOX)
                 && n.para.moved.is_some()
                 && let Some(outer) = &mut *self.natural
@@ -699,7 +708,7 @@ impl Machine<'_> {
             let own = self.gather_chars(&nest, now);
             self.place_chars(own, false);
             self.ship_mag(kind != BoxState::Unknown);
-            self.ship_pending();
+            self.ship_box();
             if kind == BoxState::Unknown {
                 *self.natural = None;
             }
@@ -790,7 +799,7 @@ impl Machine<'_> {
                 // tex.web § 1196
                 *self.natural = self.formula_ends(*self.natural);
                 let odd = ["binoppenalty", "relpenalty"].iter().any(|p| self.int_parameter(p).is_none_or(|p| p < 0));
-                self.scratch.formula_end = Some((self.dimen_parameter("mathsurround"), odd));
+                self.scratch.formula_end = Some((self.dimen_parameter("mathsurround"), odd, self.formula_kind()));
                 self.close_group(GroupKind::Math { display: false }, token);
                 self.scratch.formula_end = None;
             }
@@ -904,6 +913,7 @@ impl Machine<'_> {
                 if matches!(cmd, ModeCmd::StartPar { indent: true }) && self.mode.meets(Modes::ANY_HORIZONTAL) {
                     let indent = self.dimen_parameter("parindent");
                     self.append_item(Item::Box([indent, Dim::exact(0), Dim::exact(0)]));
+                    self.record_kind(BoxState::HBox, [crate::engine::linebreak::End::Empty; 2]);
                 }
                 let vertical = self.mode.and(Modes::ANY_VERTICAL);
                 if vertical.is_empty() {

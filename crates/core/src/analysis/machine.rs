@@ -2087,6 +2087,8 @@ pub(crate) enum Whatsit {
         stream: Option<i64>,
         text: Rc<[Token]>,
         span: Span,
+        /// Deferred on the current page, which was not broken since.
+        page: bool,
     },
     Close(Option<i64>),
     Lost(Vec<Whatsit>),
@@ -2287,8 +2289,13 @@ pub struct Scratch {
         bool,
         usize,
     )>,
+    /// The glue just scanned is a new specification, not the one a register holds.
     #[serde(skip)]
-    pub(crate) formula_end: Option<(crate::engine::mode::Dim, bool)>,
+    pub(crate) own_glue: bool,
+    #[serde(skip)]
+    pub(crate) box_ends: [crate::engine::linebreak::End; 2],
+    #[serde(skip)]
+    pub(crate) formula_end: Option<(crate::engine::mode::Dim, bool, crate::engine::linebreak::Kind)>,
     #[serde(skip)]
     pub(crate) max_depth: Option<crate::engine::mode::Dim>,
     #[serde(skip)]

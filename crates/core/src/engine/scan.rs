@@ -399,10 +399,11 @@ impl Machine<'_> {
             let sym = self.intern(&format!("{}{kind}.{name}", crate::engine::tex::BACKEND));
             if self.env.get(sym).is_none() {
                 self.env.set(sym, Binding::builtin(Meaning::Primitive(parameter)), true);
+                // As pdfTeX's token lists, which no format sets.
                 let value = match (self.no_format(), *name) {
-                    (false, _) => Value::Unknown,
-                    (true, "majorversion") => Value::Int(1),
-                    (true, _) => initial,
+                    (false, _) if parameter != Primitive::TokensParameter => Value::Unknown,
+                    (_, "majorversion") => Value::Int(1),
+                    _ => initial,
                 };
                 self.env.set_value(sym, value, true);
             }
@@ -1840,6 +1841,7 @@ impl Machine<'_> {
     pub fn scan_glue_spec(&mut self, mu: bool) -> Option<GlueHull> {
         let (negative, token) = self.scan_signs()?;
         self.probe_scans(token, if mu { "muglue" } else { "glue" });
+        self.scratch.own_glue = false;
         let sign = |num: Num| if negative { num.neg() } else { num };
         let width = match self.scan_internal(token) {
             Some((kind @ (RegKind::Skip | RegKind::MuSkip), value)) => {
@@ -1875,6 +1877,7 @@ impl Machine<'_> {
             }
         };
         let mut hull = GlueHull::exact(&Glue::default());
+        self.scratch.own_glue = true;
         hull.width = width.unwrap_or(Num::full(true));
         for (keyword, stretch) in [("plus", true), ("minus", false)] {
             if !self.scan_keyword(keyword) {

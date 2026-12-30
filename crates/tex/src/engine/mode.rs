@@ -857,13 +857,14 @@ impl Natural {
                 // The register's own record of the item stands.
                 _ if !matches!(mine, Last::Unknown(_)) => mine,
                 Kp::Glue { w, st, sto, sh, sho } => {
+                    let sto = if st == 0 { 0 } else { sto };
                     use crate::engine::value::{Glue, Stretch};
                     let (stretch, shrink) = (Stretch { amount: st, order: sto }, Stretch { amount: sh, order: sho });
                     Last::Glue(Dim::exact(w), Some(GlueHull::exact(&Glue { width: w, stretch, shrink })), false)
                 }
                 Kp::Kern { w, .. } => Last::Kern(w),
                 Kp::Penalty(p) => Last::Penalty(p),
-                Kp::Box { kind: crate::engine::linebreak::Kind::H, .. } => Last::HBox(None),
+                Kp::Box { kind: crate::engine::linebreak::Kind::H(_), .. } => Last::HBox(None),
                 Kp::Box { kind: crate::engine::linebreak::Kind::V, .. } => Last::VBox,
                 _ => Last::Other,
             };

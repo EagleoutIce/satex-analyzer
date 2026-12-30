@@ -385,7 +385,8 @@ impl Machine<'_> {
                 let n = self.scan_named(Names::Register, span);
                 let dims = self.box_dims(n);
                 let state = self.fetch_box(n, true);
-                self.append_box(state, dims);
+                let ends = std::mem::take(&mut self.scratch.box_ends);
+                self.append_box(state, dims, ends);
             }
             P::Register(kind) => self.assign_numbered_register(kind, span),
             P::Arith(op) => self.arithmetic(op, span),

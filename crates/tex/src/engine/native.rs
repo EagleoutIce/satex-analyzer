@@ -116,10 +116,12 @@ fn scaled(units: (i64, i64), size: i64, upem: i64) -> Dim {
 }
 
 /// Text the default shaper sets glyph by glyph: Latin, Greek without accents, mathematical letters, digits, punctuation,
-/// kana and Han with their full-width forms
-/// (no marks, ignorables, compatibility characters or special scripts, as Hangul is one).
+/// currency signs, symbols (letterlike to arrows), kana and Han with their full-width forms
+/// (no marks, ignorables, compatibility characters, signs normalized to another (Ω, K, Å, ⟨, ⟩) or special scripts, as Hangul is one).
 fn plain(c: u32) -> bool {
     matches!(c, 0x21..=0x7e | 0xa1..=0xac | 0xae..=0x2af | 0x391..=0x3a9 | 0x3b1..=0x3c9 | 0x1e00..=0x1eff | 0x2010..=0x2027 | 0x2030..=0x205e
+        | 0x20a0..=0x20c0 | 0x2100..=0x2125 | 0x2127..=0x2129
+        | 0x212c..=0x2328 | 0x232b..=0x2bff
         | 0x3001..=0x3029 | 0x3041..=0x3096 | 0x309b..=0x30ff | 0x3400..=0x4dbf | 0x4e00..=0x9fff
         | 0xff01..=0xff9d | 0x1d400..=0x1d7ff | 0x20000..=0x2a6df | 0x2a700..=0x2ebef | 0x30000..=0x323af)
 }

@@ -136,6 +136,8 @@ const UNDER: [&str; TAIL] = ["u0", "u1", "u2", "u3"];
 const NOAD: i8 = 15;
 
 const INS: i8 = 4;
+/// `\lastnodetype` of a mark.
+const MARK: i8 = 5;
 
 const ADJUST: i8 = 6;
 
@@ -199,9 +201,9 @@ const NOAD_BITS: u16 = SUP | NO_SUP | SUB | NO_SUB | OP | NO_OP;
 
 const BARE: u16 = NO_SUP | NO_SUB | NO_OP;
 
-const FACTS: [&str; 28] = [
+const FACTS: [&str; 29] = [
     "first", "solid", "last", "one", "lw", "lh", "ld", "lmk", "ln", "lead", "calm", "held", "nh", "nd", "node", "vl",
-    "row", "item", "u1", "u2", "u3", "lig", "dir", "wr", "brk", "boxes", "vshrink", "hshrink",
+    "row", "item", "u1", "u2", "u3", "lig", "dir", "wr", "brk", "boxes", "vshrink", "hshrink", "ends",
 ];
 
 fn fact_index(which: &str) -> usize {
@@ -443,6 +445,13 @@ impl Machine<'_> {
                 self.set_box_slot(Some(n), "wr", spent);
             }
         }
+        self.scratch.box_ends = match state {
+            BoxState::HBox => match self.box_fact_slot(n, "ends") {
+                Value::List(k, _) => crate::engine::linebreak::ends_of(k.first()),
+                _ => Default::default(),
+            },
+            _ => Default::default(),
+        };
         self.fetched = if take {
             self.box_chars.remove(&n).unwrap_or_default()
         } else {
@@ -780,6 +789,12 @@ impl Machine<'_> {
         for (which, n) in ["vshrink", "hshrink"].into_iter().zip(shrinks) {
             self.set_box_slot(register, which, n.value());
         }
+    }
+
+    /// What a margin meets where the box stands.
+    fn set_box_ends(&mut self, register: Option<i64>, ends: [crate::engine::linebreak::End; 2]) {
+        let one = [crate::engine::linebreak::End::boxed(ends)].into();
+        self.set_box_slot(register, "ends", crate::engine::linebreak::list_value(Some((one, [].into()))));
     }
 
     /// tex.web §§ 1105, 1110

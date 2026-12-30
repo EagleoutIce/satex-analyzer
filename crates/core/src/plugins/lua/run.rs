@@ -536,6 +536,11 @@ fn last_run(m: &Machine) -> Option<i64> {
     }
 }
 
+/// Whether both paths are known to be behind the same runs.
+pub(crate) fn alike(a: &Machine, b: &Machine) -> bool {
+    last_run(a).is_some() && last_run(a) == last_run(b)
+}
+
 /// This path did what no entry of [`Record`] tells, so it is no longer behind the runs up to its last one.
 fn strayed(m: &mut Machine) {
     let slot = m.intern(LAST_RUN);
@@ -694,6 +699,7 @@ const OPS: &[(&str, Op)] = &[
     ("satex.new_font", new_font),
     ("satex.append", append),
     ("satex.mode", mode),
+    ("satex.void", void),
     ("satex.forcehmode", force_hmode),
     ("font.id", font_id),
     ("token.scan_string", scan_string),
@@ -3062,6 +3068,14 @@ fn mode<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<Mul
         Some(&(_, inner, name)) => ret(lua, (name, mode == inner)),
         None => ret(lua, marker(lua)?),
     }
+}
+
+/// Whether the box register is void.
+fn void<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    use crate::engine::mode::BoxState;
+    let n = int(lua, &arg(&args, 0))?;
+    let state = run.borrow_mut().m.box_state(n);
+    value(lua, (state != BoxState::Unknown).then_some(state == BoxState::Void))
 }
 
 /// `tex.forcehmode`: `new_graf` in vertical mode, else nothing.

@@ -17,14 +17,76 @@ pub enum Kp {
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum Kind {
+    /// Part of a formula, or not known.
     #[default]
     Any,
-    H,
+    H([End; 2]),
     V,
     Lines,
+    Rule,
+}
+
+/// What a margin meets at one end of a horizontal list.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub enum End {
+    #[default]
+    Any,
+    /// Nothing that protrudes.
+    Bare,
+    /// The box holds nothing.
+    Empty,
+    /// A character, by font and code, with what [`Kp::Box`] says of its ligature.
+    Char(u32, u32, u32),
+    /// Anything that protrudes by no less and no more.
+    Within(i32, i32),
+    /// Only what a margin passes over, as in `\hbox{\pdfsavepos}`.
+    Over,
+}
+
+impl End {
+    /// `find_protchar_left` (side 0) and `find_protchar_right` (1) of pdftex.web: the first item from the margin that is
+    /// not passed over, `None` without one. They look into horizontal boxes.
+    pub fn of<'k>(side: usize, from_margin: impl IntoIterator<Item = &'k Kp>) -> Option<End> {
+        from_margin.into_iter().find_map(|k| {
+            Some(match *k {
+                Kp::Box { chr: Some((font, c)), lig, .. } => End::Char(font, c, lig),
+                Kp::Box { w: 0, h: 0, d: 0, kind: Kind::Any | Kind::H([End::Empty, _]), .. }
+                | Kp::Box { kind: Kind::H([End::Over, _]), .. }
+                | Kp::Penalty(_)
+                | Kp::Whatsit
+                | Kp::Moved(_)
+                | Kp::Mark(..)
+                | Kp::Disc(None, 0, None)
+                | Kp::Kern { w: 0, .. }
+                | Kp::Kern { explicit: false, .. } => return None,
+                Kp::Box { kind: Kind::H([End::Empty, _]), .. } => End::Bare,
+                Kp::Box { kind: Kind::H(ends), .. } => ends[side],
+                Kp::Glue { w: 0, st: 0, sto: 0, sh: 0, .. } => End::Any,
+                Kp::Box { kind: Kind::Any, h, d, .. } if h + d > 0 => End::Any,
+                _ => End::Bare,
+            })
+        })
+    }
+
+    /// A list whose one box has these ends, as a box register keeps them.
+    pub fn boxed(ends: [End; 2]) -> Kp {
+        Kp::Box { w: 0, h: 0, d: 0, chr: None, lig: 0, line: None, kind: Kind::H(ends) }
+    }
+
+    /// The ends of a horizontal box around `items`.
+    pub fn both(items: &[Kp]) -> [End; 2] {
+        if items.is_empty() {
+            return [End::Empty; 2];
+        }
+        [End::of(0, items), End::of(1, items.iter().rev())].map(|end| end.unwrap_or(End::Over))
+    }
 }
 
 impl Kp {
+    /// The glue of `\hskip 0pt`, a specification of its own. Only the one that zero registers share is passed over at a
+    /// margin. "plus 0fil" tells them apart and changes no sum.
+    pub const OWN_ZERO: Kp = Kp::Glue { w: 0, st: 0, sto: 1, sh: 0, sho: 0 };
+
     pub fn glue(g: Glue) -> Kp {
         Kp::Glue { w: g.width, st: g.stretch.amount, sto: g.stretch.order, sh: g.shrink.amount, sho: g.shrink.order }
     }

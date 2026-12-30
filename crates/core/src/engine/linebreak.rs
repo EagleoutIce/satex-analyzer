@@ -8,7 +8,7 @@ use crate::engine::builtins::CodeTable;
 use crate::engine::commands::Key;
 use crate::engine::mode::Natural;
 use crate::engine::tfm::LigKern;
-use crate::engine::value::{Glue, Scaled, Value};
+use crate::engine::value::{Glue, MAX_DIMEN, Scaled, Value};
 pub use satex_tex::engine::linebreak::*;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -367,17 +367,34 @@ impl Machine<'_> {
         Some((b.lines, b.fit))
     }
 
-    /// What pdfTeX's protruding margins and font expansion add to a line, where every code is known.
-    fn margins(&mut self, items: &[Kp]) -> Option<Margins> {
-        if !self.out.plugins.engine.has_pdftex() || self.out.plugins.engine.has_luatex() {
-            return None;
+    fn font_shapes(&mut self, font: u32) -> Option<Shapes> {
+        let size = self.font_size(font)?;
+        match self.native_shaping(font) {
+            Some(s) => s.per_glyph().then_some(Shapes::Glyphs(s, size)),
+            None => Some(Shapes::Tfm(self.font_metrics(font)?, size)),
         }
-        let protrudes = self.int_parameter("pdfprotrudechars")? > 1;
-        let expands = self.int_parameter("pdfadjustspacing")? > 1;
-        let mut m = Margins::default();
-        let mut fonts = std::collections::BTreeSet::new();
+    }
+
+    /// What the protruding margins and the font expansion of pdfTeX and LuaTeX add to a line, where every code is known.
+    fn margins(&mut self, items: &[Kp]) -> Option<Margins> {
+        let [protrudes, expands] = self.out.plugins.engine.props().pdf.microtype?;
+        let protrudes = self.int_parameter(protrudes)? > 1;
+        let expands = self.int_parameter(expands)? > 1;
+        let mut m = Margins { luatex: self.out.plugins.engine.has_luatex(), ..Margins::default() };
+        let (mut fonts, mut boxed) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
         for k in items {
-            let Kp::Box { chr: Some((font, c)), .. } = *k else { continue };
+            let ((font, c), lig) = match *k {
+                Kp::Box { chr: Some(c), lig, .. } => (c, lig),
+                Kp::Box { kind: Kind::H(ends), .. } => {
+                    for end in ends {
+                        if let (End::Char(font, c, _), true) = (end, protrudes) {
+                            boxed.insert((font, c));
+                        }
+                    }
+                    continue;
+                }
+                _ => continue,
+            };
             let hyphen = match fonts.insert(font) {
                 true => {
                     if expands && self.font_field_set(font, Key::Static("expandstep")) {
@@ -389,18 +406,41 @@ impl Machine<'_> {
                         let steps = limits.map(|l| l / step);
                         (m.steps.is_none_or(|s| s == steps)).then_some(())?;
                         m.steps = Some(steps);
-                        m.fonts.insert(font, (limits, self.font_metrics(font)?, self.font_size(font)?));
+                        let metrics = self.font_metrics(font);
+                        (metrics.is_some() || m.luatex).then_some(())?;
+                        m.fonts.insert(font, (limits, metrics, self.font_size(font)?));
                     }
                     u32::try_from(self.font_field(font, "hyphenchar").as_int()?).ok()
                 }
                 false => None,
             };
-            for c in [Some(c), hyphen].into_iter().flatten() {
+            let mut shown: Vec<u32> = [Some(c), hyphen].into_iter().flatten().collect();
+            // A break inside a ligature shows other characters.
+            if let Some(l) = letters(c, lig).filter(|l| l.len() > 1) {
+                let shapes = self.font_shapes(font)?;
+                for cut in 1..l.len() {
+                    let before: Vec<u32> = l[..cut].iter().copied().chain(hyphen).collect();
+                    for half in [&before[..], &l[cut..]] {
+                        let (set, _) = set_letters(&shapes, font, half)?;
+                        shown.extend(
+                            set.iter()
+                                .filter_map(|k| if let Kp::Box { chr, .. } = k { *chr } else { None })
+                                .map(|c| c.1),
+                        );
+                    }
+                }
+            }
+            for c in shown {
                 if m.chars.contains_key(&(font, c)) {
                     continue;
                 }
                 let quad = self.font_dimen(font, 6)?.as_dimen()?;
-                let codes = if protrudes { self.margin_codes(font, c)? } else { [0; 2] };
+                let codes = if protrudes { self.margin_codes(font, c) } else { Some([0; 2]) };
+                // The slot of a glyph that no character names is not known: it counts as any.
+                if codes.is_none() && c & crate::engine::native::GLYPH != 0 {
+                    continue;
+                }
+                let codes = codes?;
                 let factor = match m.fonts.contains_key(&font) {
                     true => self.expansion_code(font, c)?.max(0),
                     false => 0,
@@ -408,25 +448,27 @@ impl Machine<'_> {
                 m.chars.insert((font, c), (codes.map(|code| over(quad, code)), factor));
             }
         }
-        if expands && items.iter().any(|k| matches!(k, Kp::Box { chr: None, kind: Kind::Any, .. })) {
+        for (font, c) in boxed {
+            if !m.chars.contains_key(&(font, c)) && c & crate::engine::native::GLYPH == 0 {
+                let (quad, codes) = (self.font_dimen(font, 6)?.as_dimen()?, self.margin_codes(font, c)?);
+                let factor = if m.fonts.contains_key(&font) { self.expansion_code(font, c)?.max(0) } else { 0 };
+                m.chars.insert((font, c), (codes.map(|code| over(quad, code)), factor));
+            }
+        }
+        if items.iter().any(|k| matches!(k, Kp::Box { h, d, chr: None, kind: Kind::Any, .. } if h + d > 0)) {
             for by in ["textfont", "scriptfont", "scriptscriptfont"] {
                 let by = self.intern(by);
                 for family in 0..16 {
-                    let font = self.family_font(by, family);
-                    m.formulas |= font.is_none_or(|f| self.font_field_set(f, Key::Static("expandstep")));
+                    let font = self.family_font(by, family)?;
+                    if font == 0 || !fonts.insert(font) && m.formulas {
+                        continue;
+                    }
+                    m.formulas |= expands && self.font_field_set(font, Key::Static("expandstep"));
                 }
             }
         }
         if protrudes {
-            for font in fonts {
-                let quad = self.font_dimen(font, 6)?.as_dimen()?;
-                for c in 0..256 {
-                    for (side, code) in self.margin_codes(font, c)?.into_iter().enumerate() {
-                        let [least, most] = &mut m.any[side];
-                        (*least, *most) = ((*least).min(over(quad, code)), (*most).max(over(quad, code)));
-                    }
-                }
-            }
+            m.any = self.margin_spans();
         }
         Some(m)
     }
@@ -477,6 +519,17 @@ impl Machine<'_> {
                 most[side] = most[side].max(far + 1);
             }
         }
+        // Boxes and formulas may end in any font.
+        for k in items.iter().filter(|k| matches!(k, Kp::Box { chr: None, .. })) {
+            for side in 0..2 {
+                let [lo, hi] = match End::of(side, [k]) {
+                    None | Some(End::Bare | End::Empty | End::Over) => continue,
+                    Some(End::Within(lo, hi)) => [lo.into(), hi.into()],
+                    Some(End::Any | End::Char(..)) => self.margin_spans()?[side],
+                };
+                (least[side], most[side]) = (least[side].min(lo), most[side].max(hi));
+            }
+        }
         let width = params.width;
         let shrink =
             match ["pdfadjustspacing", "adjustspacing"].iter().all(|p| self.int_parameter(p).is_some_and(|v| v <= 0)) {
@@ -525,10 +578,55 @@ impl Machine<'_> {
     }
 }
 
+/// What a font makes of a row of letters.
+pub(crate) enum Shapes {
+    Tfm(Rc<crate::engine::tfm::Metrics>, Scaled),
+    /// An OpenType font whose glyphs are set one by one (LuaTeX).
+    Glyphs(Rc<crate::engine::native::Shaping>, Scaled),
+}
+
+impl Shapes {
+    pub(crate) fn char_box(&self, c: u32) -> Option<crate::engine::tfm::CharBox> {
+        match self {
+            Shapes::Tfm(m, z) => m.char_box(c, *z),
+            Shapes::Glyphs(s, z) if c & crate::engine::native::LOOSE == 0 => {
+                let b = s.glyph_box(c, *z);
+                let (width, height, depth) = (b.width.known()?, b.height.known()?, b.depth.known()?);
+                Some(crate::engine::tfm::CharBox { width, height, depth, italic: 0 })
+            }
+            Shapes::Glyphs(..) => None,
+        }
+    }
+
+    /// `None` where it is not known.
+    pub(crate) fn lig_kern(&self, left: u32, right: u32) -> Option<Option<LigKern>> {
+        use crate::engine::native::Step;
+        match self {
+            Shapes::Tfm(m, z) => Some(m.lig_kern(left, right, *z)),
+            Shapes::Glyphs(s, z) => match s.step(left, right) {
+                Step::Lig(char) => Some(Some(LigKern::Lig { op: 0, char })),
+                Step::Next { left_loose: false, kern, next } if next == right => {
+                    let w = s.kern_item(kern, Some(*z))?.known()?;
+                    Some((w != 0).then_some(LigKern::Kern(w)))
+                }
+                Step::Next { .. } => None,
+            },
+        }
+    }
+
+    pub(crate) fn boundary_char(&self) -> Option<u32> {
+        if let Shapes::Tfm(m, _) = self { m.boundary_char() } else { None }
+    }
+
+    pub(crate) fn left_boundary(&self, right: u32) -> Option<LigKern> {
+        if let Shapes::Tfm(m, z) = self { m.left_boundary(right, *z) } else { None }
+    }
+}
+
 pub(crate) trait Tables {
     fn lower(&mut self, c: u32) -> Option<i64>;
     fn hyphen_char(&mut self, font: u32) -> Option<i64>;
-    fn metrics(&mut self, font: u32) -> Option<(Rc<crate::engine::tfm::Metrics>, Scaled)>;
+    fn shapes(&mut self, font: u32) -> Option<Shapes>;
     fn patterns(&mut self) -> Option<crate::engine::hyph::HyphTables>;
     /// tex.web § 1091
     fn mins(&mut self) -> Option<(usize, usize)>;
@@ -543,8 +641,8 @@ impl Tables for Set<'_, '_> {
     fn hyphen_char(&mut self, font: u32) -> Option<i64> {
         self.0.font_field(font, "hyphenchar").as_int()
     }
-    fn metrics(&mut self, font: u32) -> Option<(Rc<crate::engine::tfm::Metrics>, Scaled)> {
-        Some((self.0.font_metrics(font)?, self.0.font_size(font)?))
+    fn shapes(&mut self, font: u32) -> Option<Shapes> {
+        self.0.font_shapes(font)
     }
     fn patterns(&mut self) -> Option<crate::engine::hyph::HyphTables> {
         self.0.hyph_tables(self.1?)
@@ -646,7 +744,8 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
     let mut points: HashMap<usize, (Dims, (usize, usize))> = HashMap::new();
     let mut passed: HashMap<usize, (Passed, (usize, usize))> = HashMap::new();
     let mut placed = Vec::new();
-    let (mut parts, mut discs) = (HashMap::<usize, [Vec<Kp>; 2]>::new(), Discs::new());
+    // By the item of the break, and whether it stands before the item it replaces.
+    let (mut parts, mut discs) = (HashMap::<(usize, bool), [Vec<Kp>; 2]>::new(), Discs::new());
     let letters_at = |k: Option<&Kp>| match k {
         Some(&Kp::Box { chr: Some((f, c)), lig, .. }) => Some((f, letters(c, lig))),
         _ => None,
@@ -722,15 +821,15 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
             continue;
         }
         let hyf = crate::engine::hyph::hyf(tables.as_ref()?, &word);
-        let (m, z) = t.metrics(hf)?;
+        let m = t.shapes(hf)?;
         // tex.web § 915
         let bchar = m.boundary_char();
-        let hyphen_end = match bchar.and_then(|bc| m.lig_kern(hyf_char, bc, z)) {
+        let hyphen_end = match bchar.and_then(|bc| m.lig_kern(hyf_char, bc)).flatten() {
             None => 0,
             Some(LigKern::Kern(x)) => x,
             Some(LigKern::Lig { .. }) => return None,
         };
-        let b = m.char_box(hyf_char, z)?;
+        let b = m.char_box(hyf_char)?;
         let mut hyphen = vec![Kp::Box {
             w: b.width,
             h: b.height,
@@ -753,7 +852,7 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
             };
             // tex.web § 916
             let first = letters_at(items.get(next)).and_then(|(_, l)| l)?[0];
-            if m.left_boundary(first, z).is_some() {
+            if m.left_boundary(first).is_some() {
                 return None;
             }
             let disc = if k == next {
@@ -762,17 +861,17 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                 let cut = j - at.iter().position(|&x| x == k)?;
                 let mut pre_letters = l[..cut].to_vec();
                 pre_letters.push(hyf_char);
-                let (mut before, last) = set_letters(&m, z, hf, &pre_letters)?;
+                let (mut before, last) = set_letters(&m, hf, &pre_letters)?;
                 let pre = (Kp::extent(&before), last);
                 before.extend(kern(hyphen_end));
                 let (follows, follow) = match items.get(k + 1) {
                     Some(&Kp::Kern { explicit: false, .. }) => (1, items.get(k + 2)),
                     n => (0, n),
                 };
-                let (mut rest, last) = set_letters(&m, z, hf, &l[cut..])?;
+                let (mut rest, last) = set_letters(&m, hf, &l[cut..])?;
                 let mut post = Kp::extent(&rest);
                 match letters_at(follow) {
-                    Some((f, l)) if f == hf => match m.lig_kern(last, l?[0], z) {
+                    Some((f, l)) if f == hf => match m.lig_kern(last, l?[0])? {
                         None => {}
                         Some(LigKern::Kern(x)) => {
                             post.0 += x;
@@ -782,15 +881,15 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                     },
                     Some(_) => return None,
                     // The word ends here: its right boundary follows, as in the list.
-                    None if bchar.is_some_and(|bc| m.lig_kern(last, bc, z).is_some()) => return None,
+                    None if bchar.is_some_and(|bc| m.lig_kern(last, bc) != Some(None)) => return None,
                     None => {}
                 }
                 let pre = ((pre.0.0 + hyphen_end, pre.0.1, pre.0.2), pre.1);
-                parts.insert(k, [before, rest]);
+                parts.insert((k, true), [before, rest]);
                 (pre.0, 1 + follows, Some(post))
             } else {
                 // tex.web § 909, tex.web §§ 914-918, tex.web § 915
-                let with_hyphen = match m.lig_kern(prev, hyf_char, z) {
+                let with_hyphen = match m.lig_kern(prev, hyf_char)? {
                     None => None,
                     Some(LigKern::Kern(x)) => Some(x),
                     Some(LigKern::Lig { .. }) => return None,
@@ -802,12 +901,12 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                 };
                 if with_hyphen.is_none() && between.is_none() {
                     points.insert(k, ((b.width, b.height, b.depth), (s, j)));
-                    parts.insert(k, [hyphen.clone(), Vec::new()]);
+                    parts.insert((k, false), [hyphen.clone(), Vec::new()]);
                     continue;
                 }
                 let pre = (w + with_hyphen.unwrap_or(0) + b.width, h.max(b.height), d.max(b.depth));
                 let before = [items[k]].into_iter().chain(kern(with_hyphen.unwrap_or(0))).chain(hyphen.clone());
-                parts.insert(k, [before.collect(), Vec::new()]);
+                parts.insert((k, true), [before.collect(), Vec::new()]);
                 (pre, 1 + u8::from(between.is_some()), None)
             };
             if passed.insert(k, (disc, (s, j))).is_some() {
@@ -818,13 +917,13 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
     for (i, k) in items.iter().enumerate().skip(start) {
         if let Some(&((pre, r, post), (s, j))) = passed.get(&i) {
             placed.push((out.len(), s, j));
-            discs.extend(parts.remove(&i).map(|p| (out.len(), p)));
+            discs.extend(parts.remove(&(i, true)).map(|p| (out.len(), p)));
             out.push(Kp::Disc(Some(pre), r, post));
         }
         out.push(*k);
         if let Some(&(pre, (s, j))) = points.get(&i) {
             placed.push((out.len(), s, j));
-            discs.extend(parts.remove(&i).map(|p| (out.len(), p)));
+            discs.extend(parts.remove(&(i, false)).map(|p| (out.len(), p)));
             out.push(Kp::Disc(Some(pre), 0, None));
         }
     }
@@ -832,15 +931,10 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
 }
 
 /// tex.web §§ 1034-1040
-pub(crate) fn set_letters(
-    m: &crate::engine::tfm::Metrics,
-    z: Scaled,
-    font: u32,
-    letters: &[u32],
-) -> Option<(Vec<Kp>, u32)> {
+pub(crate) fn set_letters(m: &Shapes, font: u32, letters: &[u32]) -> Option<(Vec<Kp>, u32)> {
     let mut items = Vec::new();
     let mut put = |c: u32, lig: u32, kern: Option<Scaled>| {
-        let b = m.char_box(c, z)?;
+        let b = m.char_box(c)?;
         items.push(Kp::Box {
             w: b.width,
             h: b.height,
@@ -858,7 +952,7 @@ pub(crate) fn set_letters(
     let (&first, rest) = letters.split_first()?;
     let (mut cur, mut lig) = (first, LIG_NONE);
     for &next in rest {
-        match m.lig_kern(cur, next, z) {
+        match m.lig_kern(cur, next)? {
             None => put(cur, lig, None)?,
             Some(LigKern::Kern(x)) => put(cur, lig, Some(x))?,
             Some(LigKern::Lig { op: 0, char }) => {
@@ -1010,6 +1104,13 @@ pub(crate) fn folded(items: &[Kp]) -> bool {
     items.iter().any(|k| matches!(k, Kp::Box { kind: Kind::Lines, .. }))
 }
 
+pub(crate) fn ends_of(k: Option<&Kp>) -> [End; 2] {
+    match k {
+        Some(&Kp::Box { kind: Kind::H(ends), .. }) => ends,
+        _ => Default::default(),
+    }
+}
+
 pub(crate) fn list_value(list: Option<VList>) -> Value {
     list.map_or(Value::Unknown, |(items, texts)| Value::List(items, texts))
 }
@@ -1068,7 +1169,7 @@ pub(crate) struct Broken {
 }
 
 /// pdftex.web, `round_xn_over_d`, per mille.
-fn over(x: Scaled, n: i64) -> Scaled {
+pub(crate) fn over(x: Scaled, n: i64) -> Scaled {
     let y = (x.abs() * n.abs() * 2 + 1000) / 2000;
     if (x < 0) == (n < 0) { y } else { -y }
 }
@@ -1076,14 +1177,18 @@ fn over(x: Scaled, n: i64) -> Scaled {
 /// The least and the most, which differ where a box may end in any character.
 type Span = [Scaled; 2];
 
+type MarginFont = ([i64; 2], Option<Rc<crate::engine::tfm::Metrics>>, Scaled);
+
 /// What a line gains by protruding characters and by the stretch and shrink of its fonts (pdftex.web, `try_break`).
 #[derive(Default)]
 pub(crate) struct Margins {
     /// The widths a character protrudes by at the left and at the right, and its `\efcode`.
     chars: HashMap<(u32, u32), ([Scaled; 2], i64)>,
-    any: [Span; 2],
+    /// How far anything may protrude, `None` where a code is not known.
+    any: Option<[Span; 2]>,
     /// How far a font stretches and shrinks, with its kerns.
-    fonts: HashMap<u32, ([i64; 2], Rc<crate::engine::tfm::Metrics>, Scaled)>,
+    fonts: HashMap<u32, MarginFont>,
+    luatex: bool,
     /// A formula may use a font that stretches.
     formulas: bool,
     /// The steps up to the most a font stretches and shrinks.
@@ -1106,20 +1211,27 @@ impl Margins {
             [over(over(own, 1000 + st) - set, factor), over(set - over(own, 1000 - sh), factor)]
         };
         match items[i] {
-            Kp::Box { w, chr: Some(c), .. } => {
+            Kp::Box { w, chr: Some(c), .. } if self.chars.contains_key(&c) => {
                 font(c).map(|((limits, ..), factor)| give(w, w, *limits, factor).map(|g| [g.max(0); 2]))
             }
-            Kp::Box { w, h, d, kind: Kind::Any, .. } if self.formulas && h + d > 0 && w > 0 => {
-                let most = |side: usize| self.fonts.values().map(|(l, ..)| l[side]).max().unwrap_or(0);
-                Some([0, 1].map(|side| [0, over(w, most(side)) + 1000]))
+            Kp::Box { w, chr: Some(c), .. } if self.fonts.contains_key(&c.0) => Some(self.some(w)),
+            Kp::Box { w, h, d, kind: Kind::Any, .. } if self.formulas && h + d > 0 => Some(self.some(w)),
+            // Beside a glyph whose code is not known.
+            Kp::Kern { w, explicit: false }
+                if i.checked_sub(1)
+                    .and_then(chr)
+                    .is_some_and(|c| self.fonts.contains_key(&c.0) && !self.chars.contains_key(&c)) =>
+            {
+                Some(self.some(w.abs()).map(|[_, most]| [-most, most]))
             }
             Kp::Kern { w, explicit: false } => {
                 let (l, r) = i.checked_sub(1).and_then(chr).zip(chr(i + 1)).filter(|(l, r)| l.0 == r.0).unzip();
                 l.zip(r).and_then(|(l, r)| font(l).map(|f| (f, l.1, r.1))).map(|(((limits, m, z), factor), l, r)| {
-                    // The kern of the two characters as they stand: one before a ligature belongs to the ligature's
-                    // first letter, and counts as none.
-                    let own = match m.lig_kern(l, r, *z) {
-                        Some(LigKern::Kern(w)) => w,
+                    // pdfTeX takes the kern of the two characters as they stand: one before a ligature belongs to the
+                    // ligature's first letter, and counts as none. LuaTeX takes every kern as it was set.
+                    let own = match m.as_ref().filter(|_| !self.luatex).map(|m| m.lig_kern(l, r, *z)) {
+                        None => w,
+                        Some(Some(LigKern::Kern(w))) => w,
                         _ => 0,
                     };
                     give(w, own, *limits, factor).map(|g| [g; 2])
@@ -1134,49 +1246,61 @@ impl Margins {
         (0..items.len()).fold([[0; 2]; 2], |sum, i| plus(sum, self.spread(items, i)))
     }
 
-    /// `find_protchar_left`, `find_protchar_right`: how far the first item from the margin that is no empty one
-    /// protrudes, and what it adds to the shrink of the fonts and takes from their stretch.
+    /// How far what a margin meets protrudes, and what it adds to the shrink of the fonts and takes from their stretch.
     fn edge<'k>(&self, side: usize, from_margin: impl Iterator<Item = &'k Kp>) -> [Span; 2] {
-        let any = || [self.any[side], if self.steps.is_some() { [0, self.any[0][1]] } else { [0; 2] }];
-        for k in from_margin {
-            return match *k {
-                Kp::Box { chr: Some(c), lig, .. } => match self.chars.get(&c) {
-                    // `cal_margin_kern_var` takes the ligature itself for no character, so its left protrusion, at
-                    // either end, is what the narrower font seems to win.
-                    Some((pw, factor)) => {
-                        let twice = lig != LIG_NONE && *factor > 0 && self.fonts.contains_key(&c.0);
-                        [[pw[side]; 2], [if twice { pw[0] } else { 0 }; 2]]
-                    }
-                    None => any(),
-                },
-                Kp::Box { w: 0, h: 0, d: 0, .. } | Kp::Penalty(_) | Kp::Whatsit | Kp::Moved(_) | Kp::Mark(..) => {
-                    continue;
-                }
-                Kp::Box { h: 0, d: 0, .. } | Kp::Box { kind: Kind::V | Kind::Lines, .. } => Default::default(),
-                Kp::Kern { w, explicit } if w == 0 || !explicit => continue,
-                Kp::Disc(None, 0, None) => continue,
-                // `\hskip 0pt` is passed over only where TeX shares the one zero glue.
-                Kp::Box { .. } | Kp::Glue { w: 0, st: 0, sh: 0, .. } => any(),
-                Kp::Kern { .. } | Kp::Disc(..) | Kp::Glue { .. } => Default::default(),
-            };
+        match End::of(side, from_margin) {
+            Some(End::Char(font, c, lig)) if let Some((pw, factor)) = self.chars.get(&(font, c)) => {
+                // `cal_margin_kern_var` takes the ligature itself for no character, so its left protrusion, at
+                // either end, is what the narrower font seems to win.
+                let twice = !self.luatex && lig != LIG_NONE && *factor > 0 && self.fonts.contains_key(&font);
+                [[pw[side]; 2], [if twice { pw[0] } else { 0 }; 2]]
+            }
+            Some(End::Within(lo, hi)) => [[lo.into(), hi.into()], [0; 2]],
+            Some(End::Any | End::Char(..)) => self.anything(side),
+            Some(End::Bare | End::Empty | End::Over) | None => Default::default(),
         }
-        Default::default()
+    }
+
+    fn anything(&self, side: usize) -> [Span; 2] {
+        let any = self.any.unwrap_or([[-MAX_DIMEN, MAX_DIMEN]; 2]);
+        [any[side], if self.steps.is_some() { [any[0][0].min(0), any[0][1]] } else { [0; 2] }]
     }
 
     /// The sum of [`Self::edge`] at both ends of the line `from..to`, after the break at `disc` where it has one.
-    fn edges(&self, items: &[Kp], from: usize, disc: Option<usize>, to: usize) -> Option<[Span; 2]> {
+    fn edges(&self, items: &[Kp], from: usize, disc: Option<usize>, to: usize) -> [Span; 2] {
+        // Before a paragraph's first box that is not the empty one of its indent, discardable items go too.
+        let from = skip_discardable(items, from);
         let left = match disc {
-            Some(i) => self.edge(0, self.discs.get(&i)?[1].iter().take(1)),
+            Some(i) => self.discs.get(&i).map_or(self.anything(0), |d| self.edge(0, d[1].iter().take(1))),
             None => self.edge(0, items[from.min(to)..to].iter()),
         };
         let right = match items.get(to) {
-            Some(Kp::Disc(Some(_), ..)) => self.edge(1, self.discs.get(&to)?[0].iter().rev().take(1)),
+            Some(Kp::Disc(Some(_), ..)) => {
+                self.discs.get(&to).map_or(self.anything(1), |d| self.edge(1, d[0].iter().rev().take(1)))
+            }
             _ => self.edge(1, items[from.min(to)..to].iter().rev()),
         };
-        Some(plus(left, right))
+        plus(left, right)
     }
 
-    /// The least and the most a line lacks once its fonts have stretched or shrunk.
+    /// What the text of the break at `i`, before or after it, stretches and shrinks: of an explicit one only its size is
+    /// known.
+    fn broken(&self, items: &[Kp], i: usize, after: bool) -> [Span; 2] {
+        match (self.discs.get(&i), items.get(i)) {
+            (Some(d), _) => self.total(&d[usize::from(after)]),
+            (None, Some(&Kp::Disc(before, _, post))) => self.some(if after { post } else { before }.map_or(0, |d| d.0)),
+            _ => Default::default(),
+        }
+    }
+
+    /// What `w` of unknown characters stretches and shrinks at most.
+    fn some(&self, w: Scaled) -> [Span; 2] {
+        let most = |side: usize| self.fonts.values().map(|(l, ..)| l[side]).max();
+        [0, 1].map(|side| [0, most(side).filter(|_| w > 0).map_or(0, |l| over(w, l) + 1000)])
+    }
+
+    /// The least and the most a line lacks once its fonts have stretched or shrunk. Where they shrink enough, LuaTeX
+    /// leaves what is over for the glue to stretch by, and pdfTeX for it to shrink by.
     fn lacks(&self, short: Span, give: [Span; 2]) -> Span {
         let Some(steps) = self.steps else { return short };
         let one = |short: Scaled, give: [Scaled; 2]| {
@@ -1185,7 +1309,7 @@ impl Margins {
                 (0, _) | (_, ..=0) => short,
                 (lack, give) => {
                     let left = if give > lack { give / steps[side].max(1) / 2 } else { lack - give };
-                    if short < 0 { -left } else { left }
+                    if short < 0 && !(self.luatex && give > lack) { -left } else { left }
                 }
             }
         };
@@ -1198,17 +1322,16 @@ impl Margins {
             let ([least, most], step) = (give[side], 2 * steps[side].max(1));
             let enough = (most > lack[0]).then_some([least.max(lack[0]) / step, most / step]);
             let too_little = (least <= lack[1]).then_some([(lack[0] - most).max(0), lack[1] - least.max(0)]);
-            match (enough, too_little) {
-                (Some(a), Some(b)) => [a[0].min(b[0]), a[1].max(b[1])],
-                (a, b) => a.or(b).unwrap_or(lack),
-            }
+            [enough, too_little]
         };
+        let minus = |l: Span| [-l[1], -l[0]];
         let up = (short[1] > 0).then(|| left([short[0].max(0), short[1]], 0));
-        let down = (short[0] < 0).then(|| left([(-short[1]).max(0), -short[0]], 1)).map(|l| [-l[1], -l[0]]);
-        match (down, up) {
-            (Some(d), Some(u)) => [d[0], u[1]],
-            (d, u) => d.or(u).unwrap_or(short),
-        }
+        let down = (short[0] < 0).then(|| {
+            let [enough, too_little] = left([(-short[1]).max(0), -short[0]], 1);
+            [if self.luatex { enough } else { enough.map(minus) }, too_little.map(minus)]
+        });
+        let all = [up, down].into_iter().flatten().flatten().flatten();
+        all.reduce(|a, b| [a[0].min(b[0]), a[1].max(b[1])]).unwrap_or(short)
     }
 }
 
@@ -1253,19 +1376,19 @@ impl Pass {
             (0..n).for_each(|i| spread[i + 1] = plus(spread[i], m.spread(items, i)));
         }
         // What the line `from..to` lacks, with its natural width and after a break at `disc`.
-        let lacks = |natural: Scaled, from: usize, disc: Option<usize>, to: usize| -> Option<Span> {
+        let lacks = |natural: Scaled, from: usize, disc: Option<usize>, to: usize| -> Span {
             let short = self.width - natural;
-            let Some(m) = margins else { return Some([short; 2]) };
-            let [protrudes, twice] = m.edges(items, from, disc, to)?;
+            let Some(m) = margins else { return [short; 2] };
+            let [protrudes, twice] = m.edges(items, from, disc, to);
             let mut give = [0, 1].map(|side| [0, 1].map(|x| spread[to.max(from)][side][x] - spread[from][side][x]));
             if let Some(i) = disc {
-                give = plus(give, m.total(&m.discs.get(&i)?[1]));
+                give = plus(give, m.broken(items, i, true));
             }
             if matches!(items.get(to), Some(Kp::Disc(Some(_), ..))) {
-                give = plus(give, m.total(&m.discs.get(&to)?[0]));
+                give = plus(give, m.broken(items, to, false));
             }
             give = plus(give, [[-twice[1], -twice[0]], twice]);
-            Some(m.lacks(protrudes.map(|p| short + p), give))
+            m.lacks(protrudes.map(|p| short + p), give)
         };
         let open = || {
             margins.inspect(|m| m.open.set(true));
@@ -1343,7 +1466,7 @@ impl Pass {
                         (b, if b > 12 { 3 } else { DECENT })
                     }
                 };
-                let [least, most] = lacks(s[0], r.start, r.disc, e).ok_or_else(open)?;
+                let [least, most] = lacks(s[0], r.start, r.disc, e);
                 let (ends, fits): (Vec<i64>, Vec<u8>) = [least, most].map(cost).into_iter().unzip();
                 let (b, fit) = ([ends[0].min(ends[1]), ends[0].max(ends[1])], fits[0]);
                 let b = if least < 0 && most > 0 { [0, b[1]] } else { b };
@@ -1470,8 +1593,7 @@ impl Pass {
                         }
                         let ends = [brk, post].into_iter().flatten().map(|b| b.0).sum::<Scaled>();
                         // The width without what the margins and the fonts take, so far as it is known.
-                        let taken =
-                            lacks(s[0] + ends, from.min(to), after, to).map_or(0, |l| s[0] + ends + l[1] - self.width);
+                        let taken = lacks(s[0] + ends, from.min(to), after, to)[1] + s[0] + ends - self.width;
                         let (natural, width) = (s[0] + ends - taken, self.width);
                         let excess = natural - width - s[5];
                         let set = match (1..=4).rev().find(|&o| s[o] != 0) {

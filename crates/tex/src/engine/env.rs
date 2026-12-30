@@ -2199,6 +2199,16 @@ impl Env {
         all
     }
 
+    /// Notes uses as `of` did, whose run this one goes on in place of. What it used so far was not noted, so it counts as
+    /// all `names`.
+    pub fn note_uses_like(&self, of: &Env, names: usize, steps: u64) {
+        if of.touched.on() {
+            let now = self.touched.now().max(of.touched.now());
+            self.touched.track(vec![now; names], now, steps);
+            self.kind_touched.track(Vec::new(), now, steps);
+        }
+    }
+
     /// The slots used since uses were noted, and those used by their kind alone ([`Env::kind`]), one used both ways in
     /// both. With [`Env::note_own`], only those read before they were written.
     pub fn used(&self) -> [Vec<usize>; 2] {
@@ -6490,7 +6500,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_a_path_is_paid_by_the_save_stack_it_copies() {
+    fn saving_a_path_shares_the_save_stack() {
         let mut env = Env::with_capacity(64);
         let fork = env.fork();
         env.push_group(GroupKind::Simple, Span::default());
@@ -6502,7 +6512,7 @@ mod tests {
         };
         let few = paid(&mut env);
         (0..1600).for_each(|sym| env.set(Sym(sym), int(1), false));
-        assert_eq!(paid(&mut env) - few, 1600 / COPIED_PER_WALK as u64);
+        assert_eq!(paid(&mut env), few, "1600 saved bindings are not copied");
     }
 
     #[test]

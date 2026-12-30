@@ -9,7 +9,7 @@ use crate::engine::builtins::{CodeTable, Cond, Convert, FontParam, LastItem, Pri
 use crate::engine::engines::{Assumed, Fonts};
 use crate::engine::env::GroupKind;
 use crate::engine::exec::{Names, primitive_named};
-use crate::engine::mode::group;
+use crate::engine::mode::{Dim, group};
 use crate::engine::source::{DEFAULT_ENCODING, Foreign};
 use crate::engine::tex::{Body, Catcode, FROZEN, KeyKind, Meaning, RegKind, Span, Sym, Tok, Token};
 use crate::engine::value::{Scaled, UNIT, Value};
@@ -40,6 +40,9 @@ fn metafont_sources(name: &str) -> Vec<String> {
 
 /// Marks names of font tables and engine state so that no control sequence collides with them.
 pub(crate) const ENGINE: char = '\u{4}';
+
+/// How far any character protrudes at the left and at the right.
+const MARGINS: [&str; 2] = ["margin.left", "margin.right"];
 
 const FONT_SLOT: &str = "\u{4}font";
 
@@ -937,6 +940,12 @@ impl Machine<'_> {
             L::ElapsedTime => Some(Value::int_range(0, crate::engine::value::MAX_INT)),
             L::RandomSeed => None,
             L::Ptex(number) => self.ptex_number(number),
+            // pdftex.web: both are 0 until a shipped `\pdfsavepos`. Lua can make that node unseen.
+            L::LastXPos | L::LastYPos
+                if !self.out.plugins.engine.has_luatex() && self.fixed_engine_int("savepos") == Some(0) =>
+            {
+                int(0)
+            }
             // Positions come from layout, which is not followed. Under `assume_positions` it is the page's middle, so
             // that arithmetic against the page size stays on the page.
             L::LastXPos | L::LastYPos if self.assumes("assume_positions", |a| a.assume_positions) => {
@@ -2499,7 +2508,49 @@ impl Machine<'_> {
                 _ => Value::Unknown,
             };
         }
+        if param == FontParam::CharCode(0) || param == FontParam::Dimen && field == "p6" {
+            self.widen_margins(font, param, &field, &value);
+        }
         self.set_font_field(font, &field, value);
+    }
+
+    /// The widths by which any character of any font may protrude at the left and at the right (`\lpcode`, `\rpcode`),
+    /// `None` where a code was not known.
+    pub(crate) fn margin_spans(&mut self) -> Option<[[Scaled; 2]; 2]> {
+        let [left, right] = MARGINS.map(|side| {
+            let sym = self.engine_sym(side);
+            let span = self.env.get(sym).map_or(Dim::exact(0), |b| Dim::of(&b.value));
+            (!span.is_any()).then_some([span.lo, span.hi])
+        });
+        Some([left?, right?])
+    }
+
+    fn widen_margins(&mut self, font: u32, param: FontParam, field: &str, value: &Value) {
+        let dimen = param == FontParam::Dimen;
+        // A quad counts for the codes set before it.
+        if dimen && !self.font_field_set(font, Key::Static("margins")) {
+            return;
+        }
+        for (side, code) in MARGINS.into_iter().zip(["lpcode.", "rpcode."]) {
+            if !dimen && !field.starts_with(code) || !dimen && *value == Value::Int(0) {
+                continue;
+            }
+            // `char_pw` of pdftex.web, rounded away from zero.
+            let quad = self.font_dimen(font, 6).and_then(|q| q.as_dimen()).filter(|_| !dimen);
+            let wide = quad.zip(value.as_int()).map_or(Dim::ANY, |(quad, code)| {
+                let w = quad * code.clamp(-1000, 1000) / 1000;
+                Dim::range((w - 1).min(0), (w + 1).max(0))
+            });
+            let sym = self.engine_sym(side);
+            let had = self.env.get(sym).map_or(Dim::exact(0), |b| Dim::of(&b.value));
+            let all = had.join(wide);
+            if all != had {
+                self.set_engine(side, all.value(), true);
+            }
+            if !dimen && !self.font_field_set(font, Key::Static("margins")) {
+                self.set_font_field(font, "margins", Value::Int(1));
+            }
+        }
     }
 
     /// tex.web § 1253
@@ -2516,6 +2567,9 @@ impl Machine<'_> {
         };
         let fonts = font.map_or_else(|| std::iter::once(0).chain(self.fonts_loaded()).collect(), |f| vec![f]);
         for font in fonts {
+            if matches!(param, FontParam::CharCode(0) | FontParam::Dimen) {
+                self.widen_margins(font, param, &field, value);
+            }
             let family = Family(font, Key::Text(&field)).to_string();
             // A font with more parameters than `text_names` (expl3's integer arrays) takes their writes in one slot
             // that every read joins: separate cells would keep paths apart.
@@ -2723,6 +2777,9 @@ impl Machine<'_> {
             }
             Syntax::Whatsit if matches!(self.name(self.env.identity(by)), "pdfendlink" | "pdfendthread") => {
                 self.pdf_nesting(by, span);
+            }
+            Syntax::Whatsit if matches!(self.name(self.env.identity(by)), "pdfsavepos" | "savepos") => {
+                self.set_engine("savepos", Value::Int(1), true);
             }
             Syntax::Direction(direction) => self.turn(direction, by, span),
             Syntax::CjkToken(how) => {
@@ -2989,13 +3046,13 @@ impl Machine<'_> {
                 match family {
                     Some(family) => {
                         if self.family_font(by, family) != font || font.is_none() {
-                            self.family_changes(global);
+                            self.family_changes(by, Some(family), global);
                         }
                         let value = font.map_or(Value::Unknown, |f| Value::Int(f.into()));
                         self.set_engine(&format!("{name}.{family}"), value, global);
                     }
                     None => {
-                        self.family_changes(global);
+                        self.family_changes(by, None, global);
                         self.weaken_engine(&format!("{name}."), global)
                     }
                 }
@@ -3122,7 +3179,8 @@ impl Machine<'_> {
             Syntax::FontExpand => {
                 let font = self.scan_font_ident();
                 let [stretch, shrink, step] = [(); 3].map(|()| self.scan_int());
-                let auto = self.scan_keyword("autoexpand");
+                // LuaTeX widens every font by itself, and reads over the keyword.
+                let auto = self.scan_keyword("autoexpand") || self.out.plugins.engine.has_luatex();
                 // pdftex.web, `read_expand_font`
                 let step_most = step.map(|s| s.clamp(0, 100)).filter(|s| *s > 0 && auto);
                 let limit = |n: Option<i64>, most| n.zip(step_most).map(|(n, s)| n.clamp(0, most) / s * s);

@@ -176,6 +176,12 @@ t.getcount = function(k) return satex.register_get("count", k) end
 t.getdimen = function(k) return satex.register_get("dimen", k) end
 t.setcount, t.setdimen, t.settoks = setter("count"), setter("dimen"), setter("toks")
 t.hashtokens = function() return partly() end
+-- A box of TeX's, nil if void: each call gives another object, as LuaTeX's does. What the node holds, and whether two
+-- of them are one node, is unknown; a change to it changes TeX's list.
+local held = { __index = function() return marker end, __newindex = unknown, __eq = unknown, __tostring = unknown,
+  __name = "luatex.node" }
+t.getbox = function(k) if not satex.void(k) then return satex.userdata(held) end end
+t.box = setmetatable({}, { __index = function(_, k) return t.getbox(k) end, __newindex = unknown })
 -- LuaTeX 1.24: lets a format use the obsolete math primitives; satex never refuses them.
 t.permitmathobsolete = function() end
 -- `tex.round` and `tex.scale`: halves go up, -2.5 gives -2.
@@ -413,9 +419,10 @@ end
 -- LuaTeX manual, "The node library": node types and whatsit subtypes are
 -- the engine's numbers (luatex-fields.txt); nodes themselves are unknown.
 local node_types, whatsits = inverse("node.types"), inverse("node.whatsits")
--- The one properties table, keyed by nodes: satex makes none, so no key
--- it holds is known, and walking it is unknown.
-local properties = setmetatable({}, { __pairs = function() unknown() end })
+-- The one properties table, keyed by nodes: which of them are one node is
+-- unknown, and so is walking it.
+local properties = setmetatable({}, { __pairs = function() unknown() end,
+  __index = function(_, n) if type(n) == "userdata" then return marker end end })
 node = partly({
   id = function(name) return node_types[name] or unknown() end,
   subtype = function(name) return whatsits[name] or unknown() end,

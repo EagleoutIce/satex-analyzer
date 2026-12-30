@@ -240,7 +240,17 @@ impl Machine<'_> {
             n.para.led = n.forced != outer.forced;
         }
         if indented {
-            self.record_item(indent.known().map(|w| crate::engine::linebreak::Kp::boxed(w, 0, 0)));
+            use crate::engine::linebreak::{End, Kind, Kp};
+            let empty = Kind::H([End::Empty; 2]);
+            self.record_item(indent.known().map(|w| Kp::Box {
+                w,
+                h: 0,
+                d: 0,
+                chr: None,
+                lig: 0,
+                line: None,
+                kind: empty,
+            }));
         }
         // tex.web § 1091
         self.set_prevgraf(Value::Int(0));
@@ -292,8 +302,8 @@ impl Machine<'_> {
     }
 
     pub(super) fn left_margin_kern(&mut self, font: u32, c: u32) -> Option<Scaled> {
-        let xetex = self.out.plugins.engine.has_xetex();
-        if self.int_parameter(if xetex { "XeTeXprotrudechars" } else { "pdfprotrudechars" })? <= 0 {
+        let protrudes = self.out.plugins.engine.props().pdf.microtype.map_or("XeTeXprotrudechars", |names| names[0]);
+        if self.int_parameter(protrudes)? <= 0 {
             return Some(0);
         }
         let lp = self.lp_code(font, c)?;
@@ -1103,7 +1113,15 @@ impl Machine<'_> {
             }
             self.kp_push(
                 &mut items,
-                Kp::Box { w, h, d, chr: None, lig: 0, line, kind: crate::engine::linebreak::Kind::H },
+                Kp::Box {
+                    w,
+                    h,
+                    d,
+                    chr: None,
+                    lig: 0,
+                    line,
+                    kind: crate::engine::linebreak::Kind::H(Default::default()),
+                },
             );
             while let Some((_, list)) = adjusts.next_if(|&(at, _)| at <= end || k + 1 == lines.len()) {
                 self.kp_list(list).into_iter().for_each(|k| self.kp_push(&mut items, k));

@@ -2593,6 +2593,7 @@ impl Machine<'_> {
         }
         std::mem::swap(self, &mut run);
         let mut old = run;
+        self.env.note_uses_like(&old.env, self.out.interner.len(), self.out.steps);
         self.checkpoints = std::mem::take(&mut old.checkpoints);
         self.rehearsals = std::mem::take(&mut old.rehearsals);
         (self.script, self.choices) = (std::mem::take(&mut old.script), std::mem::take(&mut old.choices));

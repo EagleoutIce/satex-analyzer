@@ -130,6 +130,12 @@ impl<'a> Facts<'a> {
     }
 }
 
+impl Facts<'_> {
+    fn metrics(&mut self, font: u32) -> Option<(Rc<Metrics>, Scaled)> {
+        self.fonts.metrics(u16::try_from(font).ok()?)
+    }
+}
+
 impl Tables for Facts<'_> {
     fn lower(&mut self, c: u32) -> Option<i64> {
         self.code(CodeTable::Lower, char::from_u32(c)?)
@@ -139,8 +145,9 @@ impl Tables for Facts<'_> {
         self.engine_value(&format!("font{font}.hyphenchar"))?.as_int()
     }
 
-    fn metrics(&mut self, font: u32) -> Option<(Rc<Metrics>, Scaled)> {
-        self.fonts.metrics(u16::try_from(font).ok()?)
+    fn shapes(&mut self, font: u32) -> Option<crate::engine::linebreak::Shapes> {
+        let (m, z) = self.metrics(font)?;
+        Some(crate::engine::linebreak::Shapes::Tfm(m, z))
     }
 
     fn patterns(&mut self) -> Option<HyphTables> {
