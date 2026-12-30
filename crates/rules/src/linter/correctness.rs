@@ -770,7 +770,10 @@ fn undefined_control_sequences(report: &mut Report) {
     let unread = (report.analysis.facts.diagnostics.iter())
         .find(|d| {
             d.severity == crate::analysis::facts::Severity::Unsupported
-                && matches!(d.code, Code::UnresolvedInput | Code::UnresolvedPackage | Code::UnresolvedClass)
+                && matches!(
+                    d.code,
+                    Code::UnresolvedInput | Code::UnresolvedPackage | Code::UnresolvedClass | Code::NoFormat
+                )
         })
         .map(|d| (d.uses, report.place(d.origin.unwrap_or(d.span))));
     let fragment = report.analysis.preamble_unknown().is_some();
@@ -1242,7 +1245,7 @@ fn missing_character(report: &mut Report) {
                 }
                 _ => ("no font is chosen yet", Some("load one with `\\font` and select it")),
             };
-            report.add(first, "", format!("{why}: {which} not set"), help.map(str::to_string));
+            report.add_absent("chosen", first, "", format!("{why}: {which} not set"), help.map(str::to_string));
             continue;
         }
         let name = font.and_then(|f| analysis.fonts.get(&u32::from(f))).map_or("in force", |f| &f.name);
@@ -1654,6 +1657,13 @@ fn unresolved_files(report: &mut Report) {
         crate::linter::shared::messages(analysis, |text| absent_file(text).or_else(|| named(text)))
             .map(|(.., name)| name)
             .collect();
+    // without a format nothing that follows can be told, so this is said once, where the document begins
+    if let Some(none) = analysis.facts.diagnostics.iter().find(|d| d.code == Code::NoFormat) {
+        let at = Span::new(analysis.main_file, 1, 1);
+        let fix = "install TeX Live or MiKTeX, or set texmf.roots or texlive.root in satex.yaml";
+        let message = format!("no TeX installation found: {}", none.message);
+        report.add_lifted(none.span, Severity::Error, at, "latex.ltx", message, Some(fix.into()));
+    }
     for load in &analysis.facts.loads {
         let file = crate::plugins::packages::file_of(&load.name, load.kind).unwrap_or_else(|| load.name.clone());
         let respelled = || load.status == LoadStatus::NotFound && super::packages::respelled(report, &file).is_some();

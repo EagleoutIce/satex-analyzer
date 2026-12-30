@@ -3269,6 +3269,11 @@ fn command_items(
         if let (Some(math), Some(data)) = (math, item.data.as_mut()) {
             data["math"] = serde_json::json!(math);
         }
+        // past the probes nobody asked, and that is no answer
+        if read.is_none() && i >= probes {
+            item.detail = Some(format!("  ({by})"));
+            continue;
+        }
         let Some(read) = read else {
             let said = "arguments not known, writes the name only";
             item.detail = item.detail.take().map(|d| match d.rsplit_once("  (") {

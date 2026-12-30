@@ -415,7 +415,7 @@ codes! {
     MovedLink = "moved-link": LintOnly,
     NestingWidened = "nesting-widened": Followed Unsupported,
     NewRedefines = "new-redefines": LintOnly { stops: true },
-    NoFormat = "no-format": Followed Warning,
+    NoFormat = "no-format": Lacks Unsupported,
     NotDefined = "not-defined": LintOnly { stops: true },
     NumberTooBig = "number-too-big": Followed Warning { fault: Fault::Error },
     NumbersNotAligned = "numbers-not-aligned": LintOnly,

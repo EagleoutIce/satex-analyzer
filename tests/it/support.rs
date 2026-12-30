@@ -333,6 +333,11 @@ pub fn under_load(bound: std::time::Duration) -> std::time::Duration {
     bound.mul_f64(5.0 * load())
 }
 
+/// A limit measured on an idle machine (three times the median), stretched by the machine's load.
+pub fn limit(idle: std::time::Duration) -> std::time::Duration {
+    idle.mul_f64(load())
+}
+
 pub fn worked() -> std::time::Duration {
     static BEGAN: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
     let began = *BEGAN.get_or_init(std::time::Instant::now);

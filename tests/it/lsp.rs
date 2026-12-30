@@ -174,7 +174,7 @@ impl Server {
         }
     }
 
-    fn published(&mut self) -> Value {
+    pub(crate) fn published(&mut self) -> Value {
         loop {
             let msg = self.notification("textDocument/publishDiagnostics");
             if !provisional(&msg) {
@@ -785,6 +785,19 @@ fn a_key_before_others_leaves_the_brace_to_them() {
         let items = complete(&mut server, &uri, line, col);
         let it = items.iter().find(|i| i["label"] == "alpha").unwrap_or_else(|| panic!("{:?}", labels(&items)));
         assert_eq!(it["textEdit"]["newText"], written, "line {line}");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_offer_nobody_asked_about_does_not_say_its_arguments_are_unknown() {
+    let text = "\\documentclass{article}\n\\begin{document}\n\\t\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("unasked", text);
+    let items = complete(&mut server, &uri, 2, 2);
+    for name in ["textbf", "textit", "textsc"] {
+        let it = items.iter().find(|i| i["label"] == name).unwrap_or_else(|| panic!("{:?}", labels(&items)));
+        assert!(!it["detail"].as_str().unwrap_or_default().contains("not known"), "{it}");
     }
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);

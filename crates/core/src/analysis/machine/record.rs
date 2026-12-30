@@ -854,7 +854,6 @@ mod tests {
             Code::InvalidUtf8,
             Code::MissingDollar,
             Code::MissingEnd,
-            Code::NoFormat,
             Code::PreloadUnreadable,
             Code::StalledLineSkipped,
             Code::TooManyErrors,

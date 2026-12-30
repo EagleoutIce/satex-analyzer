@@ -80,6 +80,7 @@ mod explain;
 mod fast_oracle;
 mod feature_model;
 mod files;
+mod first_visit;
 mod fix;
 mod fonts;
 mod footprint;
