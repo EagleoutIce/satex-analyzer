@@ -1318,7 +1318,7 @@ dependencies = [
 
 [[package]]
 name = "satex-analyzer"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anstream",
  "anstyle",
@@ -1348,7 +1348,7 @@ dependencies = [
 
 [[package]]
 name = "satex-base"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anstream",
  "anstyle",
@@ -1369,7 +1369,7 @@ dependencies = [
 
 [[package]]
 name = "satex-cli"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anstream",
  "anstyle",
@@ -1402,7 +1402,7 @@ dependencies = [
 
 [[package]]
 name = "satex-core"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "archery",
  "bytesize",
@@ -1430,7 +1430,7 @@ dependencies = [
 
 [[package]]
 name = "satex-docs"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "regex",
  "satex-analyzer",
@@ -1441,7 +1441,7 @@ dependencies = [
 
 [[package]]
 name = "satex-editor"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "crossbeam-channel",
  "libc",
@@ -1460,7 +1460,7 @@ dependencies = [
 
 [[package]]
 name = "satex-oracle"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "regex",
  "satex-core",
@@ -1475,7 +1475,7 @@ dependencies = [
 
 [[package]]
 name = "satex-reports"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "anstyle",
  "globset",
@@ -1489,7 +1489,7 @@ dependencies = [
 
 [[package]]
 name = "satex-rules"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "percent-encoding",
  "regex",
@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "satex-tex"
-version = "0.2.10"
+version = "0.2.11"
 dependencies = [
  "bytesize",
  "cc",

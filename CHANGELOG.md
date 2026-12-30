@@ -5,6 +5,8 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ## Unreleased
 
+## v0.2.11 (2026-12-30)
+
 SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstrip on `.dtx` sources, ships a GitHub Action and reads hand-drawn figures and formulas in the playground.
 
 ### Changed behavior
@@ -51,7 +53,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `fix` **Missing files.** One missing package or input no longer makes every length after it unknown. [`f98c2b6`](https://github.com/EagleoutIce/satex-analyzer/commit/f98c2b6)
 - `fix` **OpenType text.** LuaTeX paragraphs, margin kerns and glyph names of OpenType fonts are measured, so microtype no longer derails a run. [`4e16321`](https://github.com/EagleoutIce/satex-analyzer/commit/4e16321)
 - `fix` **Hyphenation.** pdfLaTeX documents in German, French, Swedish and other languages now break lines where TeX does. [`2ab09d05`](https://github.com/EagleoutIce/satex-analyzer/commit/2ab09d05)
-- `feat` **More engines.** pTeX, upTeX, LuaHBTeX, AMSTeX, ConTeXt and Japanese classes run, and `engine` takes a program name. [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51) [`dfe92f9`](https://github.com/EagleoutIce/satex-analyzer/commit/dfe92f9)
+- `feat` **More engines.** pTeX, upTeX, LuaHBTeX, AMSTeX and Japanese classes run, and `engine` takes a program name. [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51) [`dfe92f9`](https://github.com/EagleoutIce/satex-analyzer/commit/dfe92f9)
 - `feat` **Real tools.** SaTeX runs docstrip and your `.bst` file, and sorts the index as makeindex does with your `.ist`. [`3cf6a71`](https://github.com/EagleoutIce/satex-analyzer/commit/3cf6a71) [`ca381e1`](https://github.com/EagleoutIce/satex-analyzer/commit/ca381e1)
 - `perf` **Faster runs.** Thesis runs peak 35% lower, `align*` pages take 9 times fewer instructions, warm KOMA lints are 10 times faster. [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`10f2dde`](https://github.com/EagleoutIce/satex-analyzer/commit/10f2dde) [`0416f6a`](https://github.com/EagleoutIce/satex-analyzer/commit/0416f6a)
 

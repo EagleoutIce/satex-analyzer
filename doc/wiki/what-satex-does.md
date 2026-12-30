@@ -39,6 +39,7 @@ The `satex` program itself downloads only through `curl`:
 | What | When | Setting |
 |---|---|---|
 | prepared kernels and the TeX version database from SaTeX's releases, checked by SHA-256 | `satex cache fetch`, `satex cache tlver fetch` | only when you run them |
+| packages your installation lacks, from `texmf.repository`, checked by SHA-512 | when a run lacked one and you said yes (`texmf.missing`) | `texmf.missing: no` |
 | templates from their providers | `satex new` and the New document dialog, for what your installation lacks | `templates.fetch: false` |
 | package releases from CTAN | `satex query updates` | off by default (`updates.fetch`) |
 | the links in your project | the link rules | off by default (`lints.links.network`) |

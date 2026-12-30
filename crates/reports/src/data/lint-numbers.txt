@@ -210,3 +210,4 @@ S081 footnote-before-punctuation
 C094 count-mismatch
 S082 template-setting
 S083 expl3-deprecated
+# released v0.2.11: the 198 numbered lines above never change (fnv dae81299e14fae85)

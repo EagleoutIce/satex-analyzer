@@ -2,7 +2,7 @@
 members = ["crates/*"]
 
 [workspace.package]
-version = "0.2.10"
+version = "0.2.11"
 edition = "2024"
 rust-version = "1.95"
 license = "MIT"
@@ -15,13 +15,13 @@ homepage = "https://eagleoutice.github.io/satex-analyzer/"
 disallowed_methods = "allow"
 
 [workspace.dependencies]
-satex-base = { path = "crates/base", version = "=0.2.10" }
-satex-tex = { path = "crates/tex", version = "=0.2.10" }
-satex-core = { path = "crates/core", version = "=0.2.10", default-features = false }
-satex-reports = { path = "crates/reports", version = "=0.2.10" }
-satex-rules = { path = "crates/rules", version = "=0.2.10" }
-satex-cli = { path = "crates/cli", version = "=0.2.10", default-features = false }
-satex-editor = { path = "crates/editor", version = "=0.2.10" }
+satex-base = { path = "crates/base", version = "=0.2.11" }
+satex-tex = { path = "crates/tex", version = "=0.2.11" }
+satex-core = { path = "crates/core", version = "=0.2.11", default-features = false }
+satex-reports = { path = "crates/reports", version = "=0.2.11" }
+satex-rules = { path = "crates/rules", version = "=0.2.11" }
+satex-cli = { path = "crates/cli", version = "=0.2.11", default-features = false }
+satex-editor = { path = "crates/editor", version = "=0.2.11" }
 anstream = "1"
 anstyle = "1"
 archery = "1.2"
