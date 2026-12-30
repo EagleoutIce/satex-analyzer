@@ -1,0 +1,363 @@
+### fire : a lower casing
+\ExplSyntaxOn
+⟦!⟧\str_lower_case:n { ABC }
+\ExplSyntaxOff
+### fire : a lower casing in a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+⟦!⟧\str_lower_case:n { ABC }
+### fire : an upper casing
+\ExplSyntaxOn
+⟦!⟧\str_upper_case:n { abc }
+\ExplSyntaxOff
+### fire : an upper casing in a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+⟦!⟧\str_upper_case:n { abc }
+### fire : a case folding
+\ExplSyntaxOn
+⟦!⟧\str_fold_case:n { abc }
+\ExplSyntaxOff
+### fire : a case folding in a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+⟦!⟧\str_fold_case:n { abc }
+### fire : the second name of case folding
+\ExplSyntaxOn
+⟦!⟧\str_foldcase:n { abc }
+\ExplSyntaxOff
+### fire : the second name of case folding in a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+⟦!⟧\str_foldcase:n { abc }
+### fire : a bool case
+\ExplSyntaxOn
+⟦!⟧\bool_case_true:n { { \c_true_bool } { x } }
+\ExplSyntaxOff
+### fire : a bool case in a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+⟦!⟧\bool_case_true:n { { \c_true_bool } { x } }
+### fire : a message set globally
+\ExplSyntaxOn
+⟦!⟧\msg_gset:nnn { mine } { a } { text }
+\ExplSyntaxOff
+### fire : a message set globally in a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+⟦!⟧\msg_gset:nnn { mine } { a } { text }
+### fire : a long message set globally
+\ExplSyntaxOn
+⟦!⟧\msg_gset:nnnn { mine } { a } { text } { more }
+\ExplSyntaxOff
+### fire : a long message set globally in a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+⟦!⟧\msg_gset:nnnn { mine } { a } { text } { more }
+### fire : a protected seq map
+\ExplSyntaxOn
+\seq_new:N \l_mine_seq
+⟦!⟧\seq_indexed_map_inline:Nn \l_mine_seq { #2 }
+\ExplSyntaxOff
+### fire : a protected seq map in a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\seq_new:N \l_mine_seq
+⟦!⟧\seq_indexed_map_inline:Nn \l_mine_seq { #2 }
+### fire : in a new function
+\ExplSyntaxOn
+\cs_new:Npn \mine_f:n #1 { ⟦!⟧\str_lower_case:n {#1} }
+\ExplSyntaxOff
+### fire : in a new function of a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\cs_new:Npn \mine_f:n #1 { ⟦!⟧\str_lower_case:n {#1} }
+### fire : in a protected function
+\ExplSyntaxOn
+\cs_new_protected:Npn \mine_f: { ⟦!⟧\msg_gset:nnn { mine } { a } { b } }
+\ExplSyntaxOff
+### fire : in a protected function of a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\cs_new_protected:Npn \mine_f: { ⟦!⟧\msg_gset:nnn { mine } { a } { b } }
+### fire : in a conditional
+\ExplSyntaxOn
+\prg_new_conditional:Npnn \mine_if:n #1 { TF }
+  { \str_if_eq:eeTF { ⟦!⟧\str_fold_case:n {#1} } { a } { \prg_return_true: } { \prg_return_false: } }
+\ExplSyntaxOff
+### fire : in a conditional of a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\prg_new_conditional:Npnn \mine_if:n #1 { TF }
+  { \str_if_eq:eeTF { ⟦!⟧\str_fold_case:n {#1} } { a } { \prg_return_true: } { \prg_return_false: } }
+### fire : twice in one body
+\ExplSyntaxOn
+\cs_new:Npn \mine_f:n #1
+  { ⟦!⟧\str_lower_case:n {#1} ⟦!⟧\str_upper_case:n {#1} }
+\ExplSyntaxOff
+### fire : twice in one body of a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\cs_new:Npn \mine_f:n #1
+  { ⟦!⟧\str_lower_case:n {#1} ⟦!⟧\str_upper_case:n {#1} }
+### fire : over several lines
+\ExplSyntaxOn
+\cs_new:Npn \mine_f:n #1
+  {
+    ⟦!⟧\str_lower_case:n {#1}
+  }
+\ExplSyntaxOff
+### fire : over several lines of a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\cs_new:Npn \mine_f:n #1
+  {
+    ⟦!⟧\str_lower_case:n {#1}
+  }
+### fire : in a branch of a body
+\ExplSyntaxOn
+\cs_new:Npn \mine_f:n #1 { \bool_if:NTF \c_true_bool { ⟦!⟧\str_lower_case:n {#1} } { #1 } }
+\ExplSyntaxOff
+### fire : in a branch of a body of a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\cs_new:Npn \mine_f:n #1 { \bool_if:NTF \c_true_bool { ⟦!⟧\str_lower_case:n {#1} } { #1 } }
+### fire : in a generated name
+\ExplSyntaxOn
+\cs_new:cpn { mine_g:n } #1 { ⟦!⟧\str_lower_case:n {#1} }
+\ExplSyntaxOff
+### fire : in a generated name of a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\cs_new:cpn { mine_g:n } #1 { ⟦!⟧\str_lower_case:n {#1} }
+### fire : in a document command
+\ExplSyntaxOn
+\NewDocumentCommand \mine { m } { ⟦!⟧\str_upper_case:n {#1} }
+\ExplSyntaxOff
+### fire : in a document command of a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\NewDocumentCommand \mine { m } { ⟦!⟧\str_upper_case:n {#1} }
+### fire : a body under the document's own name syntax
+\ExplSyntaxOn
+\cs_new:Npn \mine_f:n #1 { ⟦!⟧\str_lower_case:n {#1} }
+\ExplSyntaxOff
+\begin{document}
+x
+\end{document}
+### fire : a use in the document body
+\begin{document}
+\ExplSyntaxOn
+⟦!⟧\str_lower_case:n { ABC }
+\ExplSyntaxOff
+\end{document}
+### quiet : the new name
+\ExplSyntaxOn
+\str_lowercase:n { ABC }
+\ExplSyntaxOff
+### quiet : the new casefold name
+\ExplSyntaxOn
+\str_casefold:n { ABC }
+\ExplSyntaxOff
+### quiet : the new bool case
+\ExplSyntaxOn
+\bool_case:n { { \c_true_bool } { x } }
+\ExplSyntaxOff
+### quiet : a message set
+\ExplSyntaxOn
+\msg_new:nnn { mine } { a } { text }
+\ExplSyntaxOff
+### quiet : a message set again
+\ExplSyntaxOn
+\msg_new:nnn { mine } { a } { t }
+\msg_set:nnn { mine } { a } { u }
+\ExplSyntaxOff
+### quiet : the new seq map
+\ExplSyntaxOn
+\seq_new:N \l_mine_seq
+\seq_map_indexed_inline:Nn \l_mine_seq { #2 }
+\ExplSyntaxOff
+### quiet : an own function of a similar name
+\ExplSyntaxOn
+\cs_new:Npn \mine_lower_case:n #1 {#1}
+\mine_lower_case:n {a}
+\ExplSyntaxOff
+### quiet : a name that only starts alike
+\ExplSyntaxOn
+\cs_new:Npn \str_lower_case:nnn #1#2#3 {#1}
+\str_lower_case:nnn abc
+\ExplSyntaxOff
+### quiet : the document's own definition of the old name
+\ExplSyntaxOn
+\cs_set:Npn \str_lower_case:n #1 {#1}
+\str_lower_case:n {A}
+\ExplSyntaxOff
+### quiet : the old name in a comment
+\ExplSyntaxOn
+% \str_lower_case:n {A}
+\str_lowercase:n {A}
+\ExplSyntaxOff
+### quiet : the old name in a comment of a body
+\ExplSyntaxOn
+\cs_new:Npn \mine_f:n #1
+  { % was \str_lower_case:n
+    \str_lowercase:n {#1} }
+\ExplSyntaxOff
+### quiet : a fallback for an old kernel that does not run
+\ExplSyntaxOn
+\cs_if_exist:NF \str_casefold:n
+  { \cs_new_eq:NN \str_casefold:n \str_fold_case:n }
+\str_casefold:n {A}
+\ExplSyntaxOff
+### quiet : a fallback branch at run time
+\ExplSyntaxOn
+\cs_if_exist:NTF \str_casefold:n
+  { \str_casefold:n {A} }
+  { \str_fold_case:n {A} }
+\ExplSyntaxOff
+### quiet : a definition behind a test
+\ExplSyntaxOn
+\cs_if_exist:NF \str_lowercase:n
+  { \cs_new:Npn \mine_l:n #1 { \str_lower_case:n {#1} } }
+\ExplSyntaxOff
+### quiet : a body that chooses by existence
+\ExplSyntaxOn
+\cs_new:Npn \mine_f:n #1
+  { \cs_if_exist:NTF \str_casefold:n { \str_casefold:n {#1} } { \str_fold_case:n {#1} } }
+\ExplSyntaxOff
+### quiet : a false branch never read
+\ExplSyntaxOn
+\bool_if:NT \c_false_bool { \str_lower_case:n {A} }
+\ExplSyntaxOff
+### quiet : the name as a string
+\ExplSyntaxOn
+\tl_new:N \l_mine_tl
+\tl_set:Nn \l_mine_tl { str_lower_case }
+\ExplSyntaxOff
+### quiet : the name typed as verbatim text
+\begin{document}
+\begin{verbatim}
+\str_lower_case:n {A}
+\end{verbatim}
+\end{document}
+### quiet : the name in short verbatim
+\begin{document}
+\verb|\str_lower_case:n|
+\end{document}
+### quiet : plain text outside expl3
+\begin{document}
+Hello
+\end{document}
+### quiet : a package that loads and uses nothing old
+\usepackage{siunitx}
+\begin{document}
+\qty{1}{m}
+\end{document}
+### quiet : packages with their own uses are theirs
+\usepackage{xparse,fontspec}
+\begin{document}
+x
+\end{document}
+### quiet : the new name in a package body
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\cs_new:Npn \mine_f:n #1 { \str_lowercase:n {#1} }
+### quiet : an own shim for the old name in a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\cs_set_protected:Npn \msg_gset:nnn #1#2#3 { \msg_set:nnn {#1} {#2} {#3} }
+\msg_gset:nnn { mine } { a } { b }
+### quiet : the old name in a package comment
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+% \msg_gset:nnn was used here
+\msg_new:nnn { mine } { a } { b }
+### quiet : a fallback in a package
+\usepackage{mine}
+\begin{document}
+x
+\end{document}
+--- mine.sty
+\ProvidesExplPackage{mine}{2026/01/01}{1}{x}
+\cs_if_exist:NF \bool_case:n
+  { \cs_new_eq:NN \bool_case:n \bool_case_true:n }
+### quiet : the rule switched off by a comment
+\ExplSyntaxOn
+\str_lower_case:n {A} % satex-disable-line expl3-deprecated
+\ExplSyntaxOff

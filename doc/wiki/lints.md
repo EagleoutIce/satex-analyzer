@@ -219,6 +219,7 @@ Each rule links to its explanation. The columns show the engines a rule is limit
 | C040 | [`expected-load`](#expected-load) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | file read after what its code expects | 0.2.0 | — |
 | C026 | [`expl-syntax-left-on`](#expl-syntax-left-on) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | ExplSyntaxOn never turned off | 0.1.0 | — |
 | C027 | [`expl3-constant-set`](#expl3-constant-set) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | expl3 constant set again | 0.2.0 | — |
+| S083 | [`expl3-deprecated`](#expl3-deprecated) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | deprecated expl3 function | 0.2.11 | — |
 | S006 | [`expl3-scope`](#expl3-scope) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | expl3 scope prefix mismatch | 0.2.0 | — |
 | C028 | [`expl3-signature-mismatch`](#expl3-signature-mismatch) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | expl3 argument signature mismatch | 0.1.0 | — |
 | S007 | [`expl3-type`](#expl3-type) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | — | expl3 type suffix mismatch | 0.2.0 | — |
@@ -365,7 +366,7 @@ Each rule links to its explanation. The columns show the engines a rule is limit
 ## Explanations
 
 <div class="fold" id="category-style">
-<h3 class="fold-head"><b>style</b> (82 rules)</h3>
+<h3 class="fold-head"><b>style</b> (83 rules)</h3>
 
 ### abbreviation-space
 
@@ -642,6 +643,16 @@ A number in brackets typed after it, as in `Smith et al. [3]`, is a citation typ
 Text in math, verbatim or a comment is never read. The space after `al.` is the business of `sentence-spacing`.
 
 See [The LaTeX Companion § 16.3](https://ctan.org/pkg/tlc3-examples).
+
+### expl3-deprecated
+
+<p class="badges"><code class="num" title="rule number">S083</code> <span class="sev sev-warning" title="default: warning">default: warning</span> <span class="cat cat-style">style</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**deprecated expl3 function**
+
+l3kernel keeps a deprecated function working for a while and then removes it, and nothing is printed until then. The installed kernel lists these functions, each with its date and replacement, for its `check-deprecation` option, and SaTeX reads that list from the run. A use is reported where your files call the function or name it in the body of a definition. A definition of your own under the old name is quiet, and so is a body that names the replacement too. The check follows W202 of [expltools](https://github.com/witiko/expltools).
+
+Fix by using the replacement. The fix is unsafe: an older TeX Live may lack it.
 
 ### expl3-scope
 

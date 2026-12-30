@@ -309,6 +309,7 @@ codes! {
     ExpectedLoad = "expected-load": Followed Assumption { trust: Trust::Premise },
     ExplSyntaxLeftOn = "expl-syntax-left-on": LintOnly,
     Expl3ConstantSet = "expl3-constant-set": LintOnly,
+    Expl3Deprecated = "expl3-deprecated": LintOnly,
     Expl3Scope = "expl3-scope": LintOnly,
     Expl3SignatureMismatch = "expl3-signature-mismatch": LintOnly,
     Expl3Type = "expl3-type": LintOnly,
