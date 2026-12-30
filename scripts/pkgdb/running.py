@@ -90,6 +90,11 @@ class Runner:
         self.spent = collections.Counter()  # thread: seconds of computing
         self.cache = cache or out / "cache"
         self.cache.mkdir(parents=True, exist_ok=True)
+        self.no_fonts = self.cache / "programs"
+        self.no_fonts.mkdir(exist_ok=True)
+        fonts = self.no_fonts / "fc-list"
+        fonts.write_text("#!/bin/sh\nexit 0\n")
+        fonts.chmod(0o755)
         said = said_by(
             [str(self.satex), "--version", "--format", "json"], 20, {"PATH": "/usr/bin:/bin", "HOME": "/nonexistent"}
         )
@@ -131,12 +136,13 @@ class Runner:
         work_off(self.room, [(tree, engine) for year, tree in trees.items() for engine in engines(year)], one, jobs)
 
     def env(self, tree):
-        """Nothing of the user's: the release's programs alone (no `fc-list`: which fonts a system has is not known), no
-        tree beside the release's, one language, one time zone, one date."""
+        """Nothing of the user's: the release's programs alone and a system without fonts (an `fc-list` that lists none:
+        with no answer at all, fontspec's search for a missing font has no end), no tree
+        beside the release's, one language, one time zone, one date."""
         none = "/nonexistent"
         day = int(datetime.datetime.fromisoformat(f"{tree.clock}T00:00+00:00").timestamp())
         return {
-            "PATH": str(tree.bin),
+            "PATH": os.pathsep.join((str(tree.bin), str(self.no_fonts))),
             "HOME": none,
             **dict.fromkeys(("TEXMFHOME", "TEXMFVAR", "TEXMFCONFIG", "TEXMFLOCAL", "XDG_CONFIG_HOME"), none),
             "LC_ALL": "C",

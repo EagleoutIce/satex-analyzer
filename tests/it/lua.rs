@@ -1391,3 +1391,22 @@ fn a_tagged_document_leaves_no_group_open_in_lualatex() {
     let raised: Vec<_> = analysis.facts.diagnostics.iter().filter(|d| d.code == Code::RaisedError).collect();
     assert!(raised.is_empty(), "{raised:?}");
 }
+
+/// fontawesome5 makes one macro per glyph name of its font and then renews some (`\faDice`), as LuaTeX does without error.
+#[test]
+fn a_macro_per_glyph_name_is_there_to_renew() {
+    if !crate::support::installed() {
+        return;
+    }
+    let cfg = Config { engine: Some(Engine::LuaHBTeX), ..crate::support::config() };
+    let source = r"\documentclass{article}\usepackage{fontawesome5}\begin{document}\faDice\end{document}";
+    let analysis = Machine::analyze(source, None, &cfg);
+    let raised: Vec<_> = analysis
+        .facts
+        .occurrences
+        .iter()
+        .filter(|o| o.kind == OccKind::Message && o.key.contains("faDice"))
+        .map(|o| &o.key)
+        .collect();
+    assert!(raised.is_empty(), "{raised:?}");
+}

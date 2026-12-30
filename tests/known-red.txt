@@ -8,6 +8,8 @@
 # One or two comment lines per entry: owner, root guess, MWE. S = target/scratch.
 
 # == precision ==
+# owner lua-fonts (open-packages round 2026-12-30): `font.getfont(id).resources.unicodes` is unknown, so fontawesome5's glyph loop may define anything and `\faDice` is reported as undefined (arguelles, mirage). Root: no `font` model in Lua; engine/otf.rs reads glyph names already. MWE the test.
+lua::a_macro_per_glyph_name_is_there_to_renew
 # pa (footprint agent 2026-12-22): a call replayed from its summary (Env::replay_reads) notes every read as a read of the text and no test,
 # so a footprint is coarser where a summary stood for the call. Root: the summary keeps no read parts. MWE the test, design in S/gen1222/pa/memo-parts.txt.
 footprint::a_run_without_a_package_cache_gives_the_same_footprint

@@ -2406,6 +2406,16 @@ class Stopped(unittest.TestCase):
         self.assertFalse(format_file({"none": True, "plain": True}))  # loads anywhere: no file of a format
         self.assertFalse(format_file({"none": False, "plain": False}))
 
+    def test_a_run_asks_a_system_without_fonts(self):
+        """No answer at all left aalok and focus undecided: fontspec's search for a missing font went on to the limit."""
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp).resolve()
+            (out / "satex").write_text("")
+            runner = running.Runner(out / "satex", out, work.Room(out, load=1e9))
+            path = runner.env(argparse.Namespace(bin=out / "bin", clock="2026-03-01"))["PATH"]
+            fonts = shutil.which("fc-list", path=path)
+            self.assertEqual(subprocess.run([fonts, ":", "family"], capture_output=True, check=True).stdout, b"")
+
     def test_the_engine_of_the_release_says_the_same_or_not(self):
         with tempfile.TemporaryDirectory() as tmp:
             bin = Path(tmp, "bin")
