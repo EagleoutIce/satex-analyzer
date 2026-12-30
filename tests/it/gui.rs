@@ -195,10 +195,11 @@ fn gui_reads_a_file_that_landed_since_the_last_run() {
         published.map(|m| m["params"]["diagnostics"].to_string()).collect::<String>()
     };
     let before = said(serde_json::json!({ "first": uri }));
-    assert!(before.contains("latemacro"), "{before}");
+    // the missing file may define `\latemacro`, so only the file is reported
+    assert!(before.contains("C039") && !before.contains("latemacro"), "{before}");
     std::fs::write(gui.dir.join("late.tex"), "\\let\\latemacro\\relax\n").unwrap();
     let after = said(serde_json::json!({ "first": uri, "files": true }));
-    assert!(!after.contains("latemacro"), "{after}");
+    assert!(!after.contains("C039") && !after.contains("latemacro"), "{after}");
 }
 
 #[test]
@@ -517,12 +518,21 @@ fn gui_sends_the_arguments_of_commands_once_the_page_is_quiet() {
     };
     let ran = analyze(serde_json::json!({ "first": uri }));
     assert!(ran.iter().any(|m| m["method"] == "satex/more"), "the idle work waits for a quiet page");
-    let quiet = analyze(serde_json::json!({}));
+    // as the page does, which asks until no idle work is left: a slow machine takes several rounds
+    let mut quiet = Vec::new();
+    for _ in 0..50 {
+        let round = analyze(serde_json::json!({}));
+        let more = round.iter().any(|m| m["method"] == "satex/more");
+        quiet.extend(round);
+        if !more {
+            break;
+        }
+    }
     let tried =
         quiet.iter().filter(|m| m["params"]["why"] == "its arguments").filter_map(|m| m["params"]["probe"].as_str());
     let untyped: Vec<&str> = tried.filter(|n| !satex::linter::shared::writable(n.trim_start_matches('\\'))).collect();
     assert!(untyped.is_empty(), "{untyped:?}");
-    let names = quiet.iter().find(|m| m["method"] == "satex/names").expect("the names again, with their arguments");
+    let names = quiet.iter().rfind(|m| m["method"] == "satex/names").expect("the names again, with their arguments");
     let records = names["params"]["records"].as_array().unwrap();
     for (name, want) in [("\\includegraphics", 1), ("\\subsection", 1), ("\\newcommand", 2), ("\\usepackage", 1)] {
         let row = records.iter().find(|r| r["name"] == name).expect(name);

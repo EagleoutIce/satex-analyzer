@@ -237,6 +237,7 @@ editor util::elide
 editor util::ends
 editor util::guard
 editor util::head
+editor util::is_binary
 editor util::lock
 editor util::markdown
 editor util::plural
@@ -422,6 +423,7 @@ reports util::ends
 reports util::fresh_dir
 reports util::guard
 reports util::head
+reports util::is_binary
 reports util::lock
 reports util::markdown
 reports util::nearest

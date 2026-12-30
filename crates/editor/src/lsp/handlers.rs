@@ -2821,10 +2821,7 @@ fn loader(analysis: &Analysis, ext: &str, stem: &str) -> Option<String> {
 }
 
 fn binary(path: &Path) -> bool {
-    use std::io::Read;
-    let mut head = Vec::new();
-    let read = std::fs::File::open(path).and_then(|f| f.take(1024).read_to_end(&mut head));
-    read.is_ok() && crate::util::is_binary(&head)
+    crate::util::head(path, 1024).is_ok_and(|head| crate::util::is_binary(&head))
 }
 
 fn project_files(analysis: &Analysis, exts: &[&str]) -> Vec<String> {
