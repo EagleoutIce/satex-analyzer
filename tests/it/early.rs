@@ -598,3 +598,25 @@ fn a_pass_that_another_follows_is_handed_on() {
     let seen = seen.take();
     assert!(!seen.is_empty() && seen[0].iter().any(|m| m.contains("ellipsis-dots")), "{seen:?}");
 }
+
+/// A document that writes a file before it reads it has no missing file, before the run as after it.
+#[test]
+fn an_input_the_document_writes_is_not_reported_early() {
+    if !crate::support::installed() {
+        return;
+    }
+    let rows = [
+        (
+            "\\newwrite\\w\\immediate\\openout\\w=own.tex \\immediate\\write\\w{x}\\immediate\\closeout\\w\n\\input{own}\n",
+            0,
+        ),
+        ("\\begin{filecontents}{own.tex}\nx\n\\end{filecontents}\n\\input{own}\n", 0),
+        ("\\input{own}\n", 1),
+    ];
+    for (i, (body, expected)) in rows.into_iter().enumerate() {
+        let project = project(&format!("writes-{i}"), &[("doc.tex", &document(body))]);
+        let (early, _, _) = both(&project, &config());
+        let found = early.iter().filter(|r| r["code"] == "unresolved-file").count();
+        assert_eq!(found, expected, "{body}: {:?}", messages(&early));
+    }
+}

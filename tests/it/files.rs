@@ -379,3 +379,23 @@ fn a_write_to_a_stream_that_is_not_open_is_reported() {
         assert_eq!(found.len(), expected, "{body}: {found:?}");
     }
 }
+
+/// TeX has 16 streams to write to; morewrites gives a document as many as it asks for.
+#[test]
+fn a_document_may_write_more_files_than_tex_has_streams() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "\\makeatletter\\count@=0\n\\loop\\ifnum\\count@<30\n\\edef\\n{w\\romannumeral\\count@}\n\
+        \\expandafter\\newwrite\\csname\\n\\endcsname\n\
+        \\immediate\\expandafter\\openout\\csname\\n\\endcsname=\\jobname.\\n\\space\n\
+        \\immediate\\expandafter\\write\\csname\\n\\endcsname{\\string\\def\\string\\got{\\the\\count@}}\n\
+        \\immediate\\expandafter\\closeout\\csname\\n\\endcsname\n\
+        \\advance\\count@ 1\n\\repeat\n\\input{\\jobname.wxxix}\\typeout{\\got}";
+    let rules = ["raised-error", "unresolved-file", "write-without-open", "undefined-command"];
+    let preamble = format!("\n\\usepackage{{morewrites}}\n\\begin{{document}}\n{body}\n");
+    let more = whole("many-streams", &rules, &preamble);
+    assert!(more.is_empty(), "{more:?}");
+    let few = of("few-streams", Engine::PdfTeX, &rules, body);
+    assert!(few.iter().any(|f| format!("{f:?}").contains("No room for a new")), "{few:?}");
+}
