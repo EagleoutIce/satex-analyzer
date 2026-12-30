@@ -283,3 +283,19 @@ fn stats_count_the_lines_read_of_each_file() {
     let lines = stats.as_ref().and_then(|s| s["lines"].as_u64()).unwrap_or_else(|| panic!("{err}"));
     assert!((4..10_000_000).contains(&lines), "{lines}");
 }
+
+/// The `.aux` and `.toc` lines the run replays are texts of its own, no files read.
+#[test]
+fn verbose_names_only_files_as_read() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\n\\tableofcontents\n\\section{A}\\label{a} \\ref{a}\n\
+                \\end{document}\n";
+    let dir = folder("verbose-reading", &[("a.tex", text)]);
+    let args = ["lint", "-v", "-f", "a.tex"];
+    let out = crate::support::satex().args(args).current_dir(&dir).stdin(std::process::Stdio::null()).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stderr);
+    let odd: Vec<&str> = said.lines().filter(|l| l.contains('\u{fffd}') || l.contains('\u{2}')).collect();
+    assert!(said.contains("satex: reading a.tex") && odd.is_empty(), "{odd:?}\n{said}");
+}

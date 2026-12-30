@@ -400,7 +400,7 @@ fn group_local_definition(report: &mut Report) {
     let baseline = analysis.document_depth.unwrap_or(0);
     undone_switch(report);
     for def in &analysis.facts.defs {
-        if def.depth <= baseline || def.global || def.package.is_some() {
+        if def.depth <= baseline || def.global || def.package.is_some() || def.lent {
             continue;
         }
         // A definition read before its group closes has done its work.

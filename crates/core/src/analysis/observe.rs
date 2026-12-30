@@ -2209,14 +2209,7 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
         true => crate::analysis::facts::Rule::Vertical,
         false => crate::analysis::facts::Rule::Horizontal,
     };
-    let (here, place) = (m.call_site(span), |s: Span| (s.line, s.col));
-    let call = m.file_call.map(|c| c.1).filter(|c| m.own_file(c.file));
-    let typed = here.file == span.file && place(span) < place(here);
-    let site = match call {
-        Some(call) if !typed || call.file == span.file && place(span) < place(call) => call,
-        _ if typed => span,
-        _ => here,
-    };
+    let site = begins(m, span);
     let text = &mut *m.out.facts.text;
     let (at, marks) = (text.at.len() as u32, text.align.len() as u32);
     if text.rules.len() < m.cfg.limits.facts && !text.rules.ends_with(&[(at, kind, site, marks)]) {
@@ -2356,6 +2349,41 @@ fn printer_restyled(m: &Machine, name: &str, depth: u8) -> bool {
         })
 }
 
+/// Where what `span` is part of begins: the token itself if it was read from the file, else the
+/// call that made it.
+fn begins(m: &mut Machine, span: Span) -> Span {
+    let (here, place) = (m.call_site(span), |s: Span| (s.line, s.col));
+    let call = m.file_call.map(|c| c.1).filter(|c| m.own_file(c.file));
+    let typed = here.file == span.file && place(span) < place(here);
+    match call {
+        Some(call) if !typed || call.file == span.file && place(span) < place(call) => call,
+        _ if typed => span,
+        _ => here,
+    }
+}
+
+/// [`begins`], where it is on the line reading stands at: a text gathered as an argument (a frame's
+/// body) keeps its own lines.
+fn on_line(m: &mut Machine, span: Span) -> Span {
+    let (here, begins) = (m.call_site(span), begins(m, span));
+    match (begins.file, begins.line) == (here.file, here.line) {
+        true => begins,
+        false => here,
+    }
+}
+
+/// Where a paragraph whose first character is `span`'s begins: at it, if the file's text has it
+/// there, else at the call on its line that was handed it.
+pub(crate) fn paragraph_head(m: &mut Machine, span: Span) -> Span {
+    let here = m.call_site(span);
+    let direct = (here.file, here.line, here.col) == (span.file, span.line, span.col + 1);
+    let call = m.file_call.map(|c| c.1).filter(|c| (c.file, c.line) == (span.file, span.line));
+    match call.filter(|c| !direct && m.own_file(c.file)) {
+        Some(call) if call.col < span.col => call,
+        _ => begins(m, span),
+    }
+}
+
 /// tex.web § 1005
 fn last_break(text: &crate::analysis::facts::Text) -> u32 {
     use crate::analysis::facts::LineEnd;
@@ -2376,7 +2404,7 @@ pub fn page(m: &mut Machine, span: Span) {
     if m.package().is_some() || m.reading_format() {
         return;
     }
-    let site = m.call_site(span);
+    let site = on_line(m, span);
     let sure = m.exact();
     let text = &mut *m.out.facts.text;
     if text.pages.len() < m.cfg.limits.facts {
@@ -2622,6 +2650,7 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
         let at = text.at.len() as u32;
         (at == 0 || text.pars.last() == Some(&at)) && text.skips.last().is_none_or(|s| s.0 != at)
     };
+    let head = starts.then(|| paragraph_head(m, span));
     let parskip = if starts { m.glue_parameter("parskip") } else { None };
     if let Some(g) = parskip.filter(|g| g.stretch.amount != 0 || g.shrink.amount != 0) {
         align(m, crate::analysis::facts::Align::ParSkip(g));
@@ -2653,6 +2682,9 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
     }
     if let Some(indent) = indent {
         text.indents.push((text.at.len() as u32, indent));
+    }
+    if let Some(head) = head {
+        text.heads.push((text.at.len() as u32, head));
     }
     if let Some(shape) = shape {
         text.shapes.push((text.at.len() as u32, shape));

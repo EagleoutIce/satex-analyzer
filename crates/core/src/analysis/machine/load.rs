@@ -80,7 +80,8 @@ impl<'a> Machine<'a> {
             }
             return i as FileId;
         }
-        if self.cfg.verbose >= 1 {
+        // A name starting with U+0002 is a text of satex's own, not a file.
+        if self.cfg.verbose >= 1 && !path.starts_with('\u{2}') {
             crate::util::progress::note!("satex: reading {path}");
         }
         let mut short = self.own_name(&path);

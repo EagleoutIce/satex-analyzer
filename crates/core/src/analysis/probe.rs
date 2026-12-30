@@ -1519,13 +1519,30 @@ impl<'b> Prober<'b> {
         Some(Probed { spec: ArgSpec { items, raw }, complete, error, forms, body: self.body.get(), bare })
     }
 
+    /// Where the definition that made `sym` stands: a command and its helpers share it.
+    fn site(&self, sym: Sym) -> Option<Span> {
+        match self.analysis.defs_of(sym).last() {
+            Some(&i) => Some(self.analysis.facts.defs[i].span),
+            None => self.analysis.kernel_sites.get(&sym).copied(),
+        }
+    }
+
+    /// The command's own parameter text took the `c` at `at` as an argument without looking for it
+    /// (tex.web § 391), as `\def\a#1{\b{#1}}` does. No optional argument starts there: what `\b`
+    /// then finds in the caller's text is past the text of `\a` that follows its call.
+    fn takes_itself(&self, w: &Watch, at: usize, c: char) -> bool {
+        let own = self.site(self.sym);
+        !w.looked_for.contains(&(at, c))
+            && w.bound.iter().any(|b| {
+                let mine = b.mac == self.sym || own.is_some() && self.site(b.mac) == own;
+                mine && b.positions == [at] && b.text.as_deref() == Some("")
+            })
+    }
+
     /// The value of a left out optional argument, read off a macro that is called as often with the argument given as
     /// without it.
     fn left_out(&self, given: &Watch, plain: &Watch, at: usize, items: &[ArgType]) -> Optional {
-        let site = |s: Sym| match self.analysis.defs_of(s).last() {
-            Some(&i) => Some(self.analysis.facts.defs[i].span),
-            None => self.analysis.kernel_sites.get(&s).copied(),
-        };
+        let site = |s: Sym| self.site(s);
         let own = site(self.sym);
         let calls = |w: &Watch, b: &Bound| w.bound.iter().filter(|c| c.mac == b.mac && c.param == b.param).count();
         let holding = || given.bound.iter().enumerate().filter(|(_, b)| b.positions == [at]);
@@ -1657,6 +1674,7 @@ impl<'b> Prober<'b> {
                 self.run(&prefix, extra)
                     .filter(|(n, w)| {
                         !w.delimited.contains(&at)
+                            && !extra.chars().next().is_some_and(|c| self.takes_itself(w, at, c))
                             && *n == base + extra.len()
                             && (same_demand(&plain, w, extra.len())
                                 || (!before_brace
@@ -1685,6 +1703,7 @@ impl<'b> Prober<'b> {
                 && self.run(&prefix, "*").is_some_and(|(n, w)| {
                     n >= 1
                         && !w.delimited.contains(&at)
+                        && !self.takes_itself(&w, at, '*')
                         && (looked || w.demand.as_ref().is_some_and(|d| d.at == at + 1 && d.want == Want::Until))
                 });
             let star = star_same || star_own;

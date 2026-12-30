@@ -842,7 +842,17 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             });
         put_keys(&named[from..cut], &mut line, &mut choice, &mut keys);
         next_key.insert(site.file, upto);
+        // A row stands where its paragraph began. One going on behind a display stands where its text
+        // is written, or else where reading stood (`site` is past what was read).
         let read = spot.span;
+        let typed =
+            (read.file, read.line) == (site.file, site.line) && read.col < site.col && bodies.get(read).is_none();
+        let head = text.heads.binary_search_by_key(&(i as u32), |h| h.0).ok().map(|k| text.heads[k].1);
+        let head = starts.or(head.filter(|at| at.file == site.file));
+        let begins = head.unwrap_or(match typed {
+            true => read,
+            false => Span { col: site.col.saturating_sub(1).max(1), ..site },
+        });
         let read_keys = match read.file != site.file {
             true => {
                 let run = keys_run(&named, &mut next_key, read.file, |at| at < (read.line, read.col));
@@ -892,7 +902,9 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         let piece = if boxed { format!("{}{c}{}", note("⟦"), note("⟧")) } else { c };
         if text.inserts.iter().any(|&(a, b)| (a..b).contains(&(i as u32))) {
             if !piece.trim().is_empty() {
-                foot_at.get_or_insert(site);
+                if typed || head.is_some() {
+                    foot_at.get_or_insert(begins);
+                }
                 foot_places.mark(analysis, &mut documents, &bodies, site, spot, &piece, &mut foot, &mut foot_keys);
             }
             foot.push_str(&piece);
@@ -930,9 +942,9 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                 record.insert("open".into(), json!(true));
             }
             out.push(record);
-            push_foot(&mut out, &mut foot, foot_at.take().unwrap_or(site), &mut foot_keys);
+            push_foot(&mut out, &mut foot, foot_at.take().unwrap_or(begins), &mut foot_keys);
             foot_places = Places::default();
-            breaks(&mut out, i, site);
+            breaks(&mut out, i, begins);
             style = "";
             places = Places::default();
         }
@@ -948,7 +960,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
         }
         let fresh = first.is_none();
         if !piece.trim().is_empty() {
-            first.get_or_insert(site);
+            first.get_or_insert(begins);
         }
         if lands {
             seg_from.get_or_insert(i as u32);
@@ -984,7 +996,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                         let start = text.par_starts.get(text.par_starts.partition_point(|s| (s.0 as usize) < i));
                         let own = |s: u32| text.boxed.iter().any(|b| b.0 as usize <= i && b.1 == s);
                         let upto = start.map(|s| s.0).filter(|&s| s as usize > i && own(s));
-                        breaks(&mut out, upto.map_or(i, |s| s as usize), site);
+                        breaks(&mut out, upto.map_or(i, |s| s as usize), begins);
                     }
                 }
                 let now = styles.get(usize::from(spot.font_state)).map_or("", String::as_str);

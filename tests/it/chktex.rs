@@ -2294,6 +2294,51 @@ fn a_switch_set_in_a_group_and_tested_after_it_is_lost() {
     }
 }
 
+/// A name the document hands to a loop is bound for the loop's body, in pgffor's group or in
+/// one around the loop.
+#[test]
+fn a_name_bound_for_a_loop_body_is_local_by_design() {
+    if !crate::support::installed() {
+        return;
+    }
+    let preamble = "\\documentclass{article}\n\\usepackage{pgffor,multido,pgfplots,forloop,datatool,xparse}\n\
+        \\newcounter{n}\n\\newcommand\\each[2]{\\def#1{a}#2}\n\\newcommand\\mine[1]{\\def#1{}}\n";
+    let quiet = [
+        "\\foreach \\x/\\y in {1/a,2/b} {\\y}",
+        "\\foreach \\x in {1,2} {z}",
+        "\\foreach \\x [count=\\i] in {a,b} {\\x}",
+        "\\foreach \\x in {1}{\\foreach \\y in {2}{z}}",
+        "\\begin{quote}\\foreach \\x in {1,2} {z}\\end{quote}",
+        "\\fbox{\\foreach \\x in {1,2} {z}}",
+        "\\multido{\\i=1+1}{3}{z}",
+        "{\\makeatletter\\@for\\x:=a,b\\do{z}}",
+        "{\\ExplSyntaxOn\\clist_map_variable:nNn{a,b}\\x{z}\\ExplSyntaxOff}",
+        "{\\forloop{n}{0}{\\value{n}<2}{z}}",
+        "{\\each\\x{z}}",
+        "{\\pgfplotsforeachungrouped\\x in {1,2} {z}}",
+        "\\DTLnewdb{d}\\DTLnewrow{d}\\DTLnewdbentry{d}{k}{v}{\\DTLforeach{d}{\\x=k}{z}}",
+    ];
+    let speaks = [
+        "{\\def\\x{a}}\\x",
+        "{\\def\\x{a}} z",
+        "{\\newcommand\\x{a}}\\x",
+        "{\\newcommand{\\x}{a}} z",
+        "\\begin{quote}\\newcommand\\x{a} z\\end{quote}",
+        "{\\mine\\x} z",
+        "{\\mine\\x z}",
+        "\\fbox{\\def\\x{a} z}",
+        "\\fbox{{\\newcommand\\x{a}} z}",
+        "{\\NewDocumentCommand\\x{}{a}} z",
+        "\\foreach \\y in {1}{{\\def\\x{a}} \\y}",
+    ];
+    let rows = quiet.iter().map(|b| (b, 0)).chain(speaks.iter().map(|b| (b, 1)));
+    for (i, (body, expected)) in rows.enumerate() {
+        let source = format!("{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let found = records(&format!("loop-variable-{i}"), &source, "group-local-definition");
+        assert_eq!(found.len(), expected, "{body}: {found:?}");
+    }
+}
+
 /// hyperref's `\begingroup\edef\x{…\endgroup…}\x` reads a local definition before the group closes.
 #[test]
 fn a_group_local_definition_read_before_its_group_closes_is_no_finding() {
@@ -2719,4 +2764,24 @@ fn a_pgf_layer_is_typeset_in_layer_order() {
     let text = typeset_of("pgf-layers", source).join(" ");
     let at = |s: &str| text.find(s).unwrap_or_else(|| panic!("{s:?} in {text:?}"));
     assert!(at("Back layer text") < at("Main layer text"), "{text:?}");
+}
+
+/// A row stands where its text begins, or the call that made that text, as a finding does.
+#[test]
+fn a_typeset_row_stands_where_it_begins() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\def\\foo{Foo text}\n\\begin{document}\n\\foo\\par\nA\\par\n\
+                  \x20 \\noindent X\\par\n\\textbf{D}\\par\n\\label{a} Z\\par\n\\section{S}\n\\begin{itemize}\n\
+                  \\item one\n\\end{itemize}\n\\newpage\nH\n\\end{document}\n";
+    let Some(doc) = on_disk("typeset-places", source, true) else { return };
+    let mut rows = Vec::new();
+    satex::queries::query::typeset_each(&doc.analysis, &mut |r| rows.push(r));
+    let at = |kind: &str| {
+        let of = rows.iter().filter(|r| r["kind"] == kind);
+        of.map(|r| (r["line"].as_u64().unwrap_or(0), r["col"].as_u64().unwrap_or(0))).collect::<Vec<_>>()
+    };
+    assert_eq!(at("paragraph"), [(4, 1), (5, 1), (6, 3), (7, 1), (8, 11), (9, 1), (11, 1), (14, 1)], "{rows:?}");
+    assert_eq!(at("page").first(), Some(&(13, 1)), "{rows:?}");
 }

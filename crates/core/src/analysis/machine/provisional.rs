@@ -516,6 +516,7 @@ fn splice_text(
         closed,
         pars,
         par_starts,
+        heads,
         kept,
         rigid,
         open,
@@ -567,6 +568,7 @@ fn splice_text(
     let lists = [
         (offsets(&new.closed, &at.closed, closed, lens), "text closed"), (offsets(&new.pars, &at.pars, pars, lens), "text pars"),
         (offsets(&new.par_starts, &at.par_starts, par_starts, lens), "text par starts"), (offsets(&new.kept, &at.kept, kept, lens), "text kept"),
+        (offsets(&new.heads, &at.heads, heads, lens), "text heads"),
         (offsets(&new.rigid, &at.rigid, rigid, lens), "text rigid"),
         (offsets(&new.arms, &at.arms, arms, lens), "text arms"), (offsets(&new.repeats, &at.repeats, repeats, lens), "text repeats"),
         (offsets(&new.numbers, &at.numbers, numbers, lens), "text numbers"),

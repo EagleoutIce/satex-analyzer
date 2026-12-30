@@ -29,7 +29,24 @@ impl Machine<'_> {
             self.call_shape = Some(Rc::new((sym, span, String::new(), self.within.len())));
         } else if written && self.after_file_call(span) {
             (self.text_site, self.text_depth) = (Some((sym, span)), self.within.len());
+            self.note_run_text(span, true);
         }
+    }
+
+    /// The document's token `at`, run from a text handed to the call: a name the call bound before
+    /// it, in a group still open, is bound for that text.
+    pub(super) fn note_run_text(&mut self, at: Span, content: bool) {
+        if self.lent.is_empty() || !self.own_file(at.file) {
+            return;
+        }
+        let level = self.env.group_level() as u16;
+        let call = self.file_call.map(|(_, at)| at);
+        let defs = &mut self.out.facts.defs;
+        self.lent.retain(|&(i, name)| {
+            let Some(def) = defs.get_mut(i).filter(|d| d.depth <= level && d.call == call) else { return false };
+            def.lent = content && name.file == at.file && (name.line, name.col) < (at.line, at.col);
+            !def.lent
+        });
     }
 
     pub(super) fn take_noted(&mut self, sym: Sym, span: Span) -> bool {

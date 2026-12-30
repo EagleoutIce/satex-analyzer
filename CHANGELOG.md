@@ -18,6 +18,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `feat` **Package downloads.** `satex` asks once to download missing packages (`texmf.missing`, `texmf.packages`, `texmf.repository`). [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 
 ### Lints
+- `fix` **Loop variables.** `group-local-definition` no longer reports a name a loop binds for its body.
 - `fix` **False findings.** Many rules reported correct code in prose, tables, `.bib` files, pictures and packages. [`dcd1896`](https://github.com/EagleoutIce/satex-analyzer/commit/dcd1896) [`5621f58`](https://github.com/EagleoutIce/satex-analyzer/commit/5621f58) [`1402cfb`](https://github.com/EagleoutIce/satex-analyzer/commit/1402cfb)
 - `fix` **Missed errors.** Some TeX, Lua, citation, label, reference and missing-file errors went unreported. [`63cb761`](https://github.com/EagleoutIce/satex-analyzer/commit/63cb761) [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`4ba94c9`](https://github.com/EagleoutIce/satex-analyzer/commit/4ba94c9)
 - `fix` **Unsafe edits.** `satex lint --fix` no longer joins words, breaks tables or keeps a fix that adds an error. [`5621f58`](https://github.com/EagleoutIce/satex-analyzer/commit/5621f58) [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`95d3924`](https://github.com/EagleoutIce/satex-analyzer/commit/95d3924)
@@ -29,6 +30,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `feat` **Plain messages.** Messages are shorter, say "possibly" when unsure, and what only follows from a missing file is counted, not listed. [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
 
 ### Analysis
+- `fix` **Wrapper signatures.** `\newcommand\logo[1]{\includegraphics{#1}}` takes one argument, not three.
 - `fix` **Crashes and hangs.** SaTeX crashed or ran for minutes on `l3doc.dtx`, `pgfplots`, acmart, named pipes and more. [`f18063c`](https://github.com/EagleoutIce/satex-analyzer/commit/f18063c) [`a304a4b`](https://github.com/EagleoutIce/satex-analyzer/commit/a304a4b) [`b122c0b6`](https://github.com/EagleoutIce/satex-analyzer/commit/b122c0b6)
 - `fix` **Undecided code.** What one branch or skipped code may set is no longer taken as sure, and a counter one arm sets is zero in the other. [`a304a4b`](https://github.com/EagleoutIce/satex-analyzer/commit/a304a4b) [`acbe80a`](https://github.com/EagleoutIce/satex-analyzer/commit/acbe80a) [`5003b43`](https://github.com/EagleoutIce/satex-analyzer/commit/5003b43)
 - `fix` **TeX behavior.** Page breaks, fonts, encodings, formats, tagged, Chinese and LuaTeX documents follow TeX more closely. [`b122c0b6`](https://github.com/EagleoutIce/satex-analyzer/commit/b122c0b6) [`0416f6a`](https://github.com/EagleoutIce/satex-analyzer/commit/0416f6a) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
@@ -39,6 +41,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `perf` **Faster runs.** Thesis runs peak 35% lower, `align*` pages take 9 times fewer instructions, warm KOMA lints are 10 times faster. [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`10f2dde`](https://github.com/EagleoutIce/satex-analyzer/commit/10f2dde) [`0416f6a`](https://github.com/EagleoutIce/satex-analyzer/commit/0416f6a)
 
 ### Queries
+- `fix` **Typeset places.** `query typeset` gives the line and column where a row begins, from 1.
 - `fix` **Query answers.** Fixed wrong results and crashes of `query controls`, `outline`, `typeset`, `files`, `dependencies` and `explain`. [`9cf700e`](https://github.com/EagleoutIce/satex-analyzer/commit/9cf700e) [`1aa49a8`](https://github.com/EagleoutIce/satex-analyzer/commit/1aa49a8) [`4790c53`](https://github.com/EagleoutIce/satex-analyzer/commit/4790c53)
 - `feat` **Package options.** New `query feature-model` (`limits.feature_steps`, UVL, DOT) and `query package-list`, and `query keys` lists l3keys too. [`2d513b48`](https://github.com/EagleoutIce/satex-analyzer/commit/2d513b48) [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c) [`70afb47`](https://github.com/EagleoutIce/satex-analyzer/commit/70afb47)
 - `feat` **TeX Live compat.** `query compat` and `texlive-compat` check TeX Live 2019 to 2026, with data from `satex cache tlver fetch`. [`5441068`](https://github.com/EagleoutIce/satex-analyzer/commit/5441068) [`1b2f3d1`](https://github.com/EagleoutIce/satex-analyzer/commit/1b2f3d1) [`11dea62`](https://github.com/EagleoutIce/satex-analyzer/commit/11dea62)
@@ -49,6 +52,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `feat` **Build report.** `satex compile` names the PDF and its pages, and `-vvv` says why it ran again. [`4ba79e2`](https://github.com/EagleoutIce/satex-analyzer/commit/4ba79e2) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51) [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842)
 
 ### Command line and configuration
+- `fix` **Verbose output.** `satex lint -v` no longer lists texts of its own as files read.
 - `fix` **Stale caches.** Stale, damaged or shared caches could change findings. [`7618aa1`](https://github.com/EagleoutIce/satex-analyzer/commit/7618aa1) [`47e61d3`](https://github.com/EagleoutIce/satex-analyzer/commit/47e61d3) [`3a0ada1`](https://github.com/EagleoutIce/satex-analyzer/commit/3a0ada1)
 - `fix` **Command line.** Fixed watch mode, shell completion, config files, `--threads 0`, piped input, wide characters and progress. [`c5dc93fe`](https://github.com/EagleoutIce/satex-analyzer/commit/c5dc93fe) [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f) [`5b8e865`](https://github.com/EagleoutIce/satex-analyzer/commit/5b8e865)
 - `feat` **Cache commands.** New `satex cache fetch`, `verify`, `build` for any package, `prune --size` and `cache.keep_versions`. [`d924482`](https://github.com/EagleoutIce/satex-analyzer/commit/d924482) [`7fb2fcb`](https://github.com/EagleoutIce/satex-analyzer/commit/7fb2fcb) [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f)

@@ -1682,3 +1682,38 @@ fn a_counter_names_the_others_of_its_register() {
         assert_eq!(same("c@lone"), None, "{alias}");
     }
 }
+
+/// A macro that hands its argument on takes what its parameter text says: what the macro it
+/// calls looks for ends at the text behind that call.
+#[test]
+fn a_call_with_text_behind_it_looks_no_further_than_the_body() {
+    if !installed() {
+        return;
+    }
+    let preamble = r"\def\opt{\futurelet\next\optb}\def\optb{\ifx[\next\expandafter\optc\else\expandafter\optd\fi}
+\def\optc[#1]#2{}\def\optd#1{}\newcommand\two[2][d]{}";
+    let rows = [
+        (r"\newcommand\w[1]{\opt{#1}}", "m"),
+        (r"\newcommand\w[1]{\opt{#1}\relax}", "m"),
+        (r"\newcommand\w[1]{\opt {#1} }", "m"),
+        (r"\def\w#1{\expandafter\opt\expandafter{#1}}", "m"),
+        (r"\newcommand\v[1]{\opt{#1}}\newcommand\w[1]{\v{#1}}", "m"),
+        (r"\newcommand\w[1]{\two{#1}}", "m"),
+        (r"\newcommand\w[1]{\ifx\relax#1\else\opt{#1}\fi}", "m"),
+        (r"\DeclareRobustCommand\w[1]{\opt{#1}}", "m"),
+        (r"\NewDocumentCommand\w{m}{\opt{#1}}", "m"),
+        (r"\newcommand\w[2]{\opt{#1#2}}", "mm"),
+        (r"\newcommand\w[2][d]{\two[#1]{#2}}", "O{d}m"),
+        (r"\newcommand\w[1]{\section{#1}}", "m"),
+        // Nothing of the body follows: what the last call looks for is the caller's to give.
+        (r"\newcommand\w{\opt}", "om"),
+        (r"\newcommand\w[1]{#1\opt}", "mom"),
+        (r"\def\w#1{\emph{#1}\opt}", "mom"),
+        (r"\newcommand\w{\two}", "O{d}m"),
+    ];
+    for (definition, expected) in rows {
+        let analysis = analyze_kernel(&format!("{preamble}{definition}"));
+        let record = explain_one(&analysis, "w");
+        assert_eq!(str_field(&record, "signature"), Some(expected), "{definition}");
+    }
+}

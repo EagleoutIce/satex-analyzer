@@ -57,6 +57,10 @@ impl<'a> Machine<'a> {
         if self.last_file == Some(token.span.file) && token.cs().is_none() && self.own_file(token.span.file) {
             self.typed_at = Some(token.span);
         }
+        if !self.lent.is_empty() && token.cs().is_none() && self.last_file != Some(token.span.file) {
+            let text = matches!(token.tok, Tok::Chr(_, Catcode::Letter | Catcode::Other));
+            self.note_run_text(token.span, text);
+        }
         let awaited = self.math_operand.is_some();
         if awaited && self.math_operand(token) {
             return true;

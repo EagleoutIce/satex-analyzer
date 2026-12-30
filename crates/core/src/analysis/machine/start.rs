@@ -404,6 +404,7 @@ impl<'a> Machine<'a> {
             typed_at: None,
             text_site: None,
             text_depth: 0,
+            lent: Vec::new(),
             built_name: None,
             file_calls: Kept::default(),
             written_lines: Vec::new(),

@@ -2650,6 +2650,8 @@ pub struct Machine<'a> {
     pub(crate) typed_at: Option<Span>,
     text_site: Option<(Sym, Span)>,
     text_depth: usize,
+    /// Definitions ([`Definition::lent`]) still open to it, with where the name stands.
+    lent: Vec<(usize, Span)>,
     pub(crate) built_name: Option<(Sym, Span)>,
     file_calls: Kept<Vec<FileCall>>,
     pub written_lines: Vec<crate::analysis::observe::WrittenLine>,

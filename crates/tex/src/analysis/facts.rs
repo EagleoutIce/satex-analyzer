@@ -42,6 +42,8 @@ pub struct Definition {
     pub spelled: bool,
     /// On the file's own path, not in a macro body that runs per call.
     pub stated: bool,
+    /// The call that bound the document's name ran the document's text under it: a loop's variable.
+    pub lent: bool,
     pub key: Span,
     pub call: Option<Span>,
     pub wrote: Wrote,
@@ -356,6 +358,8 @@ pub struct Text {
     pub closed: Vec<u32>,
     pub pars: Vec<u32>,
     pub par_starts: Vec<(u32, Span)>,
+    /// Where each paragraph of characters begins ([`Text::at`]'s index, the typed token or the call).
+    pub heads: Vec<(u32, Span)>,
     pub kept: Vec<u32>,
     #[serde(default)]
     pub rigid: Vec<u32>,
@@ -566,6 +570,7 @@ impl Text {
             + self.closed.len()
             + self.pars.len()
             + self.par_starts.len()
+            + self.heads.len()
             + self.kept.len()
             + self.rigid.len()
             + self.open.len()

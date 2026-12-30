@@ -114,8 +114,7 @@ impl Machine<'_> {
             self.page_takes_glue("parskip");
         }
         if on_page {
-            let call = self.file_call.map(|c| c.1).filter(|c| self.own_file(c.file));
-            let start = if self.own_file(span.file) { Some(span) } else { call };
+            let start = Some(crate::analysis::observe::paragraph_head(self, span)).filter(|s| self.own_file(s.file));
             let text = &mut *self.out.facts.text;
             let at = text.at.len() as u32;
             if let Some(start) = start

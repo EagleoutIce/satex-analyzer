@@ -261,6 +261,7 @@ impl<'a> Machine<'a> {
                     via: self.within.last().map(|(sym, _)| *sym),
                     spelled: own_name,
                     stated: self.file_call.is_some_and(|(_, at)| at == span) || self.after_file_call(span),
+                    lent: false,
                 };
                 if let Some(capture) = &mut self.package_capture {
                     capture.log.define(fact.clone(), relative);
@@ -279,6 +280,10 @@ impl<'a> Machine<'a> {
                         self.scratch.site_texts.insert(self.out.facts.defs.len(), runs);
                     }
                     self.definition_sites.insert_mut(def_site, self.out.facts.defs.len());
+                    // A name handed to someone else's defining command may be bound for a body.
+                    if own_name && !own_command && !global && fact.package.is_none() && fact.stated {
+                        self.lent.push((self.out.facts.defs.len(), span));
+                    }
                     self.out.facts.defs.push(fact);
                 }
             }
