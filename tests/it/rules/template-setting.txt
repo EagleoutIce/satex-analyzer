@@ -1,46 +1,46 @@
-### fire : a list's spacing in the list
+### fire lints.template-setting.report=[internal,length,glue,number] : a list's spacing in the list
 \begin{itemize}⟦!⟧\itemsep0pt
 \item a
 \end{itemize}
-### fire : with an equals sign
+### fire lints.template-setting.report=[internal,length,glue,number] : with an equals sign
 \begin{itemize}⟦!⟧\itemsep=0pt
 \item a
 \end{itemize}
-### fire : setlength in a list
+### fire lints.template-setting.report=[internal,length,glue,number] : setlength in a list
 \begin{enumerate}
 \setlength{⟦!⟧\itemsep}{0pt}
 \item a
 \end{enumerate}
-### fire : setlength without braces around the name
+### fire lints.template-setting.report=[internal,length,glue,number] : setlength without braces around the name
 \begin{enumerate}
 \setlength⟦!⟧\itemsep{0pt}
 \item a
 \end{enumerate}
-### fire : addtolength
+### fire lints.template-setting.report=[internal,length,glue,number] : addtolength
 ⟦!⟧\addtolength{\textfloatsep}{-5pt}
 Text.
-### fire : advance
+### fire lints.template-setting.report=[internal,length,glue,number] : advance
 ⟦!⟧\advance\parskip by 2pt
 Text.
-### fire : parskip in the preamble
+### fire lints.template-setting.report=[internal,length,glue,number] : parskip in the preamble
 \documentclass{article}
 \setlength{⟦!⟧\parskip}{3pt}
 \begin{document}
 Text.
 \end{document}
-### fire : a parameter of TeX
+### fire lints.template-setting.report=[internal,length,glue,number] : a parameter of TeX
 \documentclass{article}
 ⟦!⟧\parindent=0pt
 \begin{document}
 Text.
 \end{document}
-### fire : two in one line
+### fire lints.template-setting.report=[internal,length,glue,number] : two in one line
 \documentclass{article}
 \setlength{⟦!⟧\parskip}{3pt}\setlength{⟦!⟧\parindent}{0pt}
 \begin{document}
 Text.
 \end{document}
-### fire : in the preamble and again in the text
+### fire lints.template-setting.report=[internal,length,glue,number] : in the preamble and again in the text
 \documentclass{article}
 \setlength{⟦!⟧\parskip}{3pt}
 \begin{document}
@@ -49,59 +49,59 @@ Text.
 \setlength{⟦!⟧\parskip}{0pt}
 Text.
 \end{document}
-### fire : in a group
+### fire lints.template-setting.report=[internal,length,glue,number] : in a group
 {\setlength{⟦!⟧\parskip}{0pt}Text.\par}
-### fire : the page
+### fire lints.template-setting.report=[internal,length,glue,number] : the page
 \documentclass{article}
 \setlength{⟦!⟧\textwidth}{17cm}
 ⟦!⟧\addtolength{\oddsidemargin}{-1cm}
 \begin{document}
 Text.
 \end{document}
-### fire : the width between columns of a table
+### fire lints.template-setting.report=[internal,length,glue,number] : the width between columns of a table
 {\setlength{⟦!⟧\tabcolsep}{2pt}\begin{tabular}{ll}a & b\end{tabular}}
-### fire : the frame of a box
+### fire lints.template-setting.report=[internal,length,glue,number] : the frame of a box
 \setlength{⟦!⟧\fboxsep}{0pt}\fbox{a}
-### fire : a length of a package
+### fire lints.template-setting.report=[internal,length,glue,number] : a length of a package
 \documentclass{article}
 \usepackage{booktabs}
 \setlength{⟦!⟧\heavyrulewidth}{2pt}
 \begin{document}
 Text.
 \end{document}
-### fire : the space above a caption
+### fire lints.template-setting.report=[internal,length,glue,number] : the space above a caption
 \begin{figure}
 \setlength{⟦!⟧\abovecaptionskip}{0pt}
 x\caption{y}
 \end{figure}
-### fire : the stretch of the lines
+### fire lints.template-setting.report=[internal,length,glue,number] : the stretch of the lines
 \documentclass{article}
 \renewcommand{⟦!⟧\baselinestretch}{0.9}
 \begin{document}
 Text.
 \end{document}
-### fire : the stretch of a table
+### fire lints.template-setting.report=[internal,length,glue,number] : the stretch of a table
 \renewcommand{⟦!⟧\arraystretch}{1.3}
 \begin{tabular}{ll}a & b\end{tabular}
-### fire : the share of a page floats may take
+### fire lints.template-setting.report=[internal,length,glue,number] : the share of a page floats may take
 \documentclass{article}
 \renewcommand{⟦!⟧\topfraction}{0.9}
 \renewcommand⟦!⟧\textfraction{.1}
 \begin{document}
 Text.
 \end{document}
-### fire : def of a number
+### fire lints.template-setting.report=[internal,length,glue,number] : def of a number
 \documentclass{article}
 ⟦!⟧\def\arraystretch{1.5}
 \begin{document}
 Text.
 \end{document}
-### fire : a file of the document
+### fire lints.template-setting.report=[internal,length,glue,number] : a file of the document
 \input{part}
 --- part.tex
 \setlength{⟦!⟧\parskip}{0pt}
 Text.
-### fire : a macro of the document sets it where it stands
+### fire lints.template-setting.report=[internal,length,glue,number] : a macro of the document sets it where it stands
 \documentclass{article}
 \newcommand{\tight}{\setlength{⟦!⟧\parskip}{0pt}}
 \begin{document}
@@ -109,39 +109,39 @@ Text.
 
 \tight Text.
 \end{document}
-### fire : glue
+### fire lints.template-setting.report=[internal,length,glue,number] : glue
 \documentclass{article}
 \setlength{⟦!⟧\parskip}{3pt plus 1pt minus 1pt}
 \begin{document}
 Text.
 \end{document}
-### fire : for every page and paragraph
+### fire lints.template-setting.report=[internal,length,glue,number] : for every page and paragraph
 \documentclass{article}
 \global⟦!⟧\parskip=0pt
 \begin{document}
 Text.
 \end{document}
-### fire : a formula's space
+### fire lints.template-setting.report=[internal,length,glue,number] : a formula's space
 \documentclass{article}
 \begin{document}
 \setlength{⟦!⟧\abovedisplayskip}{0pt}
 \[a\]
 \end{document}
-### quiet : nothing is set
+### quiet lints.template-setting.report=[internal,length,glue,number] : nothing is set
 Text.
-### quiet : a list as the class sets it
+### quiet lints.template-setting.report=[internal,length,glue,number] : a list as the class sets it
 \begin{itemize}
 \item a
 \item b
 \end{itemize}
-### quiet : a length of one's own
+### quiet lints.template-setting.report=[internal,length,glue,number] : a length of one's own
 \documentclass{article}
 \newlength{\gap}
 \setlength{\gap}{3pt}
 \begin{document}
 \hspace{\gap}Text.
 \end{document}
-### quiet : a register of one's own
+### quiet lints.template-setting.report=[internal,length,glue,number] : a register of one's own
 \documentclass{article}
 \newdimen\gap
 \gap=3pt
@@ -149,39 +149,39 @@ Text.
 \begin{document}
 Text.
 \end{document}
-### quiet : glue of one's own
+### quiet lints.template-setting.report=[internal,length,glue,number] : glue of one's own
 \documentclass{article}
 \newskip\gap
 \gap=3pt plus 1pt
 \begin{document}
 Text\hskip\gap.
 \end{document}
-### quiet : a macro of one's own
+### quiet lints.template-setting.report=[internal,length,glue,number] : a macro of one's own
 \documentclass{article}
 \newcommand{\factor}{0.9}
 \renewcommand{\factor}{0.8}
 \begin{document}
 \factor
 \end{document}
-### quiet : a word of the class
+### quiet lints.template-setting.report=[internal,length,glue,number] : a word of the class
 \documentclass{article}
 \renewcommand{\contentsname}{Inhalt}
 \begin{document}
 Text.
 \end{document}
-### quiet : a label of a list
+### quiet lints.template-setting.report=[internal,length,glue,number] : a label of a list
 \documentclass{article}
 \renewcommand{\labelitemi}{--}
 \begin{document}
 Text.
 \end{document}
-### quiet : a macro with an argument
+### quiet lints.template-setting.report=[internal,length,glue,number] : a macro with an argument
 \documentclass{article}
 \renewcommand{\textbf}[1]{#1}
 \begin{document}
 \textbf{a}
 \end{document}
-### quiet : the project's own class sets its template
+### quiet lints.template-setting.report=[internal,length,glue,number] : the project's own class sets its template
 \documentclass{mine}
 \begin{document}
 Text.
@@ -191,7 +191,7 @@ Text.
 \LoadClass{article}
 \setlength{\parskip}{3pt}
 \renewcommand{\baselinestretch}{1.1}
-### quiet : the project's own package
+### quiet lints.template-setting.report=[internal,length,glue,number] : the project's own package
 \documentclass{article}
 \usepackage{mine}
 \begin{document}
@@ -200,7 +200,7 @@ Text.
 --- mine.sty
 \ProvidesPackage{mine}
 \setlength{\parindent}{0pt}
-### quiet : one of one's own package's lengths
+### quiet lints.template-setting.report=[internal,length,glue,number] : one of one's own package's lengths
 \documentclass{article}
 \usepackage{mine}
 \setlength{\mygap}{1pt}
@@ -210,52 +210,308 @@ Text.
 --- mine.sty
 \ProvidesPackage{mine}
 \newlength{\mygap}
-### quiet : a counter
+### quiet lints.template-setting.report=[internal,length,glue,number] : a counter
 \documentclass{article}
 \setcounter{secnumdepth}{1}
 \begin{document}
 \section{A}
 \end{document}
-### quiet : a space in the text
+### quiet lints.template-setting.report=[internal,length,glue,number] : a space in the text
 Text.\vspace{1em}
 
 Text.
-### quiet : a font size
+### quiet lints.template-setting.report=[internal,length,glue,number] : a font size
 {\small Text.\par}
-### quiet : centered text
+### quiet lints.template-setting.report=[internal,length,glue,number] : centered text
 \begin{center}Text.\end{center}
-### quiet : a quotation
+### quiet lints.template-setting.report=[internal,length,glue,number] : a quotation
 \begin{quote}Text.\end{quote}
-### quiet : a box with a width
+### quiet lints.template-setting.report=[internal,length,glue,number] : a box with a width
 \parbox{3cm}{Text.}
-### quiet : a minipage
+### quiet lints.template-setting.report=[internal,length,glue,number] : a minipage
 \begin{minipage}{3cm}Text.\end{minipage}
-### quiet : a figure and its caption
+### quiet lints.template-setting.report=[internal,length,glue,number] : a figure and its caption
 \begin{figure}
 x\caption{y}
 \end{figure}
-### quiet : a numbered scratch register
+### quiet lints.template-setting.report=[internal,length,glue,number] : a numbered scratch register
 \dimen0=3pt
 Text.
-### quiet : a macro no one calls
+### quiet lints.template-setting.report=[internal,length,glue,number] : a macro no one calls
 \documentclass{article}
 \newcommand{\tight}{\setlength{\parskip}{0pt}}
 \begin{document}
 Text.
 \end{document}
-### quiet : a section
+### quiet lints.template-setting.report=[internal,length,glue,number] : a section
 \section{A}
 Text.
-### quiet : a length that is only read
+### quiet lints.template-setting.report=[internal,length,glue,number] : a length that is only read
 \hspace{\parindent}Text.
-### quiet : a length of one's own from the class's
+### quiet lints.template-setting.report=[internal,length,glue,number] : a length of one's own from the class's
 \documentclass{article}
 \newlength{\gap}
 \setlength{\gap}{\parskip}
 \begin{document}
 Text.
 \end{document}
-### quiet : a table with a width
+### quiet lints.template-setting.report=[internal,length,glue,number] : a table with a width
 \begin{tabular}{p{3cm}l}a & b\end{tabular}
-### quiet : a display
+### quiet lints.template-setting.report=[internal,length,glue,number] : a display
 \[a\]
+### fire : an inner macro redefined
+\documentclass{article}
+\makeatletter
+\renewcommand{⟦!⟧\@biblabel}[1]{#1.}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire : an inner macro by def
+\documentclass{article}
+\makeatletter
+⟦!⟧\def\@biblabel#1{#1.}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire : an inner macro by let
+\documentclass{article}
+\makeatletter
+⟦!⟧\let\@oddfoot\@empty
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire : an inner macro by gdef in a group
+\documentclass{article}
+\makeatletter
+{⟦!⟧\gdef\@biblabel#1{#1.}}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire : the sizes of a list
+\documentclass{article}
+\makeatletter
+⟦!⟧\def\@listi{\leftmargin\leftmargini \topsep 0pt \itemsep 0pt}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire : an inner length
+\documentclass{article}
+\makeatletter
+\setlength{⟦!⟧\@fptop}{0pt}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire : an inner length with an equals sign
+\documentclass{article}
+\makeatletter
+⟦!⟧\@fptop=0pt
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire : the heading of a section
+\documentclass{article}
+\makeatletter
+\renewcommand⟦!⟧\@seccntformat[1]{\csname the#1\endcsname.\ }
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire : the title of the document
+\documentclass{article}
+\makeatletter
+\renewcommand{⟦!⟧\@maketitle}{\begin{center}\@title\end{center}}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire : two inner names
+\documentclass{article}
+\makeatletter
+⟦!⟧\let\@oddhead\@empty
+⟦!⟧\let\@evenhead\@empty
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire : a file of the document
+\documentclass{article}
+\input{setup}
+\begin{document}
+Text.
+\end{document}
+--- setup.tex
+\makeatletter
+\renewcommand{⟦!⟧\@biblabel}[1]{#1.}
+\makeatother
+### fire : an inner macro of a package
+\documentclass{article}
+\usepackage{caption}
+\makeatletter
+\renewcommand{⟦!⟧\caption@fnum}[1]{#1}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### quiet : an inner macro that is only read
+\documentclass{article}
+\makeatletter
+\newcommand{\mytitle}{\@title}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### quiet : an inner macro of one's own
+\documentclass{article}
+\makeatletter
+\newcommand{\my@label}{x}
+\renewcommand{\my@label}{y}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### quiet : a length of one's own with an at sign
+\documentclass{article}
+\makeatletter
+\newlength{\my@skip}
+\setlength{\my@skip}{3pt}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### quiet : the documented way
+\documentclass{article}
+\pagestyle{empty}
+\title{A}\author{B}\date{C}
+\begin{document}
+\maketitle
+Text.
+\end{document}
+### quiet : a public length by default
+\begin{itemize}\itemsep0pt
+\item a
+\end{itemize}
+### quiet : a public length in the preamble by default
+\documentclass{article}
+\setlength{\parskip}{3pt}
+\begin{document}
+Text.
+\end{document}
+### quiet : the stretch of the lines by default
+\documentclass{article}
+\renewcommand{\baselinestretch}{1.2}
+\begin{document}
+Text.
+\end{document}
+### quiet : a public macro
+\documentclass{article}
+\renewcommand{\thesection}{\Roman{section}}
+\begin{document}
+\section{A}
+\end{document}
+### quiet : a counter's reset
+\documentclass{article}
+\makeatletter
+\@addtoreset{equation}{section}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### quiet : keys of a package
+\documentclass{article}
+\usepackage[margin=2cm]{geometry}
+\begin{document}
+Text.
+\end{document}
+### quiet : the project's own class changes its base
+\documentclass{mine}
+\begin{document}
+Text.
+\end{document}
+--- mine.cls
+\ProvidesClass{mine}
+\LoadClass{article}
+\renewcommand{\@biblabel}[1]{#1.}
+### quiet : the project's own package
+\documentclass{article}
+\usepackage{mine}
+\begin{document}
+Text.
+\end{document}
+--- mine.sty
+\ProvidesPackage{mine}
+\def\@listi{\leftmargin\leftmargini}
+### quiet : a scratch macro
+\documentclass{article}
+\makeatletter
+\def\my@tmp{a}\def\my@tmp{b}
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### fire lints.template-setting.report=[internal,length,glue,number] lints.template-setting.allow={"*":[glue]} : glue is fine, a fixed length is not
+\documentclass{article}
+\setlength{\parskip}{3pt}
+\setlength{⟦!⟧\parindent}{0pt}
+\begin{document}
+Text.
+\end{document}
+### fire lints.template-setting.report=[internal,length,glue,number] lints.template-setting.allow={"article":['\parindent']} : one name is fine in this class
+\documentclass{article}
+\setlength{⟦!⟧\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\begin{document}
+Text.
+\end{document}
+### fire lints.template-setting.report=[internal,length,glue,number] lints.template-setting.allow={"report":['\parskip']} : fine in another class only
+\documentclass{article}
+\setlength{⟦!⟧\parskip}{3pt}
+\setlength{⟦!⟧\parindent}{0pt}
+\begin{document}
+Text.
+\end{document}
+### quiet lints.template-setting.report=[internal,length,glue,number] lints.template-setting.allow={"article":['\par*']} : a pattern of names
+\documentclass{article}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\begin{document}
+Text.
+\end{document}
+### quiet lints.template-setting.report=[internal,length,glue,number] lints.template-setting.allow={"*":['\parskip','\parindent']} : names fine in any class
+\documentclass{report}
+\setlength{\parskip}{3pt}
+\setlength{\parindent}{0pt}
+\begin{document}
+Text.
+\end{document}
+### fire lints.template-setting.report=[length] : only fixed lengths
+\documentclass{article}
+\setlength{\parskip}{3pt}
+\setlength{⟦!⟧\parindent}{0pt}
+\begin{document}
+Text.
+\end{document}
+### fire lints.template-setting.allow={"article":['\@biblabel']} : an internal that is fine here
+\documentclass{article}
+\makeatletter
+\renewcommand{\@biblabel}[1]{#1.}
+⟦!⟧\let\@oddfoot\@empty
+\makeatother
+\begin{document}
+Text.
+\end{document}
+### quiet lints.template-setting.allow={"*":[internal]} : all internals are fine
+\documentclass{article}
+\makeatletter
+\renewcommand{\@biblabel}[1]{#1.}
+\let\@oddfoot\@empty
+\makeatother
+\begin{document}
+Text.
+\end{document}

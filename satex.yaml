@@ -81,7 +81,7 @@ paths:  # where kpathsea looks, used after the environment and the project's lat
 at_letter: false  # treat @ as a letter from the start, as .sty files do
   #! affects: precision
   #! example: on: `\@ifnextchar` reads as one name in a file without `\makeatletter`
-lint_off: [analysis-imprecision, assertion-proved, template-setting]  # rules that never report, by code or number
+lint_off: [analysis-imprecision, assertion-proved]  # rules that never report, by code or number
   #! affects: output
   #! example: `lint_off+: [unused-label]`
   #! example: unused labels are no longer reported

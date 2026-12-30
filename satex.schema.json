@@ -6459,8 +6459,7 @@
     "lint_off": {
       "default": [
         "analysis-imprecision",
-        "assertion-proved",
-        "template-setting"
+        "assertion-proved"
       ],
       "description": "rules that never report, by code or number",
       "items": {
@@ -8003,6 +8002,24 @@
                 "output"
               ],
               "x-example": "a two-row table with `\\hline` gets no finding"
+            }
+          },
+          "type": "object"
+        },
+        "template-setting": {
+          "properties": {
+            "allow": {
+              "properties": {},
+              "type": "object"
+            },
+            "report": {
+              "default": [
+                "internal"
+              ],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
             }
           },
           "type": "object"

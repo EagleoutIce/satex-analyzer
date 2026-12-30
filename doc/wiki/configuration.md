@@ -51,7 +51,7 @@ Every key with its default. `load.packages` means `packages:` under `load:`. Lin
 | `keep_freed` | `true` | keep the memory a run frees for its next allocations instead of handing it back to the system: a run that frees and grows big tables then faults no page in again. The editor server and the playground always hand it back, as they idle between requests. Off, a run shrinks sooner |
 | `kernel` | `null` | the format the engine starts with: latex2e, plain, context (experimental) or none |
 | `latex_alternatives` | `{}` | primitives the primitive-tex-command rule reports, each with the command to suggest instead |
-| `lint_off` | `["analysis-imprecision", "assertion-proved", "t…` | rules that never report, by code or number |
+| `lint_off` | `["analysis-imprecision", "assertion-proved"]` | rules that never report, by code or number |
 | `opaque_conditionals` | `[]` | conditionals to leave undecided, so both branches are checked |
 | `output` | `null` | what the build produces: pdf, dvi, ps or html |
 | `platform` | `null` | the operating system the build runs on: linux, macos or windows |

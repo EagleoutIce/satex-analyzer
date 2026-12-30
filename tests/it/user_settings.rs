@@ -22,7 +22,7 @@ const FREE: &str = "
     lints.sentence-capital.exceptions lints.sentence-capital.languages
     lints.spelled-out-macro.equivalence lints.style-prompt.categories lints.style-prompt.keep
     lints.unused-definition.ignore lints.unused-definition.private lints.user-pattern.patterns
-    lints.user-pattern.regexes lints.wrong-dash.except load.alone load.build_extensions load.product
+    lints.template-setting.allow lints.template-setting.report lints.user-pattern.regexes lints.wrong-dash.except load.alone load.build_extensions load.product
     load.expect load.skip load.tex_extensions load.tools load.unpack magic.prefixes opaque_conditionals paths.bibinputs paths.bstinputs
     paths.encfonts paths.output_directory paths.texinputs paths.tfmfonts playground.font
     playground.math_inline playground.pdf_zoom playground.shortcuts playground.theme

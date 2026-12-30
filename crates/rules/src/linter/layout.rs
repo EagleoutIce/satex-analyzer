@@ -1,16 +1,18 @@
 //! Lines and boxes TeX packs wider than they may be, reported only where the run knew every width on
 //! every visit ([`crate::analysis::facts::Overfull`]).
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
 use crate::analysis::facts::{Code, Definition, Wide};
 use crate::analysis::graph::VertexTag;
-use crate::engine::builtins::Primitive;
+use crate::engine::builtins::{LoadKind, Primitive};
 use crate::engine::tex::{Catcode, FileId, MacroDef, Meaning, RegKind, Span, Sym, Tok};
 use crate::engine::value::render_dimen;
-use crate::linter::fix::{Applicability, Fix};
+use crate::linter::fix::{Applicability, Fix, Pos, Scan};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
+use crate::project::config::TemplateChange;
+use crate::util::ends::Ends as _;
 
 pub static RULES: &[Rule] = &[
     Rule {
@@ -99,25 +101,36 @@ out on purpose (`\\makebox[\\linewidth]{…}`), which TeX does not report.",
         since: "0.2.11",
         category: Category::Style,
         severity: Severity::Info,
-        summary: "setting of the template changed by hand",
+        summary: "internal of the template changed by hand",
         explanation: "\
-A class and its packages choose the lengths of a document: the space between
-the items of a list (`\\itemsep`), between paragraphs (`\\parskip`), around
-floats (`\\textfloatsep`), the text block, the stretch of the lines.  A
-journal or an examiner that gives a template mostly forbids to change them,
-and a change in the middle of the text is easy to forget.
+A class and its packages keep their inner macros and lengths under names with
+an `@`, such as `\\@makechapterhead`, `\\@listi` or `\\@fptop`.  They are not
+made for documents: a later version may rename them or change what they
+expect, and most have a documented way to the same result, as an option, a
+key or a hook of the class.
 
-The rule names each place of the document's own files that assigns a length
-of TeX, the class or a package, or that redefines one of their macros holding
-a number, such as `\\baselinestretch`.  A length or macro the document makes
-itself is not one, nor is what the project's own class or package sets: that
-is the template.  What a package sets for a key, as
-`\\geometry{margin=1cm}`, is not reported.
+The rule names each place of the document's own files that redefines, patches
+or assigns such a name of LaTeX, the class or a package.  What the document
+makes itself is not one, nor is what the project's own class or package sets:
+that is the template.
 
-The rule is off by default: take it out of `lint_off` in `satex.yaml`
-(`lint_off: []` turns every rule on).
+A journal or an examiner may forbid any change of the layout. The setting
+`lints.template-setting.report` names the kinds of changes to report:
+`internal` (the default), `length` (`\\parindent`), `glue` (`\\itemsep`) and
+`number` (a macro holding one, `\\baselinestretch`).  What is fine to change
+goes into `allow`, by document class or `*` for any:
 
-Fix by deleting the change, or by making it once in the preamble or the class.",
+    lints:
+      template-setting:
+        report: [internal, length, glue]
+        allow:
+          scrartcl: ['\\parskip', '\\@list*']
+          '*': [glue]
+
+What a package sets for a key, as `\\geometry{margin=1cm}`, is never reported.
+
+Fix by using the option, key or command the class or package documents, or by
+moving the change into a class or package of your own.",
         references: &[],
         fixes: &[],
         engines: &[],
@@ -228,46 +241,79 @@ fn holds_number(def: &Definition) -> bool {
     def.arity() == 0 && def.mac.as_ref().and_then(|m| text(m)).is_some_and(|t| t.trim().parse::<f64>().is_ok())
 }
 
+/// `text` as `pattern` has it, where `*` stands for any characters.
+fn like(pattern: &str, text: &str) -> bool {
+    match pattern.split_once('*') {
+        None => pattern == text,
+        Some((head, rest)) => (text.strip_prefix(head)).is_some_and(|text| {
+            text.char_indices().map(|(i, _)| i).chain([text.len()]).any(|i| like(rest, &text[i..]))
+        }),
+    }
+}
+
 fn template_setting(report: &mut Report) {
     let analysis = report.analysis();
+    let settings = &analysis.settings.lints.template_setting;
     // the project's own class and packages are the template
     let document = |file: FileId| {
         let path = Path::new(analysis.file_name(file));
         analysis.project_file(file) && !path.extension().is_some_and(|e| e == "cls" || e == "sty")
     };
+    let classes = analysis.facts.loads.iter().filter(|l| l.kind == LoadKind::Class).map(|l| l.name.without_cls());
+    let allowed: Vec<&str> =
+        classes.chain(["*"]).filter_map(|class| settings.allow.get(class)).flatten().map(String::as_str).collect();
+    let internal = |name: &str| name.contains('@') || name.contains("__");
     let mut own: HashSet<Sym> = HashSet::new();
-    let mut found: BTreeSet<(Span, Sym)> = BTreeSet::new();
+    let mut found: BTreeMap<(Span, Sym), Option<TemplateChange>> = BTreeMap::new();
     for def in analysis.facts.defs.iter().filter(|d| analysis.project_file(d.span.file)) {
         if !def.redefines {
             own.insert(def.name);
-        } else if document(def.span.file) && def.spelled && holds_number(def) {
-            found.insert((def.span, def.name));
+        } else if document(def.span.file) && def.spelled {
+            found.insert((def.span, def.name), holds_number(def).then_some(TemplateChange::Number));
         }
     }
     for v in analysis.graph.vertices.iter().filter(|v| v.tag == VertexTag::VariableDefinition) {
-        let length = || {
-            matches!(
-                analysis.env.meaning(v.name),
-                Meaning::Register(RegKind::Dimen | RegKind::Skip, _)
-                    | Meaning::Primitive(Primitive::DimenParameter | Primitive::GlueParameter { mu: false })
-            )
+        let kind = match analysis.env.meaning(v.name) {
+            Meaning::Register(RegKind::Dimen, _) | Meaning::Primitive(Primitive::DimenParameter) => {
+                TemplateChange::Length
+            }
+            Meaning::Register(RegKind::Skip, _) | Meaning::Primitive(Primitive::GlueParameter { mu: false }) => {
+                TemplateChange::Glue
+            }
+            _ => continue,
         };
-        let named = || analysis.interner.name(v.name).chars().all(|c| c.is_ascii_alphabetic());
+        let named = || analysis.interner.name(v.name).chars().all(|c| c.is_ascii_alphabetic() || "@_:".contains(c));
         // `\itemsep`, `\setlength{\itemsep}` and `\advance\itemsep`, not what an environment sets for itself
         let written = || {
             let edits = report.edits();
-            let Some((_, _, mut scan, first)) = edits.command(v.span) else { return false };
-            let name = Some(analysis.interner.name(v.name));
+            let Some((_, text)) = edits.text(v.span.file) else { return false };
+            let mut cats = edits.cats(v.span.file);
+            let name = analysis.interner.name(v.name);
+            name.chars().filter(|c| "@_:".contains(*c)).for_each(|c| cats.set(c, Catcode::Letter));
+            let Some(mut scan) = Scan::at(&text, Pos::of(v.span), cats) else { return false };
+            let Some(first) = scan.advance() else { return false };
             let next = std::iter::from_fn(|| scan.advance())
                 .find(|l| !matches!(l.tok, Tok::Chr(_, Catcode::Space | Catcode::Begin)));
-            scan.name(&first) == name || next.is_some_and(|l| scan.name(&l) == name)
+            [Some(first), next].iter().flatten().any(|l| scan.name(l) == Some(name))
         };
-        if document(v.span.file) && named() && length() && written() {
-            found.insert((v.span, v.name));
+        if document(v.span.file) && named() && written() {
+            found.insert((v.span, v.name), Some(kind));
         }
     }
-    for (span, sym) in found.into_iter().filter(|(_, sym)| !own.contains(sym)) {
+    for ((span, sym), kind) in found.into_iter().filter(|((_, sym), _)| !own.contains(sym)) {
+        let name = analysis.interner.name(sym);
+        let kinds = || kind.into_iter().chain(internal(name).then_some(TemplateChange::Internal));
+        let fine = |entry: &&str| {
+            kinds().any(|k| k.as_str() == *entry) || like(entry.strip_prefix('\\').unwrap_or(entry), name)
+        };
+        if !kinds().any(|k| settings.report.contains(&k)) || allowed.iter().any(fine) {
+            continue;
+        }
+        let what = match internal(name) {
+            true => "an internal name of LaTeX, the class or a package,",
+            false => "a setting of the template,",
+        };
         let name = report.cs(sym);
-        report.add(span, &name, format!("`{name}` of the template is changed here"), None);
+        report.add(span, &name, format!("`{name}`, {what} is changed here"), None);
     }
 }

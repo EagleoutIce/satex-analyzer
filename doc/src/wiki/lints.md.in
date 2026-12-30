@@ -57,7 +57,7 @@ A comment affects only its own file, and only comments in your files count. `--f
 
 `satex lint --rules` lists all rules. In [`satex.yaml`](configuration.md), `lint_off: [NAME, …]` turns rules off and `lints.⟨name⟩` tunes one.
 
-Three rules are off by default: `analysis-imprecision` (where SaTeX approximated), `assertion-proved` and `template-setting`, which names each place where your document changes a length of the class or a package. Packages, classes and plain TeX files have further rules off ([profiles](configuration.md#profiles)).
+Two rules are off by default: `analysis-imprecision` (where SaTeX approximated) and `assertion-proved`. Packages, classes and plain TeX files have further rules off ([profiles](configuration.md#profiles)).
 
 `satex lint --style` lists the style rules your files break at least `lints.style-prompt.min_findings` times. You may be doing that on purpose and want the rule off. An editor asks you about them ([style prompt](lsp.md)).
 

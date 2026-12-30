@@ -184,7 +184,9 @@ impl Guess {
 
     fn missing_inputs(&mut self, dir: &Path, cfg: &Config) {
         let inputs = std::mem::take(&mut self.inputs);
-        if inputs.is_empty() {
+        // The document may write the file before it reads it: the run decides
+        let writes = |(_, text): &(PathBuf, String)| ["\\openout", "{filecontents"].iter().any(|w| text.contains(w));
+        if inputs.is_empty() || self.files.iter().chain(&self.local).any(writes) {
             return;
         }
         let project = crate::project::build_files::Project::discover_with(dir, &cfg.l3build);

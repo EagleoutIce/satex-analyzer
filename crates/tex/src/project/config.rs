@@ -2137,7 +2137,7 @@ area! {
         pub output: Option<crate::plugins::Output> = None,
         pub at_letter: bool = false,
         #[serde(default)]
-        pub lint_off: Vec<String> = [Code::AnalysisImprecision, Code::AssertionProved, Code::TemplateSetting].map(|c| c.to_string()).into(),
+        pub lint_off: Vec<String> = [Code::AnalysisImprecision, Code::AssertionProved].map(|c| c.to_string()).into(),
         #[serde(default)]
         pub project: Project = Project::default(),
         #[serde(default)]
@@ -2557,6 +2557,7 @@ pub struct Lints {
     pub abbreviation_space: AbbreviationSpace,
     pub sentence_capital: SentenceCapital,
     pub table_rules: TableRules,
+    pub template_setting: TemplateSetting,
     pub low_contrast_color: LowContrastColor,
     pub indistinct_colors: IndistinctColors,
     pub itemize_numbered: ItemizeNumbered,
@@ -2782,6 +2783,31 @@ area! {
     pub struct TableRules {
         /// Rows with text, header included, a table needs for its rules to matter.
         pub rows: usize = 3,
+    }
+}
+
+named_enum! {
+    /// What a document changes in its template, for `lints.template-setting`.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize)]
+    #[serde(rename_all = "lowercase")]
+    pub enum TemplateChange {
+        /// A name LaTeX and its packages keep for themselves: with an `@`, or two underscores in expl3 code.
+        Internal => "internal",
+        /// A length that is fixed, such as `\parindent`.
+        Length => "length",
+        /// A length that can stretch or shrink, such as `\itemsep`.
+        Glue => "glue",
+        /// A macro that holds a number, such as `\baselinestretch`.
+        Number => "number",
+    }
+}
+
+area! {
+    pub struct TemplateSetting {
+        /// The kinds of changes to report: `internal`, `length`, `glue`, `number`.
+        pub report: Vec<TemplateChange> = vec![TemplateChange::Internal],
+        /// What may be changed, for each document class (`*`: any): kinds, and names where `*` stands for any text.
+        pub allow: BTreeMap<String, Vec<String>> = BTreeMap::new(),
     }
 }
 
