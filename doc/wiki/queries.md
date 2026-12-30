@@ -497,8 +497,8 @@ What does my document say, without compiling it? One row per paragraph:
 
 ```text
 $ satex query typeset -f doc/src/wiki/challenges/04-typesetting.tex
-3:25  paragraph  ⟦f⟧wide, {empty page|page started}
-6:15  page  page 1
+3:15  paragraph  ⟦f⟧wide, {empty page|page started}
+6:1  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
 ```

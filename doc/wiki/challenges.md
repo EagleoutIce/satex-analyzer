@@ -69,8 +69,8 @@ $foo
 $ satex trace --format compact -f 01-catcode.tex --set limits.seconds=60
 l.5 \foo ⇒ bar
 $ satex query typeset -f 01-catcode.tex --set limits.seconds=60
-5:5  paragraph  bar
-6:15  page  page 1
+5:1  paragraph  bar
+6:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -115,8 +115,8 @@ l.7 \@gobble ⇒ nothing
 l.7 \hook ⇒ AB
 l.7 \meaning\hook ⇒ macro:->
 $ satex query typeset -f 02-code-is-data.tex --set limits.seconds=60
-7:6  paragraph  AB, first, AB, macro:->AB
-8:15  page  page 1
+7:1  paragraph  AB, first, AB, macro:->AB
+8:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -156,8 +156,8 @@ l.6 \add ⇒ \g@addto@macro \list@ {[b]} (defines \list@)
 l.6 \add ⇒ \g@addto@macro \list@ {[c]} (defines \list@)
 l.6 \list@ ⇒ [a][b][c]
 $ satex query typeset -f r4-self-modifying.tex --set limits.seconds=60
-6:25  paragraph  [a][b][c]
-7:15  page  page 1
+6:19  paragraph  [a][b][c]
+7:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -204,8 +204,8 @@ l.3 \@ifnextchar ⇒ \let \reserved@d =[\def \reserved@a {\op…
 l.3 \opt@without ⇒ (none)
 l.8 \upto ⇒ [everything up to the dot]
 $ satex query typeset -f 03-arguments.tex --set limits.seconds=60
-8:8  paragraph  (a) (none)b [everything up to the dot] after
-9:15  page  page 1
+8:1  paragraph  (a) (none)b [everything up to the dot] after
+9:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -248,8 +248,8 @@ $ satex trace --format compact -f r5-token-domain.tex --set limits.seconds=60
 l.3 \ifodd\pdfuniformdeviate ⇒ undecided
 l.4 \ifx\x\empty ⇒ undecided
 $ satex query typeset -f r5-token-domain.tex --set limits.seconds=60
-4:15  paragraph  {empty|nonempty}
-5:15  page  page 1
+4:14  paragraph  {empty|nonempty}
+5:1  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -299,8 +299,8 @@ l.3 \textit ⇒ \protect \textit
 l.4 \ifdim\wd0>3pt ⇒ true
 l.5 \ifdim\pagegoal=\maxdimen ⇒ undecided
 $ satex query typeset -f 04-typesetting.tex --set limits.seconds=60
-3:25  paragraph  ⟦f⟧wide, {empty page|page started}
-6:15  page  page 1
+3:15  paragraph  ⟦f⟧wide, {empty page|page started}
+6:1  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -343,8 +343,8 @@ $ satex trace --format compact -f s2-rounded-paragraph.tex --set limits.seconds=
 l.4 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll…
 l.5 \node ⇒ \tikz@path@overlay {node}
 $ satex query typeset -f s2-rounded-paragraph.tex --set limits.seconds=60
-5:64  paragraph  files, depen-dencies, more
-7:15  page  page 1
+5:63  paragraph  files, depen-dencies, more
+7:1  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -386,8 +386,8 @@ l.4 \pgfmathresult ⇒ 4.99994
 l.5 \tikz ⇒ \begingroup \tikz@startup@env \tikz@coll…
 l.5 \draw ⇒ \path [draw]
 $ satex query typeset -f 05-packages.tex --set limits.seconds=60
-4:41  paragraph  4.99994▢ tikz
-6:15  page  page 1
+4:27  paragraph  4.99994▢ tikz
+6:1  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -458,11 +458,11 @@ l.9 \par ⇒ \scan_stop: \mode_if_horizontal:TF {\mod…
 l.14 \ifcsname ⇒ true
 … 4 more
 $ satex query typeset -f 06-unknown.tex --set limits.seconds=60
-3:12  paragraph  1 ⟨0 to 99⟩
-8:5  paragraph  bazx
-14:80  paragraph  X1XHehe
-16:16  paragraph  1 Later
-17:15  page  page 1
+3:1  paragraph  1 ⟨0 to 99⟩
+8:1  paragraph  bazx
+14:78  paragraph  X1XHehe
+16:1  paragraph  1 Later
+17:1  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -503,8 +503,8 @@ So SaTeX knows that a number minus itself is 0, as long as TeX's arithmetic is e
 $ satex trace --format compact -f r6-relational.tex --set limits.seconds=60
 l.6 \ifdim\dimen2=0pt ⇒ true
 $ satex query typeset -f r6-relational.tex --set limits.seconds=60
-6:20  paragraph  always
-7:15  page  page 1
+6:19  paragraph  always
+7:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -557,10 +557,10 @@ l.8 \label ⇒ \@bsphack \begingroup \UseHookWithArgume…
 l.10 \tikzpicture ⇒ \begingroup \tikz@startup@env \tikz@coll…
 … 7 more
 $ satex query typeset -f s1-tikz-ref.tex --set limits.seconds=60
-7:14  paragraph  1. first
-8:14  paragraph  2. second
-11:16  paragraph  B1B2B??
-16:15  page  page 1
+7:3  paragraph  1. first
+8:3  paragraph  2. second
+11:15  paragraph  B1B2B??
+16:1  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -609,8 +609,8 @@ l.2 \newcount ⇒ \e@alloc \count \countdef {\count 10}\in… (defines \n)
 l.6 \down ⇒ \ifnum \n >0 .\advance \n -1 \expandafte…
 l.4 \down ⇒ \ifnum \n >0 .\advance \n -1 \expandafte…
 $ satex query typeset -f 07-termination.tex --set limits.seconds=60
-6:6  paragraph  {.…|}
-7:15  page  page 1 maybe
+6:1  paragraph  {.…|}
+7:1  page  page 1 maybe
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -655,8 +655,8 @@ $ satex trace --format compact -f r1-input-stack.tex --set limits.seconds=60
 l.4 \nest ⇒ \ifnum 3>0 (\nest {\numexpr 3-1\relax })…
 l.5 \nest ⇒ \ifnum \pdfuniformdeviate 4>0 (\nest {\n…
 $ satex query typeset -f r1-input-stack.tex --set limits.seconds=60
-4:9  paragraph  ((())) {(…)…|}
-6:15  page  page 1
+4:1  paragraph  ((())) {(…)…|}
+6:1  page  page 1
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -698,8 +698,8 @@ l.6 \costly ⇒ \ifnum \n >0 \setbox 0\hbox {\tiny long …
 l.3 \cheap ⇒ \ifnum \n >0 \advance \n -1 \expandafter…
 l.6 \costly ⇒ \ifnum \n >0 \setbox 0\hbox {\tiny long …
 $ satex query typeset -f r7-merge-cost.tex --set limits.seconds=60
-6:16  paragraph  done
-7:15  page  page 1
+6:15  paragraph  done
+7:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -741,8 +741,8 @@ l.6 \open ⇒ \begingroup \itshape
 l.2 \itshape ⇒ \not@math@alphabet \itshape \mathit \fon…
 l.6 \close ⇒ \endgroup 
 $ satex query typeset -f 08-global-state.tex --set limits.seconds=60
-5:42  paragraph  inside after the group italic upright
-7:15  page  page 1
+5:41  paragraph  inside after the group italic upright
+7:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -780,8 +780,8 @@ Macros can call each other and define the macros that continue the loop, with na
 $ satex trace --format compact -f 09-progressive.tex --set limits.seconds=60
 l.5 \a ⇒ \ifnum 0<3 \expandafter \def \csname b0\… (defines \b0 \a1 \b1 … 3 more)
 $ satex query typeset -f 09-progressive.tex --set limits.seconds=60
-5:6  paragraph  end3
-6:15  page  page 1
+5:1  paragraph  end3
+6:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -816,8 +816,8 @@ SaTeX treats this [like any loop](how-satex-works.md#7-loops-and-recursion). Rel
 $ satex trace --format compact -f r2-growing-key.tex --set limits.seconds=60
 l.4 \grow ⇒ \ifnum \numexpr 0<5 .\grow {\numexpr 0+1…
 $ satex query typeset -f r2-growing-key.tex --set limits.seconds=60
-4:9  paragraph  .....
-5:15  page  page 1
+4:1  paragraph  .....
+5:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -854,8 +854,8 @@ $ satex trace --format compact -f 10-engine.tex --set limits.seconds=60
 l.3 \ifdefined\directlua ⇒ false
 l.3 \ifdefined\XeTeXversion ⇒ false
 $ satex query typeset -f 10-engine.tex --set limits.seconds=60
-3:69  paragraph  pdfTeX
-4:15  page  page 1
+3:68  paragraph  pdfTeX
+4:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -911,11 +911,11 @@ l.5 \ifnum\getpagerefnumber{x}=1 ⇒ undecided
 l.5 \newpage ⇒ \if@noskipsec \ifx \@nodocument \relax \…
 l.6 \label ⇒ \@bsphack \begingroup \UseHookWithArgume…
 $ satex query typeset -f 11-fixpoint.tex --set limits.seconds=60
-4:2  paragraph  The label was on page ⟨1 or 2⟩.
-5:38  page  page 1 → 2 maybe
-6:11  paragraph  Here.
-7:15  page  page 1–2 → next maybe
-7:15  page  page 1–3 maybe
+4:1  paragraph  The label was on page ⟨1 or 2⟩.
+5:30  page  page 1 → 2 maybe
+6:10  paragraph  Here.
+7:1  page  page 1–2 → next maybe
+7:1  page  page 1–3 maybe
 assumption  page-one-arm
 assumption  clock-assumed
 ```
@@ -962,8 +962,8 @@ l.7 \late ⇒ Hello, \who
 l.4 \who ⇒ Bob
 l.7 \early ⇒ Hello, Ann
 $ satex query typeset -f 12-expansion-time.tex --set limits.seconds=60
-7:6  paragraph  Hello, Bob and Hello, Ann
-8:15  page  page 1
+7:1  paragraph  Hello, Bob and Hello, Ann
+8:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -1011,8 +1011,8 @@ l.4 \count ⇒ \advance \notes 1 [\the \notes ]
 l.7 \note ⇒ \aftergroup \count 
 l.4 \count ⇒ \advance \notes 1 [\the \notes ]
 $ satex query typeset -f 13-later.tex --set limits.seconds=60
-6:17  paragraph  one[1] two three[2][3]
-8:15  page  page 1
+6:16  paragraph  one[1] two three[2][3]
+8:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -1053,8 +1053,8 @@ Width \the\dimen0.
 $ satex trace --format compact -f 14-recovery.tex --set limits.seconds=60
 l.4 \the\dimen0. ⇒ 0.0pt
 $ satex query typeset -f 14-recovery.tex --set limits.seconds=60
-4:2  paragraph  Width 0.0pt.
-5:15  page  page 1
+4:1  paragraph  Width 0.0pt.
+5:1  page  page 1
 assumption  clock-assumed
 ```
 
