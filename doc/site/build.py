@@ -1208,6 +1208,10 @@ def exports_run(satex, work, held):
     doc.parent.mkdir(parents=True, exist_ok=True)
     doc.write_text("\\documentclass{article}\n\\begin{document}\n\\end{document}\n")
     rows = json.loads(run(str(satex), "--format", "json", "query", "exports", "-f", str(doc), cwd=doc.parent))
+    # the index's own marks, see `Exports::of_names`
+    marks = {"first": "", "fallback": "+", "also": "="}
+    rows = [{**r, "name": marks[role] + r["name"]} for r in rows for role in r.get("role", "first").split(", ")]
+    rows.sort(key=lambda r: (r["name"], r["file"]))
     always = {r["file"]: (r["always"], str(r["loads"])) for r in rows if "always" in r and r["file"] in held}
     rows = [r for r in rows if r["name"] and (r["file"] in held or not re.match("=[A-Za-z]", r["name"]))]
     by, loads = {f: [] for f in always}, {f: n for f, (_, n) in always.items()}

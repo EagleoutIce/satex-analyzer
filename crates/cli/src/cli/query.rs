@@ -12,13 +12,84 @@ use crate::queries::query::{self, Query, Record};
 use crate::queries::request::takes;
 pub use crate::queries::request::{answer_request, answer_traced, reads_arguments, run_request_value};
 
+/// What `satex query NAME --help` prints, or nothing for a name no query has.
+pub fn help(name: &str) -> Option<String> {
+    let query = Query::parse(name)?;
+    let name = query.name();
+    let takes = takes(name);
+    let about = query.about();
+    let mut out = format!("{}{}\n\nExamples\n", about[..1].to_uppercase(), &about[1..]);
+    for example in query.examples() {
+        let file = if query.reads_document() { " -f main.tex" } else { "" };
+        out += &format!("  satex query {example}{file}\n");
+    }
+    out += "\nOptions\n";
+    let mut option = |name: &str, does: &str| out += &format!("  {name:<20} {does}\n");
+    match query {
+        Query::Produces => option("TEXT", "the text to look for"),
+        Query::Options => option("NAME", "the command or environment that takes the options"),
+        Query::Scope => {}
+        _ if takes.contains(&"names") => option("NAME…", "what to ask about"),
+        _ => option("NAME…", "only the rows about these commands, packages or files"),
+    }
+    if query == Query::Keys {
+        option("/PATH", "only the keys under this path");
+    }
+    if takes.contains(&"at") {
+        option("--at LINE:COL", "the place to ask at, also `preamble`, `document` or `after:PACKAGE`");
+    }
+    if takes.contains(&"all") || matches!(query, Query::Summary | Query::Recursion | Query::SideEffects) {
+        option("--all", "everything, not the usual selection");
+    }
+    match query {
+        Query::Summary => option("--depth N", "how deep the load tree goes"),
+        Query::Compat => option("--texlive RANGE", "the releases, as `2019..2026`"),
+        Query::Clones => {
+            option("--installed", "compare with the installed packages");
+            option("--against PATH", "compare with this package folder or file");
+        }
+        _ => {}
+    }
+    option("--filter EXPR", "only the rows that match, as `name~^my and file=main.tex`");
+    option("--format FORMAT", "text, json, csv, markdown, …");
+    if query.reads_document() {
+        option("-f FILE", "the document, else the one in this folder");
+    }
+    out += "\nAll queries: satex query --list\nAll options: satex query --help\n";
+    Some(out)
+}
+
+/// All queries by group, each with what it answers and an example.
+pub fn listing() -> String {
+    let (mut out, mut group) = (String::new(), "");
+    for (name, query) in Query::listed() {
+        if query.group() != group {
+            group = query.group();
+            out += &format!("{}{group}\n", if out.is_empty() { "" } else { "\n" });
+        }
+        out += &format!("  {name:<17} {}\n  {:<17} satex query {}\n", query.about(), "", query.examples()[0]);
+    }
+    out + "\nMore on one: satex query NAME --help\n"
+}
+
+fn such_as(query: Query) -> String {
+    format!("such as `satex query {}`", query.examples()[0])
+}
+
 pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>, args: &[String]) -> Result<Query, String> {
-    let query =
-        Query::parse(name).ok_or_else(|| format!("unknown query `{name}`. `satex query --list` names them all"))?;
+    let query = Query::parse(name).ok_or_else(|| {
+        let names: Vec<String> = Query::listed().map(|(name, _)| name.to_string()).collect();
+        let near = crate::util::nearest::closest(name, &names).map(|n| format!(", did you mean `{n}`?"));
+        format!("unknown query `{name}`{} `satex query --list` names them all", near.unwrap_or(".".into()))
+    })?;
     let takes = takes(name);
     match (query, text, for_) {
-        (Query::Produces, false, _) => Err("the `produces` query needs the text to look for: --text TEXT".into()),
-        (Query::Options, _, None | Some("")) => Err("the `options` query needs a name: --for NAME".into()),
+        (Query::Produces, false, _) if args.is_empty() => {
+            Err(format!("`produces` needs the text to look for, {}", such_as(query)))
+        }
+        (Query::Options, _, None | Some("")) if args.is_empty() => {
+            Err(format!("`options` needs a command or environment, {}", such_as(query)))
+        }
         (_, true, _) if !takes.contains(&"text") => {
             Err(format!("`--text` is what the `produces` query looks for, not `{name}`"))
         }
@@ -26,12 +97,36 @@ pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>, args: &[S
             Err(format!("`--for {for_}` is what the `options` query takes, not `{name}`"))
         }
         _ if prefix && !takes.contains(&"prefix") => Err(format!("`--prefix` narrows the `keys` query, not `{name}`")),
-        _ if !args.is_empty() && !takes.contains(&"names") => Err(format!(
-            "`{name}` takes no name: `{}` would be passed over. Narrow its rows with --filter",
-            args.join(" ")
-        )),
         _ => Ok(query),
     }
+}
+
+/// The rows about one of `names`: a control sequence with or without its backslash, a package with or without its `.sty`.
+pub fn of_names(query: &str, rows: Vec<Record>, names: &[String]) -> Result<Vec<Record>, String> {
+    const ABOUT: [&str; 4] = ["name", "package", "file", "path"];
+    if names.is_empty() || rows.is_empty() {
+        return Ok(rows);
+    }
+    if !rows.iter().any(|r| ABOUT.iter().any(|f| r.contains_key(*f))) {
+        let fields: std::collections::BTreeSet<&str> = rows.iter().flat_map(|r| r.keys().map(String::as_str)).collect();
+        let (first, all) = (fields.first().unwrap_or(&"kind"), fields.iter().copied().collect::<Vec<_>>().join(", "));
+        return Err(format!(
+            "the rows of `{query}` have no name to find `{}` by. Filter by a field, as `--filter '{first}={}'`: {all}",
+            names.join(" "),
+            names[0],
+        ));
+    }
+    let bare = |s: &str| s.strip_prefix('\\').unwrap_or(s).to_string();
+    let is = |value: &str, name: &str| {
+        let file = Path::new(value);
+        bare(value) == bare(name)
+            || file.file_name().is_some_and(|f| f == name)
+            || file.extension().is_some() && file.file_stem().is_some_and(|f| f == name)
+    };
+    let about = |r: &Record, name: &str| {
+        ABOUT.iter().filter_map(|f| r.get(*f).and_then(Json::as_str)).any(|value| is(value, name))
+    };
+    Ok(rows.into_iter().filter(|r| names.iter().any(|name| about(r, name))).collect())
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -48,6 +143,10 @@ pub fn run(
     list: bool,
     out: &mut impl Write,
 ) -> Result<Output, String> {
+    if list && context.format.is_text() && filter.is_none() {
+        let _ = write!(out, "{}", listing());
+        return Ok(Output::Done);
+    }
     if list {
         let names = Query::listed().map(|(name, query)| {
             Record::from_iter([
@@ -55,16 +154,30 @@ pub fn run(
                 ("group".to_string(), json!(query.group())),
                 ("about".to_string(), json!(query.about())),
                 ("since".to_string(), json!(query.since())),
+                ("example".to_string(), json!(format!("satex query {}", query.examples()[0]))),
             ])
         });
         return Ok(Output::Records(names.collect()));
     }
     let name = name.ok_or("expected a query name. Try --list")?;
     let query = known(name, text.is_some(), prefix.is_some(), for_, args)?;
+    let (mut text, mut prefix, mut for_, mut args) = (text, prefix, for_, args);
+    if let Some((first, rest)) = args.split_first() {
+        let asked = match query {
+            Query::Produces => Some(&mut text),
+            Query::Options => Some(&mut for_),
+            Query::Keys if first.starts_with('/') => Some(&mut prefix),
+            _ => None,
+        };
+        if let Some(asked) = asked.filter(|asked| asked.is_none()) {
+            (*asked, args) = (Some(first.as_str()), rest);
+        }
+    }
     let filter = parse_filter(filter)?;
     let keep = |found: Vec<Record>| -> Result<Vec<Record>, String> {
         super::known_fields(&filter, &found, "record")?;
-        Ok(found.into_iter().filter(|r| filter.accepts(r)).collect())
+        let found: Vec<Record> = found.into_iter().filter(|r| filter.accepts(r)).collect();
+        if takes(name).contains(&"names") { Ok(found) } else { of_names(name, found, args) }
     };
     match (query, text, for_) {
         (Query::Produces, Some(text), _) => {

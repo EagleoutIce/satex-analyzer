@@ -1501,35 +1501,58 @@ pub fn requests_packages(analysis: &Analysis, name: Sym) -> bool {
     })
 }
 
-pub type Exported = (String, String, Option<String>, usize, [String; 2]);
+/// Name, file, role, arguments, how many load the file, and the packages [`Exports::whole`] and [`Exports::wider`] name.
+/// The role is `first` for the file to load, `fallback` for another to try and `also` for one that defines the name too.
+///
+/// [`Exports::whole`]: crate::caches::exports::Exports::whole
+/// [`Exports::wider`]: crate::caches::exports::Exports::wider
+pub type Exported = (String, String, String, Option<String>, usize, [String; 2]);
 
 pub fn export_names(analysis: &Analysis) -> Vec<Exported> {
     let Some(e) = exports(analysis) else { return Vec::new() };
     let mut instead: crate::fixed::HashMap<String, [String; 2]> = Default::default();
     let named = e.names(analysis.settings.limits.provider_probes as usize).into_iter();
-    named
-        .map(|(name, file)| {
-            let package = file.without_sty();
-            let args = match name.strip_prefix('=').filter(|n| !n.is_empty()) {
-                Some(name) => e.arguments_in(name, &file),
-                None if file.is_class_file() => e.arguments_in(&name, &file),
-                None => e.arguments(&name, package),
-            };
-            let args = args.map(str::to_string);
-            let loads = e.load_count(&file);
-            let sty = |p: String| package_file(p);
-            let instead = match name.starts_with(['+', '=']) {
-                true => Default::default(),
-                false => (instead.entry(file.clone()))
-                    .or_insert_with(|| {
-                        let wider: Vec<String> = e.wider(package, &name).into_iter().map(sty).collect();
-                        [e.whole(package).map(|p| sty(p.to_string())).unwrap_or_default(), wider.join(",")]
-                    })
-                    .clone(),
-            };
-            (name, file, args, loads, instead)
-        })
-        .collect()
+    let rows = named.map(|(name, file)| {
+        let package = file.without_sty();
+        let args = match name.strip_prefix('=').filter(|n| !n.is_empty()) {
+            Some(name) => e.arguments_in(name, &file),
+            None if file.is_class_file() => e.arguments_in(&name, &file),
+            None => e.arguments(&name, package),
+        };
+        let args = args.map(str::to_string);
+        let loads = e.load_count(&file);
+        let sty = |p: String| package_file(p);
+        let instead = match name.starts_with(['+', '=']) {
+            true => Default::default(),
+            false => (instead.entry(file.clone()))
+                .or_insert_with(|| {
+                    let wider: Vec<String> = e.wider(package, &name).into_iter().map(sty).collect();
+                    [e.whole(package).map(|p| sty(p.to_string())).unwrap_or_default(), wider.join(",")]
+                })
+                .clone(),
+        };
+        let (role, name) = match name.chars().next().filter(|_| name.len() > 1) {
+            Some('+') => ("fallback", name[1..].to_string()),
+            Some('=') => ("also", name[1..].to_string()),
+            _ => ("first", name),
+        };
+        (name, file, role.to_string(), args, loads, instead)
+    });
+    let mut rows: Vec<Exported> = rows.collect();
+    let rank = |role: &str| ["first", "fallback", "also"].iter().position(|r| *r == role);
+    rows.sort_by(|a, b| (&a.0, &a.1, rank(&a.2)).cmp(&(&b.0, &b.1, rank(&b.2))));
+    rows.dedup_by(|next, kept| {
+        let same = (&next.0, &next.1) == (&kept.0, &kept.1);
+        if same {
+            kept.2 += &format!(", {}", next.2);
+            kept.3 = kept.3.take().or(next.3.take());
+        }
+        same
+    });
+    rows.sort_by(|a, b| {
+        (&a.0, !a.2.starts_with("first"), b.4, &a.1).cmp(&(&b.0, !b.2.starts_with("first"), a.4, &b.1))
+    });
+    rows
 }
 
 pub fn unread(analysis: &Analysis, sources: &super::fix::Sources) -> Vec<String> {

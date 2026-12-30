@@ -600,6 +600,13 @@ fn run() -> Result<(), String> {
         Ok(cli) => cli,
         Err(error) if error.use_stderr() => suggested(error, std::env::args().skip(1)).exit(),
         Err(help) => {
+            let asked = std::env::args().skip_while(|word| word != "query").nth(1);
+            if help.kind() == clap::error::ErrorKind::DisplayHelp
+                && let Some(text) = asked.and_then(|name| satex::cli::query::help(&name))
+            {
+                let _ = write!(satex::cli::out::stdout(), "{text}");
+                return Ok(());
+            }
             let _ = help.print().inspect_err(satex::cli::out::failed);
             return Ok(());
         }
@@ -990,6 +997,9 @@ fn run_on(
             _ => satex::cli::tlver::lookup(&cfg, args)?,
         };
         records.retain(|r| filter.accepts(r));
+        if asked != query::Query::Tlver {
+            records = satex::cli::query::of_names(name, records, args)?;
+        }
         let text = match asked == query::Query::Tlver && cli.format.is_text() {
             true => satex::queries::compat::text(&records),
             false => rendered(&records, cli, cli.link_policy(false)),
@@ -1385,6 +1395,7 @@ fn run_on(
     };
     if let Some(name) = empty {
         let why = match &cli.command {
+            Some(Command::Query { args, .. }) if !args.is_empty() => format!(" about `{}`", args.join("`, `")),
             Some(Command::Trace { filter, .. }) => {
                 format!(": {}", satex::cli::query::no_steps(&analysis, &cfg, &source, filter.is_some()))
             }

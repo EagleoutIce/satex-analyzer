@@ -97,7 +97,8 @@ pub enum Command {
         #[arg(long)]
         list: bool,
         /// What the `summary`, `scope`, `explain`, `controls` and `clones` queries ask about: control
-        /// sequence, switch or option names, or the package folders `clones` compares.
+        /// sequence, switch or option names, or the package folders `clones` compares. Other queries keep the
+        /// rows about these commands, packages or files: `satex query exports tikz`.
         #[arg(value_name = "ARG")]
         args: Vec<String>,
         /// The place `scope` and `explain` ask at (`[FILE:]LINE:COL`, `preamble`, `document`, `after:PACKAGE`).

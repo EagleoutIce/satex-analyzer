@@ -404,6 +404,49 @@ impl Query {
         self.row().2
     }
 
+    /// What to type after `satex query`, the plainest first. Each is run by a test.
+    pub fn examples(self) -> &'static [&'static str] {
+        match self {
+            Query::Definitions => &["definitions '\\maketitle'", "definitions --filter 'package=geometry'"],
+            Query::Letters => &["letters"],
+            Query::Options => &["options '\\includegraphics'", "options tikzpicture"],
+            Query::Keys => &["keys /tikz", "keys"],
+            Query::Exports => &["exports '\\toprule'", "exports booktabs"],
+            Query::Library => &["library '\\section'", "library --filter 'kind=environment'"],
+            Query::Scope => &["scope --at document", "scope --at 5:3"],
+            Query::Explain => &["explain '\\section'", "explain '\\draw' --at 5:3"],
+            Query::Controls => &["controls", "controls '\\if@twocolumn'"],
+            Query::FeatureModel => &["feature-model geometry", "feature-model geometry --format uvl"],
+            Query::Trace => &["trace --set trace=true"],
+            Query::Expansions => &["expansions", "expansions '\\section'"],
+            Query::Calls => &["calls '\\section'"],
+            Query::Recursion => &["recursion", "recursion --all"],
+            Query::SideEffects => &["side-effects", "side-effects --all '\\section'"],
+            Query::Catcodes => &["catcodes"],
+            Query::Occurrences => &["occurrences"],
+            Query::Produces => &["produces 'Figure 1'"],
+            Query::Tokens => &["tokens"],
+            Query::Files => &["files", "files article.cls"],
+            Query::Dependencies => &["dependencies", "dependencies geometry"],
+            Query::DependencyGraph => &["dependency-graph '\\section'", "dependency-graph --at 5"],
+            Query::Project | Query::Distribution => &["project"],
+            Query::Compat => &["compat --texlive 2019..2026"],
+            Query::Summary => &["summary", "summary --depth 2"],
+            Query::Updates => &["updates"],
+            Query::Clones => &["clones mypackage/ --installed"],
+            Query::Tlver => &["tlver '\\NewDocumentCommand' tikz.sty"],
+            Query::PackageList => &["package-list -f texlive.tlpdb"],
+            Query::Outline => &["outline"],
+            Query::Typeset => &["typeset"],
+            Query::Previews => &["previews"],
+            Query::Tagging => &["tagging"],
+            Query::Diagnostics => &["diagnostics"],
+            Query::Gaps => &["gaps"],
+            Query::Plugins => &["plugins"],
+            Query::TypePlugins => &["type-plugins"],
+        }
+    }
+
     pub fn since(self) -> &'static str {
         self.row().3
     }
@@ -431,6 +474,7 @@ impl Query {
                 "key", "dialect", "kind", "target", "argument", "default", "initial", "choices", "value", "package",
                 "file",
             ],
+            Query::Exports => &["name", "file", "role", "loads"],
             Query::Outline => &["title", "kind", "number", "page", "label", "file"],
             Query::Recursion => &["name", "kind", "cycle", "file"],
             Query::Dependencies => &["name", "kind", "options", "by", "status", "file"],
@@ -2541,11 +2585,12 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
             .unwrap_or_default(),
         Query::Exports => crate::linter::shared::export_names(analysis)
             .into_iter()
-            .map(|(name, file, args, loads, [whole, wider])| {
+            .map(|(name, file, role, args, loads, [whole, wider])| {
                 let args = args.map(|args| ("args".to_string(), json!(args)));
                 let instead = [("whole", whole), ("wider", wider)].into_iter().filter(|(_, p)| !p.is_empty());
                 let args = args.into_iter().chain(instead.map(|(k, p)| (k.to_string(), json!(p))));
-                let row = [("name", json!(name)), ("file", json!(file)), ("loads", json!(loads))];
+                let row =
+                    [("name", json!(name)), ("file", json!(file)), ("role", json!(role)), ("loads", json!(loads))];
                 row.map(|(k, v)| (k.to_string(), v)).into_iter().chain(args).collect()
             })
             .chain(crate::linter::shared::export_loads(analysis).into_iter().map(|(file, loads, always)| {

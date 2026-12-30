@@ -26,9 +26,11 @@ fn what_a_query_cannot_use_is_an_error() {
     }
     let dir = folder("refused", &[("a.tex", DOCUMENT)]);
     for args in [
-        &["query", "side-effects", "\\foo"][..],
-        &["query", "scope", "\\foo"],
+        &["query", "plugins", "nothing-is-called-so", "--filter", "arity>x"][..],
         &["query", "options", "--for", ""],
+        &["query", "options"],
+        &["query", "produces"],
+        &["query", "exprots"],
         &["query", "explain", "--at", "3"],
         &["query", "definitions", "--filter", "arity>x"],
     ] {
@@ -41,6 +43,77 @@ fn what_a_query_cannot_use_is_an_error() {
         let (code, out, err) = satex(&dir, &["query", "scope", "--at", place, "-f", "a.tex", "--filter", "name=\\foo"]);
         assert!(code == 0 && out.contains("foo"), "{place}: {code} {out}{err}");
     }
+}
+
+/// An example of [`Query::examples`] is what a person types first. `trace=true` and the like stand in it too.
+#[test]
+fn every_example_of_a_query_runs() {
+    if !crate::support::installed() {
+        return;
+    }
+    const PICTURE: &str = "\\documentclass{article}\n\\usepackage{geometry,graphicx,tikz}\n\\begin{document}\n\
+        \\begin{tikzpicture}\n  \\draw (0,0) -- (1,1);\n\\end{tikzpicture}\nFigure 1\n\\end{document}\n";
+    let dir = folder("examples", &[("main.tex", PICTURE)]);
+    let queries: Vec<_> = satex::queries::query::Query::listed().collect();
+    let check = |(name, query): (&str, satex::queries::query::Query)| {
+        let (code, help, err) = satex(&dir, &["query", name, "--help"]);
+        assert!(code == 0 && help.lines().count() < 25, "{name}: {err}{help}");
+        for example in query.examples() {
+            assert!(help.contains(&format!("satex query {example}")), "{name}: {help}");
+            let mut words = vec!["query".to_string()];
+            words.extend(example.split('\'').enumerate().flat_map(|(i, part)| match i % 2 {
+                1 => vec![part.to_string()],
+                _ => part.split_whitespace().map(str::to_string).collect(),
+            }));
+            // Their data is another year's or the network's.
+            if ["updates", "tlver", "clones"].contains(&name) {
+                continue;
+            }
+            if query.reads_document() {
+                words.extend(["-f".into(), "main.tex".into()]);
+            }
+            let (code, _, err) = satex(&dir, &words.iter().map(String::as_str).collect::<Vec<_>>());
+            assert_eq!(code, 0, "satex {}: {err}", words.join(" "));
+        }
+    };
+    // The first one fills the caches the others share.
+    let (first, others) = queries.split_at(1);
+    check(first[0]);
+    std::thread::scope(|s| {
+        for part in others.chunks(others.len().div_ceil(4)) {
+            s.spawn(|| part.iter().copied().for_each(&check));
+        }
+    });
+}
+
+#[test]
+fn a_name_after_a_query_keeps_the_rows_about_it() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = folder("rows_about", &[("a.tex", DOCUMENT)]);
+    let ask = |query: &str, name: &str| {
+        let (code, out, err) = satex(&dir, &["query", query, name, "-f", "a.tex", "--format", "json"]);
+        assert_eq!(code, 0, "{query} {name}: {err}");
+        serde_json::from_str::<Vec<serde_json::Value>>(&out).unwrap_or_default()
+    };
+    for name in ["\\toprule", "toprule"] {
+        let rows = ask("exports", name);
+        assert!(rows.iter().any(|r| r["file"] == "booktabs.sty"), "{name}: {rows:?}");
+        assert!(rows.iter().all(|r| r["name"] == "toprule"), "{name}: {rows:?}");
+    }
+    for package in ["booktabs", "booktabs.sty"] {
+        let rows = ask("exports", package);
+        assert!(rows.iter().any(|r| r["name"] == "toprule"), "{package}: {rows:?}");
+        assert!(rows.iter().all(|r| r["file"] == "booktabs.sty"), "{package}: {rows:?}");
+    }
+    let draw = ask("exports", "\\draw");
+    assert!(draw[0]["file"] == "tikz.sty" && draw[0]["role"] == "first", "{draw:?}");
+    let mut files: Vec<_> = draw.iter().map(|r| r["file"].as_str()).collect();
+    files.sort_unstable();
+    files.dedup();
+    assert_eq!(files.len(), draw.len(), "one row a file: {draw:?}");
+    assert!(ask("exports", "nothing-is-called-so").is_empty());
 }
 
 #[test]

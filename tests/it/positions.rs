@@ -183,7 +183,7 @@ fn a_query_s_arguments_are_checked_before_the_document_is_read() {
     let missing = crate::support::tmp_root().join("no-such-document.tex");
     for (args, says) in [
         (&["query", "nosuch"][..], "`satex query --list`"),
-        (&["query", "options"][..], "--for NAME"),
+        (&["query", "options"][..], "`options` needs"),
         (&["query", "files", "--text", "x"][..], "`--text`"),
     ] {
         let out = crate::support::satex().args(args).arg("-f").arg(&missing).output().unwrap();
