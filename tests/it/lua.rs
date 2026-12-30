@@ -1319,6 +1319,9 @@ fn lua_knows_the_mode_and_starts_a_paragraph() {
 #[test]
 fn a_tagged_lualatex_document_is_wholly_analyzed() {
     for first in ["\\DocumentMetadata{}", "\\RequirePackage{pdfmanagement-testphase}\\DocumentMetadata{}"] {
+        if first.contains("testphase") && !crate::support::installed_file_has("pdfmanagement-testphase.sty", "") {
+            continue;
+        }
         let source = format!("{first}\n\\documentclass{{article}}\n\\begin{{document}}\nx\n\\end{{document}}\n");
         let cfg = Config { engine: Some(Engine::LuaHBTeX), ..crate::support::config() };
         let analysis = Machine::analyze(&source, None, &cfg);

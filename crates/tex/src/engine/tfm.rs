@@ -446,7 +446,8 @@ fn family_files(roots: &[PathBuf], name: &str) -> Option<Vec<PathBuf>> {
     if named.names.contains(&wanted) {
         with_installed(|i| {
             let faces = i.iter().filter(|(n, _)| sanitized(n) == wanted).flat_map(|(_, faces)| faces);
-            files.extend(faces.map(|face| face.file.clone()));
+            // The system lists Type 1 fonts too, which luaotfload's names leave out (its `db.formats`: otf, ttf, ttc).
+            files.extend(faces.map(|face| face.file.clone()).filter(|f| !type1(f)));
         });
     }
     files.sort_unstable();
@@ -454,6 +455,10 @@ fn family_files(roots: &[PathBuf], name: &str) -> Option<Vec<PathBuf>> {
     let single =
         |f: &PathBuf| f.extension().is_some_and(|e| e.eq_ignore_ascii_case("otf") || e.eq_ignore_ascii_case("ttf"));
     ((1..=MOST_FACES).contains(&files.len()) && files.iter().all(single)).then_some(files)
+}
+
+fn type1(file: &Path) -> bool {
+    file.extension().is_some_and(|e| ["pfb", "pfa", "afm"].iter().any(|ext| e.eq_ignore_ascii_case(ext)))
 }
 
 fn styled_files(files: Vec<PathBuf>, name: &str, style: &str) -> Vec<PathBuf> {
