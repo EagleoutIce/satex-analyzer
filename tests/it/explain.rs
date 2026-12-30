@@ -637,7 +637,11 @@ fn a_text_up_to_a_group_leaves_the_arguments_after_it() {
     );
     assert_calls(
         &analysis,
-        &[("mine", r"\mine⟨arg1⟩{2}{3}", "lmm"), ("two", r"\two⟨arg1⟩{2}", "lm"), ("cdef", r"\cdef{1}2{3}", "mlm")],
+        &[
+            ("mine", r"\mine⟨arg1⟩{2}{3}", "lmm"),
+            ("two", r"\two⟨arg1⟩{2}", "lm"),
+            ("cdef", r"\cdef{1}⟨arg2⟩{3}", "mlm"),
+        ],
     );
 }
 
