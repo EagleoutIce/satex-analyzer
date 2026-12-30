@@ -114,7 +114,7 @@ join)
   for part in parts/*/part.tar.zst; do
     [ ! -f "$part" ] || tar --zstd -xf "$part" -C out
   done
-  cp news/*.json.gz out/
+  [ ! -d news ] || cp news/*.json.gz out/ # none where this run only packs: the records have the last
   package_lists # every release, whichever jobs ran
   tar --zstd -cf records.tar.zst -C out .
   ;;

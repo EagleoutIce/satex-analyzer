@@ -1,9 +1,11 @@
 """Writes, reads and checks the pack that `doc/site/texdb/README.md` describes."""
 
 import collections
+import dataclasses
 import hashlib
 import json
 import lzma
+import os
 import re
 import sys
 from pathlib import Path
@@ -384,16 +386,85 @@ def progress(got):
         yield f"Not done yet, the next run goes on with: {', '.join(waiting)}"
 
 
+@dataclasses.dataclass(frozen=True)
+class Fault:
+    package: str
+    releases: str
+    reason: str
+    todo: str
+    broken: bool = False  # the pack is not to be published
+
+
+KEPT = 0.95  # of the pages of the last pack: with fewer the new one is broken
+
+
+def shrunk(got, old):
+    for kind, what in (("pages", "TeX Live"), ("ctan", "CTAN")):
+        if len(got[kind]) < KEPT * len(old[kind]):
+            reason = f"{len(got[kind])} pages of {what}, the last pack has {len(old[kind])}"
+            yield Fault("-", "all", reason, "see which jobs or lists failed, the last pack stays online", True)
+
+
+def lost_releases(got, name, now, years):
+    """`(faults, notes)` of a package that had results of `years` which its page `now` has not. A release in which it
+    has no file that a run begins with is no loss."""
+    there = now.get("revs", dict.fromkeys(years))  # only TeX Live's pages say in which releases they have a file
+    none = [y for y in years if y not in there]
+    notes = [f"{name}: nothing to run in {', '.join(none)}, no file of it there"] if none else []
+    by_reason = collections.defaultdict(list)
+    for y in years:
+        if y in there:
+            if int(y) in now.get("ran", ()):
+                said = now.get("why", {}).get(y, [""])[0]
+                by_reason[f"its error is not settled: {said}" if said else "its error is not settled"].append(y)
+            else:
+                run = got["open"].get(y, {}).get(name, {}).get("load", "no run of it was kept")
+                by_reason[f"no finished run: {run}"].append(y)
+    todo = f"load {name} of that release with satex and fix what stops it"
+    return [Fault(name, ", ".join(of), why, todo) for why, of in by_reason.items()], notes
+
+
+def one_line(text):
+    """For a workflow command and a cell of a table."""
+    return re.sub(r"\s+", " ", text).replace("%", "%25")
+
+
+def report(faults, notes, lines):
+    """Prints how far the collection is, the notes and each fault as an annotation of GitHub, and writes all of it as
+    the step's summary. GitHub shows few annotations of a step, the table has all."""
+    print(*lines, sep="\n")
+    for note in notes:
+        print(f"::notice::{one_line(note)}")
+    for f in faults:
+        print(f"::error::{one_line(f'{f.package}, release {f.releases}: {f.reason}. To do: {f.todo}')}")
+    if at := os.environ.get("GITHUB_STEP_SUMMARY"):
+        cell = lambda text: re.sub(r"\s+", " ", text).replace("|", "\\|")
+        text = ["## Package database", "", *(f"- {line}" for line in lines), ""]
+        if faults:
+            text += [f"### {len(faults)} faults", "", "| package | release | reason | to do |", "|---|---|---|---|"]
+            text += [f"| {' | '.join(map(cell, (f.package, f.releases, f.reason, f.todo)))} |" for f in faults]
+        if notes:
+            text += ["", "### No faults", "", *(f"- {cell(note)}" for note in notes)]
+        with open(at, "a", encoding="utf-8") as out:
+            print(*text, sep="\n", file=out)
+
+
 def check(args):
     """Ends with an error where a pack is not whole: a place on the machine that made it, what is [`lacking`], or a
-    package of the pack `--was` that has less than it had there and is not named as open with the reason."""
+    package of the pack `--was` that has less than it had there and is not named as open with the reason. Where the pack
+    may be published all the same, the step's output `whole` says so."""
     got = unpack(args.folder)
-    wrong = [*lacking(got)]
+    faults = [
+        Fault("-", part.split(":")[0], part.split(": ", 1)[1], "see the logs of that release's jobs")
+        for part in lacking(got)
+    ]
+    notes = []
 
     def walk(value, at):
         if isinstance(value, str):
             if m := PLACE.search(value):
-                wrong.append(f"{at}: the path {(m[1] or m[0])[:80]}")
+                reason = f"the path {(m[1] or m[0])[:80]}"
+                faults.append(Fault(at, "-", reason, "`finished` in records.py must take it out", True))
         elif isinstance(value, dict):
             for k, v in value.items():
                 walk(k, at), walk(v, f"{at}/{k}")
@@ -415,17 +486,24 @@ def check(args):
     waits |= {e["before"] or e["name"] for e in (got["news"] or {}).get("events", ()) if e["what"] in LEFT}
     if args.was and (args.was / "rest.json.xz").exists():
         old = unpack(args.was)
+        faults += shrunk(got, old)
         for kind in ("pages", "ctan"):
             for name, page in old[kind].items():
                 now, years = got[kind].get(name), set(page.get("works", ()))
                 if not now:
-                    name in waits or wrong.append(f"{name}: had a page")
+                    todo = "see why no run of it loads in the newest release"
+                    name in waits or faults.append(Fault(name, ", ".join(sorted(years)), "had a page, has none", todo))
                 elif name not in waits:
                     if gone := sorted(years - set(now.get("works", ()))):
-                        wrong.append(f"{name}: nothing of {', '.join(gone)}")
-    print(*progress(got), sep="\n")
-    if wrong:
-        sys.exit("\n".join([*wrong[:40], f"{len(wrong)} faults"]))
+                        lost_, said = lost_releases(got, name, now, gone)
+                        faults += lost_
+                        notes += said
+    report(faults, notes, list(progress(got)))
+    if not any(f.broken for f in faults) and (at := os.environ.get("GITHUB_OUTPUT")):
+        with open(at, "a", encoding="utf-8") as out:
+            print("whole=true", file=out)
+    if faults:
+        sys.exit(f"{len(faults)} faults")
 
 
 def first_with_results(*folders):

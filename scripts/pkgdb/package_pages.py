@@ -93,6 +93,7 @@ class PackageRuns:
             if more := runs.get((f, self.newest, "engines"), {}).get("said"):
                 found[f] = r | {"said": more | r["said"]}
         users = collections.Counter(f for g, r in found.items() for f in set(r["files"]) & found.keys() - {g})
+        self.users = users
         self.main = main_file(package, sorted(found), users)
         # the main file comes first: what two files say of one name is taken from it
         self.loaded = {f: found[f] for f in sorted(found, key=lambda f: (f != self.main, f))}
@@ -321,6 +322,27 @@ def users_of(pages, packages):
     return dict(users)
 
 
+def history_of(runs):
+    """[`releases_of`] a package: in each release its main file. Where that one has no run there, as a release from
+    before it or one not yet reached, the file that would be the main one of those that have."""
+    ran = collections.defaultdict(list)
+    for f, y, stage in sorted(runs.runs):
+        if stage == "load" and "failed" not in runs.runs[f, y, stage]:
+            ran[y].append(f)
+    mains = {
+        y: runs.main if runs.main in ran[y] else main_file(runs.package, ran[y], runs.users)
+        for y in runs.years
+        if ran[y]
+    }
+    said = {f: releases_of(runs, f) for f in {runs.main, *mains.values()}}
+    out = {k: {} for k in said[runs.main] if k != "ran"}
+    for y, f in mains.items():
+        for k, of in out.items():
+            if str(y) in said[f][k]:
+                of[str(y)] = said[f][k][str(y)]
+    return out | {"ran": list(mains)}
+
+
 def analysis_of(runs):
     """Of what the facts are: `by` the program, `version` and `rev` of the package. `day`, that of the main
     file's load, and `took`, the seconds of all runs, tell of the collection: a pack keeps them apart. An old run
@@ -446,7 +468,7 @@ def package_page(package, records, years, kernels, revisions={}):
         "unsure": package != KERNEL
         and any(r.get("checked") != CHECKED and any(map(public, r["redefines"])) for r in loaded),
     }
-    page |= releases_of(runs, runs.main) | {
+    page |= history_of(runs) | {
         "keys": keys_of(runs),
         "analyzed": analysis_of(runs),
         "models": history(records, revisions),

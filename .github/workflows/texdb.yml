@@ -12,6 +12,10 @@ on:
         description: "Every part, also those with nothing new, with more jobs at once"
         type: boolean
         default: false
+      pack_only:
+        description: "Run nothing: only pack and check the records that the last run kept"
+        type: boolean
+        default: false
       again:
         description: "With it, run every package again, whatever the last run found"
         type: boolean
@@ -69,6 +73,7 @@ jobs:
 
   news:
     name: What is new
+    if: ${{ !inputs.pack_only }}
     needs: binary
     runs-on: ubuntu-latest
     timeout-minutes: 240 # a minute, but the first one asks for the record of every package: texdb-ci.sh stops it
@@ -230,7 +235,7 @@ jobs:
     name: Pack and check
     needs: [news, binary, collect]
     # a job that failed leaves its packages with their last good record, the others count
-    if: ${{ !cancelled() && needs.news.outputs.changed == 'true' }}
+    if: ${{ !cancelled() && (needs.news.outputs.changed == 'true' || inputs.pack_only) }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
@@ -244,7 +249,9 @@ jobs:
         with:
           name: texdb-satex
           path: target/release
+      # with `pack_only` the records have the last check of CTAN and TeX Live
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        if: ${{ !inputs.pack_only }}
         with:
           name: texdb-news
           path: news
@@ -268,7 +275,8 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/texdb-ci.sh pack
       - name: Check
-        run: scripts/texdb-ci.sh check | tee -a "$GITHUB_STEP_SUMMARY"
+        id: check
+        run: scripts/texdb-ci.sh check
       # the newest release with its engines, where this run made it
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -278,7 +286,9 @@ jobs:
         timeout-minutes: 3
         continue-on-error: true
         run: scripts/texdb-ci.sh verdicts | tee -a "$GITHUB_STEP_SUMMARY"
+      # also where packages are missing and the job so is red: only a broken pack stays offline
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() && steps.check.outputs.whole == 'true' }}
         with:
           name: texdb-pack
           path: pack

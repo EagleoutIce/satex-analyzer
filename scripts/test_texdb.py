@@ -2265,5 +2265,63 @@ class Verdicts(unittest.TestCase):
         self.assertIn("::warning::only 50%", err.getvalue())
 
 
+class CheckPack(unittest.TestCase):
+    def test_a_release_the_main_file_has_no_run_in_keeps_the_one_that_ran(self):
+        """The newest release has a main file, `a.sty`, that 2019 does not have: 2019 keeps what `old.sty` says."""
+        runs = {
+            ("tex/latex/a/a.sty", 2020, "load"): load({}),
+            ("tex/latex/a/old.sty", 2019, "load"): load({}),
+            ("tex/latex/a/old.sty", 2020, "load"): load({}),
+        }
+        page = package_pages.package_page("a", runs, [2019, 2020], {})
+        self.assertEqual((page["main"], page["works"], page["ran"]), ("a.sty", {"2019": "ok", "2020": "ok"}, [2019, 2020]))
+
+    def checked(self, pages, was):
+        """`(exit message, printed, step summary, step outputs)` of the check of `pages` after a pack with `was`."""
+        page = lambda works, revs: {"works": dict.fromkeys(works, "ok"), "revs": dict.fromkeys(revs, 1), "ran": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            for folder, of in (("now", pages), ("was", was)):
+                got = {
+                    "pages": {name: page(*years) for name, years in of.items()},
+                    "meta": {"schema": schema.SCHEMA, "releases": {"2019": {}, "2020": {}}},
+                    "catalogue": pack.NO_CATALOGUE,
+                    "timing": {"costs": {}},
+                    "git": [],
+                    "news": None,
+                }
+                got |= {k: {} for k in ("ctan", "open", "dates", "manuals", "containers")} | {"kernel": []}
+                pack.pack(got, Path(tmp, folder))
+            env = {"GITHUB_STEP_SUMMARY": f"{tmp}/summary", "GITHUB_OUTPUT": f"{tmp}/output"}
+            said, failed = io.StringIO(), ""
+            with mock.patch.dict(os.environ, env), contextlib.redirect_stdout(said):
+                try:
+                    pack.check(argparse.Namespace(folder=Path(tmp, "now"), was=Path(tmp, "was")))
+                except SystemExit as why:
+                    failed = str(why)
+            read = lambda name: Path(tmp, name).read_text() if Path(tmp, name).exists() else ""
+            return failed, said.getvalue(), read("summary"), read("output")
+
+    def test_a_release_with_no_file_to_run_is_no_fault_and_says_so(self):
+        both, one = ("2019", "2020"), ("2020",)
+        failed, said, summary, output = self.checked({"a": (one, one)}, {"a": (both, both)})
+        self.assertEqual((failed, output), ("", "whole=true\n"))
+        self.assertIn("::notice::a: nothing to run in 2019", said)
+        self.assertIn("nothing to run in 2019", summary)
+
+    def test_a_lost_release_is_a_fault_and_the_pack_is_still_published(self):
+        both, one = ("2019", "2020"), ("2020",)
+        now = {"a": (one, both), "b": (one, both)}
+        failed, said, summary, output = self.checked(now, {n: (both, both) for n in now})
+        self.assertEqual((failed, output), ("2 faults", "whole=true\n"))
+        self.assertIn("::error::b, release 2019: no finished run", said)
+        self.assertIn("| a | 2019 | no finished run", summary)
+
+    def test_a_pack_with_far_fewer_pages_is_not_published(self):
+        of = (("2020",), ("2020",))
+        failed, said, _, output = self.checked({"a": of}, {"a": of, "b": of})
+        self.assertEqual((failed, output), ("2 faults", ""))
+        self.assertIn("1 pages of TeX Live, the last pack has 2", said)
+
+
 if __name__ == "__main__":
     unittest.main()

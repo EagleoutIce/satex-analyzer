@@ -75,7 +75,8 @@ there is none. A run that a limit of time ended is never a fact, its package is 
 - `engines` (`{program: state}`): What satex says of its main file under each program it was loaded in, see below
 - `analyzed` (map): What the facts come from: `by` the SaTeX, `version` and `rev` of the package, `of` the release,
   CTAN's date or the tag, `now` the newer revision that `of` ships, `why` a run is missing
-- `works` (`{year: ok or MESSAGE}`): Whether it loads, in pdfLaTeX or in the first of `runsin`
+- `works` (`{year: ok or MESSAGE}`): Whether it loads, in pdfLaTeX or in the first of `runsin`: its main file, in a
+  release where that one was not run the main one of those that were
 - `runsin`, `shell` (list, true): The programs it loads in where pdfLaTeX is none, and that it needs `-shell-escape`
 - `tls` (`{year: {to, gone, sig, new}}`): What changed up to the release `to`
 - `ran` (list): The releases it was run in
