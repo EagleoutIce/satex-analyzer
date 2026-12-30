@@ -2,6 +2,8 @@ import { sleep } from '../lib.mjs';
 import { ctx } from '../engine.mjs';
 
 const OUT = `(() => {
+  // a closed fold has no layout of its own
+  for (const fold of document.querySelectorAll('details')) fold.open = true;
   const seen = new Map();
   const box = (el) => {
     for (let e = el; e && e !== document.body; e = e.parentElement) {
