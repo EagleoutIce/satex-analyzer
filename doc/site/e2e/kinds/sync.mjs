@@ -35,7 +35,7 @@ async function converged(p, sc, res) {
   res.info.findings = st.findings.slice(0, 300);
   if (!st.synced) res.fails.push('the server was last sent another text than the editor shows');
   if (st.sentV !== st.shownV) res.fails.push(`findings of version ${st.shownV} shown, the editor is at ${st.sentV}`);
-  if (/\\documentclass\S* is never defined/.test(st.findings)) res.fails.push(`a run without its kernel was shown: ${J(st.findings.slice(0, 200))}`);
+  if (/\\documentclass\S* is undefined/.test(st.findings)) res.fails.push(`a run without its kernel was shown: ${J(st.findings.slice(0, 200))}`);
   for (const re of sc.never ?? []) if (re.test(st.findings) || re.test(st.rows)) res.fails.push(`shown after quiet, from a run of a half-typed text: ${re} (findings: ${J(st.findings.slice(0, 200))}, rows: ${J(st.rows.slice(0, 200))})`);
   for (const re of sc.want ?? []) if (!re.test(st.findings)) res.fails.push(`not in the findings after quiet: ${re} (findings: ${J(st.findings.slice(0, 200))})`);
   if (res.fails.length) res.shot = await p.shot(`${sc.name}.png`);

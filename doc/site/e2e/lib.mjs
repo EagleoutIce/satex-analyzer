@@ -18,6 +18,26 @@ export const HOLD_BUILDS = `(() => {
     return held.length;
   };
 })()`;
+// Keeps the run's answer from the page until `__releaseRun()`: a run goes on however fast the machine is, and the worker
+// still answers the questions mailed during it. Installed before the edit that starts the run.
+export const HOLD_RUN = `(() => {
+  const post = Worker.prototype.postMessage, held = [], runs = new Set();
+  Worker.prototype.postMessage = function (message, ...rest) {
+    if (message?.message?.method === 'satex/analyze') {
+      runs.add(message.req);
+      if (!this.__e2eHeard) {
+        const heard = this.__e2eHeard = this.onmessage;
+        this.onmessage = (e) => { if (e.data.type === 'lsp' && runs.delete(e.data.req)) held.push(() => heard.call(this, e)); else heard.call(this, e); };
+      }
+    }
+    post.call(this, message, ...rest);
+  };
+  self.__releaseRun = () => {
+    Worker.prototype.postMessage = post;
+    runs.clear();
+    for (const send of held.splice(0)) send();
+  };
+})()`;
 export const HOLD_ANALYZER = `(() => {
   const post = Worker.prototype.postMessage, held = [];
   Worker.prototype.postMessage = function (message, ...rest) {

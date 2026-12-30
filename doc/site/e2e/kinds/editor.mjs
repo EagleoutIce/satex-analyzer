@@ -41,6 +41,8 @@ export async function close(p, sc) {
   if (!await started(p) || !await example(p, sc.example)) { fail('the playground did not start'); return res; }
   if (sc.text) await (await import('../engine.mjs')).setText(p, sc.text);
   if (sc.file) await (await import('./tikz.mjs')).file(p, sc.file);
+  // a widget asked before the text's first run is in stops that run for its answer: asked every 30 ms, it never ends
+  if (!await p.drv.until('quiet', 240000, 1500)) { fail('the first run never ended'); return res; }
   const open = `self.satexOpen(${J({ widget: sc.widget, at: sc.at, k: sc.k ?? 0 })})`;
   if (!await p.until(`(self.__e2eOpen ??= ${open}.then((v) => (self.__e2eOpen = null, v))) && document.querySelector('#play-view[open], dialog.sd-dialog[open]')`, 120000)) { fail('the widget did not open'); return res; }
   await sleep(1500);
