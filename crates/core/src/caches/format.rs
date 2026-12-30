@@ -1019,6 +1019,9 @@ mod tests {
     use crate::engine::tex::{Catcode, Tok, Token};
     use crate::engine::value::Value;
 
+    /// A file that stays: the running test binary goes when another build replaces it.
+    const FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+
     fn default_versions() -> usize {
         crate::project::config::Cache::default().keep_versions
     }
@@ -1210,7 +1213,7 @@ mod tests {
             let sym = interner.intern(&format!("run{i}"));
             env.set(sym, Binding { value: Value::Dimen(i * i - 9), ..Binding::builtin(Meaning::Unknown) }, true);
         }
-        let source = std::env::current_exe().expect("a file");
+        let source = PathBuf::from(FILE);
         let roots = Roots::new(&[], None, None);
         let format = Format::capture(&source, &interner, &env, Vec::new(), Vec::new(), &Default::default(), &roots);
         let format = format.expect("captured").compacted(0).expect("renumbered");
@@ -1248,7 +1251,7 @@ mod tests {
             env.set(name, Binding::builtin(Meaning::Macro(Rc::new(mac))), true);
             wrote.push((name, i));
         }
-        let source = std::env::current_exe().expect("a file");
+        let source = PathBuf::from(FILE);
         let roots = Roots::new(&[], None, None);
         let format = Format::capture(&source, &interner, &env, Vec::new(), Vec::new(), &Default::default(), &roots);
         let files: [Rc<str>; 2] = ["the document".into(), "the kernel".into()];
@@ -1299,7 +1302,7 @@ mod tests {
         interner.intern("only looked up");
         let name = interner.intern("patterns");
         env.set(name, Binding { value: Value::Chars(text.clone()), ..Binding::builtin(Meaning::Unknown) }, true);
-        let source = std::env::current_exe().expect("a file");
+        let source = PathBuf::from(FILE);
         let roots = Roots::new(&[], None, None);
         let format = Format::capture(&source, &interner, &env, Vec::new(), Vec::new(), &Default::default(), &roots);
         let format = format.expect("captured").compacted(0).expect("renumbered");
@@ -1347,7 +1350,7 @@ mod tests {
             let binding = Binding { value, certain: false, ..Binding::builtin(meaning) };
             env.set(interner.intern(name), binding, true);
         }
-        let source = std::env::current_exe().expect("a file");
+        let source = PathBuf::from(FILE);
         let roots = Roots::new(&[], None, None);
         let format = Format::capture(&source, &interner, &env, Vec::new(), Vec::new(), &Default::default(), &roots);
         let format = format.expect("captured").compacted(0).expect("renumbered");
