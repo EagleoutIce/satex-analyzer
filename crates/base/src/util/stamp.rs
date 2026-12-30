@@ -39,9 +39,15 @@ fn changed(meta: &std::fs::Metadata) -> Option<SystemTime> {
 }
 
 pub fn changed_since(path: &Path, start: std::time::Instant) -> bool {
-    let now = SystemTime::now();
     let changed = std::fs::metadata(path).ok().and_then(|meta| changed(&meta));
-    changed.and_then(|at| now.duration_since(at).ok()).is_some_and(|age| age <= start.elapsed())
+    // Both clocks are read at one moment: a pause between them makes a file written before the start look newer.
+    let read = || {
+        let (before, now) = (std::time::Instant::now(), SystemTime::now());
+        let after = std::time::Instant::now();
+        (after - before, now, after)
+    };
+    let Some((_, now, at)) = (0..8).map(|_| read()).min_by_key(|r| r.0) else { return true };
+    changed.and_then(|c| now.duration_since(c).ok()).is_some_and(|age| age <= at.saturating_duration_since(start))
 }
 
 #[cfg(test)]
