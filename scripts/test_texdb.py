@@ -1152,7 +1152,7 @@ class Jobs(unittest.TestCase):
         for job in found:
             if jobs.part_of(job) not in jobs.ELSEWHERE:
                 of[job.year].append(job.shard)
-        self.assertEqual((of[2025], of[2026]), (["a-z"], ["a-a", "b-b", "c-c", "d-d", "e-x", "y-y", "z-z"]))
+        self.assertEqual((of[2025], of[2026]), (["a-z"], ["a-a", "b-b", "c-c", "d-d", "e-e", "f-x", "y-y", "z-z"]))
 
     def test_what_only_ctan_has_is_dealt_by_letters_too(self):
         packages, state = {"a1": {}, "b": {}, "m": {}, "x": {}, "t": {}}, {"parts": {}, "texlive": {"t": 1}}
