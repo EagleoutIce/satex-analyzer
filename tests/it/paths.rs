@@ -411,6 +411,16 @@ fn a_file_a_program_of_the_run_wrote_is_no_document_code() {
     assert_eq!(found, want);
 }
 
+/// pdfTeX 1.40.29 types `A:0:B:` for it, and nothing for the folder `/dev`.
+#[test]
+#[cfg(not(windows))]
+fn the_null_device_is_there_and_empty() {
+    let text = "\\edef\\null{\\pdffilesize{/dev/null}}\\edef\\folder{\\pdffilesize{/dev}}\n";
+    let analysis = crate::support::analyze_plain(text);
+    assert_eq!(crate::support::body(&analysis, "folder"), "", "a folder has no size");
+    assert_eq!(crate::support::body(&analysis, "null"), "0");
+}
+
 #[cfg(unix)]
 #[test]
 fn a_file_that_cannot_be_read_is_not_an_absent_one() {

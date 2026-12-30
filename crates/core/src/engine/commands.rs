@@ -3745,6 +3745,10 @@ impl Machine<'_> {
                 // run before the file valid. One unknown per file, since l3file compares the sizes of `name` and
                 // `name.tex`.
                 let own = name.as_deref().filter(|_| matches!(convert, C::FileSize)).and_then(|n| self.own_size(n));
+                // It is there and empty, though no file: the kernel looks for it as its null device.
+                if matches!(convert, C::FileSize) && cfg!(not(windows)) && name.as_deref() == Some("/dev/null") {
+                    return self.text_tokens("0", span);
+                }
                 if let Some((class, path)) = own {
                     let (max, digits) = (crate::engine::value::MAX_INT, class as u32 - 1);
                     let known = self.assumes("file_size_digits", |a| a.file_size_digits)
