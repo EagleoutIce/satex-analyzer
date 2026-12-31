@@ -238,13 +238,26 @@ jobs:
           retention-days: 1
           overwrite: true
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.shard != 'compliance' && !cancelled()
+        with:
+          name: ran-quick-${{ strategy.job-index }}
+          path: |
+            target/wanted.txt
+            target/ci-test-shard-*.log
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
       - name: Every feature has a test in the gate
         if: matrix.shard == 'compliance'
         run: python3 scripts/feature-coverage.py target/ci/satex
 
       - name: The list of a run's faults
         if: ${{ !cancelled() && matrix.shard == 'compliance' }}
-        run: python3 scripts/test_ci_findings.py
+        run: |
+          python3 -m unittest discover -s scripts -p 'test_ci_*.py'
+          cd scripts && python3 -m unittest test_bench test_texmap
 
       # Each check runs whatever the one before it said: a run names all that is wrong.
       # The wiki, README and schema are generated from doc/src and the code:
@@ -272,6 +285,22 @@ jobs:
         run: |
           ! grep -E 'has overflowed its stack|\(signal: (4|6|7|8|11),|memory allocation of [0-9]+ bytes failed' "${CI_LOG_DIR:-target}/ci-test-reds.log"
 
+  # Every test of the binary ran in a shard, by name: the deal, the matrix and the filters leave none out.
+  ran:
+    name: Every test ran
+    needs: quick-linux
+    if: ${{ !cancelled() && needs.quick-linux.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: ran-quick-*
+          path: ran
+          merge-multiple: true
+      - run: python3 scripts/ci-ran.py ran/wanted.txt ran/*.log
+
   unit:
     name: Unit tests
     needs: changes
@@ -293,6 +322,7 @@ jobs:
           shared-key: unit-linux
           cache-on-failure: true
       - run: bash scripts/ci-test.sh lib
+
 
   # Where TeX Live is the release the answers in tests/compliance were stored for: elsewhere there is nothing to
   # compare them with. A new TeX Live is a new image here and `SATEX_COMPLIANCE=record`.
@@ -388,15 +418,14 @@ jobs:
       - name: Compare
         run: python3 scripts/bench.py --ab "$RUNNER_TEMP/satex-bin/satex" target/release/satex --max-ratio 1.15 --pairs 3 --on-load warn
 
-  # The newest TeX Live, reported but not blocking: the main jobs pin
-  # TL2025-historic, and this shows how far satex is from the current kernel. Nightly: it ends after the gate would.
+  # The newest TeX Live: the main jobs pin TL2025-historic, and this shows how far satex is from the current kernel.
+  # Nightly, so no push waits for it; red, it turns the night red and scripts/release-tag.sh releases nothing.
   newest-texlive:
-    name: Test newest TeX Live (non-blocking)
+    name: Test newest TeX Live
     needs: [changes, build-linux]
     if: github.event_name == 'schedule' && needs.changes.outputs.rust == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 90
-    continue-on-error: true
     container: texlive/texlive:latest
     steps:
       - name: Install poppler
@@ -413,18 +442,11 @@ jobs:
           key: ${{ needs.build-linux.outputs.binaries }}
           fail-on-cache-miss: true
       - run: mkdir -p target/ci/tmp
-      # A failure here is drift in upstream packages, not a broken PR: it
-      # shows as a warning, never as a red check.
       - name: Test
-        id: test
-        continue-on-error: true
         env:
           SATEX_REQUIRE_TEX: '1'
           IT_BIN: ${{ github.workspace }}/target/ci/it-bin
         run: "bash scripts/ci-test.sh quick latex:: documents:: termination::"
-      - name: Report drift
-        if: steps.test.outcome == 'failure'
-        run: echo "::warning title=Newest TeX Live::tests fail on texlive/texlive:latest, see the Test step's log"
 
   # The package database, with the satex that `build-linux` built.
   packages:
@@ -467,7 +489,13 @@ jobs:
           npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12
           echo "ESBUILD=$RUNNER_TEMP/esbuild/node_modules/.bin/esbuild" >> "$GITHUB_ENV"
       - if: matrix.part == 'scripts'
-        run: cd scripts && python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texlive_docs test_texwords
+        # a skipped test did not run: red (the image's TeX Live is the tree `TEXDB_TREE` asks for)
+        shell: bash
+        run: |
+          root=$(kpsewhich -var-value SELFAUTOPARENT)
+          cd scripts
+          TEXDB_TREE="${root##*/}=$root" python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texlive_docs test_texwords test_site_build test_site_names test_likely test_same_times 2>&1 | tee ../python.log
+          ! grep -q 'skipped=' ../python.log
       - if: ${{ !cancelled() && matrix.part == 'scripts' }}
         run: node doc/site/views.test.mjs texlive
       - if: matrix.part != 'scripts'
@@ -546,7 +574,7 @@ jobs:
         shell: bash
         env:
           SATEX_REQUIRE_TEX: '1'
-        run: cargo test --locked --profile ci --no-fail-fast --workspace --lib --bins --test library --test apart
+        run: bash scripts/ci-test.sh lib
 
       - name: Test
         if: matrix.part == 'suite'
@@ -571,26 +599,25 @@ jobs:
             trace_range::
 
       # What the typesetting sets depends on the package versions, and these runners install the latest
-      # ones: reported here, blocking on Linux, whose image pins TL2025-historic.
-      - name: Typesetting on the latest packages (non-blocking)
+      # ones: nightly only, so no push waits for it; red, it turns the night red.
+      - name: Typesetting on the latest packages
         if: matrix.part == 'suite' && github.event_name != 'push' && github.event_name != 'pull_request'
         shell: bash
-        continue-on-error: true
         env:
           SATEX_REQUIRE_TEX: '1'
         run: "bash scripts/ci-test.sh quick differential::"
 
       - name: The engines' stored answers
-        if: matrix.part == 'suite' && github.event_name != 'push' && github.event_name != 'pull_request'
+        if: ${{ !cancelled() && matrix.part == 'suite' && github.event_name != 'push' && github.event_name != 'pull_request' }}
         shell: bash
-        run: cargo test --locked --workspace --profile ci --no-fail-fast --test it -- 'compliance_matrix::satex_answers'
+        run: bash scripts/ci-test.sh quick compliance_matrix::satex_answers
 
   passed:
     name: Mark the tree as passed
-    needs: [changes, quick-linux, unit, answers, packages, other, lint]
+    needs: [changes, quick-linux, ran, unit, answers, packages, other, lint]
     if: >-
       always() && needs.changes.outputs.rust == 'true' &&
-      needs.quick-linux.result == 'success' && needs.unit.result == 'success' &&
+      needs.quick-linux.result == 'success' && needs.ran.result == 'success' && needs.unit.result == 'success' &&
       (needs.answers.result == 'success' || needs.answers.result == 'skipped') &&
       (needs.packages.result == 'success' || needs.packages.result == 'skipped') &&
       needs.other.result == 'success' && needs.lint.result == 'success'
@@ -663,14 +690,41 @@ jobs:
           SATEX_REQUIRE_TEX: '1'
         run: bash scripts/ci-test.sh lib
 
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.shard != 'compliance' && !cancelled()
+        with:
+          name: ran-${{ matrix.tl }}-${{ strategy.job-index }}
+          path: |
+            target/wanted.txt
+            target/ci-test-shard-*.log
+          if-no-files-found: error
+
       # Each version's own engines answer every case. Where the version is not the stored answers', satex is held
       # to what these engines say.
-      - name: The engines answer the compliance cases (non-blocking)
-        if: matrix.shard == 'compliance'
-        continue-on-error: true
+      - name: The engines answer the compliance cases
+        if: ${{ !cancelled() && matrix.shard == 'compliance' }}
         env:
           SATEX_REQUIRE_TEX: '1'
         run: bash scripts/ci-test.sh compliance
+
+  ran-full:
+    name: Every test ran (${{ matrix.tl }})
+    needs: full-linux
+    if: ${{ !cancelled() && needs.full-linux.result != 'skipped' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        tl: [current, TL2022, TL2019]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: ran-${{ matrix.tl }}-*
+          path: ran
+          merge-multiple: true
+      - run: python3 scripts/ci-ran.py ran/wanted.txt ran/*.log
 
   lint:
     name: Lint ${{ matrix.os }}
@@ -779,7 +833,7 @@ jobs:
 
       # Web links: a pull request checks the pages it changes, main and a manual run every page.
       # Ten minutes at most: a host that throttles the runner says nothing about the link, so
-      # running out of time warns and never fails.
+      # running out of time never fails: each link not checked is named.
       - name: Web links
         env:
           # Raises GitHub's anonymous rate limit for the many github.com citations.
@@ -794,10 +848,17 @@ jobs:
           fi
           if (( ${#pages[@]} == 0 )); then echo "no page changed"; exit 0; fi
           echo "checking ${#pages[@]} pages"
-          status=0
-          timeout -s INT 600 scripts/links.sh web "${pages[@]}" || status=$?
-          if (( status == 124 )); then echo "::warning::the web link check ran out of its ten minutes: the rest is checked next run"; exit 0; fi
-          exit $status
+          # a page at a time, so that what the ten minutes do not reach is named, link by link
+          status=0 left=() end=$((SECONDS + 600))
+          for page in "${pages[@]}"; do
+            got=124
+            if (( SECONDS < end )); then got=0; timeout -s INT $((end - SECONDS)) scripts/links.sh web "$page" || got=$?; fi
+            if (( got == 124 )); then left+=("$page"); elif (( got )); then status=$got; fi
+          done
+          if (( ${#left[@]} )); then
+            lychee --config lychee.toml --dump "${left[@]}" | sort -u | while read -r link; do echo "::warning title=link not checked::$link"; done
+          fi
+          exit "$status"
 
       - name: Save the link cache
         if: always()
@@ -837,7 +898,7 @@ jobs:
   # Every fault of the run in one list, on its summary page: also of the jobs that report without blocking.
   findings:
     name: What failed, in one list
-    needs: [changes, build-linux, quick-linux, unit, answers, times, speed, newest-texlive, packages, other, passed, full-linux, lint, audit, site-check, link-check, citation-drift]
+    needs: [changes, build-linux, quick-linux, ran, unit, answers, times, speed, newest-texlive, packages, other, passed, full-linux, ran-full, lint, audit, site-check, link-check, citation-drift]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

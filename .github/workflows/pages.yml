@@ -21,6 +21,9 @@ on:
     types: [completed]
     branches: [main]
   workflow_dispatch:
+    inputs:
+      removed:
+        description: Names taken off the site on purpose, separated by commas
 
 permissions:
   contents: read
@@ -231,6 +234,9 @@ jobs:
           retention-days: 1
           overwrite: true
 
+      # a link into the site that leads nowhere is never deployed
+      - run: python3 scripts/ci-live.py links site
+
       - name: Pack the pages of satex gui
         run: python3 scripts/pack-gui.py site
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -382,7 +388,8 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # The quick browser scenarios (doc/site/e2e) on the very site that deploys next. Nothing deploys while one is red.
+  # Every browser scenario (doc/site/e2e) that shows a feature working, on the very site that deploys next (`publish`
+  # judges the results). Only the measures of speed are left to `e2e-all`.
   e2e:
     name: Browser scenarios (${{ matrix.shard }})
     needs: generate
@@ -395,7 +402,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: ['1/4', '2/4', '3/4', '4/4']
+        shard: ['1/20', '2/20', '3/20', '4/20', '5/20', '6/20', '7/20', '8/20', '9/20', '10/20', '11/20', '12/20', '13/20', '14/20', '15/20', '16/20', '17/20', '18/20', '19/20', '20/20']
     env:
       # one page takes 3 to 4 GB beside TeX and the server, on 16 GB and 4 cores
       E2E_JOBS: '1'
@@ -410,7 +417,15 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/built-site
       - name: Run the scenarios
-        run: scripts/e2e.sh quick --shard ${{ matrix.shard }} --again --out target/e2e/ci
+        run: scripts/e2e.sh gate --shard ${{ matrix.shard }} --again --out target/e2e/ci
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: ${{ !cancelled() }}
+        with:
+          name: e2e-ran-${{ strategy.job-index }}
+          path: target/e2e/ci/results.json
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
@@ -419,26 +434,21 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  # Every scenario once a day, with the run the package database starts: `e2e` has only the quick ones, and what never runs
-  # goes stale unseen. Red here stops no deployment.
+  # The measures of speed, once a day with the run the package database starts. Red here stops no deployment: it turns
+  # the run red, and scripts/release-tag.sh tags nothing while the last run of main is.
   e2e-all:
-    name: All browser scenarios (${{ matrix.shard }})
+    name: Speed scenarios
     needs: generate
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 45
     # Chromium keeps a page's images in /dev/shm, 64 MB in a container by default: the tab dies on the thesis.
     container:
       image: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
       options: --shm-size=2g
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: ['1/10', '2/10', '3/10', '4/10', '5/10', '6/10', '7/10', '8/10', '9/10', '10/10']
     env:
       # one page takes 3 to 4 GB beside TeX and the server, on 16 GB and 4 cores
       E2E_JOBS: '1'
-      E2E_LIMIT_S: '4500'
       E2E_SITE: site
       E2E_SERVER: target/ci/satex-playground
     steps:
@@ -450,11 +460,11 @@ jobs:
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/built-site
       - name: Run the scenarios
-        run: scripts/e2e.sh full --shard ${{ matrix.shard }} --again --out target/e2e/ci
+        run: scripts/e2e.sh nightly --again --out target/e2e/ci
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
-          name: e2e-all-${{ strategy.job-index }}
+          name: e2e-all
           path: target/e2e
           retention-days: 7
           overwrite: true
@@ -529,23 +539,100 @@ jobs:
           sleep 2
           node doc/site/chaos.mjs http://localhost:8001/
 
+  # A deployment must not make the live site worse (scripts/ci-gate.py): it waits for the scenarios, and only a scenario
+  # that passes on the live site and fails here, a name the live site has and this one lacks without its source having
+  # dropped it, or a site that does not work at all, stops it. What else is red is deployed and turns job `green` red; a
+  # part the build left out is named by `report`. One job, so that what it compares with is still what is live when it deploys.
   publish:
-    needs: [generate, e2e] # `early-e2e` runs the same on the page before: its red tells sooner, and stops nothing
+    needs: [generate, e2e]
+    if: ${{ !cancelled() && needs.generate.result == 'success' }}
     concurrency:
       group: pages
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
+    outputs:
+      red: ${{ steps.gate.outputs.red }}
     permissions:
+      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: github-pages
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        continue-on-error: true # none at all: every scenario did not run, and the gate says so
+        with:
+          pattern: e2e-ran-*
+          path: ran
+      # not there (404: a first deployment) is another thing than not readable
+      - name: Take what is live
+        env:
+          SITE: https://eagleoutice.github.io/satex-analyzer
+        run: |
+          mkdir before
+          for f in e2e.json names.json.gz files.sha256; do
+            code=$(curl -sSL --retry 6 --retry-all-errors --max-time 60 -o "before/$f" -w '%{http_code}' "$SITE/$f?run=$GITHUB_RUN_ID")
+            case $code in
+              200) ;;
+              404) rm "before/$f" ;;
+              *) echo "::error::$SITE/$f: HTTP $code, what is live is unknown"; exit 1 ;;
+            esac
+          done
+      - name: Is it no worse than what is live?
+        id: gate
+        env:
+          REMOVED: ${{ inputs.removed }}
+        run: |
+          mkdir site && tar -xf artifact.tar -C site && rm artifact.tar
+          node -e "import('./doc/site/e2e/scenarios/index.mjs').then((m) => console.log(m.TIERS.gate.map((n) => m.SCENARIOS.find((s) => s.name === n).alive ? n + ' alive' : n).join('\n')))" > wanted.txt
+          shopt -s nullglob
+          python3 scripts/ci-gate.py wanted.txt before site ran/*/results.json
+      - name: Name what is served
+        run: |
+          python3 scripts/ci-live.py digests site
+          mkdir digests && cp site/files.sha256 digests/tested
+          [ ! -f before/files.sha256 ] || cp before/files.sha256 digests/before
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: site-digests
+          path: digests
+          overwrite: true
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+        with:
+          name: deploy
+          path: site
       - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - id: deploy
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
+        with:
+          artifact_name: deploy
+
+  # Deployed is not green: what is red is named here, and scripts/release-tag.sh releases nothing over it.
+  green:
+    name: Every browser scenario is green
+    needs: publish
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - env:
+          GATE: ${{ needs.publish.result }}
+          RED: ${{ needs.publish.outputs.red }}
+        run: |
+          for name in $RED; do echo "::error title=red scenario::$name"; done
+          [ "$GATE" = success ] && [ -z "$RED" ]
 
   # Nothing fails silently: a step the site deployed without, a part the build left out, or a page
   # that does not answer after the deployment turns this run red.
@@ -554,9 +641,18 @@ jobs:
     needs: [generate, checks, packages, publish]
     if: ${{ !cancelled() && needs.generate.result != 'skipped' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions: {}
+    timeout-minutes: 30
+    permissions:
+      contents: read
     steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: site-digests
+          path: digests
+        if: needs.publish.result == 'success'
       - env:
           DEPLOYED: ${{ needs.publish.result }}
           DOCS: ${{ needs.generate.outputs.docs }}
@@ -578,13 +674,15 @@ jobs:
             for page in "" play/ draw/ search/ db/ texlive/ bench/ changelog.html wiki/how-satex-works.html; do
               curl -fsSL --retry 6 --retry-delay 10 --retry-all-errors --max-time 30 -o /dev/null "$SITE/$page" || fail "$SITE/$page does not answer"
             done
+            # they answer: are they, and all other files, the tested ones?
+            python3 scripts/ci-live.py check digests/tested digests/before "$SITE" || bad=1
           fi
           exit "$bad"
 
   # Every fault of the run in one list, on its summary page: also of the jobs that report without blocking.
   findings:
     name: What failed, in one list
-    needs: [wasm, generate, listings, early, early-e2e, e2e, e2e-all, packages, checks, publish, report]
+    needs: [wasm, generate, listings, early, early-e2e, e2e, e2e-all, packages, checks, publish, green, report]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10

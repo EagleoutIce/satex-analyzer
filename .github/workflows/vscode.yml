@@ -43,7 +43,11 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm run lint
       - run: npm run compile
-      - run: npm test
+      # a skipped test did not run: red
+      - shell: bash
+        run: |
+          npm test 2>&1 | tee test.log
+          ! grep -E '^(#|ℹ) (skipped|todo|cancelled) [1-9]' test.log
       - run: npx vsce package --no-dependencies --out satex-universal.vsix
 
   # The packaging step also on Windows, which the release builds do not cover.
@@ -137,5 +141,6 @@ jobs:
           echo "| VS Code Marketplace | $MARKETPLACE |" >> "$GITHUB_STEP_SUMMARY"
           echo "| Open VSX | $OPENVSX |" >> "$GITHUB_STEP_SUMMARY"
           for r in "Marketplace:$MARKETPLACE" "Open VSX:$OPENVSX"; do
-            [ "${r#*:}" = success ] || echo "::warning title=publish::${r%%:*} upload ${r#*:}; the release has the .vsix files to upload by hand"
+            [ "${r#*:}" = success ] || { echo "::error title=publish::${r%%:*} upload ${r#*:}; the release has the .vsix files to upload by hand"; bad=1; }
           done
+          exit "${bad-0}"

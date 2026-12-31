@@ -41,6 +41,14 @@ fi
 [ "$(green ci.yml push "")" -gt 0 ] || die "CI on $HEAD is not green (yet)"
 [ "$(($(green pages.yml push "") + $(green pages.yml workflow_dispatch "")))" -gt 0 ] ||
     die "the Pages workflow, which runs the browser scenarios, is not green on $HEAD (yet)"
+# the daily runs have what no push waits for (speed, the newest TeX Live, older ones): a red one is not passed over
+last() {
+    wf=$1
+    shift
+    [ "$(gh run list --workflow "$wf" --branch main "$@" --status completed --limit 1 --json conclusion -q '.[0].conclusion')" = success ]
+}
+last pages.yml || die "the last Pages run on main is red: gh run list --workflow pages.yml"
+last ci.yml --event schedule || die "the last nightly CI run on main is red: gh run list --workflow ci.yml --event schedule"
 [ "$(green release.yml workflow_dispatch "Release main (dry run)")" -gt 0 ] ||
     die "no green release dry run on $HEAD: scripts/release-tag.sh --dry-run"
 

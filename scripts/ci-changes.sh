@@ -53,7 +53,7 @@ while IFS= read -r f; do
         SEMANTICS.md | doc/src/tex-web-*) citations=true ;;
     esac
     case "$f" in
-        scripts/pkgdb/* | scripts/*texdb* | scripts/tlpdb_site.py | scripts/texmap.py | scripts/texwords.py | scripts/test_*.py | \
+        scripts/pkgdb/* | scripts/*texdb* | scripts/tlpdb_site.py | scripts/texmap.py | scripts/texwords.py | scripts/site_names.py | scripts/test_*.py | \
             crates/tex/src/plugins/provider/* | crates/cli/src/cli/package_list.rs | tests/texdb/* | doc/site/build.py | \
             doc/site/texlive* | doc/site/tests/texlive.test.mjs | doc/site/texdb/* | doc/site/e2e/database.mjs) packages=true ;;
     esac

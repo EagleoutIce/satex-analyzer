@@ -190,9 +190,9 @@ jobs:
           compression-level: 0
           retention-days: 90
           overwrite: true # each job of the year makes the same one
-        continue-on-error: true
       # what its time does not reach is named as open in the pack, and the next night goes on with it
       - name: Run
+        if: ${{ !cancelled() && steps.before.outcome == 'success' }}
         run: scripts/texdb-ci.sh collect
       - id: name
         if: ${{ !cancelled() }}
@@ -213,7 +213,6 @@ jobs:
           compression-level: 0
           retention-days: 3
           if-no-files-found: ignore
-        continue-on-error: true
 
   # The jobs of CTAN cover all letters whenever one runs. What a failed one had is fetched from CTAN again.
   archives:
@@ -222,7 +221,6 @@ jobs:
     if: ${{ !cancelled() && contains(needs.news.outputs.jobs, '"ctan-') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    continue-on-error: true
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
@@ -290,7 +288,6 @@ jobs:
         continue-on-error: true
       - name: Compare verdicts with the engines
         timeout-minutes: 3
-        continue-on-error: true
         run: scripts/texdb-ci.sh verdicts | tee -a "$GITHUB_STEP_SUMMARY"
       # also where packages are missing and the job so is red: only a broken pack stays offline
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7

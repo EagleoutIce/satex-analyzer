@@ -24,7 +24,7 @@ source scripts/texlive.sh
 texlive_use
 tl=$(texlive_year)
 skipped=$(texlive_skips "$tl")
-while IFS=$'\t' read -r t why; do [[ -z "$t" ]] || echo "not on TeX Live $tl (tests/texlive.yaml): $t: $why"; done <<<"$skipped"
+while IFS=$'\t' read -r t why; do [[ -z "$t" ]] || echo "not on TeX Live $tl (tests/texlive.yaml): $t: $why" >&2; done <<<"$skipped"
 skipped=$(cut -f1 <<<"$skipped" | sed '/^$/d')
 slow=$([[ -n "${SATEX_ALL_TESTS-}" ]] || grep -v '^#' tests/slow.txt || true)
 
@@ -39,7 +39,7 @@ if [[ -n "${IT_BIN-}" ]]; then IT=("$IT_BIN"); else IT=(cargo test --locked --wo
 it() { "${IT[@]}" "$@"; }
 lib() {
     if [[ -z "${LIB_BINS-}" ]]; then
-        cargo test --locked --workspace --profile "$profile" --no-fail-fast --lib --bins --test library --test apart -- "$@"
+        cargo test --locked --workspace --profile "$profile" --no-fail-fast --lib --bins --test library --test apart --test pages -- "$@"
         return
     fi
     local bin failed=0
@@ -65,6 +65,9 @@ took() {
         { printf "%.3f %s\n", $1 - (FNR > threads ? end[FNR - threads] : start), $2 }
     ' <(echo "$ends") <(LC_ALL=C sort -k2,2 <<<"$ends")
 }
+
+# What was to run did, by name (scripts/ci-ran.py).
+byname() { "$(command -v python3 || command -v python)" scripts/ci-ran.py "$1" "$2"; }
 
 stamped() {
     local line LC_ALL=C
@@ -122,6 +125,8 @@ if [[ "${1-}" == quick ]]; then
         return "$rc"
     }
     gated quick pieces
+    printf '%s\n' "${tests[@]}" >"${CI_LOG_DIR:-target}/wanted-quick.txt"
+    byname "${CI_LOG_DIR:-target}/wanted-quick.txt" "${CI_LOG_DIR:-target}/ci-test-quick.log"
     exit
 fi
 if [[ "${1-}" == compliance ]]; then
@@ -140,14 +145,16 @@ if [[ "${1-}" == reds ]]; then
     exit
 fi
 if [[ "${1-}" == lib ]]; then
-    set -x
-    lib
+    log=${CI_LOG_DIR:-target}/ci-test-lib.log
+    mkdir -p "${log%/*}"
+    lib 2>&1 | tee "$log"
+    lib --list | sed -n 's/: test$//p' >"$log.wanted"
+    byname "$log.wanted" "$log"
     exit
 fi
 [[ "${1-}" =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] || { echo "usage: $0 <K/N|compliance>" >&2; exit 2; }
 k=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
 (( k <= n )) || { echo "$0: shard $k of $n" >&2; exit 2; }
-
 # This TeX Live's own reds run in `reds` too, never in a shard: an open one may take an hour.
 tlreds=$(grep -v '^#' tests/known-red-tl"$tl".txt 2>/dev/null || true)
 export RUST_TEST_THREADS=${RUST_TEST_THREADS:-$(nproc)}
@@ -171,6 +178,12 @@ mapfile -t tests < <(
         '
 )
 (( ${#tests[@]} > 0 )) || { echo "$0: shard $k/$n is empty" >&2; exit 1; }
+# What the shards together have to run: all the binary has, less the known reds (`reds`), tests/slow.txt and what this
+# TeX Live leaves out.
+mkdir -p "${CI_LOG_DIR:-target}"
+LC_ALL=C comm -23 <(it --list 2>/dev/null | sed -n 's/: test$//p' | LC_ALL=C sort) \
+    <(cat tests/known-red.txt <(printf '%s\n' "$tlreds" "$skipped" "$slow") | grep -v '^#' | LC_ALL=C sort -u) \
+    >"${CI_LOG_DIR:-target}/wanted.txt"
 
 # The full tier's tests keep so much in one process that it outgrows the runner, so it takes several, each with its
 # part of the long and of the short ones.
