@@ -950,12 +950,63 @@ fn first_defining(mut runs: impl Iterator<Item = ((bool, bool), String)>) -> Opt
     runs.find(|&((defines, timed), _)| defines || timed).and_then(|((defines, _), p)| defines.then_some(p))
 }
 
-pub fn wider_packages(analysis: &Analysis, package: &str, name: &str) -> Vec<String> {
-    exports(analysis).map_or(Vec::new(), |e| e.wider(package, name))
+/// The packages a user loads for `name`, best first, under which its `call` runs too.
+pub fn packages_for(analysis: &Analysis, name: &str, call: Option<&str>) -> Vec<String> {
+    let Some(mut package) = providing_package(analysis, name) else { return Vec::new() };
+    let Some(index) = exports(analysis) else { return Vec::new() };
+    let fits = |p: &String| call.is_none_or(|call| takes(analysis, p, call));
+    if let Some(call) = call.filter(|_| provider(analysis, name).as_ref() == Some(&package)) {
+        package = provider_for(analysis, name, call, &[]).unwrap_or(package);
+    }
+    let mut packages = index.wider(&package, name);
+    packages.retain(|p| defines_still(analysis, p, name));
+    packages.retain(fits);
+    if packages.is_empty() {
+        let whole = index.whole(&package).map(str::to_string).filter(fits);
+        packages.push(whole.unwrap_or(package));
+    }
+    packages
 }
 
-pub fn whole_package(analysis: &Analysis, package: &str) -> Option<String> {
-    exports(analysis)?.whole(package).map(str::to_string)
+/// What a document lacks to have a name.
+pub struct Lacks {
+    /// The line that loads it.
+    pub load: String,
+    /// Other packages or classes that define it, the most used first.
+    pub others: Vec<String>,
+    /// The smallest document with that line, and its run.
+    pub text: String,
+    pub run: Analysis,
+}
+
+pub fn lacks(analysis: &Analysis, name: &str) -> Option<Lacks> {
+    let index = exports(analysis)?;
+    let (text, load, own, all) = match index.classes_for(name) {
+        classes if !classes.is_empty() => {
+            let class = classes[0].clone();
+            (trial(&class, &[], "", ""), format!("\\documentclass{{{class}}}"), class, classes)
+        }
+        _ => {
+            let package = packages_for(analysis, name, None).into_iter().next()?;
+            let text = trial(class_of(analysis), std::slice::from_ref(&package), "", "");
+            (text, format!("\\usepackage{{{package}}}"), package, index.packages_defining(name))
+        }
+    };
+    let run = crate::util::progress::trial(|| crate::analyze(&text, None, &analysis.settings));
+    Some(Lacks { load, others: all.into_iter().filter(|p| *p != own).collect(), text, run })
+}
+
+/// Names like `name` that this run or an installed package defines, the most used first.
+pub fn names_near(analysis: &Analysis, name: &str) -> Vec<String> {
+    const SHOWN: usize = 3;
+    let index = exports(analysis);
+    let mut known = crate::queries::query::scope_names(analysis);
+    known.extend(index.iter().flat_map(|e| e.written_names()).map(str::to_string));
+    known.sort_unstable();
+    known.dedup();
+    let mut near = crate::util::nearest::near(name, &known);
+    near.sort_by_cached_key(|&(edits, n)| (edits, std::cmp::Reverse(index.as_ref().map_or(0, |e| e.fame(n)))));
+    near.into_iter().take(SHOWN).map(|(_, n)| n.to_string()).collect()
 }
 
 fn instead(index: &crate::caches::exports::Exports, package: &str, name: &str) -> Option<String> {
@@ -1729,7 +1780,23 @@ fn run_definers(analysis: &Analysis) -> std::sync::Arc<Vec<String>> {
     definers
 }
 
+static BUILDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The index of the whole installation takes seconds to build: findings that must come at once are open without it,
+/// and a question that may be dropped is dropped while another thread builds.
 pub fn exports(analysis: &Analysis) -> Option<std::sync::Arc<crate::caches::exports::Exports>> {
+    use crate::analysis::probe::{abandon_if_stale, held_here, leaves_trials};
+    if (leaves_trials() || held_here()) && !exports_ready(analysis) {
+        if leaves_trials() {
+            LEFT.set(LEFT.get() + 1);
+            return None;
+        }
+        while BUILDS.load(std::sync::atomic::Ordering::Acquire) {
+            crate::util::progress::pause();
+            abandon_if_stale();
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
     let shipped = || {
         let bundle = analysis.distribution.bundle.as_ref()?;
         crate::project::overlay::read_to_string(&bundle.join("exports.tsv")).ok()
@@ -1783,7 +1850,6 @@ pub fn exports_ready(analysis: &Analysis) -> bool {
     if index.get().is_some() || analysis.distribution.bundle.is_some() {
         return true;
     }
-    static BUILDS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     use std::sync::atomic::Ordering::AcqRel;
     if BUILDS.swap(true, AcqRel) {
         return false;

@@ -3,6 +3,9 @@
 use super::*;
 use crate::analysis::facts::Code;
 
+/// Put-back text of this many tokens is shared, not copied.
+const LONG_RETURNED: usize = 256;
+
 impl<'a> Machine<'a> {
     pub(crate) fn in_format(&self) -> bool {
         self.budget.is_some()
@@ -945,12 +948,26 @@ impl<'a> Machine<'a> {
             && let Some(Frame::Returned(back)) = self.input.last_mut()
         {
             back.extend(tokens.iter().rev().copied());
-            self.held_tokens += tokens.len();
+        } else {
+            self.end_used_up_lists();
+            self.push_returned(tokens);
+        }
+        self.held_tokens += tokens.len();
+        self.share_returned();
+    }
+
+    /// Every path and every undo copies put-back text, so a long one becomes a shared list: a loop
+    /// putting back more than it reads would cost its whole text at every step.
+    fn share_returned(&mut self) {
+        let Some(Frame::Returned(back)) = self.input.last() else { return };
+        if back.len() < LONG_RETURNED || back.iter().any(|t| self.recent_file_spans.contains(&t.span)) {
             return;
         }
-        self.end_used_up_lists();
-        self.held_tokens += tokens.len();
-        self.push_returned(tokens);
+        let toks: Rc<[Token]> = back.iter().rev().copied().collect();
+        let at = (self.conds.len(), self.env.group_id(), self.env.assignments);
+        self.input.pop();
+        let held = toks.len();
+        self.push_frame(Frame::Tokens { toks, pos: 0, expanding: None, held, upper: false, at });
     }
 
     pub(super) fn push_returned(&mut self, tokens: &[Token]) {
@@ -999,8 +1016,7 @@ impl<'a> Machine<'a> {
     }
 
     pub(crate) fn insert_made(&mut self, tokens: &[Token]) {
-        const LONG: usize = 256;
-        if tokens.len() < LONG { self.unread_all(tokens) } else { self.push_tokens(tokens.into()) }
+        if tokens.len() < LONG_RETURNED { self.unread_all(tokens) } else { self.push_tokens(tokens.into()) }
     }
 
     pub(crate) fn source_mark(&self, at: usize) -> Option<SourceMark> {
@@ -1463,6 +1479,31 @@ impl<'a> Machine<'a> {
                 _ => None,
             },
             Tok::Param(_) => None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod returned_tests {
+    use super::*;
+
+    /// Trials of pgf's arrow macros never ended: each branch copied all text put back so far.
+    #[test]
+    fn long_put_back_text_is_shared_and_read_in_order() {
+        const TEXTS: usize = 40;
+        let cfg = bare_config();
+        let mut m = Machine::new(&cfg, std::path::PathBuf::new());
+        let text = |i: usize| -> Vec<Token> {
+            let chr = char::from(b'a' + (i % 26) as u8);
+            vec![Token::new(Tok::Chr(chr, Catcode::Letter), Span::default()); LONG_RETURNED / 3]
+        };
+        for i in 0..TEXTS {
+            m.unread_all(&text(i));
+        }
+        let copied = m.input.iter().map(|f| if let Frame::Returned(t) = f { t.len() } else { 0 }).sum::<usize>();
+        assert!(copied < LONG_RETURNED, "{copied} tokens would be copied by each branch");
+        for t in (0..TEXTS).rev().flat_map(text) {
+            assert_eq!(m.next_token().map(|n| n.tok), Some(t.tok));
         }
     }
 }

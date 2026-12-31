@@ -57,6 +57,10 @@ impl Batch {
                     engine.unlooked = true;
                 }
                 let first: Option<lsp_types::Uri> = not.params.get("first").and_then(|f| f.as_str()?.parse().ok());
+                // a file the document had left is shown again
+                if let Some(f) = first.as_ref().filter(|f| engine.left.remove(f) && engine.docs.contains_key(f)) {
+                    engine.mark_dirty(f);
+                }
                 if let Some(first) = first.as_ref().filter(|f| engine.dirty.contains(f)) {
                     engine.first(first);
                 }

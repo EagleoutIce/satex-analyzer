@@ -214,7 +214,7 @@ Each rule links to its explanation. The columns show the engines a rule is limit
 | S005 | [`ellipsis-dots`](#ellipsis-dots) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | three periods, not an ellipsis | 0.2.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 11">chktex 11</a> |
 | C025 | [`environment-mismatch`](#environment-mismatch) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | wrong environment closed | 0.1.0 | <a class="from" href="Chktex-Coverage" title="follows chktex warning 9, 10, 15">chktex 9, 10, 15</a> |
 | S054 | [`et-al`](#et-al) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | et al. spelled by hand | 0.2.0 | — |
-| C040 | [`expected-load`](#expected-load) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | file read after what its code expects | 0.2.0 | — |
+| C040 | [`expected-load`](#expected-load) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-correctness">correctness</span> | — | — | file read with what its code expects | 0.2.0 | — |
 | C026 | [`expl-syntax-left-on`](#expl-syntax-left-on) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | ExplSyntaxOn never turned off | 0.1.0 | — |
 | C027 | [`expl3-constant-set`](#expl3-constant-set) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | — | — | expl3 constant set again | 0.2.0 | — |
 | S083 | [`expl3-deprecated`](#expl3-deprecated) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | deprecated expl3 function | 0.2.11 | — |
@@ -241,6 +241,7 @@ Each rule links to its explanation. The columns show the engines a rule is limit
 | C046 | [`invalid-directive`](#invalid-directive) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | — | — | unreadable satex directive | 0.2.0 | — |
 | S057 | [`itemize-described`](#itemize-described) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | labelled items in an itemize | 0.2.1 | — |
 | S056 | [`itemize-numbered`](#itemize-numbered) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | numbered items in an itemize | 0.2.1 | — |
+| C095 | [`letter-outside-encoding`](#letter-outside-encoding) | <span class="sev sev-error" title="default: error">◆</span> <span class="cat cat-correctness">correctness</span> | <span class="eng" title="only under pdftex">pdftex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | letter that the font encoding does not have | 0.2.11 | — |
 | S076 | [`long-without-arguments`](#long-without-arguments) | <span class="sev sev-info" title="default: info">●</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-safe" title="safe: the fix keeps the document's meaning, --fix applies it">S</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | \long macro with no arguments | 0.2.8 | — |
 | S067 | [`low-contrast-color`](#low-contrast-color) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-style">style</span> | — | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | text color with too little contrast | 0.2.5 | — |
 | C089 | [`lua-comment-eats-code`](#lua-comment-eats-code) | <span class="sev sev-warning" title="default: warning">▲</span> <span class="cat cat-correctness">correctness</span> | <span class="eng" title="only under luatex">luatex</span> | <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> | Lua comment that hides the lines after it | 0.2.11 | — |
@@ -1446,7 +1447,7 @@ See [chktex 4](https://www.nongnu.org/chktex/), [tex.web § 1113](https://github
 </div>
 
 <div class="fold" id="category-correctness">
-<h3 class="fold-head"><b>correctness</b> (95 rules)</h3>
+<h3 class="fold-head"><b>correctness</b> (96 rules)</h3>
 
 ### already-defined
 
@@ -1785,11 +1786,13 @@ See [chktex 9](https://www.nongnu.org/chktex/), [chktex 10](https://www.nongnu.o
 
 <p class="badges"><code class="num" title="rule number">C040</code> <span class="sev sev-info" title="default: info">default: info</span> <span class="cat cat-correctness">correctness</span> <span class="since" title="first release">since 0.2.0</span></p>
 
-**file read after what its code expects**
+**file read with what its code expects**
 
 A package or class read on its own may need what another one defines, as a beamer theme needs beamer's commands. When `load.expect_detect` is on, SaTeX reads the file again after what its own code asks for: a class it tests for or names in an error it raises, the class of a command it tests or runs, or the packages of the commands it runs. Where it runs primitives that only another engine has, SaTeX uses that engine. A second reading counts only when it leaves fewer names undefined or fewer errors. That a class loads the file is no reason to read the file under it. Where several classes fit, the finding lists them.
 
-Fix by naming what the file expects in `load.expect` or `engine`, or by loading it with `\RequirePackage` in the file itself.
+A document that names no engine is read with pdflatex. Where that run fails in the preamble, or meets primitives only another engine has, SaTeX runs the document with xelatex, then lualatex, and keeps the first that gets past that place. Where you name the engine, SaTeX keeps it and only says which one gets past the error.
+
+Fix by naming the engine in the first line (`% !TeX program = xelatex`), what a package or class expects in `load.expect` or `engine`, or by loading it with `\RequirePackage` in the file itself.
 
 ### expl-syntax-left-on
 
@@ -1906,6 +1909,22 @@ See [btxdoc § The entries](https://ctan.org/pkg/bibtex), [biblatex §2.3](https
 A directive is a comment, so TeX skips it: `%\satex@assert{cond}`, `%\satex@assume{cond}` or `%\satex@configure{key=value, ...}`. A condition compares two TeX numbers (`\thepage < 5`, `\value{section} >= 2`) or two dimensions when one has a unit (`\wd0 <= 3cm`), with `<`, `<=`, `=` or `==`, `!=`, `>=` or `>`. It may also be a TeX conditional such as `\ifdefined\foo`. `and`, `or` and `not` combine tests. In a macro's argument, which TeX reads before the code ahead of it runs, a condition is not decided. `\the<counter>` is the counter's value, however `\pagenumbering` prints it.
 
 See [Assertions](#assertions).
+
+### letter-outside-encoding
+
+<p class="badges"><code class="num" title="rule number">C095</code> <span class="sev sev-error" title="default: error">default: error</span> <span class="cat cat-correctness">correctness</span> <span class="eng" title="only under pdftex">pdftex</span> <span class="fix fix-unsafe" title="unsafe: the fix may change the meaning, only --unsafe-fixes applies it">U</span> <span class="since" title="first release">since 0.2.11</span></p>
+
+**letter that the font encoding does not have**
+
+A font encoding says which letters and symbols a font can set. OT1, LaTeX's default, and T1 have the Latin letters only: Greek is in LGR, Cyrillic in T2A and its relatives. A letter the encoding in force does not have stops pdflatex (`Unicode character … not set up for use with LaTeX`, `Command … unavailable in encoding …`), and the letter is missing from the PDF.
+
+The rule reads in your TeX installation which encodings have each letter. It reports once for each encoding that is missing, names the letters and lists the other places.
+
+Fix by giving `fontenc` that encoding. Put it before the last option, so that the default for all other text stays: `\usepackage[LGR,T1]{fontenc}`. For another alphabet this alone is not enough: the text must also be switched to the encoding, as the fix does with `\fontencoding{LGR}\selectfont`, or as babel or the packages textalpha and alphabeta do. T1 is different: it is LaTeX's Latin encoding, so it becomes the default.
+
+LuaTeX and XeTeX use Unicode fonts, where `missing-character` reports the letters a font lacks.
+
+See [fntguide § 2](https://ctan.org/pkg/fntguide), [source2e § utf8ienc.dtx](https://ctan.org/pkg/source2e).
 
 ### lua-comment-eats-code
 

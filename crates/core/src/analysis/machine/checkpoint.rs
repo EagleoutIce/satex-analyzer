@@ -1695,6 +1695,9 @@ impl<'a> Machine<'a> {
             return Err("files unpacked");
         }
         end.resolver = self.resolver.clone();
+        if !end.resolver.ask_too(t.resolver.asked_since(c.resolver.asked())) {
+            return Err("a file found elsewhere");
+        }
         end.read_by(&self.readers);
         (end.memos, end.memo_codes, end.memo_seen, end.memo_carry) =
             (self.memos.clone(), self.memo_codes.clone(), self.memo_seen.clone(), self.memo_carry.clone());
@@ -3119,7 +3122,8 @@ pub fn setup_key(cfg: &Config, source: &str, path: &Path, found: &crate::plugins
             (crate::project::overlay::read_to_string(&file).ok(), file).hash(&mut hasher);
         }
     }
-    source.lines().next().hash(&mut hasher);
+    (source.lines().next(), super::start::chosen_engine().map(crate::project::config::Engine::as_str))
+        .hash(&mut hasher);
     crate::project::trust::trusted(cfg, path).hash(&mut hasher);
     hasher.finish()
 }

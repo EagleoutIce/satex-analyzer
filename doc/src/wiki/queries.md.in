@@ -322,6 +322,12 @@ Which [editor helpers](type-plugins.md), such as color swatches or a table dialo
 
 {{run(10): satex query explain '\itshape'}}
 
+## Commands your document does not load
+
+If the document does not define the command, SaTeX looks for the installed package or class that does and explains the command there. `needs` is the line to add, and `also_in` lists the others that define it. This also looks up a command without any document. The answer names similar commands if none defines yours.
+
+{{run(8): satex query explain '\includegraphics'}}
+
 ## Several definitions
 
 If the document body redefines a command, you see the meaning at `\begin{document}` and the one at the end. `--all` lists every definition. If an undecided conditional defines `\name` as `Alice` in one arm and `Bob` in the other, `body` shows `Alice | Bob`, `one_of` their lines, and `defined` says `on some paths` if an arm leaves it undefined.

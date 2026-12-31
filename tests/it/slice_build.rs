@@ -777,3 +777,24 @@ fn a_slice_is_never_written_over_its_document() {
     assert!(!output.status.success() && String::from_utf8_lossy(&output.stderr).contains("the document itself"));
     assert_eq!(std::fs::read_to_string(directory.join("doc.tex")).unwrap(), source);
 }
+
+#[test]
+fn a_slice_without_the_later_paragraphs_typesets_its_line_like_the_original() {
+    if satex::project::paths::which("synctex").is_err() || engine("pdflatex").is_none() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\newcommand\\eins{A}\n\\newcommand\\zwei{B}\n\\begin{document}\n\
+                  Hier steht \\eins.\n\nHier steht \\zwei.\n\n\\eins\\ beginnt den Absatz,\nder hier endet.\n\n\
+                  \\zwei\n\\end{document}\n";
+    let dir = scratch("oracle-paragraphs");
+    std::fs::write(dir.join("doc.tex"), source).unwrap();
+    let doc = satex_oracle::slice::Document::prepare(&dir, "doc.tex", &scratch("oracle-paragraphs-work"))
+        .expect("the document builds");
+    let criteria: Vec<(String, u32)> =
+        ["Hier steht \\eins", "der hier endet"].map(|n| ("doc.tex".to_string(), line_of(source, n))).into();
+    let slices = doc.slice_all(&criteria, true);
+    assert_eq!(slices.len(), criteria.len());
+    for ((_, line, dir), verdict) in slices.iter().zip(satex_oracle::slice::check_all(&doc, &slices, 2)) {
+        assert!(matches!(verdict, satex_oracle::slice::Verdict::Pass), "line {line}: {verdict:?} ({})", dir.display());
+    }
+}

@@ -202,6 +202,8 @@ pub fn unsettled(analysis: &Analysis) -> Vec<Unsettled> {
             continue;
         }
         let mut values = if lines.len() > 1 { differing(&lines) } else { vec!["defined".to_string()] };
+        // Where the build starts into the cycle depends on the files left to it, so the order says nothing.
+        values.sort_by_key(|v| (v.parse::<i64>().ok(), v.clone()));
         values.extend((!always).then(|| "undefined".to_string()));
         let reads = analysis.facts.occurrences.iter().filter(|o| {
             matches!(o.kind, OccKind::Ref | OccKind::KeyUse | OccKind::Cite) && key.contains(&format!("{{{}}}", o.key))

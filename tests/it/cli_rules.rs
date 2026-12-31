@@ -1301,3 +1301,65 @@ fn the_project_query_names_the_installation() {
     let names = run(&["query", "--list"]);
     assert!(!names.as_array().unwrap().iter().any(|r| r["name"] == "distribution"));
 }
+
+/// `satex query ARGS` in a folder that holds `source` as its document, if any: what it prints, all of it said.
+fn looked_up(tag: &str, source: Option<&str>, args: &[&str]) -> (String, String) {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("cli-look-up-{tag}")));
+    if let Some(source) = source {
+        std::fs::write(dir.join("main.tex"), source).unwrap();
+    }
+    let mut satex = crate::support::satex();
+    let out = satex.arg("query").args(args).current_dir(&dir).stdin(Stdio::null()).output().unwrap();
+    (String::from_utf8_lossy(&out.stdout).into(), String::from_utf8_lossy(&out.stderr).into())
+}
+
+#[test]
+fn a_command_is_looked_up_without_a_document() {
+    if !crate::support::installed() {
+        return;
+    }
+    let (text, _) = looked_up("none", None, &["explain", "\\includegraphics"]);
+    assert!(text.contains("\\usepackage{graphicx}"), "{text}");
+    let documented = text.contains("Include a graphics file") && text.contains("]{⟨file⟩}");
+    assert!(documented || !crate::lsp::documented_sources_installed(), "{text}");
+    assert!(!text.contains("no meaning") && !text.contains("2017-06-25"), "{text}");
+    let (json, _) = looked_up("json", None, &["explain", "\\includegraphics", "\\section", "--format", "json"]);
+    let rows: Vec<serde_json::Value> = serde_json::from_str(&json).unwrap();
+    let row = |name: &str| rows.iter().find(|r| r["name"] == name).unwrap_or_else(|| panic!("{name}: {json}"));
+    assert_eq!(row("\\includegraphics")["needs"], "\\usepackage{graphicx}");
+    assert!(row("\\includegraphics")["also_in"].as_array().unwrap().contains(&"graphics".into()), "{json}");
+    assert!(row("\\section").get("needs").is_none(), "{json}");
+}
+
+#[test]
+fn a_command_the_document_lacks_names_what_to_load() {
+    if !crate::support::installed() {
+        return;
+    }
+    let document = "\\documentclass{article}\n\\begin{document}\nx\n\\end{document}\n";
+    let (text, _) = looked_up("lacks", Some(document), &["explain", "\\toprule", "\\chapter"]);
+    assert!(text.contains("\\usepackage{booktabs}") && text.contains("\\documentclass{book}"), "{text}");
+    assert!(text.contains("report, ") && text.contains(" more\n"), "{text}");
+    let loaded = document.replace("\\begin", "\\usepackage{booktabs}\n\\begin");
+    let (text, _) = looked_up("loads", Some(&loaded), &["explain", "\\toprule"]);
+    assert!(text.contains("booktabs.sty") && !text.contains("needs"), "{text}");
+}
+
+#[test]
+fn a_command_nothing_defines_gets_the_next_step() {
+    if !crate::support::installed() {
+        return;
+    }
+    let (text, _) = looked_up("unknown", None, &["explain", "\\qqzzqqzzqq"]);
+    assert!(text.contains("no installed package defines `\\qqzzqqzzqq`") && text.contains("-f"), "{text}");
+    let (text, _) = looked_up("near", None, &["explain", "\\includegrpahics"]);
+    assert!(text.contains("`\\includegraphics`"), "{text}");
+}
+
+#[test]
+fn a_query_without_a_known_name_shows_how_to_look_up_a_command() {
+    for args in [&[][..], &["nosuch"], &["includegraphics"]] {
+        let (stdout, stderr) = looked_up("example", None, args);
+        assert!(stdout.is_empty() && stderr.trim_end().ends_with("satex query explain '\\section'"), "{stderr}");
+    }
+}

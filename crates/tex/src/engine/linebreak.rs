@@ -22,6 +22,8 @@ pub enum Kind {
     Any,
     H([End; 2]),
     V,
+    /// tex.web § 1125: an accent and its two kerns, before the character it stands over.
+    Accent,
     Lines,
     Rule,
 }
@@ -62,7 +64,7 @@ impl End {
                 Kp::Box { kind: Kind::H([End::Empty, _]), .. } => End::Bare,
                 Kp::Box { kind: Kind::H(ends), .. } => ends[side],
                 Kp::Glue { w: 0, st: 0, sto: 0, sh: 0, .. } => End::Any,
-                Kp::Box { kind: Kind::Any, h, d, .. } if h + d > 0 => End::Any,
+                Kp::Box { kind: Kind::Any | Kind::Accent, h, d, .. } if h + d > 0 => End::Any,
                 _ => End::Bare,
             })
         })
@@ -179,6 +181,8 @@ pub struct Params {
     pub left: Glue,
     pub right: Glue,
     pub fill: Glue,
+    /// `\hangindent` and `\hangafter`: the lines are not all `width` wide (tex.web § 848).
+    pub hang: (Scaled, i64),
 }
 
 impl Params {
@@ -208,6 +212,7 @@ impl Params {
             left: glue(cx, "leftskip")?,
             right: glue(cx, "rightskip")?,
             fill: glue(cx, "parfillskip")?,
+            hang: (0, 1),
         })
     }
 }

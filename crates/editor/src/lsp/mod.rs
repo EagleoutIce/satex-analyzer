@@ -1209,6 +1209,8 @@ struct Engine {
     docs: HashMap<Uri, Doc>,
     actions: HashMap<Uri, Fixes>,
     dirty: Vec<Uri>,
+    /// Open files the last run's document stopped reading, their findings taken back.
+    left: HashSet<Uri>,
     flushed: Option<std::time::Instant>,
     cfg: &'static Config,
     configure: Configure,
@@ -1305,6 +1307,7 @@ impl Engine {
             docs: HashMap::default(),
             actions: HashMap::default(),
             dirty: Vec::new(),
+            left: HashSet::default(),
             flushed: None,
             cfg,
             configure,
@@ -1399,10 +1402,13 @@ impl Engine {
         let (analysis, fresh) = self.run_for(&path, &text, &mut hooks);
         phases.lap("run");
         if fresh && let Some(c) = self.checkpoints.get(&path).or_else(|| self.checkpoints.values().next()) {
+            let ran = crate::queries::query::identity(&analysis);
             let info = serde_json::json!({
                 "uri": uri, "version": version_of(&versions, uri), "ms": started.elapsed().as_millis() as u64,
                 "resumedLine": c.resumed.as_ref().map(|r| r.1), "ranSteps": c.ran.0, "steps": c.ran.1,
                 "placedSteps": c.placed, "runs": analysis.build_runs,
+                "engine": ran.engine, "engineFrom": ran.engine_source,
+                "doubt": crate::analysis::machine::Doubt::of(&analysis, &text),
             });
             self.notify_now(Notification::new("satex/runInfo".into(), info));
         }
@@ -1470,7 +1476,11 @@ impl Engine {
                     .map(|(u, _)| u.clone())
                     .filter(|u| self.docs.contains_key(u) && !self.dirty.contains(u))
                     .collect();
-                self.dirty.extend(unread);
+                // the document left them: none of their findings until they are edited, shown or read again
+                for uri in unread {
+                    self.clear_findings(&uri);
+                    self.left.insert(uri);
+                }
             }
             self.before = prior.clone();
             if self.inbox.is_none() {
@@ -2007,6 +2017,13 @@ impl Engine {
     fn mark_dirty(&mut self, uri: &Uri) {
         if !self.dirty.contains(uri) {
             self.dirty.push(uri.clone());
+        }
+    }
+
+    fn clear_findings(&mut self, uri: &Uri) {
+        if self.published.remove(uri).is_some_and(|(_, last)| !last.diagnostics.is_empty()) {
+            let (uri, diagnostics, version) = (uri.clone(), Vec::new(), self.docs.get(uri).map(|d| d.version));
+            self.send_diagnostics(vec![PublishDiagnosticsParams { uri, diagnostics, version }]);
         }
     }
 
@@ -2728,13 +2745,7 @@ impl Engine {
             }
             EngineMsg::Close(uri) => {
                 // Clear a closed file's findings now: no later run would.
-                if self.published.remove(&uri).is_some_and(|(_, last)| !last.diagnostics.is_empty()) {
-                    self.send_diagnostics(vec![PublishDiagnosticsParams {
-                        uri: uri.clone(),
-                        diagnostics: Vec::new(),
-                        version: None,
-                    }]);
-                }
+                self.clear_findings(&uri);
                 self.edited.remove(&uri);
                 crate::util::lock(&self.hovers.offers).close(&uri);
                 self.store_hovers(&uri);

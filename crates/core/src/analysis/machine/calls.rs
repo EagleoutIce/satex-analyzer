@@ -3866,6 +3866,7 @@ impl Machine<'_> {
         }
         let held = memo.writes.iter().filter(|w| w.1.defs.contains(&Made::HELD));
         let held: Vec<(Sym, Defs)> = held.map(|w| (w.0, self.env.link_defs(w.0))).collect();
+        let level = self.env.group_level();
         let mut opens = memo.opens.iter().peekable();
         let mut boxes = memo.boxes.iter().peekable();
         for i in 0..=memo.writes.len() {
@@ -3897,6 +3898,12 @@ impl Machine<'_> {
             if let Use::Definition(site) = uses[k as usize].0
                 && let Some(&at) = self.definition_sites.get(&site)
             {
+                // what the call left bound was bound at its own level, or in a group it left open
+                if let Some(i) = memo.writes.iter().rposition(|w| w.0 == site.1) {
+                    let within = memo.opens.iter().filter(|o| o.0 as usize <= i).count();
+                    let depth = (level + within) as u16;
+                    crate::analysis::facts::Definition::outlast(&mut self.out.facts.defs, at, depth, memo.writes[i].2);
+                }
                 let certain = self.def_certain(mac.as_deref());
                 let mac = mac.as_ref().map(|mac| moved_text(mac, &places));
                 self.site_rerun(at, self.out.facts.defs[at].span, certain, mac);

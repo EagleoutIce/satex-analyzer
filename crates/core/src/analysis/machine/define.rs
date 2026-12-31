@@ -289,6 +289,7 @@ impl<'a> Machine<'a> {
             }
         }
         if let Some(i) = existing {
+            Definition::outlast(&mut self.out.facts.defs, i, self.env.group_level() as u16, global);
             self.site_rerun(i, span, certain, mac);
         }
         if self.budget.is_none() {

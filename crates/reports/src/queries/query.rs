@@ -2245,6 +2245,9 @@ fn par_start(text: &crate::analysis::facts::Text, (began, end): (u32, u32), reco
             if let Some([pre, tolerance, emergency]) = passes {
                 lines["passes"] = json!([pre, tolerance, pt(emergency)]);
             }
+            if let Some((_, p)) = broken.filter(|(_, p)| p.hang.0 != 0) {
+                lines["hang"] = json!([pt(p.hang.0), p.hang.1]);
+            }
             record.insert("shape".into(), lines);
         }
     }
@@ -3632,7 +3635,7 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
         let groups = enclosing_groups(analysis, &lines);
         let conditionals = enclosing_conditionals(analysis, &lines);
         let peeked = unanswered_peeks(analysis, &nodes, &peeks, &lines, &texts);
-        let paragraphs = enclosing_paragraphs(analysis, &lines, &frame.lines);
+        let paragraphs = enclosing_paragraphs(analysis, &lines, &frame, &texts[&analysis.main_file]);
         if extra.is_empty()
             && groups.is_empty()
             && conditionals.is_empty()
@@ -3675,10 +3678,21 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
     let mut current: Option<FileId> = None;
     let alone = analysis.settings.slice.standalone && !frame.class.is_empty();
     let stand_ins = if alone { stand_ins(analysis, &texts) } else { Default::default() };
+    let begin = frame.widths.keys().map(|at| at.line).min().unwrap_or(0);
+    let mut before = None;
     for (_, file, number) in chunks {
         let Some(line) = texts.get(&file).and_then(|t| t.get(number as usize - 1)) else {
             continue;
         };
+        // a paragraph ended between two kept lines: end it here too, or the two run together
+        let last = before.replace((file, number));
+        if let Some((_, last)) = last.filter(|&(f, l)| f == analysis.main_file && f == file && l > begin)
+            && !frame.ends.contains(&number)
+            && let Some(blank) = blank_between(&texts[&file], last, number)
+        {
+            out.push('\n');
+            origin.push(Some((analysis.file_name(file).to_string(), blank)));
+        }
         let line = stand_ins.get(&(file, number)).unwrap_or(line);
         if current != Some(file) && file != analysis.main_file {
             let _ = writeln!(out, "%% from {}", analysis.file_name(file));
@@ -4115,34 +4129,67 @@ fn enclosing_groups(analysis: &Analysis, lines: &BTreeMap<FileId, BTreeSet<u32>>
     out
 }
 
-/// TeX breaks a paragraph as a whole, so all its lines are kept.
+/// The first blank line outside every brace between two lines (tex.web § 347, a `\par`).
+fn blank_between(text: &[String], after: u32, before: u32) -> Option<u32> {
+    let mut depth = 0;
+    (1..before).zip(text).find_map(|(line, l)| {
+        let blank = line > after && depth == 0 && l.trim().is_empty();
+        depth += brace_delta(l);
+        blank.then_some(line)
+    })
+}
+
+/// TeX breaks a paragraph as a whole, so all its lines are kept. The preamble sets no text (ltfiles.dtx, `\everypar`),
+/// so a character written there is a macro's and its line says nothing about where the paragraph stands.
 fn enclosing_paragraphs(
     analysis: &Analysis,
     lines: &BTreeMap<FileId, BTreeSet<u32>>,
-    frame: &[u32],
+    frame: &Frame,
+    main: &[String],
 ) -> Vec<(FileId, u32)> {
     let text = &analysis.facts.text;
     // A space counts only if its glue survives (tex.web § 816).
     let shows = |s: &crate::analysis::facts::Spot, c: char| {
         !c.is_whitespace() || analysis.facts.kept_spaces.contains_key(&s.span)
     };
-    let mine = |s: &crate::analysis::facts::Spot| !(s.span.file == analysis.main_file && frame.contains(&s.span.line));
+    let main_file = analysis.main_file;
+    let begin = frame.widths.keys().map(|at| at.line).min().unwrap_or(0);
+    let mine = |file: FileId, line: u32| !(file == main_file && frame.lines.contains(&line));
+    let kept = |file: FileId, line: u32| lines.get(&file).is_some_and(|k| k.contains(&line));
     type Lines = BTreeMap<FileId, (u32, u32)>;
     let mut spans: BTreeMap<usize, (Lines, bool)> = BTreeMap::new();
+    let mut called = BTreeSet::new();
     for ((of, spot), c) in paragraphs(text).into_iter().zip(&text.at).zip(text.chars.chars()) {
         if !shows(spot, c) || !inlined(analysis, spot.span.file) {
             continue;
         }
-        let (files, touched) = spans.entry(of).or_default();
         let line = spot.span.line;
+        if spot.span.file == main_file && line < begin {
+            called.insert(of);
+            continue;
+        }
+        let (files, touched) = spans.entry(of).or_default();
         let range = files.entry(spot.span.file).or_insert((line, line));
         *range = (range.0.min(line), range.1.max(line));
-        *touched |= mine(spot) && lines.get(&spot.span.file).is_some_and(|k| k.contains(&line));
+        *touched |= mine(spot.span.file, line) && kept(spot.span.file, line);
+    }
+    // a call that wrote such a character may stand above or below the lines seen: up to the blank lines around them
+    let inside = |line: u32| {
+        mine(main_file, line) && line > begin && main.get(line as usize - 1).is_some_and(|l| !l.trim().is_empty())
+    };
+    for (of, (files, touched)) in &mut spans {
+        let Some(range) = files.get_mut(&main_file).filter(|_| called.contains(of)) else { continue };
+        while inside(range.0 - 1) {
+            range.0 -= 1;
+        }
+        while inside(range.1 + 1) {
+            range.1 += 1;
+        }
+        *touched |= (range.0..=range.1).any(|line| mine(main_file, line) && kept(main_file, line));
     }
     let mut out = Vec::new();
     for (&file, &(a, b)) in spans.values().filter(|p| p.1).flat_map(|p| &p.0) {
-        let kept = lines.get(&file);
-        out.extend((a..=b).filter(|l| !kept.is_some_and(|k| k.contains(l))).map(|l| (file, l)));
+        out.extend((a..=b).filter(|&l| !kept(file, l)).map(|l| (file, l)));
     }
     out
 }
@@ -6168,8 +6215,8 @@ fn shape_of(
                     }
                     A::Until(delimiter) if delimiter == "{" => {
                         n += 1;
-                        // no brace round it: a bare number would read as part of the text
-                        body.push_str(&named.map_or_else(|| format!("⟨arg{n}⟩"), |f| f(n, '{')));
+                        // no brace round it: a bare number would read as part of the text, and no documented group is it
+                        body.push_str(&named.map_or_else(|| format!("⟨arg{n}⟩"), |f| f(n, '\0')));
                     }
                     A::Until(delimiter) => {
                         n += 1;
@@ -7696,11 +7743,57 @@ fn explain_most(
         if !out.iter().any(named) && !hints.iter().any(|h| h.starts_with(&format!("`{name}` has no meaning"))) {
             hints.push(match analysis.may_be_named(bare) {
                 true => format!("`{name}` may have a meaning: the run built a name it knows only in part"),
-                false => format!("`{name}` has no meaning the run gave it"),
+                false => no_meaning(bare),
             });
         }
     }
     Ok((out, hints, left))
+}
+
+fn no_meaning(bare: &str) -> String {
+    format!("`\\{bare}` has no meaning the run gave it")
+}
+
+/// [`explain_asked`], and a name the run gave no meaning is explained in the smallest document that loads what
+/// defines it: `needs` is that line, `also_in` who else does.
+pub fn explain_found(
+    analysis: &Analysis,
+    source: &str,
+    names: &[String],
+    all: bool,
+    at: Option<&str>,
+) -> Result<(Vec<Record>, Vec<String>), String> {
+    use crate::linter::shared;
+    let asked = |analysis: &Analysis, source: &str, names: &[String], at| {
+        for name in names {
+            super::said::said(analysis, crate::engine::tex::bare_name(name), None, true);
+        }
+        explain_asked(analysis, source, names, all, at)
+    };
+    let (mut records, mut hints) = asked(analysis, source, names, at)?;
+    for name in names {
+        let bare = crate::engine::tex::bare_name(name);
+        let Some(hint) = hints.iter().position(|h| *h == no_meaning(bare)) else { continue };
+        if let Some(lacks) = shared::lacks(analysis, bare) {
+            let (mut found, more) = asked(&lacks.run, &lacks.text, std::slice::from_ref(name), None)?;
+            if !found.is_empty() {
+                for record in &mut found {
+                    record.insert("needs".into(), json!(lacks.load));
+                    put_nonempty(record, "also_in", lacks.others.clone());
+                }
+                records.extend(found);
+                hints.splice(hint..=hint, more.into_iter().chain(lacks.run.limit_notes()));
+                continue;
+            }
+        }
+        let near: Vec<String> = shared::names_near(analysis, bare).iter().map(|n| format!("`\\{n}`")).collect();
+        let next = match near.is_empty() {
+            true => "Name the document that defines it with -f".to_string(),
+            false => format!("Close names: {}", near.join(", ")),
+        };
+        hints[hint] = format!("no installed package defines `\\{bare}`. {next}");
+    }
+    Ok((records, hints))
 }
 
 fn redefinitions(analysis: &Analysis, sym: Sym, total: usize) -> String {

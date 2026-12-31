@@ -14,6 +14,7 @@ pub struct Pass<'a> {
     pub grain: &'a str,
     pub hours: u32,
     pub lines: usize,
+    pub millis: u64,
     pub holders: usize,
     pub memory: f64,
     pub env: &'a [(&'a str, &'a str)],
@@ -22,6 +23,8 @@ pub struct Pass<'a> {
 pub struct Ran {
     pub status: ExitStatus,
     pub resumed: Option<Resumed>,
+    /// whether the preamble came from a format, for a resumed run that of the run its snapshot is from
+    pub formatted: bool,
 }
 
 #[derive(Clone)]
@@ -69,6 +72,12 @@ fn fnv(bytes: &[u8]) -> u64 {
     bytes.iter().fold(14695981039346656037, |h, &b| (h ^ b as u64).wrapping_mul(1099511628211))
 }
 
+/// What a pass sees of a file: of an `.aux` not the lines it skips ([`super::compile::unread`]).
+fn seen(path: &Path) -> String {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    digest(&super::compile::unread(ext, crate::util::read_whole(path).unwrap_or_default()))
+}
+
 fn meta(path: &Path) -> String {
     use std::os::unix::fs::MetadataExt;
     std::fs::metadata(path).map_or_else(
@@ -91,11 +100,15 @@ enum Rec {
     Pause(usize, u32, u64, u64),
 }
 
-fn parse(log: &str) -> Vec<Rec> {
-    let mut at = 0;
+/// The records of `log`, which starts at byte `at` of its file, and where the last whole one ends.
+fn parse(log: &str, mut at: u64) -> (Vec<Rec>, u64) {
+    let mut end = at;
     let mut out = Vec::new();
     for line in log.split_inclusive('\n') {
         at += line.len() as u64;
+        if !line.ends_with('\n') {
+            break;
+        }
         let f: Vec<&str> = line.trim_end_matches('\n').split('\t').collect();
         out.push(match f[..] {
             ["R", p, m, fd] => Rec::Read(p.into(), m.into(), fd.parse().unwrap_or(-1)),
@@ -105,39 +118,100 @@ fn parse(log: &str) -> Vec<Rec> {
             ["M", p] => Rec::Missing(p.into()),
             ["N", from, to] => Rec::Renamed(from.into(), to.into()),
             ["O", _, n, fd] => Rec::Open(n.parse().unwrap_or(usize::MAX), fd.parse().unwrap_or(-1)),
-            ["P", k, pid, w] if line.ends_with('\n') => {
+            ["P", k, pid, w] => {
                 Rec::Pause(k.parse().unwrap_or(0), pid.parse().unwrap_or(0), at, w.parse().unwrap_or(0))
             }
             _ => break,
         });
+        end = at;
     }
-    out
+    (out, end)
 }
 
 fn read_log(path: &Path) -> Vec<Rec> {
-    parse(&crate::util::read_to_string(path).unwrap_or_default())
+    parse(&crate::util::read_to_string(path).unwrap_or_default(), 0).0
+}
+
+/// Appends what the log at `path` holds past byte `end`.
+fn read_on(path: &Path, recs: &mut Vec<Rec>, end: &mut u64) {
+    use std::io::{Read, Seek};
+    let mut text = Vec::new();
+    let read = crate::util::open(path)
+        .and_then(|mut f| f.seek(std::io::SeekFrom::Start(*end)).and_then(|_| f.read_to_end(&mut text)));
+    if read.is_ok() {
+        let (more, at) = parse(&String::from_utf8_lossy(&text), *end);
+        recs.extend(more);
+        *end = at;
+    }
 }
 
 fn running(ctl: &Path) -> Option<u32> {
     crate::util::read_to_string(ctl.join("running")).ok()?.trim().parse().ok()
 }
 
-/// Whether holder `pid` of snapshot `k` lives. An ended one keeps its name until its parent reaps it, which the first
+/// Whether holder `pid` of snapshot `k` in `ctl` lives: a copied project's log names those of the project it is from. An ended one keeps its name until its parent reaps it, which the first
 /// process of a container may never do.
-fn holds(pid: u32, k: usize) -> bool {
+fn holds(pid: u32, k: usize, ctl: &Path) -> bool {
     let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).unwrap_or_default();
     let of = stat.split_once(" (").and_then(|(_, rest)| rest.rsplit_once(") "));
     of.is_some_and(|(name, state)| name == format!("satex-snap-{k}") && !state.starts_with(['Z', 'X']))
+        && works_in(pid, ctl)
+}
+
+fn works_in(pid: u32, ctl: &Path) -> bool {
+    let own = format!("SX_SNAP_DIR={}", ctl.display());
+    std::fs::read(format!("/proc/{pid}/environ")).is_ok_and(|e| e.split(|&b| b == 0).any(|v| v == own.as_bytes()))
 }
 
 fn session(p: &Pass) -> String {
     let env = super::compile::environment(p.env);
-    let fmt = p.command.iter().find_map(|a| a.strip_prefix("-fmt=")).map(|f| meta(&p.dir.join(format!("{f}.fmt"))));
+    // The way to the preamble is no part of it: a holder is past it, whether it came from a format or not ([`origin`]).
+    let way = |a: &&String| !a.starts_with("-fmt=") && *a != super::compile::PROGNAME;
+    let command: Vec<&str> = p.command.iter().filter(way).map(String::as_str).collect();
     let program = crate::project::paths::which(&p.command[0]).map(|w| meta(&w)).unwrap_or_default();
     let format = if p.grain == "minute" { "+%F %R" } else { "+%F" };
     let clock = Command::new("date").arg(format).output().map(|o| o.stdout).unwrap_or_default();
     let clock = String::from_utf8_lossy(&clock);
-    format!("{}\n{}\n{}\n{fmt:?}\n{program}\n{clock}", p.command.join(" "), p.file, env)
+    format!(
+        "{}\n{}\n{} {} {}\n{program}\n{:016x}\n{clock}",
+        command.join(" "),
+        p.file,
+        env,
+        p.lines,
+        p.millis,
+        fnv(LIBRARY)
+    )
+}
+
+/// Keeps what a run that begins with a format read through it: its log of reads has only the format's name.
+fn begin(p: &Pass, origin: &Path) {
+    for ext in ["key", "log", "fls", "of"] {
+        let _ = std::fs::remove_file(origin.with_extension(ext));
+    }
+    let Some(fmt) = p.command.iter().find_map(|a| a.strip_prefix("-fmt=")) else { return };
+    let real = p.dir.join(format!("{fmt}.fmt")).canonicalize().unwrap_or_default().display().to_string();
+    let base = real.strip_suffix(".fmt").unwrap_or_default();
+    // without a key the snapshots never hold
+    let _ = crate::util::write_atomic(&origin.with_extension("of"), format!("{base}.key\n{fmt}.fmt").as_bytes());
+    for ext in ["key", "log", "fls"] {
+        let _ = crate::util::copy(format!("{base}.{ext}"), origin.with_extension(ext));
+    }
+}
+
+/// The key of the format a run began with, and the name the run read it by.
+fn began_with(origin: &Path) -> Option<(String, String)> {
+    let of = crate::util::read_to_string(origin.with_extension("of")).ok()?;
+    of.split_once('\n').map(|(key, fmt)| (key.to_string(), fmt.to_string()))
+}
+
+/// The format may be gone, as only its inputs count, but one refused since broke this run too.
+fn began_soundly(origin: &Path, dir: &Path) -> bool {
+    let Some((key, _)) = began_with(origin) else { return !origin.with_extension("of").exists() };
+    let refused = |text: &str| text.lines().any(|l| l.starts_with(super::compile::UNUSABLE));
+    crate::util::read_to_string(origin.with_extension("key")).is_ok_and(|k| {
+        let inputs = k.split_once('\n').map_or("", |(_, rest)| rest);
+        !refused(&k) && super::compile::changed_input(dir, inputs).is_none()
+    }) && !crate::util::read_to_string(&key).is_ok_and(|k| refused(&k))
 }
 
 fn usable(recs: &[Rec], ctl: &Path, dir: &Path) -> Option<(Option<usize>, Resumed)> {
@@ -147,7 +221,7 @@ fn usable(recs: &[Rec], ctl: &Path, dir: &Path) -> Option<(Option<usize>, Resume
     let (mut found, mut at, mut ended, mut changed) = (None, None, 0, None);
     for (n, &i) in pauses.iter().enumerate() {
         let Rec::Pause(k, pid, ..) = recs[i] else { continue };
-        if !holds(pid, k) {
+        if !holds(pid, k, ctl) {
             ended += 1;
             continue;
         }
@@ -157,12 +231,16 @@ fn usable(recs: &[Rec], ctl: &Path, dir: &Path) -> Option<(Option<usize>, Resume
         }
         (found, at, ended) = (Some(i), Some(n + 1), 0);
     }
+    let short = |f: String| Path::new(&f).strip_prefix(dir).map(|f| f.display().to_string()).unwrap_or(f.clone());
+    let changed = changed.map(short);
     let later = (ended > 0).then_some(Unusable::Ended(ended)).or(changed.map(Unusable::Changed));
     (!pauses.is_empty()).then_some((found, Resumed { at, of: pauses.len(), later }))
 }
 
 fn changed_before(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> Option<String> {
     let said = |name: &str| crate::util::read_to_string(snap.join(name)).ok();
+    // judged by its inputs ([`began_soundly`])
+    let format = snap.parent().and_then(|ctl| began_with(&ctl.join(super::compile::ORIGIN))).map(|(_, f)| dir.join(f));
     let there = recs[..i].iter().find_map(|r| match r {
         Rec::Missing(p) if dir.join(p).exists() => Some(p),
         _ => None,
@@ -210,22 +288,22 @@ fn changed_before(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> Option<Str
             return true;
         }
         let file = dir.join(path);
+        if format.as_ref() == Some(&file) {
+            return true;
+        }
         let later = recs[j + 1..].iter().find_map(|e| match e {
             Rec::Hash(p, h) if p == path => Some(Some(h)),
             Rec::Wrote(p, _) if p == path => Some(None),
             _ => None,
         });
-        match later.flatten() {
+        let alike = match later.flatten() {
             Some(h) => crate::util::read_whole(&file).is_ok_and(|b| digest(&b) == *h),
-            None => {
-                meta(&file) == *was
-                    || said("hashes").is_some_and(|h| {
-                        h.lines().any(|l| {
-                            *l == format!("{j}\t{}", digest(&crate::util::read_whole(&file).unwrap_or_default()))
-                        })
-                    })
-            }
-        }
+            None => meta(&file) == *was,
+        };
+        alike
+            || said("hashes").is_some_and(|h| {
+                h.lines().any(|l| l.split_once('\t').is_some_and(|(n, h)| n == j.to_string() && h == seen(&file)))
+            })
     };
     recs[..i].iter().enumerate().find_map(|(j, r)| match r {
         Rec::Read(path, was, fd) | Rec::Reopen(path, was, fd) if !reads_alike(j, path, was, fd) => Some(path.clone()),
@@ -233,7 +311,10 @@ fn changed_before(recs: &[Rec], i: usize, snap: &Path, dir: &Path) -> Option<Str
     })
 }
 
-fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::collections::HashMap<String, String>) {
+type Memo = std::collections::HashMap<String, String>;
+
+/// `memo`: by path and stamp what this pass saw of a file, which it may have written since.
+fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, at: &Path, memo: &mut Memo) {
     let snap = ctl.join(k.to_string());
     let _ = std::fs::remove_dir_all(&snap);
     let _ = std::fs::create_dir_all(&snap);
@@ -281,13 +362,17 @@ fn keep_pause(recs: &[Rec], ctl: &Path, k: usize, dir: &Path, memo: &mut std::co
     let mut hashes = String::new();
     for (j, r) in recs.iter().enumerate() {
         let (Rec::Read(path, was, _) | Rec::Reopen(path, was, _)) = r else { continue };
-        if Path::new(path).is_absolute() || meta(&dir.join(path)) != *was {
+        let file = dir.join(path);
+        if Path::new(path).is_absolute() && !file.starts_with(at) || path.ends_with(".fmt") {
             continue;
         }
         let key = format!("{path}\t{was}");
-        let hash =
-            memo.entry(key).or_insert_with(|| digest(&crate::util::read_whole(dir.join(path)).unwrap_or_default()));
-        hashes += &format!("{j}\t{hash}\n");
+        if !memo.contains_key(&key) && meta(&file) == *was {
+            memo.insert(key.clone(), seen(&file));
+        }
+        if let Some(hash) = memo.get(&key) {
+            hashes += &format!("{j}\t{hash}\n");
+        }
     }
     let _ = crate::util::write_atomic(&snap.join("hashes"), hashes.as_bytes());
 }
@@ -297,7 +382,7 @@ fn thin(recs: &[Rec], ctl: &Path, max: usize, budget: u64, own: u32) {
     let mut live: Vec<(usize, u32, u64)> = recs
         .iter()
         .filter_map(|r| match *r {
-            Rec::Pause(k, pid, _, w) if holds(pid, k) => Some((k, pid, w)),
+            Rec::Pause(k, pid, _, w) if holds(pid, k, ctl) => Some((k, pid, w)),
             _ => None,
         })
         .collect();
@@ -360,25 +445,23 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
         }
     }
     let log_path = ctl.join("log");
-    let recs = read_log(&log_path);
+    let mut recs = read_log(&log_path);
     let session = session(p);
     let job_log = p.at.join(format!("{}.log", p.job));
     let shell = crate::util::read_to_string(&job_log).is_ok_and(|l| l.contains("runsystem("));
     let same = crate::util::read_to_string(ctl.join("session")).is_ok_and(|s| s == session) && !shell;
+    let origin = ctl.join(super::compile::ORIGIN);
+    let same = same && began_soundly(&origin, p.dir);
     let (pick, said) = same.then(|| usable(&recs, &ctl, p.dir)).flatten().unzip();
     let pick = pick.flatten();
     // a resumed run of an earlier build still going writes what this pass writes
-    let ours = |pid: &u32| {
-        let env = std::fs::read_to_string(format!("/proc/{pid}/environ"));
-        env.is_ok_and(|e| e.contains(&format!("SX_SNAP_DIR={}\0", ctl.display())))
-    };
-    if let Some(pid) = running(&ctl).filter(ours) {
+    if let Some(pid) = running(&ctl).filter(|&pid| works_in(pid, &ctl)) {
         crate::util::process::kill(pid, "KILL");
     }
     let keep_to = pick.map_or(0, |i| i + 1);
     for r in &recs[keep_to..] {
         if let Rec::Pause(k, pid, ..) = r {
-            if holds(*pid, *k) {
+            if holds(*pid, *k, &ctl) {
                 crate::util::process::kill(*pid, "KILL");
             }
             let _ = std::fs::remove_dir_all(ctl.join(k.to_string()));
@@ -397,6 +480,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     });
     if resumed.is_none() {
         let _ = crate::util::write_atomic(&log_path, b"");
+        begin(p, &origin);
     }
     crate::util::write_atomic(&ctl.join("session"), session.as_bytes()).ok()?;
     let term = ctl.join("out");
@@ -408,9 +492,9 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
     let waiter = match resumed {
         Some((k, pid)) => {
             say_to(&ctl.join(format!("cmd{k}")), "resume\n").ok()?;
-            let (mut tell, stop) = (ev.try_clone().ok()?, stop.clone());
+            let (mut tell, stop, ctl) = (ev.try_clone().ok()?, stop.clone(), ctl.clone());
             std::thread::spawn(move || {
-                while holds(pid, k) && !stop.load(std::sync::atomic::Ordering::SeqCst) {
+                while holds(pid, k, &ctl) && !stop.load(std::sync::atomic::Ordering::SeqCst) {
                     std::thread::sleep(std::time::Duration::from_millis(100));
                 }
                 if !stop.load(std::sync::atomic::Ordering::SeqCst) {
@@ -425,7 +509,7 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
             engine.args(&p.command[1..]).arg(&*crate::util::process::operand(p.file));
             engine.current_dir(p.dir).envs(p.env.iter().copied()).env("LD_PRELOAD", &lib);
             engine.env("SX_SNAP_DIR", &ctl).env("SX_SNAP_UNTIL", until.to_string());
-            engine.env("SX_SNAP_LINES", p.lines.to_string());
+            engine.env("SX_SNAP_LINES", p.lines.to_string()).env("SX_SNAP_MS", p.millis.to_string());
             engine.stdin(std::process::Stdio::null()).stdout(term_file.try_clone().ok()?).stderr(term_file);
             let mut child = engine.spawn().ok()?;
             let mut tell = ev.try_clone().ok()?;
@@ -436,8 +520,22 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
             })
         }
     };
+    let mut end = match (&resumed, pick.map(|i| &recs[i])) {
+        (Some(_), Some(Rec::Pause(_, _, end, _))) => *end,
+        _ => 0,
+    };
     let done = std::sync::atomic::AtomicBool::new(false);
-    let mut memo = std::collections::HashMap::new();
+    let mut memo = Memo::new();
+    let hashed = resumed.and_then(|(k, _)| crate::util::read_to_string(ctl.join(k.to_string()).join("hashes")).ok());
+    for (j, hash) in hashed.iter().flat_map(|h| h.lines()).filter_map(|l| l.split_once('\t')) {
+        if let Some(Rec::Read(path, was, _) | Rec::Reopen(path, was, _)) =
+            j.parse().ok().and_then(|j: usize| recs.get(j))
+        {
+            memo.insert(format!("{path}\t{was}"), hash.to_string());
+        }
+    }
+    recs.truncate(if end == 0 { 0 } else { keep_to });
+    let mut measured = std::time::Instant::now();
     let budget = (p.memory * ram() as f64) as u64;
     let own = resumed.map_or(0, |r| r.1);
     let status = std::thread::scope(|s| {
@@ -451,10 +549,15 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
             let f: Vec<&str> = line.split_whitespace().collect();
             match f[..] {
                 ["P", k, _] => {
-                    let recs = read_log(&log_path);
-                    keep_pause(&recs, &ctl, k.parse().unwrap_or(0), p.dir, &mut memo);
+                    read_on(&log_path, &mut recs, &mut end);
+                    keep_pause(&recs, &ctl, k.parse().unwrap_or(0), p.dir, p.at, &mut memo);
                     let _ = say_to(&ctl.join("go"), "go\n");
-                    thin(&recs, &ctl, p.holders, budget, own);
+                    // their memory takes as long to add up as a page to typeset: once a second, and at the end
+                    let few = recs.iter().filter(|r| matches!(r, Rec::Pause(..))).count() <= p.holders;
+                    if !few || measured.elapsed().as_secs() >= 1 {
+                        thin(&recs, &ctl, p.holders, budget, own);
+                        measured = std::time::Instant::now();
+                    }
                 }
                 ["S", _, pid] => {
                     let _ = crate::util::write_atomic(&ctl.join("running"), pid.as_bytes());
@@ -473,10 +576,13 @@ pub fn run(p: &Pass, start: &dyn Fn(), out: &(dyn Fn(&[u8]) + Sync)) -> Option<R
         crate::util::process::kill(pid, "KILL");
     }
     let _ = std::fs::remove_file(ctl.join("running"));
+    // left by a pass that was killed (`apart` in snap.c)
+    let _ = std::fs::remove_file(p.at.join(format!("{}.pdf.part", p.job)));
     let _ = waiter.join();
     thin(&read_log(&log_path), &ctl, p.holders, budget, 0);
     let status = std::os::unix::process::ExitStatusExt::from_raw(status?);
-    Some(Ran { status, resumed: said.filter(|s| s.at.is_some() == resumed.is_some()) })
+    let formatted = origin.with_extension("of").is_file();
+    Some(Ran { status, resumed: said.filter(|s| s.at.is_some() == resumed.is_some()), formatted })
 }
 
 /// The reader may be gone, and a plain open would then wait for good.
@@ -503,7 +609,7 @@ fn tail(term: &Path, from: u64, done: &std::sync::atomic::AtomicBool, out: &(dyn
 }
 
 pub fn wrap(args: &[String]) -> i32 {
-    let [keep, grain, hours, lines, holders, memory, command @ .., file] = args else { return 2 };
+    let [keep, grain, hours, lines, millis, holders, memory, command @ .., file] = args else { return 2 };
     let (lines, holders, memory) =
         (lines.parse().unwrap_or(0), holders.parse().unwrap_or(0), memory.parse().unwrap_or(0.0));
     let plain =
@@ -527,6 +633,7 @@ pub fn wrap(args: &[String]) -> i32 {
         grain,
         hours: hours.parse().unwrap_or(8),
         lines,
+        millis: millis.parse().unwrap_or(0),
         holders,
         memory,
         env: &[],
@@ -574,12 +681,12 @@ mod tests {
         // the kernel names a process after its program
         let holder = dir.join("satex-snap-3");
         std::os::unix::fs::symlink(crate::project::paths::which("true").unwrap(), &holder).unwrap();
-        let mut child = Command::new(&holder).spawn().unwrap();
+        let mut child = Command::new(&holder).env("SX_SNAP_DIR", dir.join("")).spawn().unwrap();
         let stat = format!("/proc/{}/stat", child.id());
         while !std::fs::read_to_string(&stat).unwrap().contains(") Z ") {
             std::thread::yield_now();
         }
-        assert!(!holds(child.id(), 3));
+        assert!(!holds(child.id(), 3, &dir.join("")));
         child.wait().unwrap();
     }
 
@@ -644,7 +751,7 @@ mod broken_input {
     fn no_snapshot_trace_is_too_broken() {
         const OWN: [&str; 12] = ["R\t", "U\t", "H\t", "W\t", "M\t", "N\t", "O\t", "P\t", "\t", "\n", "7", "/a"];
         for text in crate::util::broken(&OWN, 14, 10_000) {
-            parse(&text);
+            parse(&text, 0);
         }
     }
 }

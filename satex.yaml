@@ -984,6 +984,8 @@ compile:  # what satex compile runs and shows
     #! affects: speed
   snapshot_lines: 500  # lines of the project's .tex files between two snapshots. 0: at .aux files and \input only
     #! affects: speed
+  snapshot_ms: 1000  # CPU milliseconds of typesetting after which the next line takes a snapshot, however few lines it was. 0: by lines alone
+    #! affects: speed
   snapshot_holders: 64  # snapshots kept at most. Past it the one that saves the least CPU time ends. Only your own config sets it
     #! affects: speed
   snapshot_memory: 0.25  # share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends. Only your own config sets it
@@ -991,7 +993,7 @@ compile:  # what satex compile runs and shows
   timeout: 600  # seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit. Only your own config sets it
     #! affects: speed
   preview_timeout: 120  # seconds a TeX run that draws previews (arrow tips, shapes, fonts) may take before it is stopped. 0: no limit. Only your own config sets it
-  format_timeout: 120  # seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit. Only your own config sets it
+  format_timeout: 120  # seconds one run of a preamble format's dump may take: a dump past four times this is stopped and tried again, after six tries once an hour. 0: no limit. Only your own config sets it
     #! affects: speed
   max_request: 256MiB  # the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included. Only your own config sets it
     #! affects: output
@@ -1002,7 +1004,9 @@ compile:  # what satex compile runs and shows
     #! example: an unchanged picture is included from its extern, its code not run again
   memoize_pictures: 5  # with memoize on, load memoize for a pdfLaTeX document with at least this many TikZ pictures and none memoize would set otherwise. 0: never
     #! affects: speed
-  formats: 10  # preamble formats the satex build keeps in the cache (cache.dir, else .satex-build), the last used. A project keeps two. Only your own config sets it
+  format_size: 1GiB  # the most the preamble formats in the cache (cache.dir, else .satex-build) take together. Past it those one build alone made go first, then the longest unused. One in use stays. Only your own config sets it
+    #! affects: speed
+  format_days: 30  # days a preamble format stays unused in the cache. A project keeps two. 0: no limit. Only your own config sets it
     #! affects: speed
   skip: true  # a watch skips a rebuild when pdfTeX provably reads no changed byte, as for an edit inside a comment of the main file
     #! affects: speed

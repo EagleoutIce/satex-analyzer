@@ -3069,7 +3069,7 @@ fn hover_documentation_falls_back_along_one_chain() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-fn documented_sources_installed() -> bool {
+pub fn documented_sources_installed() -> bool {
     let out = std::process::Command::new("kpsewhich").args(["-var-value", "TEXMFDIST"]).output();
     let root = out.map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     std::path::Path::new(&root).join("source/latex/base/lterror.dtx").is_file()
@@ -6587,6 +6587,31 @@ fn reference_completion_browses_labels() {
     std::fs::remove_dir_all(dir).ok();
 }
 
+const LABEL_WRAPPERS: &str = "\\documentclass{article}\n\\newcommand\\siehe[1]{Abschnitt~\\ref{sec:#1}}\n\\newcommand\\abschnitt[2]{\\section{#1}\\label{sec:#2}}\n\\begin{document}\n\\abschnitt{Token}{token}\n\\abschnitt{Expansion}{expansion}\nMehr in \\siehe{}\nund \\ref{}.\n\\end{document}\n";
+
+/// Labels written and referred to through the user's own commands say what they point at, as `\ref` itself does.
+#[test]
+fn label_completion_says_number_and_title_through_wrappers() {
+    let (mut server, uri, dir) = open_set("labelwrap", LABEL_WRAPPERS, &[]);
+    for (at, prefix) in [("\\siehe{}", ""), ("\\ref{}", "sec:")] {
+        let (line, text) = LABEL_WRAPPERS.lines().enumerate().find(|(_, l)| l.contains(at)).unwrap();
+        let col = text.find(at).unwrap() + at.len() - 1;
+        let items = complete(&mut server, &uri, line as u32, col as u32);
+        let said: Vec<(&str, Option<&str>)> = (items.iter())
+            .map(|i| (i["label"].as_str().unwrap(), i["labelDetails"]["description"].as_str().or(i["detail"].as_str())))
+            .collect();
+        let (expansion, token) = (format!("{prefix}expansion"), format!("{prefix}token"));
+        let want = [
+            (expansion.as_str(), Some("§2: Expansion")),
+            (token.as_str(), Some("§1: Token")),
+            ("Browse all labels…", None),
+        ];
+        assert_eq!(said, want, "{at}: {items:?}");
+    }
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
 const SAVEBOX: &str = "\\documentclass{article}\n\\usepackage{tikz}\n\\usepackage{listings}\n\\begin{document}\n\\begin{tikzpicture}\n\\draw (0,0) -- (1,1);\n\\end{tikzpicture}\n\\begin{tikzpicture}\n\\draw (0,0) -- (1,1);\n\\end{tikzpicture}\n\\begin{lstlisting}\nx = {a % b}\n\\end{lstlisting}\n\\begin{tikzpicture}\n\\node {\\thepage};\n\\end{tikzpicture}\n\\begin{minipage}{2cm}Hi\\end{minipage}\n\\end{document}\n";
 
 #[test]
@@ -7126,6 +7151,34 @@ fn every_plugin_has_integration_support() {
     }
     assert_eq!(works_in(&["hover"]).iter().find(|(k, _)| *k == "intellij").unwrap().1, "full");
     assert_eq!(works_in(&["view"]).iter().find(|(k, _)| *k == "intellij").unwrap().1, "partial");
+}
+
+#[test]
+fn a_file_the_document_stops_reading_keeps_no_findings_until_it_is_edited() {
+    let main = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let chapter = "See~\\ref{nowhere}. \\nosuchthing\n";
+    let (mut server, uri, dir) = open_with("leftfile", &main("\\input{ch}"), &[("ch.tex", chapter)], &[]);
+    let (ch, read) = open_file(&mut server, &dir, "ch.tex");
+    let found = |p: &Value| p["params"]["diagnostics"].as_array().is_some_and(|f| !f.is_empty());
+    assert!(found(&read), "{read}");
+    let next = |server: &mut Server| loop {
+        let msg = server.published();
+        if msg["params"]["uri"] == ch.as_str() {
+            break msg;
+        }
+    };
+    let change = |server: &mut Server, uri: &str, text: String| {
+        let params = json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": text }] });
+        server.notify("textDocument/didChange", params);
+    };
+    change(&mut server, &uri, main("My own text."));
+    let left = next(&mut server);
+    assert!(!found(&left), "{left}");
+    change(&mut server, &ch, format!("{chapter}More.\n"));
+    let edited = next(&mut server);
+    assert!(found(&edited), "{edited}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(dir);
 }
 
 fn publishes(server: &mut Server, uri: &str, version: i64) -> Vec<Vec<(String, String, String)>> {

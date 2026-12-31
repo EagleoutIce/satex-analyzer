@@ -9,7 +9,7 @@ pub static RULES: &[Rule] = &[
         since: "0.2.0",
         category: Category::Correctness,
         severity: Severity::Info,
-        summary: "file read after what its code expects",
+        summary: "file read with what its code expects",
         explanation: "\
 A package or class read on its own may need what another one defines, as a
 beamer theme needs beamer's commands.  When `load.expect_detect` is on, SaTeX
@@ -20,8 +20,15 @@ engine has, SaTeX uses that engine.  A second reading counts only when it leaves
 fewer names undefined or fewer errors.  That a class loads the file is no reason
 to read the file under it.  Where several classes fit, the finding lists them.
 
-Fix by naming what the file expects in `load.expect` or `engine`, or by loading
-it with `\\RequirePackage` in the file itself.",
+A document that names no engine is read with pdflatex.  Where that run fails in
+the preamble, or meets primitives only another engine has, SaTeX runs the
+document with xelatex, then lualatex, and keeps the first that gets past that
+place.  Where you name the engine, SaTeX keeps it and only says which one gets
+past the error.
+
+Fix by naming the engine in the first line (`% !TeX program = xelatex`), what
+a package or class expects in `load.expect` or `engine`, or
+by loading it with `\\RequirePackage` in the file itself.",
         references: &[],
         fixes: &[],
         engines: &[],

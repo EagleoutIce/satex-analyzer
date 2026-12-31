@@ -4,7 +4,8 @@
 use std::path::Path;
 
 use super::markup::{
-    Places, anchors, argument, description, environments, group, names, placeholders, render, unquoted, usage, variants,
+    Places, anchors, argument, description, environments, group, names, placeholders, render, unquoted, usage,
+    variants, with_stars,
 };
 use super::{Audience, DocPlugin, Entry, stem};
 use crate::project::config::DocsConfig;
@@ -238,8 +239,14 @@ impl DocPlugin for Ltxdoc {
                         .collect(),
                     false => after.to_string(),
                 };
+                // `\DescribeMacro\x\marg{a}`: the name of the anchor begins the usage
+                let begun = || render(&with_stars(line, &doc), true);
                 for name in names(list) {
-                    let own = bare.then(|| format!("\\{name}{}", placeholders(line)));
+                    let own = match bare {
+                        true => Some(format!("\\{name}{}", placeholders(line))),
+                        false if line.starts_with(char::is_whitespace) => None,
+                        false => usage(&format!("\\{name}{}", begun()), &name),
+                    };
                     let usage = own.filter(|u| u.contains('⟨')).or_else(|| around.iter().find_map(|l| usage(l, &name)));
                     let text = description(&rest, Some(&name));
                     out.push(entry(name, usage, text, Audience::User, at));
@@ -428,6 +435,18 @@ mod tests {
         Ltxdoc.mine(&DocsConfig::default(), Path::new("classes.dtx"), dtx, &mut out);
         let a5 = out.iter().find(|e| e.name == "option:a5paper").and_then(|e| e.text.clone());
         assert_eq!(a5.as_deref(), Some("Sets the paper size to A5."), "{out:?}");
+    }
+
+    /// graphics writes the anchor without braces before the usage, with a command of its own for the star.
+    #[test]
+    fn an_anchor_without_braces_begins_the_usage() {
+        let dtx = "% \\def\\star{{\\ttfamily*}}\n% \\DescribeMacro\n%     \\show\\star\\oarg{x,y}\\marg{file}\\\\\n% Show a file.\n%\n% \\DescribeMacro\\plain see \\marg{x}.\n";
+        let mut out = Vec::new();
+        Ltxdoc.mine(&DocsConfig::default(), Path::new("x.dtx"), dtx, &mut out);
+        let get = |n: &str| out.iter().find(|e| e.name == n).expect(n);
+        assert_eq!(get("show").usage.as_deref(), Some("\\show*[⟨x,y⟩]{⟨file⟩}"));
+        assert_eq!(get("show").text.as_deref(), Some("Show a file."));
+        assert_eq!(get("plain").usage, None);
     }
 
     /// enumitem and titlesec show a usage in a verbatim line of a `desc`

@@ -295,6 +295,19 @@ impl Machine<'_> {
         (excess > 0).then_some((excess, width))
     }
 
+    /// How a hanging paragraph's lines are set, for the reports: nothing breaks one (tex.web § 848).
+    fn record_hang(&mut self) -> Option<()> {
+        let indent = self.dimen_parameter("hangindent").known().filter(|&i| i != 0)?;
+        self.no_par_shape().then_some(())?;
+        let hang = (indent, self.int_parameter("hangafter")?);
+        let (width, emergency) =
+            (self.dimen_parameter("hsize").known()?, self.dimen_parameter("emergencystretch").known());
+        let params = Params::read(width, emergency, self, |m, n| m.int_parameter(n), |m, n| m.glue_parameter(n))?;
+        let at = self.out.facts.text.at.len() as u32;
+        self.out.facts.text.breaks.push((at, Params { hang, ..params }));
+        Some(())
+    }
+
     /// tex.web § 816
     pub(crate) fn break_lines(&mut self, n: &Natural, last: bool) -> Option<(Vec<Broken>, u8)> {
         let p = n.para;
@@ -302,6 +315,7 @@ impl Machine<'_> {
             return None;
         }
         let first = p.lines == (0, 0);
+        self.record_hang();
         let even = self.line_width().known();
         let width = even.or_else(|| self.first_line_width().known().filter(|_| first))?;
         let emergency = self.dimen_parameter("emergencystretch").known();
@@ -338,6 +352,9 @@ impl Machine<'_> {
         }
         let chars = self.kp_chars(p.items?);
         let plain = self.margins_at_most(1);
+        if !plain && items.iter().any(|k| matches!(k, Kp::Box { kind: Kind::Accent, .. })) {
+            return None;
+        }
         let margins = if plain { None } else { self.margins(&items) };
         let exact = margins.and_then(|mut m| {
             line_break(items.clone(), start, fit0, last, &params, Some(&mut m), &mut Set(self, p.language))
@@ -811,9 +828,9 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
         let ok = loop {
             match items.get(e) {
                 Some(Kp::Box { chr: Some(_), .. } | Kp::Kern { explicit: false, .. }) => e += 1,
-                None | Some(Kp::Whatsit | Kp::Moved(_) | Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { .. }) => {
-                    break true;
-                }
+                None
+                | Some(Kp::Whatsit | Kp::Moved(_) | Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { .. })
+                | Some(Kp::Box { kind: Kind::Accent, .. }) => break true,
                 _ => break false,
             }
         };

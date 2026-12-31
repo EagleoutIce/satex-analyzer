@@ -3342,8 +3342,8 @@ fn written_by(analysis: &Analysis, record: &crate::queries::query::Record) -> Op
 
 struct Ranks<'a>(crate::fixed::HashMap<&'a str, usize>);
 
-/// (in text: only contains what was typed; in text: needs math), then (the typed name itself last, math first in math,
-/// not a prefix, another case, the sort text).
+/// (in text: only contains what was typed; in text: needs math, unless typed in full), then (the typed name itself last,
+/// math first in math, not a prefix, another case, the sort text).
 type Ranked = ((bool, bool), bool, bool, bool, bool, String);
 
 impl<'a> Ranks<'a> {
@@ -3413,7 +3413,8 @@ fn command_items(
             let sort_text = format!("{lead}{prior}{label}");
             let whole = label != cased;
             let prefix = lower.starts_with(&typed);
-            let place = (!math && !prefix, !math && is_math);
+            // the list is cut behind `shown` names: never the one typed
+            let place = (!math && !prefix, !math && is_math && whole);
             Some(((place, whole, lead.is_empty(), !prefix, !label.starts_with(cased), sort_text), row))
         })
         .collect();

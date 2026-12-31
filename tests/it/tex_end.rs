@@ -22,8 +22,10 @@ fn nothing_is_reported_past_a_fatal_stop() {
     if !crate::support::installed() || !crate::support::installed_file_has("fontspec.sty", "cannot-use-pdftex") {
         return;
     }
-    let found =
-        lint("fatal", "\\documentclass{article}\n\\usepackage{fontspec}\n\\begin{document}\nHello.\n\\end{document}\n");
+    let found = lint(
+        "fatal",
+        "% !TeX program = pdflatex\n\\documentclass{article}\n\\usepackage{fontspec}\n\\begin{document}\nHello.\n\\end{document}\n",
+    );
     assert!(found.iter().any(|f| f.contains("requires either XeTeX or")), "{found:#?}");
     assert!(found.iter().all(|f| !f.contains("expl-syntax-left-on") && !f.starts_with("null")), "{found:#?}");
 }
@@ -320,7 +322,9 @@ fn the_read_that_stops_a_fatal_message_is_no_second_error() {
         return;
     }
     let raised = |tag: &str, head: &str| {
-        let source = format!("\\documentclass{{article}}\n{head}\n\\begin{{document}}\nx\n\\end{{document}}\n");
+        let source = format!(
+            "% !TeX program = pdflatex\n\\documentclass{{article}}\n{head}\n\\begin{{document}}\nx\n\\end{{document}}\n"
+        );
         lint(tag, &source).into_iter().filter(|f| f.contains("raised-error")).collect::<Vec<_>>()
     };
     let fatal = raised("stop", "\\usepackage{fontspec}");

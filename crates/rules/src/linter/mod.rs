@@ -24,6 +24,7 @@ pub mod clones;
 pub mod colors;
 pub mod correctness;
 pub mod dashes;
+pub mod encodings;
 pub mod expl3;
 pub mod files;
 pub mod ignored;
@@ -54,6 +55,7 @@ pub mod xref;
 
 static RULES: &[&[Rule]] = &[
     correctness::RULES,
+    encodings::RULES,
     expl3::RULES,
     bibliography::RULES,
     bibdb::RULES,

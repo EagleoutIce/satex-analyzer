@@ -82,6 +82,12 @@ load:
 
 Some classes run on some engines only, such as the Japanese ones. If neither your settings, the build file nor a comment names an engine, SaTeX takes, in this order: an option of `\documentclass` naming a program (`[uplatex]`), the folder of the class (`tex/platex/`), the format it asks for (`\NeedsTeXFormat{pLaTeX2e}`), or the first engine option it declares if `pdflatex` is none of them. So `jsarticle` is read with `platex`, and `jlreq` with `uplatex`.
 
+### How a run chooses the engine
+
+A document that names no engine is read with `pdflatex`. If that run fails in the preamble, or meets a primitive that only another engine has (`\directlua`), SaTeX runs the document with `xelatex`, then with `lualatex`, and keeps the first that gets past that place. `xelatex` comes first because SaTeX reads its runs more precisely. The finding `expected-load` names the engine taken, and `satex query summary` shows it. `satex compile` uses the same one.
+
+To choose yourself, write `% !TeX program = lualatex` on the first line, or set `engine`. SaTeX never overrides an engine you name. If every engine fails, the error of `pdflatex` stays. `load.expect_detect: false` turns the choice off.
+
 ### Engines and other special support
 
 - **Engines.** TeX, e-TeX and pdfTeX are fully supported. **LuaTeX and XeTeX are experimental**: SaTeX knows all their primitives but not all they do. LuaHBTeX and LuaJIT variants count as LuaTeX. pTeX and upTeX, for Japanese, are read with their character classes, writing directions and font metrics, and what SaTeX lacks there is unknown rather than undefined. `pdflatex-dev` and the like read `tex/latex-dev`.

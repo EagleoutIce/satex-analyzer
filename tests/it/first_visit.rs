@@ -263,6 +263,55 @@ fn an_editor_session_answers_from_open_to_fix() {
     server.shutdown();
 }
 
+/// The index of all installed packages is not built yet: findings do not wait for it, their fixes come with it.
+#[test]
+fn findings_come_before_the_index_of_the_installation() {
+    if !support::installed() {
+        return;
+    }
+    warm();
+    let text = "\\documentclass{article}\n\\begin{document}\nx\n\n\\end{document}\n";
+    let dir = folder("no-index", &[("a.tex", text), ("cache/keep", "")]);
+    for file in std::fs::read_dir(support::test_cache()).unwrap().flatten() {
+        let name = file.file_name();
+        if name.to_string_lossy().starts_with("format-") && name.to_string_lossy().ends_with(".postcard") {
+            std::fs::copy(file.path(), dir.join("cache").join(name)).unwrap();
+        }
+    }
+    let uri = format!("file://{}", dir.join("a.tex").display());
+    let mut command = support::satex();
+    command.env("SATEX_CACHE", dir.join("cache"));
+    command.args(["lsp", "--set", "lsp.answer_ms=0"]).current_dir(&dir);
+    let mut server = Server::spawn(command);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    let open = json!({ "textDocument": { "uri": uri, "languageId": "latex", "version": 1, "text": text } });
+    server.notify("textDocument/didOpen", open);
+    server.published();
+    let typed = text.replace("x\n\n", "x\n\\toprule\n");
+    let change = json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": typed }] });
+    let found = timed("typing", EDIT, || {
+        server.notify("textDocument/didChange", change);
+        server.published()
+    });
+    let wrong = found["params"]["diagnostics"].as_array().cloned().unwrap_or_default();
+    let undefined = wrong.iter().find(|d| d["message"].as_str().is_some_and(|m| m.contains("\\toprule")));
+    let range = undefined.unwrap_or_else(|| panic!("the typed command is not reported: {wrong:?}"))["range"].clone();
+    let until = Instant::now() + support::limit(COLD_LINT);
+    loop {
+        let params = json!({ "textDocument": { "uri": uri }, "range": range, "context": { "diagnostics": [] } });
+        let id = server.request("textDocument/codeAction", params);
+        let actions = server.response(id)["result"].to_string();
+        if actions.contains("booktabs") {
+            break;
+        }
+        assert!(Instant::now() < until, "no fix loads booktabs: {actions}");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    server.shutdown();
+}
+
 #[test]
 fn fix_never_writes_an_end_into_a_file_without_a_beginning() {
     if !support::installed() {

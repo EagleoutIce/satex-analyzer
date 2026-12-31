@@ -15,7 +15,7 @@ use crate::engine::builtins::LoadKind;
 use crate::engine::tex::{Meaning, Sym, UNNUMBERED};
 use crate::project::config::Config;
 use crate::queries::interface::{
-    Again, Dialect, Key, Kind, Tried, Ty, effects, fingerprint, offered_keys, stem, unwritten,
+    Again, Dialect, Key, Kind, Tried, Ty, effects, fingerprint, offered_keys, shown, stem, unwritten,
 };
 use crate::queries::query::{Record, place};
 
@@ -85,7 +85,8 @@ fn offered(document: &Analysis, package: &str, steps: u64) -> Result<Offered, St
     let text = asked.source(&before, "");
     let (cfg, path) = (asked.cfg.clone(), asked.dir.join(SOURCE));
     let again = move || Machine::analyze(&text, Some(&path), &cfg);
-    let offered = read_off(&run, stem(package), &tried, steps, Some(Again { run: &again, took }));
+    let mut offered = read_off(&run, stem(package), &tried, steps, Some(Again { run: &again, took }));
+    asked.confirm(&run, &before, &mut offered.features);
     if let Some(kept) = kept
         && crate::analysis::probe::whole(&asked.cfg)
     {
@@ -180,6 +181,26 @@ impl<'d> Alone<'d> {
         let (refused, unsure): (Vec<&str>, Vec<&str>) = seeming.difference(&taken).copied().partition(sure);
         let named = |families: Vec<&str>| families.into_iter().map(str::to_string).collect();
         Tried { refused: named(refused), unsure: named(unsure) }
+    }
+
+    /// A trial sets an option after the load, but LaTeX takes it while loading. So an error is claimed only as the
+    /// document that gives the option raises it, or as the trial does where that run does not end.
+    fn confirm(&self, plain: &Analysis, before: &str, features: &mut [Feature]) {
+        let raised = |a: &Analysis| -> BTreeSet<String> {
+            let certain = a.facts.raised.iter().filter(|e| e.certain);
+            certain.map(|e| shown(e.text.split("\n\n").next().unwrap_or_default())).collect()
+        };
+        let own = raised(plain);
+        for feature in features {
+            let erred = feature.record.get("errors").and_then(Json::as_array).is_some_and(|e| !e.is_empty());
+            let name = feature.id.strip_prefix(self.root).and_then(|n| n.strip_prefix('/'));
+            let Some(name) = name.filter(|_| erred && feature.option) else { continue };
+            let with = self.analyze(before, &format!("[{}]", name.replacen('/', "=", 1)));
+            if crate::queries::verdict::incomplete(&with, 0).is_none() {
+                let errors: Vec<String> = raised(&with).difference(&own).cloned().collect();
+                feature.record.insert("errors".into(), json!(errors));
+            }
+        }
     }
 
     /// The run, and what stands before the load in its source.

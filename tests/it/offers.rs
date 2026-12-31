@@ -76,6 +76,25 @@ fn a_list_due_at_once_loses_no_name() {
     assert!(shaped(&bare) == 0 && shaped(&whole) > 0, "the shapes are what takes time");
 }
 
+#[test]
+fn a_whole_name_typed_is_offered_among_hundreds() {
+    if !support::installed() {
+        return;
+    }
+    let shown = support::config().conventions.completion.shown;
+    let letter = |n: usize| char::from(b'a' + n as u8);
+    let many: String = (0..=shown).map(|i| format!("\\def\\s{}{}{{text}}\n", letter(i / 26), letter(i % 26))).collect();
+    let text = format!(
+        "\\documentclass{{article}}\n\\newcommand{{\\s}}{{\\mathrm s}}\n{many}\\begin{{document}}\nText\n\n\\end{{document}}\n"
+    );
+    let analysis = satex::analysis::machine::Machine::analyze(&text, None, &support::config());
+    let path = analysis.file_name(analysis.main_file).to_string();
+    let offered = |typed: &&str| offers_now(&analysis, &path, &text, typed, "").0.iter().any(|i| i.label == typed[1..]);
+    // the first answer finds out that the name needs a formula
+    let lost: Vec<&str> = ["\\in", "\\pi", "\\s"].into_iter().filter(|t| !offered(t) || !offered(t)).collect();
+    assert!(lost.is_empty(), "{lost:?}");
+}
+
 fn written(item: &CompletionItem) -> String {
     let edit = item.text_edit.as_ref().map(|e| match e {
         CompletionTextEdit::Edit(e) => e.new_text.clone(),

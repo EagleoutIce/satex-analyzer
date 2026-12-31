@@ -61,6 +61,15 @@ impl Definition {
         self.mac.as_ref().map_or(0, |m| m.arity())
     }
 
+    /// One place may define a name in a group and, run again, outside of it: the definition lasts as the longest one.
+    pub fn outlast(defs: &mut crate::fixed::Chunked<Definition>, i: usize, depth: u16, global: bool) {
+        if defs.get(i).is_some_and(|d| depth < d.depth || global && !d.global) {
+            let site = &mut defs[i];
+            site.depth = site.depth.min(depth);
+            site.global |= global;
+        }
+    }
+
     pub fn rerun(
         defs: &mut crate::fixed::Chunked<Definition>,
         i: usize,

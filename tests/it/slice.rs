@@ -589,3 +589,30 @@ fn a_standalone_slice_sizes_the_picture_the_run_found() {
     assert!(text.contains("{example-image}") && text.contains("bb=0 0"), "{text}");
     let _ = std::fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn a_preamble_macros_text_pulls_in_no_paragraph_after_the_one_asked_for() {
+    let source = "\\documentclass{article}\n\\newcommand\\eins{A}\n\\newcommand\\zwei{B}\n\\begin{document}\n\
+                  Hier steht \\eins.\n\nHier steht \\zwei.\n\nEin ganz anderer Absatz.\n\n\\eins\n\\end{document}\n";
+    let analysis = analyze_kernel(source);
+    let text = reconstruction(&analysis, source, &[], Some(At { line: 5, col: 12, end: None, file: None }));
+    assert!(text.contains("Hier steht \\eins."), "{text}");
+    assert!(!text.contains("zwei") && !text.contains("anderer"), "{text}");
+}
+
+#[test]
+fn two_kept_paragraphs_stay_two() {
+    let source = "\\documentclass{article}\n\\begin{document}\nVorher.\n\nHier steht.\n\\end{document}\n";
+    let analysis = analyze_kernel(source);
+    let text = reconstruction(&analysis, source, &[], Some(At { line: 5, col: 2, end: None, file: None }));
+    assert!(text.contains("Vorher.\n\nHier steht."), "{text}");
+}
+
+#[test]
+fn a_call_that_writes_a_paragraphs_first_line_stays_in_it() {
+    let source = "\\documentclass{article}\n\\newcommand\\eins{A}\n\\begin{document}\n\
+                  \\eins\ndann der Rest.\n\\end{document}\n";
+    let analysis = analyze_kernel(source);
+    let text = reconstruction(&analysis, source, &[], Some(At { line: 5, col: 1, end: None, file: None }));
+    assert!(text.contains("\\eins\ndann der Rest."), "{text}");
+}

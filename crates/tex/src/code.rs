@@ -395,6 +395,7 @@ codes! {
     MissingBibliography = "missing-bibliography": LintOnly,
     MissingBibliographyStyle = "missing-bibliography-style": LintOnly,
     MissingBox = "missing-box": Followed Warning { fault: Fault::Error },
+    LetterOutsideEncoding = "letter-outside-encoding": LintOnly,
     MissingCharacter = "missing-character": LintOnly,
     MissingCs = "missing-cs": Followed Warning { fault: Fault::Tex(None) },
     MissingDatabase = "missing-database": LintOnly,

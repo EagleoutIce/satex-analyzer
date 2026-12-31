@@ -909,23 +909,9 @@ fn call_at(report: &Report, name: &str, at: Span) -> Option<String> {
 }
 
 fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<Fix> {
-    let Some(mut package) = super::shared::providing_package(report.analysis, name) else { return Vec::new() };
     let written = report.edits().text(at.file).and_then(|(_, text)| call_with_arguments(&text, at, name));
     let call = written.as_ref().filter(|w| w.1).map(|w| w.0.clone());
-    let indexed = super::shared::provider(report.analysis, name).as_ref() == Some(&package);
-    if let Some(call) = call.as_ref().filter(|_| indexed) {
-        package = super::shared::provider_for(report.analysis, name, call, &[]).unwrap_or(package);
-    }
-    let mut packages = super::shared::wider_packages(report.analysis, &package, name);
-    packages.retain(|p| super::shared::defines_still(report.analysis, p, name));
-    if let Some(call) = &call {
-        packages.retain(|p| super::shared::takes(report.analysis, p, call));
-    }
-    if packages.is_empty() {
-        let whole = super::shared::whole_package(report.analysis, &package)
-            .filter(|p| call.as_ref().is_none_or(|call| super::shared::takes(report.analysis, p, call)));
-        packages.push(whole.unwrap_or(package));
-    }
+    let mut packages = super::shared::packages_for(report.analysis, name, call.as_deref());
     let mode = report.analysis.facts.expansions.iter().find(|e| e.span == at && e.meaning.undefined()).map(|e| e.mode);
     if let Some((call, _)) = written.as_ref().filter(|w| !w.0.ends_with(name))
         && let Some(math) = mode.and_then(|m| m.test(crate::engine::mode::Modes::ANY_MATH))
@@ -2330,6 +2316,12 @@ fn shell_escape(report: &mut Report) {
     let mut seen = std::collections::HashSet::new();
     for occurrence in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::ShellEscape) {
         let (span, via) = report.site(occurrence);
+        // a file the document writes itself, or an installed package, runs it where the document reads that file
+        let (span, read) = match report.index().own(span.file) {
+            true => (span, None),
+            false => crate::linter::shared::requested_at(analysis, report.text(), span),
+        };
+        let via = read.map(|file| format!(" (reading {file})")).or(via);
         if !seen.insert((span, &occurrence.key)) {
             continue;
         }

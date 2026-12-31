@@ -65,9 +65,9 @@ fn location(record: &Record) -> String {
 }
 
 #[rustfmt::skip]
-const COLUMNS: [&str; 64] = [
+const COLUMNS: [&str; 66] = [
     "index", "warning", "covered", "rules", "id", "step", "severity", "category", "number", "code", "kind", "status",
-    "tag", "name", "callee", "key", "char", "letter", "subject", "same_counter", "part_of", "for", "means", "when", "context", "defined", "redefined", "usage", "effective", "error", "installed", "newest", "note",
+    "tag", "name", "callee", "key", "char", "letter", "subject", "same_counter", "part_of", "for", "means", "when", "context", "defined", "redefined", "usage", "needs", "also_in", "effective", "error", "installed", "newest", "note",
     "signature", "left_out", "roles", "types", "parameters", "arity", "takes", "uses", "count", "value", "default", "governs", "package",
     "class", "by", "detail", "fix", "message", "does", "about", "comment", "arguments", "documentation", "expands", "may_expand", "creates", "body", "reference", "root",
     "file", "state",
@@ -268,6 +268,9 @@ fn by_context(records: &[Record]) -> Vec<Grouped> {
         .collect()
 }
 
+/// JSON lists every other package.
+const MOST_OTHERS: usize = 5;
+
 pub fn fields(records: &[Record], links: Links) -> String {
     let (mut out, records) = (String::new(), shown(records.to_vec()));
     for (index, (record, contexts)) in by_context(&records).iter().enumerate() {
@@ -309,6 +312,12 @@ pub fn fields(records: &[Record], links: Links) -> String {
                     Some(1) => "1 time, in this run".to_string(),
                     Some(n) => format!("{n} times, in this run"),
                     None => plain(&record[column]),
+                },
+                "also_in" => match record[column].as_array().filter(|a| a.len() > MOST_OTHERS) {
+                    Some(all) => {
+                        format!("{}, {} more", plain(&all[..MOST_OTHERS].into()), all.len() - MOST_OTHERS)
+                    }
+                    None => field(record, column),
                 },
                 _ => field(record, column),
             };

@@ -1481,9 +1481,11 @@ fn colors_read_as_color_names() {
     };
     assert!(line("usage", "colorlet").ends_with("{⟨color name⟩}"), "{text}");
     assert!(line("types", "colorlet") == "#4 color name", "{text}");
-    assert!(line("usage", "color").ends_with("{⟨color name⟩}"), "{text}");
+    // xcolor.dtx: `\DescribeMacro\color\marg{color}`
+    let color = if crate::lsp::documented_sources_installed() { "{⟨color⟩}" } else { "{⟨color name⟩}" };
+    assert!(line("usage", "color").ends_with(color), "{text}");
     // xcolor.sty: `\def\textcolor#1#{\@textcolor{#1}}`, so the text up to the brace is an argument, and the name the next
-    assert!(line("usage", "textcolor").starts_with(r"\textcolor⟨arg1⟩{⟨color name⟩}"), "{text}");
+    assert!(line("usage", "textcolor").starts_with(&format!(r"\textcolor⟨arg1⟩{color}")), "{text}");
     assert_eq!(line("types", "textcolor"), "#2 color name", "{text}");
     assert!(["colorlet", "color", "textcolor"].iter().all(|n| !line("types", n).contains("key")), "{text}");
 }
@@ -1818,4 +1820,27 @@ fn text_of_an_unknown_test_is_none_of_the_callers() {
         let record = explain_one(&analysis, "w");
         assert_eq!(str_field(&record, "signature").unwrap_or_default(), expected, "{definition}");
     }
+}
+
+#[test]
+fn a_keys_value_types_no_argument_but_makes_it_a_key_list() {
+    if !installed() {
+        return;
+    }
+    let types = |package: &str, call: &str| {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{{package}}}\n\\begin{{document}}\n{call}\n\\end{{document}}"
+        );
+        let dir = crate::support::tmp_root().join(format!("satex-key-list-{package}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("doc.tex"), source).unwrap();
+        let args = ["query", "explain", r"\includegraphics", "-f", "doc.tex"];
+        let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.lines().find(|l| l.trim_start().starts_with("types ")).unwrap_or_default().to_string()
+    };
+    let keys = types("graphicx", r"\includegraphics[width=2cm]{example-image}");
+    assert!(keys.contains("#1 options") && !keys.contains("#1 dimen"), "{keys}");
+    let lengths = types("graphics", r"\includegraphics[0,0][20,20]{example-image}");
+    assert!(lengths.contains("#1 dimen") && lengths.contains("#2 dimen"), "{lengths}");
 }

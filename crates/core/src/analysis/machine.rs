@@ -37,6 +37,7 @@ pub use package_cache::served as cache_served;
 pub use package_cache::{TreeSize, tree_sizes};
 pub use satex_tex::analysis::machine::*;
 pub use start::Deferred;
+pub use start::Doubt;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 pub use stream::{PREFIX, Passed, Stream, passing, streaming};
@@ -894,7 +895,7 @@ impl Analysis {
             };
             m.register_file(path.display().to_string(), kind);
         }
-        m.read_plugins(source, main);
+        start::as_settled(source, main, cfg, || m.read_plugins(source, main));
         let base = m.base.clone();
         let mut seen = HashSet::default();
         for load in loads.iter_mut().filter(|l| l.kind.is_package()) {

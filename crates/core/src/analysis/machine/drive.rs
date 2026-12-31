@@ -183,6 +183,9 @@ impl<'a> Machine<'a> {
             let text = crate::project::overlay::read_to_string(&path).ok()?;
             Some((path, text))
         });
+        if let Some(engine) = start::chosen_engine() {
+            self.out.plugins.take_engine(engine);
+        }
         self.out.plugins.read_made(self.resolver.distribution());
     }
 

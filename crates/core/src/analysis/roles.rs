@@ -239,7 +239,8 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
     typed.sort_unstable_by_key(|(at, _)| **at);
     for (at, ty) in typed {
         let Some((text, byte)) = source(*at) else { continue };
-        if let Some(key) = value_key(text, byte) {
+        let key = value_key(text, byte);
+        if let Some(key) = key {
             values.push((key.to_string(), *ty));
         }
         let Some((cmd, arg, open, optional)) = enclosing_call(text, byte) else { continue };
@@ -261,7 +262,9 @@ fn typed(analysis: &Analysis) -> (Typed, Vec<(String, Ty)>, Vec<Scanned>) {
         let command = !matches!(meaning, crate::engine::tex::Meaning::Register(..))
             && !matches!(meaning.prim(), Some(crate::engine::builtins::Primitive::Register(_)));
         if command && !bodies.contains(&(at.file, first)) {
-            out.entry(cmd.to_string()).or_default().push((arg, *ty, optional));
+            // the value of one key types the key; the argument holding it is a key list
+            let keyed = key.is_some_and(|k| k.starts_with(char::is_alphabetic));
+            out.entry(cmd.to_string()).or_default().push((arg, if keyed { Ty::Options } else { *ty }, optional));
         }
     }
     scanned.sort_unstable();

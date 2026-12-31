@@ -380,13 +380,19 @@ impl Machine<'_> {
         }
     }
 
-    /// tex.web § 889, tex.web § 848
-    pub(crate) fn line_shape(&mut self) -> [Dim; 2] {
+    pub(crate) fn no_par_shape(&mut self) -> bool {
         let parshape = self.intern("\u{4}parshape");
         match self.env.value(parshape) {
-            Value::Int(0) => {}
-            Value::Unknown if self.env.get(parshape).is_none() => {}
-            _ => return self.par_shape_span().unwrap_or([Dim::ANY; 2]),
+            Value::Int(0) => true,
+            Value::Unknown => self.env.get(parshape).is_none(),
+            _ => false,
+        }
+    }
+
+    /// tex.web § 889, tex.web § 848
+    pub(crate) fn line_shape(&mut self) -> [Dim; 2] {
+        if !self.no_par_shape() {
+            return self.par_shape_span().unwrap_or([Dim::ANY; 2]);
         }
         if self.dimen_parameter("hangindent") != Dim::exact(0) {
             return [Dim::ANY; 2];

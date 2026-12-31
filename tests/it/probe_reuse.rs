@@ -533,20 +533,31 @@ fn idle_trials_are_of_the_text_s_commands_bounded_and_kept() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("probes-idle"));
     let mut cfg = config();
     (cfg.cache.dir, cfg.cache.answers) = (Some(dir.clone()), true);
-    let trials = |left: &mut usize| {
-        let run = Machine::analyze(source, None, &cfg);
+    let mut own = cfg.clone();
+    own.conventions.completion.common.clear();
+    let trials = |cfg: &satex::project::config::Config, left: &mut usize| {
+        let run = Machine::analyze(source, None, cfg);
         let runs = satex::util::work::during("probe", || satex::queries::query::probe_used(&run, None, left)).1;
         satex::analysis::answers::save(&run, true);
         runs
     };
     let mut left = 2;
-    assert!(trials(&mut left) > 0 && left == 0, "two names at most, {left} left");
+    assert!(trials(&own, &mut left) > 0 && left == 0, "two names at most, {left} left");
     let mut left = 2;
-    assert!(trials(&mut left) > 0, "the third name");
+    assert!(trials(&own, &mut left) > 0, "the third name");
     let mut left = 32;
-    trials(&mut left);
+    trials(&own, &mut left);
     assert!(left > 0, "the rest fit the bound");
     let mut left = 32;
-    assert_eq!((trials(&mut left), left), (0, 32), "all of them kept");
+    assert_eq!((trials(&own, &mut left), left), (0, 32), "all of them kept");
+    // then the commands most documents type, as many as the bound has room for each time
+    let most = cfg.conventions.completion.common.len().div_ceil(32);
+    let rounds = (0..=most).map(|_| {
+        let mut left = 32;
+        (trials(&cfg, &mut left), left)
+    });
+    let rounds: Vec<_> = rounds.collect();
+    assert!(rounds[0].0 > 0, "{rounds:?}");
+    assert_eq!(rounds[most], (0, 32), "all of them kept: {rounds:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }

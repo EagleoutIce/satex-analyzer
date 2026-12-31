@@ -42,6 +42,8 @@ pub fn lines(
         text.breaks[..upto].last().filter(|&&(at, _)| at as usize > from)
     });
     let params = match last {
+        // the lines of a hanging paragraph are not all as wide
+        Some((_, p)) if p.hang.0 != 0 => return None,
         Some(&(_, p)) => p,
         None => {
             let width = facts.dimen("hsize")?;

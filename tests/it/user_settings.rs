@@ -284,7 +284,9 @@ fn a_project_that_ignores_other_configs_keeps_what_only_the_user_sets() {
 
 #[test]
 fn the_bounds_of_shared_caches_are_the_users_own() {
-    for key in ["limits.cache_size", "limits.checkpoint_disk", "compile.formats", "cache.dir"] {
+    for key in
+        ["limits.cache_size", "limits.checkpoint_disk", "compile.format_size", "compile.format_days", "cache.dir"]
+    {
         assert!(user_keys().iter().any(|k| k == key), "{key}");
     }
 }

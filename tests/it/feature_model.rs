@@ -150,6 +150,23 @@ fn a_load_only_key_is_marked_not_an_error() {
 }
 
 #[test]
+fn a_package_an_option_loads_is_read_in_its_trial() {
+    let rows = model("fmlate");
+    let per = row(&rows, "fmlate/per");
+    assert!(per["errors"].as_array().is_some_and(Vec::is_empty), "{per:#?}");
+    assert!(has(per, "loads", "fmlatedep"), "{per:#?}");
+}
+
+#[test]
+fn an_error_is_claimed_as_the_document_with_the_option_raises_it() {
+    let rows = model("fmlate");
+    let early = row(&rows, "fmlate/early");
+    assert!(early["errors"].as_array().is_some_and(Vec::is_empty), "{early:#?}");
+    let bad = row(&rows, "fmlate/bad");
+    assert!(bad["errors"].as_array().is_some_and(|e| !e.is_empty()), "{bad:#?}");
+}
+
+#[test]
 fn a_void_options_sentinel_is_no_default() {
     let dir: PathBuf = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/fmodel");
     let path = dir.join("main.tex");

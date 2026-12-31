@@ -138,8 +138,9 @@ Every key with its default. `load.packages` means `packages:` under `load:`. Lin
 | --- | --- | --- |
 | `compile.clock` | `"minute"` | the clock a document may read for the build's skip: minute (TeX's \time, sound) or day (assumes only \today reads it). SOURCE_DATE_EPOCH does not change the skip key |
 | `compile.explain` | `true` | explain the build's messages by a full analysis. false explains by rule only |
-| `compile.format_timeout` | `120` | seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit. Only your own config sets it |
-| `compile.formats` | `10` | preamble formats the satex build keeps in the cache (cache.dir, else .satex-build), the last used. A project keeps two. Only your own config sets it |
+| `compile.format_days` | `30` | days a preamble format stays unused in the cache. A project keeps two. 0: no limit. Only your own config sets it |
+| `compile.format_size` | `"1.0 GiB"` | the most the preamble formats in the cache (cache.dir, else .satex-build) take together. Past it those one build alone made go first, then the longest unused. One in use stays. Only your own config sets it |
+| `compile.format_timeout` | `120` | seconds one run of a preamble format's dump may take: a dump past four times this is stopped and tried again, after six tries once an hour. 0: no limit. Only your own config sets it |
 | `compile.lint` | `true` | list the analysis's own findings (style, spelling, typography: every rule of satex lint) beside the build's messages |
 | `compile.max_request` | `"256.0 MiB"` | the largest request the local page servers (satex gui, the playground's) take: a project sent to compile, its images included. Only your own config sets it |
 | `compile.memoize` | `true` | extract memoize's externs between passes with its TeX method (no shell escape, Perl or Python) and tell memoize not to. false: memoize extracts as the document says |
@@ -151,6 +152,7 @@ Every key with its default. `load.packages` means `packages:` under `load:`. Lin
 | `compile.snapshot_hours` | `8` | hours a snapshot waits for a build before it ends. Only your own config sets it |
 | `compile.snapshot_lines` | `500` | lines of the project's .tex files between two snapshots. 0: at .aux files and \input only |
 | `compile.snapshot_memory` | `0.25` | share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends. Only your own config sets it |
+| `compile.snapshot_ms` | `1000` | CPU milliseconds of typesetting after which the next line takes a snapshot, however few lines it was. 0: by lines alone |
 | `compile.snapshots` | `"day"` | engine snapshots at each .aux the engine writes, each \input and every snapshot_lines lines (Linux x86-64): an edit resumes at the last matching one. day or minute: the clock a resumed pass keeps. off |
 | `compile.system` | `"auto"` | the build system: auto, latexmk, arara, tectonic, make, l3build, engine or satex. auto takes arara directives, Tectonic.toml, latexmkrc, then satex's build. Only your own config sets it |
 | `compile.timeout` | `600` | seconds a build asked for by a page (satex gui, the playground's server) may run before the server stops it. 0: no limit. Only your own config sets it |
@@ -664,6 +666,12 @@ load:
 ### How a class chooses the engine
 
 Some classes run on some engines only, such as the Japanese ones. If neither your settings, the build file nor a comment names an engine, SaTeX takes, in this order: an option of `\documentclass` naming a program (`[uplatex]`), the folder of the class (`tex/platex/`), the format it asks for (`\NeedsTeXFormat{pLaTeX2e}`), or the first engine option it declares if `pdflatex` is none of them. So `jsarticle` is read with `platex`, and `jlreq` with `uplatex`.
+
+### How a run chooses the engine
+
+A document that names no engine is read with `pdflatex`. If that run fails in the preamble, or meets a primitive that only another engine has (`\directlua`), SaTeX runs the document with `xelatex`, then with `lualatex`, and keeps the first that gets past that place. `xelatex` comes first because SaTeX reads its runs more precisely. The finding `expected-load` names the engine taken, and `satex query summary` shows it. `satex compile` uses the same one.
+
+To choose yourself, write `% !TeX program = lualatex` on the first line, or set `engine`. SaTeX never overrides an engine you name. If every engine fails, the error of `pdflatex` stays. `load.expect_detect: false` turns the choice off.
 
 ### Engines and other special support
 

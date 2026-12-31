@@ -2,9 +2,12 @@
 
 use super::*;
 use crate::analysis::facts::Code;
+use crate::plugins::Kind;
 use crate::plugins::tool::makeindex;
+use crate::project::config::{Engine, Profile};
+use crate::project::overlay::{Read, Recorder};
 use crate::util::ends::{Ends as _, class_file, package_file};
-use crate::util::slot::Held;
+use crate::util::slot::{Held, within};
 
 type Made = Option<(PathBuf, Option<String>)>;
 
@@ -567,7 +570,9 @@ impl<'a> Machine<'a> {
                 }
                 analysis
             }
-            None => Machine::without_what_crashed(|| Machine::analyze_single(source, path, cfg)),
+            None => Machine::without_what_crashed(|| {
+                Machine::under_its_engine(source, path, cfg, |_| Machine::analyze_single(source, path, cfg))
+            }),
         };
         let own = matches!(
             crate::project::config::Profile::of_name(path),
@@ -743,7 +748,7 @@ impl<'a> Machine<'a> {
     pub fn analyze_build(source: &str, path: Option<&Path>, cfg: &'a Config) -> Analysis {
         match path.filter(|_| cfg.limits.build_runs > 1) {
             Some(path) => Machine::build(&mut checkpoint::Checkpoints::new(cfg), source, path, cfg, false),
-            None => Machine::analyze_single(source, path, cfg),
+            None => Machine::under_its_engine(source, path, cfg, |_| Machine::analyze_single(source, path, cfg)),
         }
     }
 
@@ -801,7 +806,12 @@ impl<'a> Machine<'a> {
             if checkpoints.kept_any() {
                 package_cache::SERVED.set(true);
             }
-            let analysis = Machine::build_from(checkpoints, source, path, cfg, keep);
+            let analysis = Machine::under_its_engine(source, Some(path), cfg, |anew| {
+                if anew {
+                    checkpoints.forget();
+                }
+                Machine::build_from(checkpoints, source, path, cfg, keep)
+            });
             if analysis.crashed() {
                 checkpoints.forget();
             }
@@ -839,6 +849,7 @@ impl<'a> Machine<'a> {
         let mut history = Vec::new();
         let mut left: Vec<PathBuf> = Vec::new();
         let mut leftovers = false;
+        let mut left_join = false;
         let mut before = BuildPending::default();
         let last = checkpoints.pending.clone().filter(|(run, _)| keep && run.is_none());
         // Run 1 reads the files a finished build left, as latexmk does.
@@ -855,6 +866,9 @@ impl<'a> Machine<'a> {
             if pending.run == 0 {
                 left = files.placed.clone();
                 leftovers = !left.is_empty();
+                left_join = (left.iter()).any(|at| {
+                    crate::project::overlay::text(at).is_some_and(|t| t.chars().any(crate::engine::tex::written_join))
+                });
             }
             widened = pending.widened.into_iter().collect();
             written = pending.written.into_iter().map(|(at, texts)| (at, texts.into_iter().collect())).collect();
@@ -1089,6 +1103,12 @@ impl<'a> Machine<'a> {
             }
             laps.lap("files changed");
             drop(laps);
+            // A left join stands while the sources write what it holds. Else it is of other sources and would hide
+            // what these take turns on, so the build starts from nothing.
+            if left_join && run == first && changed.iter().any(|c| c.2) {
+                drop((files, in_build));
+                return Machine::build_from(checkpoints, source, path, cfg, keep);
+            }
             if cfg.verbose >= 1 {
                 let names: Vec<_> = (changed.iter().filter(|c| c.2).filter_map(|(at, ..)| at.file_name()))
                     .map(|n| n.to_string_lossy())
@@ -2203,5 +2223,342 @@ impl Expected {
         format!(
             "read after {files}, {why}.{set} Set `load.expect: [{files}]` to say so, or `load.expect_detect: false`"
         )
+    }
+}
+
+// The engine of a document that names none. Where the default engine's run fails in the preamble or meets primitives
+// only another engine has, the same text runs under the others, and the first that gets past that place is taken.
+// No package is known by name: only the runs decide.
+
+/// XeTeX before LuaTeX: Lua code hides from satex what it typesets.
+const PREFERRED: [Engine; 2] = [Engine::XeTeX, Engine::LuaTeX];
+
+thread_local! {
+    static CHOSEN: std::cell::Cell<Option<Engine>> = const { std::cell::Cell::new(None) };
+}
+
+pub(super) fn chosen_engine() -> Option<Engine> {
+    CHOSEN.get()
+}
+
+type Key = (Option<PathBuf>, String);
+
+static SETTLED: std::sync::Mutex<Option<HashMap<Key, Settled>>> = std::sync::Mutex::new(None);
+
+/// What a run's engine may be to blame for.
+#[derive(Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Lacks {
+    /// Lines of the main file: where TeX stopped, and the errors raised up to `\begin{document}`.
+    stop: Option<u32>,
+    errors: Vec<(u32, String)>,
+    names: Vec<String>,
+}
+
+impl Lacks {
+    fn of(run: &Analysis, source: &str) -> Lacks {
+        let line_of = |at: usize| source[..at].bytes().filter(|b| *b == b'\n').count() as u32 + 1;
+        let body = crate::engine::tex::uncommented_text(source).find("\\begin{document}").map_or(u32::MAX, line_of);
+        let line = |mut at: Span| {
+            const NESTED: usize = 64;
+            for _ in 0..NESTED {
+                if at.file == run.main_file {
+                    return Some(at.line);
+                }
+                at = run.facts.loads.iter().find(|l| l.file == Some(at.file))?.span;
+            }
+            None
+        };
+        let stop = run.stopped.iter().find(|at| at.file == run.main_file).map(|at| at.line);
+        let raised = run.facts.raised.iter().filter(|r| r.certain);
+        let mut errors: Vec<_> = raised.filter_map(|r| Some((line(r.span)?, r.text.clone()))).collect();
+        errors.retain(|(at, _)| *at <= body);
+        let undefined = run.facts.expansions.iter().filter(|e| e.meaning.undefined() && e.cds.is_empty());
+        let own = undefined.filter(|e| run.project_file(e.span.file)).map(|e| run.interner.name(e.name));
+        let mut names: Vec<String> =
+            own.filter(|n| crate::engine::exec::primitive_of_any(n).is_some()).map(str::to_string).collect();
+        errors.sort();
+        errors.dedup();
+        names.sort();
+        names.dedup();
+        Lacks { stop, errors, names }
+    }
+
+    /// Less is better: a later stop, then fewer errors. They count up to the first line that fails under `other` too:
+    /// its cause is no engine's, and every error after it may follow from it.
+    fn failed(&self, other: &Lacks) -> (std::cmp::Reverse<u32>, usize) {
+        let fails = |at: &u32| other.errors.iter().any(|(line, _)| line == at);
+        let shared = self.errors.iter().map(|(at, _)| *at).filter(fails).min().unwrap_or(u32::MAX);
+        let own = self.errors.iter().filter(|(at, _)| *at < shared).count();
+        (std::cmp::Reverse(self.stop.unwrap_or(u32::MAX)), own)
+    }
+
+    fn rank(&self, other: &Lacks) -> (std::cmp::Reverse<u32>, usize, usize) {
+        let (stop, errors) = self.failed(other);
+        (stop, errors, self.names.len())
+    }
+
+    /// The same failures, wherever an edit moved them.
+    fn same(&self, other: &Lacks) -> bool {
+        let texts = |l: &Lacks| l.errors.iter().map(|e| e.1.clone()).collect::<Vec<_>>();
+        (self.stop.is_some(), &self.names, texts(self)) == (other.stop.is_some(), &other.names, texts(other))
+    }
+
+    /// The last line to run for the same failures. TeX's stop may stand past its cause, at what a command looked for.
+    fn through(&self) -> Option<u32> {
+        self.errors.iter().map(|e| e.0).max().or(self.stop)
+    }
+
+    fn fits(&self, engine: Engine) -> bool {
+        let has = crate::engine::builtins::primitive_names(engine);
+        self.names.iter().all(|n| has.contains_key(n.as_str()))
+    }
+
+    fn place(&self) -> Option<u32> {
+        self.errors.first().map(|e| e.0).or(self.stop)
+    }
+
+    fn said(&self, was: &str, now: &str) -> (u32, String) {
+        let keep = format!("`% !TeX program = {now}` on the first line keeps it");
+        match (self.place(), self.names.as_slice()) {
+            (Some(line), _) => (line, format!("{was} fails here, so SaTeX runs {now}. {keep}")),
+            (None, names) => {
+                let names: Vec<String> = names.iter().map(|n| format!("`\\{n}`")).collect();
+                let names = names.join(", ");
+                (1, format!("read with {now}, whose engine has the primitives this document uses: {names}. {keep}"))
+            }
+        }
+    }
+}
+
+/// For a server that cannot run another engine itself (the playground downloads each one's files and starts again):
+/// what the run's engine may be to blame for, and the engines to try. None for an error TeX goes on after, which a
+/// document's own mistake raises under every engine.
+#[derive(serde::Serialize)]
+pub struct Doubt {
+    /// Smaller is better: how much was left at TeX's stop, the errors, the names.
+    pub failed: [u32; 3],
+    pub others: Vec<&'static str>,
+    pub line: Option<u32>,
+    pub names: Vec<String>,
+}
+
+impl Doubt {
+    pub fn of(run: &Analysis, source: &str) -> Option<Doubt> {
+        let lacks = Lacks::of(run, source);
+        let engine = lacks.stop.is_some() || !lacks.names.is_empty();
+        let others = PREFERRED.into_iter().filter(|e| engine && *e != run.plugins.engine && lacks.fits(*e));
+        let others = others.map(Engine::as_str).collect();
+        (lacks != Lacks::default()).then(|| Doubt {
+            failed: [u32::MAX - lacks.stop.unwrap_or(u32::MAX), lacks.errors.len() as u32, lacks.names.len() as u32],
+            others,
+            line: lacks.place(),
+            names: lacks.names,
+        })
+    }
+}
+
+/// Holds while the text up to the last failure and every file read by then are the same.
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
+struct Settled {
+    engine: Option<Engine>,
+    /// [`setup_key`]: an engine named in a comment or a build file changes it.
+    setup: u64,
+    lines: u32,
+    text: u64,
+    reads: Vec<Read>,
+    /// Primitives of `engine` that decided for it.
+    names: Vec<String>,
+    said: Vec<(u32, String)>,
+    /// What no other engine mends.
+    left: Option<Lacks>,
+}
+
+fn first_lines(source: &str, lines: u32) -> &str {
+    let end = source.match_indices('\n').nth((lines as usize).saturating_sub(1)).map_or(source.len(), |(at, _)| at + 1);
+    if lines == 0 { "" } else { &source[..end] }
+}
+
+/// A text cut to be run. A command at its end that looks for an option finds a token, not the end of the file.
+fn cut(text: &str) -> String {
+    format!("{}\n\\relax\n", text.trim_end_matches('\n'))
+}
+
+impl Settled {
+    fn holds(&self, source: &str, setup: u64) -> bool {
+        self.setup == setup
+            && self.text == crate::caches::format::digest(first_lines(source, self.lines).as_bytes())
+            && self.reads.iter().all(Read::holds)
+    }
+
+    /// Whether the document still uses the primitives that decided.
+    fn used(&self, run: &Analysis) -> bool {
+        let used = |n: &String| {
+            let sym = run.interner.lookup(n);
+            run.facts.expansions.iter().any(|e| Some(e.name) == sym && run.project_file(e.span.file))
+        };
+        self.names.is_empty() || run.stopped() || self.names.iter().any(used)
+    }
+
+    fn file(key: &Key, cfg: &Config) -> Option<PathBuf> {
+        use crate::caches::format;
+        let on = cfg.cache.enabled && cfg.cache.document && !cfg.cache.rebuild;
+        let name = format!("{key:?} {}", format::cache_key());
+        Some(
+            format::cache_dir(cfg)
+                .filter(|_| on)?
+                .join(format!("engine-{:016x}.postcard", format::digest(name.as_bytes()))),
+        )
+    }
+
+    fn known(key: &Key, cfg: &Config, source: &str, setup: u64) -> Option<Settled> {
+        let held = crate::util::lock(&SETTLED).get_or_insert_with(Default::default).get(key).cloned();
+        held.or_else(|| crate::caches::kept(&Settled::file(key, cfg)?)).filter(|s| s.holds(source, setup))
+    }
+
+    fn keep(&self, key: Key, cfg: &Config) {
+        if let Some(file) = Settled::file(&key, cfg).filter(|_| self.engine.is_some()) {
+            crate::caches::keep(&file, self);
+        }
+        crate::util::lock(&SETTLED).get_or_insert_with(Default::default).insert(key, self.clone());
+    }
+}
+
+fn key(path: Option<&Path>, cfg: &Config) -> Key {
+    (path.map(|p| std::path::absolute(p).unwrap_or_else(|_| p.into())), cfg.analysis_key().to_string())
+}
+
+fn setup(source: &str, path: Option<&Path>, cfg: &Config) -> u64 {
+    let found = Machine::discovered(cfg, &Machine::base_of(path));
+    setup_key(cfg, source, path.unwrap_or(Path::new("")), &found)
+}
+
+/// A text without a file is a trial run of satex's own, which asks about one engine. A run that leaves out what the
+/// document loads fails for that.
+fn finds(path: Option<&Path>, cfg: &Config) -> bool {
+    let own = matches!(Profile::of_name(path), Some(Profile::Package | Profile::Class));
+    path.is_some()
+        && !own
+        && cfg.engine.is_none()
+        && cfg.load.expect_detect
+        && cfg.load.classes
+        && cfg.load.packages
+        && CHOSEN.get().is_none()
+}
+
+/// What `run` reads with the engine an earlier run found for this text.
+pub(super) fn as_settled<T>(source: &str, path: Option<&Path>, cfg: &Config, run: impl FnOnce() -> T) -> T {
+    let known = finds(path, cfg).then(|| Settled::known(&key(path, cfg), cfg, source, setup(source, path, cfg)));
+    let stands = |s: &Settled| s.names.is_empty() || s.names.iter().any(|n| source.contains(&format!("\\{n}")));
+    within(&CHOSEN, known.flatten().filter(stands).and_then(|s| s.engine).or(CHOSEN.get()), run).0
+}
+
+impl<'a> Machine<'a> {
+    /// Finds the engine by the text's first `lines` (all up to the body's start where `None`), for a build that failed.
+    pub fn find_engine(source: &str, lines: Option<u32>, path: &Path, cfg: &'a Config) {
+        let text = match lines {
+            Some(lines) => first_lines(source, lines),
+            None => {
+                let body = crate::engine::tex::uncommented_text(source).find("\\begin{document}");
+                &source[..body.unwrap_or(source.len())]
+            }
+        };
+        let text = &cut(text);
+        Machine::under_its_engine(text, Some(path), cfg, |_| Machine::analyze_once(text, Some(path), cfg));
+    }
+
+    /// `run` runs the whole document. An engine that the user names in any way is kept: then a finding says which gets
+    /// past the error.
+    pub(super) fn under_its_engine(
+        source: &str,
+        path: Option<&Path>,
+        cfg: &'a Config,
+        mut run: impl FnMut(bool) -> Analysis,
+    ) -> Analysis {
+        if !finds(path, cfg) {
+            return run(false);
+        }
+        let (key, setup) = (key(path, cfg), setup(source, path, cfg));
+        let mut settled = Settled::known(&key, cfg, source, setup).unwrap_or_default();
+        let mut best = within(&CHOSEN, settled.engine, || run(false)).0;
+        if settled.engine.is_some() && !settled.used(&best) {
+            settled = Settled::default();
+            best = run(true);
+        }
+        let mut lacks = Lacks::of(&best, source);
+        let whose = best.plugins.source(Kind::Engine);
+        let free = settled.engine.is_some() || whose == "default";
+        let ends = |a: &Analysis| a.crashed() || a.stopped() || crate::analysis::probe::unwanted();
+        let latex = best.plugins.kernel == crate::plugins::Kernel::Latex && !best.plugins.kernel_assumed();
+        if ends(&best) || !latex || !free && !matches!(whose, "magic comment" | "build configuration") {
+            return best;
+        }
+        if settled.engine.is_none() && settled.left.as_ref().is_none_or(|l| !l.same(&lacks)) {
+            settled = Settled::default();
+        }
+        let mut tried = vec![best.plugins.engine];
+        // a run that a limit or a newer text cut says nothing about its engine
+        let mut whole = true;
+        let programs = Engine::PROGRAMS.iter().filter(|(p, _)| p.ends_with("latex")).map(|(_, e)| e.family());
+        for engine in PREFERRED.into_iter().chain(programs) {
+            if lacks == Lacks::default() || settled.left.as_ref().is_some_and(|l| l.same(&lacks)) {
+                break;
+            }
+            let through = lacks.through();
+            let only_named = !PREFERRED.contains(&engine) && lacks.names.is_empty();
+            if tried.contains(&engine) || only_named || !lacks.fits(engine) || !free && through.is_none() {
+                continue;
+            }
+            tried.push(engine);
+            let recorder = Recorder::start();
+            if let Some(lines) = through {
+                let text = &cut(first_lines(source, lines));
+                // `best` keeps the encoding that its columns count in
+                let trial = || within(&CHOSEN, Some(engine), || Machine::analyze_once(text, path, cfg)).0;
+                let trial = crate::engine::source::with(crate::engine::source::encoding(), trial);
+                if crate::analysis::probe::unwanted() {
+                    return best;
+                }
+                whole &= !ends(&trial);
+                let left = Lacks::of(&trial, text);
+                if ends(&trial) || left.failed(&lacks) >= lacks.failed(&left) {
+                    continue;
+                }
+            }
+            let mut reads = recorder.reads();
+            reads.retain(|r| Some(&*r.path) != path);
+            let was = best.plugins.program.clone();
+            if !free {
+                let line = lacks.place().unwrap_or(1);
+                let now = engine.program();
+                settled.said = vec![(line, format!("{now} gets past this error, but the {whose} asks for {was}"))];
+                break;
+            }
+            let next = within(&CHOSEN, Some(engine), || run(true)).0;
+            let left = Lacks::of(&next, source);
+            if crate::analysis::probe::unwanted() {
+                return next;
+            }
+            whole &= !ends(&next);
+            if next.crashed() || left.rank(&lacks) >= lacks.rank(&left) {
+                crate::engine::source::set_encoding(best.plugins.engine.encoding());
+                continue;
+            }
+            settled.said = vec![lacks.said(&was, engine.program())];
+            settled.engine = Some(engine);
+            settled.lines = settled.lines.max(through.unwrap_or(0));
+            settled.reads.extend(reads);
+            settled.names = std::mem::take(&mut lacks.names);
+            (best, lacks) = (next, left);
+        }
+        for (line, message) in &settled.said {
+            let at = Span { file: best.main_file, line: *line, col: 1 };
+            best.facts.diagnostics.push(finding(Code::ExpectedLoad, at, message.clone()));
+        }
+        if lacks != Lacks::default() || settled.engine.is_some() {
+            settled.text = crate::caches::format::digest(first_lines(source, settled.lines).as_bytes());
+            (settled.setup, settled.left) = (setup, whole.then_some(lacks));
+            settled.keep(key, cfg);
+        }
+        best
     }
 }

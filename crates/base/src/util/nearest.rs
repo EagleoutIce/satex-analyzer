@@ -1,16 +1,21 @@
 //! The known name a misspelled one means.
 
 pub fn closest<'a>(name: &str, known: &'a [String]) -> Option<&'a str> {
+    let near = near(name, known).into_iter();
+    near.min_by_key(|&(d, k)| (d, k.len().abs_diff(name.len()), k)).map(|(_, k)| k)
+}
+
+/// The known names a misspelled one may mean, with the edits to each.
+pub fn near<'a>(name: &str, known: &'a [String]) -> Vec<(usize, &'a str)> {
     let count = name.chars().count();
     let limit = (count / 4).max(1);
     known
         .iter()
         .filter(|k| k.as_str() != name)
         .filter(|k| k.chars().count().abs_diff(count) <= limit)
-        .map(|k| (edits(name, k), k))
+        .map(|k| (edits(name, k), k.as_str()))
         .filter(|&(d, k)| d <= limit || shuffled(name, k))
-        .min_by_key(|&(d, k)| (d, k.len().abs_diff(name.len()), k.as_str()))
-        .map(|(_, k)| k.as_str())
+        .collect()
 }
 
 fn shuffled(a: &str, b: &str) -> bool {

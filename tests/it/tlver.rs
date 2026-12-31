@@ -105,3 +105,31 @@ fn a_second_compat_query_leaves_the_database_alone() {
     std::fs::remove_file(cache.join("tlver/db.tlv")).unwrap();
     assert_eq!(compat().0, first.0);
 }
+
+/// Findings kept from an unchanged file's last lint hold only for the version database they saw.
+#[test]
+fn kept_findings_follow_the_database_that_comes_and_goes() {
+    let Some(dist) = dist() else { return };
+    if !dist.parent().is_some_and(|root| root.join("tlpkg/texlive.tlpdb").is_file()) {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("clash-later"));
+    let cache = crate::support::own_cache(dir.join("cache"));
+    let package = "\\ProvidesPackage{box}\n\\newcommand\\openbox{x}\n";
+    std::fs::write(dir.join("box.sty"), package).unwrap();
+    let document = "\\documentclass{article}\n\\usepackage{amsthm}\n\\begin{document}\nx\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), document).unwrap();
+    let satex = |args: &[&str]| {
+        let mut command = crate::support::satex();
+        let out = command.env("SATEX_CACHE", &cache).args(args).current_dir(&dir).output().unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
+    };
+    let lint = || satex(&["lint", "-f", "box.sty", "--format", "compact"]);
+    let without = lint();
+    assert!(without.contains("no TeX Live version database"), "{without}");
+    satex(&["query", "compat", "-f", "main.tex"]);
+    let with = lint();
+    assert!(with.contains("also defined by amsthm.sty"), "the database is there now: {with}");
+    std::fs::remove_file(cache.join("tlver/db.tlv")).unwrap();
+    assert_eq!(lint(), without, "the database is gone again");
+}

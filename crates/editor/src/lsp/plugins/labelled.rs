@@ -69,7 +69,6 @@ pub(super) fn browse(uri: &str, pos: lsp_types::Position, typed: &str) -> lsp_ty
     lsp_types::CompletionItem {
         label: "Browse all labels…".into(),
         kind: Some(lsp_types::CompletionItemKind::FOLDER),
-        detail: Some("theorems, figures, tables, sections, equations: kind, number, caption, place".into()),
         filter_text: Some(typed.into()),
         sort_text: Some("~".into()),
         insert_text: Some(typed.into()),

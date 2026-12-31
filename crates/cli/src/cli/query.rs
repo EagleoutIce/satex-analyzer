@@ -59,6 +59,8 @@ pub fn help(name: &str) -> Option<String> {
     Some(out)
 }
 
+const LOOK_UP: &str = "Look up a command: satex query explain '\\section'";
+
 /// All queries by group, each with what it answers and an example.
 pub fn listing() -> String {
     let (mut out, mut group) = (String::new(), "");
@@ -69,18 +71,27 @@ pub fn listing() -> String {
         }
         out += &format!("  {name:<17} {}\n  {:<17} satex query {}\n", query.about(), "", query.examples()[0]);
     }
-    out + "\nMore on one: satex query NAME --help\n"
+    out + &format!("\nMore on one: satex query NAME --help\n{LOOK_UP}\n")
 }
 
 fn such_as(query: Query) -> String {
     format!("such as `satex query {}`", query.examples()[0])
 }
 
+fn next_step() -> String {
+    format!("`satex query --list` names them all\n{LOOK_UP}")
+}
+
+/// For `satex query` alone.
+pub fn unnamed() -> String {
+    format!("no query named. {}", next_step())
+}
+
 pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>, args: &[String]) -> Result<Query, String> {
     let query = Query::parse(name).ok_or_else(|| {
         let names: Vec<String> = Query::listed().map(|(name, _)| name.to_string()).collect();
         let near = crate::util::nearest::closest(name, &names).map(|n| format!(", did you mean `{n}`?"));
-        format!("unknown query `{name}`{} `satex query --list` names them all", near.unwrap_or(".".into()))
+        format!("unknown query `{name}`{} {}", near.unwrap_or(".".into()), next_step())
     })?;
     let takes = takes(name);
     match (query, text, for_) {
@@ -159,7 +170,7 @@ pub fn run(
         });
         return Ok(Output::Records(names.collect()));
     }
-    let name = name.ok_or("expected a query name. Try --list")?;
+    let name = name.ok_or_else(unnamed)?;
     let query = known(name, text.is_some(), prefix.is_some(), for_, args)?;
     let (mut text, mut prefix, mut for_, mut args) = (text, prefix, for_, args);
     if let Some((first, rest)) = args.split_first() {

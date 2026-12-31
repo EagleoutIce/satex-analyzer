@@ -81,6 +81,7 @@ impl Output {
     }
 }
 
+#[derive(Clone, Copy)]
 pub struct Context<'a> {
     pub analysis: &'a Analysis,
     pub source: &'a str,
@@ -95,9 +96,9 @@ pub const UNTRUSTED: &str =
 /// One `satex` subcommand and its arguments.
 #[derive(Clone, Subcommand)]
 pub enum Command {
-    /// Run a query. `satex query --list` names them all.
+    /// Run a query. `satex query --list` names them all, `satex query explain '\section'` looks up a command.
     Query {
-        /// The query to run. See `satex query --list`.
+        /// The query to run, see `satex query --list`.
         #[arg(value_name = "NAME")]
         #[cfg_attr(not(target_os = "emscripten"), arg(add = clap_complete::ArgValueCandidates::new(|| {
             crate::queries::query::Query::listed().map(|(n, _)| clap_complete::CompletionCandidate::new(n)).collect::<Vec<_>>()

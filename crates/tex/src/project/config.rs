@@ -653,6 +653,8 @@ area! {
         pub snapshot_hours: u32 = 8,
         /// 0 takes snapshots only at `.aux` files and `\input`s.
         pub snapshot_lines: usize = 500,
+        /// CPU milliseconds after which the next line takes a snapshot, whatever `snapshot_lines` says. 0 for lines alone.
+        pub snapshot_ms: u64 = 1000,
         /// Past it the snapshot that saves the least CPU time ends.
         #[serde(serialize_with = "user_only")]
         pub snapshot_holders: usize = 64,
@@ -666,8 +668,12 @@ area! {
         pub memoize: bool = true,
         /// TikZ pictures from which a pdfLaTeX build loads memoize on its own. 0 never.
         pub memoize_pictures: usize = 5,
+        /// Preamble formats in the cache: past it those one build alone made go first, then the longest unused.
+        #[serde(serialize_with = "user_size")]
+        pub format_size: bytesize::ByteSize = bytesize::ByteSize::gib(1),
+        /// Days a preamble format stays unused. 0 for no limit.
         #[serde(serialize_with = "user_only")]
-        pub formats: usize = 10,
+        pub format_days: u32 = 30,
         /// A watch skips the rebuild after an edit pdfTeX cannot see, such as inside a comment.
         pub skip: bool = true,
         /// Seconds a build asked for by a page may run. 0 for no limit.
@@ -1703,7 +1709,7 @@ area! {
         pub skip: Vec<String> = Vec::new(),
         /// Classes and packages loaded before the file, as a beamer theme expects beamer.
         pub expect: Vec<String> = Vec::new(),
-        /// Derives `expect` from the file's own code.
+        /// Derives `expect` from the file's own code, and the engine of a document that names none from its runs.
         pub expect_detect: bool = true,
         /// Class a file without a document around it is read under. Empty reads it by itself.
         pub alone: String = "article".into(),

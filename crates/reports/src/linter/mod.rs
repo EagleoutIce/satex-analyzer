@@ -1283,6 +1283,24 @@ fn lint_kept(
         let mut order: Vec<usize> = raised.iter().copied().collect();
         order.sort_unstable();
         let mut keep = vec![true; out.len()];
+        // `letter-outside-encoding` reports LaTeX's own errors at each place it lists.
+        let spot = |p: &dyn Fn(&str) -> Option<serde_json::Value>| Some((p("path")?, p("line")?, p("col")?));
+        let claimed: Vec<_> = (out.iter())
+            .filter(|r| r.get("code").and_then(|c| c.as_str()) == Some(Code::LetterOutsideEncoding.as_str()))
+            .flat_map(|r| {
+                let others = r.get("related").and_then(|v| v.as_array()).into_iter().flatten();
+                let others = others.filter_map(|p| spot(&|k| p.get(k).cloned()));
+                spot(&|k| r.get(k).cloned()).into_iter().chain(others)
+            })
+            .collect();
+        for &j in &order {
+            let said = text(&out[j]);
+            if (said.contains("unavailable in encoding") || said.contains("not set up for use with LaTeX"))
+                && spot(&|k| out[j].get(k).cloned()).is_some_and(|at| claimed.contains(&at))
+            {
+                keep[j] = false;
+            }
+        }
         let mut lift = Vec::new();
         // Findings naming their error go first, so rule order cannot leave an error twice.
         let mut matched = vec![false; out.len()];

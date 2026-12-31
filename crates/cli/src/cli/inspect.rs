@@ -13,10 +13,7 @@ pub fn scope(context: &Context, at: Option<&str>, filter: Option<&str>, all: boo
 }
 
 pub fn explain(context: &Context, names: &[String], all: bool, at: Option<&str>) -> Result<Output, String> {
-    for name in names {
-        crate::queries::said::said(context.analysis, crate::engine::tex::bare_name(name), None, true);
-    }
-    let (records, hints) = query::explain_asked(context.analysis, context.source, names, all, at)?;
+    let (records, hints) = query::explain_found(context.analysis, context.source, names, all, at)?;
     Ok(match hints.is_empty() {
         true => Output::Detail(records),
         false => Output::DetailPartial(records, hints.join(". ")),

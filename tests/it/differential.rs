@@ -795,6 +795,69 @@ fn float_pages(tag: &str, body: &str) -> Vec<String> {
     rows.iter().filter(|r| r["kind"] == "page").filter_map(|r| r["detail"].as_str().map(String::from)).collect()
 }
 
+/// Checked with pdflatex (TeX Live 2026): the lines of each paragraph, and that a word breaks before its accent.
+#[test]
+fn accented_words_break_into_lines_as_in_tex() {
+    let lines = |setup: &str, width: u32, text: &str| {
+        format!("\\setbox0\\vbox{{\\hsize={width}pt {setup} {text}\\par\\xdef\\n{{\\the\\prevgraf}}}}\\n;")
+    };
+    let words = "Gr\\\"o\\ss e \\\"uber Gruppenf\\\"uhrer, caf\\'e und \\v Skoda, na\\\"\\i ve \\\"Uberraschungen represent\\'ed ";
+    let body = [
+        lines("", 100, &words.repeat(2)),
+        lines("\\raggedright", 100, &words.repeat(2)),
+        lines("\\tolerance=9999", 60, words),
+        lines("\\hyphenpenalty=10000", 200, &words.repeat(3)),
+    ]
+    .concat();
+    let rows = typeset_rows("accent-lines", "", &body);
+    let set: Vec<&str> = (rows.iter().filter(|r| r["kind"] == "paragraph"))
+        .filter_map(|r| Some(r["detail"].as_str()?.split_once(';')?.0))
+        .collect();
+    assert_eq!(set, ["7", "9", "5", "5"], "{rows:?}");
+}
+
+/// Checked with pdflatex (TeX Live 2026): two pages. Every letter of a paragraph with an accent counted as a break.
+#[test]
+fn a_page_of_accented_text_has_a_known_number() {
+    let text = "The quick brown f\\\"ox jumps over the lazy dog and sleeps under the old tree.\n\n\
+        A caf\\'e near the river opens at noon, and the r\\^ole of its cook is to bake bread for every guest who asks.";
+    let source = format!(
+        "\\documentclass{{article}}\n\\textwidth=4.1cm \\textheight=5\\baselineskip \\parindent=0pt \\raggedright\n\
+         \\begin{{document}}\n{text}\n\\end{{document}}\n"
+    );
+    let rows = typeset_doc("accent-pages", &source, &["analysis.assume_page_one_arm=false"]);
+    let pages: Vec<&str> = rows.iter().filter(|r| r["kind"] == "page").filter_map(|r| r["detail"].as_str()).collect();
+    assert_eq!(pages, ["page 1 → 2 by here", "page 2"], "{rows:?}");
+}
+
+/// `\pdfvariable` sets a parameter and adds nothing to the page.
+#[test]
+fn one_line_is_one_page_in_luatex() {
+    let source = "\\documentclass{article}\n\\begin{document}\nOne line.\n\\end{document}\n";
+    for engine in ["luatex", "luametatex"] {
+        let rows = typeset_doc(&format!("one-line-{engine}"), source, &[&format!("engine={engine}")]);
+        let pages: Vec<_> = rows.iter().filter(|r| r["kind"] == "page").map(|r| r["detail"].as_str()).collect();
+        assert_eq!(pages, [Some("page 1")], "{engine}: {rows:?}");
+    }
+}
+
+/// Checked with pdflatex (TeX Live 2026): one page each. The space that ends the text vanishes with the page.
+#[test]
+fn space_after_the_last_box_fills_no_page() {
+    let text = "The quick brown fox jumps over the lazy dog and then sleeps under the old tree for a while.";
+    for (tag, body) in [
+        ("list", format!("\\begin{{itemize}}\\item {text} \\item {text}\\end{{itemize}}")),
+        ("skip", "a\\par\\vspace{70pt}".into()),
+    ] {
+        let source = format!(
+            "\\documentclass{{article}}\n\\textheight=5\\baselineskip\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        );
+        let rows = typeset_doc(&format!("hung-{tag}"), &source, &["analysis.assume_page_one_arm=false"]);
+        let last = rows.iter().rfind(|r| r["kind"] == "page").and_then(|r| r["detail"].as_str());
+        assert_eq!(last, Some("page 1–2"), "{tag}: {rows:?}");
+    }
+}
+
 const HERE_FIGURE: &str =
     "\\begin{figure}[ht]\n\\centering\n\\rule{0.4\\linewidth}{0.3pt}\n\\caption{A figure.}\n\\end{figure}";
 

@@ -406,12 +406,21 @@ impl Plugins {
         let Some((name, options)) = class::named(source) else { return };
         let Some((path, text)) = file(&name) else { return };
         let Some((program, engine)) = class::program(&options, &path, &text) else { return };
+        self.run_with(program, engine, "document class");
+    }
+
+    /// The engine found by running the document under several.
+    pub fn take_engine(&mut self, engine: Engine) {
+        self.run_with(engine.program(), engine, "found by running the document");
+    }
+
+    fn run_with(&mut self, program: &str, engine: Engine, how: &'static str) {
         self.set_engine(engine);
         self.program = program.to_string();
-        self.decide(Kind::Engine, "document class");
+        self.decide(Kind::Engine, how);
         if Engine::writes_dvi(program) && !matches!(self.source(Kind::Output), "configured" | "build configuration") {
             self.output = Output::Dvi;
-            self.decide(Kind::Output, "document class");
+            self.decide(Kind::Output, how);
         }
     }
 

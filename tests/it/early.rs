@@ -278,7 +278,7 @@ fn a_fatal_stop_is_no_complete_run() {
     }
     let doc = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/early/fatal_package.tex");
     let out = crate::support::satex()
-        .args(["lint", "--no-config", "--set", "cache.document=false", "-f"])
+        .args(["lint", "--no-config", "--set", "cache.document=false", "--set", "engine=pdftex", "-f"])
         .arg(&doc)
         .env("SATEX_CACHE", crate::support::test_cache())
         .output()

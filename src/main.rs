@@ -626,6 +626,9 @@ fn run() -> Result<(), String> {
             public().error(clap::error::ErrorKind::ArgumentConflict, why).exit();
         }
     }
+    if let Some(Command::Query { name: None, list: false, request: None, .. }) = &cli.command {
+        return Err(satex::cli::query::unnamed());
+    }
     if let Some(Command::Query { name: Some(name), list: false, request: None, text, prefix, for_, args, .. }) =
         &cli.command
     {

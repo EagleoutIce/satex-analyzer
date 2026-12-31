@@ -1,0 +1,11 @@
+\ProvidesPackage{fmlate}[2026/01/01 v1 feature model fixture: an option that loads a package]
+\newif\iffmlate@
+\DeclareOption{per}{\fmlate@true}
+\DeclareOption{early}{\ifdefined\fmlate@later\PackageError{fmlate}{Too late}{}\fi}
+\DeclareOption{bad}{\PackageError{fmlate}{Not supported}{}}
+\ProcessOptions\relax
+\def\fmlate@later{}
+\iffmlate@
+  \RequirePackage{fmlatedep}
+  \fmlateset{footnote}
+\fi

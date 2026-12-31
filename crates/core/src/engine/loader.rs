@@ -194,6 +194,17 @@ impl Resolver {
         asked.iter().filter(move |key| seen.insert(*key)).filter_map(|key| Some((key, self.cache.get(key)?)))
     }
 
+    /// Takes over the lookups of a stretch this run does not run again. False where one found another file here.
+    pub(crate) fn ask_too<'k>(
+        &mut self,
+        lookups: impl Iterator<Item = (&'k (String, LoadKind), &'k Option<PathBuf>)>,
+    ) -> bool {
+        lookups.into_iter().all(|(key, found)| {
+            self.asked.push(key.clone());
+            self.cache.entry(key.clone()).or_insert_with(|| found.clone()) == found
+        })
+    }
+
     pub fn case_mismatch(&self, name: &str, kind: LoadKind, base: &Path) -> Option<String> {
         let candidates = candidates(name, kind);
         let searched =

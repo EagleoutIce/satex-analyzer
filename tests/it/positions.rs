@@ -45,6 +45,20 @@ fn scope_at_a_position_in_a_subfile() {
     assert!(run(&dir, &["query", "scope", "--at", "nowhere.tex:1:1"]).is_err());
 }
 
+/// siunitx binds its units in a group while it loads, and for the body at `\begin{document}`.
+#[test]
+fn a_name_bound_in_a_group_and_again_outside_is_in_scope() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\nx\n\\end{document}\n";
+    let analysis = satex::analysis::machine::Machine::analyze(text, None, &crate::support::config());
+    assert!(crate::support::defined(&analysis, "ps"));
+    let rows = satex::queries::query::scope_unsorted(&analysis, Some((analysis.main_file, 4, 1)), true, |n| n == "ps");
+    let seen: Vec<&str> = rows.iter().filter_map(|r| r.lean()["name"].as_str()).collect();
+    assert_eq!(seen, ["\\ps"]);
+}
+
 #[test]
 fn a_lean_scope_is_the_full_scope_cut_to_what_completion_shows() {
     use std::io::Write;
@@ -216,6 +230,29 @@ fn non_ascii_project() -> std::path::PathBuf {
     std::fs::write(dir.join("main.tex"), main).unwrap();
     std::fs::write(dir.join("sub/part.tex"), "Ça va, Œuvre — \\baz{} ok\n\\zed\n").unwrap();
     dir
+}
+
+/// Another engine is tried for the error and turned down: its way to count characters goes with it.
+#[test]
+fn a_rejected_engine_leaves_the_columns() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-places-rejected-engine"));
+    let preamble = "\\documentclass{article}\n\\PackageError{my}{Nothing works}{}\n";
+    std::fs::write(dir.join("main.tex"), format!("{preamble}\\begin{{document}}\näöü \\foo x\n\\end{{document}}\n"))
+        .unwrap();
+    let out = crate::support::satex()
+        .args(["--no-config", "--color", "never", "lint", "--no-group", "--format", "json", "-f"])
+        .arg(dir.join("main.tex"))
+        .output()
+        .unwrap();
+    let found: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let at = |code: &str| {
+        let hit = found.iter().find(|f| f["code"] == code).unwrap_or_else(|| panic!("{code}: {found:?}"));
+        (hit["line"].as_u64(), hit["col"].as_u64())
+    };
+    assert_eq!(at("undefined-control-sequence"), (Some(4), Some(5)), "{found:?}");
 }
 
 #[test]

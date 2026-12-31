@@ -291,6 +291,23 @@ pub fn usage(line: &str, name: &str) -> Option<String> {
     None
 }
 
+/// `code` with the commands that the manual `doc` makes for a star (`\def\star{\ttfamily*}`) as one.
+pub fn with_stars(code: &str, doc: &str) -> String {
+    let (mut out, mut rest) = (String::new(), code);
+    while let Some(at) = rest.find('\\') {
+        let Some((cs, after)) = argument(&rest[at..]) else { break };
+        let star = |i: usize| {
+            let body = &doc[i + cs.len()..];
+            let made = body.starts_with(['{', '}']).then(|| group(body.trim_start_matches('}'), '{', '}')).flatten();
+            made.is_some_and(|(body, _)| render(body, true) == "*")
+        };
+        out.push_str(&rest[..at]);
+        out.push_str(if doc.match_indices(cs).any(|(i, _)| star(i)) { "*" } else { cs });
+        rest = after;
+    }
+    out + rest
+}
+
 /// The first sentence of `text`, at most about three lines long.
 pub fn sentence(text: &str) -> Option<String> {
     const MAX: usize = 300;

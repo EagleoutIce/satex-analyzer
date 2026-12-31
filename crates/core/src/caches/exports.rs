@@ -309,11 +309,23 @@ impl Exports {
     }
 
     pub fn provider(&self, name: &str) -> Option<String> {
-        let best = (self.definers_of(name))
-            .filter(|&f| self.package(f))
-            .map(|f| (self.users(f), std::cmp::Reverse(&self.files[f as usize]), f))
-            .max()?;
-        Some(self.files[best.2 as usize].clone())
+        self.packages_defining(name).first().map(package_file)
+    }
+
+    /// The packages that define `name`, the most used first.
+    pub fn packages_defining(&self, name: &str) -> Vec<String> {
+        let packages = self.definers_of(name).filter(|&f| self.package(f));
+        let mut ranked: Vec<_> =
+            packages.map(|f| (std::cmp::Reverse(self.users(f)), &self.files[f as usize])).collect();
+        ranked.sort();
+        ranked.dedup();
+        ranked.into_iter().map(|(_, f)| f.without_sty().to_string()).collect()
+    }
+
+    /// The names a document can write that a package or class defines.
+    pub fn written_names(&self) -> impl Iterator<Item = &str> {
+        let loads = |f: &u32| self.files[*f as usize].is_class_file() || self.package(*f);
+        self.defines.iter().filter(move |(n, files)| writable(n) && files.iter().any(loads)).map(|(n, _)| n.as_str())
     }
 
     pub fn candidates(&self, name: &str) -> Vec<String> {

@@ -672,7 +672,13 @@ fn an_option_explains_no_absence_its_files_show_without_it() {
     );
 }
 
-fn table(files: &[(&str, &str)], preamble: &str, body: &str) -> (String, Vec<satex::queries::query::Record>) {
+type Table = (String, Vec<satex::queries::query::Record>);
+
+fn table(files: &[(&str, &str)], preamble: &str, body: &str) -> Table {
+    table_with(crate::support::config(), files, preamble, body)
+}
+
+fn table_with(cfg: satex::project::config::Config, files: &[(&str, &str)], preamble: &str, body: &str) -> Table {
     let document = format!("\\documentclass{{article}}\n{preamble}\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let directory = crate::support::tmp_root().join("satex-compat-table").join(format!(
         "{}-{:?}",
@@ -685,7 +691,7 @@ fn table(files: &[(&str, &str)], preamble: &str, body: &str) -> (String, Vec<sat
     }
     let main = directory.join("main.tex");
     std::fs::write(&main, &document).unwrap();
-    let analysis = Machine::analyze(&document, Some(&main), &crate::support::config());
+    let analysis = Machine::analyze(&document, Some(&main), &cfg);
     let source = &analysis.format.as_ref().expect("a LaTeX run").source;
     let tree = satex::caches::format::tree_name(std::path::Path::new(source));
     let release = || satex::caches::format::release_name(std::path::Path::new(source)).parse().expect("a dated kernel");
@@ -734,9 +740,16 @@ fn an_endless_loop_is_no_ok() {
 #[test]
 fn an_engine_the_package_never_claimed_is_no_fault() {
     let sty = "\\ProvidesPackage{uni}\n\\RequirePackage{iftex}\n\\RequireLuaTeX\n";
-    let (ran, records) = table(&[("uni.sty", sty)], "\\usepackage{uni}\n\\usepackage{later}\n", "x");
+    let mut cfg = crate::support::config();
+    cfg.engine = Some(satex::project::config::Engine::PdfTeX);
+    let loads = "\\usepackage{uni}\n\\usepackage{later}\n";
+    let (ran, records) = table_with(cfg, &[("uni.sty", sty)], loads, "x");
     assert_eq!(cells(&records, &ran, "(the run)")[1], "not claimed", "{records:?}");
     assert_ne!(cells(&records, &ran, "\\usepackage{uni}")[1], "error", "{records:?}");
+    // left to SaTeX, the run has the engine the package asks for: only the missing file is open
+    let (ran, records) = table(&[("uni.sty", sty)], loads, "x");
+    let [_, run, why] = cells(&records, &ran, "(the run)");
+    assert!(run == "?" && why.contains("unresolved-package"), "{records:?}");
 }
 
 #[test]

@@ -3693,7 +3693,10 @@ impl Machine<'_> {
                 }
             }
             match existing {
-                Some(i) => self.definition_again(i, fact.certain, fact.mac, Rc::new(fact.cds)),
+                Some(i) => {
+                    Definition::outlast(&mut self.out.facts.defs, i, fact.depth, fact.global);
+                    self.definition_again(i, fact.certain, fact.mac, Rc::new(fact.cds));
+                }
                 None => {
                     self.definition_sites.insert_mut(def_site, self.out.facts.defs.len());
                     self.out.facts.defs.push(fact);
@@ -5559,7 +5562,7 @@ fn cut(text: &[Token], at: usize, len: usize, orig: &[Token]) -> Option<Rc<[Toke
     Some(text[..at].iter().chain(&text[at + len..]).copied().collect())
 }
 
-/// A site met again keeps its first fact, certain only if every one was, with the last text.
+/// A site met again keeps its first fact, certain only if every one was, lasting as the longest one, with the last text.
 fn merge_sites(definitions: Vec<CachedDefinition>) -> Vec<CachedDefinition> {
     let mut at: HashMap<super::DefSite, usize> = HashMap::default();
     let mut out: Vec<CachedDefinition> = Vec::with_capacity(definitions.len());
@@ -5569,6 +5572,7 @@ fn merge_sites(definitions: Vec<CachedDefinition>) -> Vec<CachedDefinition> {
             Some(&i) => {
                 let first = &mut out[i];
                 first.certain &= d.certain;
+                (first.depth, first.global) = (first.depth.min(d.depth), first.global | d.global);
                 (first.mac, first.splice, first.edit, first.holes) = (d.mac, d.splice, d.edit, d.holes);
             }
             None => {

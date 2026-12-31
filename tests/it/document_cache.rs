@@ -477,6 +477,42 @@ fn an_edited_document_builds_from_the_last_builds_files() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A build that never settles leaves joined files. Read by other sources, the join hid what these take turns on.
+#[test]
+fn an_edit_of_a_build_that_never_settles_finds_the_new_cycle() {
+    if !installed() {
+        return;
+    }
+    let dir = project("cycle-edit");
+    let cfg = config(&dir);
+    let doc = dir.join("doc.tex");
+    let fresh = Config { cache: Cache { document: false, ..cfg.cache.clone() }, ..cfg.clone() };
+    let of = |package: &str, value: &str, mark: &str| {
+        format!(
+            "\\documentclass{{article}}{package}\\begin{{document}}\nHere \\ifnum{value}=1 \\newpage\\fi\n\
+             There{mark}\n\\end{{document}}\n"
+        )
+    };
+    let counted = of("\\usepackage{refcount}", "\\getpagerefnumber{x}", "\\label{x}");
+    let recorded = of("", "\\RefProperty{x}{page}", "\\RecordProperties{x}{page}");
+    let settles = of("\\usepackage{refcount}", "0", "\\label{x}");
+    let said = |a: &Analysis| satex::queries::xref::unsettled(a).iter().map(|u| u.message()).collect::<Vec<_>>();
+    analyze(&doc, &counted, &cfg);
+    for text in [&recorded, &counted, &settles, &counted] {
+        let edited = analyze(&doc, text, &cfg);
+        let nothing = analyze(&doc, text, &fresh);
+        assert_eq!(said(&edited), said(&nothing), "{text}");
+        assert!(*text != counted || !said(&nothing).is_empty(), "{text}");
+        let runs =
+            |a: &Analysis| a.written_runs.iter().map(|r| format!("{r:?}")).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(runs(&edited), runs(&nothing), "{text}");
+        if *text == recorded {
+            assert_eq!(differs_unordered(&nothing, &edited), None, "differs from a build from nothing: {text}");
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn a_build_from_joined_files_ends_on_the_run_that_writes_what_they_hold() {
     if !installed() {
@@ -775,6 +811,48 @@ fn an_edit_of_a_lua_document_goes_on_from_the_stored_end() {
         assert_eq!(build(&mut next, &text(edited), &cfg, &doc), seen);
         assert_eq!(next.converged.is_some(), spliced, "{edited}: {:?} of the steps", next.ran);
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A stretch taken over from the last run brings its file lookups: a package that lands later runs it again.
+#[test]
+fn an_edit_keeps_the_lookups_of_what_it_does_not_run_again() {
+    use satex::analysis::machine::Checkpoints;
+    if !installed() {
+        return;
+    }
+    let dir = project("late-lookup");
+    let tree = dir.join("texmf");
+    let at = tree.join("tex/latex/own");
+    std::fs::create_dir_all(&at).expect("the tree");
+    let land = |name: &str, names: &str| {
+        std::fs::write(at.join(name), "\\relax\n").expect("a file of the tree");
+        std::fs::write(tree.join("ls-R"), format!("./tex/latex/own:\n{names}")).expect("ls-R");
+    };
+    land("own.tex", "own.tex\n");
+    let (mut cfg, doc) = (config(&dir), dir.join("doc.tex"));
+    let roots = analyze(&doc, "\\relax\n", &cfg).distribution.roots.clone();
+    cfg.texmf.roots = std::iter::once(tree.clone()).chain(roots).collect();
+    (cfg.limits.seconds, cfg.limits.build_runs, cfg.limits.checkpoint_steps) = (3600, 1, 1000);
+    crate::support::seed_kernel(&cfg);
+    let filler = "\\loop\\advance\\count255 1 \\ifnum\\count255<\\numexpr\\count255/7*7+3\\relax\\repeat words\\par\n"
+        .repeat(40);
+    let text = |edited: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n{filler}{edited}\\par\n{filler}\
+             \\InputIfFileExists{{late.tex}}{{}}{{}}\n{filler}\\end{{document}}\n"
+        )
+    };
+    let mut checkpoints = Checkpoints::new(&cfg);
+    for (edited, spliced) in [("one", false), ("two", true)] {
+        let source = text(edited);
+        std::fs::write(&doc, &source).expect("the document");
+        Machine::build(&mut checkpoints, &source, &doc, &cfg, false);
+        assert_eq!(checkpoints.converged.is_some(), spliced, "{edited}: {:?} of the steps", checkpoints.ran);
+    }
+    assert!(checkpoints.outside_changed(), "nothing changed, so the run stands");
+    land("late.tex", "own.tex\nlate.tex\n");
+    assert!(!checkpoints.outside_changed(), "the run missed a file that is there now");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

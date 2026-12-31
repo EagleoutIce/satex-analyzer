@@ -60,7 +60,6 @@ cli queries::published
 cli queries::query
 cli queries::records
 cli queries::request
-cli queries::said
 cli queries::verdict
 cli text::Pos
 cli text::Text

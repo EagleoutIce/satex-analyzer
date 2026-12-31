@@ -6,6 +6,10 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 ## Unreleased
 
 ### Fixed
+- `fix` **Package options.** `query feature-model` calls an option impossible only if a document with it fails.
+- `fix` **Argument types.** A key list such as `[width=2cm]` is typed `options`, no longer `dimen`.
+- `fix` **Slices.** A preamble macro no longer pulls later paragraphs into a slice, and two kept paragraphs stay two.
+- `fix` **Page range.** Text with an accent such as `\"u`, and any LuaLaTeX document, no longer count far too many possible pages.
 - `fix` **Untrusted settings.** A project's `compile.snapshots` could run commands under latexmk, since v0.2.8. It now takes only `day`, `minute` or `off`.
 - `fix` **Security updates.** The Docker image, the editor extensions and the GitHub Action use current versions of what they build on.
 - `fix` **Playground manuals.** The online playground quotes the manuals of its packages.
@@ -23,12 +27,29 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **New file menu.** The `+` menu of the playground's file tree is no longer cut off.
 - `fix` **Database options.** An option that a package defines in another file it loads is listed again.
 - `fix` **Completion.** In text, `\sec` offers `\section` before math commands.
+- `fix` **Names in full.** Completion always lists the command whose whole name is typed.
+- `fix` **Late names.** Completion in the body lists names that a package binds only at `\begin{document}`, such as `\ps` of siunitx.
+- `fix` **First findings.** An editor shows findings before the index of all installed packages is built. Fixes that load a package follow.
 - `fix` **Deep search paths.** A project's `//` search path keeps one folder for 25 of `limits.search_entries`, so a huge tree no longer stalls the run.
 - `fix` **Wrong settings.** A config file full of wrong values no longer takes minutes to report.
 - `fix` **PDF tab.** The first click on it no longer blocks the page for up to two seconds.
 - `fix` **Findings count.** It shows `…` instead of `0` until the first check is done.
 - `fix` **Playground header.** It is as wide as the window, like the editor below it.
+- `feat` **Engine choice.** A document that names no engine and fails with `pdflatex` is read and compiled with `xelatex` or `lualatex`, and `expected-load` says so.
+- `feat` **Missing letters.** `letter-outside-encoding` names Greek, Cyrillic or other letters the font encoding lacks, and fixes it.
+- `feat` **Loading progress.** The package database shows sizes and percent while it loads, and names a file that did not come.
+- `perf` **Watched builds.** `satex compile` resumes a waiting engine even without its preamble format, and starts second passes past the preamble.
+- `fix` **Preamble formats.** Other documents no longer push out a format in use, and a failed format build says why and when it is tried again.
+- `fix` **Insert.** Cancel takes back only the template, never text typed since.
+- `fix` **Typing in the PDF.** Text after Enter stays, and titles keep their font and place.
+- `fix` **Stopped PDF builds.** A PDF build that dies says so, and the next one starts afresh.
 - `feat` **Compile log.** `satex compile` prints the paths of the log and settings files and the program it runs, and `--view-log` opens the log.
+- `feat` **Command lookup.** `satex query explain '\includegraphics'` works without a document and names the package to load.
+- `fix` **Shell input.** The shell escape rule also reports `\input{|...}` in a file that the document writes itself.
+- `fix` **Edited documents.** An edit no longer hides a page number that never settles.
+- `fix` **Stored findings.** Findings follow a TeX Live database that is installed or removed.
+- `fix` **Landed files.** A finding about a missing file goes once the file is there, also after an edit elsewhere.
+- `fix` **Loading bar.** It ends with the run of the open document, not with that of the project's other files.
 - `feat` **Settings.** `satex query config` lists every setting that applies, and where it is set.
 - `fix` **Lint rules.** The menu opens the table of rules.
 - `fix` **Benchmark chart.** Releases that were not measured are only greyed out, and the long explanation is gone.

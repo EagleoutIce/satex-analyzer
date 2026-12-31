@@ -5843,7 +5843,7 @@ fn typeset_reports_line_shapes_and_column_widths() {
     }
     let rows = |width: &str| {
         let analysis = analyze(&format!(
-            "\\documentclass{{article}}\n\\begin{{document}}\nplain\n\n{{\\centering middle\\par}}\n\n{{\\sloppy loose\\par}}\n\n\\begin{{tabular}}{{l|p{{{width}}}|}}\nleft & cell text\n\\end{{tabular}}\n\\end{{document}}\n"
+            "\\documentclass{{article}}\n\\begin{{document}}\nplain\n\n{{\\centering middle\\par}}\n\n{{\\sloppy loose\\par}}\n\n{{\\setbox0\\hbox{{Fig}}\\hangindent=2cm\\noindent\\box0 hung\\par}}\n\n\\begin{{tabular}}{{l|p{{{width}}}|}}\nleft & cell text\n\\end{{tabular}}\n\\end{{document}}\n"
         ));
         satex::queries::query::run(
             &analysis,
@@ -5866,6 +5866,10 @@ fn typeset_reports_line_shapes_and_column_widths() {
     let loose = shape("loose")["passes"].clone();
     assert_eq!((&loose[0], &loose[1]), (&serde_json::json!(100), &serde_json::json!(9999)));
     assert!((loose[2].as_f64().expect("a length") - 30.0).abs() < 0.01, "{loose}");
+    // \hangindent, set after the first box was read (KOMA's \@hangfrom), after the one line \hangafter names
+    let hung = shape("Fighung")["hang"].clone();
+    assert!((hung[0].as_f64().expect("a hang") - 56.9055).abs() < 0.01 && hung[1] == 1, "{hung}");
+    assert!(plain["hang"].is_null());
     let middle = shape("middle");
     assert_eq!((&middle["left"], &middle["fill"]), (&serde_json::json!([0.0, 1.0, 1, 0.0, 0]), &none));
     let marks = |rows: &[satex::queries::query::Record]| -> Vec<String> {

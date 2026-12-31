@@ -2291,6 +2291,7 @@ pub fn glue(m: &mut Machine, g: crate::engine::value::Glue, vertical: bool) {
 }
 
 pub fn page_fill(m: &mut Machine) {
+    use crate::engine::mode::{Last, Modes};
     if m.package().is_some() || m.reading_format() || m.output_active() {
         return;
     }
@@ -2301,7 +2302,17 @@ pub fn page_fill(m: &mut Machine) {
     let length = m.page_length();
     // tex.web § 1005: a page breaks at the best legal breakpoint, not where it passes its goal.
     let past = |l: crate::engine::value::Scaled, goal: crate::engine::value::Scaled| (l.max(1) - 1) / goal;
-    let sure = past(length.lo, goal.hi);
+    // tex.web § 1000: glue and kerns after the last box may vanish at a break, so they surely fill no page.
+    let hung: crate::engine::value::Scaled =
+        (m.natural.iter().filter(|_| m.mode == Modes::VERTICAL).flat_map(|n| n.tail))
+            .map_while(|t| match t {
+                Last::Glue(w, ..) => Some(w.hi.max(0)),
+                Last::Kern(k) => Some(k.max(0)),
+                Last::Penalty(_) => Some(0),
+                _ => None,
+            })
+            .sum();
+    let sure = past(length.lo.saturating_sub(hung), goal.hi);
     let open = goal.lo <= 0 || length.is_any() || length.hi >= crate::engine::value::MAX_DIMEN;
     let may = if open { sure + 1 } else { past(length.hi, goal.lo) };
     if may > 0 && !m.out.facts.diagnostics.iter().any(|d| d.code == Code::ForcedPageBreaks) {

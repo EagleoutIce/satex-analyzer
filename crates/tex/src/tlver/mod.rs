@@ -243,7 +243,8 @@ impl From<std::io::Error> for DbError {
 /// The database of a cache directory: `<cache>/tlver/db.tlv`.
 pub fn load(cache: &Path) -> Result<Box<dyn TlDb>, DbError> {
     let path = cache.join("tlver/db.tlv");
-    let bytes = std::fs::read(&path).map_err(|_| DbError::Missing(path))?;
+    // noted as read, also where there is none: findings kept from a run hold only for the database they saw
+    let bytes = crate::project::overlay::read_bytes(&path).map_err(|_| DbError::Missing(path))?;
     Ok(Box::new(Db::open(bytes)?))
 }
 

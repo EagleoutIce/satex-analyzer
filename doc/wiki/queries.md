@@ -614,6 +614,23 @@ $ satex query explain '\itshape'
 … 3 more lines omitted
 ```
 
+## Commands your document does not load
+
+If the document does not define the command, SaTeX looks for the installed package or class that does and explains the command there. `needs` is the line to add, and `also_in` lists the others that define it. This also looks up a command without any document. The answer names similar commands if none defines yours.
+
+```text
+$ satex query explain '\includegraphics'
+\includegraphics @ graphics.sty:119:11
+  tag            macro
+  context        outside environments
+  usage          \includegraphics*?[⟨llx,lly⟩][⟨urx,ury⟩]{⟨file⟩}
+  needs          \usepackage{graphicx}
+  also in        graphics, novel-Images, chickenize, figsize, graphicscache, 5 more
+  signature      soom
+  left out       #1 {}
+… 11 more lines omitted
+```
+
 ## Several definitions
 
 If the document body redefines a command, you see the meaning at `\begin{document}` and the one at the end. `--all` lists every definition. If an undecided conditional defines `\name` as `Alice` in one arm and `Bob` in the other, `body` shows `Alice | Bob`, `one_of` their lines, and `defined` says `on some paths` if an arm leaves it undefined.
@@ -670,7 +687,7 @@ $ satex slice -f samples/paper.tex '\ifdraft'
 
 \RequirePackage{xcolor}
 
-… 58 more lines omitted
+… 59 more lines omitted
 ```
 
 SaTeX keeps every line it cannot show to be unnecessary, so that the target comes out the same, numbers included. That keeps the definitions, packages and `.aux` writers it needs, the surrounding environment and paragraph, and commands that advanced counters.

@@ -175,6 +175,7 @@ pub fn watch(
     let mut last: Vec<String> = Vec::new();
     let mut shown: Vec<Record> = Vec::new();
     let (mut builds, mut files) = (0u32, Vec::new());
+    let mut before: Vec<(PathBuf, u64)> = Vec::new();
     let mut pending = first;
     let mut built: Option<String> = if first { None } else { crate::util::read_to_string(&place.main).ok() };
     let mut judge: Option<Judge> = None;
@@ -196,11 +197,24 @@ pub fn watch(
             files.sort_unstable();
             files.dedup();
             let mut seen = watch::contents(&files);
+            // an edit saved while the build ran is news, unless the build wrote it
+            let wrote = outputs_of(&place.keep(), &place.dir, &place.job);
+            for (now, file) in seen.iter_mut().zip(&files).filter(|(_, f)| !wrote.contains(f)) {
+                if let Some((_, was)) = before.iter().find(|(f, _)| f == file) {
+                    *now = *was;
+                }
+            }
             let count = crate::util::plural(files.len(), "file");
             let what = if auto { format!("watching {count}, auto-rebuild") } else { "idle, r rebuilds".into() };
             super::board::set(|v| v.watch = what.clone());
             board.fresh("watch", &what);
             let mut interrupt = || {
+                if let Some((state, new)) = Dump::news() {
+                    if new {
+                        board.fresh("format", &state);
+                    }
+                    super::board::set(|v| v.format = state);
+                }
                 if QUIT.load(SeqCst) { Some(Wake::Quit) } else { REBUILD.swap(false, SeqCst).then_some(Wake::Forced) }
             };
             let (changed, forced) =
@@ -249,6 +263,13 @@ pub fn watch(
         builds += 1;
         super::board::build_started();
         super::board::set(|v| v.watch = format!("building, build {builds}"));
+        before = files.iter().cloned().zip(watch::contents(&files)).collect();
+        let (read, text) = before.iter().cloned().unzip::<_, _, Vec<PathBuf>, Vec<u64>>();
+        let edited = move |wrote: &[PathBuf]| {
+            let now = watch::contents(&read);
+            read.iter().zip(now.iter().zip(&text)).any(|(f, (n, t))| n != t && !wrote.contains(f))
+        };
+        EDITED.set(auto.then(|| Box::new(edited) as Edited));
         let done = match crate::util::guard::caught(|| build_only(context, system, false)) {
             Ok(Ok(done)) => done,
             Ok(Err(e)) => {
@@ -293,6 +314,12 @@ pub fn watch(
 
 fn whole(run: &crate::analysis::machine::Analysis) -> bool {
     !run.facts.lines.is_empty() && !run.stopped()
+}
+
+type Edited = Box<dyn Fn(&[PathBuf]) -> bool>;
+thread_local! {
+    /// Under a watch: whether a file was edited since the build began, but for those the build wrote.
+    static EDITED: std::cell::RefCell<Option<Edited>> = const { std::cell::RefCell::new(None) };
 }
 
 type Asked = (String, String, std::sync::mpsc::Sender<Option<&'static str>>);
@@ -494,7 +521,36 @@ fn stored(_: &Path, _: &str, _: &str) -> Option<Vec<Record>> {
     None
 }
 
+/// Builds. A document that names no engine and fails is built again with the engine that gets past the error.
 pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result<Built, String> {
+    let settled = other_engine(context, None);
+    let context = &settled.as_ref().map_or(*context, |analysis| Context { analysis, ..*context });
+    let built = build_once(context, system, view)?;
+    let Some(analysis) = &other_engine(context, Some(&built)) else { return Ok(built) };
+    let (was, now) = (&context.analysis.plugins.program, &analysis.plugins.program);
+    Board::new().say("engine", &format!("{was} fails, building with {now} (`% !TeX program = {now}` keeps it)"));
+    build_once(&Context { analysis, ..*context }, system, view)
+}
+
+/// The document under the engine that runs of it found, where that is not the default: `failed` starts such runs.
+fn other_engine(context: &Context, failed: Option<&Built>) -> Option<crate::analysis::machine::Analysis> {
+    let plugins = &context.analysis.plugins;
+    let default = plugins.source(crate::plugins::Kind::Engine) == "default";
+    let main = context.analysis.main_path();
+    let source = (default && plugins.kernel == crate::plugins::Kernel::Latex)
+        .then(|| crate::project::overlay::read_to_string(main).ok())??;
+    let cfg = &context.analysis.settings;
+    if let Some(built) = failed {
+        let error = built.logged.iter().find(|l| l.error)?;
+        let own = error.path.as_ref().is_some_and(|p| p.file_name() == main.file_name());
+        let line = error.line.filter(|_| own).and_then(|l| u32::try_from(l).ok());
+        crate::analysis::machine::Machine::find_engine(&source, line, main, cfg);
+    }
+    let sketch = crate::analysis::machine::Analysis::sketch(&source, &[main.to_path_buf()], cfg, Vec::new());
+    (sketch.plugins.engine != plugins.engine).then_some(sketch)
+}
+
+fn build_once(context: &Context, system: Option<&str>, view: bool) -> Result<Built, String> {
     #[cfg(not(target_os = "emscripten"))]
     super::group::die_together();
     let analysis = context.analysis;
@@ -665,6 +721,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             };
             if let Some(d) = dump.as_mut() {
                 d.timeout = analysis.settings.compile.format_timeout.into();
+                d.outputs = outputs_of(&place.keep(), &dir, &job);
             }
             let keep = place.keep();
             let _ = std::fs::create_dir_all(&keep);
@@ -672,6 +729,7 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                 d.env = latexmk_env(&dir, &rcs);
             }
             let state = dump.as_ref().map_or_else(|| "none".to_string(), Dump::state);
+            prune(&root, analysis.settings.compile.format_size.as_u64(), analysis.settings.compile.format_days);
             // Unix runs the command through a shell, so each pass can ask for a format dumped mid-run.
             let fmt = match cfg!(unix) {
                 true => dump.as_ref().and_then(|_| {
@@ -704,8 +762,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
                 .map(|(s, k)| {
                     let (grain, hours, lines) = (c.snapshots.as_str(), c.snapshot_hours, c.snapshot_lines);
                     let wrap = format!(
-                        "{s} --compile-snap {k} {grain} {hours} {lines} {} {} ",
-                        c.snapshot_holders, c.snapshot_memory
+                        "{s} --compile-snap {k} {grain} {hours} {lines} {} {} {} ",
+                        c.snapshot_ms, c.snapshot_holders, c.snapshot_memory
                     );
                     format!(
                         r#"for my $c (\$pdflatex, \$lualatex, \$xelatex) {{ $$c = q{{{wrap}}} . $$c if $$c =~ /^[\w-]+ / && $$c !~ /[;&|<>`]/ }}"#
@@ -852,6 +910,16 @@ fn recover(keep: &Path, dir: &Path, job: &str) -> bool {
     true
 }
 
+fn outputs_of(keep: &Path, dir: &Path, job: &str) -> Vec<PathBuf> {
+    let text = crate::util::read_to_string(keep.join(format!("{job}.outputs"))).unwrap_or_default();
+    text.lines().filter_map(|p| dir.join(p).canonicalize().ok()).collect()
+}
+
+/// What TeX said of a preamble it read from the format at `base`.
+fn preamble_log(base: &Path) -> String {
+    crate::util::read_to_string(format!("{}.log", base.display())).unwrap_or_default()
+}
+
 fn finished(keep: &Path, dir: &Path, job: &str, out: Option<&Path>) {
     let fls = crate::util::read_to_string(out.unwrap_or(dir).join(format!("{job}.fls"))).unwrap_or_default();
     let mut outputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("OUTPUT ")).collect();
@@ -863,13 +931,15 @@ fn finished(keep: &Path, dir: &Path, job: &str, out: Option<&Path>) {
 
 fn format_root(analysis: &crate::analysis::machine::Analysis, place: &Place) -> PathBuf {
     let cache = crate::caches::format::enabled_cache_dir(&analysis.settings);
-    cache.map(|c| c.join("formats")).unwrap_or_else(|| place.keep())
+    let root = cache.map(|c| c.join("formats")).unwrap_or_else(|| place.keep());
+    // the link to a format and its dump run from other folders
+    std::path::absolute(&root).unwrap_or(root)
 }
 
 const OWN: [&str; 16] =
     ["aux", "toc", "lof", "lot", "out", "bbl", "ind", "nav", "snm", "vrb", "gls", "acr", "nls", "loa", "lol", "thm"];
 /// An `.aux` is compared without the `\@writefile` lines of lists in [`OWN`], which are compared on their own.
-fn unread(ext: &str, text: Vec<u8>) -> Vec<u8> {
+pub(super) fn unread(ext: &str, text: Vec<u8>) -> Vec<u8> {
     if ext != "aux" {
         return text;
     }
@@ -1097,6 +1167,9 @@ fn own(
         d.timeout = c.format_timeout.into();
         d.env = lock(&PATHS).iter().map(|(k, v)| (k.to_string(), v.clone())).collect();
     }
+    if let Some(d) = dump.as_mut() {
+        d.outputs = outputs_of(&keep, dir, job);
+    }
     let pointer = keep.join(format!("{job}.format"));
     let _ = match &dump {
         Some(d) => crate::util::write_atomic(&pointer, d.fmt.display().to_string().as_bytes()),
@@ -1115,6 +1188,7 @@ fn own(
     let board = Board::new();
     let (mut tooled, mut tool_failures, mut tool_broke) = tools(job, dir, at, &keep, trusted)?;
     let done = keep.join(format!("{job}.done"));
+    let origin = keep.join(format!("snap-{job}")).join(ORIGIN);
     let way = format!("{:016x}", format_way());
     let head = format!("{}\n", [program, &args.join(" "), file, &clock_key(clock), &way].join("\t"));
     #[cfg(unix)]
@@ -1130,7 +1204,8 @@ fn own(
         let secs = started.elapsed().as_secs_f64();
         board.tell("done", &format!("up to date, nothing it reads changed ({secs:.2} s)"));
         let read = crate::util::read_to_string(&done).is_ok_and(|key| key.contains(".fmt\t"));
-        let dumped = dump.filter(|_| read).map(|d| d.said()).unwrap_or_default();
+        let base = snaps.then(|| origin.clone()).or(dump.map(|d| d.fmt)).filter(|_| read);
+        let dumped = base.map(|b| preamble_log(&b)).unwrap_or_default();
         let status = std::os::unix::process::ExitStatusExt::from_raw(raw);
         return Ok((failing(status, tool_broke), said_by_tools(dumped, &tool_failures)));
     }
@@ -1173,7 +1248,7 @@ fn own(
         Some(d) => d.state(),
     };
     board.fresh("format", &format);
-    prune(store, c.formats, dump.as_ref().and_then(|d| d.fmt.parent()));
+    prune(store, c.format_size.as_u64(), c.format_days);
     let warm_text = if warm { "warm engine" } else { "" };
     super::board::set(|v| (v.plan, v.format, v.warm, v.memoize) = (plan, format, warm_text.into(), memo_text));
     for t in tooled.drain(..) {
@@ -1182,14 +1257,15 @@ fn own(
     let stats_path = keep.join(format!("{job}.stats"));
     let (last_stats, mut stats) = (super::board::Stats::load(&stats_path), Vec::new());
     super::board::previous(last_stats.clone());
-    let (mut status, mut ran, mut rest) = (None, 0, false);
+    let (mut status, mut ran, mut rest, mut cut) = (None, 0, false, false);
     let command = |args: &[String]| -> Vec<String> {
         // web2c opens its input once to look for a `%&format` line, which would consume the pipe and leave TeX waiting
         let last = ["-no-parse-first-line", piped_arg.as_str()];
         let words = [program].into_iter().chain(args.iter().map(String::as_str)).chain(last);
         words.map(str::to_string).collect()
     };
-    let mut formatted = false;
+    // the format the last pass read its preamble from: its files without their ending
+    let mut began: Option<PathBuf> = None;
     for _ in 0..passes.max(1) {
         ran += 1;
         let pass_started = std::time::Instant::now();
@@ -1197,7 +1273,7 @@ fn own(
         if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
             args.extend(named.iter().map(|p| p.to_string()).chain([format!("-fmt={}", d.linked(&keep).display())]));
         }
-        formatted = formats(&args);
+        let mut formatted = formats(&args);
         super::board::pass_started(ran, super::board::Stats::like(&last_stats, ran as usize, formatted));
         let pass_args: Vec<&str> = args.iter().map(String::as_str).collect();
         let whole =
@@ -1219,6 +1295,13 @@ fn own(
                 let _ = crate::util::write_atomic(&path, &replaced(&text, piped.as_bytes(), name.as_bytes()));
             }
         }
+        // a pass resumed from a snapshot read the preamble as the pass before it did
+        formatted = snapped.as_ref().map_or(formatted, |s| s.2);
+        began = match &snapped {
+            _ if !formatted => None,
+            Some(_) => Some(origin.clone()),
+            None => dump.as_ref().map(|d| d.fmt.clone()),
+        };
         let ran_pass = match (snapped.as_ref().map(|s| s.0), ran_warm) {
             (Some(status), _) | (_, Some(status)) => Ok(status),
             _ => build(program, &pass_args, file, dir),
@@ -1239,7 +1322,13 @@ fn own(
         // A pass that wrote no log died while reading the format, which counts as a broken format.
         let silent = file_stamp(&at.join(format!("{job}.log"))) == log_before;
         if let Some(d) = dump.take_if(|_| formatted && (silent || log.contains(BROKEN))) {
-            d.refuse();
+            // one removed under the pass is no fault of the preamble
+            if d.at("fmt").is_file() {
+                d.refuse();
+            }
+            // nor may a snapshot of that run be resumed
+            let _ = std::fs::remove_file(origin.with_file_name("session"));
+            began = None;
             args.retain(|a| !a.starts_with("-fmt=") && a != PROGNAME);
             continue;
         }
@@ -1251,7 +1340,9 @@ fn own(
             .collect();
         let asked = log.contains("Rerun to get") || log.contains("Label(s) may have changed");
         let resumed = snapped.as_ref().and_then(|s| s.1.clone());
-        let how = [(ran_warm.is_some(), "warm"), (formatted, "format"), (!formatted, "full preamble")];
+        let whole = !resumed.as_ref().is_some_and(|r| r.starts_with("resumed"));
+        let how =
+            [(ran_warm.is_some(), "warm"), (whole && formatted, "format"), (whole && !formatted, "full preamble")];
         let how: Vec<&str> = how.iter().filter(|h| h.0).map(|h| h.1).chain(resumed.as_deref()).collect();
         let failed = status.is_some_and(|s| !s.success());
         let why = match (extracted, moved.is_empty(), asked) {
@@ -1276,6 +1367,20 @@ fn own(
             break;
         }
         was = now;
+        let shown = at.join(format!("{job}.pdf")).is_file();
+        let watched = EDITED.with_borrow(|e| {
+            let fls = String::from_utf8_lossy(&read("fls")).into_owned();
+            let wrote = fls.lines().filter_map(|l| dir.join(l.strip_prefix("OUTPUT ")?).canonicalize().ok());
+            e.as_ref().map(|edited| edited(&wrote.collect::<Vec<_>>()))
+        });
+        // the next build begins with what this one found out
+        if watched == Some(true) {
+            cut = true;
+            break;
+        }
+        if watched.is_some() && shown && ran < passes {
+            board.say("pdf", &format!("{job}.pdf is new, its references may still change"));
+        }
     }
     if !trusted && glossary_style(&String::from_utf8_lossy(&read("aux"))).is_some_and(|s| s.ends_with(".xdy")) {
         untrusted("xindy");
@@ -1287,9 +1392,7 @@ fn own(
     if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
         args.extend(named.iter().map(|p| p.to_string()).chain([format!("-fmt={}", d.linked(&keep).display())]));
     }
-    #[cfg(unix)]
-    let read_fmt = dump.as_ref().filter(|_| formatted).map(|d| d.fmt.clone());
-    let dumped = dump.filter(|_| formatted).map(|d| d.said()).unwrap_or_default();
+    let dumped = began.as_deref().map(preamble_log).unwrap_or_default();
     // waited for also when unused, or a long-lived `satex gui` keeps zombies
     let [databases, path] = asked.map(|c| c.and_then(|c| c.wait_with_output().ok()).map(|o| o.stdout));
     let [databases, path] = [databases, path].map(|o| String::from_utf8_lossy(&o.unwrap_or_default()).into_owned());
@@ -1297,7 +1400,8 @@ fn own(
     #[cfg(unix)]
     if rest {
         let raw = std::os::unix::process::ExitStatusExt::into_raw(status);
-        let read = reads(dir, at, job, &keep, read_fmt.as_deref(), &databases, &path);
+        let store = dump.as_ref().and_then(|d| d.fmt.parent());
+        let read = reads(dir, at, job, &keep, began.as_deref().zip(store), &databases, &path);
         let _ = crate::util::write_atomic(&done, format!("{head}{raw}\n{read}").as_bytes());
     }
     #[cfg(not(unix))]
@@ -1319,6 +1423,7 @@ fn own(
     let settled = match (status.success(), rest) {
         (false, _) => "failed",
         (true, true) => "settled",
+        _ if cut => "stopped for a newer edit",
         _ => "pass limit hit, references may be stale (compile.passes)",
     };
     board.tell("done", &format!("{ran} pass{} in {secs:.2} s, {settled}", if ran == 1 { "" } else { "es" }));
@@ -1387,12 +1492,12 @@ fn snapped(
     file: &str,
     job: &str,
     c: &crate::project::config::CompileConfig,
-) -> Option<(std::process::ExitStatus, Option<String>)> {
+) -> Option<(std::process::ExitStatus, Option<String>, bool)> {
     #[cfg(target_os = "linux")]
     {
         let command: Vec<String> = [program.to_string()].into_iter().chain(args.iter().cloned()).collect();
         let (grain, hours) = (c.snapshots.as_str(), c.snapshot_hours);
-        let (lines, holders, memory) = (c.snapshot_lines, c.snapshot_holders, c.snapshot_memory);
+        let (lines, millis, holders, memory) = (c.snapshot_lines, c.snapshot_ms, c.snapshot_holders, c.snapshot_memory);
         let env = engine_env();
         let pass = super::snap::Pass {
             keep,
@@ -1404,6 +1509,7 @@ fn snapped(
             grain,
             hours,
             lines,
+            millis,
             holders,
             memory,
             env: &borrowed(&env),
@@ -1419,7 +1525,7 @@ fn snapped(
         let start =
             || _ = say_command(&Board::new(), program, &args.iter().map(String::as_str).collect::<Vec<_>>(), file);
         let ran = super::snap::run(&pass, &start, &out)?;
-        return Some((ran.status, ran.resumed.map(|resumed| resumed.said(grain))));
+        return Some((ran.status, ran.resumed.map(|resumed| resumed.said(grain)), ran.formatted));
     }
     #[allow(unreachable_code)]
     None
@@ -1486,10 +1592,18 @@ fn stamp(path: &Path, deep: bool) -> String {
 }
 
 #[cfg(unix)]
-fn reads(dir: &Path, at: &Path, job: &str, keep: &Path, fmt: Option<&Path>, databases: &str, path: &str) -> String {
+fn reads(
+    dir: &Path,
+    at: &Path,
+    job: &str,
+    keep: &Path,
+    fmt: Option<(&Path, &Path)>,
+    databases: &str,
+    path: &str,
+) -> String {
     // The format's `.fls` counts only when the pass read it: one dumped aside may still be being written.
-    let fls = [Some(at.join(format!("{job}.fls"))), fmt.map(|f| PathBuf::from(format!("{}.fls", f.display())))];
-    let store = fmt.and_then(Path::parent).unwrap_or(keep);
+    let fls = [Some(at.join(format!("{job}.fls"))), fmt.map(|f| PathBuf::from(format!("{}.fls", f.0.display())))];
+    let store = fmt.map_or(keep, |f| f.1);
     let text: String = fls.iter().flatten().map(|f| crate::util::read_to_string(f).unwrap_or_default()).collect();
     let mut files: Vec<PathBuf> = text
         .lines()
@@ -2039,17 +2153,25 @@ pub struct Dump {
     env: Vec<(String, String)>,
     plain: std::cell::OnceCell<Option<Pass>>,
     timeout: u64,
+    /// what the build itself writes
+    outputs: Vec<PathBuf>,
 }
 
 const TIMEOUT_VAR: &str = "SATEX_FORMAT_TIMEOUT";
+/// Dumps of one preamble that crash before it is given up.
 const TRIES: u32 = 3;
+/// Dumps in a row that are stopped (a kill, a timeout) before the next waits [`RETRY`].
+const STOPS: u32 = 6;
+const RETRY: std::time::Duration = std::time::Duration::from_secs(3600);
+/// A dump at work touches its lock file many times a second.
+const HUNG: std::time::Duration = std::time::Duration::from_secs(60);
 
 type Pass = (Vec<String>, Vec<String>);
 
 pub const DUMP: &str = "--compile-dump";
 pub const FORMAT: &str = "--compile-format";
 /// Without `-progname` web2c names the program after the format's whole path, and the recorder's file cannot be opened.
-const PROGNAME: &str = "-progname=pdflatex";
+pub(super) const PROGNAME: &str = "-progname=pdflatex";
 const READ_FORMAT: &str = "(mylatexformat)Info: start reading document";
 
 impl Dump {
@@ -2063,7 +2185,6 @@ impl Dump {
         let main = dir.join(file).canonicalize().ok();
         let project = format!("{}/{job}", dir.canonicalize().unwrap_or_else(|_| dir.to_path_buf()).display());
         let at = root.join(format!("{:016x}-{:016x}", bytes_hash(project.as_bytes()), bytes_hash(head.as_bytes())));
-        std::fs::create_dir_all(&at).ok()?;
         let (preamble, dir, file, root) = (preamble.to_string(), dir.to_path_buf(), file.to_string(), root.into());
         let own = Dump {
             fmt: at.join(job),
@@ -2077,6 +2198,7 @@ impl Dump {
             env: Vec::new(),
             plain: Default::default(),
             timeout: std::env::var(TIMEOUT_VAR).ok().and_then(|t| t.parse().ok()).unwrap_or(120),
+            outputs: Vec::new(),
         };
         let suffix = format!("-{:016x}", bytes_hash(own.head.as_bytes()));
         let ready = |d: &Dump| d.fresh().is_some() && d.at("fmt").is_file();
@@ -2107,13 +2229,11 @@ impl Dump {
     }
 
     fn fresh(&self) -> Option<String> {
-        let stored = crate::util::read_to_string(self.key()).ok()?;
-        let rest = stored.strip_prefix(&self.head)?;
-        let same = |l: &str| {
-            ((l.starts_with(UNUSABLE) || l.starts_with(CUT)) && !l.contains('\t'))
-                || Self::stamp(&self.dir, l.split('\t').next().unwrap_or_default()) == format!("{l}\n")
-        };
-        rest.lines().all(same).then(|| rest.to_string())
+        self.kept().filter(|rest| changed_input(&self.dir, rest).is_none())
+    }
+
+    fn kept(&self) -> Option<String> {
+        Some(crate::util::read_to_string(self.key()).ok()?.strip_prefix(&self.head)?.to_string())
     }
 
     fn usable(&self) -> bool {
@@ -2123,6 +2243,7 @@ impl Dump {
     }
 
     fn lock(&self) -> Option<std::fs::File> {
+        std::fs::create_dir_all(self.fmt.parent()?).ok()?;
         super::cache::background::try_lock(&self.at("dumping")).ok().flatten()
     }
 
@@ -2165,28 +2286,65 @@ impl Dump {
         }
     }
 
+    /// No build of another project removes a format while this process, a watch or one build, lives.
+    fn hold(&self) {
+        let of = self.dir.join(&self.file);
+        let mut held = lock(&HELD);
+        let path = self.fmt.with_file_name(HOLD);
+        if held.iter().any(|(o, p, _)| *o == of && *p == path) && path.is_file() {
+            return;
+        }
+        held.retain(|(o, ..)| *o != of);
+        let file = std::fs::create_dir_all(self.fmt.parent().unwrap_or(&self.root))
+            .and_then(|()| crate::util::open_rw(&path, true));
+        held.extend(file.ok().filter(|f| f.try_lock_shared().is_ok()).map(|f| (of, path, f)));
+    }
+
     fn state(&self) -> String {
+        self.hold();
+        let state = self.states();
+        let settled = state.starts_with("used") || state.starts_with(UNUSABLE);
+        *lock(&PENDING) = (!settled).then(|| (self.clone(), std::time::Instant::now()));
+        state
+    }
+
+    fn states(&self) -> String {
         if self.usable() {
             let _ = crate::util::write_atomic(&self.at("used"), b"");
             let cut = self.fresh().and_then(|rest| rest.lines().find_map(|l| Some(l.strip_prefix(CUT)?.to_string())));
             return cut
                 .map_or_else(|| "used".into(), |c| format!("used, preamble {}", c.trim_start_matches(':').trim()));
         }
-        if let Some(why) = self.refused() {
-            return format!("unusable ({why})");
+        let refused = || self.refused().map(|why| format!("unusable ({why}), tried again once the preamble changes"));
+        if let Some(why) = refused() {
+            return why;
         }
+        let moved = self.kept().and_then(|rest| changed_input(&self.dir, &rest));
+        let begun = || {
+            let (tries, why) = self.tries();
+            let last = why.unwrap_or_else(|| "it was stopped".into());
+            match &moved {
+                _ if tries > 1 => format!("building in background, try {tries} (the last: {last})"),
+                Some(file) => format!("building in background, {} changed", self.shown(file)),
+                None => "building in background".into(),
+            }
+        };
         if self.start() {
-            return "building in background".into();
+            return begun();
         }
-        let (pid, since) = self.holder();
-        let past = since.map(|t| t.elapsed().unwrap_or_default().as_secs());
-        if self.timeout > 0 && past.is_some_and(|s| s > 4 * self.timeout) {
+        if let Some(why) = refused() {
+            return why;
+        }
+        if let Some((why, left)) = self.lock().and_then(|_| self.waits()) {
+            let left = crate::util::plural((left.as_secs() / 60 + 1) as usize, "minute");
+            return format!("failed {} times ({why}), next try in {left}", self.tries().0);
+        }
+        if self.hung() {
             #[cfg(unix)]
-            if let Some(pid) = pid.filter(|&p| p > 1 && self.lock().is_none()) {
+            if let Some(pid) = self.holder().0.filter(|&p| p > 1 && self.lock().is_none()) {
                 // SAFETY: only sends a signal, to the group the dump leads (`detached`)
                 unsafe { libc::killpg(pid as libc::pid_t, libc::SIGKILL) };
             }
-            let _ = pid;
             for _ in 0..40 {
                 if self.lock().is_some() {
                     break;
@@ -2197,10 +2355,38 @@ impl Dump {
                 return "restarted, the last dump hung".into();
             }
         }
-        match past {
+        match self.holder().1.map(|t| t.elapsed().unwrap_or_default().as_secs()) {
             Some(s) if s >= 60 => format!("still building ({} min)", s / 60),
-            _ => "still building".into(),
+            Some(s) => format!("still building ({s} s)"),
+            None => "still building".into(),
         }
+    }
+
+    fn shown(&self, file: &str) -> String {
+        Path::new(file).file_name().map_or_else(|| file.to_string(), |n| n.to_string_lossy().into_owned())
+    }
+
+    /// Dumps started since the last that ended by itself, and why the last did not.
+    fn tries(&self) -> (u32, Option<String>) {
+        let text = crate::util::read_to_string(self.at("tries")).unwrap_or_default();
+        let (n, why) = text.trim().split_once(' ').unwrap_or((text.trim(), ""));
+        (n.parse().unwrap_or(0), Some(why.to_string()).filter(|w| !w.is_empty()))
+    }
+
+    fn waits(&self) -> Option<(String, std::time::Duration)> {
+        let (tries, why) = self.tries();
+        let last = std::fs::metadata(self.at("tries")).and_then(|m| m.modified()).ok()?;
+        // a time to come is a clock set back
+        let left = RETRY.checked_sub(last.elapsed().ok()?).filter(|_| tries >= STOPS)?;
+        Some((why.unwrap_or_else(|| "each was stopped before its end".into()), left))
+    }
+
+    /// After a sleep of the machine the last touch is old too, so a dump has a moment to show that it lives.
+    fn hung(&self) -> bool {
+        let touched = || std::fs::metadata(self.at("dumping")).and_then(|m| m.modified()).ok();
+        let Some(last) = touched().filter(|t| t.elapsed().is_ok_and(|e| e > HUNG)) else { return false };
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        self.lock().is_none() && touched() == Some(last)
     }
 
     fn holder(&self) -> (Option<u32>, Option<std::time::SystemTime>) {
@@ -2209,8 +2395,7 @@ impl Dump {
         // a number no process can have names none, and is never cut to another one's
         let pid = words.next().flatten().and_then(|p| i32::try_from(p).ok()).map(|p| p as u32);
         let since = words.next().flatten().map(|s| std::time::UNIX_EPOCH + std::time::Duration::from_secs(s));
-        let mtime = std::fs::metadata(self.at("dumping")).and_then(|m| m.modified()).ok();
-        (pid, since.or(mtime))
+        (pid, since)
     }
 
     fn start(&self) -> bool {
@@ -2220,23 +2405,42 @@ impl Dump {
         if self.done().is_some() {
             return false;
         }
-        drop(lock);
-        // A dump stopped from outside (session end, shutdown) is no fault of the preamble. One that crashed says why.
-        let tries = crate::util::read_to_string(self.at("tries")).ok().and_then(|t| t.trim().parse::<u32>().ok());
-        let crashed = std::fs::metadata(self.at("dump.err")).is_ok_and(|m| m.len() > 0);
-        if crashed && tries.unwrap_or(0) >= TRIES {
-            let why = format!("{UNUSABLE}: the dump crashed, see {}\n", self.at("dump.err").display());
-            let _ = crate::util::write_atomic(&self.key(), format!("{}{why}", self.head).as_bytes());
+        if self.waits().is_some() {
             return false;
         }
-        let _ = crate::util::write_atomic(&self.at("tries"), (tries.unwrap_or(0) + 1).to_string().as_bytes());
+        drop(lock);
+        // A dump stopped from outside (session end, shutdown) is no fault of the preamble. One that crashed says why.
+        let (tries, why) = self.tries();
+        let crashed = std::fs::metadata(self.at("dump.err")).is_ok_and(|m| m.len() > 0);
+        let give_up = |why: String| {
+            let _ = crate::util::write_atomic(&self.key(), format!("{}{UNUSABLE}: {why}\n", self.head).as_bytes());
+            false
+        };
+        if crashed && tries >= TRIES {
+            return give_up(format!("the dump crashed, see {}", self.at("dump.err").display()));
+        }
+        // A preamble that reads what each build writes would be dumped for good.
+        let moved = self.kept().and_then(|rest| changed_input(&self.dir, &rest));
+        let written = |f: &String| self.dir.join(f).canonicalize().is_ok_and(|f| self.outputs.contains(&f));
+        if let Some(file) = moved.filter(written) {
+            let times = crate::util::read_to_string(self.at("moved")).unwrap_or_default().lines().count() as u32 + 1;
+            if times >= TRIES {
+                return give_up(format!("the preamble reads {}, which the build changes", self.shown(&file)));
+            }
+            let _ = crate::util::write_atomic(&self.at("moved"), "again\n".repeat(times as usize).as_bytes());
+        }
+        let last = why.map(|w| format!(" {w}")).unwrap_or_default();
+        let _ = crate::util::write_atomic(&self.at("tries"), format!("{}{last}", tries + 1).as_bytes());
         let _ = std::fs::remove_file(self.key());
         let Ok(satex) = std::env::current_exe() else { return false };
         let job = self.fmt.file_name().unwrap_or_default();
         let mut command = super::cache::background::detached(&satex, None, true);
         command.arg(DUMP).args([self.dir.as_os_str(), self.file.as_ref(), job, self.root.as_os_str()]);
         command.args(self.shell.then_some("shell"));
-        command.envs(self.env.iter().map(|(k, v)| (k, v))).env(TIMEOUT_VAR, self.timeout.to_string());
+        command
+            .envs(engine_env())
+            .envs(self.env.iter().map(|(k, v)| (k, v)))
+            .env(TIMEOUT_VAR, self.timeout.to_string());
         command.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
         let err = crate::util::fresh_log(&self.at("dump.err")).map_or_else(|_| std::process::Stdio::null(), Into::into);
         command.stderr(err);
@@ -2260,18 +2464,26 @@ impl Dump {
         }
         let Some(lock) = lock.filter(|_| dump.done().is_none()) else { return };
         sign(&lock, &format!("{} {}", std::process::id(), crate::util::unix_now().as_secs()));
+        let (late, all) = (std::cell::RefCell::new(None), std::time::Instant::now());
         let run = |program: &str, args: &[&str]| {
             let mut command = Command::new(program);
             command.args(args).current_dir(dir).env(PRINT_LINE.0, PRINT_LINE.1);
-            // a run past `compile.format_timeout` hangs: stopped, and the attempt fails
+            // a run past `compile.format_timeout` hangs, as do all together past four times it
             let begun = std::time::Instant::now();
             let limit = std::time::Duration::from_secs(dump.timeout);
-            let stop =
-                || (dump.timeout > 0 && begun.elapsed() > limit).then(|| format!("{program} ran past {limit:?}"));
+            let stop = || {
+                let _ = lock.set_modified(std::time::SystemTime::now());
+                let past = begun.elapsed() > limit || all.elapsed() > 4 * limit;
+                (dump.timeout > 0 && past).then(|| format!("{program} ran past {limit:?}"))
+            };
             match crate::util::process::output_unless(&mut command, stop) {
                 Ok(out) => out.status.success(),
                 Err(e) => {
-                    eprintln!("satex: {e}");
+                    let e = match e.kind() {
+                        std::io::ErrorKind::Interrupted => e.to_string(),
+                        _ => format!("{program} does not start: {e}"),
+                    };
+                    *late.borrow_mut() = Some(e);
                     false
                 }
             }
@@ -2302,6 +2514,11 @@ impl Dump {
                 Some(i) => format!("{CUT}: cut at line {}: {why}", lines[i]),
                 None => format!("{UNUSABLE}: {why}"),
             });
+            // no fault of the preamble: tried again
+            if let Some(why) = late.take().filter(|_| good.is_none()) {
+                let _ = crate::util::write_atomic(&dump.at("tries"), format!("{} {why}", dump.tries().0).as_bytes());
+                return sign(&lock, "");
+            }
         }
         let fls = crate::util::read_to_string(dump.at("fls")).unwrap_or_default();
         let mut inputs: Vec<&str> = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).collect();
@@ -2421,51 +2638,91 @@ impl Dump {
     fn said(&self) -> String {
         crate::util::read_to_string(self.at("log")).unwrap_or_default()
     }
-}
 
-/// Never removes `current`, a format being dumped or one used in the last minutes, which a build may be reading.
-fn prune(root: &Path, most: usize, current: Option<&Path>) {
-    const RECENT: std::time::Duration = std::time::Duration::from_secs(300);
-    let Ok(entries) = std::fs::read_dir(root) else { return };
-    let used = |d: &Path| {
-        let file = std::fs::read_dir(d)
-            .ok()
-            .and_then(|mut e| e.find_map(|f| f.ok().filter(|f| f.path().extension().is_some_and(|x| x == "used"))));
-        let meta = file.and_then(|f| f.metadata().ok()).or_else(|| std::fs::metadata(d).ok());
-        meta.and_then(|m| m.modified().ok()).unwrap_or(std::time::UNIX_EPOCH)
-    };
-    let mut all: Vec<(std::time::SystemTime, PathBuf)> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_dir()
-                && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() == 33 && n.as_bytes()[16] == b'-')
-        })
-        .map(|p| (used(&p), p))
-        .collect();
-    all.sort_unstable_by(|a, b| b.cmp(a));
-    let mut per: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-    for (i, (when, dir)) in all.iter().enumerate() {
-        let project = dir.file_name().and_then(|n| n.to_str()).map(|n| n[..16].to_string()).unwrap_or_default();
-        let seen = per.entry(project).or_default();
-        *seen += 1;
-        let recent = when.elapsed().is_ok_and(|e| e < RECENT);
-        if (i < most && *seen <= 2) || recent || Some(dir.as_path()) == current {
-            continue;
-        }
-        // a dump at work holds its lock
-        let locks = std::fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path());
-        if locks
-            .filter(|p| p.extension().is_some_and(|x| x == "dumping"))
-            .any(|p| matches!(super::cache::background::try_lock(&p), Ok(None)))
-        {
-            continue;
-        }
-        let _ = std::fs::remove_dir_all(dir);
+    /// While a watch waits, once a second: how far the last build's dump is, and whether that is news. One that ended
+    /// early begins again.
+    fn news() -> Option<(String, bool)> {
+        let dump = {
+            let mut said = lock(&PENDING);
+            let (dump, asked) = said.as_mut().filter(|s| s.1.elapsed().as_secs() >= 1)?;
+            *asked = std::time::Instant::now();
+            dump.clone()
+        };
+        let waits = dump.lock().is_none() || dump.waits().is_some();
+        let state = dump.state();
+        Some((if state.starts_with("used") { "ready, for the next build".into() } else { state }, !waits))
     }
 }
 
-const UNUSABLE: &str = "unusable";
+/// The first of a format's inputs, lines of its key, that is not what the dump read.
+pub(super) fn changed_input(dir: &Path, lines: &str) -> Option<String> {
+    let same = |l: &str| {
+        ((l.starts_with(UNUSABLE) || l.starts_with(CUT)) && !l.contains('\t'))
+            || Dump::stamp(dir, l.split('\t').next().unwrap_or_default()) == format!("{l}\n")
+    };
+    lines.lines().find(|l| !same(l)).map(|l| l.split('\t').next().unwrap_or_default().to_string())
+}
+
+const HOLD: &str = "held";
+/// Per document the format this process holds.
+static HELD: std::sync::Mutex<Vec<(PathBuf, PathBuf, std::fs::File)>> = std::sync::Mutex::new(Vec::new());
+/// The format last said to be on its way, and when it was looked at.
+static PENDING: std::sync::Mutex<Option<(Dump, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+/// Removes what no build came back to for `days`, a project's third format and what is past `size` together: first what
+/// one build alone made, so many other documents never push out one that is worked on. A format held ([`Dump::hold`]),
+/// being dumped or used in the last minutes stays.
+fn prune(root: &Path, size: u64, days: u32) {
+    const RECENT: std::time::Duration = std::time::Duration::from_secs(300);
+    let time = |m: std::fs::Metadata| m.modified().unwrap_or(std::time::UNIX_EPOCH);
+    struct Kept {
+        at: PathBuf,
+        when: std::time::SystemTime,
+        used: bool,
+        bytes: u64,
+        empty: bool,
+    }
+    let mut all = Vec::new();
+    for dir in std::fs::read_dir(root).into_iter().flatten().flatten().map(|e| e.path()) {
+        let ours = dir.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.len() == 33 && n.as_bytes()[16] == b'-');
+        let Some(meta) = std::fs::metadata(&dir).ok().filter(|m| ours && m.is_dir()) else { continue };
+        let mut kept = Kept { when: time(meta), at: dir, used: false, bytes: 0, empty: true };
+        for file in std::fs::read_dir(&kept.at).into_iter().flatten().flatten() {
+            let (path, meta) = (file.path(), file.metadata());
+            let Ok(meta) = meta else { continue };
+            kept.bytes += meta.len();
+            match path.extension().and_then(|x| x.to_str()) {
+                Some("used") => (kept.used, kept.when) = (true, time(meta)),
+                Some("key" | "tries" | "fmt") => kept.empty = false,
+                _ => {}
+            }
+        }
+        all.push(kept);
+    }
+    all.sort_unstable_by(|a, b| (b.used, b.when, &b.at).cmp(&(a.used, a.when, &a.at)));
+    let mut per: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    let mut total = 0;
+    for k in &all {
+        let project = k.at.file_name().and_then(|n| n.to_str()).map(|n| n[..16].to_string()).unwrap_or_default();
+        let seen = per.entry(project).or_default();
+        *seen += 1;
+        let age = k.when.elapsed().unwrap_or_default();
+        let old = days > 0 && age.as_secs() > 24 * 3600 * u64::from(days);
+        total += k.bytes;
+        if age < RECENT || !(k.empty || old || *seen > 2 || total > size) {
+            continue;
+        }
+        // locks others hold: a build's or watch's hold, a dump at work
+        let free = |p: &Path| !p.is_file() || matches!(super::cache::background::try_lock(p), Ok(Some(_)));
+        let files = std::fs::read_dir(&k.at).into_iter().flatten().flatten().map(|e| e.path());
+        let mut locks = files.filter(|p| p.ends_with(HOLD) || p.extension().is_some_and(|x| x == "dumping"));
+        if locks.all(|p| free(&p)) && std::fs::remove_dir_all(&k.at).is_ok() {
+            total -= k.bytes;
+        }
+    }
+}
+
+pub(super) const UNUSABLE: &str = "unusable";
 const CUT: &str = "cut";
 /// The format's job reads the skipped lines as plain characters (no brace or `%` joins two), where mylatexformat would look
 /// for an `\endofdump` the main file lacks.
@@ -2484,14 +2741,12 @@ const SKIP: &str = r"\edef\SATEXat{\the\catcode`\@}\catcode`\@=11 %
 
 /// The engine is part of it: a format is one executable's image, and another binary stops on it before it opens a log.
 fn format_way() -> u64 {
-    let engine = crate::project::paths::which("pdftex").ok().and_then(|p| p.canonicalize().ok());
+    let path = lock(&PATHS).iter().find(|(k, _)| *k == "PATH").map(|(_, v)| v.clone());
+    let name = format!("pdftex{}", std::env::consts::EXE_SUFFIX);
+    // as the process that dumps finds it, whose `PATH` this one is
+    let own = path.and_then(|p| std::env::split_paths(&p).map(|d| d.join(&name)).find(|p| p.is_file()));
+    let engine = own.or_else(|| crate::project::paths::which("pdftex").ok()).and_then(|p| p.canonicalize().ok());
     let engine = engine.map(|p| format!("{} {}", p.display(), file_stamp(&p))).unwrap_or_default();
-    let engine = lock(&PATHS)
-        .iter()
-        .filter(|(k, _)| *k == "PATH")
-        .map(|(_, v)| v.as_str())
-        .chain([&*engine])
-        .collect::<String>();
     bytes_hash([CARRY, SKIP, STATE, &engine].concat().as_bytes())
 }
 
@@ -2558,6 +2813,8 @@ fn cuts(preamble: &str) -> Vec<usize> {
     }
     out
 }
+/// In a document's snapshot folder: the key, log and `.fls` of the format its snapshots began with, if with one.
+pub(super) const ORIGIN: &str = "origin";
 const BROKEN: &str = "\\MYLATEX@";
 
 /// pdfTeX's gzip costs a quarter of a long pass. [`follow`] compresses on another core.
@@ -3285,6 +3542,7 @@ mod tests {
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         let source = "\\documentclass{article}\n\\begin{document}\n";
         let dump = Dump::of(source, "main.tex", "main", &dir, &dir.join("keep"), false).unwrap();
+        drop(dump.lock());
         std::fs::write(dump.at("tries"), TRIES.to_string()).unwrap();
         std::fs::write(dump.at("dump.err"), "").unwrap();
         assert!(dump.start() && dump.refused().is_none());
@@ -3294,6 +3552,103 @@ mod tests {
         assert!(dump.refused().is_some_and(|why| why.contains("crashed")));
     }
 
+    fn a_dump(dir: &Path) -> Dump {
+        std::fs::write(dir.join("main.tex"), "x").unwrap();
+        let source = "\\documentclass{article}\n\\begin{document}\n";
+        Dump::of(source, "main.tex", "main", dir, &dir.join("keep"), false).unwrap()
+    }
+
+    #[test]
+    fn a_dump_stopped_again_and_again_waits_and_says_so() {
+        let dir = crate::util::TestDir::new("dump-stops");
+        let dump = a_dump(&dir);
+        assert!(!dir.join("keep").exists(), "a format asked for is a folder");
+        drop(dump.lock());
+        std::fs::write(dump.at("tries"), format!("{STOPS} pdftex ran past 120s")).unwrap();
+        // a test beside this one that forks holds the lock a moment
+        let mut said = dump.state();
+        for _ in 0..100 {
+            if said.starts_with("failed") {
+                break;
+            }
+            said = dump.state();
+        }
+        assert_eq!(said, "failed 6 times (pdftex ran past 120s), next try in 60 minutes");
+        let file = std::fs::File::options().write(true).open(dump.at("tries")).unwrap();
+        file.set_modified(std::time::SystemTime::now() - RETRY).unwrap();
+        let said = dump.state();
+        assert!(said.starts_with("building in background, try 7 (the last: pdftex ran past 120s)"), "{said}");
+    }
+
+    #[test]
+    fn a_preamble_that_reads_what_the_build_writes_is_given_up() {
+        let dir = crate::util::TestDir::new("dump-moved");
+        let mut dump = a_dump(&dir);
+        std::fs::write(dir.join("main.mem"), "new").unwrap();
+        dump.outputs = vec![dir.join("main.mem").canonicalize().unwrap()];
+        drop(dump.lock());
+        for _ in 1..TRIES {
+            std::fs::write(dump.key(), format!("{}main.mem\t0\n", dump.head)).unwrap();
+            assert!(dump.refused().is_none());
+            // the test program that is started for the dump ends at once
+            while !dump.start() && dump.refused().is_none() {
+                std::thread::yield_now();
+            }
+            let _ = std::fs::remove_file(dump.at("tries"));
+        }
+        std::fs::write(dump.key(), format!("{}main.mem\t0\n", dump.head)).unwrap();
+        while dump.refused().is_none() {
+            assert!(!dump.start() || dump.refused().is_none());
+        }
+        let said = dump.state();
+        assert!(said.contains("the preamble reads main.mem, which the build changes"), "{said}");
+    }
+
+    /// Both processes must name one format: the dump runs with the build's `PATH` as its own.
+    #[test]
+    #[cfg(unix)]
+    fn an_engine_of_a_chosen_tex_live_has_one_format() {
+        let dir = crate::util::TestDir::new("dump-path");
+        std::fs::write(dir.join("pdftex"), "").unwrap();
+        lock(&PATHS).push(("PATH", format!("{}:/nowhere", dir.display())));
+        let build = format_way();
+        lock(&PATHS).retain(|(_, v)| !v.starts_with(&dir.display().to_string()));
+        assert_ne!(build, format_way());
+        let engine = dir.join("pdftex").canonicalize().unwrap();
+        let engine = format!("{} {}", engine.display(), file_stamp(&engine));
+        assert_eq!(build, bytes_hash([CARRY, SKIP, STATE, &engine].concat().as_bytes()));
+    }
+
+    #[test]
+    fn formats_worked_on_outlive_those_built_once() {
+        let dir = crate::util::TestDir::new("prune");
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(1800);
+        let make = |project: u64, version: u64, files: &[&str]| {
+            let at = dir.join(format!("{project:016x}-{version:016x}"));
+            std::fs::create_dir(&at).unwrap();
+            for f in files {
+                std::fs::write(at.join(f), [0; 1000]).unwrap();
+                std::fs::File::options().write(true).open(at.join(f)).unwrap().set_modified(old).unwrap();
+            }
+            std::fs::File::open(&at).unwrap().set_modified(old).unwrap();
+            at
+        };
+        let worked = make(1, 1, &["a.fmt", "a.key", "a.used"]);
+        let held = make(2, 1, &["a.fmt", "a.key", HOLD]);
+        let hold = std::fs::File::open(held.join(HOLD)).unwrap();
+        hold.try_lock_shared().unwrap();
+        let once: Vec<PathBuf> = (3..33).map(|p| make(p, 1, &["a.fmt", "a.key"])).collect();
+        let empty = make(40, 1, &["a.dumping"]);
+        prune(&dir, 9000, 30);
+        assert!(worked.exists() && held.exists() && !empty.exists());
+        assert!(once.iter().filter(|p| p.exists()).count() <= 3);
+        prune(&dir, 0, 30);
+        assert!(!worked.exists() && held.exists());
+        drop(hold);
+        prune(&dir, 0, 30);
+        assert!(!held.exists());
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_lock_nobody_holds_names_no_process() {
@@ -3301,6 +3656,7 @@ mod tests {
         std::fs::write(dir.join("main.tex"), "x").unwrap();
         let source = "\\documentclass{article}\n\\begin{document}\n";
         let dump = Dump::of(source, "main.tex", "main", &dir, &dir.join("keep"), false).unwrap();
+        drop(dump.lock());
         let mut other = std::process::Command::new("sleep");
         std::os::unix::process::CommandExt::process_group(&mut other, 0);
         let mut other = other.arg("60").spawn().unwrap();

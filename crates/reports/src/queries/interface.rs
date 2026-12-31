@@ -594,6 +594,18 @@ fn side_by_side<T: Send>(
     told
 }
 
+/// A trial reads the files an option loads, as LaTeX would. The package asked about stays unread: the run that
+/// loads it again only names what any load writes.
+fn trial_config(analysis: &Analysis, package: &str) -> Config {
+    let mut cfg = crate::analysis::probe::sandbox_config(&analysis.settings);
+    (cfg.load.packages, cfg.load.classes, cfg.load.inputs) = (true, true, true);
+    let loads = &analysis.facts.loads;
+    let asked = loads.iter().find(|l| stem(&l.name) == stem(package));
+    let first = loads.iter().find(|l| l.kind == LoadKind::Package && l.file.is_some());
+    cfg.load.skip.extend(asked.or(first).map(|l| stem(&l.name).to_string()));
+    cfg
+}
+
 fn sandboxed<'c>(cfg: &'c Config, analysis: &Analysis, keys: &[Key]) -> Option<Machine<'c>> {
     let at = if analysis.preamble.is_some() {
         crate::analysis::probe::State::Preamble
@@ -700,7 +712,7 @@ pub(crate) fn effects(
     another: Option<Again>,
 ) -> Effects {
     let n = keys.len();
-    let cfg = crate::analysis::probe::sandbox_config(&analysis.settings);
+    let cfg = trial_config(analysis, package);
     let Some(mut m) = sandboxed(&cfg, analysis, keys) else {
         return Effects { how: vec![How::Unknown; n], ..Effects::sized(n) };
     };
@@ -1074,7 +1086,7 @@ pub(crate) fn effects(
     let join = |help: &mut Asker<Pair>| {
         let Some(another) = &another else { return };
         let analysis = (another.run)();
-        let cfg = crate::analysis::probe::sandbox_config(&analysis.settings);
+        let cfg = trial_config(&analysis, package);
         let keys = offered_keys(&analysis, package, tried);
         let Some(mut m) = sandboxed(&cfg, &analysis, &keys) else { return };
         set_load_code(&mut m, only_while_loading.iter().map(|&i| &keys[i]));
@@ -1495,7 +1507,7 @@ fn done(m: &Machine, touched: Touched, (loads, gaps, approximations): (usize, us
     Run { touched, held, errors, loads, how, cut: m.out.exhausted, steps: m.out.steps }
 }
 
-fn shown(text: &str) -> String {
+pub(crate) fn shown(text: &str) -> String {
     crate::linter::shared::readable(text)
 }
 

@@ -548,18 +548,26 @@
             "speed"
           ]
         },
-        "format_timeout": {
-          "default": 120,
-          "description": "seconds one run of a preamble format's dump may take: a dump past four times this is stopped and started again, three tries per preamble. 0: no limit. Only your own config sets it",
+        "format_days": {
+          "default": 30,
+          "description": "days a preamble format stays unused in the cache. A project keeps two. 0: no limit. Only your own config sets it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
             "speed"
           ]
         },
-        "formats": {
-          "default": 10,
-          "description": "preamble formats the satex build keeps in the cache (cache.dir, else .satex-build), the last used. A project keeps two. Only your own config sets it",
+        "format_size": {
+          "default": "1.0 GiB",
+          "description": "the most the preamble formats in the cache (cache.dir, else .satex-build) take together. Past it those one build alone made go first, then the longest unused. One in use stays. Only your own config sets it",
+          "type": "string",
+          "x-affects": [
+            "speed"
+          ]
+        },
+        "format_timeout": {
+          "default": 120,
+          "description": "seconds one run of a preamble format's dump may take: a dump past four times this is stopped and tried again, after six tries once an hour. 0: no limit. Only your own config sets it",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -652,6 +660,15 @@
           "description": "share of the RAM the snapshots take together at most, their disk copies counted. Past it the one that saves the least CPU time ends. Only your own config sets it",
           "minimum": 0,
           "type": "number",
+          "x-affects": [
+            "speed"
+          ]
+        },
+        "snapshot_ms": {
+          "default": 1000,
+          "description": "CPU milliseconds of typesetting after which the next line takes a snapshot, however few lines it was. 0: by lines alone",
+          "minimum": 0,
+          "type": "integer",
           "x-affects": [
             "speed"
           ]

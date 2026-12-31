@@ -25,7 +25,7 @@
 static char dir[4096];
 static long until;
 static int logfd = -1, pauses;
-static long every, since;
+static long every, since, millis, last;
 static long work0;
 static struct { char *path; int write; FILE *fp; long pos; int tex; } fds[FDS];
 static char inherited[FDS];
@@ -76,6 +76,7 @@ __attribute__((constructor)) static void init(void) {
   strcpy(dir, d);
   until = u ? atol(u) : 0;
   every = getenv("SX_SNAP_LINES") ? atol(getenv("SX_SNAP_LINES")) : 0;
+  millis = getenv("SX_SNAP_MS") ? atol(getenv("SX_SNAP_MS")) : 0;
   // descriptors from the caller (a lock, a pipe): a holder must not keep them open for hours
   DIR *fds_dir = opendir("/proc/self/fd");
   for (struct dirent *e; fds_dir && (e = readdir(fds_dir));) {
@@ -147,9 +148,16 @@ static void after(int fd, const char *path, int write, FILE *fp) {
   if (fds[fd].tex && since) pause_point();
 }
 
+static long spent(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
+  return t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
+
+// Few lines may take long, so CPU time counts too.
 static int counted(FILE *f, int c) {
   int fd = c == '\n' && f ? fileno(f) : -1;
-  if (fd >= 0 && fd < FDS && fds[fd].path && fds[fd].tex && ++since >= every && every) pause_point();
+  if (fd >= 0 && fd < FDS && fds[fd].path && fds[fd].tex && every && (++since >= every || (millis && spent() - last >= millis))) pause_point();
   return c;
 }
 #define GETC(name, real_name)                        \
@@ -234,6 +242,7 @@ static void hold(int k, long w) {
     if (c == 0) {
       close(cmd);
       work0 = w;
+      last = 0;
       prctl(PR_SET_NAME, engine);
       reopen();
       return;
@@ -253,9 +262,8 @@ static void pause_point(void) {
   static int unanswered;
   if (unanswered) return;
   int k = pauses++;
-  struct timespec t;
-  clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &t);
-  long w = work0 + t.tv_sec * 1000 + t.tv_nsec / 1000000;
+  last = spent();
+  long w = work0 + last;
   since = 0;
   fflush(NULL);
   for (int fd = 0; fd < FDS; fd++) {
@@ -280,11 +288,31 @@ static void pause_point(void) {
   }
 }
 
+// The PDF is written beside its name and takes it when closed: a viewer shows the last pass's until this one's is whole.
+static char whole[4096], part[4110];
+static int apart(const char *path, size_t n) {
+  struct stat st;
+  if (logfd < 0 || part[0] || n < 5 || n >= sizeof whole || strcmp(path + n - 4, ".pdf")) return 0;
+  // a link, or a file TeX may not write, is left to TeX
+  if (lstat(path, &st) == 0 ? !S_ISREG(st.st_mode) || st.st_nlink > 1 || faccessat(AT_FDCWD, path, W_OK, 0) : errno != ENOENT) return 0;
+  strcpy(whole, path);
+  snprintf(part, sizeof part, "%s.part", path);
+  return 1;
+}
+
 static FILE *opened(FILE *(*real)(const char *, const char *), const char *path, const char *mode) {
   int w = fwrites(mode);
   size_t n = path ? strlen(path) : 0;
-  if (dir[0] && w && n > 4 && strcmp(path + n - 4, ".aux") == 0) pause_point();
+  // the first read too: a pass run again for a changed .aux then starts past the preamble
+  static int read_aux;
+  if (dir[0] && n > 4 && strcmp(path + n - 4, ".aux") == 0 && (w || !read_aux++)) pause_point();
   if (path) before(path, w);
+  if (w && path && apart(path, n)) {
+    FILE *f = real(part, mode);
+    if (f) after(fileno(f), part, w, f);
+    if (f) return f;
+    part[0] = 0;
+  }
   FILE *f = real(path, mode);
   if (f && path) after(fileno(f), path, w, f);
   if (!f && !w) looked(path, -1);
@@ -327,8 +355,15 @@ int __open64_2(const char *path, int flags) { return open64(path, flags); }
 int fclose(FILE *f) {
   static int (*real)(FILE *);
   if (!real) real = dlsym(RTLD_NEXT, "fclose");
-  if (f) forget(fileno(f));
-  return real(f);
+  int fd = f ? fileno(f) : -1;
+  int done = part[0] && fd >= 0 && fd < FDS && fds[fd].path && !strcmp(fds[fd].path, named(part));
+  if (f) forget(fd);
+  int r = real(f);
+  if (done) {
+    rename(part, whole);
+    part[0] = 0;
+  }
+  return r;
 }
 
 int close(int fd) {

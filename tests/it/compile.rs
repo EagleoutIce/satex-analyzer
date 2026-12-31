@@ -1500,14 +1500,17 @@ fn a_build_resumed_from_a_snapshot_writes_what_a_fresh_build_writes() {
     };
     chapters(&dir, ["", "", ""], "The end.");
     let said = build("day");
-    assert!(!said.contains("resumed at"), "a first build has no snapshot: {said}");
+    let first = said.lines().find(|l| l.starts_with("satex: pass 1: ")).unwrap_or_else(|| panic!("{said}"));
+    assert!(!first.contains("resumed at"), "a first build has no snapshot: {said}");
     dumped(&dir, "doc");
+    // the log and `.fls` of a run without the format name other files
+    std::fs::remove_file(dir.join(".satex-build/snap-doc/session")).unwrap();
     chapters(&dir, ["", "", "Format."], "The end.");
     build("day");
     let steps = [
-        (["", "", "Edited."], "The end.", "4/4"),
-        (["", "", "Edited."], "The new end.", "4/4"),
-        (["Early.", "", "Edited."], "The new end.", "2/4"),
+        (["", "", "Edited."], "The end.", "5/5"),
+        (["", "", "Edited."], "The new end.", "5/5"),
+        (["Early.", "", "Edited."], "The new end.", "3/5"),
     ];
     for (edits, tail, at) in steps {
         chapters(&dir, edits, tail);
@@ -1555,6 +1558,8 @@ fn snap_start(dir: &std::path::Path, sets: &[&str]) {
     snap_build(dir, sets);
     dumped(dir, "doc");
     let _ = std::fs::remove_file(dir.join(".satex-build/doc.done"));
+    // so that the second build begins with the format
+    let _ = std::fs::remove_file(dir.join(".satex-build/snap-doc/session"));
     snap_build(dir, sets);
 }
 
@@ -1592,7 +1597,7 @@ fn an_input_chapter_edit_resumes_at_the_pause_before_it() {
     chapter(1, "");
     chapter(2, "");
     snap_start(&dir, &[]);
-    let (before_ch1, before_ch2, pauses) = (2, 3, 3);
+    let (before_ch1, before_ch2, pauses) = (3, 4, 4);
     let steps = [(2, "Edited.", before_ch2), (1, "Early.", before_ch1), (2, "Again.", before_ch2)];
     for (i, edit, at) in steps {
         chapter(i, edit);
@@ -1606,6 +1611,254 @@ fn an_input_chapter_edit_resumes_at_the_pause_before_it() {
         assert!(pdf == plain_pdf(&dir), "the PDF differs from a plain build's after an edit of ch{i}");
         assert_eq!(resumed_fls, fls(), "the recorder's files differ after an edit of ch{i}");
     }
+}
+
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn no_tex() -> bool {
+    !crate::support::installed() || satex::project::paths::which("pdflatex").is_err() || !found(&["mylatexformat.ltx"])
+}
+
+/// Two chapters under a preamble with a package of the project's own.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn packaged(dir: &std::path::Path, own: &str, last: &str) {
+    std::fs::create_dir_all(dir).unwrap();
+    let write = |name: &str, text: String| std::fs::write(dir.join(name), text).unwrap();
+    write("own.sty", format!("\\ProvidesPackage{{own}}\\newcommand\\own{{{own}}}\n"));
+    let main =
+        "\\documentclass{book}\n\\usepackage{own}\n\\begin{document}\n\\input{ch1}\n\\input{ch2}\n\\end{document}\n";
+    write("doc.tex", main.into());
+    write("ch1.tex", "\\chapter{One}\nWords of \\own.\n".into());
+    write("ch2.tex", format!("\\chapter{{Two}}\n{last} \\own.\n"));
+}
+
+/// Pins that snapshots were thrown away whenever the format appeared or went.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn a_build_resumes_whether_its_format_came_or_went() {
+    if no_tex() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-snap-way")).join("proj");
+    packaged(&dir, "Own", "First");
+    let (said, _) = snap_build(&dir, &[]);
+    assert!(said.contains("full preamble"), "{said}");
+    dumped(&dir, "doc");
+    let late = |last: &str, own: &str| {
+        packaged(&dir, own, last);
+        let (said, pdf) = snap_build(&dir, &[]);
+        let log = std::fs::read_to_string(dir.join("doc.log")).unwrap();
+        assert!(!log.contains("LaTeX Error"), "{log}");
+        (resumed_at(&said), said, pdf)
+    };
+    let (at, said, pdf) = late("Second", "Own");
+    assert!(at.is_some_and(|(k, n)| k == n), "the format came: {said}");
+    assert!(pdf == plain_pdf(&dir));
+    // snapshots of a run that began with the format, which then goes
+    let _ = std::fs::remove_dir_all(dir.join(".satex-build/snap-doc"));
+    let (_, said, _) = late("Third", "Own");
+    assert!(said.contains("-fmt="), "{said}");
+    std::fs::remove_dir_all(own_cache(&dir).join("formats")).unwrap();
+    let (at, said, pdf) = late("Fourth", "Own");
+    assert!(at.is_some_and(|(k, n)| k == n), "the format went: {said}");
+    assert!(pdf == plain_pdf(&dir));
+    // what only the format read has changed: no snapshot of that run holds
+    dumped(&dir, "doc");
+    let _ = std::fs::remove_dir_all(dir.join(".satex-build/snap-doc"));
+    late("Fifth", "Own");
+    std::fs::remove_dir_all(own_cache(&dir).join("formats")).unwrap();
+    let (at, said, pdf) = late("Fifth", "New");
+    assert!(at.is_none() && said.contains("full preamble"), "{said}");
+    assert!(pdf == plain_pdf(&dir));
+}
+
+/// Pins that a build of a copied project ended the engines that wait for the project it is from.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn a_copy_of_a_project_leaves_the_snapshots_of_the_original() {
+    if no_tex() {
+        return;
+    }
+    let root = crate::support::scratch_dir(crate::support::tmp_root().join("satex-snap-copy"));
+    let (dir, copy) = (root.join("proj"), root.join("copy"));
+    chapters(&dir, ["", "", ""], "The end.");
+    snap_start(&dir, &[]);
+    let copied = std::process::Command::new("cp").arg("-r").args([&dir, &copy]).status().unwrap();
+    assert!(copied.success());
+    chapters(&copy, ["", "", "Copied."], "The end.");
+    let (said, pdf) = snap_build(&copy, &[]);
+    assert!(pdf == plain_pdf(&copy), "{said}");
+    chapters(&dir, ["", "", "Edited."], "The end.");
+    let (said, _) = snap_build(&dir, &[]);
+    assert!(resumed_at(&said).is_some_and(|(k, n)| k == n), "{said}");
+}
+
+/// Pins that a pass run again for a changed `.aux` began at the preamble.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn a_pass_after_a_changed_aux_starts_past_the_preamble() {
+    if no_tex() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-snap-aux")).join("proj");
+    chapters(&dir, ["", "", ""], "The end.");
+    snap_start(&dir, &[]);
+    let more = "\\section{More}\\label{more}";
+    chapters(&dir, ["", more, ""], "See \\ref{more}.");
+    let (said, pdf) = snap_build(&dir, &[]);
+    let second = said.lines().find(|l| l.starts_with("satex: pass 2: ")).unwrap_or_else(|| panic!("{said}"));
+    assert!(second.contains("resumed at snapshot 1/"), "{said}");
+    assert!(pdf == plain_pdf(&dir));
+}
+
+/// Pins that a title only a list shows, written to the `.aux`, cost the next build every snapshot.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn an_aux_that_reads_the_same_keeps_the_snapshots() {
+    if no_tex() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-snap-writefile")).join("proj");
+    let (title, main) = (|t: &str| format!("\\section{{{t}}}"), dir.join("doc.tex"));
+    let write = |late: &str, last: &str| {
+        chapters(&dir, ["", "", late], last);
+        let text = std::fs::read_to_string(&main)
+            .unwrap()
+            .replace("\\tableofcontents\n", "")
+            .replace("\\include{", "\\input{");
+        std::fs::write(&main, text).unwrap();
+    };
+    write(&title("Old"), "The end.");
+    snap_start(&dir, &[]);
+    write(&title("New"), "The end.");
+    let (said, _) = snap_build(&dir, &[]);
+    assert_eq!(said.matches("satex: pass ").count(), 1, "{said}");
+    for last in ["Another end.", "The last end."] {
+        write(&title("New"), last);
+        let (said, pdf) = snap_build(&dir, &[]);
+        assert!(resumed_at(&said).is_some_and(|(k, n)| k == n), "{said}");
+        assert!(pdf == plain_pdf(&dir));
+    }
+}
+
+/// Pins that a watch overlooked what was saved while it built, and that a build went on for a text no longer there.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn an_edit_during_a_watched_build_is_built_next() {
+    if no_tex() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-watch-during")).join("proj");
+    chapters(&dir, ["", "", ""], "The end.");
+    snap_start(&dir, &[]);
+    let watch = Watching::start(&dir, &[]);
+    let at = watch.wait(0, "satex: watch: ");
+    // the pass lasts, so that the edit falls into it, and it writes a new label
+    let slow = "\\newcount\\n\\loop\\ifnum\\n<2999999\\advance\\n1 \\repeat\\label{new}";
+    chapters(&dir, ["", slow, ""], "The end.");
+    let at = watch.wait(at, "satex: changed: ");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    chapters(&dir, ["", "\\label{new}", ""], "Newer.");
+    let at = watch.wait(at, " s, stopped for a newer edit");
+    let at = watch.wait(at, "satex: changed: ");
+    watch.wait(at, " s, settled");
+    assert!(pdf_text(&dir.join("doc.pdf")).contains("Newer."));
+}
+
+/// Pins that a viewer met a PDF still being written.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn a_pdf_is_whole_at_every_moment_of_the_next_build() {
+    if no_tex() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-snap-pdf")).join("proj");
+    chapters(&dir, ["", "", ""], "The end.");
+    snap_start(&dir, &[]);
+    let (done, pdf) = (std::sync::atomic::AtomicBool::new(false), dir.join("doc.pdf"));
+    let torn = std::thread::scope(|s| {
+        let reader = s.spawn(|| {
+            let mut torn = 0;
+            while !done.load(std::sync::atomic::Ordering::SeqCst) {
+                let bytes = std::fs::read(&pdf).unwrap_or_default();
+                torn += usize::from(!bytes.trim_ascii_end().ends_with(b"%%EOF"));
+            }
+            torn
+        });
+        chapters(&dir, ["", "\\section{More}\\label{more}", ""], "See \\ref{more}.");
+        snap_build(&dir, &[]);
+        done.store(true, std::sync::atomic::Ordering::SeqCst);
+        reader.join().unwrap()
+    });
+    assert_eq!(torn, 0, "a PDF without its end was there");
+    assert!(!dir.join("doc.pdf.part").exists());
+    assert!(std::fs::read(&pdf).unwrap() == plain_pdf(&dir));
+}
+
+/// Pins that a relative `SATEX_CACHE` made each format unusable: its link and its dump looked from other folders.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn a_relative_cache_folder_serves_formats() {
+    if no_tex() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-relative-cache"));
+    let build = |body: &str| {
+        let text = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        std::fs::write(dir.join("doc.tex"), text).unwrap();
+        let mut cmd = crate::support::satex();
+        cmd.env("SATEX_CACHE", ".satex-cache").current_dir(&dir);
+        let out =
+            cmd.args(["compile", "-f", "doc.tex", "--system", "satex", "--set", "compile.explain=false"]).output();
+        String::from_utf8_lossy(&out.unwrap().stderr).into_owned()
+    };
+    build("One.");
+    dumped(&dir, "doc");
+    let said = build("Two.");
+    assert!(said.contains(" s, format, "), "{said}");
+}
+
+/// Pins that the formats of other documents pushed out the one a watch uses.
+#[test]
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn thirty_other_documents_leave_a_watched_format() {
+    if no_tex() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-watch-format")).join("proj");
+    packaged(&dir, "Own", "First");
+    snap_start(&dir, &[]);
+    let formats = own_cache(&dir).join("formats");
+    let ours = std::fs::read_dir(&formats).unwrap().flatten().next().unwrap().path();
+    let watch = Watching::start(&dir, &["--set", "compile.format_size=20MB"]);
+    let at = watch.wait(0, "satex: watch: ");
+    let old = std::time::SystemTime::now() - std::time::Duration::from_secs(1800);
+    let aged = |path: &std::path::Path| std::fs::File::open(path).unwrap().set_modified(old).unwrap();
+    for i in 0..30 {
+        let other = formats.join(format!("{i:016x}-{i:016x}"));
+        std::fs::create_dir(&other).unwrap();
+        for file in std::fs::read_dir(&ours).unwrap().flatten() {
+            std::fs::copy(file.path(), other.join(file.file_name())).unwrap();
+        }
+    }
+    std::fs::create_dir(formats.join(format!("{:016x}-{:016x}", 99, 99))).unwrap();
+    for folder in std::fs::read_dir(&formats).unwrap().flatten() {
+        std::fs::read_dir(folder.path()).unwrap().flatten().for_each(|f| aged(&f.path()));
+        aged(&folder.path());
+    }
+    let other = dir.join("../other");
+    packaged(&other, "Other", "Other");
+    let mut cmd = crate::support::satex();
+    cmd.env("SATEX_CACHE", own_cache(&dir)).current_dir(&other);
+    cmd.args(["compile", "-f", "doc.tex", "--system", "satex", "--set", "compile.explain=false"]);
+    assert!(cmd.args(["--set", "compile.format_size=20MB"]).output().unwrap().status.success());
+    let left = std::fs::read_dir(&formats).unwrap().count();
+    assert!(left < 30 && ours.join("doc.fmt").is_file(), "{left} left");
+    assert!(!formats.join(format!("{:016x}-{:016x}", 99, 99)).exists(), "an empty folder stays");
+    packaged(&dir, "Own", "Edited");
+    let end = watch.wait(at, " s, settled");
+    let said = watch.said()[at..end].to_string();
+    assert!(said.contains("satex: format: used") || !said.contains("satex: format: "), "{said}");
+    assert!(said.contains("resumed at snapshot") && !said.contains("full preamble"), "{said}");
 }
 
 #[test]

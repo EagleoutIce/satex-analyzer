@@ -716,6 +716,8 @@ impl Machine<'_> {
             }
             Primitive::AlignTab
             | Primitive::AlignMark
+            // It stands for a parameter, which is set or read next.
+            | Primitive::Pdf(PdfOp::Variable)
             | Primitive::Lua(LuaOp::Def | LuaOp::InitCatcodes | LuaOp::SaveCatcodes | LuaOp::SelectCatcodes) => return,
             // tex.web §§ 732, 1171, tex.web § 1046
             Primitive::Command(Syntax::NonScript)
@@ -1091,6 +1093,7 @@ impl Machine<'_> {
 
     /// tex.web §§ 1122-1125
     pub(crate) fn make_accent(&mut self, a: Option<i64>) {
+        use crate::engine::linebreak::{Kind, Kp, LIG_NONE};
         self.end_word();
         let a = a.and_then(|a| u32::try_from(a).ok());
         let f = self.current_font();
@@ -1108,37 +1111,57 @@ impl Machine<'_> {
         let q = self.accent_base();
         let g = self.current_font();
         let base = match (q, g) {
-            (Some(Some((c, span))), Some(g)) => {
-                let at = self.out.facts.text.len();
-                self.note_char(c, span);
-                let text = &mut *self.out.facts.text;
-                if text.len() > at {
-                    text.accents.push((at as u32, a as u16));
-                }
-                match self.char_metrics(g, c) {
-                    Some(m) => Some(Some((g, c, m))),
-                    // tex.web § 582
-                    None if self.font_metrics(g).is_some_and(|m| !m.has_char(c)) => Some(None),
-                    None => None,
-                }
-            }
+            (Some(Some((c, _))), Some(g)) => match self.char_metrics(g, c) {
+                Some(m) => Some(Some((g, c, m))),
+                // tex.web § 582
+                None if self.font_metrics(g).is_some_and(|m| !m.has_char(c)) => Some(None),
+                None => None,
+            },
             (Some(None), _) => Some(None),
             _ => None,
         };
-        let Some(mut n) = self.natural.filter(|_| base.is_some()) else {
+        let glyph = |font: u32, c: u32, b: &crate::engine::tfm::CharBox| Kp::Box {
+            w: b.width,
+            h: b.height,
+            d: b.depth,
+            chr: Some((font, c)),
+            lig: LIG_NONE,
+            line: None,
+            kind: Kind::Any,
+        };
+        // tex.web § 1125
+        let over = base.flatten().zip(x).map(|((g, c, b), x)| (g, c, b, x - b.height));
+        // How LuaTeX hyphenates a word with an accent is not followed.
+        let luatex = self.out.plugins.engine.has_luatex();
+        let mut items = self.natural.and_then(|n| n.para.items).filter(|_| !luatex);
+        self.kp_push(
+            &mut items,
+            match over {
+                None => glyph(f, a, &ab),
+                Some((.., shift)) => {
+                    let (h, d) = (ab.height - shift, ab.depth + shift);
+                    Kp::Box { w: 0, h, d, chr: None, lig: LIG_NONE, line: None, kind: Kind::Accent }
+                }
+            },
+        );
+        if let (Some(Some((c, span))), Some(_)) = (q, g) {
+            let at = self.out.facts.text.len();
+            self.note_char(c, span);
+            let text = &mut *self.out.facts.text;
+            if text.len() > at {
+                text.accents.push((at as u32, a as u16));
+            }
+        }
+        if let Some((g, c, b, _)) = &over {
+            self.kp_push(&mut items, glyph(*g, *c, b));
+        }
+        let Some(mut n) = self.natural.filter(|_| base.is_some() && base.flatten().is_some() == over.is_some()) else {
             *self.natural = None;
             return;
         };
-        n.para.items = None;
-        let (tail, [w, h, d]) = match base.flatten() {
+        let (tail, [w, h, d]) = match over {
             None => (Last::Char(Some((f, a))), [ab.width, ab.height, ab.depth]),
-            Some((g, c, b)) => {
-                // tex.web § 1125
-                let Some(x) = x else {
-                    *self.natural = None;
-                    return;
-                };
-                let shift = x - b.height;
+            Some((g, c, b, shift)) => {
                 if shift != 0 {
                     self.set_badness(Some(0));
                 }
@@ -1147,6 +1170,7 @@ impl Machine<'_> {
         };
         n.character([w, h, d].map(Dim::exact));
         n.pushed(tail);
+        n.para.items = items;
         (n.pending, n.ligature, n.space_factor) = (None, Some(0), Some(1000));
         *self.natural = Some(n);
     }
