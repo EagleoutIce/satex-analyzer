@@ -3,8 +3,8 @@
 # Build: `docker build -t satex .`. TEX_PACKAGES picks the TeX Live part of the image (see doc/wiki/ci.md).
 
 # Both by digest, so a moved tag changes nothing; a newer image means a newer digest here.
-# Rust at least 1.95 (if-let guards), whatever Cargo.toml's rust-version says.
-ARG RUST_IMAGE=rust:1.95-trixie@sha256:f49565f188ee00bc2a18dd418183f2c5f23ef7d6e691890517ed341a598f67c3
+# The Rust of the release builds (release.yml, RUST_VERSION); the slim image is all the build needs.
+ARG RUST_IMAGE=rust:1.98.1-slim-trixie@sha256:4cd829461bd5c4d511c32e269da9cb8929223b666519d8004e35fc8d1d771ab7
 ARG DEBIAN_IMAGE=debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 
 FROM ${RUST_IMAGE} AS build
@@ -24,7 +24,7 @@ FROM ${DEBIAN_IMAGE}
 # `texlive-full` covers every package but adds about 5 GB.
 ARG TEX_PACKAGES="texlive-latex-recommended texlive-fonts-recommended latexmk"
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates $TEX_PACKAGES \
+ && apt-get install -y --no-install-recommends $TEX_PACKAGES \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=build /usr/local/bin/satex /usr/local/bin/satex
 # Not root: what a document writes through a flaw stays this user's. The interpreted kernel is built once
