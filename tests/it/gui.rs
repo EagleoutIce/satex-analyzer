@@ -33,6 +33,7 @@ impl Gui {
         Gui::launch(name, files, &[], &[], true)
     }
 
+    #[cfg(unix)]
     fn in_env(name: &str, files: &[(&str, &str)], flags: &[&str], env: &[(&str, std::ffi::OsString)]) -> Gui {
         Gui::launch(name, files, flags, env, false)
     }
