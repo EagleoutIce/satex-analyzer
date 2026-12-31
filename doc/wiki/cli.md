@@ -32,6 +32,7 @@ To see where time goes, add `--stats` or `--timings`. To see what the run does, 
 - `0`: the command ran. `lint` found nothing at or above `--fail-on`.
 - `1`: `lint` found something at `--fail-on` (default `error`), the command could not run, a build failed, or `--output` could not be written.
 - `2`: the command line is wrong.
+- A query that finds nothing by a name you asked for, `explain` included, says so and ends with `0`.
 
 ## Building the PDF
 

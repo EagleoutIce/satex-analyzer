@@ -127,6 +127,24 @@ fn a_piped_document_is_judged_as_its_file() {
 }
 
 #[test]
+fn a_piped_text_without_a_preamble_is_read_as_its_file() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-piped-text"));
+    std::fs::write(dir.join("r.tex"), "x\n").unwrap();
+    for args in [["query", "typeset"].as_slice(), &["lint"], &["query", "explain", "\\par"], &["slice", "par"]] {
+        let of = |name: &str, stdin: Stdio| {
+            let out = crate::support::satex().args(args).args(["-f", name]).current_dir(&dir).stdin(stdin).output();
+            let text = String::from_utf8(out.unwrap().stdout).unwrap();
+            text.replace("<input>", "r.tex")
+        };
+        let file = of("r.tex", Stdio::null());
+        assert_eq!(of("-", std::fs::File::open(dir.join("r.tex")).unwrap().into()), file, "{args:?}");
+    }
+}
+
+#[test]
 fn an_open_stdin_never_holds_a_project() {
     if !crate::support::installed() {
         return;

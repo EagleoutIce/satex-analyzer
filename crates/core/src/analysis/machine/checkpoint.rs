@@ -2328,7 +2328,7 @@ impl<'a> Checkpoints<'a> {
     }
 
     pub fn analyze(&mut self, source: &str, path: &Path) -> Analysis {
-        self.analyze_at(source, Some(path).filter(|p| *p != Path::new(crate::project::overlay::NO_FILE)))
+        self.analyze_at(source, Some(path))
     }
 
     pub fn analyze_text(&mut self, source: &str) -> Analysis {

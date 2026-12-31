@@ -6,6 +6,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 ## Unreleased
 
 ### Fixed
+- `fix` **Piped text.** `-f -` now shows the text of a file without a preamble, as `-f` with a file name does.
 - `fix` **Package options.** `query feature-model` calls an option impossible only if a document with it fails.
 - `fix` **Argument types.** A key list such as `[width=2cm]` is typed `options`, no longer `dimen`.
 - `fix` **Slices.** A preamble macro no longer pulls later paragraphs into a slice, and two kept paragraphs stay two.
