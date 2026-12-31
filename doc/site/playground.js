@@ -8400,7 +8400,7 @@
     const el = due.filter((e) => !held.has(e)).sort((a, b) => typed(a) - typed(b) || away(a) - away(b))[0];
     if (!el) {
       // words and links of a browser build come from pdf.js, after the pages in view
-      if (pdf?.browser && pdfTexted !== gen) { pdfTexted = gen; view.text().then((t) => { if (shown()) { Object.assign(pdf, t); pdfLinksDraw(); pdfOverlay(); pages.dataset.words = ''; } }).catch(() => {}); }
+      if (pdf?.browser && pdfTexted !== gen) { pdfTexted = gen; view.text().then((t) => { if (shown()) { Object.assign(pdf, t); pdfLinksDraw(); pdfOverlay(); pages.dataset.words = ''; pdfWordsTold(); } }).catch(() => {}); }
       return;
     }
     pdfDrawing = view;
@@ -8500,7 +8500,7 @@
     // drawn: the page's overlays show (style.css hides them over a page with no drawn image)
     img.classList.add('pdf-drawn');
     img.__build = pdf;
-    if (img.__words) pdf.drawnWords = [...(pdf.drawnWords ?? []).filter((w) => w[0] !== +el.dataset.page), ...img.__words];
+    if (img.__words) pdf.drawnWords = [...(pdf.drawnWords ?? []).filter((w) => w[0] !== +el.dataset.page), ...img.__words], pdfWordsTold();
     // a page with no image yet (a placeholder the overlay replaced) gets one
     // swapped at once, never faded over: two builds' images at once show their text doubled wherever the layouts differ
     if (old) old.replaceWith(img); else el.prepend(img);
@@ -8691,9 +8691,16 @@
     // image loads again (no pixels for a frame or more: the typed rows and whole pages blinked out at each build)
     const content = document.importNode(made.content, true);
     const fresh = content.querySelector('.pdf-pages'), kept = new Map();
+    // a frame stepped back stays at its step over builds
+    const steps = [...list?.querySelectorAll('.pdf-frame') ?? []].map((f) => +f.dataset.step < f.querySelectorAll('.pdf-page').length - 1 ? f.dataset.step : null);
+    fresh.querySelectorAll('.pdf-frame').forEach((f, i) => { if (steps[i] != null) f.dataset.step = steps[i]; });
+    // a page whose key (compile.rs `pagekeys`) is the one its image was drawn from draws alike
+    const alike = (el, img) => { const n = +el.dataset.page - 1, key = pdf.pagekeys?.[n]; return !!key && key === img.__build?.pagekeys?.[n]; };
+    // a step not shown is not drawn: it would keep an older build's image until someone steps to it
+    const stepped = (el) => { const f = el.closest('.pdf-frame'); return !!f && f.querySelectorAll('.pdf-page')[Math.max(0, +f.dataset.step)] !== el; };
     for (const el of fresh.querySelectorAll('.pdf-page')) {
       const was = old.get(el.dataset.page), img = was?.querySelector(':scope > img');
-      if (!img?.classList.contains('pdf-drawn') || !pdfWant.has(was)) continue;
+      if (!img?.classList.contains('pdf-drawn') || !pdfWant.has(was) || stepped(el) && !alike(el, img)) continue;
       // (a preview of text newer than this build's stays: the build does not hold that text)
       const newer = (c) => c.__version > pdf.version;
       for (const c of [...was.children]) if (c !== img && !c.classList.contains('pdf-ov') && !newer(c)) c.remove();
@@ -8708,9 +8715,6 @@
     // the list itself stays in the pane (its scroll place with it), what stands around it is the new build's
     if (list) {
       const around = [...content.childNodes], at = around.findIndex((n) => n === fresh);
-      // a frame stepped back stays at its step over builds
-      const steps = [...list.querySelectorAll('.pdf-frame')].map((f) => +f.dataset.step < f.querySelectorAll('.pdf-page').length - 1 ? f.dataset.step : null);
-      fresh.querySelectorAll('.pdf-frame').forEach((f, i) => { if (steps[i] != null) f.dataset.step = steps[i]; });
       list.replaceChildren(...fresh.childNodes);
       for (const n of [...pdfBody.childNodes]) if (n !== list) n.remove();
       list.before(...around.slice(0, at));
@@ -8729,27 +8733,25 @@
     pdfPop.show();
     const pagesNow = pdfBody.querySelector('.pdf-pages');
     // the words are there (find, typing): a browser build learns them after its first pages
-    if (pdf.wordList) pagesNow.dataset.words = '';
+    if (pdf.wordList) pagesNow.dataset.words = '', pdfWordsTold();
     // the caret at once on the swapped pages, no frame without it
     const caretNow = () => { if (pdfCaret?.view === 'pdf') pdfCaretDraw(); };
     if (!pdfViewer) { pdfBody.querySelectorAll('.pdf-page img').forEach((img) => img.addEventListener('load', () => { if (img.naturalWidth) img.classList.add('pdf-drawn'); pdfLoaded_(); }, { once: true })); caretNow(); return; }
     pdfIO = new IntersectionObserver((seen) => { for (const e of seen) if (e.isIntersecting) pdfWant.add(e.target); else pdfWant.delete(e.target); pdfDrawNext(); pdfOverlaySoon(); }, { root: pagesNow, rootMargin: '100% 0px' });
     pagesNow.querySelectorAll('.pdf-page').forEach((el) => pdfIO.observe(el));
-    let alike = 0;
+    let settled = 0;
     for (const el of pagesNow.querySelectorAll('.pdf-page')) {
       const was = kept.get(el);
       if (!was) { el.querySelector('img').addEventListener('load', pdfSettle, { once: true }); continue; }
-      // a page whose key (compile.rs `pagekeys`) is the one its image was drawn from draws alike: it is this build's
-      // as it stands, not drawn again
-      const key = pdf.pagekeys?.[+el.dataset.page - 1];
-      if (!key || key !== was.__build?.pagekeys?.[+el.dataset.page - 1]) continue;
+      // (one that draws alike is this build's as it stands, not drawn again)
+      if (!alike(el, was)) continue;
       was.__build = pdf;
       el.dataset.shown = String(pdf.gen);
       pdfRastersDraw(el, was, was.__rasters ?? []);
       pdfPaperMark(el);
-      alike++;
+      settled++;
     }
-    if (alike) pdfLoaded_();
+    if (settled) pdfLoaded_();
     caretNow();
     // the layers at once, placed by this build: no frame without them
     if (keep) pdfOverlay();
@@ -12882,11 +12884,32 @@
     const b = img?.__build ?? pdf, page = +img?.parentElement?.dataset.page;
     return pdfWordsOn(page, b);
   }
+  /** A build that just landed shows its pages before their words are read: a page without words is empty only once they
+   * are. A click meanwhile waits, its keys held (`keysHeld`). False where a newer click took over, or no words came. */
+  const WORDS_WAIT_MS = 5000, pdfWordsWait = [];
+  /** Words of the build shown were read (a page's, or all). */
+  function pdfWordsTold() { for (const told of pdfWordsWait.splice(0)) told(false); }
+  async function pdfWordsCome(page) {
+    const late = () => !!pdf && !pdf.wordList && !pdfWordsOn(page).length;
+    if (!late()) return true;
+    const own = keysHeld = {};
+    typeInHome();
+    pdfTypeIn.focus({ preventScroll: true });
+    const over = new Promise((ok) => setTimeout(ok, WORDS_WAIT_MS, true));
+    while (keysHeld === own && late() && !await Promise.race([over, new Promise((ok) => pdfWordsWait.push(ok))]));
+    if (keysHeld !== own) return false;
+    keysHeld = null;
+    if (!late()) return true;
+    pdfTypeIn.value = '';
+    toast('Not typed here: the words of this page are still being read. Click again');
+    return false;
+  }
   /** The caret at a point of a page, as a click puts it: what stands there acts (a menu, a jump, a note), else the place. */
   async function pdfCaretAt(page, x, y) {
     pdfMarksOff();
+    if (!await pdfWordsCome(page)) return;
     const s = pdfSpotAt(page, x, y);
-    if (s.act) return s.act();
+    if (s.act) { await s.act(); return pdfTaken(); }
     await caretPut(...s.put);
     s.after?.();
   }
@@ -14868,6 +14891,9 @@
       const in0 = (ran?.indent ?? 0) * 72 / 72.27, first = para[0]?.w && pdfOnRow(para[0].w, w) ? in0 : 0;
       let start = !head.length ? w[3] : mid ? left + first + (skips?.left[0] ?? 0) : head[0][1];
       let lead = glued(null, head.map((v, i) => ({ gap: i ? v[1] - head[i - 1][3] : 0, n: v[3] - v[1], w: v, ride: w[4] })));
+      // (a label the rows hang by the width of, \\@hangfrom's and the caption package's, is a box: its spaces stay as set)
+      const label = hang && !up.length ? head.findIndex((v) => Math.abs(v[1] - head[0][1] - hang) < 0.1) : -1;
+      for (let i = 1; i <= label; i++) Object.assign(lead[i], { gap: head[i][1] - head[i - 1][3], st: 0, sh: 0 });
       // (typed from a word not yet on the page: the space before it belongs to neither the row's words nor the typed)
       if (head.length && tagged[0] && !tagged[0].gap && /\s/.test(g.text[A.e - 1])) {
         Object.assign(tagged[0], glued({ w: head.at(-1) }, [{ ...tagged[0], gap }])[0]);
