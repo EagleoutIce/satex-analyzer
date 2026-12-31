@@ -636,15 +636,15 @@ def bind_commit_links(body):
     return re.sub(r'(?<=\S)(?<!<p>)(?<!<li>)\s+(?=<a href="[^"]*/(?:commit|compare)/)', "\xa0", body)
 
 
-def check_chrome(out, database):
+def check_chrome(out, database, roots={}):
     """Checks that every page has the same header, footer and search entry, except `texlive/` and
-    `play/texfiles/`."""
+    `play/texfiles/`. `roots`: where the links of a page start that is served at any depth."""
     bad, seen = [], {}
     for f in sorted(out.rglob("*.html")):
         name = f.relative_to(out).as_posix()
         if name == "texlive/index.html" or name.startswith("play/texfiles/"):
             continue
-        text, root = f.read_text(), "../" * name.count("/")
+        text, root = f.read_text(), roots.get(name, "../" * name.count("/"))
         if database and not re.search(rf'<link\b[^>]*rel="?search"?[^>]*href="?{re.escape(root)}opensearch\.xml', text):
             bad.append(f"{name} does not name opensearch.xml")
         for part, mark in (("header", 'class="?top'), ("footer", "")):
@@ -2927,7 +2927,8 @@ def main():
         page("index.html", "Static Analysis for (La)TeX and Friends", fill((SITE / "home.html").read_text(), {
             **assets, **parts, "texlivelink": f'<a class="button ghost" href="{db}">Database</a>' if db else "", "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"])}), side=False)
     home()
-    page(*not_found(os.environ.get("SITE_URL", "https://eagleoutice.github.io/satex-analyzer")))
+    lost_page = not_found(os.environ.get("SITE_URL", "https://eagleoutice.github.io/satex-analyzer"))
+    page(*lost_page)
     compat = '<a href="../db/index.html" target="_blank" title="TeX Live releases and packages">releases</a>' if TEXLIVE else ""
     page("play/index.html", "Playground", fill((SITE / "play.html").read_text(), {**assets, **parts, "texlivecompat": compat}), side=False, kind="play")
     if TEXLIVE:
@@ -2954,7 +2955,7 @@ def main():
     (out / ".nojekyll").write_text("")
     with stage("link check"):
         sem.check_links(out, refs.used)
-        check_chrome(out, TEXLIVE)
+        check_chrome(out, TEXLIVE, {lost_page[0]: lost_page[-1]})
         check_published(out)
     if SKIPPED:
         print(f"fast build: left to the next build: {', '.join(sorted(set(SKIPPED)))}", file=sys.stderr)

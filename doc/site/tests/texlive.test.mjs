@@ -890,18 +890,18 @@ import importlib.util as u
 sys.path.insert(0, sys.argv[1]); import build as b, semantics as sem
 t = open(sys.argv[1] + "/template.html").read(); f = {k: re.search(rf"<{k}\\b.*?</{k}>", t, re.S)[0] for k in ("header", "footer")}
 with tempfile.TemporaryDirectory() as d:
-    out = pathlib.Path(d)
-    for name in ("index.html", "db/index.html", "wiki/a.html", "draw/index.html", "texlive/index.html"):
-        root = "../" * name.count("/"); (out / name).parent.mkdir(exist_ok=True)
+    out = pathlib.Path(d); lost = b.not_found("https://a.example/x")
+    for name in ("index.html", "db/index.html", "wiki/a.html", "draw/index.html", "texlive/index.html", lost[0]):
+        root = lost[-1] if name == lost[0] else "../" * name.count("/"); (out / name).parent.mkdir(exist_ok=True)
         text = f'<head><link rel="search" href="{root}opensearch.xml"></head>' + (f["header"] + "<main></main>" + f["footer"]).replace("{{repository}}", "https://r").replace("{{root}}", root).replace("{{texlivenav}}", f'<a href="{root}db/index.html">Database</a>')
         (out / name).write_text(b.MOVED if name.startswith("texlive") else text)
     at = out / "wiki/a.html"; at.write_text(at.read_text().replace(*sys.argv[2].split("|")) if sys.argv[2] else at.read_text())
-    try: b.check_chrome(out, True); print("whole")
+    try: b.check_chrome(out, True, {lost[0]: lost[-1]}); print("whole")
     except sem.Missing as e: print(e)
 `, new URL('..', import.meta.url).pathname, change).toString().trim();
   assert.equal(run(''), 'whole');
   assert.match(run('MIT license|x'), /wiki\/a\.html has 0 of the site's footers/);
-  assert.match(run('Playground|Play'), /the header of wiki\/a\.html is not that of db\/index\.html/);
+  assert.match(run('Playground|Play'), /the header of wiki\/a\.html is not that of 404\.html/);
   assert.match(run('opensearch|x'), /wiki\/a\.html does not name opensearch\.xml/);
   const moved = /<script>([\s\S]*?)<\/script>/.exec(readFileSync(new URL('../build.py', import.meta.url), 'utf8').split('MOVED = ')[1])[1];
   let to = '';
