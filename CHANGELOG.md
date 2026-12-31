@@ -5,6 +5,11 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ## Unreleased
 
+### Fixed
+- `fix` **Security updates.** The Docker image, the editor extensions and the GitHub Action use current versions of what they build on.
+- `fix` **Playground manuals.** The online playground quotes the manuals of its packages.
+- `fix` **Package loads.** The package database judges a package by one TeX run, so `metatex` counts as loading.
+
 ## v0.2.11 (2026-12-30)
 
 SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstrip on `.dtx` sources, ships a GitHub Action and reads hand-drawn figures and formulas in the playground.
