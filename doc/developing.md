@@ -274,7 +274,7 @@ Write the documentation in American English, in short sentences.
 
 ### The site and the playground
 
-`cargo playground` builds the site and serves it at `http://127.0.0.1:8000/play/` (`--port`, `--out`). Open the address it prints: its token, kept in `target/playground-token`, lets the page build. `--build-only` builds everything, then exits with the build's status, and leaves a running server alone. It builds with the incremental `playground` profile, so a rebuild after an edit takes seconds. `--release` builds what the published site ships.
+`cargo playground` builds the site and serves it at `http://127.0.0.1:8000/play/` (`--port`, `--out`). Open the address it prints: its token, kept in `target/playground-token`, lets the page build. Output that is no terminal leaves the token out. `--build-only` builds everything, then exits with the build's status, and leaves a running server alone. It builds with the incremental `playground` profile, so a rebuild after an edit takes seconds. `--release` builds what the published site ships.
 
 The last build serves at once while a new one builds. The new build replaces it twice: first with the slow steps (package caches, hover cards, manuals, the examples' results, showcase captures) taken from the last build (`build.py --fast`), then complete. The site's memos are keyed on their inputs: the analysis cache key, the reporting code for query output, and the language server for lint findings. A newer `cargo playground` stops the build under way and takes over the port.
 To build and test it step by step you need the native and the wasm build, the

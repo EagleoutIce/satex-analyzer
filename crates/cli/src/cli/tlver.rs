@@ -28,6 +28,9 @@ pub enum Action {
         /// Only files whose bytes have no answer yet, though it be a partial one.
         #[arg(long)]
         unseen: bool,
+        /// One part of the packages, as `2/3`: machines that each take one share a release.
+        #[arg(long, value_parser = part, default_value = "1/1")]
+        part: (usize, usize),
     },
     /// Join the base and local layers into the database.
     Build {
@@ -78,6 +81,15 @@ pub enum Action {
     },
 }
 
+/// `2/3` as the second of three parts, counted from 0.
+fn part(text: &str) -> Result<(usize, usize), String> {
+    let (k, n) = text.split_once('/').ok_or("expected K/N, as 2/3")?;
+    match (k.parse::<usize>(), n.parse::<usize>()) {
+        (Ok(k), Ok(n)) if (1..=n).contains(&k) => Ok((k - 1, n)),
+        _ => Err("expected K/N with K from 1 to N, as 2/3".into()),
+    }
+}
+
 fn dir(cfg: &crate::Config) -> Result<PathBuf, String> {
     let cache = crate::caches::format::enabled_cache_dir(cfg)
         .or_else(crate::caches::format::default_cache_dir)
@@ -89,7 +101,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
     let dir = dir(cfg)?;
     Ok(match action {
         Action::Probe { root, package } => serde_json::to_string(&extract::probe(root, package.as_deref()))?,
-        Action::Extract { root, id, jobs, timeout, only, files_only, unseen } => {
+        Action::Extract { root, id, jobs, timeout, only, files_only, unseen, part } => {
             let id = id.clone().unwrap_or_else(|| extract::tree_id(root));
             let timeout = std::time::Duration::from_secs(*timeout);
             let e = extract::Extract {
@@ -102,6 +114,7 @@ pub fn run(action: &Action, cfg: &crate::Config) -> Result<String, Box<dyn std::
                 files_only: *files_only,
                 again: true,
                 unseen: *unseen,
+                part: *part,
             };
             let report = extract::extract(&e)?;
             let (store, path) = extract::build_dir(&dir, false)?;

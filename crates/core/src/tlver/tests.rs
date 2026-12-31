@@ -511,3 +511,16 @@ fn restricting_keeps_the_kept_files_answers() {
     assert!(db.package("y.sty").is_some(), "a package's releases stay");
     assert_eq!(db.runs()[0].unrun, 1);
 }
+
+/// Machines that share a release run each file once, and what is read after a package goes with the package.
+#[test]
+fn the_parts_of_a_release_share_it_without_overlap() {
+    let part = |base: &str| super::extract::part_of(base, 3);
+    let bases: Vec<String> = (0..300).map(|i| format!("package{i}.sty")).collect();
+    for k in 0..3 {
+        let share = bases.iter().filter(|b| part(b) == k).count();
+        assert!((60..=140).contains(&share), "part {k} runs {share} of 300");
+    }
+    assert_eq!(part("tcolorbox.sty"), part("tcolorbox.cls"));
+    assert!(bases.iter().all(|b| super::extract::part_of(b, 1) == 0), "one part runs all");
+}

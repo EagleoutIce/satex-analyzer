@@ -407,8 +407,11 @@ jobs:
     if: ${{ !cancelled() && needs.release.result == 'success' }}
     permissions:
       contents: write
+      actions: read
     uses: ./.github/workflows/tlver.yml
     with:
+      # a dry run shows that it works, and the next run goes on from what it found
+      minutes: ${{ (github.event_name == 'push' || inputs.publish) && 320 || 15 }}
       ref: ${{ inputs.tag || github.ref_name }}
       publish: ${{ github.event_name == 'push' || inputs.publish }}
 

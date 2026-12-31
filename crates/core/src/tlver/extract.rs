@@ -805,6 +805,13 @@ pub fn probe_engines(root: &Path) -> Vec<(String, Blob)> {
         .collect()
 }
 
+/// The part of `parts` that runs the file with the base name `base`: that of its stem, so a class and the companions
+/// read after a package fall to the machine that ran the package.
+pub fn part_of(base: &str, parts: usize) -> usize {
+    let stem = base.split('.').next().unwrap_or(base);
+    crate::util::digest::bytes_hash(stem.as_bytes()) as usize % parts.max(1)
+}
+
 /// What `extract` is asked: the installation, the database directory
 /// (`<cache>/tlver`), parallel runs and each run's time limit; `only` the base
 /// names to run (empty: every `.sty`/`.cls`), `files_only` no runs at all.
@@ -820,6 +827,8 @@ pub struct Extract {
     pub again: bool,
     /// Only files no layer has an answer for, though it be a partial one: an update pays for what is new.
     pub unseen: bool,
+    /// Which of how many parts of the release's packages to run, so that machines share one.
+    pub part: (usize, usize),
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -863,6 +872,7 @@ pub fn on_demand(cache: &Path, root: &Path, packages: &[String]) -> Result<Repor
         files_only: false,
         again: false,
         unseen: false,
+        part: (0, 1),
     };
     let report = extract(&e)?;
     if report.wrote || !built(&out) {
@@ -936,6 +946,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
     let settled = |path: &str, blobs: &Blobs| {
         digest.get(path).and_then(|d| blobs.get(&(*d, kernel.clone()))).is_some_and(|b| b.status == Status::Ok)
     };
+    let in_part = |base: &str| part_of(base, e.part.1) == e.part.0;
     let mut todo: Vec<(Option<String>, String)> = vec![(None, KERNEL.into())];
     if digest.contains_key(PLAIN) {
         todo.push((Some("plain.tex".into()), PLAIN.into()));
@@ -944,6 +955,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
         for f in &shard.files {
             let base = f.path.rsplit('/').next().unwrap_or(&f.path);
             if runnable(&f.path)
+                && in_part(base)
                 && (e.only.is_empty()
                     || e.only.iter().any(|o| o == base || o.split('.').next() == base.split('.').next()))
             {
@@ -1029,7 +1041,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
         };
     run_all(todo, &mut blobs, &mut answered, &mut report);
     if !e.files_only {
-        let wanted = |base: &str| e.only.is_empty() || e.only.iter().any(|o| o == base);
+        let wanted = |base: &str| in_part(base) && (e.only.is_empty() || e.only.iter().any(|o| o == base));
         let mut more = companions(&shard.files, &wanted, &|p| settled(p, &blobs));
         more.retain(|(file, path)| open(file.as_deref(), path, &blobs, &answered));
         run_all(more, &mut blobs, &mut answered, &mut report);

@@ -25,9 +25,14 @@ on:
       publish:
         type: boolean
         default: true
+      minutes:
+        description: "How long each part runs packages; the next run goes on"
+        type: number
+        default: 320
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: tlver
@@ -37,6 +42,7 @@ env:
   GH_TOKEN: ${{ github.token }}
   GH_REPO: ${{ github.repository }}
   AGAIN: ${{ inputs.again }}
+  MINUTES: ${{ inputs.minutes || 320 }}
 
 # with `pipefail`, unlike the default
 defaults:
@@ -83,7 +89,7 @@ jobs:
           retention-days: 3
 
   extract:
-    name: TeX Live ${{ matrix.year }}
+    name: TeX Live ${{ matrix.year }}, ${{ matrix.part }}
     needs: [plan, binary]
     runs-on: ubuntu-latest
     timeout-minutes: 350
@@ -98,6 +104,7 @@ jobs:
       IMAGE: ${{ matrix.image }}
       DIGEST: ${{ matrix.digest }}
       YEAR: ${{ matrix.year }}
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -113,7 +120,7 @@ jobs:
         run: scripts/tlver-ci.sh extract
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: layer-${{ matrix.year }}
+          name: layer-${{ matrix.key }}
           path: cache/tlver/local
           retention-days: 7
 
@@ -126,6 +133,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: write
+      actions: read
     env:
       SATEX_CACHE: ${{ github.workspace }}/cache
       TAG: ${{ needs.plan.outputs.tag }}
@@ -151,7 +159,7 @@ jobs:
         with:
           name: tlver-base
           path: tlver-base.*
-          retention-days: 7
+          retention-days: 90
       - name: Publish what changed
         if: env.PUBLISH == 'true'
         run: scripts/tlver-ci.sh publish | tee -a "$GITHUB_STEP_SUMMARY"
