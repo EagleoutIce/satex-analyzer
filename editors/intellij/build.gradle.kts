@@ -1,8 +1,8 @@
 import org.jetbrains.intellij.platform.gradle.IntelliJPlatformType
 
 plugins {
-    id("org.jetbrains.kotlin.jvm") version "2.0.21"
-    id("org.jetbrains.intellij.platform") version "2.2.1"
+    id("org.jetbrains.kotlin.jvm") version "2.4.21"
+    id("org.jetbrains.intellij.platform") version "2.11.0"
 }
 
 group = "dev.satex"
@@ -24,7 +24,11 @@ dependencies {
     }
 }
 
-kotlin { jvmToolchain(21) }
+kotlin {
+    jvmToolchain(21)
+    // the stdlib is the IDE's: nothing newer than what 2024.2 ships
+    compilerOptions { apiVersion = org.jetbrains.kotlin.gradle.dsl.KotlinVersion.KOTLIN_2_0 }
+}
 
 // The one schema of satex.yaml, shared with the VS Code extension.
 tasks.processResources {
