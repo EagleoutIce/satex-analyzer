@@ -4,6 +4,7 @@
 
 #![forbid(unsafe_code)]
 
+use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -11,6 +12,15 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use satex::cli::gui::{compile, http};
 
 const COOKIE: &str = "satex-playground";
+
+/// The address to open. The token lets a page run the compiler, so only a terminal shows it: a log keeps it.
+fn address(port: u16, token: &str, terminal: bool) -> String {
+    let url = format!("http://127.0.0.1:{port}/play/");
+    match terminal {
+        true => format!("{url}?token={token}"),
+        false => format!("{url} (to compile, add ?token= from target/playground-token/token)"),
+    }
+}
 
 /// A newer server uses it to ask an older one to quit.
 fn secret(root: &Path) -> Result<String, String> {
@@ -76,7 +86,7 @@ fn run() -> Result<(), String> {
         warm(root, &root.join(&out));
         let port = listener.local_addr().map_err(|e| e.to_string())?.port();
         _ = PORT.set(port);
-        let url = format!("http://127.0.0.1:{port}/play/?token={token}");
+        let url = address(port, &token, std::io::stdout().is_terminal());
         println!("playground: serving the existing build in {} at {url}", out.display());
         return serve(&root.join(&out), listener, dev, token);
     }
@@ -84,7 +94,7 @@ fn run() -> Result<(), String> {
     let listener = http::bind(port)?;
     let port = listener.local_addr().map_err(|e| e.to_string())?.port();
     _ = PORT.set(port);
-    let url = format!("http://127.0.0.1:{port}/play/?token={token}");
+    let url = address(port, &token, std::io::stdout().is_terminal());
     if site.join("play/index.html").is_file() {
         println!("playground: serving the last build at {url} while rebuilding. Ctrl+C stops");
         let next = site.clone();
@@ -447,7 +457,7 @@ fn emsdk_version(root: &Path) -> Result<String, String> {
         serde_yaml_ng::from_str(&text).map_err(|e| format!("{}: {e}", path.display()))?;
     let jobs = workflow["jobs"].as_mapping().into_iter().flatten();
     jobs.flat_map(|(_, job)| job["steps"].as_sequence().into_iter().flatten())
-        .find(|step| step["uses"].as_str().is_some_and(|u| u.starts_with("mymindstorm/setup-emsdk@")))
+        .find(|step| step["uses"].as_str().is_some_and(|u| u.contains("/setup-emsdk@")))
         .and_then(|step| step["with"]["version"].as_str().map(str::to_string))
         .ok_or_else(|| format!("{}: no setup-emsdk step with a version", path.display()))
 }
@@ -499,6 +509,12 @@ mod tests {
         assert!(!super::outdated(&root, &site));
         at(&source, 30);
         assert!(super::outdated(&root, &site));
+    }
+
+    #[test]
+    fn only_a_terminal_shows_the_token() {
+        assert_eq!(super::address(8000, "s3", true), "http://127.0.0.1:8000/play/?token=s3");
+        assert!(!super::address(8000, "s3", false).contains("s3"));
     }
 
     #[test]
