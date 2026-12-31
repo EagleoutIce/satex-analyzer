@@ -98,7 +98,8 @@ quick_set() {
 changed_files() {
     local base=${CHANGED_BASE:-${SATEX_AT:-.}/../base}
     if [ -d "$base/src" ]; then
-        diff -rq -x target -x .git "$base" . | sed -nE -e 's/^Files .* and \.\/(.*) differ$/\1/p' \
+        # 1 says that something differs
+        { diff -rq -x target -x .git "$base" . || [ $? = 1 ]; } | sed -nE -e 's/^Files .* and \.\/(.*) differ$/\1/p' \
             -e "s|^Only in (\\./\|$base/)([^:]*): (.*)\$|\\2/\\3|p" -e "s|^Only in (\\.\|$base): (.*)\$|\\2|p"
     else git diff --name-only HEAD; git ls-files -o --exclude-standard; fi
 }

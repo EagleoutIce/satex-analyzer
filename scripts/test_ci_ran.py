@@ -62,8 +62,9 @@ class Live(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             Path(d, "db").mkdir()
             Path(d, "db/index.html").write_text('<a href="../index.html">x</a><a href="https://example.org/no">y</a>')
-            Path(d, "index.html").write_text(f'<a href="db/">x</a><a href="{live.SITE}db/#a">y</a><img src="gone.svg"><a href="../up">z</a>')
-            self.assertEqual(list(live.broken(d)), ["index.html: gone.svg", "index.html: ../up"])
+            Path(d, "index.html").write_text(f'<a href="db/">x</a><a href="{live.SITE}db/#a">y</a><img src="gone.svg"><a href="../up">z</a>'
+                                              '<a href="/satex-analyzer/db/index.html">by the host</a><a href="/other/">z</a>')
+            self.assertEqual(list(live.broken(d)), ["index.html: gone.svg", "index.html: ../up", "index.html: /other/"])
 
 
 class Tree(unittest.TestCase):

@@ -84,4 +84,5 @@ if [ -n "$engine" ]; then
         exit 1
     fi
     node doc/site/e2e/smoke.mjs target/site
+    python3 scripts/ci-live.py links target/site
 fi

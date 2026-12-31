@@ -1755,6 +1755,9 @@ class Agnostic(unittest.TestCase):
                 )
                 # timing.json.xz alone tells of the machine
                 texts = b"".join(lzma.decompress(b) if n.endswith(".xz") else b for n, b in packs[-1].items())
+                # the date of its runs is no trace, also on the one day it is today's
+                fixed = tree.Tree(*os.environ["TEXDB_TREE"].split("=", 1)).clock.encode()
+                texts = texts.replace(b'"clock": "' + fixed, b"")
                 for trace in (
                     tmp,
                     "anneliese",

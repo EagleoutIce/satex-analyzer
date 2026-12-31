@@ -45,19 +45,20 @@ class Links(HTMLParser):
 def broken(site):
     """`page: link` of each link into the site that finds no file. Other hosts are lychee's business."""
     top = Path(site).resolve()
-    root = top.as_uri() + "/"
     for page in sorted(top.rglob("*.html")):
+        name = page.relative_to(top).as_posix()
         parsed = Links()
         parsed.feed(page.read_text(errors="replace"))
-        base = urllib.parse.urljoin(page.as_uri(), parsed.base)
+        base = urllib.parse.urljoin(SITE + urllib.parse.quote(name), parsed.base)
         for link in parsed.found:
-            full = root + link[len(SITE):] if link.startswith(SITE) else urllib.parse.urljoin(base, link)
-            at = urllib.parse.urlsplit(full)
-            if at.scheme != "file":
+            full = urllib.parse.urljoin(base, link)
+            if not full.startswith(SITE):
+                if not urllib.parse.urlsplit(link).scheme:  # it leaves the site by its path
+                    yield f"{name}: {link}"
                 continue
-            target = Path(urllib.parse.unquote(at.path))
-            if not (target.is_file() or (target / "index.html").is_file()) or not full.startswith(root):
-                yield f"{page.relative_to(top).as_posix()}: {link}"
+            target = top / urllib.parse.unquote(urllib.parse.urlsplit(full[len(SITE):]).path)
+            if not (target.is_file() or (target / "index.html").is_file()):
+                yield f"{name}: {link}"
 
 
 def fault(url, line):

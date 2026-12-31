@@ -54,7 +54,7 @@ jobs:
     name: Pages of satex gui
     needs: check
     runs-on: ubuntu-latest
-    timeout-minutes: 95
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read

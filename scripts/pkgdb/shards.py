@@ -2,7 +2,8 @@
 
 The manifest `HASH.json` names them: `one`, `{name: hash}` of the files that stand alone, and `many`, `{kind: [hash, …]}`
 of the shards that hold `KIND/NAME.json` of all the packages whose name has that number. A new analysis of a package so
-changes one shard, and an open page never meets a file of another build."""
+changes one shard, and an open page never meets a file of another build. `size` holds the bytes of the files a page
+shows the progress of: the whole lists and those too large for a shard."""
 
 import collections
 import functools
@@ -35,9 +36,13 @@ def written(files, folder):
     """Writes `{name: JSON}` below `folder`. The name of the manifest there."""
     folder.mkdir(parents=True)
 
-    def put(data):
-        name = hash_of(data)
-        (folder / f"{name}.bin").write_bytes(small(data))
+    size = {}
+
+    def put(data, of=None):
+        name, packed = hash_of(data), small(data)
+        (folder / f"{name}.bin").write_bytes(packed)
+        if of and ("/" not in of or len(packed) > ALONE):
+            size[of] = len(packed)
         return name
 
     one, many = {}, {kind: collections.defaultdict(dict) for kind in COUNTS}
@@ -46,11 +51,11 @@ def written(files, folder):
         if kind in COUNTS and len(small(data)) <= ALONE:
             many[kind][shard_of(of, COUNTS[kind])][of] = data
         else:
-            one[name] = put(data)
+            one[name] = put(data, name)
     hashes = {
         kind: [put(together(of[i])) if i in of else None for i in range(COUNTS[kind])] for kind, of in many.items()
     }
-    manifest = json.dumps({"one": one, "many": hashes}, separators=(",", ":")).encode()
+    manifest = json.dumps({"one": one, "many": hashes, "size": size}, separators=(",", ":")).encode()
     name = f"{hash_of(manifest)}.json"
     (folder / name).write_bytes(manifest)
     return name
