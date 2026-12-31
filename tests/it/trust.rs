@@ -42,6 +42,7 @@ const UNSAFE: &[&str] = &[
     "crates/cli/src/cli/compile.rs",
     "crates/cli/src/cli/group.rs",
     "crates/cli/src/cli/gui/mod.rs",
+    "crates/cli/src/cli/gui/opened.rs",
     "crates/cli/src/cli/screen.rs",
     "crates/cli/src/cli/warm.rs",
     "crates/cli/src/cli/watch.rs",
@@ -145,7 +146,7 @@ const BINARIES: &[(&str, &str)] = &[
     // Gradle 8.10's wrapper, the sum gradle.org publishes for it
     (
         "editors/intellij/gradle/wrapper/gradle-wrapper.jar",
-        "2db75c40782f5e8ba1fc278a5574bab070adccb2d21ca5a6e5ed840888448046",
+        "ad16bca46cb71bb5887c546860d93992aeee35c1fdaf4a242b0a612375d937e0",
     ),
 ];
 

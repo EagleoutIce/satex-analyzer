@@ -158,6 +158,8 @@ pub struct View {
     pub findings: Vec<(String, usize, usize)>,
     pub delta: String,
     pub watch: String,
+    /// The engine's log of the last build.
+    pub log_file: String,
     pub history: Vec<[String; 4]>,
     pub log: Vec<String>,
     pub output: Vec<String>,
@@ -482,6 +484,15 @@ pub fn wrote(name: &str, bytes: u64) {
     if !live.view.files.iter().any(|f| f.0 == name) {
         live.view.files.push((name.to_string(), 0, bytes));
     }
+}
+
+pub fn log_file() -> String {
+    live().view.log_file.clone()
+}
+
+/// How this build's last pass ran, `None` where none did.
+pub fn last_pass() -> Option<String> {
+    live().view.passes.last().map(|p| p.how.clone())
 }
 
 pub fn build_ended(result: &str) {

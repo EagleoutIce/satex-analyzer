@@ -141,15 +141,20 @@ pub fn serve(cfg: Config, configure: Configure, root: PathBuf, main: Option<Path
     #[cfg(target_os = "emscripten")]
     wasm::serve(cfg, configure, root, main);
     let given = std::env::var(TOKEN_VAR).ok().filter(|t| !t.is_empty());
-    let token = cfg.lsp.port.map(|_| {
-        given.clone().unwrap_or_else(|| {
+    // the secret is this server's: no program it starts inherits it
+    // SAFETY: nothing of satex reads or writes the environment beside this thread yet.
+    unsafe { std::env::remove_var(TOKEN_VAR) };
+    let secret = match (&given, cfg.lsp.port) {
+        (Some(given), _) => given.clone(),
+        (None, None) => String::new(),
+        (None, Some(_)) => {
             let minted = crate::project::trust::token();
             eprintln!("satex lsp: the client sends this as `initializationOptions.token`: {minted}");
             minted
-        })
-    });
-    let client = frames::open(cfg.lsp.port.map(|port| (cfg.lsp.host.as_str(), port)), given.is_some())?;
-    let params = match initialize(&client, token.as_deref()) {
+        }
+    };
+    let client = frames::open(cfg.lsp.port.map(|port| (cfg.lsp.host.as_str(), port)), &secret, given.is_some())?;
+    let params = match initialize(&client) {
         Ok(params) => params,
         Err(why) => {
             client.close();
@@ -250,16 +255,15 @@ fn refused(req: Request, code: ErrorCode, when: &str) -> Out {
 
 const NO_SHUTDOWN: &str = "the language client sent `exit` without `shutdown`";
 
-fn initialize(client: &Client, token: Option<&str>) -> Result<Json, String> {
+/// Whether an `initialize` with these `params` tells the secret.
+fn tells(params: &Json, secret: &str) -> bool {
+    params["initializationOptions"]["token"] == secret
+}
+
+fn initialize(client: &Client) -> Result<Json, String> {
     loop {
         match client.incoming.recv() {
             Ok(In::Message(Message::Request(req))) if req.method == "initialize" => {
-                if token.is_some_and(|token| req.params["initializationOptions"]["token"] != token) {
-                    let why = format!("`initializationOptions.token` is not {TOKEN_VAR}");
-                    let error = Response::new_err(req.id, ErrorCode::InvalidRequest as i32, why.clone());
-                    let _ = client.out.send(Message::Response(error).into());
-                    return Err(why);
-                }
                 let result = serde_json::json!({ "capabilities": server_capabilities() });
                 let _ = client.out.send(Message::Response(Response::new_ok(req.id, result)).into());
                 return Ok(req.params);
@@ -3469,8 +3473,16 @@ fn publish(
     }
     for record in records {
         let Some(uri) = record.get("path").and_then(Json::as_str).map(|p| render.uri(p)) else { continue };
+        if !shown.iter().any(|(u, _)| *u == uri) && !record.contains_key("related") {
+            continue;
+        }
+        let diagnostic = render.diagnostic(&record);
+        for (other, there) in render.elsewhere(&record, &diagnostic) {
+            if let Some((_, found)) = shown.iter_mut().find(|(u, _)| *u == other) {
+                found.push((record.clone(), there));
+            }
+        }
         if let Some((_, found)) = shown.iter_mut().find(|(u, _)| *u == uri) {
-            let diagnostic = render.diagnostic(&record);
             found.push((record, diagnostic));
         }
     }

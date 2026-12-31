@@ -302,6 +302,7 @@ pub enum Query {
     SideEffects,
     Project,
     Plugins,
+    Config,
     Produces,
     Gaps,
     Keys,
@@ -330,7 +331,7 @@ pub enum Query {
 
 impl Query {
     #[rustfmt::skip]
-    const TABLE: [(&'static str, Query, &'static str, &'static str, &'static str); 38] = [
+    const TABLE: [(&'static str, Query, &'static str, &'static str, &'static str); 39] = [
         ("definitions", Query::Definitions, "Names", "0.1.0", "every macro, environment and register the document or its packages define"),
         ("letters", Query::Letters, "Names", "0.2.6", "where a punctuation character becomes a letter or stops being one: what names are typeable where", ),
         ("options", Query::Options, "Names", "0.1.0", "the keys an environment or command's optional argument accepts"),
@@ -354,6 +355,7 @@ impl Query {
         ("dependencies", Query::Dependencies, "Files and setup", "0.1.0", "files, packages and classes read, and what loaded each", ),
         ("dependency-graph", Query::DependencyGraph, "Files and setup", "0.1.0", "the program dependence graph as records: calls, definitions and uses, and what each depends on", ),
         ("project", Query::Project, "Files and setup", "0.1.0", "document class, engine and build settings detected or assumed, and the detected TeX installation with its searched trees", ),
+        ("config", Query::Config, "Files and setup", "0.2.11", "the `satex.yaml` files that apply, and each setting that differs from the default with the place that set it", ),
         ("distribution", Query::Distribution, "", "0.1.0", "the detected TeX installation, version and searched trees", ),
         ("compat", Query::Compat, "Files and setup", "0.2.11", "per TeX Live release (`--texlive`), whether it has each command, package, option and package date the document uses: `ok`, `no` or `?`", ),
         ("summary", Query::Summary, "Files and setup", "0.2.11", "what the document and every file it loads contribute", ),
@@ -371,10 +373,10 @@ impl Query {
         ("type-plugins", Query::TypePlugins, "What SaTeX itself decided", "0.2.0", "the editor's type plugins: the types each triggers on and its features", ),
     ];
 
-    pub const ALL: [(&'static str, Query); 38] = {
-        let mut all = [("", Query::Files); 38];
+    pub const ALL: [(&'static str, Query); 39] = {
+        let mut all = [("", Query::Files); 39];
         let mut i = 0;
-        while i < 38 {
+        while i < all.len() {
             all[i] = (Self::TABLE[i].0, Self::TABLE[i].1);
             i += 1;
         }
@@ -442,6 +444,7 @@ impl Query {
             Query::Tagging => &["tagging"],
             Query::Diagnostics => &["diagnostics"],
             Query::Gaps => &["gaps"],
+            Query::Config => &["config"],
             Query::Plugins => &["plugins"],
             Query::TypePlugins => &["type-plugins"],
         }
@@ -1830,17 +1833,25 @@ pub(crate) fn encoding_slots(analysis: &Analysis) -> HashMap<String, Slots<'_>> 
     out
 }
 
+/// What `tuenc.def` takes for a Unicode engine, without which it ends at once: up to 2.1 `\XeTeXrevision`, from 2.2
+/// expl3's name for `\Umathcode`.
+const UNICODE_ENGINE: &str = concat!(
+    "\\expandafter\\def\\csname XeTeXrevision\\endcsname{}",
+    "\\expandafter\\def\\csname tex_Umathcode:D\\endcsname{}"
+);
+
 /// A XeTeX kernel would be a second one the browser lacks, so XeTeX is only claimed and slots are kept as written.
 fn unicode_symbols(analysis: &Analysis) -> std::sync::Arc<HashMap<String, char>> {
     use crate::engine::tex::{Meaning, Sym, Tok};
     let mut settings = crate::caches::document::probing(&analysis.settings);
     // Steps bound it: a time limit would cut a cold kernel build short on a loaded machine.
     settings.limits.seconds = 0;
-    let text = concat!(
-        "\\documentclass{article}\\expandafter\\def\\csname XeTeXrevision\\endcsname{}",
-        "\\def\\DeclareTextSymbol#1#2#3{\\expandafter\\def\\csname#2\\string#1\\endcsname{#3}}",
-        "\\makeatletter\\input{tuenc.def}\\stop\n"
+    let text = format!(
+        "\\documentclass{{article}}{UNICODE_ENGINE}\
+         \\def\\DeclareTextSymbol#1#2#3{{\\expandafter\\def\\csname#2\\string#1\\endcsname{{#3}}}}\
+         \\makeatletter\\input{{tuenc.def}}\\stop\n"
     );
+    let text = text.as_str();
     let run = || crate::analyze(text, None, &settings);
     crate::caches::document::once(text, &analysis.distribution.roots, &settings, run, |run| {
         let names = run.interner.names();
@@ -2562,6 +2573,13 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::SideEffects => side_effects(analysis),
         Query::Project => project(analysis),
         Query::Plugins => plugins(analysis),
+        Query::Config => crate::project::origins::rows(&analysis.settings)
+            .into_iter()
+            .map(|r| {
+                let fields = [("kind", r.kind.to_string()), ("name", r.name), ("value", r.value), ("detail", r.from)];
+                fields.into_iter().filter(|(_, v)| !v.is_empty()).map(|(k, v)| (k.to_string(), json!(v))).collect()
+            })
+            .collect(),
         // `run` gets no `--text`, so `cmd::query` calls `produces` itself. The editor lists its plugins.
         Query::Produces
         | Query::TypePlugins
@@ -2584,6 +2602,8 @@ pub fn run(analysis: &Analysis, query: Query, filter: &Filter) -> Vec<Record> {
         Query::Outline => crate::queries::outline::outline(analysis),
         Query::Tagging => tagging(analysis),
         Query::Compat => crate::linter::texlive::open(&analysis.settings)
+            .ok()
+            .flatten()
             .map(|db| crate::queries::compat::records(analysis, &*db))
             .unwrap_or_default(),
         Query::Exports => crate::linter::shared::export_names(analysis)
@@ -8205,7 +8225,9 @@ fn key_facts<'a>(
 pub fn is_key_family(analysis: &Analysis, name: &str, key: &str) -> bool {
     let key = key.trim_matches('/');
     let Some(sym) = analysis.interner.lookup(name) else { return false };
-    key_family(analysis, sym).iter().any(|(_, families)| families.iter().any(|f| f.trim_matches('/') == key))
+    key_family(analysis, &CallSites::of(analysis), sym)
+        .iter()
+        .any(|(_, families)| families.iter().any(|f| f.trim_matches('/') == key))
 }
 
 fn key_dispatch(name: &str) -> Option<KeyDialect<'_>> {
@@ -8223,20 +8245,32 @@ enum KeyDialect<'a> {
     Keyval(&'a str),
 }
 
-fn key_family(analysis: &Analysis, sym: Sym) -> Vec<(KeyDialect<'_>, Vec<String>)> {
+/// What [`key_family`] looks a command up in, built once for however many are asked.
+struct CallSites<'a> {
+    by_name: HashMap<Sym, Vec<&'a crate::analysis::facts::Expansion>>,
+    defined: HashMap<Sym, usize>,
+}
+
+impl<'a> CallSites<'a> {
+    fn of(analysis: &'a Analysis) -> Self {
+        let mut by_name: HashMap<Sym, Vec<&crate::analysis::facts::Expansion>> = HashMap::default();
+        for e in &analysis.facts.expansions {
+            by_name.entry(e.name).or_default().push(e);
+        }
+        let mut bodies: HashMap<Sym, BTreeSet<String>> = HashMap::default();
+        for d in &analysis.facts.defs {
+            bodies.entry(d.name).or_default().insert(meaning_identity(analysis, d));
+        }
+        CallSites { by_name, defined: bodies.into_iter().map(|(k, v)| (k, v.len())).collect() }
+    }
+}
+
+fn key_family<'a>(analysis: &'a Analysis, sites: &CallSites<'a>, sym: Sym) -> Vec<(KeyDialect<'a>, Vec<String>)> {
+    let CallSites { by_name, defined } = sites;
     // The static call graph, as `\@testopt`-style dispatch re-invokes a command with no enclosing macro.
     const MAX_VISITED: usize = 4_000;
-    let mut by_name: HashMap<Sym, Vec<&crate::analysis::facts::Expansion>> = HashMap::default();
-    for e in &analysis.facts.expansions {
-        by_name.entry(e.name).or_default().push(e);
-    }
     const SCRATCH_DEFS: usize = 4;
     const MAX_DEPTH: usize = 6;
-    let mut bodies: HashMap<Sym, BTreeSet<String>> = HashMap::default();
-    for d in &analysis.facts.defs {
-        bodies.entry(d.name).or_default().insert(meaning_identity(analysis, d));
-    }
-    let defined: HashMap<Sym, usize> = bodies.into_iter().map(|(k, v)| (k, v.len())).collect();
     let mut candidates: Vec<(usize, KeyDialect<'_>, Vec<String>)> = Vec::new();
     let mut seen: BTreeSet<Sym> = BTreeSet::from([sym]);
     let mut frontier = vec![(sym, 0usize)];
@@ -8333,27 +8367,37 @@ fn key_store<'a>(analysis: &Analysis, name: &'a str) -> Option<(KeyDialect<'a>, 
     (held && !family.is_empty()).then(|| (KeyDialect::Keyval(store), family.to_string(), key))
 }
 
-pub fn options(analysis: &Analysis, name: &str) -> Vec<Record> {
-    let wanted = crate::engine::tex::bare_name(name);
-    let Some(sym) = analysis.interner.lookup(wanted) else { return Vec::new() };
+/// The rows of the key families that the argument of `sym`, called `wanted`, reads. `rows` gives those of a list of
+/// families.
+fn keys_read<'a>(
+    analysis: &'a Analysis,
+    sites: &CallSites<'a>,
+    (wanted, sym): (&str, Sym),
+    mut rows: impl FnMut(KeyDialect<'a>, Vec<String>) -> Vec<Record>,
+) -> Option<Vec<Record>> {
     let reached = match key_dispatch(wanted) {
         Some(_) => Vec::new(),
         None => reached_families(analysis, sym),
     };
     let seen = |f: &String| reached.is_empty() || reached.iter().any(|(_, g)| g == f);
-    let found = key_family(analysis, sym)
+    key_family(analysis, sites, sym)
         .into_iter()
         .map(|(dialect, families)| (dialect, families.into_iter().filter(seen).collect::<Vec<_>>()))
         .filter(|(_, families)| !families.is_empty())
-        .map(|(dialect, families)| family_keys(analysis, dialect, families))
+        .map(|(dialect, families)| rows(dialect, families))
         .find(|keys| !keys.is_empty())
         .or_else(|| {
-            let keys: Vec<Record> = reached
-                .into_iter()
-                .flat_map(|(dialect, family)| family_keys(analysis, dialect, vec![family]))
-                .collect();
+            let keys: Vec<Record> =
+                reached.into_iter().flat_map(|(dialect, family)| rows(dialect, vec![family])).collect();
             (!keys.is_empty()).then_some(keys)
-        });
+        })
+}
+
+pub fn options(analysis: &Analysis, name: &str) -> Vec<Record> {
+    let wanted = crate::engine::tex::bare_name(name);
+    let Some(sym) = analysis.interner.lookup(wanted) else { return Vec::new() };
+    let rows = |dialect, families| family_keys(analysis, dialect, families);
+    let found = keys_read(analysis, &CallSites::of(analysis), (wanted, sym), rows);
     let Some(keys) = found else {
         let mac = analysis.env.meaning(sym).as_macro().map(|m| (**m).clone());
         let shape = usage_of(analysis, sym, mac.as_ref(), Some(crate::analysis::probe::State::End), None, &[]);
@@ -8370,6 +8414,43 @@ pub fn options(analysis: &Analysis, name: &str) -> Vec<Record> {
         return vec![record];
     };
     keys
+}
+
+/// The key families [`options`] finds for each of `names`, a row per name and family.
+pub fn options_of(analysis: &Analysis, names: &[String]) -> Vec<Record> {
+    let sites = CallSites::of(analysis);
+    // most names of a package read the same few families: each list's rows are built once
+    let mut built: HashMap<(Option<String>, Vec<String>), Vec<Record>> = HashMap::default();
+    let mut out = Vec::new();
+    for name in names {
+        let wanted = crate::engine::tex::bare_name(name);
+        let Some(sym) = analysis.interner.lookup(wanted) else { continue };
+        let rows = |dialect: KeyDialect<'_>, families: Vec<String>| {
+            let prefix = match dialect {
+                KeyDialect::Pgf => None,
+                KeyDialect::Keyval(prefix) => Some(prefix.to_string()),
+            };
+            let of = (prefix, families);
+            built
+                .entry(of)
+                .or_insert_with_key(|(prefix, families)| {
+                    let dialect = prefix.as_deref().map_or(KeyDialect::Pgf, KeyDialect::Keyval);
+                    let mut seen = BTreeSet::new();
+                    let mut rows = family_keys(analysis, dialect, families.clone());
+                    rows.retain(|r| r.get("family").and_then(Json::as_str).is_some_and(|f| seen.insert(f.to_string())));
+                    rows
+                })
+                .clone()
+        };
+        for row in keys_read(analysis, &sites, (wanted, sym), rows).unwrap_or_default() {
+            let family = row["family"].clone();
+            let row = Record::from_iter([("for".to_string(), json!(name)), ("family".to_string(), family)]);
+            if !out.contains(&row) {
+                out.push(row);
+            }
+        }
+    }
+    out
 }
 
 pub fn resolve_key(analysis: &Analysis, cmd: &str, key: &str) -> Option<Record> {
@@ -8602,6 +8683,22 @@ pub fn defined_at(analysis: &Analysis, sym: Sym) -> Span {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_probe_passes_tuenc_s_guard_for_a_unicode_engine() {
+        // the guards of 2.1 and of 2.2, each ending the file where the engine is not one
+        for guard in [r"XeTeXrevision", r"tex_Umathcode:D"] {
+            let text = format!(
+                r"\documentclass{{article}}{UNICODE_ENGINE}\expandafter\ifx\csname {guard}\endcsname\relax\expandafter\stop\fi\def\seen{{}}\stop"
+            );
+            let run = crate::analyze(&text, None, &crate::project::config::Config::default());
+            let seen = run
+                .interner
+                .lookup("seen")
+                .is_some_and(|s| !matches!(run.env.meaning(s), crate::engine::tex::Meaning::Undefined));
+            assert!(seen, "{guard}");
+        }
+    }
 
     fn looked_through(analysis: &Analysis, (file, line, col): (FileId, u32, u32)) -> BTreeMap<Sym, usize> {
         let facts = &analysis.facts;

@@ -598,7 +598,7 @@ impl Machine<'_> {
                 self.expand_once();
                 continue;
             }
-            if let Tok::Cs(sym) = t.tok
+            if let Some(sym) = t.cs().or_else(|| self.active_cs(t))
                 && self.name(self.env.identity(sym)) == "tabskip"
                 && self.env.meaning(sym) == Meaning::Primitive(Primitive::GlueParameter { mu: false })
             {

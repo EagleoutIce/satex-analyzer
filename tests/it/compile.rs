@@ -572,7 +572,7 @@ fn a_build_returns_before_its_explanation_and_shows_it_later() {
     let edited = std::time::SystemTime::now();
     std::fs::write(dir.join("doc.tex"), doc("More.\n")).unwrap();
     let (fix, said) = build();
-    assert!(fix.contains("\\foo") && fix.ends_with("(from an earlier version of the text)"), "{fix}\n{said}");
+    assert!(fix.contains("\\foo") && fix.ends_with("(from the last build's explanation)"), "{fix}\n{said}");
     explained(edited);
     let (fix, _) = build();
     assert_eq!(fix, found);

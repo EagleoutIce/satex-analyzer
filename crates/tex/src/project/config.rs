@@ -140,7 +140,8 @@ pub struct Limits {
     #[serde(serialize_with = "bound_or_none")]
     pub seconds: u64 = 600,
         /// Files and folders searched below the `//` entries of a search path that does not come from the
-        /// environment. Past them the rest is not searched. 0 for no limit.
+        /// environment, of which one folder in 25 at most, as each lookup tries every folder. Past them the rest is
+        /// not searched. 0 for no limit.
     #[serde(serialize_with = "bound_or_none")]
     pub search_entries: u64 = crate::project::paths::SEARCH_ENTRIES,
         /// Seconds to wait for another process that builds the same cache before building it here.
@@ -2100,6 +2101,8 @@ area! {
     pub struct Config {
         #[serde(skip)]
         pub source: Option<PathBuf> = None,
+        #[serde(skip)]
+        pub given: std::sync::Arc<crate::project::origins::Given> = Default::default(),
         /// These settings without any project's `satex.yaml`, where one is in effect.
         #[serde(skip)]
         pub user: Option<std::sync::Arc<Config>> = None,
@@ -3837,7 +3840,9 @@ impl Config {
     }
 
     fn replace(&mut self, new: Config) {
-        *self = Config { source: self.source.take(), user: self.user.take(), foreign: self.foreign.take(), ..new };
+        let given = std::mem::take(&mut self.given);
+        *self =
+            Config { source: self.source.take(), given, user: self.user.take(), foreign: self.foreign.take(), ..new };
     }
 
     /// A change the user makes, on [`Config::users`]: who changes the settings themselves makes it there too.
@@ -4259,8 +4264,18 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
         merge_value(&mut candidate, incoming);
         read_checked(candidate.clone()).map(|_| candidate)
     };
-    // An unknown (or removed) key is dropped with a warning naming it; the
-    // rest of the file applies.
+    let ignored = |key: &str, e: &str| match e.strip_prefix("unknown field `").and_then(|r| r.split('`').next()) {
+        Some(name) if key.rsplit('.').next() == Some(name) => {
+            let paths = paths();
+            let near = crate::util::nearest::closest(key, &paths).filter(|near| *near != key);
+            let near = near.map_or(String::new(), |near| format!(". Did you mean `{near}`?"));
+            warn(format!("satex: {shown}: warning: unknown key `{key}` ignored, the rest of the file applies{near}"));
+        }
+        _ => warn(format!("satex: {shown}: warning: `{key}` ignored: {e}, the rest of the file applies")),
+    };
+    // An unknown (or removed) key or a wrong value is dropped with a warning naming it; the rest of the file
+    // applies.
+    let mut swept = false;
     loop {
         let e = match fits(&incoming) {
             Ok(candidate) => {
@@ -4269,6 +4284,23 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
             }
             Err(e) => e,
         };
+        // All that are wrong by themselves go in one pass: a pass each would take cubic time.
+        if !std::mem::replace(&mut swept, true) {
+            for at in leaf_paths(&incoming) {
+                let Some(value) = at.iter().try_fold(&incoming, |v, key| v.get(key.as_str())) else { continue };
+                let alone = at.iter().rfold(value.clone(), |v, key| {
+                    serde_yaml_ng::Value::Mapping([(key.as_str().into(), v)].into_iter().collect())
+                });
+                let Err(e) = fits(&alone) else { continue };
+                // an unknown section is named, not each setting under it
+                let name = e.strip_prefix("unknown field `").and_then(|r| r.split('`').next());
+                let end = name.and_then(|name| at.iter().position(|k| k == name)).map_or(at.len(), |i| i + 1);
+                let Some((name, parent)) = at[..end].split_last() else { continue };
+                remove_key(&mut incoming, parent, name);
+                ignored(&at[..end].join("."), &e);
+            }
+            continue;
+        }
         // `incoming` without `name` under `parent`, if that changes the error
         let without = |parent: &[String], name: &str| {
             let mut without = incoming.clone();
@@ -4280,31 +4312,15 @@ fn merge_file(base: &mut serde_yaml_ng::Value, path: &Path, files: &mut Vec<Path
         if let Some((without, key)) =
             unknown.and_then(|name| key_paths(&incoming, name).into_iter().find_map(|at| without(&at, name)))
         {
-            let paths = paths();
-            let near = crate::util::nearest::closest(&key, &paths).filter(|near| *near != key);
-            let near = near.map_or(String::new(), |near| format!(". Did you mean `{near}`?"));
-            warn(format!("satex: {shown}: warning: unknown key `{key}` ignored, the rest of the file applies{near}"));
+            ignored(&key, &e);
             incoming = without;
             continue;
         }
-        // a value of the wrong type: the setting whose removal changes the error is the one, or, where several
-        // are wrong in the same way, one that is wrong alone
+        // what is wrong only together with another setting: the one whose removal changes the error
         let leaves = leaf_paths(&incoming);
-        let culprit = leaves.iter().find_map(|at| without(at.split_last()?.1, at.last()?)).or_else(|| {
-            leaves.iter().find_map(|at| {
-                let value = at.iter().try_fold(&incoming, |v, key| v.get(key.as_str()))?;
-                let alone = at.iter().rfold(value.clone(), |v, key| {
-                    serde_yaml_ng::Value::Mapping([(key.as_str().into(), v)].into_iter().collect())
-                });
-                fits(&alone).err()?;
-                let mut rest = incoming.clone();
-                let (name, parent) = at.split_last()?;
-                remove_key(&mut rest, parent, name);
-                Some((rest, at.join(".")))
-            })
-        });
+        let culprit = leaves.iter().find_map(|at| without(at.split_last()?.1, at.last()?));
         let Some((without, key)) = culprit else { return warn(format!("satex: {shown}: ignored: {e}")) };
-        warn(format!("satex: {shown}: warning: `{key}` ignored: {e}, the rest of the file applies"));
+        ignored(&key, &e);
         incoming = without;
     }
 }

@@ -154,7 +154,7 @@ impl Trees {
     }
 
     pub fn font(&self, file: &str) -> Option<PathBuf> {
-        self.index.fonts.get(file).find(|path| path.is_file())
+        font_in(&self.index, &self.distribution.roots, file)
     }
 
     /// A name with folders (`thumbnails/x.jpeg`), matched against each `ls-R`'s directories as
@@ -229,7 +229,23 @@ fn first_with<'a>(table: &'a Table, ext: &'a str) -> impl Iterator<Item = (Strin
 }
 
 pub fn font_file(roots: &[PathBuf], name: &str) -> Option<PathBuf> {
-    index_for(roots, None).0.fonts.get(name).find(|path| path.is_file())
+    font_in(&index_for(roots, None).0, roots, name)
+}
+
+/// A metric file no tree has under `name` goes by the names `texfonts.map` gives it (kpathsea manual, "Fontmap").
+fn font_in(index: &Index, roots: &[PathBuf], name: &str) -> Option<PathBuf> {
+    let get = |name: &str| index.fonts.get(name).find(|path| path.is_file());
+    get(name).or_else(|| {
+        let alias = name.strip_suffix(".tfm")?;
+        roots.iter().find_map(|root| {
+            let map = std::fs::read_to_string(root.join("fonts/map/fontname/texfonts.map")).ok()?;
+            map.lines().find_map(|line| {
+                let mut words = line.split('%').next()?.split_whitespace();
+                let file = words.next().filter(|&w| w != "include")?;
+                words.next().filter(|&w| w == alias).and_then(|_| get(&format!("{file}.tfm")))
+            })
+        })
+    })
 }
 
 pub fn fonts_with(roots: &[PathBuf], ext: &str) -> Vec<(String, PathBuf)> {
@@ -332,6 +348,12 @@ fn roots_without_bundle(request: &Request, cache: Option<&Path>) -> Roots {
         let roots = kpse_roots(provider.locator(), cache, &request.kpse_env);
         if !roots.is_empty() {
             return (roots, Discovery::Kpsewhich);
+        }
+        // There, and names no tree: broken, which is not the same as absent.
+        static SAID: std::sync::Once = std::sync::Once::new();
+        if crate::project::paths::which(provider.locator()).is_ok() {
+            let locator = provider.locator();
+            SAID.call_once(|| crate::util::progress::note!("satex: {locator} failed: the TeX installation is guessed"));
         }
     }
     if !request.probe_fallback {
@@ -1026,6 +1048,12 @@ mod tests {
         assert_eq!(locate("cmr10"), Some(listed.join("fonts/tfm/x/cmr10.tfm")));
         assert_eq!(locate("mine"), Some(own.join("fonts/tfm/x/mine.tfm")));
         assert_eq!(locate("new"), Some(own.join("fonts/tfm/x/new.tfm")));
+        assert_eq!(locate("no"), None);
+        let map = listed.join("fonts/map/fontname");
+        std::fs::create_dir_all(&map).unwrap();
+        std::fs::write(map.join("texfonts.map"), "% cmr10 no\nnone old\ncmr10 old % an alias\ncmr10 mine\n").unwrap();
+        assert_eq!(locate("old"), Some(listed.join("fonts/tfm/x/cmr10.tfm")));
+        assert_eq!(locate("mine"), Some(own.join("fonts/tfm/x/mine.tfm")), "a file comes before a name");
         assert_eq!(locate("no"), None);
         let all = fonts_with(&roots, ".tfm");
         assert_eq!(all.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["cmr10.tfm", "mine.tfm", "new.tfm"]);

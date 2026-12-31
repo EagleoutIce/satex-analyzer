@@ -282,19 +282,7 @@ pub(super) fn print_tokens(
     let mut tokens = Vec::new();
     for (i, text) in print.strings.iter().enumerate() {
         let last = last && i + 1 == print.strings.len();
-        let feed = |c: &char| plain && matches!(c, '\n' | '\r');
-        for part in text.split_inclusive(|c| feed(&c)) {
-            let end = part.chars().last().filter(feed);
-            let part = &part[..part.len() - end.map_or(0, char::len_utf8)];
-            tokens.extend(m.tokenize_printed(part, print.lines && end.is_none(), last || plain, state));
-            if let Some(c) = end {
-                *state = LineState::Middle;
-                tokens.push(Token::new(Tok::Chr(c, Catcode::Other), span));
-            }
-        }
-        if text.is_empty() && print.lines {
-            tokens.extend(m.tokenize_printed(text, true, last || plain, state));
-        }
+        tokens.extend(m.tokenize_printed(text, print.lines, last || plain, state));
     }
     if let Some(saved) = saved {
         *m.catcodes = saved;

@@ -122,18 +122,17 @@ fn compat(report: &mut Report) {
     let analysis = report.analysis();
     let Ok(Some(_)) = analysis.settings.texlive.wanted() else { return };
     match open(&analysis.settings) {
-        Some(db) => run_with(report, &*db),
-        None => {
-            let message = "compatibility with older TeX Live is not checked: no version database".into();
-            report.add_as(
-                Severity::Info,
-                Span::default(),
-                "texlive",
-                message,
-                Some("`satex cache tlver fetch`".into()),
-            );
+        Ok(Some(db)) => run_with(report, &*db),
+        other => {
+            let why = other.err().unwrap_or_else(|| "no version database".into());
+            not_checked(report, "compatibility with older TeX Live", &why);
         }
     }
+}
+
+fn not_checked(report: &mut Report, what: &str, why: &str) {
+    let message = format!("{what} is not checked: {why}");
+    report.add_as(Severity::Info, Span::default(), "texlive", message, Some("`satex cache tlver fetch`".into()));
 }
 
 pub fn run_with(report: &mut Report, db: &dyn TlDb) {
@@ -282,7 +281,13 @@ fn clash(report: &mut Report) {
     if !matches!(analysis.settings.profile, Some(Profile::Package | Profile::Class)) {
         return;
     }
-    let db = open(&analysis.settings);
+    // Where `compat` runs, it says why a database that is there is not read.
+    let db = open(&analysis.settings).unwrap_or_else(|why| {
+        if !matches!(analysis.settings.texlive.wanted(), Ok(Some(_))) {
+            not_checked(report, "a clash with other releases' packages", &why);
+        }
+        None
+    });
     for c in clashes(analysis, db.as_deref()) {
         if report.wanted(c.span) {
             report.add_as(c.severity, c.span, &c.name, c.message, None);

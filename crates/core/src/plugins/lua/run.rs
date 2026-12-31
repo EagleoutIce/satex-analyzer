@@ -860,6 +860,8 @@ fn new_state(memory: u64, steps: u64, jit: bool, record: Rc<Record>) -> R<State>
     // Lua 5.3 headers of the Lua this state is.
     // SAFETY: (all `create_c_function` below) each is a `lua_CFunction` built against the Lua of this state
     let lpeg = unsafe { lua.create_c_function(luaopen_lpeg) }?.call::<Table>(())?;
+    // SAFETY: Lua's own `luaopen_debug`. Only the prelude sees the library, for `module`.
+    satex.set("debug", unsafe { lua.create_c_function(mlua::ffi::luaopen_debug) }?.call::<Table>(())?)?;
     // SAFETY: `satex_track` is a `lua_CFunction` of this state's Lua (vendor/lua/lapi.c).
     lua.set_named_registry_value(TRACK, unsafe { lua.create_c_function(satex_track) }?)?;
     // SAFETY: `satex_step` and `satex_stampfield` are `lua_CFunction`s of this state's Lua (vendor/lua/lapi.c).

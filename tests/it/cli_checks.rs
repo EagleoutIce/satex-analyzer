@@ -161,6 +161,21 @@ fn a_request_is_checked_like_the_command_line() {
 }
 
 #[test]
+fn many_names_are_told_the_key_families_their_argument_reads() {
+    if !crate::support::installed() {
+        return;
+    }
+    let document = "\\documentclass{article}\n\\usepackage{keyval}\n\\makeatletter\n\
+        \\define@key{Fam}{width}{}\n\\newcommand\\boxed@[1][]{\\setkeys{Fam}{#1}}\n\\let\\put\\boxed@\n\
+        \\newcommand\\plain[1]{#1}\n\\begin{document}\n\\end{document}\n";
+    let request = r#"{"queries":[{"type":"options","names":["\\put","\\plain","\\nothing"]}]}"#;
+    let dir = folder("families", &[("a.tex", document), ("r.json", request)]);
+    let (code, out, err) = satex(&dir, &["query", "--request", "r.json", "-f", "a.tex"]);
+    let answers: serde_json::Value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("{code} {out}{err}"));
+    assert_eq!(answers[0]["records"], serde_json::json!([{"for": "\\put", "family": "Fam"}]), "{out}");
+}
+
+#[test]
 fn lint_ends_alike_in_every_form() {
     if !crate::support::installed() {
         return;
@@ -422,4 +437,147 @@ fn a_file_that_is_not_read_is_not_an_empty_file() {
             found.iter().filter(|r| r["severity"] == "error" && r["code"] != "unread-document").collect();
         assert!(sure.is_empty(), "{main}: {sure:?}");
     }
+}
+
+/// The `satex …` lines of a page: those of its code blocks and those in backticks.
+fn shown_commands(page: &str) -> Vec<String> {
+    let mut fenced = false;
+    let mut found = Vec::new();
+    for line in page.lines().map(str::trim) {
+        if line.starts_with("```") {
+            fenced = !fenced;
+        } else if fenced {
+            found.push(line.strip_prefix("$ ").unwrap_or(line));
+        } else {
+            found.extend(line.split('`').skip(1).step_by(2));
+        }
+    }
+    // `satex cache: …` is what satex says, not what one types.
+    found.retain(|l| l.strip_prefix("satex ").is_some_and(|rest| !rest.split(' ').next().unwrap().ends_with(':')));
+    found.into_iter().map(str::to_string).collect()
+}
+
+/// The words a shell passes on: quotes group, a `#` after a blank starts a comment.
+fn words(command: &str) -> Vec<String> {
+    let mut words = Vec::new();
+    for (i, part) in command.split('\'').enumerate() {
+        if i % 2 == 1 {
+            words.push(part.to_string());
+            continue;
+        }
+        let (part, comment) = part.split_once(" #").map_or((part, false), |(p, _)| (p, true));
+        words.extend(part.split_whitespace().map(str::to_string));
+        if comment {
+            break;
+        }
+    }
+    words
+}
+
+/// Shown commands that a test cannot run, by their first words (a whole line where one ends in `$`), each with why.
+const NOT_RUN: &[(&str, &str)] = &[
+    ("satex query$", "without a name it only says to give one"),
+    ("satex query explain$", "needs a name of the reader's choosing"),
+    ("satex slice$", "needs a name or a place in the reader's document"),
+    ("satex query package-list", "stands for a package list of the reader's distribution"),
+    ("satex lsp", "a server: it runs until the editor ends it"),
+    ("satex gui", "a server: it runs until it is stopped"),
+    ("satex install", "writes into the TeX installation"),
+    ("satex completions install", "writes into the shell's configuration"),
+    ("satex cache build", "analyzes every package it is given: minutes, and one needs an archive of its own"),
+    ("satex cache fetch", "needs the network"),
+    ("satex cache tlver", "needs the network or a whole TeX tree"),
+    ("satex query tlver", "needs the fetched version database"),
+    ("satex query updates", "needs the network"),
+    ("satex query compat -f main.tex --texlive", "needs the fetched version database"),
+    ("satex query compat -f pkg.tar.gz", "stands for an archive of the reader's"),
+    ("satex trace -i", "reads commands from a terminal"),
+    ("satex trace -f main.tex -i", "reads commands from a terminal"),
+    ("satex new", "without a template or --from there is nothing to write"),
+    ("satex slice NAME", "a name of the reader's own document"),
+    ("satex query --request", "stands for a request file of the reader's"),
+];
+
+/// What a placeholder of a usage line stands for here.
+fn filled(word: &str, after_query: bool) -> Option<String> {
+    let word = word.trim_end_matches('…').trim_end_matches("...");
+    Some(
+        match word {
+            "FILE" => "main.tex",
+            "NAME" if after_query => "files",
+            "NAME" => "\\foo",
+            "PKG" => "geometry",
+            "LIST" => "list.txt",
+            "limits.<name>=<value>" => "limits.steps=1000000",
+            "" => return None,
+            other => other,
+        }
+        .to_string(),
+    )
+}
+
+/// A page shows what a person types: every such line must still work.
+#[test]
+fn every_command_the_documentation_shows_runs() {
+    if !crate::support::installed() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut pages = vec![root.join("README.md")];
+    pages.extend(satex::project::paths::below(&root.join("doc/src/wiki"), |_| ()));
+    pages.retain(|p| p.to_str().is_some_and(|p| p.ends_with(".md") || p.ends_with(".md.in")));
+    let mut commands: Vec<String> =
+        pages.iter().flat_map(|p| shown_commands(&std::fs::read_to_string(p).expect("a page"))).collect();
+    commands.sort();
+    commands.dedup();
+    assert!(commands.len() > 50, "the pages were not read: {commands:?}");
+
+    let filler = "Text.\n\n".repeat(30);
+    let main = format!(
+        "\\documentclass{{article}}\n\\usepackage{{booktabs}}\n\\newif\\ifdraft\n\\newcommand{{\\foo}}{{x}}\n\\def\\gap{{y}}\n\
+         \\begin{{document}}\n\\section{{A}}\n\\foo\n{filler}\\end{{document}}\n"
+    );
+    let shipped = ["doc/src/readme/typo.tex", "doc/src/wiki/how/example.tex"]
+        .map(|p| (p, std::fs::read_to_string(root.join(p)).expect("a document a page names")));
+    let mut used = vec![false; NOT_RUN.len()];
+    let mut broken = Vec::new();
+    for command in &commands {
+        if let Some(at) = NOT_RUN.iter().position(|(start, _)| match start.strip_suffix('$') {
+            Some(whole) => command == whole,
+            None => command.starts_with(start),
+        }) {
+            used[at] = true;
+            continue;
+        }
+        if command.contains("--watch") {
+            continue;
+        }
+        let mut args = Vec::new();
+        // `[..]` is optional.
+        let mut optional = 0;
+        for word in words(command).into_iter().skip(1) {
+            optional += word.matches('[').count();
+            if optional == 0 {
+                args.extend(filled(&word, args.last().is_some_and(|a| a == "query")));
+            }
+            optional -= word.matches(']').count().min(optional);
+        }
+        let dir = folder("shown", &[("main.tex", &main), ("list.txt", "booktabs\n")]);
+        for (path, text) in shipped.iter().filter(|(path, _)| command.contains(path)) {
+            std::fs::create_dir_all(dir.join(path).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(path), text).unwrap();
+        }
+        if command.contains("mypackage/") {
+            std::fs::create_dir_all(dir.join("mypackage")).unwrap();
+            std::fs::write(dir.join("mypackage/mine.sty"), "\\ProvidesPackage{mine}\n").unwrap();
+        }
+        let (code, out, err) = satex(&dir, &args.iter().map(String::as_str).collect::<Vec<_>>());
+        // A lint that finds something says so with its exit.
+        if code != 0 && !(code == 1 && err.contains("lints.fail-on")) {
+            broken.push(format!("{command}: {code} {}{}", out.lines().last().unwrap_or_default(), err.trim()));
+        }
+    }
+    assert!(broken.is_empty(), "shown but broken:\n{}", broken.join("\n"));
+    let stale: Vec<_> = NOT_RUN.iter().zip(&used).filter(|(_, used)| !**used).map(|((start, _), _)| start).collect();
+    assert!(stale.is_empty(), "no page shows these any more: {stale:?}");
 }

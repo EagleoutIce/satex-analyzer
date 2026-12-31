@@ -398,6 +398,17 @@ pub fn said_within(
     (code, String::from_utf8_lossy(&std::fs::read(said).unwrap()).into_owned())
 }
 
+/// `PATH` with a `name` that only fails, before the real one.
+#[cfg(unix)]
+pub fn broken_tool(dir: &std::path::Path, name: &str) -> std::ffi::OsString {
+    use std::os::unix::fs::PermissionsExt;
+    let tool = dir.join(name);
+    std::fs::write(&tool, "#!/bin/sh\necho broken tool >&2\nexit 1\n").expect("a tool");
+    std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).expect("an executable tool");
+    let rest = std::env::var_os("PATH").unwrap_or_default();
+    std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(std::env::split_paths(&rest))).expect("a path")
+}
+
 pub fn scratch_dir(dir: PathBuf) -> PathBuf {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a scratch directory");
@@ -559,6 +570,20 @@ pub fn analyze_plain(source: &str) -> Analysis {
 pub fn analyze_kernel(source: &str) -> Analysis {
     let cfg = Config { load: Load { packages: false, classes: false, ..Default::default() }, ..config() };
     satex::analysis::machine::Machine::analyze(source, None, &cfg)
+}
+
+/// `cfg` on this installation, except that pdfTeX's font map names no EC font, as without cm-super.
+pub fn without_cm_super(mut cfg: Config) -> Config {
+    static TREE: std::sync::OnceLock<(PathBuf, Vec<PathBuf>)> = std::sync::OnceLock::new();
+    let (tree, roots) = TREE.get_or_init(|| {
+        let tree = scratch_dir(tmp_root().join("no-cm-super"));
+        let map = tree.join("fonts/map/pdftex/updmap");
+        std::fs::create_dir_all(&map).expect("the map's folder");
+        std::fs::write(map.join("pdftex.map"), "cmr10 CMR10 <cmr10.pfb\n").expect("the map");
+        (tree, analyze_latex("").distribution.roots.clone())
+    });
+    cfg.texmf.roots = std::iter::once(tree).chain(roots).cloned().collect();
+    cfg
 }
 
 pub fn analyze_latex(source: &str) -> Analysis {

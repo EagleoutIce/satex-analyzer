@@ -250,7 +250,7 @@ pub fn engines_needed(head: &str) -> Vec<Engine> {
 
 pub fn answer(analysis: &Analysis) -> Result<(Vec<Record>, Option<String>), String> {
     texlive::complete(analysis)?;
-    let db = texlive::open(&analysis.settings)
+    let db = texlive::open(&analysis.settings)?
         .ok_or("no TeX Live version database here: `satex cache tlver fetch` downloads one")?;
     let absent = absent(analysis, &*db)?;
     let missing = (!absent.is_empty())

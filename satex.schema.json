@@ -6258,7 +6258,7 @@
         },
         "search_entries": {
           "default": 100000,
-          "description": "files and folders looked at below the `//` entries of one search path a project names, links followed. Past them the rest is not searched, which the run reports. The environment's own paths are searched whole. 0 for no limit",
+          "description": "files and folders looked at below the `//` entries of one search path a project names, links followed. Past them, or past one folder in 25 of them, as each lookup tries every folder, the rest is not searched, which the run reports. The environment's own paths are searched whole. 0 for no limit",
           "minimum": 0,
           "type": "integer",
           "x-affects": [

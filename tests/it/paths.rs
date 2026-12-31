@@ -534,6 +534,12 @@ fn a_projects_search_path_ends_at_its_limit() {
     for (entries, own) in [("100000", None), ("0", None)] {
         assert!(!lint(entries, own).contains("limits.search_entries"), "{entries}");
     }
+    // few entries, but more folders than each lookup may try
+    for i in 40..4100 {
+        std::fs::create_dir_all(outside.join(format!("e{i:04}"))).unwrap();
+    }
+    let said = lint("100000", None);
+    assert!(said.contains("limits.search_entries"), "{said}");
     std::fs::remove_file(&rc).unwrap();
     assert!(!lint("10", Some("./shared//")).contains("limits.search_entries"));
     for dir in [dir, outside] {

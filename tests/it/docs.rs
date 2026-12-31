@@ -445,3 +445,23 @@ fn no_long_paragraph_stands_on_two_pages() {
     }
     assert!(faults.is_empty(), "one home page per paragraph, link from the others:\n{}", faults.join("\n"));
 }
+
+#[test]
+fn the_lint_page_quotes_what_satex_says() {
+    let page = fs::read_to_string("doc/wiki/lints.md").expect("the lint page");
+    let block = page.split("```text\n").nth(1).and_then(|b| b.split("```").next()).expect("its first finding");
+    let dir = std::env::temp_dir().join(format!("satex-lint-page-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("main.tex"),
+        "\\documentclass{article}\n\\begin{document}\nSee \\ref{fig:a} and  the end .\n\\end{document}\n",
+    )
+    .unwrap();
+    let out = crate::support::satex().args(["lint", "-f", "main.tex"]).current_dir(&dir).output().unwrap();
+    let said = String::from_utf8_lossy(&out.stdout);
+    for line in block.lines() {
+        assert!(said.contains(line.trim()), "the page's `{line}` is not said:\n{said}");
+    }
+    assert!(page.contains("there are three findings") && said.contains("3 warnings"), "{said}");
+    let _ = fs::remove_dir_all(&dir);
+}

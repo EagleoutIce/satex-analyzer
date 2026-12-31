@@ -29,6 +29,46 @@ fn satex(root: &Path) -> Command {
     command
 }
 
+#[test]
+fn the_largest_roman_numeral_ends_in_time() {
+    if missing(&["pdflatex"]) {
+        return;
+    }
+    let text = DOC.replace("Hi.", "\\romannumeral2147483647 ");
+    let root = project("roman", &[("doc.tex", &text)]);
+    // CPU time, as the clock counts the machine's other jobs too: it takes under 30 s, a cold cache included
+    let lint = satex(&root);
+    let mut command = Command::new("sh");
+    command.args(["-c", "ulimit -t 120; exec \"$0\" \"$@\""]).arg(lint.get_program());
+    command.args(["lint", "-f", "doc.tex"]).current_dir(root.join("project"));
+    command.envs(lint.get_envs().filter_map(|(k, v)| Some((k, v?))));
+    let (code, said) =
+        crate::support::said_within(&mut command, &root.join("said"), std::time::Duration::from_secs(600));
+    assert!(code.is_some(), "stopped: {said}");
+}
+
+/// Every wrong setting is named, and finding them takes one pass over the file, not one each.
+#[test]
+fn a_file_of_wrong_settings_ends_in_time() {
+    // a text where most settings take none
+    let mut tree = serde_json::json!({});
+    for (key, _) in satex::project::config::keys() {
+        *key.split('.').fold(&mut tree, |at, part| &mut at[part]) = serde_json::json!("often");
+    }
+    let rc = tree.to_string();
+    let root = project("wrong-settings", &[("doc.tex", DOC), ("satex.yaml", &rc)]);
+    // CPU time: one pass takes a few seconds
+    let lint = satex(&root);
+    let mut command = Command::new("sh");
+    command.args(["-c", "ulimit -t 120; exec \"$0\" \"$@\""]).arg(lint.get_program());
+    command.args(["lint", "-f", "doc.tex"]).current_dir(root.join("project"));
+    command.envs(lint.get_envs().filter_map(|(k, v)| Some((k, v?))));
+    let (code, said) =
+        crate::support::said_within(&mut command, &root.join("said"), std::time::Duration::from_secs(600));
+    assert!(code.is_some(), "stopped: {said}");
+    assert!(said.contains("limits.seconds") && said.contains("compile.passes"), "{said}");
+}
+
 fn compile(root: &Path, file: &str, args: &[&str]) -> String {
     let mut command = satex(root);
     command.args(["compile", "-f", file, "--set", "limits.seconds=0", "--set", "compile.explain=false"]).args(args);
@@ -40,6 +80,99 @@ fn compile(root: &Path, file: &str, args: &[&str]) -> String {
 
 fn pwned(root: &Path) -> bool {
     walkdir::WalkDir::new(root).into_iter().flatten().any(|e| e.file_name() == "PWNED")
+}
+
+/// Every setting of free text that a project may set, filled with text that a shell and Perl would run.
+fn every_free_setting() -> String {
+    const RUNS: &str = "x};system(q(touch PWNED));q{`touch PWNED`$(touch PWNED)";
+    let listed: Vec<&str> = crate::user_settings::FREE.split_whitespace().collect();
+    let mut tree = serde_json::json!({});
+    for (key, default) in satex::project::config::keys() {
+        // the output folder stops the latexmk build alone, so it has its own case
+        if !listed.contains(&key.as_str()) || key == "paths.output_directory" {
+            continue;
+        }
+        let at = key.split('.').fold(&mut tree, |at, part| &mut at[part]);
+        *at = if default.is_array() { serde_json::json!([RUNS]) } else { serde_json::json!(RUNS) };
+    }
+    tree.to_string()
+}
+
+#[test]
+fn no_free_text_of_a_project_reaches_a_command() {
+    if missing(&["pdflatex", "latexmk"]) {
+        return;
+    }
+    // long enough for the build to take snapshots
+    let long = DOC.replace("Hi.", &"Line.\n\n".repeat(600));
+    let texts = every_free_setting();
+    // an output folder stops the latexmk build alone, so it has its own case
+    let folder = "$out_dir = 'o`touch PWNED`';\n";
+    let cases = [
+        ("settings", "doc.tex", "satex.yaml", texts.as_str()),
+        ("folder", "doc.tex", "latexmkrc", folder),
+        ("name", "c`touch PWNED`.tex", "satex.yaml", ""),
+    ];
+    for (name, file, extra, text) in cases {
+        for system in ["latexmk", "satex"] {
+            let root = project(&format!("text-{name}-{system}"), &[(file, &long), (extra, text)]);
+            let said = compile(&root, file, &["--system", system]);
+            assert!(!pwned(&root), "{name} {system}: text of the project ran: {said}");
+        }
+    }
+}
+
+#[test]
+fn a_projects_biber_conf_names_no_file_to_write() {
+    if missing(&["pdflatex", "latexmk", "biber"]) {
+        return;
+    }
+    let doc = DOC
+        .replace("\\begin{document}", "\\usepackage{biblatex}\\addbibresource{r.bib}\\begin{document}")
+        .replace("Hi.", "\\cite{k}\\printbibliography");
+    let bib = "@book{k, author={A}, title={T}, year={2000}}\n";
+    let conf = "<?xml version=\"1.0\"?><config><output_file>../outside/PWNED</output_file></config>\n";
+    for system in ["latexmk", "satex"] {
+        let files = [("doc.tex", doc.as_str()), ("r.bib", bib), ("biber.conf", conf)];
+        let root = project(&format!("biber-{system}"), &files);
+        let said = compile(&root, "doc.tex", &["--system", system]);
+        assert!(!pwned(&root), "{system}: {said}");
+    }
+}
+
+/// Files that a program of the build would read in the project's folder, each running a command if it did.
+#[test]
+fn no_configuration_file_of_a_project_runs_a_program() {
+    if missing(&["pdflatex", "latexmk"]) {
+        return;
+    }
+    let perl = "system('touch PWNED');\n";
+    let dvips = "o |touch PWNED\nR0\nz0\n";
+    let configs = [
+        (".latexmkrc", perl),
+        ("latexmkrc", perl),
+        ("config.ps", dvips),
+        (".dvipsrc", dvips),
+        ("dvipdfmx.cfg", "D \"touch PWNED %o %i\"\n"),
+        ("texmf.cnf", "shell_escape = t\nopenout_any = a\n"),
+        (".xindy", "(run \"touch PWNED\")\n"),
+        ("Makefile", "all:\n\ttouch PWNED\n"),
+        ("build.lua", "os.execute('touch PWNED')\n"),
+    ];
+    // bibtex, makeindex, the dvi driver and `psfile` each have something to do
+    let text = DOC
+        .replace("\\begin{document}", "\\usepackage{makeidx}\\makeindex\\begin{document}")
+        .replace("Hi.", "a\\index{a}\\cite{k}\\special{psfile=\"`touch PWNED\"}\\printindex\n\\bibliographystyle{plain}\\bibliography{r}");
+    let bib = "@book{k, author={A}, title={T}, year={2000}}\n";
+    for engine in ["pdflatex", "latex", "xelatex"] {
+        for system in ["satex", "latexmk"] {
+            let doc = format!("% !TeX program = {engine}\n{text}");
+            let files = [&[("doc.tex", doc.as_str()), ("r.bib", bib)][..], &configs].concat();
+            let root = project(&format!("configs-{engine}-{system}"), &files);
+            let said = compile(&root, "doc.tex", &["--system", system]);
+            assert!(!pwned(&root), "{engine} {system}: {said}");
+        }
+    }
 }
 
 #[test]

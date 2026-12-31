@@ -9,4 +9,4 @@ pdflatex via satex · preamble format: used · ~2 passes (max 4) · warm engine 
  ! thesis.tex:5 W002  Font shape not available
  ✓ pass 1  ━━━━━━━━   2.00 s  read 41 files → 9 pages  format  thesis.aux changed
 
-watching 22 files, auto-rebuild              d diagnostics  l log  p passes  f files  ? help  q quit
+watching 22 files, auto-rebuild  d diagnostics  l log  o open log  p passes  f files  ? help  q quit

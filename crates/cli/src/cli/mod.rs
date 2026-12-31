@@ -363,6 +363,9 @@ pub enum Command {
         /// `auto` or `none`) after the build.
         #[arg(long)]
         view: bool,
+        /// Open the log with the system's opener after the build.
+        #[arg(long)]
+        view_log: bool,
         /// Build again whenever a file the build reads changes its contents,
         /// until Ctrl+C, and say which findings came and went.
         #[arg(short, long)]
@@ -877,6 +880,7 @@ impl Command {
             Command::Scope { .. } => Some("scope"),
             Command::Tokens { .. } => Some("tokens"),
             Command::Dependencies { .. } => Some("dependencies"),
+            Command::Lint { style: true, .. } => Some("lint --style"),
             _ => None,
         }
     }

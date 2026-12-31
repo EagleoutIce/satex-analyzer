@@ -38,6 +38,11 @@ pub struct Script {
 /// index, by tag. Language 0 is the default.
 impl CharMap {
     pub fn design_size(&self) -> Option<u16> {
+        self.design_sizes().map(|(size, _, _)| size)
+    }
+
+    /// The design size and the range it serves, both ends in tenths of a bp (OpenType `size`).
+    pub fn design_sizes(&self) -> Option<(u16, u16, u16)> {
         let face = ttf_parser::RawFace::parse(&self.data, 0).ok()?;
         let gpos = face.table(ttf_parser::Tag::from_bytes(b"GPOS"))?;
         let u16_at = |at: usize| Some(u16::from_be_bytes(gpos.get(at..at + 2)?.try_into().ok()?));
@@ -50,7 +55,8 @@ impl CharMap {
                 let p = |k: usize| u16_at(from + params + 2 * k);
                 let (size, subfamily, name, start, end) = (p(0)?, p(1)?, p(2)?, p(3)?, p(4)?);
                 let alone = (subfamily, name, start, end) == (0, 0, 0, 0);
-                (size != 0 && (alone || (start..=end).contains(&size) && (256..=32767).contains(&name))).then_some(size)
+                (size != 0 && (alone || (start..=end).contains(&size) && (256..=32767).contains(&name)))
+                    .then_some((size, start, end))
             })
         })
     }
@@ -106,6 +112,13 @@ impl CharMap {
         self.slot(self.face()?.glyph_index_by_name(name)?.0.into())
     }
 
+    /// The same under `mode=harf`: the highest character, or without one the glyph past 0x120000 (luaotfload-harf-define).
+    pub fn harfbuzz_slot_of_name(&self, name: &str) -> Option<u32> {
+        let glyph = u32::from(self.face()?.glyph_index_by_name(name)?.0);
+        let last = self.glyphs.iter().rev().find(|&(_, &g)| g == glyph);
+        Some(last.map_or(0x12_0000 + glyph, |(&c, _)| c))
+    }
+
     /// The slot luaotfload gives a glyph: its lowest character, or without one the next of the private plane, counted
     /// in glyph order (fontloader `unifyglyphs`).
     pub fn slot(&self, glyph: u32) -> Option<u32> {
@@ -142,6 +155,33 @@ impl CharMap {
         let kern = || self.face().is_none_or(|f| f.raw_face().table(ttf_parser::Tag::from_bytes(b"kern")).is_some());
         let added = matches!(feature, Some("tlig" | "trep" | "anum" | "rot13" | "!!??")) || script == "dflt" && kern();
         (found || !added).then_some(found)
+    }
+
+    /// The same under luaotfload's `mode=harf`, which asks HarfBuzz: a script needs no feature, and one the font lacks
+    /// falls back to `DFLT`, `dflt` and `latn`, a language to the default one (hb-ot-layout.cc).
+    pub fn harfbuzz_provides(&self, asked: &[String]) -> Option<bool> {
+        fn tag(name: &str) -> u32 {
+            name.bytes().chain(std::iter::repeat(b' ')).take(4).fold(0, |tag, b| tag << 8 | u32::from(b))
+        }
+        let script = Some(asked.first()?.to_lowercase()).filter(|s| s != "dflt");
+        let script = tag(script.as_deref().unwrap_or("DFLT"));
+        let language = asked.get(1).map(|l| l.to_uppercase()).filter(|l| l != "DFLT" || asked.len() > 2);
+        let feature = asked.get(2).map(|f| f.strip_prefix(['+', '-']).unwrap_or(f).split('=').next().unwrap_or(f));
+        Some(self.layout.iter().any(|table| {
+            let find = |script: u32| table.iter().find(|s| s.tag == script);
+            let Some(language) = &language else { return find(script).is_some() };
+            let Some(system) = [script, tag("DFLT"), tag("dflt"), tag("latn")].into_iter().find_map(find) else {
+                return false;
+            };
+            let own = |name: &str| system.languages.iter().find(|l| l.0 == tag(name)).map(|l| &l.1);
+            let found = own(if language == "DFLT" { "dflt" } else { language });
+            match feature {
+                None => found.is_some(),
+                Some(f) => {
+                    found.or_else(|| own("dflt")).or(system.default.as_ref()).is_some_and(|l| l.contains(&tag(f)))
+                }
+            }
+        }))
     }
 
     pub fn face(&self) -> Option<ttf_parser::Face<'_>> {

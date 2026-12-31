@@ -8,7 +8,7 @@
 
 ## Reading a finding
 
-For a document whose line 3 is `See \ref{fig:a} and  the end .`, with no such label, one finding reads:
+For a document whose line 3 is `See \ref{fig:a} and  the end .`, with no such label, there are three findings. The first one reads:
 
 ```text
   ▲ C037 undefined-reference (1)
@@ -41,8 +41,6 @@ A **safe** fix does not change the words on the page, such as removing a second 
 Only your project's files are changed. SaTeX applies the fixes in rounds and analyzes the document again after each. It undoes a fix that does not remove its finding or brings new errors, and lists what it did not apply. Where a finding has several fixes, `--fix` takes the first and an editor offers all.
 
 Errors that stop LaTeX get fixes too: a misspelled package name, `\ref` or `\cite` key is corrected, a missing package for `\toprule` or `\SI` is loaded, and a load after `\begin{document}` moves into the preamble.
-
-<a href="https://github.com/EagleoutIce/satex-analyzer/blob/main/doc/site/showcase/img/quickfix-light.webm" title="Play the clip"><picture><source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/quickfix-dark.png"><img src="https://raw.githubusercontent.com/EagleoutIce/satex-analyzer/main/doc/site/showcase/img/quickfix-light.png" alt="Fix an error: the hover card's fix closes an unclosed \textbf and the PDF builds" width="640"></picture></a>
 
 ## Suppressing findings
 
@@ -2048,7 +2046,7 @@ The quick fix names the `.bib` files beside the main file: with biblatex `\addbi
 
 **bibliography without a style**
 
-`\bibliography` hands the databases to BibTeX, which also wants a style: without `\bibliographystyle`, here or in a package or class, it stops with `I found no \bibstyle command`. biblatex takes its style as an option.
+`\bibliography` hands the databases to BibTeX, which also wants a style: without `\bibliographystyle`, here or in a package or class, it stops with `I found no \bibstyle command`. A named style whose `.bst` file is nowhere is reported too: BibTeX then writes no bibliography. biblatex takes its style as an option.
 
 The quick fix writes `\bibliographystyle` (`bib.style` in `satex.yaml`, by default `plain`) before `\bibliography`.
 

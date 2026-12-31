@@ -619,6 +619,46 @@ fn luatex_reads_the_parameters_of_a_font_given_by_name() {
     assert_eq!(out, "10.0pt,x,pos");
 }
 
+/// luaotfload-database.lua's `choose_size`, the files as luatex 2026 loads them.
+#[test]
+fn a_family_with_design_sizes_gives_the_face_of_the_asked_size() {
+    if !installed() || !crate::support::installed_file_has("lmroman10-regular.otf", "") {
+        return;
+    }
+    let ask = |font: &str, size: &str, ask: &str| {
+        let source = r#"\expandafter\def\csname ver@luaotfload.sty\endcsname{}
+            \font\x="FONT:mode=node;" SIZE\relax \edef\out{ASK}"#;
+        out_in(Engine::LuaTeX, &source.replace("FONT", font).replace("SIZE", size).replace("ASK", ask))
+    };
+    let rows = [
+        ("", "5.5pt", "5-regular"),
+        ("", "7.6pt", "8-regular"),
+        ("", "9.5pt", "9-regular"),
+        ("", "9.6pt", "10-regular"),
+        ("", "11pt", "10-regular"),
+        ("", "11.1pt", "12-regular"),
+        ("", "25pt", "17-regular"),
+        ("/B", "6.5pt", "6-bold"),
+        ("/B", "17.28pt", "12-bold"),
+        ("/I", "4pt", "7-italic"),
+        ("/I", "10.95pt", "10-italic"),
+        ("/BI", "7pt", "10-bolditalic"),
+    ];
+    crate::support::table(
+        &rows,
+        |r| r.2,
+        |&(style, size, file)| {
+            let widths = r"\iffontchar\x192 y\fi,\the\fontcharwd\x`m,\the\fontcharwd\x`f";
+            let [named, own] = [format!("name:Latin Modern Roman{style}"), format!("[lmroman{file}.otf]")]
+                .map(|font| ask(&font, &format!("at {size}"), widths));
+            (named != own || !named.starts_with("y,")).then(|| format!("{named}, lmroman{file} has {own}"))
+        },
+    );
+    for size in ["", "scaled 2000"] {
+        assert_eq!(ask("name:Latin Modern Roman", size, r"\iffontchar\x192 y\else n\fi"), "y", "{size}");
+    }
+}
+
 #[test]
 fn every_glyph_of_the_math_fonts_has_a_character() {
     if !installed() {

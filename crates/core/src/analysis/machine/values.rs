@@ -29,6 +29,7 @@ impl<'a> Machine<'a> {
     }
 
     pub(crate) fn tokenize_printed(&mut self, text: &str, line: bool, last: bool, state: &mut LineState) -> Vec<Token> {
+        let text = &crate::engine::tex::raw_line(text);
         let mut mouth = match (line, last) {
             (true, false) => Mouth::new(&format!("{text}\n"), 0),
             (true, true) => Mouth::new(text.trim_end_matches(' '), 0),

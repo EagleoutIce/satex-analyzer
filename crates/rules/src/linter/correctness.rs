@@ -1345,10 +1345,15 @@ fn missing_end(report: &mut Report) {
             continue;
         }
         let ends = |t: &crate::text::Text| crate::linter::shared::uncommented(t.body()).trim_end().ends_with(ending);
+        // Nothing is appended to a file whose beginning is missing: it would end what never began.
+        let begun = |t: &crate::text::Text| match ending == "\\end{document}" {
+            true => crate::linter::shared::document_start(analysis).is_some(),
+            false => !crate::linter::shared::uncommented(t.body()).trim().is_empty(),
+        };
         let edits = report
             .edits()
             .text(span.file)
-            .filter(|(_, t)| !ends(t))
+            .filter(|(_, t)| begun(t) && !ends(t))
             .map(|(path, text)| vec![crate::linter::fix::append(path, &text, &format!("{ending}\n"))]);
         let fix = |applicability| Fix::new(format!("append `{ending}`"), applicability, edits);
         let code = report.edits().text(span.file).and_then(|(_, text)| {
@@ -2451,7 +2456,13 @@ fn environment_mismatch(report: &mut Report) {
     for (span, open, found, message, certain, i) in mismatches {
         let message = message.split("\n\n").next().unwrap_or_default().to_string();
         let end = named_at(report, &facts.occurrences[i], "end", &found).unwrap_or(span);
-        let begin = named_at(report, &facts.occurrences[i], "begin", &open).or_else(|| begin(&open, span));
+        // In the same file, or the one still open around it, which may be in a file read before.
+        let still_open = || {
+            let innermost = opened(i).0.into_iter().rev().map(|b| &facts.occurrences[b]).find(|b| b.key == open);
+            innermost.map(|b| b.span)
+        };
+        let begin =
+            named_at(report, &facts.occurrences[i], "begin", &open).or_else(|| begin(&open, span)).or_else(still_open);
         let begin = begin.filter(|b| (b.file, b.line) != (span.file, span.line));
         report.about(begin.map(|b| report.at(b).noted("begun here")).into_iter().collect());
         let cause = cascade(&open, span, i)

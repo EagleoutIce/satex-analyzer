@@ -34,6 +34,8 @@ pub struct Effective {
 }
 
 pub const SEARCH_ENTRIES: u64 = 100_000;
+/// Each lookup tries every folder, so a project's search path keeps one folder for this many entries.
+const ENTRIES_A_FOLDER: u64 = 25;
 
 static ENTRIES: AtomicU64 = AtomicU64::new(SEARCH_ENTRIES);
 
@@ -134,13 +136,15 @@ fn expand(component: &Component, cwd: &Path, left: &mut u64) -> Vec<PathBuf> {
 
 fn build(raw: String, source: Source, variable: &'static str, cwd: &Path) -> Effective {
     let mut seen = HashSet::default();
-    let mut left = match (source, ENTRIES.load(Ordering::Relaxed)) {
-        (Source::Env, _) | (_, 0) => u64::MAX,
-        (_, most) => most,
+    let (mut left, folders) = match (source, ENTRIES.load(Ordering::Relaxed)) {
+        (Source::Env, _) | (_, 0) => (u64::MAX, usize::MAX),
+        (_, most) => (most, usize::try_from(most.div_ceil(ENTRIES_A_FOLDER)).unwrap_or(usize::MAX)),
     };
-    let dirs: Vec<PathBuf> =
+    let mut dirs: Vec<PathBuf> =
         parse(&raw).iter().flat_map(|c| expand(c, cwd, &mut left)).filter(|d| seen.insert(d.clone())).collect();
-    Effective { variable, raw, source, dirs, cut: left == 0 }
+    let cut = left == 0 || dirs.len() > folders;
+    dirs.truncate(folders);
+    Effective { variable, raw, source, dirs, cut }
 }
 
 pub fn effective(variable: &'static str, project: &Project, config_value: &[String], cwd: &Path) -> Effective {

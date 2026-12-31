@@ -267,6 +267,7 @@ enum Act {
     Quit,
     Stop,
     Open(usize),
+    OpenLog,
 }
 
 impl Ui {
@@ -288,6 +289,7 @@ impl Ui {
             KeyCode::Char(c @ '1'..='4') => self.toggle(c as usize - '1' as usize),
             KeyCode::Char(c) if KEYS.contains(&c) => self.toggle(KEYS.iter().position(|&k| k == c).unwrap_or(0)),
             KeyCode::Char('r') => REBUILD.store(true, std::sync::atomic::Ordering::SeqCst),
+            KeyCode::Char('o') => return Act::OpenLog,
             KeyCode::Up | KeyCode::Char('k') => self.scroll(n, -1),
             KeyCode::Down | KeyCode::Char('j') => self.scroll(n, 1),
             KeyCode::PageUp => self.scroll(n, -page),
@@ -634,7 +636,7 @@ pub fn draw(f: &mut Frame, v: &View, ui: &mut Ui, caps: Caps) -> Vec<Link> {
     let left = flash.unwrap_or_else(|| if v.watch.is_empty() { "single build".into() } else { v.watch.clone() });
     let keys = match (ui.open.is_some(), usize::from(foot.width) >= left.chars().count() + 50) {
         (true, true) => "j/k scroll  Tab next  Esc back  ? help  q quit",
-        (false, true) => "d diagnostics  l log  p passes  f files  ? help  q quit",
+        (false, true) => "d diagnostics  l log  o open log  p passes  f files  ? help  q quit",
         _ => "? help  q quit",
     };
     let [l, r] = Layout::horizontal([Constraint::Min(0), Constraint::Length(keys.len() as u16 + 1)]).areas(foot);
@@ -663,6 +665,7 @@ fn help(f: &mut Frame, g: &Glyphs, th: &Theme) {
         ("mouse wheel", "scroll the pane under it"),
         ("Enter", "open file:line in $EDITOR"),
         ("r", "rebuild"),
+        ("o", "open the log file"),
         ("?", "this help"),
         ("q", "quit"),
         ("Ctrl-C", "stop the build"),
@@ -847,6 +850,7 @@ fn run(term: &mut Term) {
             }
             Act::Quit => QUIT.store(true, std::sync::atomic::Ordering::SeqCst),
             Act::Open(n) => open(term, &mut ui, n),
+            Act::OpenLog => crate::cli::compile::open_log(),
             Act::None => {}
         }
     }

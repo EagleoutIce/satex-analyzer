@@ -170,6 +170,18 @@ fn ot1_font_encoding(report: &mut Report) {
     );
 }
 
+/// Whether pdfTeX's font map gives the EC fonts Type 1 outlines: then it embeds those, never bitmaps. The first
+/// map in the trees is the one it reads. Without one (a bundle, no TeX) nothing is known.
+fn maps_type1(roots: &[std::path::PathBuf]) -> bool {
+    const EC_ROMAN: &str = "ecrm1000";
+    let map = roots
+        .iter()
+        .map(|r| r.join("fonts/map/pdftex/updmap/pdftex.map"))
+        .find(|p| crate::project::overlay::is_file(p));
+    let text = map.and_then(|p| crate::project::overlay::read_to_string(&p).ok());
+    text.is_some_and(|t| t.lines().any(|l| l.split_whitespace().next() == Some(EC_ROMAN)))
+}
+
 fn computer_modern_in_t1(report: &mut Report) {
     let analysis = report.analysis;
     if crate::linter::shared::loaded(analysis, "lmodern") {
@@ -177,6 +189,9 @@ fn computer_modern_in_t1(report: &mut Report) {
     }
     let ec = set_in(report, report.text(), "T1", Some(&analysis.settings.conventions.fonts.roman));
     let Some(first) = ec.first else { return };
+    if maps_type1(&analysis.distribution.roots) {
+        return;
+    }
     let span = document_start(analysis).unwrap_or(first);
     let edits = report.edits().ensure_package("lmodern");
     report.add_fix(

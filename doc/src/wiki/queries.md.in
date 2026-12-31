@@ -255,6 +255,10 @@ Did SaTeX understand my project? It shows the class, engine and build settings i
 
 {{run(6): satex query project -f samples/paper.tex}}
 
+### config
+
+Which settings are in effect, and who set them? `satex query config` lists the `satex.yaml` files that apply, in their order, and each setting that differs from the default with its file and line, `--set` or profile. `refused` rows are what an untrusted project asks for in vain.
+
 ## The typeset result
 
 ### outline

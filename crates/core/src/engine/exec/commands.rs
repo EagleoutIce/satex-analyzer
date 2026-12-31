@@ -287,9 +287,9 @@ impl Machine<'_> {
                 self.sync_end_line();
                 let units = self.out.plugins.engine.has_xetex();
                 let newline = self.newline_char().filter(|c| !units || c.len_utf16() == 1);
-                let mut lines: String = match newline {
-                    Some(c) if c != '\n' => text.replace(c, "\n"),
-                    _ => text,
+                let mut lines = match newline {
+                    Some(c) => text.split(c).map(crate::engine::tex::raw_line).collect::<Vec<_>>().join("\n"),
+                    None => crate::engine::tex::raw_line(&text),
                 };
                 if pseudo_text {
                     lines.truncate(lines.trim_end_matches(' ').len());

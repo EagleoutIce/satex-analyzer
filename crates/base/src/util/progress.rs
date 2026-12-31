@@ -287,6 +287,24 @@ pub fn terminal(stream: impl IsTerminal) -> bool {
     stream.is_terminal() && !cfg!(target_os = "emscripten")
 }
 
+/// Whether stdout and stderr end in the same place, so that a reader of one reads the other.
+pub fn one_stream() -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::{fd::AsFd, unix::fs::MetadataExt};
+        let place = |fd: std::os::fd::BorrowedFd<'_>| {
+            let meta = std::fs::File::from(fd.try_clone_to_owned().ok()?).metadata().ok()?;
+            Some((meta.dev(), meta.ino()))
+        };
+        let out = place(std::io::stdout().as_fd());
+        out.is_some() && out == place(std::io::stderr().as_fd())
+    }
+    #[cfg(not(unix))]
+    {
+        terminal(std::io::stdout()) && terminal(std::io::stderr())
+    }
+}
+
 impl Bars {
     /// The rows to show, cut to the terminal size. A frame taller than the screen scrolls into the scrollback, where
     /// it cannot be overwritten.

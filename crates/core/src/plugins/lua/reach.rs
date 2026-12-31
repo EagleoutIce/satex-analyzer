@@ -63,6 +63,8 @@ pub(super) struct Source {
     locals: HashSet<usize>,
     uses: HashMap<String, Vec<usize>>,
     writes: Vec<(usize, Target)>,
+    /// It calls `module`: the names it writes may be fields of that table.
+    module: bool,
 }
 
 #[derive(Default)]
@@ -445,7 +447,8 @@ impl Source {
         }
         writes.sort_by_key(|(at, _)| *at);
         let defines = super::defined_names(&t).into_iter().collect();
-        Source { tokens: t, given, fields, defines, varied, binds, locals, uses, writes }
+        let module = (0..t.len()).any(|k| opens_module(&t, k));
+        Source { tokens: t, given, fields, defines, varied, binds, locals, uses, writes, module }
     }
 
     fn key(&self, k: usize) -> Option<Key> {
@@ -528,10 +531,16 @@ impl Source {
     }
 }
 
+/// Lua 5.1 manual § 5.3
+fn opens_module(t: &[String], k: usize) -> bool {
+    t[k] == "module" && !matches!(before(t, k), "." | ":" | "local" | "function") && calls(t, k + 1)
+}
+
 fn any_global(t: &[String], k: usize) -> bool {
     let field = matches!(before(t, k), "." | ":");
     match t[k].as_str() {
         "\"_G" | "_ENV" => true,
+        "module" => opens_module(t, k),
         "_G" if field => true,
         "_G" if before(t, k) == "=" && k >= 2 && t[k - 2] == "__index" => false,
         "_G" => match at(t, k + 1) {
@@ -852,15 +861,18 @@ impl<'s> Tables<'s> {
 fn written(tables: &mut Tables, s: usize, target: &Target) -> Vec<Write> {
     let sources = tables.sources;
     let (file, source) = &sources[s];
-    tables.told = true;
+    tables.told = !source.module;
     let (mut places, key, kept) = match target {
         Target::Any => return vec![Write::Globals],
         Target::Name { at, kept } => {
             let name = source.tokens[*at].clone();
-            return vec![match source.locals.contains(at) {
-                true => Write::Upvalue { source: file.clone(), name },
-                false => Write::Global { name, kept: *kept },
-            }];
+            if source.locals.contains(at) {
+                return vec![Write::Upvalue { source: file.clone(), name }];
+            }
+            let field = Write::Field { places: None, key: Some(Key::Name(name.clone())), kept: false };
+            return std::iter::once(Write::Global { name, kept: *kept })
+                .chain(source.module.then_some(field))
+                .collect();
         }
         Target::Field { prefix, key, by, kept } if is_name(&source.tokens[prefix.start]) => {
             let kept = *kept || source.allocated(prefix.start, *by);
@@ -1121,6 +1133,7 @@ mod tests {
             ("local m n = 1", "n"),
             ("_G[k] = 1", "*"),
             ("load(s)()", "*"),
+            ("module('m')", "*"),
         ] {
             assert_eq!(globals(text), one(name, false), "{text}");
         }
@@ -1188,6 +1201,9 @@ mod tests {
                 "{text}: {found:?}"
             );
             assert!(found.iter().all(|(p, _)| p.is_some()), "{text}: every table is told, {found:?}");
+        }
+        for text in ["module('m') v = 1", "module('m') t.v = 1"] {
+            assert!(places(text).contains(&(None, v())), "{text}: a field of the module");
         }
         let kept =
             |text: &str| of(&[text]).writes.iter().any(|w| matches!(w, Write::Field { key: None, kept: true, .. }));

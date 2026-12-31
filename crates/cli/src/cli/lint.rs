@@ -129,7 +129,8 @@ pub fn run(
                     ),
                 };
                 format!(
-                    "{}  {}\n{}\n\n{}{sources}",
+                    "{}  {}\n{}\n\n{}{sources}\n\nTurn it off with `lint_off: [{name}]` in satex.yaml, \
+                     or `--set 'lint_off+=[{name}]'`.",
                     render::heading(&lint::label(rule.code.as_str())),
                     render::label(&format!(
                         "{} / {} / since {}",
@@ -138,7 +139,8 @@ pub fn run(
                         rule.since
                     )),
                     rule.summary,
-                    rule.explanation
+                    rule.explanation,
+                    name = rule.code.as_str()
                 )
             }
         };

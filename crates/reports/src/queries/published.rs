@@ -109,8 +109,7 @@ impl<'u> Published<'u> {
         let path = field(record, "path");
         let line = num(record, "line", 1);
         let col = num(record, "col", 1);
-        let end =
-            self.sources.get(&path).map_or(col, |text| call_end(text.line(line.max(1) as u32), col as u32) as u64);
+        let end = self.end(&path, line, col);
         let code = field(record, "code");
         let mut diagnostic = serde_json::json!({
             "range": { "start": self.position(&path, line, col), "end": self.position(&path, line, end) },
@@ -140,6 +139,32 @@ impl<'u> Published<'u> {
             diagnostic["relatedInformation"] = related.iter().map(place).collect();
         }
         diagnostic
+    }
+
+    /// A finding with a second place in another file is one of that file too: its uri and the finding there.
+    pub fn elsewhere(&self, record: &Record, diagnostic: &Json) -> Vec<(String, Json)> {
+        let own = self.uri(&field(record, "path"));
+        let back = serde_json::json!([{ "location": { "uri": own, "range": diagnostic["range"] }, "message": "reported here" }]);
+        let mut found: Vec<(String, Json)> = Vec::new();
+        for place in record.get("related").and_then(Json::as_array).into_iter().flatten() {
+            let path = plain(place.get("path").unwrap_or(&Json::Null));
+            let uri = self.uri(&path);
+            if path.is_empty() || uri == own || found.iter().any(|(u, _)| *u == uri) {
+                continue;
+            }
+            let (line, col) = (place["line"].as_u64().unwrap_or(1), place["col"].as_u64().unwrap_or(1));
+            let end = self.end(&path, line, col);
+            let mut there = diagnostic.clone();
+            there["range"] =
+                serde_json::json!({ "start": self.position(&path, line, col), "end": self.position(&path, line, end) });
+            there["relatedInformation"] = back.clone();
+            found.push((uri, there));
+        }
+        found
+    }
+
+    fn end(&self, path: &str, line: u64, col: u64) -> u64 {
+        self.sources.get(path).map_or(col, |text| call_end(text.line(line.max(1) as u32), col as u32) as u64)
     }
 
     pub fn actions<'r>(&self, found: impl Iterator<Item = (&'r Record, &'r Json)>) -> Vec<Json> {

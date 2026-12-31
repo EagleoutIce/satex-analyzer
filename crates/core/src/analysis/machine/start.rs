@@ -1246,6 +1246,10 @@ impl<'a> Machine<'a> {
     fn tool_files(analysis: &mut Analysis, base: &Path, path: &Path) -> Vec<PathBuf> {
         let mut gone = Vec::new();
         let mut unreadable = Vec::new();
+        if let Some(name) = Machine::lost_index_style(analysis, path) {
+            let why = format!("index style {name} is not found or not read: the index is unknown");
+            analysis.facts.diagnostics.push(finding(Code::FileNotRead, Span::default(), why));
+        }
         let bbl = Machine::contained("making the bibliography", Machine::bbl_path(base, path), || {
             Machine::virtual_bbl(analysis, base, path, &mut unreadable)
         });
@@ -1497,6 +1501,16 @@ impl<'a> Machine<'a> {
         let bytes = found.and_then(|file| crate::project::overlay::read_bytes(&file).ok());
         let style = bytes.map(|bytes| makeindex::Style::read(&crate::engine::source::decode(&bytes)));
         (options, style)
+    }
+
+    /// The index style makeindex would stop at, where the run made an index.
+    fn lost_index_style(analysis: &Analysis, path: &Path) -> Option<String> {
+        analysis
+            .written
+            .iter()
+            .find(|(name, t)| name.ends_with(".idx") && t.as_ref().is_some_and(|t| !t.is_empty()))?;
+        let (options, style) = Machine::index_style(analysis, path);
+        style.is_none().then(|| options.style.unwrap_or_default())
     }
 
     pub(super) fn virtual_ind(analysis: &Analysis, path: &Path) -> Made {

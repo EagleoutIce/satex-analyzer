@@ -139,6 +139,31 @@ function require(name)
   end
   error("module '" .. name .. "' not found:" .. why, 2)
 end
+package.loaders = package.searchers
+-- Lua 5.1 manual § 5.3, which LuaTeX's Lua 5.3 keeps.
+local getmetatable, rawget, rawset = getmetatable, rawget, rawset
+local getinfo, setupvalue, globals_table = satex.debug.getinfo, satex.debug.setupvalue, _G
+package.seeall = function(m)
+  local meta = getmetatable(m) or {}
+  meta.__index = globals_table
+  setmetatable(m, meta)
+end
+function module(name, ...)
+  local m = package.loaded[name]
+  if type(m) ~= "table" then
+    m = globals_table
+    for part in name:gmatch("[^.]+") do
+      local inner = rawget(m, part)
+      if inner == nil then inner = {} rawset(m, part, inner) end
+      if type(inner) ~= "table" then error("name conflict for module '" .. name .. "'", 2) end
+      m = inner
+    end
+    package.loaded[name] = m
+  end
+  if m._NAME == nil then m._M, m._NAME, m._PACKAGE = m, name, name:match("^(.*%.)[^.]*$") or "" end
+  setupvalue(getinfo(2, "f").func, 1, m)
+  for _, option in ipairs { ... } do option(m) end
+end
 
 -- LuaTeX manual, "The token library".
 local tok = libs.token

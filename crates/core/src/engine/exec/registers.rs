@@ -993,7 +993,7 @@ impl Machine<'_> {
             self.diagnose(Code::MisusedCommand, token.span, text);
             return None;
         }
-        if let Tok::Cs(sym) = token.tok
+        if let Some(sym) = token.cs().or_else(|| self.active_cs(token))
             && let Some(Primitive::Register(kind)) = self.env.meaning(sym).prim()
         {
             self.next_token();

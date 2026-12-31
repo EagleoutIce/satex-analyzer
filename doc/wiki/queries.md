@@ -48,6 +48,7 @@ SaTeX stores the run, so a second query on an unchanged document does not run it
 - [dependencies](#dependencies): files, packages and classes read, and what loaded each
 - [dependency-graph](#dependency-graph): the program dependence graph as records: calls, definitions and uses, and what each depends on
 - [project](#project): document class, engine and build settings detected or assumed, and the detected TeX installation with its searched trees
+- [config](#config): the `satex.yaml` files that apply, and each setting that differs from the default with the place that set it (since 0.2.11)
 - [compat](#compat): per TeX Live release (`--texlive`), whether it has each command, package, option and package date the document uses: `ok`, `no` or `?` (since 0.2.11)
 - [summary](#summary): what the document and every file it loads contribute (since 0.2.11)
 - [updates](#updates): whether each loaded package is its newest release (since 0.2.11)
@@ -473,6 +474,10 @@ documents                                                               3      s
 inputs                                                                  1      sa…e.tex
 … 2 more lines omitted
 ```
+
+### config
+
+Which settings are in effect, and who set them? `satex query config` lists the `satex.yaml` files that apply, in their order, and each setting that differs from the default with its file and line, `--set` or profile. `refused` rows are what an untrusted project asks for in vain.
 
 ## The typeset result
 

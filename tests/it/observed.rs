@@ -376,7 +376,10 @@ Plain words.
     );
     assert!(findings(&plain, "ot1-font-encoding").is_empty());
 
-    let t1 = analyze(
+    // The rule holds where pdfTeX would take bitmaps: where its map names no Type 1 EC font.
+    let bitmaps =
+        |source: &str| Machine::analyze(source, None, &crate::support::without_cm_super(crate::support::config()));
+    let t1 = bitmaps(
         r#"\documentclass{article}
 \usepackage[T1]{fontenc}
 \begin{document}
@@ -386,7 +389,7 @@ Sch\"on.
     assert!(findings(&t1, "ot1-font-encoding").is_empty());
     assert_eq!(findings(&t1, "computer-modern-in-t1").len(), 1);
 
-    let lmodern = analyze(
+    let lmodern = bitmaps(
         r#"\documentclass{article}
 \usepackage[T1]{fontenc}
 \usepackage{lmodern}
@@ -397,7 +400,7 @@ Sch\"on.
     assert!(findings(&lmodern, "computer-modern-in-t1").is_empty());
 
     // tex.web § 1043: vertical mode ignores a space.
-    let preamble = analyze(
+    let preamble = bitmaps(
         r"\documentclass{article}
 \usepackage[T1]{fontenc}
 \def\foo{x}
@@ -405,6 +408,10 @@ Sch\"on.
 \end{document}",
     );
     assert!(findings(&preamble, "computer-modern-in-t1").is_empty());
+    if crate::support::installed_file_has("pdftex.map", "\necrm1000 ") {
+        let scalable = analyze("\\documentclass{article}\\usepackage[T1]{fontenc}\\begin{document}x\\end{document}");
+        assert!(findings(&scalable, "computer-modern-in-t1").is_empty());
+    }
 }
 
 /// tex.web §§ 987, 1017

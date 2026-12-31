@@ -14,7 +14,11 @@ pub struct Request {
 
 /// a decoded line break would end the header
 pub fn location(base: &str, path: &str) -> String {
-    format!("Location: {base}{}\r\n", percent_encoding::utf8_percent_encode(path, crate::util::url::URL_PATH))
+    format!("Location: {base}{}\r\n", encoded(path))
+}
+
+fn encoded(path: &str) -> percent_encoding::PercentEncode<'_> {
+    percent_encoding::utf8_percent_encode(path, crate::util::url::URL_PATH)
 }
 
 /// Any program of this machine reaches the port, so the secret says it is this user.
@@ -35,7 +39,10 @@ impl Token<'_> {
             return Ok(false);
         }
         let cookie = format!("Set-Cookie: {}={}; HttpOnly; SameSite=Strict; Path=/\r\n", self.0, self.1); // not prose
-        status(stream, "303 See Other", &format!("{cookie}{}", location("", &request.path)))?;
+        // the page itself goes on: the link may come from a file, and a redirect would count as that file's request, which a
+        // `SameSite=Strict` cookie does not follow
+        let on = format!("Refresh: 0; url={}\r\nReferrer-Policy: no-referrer\r\n", encoded(&request.path)); // not prose
+        status(stream, "200 OK", &format!("{cookie}{on}"))?;
         Ok(true)
     }
 }
@@ -158,7 +165,8 @@ pub fn send(
     answer(stream, "200 OK", method, name, cache, encoded, body)
 }
 
-/// Nothing that came into the page with a text may run.
+/// Nothing that came into the page with a text may run. No other port of this machine, the same site to the cookie, frames
+/// the page to take its clicks.
 fn page_policy(body: &[u8]) -> String {
     let mut scripts = "'self' blob: 'wasm-unsafe-eval'".to_string(); // not prose
     let page = String::from_utf8_lossy(body);
@@ -170,7 +178,10 @@ fn page_policy(body: &[u8]) -> String {
         }
         rest = after;
     }
-    format!("script-src {scripts}; script-src-attr 'none'; object-src 'self' blob:; base-uri 'none'") // not prose
+    format!(
+        // not prose
+        "script-src {scripts}; script-src-attr 'none'; object-src 'self' blob:; base-uri 'none'; frame-ancestors 'self'"
+    )
 }
 
 /// The bytes the hex digits `hex` spell, in base64 (RFC 4648 §4).
@@ -274,14 +285,16 @@ pub fn file(
     site: &Path,
     fill: impl Fn(&str, Vec<u8>) -> Vec<u8>,
 ) -> std::io::Result<()> {
-    let mut file = site.join(req.path.trim_start_matches('/'));
-    if file.is_dir() && !req.path.ends_with('/') {
-        return status(stream, "301 Moved Permanently", &location("", &format!("{}/", req.path)));
+    // checked before anything is told of it, or a redirect says which folders outside exist
+    let inside = |path: PathBuf| path.canonicalize().ok().filter(|f| f.starts_with(site));
+    let mut found = inside(site.join(req.path.trim_start_matches('/')));
+    if found.as_ref().is_some_and(|f| f.is_dir()) {
+        if !req.path.ends_with('/') {
+            return status(stream, "301 Moved Permanently", &location("", &format!("{}/", req.path)));
+        }
+        found = found.and_then(|f| inside(f.join("index.html")));
     }
-    if file.is_dir() {
-        file.push("index.html");
-    }
-    let Some(file) = file.canonicalize().ok().filter(|f| f.starts_with(site) && f.is_file()) else {
+    let Some(file) = found.filter(|f| f.is_file()) else {
         return status(stream, "404 Not Found", "");
     };
     let name = file.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
@@ -467,6 +480,30 @@ mod tests {
             (base64("666f6f62"), base64("666f6f"), base64("66")),
             ("Zm9vYg==".into(), "Zm9v".into(), "Zg==".into())
         );
+    }
+
+    #[test]
+    fn a_page_is_framed_by_its_own_server_only() {
+        // another port of this machine is the same site to the cookie, and could lay its frame under a click
+        assert!(page_policy(b"").contains("frame-ancestors 'self'"));
+    }
+
+    #[test]
+    fn a_folder_outside_the_site_looks_like_no_file() {
+        let dir = crate::util::TestDir::new("outside");
+        std::fs::create_dir_all(dir.join("site")).unwrap();
+        std::fs::create_dir_all(dir.join("private")).unwrap();
+        let site = dir.join("site").canonicalize().unwrap();
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut served, _) = listener.accept().unwrap();
+        let path = "/../private".to_string();
+        let request = Request { method: "GET".into(), path, query: String::new(), headers: vec![], body: vec![] };
+        file(&mut served, &request, &site, |_, body| body).unwrap();
+        drop(served);
+        let mut answer = String::new();
+        client.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 404"), "{answer}");
     }
 
     #[test]

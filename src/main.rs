@@ -25,7 +25,7 @@ struct Cli {
     version: bool,
 
     /// The document to read, `-` for stdin. Without it, each root document in
-    /// the current directory, or what is piped in where there is none.
+    /// the current directory and below, or what is piped in where there is none.
     #[arg(short, long, global = true, value_name = "FILE", help_heading = "Input")]
     file: Option<PathBuf>,
 
@@ -853,25 +853,42 @@ fn name_of(path: &Path) -> String {
     satex::util::one_line(&path.display().to_string())
 }
 
+/// The first few of the documents, as seen from the working folder.
+fn some_of(paths: &[PathBuf]) -> String {
+    const SHOWN: usize = 3;
+    let here = std::env::current_dir().unwrap_or_default();
+    let mut shown: Vec<String> =
+        paths.iter().take(SHOWN).map(|p| name_of(p.strip_prefix(&here).unwrap_or(p))).collect();
+    if paths.len() > SHOWN {
+        shown.push(format!("{} more", paths.len() - SHOWN));
+    }
+    shown.join(", ")
+}
+
 fn run_roots(cli: &mut Cli, roots: Vec<PathBuf>, explaining: bool) -> Result<(), String> {
     if roots.len() < 2 {
         return run_on(cli, roots.into_iter().next(), explaining, None, false);
     }
     if !cli.format.concatenates() {
-        let names: Vec<String> = roots.iter().map(|p| name_of(p)).collect();
-        return Err(format!("{} are each a root: name one with -f", names.join(", ")));
+        let format = cli.format.as_str();
+        return Err(format!(
+            "{} documents here ({}), and `--format {format}` takes one: name it with -f",
+            roots.len(),
+            some_of(&roots)
+        ));
     }
     let mut failed = Vec::new();
+    let total = roots.len();
     for root in roots {
         anstream::eprintln!("{}", render::report(&format!("satex: root {}", name_of(&root))));
         if let Err(why) = run_on(cli, Some(root.clone()), explaining, None, false) {
             satex::util::progress::message(format_args!("satex: {}: {why}", name_of(&root)));
-            failed.push(name_of(&root));
+            failed.push(root);
         }
     }
     match failed.is_empty() {
         true => Ok(()),
-        false => Err(format!("the run failed on {}", failed.join(", "))),
+        false => Err(format!("{} of {total} documents did not pass: {}", failed.len(), some_of(&failed))),
     }
 }
 
@@ -948,6 +965,12 @@ fn run_on(
         && let Some(program) = satex::engine::loader::other_program(path)
     {
         return Err(format!("{}: read by {program}, not by TeX: satex does not analyze it", name_of(path)));
+    }
+    if let Some(path) = cli.file.as_deref().filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("bib")))
+        && matches!(cli.command(), Command::Lint { .. })
+    {
+        let name = name_of(path);
+        return Err(format!("{name}: a bibliography database, not a TeX file: lint the .tex file that names it"));
     }
     if cli.file.is_none() && explaining && cli.command().needs_source() && source.trim().is_empty() {
         note_minimal_document("nothing was piped in");
@@ -1128,7 +1151,8 @@ fn run_on(
         true => None,
         false => satex::util::progress::findings((!early.is_empty()).then(|| render::early_head(&early, &[], 1))),
     };
-    if !early.is_empty() && keys.is_none() {
+    // Listed ahead of the run only where the findings themselves do not come to the same reader.
+    if !early.is_empty() && keys.is_none() && (asked || !satex::util::progress::one_stream()) {
         anstream::eprint!("{}", listing(&early, true));
     }
     let waiting = std::sync::Arc::new(std::sync::Mutex::new((Vec::new(), 1u32)));
@@ -1175,6 +1199,9 @@ fn run_on(
     let mut compiled = None;
     let mut written: Result<(), String> = Ok(());
     let mut deferred = None;
+    if let Some(Command::Compile { view_log, .. }) = &cli.command {
+        satex::cli::compile::VIEW_LOG.store(*view_log, std::sync::atomic::Ordering::SeqCst);
+    }
     let analysis = if let Some(Command::Compile { system, incremental, view, watch, tui, no_tui, .. }) = &cli.command {
         let system = if *incremental { Some("satex") } else { system.as_deref() };
         let sketch = Analysis::sketch(&source, &cli.file.iter().cloned().collect::<Vec<_>>(), &cfg, Vec::new());
@@ -1439,6 +1466,12 @@ fn run_on(
             let done = fixed.as_deref().map(|s| format!("{}\n", render::label(s))).unwrap_or_default();
             (tidy(listed + &done), None)
         }
+        // A table without rows is no output at all.
+        Output::Lint(records)
+            if cli.format == Format::Markdown && records.iter().all(satex::queries::query::suppressed) =>
+        {
+            ("No findings.\n".to_string(), None)
+        }
         Output::Detail(records) | Output::Lint(records) => (rendered_owned(records, cli, links), None),
         Output::DetailPartial(records, hint) => (rendered_owned(records, cli, links), Some(hint)),
     };
@@ -1593,6 +1626,9 @@ fn layered(
             assignment.split_once('=').ok_or_else(|| format!("--set {assignment}: expected PATH=VALUE"))?;
         cfg.set(path.trim(), value)?;
     }
+    let given =
+        satex::project::origins::Given { files: layers.clone(), named: cli.config.clone(), sets: cli.set.clone() };
+    cfg.given = std::sync::Arc::new(given);
     Ok((cfg, layers))
 }
 

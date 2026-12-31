@@ -4,7 +4,7 @@
 use satex::project::config::{Config, Profile, bounds, keys, schema, user_key, user_keys, warned};
 use std::path::Path;
 
-const FREE: &str = "
+pub const FREE: &str = "
     analysis.join_paths_at answer bib.corporate bib.style cache.index.class cache.index.common cache.index.engines
     cache.index.packages clock package_clones.definers package_clones.files package_clones.folders package_clones.ignore compile.clock
     depp.renames depp.rules docs.comment_markers docs.declaration_commands docs.declaration_environments

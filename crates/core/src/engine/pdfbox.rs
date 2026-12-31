@@ -849,6 +849,48 @@ pub fn recoded_png(b: &[u8]) -> Option<RecodedPng> {
     (alpha || interlaced).then_some(RecodedPng { width, height, alpha })
 }
 
+/// Why pdfTeX dies on the image file `ext` names: only what it certainly cannot read, such as a cut
+/// download or a Git LFS pointer.
+pub fn damaged(ext: &str, data: &[u8]) -> Option<&'static str> {
+    match ext.to_ascii_lowercase().as_str() {
+        "png" if !data.starts_with(b"\x89PNG\r\n\x1a\n") => Some("not a PNG file"),
+        "png" => (!png_ends(data)).then_some("the PNG file is cut off"),
+        "jpg" | "jpeg" if !data.starts_with(&[0xff, 0xd8]) => Some("not a JPEG file"),
+        "jpg" | "jpeg" => jpeg_fault(data),
+        "pdf" => find(&data[..data.len().min(1024)], b"%PDF-").is_none().then_some("not a PDF file"),
+        _ => None,
+    }
+}
+
+/// Whether every chunk up to `IEND` is there.
+fn png_ends(b: &[u8]) -> bool {
+    let mut i: usize = 8;
+    while let Some(head) = b.get(i..).and_then(|rest| rest.first_chunk::<8>()) {
+        let n = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        if &head[4..] == b"IEND" {
+            return true;
+        }
+        i = i.saturating_add(n).saturating_add(12);
+    }
+    false
+}
+
+/// What keeps the frame header, which says the size, from being reached.
+fn jpeg_fault(b: &[u8]) -> Option<&'static str> {
+    let mut i = 2;
+    loop {
+        let Some(&[mark, m, high, low]) = b.get(i..).and_then(|rest| rest.first_chunk::<4>()) else {
+            return Some("the JPEG file is cut off");
+        };
+        match (mark, m) {
+            (0xff, 0xc0..=0xc3 | 0xc5..=0xc7 | 0xc9..=0xcb | 0xcd..=0xcf) => return None,
+            (0xff, 0xff) => i += 1,
+            (0xff, _) => i += 2 + usize::from(u16::from_be_bytes([high, low])),
+            _ => return Some("the JPEG file has no marker where one is due"),
+        }
+    }
+}
+
 fn jpeg_info(b: &[u8]) -> Option<(i64, i64, i64, i64)> {
     if !b.starts_with(&[0xff, 0xd8]) {
         return None;
@@ -886,6 +928,40 @@ fn jpeg_info(b: &[u8]) -> Option<(i64, i64, i64, i64)> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_damaged_image_is_told_from_a_whole_one_in_any_layout() {
+        let chunk = |kind: &[u8], data: &[u8]| [&(data.len() as u32).to_be_bytes()[..], kind, data, &[0; 4]].concat();
+        let png = |chunks: &[Vec<u8>]| [b"\x89PNG\r\n\x1a\n".to_vec(), chunks.concat()].concat();
+        let (head, body, end) = (chunk(b"IHDR", &[0; 13]), chunk(b"IDAT", &[1; 9]), chunk(b"IEND", b""));
+        let frame = [0xff, 0xc0, 0, 4, 0, 0];
+        let jpeg = |before: &[u8]| [&[0xff, 0xd8], before, &frame].concat();
+        for (ext, whole) in [
+            ("png", png(&[head.clone(), body.clone(), end.clone()])),
+            ("PNG", png(&[head.clone(), chunk(b"tEXt", b"a"), body.clone(), body.clone(), end])),
+            ("jpg", jpeg(&[])),
+            ("jpeg", jpeg(&[0xff, 0xe1, 0, 4, 9, 9, 0xff])),
+            ("pdf", b"%PDF-1.7\n".to_vec()),
+            ("pdf", b"\r\njunk before it %PDF-1.4".to_vec()),
+            ("gif", Vec::new()),
+        ] {
+            assert_eq!(super::damaged(ext, &whole), None, "{ext} {whole:?}");
+        }
+        for (ext, bad, why) in [
+            ("png", Vec::new(), "not a PNG file"),
+            ("png", b"<html>".to_vec(), "not a PNG file"),
+            ("png", png(&[]), "the PNG file is cut off"),
+            ("png", png(&[head.clone(), body.clone()]), "the PNG file is cut off"),
+            ("png", png(&[head, body[..10].to_vec()]), "the PNG file is cut off"),
+            ("jpg", Vec::new(), "not a JPEG file"),
+            ("jpg", jpeg(&[])[..3].to_vec(), "the JPEG file is cut off"),
+            ("jpg", [0xff, 0xd8, 1, 2, 3, 4].to_vec(), "the JPEG file has no marker where one is due"),
+            ("pdf", Vec::new(), "not a PDF file"),
+            ("pdf", b"%PD".to_vec(), "not a PDF file"),
+        ] {
+            assert_eq!(super::damaged(ext, &bad), Some(why), "{ext} {bad:?}");
+        }
+    }
+
     #[test]
     fn stored_block_inflates() {
         let data = [0x78, 0x01, 0x01, 0x03, 0x00, 0xfc, 0xff, b'a', b'b', b'c'];

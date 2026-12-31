@@ -12,7 +12,7 @@ What the commands print is described under [lint rules](lints.md) and [queries](
 ## Which document is read
 
 - `-f FILE` names it, `-f -` reads stdin.
-- Without `-f`, every root document in the current directory. If there is none, what you pipe in.
+- Without `-f`, every root document in the current directory and below. If there is none, what you pipe in.
 - With several roots, `json`, `sarif`, `csv`, `markdown` and `lsp` output needs `-f`, because each holds one document. `explain` and `scope` then pick the smallest LaTeX document and say so.
 - `--no-packages` and `--no-classes` leave out the document's packages or class.
 - `--inject TEXT --at LINE` acts as if TEXT stood at that line, without changing the file. Use it to ask what a command would do there.
@@ -35,7 +35,7 @@ To see where time goes, add `--stats` or `--timings`. To see what the run does, 
 
 ## Building the PDF
 
-`satex compile -f main.tex` builds the way your project says (`% arara:` lines, `Tectonic.toml`, `latexmkrc`), else with SaTeX's own build. `--system` picks one, such as `latexmk`. On a terminal it shows the passes, the log, the errors with their `file:line` and the files written. `--watch` keeps building, `--view` opens the PDF, and `--incremental` reruns TeX only while the auxiliary files change. Piped, it prints plain `satex: label: text` lines.
+`satex compile -f main.tex` builds the way your project says (`% arara:` lines, `Tectonic.toml`, `latexmkrc`), else with SaTeX's own build. `--system` picks one, such as `latexmk`. On a terminal it shows the passes, the log, the errors with their `file:line` and the files written. It names the program that ran, the `satex.yaml` files that apply and each log it read. `-v` shows the whole command and `satex query config` every changed setting. `--watch` keeps building (key `o` opens the log), `--view` opens the PDF, `--view-log` the log, and `--incremental` reruns TeX only while the auxiliary files change. Piped, it prints plain `satex: label: text` lines.
 
 A `latexmkrc` and `% arara:` lines are programs of the project. They run only after you pass `--trust`, which is remembered for the folder.
 

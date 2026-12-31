@@ -84,7 +84,7 @@ fn line_formats_lint_every_root() {
     }
     let json =
         crate::support::satex().args(["--no-config", "lint", "--format", "json"]).current_dir(&dir).output().unwrap();
-    assert!(!json.status.success() && String::from_utf8_lossy(&json.stderr).contains("name one with -f"));
+    assert!(!json.status.success() && String::from_utf8_lossy(&json.stderr).contains("name it with -f"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -107,7 +107,7 @@ fn the_search_for_roots_reads_the_command_lines_settings() {
     };
     let (ok, said) = run(&["--no-config"]);
     assert!(!said.contains("no_such_setting"), "--no-config reads no satex.yaml: {said}");
-    assert!(!ok && said.contains("each a root"), "two roots, one JSON document: {said}");
+    assert!(!ok && said.contains("2 documents here (a.tex, b.tex)"), "two roots, one JSON document: {said}");
     let (ok, said) = run(&["--no-config", "--set", "project.root=b.tex"]);
     assert!(ok, "the root the command line names is the one: {said}");
 }

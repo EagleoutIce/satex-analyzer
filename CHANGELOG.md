@@ -10,6 +10,30 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Security updates.** The Docker image, the editor extensions and the GitHub Action use current versions of what they build on.
 - `fix` **Playground manuals.** The online playground quotes the manuals of its packages.
 - `fix` **Package loads.** The package database judges a package by one TeX run, so `metatex` counts as loading.
+- `fix` **Untrusted names.** A file name or a latexmkrc output folder could run commands under latexmk. `satex` now builds such names itself.
+- `fix` **Untrusted biber.conf.** A project's `biber.conf` could name any file for biber to write. An untrusted build reads your own or none.
+- `fix` **Local pages.** `satex gui` opens the browser through a private file, and no other port can frame it.
+- `fix` **Language server.** A stranger cannot end a TCP `satex lsp`.
+- `fix` **Packages.** `rgltxdoc`, `hanoi` and `treetex` load.
+- `fix` **Unreadable inputs.** A damaged image, a missing `.bst` or index style and a broken version database are reported.
+- `fix` **Automatic fixes.** `satex lint --fix` adds no `\end{document}` to a file without `\begin{document}`.
+- `fix` **Long roman numerals.** `\romannumeral` with a huge number no longer takes minutes.
+- `fix` **Database page.** One bar with details to unfold, the packages that fail and why, and names as typed come first.
+- `fix` **Editor findings.** A finding with a second place in another file shows there too, and a failing `kpsewhich` or `pdftocairo` is said.
+- `fix` **New file menu.** The `+` menu of the playground's file tree is no longer cut off.
+- `fix` **Database options.** An option that a package defines in another file it loads is listed again.
+- `fix` **Completion.** In text, `\sec` offers `\section` before math commands.
+- `fix` **Deep search paths.** A project's `//` search path keeps one folder for 25 of `limits.search_entries`, so a huge tree no longer stalls the run.
+- `fix` **Wrong settings.** A config file full of wrong values no longer takes minutes to report.
+- `fix` **PDF tab.** The first click on it no longer blocks the page for up to two seconds.
+- `fix` **Findings count.** It shows `…` instead of `0` until the first check is done.
+- `fix` **Playground header.** It is as wide as the window, like the editor below it.
+- `feat` **Compile log.** `satex compile` prints the paths of the log and settings files and the program it runs, and `--view-log` opens the log.
+- `feat` **Settings.** `satex query config` lists every setting that applies, and where it is set.
+- `fix` **Lint rules.** The menu opens the table of rules.
+- `fix` **Benchmark chart.** Releases that were not measured are only greyed out, and the long explanation is gone.
+- `feat` **Command options.** The package database lists what a command takes in its brackets, also for `\draw[line w` in the search.
+- `fix` **Draw page.** The symbol search has all tables of the symbol list again.
 
 ## v0.2.11 (2026-12-30)
 

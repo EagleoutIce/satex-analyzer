@@ -37,10 +37,14 @@ fn select(code: &str, all: bool) -> impl Fn(&Record) -> bool + '_ {
 }
 
 pub(crate) fn fix_files(name: &str, files: &[(&str, &str)], code: &str, unsafe_fixes: bool, all: bool) -> Fixed {
+    fix_with(crate::support::config(), name, files, code, unsafe_fixes, all)
+}
+
+fn fix_with(base: Config, name: &str, files: &[(&str, &str)], code: &str, unsafe_fixes: bool, all: bool) -> Fixed {
     let dir = project(name, files);
     let path = dir.join("doc.tex");
     let source = std::fs::read_to_string(&path).unwrap();
-    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..base };
     let analysis = Machine::analyze(&source, Some(&path), &cfg);
     let keep = select(code, all);
     let records: Vec<Record> = satex::linter::lint(&analysis).into_iter().filter(|r| keep(r)).collect();
@@ -360,8 +364,16 @@ fn ot1_accents_load_t1_and_latin_modern() {
     );
 }
 
-fix_cases! {
-    computer_modern_in_t1_loads_latin_modern("cm-t1", format!("\\documentclass{{article}}\n\\usepackage[T1]{{fontenc}}\n{BODY}"), "computer-modern-in-t1", true, &format!("\\documentclass{{article}}\n\\usepackage[T1]{{fontenc}}\n\\usepackage{{lmodern}}\n{BODY}"));
+#[test]
+fn computer_modern_in_t1_loads_latin_modern() {
+    if !installed() {
+        return;
+    }
+    let head = "\\documentclass{article}\n\\usepackage[T1]{fontenc}\n";
+    let source = format!("{head}{BODY}");
+    let cfg = crate::support::without_cm_super(crate::support::config());
+    let fixed = fix_with(cfg, "cm-t1", &[("doc.tex", &source)], "computer-modern-in-t1", true, false);
+    check(&fixed, &format!("{head}\\usepackage{{lmodern}}\n{BODY}"));
 }
 
 #[test]

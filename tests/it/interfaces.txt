@@ -79,6 +79,7 @@ cli util::guard
 cli util::lock
 cli util::message_text
 cli util::nearest
+cli util::new_dir
 cli util::one_line
 cli util::open
 cli util::open_given
@@ -336,6 +337,7 @@ program project::archive
 program project::build_files
 program project::config
 program project::literate
+program project::origins
 program project::overlay
 program project::paths
 program project::trust
@@ -405,6 +407,7 @@ reports plugins::typeset
 reports project::build_files
 reports project::config
 reports project::literate
+reports project::origins
 reports project::overlay
 reports project::paths
 reports project::told
@@ -414,6 +417,7 @@ reports text::Edit
 reports text::Pos
 reports text::Reads
 reports tlver::*
+reports tlver::DbError
 reports tlver::VerSet
 reports tlver::extract
 reports tlver::load

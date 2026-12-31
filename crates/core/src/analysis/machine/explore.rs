@@ -4471,6 +4471,10 @@ mod loop_table_tests {
 const AHEAD: usize = 48;
 
 /// Keeps the check cheap: past either bound the body is not certain.
+/// Most characters looked past for what ends a run of text. Asked at each character, so unbounded it is
+/// quadratic in the run.
+const TEXT_AHEAD: usize = 1024;
+
 const EXPANSION_DEPTH: u8 = 4;
 
 const EXPANSION_TOKENS: u16 = 256;
@@ -4756,7 +4760,7 @@ impl Machine<'_> {
         }
         text(&t)
             && self.mode.within(crate::engine::mode::Modes::ANY_HORIZONTAL)
-            && rest.iter().find(|t| !text(t)).is_some_and(|t| match t.tok {
+            && rest.iter().take(TEXT_AHEAD).find(|t| !text(t)).is_some_and(|t| match t.tok {
                 Tok::Chr(_, cat) => matches!(cat, Catcode::Begin | Catcode::End),
                 Tok::Cs(s) => self.unexpandable(s),
                 Tok::Param(_) => false,

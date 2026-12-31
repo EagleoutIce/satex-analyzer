@@ -4,6 +4,7 @@
 
 pub mod compile;
 pub mod http;
+mod opened;
 
 use crate::cli::UNTRUSTED;
 use std::collections::HashMap;
@@ -33,6 +34,8 @@ pub struct Gui {
     said: Mutex<String>,
     flags: Vec<String>,
     max_request: u64,
+    /// The browser's way in, until a request came with the secret.
+    opened: Mutex<Option<opened::Opened>>,
 }
 
 #[derive(Default)]
@@ -74,7 +77,7 @@ pub fn run(dir: &Path, port: u16, site: Option<&Path>, options: Options) -> Resu
             writeln!(std::io::stdout(), "The language server's messages go to {} (-v prints them here)", log.display());
     }
     if open {
-        browse(&url);
+        browse(&gui, &url);
     }
     gui.serve(listener);
     Ok(())
@@ -124,6 +127,7 @@ impl Gui {
             said: Mutex::default(),
             flags,
             max_request,
+            opened: Mutex::default(),
         }))
     }
 
@@ -136,6 +140,7 @@ impl Gui {
         let admitted = |req: &http::Request| gate.admits(req);
         let Some(req) = http::accept(&mut stream, self.port, self.max_request, admitted)? else { return Ok(()) };
         if gate.enter(&mut stream, &req)? {
+            lock(&self.opened).take();
             return Ok(());
         }
         let (method, path) = (req.method.as_str(), req.path.as_str());
@@ -567,7 +572,8 @@ fn find_site(given: Option<&Path>) -> Result<PathBuf, String> {
     })
 }
 
-fn browse(url: &str) {
+/// Starts the system's opener on a page leading to `url`, which holds the secret (see [`opened`]).
+fn browse(gui: &Gui, url: &str) {
     let opener: &[&str] = if cfg!(target_os = "macos") {
         &["open"]
     } else if cfg!(windows) {
@@ -575,7 +581,14 @@ fn browse(url: &str) {
     } else {
         &["xdg-open"]
     };
-    let _ = Command::new(opener[0]).args(&opener[1..]).arg(url).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    let write = |within: PathBuf| opened::Opened::write(&within, url);
+    let made = crate::project::paths::home_dir().and_then(|home| write(home).ok());
+    let Some(made) = made.or_else(|| write(cache().ok()?).ok()) else { return };
+    opened::remove_on_signal(&made);
+    let _ =
+        Command::new(opener[0]).args(&opener[1..]).arg(made.page()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+    *lock(&gui.opened) = Some(made);
+    let _ = writeln!(std::io::stdout(), "If the browser shows no page, open the address above.");
 }
 
 #[cfg(test)]

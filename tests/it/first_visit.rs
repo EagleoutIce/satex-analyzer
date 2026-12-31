@@ -262,3 +262,142 @@ fn an_editor_session_answers_from_open_to_fix() {
     assert!(edits.is_some(), "no fix writes \\greet: {actions}");
     server.shutdown();
 }
+
+#[test]
+fn fix_never_writes_an_end_into_a_file_without_a_beginning() {
+    if !support::installed() {
+        return;
+    }
+    let files = [("empty.tex", ""), ("part.tex", "Some text.\n"), ("class.tex", "\\documentclass{article}\n")];
+    let dir = folder("no-beginning", &files);
+    for (name, text) in files {
+        let (_, out, err) = run(support::satex(), &dir, &["lint", "--fix", "--unsafe-fixes", "-f", name], LINT);
+        let now = std::fs::read_to_string(dir.join(name)).unwrap();
+        assert!(!now.contains("\\end{document}") || now.contains("\\begin{document}"), "{name}: {now:?} {out}{err}");
+        if text.is_empty() {
+            assert_eq!(now, text, "{out}{err}");
+        }
+    }
+}
+
+#[test]
+fn a_finding_is_said_once_where_both_streams_meet() {
+    if !support::installed() {
+        return;
+    }
+    let dir = folder(
+        "one-stream",
+        &[(
+            "a.tex",
+            "\\documentclass{article}\n\\usepackage{nonexistentpkg123}\n\\begin{document}\nx\n\\end{document}\n",
+        )],
+    );
+    let log = std::fs::File::create(dir.join("log")).unwrap();
+    let mut satex = support::satex();
+    satex.args(["lint", "-f", "a.tex"]).current_dir(&dir).stdin(Stdio::null());
+    satex.stdout(log.try_clone().unwrap()).stderr(log).status().expect("satex runs");
+    let said = std::fs::read_to_string(dir.join("log")).unwrap();
+    assert_eq!(said.matches("C039").count(), 1, "{said}");
+    assert!(said.contains("incomplete: unresolved-package") && !said.contains("gave up"), "{said}");
+}
+
+#[test]
+fn a_short_answer_says_what_is_true() {
+    if !support::installed() {
+        return;
+    }
+    let brace = "\\documentclass{article}\n\\begin{document}\n{brace\n\\end{document}\n";
+    let files = [("a.tex", ARTICLE), ("brace.tex", brace), ("refs.bib", "@book{a, title={T}}\n")];
+    let dir = folder("short", &files);
+    let said = |args: &[&str]| run(support::satex(), &dir, args, LINT);
+
+    let (_, out, err) = said(&["lint", "-f", "brace.tex"]);
+    assert!(out.contains("C082") && out.contains("complete: the run reached the end"), "{out}{err}");
+    assert!(!out.contains("incomplete"), "{out}{err}");
+
+    let (code, out, err) = said(&["lint", "-f", "refs.bib"]);
+    assert!(code != 0 && err.contains("a bibliography database, not a TeX file"), "{code} {out}{err}");
+
+    let (_, out, err) = said(&["lint", "--style", "-f", "a.tex"]);
+    assert!(out.is_empty() && err.contains("`lint --style` has no results"), "{out}{err}");
+
+    let (_, out, err) = said(&["lint", "--format", "markdown", "-f", "a.tex"]);
+    assert_eq!(out, "No findings.\n", "{err}");
+
+    let (_, out, err) = said(&["lint", "--explain", "prefer-cleveref"]);
+    assert!(out.contains("lint_off: [prefer-cleveref]"), "{out}{err}");
+}
+
+#[test]
+fn many_documents_are_named_briefly() {
+    let names = ["a.tex", "b.tex", "c.tex", "d.tex", "e.tex"];
+    let dir = folder("many", &names.map(|n| (n, ARTICLE)));
+    let (code, out, err) = run(support::satex(), &dir, &["lint", "--format", "json"], LINT);
+    assert!(code != 0 && err.contains("5 documents here (a.tex, b.tex, c.tex, 2 more)"), "{code} {out}{err}");
+}
+
+#[test]
+fn compile_says_what_ran_and_which_log_to_open() {
+    if !support::installed() || satex::project::paths::which("pdflatex").is_err() {
+        return;
+    }
+    let broken = "\\documentclass{article}\n\\begin{document}\nHi \\undefinedcmd\n\\end{document}\n";
+    let dir = folder("logged", &[("a.tex", ARTICLE), ("b.tex", broken), ("satex.yaml", "limits:\n  steps: 500000\n")]);
+    let mut opened = support::satex();
+    // A stand-in for the system's opener, found first on the path.
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        for name in ["xdg-open", "open"] {
+            std::fs::write(bin.join(name), "#!/bin/sh\necho \"$1\" > opened\n").unwrap();
+            std::fs::set_permissions(bin.join(name), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap();
+    opened.env("PATH", path);
+    let (_, out, err) = run(opened, &dir, &["compile", "-f", "a.tex", "--view-log"], COLD_LINT);
+    assert!(err.lines().any(|l| l.starts_with("satex: config: ") && l.ends_with("satex.yaml")), "{out}{err}");
+    for line in ["satex: program: pdflatex, ", "satex: log: a.log"] {
+        assert!(err.contains(line), "{line}: {out}{err}");
+    }
+    assert!(!err.contains('\x1b'), "no links when piped: {err:?}");
+    #[cfg(unix)]
+    {
+        let began = Instant::now();
+        while !dir.join("opened").is_file() && began.elapsed() < LINT {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let shown = std::fs::read_to_string(dir.join("opened")).unwrap_or_default();
+        assert!(shown.trim().ends_with("a.log"), "{shown:?}: {err}");
+    }
+    let (code, out, err) = run(support::satex(), &dir, &["compile", "-f", "b.tex"], COLD_LINT);
+    assert!(code != 0 && err.contains("satex: log: b.log"), "{code} {out}{err}");
+}
+
+#[test]
+fn the_settings_in_effect_name_who_set_them() {
+    if !support::installed() {
+        return;
+    }
+    // `256MiB` is the default, spelled another way: nothing refused it.
+    let yaml = "limits:\n  steps: 500000000\n  file: 256MiB\ncompile:\n  viewer: evil\n";
+    let dir = folder("settings", &[("a.tex", ARTICLE), ("satex.yaml", yaml)]);
+    let args = ["query", "config", "-f", "a.tex", "--format", "json", "--set", "lint_off+=[prefer-cleveref]"];
+    let (code, out, err) = run(support::satex(), &dir, &args, LINT);
+    let rows: Vec<Value> = serde_json::from_str(&out).unwrap_or_else(|e| panic!("{e}: {code} {out}{err}"));
+    let of = |name: &str| {
+        let row = rows.iter().find(|r| r["name"].as_str().is_some_and(|n| n.ends_with(name)));
+        let row = row.unwrap_or_else(|| panic!("{name}: {out}"));
+        (row["kind"].as_str().unwrap().to_string(), row["detail"].as_str().unwrap().to_string())
+    };
+    assert_eq!(of("first-visit-settings/satex.yaml"), ("file".to_string(), "project".to_string()));
+    let (kind, from) = of("limits.steps");
+    assert!(kind == "setting" && from.ends_with("satex.yaml:2"), "{kind} {from}");
+    assert_eq!(of("lint_off"), ("setting".to_string(), "--set".to_string()));
+    let (kind, from) = of("compile.viewer");
+    assert!(kind == "refused" && from.contains("satex.yaml:5"), "{kind} {from}");
+    assert_eq!(rows.iter().filter(|r| r["kind"] == "refused").count(), 1, "{out}");
+}

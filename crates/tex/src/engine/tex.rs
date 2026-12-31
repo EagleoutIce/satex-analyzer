@@ -489,6 +489,24 @@ pub const LINE_CHOICE: &str = "\u{2}line choice";
 /// unknown digits of that interval (a join of build runs that wrote 40 and 41).
 pub const WRITTEN_NUMBER: char = '\u{10FFF5}';
 
+/// A character 10 or 13 inside a line: only a file's own bytes end one (tex.web § 31, etex.ch § 1492).
+const RAW_LF: char = '\u{10FFF4}';
+const RAW_CR: char = '\u{10FFF3}';
+
+/// `text` as one line of a [`Mouth`], whatever characters it holds.
+pub fn raw_line(text: &str) -> String {
+    text.replace('\n', RAW_LF.encode_utf8(&mut [0; 4])).replace('\r', RAW_CR.encode_utf8(&mut [0; 4]))
+}
+
+#[inline]
+fn raw_char(c: char) -> char {
+    match c {
+        RAW_LF => '\n',
+        RAW_CR => '\r',
+        c => c,
+    }
+}
+
 pub fn written_number(lo: i64, hi: i64) -> String {
     match lo == hi {
         true => lo.to_string(),
@@ -3003,15 +3021,16 @@ impl Mouth {
         {
             return Some(reduced);
         }
-        let mut cur = self.src.get(at).copied()?;
-        if self.src.get(at + 1).copied()? != cur || cats.cat(cur) != Some(Catcode::Sup) {
+        let first = self.src.get(at).copied()?;
+        let mut cur = raw_char(first);
+        if self.src.get(at + 1).copied()? != first || cats.cat(cur) != Some(Catcode::Sup) {
             return None;
         }
         let line = &self.src
             [..self.src[at..].iter().position(|c| matches!(c, '\n' | '\r')).map_or(self.src.len(), |n| at + n)];
         let limit = line.iter().rposition(|c| *c != ' ').map_or(0, |n| n + 1);
         let get = |i: usize| match i.cmp(&limit) {
-            std::cmp::Ordering::Less => Some(line[i]),
+            std::cmp::Ordering::Less => Some(raw_char(line[i])),
             std::cmp::Ordering::Equal if self.line_end.is_unknown() => Some(UNKNOWN_ANY),
             std::cmp::Ordering::Equal => self.line_end.char(),
             std::cmp::Ordering::Greater => None,
@@ -3027,10 +3046,10 @@ impl Mouth {
         let (mut loc, mut lacks) = (at + 1, 0);
         while cats.cat(cur) == Some(Catcode::Sup)
             && loc < limit
-            && line[loc] == cur
+            && raw_char(line[loc]) == cur
             && let Some(a) = get(loc + 1)
         {
-            let carets = (2..6).take_while(|n| line.get(loc + n - 1) == Some(&cur)).count() + 2;
+            let carets = (2..6).take_while(|n| line.get(loc + n - 1).is_some_and(|&c| raw_char(c) == cur)).count() + 2;
             let digits = match encoding {
                 Encoding::Bytes | Encoding::Uptex | Encoding::Euc => 2,
                 Encoding::Utf8 => (2..=carets).rev().find(|n| *n == 2 || loc + 2 * n - 4 <= limit).unwrap_or(2),
@@ -3123,6 +3142,7 @@ impl Mouth {
     }
 
     fn char_here(&self, c: char, cats: &CatcodeTable) -> (char, Option<Catcode>, u8) {
+        let c = raw_char(c);
         match cats.read(c) {
             Some(Catcode::Bytes) => {
                 let byte = char::from(c.encode_utf8(&mut [0; 4]).as_bytes()[usize::from(self.bytes)]);
@@ -3136,7 +3156,7 @@ impl Mouth {
     fn read_char(&mut self, cats: &CatcodeTable) -> Option<(char, Option<Catcode>)> {
         let c = self.peek_at(0)?;
         let (read, cat, bytes) = self.char_here(c, cats);
-        self.bytes = if usize::from(bytes) == c.len_utf8() { 0 } else { bytes };
+        self.bytes = if usize::from(bytes) == raw_char(c).len_utf8() { 0 } else { bytes };
         if self.bytes == 0 {
             self.bump();
         }
@@ -3266,9 +3286,10 @@ impl Mouth {
                     (c, cats.cat(c), false)
                 }
                 None => {
-                    let byte = self.char_here(self.peek_at(0)?, cats).2 > 0;
+                    let at = self.peek_at(0)?;
+                    let written = raw_char(at) == at && self.char_here(at, cats).2 == 0;
                     let (c, cat) = self.read_char(cats)?;
-                    (c, cat, !byte)
+                    (c, cat, written)
                 }
             };
             // A line ends where the file says, whatever the catcode of 10 or 13: TeX sees the appended

@@ -65,7 +65,8 @@ pub fn wording(analysis: &Analysis, unchecked: usize, terminal: bool) -> (Weight
     let mut gaps: Vec<(Code, &crate::analysis::facts::Diagnostic)> = Vec::new();
     for d in &analysis.facts.diagnostics {
         let gap = d.severity == crate::analysis::facts::Severity::Unsupported
-            || d.code.meaning().widens
+            // An `Info` is a fact of the document, as a group still open at the main file's end: nothing was widened.
+            || d.code.meaning().widens && d.severity != crate::analysis::facts::Severity::Info
             || d.code.meaning().reach == crate::analysis::facts::Reach::NotRun
             // TeX never gets past it, so later reads are not part of TeX's run.
             || d.code == Code::EndlessLoop && d.severity != crate::analysis::facts::Severity::Imprecision;
@@ -121,9 +122,7 @@ pub fn wording(analysis: &Analysis, unchecked: usize, terminal: bool) -> (Weight
         }
         (None, true, ..) => (Weight::Warning, "incomplete: the run's budget ran out".to_string()),
         (None, false, n, _) if n > 0 => (Weight::Warning, format!("incomplete: {}", lacking())),
-        (None, false, _, _) if !gaps.is_empty() => {
-            (Weight::Warning, format!("incomplete: the run gave up or approximated, {gaps}"))
-        }
+        (None, false, _, _) if !gaps.is_empty() => (Weight::Warning, format!("incomplete: {gaps}")),
         (None, false, _, false) => {
             (Weight::Imprecision, format!("complete, approximated where {} cut it", cut.join(", ")))
         }

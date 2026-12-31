@@ -91,7 +91,9 @@ Fix by correcting the name, or by adding the file.",
         explanation: "\
 `\\bibliography` hands the databases to BibTeX, which also wants a style:
 without `\\bibliographystyle`, here or in a package or class, it stops with
-`I found no \\bibstyle command`. biblatex takes its style as an option.
+`I found no \\bibstyle command`.  A named style whose `.bst` file is nowhere is
+reported too: BibTeX then writes no bibliography.  biblatex takes its style as
+an option.
 
 The quick fix writes `\\bibliographystyle` (`bib.style` in `satex.yaml`, by
 default `plain`) before `\\bibliography`.",
@@ -311,6 +313,7 @@ fn undefined_citation(report: &mut Report) {
 
 fn missing_bibliography(report: &mut Report) {
     report.absent("named");
+    lost_bibliography_style(report);
     let analysis = report.analysis;
     let occurrences = &analysis.facts.occurrences;
     let Some(cite) = occurrences.iter().find(|o| o.kind == OccKind::Cite) else { return };
@@ -409,6 +412,7 @@ fn missing_database(report: &mut Report) {
 
 fn missing_bibliography_style(report: &mut Report) {
     report.absent("named");
+    lost_bibliography_style(report);
     let analysis = report.analysis;
     let called =
         |names: &[&str]| analysis.facts.expansions.iter().find(|x| names.contains(&analysis.interner.name(x.name)));
@@ -425,6 +429,29 @@ fn missing_bibliography_style(report: &mut Report) {
     let edits = report.edits().insert_before(span, &call);
     let fix = Fix::new(format!("write `{call}`"), Applicability::Unsafe, edits);
     report.add_fix(span, "bibliography", message, fix);
+}
+
+/// A style named but not found: BibTeX writes no bibliography, and the run's stand-in shows one.
+fn lost_bibliography_style(report: &mut Report) {
+    let analysis = report.analysis;
+    let path = analysis.file_name(analysis.main_file);
+    let found = |file: &str| crate::plugins::bib::model::style_file(analysis, path, file, None).is_some();
+    // Without any style at hand, the installation is what is missing.
+    let biblatex = analysis.facts.loads.iter().any(|l| l.name == "biblatex");
+    if biblatex || !found("plain.bst") || !report.bib().loads.iter().any(|l| !l.biber) {
+        return;
+    }
+    for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::BibStyle) {
+        let file = format!("{}.bst", o.key);
+        let open = |c: char| crate::engine::tex::written_join(c) || matches!(c, '\\' | '#' | '*' | '?');
+        let made = analysis.written.iter().any(|(name, _)| name.ends_with(&file));
+        if o.key.is_empty() || o.key.contains(open) || made || found(&file) {
+            continue;
+        }
+        let message = format!("style `{file}` is not found: BibTeX writes no bibliography");
+        let fix = Fix::new("correct the name or add the file".to_string(), Applicability::Unsafe, None);
+        report.add_fix(o.span, &file, message, fix);
+    }
 }
 
 fn duplicate_bibliography_entry(report: &mut Report) {

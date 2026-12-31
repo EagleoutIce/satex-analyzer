@@ -271,6 +271,41 @@ fn scantextokens_has_no_end_of_line_or_file() {
 }
 
 #[test]
+fn module_makes_the_table_a_chunk_writes_its_globals_to() {
+    // lualatex: `foo.bar,foo.,1,true,1,false,name conflict for module 'string.format'|nil,2,nil,true`
+    let analysis = primitives(
+        r"\directlua{module('foo.bar', package.seeall) x = 1
+            local ok, e = pcall(module, 'string.format')
+            tex.sprint('\string\\def\string\\first{' .. table.concat({_NAME, _PACKAGE, foo.bar.x,
+                tostring(package.loaded['foo.bar'] == _M), x, tostring(ok), e}, ',') .. '}')}
+          \directlua{local print = tex.sprint module('baz') y = 2
+            print('\string\\def\string\\inner{' .. y .. '}')}
+          \directlua{tex.sprint('\string\\def\string\\second{' .. table.concat({tostring(x), baz.y, tostring(baz.tex),
+                tostring(foo.bar.tex == tex)}, ',') .. '}')}",
+    );
+    let text = |name: &str| {
+        let def = analysis.facts.defs.iter().rev().find(|d| analysis.interner.name(d.name) == name).unwrap();
+        satex::engine::tex::detokenize(&def.mac.as_ref().unwrap().replacement_text, &analysis.interner)
+    };
+    assert_eq!(text("first"), "foo.bar,foo.,1,true,1,false,name conflict for module 'string.format'");
+    assert_eq!(text("inner"), "2");
+    assert_eq!(text("second"), "nil,2,nil,true");
+}
+
+#[test]
+fn a_control_character_in_a_printed_string_ends_no_line() {
+    // lualatex: `a^^Jb`, and `a d`, as the character 13 has category 5.
+    for (print, expected) in [("a\\string\\nb}", "a^^Jb"), ("a\\string\\rb}", "a d")] {
+        for call in ["tex.sprint", "tex.print"] {
+            let analysis = primitives(&format!("\\directlua{{{call}('\\string\\\\def\\string\\\\x{{{print}')}}d}}"));
+            let x = analysis.facts.defs.iter().rev().find(|d| analysis.interner.name(d.name) == "x").unwrap();
+            let text = satex::engine::tex::detokenize(&x.mac.as_ref().unwrap().replacement_text, &analysis.interner);
+            assert_eq!(text, expected, "{call}");
+        }
+    }
+}
+
+#[test]
 fn the_token_library_defines_what_lua_runs() {
     let analysis = primitives(
         "\\directlua{local set_lua = token.setlua or token.set_lua \
@@ -957,6 +992,27 @@ fn a_fonts_scripts_do_not_hang_on_its_features() {
     assert!(defined(&analysis, "known"), "{:?}", crate::support::codes(&analysis));
 }
 
+/// `lualatex` answers so: HarfBuzz falls back to other scripts and languages where luaotfload's own reader does not.
+#[test]
+fn a_font_shaped_by_harfbuzz_is_asked_as_harfbuzz_answers() {
+    if !crate::support::installed() || !crate::support::installed_file_has("lmroman10-regular.otf", "") {
+        return;
+    }
+    for (mode, expected) in [("harf", "11011011110"), ("node", "11011010010")] {
+        let analysis = analyze_latex(&format!(
+            "% !TeX program = lualatex\n\\documentclass{{article}}\n\\font\\x=\"[lmroman10-regular.otf]:mode={mode};\" at 10pt\n\
+             \\directlua{{local a, out = luaotfload.aux, {{}}\n\
+             for _, q in ipairs{{{{'latn'}},{{'dflt'}},{{'grek'}},{{'latn','DFLT'}},{{'latn','ROM'}},{{'latn','XXX'}},\
+             {{'latn','dflt','liga'}},{{'grek','DFLT','+liga'}},{{'latn','XXX','liga'}},{{'latn','ROM','locl'}},\
+             {{'latn','DFLT','nope'}}}} do\n\
+             local has = q[3] and a.provides_feature or q[2] and a.provides_language or a.provides_script\n\
+             table.insert(out, has(font.id('x'), table.unpack(q)) and 1 or 0) end\n\
+             tex.print('\\string\\\\gdef\\string\\\\answers{{' .. table.concat(out) .. '}}')}}\n\\begin{{document}}\\end{{document}}\n",
+        ));
+        assert_eq!(crate::support::body(&analysis, "answers"), expected, "{mode}");
+    }
+}
+
 /// Slots as `lualatex` answers them: a character, one of the private plane, and none. The regular face of a family is
 /// not its semibold one, though both are named regular.
 #[test]
@@ -974,6 +1030,8 @@ fn a_glyphs_name_has_the_slot_luaotfload_gives_it() {
                      .. ',' .. tostring(luaotfload.aux.font_has_glyph(font.current(), 398)) \
                      .. ',' .. tostring(luaotfload.aux.font_has_glyph(font.current(), 1488))";
         assert_eq!(slots("[lmroman10-regular.otf]:mode=node;", asked), "8217,983057,false,true,false");
+        let more = format!("{asked} .. ',' .. slot('hyphen') .. ',' .. slot('Omega')");
+        assert_eq!(slots("[lmroman10-regular.otf]:mode=harf;", &more), "8217,1179665,false,true,false,45,937");
     }
     if crate::support::installed() && crate::support::installed_file_has("LibertinusSerif-Semibold.otf", "") {
         let file = slots("[LibertinusSerif-Regular.otf]:mode=node;", "slot('f_i')");

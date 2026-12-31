@@ -6,7 +6,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
-use crate::engine::value::Scaled;
+use crate::engine::value::{Scaled, UNIT};
 
 const PREAMBLE_HALFWORDS: usize = 12;
 const FIX_TO_SCALED_SHIFT: u32 = 4;
@@ -277,7 +277,7 @@ pub fn store_scaled(fix: i64, z: Scaled) -> Scaled {
     }
 }
 
-type Face = (Vec<PathBuf>, String, String);
+type Face = (Vec<PathBuf>, String, String, Option<Scaled>);
 
 thread_local! {
     static LOADED: RefCell<HashMap<PathBuf, Option<Rc<Metrics>>>> = RefCell::new(HashMap::default());
@@ -431,12 +431,16 @@ pub fn named_font(roots: &[PathBuf], name: &str) -> bool {
     !wanted.is_empty() && (named.faces.contains_key(&wanted) || named.names.contains(&wanted))
 }
 
-pub fn named_files(roots: &[PathBuf], name: &str, style: &str) -> Option<Rc<[PathBuf]>> {
-    let key = (roots.to_vec(), name.to_string(), style.to_string());
+/// The files that may serve a `name:` request. `asked` is its size, 0 without one, `None` if unknown.
+pub fn named_files(roots: &[PathBuf], name: &str, style: &str, asked: Option<Scaled>) -> Option<Rc<[PathBuf]>> {
+    let key = (roots.to_vec(), name.to_string(), style.to_string(), asked);
     if let Some(found) = FACE_FILES.with(|f| f.borrow().get(&key).cloned()) {
         return found;
     }
-    let found = family_files(roots, name).map(|files| styled_files(files, name, style).into());
+    let found = match asked {
+        None => family_files(roots, name).map(|files| styled_files(files, name, style).into()),
+        Some(asked) => named_files(roots, name, style, None).map(|files| sized_files(&files, name, asked)),
+    };
     FACE_FILES.with(|f| f.borrow_mut().insert(key, found.clone()));
     found
 }
@@ -511,6 +515,44 @@ fn styled_files(files: Vec<PathBuf>, name: &str, style: &str) -> Vec<PathBuf> {
     };
     let kept = files.iter().zip(&faces).filter(|(file, (may, _, score))| may & needed[0] != 0 && !loses(file, *score));
     kept.map(|(file, _)| file.clone()).collect()
+}
+
+/// luaotfload-database.lua's `choose_size`: of faces of the family `name` that differ in design size alone, the one
+/// for `asked` (0: no size asked). All of `files` where another trait or a tie leaves the choice open.
+fn sized_files(files: &Rc<[PathBuf]>, name: &str, asked: Scaled) -> Rc<[PathBuf]> {
+    let wanted = sanitized(name);
+    let traits = |file: &PathBuf| {
+        let names = font_names(file);
+        let [face] = &names[..] else { return None };
+        let family = if face.typographic.is_empty() { &face.families } else { &face.typographic };
+        let own = !family.is_empty() && family.iter().all(|f| sanitized(f) == wanted);
+        let map = own.then(|| crate::engine::otf::load(file)).flatten()?;
+        let looks = map.face().map(|f| (f.weight().to_number(), f.width().to_number(), map.italic_angle.to_bits()))?;
+        let place = (file.parent().map(Path::to_path_buf), file.extension().map(|e| e.to_ascii_lowercase()));
+        Some(((looks, face.windows.clone(), place), map.design_sizes()?))
+    };
+    let Some(faces) = files.iter().map(traits).collect::<Option<Vec<_>>>() else { return files.clone() };
+    if files.len() < 2 || !faces.iter().all(|(of, _)| *of == faces[0].0) {
+        return files.clone();
+    }
+    let asked = if asked > 0 { asked as f64 } else { 10.0 * UNIT as f64 };
+    let sp = |tenths: u16| f64::from(tenths) / 10.0 * UNIT as f64 * 7227.0 / 7200.0;
+    // Ranked: the design size itself, a range that holds the size, the nearest range.
+    let rank = |&(size, low, high): &(u16, u16, u16)| {
+        let (size, low, high) = (sp(size), sp(low), sp(high));
+        match () {
+            () if size == asked => (0, 0.0),
+            () if asked <= low => (2, low - asked),
+            () if asked > high => (2, asked - high),
+            () if size > low && size < high => (1, (size - asked).abs()),
+            () => (1, ((low + high) / 2.0 - asked).abs()),
+        }
+    };
+    let ranks: Vec<(u8, f64)> = faces.iter().map(|(_, sizes)| rank(sizes)).collect();
+    let Some(best) = ranks.iter().copied().min_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1))) else {
+        return files.clone();
+    };
+    files.iter().zip(&ranks).filter(|(_, rank)| **rank == best).map(|(file, _)| file.clone()).collect()
 }
 
 /// luaotfload-database.lua's `regular_score` of a face whose subfamily names it regular, or `medium`.

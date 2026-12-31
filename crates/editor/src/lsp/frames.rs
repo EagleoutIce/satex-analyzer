@@ -58,8 +58,11 @@ mod stream {
     use super::{Out, parse, refuse};
     use crossbeam_channel::{Receiver, Sender, unbounded};
     use lsp_server::{ErrorCode, Message};
-    use serde_json::Value as Json;
+    use serde_json::{Value as Json, json};
     use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpStream;
+    use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     pub(in crate::lsp) enum In {
         Message(Message),
@@ -86,6 +89,11 @@ mod stream {
     const HEADER: u64 = 64 * 1024;
 
     pub(super) fn frame(stream: &mut impl BufRead) -> Result<Option<Vec<u8>>, String> {
+        frame_of(stream, u64::MAX)
+    }
+
+    /// A frame of at most `most` bytes.
+    fn frame_of(stream: &mut impl BufRead, most: u64) -> Result<Option<Vec<u8>>, String> {
         let (mut size, mut begun) = (None::<u64>, false);
         loop {
             let mut line = Vec::new();
@@ -120,6 +128,9 @@ mod stream {
             begun = true;
         }
         let size = size.unwrap_or_default();
+        if size > most {
+            return Err(format!("a message of {size} bytes before the secret was told"));
+        }
         let mut body = Vec::new();
         stream.by_ref().take(size).read_to_end(&mut body).map_err(|e| e.to_string())?;
         match body.len() as u64 == size {
@@ -139,8 +150,77 @@ mod stream {
         }
     }
 
-    /// It may read and write files as this user, so `initialize` asks a TCP client for a secret.
-    pub(in crate::lsp) fn open(port: Option<(&str, u16)>, token: bool) -> Result<Client, String> {
+    /// An `initialize` names the client's abilities: tens of kilobytes.
+    const FIRST: u64 = 1 << 20;
+    const HANDSHAKE: Duration = Duration::from_secs(10);
+    /// Connections heard at once. The next waits in the port's queue.
+    const STRANGERS: usize = 32;
+
+    /// Reads end at `until`, however the bytes trickle in.
+    struct Timed {
+        socket: TcpStream,
+        until: Option<Instant>,
+    }
+
+    impl Read for Timed {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(until) = self.until {
+                let left = until.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
+                self.socket.set_read_timeout(Some(left))?;
+            }
+            self.socket.read(buffer)
+        }
+    }
+
+    type Admitted = (std::io::Chain<std::io::Cursor<Vec<u8>>, BufReader<Timed>>, TcpStream);
+
+    /// The connection, if it opens with an `initialize` that tells `secret`. Its bytes are all still to be read.
+    fn admit(mut socket: TcpStream, secret: &str) -> Option<Admitted> {
+        socket.set_nonblocking(false).ok()?;
+        let until = Some(Instant::now() + HANDSHAKE);
+        let mut input = BufReader::new(Timed { socket: socket.try_clone().ok()?, until });
+        let body = frame_of(&mut input, FIRST).ok()??;
+        let Ok(Message::Request(first)) = parse(&body) else { return None };
+        if first.method != "initialize" || !super::super::tells(&first.params, secret) {
+            let why = format!("`initializationOptions.token` is not {}", super::super::TOKEN_VAR);
+            let _ = write(&mut socket, &Out::Refused(refuse(ErrorCode::InvalidRequest, json!(first.id), &why)));
+            return None;
+        }
+        input.get_mut().until = None;
+        socket.set_read_timeout(None).ok()?;
+        let mut read = format!("Content-Length: {}\r\n\r\n", body.len()).into_bytes();
+        read.extend(body);
+        Some((std::io::Cursor::new(read).chain(input), socket))
+    }
+
+    /// The first connection that tells the secret. Every other is closed, and the server goes on waiting.
+    fn wait_for(listener: std::net::TcpListener, secret: &str) -> Result<Admitted, String> {
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let (won, winner) = unbounded();
+        let heard = Arc::new(());
+        loop {
+            if let Ok(admitted) = winner.try_recv() {
+                return Ok(admitted);
+            }
+            match (Arc::strong_count(&heard) <= STRANGERS).then(|| listener.accept()) {
+                Some(Ok((socket, _))) => {
+                    let (won, heard, secret) = (won.clone(), heard.clone(), secret.to_string());
+                    std::thread::spawn(move || {
+                        if let Some(admitted) = admit(socket, &secret) {
+                            let _ = won.send(admitted);
+                        }
+                        drop(heard);
+                    });
+                }
+                Some(Err(e)) if e.kind() != std::io::ErrorKind::WouldBlock => return Err(e.to_string()),
+                _ => std::thread::sleep(Duration::from_millis(20)),
+            }
+        }
+    }
+
+    /// It may read and write files as this user, so a TCP client tells `secret` before it is served. `token` says the
+    /// user set it.
+    pub(in crate::lsp) fn open(port: Option<(&str, u16)>, secret: &str, token: bool) -> Result<Client, String> {
         let Some(address) = port else {
             return Ok(serve(BufReader::new(std::io::stdin()), std::io::stdout()));
         };
@@ -152,9 +232,8 @@ mod stream {
                 super::super::TOKEN_VAR
             ));
         }
-        let (socket, _) = listener.accept().map_err(|e| e.to_string())?;
-        let input = socket.try_clone().map_err(|e| e.to_string())?;
-        Ok(serve(BufReader::new(input), socket))
+        let (input, socket) = wait_for(listener, secret)?;
+        Ok(serve(input, socket))
     }
 
     fn serve(mut input: impl BufRead + Send + 'static, mut output: impl Write + Send + 'static) -> Client {

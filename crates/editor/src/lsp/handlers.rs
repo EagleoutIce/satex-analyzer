@@ -3342,7 +3342,9 @@ fn written_by(analysis: &Analysis, record: &crate::queries::query::Record) -> Op
 
 struct Ranks<'a>(crate::fixed::HashMap<&'a str, usize>);
 
-type Ranked = (bool, bool, bool, bool, String);
+/// (in text: only contains what was typed; in text: needs math), then (the typed name itself last, math first in math,
+/// not a prefix, another case, the sort text).
+type Ranked = ((bool, bool), bool, bool, bool, bool, String);
 
 impl<'a> Ranks<'a> {
     fn of(analysis: &'a Analysis) -> Self {
@@ -3410,7 +3412,9 @@ fn command_items(
             let lead = if math && is_math { "!" } else { "" };
             let sort_text = format!("{lead}{prior}{label}");
             let whole = label != cased;
-            Some(((whole, lead.is_empty(), !lower.starts_with(&typed), !label.starts_with(cased), sort_text), row))
+            let prefix = lower.starts_with(&typed);
+            let place = (!math && !prefix, !math && is_math);
+            Some(((place, whole, lead.is_empty(), !prefix, !label.starts_with(cased), sort_text), row))
         })
         .collect();
     let shown = analysis.settings.conventions.completion.shown;

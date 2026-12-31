@@ -1010,3 +1010,45 @@ fn a_number_that_may_be_out_of_range_may_raise_an_error() {
     assert_eq!(sure.iter().map(|m| m.0).collect::<Vec<_>>(), [first, first + 1], "{sure:?}");
     assert!(may.is_empty(), "{may:?}");
 }
+
+/// `\scantokens` parts its text only at `\newlinechar` (etex.ch § 1492): a character 10 or 13 in it is one like any
+/// other, as `\meaning` and `\scantokens` of `etoolbox`'s `\patchcmd` meet it.
+#[test]
+fn every_control_character_survives_a_rescan() {
+    const SETUP: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\catcode`\\^=7 \\def\\strip#1>{}\\def\\r{}\
+\\def\\again{\\edef\\u{\\def\\string\\v{\\expandafter\\strip\\meaning\\t}}\\scantokens\\expandafter{\\u}\
+\\edef\\r{\\r\\ifx\\t\\v 1\\else 0\\fi}}";
+    // `\endlinechar`, `\newlinechar` and the character that ends a line then.
+    let rows: [(i32, i32, &[u8]); 5] = [(-1, -1, &[]), (13, -1, &[]), (-1, 10, &[10]), (-1, 13, &[13]), (-1, 1, &[1])];
+    for (end, newline, lost) in rows {
+        let mut source = format!("{SETUP}\\newlinechar={newline} \\endlinechar={end} ");
+        let mut expected = String::new();
+        for c in (0..32).chain([127]) {
+            let caret = char::from(c ^ 64);
+            source.push_str(&format!(
+                "\\def\\t{{\\relax\\^^{caret}=5\\relax}}\\again\\catcode{c}=12 \\def\\t{{a^^{caret}b}}\\again"
+            ));
+            expected.push_str(if lost.contains(&c) { "00" } else { "11" });
+        }
+        source.push_str("\\immediate\\write-1{R:\\r}");
+        if let Some(real) = pdftex_result_in(&format!("rescan{end}-{newline}"), &source) {
+            assert_eq!(real, expected, "pdftex: {end} {newline}");
+        }
+        for engine in [Engine::PdfTeX, Engine::XeTeX, Engine::LuaTeX] {
+            assert_eq!(body(&run(&source, None, Some(engine)), "r"), expected, "{engine:?}: {end} {newline}");
+        }
+    }
+    // A caret pair reads the character itself, and one of category 5 ends its line.
+    for (text, expected) in
+        [("\\catcode94=12 \\def\\t{^^}\\edef\\t{\\t\\c b}\\catcode94=7 ", "Mb"), ("\\edef\\t{a\\c b}", "a ")]
+    {
+        let source = format!(
+            "{SETUP}{{\\catcode13=12 \\gdef\\c{{^^M}}}}{text}\\everyeof{{\\noexpand}}\\endlinechar=-1 \
+\\edef\\r{{\\expandafter\\scantokens\\expandafter{{\\t}}}}\\immediate\\write-1{{R:\\r.}}"
+        );
+        if let Some(real) = pdftex_result_in("rescan", &source) {
+            assert_eq!(real, format!("{expected}."), "pdftex: {text}");
+        }
+        assert_eq!(body(&run(&source, None, Some(Engine::PdfTeX)), "r"), expected, "{text}");
+    }
+}

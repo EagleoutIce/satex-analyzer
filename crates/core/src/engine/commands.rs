@@ -1637,12 +1637,18 @@ impl Machine<'_> {
             return None;
         }
         let name = self.font_name(font)?;
-        self.native_file(&name)
+        let asked = self.asked_size(font);
+        self.native_file(&name, asked)
     }
 
-    pub(crate) fn native_file(&mut self, name: &str) -> Option<Rc<crate::engine::otf::CharMap>> {
+    /// The size the font was asked for, 0 where none was named (`scaled` too). `None` if unknown.
+    fn asked_size(&mut self, font: u32) -> Option<Scaled> {
+        self.font_field(font, "request").as_dimen().map(|size| size.max(0))
+    }
+
+    pub(crate) fn native_file(&mut self, name: &str, asked: Option<Scaled>) -> Option<Rc<crate::engine::otf::CharMap>> {
         if name.trim_matches('"').starts_with("name:") {
-            let files = self.named_font_files(name)?;
+            let files = self.named_font_files(name, asked)?;
             let [path] = &files[..] else { return None };
             self.register_file(path.display().to_string(), crate::engine::builtins::LoadKind::Font);
             return crate::engine::otf::load(path);
@@ -1668,11 +1674,11 @@ impl Machine<'_> {
         crate::engine::otf::load(&path)
     }
 
-    fn named_font_files(&mut self, name: &str) -> Option<Rc<[std::path::PathBuf]>> {
+    fn named_font_files(&mut self, name: &str, asked: Option<Scaled>) -> Option<Rc<[std::path::PathBuf]>> {
         let spec = name.trim_matches('"').strip_prefix("name:")?.split(':').next()?;
         let (family, style) = spec.split_once('/').unwrap_or((spec, ""));
         let roots = self.resolver_mut().distribution().roots.clone();
-        crate::engine::tfm::named_files(&roots, family, style)
+        crate::engine::tfm::named_files(&roots, family, style, asked)
     }
 
     fn find_tfm(&mut self, name: &str) -> Option<Rc<crate::engine::tfm::Metrics>> {
@@ -1870,25 +1876,33 @@ impl Machine<'_> {
     }
 
     pub(crate) fn font_provides(&mut self, k: i64, asked: &[String]) -> Option<bool> {
-        self.ask_loader_font(k, |face| face.provides(asked), Some(false))
+        self.ask_loader_font(
+            k,
+            |face, harf| if harf { face.harfbuzz_provides(asked) } else { face.provides(asked) },
+            Some(false),
+        )
     }
 
     /// luaotfload's `aux.slot_of_name`: `None` within where the font has no glyph of that name.
     pub(crate) fn font_slot_of_name(&mut self, k: i64, name: &str) -> Option<Option<u32>> {
-        self.ask_loader_font(k, |face| Some(face.slot_of_name(name)), None)
+        self.ask_loader_font(
+            k,
+            |face, harf| Some(if harf { face.harfbuzz_slot_of_name(name) } else { face.slot_of_name(name) }),
+            None,
+        )
     }
 
     /// luaotfload's `aux.font_has_glyph`, but for the slots it gives glyphs no character has.
     pub(crate) fn font_has_glyph(&mut self, k: i64, c: i64) -> Option<bool> {
         let c = u32::try_from(c).ok().filter(|&c| c < 0xf0000)?;
-        self.ask_loader_font(k, |face| Some(face.glyphs.contains_key(&c)), None)
+        self.ask_loader_font(k, |face, _| Some(face.glyphs.contains_key(&c)), None)
     }
 
     /// What every file that may be the font loaded as number `k` answers alike.
     fn ask_loader_font<T: PartialEq>(
         &mut self,
         k: i64,
-        ask: impl Fn(&crate::engine::otf::CharMap) -> Option<T>,
+        ask: impl Fn(&crate::engine::otf::CharMap, bool) -> Option<T>,
         no_opentype: Option<T>,
     ) -> Option<T> {
         let font = u32::try_from(self.engine_int(&format!("fontat.{k}"))?).ok()?;
@@ -1896,17 +1910,20 @@ impl Machine<'_> {
             return no_opentype;
         }
         let name = self.font_name(font).filter(|_| self.luaotfload_font(font))?;
-        let read = !name.contains("mode=") || name.contains("mode=node") || name.contains("mode=base");
+        let harf = name.contains("mode=harf")
+            && self.out.plugins.build_of_engine().is_some_and(crate::project::config::Engine::has_harfbuzz);
+        let read = harf || !name.contains("mode=") || name.contains("mode=node") || name.contains("mode=base");
         if !read || name.to_lowercase().contains(".ttc") {
             return None;
         }
+        let asked = self.asked_size(font);
         let faces = match name.starts_with('[') {
-            true => vec![self.native_file(&name)?],
-            false => (self.named_font_files(&name)?.iter())
+            true => vec![self.native_file(&name, asked)?],
+            false => (self.named_font_files(&name, asked)?.iter())
                 .map(|file| crate::engine::otf::load(file))
                 .collect::<Option<Vec<_>>>()?,
         };
-        let mut answers = faces.iter().map(|face| ask(face));
+        let mut answers = faces.iter().map(|face| ask(face, harf));
         let first = answers.next()??;
         answers.all(|answer| answer.as_ref() == Some(&first)).then_some(first)
     }
@@ -2055,7 +2072,7 @@ impl Machine<'_> {
     }
 
     fn native_design(&mut self, name: &str) -> Option<Scaled> {
-        let tenths = self.native_file(name)?.design_size();
+        let tenths = self.native_file(name, Some(0))?.design_size();
         Some(tenths.map_or(10 * UNIT, |t| (f64::from(t) / 10.0 * 72.27 / 72.0 * UNIT as f64 + 0.5) as Scaled))
     }
 
@@ -2198,7 +2215,7 @@ impl Machine<'_> {
             FontSource::Native => (None, Value::Int(1), Value::Int(1)),
             FontSource::Unknown if self.luaotfload_finds(name) => {
                 let native = (name.starts_with('[') || name.trim_matches('"').starts_with("name:"))
-                    && self.native_file(name).is_some();
+                    && self.native_file(name, requested.map(|size| size.max(0))).is_some();
                 (None, if native { Value::Int(1) } else { Value::Unknown }, Value::Int(1))
             }
             FontSource::Unknown => (None, Value::Unknown, Value::Unknown),
@@ -3304,6 +3321,12 @@ impl Machine<'_> {
                 // A PDF this run made through `\write18` replaces the file on disk.
                 let produced = self.produced_page(&crate::engine::source::file_name(&name));
                 let read = |p: std::path::PathBuf| crate::project::overlay::read_bytes(&p).ok();
+                if let Some(path) = path.as_ref().filter(|_| produced.is_none()) {
+                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+                    if let Some(why) = read(path.clone()).and_then(|data| crate::engine::pdfbox::damaged(ext, &data)) {
+                        self.tex_error(&format!("reading image {name} failed: {why}"), span);
+                    }
+                }
                 let size = match pdf {
                     _ if produced.is_some() => {
                         produced.flatten().filter(|_| page == Some(1) && spec == [None; 3] && which.is_some())
@@ -4183,11 +4206,12 @@ impl Machine<'_> {
         }
         let name = self.font_name(font)?;
         let heights = fonts != Fonts::System || self.int_parameter("XeTeXuseglyphmetrics")? > 0;
-        let key = (name.clone(), heights);
+        let asked = self.asked_size(font);
+        let key = (name.clone(), asked, heights);
         if let Some(found) = self.scratch.shapings.get(&key) {
             return found.clone();
         }
-        let map = self.native_file(&name);
+        let map = self.native_file(&name, asked);
         let (file, features) = match name.trim_matches('"').strip_prefix("name:") {
             Some(spec) => spec.split_at(spec.find(':').unwrap_or(spec.len())),
             None => name.split_once(']').unwrap_or((&name, "")),
@@ -4231,12 +4255,13 @@ impl Machine<'_> {
         }
         let Some(name) = self.font_name(font) else { return Vec::new() };
         let Some(spec) = name.trim_matches('"').strip_prefix("name:") else { return Vec::new() };
-        let key = spec.to_string();
+        let asked = self.asked_size(font);
+        let key = (spec.to_string(), asked);
         if let Some(found) = self.scratch.named_faces.get(&key) {
             return found.clone();
         }
         let features = spec.split_once(':').map_or("", |(_, features)| features);
-        let files = self.named_font_files(&name);
+        let files = self.named_font_files(&name, asked);
         let faces = (files.unwrap_or_default().iter())
             .map(|file| crate::engine::otf::load(file).and_then(|map| self.shaping(map, features, true, true)))
             .collect::<Option<Vec<_>>>()

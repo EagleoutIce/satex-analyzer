@@ -26,7 +26,7 @@ pub fn takes(kind: &str) -> &'static [&'static str] {
     match Query::parse(kind) {
         Some(Query::Produces) => &["text"],
         Some(Query::Keys) => &["prefix"],
-        Some(Query::Options) => &["name"],
+        Some(Query::Options) => &["name", "names"],
         Some(Query::Explain) => &["names", "all", "at"],
         Some(Query::Controls) => &["names", "all"],
         Some(Query::DependencyGraph) => &["names", "all", "at"],
@@ -112,8 +112,12 @@ pub fn run_request_value(body: &Json, cfg: &Config, cli_file: Option<&Path>) -> 
         cfg.trace_lines = Some((line, to.0));
         (cfg.trace_col, cfg.trace_end_col) = (col.max(1), to.1);
     }
-    if queries.iter().any(|q| q.get("type").and_then(Json::as_str).is_some_and(|t| t == "trace" || reads_arguments(t)))
-    {
+    let records = |q: &Json| {
+        let kind = q.get("type").and_then(Json::as_str).unwrap_or_default();
+        // many names are asked of a run that was made for other questions, which is not to cost more for it
+        kind == "trace" || reads_arguments(kind) && !(kind == "options" && q.get("names").is_some())
+    };
+    if queries.iter().any(records) {
         cfg.record_arguments = true;
     }
     let analysis = Machine::analyze(&source, Some(&file), &cfg);
@@ -216,6 +220,7 @@ fn answered(
             let direction = if flag("forward") { query::Direction::Forward } else { query::Direction::Backward };
             query::slice(analysis, &names, at.as_ref(), direction)
         }
+        "options" if entry.get("names").is_some() => query::options_of(analysis, &strings("names")),
         "options" => query::options(analysis, needed("name")?),
         "dependency-graph" => {
             let names = strings("names");

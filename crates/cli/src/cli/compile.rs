@@ -545,15 +545,28 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     let configured = arara || project.files.iter().any(|f| f.tool == "latexmk" || f.tool == "tectonic");
     let asked = if asked == "satex" && configured { "auto" } else { asked };
     let mut preamble = String::new();
+    // latexmk puts both into commands that it hands to a shell
+    let below = out_dir.as_deref().map(|o| o.strip_prefix(&dir).unwrap_or(o).to_string_lossy());
+    let plain_names = stands_for_itself(file, true) && below.is_none_or(|o| stands_for_itself(&o, true));
     let chosen = match asked {
         "auto" if arara && trusted && installed("arara") => "arara",
         "auto" if dir.join("Tectonic.toml").is_file() && installed("tectonic") => "tectonic",
-        "auto" if latex && configured && !(arara && !trusted) && rc.is_none() && installed("latexmk") => "latexmk",
+        "auto"
+            if latex && configured && !(arara && !trusted) && rc.is_none() && plain_names && installed("latexmk") =>
+        {
+            "latexmk"
+        }
         "satex" if context_run => "engine",
         "auto" if latex => "satex",
         "auto" => "engine",
         "engine" => "engine",
         "satex" => "satex",
+        "latexmk" if !plain_names => {
+            return Err(
+                "latexmk hands the file and output folder names to a shell: rename them or use `--system satex`"
+                    .to_string(),
+            );
+        }
         s @ ("latexmk" | "arara" | "tectonic" | "make" | "l3build") if installed(s) => s,
         s @ ("latexmk" | "arara" | "tectonic" | "make" | "l3build") => return Err(format!("{s} is not installed")),
         other => {
@@ -588,6 +601,10 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
     };
     if let Some(path) = analysis.distribution.bin.as_deref().filter(|_| named).and_then(with_bin) {
         lock(&PATHS).push(("PATH", path));
+    }
+    let configs: Vec<String> = analysis.settings.given.files.iter().map(|p| seen(p)).collect();
+    if !configs.is_empty() {
+        Board::new().say("config", &configs.join(", "));
     }
     Board::new().say("build", &format!("{chosen} {file}"));
     if !trusted {
@@ -699,6 +716,8 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             }
             // skips `.aux` lines that only the next run's reader reads: `\@writefile` of a list the pass writes itself
             args.extend(["-e", HASH_IGNORE]);
+            let biber = (!trusted).then(|| format!("$biber =~ s/%O/{} %O/", own_biber_conf()));
+            args.extend(biber.iter().flat_map(|rule| ["-e", rule.as_str()]));
             let (way, made) = (keep.join(format!("{job}.way")), format!("{:016x}", format_way()));
             if dump.is_some() && crate::util::read_to_string(&way).ok().as_ref() != Some(&made) {
                 args.push("-g");
@@ -786,6 +805,16 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
         let shown = product.strip_prefix(&dir).unwrap_or(&product).display().to_string();
         Board::new().say("wrote", &format!("{shown}{}", pages.unwrap_or_default()));
     }
+    let passed = super::board::last_pass();
+    Board::new().say("program", &ran(chosen, program, passed.as_deref()));
+    // the engine's log, then the bibliography program's
+    for log in [log_path.clone(), log_path.with_extension("blg")].iter().filter(|l| l.is_file()) {
+        Board::new().say("log", &seen(log));
+    }
+    super::board::set(|v| v.log_file = log_path.display().to_string());
+    if VIEW_LOG.swap(false, std::sync::atomic::Ordering::SeqCst) {
+        open_log();
+    }
     let head = head(&logged, &failed, &main, context);
     let keep = place.keep();
     let stored = stored(&keep, &job, &head).filter(|_| !logged.is_empty());
@@ -857,6 +886,15 @@ const HASH_IGNORE: &str = r"$hash_calc_ignore_pattern{aux} = join q!|!, grep { l
 fn user_rc_only(own: Option<&Path>) -> Vec<String> {
     let own = own.map(|rc| ["-r".to_string(), rc.display().to_string()]);
     std::iter::once("-norc".to_string()).chain(own.into_iter().flatten()).collect()
+}
+
+/// biber reads a `biber.conf` beside the document, which can name the file it writes: the user's own, or none.
+fn own_biber_conf() -> String {
+    let own = crate::project::paths::home_dir().map(|h| h.join(".biber.conf")).filter(|c| c.is_file());
+    match own.map(|c| c.display().to_string()).filter(|c| stands_for_itself(c, false)) {
+        Some(own) => format!("--configfile={own}"),
+        None => "--noconf".to_string(),
+    }
 }
 
 /// latexmk's rc files run first and may set variables (`ensure_path('TEXINPUTS', …)`).
@@ -1732,7 +1770,10 @@ fn tools(
         let sources =
             bcf.split("<bcf:datasource").skip(1).filter_map(|d| d.split_once('>')?.1.split_once('<').map(|(n, _)| n));
         let input = bcf.clone() + &bib(crate::plugins::bib::DATASOURCE, &mut { sources });
-        runs.push(tool("biber", &[&crate::util::process::operand(job)], input, format!("{job}.bbl")));
+        let conf = (!trusted).then(own_biber_conf);
+        let stem = crate::util::process::operand(job);
+        let args: Vec<&str> = [&*stem].into_iter().chain(conf.as_deref()).collect();
+        runs.push(tool("biber", &args, input, format!("{job}.bbl")));
     }
     for stem in stems("idx") {
         runs.push(tool(
@@ -1893,6 +1934,11 @@ fn placed(program: &str, stem: &str, at: &Path, dir: &Path) -> (Vec<String>, boo
             let Some((n, name)) = place.split_once(" of file ") else { continue };
             let (Ok(n), Some(path)) = (n.parse(), file(name.trim())) else { continue };
             let read = lines.get(i + 1).and_then(|c| c.strip_prefix(" :")).filter(|_| error).unwrap_or_default();
+            // A message that fills its line leaves `---line …` to the next one (`I couldn't open database file x.bib`).
+            let message = match message {
+                "" => i.checked_sub(1).map_or("", |j| lines[j]),
+                said => said,
+            };
             say(&path, n, error, message.to_string(), read.strip_prefix(' ').unwrap_or(read));
         }
     } else {
@@ -2637,6 +2683,41 @@ fn follow(at: &Path, job: &str, keep: &Path, named: Option<(String, String)>) ->
     Followed { done, thread: Some(thread) }
 }
 
+/// Set by `--view-log`: the first build opens its log.
+pub static VIEW_LOG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A path as the user can open it: from the working folder where it lies below it.
+fn seen(path: &Path) -> String {
+    let path = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let here = std::env::current_dir().unwrap_or_default();
+    path.strip_prefix(&here).unwrap_or(&path).display().to_string()
+}
+
+/// Opens the last build's log with the system's opener.
+pub(super) fn open_log() {
+    let log = super::board::log_file();
+    if !log.is_empty() {
+        open_viewer("auto", Path::new(&log));
+    }
+}
+
+/// The one line that says which program ran, and how.
+fn ran(chosen: &str, program: &str, last: Option<&str>) -> String {
+    let how = |how: &str| match () {
+        _ if how.contains("resumed at snapshot") => "resumed from a snapshot",
+        _ if how.contains("warm") => "kept warm",
+        _ if how.contains("format") => "resumed from a format of the preamble",
+        _ => "from the start",
+    };
+    match (chosen, last) {
+        ("satex", Some(last)) => format!("{program}, {}", how(last)),
+        ("satex", None) => format!("{program} not run, the PDF is up to date"),
+        ("engine", _) => program.to_string(),
+        ("latexmk" | "arara", _) => format!("{chosen}, running {program}"),
+        _ => chosen.to_string(),
+    }
+}
+
 fn open_viewer(viewer: &str, pdf: &Path) {
     let program = match viewer {
         "auto" | "none" | "" if cfg!(target_os = "macos") => "open",
@@ -2646,6 +2727,7 @@ fn open_viewer(viewer: &str, pdf: &Path) {
     };
     let board = Board::new();
     board.note(&format!("$ {program} {}", pdf.display()));
+    let what = pdf.extension().map_or_else(String::new, |e| e.to_string_lossy().to_uppercase());
     let spawned = Command::new(program)
         .arg(pdf)
         .stdin(std::process::Stdio::null())
@@ -2653,7 +2735,7 @@ fn open_viewer(viewer: &str, pdf: &Path) {
         .stderr(std::process::Stdio::null())
         .spawn();
     if let Err(e) = spawned {
-        board.note(&format!("satex: cannot open the PDF with {program}: {e}"));
+        board.note(&format!("satex: cannot open the {what} with {program}: {e}"));
     }
 }
 
@@ -2680,7 +2762,7 @@ fn quiet_here(board: &Board) -> bool {
 
 fn say_command(board: &Board, program: &str, args: &[&str], file: &str) -> bool {
     let quiet = quiet_here(board);
-    if !quiet {
+    if !quiet || VERBOSE.get() > 0 {
         board.note(&format!("$ {program} {} {}", args.join(" "), crate::util::process::operand(file)));
     }
     quiet
@@ -3008,7 +3090,7 @@ fn worded(message: &str) -> String {
     message.chars().filter(|c| !c.is_ascii_digit()).collect()
 }
 
-const EARLIER: &str = " (from an earlier version of the text)";
+const EARLIER: &str = " (from the last build's explanation)";
 
 fn explain(logged: &Logged, findings: &[Record], earlier: &[Record], main: &Path) -> (Record, Option<usize>) {
     let path = logged.path.clone().filter(|p| p.is_file()).unwrap_or_else(|| main.to_path_buf());
@@ -3359,6 +3441,8 @@ mod tests {
             (erred, got.iter().map(|l| (l.line, l.col, l.error, l.message.clone())).collect::<Vec<_>>())
         };
         let (bt, bb) = (heard("bibtex", bibtex), heard("biber", biber));
+        let missing = "I couldn't open database file x.bib\n---line 1 of file refs.bib\n : \\bibdata{x\n";
+        assert_eq!(heard("bibtex", missing).1[0].3, "bibtex: I couldn't open database file x.bib");
         assert_eq!(
             bt,
             (

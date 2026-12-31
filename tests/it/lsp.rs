@@ -355,6 +355,42 @@ fn open_unsaved(tag: &str, text: &str) -> (Server, String, Value, std::path::Pat
     (server, uri, published, dir)
 }
 
+/// An environment left open in a chapter is shown there too, not only at the `\end{document}` that meets it.
+#[test]
+fn a_finding_is_shown_in_each_file_it_points_into() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir =
+        crate::support::scratch_dir(crate::support::tmp_root().join(format!("lsp-places-{}", std::process::id())));
+    let main = "\\documentclass{article}\n\\begin{document}\n\\include{chapter}\n\\end{document}\n";
+    let chapter = "\\section{A}\n\\begin{itemize}\n\\item B\n";
+    let uris = [("main.tex", main), ("chapter.tex", chapter)].map(|(name, text)| {
+        std::fs::write(dir.join(name), text).unwrap();
+        (fixture_uri(&dir.join(name)), text)
+    });
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &[]);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    for (uri, text) in &uris {
+        let document = json!({ "uri": uri, "languageId": "tex", "version": 1, "text": text });
+        server.notify("textDocument/didOpen", json!({ "textDocument": document }));
+    }
+    let found = loop {
+        let published = server.published();
+        let diagnostics = published["params"]["diagnostics"].as_array().cloned().unwrap_or_default();
+        let of = diagnostics.into_iter().find(|d| d["data"]["rule"] == "environment-mismatch");
+        if let Some(of) = of.filter(|_| published["params"]["uri"] == uris[1].0.as_str()) {
+            break of;
+        }
+    };
+    assert_eq!(found["range"]["start"]["line"], 1, "{found}");
+    let back = &found["relatedInformation"][0];
+    assert_eq!((&back["location"]["uri"], &back["location"]["range"]["start"]["line"]), (&json!(uris[0].0), &json!(3)));
+    server.shutdown();
+}
+
 #[test]
 fn a_document_of_another_repository_has_its_findings() {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-repository-{}", std::process::id()));
@@ -1132,6 +1168,19 @@ fn a_context_document_is_told_what_is_unknown() {
         }
         server.shutdown();
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn completion_in_text_offers_what_is_usable_there_first() {
+    let text = "\\documentclass{article}\n\\begin{document}\nSome \\ta\nSome \\al\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("textfirst", text);
+    // `\beta` only contains what was typed, `\alpha` needs math: neither is offered first in text
+    for (line, not) in [(2, "beta"), (3, "alpha")] {
+        let items = complete(&mut server, &uri, line, 8);
+        assert_ne!(labels(&items).first(), Some(&not), "{:?}", &labels(&items)[..8.min(items.len())]);
+    }
+    server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
 }
 

@@ -587,10 +587,14 @@ pub fn complete(analysis: &Analysis) -> Result<(), String> {
     Ok(())
 }
 
-/// The version database under the satex cache, `None` without one.
-pub fn open(settings: &crate::project::config::Config) -> Option<Box<dyn TlDb>> {
-    let dir = crate::caches::format::cache_dir(settings)?;
-    crate::tlver::load(&dir).ok()
+/// The version database under the satex cache, `Ok(None)` without one, and why one that is there cannot be read.
+pub fn open(settings: &crate::project::config::Config) -> Result<Option<Box<dyn TlDb>>, String> {
+    let Some(dir) = crate::caches::format::cache_dir(settings) else { return Ok(None) };
+    match crate::tlver::load(&dir) {
+        Ok(db) => Ok(Some(db)),
+        Err(crate::tlver::DbError::Missing(_)) => Ok(None),
+        Err(why) => Err(why.to_string()),
+    }
 }
 /// Per row, the releases older than the LaTeX date a file it rests on requires (`\NeedsTeXFormat{LaTeX2e}[date]`):
 /// the one writing the use, and the one a load asks for. What is missing there is not claimed.

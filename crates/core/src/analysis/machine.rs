@@ -2304,9 +2304,11 @@ pub struct Scratch {
     pub(crate) tfm_file: Option<FileId>,
     pub(crate) tfm_last: Option<(Rc<[crate::engine::tex::Token]>, Option<FoundFont>)>,
     #[serde(skip)]
-    pub(crate) shapings: HashMap<(String, bool), Option<Rc<crate::engine::native::Shaping>>>,
+    pub(crate) shapings:
+        HashMap<(String, Option<crate::engine::value::Scaled>, bool), Option<Rc<crate::engine::native::Shaping>>>,
     #[serde(skip)]
-    pub(crate) named_faces: HashMap<String, Vec<Rc<crate::engine::native::Shaping>>>,
+    pub(crate) named_faces:
+        HashMap<(String, Option<crate::engine::value::Scaled>), Vec<Rc<crate::engine::native::Shaping>>>,
     pub(crate) tfm_spaced:
         Option<(Rc<crate::engine::tfm::Metrics>, crate::engine::value::Scaled, Rc<crate::engine::tfm::Metrics>)>,
     pub(crate) line_print: bool,

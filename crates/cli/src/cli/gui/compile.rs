@@ -254,9 +254,10 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     let pdf = work.join(wrote.file("pdf"));
     let log = crate::util::read_to_string(work.join(wrote.file("log"))).unwrap_or_default();
     let gave = pdf.is_file() && !no_output(&log);
+    let mut undrawn = None;
     let (labels, keys) = if gave {
         if request["pages"].as_bool() != Some(false) {
-            run(
+            let drawn = run(
                 runs,
                 stop,
                 Command::new("pdftocairo")
@@ -265,6 +266,8 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
                     .arg(work.join("page"))
                     .current_dir(&work),
             )?;
+            let why = || format!("no page images, pdftocairo ended with {}: {}", drawn.status, said(&drawn));
+            undrawn = (!drawn.status.success()).then(why);
         }
         let (words, links, labels) = std::thread::scope(|scope| {
             let words = scope.spawn(|| {
@@ -332,7 +335,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         }
         outputs.push(json!({ "name": name, "size": entry.metadata().map(|m| m.len()).unwrap_or(0) }));
     }
-    let error = no_pdf_why(gave, &records, &out);
+    let error = undrawn.or_else(|| no_pdf_why(gave, &records, &out));
     let answer = json!({
         "error": error,
         "ahead": passes_ahead(&ran.join(&wrote.rest).join(crate::cli::compile::KEEP).join(format!("{}.stats", wrote.job)), started),

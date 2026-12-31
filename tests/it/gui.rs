@@ -24,6 +24,26 @@ impl Gui {
     }
 
     fn with(name: &str, files: &[(&str, &str)], flags: &[&str]) -> Gui {
+        Gui::launch(name, files, flags, &[], false)
+    }
+
+    /// With `--open` and an opener of its own, which writes its arguments into `argv`.
+    #[cfg(unix)]
+    fn with_opener(name: &str, files: &[(&str, &str)]) -> Gui {
+        Gui::launch(name, files, &[], &[], true)
+    }
+
+    fn in_env(name: &str, files: &[(&str, &str)], flags: &[&str], env: &[(&str, std::ffi::OsString)]) -> Gui {
+        Gui::launch(name, files, flags, env, false)
+    }
+
+    fn launch(
+        name: &str,
+        files: &[(&str, &str)],
+        flags: &[&str],
+        env: &[(&str, std::ffi::OsString)],
+        open: bool,
+    ) -> Gui {
         let root = crate::support::scratch_dir(
             Path::new(env!("CARGO_MANIFEST_DIR"))
                 .join("target/scratch/gui-test")
@@ -39,18 +59,37 @@ impl Gui {
         std::fs::create_dir_all(site.join("play")).unwrap();
         let page = r#"<main><script id="satex-play" type="application/json">{"packages":[{"id":"x"}]}</script></main>"#;
         std::fs::write(site.join("play/index.html"), page).unwrap();
-        let mut child = crate::support::satex()
+        let mut satex = crate::support::satex();
+        satex
             // the server's builds, its log and the folders it remembers: never the user's
             .env("XDG_CACHE_HOME", root.join("cache-home"))
+            .envs(env.iter().map(|(k, v)| (k, v)))
             .args(flags)
             .arg("gui")
             .arg(&dir)
             .arg("--site")
             .arg(&site)
-            .args(["--no-open", "--port", "0"])
-            .stdout(Stdio::piped())
-            .spawn()
-            .expect("satex gui starts");
+            .args(["--port", "0"])
+            .stdout(Stdio::piped());
+        if !open {
+            satex.arg("--no-open");
+        }
+        #[cfg(unix)]
+        if open {
+            use std::os::unix::fs::PermissionsExt;
+            let bin = root.join("bin");
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::create_dir_all(root.join("home")).unwrap();
+            let script = format!("#!/bin/sh\necho \"$@\" > '{}'\n", root.join("argv").display());
+            for opener in ["xdg-open", "open"] {
+                std::fs::write(bin.join(opener), &script).unwrap();
+                std::fs::set_permissions(bin.join(opener), std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let path = std::env::join_paths(std::iter::once(bin).chain(std::env::split_paths(&path))).unwrap();
+            satex.env("PATH", path).env("HOME", root.join("home"));
+        }
+        let mut child = satex.spawn().expect("satex gui starts");
         let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
         let mut url = String::new();
         while !url.contains("token=") {
@@ -101,7 +140,8 @@ fn gui_serves_only_its_own_browser() {
     assert!(gui.ask("GET", "/__satex/local", &rebound, "").0.contains("403"));
     let (head, _) = gui.ask("GET", &format!("/play/?token={}", gui.token), &host, "");
     assert!(
-        head.contains("303") && head.contains(&format!("satex-gui={}; HttpOnly; SameSite=Strict", gui.token)),
+        head.contains("Refresh: 0; url=/play/")
+            && head.contains(&format!("satex-gui={}; HttpOnly; SameSite=Strict", gui.token)),
         "{head}"
     );
     let (_, local) = gui.page("GET", "/__satex/local", "");
@@ -110,6 +150,43 @@ fn gui_serves_only_its_own_browser() {
     assert_eq!(local["files"][0][0], "main.tex");
     let (_, page) = gui.page("GET", "/play/", "");
     assert!(page.contains("\"local\"") && page.contains("\"packages\":[]"), "{page}");
+}
+
+/// Every user of the machine reads a command line, so the browser is started with a file only this user reads.
+#[cfg(unix)]
+#[test]
+fn gui_hands_the_browser_no_secret_on_its_command_line() {
+    use std::os::unix::fs::PermissionsExt;
+    let gui = Gui::with_opener("opener", &[("main.tex", "hello\\bye\n")]);
+    let told = gui.root.join("argv");
+    let mut argv = String::new();
+    crate::support::poll(std::time::Duration::from_secs(20), || {
+        argv = std::fs::read_to_string(&told).unwrap_or_default();
+        argv.ends_with('\n')
+    });
+    assert!(argv.ends_with('\n') && !argv.contains(&gui.token), "{argv}");
+    let page = PathBuf::from(argv.trim_end());
+    let mode = |p: &Path| p.metadata().unwrap().permissions().mode() & 0o777;
+    // no other user gets into the folder, let alone at the file
+    assert_eq!((mode(&page), mode(page.parent().unwrap())), (0o600, 0o700));
+    assert!(std::fs::read_to_string(&page).unwrap().contains(&gui.token));
+    // gone once the secret came in, and when the server is ended before that
+    let host = format!("Host: 127.0.0.1:{}\r\n", gui.port);
+    gui.ask("GET", &format!("/play/?token={}", gui.token), &host, "");
+    crate::support::poll(std::time::Duration::from_secs(20), || !page.parent().unwrap().exists());
+    assert!(!page.parent().unwrap().exists());
+    let mut gui_ended = Gui::with_opener("opener-ended", &[("main.tex", "x\\bye\n")]);
+    let told = gui_ended.root.join("argv");
+    crate::support::poll(std::time::Duration::from_secs(20), || {
+        argv = std::fs::read_to_string(&told).unwrap_or_default();
+        argv.ends_with('\n')
+    });
+    let page = PathBuf::from(argv.trim_end());
+    assert!(page.is_file(), "{argv}");
+    // SAFETY: a signal to the child this test started. Not SIGINT, which a background shell has it ignore.
+    unsafe { libc::kill(gui_ended.child.id() as libc::pid_t, libc::SIGTERM) };
+    let _ = gui_ended.child.wait();
+    assert!(!page.parent().unwrap().exists());
 }
 
 #[test]
@@ -148,7 +225,7 @@ fn gui_reads_and_writes_inside_the_project_only() {
         &format!("Host: 127.0.0.1:{}\r\n", gui.port),
         "",
     );
-    assert!(head.contains("303") && !head.lines().any(|l| l.starts_with("X-Evil")), "{head}");
+    assert!(head.contains("Refresh: 0; url=/x") && !head.lines().any(|l| l.starts_with("X-Evil")), "{head}");
     assert!(gui.page("PUT", &file(&gui.dir.join("sub/new.tex")), "new").0.contains("200"));
     assert_eq!(std::fs::read_to_string(gui.dir.join("sub/new.tex")).unwrap(), "new");
     gui.page("PUT", &file(&gui.dir.join("crlf.tex")), "a\nc\n");
@@ -699,6 +776,18 @@ fn the_first_build_of_a_folder_needs_the_users_click() {
     assert!(build(true).contains("no main file"), "{}", build(true));
     assert!(build(false).contains("no main file"), "{}", build(false));
     assert!(page().contains("\"trusted\":true"), "{}", page());
+}
+
+#[cfg(unix)]
+#[test]
+fn pages_that_cannot_be_drawn_are_said() {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("gui-broken-pdftocairo"));
+    let path = crate::support::broken_tool(&dir, "pdftocairo");
+    let gui = Gui::in_env("undrawn", &[("main.tex", "")], &[], &[("PATH", path)]);
+    let text = "\\documentclass{article}\n\\begin{document}\none\n\\end{document}\n";
+    let ask = serde_json::json!({ "main": "main.tex", "files": { "main.tex": text }, "asked": true });
+    let answer = gui.page("POST", "/__satex/compile", &ask.to_string()).1;
+    assert!(answer.contains("no page images, pdftocairo ended with") && answer.contains("broken tool"), "{answer}");
 }
 
 #[test]

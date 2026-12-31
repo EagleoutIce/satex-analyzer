@@ -322,6 +322,30 @@ fn a_language_server_on_tcp_knows_its_client() {
         let said = ask(&mut serve("127.0.0.1", token), bytes);
         assert_eq!(said.contains("\"capabilities\""), served, "{name}: {said}");
     }
+    // a stranger who connects first, stays silent, tells a wrong secret or announces a huge message ends nothing
+    let mut server = serve("127.0.0.1", Some("s"));
+    let connect = || {
+        let mut stream = None;
+        crate::support::poll(std::time::Duration::from_secs(20), || {
+            stream = std::net::TcpStream::connect(format!("127.0.0.1:{port}")).ok();
+            stream.is_some()
+        });
+        let stream = stream.expect("the server listens");
+        stream.set_read_timeout(Some(std::time::Duration::from_secs(20))).unwrap();
+        stream
+    };
+    let silent = connect();
+    for bytes in [hello(serde_json::json!({ "token": "x" })), format!("Content-Length: {}\r\n\r\n", 1u64 << 32)] {
+        let mut stranger = connect();
+        stranger.write_all(bytes.as_bytes()).unwrap();
+        let mut said = Vec::new();
+        // closed by the server: the read ends
+        stranger.read_to_end(&mut said).expect("closed");
+        assert!(!String::from_utf8_lossy(&said).contains("capabilities"));
+    }
+    let said = ask(&mut server, hello(serde_json::json!({ "token": "s" })));
+    assert!(said.contains("\"capabilities\""), "{said}");
+    drop(silent);
     let mut server = serve("127.0.0.1", None);
     let mut err = std::io::BufRead::lines(std::io::BufReader::new(server.stderr.take().expect("piped")));
     let line = err.find_map(|l| l.ok().filter(|l| l.contains("initializationOptions.token"))).expect("the secret");

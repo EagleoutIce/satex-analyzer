@@ -349,6 +349,25 @@ const AGREES: &[crate::support::PairRow] = &[
     ),
     // tex.web § 509: the conditional is open while its number is read.
     ("ifcase_counts_itself_in_its_number", &[(r"\edef\R{\ifcase\currentiflevel 0\or1\or2\fi}", "1")]),
+    // tex.web § 782: as an active character `\tabskip` still sets the glue between columns.
+    (
+        "tabskip_as_an_active_character_in_a_preamble",
+        &[(
+            r"\catcode`&=4 \catcode`!=13 \let!\tabskip \setbox1\vbox{\halign{#!5pt&#\cr\hskip1pt&\hskip1pt\cr}}\edef\R{\the\wd1}",
+            "12.0pt",
+        )],
+    ),
+    // tex.web §§ 1236, 1237: an active character may stand for `\count` and its kind.
+    (
+        "arithmetic_through_an_active_character",
+        &[
+            (r"\catcode`!=13 \let!\count \count1=10 \advance!1by-1 \edef\R{\the\count1}", "9"),
+            (r"\catcode`!=13 \let!\count \count1=10 \multiply!1by2 \divide!1by5 \edef\R{\the!1}", "4"),
+            (r"\catcode`!=13 \let!\dimen \dimen1=3pt \advance!1by-1pt \edef\R{\the\dimen1}", "2.0pt"),
+            (r"\catcode`!=13 \let!\skip \skip1=3pt \advance!1by1pt plus1fil \edef\R{\the\skip1}", "4.0pt plus 1.0fil"),
+            (r"\catcode`!=13 \countdef!=1 \count1=3 \advance!by1 \edef\R{\the!}", "4"),
+        ],
+    ),
     // tex.web § 392: a token is compared with the delimiter before it is asked whether it is `\par`.
     (
         "par_delimits_an_argument_of_a_short_macro",
