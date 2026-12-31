@@ -21,15 +21,15 @@ import site_names
 
 
 def statuses(results):
-    """name -> pass, flaky (failed, then passed alone), known (in known-red.json) or fail."""
-    said = {"pass": "pass", "green-known": "pass", "FLAKY": "flaky", "known-red": "known"}
+    """name -> pass, known (in known-red.json) or fail: a scenario red in one round (FLAKY) has failed."""
+    said = {"pass": "pass", "green-known": "pass", "known-red": "known"}
     return {r["name"]: said.get(r["status"], "fail") for path in results for r in json.loads(path.read_text())}
 
 
 def judge(want, before, now):
     """(e2e.json of this site, what blocks it, what is red) for the wanted `(name, alive)`."""
     site = {name: now.get(name, "did not run") for name, _ in want}
-    green = ("pass", "flaky")
+    green = ("pass",)
     blocks = [f"{n}: the site does not work ({site[n]})" for n, alive in want if alive and site[n] not in green]
     if not any(alive for _, alive in want):
         blocks.append("no scenario says whether the site works")
@@ -72,13 +72,12 @@ def main():
     for part, missing in lost.items():
         print(f"gone from {part}:", *missing, sep="\n  ")
         blocks.append(f"{part}: {len(missing)} names of the live site are gone, {', '.join(n.split(chr(9))[0] for n in missing[:3])}")
-    green = ("pass", "flaky")
+    green = ("pass",)
     fresh = [n for n in site if n not in old]
     fresh += [f"{part}: {len(n)}" for part in (new or {}) if live and part != site_names.SOURCES
               and (n := set(new[part]) - set(live.get(part, ())))]
     text = table([("blocked by", blocks), ("red but deployed" if not blocks else "red", red), ("removed on purpose", removed), ("new", fresh),
-                  ("better", [n for n, s in site.items() if s in green and old.get(n) not in (None, *green)]),
-                  ("flaky", [n for n, s in site.items() if s == "flaky"])])
+                  ("better", [n for n, s in site.items() if s in green and old.get(n) not in (None, *green)])])
     print(text)
     for said in blocks:
         print(f"::error title=not deployed::{said}")

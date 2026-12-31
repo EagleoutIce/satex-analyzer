@@ -1,5 +1,4 @@
-import { sleep } from '../lib.mjs';
-import { ctx } from '../engine.mjs';
+import { ctx, rest } from '../engine.mjs';
 
 const OUT = `(() => {
   // a closed fold has no layout of its own
@@ -48,7 +47,7 @@ export async function pages(p, sc) {
     if (!await go(url)) { res.fails.push(`${new URL(url).pathname} does not load`); continue; }
     for (const [width, height] of sc.sizes) {
       await p.s('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: width < 500 });
-      await sleep(60);
+      await rest(p);
       for (const [where, text, px] of await p.eval(OUT)) res.fails.push(`${new URL(url).pathname} at ${width} px: "${text}" sticks ${px} px out of ${where}`);
     }
   }

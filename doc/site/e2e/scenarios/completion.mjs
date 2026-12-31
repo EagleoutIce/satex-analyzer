@@ -1,11 +1,11 @@
 import { MARKUP, KINDS, is, after, at } from './sources.mjs';
 import { LOADED, INDEXED } from './braces.mjs';
 
-const ROWS = `new Promise((r) => setTimeout(() => { const li = [...document.querySelectorAll('.cm-tooltip-autocomplete li')], h = new Set(li.map((x) => Math.round(x.getBoundingClientRect().height)));
-  r(li.length + ' rows, icons ' + li.filter((x) => x.querySelectorAll('.cm-math-symbol').length === 1 && !x.querySelector('.cm-completionIcon')).length + ', heights ' + h.size); }, 1500))`;
+const ROWS = `(() => { const li = [...document.querySelectorAll('.cm-tooltip-autocomplete li')], h = new Set(li.map((x) => Math.round(x.getBoundingClientRect().height)));
+  return li.length + ' rows, icons ' + li.filter((x) => x.querySelectorAll('.cm-math-symbol').length === 1 && !x.querySelector('.cm-completionIcon')).length + ', heights ' + h.size; })()`;
 
 export default [
-  { kind: 'user', example: 'hello.tex', name: 'complete-rows', do: [{ editor: '\\begin{document}', before: true }, { type: '\\se' }, { js: ROWS }],
+  { kind: 'user', example: 'hello.tex', name: 'complete-rows', do: [{ editor: '\\begin{document}', before: true }, { type: '\\se' }, { until: { sel: '.cm-tooltip-autocomplete li' }, ms: 15000 }, { rest: true }, { js: ROWS }],
     expect: [{ js: /^(\d+) rows, icons \1, heights 1$/ }],
     steps: 'hello.tex; type `\\se` in the editor: each row of the list has one icon cell and the rows are as high as each other (was: `ƒ` and a symbol on some rows, taller rows with argument chips)' },
   { name: 'fz-complete-fast', source: MARKUP, example: 'hello.tex', word: is('second'), src: /a second/, keys: [' \\emp', 'Tab', 'Quokka'], speed: 'burst', settle: true, expect: () => null, contains: [/\\emph\{?Quokka/],

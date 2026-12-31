@@ -1,5 +1,4 @@
-import { sleep } from '../lib.mjs';
-import { setText } from '../engine.mjs';
+import { setText, rest } from '../engine.mjs';
 import { open } from './tikz.mjs';
 
 const J = JSON.stringify;
@@ -22,7 +21,7 @@ async function stroke(p, pts, finger) {
   await send('mousePressed', xy[0]);
   for (const q of xy.slice(1)) await send('mouseMoved', q);
   await send('mouseReleased', xy.at(-1));
-  await sleep(100);
+  await rest(p);
 }
 const arc = (cx, cy, r, from, to) => Array.from({ length: 25 }, (_, i) => { const t = from + (to - from) * i / 24; return [cx + r * Math.cos(t), cy + r * Math.sin(t)]; });
 
@@ -34,7 +33,7 @@ export async function freehand(p, sc) {
   await p.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: sc.theme ?? 'light' }] });
   await open(p, 'hello.tex');
   await setText(p, DOC);
-  if (!await p.until(`(() => { const h = satexHealth(); return h.text.includes('(s2)') && !h.busy && !h.running && !h.pending; })()`, 60000)) throw new Error(`no run of the text ended: ${J(await p.eval(`(({ busy, running, pending, text }) => ({ busy, running, pending, text: text.length }))(satexHealth())`))}`);
+  if (!await p.until(`(() => { const h = satexHealth(); return h.text.includes('(s2)') && !satexStill(); })()`, 60000)) throw new Error(`no run of the text ended: ${J(await p.eval(`(({ busy, running, pending, text }) => ({ busy, running, pending, text: text.length }))(satexHealth())`))}`);
   await p.eval(`satexWidget('tikz', 4, 3)`);
   if (!await p.until(`document.querySelector('${CANVAS}')?.getBoundingClientRect().width > 50`, 60000)) throw new Error('the figure editor did not open');
   const chips = () => p.eval(`[...document.querySelectorAll('dialog[open] .tv-readings .tv-chip')].map((b) => (b.ariaPressed === 'true' ? '*' : '') + b.textContent)`);

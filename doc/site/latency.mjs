@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
-import { chromium, scratchDir } from './profile.mjs';
+import { launch } from './e2e/lib.mjs';
+import { chromium } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:8000/';
 const TRIES = Number(process.env.TRIES ?? 5);
@@ -8,18 +8,12 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const chrome = chromium();
 if (!chrome) { console.log('skip: no Chromium (set CHROME)'); process.exit(0); }
-const port = 9300 + Math.floor(Math.random() * 600);
-const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', `--remote-debugging-port=${port}`, `--user-data-dir=${scratchDir()}`,
-  '--window-size=1440,1000', 'about:blank'], { stdio: 'ignore' });
+const b = await launch({ size: [1440, 1000] });
 try {
   let target;
-  for (let i = 0; i < 100 && !target; i++) { await sleep(200); try { target = (await (await fetch(`http://127.0.0.1:${port}/json`)).json()).find((x) => x.type === 'page'); } catch {} }
-  const ws = new WebSocket(target.webSocketDebuggerUrl);
-  await new Promise((r) => { ws.onopen = r; });
-  let id = 0;
-  const replies = new Map();
-  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.id) replies.get(m.id)?.(m); };
-  const send = (method, params = {}) => new Promise((r) => { replies.set(++id, r); ws.send(JSON.stringify({ id, method, params })); });
+  for (let i = 0; i < 100 && !target; i++) { await sleep(100); target = (await b.cdp.send('Target.getTargets')).targetInfos.find((t) => t.type === 'page'); }
+  const { sessionId } = await b.cdp.send('Target.attachToTarget', { targetId: target.targetId, flatten: true });
+  const send = (method, params = {}) => b.cdp.raw(method, params, sessionId);
   const js = async (expr) => {
     const r = await send('Runtime.evaluate', { expression: `(async () => { ${expr} })()`, awaitPromise: true, returnByValue: true });
     if (r.result?.exceptionDetails) throw new Error(`${expr.slice(0, 80)}: ${r.result.exceptionDetails.exception?.description}`);
@@ -76,6 +70,6 @@ try {
   console.table(rows);
   console.log('messages posted to the worker:', JSON.stringify(await js(`return window.__posted`)));
 } finally {
-  proc.kill();
+  b.close();
 }
 process.exit(0);

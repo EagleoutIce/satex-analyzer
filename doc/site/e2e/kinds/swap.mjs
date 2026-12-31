@@ -1,7 +1,6 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep } from '../lib.mjs';
-import { load, settled, ctx } from '../engine.mjs';
+import { load, settled, ctx, rest, still, pace } from '../engine.mjs';
 import { PROBE, judgeFrames } from './frames.mjs';
 
 const J = JSON.stringify;
@@ -66,22 +65,22 @@ export async function swap(p, sc) {
   for (const k of await p.eval(`[...document.querySelectorAll('#pdf-layer-list input[data-layer]')].map((i) => i.dataset.layer)`)) await d.act({ check: { sel: `#pdf-layer-${k}` }, want: (sc.layers ?? []).includes(k) });
   if (!await settled(p)) throw new Error('the page never settled before the typing');
   await d.until('oneBuild', 30000);
-  await sleep(1500);
+  await rest(p, 1500);
   if (sc.via === 'pdf') {
     const b = await d.word({ ...sc.word, scroll: [80, 200] });
     if (!b) throw new Error(`no word ${J(sc.word)}`);
     await p.mouse(b[2] - 0.5, (b[1] + b[3]) / 2);
     if (!await d.until('caret', 20000)) throw new Error('click: no caret');
-    await sleep(600);
+    await rest(p);
   } else {
     const at = await d.point({ src: sc.at, k: sc.k ?? sc.at.length });
     if (!at) throw new Error(`no ${J(sc.at)} in the editor`);
     await p.mouse(...at);
     await d.act({ caret: { src: sc.at, k: sc.k ?? sc.at.length } });
-    await sleep(300);
+    await rest(p);
   }
   // a page scrolled to after the caret is placed (the pages follow the editor's cursor when it moves)
-  if (sc.scrollTo) { await p.eval(`document.querySelector('#play-pdf .pdf-page[data-page="${sc.scrollTo}"]').scrollIntoView({ block: 'start' })`); await sleep(800); }
+  if (sc.scrollTo) { await p.eval(`document.querySelector('#play-pdf .pdf-page[data-page="${sc.scrollTo}"]').scrollIntoView({ block: 'start' })`); await rest(p); }
   await p.eval(PROBE);
   await p.eval(SAMPLER);
   const GEN = `Math.max(0, ...[...document.querySelectorAll('#play-pdf .pdf-page img')].map((i) => i.__build?.gen ?? 0))`;
@@ -91,13 +90,13 @@ export async function swap(p, sc) {
   let shots = 0, shooting = !!dump;
   if (dump) mkdirSync(dump, { recursive: true });
   const t0 = Date.now();
-  const film = dump ? (async () => { while (shooting) { const t = Date.now(); await p.shot(join(`${sc.name}-frames`, `${String(shots++).padStart(4, '0')}-${String(t - t0).padStart(6, '0')}.png`)).catch(() => {}); await sleep(Math.max(0, 100 - (Date.now() - t))); } })() : null;
+  const film = dump ? (async () => { while (shooting) { const t = Date.now(); await p.shot(join(`${sc.name}-frames`, `${String(shots++).padStart(4, '0')}-${String(t - t0).padStart(6, '0')}.png`)).catch(() => {}); await pace(Math.max(0, 100 - (Date.now() - t))); } })() : null;
   await p.eval('self.__swap.on = true');
-  await sleep(300);
+  await p.eval('satexFrames()');
   let seed = 4711;
   const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648, [lo, hi] = sc.ms ?? [60, 160];
   for (const k of sc.keys) {
-    if (k === 'Pause') { await sleep(sc.pauseMs ?? 1500); continue; }
+    if (k === 'Pause') { await still(p, 0, sc.pauseMs ?? 1500); continue; }
     // `Landed`: the keys rest until a build newer than the last one waited for is shown (a page typed on keeps its older
     // image, and keys that never rest see the last build only). `Build`: one is under way, the one before shown
     if (k === 'Landed' || k === 'Build') {
@@ -106,11 +105,10 @@ export async function swap(p, sc) {
       [mark, waited] = [await p.eval(GEN), true];
       continue;
     }
-    for (const ch of /^(Enter|Backspace)$/.test(k) ? [k] : [...k]) { await p.key(ch); await sleep(lo + rand() * (hi - lo)); }
+    for (const ch of /^(Enter|Backspace)$/.test(k) ? [k] : [...k]) { await p.key(ch); await pace(lo + rand() * (hi - lo)); }
   }
-  await sleep(500);
   const done = await settled(p, 120000) && await d.until(['built', 'oneBuild'], 60000);
-  await sleep(1200);
+  await still(p, 1200);
   await p.eval('self.__swap.on = false');
   shooting = false;
   await film;

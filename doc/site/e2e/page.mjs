@@ -1,8 +1,13 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { still } from '../quiet.mjs';
 
-export const PROBE = readFileSync(new URL('probe.js', import.meta.url), 'utf8');
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+export const PROBE = `self.satexStill = ${still};\n` + readFileSync(new URL('probe.js', import.meta.url), 'utf8');
+/** The one limit of every wait for rest (a fresh profile's first run builds the kernel cache: minutes). */
+export const REST_MS = 240000;
+/** The input's own rhythm: a gap between keys or mouse events, a press held, a hover dwell. No wait for the page: at most this. */
+export const PACE_MAX = 200;
+export const pace = (ms) => { if (!(ms <= PACE_MAX)) throw new Error(`pace(${ms}): at most ${PACE_MAX} ms, wait for rest, an event or a condition`); return new Promise((r) => setTimeout(r, ms)); };
 const ease = (t) => t < .5 ? 2 * t * t : 1 - (-2 * t + 2) ** 2 / 2;
 
 /** Opens an example as a person does: its row, once listed, with the file tree opened first where the screen is too narrow to show it. */
@@ -15,7 +20,8 @@ export async function pickExample(d, name) {
   if (folded) await d.act({ press: { sel: '#play-treetoggle' } });
 }
 
-export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}) {
+// `rests`: a step without a condition of its own ends when the page is at rest again (the e2e suite; a recording keeps its own times)
+export function driver(send, { scale = () => 1, deadline = () => Infinity, rests = false, linger = pace } = {}) {
   let at = [1, 1];
   const d = {
     async run(cmd) {
@@ -30,6 +36,33 @@ export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}
       const left = Math.max(0, Math.min(ms * scale(), deadline() - Date.now()));
       return d.run({ until: c, ms: left, hold }).catch(() => false);
     },
+    /** Waits until the page is at rest (for `hold` ms): '' or what it still has coming. */
+    async still(ms = REST_MS, hold = 0) {
+      const left = Math.max(0, Math.min(ms * scale(), deadline() - Date.now()));
+      return d.run({ rest: { ms: left, hold } });
+    },
+    async rest(ms = REST_MS, hold = 0) {
+      const why = await d.still(ms, hold);
+      if (why) throw Object.assign(new Error(`not at rest after ${ms / 1000} s: ${why}`), { wait: true });
+    },
+    /** Time itself is tested: fails when `what` (the condition `not`) happens within `ms`. */
+    async quietFor(ms, what, not) {
+      if (!not) throw new Error(`quiet for ${ms} ms without a condition (${what}): that is a sleep`);
+      let held;
+      if (typeof not === 'string' && !/^\w+$/.test(not)) {
+        const r = await send('Runtime.evaluate', { expression: `satexPoll(() => (${not}), ${ms}).then(Boolean)`, awaitPromise: true, returnByValue: true });
+        if (r.exceptionDetails) throw new Error(`quietFor(${what}): ${r.exceptionDetails.exception?.description}`);
+        held = r.result.value;
+      } else {
+        await d.cond(not);
+        held = await d.run({ until: not, ms });
+      }
+      if (held) throw new Error(`${what} within ${ms} ms; the page: ${await d.state()}`);
+    },
+    /** An event during a build: 'buildStarted', 'buildLanded' (both since `{ mark: 'builds' }`), 'echo'. */
+    async event(name, ms = REST_MS) {
+      if (!await d.until(name, ms)) throw Object.assign(new Error(`no ${name} within ${ms / 1000} s; the page: ${await d.state()}`), { wait: true });
+    },
     health: () => d.run({ health: true }),
     text: () => d.run({ text: true }),
     word: async (t) => { const w = await d.run({ words: t }); return w && [...w.box, w.page, w.text, w.k]; },
@@ -37,7 +70,7 @@ export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}
     mouse: async (type, [x, y], extra = {}) => { at = [x, y]; return send('Input.dispatchMouseEvent', { type, x, y, button: 'none', ...extra }); },
     async glide(to, ms, extra = {}) {
       const a = at, n = Math.max(1, Math.round(ms / 30));
-      for (let i = 1; i <= n; i++) { const e = ease(i / n); await d.mouse('mouseMoved', [a[0] + (to[0] - a[0]) * e, a[1] + (to[1] - a[1]) * e], extra); await sleep(ms / n); }
+      for (let i = 1; i <= n; i++) { const e = ease(i / n); await d.mouse('mouseMoved', [a[0] + (to[0] - a[0]) * e, a[1] + (to[1] - a[1]) * e], extra); await linger(ms / n); }
     },
     async target(t) { const p = await d.point(t); if (!p) throw new Error(`nothing at ${JSON.stringify(t)}; the page: ${await d.state()}`); return p; },
     async click(t, { right = false, double = false, glide, after, hoverOnly = false } = {}) {
@@ -52,16 +85,16 @@ export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}
         const button = right ? 'right' : 'left';
         for (const n of double ? [1, 2] : [1]) for (const type of ['mousePressed', 'mouseReleased']) await d.mouse(type, p, { button, buttons: type === 'mousePressed' ? (right ? 2 : 1) : 0, clickCount: n });
       }
-      if (after) await sleep(after);
+      if (after) await linger(after);
     },
     async drag(from, to, ms = 900) {
       const a = await d.target(from), b = await d.target(to), n = Math.max(8, Math.round(ms / 30));
       await d.glide(a, Math.min(500, Math.hypot(a[0] - at[0], a[1] - at[1]) * 2));
       await d.mouse('mousePressed', a, { button: 'left', buttons: 1, clickCount: 1 });
-      for (let i = 1; i <= n; i++) { const e = ease(i / n); await d.mouse('mouseMoved', [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e], { button: 'left', buttons: 1 }); await sleep(ms / n); }
+      for (let i = 1; i <= n; i++) { const e = ease(i / n); await d.mouse('mouseMoved', [a[0] + (b[0] - a[0]) * e, a[1] + (b[1] - a[1]) * e], { button: 'left', buttons: 1 }); await linger(ms / n); }
       await d.mouse('mouseReleased', b, { button: 'left', buttons: 0, clickCount: 1 });
     },
-    async type(text, pace = () => 70 + Math.random() * 60) {
+    async type(text, gap = () => 70 + Math.random() * 60) {
       const KEYS = { '\t': ['Tab', 9], '\n': ['Enter', 13] };
       for (const c of text) {
         // a sign (`$`, `\`, `_`, `}`) has no key code of its own here: its code as a letter would be Home, F12…
@@ -70,7 +103,7 @@ export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}
         const base = { key, code: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code };
         await send('Input.dispatchKeyEvent', { type: 'keyDown', ...base, ...(KEYS[c] ? (c === '\n' ? { text: '\r' } : {}) : { text: c }) });
         await send('Input.dispatchKeyEvent', { type: 'keyUp', ...base });
-        await sleep(pace());
+        await pace(gap());
       }
     },
     async key(k, { shift = false, ctrl = false } = {}) {
@@ -93,7 +126,7 @@ export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}
         const row = { sel: ':scope > button', within: '.pa-menu', exact: path[i], left: 40 }, at = await d.point(row);
         if (!at) throw new Error(`no ${JSON.stringify(path[i])} in ${JSON.stringify(await d.run({ labels: { sel: ':scope > button', within: '.pa-menu' } }))}`);
         await d.mouse('mouseMoved', at);
-        await sleep(pause);
+        await linger(pause);
         if (i === path.length - 1) for (const type of ['mousePressed', 'mouseReleased']) await d.mouse(type, at, { button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
       }
     },
@@ -120,7 +153,11 @@ export function driver(send, { scale = () => 1, deadline = () => Infinity } = {}
         if (!s.until && await d.act(s.do) === false) throw new Error(`nothing to act on: ${JSON.stringify(s.do).slice(0, 160)}; the page: ${await d.state()}`);
         if (!ok) throw Object.assign(new Error(`never held: ${JSON.stringify(s.until).slice(0, 160)}; the page: ${await d.state()}`), { wait: true });
       } else if (s.until && !await d.until(s.until, s.ms ?? 120000)) throw Object.assign(new Error(`never held: ${JSON.stringify(s.until).slice(0, 160)}; the page: ${await d.state()}`), { wait: true });
-      if (s.wait) await sleep(s.wait);
+      if (s.pace) await pace(s.pace);
+      // (a recording's own timing, `linger`: the suite's refuses a long one)
+      if (s.wait) await linger(s.wait);
+      else if (s.quiet) await d.quietFor(s.quiet, s.what ?? JSON.stringify(s.not), s.not);
+      else if (rests && !s.until && s.rest !== false) await d.rest(s.ms);
     },
   };
   return d;

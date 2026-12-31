@@ -2,7 +2,7 @@ import { fork } from 'node:child_process';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browser, page } from './lib.mjs';
+import { browser, page, poll } from './lib.mjs';
 import { ctx, KINDS, reseed } from './engine.mjs';
 import { cookie } from './token.mjs';
 import { guarded, keep, soon } from './guard.mjs';
@@ -48,7 +48,7 @@ import { SCENARIOS, TIERS } from './scenarios/index.mjs';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1]; };
 const list = (n) => (arg(n, '') ?? '').split(',').filter(Boolean);
-const tier = arg('tier', 'quick'), only = list('only'), areas = list('area'), repeat = +arg('repeat', '1'), again = process.argv.includes('--again');
+const tier = arg('tier', 'quick'), only = list('only'), areas = list('area'), repeat = +arg('repeat', '1');
 if (tier !== 'full' && !(tier in TIERS)) throw new Error(`--tier ${tier}: full, ${Object.keys(TIERS).join(' or ')}`);
 const URLS = arg('url') ? [arg('url')] : arg('port', '8472').split(',').map((p) => `http://127.0.0.1:${p}/play/`);
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
@@ -80,11 +80,12 @@ async function ready(url) {
   const { name, value } = cookie(url), headers = { cookie: `${name}=${value}` };
   const t0 = Date.now(), status = () => fetch(new URL('/__satex/compile', url), { headers }).then((r) => r.json()).catch(() => ({}));
   let said = false;
-  while ((await status()).warming) {
-    if (Date.now() - t0 > +(process.env.E2E_WARM_MS ?? 1800000)) { console.error('the server still builds its TeX caches: E2E_WARM_MS'); process.exit(2); }
+  const warm = await poll(async () => {
+    if (!(await status()).warming) return true;
     if (!said) { console.log(`waiting for the server at ${url} to build its TeX caches…`); said = true; }
-    await new Promise((ok) => setTimeout(ok, 500));
-  }
+    return false;
+  }, +(process.env.E2E_WARM_MS ?? 1800000), 500);
+  if (!warm) { console.error('the server still builds its TeX caches: E2E_WARM_MS'); process.exit(2); }
   if (said) console.log(`server ready after ${Math.round((Date.now() - t0) / 1000)} s`);
 }
 
@@ -159,16 +160,12 @@ const TIMES = join(ROOT, 'target/e2e/times.json');
 let times = {};
 try { times = JSON.parse(readFileSync(TIMES, 'utf8')); } catch {}
 
-// With `--again`, what failed runs once more, alone, after the others: a page that was only late on a loaded machine passes then.
-const second = () => !again || hung ? [] : picked.filter((sc) => runs.get(sc.name)?.some((r) => r.status === 'FAIL')).map((sc) => ({ sc, round: repeat + 1 }));
-
 const jobs = Array.from({ length: repeat }, (_, i) => picked.map((sc) => ({ sc, round: i + 1 }))).flat();
 if (URLS.length === 1) {
   const w = await runner(URLS[0]);
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { w.close(); process.exit(130); });
   const all = async (of) => { for (const { sc, round } of of) { report(sc, await w.run(sc, round)); if (hung) break; } };
   await all(jobs);
-  await all(second());
   w.close();
 } else {
   const kids = [];
@@ -198,7 +195,6 @@ if (URLS.length === 1) {
   }
   await Promise.all(lanes);
   await work(kids[0], alone);
-  await work(kids[0], second());
   kids.forEach((k) => k.kill());
 }
 keep(TIMES, JSON.stringify({ ...times, ...Object.fromEntries([...runs].map(([n, rs]) => [n, Math.max(...rs.map((r) => r.ms))])) }));
@@ -219,5 +215,4 @@ keep(join(OUT, 'results.md'), md + '\n');
 keep(join(OUT, 'results.json'), JSON.stringify(rows, null, 1));
 console.log(`\n${count('pass')}/${rows.length} pass, ${count('FAIL')} fail, ${count('FLAKY')} flaky, ${count('known-red')} known red${count('green-known') ? `, ${count('green-known')} known red now green (remove from known-red.json)` : ''} · ${secs} s · ${join(OUT, 'results.md')}`);
 if (hung) console.log(`the run ended at ${hung}, which hung. Not run: ${picked.map((s) => s.name).filter((n) => !runs.has(n)).join(', ') || 'further rounds'}`);
-if (again) for (const r of rows.filter((x) => x.status === 'FLAKY')) console.log(`::warning title=flaky ${r.name}::failed, then passed alone: ${r.fails.join('; ').slice(0, 300)}`);
-process.exit(count('FAIL') || count('FLAKY') && !again ? 1 : 0);
+process.exit(count('FAIL') || count('FLAKY') ? 1 : 0);

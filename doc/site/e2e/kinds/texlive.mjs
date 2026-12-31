@@ -1,5 +1,4 @@
-import { sleep } from '../lib.mjs';
-import { ctx } from '../engine.mjs';
+import { ctx, rest, pace } from '../engine.mjs';
 
 const J = JSON.stringify;
 
@@ -101,7 +100,7 @@ export async function texlive(p, sc) {
     return true;
   };
   if (!await until('overview', overview)) return res;
-  await sleep(300);
+  await rest(p);
   const shift = await p.eval('self.__shift');
   if (shift > 0.05) fail(`the page moved while loading: ${shift.toFixed(3)}`);
   res.shot = await p.shot(`${sc.name}-overview.png`);
@@ -110,14 +109,14 @@ export async function texlive(p, sc) {
   if (sc.widths) {
     for (const w of sc.widths) {
       await size(w, 900);
-      await sleep(300);
+      await rest(p);
       await p.eval(`location.hash = ''`);
       if (!await until(`overview at ${w} px`, overview)) return res;
       await check(`overview, ${w} px`);
       await p.shot(`${sc.name}-${w}.png`);
       await p.eval(`location.hash = 'p=pgf'`);
       if (!await until(`package at ${w} px`, `document.querySelector('#tl-view h2')?.textContent === 'pgf'`)) return res;
-      await sleep(100);
+      await rest(p);
       await check(`pgf, ${w} px`);
       await p.eval(`location.hash = 'q=table'`);
       if (!await until(`results at ${w} px`, first)) return res;
@@ -136,18 +135,18 @@ export async function texlive(p, sc) {
     let from = [0, 0], idle = 0;
     const start = async () => { from = await now(); }, spent = async () => { const [t, at] = await now(); return t - from[0] - idle * (at - from[1]); };
     await p.eval(`document.getElementById('tl-search').focus()`);
-    await sleep(2500);
+    await rest(p);
     // the header moves by itself: what that takes is not the page's
     await start();
-    await sleep(1500);
+    await rest(p);
     { const [t, at] = await now(); idle = (t - from[0]) / (at - from[1]); }
     const keys = [];
-    for (const c of 'tikz') { await start(); await p.s('Input.insertText', { text: c }); await sleep(300); keys.push(await spent()); }
+    for (const c of 'tikz') { await start(); await p.s('Input.insertText', { text: c }); await rest(p); keys.push(await spent()); }
     if (!await until('hits', `${first} === 'tikz'`)) return res;
     await start();
     const wall = await p.eval(`new Promise((ok) => { const t = performance.now(), see = () => document.querySelector('.tl-head') ? ok(performance.now() - t) : requestAnimationFrame(see); document.querySelector('.tl-results th a').click(); see(); })`), head = await spent();
     if (!await until('the whole page', `document.querySelector('.tl-line-up li')`)) return res;
-    await sleep(200);
+    await rest(p);
     const all = await spent(), slowest = Math.max(...keys);
     res.info.speed = `key ${keys.map(Math.round).join(', ')} ms, click to name ${Math.round(head)} ms (${Math.round(wall)} ms on the clock), whole page ${Math.round(all)} ms`;
     if (slowest > sc.speed.key) fail(`a key costs ${Math.round(slowest)} ms`);
@@ -161,7 +160,7 @@ export async function texlive(p, sc) {
   await check('results');
   await p.key('Enter');
   if (!await until('package', `document.querySelector('#tl-view h2')?.textContent === 'tikz' && /part of pgf/.test(document.querySelector('.tl-head')?.textContent) && document.querySelector('.tl-line-up li')`)) return res;
-  await sleep(200);
+  await rest(p);
   await check('package');
   await p.shot(`${sc.name}-package.png`);
   await p.eval('history.back()');
@@ -250,7 +249,7 @@ export async function texlive(p, sc) {
   if (await p.until(`document.querySelector('.tl-narrow[data-fold]')`, 6000)) {
     if (await p.eval(`document.getElementById('s-commands').open`)) fail('the commands are not folded');
     await p.eval(`document.getElementById('tl-only').focus()`);
-    for (const c of 'url') { await p.s('Input.insertText', { text: c }); await sleep(30); }
+    for (const c of 'url') { await p.s('Input.insertText', { text: c }); await pace(30); }
     if (!await until('the commands with url', `(() => { const l = [...document.querySelectorAll('#s-commands .tl-cmd:not([hidden])')]; return !document.querySelector('#s-commands .tl-all') && document.getElementById('s-commands').open && l.length > 0 && l.every((e) => /url/i.test(e.textContent)) && document.activeElement.value === 'url'; })()`)) return res;
   }
 

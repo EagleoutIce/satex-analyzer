@@ -38,7 +38,7 @@ proc.stdio[4].on('data', (chunk) => {
 });
 let deadline = Infinity;
 const send = (method, params) => raw(method, params).then((r) => { if (r.error) throw new Error(`${method}: ${r.error.message}`); return r.result; });
-const drive = driver(send, { scale: () => scale, deadline: () => deadline });
+const drive = driver(send, { scale: () => scale, deadline: () => deadline, linger: sleep });
 
 async function open(file, config = null) {
   // a fresh page per entry: an example seen before comes back with its edits (drafts stay in memory), and a view left open or a run not yet in skews the next

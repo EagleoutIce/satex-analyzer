@@ -1,4 +1,4 @@
-import { sleep } from '../lib.mjs';
+import { rest } from '../engine.mjs';
 
 const J = JSON.stringify;
 
@@ -13,18 +13,18 @@ export async function follow(p, sc) {
   await p.until(`satexHealth().example === "spacing.tex"`, 30000);
   const files = await p.eval(`[...document.querySelectorAll('#play-files-tree .file')].map((f) => f.dataset.name)`);
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
-  await sleep(300);
+  await rest(p);
   const fresh = `(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.naturalWidth > 100 && satexPdfWords().some((w) => w[5] === 'office') && !document.querySelector('#play-pdf.pdf-running'); })()`;
   if (!await p.eval(fresh)) { await p.eval(`document.getElementById('pdf-compile').click()`); }
   if (!await p.until(fresh, 240000)) { await p.shot('follow-fail.png'); throw new Error(JSON.stringify(await p.eval(`[satexHealth().text?.slice(0, 80), document.getElementById('pdf-body')?.textContent.slice(0, 600)]`)) + 'no build: ' + await p.eval(`document.getElementById('pdf-status')?.textContent`)); }
-  await sleep(800);
+  await rest(p);
   const marks = `(() => { const out = []; for (const m of document.querySelectorAll('#pdf-body .pdf-mark')) { const pg = m.closest('.pdf-page'), img = pg.querySelector('img'), r = img.getBoundingClientRect(), q = m.getBoundingClientRect(), k = (img.naturalWidth * 72 / satexPdfWords().dpi) / r.width; out.push({ cls: m.className, l: (q.left - r.left) * k, t: (q.top - r.top) * k, r: (q.right - r.left) * k, d: (q.bottom - r.top) * k, fade: m.classList.contains('fade') }); } return out; })()`;
   const cursor = (line, ch) => p.eval(`(() => { const v = document.querySelector('#play-editor .cm-editor').satexView; v.focus(); v.dispatch({ selection: { anchor: v.state.doc.line(${line}).from + ${ch} } }); })()`);
   const words = await p.eval(`satexPdfWords().map((w) => [w[1], w[2], w[3], w[4], w[5]])`);
   const see = words.find((w) => w[4] === 'See'), hello = words.filter((w) => Math.abs(w[1] - see[1]) < 2);
   const right = Math.max(...hello.map((w) => w[2]));
   await cursor(7, 9);
-  await sleep(300);
+  await rest(p);
   const m1 = await p.eval(marks);
   ok('line 7: marks', m1.map((m) => `${m.cls} ${m.l.toFixed(0)}-${m.r.toFixed(0)} @${m.t.toFixed(0)}`));
   ok('line 7: hugs (right edge within 3bp of the row last word)', m1.filter((m) => !/word/.test(m.cls)).every((m) => Math.abs(m.r - right) < 3));
@@ -33,40 +33,40 @@ export async function follow(p, sc) {
   const box = await p.eval(`(() => { const pg = document.querySelector('#pdf-body .pdf-page'), r = pg.getBoundingClientRect(); return { x: r.x, y: r.y, width: Math.min(r.width, 520), height: 200 }; })()`);
   await p.shot(`${sc.name}-follow.png`, box);
   await cursor(10, 6);
-  await sleep(300);
+  await rest(p);
   const m2 = await p.eval(marks);
   ok('cursor move: moved to line 10', m2.length > 0 && JSON.stringify(m2) !== JSON.stringify(m1));
   ok('line 10: marks', m2.map((m) => `${m.cls} ${m.l.toFixed(0)}-${m.r.toFixed(0)} @${m.t.toFixed(0)}`));
   await p.shot(`${sc.name}-moved.png`, box);
   // the fade starts ~1.9 s after the cursor rests: polled, not slept, so a loaded machine only waits longer
   ok('rest: faded and gone after the cursor rests', !!await p.until(`${marks}.length === 0`, 8000));
-  await cursor(7, 2); await sleep(200);
+  await cursor(7, 2); await rest(p);
   ok('again on line 7', (await p.eval(marks)).length > 0);
   const views = await p.eval(`[...document.querySelectorAll('#pdf-views-sel option')].map((v) => v.value)`);
-  if (views.length > 1) { await p.drv.act({ choose: { sel: '#pdf-views-sel', value: views[1] } }); await sleep(100); ok(`view change (${views[1]}): gone`, (await p.eval(marks)).length === 0); await p.drv.act({ choose: { sel: '#pdf-views-sel', value: views[0] } }); }
-  await cursor(7, 4); await sleep(200);
-  await p.eval(`document.getElementById('pdf-follow').click()`); await sleep(100);
+  if (views.length > 1) { await p.drv.act({ choose: { sel: '#pdf-views-sel', value: views[1] } }); await rest(p); ok(`view change (${views[1]}): gone`, (await p.eval(marks)).length === 0); await p.drv.act({ choose: { sel: '#pdf-views-sel', value: views[0] } }); }
+  await cursor(7, 4); await rest(p);
+  await p.eval(`document.getElementById('pdf-follow').click()`); await rest(p);
   ok('follow off: gone', (await p.eval(marks)).length === 0);
-  await p.eval(`document.getElementById('pdf-follow').click()`); await sleep(200);
-  await cursor(7, 4); await sleep(200);
+  await p.eval(`document.getElementById('pdf-follow').click()`); await rest(p);
+  await cursor(7, 4); await rest(p);
   const w = await p.eval(`(() => { const x = satexPdfWords().find((w) => w[5] === 'findings'); const img = document.querySelector('#play-pdf .pdf-page[data-page="' + x[0] + '"] img'), r = img.getBoundingClientRect(), k = r.width / (img.naturalWidth * 72 / satexPdfWords().dpi); return [r.left + (x[1] + x[3]) / 2 * k, r.top + (x[2] + x[4]) / 2 * k]; })()`);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await p.mouse(...w); await sleep(400);
+  await p.mouse(...w); await rest(p);
   ok('Type caret: no stale mark on line 7', (await p.eval(marks)).every((m) => m.t > m1[0].d));
-  await p.key('Escape'); await sleep(200);
-  await cursor(7, 4); await sleep(200);
+  await p.key('Escape'); await rest(p);
+  await cursor(7, 4); await rest(p);
   await p.eval(`(() => { const v = document.querySelector('#play-editor .cm-editor').satexView; v.dispatch({ changes: { from: v.state.doc.line(7).from, insert: 'New ' } }); })()`);
-  await sleep(200);
+  await rest(p);
   await p.eval(`document.getElementById('pdf-compile').click()`);
   await p.until(`satexPdfWords().some((w) => w[5] === 'New')`, 120000);
   await p.until(`${marks}.length === 0`, 8000);
   ok('build swap: none left over', (await p.eval(marks)).length === 0);
   const other = files.find((f) => f !== 'spacing.tex' && /\.tex$/.test(f));
   if (other) {
-    await cursor(7, 4); await sleep(200);
+    await cursor(7, 4); await rest(p);
     await p.eval(`document.querySelector('#play-files-tree .file[data-name=${J(other)}]')?.click()`);
     await p.until(`satexHealth().file === ${J(other)}`, 20000);
-    await sleep(100);
+    await rest(p);
     const left = await p.eval(marks);
     ok(`file switch (${other}): line 7 gone`, left.every((m) => Math.abs(m.t - m1[0].t) > 2));
   }

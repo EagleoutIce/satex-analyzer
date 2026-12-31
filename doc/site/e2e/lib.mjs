@@ -53,10 +53,16 @@ export const HOLD_ANALYZER = `(() => {
 export { slow };
 
 export const VIEW = { width: 1400, height: 900 };
-export const sleep = async (ms) => {
-  const t = performance.now();
-  await new Promise((r) => setTimeout(r, ms < 300 ? ms : ms * slow()));
-  rested += performance.now() - t;
+/** The suite's one poll: asks until the answer holds or `ms` passed, and gives the last answer. The time between asks
+ * is not a step's own (`rests`). */
+export const poll = async (ask, ms = 10000, every = 200) => {
+  for (const end = Date.now() + ms * slow();;) {
+    const v = await ask();
+    if (v || Date.now() >= end) return v;
+    const t = performance.now();
+    await new Promise((r) => setTimeout(r, every));
+    rested += performance.now() - t;
+  }
 };
 export const rests = () => rested;
 let rested = 0;
@@ -83,16 +89,20 @@ const browserPath = () => {
 };
 
 async function connect(wsUrl) {
-  const ws = new WebSocket(wsUrl), pending = new Map(), handlers = new Map();
+  const ws = new WebSocket(wsUrl), pending = new Map(), handlers = new Map(), events = [];
   let id = 0;
   await new Promise((ok, bad) => { ws.onopen = ok; ws.onerror = bad; });
   ws.onmessage = ({ data }) => {
     const m = JSON.parse(data);
-    if (m.id) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.bad(new Error(`${m.error.message}`)) : p.ok(m.result); }
-    else for (const h of handlers.get(m.method) ?? []) h(m.params, m.sessionId);
+    if (m.id) { pending.get(m.id)?.(m); pending.delete(m.id); return; }
+    for (const h of handlers.get(m.method) ?? []) h(m.params, m.sessionId);
+    for (const f of events) f(m);
   };
+  // `raw` answers the whole message, `send` its result or throws; `events` hears every event message
+  const raw = (method, params = {}, sessionId) => new Promise((ok) => { pending.set(++id, ok); ws.send(JSON.stringify({ id, method, params, sessionId })); });
   return {
-    send: (method, params = {}, sessionId) => new Promise((ok, bad) => { pending.set(++id, { ok, bad }); ws.send(JSON.stringify({ id, method, params, sessionId })); }),
+    raw, events,
+    send: (method, params = {}, sessionId) => raw(method, params, sessionId).then((m) => { if (m.error) throw new Error(m.error.message); return m.result; }),
     on: (method, h) => handlers.set(method, [...(handlers.get(method) ?? []), h]),
     close: () => ws.close(),
   };
@@ -222,21 +232,27 @@ const MIXED = `(() => { const fill = CanvasRenderingContext2D.prototype.fillText
   CanvasRenderingContext2D.prototype.fillText = function (t, ...r) { const g = /(g_\\w+)/.exec(this.font)?.[1]; if (self.__e2eMixed && g && [...String(t)].some((ch) => /\\S/.test(ch) && !has(g, ch))) (this.canvas.__mixed ??= []).push(String(t)); return fill.call(this, t, ...r); };
 })();`;
 
-export async function browser(outDir) {
+/** The one way a browser starts, headless with a profile of its own: its protocol connection (`cdp`). */
+export async function launch({ flags = [], size = [VIEW.width, VIEW.height], log = false } = {}) {
   const profile = join(scratchDir(), 'profile');
-  mkdirSync(outDir, { recursive: true });
-  const chrome = spawn(browserPath(), ['--headless=new', '--no-sandbox', '--hide-scrollbars', '--remote-debugging-port=0', '--disable-gpu',
-    `--user-data-dir=${profile}`, `--window-size=${VIEW.width},${VIEW.height}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
+  const chrome = spawn(browserPath(), ['--headless=new', '--no-sandbox', '--remote-debugging-port=0', '--disable-gpu', ...flags,
+    `--user-data-dir=${profile}`, `--window-size=${size}`, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'] });
   // The browser must not outlive the script, also when it is interrupted.
   process.once('exit', () => chrome.kill());
   for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(sig, () => process.exit(130));
+  const exited = new Promise((done) => chrome.once('exit', done));
   const wsUrl = await new Promise((ok, bad) => {
-    let log = '';
-    chrome.stderr.on('data', (d) => { log += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(log); if (m) ok(m[1]); });
-    chrome.on('exit', () => bad(new Error(`the browser stopped:\n${log}`)));
+    let said = '';
+    chrome.stderr.on('data', (d) => { if (log) process.stderr.write(d); said += d; const m = /DevTools listening on (ws:\/\/\S+)/.exec(said); if (m) ok(m[1]); });
+    chrome.on('exit', () => bad(new Error(`the browser stopped:\n${said}`)));
   });
   const cdp = await connect(wsUrl);
-  return { cdp, close: () => { try { cdp.close(); } catch {} chrome.kill(); }, pid: chrome.pid };
+  return { cdp, exited, close: () => { try { cdp.close(); } catch {} chrome.kill(); }, pid: chrome.pid };
+}
+
+export async function browser(outDir) {
+  mkdirSync(outDir, { recursive: true });
+  return launch({ flags: ['--hide-scrollbars'] });
 }
 
 export const siteBody = (dir) => {
@@ -320,7 +336,7 @@ export async function page(cdp, url, outDir) {
     heaps: async () => (await Promise.all([sessionId, ...kids].map((k) => cdp.send('HeapProfiler.collectGarbage', {}, k)
       .then(() => cdp.send('Runtime.getHeapUsage', {}, k)).catch(() => null)))).filter(Boolean)
       .map((h) => ({ js: h.usedSize, buffers: h.backingStorageSize })),
-    drv: driver(s, { scale: slow }),
+    drv: driver(s, { scale: slow, rests: true }),
     block: async (urls) => {
       blocked.push(...urls);
       await api.reblock();
@@ -344,7 +360,15 @@ export async function page(cdp, url, outDir) {
       await s('Page.reload', {});
       await Promise.race([again, crashed]);
     },
-    until: (expression, ms = 60000) => api.eval(`new Promise((ok) => { const t0 = performance.now(); const tick = () => { let v; try { v = ${expression}; } catch {} if (v) ok(v); else if (performance.now() - t0 > ${ms * slow()}) ok(null); else setTimeout(tick, 30); }; tick(); })`),
+    until: (expression, ms = 60000) => api.eval(`satexPoll(() => (${expression}), ${ms * slow()}).then((v) => v || null)`),
+    /** `until` across navigations: one that takes the question's document away is waited for, then asked anew. */
+    across: async (expression, ms = 60000) => {
+      for (const end = Date.now() + ms * slow();;) {
+        const next = new Promise((ok) => { loaded = () => ok(null); setTimeout(ok, Math.max(0, end - Date.now())).unref(); });
+        try { return await api.until(expression, Math.max(0, end - Date.now()) / slow()); }
+        catch (e) { if (!/context|navigat/i.test(e.message) || Date.now() >= end) throw e; await Promise.race([next, crashed]); }
+      }
+    },
     mouse: async (x, y, clicks = 1) => {
       await s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
       for (const type of ['mousePressed', 'mouseReleased']) await s('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: clicks });

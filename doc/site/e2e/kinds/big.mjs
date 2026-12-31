@@ -1,4 +1,5 @@
-import { sleep, slow } from '../lib.mjs';
+import { slow } from '../lib.mjs';
+import { pace, rest } from '../engine.mjs';
 
 export function book(pages) {
   const words = 'the page line word text block field rule mark note part form list item unit step case line code name type'.split(' ');
@@ -33,10 +34,10 @@ export async function big(p, sc) {
   res.info.chars = text.length;
   let t0 = await now();
   await d.act({ text });
-  await sleep(300);
+  await p.until('satexHealth().busy || satexHealth().due || satexHealth().running > 0', 10000);
   await d.act({ caret: { src: '\\tableofcontents', k: 0 } });
   const keys = [];
-  for (const ch of 'A typed line. ') { const k0 = Date.now(); await p.key(ch); await p.eval('new Promise((ok) => requestAnimationFrame(() => ok(1)))'); keys.push(Date.now() - k0); await sleep(80); }
+  for (const ch of 'A typed line. ') { const k0 = Date.now(); await p.key(ch); await p.eval('new Promise((ok) => requestAnimationFrame(() => ok(1)))'); keys.push(Date.now() - k0); await pace(80); }
   bound('key while analyzing', Math.max(...keys), { perf: sc.key });
   if (!(await d.text()).includes('A typed line. ')) res.fails.push('the keys typed while the analysis ran are not in the editor');
   bound('frame while analyzing', await frame(t0));
@@ -47,9 +48,9 @@ export async function big(p, sc) {
     await d.act({ mark: 'builds' });
     t0 = await now();
     await d.act({ press: { sel: '#pdf-compile' } });
-    await sleep(500);
+    await d.until('buildStarted', 30000);
     if (!(await d.until(['built', 'newBuild'], sc.build ?? 300000))) res.fails.push('the build did not land');
-    await sleep(2500);
+    await rest(p);
     bound('frame while the build lands', await frame(t0));
     const count = () => p.eval(`(() => { const pages = [...document.querySelectorAll('.pdf-page')]; return { pages: pages.length,
       layered: pages.filter((e) => e.querySelector('.pdf-ov')).length, drawn: pages.filter((e) => e.querySelector('img.pdf-drawn')).length, nodes: document.querySelectorAll('.pdf-pages *').length }; })()`);
@@ -58,7 +59,7 @@ export async function big(p, sc) {
     if (n.pages < sc.pages / 2) res.fails.push(`the build has ${n.pages} pages, the document about ${sc.pages}`);
     if (n.layered > sc.near || n.drawn > sc.near) res.fails.push(`${n.layered} pages hold layers and ${n.drawn} an image, at most ${sc.near} are near the view`);
     t0 = await now();
-    for (let i = 0; i < 40; i++) { await p.eval(`document.querySelector('.pdf-pages').scrollTop += 700`); await sleep(50); }
+    for (let i = 0; i < 40; i++) { await p.eval(`document.querySelector('.pdf-pages').scrollTop += 700`); await pace(50); }
     bound('frame while scrolling', await frame(t0));
     const seen = await p.until(`(() => { const v = document.querySelector('.pdf-pages').getBoundingClientRect(), mid = (v.top + v.bottom) / 2;
       const pg = [...document.querySelectorAll('.pdf-page')].find((e) => { const r = e.getBoundingClientRect(); return r.top <= mid && r.bottom >= mid; });
@@ -71,12 +72,12 @@ export async function big(p, sc) {
       const e = [...document.querySelectorAll('.pdf-page')].find((q) => q.getBoundingClientRect().bottom >= y), r = e.getBoundingClientRect();
       return +e.dataset.page + Math.max(0, (y - r.top) / r.height); })()`;
     await p.eval(`(() => { const v = document.querySelector('.pdf-pages'); v.scrollTop = v.scrollHeight * 0.9; })()`);
-    await sleep(300);
+    await rest(p);
     const before = await p.eval(mid);
     for (const [how, act] of [['in', `document.querySelector('#pdf-zoom-in').click()`], ['out', `document.querySelector('#pdf-zoom-out').click()`],
       ['wheel', `(() => { const v = document.querySelector('.pdf-pages'), r = v.getBoundingClientRect(); for (let i = 0; i < 5; i++) v.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, ctrlKey: true, bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2 })); })()`]]) {
       await p.eval(act);
-      await sleep(400);
+      await rest(p);
       const at = await p.eval(mid);
       if (Math.abs(at - before) > 0.05) res.fails.push(`zoom (${how}) moved the view from page ${before.toFixed(2)} to ${at.toFixed(2)}`);
     }
@@ -86,8 +87,10 @@ export async function big(p, sc) {
     const drop = await p.eval(`(async () => {
       const ask = (main, text, signal) => fetch('/__satex/compile', { method: 'POST', signal, body: JSON.stringify({ main, files: { [main]: text }, sets: ['engine=pdftex'], pages: false }) });
       const stop = new AbortController(), id = Math.random();
-      ask('long.tex', '\\\\documentclass{article}\\\\begin{document}\\\\count255=0 \\\\loop\\\\ifnum\\\\count255<2000000000 \\\\advance\\\\count255 1 \\\\repeat x' + id + '\\\\end{document}', stop.signal).catch(() => {});
-      await new Promise((ok) => setTimeout(ok, 1500));
+      let answered = false;
+      ask('long.tex', '\\\\documentclass{article}\\\\begin{document}\\\\count255=0 \\\\loop\\\\ifnum\\\\count255<2000000000 \\\\advance\\\\count255 1 \\\\repeat x' + id + '\\\\end{document}', stop.signal).then(() => { answered = true; }, () => {});
+      // dropped while still under way
+      if (await satexPoll(() => answered, 1500)) return { ms: 0, pdf: false, error: 'the long build ended before it was dropped' };
       stop.abort();
       const t = performance.now();
       const a = await (await ask('small.tex', '\\\\documentclass{article}\\\\begin{document}small ' + id + '\\\\end{document}')).json();
@@ -110,7 +113,7 @@ export async function asked(p, sc) {
   await p.until('self.satexHealth && satexHealth().text?.length > 10', 60000);
   await d.until('quiet', 240000, 500);
   await d.act({ text: book(sc.pages) });
-  await sleep(1000);
+  await p.until('satexHealth().busy || satexHealth().due || satexHealth().running > 0', 10000);
   if (!await d.until('quiet', 600000, 1000)) { res.fails.push('the first run did not end'); return res; }
   await d.act({ insert: { at: '\\begin{document}', k: 0, text: '\\newcommand\\zz{}\n' } });
   // the run is under way once the engine names a step (`analyzing` is the page's own word at its start): a set time
@@ -146,8 +149,8 @@ export async function offers(p, sc) {
     await p.key('Enter'); await p.key('ArrowUp');
     if (during && !(await p.eval('satexHealth().running > 0'))) res.info[`${label} run`] = 'none under way at the first key';
     const t0 = await p.eval('performance.now()');
-    for (const ch of sc.type) { await p.key(ch); await sleep(90 + Math.random() * 40); }
-    await sleep(1200 * slow());
+    for (const ch of sc.type) { await p.key(ch); await pace(90 + Math.random() * 40); }
+    await rest(p);
     const { keys, frames } = await p.eval(`({ keys: __offers.keys.filter((k) => k[0] >= ${t0}), frames: __offers.frames.filter((f) => f[0] >= ${t0}) })`);
     const waits = keys.map(([t], i) => {
       // the first offer that fits the text as typed up to this key, or further: a key typed before it came waits for it too
@@ -160,16 +163,15 @@ export async function offers(p, sc) {
     else if (p90 > sc.norm) res.perf.push(`${label}: offers for "${sc.type}" at the 90th percentile after ${p90} ms > ${sc.norm} ms`);
     await p.key('Escape');
   };
-  await p.eval(`(async () => { document.querySelector('#play-examples [data-example="${sc.example}"]').click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('#play-replace[open] button[value=replace]')?.click(); })()`);
+  await p.eval(`(async () => { document.querySelector('#play-examples [data-example="${sc.example}"]').click(); await satexPoll(() => document.querySelector('#play-replace[open]') || satexHealth().example === ${JSON.stringify(sc.example)}, 2000); document.querySelector('#play-replace[open] button[value=replace]')?.click(); })()`);
   await p.until(`satexHealth().example === ${JSON.stringify(sc.example)} && satexHealth().text?.includes(${JSON.stringify(sc.at)})`, 30000);
   await state('opening', true);
   if (!await d.until('quiet', 240000, 500)) { res.fails.push('the first run did not end'); return res; }
   await d.act({ insert: { at: '\\begin{document}', k: 0, text: '\\newcommand\\zz{}\n' } });
   await p.until('satexHealth().running > 0', 10000);
-  await sleep(150);
   await state('running', true);
   await d.until('quiet', 240000, 500);
-  await sleep(1500);
+  await rest(p);
   await state('rest', false);
   if (!(await d.text()).includes(sc.type)) res.fails.push('the keys typed are not in the editor');
   if (p.errors.length) res.fails.push(`page errors: ${p.errors.slice(0, 3).join(' | ')}`);

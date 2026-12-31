@@ -1,4 +1,4 @@
-import { sleep } from '../lib.mjs';
+import { rest } from '../engine.mjs';
 import { build } from './tikz.mjs';
 
 async function open(p, example) {
@@ -24,7 +24,7 @@ async function rightClick(p, c, open) {
 }
 async function editorMenu(p, fails, ms, word = null) {
   await p.eval(`(() => { const v = ${view}; v.dispatch({ changes: { from: v.state.doc.length, insert: '\\n%' } }); })()`);
-  await sleep(300);
+  await rest(p);
   const c = await p.eval(`(() => { const v = ${view}, t = v.state.doc.toString(), w = ${JSON.stringify(word)}, at = w ? t.indexOf(w) : t.indexOf('\\\\section') + 3;
     v.dispatch({ selection: w ? { anchor: at, head: at + w.length } : { anchor: at }, scrollIntoView: true }); const r = v.coordsAtPos(at + 2); return r && [r.left + 1, (r.top + r.bottom) / 2]; })()`);
   if (!c) { fails.push('no \\section on screen'); return null; }
@@ -34,18 +34,18 @@ async function editorMenu(p, fails, ms, word = null) {
   (p.menuLog ??= []).push({ running, ms: took && Math.round(took), status: await p.eval(`self.satexHealth().status.slice(0, 50)`) });
   if (!(took <= ms)) fails.push(`no editor menu within ${ms} ms of the right click (${took && Math.round(took)} ms, a run going on: ${running})`);
   if (!took) return null;
-  await sleep(250);
+  await rest(p);
   return p.eval(`(() => { ${pick} const m = document.getElementById('play-ctx'); return { bar: [...m.querySelectorAll('.pa-bar .pa-tog:not(.pa-col)')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '+' : '-')).join('') + [...m.querySelectorAll('.pa-bar .pa-dd')].map((s) => ' ' + s.dataset.value).join(''), picked: (() => { const v = ${view}, r = v.state.selection.main; return v.state.sliceDoc(r.from, r.to); })(), head: pk(m.querySelector(':scope > .ctx-head')), row: pk(m.querySelector(':scope > li[role=menuitem]:not(.ctx-sub):not(.ctx-wait)')), sub: pk(m.querySelector(':scope > li.ctx-sub')), hint: pk(m.querySelector(':scope > li > .muted')) }; })()`);
 }
 async function pageMenu(p, fails, ms, w, select = false) {
   if (!await p.drv.until({ word: w, nth: 0 }, 20000)) { fails.push(`no page word ${w}`); return null; }
   const bx = await p.drv.word({ word: w, nth: 0, scroll: [120, 200] }), c = bx && [(bx[0] + bx[2]) / 2, (bx[1] + bx[3]) / 2];
   if (!c) { fails.push(`page word ${w} not on screen`); return null; }
-  if (select) { await p.mouse(...c, 1); await sleep(80); await p.mouse(...c, 2); await sleep(400); }
+  if (select) { await p.mouse(...c, 1); await rest(p); await p.mouse(...c, 2); await rest(p); }
   const took = await rightClick(p, c, `!!document.querySelector('.pa-root')`);
   if (!(took <= ms)) fails.push(`no page menu within ${ms} ms (${took && Math.round(took)} ms)`);
   if (!took) return null;
-  await sleep(250);
+  await rest(p);
   return p.eval(`(() => { ${pick} const m = document.querySelector('.pa-root'); return { bar: [...m.querySelectorAll('.pa-bar .pa-tog:not(.pa-col)')].map((b) => b.textContent + (b.getAttribute('aria-pressed') === 'true' ? '+' : '-')).join('') + [...m.querySelectorAll('.pa-bar .pa-dd')].map((s) => ' ' + s.dataset.value).join(''), picked: (() => { const v = ${view}, r = v.state.selection.main; return v.state.sliceDoc(r.from, r.to); })(), head: pk(m.querySelector(':scope > b')), row: pk(m.querySelector(':scope > button:not([aria-haspopup]):not(.pa-wait)')), sub: pk(m.querySelector(':scope > button[aria-haspopup]')), hint: pk(m.querySelector(':scope small, :scope .pa-more')) }; })()`);
 }
 
@@ -60,7 +60,7 @@ async function barAndColors(p, rowSel, subSel) {
   const at = await p.eval(rowAt);
   bar.twice = twice;
   bar.moved = before && at ? at[1] - before[1] : null;
-  if (at) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] }); await sleep(300); }
+  if (at) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] }); await rest(p); }
   bar.swatches = await p.eval(`document.querySelectorAll(${JSON.stringify(subSel)}).length`);
   return bar;
 }
@@ -69,12 +69,12 @@ async function tableFromGutter(p, fails, info) {
   await p.eval(`(() => { const v = ${view}; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${JSON.stringify(TABLE)} } }); })()`);
   await p.drv.until({ health: { text: TABLE } }, 5000);
   await p.drv.until({ findingsCurrent: true }, 60000);
-  await sleep(500);
+  await rest(p);
   const look = () => p.eval(`(() => { const v = ${view}, top = v.coordsAtPos(v.state.doc.line(3).from)?.top; if (top == null) return null;
     const at = (sel) => [...document.querySelectorAll(sel)].find((m) => Math.abs(m.getBoundingClientRect().top + m.getBoundingClientRect().height / 2 - top - 9) < 9);
     const m = at('.cm-lint-marker') ?? at('.cm-wmark'); if (!m) return { none: true }; const r = m.getBoundingClientRect(); return { kind: m.className, x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`);
   let g = await look();
-  for (let n = 0; n < 40 && (!g || g.none); n++) { await sleep(500); g = await look(); }
+  for (let n = 0; n < 40 && (!g || g.none); n++) { await rest(p); g = await look(); }
   info.gutter = g;
   if (!g || g.none) { fails.push('no gutter mark on the table line'); return; }
   await p.mouse(g.x, g.y);
@@ -89,7 +89,7 @@ async function theorems(p, fails, info) {
   await p.eval(`(() => { const v = ${view}; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${JSON.stringify(THEOREMS)} } }); })()`);
   await p.drv.until({ health: { text: THEOREMS } }, 5000);
   await p.drv.until({ findingsCurrent: true }, 60000);
-  await sleep(500);
+  await rest(p);
   const look = () => p.eval(`(() => { const v = ${view}, top = v.coordsAtPos(v.state.doc.line(6).from)?.top; if (top == null) return null;
     const at = (sel) => [...document.querySelectorAll(sel)].find((m) => Math.abs(m.getBoundingClientRect().top + m.getBoundingClientRect().height / 2 - top - 9) < 9);
     const lint = at('.cm-lint-marker'), m = lint ?? at('.cm-wmark');
@@ -99,7 +99,7 @@ async function theorems(p, fails, info) {
   if (!await p.until(`[...document.querySelectorAll('.cm-lens-line')].some((l) => { while (l?.matches('.cm-lens-line')) l = l.nextElementSibling; return l?.textContent.startsWith('\\\\begin{theorem}'); })`, 20000)) { fails.push('no theorem lens'); return; }
   info.theoremLensMs = Date.now() - t0;
   let g = await look();
-  for (let n = 0; n < 40 && (!g || g.none); n++) { await sleep(500); g = await look(); }
+  for (let n = 0; n < 40 && (!g || g.none); n++) { await rest(p); g = await look(); }
   info.theoremGutter = g;
   if (!g || g.none) { fails.push('no gutter mark on the \\begin{theorem} line'); return; }
   await p.key('Escape');

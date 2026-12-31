@@ -1,7 +1,7 @@
 // A first visit: the landing page, the playground and the database as a new reader meets them. Every step has a
 // time limit, and the whole visit has no page error, console error, failed request or long main-thread task.
-import { sleep, slow } from '../lib.mjs';
-import { ctx } from '../engine.mjs';
+import { slow } from '../lib.mjs';
+import { ctx, quietFor, rest as atRest } from '../engine.mjs';
 import { writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pickExample } from '../page.mjs';
@@ -51,7 +51,7 @@ async function visitor(p, sc) {
     await act?.();
     // asked again where the step loads another page, which drops the question
     let ok = !until;
-    for (const end = Date.now() + Math.max(limit * 3, 30000) * slow(); !ok && Date.now() < end;) ok = await p.until(until, 1000).catch(() => sleep(50));
+    ok = await p.across(until, Math.max(limit * 3, 30000));
     const ms = Date.now() - t0;
     res.info.ms[name] = ms;
     if (process.env.DEBUG_FV) console.log(name, ms, await p.eval(`(self.satexHealth?.().file ?? '') + ' | ' + [...document.querySelectorAll('#lsp-diagnostics li[data-i] .loc')].map((e) => e.textContent).join(' ')`).catch(() => ''));
@@ -106,7 +106,7 @@ export const firstLanding = (p, sc) => journey(p, sc, async (v) => {
   const home = `location.pathname === '/' && ${SEEN('.actions a.button')}`;
   await v.step('open', LANDING.open, () => v.go('/'), `${home} && ${SEEN('.shot-live')}`);
   await v.look('landing');
-  await sleep(1000);
+  await atRest(p);
   const shift = await p.eval('self.__shift');
   v.res.info.shift = shift;
   if (shift > 0.1) v.fail(`the landing page moved while loading: ${shift.toFixed(3)}`);
@@ -143,7 +143,7 @@ const found = (re) => `[...document.querySelectorAll('#lsp-diagnostics li')].som
 
 export const firstPlay = (p, sc) => journey(p, sc, async (v) => {
   const tab = (name) => p.eval(`document.querySelector('.side-tabs [data-panel=play-${name}]')?.click()`);
-  const rest = () => p.until(`(() => { const h = self.satexHealth?.(); return h && h.shown != null && !h.busy && !h.running && !h.due && !h.queued; })()`, 120000);
+  const rest = () => p.until(`(() => { const h = self.satexHealth?.(); return h && h.shown != null && !satexStill(); })()`, 120000);
   // on a phone one pane shows at a time: back to the editor
   const toEditor = () => p.eval(`(() => { const b = document.getElementById('phone-editor'); if (b?.checkVisibility()) b.click(); })()`);
   // the caret before `\end{document}`, on a line of its own, the editor focused
@@ -165,7 +165,6 @@ export const firstPlay = (p, sc) => journey(p, sc, async (v) => {
   if (!await rest()) { v.fail('the first run did not end'); return; }
 
   // picked once the first run has ended, as a reader does who looked at the findings
-  await sleep(500);
   await toEditor();
   await v.step('example', PLAY.example, () => pickExample(p.drv, 'hello.tex'), `satexHealth().file === 'hello.tex' && ${found('/already-defined/')}`);
   await rest();
@@ -186,7 +185,7 @@ export const firstPlay = (p, sc) => journey(p, sc, async (v) => {
   await v.step('completion', PLAY.completion, () => type('\\gree'), SEEN('.cm-tooltip-autocomplete li'));
   const greets = `${shown}.split('\\\\greet').length`, had = await p.eval(greets);
   // (a reader looks before taking: CodeMirror ignores Enter in a list just opened)
-  await sleep(200);
+  await quietFor(p, 200, 'the list stays open for a reader', `!${SEEN('.cm-tooltip-autocomplete li')}`);
   await v.step('taken', PLAY.taken, () => p.key('Enter'), `${greets} > ${had} && !${SEEN('.cm-tooltip-autocomplete li')}`);
   await p.key('Ctrl+z');
   await p.key('Ctrl+z');
@@ -224,7 +223,7 @@ export const firstPlay = (p, sc) => journey(p, sc, async (v) => {
 
   await spot();
   await type('keptline');
-  await sleep(1500);
+  await atRest(p);
   await v.step('reload', PLAY.reload, () => p.reload(), `${shown}.includes('keptline')`);
   await rest();
   await open('warm ', true)();
@@ -301,7 +300,7 @@ export const firstPdf = (p, sc) => journey(p, sc, async (v) => {
       if (!/g_d\\d+_f/.test(this.font)) self.__measured++; return m.call(this, t); };
     (function f() { self.__frames++; requestAnimationFrame(f); })(); })()`);
   await v.step('pdf', 10000, () => v.click('.side-tabs [data-panel=play-pdf]'), `${SEEN('#play-pdf .pdf-page img.pdf-drawn')} && self.satexPdfWords?.().length > 0`);
-  await sleep(3000);
+  await quietFor(p, 3000, 'more texts measured than a page view may', `self.__measured > ${PDF_MEASURED}`);
   const [measured, frames, long] = await p.eval('[self.__measured, self.__frames, (self.__long ?? []).splice(0)]');
   v.res.info.pdf = { measured, frames, longest: Math.max(0, ...long) };
   if (measured > PDF_MEASURED) v.fail(`pdf: ${measured} texts measured, want at most ${PDF_MEASURED}`);

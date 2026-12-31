@@ -1,5 +1,5 @@
-import { sleep, HOLD_ANALYZER } from '../lib.mjs';
-import { setText } from '../engine.mjs';
+import { HOLD_ANALYZER } from '../lib.mjs';
+import { pace, quietFor, rest as atRest, setText } from '../engine.mjs';
 
 const J = JSON.stringify;
 const KEY_MS = 60, SEE_MS = 200;
@@ -55,16 +55,16 @@ export async function braces(p, sc) {
       res.info.ms[at] = Date.now() - t0;
       if (!seen) { fail(`${at}: the list's chosen item is ${J(await p.eval(SHOWN))}, want ${name}`); await p.shot(`${sc.name}-${name}.png`); await undo(p, before); continue; }
       if (opening && !await p.eval(RUNS)) fail(`${at}: no offer before the first run ended (${res.info.ms[at]} ms)`);
-      await sleep(SEE_MS);
+      await pace(SEE_MS);
     }
     await p.key(key);
     // A letter typed before the first run's list arrives cancels the Tab, so wait for the list.
     await p.until(`satexHealth().text.split(${J(c.name)}).length > ${before.split(c.name).length}`, 30000);
-    await sleep(SEE_MS);
+    await pace(SEE_MS);
     await p.drv.type(c.args ? 'Q' : ' Q', () => KEY_MS);
     const late = [c.args ? `${c.name}{Q` : null, c.load].filter(Boolean);
     if (late.length) await p.until(`${J(late)}.every((w) => satexHealth().text.includes(w))`, opening ? 60000 : 5000);
-    await sleep(SEE_MS);
+    await atRest(p);
     const text = await p.eval(`satexHealth().text`), end = text.lastIndexOf('\\end{document}'), last = text.lastIndexOf(c.name, end), i = text.split(c.name).length > before.split(c.name).length ? last : -1, wrote = i < 0 ? '' : text.slice(i, i + c.name.length + 24);
     const rest = wrote.slice(c.name.length), ok = c.args ? new RegExp(`^\\{Q${c.name === '\\begin' ? '' : `\\}(?:\\{[^{}]*\\}){${c.args - 1}}`}`).test(rest) : /^ Q/.test(rest);
     if (!ok) { fail(`${at}: wrote ${J(wrote || text.split('\n').slice(-5).join('\n'))}, want ${c.args ? `${c.name}{Q}${'{}'.repeat(c.args - 1)}` : `${c.name} Q`}`); await p.shot(`${sc.name}-${name}-${key}.png`); }
@@ -90,7 +90,7 @@ export async function tabWaits(p, sc) {
   await p.drv.type('\\usepack', () => KEY_MS);
   await p.key('Tab');
   if (!await p.until(`satexHealth().text.includes('\\\\usepackage\\n')`, 5000)) res.fails.push('the name the text writes waited for the analyzer');
-  await sleep(sc.held);
+  await quietFor(p, sc.held, 'braces written though the analyzer answers nothing', { src: '\\usepackage{}' });
   await p.eval('self.__releaseAnalyzer()');
   if (!await p.until(`satexHealth().text.includes('\\\\usepackage{}')`, 30000)) {
     res.fails.push(`Tab did not complete: ${J((await p.eval('satexHealth().text')).slice(-60))}`);

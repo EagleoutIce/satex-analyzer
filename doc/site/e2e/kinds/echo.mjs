@@ -1,6 +1,6 @@
 import { DOCS, run } from '../fuzz/fuzz.mjs';
-import { sleep, slow, page, HOLD_BUILDS } from '../lib.mjs';
-import { ctx, setText } from '../engine.mjs';
+import { slow, page, HOLD_BUILDS } from '../lib.mjs';
+import { ctx, setText, rest, quietFor, pace } from '../engine.mjs';
 
 const J = JSON.stringify;
 const HEAD = '\\documentclass{article}\n\\newcommand{\\greet}[1]{Hello, #1!}\n\\begin{document}\n\\greet{world}\n\nWhat do you thing\n\nabout\n';
@@ -24,7 +24,7 @@ async function open(text, panel) {
   await p.eval('self.__e2eMixed = true');
   await p.eval(`document.querySelector('[data-example="hello.tex"]').click()`);
   await p.until(`satexHealth().file === 'hello.tex' && satexHealth().text?.length > 10`, 20000);
-  await sleep(400);
+  await rest(p);
   await setText(p, text);
   await p.eval(`document.querySelector('.side-tabs [data-panel=${panel}]').click()`);
   return p;
@@ -32,7 +32,11 @@ async function open(text, panel) {
 const compiled = (p, word = 'about') => p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return satexPdfWords().some((w) => w[5] === ${J(word)}) && i?.naturalWidth > 100 && i.__build && !document.querySelector('#play-pdf.pdf-running'); })()`, 60000);
 const wordBox = (p, word, nth = 0) => p.eval(`(() => { const ws = satexPdfWords(), w = ws.filter((x) => x[5] === ${J(word)})[${nth}]; if (!w) return null; const img = document.querySelector('#play-pdf .pdf-page[data-page="' + w[0] + '"] img'), r = img.getBoundingClientRect(), k = r.width / (img.naturalWidth * 72 / ws.dpi); return [r.left + w[1] * k, r.top + w[2] * k, r.left + w[3] * k, r.top + w[4] * k]; })()`);
 const echoes = (p) => p.eval(`[...document.querySelectorAll('#play-pdf .pdf-echo:not(.pdf-push)')].flatMap((e) => (e.__texts ?? []).map((q) => ({ t: q.t, font: q.font, sy: q.sy, y: Math.round(q.y), mixed: (e.__mixed ?? []).includes(q.t) })))`);
-async function key(p, k, ms = 60) { await p.key(k); await sleep(ms); }
+// two frames: what a key or a scroll changed is laid out
+const drawn = (p) => p.eval('new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))');
+// while builds are held the page never rests: the analyzer has answered all it was asked
+const asked = async (p) => { await p.until('(() => { const h = satexHealth(); return !h.running && !h.due && !h.queued; })()', 30000); await drawn(p); };
+async function key(p, k, ms = 60) { await p.key(k); await pace(ms); }
 async function type(p, s, ms = 60) { for (const ch of s) await key(p, ch === '\n' ? 'Enter' : ch, ms); }
 function checkEcho(name, ts, typed) {
   const words = new Set(typed.split(/\s+/).filter(Boolean));
@@ -54,13 +58,13 @@ async function newPara(name, ms) {
   const p = await open(T0, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p)) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const w = await wordBox(p, 'about');
   await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   await key(p, 'Enter', ms);
   const ts = [];
   for (const ch of 'such a thing this is ') { await key(p, ch, ms); ts.push(...await echoes(p)); }
@@ -69,7 +73,7 @@ async function newPara(name, ms) {
   { const a = await wordBox(p, 'about'); await p.shot(name + '-echo.png', { x: a[0] - 10, y: a[1] - 50, width: 260, height: 90 }, 4); }
   const pre = await p.eval(`(() => { const c = document.querySelector('#play-pdf .pdf-caret'); const r = c?.getBoundingClientRect(); return r && [r.left, r.top, r.height]; })()`);
   await p.until(`satexPdfWords().some((w) => w[5] === 'is') && !document.querySelector('#play-pdf .pdf-echo') && !document.querySelector('#play-pdf.pdf-running')`, 20000);
-  await sleep(800);
+  await rest(p);
   const post = await p.eval(`(() => { const c = document.querySelector('#play-pdf .pdf-caret'); const r = c?.getBoundingClientRect(); return r && [r.left, r.top, r.height]; })()`);
   log('caret preview', J(pre), 'landed', J(post));
   if (pre && post && (Math.abs(pre[0] - post[0]) > 3 || Math.abs(pre[1] - post[1]) > 3 || Math.abs(pre[2] - post[2]) > 2)) fails.push(`${name}: caret jumps on landing ${J(pre)} -> ${J(post)}`);
@@ -84,10 +88,10 @@ const tsState = (p) => p.eval(`(() => { const rows = [...document.querySelectorA
 const tsWordEnd = (p, word, nth = 0) => p.eval(`(() => { let n = 0; for (const r of document.querySelectorAll('#play-typeset p.ts .ts-text')) { const w = document.createTreeWalker(r, NodeFilter.SHOW_TEXT); for (let t = w.nextNode(); t; t = w.nextNode()) { let i = -1; while ((i = t.data.indexOf(${J(word)}, i + 1)) >= 0) { if (n++ === ${nth}) { const g = document.createRange(); g.setStart(t, i + ${word.length} - 1); g.setEnd(t, i + ${word.length}); const b = g.getBoundingClientRect(); return [b.right - 1, b.top + b.height / 2]; } } } } return null; })()`);
 async function tsOpen(text) {
   const p = await open(text, 'play-typeset');
-  await p.until(`[...document.querySelectorAll('#play-typeset p.ts .ts-text')].some((t) => t.textContent.includes('about')) && !satexHealth().busy`, 60000);
-  await sleep(600);
+  await p.until(`[...document.querySelectorAll('#play-typeset p.ts .ts-text')].some((t) => t.textContent.includes('about')) && !satexStill()`, 60000);
+  await rest(p);
   if (await p.eval(`document.getElementById('ts-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('ts-type').click()`);
-  await sleep(300);
+  await rest(p);
   return p;
 }
 const tsShot = (p, file) => p.eval(`(() => { const r = document.getElementById('play-typeset').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: 320 }; })()`).then((c) => p.shot(file, c));
@@ -110,15 +114,15 @@ async function paraPicture(name, ms) {
   const p = await open(DEMO, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'data')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const w = await wordBox(p, 'fast.');
   if (!w) { fails.push(`${name}: no "fast." on the page: ${J(await p.eval('satexPdfWords().map((x) => x[5]).join(" ")'))}`); return p.close(); }
   if (process.env.DBG) log('w', J(w));
   await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   const sample = () => p.eval(`(() => { const ws = satexPdfWords(), img = document.querySelector('#play-pdf .pdf-page img'), r = img.getBoundingClientRect(), k = r.width / (img.naturalWidth * 72 / ws.dpi);
     const d = ws.find((x) => x[5] === 'data'), f = ws.find((x) => x[5] === 'fast.' || x[5] === 'step.');
     const built = img.__build?.text === satexHealth().text;
@@ -139,7 +143,7 @@ async function paraPicture(name, ms) {
   for (const ch of ' It drops by $x_42$ per step.') { await key(p, ch, 100); await check(ch); }
   await key(p, 'Enter', ms); await check('Enter');
   for (const ch of 'It converges.') { await key(p, ch, ms); await check(ch); }
-  for (let i = 0; i < 30; i++) { await sleep(100); await check('rest'); }
+  for (let i = 0; i < 30; i++) { await pace(100); await check('rest'); }
   { const a = await wordBox(p, 'With'); if (a) await p.shot(name + '.png', { x: a[0] - 20, y: a[1] - 30, width: 360, height: 220 }, 2); }
   log(name, 'builds seen', builds.size, bad.length ? J(bad.slice(0, 3)) : 'no overlap', J((await p.eval('satexHealth().text')).split('\n').slice(11, 14)));
   if (bad.length) fails.push(`${name}: a typed row over the unpushed picture ${bad.length}x: ${J(bad[0])}`);
@@ -151,9 +155,9 @@ async function tableRows(name, word, keys, doc = TABLE_DOC, skip = [], row = fal
   // The example's own first build may still land after the text was set. Its pages are another document's.
   const build = async () => { await p.eval(`(self.__e2eG = document.querySelector('#play-pdf .pdf-page img')?.__build ?? null, document.getElementById('pdf-compile').click())`); return p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build && i.__build !== self.__e2eG && i.__build.text === satexHealth().text && i.naturalWidth > 100 && !document.querySelector('#play-pdf.pdf-running'); })()`, 90000); };
   if (!await build()) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   let base = null;
   const table = (ws) => { if (row) { const o = base ??= ws.find((w) => w[5] === word); return ws.filter((w) => o && w[0] === o[0] && Math.abs(w[4] - o[4]) < 1); } const a = ws.find((w) => w[5] === 'table.'), b = ws.find((w) => w[5] === 'After'); return ws.filter((w) => a && b && w[0] === a[0] && w[4] > a[4] + 2 && w[4] < b[4] - 2); };
   const before = table(await p.eval(`satexPdfWords()`));
@@ -163,7 +167,7 @@ async function tableRows(name, word, keys, doc = TABLE_DOC, skip = [], row = fal
   await p.until(`satexPdfCaret()`, 3000);
   // the echo lays a table out by its columns, which the analyzer answers: up once its chips stand under the pointer
   if (!row && !await p.until(`(${CHIPS}).length > 0`, 60000)) { fails.push(`${name}: setup: no column chips at the table clicked`); return p.close(); }
-  await sleep(300);
+  await rest(p);
   // fast keys: the echo is read before a build of them lands (Type mode builds whatever the automatic compile says)
   await type(p, keys, 20);
   const moved = await p.eval(`satexPdfBlock(1).moved ?? []`), pushed = await p.eval(`satexPdfBlock(1).pushed`), chips0 = await p.eval(CHIPS), x0 = await p.eval(`document.querySelector('#play-pdf .pdf-caret')?.getBoundingClientRect().left ?? null`);
@@ -171,7 +175,7 @@ async function tableRows(name, word, keys, doc = TABLE_DOC, skip = [], row = fal
   await p.shot(name + '-echo.png', { x: w[0] - 160, y: w[1] - 40, width: 420, height: 110 }, 3);
   if (!early) fails.push(`${name}: a build of the keys landed before the echo was read`);
   if (!await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build?.text === satexHealth().text && !document.querySelector('#play-pdf.pdf-running'); })()`, 30000) && !await build()) { fails.push(name + ': the typed text was never built'); return p.close(); }
-  await sleep(1500);
+  await rest(p);
   await p.shot(name + '-landed.png', { x: w[0] - 160, y: w[1] - 40, width: 420, height: 110 }, 3);
   const after = table(await p.eval(`satexPdfWords()`)), chips1 = await p.eval(CHIPS), x1 = await p.eval(`document.querySelector('#play-pdf .pdf-caret')?.getBoundingClientRect().left ?? null`);
   const same = (a, b) => a.every((v, i) => v === b[i]), off = [];
@@ -194,16 +198,16 @@ async function namingQuiet(name) {
   const p = await open(T0, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p)) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(1500);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const w = await wordBox(p, 'about');
   await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   await type(p, ' $\\su', 80);
   const seen = [];
-  for (let t = 0; t < 20; t++) { seen.push(await p.eval(`(document.getElementById('play-status')?.textContent ?? '') + ' | ' + (document.getElementById('pdf-status')?.textContent ?? '')`)); await sleep(50); }
+  for (let t = 0; t < 20; t++) { seen.push(await p.eval(`(document.getElementById('play-status')?.textContent ?? '') + ' | ' + (document.getElementById('pdf-status')?.textContent ?? '')`)); await pace(50); }
   log('built', J(await p.eval(`(() => { const t = document.querySelector('#play-pdf .pdf-page img')?.__build?.text ?? ''; const i = t.indexOf('about'); return t.slice(i, i + 20); })()`)));
   await type(p, 'm x$', 80);
   const bad = seen.filter((t) => /\b\d+ errors?\b/.test(t));
@@ -216,13 +220,13 @@ async function namingPick(name) {
   const p = await open(T0, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p)) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(1500);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const w = await wordBox(p, 'about');
   await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   await type(p, ' $\\su', 80);
   const t0 = Date.now(), hasSum = `[...document.querySelectorAll('.type-complete li code')].some((e) => e.textContent.startsWith('\\\\sum'))`;
   const listed = await p.until(hasSum, 4000), listMs = Date.now() - t0;
@@ -239,13 +243,13 @@ async function landBlink(name) {
   const p = await open(T0, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p)) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(1500);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const w = await wordBox(p, 'about');
   await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   await p.eval(`(() => { const L = self.__blink = []; let on = true; self.__blinkStop = () => on = false;
     const tick = () => { const pg = document.querySelector('#play-pdf .pdf-page'), img = pg?.querySelector(':scope > img');
       const built = img?.__build?.text === satexHealth().text, echo = !!pg?.querySelector('.pdf-echo:not(.pdf-push)');
@@ -253,7 +257,7 @@ async function landBlink(name) {
     requestAnimationFrame(tick); })()`);
   await type(p, ' and more words typed here', 110);
   await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build?.text === satexHealth().text; })()`, 15000);
-  await sleep(400);
+  await quietFor(p, 400, 'a blink after the landing', `self.__blink.some((f) => !f[1] || !f[2])`);
   const L = await p.eval(`(self.__blinkStop(), self.__blink)`), bad = L.filter((f) => !f[1] || !f[2]);
   const builds = await p.eval(`performance.getEntriesByName('pdf-echo').length`);
   log(name, J({ frames: L.length, bad: bad.length, builds }));
@@ -266,15 +270,15 @@ async function sumKept(name) {
   const p = await open(doc, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'step.')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(1500);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const ws = await p.eval(`satexPdfWords()`), w = await wordBox(p, 'TinyNet,');
   const sum = ws.find((x) => /∑|P/.test(x[5]) && x[1] > 100), sub = sum && ws.find((x) => x[5] === 'i' && Math.abs(x[1] - sum[3]) < 4);
   if (!w || !sum || !sub) { fails.push(`${name}: words ${J(ws.map((x) => x[5]))}`); return p.close(); }
   await p.mouse(w[0] + (w[2] - w[0]) * 0.8, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   await type(p, 'XY', 60);
   const moved = await p.eval(`satexPdfBlock(1).moved ?? []`), band = await p.eval(`(() => { const e = document.querySelector('#play-pdf .pdf-page .pdf-echo:not(.pdf-push)'), img = e && e.parentElement.querySelector(':scope > img'); if (!e) return null; const h = img.naturalHeight * 72 / satexPdfWords().dpi; return [parseFloat(e.style.top) / 100 * h, (parseFloat(e.style.top) + parseFloat(e.style.height)) / 100 * h]; })()`);
   const has = (v) => moved.some((m) => m.from[1] === v[1] && m.from[5] === v[5]);
@@ -290,20 +294,20 @@ async function firstFrame(name) {
   const p = await open(doc, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'step.')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(1500);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const w = await wordBox(p, 'TinyNet,');
   if (!w) { fails.push(name + ': no TinyNet'); return p.close(); }
   await p.mouse(w[0] + (w[2] - w[0]) * 0.8, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   await p.eval(`(() => { const L = self.__ff = []; let on = true; self.__ffStop = () => on = false;
     const inked = (cv) => { if (!cv?.width || !cv.height) return false; const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; for (let i = 3; i < d.length; i += 4) if (d[i] > 0) return true; return false; };
     const tick = () => { for (const e of document.querySelectorAll('#play-pdf .pdf-echo:not(.pdf-echo-kept)')) if (e.querySelector('i > span[style*=hidden]')) L.push(inked(e.querySelector(':scope > canvas.pdf-echo-px'))); if (on) requestAnimationFrame(tick); };
     requestAnimationFrame(tick); })()`);
   await type(p, 'X', 60);
-  await sleep(400);
+  await quietFor(p, 400, 'an echo row without its pixels', `self.__ff.some((x) => !x)`);
   const L = await p.eval(`(self.__ffStop(), self.__ff)`), bad = L.filter((x) => !x).length;
   log(name, J({ frames: L.length, bad }));
   if (!L.length) fails.push(`${name}: no echo row moved words`);
@@ -316,17 +320,17 @@ async function listClear(name) {
   const p = await open(doc, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'train')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(1500);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const w = await wordBox(p, 'fast.');
   if (!w) { fails.push(name + ': no word'); return p.close(); }
   await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   await type(p, ' It drops by $\\su', 60);
   if (!await p.until(`document.querySelector('.type-complete li')`, 12000)) { await p.shot(name + '-nolist.png'); fails.push(name + ': no list ' + J(await p.eval(`satexHealth().text.slice(-260)`))); return p.close(); }
-  await sleep(300);
+  await rest(p);
   const hit = await p.eval(`(() => { const L = document.querySelector('.type-complete').getBoundingClientRect(), ws = satexPdfWords();
     return ws.filter((v) => { const img = document.querySelector('#play-pdf .pdf-page[data-page="' + v[0] + '"] img'), r = img.getBoundingClientRect(), k = r.width / (img.naturalWidth * 72 / ws.dpi);
       const a = r.left + v[1] * k, b = r.top + v[2] * k, c = r.left + v[3] * k, d = r.top + v[4] * k; return Math.min(c, L.right) - Math.max(a, L.left) > 1 && Math.min(d, L.bottom) - Math.max(b, L.top) > 1; }).map((v) => v[5]); })()`);
@@ -344,7 +348,7 @@ export const CASES = {
   async 'ts-show'() {
     const p = await tsOpen(TS1);
     await p.eval(`document.querySelector('#typeset-show-menu > summary').click()`);
-    await sleep(300);
+    await rest(p);
     await p.shot('ts-show-menu.png', await p.eval(`(() => { const r = document.getElementById('play-typeset').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: 420 }; })()`));
     const cls = () => p.eval(`[...document.getElementById('typeset-body').classList].filter((c) => c.startsWith('ts-show-')).join(' ')`);
     const c0 = await cls();
@@ -394,9 +398,9 @@ export const CASES = {
     const p = await open(T0, 'play-pdf');
     await p.eval(`document.getElementById('pdf-compile').click()`);
     if (!await compiled(p)) { fails.push('pdf-arrows: no build'); return p.close(); }
-    await sleep(800);
+    await rest(p);
     if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-    await sleep(400);
+    await rest(p);
     const w = await wordBox(p, 'What');
     await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
     await p.until(`satexPdfCaret()`, 3000);
@@ -417,13 +421,13 @@ export const CASES = {
     const p = await open(T0, 'play-pdf');
     await p.eval(`document.getElementById('pdf-compile').click()`);
     if (!await compiled(p)) { fails.push('pdf-after-macro: no build'); return p.close(); }
-    await sleep(800);
+    await rest(p);
     if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-    await sleep(400);
+    await rest(p);
     const w = await wordBox(p, 'world!');
     await p.mouse(w[2] + 0.5, (w[1] + w[3]) / 2);
     await p.until(`satexPdfCaret()`, 3000);
-    await sleep(300);
+    await rest(p);
     await type(p, ' What', 60);
     { const a = await wordBox(p, 'about'); await p.shot('pdf-after-macro.png', { x: a[0] - 4, y: a[1] - 30, width: 130, height: 26 }, 8); }
     const text = await p.eval('satexHealth().text');
@@ -469,8 +473,8 @@ export const CASES = {
     log('ts typed', J(st));
     tsCheck('ts-new-para typed', st, KEEP, 'I do not');
     await tsShot(p, 'ts-new-para-typed.png');
-    await p.until(`!satexHealth().busy && [...document.querySelectorAll('#play-typeset p.ts:not(.ts-typed) .ts-text')].some((t) => t.textContent.includes('I do not'))`, 30000);
-    await sleep(800);
+    await p.until(`!satexStill() && [...document.querySelectorAll('#play-typeset p.ts:not(.ts-typed) .ts-text')].some((t) => t.textContent.includes('I do not'))`, 30000);
+    await rest(p);
     st = await tsState(p);
     log('ts landed', J(st));
     tsCheck('ts-new-para landed', st, KEEP, 'I do not');
@@ -533,15 +537,15 @@ export const CASES = {
     const p = await open(T0, 'play-pdf');
     await p.eval(`document.getElementById('pdf-compile').click()`);
     if (!await compiled(p)) { fails.push('pdf-editor-para: no build'); return p.close(); }
-    await sleep(800);
+    await rest(p);
     if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-    await sleep(400);
+    await rest(p);
     const w = await wordBox(p, 'about');
     await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
     await p.until(`satexPdfCaret()`, 3000);
     await key(p, 'Enter', 30);
     await type(p, 'such a thing', 25);
-    await sleep(1500);
+    await rest(p);
     await p.eval(`document.querySelector('.cm-content').focus()`);
     await type(p, ' this is ', 25);
     const ts = await echoes(p);
@@ -571,28 +575,28 @@ async function mathCaret(name, ms, below = false) {
   const p = await open(T, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'world')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const w = await wordBox(p, 'world', 1) ?? await wordBox(p, 'world');
   if (below) await p.mouse(w[0] + 2, w[3] + 3 * (w[3] - w[1])); else await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   // The editor's cursor follows only once the keys rest (150 ms, pdfCaretDraw).
-  const sample = async (what) => { await sleep(250); const st = await caretState(p); log(what, J(st)); caretCheck(name, st, what); };
+  const sample = async (what) => { await pace(200); const st = await caretState(p); log(what, J(st)); caretCheck(name, st, what); };
   if (!below) await key(p, 'Enter', ms);
   for (const k of ['\\', '(', '\\', 's', 'u', 'm']) { await key(p, k, ms); await sample(`key ${k}`); }
   await key(p, 'Escape', ms);
   await key(p, ' ', ms);
   await sample('space');
   await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build?.text === satexHealth().text && !document.querySelector('#play-pdf.pdf-running'); })()`, 20000);
-  await sleep(800);
+  await rest(p);
   await sample('landed');
   log('text', J((await p.eval('satexHealth().text')).slice(-60)));
   await p.shot(name + '.png', await p.eval(`(() => { const r = document.querySelector('#play-pdf .pdf-page').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: Math.min(r.height, 300) }; })()`));
   for (const k of ['a', 'n', 'd']) { await key(p, k, ms); await sample(`after ${k}`); }
   await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build?.text === satexHealth().text && !document.querySelector('#play-pdf.pdf-running'); })()`, 20000);
-  await sleep(800);
+  await rest(p);
   await sample('landed 2');
   await p.close();
 }
@@ -602,14 +606,14 @@ async function macroComma(name, keys) {
   const p = await open(T, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'amazing')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const w = await wordBox(p, 'Hello,');
   if (!w) { fails.push(`${name}: no "Hello," on the page: ${J(await p.eval('satexPdfWords().map((x) => x[5]).join(" ")'))}`); return p.close(); }
   await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(400);
+  await rest(p);
   const row = async (what) => {
     const txt = await p.eval(`[...document.querySelectorAll('#play-pdf .pdf-echo:not(.pdf-push)')].map((e) => e.textContent).join('|')`);
     const st = await caretState(p);
@@ -629,9 +633,9 @@ async function macroEdges(name) {
   const p = await open(T, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'example')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const call = T.indexOf('\\greet{world}'), after = call + '\\greet{world}'.length;
   const caretX = () => p.eval(`(() => { const c = document.querySelector('#play-pdf .pdf-caret'); if (!c) return null; const r = c.getBoundingClientRect(); return r.left + r.width / 2; })()`);
   const at = () => p.eval(`satexPdfCaret()?.at ?? null`);
@@ -640,7 +644,7 @@ async function macroEdges(name) {
   const mid = (w) => (w[1] + w[3]) / 2;
   await p.mouse(world[2] - 0.5, mid(world));
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   const end = async (what) => {
     const a = await at(), x = await caretX();
     log(what, a, x, J(world));
@@ -648,40 +652,40 @@ async function macroEdges(name) {
     if (x == null || Math.abs(x - world[2]) > 2) fails.push(`${name}: ${what}: caret drawn at x ${x?.toFixed(1)}, want after "!" at ${world[2].toFixed(1)}`);
   };
   await end('clicked end');
-  await key(p, 'ArrowLeft', 200); await key(p, 'ArrowRight', 300);
+  await key(p, 'ArrowLeft', 200); await key(p, 'ArrowRight', 200);
   await end('left, right');
-  await key(p, 'Z', 300); await key(p, 'Backspace', 300);
+  await key(p, 'Z', 200); await key(p, 'Backspace', 200);
   await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build?.text === satexHealth().text && !document.querySelector('#play-pdf.pdf-running'); })()`, 20000);
-  await sleep(800);
+  await rest(p);
   await end('landed');
   await p.shot(name + '-end.png', { x: hello[0] - 20, y: hello[1] - 15, width: 240, height: 50 }, 4);
   await key(p, 'Escape', 200);
   await p.mouse(hello[0] + 0.3, mid(hello));
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   const a0 = await at(), x0 = await caretX();
   log('clicked start', a0, x0);
   if (a0 !== call) fails.push(`${name}: start: caret at ${a0} ${J(T.slice(a0 - 12, a0))}|, want ${call} (before the call)`);
   if (x0 == null || Math.abs(x0 - hello[0]) > 2) fails.push(`${name}: start: caret drawn at x ${x0?.toFixed(1)}, want before "H" at ${hello[0].toFixed(1)}`);
   // placed by its offset once a build lands: before "H" still (was: before "world!", the first word the source spells)
-  await key(p, 'Z', 300); await key(p, 'Backspace', 300);
+  await key(p, 'Z', 200); await key(p, 'Backspace', 200);
   await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build?.text === satexHealth().text && !document.querySelector('#play-pdf.pdf-running'); })()`, 20000);
-  await sleep(800);
+  await rest(p);
   const x1 = await caretX();
   log('start landed', await at(), x1);
   if (x1 == null || Math.abs(x1 - hello[0]) > 2) fails.push(`${name}: start landed: caret drawn at x ${x1?.toFixed(1)}, want before "H" at ${hello[0].toFixed(1)}`);
   await key(p, 'Escape', 200);
   await p.mouse(hello[0] + (hello[2] - hello[0]) * 0.45, mid(hello));
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   const a1 = await at(), d0 = T.indexOf('{Hello') + 1;
   log('clicked inside', a1);
   if (!(a1 > d0 && a1 < d0 + 6)) fails.push(`${name}: inside: caret at ${a1}, want in the definition's "Hello" ${d0}..${d0 + 6}`);
   await key(p, 'Escape', 200);
   await p.mouse(hello[0] + 0.3, mid(hello));
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
-  await key(p, 'X', 300);
+  await rest(p);
+  await key(p, 'X', 200);
   const t = await p.eval('satexHealth().text');
   log('typed', J(t.split('\n').slice(1, 4)));
   if (!t.includes('{Hello, #1!}') || !t.includes('X\\greet{world}')) fails.push(`${name}: X typed before the output: ${J(t.split('\n').slice(1, 4))}, want X\\greet{world} and the definition kept`);
@@ -694,21 +698,21 @@ async function upDownColumns(name) {
   const p = await open(T, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'q2a')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const caret = () => p.eval(`(() => { const c = document.querySelector('#play-pdf .pdf-caret'), i = document.querySelector('#play-pdf .pdf-page img'); if (!c || !i) return null; const r = c.getBoundingClientRect(), q = i.getBoundingClientRect(); return { x: r.left - q.left, y: r.top - q.top, w: q.width, at: satexPdfCaret()?.at }; })()`);
   const start = await wordBox(p, 'q2b');
   if (!start) { fails.push(`${name}: no q2b on the page`); return p.close(); }
   const img = await p.eval(`(() => { const q = document.querySelector('#play-pdf .pdf-page img').getBoundingClientRect(); return [q.left, q.top]; })()`);
   await p.mouse(start[0] + (start[2] - start[0]) * 0.5, (start[1] + start[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   const c0 = await caret(), seen = [c0];
   log('start', J(c0));
   let k = 0, c = c0;
   for (; k < 40; k++) {
-    await key(p, 'ArrowDown', 250);
+    await key(p, 'ArrowDown', 200);
     const n = await caret();
     if (!n) { fails.push(`${name}: down ${k}: no caret`); break; }
     seen.push(n);
@@ -725,7 +729,7 @@ async function upDownColumns(name) {
     if (c.y > c0.y) fails.push(`${name}: the right column's caret at y ${c.y.toFixed(1)}, want its top line (start was ${c0.y.toFixed(1)})`);
     const [l0, l1] = await p.eval(`(() => { const ws = satexPdfWords().filter((w) => w[0] === 1), i = document.querySelector('#play-pdf .pdf-page img'), k = i.getBoundingClientRect().width / (i.naturalWidth * 72 / satexPdfWords().dpi), mid = Math.max(...ws.map((w) => w[3])) / 2 + Math.min(...ws.map((w) => w[1])) / 2; return [Math.min(...ws.map((w) => w[1])) * k, Math.min(...ws.filter((w) => w[1] > mid).map((w) => w[1])) * k]; })()`);
     if (Math.abs(c.x - l1 - (c0.x - l0)) > 12) fails.push(`${name}: the right column's caret at x ${c.x.toFixed(1)}, want about ${(c0.x - l0 + l1).toFixed(1)} (the same x in the column)`);
-    await key(p, 'ArrowUp', 300);
+    await key(p, 'ArrowUp', 200);
     const u = await caret();
     log('up', J(u));
     if (!u || u.x > c0.w / 2 || Math.abs(u.y - bottom.y) > 2) fails.push(`${name}: Up from the right column's top: ${J(u)}, want the left column's last line ${J(bottom)}`);
@@ -739,22 +743,22 @@ async function ttEcho(name) {
   const p = await open(T, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'end.')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const w = await wordBox(p, 'here');
   await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
   await p.until(`satexPdfCaret()`, 3000);
-  await sleep(300);
+  await rest(p);
   for (const k of 'qzqz') await key(p, k, 80);
-  await sleep(200);
+  await p.drv.until({ echoed: 'qzqz' }, 3000);
   const x0 = await p.eval(`document.querySelector('#play-pdf .pdf-caret')?.getBoundingClientRect().left ?? null`), es = await echoes(p);
   log('echo', J(es.map((q) => [q.t, q.font])));
   const typed = es.filter((q) => /[qz]/.test(q.t));
   if (!typed.length) fails.push(`${name}: no echo of the typed letters: ${J(es)}`);
   for (const q of typed) if (!/g_|Mono|monospace/.test(q.font)) fails.push(`${name}: ${J(q.t)} drawn in ${J(q.font)}, want the teletype face or a monospace`);
   await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build?.text === satexHealth().text && !document.querySelector('#play-pdf.pdf-running'); })()`, 20000);
-  await sleep(800);
+  await rest(p);
   const x1 = await p.eval(`document.querySelector('#play-pdf .pdf-caret')?.getBoundingClientRect().left ?? null`);
   log('caret', x0, x1);
   if (x0 == null || x1 == null || Math.abs(x1 - x0) > 3) fails.push(`${name}: the caret moved ${x0?.toFixed(1)} -> ${x1?.toFixed(1)} when the build landed`);
@@ -767,9 +771,9 @@ async function twoParas(name) {
   const p = await open(T, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'closes')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   await p.eval(HOLD_BUILDS);
   const at = async (w) => {
     const b = await wordBox(p, w), want = (await p.eval('satexHealth().text')).indexOf(w, 40) + w.length;
@@ -780,7 +784,8 @@ async function twoParas(name) {
   await type(p, ' cc', 25);
   await at('brown');
   await type(p, ' aa', 25);
-  await sleep(400);
+  await p.drv.until({ echoed: 'aa' }, 3000);
+  await asked(p);
   const ts = (await echoes(p)).map((q) => q.t.trim());
   log('echo', J(ts));
   for (const w of ['second', 'talks', 'Finally', 'closes']) if (ts.some((t) => t.includes(w))) fails.push(`${name}: ${w} is echoed as typed text`);
@@ -795,13 +800,13 @@ async function paragraphSplit(name) {
   const p = await open(DOCS.lines, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'survey')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed') === 'true' || document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const b = await wordBox(p, 'goes');
   await p.mouse(b[2] - 0.5, (b[1] + b[3]) / 2);
   await p.until('satexPdfCaret()', 3000);
-  for (let i = 0; i < 3; i++) await key(p, 'Backspace', 300);
+  for (let i = 0; i < 3; i++) await key(p, 'Backspace', 200);
   await key(p, 'Enter', 120);
   const hidden = await p.eval(`(() => {
     const rows = [...document.querySelectorAll('canvas.pdf-echo:not(.pdf-push)')].map((e) => e.getBoundingClientRect());
@@ -832,9 +837,9 @@ async function mathCloseAndWordReplace(name) {
   })()`);
   await p.mouse(x, y);
   await p.mouse(x, y, 2);
-  await sleep(800);
+  await rest(p);
   await type(p, 'six', 60);
-  await sleep(500);
+  await rest(p);
   if (!(await text()).includes('One six three.')) fails.push(`${name}: the word was not replaced: ${J(await text())}`);
   await p.eval(`document.querySelector('.cm-content').focus()`);
   await p.key('Ctrl+End');
@@ -849,37 +854,38 @@ async function hyphenTail(name) {
   const p = await open(DOCS.lines, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'survey')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed') === 'true' || document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   await p.eval(HOLD_BUILDS);
   const top = async () => {
     await p.eval(`document.querySelector('#play-pdf .pdf-page img').scrollIntoView({ block: 'start' })`);
-    await sleep(300);
+    await drawn(p);
   };
   await top();
   const several = await wordBox(p, 'several');
   await p.mouse(several[2] - 0.6, (several[1] + several[3]) / 2);
-  await sleep(300);
+  await asked(p);
   await top();
   const margin = await wordBox(p, 'margin');
   await p.mouse(margin[0] - 6, (margin[1] + margin[3]) / 2);
   await p.until('satexPdfCaret()', 3000);
-  await sleep(300);
+  await asked(p);
   const landed = () => p.until(`!document.querySelector('#play-pdf.pdf-running, #play-pdf .pdf-echo') && !satexHealth().due`, 40000);
   const caret = () => p.eval(`(() => { const r = document.querySelector('#play-pdf .pdf-caret').getBoundingClientRect(); return [r.left, r.top]; })()`);
   await type(p, ' internationalisation', 35);
   await p.eval('self.__releaseBuilds()');
   await landed();
-  await sleep(1500);
+  await rest(p);
   await p.eval(HOLD_BUILDS);
   await type(p, ' well-established of', 40);
-  await sleep(600);
+  await p.drv.until({ echoed: 'of' }, 3000);
+  await asked(p);
   const typed = await caret();
 
   await p.eval('self.__releaseBuilds()');
   await landed();
-  await sleep(1000);
+  await rest(p);
   const set = await caret();
   const moved = Math.hypot(set[0] - typed[0], set[1] - typed[1]), places = [typed, set].map((at) => J(at.map(Math.round)));
   if (moved > 3) fails.push(`${name}: the caret moved ${places.join(' -> ')} as the build landed`);
@@ -890,27 +896,27 @@ async function olderBuildKeeps(name) {
   const p = await open(DOCS.lines, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'survey')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed') === 'true' || document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const typeAfter = async (word, text) => {
     await p.eval(`document.querySelector('#play-pdf .pdf-page img').scrollIntoView({ block: 'start' })`);
-    await sleep(300);
+    await drawn(p);
     const box = await wordBox(p, word);
     await p.mouse(box[2] - 0.5, (box[1] + box[3]) / 2);
     await p.until('satexPdfCaret()', 3000);
     await type(p, text, 40);
-    await sleep(400);
+    await asked(p);
   };
   await p.eval(HOLD_BUILDS);
   await typeAfter('margin', ' owl');
-  await sleep(2500);
+  await p.until('self.__releaseBuilds(true, 0) > 0', 30000);
   await typeAfter('Short.', ' zebra');
   await typeAfter('survey', ' otter');
   if (await p.eval('satexPdfWords().some((w) => w[5] === "owl")')) fails.push(`${name}: the build was not held`);
   await p.eval('self.__was = satexPdfWords(); self.__releaseBuilds(true, 1)');
   await p.until('satexPdfWords() !== self.__was', 40000);
-  await sleep(600);
+  await asked(p);
   const shown = await p.eval(`satexPdfShown().map((w) => w[5])`);
   for (const word of ['zebra', 'otter']) if (!shown.includes(word)) fails.push(`${name}: ${word} is gone: ${J(shown)}`);
   await p.close();
@@ -930,7 +936,7 @@ async function undoBreaks(name) {
   const p = await open(DOCS.lines, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'survey')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   const text = () => p.eval('satexHealth().text');
   const shown = () => p.eval(`satexPdfShown().filter((w) => w[0] === 1)
     .sort((a, b) => Math.round(a[4] / 6) - Math.round(b[4] / 6) || a[1] - b[1]).map((w) => w[5]).join(' ')`);
@@ -947,31 +953,31 @@ async function undoBreaks(name) {
   for (let i = 0; i < 2; i++) await p.key('ArrowDown');
   await p.key('End');
   await paste('.cm-content', ' one\ntwo\n\nthree');
-  await sleep(500);
+  await rest(p);
   await say('editor paste', (await text()).includes('helps. one\ntwo\n\nthree'));
   await undo();
-  await sleep(500);
+  await rest(p);
   await say('editor undo of a paste', await text() === original);
   await p.key('Enter');
-  await sleep(400);
+  await rest(p);
   await undo();
-  await sleep(400);
+  await rest(p);
   await say('editor undo of Enter', await text() === original);
   await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed') === 'true' || document.getElementById('pdf-type').click()`);
-  await sleep(2500);
+  await rest(p);
   await p.eval(HOLD_BUILDS);
   await p.eval(`document.querySelector('#play-pdf .pdf-page img').scrollIntoView({ block: 'start' })`);
-  await sleep(300);
+  await drawn(p);
   const box = await wordBox(p, 'goes');
-  const click = async () => { await p.mouse(box[2] - 0.5, (box[1] + box[3]) / 2); await p.until('satexPdfCaret()', 3000); await sleep(300); };
+  const click = async () => { await p.mouse(box[2] - 0.5, (box[1] + box[3]) / 2); await p.until('satexPdfCaret()', 3000); await asked(p); };
   for (const [step, act] of [['Enter', () => p.key('Enter')], ['paste', () => paste('.pdf-type-in', ' one\ntwo\n\nthree')],
     ['two Backspaces and Enter', async () => { await p.key('Backspace'); await p.key('Backspace'); await p.key('Enter'); }]]) {
     await click();
     await act();
-    await sleep(700);
+    await asked(p);
     await say(`page ${step}`, await text() !== original);
-    for (let i = 0; i < 4 && await text() !== original; i++) { await undo(); await sleep(500); }
-    await sleep(500);
+    for (let i = 0; i < 4 && await text() !== original; i++) { await undo(); await asked(p); }
+    await asked(p);
     await say(`page undo of ${step}`, await text() === original && await shown() === words);
   }
   await p.eval('self.__releaseBuilds()');
@@ -984,7 +990,7 @@ async function datedPages(name) {
   const tab = async (file) => {
     await p.eval(`document.querySelector('#play-tabs [data-name=${J(file)}]').click()`);
     if (!await p.until(`satexHealth().file === ${J(file)}`, 10000)) fails.push(`${name}: ${file} did not open`);
-    await sleep(500);
+    await rest(p);
   };
   await p.eval(`document.querySelector('[data-example="thesis.tex"]').click()`);
   await p.until(`satexHealth().example === 'thesis.tex' && satexHealth().text?.length > 10`, 20000);
@@ -993,20 +999,20 @@ async function datedPages(name) {
   await autoCompile(false);
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await p.until(`satexPdfWords().length > 20`, 120000)) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(2000);
+  await rest(p);
   const marked = () => p.eval(`[document.getElementById('play-pdf').classList.contains('pdf-dated'), !!document.querySelector('.pdf-dated-note')]`);
   await tab('chapter.tex');
   await p.eval(`document.querySelector('.cm-content').focus()`);
   await p.key('Ctrl+End');
   await type(p, ' More.', 30);
-  await sleep(1500);
+  await rest(p);
   const here = await marked();
   await tab('thesis.tex');
   await p.eval(`document.querySelector('.cm-content').focus()`);
   await p.key('Ctrl+End');
   await type(p, 'x', 30);
   await p.key('Backspace');
-  await sleep(1500);
+  await rest(p);
   const there = await marked();
   for (const [where, [cls, note]] of [['chapter.tex', here], ['thesis.tex', there]]) {
     if (!cls || !note) fails.push(`${name}: with ${where} open the pages are not marked: class ${cls}, note ${note}`);
@@ -1027,9 +1033,9 @@ async function cutOnPage(name) {
   const p = await open(T, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'jumps')) { fails.push(name + ': no build'); return p.close(); }
-  await sleep(800);
+  await rest(p);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
-  await sleep(400);
+  await rest(p);
   const b = await wordBox(p, 'brown'), end = T.indexOf('brown') + 5;
   await p.mouse(b[2] - 0.5, (b[1] + b[3]) / 2);
   if (!await p.until(`satexPdfCaret()?.own === ${end}`, 3000)) fails.push(`${name}: the caret is not after brown`);
@@ -1039,7 +1045,7 @@ async function cutOnPage(name) {
     await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...k, commands }); await p.s('Input.dispatchKeyEvent', { type: 'keyUp', ...k });
   };
   for (let i = 0; i < 5; i++) await press('ArrowLeft', 37, 8);
-  await sleep(200);
+  await rest(p);
   await press('x', 88, 2, ['cut']);
   const want = T.replace('brown', '');
   if (!await p.until(`satexHealth().text === ${J(want)}`, 3000)) fails.push(`${name}: after Ctrl+X: ${J((await p.eval('satexHealth().text')).slice(40, 100))}`);

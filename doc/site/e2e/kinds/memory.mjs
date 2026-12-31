@@ -1,3 +1,4 @@
+import { poll } from '../lib.mjs';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
@@ -27,13 +28,14 @@ export async function memory(p, sc) {
   await d.act({ press: { sel: '#pdf-compile' } });
   let seen = 0;
   const t0 = Date.now();
-  for (let last = null, same = 0; same < 10; ) {
-    if (Date.now() - t0 > 180000) throw new Error('the background loads never ended');
-    const now = await p.eval(`new Promise((ok) => setTimeout(() => { const h = satexHealth(), s = document.querySelector('#play-status'); ok(h.busy || h.running || h.pending || h.waiting.length || /ahead/.test(s.textContent) ? null : s.dataset.packages); }, 300))`);
+  let last = null, same = 0;
+  if (!await poll(async () => {
+    const now = await p.eval(`(() => { const h = satexHealth(), s = document.querySelector('#play-status'); return satexStill() || /ahead/.test(s.textContent) ? null : s.dataset.packages; })()`);
     same = now !== null && now === last ? same + 1 : 0;
     last = now;
     seen = Math.max(seen, (await tab()).rss);
-  }
+    return same >= 10;
+  }, 180000, 300)) throw new Error('the background loads never ended');
   const { pid, rss: rest } = await tab(), kinds = mappings(pid);
   const MiB = (bytes) => Math.round(bytes / 2 ** 20);
   const realms = (await p.heaps()).map((h) => `${MiB(h.js)}+${MiB(h.buffers)}`).join(', ');

@@ -1,5 +1,4 @@
-import { sleep } from '../lib.mjs';
-import { ctx } from '../engine.mjs';
+import { ctx, rest } from '../engine.mjs';
 
 const pinned = (day) => `{ const D = Date; self.Date = class extends D { constructor(...a) { super(...(a.length ? a : [${day}])); } }; }`;
 const COVERED = `(() => {
@@ -23,7 +22,7 @@ export async function season(p, sc) {
     const { identifier } = await p.s('Page.addScriptToEvaluateOnNewDocument', { source: pinned(day) });
     await p.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }, { name: 'prefers-reduced-motion', value: motion }] });
     await p.s('Page.navigate', { url: new URL(`${sc.path}?${motion}${encodeURIComponent(day)}${Math.random()}`, ctx.url).href });
-    await sleep(1000);
+    await rest(p);
     await p.until(`document.readyState === 'complete'`, 30000);
     await p.s('Page.removeScriptToEvaluateOnNewDocument', { identifier });
   };

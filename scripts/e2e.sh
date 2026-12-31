@@ -22,7 +22,7 @@ if [ "$tier" = release ]; then
     unset E2E_SERVER E2E_SITE E2E_SITE_SRC
     tree=$(scripts/e2e-stamp.sh tree)
     cargo playground --build-only
-    set -- --again --out "target/e2e/release-$tree" # as CI does: what failed on a loaded machine runs once more, alone
+    set -- --out "target/e2e/release-$tree"
     tier=full
 fi
 server=${E2E_SERVER:-target/playground/satex-playground}

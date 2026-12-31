@@ -1,4 +1,4 @@
-import { sleep } from '../lib.mjs';
+import { rest } from '../engine.mjs';
 import { open, file, build, word, mid, undo, text, written, toastNow } from './tikz.mjs';
 
 const J = JSON.stringify;
@@ -26,7 +26,7 @@ export async function move(p, sc) {
     if (!from || !to) throw new Error('the words are not on the page');
     await p.mouse(...from, 2);
     if (!await p.until(`document.querySelector('.pdf-sel')`, 4000)) throw new Error('the double click selected nothing');
-    await sleep(500);
+    await rest(p);
     await p.drv.drag({ word: 'Literate' }, { word: 'come', fx: 0.05 }, 900);
     const t1 = await written(p, t0);
     if (!t1) throw new Error(`text unchanged (toast: ${await toastNow(p)})`);
@@ -63,7 +63,7 @@ export async function move(p, sc) {
     await file(p, 'thesis.tex');
     const t0 = await text(p), i = t0.indexOf('\\input{chapter}');
     await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: ${i + 3} }, scrollIntoView: true }); v.focus(); })()`);
-    await sleep(300);
+    await rest(p);
     const c = await p.eval(`(() => { const r = ${view}.coordsAtPos(${i + 3}); return r && [r.left + 1, (r.top + r.bottom) / 2]; })()`);
     for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: c[0], y: c[1], button: 'right', clickCount: 1 });
     if (!await p.until(`!document.getElementById('play-ctx').hidden`, 8000)) throw new Error('no editor menu');
@@ -72,7 +72,7 @@ export async function move(p, sc) {
         if (!li) return [...box.querySelectorAll(':scope > li')].map((l) => l.firstChild?.textContent).join(' | '); const r = li.getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; })()`);
       if (!Array.isArray(at)) throw new Error(`no ${label} in ${at}`);
       await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
-      await sleep(160);
+      await rest(p);
       if (label !== 'Refactor') for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
     }
     const t1 = await written(p, t0);

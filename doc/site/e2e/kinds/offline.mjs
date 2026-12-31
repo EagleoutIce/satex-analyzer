@@ -1,5 +1,4 @@
-import { sleep } from '../lib.mjs';
-import { ctx } from '../engine.mjs';
+import { ctx, rest } from '../engine.mjs';
 
 const J = JSON.stringify;
 
@@ -24,16 +23,16 @@ export async function offline(p, sc) {
     const t0 = Date.now(), step = (what) => { p.at = `${what} ${name}, example ${names.indexOf(name) + 1} of ${names.length}${built.length ? `, after ${built.map((b) => b.split(' (')[0]).join(', ')}` : ''}`; };
     step('analyzing');
     await p.eval(`document.querySelector('#play-exsect') && (document.querySelector('#play-exsect').open = true); document.querySelector('[data-example=${J(name)}]').click()`);
-    const opened = await p.until(`(() => { const h = satexHealth(); return h.example === ${J(name)} && h.shown !== null && !h.busy && !h.running && !h.due && !h.loading.length; })()`, ms);
+    const opened = await p.until(`(() => { const h = satexHealth(); return h.example === ${J(name)} && h.shown !== null && !satexStill(); })()`, ms);
     if (!opened) { res.fails.push(`${name}: its findings did not show (${(await d.run({ health: true }))?.status})`); continue; }
     const t1 = Date.now();
     step('building');
     await d.act({ press: { sel: '.side-tabs [data-panel=play-pdf]' } });
-    await sleep(200);
+    await rest(p);
     await d.until('built', ms);
     await d.act({ mark: 'builds' });
     await d.act({ press: { sel: '#pdf-compile' } });
-    await sleep(400);
+    await d.until('buildStarted', 30000);
     const none = { sel: '#pdf-status .x-err', starts: 'no PDF' }, ended = await d.until(['built', { any: ['newBuild', none] }], ms);
     const { status, built: pages } = await d.run({ buildState: true });
     if (!pages) res.fails.push(`${name}: ${ended ? 'its build gave no pages' : `its build did not end within ${ms / 1000} s`} (${status})`);
@@ -53,8 +52,8 @@ export async function offline(p, sc) {
 export async function lostFiles(p, sc) {
   const res = { name: sc.name, kind: 'lostFiles', fails: [], perf: [], info: {} };
   const fail = (m) => res.fails.push(m), files = ['*.bin*', '*/bundles/*', '*.gz'];
-  const settledOn = (file, ms) => p.until(`(() => { const h = satexHealth(); return h.file === ${J(file)} && !h.running
-    && !h.busy && !h.listStale && h.list?.[0]?.endsWith(${J('/' + file)}); })()`, ms);
+  const settledOn = (file, ms) => p.until(`(() => { const h = satexHealth(); return h.file === ${J(file)} && !satexStill()
+    && !h.listStale && h.list?.[0]?.endsWith(${J('/' + file)}); })()`, ms);
   const listed = () => p.eval(`({ of: satexHealth().list?.[0] ?? '', stale: satexHealth().listStale,
     rows: [...document.querySelectorAll('#lsp-diagnostics li')].map((e) => e.textContent.slice(0, 80)),
     note: document.getElementById('play-lost').textContent, status: document.getElementById('play-status').textContent })`);
@@ -73,7 +72,7 @@ export async function lostFiles(p, sc) {
   await p.until(`!satexHealth().listStale && !satexHealth().running`, 120000);
   await p.block(files);
   await p.eval(`document.querySelector('[data-example=${J(sc.example)}]').click()`);
-  await sleep(sc.wait ?? 20000);
+  await p.until(`/did not load/.test(document.getElementById('play-lost')?.textContent ?? '')`, sc.wait ?? 20000);
   const lost = res.info.lost = await listed();
   if (lost.rows.length && !lost.of.endsWith('/' + sc.example)) fail(`another file's findings stay: ${J(lost.of)}`);
   if (!/did not load/.test(lost.note)) fail(`nothing says the files are missing: ${J(lost)}`);

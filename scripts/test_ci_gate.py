@@ -30,7 +30,7 @@ class Gate(unittest.TestCase):
 
     def test_worse_blocks_by_name(self):
         self.assertEqual(judged(GREEN, a="fail"), (["a"], ["a"]))
-        self.assertEqual(judged(GREEN | {"a": "flaky"}, a="known"), (["a"], []))
+        self.assertEqual(judged(GREEN, a="known"), (["a"], []))
 
     def test_red_on_both_deploys_and_stays_red(self):
         self.assertEqual(judged(GREEN | {"a": "fail"}, a="fail"), ([], ["a"]))
@@ -53,7 +53,7 @@ class Gate(unittest.TestCase):
             path = Path(d, "results.json")
             path.write_text(json.dumps([{"name": n, "status": s} for n, s in
                                         [("p", "pass"), ("f", "FAIL"), ("y", "FLAKY"), ("k", "known-red"), ("g", "green-known")]]))
-            self.assertEqual(gate.statuses([path]), {"p": "pass", "f": "fail", "y": "flaky", "k": "known", "g": "pass"})
+            self.assertEqual(gate.statuses([path]), {"p": "pass", "f": "fail", "y": "fail", "k": "known", "g": "pass"})
 
     def test_one_decision_of_scenarios_and_names(self):
         with tempfile.TemporaryDirectory() as d:

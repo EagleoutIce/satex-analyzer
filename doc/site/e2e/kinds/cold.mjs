@@ -1,4 +1,4 @@
-import { sleep } from '../lib.mjs';
+import { pace } from '../engine.mjs';
 
 export async function cold(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
@@ -7,11 +7,7 @@ export async function cold(p, sc) {
   // times since the navigation, as the page counts them
   // asked over and over, never awaited in the page: a promise of the document the navigation replaces never settles
   const when = async (e) => {
-    for (const end = Date.now() + (sc.limit ?? 600000); Date.now() < end; await sleep(20)) {
-      const t = await p.eval(`(${e}) ? Math.round(performance.now()) : 0`).catch(() => 0);
-      if (t) return t;
-    }
-    return null;
+    return p.across(`(${e}) ? Math.round(performance.now()) : 0`, sc.limit ?? 600000);
   };
   const text = await when(`document.querySelector('#play-source')?.value || document.querySelector('.cm-line')?.textContent`);
   let view = null;
@@ -19,7 +15,7 @@ export async function cold(p, sc) {
     await p.eval(`(document.querySelector('#play-source') ?? document.querySelector('.cm-content')).focus()`);
     await p.drv.type(sc.early, () => 0);
   } else view = await when(`document.querySelector('#lsp-diagnostics li') && document.querySelector('#typeset-body p.ts')`);
-  for (const end = Date.now() + (sc.limit ?? 600000); Date.now() < end; await sleep(200)) {
+  for (const end = Date.now() + (sc.limit ?? 600000); Date.now() < end; await pace(200)) {
     h = await p.eval('self.satexHealth?.() ?? null').catch(() => null);
     if (!h) continue;
     if (h.step) seen.add(h.step);
@@ -28,7 +24,7 @@ export async function cold(p, sc) {
       if (+pct !== shares.at(-1)) { shares.push(+pct); at = Date.now(); }
       still = Math.max(still, Date.now() - at);
     }
-    if (h.shown !== null && h.shown >= h.version && !h.busy && !h.running && !h.due && !h.boot) break;
+    if (h.shown !== null && h.shown >= h.version && await p.eval(`!satexStill()`)) break;
   }
   const ms = Date.now() - p.t0;
   Object.assign(res.info, { text, view, ms, steps: [...seen], shares, still, ran: h?.ran });
@@ -46,7 +42,7 @@ export async function cold(p, sc) {
 
 export async function start(p, sc) {
   const res = { name: sc.name, kind: 'start', fails: [], perf: [], info: {} };
-  const rest = `(() => { const h = satexHealth(); return h.shown != null && !h.busy && !h.running && !h.due && !h.pdfBusy; })()`;
+  const rest = `(() => { const h = satexHealth(); return h.shown != null && !satexStill(); })()`;
   const marks = () => p.eval(`[...document.querySelectorAll('#lsp-diagnostics li')].map((l) =>
     [l.querySelector('.rn'), l.querySelector('.loc'), ...l.querySelectorAll('.acts button')].map((e) => e.textContent).join(' ')).sort().join('; ')`);
   await p.block(['*/__satex/compile*']);

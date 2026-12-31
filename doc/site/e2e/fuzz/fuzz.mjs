@@ -1,5 +1,5 @@
-import { sleep, HOLD_BUILDS } from '../lib.mjs';
-import { setText } from '../engine.mjs';
+import { HOLD_BUILDS } from '../lib.mjs';
+import { rest, setText, still, pace } from '../engine.mjs';
 
 const J = JSON.stringify;
 export const DOCS = {
@@ -195,7 +195,7 @@ async function open(p, doc, view) {
   const ex = EXAMPLE[doc] ?? 'hello.tex';
   await p.eval(`document.querySelector('[data-example=${J(ex)}]').click()`);
   await p.until(`satexHealth().file === ${J(ex)} && satexHealth().text?.length > 10`, 20000);
-  await sleep(400);
+  await rest(p);
   if (DOCS[doc]) await setText(p, DOCS[doc]);
   await p.eval(SNAP);
   await p.eval('self.__fzN = 0');
@@ -205,34 +205,33 @@ async function open(p, doc, view) {
 }
 async function toView(p, view, compile = false) {
   await p.eval(`document.querySelector('.side-tabs [data-panel=${view === 'pdf' ? 'play-pdf' : 'play-typeset'}]').click()`);
-  await sleep(300);
+  await rest(p);
   if (view === 'pdf') {
     if (compile) await p.eval(`document.getElementById('pdf-compile').click()`);
     await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return satexPdfWords().length > 3 && i?.naturalWidth > 100 && i.__build && !document.querySelector('#play-pdf.pdf-running'); })()`, 90000);
-  } else await p.until(`document.querySelector('#typeset-body p.ts .ts-text') && !satexHealth().busy`, 60000);
-  await sleep(500);
+  } else await p.until(`document.querySelector('#typeset-body p.ts .ts-text') && !satexStill()`, 60000);
+  await rest(p);
   const btn = view === 'pdf' ? 'pdf-type' : 'ts-type';
   if (await p.eval(`document.getElementById(${J(btn)}).getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById(${J(btn)}).click()`);
-  await sleep(250);
+  await rest(p);
 }
-const landed = (p, view, ms = 40000) => p.until(`(() => { const h = satexHealth(), busy = h.busy || h.due || h.running || h.queued || ${view === 'pdf'} && (!!document.querySelector('#play-pdf.pdf-running') || !!document.querySelector('#play-pdf .pdf-echo:not(.pdf-push)'));
-  if (busy) { self.__fzQ = null; return false; } self.__fzQ ??= performance.now(); return performance.now() - self.__fzQ > 1000; })()`, ms);
+const landed = async (p, view, ms = 40000) => !await still(p, 1000, ms) && (view !== 'pdf' || p.until(`!document.querySelector('#play-pdf .pdf-echo:not(.pdf-push)')`, ms));
 
 async function click(p, view, step) {
   const [, what, a, b] = step.split(':');
   const at = await p.eval(view === 'pdf'
     ? `(async () => { const ws = satexPdfWords(); if (!ws.length) return null; const sc = document.querySelector('#play-pdf .pdf-pages');
-      if (${J(what)} === 'blank') { const img = document.querySelector('#play-pdf .pdf-page img'); img.scrollIntoView({ block: 'start' }); await new Promise((ok) => setTimeout(ok, 300)); const r = img.getBoundingClientRect(); return [r.left + r.width * ${+a || 0}, r.top + Math.min(r.height, innerHeight - r.top - 10) * ${+b || 0}]; }
+      if (${J(what)} === 'blank') { const img = document.querySelector('#play-pdf .pdf-page img'); img.scrollIntoView({ block: 'start' }); await satexFrames(); const r = img.getBoundingClientRect(); return [r.left + r.width * ${+a || 0}, r.top + Math.min(r.height, innerHeight - r.top - 10) * ${+b || 0}]; }
       const w = ws[Math.min(ws.length - 1, Math.floor(${+a || 0} * ws.length))];
       let img = document.querySelector('#play-pdf .pdf-page[data-page="' + w[0] + '"] img'), r = img.getBoundingClientRect(), k = r.width / (img.naturalWidth * 72 / ws.dpi);
-      const y = r.top + w[2] * k, s = sc.getBoundingClientRect(); if (y < s.top + 80 || y > s.bottom - 120) { sc.scrollTop += y - (s.top + s.height * 0.4); await new Promise((ok) => setTimeout(ok, 400)); }
+      const y = r.top + w[2] * k, s = sc.getBoundingClientRect(); if (y < s.top + 80 || y > s.bottom - 120) { sc.scrollTop += y - (s.top + s.height * 0.4); await satexFrames(); }
       img = document.querySelector('#play-pdf .pdf-page[data-page="' + w[0] + '"] img'); r = img.getBoundingClientRect(); k = r.width / (img.naturalWidth * 72 / ws.dpi);
       return [r.left + w[3] * k - 0.6 * k, r.top + (w[2] + w[4]) / 2 * k, w[5]]; })()`
     : `(async () => { const body = document.getElementById('typeset-body');
       if (${J(what)} === 'blank') { const r = body.getBoundingClientRect(); return [r.left + r.width * ${+a || 0}, r.top + Math.min(r.height, innerHeight - r.top - 10) * ${+b || 0}]; }
       const ws = []; for (const t of body.querySelectorAll('p.ts .ts-text')) { if (!t.checkVisibility()) continue; const tw = document.createTreeWalker(t, NodeFilter.SHOW_TEXT); for (let n = tw.nextNode(); n; n = tw.nextNode()) for (const m of n.data.matchAll(/\\S+/g)) ws.push([n, m.index + m[0].length, m[0]]); }
       if (!ws.length) return null; const [n, e, t] = ws[Math.min(ws.length - 1, Math.floor(${+a || 0} * ws.length))];
-      n.parentElement.scrollIntoView({ block: 'nearest' }); await new Promise((ok) => setTimeout(ok, 200));
+      n.parentElement.scrollIntoView({ block: 'nearest' }); await satexFrames();
       const g = document.createRange(); g.setStart(n, e - 1); g.setEnd(n, e); const b = g.getBoundingClientRect(); return [b.right - 1, b.top + b.height / 2, t]; })()`);
   if (!at) return null;
   await p.mouse(at[0], at[1]);
@@ -252,10 +251,10 @@ export async function run(p, { doc, view, steps }) {
     const st = steps[i], before = s;
     const kind = st.startsWith('w:') ? 'type' : st.startsWith('k:') ? (/^k:(.|Enter|Backspace|Delete|Ctrl\+Backspace)$/.test(st) ? 'edit' : 'move') : st.startsWith('c:') ? 'click' : st;
     let clicked = null;
-    if (kind === 'type') { for (const ch of st.slice(2)) { await key(p, ch); await sleep(35); } if (placed) typed.add(st.slice(2)); }
+    if (kind === 'type') { for (const ch of st.slice(2)) { await key(p, ch); await pace(35); } if (placed) typed.add(st.slice(2)); }
     else if (kind === 'edit' || kind === 'move') await key(p, st.slice(2));
     else if (kind === 'click') { clicked = await click(p, view, st); placed = !!await p.until(`satexPdfCaret()`, 3000); }
-    else if (kind === 'p') await sleep(1500);
+    else if (kind === 'p') await p.drv.still(1500); // (a pause in the steps: at rest, or a run still going)
     else if (kind === 'hold') await p.eval(HOLD_BUILDS);
     else if (kind === 'land') {
       await p.eval('self.__was = satexPdfWords(); self.__releaseBuilds()');
@@ -269,9 +268,9 @@ export async function run(p, { doc, view, steps }) {
       if (!await landed(p, view)) { const h = await p.eval('satexHealth().status'); fail(i, 'not-landed', `no quiet within 40 s: ${J(h)}`); continue; }
       const flick = await p.eval(`(self.__fzF.on = false, self.__fzF.n)`);
       if (flick) fail(i, 'land-flicker', `${flick} frames showed the old page fading over the typed text with no echo as the build landed`);
-      await sleep(400);
+      await rest(p);
     }
-    await sleep(kind === 'wait' || kind === 'land' ? 0 : 180);
+    await pace(kind === 'wait' || kind === 'land' ? 0 : 180);
     s = await p.eval(`__fzSnap(${J(view)})`);
     log.push(`${i} ${st}${clicked ? ' on ' + J(clicked) : ''} -> at ${s.at} ${s.file}`);
     if (p.errors.length > errs) { fail(i, 'console', p.errors.slice(errs).join(' | ')); errs = p.errors.length; continue; }

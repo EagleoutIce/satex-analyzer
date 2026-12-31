@@ -1,4 +1,5 @@
-import { sleep, insertRow } from '../lib.mjs';
+import { rest, still } from '../engine.mjs';
+import { insertRow } from '../lib.mjs';
 import { open, build, word, mid, act0, undo, text, written } from './tikz.mjs';
 
 const J = JSON.stringify;
@@ -6,7 +7,7 @@ const view = `document.querySelector('#play-editor .cm-editor').satexView`;
 const dialog = (p) => p.until(`document.querySelector('dialog.sd-dialog[open]')?.dataset.pop`, 60000);
 async function shut(p) {
   await p.eval(`document.querySelectorAll('dialog.sd-dialog[open]').forEach((d) => d.close())`);
-  await sleep(200);
+  await rest(p);
 }
 
 export async function insert(p, sc) {
@@ -29,7 +30,7 @@ export async function insert(p, sc) {
   try {
     const t0 = await text(p), at = t0.indexOf('\\greet{world}') + 13;
     await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: ${at} } }); v.focus(); })()`);
-    await sleep(200);
+    await rest(p);
     if (!await insertRow(p, '#play-pdf', 'Figure with an image')) throw new Error('the Insert menu has no figure row');
     const t1 = await written(p, t0);
     if (!t1) throw new Error(`text unchanged (toast: ${await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`)})`);
@@ -51,37 +52,37 @@ export async function insert(p, sc) {
   // the widget would open once the run is in: after typing on it stays closed, and the typed text stays
   const k = { name: 'ins-typed-before-widget', fails: [], info: {} };
   try {
-    await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
+    await still(p);
     const t0 = await text(p), at = t0.indexOf('\\greet{world}') + 13;
     await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: at } }); v.focus(); })()`.replace('anchor: at', `anchor: ${at}`));
-    await sleep(200);
+    await rest(p);
     // types as soon as the template is written, before its widget can open
-    await p.eval(`(() => { const v = ${view}, was = v.state.doc.toString(); const t = setInterval(() => { if (v.state.doc.toString() === was) return; clearInterval(t); self.typedLate = !document.querySelector('dialog[open]'); v.dispatch({ changes: { from: v.state.selection.main.head, insert: 'typed' }, userEvent: 'input.type' }); }, 1); })()`);
+    await p.eval(`(() => { const v = ${view}, was = v.state.doc.toString(); satexPoll(() => v.state.doc.toString() !== was, 60000, 1).then((written) => { if (!written) return; self.typedLate = !document.querySelector('dialog[open]'); v.dispatch({ changes: { from: v.state.selection.main.head, insert: 'typed' }, userEvent: 'input.type' }); }); })()`);
     if (!await insertRow(p, '#play-pdf', 'Table')) throw new Error('the Insert menu has no table row');
     await written(p, t0);
     if (!await p.eval('self.typedLate')) throw new Error('the widget was open before the typing');
-    await sleep(500);
-    await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
-    await sleep(1500);
+    await rest(p);
+    await still(p);
+    await rest(p);
     if (await p.eval(`!!document.querySelector('dialog[open]')`)) k.fails.push('the late widget took the focus from the typing');
     if (!(await text(p)).includes('typed')) k.fails.push('the typed text is gone');
     await shut(p);
-    await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running; })()`, 120000);
+    await still(p);
     for (let i = 0; i < 4 && await text(p) !== t0; i++) await undo(p);
   } catch (e) { k.fails.push(String(e.message ?? e).slice(0, 300)); }
   results.push(k);
   const d = { name: 'ins-draw-figure', fails: [], info: {} };
   try {
-    await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
+    await still(p);
     const t0 = await text(p), at = t0.indexOf('\\greet{world}') + 13;
     await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: ${at} } }); v.focus(); })()`);
-    await sleep(200);
+    await rest(p);
     if (!await insertRow(p, '#play-pdf', 'Draw a figure')) throw new Error('the Insert menu has no Draw a figure row');
     const t1 = await written(p, t0);
     if (!t1 || !t1.includes('\\begin{tikzpicture}')) throw new Error(`no picture at the caret: ${J((t1 ?? '').slice(at, at + 80))}`);
     if (!await p.until(`document.querySelector('dialog[open] .tv-canvas')?.dataset.tool === 'draw'`, 60000)) d.fails.push('the figure editor is not open with the pen');
     await p.eval(`document.querySelectorAll('dialog[open]').forEach((x) => x.close())`);
-    await sleep(300);
+    await rest(p);
     if (await text(p) !== t0) await undo(p);
     if (await text(p) !== t0) d.fails.push('one Ctrl+Z did not give the text back');
   } catch (e) { d.fails.push(String(e.message ?? e).slice(0, 300)); await shut(p); await p.shot('ins-draw-figure-fail.png').catch(() => {}); }
@@ -90,13 +91,13 @@ export async function insert(p, sc) {
   for (const [row, how] of [['Table', 'Escape'], ['Table', 'Cancel'], ['TikZ picture', 'Escape'], ['TikZ picture', 'Close']]) {
     const r = { name: `ins-cancel-${row.split(' ')[0].toLowerCase()}-${how.toLowerCase()}`, fails: [], info: {} };
     try {
-      await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
+      await still(p);
       await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: ${at0} } }); v.focus(); })()`);
-      await sleep(200);
+      await rest(p);
       if (!await insertRow(p, '#play-pdf', row)) throw new Error(`the Insert menu has no ${row} row`);
       if (!await written(p, t00)) throw new Error('nothing written');
       if (!await p.until(`[...document.querySelectorAll('dialog[open]')].some((d) => d.querySelector('#view-close, header [aria-label=close]'))`, 60000)) throw new Error(`no widget: ${await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`)}`);
-      await sleep(500);
+      await rest(p);
       if (how === 'Escape') await p.key('Escape');
       else await p.eval(`(() => { const d = [...document.querySelectorAll('dialog[open]')].pop(); (how => how === 'Cancel' ? [...d.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Cancel') : d.querySelector('#view-close, header [aria-label=close]'))(${J(how)}).click(); })()`);
       await p.until(`!document.querySelector('dialog[open]')`, 10000);

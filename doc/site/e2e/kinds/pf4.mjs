@@ -1,11 +1,11 @@
-import { sleep } from '../lib.mjs';
+import { rest, still } from '../engine.mjs';
 
 const DOC = '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nAlpha beta gamma delta.\n\nSecond paragraph with more words here.\n\\end{document}\n';
 const view = `document.querySelector('#play-editor .cm-editor').satexView`;
 const src = (p) => p.eval(`${view}.state.doc.toString()`);
 const size = async (p, width, height, mobile = true) => {
   await p.s('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile });
-  await sleep(500);
+  await rest(p);
 };
 const tab = (p, panel) => p.click(`.side-tabs [data-panel=${panel}]`);
 
@@ -32,12 +32,12 @@ async function tabRoundTrip(p) {
   await size(p, 360, 740);
   await tab(p, 'play-typeset').catch(() => {});
   await p.click('#phone-editor');
-  await sleep(300);
+  await rest(p);
   await p.eval(`(() => { const v = ${view}, at = v.state.doc.toString().indexOf('Alpha') + 5; v.dispatch({ selection: { anchor: at } }); v.focus(); })()`);
   await tab(p, 'play-typeset');
-  await sleep(500);
+  await rest(p);
   await p.click('#phone-editor');
-  await sleep(500);
+  await rest(p);
   const on = await p.eval(`document.activeElement?.classList.contains('cm-content')`);
   if (!on) fails.push(`back on the Editor tab the focus is on ${await p.eval(`document.activeElement?.tagName + '.' + document.activeElement?.className`)}, not the editor`);
   await p.key('Z');
@@ -53,7 +53,7 @@ async function pdfBar(p) {
   await size(p, 360, 740);
   await tab(p, 'play-pdf');
   if (!await p.until(`!/setting up|compiling|building/i.test(document.getElementById('pdf-status')?.textContent ?? 'x') && (document.getElementById('pdf-status')?.textContent ?? '').trim() !== ''`, 180000)) return ['the PDF state never settled'];
-  await sleep(500);
+  await rest(p);
   const m = await p.eval(`(() => { const bar = document.querySelector('#play-pdf .pdf-bar'), st = document.getElementById('pdf-status'), b = bar.getBoundingClientRect();
     const out = [...bar.querySelectorAll('button, select, input, summary')].filter((e) => e.checkVisibility() && e.getClientRects().length).map((e) => [e.id || e.textContent.trim().slice(0, 10), e.getBoundingClientRect()]).filter(([, r]) => r.right > b.right + 1 || r.left < b.left - 1).map(([n]) => n);
     return { cut: st.scrollWidth > st.clientWidth + 1, text: st.textContent.trim().slice(0, 60), out, wide: bar.scrollWidth > bar.clientWidth + 1 }; })()`);
@@ -68,9 +68,8 @@ async function pdfBar(p) {
 async function toastAbove(p) {
   await size(p, 360, 740);
   await p.eval(`satexToast('adds \\\\usepackage{tikz}')`);
-  await sleep(500);
+  await rest(p);
   const m = await p.eval(`(() => ({ toast: document.getElementById('play-toast').getBoundingClientRect().bottom, bar: document.querySelector('.statusbar').getBoundingClientRect().top }))()`);
-  await sleep(3000);
   return m.toast > m.bar + 0.5 ? [`the toast ends at ${Math.round(m.toast)}, over the status bar from ${Math.round(m.bar)}`] : [];
 }
 
@@ -88,7 +87,7 @@ async function tsSelection(p) {
   await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: a[0], y: a[1], button: 'left', buttons: 1, clickCount: 1 });
   for (let i = 1; i <= 10; i++) await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a[0] + (c[0] - a[0]) * i / 10, y: a[1] + (c[1] - a[1]) * i / 10, button: 'left', buttons: 1 });
   await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: c[0], y: c[1], button: 'left', buttons: 0, clickCount: 1 });
-  await sleep(300);
+  await rest(p);
   // `Selection.toString` keeps `user-select: none` text, a copy leaves it out: the numbers in the range must carry that style
   const m = await p.eval(`(() => { const s = getSelection(), rg = s.rangeCount ? s.getRangeAt(0) : null; if (!rg) return null; const w = document.createTreeWalker(document.getElementById('play-typeset'), NodeFilter.SHOW_TEXT), bare = [];
     let sel = '', n; while ((n = w.nextNode())) if (rg.intersectsNode(n)) { sel += n.textContent; if (/^\\s*\\d+\\s*$/.test(n.textContent) && getComputedStyle(n.parentElement).userSelect !== 'none') bare.push(n.textContent.trim()); }
@@ -101,7 +100,7 @@ async function chromeClick(p) {
   await size(p, 1400, 900, false);
   await p.eval(`${view}.focus()`);
   await p.mouse(3, 3, 1);
-  await sleep(300);
+  await rest(p);
   const at = await p.eval(`document.activeElement?.tagName + '.' + document.activeElement?.className`);
   return await p.eval(`document.activeElement?.classList.contains('cm-content')`) ? [] : [`after a press on plain chrome the focus is on ${at}`];
 }
@@ -109,8 +108,8 @@ async function chromeClick(p) {
 export async function pf4(p, sc) {
   if (!await p.drv.until({ sel: '#play-status[data-done=ready]' }, 120000)) throw new Error('the playground did not start');
   await p.drv.act({ text: DOC });
-  await sleep(1000);
-  await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.running && !h.queued && !h.pending; })()`, 120000);
+  await rest(p);
+  await still(p);
   const checks = { 'draw-rotated': drawRotated, 'tab-round-trip': tabRoundTrip, 'pdf-bar-360': pdfBar, 'toast-above-bar': toastAbove, 'ts-selection': tsSelection, 'chrome-click': chromeClick };
   const results = [];
   for (const [name, f] of Object.entries(checks)) results.push({ name, fails: await f(p).catch((e) => [String(e.message ?? e)]) });

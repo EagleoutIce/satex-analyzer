@@ -1,7 +1,8 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { chromium, scratchDir } from './profile.mjs';
+import { launch } from './e2e/lib.mjs';
+import { chromium } from './profile.mjs';
+import { QUIET } from './quiet.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8013/';
 const play = `${base}play/`;
@@ -15,21 +16,8 @@ const check = (name, ok, detail = '') => { results.push({ name, ok }); console.l
 
 const chrome = chromium();
 if (!chrome) { console.log('skip: no Chromium (set CHROME)'); process.exit(0); }
-const profile = scratchDir();
-const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-pipe', `--user-data-dir=${profile}`, '--window-size=1440,1000', 'about:blank'],
-  { stdio: ['ignore', 'ignore', process.env.CHROME_LOG ? 'inherit' : 'ignore', 'pipe', 'pipe'] });
-let id = 0, rest = '';
-const replies = new Map(), events = [];
-const raw = (method, params = {}, sessionId) => new Promise((r) => { replies.set(++id, r); proc.stdio[3].write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0'); });
-proc.stdio[4].on('data', (chunk) => {
-  const parts = (rest + chunk.toString()).split('\0');
-  rest = parts.pop();
-  for (const part of parts) {
-    if (!part) continue;
-    const m = JSON.parse(part);
-    if (m.id) replies.get(m.id)?.(m); else for (const f of events) f(m);
-  }
-});
+const b = await launch({ size: [1440, 1000], log: !!process.env.CHROME_LOG });
+const { raw, events } = b.cdp;
 
 async function tab(first) {
   let target;
@@ -75,10 +63,10 @@ async function settle(t, what, done = () => true, ms = SETTLE) {
   while (Date.now() < end) {
     h = await t.health();
     if (process.env.TRACE && Date.now() - traced > 2000 && h) { traced = Date.now(); console.log(`   ${what} ${JSON.stringify({ status: h.status, runs: h.runs, step: h.step, running: h.running, pending: h.pending, loading: h.loading })}`); }
-    if (h && !h.busy && !h.boot && !h.running && !h.queued && !h.recovering && !h.due && done(h)) {
+    if (h && done(h) && await t.js(`return ${QUIET}`)) {
       await sleep(600);
       const again = await t.health();
-      if (again && !again.busy && !again.running && !again.queued && !again.due && done(again)) return again;
+      if (again && done(again) && await t.js(`return ${QUIET}`)) return again;
     }
     if (h?.busy && h.quiet > SILENT && h.heard > SILENT) { check(`${what}: no hang`, false, `'${h.status}' unchanged for ${Math.round(h.quiet / 1000)} s: ${JSON.stringify({ ...h, text: undefined })}`); await t.shot(`hang-${what}`); return null; }
     await sleep(250);
@@ -340,7 +328,6 @@ console.log('max worker silence while owing an answer (ms):', (await A.health())
 check('no page errors', !A.errors.length, A.errors.join(' | ').slice(0, 400));
 const failed = results.filter((r) => !r.ok);
 console.log(`chaos: ${results.length - failed.length} of ${results.length} checks passed`);
-proc.stdio[3].end();
-proc.kill();
+b.close();
 await sleep(500);
 process.exit(failed.length ? 1 : 0);

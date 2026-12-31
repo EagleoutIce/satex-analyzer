@@ -1,13 +1,12 @@
-import { sleep } from '../lib.mjs';
-import { setText } from '../engine.mjs';
+import { rest, setText, still, pace } from '../engine.mjs';
 
 const J = JSON.stringify;
-const quiet = (p, ms = 60000) => p.until(`(() => { const h = satexHealth(); if (h.busy || h.due || h.running || h.queued || h.pending) { self.__q = null; return false; } self.__q ??= performance.now(); return performance.now() - self.__q > 1500; })()`, ms);
+const quiet = async (p, ms) => !await still(p, 1500, ms);
 export async function sync(p, sc) {
   const res = { name: sc.name, kind: 'sync', fails: [], perf: [], info: {} };
   await p.eval(`document.querySelector('[data-example="hello.tex"]').click()`);
   await p.until(`satexHealth().file === 'hello.tex' && satexHealth().text?.length > 10`, 20000);
-  await sleep(400);
+  await rest(p);
   await setText(p, sc.text);
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-typeset]').click()`);
   await quiet(p, 240000);
@@ -19,11 +18,11 @@ export async function sync(p, sc) {
   let n = 0;
   for (const ch of sc.keys) {
     await p.s('Input.insertText', { text: ch });
-    await sleep(40);
+    await pace(40);
     if (++n === sc.pauseAfter) await quiet(p);
   }
   await quiet(p);
-  await sleep(800);
+  await rest(p);
   return converged(p, sc, res);
 }
 
@@ -51,7 +50,7 @@ export async function kernelCut(p, sc) {
   const t0 = Date.now();
   await p.until(`/kernel/i.test(satexHealth().status)`, 120000);
   res.info.kernelAfter = Date.now() - t0;
-  await sleep(1500);
+  await rest(p);
   if (sc.during === 'example') {
     await p.eval(`document.querySelector('#play-exsect').open = true; document.querySelector('[data-example=${J(sc.example)}]').click()`);
     await p.until(`satexHealth().file === ${J(sc.example)}`, 20000);
@@ -61,9 +60,9 @@ export async function kernelCut(p, sc) {
     await key('Home', 2);
     for (let i = 1; i < sc.at; i++) await key('ArrowDown');
     await key('End');
-    for (const ch of sc.keys) { await p.s('Input.insertText', { text: ch }); await sleep(40); }
+    for (const ch of sc.keys) { await p.s('Input.insertText', { text: ch }); await pace(40); }
   }
   await quiet(p, 900000);
-  await sleep(800);
+  await rest(p);
   return converged(p, sc, res);
 }

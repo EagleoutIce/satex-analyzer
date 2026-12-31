@@ -1,12 +1,11 @@
-import { sleep } from '../lib.mjs';
-import { setText } from '../engine.mjs';
+import { rest, setText, still, pace } from '../engine.mjs';
 
-const settled = (p, ms = 120000) => p.until(`(() => { const h = satexHealth(); if (h.busy || h.due || h.running || h.queued || h.pending || h.sent !== h.shown) { self.__q = null; return false; } self.__q ??= performance.now(); return performance.now() - self.__q > 300; })()`, ms);
+const settled = async (p, ms) => !await still(p, 300, ms) && p.eval(`((h) => h.sent === h.shown)(satexHealth())`);
 const nav = async (p, k, mods = 0) => { const code = { Home: 36, ArrowDown: 40, End: 35, Backspace: 8 }[k]; for (const type of ['rawKeyDown', 'keyUp']) await p.s('Input.dispatchKeyEvent', { type, key: k, code: k, windowsVirtualKeyCode: code, modifiers: mods }); };
 async function edit(p, ch) {
   const t0 = Date.now();
   await p.s('Input.insertText', { text: ch });
-  await sleep(50);
+  await pace(50);
   await settled(p);
   return Date.now() - t0 - 300;
 }
@@ -14,7 +13,7 @@ export async function soak(p, sc) {
   const res = { name: sc.name, kind: 'soak', fails: [], perf: [], info: {} };
   await p.eval(`document.querySelector('[data-example="hello.tex"]').click()`);
   await p.until(`satexHealth().file === 'hello.tex' && satexHealth().text?.length > 10`, 20000);
-  await sleep(400);
+  await rest(p);
   await setText(p, sc.text);
   await settled(p, 240000);
   await p.eval(`document.querySelector('.cm-content').focus()`);
@@ -25,9 +24,9 @@ export async function soak(p, sc) {
   for (let i = 0; i < 3; i++) { fresh.push(await edit(p, 'q')); await nav(p, 'Backspace'); await settled(p); }
   for (let i = 0; i < sc.n; i++) {
     await p.s('Input.insertText', { text: 'abcdefghij'[i % 10] });
-    await sleep(120);
+    await pace(120);
     await nav(p, 'Backspace');
-    await sleep(120);
+    await pace(120);
     if (i % sc.every === sc.every - 1) await settled(p);
   }
   await settled(p);

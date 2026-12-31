@@ -1,6 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { sleep } from '../lib.mjs';
-import { setText } from '../engine.mjs';
+import { setText, rest } from '../engine.mjs';
 import { open } from './tikz.mjs';
 import { drawings, holds } from '../fixtures/draw-everyday.mjs';
 
@@ -15,13 +14,13 @@ async function stroke(p, pts) {
   await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: at[0][0], y: at[0][1], button: 'left', buttons: 1, clickCount: 1 });
   for (const [x, y] of at.slice(1)) await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, button: 'left', buttons: 1 });
   await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: at.at(-1)[0], y: at.at(-1)[1], button: 'left', buttons: 0, clickCount: 1 });
-  await sleep(120);
+  await rest(p);
 }
 async function chord(p, k, shift = false) {
   const m = 2 | (shift ? 8 : 0), key = shift ? k.toUpperCase() : k;
   await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key, code: `Key${k.toUpperCase()}`, windowsVirtualKeyCode: k.toUpperCase().charCodeAt(0), modifiers: m });
   await p.s('Input.dispatchKeyEvent', { type: 'keyUp', key, code: `Key${k.toUpperCase()}`, windowsVirtualKeyCode: k.toUpperCase().charCodeAt(0), modifiers: m });
-  await sleep(120);
+  await rest(p);
 }
 
 export async function draw(p, sc) {
@@ -49,10 +48,10 @@ export async function draw(p, sc) {
     await chord(p, 'z', true);
     if (!near(await p.eval(INK), ab)) fail(`Ctrl+Shift+Z: want both strokes (${ab} px), got ${await p.eval(INK)}`);
     await p.click('#draw-clear');
-    await sleep(120);
+    await rest(p);
     if (await p.eval(INK) !== 0) fail('clear left ink');
     await p.click('#draw-undo');
-    await sleep(120);
+    await rest(p);
     if (!near(await p.eval(INK), ab)) fail(`the undo button after clear: want both strokes back, got ${await p.eval(INK)} px`);
     if (!await p.eval(`document.getElementById('play-draw').open`)) fail('the dialog closed');
   } else if (sc.check === 'fit') {
@@ -72,9 +71,9 @@ export async function draw(p, sc) {
     for (const [name, has, strokes] of shapes) {
       await p.click('#draw-clear');
       for (const st of strokes) await stroke(p, st.map(([x, y]) => [0.5 + 0.4 * x, 0.5 + 0.4 * y]));
-      await sleep(sc.check === 'rank' ? 400 : 150);
+      await rest(p);
       if (!await p.until(`!document.querySelector('#draw-list.refining') && document.querySelectorAll('#draw-list .draw-glyph').length > 0`, 240000)) { fail(`${name}: no list`); continue; }
-      await sleep(sc.check === 'rank' ? 400 : 150);
+      await rest(p);
       const rows = await p.eval(`[...document.querySelectorAll('#draw-list > li.draw-row')].map((li) => [...li.querySelectorAll('code')].map((c) => c.textContent).join(' '))`), k = rows.findIndex(has);
       (r.info.ranks ??= {})[name] = k < 0 ? null : k + 1;
       ranks.push(k);

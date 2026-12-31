@@ -1,10 +1,10 @@
 import { createRequire } from 'node:module';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
-import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { needed as named } from './load.mjs';
 import { QUIET } from './quiet.mjs';
+import { launch } from './e2e/lib.mjs';
 import { chromium, scratchDir, slow } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:8000/';
@@ -309,26 +309,17 @@ process.exit(failed ? 1 : 0);
 async function browser() {
   const chrome = chromium();
   if (!chrome) return skip('no Chromium for the browser checks (set CHROME)');
-  const scratch = scratchDir(), profile = join(scratch, 'profile');
-  const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
-    '--allow-file-access-from-files', '--window-size=1440,1000', 'about:blank'], { stdio: ['ignore', 'ignore', process.env.CHROME_LOG ? 'inherit' : 'ignore', 'pipe', 'pipe'] });
+  const scratch = scratchDir();
+  const b = await launch({ flags: ['--allow-file-access-from-files'], size: [1440, 1000], log: !!process.env.CHROME_LOG });
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   try {
-    let id = 0, session, rest = '';
-    const replies = new Map(), errors = [], logs = [];
-    const ws = { close: () => proc.stdio[3].end() };
-    const raw = (method, params = {}, sessionId = session) => new Promise((r) => { replies.set(++id, r); proc.stdio[3].write(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }) + '\0'); });
-    proc.stdio[4].on('data', (chunk) => {
-      const parts = (rest + chunk.toString()).split('\0');
-      rest = parts.pop();
-      for (const part of parts) if (part) ws.onmessage({ data: part });
-    });
-    ws.onmessage = (e) => {
-      const m = JSON.parse(e.data);
-      if (m.id) replies.get(m.id)?.(m);
-      else if (m.method === 'Runtime.consoleAPICalled' && /warning|error/.test(m.params.type)) logs.push(m.params.args.map((x) => x.description ?? x.value).join(' ').slice(0, 200));
+    let session;
+    const errors = [], logs = [];
+    const raw = (method, params = {}, sessionId = session) => b.cdp.raw(method, params, sessionId ?? undefined);
+    b.cdp.events.push((m) => {
+      if (m.method === 'Runtime.consoleAPICalled' && /warning|error/.test(m.params.type)) logs.push(m.params.args.map((x) => x.description ?? x.value).join(' ').slice(0, 200));
       else if (m.method === 'Runtime.exceptionThrown') errors.push(m.params.exceptionDetails.exception?.description ?? m.params.exceptionDetails.text);
-    };
+    });
     let page;
     for (let i = 0; i < 100 && !page; i++) { await sleep(100); page = (await raw('Target.getTargets', {}, null)).result?.targetInfos?.find((t) => t.type === 'page'); }
     session = (await raw('Target.attachToTarget', { targetId: page.targetId, flatten: true }, null)).result.sessionId;
@@ -1049,7 +1040,7 @@ async function browser() {
         await js(`return document.getElementById('play-status').textContent + ' | ' + document.getElementById('play-toast').textContent`));
       });
     };
-    if (process.env.NEW_ONLY) { await wishes(); check('no page errors', !errors.length, errors.join(' | ').slice(0, 300)); ws.close(); return; }
+    if (process.env.NEW_ONLY) { await wishes(); check('no page errors', !errors.length, errors.join(' | ').slice(0, 300)); return; }
     check('Run sits in the console bar', await js(`return !!document.getElementById('play-run').closest('.ask')`));
     check('the engine selector shows its name only', await js(`const k = document.getElementById('play-kernel'); return k.selectedOptions[0].textContent === 'pdfTeX'`),
       await js(`return document.getElementById('play-kernel').selectedOptions[0].textContent`));
@@ -1090,7 +1081,7 @@ async function browser() {
     check('LuaTeX is offered as experimental', kernels.some(([t, off, why]) => /^LuaTeX/.test(t) && !off && /^Experimental/.test(why)), JSON.stringify(kernels.find(([t]) => /^LuaTeX/.test(t))));
     check('editor highlighted', await js(`return document.querySelectorAll('.cm-content .tok-cmd').length > 3`));
     await js(`document.querySelector('#play-examples [data-example="${demo}"]').click()`);
-    check('the demo example opens', await until(`const h = satexHealth(); return h.file === '${demo}' && h.shown !== null && !h.busy && !h.running`, 120000));
+    check('the demo example opens', await until(`const h = satexHealth(); return h.file === '${demo}' && h.shown !== null && ${QUIET}`, 120000));
 
     const sevs = await js(`const out = [], rows = () => document.querySelectorAll('#lsp-diagnostics li[data-i]');
       for (let i = 0; i < rows().length; i++) rows()[i].querySelector('.why').click();
@@ -1270,7 +1261,7 @@ async function browser() {
       && !!document.querySelector('#play-files-tree .root[data-name="thesis.tex"]') && !document.querySelector('#play-tabs .ro')`, 20000),
       await js(`return [...document.querySelectorAll('#play-files-tree .file')].map((f) => f.dataset.name).join()`));
     check('an input file is analyzed with its root', await until(`return !!document.querySelector('#play-files-tree [data-name="chapter.tex"] .tcount')`, 60000));
-    await until(`const h = satexHealth(); return h.file === 'thesis.tex' && h.shown !== null && !h.busy && !h.running`, 120000);
+    await until(`const h = satexHealth(); return h.file === 'thesis.tex' && h.shown !== null && ${QUIET}`, 120000);
     await mouse(...await spot('\\begin{', 8));
     const stale = await until(`return document.querySelectorAll('.cm-linked').length === 2`, 20000);
     await js(`document.querySelector('#play-tabs [data-name="chapter.tex"]').click()`);
@@ -1358,12 +1349,10 @@ async function browser() {
     const flipped = await js(`const b = document.getElementById('typeset-keys'), was = b.checked; b.click(); const now = b.checked; b.click(); return now !== was && b.checked === was`);
     check('a header switch flips on its own click', flipped);
     check('no page errors', !errors.length, errors.join(' | ').slice(0, 300));
-    ws.close();
   } catch (e) {
     check('browser checks', false, e.message);
   } finally {
-    const ended = new Promise((done) => proc.once('exit', done));
-    proc.kill();
-    await Promise.race([ended, sleep(5000)]);
+    b.close();
+    await Promise.race([b.exited, sleep(5000)]);
   }
 }

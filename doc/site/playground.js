@@ -423,6 +423,9 @@
   const noteText = (text) => String(text).replace(/`([^`\n]+)`/g, '$1');
   /** A note that stays up (`ms` null: a wait) keeps the one it covers, which `toast.off` shows again. */
   let toastUnder = null, toastStays = false;
+  // the server's last warning, which a rename's own note repeats
+  const TOLD_MS = 9000;
+  let told = '';
   const toast = (text, ms = 2600) => toastShow([noteText(text)], ms);
   /** `now`: its nodes, a button among them. */
   function toastShow(now, ms) {
@@ -4217,9 +4220,10 @@
     go(a.dataset.path, Number(a.dataset.line));
   });
   async function renameTo(newName, position = editor.position()) {
+    told = '';
     try {
       const n = applyEdit(await lsp('textDocument/rename', { textDocument: { uri: uri() }, position, newName }));
-      toast(n < 0 ? STALE : n ? `Renamed ${n} place${n > 1 ? 's' : ''}` : 'Nothing to rename');
+      toast(n < 0 ? STALE : n ? `Renamed ${n} place${n > 1 ? 's' : ''}${told && `. ${told}`}` : 'Nothing to rename', told ? TOLD_MS : undefined);
     } catch (err) { toast(err.message); }
   }
   /** F2: a box at the cursor, filled with the current name; Enter renames, Escape cancels. */
@@ -5625,7 +5629,7 @@
   // draw.js matches; the playground gives it the names in force and inserts what is picked
   const drawPicker = self.satexDraw({
     root: $('play-draw'), base, symbols: manifest.symbols,
-    inForce: async () => (await namesInForce(true)).map((r) => [r.name, libSource(r)]),
+    inForce: async () => (await namesInForce(true, true)).map((r) => [r.name, libSource(r)]),
     usepackage: true,
     // `\newcommand{\eps}{\varepsilon}`: where the document has its own name for a symbol, a drawn formula uses it
     names: () => {
@@ -7975,6 +7979,7 @@
     }, 100);
     pdfTick = tick;
     pdfBusy = true;
+    if (!cached) pdfBegun++;
     pdfRunning = wanted;
     $('play-pdf').classList.toggle('pdf-running', !cached);
     // the zip is of the build shown: none while the next one runs
@@ -8003,6 +8008,7 @@
         pdfSummary = data.error ? '' : `${what} in ${data.cached ? 'cache' : secs(performance.now() - start)}`;
         const gen = ++pdfGen, built = { ...data, gen, slice, root, dir, text: pdfSent, texts: pdfSentAll, version: pdfSentVersion, sets: sets.join('\n') };
         if (data.parts) pdfParts.set(data.parts, { built });
+        pdfLanding = gen;
         const land = async () => {
           // no PDF and no pages of this project shown: the folder's older PDF, said to be that, unless it is damaged
           if (!built.pdf && built.older && !(pdf && pdf.root === root && pdf.dir === dir && pdfViewer && !pdf.slice)) {
@@ -8034,6 +8040,7 @@
           pdfMarksOff();
           pdfEchoSweep();
           pdfShow(same);
+          pdfLanding = 0;
           pdfOwner();
           pdfLoaded(!data.error && !(data.records ?? []).some((r) => r.severity === 'error'));
           // a failed request may be the server gone: say so plainly
@@ -8127,7 +8134,7 @@
     return ` · the analysis runs alongside${line ? ` (${file.split('/').pop()} line ${line}${n ? ` of ${n}` : ''}, ${secs(performance.now() - act.started)})` : ''}`;
   };
   /** The build under way (its root and project) and its status timer; the open file's text the last build was sent. */
-  var pdfRunning = null, pdfTick = 0, pdfSent = null, pdfSentAll = {}, pdfSentVersion = 0;
+  var pdfRunning = null, pdfLanding = 0, pdfBegun = 0, pdfTick = 0, pdfSent = null, pdfSentAll = {}, pdfSentVersion = 0;
   /** The builds whose records and words still come (the compile worker's `post`), by their token. */
   const pdfParts = new Map();
   /** The records and words of the last build sent in parts, page by page, and the pages come so far of the next one. */
@@ -8154,6 +8161,7 @@
   /** Drops the build under way: its worker goes, the server stops once the page's request is gone (the worker's). */
   function pdfStop() {
     pdfParts.clear();
+    pdfLanding = 0;
     pdfGen++;
     pdfWorker?.terminate();
     pdfWorker = null;
@@ -8179,7 +8187,7 @@
       if (pdfBusy) {
         const stop = Object.assign(document.createElement('button'), { type: 'button', className: 'small pdf-stop', textContent: 'Stop', title: 'Stop this build. The pages of the last one stay' });
         // the build an edit still asks for is of the same text: it would start at once
-        stop.onclick = () => { pdfStop(); clearTimeout(pdfAuto.timer); pdfAuto.want = false; pdfAuto.asked++; $('play-pdf').classList.remove('pdf-running'); $('pdf-zip').removeAttribute('aria-disabled'); pdfStatus.textContent = 'stopped'; };
+        stop.onclick = () => { pdfStop(); pdfTimerOff(); pdfAuto.want = false; pdfAuto.asked++; $('play-pdf').classList.remove('pdf-running'); $('pdf-zip').removeAttribute('aria-disabled'); pdfStatus.textContent = 'stopped'; };
         bar.append(' ', stop);
       }
       pdfBody.prepend(bar);
@@ -8212,6 +8220,9 @@
   pdfButtons.forEach((b) => { b.onclick = (e) => { e.preventDefault(); pdfAsked(); }; });
   /** Auto-compile: a build once the edits rest for the chosen delay, remembered per viewer. var: an edit may come first. */
   var pdfAuto = { on: play.compile_after > 0, delay: play.compile_after || 1000, timer: 0, want: false, asked: 0 };
+  /** The one timer of a build to come: 0 while none is due. */
+  const pdfTimer = (fn, ms) => { pdfTimerOff(); pdfAuto.timer = setTimeout(() => { pdfAuto.timer = 0; fn(); }, ms); };
+  const pdfTimerOff = () => { clearTimeout(pdfAuto.timer); pdfAuto.timer = 0; };
   const DELAYS = [[0, 'off'], [200, '0.2 s'], [500, '0.5 s'], [1000, '1 s'], [2000, '2 s'], [5000, '5 s']];
   $('pdf-auto-list').insertAdjacentHTML('beforeend', DELAYS.map(([ms, name]) => `<label><input type="radio" name="pdf-delay" value="${ms}"> ${name}</label>`).join(''));
   const pdfAutoKeep = () => {
@@ -8229,16 +8240,16 @@
     if (pdfLiveEdit()) return;
     // in the browser alone the first build fetches a whole TeX: that one is asked for
     if (!pdfAuto?.on || pdf?.slice || !serverUp && !pdf) return pdfDatedMark();
-    clearTimeout(pdfAuto.timer);
+    pdfTimerOff();
     // built once this version's analysis lands (`pdfAutoNow`), the delay a backstop for an analysis that never does.
     // This machine's TeX needs no analysis: with `compile_rest` it builds once the edits rest that long
     pdfAuto.want = true;
-    pdfAuto.timer = setTimeout(pdfAutoNow, serverUp && play.compile_rest > 0 ? play.compile_rest : pdfRest(play.live_editor));
+    pdfTimer(pdfAutoNow, serverUp && play.compile_rest > 0 ? play.compile_rest : pdfRest(play.live_editor));
     // an edit pdfTeX would not read is known at once, from the last run: no build waits for this one's analysis
     const ask = ++pdfAuto.asked, root = state.root ?? state.file;
     if (!pdfBusy) pdfHolds(root).then((held) => {
       if (!held || ask !== pdfAuto.asked || pdfBusy || held.text !== (held.name === state.file ? editor.text() : state.texts[held.name])) return;
-      clearTimeout(pdfAuto.timer);
+      pdfTimerOff();
       pdfAuto.want = false;
       pdfStands(held);
     });
@@ -8286,16 +8297,16 @@
   function pdfLiveEdit() {
     if (!play.live_editor || !pdf || pdf.slice || pdf.dir !== state.dir || !pdfLive() || !pdfWatched() || state.file in state.ro) return false;
     if (!document.activeElement?.closest?.('.cm-editor')) return false;
-    clearTimeout(pdfAuto.timer);
+    pdfTimerOff();
     pdfAuto.want = false;
     const go = () => compile(false, false, null, true);
-    if (/\\[A-Za-z@]*$/.test(editor.text().slice(editor.line()[0], editor.cursor()[1]))) pdfAuto.timer = setTimeout(go, Math.max(play.check_delay, 600));
+    if (/\\[A-Za-z@]*$/.test(editor.text().slice(editor.line()[0], editor.cursor()[1]))) pdfTimer(go, Math.max(play.check_delay, 600));
     else go();
     return true;
   }
   function pdfAutoNow() {
-    clearTimeout(pdfAuto.timer);
-    if (pdfNaming() && ((pdfAuto.held ??= performance.now()) > performance.now() - 1500 || pdfListing())) { pdfAuto.timer = setTimeout(pdfAutoNow, TYPE_MS); return; }
+    pdfTimerOff();
+    if (pdfNaming() && ((pdfAuto.held ??= performance.now()) > performance.now() - 1500 || pdfListing())) { pdfTimer(pdfAutoNow, TYPE_MS); return; }
     pdfAuto.held = null;
     // paused while the PDF is not shown: the build waits for its tab (`satex-pdf-shown`)
     if (!pdfAuto.want || !pdfWatched()) return;
@@ -11118,11 +11129,11 @@
   /** The completion list is open on the name typed: its build and findings wait for the pick, without the 1.5 s bound. */
   const pdfListing = () => !!pdfMenu && !pdfMenu.arg && !!pdfMenu.items?.length && pdfCaret?.at === pdfMenu.from + 1 + (pdfNameTyped()?.length ?? -9);
   const pdfRebuild = (now) => {
-    clearTimeout(pdfAuto.timer);
+    pdfTimerOff();
     // a build due while a name is typed waits for the name to end, 1.5 s at most (`\\LaTeX` typed last stays a name)
     const until = performance.now() + 1500;
-    const go = () => { if (pdfNaming() && (performance.now() < until || pdfListing())) pdfAuto.timer = setTimeout(go, TYPE_MS); else compile(false, false, null, true); };
-    if (now) go(); else pdfAuto.timer = setTimeout(go, pdfAuto.on ? pdfAuto.delay : TYPE_MS);
+    const go = () => { if (pdfNaming() && (performance.now() < until || pdfListing())) pdfTimer(go, TYPE_MS); else compile(false, false, null, true); };
+    if (now) go(); else pdfTimer(go, pdfAuto.on ? pdfAuto.delay : TYPE_MS);
   };
   const pdfImg = (page) => pdfBody.querySelector(`.pdf-page[data-page="${page}"] img`);
   /** A drag (or a key) on the handle `g` begins: the column's width as written, the room the table has on its line. */
@@ -18035,6 +18046,7 @@
     else if (m.method === 'satex/styleCandidates') for (const c of m.params.candidates ?? []) askStyle(c);
     else if (m.method === 'textDocument/publishDiagnostics' && m.params.uri.startsWith(`file://${state.dir}/`)) { provisionalRun = null; publish(m.params, ended); }
     else if (m.method === 'satex/more') restSoon();
+    else if (m.method === 'window/showMessage' && m.params.type <= 2) toast(told = m.params.message, TOLD_MS);
     else if (m.method === 'satex/names') namesSent(m.params);
     else if (m.method === 'satex/settled' && (m.params.run || m.params.partial) && m.params.uri.startsWith(`file://${state.dir}/`)) showProvisional(m.params);
     else if (m.method === 'satex/runInfo') {
@@ -18242,7 +18254,12 @@
   /** The page widget's section of the open file's current run (pageSection): what the KOMA tests read. Read-only. */
   self.satexPageSection = () => pageSection();
   /** What doc/site/chaos.mjs reads of the page: what it shows and for which text. Read-only. */
+  /** What the PDF pane still has coming: nothing at rest. */
+  const pdfDue = () => [pdfBusy && 'a build running', pdfQueued && 'a build queued', pdfAuto?.timer && pdfWatched() && 'a build due',
+    $('play-pdf').classList.contains('pdf-running') && 'a build announced', (pdfLanding || pdfParts.size) && 'a build landing',
+    pdfViewer && (pdfDrawing || [...pdfWant].some((e) => e.isConnected && e.dataset.shown !== String(pdf?.gen))) && 'pages to draw'].filter(Boolean);
   self.satexHealth = () => ({
+    pdfDue: pdfDue(), pdfBegun, pdfGen: pdf?.gen ?? 0,
     heap: { analyzer: analyzerHeap, tex: self.satexTex?.heap() ?? 0 },
     busy: 'busy' in status.dataset, phase: act.phase, status: status.textContent, quiet: Math.round(performance.now() - act.changed), heard: Math.round(performance.now() - lastHeard),
     boot: !!boot.open, example: state.example, file: state.file, root: state.root, dir: state.dir, version, text: editor?.text() ?? null, cursor: editor?.cursor?.() ?? null,

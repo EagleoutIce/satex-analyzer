@@ -1,4 +1,4 @@
-import { sleep } from '../lib.mjs';
+import { rest, still, pace } from '../engine.mjs';
 import { open, file, build, word, mid, act0, undo, text, written } from './tikz.mjs';
 
 const J = JSON.stringify;
@@ -7,15 +7,15 @@ const toastNow = (p) => p.drv.run({ toast: true });
 const excerpt = (t) => t.slice(t.indexOf('Pictures'), t.indexOf('Cost}'));
 async function setText(p, t) {
   await p.eval(`(() => { const v = ${view}; v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: ${J(t)} } }); })()`);
-  await sleep(300);
+  await rest(p);
   return build(p);
 }
 async function editorMenu(p, a, b, path) {
   // the rewrites come with the run's answer: a menu opened during a run lacks them, and takes them in only with no
   // submenu open, which the pointer resting on a row has
-  await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 180000);
+  await still(p);
   await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: ${a}, head: ${b} }, scrollIntoView: true }); v.focus(); })()`);
-  await sleep(300);
+  await rest(p);
   const c = await p.eval(`(() => { const v = ${view}, r = v.coordsAtPos(${b > a ? `${a} + 1` : a}); return r && [r.left + 1, (r.top + r.bottom) / 2]; })()`);
   if (!c) throw new Error('the selection is not on screen');
   for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: c[0], y: c[1], button: 'right', clickCount: 1 });
@@ -35,7 +35,7 @@ async function editorMenu(p, a, b, path) {
       ?? { no: await p.eval(`[...document.querySelectorAll('#play-ctx li')].map((l) => l.firstChild?.textContent)`) };
     if (!Array.isArray(at)) { if (opt) continue; throw new Error(`no ${J(want)} in ${J(at?.no)}`); }
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
-    await sleep(160);
+    await pace(160);
     if (i === path.length - 1) for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
   }
 }

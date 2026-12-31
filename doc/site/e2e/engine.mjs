@@ -1,7 +1,7 @@
-import { pickExample } from './page.mjs';
+import { pickExample, pace, PACE_MAX } from './page.mjs';
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep, HOLD_ANALYZER, HOLD_RUN } from './lib.mjs';
+import { poll, HOLD_ANALYZER, HOLD_RUN } from './lib.mjs';
 import { caretJumped, landingStep } from './caret.mjs';
 
 export const ctx = { out: 'target/e2e/out' };
@@ -32,7 +32,7 @@ async function load(p, sc) {
   const ex = sc.example ?? 'thesis.tex', d = p.drv;
   await pickExample(d, ex);
   await d.until([{ health: { example: ex, file: ex } }, { srcMatch: '^[^]{11}' }], 20000);
-  await sleep(400);
+  await drawn(p);
   // An earlier scenario may have left the example edited.
   if (sc.source) await setText(p, sc.source);
   // `settle`: the first run (a fresh profile builds the kernel cache first, ~90 s) ends before the typing: what the
@@ -40,25 +40,35 @@ async function load(p, sc) {
   if ((sc.settle || process.env.E2E_SETTLE) && !await settled(p)) throw new Error('the first run never ended');
   await d.act({ clear: '#play-toast' });
   await d.act({ press: { sel: '.side-tabs [data-panel=play-pdf]' } });
-  await sleep(200);
+  await drawn(p);
   await d.act({ mark: 'builds' });
   await d.act({ press: { sel: '#pdf-compile' } });
   const ok = await d.until(['pdf', 'drawn', 'newBuild', 'built', 'oneBuild', ...(sc.word ? [sc.word] : [])], 40000);
-  await sleep(800);
+  await drawn(p);
   if (!ok) throw new Error(`no build of the scenario's text (status: ${(await d.run({ buildState: true })).status})`);
   await d.act({ toggle: { sel: '#pdf-type', want: true } });
-  await sleep(600);
+  await drawn(p);
 }
 
-async function idle(p, ms = 240000) { if (!await p.drv.until('quiet', ms)) throw new Error('setup: the page stayed busy (its first check never ended)'); }
-/** No run going on, due or queued for 1.5 s (a fresh profile's first run builds the kernel cache: minutes at most). */
-const settled = (p, ms = 240000) => p.drv.until('quiet', ms, 1500);
+/** Waits for the page's rest (`hold`: that long without a break); throws naming what is still coming. */
+const rest = (p, hold = 0, ms) => p.drv.rest(ms, hold);
+/** The same, answering '' or what is still coming, for a scenario's own failure line. */
+const still = (p, hold = 0, ms) => p.drv.still(ms, hold);
+/** Time itself is tested: fails when the condition `not` holds within `ms`. */
+const quietFor = (p, ms, what, not) => p.drv.quietFor(ms, what, not);
+/** 'buildStarted', 'buildLanded' (after `p.drv.act({ mark: 'builds' })`) or 'echo'. */
+const event = (p, name, ms) => p.drv.event(name, ms);
+async function idle(p) { await rest(p); }
+/** Two frames: what a key, a click or a scroll changed is laid out. */
+const drawn = (p) => p.eval('satexFrames()');
+/** At rest for 1.5 s. */
+const settled = async (p, ms) => !await still(p, 1500, ms);
 const wordAt = (p, t, nth = 0, pageNo = null) => p.drv.word({ nth, ...t, ...(pageNo != null ? { page: pageNo } : {}), scroll: [80, 200] });
 
 async function settle(p, ms = 25000) {
   const t0 = Date.now();
   await p.drv.until('newBuild', 10000);
-  return p.drv.until(['built', { not: 'echo' }, { health: { due: false } }], Math.max(0, ms - (Date.now() - t0)), 1200);
+  return p.drv.until(['quiet', { not: 'echo' }], Math.max(0, ms - (Date.now() - t0)), 1200);
 }
 
 const compileState = (p) => p.drv.run({ buildState: true });
@@ -116,10 +126,9 @@ async function typeScenario(p, sc) {
   const idle0 = Date.now();
   await idle(p);
   res.info.analysisMs = Date.now() - idle0;
-  await sleep(300);
   let w = await wordAt(p, sc.word, sc.nth ?? 0, sc.page);
   // (a build's words come after its pages)
-  for (const end = Date.now() + 10000; !w && !sc.optional && Date.now() < end;) { await sleep(200); w = await wordAt(p, sc.word, sc.nth ?? 0, sc.page); }
+  if (!w && !sc.optional) w = await poll(() => wordAt(p, sc.word, sc.nth ?? 0, sc.page));
   if (!w) { if (sc.optional) { res.skip = true; res.info.note = 'no such word in this build'; return res; } res.fails.push(`setup: no page word for ${J(sc.word)}`); return res; }
   // a person clicks a word they see: its page is drawn, no blank placeholder (nothing can be echoed on one)
   if (!await p.until(`((i) => i?.complete && i.naturalWidth > 0 && !/^data:image\\/svg/.test(i.currentSrc || i.src))(document.querySelector('#play-pdf .pdf-page[data-page="${w[4]}"] > img'))`, 20000)) res.fails.push(`setup: page ${w[4]} never drawn`);
@@ -129,7 +138,7 @@ async function typeScenario(p, sc) {
   await p.mouse(x, (w[1] + w[3]) / 2);
   const c0 = await p.until(`satexPdfCaret()`, sc.clickMs ?? 3000);
   if (!c0) { res.fails.push(`click: no caret (toast: ${await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`)})`); await shot(p, res, 'nocaret'); return res; }
-  await sleep(300);
+  await rest(p);
   const base = await p.eval(`satexHealth().text`);
   res.info.file = await p.eval(`satexHealth().file`);
   let want0;
@@ -165,15 +174,15 @@ async function typeScenario(p, sc) {
   await p.eval(`(performance.clearMeasures('pdf-echo'), self.__e2e.keyFrame = [], self.__e2eG = satexPdfCaret()?.builds ?? 0, 0)`);
   const keyTimes = [];
   for (const k of keys) {
-    if (k === 'Pause') { await sleep(sc.pauseMs ?? 1500); continue; }
+    if (k === 'Pause') { await still(p, 0, sc.pauseMs ?? 1500); continue; }
     if (k === 'Built') { if (!await settle(p)) res.fails.push('setup: no build landed between the keys'); await p.drv.act({ mark: 'builds' }); continue; }
     keyTimes.push(Date.now());
     if (k === 'MathDisplay') await p.eval(`self.__e2e.keys++, satexTypeMath('display')`); else await p.key(k);
-    if (sc.speed !== 'burst') await sleep(sc.keyMs ? sc.keyMs[0] + Math.round(rand() * (sc.keyMs[1] - sc.keyMs[0])) : 20 + Math.round(rand() * 40));
+    if (sc.speed !== 'burst') await pace(sc.keyMs ? sc.keyMs[0] + Math.round(rand() * (sc.keyMs[1] - sc.keyMs[0])) : 20 + Math.round(rand() * 40));
   }
   const typedAt = Date.now();
   if (sc.math) {
-    await sleep(120);
+    await drawn(p);
     // A build landing between two keys removes what it holds from the echo, so judge each glyph where the preview last drew it.
     const sets = await p.eval(`(self.__e2e.mathNow(), self.__e2e.math)`), gs = sets.at(-1) ?? [], drawnIn = (...ts) => sets.findLast((q) => ts.every((t) => q.some((g) => g.t === t))) ?? [];
     res.mathAt = (t) => drawnIn(t).filter((g) => g.t === t).at(-1);
@@ -232,9 +241,9 @@ async function typeScenario(p, sc) {
   const geo = sc.fit ? await p.eval(`self.__geo`) : null;
   if (sc.fit) { const c = await p.eval(`(() => { const r = document.querySelector('#play-pdf .pdf-caret')?.getBoundingClientRect(); return r && [r.left, r.top]; })()`); if (c) await p.shot(`${sc.name}-typed.png`, { x: Math.max(0, c[0] - 380), y: c[1] - 40, width: 480, height: 90 }); }
   if (plan) { const got = await p.until(`((x, y) => x === y || ${UNWRAP}(x) === ${UNWRAP}(y))(satexHealth().text, ${J(plan.text)})`, 45000); res.info.writeMs = got ? Date.now() - typedAt : -1; }
-  else { await p.until(`satexHealth().text !== ${J(base)} && !satexHealth().due`, 20000); }
+  else { await p.until(`satexHealth().text !== ${J(base)}`, 20000); await still(p); }
   const settled = await settle(p);
-  await sleep(500);
+  await still(p, 500);
   await p.eval(`self.__e2e.on = false`);
   const settleMs = Date.now() - typedAt;
   const frames = await p.eval(`(() => {
@@ -387,11 +396,11 @@ async function bareScenario(p, sc) {
   await p.eval(`document.querySelector('[data-example=${J(sc.example ?? 'thesis.tex')}]').click()`);
   await p.until(`satexHealth().file === ${J(sc.example ?? 'thesis.tex')} && satexHealth().text?.length > 10`, 20000);
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
-  await sleep(200);
+  await drawn(p);
   await p.eval(`document.getElementById('pdf-compile').click()`);
   const ok = await p.until(`satexPdfWords().length > 20 && document.querySelector('#play-pdf .pdf-page[data-page="${sc.ok}"] img')?.__build && document.querySelectorAll('#play-pdf .pdf-orig').length`, 60000);
   if (!ok) { res.fails.push('no build with tints shown'); return res; }
-  await sleep(1500);
+  await still(p, 1500);
   const st = await p.eval(`(() => { const q = (n) => document.querySelector('#play-pdf .pdf-page[data-page="' + n + '"]'), vis = (pg) => [...pg.querySelectorAll('.pdf-orig')].filter((e) => e.checkVisibility({ visibilityProperty: true })).length;
     return { failed: ${J(sc.fail)}.map((n) => ({ n, drawn: !!q(n).querySelector('img.pdf-drawn'), tints: q(n).querySelectorAll('.pdf-orig').length, shown: vis(q(n)) })), ok: { drawn: !!q(${sc.ok}).querySelector('img.pdf-drawn'), shown: vis(q(${sc.ok})) } }; })()`);
   res.info.state = st;
@@ -409,7 +418,7 @@ async function bareScenario(p, sc) {
   if (tries.length > BARE_BUILDS) res.fails.push(`${tries.length} builds opened (want at most ${BARE_BUILDS}: the page drawn again and again)`);
   res.shot = await p.shot(`${sc.name}.png`);
   const seen = await p.eval(`new Promise((ok) => { const E = self.__e2e, n0 = E.bareFrames, st = document.createElement('style'); st.textContent = '.pdf .pdf-page > :not(img) { visibility: visible !important; }'; document.head.append(st);
-    setTimeout(() => { const n = E.bareFrames - n0; st.remove(); requestAnimationFrame(() => requestAnimationFrame(() => { E.bareFrames = n0; E.bare.length = 0; ok(n); })); }, 300); })`);
+    satexPoll(() => E.bareFrames > n0, 300).then(() => { const n = E.bareFrames - n0; st.remove(); requestAnimationFrame(() => requestAnimationFrame(() => { E.bareFrames = n0; E.bare.length = 0; ok(n); })); }); })`);
   res.info.checkSees = seen;
   if (!seen) res.fails.push('the frame check missed tints shown over a blank page');
   return res;
@@ -418,7 +427,7 @@ async function tintScenario(p, sc) {
   const res = { name: sc.name, kind: 'tint', fails: [], perf: [], info: {} };
   await load(p, sc);
   await idle(p);
-  await sleep(1500);
+  await p.until(`document.querySelector('#play-pdf .pdf-orig')`, 10000);
   const t = await tints(p);
   res.info.tints = t.length;
   if (!t.length) res.fails.push('no origin tints drawn');
@@ -436,7 +445,7 @@ async function tintScenario(p, sc) {
     const before = boxes(t);
     await p.eval(`(() => { document.getElementById('pdf-layers').open = true; })()`);
     const inputs = await p.eval(`[...document.querySelectorAll('#pdf-layer-list input[type=checkbox]')].length`);
-    for (const i of [0, 0]) { await p.eval(`document.querySelectorAll('#pdf-layer-list input[type=checkbox]')[${i}].click()`); await sleep(500); }
+    for (const i of [0, 0]) { await p.eval(`document.querySelectorAll('#pdf-layer-list input[type=checkbox]')[${i}].click()`); await rest(p); }
     const after = boxes(await tints(p));
     res.info.layers = inputs;
     if (before !== after) res.fails.push(`tints moved after a layer toggled off and on: ${before.slice(0, 120)} → ${after.slice(0, 120)}`);
@@ -451,12 +460,11 @@ async function clickScenario(p, sc) {
   await load(p, sc);
   await idle(p);
   if (sc.ready) await p.until(sc.ready, 120000);
-  await sleep(300);
   const got = [];
   for (const pos of ['start', 'mid', 'end']) {
     // Wait after Escape: two close clicks would select a word, and a scroll between measuring and clicking hits another one.
     await p.key('Escape');
-    await sleep(600);
+    await rest(p);
     const w = await wordAt(p, sc.word, sc.nth ?? 0, sc.page);
     if (!w) { res.fails.push(`setup: no page word for ${J(sc.word)}`); return res; }
     const len = [...w[5]].length;
@@ -468,7 +476,7 @@ async function clickScenario(p, sc) {
     const c = await p.until(`satexPdfCaret()`, sc.clickMs ?? 3000);
     const text = await p.eval(`satexHealth().text`), s0 = sc.src(text);
     if (!c) { res.fails.push(`${pos}: no caret (toast: ${await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`)})`); got.push(`${pos} -`); continue; }
-    await sleep(150);
+    await rest(p);
     const at = (await p.eval(`satexPdfCaret()`))?.at ?? c.at, n = sc.len ?? len, e = sc.edge?.(text);
     const want = pos === 'start' ? e?.[0] ?? s0 : pos === 'end' ? e?.[1] ?? s0 + n : null;
     const ok = want != null ? at === want : at > s0 && at < s0 + n;
@@ -485,7 +493,6 @@ async function completeScenario(p, sc) {
   await p.eval(`document.querySelector('[data-example=${J(sc.example ?? 'thesis.tex')}]').click()`);
   await p.until(`satexHealth().example === ${J(sc.example ?? 'thesis.tex')} && satexHealth().text?.length > 10`, 20000);
   if (!await settled(p)) throw new Error('the first run never ended');
-  await sleep(3000);
   const raw = (key, code, mod = 0) => ['rawKeyDown', 'keyUp'].reduce((q, type) => q.then(() => p.s('Input.dispatchKeyEvent', { type, key, code: key, windowsVirtualKeyCode: code, modifiers: mod })), Promise.resolve());
   await p.eval(`document.querySelector('.cm-content').focus()`);
   await raw('End', 35, 2); await raw('ArrowUp', 38); await raw('Home', 36);
@@ -493,9 +500,9 @@ async function completeScenario(p, sc) {
   await p.key('Enter');
   await raw('ArrowUp', 38);
   if (!await p.until(`satexHealth().running > 0`, 8000)) { res.fails.push('setup: the edit started no run'); return res; }
-  await sleep(sc.waitMs ?? 100);
+  await pace(sc.waitMs ?? 100);
   const t0 = Date.now(), before = await p.eval(`satexHealth().text`);
-  for (const k of keysOf(sc.keys)) { await p.key(k); await sleep(sc.keyMs ?? 15); }
+  for (const k of keysOf(sc.keys)) { await p.key(k); await ((sc.keyMs ?? 15) > PACE_MAX ? still(p, 0, sc.keyMs) : pace(sc.keyMs ?? 15)); }
   res.info.typedMs = Date.now() - t0;
   const got = await p.until(`(() => { const t = satexHealth().text; return ${sc.want}.test(t) && t; })()`, 1500);
   res.info.running = await p.eval(`satexHealth().running`);
@@ -506,7 +513,7 @@ async function completeScenario(p, sc) {
   if (!got) res.fails.push(`text ${res.info.made}, want ${sc.want}`);
   if (!res.info.running && !sc.idle) res.fails.push(`the page counts no run while its answer is held (${res.info.ms} ms)`);
   if (sc.clean) {
-    await sleep(600);
+    await rest(p);
     const left = await p.eval(`[...document.querySelectorAll('.cm-content .cm-linked, .cm-content .cm-snippetField')].map((e) => e.className + ' ' + JSON.stringify(e.textContent.slice(0, 30)))`);
     if (left.length) res.fails.push(`boxes left after the caret moved on: ${J(left)}`);
   }
@@ -518,20 +525,19 @@ async function selectScenario(p, sc) {
   const res = { name: sc.name, kind: 'select', fails: [], perf: [], info: {} };
   await load(p, sc);
   await idle(p);
-  await sleep(300);
   const a = await wordAt(p, sc.from), b = await wordAt(p, sc.to);
   if (!a || !b) { res.fails.push('setup: no page words'); return res; }
   const text0 = await p.eval(`satexHealth().text`);
   await p.drv.act({ mark: 'builds' });
   const y = (w) => (w[1] + w[3]) / 2;
   const how = sc.how ?? 'drag', mx = (a[0] + a[2]) / 2;
-  if (sc.type && await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') { await p.eval(`document.getElementById('pdf-type').click()`); await sleep(300); }
+  if (sc.type && await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') { await p.eval(`document.getElementById('pdf-type').click()`); await rest(p); }
   if (how === 'dbl' || how === 'triple') {
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx, y: y(a) });
-    for (let n = 1; n <= (how === 'dbl' ? 2 : 3); n++) for (const type of ['mousePressed', 'mouseReleased']) { await p.s('Input.dispatchMouseEvent', { type, x: mx, y: y(a), button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: n }); await sleep(30); }
+    for (let n = 1; n <= (how === 'dbl' ? 2 : 3); n++) for (const type of ['mousePressed', 'mouseReleased']) { await p.s('Input.dispatchMouseEvent', { type, x: mx, y: y(a), button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: n }); await pace(30); }
   } else if (how === 'shift') {
     for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: a[0] + 0.5, y: y(a), button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
-    await sleep(200);
+    await p.until('satexPdfCaret()', 2000);
     for (let i = 0; i < sc.shift; i++) for (const type of ['rawKeyDown', 'keyUp']) await p.s('Input.dispatchKeyEvent', { type, key: 'ArrowRight', code: 'ArrowRight', windowsVirtualKeyCode: 39, modifiers: 8 });
   } else {
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a[0] + 1, y: y(a) });
@@ -539,14 +545,14 @@ async function selectScenario(p, sc) {
     for (let i = 1; i <= 6; i++) await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a[0] + 1 + (b[2] - 1 - a[0] - 1) * i / 6, y: y(a) + (y(b) - y(a)) * i / 6, button: 'left', buttons: 1 });
     await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: b[2] - 1, y: y(b), button: 'left', clickCount: 1 });
   }
-  await sleep(150);
+  await p.until(`document.querySelector('#play-pdf .pdf-sel')`, 2000);
   const bands = await p.eval(`document.querySelectorAll('#play-pdf .pdf-sel').length`);
   if (!bands) { res.fails.push('drag: no selection drawn'); await shot(p, res, 'nosel'); return res; }
   const typed = (sc.keys ?? []).filter((k) => k.length === 1).join('') + (sc.paste ?? '');
   const [s0, s1] = sc.span(text0), want = sc.refused ? text0 : text0.slice(0, s0) + typed + text0.slice(s1);
   for (const k of sc.keys ?? (sc.paste ? [] : ['Backspace'])) await p.key(k);
   if (sc.paste) await p.eval(`(() => { const d = new DataTransfer(); d.setData('text/plain', ${J(sc.paste)}); (document.activeElement ?? document.body).dispatchEvent(new ClipboardEvent('paste', { clipboardData: d, bubbles: true, cancelable: true })); })()`);
-  await sleep(120);
+  await drawn(p);
   const painted = await p.eval(`document.querySelectorAll('#play-pdf .pdf-erased').length`);
   res.info.painted = painted;
   if (!sc.refused && !painted) res.fails.push('the taken words were not painted over at once');
@@ -557,9 +563,9 @@ async function selectScenario(p, sc) {
   const at = s0 + typed.length;
   let now = want;
   if (!sc.noAgain) {
-    await sleep(150);
+    await pace(150);
     await p.key('Q');
-    await sleep(250);
+    await p.until(`satexHealth().text === ${J(now)}`, 2000);
     now = want.slice(0, at) + 'Q' + want.slice(at);
     const t2 = await p.eval(`satexHealth().text`);
     if (t2 !== now) res.fails.push(`a second key: want ${J(now.slice(at - 15, at + 15))}, got ${J(t2.slice(at - 15, at + 15))}`);
@@ -571,7 +577,7 @@ async function selectScenario(p, sc) {
   if (!sc.noAgain) {
     await p.eval(`(() => { const v = document.querySelector('#play-editor .cm-editor').satexView; v.dispatch({ changes: { from: ${at}, insert: 'W' }, userEvent: 'input.type' }); })()`);
     const want3 = now.slice(0, at) + 'W' + now.slice(at);
-    await sleep(1500);
+    await drawn(p);
     const t3 = await p.eval(`satexHealth().text`);
     if (t3 !== want3) res.fails.push(`a source edit after it did not stick: want ${J(want3.slice(at - 15, at + 15))}, got ${J(t3.slice(at - 15, at + 15))}`);
     await settle(p);
@@ -587,16 +593,16 @@ async function tableOpsScenario(p, sc) {
   await load(p, sc);
   await idle(p);
   await p.eval(`(() => { const i = document.querySelector('#pdf-layer-list input[data-layer=widths]'); if (i && !i.checked) i.click(); })()`);
-  await sleep(500);
+  await rest(p);
   const mid = (w) => [(w[0] + w[2]) / 2, (w[1] + w[3]) / 2];
   const hover = async () => { const w = await wordAt(p, sc.word); if (w) await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mid(w)[0], y: mid(w)[1] }); return w; };
   if (!await hover()) { res.fails.push('setup: no table word'); return res; }
   const centre = (sel) => p.eval(`(() => { const e = document.querySelector(${J(sel)}); if (!e) return null; const r = e.getBoundingClientRect(); return r.width ? [r.x + r.width / 2, r.y + r.height / 2] : null; })()`);
   for (let k = 0; k < 15 && !await p.until(`document.querySelector('#play-pdf .pdf-col')`, 2000); k++) await hover();
-  await sleep(300);
+  await rest(p);
   await hover();
   let here = mid(await wordAt(p, sc.word));
-  const walk = async (to, n = 14) => { const [x0, y0] = here; for (let k = 1; k <= n; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0 + (to[0] - x0) * k / n, y: y0 + (to[1] - y0) * k / n, ...(p.down ? { button: 'left', buttons: 1 } : {}) }); await sleep(25); } here = to; };
+  const walk = async (to, n = 14) => { const [x0, y0] = here; for (let k = 1; k <= n; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0 + (to[0] - x0) * k / n, y: y0 + (to[1] - y0) * k / n, ...(p.down ? { button: 'left', buttons: 1 } : {}) }); await pace(25); } here = to; };
   const shown = (sel) => p.until(`(() => { const e = document.querySelector(${J(`#play-pdf .pdf-tabbar.on ${sel}`)}); if (!e) return null; const r = e.getBoundingClientRect(); return r.width ? [r.x + r.width / 2, r.y + r.height / 2] : null; })()`, 2000);
   const text0 = await p.eval(`satexHealth().text`);
   const shotAround = (name, at) => p.shot(`${sc.name}-${name}.png`, { x: Math.max(0, at[0] - 260), y: Math.max(0, at[1] - 110), width: 620, height: 240 });
@@ -608,7 +614,7 @@ async function tableOpsScenario(p, sc) {
     const c = await shown(sel);
     if (!c) { res.fails.push(`no ${sel} shown (shown: ${await p.eval(`[...document.querySelectorAll('#play-pdf .pdf-tabbar.on .pdf-tab-ops')].map((e) => e.dataset.key).join()`)})`); await shot(p, res, 'nocontrol'); return false; }
     await walk(c);
-    await sleep(150);
+    await pace(150);
     if (!await shown(sel)) { res.fails.push(`${sel} vanished on the way to it`); await shot(p, res, 'vanished'); return false; }
     if (sc.shot) await shotAround('hover', c);
     await p.mouse(c[0], c[1]);
@@ -619,17 +625,14 @@ async function tableOpsScenario(p, sc) {
     const g = await centre(`#play-pdf .pdf-col-grip[data-k="${sc.act.edge}"]`);
     if (!g) { res.fails.push('no column edge to drag'); await shot(p, res, 'noedge'); return res; }
     await walk(g);
-    await sleep(150);
+    await pace(150);
     await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: g[0], y: g[1], button: 'left', clickCount: 1 });
     const visible = `[...document.querySelectorAll('#play-pdf .pdf-tabbar, #play-pdf .pdf-tbar, #play-pdf .pdf-row-grip, #play-pdf .pdf-tab-op')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && getComputedStyle(e).visibility !== 'hidden'; }).length`;
-    let worst = 0;
     p.down = true;
-    for (const to of [[g[0] + 20, g[1]], [g[0] + 20, g[1] + 25], [g[0] - 30, g[1] + 25], [g[0] - 30, g[1]]]) { await walk(to, 6); await sleep(300); worst = Math.max(worst, await p.eval(visible)); }
+    for (const to of [[g[0] + 20, g[1]], [g[0] + 20, g[1] + 25], [g[0] - 30, g[1] + 25], [g[0] - 30, g[1]]]) { await walk(to, 6); await quietFor(p, 300, 'a structure control during the column-edge drag', visible); }
     p.down = false;
     if (sc.shot) await shotAround('edge', here);
     await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: here[0], y: here[1], button: 'left', clickCount: 1 });
-    res.info.visibleDuringDrag = worst;
-    if (worst) res.fails.push(`${worst} structure controls visible during the column-edge drag`);
     return res;
   }
   if (sc.act.menu) {
@@ -642,7 +645,7 @@ async function tableOpsScenario(p, sc) {
       const row = await p.eval(`(() => { const b = [...[...document.querySelectorAll('.pa-menu')].at(-1).querySelectorAll(':scope > button')].find((b) => (${label})(b).trim().startsWith(${J(l)})); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + Math.min(40, r.width / 2), r.y + r.height / 2]; })()`);
       if (!row) { res.fails.push(`no ${J(l)} in the menu (${J(res.info.items)})`); await shot(p, res, 'nomenu'); return res; }
       await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: row[0], y: row[1] });
-      await sleep(200);
+      await pace(200);
       if (k === sc.act.menu.length - 1) {
         if (sc.shot) await p.shot(`${sc.name}-menu.png`, { x: Math.max(0, w[0] - 300), y: Math.max(0, w[1] - 120), width: 700, height: 420 });
         await p.mouse(row[0], row[1]);
@@ -653,12 +656,12 @@ async function tableOpsScenario(p, sc) {
     const tw = await wordAt(p, sc.act.to), to = tw && mid(tw);
     if (!to || !from) { res.fails.push('no drag ends'); await shot(p, res, 'nodrag'); return res; }
     await walk(from);
-    await sleep(150);
+    await pace(150);
     await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: from[0], y: from[1], button: 'left', clickCount: 1 });
     p.down = true;
     await walk(to);
     p.down = false;
-    await sleep(150);
+    await pace(150);
     if (sc.shot) await shotAround('drag', to);
     await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to[0], y: to[1], button: 'left', clickCount: 1 });
   } else if (sc.act.act === 'delete') {
@@ -702,7 +705,7 @@ async function tsTableScenario(p, sc) {
   const label = `(b) => b.querySelector('span')?.textContent ?? b.textContent`;
   for (let k = 0; k < 10 && !res.info.items?.includes('Row'); k++) {
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
-    await sleep(500);
+    await rest(p);
     for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'right', clickCount: 1 });
     res.info.items = await p.until(`(() => { const m = document.querySelector('.pa-root'); return m && [...m.querySelectorAll(':scope > button')].map(${label}); })()`, 3000);
     if (!res.info.items?.includes('Row')) await p.key('Escape');
@@ -712,7 +715,7 @@ async function tsTableScenario(p, sc) {
     const row = await p.eval(`(() => { const b = [...[...document.querySelectorAll('.pa-menu')].at(-1).querySelectorAll(':scope > button')].find((b) => (${label})(b).trim().startsWith(${J(l)})); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + Math.min(40, r.width / 2), r.y + r.height / 2]; })()`);
     if (!row) { res.fails.push(`no ${J(l)}`); return res; }
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: row[0], y: row[1] });
-    await sleep(200);
+    await pace(200);
     if (k === sc.menu.length - 1) { await p.shot(`${sc.name}-menu.png`, { x: Math.max(0, at[0] - 300), y: Math.max(0, at[1] - 120), width: 700, height: 420 }); await p.mouse(row[0], row[1]); }
   }
   if (!await p.until(`satexHealth().text !== ${J(text0)}`, 15000)) { res.fails.push('source unchanged'); return res; }
@@ -726,11 +729,11 @@ async function cellClickScenario(p, sc) {
   await load(p, sc);
   await idle(p);
   let [l, r] = [null, null];
-  for (let k = 0; k < 10 && !(l && r); k++) { [l, r] = [await wordAt(p, sc.left), await wordAt(p, sc.right)]; if (!(l && r)) await sleep(500); }
+  await poll(async () => { [l, r] = [await wordAt(p, sc.left), await wordAt(p, sc.right)]; return l && r; }, 5000, 500);
   if (!l || !r) { res.fails.push('setup: no row words'); return res; }
   const at = [(l[2] + r[0]) / 2, (l[1] + l[3]) / 2];
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
-  await sleep(800);
+  await rest(p);
   await p.mouse(at[0], at[1]);
   if (!await p.until(`document.querySelector('#play-pdf .pdf-caret')`, 4000)) { res.fails.push(`no caret after the click (toast: ${await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`)})`); await shot(p, res, 'nocaret'); return res; }
   res.shot = await p.shot(`${sc.name}-caret.png`, { x: Math.max(0, at[0] - 250), y: Math.max(0, at[1] - 100), width: 520, height: 200 });
@@ -739,7 +742,7 @@ async function cellClickScenario(p, sc) {
   if (!await p.until(`${sc.want}.test(satexHealth().text)`, 8000)) { res.fails.push(`source: ${J((await p.eval(`satexHealth().text`)).match(/\\begin\{tabular\}[^]*?\\end\{tabular\}/)?.[0])}, want ${sc.want}`); await shot(p, res, 'final'); return res; }
   if (!await settle(p, 40000)) res.fails.push('settle: not settled');
   let words = [];
-  for (let k = 0; k < 20 && !(words = await p.eval(`satexPdfWords().map((w) => w[5])`)).includes(sc.type); k++) await sleep(500);
+  await poll(async () => (words = await p.eval(`satexPdfWords().map((w) => w[5])`)).includes(sc.type), 10000, 500);
   res.info.text = (await p.eval(`satexHealth().text`)).match(/\\begin\{tabular\}[^]*?\\end\{tabular\}/)?.[0];
   res.info.health = await p.eval(`JSON.stringify(satexHealth()).slice(0, 600)`);
   if (!words.includes(sc.type)) res.fails.push(`the build sets no ${J(sc.type)} (words: ${words.join(' ').slice(0, 200)})`);
@@ -755,10 +758,10 @@ async function colScenario(p, sc) {
     if (!await p.until(`satexHealth().file === ${J(sc.file)}`, 20000)) { res.fails.push(`setup: ${sc.file} not opened`); return res; }
     await idle(p);
     await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
-    await sleep(800);
+    await rest(p);
   }
   await p.eval(`(() => { const i = document.querySelector('#pdf-layer-list input[data-layer=widths]'); if (i && !i.checked) i.click(); })()`);
-  await sleep(500);
+  await rest(p);
   const w = await wordAt(p, sc.word);
   if (!w) { res.fails.push('setup: no table word'); return res; }
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: w[0] + 2, y: (w[1] + w[3]) / 2 });
@@ -778,7 +781,7 @@ async function colScenario(p, sc) {
     requestAnimationFrame(tick); })()`);
   { const c = await p.eval(`(() => { const r = [...document.querySelectorAll('.pa-root > button')].find((b) => b.textContent.startsWith(${J(sc.to + ':')})).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`); await p.mouse(c[0], c[1]); }
   res.info.landWait = await p.until(`[...document.querySelectorAll('#play-pdf .pdf-page img')].some((i) => i.__build && !self.__colB.has(i.__build))`, 35000) ? 'landed' : 'timeout';
-  await sleep(1500);
+  await still(p, 1500);
   await p.eval(`self.__colStop = true`);
   const f = await p.eval(`self.__colF`), mut = await p.eval(`self.__colMut`);
   res.info.mutKinds = await p.eval(`self.__colKinds ?? null`);
@@ -814,15 +817,15 @@ async function forestScenario(p, sc) {
     const b = await p.until(`(() => { const b = document.querySelector('#play-pdf .pdf-forest-add [data-add=${sc.plus}], .ts-forest-add [data-add=${sc.plus}]'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`, 4000);
     if (!b) { res.fails.push(`no + ${sc.plus} button on hover${sc.ts ? ` (sketch texts ${await p.eval(`JSON.stringify([...document.querySelectorAll('#typeset-body .ts-sketch text')].map((t) => t.textContent))`)}, under the pointer ${await p.eval(`(() => { const e = document.elementFromPoint(${x}, ${y}); return e ? e.tagName + '.' + e.getAttribute('class') + ' in ' + e.parentElement?.tagName + '.' + e.parentElement?.getAttribute('class') : null; })()`)}, errors ${await p.eval('JSON.stringify(self.__errs ?? [])')})` : ''}`); await shot(p, res, 'noplus'); return res; }
     const text0 = await p.eval(`satexHealth().text`);
-    if (sc.glide) for (let k = 1; k <= 12; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (b[0] - x) * k / 12, y: y + (b[1] - y) * k / 12 }); await sleep(20); }
+    if (sc.glide) for (let k = 1; k <= 12; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (b[0] - x) * k / 12, y: y + (b[1] - y) * k / 12 }); await pace(20); }
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b[0], y: b[1] });
-    await sleep(80);
+    await pace(80);
     if (sc.plus === 'drag') {
       const t = await wordAt(p, sc.to);
       if (!t) { res.fails.push('setup: no drop word'); return res; }
       const tx = t[0] + (t[2] - t[0]) * 0.9, ty = (t[1] + t[3]) / 2;
       await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: b[0], y: b[1], button: 'left', clickCount: 1 });
-      for (let k = 1; k <= 8; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b[0] + (tx - b[0]) * k / 8, y: b[1] + (ty - b[1]) * k / 8, button: 'left', buttons: 1 }); await sleep(30); }
+      for (let k = 1; k <= 8; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b[0] + (tx - b[0]) * k / 8, y: b[1] + (ty - b[1]) * k / 8, button: 'left', buttons: 1 }); await pace(30); }
       if (!await p.until(`document.querySelector('#play-pdf .pdf-forest-tag')?.textContent`, 2000)) res.fails.push('no drop tag while dragging');
       await shot(p, res, 'drag');
       await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: tx, y: ty, button: 'left', clickCount: 1 });
@@ -844,7 +847,7 @@ async function forestScenario(p, sc) {
     const row = await p.eval(`(() => { const b = [...[...document.querySelectorAll('.pa-menu')].at(-1).querySelectorAll(':scope > button')].find((b) => (${label})(b) === ${J(l)}); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + Math.min(40, r.width / 2), r.y + r.height / 2]; })()`);
     if (!row) { res.fails.push(`no ${J(l)} in the submenu`); return res; }
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: row[0], y: row[1] });
-    await sleep(150);
+    await pace(150);
     if (i < path.length - 1) continue;
     if (sc.held) await p.eval(HOLD_ANALYZER);
     await p.mouse(row[0], row[1]);
@@ -898,20 +901,19 @@ async function shiftScenario(p, sc) {
 async function loadTs(p, sc) {
   await p.eval(`document.querySelector('[data-example=${J(sc.example ?? 'thesis.tex')}]').click()`);
   await p.until(`satexHealth().example === ${J(sc.example ?? 'thesis.tex')} && satexHealth().text?.length > 10`, 20000);
-  await sleep(400);
+  await drawn(p);
   if (sc.source) await setText(p, sc.source);
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-typeset]').click()`);
-  await sleep(300);
-  await p.until(`!satexHealth().busy && !satexHealth().due`, 60000);
+  await rest(p);
   if (!await p.until(`document.querySelector('#typeset-body p.ts .ts-text')`, 20000)) throw new Error('the Typeset view set no paragraph');
-  await sleep(800);
+  await drawn(p);
 }
 async function tsScenario(p, sc) {
   const res = { name: sc.name, kind: 'ts', fails: [], perf: [], info: {} };
   await loadTs(p, sc);
   if (sc.check === 'maybe') {
     await p.eval(`(() => { const b = document.querySelector('#typeset-layers [data-layer=maybe]'); if (b && !b.checked) b.click(); })()`);
-    await sleep(500);
+    await rest(p);
     const arms = () => p.eval(`[...document.querySelectorAll('#typeset-body .ts-choice')].map((c) => [...c.querySelectorAll(':scope > .ts-arm')].map((a) => [a.className.includes('true') ? 'true' : 'false', a.textContent.trim(), getComputedStyle(a).display !== 'none']))`);
     const all = await arms();
     res.info.choices = all.length;
@@ -923,7 +925,7 @@ async function tsScenario(p, sc) {
     else for (const arm of ['true', 'false', 'both']) {
       const b = await p.eval(`(() => { const b = document.querySelector('#typeset-body .ts-switch button[data-arm=${J(arm)}]'); if (!b) return false; b.click(); return true; })()`);
       if (!b) { res.fails.push(`no ${arm} switch`); continue; }
-      await sleep(200);
+      await drawn(p);
       const shown = (await arms()).flat().filter(([, , on]) => on).map(([a]) => a);
       const want = arm === 'both' ? ['true', 'false'] : [arm];
       if ([...new Set(shown)].sort().join() !== want.sort().join()) res.fails.push(`switch ${arm}: arms shown ${J([...new Set(shown)])}`);
@@ -939,7 +941,7 @@ async function tsScenario(p, sc) {
     const n = await p.eval(`document.querySelectorAll('#typeset-layers input[type=checkbox]').length`);
     res.info.layers = n;
     for (let i = 0; i < n; i++) {
-      for (const _ of [0, 1]) { await p.eval(`document.querySelectorAll('#typeset-layers input[type=checkbox]')[${i}].click()`); await sleep(400); }
+      for (const _ of [0, 1]) { await p.eval(`document.querySelectorAll('#typeset-layers input[type=checkbox]')[${i}].click()`); await rest(p); }
       const after = await boxes();
       if (after !== before) { const id = await p.eval(`document.querySelectorAll('#typeset-layers input[type=checkbox]')[${i}].dataset.layer`); res.fails.push(`tints moved after layer ${id} toggled off and on: ${before.slice(0, 100)} → ${after.slice(0, 100)}`); break; }
     }
@@ -953,12 +955,12 @@ async function dblScenario(p, sc) {
   if (sc.view === 'ts') {
     await p.eval(`document.querySelector('[data-example=${J(sc.example ?? 'thesis.tex')}]').click()`);
     await p.until(`satexHealth().example === ${J(sc.example ?? 'thesis.tex')} && satexHealth().text?.length > 10`, 20000);
-    await sleep(400);
+    await drawn(p);
     if (sc.source) await setText(p, sc.source);
     await p.eval(`document.querySelector('.side-tabs [data-panel=play-typeset]').click()`);
   } else await load(p, sc);
   if (!await p.until(`!satexHealth().busy && !satexHealth().due && satexOccurrences().length${sc.view === 'ts' ? ` && document.querySelector('#typeset-body p.ts .ts-text')` : ''}`, 150000)) throw new Error('the run never settled');
-  await sleep(500);
+  await rest(p);
   const file = sc.file ?? sc.example ?? 'thesis.tex';
   const text = file === (sc.example ?? 'thesis.tex') && sc.source ? sc.source : readFileSync(new URL(file, EXAMPLES), 'utf8');
   const line = sc.at ? text.slice(0, sc.at.exec(text)?.index ?? -1).split('\n').length : null;
@@ -994,7 +996,7 @@ async function dblScenario(p, sc) {
       const img = () => document.querySelector('#play-pdf .pdf-page[data-page="' + b.page + '"] img'), sc = document.querySelector('#play-pdf .pdf-pages'), dpi = satexPdfWords().dpi;
       let r = img().getBoundingClientRect(), k = r.width / (img().naturalWidth * 72 / dpi);
       const s = sc.getBoundingClientRect(), y = r.top + (b.y - b.h / 2) * k;
-      if (y < s.top + 80 || y > s.bottom - 120) { sc.scrollTop += y - (s.top + s.height * 0.4); await new Promise((ok) => setTimeout(ok, 400)); }
+      if (y < s.top + 80 || y > s.bottom - 120) { sc.scrollTop += y - (s.top + s.height * 0.4); await satexFrames(); }
       r = img().getBoundingClientRect(); k = r.width / (img().naturalWidth * 72 / dpi);
       return [r.left + (b.x + b.w * ${sc.fx ?? 0.5}) * k, r.top + (b.y - b.h + (b.h + b.d) * ${sc.fy ?? 0.5}) * k];
     })()`);
@@ -1002,9 +1004,9 @@ async function dblScenario(p, sc) {
   if (!at) { res.fails.push('setup: no place to double-click'); await shot(p, res, 'noplace'); return res; }
   res.info.at = at.map(Math.round).join(',');
   const shown = `!!document.querySelector('dialog.sd-dialog[open], #play-view[open]')`;
-  if (sc.single) { await p.mouse(at[0], at[1], 1); await sleep(1500); if (await p.eval(shown)) { res.fails.push('a single click opened a widget'); await shot(p, res, 'single'); return res; } await sleep(600); }
+  if (sc.single) { await p.mouse(at[0], at[1], 1); try { await quietFor(p, 1500, 'a single click opened a widget', shown); } catch (e) { res.fails.push(e.message); await shot(p, res, 'single'); return res; } }
   await p.mouse(at[0], at[1], 1);
-  await sleep(60);
+  await pace(60);
   await p.mouse(at[0], at[1], 2);
   const seen = `(() => { const d = document.querySelector('dialog.sd-dialog[open]'), v = document.getElementById('play-view'); return d ? 'dialog ' + (d.dataset.pop ?? '') + ' ' + d.textContent.slice(0, 120) : v?.open ? 'view ' + document.getElementById('view-title').textContent : ''; })()`;
   const got = await p.until(seen, sc.want ? 60000 : 2500) ?? '';
@@ -1020,4 +1022,4 @@ async function dblScenario(p, sc) {
 
 export const KINDS = { type: typeScenario, tint: tintScenario, bare: bareScenario, ts: tsScenario, click: clickScenario, shift: shiftScenario,
   select: selectScenario, complete: completeScenario, col: colScenario, tableops: tableOpsScenario, cellclick: cellClickScenario, tstable: tsTableScenario, forest: forestScenario, dbl: dblScenario };
-export { load, settled, settle, setText, wordAt, shot, compileState, keysOf };
+export { rest, still, quietFor, pace, event, load, settled, settle, setText, wordAt, shot, compileState, keysOf };

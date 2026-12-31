@@ -1,6 +1,6 @@
 import { inflateSync } from 'node:zlib';
 import { readFileSync } from 'node:fs';
-import { sleep } from '../lib.mjs';
+import { rest } from '../engine.mjs';
 
 const J = JSON.stringify;
 const SRC = `\\documentclass{article}
@@ -49,7 +49,7 @@ export async function paper(p, sc) {
   const info = {}, rows = [];
   await p.eval(`document.querySelector('[data-example="hello.tex"]').click()`);
   await p.until(`satexHealth().file === 'hello.tex'`, 20000);
-  await sleep(400);
+  await rest(p);
   const setText = async () => {
     await p.eval(`document.querySelector('.cm-content').focus()`);
     await p.s('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'a', code: 'KeyA', modifiers: 2, windowsVirtualKeyCode: 65 });
@@ -61,34 +61,34 @@ export async function paper(p, sc) {
     await p.eval(`(self.__b0 = document.querySelector('#play-pdf .pdf-page img')?.__build ?? null, document.getElementById('pdf-compile').click())`);
     const ok = await p.until(`(() => { const i = [...document.querySelectorAll('#play-pdf .pdf-page img')]; return i.length >= 2 && i.every((x) => x.naturalWidth > 100 && x.__build && x.__build !== self.__b0) && satexPdfWords().some((w) => w[5] === 'loool') && !document.querySelector('#play-pdf.pdf-running'); })()`, 60000);
     if (!ok) throw new Error('no build');
-    await sleep(1200);
+    await rest(p);
   };
   await setText();
   await p.eval(`document.querySelector('.side-tabs [data-panel=play-pdf]').click()`);
-  await sleep(200);
+  await rest(p);
   await compile();
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
   await p.eval(`(() => { const i = document.querySelector('#pdf-layer-list input[data-layer=origins]'); if (i && !i.checked) i.click(); })()`);
-  await p.until(`!satexHealth().busy && document.querySelectorAll('#play-pdf .pdf-orig').length > 0`, 60000);
-  await sleep(800);
+  await p.until(`!satexStill() && document.querySelectorAll('#play-pdf .pdf-orig').length > 0`, 60000);
+  await rest(p);
   const word = (t, pg) => p.eval(`(async () => {
     const ws = satexPdfWords(), w = ws.find((w) => w[5] === ${J(t)} && w[0] === ${pg}); if (!w) return null;
     const img = () => document.querySelector('#play-pdf .pdf-page[data-page="${pg}"] img'), sc = document.querySelector('#play-pdf .pdf-pages');
     let r = img().getBoundingClientRect(), k = r.width / (img().naturalWidth * 72 / ws.dpi); const scr = sc.getBoundingClientRect(), y = r.top + w[2] * k;
-    if (y < scr.top + 80 || y > scr.bottom - 200) { sc.scrollTop += y - (scr.top + scr.height * 0.4); await new Promise((ok) => setTimeout(ok, 500)); }
+    if (y < scr.top + 80 || y > scr.bottom - 200) { sc.scrollTop += y - (scr.top + scr.height * 0.4); await satexFrames(); }
     r = img().getBoundingClientRect(); k = r.width / (img().naturalWidth * 72 / ws.dpi);
     return [r.left + w[1] * k, r.top + w[2] * k, r.left + w[3] * k, r.top + w[4] * k, k, r.left, r.width];
   })()`);
   const theme = sc.theme ?? 'light';
   await p.eval(`document.documentElement.dataset.theme = ${J(theme)}`);
-  await sleep(200);
+  await rest(p);
   info.defaultMode = await p.eval(`document.getElementById('play-pdf').dataset.pdfMode`);
   let first = true;
   for (const mode of sc.modes ?? ['original', 'invert', 'dark', 'dim', 'sepia']) {
     await p.eval(`(() => { const s = document.getElementById('pdf-mode'); s.value = ${J(mode)}; s.dispatchEvent(new Event('change')); })()`);
-    await sleep(300);
+    await rest(p);
     for (const [t, pg] of [['loool', 1], ['Walter', 2]]) {
-      if (!first) { await p.key('Escape'); await setText(); await compile(); await p.until(`document.querySelectorAll('#play-pdf .pdf-orig').length > 0`, 30000); await sleep(600); }
+      if (!first) { await p.key('Escape'); await setText(); await compile(); await p.until(`document.querySelectorAll('#play-pdf .pdf-orig').length > 0`, 30000); await rest(p); }
       first = false;
       const res = { mode, theme, word: t, fails: [] };
       rows.push(res);
@@ -96,11 +96,12 @@ export async function paper(p, sc) {
       if (!w) { res.fails.push('no word'); continue; }
       await p.mouse(w[2] - 0.6 * w[4], (w[1] + w[3]) / 2);
       if (!await p.until(`satexPdfCaret()`, 4000)) { res.fails.push('no caret'); continue; }
-      await sleep(400);
+      await rest(p);
       const rowClip = { x: w[5], y: w[1] - 14 * w[4], width: w[6], height: (w[3] - w[1]) + 28 * w[4] };
       const before = await p.shot(`${theme}-${mode}-${t}-before.png`, rowClip);
       for (const k of 'xyz qq') await p.key(k);
-      await sleep(250);
+      // the echo is looked at before the build lands: not rest
+      await p.drv.until({ echoed: 'qq' }, 4000);
       const st = await p.eval(`(() => {
         const pg = document.querySelector('#play-pdf .pdf-page[data-page="${pg}"]'), cv = [...pg.querySelectorAll('.pdf-echo:not(.pdf-push, .pdf-erased)')].at(-1), caret = pg.querySelector('.pdf-caret');
         const rect = (e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.width, r.height]; };

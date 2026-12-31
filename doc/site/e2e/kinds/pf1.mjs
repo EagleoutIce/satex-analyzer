@@ -1,4 +1,4 @@
-import { sleep } from '../lib.mjs';
+import { rest, still } from '../engine.mjs';
 
 const J = JSON.stringify;
 const DOC = '\\documentclass{article}\n\\begin{document}\n\\section{Intro}\nAlpha beta gamma delta.\n\nSecond paragraph with more words here.\n\nThird paragraph about quokkas.\n\\end{document}\n';
@@ -8,13 +8,13 @@ const src = (p) => p.eval(`${view}.state.doc.toString()`);
 async function insToggle(p) {
   const fails = [];
   await p.eval(`(() => { const v = ${view}, at = v.state.doc.toString().indexOf('Alpha') + 5; v.dispatch({ selection: { anchor: at } }); v.focus(); })()`);
-  await sleep(300);
+  await rest(p);
   const c = await p.eval(`(() => { const b = [...document.querySelectorAll('.ins-open')].find((x) => x.checkVisibility()); const r = b?.getBoundingClientRect(); return r && [r.left + r.width / 2, r.top + r.height / 2]; })()`);
   if (!c) return ['no visible Insert button'];
   await p.mouse(...c, 1);
   if (!await p.until(`!!document.querySelector('.pa-menu')`, 3000)) fails.push('the first click did not open the menu');
   await p.mouse(...c, 1);
-  await sleep(400);
+  await rest(p);
   if (await p.eval(`!!document.querySelector('.pa-menu')`)) fails.push('the second click left the menu open');
   await p.mouse(...c, 1);
   if (!await p.until(`!!document.querySelector('.pa-menu')`, 3000)) fails.push('a click after the close did not open the menu again');
@@ -36,7 +36,7 @@ async function tsDragDelete(p) {
   await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: a[0], y: a[1], button: 'left', buttons: 1, clickCount: 1 });
   for (let i = 1; i <= 10; i++) await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: a[0] + (c[0] - a[0]) * i / 10, y: a[1] + (c[1] - a[1]) * i / 10, button: 'left', buttons: 1 });
   await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: c[0], y: c[1], button: 'left', buttons: 0, clickCount: 1 });
-  await sleep(500);
+  await rest(p);
   await p.key('Delete');
   if (!await p.until(`!${view}.state.doc.toString().includes('gamma')`, 5000)) fails.push(`Delete after the drag changed nothing: ${J((await src(p)).slice(36, 150))}`);
   const t = await src(p);
@@ -47,8 +47,8 @@ async function tsDragDelete(p) {
 export async function pf1(p, sc) {
   if (!await p.drv.until({ sel: '#play-status[data-done=ready]' }, 120000)) throw new Error('the playground did not start');
   await p.drv.act({ text: DOC });
-  await sleep(1000);
-  await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.running && !h.queued && !h.pending; })()`, 120000);
+  await rest(p);
+  await still(p);
   const results = [{ name: 'ins-toggle', fails: await insToggle(p).catch((e) => [String(e.message ?? e)]) }, { name: 'ts-drag-delete', fails: await tsDragDelete(p).catch((e) => [String(e.message ?? e)]) }];
   for (const x of results) console.log(`${x.fails.length ? 'FAIL' : 'pass'} ${x.name} ${x.fails.join(' / ').slice(0, 300)}`);
   return { name: sc.name, fails: results.flatMap((x) => x.fails.map((f) => `${x.name}: ${f}`)), perf: [], info: { actions: results.length } };

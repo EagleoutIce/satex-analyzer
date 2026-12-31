@@ -1,5 +1,4 @@
-import { sleep } from '../lib.mjs';
-import { compileState } from '../engine.mjs';
+import { compileState, rest } from '../engine.mjs';
 
 const J = JSON.stringify;
 const started = (p) => p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000);
@@ -14,11 +13,11 @@ export async function scratch(p, sc) {
   await p.eval(`document.querySelector('#play-tabs [data-name="chapter.tex"]').click()`);
   if (!await p.until(`satexHealth().file === 'chapter.tex'`, 10000)) { fail('chapter.tex did not open'); return res; }
   const before = await p.eval(`satexHealth().text`);
-  await p.until(`(() => { const h = satexHealth(); return !h.running && !h.busy && !h.due && !h.queued && h.shown != null; })()`, 240000);
+  await p.until(`!satexStill() && satexHealth().shown != null`, 240000);
   res.info.rootRun = await p.eval(`document.getElementById('t-time')?.textContent ?? ''`);
   const at = await p.eval(`(() => { const v = ${view}, l = v.state.doc.line(v.state.doc.toString().split('\\n').findIndex((x) => x.includes(${J(sc.at)})) + 1);
     v.dispatch({ selection: { anchor: l.from + 4 }, scrollIntoView: true }); v.focus(); return true; })()`);
-  await sleep(300);
+  await rest(p);
   const c = await p.eval(`(() => { const v = ${view}, r = v.coordsAtPos(v.state.selection.main.head); return r && [r.left + 2, (r.top + r.bottom) / 2]; })()`);
   if (!at || !c) { fail('no caption line'); return res; }
   for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: c[0], y: c[1], button: 'right', clickCount: 1 });
@@ -33,7 +32,7 @@ export async function scratch(p, sc) {
   res.info.banner = await p.eval(`document.getElementById('play-scratch').hidden ? null : document.getElementById('scratch-what').textContent`);
   if (res.info.banner !== `Scratch slice of chapter.tex:${sc.lines}`) fail(`the banner says ${J(res.info.banner)}`);
   const s0 = Date.now();
-  await p.until(`(() => { const h = satexHealth(); return !h.running && !h.busy && !h.due && !h.queued && h.shown != null && h.shown === h.sent; })()`, 240000);
+  await p.until(`!satexStill() && satexHealth().shown != null && satexHealth().shown === satexHealth().sent`, 240000);
   res.info.checkMs = Date.now() - s0;
   if (res.info.sliceMs > (sc.sliceMs ?? 3000)) res.perf.push(`slice ${res.info.sliceMs} ms, want <= ${sc.sliceMs ?? 3000}`);
   if (res.info.checkMs > (sc.checkMs ?? 5000)) res.perf.push(`first check of the scratch document ${res.info.checkMs} ms, want <= ${sc.checkMs ?? 5000}`);
@@ -41,7 +40,7 @@ export async function scratch(p, sc) {
   res.info.lines = await p.eval(`satexHealth().text.split('\\n').length`);
   const edited = await p.eval(`(() => { const v = ${view}, t = v.state.doc.toString(), i = t.indexOf(${J(sc.from)}); if (i < 0) return false; v.dispatch({ changes: { from: i, to: i + ${sc.from.length}, insert: ${J(sc.to)} } }); return true; })()`);
   if (!edited) { fail('the scratch document lacks the caption'); return res; }
-  await sleep(400);
+  await rest(p);
   await p.eval(`document.getElementById('scratch-merge').click()`);
   if (!await p.until(`document.getElementById('play-scratch-merge').open`, 5000)) { fail('Merge back shows no preview'); return res; }
   res.info.preview = await p.eval(`[...document.querySelectorAll('#scratch-diff .wf-add')].map((x) => x.textContent).join(' | ')`);
@@ -49,7 +48,7 @@ export async function scratch(p, sc) {
   await p.shot(`${sc.name}-preview.png`);
   await p.eval(`document.getElementById('scratch-mine').click()`);
   if (!await p.until(`satexHealth().root === 'thesis.tex' && satexHealth().file === 'chapter.tex'`, 20000)) fail(`after the merge the root is ${J(await p.eval('satexHealth().root'))}`);
-  await sleep(600);
+  await rest(p);
   const after = await p.eval(`satexHealth().text`), want = before.replace(sc.from, sc.to);
   if (after !== want) fail(`the source after the merge is not the original with the caption changed (${after.length} chars, want ${want.length})`);
   if (await p.eval(`!!document.querySelector('#play-tabs [data-name^="scratch-"]') || !document.getElementById('play-scratch').hidden`)) fail('the scratch tab or banner stayed');

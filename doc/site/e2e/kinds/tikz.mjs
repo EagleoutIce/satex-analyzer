@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
-import { setText } from '../engine.mjs';
+import { setText, still, rest, quietFor, pace } from '../engine.mjs';
 import { pickExample } from '../page.mjs';
-import { sleep, HOLD_ANALYZER } from '../lib.mjs';
+import { HOLD_ANALYZER } from '../lib.mjs';
 
 const J = JSON.stringify;
 async function open(p, example) {
@@ -18,13 +18,13 @@ async function file(p, name) {
 async function build(p, ms = 180000) {
   const d = p.drv;
   await d.act({ press: { sel: '.side-tabs [data-panel=play-pdf]' } });
-  await sleep(200);
+  await rest(p);
   await d.until('built', ms);
   // An edit on page 3 redraws only page 3, so accept a new image on any page.
   await d.act({ mark: 'builds' });
   await d.act({ press: { sel: '#pdf-compile' } });
   const ok = await d.until(['drawn', 'newBuild', 'words', 'built'], ms);
-  await sleep(600);
+  await rest(p);
   return { ok: !!ok, status: (await d.run({ buildState: true })).status };
 }
 let missing = null;
@@ -37,7 +37,7 @@ async function word(p, w, nth = 0) {
 const mid = (w) => w && [(w.l + w.r) / 2, (w.t + w.b) / 2];
 async function rclick(p, [x, y]) {
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-  await sleep(120);
+  await rest(p);
   for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
   return await p.drv.until({ sel: '.pa-root' }, 4000) ? p.drv.run({ labels: { sel: '.pa-root > button' } }) : null;
 }
@@ -50,33 +50,24 @@ async function typeIn(p, value) {
 async function undo(p) {
   await p.drv.act({ focus: '.cm-content' });
   await p.drv.key('z', { ctrl: true });
-  await sleep(200);
+  await rest(p);
 }
 const text = (p) => p.drv.text();
-// A write waits behind a running analysis, so wait until the text changes or the server has been idle.
-async function written(p, t0, idle = 8000, ms = 180000) {
-  const start = Date.now();
-  let calm = start, t1 = null;
-  while (Date.now() - start < ms) {
-    const x = await p.drv.health(), h = { changed: x.text !== t0, text: x.text, idle: !x.busy && !x.running && !x.due && !x.queued && !x.pending };
-    if (h.changed) { t1 = h.text; break; }
-    if (!h.idle) calm = Date.now(); else if (Date.now() - calm > idle) break;
-    await sleep(250);
-  }
-  if (!t1) return null;
+// A write waits behind a running analysis: until the text changes, or the page rests for 8 s without a change.
+async function written(p, t0, ms = 180000) {
+  await p.eval('self.__calm = null');
+  const changed = await p.until(`(() => { if (satexHealth().text !== ${J(t0)}) return 'changed'; if (satexStill()) self.__calm = null; else self.__calm ??= performance.now(); return self.__calm != null && performance.now() - self.__calm > 8000 && 'idle'; })()`, ms);
+  if (changed !== 'changed') return null;
+  const t1 = (await p.drv.health()).text;
   await p.drv.until({ shownCurrent: true }, ms);
-  await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, ms);
+  await still(p, 0, ms);
   return (await p.drv.health()).text ?? t1;
 }
 const toastNow = (p) => p.drv.run({ toast: true });
 /** The toast once it says `want`, else the last one: what a write loads is said by a second answer, after its text. */
 async function toastOf(p, want, ms = 60000) {
-  const until = Date.now() + ms;
-  for (;;) {
-    const said = await toastNow(p);
-    if (want.test(said) || Date.now() > until) return said;
-    await sleep(250);
-  }
+  await p.drv.until({ sel: '#play-toast', match: want.source }, ms);
+  return toastNow(p);
 }
 
 async function act0(results, p, name, at, path, want, o = {}) {
@@ -94,7 +85,7 @@ async function act0(results, p, name, at, path, want, o = {}) {
       if (!await p.until(`/Waiting for the analyzer/.test(document.getElementById('play-toast').textContent)`, 5000)) r.fails.push('nothing says the write waits');
       await p.eval('self.__releaseAnalyzer()');
     }
-    if (o.shot) { await sleep(150); }
+    if (o.shot) await rest(p);
     if (o.then) await o.then();
     const t1 = await written(p, t0);
     if (!t1) throw new Error(`text unchanged (toast: ${await toastNow(p)})`);
@@ -128,7 +119,7 @@ export async function tikz(p, sc) {
     const first = await build(p, 300000);
     if (!first.ok) throw new Error(`no first build (${first.status.slice(0, 120)})`);
     log('first build', first);
-    await p.until(`!satexHealth().busy`, 120000);
+    await p.until(`!satexStill()`, 120000);
     const node = (w) => async () => mid(await word(p, w));
     const between = (a, c, lift = 0) => async () => { const x = await word(p, a), y = await word(p, c); return [(x.r + y.l) / 2, (mid(x)[1] + mid(y)[1]) / 2 - lift * (y.l - x.r)]; };
     await act(p, 'node-shape-diamond', node('run'), ['Shape', 'Diamond'], /\\node\[diamond, box, right=of src\] \(run\)/, { shot: true });
@@ -166,7 +157,7 @@ export async function tikz(p, sc) {
     await act(p, 'node-delete', node('one'), ['Arrange', 'Delete with its paths'], /\\node\[box, hot, right=of run\] \(out\) \{findings\};\n  \\draw\[flow\] \(src\) -- \(run\);\n  \\draw\[flow\] \(run\) to\[bend left=30\] \(out\);\n\\end\{tikzpicture\}/);
     await act(p, 'node-duplicate', node('findings'), ['Arrange', 'Duplicate'], /\\node\[box, hot, right=of run\] \(out\) \{findings\};\n  \\node\[box, hot, below=of out\] \(out2\) \{findings\};/);
     await act(p, 'node-add-edge', node('one'), ['Arrange', 'Add edge from this node…'], /\\draw\[->\] \(note\) -- \(out\);\n\\end\{tikzpicture\}/, { then: async () => {
-      await sleep(200);
+      await rest(p);
       const [x, y] = mid(await word(p, 'findings'));
       await p.mouse(x, y);
     } });
@@ -180,7 +171,7 @@ export async function tikz(p, sc) {
           const at = await p.eval(`(() => { const b = [...document.querySelectorAll('.pa-menu')].at(-1).querySelectorAll(':scope > button'); const x = [...b].find((e) => e.querySelector('span').textContent === ${J(l)}); if (!x) return null; const q = x.getBoundingClientRect(); return [q.left + 30, q.top + q.height / 2]; })()`);
           if (!at) throw new Error(`no ${l}`);
           await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
-          await sleep(160);
+          await p.drv.until({ sel: '.pa-menu', count: l === 'Arrow tips' ? 2 : 3 }, 3000);
         }
         const got = await p.eval(`(() => { const m = [...document.querySelectorAll('.pa-menu')].at(-1); return { rows: m.querySelectorAll(':scope > button').length, imgs: [...m.querySelectorAll('img.pa-img')].filter((i) => i.naturalWidth > 0).length, heads: [...m.querySelectorAll(':scope > b')].map((b) => b.textContent), on: [...m.querySelectorAll('[aria-checked=true] span')].map((s) => s.textContent) }; })()`);
         r.info = got;
@@ -198,11 +189,12 @@ export async function tikz(p, sc) {
       try {
         const [x, y] = await between('source', 'run')();
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 40, y: y + 40 });
-        await sleep(100);
+        await rest(p);
         const got = await p.eval(`(async () => {
           const at = (x, y) => document.elementFromPoint(x, y), fire = (x, y) => at(x, y).dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
           fire(${x - 8}, ${y}); fire(${x + 8}, ${y});
-          await new Promise((r) => setTimeout(r, 300));
+          await satexPoll(() => document.querySelector('.pdf-tikz-add')?.getBoundingClientRect().width, 2000);
+          await satexFrames();
           const e = document.querySelector('.pdf-tikz-add'), q = e?.getBoundingClientRect();
           return q && { dx: q.x + q.width / 2 - ${x + 8}, dy: q.y + q.height / 2 - ${y} };
         })()`);
@@ -237,7 +229,7 @@ export async function tikz(p, sc) {
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
         if (!await p.until(`document.querySelector('#play-pdf svg.pdf-tikz-path polyline')`, 3000)) r.fails.push('no glow on hover');
         await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-        for (let k = 1; k <= 6; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: y - 5 * k, button: 'left', buttons: 1 }); await sleep(30); }
+        for (let k = 1; k <= 6; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: y - 5 * k, button: 'left', buttons: 1 }); await pace(30); }
         await p.shot('bend-drag-ghost.png');
         await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y: y - 30, button: 'left', clickCount: 1 });
         const t1 = await p.until(`satexHealth().text !== ${J(t0)} && satexHealth().text`, 5000);
@@ -246,10 +238,10 @@ export async function tikz(p, sc) {
         const b = await build(p);
         if (!b.ok || /error|failed|stopped/i.test(b.status)) r.fails.push(`build: ${b.status.slice(0, 120)}`);
         await p.until(`satexPdfWords().length > 3`, 20000);
-        await sleep(1500);
+        await rest(p);
         const bendAt = async () => { await p.until(`satexPdfWords().length > 3`, 20000); const [bx, by] = await between('source', 'run')(); return [bx, by - 30]; }, [bx, by] = await bendAt();
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: bx + 200, y: by + 200 });
-        await sleep(100);
+        await rest(p);
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: bx, y: by });
         if (!await p.until(`document.querySelector('#play-pdf .pdf-tikz-bend')`, 3000)) r.fails.push('no grip on the bend point');
         await p.shot('bend-drag-after.png');
@@ -310,7 +302,7 @@ export async function tikz(p, sc) {
       try {
         const w = await word(p, 'feeds'), t0 = await text(p);
         await p.mouse(w.r - 1, (w.t + w.b) / 2);
-        await sleep(300);
+        await rest(p);
         await p.key('X');
         const t1 = await p.until(`satexHealth().text !== ${J(t0)} && satexHealth().text`, 5000);
         if (!t1 || !/\{feedsX\}/.test(t1)) r.fails.push(`typed: ${J((t1 || '').match(/node\[[^\]]*\] \{[^}]*\}/)?.[0])} (toast ${await toastNow(p)})`);
@@ -346,7 +338,7 @@ export async function tikz(p, sc) {
         if (!h) throw new Error('no rotate handle');
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: h[0], y: h[1] });
         await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: h[0], y: h[1], button: 'left', clickCount: 1 });
-        for (let k = 1; k <= 8; k++) { const a = Math.PI / 2 * (1 + k / 8); await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 40 * Math.cos(a) + 0.1, y: y - 40 * Math.sin(a), button: 'left', buttons: 1 }); await sleep(30); }
+        for (let k = 1; k <= 8; k++) { const a = Math.PI / 2 * (1 + k / 8); await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + 40 * Math.cos(a) + 0.1, y: y - 40 * Math.sin(a), button: 'left', buttons: 1 }); await pace(30); }
         await p.shot('node-rotate-handle-drag.png');
         await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x - 40, y, button: 'left', clickCount: 1 });
         const t1 = await p.until(`satexHealth().text !== ${J(t0)} && satexHealth().text`, 5000);
@@ -375,9 +367,9 @@ export async function tikz(p, sc) {
         await build(p);
         const t0 = await text(p), b0 = await word(p, w), x = b0.l - 6, y = (b0.t + b0.b) / 2;
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers: mods });
-        await sleep(150);
+        await rest(p);
         await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1, modifiers: mods });
-        for (let k = 1; k <= 10; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx * k / 10, y: y + dy * k / 10, button: 'left', buttons: 1, modifiers: mods }); await sleep(30); }
+        for (let k = 1; k <= 10; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx * k / 10, y: y + dy * k / 10, button: 'left', buttons: 1, modifiers: mods }); await pace(30); }
         await p.shot(`${name}-ghost.png`);
         await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x + dx, y: y + dy, button: 'left', clickCount: 1, modifiers: mods });
         const t1 = await p.until(`satexHealth().text !== ${J(t0)} && satexHealth().text`, 6000);
@@ -399,9 +391,9 @@ export async function tikz(p, sc) {
         await build(p);
         const t0 = await text(p), w = await word(p, 'findings');
         await p.eval(`document.addEventListener('dblclick', (e) => { self.__dbl = (e.target.tagName + '.' + e.target.className).slice(0, 80); }, true)`);
-        await p.mouse(w.r - 1, (w.t + w.b) / 2, 1); await sleep(60); await p.mouse(w.r - 1, (w.t + w.b) / 2, 2);
+        await p.mouse(w.r - 1, (w.t + w.b) / 2, 1); await pace(60); await p.mouse(w.r - 1, (w.t + w.b) / 2, 2);
         r.info.dbl = await p.eval('self.__dbl');
-        await sleep(400);
+        await quietFor(p, 400, 'a widget opens', `!!document.querySelector('dialog.sd-dialog[open]') || !!document.getElementById('play-view')?.open`);
         const dialog = await p.eval(`!!document.querySelector('dialog.sd-dialog[open]') || !!document.getElementById('play-view')?.open`);
         if (dialog) r.fails.push('a widget opened');
         await p.key('Q');
@@ -415,29 +407,29 @@ export async function tikz(p, sc) {
       results.push(r);
     }
     await p.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
-    await sleep(400);
+    await rest(p);
     await p.until(`satexPdfWords().length > 3`, 20000);
     await rclick(p, mid(await word(p, 'run')) ?? [0, 0]);
     await choose(p, ['Style', 'Fill color']).catch(() => {});
-    await sleep(200);
+    await rest(p);
     await p.shot('dark-node-menu.png');
     await p.eval(`document.querySelectorAll('.pa-menu').forEach((e) => e.remove())`);
     await p.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
     await rclick(p, mid(await word(p, 'run')) ?? [0, 0]);
     await choose(p, ['Shape']).catch(() => {});
-    await sleep(200);
+    await rest(p);
     await p.shot('light-node-shapes.png');
     await p.eval(`document.querySelectorAll('.pa-menu').forEach((e) => e.remove())`);
     {
       await p.eval(`document.querySelector('.side-tabs [data-panel=play-typeset]').click()`);
-      await p.until(`!satexHealth().busy && document.querySelector('#typeset-body .ts-sketch text')`, 120000);
-      await sleep(600);
+      await p.until(`!satexStill() && document.querySelector('#typeset-body .ts-sketch text')`, 120000);
+      await rest(p);
       const tsAt = (w) => async () => p.eval(`(() => { const t = [...document.querySelectorAll('#typeset-body .ts-sketch text')].find((t) => t.textContent.trim() === ${J(w)}); if (!t) return null; t.scrollIntoView({ block: 'center' }); const r = t.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
       const tsBetween = (a, c) => async () => { const x = await tsAt(a)(), y = await tsAt(c)(); return x && y && [(x[0] + y[0]) / 2, (x[1] + y[1]) / 2]; };
       const tsAct = async (name, at, path, want, o = {}) => {
         await p.eval(`document.querySelector('.side-tabs [data-panel=play-typeset]').click()`);
-        await p.until(`!satexHealth().busy && document.querySelector('#typeset-body .ts-sketch text')`, 120000);
-        await sleep(500);
+        await p.until(`!satexStill() && document.querySelector('#typeset-body .ts-sketch text')`, 120000);
+        await rest(p);
         return act(p, name, at, path, want, { ...o, compile: o.compile ?? true });
       };
       await tsAct('ts-node-ellipse', tsAt('source'), ['Shape', 'Ellipse'], /\\node\[ellipse, box\] \(src\)/, { shot: true });
@@ -460,7 +452,7 @@ export async function tikz(p, sc) {
     }
     // the analyzer answers late: its waiting note must not end the one that names the library to load
     await act(p, 'thesis-node-diamond', node('SaTeX'), ['Shape', 'Diamond'], /\\node \(satex\) \[diamond, right of=tex\] \{SaTeX\};/, { toast: /\\usetikzlibrary\{shapes\.geometric\}/, compile: false, shot: true, held: true });
-    await act(p, 'thesis-add-edge', node('findings'), ['Arrange', 'Add edge from this node…'], /\\draw\[->\] \(out\) -- \(tex\);\n  \\end\{tikzpicture\}/, { then: async () => { await sleep(200); const [x, y] = mid(await word(p, 'file')); await p.mouse(x, y); } });
+    await act(p, 'thesis-add-edge', node('findings'), ['Arrange', 'Add edge from this node…'], /\\draw\[->\] \(out\) -- \(tex\);\n  \\end\{tikzpicture\}/, { then: async () => { await rest(p); const [x, y] = mid(await word(p, 'file')); await p.mouse(x, y); } });
   }
   if (sc.session === 'figure') {
     await open(p, 'hello.tex');
@@ -471,7 +463,7 @@ export async function tikz(p, sc) {
     try {
       const t0 = await text(p);
       await p.until(`satexPdfWords().length > 3`, 20000);
-      await sleep(1000);
+      await rest(p);
       const cap = await word(p, 'example');
       const [x, y] = [cap.l + 10, cap.t - 40];
       await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
@@ -481,7 +473,7 @@ export async function tikz(p, sc) {
       await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: g[0], y: g[1] });
       await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: g[0], y: g[1], button: 'left', clickCount: 1 });
       const to = g[0] - (g[3] - g[2]) / 6;
-      for (let k = 1; k <= 6; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: g[0] + (to - g[0]) * k / 6, y: g[1], button: 'left', buttons: 1, modifiers: 2 }); await sleep(30); }
+      for (let k = 1; k <= 6; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: g[0] + (to - g[0]) * k / 6, y: g[1], button: 'left', buttons: 1, modifiers: 2 }); await pace(30); }
       await p.shot('box-width-ghost.png');
       await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: to, y: g[1], button: 'left', clickCount: 1, modifiers: 2 });
       const t1 = await p.until(`satexHealth().text !== ${J(t0)} && satexHealth().text`, 5000);

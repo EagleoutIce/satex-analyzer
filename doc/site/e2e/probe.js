@@ -4,7 +4,8 @@
 // build), { sel, text | starts (its text) | exact (its label: its first span's text) | match | title | data: { key: regex } | has | child: [sel, text] | leaf, nth, or, fx, fy } an element, { src, k } the editor at a source offset (the caret put there),
 // { range: sel, text } the end of a text drawn inside sel, { page, fx, fy } a point of a page image, { x: target, y: target } one coordinate of each; all take dx, dy, and
 // `scroll` (a word or editor place brought into view first).
-// Conditions (`until`): 'quiet' 'built' 'ready' 'caret' 'dialog' 'pdf' 'words' 'echo' 'drawn' 'newBuild' 'oneBuild', { sel, …, visible, count }, { none: element },
+// `rest: { ms, hold }` answers '' once at rest (quiet.mjs `still`, two equal frames), else what is still coming.
+// Conditions (`until`): 'buildStarted' 'buildLanded' 'quiet' 'built' 'ready' 'caret' 'dialog' 'pdf' 'words' 'echo' 'drawn' 'newBuild' 'oneBuild', { sel, …, visible, count }, { none: element },
 // { src: text } / { srcMatch: regex } the editor's text, { echoed: text } the typing preview spells it, { scrolled: { sel, min } }, { word }, { diag: regex } a finding, { open: sel } a dialog
 // open, { hidden: sel }, { pressed: [sel, bool] }, { health: { key: value } }, { not }, { all: […] }, { any: […] }.
 // Actions (`act`): { press } an element's click() (a hidden one throws), { choose: { sel, value } } a <select>'s option picked, { toggle: { sel, attr, want } }, { check: sel, want = true } (each box set, with its change event), { inputs: { sel,
@@ -16,8 +17,34 @@
   const $$ = (s) => [...document.querySelectorAll(s)];
   const view = () => document.querySelector('.cm-editor')?.satexView;
   const text = () => view()?.state.doc.toString() ?? '';
-  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-  const quiet = () => { const h = self.satexHealth?.(); return h ? !h.busy && !h.running && !h.due && !h.queued : !document.getElementById('play-status').hasAttribute('data-busy'); };
+  /** The page's one poll: `test` asked every `every` ms (after a frame: `frame`) until it answers or `ms` passed. */
+  self.satexPoll = (test, ms, every = 30, frame = false) => new Promise((ok) => {
+    const t0 = performance.now(), wait = () => setTimeout(tick, every);
+    const tick = () => {
+      let v; try { v = test(); } catch {}
+      if (v || performance.now() - t0 > ms) ok(v); else if (frame) requestAnimationFrame(wait); else wait();
+    };
+    tick();
+  });
+  /** Two frames: what was changed is laid out. */
+  self.satexFrames = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+  // the rhythm of a `pace`d insert
+  const gap = (ms) => new Promise((r) => setTimeout(r, ms));
+  const quiet = () => !self.satexStill();
+  /** Where the things a person looks at stand: two equal frames and no layout is under way. */
+  const layout = () => [...document.querySelectorAll('#play-pdf .pdf-page img, .pdf-caret, .cm-content, dialog[open], .pa-menu')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round) + (e.src ?? ''); }).join(';');
+  /** '' once the page is at rest for `hold` ms and over two frames, else what is still coming after `ms`. */
+  const rest = (ms, hold = 0) => {
+    const t0 = performance.now();
+    let since = null, was = null, why = '';
+    return self.satexPoll(() => {
+      const now = performance.now(), at = layout();
+      why = self.satexStill() || (at !== was ? 'the layout is moving' : '');
+      was = at;
+      since = why ? null : since ?? now;
+      return !why && now - since >= hold;
+    }, ms, 20, true).then((ok) => ok ? '' : why || 'the page was not at rest long enough');
+  };
   const label = (e) => (e.querySelector(':scope > span')?.textContent ?? e.textContent).trim();
   /** The elements of `t`: a selector, kept by their text, title or a descendant. */
   // `within`: inside the last element of that selector (the newest submenu)
@@ -52,7 +79,7 @@
     if (!img()) return null;
     if (t.scroll) {
       const [top, bottom] = Array.isArray(t.scroll) ? t.scroll : [120, 200], sc = document.querySelector('#play-pdf .pdf-pages').getBoundingClientRect(), b = box();
-      if (b[1] < sc.top + top || b[1] > sc.bottom - bottom) { document.querySelector('#play-pdf .pdf-pages').scrollTop += b[1] - (sc.top + sc.height * 0.4); await sleep(500); }
+      if (b[1] < sc.top + top || b[1] > sc.bottom - bottom) { document.querySelector('#play-pdf .pdf-pages').scrollTop += b[1] - (sc.top + sc.height * 0.4); await self.satexFrames(); }
     }
     return box();
   }
@@ -107,9 +134,12 @@
     drawn: () => front()?.naturalWidth > 100,
     echo: () => !!document.querySelector('.pdf-echo'),
     words: () => !!self.satexPdfWordIndex?.()?.words.size,
+    // events during a build, since `{ mark: 'builds' }`
+    buildStarted: () => self.satexHealth().pdfBegun > starts,
+    buildLanded: () => imgs().some((i) => i.__build?.gen > landed),
   };
   const imgs = () => $$('#play-pdf .pdf-page img');
-  let seen = new Set();
+  let seen = new Set(), starts = 0, landed = 0;
   function cond(c) {
     if (typeof c === 'string') return NAMED[c]();
     if (Array.isArray(c)) return c.every(cond);
@@ -158,22 +188,22 @@
       for (const [n, x] of Object.entries(a.inputs.values)) { const i = find(n); if (!i) continue; i.value = x; i.dispatchEvent(new Event('input', { bubbles: true })); i.dispatchEvent(new Event('change', { bubbles: true })); }
       return true;
     }
-    if (a.tab) { $$('#play-tabs [role=tab]').find((b) => b.textContent.includes(a.tab))?.click(); await sleep(500); return true; }
+    if (a.tab) { $$('#play-tabs [role=tab]').find((b) => b.textContent.includes(a.tab))?.click(); await self.satexFrames(); return true; }
     if (a.text != null) { v.dispatch({ changes: { from: 0, to: v.state.doc.length, insert: a.text } }); return true; }
     if (a.replace) { const i = text().indexOf(a.replace[0]); if (i < 0) return false; v.dispatch({ changes: { from: i, to: i + a.replace[0].length, insert: a.replace[1] } }); return true; }
     if (a.insert) {
       // `pace`: a character at a time, that many ms apart, the caret after each
       const i = text().indexOf(a.insert.at); if (i < 0) return false; let at = i + (a.insert.k ?? 0);
       if (!a.insert.pace) { v.dispatch({ changes: { from: at, insert: a.insert.text }, selection: { anchor: at } }); return true; }
-      for (const c of a.insert.text) { v.dispatch({ changes: { from: at, insert: c }, selection: { anchor: at + 1 } }); at++; await sleep(a.insert.pace); }
+      for (const c of a.insert.text) { v.dispatch({ changes: { from: at, insert: c }, selection: { anchor: at + 1 } }); at++; await gap(a.insert.pace); }
       return true;
     }
     if (a.caret) { const i = text().indexOf(a.caret.src); if (i < 0) return false; v.focus(); v.dispatch({ selection: { anchor: i + (a.caret.k ?? 0) }, scrollIntoView: true }); return true; }
     if (a.select) { const t = text(), i = t.indexOf(a.select.from), j = t.indexOf(a.select.to) + a.select.to.length; if (i < 0 || j < i) return false; v.focus(); v.dispatch({ selection: { anchor: i, head: j } }); return true; }
     if (a.scroll != null) {
       if (!a.scroll) { v.scrollDOM.scrollTop = 0; return true; }
-      const i = text().indexOf(a.scroll.src); v.dispatch({ selection: { anchor: i } }); await sleep(200);
-      v.scrollDOM.scrollTop += v.coordsAtPos(i).top - (a.scroll.top ?? 140); await sleep(300); return true;
+      const i = text().indexOf(a.scroll.src); v.dispatch({ selection: { anchor: i } }); await self.satexFrames();
+      v.scrollDOM.scrollTop += v.coordsAtPos(i).top - (a.scroll.top ?? 140); await self.satexFrames(); return true;
     }
     if (a.css) { document.head.append(Object.assign(document.createElement('style'), { textContent: a.css })); return true; }
     if (a.size) { const e = document.querySelector(a.size.sel); for (const k of ['width', 'maxWidth', 'height']) if (a.size[k]) e.style[k] = a.size[k]; return true; }
@@ -190,7 +220,7 @@
     if (a.fill) { const i = element(a.fill); if (!i) return false; i.value = a.fill.value; i.focus(); return true; }
     if (a.remove) { for (const e of $$(a.remove)) e.remove(); return true; }
     if (a.clear) { const e = document.querySelector(a.clear); if (e) e.textContent = ''; return true; }
-    if (a.mark === 'builds') { seen = new Set(imgs().map((i) => i.__build).filter(Boolean)); return seen.size; }
+    if (a.mark === 'builds') { const h = self.satexHealth?.(); starts = h?.pdfBegun ?? 0; landed = h?.pdfGen ?? 0; seen = new Set(imgs().map((i) => i.__build).filter(Boolean)); return seen.size; }
     if (a.close) { for (const e of $$(a.close)) e.close(); return true; }
     if (a.cursor) {
       // a drawn arrow that follows the mouse: a headless screencast shows no pointer
@@ -223,22 +253,21 @@
   const state = () => { const h = self.satexHealth?.(); return h ? `status "${h.status.slice(0, 60)}", ${h.running} running, ${h.runs} runs${h.queued ? ', one queued' : ''}` : document.getElementById('play-status')?.textContent.slice(0, 60); };
   /** Waits for `c` on animation frames, at most `ms`: true when it held. */
   /** Waits for `c` (held `hold` ms without a break), polled every 50 ms, at most `ms`: true when it held. */
-  const until = (c, ms, hold = 0) => new Promise((ok) => {
-    const t0 = performance.now();
+  const until = (c, ms, hold = 0) => {
     let since = null;
-    const tick = () => {
+    return self.satexPoll(() => {
       let v = false; try { v = cond(c); } catch {}
       const now = performance.now();
       since = v ? since ?? now : null;
-      if (v && now - since >= hold) ok(true); else if (now - t0 > ms) ok(false); else setTimeout(tick, 50);
-    };
-    tick();
-  });
+      return v && now - since >= hold;
+    }, ms, 50).then(Boolean);
+  };
   self.satexTest = {
     run: async (cmd) => {
       if ('point' in cmd) return point(cmd.point);
       if ('cond' in cmd) return cond(cmd.cond);
       if ('until' in cmd) return until(cmd.until, cmd.ms ?? 60000, cmd.hold);
+      if ('rest' in cmd) return rest(cmd.rest.ms, cmd.rest.hold);
       if ('act' in cmd) return act(cmd.act);
       if ('crop' in cmd) return crop(cmd.crop);
       if ('words' in cmd) { const b = await wordBox(cmd.words); return b && { box: b.slice(0, 4), k: b[4], page: b[5], text: b[6] }; }

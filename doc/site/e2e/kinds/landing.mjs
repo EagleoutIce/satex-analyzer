@@ -1,5 +1,4 @@
-import { sleep } from '../lib.mjs';
-import { ctx } from '../engine.mjs';
+import { ctx, rest } from '../engine.mjs';
 
 const J = JSON.stringify;
 export async function landing(p, sc) {
@@ -8,10 +7,9 @@ export async function landing(p, sc) {
   await p.s('Page.navigate', { url: new URL('/', ctx.url).href });
   if (!await p.until(`document.querySelector('.shot-live')`, 30000)) { fail('no live window on the landing page'); return res; }
   await p.eval(`document.querySelector('.shot-live').scrollIntoView({ block: 'center' })`);
-  await sleep(1000);
+  await rest(p);
   const xy = await p.eval(`(() => { const r = document.querySelector('.shot-live').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
   await p.mouse(xy[0], xy[1]);
-  await sleep(3000);
   if (!await p.until(`/\\/play\\//.test(location.pathname)`, 30000)) {
     fail(`the click did not open the playground: ${await p.eval('location.href')}`);
     return res;

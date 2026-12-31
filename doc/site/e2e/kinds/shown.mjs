@@ -1,7 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { sleep } from '../lib.mjs';
-import { ctx, load, wordAt, keysOf } from '../engine.mjs';
+import { ctx, load, wordAt, keysOf, pace } from '../engine.mjs';
 
 const J = JSON.stringify;
 /** Pieces of one word (a hyphenation part, letters typed into it) as one: they touch on one row. */
@@ -38,7 +37,7 @@ export async function shown(p, sc) {
     await p.key('Escape');
     await p.mouse(w[2] - 0.6 * w[6], (w[1] + w[3]) / 2);
     if (!await p.until('satexPdfCaret()', 4000)) { res.fails.push(`setup: ${pl.place}: no caret`); continue; }
-    await sleep(400);
+    await p.drv.rest();
     for (const [n, keys] of pl.steps.entries()) {
       const name = `${pl.place}${n ? ` / ${n + 1}` : ''}`, typed = keysOf([keys].flat());
       await p.drv.act({ mark: 'builds' });
@@ -50,7 +49,7 @@ export async function shown(p, sc) {
           const ws = satexPdfShown(), key = landed + JSON.stringify(ws);
           if (S.snaps.at(-1)?.key !== key) S.snaps.push({ key, ws, text, landed, ms: performance.now() - S.keys }); else S.snaps.at(-1).text = text; };
         requestAnimationFrame(tick); })()`);
-      for (const k of typed) { await p.key(k); await sleep(12); }
+      for (const k of typed) { await p.key(k); await pace(12); }
       // (`bare`: the page as it stands at the last key, what a person sees where no preview is drawn)
       await p.eval(`(() => { const S = self.__shown; S.keys = performance.now(); S.bare = { ws: satexPdfShown(), ms: 0 }; return 0; })()`);
       // (of this text: the step before's build may land after its first key)

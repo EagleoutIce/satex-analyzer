@@ -1,33 +1,37 @@
-import { rests, sleep } from '../lib.mjs';
-import { load, setText } from '../engine.mjs';
+import { rests } from '../lib.mjs';
+import { load, rest, setText, pace } from '../engine.mjs';
 
 const J = JSON.stringify;
+// waiting is not part of the time a step takes, as with lib's `poll`
+let waited = 0;
+const counted = async (wait) => { const t = performance.now(); await wait; waited += performance.now() - t; };
+const atRest = (p) => counted(rest(p)), pause = (ms) => counted(pace(ms));
 
 async function build(p) {
   const d = p.drv;
   await d.act({ press: { sel: '.side-tabs [data-panel=play-pdf]' } });
-  await sleep(200);
+  await atRest(p);
   await d.until('built', 180000);
   await d.act({ mark: 'builds' });
   await d.act({ press: { sel: '#pdf-compile' } });
-  await sleep(400);
+  await atRest(p);
   await d.until(['built', 'newBuild'], 180000);
-  await sleep(600);
+  await atRest(p);
   const { status } = await d.run({ buildState: true });
   await d.act({ choose: { sel: '#pdf-views-sel', value: 'messages' } });
-  await sleep(400);
+  await atRest(p);
   const msgs = await d.run({ read: '#play-pdf' });
   await d.act({ choose: { sel: '#pdf-views-sel', value: 'pages' } });
-  await sleep(300);
+  await atRest(p);
   const errors = [...msgs.matchAll(/^error\s+\S+\s+(.*?)\s+[\w.-]+\.tex:(\d+)\s*$/gm)].map((m) => [+m[2], m[1]]);
   return { status, errors };
 }
 const findings = async (p) => (await p.drv.run({ texts: { sel: '#play-findings li:not(:has(li))' } })).map((t) => t.replace(/\s+/g, ' ').trim())
   .filter((t) => /\d+:\d+/.test(t)).map((t) => [+/(\d+):\d+(?!.*\d+:\d+)/.exec(t)[1], t.slice(0, 140)]);
 async function drag(p, [x, y], [x1, y1], n = 10) {
-  await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await sleep(200);
+  await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await atRest(p);
   await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
-  for (let s = 1; s <= n; s++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (x1 - x) * s / n, y: y + (y1 - y) * s / n, buttons: 1 }); await sleep(30); }
+  for (let s = 1; s <= n; s++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (x1 - x) * s / n, y: y + (y1 - y) * s / n, buttons: 1 }); await pause(30); }
   await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x1, y: y1, button: 'left', clickCount: 1 });
 }
 
@@ -45,21 +49,21 @@ export async function user(p, sc) {
   else {
     await d.act({ press: { sel: `[data-example="${ex}"]` } });
     await d.until([{ health: { example: ex } }, { srcMatch: '^[^]{6}' }], 30000);
-    await sleep(300);
+    await atRest(p);
     if (sc.source != null) await setText(p, sc.source);
     await d.until('quiet', 300000, 1200);
   }
   let last = null;
   const before = await d.text();
   for (const [i, a] of (sc.do ?? []).entries()) {
-    const t0 = Date.now(), r0 = rests(), errs0 = p.errors.length;
+    const t0 = Date.now(), r0 = rests() + waited, errs0 = p.errors.length;
     try {
       if (a.text != null) await setText(p, a.text);
       else if (a.editor != null) {
         const t = await d.text(), k = t.indexOf(a.editor);
         if (k < 0) throw new Error(`no ${J(a.editor)} in the text`);
         const c = await d.target({ src: a.editor, k: a.before ? 0 : a.editor.length, fx: 1 });
-        await p.mouse(c[0], c[1]); await sleep(150);
+        await p.mouse(c[0], c[1]);
       } else if (a.type != null) await d.type(a.type, () => a.delay ?? 50);
       else if (a.key) await p.key(a.key);
       else if (a.chord) { await d.key(a.chord, { ctrl: (a.mods ?? 2) & 2, shift: (a.mods ?? 2) & 8 }); }
@@ -71,7 +75,7 @@ export async function user(p, sc) {
         const x = a.at === 'start' ? w[0] + 0.6 : a.at === 'mid' ? (w[0] + w[2]) / 2 : w[2] - 0.6 * w[6], y = (w[1] + w[3]) / 2;
         if (a.shift) for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, modifiers: 8 });
         else for (let c = 1; c <= (a.clicks ?? 1); c++) await p.mouse(x, y, c);
-        if (!a.soon) await sleep(400);
+        if (!a.soon) await atRest(p);
       } else if (a.hold) {
         // the mouse pressed on a page word and released once the page's image was replaced under it (a build landing)
         const w = await d.word({ word: a.hold, ...(a.page && { page: a.page }), scroll: [120, 200] });
@@ -83,36 +87,35 @@ export async function user(p, sc) {
         const swapped = await p.until('!self.__held.isConnected', 20000);
         await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, buttons: 0 });
         if (!swapped) throw new Error('the page image was never replaced while held');
-        await sleep(400);
+        await atRest(p);
       } else if (a.ts) {
-        await d.act({ press: { sel: '.side-tabs [data-panel=play-typeset]' } }); await sleep(400);
-        await d.act({ toggle: { sel: '#ts-type', want: true } }); await sleep(300);
+        await d.act({ press: { sel: '.side-tabs [data-panel=play-typeset]' } }); await atRest(p);
+        await d.act({ toggle: { sel: '#ts-type', want: true } }); await atRest(p);
         const c = await d.target({ range: '#play-typeset', text: a.ts, dx: -1 });
-        await p.mouse(c[0], c[1]); await sleep(400);
+        await p.mouse(c[0], c[1]); await atRest(p);
       } else if (a.select) {
         const w = await d.word({ word: a.select, scroll: [120, 200] });
         if (!w) throw new Error(`no page word ${J(a.select)}`);
         const y = (w[1] + w[3]) / 2;
         await drag(p, [w[0] + 0.5, y], [w[2] - 0.5, y], 6);
-        await sleep(300);
-      } else if (Array.isArray(a.drag)) await d.step(a);
-      else if (a.wheel) { const [x, y] = await d.target(a.wheel); await p.s('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: a.dy }); await sleep(400); }
+        await atRest(p);
+      } else if (Array.isArray(a.drag)) await d.step({ ...a, rest: false });
+      else if (a.wheel) { const [x, y] = await d.target(a.wheel); await p.s('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: a.dy }); await atRest(p); }
       else if (a.reload) { await p.reload(); await d.until([{ sel: '#play-status[data-done=ready]' }, 'pdf', 'drawn'], 120000); }
       else if (a.drag) {
         const w = await d.word({ word: a.drag, scroll: [120, 200] });
         if (!w) throw new Error(`no page word ${J(a.drag)}`);
         const x = (w[0] + w[2]) / 2, y = (w[1] + w[3]) / 2;
         await drag(p, [x, y], [x + a.dx, y + a.dy]);
-        await sleep(800);
+        await atRest(p);
       } else if (a.build) last = await build(p);
-      else if (a.wait) await sleep(a.wait);
       else if (a.js) (res.info.js ??= []).push(await p.eval(a.js));
       else if (a.watch) {
         const seen = res.info.watched = [];
         for (const t1 = Date.now(); Date.now() - t1 < (a.ms ?? 2000);) {
           const v = (await d.run({ texts: a.watch }))[0] ?? null;
           if (v !== (seen.at(-1)?.[1] ?? null)) seen.push([Date.now() - t1, v]);
-          await sleep(16);
+          await pause(16);
         }
       }
       else if (a.findingsWithin) {
@@ -132,19 +135,25 @@ export async function user(p, sc) {
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0] - 10, y: at[1] });
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
         if (a.click) for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1 });
-        await sleep(a.ms ?? 600);
+        await atRest(p);
       }
       else if (a.right && !a.click) {
         const [x, y] = typeof a.right === 'object' ? await d.target(a.right) : await p.eval(`(() => { const v = document.querySelector('#play-editor .cm-editor').satexView, c = v.coordsAtPos(v.state.doc.toString().indexOf(${J(a.right)}) + ${a.k ?? 0}); return [c.left + 1, (c.top + c.bottom) / 2]; })()`);
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
         for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: a.alt ? 'left' : 'right', clickCount: 1, modifiers: a.alt ? 1 : 0 });
-        await sleep(a.ms ?? 500);
+        await atRest(p);
       }
-      else await d.step(a);
+      else await d.step({ ...a, rest: false });
     } catch (e) { fail(`step ${i + 1} ${J(a).slice(0, 80)}: ${String(e?.message ?? e).slice(0, 200)}`); await p.shot(`${sc.name}-step${i + 1}.png`).catch(() => {}); return res; }
-    await sleep(a.pause ?? 150);
-    const ms = Math.round(Date.now() - t0 - (rests() - r0));
-    if (!a.build && !a.settle && !a.wait && !a.watch && !a.findingsWithin && a.type == null && !a.until && !a.reload && !a.hold && ms > (sc.stepMs ?? 2000)) fail(`step ${i + 1} ${J(a).slice(0, 60)} took ${ms} ms`);
+    await pause(a.pause ?? 150);
+    const ms = Math.round(Date.now() - t0 - (rests() + waited - r0));
+    // the action's effect ends before the next one, unless either is about what happens meanwhile
+    const next = sc.do[i + 1];
+    if (!a.soon && !a.until && a.rest !== false && !['watch', 'findingsWithin', 'hold'].some((k) => next?.[k] != null)) {
+      const why = await d.still();
+      if (why) { fail(`step ${i + 1} ${J(a).slice(0, 80)}: not at rest after it: ${why}`); return res; }
+    }
+    if (!a.build && !a.settle && !a.wait && !a.quiet && !a.watch && !a.findingsWithin && a.type == null && !a.until && !a.reload && !a.hold && ms > (sc.stepMs ?? 2000)) fail(`step ${i + 1} ${J(a).slice(0, 60)} took ${ms} ms`);
     if (p.errors.length > errs0) fail(`step ${i + 1} ${J(a).slice(0, 60)}: page error ${J(p.errors.slice(errs0)[0])}`);
   }
   const t = await d.text();
@@ -158,7 +167,7 @@ export async function user(p, sc) {
     if (e.finding || e.noFinding || e.buildErrorsCovered) {
       await d.until('quiet', 120000, 1200);
       await d.act({ press: { sel: '.side-tabs [data-panel=play-findings]' } });
-      await sleep(400);
+      await atRest(p);
       const fs = await findings(p);
       res.info.findings = fs.map((f) => f[1]);
       if (e.finding && !fs.some((f) => e.finding.test(f[1]))) fail(`no finding ${e.finding}: ${J(fs.map((f) => f[1]))}`);

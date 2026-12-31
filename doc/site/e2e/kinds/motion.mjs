@@ -1,5 +1,4 @@
-import { sleep } from '../lib.mjs';
-import { load, settled } from '../engine.mjs';
+import { load, pace, quietFor, rest, settled } from '../engine.mjs';
 import { PROBE, judgeFrames } from './frames.mjs';
 
 const J = JSON.stringify;
@@ -17,7 +16,7 @@ export async function motion(p, sc) {
   await load(p, { example: sc.example ?? 'hello.tex', source: sc.source, settle: !sc.unread });
   // `unread`: the click goes as soon as the pages show, while the analysis is still reading the document
   if (!sc.unread && !await settled(p)) throw new Error('the page never settled');
-  await sleep(sc.unread ? 0 : 1000);
+  if (!sc.unread) await rest(p);
   const keeps = sc.keeps && await d.word({ word: sc.keeps }), under = sc.row && await d.word({ word: sc.row[1] });
   const b = sc.word ? await d.word({ ...sc.word, scroll: [80, 200] }) : await d.point({ src: sc.at, k: sc.at.length });
   if (!b) throw new Error(`no ${J(sc.word ?? sc.at)}`);
@@ -25,12 +24,14 @@ export async function motion(p, sc) {
   await p.eval(SAMPLER);
   await p.mouse(...(sc.word ? [b[2] - 0.5, (b[1] + b[3]) / 2] : b));
   if (sc.word && !sc.unread) await d.until('caret', 20000);
-  for (const k of sc.keys) for (const ch of k === 'Enter' ? [k] : [...k]) { await p.key(ch); await sleep(sc.ms ?? 90); }
-  if (sc.edit) { await sleep(500); await d.act({ replace: sc.edit }); }
+  for (const k of sc.keys) for (const ch of k === 'Enter' ? [k] : [...k]) { await p.key(ch); await pace(sc.ms ?? 90); }
+  if (sc.edit) { await rest(p); await d.act({ replace: sc.edit }); }
   const done = await settled(p, 180000) && await d.until(['built', 'oneBuild'], 60000);
-  await sleep(1200);
+  const text = await p.eval('satexHealth().text');
+  // the frames go on being sampled: nothing may still change
+  await quietFor(p, 1200, 'the text changed after rest', `satexHealth().text !== ${JSON.stringify(text)}`);
   await p.eval('self.__motion.on = false');
-  const frames = await p.eval('self.__motion.frames'), text = await p.eval('satexHealth().text');
+  const frames = await p.eval('self.__motion.frames');
   if (!done) res.fails.push('never at rest after the keys');
   res.info = { frames: frames.length };
   res.fails.push(...judgeFrames(frames));
