@@ -116,8 +116,11 @@ class PackageRuns:
                 found[f] = r | {"said": more | r["said"]}
         users = collections.Counter(f for g, r in found.items() for f in set(r["files"]) & found.keys() - {g})
         self.users = users
-        # a file that fails by itself and that another one reads without error is a part of that one, no start
-        self.parts = {f for g, r in found.items() if not r["errors"] for f in r["files"] if found.get(f, r)["errors"]}
+        # a file that fails by itself and that another one reads without error is a part of that one, no start; the
+        # package's own name and a class are what a document asks for, however they end
+        asked = lambda f: f.endswith(".cls") or Path(f).stem.lower() == package.lower()
+        read = {f for r in found.values() if not r["errors"] for f in r["files"]}
+        self.parts = {f for f in read & found.keys() if found[f]["errors"] and not asked(f)}
         self.main = main_file(package, sorted(found.keys() - self.parts), users)
         # the main file comes first: what two files say of one name is taken from it
         self.loaded = {f: found[f] for f in sorted(found, key=lambda f: (f != self.main, f))}
@@ -224,9 +227,14 @@ def commands(runs, documented):
             if anew and r.get("checked") != CHECKED:
                 continue  # whether its meaning is another one is not known yet
             ends = entry.get("tag") == "environment" and name.startswith("\\end") and "\\" + name[4:] in r["defs"]
-            if ends or name in own or name in changed or not public(name) or not explained(name, entry):
+            if ends or not public(name) or not explained(name, entry):
                 continue
             path = r["files"][entry["f"]]
+            if had := own.get(name) or changed.get(name):
+                if files[had["f"]] == path:  # what this run tells of the same definition and the first one not
+                    for field, value in command(name, entry, documented).items():
+                        had[field] = had.get(field) or value
+                continue
             if path not in files:
                 files.append(path)
             (changed if anew else own)[name] = command(name, entry, documented) | {"f": files.index(path)}

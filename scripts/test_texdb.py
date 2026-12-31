@@ -1475,6 +1475,26 @@ class Jobs(unittest.TestCase):
             self.assertEqual([value("1", "a"), value("1", "a"), value("2", "a"), value("2", "b")], [1, 1, 2, 3])
 
 
+class Joined(unittest.TestCase):
+    def test_the_list_of_the_tree_that_was_run_is_the_one_of_the_pack(self):
+        """A fetched or kept list may be older: the records of the files it does not name would be left out."""
+        with tempfile.TemporaryDirectory() as at:
+            at = Path(at)
+            for folder in ("scripts", "bin", "parts/manuals", "part/lists"):
+                (at / folder).mkdir(parents=True)
+            shutil.copy(Path(__file__).with_name("texdb-ci.sh"), at / "scripts")
+            (at / "bin/python3").write_text(
+                '#!/bin/sh\ncase "$*" in *" lists "*) mkdir -p out/lists; echo older > out/lists/2026.gz ;; esac\n'
+            )
+            (at / "bin/python3").chmod(0o755)
+            (at / "part/lists/2026.gz").write_text("run")
+            part = str(at / "parts/manuals/part.tar.zst")
+            subprocess.run(["tar", "--zstd", "-cf", part, "-C", at / "part", "lists/2026.gz"], check=True)
+            env = os.environ | {"PATH": f"{at / 'bin'}:{os.environ['PATH']}", "GH_REPO": "a/b"}
+            subprocess.run(["bash", "scripts/texdb-ci.sh", "join"], cwd=at, env=env, check=True)
+            self.assertEqual((at / "out/lists/2026.gz").read_text(), "run")
+
+
 class Shards(unittest.TestCase):
     """However the packages are dealt and in whatever order the parts come, one pack comes of it."""
 
@@ -2289,6 +2309,30 @@ class Verdicts(unittest.TestCase):
         got = package_pages.PackageRuns("p", runs, [2026])
         self.assertNotEqual(got.main, files[2])
         self.assertIn(files[2], got.loaded)
+
+    def test_the_first_file_takes_what_it_does_not_tell_of_a_command_from_the_next(self):
+        rec = lambda **told: {"files": ["a.tex"], "defs": {"\\x": {"f": 0, "l": 1, "tag": "alias"} | told}, "errors": []}
+        runs = mock.Mock(loaded={"b": rec(), "a": rec(signature="m")}, sets_anew=lambda *_: False)
+        with mock.patch.object(package_pages, "only_inside", return_value={}):
+            own, _, _ = package_pages.commands(runs, {})
+        self.assertEqual(own["\\x"]["sig"], "m")
+
+    def test_changes_up_to_a_release_go_with_that_release_s_source(self):
+        was = {"revs": {"2025": 1, "2026": 2}, "tls": {"2025": {"to": 2026}}}
+        self.assertTrue(gone.explained(("tls", "2025"), was, {"revs": {"2025": 1, "2026": 3}}))
+        self.assertFalse(gone.explained(("tls", "2025"), was, {"revs": {"2025": 1, "2026": 2}}))
+
+    def test_the_package_s_own_style_and_a_class_are_no_parts(self):
+        files = [f"tex/latex/p/{f}" for f in ("p.sty", "c.cls", "q.cbx")]
+        rec = lambda files, *errors: {"files": files, "errors": list(errors)}
+        loads = [rec(files[:1], ["no", ""]), rec(files[1:2], ["no", ""]), rec(files)]
+        got = package_pages.PackageRuns("p", {(f, 2026, "load"): r for f, r in zip(files, loads)}, [2026])
+        self.assertEqual((got.parts, got.main), (set(), files[0]))
+
+    def test_a_plain_file_does_not_stand_for_a_font_description(self):
+        of = lambda *files: tree.starts({"run": [f"texmf-dist/tex/{f}" for f in files]})
+        self.assertEqual(of("latex/p/p.fd", "plain/p/p.tex"), ["tex/latex/p/p.fd", "tex/plain/p/p.tex"])
+        self.assertEqual(of("latex/p/p.fd", "latex/p/q.tex"), ["tex/latex/p/q.tex"])
 
     def test_the_main_file_is_the_one_the_others_load_then_the_most_like_name(self):
         files = ["a/p-lib-x-debug.sty", "a/p-lib-x.sty", "a/p-lib-utils.sty"]

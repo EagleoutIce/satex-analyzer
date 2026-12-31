@@ -122,7 +122,9 @@ def starts(p):
     [`opening`] reads. A font description (`.fd`) comes last: LaTeX reads it once its encoding is declared."""
     own = sorted(own_tex(p))
     alone = [f for f in own if opening(f)]
-    return [*own_files(p), *filter(extension, own)] or [f for f in alone if not f.endswith(".fd")] or alone
+    # a plain file does not stand for LaTeX's font description
+    latex = any(format_of(f) != "plain" and not f.endswith(".fd") for f in alone)
+    return [*own_files(p), *filter(extension, own)] or [f for f in alone if not (latex and f.endswith(".fd"))]
 
 
 def own_tex(p):

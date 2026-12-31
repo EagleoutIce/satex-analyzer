@@ -45,7 +45,10 @@ def explained(path, was, now):
     everything else with the newest one, the archive or the commit."""
     revs, new = was.get("revs", {}), now.get("revs", {})
     year = next((k for k in path if k in revs or k in new), max(revs, default=None))
-    return revs.get(year) != new.get(year) or any(was.get(k) != now.get(k) for k in ("archive", "commit"))
+    read = [year]
+    if path[0] == "tls" and len(path) > 1:  # what changed up to the next release is read from that one too
+        read.append(str(was["tls"].get(path[1], {}).get("to")))
+    return any(revs.get(y) != new.get(y) for y in read) or any(was.get(k) != now.get(k) for k in ("archive", "commit"))
 
 
 def parts(got):

@@ -71,7 +71,8 @@ newest)
   tree "$NEWEST" bridge "$update" "texmf-dist/doc texmf-dist/source" | tar -xf - -C tree
   tree_list > "out/lists/$NEWEST.gz"
   python3 scripts/texwords.py --tree "$NEWEST=tree" --lists out/lists --out out --jobs 4
-  tar --zstd -cf part.tar.zst -C out "manuals-$NEWEST.json.gz"
+  # the tree's list goes on with what was made of it: a fetched one may be older
+  tar --zstd -cf part.tar.zst -C out "manuals-$NEWEST.json.gz" "lists/$NEWEST.gz"
   # satex reads no manual, but documented sources and examples
   find tree/texmf-dist/doc -type f ! \( -iname 'readme*' -o -name '*.dtx' -o -name '*.tex' \) -delete
   tar -cf - -C tree . | zstd -T0 -3 -q -o tree.tar.zst
@@ -112,11 +113,11 @@ collect)
 join)
   mkdir -p out
   last_records
+  package_lists # every release, whichever jobs ran; the list of a tree that was run goes before it
   for part in parts/*/part.tar.zst; do
     [ ! -f "$part" ] || tar --zstd -xf "$part" -C out
   done
   [ ! -d news ] || cp news/*.json.gz out/ # none where this run only packs: the records have the last
-  package_lists # every release, whichever jobs ran
   tar --zstd -cf records.tar.zst -C out .
   ;;
 pack)
