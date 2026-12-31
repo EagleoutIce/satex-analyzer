@@ -1403,7 +1403,10 @@ def mine(satex, work, names, covered=()):
             return json.loads(done.stdout)[0]["records"]
         except (json.JSONDecodeError, IndexError, KeyError):
             return []
-    return memo(work, "manuals", [picks], lambda: [r for rs in parallel("[4/4] package manuals", picks, mined) for r in rs], key=VIEW, later=[])
+    # what an installation without manuals said holds no longer once it has them
+    dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip())
+    there = sorted(str(p.relative_to(dist)) for top in ("doc", "source") for p in (dist / top).glob("*/*"))
+    return memo(work, "manuals", [picks, there], lambda: [r for rs in parallel("[4/4] package manuals", picks, mined) for r in rs], key=VIEW, stale=True)
 
 
 def manuals(satex, work, tables, packages, offered, records):
@@ -2612,7 +2615,7 @@ def main():
     ap.add_argument("--from-disk", action="store_true", 
                     help="write what a playground opened from disk loads, without a server (a third more of the site)")
     ap.add_argument("--fast", action="store_true",
-                    help="leave the slow steps (package caches, hover cards, manuals, the examples' results, showcase captures) "
+                    help="leave the slow steps (package caches, hover cards, the examples' results, showcase captures) "
                          "to the next build: take their last results, else none")
     ap.add_argument("--database", type=Path, metavar="PACK", help="only the Database page, of this pack of scripts/texdb.py")
     ap.add_argument("--listings-only", action="store_true",

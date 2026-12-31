@@ -47,12 +47,12 @@ jobs:
           shared-key: pages-wasm
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # Compiles Lua for the browser; see `.cargo/config.toml`.
-      - uses: mymindstorm/setup-emsdk@6ab9eb1bda2574c4ddb79809fc9247783eaf9021 # v14
+      - uses: emscripten-core/setup-emsdk@4528d102f7230f0e7b276855c01ea1159be0e984 # v16
         with:
           version: 6.0.11
           actions-cache-folder: emsdk-cache
       - run: cargo build --locked --release --target wasm32-unknown-emscripten --bin satex
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: wasm
           path: |
@@ -108,7 +108,7 @@ jobs:
           shared-key: pages
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - &node
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - &esbuild
@@ -122,7 +122,7 @@ jobs:
 
       # What the build fetches: pinned files and the lists of packages, kept for when a host is down.
       - &fetched-before
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: &fetched |
             site-work/browser-tex
@@ -135,7 +135,7 @@ jobs:
           restore-keys: site-fetched-
       # Remembered runs hold for one state of the Rust sources. satex's own caches are not kept: gigabytes that would push the
       # repository's other caches out.
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         id: memo
         with:
           path: &remembered |
@@ -153,7 +153,7 @@ jobs:
       - name: Build satex
         run: cargo build --locked --profile ci --features tools -p satex-analyzer -p satex-docs --bin satex --bin satex-doc # the server's features: one library build
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: satex-listing
           path: target/ci/satex
@@ -174,6 +174,12 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 scripts/texdb.py latest --repo "$GITHUB_REPOSITORY" --to site-work/texdb-pack
 
+      # The image has no documentation: without this step the playground's cards quote no manual.
+      - &manuals
+        name: Fetch the packages' manuals
+        timeout-minutes: 15
+        run: python3 scripts/texlive-docs.py
+
       - name: Build the site
         id: site
         timeout-minutes: 130
@@ -191,17 +197,17 @@ jobs:
 
       # Saved even when the build failed or ran out of time: the next run goes on from there. A cancelled one has too
       # little, and what it saved would keep the whole one out.
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: always()
         with:
           path: *fetched
           key: site-fetched-${{ github.run_id }}
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: steps.site.outcome == 'success' && steps.memo.outputs.cache-hit != 'true'
         with:
           path: *remembered
           key: *memory
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         if: failure() && steps.site.outcome == 'failure'
         with:
           path: *remembered
@@ -216,7 +222,7 @@ jobs:
       # runner.
       - name: Build the playground's server
         run: cargo build --locked --profile ci --features tools --bin satex-playground
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playground-server
           path: |
@@ -227,13 +233,13 @@ jobs:
 
       - name: Pack the pages of satex gui
         run: python3 scripts/pack-gui.py site
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: gui-pages
           path: gui-pages.zip
           overwrite: true
 
-      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: site
       - name: Say what the site lacks
@@ -260,7 +266,7 @@ jobs:
       - *tools
       - *checkout
       - *trusted
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: *remembered
           key: *memory
@@ -273,7 +279,7 @@ jobs:
           chmod +x target/ci/satex
           # a document that fails is tried again by `generate`, which reports it
           python3 doc/site/build.py --satex target/ci/satex --listings-only --share ${{ matrix.share }}/4 --work site-work --out site || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: listings-${{ matrix.share }}
           path: site-work/listings.json
@@ -303,7 +309,7 @@ jobs:
       - *node
       - *esbuild
       - *fetched-before
-      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: *remembered
           key: *memory
@@ -311,6 +317,7 @@ jobs:
       - name: Build satex and the playground's server
         run: cargo build --locked --profile ci --features tools -p satex-analyzer -p satex-docs --bin satex --bin satex-doc --bin satex-playground
       - *database
+      - *manuals
       - name: Build the page
         timeout-minutes: 40
         env:
@@ -321,7 +328,7 @@ jobs:
           python3 scripts/ci-await-artifact.py wasm wasm wasm-build wasm.ready &
           python3 doc/site/build.py --fast --satex target/ci/satex --wasm wasm-build --work site-work --out site
           tar -cf artifact.tar -C site .
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: early-server
           path: |
@@ -329,7 +336,7 @@ jobs:
             target/ci/satex-playground
           retention-days: 1
           overwrite: true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: early-site
           path: artifact.tar
@@ -367,7 +374,7 @@ jobs:
           server: early-server
       - name: Run the scenarios
         run: scripts/e2e.sh quick --shard ${{ matrix.shard }} --again --out target/e2e/ci
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
           name: early-e2e-${{ strategy.job-index }}
@@ -404,7 +411,7 @@ jobs:
       - uses: ./.github/actions/built-site
       - name: Run the scenarios
         run: scripts/e2e.sh quick --shard ${{ matrix.shard }} --again --out target/e2e/ci
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
           name: e2e-${{ strategy.job-index }}
@@ -444,7 +451,7 @@ jobs:
       - uses: ./.github/actions/built-site
       - name: Run the scenarios
         run: scripts/e2e.sh full --shard ${{ matrix.shard }} --again --out target/e2e/ci
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: failure()
         with:
           name: e2e-all-${{ strategy.job-index }}
@@ -536,9 +543,9 @@ jobs:
       name: github-pages
       url: ${{ steps.deploy.outputs.page_url }}
     steps:
-      - uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5
+      - uses: actions/configure-pages@45bfe0192ca1faeb007ade9deae92b16b8254a0d # v6
       - id: deploy
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5
 
   # Nothing fails silently: a step the site deployed without, a part the build left out, or a page
   # that does not answer after the deployment turns this run red.

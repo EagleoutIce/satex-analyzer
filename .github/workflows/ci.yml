@@ -126,14 +126,14 @@ jobs:
 
       # How long each test took in the last run on main: the shards are dealt by it, all by this one copy.
       - name: Restore the tests' times
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: target/ci/times.txt
           key: test-times-${{ github.run_id }}
           restore-keys: test-times-
 
       - name: Save the binaries
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             target/ci/satex
@@ -151,7 +151,7 @@ jobs:
 
       - name: Restore the kernels
         id: kernels
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             target/scratch/test-cache
@@ -166,7 +166,7 @@ jobs:
 
       - name: Save the kernels
         if: steps.kernels.outputs.cache-hit != 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             target/scratch/test-cache
@@ -197,7 +197,7 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Restore the binaries
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             target/ci/satex
@@ -214,7 +214,7 @@ jobs:
           [ -n "$key" ] && echo "key=$key" >> "$GITHUB_OUTPUT"
 
       - name: Restore the kernels
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             target/scratch/test-cache
@@ -230,7 +230,7 @@ jobs:
 
       - name: Upload the tests' times
         if: matrix.shard != 'compliance' && !cancelled()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: times-${{ strategy.job-index }}
           path: target/times-shard-*.txt
@@ -314,7 +314,7 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Restore the binaries
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             target/ci/satex
@@ -341,13 +341,13 @@ jobs:
     timeout-minutes: 10
     container: texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: times-*
           merge-multiple: true
           path: times
       - run: mkdir -p target/ci && cat times/times-shard-*.txt > target/ci/times.txt
-      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: target/ci/times.txt
           key: test-times-${{ github.run_id }}
@@ -403,7 +403,7 @@ jobs:
         run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends poppler-utils
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - name: Restore the binaries
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             target/ci/satex
@@ -450,7 +450,7 @@ jobs:
           persist-credentials: false
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - name: Restore the binaries
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
             target/ci/satex
@@ -459,7 +459,7 @@ jobs:
             target/ci/times.txt
           key: ${{ needs.build-linux.outputs.binaries }}
           fail-on-cache-miss: true
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - name: Install esbuild
@@ -467,7 +467,7 @@ jobs:
           npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12
           echo "ESBUILD=$RUNNER_TEMP/esbuild/node_modules/.bin/esbuild" >> "$GITHUB_ENV"
       - if: matrix.part == 'scripts'
-        run: cd scripts && python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texwords
+        run: cd scripts && python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texlive_docs test_texwords
       - if: ${{ !cancelled() && matrix.part == 'scripts' }}
         run: node doc/site/views.test.mjs texlive
       - if: matrix.part != 'scripts'
@@ -598,7 +598,7 @@ jobs:
     timeout-minutes: 5
     steps:
       - run: echo "${{ github.sha }}" > passed
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ci-passed-${{ needs.changes.outputs.tree }}
           path: passed
@@ -722,7 +722,7 @@ jobs:
           scripts/ci-fetch.sh https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz "$RUNNER_TEMP/deny.tar.gz"
           tar -xzf "$RUNNER_TEMP/deny.tar.gz" --strip-components=1 -C "$RUNNER_TEMP"
       - run: '"$RUNNER_TEMP/cargo-deny" check advisories licenses sources bans'
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - run: npm audit --package-lock-only --audit-level=high
@@ -735,7 +735,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
       - run: npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12 && echo "$RUNNER_TEMP/esbuild/node_modules/.bin" >> "$GITHUB_PATH"
@@ -760,7 +760,7 @@ jobs:
       # Links that answered stay checked for a day; saved even when the web check ran out of time,
       # so the next run goes on where this one stopped.
       - name: Link cache
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .lycheecache
           key: lychee-${{ github.sha }}
@@ -801,7 +801,7 @@ jobs:
 
       - name: Save the link cache
         if: always()
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: .lycheecache
           key: lychee-${{ github.sha }}
