@@ -116,7 +116,9 @@ class PackageRuns:
                 found[f] = r | {"said": more | r["said"]}
         users = collections.Counter(f for g, r in found.items() for f in set(r["files"]) & found.keys() - {g})
         self.users = users
-        self.main = main_file(package, sorted(found), users)
+        # a file that fails by itself and that another one reads without error is a part of that one, no start
+        self.parts = {f for g, r in found.items() if not r["errors"] for f in r["files"] if found.get(f, r)["errors"]}
+        self.main = main_file(package, sorted(found.keys() - self.parts), users)
         # the main file comes first: what two files say of one name is taken from it
         self.loaded = {f: found[f] for f in sorted(found, key=lambda f: (f != self.main, f))}
 
@@ -352,7 +354,9 @@ def history_of(runs):
         if stage == "load" and "failed" not in runs.runs[f, y, stage]:
             ran[y].append(f)
     mains = {
-        y: runs.main if runs.main in ran[y] else main_file(runs.package, ran[y], runs.users)
+        y: runs.main
+        if runs.main in ran[y]
+        else main_file(runs.package, [f for f in ran[y] if f not in runs.parts] or ran[y], runs.users)
         for y in runs.years
         if ran[y]
     }

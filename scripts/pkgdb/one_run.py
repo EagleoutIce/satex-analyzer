@@ -218,7 +218,7 @@ def cost(got, err, cpu):
 
 
 CHECKED = 2  # what [`confirm`] does, counted up when it does more
-ASKED = 1  # what a load that fails is asked again, counted up when it is asked more: such a record is made anew
+ASKED = 2  # what a load that fails is asked again, counted up when it is asked more: such a record is made anew
 
 
 def made_last(got):

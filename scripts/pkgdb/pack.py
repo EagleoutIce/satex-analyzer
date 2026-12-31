@@ -122,7 +122,9 @@ def tree_pages(kept, releases, kernels):
         have = [y for y in years if name in releases[y] and starts(releases[y][name])]
         if not have:
             continue
-        runs = {k: r for k, r in records(kept.out / "raw" / name, key).items() if k[1] in have}
+        # a record of a file that no run begins with any more is an old one: it is not read
+        files = {y: set(starts(releases[y][name])) for y in have}
+        runs = {k: r for k, r in records(kept.out / "raw" / name, key).items() if k[0] in files.get(k[1], ())}
         for (_, year, _), record in runs.items():
             seen.add(name, year, record)
         with_older(runs, kernels)

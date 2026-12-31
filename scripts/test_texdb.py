@@ -1490,6 +1490,22 @@ class Shards(unittest.TestCase):
                 packs.add(tuple((p.name, p.read_bytes()) for p in sorted((tmp / "pack").iterdir())))
         self.assertEqual(len(packs), 1)
 
+    def test_a_kept_record_of_a_file_that_starts_no_run_is_not_read(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            self.records(tmp, 2020, ["alpha"])
+            old = "tex/latex/alpha/b1alpha.fd"
+            machine.keep(
+                collection.kept_at(tmp, 2020, "alpha", old, "load"),
+                load({"\\old": "\\old"}, clock="2020-01-01", program="1 (x)") | {"files": [old], "s": 1.0},
+            )
+            (tmp / "lists").mkdir()
+            (tmp / "lists/2020.gz").write_bytes(gzip.compress(entry("alpha").encode()))
+            (tmp / "kernel-2020.json").write_text("[]")
+            got = pack.gathered(tmp, tlpdb.releases_of(SATEX, tmp / "lists"))
+            self.assertEqual(got["pages"]["alpha"]["main"], "alpha.sty")
+            self.assertEqual([c["n"] for c in got["pages"]["alpha"]["cmds"]], ["\\alpha"])
+
     def test_the_day_of_the_runs_is_in_the_timing_alone(self):
         packs = []
         for day in (20000, 21000):
@@ -2227,6 +2243,23 @@ class Verdicts(unittest.TestCase):
         at = "texmf-dist/tex/latex/p/"
         self.assertEqual(tree.starts({"run": [at + "b1cmr.fd", at + "b1enc.def"]}), ["tex/latex/p/b1enc.def"])
         self.assertEqual(tree.starts({"run": [at + "t1abc.fd"]}), ["tex/latex/p/t1abc.fd"])
+
+    def test_a_load_is_asked_of_one_tex_run_on_a_clean_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            runner = running.Runner(shutil.which("true"), Path(tmp), work.Room(Path(tmp), load=1e9))
+            runner.run, runner.last = lambda *_: ([], "", 0), collections.defaultdict(str)
+            runner.ask(argparse.Namespace(clock="2026-12-31", year=2026), "x.tex", [], dirs=("d",))
+            (request,) = runner.cache.glob("request-*.json")
+            self.assertEqual(json.loads(request.read_text())["config"]["limits.build_runs"], 1)
+
+    def test_a_file_that_runs_only_as_part_of_another_is_no_main_file(self):
+        rec = lambda files, *errors: {"files": files, "errors": list(errors)}
+        files = [f"tex/generic/p/{f}.tex" for f in ("p_a", "p_b", "p_help")]
+        loads = [rec([files[0], files[2]]), rec([files[1], files[2]]), rec([files[2]], ["no", ""])]
+        runs = {(f, 2026, "load"): r for f, r in zip(files, loads)}
+        got = package_pages.PackageRuns("p", runs, [2026])
+        self.assertNotEqual(got.main, files[2])
+        self.assertIn(files[2], got.loaded)
 
     def test_the_main_file_is_the_one_the_others_load_then_the_most_like_name(self):
         files = ["a/p-lib-x-debug.sty", "a/p-lib-x.sty", "a/p-lib-utils.sty"]

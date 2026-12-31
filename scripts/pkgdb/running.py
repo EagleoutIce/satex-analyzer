@@ -241,6 +241,9 @@ class Runner:
                         "kernel": self.formats.get(str(path), "latex2e"),
                         "cache.document": False,
                         "cache.answers": probe,
+                        # whether it loads is a question of one TeX run on a clean folder: a later run of a build
+                        # reads what the first one wrote, as metatex does, which then asks for METAFONT's log
+                        "limits.build_runs": 1,
                         "limits.probe_steps": PROBE if probe else 1,
                         **(self.setup.get(str(path), {}) if more is None else more),
                         **({"search_paths": list(dirs)} if dirs else {}),
