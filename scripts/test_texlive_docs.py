@@ -86,6 +86,16 @@ class Docs(unittest.TestCase):
         self.assertEqual(asked, ["archive/a.doc.tar.xz"] * 3)
         self.assertIsNone(docs.checked("a.doc.tar.xz", want, mirror(*[b"old"] * docs.TRIES)))
 
+    def test_a_manual_that_is_missing_is_named(self):
+        listed = docs.packages(LIST)
+        self.assertIsNone(docs.incomplete(listed, listed, ["base", "color"], [], 3))
+        bare = docs.packages(LIST.replace("doccontainerchecksum d2\n", ""))
+        self.assertIn("of base,", docs.incomplete(listed, bare, ["base", "color"], [], 3))
+        self.assertIn("color.doc.tar.xz", docs.incomplete(listed, listed, ["base", "color"], ["color.doc.tar.xz"], 3))
+        self.assertIn("no manual file", docs.incomplete(listed, listed, [], [], 0))
+        left = docs.packages(LIST.split("name base")[0])
+        self.assertIsNone(docs.incomplete(listed, left, ["base", "color"], [], 1), "a package TeX Live no longer has")
+
 
 if __name__ == "__main__":
     unittest.main()

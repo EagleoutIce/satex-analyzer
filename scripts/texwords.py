@@ -15,6 +15,7 @@ import gzip
 import json
 import re
 import subprocess
+import sys
 import unicodedata
 from pathlib import Path
 
@@ -195,7 +196,10 @@ def main():
                 keep()
                 print(i + 1, "of", len(todo), flush=True)
     keep()
-    print(len(todo), "packages read,", sum(bool(of["manual"]) for of in have.values()), "with a manual")
+    found = sum(bool(of["manual"]) for of in have.values())
+    print(len(todo), "packages read,", found, "with a manual")
+    if packages and not found:
+        sys.exit(f"no manual of {len(packages)} packages below {root}: an installation without documentation?")
 
 
 if __name__ == "__main__":

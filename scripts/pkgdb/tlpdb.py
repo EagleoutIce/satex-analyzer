@@ -121,7 +121,12 @@ def releases_in(directory):
 
 def releases_of(satex, directory):
     """`{year: its packages}` of the lists in a folder."""
-    return {year: read(satex, path) for year, path in releases_in(directory).items()}
+    found = {}
+    for year, path in releases_in(directory).items():
+        if not (of := read(satex, path)):
+            raise ValueError(f"{path}: a package list without a package")
+        found[year] = of
+    return found
 
 
 def style_files(p, dev=True):

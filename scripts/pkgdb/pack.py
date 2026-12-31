@@ -13,6 +13,7 @@ from pathlib import Path
 import texwords
 
 from .begin import satex_of
+from .gone import compared, vanished
 from .jobs import parts_after, parts_of
 from .machine import read_kept
 from .one_run import lost
@@ -298,7 +299,12 @@ def pack(got, to):
 def unpack(folder):
     """The value [`pack`] wrote."""
     folder = Path(folder)
-    read = lambda name: json.loads(lzma.decompress((folder / name).read_bytes()))
+    def read(name):
+        try:
+            return json.loads(lzma.decompress((folder / name).read_bytes()))
+        except (lzma.LZMAError, ValueError) as why:  # not one to fall back from: the pack is damaged
+            raise RuntimeError(f"{folder / name}: damaged, {why}") from why
+
     try:
         meta = json.loads((folder / "meta.json").read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -340,7 +346,9 @@ def not_lost(got, last):
                     if name in last["timing"][of][kind]:
                         got["timing"][of][kind][name] = last["timing"][of][kind][name]
     for k in ("git", "kernel", "manuals"):
-        got[k] = got[k] or last[k]
+        if not got[k] and last[k]:
+            got[k] = last[k]
+            got["meta"].setdefault("stale", []).append(k)
     got["dates"] = {y: d for y, d in last["dates"].items() if DATE.match(d)} | got["dates"]
     got["meta"]["releases"] = last["meta"]["releases"] | got["meta"]["releases"]
     got["meta"]["satex"] = sorted({*got["meta"]["satex"], *last["meta"]["satex"]})
@@ -397,14 +405,17 @@ class Fault:
     broken: bool = False  # the pack is not to be published
 
 
-KEPT = 0.95  # of the pages of the last pack: with fewer the new one is broken
-
-
-def shrunk(got, old):
-    for kind, what in (("pages", "TeX Live"), ("ctan", "CTAN")):
-        if len(got[kind]) < KEPT * len(old[kind]):
-            reason = f"{len(got[kind])} pages of {what}, the last pack has {len(old[kind])}"
-            yield Fault("-", "all", reason, "see which jobs or lists failed, the last pack stays online", True)
+def gone_names(got, old):
+    """A fault for each cause under which [`compared`] finds names gone, all of them printed. A field that nothing has
+    any more breaks the pack."""
+    for kind, field in vanished(old, got):
+        yield Fault("-", "all", f"{kind}: nothing has `{field}` any more", "see which step stopped giving it", True)
+    for what, names in sorted(compared(old, got).items()):
+        if what.endswith(("s: the entry", "n: the entry", ": works", ": years")) and what.startswith(("pages", "ctan")):
+            continue  # [`check`] says of each of these pages why
+        print(f"{what} gone:", *(f"  {n}" for n in names), sep="\n")
+        some = ", ".join(names[:5]) + (f" and {len(names) - 5} more, all in the log" if len(names) > 5 else "")
+        yield Fault("-", "all", f"{what} gone: {some}", "see what changed, the source did not")
 
 
 def lost_releases(got, name, now, years):
@@ -520,9 +531,11 @@ def check(args):
     tried = lambda runs: any(why != NOT_RUN for why in runs.values())
     waits = {name for of in got["open"].values() for name, runs in of.items() if tried(runs)}
     waits |= {e["before"] or e["name"] for e in (got["news"] or {}).get("events", ()) if e["what"] in LEFT}
+    for part in got["meta"].get("stale", ()):
+        faults.append(Fault("-", "all", f"{part}: this run made none, the last pack's stay", "see which job made none"))
     if args.was and (args.was / "rest.json.xz").exists():
         old = unpack(args.was)
-        faults += shrunk(got, old)
+        faults += gone_names(got, old)
         for kind in ("pages", "ctan"):
             for name, page in old[kind].items():
                 now, years = got[kind].get(name), set(page.get("works", ()))
@@ -534,6 +547,11 @@ def check(args):
                         lost_, said = lost_releases(got, name, now, gone)
                         faults += lost_
                         notes += said
+    elif args.was:  # nothing to compare with: what is there at all
+        print(f"::warning::no last pack at {args.was}: nothing to compare with")
+        for what in ("pages", "ctan", "manuals", "containers"):
+            if not got.get(what):
+                faults.append(Fault("-", "all", f"no {what} at all", "see which jobs made none", True))
     report(faults, notes, list(progress(got)), left_open(got))
     if not any(f.broken for f in faults) and (at := os.environ.get("GITHUB_OUTPUT")):
         with open(at, "a", encoding="utf-8") as out:

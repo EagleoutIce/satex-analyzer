@@ -27,6 +27,7 @@ import texdb
 import tlpdb_site
 import verdicts
 from pkgdb import (
+    gone,
     begin,
     collection,
     columns,
@@ -527,6 +528,18 @@ class Runs(unittest.TestCase):
         record = one_run.reduced(got, set(), set(), Path("/dist"))
         self.assertEqual([r[1] for r in package_pages.loaded_by(record)], ["hooked", "late"])
 
+    def test_a_key_belongs_to_the_file_that_writes_it(self):
+        """A run through a document places a key at the load, and the file that writes it under `defined`."""
+        at = lambda key, path, **more: {"key": key, "kind": "code", "path": path} | more
+        got = dict.fromkeys(("side-effects", "files", "occurrences", "diagnostics", "dependencies"), [])
+        got["keys"] = [
+            at("a/own", "/out/start.tex", defined={"path": "/dist/a.sty"}),
+            at("a/direct", "/dist/a.sty"),
+            at("b/other", "/dist/a.sty", defined={"path": "/dist/b.sty"}),
+        ]
+        record = one_run.reduced(got, {"a.sty"}, set(), Path("/dist"))
+        self.assertEqual([k["key"] for k in record["keys"]], ["a/own", "a/direct"])
+
     def test_a_page_names_why_a_run_has_no_result_and_not_that_there_was_none(self):
         why = lambda **runs: pack.origin({2026: {"a": {"rev": 2}}}, 2026, 2026, "a", 2, {"2026": {"a": runs}})["why"]
         self.assertIsNone(why(lint="not run"))
@@ -911,6 +924,19 @@ class Sources(unittest.TestCase):
                     of.explain(task, made)
                     self.assertNotIn("unexplained", made)
         self.assertEqual(asked, [["\\x"]])
+
+    def test_the_families_a_command_reads_come_with_its_explanation(self):
+        def ask(_tree, _file, queries, *_, **__):
+            self.assertEqual([q["type"] for q in queries], ["explain", "options"])
+            self.assertEqual(queries[1]["names"], queries[0]["names"])
+            rows = [{"name": n, "tag": "macro", "path": "/d/a.sty", "line": 3} for n in queries[0]["names"]]
+            said = [{"for": "\\x", "family": f} for f in ("/a", "a")]
+            return {"explain": rows, "options": said}, "", 1
+
+        made = {"defs": {n: {"f": 0, "l": 3} for n in ("\\x", "\\y")}, "files": ["a.sty"], "redefines": []}
+        one_run.explain(mock.Mock(ask=ask), None, None, {"a.sty"}, made, 90, "/d")
+        x, y = (package_pages.command(n, made["defs"][n], {}) for n in ("\\x", "\\y"))
+        self.assertEqual((x["fam"], "fam" in y), (["/a", "a"], False))
 
     def test_the_watch_sees_a_source_and_a_program(self):
         found = []
@@ -2510,14 +2536,15 @@ class CheckPack(unittest.TestCase):
 
     def test_a_release_with_no_file_to_run_is_no_fault_and_says_so(self):
         both, one = ("2019", "2020"), ("2020",)
-        failed, said, summary, output = self.checked({"a": (one, one)}, {"a": (both, both)})
+        kept = {"c": (both, both)}
+        failed, said, summary, output = self.checked({"a": (one, one)} | kept, {"a": (both, both)} | kept)
         self.assertEqual((failed, output), ("", "whole=true\n"))
         self.assertIn("::notice::a: nothing to run in 2019", said)
         self.assertIn("nothing to run in 2019", summary)
 
     def test_a_lost_release_is_a_fault_and_the_pack_is_still_published(self):
         both, one = ("2019", "2020"), ("2020",)
-        now = {"a": (one, both), "b": (one, both)}
+        now = {"a": (one, both), "b": (one, both), "c": (both, both)}
         failed, said, summary, output = self.checked(now, {n: (both, both) for n in now})
         self.assertEqual((failed, output), ("2 faults", "whole=true\n"))
         self.assertIn("::error::b, release 2019: no finished run", said)
@@ -2540,16 +2567,59 @@ class CheckPack(unittest.TestCase):
         self.assertIn("| gb | 2020 | may be satex's own fault | Undefined control sequence", summary)
 
     def test_a_release_that_is_newly_not_settled_is_a_fault(self):
-        both = {"a": (("2019", "2020"), ("2019", "2020"))}
-        now = {"a": (("2019",), ("2019", "2020"))}
+        kept = {"c": (("2019", "2020"), ("2019", "2020"))}
+        both = {"a": (("2019", "2020"), ("2019", "2020"))} | kept
+        now = {"a": (("2019",), ("2019", "2020"))} | kept
         failed, _, summary, _ = self.checked(now, both, {})
         self.assertEqual(failed, "1 faults")
 
-    def test_a_pack_with_far_fewer_pages_is_not_published(self):
+    def test_a_lost_page_is_listed_by_name_and_no_page_at_all_is_not_published(self):
         of = (("2020",), ("2020",))
         failed, said, _, output = self.checked({"a": of}, {"a": of, "b": of})
-        self.assertEqual((failed, output), ("2 faults", ""))
-        self.assertIn("1 pages of TeX Live, the last pack has 2", said)
+        self.assertEqual((failed, output), ("1 faults", "whole=true\n"))
+        self.assertIn("::error::b, release 2020: had a page, has none", said)
+        failed, said, _, output = self.checked({}, {"a": of})
+        self.assertEqual(output, "")
+        self.assertIn("pages: nothing has `works/2020` any more", said)
+
+    def test_each_name_that_is_gone_while_its_source_is_the_same_is_named(self):
+        def held(rev=1, man=True, engines=("pdflatex", "xelatex"), keys=("draw", "fill")):
+            command = {"n": "\\a", "doc": "What it does."} if man else {"n": "\\a"}
+            page = {"cmds": [command], "keys": [{"n": k, "kind": "code"} for k in keys], "revs": {"2020": rev}}
+            page |= {"engines": dict.fromkeys(engines, "ok"), "dates": {"2020": "2020-01-01"}}
+            got = {"pages": {"p": page}, "ctan": {}, "git": [], "manuals": {}, "catalogue": pack.NO_CATALOGUE}
+            return got | {"news": None, "kernel": [], "dates": {}, "meta": {"releases": {"2020": {}}}}
+
+        self.assertEqual(gone.compared(held(), held()), {})
+        self.assertEqual(gone.compared(held(), held(man=False)), {"pages: cmds": ["p \\a/doc"]})
+        self.assertEqual(gone.compared(held(), held(keys=("draw",))), {"pages: keys": ["p fill"]})
+        self.assertEqual(gone.compared(held(), held(engines=("pdflatex",))), {"pages: engines": ["p xelatex"]})
+        # one that another page has now has moved
+        moved = held(keys=("draw",))
+        moved["pages"]["q"] = {"keys": [{"n": "fill", "kind": "code"}], "revs": {"2020": 1}}
+        self.assertEqual(gone.compared(held(), moved), {})
+        self.assertEqual(gone.compared(held(), held(keys=())), {"pages: keys": ["p draw", "p fill"]})
+        # the package is another one now
+        self.assertEqual(gone.compared(held(), held(rev=2, man=False, keys=())), {})
+        self.assertEqual(gone.vanished(held(), held(rev=2, man=False)), [])
+        self.assertEqual(gone.vanished(held(), held(man=False)), [("pages", "cmds/doc")])
+
+    def test_a_cut_off_pack_names_its_file(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, "meta.json").write_text(json.dumps({"schema": schema.SCHEMA}))
+            Path(tmp, "rest.json.xz").write_bytes(lzma.compress(b"{}")[:10])
+            with self.assertRaisesRegex(RuntimeError, "rest.json.xz: damaged"):
+                pack.unpack(tmp)
+
+    def test_a_first_pack_without_anything_is_not_published(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            got = {"pages": {}, "ctan": {}, "open": {}, "dates": {}, "manuals": {}, "containers": {}, "git": []}
+            got |= {"kernel": [], "news": None, "catalogue": pack.NO_CATALOGUE, "timing": {"costs": {}}}
+            pack.pack(got | {"meta": {"schema": schema.SCHEMA, "releases": {"2020": {}}}}, Path(tmp, "now"))
+            args = argparse.Namespace(folder=Path(tmp, "now"), was=Path(tmp, "no"))
+            with contextlib.redirect_stdout(io.StringIO()) as said, self.assertRaises(SystemExit):
+                pack.check(args)
+            self.assertIn("no manuals at all", said.getvalue())
 
 
 if __name__ == "__main__":

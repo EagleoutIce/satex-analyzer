@@ -231,7 +231,7 @@ def latest(args):
         shutil.rmtree(args.to, ignore_errors=True)
         if args.fallback:
             shutil.copytree(args.fallback, args.to)
-        return print(f"no {args.name} of texdb.yml ({type(why).__name__}: {why}), {args.fallback or 'nothing'} instead")
+        return print(f"::warning::no {args.name} of texdb.yml ({type(why).__name__}: {why}), {args.fallback or 'nothing'} instead")
     print(f"the {args.name} of {found['created_at']}")
 
 

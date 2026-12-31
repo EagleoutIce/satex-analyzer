@@ -106,7 +106,8 @@ def reduced(got, own, kernel, dist):
         "keys": [
             {k: r[k] for k in ("key", "kind", "default", "choices", "argument") if r.get(k)}
             for r in got.get("keys", [])
-            if mine(r) and not r.get("internal")
+            # `defined` is where it is written, `path` may be the load that made it
+            if mine(r.get("defined") or r) and not r.get("internal")
         ],
         "tagging": {r["name"]: r["detail"] for r in got.get("tagging", []) if r["kind"] == "status"},
     }
@@ -132,7 +133,21 @@ EXPLAINED = (
     "value",
     "redefined",
     "by",
+    "fam",
 )
+
+
+def with_families(queries, names):
+    """`queries` and the one for the key families that the arguments of `names` read, `fam` of each by [`explained`]."""
+    return [*queries, {"type": "options", "names": names}]
+
+
+def explained(got):
+    """The rows of `explain`, each with its key families."""
+    families = {}
+    for r in got.get("options", []):
+        families.setdefault(r["for"], []).append(r["family"])
+    return [r | ({"fam": families[r["name"]]} if r["name"] in families else {}) for r in got["explain"]]
 
 
 def definition(record, name):
@@ -157,7 +172,7 @@ def explain(runner, tree, full, own, record, limit, root, dirs=(), batches=(), e
         more, _, cpu = runner.ask(
             tree,
             full,
-            [{"type": "explain", "names": names}],
+            with_families([{"type": "explain", "names": names}], names),
             engine,
             min(seconds, limit),
             dirs=dirs,
@@ -172,7 +187,7 @@ def explain(runner, tree, full, own, record, limit, root, dirs=(), batches=(), e
             elif seconds == FIRST:
                 dear.append(names[0])
             continue
-        for r in more["explain"]:
+        for r in explained(more):
             at = (r.get("path") or "").removeprefix(f"{root}/")
             # a command only the preamble may use has a second record, the error it is in the document
             if r["name"] in defs and "tag" in r and "tag" not in defs[r["name"]] and at in own:

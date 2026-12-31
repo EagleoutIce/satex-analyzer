@@ -96,6 +96,8 @@ there is none. A run that a limit of time ended is never a fact, its package is 
 - `doc`, `man`: The manual's words, and 1 where a manual describes it
 - `maybe`: 1: satex is not certain of the arguments
 - `fx`: Names it defines
+- `fam` (list): The key families its optional or key argument reads, as `query options` finds them: its options are the
+  `keys` `FAMILY/NAME`, of this page or of one it loads. Absent: none found, or not asked yet
 - `in` (list): Where the command stands, absent if everywhere: environment names, and `\name` for the argument of a
   command. Only the innermost ones. The site's search has the same by name in `in/`: `{name: {row: places}}`
 - `also` (list): Places where the command means something else. `again`: 1: the name exists elsewhere with another
@@ -114,3 +116,9 @@ Japanese for a LaTeX file that no other loads. A file for plain TeX is asked in 
 - `open: REASON`: The run was cut off, or its error may come of what satex could not follow
 
 The number in `meta.json` goes up when a field changes its meaning or goes away, not when one is added.
+
+## What the check compares
+
+`texdb.py check` compares with the last pack name by name (`scripts/pkgdb/gone.py`). Each package, command, key,
+option, manual sentence, date and engine that is gone while what it was read from is unchanged fails the job and is
+listed in its log. A field that nothing has any more also keeps the pack from being published.

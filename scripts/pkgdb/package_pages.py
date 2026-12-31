@@ -181,6 +181,7 @@ def command(name, entry, documented):
         "man": 1 if documented.get(name[1:], ("",))[0] == "user" else None,
         "maybe": None if entry.get("certain", True) else 1,
         "fx": [x if isinstance(x, str) else json.dumps(x) for x in creates][:12],
+        "fam": entry.get("fam"),  # the families of `keys` its argument reads
         # for [`nature`], no page shows it
         "h": entry.get("h"),
     }

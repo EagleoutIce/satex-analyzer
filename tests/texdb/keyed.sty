@@ -1,0 +1,27 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{keyed}[2026/01/02 v1.0 a command with a key list]
+\RequirePackage{keyval}
+\define@key{keyedbox}{width}{\def\keyed@width{#1}}
+\define@key{keyedbox}{shade}[gray]{\def\keyed@shade{#1}}
+\define@key{keyedbox}{ka}{}
+\define@key{keyedbox}{kb}{}
+\define@key{keyedbox}{kc}{}
+\define@key{keyedbox}{kd}{}
+\define@key{keyedbox}{ke}{}
+\define@key{keyedbox}{kf}{}
+\define@key{keyedbox}{kg}{}
+\define@key{keyedbox}{kh}{}
+\define@key{keyedbox}{ki}{}
+\define@key{keyedbox}{kj}{}
+\define@key{keyedbox}{kk}{}
+\define@key{keyedbox}{kl}{}
+\define@key{keyedbox}{km}{}
+\define@key{keyedbox}{kn}{}
+\define@key{keyedbox}{ko}{}
+\define@key{keyedbox}{kp}{}
+\define@key{keyedbox}{kq}{}
+\define@key{keyedbox}{kr}{}
+\define@key{keyedbox}{ks}{}
+\define@key{keyedbox}{kt}{}
+\newcommand*\keyedbox[2][]{\setkeys{keyedbox}{#1}\fbox{#2}}
+\endinput

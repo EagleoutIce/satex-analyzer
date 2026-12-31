@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 
 from .loaders import headed
-from .one_run import EXPLAINED, raised
+from .one_run import EXPLAINED, explained, raised, with_families
 from .programs import allowed_by, allows, programs_of, together
 from .running import meaning
 from .schema import public
@@ -212,12 +212,14 @@ class Inside:
         asked = sorted({*names, *("\\end" + n[1:] for n in names)})
         queries = [{"type": "explain", "names": asked, "at": f"{line}:1"}, {"type": "occurrences"}]
         queries.append({"type": "docs"})
+        if probe:  # what each takes is asked of them, and with it the key families its argument reads
+            queries = with_families(queries, sorted(names))
         got, why, file = self.ask(lines, queries, probe)
         if got is None:
             return None, why
         errors = [e for e in raised(got) if Path(e[1]).name == file]
         # a primitive has a record without a `tag`
-        there = {r["name"]: r for r in got["explain"] if r.get("tag") != "undefined"}
+        there = {r["name"]: r for r in explained(got) if r.get("tag") != "undefined"}
         for r in got["docs"]:  # what the manuals say of the names, as [`described`] keeps it
             # a name may have words for its users and for its writers
             if "\\" + r["name"] in there and self.found["docs"].get(r["name"], ("",))[0] != "user":

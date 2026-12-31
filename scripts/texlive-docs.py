@@ -75,6 +75,17 @@ def texts(data):
     return out
 
 
+def incomplete(installed, newest, names, lost, count):
+    """What keeps the manuals of `names` from being whole, else None. A package without documentation says so itself:
+    it lists no container."""
+    documented = lambda listed, name: any(f"{field}containerchecksum" in listed.get(name, {}) for field in ("doc", "src"))
+    if gone := [n for n in names if documented(installed, n) and n in newest and not documented(newest, n)]:
+        return f"the newest TeX Live has no documentation of {', '.join(gone)}, which the installed one lists"
+    if lost:
+        return f"no mirror has the listed {', '.join(lost)}"
+    return None if count else f"no manual file of {len(names)} packages"
+
+
 def fetch(path):
     # a stalled mirror is left after 20 s, not waited for
     limits = ["--connect-timeout", "15", "--speed-limit", "10000", "--speed-time", "20", "--max-time", "300"]
@@ -118,10 +129,8 @@ def main():
                 (dist / path).write_bytes(text)
                 count += 1
     print(f"{count} manual files of {len(names)} packages in {dist}")
-    if lost:
-        print(f"::warning::the playground lacks the manuals of {', '.join(lost)}")
-    if not count:
-        sys.exit("texlive-docs: no manual at all")
+    if fault := incomplete(listed, newest, names, lost, count):
+        sys.exit(f"texlive-docs: {fault}")
 
 
 if __name__ == "__main__":
