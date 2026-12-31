@@ -347,7 +347,7 @@ impl<'a> Machine<'a> {
         let read = self.out.facts.lines.keys().filter(|(f, _)| *f == main).map(|(_, l)| *l).max();
         let line = read.unwrap_or(source.lines().count() as u32).max(1);
         let text = source.lines().nth(line as usize - 1).unwrap_or_default();
-        let span = Span { file: main, line, col: text.chars().count() as u32 + 1 };
+        let span = Span { file: main, line, col: crate::engine::source::columns(text) as u32 + 1 };
         self.diagnose(
             Code::MissingEnd,
             span,
@@ -960,7 +960,9 @@ impl<'a> Machine<'a> {
             return;
         }
         self.note_raised(text, at);
-        let written = if self.own_file(cause.file) { Box::from([cause]) } else { Box::default() };
+        // or the text of a `.bib` field, which the lint finds from the `.bbl`
+        let field = |m: &Self| m.out.file_name(cause.file).ends_with(".bbl");
+        let written = if self.own_file(cause.file) || field(self) { Box::from([cause]) } else { Box::default() };
         self.occurrence_written(
             OccKind::Message,
             text.to_string(),

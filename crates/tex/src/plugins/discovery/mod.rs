@@ -590,6 +590,11 @@ impl Discovery {
         readers.any(|p| roots.contains(&p))
     }
 
+    /// The files `document` and the files it names name, read by a run or not.
+    pub fn named_from(&self, document: &Path) -> Vec<PathBuf> {
+        self.reach(vec![document.to_path_buf()], true)
+    }
+
     fn reach(&self, mut set: Vec<PathBuf>, forward: bool) -> Vec<PathBuf> {
         let seeds = set.clone();
         let files = [&self.documents, &self.inputs, &self.packages, &self.classes, &self.bibliographies];

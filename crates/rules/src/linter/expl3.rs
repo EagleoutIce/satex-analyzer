@@ -203,7 +203,7 @@ fn deprecated(report: &mut Report) {
         // the same arguments under another name: only the name changes
         let signature = |cs: &str| cs.split_once(':').map(|(_, s)| s.trim_end().to_string());
         let renamed = matches!(instead[..], [Token { tok: Tok::Cs(to), .. }] if signature(&a.interner.cs(to)) == signature(&name));
-        let end = Pos::new(span.line, span.col + name.trim_end().chars().count() as u32);
+        let end = Pos::of(span).past(name.trim_end());
         let edit = renamed.then(|| report.edits().replace_in(span.file, Pos::of(span), end, written)).flatten();
         match edit {
             Some(edit) => {

@@ -1,6 +1,13 @@
 use crate::fix::{BODY, check, fix, fix_files, lint_codes, project};
 use crate::support::installed;
 
+/// One finding, and nothing for `--fix` to write.
+fn unfixed(name: &str, source: &str, code: &str) {
+    let (records, dir) = lint_codes(name, source, code);
+    assert!(records.len() == 1 && records[0].get("edits").is_none(), "{name}: {records:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 const BIB: &str = "@book{knuth1984,\n  author = {Donald Knuth},\n  title = {The TeXbook},\n  year = {1984}\n}\n";
 
 #[test]
@@ -105,6 +112,106 @@ fn a_misspelled_reference_is_respelled() {
     let far = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{sec:intro}\nSee \\ref{fig:plot}.\n\\end{document}\n";
     let (records, dir) = lint_codes("qf-ref-far", far, "undefined-reference");
     assert!(records.len() == 1 && records[0].get("edits").is_none(), "{records:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_reference_to_what_may_be_another_thing_is_only_a_hint() {
+    if !installed() {
+        return;
+    }
+    // (label, reference): another item, a number, a variant
+    for (i, (label, wrong)) in
+        [("a", "b"), ("sec:a", "sec:b"), ("eq:2", "eq:1"), ("part:ii", "part:i"), ("fig:plot", "fig:plots")]
+            .into_iter()
+            .enumerate()
+    {
+        let source = format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\section{{A}}\\label{{{label}}}\nSee \\ref{{{wrong}}} and \\ref{{{label}}}.\n\\end{{document}}\n"
+        );
+        unfixed(&format!("qf-ref-hint-{i}"), &source, "undefined-reference");
+    }
+}
+
+#[test]
+fn a_command_that_differs_in_case_is_not_rewritten() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n$\\Alpha$\n\\end{document}\n";
+    unfixed("qf-case", source, "undefined-control-sequence");
+}
+
+#[test]
+fn a_fix_of_csquotes_adds_no_unused_package() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\nEr sagte ``Zitat'' zu mir.\n\\end{document}\n";
+    unfixed("qf-csquotes", source, "csquotes-available");
+}
+
+#[test]
+fn the_space_before_dots_stays() {
+    if !installed() {
+        return;
+    }
+    let text = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let source = text("Wort ... und . . . da .. dort, .NET und .5 Liter, die .tex Datei.");
+    let (records, dir) = lint_codes("qf-dots-space", &source, "space-before-punctuation");
+    assert!(records.is_empty(), "{records:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let fixed = fix("qf-dot-space", &text("Wort . Und."), "space-before-punctuation", true);
+    check(&fixed, &text("Wort. Und."));
+}
+
+#[test]
+fn a_mark_beside_an_ellipsis_stays() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\nUnd (x,...,y).\n\\end{document}\n";
+    let (records, dir) = lint_codes("qf-ellipsis-comma", source, "doubled-punctuation");
+    assert!(records.is_empty(), "{records:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_reference_after_a_word_gets_no_second_name() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{hyperref}\n\\begin{document}\n\\section{Eins}\\label{s}\nSiehe Abschnitt \\ref{s} und.\n\\end{document}\n";
+    unfixed("qf-bare-noun", source, "bare-reference");
+}
+
+#[test]
+fn a_vertical_skip_in_a_paragraph_still_ends_it() {
+    if !installed() {
+        return;
+    }
+    let text = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let fixed = fix("qf-vskip", &text("x \\vskip 1em y"), "primitive-tex-command", true);
+    check(&fixed, &text("x \\par\\vspace{1em} y"));
+}
+
+#[test]
+fn a_package_whose_length_the_document_sets_is_not_deleted() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\usepackage{booktabs}\n\\setlength{\\heavyrulewidth}{2pt}\n\\begin{document}\nText.\n\\end{document}\n";
+    unfixed("qf-package-length", source, "unused-package");
+}
+
+#[test]
+fn a_brace_a_call_read_is_not_deleted() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\newcommand{\\{name}}[1]{#1}\n\\begin{document}\nx\n\\end{document}\n";
+    let (records, dir) = lint_codes("qf-read-brace", source, "raised-error");
+    assert!(records.iter().all(|r| r.get("applicability").is_none_or(|a| a != "safe")), "{records:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

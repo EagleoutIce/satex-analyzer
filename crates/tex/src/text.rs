@@ -15,6 +15,11 @@ impl Pos {
         Pos { line, col }
     }
 
+    /// The place right of `s`, which is written from here on this line: the one way to move a position over text.
+    pub fn past(self, s: &str) -> Pos {
+        Pos::new(self.line, self.col + crate::engine::source::columns(s) as u32)
+    }
+
     pub fn of(span: Span) -> Pos {
         Pos::new(span.line, span.col)
     }
@@ -26,15 +31,23 @@ pub struct Edit {
     pub start: Pos,
     pub end: Pos,
     pub replacement: String,
+    /// The text from `start` to `end` the edit was made for.
+    pub was: Option<String>,
 }
 
 impl Edit {
+    /// Whether `text` still holds what the edit was made for.
+    pub fn fits(&self, text: &Text) -> bool {
+        self.was.as_deref().is_none_or(|was| text.slice(self.start, self.end) == Some(was))
+    }
+
     pub fn to_json(&self) -> Json {
         json!({
             "path": self.path,
             "start": { "line": self.start.line, "col": self.start.col },
             "end": { "line": self.end.line, "col": self.end.col },
             "replacement": self.replacement,
+            "was": self.was,
         })
     }
 
@@ -44,6 +57,7 @@ impl Edit {
             Some(Pos::new(at.get("line")?.as_u64()? as u32, at.get("col")?.as_u64()? as u32))
         };
         Some(Edit {
+            was: value.get("was").and_then(Json::as_str).map(str::to_string),
             path: value.get("path")?.as_str()?.to_string(),
             start: pos("start")?,
             end: pos("end")?,
@@ -57,6 +71,8 @@ pub struct Text {
     starts: Vec<usize>,
     chars: std::cell::RefCell<Option<Recoded>>,
     read: std::rc::Rc<Reads>,
+    /// Decoded from a file that is no UTF-8, one `char` per byte: a column counts `char`s.
+    eight: bool,
 }
 
 /// The lines of a [`Text`] that were read, so that what a rule's answer hangs on is known.
@@ -120,8 +136,24 @@ impl std::ops::Deref for Columns {
 impl Text {
     pub fn new(body: String) -> Text {
         let mut starts = vec![0];
-        starts.extend(body.match_indices('\n').map(|(i, _)| i + 1));
-        Text { body, starts, chars: Default::default(), read: Default::default() }
+        starts.extend(crate::engine::source::unix_ends(&body).match_indices('\n').map(|(i, _)| i + 1));
+        Text { body, starts, chars: Default::default(), read: Default::default(), eight: false }
+    }
+
+    /// The text of a file, `eight` if its bytes were no UTF-8.
+    pub fn decoded(body: String, eight: bool) -> Text {
+        Text { eight, ..Text::new(body) }
+    }
+
+    fn byte_wise(&self) -> bool {
+        self.eight && crate::engine::source::encoding() != Encoding::Euc
+    }
+
+    fn col_of_byte(&self, line: &str, byte: usize) -> u32 {
+        match self.byte_wise() {
+            true => line[..byte].chars().count() as u32 + 1,
+            false => crate::engine::source::col_of_byte(line, byte),
+        }
     }
 
     pub fn line_count(&self) -> usize {
@@ -185,7 +217,11 @@ impl Text {
     fn recoded(&self) -> (std::rc::Rc<[char]>, std::cell::Ref<'_, [usize]>) {
         let encoding = crate::engine::source::encoding();
         if self.chars.borrow().as_ref().is_none_or(|c| c.0 != encoding) {
-            let chars: std::rc::Rc<[char]> = crate::engine::source::recode(&self.body).chars().collect();
+            let text = match self.byte_wise() {
+                true => std::borrow::Cow::Borrowed(self.body.as_str()),
+                false => crate::engine::source::recode(&self.body),
+            };
+            let chars: std::rc::Rc<[char]> = crate::engine::source::unix_ends(&text).chars().collect();
             let mut firsts = vec![0];
             firsts.extend(chars.iter().enumerate().filter(|c| *c.1 == '\n').map(|(i, _)| i + 1));
             *self.chars.borrow_mut() = Some((encoding, chars, firsts));
@@ -202,17 +238,25 @@ impl Text {
         let (start, end) = self.line_range(pos.line)?;
         let skip = pos.col.checked_sub(1)? as usize;
         let line = &self.body[start..end];
-        match crate::engine::source::columns(line).cmp(&skip) {
+        let columns = match self.byte_wise() {
+            true => line.chars().count(),
+            false => crate::engine::source::columns(line),
+        };
+        let byte = || match self.byte_wise() {
+            true => line.char_indices().nth(skip).map_or(line.len(), |c| c.0),
+            false => crate::engine::source::byte_of_col(line, pos.col),
+        };
+        match columns.cmp(&skip) {
             std::cmp::Ordering::Less => None,
             std::cmp::Ordering::Equal => Some(end),
-            std::cmp::Ordering::Greater => Some(start + crate::engine::source::byte_of_col(line, pos.col)),
+            std::cmp::Ordering::Greater => Some(start + byte()),
         }
     }
 
     pub fn chars_at(&self, pos: Pos) -> Option<(std::rc::Rc<[char]>, usize, std::rc::Rc<Reads>)> {
         let (start, offset) = (*self.starts.get(pos.line.checked_sub(1)? as usize)?, self.offset(pos)?);
         let encoding = crate::engine::source::encoding();
-        let bytes = encoding == Encoding::Bytes;
+        let bytes = encoding == Encoding::Bytes && !self.eight;
         let (chars, firsts) = self.recoded();
         let into = &self.body[start..offset];
         let at = firsts[pos.line as usize - 1] + if bytes { into.len() } else { into.chars().count() };
@@ -223,7 +267,7 @@ impl Text {
         let index = self.starts.partition_point(|start| *start <= offset).max(1) - 1;
         let start = self.starts[index];
         self.read.mark(index as u32 + 1, index as u32 + 1);
-        let col = crate::engine::source::col_of_byte(&self.body[start..], offset - start);
+        let col = self.col_of_byte(&self.body[start..], offset - start);
         Pos::new(index as u32 + 1, col)
     }
 
@@ -256,11 +300,11 @@ impl Text {
         let mut units = 0u32;
         for (at, c) in text.char_indices() {
             if units >= utf16 {
-                return crate::engine::source::col_of_byte(text, at);
+                return self.col_of_byte(text, at);
             }
             units += c.len_utf16() as u32;
         }
-        crate::engine::source::col_of_byte(text, text.len())
+        self.col_of_byte(text, text.len())
     }
 }
 

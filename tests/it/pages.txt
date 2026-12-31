@@ -1,0 +1,41 @@
+# Documents as options | parts | the page pdflatex gives each part with a label (tests/it/outline.rs builds them).
+11pt | subsubsection, table p 4, equation, text 5 3, footnote, equation, subsubsection, text 5 2, footnote, text 8 9 2, table htbp 9 | 1 4 1 1 1 1 2 4
+ | text 5, subsection, table t 0, table p 9, footnote, subsection, section, equation, subsection, section, equation, subsection, itemize, text 9 | 1 1 2 1 1 1 1 1 1 1 1 1
+ | section, footnote, itemize, subsubsection, section, equation | 1 1 1 1 1 1
+ | clearpage, text 2 1 8 5, newpage, text 9 9 8 7, equation, subsubsection, subsubsection, figure !h 0, subsubsection, section, text 8 7 7, table t 4, section, table !h 4 | 3 3 3 3 3 3 4 4 5
+ | subsection, figure h 0, table h 0, clearpage, section, text 4 1 5, text 3 5, subsubsection, text 2 6 7 | 1 1 1 2 2
+twoside | footnote, text 8, footnote, section, text 6, figure p 9, section, section, figure p 0 | 1 1 1 2 1 1 2
+twoside | table h 0, subsubsection, table b 0, section, footnote, figure t 9 | 1 1 1 1 1 1
+12pt,a4paper | figure h 9, subsubsection, subsubsection, section, figure t 0, newpage, text 4 | 1 1 1 1 2
+ | text 4 1, section, text 7 1, table p 4, clearpage, section, footnote, itemize, clearpage, text 2 5 2 2 | 1 2 3 3 3
+11pt | figure t 9, subsubsection, figure b 9, text 7, subsection, text 3 3 4 1, subsubsection, text 7, text 5, section, footnote, figure b 0, table h 0, itemize | 1 1 4 2 2 3 3 4 3 3
+twoside | figure t 4, text 3 1 9, figure t 9, text 7, text 7 7 5 | 1 2
+11pt | text 8 9 4 3, text 3 2 8 5, subsubsection, text 7, text 1 9, section, section, equation, footnote, figure htbp 0, equation, figure p 9, subsubsection | 3 4 4 4 4 4 4 5 4
+11pt | equation, itemize, section, text 5 8 4 9, subsubsection, subsection, table t 0, newpage, subsubsection | 1 1 1 2 2 2 3
+12pt,a4paper | itemize, itemize, text 4 3, text 3 2, newpage, footnote, section, text 5, text 5 | 1 1 2 2
+ | itemize, equation, text 5 5 2, equation, subsubsection, text 2 5 4 6, table b 9, equation, subsubsection, itemize, section, equation, subsection, subsection | 1 1 1 1 3 2 2 2 2 2 2 2
+ | newpage, section, subsubsection, subsubsection, text 2 6 | 1 1 1
+12pt,a4paper | table t 4, subsubsection, itemize, section, subsection, text 5 1, text 1 3 1, table t 4, table h 4, figure htbp 4, clearpage, text 9 | 1 1 1 1 1 2 2 3
+twoside | text 5 3 9, itemize, section, subsubsection, table !h 9, text 3 9 1 3, text 3 9, pagebreak, subsubsection, subsubsection, equation | 1 1 1 2 4 4 4
+ | itemize, figure p 9, table b 4, text 5 2, figure t 0, subsubsection | 1 2 1 3 1
+twocolumn | text 9, subsection, text 3 5 2, subsection, text 6 | 1 1
+twocolumn | subsubsection, text 6, newpage, subsection, text 3, subsubsection, figure t 4 | 1 1 1 1
+ | itemize, equation, figure p 9, subsubsection, section, subsubsection, figure t 0, itemize, table htbp 4, subsection, pagebreak | 1 1 2 1 1 1 3 1 1 1
+ | subsection, section, footnote, text 4, section, subsubsection, subsubsection, itemize | 1 1 1 1 1 1 1
+12pt,a4paper | subsection, table t 9, subsection, subsubsection, figure h 0, text 7 1 9 7 | 1 1 1 1 1
+twocolumn | text 4 3, subsubsection, itemize, itemize, text 1 8 8, text 1, table !h 4, itemize, figure !h 4, text 6 5, subsubsection | 1 1 1 2 1 2 2
+11pt | subsection, equation, subsection, subsubsection, figure htbp 9 | 1 1 1 1 1
+twocolumn | equation, figure t 4, subsubsection, equation, subsection, text 4 1 4 3, subsubsection, table b 0 | 1 1 1 1 1 1 1
+twocolumn | itemize, text 2 2, subsubsection, table p 0, section, figure !h 9, newpage, equation, table !h 0, equation, text 8, subsubsection | 1 1 2 1 1 1 2 1 2
+ | pagebreak, section, equation, footnote, section, figure htbp 0, subsection | 1 1 1 1 1 1
+twoside | table h 9, text 7 1 1 2, text 6 2, text 9 7 4, figure t 4, text 9 7 | 1 3
+twoside | equation, equation, text 1 7 7, equation, text 1 9 4 1, section, text 6 9 2 7, subsubsection, itemize | 1 1 1 2 3 3
+ | subsection, section, section, pagebreak, footnote, subsubsection, section, subsubsection, footnote, newpage, text 2, subsection | 1 1 1 2 2 2 2 2 3
+ | subsubsection, text 1 1 2 6, figure htbp 9, text 6 1 9 3, clearpage, footnote, text 4 8 2, figure htbp 0 | 1 1 3 3
+twoside | equation, text 8 9 9, subsubsection, text 9 8 8, subsubsection, equation, subsection | 1 2 3 3 3
+twoside | equation, text 7, figure p 4, figure h 4, figure t 9, section, figure p 0, equation, equation, subsection | 1 2 2 3 1 3 1 1 1
+twoside | footnote, footnote, text 7 5 1, footnote, footnote, text 6 2 6, subsubsection, subsubsection, figure b 9, figure t 4 | 1 1 1 1 2 2 3 3
+12pt,a4paper | text 2 1 9, equation, subsubsection, equation, table htbp 0 | 1 1 1 1
+twocolumn | subsubsection, itemize, footnote, equation, subsection, figure !h 4, equation, subsection, text 8 3 1 2, table b 9, itemize, text 1 9 4, figure h 0, equation | 1 1 1 1 1 1 1 1 2 1 2 2
+twocolumn | figure h 4, itemize, figure htbp 4, table htbp 9, subsubsection, figure htbp 4, subsubsection, subsection, figure t 4, section, footnote | 1 1 1 1 1 1 1 1 2 1 1
+ | figure t 4, footnote, subsection, itemize, itemize, text 5, itemize, text 1 2 7, figure p 9 | 1 1 1 1 1 1 3

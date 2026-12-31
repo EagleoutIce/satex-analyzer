@@ -598,6 +598,7 @@ fn comment_marker(report: &mut Report) {
 }
 
 fn misspelled_magic_comment(report: &mut Report) {
+    use crate::util::nearest::meant;
     let prefixes = report.analysis.settings.magic.prefixes.clone();
     let keys: Vec<String> = crate::plugins::magic::KEYS.iter().map(|k| k.to_string()).collect();
     let files = files(report.analysis, report.edits().sources);
@@ -608,22 +609,22 @@ fn misspelled_magic_comment(report: &mut Report) {
             let col = |word: &str| col_of_byte(line, line.find(word).unwrap_or(0));
             let known = prefixes.iter().any(|p| p.eq_ignore_ascii_case(head));
             let fix = match known {
-                false => crate::util::nearest::closest(head, &prefixes).map(|p| (head, p.to_string())),
+                false => meant(head, &prefixes).map(|(p, sure)| (head, p.to_string(), sure)),
                 true if !keys.iter().any(|k| k.eq_ignore_ascii_case(key)) => {
-                    crate::util::nearest::closest(key, &keys).map(|k| (key, k.to_string()))
+                    meant(key, &keys).map(|(k, sure)| (key, k.to_string(), sure))
                 }
                 true => None,
             };
-            if let Some((wrong, right)) = fix {
+            if let Some((wrong, right, sure)) = fix {
                 let span = Span { file: file.id, line: i as u32 + 1, col: col(wrong) };
-                findings.push((span, wrong.to_string(), right));
+                findings.push((span, wrong.to_string(), right, sure));
             }
         }
     }
-    for (span, wrong, right) in findings {
-        let end = Pos::new(span.line, span.col + wrong.chars().count() as u32);
-        let edits = report.edits().replace_in(span.file, Pos::new(span.line, span.col), end, &right);
-        let edits = edits.map(|e| vec![e]);
+    for (span, wrong, right, sure) in findings {
+        let end = Pos::of(span).past(&wrong);
+        let edits = sure.then(|| report.edits().replace_in(span.file, Pos::new(span.line, span.col), end, &right));
+        let edits = edits.flatten().map(|e| vec![e]);
         report.add_fix(
             span,
             &wrong,

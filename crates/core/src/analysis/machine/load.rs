@@ -77,6 +77,7 @@ impl<'a> Machine<'a> {
             let known = &mut self.out.files[i].kind;
             if *known == LoadKind::Input && kind.is_package() {
                 *known = kind;
+                self.out.files[i].authored = false;
             }
             return i as FileId;
         }
@@ -94,7 +95,15 @@ impl<'a> Machine<'a> {
         }
         self.file_ids.insert(PathBuf::from(&path), self.out.files.len());
         self.read_marks.entry(path.clone()).or_insert_with(|| crate::caches::distribution::Mark::of(Path::new(&path)));
-        self.out.files.push(FileInfo { path, kind, short, built: false, sought: false, below: Default::default() });
+        self.out.files.push(FileInfo {
+            path,
+            kind,
+            short,
+            built: false,
+            sought: false,
+            authored: false,
+            below: Default::default(),
+        });
         self.out.entry.push(None);
         (self.out.files.len() - 1) as FileId
     }
@@ -348,6 +357,14 @@ impl<'a> Machine<'a> {
         if let Some(f) = file.filter(|&f| self.first_read(f, known)).map(usize::from) {
             let tool = self.outputs.contains_key(ANY_OUTPUT) && !self.project_file(span.file);
             self.out.files[f].built = self.written_named(&search).is_some() || tool;
+        }
+        if let Some(f) = file.map(usize::from)
+            && matches!(kind, LoadKind::Input | LoadKind::Include)
+            && !self.out.files[f].kind.is_package()
+            && !self.out.files[f].authored
+            && self.project_file(span.file)
+        {
+            self.out.files[f].authored = !self.out.in_tex_tree(Path::new(&self.out.files[f].path));
         }
         if let Some(invalid) = invalid {
             self.note_invalid(name, invalid, file, span);

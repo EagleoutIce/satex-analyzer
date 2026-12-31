@@ -419,6 +419,15 @@ pub fn read_to_string(path: &Path) -> std::io::Result<String> {
     read_bytes(path).map(crate::engine::source::read_text)
 }
 
+/// `body` as [`read_to_string`] gave it for `path`, with the places of that file.
+pub fn text_of(path: &Path, body: String) -> crate::text::Text {
+    crate::text::Text::decoded(body, eight_bit(path))
+}
+
+pub fn eight_bit(path: &Path) -> bool {
+    crate::util::read(path).is_ok_and(|bytes| std::str::from_utf8(&bytes).is_err())
+}
+
 /// Writes `text` back as the file on disk is encoded: latin-1 if [`read_to_string`] decoded it so,
 /// and CRLF endings kept, so a fix's bare `\n` leaves no mixed endings. The original is read again,
 /// since a fix may name a file this thread never read.
@@ -429,7 +438,12 @@ pub fn write(path: &Path, text: &str) -> std::io::Result<()> {
     // Latin-1 is what `read_to_string` decoded, and only it reverses byte for byte;
     // a fix that inserts a character outside it leaves no choice but UTF-8.
     let latin1 = std::str::from_utf8(&original).is_err() && text.chars().all(|c| c as u32 <= 0xFF);
-    let bytes = if latin1 { text.chars().map(|c| c as u32 as u8).collect() } else { text.into_bytes() };
+    let mut bytes: Vec<u8> = if latin1 { text.chars().map(|c| c as u32 as u8).collect() } else { text.into_bytes() };
+    // the mark that reading took off stays in the file
+    let mark = &original[..original.len() - crate::engine::source::without_bom(&original).len()];
+    if !bytes.starts_with(mark) {
+        bytes.splice(..0, mark.iter().copied());
+    }
     crate::util::write_atomic(path, &bytes)
 }
 
@@ -504,7 +518,11 @@ pub fn lines_taken(reads: &[Read], path: &Path) -> Option<u32> {
 
 fn read_bytes_unlogged(path: &Path) -> std::io::Result<Vec<u8>> {
     match text(path) {
-        Some(text) => Ok(text.into_bytes()),
+        // decoded from an 8-bit file, it is read as that file would hold it
+        Some(text) => Ok(match eight_bit(path) && text.chars().all(|c| c as u32 <= 0xFF) {
+            true => text.chars().map(|c| c as u32 as u8).collect(),
+            false => text.into_bytes(),
+        }),
         None => crate::util::read(path),
     }
 }

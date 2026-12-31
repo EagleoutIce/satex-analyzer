@@ -3,7 +3,7 @@
 //! headings no list has (`\section*`) from the typeset text. Numbers, pages and labels are those of the `.aux`
 //! files.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use serde_json::{Value as Json, json};
 
@@ -19,6 +19,15 @@ struct Line {
     key: String,
     number: Option<String>,
     page: Option<String>,
+    /// The page may be a later one.
+    later: bool,
+}
+
+impl Line {
+    /// `3`, or `3+` where satex does not place the page's end: the page is 3 or a later one.
+    fn shown_page(&self) -> Option<String> {
+        self.page.as_ref().map(|p| format!("{p}{}", if self.later { "+" } else { "" }))
+    }
 }
 
 /// The lines typeset at one place, where one of them is a heading.
@@ -49,17 +58,23 @@ impl Aux {
             all.next().filter(|_| all.next().is_none())
         });
         let mut aux = Aux::default();
-        aux.read(start.unwrap_or_default(), &file, &mut HashSet::new());
+        aux.read(start.unwrap_or_default(), &file, &analysis.facts.later_lines, &mut HashSet::new());
         aux
     }
 
-    fn read<'a>(&mut self, text: &'a str, file: &impl Fn(&str) -> Option<&'a str>, seen: &mut HashSet<&'a str>) {
+    fn read<'a>(
+        &mut self,
+        text: &'a str,
+        file: &impl Fn(&str) -> Option<&'a str>,
+        later: &BTreeSet<String>,
+        seen: &mut HashSet<&'a str>,
+    ) {
         for line in text.lines() {
             if let Some(rest) = line.trim_start().strip_prefix("\\@input") {
                 if let Some(&name) = groups(rest).first()
                     && seen.insert(name)
                 {
-                    self.read(file(name).unwrap_or_default(), file, seen);
+                    self.read(file(name).unwrap_or_default(), file, later, seen);
                 }
             } else if let Some(rest) = line.trim_start().strip_prefix("\\newlabel") {
                 if let [key, value, ..] = groups(rest).as_slice()
@@ -80,25 +95,29 @@ impl Aux {
                     key: letters(title),
                     number: number.and_then(sure),
                     page: more.first().copied().and_then(sure),
+                    later: later.contains(line.trim()),
                 });
             }
         }
     }
 
+    /// A float is written when its page is, so the lines of a level need not stand in the entries' order.
     fn of_entries<'a>(&self, entries: impl Iterator<Item = (&'a str, String)>) -> Vec<Option<&Line>> {
         let entries: Vec<_> = entries.collect();
-        let mut taken: HashMap<&str, usize> = HashMap::new();
-        entries
-            .iter()
-            .map(|(level, key)| {
-                let lines: Vec<&Line> = self.lines.iter().filter(|l| l.level == *level).collect();
-                let next = taken.entry(level).or_default();
-                let paired = lines.len() == entries.iter().filter(|e| e.0 == *level).count();
-                let i = (*next..lines.len()).find(|&i| paired || lines[i].key.ends_with(key.as_str()))?;
-                *next = i + 1;
-                Some(lines[i])
-            })
-            .collect()
+        let mut left: HashMap<&str, Vec<&Line>> = HashMap::new();
+        self.lines.iter().for_each(|l| left.entry(&l.level).or_default().push(l));
+        let mut open: HashMap<&str, usize> = HashMap::new();
+        entries.iter().for_each(|e| *open.entry(e.0).or_default() += 1);
+        let paired = |level: &str| self.lines.iter().filter(|l| l.level == level).count() == open[level];
+        let mut out = vec![None; entries.len()];
+        let ways: [fn(&str, &str) -> bool; 3] = [|l, e| l == e, |l, e| !e.is_empty() && l.ends_with(e), |_, _| true];
+        for (way, fits) in ways.iter().enumerate() {
+            for (found, (level, key)) in out.iter_mut().zip(&entries).filter(|(f, _)| f.is_none()) {
+                let Some(lines) = left.get_mut(level).filter(|_| way < 2 || paired(level)) else { continue };
+                *found = lines.iter().position(|l| fits(&l.key, key)).map(|i| lines.remove(i));
+            }
+        }
+        out
     }
 }
 
@@ -133,7 +152,7 @@ pub fn outline(analysis: &Analysis) -> Vec<Record> {
             let call = o.call.map(|(name, _)| analysis.interner.name(name)).filter(|_| !named);
             row.insert("kind".into(), json!(call.unwrap_or(level)));
             row.insert("number".into(), json!(number));
-            row.insert("page".into(), json!(line.and_then(|l| l.page.as_deref())));
+            row.insert("page".into(), json!(line.and_then(Line::shown_page)));
         }
         row.insert("title".into(), json!(title));
         if !o.certain {
@@ -143,14 +162,9 @@ pub fn outline(analysis: &Analysis) -> Vec<Record> {
         rows.push((order.of_span(o.span), row));
     }
     let mut shown: Vec<Shown> = Vec::new();
-    let mut filled = analysis.facts.text.open_pages.contains(&0).then(Vec::new);
     typeset_each(analysis, &mut |r| {
         let n = |k: &str| r.get(k).and_then(Json::as_u64).unwrap_or(1) as u32;
         let path = r.get("path").and_then(Json::as_str).unwrap_or_default();
-        if filled.is_none() && r.contains_key("filled") {
-            let file = (0..analysis.files.len()).map(|f| f as _).find(|&f| analysis.file_name(f) == path);
-            filled = file.map(|f| order.of_span(Span::new(f, n("line"), n("col"))));
-        }
         let title = r.get("detail").and_then(Json::as_str).unwrap_or_default();
         let ours = r.get("origin").is_none_or(|o| o == "document");
         if !ours || letters(title).is_empty() {
@@ -171,12 +185,6 @@ pub fn outline(analysis: &Analysis) -> Vec<Record> {
             None => {}
         }
     });
-    for (_, row) in rows.iter_mut().filter(|(place, _)| filled.as_ref().is_some_and(|at| at < place)) {
-        if let Some(page) = row.get("page").and_then(Json::as_str) {
-            let least = json!(format!("{page}+"));
-            row.insert("page".into(), least);
-        }
-    }
     let ends: Vec<_> = rows.iter().map(|(place, _)| place.clone()).collect();
     for Shown { path, line, col, heading, lines } in shown {
         let Some(file) = (0..analysis.files.len()).map(|f| f as _).find(|&f| analysis.file_name(f) == path) else {

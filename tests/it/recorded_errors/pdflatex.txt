@@ -1,0 +1,271 @@
+# Documents and the errors pdflatex (TeX Live 2026) reports for them, each after `! `; none for a clean one.
+=== amp
+! Misplaced alignment tab character &.
+\documentclass{article}
+\begin{document}
+R & D department
+\end{document}
+=== bs
+! LaTeX Error: There's no line here to end.
+\documentclass{article}
+\begin{document}
+\\ foo
+\end{document}
+=== captionout
+! LaTeX Error: \caption outside float.
+\documentclass{article}
+\begin{document}
+\caption{foo}
+\end{document}
+=== cline
+! Extra alignment tab has been changed to \cr.
+\documentclass{article}
+\begin{document}
+\begin{tabular}{ll}a&b\\\cline{1-4}\end{tabular}
+\end{document}
+=== counter
+! LaTeX Error: No counter 'foo' defined.
+! LaTeX Error: No counter 'bar' defined.
+\documentclass{article}
+\begin{document}
+\setcounter{foo}{3} \addtocounter{bar}{1} \value{x}
+\end{document}
+=== dblsub
+! Double subscript.
+\documentclass{article}
+\begin{document}
+$x_a_b$
+\end{document}
+=== dblsup
+! Double superscript.
+\documentclass{article}
+\begin{document}
+$x^2^3$
+\end{document}
+=== dd
+! Display math should end with $$.
+\documentclass{article}
+\begin{document}
+$$x+y$ text
+\end{document}
+=== dimen
+! Missing number, treated as zero.
+! Illegal unit of measure (pt inserted).
+\documentclass{article}
+\begin{document}
+\parindent=3 cmm \textwidth=abc
+\end{document}
+=== dollar-sec
+! Missing $ inserted.
+\documentclass{article}
+\begin{document}
+\section{A $x}
+Text
+\end{document}
+=== enddif
+! LaTeX Error: \begin{itemize} on input line 4 ended by \end{enumerate}.
+\documentclass{article}
+\begin{document}
+\begin{itemize}
+\item a
+\end{enumerate}
+\end{document}
+=== envundef
+! LaTeX Error: Environment align undefined.
+! Misplaced alignment tab character &.
+! LaTeX Error: \begin{document} ended by \end{align}.
+\documentclass{article}
+\begin{document}
+\begin{align}
+x &= y
+\end{align}
+\end{document}
+=== extraend
+! LaTeX Error: \begin{document} ended by \end{itemize}.
+! Extra \endgroup.
+\documentclass{article}
+\begin{document}
+a
+\end{itemize}
+\end{document}
+=== fi
+! Extra \fi.
+! Extra \else.
+\documentclass{article}
+\begin{document}
+\fi \else
+\end{document}
+=== frac
+! Missing } inserted.
+! Too many }'s.
+\documentclass{article}
+\begin{document}
+$\frac{1}$ and text
+\end{document}
+=== hash
+! You can't use `macro parameter character #' in horizontal mode.
+\documentclass{article}
+\begin{document}
+C# is nice
+\end{document}
+=== itemout
+! LaTeX Error: Lonely \item--perhaps a missing list environment.
+\documentclass{article}
+\begin{document}
+\item foo
+\end{document}
+=== k1
+! Missing $ inserted.
+! Extra }, or forgotten $.
+! Missing } inserted.
+\documentclass{article}
+\pagestyle{myheadings}
+\begin{document}
+\markright{a_b}x\newpage y
+\end{document}
+=== left
+! Missing \right. inserted.
+\documentclass{article}
+\begin{document}
+$\left( x $ text
+\end{document}
+=== m1
+! Missing $ inserted.
+! File ended while scanning use of \textbf .
+\documentclass{article}
+\begin{document}
+a x_1 b
+
+\textbf{abc
+\end{document}
+=== m11
+! File ended while scanning use of \@xdblarg.
+\documentclass{article}
+\begin{document}
+ok \section{abc
+
+def text
+\end{document}
+=== m50
+! Missing $ inserted.
+! LaTeX Error: \caption outside float.
+\documentclass{article}
+\begin{document}
+a^2 \section{b^2}
+\subsection{c_d}\caption{a}
+\end{document}
+=== missingnum
+! Missing = inserted for \ifnum.
+! Missing number, treated as zero.
+\documentclass{article}
+\begin{document}
+\ifnum 3 a \fi
+\end{document}
+=== nobegin
+! LaTeX Error: Missing \begin{document}.
+\documentclass{article}
+Text here
+
+\begin{document}
+Text
+\end{document}
+=== noitem
+! LaTeX Error: Something's wrong--perhaps a missing \item.
+\documentclass{article}
+\begin{document}
+\begin{itemize}
+foo
+\end{itemize}
+\end{document}
+=== right
+! Extra \right.
+\documentclass{article}
+\begin{document}
+$ x \right) $ text
+\end{document}
+=== tabbing
+! LaTeX Error: Undefined tab position.
+\documentclass{article}
+\begin{document}
+\begin{tabbing} a \> b \end{tabbing}
+\end{document}
+=== tabcol
+! LaTeX Error: Illegal character in array arg.
+\documentclass{article}
+\begin{document}
+\begin{tabular}{lq}
+a & b \\
+\end{tabular}
+\end{document}
+=== unit
+! Illegal unit of measure (pt inserted).
+\documentclass{article}
+\begin{document}
+\hspace{3} \vspace{2xm}
+\end{document}
+=== verbeol
+! LaTeX Error: \verb ended by end of line.
+\documentclass{article}
+\begin{document}
+\verb|abc
+ def|
+\end{document}
+=== xbrace
+! Too many }'s.
+\documentclass{article}
+\begin{document}
+a } b
+\end{document}
+=== dupl
+\documentclass{article}
+\begin{document}
+\section{A}\label{a}\section{B}\label{a}\ref{a}
+\end{document}
+=== labelcap
+\documentclass{article}
+\begin{document}
+\begin{figure}\label{x}\caption{a}\end{figure}\ref{x}
+\end{document}
+=== obrace
+\documentclass{article}
+\begin{document}
+a { b
+\end{document}
+=== overfull
+\documentclass{article}
+\begin{document}
+\noindent\rule{500pt}{1pt} abc
+\end{document}
+=== q8
+\documentclass{article}
+\begin{document}
+$$a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t+u+v+w+x+y+z+a+b+c+d+e+f+g+h+i+j+k$$
+\end{document}
+=== if
+\documentclass{article}
+\begin{document}
+\iftrue abc
+\end{document}
+=== bibdup
+\documentclass{article}
+\begin{document}
+\cite{a}\begin{thebibliography}{9}\bibitem{a}x\bibitem{a}y\end{thebibliography}
+\end{document}
+=== mark-after-text
+! Misplaced alignment tab character &.
+\documentclass{article}
+\pagestyle{myheadings}
+\begin{document}
+x\markright{b & c}
+\end{document}
+=== k33
+! LaTeX Error: Bad math environment delimiter.
+! You can't use `\eqno' in horizontal mode.
+! LaTeX Error: \begin{subequations} on input line 4 ended by \end{equation}.
+! Missing $ inserted.
+! Display math should end with $$.
+\documentclass{article}
+\usepackage{amsmath}
+\begin{document}
+\begin{subequations}a\end{equation}
+\end{document}

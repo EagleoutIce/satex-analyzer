@@ -712,7 +712,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         joined_slots, memory_reported, untyped, package_caches, written: _, written_runs: _, build_runs: _, class_caches: _,
         cached_files, preamble: _, kernel: _, lua: _, timings: _, started: _, caching: _, hot: _, probes: _, faults: _, sandboxes: _, context_probes: _, run: _, since: _, stored,
         role_sources: _, tagging: _, probed_roles: _, bib: _, defined: _, scope_rows: _, explained: _, said: _, build_pending: _, build_files: _, origins: _ } = end;
-    let crate::analysis::facts::Facts { defs: _, touched: _, job_ended: _, written_files, absent, found, unread: _, raw_read, shapes, types, length_fonts, vars,
+    let crate::analysis::facts::Facts { defs: _, touched: _, job_ended: _, written_files, absent, later_lines, found, unread: _, raw_read, shapes, types, length_fonts, vars,
         letters, expansions: _, loads, occurrences, literals, diagnostics, skips: _, csnames, slots, groups, ended, raised, spaces,
         kept_spaces, paragraph_enders, conditionals, quantities, colors, items, color_uses, color_stack, text,
         overfull, lines: line_reads, label_counters: _, reads } = facts;
@@ -811,6 +811,7 @@ pub(super) fn splice_out(new: &Analysis, at: &Analysis, end: &mut Analysis, wind
         (rows(&new.limits, &at.limits, limits, |r| span(&r.at)), "limits"), (rows(&new.trace, &at.trace, trace, |r| span(&r.span)), "trace"),
         (members(&n.written_files, &a.written_files, written_files, unplaced(window)), "written files"),
         (members(&new.cached_files, &at.cached_files, cached_files, unplaced(window)), "files served"),
+        (members(&n.later_lines, &a.later_lines, later_lines, unplaced(window)), "lines of later pages"),
         (members(&n.absent, &a.absent, absent, unplaced(window)), "absent"), (members(&n.found, &a.found, found, unplaced(window)), "found"),
         (members(&n.raw_read, &a.raw_read, raw_read, unplaced(window)), "files read raw"),
         (hot(&n.kept_spaces, &a.kept_spaces, kept_spaces, span), "kept spaces"),

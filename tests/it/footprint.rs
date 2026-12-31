@@ -211,7 +211,9 @@ fn a_run_that_stops_early_settles_no_footprint() {
         return;
     }
     let dir = project("unsettled");
-    let a = loading(&dir, &["fpwrites", "fontspec"], &config(&dir));
+    // fontspec ends a pdfTeX run, and a document that names no engine is run under one that suits it
+    let cfg = Config { engine: Some(satex::project::config::Engine::PdfTeX), ..config(&dir) };
+    let a = loading(&dir, &["fpwrites", "fontspec"], &cfg);
     let f = footprint(&a, "fpwrites");
     assert!(!f.settled);
     assert_eq!(guard(&f, "fpwnew"), Some(Guard::Test));

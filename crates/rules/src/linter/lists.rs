@@ -283,7 +283,7 @@ fn numbered(report: &mut Report) {
             false => (close, options.clone()),
         };
         let apart = kept && !text.offset(close).is_some_and(|at| text.body()[at..].starts_with('['));
-        edits.push(Edit { path: path.clone(), start: at, end: at, replacement: added });
+        edits.push(Edit { was: None, path: path.clone(), start: at, end: at, replacement: added });
         let mut bracketed = false;
         for (_, start, end) in &labels {
             let after = text.offset(*end).map_or("", |at| &text.body()[at..]);
@@ -291,7 +291,7 @@ fn numbered(report: &mut Report) {
             let rest = after.trim_start_matches([' ', '\t']);
             let gap = if rest.is_empty() || rest.starts_with(['\n', '\r']) { "" } else { " " };
             let end = Pos::new(end.line, end.col + (after.len() - rest.len()) as u32);
-            edits.push(Edit { path: path.clone(), start: *start, end, replacement: gap.into() });
+            edits.push(Edit { was: None, path: path.clone(), start: *start, end, replacement: gap.into() });
         }
         let mut applicability = Applicability::Safe;
         let mut edits = (!apart).then_some(edits);
@@ -452,7 +452,10 @@ fn labels(list: &List, least: usize) -> Option<Vec<(String, Pos, Pos)>> {
 }
 
 fn rename(list: &List, path: &str, name: &str) -> Vec<Edit> {
-    list.names.iter().map(|&(start, end)| Edit { path: path.into(), start, end, replacement: name.into() }).collect()
+    list.names
+        .iter()
+        .map(|&(start, end)| Edit { was: None, path: path.into(), start, end, replacement: name.into() })
+        .collect()
 }
 
 fn holds_list(analysis: &crate::analysis::machine::Analysis, list: &List) -> bool {

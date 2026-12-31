@@ -14,6 +14,8 @@ pub struct Model {
     pub style: Option<std::rc::Rc<str>>,
     pub types: Vec<String>,
     pub fields: Vec<String>,
+    /// Fields biber reads and does not write (`skipout`).
+    pub skipped: Vec<String>,
     pub of_type: Vec<(String, Vec<String>)>,
     pub required: Vec<(String, Vec<Vec<String>>)>,
     pub datatypes: Vec<(String, String)>,
@@ -64,6 +66,12 @@ impl Model {
     pub fn kind<'a>(&'a self, kind: &'a str) -> &'a str {
         let known = self.types.iter().any(|t| t == kind);
         self.type_aliases.iter().find(|t| t.0 == kind && !known).map_or(kind, |t| t.1.as_str())
+    }
+    /// Whether biber writes the field to the `.bbl`. The run reads whole dates.
+    pub fn passes_on(&self, field: &str) -> bool {
+        !self.biblatex
+            || self.datatypes.iter().any(|d| d.0 == field)
+                && (!self.skipped.iter().any(|f| f == field) || self.datatype(field) == "date")
     }
     pub fn read_as<'a>(&'a self, field: &'a str) -> &'a str {
         self.aliases.iter().find(|a| self.biblatex && a.0 == field).map_or(field, |a| a.1.as_str())
@@ -142,6 +150,7 @@ pub fn of(analysis: &Analysis, path: &str) -> Model {
             model.types.extend(more.types);
             model.fields.extend(more.fields);
             model.datatypes.extend(more.datatypes);
+            model.skipped.extend(more.skipped);
             model.common.extend(more.common);
             model.checks.extend(more.checks);
             more.of_type.into_iter().for_each(|(kind, list)| extend(&mut model.of_type, &kind, list));
@@ -322,6 +331,9 @@ pub fn datamodel(text: &str) -> Model {
                         _ => "literal",
                     };
                     model.datatypes.push((n.clone(), ty.to_string()));
+                    if opts.split(',').any(|o| o.trim() == "skipout") {
+                        model.skipped.push(n.clone());
+                    }
                 }
                 if !out.contains(&n) {
                     out.push(n);

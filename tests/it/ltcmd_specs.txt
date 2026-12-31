@@ -1,0 +1,248 @@
+% name and \ArgumentSpecification: every command of these packages for which \GetDocumentCommandArgSpec answers in the
+% preamble, recorded from pdfLaTeX (TeX Live 2026)
+% `@` names the packages whose document loads the commands that follow. Lines without a specification (wrappers) are left out.
+@acro
+AcroStyle smO{}
+AcroAddRow +m
+AcroPropertiesMap +m
+AcroAcronymsMap +m
+AcroPropertiesSet m+m
+AcroMap m+m
+AcroNeedPackage m
+acsetup +m
+acroloadstyle m
+acuse m
+acreset m
+DeclareAcroProperty st?t!t|t>m
+DeclareAcroPropertyAlias st?t!t|t>mm
+MakeAcroPropertyAlias mm
+NewAcroPreset m+m
+RenewAcroPreset m+m
+DeclareAcroPreset m+m
+UseAcroTemplate O{acronym}mO{1}
+NewAcroTemplate O{acronym}m+m
+RenewAcroTemplate O{acronym}m+m
+SetupAcroTemplate O{acronym}m+m
+SetupNextAcroTemplate O{acronym}m+m
+DeclareAcronym m+m
+DeclareAcroEnding mmm
+DeclareAcroArticle mm
+DeclareAcroTranslation m+m
+AddAcroTranslations m+m
+acfootnote m
+printacronyms o
+acronymsmapTF +m+m+m
+acronymsmapT +m+m
+acronymsmapF +m+m
+acronymsmap +m
+acroprintfield mm
+acroifanyfieldTF mm+m+m
+acroifallfieldsTF mm+m+m
+acrowrite m
+acroshow m
+acroformat mm
+acroifanyTF m+m+m
+acroifanyT m+m
+acroifanyF m+m
+acroifallTF m+m+m
+acroifallT m+m
+acroifallF m+m
+acroifsingleTF +m+m
+acroifsingleT +m
+acroifsingleF +m
+acroiffirstTF +m+m
+acroiffirstT +m
+acroiffirstF +m
+acroiftagTF m+m+m
+acroiftagT m+m
+acroiftagF m+m
+acropages mm
+@chemmacros
+usechemmodule m
+DeclareChemDeprecated mm
+ChemStyle smo
+usechemstyle m
+NewChemMacroset smmm
+ChemCleverefSupport mmomo
+ChemFancyrefSupport mmo
+chemsetup om
+DeclareChemTranslations mm
+DeclareChemTranslation mmm
+AddChemTranslations mm
+AddChemTranslation mmm
+ForAllChemTranslationsDo +m
+p m
+pKa o
+pKb o
+phase m
+DeclareChemIUPAC mm
+NewChemIUPAC mm
+RenewChemIUPAC mm
+ProvideChemIUPAC mm
+LetChemIUPAC mm
+Sconf O{S}
+Rconf O{R}
+DeclareChemIUPACShorthand mm
+NewChemIUPACShorthand mm
+ProvideChemIUPACShorthand mm
+RenewChemIUPACShorthand mm
+RemoveChemIUPACShorthand m
+iupac O{}m
+latin O{}m
+isotope sm
+mech o
+newman od()m
+orbital om
+makepolymerdelims O{}momm
+AddRxnDesc m
+ox sO{}>{\SplitArgument {1}{,}}m
+OX >{\SplitArgument {1}{,}}m
+redox >{\SplitArgument {1}{,}}r()oom
+chemfrac O{text}mm
+NMR sG{}D(){}O{}
+state O{}e{_^}me{_^}
+DeclareChemReactant mm
+reactant st+O{}m
+reactants st+O{}m
+reactantl st+O{}m
+Reactant st+O{}m
+solvent O{}m
+solvents O{}m
+solventl O{}m
+Solvent O{}m
+printreactants s
+@chemformula
+NewChemArrow mm
+DeclareChemArrow mm
+RenewChemArrow mm
+ProvideChemArrow mm
+ShowChemArrow m
+ch O{}m
+chcpd O{}m
+chname R(){}R(){}
+NewChemCompoundProperty mm
+RenewChemCompoundProperty mm
+ProvideChemCompoundProperty mm
+DeclareChemCompoundProperty mm
+RemoveChemCompoundProperty m
+NewChemBond mm
+ProvideChemBond mm
+DeclareChemBond mm
+RenewChemBond mm
+NewChemBondAlias mm
+DeclareChemBondAlias mm
+ShowChemBond m
+bond m
+chstoich m
+NewChemAdditionSymbol mmm
+ProvideChemAdditionSymbol mmm
+RenewChemAdditionSymbol mmm
+DeclareChemAdditionSymbol mmm
+NewChemSymbol mm
+ProvideChemSymbol mm
+RenewChemSymbol mm
+DeclareChemSymbol mm
+chlewis O{}mm
+setchemformula m
+@tabularray,codehigh
+AddToTblrHook mo+m
+AddToTblrHookNext m+m
+NewTblrChildIndexer mO{0}om
+NewTblrChildSelector mO{0}om
+NewTblrTableCommand mO{0}om
+NewTblrContentCommand mO{0}om
+NewTblrDashStyle mm
+NewTblrColumnType mO{0}om
+NewTblrRowType mO{0}om
+NewTblrColumnRowType mO{0}om
+SetTblrInner O{tblr}m
+SetTblrOuter O{tblr}m
+NewTblrEnviron m
+NewTblrTheme m+m
+SetTblrStyle m+m
+DeclareTblrTemplate mm+m
+SetTblrTemplate mm
+UseTblrFont m
+UseTblrColor m
+UseTblrAlign m
+UseTblrHang m
+UseTblrIndent m
+UseTblrTemplate mm
+MapTblrNotes +m
+MapTblrRemarks +m
+TblrNote m
+SetTblrTracing m
+LogTblrTracing m
+NewTblrLibrary mm
+UseTblrLibrary m
+CodeHigh O{}m
+NewCodeHighEnv mm
+NewCodeHighInput mm
+AddCodeHighRule O{latex}mmm
+SetCodeHighStyle O{default}mm
+GetCodeHighStyle O{default}m
+fakeverb +m
+SetCodeHighTracing m
+@siunitx,nicematrix,fontawesome5
+DeclareSIPower +m+mm
+DeclareSIPrefix +mmm
+DeclareSIQualifier +mm
+DeclareSIUnit o+mm
+qty O{}m>{\TrimSpaces }m
+ang O{}>{\SplitArgument {2}{;}}m
+duration O{}>{\SplitArgument {2}{;}}m
+num O{}m
+unit O{}>{\TrimSpaces }m
+qtylist O{}>{\SplitList {;}}m>{\TrimSpaces }m
+numlist O{}>{\SplitList {;}}m
+qtyproduct O{}>{\SplitList {x}}m>{\TrimSpaces }m
+numproduct O{}>{\SplitList {x}}m
+qtyrange O{}mm>{\TrimSpaces }m
+numrange O{}mm
+complexnum O{}>{\SplitArgument {1}{:}}m
+complexqty O{}>{\SplitArgument {1}{:}}mm
+tablenum O{}m
+sisetup m
+DeclareBinaryPrefix +mmm
+DeclareSIPrePower +mm
+DeclareSIPostPower +mm
+si O{}>{\TrimSpaces }m
+SI O{}mo>{\TrimSpaces }m
+SIlist O{}>{\SplitList {;}}m>{\TrimSpaces }m
+SIrange O{}mm>{\TrimSpaces }m
+NiceMatrixOptions m
+AutoNiceMatrixWithDelims mmO{}>{\SplitArgument {1}{-}}mO{}m!O{}
+AutoNiceMatrix O{}mO{}m!O{}
+faPreselectedIcon msO{\str_use:N \l_fontawesome_style_str }
+faIcon sO{\str_use:N \l_fontawesome_style_str }m
+faStyle m
+faRepeat t{1}
+faSignal s
+@hyperref,menukeys,tcolorbox,zref-clever
+AddToDocumentProperties O{\@currname }mm
+SetLinkTargetFilter m
+autoref s
+tcolorboxenvironment m+m
+tcblistof O{\section }mom
+tcbstartrecording O{\jobname .records}
+tcbinputrecords O{\l__tcobox_record_file_str }
+newmenucolortheme  m m m m m O{##3} O{##4} O{##5}
+renewmenucolortheme  m m m m m O{##3} O{##4} O{##5}
+newmenustylesimple s m
+renewmenustylesimple s m
+providemenustylesimple s m
+newmenustyle s m
+renewmenustyle s m
+providemenustyle s m
+changemenuelement s m m m
+drawtikzfolder O{white} O{black}
+newmenumacro m o m
+renewmenumacro m o m
+providemenumacro m o m
+zcDeclareLanguage O{}m
+zcDeclareLanguageAlias mm
+zcsetup m
+zcRefTypeSetup mm
+zcLanguageSetup mm
+zcref sO{}m
+zcpageref sO{}m

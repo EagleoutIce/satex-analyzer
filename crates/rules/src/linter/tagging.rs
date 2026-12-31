@@ -266,7 +266,7 @@ fn move_before(report: &Report, span: Span, to: Span) -> Option<Vec<Edit>> {
     let call = text.slice(Pos::of(span), end)?.to_string();
     let mut out = edits.insert_before(to, &call)?;
     let (from, until) = (Pos::new(span.line, 1), Pos::new(end.line + 1, 1));
-    out.push(Edit { path, start: from, end: until, replacement: String::new() });
+    out.push(Edit { was: None, path, start: from, end: until, replacement: String::new() });
     Some(out)
 }
 
@@ -457,6 +457,7 @@ fn deprecated_testphase(report: &mut Report) {
         }
         let alone = !all.iter().any(|(_, e)| name(e) == "tagging");
         let edit = Edit {
+            was: None,
             path: path.clone(),
             start: text.pos(base + range.start),
             end: text.pos(base + range.end),

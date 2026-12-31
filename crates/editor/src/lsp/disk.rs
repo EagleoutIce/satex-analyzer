@@ -82,8 +82,7 @@ impl Engine {
         let known = |f: &String| std::iter::once(&self.own).chain(self.settings.values()).any(|s| s.faults.contains(f));
         for fault in faults.iter().filter(|f| !known(f)) {
             let message = fault.strip_prefix("satex: ").unwrap_or(fault);
-            let params = serde_json::json!({ "type": lsp_types::MessageType::WARNING, "message": message });
-            self.notify_now(lsp_server::Notification::new("window/showMessage".into(), params));
+            self.warn(message);
         }
         if !std::ptr::eq(cfg, last) {
             self.silenced.clear();

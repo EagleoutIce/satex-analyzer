@@ -790,9 +790,7 @@ impl Machine<'_> {
         let sym = self.intern(&name);
         self.last_named_cs = (!name.is_empty()).then_some(sym);
         crate::analysis::observe::csname(self, &name, span, next);
-        if let Some((from, at)) = self.name_slot.take() {
-            crate::analysis::observe::slot(self, &name, from, at);
-        }
+        crate::analysis::observe::slots(self, &name);
         let before = self.env.read_parts(sym);
         let register = if let Meaning::Register(kind, _) = self.env.shape(sym) {
             crate::analysis::observe::arg_type(self, at, crate::analysis::roles::Ty::Named(kind));
@@ -1055,7 +1053,7 @@ impl Machine<'_> {
                 format!("\\csname has no \\endcsname: {why} after `{}`", n.names[0].1),
             );
         }
-        self.name_slot = n.written_from.zip(n.at);
+        self.name_slot = n.runs;
         let (at, files, spelled) = (n.at.unwrap_or(span), std::mem::take(&mut n.files), acc.spelled());
         (acc.built(), at, files, spelled)
     }

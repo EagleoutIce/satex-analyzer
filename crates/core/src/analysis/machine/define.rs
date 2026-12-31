@@ -239,6 +239,7 @@ impl<'a> Machine<'a> {
                     }
                     _ => by,
                 };
+                let borrowed = !own_command && self.in_group_of_call();
                 let fact = Definition {
                     key: site,
                     call: self.file_call.map(|(_, at)| at),
@@ -260,7 +261,8 @@ impl<'a> Machine<'a> {
                     context: Rc::from(&self.env_stack[..]),
                     via: self.within.last().map(|(sym, _)| *sym),
                     spelled: own_name,
-                    stated: self.file_call.is_some_and(|(_, at)| at == span) || self.after_file_call(span),
+                    stated: (self.file_call.is_some_and(|(_, at)| at == span) || self.after_file_call(span))
+                        && !borrowed,
                     lent: false,
                 };
                 if let Some(capture) = &mut self.package_capture {
@@ -297,6 +299,17 @@ impl<'a> Machine<'a> {
             self.record_metadata(name, copied);
         }
         node
+    }
+
+    /// Whether the innermost group is machinery of the running call: opened since it began, by no
+    /// token of the document's own files.
+    fn in_group_of_call(&mut self) -> bool {
+        self.env.innermost_group().is_some_and(|(opened, site)| {
+            !self.own_file(opened.file)
+                && self
+                    .file_call
+                    .is_some_and(|(_, at)| site.file == at.file && (site.line, site.col) >= (at.line, at.col))
+        })
     }
 
     /// A path running the definition again replaces its own text; another path's text is an

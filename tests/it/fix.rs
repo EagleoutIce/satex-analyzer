@@ -115,7 +115,7 @@ fn a_fix_never_deletes_the_label_a_reference_fix_names() {
     if !installed() {
         return;
     }
-    let source = article("\\section{Intro}\\label{sec:intro}\nSee Section~\\ref{sec:intro2}.\n");
+    let source = article("\\section{Intro}\\label{sec:intro}\nSee Section~\\ref{sec:inrto}.\n");
     let dir = project("dependent", &[("doc.tex", &source)]);
     let path = dir.join("doc.tex");
     let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
@@ -977,7 +977,7 @@ fn fixes_of_one_round_that_clash_go_in_one_at_a_time() {
         "clash",
         &[(
             "doc.tex",
-            "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{s:a} text \\ref{s:b}\n\\end{document}\n",
+            "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{s:alpha} text \\ref{s:aplha}\n\\end{document}\n",
         )],
     );
     let path = dir.join("doc.tex");
@@ -988,7 +988,7 @@ fn fixes_of_one_round_that_clash_go_in_one_at_a_time() {
     let outcome = crate::support::fixpoint(&analysis, &cfg, &keep, true);
     apply::write(&outcome).unwrap();
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("\\label{s:a}") && text.contains("\\ref{s:a}"), "{text}");
+    assert!(text.contains("\\label{s:alpha}") && text.contains("\\ref{s:alpha}"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -1053,6 +1053,136 @@ fn an_undefined_name_offers_no_package_that_leaves_it_undefined() {
     let record = records.first().expect("an undefined name");
     assert!(record["fix"].as_str().is_none_or(|f| !f.contains("pdfpages")), "{record:?}");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn no_beamer_theme_is_offered_for_a_theorem() {
+    if !installed() {
+        return;
+    }
+    let (records, dir) =
+        lint_codes("load-theorem", &article("\\begin{theorem}a\\end{theorem}\n"), "undefined-environment");
+    let _ = std::fs::remove_dir_all(dir);
+    let record = records.first().expect("an undefined environment");
+    assert!(record.get("fix").and_then(|f| f.as_str()).is_none_or(|f| !f.contains("which defines it")), "{record:?}");
+}
+
+/// `\toprule` outside a table fails under every package, and still comes from booktabs.
+#[test]
+fn a_misplaced_use_is_still_offered_its_package() {
+    if !installed() {
+        return;
+    }
+    let dir = project("misplaced-use", &[("doc.tex", &article("\\toprule\n"))]);
+    let path = dir.join("doc.tex");
+    let analysis = Machine::analyze(&article("\\toprule\n"), Some(&path), &crate::support::config());
+    let fixes: Vec<_> =
+        satex::linter::lint(&analysis).iter().filter_map(|r| r.get("fix")?.as_str().map(String::from)).collect();
+    let _ = std::fs::remove_dir_all(dir);
+    assert!(fixes.iter().any(|f| f == "load `booktabs`, which defines it"), "{fixes:?}");
+}
+
+#[test]
+fn every_package_offered_for_a_name_builds_with_pdflatex() {
+    if !installed() {
+        return;
+    }
+    let calls = [
+        "\\begin{theorem}\na\n\\end{theorem}",
+        "\\begin{lemma}\na\n\\end{lemma}",
+        "\\begin{proof}\na\n\\end{proof}",
+        "\\begin{definition}\na\n\\end{definition}",
+        "\\begin{align}\na\n\\end{align}",
+        "\\begin{gather}\na\n\\end{gather}",
+        "\\begin{multline}\na\n\\end{multline}",
+        "\\begin{subequations}\na\n\\end{subequations}",
+        "\\begin{algorithm}\na\n\\end{algorithm}",
+        "\\begin{tcolorbox}\na\n\\end{tcolorbox}",
+        "\\begin{comment}\na\n\\end{comment}",
+        "\\begin{sidewaystable}\na\n\\end{sidewaystable}",
+        "\\begin{landscape}\na\n\\end{landscape}",
+        "\\begin{tasks}\na\n\\end{tasks}",
+        "\\begin{mdframed}\na\n\\end{mdframed}",
+        "\\begin{framed}\na\n\\end{framed}",
+        "\\begin{multicols}{2}\na\n\\end{multicols}",
+        "\\begin{spacing}{2}\na\n\\end{spacing}",
+        "\\begin{subfigure}{3cm}\na\n\\end{subfigure}",
+        "\\begin{wrapfigure}{r}{3cm}\na\n\\end{wrapfigure}",
+        "\\begin{tikzpicture}\n\\draw (0,0) -- (1,1);\n\\end{tikzpicture}",
+        "\\begin{lstlisting}\nx\n\\end{lstlisting}",
+        "\\begin{tabularx}{3cm}{X}\na\n\\end{tabularx}",
+        "\\begin{longtable}{l}\na\n\\end{longtable}",
+        "\\begin{algorithmic}\n\\State x\n\\end{algorithmic}",
+        "$\\begin{cases}\na\n\\end{cases}$",
+        "$\\begin{pmatrix}\na\n\\end{pmatrix}$",
+        "$\\mathbb{R}$",
+        "$\\bm{x}$",
+        "$\\sfrac{1}{2}$",
+        "$\\cancel{x}$",
+        "$a \\coloneqq b$",
+        "$\\mathscr{A}$",
+        "$\\boldsymbol{x}$",
+        "$\\text{a}$",
+        "$\\xrightarrow{a}$",
+        "$\\binom{n}{k}$",
+        "\\textcolor{red}{x}",
+        "\\includegraphics[width=1cm]{example-image}",
+        "\\url{a.org}",
+        "\\href{a.org}{x}",
+        "\\SI{1}{\\meter}",
+        "\\qty{1}{\\meter}",
+        "\\num{1.5}",
+        "\\ce{H2O}",
+        "\\enquote{x}",
+        "\\cref{a}",
+        "a\\xspace b",
+        "\\lipsum[1]",
+        "\\captionof{figure}{x}",
+        "\\todo{x}",
+        "\\FloatBarrier",
+        "\\citet{a}",
+        "\\hl{x}",
+        "\\sout{x}",
+        "\\checkmark",
+        "\\adjustbox{scale=2}{x}",
+        "\\begin{tabular}{l}\n\\toprule a\n\\end{tabular}",
+        "\\begin{tabular}{l}\na\\\\\\midrule b\n\\end{tabular}",
+        "\\begin{tabular}{l}\n\\multirow{2}{*}{a}\n\\end{tabular}",
+        "\\begin{tabular}{l}\n\\makecell{a}\n\\end{tabular}",
+        "\\begin{tabular}{l}\n\\rowcolor{red} a\n\\end{tabular}",
+        "\\begin{tabular}{l}\n\\cellcolor{red} a\n\\end{tabular}",
+        "\\tikz\\draw (0,0) -- (1,1);",
+        "\\begin{tikzpicture}\n\\node {a};\n\\end{tikzpicture}",
+        "\\begin{tikzpicture}\n\\fill (0,0) circle (1);\n\\end{tikzpicture}",
+        "\\begin{figure}\n\\subcaptionbox{x}{y}\n\\end{figure}",
+    ];
+    let mut broken = Vec::new();
+    for (i, call) in calls.iter().enumerate() {
+        let dir = project(&format!("offered-{i}"), &[("doc.tex", &article(&format!("{call}\n")))]);
+        let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+        let path = dir.join("doc.tex");
+        let analysis = Machine::analyze(&std::fs::read_to_string(&path).unwrap(), Some(&path), &cfg);
+        for record in satex::linter::lint(&analysis) {
+            let fix = record.get("fix").and_then(|f| f.as_str()).unwrap_or_default();
+            let Some(package) = fix.strip_prefix("load `").and_then(|f| f.strip_suffix("`, which defines it")) else {
+                continue;
+            };
+            let text = article(&format!("{call}\n"))
+                .replace("\\begin{document}", &format!("\\usepackage{{{package}}}\n\\begin{{document}}"));
+            std::fs::write(&path, text).unwrap();
+            let status = Command::new("pdflatex")
+                .args(["-interaction=batchmode", "-halt-on-error", "doc.tex"])
+                .current_dir(&dir)
+                .stdout(std::process::Stdio::null())
+                .status()
+                .unwrap();
+            if !status.success() {
+                broken.push(format!("{call}: {package}"));
+            }
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+    assert!(broken.is_empty(), "{broken:#?}");
 }
 
 // Kernels before November 2025 define `\newcommand` through `\@yargd@f`, which made it `\long`.

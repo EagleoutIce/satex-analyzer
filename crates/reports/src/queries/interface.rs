@@ -1080,7 +1080,7 @@ pub(crate) fn effects(
         let limits = &analysis.settings.limits;
         match limits.threads {
             0 => limits.workers(HELPERS + 1).saturating_sub(1).min(worth),
-            set => set - 1,
+            _ => limits.workers(usize::MAX) - 1,
         }
     });
     let join = |help: &mut Asker<Pair>| {

@@ -1,8 +1,8 @@
 use super::{Cx, TypePlugin, range};
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::Ty;
-use crate::engine::tex::{Meaning, RegKind};
-use crate::engine::value::{Num, UNIT, UNITS, Value, parse_dimen};
+use crate::engine::tex::RegKind;
+use crate::engine::value::{Num, UNIT, UNITS, parse_dimen};
 use lsp_types::{CompletionItem, CompletionItemKind};
 use serde_json::{Value as Json, json};
 
@@ -149,16 +149,7 @@ fn register(analysis: &Analysis, hit: &super::Hit) -> Option<(String, Num)> {
     Some((name.to_string(), register_value(analysis, name)?))
 }
 
-pub(in crate::lsp) fn register_value(analysis: &Analysis, name: &str) -> Option<Num> {
-    let sym = analysis.interner.lookup(name)?;
-    let Meaning::Register(kind, n) = analysis.env.meaning(sym) else { return None };
-    let reg = analysis.interner.lookup(&format!("\u{2}{}{n}", kind.as_str()))?;
-    analysis.env.num(reg).map(|n| n.1).or_else(|| match analysis.env.value(reg) {
-        Value::Glue(g) => Some(Num::exact(g.width)),
-        Value::GlueNum { hull, .. } => Some(hull.width),
-        _ => None,
-    })
-}
+pub(in crate::lsp) use crate::queries::query::register_value;
 
 fn unit(name: &str) -> Option<(i64, i64)> {
     UNITS.iter().find(|(u, ..)| *u == name).map(|&(_, n, d)| (n, d))

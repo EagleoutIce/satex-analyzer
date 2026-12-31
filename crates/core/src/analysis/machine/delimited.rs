@@ -139,6 +139,11 @@ impl<'a> Machine<'a> {
                         let opener = self.scan_starts.last().map_or(span, |s| s.2);
                         self.ran_off.get_or_insert(opener);
                     }
+                    if let Some(lacked) = self.probe_demand(&out, delimiter, crate::analysis::probe::Want::Until)
+                        && let Some(watch) = &mut self.probe
+                    {
+                        watch.lacked.get_or_insert(lacked);
+                    }
                     return gives_back(self, &mut out, k, span, "the end of the file", &mark, fuzzy);
                 }
                 break;
@@ -1133,14 +1138,22 @@ impl<'a> Machine<'a> {
         if self.probe.as_ref().is_none_or(|watch| watch.demand.is_some()) {
             return;
         }
-        let Some(at) = found.iter().find(|t| self.of_probe(t)).map(|t| t.span.col.saturating_sub(1) as usize) else {
-            return;
-        };
+        let demand = self.probe_demand(found, wanted, want);
+        if let Some(watch) = &mut self.probe {
+            watch.demand = demand;
+        }
+    }
+
+    fn probe_demand(
+        &self,
+        found: &[Token],
+        wanted: &[Tok],
+        want: crate::analysis::probe::Want,
+    ) -> Option<crate::analysis::probe::Demand> {
+        let at = found.iter().find(|t| self.of_probe(t))?.span.col.saturating_sub(1) as usize;
         let toks: Vec<Token> = wanted.iter().map(|t| Token::new(*t, Span::default())).collect();
         let text = crate::engine::tex::detokenize(&toks, &self.out.interner);
-        if let Some(watch) = &mut self.probe {
-            watch.demand = Some(crate::analysis::probe::Demand { at, text, want });
-        }
+        Some(crate::analysis::probe::Demand { at, text, want })
     }
 
     pub fn read_optional(&mut self, open: char, close: char) -> Option<Vec<Token>> {

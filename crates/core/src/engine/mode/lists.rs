@@ -143,6 +143,7 @@ impl Machine<'_> {
             if matches!(item, Item::Box(_) | Item::Rule { .. } | Item::Unknown) { MATERIAL | BOXED } else { MATERIAL };
         if self.mode.meets(Modes::VERTICAL) {
             self.page_so_far_moved(false);
+            self.page_may_break(&item);
             self.contribute(&item);
             *self.main_tail = match (self.mode == Modes::VERTICAL, &item) {
                 (false, _) | (_, Item::Unknown | Item::Glue(_, None)) => Last::UNKNOWN,

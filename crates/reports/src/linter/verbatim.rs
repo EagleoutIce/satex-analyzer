@@ -166,7 +166,7 @@ fn closing(text: &Text, name: &str, from: u32) -> Option<(u32, u32)> {
         }
         if let Some(at) = body[start..].find(&needle) {
             let end = start + at + needle.len();
-            return Some((line, body[..end].chars().count() as u32 + 1));
+            return Some((line, crate::engine::source::col_of_byte(body, end)));
         }
     }
     None

@@ -112,6 +112,23 @@ pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>, args: &[S
     }
 }
 
+/// Refuses an option only other queries take, rather than answer as if it were not there.
+pub fn foreign(query: Query, given: &[(&str, bool)]) -> Result<(), String> {
+    let clones = ("clones", query == Query::Clones);
+    for &(flag, _) in given.iter().filter(|g| g.1) {
+        let (owner, takes_it) = match flag {
+            "--at" => ("explain, scope and dependency-graph", takes(query.name()).contains(&"at")),
+            "--depth" => ("summary", query == Query::Summary),
+            "--texlive" => ("compat and tlver", matches!(query, Query::Compat | Query::Tlver)),
+            _ => clones,
+        };
+        if !takes_it {
+            return Err(format!("`{flag}` is for {owner}, not `{}`", query.name()));
+        }
+    }
+    Ok(())
+}
+
 /// The rows about one of `names`: a control sequence with or without its backslash, a package with or without its `.sty`.
 pub fn of_names(query: &str, rows: Vec<Record>, names: &[String]) -> Result<Vec<Record>, String> {
     const ABOUT: [&str; 4] = ["name", "package", "file", "path"];
@@ -237,7 +254,12 @@ pub fn run(
     if query == Query::Typeset && context.format.is_text() {
         for r in &super::render::shown(records) {
             let field = |k: &str| r.get(k).and_then(Json::as_str).unwrap_or("");
-            let (kind, detail) = (field("kind"), field("detail"));
+            let (kind, mut detail) = (field("kind"), field("detail").to_string());
+            match r.get("covered").map(|c| c.is_boolean()) {
+                Some(true) => detail.push_str("  (covered)"),
+                Some(false) => detail.push_str("  (partly covered)"),
+                None => {}
+            }
             match (r.get("line"), r.get("col"), field("origin")) {
                 (Some(l), Some(c), origin) if origin != "library" => {
                     let _ = writeln!(out, "{l}:{c}  {kind}  {detail}");

@@ -139,7 +139,7 @@ fn every_fact(a: &Analysis) -> Vec<(&'static str, Vec<String>)> {
             f.diagnostics.iter().map(|d| format!("{} {:?} {} {}", d.code, d.span, d.message, d.count)).collect(),
         ),
         ("csnames", sorted(f.csnames.iter().map(|(k, v)| format!("{k:?} {v:?}")).collect())),
-        ("slots", sorted(f.slots.iter().map(|(k, v)| format!("{k:?} {v}")).collect())),
+        ("slots", sorted(f.slots.iter().map(|(k, v)| format!("{k:?} {v:?}")).collect())),
         ("groups", f.groups.iter().map(|g| format!("{g:?}")).collect()),
         ("raised", f.raised.iter().map(|r| format!("{} {} {:?} {}", n(r.name), r.text, r.span, r.certain)).collect()),
         ("spaces", sorted(f.spaces.iter().map(|(k, v)| format!("{k:?} {v:?}")).collect())),

@@ -299,7 +299,7 @@ impl Machine<'_> {
     }
 
     pub(crate) fn forget_main_tail(&mut self, p: crate::engine::builtins::Primitive) {
-        use crate::engine::builtins::Primitive as P;
+        use crate::engine::builtins::{PdfOp, Primitive as P, Syntax as S};
         let unknown = matches!(self.main_tail.peek(), Last::Unknown(_)) && !self.recording_load();
         if !self.mode.meets(Modes::VERTICAL) || unknown {
             return;
@@ -320,6 +320,10 @@ impl Machine<'_> {
                 | P::RegisterDef(_)
                 // tex.web §§ 1242-1248
                 | P::Special(_)
+                // Its node is appended next, and that alone says what the list ends with.
+                | P::Write
+                | P::Command(S::OpenOut | S::CloseOut | S::Whatsit | S::PdfColorStack | S::PdfStartLink | S::PdfDest)
+                | P::Pdf(PdfOp::Literal | PdfOp::Special)
                 | P::FontDef
                 | P::Arith(_)
                 | P::IntegerParameter

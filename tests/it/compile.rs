@@ -228,6 +228,88 @@ fn pdf_text(pdf: &std::path::Path) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
+/// An engine killed, or one that could not write, leaves the last good PDF and nothing the next build takes as done.
+#[cfg(unix)]
+#[test]
+fn a_pass_cut_off_is_not_stored_as_done() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Ok(real) = satex::project::paths::which("pdflatex") else { return };
+    if !crate::support::installed() || satex::project::paths::which("pdftotext").is_err() {
+        return;
+    }
+    let root = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-cut"));
+    let (bin, dir, flag) = (root.join("bin"), root.join("doc"), root.join("cut"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    // the second pass of a build dies as the flag says, after it cut the PDF and the `.aux`
+    let wrapper = format!(
+        "#!/bin/sh\ncase \"$*\" in *-ini*) exec {real} \"$@\";; esac\n[ -e {flag} ] || exec {real} \"$@\"\n\
+         [ -e {flag}.second ] || {{ : > {flag}.second; exec {real} \"$@\"; }}\n\
+         how=$(cat {flag}); rm {flag} {flag}.second\n: > u.pdf; printf '\\\\relax \\\\newlabel{{' > u.aux\n\
+         [ $how = kill ] && kill -9 $$\necho cut > u.log; exit 1\n",
+        real = real.display(),
+        flag = flag.display()
+    );
+    std::fs::write(bin.join("pdflatex"), wrapper).unwrap();
+    std::fs::set_permissions(bin.join("pdflatex"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths([bin].into_iter().chain(std::env::split_paths(&path))).unwrap();
+    std::fs::write(dir.join("satex.yaml"), "compile:\n  warm: false\n  snapshots: off\n").unwrap();
+    let write = |title: &str| {
+        let text = format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\tableofcontents\n\\section{{{title}}}\n\\end{{document}}\n"
+        );
+        std::fs::write(dir.join("u.tex"), text).unwrap();
+    };
+    let build = || satex_build_under(&dir, "u.tex", Some(path.clone()));
+    for (how, old, new) in [("kill", "Alpha", "Bravo"), ("full", "Bravo", "Delta")] {
+        write(old);
+        build();
+        write(new);
+        std::fs::write(&flag, how).unwrap();
+        let (rows, said) = build();
+        assert!(!flag.exists() && rows.iter().any(|r| r["severity"] == "error"), "{how}: {rows:?}\n{said}");
+        assert!(pdf_text(&dir.join("u.pdf")).contains(old), "{how}: the last good PDF is gone: {said}");
+        let (rows, said) = build();
+        assert!(!said.contains("up to date"), "{how}: {said}");
+        assert!(rows.iter().all(|r| r["severity"] != "error"), "{how}: {rows:?}\n{said}");
+        assert!(pdf_text(&dir.join("u.pdf")).contains(new), "{how}: {said}");
+    }
+}
+
+/// An edit while a pass runs is not in the PDF, so the next build runs.
+#[cfg(unix)]
+#[test]
+fn an_edit_during_a_build_is_built_next() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let Ok(real) = satex::project::paths::which("pdflatex") else { return };
+    if !crate::support::installed() || satex::project::paths::which("pdftotext").is_err() {
+        return;
+    }
+    let root = crate::support::scratch_dir(crate::support::tmp_root().join("satex-compile-during"));
+    let (bin, dir, next) = (root.join("bin"), root.join("doc"), root.join("next.tex"));
+    std::fs::create_dir_all(&bin).unwrap();
+    std::fs::create_dir_all(&dir).unwrap();
+    // saves the next text once the pass has read the old one
+    let wrapper = format!(
+        "#!/bin/sh\n{real} \"$@\"\ns=$?\ncase \"$*\" in *-ini*) ;; *) [ -e {next} ] && mv {next} u.tex;; esac\nexit $s\n",
+        real = real.display(),
+        next = next.display()
+    );
+    std::fs::write(bin.join("pdflatex"), wrapper).unwrap();
+    std::fs::set_permissions(bin.join("pdflatex"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let path = std::env::join_paths([bin].into_iter().chain(std::env::split_paths(&path))).unwrap();
+    std::fs::write(dir.join("satex.yaml"), "compile:\n  warm: false\n  snapshots: off\n").unwrap();
+    let text = |word: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{word}\n\\end{{document}}\n");
+    std::fs::write(dir.join("u.tex"), text("Alpha")).unwrap();
+    std::fs::write(&next, text("Bravo")).unwrap();
+    let build = || satex_build_under(&dir, "u.tex", Some(path.clone()));
+    build();
+    let (_, said) = build();
+    assert!(!said.contains("up to date") && pdf_text(&dir.join("u.pdf")).contains("Bravo"), "{said}");
+}
+
 #[test]
 fn the_satex_build_equals_latexmk_across_edits() {
     let tools = ["pdflatex", "latexmk", "bibtex", "makeindex", "pdftotext"];

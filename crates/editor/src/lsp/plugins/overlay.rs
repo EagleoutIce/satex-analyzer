@@ -139,7 +139,7 @@ fn material(doc: &Text, at: usize) -> Option<(usize, usize)> {
 fn shown(a: &Analysis, cx: &Cx, slides: &[Range<u32>], from: usize, to: usize) -> Vec<usize> {
     let Some(file) = super::super::type_at::file_of(a, cx.path) else { return Vec::new() };
     let (s, e) = (cx.doc.pos(from), cx.doc.pos(to));
-    let hidden = crate::queries::query::invisible(&a.facts.literals);
+    let hidden = crate::queries::query::covered(a);
     let text = &a.facts.text;
     let inside = |i: usize| {
         text.at.get(i).is_some_and(|spot| {
@@ -147,7 +147,7 @@ fn shown(a: &Analysis, cx: &Cx, slides: &[Range<u32>], from: usize, to: usize) -
             spot.span.file == file && (s.line, s.col) <= at && at < (e.line, e.col)
         })
     };
-    let visible = |i: u32| !hidden.iter().any(|r| r.contains(&i));
+    let visible = |i: u32| !hidden.has(i as usize);
     (slides.iter().enumerate())
         .filter(|(_, r)| (r.start..r.end).any(|i| visible(i) && inside(i as usize)))
         .map(|(k, _)| k + 1)

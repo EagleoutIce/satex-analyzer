@@ -831,7 +831,10 @@ fn switched_off(hidden: &[Record]) -> Option<String> {
         (false, true) => "the project's satex.yaml",
         (false, false) => return None,
     };
-    let n = hidden.iter().filter(|r| field(r, crate::linter::SUPPRESSED) != crate::linter::SETTINGS).count();
+    let n = hidden
+        .iter()
+        .filter(|r| matches!(field(r, crate::linter::SUPPRESSED).as_str(), "document" | "project"))
+        .count();
     let is = if n == 1 { "is" } else { "are" };
     Some(format!("{} {is} switched off by {who}", plural(n, "security finding")))
 }
@@ -872,9 +875,11 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record
         verdict::Weight::Warning => WARNING,
         verdict::Weight::Imprecision => IMPRECISION,
     };
+    let outside = |r: &&Record| field(r, crate::linter::SUPPRESSED) == crate::linter::OUTSIDE;
+    let dropped = records.iter().find(outside).map(|r| format!("; {}", field(r, "message"))).unwrap_or_default();
     match on_terminal() {
-        true => format!("{}{style}{verdict}{style:#}\n", label(" · ")),
-        false => format!("{style}{verdict}{style:#}\n"),
+        true => format!("{}{style}{verdict}{dropped}{style:#}\n", label(" · ")),
+        false => format!("{style}{verdict}{dropped}{style:#}\n"),
     }
 }
 

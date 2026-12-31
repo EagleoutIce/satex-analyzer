@@ -317,3 +317,68 @@ A\cite[348, 349]{jour}.
     let errors: Vec<_> = findings.iter().filter(|finding| finding["category"] == "correctness").collect();
     assert!(errors.is_empty(), "{errors:?}");
 }
+
+/// The errors `satex lint` reports for `doc` with `bib`, as `file:line:col message`.
+fn errors(tag: &str, doc: &str, bib: &str) -> Vec<String> {
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-bbl-errors-{tag}")));
+    std::fs::write(dir.join("main.tex"), doc).unwrap();
+    std::fs::write(dir.join("refs.bib"), bib).unwrap();
+    let args = ["lint", "--no-config", "--format", "json", "--filter", "code=raised-error", "main.tex"];
+    let out = crate::support::satex().args(args).current_dir(dir).output().unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let shown = |r: &serde_json::Value| {
+        format!("{}:{}:{} {}", r["file"].as_str().unwrap(), r["line"], r["col"], r["message"].as_str().unwrap())
+    };
+    rows.iter().map(shown).collect()
+}
+
+/// biber 2.21 writes the text of a field as it stands: pdflatex then says "Missing $ inserted." for the `_` and
+/// "Misplaced alignment tab character &.".
+#[test]
+fn a_raw_special_character_of_a_field_errs_where_the_field_stands() {
+    if crate::support::missing(&["kpsewhich"]) {
+        return;
+    }
+    let entry =
+        |field: &str| format!("@book{{a,\n  author = {{Ann Bee}},\n  title = {{T}},\n  year = 2020,\n  {field}\n}}\n");
+    let doc = biber("\\cite{a}", "numeric");
+    for (tag, field, error) in [
+        ("sub", "publisher = {snake_case}", "Missing $ inserted"),
+        ("tab", "note = {R & D}", "Misplaced alignment tab character &"),
+    ] {
+        let found = errors(tag, &doc, &entry(field));
+        assert!(found.iter().any(|f| f == &format!("refs.bib:5:3 {error}")), "{field}: {found:?}");
+    }
+    // escaped, in math, read verbatim, or in a field that biber drops or no style prints
+    for (tag, field) in [
+        ("escaped", "note = {R \\& D 5\\% \\_x}"),
+        ("math", "note = {$a_1$}"),
+        ("url", "url = {https://a.org/b_c?d=1&e=2%20}, doi = {10.1/a_b}"),
+        ("unknown", "bdsk-url-1 = {a_b}, timestamp = {a & b}"),
+        ("abstract", "abstract = {a_b & c}, keywords = {a_b}"),
+    ] {
+        assert_eq!(errors(tag, &doc, &entry(field)), Vec::<String>::new(), "{field}");
+    }
+}
+
+/// Only the `.bbl` satex writes for the job tells of an entry: multibib and `\\input` read others. bibtex 0.99e wrote
+/// `web.bbl` from an entry with a raw `_`, and pdflatex names its line 5.
+#[test]
+fn an_error_in_another_bbl_stays_there() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-bbl-other"));
+    let doc = "\\documentclass{article}\n\\begin{document}\n\\cite{a}\n\\bibliographystyle{plain}\n\\bibliography{refs}\n\
+               \\input{web.bbl}\n\\end{document}\n";
+    let web = "\\begin{thebibliography}{1}\n\n\\bibitem{w}\nCy Dee.\n\\newblock A snake_case page.\n\n\\end{thebibliography}\n";
+    let bib = "@book{a,\n  author = {Ann Bee},\n  title = {T},\n  publisher = {P},\n  year = 2020\n}\n";
+    for (name, text) in [("main.tex", doc), ("web.bbl", web), ("refs.bib", bib)] {
+        std::fs::write(dir.join(name), text).unwrap();
+    }
+    let args = ["lint", "--no-config", "--format", "json", "--filter", "code=raised-error", "main.tex"];
+    let out = crate::support::satex().args(args).current_dir(dir).output().unwrap();
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let places: Vec<_> = rows.iter().map(|r| (r["file"].as_str().unwrap(), r["line"].as_u64().unwrap())).collect();
+    assert!(places.contains(&("web.bbl", 5)) && places.iter().all(|p| p.0 == "web.bbl"), "{places:?}");
+}

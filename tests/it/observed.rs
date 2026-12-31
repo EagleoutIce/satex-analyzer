@@ -499,7 +499,11 @@ fn includeonly_is_suggested_for_costly_included_parts_built_whole() {
     let mut cfg = crate::support::config();
     cfg.lints.build_cost.characters = 0;
     let whole = analyze_in_with("includeonly-whole", &doc(""), &parts, &cfg);
-    assert_eq!(findings(&whole, "includeonly-available").len(), 1);
+    let records = satex::linter::lint(&whole);
+    let found: Vec<_> = records.iter().filter(|r| r["code"] == "includeonly-available").collect();
+    assert_eq!(found.len(), 1, "{found:?}");
+    let written = found[0]["edits"][0]["replacement"].as_str().unwrap_or_default().trim();
+    assert_eq!(written, r"\includeonly{part-a,part-b}");
     assert!(findings(&whole, "unused-label").is_empty());
     let only = analyze_in_with("includeonly-only", &doc("\\includeonly{part-a}\n"), &parts, &cfg);
     assert!(findings(&only, "includeonly-available").is_empty());

@@ -321,7 +321,7 @@ fn space_before(analysis: &Analysis, source: &Text, span: Span) -> Option<(Span,
     }
     // tex.web § 348: leading spaces give no token, so the line end above is the space.
     let above = span.line.checked_sub(1).filter(|line| *line > 0)?;
-    let at = Span { file: span.file, line: above, col: source.columns(above).len() as u32 + 1 };
+    let at = Span { file: span.file, line: above, col: Pos::new(above, 1).past(source.line(above)).col };
     analysis.facts.spaces.get(&at).map(|modes| (at, 1, *modes))
 }
 
@@ -333,6 +333,7 @@ fn glue_before(report: &Report, span: Span) -> Option<(String, Rc<Text>, Span, u
 
 fn write_over(path: &str, at: Span, width: u32, with: &str) -> Vec<Edit> {
     vec![Edit {
+        was: None,
         path: path.to_string(),
         start: Pos::new(at.line, at.col),
         end: Pos::new(at.line, at.col + width),
@@ -771,7 +772,8 @@ fn sentence_capital(report: &mut Report) {
         let typed: String = text.columns(space.line).iter().skip(space.col as usize).take(5).collect();
         if typed == r"\cref" {
             let c = Pos::new(space.line, space.col + 2);
-            let edit = Edit { path, start: c, end: Pos::new(space.line, space.col + 3), replacement: "C".into() };
+            let edit =
+                Edit { was: None, path, start: c, end: Pos::new(space.line, space.col + 3), replacement: "C".into() };
             let fix = Fix::new("write `\\Cref`", Applicability::Unsafe, Some(vec![edit]));
             report.add_fix(Span { col: space.col + 1, ..space }, "lowercase", message, fix);
         }
@@ -825,6 +827,14 @@ fn space_before_punctuation(report: &mut Report) {
         if view.char_at(i - 1) == Some(' ') || !view.joined(i + 1) && ends.is_none() {
             continue;
         }
+        // no mark of the word before it: an ellipsis (`Wort ... und`) or the start of a name (`.NET`, `.5`)
+        // detached only before a space, an end or what closes
+        let starts = view.char_at(at + 1).is_some_and(|c| !c.is_whitespace() && !")]}'\"’”»,;:!?".contains(c));
+        let dot = |k: usize| view.char_at(k) == Some('.');
+        let spaced = |space: usize, k: usize| view.char_at(space) == Some(' ') && dot(k);
+        if mark == '.' && (starts || dot(at + 1) || spaced(at + 1, at + 2) || at > 1 && spaced(i, i - 1)) {
+            continue;
+        }
         if mark == ':' && matches!(view.char_at(i + 2), Some(':' | '=')) {
             continue;
         }
@@ -872,7 +882,7 @@ fn double_space(report: &mut Report) {
             (read && blanks > 0).then(|| (at, Pos::new(at.line, col + blanks)))
         });
         if let Some((at, end)) = found.filter(|(at, _)| view.prose_at(*at)) {
-            ties.push((at, Edit { path, start: Pos::of(at), end, replacement: String::new() }));
+            ties.push((at, Edit { was: None, path, start: Pos::of(at), end, replacement: String::new() }));
         }
     }
     for (at, edit) in ties {

@@ -6,6 +6,7 @@
 use crate::analysis::facts::Code;
 mod argument_hover;
 mod batch;
+mod beside;
 mod bib;
 #[cfg(not(target_os = "emscripten"))]
 pub use batch::lines;
@@ -1258,6 +1259,7 @@ struct Engine {
     typeset: typeset_stream::TypesetStream,
     blank: Option<Rc<Analysis>>,
     published: HashMap<Uri, (std::rc::Weak<Analysis>, PublishDiagnosticsParams)>,
+    beside: beside::Beside,
     streamed: stream::Sent,
     edited: HashMap<Uri, std::time::Instant>,
     heard: Option<std::time::Instant>,
@@ -1354,6 +1356,7 @@ impl Engine {
             typeset: typeset_stream::TypesetStream::new(part),
             blank: None,
             published: HashMap::default(),
+            beside: Default::default(),
             streamed: Default::default(),
             edited: HashMap::default(),
             heard: None,
@@ -1452,7 +1455,6 @@ impl Engine {
         phases.lap("rows");
         if fresh {
             // Findings go out first. What completions and hovers need of the whole run is built when idle.
-            let before = self.published.get(uri).and_then(|(run, _)| run.upgrade());
             self.install(uri, &analysis, &text, changed);
             self.install_beside(uri, &analysis);
             phases.lap("install");
@@ -1475,19 +1477,6 @@ impl Engine {
                     .map(|(code, took, _)| format!("{code} {:.2}s", took.as_secs_f64()))
                     .collect();
                 crate::util::progress::note!("satex: slowest rules: {}", slow.join(", "));
-            }
-            // a run cut short says nothing about the files it did not reach, so they keep their findings
-            if let Some(before) = before.filter(|b| !Rc::ptr_eq(b, &analysis) && !analysis.stopped()) {
-                let unread: Vec<Uri> = (self.published.iter())
-                    .filter(|(u, (run, _))| *u != uri && run.upgrade().is_some_and(|r| Rc::ptr_eq(&r, &before)))
-                    .map(|(u, _)| u.clone())
-                    .filter(|u| self.docs.contains_key(u) && !self.dirty.contains(u))
-                    .collect();
-                // the document left them: none of their findings until they are edited, shown or read again
-                for uri in unread {
-                    self.clear_findings(&uri);
-                    self.left.insert(uri);
-                }
             }
             self.before = prior.clone();
             if self.inbox.is_none() {
@@ -1516,11 +1505,41 @@ impl Engine {
                 .collect();
             self.send_diagnostics(again);
         }
+        self.regroup(uri, &analysis);
         // after an edit the page has the names of the run before: those that changed wait for the idle work
         if self.before.is_none() {
             self.list_names(&analysis);
         }
         crate::util::progress::idle();
+    }
+
+    /// The open files that left `analysis`'s root or joined it are read again, on their own or under it, so that what
+    /// is shown of them does not say where they were before. A run cut short does not tell which files its root reads.
+    fn regroup(&mut self, uri: &Uri, analysis: &Analysis) {
+        if analysis.stopped() {
+            return;
+        }
+        let root = canonical(analysis.main_path());
+        let reads: HashSet<PathBuf> = analysis.file_names().iter().map(|f| canonical(Path::new(f))).collect();
+        let moved: Vec<(Uri, bool)> = (self.docs.iter())
+            .filter(|(u, _)| *u != uri && !self.dirty.contains(u))
+            .filter_map(|(u, d)| {
+                let (path, was) = (canonical(&d.path), d.analysis.as_ref()?);
+                let under = canonical(was.main_path()) == root;
+                let now = reads.contains(&path);
+                (under != now && (under || self.orphans.contains(&path))).then(|| (u.clone(), under))
+            })
+            .collect();
+        for (uri, left) in moved {
+            if left {
+                self.clear_findings(&uri);
+            }
+            // the page runs a file it does not show only when it is shown (`satex/analyze`)
+            match left && self.inbox.is_none() {
+                true => _ = self.left.insert(uri),
+                false => self.mark_dirty(&uri),
+            }
+        }
     }
 
     /// A run stopped before its rules ended sends no findings, and no later run does it for the page.
@@ -1769,7 +1788,13 @@ impl Engine {
     ) {
         let orphan = self.orphans.contains(&canonical(path));
         let open: Vec<PathBuf> = if orphan { Vec::new() } else { self.open_paths() };
-        let open: Vec<&Path> = open.iter().map(PathBuf::as_path).collect();
+        // the author's files the run read, open or not
+        let authored: Vec<PathBuf> = (analysis.file_names().into_iter().enumerate())
+            .filter(|(i, _)| !orphan && analysis.project_file(*i as crate::engine::tex::FileId))
+            .map(|(_, name)| PathBuf::from(name))
+            .filter(|p| p.is_file())
+            .collect();
+        let shown: Vec<&Path> = open.iter().chain(&authored).map(PathBuf::as_path).collect();
         let root = canonical(analysis.main_path());
         let recorder = crate::project::overlay::Recorder::start();
         let (mut published, candidates) = self.serving(|engine| {
@@ -1784,7 +1809,7 @@ impl Engine {
             laps.lap("rules");
             let candidates = crate::linter::style_candidates(&records, &analysis.settings.lints.style_prompt);
             laps.lap("style");
-            let published = publish(&mut engine.actions, analysis, records, path, &open);
+            let published = publish(&mut engine.actions, analysis, records, path, &shown);
             laps.lap("diagnostics");
             (published, candidates)
         });
@@ -1821,6 +1846,15 @@ impl Engine {
                 ..Default::default()
             });
         }
+        // the others go to `beside`, which also forgets the roots no document belongs to any more
+        let open: HashSet<Uri> = open.iter().map(|p| handlers::path_uri(&p.display().to_string())).collect();
+        let others: Vec<PublishDiagnosticsParams> = (authored.iter())
+            .map(|p| handlers::path_uri(&p.display().to_string()))
+            .filter_map(|uri| published.iter().find(|p| p.uri == uri).cloned())
+            .collect();
+        let mut touched = self.beside.run(&root, others, !analysis.stopped());
+        let roots = self.roots();
+        touched.extend(self.beside.keep_roots(|r| r == root || roots.contains(r)));
         published.retain(|p| self.docs.values().any(|d| handlers::path_uri(&d.path.display().to_string()) == p.uri));
         published.retain_mut(|p| {
             if let Some(shift) = shift.filter(|_| p.uri == own) {
@@ -1837,6 +1871,7 @@ impl Engine {
             !last.is_some_and(|(run, last)| last == *p && run.upgrade().is_some_and(|r| Rc::ptr_eq(&r, analysis)))
         });
         self.send_diagnostics(published);
+        self.tell_beside(touched, &open);
         if !analysis.stopped() {
             self.tell_missing(analysis);
         }
@@ -2015,6 +2050,17 @@ impl Engine {
 
     fn versions(&self) -> Vec<(PathBuf, i32)> {
         self.docs.values().map(|d| (d.path.clone(), d.version)).collect()
+    }
+
+    /// The main files of the open documents' runs.
+    fn roots(&self) -> HashSet<PathBuf> {
+        let runs = self.docs.values().filter_map(|d| d.analysis.as_ref());
+        runs.map(|a| canonical(a.main_path())).collect()
+    }
+
+    fn tell_beside(&mut self, uris: Vec<Uri>, open: &HashSet<Uri>) {
+        let news = self.beside.news(uris, |u| open.contains(u) || self.docs.contains_key(u));
+        self.send_diagnostics(news);
     }
 
     fn open_paths(&self) -> Vec<PathBuf> {
@@ -2634,6 +2680,42 @@ impl Engine {
         }
     }
 
+    /// Runs the renamed document on the states of the last run, so only what the edits changed runs again.
+    fn rename(&mut self, uri: &Uri, pos: Position, new_name: &str) -> Result<lsp_types::WorkspaceEdit, String> {
+        let doc = self.docs.get(uri).ok_or("document is not open")?;
+        let analysis = doc.analysis.clone().ok_or("document is not open")?;
+        let (path, text) = (doc.path.display().to_string(), Text::new(doc.text.clone()));
+        let root = PathBuf::from(analysis.file_name(analysis.main_file));
+        let (edit, note) = handlers::rename(&analysis, &text, &path, pos, new_name, || {
+            let source = crate::project::overlay::read_to_string(&root).ok()?;
+            let cfg = self.settings_of(&root, &source);
+            let stale = self.newer_text();
+            let (after, cut) = crate::analysis::probe::cancellable(stale, || match discovery::is_document(&source) {
+                true => {
+                    let states = self.states(&root, cfg);
+                    (states.between_runs, states.hooks) = (None, RunHooks::default());
+                    crate::analysis::machine::Machine::build(states, &source, &root, cfg, true)
+                }
+                false => crate::analysis::machine::Machine::analyze_after(
+                    &source,
+                    Some(&root),
+                    cfg,
+                    Some(&analysis.interner),
+                ),
+            });
+            (!cut).then_some(after)
+        })?;
+        if let Some(message) = note {
+            self.warn(&message);
+        }
+        Ok(edit)
+    }
+
+    fn warn(&self, message: &str) {
+        let params = serde_json::json!({ "type": lsp_types::MessageType::WARNING, "message": message });
+        self.notify_now(Notification::new("window/showMessage".into(), params));
+    }
+
     fn shown(&mut self, uri: &Uri) {
         if self.inbox.is_some() || self.docs.get(uri).is_none_or(|d| d.analysis.is_none()) {
             self.fresh(uri);
@@ -2779,7 +2861,11 @@ impl Engine {
                 }
             }
             EngineMsg::Close(uri) => {
-                // Clear a closed file's findings now: no later run would.
+                // Clear a closed file's findings now; what a root still finds there follows below.
+                if self.beside.forget(&uri) && !self.published.contains_key(&uri) {
+                    let (uri, diagnostics) = (uri.clone(), Vec::new());
+                    self.send_diagnostics(vec![PublishDiagnosticsParams { uri, diagnostics, version: None }]);
+                }
                 self.clear_findings(&uri);
                 self.edited.remove(&uri);
                 crate::util::lock(&self.hovers.offers).close(&uri);
@@ -2790,6 +2876,9 @@ impl Engine {
                 let roots: HashSet<PathBuf> =
                     (docs.values()).filter_map(|d| d.analysis.as_ref()).map(|a| canonical(a.main_path())).collect();
                 self.owners.retain(|_, root| roots.contains(&canonical(root)));
+                let mut touched = self.beside.keep_roots(|r| roots.contains(r));
+                touched.push(uri.clone());
+                self.tell_beside(touched, &Default::default());
                 self.actions.remove(&uri);
                 self.dirty.retain(|d| d != &uri);
                 self.preambles.remove(&uri);
@@ -2887,12 +2976,8 @@ impl Engine {
             }
             EngineMsg::Rename(uri, pos, new_name, reply) => {
                 self.fresh(&uri);
-                let path = path_of(&self.docs, &uri);
-                let result = with_doc(&self.docs, &uri, |analysis, text| {
-                    handlers::rename(analysis, text, &path, pos, &new_name)
-                })
-                .unwrap_or_else(|| Err("document is not open".to_string()));
-                let _ = reply.send(result);
+                let _ = reply.send(self.rename(&uri, pos, &new_name));
+                crate::util::progress::idle();
             }
             EngineMsg::CodeAction(uri, pos, reply) => {
                 self.shown(&uri);
@@ -3017,8 +3102,7 @@ fn due(until: std::time::Instant) -> Option<std::time::Instant> {
 }
 
 fn prepared(docs: &HashMap<Uri, Doc>, uri: &Uri, pos: Position) -> Option<lsp_types::PrepareRenameResponse> {
-    let path = path_of(docs, uri);
-    with_doc(docs, uri, |analysis, text| handlers::prepare_rename(analysis, text, &path, pos)).flatten()
+    with_doc(docs, uri, |analysis, text| handlers::prepare_rename(analysis, text, pos)).flatten()
 }
 
 fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, msg: EngineMsg) -> Option<EngineMsg> {
@@ -3600,7 +3684,19 @@ fn readers<'a>(docs: &'a HashMap<Uri, Doc>, uri: &'a Uri) -> impl Iterator<Item 
                 .any(|f| Path::new(&f.path).file_name() == key.file_name() && canonical(Path::new(&f.path)) == *key)
         })
     };
-    docs.iter().filter(move |(u, _)| *u != uri).filter_map(|(_, d)| d.analysis.as_deref()).filter(read)
+    // a run its open root has replaced, kept by a file the root no longer reads, speaks of texts gone by
+    let replaced = |a: &&Analysis| {
+        docs.values().any(|d| {
+            d.analysis.as_deref().is_some_and(|b| {
+                !std::ptr::eq(*a, b) && b.main_path() == a.main_path() && canonical(&d.path) == canonical(b.main_path())
+            })
+        })
+    };
+    docs.iter()
+        .filter(move |(u, _)| *u != uri)
+        .filter_map(|(_, d)| d.analysis.as_deref())
+        .filter(read)
+        .filter(move |a| !replaced(a))
 }
 
 fn with_doc_or<T>(

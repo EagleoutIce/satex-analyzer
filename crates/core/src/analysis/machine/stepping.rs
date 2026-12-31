@@ -932,7 +932,8 @@ impl<'a> Machine<'a> {
         if self.guard.body.is_none() && at.file == self.out.main_file && !self.in_preamble() {
             let begins = |o: &&Occurrence| o.kind == OccKind::BeginEnvironment && o.key == "document";
             let began = self.out.facts.occurrences.iter().find(begins).map(|o| o.span);
-            let col = began.map_or(at.col, |s| at.col.min(s.col + r"\begin{document}".len() as u32));
+            let col = began
+                .map_or(at.col, |s| at.col.min(s.col + crate::engine::source::columns(r"\begin{document}") as u32));
             self.guard.body = Some((began.map_or(key, |s| (s.file, s.line, 0, 0)), col));
         }
         let mut body = false;

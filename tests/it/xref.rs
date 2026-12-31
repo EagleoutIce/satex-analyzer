@@ -396,6 +396,22 @@ fn a_command_that_looks_ahead_cites_at_each_call() {
     assert_eq!(cites, calls, "{line}");
 }
 
+/// makeindex reads an index entry, no later run does: a name looked up beside it is no citation.
+#[test]
+fn an_index_entry_is_no_citation() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\makeindex\n\\makeatletter\n\
+                  \\newcommand\\entry[1]{\\index{#1}\\@ifundefined{entry@#1}{#1}{\\@nameuse{entry@#1}}}\n\
+                  \\makeatother\n\\begin{document}\nA word: \\entry{apple}, \\cite{k84}.\n\
+                  \\begin{thebibliography}{9}\\bibitem{k84} K.\\end{thebibliography}\n\\end{document}\n";
+    let analysis = Machine::analyze(source, None, &crate::support::config());
+    let cites = satex::queries::query::occurrences_of(&analysis, |k| k.as_str() == "cite");
+    let keys: Vec<_> = cites.iter().map(|r| r["key"].as_str().unwrap_or_default()).collect();
+    assert_eq!(keys, ["k84"], "{cites:?}");
+}
+
 #[test]
 fn a_label_before_the_caption_has_no_number() {
     let mut n = 0;
@@ -650,4 +666,15 @@ fn a_label_in_a_float_is_defined_once() {
     }
     let _ = std::fs::remove_dir_all(&dir);
     assert!(failed.is_empty(), "{} of {}:\n{}", failed.len(), rows.len(), failed.join("\n"));
+}
+
+#[test]
+fn an_undefined_label_is_not_claimed_where_the_run_widened() {
+    let body = "\\makeatletter\n\\begin{document}\n\\newbox\\b \\setbox\\b\\hbox{\\input{|x}}\\count0=\\wd\\b\n\
+                \\def\\up#1{\\ifx @#1\\else x\\expandafter\\up\\fi}\\expandafter\\up\\romannumeral\\count0 @\n\
+                See \\ref{nowhere}.\n\\end{document}\n";
+    for found in records("widened", body, "", "undefined-reference") {
+        let said = found["message"].as_str().unwrap_or_default();
+        assert!(said.contains("it may be defined later") && found["severity"] == "info", "{found:?}");
+    }
 }

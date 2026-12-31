@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use crate::analysis::facts::Definition;
 use crate::analysis::machine::Analysis;
+use crate::engine::tex::{MacroDef, Span, Sym};
 use crate::plugins::docs::Entry;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -120,7 +121,7 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
         }
     }
     done |= out.text.is_some();
-    if !done && let Some(target) = copied(analysis, &defs, seen) {
+    if !done && let Some(target) = copied(analysis, run, &defs, seen) {
         let more = said_in(analysis, &target, None, wait, seen);
         if more.text.is_some() {
             out.text = more.text;
@@ -190,30 +191,62 @@ fn said_in(analysis: &Analysis, name: &str, at: Option<(&str, usize)>, wait: boo
     out
 }
 
-fn copied(analysis: &Analysis, defs: &[&Definition], seen: &HashSet<String>) -> Option<String> {
+fn copied(analysis: &Analysis, run: &Run, defs: &[&Definition], seen: &HashSet<String>) -> Option<String> {
     let alias = defs.iter().rev().find(|d| d.tag == "alias")?;
     let mac = alias.mac.as_ref()?;
-    let at = mac.replacement_text.first()?.span;
-    let same = |m: Option<&Rc<crate::engine::tex::MacroDef>>| {
-        m.is_some_and(|m| m.replacement_text.first().is_some_and(|t| t.span == at) && **m == **mac)
+    let at = body(mac)?;
+    let copies = run.copies.get_or_init(|| Copies::of(analysis));
+    let same = |m: Option<&Rc<MacroDef>>| {
+        crate::util::work::did("copy compared");
+        m.is_some_and(|m| **m == **mac)
     };
-    let unseen = |s: crate::engine::tex::Sym| Some(analysis.interner.name(s)).filter(|n| !seen.contains(*n));
-    let defined = analysis.facts.defs.iter().filter(|d| d.node < alias.node && d.tag != "alias");
+    let unseen = |s: Sym| Some(analysis.interner.name(s)).filter(|n| !seen.contains(*n));
+    let defined = copies.defs.get(&at).into_iter().flatten().map(|&i| &analysis.facts.defs[i]);
     defined
-        .filter(|d| same(d.mac.as_ref()))
+        .filter(|d| d.node < alias.node && same(d.mac.as_ref()))
         .max_by_key(|d| d.node)
         .and_then(|d| unseen(d.name))
         .or_else(|| {
             let kernel = analysis.kernel.as_ref()?;
-            let sites = analysis.kernel_sites.iter().filter(|(s, _)| same(kernel.meaning(**s).as_macro()));
-            sites.min_by_key(|(_, at)| **at).and_then(|(&s, _)| unseen(s))
+            let sites = copies.format.get(&at)?.iter().filter(|(s, _)| same(kernel.meaning(*s).as_macro()));
+            sites.min_by_key(|(_, site)| *site).and_then(|&(s, _)| unseen(s))
         })
         .map(str::to_string)
+}
+
+/// Where a macro's body was written: a copy of the macro carries the same place.
+fn body(mac: &MacroDef) -> Option<Span> {
+    mac.replacement_text.first().map(|t| t.span)
+}
+
+/// The definitions and the format's commands by their body's place, so finding what an alias copies compares only those.
+#[derive(Clone, Default)]
+struct Copies {
+    defs: crate::fixed::HashMap<Span, Vec<usize>>,
+    format: crate::fixed::HashMap<Span, Vec<(Sym, Span)>>,
+}
+
+impl Copies {
+    fn of(analysis: &Analysis) -> Copies {
+        let mut copies = Copies::default();
+        for (i, d) in analysis.facts.defs.iter().enumerate().filter(|(_, d)| d.tag != "alias") {
+            if let Some(at) = d.mac.as_deref().and_then(body) {
+                copies.defs.entry(at).or_default().push(i);
+            }
+        }
+        for (&s, &site) in analysis.kernel.iter().flat_map(|_| analysis.kernel_sites.iter()) {
+            if let Some(at) = analysis.kernel.as_ref().and_then(|k| k.meaning(s).as_macro().and_then(|m| body(m))) {
+                copies.format.entry(at).or_default().push((s, site));
+            }
+        }
+        copies
+    }
 }
 
 #[derive(Clone, Default)]
 pub struct Run {
     loaded: Vec<PathBuf>,
+    copies: std::cell::OnceCell<Copies>,
     texts: std::cell::RefCell<crate::fixed::HashMap<PathBuf, Option<Rc<str>>>>,
 }
 

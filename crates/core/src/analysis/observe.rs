@@ -25,7 +25,7 @@ pub fn typed(m: &mut Machine, span: Span, ty: Ty) {
     if !m.own_file(span.file) || m.out.facts.types.len() >= m.cfg.limits.facts {
         return;
     }
-    if ty == Ty::Cs && m.out.facts.slots.contains_key(&span) {
+    if ty == Ty::Cs && m.out.facts.slot(span).is_some() {
         return;
     }
     let slot = m.out.facts.types.entry(span).or_insert(crate::analysis::roles::Ty::Bottom);
@@ -62,18 +62,26 @@ pub fn between_angles(m: &mut Machine, text: &crate::engine::tex::ParameterText,
 
 const LENGTH_FONTS: usize = 8;
 
-/// `name` was formed by `\csname` from the user's text at `at`, after `from` characters the code put before it. That
-/// prefix tells the kind of name (`pgf@sh@ns@` a node, `r@` a label, `color@` a color).
-pub fn slot(m: &mut Machine, name: &str, from: usize, at: Span) {
-    if from == 0 || !m.own_file(at.file) || m.out.facts.slots.len() >= m.cfg.limits.facts {
-        return;
+/// `name` was formed (`\csname`, `\ifcsname`) from characters read in [`Machine::name_slot`]. What the code put before
+/// what the call wrote tells the kind of name (`pgf@sh@ns@` a node, `r@` a label, `color@` a color).
+pub fn slots(m: &mut Machine, name: &str) {
+    for (from, at, written) in std::mem::take(&mut m.name_slot).iter() {
+        if !m.own_file(at.file) || m.out.facts.slots.len() >= m.cfg.limits.facts {
+            continue;
+        }
+        if written && from > 0 {
+            let prefix: String = name.chars().take(from as usize).collect();
+            if let Some((_, kind)) = NAMED.iter().find(|(p, _)| *p == prefix) {
+                arg_type(m, at, crate::analysis::roles::Ty::Key(*kind));
+            }
+        }
+        m.memo_slot(at, name, from, written);
+        slot(m, name, from, at, written);
     }
-    let prefix: String = name.chars().take(from).collect();
-    if let Some((_, kind)) = NAMED.iter().find(|(p, _)| *p == prefix) {
-        arg_type(m, at, crate::analysis::roles::Ty::Key(*kind));
-    }
-    m.memo_slot(at, &prefix);
-    m.out.facts.slots.entry(at).or_insert(prefix);
+}
+
+pub(crate) fn slot(m: &mut Machine, name: &str, from: u32, at: Span, written: bool) {
+    m.out.facts.slots.entry(at).or_default().add(name, from, written);
 }
 
 pub fn csname(m: &mut Machine, name: &str, span: Span, next: Option<Token>) {
@@ -93,6 +101,7 @@ pub fn csname(m: &mut Machine, name: &str, span: Span, next: Option<Token>) {
 }
 
 pub fn tested(m: &mut Machine, name: &str, span: Span) {
+    slots(m, name);
     read_name(m, name);
     named_color(m, name, CsnameRole::Test, span);
 }
@@ -162,8 +171,8 @@ pub fn color_def(m: &mut Machine, name: &str, meaning: &crate::engine::tex::Mean
     let via = m.file_call.map(|(sym, _)| sym);
     let from_document = m.file_call.is_some_and(|(_, at)| m.project_file(at.file));
     let declared = from_document.then(|| declared_spec(m, color_name)).flatten();
-    let shown = (m.name_token.and_then(|t| m.out.facts.slots.get(&t.span)))
-        .and_then(|prefix| name.strip_prefix(prefix.as_str()))
+    let shown = (m.name_token.and_then(|t| m.out.facts.slot(t.span)))
+        .and_then(|prefix| name.strip_prefix(prefix))
         .filter(|rest| !rest.is_empty())
         .unwrap_or(color_name);
     let shown = crate::engine::source::as_written(shown).into_owned();
@@ -346,6 +355,11 @@ fn literal(m: &mut Machine, at: Span, text: String) {
 pub const POP_COLOR: &str = "%pop-color";
 pub const PUSH_COLOR: &str = "%push-color";
 pub const PLACE: &str = "%place";
+/// The literal dvips's `nulldevice` stands as: nothing paints until the `Q` of the surrounding `gsave`.
+pub const NULL_DEVICE: &str = "%null-device";
+/// What stands before operators recorded only for what they hide: `\pdfsave`, `\pdfrestore` and another driver's
+/// specials. No drawing reads them.
+pub const STATE: &str = "%state";
 
 pub fn drawing(m: &Machine) -> bool {
     let (at, lits) = (m.file_call.map(|(_, at)| at), &m.out.facts.literals);
@@ -355,6 +369,7 @@ pub fn drawing(m: &Machine) -> bool {
 /// A colored text is no drawing, so its box needs no note.
 fn only_colors(text: &str) -> bool {
     text.starts_with(PUSH_COLOR)
+        || text.starts_with(STATE)
         || text == POP_COLOR
         || matches!(text.split_whitespace().last(), Some("g" | "G" | "rg" | "RG" | "k" | "K"))
 }
@@ -986,9 +1001,10 @@ pub fn write(m: &mut Machine, tokens: &[Token], stream: i64) {
     line(m, &tokens[from..], file, span);
 }
 
-pub(crate) fn shipped(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
+/// `here`: on the page made now, not perhaps on a later one.
+pub(crate) fn shipped(m: &mut Machine, tokens: &[Token], here: bool) -> Vec<Token> {
     m.env.push_group(crate::engine::env::GroupKind::SemiSimple, Span::default());
-    if !m.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {
+    if !here || !m.assumes("assume_forced_page_breaks", |a| a.assume_forced_page_breaks) {
         let page = m.register_sym(crate::engine::tex::RegKind::Count, 0);
         m.env.set_value(page, crate::engine::value::Value::Unknown, false);
     }
@@ -1023,12 +1039,12 @@ pub(crate) fn shipped_later(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
 
 fn shown_later(m: &mut Machine, tokens: &[Token]) -> Vec<Token> {
     if m.env.depth() <= m.source_depth() {
-        return shipped(m, tokens);
+        return shipped(m, tokens, true);
     }
     let (fork, catcodes) = (m.env.fork(), m.catcodes.clone());
     m.main_direction();
     while m.env.depth() > m.source_depth() && m.env.pop_group(&mut m.catcodes).is_some() {}
-    let out = shipped(m, tokens);
+    let out = shipped(m, tokens, true);
     m.env.rewind(&fork);
     m.env.unfork(fork);
     m.catcodes = catcodes;
@@ -1255,9 +1271,9 @@ fn carrying(line: &str, call: Span, source: &str) -> Vec<(String, Option<Span>)>
         Some(match before.rsplit_once('\n') {
             Some((lines, last)) => {
                 let down = 1 + lines.matches('\n').count() as u32;
-                Span::new(call.file, call.line + down, 1 + last.chars().count() as u32)
+                Span::new(call.file, call.line + down, 1 + crate::engine::source::columns(last) as u32)
             }
-            None => Span::new(call.file, call.line, call.col + before.chars().count() as u32),
+            None => Span::new(call.file, call.line, call.col + crate::engine::source::columns(before) as u32),
         })
     };
     let braced = line.split('{').skip(1).filter_map(|rest| rest.split_once('}')).map(|(text, _)| text);
@@ -1651,8 +1667,10 @@ pub fn relate(m: &mut Machine) {
     let loads = |line: &WrittenLine, key: &str| loads_at.get(&line.span).into_iter().flatten().any(|l| file(l, key));
     let mut named: Vec<(usize, String, usize)> = Vec::new();
     let mut named_at: crate::fixed::HashSet<(String, usize)> = crate::fixed::HashSet::default();
+    // A citation is read back by the next run. A line whose command nothing defines is for another program (makeindex).
+    let read_back = |head: &str| m.out.interner.lookup(head).is_some_and(|name| m.env.is_defined(name));
     let citing = |(i, l): &(usize, &WrittenLine)| {
-        !declaring.contains(i) && !l.head.is_empty() && !l.copies && !TOOL_FILES.contains(&l.head.as_str())
+        !declaring.contains(i) && !l.copies && !TOOL_FILES.contains(&l.head.as_str()) && read_back(&l.head)
     };
     let mut package: crate::fixed::HashSet<&str> = crate::fixed::HashSet::default();
     let mut built: crate::fixed::HashMap<(String, String), bool> = crate::fixed::HashMap::default();
@@ -2038,6 +2056,9 @@ pub fn pdf(m: &mut Machine, op: PdfOp, by: Sym, span: Span) {
                 if bare == "restore" {
                     m.text_pose = None;
                 }
+                if bare == "save" || bare == "restore" {
+                    graphics_state(m, if bare == "save" { "q" } else { "Q" }, span);
+                }
                 return;
             }
             const TEXTS: [(&str, usize); 7] = [
@@ -2114,15 +2135,68 @@ pub fn record_pdf(m: &mut Machine, payload: &[Token], detail: &str, span: Span) 
         match m.output_active() {
             true if ["color ", "pdf:pagesize ", "papersize="].iter().any(|s| text.starts_with(s)) => {}
             true => m.out.facts.text.page_drawn = true,
-            false => m.text_fill = Some(Fill::Drawn),
+            false => {
+                m.text_fill = Some(Fill::Drawn);
+                if paints(&text) && m.package().is_none() && !m.reading_format() {
+                    painted(m);
+                }
+            }
         }
     }
     if detail == "literal" && m.out.facts.literals.len() < m.cfg.limits.facts {
         literal(m, at, text.clone());
+    } else if detail == "special"
+        && let Some(ops) = driver_visibility(&text)
+    {
+        graphics_state(m, &ops, span);
     }
     let bytes = |t: &Token| crate::engine::tex::text_with_groups(&[*t], &m.out.interner).len();
     let typed = m.typed_in(expanded.iter().map(|t| (bytes(t), t.span)));
     m.occurrence_written(OccKind::Pdf, text, Some(detail.to_string()), at, Box::default(), typed);
+}
+
+/// Whether a literal fills or shades (PDF reference § 4.4): what it covers is no page ground any more.
+fn paints(literal: &str) -> bool {
+    literal.split_ascii_whitespace().any(|op| matches!(op, "f" | "F" | "f*" | "b" | "b*" | "B" | "B*" | "sh"))
+}
+
+/// An empty background range: the page it is on has an unknown ground.
+fn painted(m: &mut Machine) {
+    let text = &mut *m.out.facts.text;
+    let at = text.at.len() as u32;
+    if text.backgrounds.len() < m.cfg.limits.facts && text.backgrounds.last() != Some(&(at, at, None)) {
+        text.backgrounds.push((at, at, None));
+    }
+}
+
+/// Graphics state operators that draw nothing: kept and replayed as colors are.
+pub fn graphics_state(m: &mut Machine, ops: &str, span: Span) {
+    color_set(m, format!("{STATE} {ops}").into(), span);
+}
+
+/// Of another driver's special, only what decides whether text is seen: dvipdfmx's `pdf:code` (XeTeX) its saves,
+/// translations, paths and clips, dvips its graphics states around `nulldevice`.
+fn driver_visibility(text: &str) -> Option<String> {
+    if let Some(ops) = ["pdf:code ", "pdf:literal direct "].iter().find_map(|p| text.strip_prefix(p)) {
+        let words: Vec<&str> = ops.split_whitespace().collect();
+        if matches!(words[..], ["1", "0", "0", "1", _, _, "cm"]) {
+            return Some(ops.to_string());
+        }
+        const KEPT: [&str; 21] = [
+            "q", "Q", "W", "W*", "l", "c", "v", "y", "h", "re", "n", "S", "s", "f", "F", "f*", "B", "B*", "b", "b*",
+            "m",
+        ];
+        let kept: Vec<&str> = words.into_iter().filter(|w| KEPT.contains(w)).collect();
+        return Some(kept.join(" ")).filter(|k| k.split(' ').any(|w| !matches!(w, "" | "m")));
+    }
+    let ops = text.strip_prefix("ps:")?.trim_start_matches(':');
+    let kept = ops.split_whitespace().filter_map(|w| match w {
+        "gsave" => Some("q"),
+        "grestore" => Some("Q"),
+        "nulldevice" => Some(NULL_DEVICE),
+        _ => None,
+    });
+    Some(kept.collect::<Vec<_>>().join(" ")).filter(|ops| !ops.is_empty())
 }
 
 fn escaped(m: &Machine, t: &Token) -> Option<char> {
@@ -2196,8 +2270,13 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
     }
     m.side_effects += 1;
     if vertical {
+        // A dimension not given is running: as tall as the box around it.
+        let tall = match (height, depth) {
+            (Some(h), Some(d)) => h.zip(d).map(|(h, d)| h + d),
+            _ => None,
+        };
         m.text_fill = Some(match width.flatten() {
-            Some(w) => Fill::Rule(m.observed_font_state(), w),
+            Some(w) => Fill::Rule(m.observed_font_state(), w, tall),
             None => Fill::Drawn,
         });
     }
@@ -2219,17 +2298,23 @@ pub fn rule(m: &mut Machine, vertical: bool, [width, height, depth]: [Option<Opt
 
 #[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Fill {
-    Rule(u16, crate::engine::value::Scaled),
+    /// Font state, width and, if set, height plus depth.
+    Rule(u16, crate::engine::value::Scaled, Option<crate::engine::value::Scaled>),
     Drawn,
 }
 
-pub fn background(m: &mut Machine, ranges: &[(u32, u32)], width: crate::engine::mode::Dim) {
+pub fn background(m: &mut Machine, ranges: &[(u32, u32)], [width, height, depth]: [crate::engine::mode::Dim; 3]) {
     if !ranges.iter().any(|r| r.0 < r.1) {
         return;
     }
     let under = match m.text_fill.take() {
-        Some(Fill::Rule(state, w)) if width.hi <= w => Some(state),
-        Some(Fill::Rule(_, w)) if width.lo > w => return,
+        // A box wider or taller than the rule is not on it.
+        Some(Fill::Rule(_, w, tall))
+            if width.lo > w || tall.is_some_and(|t| height.lo.saturating_add(depth.lo) > t) =>
+        {
+            return;
+        }
+        Some(Fill::Rule(state, w, _)) if width.hi <= w => Some(state),
         Some(_) => None,
         None => return,
     };
@@ -2322,6 +2407,7 @@ pub fn page_fill(m: &mut Machine) {
             "the page fills or may fill here, and pages are assumed to break only where forced: page numbers from here on may be larger (`analysis.assume_forced_page_breaks`)".into(),
         );
     }
+    m.may_have_broken(may > 0, goal);
     let text = &mut *m.out.facts.text;
     let shipped = text.pages.len() as u32;
     // The length counts since the last page, so once bounded it bounds the earlier fills too.

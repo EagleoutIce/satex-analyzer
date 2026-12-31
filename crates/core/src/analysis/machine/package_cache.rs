@@ -931,9 +931,10 @@ struct FactMaps {
     absent: std::collections::BTreeSet<String>,
     found: std::collections::BTreeSet<String>,
     raw_read: std::collections::BTreeSet<String>,
+    later_lines: std::collections::BTreeSet<String>,
     written_files: std::collections::BTreeSet<String>,
     types: crate::fixed::LookupMap<Span, crate::analysis::roles::Ty>,
-    slots: HashMap<Span, String>,
+    slots: HashMap<Span, crate::analysis::facts::Slots>,
     length_fonts: crate::fixed::LookupMap<Span, Vec<u16>>,
     lines: HashMap<(FileId, u32), crate::engine::tex::LineRead>,
     spaces: crate::fixed::HotMap<Span, crate::engine::mode::Modes>,
@@ -955,7 +956,7 @@ struct FactsAdded {
     raw_read: Vec<String>,
     written_files: Vec<String>,
     types: Vec<(Span, Option<crate::analysis::roles::Ty>)>,
-    slots: Vec<(Span, Option<String>)>,
+    slots: Vec<(Span, Option<crate::analysis::facts::Slots>)>,
     length_fonts: Vec<(Span, Option<Vec<crate::analysis::facts::FontState>>)>,
     /// Keyed by a span, since a replay renumbers files in spans only.
     lines: Vec<(Span, Option<crate::engine::tex::LineRead>)>,
@@ -1873,6 +1874,7 @@ impl Machine<'_> {
                 absent: self.out.facts.absent.clone(),
                 found: self.out.facts.found.clone(),
                 raw_read: self.out.facts.raw_read.clone(),
+                later_lines: self.out.facts.later_lines.clone(),
                 written_files: self.out.facts.written_files.clone(),
                 types: (*self.out.facts.types).clone(),
                 slots: (*self.out.facts.slots).clone(),
@@ -1904,6 +1906,7 @@ impl Machine<'_> {
             conditionals: _,
             written_files: _,
             absent: _,
+            later_lines,
             found: _,
             unread: _,
             raw_read: _,
@@ -1933,7 +1936,9 @@ impl Machine<'_> {
         let fill = &self.text_fill;
         let ruled = matches!(fill, Some(crate::analysis::observe::Fill::Rule(..)));
         let own = self.package_capture.as_ref().is_some_and(|rec| rec.kind == LoadKind::Input);
-        if !own && (set || ruled || text.page_drawn || quantities.len() != m.quantities) {
+        if *later_lines != before.later_lines
+            || !own && (set || ruled || text.page_drawn || quantities.len() != m.quantities)
+        {
             return None;
         }
         let out = |span: Span| span_out(span, site);

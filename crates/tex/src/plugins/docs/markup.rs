@@ -187,7 +187,9 @@ fn command<'a>(rest: &'a str, code: bool, out: &mut String) -> &'a str {
                 "sarg" => ('<', '>'),
                 _ => ('{', '}'),
             };
-            out.push_str(&format!("{open}{}{close}", meta(a)));
+            // source2e's `\marg{\cs{FOO}}`: a command to type, no name for the argument
+            let shown = super::labels::command(a).map_or_else(|| meta(a), |cs| format!("\\{cs}"));
+            out.push_str(&format!("{open}{shown}{close}"));
             rest
         }
         "texttt" | "pkg" | "env" | "cls" | "opt" | "file" | "key" | "ref" | "pageref" => {
@@ -520,6 +522,32 @@ impl<'a> Quoted<'a> {
     }
 }
 
+/// The arguments a usage line shows, in order: the bracket each opens with (a bare `⟨x⟩` is read as a group) and the
+/// placeholder in it, none where the line shows what to type.
+pub fn slots(usage: &str) -> Vec<(char, Option<&str>)> {
+    let mut rest = usage.strip_prefix("\\begin{").and_then(|u| u.split_once('}')).map_or(usage, |(_, rest)| rest);
+    let placeholder = |text: &str| -> Option<(usize, usize)> {
+        let from = text.find('⟨')? + '⟨'.len_utf8();
+        Some((from, from + text[from..].find('⟩')?))
+    };
+    let mut slots = Vec::new();
+    while let Some(c) = rest.chars().next() {
+        rest = match c {
+            '⟨' => {
+                let Some((from, to)) = placeholder(rest) else { break };
+                slots.push(('{', Some(&rest[from..to])));
+                &rest[to + '⟩'.len_utf8()..]
+            }
+            '{' | '[' | '(' | '<' if let Some((arg, after)) = group(rest, c, closing(c)) => {
+                slots.push((c, placeholder(arg).map(|(from, to)| &arg[from..to])));
+                after
+            }
+            _ => &rest[c.len_utf8()..],
+        };
+    }
+    slots
+}
+
 /// The arguments after an anchor's name, each as its placeholder:
 /// `{command}[arguments]` gives `{⟨command⟩}[⟨arguments⟩]`.
 pub fn placeholders(mut rest: &str) -> String {
@@ -670,6 +698,15 @@ mod tests {
         assert_eq!(usage(&beamer, "alt").as_deref(), Some(sig));
         let text = render("Errors, for the \\LaTeX{} core (\\emph{cf.}~\\cs{q_nil}). More.", false);
         assert_eq!(sentence(&text).as_deref(), Some("Errors, for the LaTeX core (*cf.* `\\q_nil`)."));
+    }
+
+    #[test]
+    fn a_command_to_type_names_no_argument() {
+        let shown = render("\\cs{newcommand}|*|\\marg{\\cs{FOO}}\\oarg{i}\\marg{TEXT}", true);
+        assert_eq!(shown, "\\newcommand*{\\FOO}[⟨i⟩]{⟨TEXT⟩}");
+        assert_eq!(slots(&shown), [('{', None), ('[', Some("i")), ('{', Some("TEXT"))]);
+        assert_eq!(slots("\\begin{frame}<⟨overlay⟩>[⟨key⟩=⟨value⟩]"), [('<', Some("overlay")), ('[', Some("key"))]);
+        assert_eq!(slots("\\tl_set:Nn ⟨tl var⟩ {⟨tokens⟩}"), [('{', Some("tl var")), ('{', Some("tokens"))]);
     }
 
     /// booktabs.dtx: `=` and `"` stand for `|`, which it takes back for its tables.

@@ -248,8 +248,7 @@ fn refer_to_item(
         if after.starts_with(|c: char| c.is_alphabetic() || c == '@') || after.trim_start().starts_with('[') {
             return None;
         }
-        let col = item.span.col + r"\item".len() as u32;
-        Some(insert(path, Pos::new(item.span.line, col), format!(r"\label{{{key}}}")))
+        Some(insert(path, Pos::of(item.span).past(r"\item"), format!(r"\label{{{key}}}")))
     });
     let use_edit = edits.replace_in(at.file, Pos::new(at.line, at.col), Pos::new(at.line, end), &call);
     let fix = match (taken, label_edit, use_edit) {
@@ -529,7 +528,13 @@ fn hand_written_author(report: &mut Report) {
             "citeauthor" => format!(r"\citeauthor{{{key}}}~\{name}{args}"),
             _ => format!(r"\{command}{args}"),
         };
-        let edit = Edit { path, start: Pos::new(span.line, at.col), end: Pos::new(span.line, col(end)), replacement };
+        let edit = Edit {
+            was: None,
+            path,
+            start: Pos::new(span.line, at.col),
+            end: Pos::new(span.line, col(end)),
+            replacement,
+        };
         let message = format!("`{typed}` is typed by hand before the citation of `{key}`");
         let fix = Fix::new(
             format!("write `{}` to print the author from the entry", edit.replacement),
@@ -614,6 +619,7 @@ fn et_al(report: &mut Report) {
         if !dot.is_empty() || gap.is_empty() || al != "al." {
             let want = format!("{}{}al.", &c[1], if gap.contains('~') { "~" } else { " " });
             let edit = Edit {
+                was: None,
                 path: path.clone(),
                 start: Pos::new(at.line, at.col),
                 end: Pos::new(at.line, col(end)),

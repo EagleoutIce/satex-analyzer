@@ -10,7 +10,7 @@ use std::time::Instant;
 use serde_json::Value as Json;
 
 use crate::analysis::machine::{Analysis, BuildPending, Checkpoints, Machine};
-use crate::linter::fix::{Applicability, Edit, Pos, Text};
+use crate::linter::fix::{Applicability, Edit, Pos};
 use crate::project::config::Config;
 use crate::queries::query::Record;
 
@@ -117,7 +117,7 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
         }
         let valid = fix.edits.iter().all(|edit| {
             texts.get(&edit.path).is_some_and(|body| {
-                let text = Text::new(body.clone());
+                let text = crate::project::overlay::text_of(Path::new(&edit.path), body.clone());
                 match (text.offset(edit.start), text.offset(edit.end)) {
                     (Some(a), Some(b)) => a <= b,
                     _ => false,
@@ -125,6 +125,15 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
             })
         });
         if !valid {
+            continue;
+        }
+        let stale = fix.edits.iter().any(|edit| {
+            let text = |body: &String| crate::project::overlay::text_of(Path::new(&edit.path), body.clone());
+            texts.get(&edit.path).is_some_and(|body| !edit.fits(&text(body)))
+        });
+        if stale {
+            let why = "the file does not hold the text the fix was made for".to_string();
+            skipped.push(Skipped { code: fix.code, place: fix.place, why });
             continue;
         }
         let clash = fix.edits.iter().enumerate().find_map(|(i, edit)| {
@@ -148,7 +157,7 @@ fn apply_round(texts: &mut BTreeMap<String, String>, fixes: Vec<Planned>, skippe
     }
     for (path, mut edits) in by_file {
         let Some(body) = texts.get_mut(&path) else { continue };
-        let text = Text::new(std::mem::take(body));
+        let text = crate::project::overlay::text_of(Path::new(&path), std::mem::take(body));
         // Backwards, so every offset still holds. At one place the replaced
         // range goes first, insertions before it, the first fix's first.
         edits.sort_by(|(i, a), (j, b)| (b.start, b.end, j).cmp(&(a.start, a.end, i)));
@@ -241,7 +250,8 @@ fn moved(
     [old, new]: [&BTreeMap<String, String>; 2],
 ) -> std::ops::RangeInclusive<Pos> {
     let (Some(old), Some(new)) = (old.get(path), new.get(path)) else { return at..=at };
-    let (old, new) = (Text::new(old.clone()), Text::new(new.clone()));
+    let of = |body: &String| crate::project::overlay::text_of(Path::new(path), body.clone());
+    let (old, new) = (of(old), of(new));
     let Some(place) = old.offset(at) else { return at..=at };
     let (mut from, mut to) = (place, place);
     for edit in fixes.iter().flat_map(|f| &f.edits).filter(|e| e.path == path) {
@@ -692,6 +702,7 @@ mod tests {
     fn a_fix_its_rule_would_write_over_again_leaves_its_finding() {
         let at = |col: u32| Pos::new(1, col);
         let edit = |from: u32, to: u32, text: &str| Edit {
+            was: None,
             path: "virtual.tex".into(),
             start: at(from),
             end: at(to),
@@ -724,6 +735,7 @@ mod tests {
     #[test]
     fn overlapping_fixes_keep_the_first() {
         let edit = |start: u32, end: u32, text: &str| Edit {
+            was: None,
             path: "virtual.tex".into(),
             start: Pos::new(1, start),
             end: Pos::new(1, end),

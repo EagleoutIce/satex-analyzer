@@ -94,7 +94,7 @@ pub struct Limits {
         /// the most loaded one without trying it.
     pub provider_probes: u32 = 4,
         /// Steps one such trial may take. A package that needs more counts as not defining the command.
-    pub provider_steps: u64 = 100_000_000,
+    pub provider_steps: u64 = 30_000_000,
     /// Steps reading the kernel may take.
     pub format_steps: u64 = 9_000_000_000,
         /// `line_steps` while the kernel is read. A line past it ends the kernel. 0 turns it off.
@@ -146,7 +146,8 @@ pub struct Limits {
     pub search_entries: u64 = crate::project::paths::SEARCH_ENTRIES,
         /// Seconds to wait for another process that builds the same cache before building it here.
     pub lock_seconds: u64 = 60,
-        /// Seconds one trial of a package may take, in case `provider_steps` does not stop it. 0 for no limit.
+        /// Seconds the trials of packages of one lint run may take together. None is begun after them, and one in case
+        /// `provider_steps` does not stop it runs no longer. 0 for no limit.
     #[serde(serialize_with = "bound_or_none")]
     pub probe_seconds: u64 = 20,
         /// Undecided `\if`s one command may split into separate paths. Past them its result is unknown text,
@@ -362,11 +363,12 @@ fn percent<'de, D: serde::Deserializer<'de>>(d: D) -> Result<u8, D::Error> {
 }
 
 impl Limits {
-    /// Threads a pool may start for work that gains from at most `enough`.
+    /// Threads a pool may start for work that gains from at most `enough`. Past the cores (four on a smaller
+    /// machine) a set number buys nothing, and thousands of idle walkers never finish.
     pub fn workers(&self, enough: usize) -> usize {
         match self.threads {
             0 => crate::util::cores().min(enough),
-            n => n,
+            n => n.min(crate::util::cores().max(4)),
         }
         .max(1)
     }
@@ -4518,6 +4520,17 @@ fn read_checked(tree: serde_yaml_ng::Value) -> Result<Config, String> {
         serde_yaml_ng::from_value(tree).map_err(|e| unnamed.unwrap_or_else(|| in_yaml_words(&e.to_string())))?;
     // a value's own spelling, whichever of them was read
     let read = serde_yaml_ng::to_value(&config).map_err(|e| e.to_string())?;
+    let mut below = None;
+    walk(&read, &mut Vec::new(), &mut |v, at| {
+        let ranged = || BOUNDS.iter().any(|(path, doc)| doc.range.is_some() && *path == at.join("."));
+        if let Some(n) = v.as_f64().filter(|n| *n < 0.0 && at.first().is_some_and(|k| k != "profiles") && !ranged()) {
+            below.get_or_insert_with(|| format!("{n} is below 0"));
+        }
+    });
+    if let Some(said) = below {
+        return Err(said);
+    }
+    check_profiles(&config.profiles, &read)?;
     for (path, doc) in BOUNDS.iter() {
         let Some(value) = path.split('.').try_fold(&read, |v, key| v.get(key)) else { continue };
         if let (Some((lo, hi)), Some(n)) = (doc.range, value.as_f64())
@@ -4531,6 +4544,27 @@ fn read_checked(tree: serde_yaml_ng::Value) -> Result<Config, String> {
         }
     }
     Ok(config)
+}
+
+/// Refuses in a `profiles.*` block what the settings themselves refuse, so that a block no run applied yet is not
+/// accepted in silence.
+fn check_profiles(profiles: &Profiles, tree: &serde_yaml_ng::Value) -> Result<(), String> {
+    let built = Profiles::default();
+    for &profile in Profile::ALL {
+        let block = profiles.get(profile);
+        if !block.is_mapping() || block == built.get(profile) {
+            continue;
+        }
+        let mut block = block.clone();
+        migrate_legacy(&mut block, &format!("profiles.{}", profile.as_str()));
+        let mut merged = tree.clone();
+        if let Some(map) = merged.as_mapping_mut() {
+            map.remove("profiles");
+        }
+        merge_value(&mut merged, &block);
+        read_checked(merged)?;
+    }
+    Ok(())
 }
 
 fn documented_keys(documented: &str) -> std::collections::HashMap<String, Documented> {
@@ -4975,8 +5009,9 @@ mod tests {
             Config::default().set(key, good).unwrap();
         }
         let mut cfg = Config::default();
-        cfg.set("profiles.package", "{conventions: {quotes: {ligature: 11}}}").unwrap();
-        assert!(cfg.apply_profile(Profile::Package).is_err());
+        // a block no run applied yet is checked too
+        let e = cfg.set("profiles.package", "{conventions: {quotes: {ligature: 11}}}").unwrap_err();
+        assert!(e.starts_with("profiles.package") && e.contains("outside"), "{e}");
         // in a file the one setting is left out, the rest applies
         let dir = crate::util::TestDir::new("config-range-test");
         write(&dir, "satex.yaml", "conventions:\n  quotes:\n    ligature: 11\n  lengths:\n    unit: mm\n");

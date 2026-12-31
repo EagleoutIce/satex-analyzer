@@ -545,6 +545,8 @@ fn gaps(analysis: &Analysis) -> Vec<Record> {
 /// - `│` a `\vrule`, `―` an `\hrule`, `▬` a `\rule`
 ///
 /// A run cut short ends in a `⟨?⟩` paragraph.
+///
+/// A row whose text is painted out of sight (a covered beamer item) says `covered` (`true` or `"partly"`).
 fn typeset(analysis: &Analysis) -> Vec<Record> {
     let mut out = Vec::new();
     typeset_each(analysis, &mut |row| out.push(row));
@@ -678,7 +680,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
     };
     let mut env: Option<usize> = None;
     // `hide` and `show` marks keep the space of off-page text but not its ink.
-    let hidden = invisible(&analysis.facts.literals);
+    let hidden = covered(analysis);
     let mut ink_off = false;
     let mut seg_from: Option<u32> = None;
     let rank = |i: u32| text.placed.iter().position(|r| r.0 <= i && i < r.1);
@@ -920,6 +922,10 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             }
         }
         let boxed = !on_page[i] && in_box(spot.modes);
+        // A package measures such a box, as pLaTeX does with a kanji for each font size.
+        if boxed && !analysis.project_file(read.file) {
+            continue;
+        }
         let unknown = crate::engine::tex::is_unknown_char(c);
         let mut c = if unknown { note(&text.unknown_at(i as u32)) } else { glyphs[i].clone() };
         if unknown {
@@ -1063,7 +1069,7 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
                     line.push(KEY);
                     keys.push_back((ALIGN, mark.into()));
                 }
-                let off = hidden.iter().any(|r| r.contains(&(i as u32)));
+                let off = hidden.has(i);
                 if off != ink_off {
                     line.push(KEY);
                     keys.push_back((ALIGN, if off { "hide" } else { "show" }.into()));
@@ -1159,17 +1165,51 @@ fn rule_note(line: &mut String, keys: &mut Keys<'_>, rule: Rule) {
     line.push_str(&note(rule.glyph()));
 }
 
-/// Character ranges moved at least `OFF_PAGE` bp off the page and not back, as pgf does for beamer's covered text.
-pub fn invisible(literals: &crate::fixed::Chunked<crate::analysis::facts::Literal>) -> Vec<std::ops::Range<u32>> {
-    const OFF_PAGE: f64 = 1000.0;
-    let (mut out, mut shift, mut from) = (Vec::new(), (0.0, 0.0), None);
-    for l in literals {
+/// The characters painted out of sight by the literals in force: moved off the paper (beamer's covered text) or under
+/// an empty clipping path (pgf's invisible scope, dvips `nulldevice`). A literal not understood changes nothing. Every
+/// reader of what a page shows asks here.
+pub struct Covered(Vec<std::ops::Range<u32>>);
+
+impl Covered {
+    pub fn has(&self, i: usize) -> bool {
+        let i = u32::try_from(i).unwrap_or(u32::MAX);
+        self.0.get(self.0.partition_point(|r| r.end <= i)).is_some_and(|r| r.start <= i)
+    }
+}
+
+pub fn covered(analysis: &Analysis) -> Covered {
+    #[derive(Clone, Copy, Default)]
+    struct State {
+        x: f64,
+        y: f64,
+        clipped: bool,
+    }
+    let [wide, high] = paper(analysis);
+    let (mut out, mut from) = (Vec::new(), None);
+    let (mut state, mut saved) = (State::default(), Vec::new());
+    let (mut area, mut clip) = (false, false);
+    for l in &analysis.facts.literals {
         let words: Vec<&str> = l.text.split_whitespace().collect();
-        for w in words.windows(7).filter(|w| w[6] == "cm" && w[..4] == ["1", "0", "0", "1"]) {
-            let (Ok(x), Ok(y)) = (w[4].parse::<f64>(), w[5].parse::<f64>()) else { continue };
-            shift = (shift.0 + x, shift.1 + y);
+        for (k, &word) in words.iter().enumerate() {
+            match word {
+                "q" => saved.push(state),
+                "Q" => state = saved.pop().unwrap_or(state),
+                "cm" if k >= 6 && words[k - 6..k - 2] == ["1", "0", "0", "1"] => {
+                    if let (Ok(x), Ok(y)) = (words[k - 2].parse::<f64>(), words[k - 1].parse::<f64>()) {
+                        (state.x, state.y) = (state.x + x, state.y + y);
+                    }
+                }
+                "l" | "c" | "v" | "y" | "h" | "re" => area = true,
+                "W" | "W*" => clip = true,
+                "n" | "S" | "s" | "f" | "F" | "f*" | "B" | "B*" | "b" | "b*" => {
+                    state.clipped |= clip && !area;
+                    (area, clip) = (false, false);
+                }
+                crate::analysis::observe::NULL_DEVICE => state.clipped = true,
+                _ => {}
+            }
         }
-        let off = f64::max(shift.0.abs(), shift.1.abs()) >= OFF_PAGE;
+        let off = state.clipped || state.x.abs() >= wide || state.y.abs() >= high;
         match (off, from) {
             (true, None) => from = Some(l.chars),
             (false, Some(a)) => {
@@ -1182,7 +1222,74 @@ pub fn invisible(literals: &crate::fixed::Chunked<crate::analysis::facts::Litera
     if let Some(a) = from {
         out.push(a..u32::MAX);
     }
-    out
+    Covered(out)
+}
+
+/// The paper's width and height in bp: a shift by as much moves everything off it. An unknown size is TeX's largest.
+fn paper(analysis: &Analysis) -> [f64; 2] {
+    const SP_PER_BP: f64 = 65536.0 * 72.27 / 72.0;
+    [["paperwidth", "pdfpagewidth"], ["paperheight", "pdfpageheight"]].map(|names| {
+        let sizes = names.iter().filter_map(|n| register_value(analysis, n)).map(|v| v.hi);
+        sizes.max().filter(|&v| v > 0).unwrap_or(crate::engine::value::MAX_DIMEN) as f64 / SP_PER_BP
+    })
+}
+
+/// A dimension register's or parameter's value at the end.
+pub fn register_value(analysis: &Analysis, name: &str) -> Option<crate::engine::value::Num> {
+    use crate::engine::tex::Meaning;
+    use crate::engine::value::{Num, Value};
+    let sym = analysis.interner.lookup(name)?;
+    let reg = match analysis.env.meaning(sym) {
+        Meaning::Register(kind, n) => analysis.interner.lookup(&format!("\u{2}{}{n}", kind.as_str()))?,
+        Meaning::Primitive(_) => sym,
+        _ => return None,
+    };
+    analysis.env.num(reg).map(|n| n.1).or_else(|| match analysis.env.value(reg) {
+        Value::Glue(g) => Some(Num::exact(g.width)),
+        Value::GlueNum { hull, .. } => Some(hull.width),
+        _ => None,
+    })
+}
+
+/// [`Text::runs`](crate::analysis::facts::Text::runs) as the page shows them: covered characters are blank.
+pub fn seen_runs(analysis: &Analysis) -> impl Iterator<Item = crate::analysis::facts::Run> + '_ {
+    let covered = covered(analysis);
+    analysis.facts.text.runs().map(move |mut run| {
+        if run.at.clone().any(|i| covered.has(i)) {
+            run.chars =
+                run.at.clone().zip(run.chars.chars()).map(|(i, c)| if covered.has(i) { ' ' } else { c }).collect();
+        }
+        run
+    })
+}
+
+/// `covered`: `true` where all of a row's text is painted out of sight, `"partly"` where some of it is.
+fn covering(record: &mut Record) {
+    let marks = record.get("align").and_then(Json::as_array);
+    let mut marks = (marks.into_iter().flatten())
+        .filter_map(|m| {
+            Some((
+                m["at"].as_u64()?,
+                match m["mark"].as_str()? {
+                    "hide" => true,
+                    "show" => false,
+                    _ => return None,
+                },
+            ))
+        })
+        .peekable();
+    let (mut hidden, mut seen, mut unseen) = (false, false, false);
+    for (k, c) in record.get("detail").and_then(Json::as_str).unwrap_or("").chars().enumerate() {
+        while let Some((_, on)) = marks.next_if(|m| m.0 <= k as u64) {
+            hidden = on;
+        }
+        if !c.is_whitespace() {
+            (seen, unseen) = (seen || !hidden, unseen || hidden);
+        }
+    }
+    if unseen {
+        record.insert("covered".into(), if seen { json!("partly") } else { json!(true) });
+    }
 }
 
 pub fn reach(text: &crate::analysis::facts::Text) -> (Vec<bool>, Vec<bool>) {
@@ -1372,7 +1479,10 @@ fn drawn_boxes(analysis: &Analysis) -> Vec<Drawn> {
                     {
                         outer.2 = true;
                     }
-                    let end = Span { col: o.span.col + format!("\\end{{{name}}}").len() as u32, ..o.span };
+                    let end = Span {
+                        col: o.span.col + crate::engine::source::columns(&format!("\\end{{{name}}}")) as u32,
+                        ..o.span
+                    };
                     let holds = |d: &Drawn| !d.2.is_null() && key(d.0) > key(from) && key(d.3) < key(o.span);
                     let draws = drawing || drew || (blank(from, end) && !out.iter().any(holds));
                     let sketch = match draws && own && from.file == o.span.file && name != "document" {
@@ -1472,7 +1582,7 @@ impl Sources {
         }
         let call = &rest[..rest.len() - left.len()];
         let lines = call.matches('\n').count() as u32;
-        let last = call.rsplit('\n').next().unwrap_or_default().chars().count() as u32;
+        let last = crate::engine::source::columns(call.rsplit('\n').next().unwrap_or_default()) as u32;
         Some(Span { line: at.line + lines, col: last + if lines == 0 { at.col } else { 1 }, ..at })
     }
 }
@@ -2419,6 +2529,7 @@ fn paragraph(analysis: &Analysis, at: Span, marked: &str, causes: Vec<Cause>, ke
             why.push(cause);
         }
     }
+    covering(&mut record);
     put_nonempty(&mut record, "causes", why);
     record
 }
@@ -3914,7 +4025,7 @@ fn frame(analysis: &Analysis, main: &[String]) -> Frame {
     let document = |o: &&crate::analysis::facts::Occurrence| o.key == "document";
     let widths = here()
         .filter(|o| o.kind == OccKind::BeginEnvironment && document(o))
-        .map(|o| (o.span, format!("\\begin{{{}}}", o.key).len() as u32))
+        .map(|o| (o.span, crate::engine::source::columns(&format!("\\begin{{{}}}", o.key)) as u32))
         .collect();
     let nodes: Vec<NodeId> = here()
         .filter(|o| match o.kind {
@@ -5534,7 +5645,7 @@ pub fn uses_beside(analysis: &Analysis, sym: Sym, (file, line, col): (FileId, u3
     let rows = kept(&analysis.scope_rows, || scope_rows(analysis));
     let places = rows.places(analysis);
     let Some(all) = places.uses.get(&sym) else { return 0 };
-    let long = analysis.interner.name(sym).chars().count() as u32 + 1;
+    let long = crate::engine::source::columns(analysis.interner.name(sym)) as u32 + 1;
     let typing = |at: &&(Sym, u32)| at.0 == sym && (1..=long).contains(&col.wrapping_sub(at.1));
     all - places.lines.get(&(file, line)).map_or(0, |of| of.iter().filter(typing).count() as u32)
 }
@@ -6082,22 +6193,12 @@ fn usage_of(
         }),
     );
     let calls = calls.into_inner();
-    let given: Vec<(char, &str)> = doc
-        .map(|d| {
-            d.split('⟨')
-                .zip(d.split('⟨').skip(1))
-                .filter_map(|(before, p)| {
-                    let open = before.chars().last().filter(|c| "[(<".contains(*c)).unwrap_or('{');
-                    Some((open, p.split_once('⟩')?.0))
-                })
-                .collect()
-        })
-        .unwrap_or_default();
+    let given = doc.map(crate::plugins::docs::markup::slots).unwrap_or_default();
     let mut documented: HashMap<u8, &str> = HashMap::default();
     let mut next = 0;
     for &(n, open) in &calls {
         if let Some(k) = given[next.min(given.len())..].iter().position(|(o, _)| *o == open) {
-            documented.insert(n, given[next + k].1);
+            documented.extend(given[next + k].1.map(|name| (n, name)));
             next += k + 1;
         }
     }
@@ -7981,7 +8082,7 @@ fn literal_source(analysis: &Analysis, source: &str, text: &str) -> Vec<Record> 
             let mut from = 0;
             while let Some(found) = line[from..].find(text) {
                 let at = from + found;
-                let col = line[..at].chars().count() as u32 + 1;
+                let col = crate::engine::source::col_of_byte(line, at);
                 let mut record = place(analysis, Span::new(id, number as u32 + 1, col));
                 record.insert("kind".into(), json!("source"));
                 record.insert(
@@ -8609,7 +8710,7 @@ fn key_line(call: &Record, key: &str) -> Option<Record> {
         if let Some((at, _)) = found {
             let mut site = call.clone();
             site.insert("line".into(), json!(i + 1));
-            site.insert("col".into(), json!(line[..at].chars().count() + 1));
+            site.insert("col".into(), json!(crate::engine::source::col_of_byte(line, at)));
             return Some(site);
         }
         depth += line.matches('{').count() as i64 - line.matches('}').count() as i64;
@@ -8851,7 +8952,7 @@ mod tests {
                 assert_eq!(found, looked_through(&analysis, at), "{at:?}");
                 for i in 0..analysis.interner.len() as u32 {
                     let sym = Sym(i);
-                    let long = analysis.interner.name(sym).chars().count() as u32 + 1;
+                    let long = crate::engine::source::columns(analysis.interner.name(sym)) as u32 + 1;
                     let uses = analysis.facts.expansions.iter().filter(|e| {
                         let typing = (e.span.file, e.span.line) == (at.0, at.1)
                             && (1..=long).contains(&at.2.wrapping_sub(e.span.col));

@@ -120,6 +120,9 @@ pub struct FileInfo {
     pub built: bool,
     #[serde(default)]
     pub sought: bool,
+    /// The document's own files read it as text, and no TeX tree holds it: the author's, wherever it lies.
+    #[serde(default)]
+    pub authored: bool,
     #[serde(skip)]
     pub(crate) below: Below,
 }
@@ -794,6 +797,22 @@ impl Analysis {
         }
     }
 
+    /// In the installation, or in a folder laid out as a TeX tree (`texmf`, `texmf-dist`, ...).
+    pub fn in_tex_tree(&self, path: &Path) -> bool {
+        let real = std::fs::canonicalize(path);
+        let path = real.as_deref().unwrap_or(path);
+        let texmf =
+            |c: std::path::Component| c.as_os_str().to_str().is_some_and(|c| c == "texmf" || c.starts_with("texmf-"));
+        path.components().any(texmf)
+            || self
+                .distribution
+                .roots
+                .iter()
+                .any(|r| path.starts_with(std::fs::canonicalize(r).as_deref().unwrap_or(r)))
+    }
+
+    /// Whether the text of `file` is the author's: what is found in it is shown. Whether a fix may change it is
+    /// asked separately.
     pub fn project_file(&self, file: FileId) -> bool {
         if file == self.main_file {
             return true;
@@ -803,7 +822,7 @@ impl Analysis {
             let ask = || crate::project::paths::within(&self.main_dir(), Path::new(&f.path));
             let (of, below) = f.below.0.get_or_init(|| (main.into(), ask()));
             let below = if **of == *main { *below } else { ask() };
-            below && !f.built && !self.built_path(&self.main_dir(), Path::new(&f.path))
+            (below || f.authored) && !f.built && !self.built_path(&self.main_dir(), Path::new(&f.path))
         })
     }
 
@@ -1703,6 +1722,42 @@ pub(crate) fn written_by(call: Option<(Sym, Span)>, span: Span) -> bool {
     call.is_some_and(|(_, call)| call.file == span.file && (span.line, span.col) >= (call.line, call.col))
 }
 
+/// Where a name's characters were read: each run of neighbours in one source line, by its first character.
+#[derive(Debug, Default, Clone, Copy, serde::Serialize, serde::Deserialize)]
+pub(crate) struct Runs {
+    at: [(u32, Span); Runs::MOST],
+    used: u8,
+    last: Span,
+    /// The run whose characters the innermost file call wrote, if any did.
+    pub(crate) written: Option<u8>,
+}
+
+impl Runs {
+    /// A name read from more places keeps the first ones and what the call wrote.
+    const MOST: usize = 4;
+
+    pub(crate) fn take(&mut self, index: usize, span: Span, written: bool) {
+        let last = std::mem::replace(&mut self.last, span);
+        let next =
+            last.line > 0 && (last.file, last.line) == (span.file, span.line) && span.col.wrapping_sub(last.col) <= 1;
+        let first = written && self.written.is_none();
+        if span.line == 0 || next && !first || !first && usize::from(self.used) == Runs::MOST {
+            return;
+        }
+        self.used = self.used.min(Runs::MOST as u8 - 1);
+        if first {
+            self.written = Some(self.used);
+        }
+        self.at[usize::from(self.used)] = (index as u32, span);
+        self.used += 1;
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u32, Span, bool)> + use<> {
+        let runs = *self;
+        (0..usize::from(runs.used)).map(move |i| (runs.at[i].0, runs.at[i].1, runs.written == Some(i as u8)))
+    }
+}
+
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct NameAccum {
     pub(crate) names: Vec<(Option<String>, String)>,
@@ -1710,7 +1765,7 @@ pub(crate) struct NameAccum {
     pub(crate) took: Vec<Took>,
     pub(crate) at: Option<Span>,
     pub(crate) at_written: bool,
-    pub(crate) written_from: Option<usize>,
+    pub(crate) runs: Runs,
     pub(crate) files: Vec<FileId>,
     pub(crate) closed: bool,
     pub(crate) stopped: Option<Sym>,
@@ -1742,7 +1797,7 @@ impl Default for NameAccum {
             took: vec![Took::new()],
             at: None,
             at_written: false,
-            written_from: None,
+            runs: Runs::default(),
             files: Vec::new(),
             closed: false,
             stopped: None,
@@ -1769,10 +1824,8 @@ impl NameAccum {
         let written = written_by(file_call, span);
         if span.line > 0 && (self.at.is_none() || written && !self.at_written) {
             (self.at, self.at_written) = (Some(span), written);
-            if written {
-                self.written_from = Some(self.names[0].1.chars().count() - 1);
-            }
         }
+        self.runs.take(self.names[0].1.chars().count() - 1, span, written);
     }
 
     pub(crate) fn unknown_part(&mut self, class: TextClass, number: Option<Sym>) {
@@ -2088,8 +2141,7 @@ pub(crate) enum Whatsit {
         stream: Option<i64>,
         text: Rc<[Token]>,
         span: Span,
-        /// Deferred on the current page, which was not broken since.
-        page: bool,
+        at: WriteAt,
     },
     Close(Option<i64>),
     Lost(Vec<Whatsit>),
@@ -2101,6 +2153,51 @@ pub(crate) enum Whatsit {
         by: Sym,
         span: Span,
     },
+}
+
+impl Whatsit {
+    /// This on one path or `other` on another, where they write the same.
+    fn or_later(&self, other: &Whatsit) -> Option<Whatsit> {
+        use WriteAt::{Box, Here, Out, Page};
+        if self == other {
+            return Some(self.clone());
+        }
+        let (Whatsit::Write { stream, text, span, at }, Whatsit::Write { stream: s, text: t, at: to, .. }) =
+            (self, other)
+        else {
+            return None;
+        };
+        let at = match (*at, *to) {
+            (a, b) if a == b => a,
+            (Page(a), Page(b)) => Page(a.zip(b).map(|(a, b)| a.max(b))),
+            (Out(a), Out(b)) => Out(a.zip(b).map(|(a, b)| a.max(b))),
+            (Here, Page(_)) | (Page(_), Here) => Page(None),
+            (Here | Page(_), Out(_)) | (Out(_), Here | Page(_)) => Out(None),
+            (Box(_), Box(_)) => Box(None),
+            _ => return None,
+        };
+        (stream == s && text == t).then(|| Whatsit::Write { stream: *stream, text: text.clone(), span: *span, at })
+    }
+}
+
+/// Where a deferred `\write` stands.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub(crate) enum WriteAt {
+    /// On the current page, which was not broken since: how far down at most, if known.
+    Page(Option<crate::engine::value::Scaled>),
+    /// In the page the output routine has, which may put it back.
+    Out(Option<crate::engine::value::Scaled>),
+    /// On the page made now, although a later part of it may be the next page.
+    Here,
+    /// In an open list, or on the page the output routine makes.
+    List,
+    /// In a box register. Only what uses the box ships it (tex.web § 1374). With a number, the output routine could place
+    /// it on that page, counted from 0, before the page was full.
+    Box(Option<u32>),
+    /// In a register, and a box of unknown content was used, so any page from the next on may ship it.
+    Loose,
+    /// Moved on with its box.
+    Taken,
 }
 
 #[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
@@ -2295,6 +2392,10 @@ pub struct Scratch {
     pub(crate) own_glue: bool,
     #[serde(skip)]
     pub(crate) box_ends: [crate::engine::linebreak::End; 2],
+    /// How many `\write`s were held before the box fetched last gave its own.
+    pub(crate) box_writes_from: Option<u32>,
+    /// The `\write` run now may be on a later page than its text says.
+    pub(crate) ships_later: bool,
     #[serde(skip)]
     pub(crate) formula_end: Option<(crate::engine::mode::Dim, bool, crate::engine::linebreak::Kind)>,
     #[serde(skip)]
@@ -2563,7 +2664,7 @@ pub struct Machine<'a> {
     pub(crate) read_at: Span,
     pub(crate) reading: Option<Span>,
     pub(crate) last_named_cs: Option<Sym>,
-    pub(crate) name_slot: Option<(usize, Span)>,
+    pub(crate) name_slot: Runs,
     #[serde(skip)]
     pub(crate) font_watch: FontWatch,
     pub(crate) dont_expand: Sym,
@@ -5090,6 +5191,11 @@ fn join_outputs(a: &Outputs, b: &Outputs, bound: usize) -> Outputs {
     )
 }
 
+/// Whether two lists differ at most in how sure the page of a `\write` is, so that one list stands for both.
+fn same_writes(a: &rpds::Vector<Whatsit>, b: &rpds::Vector<Whatsit>) -> bool {
+    a.len() == b.len() && a.iter().zip(b.iter()).all(|(a, b)| a.or_later(b).is_some())
+}
+
 fn join_pending(a: &Pending, b: &Pending, bound: usize) -> Pending {
     if a == b {
         return a.clone();
@@ -5098,8 +5204,12 @@ fn join_pending(a: &Pending, b: &Pending, bound: usize) -> Pending {
     let alts = |p: &Pending| if p.is_empty() { none.to_vec() } else { p.to_vec() };
     let mut all: Vec<rpds::Vector<Whatsit>> = Vec::new();
     for alt in alts(a).into_iter().chain(alts(b)) {
-        if !all.contains(&alt) {
-            all.push(alt);
+        if all.contains(&alt) {
+            continue;
+        }
+        match all.iter().position(|known| same_writes(known, &alt)) {
+            Some(i) => all[i] = all[i].iter().zip(alt.iter()).filter_map(|(a, b)| a.or_later(b)).collect(),
+            None => all.push(alt),
         }
     }
     if all.len() > bound.max(1) {

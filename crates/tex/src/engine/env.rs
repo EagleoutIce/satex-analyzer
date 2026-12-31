@@ -2823,6 +2823,11 @@ impl Env {
         self.marks.iter().any(|m| m.nest.as_ref().is_some_and(|n| n.code == Some(crate::engine::mode::group::ALIGN)))
     }
 
+    /// The innermost group's opening token and where it stood in the files.
+    pub fn innermost_group(&self) -> Option<(Span, Span)> {
+        self.marks.last().filter(|m| !m.many).map(|m| (m.opened, m.site))
+    }
+
     pub fn open_group_spans(&self) -> Vec<(GroupKind, Span)> {
         self.marks.iter().map(|mark| (mark.kind, mark.opened)).collect()
     }

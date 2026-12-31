@@ -430,7 +430,7 @@ pub fn replace(
     let start = Pos::new(first.line, first.col);
     let end = Pos::new(last.line, last.col + 1);
     let replacement = delimited(with, view.char_at(range.end), view.math(range.start));
-    Some(vec![Edit { path, start, end, replacement }])
+    Some(vec![Edit { was: None, path, start, end, replacement }])
 }
 
 /// A control word swallows the space after it and reads on into a letter, so one that ends the

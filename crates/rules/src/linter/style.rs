@@ -1,4 +1,5 @@
 use crate::analysis::facts::Code;
+use crate::text::Pos;
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analysis::facts::CsnameRole;
@@ -204,7 +205,8 @@ fn line_end_space(text: Option<&crate::linter::fix::Text>, span: Span) -> bool {
     let Some(text) = text else { return false };
     // Only blanks (dropped by tex.web § 31) may stand between it and the end.
     let line = text.line(span.line);
-    (line.trim_end_matches(' ').chars().count() as u32 + 1..=line.chars().count() as u32 + 1).contains(&span.col)
+    let start = Pos::new(span.line, 1);
+    (start.past(line.trim_end_matches(' ')).col..=start.past(line).col).contains(&span.col)
 }
 
 /// A line end between two characters separates two words. One before a paragraph end is glue `\par` removes (tex.web § 1096).
@@ -487,9 +489,19 @@ fn primitive_tex_command(report: &mut Report) {
                     Some(Primitive::Mode(ModeCmd::Vertical(Material::Glue) | ModeCmd::Horizontal(Material::Glue)))
                 );
                 let command = alternative.strip_prefix('`').and_then(|a| a.strip_suffix('`'));
+                // TeX ends a paragraph at vertical glue (tex.web § 1094), `\vspace` waits for its line: say `\par`,
+                // which does nothing between paragraphs
+                let ends = primitive == Some(Primitive::Mode(ModeCmd::Vertical(Material::Glue)));
+                let within = ends && expansion.mode.meets(Modes::HORIZONTAL);
                 let edits = command
                     .filter(|c| glue && !c.contains(' '))
-                    .and_then(|c| report.edits().glue_call(expansion.span, c));
+                    .and_then(|c| report.edits().glue_call(expansion.span, c))
+                    .map(|mut edits| {
+                        if within {
+                            edits.iter_mut().for_each(|e| e.replacement.insert_str(0, "\\par"));
+                        }
+                        edits
+                    });
                 (
                     format!("`{name}` is plain TeX, and LaTeX has its own interface for this"),
                     Some(Fix::new(format!("use {alternative}"), Applicability::Unsafe, edits)),

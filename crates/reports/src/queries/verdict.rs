@@ -29,6 +29,14 @@ pub fn coverage(analysis: &Analysis, unchecked: usize, terminal: bool) -> (Weigh
     }
 }
 
+/// tex.web § 360: the document began, and its text ran out before TeX accepted `\end`.
+fn never_ends(analysis: &Analysis) -> bool {
+    let began = |o: &crate::analysis::facts::Occurrence| {
+        o.kind == crate::engine::builtins::OccKind::BeginEnvironment && o.certain && o.key == "document"
+    };
+    !analysis.facts.job_ended && analysis.facts.occurrences.iter().any(began)
+}
+
 pub fn wording(analysis: &Analysis, unchecked: usize, terminal: bool) -> (Weight, String) {
     let place = |hit: &crate::analysis::machine::LimitHit| match hit.at.line {
         0 => String::new(),
@@ -100,6 +108,13 @@ pub fn wording(analysis: &Analysis, unchecked: usize, terminal: bool) -> (Weight
     let whole = stop.is_none() && !analysis.exhausted && unread == 0 && gaps.is_empty();
     if whole && unchecked > 0 {
         return (Weight::Warning, format!("incomplete: {} left unchecked by the rules", plural(unchecked, "part")));
+    }
+    if whole && cut.is_empty() && never_ends(analysis) {
+        let message = match terminal {
+            true => "complete, but TeX stops without a PDF",
+            false => "complete: TeX finds no legal `\\end` at the end of the file and writes no PDF",
+        };
+        return (Weight::Warning, message.to_string());
     }
     if terminal {
         return match (stop, analysis.exhausted, unread, cut.is_empty()) {

@@ -201,6 +201,11 @@ impl Machine<'_> {
             if let (Some(n), Some(w)) = (&mut nest.natural, width) {
                 n.wide = n.wide.max(w);
             }
+            let items = nest.natural.and_then(|n| n.para.items);
+            let items = self.widen_rows(items, width.and_then(|w| w.known()));
+            if let Some(n) = &mut nest.natural {
+                n.para.items = items;
+            }
             crate::analysis::observe::align(self, crate::analysis::facts::Align::End);
         }
         if nest.code == Some(group::HBOX)
@@ -300,6 +305,7 @@ impl Machine<'_> {
                 None if material & BREAKS != 0 => Breaks::any(),
                 None => Breaks::default(),
             };
+            self.writes_land(0);
             let sure = self.page_touched || natural.is_some_and(|left| left.boxes > 0);
             self.page_touched |= list.is_none() && breaks.is_empty() && material & BOXED != 0;
             if self.page_touched {
@@ -419,7 +425,11 @@ impl Machine<'_> {
         if kind != BoxState::Unknown || nest.code == Some(group::ALIGN) {
             let badness = match natural_size {
                 true => Some(0),
-                false if kind == BoxState::HBox => self.hpack_badness(&n, nest.to.size(n.along)),
+                false if kind == BoxState::HBox => self.pack_badness_of(&n, nest.to.size(n.along)),
+                // tex.web §§ 668, 672
+                false if n.depth.hi <= self.dimen_parameter("boxmaxdepth").lo => {
+                    self.pack_badness_of(&n, nest.to.size(n.along))
+                }
                 false => None,
             };
             self.set_badness(badness);
@@ -449,6 +459,9 @@ impl Machine<'_> {
         if self.command_text.is_some() {
             self.command_box(&nest, now, kind == BoxState::VBox, dims, nest.placed && nest.target.is_none());
         }
+        if nest.target.is_none() && nest.part != SHIPPED {
+            self.writes_land(nest.writes);
+        }
         if let Some((register, global, within)) = nest.target {
             let ranges = self.gather_chars(&nest, now);
             crate::analysis::observe::boxed(self, register, nest.literals, &ranges);
@@ -459,9 +472,8 @@ impl Machine<'_> {
             if kind != BoxState::Unknown {
                 self.set_box_dims(register, dims);
             }
-            if let Some(writes) = self.box_writes(nest.writes) {
-                self.set_box_slot(register, "wr", writes);
-            }
+            let writes = self.box_writes(nest.writes);
+            self.set_box_slot(register, "wr", writes);
             // tex.web § 970
             if matches!(nest.code, Some(group::VBOX | group::VTOP)) && material & BREAKS == 0 {
                 self.set_box_calm(register);
@@ -806,7 +818,7 @@ impl Machine<'_> {
             if (display || eqno)
                 && let Some(GroupKind::Math { display: true }) = self.env.group_kind()
             {
-                self.finish_display();
+                self.finish_display(span);
                 self.close_group(GroupKind::Math { display: true }, token);
             }
             // tex.web § 1199, tex.web § 1200
@@ -866,8 +878,8 @@ impl Machine<'_> {
         *self.natural = outer.map(|_| Natural {
             tail: [Last::Empty; TAIL],
             display,
-            math_seg: (!display).then_some(crate::engine::mode::MathSeg::default()),
-            para: Para { items: (!display).then_some(0), ..Para::default() },
+            math_seg: Some(crate::engine::mode::MathSeg::default()),
+            para: Para { items: Some(0), ..Para::default() },
             ..Natural::default()
         });
         if display {

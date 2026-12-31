@@ -1469,7 +1469,7 @@ fn a_figure_with_an_unreferenced_caption_is_not_reported() {
     assert!(findings(&doc.analysis, "unreferenced-numbered-display").is_empty());
 }
 
-const PROGRAM_TEXT: &str = "printf( \"[\" ) - a ... 640x480";
+const PROGRAM_TEXT: &str = "printf( \"[\" ) - a ... 640x480 , b";
 
 const TYPOGRAPHY: [&str; 6] = [
     "wrong-quote-character",
@@ -2230,11 +2230,11 @@ fn a_bare_reference_gets_a_name_the_document_uses() {
     }
     let plain = "\\documentclass{article}\n\\usepackage{hyperref}\n\\begin{document}\n\\section{A}\\label{sec:a}\n\
                  \\begin{figure}\\caption{c}\\label{fig:f}\\end{figure}\n\
-                 see \\ref{sec:a}, Section~\\ref{sec:a}, \\S~\\ref{sec:a}, (\\ref{sec:a}).\n\\end{document}\n";
+                 so, \\ref{sec:a}, Section~\\ref{sec:a}, \\S~\\ref{sec:a}, (\\ref{sec:a}).\n\\end{document}\n";
     let found = records("bare-hyperref", plain, "bare-reference");
     assert_eq!(found.iter().flat_map(replacements).collect::<Vec<_>>(), [r"\autoref{sec:a}"], "{found:?}");
     let cleveref = "\\documentclass{article}\n\\usepackage{hyperref}\n\\usepackage{cleveref}\n\\begin{document}\n\
-                    \\section{A}\\label{sec:a}\nIn \\ref{sec:a} we start. \\ref{sec:a} ends.\n\\end{document}\n";
+                    \\section{A}\\label{sec:a}\nHere, \\ref{sec:a} starts. \\ref{sec:a} ends.\n\\end{document}\n";
     let found = records("bare-cleveref", cleveref, "bare-reference");
     assert_eq!(
         found.iter().flat_map(replacements).collect::<Vec<_>>(),
@@ -2243,7 +2243,7 @@ fn a_bare_reference_gets_a_name_the_document_uses() {
     );
     let own = "\\documentclass{article}\n\\usepackage{hyperref}\n\\newcommand\\secref[1]{Sect.~\\ref{#1}}\n\
                \\renewcommand\\secref[1]{Section~\\ref{#1}}\n\\begin{document}\n\\section{A}\\label{sec:a}\n\
-               In \\ref{sec:a} we start, \\secref{sec:a}.\n\\end{document}\n";
+               Here, \\ref{sec:a} starts, \\secref{sec:a}.\n\\end{document}\n";
     let found = records("bare-own", own, "bare-reference");
     assert_eq!(found.iter().flat_map(replacements).collect::<Vec<_>>(), [r"\secref{sec:a}"], "{found:?}");
 }
@@ -2349,6 +2349,20 @@ fn a_group_local_definition_read_before_its_group_closes_is_no_finding() {
                   \\begingroup\\edef\\x{\\noexpand\\endgroup\\noexpand\\def\\noexpand\\kept{b}}\\x\n\
                   \\kept\n\\end{document}\n";
     let found = records("group-local", source, "group-local-definition");
+    let names: Vec<&str> = found.iter().filter_map(|r| r["name"].as_str()).collect();
+    assert_eq!(names, ["\\lost"], "{found:?}");
+}
+
+/// expl3's `\peek_analysis_map_inline:n` `\let`s the token it looks at, in a group of its own.
+#[test]
+fn a_token_a_command_peeks_at_in_its_own_group_is_no_definition_of_the_document() {
+    if !crate::support::installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\ExplSyntaxOn\n\\cs_new:Npn \\mypeek\n  { \\peek_analysis_map_inline:n \
+                  { \\peek_analysis_map_break:n { \\exp_after:wN \\use_none:n ##1 } } }\n\\ExplSyntaxOff\n\
+                  \\begin{document}\nx\\mypeek\\newpage\ny {\\def\\lost{a}} z\n\\end{document}\n";
+    let found = records("peeked", source, "group-local-definition");
     let names: Vec<&str> = found.iter().filter_map(|r| r["name"].as_str()).collect();
     assert_eq!(names, ["\\lost"], "{found:?}");
 }

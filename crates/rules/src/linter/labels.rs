@@ -302,7 +302,7 @@ fn read_misplaced(report: &Report) -> BTreeMap<String, Misplaced> {
     let mut out = BTreeMap::new();
     for (key, sites) in labels {
         let at = sites[0].span;
-        let call = Span { col: at.col.saturating_sub("\\label{".len() as u32), ..at };
+        let call = Span { col: at.col.saturating_sub(crate::engine::source::columns("\\label{") as u32), ..at };
         let at = if modes.contains_key(&at) || !modes.contains_key(&call) { at } else { call };
         if steps.contains_key(&at) {
             continue;

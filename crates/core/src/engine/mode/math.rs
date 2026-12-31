@@ -195,6 +195,7 @@ impl Machine<'_> {
     pub(super) fn formula_box(&mut self, math: Option<Natural>) -> [Dim; 3] {
         let Some(mut m) = math.filter(|m| m.script.is_none() && m.accent.is_none()) else { return [Dim::ANY; 3] };
         self.end_atoms(&mut m);
+        m.math_lost();
         let italic = self.prev_italic(m.math_prev);
         [m.along.extended_by(italic), m.height.at_least_zero(), m.depth.at_least_zero()]
     }
@@ -244,10 +245,28 @@ impl Machine<'_> {
         }
     }
 
+    /// tex.web §§ 1201-1202: a formula too wide for the line is packed to it, and shrinks no further than its glue.
+    fn display_fits(&mut self, math: Option<Natural>, w: Dim, span: Span) {
+        let shrink = |m: &Self, n: Natural| match n.math_breaks {
+            0 => Some([0; 4]),
+            _ if n.math_seg.is_none() || n.fraction || n.numerator.is_some() => None,
+            _ => Some(Self::kp_glue(&m.kp_list(n.para.items?))[1]),
+        };
+        let z = self.dimen_parameter("displaywidth").known();
+        let excess = math.and_then(|n| shrink(self, n)).zip(w.known()).zip(z).map(|((shrink, w), z)| {
+            let rigid = shrink[1..].iter().all(|&s| s == 0);
+            (if rigid { w - z - shrink[0] } else { 0 }, z)
+        });
+        let over = excess.and_then(|(e, z)| Some((self.reported(e)?, e, z)));
+        let at = self.raised_at(span);
+        self.note_overfull_at(at, Wide::Box, over.filter(|o| o.0).map(|(_, e, z)| (1, e, z)), over.is_some());
+    }
+
     /// tex.web §§ 1199-1205
-    pub(super) fn close_display(&mut self, mut n: Natural, math: Option<Natural>) -> Natural {
+    pub(super) fn close_display(&mut self, mut n: Natural, math: Option<Natural>, span: Span) -> Natural {
         let eqno = math.and_then(|m| m.eqno);
         let [w, h, d] = self.formula_box(math);
+        self.display_fits(math, w, span);
         let skips = self.interline();
         let [above, short_above, below, short_below] =
             ["abovedisplayskip", "abovedisplayshortskip", "belowdisplayskip", "belowdisplayshortskip"]
@@ -336,11 +355,11 @@ impl Machine<'_> {
     }
 
     /// tex.web §§ 1199-1200: the display's parameters are read before `unsave`, so this runs while its group is open.
-    pub(super) fn finish_display(&mut self) {
+    pub(super) fn finish_display(&mut self, span: Span) {
         let Some(mut nest) = self.env.nest().filter(|n| n.part == DISPLAY) else { return };
         if let Some(p) = nest.natural {
             let math = self.formula_ends(*self.natural);
-            nest.natural = Some(self.close_display(p, math));
+            nest.natural = Some(self.close_display(p, math, span));
             self.env.set_nest(nest);
         }
     }

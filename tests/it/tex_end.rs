@@ -360,3 +360,73 @@ fn an_error_of_a_shared_hook_names_no_text_of_another_package() {
     let error = found.iter().find(|f| f.contains("cleveref must be loaded after")).expect("cleveref's error");
     assert!(!error.contains("<2>") && error.contains("<3>"), "babel stands on line 2: {found:#?}");
 }
+
+fn errors(tag: &str, source: &str) -> Vec<String> {
+    lint(tag, source).into_iter().filter(|f| f.split(' ').nth(1) == Some("raised-error")).collect()
+}
+
+/// tex.web § 1014, ltpage.dtx: the head of a page is set when it is shipped, with that page's marks.
+#[test]
+fn a_running_head_errs_with_the_marks_of_its_page() {
+    if !crate::support::installed() {
+        return;
+    }
+    let doc = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\pagestyle{{myheadings}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
+    };
+    for (tag, body) in [
+        ("first", "\\markright{b & c}y"),
+        ("line", "x\\markright{b & c}"),
+        ("paragraph", "x\\par\\markright{b & c}y"),
+        ("section", "\\section{A}\\markright{b & c}y"),
+        ("optional", "\\pagestyle{headings}\\section[b & c]{A}x"),
+        ("list", "x\\begin{itemize}\\item a\\item b\\end{itemize}\\markright{b & c}y"),
+        ("pages", "x\n\ny\n\n\\newpage z\n\n\\markright{b & c}\n\nw"),
+    ] {
+        let found = errors(&format!("mark-{tag}"), &doc(body));
+        assert!(found.iter().any(|f| f.contains("Misplaced alignment tab character &")), "{body}: {found:?}");
+    }
+    for (tag, body) in [
+        ("escaped", "x\\par\\markright{b \\& c}y"),
+        ("unshown", "\\pagestyle{plain}x\\par\\markright{b & c}y"),
+        ("later", "x\\par\\markright{b \\& c}y\n\n\\thispagestyle{empty}\\markright{b & c}"),
+    ] {
+        assert_eq!(errors(&format!("mark-{tag}"), &doc(body)), Vec::<String>::new(), "{body}");
+    }
+}
+
+/// listings types its error itself and then asks for another file name (`\lst@MissingFileError`).
+#[test]
+fn a_listing_file_that_is_missing_is_named() {
+    if !crate::support::installed_file_has("listings.sty", "lst@MissingFileError") {
+        return;
+    }
+    let doc = "\\documentclass{article}\n\\usepackage{listings}\n\\begin{document}\n\\lstinputlisting{nix.java}\n\\end{document}\n";
+    let found = errors("listing", doc);
+    assert!(matches!(&found[..], [f] if f.starts_with("4 ") && f.contains("File `nix(.java)' not found")), "{found:?}");
+}
+
+/// tex.web § 360: "*** (job aborted, no legal \end found)", and pdfTeX writes no PDF.
+#[test]
+fn a_run_without_a_legal_end_says_that_no_pdf_is_written() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-no-legal-end"));
+    for (body, stops) in [
+        ("Text.\n\\end{document}", false),
+        ("a $x_1 b\n\\end{document}", false),
+        ("Text.", true),
+        ("a \\textbf{abc\n\\end{document}", true),
+        ("\\begin{figure}a\n\\end{document}", true),
+    ] {
+        let doc = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n");
+        std::fs::write(dir.join("doc.tex"), doc).unwrap();
+        let out = crate::support::satex().args(["lint", "-f", "doc.tex"]).current_dir(&dir).output().unwrap();
+        let out = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.contains("writes no PDF"), stops, "{body}: {out}");
+        assert_eq!(out.contains("complete: the run reached the end"), !stops, "{body}: {out}");
+    }
+}

@@ -299,8 +299,10 @@ fn undefined_citation(report: &mut Report) {
             keys.iter().map(|k| crate::linter::correctness::respell_fix(report, span, k, &near(k))).collect();
         let respelled = respelled.map(|fixes| {
             let description = fixes.iter().map(|f| f.description.as_str()).collect::<Vec<_>>().join(" ");
-            let edits = fixes.into_iter().flat_map(|f| f.edits).collect();
-            Fix::new(description, Applicability::Unsafe, Some(edits))
+            // one unproven key leaves them all to the author
+            let edits =
+                fixes.iter().all(|f| !f.edits.is_empty()).then(|| fixes.into_iter().flat_map(|f| f.edits).collect());
+            Fix::new(description, Applicability::Unsafe, edits)
         });
         let stub = stub.map(|edits| Fix::new(format!("add a stub for {named}"), Applicability::Unsafe, Some(edits)));
         let fixes: Vec<Fix> = respelled.into_iter().chain(stub).collect();
@@ -400,7 +402,7 @@ fn missing_database(report: &mut Report) {
             true => {
                 let edits = l.spelled.as_ref().and_then(|s| {
                     let at = report.edits().sources.get(&s.file)?.pos(s.item.1);
-                    Some(vec![Edit { path: s.file.clone(), start: at, end: at, replacement: ".bib".into() }])
+                    Some(vec![Edit { was: None, path: s.file.clone(), start: at, end: at, replacement: ".bib".into() }])
                 });
                 Fix::new(format!("write `{whole}`: biber adds no extension"), Applicability::Unsafe, edits)
             }

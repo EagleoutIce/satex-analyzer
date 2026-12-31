@@ -2637,7 +2637,8 @@ fn an_unclosed_argument_is_the_document_s_error() {
     let (server, _, published, dir) = open_loaded("unclosed", text);
     let diagnostics = published["params"]["diagnostics"].as_array().cloned().unwrap_or_default();
     assert!(!diagnostics.iter().any(|d| d["data"]["rule"] == "caused-library-error"), "{published}");
-    let own = diagnostics.iter().find(|d| d["data"]["rule"] == "raised-error").unwrap_or_else(|| panic!("{published}"));
+    let raised: Vec<_> = diagnostics.iter().filter(|d| d["data"]["rule"] == "raised-error").collect();
+    let [own] = raised[..] else { panic!("told once: {published}") };
     assert!(
         own["message"]
             .as_str()
@@ -2717,7 +2718,8 @@ fn typeset_after_edit(tag: &str, edit: Option<&str>, until: &str) -> Vec<Value> 
             "textDocument/didChange",
             json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": text }] }),
         );
-        server.published();
+        // the new text's findings, after what the chapter that is not open was sent
+        while server.published()["params"]["version"] != 2 {}
     }
     let mut rows = Vec::new();
     for _ in 0..20 {
@@ -7154,12 +7156,15 @@ fn every_plugin_has_integration_support() {
 }
 
 #[test]
-fn a_file_the_document_stops_reading_keeps_no_findings_until_it_is_edited() {
+fn a_file_the_document_stops_reading_loses_its_findings_there() {
     let main = |body: &str| format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
     let chapter = "See~\\ref{nowhere}. \\nosuchthing\n";
     let (mut server, uri, dir) = open_with("leftfile", &main("\\input{ch}"), &[("ch.tex", chapter)], &[]);
-    let (ch, read) = open_file(&mut server, &dir, "ch.tex");
     let found = |p: &Value| p["params"]["diagnostics"].as_array().is_some_and(|f| !f.is_empty());
+    // shown before it is opened
+    let beside = server.published();
+    assert!(found(&beside), "{beside}");
+    let (ch, read) = open_file(&mut server, &dir, "ch.tex");
     assert!(found(&read), "{read}");
     let next = |server: &mut Server| loop {
         let msg = server.published();
@@ -9985,7 +9990,7 @@ fn open_untried(tag: &str, text: &str, sets: &[&str]) -> (Server, String, std::p
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join(tag));
     let cache = crate::support::own_cache(dir.join("cache"));
     std::fs::write(dir.join("main.tex"), text).unwrap();
-    let args = [&["-v", "--set", "limits.seconds=0"][..], sets].concat();
+    let args = [&["-v", "--set", "limits.seconds=0", "--set", "limits.probe_seconds=0"][..], sets].concat();
     let mut server = Server::start_with(&cache, &dir, &args);
     let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
     server.response(id);
@@ -10041,7 +10046,7 @@ fn pasted_names_are_marked_before_their_packages_are_tried() {
     let made: usize = trial_loads(&server.shutdown()).iter().sum();
     std::fs::write(dir.join("main.tex"), &newer).unwrap();
     let out = crate::support::satex()
-        .args(["lint", "-f", "main.tex", "-v", "--set", "cache.document=false"])
+        .args(["lint", "-f", "main.tex", "-v", "--set", "cache.document=false", "--set", "limits.probe_seconds=0"])
         .env("SATEX_CACHE", crate::support::own_cache(dir.join("alone")))
         .current_dir(&dir)
         .output()
@@ -10519,4 +10524,168 @@ fn a_hover_is_short_and_in_order() {
     assert!(hover("\\enquote").contains("From package `csquotes`"));
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// What the client holds per file once the next findings of `main` and all sent with them have come.
+fn shown(server: &mut Server, main: &str, held: &mut std::collections::HashMap<String, Value>) {
+    let mut asked = None;
+    loop {
+        let msg = server.read();
+        if msg["method"] == "textDocument/publishDiagnostics" && !provisional(&msg) {
+            let uri = msg["params"]["uri"].as_str().unwrap().to_string();
+            held.insert(uri.clone(), msg["params"]["diagnostics"].clone());
+            // answered after everything sent with the findings
+            if uri == main && asked.is_none() {
+                asked = Some(server.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } })));
+            }
+        } else if asked.is_some() && msg.get("method").is_none() && msg["id"].as_i64() == asked {
+            return;
+        }
+    }
+}
+
+/// A chapter that is not open shows its findings once, at the columns of its text on disk, as long as a root reads it.
+#[test]
+fn a_chapter_that_is_not_open_has_its_findings() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir =
+        crate::support::scratch_dir(crate::support::tmp_root().join(format!("lsp-beside-{}", std::process::id())));
+    let main = "\\documentclass{article}\n\\begin{document}\n\\input{chap}\n\\end{document}\n";
+    let broken = "ää \\undefinedthing\n";
+    let [main_uri, other_uri, chap_uri] = ["main.tex", "other.tex", "chap.tex"].map(|n| fixture_uri(&dir.join(n)));
+    std::fs::write(dir.join("main.tex"), main).unwrap();
+    std::fs::write(dir.join("other.tex"), main).unwrap();
+    std::fs::write(dir.join("chap.tex"), broken).unwrap();
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &[]);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    let open = |server: &mut Server, uri: &str, text: &str| {
+        server.notify(
+            "textDocument/didOpen",
+            json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+        );
+    };
+    let close = |server: &mut Server, uri: &str| {
+        server.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri } }));
+    };
+    let count = |held: &std::collections::HashMap<String, Value>| {
+        let of = held.get(&chap_uri).and_then(Value::as_array);
+        of.map_or(0, |all| all.iter().filter(|d| d["code"] == "C015").count())
+    };
+    let mut held = Default::default();
+    open(&mut server, &main_uri, main);
+    shown(&mut server, &main_uri, &mut held);
+    assert_eq!(count(&held), 1, "{held:?}");
+    assert_eq!(held[&chap_uri][0]["range"]["start"], json!({ "line": 0, "character": 3 }));
+    // read by two roots: still once
+    open(&mut server, &other_uri, main);
+    shown(&mut server, &other_uri, &mut held);
+    assert_eq!(count(&held), 1, "{held:?}");
+    close(&mut server, &other_uri);
+    open(&mut server, &chap_uri, broken);
+    close(&mut server, &chap_uri);
+    let change = |server: &mut Server, text: &str, version: i32| {
+        server.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": main_uri, "version": version }, "contentChanges": [{ "text": text }] }),
+        );
+    };
+    change(&mut server, &format!("{main}% x\n"), 2);
+    shown(&mut server, &main_uri, &mut held);
+    assert_eq!(count(&held), 1, "after it was open: {held:?}");
+    change(&mut server, &main.replace("\\input{chap}\n", ""), 3);
+    shown(&mut server, &main_uri, &mut held);
+    assert_eq!(count(&held), 0, "no longer read: {held:?}");
+    change(&mut server, main, 4);
+    shown(&mut server, &main_uri, &mut held);
+    assert_eq!(count(&held), 1, "read again: {held:?}");
+    // fixed on disk
+    std::fs::write(dir.join("chap.tex"), "fine\n").unwrap();
+    server.notify("workspace/didChangeWatchedFiles", json!({ "changes": [{ "uri": chap_uri, "type": 2 }] }));
+    change(&mut server, &format!("{main}% y\n"), 5);
+    shown(&mut server, &main_uri, &mut held);
+    assert_eq!(count(&held), 0, "fixed on disk: {held:?}");
+}
+
+/// After any edits the answers are those of a fresh server given the same texts, also about a file the root no
+/// longer reads and whose document holds the run of the root from before.
+#[test]
+fn edits_answer_as_a_fresh_server_does() {
+    const HEAD: &str = "\\catcode`\\{=1 \\catcode`\\}=2 \\catcode`\\#=6 \\def\\greet#1{#1}\n";
+    const LINES: [&str; 6] =
+        ["\\input sub \n", "\\sub\n", "\\greet{x}\n", "\\def\\sub{m}\n", "\\def\\other{\\sub}\n", "text\n"];
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-same-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let sub = "\\def\\sub{part}\n";
+    let [main_uri, sub_uri] = ["main.tex", "sub.tex"].map(|n| fixture_uri(&dir.join(n)));
+    let start = |main: &str| {
+        std::fs::write(dir.join("main.tex"), main).unwrap();
+        std::fs::write(dir.join("sub.tex"), sub).unwrap();
+        let mut server = Server::start(&dir);
+        let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+        server.response(id);
+        server.notify("initialized", json!({}));
+        for (uri, text) in [(&main_uri, main), (&sub_uri, sub)] {
+            server.notify(
+                "textDocument/didOpen",
+                json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+            );
+        }
+        server
+    };
+    // every `\sub` and `\greet` of the text, asked where it stands
+    let answers = |server: &mut Server, main: &str| {
+        let mut all = Vec::new();
+        for (line, text) in main.lines().enumerate() {
+            for (character, _) in text
+                .match_indices('\\')
+                .filter(|(i, _)| text[*i..].starts_with("\\sub") || text[*i..].starts_with("\\greet"))
+            {
+                let at = json!({ "textDocument": { "uri": main_uri }, "position": { "line": line, "character": character + 1 } });
+                let mut refs = at.clone();
+                refs["context"] = json!({ "includeDeclaration": true });
+                for (method, params) in [("textDocument/definition", at), ("textDocument/references", refs)] {
+                    let id = server.request(method, params);
+                    all.push((line, character, method, server.response(id)["result"].clone()));
+                }
+            }
+        }
+        all
+    };
+    let ran = |server: &mut Server, version: i64| loop {
+        let msg = server.published();
+        if msg["params"]["uri"] == main_uri.as_str() && msg["params"]["version"] == version {
+            break;
+        }
+    };
+    let mut lines = vec![0, 1, 2];
+    let text = |lines: &[usize]| HEAD.to_string() + &lines.iter().map(|&i| LINES[i]).collect::<String>();
+    let mut live = start(&text(&lines));
+    ran(&mut live, 1);
+    let mut seed = 7u64;
+    let mut random = |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+        (seed >> 33) as usize % n
+    };
+    for step in 0..12 {
+        match step {
+            // the root drops its input and goes on using what it defined
+            0 => drop(lines.remove(0)),
+            _ if lines.len() > 1 && random(2) == 0 => drop(lines.remove(random(lines.len()))),
+            _ => lines.insert(random(lines.len() + 1), random(LINES.len())),
+        }
+        let main = text(&lines);
+        live.notify(
+            "textDocument/didChange",
+            json!({ "textDocument": { "uri": main_uri, "version": step + 2 }, "contentChanges": [{ "text": main }] }),
+        );
+        ran(&mut live, step as i64 + 2);
+        let got = answers(&mut live, &main);
+        let mut fresh = start(&main);
+        ran(&mut fresh, 1);
+        assert_eq!(got, answers(&mut fresh, &main), "step {step}:\n{main}");
+    }
 }

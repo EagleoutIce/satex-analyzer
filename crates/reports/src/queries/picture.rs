@@ -219,6 +219,9 @@ impl Canvas {
             }
             return;
         }
+        if text.starts_with(crate::analysis::observe::STATE) {
+            return;
+        }
         if let Some(place) = text.strip_prefix(PLACE) {
             return self.place_box(place, chars);
         }
@@ -395,7 +398,7 @@ pub fn inline(analysis: &Analysis, covered: impl Fn(Span) -> bool) -> Vec<(Span,
         analysis.facts.literals.iter().enumerate().filter(|(_, l)| !l.page && !covered(l.at)).collect();
     let (mut out, mut depth, mut began) = (Vec::new(), 0u32, 0);
     for (k, (_, l)) in literals.iter().enumerate() {
-        for word in l.text.split_whitespace() {
+        for word in l.text.split_whitespace().take_while(|w| *w != crate::analysis::observe::STATE) {
             match word {
                 "q" => {
                     began = if depth == 0 { k } else { began };
@@ -422,7 +425,9 @@ fn of_literals(analysis: &Analysis, literals: &[(usize, &Literal)]) -> Option<Va
     let first = literals.first()?.0;
     let mut canvas =
         Canvas { now: State { ctm: IDENTITY, width: 0.4, ..State::default() }, first, ..Canvas::default() };
-    let last = literals.iter().rposition(|(_, l)| ![PLACE, BOXED, USED].iter().any(|p| l.text.starts_with(p)));
+    let last = literals.iter().rposition(|(_, l)| {
+        ![PLACE, BOXED, USED, crate::analysis::observe::STATE].iter().any(|p| l.text.starts_with(p))
+    });
     let mut before = literals.first().map_or(0, |l| l.1.chars);
     for &(at, literal) in literals.iter().take(last.unwrap_or(0) + 1) {
         if literal.text.contains(|c: char| crate::engine::tex::is_unknown_char(c) || c == '\u{2}') {

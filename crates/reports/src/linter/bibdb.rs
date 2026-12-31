@@ -7,6 +7,7 @@ use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, OccKind};
 use crate::engine::tex::{Span, written_join};
 use crate::fixed::HashMap;
+use crate::linter::Place;
 use crate::linter::fix::{Edit, Pos, Sources, Text};
 use crate::plugins::bib::{self, DATASOURCE, Entry, bibtex_file, convert, model::Model};
 use std::collections::BTreeSet;
@@ -63,6 +64,9 @@ pub struct Bib {
     pub all: bool,
 }
 
+/// The `.bbl` satex writes: its path, and from which line on its text comes from which field of a database.
+pub type Made = (std::path::PathBuf, Vec<(u32, Option<Place>)>);
+
 impl Bib {
     pub fn of(analysis: &Analysis, sources: &Sources) -> Bib {
         let (loads, dbs) = databases(analysis, sources);
@@ -71,6 +75,54 @@ impl Bib {
         let (keys, all) = cited(analysis, sources);
         let cited = keys.into_iter().map(|k| model.key(k)).collect();
         Bib { loads, dbs, model, cited, all }
+    }
+
+    pub fn made(&self, analysis: &Analysis) -> Option<Made> {
+        let (path, text) = crate::analysis::machine::Machine::made_bbl(analysis)?;
+        let entries = self.dbs.iter().flat_map(|db| db.entries.iter().map(move |e| (db, e)));
+        let mut by_key: HashMap<String, (&Db, &Entry)> = HashMap::default();
+        for (db, e) in entries {
+            self.model.names(e).for_each(|k| _ = by_key.entry(self.model.key(k)).or_insert((db, e)));
+        }
+        let lines: Vec<&str> = text.lines().map(str::trim_start).collect();
+        let named = |line: &str, by: &[&str]| {
+            by.iter().find_map(|cs| Some(line.strip_prefix(cs)?.split_once('}')?.0.to_string()))
+        };
+        let begins = |l: &str| l.starts_with("\\entry{") || l.starts_with("\\bibitem");
+        let mut fields = Vec::new();
+        let mut entry = None;
+        for (i, line) in lines.iter().enumerate() {
+            let field = if begins(line) {
+                // the key ends the first line that ends in a group: a label may take lines of its own
+                let own = lines[i..].iter().enumerate().take_while(|(k, l)| *k == 0 || !begins(l)).map(|(_, l)| l);
+                let last = |l: &&str| Some(l.strip_suffix('}')?.rsplit_once('{')?.1.to_string());
+                let key = named(line, &["\\entry{"]).or_else(|| own.into_iter().find_map(last));
+                entry = key.and_then(|k| by_key.get(&self.model.key(&k)).copied());
+                None
+            } else {
+                let field = named(line, &["\\field{", "\\verb{", "\\list{", "\\name{"]);
+                if field.is_none() {
+                    continue;
+                }
+                field
+            };
+            let place = entry.map(|(db, e)| {
+                let pos = db.text.pos(self.field_start(e, field.as_deref()));
+                Place::new(&db.path, pos.line, pos.col)
+            });
+            fields.push((i as u32 + 1, place));
+        }
+        Some((path, fields))
+    }
+
+    /// Where the field that biblatex calls `field` stands in `e`, else the entry.
+    fn field_start(&self, e: &Entry, field: Option<&str>) -> usize {
+        let same = |name: &str| {
+            field.is_some_and(|f| {
+                f == name || self.model.read_as(name) == f || matches!((name, f), ("journal", "journaltitle"))
+            })
+        };
+        e.fields.iter().zip(&e.at).find(|((name, _), _)| same(name)).map_or(e.span.0, |(_, at)| at.0)
     }
 
     /// A faulty entry declares its key too.
@@ -411,8 +463,9 @@ pub fn recite(analysis: &Analysis, sources: &Sources, from: &str, to: &str) -> V
         let bound = |c: Option<char>| c.is_none_or(|c| matches!(c, '{' | '}' | ',' | ' ' | '\t'));
         for (i, _) in line.match_indices(from) {
             if bound(line[..i].chars().next_back()) && bound(line[i + from.len()..].chars().next()) {
-                let col = |b: usize| line[..b].chars().count() as u32 + 1;
+                let col = |b: usize| crate::engine::source::col_of_byte(line, b);
                 let e = Edit {
+                    was: None,
                     path: path.clone(),
                     start: Pos::new(o.span.line, col(i)),
                     end: Pos::new(o.span.line, col(i + from.len())),
@@ -444,6 +497,7 @@ pub fn merge(analysis: &Analysis, sources: &Sources, dbs: &[Db], keep: &Entry, d
     if !added.is_empty() {
         let at = kt.text.pos(before.len());
         edits.push(Edit {
+            was: None,
             path: kt.path.clone(),
             start: at,
             end: at,
@@ -451,7 +505,7 @@ pub fn merge(analysis: &Analysis, sources: &Sources, dbs: &[Db], keep: &Entry, d
         });
     }
     let (from, to) = entry_lines(&dt.text, drop)?;
-    edits.push(Edit { path: dt.path.clone(), start: from, end: to, replacement: String::new() });
+    edits.push(Edit { was: None, path: dt.path.clone(), start: from, end: to, replacement: String::new() });
     edits.extend(recite(analysis, sources, &drop.key, &keep.key));
     Some(edits)
 }

@@ -126,7 +126,7 @@ struct Formed {
     name: String,
     at: Option<Span>,
     files: Vec<crate::engine::tex::FileId>,
-    written_from: Option<usize>,
+    runs: crate::analysis::machine::Runs,
     span: Span,
     next: Option<Token>,
     held: Vec<(Token, Option<Token>)>,
@@ -1103,10 +1103,10 @@ impl Machine<'_> {
                     continue;
                 }
                 Event::Formed(formed) => {
-                    let Formed { name, at, files, written_from, span, next, held } = *formed;
+                    let Formed { name, at, files, runs, span, next, held } = *formed;
                     let below = self.held.len();
                     self.held.extend(held);
-                    self.name_slot = written_from.zip(at);
+                    self.name_slot = runs;
                     self.finish_csname(Ok(name), at.unwrap_or(span), files, None, span, next);
                     self.held.truncate(below);
                     continue;
@@ -1735,7 +1735,7 @@ impl Machine<'_> {
         lists.cut(cur);
         *steps += 1;
         let mut taken = lists.taken();
-        let Some((name, at, files, written_from)) = self.fast_name(lists, steps, &mut taken) else {
+        let Some((name, at, files, runs)) = self.fast_name(lists, steps, &mut taken) else {
             return self.fast_give_back(lists, t, taken, steps);
         };
         let made = if lists.record {
@@ -1747,11 +1747,11 @@ impl Machine<'_> {
             }
             let sym = self.intern(&name);
             lists.assigns |= !self.surely_bound(sym);
-            let formed = Formed { name, at, files, written_from, span: t.span, next, held: lists.held.clone() };
+            let formed = Formed { name, at, files, runs, span: t.span, next, held: lists.held.clone() };
             lists.events.push(Event::Formed(Box::new(formed)));
             Token::new(Tok::Cs(sym), at.unwrap_or(t.span))
         } else {
-            self.name_slot = written_from.zip(at);
+            self.name_slot = runs;
             self.finish_csname(Ok(name), at.unwrap_or(t.span), files, None, t.span, None)
                 .expect("a whole name leaves its token")
         };
@@ -2280,9 +2280,9 @@ impl Machine<'_> {
         lists: &mut Lists,
         steps: &mut u64,
         taken: &mut Taken,
-    ) -> Option<(String, Option<Span>, Vec<crate::engine::tex::FileId>, Option<usize>)> {
-        let (mut name, mut files, mut at, mut at_written, mut written_from) =
-            (String::with_capacity(NAME_ROOM), Vec::new(), None, false, None);
+    ) -> Option<(String, Option<Span>, Vec<crate::engine::tex::FileId>, crate::analysis::machine::Runs)> {
+        let (mut name, mut files, mut at, mut at_written, mut runs) =
+            (String::with_capacity(NAME_ROOM), Vec::new(), None, false, crate::analysis::machine::Runs::default());
         let depth = crate::engine::commands::enter(&crate::engine::commands::IN_CSNAME);
         let mut before: Option<(Mark, Rc<Vec<crate::analysis::machine::CondFrame>>, u64, usize, u64)> = None;
         let ended = loop {
@@ -2305,10 +2305,8 @@ impl Machine<'_> {
                     let written = crate::analysis::machine::written_by(self.file_call, x.span);
                     if x.span.line > 0 && (at.is_none() || written && !at_written) {
                         (at, at_written) = (Some(x.span), written);
-                        if written {
-                            written_from = Some(name.chars().count() - 1);
-                        }
                     }
+                    runs.take(name.chars().count() - 1, x.span, written);
                 }
                 Tok::Cs(_) if matches!(self.fast_meaning(x), Some(Meaning::Primitive(P::Endcsname))) => break true,
                 _ => break false,
@@ -2321,7 +2319,7 @@ impl Machine<'_> {
             (*steps, taken.again) = (read, again);
             taken.toks.truncate(len);
         }
-        ended.then_some((name, at, files, written_from))
+        ended.then_some((name, at, files, runs))
     }
 
     fn fast_case(&mut self, lists: &mut Lists, t: Token, cur: Cur, pre: &[Token], steps: &mut u64) -> bool {

@@ -47,19 +47,19 @@ fn unknown_language(report: &mut Report) {
             .clone()
     };
     let line_of = |text: &str, n: u32| text.lines().nth(n.saturating_sub(1) as usize).map(String::from);
-    let slots = &analysis.facts.slots;
     let mut keys: HashSet<(String, String)> = HashSet::default();
     let typed = analysis.facts.types.iter().filter(|(_, t)| **t == Ty::Key(KeyKind::Language));
     for (s, _) in typed {
         let Some(line) = text(s.file).and_then(|t| line_of(&t, s.line)) else { continue };
         let Some(key) = value_key(&line, byte_of_col(&line, s.col)) else { continue };
         let col = col_of_byte(&line, key.as_ptr() as usize - line.as_ptr() as usize);
-        if let Some(prefix) = slots.get(&Span { col, ..*s }) {
-            keys.insert((prefix.clone(), key.to_string()));
+        if let Some(prefix) = analysis.facts.slot(Span { col, ..*s }) {
+            keys.insert((prefix.to_string(), key.to_string()));
         }
     }
     let mut found: Vec<(Span, String)> = Vec::new();
-    for (s, prefix) in slots.iter().filter(|(s, _)| report.index().own(s.file)) {
+    for s in analysis.facts.slots.keys().filter(|s| report.index().own(s.file)) {
+        let Some(prefix) = analysis.facts.slot(*s) else { continue };
         let Some(line) = text(s.file).and_then(|t| line_of(&t, s.line)) else { continue };
         let at = byte_of_col(&line, s.col).min(line.len());
         let rest = &line[at..];

@@ -1343,6 +1343,10 @@ impl<'a> Machine<'a> {
             let empty = if kind == GroupKind::MathLeft { "." } else { "" };
             let msg = format!("missing {}{empty} inserted before {}", name_of(kind), name_of(closer));
             self.diagnose(Code::MismatchedGroup, span, msg);
+            // tex.web § 1197: one `$` is inserted, and what follows is no second one
+            if kind == (GroupKind::Math { display: true }) {
+                self.diagnose(Code::DisplayHalfClosed, span, "Display math should end with $$".into());
+            }
             self.unread(token);
             // The inserted `}` is read, so a cell's `&` or `\cr` counts it (tex.web § 1127).
             self.align_state -= i64::from(kind == GroupKind::Simple);

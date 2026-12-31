@@ -474,6 +474,7 @@ pub struct Index<'a> {
     looked: Once<HashSet<crate::engine::env::NodeId>>,
     objects: Once<Vec<(Span, Span, String)>>,
     pub(crate) bib: Once<crate::linter::bibdb::Bib>,
+    pub(crate) made_bbl: Once<Option<crate::linter::bibdb::Made>>,
     /// What rules read off the whole run, shared by [`Index::derived`].
     pub(super) derived: RefCell<Shared>,
     last: Option<&'a super::kept::Last<'a>>,
@@ -519,6 +520,7 @@ impl<'a> Index<'a> {
             looked: Once::default(),
             objects: Once::default(),
             bib: Once::default(),
+            made_bbl: Once::default(),
             derived: RefCell::default(),
             last,
         }
@@ -930,18 +932,15 @@ pub fn providing_package(analysis: &Analysis, name: &str) -> Option<String> {
     let proposed = index.proposed(name, pick.as_deref());
     // it must also load cleanly under the document's class
     let defines = |p: &String| defines(analysis, p, name);
-    // The index's pick stands unless its run refutes it. A run the clock stopped refutes nothing.
-    let found = first_defining(proposed.into_iter().take(tries).map(|p| (defines(&p), p)));
-    found.or_else(|| pick.filter(|p| matches!(defines(p), (true, _) | (_, true))))
+    // Only a package whose run made the name is proposed.
+    let tried = proposed.into_iter().take(tries);
+    let found = first_defining(tried.map(|p| (defines(&p), p)));
+    found.or_else(|| pick.filter(|p| defines(p).0))
 }
 
 fn defines(analysis: &Analysis, package: &str, name: &str) -> (bool, bool) {
     let run = probe(analysis, &[], package, "");
     (run.clean && run.own.contains(name), run.timed)
-}
-
-pub fn defines_still(analysis: &Analysis, package: &str, name: &str) -> bool {
-    defines(analysis, package, name).0 || probe(analysis, &[], package, "").absent
 }
 
 /// The first run that defines the name. None if the clock stopped an earlier one, so machine load never changes the
@@ -950,20 +949,44 @@ fn first_defining(mut runs: impl Iterator<Item = ((bool, bool), String)>) -> Opt
     runs.find(|&((defines, timed), _)| defines || timed).and_then(|((defines, _), p)| defines.then_some(p))
 }
 
-/// The packages a user loads for `name`, best first, under which its `call` runs too.
-pub fn packages_for(analysis: &Analysis, name: &str, call: Option<&str>) -> Vec<String> {
-    let Some(mut package) = providing_package(analysis, name) else { return Vec::new() };
+/// The packages a user loads for `name`, best first. With `uses`, each is one the document's use of the name runs
+/// clean under, in one of these texts.
+pub fn packages_for(analysis: &Analysis, name: &str, call: Option<&str>, uses: &[String]) -> Vec<String> {
     let Some(index) = exports(analysis) else { return Vec::new() };
-    let fits = |p: &String| call.is_none_or(|call| takes(analysis, p, call));
-    if let Some(call) = call.filter(|_| provider(analysis, name).as_ref() == Some(&package)) {
-        package = provider_for(analysis, name, call, &[]).unwrap_or(package);
+    let mut providing = providing_package(analysis, name);
+    // A package that loads the proven one and runs clean brings the name too (graphicx for graphics).
+    let base = providing.as_deref().map(package_file);
+    let makes = |p: &String| {
+        defines(analysis, p, name).0
+            || base.as_ref().is_some_and(|b| index.reaches(&package_file(p), b)) && probe(analysis, &[], p, "").clean
+    };
+    // A name made only where the use stands (`axis` in a picture) is made if the use runs clean.
+    let proven = |p: &String| match uses {
+        [] => makes(p),
+        uses => uses.iter().any(|u| {
+            let run = probe(analysis, &[], p, u);
+            run.clean && (run.made.contains(name) || makes(p))
+        }),
+    };
+    let called = |p: &String| call.filter(|_| provider(analysis, name).as_ref() == Some(p));
+    if let Some(call) = providing.as_ref().and_then(called) {
+        providing = provider_for(analysis, name, call, &[]).filter(proven).or(providing);
     }
-    let mut packages = index.wider(&package, name);
-    packages.retain(|p| defines_still(analysis, p, name));
-    packages.retain(fits);
+    let mut packages = providing.as_deref().map(|p| index.wider(p, name)).unwrap_or_default();
+    packages.retain(&proven);
     if packages.is_empty() {
-        let whole = index.whole(&package).map(str::to_string).filter(fits);
-        packages.push(whole.unwrap_or(package));
+        let tries = analysis.settings.limits.provider_probes as usize;
+        let whole = providing.as_deref().and_then(|p| index.whole(p)).map(str::to_string);
+        // Where the first provider cannot run the use, the next one that makes the name may.
+        let others = std::iter::once_with(|| {
+            let pick = index.package_for(name);
+            let proposed = index.proposed(name, pick.as_deref());
+            let later = index.later(name).into_iter().take(tries);
+            pick.into_iter().chain(proposed.into_iter().take(tries)).chain(later)
+        });
+        let mut all = whole.into_iter().chain(providing).chain(others.flatten());
+        // Past a trial the clock stopped none wins, so machine load never offers a worse one.
+        packages.extend(all.find(|p| defines(analysis, p, name).1 || proven(p)).filter(&proven));
     }
     packages
 }
@@ -987,7 +1010,7 @@ pub fn lacks(analysis: &Analysis, name: &str) -> Option<Lacks> {
             (trial(&class, &[], "", ""), format!("\\documentclass{{{class}}}"), class, classes)
         }
         _ => {
-            let package = packages_for(analysis, name, None).into_iter().next()?;
+            let package = packages_for(analysis, name, None, &[]).into_iter().next()?;
             let text = trial(class_of(analysis), std::slice::from_ref(&package), "", "");
             (text, format!("\\usepackage{{{package}}}"), package, index.packages_defining(name))
         }
@@ -1019,8 +1042,8 @@ fn instead(index: &crate::caches::exports::Exports, package: &str, name: &str) -
 struct Probed {
     clean: bool,
     absent: bool,
-    /// The clock stopped the probe. It refutes nothing and no later package wins over it, so machine load never
-    /// changes a pick. Never cached.
+    /// The clock stopped the probe. It proves nothing and no later package wins over it, so machine load never
+    /// offers a worse one. Never cached.
     #[serde(skip)]
     timed: bool,
     /// Never cached: fetched, it can be tried.
@@ -1074,6 +1097,13 @@ fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, 
                 Probed::open()
             });
         }
+        Plan::Off if crate::analysis::probe::trials_over(analysis.settings.limits.probe_seconds) => {
+            return crate::caches::document::known(&text, roots, &settings).unwrap_or_else(|| {
+                let why = format!("limits.probe_seconds = {} for all trials", analysis.settings.limits.probe_seconds);
+                unchecked_trial(package, own, call, why, true);
+                Probed::open()
+            });
+        }
         Plan::Off => {}
         Plan::Open(_) => return Probed::open(),
         Plan::Ahead => {
@@ -1086,21 +1116,30 @@ fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, 
         }
     }
     let run = || crate::util::progress::trial(|| crate::analyze(&text, None, &settings));
-    let probed = trial_once(&text, roots, &settings, run, |run| judge(run, &loads));
+    let seconds = analysis.settings.limits.probe_seconds;
+    let end = crate::analysis::probe::trials_end(seconds);
+    let (probed, over) =
+        crate::analysis::probe::until(end, || trial_once(&text, roots, &settings, run, |run| judge(run, &loads)));
+    if over {
+        unchecked_trial(package, own, call, format!("limits.probe_seconds = {seconds} for all trials"), true);
+        return Probed::open();
+    }
     if probed.timed || probed.missing {
         crate::util::seen::note(crate::util::seen::OPEN);
     }
     if let Some(why) = &probed.cut {
-        let what = match call {
-            _ if !own.is_empty() => format!("whether `{package}` leaves the document's own names"),
-            "" => format!("whether `{package}` defines the names asked for"),
-            call => format!("whether `{package}` takes `{call}`"),
-        };
-        let gap =
-            crate::analysis::probe::Unchecked { at: None, what, why: why.clone(), cut: true, clock: probed.timed };
-        crate::analysis::probe::unchecked(gap);
+        unchecked_trial(package, own, call, why.clone(), probed.timed);
     }
     probed
+}
+
+fn unchecked_trial(package: &str, own: &str, call: &str, why: String, clock: bool) {
+    let what = match call {
+        _ if !own.is_empty() => format!("whether `{package}` leaves the document's own names"),
+        "" => format!("whether `{package}` defines the names asked for"),
+        call => format!("whether `{package}` takes `{call}`"),
+    };
+    crate::analysis::probe::unchecked(crate::analysis::probe::Unchecked { at: None, what, why, cut: true, clock });
 }
 
 fn class_of(analysis: &Analysis) -> &str {
@@ -1244,6 +1283,7 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
         cut,
         timed,
     };
+    // One its steps stopped is kept as unproven, under settings that include that limit.
     (probed, !timed && !absent && !crate::analysis::probe::unwanted())
 }
 
@@ -1322,16 +1362,19 @@ pub fn ahead<A>(analysis: &Analysis, asks: &[A], ask: impl Fn(&A), call: impl Fn
             }
             true
         });
-        if round.is_empty() {
+        if round.is_empty() || crate::analysis::probe::trials_over(analysis.settings.limits.probe_seconds) {
             break;
         }
         loads += round.len();
         let round: Vec<_> = round.into_iter().collect();
+        let end = crate::analysis::probe::trials_end(analysis.settings.limits.probe_seconds);
         let files = overlay::files();
         crate::util::parallel(workers, &round, |(packages, calls)| {
             overlay::with_files(files.clone(), || {
                 crate::analysis::probe::within_run(started, || {
-                    crate::engine::source::with(encoding, || trials(class, packages, calls, roots, &settings))
+                    crate::engine::source::with(encoding, || {
+                        crate::analysis::probe::until(end, || trials(class, packages, calls, roots, &settings))
+                    })
                 })
             })
         });
@@ -1350,6 +1393,9 @@ fn trials(
 ) {
     let mut states = (calls.len() > 1).then(|| crate::analysis::machine::Checkpoints::new(settings));
     for call in calls {
+        if crate::analysis::probe::unwanted() {
+            break;
+        }
         let text = trial(class, loads, "", call);
         let run = || {
             crate::util::progress::trial(|| match &mut states {
@@ -1414,17 +1460,6 @@ fn pick(
     }
     let of = *untried.first()?;
     untried.iter().find(|p| **p != of && loads(p, of)).copied().or(Some(of)).cloned()
-}
-
-pub fn takes(analysis: &Analysis, package: &str, call: &str) -> bool {
-    let run = probe(analysis, &[], package, call);
-    run.clean || run.timed
-}
-
-pub fn fits(analysis: &Analysis, package: &str, call: &str, math: bool) -> bool {
-    let run = |math| probe(analysis, &[], package, &if math { format!("${call}$") } else { call.to_string() });
-    let here = run(math);
-    here.clean || here.absent || !run(!math).clean
 }
 
 /// LaTeX refuses or loses a package that makes a name the document already has.
@@ -1977,6 +2012,21 @@ mod probe_tests {
     }
 
     #[test]
+    fn the_trials_of_a_run_share_their_seconds() {
+        use crate::analysis::probe::{trials_over, within_run};
+        within_run(None, || {
+            assert!(!trials_over(1), "the first trial starts");
+            std::thread::sleep(std::time::Duration::from_millis(1100));
+            assert!(within_run(None, || trials_over(1)), "none is begun after them");
+            let end = crate::analysis::probe::trials_end(1);
+            let (stale, over) = crate::analysis::probe::until(end, crate::analysis::probe::unwanted);
+            assert!(stale && over, "one that runs is stopped then");
+        });
+        assert!(!within_run(None, || trials_over(1)), "another run has its own");
+        assert!(!trials_over(1), "outside a run each trial has only its own limits");
+    }
+
+    #[test]
     fn a_probe_is_bounded_by_steps_not_the_clock() {
         const STACK: usize = 2 << 20;
         const LIMIT: std::time::Duration = std::time::Duration::from_secs(900);
@@ -2057,6 +2107,10 @@ mod probe_tests {
         let analysis = crate::analyze(doc, None, &cfg);
         let cut = super::probe(&analysis, &[], "tikz", call);
         assert!(!cut.clean && cut.absent && !cut.timed, "cut by steps: untried, not refused");
+        let text = super::trial("article", &["tikz".into()], "", call);
+        let settings = crate::caches::document::probing(&analysis.settings);
+        let kept = crate::caches::document::known::<super::Probed>(&text, &analysis.distribution.roots, &settings);
+        assert!(kept.is_some_and(|k| !k.clean), "a stopped trial is remembered, so no run pays it again");
         assert!(
             cut.cut.as_deref().is_some_and(|c| c.contains("provider_steps")),
             "the cut names its limit: {:?}",

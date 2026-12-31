@@ -1716,27 +1716,11 @@ pub fn highlights(analysis: &Analysis, doc: &Text, path: &str, position: Positio
     (!out.is_empty()).then_some(out)
 }
 
-fn rename_plan(
-    analysis: &Analysis,
-    doc: &Text,
-    path: &str,
-    position: Position,
-) -> Result<crate::queries::rename::Plan, String> {
-    let pos = to_pos(doc, position);
-    let (name, is_command, col) = word_span(doc.line(pos.line), pos.col).ok_or("nothing renamable here")?;
-    crate::queries::rename::plan(analysis, &Sources::default(), path, Pos::new(pos.line, col), &name, is_command)
-}
-
 /// An editor asks this on every menu, so the sites wait for `rename`.
-pub fn prepare_rename(
-    analysis: &Analysis,
-    doc: &Text,
-    path: &str,
-    position: Position,
-) -> Option<PrepareRenameResponse> {
+pub fn prepare_rename(analysis: &Analysis, doc: &Text, position: Position) -> Option<PrepareRenameResponse> {
     let pos = to_pos(doc, position);
     let (name, is_command, col) = word_span(doc.line(pos.line), pos.col)?;
-    let key = crate::queries::rename::target(analysis, path, Pos::new(pos.line, col), &name, is_command).ok()?;
+    let key = crate::queries::rename::target(analysis, &name, is_command).ok()?;
     let start = Pos::new(pos.line, col + u32::from(is_command));
     let end = Pos::new(pos.line, start.col + crate::engine::source::columns(&name) as u32);
     Some(PrepareRenameResponse::RangeWithPlaceholder {
@@ -1751,16 +1735,19 @@ pub fn rename(
     path: &str,
     position: Position,
     new_name: &str,
-) -> Result<WorkspaceEdit, String> {
-    let plan = rename_plan(analysis, doc, path, position)?;
-    let sources = Sources::default();
+    run: impl FnOnce() -> Option<Analysis>,
+) -> Result<(WorkspaceEdit, Option<String>), String> {
+    let pos = to_pos(doc, position);
+    let (name, is_command, col) = word_span(doc.line(pos.line), pos.col).ok_or("nothing renamable here")?;
+    let (sources, at) = (Sources::default(), (path, Pos::new(pos.line, col)));
     let mut changes: std::collections::HashMap<Uri, Vec<TextEdit>> = std::collections::HashMap::new();
-    for edit in crate::queries::rename::edits(&plan, analysis, new_name)? {
+    let renamed = crate::queries::rename::rename(analysis, &sources, at, (&name, is_command), new_name, run)?;
+    for edit in renamed.edits {
         let text = sources.get(&edit.path).ok_or_else(|| format!("{} cannot be read", edit.path))?;
         let range = Range { start: to_lsp(&text, edit.start), end: to_lsp(&text, edit.end) };
         changes.entry(path_uri(&edit.path)).or_default().push(TextEdit { range, new_text: edit.replacement });
     }
-    Ok(WorkspaceEdit { changes: Some(changes), ..Default::default() })
+    Ok((WorkspaceEdit { changes: Some(changes), ..Default::default() }, renamed.note))
 }
 
 fn symbol_kind(kind: &str) -> Option<SymbolKind> {
@@ -1877,13 +1864,15 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
             let typed = arg.item();
             if arg.open == '{' && !typed.contains('=') {
                 let typed = &at.item.typed;
-                let mut rest = after.chars().take_while(|c| c.is_alphanumeric() || ":-_./*".contains(*c)).count();
+                let plain = |c: char| c.is_alphanumeric() || ":-_./*".contains(c);
+                let mut rest =
+                    crate::engine::source::columns(&after[..after.find(|c| !plain(c)).unwrap_or(after.len())]);
                 // a file name may hold blanks, so it runs to the next `}` or `,`
                 if items.iter().any(|i| i.kind == Some(CompletionItemKind::FILE))
                     && let Some(end) = after.find(['}', ',', '{', '%', '\\'])
                     && after[end..].starts_with(['}', ','])
                 {
-                    rest = after[..end].trim_end().chars().count();
+                    rest = crate::engine::source::columns(after[..end].trim_end());
                 }
                 let behind = &after[after.char_indices().nth(rest).map_or(after.len(), |(i, _)| i)..];
                 // before a comma the list goes on: its brace stands behind the last entry
@@ -2547,13 +2536,14 @@ pub(super) fn node_hits(analysis: &Analysis, doc: &Text, pos: Pos) -> Vec<super:
             |shape| super::type_at::Hit { typed: Some(anchor.to_string()), ..hit(format!("pgf@anchor@{shape}@")) };
         return shape.map(anchor).into_iter().collect();
     }
-    let slots: Vec<(Vec<String>, &str)> = (analysis.facts.slots.iter())
-        .filter_map(|(span, prefix)| {
+    let slots: Vec<(Vec<String>, &str)> = (analysis.facts.slots.keys())
+        .filter_map(|span| {
+            let prefix = analysis.facts.slot(*span)?;
             let at = doc.offset(Pos::new(span.line, span.col))?;
             let body = &doc.body()[..at];
             let from = body.char_indices().rev().nth(WINDOW).map_or(0, |(i, _)| i);
             let text: Vec<char> = body[from..].chars().collect();
-            (text.last() == Some(&'(')).then(|| (statement_commands(&text[..text.len() - 1]), prefix.as_str()))
+            (text.last() == Some(&'(')).then(|| (statement_commands(&text[..text.len() - 1]), prefix))
         })
         .collect();
     for command in &commands {
@@ -4311,7 +4301,7 @@ mod broken_input {
                 definition(&analysis, &doc, path, p);
                 references(&analysis, &doc, path, p, true);
                 highlights(&analysis, &doc, path, p);
-                let _ = prepare_rename(&analysis, &doc, path, p);
+                let _ = prepare_rename(&analysis, &doc, p);
                 linked_environment(&text, p);
                 super::super::dialogs::hover_link(&analysis, &doc, path, uri, p);
                 super::super::dialogs::dialog(&analysis, &doc, path, p);

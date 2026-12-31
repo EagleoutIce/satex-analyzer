@@ -539,6 +539,19 @@ impl<'a> Report<'a> {
         self.finish(Spot { record, origin, group, unsure, related }, severity, name, message, fix, edits);
     }
 
+    /// The `.bib` field that text of the `.bbl` satex writes comes from.
+    pub fn bib_field(&self, at: Span) -> Option<Place> {
+        let path = self.analysis.file_path(at.file).filter(|p| p.extension().is_some_and(|e| e == "bbl"))?;
+        let made = self.index.made_bbl.get_or_init(self.sources, || self.bib().made(self.analysis));
+        let (own, fields) = made.as_ref()?;
+        // multibib and `\input` read others: their lines are not this one's
+        if std::path::absolute(own).ok() != std::path::absolute(path).ok() {
+            return None;
+        }
+        let line = self.analysis.shown_line(at.file, at.line);
+        fields[..fields.partition_point(|(from, _)| *from <= line)].last()?.1.clone()
+    }
+
     pub fn add_at(
         &mut self,
         severity: Severity,
@@ -546,9 +559,17 @@ impl<'a> Report<'a> {
         related: &[Place],
         name: &str,
         message: String,
-        fix: fix::Fix,
+        fix: Option<fix::Fix>,
     ) {
-        let own = |p: &Place| self.sources.editable(self.analysis, &p.path);
+        // a database the document names is the author's outside a TeX tree, whether or not a fix may change it
+        let a = self.analysis;
+        let own = |p: &Place| {
+            self.sources.editable(a, &p.path)
+                || match a.files.iter().position(|f| f.path == p.path) {
+                    Some(f) => a.project_file(f as _),
+                    None => !a.in_tex_tree(std::path::Path::new(&p.path)),
+                }
+        };
         let origin = if own(at) || related.iter().any(own) { "document" } else { "library" };
         self.related.clear();
         if self.document && origin != "document" {
@@ -556,14 +577,21 @@ impl<'a> Report<'a> {
         }
         let related = related.iter().map(Place::record).collect();
         let spot = Spot { record: at.record(), origin, group: None, unsure: None, related };
-        let edits = (!fix.edits.is_empty()).then_some((fix.applicability, fix.edits));
-        self.finish(spot, severity, name, message, Some(fix.description), edits);
+        let (fix, edits) = fix.map_or((None, None), |fix| {
+            (Some(fix.description), (!fix.edits.is_empty()).then_some((fix.applicability, fix.edits)))
+        });
+        self.finish(spot, severity, name, message, fix, edits);
     }
 
     fn parted(&self, edits: Vec<fix::Edit>) -> Vec<fix::Edit> {
         let lone = edits.len() == 1;
         let text = |e: &fix::Edit| self.sources.get(&e.path);
-        edits.into_iter().map(|e| if let Some(t) = text(&e) { fix::parted(&t, e, lone) } else { e }).collect()
+        let held = |e: fix::Edit| {
+            let Some(t) = text(&e) else { return e };
+            let e = fix::parted(&t, e, lone);
+            fix::Edit { was: t.slice(e.start, e.end).map(str::to_string), ..e }
+        };
+        edits.into_iter().map(held).collect()
     }
 
     fn finish(
@@ -704,8 +732,16 @@ impl<'a> Report<'a> {
         self.absent = before;
     }
 
+    /// What the run did not read, or left out by its own widening, may hold what a finding misses.
     pub fn unread(&self, later: &str) -> Option<String> {
-        self.gap_note(self.analysis.coverage().first()?, later)
+        use crate::analysis::facts::Reach;
+        let skipped = |d: &&crate::analysis::facts::Diagnostic| {
+            let meaning = d.code.meaning();
+            meaning.reach == Reach::Skipped && meaning.widens
+        };
+        let widened =
+            || self.analysis.facts.diagnostics.iter().find(skipped).map(crate::analysis::machine::Gap::Skipped);
+        self.gap_note(self.analysis.coverage().first().or_else(widened)?, later)
     }
 
     pub fn unended(&self, later: &str) -> Option<String> {
@@ -832,6 +868,8 @@ fn deciding(filter: &Filter) -> Option<std::collections::BTreeSet<Code>> {
 pub use crate::queries::query::{SUPPRESSED, suppressed};
 pub const SETTINGS: &str = "settings";
 
+pub const OUTSIDE: &str = "outside";
+
 fn is_security(record: &Record) -> bool {
     record.get("category").and_then(|v| v.as_str()) == Some(Category::Security.as_str())
 }
@@ -909,6 +947,31 @@ pub fn lint_products(analysis: &Analysis, source: &str, filter: &Filter) -> Vec<
     let mut found = with_products(analysis, source, lint(analysis), lint);
     found.extend(kept_out(analysis));
     found
+}
+
+/// The record that says findings were dropped for where they lie: in library files outside every TeX tree, which
+/// someone here may well have written.
+pub fn left_outside(analysis: &Analysis, found: &[Record]) -> Option<Record> {
+    let text = |r: &Record, key: &str| r.get(key).and_then(|v| v.as_str()).map(str::to_string);
+    let dropped = |r: &&Record| {
+        text(r, "origin").as_deref() == Some("library")
+            && !suppressed(r)
+            && text(r, "path").is_some_and(|p| !analysis.in_tex_tree(std::path::Path::new(&p)))
+    };
+    let n = found.iter().filter(dropped).count();
+    if n == 0 {
+        return None;
+    }
+    let main = analysis.main_path();
+    let rule = explanation(Code::UnreadDocument.as_str())?;
+    let record = json!({
+        "code": rule.code, "number": rule.number(), "category": rule.category.as_str(), "severity": "info",
+        "name": OUTSIDE, "reference": cites(rule), "origin": "build", SUPPRESSED: OUTSIDE,
+        "file": main.file_name().unwrap_or_default().to_string_lossy(), "path": main.display().to_string(),
+        "line": 1, "col": 1,
+        "message": format!("{n} finding{} in library files not shown (--all)", if n == 1 { "" } else { "s" }),
+    });
+    record.as_object().cloned()
 }
 
 /// Judged by what the run met, not by what the settings file says.

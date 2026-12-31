@@ -189,7 +189,7 @@ impl<'a> Machine<'a> {
             if reading.is_some_and(|next| at.before(next.line, next.col)) && self.last_file == Some(at.file) {
                 return reading;
             }
-            Some(Span { col: at.col + name.chars().count() as u32 + 2, ..at })
+            Some(Span { col: at.col + crate::engine::source::columns(name) as u32 + 2, ..at })
         };
         if let Some(first) = first.or_else(behind) {
             self.project_call = Some((sym, first));

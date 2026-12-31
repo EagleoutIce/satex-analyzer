@@ -172,52 +172,150 @@ impl<'a> Machine<'a> {
         self.pending.first().map_or(0, |alt| alt.len() as u32)
     }
 
-    /// `[spent, stream, text, …]`, unspent because the build already deferred them once.
-    pub(crate) fn box_writes(&self, from: u32) -> Option<Value> {
-        if self.pending.len() > 1 {
-            self.note_held_writes();
+    /// Moves the held `\write`s from the `from`th on that `f` gives a new place. Whether any had one.
+    fn move_writes(&mut self, from: u32, f: impl Fn(WriteAt) -> Option<WriteAt>) -> bool {
+        let moves = |w: &Whatsit| if let Whatsit::Write { at, .. } = w { f(*at) } else { None };
+        let from = from as usize;
+        if !self.pending.iter().any(|alt| (from..alt.len()).any(|i| moves(&alt[i]).is_some())) {
+            return false;
         }
-        let [alt] = self.pending.as_slice() else { return None };
-        let held: Vec<Value> = (from as usize..alt.len())
-            .filter_map(|i| match alt.get(i)? {
-                Whatsit::Write { stream, text, .. } => {
+        self.side_effects += 1;
+        self.note_held_writes();
+        for alt in Rc::make_mut(&mut self.pending) {
+            for i in from..alt.len() {
+                if let Some(to) = moves(&alt[i]) {
+                    let mut w = alt[i].clone();
+                    if let Whatsit::Write { at, .. } = &mut w {
+                        *at = to;
+                    }
+                    alt.set_mut(i, w);
+                }
+            }
+        }
+        true
+    }
+
+    /// The `\write`s of a box that ends now, `[stream, text, …]`. They leave with the box. Where paths hold them apart,
+    /// they stay for the next shipout.
+    pub(crate) fn box_writes(&mut self, from: u32) -> Value {
+        let page = self.pages_made();
+        let to_box = |at| match at {
+            WriteAt::List => Some(WriteAt::Box(None)),
+            WriteAt::Here => Some(WriteAt::Box(Some(page))),
+            _ => None,
+        };
+        if self.pending.len() > 1 || !self.move_writes(from, to_box) {
+            return Value::Int(0);
+        }
+        let held: Vec<Value> = (self.pending[0].iter().skip(from as usize))
+            .filter_map(|w| match w {
+                Whatsit::Write { stream, text, at: WriteAt::Box(_), .. } => {
                     Some([Value::Int(stream.unwrap_or(ANY_STREAM)), Value::Toks(text.clone())])
                 }
                 _ => None,
             })
             .flatten()
             .collect();
-        (!held.is_empty()).then(|| Value::Facts(std::iter::once(Value::Int(0)).chain(held).collect()))
+        Value::Facts(held.into())
     }
 
-    /// The first use is the one its build deferred. Each later copy writes again (tex.web § 1374).
-    pub(crate) fn box_writes_again(&mut self, writes: &[Value]) -> Option<Value> {
-        if writes.first() == Some(&Value::Int(0)) {
-            return Some(Value::Facts(std::iter::once(Value::Int(1)).chain(writes[1..].iter().cloned()).collect()));
+    pub(crate) fn box_write_waits(&self) -> bool {
+        self.pending.iter().flat_map(|alt| alt.iter()).any(|w| matches!(w, Whatsit::Write { at: WriteAt::Box(_), .. }))
+    }
+
+    /// Pages shipped so far.
+    fn pages_made(&self) -> u32 {
+        self.out.facts.text.pages.len() as u32
+    }
+
+    /// A list ends in the list around it, and its `\write`s with it.
+    pub(crate) fn writes_land(&mut self, from: u32) {
+        if self.on_main_list() {
+            let to = WriteAt::Page(self.write_height());
+            self.move_writes(from, |at| match at {
+                WriteAt::List => Some(to),
+                WriteAt::Out(h) => Some(WriteAt::Page(h)),
+                _ => None,
+            });
         }
-        let span = self.file_call.map_or_else(Span::default, |(_, at)| at);
-        let (pairs, rest) = writes[1..].as_chunks::<2>();
+    }
+
+    pub(crate) fn writes_lose_height(&mut self) {
+        self.move_writes(0, |at| matches!(at, WriteAt::Page(Some(_))).then_some(WriteAt::Page(None)));
+    }
+
+    /// Within a paragraph the lines below the `\write` may come before it.
+    fn write_height(&mut self) -> Option<crate::engine::value::Scaled> {
+        let followed = self.fixed_engine_int("page.later") == Some(0);
+        if followed && self.mode == crate::engine::mode::Modes::VERTICAL {
+            self.height_so_far().map(|(h, _)| h)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn defer_write(&mut self, stream: Option<i64>, text: Rc<[Token]>, span: Span) {
+        let at = if self.on_main_list() { WriteAt::Page(self.write_height()) } else { WriteAt::List };
+        self.defer(Whatsit::Write { stream, text, span, at });
+    }
+
+    /// The box is used here: its `\write`s join the current list. Each later copy writes again (tex.web § 1374).
+    pub(crate) fn box_writes_used(&mut self, writes: &Value) {
+        let Value::Facts(writes) = writes else {
+            if *writes != Value::Int(0) {
+                self.move_writes(0, |at| matches!(at, WriteAt::Box(_)).then_some(WriteAt::Loose));
+            }
+            return;
+        };
+        let here = self.file_call.map_or_else(Span::default, |(_, at)| at);
+        let (pairs, rest) = writes.as_chunks::<2>();
         if !rest.is_empty() {
             self.write_output(None, "");
         }
+        self.note_held_writes();
+        let assumed = self.output_active() && self.fixed_engine_int("page.assumed") != Some(0);
+        let place = match self.on_main_list() {
+            _ if assumed => WriteAt::Out(None),
+            true => WriteAt::Page(self.write_height()),
+            false => WriteAt::List,
+        };
+        let placed = (self.output_active() && !assumed).then(|| self.pages_made());
         for pair in pairs {
             let [Value::Int(stream), Value::Toks(text)] = pair else { continue };
+            let stream = Some(*stream).filter(|s| *s != ANY_STREAM);
+            let same = |w: &Whatsit, loose: bool| {
+                matches!(w, Whatsit::Write { stream: s, text: t, at, .. }
+                    if (matches!(at, WriteAt::Box(_)) || loose && *at == WriteAt::Loose) && *s == stream && t == text)
+            };
+            if self.pending.iter().any(|alt| alt.iter().any(|w| same(w, true))) {
+                self.side_effects += 1;
+                for alt in Rc::make_mut(&mut self.pending) {
+                    let Some(i) = alt.iter().position(|w| same(w, false)) else { continue };
+                    let mut moved = alt[i].clone();
+                    if let Whatsit::Write { at, .. } = &mut moved {
+                        *at = if placed.is_some() && *at == WriteAt::Box(placed) { WriteAt::Here } else { place };
+                    }
+                    let gone = Whatsit::Write { stream, text: Rc::from([]), span: Span::default(), at: WriteAt::Taken };
+                    alt.set_mut(i, gone);
+                    alt.push_back_mut(moved);
+                }
+                continue;
+            }
             let shown = crate::analysis::observe::shipped_later(self, text);
             self.written(WriteText {
-                stream: Some(*stream).filter(|s| *s != ANY_STREAM),
+                stream,
                 text: shown.into(),
                 line: None,
                 later: Some(text.clone()),
                 lines: Rc::from([]),
-                span,
+                span: here,
             });
         }
-        None
     }
 
     /// tex.web § 1374: a `\write` on the current page waits for the page, not for another box shipped before it.
     pub(crate) fn ship_box(&mut self) {
-        let on_page = |w: &Whatsit| matches!(w, Whatsit::Write { page: true, .. });
+        let on_page = |w: &Whatsit| matches!(w, Whatsit::Write { at: WriteAt::Page(_), .. });
         let mut held = Vec::new();
         if !self.output_active()
             && let [alt] = self.pending.as_slice()
@@ -231,68 +329,95 @@ impl<'a> Machine<'a> {
         held.into_iter().for_each(|w| self.defer(w));
     }
 
+    /// `\write`s down to the height `at` are on the current page, and all others perhaps on a later one
+    /// (`page.later`), as the page may have broken there by itself ([`Machine::may_have_broken`]).
+    pub(crate) fn page_broke_at(&mut self, at: i64) {
+        self.move_writes(0, |w| match w {
+            WriteAt::Page(Some(h)) if h <= at => Some(WriteAt::Here),
+            WriteAt::Page(Some(_)) => Some(WriteAt::Page(None)),
+            _ => None,
+        });
+        self.set_engine("page.later", Value::Int(1), true);
+    }
+
     /// tex.web § 1017: the page's `\write`s are in `\box255` now.
     pub(crate) fn page_writes_taken(&mut self) {
-        if !self.pending.iter().any(|alt| alt.iter().any(|w| matches!(w, Whatsit::Write { page: true, .. }))) {
-            return;
+        let assumed = self.fixed_engine_int("page.assumed") != Some(0);
+        if assumed {
+            let at = self.fixed_engine_int("page.assumed").map_or(0, |at| at - 1);
+            if self.fixed_engine_int("page.later") == Some(0) {
+                self.page_broke_at(at);
+            }
+            self.clear_engine("page.assumed");
         }
-        for alt in Rc::make_mut(&mut self.pending) {
-            *alt = alt
-                .iter()
-                .cloned()
-                .map(|mut w| {
-                    if let Whatsit::Write { page, .. } = &mut w {
-                        *page = false;
-                    }
-                    w
-                })
-                .collect();
-        }
+        let first = self.fixed_engine_int("page.later") == Some(0);
+        // The output routine tries a float that waits now on this page, which is not full.
+        let tried = (first && self.page_length().known().is_some()).then(|| self.pages_made());
+        self.move_writes(0, |at| match at {
+            WriteAt::Box(Some(_)) if assumed => Some(WriteAt::Box(None)),
+            WriteAt::Box(None) => tried.map(|page| WriteAt::Box(Some(page))),
+            WriteAt::Page(h) => Some(WriteAt::Out(h)),
+            _ => None,
+        });
     }
 
     /// tex.web §§ 1370, 1374: deferred whatsits run in order, in the environment at shipout.
     pub(crate) fn ship_pending(&mut self) {
+        self.page_heights_unmet();
         let dead = self.intern("deadcycles");
         self.env.set_value(dead, crate::engine::value::Value::Int(0), true);
         self.note_held_writes();
         let alts = std::mem::take(&mut self.pending);
         let maybe = alts.len() > 1;
+        let in_box = |w: &Whatsit| matches!(w, Whatsit::Write { at: WriteAt::Box(_) | WriteAt::Taken, .. });
         self.apart(alts.iter(), |m, alt| {
             let running = !m.halted;
-            for w in alt.iter() {
+            for w in alt.iter().filter(|w| !in_box(w)) {
                 m.run_whatsit(w, maybe);
                 if running && m.halted {
                     break;
                 }
             }
         });
+        if self.fixed_engine_int("page.assumed") != Some(0) {
+            self.set_engine("page.later", Value::Int(1), true);
+            self.clear_engine("page.assumed");
+        }
         // Which page holds a `\latelua` is not followed, so it waits for each shipout.
-        let mut late = rpds::Vector::new();
+        let mut waits = rpds::Vector::new();
         for w in alts.iter().flat_map(|alt| alt.iter()) {
             let within = if let Whatsit::Lost(held) = w { &held[..] } else { std::slice::from_ref(w) };
-            for w in within.iter().filter(|w| matches!(w, Whatsit::Lua { .. })) {
-                if !late.iter().any(|other| other == w) {
-                    late.push_back_mut(w.clone());
+            for w in within {
+                let boxed = matches!(w, Whatsit::Write { at: WriteAt::Box(_), .. });
+                if (boxed || matches!(w, Whatsit::Lua { .. })) && !waits.iter().any(|other| other == w) {
+                    waits.push_back_mut(w.clone());
                 }
             }
         }
-        if !late.is_empty() {
-            self.pending = Rc::new(vec![late]);
+        if !waits.is_empty() {
+            self.pending = Rc::new(vec![waits]);
         }
     }
 
     pub(super) fn run_whatsit(&mut self, what: &Whatsit, maybe: bool) {
         match what {
-            Whatsit::Write { stream, text, span, .. } => {
+            Whatsit::Write { stream, text, span, at } => {
                 // The file grows in state no slot holds, so two equal writes in a row are no loop.
                 self.env.effective += 1;
                 let running = !self.halted;
+                let mut set = |k| self.fixed_engine_int(k) != Some(0);
+                self.scratch.ships_later = match at {
+                    WriteAt::List | WriteAt::Loose | WriteAt::Out(None) => set("page.later") || set("page.assumed"),
+                    WriteAt::Out(_) => set("page.later"),
+                    _ => false,
+                };
                 self.scratch.shipping = text.iter().map(|t| t.span).find(|s| self.own_file(s.file));
-                let text = crate::analysis::observe::shipped(self, text);
+                let text = crate::analysis::observe::shipped(self, text, *at != WriteAt::Loose);
                 self.scratch.shipping = None;
                 if !(running && self.halted) {
                     self.write_text(*stream, text, None, *span);
                 }
+                self.scratch.ships_later = false;
             }
             Whatsit::Open(stream, name) => self.open_or_close(stream.filter(|_| !maybe), Some(name)),
             Whatsit::Close(stream) => self.open_or_close(stream.filter(|_| !maybe), None),

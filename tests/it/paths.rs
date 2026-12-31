@@ -369,12 +369,12 @@ fn a_file_a_program_of_the_run_wrote_is_no_document_code() {
     let root =
         crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-built-{}", std::process::id())));
     let doc = root.join("doc");
-    for dir in ["doc/made", "doc/sub"] {
+    for dir in ["doc/made", "doc/sub", "texmf"] {
         std::fs::create_dir_all(root.join(dir)).unwrap();
     }
     let lib = "\\immediate\\write18{tool --outfile=gen.tex}\n\\immediate\\write18{tool}\n\\input made/style\n";
     for (file, text) in [
-        ("lib.tex", lib),
+        ("texmf/lib.tex", lib),
         ("doc/mine.tex", "\\def\\mine{}\n"),
         ("doc/made/style.tex", "\\def\\style{}\n"),
         ("doc/gen.tex", "\\def\\gen{}\n"),
@@ -382,8 +382,10 @@ fn a_file_a_program_of_the_run_wrote_is_no_document_code() {
     ] {
         std::fs::write(root.join(file), text).unwrap();
     }
-    let source =
-        format!("{}\\input mine\n\\input ../lib\n\\input sub/gen\n\\input gen\n\\relax\n", crate::support::PRELUDE);
+    let source = format!(
+        "{}\\input mine\n\\input ../texmf/lib\n\\input sub/gen\n\\input gen\n\\relax\n",
+        crate::support::PRELUDE
+    );
     let shell = Some(satex::project::config::ShellEscape::Full);
     let cfg = Config {
         shell_escape: shell,
@@ -545,4 +547,92 @@ fn a_projects_search_path_ends_at_its_limit() {
     for dir in [dir, outside] {
         let _ = std::fs::remove_dir_all(dir);
     }
+}
+
+/// What the document reads as text is its author's, wherever it lies; what a TeX tree holds is not.
+#[test]
+fn a_file_read_from_beside_the_project_is_the_authors() {
+    let root = crate::support::scratch_dir(crate::support::tmp_root().join("satex-authored"));
+    let said = "See \\ref{NAME} \"here\".\n";
+    let files = [
+        ("main/x", ""),
+        ("shared/up.tex", "\\input{../shared/deeper}\n"),
+        ("shared/deeper.tex", "nested"),
+        ("shared/abs.tex", "absolute"),
+        ("shared/found.tex", "searched"),
+        ("shared/inc.tex", "included"),
+        ("shared/mine.sty", "\\setbox0\\hbox{\\ref{package}}\n"),
+        ("elsewhere/linked.tex", "linked"),
+        ("texmf/tex/tree.tex", "tree"),
+    ];
+    for (file, text) in files {
+        let text = match text {
+            t if t.starts_with('\\') || t.is_empty() => t.to_string(),
+            name => said.replace("NAME", name),
+        };
+        std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+        std::fs::write(root.join(file), text).unwrap();
+    }
+    std::os::unix::fs::symlink("../elsewhere", root.join("shared/link")).unwrap();
+    let main = format!(
+        "\\documentclass{{article}}\n\\usepackage{{../shared/mine}}\n\\begin{{document}}\n\\input{{../shared/up}}\n\
+         \\input{{{}}}\n\\input{{found}}\n\\include{{../shared/inc}}\n\\input{{../shared/link/linked}}\n\
+         \\input{{tree}}\n\\end{{document}}\n",
+        root.join("shared/abs").display()
+    );
+    std::fs::write(root.join("main/main.tex"), main).unwrap();
+    let run = |args: &[&str]| {
+        let out = crate::support::satex()
+            .args(["lint", "--no-config", "-f", "main.tex"])
+            .args(args)
+            .env("TEXINPUTS", "../shared:../texmf/tex:")
+            .current_dir(root.join("main"))
+            .output()
+            .expect("satex runs");
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+    let found = run(&["--format", "json"]);
+    for name in ["nested", "absolute", "searched", "included", "linked"] {
+        assert!(found.contains(&format!("\"{name}\"")), "{name}: {found}");
+    }
+    assert!(!found.contains("\"tree\"") && !found.contains("\"package\""), "{found}");
+    let shown = run(&[]);
+    assert!(shown.contains("in library files not shown"), "{shown}");
+    // shown, but not rewritten
+    run(&["--fix", "--unsafe-fixes"]);
+    assert_eq!(std::fs::read_to_string(root.join("shared/abs.tex")).unwrap(), said.replace("NAME", "absolute"));
+}
+
+/// TeX counts the bytes of an 8-bit file and reads past a byte order mark: a fix lands where the finding is, and the
+/// file stays as it was encoded.
+#[test]
+fn a_fix_counts_columns_as_the_file_is_encoded() {
+    let root = crate::support::scratch_dir(crate::support::tmp_root().join("satex-columns"));
+    let line = b"\xfc\xfc\xfc {\\bf fett} \"Zitat\" $$y$$ Ende.\n";
+    let latin = [
+        b"\\documentclass{article}\n\\usepackage[latin1]{inputenc}\n\\begin{document}\n\\input{mark}\n".as_slice(),
+        line,
+        b"\\end{document}\n",
+    ]
+    .concat();
+    std::fs::write(root.join("main.tex"), latin).unwrap();
+    std::fs::write(root.join("mark.tex"), b"\xef\xbb\xbfText \"Wort\" hier.\n").unwrap();
+    let run = |args: &[&str]| {
+        let out = crate::support::satex()
+            .args(["lint", "--no-config", "-f", "main.tex"])
+            .args(args)
+            .current_dir(&root)
+            .output()
+            .expect("satex runs");
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+    let found = run(&["--format", "compact"]);
+    assert!(found.contains("mark.tex:1:6"), "{found}");
+    run(&["--fix", "--unsafe-fixes"]);
+    let has = |file: &str, want: &[u8]| {
+        let bytes = std::fs::read(root.join(file)).unwrap();
+        assert!(bytes.windows(want.len()).any(|w| w == want), "{}", String::from_utf8_lossy(&bytes));
+    };
+    has("main.tex", b"\xfc\xfc\xfc {\\bf fett} ``Zitat'' \\[y\\] Ende.");
+    has("mark.tex", b"\xef\xbb\xbfText ``Wort'' hier.");
 }

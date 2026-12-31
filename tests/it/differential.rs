@@ -905,6 +905,39 @@ fn a_box_unpackaged_onto_the_page_keeps_the_count() {
     assert_ne!(float_pages("unvbox-to", squeezed), ["page 1"]);
 }
 
+/// Checked with pdflatex, uplatex and euptex (TeX Live 2026).
+#[test]
+fn columns_and_long_tables_keep_the_count() {
+    let pages = |tag: &str, class: &str, body: &str, sets: &[&str]| -> Vec<String> {
+        let source = format!("\\documentclass{{article}}\n{class}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let rows = typeset_doc(tag, &source, sets);
+        rows.iter().filter(|r| r["kind"] == "page").filter_map(|r| r["detail"].as_str().map(String::from)).collect()
+    };
+    let (columns, table) = ("\\usepackage{multicol}", "\\usepackage{longtable}");
+    let one = [
+        ("mc", columns, "\\begin{multicols}{2}Eins Zwei\\end{multicols}", &[][..]),
+        ("lt", table, "\\begin{longtable}{ll}a&b\\\\\\end{longtable}", &[]),
+        ("lt-lines", table, "\\begin{longtable}{l|p{3cm}}\\hline a&b\\\\\\hline c&d e\\\\\\end{longtable}\nNach", &[]),
+        ("uptex", "", "Hallo", &["engine=uplatex"]),
+    ];
+    for (tag, preamble, body, sets) in one {
+        assert_eq!(pages(tag, preamble, body, sets), ["page 1"], "{tag}");
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\nHallo\n\\end{document}\n";
+    let rows = typeset_doc("uptex-text", source, &["engine=uplatex"]);
+    let text: Vec<&str> =
+        rows.iter().filter(|r| r["kind"] == "paragraph").filter_map(|r| r["detail"].as_str()).collect();
+    assert_eq!(text, ["Hallo"], "a box pLaTeX measures is no text");
+    let rows = "a&b\\\\".repeat(60);
+    let more = [
+        ("mc-long", columns, format!("\\begin{{multicols}}{{2}}{}\\end{{multicols}}", "Zeile\\par ".repeat(120))),
+        ("lt-long", table, format!("\\begin{{longtable}}{{ll}}{rows}\\end{{longtable}}")),
+    ];
+    for (tag, preamble, body) in more {
+        assert_ne!(pages(tag, preamble, &body, &[]), ["page 1"], "{tag}");
+    }
+}
+
 #[test]
 fn a_page_only_some_paths_ship_reads_maybe() {
     let rows = typeset_rows("maybe-page", "", "A\n\\ifodd\\pdfuniformdeviate 2 \\clearpage\\fi\nB");
@@ -1704,6 +1737,63 @@ fn beamer_pause_covers_text_per_step() {
         })
         .collect();
     assert_eq!(shown, ["One", "One two", "One two three"]);
+}
+
+#[test]
+fn text_painted_out_of_sight_is_covered() {
+    if !crate::support::installed() {
+        return;
+    }
+    let body = "Seen.\n\n\\pdfliteral{q 1 0 0 1 2000 0 cm}far\\pdfliteral{Q}\n\n\\pdfliteral{q n W 0 0 m n}clipped\\pdfliteral{Q}\n\n\\pdfsave\\pdfliteral{1 0 0 1 2000 0 cm}saved\\pdfrestore\n\n\\pdfliteral{q 1 0 0 1 0 900 cm}above\\pdfliteral{Q}\n\n\\pdfliteral{q 1 0 0 1 500 0 cm}beside\\pdfliteral{Q}\n\nhalf \\pdfliteral{1 0 0 1 2000 0 cm}gone\\pdfliteral{1 0 0 1 -2000 0 cm}\n\n\\pdfliteral{q 0 0 9 9 re W n}framed\\pdfliteral{Q} \\pdfliteral{1 0 0 1 20 0 cm}near";
+    let rows = typeset_rows("covered", "", body);
+    for (text, covered) in [
+        ("Seen", serde_json::Value::Null),
+        ("far", true.into()),
+        ("clipped", true.into()),
+        ("saved", true.into()),
+        ("above", true.into()),
+        ("beside", serde_json::Value::Null),
+        ("half", "partly".into()),
+        ("framed", serde_json::Value::Null),
+    ] {
+        assert_eq!(paragraph(&rows, text)["covered"], covered, "{text}: {rows:?}");
+    }
+}
+
+#[test]
+fn xetex_specials_clip_and_restore_text_out_of_sight() {
+    if !crate::support::installed() {
+        return;
+    }
+    let code = |ops: &str| ops.split(';').map(|o| format!("\\special{{pdf:code {o}}}")).collect::<String>();
+    let source = format!(
+        "\\documentclass{{article}}\n\\begin{{document}}\n{}hidden{}\n\nshown\n\\end{{document}}\n",
+        code("q;n;W;0.0 0.0 m;n"),
+        code("Q")
+    );
+    let rows = typeset_doc("cover-clip", &source, &["engine=xetex"]);
+    assert_eq!(paragraph(&rows, "hidden")["covered"], true, "{rows:?}");
+    assert_eq!(paragraph(&rows, "shown")["covered"], serde_json::Value::Null, "{rows:?}");
+}
+
+#[test]
+fn beamer_covered_items_are_marked_under_each_driver() {
+    if !crate::support::installed() {
+        return;
+    }
+    for (engine, class) in [("pdftex", ""), ("xetex", ""), ("pdftex", "[dvips]")] {
+        let source = format!(
+            "\\documentclass{class}{{beamer}}\n\\begin{{document}}\n\\begin{{frame}}\\begin{{itemize}}\\item<1-> eins\\item<2-> zwei\\end{{itemize}}\\end{{frame}}\n\\end{{document}}\n"
+        );
+        let set = format!("engine={engine}");
+        let rows = typeset_doc(&format!("cover-{engine}{class}"), &source, &[&set, "limits.steps=400000000"]);
+        let shown: Vec<bool> = rows
+            .iter()
+            .filter(|r| r["kind"] == "paragraph" && r["detail"].as_str().is_some_and(|d| d.contains("zwei")))
+            .map(|r| r["covered"] == true)
+            .collect();
+        assert_eq!(shown, [true, false], "{engine}{class}: {rows:?}");
+    }
 }
 
 #[test]

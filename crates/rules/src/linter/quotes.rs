@@ -3,7 +3,7 @@
 //! the encoding and the document language make of them.
 
 use crate::analysis::facts::Code;
-use crate::linter::fix::{Applicability, Fix};
+use crate::linter::fix::Applicability;
 use crate::linter::shared::loaded;
 use crate::linter::text::{PUNCTUATION, Rewrite, View};
 use crate::linter::{Category, Ref, Report, Rule, Severity, Source};
@@ -125,7 +125,7 @@ loaded.  Apostrophes inside a word and primes in math do not count.
 
 Fix by loading `\\usepackage{csquotes}` and writing `\\enquote{…}`.",
         references: &[Ref { source: Source::Chktex, at: "18" }, Ref { source: Source::Csquotes, at: "3.1" }],
-        fixes: &[Applicability::Unsafe],
+        fixes: &[],
         engines: &[],
         run: csquotes_available,
     },
@@ -516,6 +516,6 @@ fn csquotes_available(report: &mut Report) {
     if let Some(note) = report.unloaded("loaded") {
         return report.add_held(span, "csquotes", message, &note);
     }
-    let edits = report.edits().ensure_package("csquotes");
-    report.add_fix(span, "csquotes", message, Fix::new("load `\\usepackage{csquotes}`", Applicability::Unsafe, edits));
+    // no fix: loading alone would add a package that nothing uses
+    report.add(span, "csquotes", message, Some("load `\\usepackage{csquotes}` and write `\\enquote{…}`".into()));
 }

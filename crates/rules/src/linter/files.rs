@@ -188,13 +188,13 @@ fn lua_comment_eats_code(report: &mut Report) {
         if !lines.any(|(_, l)| !l.trim().is_empty() && !l.trim().starts_with('%') && !l.trim().starts_with("--")) {
             continue;
         }
-        let col = line[..at].chars().count() as u32 + if k == 0 { group.inner_start.col } else { 1 };
-        let start = Pos::new(group.inner_start.line + k as u32, col);
+        let from = if k == 0 { group.inner_start.col } else { 1 };
+        let start = Pos::new(group.inner_start.line + k as u32, from).past(&line[..at]);
         let comment = line[at..].trim_end();
-        let end = Pos::new(start.line, col + comment.chars().count() as u32);
+        let end = start.past(comment);
         let plain = !comment.contains(['%', '{', '}', ']', '\\', '#']);
         let replacement = format!("--[[{} ]]", &comment[2..]);
-        let edits = plain.then(|| vec![Edit { path: path.clone(), start, end, replacement }]);
+        let edits = plain.then(|| vec![Edit { was: None, path: path.clone(), start, end, replacement }]);
         report.add_fix(
             Span::new(o.span.file, start.line, start.col),
             "",

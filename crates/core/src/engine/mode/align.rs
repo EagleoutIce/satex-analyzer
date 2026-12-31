@@ -5,6 +5,9 @@ use crate::code::Code;
 
 const V_READ: i64 = 2;
 
+/// No width TeX makes: a row of an alignment not ended yet.
+const ROW_WIDTH: Scaled = -crate::engine::value::MAX_DIMEN - 1;
+
 impl Machine<'_> {
     pub(super) fn scan_material(&mut self, material: Material, span: Span) {
         match material {
@@ -1106,6 +1109,17 @@ impl Machine<'_> {
                 let spec = nest.natural.and_then(|n| n.above()).and_then(|above| self.interline_spec(above, h));
                 let above = nest.natural.and_then(|n| n.above());
                 let shrinks = self.interline_shrinks(above, h);
+                let mut items = nest.natural.and_then(|n| n.para.items);
+                let whole = matches!(row, Last::HBox(_)) && adjusted.is_empty() && !lost;
+                match (h.known(), d.known(), above.is_none() || spec.is_some()) {
+                    (Some(h), Some(d), true) if whole => {
+                        if let Some(glue) = above.and(spec) {
+                            self.kp_push(&mut items, crate::engine::linebreak::Kp::glue(glue));
+                        }
+                        self.kp_push(&mut items, crate::engine::linebreak::Kp::boxed(ROW_WIDTH, h, d));
+                    }
+                    _ => items = None,
+                }
                 if let Some(n) = &mut nest.natural {
                     // tex.web § 796
                     let cells = self.natural.map_or(Shrinks::default(), |n| n.shrinks[0]);
@@ -1114,7 +1128,7 @@ impl Machine<'_> {
                     n.boxed(false, [None, Some(h), Some(d)], skips);
                     n.unshape_rows();
                     n.pushed(row);
-                    n.para.items = None;
+                    n.para.items = items;
                     if lost {
                         n.widen(false);
                     }
@@ -1145,6 +1159,23 @@ impl Machine<'_> {
         nest.align = Some(align);
         self.mode = ALIGN_MODES;
         *self.natural = Some(Natural::started());
+    }
+
+    /// tex.web § 806: the rows get their width once all of them are read.
+    pub(super) fn widen_rows(&mut self, items: Option<u32>, width: Option<Scaled>) -> Option<u32> {
+        use crate::engine::linebreak::Kp;
+        let mut list = self.kp_list(items?);
+        let row = |k: &Kp| matches!(k, Kp::Box { w: ROW_WIDTH, .. });
+        let Some(first) = list.iter().position(row) else { return items };
+        let width = width?;
+        for k in &mut list[first..] {
+            if let Kp::Box { w: w @ ROW_WIDTH, .. } = k {
+                *w = width;
+            }
+        }
+        let mut out = Some(0);
+        list.into_iter().for_each(|k| self.kp_push(&mut out, k));
+        out
     }
 
     /// tex.web §§ 801-803
@@ -1260,6 +1291,7 @@ impl Machine<'_> {
             }
             // tex.web § 1080
             BoxCmd::LastBox => {
+                self.scratch.box_writes_from = None;
                 if !self.mode.is_empty() && self.mode.within(Modes::ANY_MATH) || self.page_took_all() {
                     let by = self.intern("lastbox");
                     self.you_cant(by, span);
@@ -1304,7 +1336,13 @@ impl Machine<'_> {
                         n.emptied();
                         n.para.items = n.para.items.and(self.list_kind().map(|_| 0));
                         *self.natural = Some(n);
-                        return self.box_end(context, BoxState::HBox, dims);
+                        self.box_end(context, BoxState::HBox, dims);
+                        // `\parindent`'s box: LaTeX puts it back at the end of `\everypar`.
+                        if let (BoxContext::Set { register, .. }, (direction, true)) = (context, self.list_direction())
+                        {
+                            self.note_box_direction(register, direction);
+                        }
+                        return;
                     }
                     _ => {
                         // tex.web § 1080
@@ -1341,7 +1379,12 @@ impl Machine<'_> {
                         };
                         self.scratch.box_ends = self.last_ends(self.natural.and_then(|n| n.para.items));
                         let rest = kept.filter(|_| taken.is_some() && self.list_kind() == Some(false));
-                        let rest = self.vlist_size(rest);
+                        // The record may lack an item, which the sums of the whole list show.
+                        let whole = self.natural.and_then(|n| {
+                            let ([_, x, d], _) = self.vlist_size(n.para.items)?;
+                            Some((n.along, n.depth) == (Dim::exact(x), Dim::exact(d)))
+                        });
+                        let rest = self.vlist_size(rest).filter(|_| whole == Some(true));
                         match (self.list_kind(), &mut *self.natural) {
                             (Some(true), Some(n)) => {
                                 n.along = Dim::ANY;
@@ -1461,7 +1504,7 @@ impl Machine<'_> {
                     }
                     _ => None,
                 };
-                if let (Some(([head, rest, disc], h, m)), Some((_, texts))) = (parts, list) {
+                if let (Some(([head, rest, disc], h, m)), Some((_, texts))) = (parts, &list) {
                     let value = |l: &Vec<_>| Some((Rc::from(l.as_slice()), texts.clone()));
                     self.set_list_slot("marks.split", value(&head).map(|l| crate::engine::linebreak::marks(l, true)));
                     self.set_list_slot("disc.split", value(&disc).filter(|_| saving > Some(0)).or(value(&vec![])));
@@ -1475,6 +1518,8 @@ impl Machine<'_> {
                     };
                     if !rest.is_empty() {
                         self.box_changed(n, BoxState::VBox);
+                        // All its `\write`s went with the part split off.
+                        self.set_box_slot(n, "wr", Value::Int(0));
                         let dims = crate::engine::linebreak::vpack(&rest, crate::engine::value::MAX_DIMEN);
                         self.set_box_dims(n, dims.map(Dim::exact));
                         self.set_box_natural(n, first(&rest), [dims[1], dims[2]].map(Dim::exact));
@@ -1501,11 +1546,19 @@ impl Machine<'_> {
                     }
                     return;
                 }
-                self.set_list_slot("marks.split", None);
-                self.set_list_slot("disc.split", None);
                 // tex.web §§ 972-974: with no forced break and both limits `\maxdimen`, the end of the list wins, so
                 // all splits off.
                 let max_dimen = crate::engine::value::MAX_DIMEN;
+                // A folded list keeps its marks and forced breaks.
+                let marks = match (list, to.zip(max), top) {
+                    (Some((items, texts)), Some((h, m)), Some(top)) if h.min(m) >= max_dimen && line.is_none() => {
+                        let ([head, ..], _) = crate::engine::linebreak::vsplit_list(&items, h, m, top);
+                        (head.len() == items.len()).then(|| crate::engine::linebreak::marks((items, texts), true))
+                    }
+                    _ => None,
+                };
+                self.set_list_slot("marks.split", marks);
+                self.set_list_slot("disc.split", None);
                 if calm && real == Some(BoxState::VBox) && to.zip(max).is_some_and(|(h, m)| h.min(m) >= max_dimen) {
                     let mut last = self.box_kept(n);
                     // tex.web § 968
@@ -1522,6 +1575,8 @@ impl Machine<'_> {
                 {
                     self.set_badness(Some(if h > 0 { 10000 } else { 0 }));
                     self.box_changed(n, BoxState::Unknown);
+                    // All its `\write`s went with the part split off.
+                    self.set_box_slot(n, "wr", Value::Int(0));
                     self.fetched.clear();
                     self.box_end(context, BoxState::VBox, [Dim::exact(0), Dim::exact(h), Dim::exact(0)]);
                     if let BoxContext::Set { register, .. } = context {
@@ -1558,6 +1613,8 @@ impl Machine<'_> {
                 }
                 let breaks = self.box_breaks(n).rest();
                 self.box_changed(n, BoxState::Unknown);
+                // All its `\write`s went with the part split off.
+                self.set_box_slot(n, "wr", Value::Int(0));
                 if calm {
                     self.set_box_calm(n);
                 }

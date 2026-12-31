@@ -50,6 +50,52 @@ fn an_image_pdftex_cannot_read_is_an_error() {
     assert!(!out.contains("reading image"), "{out}");
 }
 
+/// pdfTeX and LuaTeX read an image's type from its first bytes, and the name only where these say nothing.
+#[test]
+fn an_image_named_for_another_type_is_read_by_its_content() {
+    if !crate::support::installed() {
+        return;
+    }
+    // 100 by 50 pixels at 144 dpi: a JPEG's header, and a one-page PDF of the same size.
+    const JPEG: &[u8] =
+        b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01\x01\x01\0\x90\0\x90\0\0\xff\xc0\0\x0b\x08\0\x32\0\x64\x01\x01\x11\0\xff\xd9";
+    const PDF: &[u8] = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj\n3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 50 25]>>endobj\nxref\n0 4\n0000000000 65535 f \n0000000009 00000 n \n0000000052 00000 n \n0000000101 00000 n \ntrailer<</Size 4/Root 1 0 R>>\nstartxref\n162\n%%EOF\n";
+    let cases = [("a.png", JPEG, "50.18736pt"), ("a.pdf", JPEG, "50.18736pt"), ("b.png", PDF, "50.18736pt")];
+    for engine in ["pdftex", "luatex"] {
+        for (at, (name, bytes, width)) in cases.into_iter().enumerate() {
+            let body = format!(
+                "\\setbox0\\hbox{{\\includegraphics{{{name}}}}}\\ifdim\\wd0={width} \\else\\errmessage{{wide \\the\\wd0}}\\fi"
+            );
+            // LuaTeX's image sizes are not computed.
+            let body = if engine == "pdftex" { body } else { format!("\\includegraphics{{{name}}}") };
+            let source = document("\\usepackage{graphicx}\n", &body);
+            let config: &[u8] = if engine == "luatex" { b"engine: luatex\n" } else { b"engine: pdftex\n" };
+            let files = [("main.tex", source.as_bytes()), (name, bytes), ("satex.yaml", config)];
+            let out = said(&project(&format!("renamed-{engine}-{at}"), &files), None);
+            assert!(!out.contains("raised-error"), "{engine} {name}: {out}");
+        }
+    }
+}
+
+/// XeTeX reads by content too, and takes a PDF from `\XeTeXpdffile` alone, which graphicx picks by the name.
+#[test]
+fn xetex_refuses_a_picture_named_across_pdf_and_raster() {
+    if !crate::support::installed() {
+        return;
+    }
+    const JPEG: &[u8] =
+        b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01\x01\x01\0\x90\0\x90\0\0\xff\xc0\0\x0b\x08\0\x32\0\x64\x01\x01\x11\0\xff\xd9";
+    const PDF: &[u8] = b"%PDF-1.4\n";
+    for (at, (name, bytes, fails)) in
+        [("a.pdf", JPEG, true), ("a.png", PDF, true), ("a.png", JPEG, false)].into_iter().enumerate()
+    {
+        let source = document("\\usepackage{graphicx}\n", &format!("\\includegraphics{{{name}}}"));
+        let files = [("main.tex", source.as_bytes()), (name, bytes), ("satex.yaml", &b"engine: xetex\n"[..])];
+        let out = said(&project(&format!("xetex-{at}"), &files), None);
+        assert_eq!(out.contains("Unable to load picture"), fails, "{name}: {out}");
+    }
+}
+
 #[test]
 fn a_named_bibliography_style_that_is_not_there_is_reported() {
     if !crate::support::installed() {

@@ -167,6 +167,28 @@ fn what_rules_share_is_read_once_per_lint() {
 }
 
 #[test]
+fn a_copy_is_looked_for_only_among_macros_written_where_it_was() {
+    let listed = |copies: &[char]| {
+        let made: String =
+            copies.iter().map(|c| format!("% Says {c}.\n\\def\\orig{c}{{{c}}}\n\\let\\copy{c}\\orig{c}\n")).collect();
+        let source = format!("\\documentclass{{article}}\n{made}\\begin{{document}}\n\\end{{document}}\n");
+        // on disk: the comment above an original is read from the file
+        let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-cost-copies"));
+        let main = dir.join("main.tex");
+        std::fs::write(&main, &source).expect("main.tex");
+        let analysis = Machine::analyze(&source, Some(&main), &crate::support::config());
+        satex::util::work::during("copy compared", || satex::queries::query::scope(&analysis, None, false))
+    };
+    let copies: Vec<char> = ('a'..='t').collect();
+    let (_, format_s) = listed(&[]);
+    let (rows, compared) = listed(&copies);
+    let copy = rows.iter().find(|r| r["name"] == "\\copyc").expect("the copy is listed");
+    assert_eq!(copy.get("via").and_then(|v| v.as_str()), Some("\\origc"), "{copy:?}");
+    let more = compared - format_s;
+    assert!((1..=2 * copies.len() as u64).contains(&more), "{more} more macros compared for 20 copies");
+}
+
+#[test]
 fn a_macro_grown_entry_by_entry_holds_what_each_entry_adds() {
     type Grow = fn(usize) -> String;
     let ways: [(&str, &str, Grow); 3] = [

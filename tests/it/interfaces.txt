@@ -16,6 +16,7 @@ cli fixed::HashMap
 cli fixed::HashSet
 cli linter::*
 cli linter::Frozen
+cli linter::OUTSIDE
 cli linter::SETTINGS
 cli linter::SUPPRESSED
 cli linter::all
@@ -221,6 +222,7 @@ editor queries::*
 editor queries::compat
 editor queries::knowledge
 editor queries::languages
+editor queries::other_form
 editor queries::outline
 editor queries::picture
 editor queries::pretty

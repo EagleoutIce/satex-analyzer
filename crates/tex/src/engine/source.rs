@@ -127,11 +127,7 @@ pub fn decode_written(bytes: &[u8]) -> (String, Option<Invalid>) {
                 out.push_str(std::str::from_utf8(good).unwrap_or_default());
                 let first = invalid.get_or_insert_with(|| {
                     let line = out.rsplit('\n').next().unwrap_or_default();
-                    Invalid {
-                        bytes: 0,
-                        line: out.matches('\n').count() as u32 + 1,
-                        col: line.chars().count() as u32 + 1,
-                    }
+                    Invalid { bytes: 0, line: out.matches('\n').count() as u32 + 1, col: columns(line) as u32 + 1 }
                 });
                 let (c, len) = if reads_kanji() { (char::from(tail[0]), 1) } else { sequence(tail) };
                 first.bytes += len;
@@ -245,7 +241,33 @@ pub fn recode(text: &str) -> Cow<'_, str> {
 
 /// Bytes read before the encoding is settled: UTF-8, else one character per byte, which [`recode_read`]
 /// turns back. Every reader of a document goes through it: a path's, an `\input`'s, stdin's.
-pub fn read_text(bytes: Vec<u8>) -> String {
+/// `text` with a carriage return that ends a line by itself written as a line feed: TeX ends a line at it, so
+/// lines and columns count it. Each byte and character keeps its place.
+pub fn unix_ends(text: &str) -> Cow<'_, str> {
+    let lone = |b: &[u8], i: usize| b[i] == b'\r' && b.get(i + 1) != Some(&b'\n');
+    if !(0..text.len()).any(|i| lone(text.as_bytes(), i)) {
+        return Cow::Borrowed(text);
+    }
+    let mut chars = text.chars().peekable();
+    let ends = std::iter::from_fn(|| {
+        let c = chars.next()?;
+        Some(if c == '\r' && chars.peek() != Some(&'\n') { '\n' } else { c })
+    });
+    Cow::Owned(ends.collect())
+}
+
+/// Why a file that is no text is none, where its first bytes say how to mend it.
+pub fn not_text(bytes: &[u8]) -> &'static str {
+    match bytes {
+        [0xff, 0xfe, ..] | [0xfe, 0xff, ..] => "UTF-16, which TeX does not read: save it as UTF-8",
+        _ => "not a text file",
+    }
+}
+
+pub fn read_text(mut bytes: Vec<u8>) -> String {
+    // the byte order mark comes off here alone, as TeX reads it: columns count from the first character after it
+    let mark = bytes.len() - without_bom(&bytes).len();
+    bytes.drain(..mark);
     String::from_utf8(bytes).unwrap_or_else(|e| e.into_bytes().iter().map(|&b| char::from(b)).collect())
 }
 
@@ -253,6 +275,9 @@ pub fn read_text(bytes: Vec<u8>) -> String {
 /// in every ninth place, so a sixteenth decides. Invalid UTF-8 says nothing, as 8-bit encodings are
 /// read.
 pub fn binary(bytes: &[u8]) -> bool {
+    // NULs a writer padded the end with are none of the text's
+    let end = bytes.iter().rposition(|&b| b != 0 && !b.is_ascii_whitespace()).map_or(0, |i| i + 1);
+    let bytes = &bytes[..end];
     let control = |&&b: &&u8| b == 0x7F || b < b' ' && !b"\t\n\x0c\r".contains(&b);
     bytes.iter().filter(control).count() * 16 > bytes.len()
 }
@@ -266,9 +291,9 @@ pub fn read_piped(bytes: Vec<u8>) -> String {
 }
 
 pub fn recode_read<'t>(text: &'t str, path: Option<&std::path::Path>) -> (Cow<'t, str>, Option<Invalid>) {
-    // the disk's bytes, read past the overlay: this look is no read of the run's, so it records nothing
+    // the file's bytes: this look is no read of the run's, so it records nothing
     let path = path.filter(|p| *p != std::path::Path::new(crate::project::overlay::NO_FILE));
-    let raw = path.map_or_else(|| PIPED.get().cloned(), |p| crate::util::read(p).ok());
+    let raw = path.map_or_else(|| PIPED.get().cloned(), |p| crate::project::overlay::peek_bytes(p).ok());
     let raw = raw.filter(|b| std::str::from_utf8(b).is_err() && b.len() == text.chars().count());
     match raw {
         Some(b) if text.chars().zip(&b).all(|(c, &x)| c == char::from(x)) => {

@@ -329,7 +329,7 @@ impl<'a> Machine<'a> {
             read_at: Span::default(),
             reading: None,
             last_named_cs: None,
-            name_slot: None,
+            name_slot: Default::default(),
             font_watch: FontWatch::default(),
             dont_expand,
             par,
@@ -1405,6 +1405,13 @@ impl<'a> Machine<'a> {
         if let Some((at, Some(text))) = Machine::contained("", Some(at), made).0 {
             crate::project::overlay::set_written(&at, text);
         }
+    }
+
+    /// The job's own `.bbl` as the run read it, made again, and its path.
+    pub fn made_bbl(analysis: &Analysis) -> Option<(PathBuf, String)> {
+        let path = analysis.main_path();
+        let (at, text) = Machine::virtual_bbl(analysis, &Machine::base_of(Some(path)), path, &mut Vec::new())?;
+        Some((at, text?))
     }
 
     /// An unreadable database makes the file any text: a `.bbl` from the readable ones would claim too much.

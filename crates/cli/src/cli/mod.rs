@@ -874,9 +874,11 @@ impl Command {
     }
 
     /// The name an empty answer of this command is reported under (`query` names its own).
-    /// The names the command was asked about: finding nothing of them is its failure.
+    /// The names the command was asked about: finding nothing of them is its failure. A package handed over to be
+    /// judged is no such name: it may have no options and no clones, and one that is not there is an error of its own.
     pub fn asked(&self) -> &[String] {
         match self {
+            Command::Query { name: Some(name), .. } if name == "feature-model" || name == "clones" => &[],
             Command::Query { args: names, .. }
             | Command::Explain { names, .. }
             | Command::Scope { names, .. }

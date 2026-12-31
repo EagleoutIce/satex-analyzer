@@ -9,14 +9,57 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Exit code of queries.** `satex query` ends with `1` if it finds nothing of a name you asked for.
 - `fix` **Slices end.** `satex slice` no longer hangs on a file that writes a file and reads it back.
 - `fix` **All TeX errors.** Errors before an argument left open on the same line are reported too.
+- `fix` **Umlauts and other letters.** Rename, fixes and findings no longer land at the wrong place behind a letter such as `ö` or in a file with a byte order mark.
 - `fix` **Piped text.** `-f -` now shows the text of a file without a preamble, as `-f` with a file name does.
+- `fix` **Cut-off builds.** A killed engine or a full disk no longer counts as up to date. The last good PDF stays.
+- `fix` **Edits during a build.** A file saved while a pass ran is built next, not reported up to date.
+- `fix` **Playground Draw.** Opening Draw on a large document no longer restarts the analyzer.
+- `fix` **Cut runs.** A label or citation is not called undefined where the run left code out.
+- `fix` **Index entries.** A command of your own that writes an index entry no longer counts as a citation.
+- `fix` **Renamed images.** A JPEG or PDF named `.png` is read by its content, as pdfTeX and LuaTeX do.
+- `fix` **Guessed names.** An automatic fix writes a similar name only for a clear typo, and otherwise only suggests it.
+- `fix` **Unused csquotes.** Fixing quotes no longer adds a package that nothing uses.
+- `fix` **Spaced dots.** Fixes keep the space before `...`.
+- `fix` **Vertical skips.** Fixing `\vskip` within a paragraph keeps the paragraph break.
+- `fix` **Used packages.** A package whose length or command the sources still name is not deleted.
+- `fix` **Included parts.** The fix that writes `\includeonly` lists the parts by the names LaTeX compares, not `.aux` files.
+- `fix` **Stray braces.** A `}` that ended a broken call is no longer deleted.
+- `fix` **Ellipsis commas.** A comma beside `...` is no doubled punctuation.
+- `fix` **Reference names.** A reference after a word is no longer rewritten to add its name again.
+- `fix` **Package fixes.** A package is offered for an undefined name only if a trial shows that it works, and the trials no longer take 40 seconds on every run.
+- `fix` **Threads.** `--threads 5000` no longer hangs: more threads than the machine has cores are not started.
+- `fix` **Piped input.** JSON findings of a piped document carry their `edits` and `applicability` as a file's do.
+- `fix` **Query options.** An option of another query, such as `--depth` or `--installed`, is refused, not ignored.
+- `fix` **Settings.** A negative number, and a wrong key or value under `profiles.*`, is refused by name.
+- `fix` **Profile settings.** `--set profiles.document.…` of the profile in force now changes the run.
+- `fix` **Line ends.** A file whose lines end in a carriage return alone no longer counts as one line.
+- `fix` **Encodings.** A UTF-16 file says to save it as UTF-8, and NUL bytes after `\end{document}` are no text.
+- `fix` **Contrast behind drawings.** `low-contrast-color` no longer takes a page with filled shapes, such as a `\beamerbutton`, for white.
+- `fix` **Contrast after rules.** A thin rule is no longer taken for the background of the box after it.
+- `fix` **Borrowed names.** A name that a package only binds while it looks at the next token gets no `group-local-definition`.
+- `fix` **Renaming.** A rename reaches every place that builds the name, names places no run reached, and is refused if the document would change.
+- `fix` **Covered slides.** `query typeset` marks text that a slide hides, such as a later `\item`, as `covered`.
+- `fix` **Argument counts.** `query explain` takes a document command's arguments from its own specification, so `\qty` and `\SI` no longer gain one.
+- `fix` **XeTeX pictures.** A JPEG named `.pdf` or a PDF named `.png` is reported, as XeTeX stops on it.
+- `fix` **Editor chapters.** Problems in an `\input` chapter that is not open are shown.
+- `fix` **Editor references.** A file the document stopped reading no longer answers from the older run.
+- `fix` **Bibliography errors.** A raw `_`, `&` or `%` in a `.bib` field is reported at that field, as biber hands it to TeX unchanged.
+- `fix` **Running heads.** An error in the head of a page, such as a raw `&` in `\markright`, is reported on pages with text before the mark too.
+- `fix` **Wide displays.** A formula in `\[…\]`, `$$…$$` or `equation` that is wider than its line is reported with its excess.
+- `fix` **Missing listings.** `\lstinputlisting` of a missing file names the file.
+- `fix` **Open displays.** A display that a missing `$` closes also reports "Display math should end with $$", as TeX does.
+- `fix` **No PDF.** When TeX finds no legal `\end`, the last line of `satex lint` says that no PDF is written.
+- `fix` **Look-ahead arguments.** `query explain` shows the `(trim)` of `\cmidrule` and alike from installed packages.
 - `fix` **Package options.** `query feature-model` calls an option impossible only if a document with it fails.
 - `fix` **Argument types.** A key list such as `[width=2cm]` is typed `options`, no longer `dimen`.
 - `fix` **Slices.** A preamble macro no longer pulls later paragraphs into a slice, and two kept paragraphs stay two.
 - `fix` **Unpacked boxes.** A short document with `\unvbox` on the page, or `\lastbox` in a vertical box, no longer counts extra pages.
+- `fix` **Outline pages.** `query outline` gives a float the page it is printed on, and `3+` where a heading may be on a later page.
+- `fix` **Columns and long tables.** A short document with `multicols`, a `longtable` or upLaTeX text counts as one page, and a kanji box that upLaTeX only measures is not shown.
 - `fix` **Page range.** Text with an accent such as `\"u`, and any LuaLaTeX document, no longer count far too many possible pages.
 - `fix` **Untrusted settings.** A project's `compile.snapshots` could run commands under latexmk, since v0.2.8. It now takes only `day`, `minute` or `off`.
 - `fix` **Security updates.** The Docker image, the editor extensions and the GitHub Action use current versions of what they build on.
+- `fix` **Outside files.** A file read from a parent or sibling folder gets its findings, and `--fix` keeps columns right in Latin-1 files and after a byte order mark.
 - `fix` **Playground manuals.** The online playground quotes the manuals of its packages.
 - `fix` **Package loads.** The package database judges a package by one TeX run, so `metatex` counts as loading.
 - `fix` **Untrusted names.** A file name or a latexmkrc output folder could run commands under latexmk. `satex` now builds such names itself.
@@ -115,6 +158,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, runs the real docstri
 - `perf` **Faster runs.** Thesis runs peak 35% lower, `align*` pages take 9 times fewer instructions, warm KOMA lints are 10 times faster. [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`10f2dde`](https://github.com/EagleoutIce/satex-analyzer/commit/10f2dde) [`0416f6a`](https://github.com/EagleoutIce/satex-analyzer/commit/0416f6a)
 
 ### Queries
+- `perf` **Scope listing.** `query scope --all` often takes less than half the CPU time.
 - `fix` **Typeset places.** `query typeset` gives the line and column where a row begins, from 1. [`0cdd592`](https://github.com/EagleoutIce/satex-analyzer/commit/0cdd592)
 - `fix` **Query answers.** Fixed wrong results and crashes of `query controls`, `outline`, `typeset`, `files`, `dependencies` and `explain`. [`9cf700e`](https://github.com/EagleoutIce/satex-analyzer/commit/9cf700e) [`1aa49a8`](https://github.com/EagleoutIce/satex-analyzer/commit/1aa49a8) [`4790c53`](https://github.com/EagleoutIce/satex-analyzer/commit/4790c53)
 - `feat` **Package options.** New `query feature-model` (`limits.feature_steps`, UVL, DOT) and `query package-list`, and `query keys` lists l3keys too. [`2d513b48`](https://github.com/EagleoutIce/satex-analyzer/commit/2d513b48) [`90ddc2c`](https://github.com/EagleoutIce/satex-analyzer/commit/90ddc2c) [`70afb47`](https://github.com/EagleoutIce/satex-analyzer/commit/70afb47)

@@ -112,7 +112,7 @@ fn keyed(analysis: &Analysis) -> Vec<String> {
     let place = |at: &Span| self::at(analysis, *at);
     out.extend(facts.types.iter().filter(|(at, _)| own(at)).map(|(at, ty)| format!("type|{}|{ty:?}", place(at))));
     out.extend(facts.csnames.iter().filter(|(at, _)| own(at)).map(|(at, r)| format!("csname|{}|{r:?}", place(at))));
-    out.extend(facts.slots.iter().filter(|(at, _)| own(at)).map(|(at, slot)| format!("slot|{}|{slot}", place(at))));
+    out.extend(facts.slots.iter().filter(|(at, _)| own(at)).map(|(at, slot)| format!("slot|{}|{slot:?}", place(at))));
     out.extend(facts.spaces.iter().filter(|(at, _)| own(at)).map(|(at, m)| format!("space|{}|{m:?}", place(at))));
     out.extend(facts.kept_spaces.iter().filter(|(at, _)| own(at)).map(|(at, _)| format!("kept space|{}", place(at))));
     let read = facts.lines.keys().filter(|(file, _)| analysis.project_file(*file));

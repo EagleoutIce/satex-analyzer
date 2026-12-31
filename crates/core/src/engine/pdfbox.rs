@@ -849,10 +849,21 @@ pub fn recoded_png(b: &[u8]) -> Option<RecodedPng> {
     (alpha || interlaced).then_some(RecodedPng { width, height, alpha })
 }
 
+/// pdfTeX (writeimg.c `check_type_by_header`) and LuaTeX take an image's type from its first bytes,
+/// and from the name's extension only where these say nothing.
+pub fn image_type(ext: &str, data: &[u8]) -> String {
+    let heads: [(&[u8], &str); 4] =
+        [(b"\x89PNG\r\n\x1a\n", "png"), (b"\xff\xd8", "jpg"), (b"%PDF-", "pdf"), (b"\x97JB2\r\n\x1a\n", "jb2")];
+    match heads.iter().find(|(head, _)| data.starts_with(head)) {
+        Some(&(_, kind)) => kind.to_string(),
+        None => ext.to_ascii_lowercase(),
+    }
+}
+
 /// Why pdfTeX dies on the image file `ext` names: only what it certainly cannot read, such as a cut
 /// download or a Git LFS pointer.
 pub fn damaged(ext: &str, data: &[u8]) -> Option<&'static str> {
-    match ext.to_ascii_lowercase().as_str() {
+    match image_type(ext, data).as_str() {
         "png" if !data.starts_with(b"\x89PNG\r\n\x1a\n") => Some("not a PNG file"),
         "png" => (!png_ends(data)).then_some("the PNG file is cut off"),
         "jpg" | "jpeg" if !data.starts_with(&[0xff, 0xd8]) => Some("not a JPEG file"),

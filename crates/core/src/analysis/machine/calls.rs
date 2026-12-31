@@ -170,7 +170,8 @@ pub(crate) enum Use {
     Was(Span, Sym, crate::analysis::facts::MeaningKind),
     Definition(super::DefSite),
     Type(Span, crate::analysis::roles::Ty),
-    Slot(Span, Sym),
+    /// The name, twice the characters before the place, and one if the call wrote it.
+    Slot(Span, Sym, u32),
     /// The last field, in the log, is one more than the calls open where that was past the
     /// innermost recording's call, else 0. In a kept effect, 1 means the caller is the replay's.
     Call(Option<Sym>, Sym, bool, u32),
@@ -197,7 +198,7 @@ impl Use {
             Use::Expansion(at, name, ..) | Use::Was(at, name, _) => (at, name.0),
             Use::Definition((at, name, ..)) => (at, !name.0),
             Use::Type(at, _) => (at, u32::MAX),
-            Use::Slot(at, prefix) => (at, !prefix.0 ^ 1),
+            Use::Slot(at, name, _) => (at, !name.0 ^ 1),
             Use::Call(by, name, ..) => (Span { line: by.map_or(0, |s| s.0), ..Span::default() }, name.0),
         };
         let h = (u64::from(at.line) << 32 | u64::from(at.col)) ^ u64::from(at.file) << 48 ^ u64::from(n);
@@ -576,7 +577,7 @@ impl Memo {
             Use::Expansion(at, ..)
             | Use::Was(at, ..)
             | Use::Type(at, _)
-            | Use::Slot(at, _)
+            | Use::Slot(at, ..)
             | Use::Definition((at, ..)) => Some(at),
             Use::Call(..) => None,
         }));
@@ -3686,7 +3687,7 @@ impl Machine<'_> {
         });
         let boxes = boxes.collect();
         carried.extend(uses.iter().filter_map(|(u, _)| match *u {
-            Use::Type(at, _) | Use::Slot(at, _) | Use::Expansion(at, ..) | Use::Was(at, ..) => {
+            Use::Type(at, _) | Use::Slot(at, ..) | Use::Expansion(at, ..) | Use::Was(at, ..) => {
                 held.has(&at).then_some(at)
             }
             Use::Definition(..) | Use::Call(..) => None,
@@ -3802,7 +3803,7 @@ impl Machine<'_> {
                         Use::Expansion(at, name, mode) => Use::Expansion(moved.at(at), name, mode),
                         Use::Was(at, name, was) => Use::Was(moved.at(at), name, was),
                         Use::Type(at, ty) => Use::Type(moved.at(at), ty),
-                        Use::Slot(at, p) => Use::Slot(moved.at(at), p),
+                        Use::Slot(at, n, from) => Use::Slot(moved.at(at), n, from),
                         Use::Call(_, name, seen, 1) => self.callee(name, seen),
                         u => u.under(memo.home, home, |at| moved.at(at)).unwrap_or(u),
                     };
@@ -3825,10 +3826,10 @@ impl Machine<'_> {
                     crate::analysis::observe::typed(self, at, ty);
                     continue;
                 }
-                Use::Slot(at, prefix) => {
+                Use::Slot(at, name, from) => {
                     if self.own_file(at.file) && self.out.facts.slots.len() < self.cfg.limits.facts {
-                        let prefix = self.out.interner.name(prefix).to_string();
-                        self.out.facts.slots.entry(at).or_insert(prefix);
+                        let name = self.out.interner.name(name).to_string();
+                        crate::analysis::observe::slot(self, &name, from / 2, at, from % 2 == 1);
                     }
                     continue;
                 }
@@ -3898,8 +3899,12 @@ impl Machine<'_> {
             if let Use::Definition(site) = uses[k as usize].0
                 && let Some(&at) = self.definition_sites.get(&site)
             {
-                // what the call left bound was bound at its own level, or in a group it left open
-                if let Some(i) = memo.writes.iter().rposition(|w| w.0 == site.1) {
+                // what this place left bound was bound at the call's level, or in a group it left open
+                let (span, graph) = (self.out.facts.defs[at].span, &self.out.graph);
+                let here = |d: &Made| graph.vertex(d.site).is_some_and(|v| v.span == span);
+                if let Some(i) = memo.writes.iter().rposition(|w| w.0 == site.1)
+                    && self.env.peek(site.1.0).is_some_and(|b| b.defs.iter().any(here))
+                {
                     let within = memo.opens.iter().filter(|o| o.0 as usize <= i).count();
                     let depth = (level + within) as u16;
                     crate::analysis::facts::Definition::outlast(&mut self.out.facts.defs, at, depth, memo.writes[i].2);
@@ -3973,10 +3978,10 @@ impl Machine<'_> {
         self.note_use(Use::Type(span, ty), 1);
     }
 
-    pub(crate) fn memo_slot(&mut self, span: Span, prefix: &str) {
+    pub(crate) fn memo_slot(&mut self, span: Span, name: &str, from: u32, written: bool) {
         if self.env.memo_recording() {
-            let prefix = self.intern(prefix);
-            self.note_use(Use::Slot(span, prefix), 1);
+            let name = self.intern(name);
+            self.note_use(Use::Slot(span, name, from * 2 + u32::from(written)), 1);
         }
     }
 

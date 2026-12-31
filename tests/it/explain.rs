@@ -1844,3 +1844,146 @@ fn a_keys_value_types_no_argument_but_makes_it_a_key_list() {
     let lengths = types("graphics", r"\includegraphics[0,0][20,20]{example-image}");
     assert!(lengths.contains("#1 dimen") && lengths.contains("#2 dimen"), "{lengths}");
 }
+
+/// `\qty`: `O{} m >{\TrimSpaces} m`, and a call with a bad number swallows what follows. The count is the declared one.
+#[test]
+fn a_document_command_takes_no_more_than_it_declares_when_the_call_errs() {
+    if !crate::support::kernel_has("\\NewDocumentCommand") {
+        return;
+    }
+    let analysis = analyze_kernel(
+        r"\NewDocumentCommand\bad{O{d} m m}{\errmessage{no}\def\next##1{}\next}
+          \NewDocumentCommand\need{r[] m}{}
+          \NewDocumentCommand\on{m}{\two{#1}}\newcommand\two[2]{}",
+    );
+    for (name, signature, min, max) in [("bad", "O{d}mm", 2, 3), ("need", "r[]m", 2, 2), ("on", "mm", 2, 2)] {
+        let record = explain_one(&analysis, name);
+        assert_eq!(str_field(&record, "signature"), Some(signature), "{name}");
+        assert_eq!(record.get("takes"), Some(&json!({ "min": min, "max": max })), "{name}");
+    }
+}
+
+/// The kinds of an argument specification, a letter for each: no `+`, `!`, processor or default.
+fn kinds(spec: &str) -> String {
+    let mut out = String::new();
+    let mut rest = spec.chars().filter(|c| *c != ' ');
+    // The next argument of the specification: a character, or the text in braces.
+    fn one(rest: &mut impl Iterator<Item = char>) -> String {
+        let (mut text, mut depth) = (String::new(), 0);
+        for c in rest {
+            depth += i32::from(c == '{') - i32::from(c == '}');
+            text.push(c);
+            if depth == 0 {
+                break;
+            }
+        }
+        text.trim_start_matches('{').trim_end_matches('}').to_string()
+    }
+    while let Some(c) = rest.next() {
+        let (letter, taken, marks) = match c {
+            '+' | '!' => ("", 0, false),
+            '>' => ("", 1, false),
+            'O' => ("o", 1, false),
+            'd' | 'r' => (if c == 'd' { "d" } else { "r" }, 2, false),
+            'D' | 'R' => (if c == 'D' { "d" } else { "r" }, 3, false),
+            't' => ("t", 1, false),
+            'u' => ("u", 1, false),
+            'G' => ("d{}", 1, false),
+            'g' => ("d{}", 0, false),
+            'e' => ("e", 0, true),
+            'E' => ("e", 1, true),
+            'b' => ("", 0, false),
+            'm' | 'v' => ("m", 0, false),
+            _ => {
+                out.push(c);
+                continue;
+            }
+        };
+        if marks {
+            out.push_str(&letter.repeat(one(&mut rest).chars().count()));
+        } else {
+            out.push_str(letter);
+        }
+        let mut shown = String::new();
+        for i in 0..taken {
+            let text = one(&mut rest);
+            if (matches!(c, 'd' | 'D' | 'r' | 'R') && i < 2) || c == 't' {
+                shown.push_str(&text);
+            }
+        }
+        out.push_str(&shown);
+    }
+    out
+}
+
+/// The same letters from a signature of [`explain_one`].
+fn found_kinds(signature: &str) -> String {
+    let mut out = String::new();
+    let mut depth = 0;
+    let mut mark = false;
+    for c in signature.chars() {
+        match c {
+            '{' if !out.ends_with(['d', 'r']) || depth > 0 => depth += 1,
+            '}' if depth > 0 => {
+                depth -= 1;
+                mark = false;
+            }
+            'O' | 'D' | 'R' if depth == 0 => out.push(c.to_ascii_lowercase()),
+            _ if depth == 0 && !mark => out.push(c),
+            _ => {}
+        }
+        mark |= depth > 0 && out.ends_with('e');
+    }
+    out
+}
+
+/// Each command recorded under `@packages` starts its signature with the declared kinds. What code reads after them, the
+/// record does not say. One document per group, so that no command pays for packages it does not need.
+fn takes_as_recorded(packages: &str) {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_latex(&format!(
+        "\\documentclass{{article}}\\usepackage{{{packages}}}\n\\begin{{document}}x\\end{{document}}"
+    ));
+    let recorded = include_str!("ltcmd_specs.txt").split("\n@").skip(1);
+    let group = recorded.filter_map(|g| g.split_once('\n')).find(|(of, _)| *of == packages);
+    let group = group.unwrap_or_else(|| panic!("nothing recorded for {packages}")).1;
+    let mut wrong = Vec::new();
+    for (name, spec) in group.lines().filter_map(|l| l.split_once(' ')) {
+        let found = str_field(&explain_one(&analysis, name), "signature").map(found_kinds);
+        if !found.as_ref().is_some_and(|f| f.starts_with(&kinds(spec))) {
+            wrong.push(format!("\\{name} {spec}: {found:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{} of them:\n{}", wrong.len(), wrong.join("\n"));
+}
+
+macro_rules! recorded_groups {
+    ($($name:ident $packages:literal),*) => {$(
+        #[test]
+        fn $name() {
+            takes_as_recorded($packages);
+        }
+    )*};
+}
+
+recorded_groups!(
+    document_commands_as_recorded_acro "acro",
+    document_commands_as_recorded_chemmacros "chemmacros",
+    document_commands_as_recorded_chemformula "chemformula",
+    document_commands_as_recorded_tabularray "tabularray,codehigh",
+    document_commands_as_recorded_siunitx "siunitx,nicematrix,fontawesome5",
+    document_commands_as_recorded_links "hyperref,menukeys,tcolorbox,zref-clever"
+);
+
+/// `\cmidrule(lr){1-2}`: a look-ahead in an installed package's code is an optional argument too.
+#[test]
+fn a_look_ahead_of_an_installed_package_is_an_optional_argument() {
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_latex("\\documentclass{article}\\usepackage{booktabs}\\begin{document}x\\end{document}");
+    let found = str_field(&explain_one(&analysis, "cmidrule"), "signature").map(found_kinds);
+    assert!(found.as_ref().is_some_and(|f| f.starts_with("od()m")), "{found:?}");
+}

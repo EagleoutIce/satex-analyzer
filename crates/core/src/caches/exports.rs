@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::fixed::{HashMap, HashSet};
 
-const VERSION: u32 = 18;
+const VERSION: u32 = 19;
 
 #[derive(Serialize, Deserialize, Default)]
 pub struct Exports {
@@ -22,6 +22,9 @@ pub struct Exports {
     /// name comes from if another defines it outside.
     inner: HashMap<String, Vec<u32>>,
     mentions: HashMap<String, Vec<u32>>,
+    /// Names the code files a package reads give to a command, which may make them only later (a `\let` inside a
+    /// picture). Never an export: only a run shows whether they are made.
+    later: HashMap<String, Vec<u32>>,
     loads: Vec<Vec<u32>>,
     always: Vec<Vec<u32>>,
     takes: HashMap<String, Vec<(u32, String)>>,
@@ -197,10 +200,13 @@ impl Exports {
         });
         for (i, ((name, _), names)) in found.iter().zip(read).enumerate() {
             exports.files.push(name.clone());
-            let FileNames { defined, inner, mentioned, loaded } = names.unwrap_or_default();
-            for (into, names) in
-                [(&mut exports.defines, defined), (&mut exports.inner, inner), (&mut exports.mentions, mentioned)]
-            {
+            let FileNames { defined, inner, mentioned, later, loaded } = names.unwrap_or_default();
+            for (into, names) in [
+                (&mut exports.defines, defined),
+                (&mut exports.inner, inner),
+                (&mut exports.mentions, mentioned),
+                (&mut exports.later, later),
+            ] {
                 for name in names {
                     let files = into.entry(name).or_default();
                     if files.last() != Some(&(i as u32)) {
@@ -350,6 +356,17 @@ impl Exports {
             .filter(|&f| self.package(f))
             .map(|f| (std::cmp::Reverse(self.users(f)), &self.files[f as usize]))
             .filter(|(users, _)| users.0 > floor)
+            .collect();
+        ranked.sort();
+        ranked.into_iter().map(|(_, f)| f.without_sty().to_string()).collect()
+    }
+
+    /// Packages whose code files name `name` without defining it, the most used first.
+    pub fn later(&self, name: &str) -> Vec<String> {
+        let files = self.later.get(name).map_or(&[][..], Vec::as_slice);
+        let mut ranked: Vec<_> = (files.iter().copied())
+            .filter(|&f| self.package(f))
+            .map(|f| (std::cmp::Reverse(self.users(f)), &self.files[f as usize]))
             .collect();
         ranked.sort();
         ranked.into_iter().map(|(_, f)| f.without_sty().to_string()).collect()
@@ -870,6 +887,7 @@ struct FileNames {
     defined: Vec<String>,
     inner: Vec<String>,
     mentioned: Vec<String>,
+    later: Vec<String>,
     loaded: Vec<(String, bool)>,
 }
 
@@ -887,16 +905,21 @@ impl FileNames {
         let mut inputs: Vec<String> =
             loaded.iter().map(|(l, _)| l).filter(|l| l.ends_with(".code.tex")).cloned().collect();
         let mut seen: HashSet<String> = HashSet::default();
+        let mut later = Vec::new();
         while let Some(input) = inputs.pop() {
             let Some(path) = code.get(&input).filter(|_| seen.insert(input.clone())) else { continue };
             let Ok(bytes) = crate::util::read(path) else { continue };
-            let (more, also, _, out) = scan(&String::from_utf8_lossy(&bytes), definers);
+            let (more, also, named, out) = scan(&String::from_utf8_lossy(&bytes), definers);
             defined.extend(more);
+            later.extend(named);
             outer.extend(out);
             inputs.extend(also.into_iter().map(|(l, _)| l).filter(|l| l.ends_with(".code.tex")));
         }
         let inner = defined.iter().filter(|n| !outer.contains(*n) && !n.contains(':')).cloned().collect();
-        Some(FileNames { defined, inner, mentioned, loaded })
+        later.sort_unstable();
+        later.dedup();
+        later.retain(|n| !defined.contains(n));
+        Some(FileNames { defined, inner, mentioned, later, loaded })
     }
 }
 

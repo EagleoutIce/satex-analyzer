@@ -908,7 +908,8 @@ fn doubled_punctuation(report: &mut Report) {
         let Some(b) = view.char_at(i + 1) else { continue };
         let Some(extra) = extra_mark(a, b) else { continue };
         let (left, right) = (view.left(i, 1), view.right(i + 2));
-        if a == '.' && (left == Some('.') || right == Some('.')) {
+        // a mark beside a run of periods stands beside an ellipsis: `x,...,y`
+        if a == '.' && (left == Some('.') || right == Some('.')) || b == '.' && right == Some('.') {
             continue;
         }
         let alnum = |c: Option<char>| c.is_some_and(char::is_alphanumeric);

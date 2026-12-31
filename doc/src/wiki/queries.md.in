@@ -274,6 +274,7 @@ What does my document say, without compiling it? One row per paragraph:
 {{run(6): satex query typeset -f doc/src/wiki/challenges/04-typesetting.tex}}
 
 - `⟦f⟧wide`: an italic f was put into a box to measure it, then `wide` was typeset. Boxed text reaches the page only if the box is used.
+- `(covered)` or `(partly covered)`: the text takes its space but nobody sees it, such as a later `\item` of a beamer frame (`covered` in JSON).
 - `{empty page|page started}`: a conditional SaTeX could not decide.
 - `│` is a table line, `―` an `\hline` or `\hrule`, `▬` a `\rule` bar, `⟨?⟩` an unknown character.
 - Rows of kind `assumption` name what SaTeX assumed. `page-one-arm` means that SaTeX followed only one arm of a conditional while building the page, `clock-assumed` that it assumed a date.

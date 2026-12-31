@@ -459,14 +459,18 @@ fn respec(report: &Report, def: &ColorDef, c: Rgb, description: String) -> Fix {
         let gray = c[0] == c[1] && c[1] == c[2];
         let written = specs(c, true);
         match written.iter().find(|(m, _)| *m == model.as_str() && (gray || *m != "gray")) {
-            Some((_, new)) => {
-                Some(vec![Edit { path, start: spec.inner_start, end: spec.inner_end, replacement: new.clone() }])
-            }
+            Some((_, new)) => Some(vec![Edit {
+                was: None,
+                path,
+                start: spec.inner_start,
+                end: spec.inner_end,
+                replacement: new.clone(),
+            }]),
             None => {
                 let (_, new) = written.into_iter().find(|(m, _)| *m == "rgb")?;
                 Some(vec![
-                    Edit { path: path.clone(), start: at.0, end: at.1, replacement: "rgb".into() },
-                    Edit { path, start: spec.inner_start, end: spec.inner_end, replacement: new },
+                    Edit { was: None, path: path.clone(), start: at.0, end: at.1, replacement: "rgb".into() },
+                    Edit { was: None, path, start: spec.inner_start, end: spec.inner_end, replacement: new },
                 ])
             }
         }
@@ -508,6 +512,10 @@ fn low_contrast_color(report: &mut Report) {
         }
     }
     let chosen = author_colors(report);
+    // A page something filled has no ground the run knows.
+    let page = |i: u32| text.pages.partition_point(|p| p.0 <= i);
+    let painted: crate::fixed::HashSet<usize> =
+        text.backgrounds.iter().filter(|b| b.0 == b.1).map(|b| page(b.0)).collect();
     let (on_page, lost) = crate::queries::query::reach(text);
     let mut boxed = vec![false; text.at.len()];
     for &(from, to) in &text.boxed {
@@ -530,7 +538,7 @@ fn low_contrast_color(report: &mut Report) {
     let readable = |(fg, bg, large): (Rgb, Rgb, bool)| contrast(fg, bg) >= need(large);
     let mut last = None;
     let mut pairs: Vec<Pale> = Vec::new();
-    for run in text.runs() {
+    for run in crate::queries::query::seen_runs(analysis) {
         let plain = under.get(run.at.clone()).is_none_or(|fills| fills.iter().all(Option::is_none));
         if plain && colors(run.font_state, None).is_none_or(readable) {
             if run.chars.chars().any(|c| !c.is_whitespace()) {
@@ -544,6 +552,7 @@ fn low_contrast_color(report: &mut Report) {
             }
             let spot = &text.at[i];
             let fill = under.get(i).copied().flatten();
+            let fill = fill.or_else(|| painted.contains(&page(i as u32)).then_some(None));
             let shown = colors(run.font_state, fill).filter(|_| !lost[i] && (on_page[i] || !boxed[i]));
             let Some((fg, bg, large)) = shown else {
                 last = None;
@@ -629,7 +638,7 @@ fn indistinct_colors(report: &mut Report) {
     }
     let mut colored: crate::fixed::HashSet<(usize, [u8; 3])> = crate::fixed::HashSet::default();
     let text = &analysis.facts.text;
-    for run in text.runs() {
+    for run in crate::queries::query::seen_runs(analysis) {
         let Some(c) = color_of(analysis, run.font_state) else { continue };
         let mut next = 0;
         for (i, ch) in run.at.zip(run.chars.chars()) {

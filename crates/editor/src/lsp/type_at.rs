@@ -110,9 +110,9 @@ pub(super) fn type_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
     if let Some(file) = file {
         let span = Span { file, line: pos.line, col: at.item.col };
         let read = analysis.facts.types.get(&span).copied();
-        if let Some(prefix) = analysis.facts.slots.get(&span) {
+        if let Some(prefix) = analysis.facts.slot(span) {
             let ty = read.filter(|t| matches!(t, Ty::Key(_) | Ty::File(_))).unwrap_or(Ty::Name);
-            at.hits.push(Hit { prefix: prefix.clone(), ..Hit::of(ty) });
+            at.hits.push(Hit { prefix: prefix.to_string(), ..Hit::of(ty) });
         } else if let Some(ty) = read.filter(|t| *t != Ty::Bottom) {
             at.hits.push(Hit::of(ty));
         }

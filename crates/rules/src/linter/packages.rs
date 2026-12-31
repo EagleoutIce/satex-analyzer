@@ -181,7 +181,8 @@ fn rename_load(
     let list = scan.group()?;
     if !options.is_empty() {
         let alone = optional.is_none() && text.slice(list.inner_start, list.inner_end)?.trim() == from;
-        let edit = Edit { path, start: list.start, end: list.end, replacement: format!("[{options}]{{{to}}}") };
+        let edit =
+            Edit { was: None, path, start: list.start, end: list.end, replacement: format!("[{options}]{{{to}}}") };
         return alone.then(|| vec![edit]);
     }
     let (base, inner) = (text.offset(list.inner_start)?, text.slice(list.inner_start, list.inner_end)?);
@@ -191,7 +192,7 @@ fn rename_load(
         if item.trim() == from {
             let start = base + at + lead;
             let (start, end) = (text.pos(start), text.pos(start + from.len()));
-            return Some(vec![Edit { path, start, end, replacement: to.to_string() }]);
+            return Some(vec![Edit { was: None, path, start, end, replacement: to.to_string() }]);
         }
         at += item.len() + 1;
     }
@@ -268,7 +269,7 @@ pub(crate) fn may_not_load(report: &Report, file: &str) -> bool {
 }
 
 /// The installed name nearest to one the document asks for. What a package asks for is no slip of the author's.
-pub(crate) fn respelled(report: &Report, file: &str) -> Option<String> {
+pub(crate) fn respelled(report: &Report, file: &str) -> Option<(String, bool)> {
     let analysis = report.analysis();
     let (stem, extension) = file.rsplit_once('.')?;
     if package_asking_for(report, file).is_some() {
@@ -282,14 +283,15 @@ pub(crate) fn respelled(report: &Report, file: &str) -> Option<String> {
     }
     let roots = &analysis.distribution.roots;
     let names = crate::caches::distribution::names_with(roots, "tex", &format!(".{extension}"));
-    crate::util::nearest::closest(stem, &names).filter(|n| *n != stem).map(str::to_string)
+    let near = crate::util::nearest::meant(stem, &names).filter(|(n, _)| *n != stem);
+    near.map(|(n, sure)| (n.to_string(), sure))
 }
 
 fn unknown_package_names(report: &mut Report) {
     let analysis = report.analysis();
     for missing in unresolved(analysis) {
-        let Some(near) = respelled(report, &missing.file) else { continue };
-        let edits = rename_load(report, missing.span, &missing.name, &near, "");
+        let Some((near, sure)) = respelled(report, &missing.file) else { continue };
+        let edits = sure.then(|| rename_load(report, missing.span, &missing.name, &near, "")).flatten();
         let message = format!("`{}` is not installed, but `{near}` is", missing.name);
         let fix = Fix::new(format!("load `{near}`"), Applicability::Unsafe, edits);
         report.add_fix_as(absent(report), missing.span, &missing.name, message, fix);

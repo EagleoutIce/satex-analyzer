@@ -4,6 +4,9 @@ use super::*;
 use crate::code::Code;
 use crate::engine::linebreak::End;
 
+/// tex.web § 108: in percent, how far glue stretches before its badness is infinite.
+const MOST_STRETCHED: i64 = 435;
+
 /// tex.web § 1054
 const END_PENALTY: i64 = -0o10000000000;
 
@@ -22,8 +25,13 @@ impl Machine<'_> {
                 let ranges = std::mem::take(&mut self.fetched);
                 crate::analysis::observe::reboxed(self, register, &ranges);
                 self.set_box_chars(register, ranges, global);
+                let from = self.scratch.box_writes_from.take().unwrap_or(u32::MAX);
+                let writes = self.box_writes(from);
                 self.box_staged(register, |m| {
                     m.set_box(register, state, global, within);
+                    if state != BoxState::Void {
+                        m.set_box_slot(register, "wr", writes);
+                    }
                     if state != BoxState::Unknown {
                         m.set_box_dims(register, dims);
                     }
@@ -123,7 +131,7 @@ impl Machine<'_> {
     /// tex.web § 1076
     pub(crate) fn append_box(&mut self, state: BoxState, dims: [Dim; 3], ends: [End; 2]) {
         let ranges = std::mem::take(&mut self.fetched);
-        crate::analysis::observe::background(self, &ranges, dims[0]);
+        crate::analysis::observe::background(self, &ranges, dims);
         crate::analysis::observe::posed(self, &ranges);
         self.place_chars(ranges, self.mode.within(Modes::INTERNAL_VERTICAL.union(Modes::RESTRICTED_HORIZONTAL)));
         crate::analysis::observe::box_break(self);
@@ -236,7 +244,7 @@ impl Machine<'_> {
             self.freeze_page(true);
         } else if self.page_touched {
             self.page_touched = false;
-            for key in ["page.built", "page.rule", "page.wait"] {
+            for key in ["page.built", "page.rule", "page.wait", "page.top"] {
                 self.clear_engine(key);
             }
             self.set_page_length(Dim::exact(0));
@@ -300,12 +308,20 @@ impl Machine<'_> {
         let before = self.fixed_engine_int(&key);
         if !matches!(before, Some(1 | 3)) {
             self.set_engine(&key, Value::Int(if on_page { 1 } else { 2 }), true);
-            let skip = self.register_sym(RegKind::Skip, n);
-            let skip = match self.env.get(skip).map(|_| self.env.value(skip)) {
+            let glue = self.register_sym(RegKind::Skip, n);
+            let skip = match self.env.get(glue).map(|_| self.env.value(glue)) {
                 None => Dim::exact(0),
                 Some(Value::Glue(g)) => Dim::exact(g.width),
                 Some(_) => Dim::ANY,
             };
+            // tex.web § 1009
+            let stretch = match self.env.get(glue).map(|_| self.env.value(glue)) {
+                None => Some(0),
+                Some(Value::Glue(g)) => (g.stretch.order == 0).then_some(g.stretch.amount.max(0)),
+                Some(_) => None,
+            };
+            let sum = self.fixed_engine_int("page.insert.stretch").zip(stretch).map(|(a, b)| a + b);
+            self.set_engine("page.insert.stretch", sum.map_or(Value::Unknown, Value::Int), true);
             let left = if self.box_state(n) == BoxState::Void { Dim::exact(0) } else { Dim::ANY };
             self.lower_goal(skip.extended_by(left));
         }
@@ -384,6 +400,8 @@ impl Machine<'_> {
                 let reaches = here && held.is_some() && matches!(made, Some(1 | 3));
                 let filled = reaches || self.box_state(n) == BoxState::VBox;
                 self.set_box(Some(n), if filled { BoxState::VBox } else { BoxState::Unknown }, true, None);
+                // Its `\write`s are held as the page's.
+                self.set_box_slot(Some(n), "wr", Value::Int(0));
             }
             let rest = here && made == Some(3);
             rests |= rest;
@@ -403,6 +421,7 @@ impl Machine<'_> {
             self.clear_engine("page.inserts");
             self.clear_engine("page.insert.any");
             self.clear_engine("page.insert.size");
+            self.clear_engine("page.insert.stretch");
             if self.engine_value_set("page.lowered") {
                 self.set_engine("page.lowered", Dim::exact(0).value(), true);
             }
@@ -418,7 +437,11 @@ impl Machine<'_> {
             self.page_so_far_moved(!self.page_touched);
             // tex.web § 1001
             if !self.page_touched {
+                self.page_heights_unmet();
                 self.page_takes_glue("topskip");
+                // The glue is as it was at the first box, not as it is when the page goes out.
+                let top = self.glue_parameter("topskip").map_or(Value::Unknown, Value::Glue);
+                self.set_engine("page.top", top, true);
             }
             // tex.web §§ 987, 1076
             if self.mode == Modes::VERTICAL {
@@ -719,6 +742,7 @@ impl Machine<'_> {
         self.env.set_value(sym, Value::Int(penalty), true);
         self.box_stage_open(Some(OUTPUT_BOX));
         self.set_box(Some(OUTPUT_BOX), BoxState::VBox, true, None);
+        self.set_box_slot(Some(OUTPUT_BOX), "wr", Value::Int(0));
         // tex.web § 669
         let depth = match (deepest.is_any(), self.main_depth.is_any()) {
             (true, _) => Dim::ANY,
@@ -746,6 +770,7 @@ impl Machine<'_> {
         self.set_box_slot(Some(OUTPUT_BOX), "lead", lead);
         self.box_commit();
         self.set_engine("page.lead", Value::Int(0), true);
+        self.clear_engine("page.top");
         self.clear_engine("page.mark");
         let output = self.intern("output");
         self.split_values(output, span);
@@ -884,6 +909,96 @@ impl Machine<'_> {
         self.set_list_slot("output.back", Some(Default::default()));
     }
 
+    pub(crate) fn on_main_list(&self) -> bool {
+        self.mode == Modes::VERTICAL || self.mode == Modes::HORIZONTAL && self.list == Modes::VERTICAL
+    }
+
+    /// How far down the main list's last box ends at most, and whether the page may break right after it (tex.web
+    /// § 1000). What follows such a break counts as one step lower.
+    pub(crate) fn height_so_far(&mut self) -> Option<(Scaled, bool)> {
+        let n = self.natural.filter(|_| self.mode == Modes::VERTICAL)?;
+        let after = n.tail.iter().position(|l| !matches!(l, Last::Glue(..) | Last::Kern(_) | Last::Penalty(_)))?;
+        let hung: Scaled = (n.tail[..after].iter())
+            .map(|l| match l {
+                Last::Glue(w, ..) => w.lo.max(0),
+                Last::Kern(k) => (*k).max(0),
+                _ => 0,
+            })
+            .sum();
+        let legal = Self::breaks_after(&n.tail[..after]);
+        let end = n.along.hi.saturating_sub(hung).max(0);
+        (!n.along.is_any() && end < crate::engine::value::MAX_DIMEN).then(|| (end.saturating_add(legal.into()), legal))
+    }
+
+    fn breaks_after(after: &[Last]) -> bool {
+        matches!(after, [.., Last::Glue(..)] | [.., Last::Glue(..), Last::Kern(_)])
+            || after.iter().any(|l| matches!(l, Last::Penalty(p) if *p < INF_PENALTY))
+    }
+
+    /// tex.web § 1000: the page may break where `item` is appended.
+    pub(super) fn page_may_break(&mut self, item: &Item) {
+        if self.mode != Modes::VERTICAL
+            || !self.page_touched
+            || self.output_active()
+            || self.fixed_engine_int("page.later") != Some(0)
+        {
+            return;
+        }
+        let kept =
+            |l: Last| !matches!(l, Last::Glue(..) | Last::Kern(_) | Last::Penalty(_) | Last::Empty | Last::Unknown(_));
+        let tail = self.natural.map_or([Last::Empty; TAIL], |n| n.tail);
+        let legal = match item {
+            Item::Glue(..) => kept(tail[0]) || matches!(tail[0], Last::Kern(_)) && kept(tail[1]),
+            Item::Penalty(Some(p)) => *p < INF_PENALTY,
+            _ => false,
+        };
+        // Below the goal the page is too full, and TeX has taken an earlier place.
+        if let Some((h, after)) = self.height_so_far().filter(|_| legal)
+            && h - i64::from(after) <= self.page_goal().lo
+        {
+            self.set_engine("page.legal", Value::Int(h - i64::from(after)), true);
+        }
+    }
+
+    pub(crate) fn page_heights_unmet(&mut self) {
+        ["page.legal", "page.early", "page.met"].iter().for_each(|k| self.clear_engine(k));
+    }
+
+    /// Once the page is `full` it broke before, and what stands from there on may be on the next one. TeX takes the last cheapest place (tex.web § 1005): the last legal one before the page
+    /// got full (`page.legal`), or an earlier one that the stretch above it reaches from (`page.early`).
+    pub(crate) fn may_have_broken(&mut self, full: bool, goal: Dim) {
+        if self.mode != Modes::VERTICAL || self.fixed_engine_int("page.later") != Some(0) {
+            return;
+        }
+        let here = self.height_so_far();
+        let met = self.fixed_engine_int("page.met").unwrap_or(0);
+        if here.is_some_and(|(h, _)| h < met) {
+            // The page was taken away, or a negative skip came.
+            self.page_heights_unmet();
+            self.writes_lose_height();
+            return self.may_have_broken(full, goal);
+        }
+        if full {
+            let [legal, early] = ["page.legal", "page.early"].map(|k| self.fixed_engine_int(k).unwrap_or(1));
+            let at = if early == 0 { legal } else { legal.min(early - 1) };
+            self.page_heights_unmet();
+            return self.page_broke_at(at.max(0));
+        }
+        let Some((h, legal)) = here else { return };
+        let end = h - i64::from(legal);
+        if self.fixed_engine_int("page.early") == Some(0) {
+            let stretch = self.natural.and_then(|n| n.para.items).map(|id| Self::kp_glue(&self.kp_list(id))[0]);
+            let reached = match stretch.zip(self.fixed_engine_int("page.insert.stretch")) {
+                Some(([s, 0, 0, 0], more)) => goal.lo - end <= (s + more) * MOST_STRETCHED / 100,
+                _ => true,
+            };
+            if reached {
+                self.set_engine("page.early", Value::Int(met + 1), true);
+            }
+        }
+        self.set_engine("page.met", Value::Int(end), true);
+    }
+
     /// Once the page passes another `\vsize`, its length becomes a range starting there, so that two runs differing
     /// before it agree again after it ([`Machine::page_dimension`]).
     fn page_passed(&mut self) {
@@ -982,7 +1097,12 @@ impl Machine<'_> {
         mut list: Vec<crate::engine::linebreak::Kp>,
     ) -> Option<Vec<crate::engine::linebreak::Kp>> {
         use crate::engine::linebreak::Kp;
-        let top = self.glue_parameter("topskip")?;
+        let top = match self.engine_value("page.top") {
+            Value::Glue(g) => g,
+            Value::Int(0) => self.glue_parameter("topskip")?,
+            _ if !self.engine_value_set("page.top") => self.glue_parameter("topskip")?,
+            _ => return None,
+        };
         if let Some((at, h)) = list.iter().enumerate().find_map(|(i, k)| match k {
             Kp::Box { h, .. } => Some((i, *h)),
             _ => None,
@@ -1112,7 +1232,7 @@ impl Machine<'_> {
             Item::Node(MATH_NODE) => Some(Some(Kp::Kern { w: 0, explicit: true })),
             Item::Node(INS | ADJUST) => Some(Some(Kp::Moved(None))),
             Item::Node(_) => Some(Some(Kp::Whatsit)),
-            Item::Mark(k) if !horizontal => Some(k),
+            Item::Mark(k) => Some(k),
             Item::Box(b) => Some(
                 b.map(|x| x.known()).iter().copied().collect::<Option<Vec<_>>>().map(|b| Kp::boxed(b[0], b[1], b[2])),
             ),

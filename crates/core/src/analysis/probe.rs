@@ -11,7 +11,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::engine::tex::{ArgSpec, ArgType, FileId, LeftOut, Optional, Span, Sym, Token};
+use crate::engine::tex::{
+    ArgSpec, ArgType, Catcode, FileId, Interner, LeftOut, Optional, Span, Sym, Tok, Token, detokenize,
+};
 
 const QUESTION_RUNS: u64 = 8;
 
@@ -27,6 +29,8 @@ struct Context {
     cancel: Option<Rc<dyn Fn() -> bool>>,
     abandon: bool,
     leave: bool,
+    /// When the trials of packages of this lint run end, from its first one on.
+    trials: Option<Rc<Cell<Option<std::time::Instant>>>>,
 }
 
 thread_local! {
@@ -41,7 +45,7 @@ fn within<T>(set: impl FnOnce(&mut Context), f: impl FnOnce() -> T) -> T {
             CONTEXT.set(self.0.take().unwrap_or_default());
         }
     }
-    let mut inner = CONTEXT.with_borrow(|c| Context { cancel: c.cancel.clone(), ..*c });
+    let mut inner = CONTEXT.with_borrow(|c| Context { cancel: c.cancel.clone(), trials: c.trials.clone(), ..*c });
     set(&mut inner);
     let _restore = Restore(Some(CONTEXT.replace(inner)));
     f()
@@ -52,7 +56,38 @@ pub fn run_started() -> Option<std::time::Instant> {
 }
 
 pub fn within_run<T>(started: Option<std::time::Instant>, f: impl FnOnce() -> T) -> T {
-    within(|c| c.started = started, f)
+    within(
+        |c| {
+            c.started = started;
+            c.trials.get_or_insert_default();
+        },
+        f,
+    )
+}
+
+/// When the trials of this run, `seconds` for all of them (0: no limit), end. The first call starts them.
+pub fn trials_end(seconds: u64) -> Option<std::time::Instant> {
+    let trials = CONTEXT.with_borrow(|c| c.trials.clone()).filter(|_| seconds > 0)?;
+    let end = trials.get().unwrap_or_else(|| std::time::Instant::now() + std::time::Duration::from_secs(seconds));
+    trials.set(Some(end));
+    Some(end)
+}
+
+pub fn trials_over(seconds: u64) -> bool {
+    trials_end(seconds).is_some_and(|end| std::time::Instant::now() >= end)
+}
+
+/// Stops `f` at `end`, and says whether that passed. The caller drops what was left.
+pub fn until<T>(end: Option<std::time::Instant>, f: impl FnOnce() -> T) -> (T, bool) {
+    let Some(end) = end else { return (f(), false) };
+    within(
+        |c| {
+            let outer = c.cancel.take();
+            let over = move || std::time::Instant::now() >= end || outer.as_ref().is_some_and(|c| c());
+            c.cancel = Some(Rc::new(over));
+        },
+        || (f(), std::time::Instant::now() >= end),
+    )
 }
 
 pub fn background<T>(f: impl FnOnce() -> T) -> Option<T> {
@@ -292,6 +327,9 @@ pub struct Watch {
     pub(crate) file: FileId,
     pub(crate) sym: Sym,
     pub demand: Option<Demand>,
+    /// What a scan begun in library code lacked at the end. Its text was given back, so it is a demand on what stands
+    /// there only if the scan began with it: it may read an earlier argument again (`\includegraphics[a][b]`).
+    pub lacked: Option<Demand>,
     peeked: crate::fixed::HashMap<Sym, usize>,
     ahead: bool,
     pub looked_for: Vec<(usize, char)>,
@@ -323,6 +361,7 @@ impl Watch {
             file,
             sym,
             demand: None,
+            lacked: None,
             peeked: Default::default(),
             ahead: false,
             looked_for: Vec::new(),
@@ -1535,14 +1574,37 @@ impl<'b> Prober<'b> {
     }
 
     fn derive(&self) -> Option<Probed> {
-        let (items, complete, error, forms) = self.derive_from(String::new(), Vec::new(), None, true);
+        let (mut items, mut complete, error, forms) = self.derive_from(String::new(), Vec::new(), None, true);
+        let kept = error.clone().filter(|_| items.is_empty() || self.early.get());
+        if let Some(declared) = self.declared() {
+            items = bounded(declared, items, error.is_none());
+            complete = true;
+        }
         if items.is_empty() && !complete {
             return None;
         }
-        let error = error.filter(|_| items.is_empty() || self.early.get());
+        let error = kept;
         let raw = raw_of(&items);
         let bare = self.bare.take();
         Some(Probed { spec: ArgSpec { items, raw }, complete, error, forms, body: self.body.get(), bare })
+    }
+
+    /// The arguments an ltcmd command declares, read off its meaning.
+    fn declared(&self) -> Option<Vec<ArgType>> {
+        // the state asked about: a preamble command is an error by the end
+        let (env, _) = self.base.at.bindings(self.analysis)?;
+        let mac = env.meaning(self.sym).as_macro()?.clone();
+        let (first, body) = mac.replacement_text.split_first()?;
+        let Tok::Cs(start) = first.tok else { return None };
+        let start = self.analysis.interner.name(start);
+        start.starts_with("__cmd_start").then_some(())?;
+        // Where every argument is an `m`, no specification is kept: the `code` macro takes them as parameters.
+        if start == "__cmd_start_optimized:" {
+            let Tok::Cs(code) = body.first()?.tok else { return None };
+            let arity = env.meaning(code).as_macro()?.parameter_text.arity;
+            return Some(vec![ArgType::Mandatory; usize::from(arity)]);
+        }
+        xparse_items(one_of(&mut &body[..])?, &self.analysis.interner)
     }
 
     /// Where the definition that made `sym` stands: a command and its helpers share it.
@@ -1650,13 +1712,18 @@ impl<'b> Prober<'b> {
                 star_seen = false;
                 continue;
             }
-            let Some((base, plain)) = self.run(&prefix, "") else {
+            let Some((base, mut plain)) = self.run(&prefix, "") else {
                 items.extend(std::iter::repeat_n(ArgType::Mandatory, self.cut(&prefix)));
                 complete = false;
                 break;
             };
             if prefix.is_empty() {
                 error = plain.error.as_deref().and_then(|e| e.lines().next()).map(|e| e.trim().to_string());
+            }
+            if plain.demand.is_none()
+                && let Some(lacked) = plain.lacked.clone().filter(|d| d.at >= prefix.len())
+            {
+                Rc::make_mut(&mut plain).demand = Some(lacked);
             }
             let offered = prefix.len() + ARG.len() * TAIL;
             if plain.reached.is_none()
@@ -1765,7 +1832,8 @@ impl<'b> Prober<'b> {
                 }
                 let open = c.to_string();
                 let close = self.run(&prefix, &open).and_then(|(_, w)| {
-                    w.demand.clone().filter(|d| d.at == at + 1 && d.want == Want::Until).map(|d| d.text)
+                    let wanted = w.demand.as_ref().or(w.lacked.as_ref());
+                    wanted.filter(|d| d.at == at + 1 && d.want == Want::Until).map(|d| d.text.clone())
                 });
                 if close.is_none() && adds(&open).is_some() {
                     found = Some((ArgType::TokenFlag(c), open));
@@ -1989,6 +2057,100 @@ fn same_demand(plain: &Watch, variant: &Watch, by: usize) -> bool {
         (Some(a), Some(b)) => b.at == a.at + by && b.text == a.text && b.want == a.want,
         _ => false,
     }
+}
+
+/// The next undelimited argument of `text`, without its braces (tex.web § 392).
+fn one_of<'t>(text: &mut &'t [Token]) -> Option<&'t [Token]> {
+    while let Some((t, rest)) = text.split_first() {
+        if !matches!(t.tok, Tok::Chr(_, Catcode::Space)) {
+            break;
+        }
+        *text = rest;
+    }
+    let mut depth = 0usize;
+    for (i, t) in text.iter().enumerate() {
+        match t.tok {
+            Tok::Chr(_, Catcode::Begin) => depth += 1,
+            Tok::Chr(_, Catcode::End) => depth = depth.checked_sub(1)?,
+            _ => {}
+        }
+        if depth == 0 {
+            let (found, rest) = text.split_at(i + 1);
+            *text = rest;
+            return Some(if found.len() > 1 { &found[1..found.len() - 1] } else { found });
+        }
+    }
+    None
+}
+
+/// An ltcmd argument specification (usrguide, "Creating document commands and environments").
+fn xparse_items(mut spec: &[Token], interner: &Interner) -> Option<Vec<ArgType>> {
+    let mut items = Vec::new();
+    let text = |toks: &[Token]| detokenize(toks, interner).trim_end().to_string();
+    let single = |toks: &[Token]| match toks {
+        [Token { tok: Tok::Chr(c, _), .. }] => Some(*c),
+        _ => None,
+    };
+    let given = |left_out| Optional { left_out, key: None, tight: false };
+    while let Some(kind) = one_of(&mut spec) {
+        let kind = single(kind)?;
+        let mut next = || one_of(&mut spec);
+        items.push(match kind {
+            '+' | '!' => continue,
+            '>' | '=' => {
+                next()?;
+                continue;
+            }
+            'b' => continue,
+            'm' | 'v' => ArgType::Mandatory,
+            'l' => ArgType::Until("{".to_string()),
+            'u' => ArgType::Until(text(next()?)),
+            's' => ArgType::Star,
+            't' => ArgType::TokenFlag(single(next()?)?),
+            'o' => ArgType::Optional(given(LeftOut::NoValue)),
+            'O' => ArgType::Optional(given(LeftOut::Default(text(next()?)))),
+            'd' | 'D' | 'r' | 'R' | 'g' | 'G' => {
+                let (open, close) = match kind {
+                    'g' | 'G' => ('{', '}'),
+                    _ => (single(next()?)?, single(next()?)?),
+                };
+                let left_out = match kind {
+                    'D' | 'R' | 'G' => LeftOut::Default(text(next()?)),
+                    _ => LeftOut::NoValue,
+                };
+                ArgType::Delimited { open, close, required: matches!(kind, 'r' | 'R'), optional: given(left_out) }
+            }
+            'e' | 'E' => {
+                let mut marks = next()?;
+                let mut defaults = if kind == 'E' { next()? } else { &[] };
+                let mut found = Vec::new();
+                while let Some(mark) = one_of(&mut marks) {
+                    let left_out = one_of(&mut defaults).map_or(LeftOut::NoValue, |d| LeftOut::Default(text(d)));
+                    found.push((single(mark)?, left_out));
+                }
+                ArgType::Embellishment(found)
+            }
+            _ => return None,
+        });
+    }
+    Some(items)
+}
+
+/// The declared arguments are the command's. A run fills in defaults, and adds what the code reads after them only if
+/// it raised no error: what follows one is recovery (siunitx's "Invalid number").
+fn bounded(declared: Vec<ArgType>, seen: Vec<ArgType>, reads_on: bool) -> Vec<ArgType> {
+    let mut seen = seen.into_iter();
+    let mut items: Vec<ArgType> = declared
+        .into_iter()
+        .map(|d| match seen.next() {
+            Some(s) if std::mem::discriminant(&s) == std::mem::discriminant(&d) => s,
+            _ => d,
+        })
+        .collect();
+    if reads_on {
+        items.extend(seen);
+    }
+    items
 }
 
 pub fn raw_of(items: &[ArgType]) -> String {

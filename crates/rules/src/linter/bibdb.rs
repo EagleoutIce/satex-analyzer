@@ -301,7 +301,7 @@ fn duplicate_load(report: &mut Report) {
             if s.names == 1 && text.line(start.line).trim() == body[from..to].trim() {
                 (start, end) = (Pos::new(start.line, 1), Pos::new(start.line + 1, 1));
             }
-            vec![Edit { path: s.file.clone(), start, end, replacement: String::new() }]
+            vec![Edit { was: None, path: s.file.clone(), start, end, replacement: String::new() }]
         });
         let safe = l.biber || l.span == first.span;
         let applicability = if safe { Applicability::Safe } else { Applicability::Unsafe };
@@ -403,7 +403,7 @@ pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &E
             let edits = fixed.iter().flat_map(|f| f.edits.iter().cloned()).collect();
             Fix::new(advice, applicability, Some(edits))
         };
-        report.add_at(severity, &first, &related, &key, message, fix);
+        report.add_at(severity, &first, &related, &key, message, Some(fix));
     }
 }
 
@@ -467,7 +467,13 @@ fn uncited_entry(report: &mut Report) {
         let edits: Option<Vec<Edit>> = (uncited.iter())
             .map(|e| entry_lines(&db.text, e).filter(|_| editable))
             .map(|lines| {
-                lines.map(|(from, to)| Edit { path: db.path.clone(), start: from, end: to, replacement: String::new() })
+                lines.map(|(from, to)| Edit {
+                    was: None,
+                    path: db.path.clone(),
+                    start: from,
+                    end: to,
+                    replacement: String::new(),
+                })
             })
             .collect();
         let named: Vec<String> =
@@ -485,7 +491,7 @@ fn reader(model: &Model) -> &'static str {
 }
 
 pub(crate) fn put(db: &Db, from: usize, to: usize, text: impl Into<String>) -> Edit {
-    Edit { path: db.path.clone(), start: db.text.pos(from), end: db.text.pos(to), replacement: text.into() }
+    Edit { was: None, path: db.path.clone(), start: db.text.pos(from), end: db.text.pos(to), replacement: text.into() }
 }
 
 pub(crate) fn drop_field(db: &Db, e: &Entry, i: usize) -> Edit {

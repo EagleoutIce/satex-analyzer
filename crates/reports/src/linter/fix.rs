@@ -102,7 +102,7 @@ impl Sources {
                 }
                 false => read(),
             };
-            let text = text.map(|t| Rc::new(Text::new(t)));
+            let text = text.map(|t| Rc::new(crate::project::overlay::text_of(Path::new(path), t)));
             self.texts.borrow_mut().insert(path.to_string(), text.clone());
             text
         });
@@ -195,6 +195,10 @@ impl Sources {
 
 /// No literate source: a fix there would change every file docstrip makes of it.
 pub fn editable(analysis: &Analysis, path: &str) -> bool {
+    // what was piped in is the caller's to change, so its findings carry their edits as a file's do
+    if path == crate::project::overlay::NO_FILE {
+        return true;
+    }
     crate::util::work::did("editable");
     let path = Path::new(path);
     if crate::project::literate::Literate::of(path).is_some() {
@@ -227,7 +231,7 @@ fn insert_after(path: String, text: &Text, end: Pos, line: &str) -> Vec<Edit> {
     let rest: String = columns.iter().skip(end.col as usize - 1).collect();
     let (at, new) = match rest.trim_start().is_empty() || rest.trim_start().starts_with('%') {
         true if (end.line as usize) < text.line_count() => (Pos::new(end.line + 1, 1), format!("{line}\n")),
-        true => (Pos::new(end.line, columns.len() as u32 + 1), format!("\n{line}")),
+        true => (Pos::new(end.line, 1).past(text.line(end.line)), format!("\n{line}")),
         false => (end, format!("\n{line}\n")),
     };
     vec![insert(path, at, new)]
@@ -421,7 +425,7 @@ fn list_items(group: &Group) -> Option<Vec<(Pos, Pos, String)>> {
 }
 
 pub fn replace(path: impl Into<String>, start: Pos, end: Pos, text: impl Into<String>) -> Edit {
-    Edit { path: path.into(), start, end, replacement: text.into() }
+    Edit { was: None, path: path.into(), start, end, replacement: text.into() }
 }
 
 pub fn insert(path: impl Into<String>, at: Pos, text: impl Into<String>) -> Edit {
@@ -459,8 +463,9 @@ impl<'a> Edits<'a> {
     pub fn join_next_line(&self, span: Span) -> Option<Vec<Edit>> {
         let (path, text) = self.text(span.file)?;
         let indent = text.line(span.line + 1).chars().take_while(|c| c.is_whitespace()).count() as u32;
-        let blanks = text.line(span.line).trim_end_matches(' ').chars().count() as u32 + 1;
+        let blanks = Pos::new(span.line, 1).past(text.line(span.line).trim_end_matches(' ')).col;
         Some(vec![Edit {
+            was: None,
             path,
             start: Pos::new(span.line, span.col.min(blanks)),
             end: Pos::new(span.line + 1, indent + 1),
@@ -530,9 +535,9 @@ impl<'a> Edits<'a> {
                 let end = scan.optional().map_or(list.end, |date| date.end);
                 return Some(vec![removal(&text, &path, cs.start, end)]);
             }
-            (_, Some(next)) => Edit { path, start: items[index].0, end: next.0, replacement: String::new() },
+            (_, Some(next)) => Edit { was: None, path, start: items[index].0, end: next.0, replacement: String::new() },
             (Some(previous), None) => {
-                Edit { path, start: items[previous].1, end: items[index].1, replacement: String::new() }
+                Edit { was: None, path, start: items[previous].1, end: items[index].1, replacement: String::new() }
             }
             (None, None) => return None,
         };
@@ -573,10 +578,12 @@ impl<'a> Edits<'a> {
         }
         let extra = extra.join(",");
         let edit = match options {
-            None => Edit { path, start: cs.end, end: cs.end, replacement: format!("[{extra}]") },
+            None => Edit { was: None, path, start: cs.end, end: cs.end, replacement: format!("[{extra}]") },
             Some(group) => match group.inner.iter().rev().find(|l| !matches!(l.tok, Tok::Chr(_, SPACE))) {
-                None => Edit { path, start: group.inner_start, end: group.inner_end, replacement: extra },
-                Some(last) => Edit { path, start: last.end, end: last.end, replacement: format!(",{extra}") },
+                None => Edit { was: None, path, start: group.inner_start, end: group.inner_end, replacement: extra },
+                Some(last) => {
+                    Edit { was: None, path, start: last.end, end: last.end, replacement: format!(",{extra}") }
+                }
             },
         };
         Some(vec![edit])
@@ -781,8 +788,8 @@ impl<'a> Edits<'a> {
             let line = text.line(span.line);
             let before = &line[..crate::engine::source::byte_of_col(line, span.col)];
             let kept = before.trim_end_matches([' ', '{']).strip_suffix(from)?.strip_suffix('\\')?;
-            let at = Pos::new(span.line, crate::engine::source::columns(kept) as u32 + 1);
-            let end = Pos::new(at.line, at.col + 1 + from.chars().count() as u32);
+            let at = Pos::new(span.line, 1).past(kept);
+            let end = at.past("\\").past(from);
             Some(vec![replace(path, at, end, format!("\\{to}"))])
         })
     }
@@ -792,7 +799,8 @@ impl<'a> Edits<'a> {
         let line = text.line(cs.start.line);
         let before = &line[..crate::engine::source::byte_of_col(line, cs.start.col)];
         let at = |kept: &str| Pos::new(cs.start.line, crate::engine::source::columns(kept) as u32 + 1);
-        let edit = |start, end, new: &str| Some(vec![Edit { path, start, end, replacement: new.to_string() }]);
+        let edit =
+            |start, end, new: &str| Some(vec![Edit { was: None, path, start, end, replacement: new.to_string() }]);
         let maker = before.trim_end_matches([' ', '{']);
         if maker.ends_with("command") {
             return edit(at(maker), at(maker), "*");
@@ -881,7 +889,7 @@ impl<'a> Edits<'a> {
         if by_command && matches!(scan.peek().map(|l| l.tok), Some(Tok::Chr(_, Catcode::Letter))) {
             return None;
         }
-        Some(vec![Edit { path, start, end: end?, replacement: replacement.to_string() }])
+        Some(vec![Edit { was: None, path, start, end: end?, replacement: replacement.to_string() }])
     }
 
     pub fn glue_call(&self, span: Span, command: &str) -> Option<Vec<Edit>> {
@@ -895,7 +903,7 @@ impl<'a> Edits<'a> {
             None => length,
         };
         let end = text.pos(text.offset(cs.end)? + end);
-        Some(vec![Edit { path, start: cs.start, end, replacement: format!("{command}{{{operand}}}") }])
+        Some(vec![Edit { was: None, path, start: cs.start, end, replacement: format!("{command}{{{operand}}}") }])
     }
 
     pub fn replace_call(&self, span: Span, with: impl Fn(&str) -> String) -> Option<Vec<Edit>> {
@@ -904,7 +912,7 @@ impl<'a> Edits<'a> {
         let replacement = with(text.slice(group.inner_start, group.inner_end)?);
         Some(vec![match replacement.is_empty() {
             true => removal(&text, &path, cs.start, group.end),
-            false => Edit { path, start: cs.start, end: group.end, replacement },
+            false => Edit { was: None, path, start: cs.start, end: group.end, replacement },
         }])
     }
 
@@ -945,6 +953,7 @@ impl<'a> Edits<'a> {
         }
         let (start, end) = found?;
         Some(vec![Edit {
+            was: None,
             path,
             start: text.pos(base + start),
             end: text.pos(base + end),
@@ -994,7 +1003,13 @@ impl<'a> Edits<'a> {
         if text.slice(group.inner_start, group.inner_end)?.trim() != old {
             return None;
         }
-        Some(vec![Edit { path, start: group.inner_start, end: group.inner_end, replacement: new.to_string() }])
+        Some(vec![Edit {
+            was: None,
+            path,
+            start: group.inner_start,
+            end: group.inner_end,
+            replacement: new.to_string(),
+        }])
     }
 
     pub fn texorpdfstring(&self, span: Span, dropped: &[String]) -> Option<Vec<Edit>> {
@@ -1020,13 +1035,14 @@ impl<'a> Edits<'a> {
             let cols: Vec<u32> = row
                 .char_indices()
                 .filter(|(_, c)| *c == '\\')
-                .map(|(i, _)| row[..i].chars().count() as u32 + 1)
+                .map(|(i, _)| crate::engine::source::col_of_byte(row, i))
                 .collect();
             cols.into_iter().rev().filter(|&c| line < at.line || c <= at.col).find_map(|c| heading(line, c))
         })?;
         let old = text.slice(group.inner_start, group.inner_end)?;
         let new = wrap_dropped(old, dropped);
-        (new != old).then(|| vec![Edit { path, start: group.inner_start, end: group.inner_end, replacement: new }])
+        (new != old)
+            .then(|| vec![Edit { was: None, path, start: group.inner_start, end: group.inner_end, replacement: new }])
     }
 
     pub fn replace_item(&self, span: Span, old: &str, new: &str) -> Option<Vec<Edit>> {
@@ -1042,7 +1058,7 @@ impl<'a> Edits<'a> {
         if old.ends_with(' ') {
             end = dense.find(|l| l.start >= end).map_or(group.inner_end, |l| l.start);
         }
-        Some(vec![Edit { path, start, end, replacement: new.to_string() }])
+        Some(vec![Edit { was: None, path, start, end, replacement: new.to_string() }])
     }
 
     pub fn delete_definition(&self, def: &Definition) -> Option<Vec<Edit>> {
@@ -1198,7 +1214,7 @@ impl<'a> Edits<'a> {
                 Pos::new(endcsname.end.line, endcsname.end.col + crate::engine::source::columns(&rest[..blank]) as u32)
             }
         };
-        Some(vec![Edit { path, start, end, replacement }])
+        Some(vec![Edit { was: None, path, start, end, replacement }])
     }
 
     pub fn add_dependency(&self, file: &Path, package: &str, directive: Option<&str>) -> Option<Vec<Edit>> {
@@ -1230,7 +1246,7 @@ impl<'a> Edits<'a> {
         let others = words.iter().filter(|(_, word)| *word != package && !directive(word)).count();
         if others == 0 {
             let end = if (line as usize) < text.line_count() { Pos::new(line + 1, 1) } else { text.end() };
-            return Some(vec![Edit { path, start: Pos::new(line, 1), end, replacement: String::new() }]);
+            return Some(vec![Edit { was: None, path, start: Pos::new(line, 1), end, replacement: String::new() }]);
         }
         let (col, word) = words[index];
         let start = Pos::new(line, col);
@@ -1244,7 +1260,7 @@ impl<'a> Edits<'a> {
             }
             _ => start,
         };
-        Some(vec![Edit { path, start, end, replacement: String::new() }])
+        Some(vec![Edit { was: None, path, start, end, replacement: String::new() }])
     }
 }
 
@@ -1280,7 +1296,7 @@ fn whole_lines(text: &Text, path: &str, start: Pos, end: Pos) -> Option<Edit> {
         return None;
     }
     let end = if (end.line as usize) < text.line_count() { Pos::new(end.line + 1, 1) } else { text.end() };
-    Some(Edit { path: path.to_string(), start: Pos::new(start.line, 1), end, replacement: String::new() })
+    Some(Edit { was: None, path: path.to_string(), start: Pos::new(start.line, 1), end, replacement: String::new() })
 }
 
 fn letter(c: char) -> bool {
@@ -1340,6 +1356,7 @@ pub(super) fn parted(text: &Text, mut edit: Edit, lone: bool) -> Edit {
 
 fn removal(text: &Text, path: &str, start: Pos, end: Pos) -> Edit {
     whole_lines(text, path, start, end).unwrap_or_else(|| Edit {
+        was: None,
         path: path.to_string(),
         start,
         end,

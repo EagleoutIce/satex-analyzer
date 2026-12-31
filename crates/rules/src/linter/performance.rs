@@ -380,13 +380,21 @@ fn unused_package(report: &mut Report) {
             acts.extend(made.and_then(|v| readers.get(&v.span.file)).into_iter().flatten());
         }
     }
+    let project = (0..analysis.files.len() as _).filter(|&f| analysis.project_file(f));
+    let sources: Vec<_> = project.filter_map(|f| report.edits().text(f)).map(|(_, text)| text).collect();
+    // a use that is no call, such as `\setlength{\heavyrulewidth}{2pt}`: the deletion would break it
+    let written = |name: &Sym| {
+        let cs = analysis.interner.cs(*name);
+        let ends = |rest: &str| !rest.starts_with(|c: char| c.is_ascii_alphabetic());
+        sources.iter().any(|t| t.body().match_indices(&cs).any(|(at, _)| ends(&t.body()[at + cs.len()..])))
+    };
     for (load, package) in asked {
         let Some(names) = bound.get(&package) else { continue };
         if acts.contains(&package) || names.iter().any(|n| consumed.contains(n) && !replaced_names.contains(n)) {
             continue;
         }
         let message = format!("nothing {} adds to the format is used ({} names)", load.name, names.len());
-        let edits = report.edits().delete_load(load);
+        let edits = (!names.iter().any(written)).then(|| report.edits().delete_load(load)).flatten();
         report.add_fix(
             load.span,
             &load.name,
@@ -401,7 +409,10 @@ fn unused_package(report: &mut Report) {
 }
 
 fn within_command(span: &Span, at: &Span, text: &str) -> bool {
-    span.file == at.file && span.line == at.line && span.col >= at.col && span.col < at.col + text.len() as u32
+    span.file == at.file
+        && span.line == at.line
+        && span.col >= at.col
+        && span.col < at.col + crate::engine::source::columns(text) as u32
 }
 
 fn package_files(analysis: &crate::analysis::machine::Analysis) -> BTreeMap<Sym, BTreeSet<crate::engine::tex::FileId>> {
@@ -709,21 +720,20 @@ fn preamble_cost(report: &mut Report) {
     );
 }
 
-fn includeonly_available<'a>(report: &mut Report<'a>) {
+fn includeonly_available(report: &mut Report) {
     let analysis = report.analysis;
     let preamble = analysis.preamble_cost.map_or(0, |(_, steps)| steps);
     let body = analysis.tex_steps().saturating_sub(preamble);
     let only = analysis.interner.lookup("if@partsw").is_none() || analysis.includeonly();
-    let stem = |f: &'a str| std::path::Path::new(f).file_stem().and_then(|s| s.to_str());
-    let aux: BTreeSet<&str> =
-        analysis.facts.written_files.iter().filter(|f| f.ends_with(".aux")).filter_map(|f| stem(f)).collect();
-    let parts: Vec<&str> = analysis
-        .facts
-        .loads
-        .iter()
-        .filter(|l| l.span.file == analysis.main_file && stem(&l.name).is_some_and(|s| aux.contains(s)))
-        .map(|l| l.name.as_str())
-        .collect();
+    // `\include{part}` opens `part.aux`: that name is the one `\includeonly` compares.
+    let aux: BTreeSet<&str> = analysis.facts.written_files.iter().filter_map(|f| f.strip_suffix(".aux")).collect();
+    let mut parts: Vec<&str> = Vec::new();
+    for load in analysis.facts.loads.iter().filter(|l| l.span.file == analysis.main_file) {
+        let part = load.name.strip_suffix(".tex").unwrap_or(&load.name);
+        if aux.contains(part) && !parts.contains(&part) {
+            parts.push(part);
+        }
+    }
     let cost = &analysis.settings.lints.build_cost;
     let long = analysis.facts.text.justified(|i| !report.text().code(i)) as u64 >= cost.characters;
     if only || parts.len() < 2 || !long || !cost.costly(body, body + preamble) {

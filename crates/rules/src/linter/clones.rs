@@ -278,10 +278,10 @@ fn macro_fix(
             replacement.insert_str(0, &definition);
             defined = true;
         }
-        edits.push(Edit { path, start: unit.start, end: u[p.1 as usize - 1].end, replacement });
+        edits.push(Edit { was: None, path, start: unit.start, end: u[p.1 as usize - 1].end, replacement });
     }
     if !defined {
-        edits.push(Edit { path: def_path, start: def_at, end: def_at, replacement: definition });
+        edits.push(Edit { was: None, path: def_path, start: def_at, end: def_at, replacement: definition });
     }
     Fix::new(advice, Applicability::Unsafe, Some(edits))
 }
@@ -339,5 +339,5 @@ fn body_edit(edits: &crate::linter::fix::Edits, span: Span, call: &str) -> Optio
         return None;
     }
     let body = scan.group()?;
-    Some(vec![Edit { path, start: body.inner_start, end: body.inner_end, replacement: call.to_string() }])
+    Some(vec![Edit { was: None, path, start: body.inner_start, end: body.inner_end, replacement: call.to_string() }])
 }

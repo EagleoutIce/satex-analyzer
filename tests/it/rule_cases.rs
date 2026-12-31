@@ -165,3 +165,89 @@ fn new_rules_speak_where_marked(k: usize) {
     crate::support::table(&rows, |case| &case.id, wrong);
 }
 parts!(each_new_rule_speaks_where_its_cases_say => new_rules_speak_where_marked);
+
+/// `text` with a record's edits made, whose columns count characters from 1.
+fn edited(text: &str, edits: &[serde_json::Value]) -> String {
+    let offset = |at: &serde_json::Value| {
+        let (line, col) = (at["line"].as_u64().unwrap_or(1) as usize, at["col"].as_u64().unwrap_or(1) as usize);
+        let before: usize = text.split_inclusive('\n').take(line - 1).map(str::len).sum();
+        let rest = &text[before..];
+        before + rest.char_indices().nth(col - 1).map_or(rest.len(), |(byte, _)| byte)
+    };
+    let mut spans: Vec<_> =
+        edits.iter().map(|e| (offset(&e["start"]), offset(&e["end"]), e["replacement"].as_str())).collect();
+    spans.sort_unstable_by_key(|s| std::cmp::Reverse(s.0));
+    let mut out = text.to_string();
+    spans.into_iter().for_each(|(from, to, new)| out.replace_range(from..to, new.unwrap_or_default()));
+    out
+}
+
+/// The typeset text without quotes, dots, dashes and spaces: what no safe fix may change, whatever its rule.
+fn words(analysis: &satex::analysis::machine::Analysis) -> String {
+    let mut text = String::new();
+    satex::queries::query::typeset_each(analysis, &mut |row| {
+        text.extend(row.get("detail").and_then(|d| d.as_str()));
+    });
+    text.retain(|c| !c.is_whitespace() && !"·\"'`´‘’“”„‚.…-–—~".contains(c));
+    text
+}
+
+fn changes_words(case: &Case) -> Option<String> {
+    let name: String = case.id.split(':').next()?.replace(' ', "-");
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("fix-words").join(name));
+    let (files, _) = unmarked(case);
+    files.iter().for_each(|(file, text)| {
+        std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+        std::fs::write(dir.join(file), text).unwrap();
+    });
+    let cfg = Config { load: Load { classes: true, packages: true, ..Default::default() }, ..crate::support::config() };
+    let main = dir.join("main.tex");
+    let analyze = |text: &str| Machine::analyze(text, Some(&main), &cfg);
+    let before = analyze(&files[0].1);
+    let mut wrong = Vec::new();
+    for found in satex::linter::lint(&before) {
+        let safe = found.get("applicability").is_some_and(|a| a == "safe");
+        let Some(edits) = found.get("edits").and_then(|e| e.as_array()).filter(|_| safe) else { continue };
+        // the main file alone is rewritten in memory
+        if !edits.iter().all(|e| e["path"].as_str().is_some_and(|p| p.ends_with("main.tex"))) {
+            continue;
+        }
+        let after = analyze(&edited(&files[0].1, edits));
+        if words(&before) != words(&after) {
+            wrong.push(format!("{}: {:?} became {:?}", found["code"], words(&before), words(&after)));
+        }
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+    (!wrong.is_empty()).then(|| wrong.join("; "))
+}
+
+/// Every rule that offers a safe fix, on every example of the rules' cases and the fixtures, as written and with
+/// hyperref, so a reference has a name to get.
+fn safe_fixes_keep_the_words(k: usize) {
+    if !crate::support::installed() {
+        return;
+    }
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    let mut rows: Vec<Case> = of(&root.join("it/rules")).into_iter().filter(|c| c.fires).collect();
+    let mut fixtures: Vec<PathBuf> =
+        std::fs::read_dir(root.join("fixtures")).expect("fixtures").flatten().map(|e| e.path()).collect();
+    fixtures.retain(|p| p.extension().is_some_and(|e| e == "tex"));
+    fixtures.sort();
+    rows.extend(fixtures.iter().filter_map(|path| {
+        let text = std::fs::read_to_string(path).ok().filter(|t| t.contains("\\begin{document}"))?;
+        let id = path.file_name()?.to_string_lossy().into_owned();
+        Some(Case { rule: String::new(), id, fires: true, sets: Vec::new(), files: vec![("main.tex".into(), text)] })
+    }));
+    let referring: Vec<Case> = (rows.iter().filter(|c| c.files[0].1.contains("\\ref{")))
+        .map(|c| {
+            let mut files = c.files.clone();
+            files[0].1 = files[0].1.replacen("\\begin{document}", "\\usepackage{hyperref}\n\\begin{document}", 1);
+            let id = format!("{} hyperref: ", c.id.split(':').next().unwrap_or_default());
+            Case { rule: c.rule.clone(), id, fires: true, sets: Vec::new(), files }
+        })
+        .collect();
+    rows.extend(referring);
+    let rows: Vec<Case> = crate::part(rows, k).collect();
+    crate::support::table(&rows, |case| &case.id, changes_words);
+}
+parts!(no_safe_fix_changes_a_word => safe_fixes_keep_the_words);

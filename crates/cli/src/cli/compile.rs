@@ -1264,6 +1264,16 @@ fn own(
         let words = [program].into_iter().chain(args.iter().map(String::as_str)).chain(last);
         words.map(str::to_string).collect()
     };
+    // a pass cut off takes the PDF with it, so the one before the build is put aside
+    let pdf = at.join(format!("{job}.pdf"));
+    let good = keep.join(format!("{job}.good.pdf"));
+    if complete(&pdf) {
+        let _ = crate::util::copy(&pdf, &good);
+    }
+    // stamped by the file system's clock, which the files of the build are compared with
+    let began_at = keep.join(format!("{job}.began"));
+    let _ = crate::util::write_atomic(&began_at, b"");
+    let since = std::fs::metadata(&began_at).and_then(|m| m.modified()).ok();
     // the format the last pass read its preamble from: its files without their ending
     let mut began: Option<PathBuf> = None;
     for _ in 0..passes.max(1) {
@@ -1308,7 +1318,12 @@ fn own(
         };
         followed.finish();
         stats.push(super::board::pass_ended(formatted));
-        status = Some(ran_pass?);
+        let ended = ran_pass?;
+        status = Some(ended);
+        // nothing it left is read, nor held against the preamble
+        if ended.code().is_none() {
+            break;
+        }
         let failures;
         (tooled, failures, tool_broke) = tools(job, dir, at, &keep, trusted)?;
         tool_failures = failures;
@@ -1331,6 +1346,10 @@ fn own(
             began = None;
             args.retain(|a| !a.starts_with("-fmt=") && a != PROGNAME);
             continue;
+        }
+        if unfinished(ended, log.as_bytes()) {
+            rest = false;
+            break;
         }
         // A file not there before the pass may be read by the next one (a first `.toc`).
         let back = read_back();
@@ -1392,6 +1411,15 @@ fn own(
     if let Some(d) = dump.as_ref().filter(|d| !formats(&args) && d.usable()) {
         args.extend(named.iter().map(|p| p.to_string()).chain([format!("-fmt={}", d.linked(&keep).display())]));
     }
+    // not the document's result: nothing of the build stands for the next one
+    let lost = unfinished(status, &read("log"));
+    if lost {
+        rest = false;
+        if let Some(since) = since {
+            cut_off(at, job, since, &good);
+        }
+    }
+    let _ = std::fs::remove_file(&good);
     let dumped = began.as_deref().map(preamble_log).unwrap_or_default();
     // waited for also when unused, or a long-lived `satex gui` keeps zombies
     let [databases, path] = asked.map(|c| c.and_then(|c| c.wait_with_output().ok()).map(|o| o.stdout));
@@ -1402,13 +1430,18 @@ fn own(
         let raw = std::os::unix::process::ExitStatusExt::into_raw(status);
         let store = dump.as_ref().and_then(|d| d.fmt.parent());
         let read = reads(dir, at, job, &keep, began.as_deref().zip(store), &databases, &path);
-        let _ = crate::util::write_atomic(&done, format!("{head}{raw}\n{read}").as_bytes());
+        // the stamps are of the files as they are now, which the passes may not have read
+        if !since.is_some_and(|since| edited_since(dir, at, job, since)) {
+            let _ = crate::util::write_atomic(&done, format!("{head}{raw}\n{read}").as_bytes());
+        }
     }
     #[cfg(not(unix))]
     let _ = (rest, head, databases, path, clock);
     let secs = started.elapsed().as_secs_f64();
-    let _ = crate::util::write_atomic(&counted, ran.to_string().as_bytes());
-    super::board::Stats::store(&stats_path, &stats);
+    if !lost {
+        let _ = crate::util::write_atomic(&counted, ran.to_string().as_bytes());
+        super::board::Stats::store(&stats_path, &stats);
+    }
     if tried
         && rest
         && ran == 1
@@ -1444,6 +1477,51 @@ fn own(
         }
     }
     Ok((failing(status, tool_broke), said_by_tools(dumped, &tool_failures)))
+}
+
+/// Whether a file the last pass read and did not write changed after `since`: its contents, or what its name leads to.
+#[cfg(unix)]
+fn edited_since(dir: &Path, at: &Path, job: &str, since: std::time::SystemTime) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    let since = since.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let fls = crate::util::read_to_string(at.join(format!("{job}.fls"))).unwrap_or_default();
+    let written: std::collections::HashSet<&str> = fls.lines().filter_map(|l| l.strip_prefix("OUTPUT ")).collect();
+    let own = |p: &Path| {
+        let ext = p.extension().and_then(|e| e.to_str()).unwrap_or_default();
+        ext == "fmt" || p.file_stem().is_some_and(|s| s == job) && OWN.contains(&ext)
+    };
+    let read = fls.lines().filter_map(|l| l.strip_prefix("INPUT ")).filter(|p| !written.contains(p));
+    read.map(|p| dir.join(p)).filter(|p| !own(p)).any(|p| {
+        std::fs::metadata(p)
+            .is_ok_and(|m| std::time::Duration::new(m.ctime().max(0) as u64, m.ctime_nsec() as u32) >= since)
+    })
+}
+
+/// An engine a signal ended, or one that failed before the line that closes a log (a full disk, a folder it cannot
+/// write), tells nothing of the document.
+fn unfinished(status: std::process::ExitStatus, log: &[u8]) -> bool {
+    let closed = |l: &[u8]| l.starts_with(b"Output written on ") || l.starts_with(b"No pages of output");
+    status.code().is_none() || !status.success() && !log.split(|&b| b == b'\n').any(closed)
+}
+
+fn complete(pdf: &Path) -> bool {
+    let tail = crate::util::read_whole(pdf).unwrap_or_default();
+    tail[tail.len().saturating_sub(1024)..].windows(5).any(|w| w == b"%%EOF")
+}
+
+/// Removes the files of [`OWN`] written since `since`, which may end mid-line, and puts the PDF at `good` back where
+/// the build's is gone or cut.
+fn cut_off(at: &Path, job: &str, since: std::time::SystemTime, good: &Path) {
+    for ext in OWN {
+        let path = at.join(format!("{job}.{ext}"));
+        if std::fs::metadata(&path).and_then(|m| m.modified()).is_ok_and(|t| t >= since) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    let pdf = at.join(format!("{job}.pdf"));
+    if !complete(&pdf) && good.is_file() {
+        let _ = std::fs::rename(good, pdf);
+    }
 }
 
 fn failing(status: std::process::ExitStatus, broke: bool) -> std::process::ExitStatus {

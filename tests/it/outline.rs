@@ -188,3 +188,97 @@ fn only_contents_lines_of_a_list_file_are_entries() {
     let slide = body("beamer", "\\begin{frame}\\label{fr:two}x\\end{frame}");
     assert_eq!(outline("list", &[("m.tex", &slide)]), Vec::<String>::new());
 }
+
+/// The page of the material counts, not where the run stood when it read the command: a float waits for the page that
+/// ships it, and a heading may be the first thing past a full page.
+#[test]
+fn a_page_is_stated_only_where_the_material_is_shipped() {
+    if !crate::support::installed() {
+        return;
+    }
+    let float =
+        |at: &str, n: u8| format!("\\begin{{figure}}[{at}]\\centering x\\caption{{C}}\\label{{f{n}}}\\end{{figure}}\n");
+    let words = format!(
+        "{}\n\n",
+        "Lorem ipsum dolor sit amet, consetetur sadipscing elitr, sed diam nonumy eirmod. ".repeat(20)
+    );
+    let last = |name: &str, text: &str| {
+        let rows = outline(name, &[("m.tex", &body("article", text))]);
+        rows.last().unwrap().split('|').nth(3).unwrap().to_string()
+    };
+    assert_eq!(last("below", &format!("{}{}Text.", float("b", 1), float("htbp", 2))), "2");
+    assert_eq!(last("own-page", &format!("Text.\n{}", float("p", 1))), "2");
+    let heading = last("heading", &format!("{}\\section{{Last}}", words.repeat(4)));
+    assert!(["1+", "2"].contains(&heading.as_str()), "{heading}");
+    assert_eq!(last("here", &format!("Text.\n{}\\section{{S}}", float("h", 1))), "1");
+}
+
+/// `pages.txt` part as LaTeX, with the label `l⟨n⟩`.
+fn part(n: usize, part: &str) -> String {
+    let lorem = "Lorem ipsum dolor sit amet, consetetur sadipscing elitr, sed diam nonumy eirmod tempor invidunt ut labore et dolore magna aliquyam erat. ";
+    let label = format!("\\label{{l{n}}}");
+    let words: Vec<&str> = part.split(' ').collect();
+    match words[..] {
+        [kind @ ("figure" | "table"), at, size] => format!(
+            "\\begin{{{kind}}}[{at}]\\centering x\\rule{{1pt}}{{{size}cm}}\\caption{{Cap {n}}}{label}\\end{{{kind}}}"
+        ),
+        ["equation"] => format!("\\begin{{equation}}a={n}{label}\\end{{equation}}"),
+        ["itemize"] => format!("\\begin{{itemize}}\\item One{label}\\item {}\\end{{itemize}}", lorem.repeat(2)),
+        ["footnote"] => format!("Text\\footnote{{{lorem}}} goes on.{label}"),
+        ["text", ref sizes @ ..] => {
+            let paragraphs = sizes.iter().map(|k| lorem.repeat(k.parse().unwrap()).trim().to_string());
+            paragraphs.collect::<Vec<_>>().join("\n\n")
+        }
+        [heading] if heading.ends_with("section") => format!("\\{heading}{{Title {n}}}{label}"),
+        _ => format!("\\{part}"),
+    }
+}
+
+#[test]
+fn the_real_page_is_always_within_the_stated_one() {
+    if !crate::support::installed() {
+        return;
+    }
+    let lines: Vec<&str> = include_str!("pages.txt").lines().filter(|l| !l.starts_with('#')).collect();
+    let judge = |d: usize| {
+        let [options, parts, pages] = lines[d].split('|').map(str::trim).collect::<Vec<_>>()[..] else {
+            panic!("{}", lines[d])
+        };
+        let parts: Vec<String> = parts.split(", ").enumerate().map(|(n, p)| part(n, p)).collect();
+        let labels = parts.iter().enumerate().filter(|(n, p)| p.contains(&format!("\\label{{l{n}}}")));
+        let real: Vec<(String, u32)> =
+            labels.zip(pages.split(' ')).map(|((n, _), page)| (format!("l{n}"), page.parse().unwrap())).collect();
+        let text = format!(
+            "\\documentclass[{options}]{{article}}\n\\begin{{document}}\n{}\n\\end{{document}}\n",
+            parts.join("\n\n")
+        );
+        let (mut wrong, mut exact, mut open) = (Vec::new(), 0, 0);
+        for row in outline(&format!("pages-{d}"), &[("m.tex", &text)]) {
+            let row: Vec<&str> = row.split('|').collect();
+            let Some((label, real)) = real.iter().find(|(label, _)| label == row[4]) else { continue };
+            let within = match (row[3], row[3].strip_suffix('+')) {
+                ("-", _) => true,
+                (_, Some(least)) => least.parse::<u32>().unwrap() <= *real,
+                (page, None) => page.parse::<u32>().unwrap() == *real,
+            };
+            *(if row[3].ends_with(|c: char| c.is_ascii_digit()) { &mut exact } else { &mut open }) += 1;
+            if !within {
+                wrong.push(format!("{d} {label}: {} is {real}", row[3]));
+            }
+        }
+        (wrong, exact, open)
+    };
+    let (judge, count) = (&judge, lines.len());
+    let found: Vec<_> = std::thread::scope(|s| {
+        let work = |from: usize| s.spawn(move || (from..count).step_by(4).map(judge).collect::<Vec<_>>());
+        let threads: Vec<_> = (0..4).map(work).collect();
+        threads.into_iter().flat_map(|t| t.join().unwrap()).collect()
+    });
+    let (mut wrong, mut exact, mut open) = (Vec::new(), 0, 0);
+    for (w, e, o) in found {
+        wrong.extend(w);
+        (exact, open) = (exact + e, open + o);
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+    assert!(exact >= 53, "{exact} pages exact, {open} open");
+}

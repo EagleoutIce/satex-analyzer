@@ -358,7 +358,7 @@ impl Machine<'_> {
         self.scratch.assumed_arm = false;
         if !needed
             && !self.replaying()
-            && let Some(arm) = self.page_arm(span, arms)
+            && let Some(arm) = self.page_arm(by, span, arms)
         {
             self.scratch.assumed_arm = true;
             return Some(arm);
@@ -411,7 +411,7 @@ impl Machine<'_> {
     /// one forks, since forking every time widens all the output routine writes. Page building
     /// starts at the first arm (the float fits), a command asking how full the page is at the last
     /// (its box fits), and a site met repeatedly without new source moves to its next arm.
-    fn page_arm(&mut self, span: Span, arms: usize) -> Option<usize> {
+    fn page_arm(&mut self, by: Sym, span: Span, arms: usize) -> Option<usize> {
         let building = self.page_building(span)?;
         self.diagnose(
             Code::PageOneArm,
@@ -426,6 +426,23 @@ impl Machine<'_> {
             }
             .to_string(),
         );
+        // The other arm may place a box or end a page elsewhere, so no page is stated from here on. A question that
+        // compares no size, such as LaTeX's about a page's marks, does so only for a box that waits.
+        use crate::engine::builtins::Cond;
+        let sized = self.env.get(by).is_some_and(|b| match &b.meaning {
+            Meaning::Primitive(Primitive::If(c)) => {
+                !matches!(c, Cond::Box | Cond::IfX | Cond::Chars | Cond::Catcodes | Cond::Defined | Cond::Csname)
+            }
+            Meaning::Primitive(_) => true,
+            _ => false,
+        });
+        let places = sized || self.box_write_waits();
+        if places && !building {
+            self.set_engine("page.later", Value::Int(1), true);
+        } else if places && self.fixed_engine_int("page.assumed") == Some(0) {
+            let met = self.fixed_engine_int("page.met").unwrap_or(0);
+            self.set_engine("page.assumed", Value::Int(met + 1), true);
+        }
         let read = self.source_progress - self.lines_read;
         let site = self.scratch.page_turns.entry(span).or_default();
         if site.read != read {

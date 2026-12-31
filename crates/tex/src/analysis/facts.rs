@@ -767,6 +767,9 @@ pub struct Facts {
     pub job_ended: bool,
     pub written_files: std::collections::BTreeSet<String>,
     pub absent: std::collections::BTreeSet<String>,
+    /// The lines written at a shipout that may stand on a later page than they say.
+    #[serde(default)]
+    pub later_lines: std::collections::BTreeSet<String>,
     /// The project's files the document names that a run missing the end never read.
     /// A run reaching the end leaves out what the document says (`\iffalse`, `comment`).
     #[serde(default)]
@@ -792,7 +795,8 @@ pub struct Facts {
     #[serde(default)]
     pub skips: Seen<Vec<usize>, { seen::DIAGNOSTICS }>,
     pub csnames: Seen<crate::fixed::HashMap<Span, CsnameRole>, { seen::CSNAMES }>,
-    pub slots: Seen<crate::fixed::HashMap<Span, String>, { seen::CSNAMES }>,
+    /// The names formed (`\csname`) from the characters read at a place of the project.
+    pub slots: Seen<crate::fixed::HashMap<Span, Slots>, { seen::CSNAMES }>,
     pub groups: Seen<Vec<(Span, Span)>, { seen::GROUPS }>,
     #[serde(default)]
     pub ended: Seen<Vec<Ended>, { seen::GROUPS }>,
@@ -870,7 +874,38 @@ pub enum CsnameRole {
     Test,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug, serde::Serialize, serde::Deserialize)]
+pub struct Slot {
+    pub name: String,
+    /// The characters of `name` before those read here.
+    pub from: u32,
+    /// The innermost file call wrote them, not a macro's body.
+    pub written: bool,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub struct Slots(pub Vec<Slot>);
+
+impl Slots {
+    /// One place forms few names. A loop's body can form any number.
+    const MOST: usize = 64;
+
+    pub fn add(&mut self, name: &str, from: u32, written: bool) {
+        let known = |s: &Slot| s.from == from && s.written == written && s.name == name;
+        if self.0.len() < Slots::MOST && !self.0.iter().any(known) {
+            self.0.push(Slot { name: name.to_string(), from, written });
+        }
+    }
+}
+
 impl Facts {
+    /// What the code put before the characters a call wrote at `at` to form a name.
+    pub fn slot(&self, at: Span) -> Option<&str> {
+        let slot = self.slots.get(&at)?.0.iter().find(|s| s.written && s.from > 0)?;
+        let end = slot.name.char_indices().nth(slot.from as usize).map_or(slot.name.len(), |(i, _)| i);
+        Some(&slot.name[..end])
+    }
+
     pub fn fonts_set(&self) -> crate::fixed::HashSet<u16> {
         seen::note(seen::FONTS_SET);
         let (mut states, mut last) = (crate::fixed::HashSet::default(), None);

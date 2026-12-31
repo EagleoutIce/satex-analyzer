@@ -157,7 +157,8 @@ pub fn run(
     super::known_fields(&filter, &found, "finding")?;
     let fixes = (fixing.fix || fixing.diff) && !style;
     if !fixes {
-        let records: Vec<Record> = found.into_iter().filter(|r| select(r)).collect();
+        let outside = lint::left_outside(context.analysis, &found).filter(|_| !all);
+        let records: Vec<Record> = found.into_iter().filter(|r| select(r)).chain(outside).collect();
         if !style {
             return Ok(Output::Lint(records));
         }
@@ -169,6 +170,7 @@ pub fn run(
     if !std::path::Path::new(&main).is_file() {
         return Err("`--fix` and `--diff` change files: name the document with -f".into());
     }
+    let outside = lint::left_outside(analysis, &found).filter(|_| !all);
     let outcome = timings.around(crate::util::timing::Phase::Fix, || {
         apply::fixpoint(&main, &analysis.settings, apply::reading(analysis, found), &select, fixing.unsafe_fixes)
     });
@@ -187,7 +189,7 @@ pub fn run(
     }
     apply::write(&outcome)?;
     let changed = !outcome.changed.is_empty();
-    let remaining = outcome.remaining.into_iter().chain(hidden.into_iter().filter(&select)).collect();
+    let remaining = outcome.remaining.into_iter().chain(hidden.into_iter().filter(&select)).chain(outside).collect();
     Ok(Output::Fixed { remaining, summary, changed })
 }
 

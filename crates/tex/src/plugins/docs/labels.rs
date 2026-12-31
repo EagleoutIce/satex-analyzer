@@ -58,7 +58,7 @@ fn option_word(head: &str) -> Option<String> {
 }
 
 /// The command a label is and nothing else, without its backslash: `\cs{x}`, `\verb|\x|`, `|\x|`.
-fn command(head: &str) -> Option<String> {
+pub(super) fn command(head: &str) -> Option<String> {
     // a heading in typewriter type spells the backslash out (xstring: `\ttfamily\textbackslash IfSubStr`)
     let plain = head.replace("\\textbackslash ", "\\").replace("\\textbackslash", "\\");
     let plain = ["family", "series", "shape"].iter().fold(plain, |h, end| {

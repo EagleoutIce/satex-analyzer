@@ -473,6 +473,8 @@ fn a_query_that_finds_nothing_of_a_name_fails() {
         assert!(code == Some(0) && out.contains("known"), "{query}: {code:?} {out} {err}");
     }
     assert_eq!(ask(&["catcodes"]).0, Some(0), "no name asked for: none is an answer");
+    assert_eq!(ask(&["feature-model", "indentfirst"]).0, Some(0), "a package without options is an answer");
+    assert_eq!(ask(&["feature-model", "nosuchpackage"]).0, Some(1));
 }
 
 #[test]
@@ -1272,7 +1274,7 @@ fn a_place_past_the_end_names_nothing() {
     let (code, listed, said) = run(&["query", "scope", "--at", "chap.tex:1", "--format", "json"]);
     assert!(code == Some(0) && listed.contains("rootmacro"), "{said}");
     let (code, before, said) = run(&["query", "explain", "rootmacro", "--at", "2", "--format", "json"]);
-    assert!(code == Some(0) && !before.contains("main.tex"), "not defined at the comment before it: {before}{said}");
+    assert!(code == Some(1) && before.trim() == "[]", "not defined at the comment before it: {before}{said}");
     let (code, after, said) = run(&["query", "explain", "rootmacro", "--at", "main.tex:4", "--format", "json"]);
     assert!(code == Some(0) && after.contains("main.tex"), "{after}{said}");
     let (code, _, said) = run(&["slice", "--at", "4", "rootmacro"]);
@@ -1399,9 +1401,9 @@ fn a_command_nothing_defines_gets_the_next_step() {
     if !crate::support::installed() {
         return;
     }
-    let (text, _) = looked_up("unknown", None, &["explain", "\\qqzzqqzzqq"]);
+    let (_, text) = looked_up("unknown", None, &["explain", "\\qqzzqqzzqq"]);
     assert!(text.contains("no installed package defines `\\qqzzqqzzqq`") && text.contains("-f"), "{text}");
-    let (text, _) = looked_up("near", None, &["explain", "\\includegrpahics"]);
+    let (_, text) = looked_up("near", None, &["explain", "\\includegrpahics"]);
     assert!(text.contains("`\\includegraphics`"), "{text}");
 }
 

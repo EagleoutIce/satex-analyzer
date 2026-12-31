@@ -601,9 +601,15 @@ fn bare_reference(report: &mut Report) {
         let above = (site.span.line > 1).then(|| edits.text(site.span.file)).flatten();
         let above = above.as_ref().map(|(_, t)| t.line(site.span.line - 1).to_string());
         let upper = sentence_starts((&site.line, above.as_deref()), site.at);
-        found.push((site, kind.clone(), upper));
+        // after a word, which may be the name in any language, a name written too would double it
+        let own_line = site.line[..site.at].iter().rev().find(|c| !matches!(c, ' ' | '~'));
+        let worded = match own_line {
+            Some(&c) => c.is_alphanumeric() || c == '}',
+            None => above.as_deref().and_then(|l| l.trim_end().chars().last()).is_some_and(char::is_alphanumeric),
+        };
+        found.push((site, kind.clone(), upper, worded));
     }
-    for (site, kind, upper) in found {
+    for (site, kind, upper, worded) in found {
         let key = &site.label;
         let own_kind = own.iter().find(|(_, k)| k.as_deref() == Some(kind.as_str()));
         let own_any = own.iter().find(|(_, k)| k.is_none());
@@ -621,7 +627,8 @@ fn bare_reference(report: &mut Report) {
         };
         let (from, to) = (site.place(site.at), site.place(site.end));
         let edit = replace(site.path, from, to, call.clone());
-        let fix = Fix::new(format!("write `{call}`"), Applicability::Unsafe, Some(vec![edit]));
+        let how = if worded { ", in place of a name written before it" } else { "" };
+        let fix = Fix::new(format!("write `{call}`{how}"), Applicability::Unsafe, (!worded).then(|| vec![edit]));
         report.add_fix(site.span, "bare", message, fix);
     }
 }
@@ -682,7 +689,8 @@ fn reference_name_mismatch(report: &mut Report) {
         let message = format!("`{word}` names {said}, but `{}` labels {is}", site.label);
         let text = edits.text(site.span.file).map(|(_, t)| t.line(line).to_string()).unwrap_or_default();
         let col = |k: usize| crate::engine::source::columns(&text.chars().take(k).collect::<String>()) as u32 + 1;
-        let (from, to) = (Pos::new(line, col(start)), Pos::new(line, col(start + word.chars().count())));
+        let end = start + word.chars().count();
+        let (from, to) = (Pos::new(line, col(start)), Pos::new(line, col(end)));
         let at = Span { line, col: from.col, ..site.span };
         let edit = replace(site.path, from, to, right.clone());
         // A word only learned from the document may be no name at all: report it, never rewrite it.

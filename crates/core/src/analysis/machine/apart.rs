@@ -20,7 +20,7 @@ impl Analysis {
             defined: _,
             probes: _, faults: _, context_probes: _, role_sources: _, tagging: _, probed_roles: _, bib: _,
             scope_rows: _, explained: _, said: _ } = prior;
-        let Facts { defs, touched, job_ended, written_files, absent, found, unread, raw_read, shapes, types, length_fonts, vars,
+        let Facts { defs, touched, job_ended, written_files, absent, later_lines, found, unread, raw_read, shapes, types, length_fonts, vars,
             letters, expansions, loads, occurrences, literals, diagnostics, skips, csnames, slots, groups, ended: _, raised, spaces,
             kept_spaces, paragraph_enders, reads, overfull, conditionals, quantities, colors, items, label_counters, color_uses,
             color_stack, text, lines } = facts;
@@ -49,8 +49,8 @@ impl Analysis {
                 && self.preamble.as_ref().map(|p| &p.1) == preamble.as_ref().map(|p| &p.1)
                 && bound(self.kernel.as_deref(), kernel.as_deref()), "bindings before the document"),
             ((&f.loads, &f.vars, &f.shapes) == (loads, vars, shapes), "loads"),
-            ((f.job_ended, &f.written_files, &f.absent, &f.found, &f.unread, &f.raw_read)
-                == (*job_ended, written_files, absent, found, unread, raw_read), "files met"),
+            ((f.job_ended, &f.written_files, &f.absent, &f.later_lines, &f.found, &f.unread, &f.raw_read)
+                == (*job_ended, written_files, absent, later_lines, found, unread, raw_read), "files met"),
             ((&f.items, &f.label_counters) == (items, label_counters), "labels"),
             ((&f.colors, &f.color_uses, &f.color_stack) == (colors, color_uses, color_stack), "colors"),
         ];

@@ -7,7 +7,7 @@ use crate::fixed::HashSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
-use crate::analysis::facts::{Definition, MeaningKind};
+use crate::analysis::facts::Definition;
 use crate::analysis::machine::Analysis;
 use crate::engine::builtins::{LoadKind, OccKind, Primitive};
 use crate::engine::tex::{Catcode, CatcodeTable, FileId, Span, Sym, Tok};
@@ -35,10 +35,19 @@ impl Plan {
     }
 }
 
-fn cats(analysis: &Analysis, file: FileId) -> CatcodeTable {
+/// The catcodes the run had where it read `at`, as far as they decide where a name ends.
+fn cats(analysis: &Analysis, file: FileId, at: Pos) -> CatcodeTable {
     let mut cats = CatcodeTable::latex();
     if matches!(analysis.files.get(file as usize).map(|f| f.kind), Some(LoadKind::Package | LoadKind::Class)) {
         cats.set('@', Catcode::Letter);
+    }
+    let before = |l: &&(Span, char, bool)| l.0.file == file && Pos::of(l.0) <= at;
+    let mut set: Vec<_> = analysis.facts.letters.iter().filter(before).collect();
+    set.sort_by_key(|l| Pos::of(l.0));
+    for &&(_, c, letter) in &set {
+        if letter || cats.get(c) == Catcode::Letter {
+            cats.set(c, if letter { Catcode::Letter } else { Catcode::Other });
+        }
     }
     cats
 }
@@ -49,16 +58,16 @@ fn writable(analysis: &Analysis, file: FileId) -> Option<String> {
 }
 
 fn scan_at(sources: &Sources, analysis: &Analysis, span: Span) -> Option<(String, Rc<Text>, Scan)> {
-    let path = writable(analysis, span.file)?;
-    let text = sources.get(&path)?;
-    let scan = Scan::at(&text, Pos::of(span), cats(analysis, span.file))?;
+    let path = analysis.file_name(span.file).to_string();
+    let text = sources.get(&path).filter(|_| sources.editable(analysis, &path))?;
+    let scan = Scan::at(&text, Pos::of(span), cats(analysis, span.file, Pos::of(span)))?;
     Some((path, text, scan))
 }
 
 fn offset(name: &str, key: &str) -> Option<u32> {
     let mut found = name.match_indices(key);
     let (at, _) = found.next()?;
-    found.next().is_none().then(|| name[..at].chars().count() as u32)
+    found.next().is_none().then(|| crate::engine::source::columns(&name[..at]) as u32)
 }
 
 fn site(path: &str, at: Pos, key: &str) -> Site {
@@ -66,7 +75,7 @@ fn site(path: &str, at: Pos, key: &str) -> Site {
 }
 
 fn end_of(at: Pos, word: &str) -> Pos {
-    Pos::new(at.line, at.col + word.chars().count() as u32)
+    at.past(word)
 }
 
 fn spelled_at(text: &Text, at: Pos, word: &str) -> bool {
@@ -75,8 +84,6 @@ fn spelled_at(text: &Text, at: Pos, word: &str) -> bool {
 
 fn family<'a>(
     analysis: &'a Analysis,
-    path: &str,
-    at: Pos,
     name: &str,
     is_command: bool,
 ) -> Result<(Vec<&'a Definition>, String, bool), String> {
@@ -88,21 +95,16 @@ fn family<'a>(
         if named.is_empty() {
             return Err(format!("`\\{name}` is not defined in this project"));
         }
-        let here = |span: Span| analysis.file_name(span.file) == path && Pos::of(span) == at;
-        let bound = named.iter().find(|d| here(d.span)).map(|d| d.span).or_else(|| {
-            let call = analysis.facts.expansions.iter().find(|e| Some(e.name) == sym && here(e.span))?;
-            let MeaningKind::Macro(node) = call.meaning else { return None };
-            named.iter().find(|d| d.node == node).map(|d| d.span)
-        });
-        match bound {
-            Some(span) => [span].into_iter().collect(),
-            None => named.iter().map(|d| d.span).collect(),
-        }
+        named.iter().map(|d| d.span).collect()
     } else {
         let defs = analysis.facts.defs.iter();
         defs.filter(|d| sym.is_some() && d.subject == sym).filter(ours).map(|d| d.span).collect()
     };
-    let members: Vec<&Definition> = analysis.facts.defs.iter().filter(|d| spans.contains(&d.span)).collect();
+    let mut members: Vec<&Definition> = analysis.facts.defs.iter().filter(|d| spans.contains(&d.span)).collect();
+    // `\renewcommand{\thestep}` binds a name of the family again.
+    let names: HashSet<Sym> = members.iter().map(|d| d.name).collect();
+    let again = |d: &&Definition| names.contains(&d.name) && !spans.contains(&d.span);
+    members.extend(analysis.facts.defs.iter().filter(again).filter(ours));
     if members.is_empty() {
         if let Some(owner) = defined_elsewhere(analysis, name) {
             return Err(format!(
@@ -175,8 +177,8 @@ fn declaration(
         }
         let written = text.slice(group.inner_start, group.inner_end).unwrap_or_default();
         if keyed && written.trim() == key {
-            let skip = (written.len() - written.trim_start().len()) as u32;
-            return Ok(site(&path, Pos::new(group.inner_start.line, group.inner_start.col + skip), key));
+            let lead = &written[..written.len() - written.trim_start().len()];
+            return Ok(site(&path, group.inner_start.past(lead), key));
         }
     }
     Err(unwritten())
@@ -216,6 +218,44 @@ fn uses(
         }
     }
     Ok(out)
+}
+
+/// The places whose characters became one of `names`, or a name formed at a site of the key already found: a label's
+/// `r@⟨key⟩`, a colour's `\color@⟨key⟩` out of `⟨key⟩!50`.
+fn formed(
+    analysis: &Analysis,
+    sources: &Sources,
+    members: &[&Definition],
+    key: &str,
+    keyed: bool,
+    known: Vec<Site>,
+) -> Vec<Site> {
+    let mut names: BTreeSet<String> = members.iter().map(|d| analysis.interner.name(d.name).to_string()).collect();
+    let mut places = Vec::new();
+    for (span, slots) in analysis.facts.slots.iter() {
+        let path = analysis.file_name(span.file);
+        let Some(text) = sources.get(path).filter(|_| sources.editable(analysis, path)) else { continue };
+        for slot in &slots.0 {
+            let name = crate::engine::source::as_written(&slot.name);
+            let before: String = slot.name.chars().take(slot.from as usize).collect();
+            let from = crate::engine::source::as_written(&before).chars().count() as u32;
+            for (byte, _) in name.match_indices(key) {
+                let into = name[..byte].chars().count() as u32;
+                let read: String = name[..byte + key.len()].chars().skip(from as usize).collect();
+                let at = Pos::new(span.line, span.col + into.saturating_sub(from));
+                if into >= from && spelled_at(&text, Pos::of(*span), &read) {
+                    places.push((name.to_string(), into, site(path, at, key)));
+                }
+            }
+        }
+    }
+    places.retain(|(name, into, _)| offset(name, key).is_none_or(|once| once == *into));
+    if keyed {
+        let known: BTreeSet<Site> = known.into_iter().collect();
+        let told = places.iter().filter(|(name, _, at)| name != key && known.contains(at));
+        names.extend(told.map(|(name, ..)| name.clone()));
+    }
+    places.into_iter().filter(|(name, ..)| names.contains(name)).map(|(.., at)| at).collect()
 }
 
 fn space(kind: OccKind) -> Option<OccKind> {
@@ -266,7 +306,7 @@ fn items(text: &Text, from: Pos, to: Pos, key: &str) -> Vec<Pos> {
             if i == lead && written.trim() == key {
                 out.push(at);
             }
-            at = if c == '\n' { Pos::new(at.line + 1, 1) } else { Pos::new(at.line, at.col + 1) };
+            at = if c == '\n' { Pos::new(at.line + 1, 1) } else { at.past(&item[i..i + c.len_utf8()]) };
         }
     }
     out
@@ -437,29 +477,31 @@ fn written(analysis: &Analysis, sources: &Sources, members: &[&Definition], key:
     let mut out = Vec::new();
     for file in &files {
         let Some(path) = writable(analysis, file.id) else { continue };
-        let package = cats(analysis, file.id);
+        let package = cats(analysis, file.id, Pos::new(0, 0));
         for n in 1..=file.text.line_count() as u32 {
             let code = crate::engine::tex::uncommented(file.text.line(n));
             if !names.iter().any(|name| code.contains(name)) {
                 continue;
             }
-            let chars: Vec<char> = code.chars().collect();
+            let col = |i: usize| crate::engine::source::col_of_byte(code, i);
             let letter = |i: usize| {
-                let at = site(&path, Pos::new(n, i as u32 + 1), "");
-                chars.get(i).is_some_and(|&c| package.get(c) == Catcode::Letter || letter_at(analysis, &at, c))
+                let at = site(&path, Pos::new(n, col(i)), "");
+                code[i..].chars().next().filter(|&c| package.get(c) == Catcode::Letter || letter_at(analysis, &at, c))
             };
             let mut i = 0;
-            while i < chars.len() {
-                if chars[i] != '\\' {
-                    i += 1;
-                    continue;
+            while let Some(found) = code[i..].find('\\') {
+                let (slash, from) = (i + found, i + found + 1);
+                let mut end = from;
+                while let Some(c) = letter(end) {
+                    end += c.len_utf8();
                 }
-                let end = (i + 1..).find(|&k| !letter(k)).unwrap_or(i + 1);
-                let name: String = chars[i + 1..end].iter().collect();
-                if names.contains(name.as_str()) && !verbatim.holds(file.id, n, i as u32 + 1) {
-                    out.push(site(&path, Pos::new(n, i as u32 + 2 + offset(&name, key).unwrap_or(0)), key));
+                let name = &code[from..end];
+                if names.contains(name) && !verbatim.holds(file.id, n, col(slash)) {
+                    let at = Pos::new(n, col(from) + offset(name, key).unwrap_or(0));
+                    out.push(site(&path, at, key));
                 }
-                i = end.max(i + 2);
+                // past the name, or past the one character of `\%`
+                i = if end > from { end } else { from + code[from..].chars().next().map_or(0, char::len_utf8) };
             }
         }
     }
@@ -475,11 +517,11 @@ fn only_binding(analysis: &Analysis, members: &[&Definition], spans: &HashSet<Sp
     })
 }
 
-pub fn target(analysis: &Analysis, path: &str, at: Pos, name: &str, is_command: bool) -> Result<String, String> {
+pub fn target(analysis: &Analysis, name: &str, is_command: bool) -> Result<String, String> {
     if !is_command && SPACES[..2].iter().any(|s| spelled_in(analysis, name, *s)) {
         return Ok(name.to_string());
     }
-    let (members, key, _) = family(analysis, path, at, name, is_command)?;
+    let (members, key, _) = family(analysis, name, is_command)?;
     if members.is_empty() && !analysis.facts.occurrences.iter().any(|o| o.key == key) {
         return Err(format!("nothing in this project spells `{key}`"));
     }
@@ -491,7 +533,7 @@ fn spelled_in(analysis: &Analysis, key: &str, of: OccKind) -> bool {
         || of == OccKind::BibItem && crate::plugins::bib::known(analysis).iter().any(|e| e.key == key)
 }
 
-pub fn plan(
+fn plan(
     analysis: &Analysis,
     sources: &Sources,
     path: &str,
@@ -502,7 +544,7 @@ pub fn plan(
     if !is_command {
         let held: Vec<OccKind> = SPACES.into_iter().filter(|s| spelled_in(analysis, name, *s)).collect();
         for of in held.iter().copied().filter(|s| *s != OccKind::Key) {
-            let plan = sites_of(analysis, sources, &[], name.to_string(), true, of);
+            let plan = sites_of(analysis, sources, &[], name.to_string(), true, of, (path, at));
             if held.len() == 1 || plan.as_ref().is_ok_and(|p| p.at(path, at).is_some()) {
                 return plan;
             }
@@ -511,8 +553,8 @@ pub fn plan(
             return Err(format!("`{name}` is a label and a citation key: rename it where one of them is written"));
         }
     }
-    let (members, key, keyed) = family(analysis, path, at, name, is_command)?;
-    sites_of(analysis, sources, &members, key, keyed, OccKind::Key)
+    let (members, key, keyed) = family(analysis, name, is_command)?;
+    sites_of(analysis, sources, &members, key, keyed, OccKind::Key, (path, at))
 }
 
 fn sites_of(
@@ -522,12 +564,19 @@ fn sites_of(
     key: String,
     keyed: bool,
     of: OccKind,
+    (path, at): (&str, Pos),
 ) -> Result<Plan, String> {
+    let asked = site(path, at, &key);
     let mut sites = Vec::new();
     let spans: HashSet<Span> = members.iter().map(|d| d.span).collect();
     for span in &spans {
         let named = members.iter().find(|d| d.span == *span).map(|d| analysis.interner.name(d.name)).unwrap_or(&key);
-        sites.push(declaration(sources, analysis, *span, named, &key, keyed)?);
+        match declaration(sources, analysis, *span, named, &key, keyed) {
+            Ok(site) => sites.push(site),
+            // the proof tells whether a later one the source does not spell moved with the rest
+            Err(why) if spans.len() == 1 => return Err(why),
+            Err(_) => {}
+        }
     }
     sites.extend(uses(analysis, sources, members, &key, keyed)?);
     let (key_sites, readers, mut unspelled) = if keyed { keys(analysis, sources, &key, of) } else { Keys::default() };
@@ -539,6 +588,9 @@ fn sites_of(
     if !members.is_empty() && (keyed || only_binding(analysis, members, &spans)) {
         sites.extend(written(analysis, sources, members, &key));
     }
+    // the place asked for tells the namespace only where nothing else does
+    let known = if sites.is_empty() { vec![asked] } else { sites.clone() };
+    sites.extend(formed(analysis, sources, members, &key, keyed, known));
     if let Some((command, at)) = unspelled.first_key_value() {
         return Err(format!(
             "`{key}` is built by `\\{command}` at {}:{}, where a rename cannot reach it",
@@ -549,6 +601,12 @@ fn sites_of(
     sites.dedup();
     if sites.is_empty() {
         return Err(format!("nothing in this project spells `{key}`"));
+    }
+    for site in &sites {
+        if sources.get(&site.path).is_none_or(|t| t.slice(site.start, site.end) != Some(key.as_str())) {
+            let Pos { line, col } = site.start;
+            return Err(format!("`{key}` is not at {}:{line}:{col}, so nothing is renamed", site.path));
+        }
     }
     if sites.windows(2).any(|pair| pair[0].path == pair[1].path && pair[1].start < pair[0].end) {
         return Err(format!("the sites of `{key}` overlap, so renaming it is not safe"));
@@ -565,7 +623,7 @@ fn letter_at(analysis: &Analysis, site: &Site, c: char) -> bool {
             .is_some_and(|l| l.2)
 }
 
-pub fn edits(plan: &Plan, analysis: &Analysis, new_name: &str) -> Result<Vec<Edit>, String> {
+fn edits(plan: &Plan, analysis: &Analysis, new_name: &str) -> Result<Vec<Edit>, String> {
     let new_key = crate::engine::tex::bare_name(new_name);
     let valid = if plan.keyed {
         !new_key.is_empty()
@@ -601,6 +659,308 @@ pub fn edits(plan: &Plan, analysis: &Analysis, new_name: &str) -> Result<Vec<Edi
     Ok(plan
         .sites
         .iter()
-        .map(|s| Edit { path: s.path.clone(), start: s.start, end: s.end, replacement: new_key.to_string() })
+        .map(|s| Edit { was: None, path: s.path.clone(), start: s.start, end: s.end, replacement: new_key.to_string() })
         .collect())
+}
+
+#[derive(Debug)]
+pub struct Renamed {
+    pub edits: Vec<Edit>,
+    /// Where the old name still stands, for the user to read.
+    pub note: Option<String>,
+}
+
+/// Places a note names before it counts the rest.
+const NAMED: usize = 3;
+
+fn told(key: &str, left: &[(String, u32)]) -> Option<String> {
+    let places: Vec<String> = left.iter().take(NAMED).map(|(path, line)| format!("{path}:{line}")).collect();
+    let (last, first) = places.split_last()?;
+    let places = match (left.len() - places.len(), first) {
+        (0, []) => format!("{last}, which the run did not reach"),
+        (0, _) => format!("{} and {last}, which the run did not reach", first.join(", ")),
+        (n, _) => {
+            let first = first.join(", ");
+            format!("{first}, {last} and {} the run did not reach", crate::util::plural(n, "more place"))
+        }
+    };
+    Some(format!("`{key}` still stands in {places}"))
+}
+
+/// Where the project's own files still write the old name, by path and line: as a control word, or bare in a group or
+/// `\csname` of code the run did not reach. What it reached and left alone is another name.
+fn left(analysis: &Analysis, sources: &Sources, plan: &Plan, edits: &[Edit]) -> Vec<(String, u32)> {
+    let files = verbatim::files(analysis, sources);
+    let verbatim = verbatim::Bodies::of(&verbatim::verbatims(analysis, &files));
+    let read = files.iter().map(|f| (Some(f.id), analysis.file_name(f.id).to_string(), f.text.clone()));
+    let main = analysis.main_path();
+    let dir = crate::project::paths::dir_of(main);
+    let found = crate::plugins::discovery::scan_with(&dir, analysis.settings.limits.walkers(), &analysis.settings);
+    let met = |path: &std::path::Path| {
+        let same =
+            |f: &verbatim::File| crate::project::paths::same_file(std::path::Path::new(analysis.file_name(f.id)), path);
+        files.iter().any(same)
+    };
+    let unread = found.named_from(main).into_iter().filter(|p| !met(p)).filter_map(|path| {
+        let path = path.to_string_lossy().into_owned();
+        let text = sources.get(&path).filter(|t| !crate::util::is_binary(t.body().as_bytes()))?;
+        Some((None, path, text))
+    });
+    let covered: BTreeSet<(&str, Pos)> = edits.iter().map(|e| (e.path.as_str(), e.start)).collect();
+    let mut names: BTreeSet<&str> = plan.names.iter().map(String::as_str).collect();
+    names.insert(&plan.key);
+    // each place with the command that takes its group
+    let (mut found, mut ran) = (Vec::new(), HashSet::<Span>::default());
+    for (id, path, text) in read.chain(unread) {
+        if !sources.editable(analysis, &path) {
+            continue;
+        }
+        let code = crate::engine::tex::uncommented_text(text.body());
+        for name in &names {
+            let into = offset(name, &plan.key).unwrap_or(0);
+            for (from, _) in code.match_indices(name) {
+                let (before, after) = (&code[..from], &code[from + name.len()..]);
+                let at = text.pos(from);
+                let word = before.ends_with('\\') && plan.names.iter().any(|n| n == name) && {
+                    let next = Site { path: path.clone(), start: at, end: at };
+                    !after.starts_with(|c| letter_at(analysis, &next, c))
+                };
+                let taker = if word { None } else { taker(before, after) };
+                let key = Pos::new(at.line, at.col + into);
+                if !word && taker.is_none()
+                    || covered.contains(&(path.as_str(), key))
+                    || id.is_some_and(|id| verbatim.holds(id, at.line, at.col))
+                {
+                    continue;
+                }
+                let span = |at: Pos| Span { file: id.unwrap_or_default(), line: at.line, col: at.col };
+                let own: Vec<Span> = id.iter().flat_map(|_| taker.map(|t| span(text.pos(t)))).collect();
+                let own: Vec<Span> = own.into_iter().chain(id.filter(|_| !word).map(|_| span(at))).collect();
+                ran.extend(own.iter().copied());
+                found.push((path.clone(), at, own));
+            }
+        }
+    }
+    if found.is_empty() {
+        return Vec::new();
+    }
+    let facts = &analysis.facts;
+    let mut met: HashSet<Span> = HashSet::default();
+    met.extend(ran.iter().filter(|s| facts.slots.contains_key(s)));
+    met.extend(facts.expansions.iter().map(|e| e.span).filter(|s| ran.contains(s)));
+    met.extend(facts.occurrences.iter().map(|o| o.span).filter(|s| ran.contains(s)));
+    met.extend(facts.text.at.iter().map(|s| s.span).filter(|s| ran.contains(s)));
+    found.retain(|(.., own)| !own.iter().any(|s| met.contains(s)));
+    let shown = |path: &str| {
+        std::path::Path::new(path).strip_prefix(&dir).unwrap_or(std::path::Path::new(path)).display().to_string()
+    };
+    let main = analysis.file_name(analysis.main_file);
+    let mut out: Vec<_> = found.into_iter().map(|(path, at, _)| (path != main, shown(&path), at)).collect();
+    out.sort();
+    out.dedup();
+    out.into_iter().map(|(_, path, at)| (path, at.line)).collect()
+}
+
+/// The control word that takes the group (`{x}`, `[a,x]`, `{x!50}`) or the `\csname` a bare name between `before` and
+/// `after` is a whole item of, by its byte.
+fn taker(before: &str, after: &str) -> Option<usize> {
+    let (head, tail) = (before.trim_end(), after.trim_start());
+    if let Some(at) = head.strip_suffix("csname") {
+        return tail.starts_with("\\endcsname").then(|| at.rfind('\\')).flatten();
+    }
+    if !head.ends_with(['{', '[', ',', '=']) || !tail.starts_with(['}', ']', ',', '=', '!']) {
+        return None;
+    }
+    // an empty line ends an argument, as it ends the search
+    let part = head.rfind("\n\n").map_or(0, |i| i + 1);
+    let mut depth = 0;
+    let open = head[part..].char_indices().rev().find(|(_, c)| {
+        match c {
+            '}' | ']' => depth += 1,
+            '{' | '[' if depth > 0 => depth -= 1,
+            '{' | '[' => return true,
+            _ => {}
+        }
+        false
+    });
+    let open = part + open?.0;
+    // items of running text hold spaces
+    let list = &head[open + 1..];
+    if list.split(',').any(|item| !item.contains(['=', '{']) && item.trim().contains(char::is_whitespace)) {
+        return None;
+    }
+    let mut at = open;
+    let mut depth = 0;
+    for (i, c) in head[part..open].char_indices().rev() {
+        match c {
+            '}' | ']' => depth += 1,
+            '{' | '[' if depth > 0 => depth -= 1,
+            '{' | '[' => break,
+            '\\' if depth == 0 => return Some(part + i),
+            _ => {}
+        }
+        at = part + i;
+    }
+    Some(at)
+}
+
+/// The one way to a rename. `run` analyzes the document again as `analysis` did, with the edited texts in the overlay.
+/// The edits are handed out only if that run gives the same document but for the name.
+pub fn rename(
+    analysis: &Analysis,
+    sources: &Sources,
+    (path, at): (&str, Pos),
+    (name, is_command): (&str, bool),
+    new_name: &str,
+    run: impl FnOnce() -> Option<Analysis>,
+) -> Result<Renamed, String> {
+    let plan = plan(analysis, sources, path, at, name, is_command)?;
+    let edits = edits(&plan, analysis, new_name)?;
+    if edits.is_empty() {
+        return Ok(Renamed { edits, note: None });
+    }
+    if analysis.stopped() {
+        return Err(format!("the run stops early, so nothing shows that renaming `{}` is safe", plan.key));
+    }
+    let mut texts: BTreeMap<&str, String> = BTreeMap::new();
+    for edit in edits.iter().rev() {
+        let text = sources.get(&edit.path).ok_or_else(|| format!("{} cannot be read", edit.path))?;
+        let new = texts.entry(&edit.path).or_insert_with(|| text.body().to_string());
+        let (Some(from), Some(to)) = (text.offset(edit.start), text.offset(edit.end)) else {
+            return Err(format!("{}:{} changed since it was read", edit.path, edit.start.line));
+        };
+        new.replace_range(from..to, &edit.replacement);
+    }
+    let files = texts.into_iter().map(|(path, text)| (std::path::Path::new(path), text));
+    let after = {
+        let _placed = crate::project::overlay::placed(crate::project::overlay::set, files);
+        run().filter(|a| !a.stopped())
+    };
+    let after = after.ok_or_else(|| format!("the run with `{new_name}` did not end, so nothing was renamed"))?;
+    let new = crate::engine::tex::bare_name(new_name);
+    match (Proof { plan: &plan, new, edits: &edits }).parts(analysis, &after) {
+        Some((place, what)) => {
+            Err(format!("renaming `{}` to `{new}` would change the document at {place}: {what}", plan.key))
+        }
+        None => {
+            let note = told(&plan.key, &left(analysis, sources, &plan, &edits));
+            Ok(Renamed { edits, note })
+        }
+    }
+}
+
+/// A row of what a run did, by file and line: an edit moves columns only.
+type Row = ((String, u32), String);
+
+struct Proof<'a> {
+    plan: &'a Plan,
+    new: &'a str,
+    edits: &'a [Edit],
+}
+
+impl Proof<'_> {
+    /// Where the two runs first part and how.
+    fn parts(&self, before: &Analysis, after: &Analysis) -> Option<(String, String)> {
+        let (was, is) = (Self::rows(before, |t| self.canon(t)), Self::rows(after, |t| self.canon(t)));
+        let named = |of: &Analysis, name: &dyn Fn(&str) -> String| -> BTreeSet<Row> {
+            let own = of.facts.defs.iter().filter(|d| of.project_file(d.span.file));
+            own.map(|d| (row(of, d.span), format!("`\\{}` is bound", name(of.interner.name(d.name))))).collect()
+        };
+        let moved = |name: &str| match self.plan.names.iter().any(|n| n == name) {
+            true => name.replacen(&self.plan.key, self.new, 1),
+            false => name.to_string(),
+        };
+        // A key also names what no family holds (`r@⟨key⟩`), so the other names are told apart up to the key.
+        let held: BTreeSet<String> = self.plan.names.iter().map(|n| moved(n)).chain(self.plan.names.clone()).collect();
+        let rest = |name: &str| if held.contains(name) { name.to_string() } else { self.canon(name) };
+        let names = [named(before, &|n| rest(&moved(n))), named(after, &|n| rest(n))];
+        let mut first: Vec<(&Row, bool)> = names[0].difference(&names[1]).map(|r| (r, true)).collect();
+        first.extend(names[1].difference(&names[0]).map(|r| (r, false)));
+        first.extend(was.difference(&is).map(|r| (r, true)));
+        first.extend(is.difference(&was).map(|r| (r, false)));
+        let page = self.page(before, after).map(|(at, what)| (row(before, at), what));
+        let told = |(row, lost): (&Row, bool)| {
+            (row.0.clone(), format!("{} {}", row.1, if lost { "only before" } else { "only after" }))
+        };
+        let found = first.into_iter().map(told).chain(page).min()?;
+        let ((path, line), what) = found;
+        Some((format!("{path}:{line}"), what))
+    }
+
+    fn canon(&self, text: &str) -> String {
+        text.replace(self.new, &self.plan.key)
+    }
+
+    /// What a run reports, how it decides and which colours it finds.
+    fn rows(of: &Analysis, canon: impl Fn(&str) -> String) -> BTreeSet<Row> {
+        let facts = &of.facts;
+        // messages count columns
+        let said =
+            |text: &str| -> String { canon(text).chars().map(|c| if c.is_ascii_digit() { '0' } else { c }).collect() };
+        let own = |span: &Span| of.project_file(span.file);
+        let mut out: BTreeSet<Row> =
+            facts.diagnostics.iter().map(|d| (row(of, d.span), format!("`{}`", said(&d.message)))).collect();
+        out.extend(facts.raised.iter().map(|r| (row(of, r.span), format!("`{}`", said(&r.text)))));
+        out.extend(
+            facts.conditionals.iter().filter(|c| own(&c.at)).map(|c| {
+                (row(of, c.at), format!("`\\{}` takes its arm {:?}", canon(of.interner.name(c.name)), c.taken))
+            }),
+        );
+        out.extend(facts.color_uses.iter().filter(|c| own(&c.span)).map(|c| {
+            let known = if c.defined { "known" } else { "not known" };
+            (row(of, c.span), format!("the color `{}` is {known}", canon(&c.name)))
+        }));
+        out
+    }
+
+    /// The pages' characters, their fonts and the pages' ends. A character may differ only where an edited name is
+    /// printed.
+    fn page(&self, before: &Analysis, after: &Analysis) -> Option<(Span, String)> {
+        let (was, is) = (&before.facts.text, &after.facts.text);
+        let [a, b] = [was, is].map(|t| t.chars.chars().collect::<Vec<char>>());
+        let [key, new] = [&self.plan.key[..], self.new].map(|n| n.chars().collect::<Vec<char>>());
+        let at = |i: usize| was.at.get(i).or(was.at.iter().next_back()).map_or(Span::default(), |s| s.span);
+        let shown = |t: &[char], i: usize| t[i.min(t.len())..].iter().take(PART).collect::<String>();
+        let edited = |span: Span| {
+            let (path, at) = (before.file_name(span.file), Pos::of(span));
+            // a control sequence starts one before its name
+            let from = |e: &Edit| Pos::new(e.start.line, e.start.col.saturating_sub(1));
+            self.edits.iter().any(|e| e.path == path && from(e) <= at && at < e.end)
+        };
+        let (mut i, mut j, mut printed) = (0, 0, false);
+        while i < a.len() || j < b.len() {
+            if i < a.len() && j < b.len() && a[i] == b[j] {
+                (i, j) = (i + 1, j + 1);
+                continue;
+            }
+            let back = (0..=key.len().min(i).min(j))
+                .find(|&p| a[i - p..].starts_with(&key) && b[j - p..].starts_with(&new) && edited(at(i - p)));
+            let Some(p) = back else {
+                return Some((at(i), format!("the page reads `{}` and then `{}`", shown(&a, i), shown(&b, j))));
+            };
+            (i, j, printed) = (i - p + key.len(), j - p + new.len(), true);
+        }
+        let ends = |t: &crate::analysis::facts::Text| t.pages.iter().map(|p| (p.0, p.2)).collect::<Vec<_>>();
+        if was.pages.len() != is.pages.len() || !printed && ends(was) != ends(is) {
+            return Some((at(a.len()), "the pages end elsewhere".to_string()));
+        }
+        if printed {
+            return None;
+        }
+        let state =
+            |of: &Analysis, i: usize| format!("{:?}", of.font_states.get(usize::from(of.facts.text.at[i].font_state)));
+        let mut same: BTreeSet<(u16, u16)> = BTreeSet::new();
+        let other = (0..was.at.len().min(is.at.len())).find(|&i| {
+            let pair = (was.at[i].font_state, is.at[i].font_state);
+            !same.contains(&pair) && (state(before, i) != state(after, i) || !same.insert(pair))
+        })?;
+        Some((at(other), format!("`{}` is set in another font", shown(&a, other))))
+    }
+}
+
+/// Characters of the page a refusal shows.
+const PART: usize = 20;
+
+fn row(analysis: &Analysis, span: Span) -> (String, u32) {
+    (analysis.short_name(span.file).to_string(), span.line)
 }

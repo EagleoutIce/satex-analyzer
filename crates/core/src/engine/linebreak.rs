@@ -829,7 +829,9 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
             match items.get(e) {
                 Some(Kp::Box { chr: Some(_), .. } | Kp::Kern { explicit: false, .. }) => e += 1,
                 None
-                | Some(Kp::Whatsit | Kp::Moved(_) | Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { .. })
+                | Some(
+                    Kp::Whatsit | Kp::Moved(_) | Kp::Mark(..) | Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { .. },
+                )
                 | Some(Kp::Box { kind: Kind::Accent, .. }) => break true,
                 _ => break false,
             }

@@ -2789,8 +2789,12 @@ impl Machine<'_> {
             Syntax::Nothing if matches!(self.name(self.env.identity(by)), "underline" | "overline") => {
                 self.await_math_operand(span);
             }
-            Syntax::Whatsit if self.text_pose.is_some() && self.name(self.env.identity(by)) == "pdfrestore" => {
-                self.text_pose = None;
+            Syntax::Whatsit if matches!(self.name(self.env.identity(by)), "pdfsave" | "pdfrestore") => {
+                let save = self.name(self.env.identity(by)) == "pdfsave";
+                if !save {
+                    self.text_pose = None;
+                }
+                crate::analysis::observe::graphics_state(self, if save { "q" } else { "Q" }, span);
             }
             Syntax::Whatsit if matches!(self.name(self.env.identity(by)), "pdfendlink" | "pdfendthread") => {
                 self.pdf_nesting(by, span);
@@ -3186,7 +3190,17 @@ impl Machine<'_> {
                 }
             }
             Syntax::PicFile => {
-                self.read_file_name();
+                let name = self.read_file_name();
+                // XeTeX reads by content: `\XeTeXpdffile` PDF only, `\XeTeXpicfile` neither PDF nor GIF.
+                let pdf = self.name(self.env.identity(by)) == "XeTeXpdffile";
+                let data = crate::analysis::observe::image(self, &name, span)
+                    .and_then(|p| crate::project::overlay::read_bytes(&p).ok());
+                if data.is_some_and(|data| match pdf {
+                    true => !data[..data.len().min(1024)].windows(5).any(|w| w == b"%PDF-"),
+                    false => data.starts_with(b"%PDF-") || data.starts_with(b"GIF8"),
+                }) {
+                    self.tex_error(&format!("Unable to load picture or PDF file '{name}'"), span);
+                }
                 self.scan_keywords(
                     &["width", "height", "rotated"],
                     &["crop", "media", "bleed", "trim", "art"],
@@ -3317,31 +3331,33 @@ impl Machine<'_> {
                     Some(0 | 2) => Some("crop"),
                     _ => None,
                 };
-                let pdf = path.as_ref().is_some_and(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pdf")));
                 // A PDF this run made through `\write18` replaces the file on disk.
                 let produced = self.produced_page(&crate::engine::source::file_name(&name));
-                let read = |p: std::path::PathBuf| crate::project::overlay::read_bytes(&p).ok();
-                if let Some(path) = path.as_ref().filter(|_| produced.is_none()) {
-                    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or_default();
-                    if let Some(why) = read(path.clone()).and_then(|data| crate::engine::pdfbox::damaged(ext, &data)) {
-                        self.tex_error(&format!("reading image {name} failed: {why}"), span);
-                    }
+                let data = path
+                    .as_ref()
+                    .filter(|_| produced.is_none())
+                    .and_then(|p| crate::project::overlay::read_bytes(p).ok());
+                let ext = path.as_ref().and_then(|p| p.extension()?.to_str()).unwrap_or_default();
+                let kind = crate::engine::pdfbox::image_type(ext, data.as_deref().unwrap_or_default());
+                if let Some(why) = data.as_ref().and_then(|data| crate::engine::pdfbox::damaged(ext, data)) {
+                    self.tex_error(&format!("reading image {name} failed: {why}"), span);
                 }
+                let pdf = kind == "pdf";
                 let size = match pdf {
                     _ if produced.is_some() => {
                         produced.flatten().filter(|_| page == Some(1) && spec == [None; 3] && which.is_some())
                     }
-                    true => path
+                    true => data
                         .filter(|_| spec == [None; 3])
                         .zip(which)
                         .zip(page)
-                        .and_then(|((p, w), n)| crate::engine::pdfbox::page_box(&read(p)?, w, n)),
+                        .and_then(|((d, w), n)| crate::engine::pdfbox::page_box(&d, w, n)),
                     false => {
                         let param = self.intern("pdfimageresolution");
                         let dpi = self.env.value(param).as_int();
-                        path.filter(|_| spec == [None; 3])
+                        data.filter(|_| spec == [None; 3])
                             .zip(dpi)
-                            .and_then(|(p, dpi)| crate::engine::pdfbox::raster_size(&read(p)?, dpi))
+                            .and_then(|(d, dpi)| crate::engine::pdfbox::raster_size(&d, dpi))
                     }
                 };
                 let pages = if pdf { Value::Unknown } else { Value::Int(1) };

@@ -52,7 +52,7 @@ fn every_example_of_a_query_runs() {
         return;
     }
     const PICTURE: &str = "\\documentclass{article}\n\\usepackage{geometry,graphicx,tikz}\n\\begin{document}\n\
-        \\begin{tikzpicture}\n  \\draw (0,0) -- (1,1);\n\\end{tikzpicture}\nFigure 1\n\\end{document}\n";
+        \\begin{tikzpicture}\n  \\draw (0,0) -- (1,1);\n\\end{tikzpicture}\n\\section{A}\nFigure 1\n\\end{document}\n";
     let dir = folder("examples", &[("main.tex", PICTURE)]);
     let queries: Vec<_> = satex::queries::query::Query::listed().collect();
     let check = |(name, query): (&str, satex::queries::query::Query)| {
@@ -115,7 +115,9 @@ fn a_name_after_a_query_keeps_the_rows_about_it() {
     files.sort_unstable();
     files.dedup();
     assert_eq!(files.len(), draw.len(), "one row a file: {draw:?}");
-    assert!(ask("exports", "nothing-is-called-so").is_empty());
+    let nothing = ["query", "exports", "nothing-is-called-so", "-f", "a.tex", "--format", "json"];
+    let (code, out, _) = satex(&dir, &nothing);
+    assert_eq!((code, out.trim()), (1, "[]"));
 }
 
 #[test]
@@ -505,7 +507,7 @@ fn filled(word: &str, after_query: bool) -> Option<String> {
         match word {
             "FILE" => "main.tex",
             "NAME" if after_query => "files",
-            "NAME" => "\\foo",
+            "NAME" => "foo",
             "PKG" => "geometry",
             "LIST" => "list.txt",
             "limits.<name>=<value>" => "limits.steps=1000000",
@@ -534,7 +536,7 @@ fn every_command_the_documentation_shows_runs() {
 
     let filler = "Text.\n\n".repeat(30);
     let main = format!(
-        "\\documentclass{{article}}\n\\usepackage{{booktabs}}\n\\newif\\ifdraft\n\\newcommand{{\\foo}}{{x}}\n\\def\\gap{{y}}\n\
+        "\\documentclass{{article}}\n\\usepackage{{booktabs}}\n\\newif\\iffoo\n\\newcommand{{\\foo}}{{x}}\n\\def\\gap{{y}}\n\
          \\begin{{document}}\n\\section{{A}}\n\\foo\n{filler}\\end{{document}}\n"
     );
     let shipped = ["doc/src/readme/typo.tex", "doc/src/wiki/how/example.tex"]

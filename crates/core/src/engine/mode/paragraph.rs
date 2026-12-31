@@ -112,6 +112,7 @@ impl Machine<'_> {
         let on_page = self.mode == Modes::VERTICAL;
         if on_page && !self.page_empty() {
             self.page_takes_glue("parskip");
+            self.page_may_break(&Item::Glue(Dim::exact(0), None));
         }
         if on_page {
             let start = Some(crate::analysis::observe::paragraph_head(self, span)).filter(|s| self.own_file(s.file));
@@ -123,6 +124,8 @@ impl Machine<'_> {
             {
                 text.par_starts.push((at, start));
             }
+            // tex.web § 1091: the page builder has taken `\parskip`, and `along` counts the depth before it.
+            *self.main_depth = Dim::exact(0);
         }
         self.mode = self.mode.map(|m| if m.meets(Modes::ANY_VERTICAL) { Modes::HORIZONTAL } else { m });
         if self.in_cell()
@@ -331,8 +334,8 @@ impl Machine<'_> {
         self.env.set_value(sym, badness.map_or(Value::Unknown, Value::Int), true);
     }
 
-    /// tex.web §§ 658-667
-    pub(super) fn hpack_badness(&self, n: &Natural, w: Dim) -> Option<i64> {
+    /// tex.web §§ 658-667, 672-678
+    pub(super) fn pack_badness_of(&self, n: &Natural, w: Dim) -> Option<i64> {
         Some(self.pack_badness(&self.kp_list(n.para.items?), n.along.known()?, w.known()?))
     }
 
@@ -375,6 +378,14 @@ impl Machine<'_> {
             Some(1..) if width.known().is_none() => {
                 let l = self.engine_sym_fmt(format_args!("parshape.l1"));
                 self.env.value(l).as_dimen().map_or(width, Dim::exact)
+            }
+            // tex.web §§ 848, 849: `\hangafter` lines stand before the indented ones
+            _ if width.known().is_none() && self.no_par_shape() => {
+                match (self.int_parameter("hangafter"), self.dimen_parameter("hangindent").known()) {
+                    (Some(1..), _) => self.dimen_parameter("hsize"),
+                    (Some(_), Some(hang)) => self.dimen_parameter("hsize").reduced_by(Dim::exact(hang.abs())),
+                    _ => width,
+                }
             }
             _ => width,
         }
@@ -657,7 +668,14 @@ impl Machine<'_> {
     /// `over`: the count, largest excess and width where surely overfull. An exact run's visits all happen, so a
     /// fitting one says nothing of another.
     pub(crate) fn note_overfull(&mut self, kind: Wide, over: Option<(u32, Scaled, Scaled)>, fits: bool) {
-        let Some(at) = self.file_call.map(|c| c.1).filter(|c| self.own_file(c.file)) else { return };
+        let Some((_, at)) = self.file_call else { return };
+        self.note_overfull_at(at, kind, over, fits);
+    }
+
+    pub(super) fn note_overfull_at(&mut self, at: Span, kind: Wide, over: Option<(u32, Scaled, Scaled)>, fits: bool) {
+        if !self.own_file(at.file) {
+            return;
+        }
         let exact = self.exact();
         let o = self.out.facts.overfull.entry((at, kind)).or_insert(Overfull {
             count: 0,
@@ -978,7 +996,7 @@ impl Machine<'_> {
             ..Natural::default()
         };
         let mut after = after;
-        let moved = before.para.moved.is_some();
+        let moved = before.para.moved.is_some() && !self.moves_marks(&before);
         if only && to == Modes::INTERNAL_VERTICAL {
             self.lone_line(&before, &n, &mut after);
             after.para.items = self.line_record(&before, &n).filter(|_| n.forced.is_empty() && !moved);
@@ -1080,16 +1098,20 @@ impl Machine<'_> {
         }
     }
 
+    /// Marks alone move out of its lines, which take no room.
+    fn moves_marks(&self, n: &Natural) -> bool {
+        use crate::engine::linebreak::Kp;
+        n.para.items.is_some_and(|id| self.kp_list(id).iter().all(|k| !k.moves_out() || matches!(k, Kp::Mark(..))))
+    }
+
     /// tex.web §§ 889-890, tex.web § 890
     pub(super) fn line_record(&mut self, before: &Natural, n: &Natural) -> Option<u32> {
-        use crate::engine::linebreak::Kp;
+        use crate::engine::linebreak::{Kind, Kp};
         let mut items = before.para.vlist;
         if before.tail[0] == Last::Empty {
             return items;
         }
         let hlist = self.kp_list(before.para.items?);
-        let [width, reach] = self.line_shape();
-        let w = width.known().filter(|_| reach == width)?;
         if before.prior || before.para.lines != before.para.since || n.para.lost {
             return None;
         }
@@ -1098,8 +1120,11 @@ impl Machine<'_> {
         // tex.web § 889
         let mut adjusts = Vec::new();
         for (at, k) in hlist.iter().enumerate().filter(|(_, k)| k.moves_out()) {
-            let Kp::Moved(Some(list)) = *k else { return None };
-            adjusts.push((at, list));
+            match *k {
+                Kp::Moved(Some(list)) => adjusts.push((at, self.kp_list(list))),
+                Kp::Mark(..) => adjusts.push((at, vec![*k])),
+                _ => return None,
+            }
         }
         let mut adjusts = adjusts.into_iter().peekable();
         let lines = match std::mem::take(&mut self.scratch.lines) {
@@ -1110,6 +1135,17 @@ impl Machine<'_> {
             }
             _ => return None,
         };
+        // An indented line stands for its reach, and is no box to take back.
+        let [width, reach] = self.line_shape();
+        let (w, kind) = match (width.known(), reach.known()) {
+            (Some(w), Some(reach)) if w == reach => (w, Kind::H(Default::default())),
+            (Some(_), Some(reach)) => (reach, Kind::Lines),
+            // a lone line before any hanging one stands as in a plain paragraph
+            _ if lines.len() == 1 && self.int_parameter("hangafter").is_some_and(|k| k > 0) && self.no_par_shape() => {
+                (self.first_line_width().known()?, Kind::H(Default::default()))
+            }
+            _ => return None,
+        };
         let pens = self.line_penalties(lines.len())?;
         let mut prev = before.above();
         for (k, &(h, d, line, disc, end)) in lines.iter().enumerate() {
@@ -1117,20 +1153,9 @@ impl Machine<'_> {
                 let g = self.interline_spec(pd, Dim::exact(h))?;
                 self.kp_push(&mut items, Kp::glue(g));
             }
-            self.kp_push(
-                &mut items,
-                Kp::Box {
-                    w,
-                    h,
-                    d,
-                    chr: None,
-                    lig: 0,
-                    line,
-                    kind: crate::engine::linebreak::Kind::H(Default::default()),
-                },
-            );
-            while let Some((_, list)) = adjusts.next_if(|&(at, _)| at <= end || k + 1 == lines.len()) {
-                self.kp_list(list).into_iter().for_each(|k| self.kp_push(&mut items, k));
+            self.kp_push(&mut items, Kp::Box { w, h, d, chr: None, lig: 0, line, kind });
+            while let Some((_, list)) = adjusts.next_if(|(at, _)| *at <= end || k + 1 == lines.len()) {
+                list.into_iter().for_each(|k| self.kp_push(&mut items, k));
             }
             // tex.web § 890
             if let Some(&pen) = pens.get(k) {

@@ -632,7 +632,22 @@ fn run() -> Result<(), String> {
     if let Some(Command::Query { name: Some(name), list: false, request: None, text, prefix, for_, args, .. }) =
         &cli.command
     {
-        satex::cli::query::known(name, text.is_some(), prefix.is_some(), for_.as_deref(), args)?;
+        let query = satex::cli::query::known(name, text.is_some(), prefix.is_some(), for_.as_deref(), args)?;
+        if let Some(Command::Query { at, depth, installed, against, package, min_tokens, within, texlive, .. }) =
+            &cli.command
+        {
+            let given = [
+                ("--at", at.is_some() && cli.inject.is_none()),
+                ("--depth", depth.is_some()),
+                ("--installed", *installed),
+                ("--against", !against.is_empty()),
+                ("--package", !package.is_empty()),
+                ("--min-tokens", min_tokens.is_some()),
+                ("--within", *within),
+                ("--texlive", texlive.is_some()),
+            ];
+            satex::cli::query::foreign(query, &given)?;
+        }
     }
     if let Some(note) = cli.command.as_ref().and_then(Command::alias_note) {
         anstream::eprintln!("{}", render::report(&format!("satex: {note}")));
@@ -943,7 +958,7 @@ fn run_on(
             satex::cli::warm::reclaim(path);
             let bytes = satex::project::overlay::read_bytes(path).map_err(|e| format!("{}: {e}", path.display()))?;
             if satex::engine::source::binary(&bytes) {
-                return Err(format!("{}: not a text file", path.display()));
+                return Err(format!("{}: {}", path.display(), satex::engine::source::not_text(&bytes)));
             }
             satex::engine::source::read_text(bytes)
         }
@@ -1630,7 +1645,8 @@ fn layered(
     }
     let (mut cfg, mut layers) =
         if cli.no_config { (Config::default(), Vec::new()) } else { Config::discover_trusting(dir, trust(cli)) };
-    if let Some(profile) = profile(&cfg)? {
+    let active = profile(&cfg)?;
+    if let Some(profile) = active {
         cfg.apply_profile(profile)?;
     }
     if let Some(path) = &cli.config {
@@ -1640,7 +1656,13 @@ fn layered(
     for assignment in &cli.set {
         let (path, value) =
             assignment.split_once('=').ok_or_else(|| format!("--set {assignment}: expected PATH=VALUE"))?;
-        cfg.set(path.trim(), value)?;
+        let path = path.trim();
+        cfg.set(path, value)?;
+        // the profile in force was merged before: what is set in its block applies to the run too
+        let block = active.map(|p| format!("profiles.{}.", p.as_str()));
+        if let Some(key) = block.and_then(|block| path.strip_prefix(&block)) {
+            cfg.set(key, value)?;
+        }
     }
     let given =
         satex::project::origins::Given { files: layers.clone(), named: cli.config.clone(), sets: cli.set.clone() };

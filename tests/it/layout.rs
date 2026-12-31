@@ -51,6 +51,33 @@ fn an_hbox_too_narrow_for_its_material_is_reported_by_its_excess() {
     );
 }
 
+/// tex.web §§ 1199-1202: the box of a formula alone on its lines is packed to `\displaywidth` only when it passes it.
+/// pdflatex says the same excess for each.
+#[test]
+fn a_display_wider_than_its_line_is_reported_by_its_excess() {
+    if !installed() {
+        return;
+    }
+    let sum = "a+b+c+d+e+f+g+h+i+j+k+l+m+n+o+p+q+r+s+t+u+v+w+x+y+z+a+b+c+d+e+f+g+h+i+j+k";
+    for (name, body, excess) in [
+        ("brackets", "\\[\\hbox to 500pt{}\\]".to_string(), "155.0"),
+        ("dollars", format!("$${sum}$$"), "123.7493"),
+        ("equation", format!("\\begin{{equation}}{sum}\\end{{equation}}"), "123.7493"),
+        ("sum", format!("\\[{sum}+l+m+n\\]"), "165.04576"),
+    ] {
+        let said = format!("overfull-box 4: the box closed here is {excess}pt too wide for its 345.0pt width");
+        assert_eq!(found(&format!("display-{name}"), &body), [said], "{body}");
+    }
+    for (name, body) in [
+        ("fits", "\\[a+b\\hbox to 300pt{}\\]"),
+        ("just", "\\[\\hbox to 345pt{}\\]"),
+        ("shrinks", "\\[\\hbox to 300pt{}\\hskip 100pt minus 1fil b\\]"),
+        ("number", "\\begin{equation}\\hbox to 340pt{}\\end{equation}"),
+    ] {
+        assert_eq!(found(&format!("display-{name}"), body), Vec::<String>::new(), "{body}");
+    }
+}
+
 #[test]
 fn boxes_tex_does_not_report_are_quiet() {
     if !installed() {

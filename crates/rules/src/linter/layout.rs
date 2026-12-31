@@ -62,7 +62,8 @@ never rewrites the text itself.",
 § 649). Material wider than that, after all its glue shrank, sticks out of
 the box, and TeX writes `Overfull \\hbox (…pt too wide) detected at line …`
 to the log (§ 666). The rule reports that line's box by the same amount,
-only where its material and width were known on every visit.
+only where its material and width were known on every visit.  A displayed
+formula wider than its line is such a box too.
 
 Fix by widening the box, shortening its material, or giving it infinitely
 shrinkable glue (`\\hss`) where sticking out is meant.",

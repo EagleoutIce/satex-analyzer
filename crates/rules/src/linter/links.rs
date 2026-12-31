@@ -250,7 +250,7 @@ impl Written {
     fn edit(&self, report: &Report, text: &str) -> Option<Vec<Edit>> {
         let source = report.edits().sources.get(&self.path).filter(|_| !self.computed)?;
         let (start, end) = (source.pos(self.from), source.pos(self.to));
-        Some(vec![Edit { path: self.path.clone(), start, end, replacement: text.into() }])
+        Some(vec![Edit { was: None, path: self.path.clone(), start, end, replacement: text.into() }])
     }
 }
 

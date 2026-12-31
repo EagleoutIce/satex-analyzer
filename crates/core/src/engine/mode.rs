@@ -428,7 +428,9 @@ impl Machine<'_> {
     /// `take` leaves the register void without a save-stack entry (tex.web § 1079).
     pub(crate) fn fetch_box(&mut self, n: Option<i64>, take: bool) -> BoxState {
         self.side_effects += 1;
+        self.scratch.box_writes_from = Some(self.pending_count());
         let Some(n) = n else {
+            self.box_writes_used(&Value::Unknown);
             if take {
                 self.weaken_boxes(true);
             }
@@ -438,12 +440,8 @@ impl Machine<'_> {
         let state = self.box_state(n);
         if state != BoxState::Void {
             crate::analysis::observe::used(self, n, take);
-            if let Value::Facts(writes) = self.box_fact(n, "wr")
-                && let Some(spent) = self.box_writes_again(&writes)
-                && !take
-            {
-                self.set_box_slot(Some(n), "wr", spent);
-            }
+            let writes = self.box_fact(n, "wr");
+            self.box_writes_used(&writes);
         }
         self.scratch.box_ends = match state {
             BoxState::HBox => match self.box_fact_slot(n, "ends") {

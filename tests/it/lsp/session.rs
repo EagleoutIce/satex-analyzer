@@ -294,6 +294,37 @@ fn rest(server: &mut Server, dir: &Path, open: &[(String, String)], last: &mut B
     last.retain(|uri, _| open.iter().any(|(name, _)| fixture_uri(&dir.join(name)) == *uri));
 }
 
+/// A file that leaves its root is analyzed on its own, one that joins it under the root: as a fresh server does.
+#[test]
+fn a_file_that_leaves_its_root_or_joins_it_is_shown_as_by_a_fresh_server() {
+    let dir = folder("leaves");
+    let (main, part) = (dir.join("main.tex"), dir.join("part.tex"));
+    let reading = format!("{CATCODES}\\def\\hello{{}}\n\\input part \n\\end\n");
+    let without = format!("{CATCODES}\\def\\hello{{}}\n\\end\n");
+    let text = "\\hello \\nope\n";
+    std::fs::write(&main, &reading).unwrap();
+    std::fs::write(&part, text).unwrap();
+    let open = [("main.tex".to_string(), String::new()), ("part.tex".to_string(), String::new())];
+    let both = |main_text: &str| {
+        let mut server = begun(&dir, json!({}));
+        server.open_text(&main, main_text);
+        server.open_text(&part, text);
+        let mut shown = BTreeMap::new();
+        rest(&mut server, &dir, &open, &mut shown);
+        (server, shown)
+    };
+    for (first, then) in [(&reading, &without), (&without, &reading)] {
+        let (mut session, mut shown) = both(first);
+        session.change(&main, 2, then);
+        rest(&mut session, &dir, &open, &mut shown);
+        let (fresh, wanted) = both(then);
+        assert_eq!(shown, wanted, "after {first:?} then {then:?}");
+        session.shutdown();
+        fresh.shutdown();
+    }
+    std::fs::remove_dir_all(dir).ok();
+}
+
 fn walk(seed: u64) {
     let dir = folder(&format!("walk-{seed}"));
     let mut random = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
@@ -613,6 +644,28 @@ fn a_refused_rename_is_a_failed_request() {
     let id = server.request("textDocument/rename", params);
     let answer = server.response(id);
     assert_eq!(answer["error"]["code"], -32803, "{answer}");
+    server.shutdown();
+    std::fs::remove_dir_all(dir).ok();
+}
+
+#[test]
+fn a_rename_says_what_it_left() {
+    let dir = folder("left");
+    let main = dir.join("main.tex");
+    let text = format!("{CATCODES}\\def\\greet#1{{Hi}}\\greet{{a}}\n\\iffalse\\csname greet\\endcsname\\fi\n");
+    std::fs::write(&main, &text).unwrap();
+    let mut server = begun(&dir, json!({}));
+    server.open_text(&main, &text);
+    server.published();
+    let params = json!({
+        "textDocument": { "uri": fixture_uri(&main) }, "position": { "line": 1, "character": 6 }, "newName": "meet"
+    });
+    let id = server.request("textDocument/rename", params);
+    let told = server.notification("window/showMessage");
+    let message = "`greet` still stands in main.tex:3, which the run did not reach";
+    assert_eq!((&told["params"]["type"], &told["params"]["message"]), (&json!(2), &json!(message)), "{told}");
+    let answer = server.response(id);
+    assert!(answer["result"]["changes"].is_object(), "{answer}");
     server.shutdown();
     std::fs::remove_dir_all(dir).ok();
 }

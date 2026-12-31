@@ -9,7 +9,7 @@ use crate::engine::tex::{CatcodeTable, FileId, Span, Sym};
 use crate::linter::fix::{Applicability, Fix, Pos, Scan};
 use crate::linter::shared::{Unsure, arms, own_runaway};
 use crate::linter::{Category, Place, Ref, Report, Rule, Severity, Source};
-use crate::util::nearest::closest;
+use crate::util::nearest::{closest, meant};
 use crate::util::plural;
 pub use satex_reports::linter::correctness::*;
 
@@ -780,7 +780,7 @@ fn undefined_control_sequences(report: &mut Report) {
     let mut known: Option<Vec<String>> = None;
     let mut elsewheres: crate::fixed::HashMap<Sym, Option<String>> = crate::fixed::HashMap::default();
     let mut found = Vec::new();
-    let mut nearest: crate::fixed::HashMap<Sym, Option<String>> = crate::fixed::HashMap::default();
+    let mut nearest: crate::fixed::HashMap<Sym, Option<(String, bool)>> = crate::fixed::HashMap::default();
     let local: crate::fixed::HashSet<Sym> =
         report.analysis.facts.defs.iter().filter(|d| !d.global).map(|d| d.name).collect();
     for (met, expansion) in uses.iter().enumerate() {
@@ -861,12 +861,13 @@ fn undefined_control_sequences(report: &mut Report) {
                     && super::shared::providing_package(report.analysis, raw).is_none())
                 .then(|| {
                     let known = known.get_or_insert_with(|| scope_names(report.analysis));
-                    nearest.entry(expansion.name).or_insert_with(|| closest(raw, known).map(str::to_string)).clone()
+                    let near = || meant(raw, known).map(|(n, sure)| (n.to_string(), sure));
+                    nearest.entry(expansion.name).or_insert_with(near).clone()
                 });
                 let help = match near.flatten() {
                     _ if elsewhere.is_some() => format!("use `{name}` where it is defined"),
-                    Some(other) => {
-                        let edits = report.edits().rename_command(expansion.span, raw, &other);
+                    Some((other, sure)) => {
+                        let edits = sure.then(|| report.edits().rename_command(expansion.span, raw, &other)).flatten();
                         let fix = Fix::new(format!("did you mean `\\{other}`?"), LOAD_FIX, edits);
                         report.add_fix_as(severity, expansion.span, &name, message, fix);
                         continue;
@@ -911,12 +912,14 @@ fn call_at(report: &Report, name: &str, at: Span) -> Option<String> {
 fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<Fix> {
     let written = report.edits().text(at.file).and_then(|(_, text)| call_with_arguments(&text, at, name));
     let call = written.as_ref().filter(|w| w.1).map(|w| w.0.clone());
-    let mut packages = super::shared::packages_for(report.analysis, name, call.as_deref());
-    let mode = report.analysis.facts.expansions.iter().find(|e| e.span == at && e.meaning.undefined()).map(|e| e.mode);
-    if let Some((call, _)) = written.as_ref().filter(|w| !w.0.ends_with(name))
-        && let Some(math) = mode.and_then(|m| m.test(crate::engine::mode::Modes::ANY_MATH))
-    {
-        packages.retain(|p| super::shared::fits(report.analysis, p, call, math));
+    let uses = uses(report, name, at);
+    let mut packages = super::shared::packages_for(report.analysis, name, call.as_deref(), &uses);
+    // A use without arguments that fails under every package stands in the wrong place (`\toprule` outside a table).
+    // One with arguments shows that another command is meant.
+    // One in an environment that is missing too is not tried alone: the name may exist only there.
+    let alone = format!("\\{name}");
+    if packages.is_empty() && uses.iter().any(|u| u.trim_matches('$') == alone) {
+        packages = super::shared::packages_for(report.analysis, name, None, &[]);
     }
     let fix = |p: String| {
         let edits = report.edits().ensure_package(&p)?;
@@ -925,9 +928,96 @@ fn load_fixes(report: &Report, name: &str, at: crate::engine::tex::Span) -> Vec<
     packages.into_iter().filter_map(fix).collect()
 }
 
+/// The document's use of `name` at `at`, as texts to try a package with: inside the environments around it, and
+/// alone. Commands of the document that it holds are stubbed.
+fn uses(report: &Report, name: &str, at: Span) -> Vec<String> {
+    let analysis = report.analysis;
+    let Some((_, text)) = report.edits().text(at.file) else { return Vec::new() };
+    let offset = |span: Span| text.offset(crate::text::Pos::of(span));
+    let Some(from) = offset(at).and_then(|at| text.body().get(at..)) else { return Vec::new() };
+    let math = analysis.facts.expansions.iter().find(|e| e.span == at).map(|e| e.mode);
+    let math = math.and_then(|m| m.test(crate::engine::mode::Modes::ANY_MATH)) == Some(true);
+    let begin = format!("\\begin{{{name}}}");
+    let mut own = Vec::new();
+    if let Some(rest) = from.strip_prefix(&begin) {
+        let Some((after, _)) = after_arguments(rest) else { return Vec::new() };
+        let head = &from[..from.len() - after.len()];
+        // As written, if it is short: a list needs its items.
+        let end = format!("\\end{{{name}}}");
+        let written = from.find(&end).map(|i| &from[..i + end.len()]).filter(|w| w.lines().count() <= 30);
+        own.extend(written.map(str::to_string));
+        own.push(format!("{head}\nx\n{end}"));
+        if math {
+            own = own.iter().map(|u| format!("${u}$")).collect();
+        }
+    } else if let Some((call, _)) = call_with_arguments(&text, at, name) {
+        // In the argument of another missing command, the name may exist only there (`\\meter` in `\\SI`).
+        let around = analysis.facts.expansions.iter().filter(|e| {
+            e.meaning.undefined() && e.span.file == at.file && e.span.line == at.line && e.span.col < at.col
+        });
+        let around = around.filter_map(|e| {
+            let (outer, _) = call_with_arguments(&text, e.span, analysis.interner.name(e.name))?;
+            (offset(e.span)? + outer.len() > offset(at)?).then_some((e.span.col, outer))
+        });
+        let call = around.min_by_key(|o| o.0).map_or(call, |o| o.1);
+        // The rest of the line too: `\tikz\draw … ;` has no braces to end it.
+        let line = from.lines().next().filter(|_| !math && !call.ends_with(['}', ']'])).map(str::to_string);
+        own.push(if math { format!("${call}$") } else { call });
+        own.extend(line);
+    }
+    let (mut open, mut close, mut missing) = (String::new(), String::new(), false);
+    let before = &text.body()[..text.body().len() - from.len()];
+    for (i, begin) in before.match_indices("\\begin{") {
+        let Some((key, rest)) = before[i + begin.len()..].split_once('}') else { continue };
+        let commented = before[..i].rsplit('\n').next().is_some_and(|line| line.contains('%'));
+        if key == "document" || commented || rest.contains(&format!("\\end{{{key}}}")) {
+            continue;
+        }
+        if let Some((after, _)) = after_arguments(rest) {
+            open += &before[i..before.len() - after.len()];
+            open += "\n";
+            close.insert_str(0, &format!("\n\\end{{{key}}}"));
+            missing |= analysis.interner.lookup(key).is_none_or(|s| !analysis.env.is_defined(s));
+        }
+    }
+    let mut uses = Vec::new();
+    if !open.is_empty() {
+        // The environment around gives the mode itself.
+        uses.extend(own.iter().map(|u| format!("{open}{}{close}", u.trim_matches('$'))));
+    }
+    // Inside an environment that is missing too, the name may exist only there (`\\node` in `tikzpicture`).
+    if !missing {
+        uses.extend(own);
+    }
+    let stubs = |u: String| {
+        let words = u.split('\\').skip(1).map(|w| w.split(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or(""));
+        let mine = |w: &&str| {
+            let sym = analysis.interner.lookup(w);
+            *w != name
+                && sym.is_some_and(|s| {
+                    analysis
+                        .facts
+                        .defs
+                        .iter()
+                        .any(|d| d.name == s && d.package.is_none() && analysis.project_file(d.span.file))
+                })
+        };
+        let stubs: std::collections::BTreeSet<&str> = words.filter(mine).collect();
+        let stubs: String = stubs.iter().map(|w| format!("\\providecommand\\{w}{{}}")).collect();
+        stubs + &u
+    };
+    uses.into_iter().map(stubs).collect()
+}
+
 fn call_with_arguments(text: &crate::text::Text, at: crate::engine::tex::Span, name: &str) -> Option<(String, bool)> {
     let call = text.body().get(text.offset(crate::text::Pos::of(at))?..)?.lines().next()?;
-    let mut rest = call.strip_prefix('\\')?.strip_prefix(name)?;
+    let rest = call.strip_prefix('\\')?.strip_prefix(name)?;
+    let (rest, option) = after_arguments(rest)?;
+    Some((call[..call.len() - rest.len()].to_string(), option))
+}
+
+/// What follows a star and the arguments `rest` starts with, and whether one is optional.
+fn after_arguments(mut rest: &str) -> Option<(&str, bool)> {
     rest = rest.strip_prefix('*').unwrap_or(rest);
     let mut option = false;
     while let Some(open @ ('[' | '{')) = rest.chars().next() {
@@ -945,7 +1035,7 @@ fn call_with_arguments(text: &crate::text::Text, at: crate::engine::tex::Span, n
         option |= open == '[';
         rest = &rest[end.0 + 1..];
     }
-    Some((call[..call.len() - rest.len()].to_string(), option))
+    Some((rest, option))
 }
 
 fn defined_elsewhere(analysis: &crate::analysis::machine::Analysis, name: crate::engine::tex::Sym) -> Option<String> {
@@ -1261,11 +1351,13 @@ fn text_after_end(report: &mut Report) {
         let name = scan.group()?;
         (text.slice(name.inner_start, name.inner_end)? == "document").then_some(())?;
         let end = name.end;
-        let mut lines = text.body()[text.offset(end)?..].split('\n').zip(end.line..);
+        let rest = crate::engine::source::unix_ends(&text.body()[text.offset(end)?..]);
+        let mut lines = rest.split('\n').zip(end.line..);
         lines.find_map(|(line, n)| {
-            let before = line.len() - line.trim_start().len();
+            // a NUL is a character TeX ignores
+            let before = line.len() - line.trim_start_matches(|c: char| c.is_whitespace() || c == '\0').len();
             let rest = &line[before..];
-            let col = if n == end.line { end.col } else { 1 } + line[..before].chars().count() as u32;
+            let col = Pos::new(n, if n == end.line { end.col } else { 1 }).past(&line[..before]).col;
             (!rest.is_empty() && !rest.starts_with('%')).then(|| Span::new(o.span.file, n, col))
         })
     });
@@ -1291,10 +1383,12 @@ fn left_open(report: &Report) -> Option<Vec<super::Place>> {
     let ends = text.body().lines().zip(1..).skip(last.span.line as usize);
     let near = ends.flat_map(|(line, n)| line.match_indices("\\end{").map(move |(at, m)| (line, n, at, at + m.len())));
     let found = near
-        .filter_map(|(line, n, at, name)| Some((line[name..].split_once('}')?.0, n, line[..at].chars().count())))
+        .filter_map(|(line, n, at, name)| {
+            Some((line[name..].split_once('}')?.0, n, Pos::new(n, 1).past(&line[..at]).col))
+        })
         .find(|(name, ..)| closest(name, std::slice::from_ref(&last.key)).is_some());
     if let Some((_, line, col)) = found {
-        let at = Span { line, col: col as u32 + 1, ..last.span };
+        let at = Span { line, col, ..last.span };
         places.push(report.at(at).noted("this `\\end` has another name"));
     }
     Some(places)
@@ -1365,6 +1459,14 @@ fn missing_end(report: &mut Report) {
     }
 }
 
+/// The last line in TeX's form of an error, `! …`, that the call of occurrence `i` wrote to the terminal.
+fn typed_error(analysis: &crate::analysis::machine::Analysis, i: usize) -> Option<&str> {
+    let o = analysis.facts.occurrences.iter().nth(i)?;
+    let before = analysis.facts.occurrences.iter().take(i);
+    let same = before.filter(|p| p.kind == OccKind::Message && p.certain && (p.span == o.span || p.call == o.call));
+    same.flat_map(|p| p.key.lines()).filter_map(|line| line.strip_prefix("! ")).next_back()
+}
+
 fn raised_errors(report: &mut Report) {
     let analysis = report.analysis();
     let view = report.text();
@@ -1374,7 +1476,7 @@ fn raised_errors(report: &mut Report) {
         .diagnostics
         .iter()
         .filter(|d| exact(d))
-        .filter_map(|d| Some((d.after, own_runaway(analysis, d)?)))
+        .filter_map(|d| Some((d, own_runaway(analysis, d)?)))
         .collect();
     for (i, o) in analysis.facts.occurrences.iter().enumerate() {
         let library_maybe = !o.certain && !view.document(o.span.file);
@@ -1382,7 +1484,8 @@ fn raised_errors(report: &mut Report) {
             continue;
         }
         // (what TeX says from the runaway on: that error itself and what its recovery reads)
-        if own.iter().any(|(from, (at, _))| *from <= i && at.file == o.span.file && at.line == o.span.line) {
+        let told = |d: &crate::analysis::facts::Diagnostic| d.after <= i || o.key.starts_with(&d.message);
+        if own.iter().any(|(d, (at, _))| at.file == o.span.file && at.line == o.span.line && told(d)) {
             continue;
         }
         if o.key == crate::analysis::machine::TERMINAL_READ {
@@ -1391,6 +1494,19 @@ fn raised_errors(report: &mut Report) {
             if said.is_some_and(|p| p.call == o.call && p.call.is_some() && (p.certain || !o.certain)) {
                 continue;
             }
+        }
+        // listings and others type their error and then ask for another file name
+        let typed = (o.key == crate::analysis::machine::TERMINAL_READ).then(|| typed_error(analysis, i)).flatten();
+        // the text of a `.bib` field errs where the field stands
+        if let Some(at) = std::iter::once(&o.span).chain(&o.written).find_map(|s| report.bib_field(*s)) {
+            let text = o.key.split("\n\n").next().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+            let (severity, why) = match crate::linter::shared::doubt(analysis, i) {
+                _ if !o.certain => (Severity::Warning, Unsure::Undecided.note()),
+                Some(cause) => (cause.severity(), cause.note()),
+                None => (Severity::Error, String::new()),
+            };
+            report.add_at(severity, &at, &[], "", format!("{text}{why}"), None);
+            continue;
         }
         let (mut span, mut via) = crate::linter::shared::requested_at(analysis, view, o.span);
         if !view.document(span.file) {
@@ -1406,7 +1522,7 @@ fn raised_errors(report: &mut Report) {
         if let Some(last) = o.expanded.filter(|s| via.is_some() && view.document(s.file) && readings().is_some()) {
             span = report.index().in_body(o).map_or(last, |_| span);
         }
-        let headline = o.key.split("\n\n").next().unwrap_or_default();
+        let headline = typed.unwrap_or_else(|| o.key.split("\n\n").next().unwrap_or_default());
         let from = headline.split_once(" Error:").and_then(|(by, _)| {
             let mut words = by.rsplit(' ');
             let name = words.next()?;
@@ -1612,8 +1728,8 @@ fn undefined_environments(report: &mut Report) {
             let set: crate::fixed::HashSet<&str> = names.iter().map(String::as_str).collect();
             let envs: Vec<String> =
                 names.iter().filter(|n| **n != name && set.contains(format!("end{n}").as_str())).cloned().collect();
-            let other = closest(&name, &envs)?.to_string();
-            let edits = report.edits().replace_argument(span, &name, &other);
+            let (other, sure) = meant(&name, &envs)?;
+            let edits = sure.then(|| report.edits().replace_argument(span, &name, other)).flatten();
             Some(Fix::new(format!("did you mean `{other}`?"), Applicability::Unsafe, edits))
         };
         let Some(loads) = fixes.next().unwrap_or_default() else {
@@ -2068,9 +2184,9 @@ pub(crate) fn blank_in(key: &str) -> &'static str {
 
 pub(crate) fn respell_fix(report: &Report, span: Span, key: &str, known: &[String]) -> Option<Fix> {
     let blank = known.iter().map(String::as_str).find(|k| k.trim() == key.trim());
-    let near = blank.or_else(|| closest(key, known)).filter(|near| *near != key)?;
-    let edits = report.edits().replace_item(span, key, near)?;
-    Some(Fix::new(format!("did you mean `{near}`?"), Applicability::Unsafe, Some(edits)))
+    let (near, sure) = blank.map(|k| (k, true)).or_else(|| meant(key, known)).filter(|(near, _)| *near != key)?;
+    let edits = if sure { Some(report.edits().replace_item(span, key, near)?) } else { None };
+    Some(Fix::new(format!("did you mean `{near}`?"), Applicability::Unsafe, edits))
 }
 
 fn reference_past_one_arm(report: &mut Report) {

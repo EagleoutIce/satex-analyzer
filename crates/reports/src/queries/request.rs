@@ -274,7 +274,7 @@ pub fn inject_text(text: &str, line: u32, col: u32, inject: &str) -> Result<(Str
     out.push_str(inject);
     out.push_str(&text[at..]);
     let lines = inject.matches('\n').count() as u32;
-    let last = inject.rsplit('\n').next().unwrap_or_default().chars().count() as u32;
+    let last = crate::engine::source::columns(inject.rsplit('\n').next().unwrap_or_default()) as u32;
     let end_col = if lines == 0 { col.max(1) + last } else { last + 1 };
     Ok((out, (line + lines, end_col)))
 }

@@ -277,6 +277,21 @@ fn a_colorbox_is_the_background_of_its_text() {
 }
 
 #[test]
+fn covered_text_has_no_contrast() {
+    if !installed() {
+        return;
+    }
+    let body = "\\pdfliteral{q 1 0 0 1 2000 0 cm}\\textcolor{yellow}{Unseen words}\\pdfliteral{Q}";
+    let found = records("covered", "low-contrast-color", XCOLOR, body);
+    assert!(found.is_empty(), "{found:?}");
+    let preamble =
+        format!("{XCOLOR}\n\\definecolor{{good}}{{RGB}}{{0,128,0}}\n\\definecolor{{bad}}{{RGB}}{{213,94,0}}");
+    let pair = "\\textcolor{good}{yes} or \\pdfliteral{q 1 0 0 1 2000 0 cm}\\textcolor{bad}{no}\\pdfliteral{Q}";
+    let found = records("covered-pair", "indistinct-colors", &preamble, pair);
+    assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
 fn text_that_never_reaches_the_page_has_no_contrast() {
     if !installed() {
         return;
@@ -323,6 +338,36 @@ fn text_over_a_tikz_fill_is_left_alone() {
     let body = "\\tikz\\node[fill=black,text=white]{Node text};";
     let found = records("tikz-fill", "low-contrast-color", "\\usepackage{tikz}", body);
     assert!(found.is_empty(), "{found:?}");
+}
+
+#[test]
+fn a_thin_rule_is_no_ground_for_the_box_after_it() {
+    if !installed() {
+        return;
+    }
+    let ruled = "\\noindent\\rule{\\linewidth}{0.3pt}\\par\\noindent\\usebox0";
+    let black = records("thin-rule", "low-contrast-color", XCOLOR, &format!("\\sbox0{{Title words}}{ruled}"));
+    assert!(black.is_empty(), "{black:?}");
+    let body = format!("\\sbox0{{\\color{{yellow}}Pale words}}{ruled}");
+    let pale = records("thin-rule-pale", "low-contrast-color", XCOLOR, &body);
+    assert_eq!(pale.len(), 1, "{pale:?}");
+    assert!(pale[0]["message"].as_str().unwrap().contains("the page"), "{pale:?}");
+}
+
+#[test]
+fn a_painted_page_has_no_known_ground() {
+    if !installed() {
+        return;
+    }
+    let body = "\\pdfliteral{0 0 1 rg -2 -3 60 12 re f}\\color{white}Button words";
+    let painted = records("painted", "low-contrast-color", XCOLOR, body);
+    assert!(painted.is_empty(), "{painted:?}");
+    let body = "\\pdfliteral{0 0 m 40 0 l S}\\color{yellow}Stroked page";
+    let stroked = records("stroked", "low-contrast-color", XCOLOR, body);
+    assert_eq!(stroked.len(), 1, "{stroked:?}");
+    let body = "\\pdfliteral{0 0 60 12 re f}One\\newpage\\color{yellow}Next page";
+    let next = records("painted-before", "low-contrast-color", XCOLOR, body);
+    assert_eq!(next.len(), 1, "{next:?}");
 }
 
 #[test]

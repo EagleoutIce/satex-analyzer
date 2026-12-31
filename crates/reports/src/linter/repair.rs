@@ -180,7 +180,8 @@ fn close_group(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
 /// changes nothing, except between two blanks, which become one.
 fn drop_brace(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let facts = &edits.analysis.facts;
-    let before = |at: Span| at.file == span.file && at < span;
+    // at the brace too: a call abandoned there read it first
+    let before = |at: Span| at.file == span.file && at <= span;
     let cut = |text: &str| ["Paragraph ended before", "File ended while scanning"].iter().any(|h| text.starts_with(h));
     if facts.diagnostics.iter().any(|d| d.code == Code::RunawayArgument && before(d.span))
         || facts.occurrences.iter().any(|o| before(o.span) && cut(&o.key))
@@ -194,7 +195,7 @@ fn drop_brace(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     one(
         "delete the `}` that closes no group".into(),
         applicability,
-        vec![Edit { path, start, end, replacement: String::new() }],
+        vec![Edit { was: None, path, start, end, replacement: String::new() }],
     )
 }
 
@@ -266,7 +267,7 @@ fn wrap_math(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
             Tok::Chr('^', _) => "\\textasciicircum{}",
             _ => return None,
         };
-        let edit = Edit { path, start: first.start, end: first.end, replacement: escaped.into() };
+        let edit = Edit { was: None, path, start: first.start, end: first.end, replacement: escaped.into() };
         return one(format!("write `{escaped}`"), Applicability::Unsafe, vec![edit]);
     }
     let (open, close) = crate::linter::shared::inline_math(edits.analysis, body);
@@ -344,7 +345,11 @@ fn add_column(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
 /// An `&` outside any alignment (tex.web § 1128) is most likely meant as the character.
 fn escape_tab(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
     let (path, start, end) = char_at(edits, span, '&')?;
-    one("write `\\&`".into(), Applicability::Unsafe, vec![Edit { path, start, end, replacement: "\\&".into() }])
+    one(
+        "write `\\&`".into(),
+        Applicability::Unsafe,
+        vec![Edit { was: None, path, start, end, replacement: "\\&".into() }],
+    )
 }
 
 fn begin_document(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
@@ -422,11 +427,11 @@ fn drop_newline(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
         return one(
             "delete the `\\\\`".into(),
             Applicability::Safe,
-            vec![Edit { path, start: cs.start, end, replacement: String::new() }],
+            vec![Edit { was: None, path, start: cs.start, end, replacement: String::new() }],
         );
     };
     let length = text.slice(space.inner_start, space.inner_end)?;
-    let edit = Edit { path, start: cs.start, end: space.end, replacement: format!("\\vspace{{{length}}}") };
+    let edit = Edit { was: None, path, start: cs.start, end: space.end, replacement: format!("\\vspace{{{length}}}") };
     one(format!("write `\\vspace{{{length}}}`"), Applicability::Unsafe, vec![edit])
 }
 
@@ -446,6 +451,7 @@ fn add_unit(edits: &Edits, span: Span, message: &str) -> Option<Vec<Fix>> {
             && number.matches('.').count() <= 1;
         match (empty, inner.is_empty(), bare) {
             (true, true, _) => out.push(Edit {
+                was: None,
                 path: path.clone(),
                 start: group.inner_start,
                 end: group.inner_end,
@@ -497,7 +503,7 @@ fn brace_script(edits: &Edits, span: Span, _: &str) -> Option<Vec<Fix>> {
         return None;
     }
     let nucleus = atom_start(&before[..at])?;
-    let col = |i: usize| Pos::new(span.line, i as u32 + 1);
+    let col = |i: usize| Pos::new(span.line, 1).past(&before[..i].iter().collect::<String>());
     let edits = vec![insert(&path, col(nucleus), "{"), insert(&path, col(end), "}")];
     one(format!("brace the first scripted part: `{{…{script}…}}{script}`"), Applicability::Unsafe, edits)
 }

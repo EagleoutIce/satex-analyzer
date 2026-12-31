@@ -655,13 +655,13 @@ fn bibtex_bbl(entries: &[&Entry], style: &Style) -> String {
                 Some(_) => written.list(&who, false, &written.label),
             };
             let long = if who.is_empty() { e.key.clone() } else { written.list(&who, more, &written.label) };
-            out.push_str(&format!("\\bibitem[{}({year}){}]{{{}}}\n", safe(&short), safe(&long), e.key));
+            out.push_str(&format!("\\bibitem[{}({year}){}]{{{}}}\n", short, long, e.key));
         } else {
             out.push_str(&format!("\\bibitem{{{}}}\n", e.key));
         }
-        out.push_str(&format!("{}\n", sentence(&safe(&author))));
+        out.push_str(&format!("{}\n", sentence(&author)));
         if let Some(title) = field(e, &["title"]) {
-            out.push_str(&format!("\\newblock {}\n", sentence(&safe(title))));
+            out.push_str(&format!("\\newblock {}\n", sentence(title)));
         }
         let venue = field(e, &["journal", "journaltitle", "booktitle", "publisher", "school", "institution"]);
         let tail = [venue.map(safe), Some(year).filter(|y| !y.is_empty())].into_iter().flatten().collect::<Vec<_>>();
@@ -679,7 +679,7 @@ fn hash(text: &str) -> String {
     format!("{:016x}{:016x}", fnv(0xcbf2_9ce4_8422_2325), fnv(0x8422_2325_cbf2_9ce4))
 }
 
-const OWN_FORM: [&str; 18] = [
+const OWN_FORM: [&str; 13] = [
     "author",
     "editor",
     "translator",
@@ -689,16 +689,14 @@ const OWN_FORM: [&str; 18] = [
     "institution",
     "school",
     "organization",
-    "url",
-    "doi",
-    "eprint",
-    "file",
-    "abstract",
     "keywords",
     "date",
     "month",
     "ids",
 ];
+
+/// The data types biber writes with `\\verb`.
+const VERBATIM: [&str; 2] = ["verbatim", "uri"];
 
 fn biber_bbl(entries: &[&Entry], list: &str, style: &Style) -> String {
     let dates = style.dates;
@@ -735,18 +733,18 @@ fn biber_bbl(entries: &[&Entry], list: &str, style: &Style) -> String {
                 let (prefix, last) = von(family);
                 let prefix = match prefix {
                     "" => String::new(),
-                    p => format!(",\n           prefix={{{}}},\n           prefixi={{{}}}", safe(p), initials(p)),
+                    p => format!(",\n           prefix={{{p}}},\n           prefixi={{{}}}", initials(p)),
                 };
                 let jr = match suffix.as_str() {
                     "" => String::new(),
-                    s => format!(",\n           suffix={{{}}},\n           suffixi={{{}}}", safe(s), initials(s)),
+                    s => format!(",\n           suffix={{{s}}},\n           suffixi={{{}}}", initials(s)),
                 };
                 out.push_str(&format!(
                     "        {{{{hash={}}}{{%\n           family={{{}}},\n           familyi={{{}}},\n           given={{{}}},\n           giveni={{{}}}{prefix}{jr}}}}}%\n",
                     hash(&format!("{family},{given},{suffix}")),
-                    safe(last),
+                    last,
                     initial(last),
-                    safe(given),
+                    given,
                     initials(given)
                 ));
             }
@@ -764,7 +762,7 @@ fn biber_bbl(entries: &[&Entry], list: &str, style: &Style) -> String {
             .chain([("institution", "institution"), ("school", "institution"), ("organization", "organization")]);
         for (given, made) in lists {
             if let Some(value) = field(e, &[given]) {
-                out.push_str(&format!("      \\list{{{made}}}{{1}}{{%\n        {{{}}}%\n      }}\n", safe(value)));
+                out.push_str(&format!("      \\list{{{made}}}{{1}}{{%\n        {{{value}}}%\n      }}\n"));
             }
         }
         if sortinit.is_empty() {
@@ -791,16 +789,21 @@ fn biber_bbl(entries: &[&Entry], list: &str, style: &Style) -> String {
             out.push_str(&format!("      \\field{{labeltitlesource}}{{{title}}}\n"));
         }
         for (name, value) in e.fields.iter().filter(|(n, v)| !v.is_empty() && !OWN_FORM.contains(&n.as_str())) {
-            let name = if name == "journal" { "journaltitle" } else { name.as_str() };
-            let value = safe(value);
-            let value = if name == "pages" { value.replace("--", "\\bibrangedash ") } else { value };
-            out.push_str(&format!("      \\field{{{name}}}{{{value}}}\n"));
+            let name = if name == "journal" { "journaltitle" } else { style.model.read_as(name) };
+            // biber drops a field the data model does not declare
+            if !style.model.passes_on(name) {
+                continue;
+            }
+            if VERBATIM.contains(&style.model.datatype(name)) || ["doi", "url", "eprint", "file"].contains(&name) {
+                out.push_str(&format!("      \\verb{{{name}}}\n      \\verb {value}\n      \\endverb\n"));
+                continue;
+            }
+            // raw, as biber writes it: a `_`, `&` or `%` of the database reaches TeX
+            let range = (name == "pages").then(|| value.replace("--", "\\bibrangedash "));
+            out.push_str(&format!("      \\field{{{name}}}{{{}}}\n", range.as_ref().unwrap_or(value)));
         }
         if let Some(date) = field(e, &["date"]).filter(|_| field(e, &["year"]).is_none()) {
             out.push_str(&format!("      \\field{{year}}{{{}}}\n", date.chars().take(4).collect::<String>()));
-        }
-        for (name, value) in e.fields.iter().filter(|(n, v)| matches!(n.as_str(), "doi" | "url") && !v.is_empty()) {
-            out.push_str(&format!("      \\verb{{{name}}}\n      \\verb {value}\n      \\endverb\n"));
         }
         out.push_str("    \\endentry\n");
     }

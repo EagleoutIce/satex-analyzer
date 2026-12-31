@@ -198,6 +198,9 @@ impl Machine<'_> {
     }
 
     fn write_line(&mut self, number: Option<i64>, line: &str) {
+        if self.scratch.ships_later {
+            self.out.facts.later_lines.insert(line.trim().to_string());
+        }
         self.write_output(number, line);
         if number == Some(SHELL_ESCAPE_STREAM) {
             self.run_shell(line);
@@ -212,9 +215,7 @@ impl Machine<'_> {
         }
         self.write_facts(w.stream, &w.text, w.line.is_some(), w.span);
         if let Some(text) = w.later.clone() {
-            use crate::engine::mode::Modes;
-            let page = self.mode == Modes::VERTICAL || self.mode == Modes::HORIZONTAL && self.list == Modes::VERTICAL;
-            self.defer(crate::analysis::machine::Whatsit::Write { stream: w.stream, text, span: w.span, page });
+            self.defer_write(w.stream, text, w.span);
         }
         self.memo_wrote(open, w);
     }

@@ -9,7 +9,8 @@ pub struct DocComment {
 }
 
 pub fn above(source: &str, line: usize, markers: &[String]) -> Option<DocComment> {
-    let lines: Vec<&str> = source.lines().collect();
+    // nothing below the line is read
+    let lines: Vec<&str> = source.lines().take(line).collect();
     let at = line.checked_sub(1)?;
     let mut block = Vec::new();
     if let Some(trailing) = lines.get(at).and_then(|l| trailing_comment(l)) {

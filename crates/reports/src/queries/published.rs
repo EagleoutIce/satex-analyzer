@@ -173,7 +173,12 @@ impl<'u> Published<'u> {
             let others = record.get("alternatives").and_then(Json::as_array).into_iter().flatten();
             let fixes = std::iter::once((record, false)).chain(others.filter_map(Json::as_object).map(|a| (a, true)));
             for (fix, alternative) in fixes {
-                let changes: serde_json::Map<String, Json> = edits_by_file(fix)
+                let files = edits_by_file(fix);
+                let held = |file: &str, e: &crate::text::Edit| self.sources.get(file).is_none_or(|t| e.fits(&t));
+                if !files.iter().all(|(file, edits)| edits.iter().all(|e| held(file, e))) {
+                    continue;
+                }
+                let changes: serde_json::Map<String, Json> = files
                     .into_iter()
                     .map(|(file, edits)| {
                         let edits: Vec<Json> = edits

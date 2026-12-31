@@ -189,7 +189,7 @@ fn points(width: Scaled) -> String {
 fn delete_slash(edits: &Edits, span: Span) -> Option<Vec<Edit>> {
     let (path, text) = edits.text(span.file)?;
     let (start, end) = (Pos::new(span.line, span.col), Pos::new(span.line, span.col + 2));
-    (text.slice(start, end)? == "\\/").then(|| vec![Edit { path, start, end, replacement: String::new() }])
+    (text.slice(start, end)? == "\\/").then(|| vec![Edit { was: None, path, start, end, replacement: String::new() }])
 }
 
 struct Stray {

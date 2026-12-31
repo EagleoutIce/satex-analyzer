@@ -2412,7 +2412,8 @@ impl Default for EndLineChar {
 
 impl Mouth {
     pub fn new(src: &str, file: FileId) -> Self {
-        Self::shared(crate::engine::source::joined(src).chars().collect::<Vec<_>>().into(), 0, file)
+        use crate::engine::source::{joined, unix_ends};
+        Self::shared(unix_ends(&joined(src)).chars().collect::<Vec<_>>().into(), 0, file)
     }
 
     pub fn within_line(src: &str, state: LineState) -> Self {
