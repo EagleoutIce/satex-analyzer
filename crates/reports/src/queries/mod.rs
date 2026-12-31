@@ -6,6 +6,7 @@ pub mod interface;
 pub mod knowledge;
 pub mod languages;
 pub mod library;
+pub mod other_form;
 pub mod outline;
 pub mod picture;
 pub mod pretty;

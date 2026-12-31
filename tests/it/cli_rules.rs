@@ -444,6 +444,37 @@ fn a_query_without_results_says_so_beside_its_output() {
     assert!(stdout.trim() == "[]" && stderr.contains("no results"), "{stdout}{stderr}");
 }
 
+/// Asked for a name, finding nothing of it is a failure, whatever the query. Without a name it is an answer.
+#[test]
+fn a_query_that_finds_nothing_of_a_name_fails() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = project("unknown-name");
+    let text = "\\documentclass{article}\n\\newcommand\\known{x}\n\\begin{document}\n\\known\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let ask = |args: &[&str]| {
+        let args = [&["query"], args, &["-f", "main.tex"]].concat();
+        let out = crate::support::satex().args(args).current_dir(&dir).stdin(Stdio::null()).output().unwrap();
+        let said = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (out.status.code(), said(&out.stdout), said(&out.stderr))
+    };
+    for query in ["explain", "definitions", "calls", "scope", "controls", "options", "keys", "tokens"] {
+        let (code, out, err) = ask(&[query, "\\nosuchname"]);
+        assert!(
+            code == Some(1) && out.trim().is_empty() && err.contains("nosuchname"),
+            "{query}: {code:?} {out} {err}"
+        );
+        let (code, out, _) = ask(&[query, "\\nosuchname", "--format", "json"]);
+        assert_eq!((code, out.trim()), (Some(1), "[]"), "{query}");
+    }
+    for query in ["explain", "definitions", "scope", "tokens"] {
+        let (code, out, err) = ask(&[query, "\\known"]);
+        assert!(code == Some(0) && out.contains("known"), "{query}: {code:?} {out} {err}");
+    }
+    assert_eq!(ask(&["catcodes"]).0, Some(0), "no name asked for: none is an answer");
+}
+
 #[test]
 fn the_keys_query_still_answers_to_its_old_name() {
     if !crate::support::installed() {

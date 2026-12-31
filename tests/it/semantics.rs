@@ -2788,6 +2788,23 @@ fn an_argument_the_file_ends_in_is_one_error_at_the_call() {
     assert!(found[1].0 == "missing-end" && found[1].4.contains("no legal \\end found"), "{found:?}");
 }
 
+/// What TeX says before an argument stays open is said too, on the call's own line as on any other.
+#[test]
+fn errors_before_an_open_argument_are_all_reported() {
+    for open in ["\\greet{world\n\\end{document}\n", "\\greet{world\n\n}\\end{document}\n"] {
+        let source =
+            format!("\\newcommand*{{\\greet}}[1]{{Hello, #1!}}\n\\begin{{document}}\n$x^2^3$ \\hspace{{3}} {open}");
+        let found = problems(&analyze_kernel(&source));
+        for said in ["Double superscript", "Illegal unit of measure", "\\greet"] {
+            assert_eq!(
+                found.iter().filter(|p| p.2 == 3 && p.4.contains(said)).count(),
+                1,
+                "{said}, {open:?}: {found:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_paragraph_end_in_a_short_argument_is_an_error_at_the_call() {
     let analysis = analyze_kernel("\\def\\g#1{}\n\\g{a\\par}\n");

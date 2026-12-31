@@ -6,10 +6,14 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 ## Unreleased
 
 ### Fixed
+- `fix` **Exit code of queries.** `satex query` ends with `1` if it finds nothing of a name you asked for.
+- `fix` **Slices end.** `satex slice` no longer hangs on a file that writes a file and reads it back.
+- `fix` **All TeX errors.** Errors before an argument left open on the same line are reported too.
 - `fix` **Piped text.** `-f -` now shows the text of a file without a preamble, as `-f` with a file name does.
 - `fix` **Package options.** `query feature-model` calls an option impossible only if a document with it fails.
 - `fix` **Argument types.** A key list such as `[width=2cm]` is typed `options`, no longer `dimen`.
 - `fix` **Slices.** A preamble macro no longer pulls later paragraphs into a slice, and two kept paragraphs stay two.
+- `fix` **Unpacked boxes.** A short document with `\unvbox` on the page, or `\lastbox` in a vertical box, no longer counts extra pages.
 - `fix` **Page range.** Text with an accent such as `\"u`, and any LuaLaTeX document, no longer count far too many possible pages.
 - `fix` **Untrusted settings.** A project's `compile.snapshots` could run commands under latexmk, since v0.2.8. It now takes only `day`, `minute` or `off`.
 - `fix` **Security updates.** The Docker image, the editor extensions and the GitHub Action use current versions of what they build on.
@@ -27,6 +31,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Editor findings.** A finding with a second place in another file shows there too, and a failing `kpsewhich` or `pdftocairo` is said.
 - `fix` **New file menu.** The `+` menu of the playground's file tree is no longer cut off.
 - `fix` **Database options.** An option that a package defines in another file it loads is listed again.
+- `fix` **Typing in captions.** A caption typed past one line in the PDF stands at once where the build sets it.
 - `fix` **Completion.** In text, `\sec` offers `\section` before math commands.
 - `fix` **Names in full.** Completion always lists the command whose whole name is typed.
 - `fix` **Late names.** Completion in the body lists names that a package binds only at `\begin{document}`, such as `\ps` of siunitx.

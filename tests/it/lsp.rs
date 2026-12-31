@@ -8361,6 +8361,90 @@ fn font_at_reads_the_run_s_font_before_a_place() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// caption3.sty `\caption@slc` and latex.ltx `\@makecaption` measure their text in a box: one line is centred, a longer one a
+/// paragraph. The run saw one of the two.
+#[test]
+fn the_other_form_of_an_argument_s_text_is_that_of_a_longer_or_shorter_one() {
+    const ONE: &str = "Größere Läufe of the engine on ünique documents";
+    let long = format!("{ONE} with {}", "several more words that follow ".repeat(4));
+    let caption = |setup: &str, text: &str| {
+        format!(
+            "\\documentclass{{scrartcl}}\n{setup}\n\\begin{{document}}\nAbove.\n\\begin{{figure}}[ht]\n\\centering\\rule{{3cm}}{{1cm}}\n\\caption{{{text}}}\n\\end{{figure}}\n\nBelow \\emph{{it}} stands.\n\\end{{document}}\n"
+        )
+    };
+    let package = "\\usepackage[margin=1cm]{caption}";
+    let centred = "\\usepackage[margin=1cm,justification=centering]{caption}";
+    let kernel = "\\makeatletter\\let\\@makecaption\\relax\\long\\def\\@makecaption#1#2{\\sbox\\@tempboxa{#1: #2}\\ifdim\\wd\\@tempboxa>\\hsize #1: #2\\par\\else\\hb@xt@\\hsize{\\hfil\\box\\@tempboxa\\hfil}\\fi}\\makeatother";
+    let line = |text: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\nAbove.\n\n{{\\centering {text}\\par}}\n\nBelow.\n\\end{{document}}\n"
+        )
+    };
+    let mut wrong = Vec::new();
+    // left skip stretches, a label hangs, set as one line in a box filled at its end
+    for (name, text, many, want) in [
+        ("package, longer", caption(package, ONE), false, (false, true, false)),
+        ("package, shorter", caption(package, &long), true, (true, false, false)),
+        ("centred, longer", caption(centred, ONE), false, (true, true, false)),
+        ("kernel, longer", caption(kernel, ONE), false, (false, false, false)),
+        ("kernel, shorter", caption(kernel, &long), true, (false, false, true)),
+        ("a centred line, longer", line(ONE), false, (true, false, false)),
+    ] {
+        let (mut server, uri, dir) = open_set("otherform", &text, &[]);
+        let rows = |server: &mut Server| {
+            let id = server.request("satex/typeset", json!({ "textDocument": { "uri": uri } }));
+            server.response(id)["result"].clone()
+        };
+        let before = rows(&mut server);
+        let mut ask = |word: &str, many: bool| {
+            let line = text.lines().position(|l| l.contains(word)).unwrap();
+            let row = text.lines().nth(line).unwrap();
+            let col = row[..row.find(word).unwrap()].encode_utf16().count();
+            let params =
+                json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": col }, "many": many });
+            let clock = std::time::Instant::now();
+            let id = server.request("satex/otherForm", params);
+            let row = server.response(id)["result"].clone();
+            eprintln!("{name}: {word} {} ms", clock.elapsed().as_millis());
+            row
+        };
+        let row = ask("engine", many);
+        let fills = row["align"].as_array().is_some_and(|a| {
+            a.iter().any(|q| {
+                q["mark"].as_str().is_some_and(|m| m.starts_with("fill"))
+                    && q["at"].as_u64() >= row["detail"].as_str().map(|d| d.chars().count() as u64)
+            })
+        });
+        let got = (row["shape"]["left"][1] == 1.0, row["shape"]["hang"].is_array(), fills);
+        if row["shape"].is_null() || got != want {
+            wrong.push(format!("{name}: {got:?}, not {want:?}: {row}"));
+        }
+        if text.contains("\\emph") {
+            let plain = ask("stands", false);
+            assert!(plain.is_null(), "text of no argument is set one way: {plain}");
+        }
+        assert_eq!(before, rows(&mut server), "{name}: nothing of it is kept");
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn the_other_form_is_found_in_a_file_the_document_reads() {
+    let main = "\\documentclass{article}\n\\usepackage{caption}\n\\begin{document}\nAbove.\n\n\\input{part}\n\nBelow.\n\\end{document}\n";
+    let part = "\\begin{figure}[ht]\n\\caption{Runs of the \\emph{fast} engine}\n\\end{figure}\n";
+    let (mut server, uri, dir) = open_with("otherform-part", main, &[("part.tex", part)], &[]);
+    let id = server.request("satex/typeset", json!({ "textDocument": { "uri": uri } }));
+    server.response(id);
+    let params = json!({ "textDocument": { "uri": uri }, "path": uri.replace("main.tex", "part.tex"), "position": { "line": 1, "character": 32 }, "many": false });
+    let id = server.request("satex/otherForm", params);
+    let row = server.response(id)["result"].clone();
+    assert!(row["shape"]["left"][1] == 0.0 && row["shape"]["fill"][1] == 1.0, "{row}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// latex.ltx: `\TeX` is T, a kern back, an E lowered by half an ex in an `\hbox`, then X.
 #[test]
 fn command_text_sets_a_logo_with_its_kerns_and_shifts() {

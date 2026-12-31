@@ -240,7 +240,7 @@ fn letter_outside_encoding(report: &mut Report) {
             (false, false) => format!("{target} has them: load it with `fontenc`"),
         };
         let message = format!(
-            "`{}`{more} cannot be set: the encoding in force, {}, does not have {}; {tail}",
+            "`{}`{more} cannot be set: the encoding in force, {}, does not have {}. {tail}",
             shown.join(" "),
             group.current,
             if letters.len() == 1 { "it" } else { "them" },

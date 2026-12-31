@@ -820,6 +820,14 @@ impl Natural {
         self.held = self.held.saturating_sub(1);
     }
 
+    /// The size of a vertical list whose followed items are all that is left (tex.web § 668), and whether a box is.
+    pub fn measured(&mut self, [w, x, d]: [Scaled; 3], boxed: bool) {
+        (self.along, self.depth, self.wide) = (Dim::exact(x), Dim::exact(d), Dim::exact(w));
+        if !boxed {
+            self.first = First::default();
+        }
+    }
+
     pub fn undone(&self) -> Option<Undo> {
         let (item, [before, after]) = self.undo[0]?;
         (item == self.tail[0] && !matches!(item, Last::Unknown(_)) && after == (self.along, self.depth, self.first))

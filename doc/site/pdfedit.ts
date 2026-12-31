@@ -27,6 +27,9 @@ type Line<P> = { right: number; left: number; indent: number; skip: number; pars
 /** A glue: its width, stretch and its order, shrink and its order (tex.web §150), in bp. */
 type Glue5 = [number, number, number, number, number];
 type Skips = { left: Glue5; right: Glue5; fill: Glue5 };
+/** How the run set a text's lines (query.rs `par_start`), in pt. */
+type RunShape = Skips & { broken?: boolean; width?: number; passes?: [number, number, number]; hang?: [number, number] };
+type RunRow = { shape: RunShape; detail?: string; align?: { at: number; mark: string }[] };
 type Passes = { pretolerance: number; tolerance: number; emergency: number };
 type Prose = { t: string; gap: boolean; par: boolean; ctx: string; brk?: boolean; env?: boolean; dim?: boolean; tie?: boolean; box?: unknown };
 type Spelled = string | { t: string; box: unknown } | undefined;
@@ -143,6 +146,9 @@ declare global {
       inlineEnd(text: string, at: number): boolean;
       glyphBy(got: ([number, number, boolean] | null)[], run: { b: number; be: number }, at: number): { i: number; after: boolean } | null;
       textRows<T extends { w: Word }>(toks: T[]): T[][];
+      MID: RunShape;
+      formOf(r: RunRow): { shape: RunShape; box: boolean };
+      skipsOf(shape: RunShape): Skips;
       scriptCaret(text: string, at: number, pieces: MathPiece[], into: number): { ix: number; x: number; y: number; size: number } | null;
       changed(was: string, now: string, by?: number): [number, number];
       offsetAt(text: string, p: { line: number; character: number }): number;
@@ -1259,6 +1265,18 @@ declare global {
   }
 
   const PLAIN: Skips = { left: [0, 0, 0, 0, 0], right: [0, 0, 0, 0, 0], fill: [0, 1, 1, 0, 0] };
+  /** Lines centred between two \\hfil. */
+  const MID: RunShape = { left: [0, 1, 1, 0, 0], right: [0, 1, 1, 0, 0], fill: [0, 0, 0, 0, 0] };
+  /** How run row `r` is set. `box`: no paragraph but a box filled after its text, which centres it and keeps the space at its end. */
+  function formOf(r: RunRow): { shape: RunShape; box: boolean } {
+    const box = !r.shape.broken && !!r.align?.some((q) => q.mark.startsWith('fill') && q.at >= (r.detail ?? '').length);
+    return { shape: box ? MID : r.shape, box };
+  }
+  /** A run shape's glue in bp. */
+  function skipsOf(shape: RunShape): Skips {
+    const bp = (g: Glue5) => g.map((x, i) => (i % 2 || !i ? x * BP : x)) as Glue5;
+    return { left: bp(shape.left), right: bp(shape.right), fill: bp(shape.fill) };
+  }
   const PASSES: Passes = { pretolerance: 100, tolerance: 200, emergency: 0 };
   /** TeX's badness of a line whose glue takes ratio `r`: a whole number (tex.web §108), so lines hardly shrunk tie. */
   const badness = (r: number) => { const t = Math.trunc(297 * Math.abs(r)); return t > 1290 ? 10000 : Math.floor((t ** 3 + 0x20000) / 0x40000); };
@@ -2284,7 +2302,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { formulaAt, inlineEnd, wordWas, glyphBy, scriptCaret, textRows, asRead, block, placed, stops, slots, lineSlot, sideTag, escaped, readTo, argSet, listPar, breaksRow, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, inlineAt, crosses, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere, envSpans, lines, rowGlue };
+  self.satexPdfEdit = { formulaAt, inlineEnd, wordWas, glyphBy, scriptCaret, textRows, asRead, block, placed, stops, slots, lineSlot, sideTag, escaped, readTo, argSet, listPar, breaksRow, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, inlineAt, crosses, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, MID, formOf, skipsOf, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere, envSpans, lines, rowGlue };
 })();
 
 declare global {

@@ -1340,6 +1340,8 @@ impl Machine<'_> {
                             _ => [Dim::ANY; 3],
                         };
                         self.scratch.box_ends = self.last_ends(self.natural.and_then(|n| n.para.items));
+                        let rest = kept.filter(|_| taken.is_some() && self.list_kind() == Some(false));
+                        let rest = self.vlist_size(rest);
                         match (self.list_kind(), &mut *self.natural) {
                             (Some(true), Some(n)) => {
                                 n.along = Dim::ANY;
@@ -1379,6 +1381,9 @@ impl Machine<'_> {
                                     }
                                 }
                                 n.para.items = kept;
+                                if let Some((size, boxed)) = rest {
+                                    n.measured(size, boxed);
+                                }
                             }
                             _ => *self.natural = None,
                         }

@@ -616,3 +616,22 @@ fn a_call_that_writes_a_paragraphs_first_line_stays_in_it() {
     let text = reconstruction(&analysis, source, &[], Some(At { line: 5, col: 1, end: None, file: None }));
     assert!(text.contains("\\eins\ndann der Rest."), "{text}");
 }
+
+/// A file read two deep whose text the run itself wrote: no kept line can show it, so a slice that waits for one never ends.
+#[test]
+fn a_slice_ends_where_a_read_file_writes_what_it_reads() {
+    if !installed() {
+        return;
+    }
+    let dir = scratch("written-two-deep");
+    let source = "\\documentclass{article}\n\\begin{document}\nx \\input{b}\n\\end{document}\n";
+    let written = "\\immediate\\openout3=out.tmp \\immediate\\write3{Hallo}\\immediate\\closeout3 \\input{out.tmp}\n";
+    for (name, text) in [("main.tex", source), ("b.tex", "\\input{a}\n"), ("a.tex", written)] {
+        std::fs::write(dir.join(name), text).expect("a file");
+    }
+    let cfg = Config { load: Load { classes: true, inputs: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(source, Some(&dir.join("main.tex")), &cfg);
+    let text = reconstruction(&analysis, source, &[], Some(At { line: 3, col: 1, end: None, file: None }));
+    assert!(text.contains("\\input{b}") || text.contains("\\openout3"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

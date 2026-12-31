@@ -806,6 +806,7 @@ const READ_ONLY: &[&str] = &[
     "textDocument/foldingRange",
     "textDocument/signatureHelp",
     "satex/typeset",
+    "satex/otherForm",
     "satex/written",
     "satex/caches",
 ];
@@ -818,6 +819,10 @@ fn dispatch(engine_tx: &mut Asker<'_>, method: &str, params: Json) -> Result<Jso
             let p: DocParams = params_of(params.clone())?;
             let method = method.to_string();
             Ok(ask(engine_tx, |reply| EngineMsg::Typesetting(p.doc.uri, method, params, reply))?)
+        }
+        "satex/otherForm" => {
+            let p: DocParams = params_of(params.clone())?;
+            Ok(ask(engine_tx, |reply| EngineMsg::OtherForm(p.doc.uri, params, reply))?)
         }
         "satex/written" => call(engine_tx, params, |p: DocParams, r| EngineMsg::Written(p.doc.uri, r)),
         // `null` if no incremental plugin proves it. It names `file`, not `textDocument`, so no text is sent ahead with each key.
@@ -1055,6 +1060,7 @@ enum EngineMsg {
     NewDocument(Json, Sender<Result<Json, String>>),
     Typeset(Uri, Sender<Vec<Json>>),
     Typesetting(Uri, String, Json, Sender<Json>),
+    OtherForm(Uri, Json, Sender<Json>),
     Written(Uri, Sender<Vec<Json>>),
     Caches(Uri, Sender<Vec<String>>),
     Holds(Uri, Holds, Sender<Json>),
@@ -1279,6 +1285,7 @@ impl EngineMsg {
             | EngineMsg::DocumentSymbol(uri, ..)
             | EngineMsg::Typeset(uri, ..)
             | EngineMsg::Typesetting(uri, ..)
+            | EngineMsg::OtherForm(uri, ..)
             | EngineMsg::Written(uri, ..)
             | EngineMsg::Caches(uri, ..)
             | EngineMsg::Holds(uri, ..) => Some(uri),
@@ -2522,6 +2529,43 @@ impl Engine {
         done.is_some() || self.probes_left.1.is_zero()
     }
 
+    /// The document whose states the last run of `file` left, and its text, the open texts set.
+    fn states_over(&self, file: &Path) -> Option<(PathBuf, String)> {
+        let key = canonical(file);
+        let root = match self.checkpoints.contains_key(&key) {
+            true => key,
+            false => self.owners.get(&key).map(|root| canonical(root)).filter(|r| self.checkpoints.contains_key(r))?,
+        };
+        for doc in self.docs.values() {
+            crate::project::overlay::set(&doc.path, doc.text.clone());
+        }
+        let source = crate::project::overlay::read_to_string(&root).unwrap_or_default();
+        Some((root, source))
+    }
+
+    /// Null where the run says nothing of it or the text is newer than the run.
+    fn other_form(&self, uri: &Uri, params: &Json) -> Option<Json> {
+        let doc = self.docs.get(uri)?;
+        let analysis = doc.analysis.clone().filter(|_| doc.analyzed.as_ref() == Some(&doc.text))?;
+        let file = params_of::<Uri>(params["path"].clone()).ok().and_then(|u| handlers::uri_to_path(&u));
+        let file = file.unwrap_or_else(|| doc.path.clone());
+        let (root, source) = self.states_over(&file)?;
+        let (place, many) = (params_of(params["position"].clone()).ok()?, params["many"] == true);
+        let checkpoints = self.checkpoints.get(&root)?;
+        let asked = || {
+            crate::queries::other_form::other_form(
+                checkpoints,
+                &analysis,
+                &source,
+                &file,
+                |text| handlers::to_pos(text, place),
+                many,
+            )
+        };
+        let row = crate::analysis::probe::abandonable(self.newer_text(), asked)??;
+        Some(Json::Object(row))
+    }
+
     fn place_ahead(&mut self) {
         let Some((uri, line)) = self.caret.take() else { return };
         let Some(doc) = self.docs.get(&uri) else { return };
@@ -2533,16 +2577,7 @@ impl Engine {
             return;
         }
         let file = doc.path.clone();
-        let key = canonical(&file);
-        let root = match self.checkpoints.contains_key(&key) {
-            true => Some(key),
-            false => self.owners.get(&key).map(|root| canonical(root)).filter(|r| self.checkpoints.contains_key(r)),
-        };
-        let Some(root) = root else { return };
-        for doc in self.docs.values() {
-            crate::project::overlay::set(&doc.path, doc.text.clone());
-        }
-        let source = crate::project::overlay::read_to_string(&root).unwrap_or_default();
+        let Some((root, source)) = self.states_over(&file) else { return };
         let done = self.serving(|engine| {
             let checkpoints = engine.checkpoints.get_mut(&root)?;
             crate::analysis::probe::background(|| {
@@ -2842,6 +2877,9 @@ impl Engine {
                 let result =
                     with_doc(&self.docs, &uri, |analysis, text| handlers::highlights(analysis, text, &path, pos));
                 let _ = reply.send(result.flatten());
+            }
+            EngineMsg::OtherForm(uri, params, reply) => {
+                let _ = reply.send(self.other_form(&uri, &params).unwrap_or_default());
             }
             EngineMsg::PrepareRename(uri, pos, reply) => {
                 self.fresh(&uri);

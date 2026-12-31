@@ -179,3 +179,21 @@ test('an item starts a row and breaks one', () => {
   assert.ok(!E.breaksRow('a \\itemsep \\parbox b \\end{tabular}'));
   assert.ok(E.breaksRow('a\n\\end{itemize}\nb') && E.breaksRow('a \\subsection{x}'));
 });
+// The rows the run set for a caption (`satex/otherForm`): latex.ltx's box between two \\hfil, caption3.sty's centred paragraph,
+// its hanging one and that with justification=centering.
+const NO = [0, 0, 0, 0, 0], FIL = [0, 1, 1, 0, 0], text = 'Figure 1: words';
+const boxed = { detail: text, align: [{ at: text.length, mark: 'fill 0.0pt plus 1.0fil' }], shape: { broken: false, left: NO, right: NO, fill: FIL } };
+const longer = { detail: text, shape: { broken: true, left: NO, right: NO, fill: FIL, hang: [20.075, 1] } };
+const centred = { detail: text, shape: { broken: true, left: FIL, right: FIL, fill: NO, hang: [20.075, 1] } };
+spec('form of a run row: a filled box centres, a paragraph as its glue says', () => {
+  assert.deepEqual(E.formOf(boxed), { shape: E.MID, box: true });
+  assert.deepEqual(E.formOf(longer), { shape: longer.shape, box: false });
+  assert.equal(E.formOf({ ...boxed, shape: { ...boxed.shape, broken: true } }).box, false);
+  assert.deepEqual(E.skipsOf({ ...longer.shape, left: [72.27, 72.27, 0, 72.27, 0] }).left.map((x) => +x.toFixed(6)), [72, 72, 0, 72, 0]);
+});
+spec('a line that grew past the edge stands as its longer form: left and hanging, or centred', () => {
+  const words = () => [p(20, 0), ...[1, 2, 3].map(() => p(30, 5, { st: 0, sh: 0 }))];
+  const rows = (row) => { const { shape: s } = E.formOf(row); return E.reflow(words(), 0, { ...LINE, fit: true, hang: s.hang[0] * 72 / 72.27, skips: E.skipsOf(s), passes: { pretolerance: 100, tolerance: 9999, emergency: 30 } }).rows.map((r) => r.out.map((q) => +q.x.toFixed(1))); };
+  assert.deepEqual(rows(longer), [[0, 25, 60], [20]]);
+  assert.deepEqual(rows(centred), [[5, 30, 65], [45]]);
+});

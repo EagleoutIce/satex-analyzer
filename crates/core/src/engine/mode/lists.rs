@@ -535,6 +535,9 @@ impl Machine<'_> {
         list: Option<crate::engine::linebreak::VList>,
     ) {
         crate::analysis::observe::box_break(self);
+        if state == BoxState::VBox && self.mode == Modes::VERTICAL && self.unpackage_onto_page(list.as_ref()) {
+            return;
+        }
         match (state, self.list_kind()) {
             (BoxState::HBox, Some(true)) if let Some((along, k)) = first.zip(solid) => {
                 if k == 0 {
@@ -608,6 +611,42 @@ impl Machine<'_> {
         if let Some(n) = &mut *self.natural {
             n.tail = [Last::UNKNOWN; TAIL];
         }
+    }
+
+    /// tex.web §§ 1000, 1110: each item of the box reaches the main list as if made there, with no glue between.
+    /// `false`, with nothing done, where an item is not one the page follows or the list may break.
+    fn unpackage_onto_page(&mut self, list: Option<&crate::engine::linebreak::VList>) -> bool {
+        use crate::engine::linebreak::Kp;
+        use crate::engine::value::{Glue, Stretch};
+        let Some(items) = list.and_then(|(list, _)| {
+            let item = |k: &Kp| match *k {
+                Kp::Box { w, h, d, .. } => Some(Item::Box([w, h, d].map(Dim::exact))),
+                // Infinite shrinkage is counted by the box's own facts ([`Machine::unpackage_shrinks`]).
+                Kp::Glue { w, st, sto, sh, sho } if sho == 0 || sh == 0 => {
+                    let part = |amount, order| Stretch { amount, order };
+                    let glue = Glue { width: w, stretch: part(st, sto), shrink: part(sh, sho) };
+                    Some(Item::Glue(Dim::exact(w), Some(GlueHull::exact(&glue))))
+                }
+                Kp::Kern { w, .. } => Some(Item::Kern(Some(w))),
+                Kp::Penalty(p) if p > EJECT_PENALTY => Some(Item::Penalty(Some(p))),
+                _ => None,
+            };
+            list.iter().map(item).collect::<Option<Vec<_>>>()
+        }) else {
+            return false;
+        };
+        let prev_depth = self.natural.map(|n| n.prev_depth);
+        for item in items {
+            if let Some(n) = &mut *self.natural {
+                n.prev_depth = None;
+            }
+            self.append_item(item);
+        }
+        if let (Some(n), Some(prev_depth)) = (&mut *self.natural, prev_depth) {
+            n.prev_depth = prev_depth;
+            n.tail = [Last::UNKNOWN; TAIL];
+        }
+        true
     }
 
     /// tex.web §§ 1041-1044, tex.web § 1045

@@ -918,6 +918,32 @@ fn lastbox_after_unvbox_takes_a_plain_box() {
     assert!(raised(&analysis).is_empty(), "{:?}", raised(&analysis));
 }
 
+/// tex.web § 1080: `\lastbox` leaves what stood before the box it takes, glue too. Sizes as pdfTeX prints them.
+#[test]
+fn lastbox_in_a_vbox_keeps_the_rest_sized() {
+    if !installed() {
+        return;
+    }
+    let cases = [
+        (r"\hbox{a}\hbox{b}\global\setbox1\lastbox", "9.3611pt+0.0pt,B"),
+        (r"\hbox{a}\hbox{b}\global\setbox1\lastbox\unskip", "4.30554pt+0.0pt,B"),
+        (r"\hbox{a}\vskip3pt \global\setbox1\lastbox", "7.30554pt+0.0pt,V"),
+        (r"\hbox{a}\vskip3pt \unskip\global\setbox1\lastbox", "0.0pt+0.0pt,B"),
+        (r"\hbox{a}\hbox{g}\penalty100 \unpenalty\global\setbox1\lastbox", "12.0pt+0.0pt,B"),
+    ];
+    let mut src = String::from("\\documentclass{article}\n\\begin{document}\n");
+    for (i, (list, _)) in cases.iter().enumerate() {
+        src.push_str(&format!(
+            "\\setbox0\\vbox{{{list}}}\\xdef\\S{}{{\\the\\ht0+\\the\\dp0,\\ifvoid1 V\\else B\\fi}}\n",
+            (b'a' + i as u8) as char
+        ));
+    }
+    src.push_str("\\end{document}");
+    let analysis = analyze(&src);
+    let got: Vec<_> = (0..cases.len()).map(|i| body(&analysis, &format!("S{}", (b'a' + i as u8) as char))).collect();
+    assert_eq!(got, cases.map(|c| c.1));
+}
+
 /// minted runs `latexminted`, which writes files its command line does not name.
 #[test]
 fn a_file_a_shell_program_may_write_may_exist() {

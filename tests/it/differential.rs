@@ -891,6 +891,20 @@ fn a_short_document_is_one_page() {
     );
 }
 
+/// Checked with pdflatex (TeX Live 2026): `\unvbox` gives the page the box's own items.
+#[test]
+fn a_box_unpackaged_onto_the_page_keeps_the_count() {
+    let boxed = |list: &str| format!("\\setbox0\\vbox{{{list}}}\\unvbox0");
+    assert_eq!(float_pages("unvbox-short", &boxed("\\hbox{a}\\hbox{b}")), ["page 1"]);
+    // Two pages: the natural height counts, not the packed one.
+    for (tag, list) in [("unvbox-tall", "\\hbox{a}\\vskip600pt\\hbox{b}"), ("unvbox-break", "a\\par\\penalty-10000 b")]
+    {
+        assert_ne!(float_pages(tag, &boxed(list)), ["page 1"], "{tag}");
+    }
+    let squeezed = "\\setbox0\\vbox to0pt{\\hbox{a}\\vskip600pt\\hbox{b}\\vss}\\unvbox0";
+    assert_ne!(float_pages("unvbox-to", squeezed), ["page 1"]);
+}
+
 #[test]
 fn a_page_only_some_paths_ship_reads_maybe() {
     let rows = typeset_rows("maybe-page", "", "A\n\\ifodd\\pdfuniformdeviate 2 \\clearpage\\fi\nB");

@@ -1431,15 +1431,28 @@ fn run_on(
         (Output::Records(r), Some(command)) if r.is_empty() => command.empty_name(),
         _ => None,
     };
+    let asked = cli.command().asked();
     if let Some(name) = empty {
         let why = match &cli.command {
-            Some(Command::Query { args, .. }) if !args.is_empty() => format!(" about `{}`", args.join("`, `")),
+            _ if !asked.is_empty() => format!(" about `{}`", asked.join("`, `")),
             Some(Command::Trace { filter, .. }) => {
                 format!(": {}", satex::cli::query::no_steps(&analysis, &cfg, &source, filter.is_some()))
             }
             _ => format!(": {}", satex::queries::query::Query::parse(name).map_or("none found", |q| q.none())),
         };
-        anstream::eprintln!("{}", render::report(&format!("satex: `{name}` has no results{why}")));
+        let why = format!("`{name}` has no results{why}");
+        match asked.is_empty() {
+            true => anstream::eprintln!("{}", render::report(&format!("satex: {why}"))),
+            false => written = Err(why),
+        }
+    }
+    // nothing of a name asked for: what the run says of it is why the command fails
+    if let Output::Partial(records, why) | Output::DetailPartial(records, why) = &output
+        && records.is_empty()
+        && !asked.is_empty()
+    {
+        written = Err(why.clone());
+        output = Output::Records(Vec::new());
     }
     let long = text
         && satex::util::progress::terminal(io::stdout())

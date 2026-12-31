@@ -1369,14 +1369,20 @@ fn raised_errors(report: &mut Report) {
     let analysis = report.analysis();
     let view = report.text();
     let mut seen = crate::fixed::HashSet::default();
-    let own: Vec<_> =
-        analysis.facts.diagnostics.iter().filter(|d| exact(d)).filter_map(|d| own_runaway(analysis, d)).collect();
+    let own: Vec<_> = analysis
+        .facts
+        .diagnostics
+        .iter()
+        .filter(|d| exact(d))
+        .filter_map(|d| Some((d.after, own_runaway(analysis, d)?)))
+        .collect();
     for (i, o) in analysis.facts.occurrences.iter().enumerate() {
         let library_maybe = !o.certain && !view.document(o.span.file);
         if !crate::linter::shared::is_error(analysis, o) || library_maybe || !seen.insert((o.span, o.key.as_str())) {
             continue;
         }
-        if own.iter().any(|(at, _)| at.file == o.span.file && at.line == o.span.line) {
+        // (what TeX says from the runaway on: that error itself and what its recovery reads)
+        if own.iter().any(|(from, (at, _))| *from <= i && at.file == o.span.file && at.line == o.span.line) {
             continue;
         }
         if o.key == crate::analysis::machine::TERMINAL_READ {
@@ -1458,7 +1464,7 @@ fn raised_errors(report: &mut Report) {
     for d in analysis.facts.diagnostics.iter().filter(|d| d.code == Code::InvalidUtf8 && exact(d)) {
         report.add_as(Severity::Warning, d.span, "", d.message.clone(), None);
     }
-    for (span, message) in own {
+    for (_, (span, message)) in own {
         let fixes = super::repair::repairs(&report.edits(), span, &message);
         report.add_fixes(span, "", message, fixes);
     }

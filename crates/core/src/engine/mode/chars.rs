@@ -350,6 +350,13 @@ impl Machine<'_> {
         }
     }
 
+    /// What [`Natural::measured`] takes, for the followed vertical list `items`.
+    pub(super) fn vlist_size(&self, items: Option<u32>) -> Option<([Scaled; 3], bool)> {
+        use crate::engine::linebreak::{Kp, vpack};
+        let list = self.kp_list(items?);
+        Some((vpack(&list, crate::engine::value::MAX_DIMEN), list.iter().any(|k| matches!(k, Kp::Box { .. }))))
+    }
+
     pub(crate) fn remove_item(&mut self, removed: Removed) {
         if removed == Removed::Glue
             && let Some(last) = self.natural.map(|n| n.tail[0])
@@ -419,7 +426,9 @@ impl Machine<'_> {
             }
             _ => return,
         };
+        let rest = (horizontal == Some(false)).then(|| self.vlist_size(n.para.items)).flatten();
         match horizontal {
+            _ if let Some(([w, x, d], boxed)) = rest => n.measured([w, x, d], boxed),
             Some(true) if n.para.fresh => {}
             // tex.web § 668
             Some(true) => n.along = n.along.reduced_by(taken),

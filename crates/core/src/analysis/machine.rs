@@ -27,7 +27,7 @@ use crate::util::seen::{self, Seen};
 use crate::util::timing::{Phase, Timings};
 pub(crate) use calls::{Deed, WriteText};
 pub use checkpoint::setup_key;
-pub use checkpoint::{BetweenRuns, Checkpoints, Lax, Packing, Preview, RunHooks};
+pub use checkpoint::{BetweenRuns, Checkpoints, Lax, Packing, Preview, RunHooks, same_file};
 pub(crate) use classes::decide;
 use explore::Choice;
 pub(crate) use may_run::{LuaKey, LuaSet};

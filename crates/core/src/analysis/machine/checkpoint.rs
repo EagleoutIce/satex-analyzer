@@ -2248,19 +2248,55 @@ impl<'a> Checkpoints<'a> {
         let at =
             reading_file_after(&c.machine.input, 1).map(|(m, _)| (c.machine.out.short_name(m.file), m.position().0));
         crate::util::progress::note!("satex: trace from the checkpoint at {at:?}");
-        let (mut input, mut drive) = (c.machine.input.clone(), c.drive.clone());
-        reread(&c.machine.out, &mut input, &mut drive, &self.log[..c.reads], source, &mut HashMap::default(), &[])
-            .ok()?;
-        let mut m: Machine<'b> = Machine::clone(&c.machine);
-        (m.input, m.cfg, m.started) = (input, std::borrow::Cow::Borrowed(cfg), std::time::Instant::now());
-        (m.checkpoints.resume, m.traced) = (Some(Box::new(drive)), None);
-        crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
+        let mut m = self.machine_at(c, source, cfg, &mut HashMap::default())?;
         let file = (0..m.out.files.len()).map(|f| f as crate::engine::tex::FileId).find(|&f| traced(&c.machine, f));
         m.checkpoints.stop = file.filter(|_| !whole).map(|f| (f, last, false));
         m.run_guarded();
         m.checkpoints.stop = None;
         let id = m.out.main_file;
         Some(m.conclude(id, source))
+    }
+
+    fn machine_at<'b>(
+        &self,
+        c: &Checkpoint<'a>,
+        source: &str,
+        cfg: &'b Config,
+        holds: &mut Holds,
+    ) -> Option<Machine<'b>>
+    where
+        'a: 'b,
+    {
+        let (mut input, mut drive) = (c.machine.input.clone(), c.drive.clone());
+        reread(&c.machine.out, &mut input, &mut drive, &self.log[..c.reads], source, holds, &[]).ok()?;
+        let mut m: Machine<'b> = Machine::clone(&c.machine);
+        (m.input, m.cfg, m.started) = (input, std::borrow::Cow::Borrowed(cfg), std::time::Instant::now());
+        (m.checkpoints.resume, m.traced) = (Some(Box::new(drive)), None);
+        crate::engine::source::set_encoding(m.out.plugins.engine.encoding());
+        Some(m)
+    }
+
+    /// What the last run of `source` would set in the paragraph at `line` of `file`, were that file's text `edited`: run
+    /// from the last state before it to the paragraph's end. Nothing of it is kept.
+    pub fn paragraph_as(&self, source: &str, file: &Path, edited: &str, line: u32) -> Option<Analysis> {
+        let end = self.end.as_ref().filter(|e| !e.out.exhausted && self.source == source)?;
+        let (_run, _entered) = crate::analysis::budget::Run::start();
+        let (main, _files) = (end.out.main_file, self.placed_files());
+        let id = end.out.files.iter().position(|f| same_file(Path::new(&f.path), file))?;
+        let id = id as crate::engine::tex::FileId;
+        let part = (id != main).then(|| (Path::new(&end.out.files[usize::from(id)].path), edited.to_string()));
+        let source = if id == main { edited } else { source };
+        let _part = crate::project::overlay::placed(crate::project::overlay::set, part);
+        let (_, hi) = paragraph_at(edited, line)?;
+        let mut holds = HashMap::default();
+        let mut m = self.list.iter().rev().find_map(|c| {
+            let mut m = self.machine_at(c, source, self.cfg, &mut holds)?;
+            crate::plugins::lua::run::resumes(&mut m).then_some(m)
+        })?;
+        m.checkpoints.stop = Some((id, hi, false));
+        m.run_guarded();
+        m.checkpoints.stop = None;
+        (!m.out.exhausted).then(|| m.conclude(main, source))
     }
 
     pub fn new(cfg: &'a Config) -> Self {
@@ -2870,10 +2906,9 @@ impl<'a> Checkpoints<'a> {
         if self.end.as_ref().is_none_or(|e| e.out.exhausted) || self.source != source {
             return false;
         }
-        let same =
-            |a: &Path, b: &Path| a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b));
-        let main = self.setup.as_ref().is_some_and(|(path, _)| same(path, file));
-        let part = self.texts.iter().find(|(at, _)| !main && same(at, file)).map(|(at, was)| (at.clone(), was.clone()));
+        let main = self.setup.as_ref().is_some_and(|(path, _)| same_file(path, file));
+        let part =
+            self.texts.iter().find(|(at, _)| !main && same_file(at, file)).map(|(at, was)| (at.clone(), was.clone()));
         let (path, was): (Option<PathBuf>, Rc<str>) = match part {
             Some((at, was)) => (Some(at), was),
             None if main => (None, Rc::from(source)),
@@ -3033,13 +3068,19 @@ fn run_on(m: &mut Machine) -> u64 {
 }
 
 /// `past`: edited lines the state stands behind, whose text may differ.
+pub fn same_file(a: &Path, b: &Path) -> bool {
+    a == b || a.canonicalize().is_ok_and(|a| b.canonicalize().is_ok_and(|b| a == b))
+}
+
+type Holds = HashMap<(PathBuf, crate::project::overlay::Asked, u64), bool>;
+
 fn reread(
     out: &Analysis,
     input: &mut super::Input,
     drive: &mut Drive,
     log: &[crate::project::overlay::Read],
     source: &str,
-    holds: &mut HashMap<(PathBuf, crate::project::overlay::Asked, u64), bool>,
+    holds: &mut Holds,
     past: &[Window],
 ) -> Result<(), Option<Edit>> {
     let paths: Vec<PathBuf> = out.files.iter().map(|f| PathBuf::from(&f.path)).collect();

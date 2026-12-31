@@ -8451,6 +8451,7 @@
   const pdfReady = new WeakMap();
   /** A caret put where nothing was prepared (a click, an arrow key far down the page): prepared once its frame is shown. */
   function pdfPrepareCaret() {
+    if (pdfCaret) pdfAskOtherForm(pdfSeen());
     const c = pdfCaret, img = c?.view === 'pdf' && c.word && pdfImg(c.page);
     if (!img?.naturalWidth || Math.abs((pdfReady.get(img) ?? Infinity) - c.word[4]) < PDF_NEAR / 2) return;
     pdfReady.set(img, c.word[4]);
@@ -14239,6 +14240,22 @@
     if (pdfWaysOf.key !== key) pdfWaysOf = { key, ways: {} };
     return pdfWaysOf.ways;
   };
+  /** Asks how the paragraph the caret is in is set in its other form, longer than the line or on one (`satex/otherForm`),
+   * before it is typed there: the run saw one form only, and answers for a new text after its build may have landed. */
+  function pdfAskOtherForm(g) {
+    const b = pdfCaret?.view === 'pdf' && (pdfImg(pdfCaret.page)?.__build ?? pdf);
+    if (!b || !texReady || running > 0 || !typesetRows || tsText[0] !== state.file || tsText[1] !== g.text || pdfBuiltText(b) !== g.text) return;
+    const ways = pdfWays(g), of = pdfWaysOf, many = PE.textRows(pdfParaWords(b, g.at)).length > 1, other = many ? 'one' : 'many';
+    if (ways[other] || of.asked === typesetRows || !PE.callAround(g.text, g.at)) return;
+    of.asked = typesetRows;
+    lsp('satex/otherForm', { textDocument: { uri: uri(state.root ?? state.file) }, path: uri(state.file), position: pdfPos(g.text, g.at), many }).then((r) => {
+      if (!r?.shape || of !== pdfWaysOf || ways[other]) return;
+      const form = PE.formOf(r);
+      ways[other] = form.shape;
+      if (many) ways.box = form.box;
+      if (pdfSeen().text !== g.text) pdfCaretDrawNow();
+    }).catch(() => {});
+  }
   /** The words TeX broke between the page rows `rows` (each its pieces) in one again, their parts told `of` which word:
    * the hyphen it set goes, the word's rest follows without a space. `spelled`: whether the source spells a text so (a
    * hyphen written stays, `well-known`). */
@@ -14556,7 +14573,7 @@
     return { s: at, e: at, w: [w[0], x, row[2], x, row[4], ''] };
   }
   /** One centred line: the glue at its ends (a run's `shape`). */
-  const PDF_MID = { left: [0, 1, 1, 0, 0], right: [0, 1, 1, 0, 0], fill: [0, 0, 0, 0, 0] };
+  const PDF_MID = PE.MID;
   function pdfTypeDraw(c, g) {
     // a TikZ picture is no paragraph: its node's text goes to the word echo (pdfEcho), which keeps the node's row
     const pic = pdfPictureAt(g);
@@ -14867,22 +14884,23 @@
       let head = whole ? (fits ? rowBoxes : line.filter((v) => v[3] <= w[3] + 0.5)).filter((v) => v[1] < w[3] - 0.5 && v[1] > left - 1) : [];
       // how the run sets this paragraph's lines (bp). One line may be set otherwise than several (a caption that fits is a
       // centred box, a longer one a paragraph): each way as last seen while the caret is in it
-      const ran = whole ? pdfRowAt(g.text, g.at) : null, ways = pdfWays(g);
+      const ran = whole ? pdfRowAt(g.text, g.at) : null, ways = pdfWays(g), form = ran && PE.formOf(ran), oneRow = para.every((t) => pdfOnRow(t.w, w));
+      if (oneRow && ran && tsText[1] === B) ways.box = (mid || form.box) && !ran.shape.left[1];
       // (a row that fills its line tells neither: as seen before)
-      if (!later.length && !up.length && line.length && (mid || !ways.one || right - line.at(-1)[3] > 4)) ways.one = mid ? PDF_MID : ran?.shape;
+      if (oneRow && line.length && (mid || !ways.one || right - line.at(-1)[3] > 4)) ways.one = mid ? PDF_MID : ran?.shape;
       // (the run of this very text set it as a box, not a paragraph, with glue that fills its line: centred by it)
-      else if (ran && tsText[1] === g.text && !ran.shape.broken && ran.align?.some((q) => q.mark.startsWith('fill') && q.at >= (ran.detail ?? '').length)) ways.one = PDF_MID;
+      else if (form?.box && tsText[1] === g.text) ways.one = PDF_MID;
       const one = whole && !up.length && stop - line[0][1] + later.reduce((n, r) => n + r.pieces.reduce((m, q) => m + q.gap + q.n, 0), 0) <= right - left;
       // (several lines: as the run set this text, or one it broke)
       if (ran && (ran.linebreaks?.length > 1 || !one && tsText[1] === g.text)) ways.many = ran.shape;
-      const shape = one ? ways.one ?? ran?.shape : ways.many ?? ran?.shape, bp = (q) => q.map((x, i) => (i % 2 || !i ? x * 72 / 72.27 : x));
+      const shape = one ? ways.one ?? ran?.shape : ways.many ?? ran?.shape;
       // (centred though the run's paragraph is not: an \hbox between two \hfil, which keeps the space at its end)
-      const boxed = one && shape === PDF_MID && !((ways.many ?? ran?.shape)?.left[1] ?? 1);
+      const boxed = one && shape === PDF_MID && !!ways.box;
       if (boxed) for (const q of /** @type {any[]} */ (tagged)) if (!q.n) q.held = true;
       const passes = shape?.passes && { pretolerance: shape.passes[0], tolerance: shape.passes[1], emergency: shape.passes[2] * 72 / 72.27 };
       // (rows after the first hang as far in as \hangindent says: KOMA sets a caption's by its label's width)
       const hang = !one && shape?.hang?.[0] > 0 && shape.hang[1] >= 0 && shape.hang[1] <= up.length + 1 ? shape.hang[0] * 72 / 72.27 : 0;
-      const skips = shape && { left: bp(shape.left), right: bp(shape.right), fill: bp(shape.fill) };
+      const skips = shape && PE.skipsOf(shape);
       // (rows of the paragraph the page ends short of the edge: set ragged, whatever the run made of it)
       // (a justified one reaches it on every row but the last and those a break in the source ends)
       const short = PE.textRows(onPage).some((ts, i, rs) => rs[i + 1] && !forced(ts.at(-1).s, rs[i + 1][0].s) && right - Math.max(...pdfImgWords(img).filter((v) => pdfOnRow(v, ts[0].w) && v[1] < right).map((v) => v[3])) > 1);

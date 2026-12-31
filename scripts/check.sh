@@ -31,6 +31,7 @@ step clippy cargo clippy --locked --workspace --all-targets --all-features -- -D
 step other-systems scripts/lint-cross.sh
 step citations cargo run --quiet --locked -p satex-docs -- --check-citations
 step pages cargo run --quiet --locked --profile edit -p satex-docs -- --check &
+step units cargo test --quiet --locked --profile edit --workspace --lib
 step always scripts/test-tier.sh fast docs:: roots:: cache_agreement:: layering::
 step changed scripts/test-tier.sh changed
 wait

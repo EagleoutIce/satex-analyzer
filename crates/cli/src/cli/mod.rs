@@ -874,6 +874,20 @@ impl Command {
     }
 
     /// The name an empty answer of this command is reported under (`query` names its own).
+    /// The names the command was asked about: finding nothing of them is its failure.
+    pub fn asked(&self) -> &[String] {
+        match self {
+            Command::Query { args: names, .. }
+            | Command::Explain { names, .. }
+            | Command::Scope { names, .. }
+            | Command::Slice { names, .. }
+            | Command::Controls { names, .. }
+            | Command::Tokens { names, .. }
+            | Command::Updates { names, .. } => names,
+            _ => &[],
+        }
+    }
+
     pub fn empty_name(&self) -> Option<&'static str> {
         match self {
             Command::Trace { .. } => Some("trace"),

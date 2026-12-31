@@ -3636,16 +3636,13 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
         let conditionals = enclosing_conditionals(analysis, &lines);
         let peeked = unanswered_peeks(analysis, &nodes, &peeks, &lines, &texts);
         let paragraphs = enclosing_paragraphs(analysis, &lines, &frame, &texts[&analysis.main_file]);
-        if extra.is_empty()
-            && groups.is_empty()
-            && conditionals.is_empty()
-            && peeked.is_empty()
-            && paragraphs.is_empty()
-        {
-            break lines;
-        }
+        // (only what is new counts: a wanted line no file shows, one written by the run, stays wanted)
+        let mut grown = !extra.is_empty();
         for (file, line) in groups.into_iter().chain(conditionals).chain(peeked).chain(paragraphs) {
-            framing.entry(file).or_default().insert(line);
+            grown |= framing.entry(file).or_default().insert(line);
+        }
+        if !grown {
+            break lines;
         }
         let limit = reach(&mut nodes.iter().chain(&extra).copied());
         nodes.extend(extra.iter().copied());
@@ -3716,8 +3713,9 @@ fn whole_inputs(
     texts: &mut BTreeMap<FileId, Vec<String>>,
 ) -> BTreeMap<FileId, BTreeSet<u32>> {
     let code = |line: &String| !line[..crate::engine::tex::comment_start(line).unwrap_or(line.len())].trim().is_empty();
+    let mut folded = BTreeSet::new();
     loop {
-        let whole = lines.iter().find_map(|(&file, kept)| {
+        let whole = lines.iter().filter(|(file, _)| !folded.contains(*file)).find_map(|(&file, kept)| {
             let load = analysis.facts.loads.iter().find(|l| l.kind == LoadKind::Input && l.file == Some(file))?;
             let text = texts.get(&file)?;
             let nested =
@@ -3727,6 +3725,7 @@ fn whole_inputs(
                 .then_some((file, load.span))
         });
         let Some((file, at)) = whole else { return lines };
+        folded.insert(file);
         if let std::collections::btree_map::Entry::Vacant(e) = texts.entry(at.file) {
             let Ok(text) = crate::project::overlay::read_to_string(Path::new(analysis.file_name(at.file))) else {
                 return lines;
