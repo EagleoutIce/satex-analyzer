@@ -125,7 +125,7 @@ runs:
 
     - name: Restore the satex cache
       if: inputs.cache == 'true' && inputs.cache-restore == 'true'
-      uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ steps.key.outputs.dir }}
         # entries are saved under what they hold, so the newest of the prefix is the one wanted
@@ -177,13 +177,13 @@ runs:
 
     - name: Save the satex cache
       if: ${{ !cancelled() && steps.cached.outputs.save == 'true' }}
-      uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
         path: ${{ steps.key.outputs.dir }}
         key: ${{ steps.key.outputs.prefix }}-${{ steps.cached.outputs.state }}
 
     - name: Upload SARIF
       if: always() && inputs.format == 'sarif' && inputs.upload-sarif == 'true'
-      uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4
       with:
         sarif_file: ${{ steps.lint.outputs.sarif }}

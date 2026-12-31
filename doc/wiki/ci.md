@@ -13,7 +13,7 @@ jobs:
   satex:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: EagleoutIce/satex-analyzer@vX.Y.Z
 ```
 
@@ -74,7 +74,7 @@ permissions:
   contents: read
   security-events: write
 steps:
-  - uses: actions/checkout@v4
+  - uses: actions/checkout@v5
   - uses: EagleoutIce/satex-analyzer@vX.Y.Z
     with:
       format: sarif
