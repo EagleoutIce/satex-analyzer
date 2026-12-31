@@ -13,6 +13,8 @@
 #      TEXLIVE=<year|dir> to run against that TeX Live (tests/texlive.yaml; its skips apply).
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/one-path.sh
+one_path "$@"
 source scripts/texlive.sh
 texlive_use
 # A missing TeX fails the tests that need it rather than skipping them green.
@@ -36,13 +38,15 @@ cap=()
 # one lock per build folder: builds into different target dirs never wait on each other
 lock=${BUILD_LOCK:-${CARGO_TARGET_DIR:-target}/.build.lock}
 mkdir -p "$(dirname "$lock")"
+seed_target "${PROFILE:-edit}"
 # Only the build holds the lock: it is gone when this pipeline ends.
 # BUILD_ONLY=1 builds the unit tests too and prints every binary's path.
-lib=(); [ "${BUILD_ONLY:-}" != 1 ] || lib=(--workspace --lib --bins --test library --test apart)
+lib=(); [ "${BUILD_ONLY:-}" != 1 ] || lib=(--workspace --lib --bins --test library --test apart --test pages)
 bins=$(flock "$lock" "${cap[@]}" cargo test --profile "${PROFILE:-edit}" --test it "${lib[@]}" --no-run --message-format=json-render-diagnostics |
     sed -n '/"overflow_checks":[a-z]*,"test":true/s/.*"executable":"\([^"]*\)".*/\1/p')
 bin=$(grep '/it-' <<<"$bins" | tail -1)
 [ -n "$bin" ] || { echo "no test binary built" >&2; exit 1; }
+[ -z "${SATEX_AT:-}" ] || touch "${CARGO_TARGET_DIR:-target}/${PROFILE:-edit}/.one-path"
 [ -z "${BUILD_ONLY:-}" ] || { echo "$bins"; exit; }
 if [ $# = 0 ]; then
     case ${TIER:-fast} in

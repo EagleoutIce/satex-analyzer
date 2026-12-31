@@ -4,12 +4,14 @@
 #            QUICK_NEW 0 (tests not in tests/times.txt left out: some take minutes)
 #   quick    the edit loop: tests under QUICK_SECONDS (1), the QUICK_MIN (1)
 #            cheapest of every module, and tests not measured yet
-#   changed  the per-edit loop: the tests tests/changed-map.txt maps the changed
-#            files to, cheapest first; a src/ path without a rule adds the quick
-#            set, a rule `all` the fast set. Changed means: differs from the
-#            pristine copy CHANGED_BASE (default ../base, a helper's work copy),
-#            else git diff HEAD and untracked files. It says how many tests of
-#            the fast tier it left out: the fast tier stays the gate.
+#   changed  the per-edit loop: the tests that most likely notice the change
+#            (scripts/likely.py: git history, the changed text, recorded coverage),
+#            most likely per second first, SECONDS_OF_TESTS (2400) of them, plus
+#            those of tests/changed-map.txt. A first verdict comes after FIRST_SECONDS
+#            (60). Changed means: differs from the pristine copy CHANGED_BASE
+#            (default ../base, a helper's work copy), else from HEAD. It says how
+#            many tests of the fast tier it left out: the fast tier stays the gate.
+#   coverage records which tests run which functions, for changed (an hour or more)
 #   fast     the gate before a commit: all but tests/slow.txt and
 #            tests/known-red.txt, plus the unit tests in src/ (scripts/t.sh
 #            without arguments runs its integration tests in one process)
@@ -24,10 +26,11 @@
 # batch with a failure.
 #   scripts/test-tier.sh TIER [filter...] [-- libtest args]
 # The tests whose name contains one of the filters run; a filter that names no test fails. One build, then SHARDS
-# processes (quick 2, else 4) of THREADS test threads (3), balanced by time.
+# processes (smoke, quick and changed 2, else 4) of THREADS test threads (3 to 6, by the room cap.sh found), balanced by time.
 # Each shard takes its own target/scratch/lock2.sh slot when that exists and
-# this script does not already run in one (cap.sh sets SATEX_SLOT); smoke and
-# changed queue as short jobs (LOCK_CLASS), ahead of the tiers, and build the
+# this script does not already run in one (cap.sh sets SATEX_SLOT); smoke, quick
+# and changed take one slot for all, smoke and changed as short jobs
+# (LOCK_CLASS), ahead of the tiers. These two build the
 # `edit` profile (PROFILE), whose rebuild after an edit is a sixth of `fast`'s. A shard
 # whose process is killed (OOM) reruns its unfinished tests, then one at a
 # time; what still does not finish is reported. All shards share the
@@ -36,10 +39,13 @@
 # (1800), the most one shard may run.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/one-path.sh
+one_path "$@"
 export LC_ALL=C
 source scripts/texlive.sh
 texlive_use
-tier=${1:?usage: $0 smoke|quick|changed|fast|slow|reds|measure [filter...] [-- libtest args]}; shift
+args=("$@")
+tier=${1:?usage: $0 smoke|quick|changed|fast|slow|reds|measure|coverage [filter...] [-- libtest args]}; shift
 case $tier in smoke|changed) export LOCK_CLASS=${LOCK_CLASS:-short} PROFILE=${PROFILE:-edit} ;; *) export PROFILE=${PROFILE:-fast} ;; esac
 [ "$tier" != smoke ] || { tier=quick; QUICK_SECONDS=${QUICK_SECONDS:-0.3} QUICK_MIN=${QUICK_MIN:-0} QUICK_NEW=${QUICK_NEW:-0}; }
 filters=(); while [ $# -gt 0 ] && [ "$1" != -- ]; do filters+=("$1"); shift; done
@@ -65,7 +71,11 @@ fi
 lock2=$(git rev-parse --path-format=absolute --git-common-dir)/../target/scratch/lock2.sh
 slot=()
 [ -n "${SATEX_SLOT:-}" ] || [ ! -x "$lock2" ] || slot=("$lock2")
+# The edit loop queues once: build and tests in one slot, as wide as cap.sh found room for (WIDE).
+case $tier in quick|changed) [ "${#slot[@]}" = 0 ] || CAP_SECONDS=${SHARD_SECONDS:-1800} exec "${slot[@]}" scripts/test-tier.sh "${args[@]}" ;; esac
 in_slot() { CAP_SECONDS=${SHARD_SECONDS:-1800} "${slot[@]}" "$@"; }
+coverage=${COVERAGE:-$(dirname "$lock2")/coverage.xz}  # which tests run which functions: the tier `coverage`, renewed nightly
+if [ "$tier" = coverage ]; then CAP_SECONDS=${CAP_SECONDS:-21600} exec "${slot[@]}" scripts/coverage.sh "$coverage"; fi
 # One build, in a slot: the integration binary, and the unit tests only where they run (fast):
 # compiling the library a second time as a test crate doubles an edit's rebuild.
 mapfile -t bins < <(CAP=0 BUILD_ONLY=$([ "$tier" = fast ] && echo 1 || echo it) in_slot scripts/t.sh)
@@ -86,26 +96,26 @@ quick_set() {
           sort -k1,1 -k2,2g | awk -v k="${QUICK_MIN:-1}" 'n[$1]++ < k { print $3 }'; } | sort -u
 }
 changed_files() {
-    local base=${CHANGED_BASE:-../base}
+    local base=${CHANGED_BASE:-${SATEX_AT:-.}/../base}
     if [ -d "$base/src" ]; then
         diff -rq -x target -x .git "$base" . | sed -nE -e 's/^Files .* and \.\/(.*) differ$/\1/p' \
             -e "s|^Only in (\\./\|$base/)([^:]*): (.*)\$|\\2/\\3|p" -e "s|^Only in (\\.\|$base): (.*)\$|\\2|p"
     else git diff --name-only HEAD; git ls-files -o --exclude-standard; fi
 }
+# The filters of tests/changed-map.txt for the changed files on stdin; quick for those of $1 (known to nothing) without one.
 changed_filters() {
-    local f glob rest hit all=0 quick=0 re='^tests/it/([a-z0-9_]+)\.rs$'
+    local f glob rest hit all=0 quick=0
     while read -r f; do
-        [ -n "$f" ] || continue
         hit=0
         while read -r glob rest; do
             [[ -z $glob || $glob == '#'* ]] && continue
             # shellcheck disable=SC2053
             if [[ $f == $glob ]]; then hit=1; if [ "$rest" = all ]; then all=1; else printf '%s\n' $rest; fi; break; fi
         done <tests/changed-map.txt
-        [ "$hit" = 0 ] || continue
-        if [[ $f =~ $re ]]; then echo "${BASH_REMATCH[1]}::"
-        elif [[ $f == src/* || $f == crates/* ]]; then quick=1; echo "no rule for $f: adding the quick tier" >&2; fi
-    done < <(changed_files | sort -u)
+        if [ "$hit" = 0 ] && [[ $f == src/* || $f == crates/* || $f == tests/it/* ]] && grep -qxF -- "$f" <<<"$1"; then
+            quick=1; echo "nothing is known about $f: adding the quick tier" >&2
+        fi
+    done
     [ "$all" = 0 ] || echo all
     [ "$quick" = 0 ] || echo quick
 }
@@ -114,39 +124,47 @@ case $tier in
     measure) set_=$(printf '%s\n' "$set_" "${slow[@]}" | sort -u) ;;
     slow) set_=$(printf '%s\n' "${slow[@]}") ;;
     quick) set_=$(quick_set <<<"$set_") ;;
-    changed) fastset=$set_; mapfile -t cf < <(changed_filters | sort -u)
+    changed) fastset=$set_; files=$(changed_files | sort -u)
+        [ -n "$files" ] || { echo "nothing changed"; exit 0; }
+        base=${CHANGED_BASE:-${SATEX_AT:-.}/../base}; [ -d "$base/src" ] || base=HEAD
+        [ -s "$coverage" ] || coverage=
+        picked=$({ echo "$set_"; echo; echo "$files"; } | python3 scripts/likely.py pick "$base" <(times) ${coverage:+"$coverage"})
+        # The rules, for what no commit and no map knows, and for files whose tests are certain.
+        mapfile -t cf < <(changed_filters "$(sed -n 's/^unknown\t//p' <<<"$picked")" <<<"$files" | sort -u)
+        picked=$(sed '/^unknown\t/d' <<<"$picked")
         if printf '%s\n' "${cf[@]}" | grep -qx all; then :
         else
             for f in "${cf[@]}"; do [ "$f" = quick ] || grep -qF -- "$f" <<<"$all" || echo "changed: no test matches $f (tests/changed-map.txt)" >&2; done
-            sel=$(for f in "${cf[@]}"; do [ "$f" = quick ] || grep -F -- "$f" <<<"$set_" || true; done)
-            [ "${#cf[@]}" -gt 0 ] && ! printf '%s\n' "${cf[@]}" | grep -qx quick || sel=$({ echo "$sel"; quick_set <<<"$set_"; } | grep . || true)
-            set_=$(sort -u <<<"$sel")
-            echo "changed: ${cf[*]}: $(grep -c . <<<"$set_") of the fast tier's $(wc -l <<<"$fastset") tests, the others are left out" >&2
+            set_=$({ echo "$picked"
+                for f in "${cf[@]}"; do if [ "$f" = quick ]; then quick_set <<<"$fastset"; else grep -F -- "$f" <<<"$fastset" || true; fi; done
+            } | grep . | sort -u || true)
+            echo "changed: $(grep -c . <<<"$set_") of the fast tier's $(wc -l <<<"$fastset") tests${cf[*]:+ (rules: ${cf[*]})}, the likeliest first${coverage:+, by coverage}; the others are left out, the fast tier stays the gate" >&2
             [ -n "$set_" ] || { echo "no changed file maps to tests"; exit 0; }
         fi ;;
     fast) ;;
-    *) echo "usage: $0 smoke|quick|changed|fast|slow|reds|measure [filter...] [-- libtest args]" >&2; exit 2 ;;
+    *) echo "usage: $0 smoke|quick|changed|fast|slow|reds|measure|coverage [filter...] [-- libtest args]" >&2; exit 2 ;;
 esac
 # A filter that names no test at all fails: a misspelled name is no pass.
 for f in "${filters[@]}"; do grep -qF -- "$f" <<<"$all" || { echo "no test matches the filter $f" >&2; exit 1; }; done
 [ "${#filters[@]}" = 0 ] || set_=$(grep -F -f <(printf '%s\n' "${filters[@]}") <<<"$set_" || true)
 [ -n "$set_" ] || { echo "no tests selected" >&2; exit 1; }
 [ "$tier" != quick ] || [ "${#filters[@]}" -gt 0 ] || [ -s tests/times.txt ] || echo "tests/times.txt is empty: run measure" >&2
-shards=${SHARDS:-$([ "$tier" = quick ] && echo 2 || echo 4)}
-threads=${THREADS:-3}
+case $tier in quick|changed) shards=${SHARDS:-2} threads=${THREADS:-$(((${WIDE:-12} + 1) / 2))} ;; *) shards=${SHARDS:-4} threads=${THREADS:-3} ;; esac
 mkdir -p "${CARGO_TARGET_DIR:-target}"; out=$(mktemp -d -p "${CARGO_TARGET_DIR:-target}" tier.XXXXXX)
 # Runs the listed tests; reruns the unfinished ones of a killed process,
 # first with the same threads, then one at a time.
 shard() {
     local list=$1 log=${1%.list}.log t rc
     : >"$log"
-    for t in "$threads" "$threads" 1; do
+    # Its slot says how wide it may be (WIDE, cap.sh); a rerun after a kill is as narrow as THREADS or 3.
+    for t in "${THREADS:-wide}" "$threads" 1; do
         rc=0
         mapfile -t todo < <(comm -23 <(sort "$list") <(sed -n 's/^test \(.*\) \.\.\. \(ok\|FAILED\|ignored\).*/\1/p' "$log" | sort))
         [ "${#todo[@]}" -gt 0 ] || return 0
         # exec: the recorded pid is the test binary's, which FAIL_FAST stops.
         (in_slot() { CAP_SECONDS=${SHARD_SECONDS:-1800} exec "${slot[@]}" "$@"; }
-         in_slot env RUSTC_BOOTSTRAP=1 "$it" --exact --test-threads "$t" -Z unstable-options --report-time "${pass[@]}" "${todo[@]}") >>"$log" 2>&1 &
+         in_slot env RUSTC_BOOTSTRAP=1 bash -c 't=$1; [ "$t" != wide ] || t=$((${WIDE:-0} / 2 > $2 ? WIDE / 2 : $2)); shift 2; exec "$@" --test-threads "$t"' - "$t" "$threads" \
+             "$it" --exact -Z unstable-options --report-time "${pass[@]}" "${todo[@]}") >>"$log" 2>&1 &
         echo $! >"${list%.list}.pid"
         wait $! || rc=$?
         # 137: SIGKILL, the OOM killer. Any other end (a failure, a timeout, FAIL_FAST's stop) is final.
@@ -200,8 +218,13 @@ if [ -n "$first" ]; then echo "$(echo "$first" | wc -l) failed last time first" 
 if [ "$ok" = 0 ] && [ -n "${FAIL_FAST:-}" ]; then :
 elif [ "$tier" = changed ] || [ -n "${FAIL_FAST:-}" ]; then
     cheap=$(join -1 1 -2 2 -o 0,2.1 <(echo "$rest" | sort) <(times) | awk -v q="${CHEAP_SECONDS:-1}" '$2 < q { print $1 }')
+    # changed: a verdict of the likeliest after a minute, then the others.
+    [ -z "${picked:-}" ] || cheap=$(awk -v most=$((${FIRST_SECONDS:-60} * shards * threads)) '
+        FILENAME == ARGV[1] { took[$2] = $1; next } FILENAME == ARGV[2] { left[$1]; next }
+        $1 in left && ((sum += ($1 in took ? took[$1] : 1)) <= most || !n) { n++; print $1 }' <(times) <(echo "$rest") <(echo "$picked"))
     dear=$(comm -23 <(echo "$rest" | sort) <(echo "$cheap" | sort))
     phase 2 <<<"$cheap" || ok=0
+    echo "[$(($(date +%s) - start)) s] first verdict: $(grep -c . <<<"$cheap") tests, $([ "$ok" = 1 ] && echo green || echo red); $(grep -c . <<<"$dear") to go" >&2
     if [ "$ok" = 1 ] || [ -z "${FAIL_FAST:-}" ]; then phase 3 <<<"$dear" || ok=0; fi
 else
     phase 2 <<<"$rest" || ok=0

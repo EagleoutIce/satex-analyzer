@@ -36,6 +36,9 @@ The binary is at `target/fast/satex`. Use `release` when you measure time.
 Its stack frames are larger, so raise the stack limit first: `ulimit -s 262144`.
 
 Give parallel work its own target directory (`--target-dir target/<name>`) so running tests don't block builds and builds don't wait for each other's locks.
+Or use a git worktree: its first `scripts/t.sh` copies the `target/edit` that another worktree built last, so only the files that differ compile.
+For that, `bwrap` shows each worktree to the build and the tests as `target/worktree` of the main checkout. `ONE_PATH=0` turns this off.
+`BUILD_ONLY=it scripts/t.sh` only builds, `target/edit/satex` too. A plain `cargo build --profile edit` there works, but compiles changed crates in full.
 
 ## Tests
 
@@ -67,7 +70,8 @@ Live and build profile. A pass holds until a file the Rust jobs read changes.
 | tier | runs | use it |
 | --- | --- | --- |
 | `smoke` | like `quick`, but only measured tests under 0.3 s | the shortest check |
-| `changed` | the tests that `tests/changed-map.txt` maps your changed and untracked files to (`tests/it/<m>.rs` maps to `<m>::`). A source path without a rule adds `quick` | after every edit |
+| `changed` | the tests that most likely notice your change, the likeliest per second first. It gives a first verdict after a minute of tests, goes on, and says how many it left out | after every edit |
+| `coverage` | the `fast` tests one by one, and records which functions each runs, for `changed` | now and then, for hours |
 | `quick` | tests under 1 s, the cheapest test of every module, tests not measured yet | a broad cheap check |
 | `fast` | all but `tests/slow.txt` and `tests/known-red.txt`, plus the unit tests | before a commit |
 | `slow` | `tests/slow.txt` | before a push |
@@ -82,11 +86,12 @@ Live and build profile. A pass holds until a file the Rust jobs read changes.
   not finish.
 * Failures are printed as they happen and recorded in `target/scratch/last-failed.txt`. The next run starts
   with those tests.
-* `FAIL_FAST=1` (always on with `changed`) runs cheap tests first and stops after the first batch that fails.
+* `FAIL_FAST=1` runs cheap tests first and stops after the first batch that fails.
   The failing test is rerun alone so that its message is printed.
 * `scripts/t.sh` runs the `fast` integration tests in one process. `TIER=all` adds the slow tests, `TIER=full`
   also the known reds.
-* When a few test modules cover a source directory, add a rule to `tests/changed-map.txt`.
+* `changed` ranks by git history, the words of the change and recorded coverage (`scripts/likely.py`). It is no gate.
+  `tests/changed-map.txt` adds tests for files that these know nothing about, such as `Cargo.toml`.
 
 ### Regression tests
 
