@@ -23,7 +23,7 @@ type Piece = { gap: number; n: number; par?: boolean; brk?: boolean; env?: boole
 /** A piece of a typed formula: the box mathlayout.ts drew (its glyphs `[text, x, y, scale, face, stretch]`, in em) and the
  * fonts it is measured in; `mg`: it follows a piece of the same formula. */
 type MathPiece = { math?: { g: [string, number, number, number, string, number?][] }; M?: { metric(t: string, face: string): number[] }; mg?: boolean };
-type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; topsep?: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null; skips?: Skips | null; passes?: Passes | null; first?: number };
+type Line<P> = { right: number; left: number; indent: number; skip: number; parskip: number; topsep?: number; hang?: number; rows: { x: number; pieces: P[] }[]; pull?: boolean; shrink?: number; justify?: boolean; fit?: boolean; breaks?: { breaks: number[]; ratios: number[] } | null; skips?: Skips | null; passes?: Passes | null; first?: number };
 /** A glue: its width, stretch and its order, shrink and its order (tex.web §150), in bp. */
 type Glue5 = [number, number, number, number, number];
 type Skips = { left: Glue5; right: Glue5; fill: Glue5 };
@@ -48,6 +48,7 @@ declare global {
       plain(text: string): boolean;
       treeNodes(text: string, at: number): [number, number][];
       editable(text: string, from: number, to: number, keys: [number, number][]): string | null;
+      argSet(text: string, at: number): void;
       spans(line: string, word: string): [number, number][];
       sender<V>(send: (v: V) => Promise<boolean>): { put(v: V): void; flush(): Promise<void> };
       typed(text: string, at: number, c: string, inline?: string, smart?: boolean, fresh?: [number, number] | null): [number, number, string, number];
@@ -114,6 +115,8 @@ declare global {
       gap(text: string, prev: number, next: number): Spacing | null;
       HALIGN: Record<string, string>;
       wordAt(text: string, at: number): [number, string, number] | null;
+      /** The word of `was` that an edit within it made the word `w` of `now` (`wordAt`); null for a word of its own. */
+      wordWas(was: string, now: string, w: [number, string, number]): string | null;
       asRead(src: string): string;
       argAt(text: string, name: string, line: number): number | null;
       afterCall(text: string, at: number): number | null;
@@ -137,6 +140,7 @@ declare global {
       aligned(toks: string[], words: string[]): number[];
       glyphsAt(text: string, from: number, to: number, glyphs: string[]): ([number, number, boolean] | null)[];
       formulaAt(text: string, at: number): { b: number; be: number } | undefined;
+      inlineEnd(text: string, at: number): boolean;
       glyphBy(got: ([number, number, boolean] | null)[], run: { b: number; be: number }, at: number): { i: number; after: boolean } | null;
       textRows<T extends { w: Word }>(toks: T[]): T[][];
       scriptCaret(text: string, at: number, pieces: MathPiece[], into: number): { ix: number; x: number; y: number; size: number } | null;
@@ -558,9 +562,18 @@ declare global {
     return true;
   }
   type Mark = { s: number; e: number; t: string };
-  type Scan = { math: string; groups: [number, string][]; opt: string | null; optAt: number; cmd: string; last: Mark | null };
-  const start = (): Scan => ({ math: '', groups: [], opt: null, optAt: 0, cmd: '', last: null });
+  type Scan = { math: string; groups: [number, string][]; opt: string | null; optAt: number; cmd: string; env: string; last: Mark | null };
+  const start = (): Scan => ({ math: '', groups: [], opt: null, optAt: 0, cmd: '', env: '', last: null });
   const copy = (s: Scan): Scan => ({ ...s, groups: [...s.groups] });
+  /** The environment arguments the run set as text, by name and opening mark (`frame{`, `theorem[`): typed into like any text. */
+  const textArgs = new Set<string>();
+  /** The run set the text at `at`: an environment argument it stands directly in is text from here on. */
+  function argSet(text: string, at: number): void {
+    const st = readTo(text, at), mark = st.opt === 'begin' && st.groups.length === st.optAt ? '[' : st.opt == null && st.groups.at(-1)?.[1] === 'begin' ? '{' : '';
+    if (!mark || textArgs.has(st.env + mark)) return;
+    textArgs.add(st.env + mark);
+    heads = { of: '', skip: [], at: [] };
+  }
   function scan(text: string, from: number, to: number, st: Scan, out?: Mark[]): Scan {
     const skip = verbatim(text);
     const put = (s: number, e: number, t: string) => { st.last = { s, e, t }; out?.push(st.last); };
@@ -580,6 +593,7 @@ declare global {
             e += env[0].length;
             t = `\\${m[1]}{${env[1]}}`;
             const opens = m[1] === 'begin';
+            if (opens) st.env = env[1]!;
             if (mathEnv(env[1]!) && (opens ? !st.math : st.math === env[1])) st.math = opens ? env[1]! : '';
           }
         } else if ((m[2] === '(' || m[2] === '[') && !st.math) st.math = t;
@@ -597,11 +611,11 @@ declare global {
       }
       if (c === '\n') { const p = /^\n[ \t]*\n(?:[ \t]*\n)*/.exec(text.slice(i, i + 256)); if (p) { put(i, i + p[0].length, 'par'); i += p[0].length - 1; st.cmd = ''; } continue; }
       if (/\s/.test(c) || c === '*' && st.cmd) continue;
-      if (c === '{') { put(i, i + 1, c); st.groups.push([i, st.cmd]); }
+      if (c === '{') { put(i, i + 1, c); st.groups.push([i, st.cmd === 'begin' && textArgs.has(`${st.env}{`) ? 'arg' : st.cmd]); }
       else if (c === '}') { put(i, i + 1, c); st.groups.pop(); }
       else if (/[&#_^]/.test(c)) put(i, i + 1, c);
-      else if (c === '[' && st.cmd && st.opt == null) { put(i, i + 1, c); st.opt = st.cmd; st.optAt = st.groups.length; st.cmd = ''; continue; }
-      else if (c === ']' && st.opt != null && st.groups.length === st.optAt) { put(i, i + 1, c); st.cmd = st.opt; st.opt = null; continue; }
+      else if (c === '[' && st.cmd && st.opt == null) { put(i, i + 1, c); st.opt = st.cmd === 'begin' && textArgs.has(`${st.env}[`) ? 'arg' : st.cmd; st.optAt = st.groups.length; st.cmd = ''; continue; }
+      else if (c === ']' && st.opt != null && st.groups.length === st.optAt) { put(i, i + 1, c); st.cmd = st.opt === 'arg' ? 'begin' : st.opt; st.opt = null; continue; }
       st.cmd = '';
     }
     return st;
@@ -1185,6 +1199,10 @@ declare global {
     while (b < read.length && /[\p{L}\p{N}]/u.test(read[b]!)) b++;
     return a < b ? [s + off[a]!, read.slice(a, b), s + off[b]!] : null;
   }
+  function wordWas(was: string, now: string, w: [number, string, number]): string | null {
+    const [p] = changed(was, now), d = now.length - was.length, o = wordAt(was, w[0] < p ? w[0] : w[2] - d);
+    return o && o[0] === w[0] && o[2] + d === w[2] ? o[1] : null;
+  }
   function afterCall(text: string, at: number): number | null {
     if (text[at] !== '}') return null;
     const open = (end: number, o: string, c: string) => { for (let d = 0, i = end; i >= 0; i--) { if (text[i] === c && text[i - 1] !== '\\') d++; else if (text[i] === o && text[i - 1] !== '\\' && --d === 0) return i; } return -1; };
@@ -1350,7 +1368,7 @@ declare global {
   function reflow<P extends Piece>(pieces: P[], x0: number, line: Line<P>): Flow<P> {
     const all = line.fit && !pieces.some((q) => q.par || q.brk || q.disp != null) ? [...pieces, ...line.rows.flatMap((r) => r.pieces)] : null;
     const sk = line.skips ?? PLAIN, fil = sk.left[1] > 0, at0 = fil ? line.left + (line.first ?? 0) : x0 - sk.left[0];
-    const from = (li: number) => { const s = line.rows[li - 1] ?? line.rows.at(-1); return !li ? at0 : fil || !s ? line.left : s.x - sk.left[0]; };
+    const from = (li: number) => { const s = line.rows[li - 1] ?? line.rows.at(-1); return !li ? at0 : fil || !s ? line.left + (line.hang ?? 0) : s.x - sk.left[0]; };
     const given = !!all && !!line.breaks && line.breaks.breaks.every((b) => b > 0 && b < all.length)
       && [0, ...line.breaks.breaks].every((a, li, s) => setLine(all, a, s[li + 1] ?? all.length, line.right - from(li), s[li + 1] == null, sk).r > TIGHTEST);
     let k = all && (given ? line.breaks : lines(all, line.right - at0, line.right - from(1), sk, line.passes ?? PASSES));
@@ -1604,8 +1622,14 @@ declare global {
     const edge = /\\(begin|end)\s*\{|\\(part|chapter|(sub)*section|paragraph)\*?\s*[[{]/, l0 = text.lastIndexOf('\n', at - 1) + 1, e0 = text.indexOf('\n', at);
     for (let e = l0 - 1; e > p0;) { const s = text.lastIndexOf('\n', e - 1) + 1; if (edge.test(text.slice(s, e))) { p0 = e + 1; break; } e = s - 1; }
     for (let s = e0 < 0 ? p1 : e0 + 1; s < p1;) { const e = text.indexOf('\n', s), end = e < 0 || e > p1 ? p1 : e; if (edge.test(text.slice(s, end))) { p1 = Math.max(s - 1, at); break; } s = end + 1; }
-    if (e0 >= 0 && e0 < p1 && HEADING.test(text.slice(l0, e0))) p1 = e0;
+    if (e0 >= 0 && e0 < p1 && (HEADING.test(text.slice(l0, e0)) || inArg(text, l0, at))) p1 = e0;
     return [p0, p1];
+  }
+  /** Whether `at` stands in an environment argument set as text (a frame's title): the environment's own text is another paragraph. */
+  function inArg(text: string, l0: number, at: number): boolean {
+    if (!textArgs.size || !/\\begin\s*\{/.test(text.slice(l0, at))) return false;
+    const st = readTo(text, at);
+    return st.opt === 'arg' || st.groups.some(([, g]) => g === 'arg');
   }
   // A click read in an older text must not place the caret in the current one.
   function placed(text: string, r: { at: number; text: string }): string {
@@ -1900,6 +1924,8 @@ declare global {
   }
   /** The formula of `text` that holds `at` (mathRuns). */
   const formulaAt = (text: string, at: number) => mathRuns(text, Math.max(0, at - 4000), Math.min(text.length, at + 4000)).find((r) => r.kind && r.b <= at && at <= r.be);
+  /** Whether an inline formula ends right before `at` (`$x$‸`, `\\(x\\)‸`). */
+  const inlineEnd = (text: string, at: number) => mathRuns(text, Math.max(0, at - 4000), at).some((r) => r.kind === 'inline' && r.e === at && r.be < at);
   /** The glyph the caret at `at` in formula `run` stands at, of those read at `got` (glyphsAt): the last read before it,
    * `after` which it stands, else the first read after it; null where the formula sets none. */
   function glyphBy(got: ReturnType<typeof glyphsAt>, run: { b: number; be: number }, at: number) {
@@ -2258,7 +2284,7 @@ declare global {
     }
     return [at, at, `\\${cmd}{}`, cmd.length + 2];
   }
-  self.satexPdfEdit = { formulaAt, glyphBy, scriptCaret, textRows, asRead, block, placed, stops, slots, lineSlot, sideTag, escaped, readTo, listPar, breaksRow, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, inlineAt, crosses, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere, envSpans, lines, rowGlue };
+  self.satexPdfEdit = { formulaAt, inlineEnd, wordWas, glyphBy, scriptCaret, textRows, asRead, block, placed, stops, slots, lineSlot, sideTag, escaped, readTo, argSet, listPar, breaksRow, tableOp, tabMove, tabReach, callAround, styleAt, centeredAt, leave, wordStep, step, bodyEnds, bodyAll, moveOf, toggle, onRow, run, displayEnd, displayAt, inlineAt, crosses, offsetAt, units, treeNodes, naming, past, entries, shortTitle, bothTitles, renamed, leaders, checked, grow, key, broken, scan, start, cells, cellStep, rowAfter, verbatim, verbatimAt, nearest, bands, joined, place, extent, textBlock, failNote, room, form, measure, tableShift, respec, halign, HALIGN, padding, gap, widthBp, snapWidth, resized, stepped, plain, editable, spans, sender, typed, pasted, erased, cluster, charStep, readOffset, mathAt, boundaries, boundaryAt, inkSnap, locate, columns, wordAt, argAt, afterCall, callStart, defining, relaid, reflow, displaySpace, prose, refFacts, refSet, auxLabels, hunks, fit, glue, centered, apart, tokens, unset, aligned, glyphsAt, changed, paragraph, mathRuns, footArg, footBack, footShown, blankPlace, notes, noteAt, noteRow, labelWhere, envSpans, lines, rowGlue };
 })();
 
 declare global {

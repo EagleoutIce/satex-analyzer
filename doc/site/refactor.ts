@@ -44,6 +44,7 @@ declare global {
       inserts: InsItem[];
       insertSpot(text: string, t: InsTarget, flow: boolean, float?: boolean, outer?: boolean): { at: number; mode: InsMode } | null;
       insertPlan(text: string, all: string, kind: string, at: number, mode: InsMode): InsPlan | null;
+      takeBack(before: string, after: string, now: string, piece: { now: string; was: string }, typed?: boolean): string | null;
       lineHabit(text: string): number; wrapLine(text: string, at: number, max: number, indent?: boolean): PaEdit | null;
       fontAt(text: string, at: number): { bold: boolean; italic: boolean; family: string; size: string; color?: string };
       formatToggle(text: string, a: number, b: number, cmd: string): { edit: PaEdit; caret: number; anchor: number };
@@ -592,6 +593,14 @@ declare global {
     const edits: PaEdit[] = [{ from: p, to: text.length - s, now: now.slice(p, now.length - s) }];
     return { edits, caret, open, widget: it.widget ?? null, tool: it.tool };
   }
+  /** Cancel after an Insert: `now` without the inserted `piece`, if that still stands exactly once; else null (the user's text stays). */
+  function takeBack(before: string, after: string, now: string, piece: { now: string; was: string }, typed = true): string | null {
+    const body = (t: string) => t.slice(Math.max(0, t.indexOf('\\begin{document}')));
+    // nothing typed and the body as written: only loads landed above it since, the insert's own
+    if (now === after || !typed && body(now) === body(after)) return before;
+    const i = now.indexOf(piece.now);
+    return !piece.now || i < 0 || now.indexOf(piece.now, i + 1) >= 0 ? null : now.slice(0, i) + piece.was + now.slice(i + piece.now.length);
+  }
   function links(text: string): { from: number; to: number; url: [number, number] }[] {
     const t = blank(text), out: { from: number; to: number; url: [number, number] }[] = [];
     for (const m of t.matchAll(/\\(href|url|nolinkurl)\s*\{/g)) {
@@ -606,7 +615,7 @@ declare global {
   }
   const linkAt = (text: string, at: number | null, url?: string) => links(text).find((l) => at != null ? l.from <= at && at <= l.to : text.slice(...l.url) === url) ?? null;
 
-  self.satexRefactor = { subfloats, links, linkAt, defPlace, moveOut, unbalanced, moveText, project, places, sectionSpan, sectionEnd, sectionTo, sectionMove, headAt, callAt, inline, sectionOut, resolve, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, spell, respell, scope, pieces, inserts, insertSpot, insertPlan, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
+  self.satexRefactor = { subfloats, links, linkAt, defPlace, moveOut, unbalanced, moveText, project, places, sectionSpan, sectionEnd, sectionTo, sectionMove, headAt, callAt, inline, sectionOut, resolve, alphabet, fontAt, formatToggle, shortcut, keyAction, keyEdit, mathToggle, spell, respell, scope, pieces, inserts, insertSpot, insertPlan, takeBack, lineHabit, wrapLine, blank, envs, group, wrapTarget, wrap, unwrap, slug, firstWords, mathAt, rows, targets, mathTo, mathEdit, needsAms, pkgEdit, matrixAt, matrixTo, extract, occurrences };
 
   const PA = self.satexPageActions, R = self.satexRefactor, TARGETS = ['source', 'block', 'tikz-node', 'tikz-label', 'tikz-edge', 'forest-node', 'table-column'];
   const LABELS: Record<string, string> = { inline: 'Inline \\(…\\)', display: 'Display \\[…\\]' };

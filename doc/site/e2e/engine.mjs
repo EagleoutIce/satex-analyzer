@@ -13,7 +13,7 @@ const rand = () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffff
 
 function expectEdit(text, at, keys) {
   for (const k of keys) {
-    if (k === 'Pause') continue;
+    if (k === 'Pause' || k === 'Built') continue;
     if (k === 'Backspace') { text = text.slice(0, at - 1) + text.slice(at); at--; }
     else if (k === 'Ctrl+Backspace') { const n = /[\p{L}\p{N}]*[ \t]*$/u.exec(text.slice(0, at))[0].length || 1; text = text.slice(0, at - n) + text.slice(at); at -= n; }
     else if (k === 'Enter') { text = text.slice(0, at) + '\n\n' + text.slice(at); at += 2; }
@@ -22,7 +22,7 @@ function expectEdit(text, at, keys) {
   }
   return { text, at };
 }
-const NAMED = /^(Backspace|Enter|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Tab|Ctrl\+Backspace|Ctrl\+Enter|Pause|MathDisplay)$/;
+const NAMED = /^(Backspace|Enter|Escape|ArrowLeft|ArrowRight|ArrowUp|ArrowDown|Tab|Ctrl\+Backspace|Ctrl\+Enter|Pause|Built|MathDisplay)$/;
 const keysOf = (seq) => seq.flatMap((x) => (NAMED.test(x) ? [x] : [...x]));
 
 const J = JSON.stringify;
@@ -110,13 +110,19 @@ function analyse(frames, keyTimes, sc, ins, marker) {
 const unwrap = (t) => t.replace(/(?<!\n)[ \t]*\n[ \t]*(?!\n)/g, ' '), UNWRAP = `(${unwrap})`;
 async function typeScenario(p, sc) {
   const res = { name: sc.name, kind: 'type', fails: [], perf: [], info: {} };
+  // (`noFaces`: the browser refuses the PDF's embedded faces, pdf.js draws their glyphs as paths; 'unset': it loads them and sets nothing in them)
+  if (sc.noFaces) await p.eval(`self.FontFace = class extends FontFace { constructor(name, data, o) { const g = /^g_d/.test(name); ${sc.noFaces === 'unset' ? `super(name, data, g ? { ...o, unicodeRange: 'U+10FFFD' } : o)` : 'super(name, g ? new ArrayBuffer(8) : data, o)'}; } }`);
   await load(p, sc);
   const idle0 = Date.now();
   await idle(p);
   res.info.analysisMs = Date.now() - idle0;
   await sleep(300);
-  const w = await wordAt(p, sc.word, sc.nth ?? 0, sc.page);
+  let w = await wordAt(p, sc.word, sc.nth ?? 0, sc.page);
+  // (a build's words come after its pages)
+  for (const end = Date.now() + 10000; !w && !sc.optional && Date.now() < end;) { await sleep(200); w = await wordAt(p, sc.word, sc.nth ?? 0, sc.page); }
   if (!w) { if (sc.optional) { res.skip = true; res.info.note = 'no such word in this build'; return res; } res.fails.push(`setup: no page word for ${J(sc.word)}`); return res; }
+  // a person clicks a word they see: its page is drawn, no blank placeholder (nothing can be echoed on one)
+  if (!await p.until(`((i) => i?.complete && i.naturalWidth > 0 && !/^data:image\\/svg/.test(i.currentSrc || i.src))(document.querySelector('#play-pdf .pdf-page[data-page="${w[4]}"] > img'))`, 20000)) res.fails.push(`setup: page ${w[4]} never drawn`);
   const builds0 = await p.drv.act({ mark: 'builds' });
   const x = sc.at === 'start' ? w[0] + 0.6 : sc.at === 'gap' ? w[2] + 1.4 * w[6] : w[2] - 0.6 * w[6];
   await p.eval(`document.getElementById('play-toast') && (document.getElementById('play-toast').textContent = '')`);
@@ -135,7 +141,7 @@ async function typeScenario(p, sc) {
   const at0 = c0.at;
   const keys = keysOf(sc.keys), plan = sc.expect ? null : expectEdit(base, at0, keys);
   const ins = [''];
-  { let t = base, a = at0; for (const k of keys.filter((x) => x !== 'Pause')) { const e = expectEdit(t, a, [k]); if (!e) { ins.push(null); continue; } t = e.text; a = e.at; ins.push(t.slice(at0, a).split('\n').at(-1)); } }
+  { let t = base, a = at0; for (const k of keys.filter((x) => x !== 'Pause' && x !== 'Built')) { const e = expectEdit(t, a, [k]); if (!e) { ins.push(null); continue; } t = e.text; a = e.at; ins.push(t.slice(at0, a).split('\n').at(-1)); } }
   const insOk = ins.every((s) => s != null) ? ins : null;
   const caretFont = await p.eval(`(() => { const e = document.querySelector('#play-pdf .pdf-caret'); return e && e.getBoundingClientRect().height; })()`);
   if (!await p.eval(`!!self.__e2e`)) throw new Error(`the page lost its e2e hooks (a reload?): ${J(await p.eval(`[location.href, document.readyState, performance.getEntriesByType('navigation')[0]?.type]`))} errors ${J(p.errors.slice(-3))}`);
@@ -160,6 +166,7 @@ async function typeScenario(p, sc) {
   const keyTimes = [];
   for (const k of keys) {
     if (k === 'Pause') { await sleep(sc.pauseMs ?? 1500); continue; }
+    if (k === 'Built') { if (!await settle(p)) res.fails.push('setup: no build landed between the keys'); await p.drv.act({ mark: 'builds' }); continue; }
     keyTimes.push(Date.now());
     if (k === 'MathDisplay') await p.eval(`self.__e2e.keys++, satexTypeMath('display')`); else await p.key(k);
     if (sc.speed !== 'burst') await sleep(sc.keyMs ? sc.keyMs[0] + Math.round(rand() * (sc.keyMs[1] - sc.keyMs[0])) : 20 + Math.round(rand() * 40));

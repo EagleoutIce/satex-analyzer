@@ -239,6 +239,12 @@ test('scriptCaret: in a typed formula the caret stands at its script', () => {
   assert.equal(caret('$a = x_{i|}$').ix, 3, 'in the piece after the relation');
   for (const src of ['$x|_{i}$', '$x_{i} + y|$', '$\\sum|$']) assert.equal(caret(src), null, `${src}: on the row`);
 });
+// Intuition: after a formula's closer the caret stands at the formula's end, not at the next word: the preview has it there.
+test('inlineEnd: right after a closed inline formula only', () => {
+  const at = (src) => E.inlineEnd(src.replace('|', ''), src.indexOf('|'));
+  for (const src of ['a $x$| b', 'a \\(x_{1}\\)|  b', '$x$|', '$a$ and $b$|c']) assert.equal(at(src), true, src);
+  for (const src of ['a $x|$ b', 'a $|x$ b', 'a |$x$ b', 'a $x$ |b', 'a b|', '$$x$$|', '\\[x\\]|', 'a \\$|', '$a$ and $b|']) assert.equal(at(src), false, src);
+});
 test('glyphsAt: page glyphs paired with their source', () => {
   const read = (src, glyphs) => E.glyphsAt(src, 0, src.length, [...glyphs]).map((g) => g && src.slice(g[0], g[1]));
   assert.deepEqual(read('a^2 + b_{10} \\leq c', 'a2+b10≤c'), ['a', '2', '+', 'b', '1', '0', '\\leq', 'c']);

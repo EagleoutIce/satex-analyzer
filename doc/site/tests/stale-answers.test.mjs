@@ -319,3 +319,17 @@ test('before anything said the names, a Tab completes those the texts write', ()
   const names = new Function('state', `${body('function writtenNames(text)')}}; return writtenNames;`)({ file: 'a.tex', texts: { 'a.tex': 'old \\gone', 'b.tex': '\\section{B} \\section{C} % \\hidden\n' } });
   assert.deepEqual(names('\\usepackage{x} a\\\\nl \\% \\item \n').map((i) => i.label), ['section', 'usepackage', 'item']);
 });
+
+test('a view waits for a run of its own text, never for the other files\' run', () => {
+  const due = src.match(/const viewsDue = .*;/)[0];
+  const s = { file: 'a.tex', order: new Map(), running: 0 };
+  const el = { on: null, classList: { toggle: (_c, on) => { el.on = on; } } };
+  const mark = new Function('s', 'el', `const uri = () => 'u', sentVersions = new Map([['u', 2]]), downSince = null, typedSincePush = false, list = el, shownOf = new Map([[el, ['u', 2, 'stale']]]);
+    return () => { const state = s, { order, running } = s, restReq = 7, dirty = !!s.dirty, analysisQueued = !!s.queued, timer = null; ${due} ${body('function markStale()')}} markStale(); return el.on; };`)(s, el);
+  assert.equal(mark(), false);
+  Object.assign(s, { order: new Map([[7, true]]), running: 1 });
+  assert.equal(mark(), false, 'the other files run');
+  assert.equal(((s.queued = true), mark()), true, 'one of the shown text is wanted behind it');
+  Object.assign(s, { order: new Map([[8, true]]), queued: false });
+  assert.equal(mark(), true, 'the shown text runs');
+});

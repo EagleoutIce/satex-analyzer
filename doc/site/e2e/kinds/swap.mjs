@@ -84,7 +84,9 @@ export async function swap(p, sc) {
   if (sc.scrollTo) { await p.eval(`document.querySelector('#play-pdf .pdf-page[data-page="${sc.scrollTo}"]').scrollIntoView({ block: 'start' })`); await sleep(800); }
   await p.eval(PROBE);
   await p.eval(SAMPLER);
-  const gen0 = await p.eval(`Math.max(0, ...[...document.querySelectorAll('#play-pdf .pdf-page img')].map((i) => i.__build?.gen ?? 0))`);
+  const GEN = `Math.max(0, ...[...document.querySelectorAll('#play-pdf .pdf-page img')].map((i) => i.__build?.gen ?? 0))`;
+  const gen0 = await p.eval(GEN);
+  let mark = gen0, waited = false;
   const dump = process.env.E2E_DUMPFRAMES ? join(ctx.out, `${sc.name}-frames`) : null;
   let shots = 0, shooting = !!dump;
   if (dump) mkdirSync(dump, { recursive: true });
@@ -96,7 +98,14 @@ export async function swap(p, sc) {
   const rand = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648, [lo, hi] = sc.ms ?? [60, 160];
   for (const k of sc.keys) {
     if (k === 'Pause') { await sleep(sc.pauseMs ?? 1500); continue; }
-    if (k === 'Build') { await p.until(`!!document.querySelector('#play-pdf.pdf-running')`, 20000); continue; }
+    // `Landed`: the keys rest until a build newer than the last one waited for is shown (a page typed on keeps its older
+    // image, and keys that never rest see the last build only). `Build`: one is under way, the one before shown
+    if (k === 'Landed' || k === 'Build') {
+      if ((k === 'Landed' || waited) && !await p.until(`${GEN} > ${mark}`, 60000)) res.fails.push('setup: no build shown between the bursts');
+      if (k === 'Build') await p.until(`!!document.querySelector('#play-pdf.pdf-running')`, waited ? 3000 : 20000);
+      [mark, waited] = [await p.eval(GEN), true];
+      continue;
+    }
     for (const ch of /^(Enter|Backspace)$/.test(k) ? [k] : [...k]) { await p.key(ch); await sleep(lo + rand() * (hi - lo)); }
   }
   await sleep(500);

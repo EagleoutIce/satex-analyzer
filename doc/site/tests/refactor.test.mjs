@@ -597,3 +597,15 @@ test('insert: a block after an insert, the caret left in its template, goes afte
   // a description's label takes no block
   assert.match(then('description', 'equation'), /\\item\[\] \n\s*\\begin\{equation\}/);
 });
+
+test('insert: cancel takes back only what is still as inserted', () => {
+  const before = 'a\n\\end{document}\n', tpl = '\n\\begin{table}\n  \\caption{}\n\\end{table}\n';
+  const after = edit(before, [{ from: 1, to: 2, now: tpl }]), piece = { now: tpl, was: '\n' };
+  assert.equal(R.takeBack(before, after, after, piece), before);
+  assert.equal(R.takeBack(before, after, after.replace('a\n', 'typed a\n'), piece), before.replace('a\n', 'typed a\n'));
+  assert.equal(R.takeBack(before, after, after.replace('\\end{document}', 'typed\n\\end{document}'), piece), 'a\ntyped\n\\end{document}\n');
+  assert.equal(R.takeBack(before, after, after.replace('\\caption{}', '\\caption{Mine}'), piece), null);
+  const doc = (t) => `\\begin{document}\n${t}`, load = '\\usepackage{x}\n';
+  assert.equal(R.takeBack(doc(before), doc(after), load + doc(after), piece, false), doc(before));
+  assert.equal(R.takeBack(doc(before), doc(after), load + doc(after), piece, true), load + doc(before));
+});

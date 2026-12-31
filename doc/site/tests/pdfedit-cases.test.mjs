@@ -600,3 +600,29 @@ test('every helper the page calls on the PDF editing module is there', () => {
   assert.ok(called.size > 20, `${called.size} helpers found`);
   assert.deepEqual([...called].filter((n) => !(n in PE)), []);
 });
+test('an environment argument the run set as text', () => {
+  const E = self.satexPdfEdit, t = '\\begin{slide}[fragile]{The valley}\nText \\begin{tabular}{lc}a\\end{tabular}\nmore.\n\\end{slide}\n\\begin{claim}[Big name]{x}\nA.\n\\end{claim}\n';
+  const why = (w) => { const i = t.indexOf(w); return E.editable(t, i, i + w.length, []); }, at = (w) => t.indexOf(w) + 1;
+  for (const w of ['valley', 'lc', 'Big', 'fragile']) assert.ok(why(w), w);
+  E.argSet(t, at('valley'));
+  E.argSet(t, at('Big'));
+  E.argSet(t, at('Text'));
+  assert.equal(why('valley'), null);
+  assert.equal(why('Big'), null);
+  assert.equal(E.checked(t, [at('valley'), at('valley'), ' q']), null);
+  // other environments' arguments and this one's options stay as they are
+  for (const w of ['lc', 'fragile']) assert.ok(why(w), w);
+  // the title is a paragraph of its own, the text below another
+  assert.equal(t.slice(...E.paragraph(t, at('valley'))), t.slice(0, t.indexOf('\n')));
+  assert.ok(t.slice(...E.paragraph(t, at('more'))).endsWith('more.'));
+});
+
+test('a word typed beside another is no edit of it', () => {
+  const E = self.satexPdfEdit, was = 'a picture.\n\nNext', of = (now, end) => E.wordWas(was, now, E.wordAt(now, now.indexOf(end) + end.length));
+  // `ne` ends as `picture` does: a new paragraph's word, with the stop after or before it
+  assert.equal(of('a picture\n\nA ne.\n\nNext', 'A ne'), null);
+  assert.equal(of('a picture.\n\nA ne\n\nNext', 'A ne'), null);
+  assert.equal(of('a pine picture.\n\nNext', 'a pine'), null);
+  assert.equal(of('a pic ture.\n\nNext', 'ture'), null, 'a word cut in two is neither');
+  for (const w of ['pictures', 'piture', 'xpicture', 'picXture']) assert.equal(of(`a ${w}.\n\nNext`, w), 'picture', w);
+});

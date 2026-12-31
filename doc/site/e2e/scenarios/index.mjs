@@ -59,7 +59,7 @@ const QUICK = [
     'u-pdf-finding-mark-word', 'u-insert-forest-tree', 'u-tikz-edit-builds-fast', 'gen-foot-number', 'u-explain-has-manual', 'u-explain-stays', 'ts-show-menu',
     'crash-panic', 'u-tab-enters-a-tab', 'u-pdf-zoom-keeps-place', 'u-lstinline-is-code', 'u-crop-image', 'tab-memory', 'u-root-from-scratch',
     'swap-failed-build', 'u-pdf-abstract-by-maketitle', 'u-babel-ngerman',
-    'math-display-preview', 'select-backspace', 'col-align', 'newpara-pdf', 'phone-chrome', 'layout', 'pages-fit', 'texlive-plots', 'texlive-browse', 'texlive-phone-dark',
+    'math-display-preview', 'select-backspace', 'col-align', 'newpara-pdf', 'phone-chrome', 'layout', 'pages-fit', 'texlive-plots', 'texlive-browse', 'texlive-phone-dark', 'texlive-loading',
     // (`first-db-draw` waits for the next package data: `gate` has it)
     ...firstVisit.map((sc) => sc.name).filter((name) => !name.startsWith('first-db-draw'))];
 

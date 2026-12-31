@@ -774,6 +774,11 @@ main td .badges, main td .cat { white-space: nowrap; }
 @keyframes sx-shimmer { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 @media (prefers-reduced-motion: reduce) { .sx-busy .sx-fill { animation: none; width: 100%; opacity: .45; } }
 
+.tl-wait { margin: 1rem 0; } .tl-wait .sx-progress { display: block; width: min(20rem, 100%); margin: 0 0 .4rem; } .tl-wait p { margin: 0; font-variant-numeric: tabular-nums; }
+/* over the results, so they stay where they are when it goes */
+.tl-wait[data-wait="*"] { position: fixed; z-index: 20; right: 1rem; bottom: 1rem; width: min(20rem, calc(100vw - 2rem)); margin: 0; padding: .6rem .8rem; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-card); box-shadow: var(--shadow); }
+.tl-broke { color: var(--error); }
+
 .cm-completionDetail { font-style: normal; } .cm-completionDetail .arg { font-size: 11px; padding: 0 .25rem; }
 .cm-tooltip-autocomplete li[aria-selected] .cm-completionDetail * { color: inherit; }
 .cm-tooltip-autocomplete li[aria-selected] .cm-completionDetail .arg { background: color-mix(in srgb, var(--panel) 25%, transparent); border-color: currentColor; }
@@ -2123,7 +2128,10 @@ a.cmd-edit:hover, a.cmd-edit:focus-visible { background: color-mix(in srgb, var(
   .pdf-bar { flex-wrap: wrap; }
   .pdf-bar .pdf-tools { flex-wrap: wrap; justify-content: flex-end; }
 }
-.cm-tooltip.cm-tooltip-autocomplete > ul { max-width: min(34rem, 92vw); }
+.cm-tooltip.cm-tooltip-autocomplete > ul[role=listbox][id] { min-width: 0; max-width: min(34rem, 92vw); }
+.cm-tooltip-autocomplete ul:not(:has(.cm-math-symbol:not(:empty))) .cm-math-symbol { display: none; }
+.cm-tooltip.cm-tooltip-autocomplete > ul[role=listbox][id] > li[aria-selected] { background: color-mix(in srgb, var(--accent) 24%, var(--panel)); color: var(--fg); box-shadow: inset 3px 0 var(--accent); }
+.cm-tooltip.cm-tooltip-autocomplete > ul[role=listbox][id] > li { padding-inline: .6rem; }
 .cm-tooltip-autocomplete .cm-completionDetail { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 /* a plain detail (a package's description, a label's caption) ends in an ellipsis: a flex box would cut it bare */
 .cm-tooltip-autocomplete .cm-completionDetail:not(:has(*)) { display: block; }

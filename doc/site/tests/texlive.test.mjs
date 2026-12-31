@@ -943,7 +943,7 @@ test('texlive: a year has its place in the plots, at every width', () => {
 
 test('texlive: the page escapes what the lists say', async () => {
   const json = data();
-  const el = () => ({ textContent: '', innerHTML: '', value: '', placeholder: '', hidden: true, clientWidth: 900, dataset: {}, classList: { toggle() {} }, children: [], addEventListener() {}, setAttribute() {}, removeAttribute() {}, contains: () => false, querySelector: () => null, querySelectorAll: () => [], focus() {} });
+  const el = () => ({ textContent: '', innerHTML: '', value: '', placeholder: '', hidden: true, clientWidth: 900, dataset: {}, classList: { toggle() {} }, children: [], addEventListener() {}, setAttribute() {}, removeAttribute() {}, contains: () => false, querySelector: () => null, querySelectorAll: () => [], focus() {}, insertAdjacentHTML(at, html) { this.innerHTML = at === 'afterbegin' ? html + this.innerHTML : this.innerHTML + html; } });
   const nodes = {};
   const root = { querySelector: (q) => (nodes[q] ??= q === '#tl-help' ? { ...el(), querySelector: el } : el()), addEventListener() {} };
   const location = { hash: '', href: 'http://x/db/', pathname: '/db/', search: '' }, names = json.names();
@@ -1001,7 +1001,7 @@ test('texlive: the page escapes what the lists say', async () => {
     gone = 'd-';
     now = 'other';
     await open('#p=changed');
-    assert.match(view(), /not available.*data-again/, 'an error only where the data there now has it not');
+    assert.match(view(), /Could not load d-\d+\.json.*data-again/, 'an error only where the data there now has it not');
   } finally { for (const [k, v] of had) globalThis[k] = v; }
 });
 
@@ -1257,4 +1257,56 @@ test('texlive: the overview says of how many packages the analyzed are, and name
   assert.ok(html.includes('<details class="tl-sum-more">') && !html.includes('<details open'), 'the rest is folded');
   assert.equal(T.search(d, '', [['has', 'unloadable']]).length, none.length);
   assert.equal(said.includes('No file for any engine'), none.length > 0);
+});
+
+test('texlive: a load counts the bytes that come, of a total the manifest gave before', async () => {
+  const rows = [...Array(20000).keys()], packed = gzipSync(JSON.stringify(rows)), small = gzipSync('[1]');
+  const one = { 'index.json': 'a', 'files.json': 'b' }, real = globalThis.fetch;
+  let manifest = { one, many: {}, size: { 'index.json': packed.length, 'files.json': small.length } }, fail = false;
+  globalThis.fetch = async (url) => {
+    const file = String(url).split('/').pop(), bytes = file === 'a.bin' ? packed : small;
+    if (file === 'm.json') return new Response(JSON.stringify(manifest));
+    if (fail) return new Response('', { status: 500 });
+    let at = 0;
+    return new Response(new ReadableStream({ pull(c) { if (at < bytes.length) c.enqueue(bytes.subarray(at, at += 7000)); else c.close(); } }));
+  };
+  const load = async (names) => {
+    const told = [], broke = [];
+    const data = T.store('http://x/data/m.json', () => {}, (a) => told.push(a), (f) => broke.push(f));
+    await data.expect(names);
+    const got = await Promise.all(names.map((n) => data.get(n))).catch(() => null);
+    return { told, broke, got, data };
+  };
+  try {
+    const all = packed.length + small.length, first = await load(['index.json', 'files.json']);
+    assert.deepEqual([first.told[0].got, first.told[0].total, first.told[0].slot], [0, all, 'index.json'], 'the total is known first');
+    assert.ok(first.told.length > 3 && first.told.every((a, i) => a.total === all && (!i || a.got >= first.told[i - 1].got)), 'it rises');
+    assert.deepEqual([first.told.at(-1).got, first.told.at(-1).unpacking, first.told.filter((a) => a.unpacking).length], [all, true, 1]);
+    const n = first.told.length;
+    await first.data.expect(['index.json']);
+    await first.data.get('index.json');
+    assert.equal(first.told.length, n, 'what is there already says nothing');
+
+    manifest = { one, many: {} };
+    const old = await load(['index.json']);
+    assert.ok(old.got && old.told.every((a) => a.total === null), 'an old manifest has no percentage');
+    manifest = { one, many: {}, size: { 'index.json': 10 } };
+    const other = await load(['index.json']);
+    assert.equal(other.told.at(-1).total, null, 'nor has a file longer than said');
+
+    fail = true;
+    const lost = await load(['index.json']);
+    assert.deepEqual([lost.got, lost.broke], [null, ['index.json (a.bin)']]);
+    fail = false;
+    assert.deepEqual((await lost.data.get('index.json')).length, rows.length, 'it can be tried again');
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('texlive: the bar says sizes and percent, never 100 before the page is there', () => {
+  assert.deepEqual(T.arrival('package list', { got: 1.2e6, total: 2.1e6 }), { text: 'Package list, 1.2 of 2.1 MB, 57%', done: 0.57 });
+  assert.equal(T.arrival('lists', { got: 150000, total: 150000 }).done, 0.99);
+  assert.deepEqual(T.arrival('lists', { got: 3000, total: null }), { text: 'Lists, 3 kB', done: null });
+  assert.deepEqual(T.arrival('lists', { got: 9, total: 9, unpacking: true }), { text: 'Unpacking the lists…', done: null });
 });

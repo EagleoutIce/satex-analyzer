@@ -48,20 +48,23 @@ export async function insert(p, sc) {
     if (await text(p) !== t0) r.fails.push('one Ctrl+Z did not give the text back');
   } catch (e) { r.fails.push(String(e.message ?? e).slice(0, 300)); await p.shot('ins-figure-toolbar-fail.png').catch(() => {}); }
   results.push(r);
-  // the widget opens once the run is in: what was typed meanwhile is the user's, and Esc keeps it
+  // the widget would open once the run is in: after typing on it stays closed, and the typed text stays
   const k = { name: 'ins-typed-before-widget', fails: [], info: {} };
   try {
     await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
     const t0 = await text(p), at = t0.indexOf('\\greet{world}') + 13;
     await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: at } }); v.focus(); })()`.replace('anchor: at', `anchor: ${at}`));
     await sleep(200);
+    // types as soon as the template is written, before its widget can open
+    await p.eval(`(() => { const v = ${view}, was = v.state.doc.toString(); const t = setInterval(() => { if (v.state.doc.toString() === was) return; clearInterval(t); self.typedLate = !document.querySelector('dialog[open]'); v.dispatch({ changes: { from: v.state.selection.main.head, insert: 'typed' }, userEvent: 'input.type' }); }, 1); })()`);
     if (!await insertRow(p, '#play-pdf', 'Table')) throw new Error('the Insert menu has no table row');
     await written(p, t0);
-    await p.s('Input.insertText', { text: 'typed' });
-    await dialog(p);
-    await p.key('Escape');
+    if (!await p.eval('self.typedLate')) throw new Error('the widget was open before the typing');
     await sleep(500);
-    if (!(await text(p)).includes('typed')) k.fails.push('Esc took the typed text back with the insert');
+    await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
+    await sleep(1500);
+    if (await p.eval(`!!document.querySelector('dialog[open]')`)) k.fails.push('the late widget took the focus from the typing');
+    if (!(await text(p)).includes('typed')) k.fails.push('the typed text is gone');
     await shut(p);
     await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running; })()`, 120000);
     for (let i = 0; i < 4 && await text(p) !== t0; i++) await undo(p);

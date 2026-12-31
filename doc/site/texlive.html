@@ -44,7 +44,7 @@
     <p id="tl-wrong" role="status" hidden></p>
   </search>
   <div id="tl-legend" role="group" aria-label="filters"></div>
-  <div id="tl-view"><p class="muted">Loading…</p></div>
+  <div id="tl-view"><div class="tl-wait" data-wait="index.json" data-what="package list"><span class="sx-progress sx-busy" role="progressbar" aria-label="Loading the package list" aria-valuemin="0" aria-valuemax="100"><span class="sx-fill"></span></span><p class="muted">Loading the package list…</p></div></div>
   <dialog id="tl-help" aria-labelledby="tl-help-t">
     <h2 id="tl-help-t">Search</h2><button type="button" data-shut aria-label="close">×</button>
     <p>Words find packages, a <code>\</code> finds commands. Terms side by side must all match. Join alternatives with <code>or</code>, group them with brackets, and leave something out with <code>not</code> or <code>-</code>.</p>

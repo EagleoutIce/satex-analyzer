@@ -43,6 +43,32 @@ const CARDS = `(() => { const bad = [];
   return bad.slice(0, 8);
 })()`;
 
+const BARS = `self.__bars = []; new MutationObserver(() => { const b = document.querySelector('#tl-view .tl-wait'); if (!b) return; const now = [b.textContent, b.querySelector('[role=progressbar]').getAttribute('aria-valuenow')]; if (String(self.__bars.at(-1)) !== String(now)) self.__bars.push(now); }).observe(document, { subtree: true, childList: true, characterData: true, attributes: true });`;
+
+/** The first load on a slow line, then one of its files lost. */
+async function loading(p, sc, url, res, fail) {
+  const line = (bytes) => p.s('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: bytes, uploadThroughput: -1 });
+  await p.s('Page.addScriptToEvaluateOnNewDocument', { source: BARS });
+  await line(sc.slow);
+  await p.s('Page.navigate', { url });
+  if (!await p.until(`document.querySelector('.tl-figs')`, 60000)) fail('no overview');
+  const bars = await p.eval('self.__bars'), percents = bars.flatMap(([, now]) => now === null ? [] : [Number(now)]);
+  res.info.bars = bars.map(([text]) => text);
+  if (new Set(percents).size < 3 || percents.some((n, i) => n >= 100 || n < percents[i - 1])) fail(`percentages ${percents.join()}`);
+  if (!bars.some(([text]) => /^Package list, [\d.]+ of [\d.]+ [kM]B, \d+%$/.test(text))) fail(`the bar said ${bars.map(([text]) => text).join(' | ')}`);
+  if (await p.eval(`!!document.querySelector('.tl-wait, .tl-broke')`)) fail('a bar stays');
+  await line(-1);
+  const data = new URL(JSON.parse(await p.eval(`fetch('now.json').then((r) => r.text())`)).data, url);
+  const lost = `*/${(await p.eval(`fetch(${J(data.href)}).then((r) => r.json())`)).one['index.json']}.bin`;
+  await p.s('Network.setCacheDisabled', { cacheDisabled: true });
+  await p.block([lost]);
+  await p.reload();
+  if (!await p.until(`/Could not load index\\.json/.test(document.querySelector('#tl-view').textContent) && !document.querySelector('.tl-wait')`, 30000)) fail('a file that did not come is not named');
+  await p.unblock([lost]);
+  await p.click('#tl-view [data-again]');
+  if (!await p.until(`document.querySelector('.tl-figs') && !document.querySelector('.tl-wait, .tl-broke')`, 30000)) fail('trying again does not show the page');
+}
+
 export async function texlive(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
   const fail = (m) => res.fails.push(m);
@@ -51,6 +77,7 @@ export async function texlive(p, sc) {
   if (sc.theme) await p.s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: sc.theme }] });
   const url = new URL('/db/', ctx.url).href;
   if ((await fetch(url)).status === 404) { res.info.skip = 'site built without TeX Live package lists'; return res; }
+  if (sc.slow) { await loading(p, sc, url, res, fail); return res; }
   // a sum of the layout shifts nobody's click or key asked for
   await p.s('Page.addScriptToEvaluateOnNewDocument', { source: `self.__shift = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) self.__shift += e.value; }).observe({ type: 'layout-shift', buffered: true }); } catch {}` });
   await p.s('Page.navigate', { url });

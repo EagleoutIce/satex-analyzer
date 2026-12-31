@@ -12,7 +12,7 @@ export default [
     steps: 'page 2 in view, typing on page 1 pushes its rows: page 2 is redrawn by each build, never blank, dimmed or scrolled' },
   { kind: 'swap', name: 'swap-pdf-typing', source: PAGES, example: 'hello.tex', layers: LAYERS, layerClasses: CLASSES, via: 'pdf', word: { word: 'rows,', nth: 1 }, keys: [' quokka zebu wombat', 'Pause', ' emu koala dingo numbat', 'Pause', ' bilby possum', 'Pause', ' echidna platypus'], minBuilds: 2,
     steps: 'Type mode: the same bursts typed into the page: the layers stay under the echo, the pages swap without a blank' },
-  { kind: 'swap', name: 'swap-grow-page', source: PAGES, example: 'hello.tex', layers: LAYERS, layerClasses: CLASSES, at: 'another item\n\\end{itemize}\n\\section{Part 4}', k: 12, keys: ['Enter', '\\item more', 'Pause', 'Enter', '\\item still more', 'Pause'], minBuilds: 2, scrollTo: 2,
+  { kind: 'swap', name: 'swap-grow-page', source: PAGES, example: 'hello.tex', layers: LAYERS, layerClasses: CLASSES, at: 'another item\n\\end{itemize}\n\\section{Part 4}', k: 12, keys: ['Enter', '\\item more', 'Landed', 'Enter', '\\item still more', 'Pause'], minBuilds: 2, scrollTo: 2,
     steps: 'items added line by line: builds of a text with one more row each land, the pages in view keep their place and layers' },
   { kind: 'swap', name: 'swap-failed-build', source: PAGES, example: 'hello.tex', layers: LAYERS, layerClasses: CLASSES, at: '\\newcommand{\\model}', k: 0, keys: ['\\usepackage{', 'Pause', 'graphic', 'Pause', 'x'], pauseMs: 2500, minBuilds: 1,
     steps: 'a package name typed into the preamble: the builds of the half name stop before any page (no PDF), the last good pages and their layers stay shown under the failure\'s line, then the build of the whole name replaces them' },

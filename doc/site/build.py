@@ -1879,12 +1879,12 @@ LM_FACES = {"regular": ("normal", "normal"), "bold": ("bold", "normal"), "italic
 
 
 def lm_faces(out):
-    """LM Roman 10's text faces as the site serves them, each with its CSS weight and style (GUST Font License)."""
+    """LM Roman 10's and LM Sans 10's text faces as the site serves them, each with its CSS weight and style (GUST Font License)."""
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
-    faces = [(dist / "fonts/opentype/public/lm" / f"lmroman10-{n}.otf", w, st) for n, (w, st) in LM_FACES.items()]
-    if lost := [f.name for f, _, _ in faces if not f.exists()]:
+    faces = [(dist / "fonts/opentype/public/lm" / f"lm{fam}10-{n if fam == 'roman' else n.replace('italic', 'oblique')}.otf", fam, w, st) for fam in ("roman", "sans") for n, (w, st) in LM_FACES.items()]
+    if lost := [f.name for f, *_ in faces if not f.exists()]:
         left_out(f"the playground's text fonts: no {', '.join(lost)}")
-    return [{"url": emit(out, f"play/fonts/{f.name}", f.read_bytes()), "weight": w, "style": st} for f, w, st in faces if f.exists()]
+    return [{"url": emit(out, f"play/fonts/{f.name}", f.read_bytes()), "sans": fam == "sans", "weight": w, "style": st} for f, fam, w, st in faces if f.exists()]
 
 
 def first_answer(satex, out, work, project):

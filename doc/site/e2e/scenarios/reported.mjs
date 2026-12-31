@@ -13,7 +13,36 @@ const NEW_FILE = [{ click: { sel: '#play-upload' } }, { click: { sel: '#play-upm
 const PLAIN = '\\documentclass{article}\n\\begin{document}\n\\section{One}\nA line.\n\\end{document}\n';
 const DECK = '\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\nOpening words.\n\\end{frame}\n\\begin{frame}\n\\only<1>{Early text.}\\only<2>{Late text.}\n\\end{frame}\n\\end{document}\n';
 
+const STARS = '\\documentclass{article}\n\\newcommand\\stark[1]{\\textbf{#1}}\n{\\catcode`\\*=13 \\gdef*#1*{\\stark{#1}}}\n\\newcommand\\setze[1]{#1}\n\\begin{document}\nEin *Token*.\n\n{\\catcode`\\*=13 Ein *Token*.}\n\n\\setze{\\catcode`\\*=13 Ein *Token*.}\n\\end{document}\n';
+const TYPESET = { do: { press: { sel: '.side-tabs [data-panel=play-typeset]' } } };
+/** What the worker says from now on, changed by `f(e.data, sent)`: false holds it back; `sent`: the analyzer messages by `req`. */
+const HEARD = (f) => ({ js: `(() => { const post = Worker.prototype.postMessage, sent = new Map();
+  Worker.prototype.postMessage = function (m, ...rest) { if (m?.type === 'lsp') sent.set(m.req, m.message);
+    if (m?.type === 'lsp' && !this.__heard) { const heard = this.__heard = this.onmessage; this.onmessage = (e) => (${f})(e.data, sent) === false || heard.call(this, e); } return post.call(this, m, ...rest); }; })()` });
+/** The views of the file shown that say they wait. */
+const WAITING = `(() => { const h = satexHealth(); return h.views.filter((v) => v[3]).map((v) => v[0]).join(' ') + (/Ein Token/.test(document.getElementById('typeset-body').textContent.replace(/\\*/g, '')) ? '' : ' no rows'); })()`;
+
 export default [
+  { kind: 'user', name: 'u-views-rest-while-others-run', example: 'thesis.tex', stepMs: 90000,
+    do: [TYPESET, HEARD(`(d, sent) => { const m = d.type === 'lsp' && sent.get(d.req); return !(m?.method === 'satex/analyze' && !m.params.first && (self.__others = true)); }`),
+      { text: STARS }, { js: `new Promise((r) => { const look = () => self.__others ? r('held') : setTimeout(look, 50); look(); })` }, { editor: '\\setze' }, { wait: 2500 }, { js: `satexHealth().running + ' ' + ${WAITING}` }],
+    expect: [{ js: /^1 $/ }],
+    steps: 'thesis.tex replaced by a text that inputs no chapter; its files run on their own once the page is quiet: while they do, click \\setze: no view of the shown text waits (was: "Ready.", and the bar over the Typeset view ran on)' },
+  { kind: 'user', name: 'u-views-rest-after-a-dropped-question', example: 'thesis.tex', stepMs: 90000,
+    do: [TYPESET, HEARD(`(d, sent) => { if (d.type !== 'lsp' && d.type !== 'note') return true; d.out = d.out.filter((m) => m.method !== 'satex/typesetRows');
+        const m = d.out.find((m) => m.id !== undefined); if (!self.__dropped && m && sent.get(d.req)?.method === 'satex/typeset') { self.__dropped = true; m.result = null; m.dropped = true; } return true; }`),
+      { text: STARS }, { settle: true }, { wait: 1500 }, { js: `!!self.__dropped + ' ' + ${WAITING}` }],
+    expect: [{ js: /^true $/ }],
+    steps: 'a run whose rows are asked for, the question dropped by a stopped run: asked again, the rows show and the bar ends (was: never asked again, the bar ran for ever)' },
+  { kind: 'user', name: 'u-explain-rests-after-an-edit', source: STARS,
+    do: [{ do: { select: { from: '\\setze', to: '\\setze' } } }, { wait: 1200 }, { editor: 'Ein *Token*' }, { type: ' x' }, { settle: true }, { wait: 1500 }, { js: `${WAITING} + /setze/.test(document.getElementById('explain-body').textContent)` }],
+    expect: [{ js: /^true$/ }],
+    steps: 'the caret on \\setze, then text typed elsewhere: its card is of the new text once that has run (was: dimmed as of an older text until the next command)' },
+  { kind: 'user', name: 'u-label-list-of-a-wrapper', source: '\\documentclass{article}\n\\newcommand\\siehe[1]{\\ref{sec:#1}}\n\\newcommand\\abschnitt[2]{\\section{#1}\\label{sec:#2}}\n\\begin{document}\n\\abschnitt{Token}{token}\n\\abschnitt{Expansion}{expansion}\nMehr in \\siehe{}\n\\end{document}\n',
+    do: [{ editor: 'Mehr in \\siehe{' }, { chord: ' ' }, { until: { sel: '.cm-tooltip-autocomplete li[aria-selected]' }, ms: 30000 }, { wait: 500 },
+      { js: `(() => { const li = [...document.querySelectorAll('.cm-tooltip-autocomplete li')], bg = (e) => getComputedStyle(e).backgroundColor; return li.slice(0, 2).map((e) => e.innerText.replace(/\\s+/g, ' ').trim()).join(', ') + ' ' + li.some((e) => e.querySelector('.cm-math-symbol')?.checkVisibility()) + ' ' + (bg(li[0]) !== bg(li[1])); })()` }],
+    expect: [{ js: /^expansion §2: Expansion, token §1: Token false true$/ }],
+    steps: 'the list of a reference made by a command of the user: each label with its number and title, no empty column for symbols (was: an indent of an icon\'s width)' },
   { kind: 'user', name: 'u-babel-ngerman', pdf: true, source: '\\documentclass{article}\n\\usepackage[ngerman]{babel}\n\\begin{document}\nHeute ist der \\today.\n\\end{document}\n', word: { word: 'Heute' },
     do: [{ js: `satexPdfWords().map((w) => w[5]).join(' ')` }],
     expect: [{ noFinding: /./ }, { built: true }, { js: /\d\. (Januar|Februar|März|April|Mai|Juni|Juli|August|September|Oktober|November|Dezember) \d{4}/ }],
@@ -40,6 +69,10 @@ export default [
       { text: '\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}\nOne page.\n\\end{frame}\n\\end{document}\n' }, { build: true }, { js: `self.__step + ' ' + document.querySelector('.pdf-page-of').textContent` }],
     expect: [{ js: /^1\/2 \/ 1$/ }],
     steps: 'a frame of two overlay steps, the caret in the first one\'s text: that step is shown; then a deck of one page: the page field says / 1 (was: the last step always, the old page count)' },
+  { kind: 'user', name: 'u-beamer-type-in-title', pdf: true, source: `\\documentclass{beamer}\n\\begin{document}\n\\begin{frame}{Results}\n${Array.from({ length: 9 }, (_, i) => `Line ${i + 1} of the slide.`).join('\n')}\n\\end{frame}\n\\end{document}\n`, word: { word: 'Results' },
+    do: [{ pdf: 'Results', at: 'end' }, { until: 'caret', ms: 30000 }, { type: ' today' }, { wait: 500 }],
+    expect: [{ has: /\\begin\{frame\}\{Results today\}\nLine 1 / }],
+    steps: 'a slide of nine lines, built; click the end of its title, type " today": it goes into the title (was: "not plain text where it was read", no caret)' },
   { kind: 'user', name: 'u-blinddocument-bare', source: BLIND, do: [{ editor: 'A line.' }, { key: 'Enter' }, { type: '\\Blindd' }, { until: { sel: '.cm-tooltip-autocomplete li' }, ms: 15000 }, { js: offered(300) }, { key: 'Enter' }, { wait: 300 }, { type: ' Q' }],
     expect: [{ js: /^Blinddocument( |$)/ }, { has: /\n\\Blinddocument Q\n/ }],
     steps: 'blindtext loaded; "\\Blindd": \\Blinddocument is offered first, Enter writes it bare (was: \\blindtext offered, \\Blinddocument not, or with braces it does not read)' },
@@ -57,6 +90,12 @@ export default [
     do: [{ wheel: { sel: '#play-pdf .pdf-pages' }, dy: 3500 }, { wait: 500 }, { js: `(${`self.__place = ${PLACE}`})` }, ...Array(4).fill({ click: { sel: '#pdf-zoom-in' } }), { wait: 800 }, { js: `${PLACE} === self.__place ? 'kept' : self.__place + ' -> ' + ${PLACE}` }],
     expect: [{ js: /^kept$/ }],
     steps: 'a document of several pages, built; wheel to a later page, zoom in four times: the same part of the same page stands in the middle (was: another page, a hundred pages off in a long document)' },
+  { kind: 'user', name: 'u-ts-enter-keeps-the-paragraph-above', example: 'thesis.tex',
+    do: [{ do: { press: { sel: '.side-tabs [data-panel=play-typeset]' } } }, { do: { toggle: { sel: '#ts-type', want: true } } }, { settle: true }, { until: { sel: '#typeset-body p.ts .ts-text' }, ms: 60000 },
+      { js: `(() => { self.__bad = null; const look = () => { const t = [...document.querySelectorAll('#typeset-body p.ts:not(.ts-typed) .ts-text')].map((e) => e.innerText.replace(/\\s+/g, ' ')).find((x) => /show code and /.test(x)); if (t && !/ a picture\\.$/.test(t.trim())) self.__bad ??= t; requestAnimationFrame(look); }; look(); return 'on'; })()` },
+      { click: { range: '#typeset-body', text: 'picture.', dx: 6 } }, { wait: 300 }, { key: 'Enter' }, { type: 'A new paragraph.' }, { wait: 300 }, { settle: true }, { wait: 500 }, { js: `String(self.__bad)` }],
+    expect: [{ js: /^null$/ }, { has: /a picture\.\n\nA new paragraph\.\n/ }],
+    steps: 'Typeset view: click the end of a paragraph, Enter, type "A new paragraph.": the paragraph above stays as it is in every frame (was: "show code and a new paragraph..", "picture." gone)' },
   { kind: 'user', name: 'u-lstinline-is-code', example: 'thesis.tex', do: [{ click: { sel: '#play-files-tree .file[data-name="chapter.tex"]' } }, { wait: 1000 }, { editor: 'The same, inline: ' }, { wait: 500 },
       { js: `(() => { const line = [...document.querySelectorAll('#play-editor .cm-line')].find((l) => l.textContent.startsWith('The same, inline')), walk = document.createTreeWalker(line, NodeFilter.SHOW_TEXT), looks = new Set(); let at = 0;
         const from = line.textContent.indexOf('|') + 1, to = line.textContent.lastIndexOf('|');
@@ -85,7 +124,7 @@ export default [
     do: [{ pdf: 'wombats', at: 'end' }, { type: 'Q' }, { wait: 500 }],
     expect: [{ has: /We measure wombatsQ here/ }],
     steps: 'amsart keeps the abstract and \\maketitle sets it; click the end of its word "wombats", type Q: written in the abstract (was: the click went to \\maketitle)' },
-  ...[['item', 'First', /^\\documentclass\{beamer\} ?\n[^]*> First main point[^]*\\end\{document\}\s*$/, /^/], ['title', 'Steps', /^\\documentclass\{beamer\} ?\n(?![^]*main)[^]*\{frame\}\{Steps\}/, /^Not typed here: “Steps” is not plain text/]].flatMap(([n, word, has, said]) => [false, true].map((built) => (
+  ...[['item', 'First', /^\\documentclass\{beamer\} ?\n[^]*> First main point[^]*\\end\{document\}\s*$/, /^/], ['title', 'Steps', /^\\documentclass\{beamer\} ?\n(?![^]*main[^]*main)[^]*\{frame\}\{Steps main\}[^]*\\end\{document\}\s*$/, /^$/]].flatMap(([n, word, has, said]) => [false, true].map((built) => (
     { kind: 'user', name: `rep-slide-type-${n}${built ? '-building' : ''}`, example: 'slides.tex', pdf: true, word: { word }, do: [
       { editor: '\\documentclass', before: true }, ...(built ? [{ key: 'End' }, { type: ' ' }, { key: 'Home' }] : []), { pdf: word, soon: true }, { type: ' main' }, { wait: 500 },
       { js: `document.getElementById('play-toast').textContent` }],

@@ -170,3 +170,10 @@ test('envSpans: the bodies around a place, innermost first', () => {
   assert.deepEqual(body(s.indexOf('z')), ['x\\begin{b}y\\end{b}z % \\end{a}\n']);
   assert.deepEqual(body(0), []);
 });
+
+test('a hanging paragraph: rows after the first stand in by \\hangindent', () => {
+  const ps = Array.from({ length: 5 }, (_, i) => ({ gap: i ? 3 : 0, n: 30 }));
+  const rows = (hang) => self.satexPdfEdit.reflow(ps, 0, { right: 100, left: 0, hang, indent: 0, skip: 12, parskip: 0, rows: [], fit: true }).rows;
+  assert.deepEqual(rows(undefined).map((r) => [r.x, r.out.length]), [[0, 3], [0, 2]]);
+  assert.deepEqual(rows(20).map((r) => [r.x, r.out[0].x]), [[0, 0], [20, 20]]);
+});

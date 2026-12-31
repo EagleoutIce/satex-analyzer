@@ -113,10 +113,12 @@ export async function asked(p, sc) {
   await sleep(1000);
   if (!await d.until('quiet', 600000, 1000)) { res.fails.push('the first run did not end'); return res; }
   await d.act({ insert: { at: '\\begin{document}', k: 0, text: '\\newcommand\\zz{}\n' } });
-  // the run is under way once it said a step of its own: a set time into it may be past its end
-  if (!await p.until('satexHealth().running > 0 && !!satexHealth().step', 60000)) { res.fails.push('no run after the edit'); return res; }
+  // the run is under way once the engine names a step (`analyzing` is the page's own word at its start): a set time
+  // into it may be past its end
+  if (!await p.until(`satexHealth().running > 0 && !['', 'analyzing'].includes(satexHealth().step)`, 60000)) { res.fails.push('no run after the edit'); return res; }
+  const step = await p.eval("satexHealth().step");
   const a = await p.eval(`self.satexAskNow ? satexAskNow(['\\\\contentsname']) : null`);
-  res.info.ask = a;
+  res.info.ask = { ...a, step };
   if (!a) res.fails.push('the page has no satexAskNow');
   else if (!a.running) res.fails.push(`the question was answered after ${a.ms} ms with no run under way: the run was over or the answer waited for it (more pages make the run longer)`);
   else if (a.ms > sc.answer) res.fails.push(`the question asked during the run took ${a.ms} ms > ${sc.answer} ms`);

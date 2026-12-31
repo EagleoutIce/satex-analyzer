@@ -458,6 +458,8 @@
   let runInfo = null;
   /** The build runs and steps of every run so far (`satexHealth`). */
   const ran = { runs: 0, steps: 0 };
+  /** The root's last run (`satex/runInfo`), weighed with its findings. */
+  let rootRun = null;
   const kSteps = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n);
   function runInfoShow(r) {
     runInfo = r;
@@ -892,6 +894,7 @@
 
   // ---------------------------------------------------------------- editor
 
+  let keyed = 0; // the editor's changes made by typing, pasting, deleting
   let editor; // { text(), set(text), diagnostics(list), apply(edits), cursor(), select(c), word() }
   /** Whether a whole run has ended, so `satex/break` has fonts to answer from. */
   let texReady = false;
@@ -1103,12 +1106,14 @@
   /** Findings of an older text dim while a newer analysis is wanted, pending or running. */
   let dirty = false;
   const pendingRun = () => !!state.file && (dirty || running > 0 || analysisQueued || timer !== null);
+  /** The same for the shown text: the other files' run (`restSoon`), which can take a minute, changes none of its views. */
+  const viewsDue = () => !!state.file && (dirty || running > +order.has(restReq) || analysisQueued || timer !== null);
   /** Every view (findings, their count, the typeset text, explain, the PDF's layers) is tagged with the file and text
    * version its results are of ([`shownFor`]): it dims while the editor holds another file or a newer text, or a run is pending. */
   const shownOf = new Map(); // element -> [uri, version, class]
   function shownFor(el, target, of, cls = 'stale') { if (el) { shownOf.set(el, [target, of ?? null, cls]); markStale(); } }
   function markStale() {
-    const sent = sentVersions.get(uri()), pending = pendingRun();
+    const sent = sentVersions.get(uri()), pending = viewsDue();
     const down = downSince !== null;
     if (!shownOf.has(list)) list.classList.toggle('stale', pending || down);
     for (const [el, [target, of, cls]] of shownOf) el.classList.toggle(cls, target !== uri() || (of !== null && sent !== undefined && of !== sent) || typedSincePush || pending || down);
@@ -1137,13 +1142,14 @@
     markStale();
   }
   /** The server ran only the shown file (`satex/more`): the files its root no longer reads run once nothing is asked or due. */
-  let restRun = false, restTimer = null;
+  let restRun = false, restTimer = null, restReq = 0; // its message
   function restSoon() {
     clearTimeout(restTimer);
     restTimer = setTimeout(() => {
       if (running > 0 || pending.size || analysisQueued || dirty || timer !== null) return restSoon();
       restRun = true;
       lsp('satex/analyze', {}, true);
+      restReq = lspLast;
     }, 400);
   }
   function drainAnalysis() {
@@ -2199,7 +2205,7 @@
         linkField, markField, flashField, swatchField, lensField, linkedField, heatField, mirror, st.Prec.high(closeEnvironment), st.Prec.high(closeMath),
         st.Prec.high(wrapSelection), lineStart, tabKeys(view, '\t', tabCompletes),
         EditorView.updateListener.of(smartWrap),
-        EditorView.updateListener.of((u) => { if (refreshed && ac.completionStatus(u.state) === null) refreshed = false; if (u.docChanged) { resolves.clear(); changed(); held(u); unhoverReplaced(u.changes); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
+        EditorView.updateListener.of((u) => { if (u.transactions.some((t) => t.docChanged && (t.isUserEvent('input') || t.isUserEvent('delete')))) keyed++; if (refreshed && ac.completionStatus(u.state) === null) refreshed = false; if (u.docChanged) { resolves.clear(); changed(); held(u); unhoverReplaced(u.changes); } else if (u.selectionSet) { explainSoon(); if (pdfCaret?.mirror) pdfMirror(); } if (u.docChanged || u.selectionSet) { linkAround(u.view); scratchBubble(); } }), theme.of([]), lock.of([]), prefs.of(prefsOf())],
     });
     ev.dom.satexView = ev; // doc/site/showcase.mjs reads the text and the places through it
     // the list stands beside the content, whose handlers hear nothing of it
@@ -2387,6 +2393,7 @@
       },
       prefs: () => { ev.dispatch({ effects: prefs.reconfigure(prefsOf()) }); scheme(); },
       // one string per document state (CodeMirror's is immutable): the page asks for the text dozens of times per key
+      typed: () => keyed,
       text: () => { const d = doc(); if (textOf.doc !== d) textOf = { doc: d, text: d.toString() }; return textOf.text; },
       // another file's text starts at its top: the last file's scroll position may lie past its end
       // another file: its text without the last one's undo history (an undo never brings another file's text back);
@@ -2942,7 +2949,8 @@
     // a slow answer shows in the status line as any question (`questionOf`)
     // the run sent its rows as soon as it ended (`satex/typesetRows`)
     if (tsEarly === `${target}@${of}` && tsShown === tsEarly) return;
-    const rows = await lsp('satex/typeset', { textDocument: { uri: target } }).catch(() => null);
+    // (a stopped run drops the question, also where no newer text follows to ask it again: `keep`)
+    const rows = await lsp('satex/typeset', { textDocument: { uri: target } }, false, false, true).catch(() => null);
     // an answer that comes after newer final rows (a long run's) never puts its older pages back
     if (!rows || !self.satexViews.rowsWin(tsFinal.get(target), of, false)) return;
     if (of != null) tsFinal.set(target, of);
@@ -3540,12 +3548,12 @@
     let near = m && words.filter((x) => x[0] === m[0]).sort((a, b) => Math.abs(a.index - c.idx) - Math.abs(b.index - c.idx))[0];
     // the view lags the text: the word as now written goes in its place at once, until the next run sets it
     // (only for an edit: a caret moved onto a word the view does not show rewrites nothing)
-    const edited = c.tsSeen !== g.text;
+    const seenAs = c.tsSeen, edited = seenAs !== g.text;
     c.tsSeen = g.text;
-    // only an edit of that word (it keeps its first or last letter): a word typed after its punctuation (`measure,|`)
-    // is another word, never written over it
-    const at0 = edited && !near && m && g.text[w[0] - 1] !== '\\' && words.find((x) => x.index <= c.idx && c.idx <= x.index + x[0].length);
-    const old = at0 && (m[0][0] === at0[0][0] || m[0].at(-1) === at0[0].at(-1)) ? at0 : null;
+    // only an edit of that very word, by its place before the edit: a word typed beside it or in a new paragraph
+    // (`picture.` Enter `ne`) is never written over it. The view spells it as last seen, or as the run read it
+    const were = edited && !near && w && g.text[w[0] - 1] !== '\\' ? [seenAs, tsText[0] === state.file ? tsText[1] : null].flatMap((t) => t == null ? [] : PE.wordWas(t, g.text, w) ?? []) : [];
+    const old = were.length ? words.find((x) => x.index <= c.idx && c.idx <= x.index + x[0].length && were.includes(x[0])) : null;
     if (old && tsSplice(box, old.index, old[0].length, m[0])) near = { index: old.index };
     // a word typed after the clicked one's punctuation goes in at the click, where the view spells the source as it is
     const d = c.clicked - c.s0;
@@ -4561,10 +4569,16 @@
     if (!editor || !at) return;
     const line = editor.text().split('\n')[at.line] ?? '', w = wordAt(line, at.character);
     if (hover && !w?.[3]) return;
-    explainOff.hidden = !!w?.[3] || !explained;
-    explainBody.classList.toggle('off', !w?.[3] && !!explained);
-    if (!w?.[3]) return;
-    return explainName(`\\${w[2]}`, at);
+    const off = () => { explainOff.hidden = !!w?.[3] || !explained; explainBody.classList.toggle('off', !w?.[3] && !!explained); };
+    off();
+    if (w?.[3]) return explainName(`\\${w[2]}`, at);
+    // off a command its card stays: said again of the text as it is, once that has run
+    const [target, of] = shownOf.get(explainBody) ?? [];
+    if (!target || viewsDue() || typedSincePush || target === uri() && of === (sentVersions.get(uri()) ?? null)) return;
+    const [name, was] = explainedAs, before = explained, rs = await explainRecords(name);
+    if (explained !== before) return;
+    await explainName(name, was, rs);
+    off();
   }
   /** `satex query explain name`, answered by the language server from the analysis it holds,
    *  unless the same text was explained already. */
@@ -6168,7 +6182,9 @@
   /** The kernel's flags; a project in its own directory under /work reads the playground's satex.yaml by name. */
   /** `?debug`: the server says what it does (`-vv`) in the console. */
   const DEBUG = new URLSearchParams(location.search).has('debug');
-  const flags = () => [...(DEBUG ? ['-vv'] : []), ...manifest.kernels[state.kernel].args, ...(state.dir !== '/work' && !manifest.local ? ['--config', '/work/satex.yaml'] : []), ...configFlags()];
+  // `satex gui` finds the engine itself, unless one is chosen here
+  const engineArgs = () => (manifest.local && !manualKernel ? [] : manifest.kernels[state.kernel].args);
+  const flags = () => [...(DEBUG ? ['-vv'] : []), ...engineArgs(), ...(state.dir !== '/work' && !manifest.local ? ['--config', '/work/satex.yaml'] : []), ...configFlags()];
   // (of the run whose output is shown, not of what the line holds by now)
   let ranLine = '';
   const command = () => queried(words(ranLine).filter((x) => x !== 'satex' && !x.startsWith('-')));
@@ -6625,12 +6641,14 @@
   }
   // The engine follows the root by satex's own rule (crates/core/src/plugins/mod.rs `sniff_engine`, `Kernel::detect`): a
   // `% !TeX program =` comment names it, else pdfTeX, the default of satex and latexmk; the text's opening picks the
-  // plain or ConTeXt kernel, also under a comment naming pdfTeX. No guess from packages: fontspec on pdfTeX fails here as it does there.
+  // plain or ConTeXt kernel, also under a comment naming pdfTeX. Where a run then fails for its engine, `weighEngine` runs the others.
   // Choosing in the selector overrides it until the root changes.
   let manualKernel = false, following = false;
   /** Each program's kernel, from satex's own list (doc/site/engines.json). */
   const ENGINES = manifest.programs;
-  /** The root's engine and why: `[engine, 'magic comment' | 'its opening' | 'default', the program named]`. */
+  /** The engines runs found, each while the root holds the text that asked for it. */
+  const enginesFound = /** @type {{ because: string, id: string, failed: number[] }[]} */ ([]);
+  /** The root's engine and why: `[engine, 'magic comment' | 'its opening' | 'its run' | 'default', the program named]`. */
   function engineWhy(text = '') {
     // the program as satex names it (`program_name`): no folder, no `.exe`
     const program = text.match(/^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*(\S+)/m)?.[1].split(/[/\\]/).pop().toLowerCase().replace(/\.exe$/, '');
@@ -6638,7 +6656,9 @@
     // (the plain bundle is pdfTeX's: it stands for the plain format of that engine)
     if (named) return [named === 'pdftex' && plain ? 'plain' : named, 'magic comment', program];
     if (/^\s*\\start(?:text|product)\b/m.test(text) && !/\\documentclass/.test(text)) return ['context', 'its opening', program];
-    return plain ? ['plain', 'its opening', program] : ['pdftex', 'default', program];
+    if (plain) return ['plain', 'its opening', program];
+    const found = enginesFound.findLast((f) => text.includes(f.because));
+    return found && found.id !== 'pdftex' ? [found.id, 'its run', program] : ['pdftex', 'default', program];
   }
   const engineOf = (text) => engineWhy(text)[0];
   // an engine offered on another kernel's bundle (ConTeXt on LuaTeX's) names itself in `engine`
@@ -6648,7 +6668,7 @@
     const root = state.root ?? state.file, [, why, program] = engineWhy(state.texts[state.root]);
     const names = program && why !== 'magic comment' ? `names ${program} in % !TeX program, which SaTeX does not know` : 'names no % !TeX program';
     const missing = manifest.kernels.some((k) => (k.engine ?? k.id) === engineOf(state.texts[root])) ? '' : `. The playground has no ${program} format: this one stands in`;
-    kernelBox.title = `The TeX engine and format: ${manualKernel ? 'chosen here' : why === 'default' ? `pdfTeX, the default of satex compile (${root} ${names})` : `from ${root}'s ${why}${program && why !== 'magic comment' ? ` (it ${names})` : ''}`}${missing}`;
+    kernelBox.title = `The TeX engine and format: ${manualKernel ? 'chosen here' : why === 'default' ? `pdfTeX, the default of satex compile (${root} ${names})` : why === 'its run' ? `pdfTeX fails on ${root}, this one gets past the error (${root} ${names})` : `from ${root}'s ${why}${program && why !== 'magic comment' ? ` (it ${names})` : ''}`}${missing}`;
   };
   /** Loads and selects the engine the root asks for, unless the selector was used; true if it changed. */
   async function followRoot() {
@@ -6658,6 +6678,38 @@
     try { await kernel(want); } catch (e) { toast(`The ${manifest.kernels[want].label} kernel did not load: ${e.message}`); return false; }
     toast(`${manifest.kernels[want].label} selected for ${state.root}`);
     return true;
+  }
+  /** The engines tried for one cause: `best` so far, `left` to try. */
+  let engineTrial = /** @type {{ because: string, best: { id: string, failed: number[] }, left: string[] } | null} */ (null);
+  /** satex's rule for a document that names no engine (crates/core/src/analysis/machine/start.rs `under_its_engine`), with a restart per
+   * engine, as each one's files are a download: the first whose run gets past the failure is kept. */
+  function weighEngine(info) {
+    rootRun = null;
+    const text = state.texts[state.root] ?? '', here = manifest.kernels[state.kernel].id, doubt = info.doubt;
+    if (manifest.local && !manualKernel) {
+      // the local satex chose: the selector shows it
+      const ran = manifest.kernels.findIndex((k) => (k.engine ?? k.id) === ENGINES[info.engine]);
+      if (ran >= 0) [kernelBox.value, kernelBox.title] = [String(ran), `The TeX engine and format: ${info.engine}, ${info.engineFrom}`];
+    }
+    if (manifest.local || following) return;
+    if (manualKernel || !['its run', 'default'].includes(engineWhy(text)[1])) { engineTrial = null; return; }
+    const better = (a, b) => { const i = a.findIndex((n, k) => n !== b[k]); return i >= 0 && a[i] < b[i]; };
+    const failed = doubt?.failed ?? [0, 0, 0];
+    const known = enginesFound.findLast((f) => text.includes(f.because));
+    if (engineTrial && !text.includes(engineTrial.because)) engineTrial = null;
+    if (!engineTrial) {
+      if (!doubt?.others.length || known && !better(known.failed, failed)) return;
+      const because = doubt.names[0] && doubt.line === null ? `\\${doubt.names[0]}` : text.split('\n')[(doubt.line ?? 1) - 1];
+      if (!because.trim()) return;
+      engineTrial = { because, best: { id: here, failed }, left: doubt.others };
+    } else if (better(failed, engineTrial.best.failed)) engineTrial.best = { id: here, failed };
+    const { because, best, left } = engineTrial;
+    const next = best.failed.some((n) => n) ? left.find((id) => id !== here && manifest.kernels.some((k) => k.id === id)) : undefined;
+    engineTrial.left = left.filter((id) => id !== next);
+    if (!next) engineTrial = null;
+    const id = next ?? best.id;
+    enginesFound.push({ because, id, failed: best.failed });
+    if (id !== here) void restart();
   }
   /** Stops the run under way: a cross-origin isolated page tells it through the shared counter (it stops at its next
    * check); else the worker is replaced, which starts the server again. False when the replacement took over. */
@@ -7866,7 +7918,7 @@
     ...Object.fromEntries(Object.entries(state.bins).map(([n, d]) => [n, image(d)])),
   });
   /** The settings of the playground's runs (the kernel's and Settings'), as the `KEY=VALUE` of each `--set`. */
-  const pdfSets = () => { const f = [...manifest.kernels[state.kernel].args, ...configFlags()]; return f.filter((_, i) => f[i - 1] === '--set'); };
+  const pdfSets = () => { const f = [...engineArgs(), ...configFlags()]; return f.filter((_, i) => f[i - 1] === '--set'); };
   /** Builds the project, or with `slice` only what the cursor's line needs. `cached` only shows a kept build, the server's
    * or (`'shipped'`, or without one) the site's of its own unedited start document. `alone`: a standalone slice's text, built on its own.
    * @param {boolean | 'shipped'} cached */
@@ -7927,7 +7979,15 @@
     $('play-pdf').classList.toggle('pdf-running', !cached);
     // the zip is of the build shown: none while the next one runs
     $('pdf-zip').setAttribute('aria-disabled', String(!cached));
-    const dir = state.dir, sets = pdfSets();
+    const dir = state.dir, sets = pdfSets(), mine = pdfWorker;
+    // a worker that dies answers nothing: its build ends as failed, and the next one starts a new worker. Else the
+    // build would be under way for ever and every later one only queued behind it
+    mine.onerror = (e) => {
+      e.preventDefault();
+      mine.terminate();
+      if (pdfWorker === mine) pdfWorker = null;
+      mine.onmessage(new MessageEvent('message', { data: { error: `The PDF build stopped: ${e.message || 'its worker died'}`, note: 'Compile starts it again.' } }));
+    };
     pdfWorker.onmessage = ({ data }) => {
       if (data.part) return pdfPart(data);
       clearInterval(tick);
@@ -7969,7 +8029,8 @@
           }
           if (!view && built.pdf && TEX) built.note = `The PDF <code>${escape(built.pdf)}</code> was built but did not open: ${escape(pdfOpening?.error || 'no answer')}.`;
           pdf = kept ? { ...built, ...Object.fromEntries(PDF_PAGES.filter((k) => k in kept).map((k) => [k, kept[k]])), blobs: { ...kept.blobs, ...built.blobs }, kept: true, of: built.texts }
-            : view ? { ...built, pagelabels: built.pagelabels ?? view.pagelabels } : built;
+            // (a server without qpdf reads no page labels: the open PDF's own)
+            : view ? { ...built, pagelabels: built.pagelabels?.length ? built.pagelabels : view.pagelabels } : built;
           pdfMarksOff();
           pdfEchoSweep();
           pdfShow(same);
@@ -8424,7 +8485,7 @@
       if (fonts.has(font)) continue;
       fonts.add(font);
       const M = pdfMathOf(img, f);
-      for (const set of [(px) => pdfWordFont(ctx, f, 'a', px), (px) => `${f.fb ?? ''}${px}px ${PDF_ECHO_FONT}`, ...['it', 'sy', 'bf', 'rm'].map((face) => (px) => M.font(face, face === 'sy' ? '∑' : '\u00e6', px))]) {
+      for (const set of [(px) => pdfWordFont(ctx, f, 'a', px), (px) => `${f.fb ?? ''}${px}px ${f.alt ?? PDF_ECHO_FONT}`, ...['it', 'sy', 'bf', 'rm'].map((face) => (px) => M.font(face, face === 'sy' ? '∑' : '\u00e6', px))]) {
         for (const px of [f.size * k, 0.7 * f.size * k, 100]) { ctx.font = set(px); ctx.measureText(PDF_TYPED.join('') + 'αβγ−∑∫√'); if (!await turn()) return; }
       }
       for (const face of ['it', 'rm']) for (const t of PDF_TYPED) { M.metric(t, face); if (!await turn()) return; }
@@ -10111,6 +10172,7 @@
     if (wait) toast(note, null);
     try { await typedTools(spot.now()); } finally { if (wait) toast.off(note); }
     const i = tools.findIndex((t) => t.view?.plugin === site.kind);
+    if (i >= 0 && typedPast(site.fresh)) return spot.drop();
     if (i >= 0) { spot.drop(); viewFocus = site.tool ? { tool: site.tool } : null; return runTool(i); }
     // no view yet (a file just shown, its run stopped for it): once the next run is in
     if (!tries) { spot.drop(); return toast(`No ${site.key} widget here: the analysis found none at this place`); }
@@ -11945,17 +12007,27 @@
   const paPreviews = () => (paSheet ??= ask({ type: 'read', path: '/cache/previews.json' }).then((got) => JSON.parse(new TextDecoder().decode(got?.data))).catch(() => { paSheet = null; return null; }));
   /** The text before and after an Insert whose widget is open: closing the widget without writing (Cancel, Esc, the X) takes the template back. */
   let freshInsert = null;
-  /** At the widget's opening: it may open late, and text written since the insert is the user's, which closing keeps. */
-  const keepTyped = () => { if (freshInsert && editor.text() !== freshInsert.after) freshInsert = null; };
+  /** At a widget's opening: text written since the insert is the user's, a later closing is not the insert's. */
+  const typedSince = (fresh) => (editor.typed?.() ?? 0) !== fresh.typed;
+  const keepTyped = () => { if (freshInsert && typedSince(freshInsert)) freshInsert = null; };
+  /** The insert's own widget opens late: it must not take the focus from someone who typed on (`fresh`: its insert). */
+  const typedPast = (fresh) => {
+    if (!fresh || !typedSince(fresh)) return false;
+    if (freshInsert === fresh) freshInsert = null;
+    toast('Inserted. You typed on, so its editor stayed closed', 6000);
+    return true;
+  };
   async function dropInsert(widget) {
     const f = freshInsert, now = editor.text();
     freshInsert = null;
-    // the widget is modal: all that moved the text since is the insert and what the widget itself loaded (a package)
-    if (f?.widget !== widget || now === f.before) return;
-    let a = 0, e = now.length, z = f.before.length;
-    while (a < z && a < e && now[a] === f.before[a]) a++;
-    while (z > a && e > a && now[e - 1] === f.before[z - 1]) { z--; e--; }
-    await paWrite(now, [{ from: a, to: e, now: f.before.slice(a, z) }]);
+    if (f?.widget !== widget) return;
+    // a detached dialog leaves the editor free: what was written since stays
+    const back = self.satexRefactor.takeBack(f.before, f.after, now, f.piece, typedSince(f));
+    if (back === null) return toast('You changed the inserted text: it stays', 5000);
+    let a = 0, e = now.length, z = back.length;
+    while (a < z && a < e && now[a] === back[a]) a++;
+    while (z > a && e > a && now[e - 1] === back[z - 1]) { z--; e--; }
+    await paWrite(now, [{ from: a, to: e, now: back.slice(a, z) }]);
   }
   /** Insert's `kind` (refactor.ts `inserts`) written at target `t`'s place: the caret's (`caret`), a blank place
    * between paragraphs (`place`), after the block clicked (`block`); its file shown first. One write through the
@@ -11978,12 +12050,12 @@
     plan = { ...plan, caret: by(plan.caret), open: by(plan.open) };
     editor.select([plan.caret, plan.caret]);
     editor.refocus?.();
-    freshInsert = plan.widget ? { widget: plan.widget, before: text, after: now } : null;
-    if (!plan.widget) return;
+    const fresh = freshInsert = plan.widget ? { widget: plan.widget, before: text, after: now, piece: { now: e.now, was: text.slice(e.from, e.to) }, typed: editor.typed?.() ?? 0 } : null;
+    if (!fresh) return;
     // a dialog leaves the caret where it is (the caption); a view's widget opens at its picture
     const p = pos(plan.open);
-    if (['table', 'image'].includes(plan.widget)) openDialog(p);
-    else siteOpen({ kind: plan.widget, file: state.file, line: p.line + 1, col: p.character + 1, key: plan.widget, tool: plan.tool });
+    if (['table', 'image'].includes(plan.widget)) openDialog(p, false, -1, Object.assign(editor.place(p), { fresh }));
+    else siteOpen({ kind: plan.widget, file: state.file, line: p.line + 1, col: p.character + 1, key: plan.widget, tool: plan.tool, fresh });
   }
   /** The title of a target's menu. */
   const paTitle = (t) => t.kind === 'source' ? `Selection at ${String(t.file ?? state.file).split('/').pop()}` : t.kind === 'place' ? `Between paragraphs at ${t.file.split('/').pop()}:${t.line}` : t.kind === 'block' ? `${t.block.what[0].toUpperCase()}${t.block.what.slice(1)} at ${t.block.file.split('/').pop()}:${t.block.from}` : t.kind === 'tikz-edge' ? `Path ${t.e.segs[t.k].a} → ${t.e.segs[t.k].b}` : t.kind === 'tikz-bend' ? `Bend point (${t.e.segs[t.k].b})` : t.kind === 'tikz-label' ? `Label ${t.n.text}`.trim()
@@ -13680,6 +13752,8 @@
         const spelled = a >= 0 && !inner && text.slice(a, a + bare.length).toLowerCase() === bare.toLowerCase();
         // read at a macro's call (an undecided `\\tleapy`): typed into the definition that spells the word
         const [made] = a < 0 || spelled ? [] : PE.defining(text, a, bare).filter(([, b]) => !why(b, b + bare.length));
+        // (the run set it from an environment's argument: a frame's title)
+        if (spelled && !got.guess && !got.def) PE.argSet(text, a);
         if (made) [from, span, def] = [made[1], [0, bare.length], { file: got.file, def: made[0], defLine: made[2], bare, before: text, call: got.line, callFile: file }];
         else if (!spelled || !/^(?:|it is math)$/.test(why(a, a + bare.length) ?? '')) return { file, line: got.line, col: got.col, no: `Not typed here: “${bare}” is not plain text where it was read. Edit it in the editor` };
         else [from, span, def] = [a, [0, bare.length], got.def ? { ...got, bare, before: text, call: line, callFile: file } : null];
@@ -14199,8 +14273,9 @@
     if (!last) return 0;
     const deep = (t) => pdfDepth(f, t);
     // (a line deeper than its letters holds a strut, which stays)
-    const strut = last.d > deep(ws.map((v) => v[5]).join(' ')) + f.size / 20 ? last.d : 0, sag = Math.max(strut, deep(now)) - last.d;
-    return Math.abs(sag) > f.size / 20 ? sag : 0;
+    // (one shallower than them has a depth set by hand, as beamer's title bar: no letter changes it)
+    const slack = f.size / 20, had = deep(ws.map((v) => v[5]).join(' ')), strut = last.d > had + slack ? last.d : 0, sag = Math.max(strut, deep(now)) - last.d;
+    return last.d < had - slack || Math.abs(sag) <= slack ? 0 : sag;
   }
   /** Whether row `ws` stands centered in line box `box`, also without the raised marks at its end: a \\thanks or footnote
    * mark is often set with `\\rlap` (article's \\maketitle), sticking out of the box it is centered in. */
@@ -14215,6 +14290,7 @@
    * whose PDF was closed for a newer build has its face added back (pdfFaces). No run: the echo font as wide as the word. */
   /** A run's font name without the subset tag (six capitals and `+`, PDF 1.7 §9.6.4: `BXLKFT+CMR10` is CMR10, no bold face). */
   const pdfFaceName = (r) => (r.name ?? '').replace(/^[A-Z]{6}\+/, '');
+  const pdfFaceStyle = (r) => `${/BX|Bold|CMB|bx/.test(pdfFaceName(r)) ? 'bold ' : ''}${/TI|Ital|SL|Obl/.test(pdfFaceName(r)) ? 'italic ' : ''}`;
   function pdfFontOf(img, w) {
     pdfLmLoad();
     // once per word and image (and again when the fallback faces came in)
@@ -14224,14 +14300,17 @@
     const run = (img.__runs ?? []).filter((r) => r.y >= w[2] - 0.5 && r.y <= w[4] + 0.5 && over(r) > 0).sort((p, q) => over(q) - over(p))[0];
     const ctx = pdfEchoCtx ??= document.createElement('canvas').getContext('2d'), h = (w[4] - w[2]) * 0.8;
     // the size that sets the word as wide as the page did (a run's size can be off: a scaled font matrix): kept within 5%
-    const fit = (family, size) => {
-      ctx.font = `${size}px ${family}`;
-      const m = /^[\p{L}]{3,}$/u.test(w[5]) || !run ? ctx.measureText(w[5]).width : 0, r = m > 0 ? (w[3] - w[1]) / m : 1;
+    const ratio = (family, size, fb = '') => { ctx.font = `${fb}${size}px ${family}`; const m = ctx.measureText(w[5]).width; return m > 0 ? (w[3] - w[1]) / m : 1; };
+    const fit = (family, size, fb = '') => {
+      const r = /^[\p{L}]{3,}$/u.test(w[5]) || !run ? ratio(family, size, fb) : 1;
       return r > 0.4 && r < 2.5 && Math.abs(r - 1) > 0.05 ? size * r : size;
     };
-    const own = run && pdfFaceUp(run);
+    const own = run && pdfFaceUp(run) && pdfFaceSets(ctx, run);
+    // (no face, as where the browser refused it: the fallback in the run's style, unnamed the one that sets the word as wide)
+    const off = (fb) => Math.abs(ratio(PDF_ECHO_FONT, run.size, fb) - 1);
+    const fb = !run || own ? '' : pdfFaceName(run) ? pdfFaceStyle(run) : ['', 'bold ', 'italic '].reduce((a, b) => (off(b) < off(a) - 0.01 ? b : a));
     const f = own ? { ...pdfRunFace(ctx, run, w[5]), size: fit(`'${run.font}', ${PDF_ECHO_FONT}`, run.size), base: run.y, own, run }
-      : { family: PDF_ECHO_FONT, size: fit(PDF_ECHO_FONT, run?.size ?? h), base: run?.y ?? w[2] + (w[4] - w[2]) * 0.78, own: false };
+      : { family: PDF_ECHO_FONT, size: fit(PDF_ECHO_FONT, run?.size ?? h, fb), base: run?.y ?? w[2] + (w[4] - w[2]) * 0.78, own: false, fb };
     // (a run whose face is not loaded yet takes the fallback for now)
     if (own || !run) memo.set(key, f);
     return f;
@@ -14241,30 +14320,40 @@
   function pdfRunFace(ctx, run, word) {
     if (run.set?.gen === pdfLmGen) return run.set.face;
     // the fallback as bold or italic as the face (a heading's CMBX12, an \\emph's CMTI10)
-    const fb = `${/BX|Bold|CMB|bx/.test(pdfFaceName(run)) ? 'bold ' : ''}${/TI|Ital|SL|Obl/.test(pdfFaceName(run)) ? 'italic ' : ''}`;
+    const fb = pdfFaceStyle(run);
     // the face's own glyphs against the fallback's in that style: a character the subset lacks is that much wider (a bold face)
     // (over the whole run's letters the face holds, not one word's: a few glyphs misjudge it)
-    const face = `'${run.font}'`, chars = [...new Set(run.str ?? word)], own = chars.filter((c) => /\p{L}/u.test(c) && pdfHas(ctx, face, c)).join(''), at = (font) => { ctx.font = font; return ctx.measureText(own).width; };
-    const r = own ? at(`${run.size}px ${face}`) / at(`${fb}${run.size}px ${PDF_ECHO_FONT}`) : 1;
+    const face = `'${run.font}'`, chars = [...new Set(run.str ?? word)], own = chars.filter((c) => /\p{L}/u.test(c) && pdfHas(ctx, face, c)).join(''), at = (font, t = own) => { ctx.font = font; return ctx.measureText(t).width; };
+    const mine = `${run.size}px ${face}`, set = (font) => `${fb}${run.size}px ${font}`;
+    // the fallback family (LM Roman, LM Sans) whose letters share out the width as the face's do: a sans title's `k` in roman
+    // is 4% too wide, and every word after it is off
+    const unlike = (font) => [...own].reduce((n, c) => n + Math.abs(at(mine, c) / at(mine) - at(set(font), c) / at(set(font))), 0);
+    const alt = own.length >= 4 && unlike(PDF_SANS_FONT) < unlike(PDF_ECHO_FONT) ? PDF_SANS_FONT : PDF_ECHO_FONT;
+    const r = own ? at(mine) / at(set(alt)) : 1;
     // the fallback's size for the face's x-height (a letter of x-height the subset holds, else none)
-    const xc = [...'xzvwunmoaecrs'].find((c) => pdfHas(ctx, face, c)), xh = (font) => { ctx.font = font; return ctx.measureText(xc).actualBoundingBoxAscent; }, xs = xc ? xh(`1000px ${face}`) / xh(`${fb}1000px ${PDF_ECHO_FONT}`) : 1;
+    const xc = [...'xzvwunmoaecrs'].find((c) => pdfHas(ctx, face, c)), xh = (font) => { ctx.font = font; return ctx.measureText(xc).actualBoundingBoxAscent; }, xs = xc ? xh(`1000px ${face}`) / xh(`${fb}1000px ${alt}`) : 1;
     // a fixed-pitch face (\\texttt, \\ttfamily, a teletype listing: every glyph it holds one advance): its advance a px,
     // and the fallback monospace, so a character the subset lacks keeps the column (pdfWordFont, pdfTextWidth)
     ctx.font = `${run.size}px ${face}`;
     const adv = chars.filter((c) => /\S/.test(c) && pdfHas(ctx, face, c)).map((c) => ctx.measureText(c).width);
     const mono = adv.length >= 3 && Math.max(...adv) - Math.min(...adv) < 0.02 * Math.max(...adv) ? adv[0] / run.size : 0;
-    run.set = { gen: pdfLmGen, face: { family: `${face}, ${PDF_ECHO_FONT}`, face, fb, r: r > 0.5 && r < 2 ? r : 1, xs: xs > 0.7 && xs < 1.4 ? xs : 1, mono } };
+    run.set = { gen: pdfLmGen, face: { family: `${face}, ${alt}`, face, alt, fb, r: r > 0.5 && r < 2 ? r : 1, xs: xs > 0.7 && xs < 1.4 ? xs : 1, mono } };
     return run.set.face;
   }
   /** Whether face `face` (pdf.js's embedded font, a subset of the page's glyphs) holds character `c`: measured over two
    * fallbacks, a glyph it lacks takes their different widths. */
-  const pdfHasOf = new Map();
+  const pdfHasOf = new Map(), pdfFacesSet = new Set();
+  /** Whether the canvas sets run `run` in its face: loaded, a face may still set none of the run's own letters. */
+  const pdfFaceSets = (ctx, run) => { const ls = [...new Set(run.str ?? '')].filter((c) => /\p{L}/u.test(c)); return !ls.length || ls.some((c) => pdfHas(ctx, `'${run.font}'`, c)); };
   function pdfHas(ctx, face, c) {
     const key = `${face}\n${c}`;
     if (!pdfHasOf.has(key)) {
       const was = ctx.font, at = (fb) => { ctx.font = `20px ${face}, ${fb}`; return ctx.measureText(c).width; };
-      pdfHasOf.set(key, at('monospace') === at('serif'));
+      const has = at('monospace') === at('serif');
       ctx.font = was;
+      // a face the canvas does not set yet lacks every character: that is no answer to keep
+      if (has) pdfFacesSet.add(face); else if (!pdfFacesSet.has(face)) return false;
+      pdfHasOf.set(key, has);
     }
     return pdfHasOf.get(key);
   }
@@ -14276,7 +14365,7 @@
   function pdfWordFont(ctx, f, whole, px) {
     if (pdfOwns(ctx, f, whole)) return `${f.own ? '' : f.fb ?? ''}${px}px ${f.family}`;
     // a teletype face: the monospace fallback at the face's advance
-    return f.mono ? `${f.fb ?? ''}${px * f.mono / pdfMonoAdvance()}px ${PDF_MONO_FONT}` : `${f.fb ?? ''}${px * (f.xs ?? 1)}px ${PDF_ECHO_FONT}`;
+    return f.mono ? `${f.fb ?? ''}${px * f.mono / pdfMonoAdvance()}px ${PDF_MONO_FONT}` : `${f.fb ?? ''}${px * (f.xs ?? 1)}px ${f.alt ?? PDF_ECHO_FONT}`;
   }
   /** The echo's monospace fallback and its advance per px (measured once). */
   const PDF_MONO_FONT = "'Latin Modern Mono', 'CMU Typewriter Text', 'DejaVu Sans Mono', monospace";
@@ -14318,7 +14407,10 @@
     const has = (k) => new RegExp(`\\b(?:${k})\\b`).test(run);
     const s = run != null ? { bold: has('bf'), italic: has('it|sl'), family: has('tt') ? 'tt' : has('sf') ? 'sf' : 'rm' } : self.satexRefactor?.fontAt(`\\${ctx}{x`, ctx.length + 3);
     if (!s || !s.bold && !s.italic && s.family === 'rm') return f;
-    const family = s.family === 'tt' ? PDF_MONO_FONT : s.family === 'sf' ? "'Latin Modern Sans', 'CMU Sans Serif', sans-serif" : PDF_ECHO_FONT;
+    // (the row is set so already, as a sans title: its own face at its own scale, not the fallback's, a fortieth wider)
+    const fb = f.fb ?? '', is = f.mono ? 'tt' : f.alt === PDF_SANS_FONT ? 'sf' : 'rm';
+    if (f.own && s.family === is && !!s.bold === fb.includes('bold') && !!s.italic === fb.includes('italic')) return f;
+    const family = s.family === 'tt' ? PDF_MONO_FONT : s.family === 'sf' ? PDF_SANS_FONT : PDF_ECHO_FONT;
     return { family, size: f.size, base: f.base, own: false, xs: f.xs, fb: `${s.bold ? 'bold ' : ''}${s.italic ? 'italic ' : ''}` };
   }
   /** The run's font of text typed in command `ctx` (`\\textbf`, a user's `\\kw`) of the open file, by command: the
@@ -14353,20 +14445,20 @@
     let n = 0;
     for (const c of t) {
       if (pdfHas(ctx, f.face, c)) { ctx.font = font; n += ctx.measureText(c).width; }
-      else { ctx.font = `${f.fb ?? ''}${px}px ${PDF_ECHO_FONT}`; n += ctx.measureText(c).width * f.r; }
+      else { ctx.font = `${f.fb ?? ''}${px}px ${f.alt ?? PDF_ECHO_FONT}`; n += ctx.measureText(c).width * f.r; }
     }
     ctx.font = font;
     return n;
   }
   /** Latin Modern as the echo's fallback, loaded once on the first word the page's subset lacks a glyph of; the caret
-   * drawn again when in: LM Roman's text faces (`manifest.lm`, each weight and style: a bold title measures bold), else
+   * drawn again when in: LM Roman's and LM Sans' text faces (`manifest.lm`, each weight and style: a bold title measures bold), else
    * the symbols table's Latin Modern Math, whose ASCII letters are LM Roman's regular ones. */
   let pdfLm = null, pdfLmGen = 0;
   self.satexLmLoad = () => pdfLmLoad();
   function pdfLmLoad() {
     // (asked at every measure: a face object made anew each time cost a key 1 ms, and 50 where it woke the font loader)
     if (pdfLm) return;
-    const faces = (manifest.lm ?? []).map((f) => new FontFace('satex-lm', `url(${base}${f.url})`, { weight: f.weight, style: f.style }));
+    const faces = (manifest.lm ?? []).map((f) => new FontFace(f.sans ? 'satex-lm-sans' : 'satex-lm', `url(${base}${f.url})`, { weight: f.weight, style: f.style }));
     const math = () => !manifest.symbols ? [] : fetch(`${base}${manifest.symbols}`).then((r) => r.json()).then((t) => {
       const url = t.fonts?.find((u) => /latinmodern-math/i.test(u));
       return url ? [new FontFace('satex-lm', `url(${base}${url})`)] : [];
@@ -14509,6 +14601,7 @@
       // right after a display's closer (`\\]`, `$$`, `\\end{equation}`), or in it: the end of the box SyncTeX gives its
       // line, never a word the display's glyphs paired with (`y=2]` with the row above's word)
       const shut = PE.displayEnd(g.text, g.at), inMath = shut || PE.scan(g.text, Math.max(0, g.text.lastIndexOf('\n\n', g.at - 1)), g.at, PE.start()).math;
+      const closed = !inMath && PE.inlineEnd(g.text, g.at);
       // at the end of the box SyncTeX gives the caret's line: after its last glyph's ink (the box's right edge is a
       // point's guess, 4 bp past it), as tall as the caret was where it stays on its row (a formula's box is taller:
       // each build of a formula typed so far made the caret grow and jump up)
@@ -14529,8 +14622,8 @@
       }
       // in an inline formula (`$…$`, `\\(…\\)`): its glyphs pair with no source word but share the row with the words
       // around it: after the last glyph between the word before and the word after, never the line's last box (past
-      // the words after the formula)
-      else if (!shut && /^(\$|\\\()$/.test(inMath) && prev) {
+      // the words after the formula). Right after its closer as well: the next word's start is a space further
+      else if (!shut && prev && (closed || /^(\$|\\\()$/.test(inMath))) {
         const same = next && pdfOnRow(next.w, prev.w), ink = pdfImgWords(page(prev.w[0])).filter((v) => pdfOnRow(v, prev.w) && v[1] >= prev.w[3] - 0.5 && (!same || v[3] <= next.w[1] + 0.5)).map((v) => v[3]);
         w = prev.w; cx = ink.length ? Math.max(...ink) : prev.w[3] + 3;
       }
@@ -14764,6 +14857,8 @@
       const boxed = one && shape === PDF_MID && !((ways.many ?? ran?.shape)?.left[1] ?? 1);
       if (boxed) for (const q of /** @type {any[]} */ (tagged)) if (!q.n) q.held = true;
       const passes = shape?.passes && { pretolerance: shape.passes[0], tolerance: shape.passes[1], emergency: shape.passes[2] * 72 / 72.27 };
+      // (rows after the first hang as far in as \hangindent says: KOMA sets a caption's by its label's width)
+      const hang = !one && shape?.hang?.[0] > 0 && shape.hang[1] >= 0 && shape.hang[1] <= up.length + 1 ? shape.hang[0] * 72 / 72.27 : 0;
       const skips = shape && { left: bp(shape.left), right: bp(shape.right), fill: bp(shape.fill) };
       // (rows of the paragraph the page ends short of the edge: set ragged, whatever the run made of it)
       // (a justified one reaches it on every row but the last and those a break in the source ends)
@@ -14791,7 +14886,7 @@
         const asSet = (rows) => rows.map((ws, i) => glued(i ? { w: rows[i - 1].at(-1) } : null, ws.map((v, j) => ({ gap: j ? v[1] - ws[j - 1][3] : gap, n: v[3] - v[1], w: v, ride: v[4] }))));
         const cut = (rs) => { pdfRejoin(rs, spelled); return rs.map((r) => r.flatMap(split)); }, ends = (rs) => rs.map((r) => r.length).map((_, i, ns) => ns.slice(0, i + 1).reduce((a, b) => a + b, 0));
         // what the lines are set in: the first from where the page starts it, the others from the margin
-        const x0 = up[0]?.[0][1], breaksOf = (qs) => PE.lines(qs, right - (skips?.left[1] ? left : x0), right - left, skips ?? undefined, passes)?.breaks;
+        const x0 = up[0]?.[0][1], breaksOf = (qs) => PE.lines(qs, right - (skips?.left[1] ? left : x0), right - left - hang, skips ?? undefined, passes)?.breaks;
         if (up.length && whole && head.length) {
           // (only where the echo's own breaking gives the page's rows for the text as built: else those above stand)
           const was = cut(asSet([...up, line.filter((v) => v[1] > left - 1), ...later.map((r) => r.row.map((t) => t.w))])), old = ends(was).slice(0, -1);
@@ -14814,7 +14909,7 @@
       const own = { own: true, x: head[0]?.[1] ?? w[3], n: w, row: [...head.map((v) => ({ w: v })), ...row, ...keptW.map((v) => ({ w: v }))], pieces: [] };
       const redo = all ? up.slice(all.from).map((ws) => ({ own: false, x: ws[0][1], n: ws[0], row: ws.map((v) => ({ w: v })), pieces: [] })) : [];
       if (redo.length) { slots = [...redo.slice(1), own, ...later]; start = redo[0].x; }
-      const flow = PE.reflow(all ? all.pieces : [...lead, ...tagged], start, { right: mid && !fits && !all ? right + line[0][1] - left : right, left, indent, skip, parskip, topsep: 0.8 * f.size, rows: slots, pull: dl < 0, fit: fits || !!all, skips, passes, first: redo.length ? (all.from ? 0 : in0) : first, breaks: all ? all.breaks : pdfRunBreaks(ran, [...lead, ...tagged, ...later.flatMap((r) => r.pieces)]) ?? (texWords && pdfTexBreaks(fkey, texWords.map((t, i) => (texW[i] != null ? [t, Math.round(texW[i] * 65536 * 72.27 / 72)] : t)), tagged, later, line[0][1] - left, pdfPos(g.text, A.s).line)) });
+      const flow = PE.reflow(all ? all.pieces : [...lead, ...tagged], start, { right: mid && !fits && !all ? right + line[0][1] - left : right, left, hang, indent, skip, parskip, topsep: 0.8 * f.size, rows: slots, pull: dl < 0, fit: fits || !!all, skips, passes, first: redo.length ? (all.from ? 0 : in0) : first, breaks: all ? all.breaks : pdfRunBreaks(ran, [...lead, ...tagged, ...later.flatMap((r) => r.pieces)]) ?? (texWords && pdfTexBreaks(fkey, texWords.map((t, i) => (texW[i] != null ? [t, Math.round(texW[i] * 65536 * 72.27 / 72)] : t)), tagged, later, line[0][1] - left, pdfPos(g.text, A.s).line)) });
       // a row the typed text's break opens in a centred environment (`\\begin{center}⏎Quokka`, empty as built) stands centred, as
       // the build will set it: left at the margin, the caret jumped half the word's width as it landed
       for (const fr of flow.rows) {
@@ -15010,11 +15105,14 @@
   function pdfFoot(page, top = 0) {
     const blk = pdfBlock(page);
     if (!blk) return null;
-    if (pdfFeet?.of !== pdfBlocksOf || pdfFeet.file !== state.file) pdfFeet = { of: pdfBlocksOf, file: state.file, by: new Map() };
+    // (of the build the page shows: a newer one's words come after it, and with none its notes went down with a push)
+    const b = pdfImg(page)?.__build ?? pdf, words = pdfWordsOn(page, b);
+    if (pdfFeet?.of !== pdfBlocksOf || pdfFeet.file !== state.file) pdfFeet = { of: pdfBlocksOf, file: state.file, by: new Map(), words: new Map() };
+    if (pdfFeet.words.get(page) !== words) { pdfFeet.words.set(page, words); pdfFeet.by.delete(page); }
     if (!pdfFeet.by.has(page)) {
-      const B = pdfBuiltText(pdf), lines = pdfBoxesOn(page).filter((x) => x.file === state.file).map((x) => x.line), starts = B && lines.length ? pdfLineStarts(B) : null;
+      const B = pdfBuiltText(b), lines = pdfBoxesOn(page, b).filter((x) => x.file === state.file).map((x) => x.line), starts = B && lines.length ? pdfLineStarts(B) : null;
       const at = (l) => starts[Math.min(Math.max(l, 0), starts.length - 1)], from = starts && at(lines.reduce((m, l) => Math.min(m, l)) - 1), to = starts && at(lines.reduce((m, l) => Math.max(m, l)) + 1);
-      const rows = (starts ? PE.notes(B, from, Math.max(to, from)) : []).flatMap(([a]) => pdfParaWords(pdf, a)).map((t) => t.w).filter((v) => v && v[0] === page && v[1] < blk.r && v[3] > blk.l);
+      const rows = (starts ? PE.notes(B, from, Math.max(to, from)) : []).flatMap(([a]) => pdfParaWords(b, a)).map((t) => t.w).filter((v) => v && v[0] === page && v[1] < blk.r && v[3] > blk.l);
       const low = rows.reduce((m, v) => (v[4] > m[4] ? v : m), [0, 0, 0, 0, 0]), h = low[4] - low[2];
       pdfFeet.by.set(page, rows.length && low[4] > blk.d - 1.5 * h ? rows.reduce((m, v) => Math.min(m, v[2]), Infinity) - h : Infinity);
     }
@@ -15051,7 +15149,7 @@
     // while the foot stood above `top` drew nothing, and kept drawing nothing, the picture under the new rows)
     const page = +img.parentElement.dataset.page, { from: col, to } = pdfOnward(page, x, top), next = to && pdfImg(to.page), nb = to && pdfBlock(to.page), head = nb ? nb.t - 1 : 0, nfoot = nb ? pdfFoot(to.page, head) + 1 : 0;
     const key = JSON.stringify([img.currentSrc, next?.currentSrc, top, dy, pdfFoot(page, top), col.l, to?.l, head, nfoot]);
-    pdfPushed = { page, top, dy, foot: (pdfFoot(page, top) ?? pageSize(img)[1]) + 1, l: col.l, r: col.r };
+    pdfPushed = { page, src: img.currentSrc, top, dy, foot: (pdfFoot(page, top) ?? pageSize(img)[1]) + 1, l: col.l, r: col.r };
     // (under the page's element as it is now: one drawn again since holds the same image, the old one is detached)
     if (pdfPushWas?.key === key) { for (const [im, cv] of pdfPushWas.cvs) pdfUnder((im === 0 ? img : next).parentElement, cv); return; }
     // `c`: the column painted, all of the page's width where it has none
@@ -15232,6 +15330,8 @@
     const at = [...host.querySelectorAll(':scope > img, :scope > .pdf-raster, :scope > .pdf-echo')].at(-1);
     if (typeof el === 'string') { if (at) at.insertAdjacentHTML('afterend', el); else host.insertAdjacentHTML('afterbegin', el); el = at ? at.nextElementSibling : host.firstElementChild; }
     else if (at) at.after(el); else host.prepend(el);
+    // (a push's is that of its rows: a build of an older text took it and left them, over the page's own words)
+    if (el.classList.contains('pdf-push')) el.__version = version;
     if (el.classList.contains('pdf-push') || el.classList.contains('pdf-erased')) return el;
     // a preview is of the text as it was when drawn (its version), and the newest of its row: a kept one this one
     // covers half its height or more goes (its glyphs, laid out for an older text, showed through beside or above
@@ -15396,7 +15496,8 @@
       if (verb) { for (const [i, part] of raw.split(' ').entries()) out.push({ gap: i ? gap : 0, n: width(part), t: part }); continue; }
       // a word in a command's argument or a group's declaration measured in the font the run set such text in
       // a math symbol's glyph, else what the run sets for the command alone (`\\TeX`: its kerns and lowered E), a box
-      const spelled = (n) => self.satexMath?.sym?.(n)?.[0] ?? pdfCommandBox(n);
+      // (a glyph the page's face lacks is as wide as the run sets it: the fallback's bold `§` is a third wider than TeX's)
+      const spelled = (n) => { const s = self.satexMath?.sym?.(n)?.[0], lacks = s && !M.mono && M.own.rm && [...s].some((c) => !pdfHas(pdfEchoCtx, M.own.rm, c)); return s && !lacks ? s : pdfCommandBox(n) ?? s; };
       for (const q of PE.prose(raw, pdfRefSet(text), outer, spelled)) {
         if (q.box) { out.push({ gap: q.gap ? gap : 0, n: q.box.w * M.em, math: q.box, M }); continue; }
         out.push({ gap: q.gap ? gap : 0, n: width(cased(q.t), q.ctx), t: cased(q.t), par: q.par, ...(q.brk && { brk: true }), ...(q.env && { env: true }), ...(q.ctx && { ctx: q.ctx }), ...(q.dim && { dim: true }), ...(q.tie && { tie: true }) });
@@ -15454,6 +15555,7 @@
    * CMMI, CMSY, CMEX, CMBX by pdf.js's names, Latin Modern's), else a fallback scaled to the page font's x-height.
    * `font(face, t, px)` the canvas font, `metric(t, face)` its ink's width, height and depth at 1 em, `em` the text's
    * size in bp. Once per image and font. */
+  const PDF_SANS_FONT = "'Latin Modern Sans', 'satex-lm-sans', 'CMU Sans Serif', sans-serif";
   const PDF_ECHO_FONT = "'Latin Modern Roman', 'satex-lm', 'CMU Serif', 'Computer Modern', Georgia, serif";
   const PDF_MATH_FONT = `'Latin Modern Math', 'STIX Two Math', 'Cambria Math', 'STIXGeneral', ${PDF_ECHO_FONT}`, pdfMathFor = new WeakMap();
   let pdfMathCtx = null;
@@ -15485,7 +15587,7 @@
       const ink = memo.get(m);
       return run ? own[face] && [...t].every((c) => pdfHas(ctx, own[face], c)) ? [run[0], run[1], run[2], run[3]] : [run[0], ink[1], ink[2], run[3]] : ink;
     };
-    const M = { key, own, font, metric, em: f.size };
+    const M = { key, own, font, metric, em: f.size, mono: !!f.mono };
     kept.set(key, M);
     return M;
   }
@@ -15565,7 +15667,8 @@
     // a build moves it by swapping its page's image, told by the image shown: `pdfGen` is ahead while a newer answer's
     // pages are still drawn. The echo's own rows (a display formula typed, a wrap) move the caret, not the pages
     const img = geo && pdfImg(page), y = geo && geo.y + parseFloat(el.style.top) / 100 * geo.h;
-    if (c && geo && was?.c === c && was.page === page && was.img !== img && Math.abs(y - was.y) > 2) {
+    // (never for the editor's own caret mirrored here: who types there looks there, the pages keep their place)
+    if (c && !c.mirror && geo && was?.c === c && was.page === page && was.img !== img && Math.abs(y - was.y) > 2) {
       // only to keep a caret the viewer can see: pages scrolled away from it stay where they are
       const sc = pdfBody.querySelector('.pdf-pages'), at = sc && was.y - sc.scrollTop;
       if (sc && at >= 0 && at <= sc.clientHeight) { sc.scrollTop += y - was.y; if (pdfKeep) pdfKeep[1] += y - was.y; }
@@ -15633,8 +15736,24 @@
   }
   let pdfCursorTimer = 0;
   function pdfCaretDrawNow() {
+    const was = pdfPushed && { of: pdfPushed, cvs: [...pdfBody.querySelectorAll('.pdf-push')].map((cv) => [cv.parentElement, cv]) };
+    const r = pdfCaretRedraw();
+    if (was && !pdfPushed) pdfPushStays(was);
+    return r;
+  }
+  /** Push `was` back under the kept previews this draw left in the room it made (a half-typed command draws no row, so no
+   * push): without it their rows stood on the page's own text. Not once the page shows another image. */
+  function pdfPushStays({ of, cvs }) {
+    const host = pdfImg(of.page)?.parentElement, src = host?.querySelector(':scope > img')?.currentSrc;
+    const rows = [...host?.querySelectorAll(':scope > .pdf-echo-kept') ?? []].filter((e) => (pdfLaid.get(e)?.t ?? -1) >= of.top - 1);
+    if (!rows.length || of.src !== src || cvs.some(([h]) => !h?.isConnected)) return;
+    for (const [h, cv] of cvs) { const first = h.querySelector(':scope > .pdf-echo'); if (first) first.before(cv); else pdfUnder(h, cv); }
+    pdfPushed = of;
+    if (!pdfBody.querySelector('.pdf-relaid')) pdfRelay();
+  }
+  function pdfCaretRedraw() {
     // a row's typing preview stays where the caret left it, until the build of that text lands (above); a push of the
-    // text below goes (it follows the caret's row)
+    // text below goes (it follows the caret's row), but for the rows kept in it (pdfPushStays)
     pdfBody.querySelectorAll('.pdf-echo:not(.pdf-push):not(.pdf-echo-kept)').forEach((e) => e.classList.add('pdf-echo-kept'));
     pdfEchoSweep();
     pdfBody.querySelectorAll('.pdf-caret, .pdf-caret-ghost, .pdf-push, .pdf-relaid').forEach((c) => c.remove());
@@ -16975,6 +17094,7 @@
       return toast('No table or figure here: the analysis found none at this place');
     }
     spot.drop();
+    if (typedPast(spot.fresh)) return;
     const was = textIn(editor.text(), v.range);
     let lastRoots = null;
     keepTyped();
@@ -17836,6 +17956,8 @@
       return;
     }
     if (current) loadingFor = '';
+    // (its failure says something of the engine only now: a run that lacked a package fails for that)
+    if (rootRun && !final && p.uri === uri(state.root)) weighEngine(rootRun);
     // what was answered from the last run meanwhile is asked again of this one
     explanations.clear(); scopeAsked.clear(); explained = ''; explainSoon();
     // a word the last run could not resolve (a package still downloading) is asked again of this one
@@ -17874,6 +17996,7 @@
     else if (m.method === 'satex/runInfo') {
       ran.runs += m.params.runs ?? 0; ran.steps += m.params.ranSteps;
       if (m.params.uri === uri()) runInfoShow(m.params);
+      if (m.params.uri === uri(state.root)) rootRun = m.params;
     }
     // `preview`: the edited paragraph's rows, run first; the run's own rows follow
     else if (m.method === 'satex/typesetRows') {
@@ -18079,7 +18202,7 @@
     heap: { analyzer: analyzerHeap, tex: self.satexTex?.heap() ?? 0 },
     busy: 'busy' in status.dataset, phase: act.phase, status: status.textContent, quiet: Math.round(performance.now() - act.changed), heard: Math.round(performance.now() - lastHeard),
     boot: !!boot.open, example: state.example, file: state.file, root: state.root, dir: state.dir, version, text: editor?.text() ?? null, cursor: editor?.cursor?.() ?? null,
-    list: shownOf.get(list)?.slice(0, 2) ?? null, listStale: list.classList.contains('stale'), sent: sentVersions.get(uri()) ?? null,
+    views: [...shownOf].map(([el, [t, of, cls]]) => [el.id || el.className, t === uri(), of, el.classList.contains(cls)]), typed: typedSincePush, list: shownOf.get(list)?.slice(0, 2) ?? null, listStale: list.classList.contains('stale'), sent: sentVersions.get(uri()) ?? null,
     shown: diagnosticVersions[uri()] ?? null, due: timer !== null || dirty, running, pending: pending.size, waiting: calls.owes(), queued: analysisQueued, recovering,
     texBreaks: { ...texBreakStats, ready: texReady }, pdf: pdf ? { dir: pdf.dir, root: pdf.root } : null, pdfOther: $('play-pdf').classList.contains('pdf-other'), pdfBusy, gap: maxGap, undimmed: [...shownOf].filter(([el, [t, , cls]]) => t !== uri() && !el.classList.contains(cls)).map(([el]) => el.id || el.className), loading: [...inFlight], held: held.length, recoveries, runs: act.run, ran: { ...ran }, step: act.steps.at(-1)?.label ?? '', since: Math.round(performance.now() - act.started),
   });

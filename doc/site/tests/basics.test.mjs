@@ -99,7 +99,7 @@ test('the engine of a named program is satex\'s, whatever folder names it', () =
   const page = readFileSync(new URL('playground.js', SITE), 'utf8'), engines = JSON.parse(readFileSync(new URL('engines.json', SITE), 'utf8'));
   const from = page.indexOf('const ENGINES ='), to = page.indexOf('const engineOf =', from);
   const programs = Object.fromEntries(engines.flatMap((e) => e.programs.map((p) => [p, e.kernel])));
-  const engineWhy = new Function('manifest', `${page.slice(from, to)} return engineWhy;`)({ programs });
+  const { engineWhy, enginesFound } = new Function('manifest', `${page.slice(from, to)} return { engineWhy, enginesFound };`)({ programs });
   for (const [program, kernel] of Object.entries({ latex: 'pdftex', tex: 'plain', luahbtex: 'luatex', uplatex: 'euptex', ptex: 'eptex', context: 'context' }))
     assert.deepEqual(engineWhy(`% !TeX program = ${program}\n`), [kernel, 'magic comment', program]);
   assert.deepEqual(engineWhy('% !TeX program = /usr/bin/XeLaTeX.exe\n'), ['xetex', 'magic comment', 'xelatex']);
@@ -107,6 +107,46 @@ test('the engine of a named program is satex\'s, whatever folder names it', () =
   // a comment names the engine, the text its format (\bye and no class: plain TeX)
   assert.deepEqual(engineWhy('% !TeX program = pdftex\nx\n\\bye\n'), ['plain', 'magic comment', 'pdftex']);
   assert.deepEqual(engineWhy('% !TeX program = xelatex\nx\n\\bye\n'), ['xetex', 'magic comment', 'xelatex']);
+  // an engine a run found holds while its cause stands, and never against a comment
+  enginesFound.push({ because: '\\usepackage{fontspec}', id: 'xetex', failed: [0, 0, 0] });
+  assert.deepEqual(engineWhy('\\usepackage{fontspec}\n').slice(0, 2), ['xetex', 'its run']);
+  assert.deepEqual(engineWhy('x').slice(0, 2), ['pdftex', 'default']);
+  assert.deepEqual(engineWhy('% !TeX program = pdflatex\n\\usepackage{fontspec}\n').slice(0, 2), ['pdftex', 'magic comment']);
+});
+
+test('a run that fails for its engine tries the others, once per cause', () => {
+  const page = readFileSync(new URL('playground.js', SITE), 'utf8');
+  const code = page.slice(page.indexOf('let manualKernel = false'), page.indexOf('/** Stops the run under way'));
+  const manifest = { programs: { pdflatex: 'pdftex' }, kernels: ['pdftex', 'xetex', 'plain', 'luatex'].map((id) => ({ id, label: id })) };
+  const state = { root: 'a.tex', kernel: 0, texts: {} };
+  let restarts = 0;
+  const { weighEngine, wanted } = new Function('manifest', 'state', 'restart', 'escape', `let rootRun; ${code} return { weighEngine, wanted };`)(
+    manifest, state, () => { restarts++; }, String);
+  // each run says what `failures` holds for the engine it ran with
+  const play = (text, failures) => {
+    state.texts['a.tex'] = text;
+    const before = restarts;
+    for (let i = 0; i < 6; i++) {
+      state.kernel = wanted();
+      const at = restarts, id = manifest.kernels[state.kernel].id;
+      weighEngine({ doubt: failures[id] ?? null });
+      if (restarts === at) break;
+    }
+    return [manifest.kernels[wanted()].id, restarts - before];
+  };
+  const others = ['xetex', 'luatex'], fatal = (line) => ({ failed: [2 ** 32 - 1 - line, 1, 0], others, line, names: [] });
+  const font = '\\documentclass{article}\n\\usepackage{fontspec}\n';
+  assert.deepEqual(play(font, { pdftex: fatal(2) }), ['xetex', 1]);
+  assert.deepEqual(play(`${font}more`, {}), ['xetex', 0], 'an edit below keeps it');
+  assert.deepEqual(play('x', {}), ['pdftex', 0], 'it ends with its cause');
+  assert.deepEqual(play('\\usepackage{luacode}\n', { pdftex: fatal(1), xetex: fatal(1) }), ['luatex', 2]);
+  const broken = { pdftex: fatal(1), xetex: fatal(1), luatex: fatal(1) };
+  assert.deepEqual(play('\\errmessage{no}\n', broken), ['pdftex', 3], 'an error of every engine stays pdfTeX\'s');
+  assert.deepEqual(play('\\errmessage{no}\nmore', broken), ['pdftex', 0]);
+  // satex names no other engine for an error TeX goes on after
+  assert.deepEqual(play('\\newcommand\\section{}\n', { pdftex: { failed: [0, 1, 0], others: [], line: 1, names: [] } }), ['pdftex', 0]);
+  const lua = { failed: [0, 0, 1], others: ['luatex'], line: null, names: ['directlua'] };
+  assert.deepEqual(play(`${font}\\directlua{}`, { xetex: lua, pdftex: fatal(2) }), ['luatex', 1]);
 });
 
 test('the settings say which environments hold math or verbatim text', () => {

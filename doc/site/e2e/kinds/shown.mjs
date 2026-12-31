@@ -51,7 +51,9 @@ export async function shown(p, sc) {
       for (const k of typed) { await p.key(k); await sleep(12); }
       // (`bare`: the page as it stands at the last key, what a person sees where no preview is drawn)
       await p.eval(`(() => { const S = self.__shown; S.keys = performance.now(); S.bare = { ws: satexPdfShown(), ms: 0 }; return 0; })()`);
-      const ok = await p.drv.until(['newBuild', 'built', { not: 'echo' }, { health: { due: false } }], 40000, 500);
+      // (of this text: the step before's build may land after its first key)
+      const ok = await p.until(`((t) => [...document.querySelectorAll('#play-pdf .pdf-page img')].some((i) => i.__build?.text === t))(satexHealth().text)`, 40000)
+        && await p.drv.until(['newBuild', 'built', { not: 'echo' }, { health: { due: false } }], 40000, 500);
       const got = await p.eval(`(() => { const S = self.__shown; S.on = false; const t = satexHealth().text; const seen = S.snaps.filter((q) => q.text === t).map(({ ws, ms }) => ({ ws, ms })); return { snaps: seen.length ? seen : [S.bare], drawn: seen.length, built: satexPdfWords() }; })()`);
       if (!ok) { res.fails.push(`${name}: the build did not land`); rows.push([name, 'no build', '', '', '']); continue; }
       if (!got.snaps.at(-1).ws.length || !got.built.length) { res.fails.push(`${name}: no word shown or built to compare`); continue; }

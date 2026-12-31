@@ -261,13 +261,18 @@ interface Api {
   filterRows(groups: Shown[], folded: (group: Shown) => boolean): string;
   holder: typeof holder;
   nearest: typeof nearest;
-  store(url: string, gone: () => void): Store;
+  store(url: string, gone: () => void, tell?: (a: Arriving) => void, broke?: (file: string) => void): Store;
+  arrival: typeof arrival;
   Letters: typeof Letters;
   groupsOf: typeof groupsOf;
   sound(t?: string): string; drawn(s: Spec, w: number): string; numbers(s: Spec): (string | number)[][]; csv(rows: (string | number)[][]): string; overview(d: Data): View; release(d: Data, year: number, open: string): View; pkg(d: Data, p: Pkg, x: Detail | null, s?: Sat | null): View; page(o: PageOptions): void;
 }
 declare global { interface Window { satexTexlive: Api } }
 
+/** The file of a package's details. */
+const shardOf = (d: Data, p: Pkg) => `d-${shard(p.where === 4 ? p.name.replaceAll('/', '~') : p.name, d.shards)}.json`;
+/** A package's commands that are still on their way. */
+const COMING = 'coming';
 const CHANGES: ChangeKind[] = ['added', 'updated', 'removed'], ROWS = 24, CMDS = 200, GROUPS_ = 40, FEW = 6;
 const KINDS = [
   'kind',
@@ -2060,7 +2065,8 @@ function launched(of: Sat['programs']): string {
     : tag('unknown whether TeX Live allows them', 'muted')
   }</p>`;
 }
-function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null, long = '', on = '', all = false, file = ''): View {
+function pkg(d: Data, p: Pkg, x: Detail | null, told: Sat | null | typeof COMING = null, long = '', on = '', all = false, file = ''): View {
+  let s: Sat | null | undefined = told === COMING ? null : told;
   if (file) [p, x, s] = narrowed(d, { p, file }, x, s);
   const last = d.years.length - 1, newest = d.years[last], plots: Plots = {}, sections: string[] = [];
   const as = file ? self.satexQuery.stem(file) : '', main = file || (s?.main ?? mainFile(p));
@@ -2081,7 +2087,7 @@ function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null
   }`;
   const top = `${crumbs(...(on || as ? [[p.name, link({ p: p.name })], [on ? shownName(on) : as]] : [[p.name]]) as [string, string?][])}
 <div class="tl-head"><h2 tabindex="-1">${esc(as || p.name)}</h2>${badge}</div><p class="tl-short">${esc(x?.short ?? p.short)}</p>${load ? `<p class="tl-load">${copy(load)}</p>` : ''}${asksFor(s, main ?? '')}${launched(s?.programs)}`;
-  if (!x) return { title: as ? `${as}, in ${p.name}` : p.name, html: `${top}${dists(d, p, null)}` };
+  if (!x) return { title: as ? `${as}, in ${p.name}` : p.name, html: `${top}${dists(d, p, null)}${told === COMING ? waiting(shardOf(d, p), `details of ${p.name}`) : ''}` };
 
   const version = [...x.v ?? []].reverse().find((v) => v) ?? x.at?.version ?? '', goes: [string, string][] = [], at = x.ctan ? `https://ctan.org/tex-archive${encodeURI(x.ctan)}` : '', go = (url: string, label: string) => { if (/^https?:/.test(url)) goes.push([url, label]); };
   const docs = x.docs ?? [], manual = file ? undefined : docs.find(([f, t]) => f.endsWith('.pdf') && /\b(?:manual|documentation|guide)\b/i.test(t ?? '') && !/^(?:source|code)/i.test(t)) ?? docs.find(([f]) => f === x.manual) ?? docs.find(([f]) => self.satexQuery.stem(f).toLowerCase() === p.low && f.endsWith('.pdf')), readme = x.readme ?? docs.find(([f]) => /^readme/i.test(f.slice(f.lastIndexOf('/') + 1)))?.[0];
@@ -2123,7 +2129,7 @@ function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null
   sections.push(dependencies(d, p, x, s));
 
   let found = '';
-  if (s === undefined) sections.push('<p class="muted" role="status">Loading the commands…</p>');
+  if (told === COMING) sections.push(waiting(`p/${path(p.name)}.json`, `commands of ${p.name}`));
   if (s) {
     const told = byTold(x);
     const sign = (c: Cmd) => /^\\[^\p{L}@]/u.test(c.n), cmds = [...s.cmds ?? []].sort((a, b) => Number(sign(a)) - Number(sign(b)) || (told.get(b.n) ?? 0) - (told.get(a.n) ?? 0) || (b.u ?? 0) - (a.u ?? 0));
@@ -2153,7 +2159,7 @@ function pkg(d: Data, p: Pkg, x: Detail | null, s: Sat | null | undefined = null
     const moved = Array.isArray(s.changed) ? s.changed : [];
     list('changed', 'Commands it changes', moved, !fold && moved.length <= 40);
     const tree = keyTree(s, [...new Set([p.name, ...p.files.map(self.satexQuery.stem)])].sort((a, b) => b.length - a.length), all ? Infinity : CMDS);
-    if (s.modeled) sections.push(sec('options', 'Options and keys', null, `<p>${WIP}</p><div data-models="${esc(p.name)}" data-page="${esc(p.page ?? p.name)}" data-main="${esc(s.main)}"${file ? ' data-alone' : ''}><p class="muted">Loading the options…</p></div>`, true));
+    if (s.modeled) sections.push(sec('options', 'Options and keys', null, `<p>${WIP}</p><div data-models="${esc(p.name)}" data-page="${esc(p.page ?? p.name)}" data-main="${esc(s.main)}"${file ? ' data-alone' : ''}>${waiting(`m/${path(p.name)}.json`, `options of ${p.name}`)}</div>`, true));
     else if (tree.n) sections.push(sec('options', 'Options and keys', tree.n, `${tree.html}${tree.more ? `<button type="button" class="button ghost small tl-all">Show all ${num(tree.n)}</button>` : ''}`, !fold && tree.n <= 40));
     list('internal', 'Internal commands', inner, false);
     const gone = Object.entries(s.tls ?? {}).flatMap(([y, t]) => (t.gone ?? []).map((n) => ({ n, y })));
@@ -2497,7 +2503,7 @@ function results(d: Data, q: string, chips: Chip[], x: Extra, sort: string, show
   const asks = nameOf(f.asked) || r.branches.some((b) => b.like), some_ = Math.max(listed ?? 0, asks || !f.asked || f.one ? GROUPS_ : FEW);
   const matched = countLine(f, !!asks);
   const lacks = f.missing && !missing.length ? undefinedIn(d, f.missing.pkg, f.missing.name) : '';
-  return { title: [q.trim(), ...chips.map((c) => chipText(d, c))].filter(Boolean).join(', '), html: `<h2 class="tl-heard">Results</h2>${missing.length ? `<p class="tl-open">${x.lists === undefined ? 'Loading the lists…' : `No data for: ${esc(missing.map((c) => chipText(d, c)).join(', '))}.`}</p>` : ''}
+  return { title: [q.trim(), ...chips.map((c) => chipText(d, c))].filter(Boolean).join(', '), html: `<h2 class="tl-heard">Results</h2>${missing.length ? `<p class="tl-open">${x.lists === undefined ? '' : `No data for: ${esc(missing.map((c) => chipText(d, c)).join(', '))}.`}</p>${x.lists === undefined ? waiting('lists.json', 'lists') : ''}` : ''}
 ${cmds.length ? `<section class="tl-which"><h3>Commands <span class="tl-n">${count}</span> <span class="tl-to-near">${looksOn(d, q, x, f) ? '' : toSimilar(f)}</span></h3><ul class="tl-plain">${lines(cmds.slice(0, some_), x, f.name, f.one)}</ul>${cmds.length > some_ ? `<button type="button" class="button ghost small tl-most">${x.cut ? 'Show more' : `Show all ${count}`}</button>` : ''}</section>` : ''}
 ${f.elsewhere.length ? `<section class="tl-which"><h3>In other packages</h3><ul class="tl-plain">${lines(f.elsewhere, x, f.name)}</ul></section>` : ''}
 <p class="${lacks ? 'tl-lacks' : 'muted tl-count'}" role="status">${lacks || matched}${longer(d, chips, x.lists)}${unrun}</p>${partly(r, x)}
@@ -2670,21 +2676,42 @@ interface Say {
   failed?: boolean;
   gone?: boolean;
   done?: boolean;
+  load?: Arriving;
+  broke?: string;
 }
 interface Engine { ask(a: Ask): void; more(id: number, from: number): void; cmds(id: number, from: number): void; sigs(id: number, names: string[], all: boolean): void; quotes(id: number, names: string[]): void; warm(name?: string): void; complete(text: string, caret: number, of: number, hash: string): void; count(queries: string[]): void; stop(): void }
 
 interface Manifest {
   one: Record<string, string>;
   many: Record<string, (string | null)[]>;
+  size?: Record<string, number>;
 }
 interface Store {
   get<T>(name: string): Promise<T | null>;
   under(start: string): Promise<string[]>;
+  /** Counts `names` as one load, named by the first: their bytes are known before any arrives. */
+  expect(names: string[]): Promise<void>;
+}
+/** Bytes of a load that came; `total` null where the manifest has no size, never a guess. */
+interface Arriving { slot: string; got: number; total: number | null; unpacking?: boolean }
+type Bytes_ = Arriving & { left: number };
+
+/** A place for a load's bar until the page replaces it; `arrival` fills it in. */
+const waiting = (slot: string, what: string) => `<div class="tl-wait" data-wait="${esc(slot)}" data-what="${esc(what)}"><span class="sx-progress sx-busy" role="progressbar" aria-label="Loading the ${esc(what)}" aria-valuemin="0" aria-valuemax="100"><span class="sx-fill"></span></span><p class="muted">Loading the ${esc(what)}…</p></div>`;
+
+/** The words and the fill of a load's bar: 100 % is never shown, unpacking is said as such. */
+function arrival(what: string, { got, total, unpacking }: Arriving): { text: string; done: number | null } {
+  if (unpacking) return { text: `Unpacking the ${what}…`, done: null };
+  const mb = (total ?? got) >= 1e6, size = (n: number) => mb ? (n / 1e6).toFixed(1) : String(Math.round(n / 1e3)), unit = mb ? 'MB' : 'kB';
+  const name = what[0]!.toUpperCase() + what.slice(1), percent = total ? Math.min(99, Math.floor((100 * got) / total)) : null;
+  return percent === null
+    ? { text: `${name}, ${size(got)} ${unit}`, done: null }
+    : { text: `${name}, ${size(got)} of ${size(total!)} ${unit}, ${percent}%`, done: percent / 100 };
 }
 
-function store(url: string, gone: () => void): Store {
+function store(url: string, gone: () => void, tell: (a: Arriving) => void = () => {}, broke: (file: string) => void = () => {}): Store {
   const loaded = new Map<string, Promise<unknown>>();
-  const load = <T>(file: string, read: (r: Response) => Promise<unknown>): Promise<T> => {
+  const load = <T>(file: string, name: string, read: (r: Response) => Promise<unknown>): Promise<T> => {
     const known = loaded.get(file);
     if (known) return known as Promise<T>;
     const answer = fetch(new URL(file, url)).then((r) => {
@@ -2693,21 +2720,58 @@ function store(url: string, gone: () => void): Store {
       return read(r);
     });
     loaded.set(file, answer);
-    answer.catch(() => loaded.delete(file));
+    answer.catch(() => { loaded.delete(file); broke(name); });
     return answer as Promise<T>;
   };
-  const packed = <T>(hash: string) =>
-    load<T>(`${hash}.bin`, (r) => new Response(r.body!.pipeThrough(new DecompressionStream('gzip'))).json());
-  const manifest = () => load<Manifest>(url, (r) => r.json());
+  const expected = new Map<string, Bytes_>(), rest: Bytes_ = { slot: '*', got: 0, total: null, left: 0 };
+  const said = ({ left, ...a }: Bytes_) => tell(a);
+  const packed = <T>(hash: string, name: string) => {
+    const file = `${hash}.bin`;
+    return load<T>(file, `${name} (${file})`, async (r) => {
+      const tally = expected.get(file) ?? rest;
+      if (tally === rest) rest.left++;
+      let open = true;
+      const over = () => { if (open) { open = false; expected.delete(file); if (!--tally.left) { said({ ...tally, unpacking: true }); if (tally === rest) rest.got = 0; } } };
+      const counted = r.body!.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
+        transform(chunk, out) {
+          tally.got += chunk.byteLength;
+          // another build's file under the same name: no percentage of it
+          if (tally.total !== null && tally.got > tally.total) tally.total = null;
+          said(tally);
+          out.enqueue(chunk);
+        },
+        flush: over,
+      }));
+      try { return await new Response(counted.pipeThrough(new DecompressionStream('gzip') as ReadableWritablePair<Uint8Array, Uint8Array>)).json(); } finally { over(); }
+    });
+  };
+  const manifest = () => load<Manifest>(url, url.split('/').pop()!, (r) => r.json());
+  const fileOf = ({ one, many }: Manifest, name: string): string | null => {
+    if (one[name]) return one[name];
+    const [kind, of] = name.split('/'), shards = many[kind!] ?? [];
+    return shards[shard(of ?? '', shards.length)] ?? null;
+  };
   return {
     async under(start) {
       return Object.keys((await manifest()).one).filter((name) => name.startsWith(start));
     },
+    async expect(names: string[]) {
+      const m = await manifest(), files = new Map<string, number | undefined>();
+      for (const name of names) {
+        const hash = fileOf(m, name), file = `${hash}.bin`;
+        if (hash && !loaded.has(file) && !expected.has(file)) files.set(file, m.size?.[name]);
+      }
+      if (!files.size) return;
+      const sizes = [...files.values()], total = sizes.every((n) => n) ? sizes.reduce((a, b) => a! + b!, 0)! : null;
+      const tally: Bytes_ = { slot: names[0]!, got: 0, total, left: files.size };
+      for (const file of files.keys()) expected.set(file, tally);
+      said(tally);
+    },
     async get<T>(name: string) {
-      const { one, many } = await manifest();
-      if (one[name]) return packed<T>(one[name]);
-      const [kind, of] = name.split('/'), shards = many[kind] ?? [], hash = shards[shard(of ?? '', shards.length)];
-      return hash ? (await packed<Record<string, T>>(hash))[of] ?? null : null;
+      const m = await manifest(), hash = fileOf(m, name);
+      if (!hash) return null;
+      if (m.one[name]) return packed<T>(hash, name);
+      return (await packed<Record<string, T>>(hash, name))[name.split('/')[1]!] ?? null;
     },
   };
 }
@@ -2744,9 +2808,11 @@ class Letters<T> {
 
 function engine(base: string, say: (s: Say) => void): Engine {
   const here = new Set<string>(), x: Extra = { sigs: new Map(), loads: new Map() }, quotes = new Map<string, [string, string, string][]>();
-  const data = store(base, () => say({ id: 0, gone: true }));
+  const data = store(base, () => say({ id: 0, gone: true }), (load) => say({ id: 0, load }), (broke) => say({ id: 0, broke }));
+  const expect = (...names: string[]) => { data.expect(names).catch(() => {}); };
   const names = new Letters<number[]>(data, 'n'), inside = new Letters<Record<string, string[]>>(data, 'in'), past = new Letters<Past[string]>(data, 'e'), words = new Letters<number[]>(data, 'w');
   const maybe = <T>(name: string) => data.get<T>(name).then((of) => { here.add(name); return of; }).catch(() => null);
+  expect('index.json', 'files.json');
   const ready = Promise.all([data.get<Index>('index.json'), maybe<string[]>('files.json')]).then(([i, files]) => decode(i!, files ?? []));
   let described: Promise<boolean> | undefined;
   const describe = (d: Data): Promise<boolean> => {
@@ -2759,12 +2825,13 @@ function engine(base: string, say: (s: Say) => void): Engine {
     });
     return described;
   };
-  const shardOf = (d: Data, p: Pkg) => `d-${shard(p.where === 4 ? p.name.replaceAll('/', '~') : p.name, d.shards)}.json`, facts = (d: Data, p: Pkg) => maybe<Record<string, Detail>>(shardOf(d, p));
+  const facts = (d: Data, p: Pkg) => maybe<Record<string, Detail>>(shardOf(d, p));
   let now: { a: Ask; f?: Found } | null = null, was: { a: Ask; f?: Found } | null = null as { a: Ask; f?: Found } | null, next: Ask | null = null;
 
   /** Reads the lists, and says whether they were not there yet. */
   const listed = async (): Promise<boolean> => {
     if (x.lists !== undefined) return false;
+    expect('lists.json');
     const lists = await maybe<Lists>('lists.json');
     x.lists ??= lists;
     return true;
@@ -2900,8 +2967,10 @@ function engine(base: string, say: (s: Say) => void): Engine {
     if (lost) s.q = nearest(d, lost, x);
     if (own) {
       const { p, file } = own;
-      if (!here.has(shardOf(d, p))) tell(pkg(d, p, null, null, '', '', false, file), false);
+      if (!here.has(shardOf(d, p))) tell(pkg(d, p, null, COMING, '', '', false, file), false);
       let sat: Sat | null | undefined = p.cmds === null ? null : undefined;
+      if (sat !== null) expect(`p/${path(p.name)}.json`);
+      expect(shardOf(d, p));
       const later = sat === null ? null : maybe<Sat>(`p/${path(p.name)}.json`).then((t) => { sat = t; }), all = await facts(d, p), f = all?.[p.name] ?? { v: [], r: [] };
       if (!mine()) return;
       if (!all) { say({ id, failed: true, done: true }); return; }
@@ -2916,7 +2985,7 @@ function engine(base: string, say: (s: Say) => void): Engine {
         if (!mine()) return;
       }
       if (sat === undefined) {
-        tell(pkg(d, p, f, sat, long, s.c, a.all, file), false);
+        tell(pkg(d, p, f, COMING, long, s.c, a.all, file), false);
         await later;
         if (!mine()) return;
       }
@@ -2930,7 +2999,7 @@ function engine(base: string, say: (s: Say) => void): Engine {
       x.cols = a.cols;
       const open = () => { const r = read(d, s.q, x); return !!a.typed && !!was && r.open; };
       if (open() && x.lists !== undefined) { if (now?.a.id === id) now.f = was!.f; say({ id, done: true, ...box() }); return; }
-      const again = (done: boolean) => { const f = find(d, s.q, s.chips, x, s.sort); if (now?.a.id === id) now.f = f; const v = results(d, s.q, s.chips, x, s.sort, a.n, f, a.g); tell(lost ? { ...v, title: lost, html: `${crumbs([lost])}<div class="tl-head"><h2 tabindex="-1">No package “${esc(lost)}”</h2></div>${v.html}` } : v, done); return f; };
+      const again = (done: boolean) => { const f = find(d, s.q, s.chips, x, s.sort); if (now?.a.id === id) now.f = f; const v = results(d, s.q, s.chips, x, s.sort, a.n, f, a.g); if (!done) v.html = waiting('*', 'rest of the search data') + v.html; tell(lost ? { ...v, title: lost, html: `${crumbs([lost])}<div class="tl-head"><h2 tabindex="-1">No package “${esc(lost)}”</h2></div>${v.html}` } : v, done); return f; };
       const more = fill(d, s.q, s.chips), soon = await Promise.race([more.then(() => true), new Promise<boolean>((r) => setTimeout(() => r(false), TOGETHER))]);
       if (!mine()) return;
       let f = again(soon);
@@ -3038,7 +3107,22 @@ function page(o: PageOptions): void {
       count: (queries) => hand.count(queries),
     },
   );
-  let base = new URL(o.base, location.href).href, data = store(base, () => renew()), turn = 0, plots: Plots = {}, html = '', shown = 0, waits = false, groups_: Shown[] = [];
+  let base = new URL(o.base, location.href).href, data = fetching(), turn = 0, plots: Plots = {}, html = '', shown = 0, waits = false, groups_: Shown[] = [];
+  function fetching() { return store(base, () => renew(), (load) => say({ id: 0, load }), (broke) => say({ id: 0, broke })); }
+  const arrived = new Map<string, Arriving>();
+  let broke = '';
+  /** Fills in the bars the view has, and names a file that did not come. */
+  const loads = () => {
+    for (const at of view.querySelectorAll<HTMLElement>('[data-wait]')) {
+      const a = arrived.get(at.dataset.wait!);
+      if (!a) continue;
+      const bar = at.querySelector<HTMLElement>('.sx-progress')!, { text, done } = arrival(at.dataset.what!, a);
+      self.satexProgress.set(bar, done);
+      bar.setAttribute('aria-valuetext', text);
+      at.querySelector('p')!.textContent = text;
+    }
+    if (broke && !view.querySelector('.tl-broke')) view.insertAdjacentHTML('afterbegin', `<p class="tl-broke" role="alert">Could not load ${esc(broke)}. ${AGAIN}</p>`);
+  };
   const phone = matchMedia('(max-width: 48rem)').matches, folds = new Map<string, boolean>();
   let searched = false;
   const folded = ({ name }: Shown) => folds.get(name) ?? foldedAtFirst(name, phone, searched);
@@ -3133,6 +3217,7 @@ function page(o: PageOptions): void {
   const models_ = () => {
     const at = view.querySelector<HTMLElement>('[data-models]'), name = at?.dataset.models ?? '';
     if (!at) return;
+    data.expect([`m/${path(name)}.json`]).catch(() => {});
     const { file = at.dataset.main!, as = '', o: feature = '' } = state();
     const link_ = (p: { file: string; year: string; feature: string }) =>
       link({ p: at.dataset.page!, s: 'options', file: p.file, as: p.year, ...(p.feature ? { o: p.feature } : {}) });
@@ -3191,6 +3276,7 @@ function page(o: PageOptions): void {
     held ||= had?.id === 'tl-only';
     if (box_ && only) { box_.value = only; if (held) box_.focus({ preventScroll: true }); narrow(); }
     if (box_) held = false;
+    loads();
     document.title = `${v.title ? `${v.title} · ` : ''}CTAN package database · SaTeX`;
   };
   const drawn_ = new Map<HTMLElement, string>();
@@ -3221,10 +3307,12 @@ function page(o: PageOptions): void {
     if (s.gone) renew();
     if (s.completion) typing.show(s.completion.found, s.completion.of);
     if (s.counts) typing.counted(s.counts);
+    if (s.load) { arrived.set(s.load.slot, s.load); loads(); }
+    if (s.broke) { broke = s.broke; loads(); }
     if (s.id !== turn) return;
     if (s.wrong) typing.say(s.wrong);
     if (s.failed) {
-      renew().then((other) => { if (!other && s.id === turn) view.innerHTML = html = LOST; });
+      renew().then((other) => { if (!other && s.id === turn) view.innerHTML = html = broke ? `<p role="alert">Could not load ${esc(broke)}. ${AGAIN}</p>` : LOST; });
       return;
     }
     if (s.legend) { groups_ = s.legend; filters(); }
@@ -3286,6 +3374,9 @@ function page(o: PageOptions): void {
   const hired = () => hire(base, SOURCE, needs, say);
   let hand = hired();
   const again = () => {
+    broke = html = '';
+    arrived.clear();
+    view.querySelector('.tl-broke')?.remove();
     hand.stop();
     hand = hired();
     way = 'stay';
@@ -3299,7 +3390,7 @@ function page(o: PageOptions): void {
       const other = !!now && newest !== base && !outdated(now);
       if (other) {
         base = newest;
-        data = store(base, () => renew());
+        data = fetching();
         again();
       }
       return other;
@@ -3319,6 +3410,8 @@ function page(o: PageOptions): void {
   };
   const show = () => {
     boxed();
+    broke = '';
+    arrived.delete('*');
     const hash = location.hash, s = state(), kept = seen.get(hash);
     document.documentElement.classList.toggle('tl-deep', hash.length > 1);
     here = hash;
@@ -3563,6 +3656,7 @@ self.satexTexlive = {
   pkg,
   page,
   store,
+  arrival,
   Letters,
 };
 
