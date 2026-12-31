@@ -38,17 +38,21 @@ which builds and publishes everything.
    git push origin main
    ```
 
-5. Try the release without publishing, then tag:
+5. Once CI and Pages are green on that commit, tag it:
 
    ```bash
-   scripts/release-tag.sh --dry-run
    scripts/release-tag.sh
    ```
 
-   The dry run starts the release workflow on `main` with `publish=false`. It builds all five targets, the
-   kernel archives and the image, and runs `cargo publish --dry-run`, but uploads nothing. Without the flag the
-   script tags and pushes only when that dry run, CI and the Pages workflow are green on this commit and its
-   tree has the stamp, so no tag is spent on a broken target.
+   GitHub enforces the rest. A ruleset for `v*` tags requires the checks "CI is green" and "Every browser
+   scenario is green" on the commit and refuses the tag without them. The release workflow then runs every test
+   on the current TeX Live, builds all targets, and publishes only when both succeeded.
+
+To try the release workflow without publishing, for example after a change to it:
+
+```bash
+gh workflow run release.yml --ref main -f tag=main -f publish=false
+```
 
 A step that fails after the tag needs no new tag. Fix the workflow on `main`, then run it again for the tag:
 

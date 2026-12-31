@@ -1,0 +1,118 @@
+name: Full tests
+
+# Every test, on whole TeX Live releases: called by the nightly CI run, and by the release for the current one.
+on:
+  workflow_call:
+    inputs:
+      texlive:
+        description: JSON list of current, TL2022, TL2019
+        type: string
+        required: true
+      ref:
+        description: What to test, the run's own commit when empty
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  RUST_BACKTRACE: 1
+
+jobs:
+  test:
+    name: ${{ matrix.tl }} (${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    # Historic images are maintained monthly, so these tags stay resolvable.
+    container: >-
+      ${{ fromJSON('{
+      "current": "texlive/texlive:TL2025-historic@sha256:3d914d7a71f700f1f77a6f4a4b357f05254218befd0e2c3fed14e872475f63c5",
+      "TL2022": "texlive/texlive:TL2022-historic@sha256:f8890035b91886f7f1e4db113a51e2253af9cc8ed7ff5d586961f7ce69be1d38",
+      "TL2019": "texlive/texlive:TL2019-historic@sha256:88a8fa8c322df335db5415f93bb465bad9c245c6bcfba363ac05cdbb2ee7b4d9"
+      }')[matrix.tl] }}
+    env:
+      SATEX_ALL_TESTS: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        tl: ${{ fromJSON(inputs.texlive) }}
+        shard: ['1/8', '2/8', '3/8', '4/8', '5/8', '6/8', '7/8', '8/8', compliance]
+    steps:
+      - name: Install a C toolchain
+        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential poppler-utils
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.ref }}
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          # Rust build products do not depend on the TeX Live version, so
+          # every version shares one cache.
+          shared-key: full-linux
+          save-if: ${{ matrix.tl == 'current' && matrix.shard == '1/8' && github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
+
+      - name: The distribution is really there
+        run: kpsewhich latex.ltx
+
+      # TL2019-historic ships no xelatex.fmt, and mktexfmt writes one under /root, which the
+      # job's HOME never searches: every xelatex pass would dump it anew, so no build rests.
+      - name: The XeLaTeX format is there
+        run: kpsewhich -engine=xetex xelatex.fmt || fmtutil-sys --byfmt xelatex
+
+      - name: Test
+        if: matrix.shard != 'compliance'
+        env:
+          SATEX_REQUIRE_TEX: '1'
+        run: bash scripts/ci-test.sh ${{ matrix.shard }}
+
+      - name: Unit tests
+        if: matrix.shard == 'compliance'
+        env:
+          SATEX_REQUIRE_TEX: '1'
+        run: bash scripts/ci-test.sh lib
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        if: matrix.shard != 'compliance' && !cancelled()
+        with:
+          name: ran-${{ matrix.tl }}-${{ strategy.job-index }}
+          path: |
+            target/wanted.txt
+            target/ci-test-shard-*.log
+          if-no-files-found: error
+
+      # Each version's own engines answer every case. Where the version is not the stored answers', satex is held
+      # to what these engines say.
+      - name: The engines answer the compliance cases
+        if: ${{ !cancelled() && matrix.shard == 'compliance' }}
+        env:
+          SATEX_REQUIRE_TEX: '1'
+        run: bash scripts/ci-test.sh compliance
+
+  ran-full:
+    name: Every test ran (${{ matrix.tl }})
+    needs: test
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        tl: ${{ fromJSON(inputs.texlive) }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.ref }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          pattern: ran-${{ matrix.tl }}-*
+          path: ran
+          merge-multiple: true
+      - run: python3 scripts/ci-ran.py ran/wanted.txt ran/*.log

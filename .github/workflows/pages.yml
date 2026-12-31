@@ -435,7 +435,7 @@ jobs:
           overwrite: true
 
   # The measures of speed, once a day with the run the package database starts. Red here stops no deployment: it turns
-  # the run red, and scripts/release-tag.sh tags nothing while the last run of main is.
+  # the run red.
   e2e-all:
     name: Speed scenarios
     needs: generate
@@ -618,11 +618,11 @@ jobs:
         with:
           artifact_name: deploy
 
-  # Deployed is not green: what is red is named here, and scripts/release-tag.sh releases nothing over it.
+  # Deployed is not green: what is red is named here. A release tag requires this check (doc/releasing.md).
   green:
     name: Every browser scenario is green
     needs: publish
-    if: ${{ !cancelled() }}
+    if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

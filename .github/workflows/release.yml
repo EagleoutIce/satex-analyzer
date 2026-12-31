@@ -7,7 +7,7 @@ on:
       - 'v*'
   # Run from main, so a fixed workflow needs no new tag:
   #   -f tag=vX.Y.Z                  builds that tag again and publishes it (every step can repeat)
-  #   -f tag=main -f publish=false   runs every job but uploads nothing, before tagging (scripts/release-tag.sh wants it green)
+  #   -f tag=main -f publish=false   runs every job but uploads nothing, before tagging
   workflow_dispatch:
     inputs:
       tag:
@@ -305,11 +305,18 @@ jobs:
           path: satex-kernels-*.bin
           if-no-files-found: error
 
+  tests:
+    name: Full tests
+    uses: ./.github/workflows/full.yml
+    with:
+      texlive: '["current"]'
+      ref: ${{ inputs.tag || github.ref_name }}
+
   release:
     name: Publish the release
-    needs: [build, releases, kernels]
+    needs: [build, tests, releases, kernels]
     # a release without a kernel archive is complete: such a run builds its kernel
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.tests.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -417,7 +424,7 @@ jobs:
 
   docker:
     name: Publish the container image
-    needs: [check, gui]
+    needs: [check, gui, tests]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
