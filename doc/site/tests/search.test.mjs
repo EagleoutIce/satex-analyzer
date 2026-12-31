@@ -48,7 +48,7 @@ test('search page: a query without hit says nothing was found', async () => {
   const root = { querySelector: (q) => nodes[q] };
   Object.assign(globalThis, { fetch: async () => ({ ok: true, json: async () => ROWS }), history: { replaceState() {} }, location: { href: 'http://x/search/' } });
   await S.page({ root, index: ['rows'], params: new URLSearchParams('q=zzqqxx') });
-  assert.match(nodes['#ls-total'].textContent, /no name matches “zzqqxx”/);
+  assert.match(nodes['#ls-total'].innerHTML, /no name matches “zzqqxx”.*data-docs-search>Search the manuals/);
   assert.equal(nodes['#ls-list'].innerHTML, '');
 });
 

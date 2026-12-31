@@ -101,6 +101,22 @@ test('bench: factors in words', () => {
   assert.equal(B.factor(1.001), 'unchanged');
 });
 
+test('bench: the chart names a release without figures quietly and draws no bar', () => {
+  const box = { clientWidth: 900, innerHTML: '', querySelectorAll: () => [] };
+  const spec = { labels: ['0.1', '0.2', '0.3', '0.4', '0.5'], tips: ['a', 'not measured', 'c', 'd', 'e'], fmt: String, h: 270, name: 'x', minor: new Map(), ref: 1,
+    series: [{ id: 'all', name: 'time', values: [1, null, 0.8, 1, 0.9], color: '--c4', dash: '' }], ratios: [null, null, '-20%', null, '-10%'], missing: new Set([1]), breaks: new Set([3]) };
+  B.plot(box, spec);
+  const svg = box.innerHTML;
+  assert.doesNotMatch(svg, /rotate\(|measured differently|b-cut/);
+  assert.match(svg, /class="b-missing"[^>]*>0\.2</);
+  assert.equal(svg.match(/class="b-missing"/g).length, 1);
+  assert.match(svg, /aria-label="not measured"/);
+  assert.equal(svg.match(/>new scale</g).length, 1);
+  // the line passes over 0.2 dotted and never leads from 0.3 to 0.4
+  assert.equal(svg.match(/class="b-bridge"/g).length, 1);
+  assert.equal(svg.match(/class="b-line"/g).length, 3);
+});
+
 test('bench: the scripts', () => {
   const scripts = fileURLToPath(new URL('../../../scripts', import.meta.url));
   execFileSync('python3', ['-m', 'unittest', 'discover', '-s', scripts, '-p', 'test_bench.py'], { stdio: 'pipe', env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1' } });

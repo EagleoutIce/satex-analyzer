@@ -55,7 +55,7 @@ test('site search: nothing of the database is read before a search, groups and o
     await s.type('\\label');
     const titles = [...s.html().matchAll(/class="docs-group">([^<]+)</g)].map((m) => m[1]);
     assert.deepEqual(titles, ['Commands', 'Environments', 'Keys and functions', 'Packages', 'Docs', 'Lint rules']);
-    assert.deepEqual(s.links().slice(0, 3), ['\\label', '\\Label', '\\labelsep'].map((n) => `http://x/db/index.html#q=${encodeURIComponent(n)}`));
+    assert.deepEqual(s.links().slice(0, 3), ['\\label', '\\labelsep', '\\Label'].map((n) => `http://x/db/index.html#q=${encodeURIComponent(n)}`));
     assert.match(s.html(), /\\begin\{/);
     assert.match(s.html(), /from latex, a, b, c and 1 more/);
   } finally { s.done(); }

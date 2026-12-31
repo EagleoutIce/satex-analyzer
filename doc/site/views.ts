@@ -4203,8 +4203,10 @@ td.m > .tv-type { margin-left: .3rem; } .tv-records-head { margin: .8rem 0 .3rem
   // The only match a Tab pressed at once may take: any other is a guess the person has to see first.
   const prefixed = (i: Completion, typed: string) => i.label.startsWith(typed);
   const same = (i: Completion, typed: string) => typed.length > 1 && i.label.toLowerCase() === typed.toLowerCase();
+  // In text a math command is no use as written: it follows the usable names that begin as typed, even spelled out.
+  const placedCloseness = (i: Completion, typed: string, math: boolean) => { const c = closeness(i, typed); return c !== null && c <= 0 && !math && mathItem(i) ? 0.5 : c; };
   const rank = <T extends Completion>(items: T[], typed: string, math = false): T[] => items
-    .map((i) => [i, tier(i) + (math ? (mathItem(i) ? -3 : 3) : 0), closeness(i, typed), same(i, typed)] as const).filter((x) => x[2] !== null)
+    .map((i) => [i, tier(i) + (math ? (mathItem(i) ? -3 : 3) : 0), placedCloseness(i, typed, math), same(i, typed)] as const).filter((x) => x[2] !== null)
     .sort((a, b) => +(a[2] === 3) - +(b[2] === 3) || unloaded(a[0]) - unloaded(b[0]) || a[2]! - b[2]! || cased(b[0], typed) - cased(a[0], typed) || +b[3] - +a[3] || a[1] - b[1] || byCode(prior(a[0]), prior(b[0])) || byCode(placed(a[0]), placed(b[0])) || a[0].label.length - b[0].label.length || a[0].label.localeCompare(b[0].label)).map((x) => x[0]);
   // Keep the server's order, so that its next answer moves nothing. Its `textEdit` ranges belong to another place and are dropped.
   const kept = (served: Completion[] | undefined, names: Completion[] | undefined, memo?: Map<string, Completion>) => {

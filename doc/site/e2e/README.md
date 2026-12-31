@@ -18,6 +18,8 @@ scripts/e2e.sh full --only caption,bold --repeat 3
 
 `scripts/e2e.sh` starts a server on the first free port of 8472–8479, waits until it answers, runs `run.mjs` and stops the server by its PID. Where 12 GiB are free for the job it starts two servers (`E2E_JOBS`), each with a browser of its own, and shares the scenarios out between them, the dearest first by the last run's seconds (`target/e2e/times.json`). On one server a build one page asks for can stop another page's, and only the newest builds are kept. `perf` always uses one. A slot of `lock2.sh` is capped at 9G, which holds one page: `CAP_MEM=14G target/scratch/lock2.sh scripts/e2e.sh quick` runs two. Only the kinds in `run.mjs` `SIDE_BY_SIDE` run beside others, the rest alone afterwards.
 
+A deployment waits for the tier `gate`: every scenario but those that measure speed (`timing`), which the daily run has (`nightly`). It must not make the live site worse (`scripts/ci-gate.py`): it is stopped by a scenario that passes on the live site (its `e2e.json`) and fails on the new one, or by one marked `alive` (the site does not work at all). Anything else red is deployed and turns the run red. A scenario whose verdict rests on generated data names it in `data` (`symbols`, `manuals:PACKAGE`, `database`, checked by `data.mjs`): when it fails with that data gone, that is its first line.
+
 With a server already running, call the runner directly:
 
 ```sh

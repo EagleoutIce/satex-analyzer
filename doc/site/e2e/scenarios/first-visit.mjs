@@ -6,5 +6,6 @@ export default [
   ...each('firstLanding', 'landing', AT, 'the landing page, empty cache: it opens; its Playground, Database and Docs links work; the live example opens analyzed'),
   ...each('firstPlay', 'play', AT, 'the playground, empty cache: text, findings, typeset text, a key; a second example; a wrong command and its undo; completion; hover; a quick fix; the PDF; an upload; a reload; then all again warm'),
   ...each('firstDb', 'db', AT, 'the database: search by command and name, a package page, its history, Back, a filter on and off, a shared link, a search without results'),
+  ...each('firstPdf', 'pdf', [[1280, 'light']], 'the playground, empty cache: the PDF tab, the pages drawn, and the page goes on living'),
   ...each('firstDbDraw', 'db-draw', [[1280, 'light']], 'search \\draw: tikz or pgf, which define it, come first'),
 ];

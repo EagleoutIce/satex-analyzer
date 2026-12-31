@@ -213,6 +213,8 @@ export async function helpname(p, sc) {
   await p.eval(`(() => { const i = document.getElementById('play-args'); i.value = ${J(sc.args)}; i.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('play-run').click(); })()`);
   const out = await p.until(`(() => { const t = document.getElementById('play-output').textContent; return /Usage/.test(t) && t; })()`, 40000);
   res.info = { out: String(out).slice(0, 80) };
+  const line = await p.eval(`document.getElementById('play-args').value`);
+  if (/^satex\b/.test(line)) res.fails.push(`the line keeps the typed satex beside the label's: ${J(line)}`);
   if (!out) res.fails.push(`no usage text: ${J(await p.eval(`document.getElementById('play-output').textContent.slice(0, 200) + '|' + document.getElementById('play-status').textContent`))}`);
   else if (/this\.program/.test(out) || !/Usage: satex /.test(out)) res.fails.push(`usage line: ${J(String(out).slice(0, 80))}`);
   return res;

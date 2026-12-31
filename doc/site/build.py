@@ -14,6 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SITE = ROOT / "doc" / "site"
 sys.path.insert(0, str(ROOT / "scripts"))
 import bench_releases
+import site_names
 import tlpdb_site
 from pkgdb import letters, shards, tagging
 from pkgdb.pack import first_with_results, results
@@ -225,13 +226,24 @@ def memo(work, label, parts, make, key="", later=None, reuse=True, stale=False):
     if FAST and (later is not None or stale and last):
         SKIPPED.append(label)
         return pickle.loads(last.read_bytes()) if last else later
-    skipped = len(SKIPPED)
+    skipped, lacking = len(SKIPPED), len(LEFT_OUT)
     value = make()
-    if value is not None and (len(SKIPPED) == skipped or stale):
+    # nor one that lacks something: the next build tries again, and says so again
+    if value is not None and len(LEFT_OUT) == lacking and (len(SKIPPED) == skipped or stale):
         path = path if len(SKIPPED) == skipped else path.with_name(f"{label}-{slot}-stale.pkl")
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(pickle.dumps(value))
     return value
+
+
+def answer(done, what, default, take=lambda said: said):
+    """`take` of the JSON the satex run `done` printed. A run that printed none is no empty answer: the build is left
+    without `what`, and says so."""
+    try:
+        return take(json.loads(done.stdout))
+    except (json.JSONDecodeError, IndexError, KeyError):
+        left_out(f"{what}: satex gave no answer (exit {done.returncode}): {(done.stderr or done.stdout)[-300:]}")
+        return default
 
 
 def reporting(skip):
@@ -509,7 +521,7 @@ def chapter_nav(dst, order):
             f'{link(i + 1, html.escape(order[i + 1][0].split(":")[0]) + " &rarr;" if i + 1 < len(order) else "")}</nav>')
 
 
-MERMAID_PACKAGE = ("https://registry.npmjs.org/mermaid/-/mermaid-11.4.1.tgz", "ec7b61b391aaa24bf666fd20e48d0a626eeb4a95b95bc6b3016a122d7f0bc2af")
+MERMAID_PACKAGE = ("https://registry.npmjs.org/mermaid/-/mermaid-11.16.1.tgz", "ebd9885111092c78cefc79a76f6c1dc34ed5b834b02ae8f338227ce79c003de4")
 MERMAID = ('<script src="#mermaid"></script><script>'
            'mermaid.initialize({ startOnLoad: false, theme: "neutral", flowchart: { nodeSpacing: 18, rankSpacing: 46, padding: 8, subGraphTitleMargin: { top: 4, bottom: 10 }, curve: "basis", useMaxWidth: matchMedia("(max-width: 52rem)").matches } }); mermaid.run();</script>')
 # the four kinds of node of the wiki's pictures: the site colours them by its theme (style.css), GitHub by these lines
@@ -950,6 +962,13 @@ def shared_listings(work, ready):
             print(f"playground: warning: no listings of share {i}, listing its files here", file=sys.stderr)
 
 
+def not_found(site):
+    """GitHub Pages' page for a wrong address, served at any depth: its links start at the site's path."""
+    root = urllib.parse.urlsplit(site).path.rstrip("/") + "/"
+    body = f'<h1>Page not found</h1>\n<p>No page has this address. Go to the <a href="{root}index.html">start page</a> or the <a href="{root}play/index.html">playground</a>.</p>'
+    return ("404.html", "Page not found", body, False, "doc", root)
+
+
 def bundle(satex, work, listings_only=False, share=None):
     """Builds the download bundles. A kernel's holds the TeX files and cache entries of the default sample, a package's
     or class's what loading it adds on top of the bundles it `needs`."""
@@ -1258,7 +1277,10 @@ def previews_run(satex, work, libs):
                    + "\\begin{document}\n\\end{document}\n")
     env = dict(os.environ, SATEX_CACHE=str(work / "cache-previews"))
     rows = json.loads(run(str(satex), "--format", "json", "query", "previews", "-f", str(doc), cwd=doc.parent, env=env))
-    return json.dumps({r["name"]: r["svg"] for r in rows if r["svg"]}).encode()
+    drawn = {r["name"]: r["svg"] for r in rows if r["svg"]}
+    if libs and not drawn:
+        left_out(f"completion's and the canvas's pictures: TeX drew none of {len(rows)}")
+    return json.dumps(drawn).encode()
 
 
 def providers(satex, work, missing):
@@ -1272,11 +1294,7 @@ def providers(satex, work, missing):
     env = dict(os.environ, SATEX_CACHE=str(work / "cache-cards"))
     done = proc([str(satex), *KERNELS[0][2], "query", "--request", "-", "-f", doc.name], input=request, cwd=doc.parent,
                           env=env, capture_output=True, text=True)
-    try:
-        rows = json.loads(done.stdout)[0]["records"]
-    except (json.JSONDecodeError, IndexError, KeyError):
-        return set()
-    return {r["package"] for r in rows}
+    return answer(done, "the packages that define the names without a hover card", set(), lambda said: {r["package"] for r in said[0]["records"]})
 
 
 COMMON = ["beamer.cls", "scrbook.cls", "geometry.sty", "tagpdf.sty"]
@@ -1298,20 +1316,14 @@ def scope_cards(satex, work, names):
         doc.write_text(text)
         env = dict(os.environ, SATEX_CACHE=str(work / "cache-cards"))
         done = proc([str(satex), *flags, "--format", "json", "query", "scope", "--all", *extra, "-f", doc.name], cwd=tmp, env=env, capture_output=True, text=True)
-        try:
-            return json.loads(done.stdout)
-        except json.JSONDecodeError:
-            return []
+        return answer(done, f"hover cards, the names in scope of {doc.name}", [])
 
     def probe(text):
         doc = tmp / "shapes.tex"
         doc.write_text(text)
         done = proc([str(satex), *KERNELS[0][2], "--format", "json", "query", "diagnostics", "-f", doc.name], cwd=tmp,
                               env=dict(os.environ, SATEX_CACHE=str(work / "cache-cards")), capture_output=True, text=True)
-        try:
-            return json.loads(done.stdout)
-        except json.JSONDecodeError:
-            return []
+        return answer(done, "hover cards, the shapes of the keyed names", [])
 
     def make():
         text = "\\documentclass{article}\n" + "".join(f"\\usepackage{{{n}}}\n" for n in wanted) + "\\begin{document}\n\\end{document}\n"
@@ -1332,14 +1344,11 @@ def scope_cards(satex, work, names):
         env = dict(os.environ, SATEX_CACHE=str(work / "cache-cards"))
         done = proc([str(satex), *KERNELS[0][2], "--format", "json", "query", "explain", *asked, "-f", doc.name], cwd=tmp, env=env,
                               capture_output=True, text=True) if asked else None
-        try:
-            seen = set()
-            for r in json.loads(done.stdout) if done else []:
-                if r.get("usage") and r["name"] in records and r["name"] not in seen and "⟨" not in records[r["name"]].get("usage", ""):
-                    records[r["name"]]["usage"] = r["usage"]
-                seen.add(r["name"])
-        except json.JSONDecodeError:
-            pass
+        seen = set()
+        for r in answer(done, "hover cards, the commands' arguments", []) if done else []:
+            if r.get("usage") and r["name"] in records and r["name"] not in seen and "⟨" not in records[r["name"]].get("usage", ""):
+                records[r["name"]]["usage"] = r["usage"]
+            seen.add(r["name"])
         kernels = [k for k in KERNELS if k[0] != "plain"]
         prims = parallel("hover cards: primitives per engine", kernels, lambda k: scope(k[0], k[2], "\\documentclass{article}\n\\begin{document}\n\\end{document}\n", ["--filter", "tag=primitive"], name=f"prims-{k[0]}"))
         engines = {label: {r["name"] for r in got} for (kernel, label, flags), got in zip(kernels, prims)}
@@ -1399,10 +1408,8 @@ def mine(satex, work, names, covered=()):
         request = json.dumps({"file": doc.name, "queries": [{"type": "docs"}]})
         done = proc([str(satex), *flags, "query", "--request", "-", "-f", doc.name], input=request, cwd=probes, env=env,
                               capture_output=True, text=True)
-        try:
-            return json.loads(done.stdout)[0]["records"]
-        except (json.JSONDecodeError, IndexError, KeyError):
-            return []
+        # a package without a manual answers with no records, a run that failed with no answer
+        return answer(done, f"the manual of {name}", [], lambda said: said[0]["records"])
     # what an installation without manuals said holds no longer once it has them
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip())
     there = sorted(str(p.relative_to(dist)) for top in ("doc", "source") for p in (dist / top).glob("*/*"))
@@ -1415,6 +1422,8 @@ def manuals(satex, work, tables, packages, offered, records):
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
     rest = sorted({name for _, name, _, _ in packages} - {n for n in offered if not n.endswith(".cls")})
     records = records + (mine(satex, work, rest, {Path(r["package_file"]).resolve().parent for r in records}) if rest else [])
+    if offered and not records:
+        left_out(f"every package manual: {len(offered)} packages asked, not one record")
     real = functools.cache(lambda path: Path(path).resolve())
     by_file = {}
     for r in records:
@@ -1440,10 +1449,14 @@ def catalogue(satex, dist, held):
     """A package list for the bundle's tree: of the TeX Live whose tree is `dist` the packages with a file of `held`
     (paths in that tree), each with its description and those files. satex's completion reads it."""
     tlpdb, out = dist.parent / "tlpkg/texlive.tlpdb", []
+    if not tlpdb.is_file():
+        left_out(f"the playground's package descriptions: no {tlpdb}")
     for name, p in (read(satex, tlpdb) if tlpdb.is_file() else {}).items():
         files = [f for path in p["run"] if (f := path.removeprefix(f"{dist.name}/")) in held]
         if p["short"] and files:
             out.append("\n".join([f"name {name}", f"shortdesc {p['short']}", "runfiles", *(f" {f}" for f in files)]))
+    if tlpdb.is_file() and not out:
+        left_out(f"the playground's package descriptions: none in {tlpdb}")
     return "\n\n".join(out).encode()
 
 
@@ -1556,7 +1569,7 @@ def explained_run(satex, project, env, name, names, dist):
     done = proc([str(satex), "query", "explain", *sorted(names), "--format", "json", "-f", name], cwd=project, env=env,
                           capture_output=True, text=True)
     by = {}
-    for r in playground_paths(json.loads(done.stdout or "[]"), dist):
+    for r in playground_paths(answer(done, f"the hover cards of {name}", []), dist):
         by.setdefault(r["name"], []).append(r)
     return by
 
@@ -1588,10 +1601,8 @@ def findings(satex, project, env, name, source):
 
 
 def findings_run(satex, project, env, name, source):
-    lsp = json.loads(proc([str(satex), "lint", "--format", "lsp", "-f", name], cwd=project, env=env,
-                                    capture_output=True, text=True).stdout or "[]")
-    rows = json.loads(proc([str(satex), "lint", "--format", "json", "-f", name], cwd=project, env=env,
-                                     capture_output=True, text=True).stdout or "[]")
+    lsp, rows = (answer(proc([str(satex), "lint", "--format", form, "-f", name], cwd=project, env=env, capture_output=True, text=True),
+                        f"the findings of {name}", []) for form in ("lsp", "json"))
     lines = source.splitlines()
     text = lambda p: lines[p["line"] - 1] if p["line"] - 1 < len(lines) else ""
     out = []
@@ -1617,10 +1628,7 @@ def typeset(satex, project, env, name, source):
         plain = re.search(r"^%\s*!T[eE]X\s+(?:TS-)?program\s*=\s*tex\b", source, re.M)
         flags = next(f for k, _, f in KERNELS if k == "plain") if plain else []
         done = proc([str(satex), *flags, "query", "typeset", "--format", "json", "-f", name], cwd=project, env=env, capture_output=True, text=True)
-        try:
-            rows = json.loads(done.stdout or "[]")
-        except json.JSONDecodeError:
-            return []
+        rows = answer(done, f"the typeset text of {name}", [])
         keep = ("line", "marked", "detail", "keys", "fonts", "align", "ligatures", "heading", "cut")
         own = lambda path: not Path(path).is_absolute() or Path(path).resolve().is_relative_to(project.resolve())
         return [{k: r[k] for k in keep if k in r} for r in rows if r.get("kind") == "paragraph" and own(str(r.get("path", "")))]
@@ -1851,6 +1859,8 @@ def compile_reads(work, project):
             read |= {str(p) for p in kpsewhich(styles, build).values()}
         log = build / f"{doc.stem}.log"
         missing = re.findall(r"^! LaTeX Error: File `([^']+)' not found", log.read_text(errors="replace") if log.is_file() else "", re.M)
+        if not absent and len(read) < 2:
+            left_out(f"the files {doc.name}'s build reads, the browser's TeX asks a server for them: the trace of {latex[0]} names none")
         paths = {(build / r).resolve() for r in read if r}
         own = {p.name for p in build.iterdir()}
         shutil.rmtree(build, ignore_errors=True)
@@ -1872,6 +1882,8 @@ def lm_faces(out):
     """LM Roman 10's text faces as the site serves them, each with its CSS weight and style (GUST Font License)."""
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
     faces = [(dist / "fonts/opentype/public/lm" / f"lmroman10-{n}.otf", w, st) for n, (w, st) in LM_FACES.items()]
+    if lost := [f.name for f, _, _ in faces if not f.exists()]:
+        left_out(f"the playground's text fonts: no {', '.join(lost)}")
     return [{"url": emit(out, f"play/fonts/{f.name}", f.read_bytes()), "weight": w, "style": st} for f, w, st in faces if f.exists()]
 
 
@@ -1891,7 +1903,7 @@ def first_answer(satex, out, work, project):
         wrote = {p.relative_to(at).as_posix(): p.read_bytes() for p in sorted(at.rglob("*"))
                  if p.is_file() and not p.is_relative_to(at / ".satex-build") and p.relative_to(at).as_posix() not in files and p.suffix != ".fls"}
         shutil.rmtree(at, ignore_errors=True)
-        return wrote if done.returncode == 0 and f"{Path(SAMPLE).stem}.pdf" in wrote else {}
+        return wrote if done.returncode == 0 and f"{Path(SAMPLE).stem}.pdf" in wrote else None
     wrote = memo(work, "first-answer", [files, installation_stamp(), inspect.getsource(first_answer)], built)
     if not wrote:
         left_out(f"the playground's first PDF: {SAMPLE} does not build here")
@@ -2118,7 +2130,9 @@ def texlive(satex, work, out, repo):
         left_out("which packages MiKTeX has: no MiKTeX list")
     known = database_facts(work)
     if not known:
-        print("texlive: no facts from satex, scripts/texdb.py collect makes them", file=sys.stderr)
+        left_out("what satex found in each package: no facts, scripts/texdb.py collect makes them")
+    if not topics:
+        left_out("CTAN's words for its topics: no list")
     tagged = tagging.statuses(satex, work)
     if not tagged:
         left_out("the LaTeX Project's list of tagged PDF: this TeX has none")
@@ -2141,7 +2155,7 @@ def tlver_data(satex, work, tables, packages):
     names.write_text("".join(f"{n}\n" for n in sorted(held)))
     env, problem = tlver_cache(satex, work)
     if problem:
-        print(f"::warning::site: no TeX Live compatibility check, no version database: {' '.join(problem.split())}", file=sys.stderr)
+        left_out(f"the playground's TeX Live compatibility check, no version database: {problem}")
         return None
     out.unlink(missing_ok=True)
     built = proc([str(satex), "cache", "tlver", "build", "--files", str(names), "--out", str(out)], env=env, capture_output=True, text=True, check=False)
@@ -2235,19 +2249,19 @@ def playground(satex, wasm, work, out):
             """Whether the query's rows name their file: the playground then shows the open file's rows only."""
             done = proc([str(satex), "query", query, "--filter", f"file={sample}", "--format", "json", "-f", sample],
                                   cwd=project, env=env, capture_output=True, text=True)
-            try:
-                return done.returncode == 0 and len(json.loads(done.stdout or "[]")) > 0
-            except json.JSONDecodeError:
-                return False
+            # a query without a `file` column refuses the filter
+            return done.returncode == 0 and answer(done, f"whether `{query}` names its file", False, lambda said: len(said) > 0)
         rules = {r["code"]: {**r, **json.loads(run(str(satex), "lint", "--explain", r["code"], "--format", "json"))}
                  for r in json.loads(run(str(satex), "lint", "--rules", "--format", "json"))}
         plugged = {ex: json.loads(run(str(satex), "query", "type-plugins", "--format", "json", "-f", ex, cwd=project, env=env)) for ex in roots(EXAMPLES)}
         return queries, [q for q in queries if per_file(q)], rules, json.loads(run(str(satex), "completions", "json")), about, plugged
     queries, filtered, rules, completion, query_about, plugged = memo(work, "facts", [tree_digest(project), inspect.getsource(facts)], facts, key=BINARY, stale=True)
-    listed = comprehensive_reads(Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve())
+    dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
+    # the list's digest: another edition of it is read anew, not taken from the memo
+    listed = comprehensive_reads(dist) and digest((dist / SYMBOL_LIST).read_bytes())
     if not listed:
         left_out("most of the drawing pad's symbols, LaTeX's own names among them: the Comprehensive LaTeX Symbol List needs its documentation, pdftohtml and pdftoppm")
-    table, files = memo(work, "symbols", [listed, ICON_PACKAGES, inspect.getsource(icons), inspect.getsource(emoji), inspect.getsource(symbols), inspect.getsource(comprehensive), inspect.getsource(categories), GLYPH],
+    table, files = memo(work, "symbols", [listed, ICON_PACKAGES, inspect.getsource(icons), inspect.getsource(emoji), inspect.getsource(symbols), inspect.getsource(comprehensive), inspect.getsource(symbol_tables), inspect.getsource(table_captions), inspect.getsource(page_chapters), inspect.getsource(unread_tables), inspect.getsource(between_words), inspect.getsource(categories), GLYPH],
                         lambda: symbols(satex, project, dict(os.environ, SATEX_CACHE=str(work / f"cache-{KERNELS[0][0]}"))), key=VIEW, stale=True)
     table["weight"] = {**established(work, sorted({row[5] for row in table["rows"]})), "kernel": 1, "unicode-math": 1}
     (out / "rules.json").write_text(json.dumps(rules))
@@ -2285,12 +2299,14 @@ ICON_PACKAGES = ["fontawesome", "fontawesome5", "fontawesome6", "fontawesome7", 
 
 def icons(dist, package):
     r"""[command, codepoint, font file, icon name] of each icon `package` defines, read from its files."""
-    sty = run("kpsewhich", f"{package}.sty").strip()
+    sty = subprocess.run(["kpsewhich", f"{package}.sty"], capture_output=True, text=True).stdout.strip()
     if not sty:
+        left_out(f"the drawing pad's icons of {package}: no {package}.sty")
         return []
     texts = "\n".join(p.read_text(errors="replace") for p in Path(sty).parent.iterdir() if p.suffix in (".sty", ".def", ".tex"))
     fonts = sorted(p for d in ("opentype", "truetype") for p in (dist / "fonts" / d / "public" / package).glob("*.[ot]tf"))
     if not fonts:
+        left_out(f"the drawing pad's icons of {package}: no font of it")
         return []
     def font(part):
         brands = part.startswith("brands")
@@ -2299,14 +2315,18 @@ def icons(dist, package):
            re.findall(r'\\__fontawesome_def_icon:nnnnn\{(\\\w+)\}\{([\w-]+)\}\{(\w+)\}\{\d+\}\{"([0-9A-Fa-f]+)\}', texts)]
     codes = dict(re.findall(r'\\csname \w+@([\w-]+)\\endcsname\{+(?:\\\w+)?\\symbol\{"([0-9A-Fa-f]+)\}', texts))
     out += [[cmd, int(codes[name], 16), fonts[0], name] for cmd, name in re.findall(r'\\def(\\\w+)\{+\\\w+icon\{([\w-]+)\}\}', texts) if name in codes]
+    if not out:
+        left_out(f"the drawing pad's icons of {package}: none read from its files")
     return out
 
 
 def emoji(dist):
     r"""[codepoint, name, description] of each emoji of the `emoji` package that is one character (a variation selector aside):
     `\emoji{name}` sets it, drawn here in the monochrome Noto Emoji font. Empty without the package or the font."""
-    table, font = run("kpsewhich", "emoji-table.def").strip(), dist / "fonts/truetype/google/noto-emoji/NotoEmoji-Regular.ttf"
+    table = subprocess.run(["kpsewhich", "emoji-table.def"], capture_output=True, text=True).stdout.strip()
+    font = dist / "fonts/truetype/google/noto-emoji/NotoEmoji-Regular.ttf"
     if not table or not font.is_file():
+        left_out(f"the drawing pad's emoji: no {'emoji-table.def' if not table else font.name}")
         return []
     found = re.findall(r"\\__emoji_def:nnnnn \{([^}]*)\} \{([^}]*)\} \{([^}]*)\} \{([^}]*)\}", Path(table).read_text(errors="replace"))
     out = []
@@ -2314,6 +2334,8 @@ def emoji(dist):
         codes = [int(c, 16) for c in re.findall(r"\^+([0-9a-fA-F]+)", chars) if int(c, 16) != 0xFE0F]
         if len(codes) == 1:
             out.append([codes[0], name, " ".join([about.replace("~", " ").lower(), *re.split(r",\s*", aliases)]).strip()])
+    if not out:
+        left_out(f"the drawing pad's emoji: none read from {table}")
     return out
 
 
@@ -2366,13 +2388,15 @@ def plugin_tiles(plugged):
 GLYPH = 32
 
 
-def below_words(y0, cell, x0, its, cells):
-    """The top `y0` of the glyph box of `cell`, moved below the words over it: a caption or a column head (a line
-    without commands) is no part of the symbol."""
-    return max([y0, *(d["top"] + d["h"] for d in its
-                      if re.search(r"[A-Za-z]{3}", d["txt"]) and d["top"] + d["h"] <= cell["top"]
-                      and d["left"] < cell["left"] and d["left"] + d["w"] > x0
-                      and not any(abs(d["top"] - e["top"]) < 8 for e in cells))])
+def between_words(y0, y1, cell, x0, its, cells):
+    """The glyph box `y0`..`y1` of `cell`, cut off before the words over and under it: a caption, a column head or the
+    text after a table (a line without commands) is no part of the symbol."""
+    words = [d for d in its if re.search(r"[A-Za-z]{3}", d["txt"]) and d["left"] < cell["left"] and d["left"] + d["w"] > x0]
+    # over the cell, a word beside a symbol is that row's; a caption reaches as low as the rest of its line
+    over = [d for d in words if not any(abs(d["top"] - e["top"]) < 8 for e in cells)]
+    bottoms = [e["top"] + e["h"] for d in over for e in its if abs(e["top"] - d["top"]) <= 3]
+    return (max([y0, *(y for y in bottoms if y <= cell["top"])]),
+            min([y1, *(d["top"] for d in words if d["top"] >= cell["top"] + cell["h"])]))
 
 
 def symbol_piece(cols, gap):
@@ -2384,15 +2408,73 @@ def symbol_piece(cols, gap):
     return piece[0], piece[-1]
 
 
+SYMBOL_LIST = "doc/latex/comprehensive/symbols-a4.pdf"
+
 def comprehensive_reads(dist):
     """Whether the symbol list can be read here: a TeX tree without documentation lacks its PDF."""
-    return (dist / "doc/latex/comprehensive/symbols-a4.pdf").is_file() and all(shutil.which(p) for p in ("pdftohtml", "pdftoppm"))
+    return (dist / SYMBOL_LIST).is_file() and all(shutil.which(p) for p in ("pdftohtml", "pdftoppm"))
+
+
+def symbol_tables(pages, ams):
+    """The symbol list's tables of contents: `{number: (packages, title)}`. A title is set in its number's font and the
+    packages in another one; which fonts these are differs between the editions."""
+    face = lambda x: x["font"].rstrip("0123456789")  # one face in every size, as the small A of LaTeX has
+    toc = {}
+    for its in pages:
+        for it in its:
+            m = re.match(r"Table (\d+):", it["txt"])
+            if m and it["left"] < 140:
+                line = [x for x in its if abs(x["top"] - it["top"]) <= 3 and 150 < x["left"] < 770]
+                pkgs = [x["txt"].strip() for x in line if face(x) != face(it) and re.fullmatch(r"[\w-]+", x["txt"].strip())]
+                title = " ".join([it["txt"][len(m[0]):]] + [x["txt"] for x in line if face(x) == face(it) and x is not it])
+                title = re.sub(r"(\s*\.)+\s*\d*\s*$", "", re.sub(r"L A TEX 2\S*", "LaTeX2e", title)).strip()
+                toc.setdefault(int(m[1]), ([ams if p == "AMS" and ams else p for p in pkgs], title))
+    return toc
+
+
+def table_captions(its):
+    """`(top, number)` of each table that starts on the page: "Table" and its number are two runs of small capitals."""
+    return sorted((it["top"], int(its[i + 1]["txt"].split(":")[0])) for i, it in enumerate(its[:-1])
+                  if it["txt"] == "Table" and re.match(r"\d+:", its[i + 1]["txt"]))
+
+
+def page_chapters(pages):
+    """The chapter each page is in, by its running head, or on a chapter's first page by its heading."""
+    out, chapter = [], 0
+    for its in pages:
+        for i, it in enumerate(its):
+            head = it["top"] < 130 and re.fullmatch(r"Chapter (\d+)\.", it["txt"])
+            opening = i == 0 and it["txt"] == "Chapter" and len(its) > 1 and re.fullmatch(r"(\d+)\.", its[1]["txt"])
+            if m := head or opening:
+                chapter = int(m[1])
+        out.append(chapter)
+    return out
+
+
+def unread_tables(toc, captions, read):
+    """What of the symbol list was not read, by its list of tables and its captions, which must agree: each listed table
+    has its caption and gives a symbol, and no captioned table of the listed chapters is missing from the list. Numbers
+    may skip, an edition counts tables it does not set.
+    `captions` is `{number: (page, chapter)}`, `read` the numbers of the tables that gave a row."""
+    if not toc:
+        return ["no list of tables found"]
+    faults = []
+    last = max((captions[n][1] for n in toc if n in captions), default=0)
+    faults += [f"table {n} on page {page} is not in the list of tables" for n, (page, chapter) in sorted(captions.items())
+               if n not in toc and chapter <= last]
+    for n, (packages, title) in sorted(toc.items()):
+        if n not in captions:
+            faults.append(f"table {n} ({title}) has no caption in the text")
+        # the first chapter's tables are the characters, which the drawing pad takes from the font
+        elif captions[n][1] >= 2 and n not in read:
+            faults.append(f"table {n} ({title}) on page {captions[n][0]} gave no symbol")
+    return faults
 
 
 def comprehensive(dist):
     r"""The symbols of the Comprehensive LaTeX Symbol List, read from its PDF since that shows them in any font:
     [command, package, kind, table title, glyph bitmap] per table row."""
-    pdf = dist / "doc/latex/comprehensive/symbols-a4.pdf"
+    pdf = dist / SYMBOL_LIST
     source = dist / "doc/latex/comprehensive/source/symbols.tex"
     if not comprehensive_reads(dist):
         return []
@@ -2409,37 +2491,25 @@ def comprehensive(dist):
     size = re.search(r'<page number="1" position="absolute" top="0" left="0" height="(\d+)" width="(\d+)"', xml)
     height, width = int(size[1]), int(size[2])
     ams = re.search(r"means to use the \\AMS\{\} packages, viz\.\\ \\pkgname\{(\w+)\}", source.read_text(errors="replace")) if source.is_file() else None
-    toc = {}
-    for _, its in pages:
-        for it in its:
-            m = re.match(r"Table (\d+):", it["txt"])
-            if m and it["left"] < 140 and "SFRM" in it["font"]:
-                line = [x for x in its if abs(x["top"] - it["top"]) <= 3 and 150 < x["left"] < 770]
-                pkgs = [x["txt"].strip() for x in line if "SFRM" not in x["font"] and re.fullmatch(r"[\w-]+", x["txt"].strip())]
-                title = " ".join([it["txt"][len(m[0]):]] + [x["txt"] for x in line if "SFRM" in x["font"]])
-                title = re.sub(r"(\s*\.)+\s*\d*\s*$", "", re.sub(r"L A TEX 2\S*", "LaTeX2e", title)).strip()
-                toc.setdefault(int(m[1]), ([ams[1] if p == "AMS" and ams else p for p in pkgs], title))
+    toc = symbol_tables([its for _, its in pages], ams and ams[1])
     wanted = sorted({p for ps, _ in toc.values() for p in ps})
     have = {Path(p).stem for p in subprocess.run(["kpsewhich", *[f"{w}.sty" for w in wanted]], capture_output=True, text=True).stdout.split()}
     scale = 3
 
     def page(number, its, chapter, table):
         """The rows of one page as [table, kind, command, example, glyph], and the table its end is in."""
-        caps = sorted((it["top"], int(its[i + 1]["txt"].split(":")[0])) for i, it in enumerate(its[:-1])
-                      if it["txt"] == "Table" and "CSC" in it["font"] and re.match(r"\d+:", its[i + 1]["txt"]))
+        caps = table_captions(its)
         cells = [it for it in its if re.search(r"TT|Mono", it["font"]) and it["top"] > 130]
-        for it in its:
-            m = re.fullmatch(r"Chapter (\d+)\.", it["txt"])
-            if m and it["top"] < 130:
-                chapter = int(m[1])
         out, shot = [], None
         for c in cells:
             tab = table
             for top, n in caps:
                 if c["top"] >= top - 2:
                     tab = n
+            # a command, or a group that switches the font for one character (`{\pigpenfont A}`)
+            group = re.fullmatch(r"\{\\[A-Za-z]+ +[^{}\\]+\}", c["txt"])
             m = re.match(r"\\(?:[A-Za-z@]+|.)((?:\{[^{}]*\}|\[[^\]]*\])*)", c["txt"])
-            name = (m[0] if m[1] not in ("", "{A}", "{}") else m[0][:len(m[0]) - len(m[1])]) if m else c["txt"] if len(c["txt"]) <= 3 and c["txt"].strip() else None
+            name = c["txt"] if group else (m[0] if m[1] not in ("", "{A}", "{}") else m[0][:len(m[0]) - len(m[1])]) if m else c["txt"] if len(c["txt"]) <= 3 and c["txt"].strip() else None
             if not name or tab not in toc or chapter < 2:
                 continue
             # prose mentioning a command is no table row: a word right before it
@@ -2450,9 +2520,11 @@ def comprehensive(dist):
             mid = lambda a, b: (a["top"] + a["h"] / 2 + b["top"] + b["h"] / 2) / 2
             y0 = mid(column[i - 1], c) if i else c["top"] - 40
             y1 = mid(c, column[i + 1]) if i + 1 < len(column) else c["top"] + c["h"] + 40
-            row = [d["left"] + d["w"] for d in cells if d is not c and d["left"] + d["w"] <= c["left"] + 2 and d["top"] < y1 and d["top"] + d["h"] > y0]
+            # the column to the left ends where the cells of the same line do, not those of the text under the table
+            row = [d["left"] + d["w"] for d in cells if d is not c and d["left"] + d["w"] <= c["left"] + 2
+                   and d["top"] < c["top"] + c["h"] and d["top"] + d["h"] > c["top"]]
             x0 = max(row, default=c["left"] - 260)
-            y0 = below_words(y0, c, x0, its, cells)
+            y0, y1 = between_words(y0, y1, c, x0, its, cells)
             if shot is None:
                 shot = numpy.asarray(Image.open(io.BytesIO(subprocess.run(
                     ["pdftoppm", "-gray", "-f", str(number), "-l", str(number), "-scale-to-x", str(width * scale), "-scale-to-y", str(height * scale), str(pdf)],
@@ -2476,13 +2548,16 @@ def comprehensive(dist):
                 continue
             out.append([tab, ("text", "math")[chapter == 3] if chapter in (2, 3) else "other", name, c["txt"],
                         bytes(mask.shape[::-1]) + numpy.packbits(mask).tobytes()])
-        return out, (caps[-1][1] if caps else table), chapter
+        return out, (caps[-1][1] if caps else table)
 
-    state, found = (None, 0), []
-    for number, its in pages:
+    table, found, captions = None, [], {}
+    for (number, its), chapter in zip(pages, page_chapters([its for _, its in pages])):
+        captions.update((n, (number, chapter)) for _, n in table_captions(its))
         if number >= 14:
-            out, *state = page(number, its, state[1], state[0])
+            out, table = page(number, its, chapter, table)
             found += out
+    for fault in unread_tables(toc, captions, {row[0] for row in found}):
+        left_out(f"the drawing pad's symbols, {pdf.name}: {fault}")
     seen, result = set(), []
     for tab, kind, name, example, glyph in found:
         pkgs, title = toc[tab]
@@ -2531,15 +2606,18 @@ def symbols(satex, project, env):
     (bitmaps) when no font sets it (font -1)."""
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
     fonts, rows = [], []
+    find = lambda name: subprocess.run(["kpsewhich", name], capture_output=True, text=True).stdout.strip()
     def font(path):
         if path not in fonts:
             fonts.append(path)
         return fonts.index(path)
-    table = run("kpsewhich", "unicode-math-table.tex").strip()
-    xetex = run("kpsewhich", "unicode-math-xetex.sty").strip()
+    table = find("unicode-math-table.tex")
+    xetex = find("unicode-math-xetex.sty")
     default = re.search(r"\\setmathfont\{([^}]+\.otf)\}", Path(xetex).read_text()) if xetex else None
-    math_font = default and run("kpsewhich", default[1]).strip()
-    if table and math_font:
+    math_font = default and find(default[1])
+    if not (table and math_font):
+        left_out("the drawing pad's math symbols and characters: no unicode-math table or font")
+    else:
         found = re.findall(r'\\UnicodeMathSymbol\{"([0-9A-Fa-f]+)\}\{(\\[A-Za-z]+)\s*\}\{\\math(\w+)\}\{([^}]*)\}', Path(table).read_text())
         math = [[int(c, 16), name, cls, about] for c, name, cls, about in found]
         names = {n for _, n, *_ in math}
@@ -2548,10 +2626,7 @@ def symbols(satex, project, env):
                  if n.startswith("\\mup") and cls == "alpha" and "\\" + n[4:] not in names]
         request = json.dumps({"file": SAMPLE, "queries": [{"type": "providers", "names": sorted({n for _, n, *_ in math})}]})
         done = proc([str(satex), "query", "--request", "-", "-f", SAMPLE], input=request, cwd=project, env=env, capture_output=True, text=True)
-        try:
-            provider = {r["name"]: r["package"] for r in json.loads(done.stdout)[0]["records"]}
-        except (json.JSONDecodeError, IndexError, KeyError):
-            provider = {}
+        provider = answer(done, "which package gives each math symbol", {}, lambda said: {r["name"]: r["package"] for r in said[0]["records"]})
         f = font(Path(math_font))
         rows += [[c, name, cls, about, f, provider.get(name, "unicode-math")] for c, name, cls, about in math]
         spelled = {"#": r"\#", "$": r"\$", "%": r"\%", "&": r"\&", "_": r"\_", "{": r"\{", "}": r"\}", "~": r"\textasciitilde", "^": r"\textasciicircum", "\\": r"\textbackslash"}
@@ -2617,6 +2692,7 @@ def main():
     ap.add_argument("--fast", action="store_true",
                     help="leave the slow steps (package caches, hover cards, the examples' results, showcase captures) "
                          "to the next build: take their last results, else none")
+    ap.add_argument("--strict", action="store_true", help="fail where a part is left out: what publishes uses it")
     ap.add_argument("--database", type=Path, metavar="PACK", help="only the Database page, of this pack of scripts/texdb.py")
     ap.add_argument("--listings-only", action="store_true",
                     help="only run satex over every example and package in every kernel, and fail if one crashes or lists a name no file has")
@@ -2731,8 +2807,8 @@ def main():
     lean_env, refs, lean, lean_pages, _ = sem.build(ROOT, repo, commit, decls, sem_ids)
     lean_table = {f"semantics/lean/Satex/{s}.lean": f"lean/{s.lower()}.html" for s in sem.LEAN}
 
-    def page(dst, title, body, side=True, kind=None):
-        root = "../" * dst.count("/")
+    def page(dst, title, body, side=True, kind=None, root=None):
+        root = "../" * dst.count("/") if root is None else root
         body = body.replace('src="#mermaid"', f'src="{root}{charts}"') if charts else body.replace(MERMAID, "")
         side_html = markdown(nav).replace(f'href="@ROOT@{dst}"', f'href="@ROOT@{dst}" aria-current="page"').replace("@ROOT@", root) if side else ""
         values = {"title": html.escape(title), "root": root, "body": body, "sidebar": side_html, **shell(root),
@@ -2851,6 +2927,7 @@ def main():
         page("index.html", "Static Analysis for (La)TeX and Friends", fill((SITE / "home.html").read_text(), {
             **assets, **parts, "texlivelink": f'<a class="button ghost" href="{db}">Database</a>' if db else "", "version": release, "versiontitle": release_title, "repository": repo, "description": html.escape(cargo["description"])}), side=False)
     home()
+    page(*not_found(os.environ.get("SITE_URL", "https://eagleoutice.github.io/satex-analyzer")))
     compat = '<a href="../db/index.html" target="_blank" title="TeX Live releases and packages">releases</a>' if TEXLIVE else ""
     page("play/index.html", "Playground", fill((SITE / "play.html").read_text(), {**assets, **parts, "texlivecompat": compat}), side=False, kind="play")
     if TEXLIVE:
@@ -2887,13 +2964,19 @@ def main():
         offline(out)
     if not FAST and recapture(out):
         home()
+    with stage("names of what it ships"):
+        site_names.write(out, site_names.sources(Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()), SYMBOL_LIST))
     if args.precompress:
         with stage("gzip of the site"):
             precompress(out)
+    for fault in sorted(FAULTS):
+        left_out(f"files of a package: {fault}")
     if not FAST:
-        (work / "left-out.txt").write_text("".join(f"{w}\n" for w in LEFT_OUT))
+        (work / "left-out.txt").write_text("".join(f"{w}\n" for w in dict.fromkeys(LEFT_OUT)))
         if LEFT_OUT:
-            print("\nsite: THIS SITE LACKS\n" + "".join(f"  - {w}\n" for w in LEFT_OUT), file=sys.stderr)
+            print("\nsite: THIS SITE LACKS\n" + "".join(f"  - {w}\n" for w in dict.fromkeys(LEFT_OUT)), file=sys.stderr)
+            if args.strict:
+                sys.exit("site: not for publishing, see what it lacks above")
 
 
 def database_window(data, db):
@@ -2929,6 +3012,7 @@ def database_window(data, db):
                       f'<h4>{len(owners)} packages define <code>{esc(cmd)}</code></h4><ul>{"".join(hits)}</ul>'
                       + (f'<a href="{db}#q={urllib.parse.quote(cmd)}">{left} more →</a>' if left > 0 else "") + '</div>')
     if not tabs:
+        left_out(f"the landing page's window on the Database: none of {', '.join(DB_COMMANDS)} has a signature in it")
         return ""
     return (f'<figure class="shot shot-big shot-db" id="shot-database"><div class="shot-stage"><div class="shot-win db-win">'
             f'<form class="db-search" role="search" action="{db}"><input name="q" type="search" value="{esc(DB_COMMANDS[0])}" aria-label="search the database" autocomplete="off" spellcheck="false"><button>Search</button></form>'
@@ -2961,6 +3045,7 @@ def showcase(out, live, database=None, db=""):
         if not target.exists():
             cmd = recipes[ext](source, target)
             if not shutil.which(cmd[0]) or subprocess.run(cmd, capture_output=True).returncode or not target.exists():
+                left_out(f"the showcase's {ext} pictures: {cmd[0]} made none of {source.name}")
                 return None
         return target
 

@@ -3717,8 +3717,9 @@
     listed = [...ds, ...others];
     if (retryCompletion && !running) { retryCompletion = false; asked.clear(); editor.complete?.(); }
     refreshKept();
-    // no count while a load the next run needs is under way: 0 would read as none
-    count.textContent = loadingFor && !listed.length ? '…' : String(listed.length);
+    // no count before the first run has answered, or while a load the next one needs is under way: 0 would read as none
+    const unchecked = !listed.length && !Object.keys(diagnosticVersions).length;
+    count.textContent = unchecked || loadingFor && !listed.length ? '…' : String(listed.length);
     shownFor(list, uri(), diagnosticVersions[uri()]);
     shownFor(count, uri(), diagnosticVersions[uri()]);
     pills(ds);
@@ -3731,7 +3732,7 @@
     // the unsafe switch only where there is something to fix
     document.querySelector('.fix-bar').hidden = !$('fix-all').innerHTML;
     const dim = provisionalRun && listed.some((d) => d.data?.provisional);
-    lspStatus.textContent = state.file in state.ro ? 'read-only file' : provisionalRun?.stored ? 'found when this page was built: the analyzer is starting' : loadingFor ? `loading ${loadingFor}: the findings show once ${loadingFor.includes(', ') ? 'they are' : 'it is'} in` : dim ? (provisionalRun.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: the dimmed findings are those of the lines read so far and may change` : `build run ${provisionalRun.run} of at most ${provisionalRun.runs}: the dimmed findings may change in the next run`) : provisionalRun?.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: ${listed.length ? 'the findings so far' : 'no findings on the lines read so far'}` : listed.length ? '' : 'none';
+    lspStatus.textContent = state.file in state.ro ? 'read-only file' : provisionalRun?.stored ? 'found when this page was built: the analyzer is starting' : loadingFor ? `loading ${loadingFor}: the findings show once ${loadingFor.includes(', ') ? 'they are' : 'it is'} in` : dim ? (provisionalRun.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: the dimmed findings are those of the lines read so far and may change` : `build run ${provisionalRun.run} of at most ${provisionalRun.runs}: the dimmed findings may change in the next run`) : provisionalRun?.partial ? `build run ${provisionalRun.run || 1} of at most ${provisionalRun.runs} is reading on: ${listed.length ? 'the findings so far' : 'no findings on the lines read so far'}` : unchecked ? 'checking the document…' : listed.length ? '' : 'none';
     list.classList.toggle('loading', !!loadingFor);
     markStale();
     if (pdfOverlayOn?.findings) { pdfOverlay(); pdfFindingAgain(); }
@@ -3916,6 +3917,7 @@
     if (t?.action) return fix(t.action);
     if (t?.open) return t.open.command === 'satex.openView' ? openViews(t.open.arguments[1], t.open.arguments[2]) : openDialog(t.open.arguments?.[0]?.position);
     if (!t?.view) return;
+    keepTyped();
     const dialog = $('play-view');
     viewPlugin = t.view.plugin;
     viewGuards = [];
@@ -6468,6 +6470,8 @@
   /** Runs `line` (or the command line): a playground command, or satex. */
   function execute(line = args.value) {
     if (!editor) return;
+    // the label already says `satex`: a typed one is the same command
+    line = line.replace(/^\s*satex(\s+|$)/, '');
     if (runTick) { nextLine = line; menu.hidden = true; toast(`Next: ${line}`); return; }
     args.value = line;
     menu.hidden = true;
@@ -10826,7 +10830,8 @@
           // one band per row the run covers: its words and the spaces between them, an edge space up to the next word
           let band = null;
           for (const [k, from, to] of PE.locate(texts, solid.join(''), at[sa], at[sb]) ?? []) {
-            const w = words[k], img = pdfImg(w[0]), xs = img?.naturalWidth ? pdfBounds(img, w) : null, l = (xs?.[from] ?? w[1]) - 0.5, r = (xs?.[to] ?? w[3]) + 0.5;
+            // (a whole word ends where its box does: no glyph of it is measured, hundreds of words a page)
+            const w = words[k], part = from > 0 || to < w[5].normalize('NFKC').length, img = part ? pdfImg(w[0]) : null, xs = img?.naturalWidth ? pdfBounds(img, w) : null, l = (xs?.[from] ?? w[1]) - 0.5, r = (xs?.[to] ?? w[3]) + 0.5;
             if (band && same(band.w, w)) Object.assign(band, { r, d: Math.max(band.d, w[4] + 1), t: Math.min(band.t, w[2] - 0.5), w, k });
             else tints.push(band = { page: w[0], l: a < sa && from === 0 && same(words[k - 1], w) ? words[k - 1][3] : l, t: w[2] - 0.5, r, d: w[4] + 1, kind, made, key, macro, title, w, k });
             if (b > sb && to === texts[k].length && same(words[k + 1], w)) band.r = words[k + 1][1];
@@ -11940,6 +11945,8 @@
   const paPreviews = () => (paSheet ??= ask({ type: 'read', path: '/cache/previews.json' }).then((got) => JSON.parse(new TextDecoder().decode(got?.data))).catch(() => { paSheet = null; return null; }));
   /** The text before and after an Insert whose widget is open: closing the widget without writing (Cancel, Esc, the X) takes the template back. */
   let freshInsert = null;
+  /** At the widget's opening: it may open late, and text written since the insert is the user's, which closing keeps. */
+  const keepTyped = () => { if (freshInsert && editor.text() !== freshInsert.after) freshInsert = null; };
   async function dropInsert(widget) {
     const f = freshInsert, now = editor.text();
     freshInsert = null;
@@ -11958,7 +11965,7 @@
     const file = t.file ?? t.block?.file ?? state.file;
     if (!await showFile(file, { line: (t.line ?? t.block?.to ?? 1) - 1, character: 0 })) return;
     const R = self.satexRefactor, it = R.inserts.find((k) => k.kind === kind), text = editor.text();
-    const spot = R.insertSpot(text, { caret: t.caret, place: t.place, block: t.block }, !!it?.flow, !!it?.wrap);
+    const spot = R.insertSpot(text, { caret: t.caret, place: t.place, block: t.block }, !!it?.flow, !!it?.wrap, !!it?.outer);
     let plan = spot && R.insertPlan(text, docTexts(), kind, spot.at, spot.mode);
     if (!plan) return toast('Nothing to insert here: click into a paragraph');
     if (!await paWrite(text, plan.edits)) return;
@@ -11971,7 +11978,7 @@
     plan = { ...plan, caret: by(plan.caret), open: by(plan.open) };
     editor.select([plan.caret, plan.caret]);
     editor.refocus?.();
-    freshInsert = plan.widget ? { widget: plan.widget, before: text } : null;
+    freshInsert = plan.widget ? { widget: plan.widget, before: text, after: now } : null;
     if (!plan.widget) return;
     // a dialog leaves the caret where it is (the caption); a view's widget opens at its picture
     const p = pos(plan.open);
@@ -16970,6 +16977,7 @@
     spot.drop();
     const was = textIn(editor.text(), v.range);
     let lastRoots = null;
+    keepTyped();
     self.satexDialogs.open(v, {
       apply: (state, op) => lsp('satex/dialogApply', { textDocument: { uri: target }, kind: v.kind, range: v.range, state, op }).then((r) => { lastRoots = r; return r; }),
       // the text the dialog edits is rechecked: a detached dialog leaves the editor free to change it
@@ -17295,7 +17303,8 @@
   const picked = (e) => { upload([...e.target.files].map((f) => [f.webkitRelativePath || f.name, f])); e.target.value = ''; };
   $('play-files').onchange = $('play-folder').onchange = picked;
   const upMenu = $('play-upmenu');
-  // fixed, placed under its button: the tree clips and the editor's layers would cover an inner one
+  // fixed, placed under its button, and outside the tree: a size container, which would clip it
+  document.body.append(upMenu);
   $('play-upload').onclick = (e) => {
     upMenu.hidden = !upMenu.hidden;
     upMenu.querySelector('[data-pick=config]').hidden = 'satex.yaml' in state.texts;

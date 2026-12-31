@@ -6,7 +6,7 @@ declare global {
   type Has = ((cs: string) => boolean) & { known?: boolean };
   type KeyAct = { kind: 'wrap'; cmd: string } | { kind: 'math' } | { kind: 'env'; env: string } | { kind: 'template'; text: string } | { kind: 'run'; name: string };
   type KeyLike = { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean; isComposing?: boolean };
-  type InsItem = { kind: string; label: string; group: string; hint?: string; body: string | ((text: string, at: number) => string); wrap?: boolean; widget?: string; tool?: 'draw'; flow?: boolean; tight?: boolean; before?: boolean };
+  type InsItem = { kind: string; label: string; group: string; hint?: string; body: string | ((text: string, at: number) => string); wrap?: boolean; widget?: string; tool?: 'draw'; flow?: boolean; tight?: boolean; before?: boolean; outer?: boolean };
   type InsTarget = { caret?: number | null; place?: number | null; block?: { to: number; what: string } | null };
   type InsMode = 'caret' | 'after' | 'end';
   type RfCall = { file: string; via: RfCall | null; from: number; to: number; cmd: string; arg: string; target: string | null };
@@ -42,7 +42,7 @@ declare global {
       sectionEnd(doc: RfDoc, i: number): { next: number; end: number };
       resolve(texts: Record<string, string>, dir: string, arg: string): string | null;
       inserts: InsItem[];
-      insertSpot(text: string, t: InsTarget, flow: boolean, float?: boolean): { at: number; mode: InsMode } | null;
+      insertSpot(text: string, t: InsTarget, flow: boolean, float?: boolean, outer?: boolean): { at: number; mode: InsMode } | null;
       insertPlan(text: string, all: string, kind: string, at: number, mode: InsMode): InsPlan | null;
       lineHabit(text: string): number; wrapLine(text: string, at: number, max: number, indent?: boolean): PaEdit | null;
       fontAt(text: string, at: number): { bold: boolean; italic: boolean; family: string; size: string; color?: string };
@@ -504,7 +504,7 @@ declare global {
     { kind: 'description', label: 'Description list', group: 'Lists', hint: '\\begin{description}', body: '\\begin{description}\n  \\item[\x01] \n\\end{description}', tight: true },
     { kind: 'equation', label: 'Equation', group: 'Math', hint: '\\begin{equation}', body: '\\begin{equation}\n  \x01\n\\end{equation}', tight: true },
     { kind: 'align', label: 'Aligned equations', group: 'Math', hint: '\\begin{align}', body: '\\begin{align}\n  \x01\n\\end{align}', tight: true },
-    { kind: 'heading', label: 'Section heading', group: 'Structure', hint: '\\section{…}', body: (text, at) => `\\${level(text, at)}{\x01}` },
+    { kind: 'heading', label: 'Section heading', group: 'Structure', hint: '\\section{…}', body: (text, at) => `\\${level(text, at)}{\x01}`, outer: true },
     { kind: 'footnote', label: 'Footnote', group: 'Structure', hint: '\\footnote{…}', body: '\\footnote{\x01}', flow: true },
     { kind: 'cite', label: 'Citation', group: 'References', hint: '~\\cite{…}', body: '~\\cite{\x01}', flow: true, before: true },
     { kind: 'ref', label: 'Reference', group: 'References', hint: '~\\ref{…}', body: '~\\ref{\x01}', flow: true, before: true },
@@ -520,7 +520,18 @@ declare global {
     const m = mathAt(text, at);
     return [...all, ...m && inside(m) ? [m] : []].sort((a, b) => (a.to - a.from) - (b.to - b.from))[0] ?? null;
   }
-  function insertSpot(text: string, t: InsTarget, flow: boolean, float = false): { at: number; mode: InsMode } | null {
+  /** Past the optional argument `at` stands in (`\item[|]`), else `at`: a `[` right after a command or an argument, on its line. */
+  function optionEnd(text: string, at: number) {
+    const code = blank(text), from = lineStart(code, at);
+    for (let i = at - 1; i >= from; i--) {
+      if (code[i] !== '[' || !/(\\[A-Za-z@]+\*?|[\]}])$/.test(code.slice(from, i))) continue;
+      const end = group(code, i);
+      if (end > at) return end;
+    }
+    return at;
+  }
+  /** `outer`: what stands in no environment but the document's (a heading). */
+  function insertSpot(text: string, t: InsTarget, flow: boolean, float = false, outer = false): { at: number; mode: InsMode } | null {
     if (t.caret != null) {
       // behind `\end{document}` TeX reads nothing, and the preamble sets no block: the body's end or its start
       const code = blank(text), begin = /\\begin\s*\{document\}/.exec(code), end = code.search(/\\end\s*\{document\}/);
@@ -531,7 +542,14 @@ declare global {
       if (begin && !flow && t.caret < begin.index + begin[0].length) return { at: lineEnd(text, begin.index), mode: 'after' };
       // A block never splits a group or enters a box. Repeat, since a box may stand in a group and a group in a box.
       let out = t.caret;
-      for (let was = -1; !flow && was !== out;) { was = out; out = groupEnd(text, out) ?? out; out = boxAt(text, out, float)?.to ?? out; }
+      // From inside an argument (an insert's template keeps the caret there) a block also leaves the float around it.
+      for (let was = -1; !flow && was !== out;) {
+        was = out;
+        const past = optionEnd(text, groupEnd(text, out) ?? out);
+        float ||= past !== out;
+        out = boxAt(text, past, float)?.to ?? past;
+      }
+      if (outer) out = Math.max(out, ...envs(text).filter((e) => e.env !== 'document' && e.from < out && out < e.to).map((e) => e.to));
       return out === t.caret ? { at: out, mode: 'caret' } : { at: lineEnd(text, out), mode: 'after' };
     }
     if (t.place != null) return flow ? null : { at: t.place, mode: 'after' };

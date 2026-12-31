@@ -797,10 +797,10 @@ async function complete(s: Source, text: string, caret: number): Promise<Complet
   if (backslash || scope) {
     const names = await s.names(start.replace(/^\\/, ''), scope);
     const low = start.replace(/^\\/, '').toLowerCase();
-    const bare = (n: string) => n.replace(/^(?:\\|env:|fn:|key:\/?)/, '').toLowerCase();
-    const found = names.filter((n) => bare(n).startsWith(low) && (!backslash || n[0] === '\\'))
+    const bare = (n: string) => n.replace(/^(?:\\|env:|fn:|key:\/?)/, ''), want = start.replace(/^\\/, '');
+    const found = names.filter((n) => bare(n).toLowerCase().startsWith(low) && (!backslash || n[0] === '\\'))
       .sort((a, b) => Number(/[@_]/.test(a)) - Number(/[@_]/.test(b))
-        || Number(bare(b) === low) - Number(bare(a) === low));
+        || self.satexCase(bare(a), want) - self.satexCase(bare(b), want));
     const about = scope ? `of ${scope}` : 'command';
     items.push(...found.slice(0, MOST_ITEMS).map((n) => item(n + space, s.label(n), about)));
   }
@@ -850,7 +850,9 @@ async function values(s: Source, text: string, field: Field, start: number, toke
   if (field.form === 'name') {
     const names = await s.names(typed);
     const prefix = field.name === 'cmd' ? '\\' : `${field.name}:`;
-    const found = names.filter((n) => n.startsWith(prefix + typed));
+    const want = prefix + typed, low = want.toLowerCase();
+    const found = names.filter((n) => n.toLowerCase().startsWith(low))
+      .sort((a, b) => self.satexCase(a, want) - self.satexCase(b, want));
     return done(found.slice(0, MOST_ITEMS).map((n) => item(n.slice(prefix.length) + space, s.label(n))), false);
   }
   const rest = `${text.slice(0, start).replace(/(?:-|\bnot\s+)$/i, '')}${text.slice(token.end)}`;

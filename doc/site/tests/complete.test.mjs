@@ -24,6 +24,12 @@ test('rank: exact, prefix by tier, part, characters in order', () => {
   assert.deepEqual(labels(rank([{ label: 'knuth84', filterText: 'The TeXbook' }, { label: 'texbook-notes' }], 'texbook')), ['texbook-notes', 'knuth84']);
 });
 
+test('rank: in text a math command spelled out follows a usable longer name', () => {
+  const items = [{ label: 'sec', data: { math: true } }, { label: 'section', data: { math: false } }, { label: 'arcsec', data: { math: false } }];
+  assert.deepEqual(labels(rank(items, 'sec')), ['section', 'sec', 'arcsec']);
+  assert.deepEqual(labels(rank(items, 'sec', true)), ['sec', 'section', 'arcsec']);
+});
+
 test('rank: one letter typed is a prefix, never an exact name', () => {
   const items = [{ label: 't', data: { prior: '1999999~' } }, { label: 'textbf', data: { prior: '19999990000' } }, { label: 'tt', data: { prior: '1999999~' } }];
   assert.deepEqual(labels(rank(items, 't')), ['textbf', 't', 'tt']);
@@ -50,7 +56,7 @@ test('kept: the order of a list is the server\'s, before and after its next answ
   assert.deepEqual(labels(rank(kept(served, undefined), '')), ['enumerate', 'align', 'list']);
   assert.deepEqual(labels(rank(kept(served, undefined), 'li')), labels(rank(served, 'li')));
   const commands = [{ label: 'setminus', sortText: '1a', data: { prior: '1' } }, { label: 'setlength', sortText: '1z', data: { prior: '0' } }, { label: 'setbox', sortText: '0', data: { prior: '2' } }];
-  assert.deepEqual(labels(rank(commands, 'set')), ['setlength', 'setminus', 'setbox']);
+  assert.deepEqual(labels(rank(commands, 'set')), ['setlength', 'setbox', 'setminus'], 'in text the math command follows');
   assert.deepEqual(labels(rank(kept(commands, []), 'set')), labels(rank(commands, 'set')));
 });
 
@@ -117,7 +123,7 @@ test('rank: math commands first in math', () => {
   const items = [{ label: 'NeedsDocumentMetadata' }, { label: 'sum', math: true }, { label: 'subsection' }, { label: 'subset' }, { label: 'sumlimits', data: { math: true } }, { label: 'sub' }];
   assert.deepEqual(labels(rank(items, 'su', true)), ['sum', 'subset', 'sumlimits', 'sub', 'subsection', 'NeedsDocumentMetadata']);
   assert.deepEqual(labels(rank(items, 'sum', true)), ['sum', 'sumlimits', 'NeedsDocumentMetadata']);
-  assert.deepEqual(labels(rank(items, 'su')), ['sub', 'sum', 'subset', 'sumlimits', 'subsection', 'NeedsDocumentMetadata'], 'in text: shorter first, as before');
+  assert.deepEqual(labels(rank(items, 'su')), ['sub', 'subsection', 'sum', 'subset', 'sumlimits', 'NeedsDocumentMetadata'], 'in text: what is usable as written first');
   const { mathItem, docOf } = self.satexViews.complete;
   assert.equal(mathItem({ label: 'alpha' }), true, 'the symbol table knows \\alpha without a flag');
   assert.equal(mathItem({ label: 'textbf' }), false);

@@ -9,7 +9,7 @@
 <div id="b-app">
   <section class="b-card b-summary" aria-labelledby="b-sum-title">
     <h2 id="b-sum-title">Speed per release</h2>
-    <p class="b-what">Time of one run, the first comparable release is 1×. Each step is the geometric mean of the ratios over the runs that reached the end in both releases. <b>Lower</b> is faster. A dotted line passes over releases that were not measured. Releases on the two sides of an upright line were timed in different ways and are not compared.</p>
+    <p class="b-what"><b>Lower</b> is faster.</p>
     <p id="b-now" class="b-now"></p>
     <div class="b-sum-row">
       <div id="b-sum" class="b-plot"></div>
@@ -104,8 +104,8 @@ body.bench :is(.side, .toc) { display: none; }
 .b-plot text { fill: var(--muted); font-size: 11px; }
 .b-plot .b-ratio { fill: var(--fg); }
 .b-grid { stroke: var(--border); }
-.b-cut { stroke: var(--muted); }
-.b-plot .b-missing { font-size: 10px; }
+.b-plot .b-missing { opacity: .55; }
+.b-plot .b-anew { font-size: 10px; }
 .b-minor, .b-ref { stroke: var(--muted); stroke-dasharray: 3 3; }
 .b-line { fill: none; stroke-width: 2; }
 /* over releases that were not measured */

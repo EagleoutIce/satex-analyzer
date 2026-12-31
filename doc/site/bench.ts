@@ -159,7 +159,7 @@ function unmeasured(entries: Entry[], releases: [string, string][]): Entry[] {
 const marks = (ratio: (number | null)[], real: (i: number, worse: boolean) => boolean = () => true) =>
   new Map(ratio.flatMap((v, i) => v != null && Math.abs(v - 1) >= CLEAR && real(i, v > 1) ? [[i, v > 1] as [number, boolean]] : []));
 
-const B = { marks, ordered, label, groupOf, linked, stretches, summed, ends, movers, changes, factor, comparable, breaks, unmeasured, GROUPS };
+const B = { plot, marks, ordered, label, groupOf, linked, stretches, summed, ends, movers, changes, factor, comparable, breaks, unmeasured, GROUPS };
 (self as any).satexBench = B;
 
 const $ = (id: string) => document.getElementById(id) as any;
@@ -188,12 +188,10 @@ function plot(box: HTMLElement, s: Spec) {
   let g = '';
   for (const v of ticks) g += `<line class="b-grid" x1="${l}" x2="${w - r}" y1="${y(v)}" y2="${y(v)}"/><text x="${l - 6}" y="${y(v) + 4}" text-anchor="end">${esc(s.fmt(+v.toPrecision(6)))}</text>`;
   for (const [i, name] of s.minor) g += `<line class="b-minor" x1="${x(i)}" x2="${x(i)}" y1="${t - 6}" y2="${h - b}"/><text x="${x(i) + 3}" y="${t - 9}">${esc(name)}.x</text>`;
-  for (const i of s.missing ?? []) g += `<text class="b-missing" transform="translate(${x(i) + 4} ${t + 14}) rotate(-90)" text-anchor="end">not measured</text>`;
-  if (s.ratios) for (const i of s.breaks) if (i) g += `<line class="b-cut" x1="${x(i) - band / 2}" x2="${x(i) - band / 2}" y1="${t + 8}" y2="${h - b}"/><text class="b-missing" transform="translate(${x(i) - band / 2 + 12} ${t + 14}) rotate(-90)" text-anchor="end">measured differently</text>`;
   if (s.ref != null) g += `<line class="b-ref" x1="${l}" x2="${w - r}" y1="${y(s.ref)}" y2="${y(s.ref)}"/>`;
   const wide = Math.max(...s.labels.map((v) => v.length)) * 6.6 + 8;
   const rows = s.ratios && wide > band && wide <= 2 * band ? 2 : 1, every = rows === 2 ? 1 : Math.max(1, Math.ceil(wide / band));
-  g += s.labels.map((v, i) => (n - 1 - i) % every ? '' : `<text x="${x(i)}" y="${h - b + 17 + ((n - 1 - i) % rows) * 12}" text-anchor="middle">${esc(v)}</text>`).join('');
+  g += s.labels.map((v, i) => (n - 1 - i) % every ? '' : `<text${s.missing?.has(i) ? ' class="b-missing"' : ''} x="${x(i)}" y="${h - b + 17 + ((n - 1 - i) % rows) * 12}" text-anchor="middle">${esc(v)}</text>`).join('');
   s.series.forEach((q) => {
     const paint = `stroke:var(${q.color})`;
     const { runs, bridges } = stretches(q.values, s.breaks);
@@ -214,7 +212,8 @@ function plot(box: HTMLElement, s: Spec) {
     });
   });
   const own = s.series[0].marks;
-  if (s.ratios && band >= 46) g += s.ratios.map((v, i) => v ? `<text class="b-ratio${own?.has(i) ? (own.get(i) ? ' worse' : ' better') : ''}" x="${x(i)}" y="${h - 7}" text-anchor="middle">${esc(v)}</text>` : '').join('');
+  // the line starts again at 1× there: said, so nobody compares across the gap
+  if (s.ratios && band >= 46) g += [...s.breaks].map((i) => `<text class="b-anew" x="${x(i)}" y="${h - 7}" text-anchor="middle">new scale</text>`).join('') + s.ratios.map((v, i) => v ? `<text class="b-ratio${own?.has(i) ? (own.get(i) ? ' worse' : ' better') : ''}" x="${x(i)}" y="${h - 7}" text-anchor="middle">${esc(v)}</text>` : '').join('');
   const hits = s.labels.map((_, i) => `<g class="b-hit" data-i="${i}" role="img" tabindex="${i === n - 1 ? 0 : -1}" aria-label="${esc(s.tips[i])}"><rect x="${x(i) - Math.min(band, w) / 2}" y="${t - 6}" width="${Math.min(band, w)}" height="${h - t - b + 6}"/></g>`).join('');
   const table = `<div class="b-sr"><table><caption>${esc(s.name)}</caption><thead><tr><th scope="col">Release</th>${s.series.map((q) => `<th scope="col">${esc(q.name)}</th>`).join('')}</tr></thead><tbody>${s.labels.map((v, i) => `<tr><th scope="row">${esc(v)}</th>${s.series.map((q) => `<td>${q.values[i] == null ? 'no data' : esc(s.fmt(q.values[i]!))}${q.marks?.has(i) ? (q.marks.get(i) ? ', worse' : ', better') : ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
   box.innerHTML = `<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="group" aria-label="${esc(s.name)}. Arrow keys walk the releases.">${g}${hits}</svg>${table}`;

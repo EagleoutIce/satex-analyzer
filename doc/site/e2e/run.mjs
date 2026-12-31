@@ -6,6 +6,7 @@ import { browser, page } from './lib.mjs';
 import { ctx, KINDS, reseed } from './engine.mjs';
 import { cookie } from './token.mjs';
 import { guarded, keep, soon } from './guard.mjs';
+import { missing } from './data.mjs';
 import { foot } from './kinds/foot.mjs';
 import { echo } from './kinds/echo.mjs';
 import { paper } from './kinds/paper.mjs';
@@ -40,14 +41,15 @@ import { layout } from './kinds/layout.mjs';
 import { motion } from './kinds/motion.mjs';
 import { texlive } from './kinds/texlive.mjs';
 import { pages } from './kinds/pages.mjs';
-import { firstLanding, firstPlay, firstDb, firstDbDraw } from './kinds/first-visit.mjs';
+import { firstLanding, firstPlay, firstDb, firstDbDraw, firstPdf } from './kinds/first-visit.mjs';
+import { alive } from './kinds/alive.mjs';
 import { SCENARIOS, TIERS } from './scenarios/index.mjs';
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1]; };
 const list = (n) => (arg(n, '') ?? '').split(',').filter(Boolean);
 const tier = arg('tier', 'quick'), only = list('only'), areas = list('area'), repeat = +arg('repeat', '1'), again = process.argv.includes('--again');
-if (!['quick', 'full', 'perf'].includes(tier)) throw new Error(`--tier ${tier}: quick, full or perf`);
+if (tier !== 'full' && !(tier in TIERS)) throw new Error(`--tier ${tier}: full, ${Object.keys(TIERS).join(' or ')}`);
 const URLS = arg('url') ? [arg('url')] : arg('port', '8472').split(',').map((p) => `http://127.0.0.1:${p}/play/`);
 const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').replace('T', '-');
 const OUT = arg('out', join(ROOT, 'target/e2e', `${tier}-${stamp}`));
@@ -60,7 +62,7 @@ const PINS = [...readFileSync(join(ROOT, 'tests/reports.yaml'), 'utf8').matchAll
 const REPORTED = new Set(PINS.flat());
 for (const pins of PINS) if (!pins.some((n) => TIERS.quick.includes(n))) throw new Error(`tests/reports.yaml: none of ${pins.join(', ')} is in the quick tier`);
 for (const n of REPORTED) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(`tests/reports.yaml: no scenario ${n}`);
-const RUN = { ...KINDS, pages, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, season, user, big, swap, menus, cold, offline, lostFiles, tabWaits, offers, shown, start, layout, motion, texlive, firstLanding, firstPlay, firstDb, firstDbDraw };
+const RUN = { ...KINDS, pages, braces, freehand, memory, asked, foot, echo, paper, follow, tikz, refactor, move, crash, gutter, close, auto, dated, hoverlate, hoversteady, heldback, cfgrace, stalestatus, helpname, fixfile, gutterkey, namebox, treefocus, tslist, deletemenu, typeundo, catcomplete, mathwrap, busylist, overtaken, editorkeys, scratch, insert, robust, pf1, pf4, fuzz, sync, soak, kernelCut, draw, landing, season, user, big, swap, menus, cold, offline, lostFiles, tabWaits, offers, shown, start, layout, motion, texlive, firstLanding, firstPlay, firstDb, firstDbDraw, firstPdf, alive };
 
 const SIDE_BY_SIDE = new Set(['type', 'click', 'tint', 'select', 'col', 'forest', 'complete', 'dbl', 'foot', 'echo', 'gutter', 'close']);
 
@@ -95,7 +97,7 @@ async function runner(url) {
     // A fresh browser context per scenario, so that no caret, cache or edit leaks between them.
     watch(p = await page(b.cdp, url, OUT));
     ctx.opened = watch;
-    if (!['cold', 'pages', 'firstLanding', 'firstPlay', 'firstDb', 'firstDbDraw'].includes(kind) && !await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000)) throw new Error('the playground did not start');
+    if (!['cold', 'pages', 'firstLanding', 'firstPlay', 'firstDb', 'firstDbDraw', 'firstPdf'].includes(kind) && !await p.until(`document.querySelector('#play-status')?.dataset.done === 'ready'`, 120000)) throw new Error('the playground did not start');
   };
   const run = async (sc, round) => {
     const t0 = Date.now();
@@ -110,6 +112,11 @@ async function runner(url) {
       if (!r.hung && !r.dead) r.shot = await soon(p?.shot(`${sc.name}-error.png`));
     }
     r.perf ??= [];
+    // A scenario whose data is gone says that first: its own failures are then only what follows from it
+    if (sc.data && r.fails.length) {
+      const { name, value } = cookie(url);
+      r.fails.unshift(...await missing([sc.data], new URL('../', url), { cookie: `${name}=${value}` }));
+    }
     const bare = r.hung || r.dead ? null : await soon(p?.eval(`({ n: self.__e2e.bareFrames, at: self.__e2e.bare.slice(0, 3) })`));
     if (bare?.n) r.fails.push(`overlay over a page with no drawn image in ${bare.n} frames: ${JSON.stringify(bare.at)}`);
     r.pageErrors = (p?.errors ?? []).slice(0, 5);

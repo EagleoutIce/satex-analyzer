@@ -225,7 +225,7 @@ export default [
     expect: [{ has: /make \\textbf\{bold\}X later/ }],
     steps: 'a paper, built, PDF Type mode; drag over "bold", Ctrl+B, Right arrow, type X: \\textbf{bold}X (the reported Ctrl+B and Right-arrow-out-of-\\textbf bugs)' },
   ...[['thesis.tex', '\\printindex'], ['slides.tex', '\\end{document}']].map(([ex, at]) => ({
-    kind: 'user', name: `u-edit-latency-${ex.replace('.tex', '')}`, example: ex,
+    kind: 'user', name: `u-edit-latency-${ex.replace('.tex', '')}`, timing: true, example: ex,
     do: [{ editor: at, before: true }, { type: 'x' }, { findingsWithin: 2000 }],
     steps: `${ex}, its first check done; type one letter before ${at}: the findings for the edit take longer than 2 s (j10 sweep: slides 4.0 s, j13: 3-5 s, status says slides.tex:1695; thesis 1.2-12.7 s; every other example ≤ 0.4 s)` })),
   { kind: 'user', name: 'u-par-in-math-covered', source: '\\documentclass{article}\n\\usepackage{amsmath}\n\\begin{document}\nText.\n\\begin{equation}\n  \n\\end{equation}\n\\begin{align*}\n\n\\end{align*}\n\\end{document}\n',
@@ -262,7 +262,7 @@ export default [
       { js: `JSON.stringify([...document.querySelectorAll('#play-ctx .pa-sample')].map((e) => e.textContent))` }],
     expect: [{ js: /\["plain","𝗉𝗅𝖺𝗂𝗇","𝚙𝚕𝚊𝚒𝚗"\]/ }],
     steps: 'select "plain", right-click, Font ▸: Roman, Sans serif and Typewriter each show "plain" in its face, as the format bar\'s Family dropdown does (was: names only)' },
-  { kind: 'user', name: 'u-explain-has-manual', settle: true, source: '\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\n\\textcolor{red}{Some} words.\n\\end{document}\n',
+  { kind: 'user', name: 'u-explain-has-manual', data: 'manuals:xcolor', settle: true, source: '\\documentclass{article}\n\\usepackage{xcolor}\n\\begin{document}\n\\textcolor{red}{Some} words.\n\\end{document}\n',
     do: [{ row: { sel: '.side-tabs [data-panel=play-explain]', starts: '' }, click: true }, { do: { caret: { src: 'textcolor', k: 3 } } },
       { until: { sel: '#explain-body', match: 'alternative syntax for' }, ms: 60000 }, { shot: 'explain' },
       { js: `JSON.stringify([document.querySelector('#explain-body .usage')?.textContent, /No documentation/.test(document.getElementById('explain-body').textContent)])` }],

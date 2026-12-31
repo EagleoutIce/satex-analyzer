@@ -36,7 +36,7 @@ export async function insert(p, sc) {
     if (!/\\documentclass\{article\}\n\\usepackage\{graphicx\}\n/.test(t1)) r.fails.push(`no graphicx load: ${J(t1.slice(0, 200))}`);
     if (!/\\greet\{world\}\n\n\\begin\{figure\}\[htbp\]\n  \\centering\n  \\includegraphics\[width=0\.8\\linewidth\]\{example-image\}\n  \\caption\{\}\n  \\label\{fig:example-image\}\n\\end\{figure\}\n\\end\{document\}/.test(t1)) r.fails.push(`text: ${J(t1.slice(t1.indexOf('\\begin{document}')))}`);
     const kind = await dialog(p);
-    if (kind !== 'image') r.fails.push(`the widget open: ${J(kind)}`);
+    if (kind !== 'image') r.fails.push(`the widget open: ${J(kind)}; ${await p.eval(`document.getElementById('play-toast')?.textContent + ' | ' + [...document.querySelectorAll('#lsp-diagnostics li')].map((l) => l.textContent.slice(0, 120)).join(' | ')`)}`);
     r.info.alt = await p.eval(`!!document.querySelector('dialog.sd-dialog[open] .sd-alt')`);
     await shut(p);
     const caret = await p.eval(`(() => { const v = ${view}, t = v.state.doc.toString(); return [v.state.selection.main.head, t.indexOf('\\\\caption{}') + 9]; })()`);
@@ -48,6 +48,25 @@ export async function insert(p, sc) {
     if (await text(p) !== t0) r.fails.push('one Ctrl+Z did not give the text back');
   } catch (e) { r.fails.push(String(e.message ?? e).slice(0, 300)); await p.shot('ins-figure-toolbar-fail.png').catch(() => {}); }
   results.push(r);
+  // the widget opens once the run is in: what was typed meanwhile is the user's, and Esc keeps it
+  const k = { name: 'ins-typed-before-widget', fails: [], info: {} };
+  try {
+    await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);
+    const t0 = await text(p), at = t0.indexOf('\\greet{world}') + 13;
+    await p.eval(`(() => { const v = ${view}; v.dispatch({ selection: { anchor: at } }); v.focus(); })()`.replace('anchor: at', `anchor: ${at}`));
+    await sleep(200);
+    if (!await insertRow(p, '#play-pdf', 'Table')) throw new Error('the Insert menu has no table row');
+    await written(p, t0);
+    await p.s('Input.insertText', { text: 'typed' });
+    await dialog(p);
+    await p.key('Escape');
+    await sleep(500);
+    if (!(await text(p)).includes('typed')) k.fails.push('Esc took the typed text back with the insert');
+    await shut(p);
+    await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running; })()`, 120000);
+    for (let i = 0; i < 4 && await text(p) !== t0; i++) await undo(p);
+  } catch (e) { k.fails.push(String(e.message ?? e).slice(0, 300)); }
+  results.push(k);
   const d = { name: 'ins-draw-figure', fails: [], info: {} };
   try {
     await p.until(`(() => { const h = satexHealth(); return !h.busy && !h.due && !h.running && !h.queued && !h.pending; })()`, 120000);

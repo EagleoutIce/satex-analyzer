@@ -37,7 +37,7 @@ export default [
     expect: [{ has: /\\fancyfoot\[C\]\{\\thepage\{\}x\}/ }, { js: /2x/ }],
     steps: 'the thesis with fancyhdr; click the end of the page number on page 2 and type x: the footer\'s call reads \\thepage{}x, the echo 2x' },
   { kind: 'user', name: 'gen-foot-empty-page', pdf: true, settle: true, example: 'thesis.tex', source: FANCY, word: is('Contents'),
-    do: [{ js: `document.querySelector('#play-pdf .pdf-page[data-page="1"]').scrollIntoView({ block: 'end' })` }, { wait: 300 }, { click: { page: 1, fx: 0.5, fy: 0.837 } }, { wait: 600 }, { js: `${ECHO} + ' ' + ${TOAST}` }, { shot: 'end' }],
+    do: [{ js: `document.querySelector('#play-pdf .pdf-page[data-page="1"]').scrollIntoView({ block: 'end' })` }, { wait: 300 }, { click: { page: 1, fx: 0.5, fy: 0.837 } }, { until: { sel: '#play-toast', match: 'Not typed here' }, ms: 30000 }, { js: `${ECHO} + ' ' + ${TOAST}` }, { shot: 'end' }],
     expect: [{ js: /^\[\] Not typed here: page 1 prints no footer/ }],
     steps: 'the thesis with fancyhdr; click where the footer stands on the title page (empty page style): "Not typed here", no 1 drawn' },
   { kind: 'user', name: 'gen-toc-number', pdf: true, example: 'thesis.tex', word: is('Contents'),

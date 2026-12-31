@@ -192,6 +192,14 @@ test('query: completion at each position', async () => {
   assert.ok(!(await offered('|')).includes('since:'), 'old spellings are not offered');
 });
 
+test('query: the name typed comes first, then those in its case, then the rest', async () => {
+  // as `names` gives them, the most used first
+  const s = { ...source(), names: async () => ['\\Draw', '\\DrawLabel', '\\drawline', '\\draw'], label: (n) => n };
+  const got = async (q) => (await Q.complete(s, q, q.length)).items.map((i) => i.put.trim());
+  assert.deepEqual(await got('\\draw'), ['\\draw', '\\drawline', '\\Draw', '\\DrawLabel']);
+  assert.deepEqual(await got('cmd:draw'), ['draw', 'drawline', 'Draw', 'DrawLabel']);
+});
+
 test('query: a filter chosen behind the name of its field takes the place of both', async () => {
   const s = { ...source(), offers: (words) => 'table'.startsWith(words) ? [['topic', 'table']] : [] };
   const put = async (text) => {

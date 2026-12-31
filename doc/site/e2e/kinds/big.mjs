@@ -113,8 +113,8 @@ export async function asked(p, sc) {
   await sleep(1000);
   if (!await d.until('quiet', 600000, 1000)) { res.fails.push('the first run did not end'); return res; }
   await d.act({ insert: { at: '\\begin{document}', k: 0, text: '\\newcommand\\zz{}\n' } });
-  if (!await p.until('satexHealth().running > 0', 10000)) { res.fails.push('no run after the edit'); return res; }
-  await sleep(sc.into);
+  // the run is under way once it said a step of its own: a set time into it may be past its end
+  if (!await p.until('satexHealth().running > 0 && !!satexHealth().step', 60000)) { res.fails.push('no run after the edit'); return res; }
   const a = await p.eval(`self.satexAskNow ? satexAskNow(['\\\\contentsname']) : null`);
   res.info.ask = a;
   if (!a) res.fails.push('the page has no satexAskNow');

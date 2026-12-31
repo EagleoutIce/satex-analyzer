@@ -172,7 +172,7 @@ test('smart wrap: the document\'s own line length', () => {
 
 const DOC = '\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\section{Intro}\nFirst paragraph\nruns on.\n\nSecond one.\n\\end{document}\n';
 const insert = (text, kind, t) => {
-  const it = R.inserts.find((k) => k.kind === kind), s = R.insertSpot(text, t, !!it.flow);
+  const it = R.inserts.find((k) => k.kind === kind), s = R.insertSpot(text, t, !!it.flow, !!it.wrap, !!it.outer);
   const p = s && R.insertPlan(text, text, kind, s.at, s.mode);
   return p && { out: edit(text, p.edits), p };
 };
@@ -583,4 +583,17 @@ test('format: a custom size loads anyfontsize where the fonts lack it', () => {
       assert.equal(/\\usepackage\{anyfontsize\}/.test(out), load, v);
     }
   } finally { PA.ask = ask; }
+});
+
+test('insert: a block after an insert, the caret left in its template, goes after that block', () => {
+  const then = (kind, next) => {
+    const first = insert(DOC, kind, { place: DOC.indexOf('Second') });
+    return insert(first.out, next, { caret: first.p.caret }).out;
+  };
+  assert.match(then('description', 'heading'), /\\item\[\] \n\\end\{description\}\n\n\\(sub)*section\{\}/);
+  assert.match(then('itemize', 'heading'), /\\item \n\\end\{itemize\}\n\n\\(sub)*section\{\}/);
+  assert.match(then('table', 'align'), /\\end\{table\}\n\n\\begin\{align\}/);
+  assert.match(then('figure-image', 'heading'), /\\end\{figure\}\n\n\\(sub)*section\{\}/);
+  // a description's label takes no block
+  assert.match(then('description', 'equation'), /\\item\[\] \n\s*\\begin\{equation\}/);
 });

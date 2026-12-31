@@ -2,11 +2,17 @@ export {};
 declare global {
   interface Window { satexEsc(s: unknown): string }
   var satexEsc: Window['satexEsc'];
+  interface Window { satexCase(name: string, typed: string): number }
+  var satexCase: Window['satexCase'];
   interface Window { satexPlace(path: string, line?: number): string }
   var satexPlace: Window['satexPlace'];
   interface Window { satexLanguageFiles(texts: string[]): string[] }
 }
 self.satexEsc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c as '&']);
+
+/** How `name` is written like what was typed: 0 as typed, 1 begins so, 2 begins so in another case, 3 neither. */
+self.satexCase = (name, typed) => name === typed ? 0 : name.startsWith(typed) ? 1
+  : name.toLowerCase().startsWith(typed.toLowerCase()) ? 2 : 3;
 
 // TeX Live's repository as cgit shows it: every browser gets it, tug.org's own viewer turns Chrome away
 const TREE = 'https://git.texlive.info/texlive/tree/Master/texmf-dist/';

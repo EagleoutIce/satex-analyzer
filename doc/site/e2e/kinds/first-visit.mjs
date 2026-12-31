@@ -157,6 +157,8 @@ export const firstPlay = (p, sc) => journey(p, sc, async (v) => {
     await v.step(`${name}text`, warm ? PLAY.warmText : PLAY.text, warm ? () => p.reload() : () => v.go('/play/'), `(${editor}?.textContent ?? '').length > 40`, { from: t0 });
     await v.step(`${name}findings`, warm ? PLAY.warmFindings : PLAY.findings, null, `document.querySelectorAll('#lsp-diagnostics li').length > 0`, { from: t0 });
     await v.step(`${name}typeset`, warm ? PLAY.warmFindings : PLAY.typeset, () => tab('typeset'), `${SEEN('#typeset-body p.ts')}`, { from: t0 });
+    const odd = await p.eval(`[...document.querySelectorAll('#typeset-body p.ts')].map((e) => e.textContent).find((t) => t.includes('\\uFFFD'))`);
+    if (odd) v.fail(`${name}typeset: a character it cannot name: ${odd.slice(0, 120)}`);
   };
   await open('', false)();
   await v.look('playground');
@@ -283,6 +285,36 @@ export const firstDb = (p, sc) => journey(p, sc, async (v) => {
   await v.go('about:blank');
   await v.step('shared link', DB.link, () => v.go(link), `[${first}, ${count}].join('|') === ${J(narrowed)} && /kind:class/.test(${box})`);
   await search('nothing', DB.none, 'qqzzxxnothing', `/Nothing found/.test(document.getElementById('tl-view').textContent)`);
+});
+
+// The first click on the PDF tab, on the start document. A word's glyphs are measured only where a tint ends inside
+// it: measured word by word, a page was 152 and more measurements in one task of up to 2 s. A count, which no machine
+// changes (0 here).
+const PDF_MEASURED = 50;
+const PDF_TASK_MS = 1000;
+
+export const firstPdf = (p, sc) => journey(p, sc, async (v) => {
+  await v.step('open', PLAY.example, () => v.go('/play/'), `document.querySelector('#play-status')?.dataset.done === 'ready'`);
+  await p.eval(`(() => { const m = CanvasRenderingContext2D.prototype.measureText; self.__measured = 0; self.__frames = 0;
+    // (pdf.js measures its own glyphs, fonts g_d0_f1 and on; the rest is the layers over the pages)
+    CanvasRenderingContext2D.prototype.measureText = function (t) {
+      if (!/g_d\\d+_f/.test(this.font)) self.__measured++; return m.call(this, t); };
+    (function f() { self.__frames++; requestAnimationFrame(f); })(); })()`);
+  await v.step('pdf', 10000, () => v.click('.side-tabs [data-panel=play-pdf]'), `${SEEN('#play-pdf .pdf-page img.pdf-drawn')} && self.satexPdfWords?.().length > 0`);
+  await sleep(3000);
+  const [measured, frames, long] = await p.eval('[self.__measured, self.__frames, (self.__long ?? []).splice(0)]');
+  v.res.info.pdf = { measured, frames, longest: Math.max(0, ...long) };
+  if (measured > PDF_MEASURED) v.fail(`pdf: ${measured} texts measured, want at most ${PDF_MEASURED}`);
+  if (frames < 10) v.fail(`pdf: ${frames} frames, the page stands still`);
+  const task = Math.max(0, ...long);
+  if (task > PDF_TASK_MS * slow()) v.fail(`pdf: a task of ${task} ms`);
+  // after a reload the findings are unknown until the first run answers: never "0"
+  await p.s('Page.addScriptToEvaluateOnNewDocument', { source: `self.__counts = []; new MutationObserver(() => { const t = document.getElementById('lsp-count')?.textContent; if (t) self.__counts.push(t); }).observe(document, { subtree: true, childList: true, characterData: true });` });
+  await v.step('reload', PLAY.reload * 4, () => p.reload(), `(self.__counts ?? []).some((t) => +t > 0)`);
+  if (await p.eval(`self.__counts.includes('0')`)) v.fail('reload: the findings read 0 before the first run');
+  // (the longest task has its own bound above)
+  await p.eval(`(self.__long ?? []).length = 0`);
+  v.res.info.long = [];
 });
 
 // The command of a TikZ picture: the database lists what each package defines.

@@ -24,6 +24,8 @@ const load = async (url, code) => {
 };
 let failed = false;
 const check = (name, ok, detail = '') => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? `: ${detail}` : ''}`); failed ||= !ok; };
+// (in CI a check that cannot run is a failed one)
+const skip = (why) => { if (process.env.CI) check(why, false, 'not run'); else console.log(`skip: ${why}`); };
 
 const page = await text('play/index.html');
 const manifest = JSON.parse(page.match(/<script id="satex-play" type="application\/json">(.*?)<\/script>/s)[1]);
@@ -306,7 +308,7 @@ process.exit(failed ? 1 : 0);
 
 async function browser() {
   const chrome = chromium();
-  if (!chrome) return console.log('skip: no Chromium for the browser checks (set CHROME)');
+  if (!chrome) return skip('no Chromium for the browser checks (set CHROME)');
   const scratch = scratchDir(), profile = join(scratch, 'profile');
   const proc = spawn(chrome, ['--headless=new', '--no-sandbox', '--disable-gpu', '--remote-debugging-pipe', `--user-data-dir=${profile}`,
     '--allow-file-access-from-files', '--window-size=1440,1000', 'about:blank'], { stdio: ['ignore', 'ignore', process.env.CHROME_LOG ? 'inherit' : 'ignore', 'pipe', 'pipe'] });
@@ -958,7 +960,7 @@ async function browser() {
       await js(`document.getElementById('cfg-reset').click(); document.getElementById('play-config').close()`);
       });
       await section('pdflinks', async () => {
-      if (await js(`return document.getElementById('pdf-compile').disabled`)) return console.log('skip: no TeX to compile with');
+      if (await js(`return document.getElementById('pdf-compile').disabled`)) return skip('no TeX to compile with');
       await open('links', '\\documentclass{article}\n\\usepackage{hyperref}\n\\begin{document}\n\\section{Intro}\\label{a}\nSee \\ref{b} and \\url{https://example.org}.\n\\newpage\n\\section{Two}\\label{b}\nBack to \\ref{a}.\n\\end{document}\n');
       await js(`document.querySelector('.side-tabs [data-panel=play-pdf]').click(); document.getElementById('pdf-compile').click()`);
       const built = await until(`return document.querySelectorAll('.pdf-page').length === 2 && document.querySelectorAll('.pdf-link').length === 3 && document.querySelectorAll('.pdf-page img').length === [...document.querySelectorAll('.pdf-page img')].filter((i) => i.naturalWidth).length`, 180000);
@@ -980,7 +982,7 @@ async function browser() {
       await js(`document.getElementById('pdf-zoom-out').click()`);
       });
       await section('pdflazy', async () => {
-      if (await js(`return document.getElementById('pdf-compile').disabled`)) return console.log('skip: no TeX to compile with');
+      if (await js(`return document.getElementById('pdf-compile').disabled`)) return skip('no TeX to compile with');
       const pages = 12, body = (w) => Array.from({ length: pages }, (_, i) => `${w} ${i + 1}.\\newpage`).join('\n');
       await open('lazy', `\\documentclass{article}\n\\begin{document}\n${body('Page')}\n\\end{document}\n`);
       await js(`document.querySelector('.side-tabs [data-panel=play-pdf]').click(); document.getElementById('pdf-compile').click()`);
@@ -1005,7 +1007,7 @@ async function browser() {
       }
       });
       await section('pdfedit', async () => {
-      if (await js(`return document.getElementById('pdf-compile').disabled`)) return console.log('skip: no TeX to compile with');
+      if (await js(`return document.getElementById('pdf-compile').disabled`)) return skip('no TeX to compile with');
       await open('pdfedit', '\\documentclass{article}\n\\begin{document}\nSome plain words here, $xyz$ math.\n\n\\begin{tabular}{lp{3cm}}\na & first cell \\\\\n\\end{tabular}\n\\end{document}\n');
       await js(`document.querySelector('.side-tabs [data-panel=play-pdf]').click(); document.getElementById('pdf-compile').click()`);
       const handle = await until(`return !!document.querySelector('.pdf-col-grip')`, 180000);
@@ -1027,7 +1029,7 @@ async function browser() {
         return js(`const h = document.querySelector('.pdf-hit'); if (!h) return null; h.scrollIntoView({ block: 'center', inline: 'center' }); const r = h.getBoundingClientRect(); document.querySelector('.pdf-find').hidden = true; document.querySelectorAll('.pdf-hit').forEach((m) => m.remove()); return [r.right - 1, r.top + r.height / 2]`); };
       await until(`return !!document.querySelector('.pdf-pages[data-words]')`, 10000);
       const at = await word('plain');
-      if (!at) return console.log('skip: this build has no word boxes to type at');
+      if (!at) return skip('this build has no word boxes to type at');
       await mouse(...at);
       for (const ch of 'ly') await send('Input.insertText', { text: ch });
       check('a key typed in the PDF goes to its word in the source', await until(`return /plainly words/.test(${text})`, 5000), await js(src));

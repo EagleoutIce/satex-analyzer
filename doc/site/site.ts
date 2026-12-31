@@ -2451,9 +2451,9 @@ interface Stream {
           return option(docsRoot + at, marked(heading || page, mark), heading ? page : '', marked(cut, mark));
         })) + (l.length > most ? `<p>${l.length - most} more. Add a word to narrow the search.</p>` : '');
       };
-      // the database's name without its kind, and how well it is what was typed: 0 as typed, 1 in other case, 2 neither
+      // the database's name without its kind, ranked by how it is written like what was typed
       const bare = (name: string) => name.replace(/^(?:\\|env:|fn:|key:\/?)/, ''), want = bare(q.replace(/^\\begin\{([^}]*)\}?$/, '$1'));
-      const fit = (name: string) => bare(name) === want ? 0 : bare(name).toLowerCase() === want.toLowerCase() ? 1 : 2;
+      const fit = (name: string) => satexCase(bare(name), want), named = (name: string) => bare(name).toLowerCase() === want.toLowerCase();
       const show = (got: Lookup | null, failed = false) => {
         const at = hits.querySelector('a[aria-selected="true"]')?.getAttribute('href');
         n = 0;
@@ -2466,7 +2466,7 @@ interface Stream {
         const data = names('Commands', /^\\/) + names('Environments', /^env:/) + names('Keys and functions', /^(?:key|fn):/) +
           group('Packages', packages.map((p) => option(to(`p=${encodeURIComponent(p.name)}`), marked(p.name, mark), '', marked(p.short, mark))));
         // a command, or a name the database has as typed, is what was asked for
-        const first = q.startsWith('\\') || [...commands, ...packages].some((x) => fit(x.name) < 2);
+        const first = q.startsWith('\\') || [...commands, ...packages].some((x) => named(x.name));
         const wait = !dbPage || got ? '' : `<p role="status">${failed ? 'The database could not be loaded.' : 'Looking in the database…'}</p>`;
         hits.innerHTML = (first ? data + docs : docs + data) + lost + wait || '<p>Nothing found.</p>';
         choose((chosen ? [...hits.querySelectorAll('a')].find((a) => a.getAttribute('href') === at) : null) ?? hits.querySelector('a'));
@@ -2509,7 +2509,13 @@ interface Stream {
       if (to.pathname === location.pathname) light(words);
       else try { sessionStorage.setItem(FOUND, JSON.stringify(words)); } catch { }
     });
-    for (const b of document.querySelectorAll('[data-docs-search]')) b.addEventListener('click', open);
+    // delegated: a page adds such a button later (the names index without a hit), with its own query
+    document.addEventListener('click', (e) => {
+      if (!(e.target as Element).closest?.('[data-docs-search]')) return;
+      const typed = document.querySelector<HTMLInputElement>('#ls-search')?.value;
+      if (typed) input.value = typed;
+      open();
+    });
     if (!document.body.classList.contains('play')) document.addEventListener('keydown', (e) => {
       const typing = (e.target as Element).closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
       const slash = e.key === '/' && !e.ctrlKey && !e.metaKey && !e.altKey && !typing, k = e.key.toLowerCase() === 'k' && (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey;
@@ -2616,8 +2622,9 @@ interface Stream {
     }
     body.prepend(snow);
     let away = false;
-    const pause = () => snow.classList.toggle('paused', away || document.hidden);
-    document.addEventListener('visibilitychange', pause);
+    // and holds still while a search is typed: each frame of it is work beside the key's
+    const pause = () => snow.classList.toggle('paused', away || document.hidden || !!document.activeElement?.matches('input[role=combobox], input[type=search]'));
+    for (const e of ['visibilitychange', 'focusin', 'focusout']) document.addEventListener(e, pause);
     new IntersectionObserver(([seen]) => { away = !seen!.isIntersecting; pause(); }).observe(snow);
   }
 })();

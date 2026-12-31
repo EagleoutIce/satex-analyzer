@@ -341,7 +341,7 @@ test('texlive: a program stays the program it is, its family is written with its
 test('texlive: a command of another case never stands before the letters as typed', () => {
   const { d } = real(), of = (names) => T.named(d, '\\draw', Object.fromEntries(names.map((n) => [n, [0]]))).map((h) => h.name);
   assert.deepEqual(of(['\\Draw', '\\drawline']), ['\\drawline', '\\Draw']);
-  assert.deepEqual(of(['\\Draw', '\\drawline', '\\draw']), ['\\draw', '\\Draw', '\\drawline']);
+  assert.deepEqual(of(['\\Draw', '\\drawline', '\\draw']), ['\\draw', '\\drawline', '\\Draw']);
 });
 
 test('texlive: a command says where alone it works, in its row and in the search', () => {
@@ -351,6 +351,35 @@ test('texlive: a command says where alone it works, in its row and in the search
   const row = (x) => T.line({ name: '\\draw', by: [d.packages[0]] }, x);
   assert.match(row({ inside: { '\\draw': { [d.packages[0].at]: ['tikzpicture'] } } }), /in tikzpicture/);
   assert.doesNotMatch(row({}), /in tikzpicture/);
+});
+
+test("texlive: a command's detail shows the options of the key families it reads", () => {
+  const { d } = real(), p = d.byName.get('hyperref');
+  const keys = [{ n: '/tikz/line width', kind: 'code', type: 'length', default: '0.4pt', doc: 'Width of a line.' }, { n: '/tikz/align', kind: 'code', type: 'choice' }, { n: '/tikz/align/left', kind: 'code' }, { n: '/pgf/other', kind: 'code' }, ...Array.from({ length: 30 }, (_, i) => ({ n: `/tikz/k${i}`, kind: 'code' }))];
+  const sat = { analyzed: {}, keys, cmds: [{ n: '\\draw', use: '\\draw', fam: ['/tikz'] }, { n: '\\fill', use: '\\fill', fam: ['/tikz'] }, { n: '\\other', use: '\\other' }] };
+  const html = T.pkg(d, p, { v: [], r: [] }, sat, '', '\\draw').html, shown = html.slice(html.indexOf('tl-taken'), html.indexOf('<details><summary>All'));
+  assert.match(shown, /line width<\/b>[\s\S]*⟨length⟩[\s\S]*default: 0\.4pt[\s\S]*Width of a line\./);
+  assert.equal(shown.match(/class="tl-key"/g).length, 6, 'the first few, the documented one before them');
+  assert.match(html, /All 32 options<\/summary><input [^>]*aria-label="filter the options of \\draw"/);
+  assert.doesNotMatch(html.slice(html.indexOf('tl-taken'), html.indexOf('id="c-%5Cfill"')), />other</, 'another family');
+  assert.match(html, /id="c-%5Cfill"[\s\S]*?>32 options<\/a>/, 'the others link to theirs');
+  assert.deepEqual([T.askedOption('\\draw['), T.askedOption('\\draw[red, line w'), T.askedOption('draw'), T.askedOption('\\draw[a]b')], [{ name: '\\draw', typed: '' }, { name: '\\draw', typed: 'line w' }, null, null]);
+  const asked = T.optionsView(p, sat.cmds[0], T.optionsOf(sat, sat.cmds[0]), 'line w').html;
+  assert.match(asked, /class="tl-n">1<[\s\S]*class="tl-sig"[\s\S]*line width/);
+  // a pack made before the families were asked: the package's keys, not told as the command's
+  assert.match(T.optionsView(p, sat.cmds[2], keys, 'line', false).html, /Keys of hyperref [\s\S]*takes is not known yet[\s\S]*line width/);
+  assert.match(T.optionsView(p, sat.cmds[0], T.optionsOf(sat, sat.cmds[0]), 'zz').html, /No option has <code>zz<\/code>/);
+});
+
+test('texlive: the home of a name several packages define follows from who takes it over, its manual and its use', () => {
+  const [pgf, seq, upca] = ['pgf', 'spectralsequences', 'upca'].map((name, at) => ({ name, at, short: '', needed: 0 }));
+  const g = { name: '\\draw', by: [pgf, seq, upca] }, sigs = new Map([['pgf', new Map([['\\draw', { n: '\\draw', man: 1 }]])], ['upca', new Map([['\\draw', { n: '\\draw', use: '\\draw[⟨x⟩]' }]])]]);
+  const html = T.line(g, { sigs, loads: new Map([['spectralsequences', new Set(['pgf'])]]) });
+  const by = [...html.matchAll(/class="tl-by">(.*?)<\/span>(?=<span|<\/div>)/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
+  assert.deepEqual(by, ['pgf', 'upca'], 'pgf alone first, though only upca has a usage');
+  assert.match(html, /tl-users"><span class="muted">also in<\/span> <a [^>]*>spectralsequences</);
+  const manual = T.line({ name: '\\x', by: [upca, pgf] }, { sigs: new Map([['upca', new Map([['\\x', { n: '\\x' }]])], ['pgf', new Map([['\\x', { n: '\\x', man: 1 }]])]]) });
+  assert.ok(manual.indexOf('>pgf<') < manual.indexOf('>upca<'), 'of those loaded as often, the one with the manual');
 });
 
 test('texlive: how a file is loaded, what it asks for and what it launches', () => {
@@ -452,19 +481,17 @@ test('texlive: what changed per package, the breaking first, over all releases',
   assert.equal(T.chipText(data, chips[1]), `commands changed in ${y}, of the 60 compared`);
 });
 
-test('texlive: a package that stops with an error says whether TeX does too', () => {
-  const { d } = real(), bad = (...tex) => ['bad', 'Package x Error: no', '', ...tex];
-  const names = [['tex', { 2025: bad('error') }], ['old', { 2025: ['bad', 'Package x Error: no', ''] }], ['ours', { 2025: bad('ok') }], ['lua', { 2025: ['bad', 'Package x Error: no', 'LuaTeX only'] }]];
-  const loads = { names, years: [2025], bad: [4], ok: [0], packages: 50 };
+test('texlive: a package that does not load is listed by what that says about it', () => {
+  const { d } = real(), bad = (message, takes, tex) => ['bad', message, takes, ...tex ? [tex] : []], x = bad('Package x Error: no', '', 'error');
+  const names = [['tex', { 2024: null, 2025: x, 2026: x }], ['ours', { 2026: bad('Package x Error: no', '', 'ok') }], ['lua', { 2026: bad('Undefined control sequence \\luatexversion', '', 'error') }],
+    ['xe', { 2026: bad('odd', 'XeTeX only', 'error') }], ['fixed', { 2025: x }], ['open', { 2025: x, 2026: null }], ['untold', { 2026: bad('odd', '') }]];
+  const loads = { names, years: [2024, 2025, 2026], bad: [0, 3, 5], ok: [0, 0, 0], packages: 50 };
   const html = T.overview({ ...d, stats: { ...d.stats, sat: { common: { loads } } } }).html;
-  const table = html.slice(html.indexOf('Packages that stop with an error'));
-  const row = (name) => table.split('<tr>').find((r) => r.includes(`>${name}</a>`));
-  assert.ok(!html.includes('with an error in SaTeX'), 'the heading blames nobody');
-  assert.ok(row('ours').includes('error in SaTeX: TeX loads it'));
-  assert.ok(row('tex').includes('stops with an error, under TeX too') && row('tex').includes('refuses: no'));
-  assert.ok(row('old').includes('title="stops with an error"') && !row('old').includes('refuses'), 'data of an older run');
-  assert.ok(row('lua').includes('LuaTeX only'));
-  assert.ok(table.indexOf('>ours</a>') < table.indexOf('>old</a>') && table.indexOf('>old</a>') < table.indexOf('>tex</a>'));
+  const list = html.slice(html.indexOf('Packages that do not load in 2026')).split('</section>')[0];
+  assert.deepEqual([...list.matchAll(/<h4>(.*?) <span class="tl-n">(\d+)|>(\w+)<\/a> <small>(.*?)<\/small><em>(.*?)<\/em>/g)].map((m) => m.slice(1).filter(Boolean).join(' | ')),
+    ['Only SaTeX stops, TeX loads them | 1', 'ours | no | 2026', 'TeX stops too | 1', 'tex | no | 2025–2026',
+      'Made for another engine | 2', 'lua | Undefined control sequence \\luatexversion | 2026', 'xe | XeTeX only | 2026']);
+  assert.ok(!/fixed|open|untold|<svg/.test(list));
 });
 
 test('texlive: what a run found is shown, and what it did not find is not', () => {
@@ -566,7 +593,7 @@ test('texlive: packages by the day of their analysis', () => {
   );
   assert.match(
     words(T.overview(d).html),
-    /Analyzed by SaTeX last on 27 Dec 2026 of the 4 with a file to load, 5 packages in all 2 analyzed 1 not analyzed yet 1 for a format SaTeX does not read/,
+    /SaTeX analyzed 2 of the 4 with a file to load, last on 27 Dec 2026\s*\. 1 not analyzed yet\s*\. 1 for a format SaTeX does not read/,
   );
 });
 
@@ -814,11 +841,10 @@ test('texlive: a topic that repeats a fact is left out', () => {
 
 test('texlive: only settled failures are named, by their cause', () => {
   const { d } = real(), html = (names) => T.overview({ ...d, stats: { ...d.stats, sat: { common: { loads: { packages: 60, years: [2025, 2026], ok: [59, 58], bad: [0, 3], names } } } } }).html;
-  const bad = ['bad', 'Package a Error: x < y. See the a package documentat', ''], v = html([['hyperref', { 2025: 'open', 2026: bad }], ['tools', { 2026: ['bad', 'raw', 'LuaTeX only'] }], ['booktabs', { 2026: bad }], ['pgf', { 2026: 'open' }]]);
-  assert.match(v, /<a href="#p=hyperref">hyperref<\/a> <small>x &lt; y<\/small><\/th><td title="cannot be decided">.*?<td title="stops with an error">/);
-  assert.match(v, /tools<\/a> <small>LuaTeX only<\/small>/);
-  assert.doesNotMatch(v, />raw<|<th scope="row"><a href="#p=pgf">/);
-  for (const names of [undefined, [], [['pgf', { 2026: 'open' }], ['tools', { 2026: bad }]]]) assert.doesNotMatch(html(names), /do not load/, 'fewer than three rows are no panel');
+  const bad = ['bad', 'Package a Error: x < y. See the a package documentat', '', 'ok'], v = html([['hyperref', { 2025: null, 2026: bad }], ['tools', { 2026: bad }], ['booktabs', { 2026: bad }], ['pgf', { 2026: null }]]);
+  assert.match(v, /<a href="#p=hyperref">hyperref<\/a> <small>x &lt; y<\/small><em>2026<\/em>/);
+  assert.doesNotMatch(v, />pgf<\/a> <small>/);
+  for (const names of [undefined, [], [['pgf', { 2026: null }], ['tools', { 2026: bad }]]]) assert.doesNotMatch(html(names), /do not load/, 'fewer than three rows are no panel');
 });
 
 test('texlive: one new command is a small bar, forty a large one', () => {
@@ -989,7 +1015,7 @@ test('a call shows no argument the package reads for itself', () => {
 test('texlive: a command once with all its packages, a line for each way to call it', () => {
   const { d } = real(), two = d.packages.filter((p) => p.where === 0 && p.name !== 'latex').slice(0, 3), names = { '\\Foo': [two[0].at], '\\foo': two.map((p) => p.at), '\\foobar': [two[1].at], 'env:foo': [two[0].at], 'fn:sin': [two[2].at], '\\xfoo': [two[0].at] };
   const found = T.groups(T.named(d, '\\foo', names));
-  assert.deepEqual(found.map((g) => g.name).slice(0, 2), ['\\foo', '\\Foo'], 'itself, then another case');
+  assert.deepEqual(found.map((g) => g.name).slice(0, 2), ['\\foo', '\\foobar'], 'itself, then longer ones, another case last');
   assert.equal(found.at(-1).name, '\\xfoo', 'inside a name last');
   assert.equal(found[0].by.length, 3);
   assert.ok(found[0].by.every((p, i, l) => !i || l[i - 1].needed >= p.needed), 'the most used first');
@@ -1225,7 +1251,10 @@ test('texlive: the check of the mirrors in its own words, nothing when its files
 test('texlive: the overview says of how many packages the analyzed are, and names those no engine has a file for', () => {
   const { d } = real(), none = d.packages.filter((p) => p.cmds === null && p.where === 0 && !p.loads);
   const said = T.overview(d).html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
-  assert.match(said, new RegExp(`with a file to load, ${d.packages.length.toLocaleString('en')} packages in all`));
+  const html = T.overview(d).html.split('</section>')[0];
+  assert.ok(said.includes(`${d.packages.length.toLocaleString('en')} packages`));
+  assert.equal(html.split('class="tl-whole"').length, 2, 'one bar');
+  assert.ok(html.includes('<details class="tl-sum-more">') && !html.includes('<details open'), 'the rest is folded');
   assert.equal(T.search(d, '', [['has', 'unloadable']]).length, none.length);
   assert.equal(said.includes('No file for any engine'), none.length > 0);
 });

@@ -125,7 +125,8 @@ function rank(ix: Index, query: string, kind = '', n = 60): Hit[] {
     if (kind && p.r.kind !== kind) continue;
     hits.push({ r: p.r, why, score: s + (p.r.text ? 40 : 0) + (p.r.usage ? 10 : 0) + 5 * p.r.files.length + (p.pkgs[0] === 'latex' || p.pkgs[0] === 'tex' ? 25 : 0) - (p.r.name.includes(':') ? 15 : 0) + (env && p.r.kind === 'environment' ? 100 : 0) });
   }
-  hits.sort((a, b) => b.score - a.score || a.r.name.length - b.r.name.length || (a.r.name < b.r.name ? -1 : 1));
+  const fit = (h: Hit) => self.satexCase(h.r.name, raw);
+  hits.sort((a, b) => fit(a) - fit(b) || b.score - a.score || a.r.name.length - b.r.name.length || (a.r.name < b.r.name ? -1 : 1));
   return hits.slice(0, n);
 }
 
@@ -161,10 +162,12 @@ async function page({ root, index, params = new URLSearchParams(location.search)
         + (r.usage ? `<pre class="ls-usage"><code>${esc(r.usage)}</code></pre>` : '')
         + (others.length ? `<p class="ls-also muted">also defined by ${others.map(esc).join(', ')}</p>` : '') + '</li>';
     }).join('');
-    total.textContent = !rows.rows.length ? 'The index is missing. Build the site or open this page from satex gui.'
-      : input.value.trim() && !hits.length ? `${nothing(input.value.trim())}. This index holds names only: the docs search (/ or Ctrl+K) reads the manuals.`
+    total.innerHTML = esc( !rows.rows.length ? 'The index is missing. Build the site or open this page from satex gui.'
+      : input.value.trim() && !hits.length ? `${nothing(input.value.trim())}.`
       : input.value.trim() ? `${hits.length === 60 ? 'the best 60' : hits.length} of ${rows.rows.length.toLocaleString('en')} names · ${ms.toFixed(0)} ms`
-      : `${rows.rows.length.toLocaleString('en')} names of the installation's packages, classes and kernel, and the run's keys`;
+      : `${rows.rows.length.toLocaleString('en')} names of the installation's packages, classes and kernel, and the run's keys`)
+      // this index holds names only: an error's words are in the manuals
+      + (rows.rows.length && input.value.trim() && !hits.length ? ' <button type="button" class="ghost small" data-docs-search>Search the manuals</button>' : '');
     const u = new URL(location.href);
     u.searchParams.set('q', input.value);
     if (kind) u.searchParams.set('kind', kind); else u.searchParams.delete('kind');
