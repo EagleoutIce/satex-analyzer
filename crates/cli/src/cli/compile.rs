@@ -682,10 +682,10 @@ pub fn build_only(context: &Context, system: Option<&str>, view: bool) -> Result
             let keep_at = keep.canonicalize().map(|k| k.display().to_string()).ok();
             let snap_rule = satex
                 .zip(keep_at)
-                .filter(|_| cfg!(target_os = "linux") && latex && c.snapshots != "off" && snap_fits(&now, file, c.snapshot_lines))
+                .filter(|_| cfg!(target_os = "linux") && latex && c.snapshots != crate::project::config::Snapshots::Off && snap_fits(&now, file, c.snapshot_lines))
                 .filter(|(s, k)| stands_for_itself(s, false) && stands_for_itself(k, false))
                 .map(|(s, k)| {
-                    let (grain, hours, lines) = (&c.snapshots, c.snapshot_hours, c.snapshot_lines);
+                    let (grain, hours, lines) = (c.snapshots.as_str(), c.snapshot_hours, c.snapshot_lines);
                     let wrap = format!(
                         "{s} --compile-snap {k} {grain} {hours} {lines} {} {} ",
                         c.snapshot_holders, c.snapshot_memory
@@ -1027,7 +1027,7 @@ fn own(
     let snaps = cfg!(target_os = "linux")
         && latex
         && !memoize
-        && c.snapshots != "off"
+        && c.snapshots != crate::project::config::Snapshots::Off
         && snap_fits(source, file, c.snapshot_lines);
     let warm = warm && !snaps;
     #[cfg(target_os = "linux")]

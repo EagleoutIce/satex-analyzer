@@ -612,6 +612,18 @@ area! {
     }
 }
 
+named_enum! {
+    /// `compile.snapshots`. A closed set, as it goes into the command that latexmk runs.
+    #[derive(Clone, Copy, PartialEq, Eq, Debug, Deserialize, Serialize, Default)]
+    #[serde(rename_all = "lowercase")]
+    pub enum Snapshots {
+        #[default]
+        Day => "day",
+        Minute => "minute",
+        Off => "off",
+    }
+}
+
 area! {
     pub struct CompileConfig {
         /// `auto`, `latexmk`, `arara`, `tectonic`, `make`, `l3build`, `engine` or `satex`. `auto` takes arara
@@ -628,13 +640,14 @@ area! {
         /// Off, `satex compile` returns with the PDF and a detached process analyzes for the next call.
         pub wait: bool = false,
         /// Most engine passes of the `satex` build.
+        #[serde(serialize_with = "bound")]
         pub passes: u32 = 4,
         /// Keeps a pdfTeX with the format loaded, waiting on a named pipe under `.satex-build` for the next build.
         /// It serves only builds in the clock minute it started in.
         pub warm: bool = true,
         /// Saved engine states a later build resumes from (Linux on x86-64, `crates/cli/src/cli/snap.rs`). `day`: a
         /// resumed pass may show an older `\time` within the same day. `minute` or `off`.
-        pub snapshots: String = "day".into(),
+        pub snapshots: Snapshots = Snapshots::Day,
         #[serde(serialize_with = "user_only")]
         pub snapshot_hours: u32 = 8,
         /// 0 takes snapshots only at `.aux` files and `\input`s.
@@ -4576,6 +4589,7 @@ fn choices(path: &str) -> Option<Vec<&'static str>> {
         "lints.fail-on" => spell(FailOn::ALL, FailOn::as_str),
         "cache.background" | "texmf.missing" => spell(Consent::ALL, Consent::as_str),
         "texmf.packages" => spell(PackageSource::ALL, PackageSource::as_str),
+        "compile.snapshots" => spell(Snapshots::ALL, Snapshots::as_str),
         _ => None,
     }
 }

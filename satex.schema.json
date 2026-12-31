@@ -659,6 +659,11 @@
         "snapshots": {
           "default": "day",
           "description": "engine snapshots at each .aux the engine writes, each \\input and every snapshot_lines lines (Linux x86-64): an edit resumes at the last matching one. day or minute: the clock a resumed pass keeps. off",
+          "enum": [
+            "day",
+            "minute",
+            "off"
+          ],
           "type": "string",
           "x-affects": [
             "speed"

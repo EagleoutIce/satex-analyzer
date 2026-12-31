@@ -6,6 +6,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 ## Unreleased
 
 ### Fixed
+- `fix` **Untrusted settings.** A project's `compile.snapshots` could run commands under latexmk, since v0.2.8. It now takes only `day`, `minute` or `off`.
 - `fix` **Security updates.** The Docker image, the editor extensions and the GitHub Action use current versions of what they build on.
 - `fix` **Playground manuals.** The online playground quotes the manuals of its packages.
 - `fix` **Package loads.** The package database judges a package by one TeX run, so `metatex` counts as loading.

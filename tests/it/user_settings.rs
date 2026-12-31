@@ -6,7 +6,7 @@ use std::path::Path;
 
 const FREE: &str = "
     analysis.join_paths_at answer bib.corporate bib.style cache.index.class cache.index.common cache.index.engines
-    cache.index.packages clock package_clones.definers package_clones.files package_clones.folders package_clones.ignore compile.clock compile.snapshots
+    cache.index.packages clock package_clones.definers package_clones.files package_clones.folders package_clones.ignore compile.clock
     depp.renames depp.rules docs.comment_markers docs.declaration_commands docs.declaration_environments
     docs.declare_environments docs.describe docs.doc_root docs.option_declarers docs.option_tables
     docs.engine_manuals docs.example_environments docs.extensions docs.l3doc_environments docs.labels
@@ -57,6 +57,17 @@ fn each_setting_of_free_text_is_the_users_own_or_listed() {
     assert!(open.is_empty(), "mark `user_only` or list as harmless: {open:?}");
     let both: Vec<&&str> = listed.iter().filter(|l| user_key(l)).collect();
     assert!(both.is_empty(), "listed and the user's own: {both:?}");
+}
+
+#[test]
+fn a_project_puts_no_text_into_a_build_command() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("project-commands");
+    std::fs::create_dir_all(&dir).unwrap();
+    let yaml = "compile:\n  snapshots: 'x};system(1);q{'\n  passes: 4000000000\n";
+    std::fs::write(dir.join("satex.yaml"), yaml).unwrap();
+    let got = serde_json::to_value(crate::support::settings(&dir)).unwrap();
+    assert_eq!(got["compile"]["snapshots"], "day");
+    assert_eq!(got["compile"]["passes"], 4);
 }
 
 #[test]
