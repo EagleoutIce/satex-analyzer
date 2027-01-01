@@ -27,7 +27,7 @@ function rig() {
     let pdf, told = 0;
     for (const m of posted) ({ pdf, told } = page(m, shown));
     assert.equal(pdf.error, undefined);
-    return { boxes: pdf.boxes, words: pdf.wordList, told, sent: posted.flatMap((m) => m.pages ?? []).length };
+    return { boxes: pdf.boxes, words: pdf.wordList, told, whole: posted.filter((m) => m.part === 'done').length, sent: posted.flatMap((m) => m.pages ?? []).length };
   };
 }
 const book = (n, m, edit = () => [1, 'w'], dir = 'a') => {
@@ -60,7 +60,7 @@ test('build parts: only the changed pages come, the lists stay whole', async () 
     if (!shown) continue;
     const fresh = await rig()(s, w);
     assert.ok(fresh.boxes.length > 0 && fresh.words.length > 0, what);
-    assert.ok(fresh.told > 0, `${what}: a click that waits for the words is told`);
+    assert.equal(fresh.told, fresh.whole, `${what}: a click that waits for the words is told once they are there`);
     assert.deepEqual(got.boxes, fresh.boxes, `${what}: records`);
     assert.deepEqual(got.words, fresh.words, `${what}: words`);
   }
