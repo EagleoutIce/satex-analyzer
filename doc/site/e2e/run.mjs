@@ -7,6 +7,7 @@ import { ctx, KINDS, reseed } from './engine.mjs';
 import { browserTeX, cookie } from './token.mjs';
 import { guarded, keep, soon } from './guard.mjs';
 import { missing } from './data.mjs';
+import { cost, deal, median } from './deal.mjs';
 import { foot } from './kinds/foot.mjs';
 import { echo } from './kinds/echo.mjs';
 import { paper } from './kinds/paper.mjs';
@@ -57,7 +58,10 @@ const stamp = new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/, '').
 const OUT = arg('out', join(ROOT, 'target/e2e', `${tier}-${stamp}`));
 mkdirSync(OUT, { recursive: true });
 ctx.out = OUT;
-const LIMIT = 1000 * +(process.env.E2E_LIMIT_S ?? (tier === 'quick' ? 300 : 1800));
+const COSTS = JSON.parse(readFileSync(new URL('times.json', import.meta.url), 'utf8'));
+// A scenario that takes ten times what it took on GitHub's machines hangs. Short of that it is only slow.
+const HUNG = 10;
+const limit = (name) => 1000 * +process.env.E2E_LIMIT_S || HUNG * Math.max(cost(COSTS)(name), median(COSTS));
 const KNOWN = JSON.parse(readFileSync(new URL('known-red.json', import.meta.url), 'utf8'));
 for (const [id, k] of Object.entries(KNOWN)) if (!/^(soundness|ux|precision|speed|flaky)$/.test(k.kind)) throw new Error(`known-red.json: ${id} has no kind`);
 const PINS = [...readFileSync(join(ROOT, 'tests/reports.yaml'), 'utf8').matchAll(/^ +e2e: \[(.*)\]$/gm)].map((m) => m[1].split(',').map((n) => n.trim()));
@@ -72,7 +76,10 @@ let picked = SCENARIOS.filter((sc) => only.length ? only.includes(sc.name)
   : (!areas.length || areas.includes(sc.area)) && (tier === 'full' || TIERS[tier].includes(sc.name)));
 const [shard, shards] = arg('shard', '1/1').split('/').map(Number);
 if (!(shard >= 1 && shard <= shards)) throw new Error(`--shard ${arg('shard')}: K/N`);
-picked = picked.filter((_, i) => i % shards === shard - 1);
+// times.json is committed, so every part deals alike. A run's own durations (target/e2e/times.json) differ
+// from machine to machine and only order what a part runs.
+const dealt = new Set(deal(picked.map((s) => s.name), COSTS, shards)[shard - 1]);
+picked = picked.filter((s) => dealt.has(s.name));
 if (!picked.length) throw new Error('no scenario picked');
 for (const n of only) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(`no scenario ${n}`);
 
@@ -120,7 +127,7 @@ async function runner(url) {
     reseed();
     thrown.length = 0;
     try {
-      r = await guarded(async (watch) => { await load(watch, sc.kind); return RUN[sc.kind ?? 'type'](p, sc); }, { limit: LIMIT, stops: sc.kind === 'crash' });
+      r = await guarded(async (watch) => { await load(watch, sc.kind); return RUN[sc.kind ?? 'type'](p, sc); }, { limit: limit(sc.name), stops: sc.kind === 'crash' });
     } catch (e) {
       r = { name: sc.name, fails: [`error: ${String(e?.message ?? e).slice(0, 300)}`], perf: [], info: {} };
       r.hung = !!e?.hung;
