@@ -14702,10 +14702,10 @@
     let para = words(p);
     // a new paragraph the build sets no word of yet (Enter at a paragraph's end, built before the next key): the
     // paragraph before goes on with the break typed, as before that build landed, the change at the caret
-    // (also one begun by commands that set no word yet: `\\textbf{|}` alone after the blank line)
+    // (also one begun by commands that set no word yet: `\\textbf{|}` alone after the blank line, or its `\\` alone)
     // (and one that starts with a display the build holds empty: `\\[\\]` built before the next key)
     const p0 = (!para.length && PE.displayAt(B, p)?.s) || p;
-    const head = B.slice(0, p0).search(/\n[ \t]*\n(?:[ \t]*\\[A-Za-z@]+\*?\{)*[ \t]*$/), back = head < 0 ? p0 : B.slice(0, head).trimEnd().length;
+    const head = B.slice(0, p0).search(/\n[ \t]*\n(?:[ \t]*\\[A-Za-z@]+\*?\{)*[ \t]*\\?$/), back = head < 0 ? p0 : B.slice(0, head).trimEnd().length;
     const open = !para.length && head >= 0;
     // the change starts at the caret at the latest, the text after it alike in both stays out of it (a build that
     // holds the text has no change: never the rest of the file, echoed as prose)
@@ -15171,8 +15171,9 @@
     c.page = w[0];
     // never the stand-in before a paragraph's first word: the word itself
     c.word = w[5] || !para[0]?.w ? w : set?.word ?? para[0].w;
-    // and where it starts in the text: what is typed from there on stands in its place
-    c.anchor = para.find((t) => t.s <= P && t.w?.[1] === c.word[1] && t.w[4] === c.word[4])?.s ?? c.anchor;
+    // and where it starts in the text, if in the caret's own paragraph: what is typed from there on stands in its place
+    const start = para.find((t) => t.s <= P && t.w?.[1] === c.word[1] && t.w[4] === c.word[4])?.s;
+    if (start >= PE.block(g.text, g.at)[0]) c.anchor = start;
     const [top, foot] = span ?? [w[2], w[4]];
     img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${top / ph * 100}%;height:${(foot - top) / ph * 100}%"></span>`);
     return true;
@@ -15969,7 +15970,9 @@
     // the pages lag the text: the row is laid out again at once with the text as now written, until the build lands
     // an environment begun in the typed text (Insert ▸ Aligned) is a block of its own, no text of the word's row
     // nothing typed since the build (a click only placed the caret): the page as built, never redrawn
-    if (!set && typed !== bare(w) && pdfBuiltText(built) !== g.text && !(verb && pdf?.text === g.text) && (verb || !/\\begin\s*\{/.test(typed)) && (verb || !/\\[A-Za-z@]*$/.test(g.text.slice(c.anchor, g.at)))) { const e = pdfEcho(img, w, cased(plain(inRow(typed))), plain(inRow(g.text.slice(c.anchor, g.at))).length, verb, verb ? null : pdfStyleShift(g.text, c.anchor, g.at), PE.centeredAt(g.text, cells?.rows[0]?.[0] ? g.text.lastIndexOf('\\begin', cells.rows[0][0][0]) : g.at), pdfPictureAt(g) >= 0); [cx, cy] = Array.isArray(e) ? e : [e ?? cx, 0]; found ||= e != null; pdfRelay(); }
+    // typed text that starts in another paragraph than the caret's is no text of the word's row either
+    const sameRow = c.anchor >= PE.block(g.text, g.at)[0];
+    if (!set && sameRow && typed !== bare(w) && pdfBuiltText(built) !== g.text && !(verb && pdf?.text === g.text) && (verb || !/\\begin\s*\{/.test(typed)) && (verb || !/\\[A-Za-z@]*$/.test(g.text.slice(c.anchor, g.at)))) { const e = pdfEcho(img, w, cased(plain(inRow(typed))), plain(inRow(g.text.slice(c.anchor, g.at))).length, verb, verb ? null : pdfStyleShift(g.text, c.anchor, g.at), PE.centeredAt(g.text, cells?.rows[0]?.[0] ? g.text.lastIndexOf('\\begin', cells.rows[0][0][0]) : g.at), pdfPictureAt(g) >= 0); [cx, cy] = Array.isArray(e) ? e : [e ?? cx, 0]; found ||= e != null; pdfRelay(); }
     if (!found && there) { there.parentElement.insertAdjacentHTML('beforeend', kept.html); return pdfCaretAnchor(); }
     img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${(w[2] + cy) / ph * 100}%;height:${(w[4] - w[2]) / ph * 100}%"></span>`);
     pdfCaretAnchor();
@@ -16787,8 +16790,9 @@
     if (item.additionalTextEdits?.length) { if (now) pdfLoads(item); else pdfQueue(() => pdfLoads(item)); }
     // the caret in a braced first argument (`\\usepackage{|}`): that argument's list opens, as in the editor
     if (opensArgument(item)) pdfQueue(() => pdfMenuShow());
-    else if (unknown(item) && !pdfCaret?.made) { if (now) argumentsLater(item, pagesPlace); else pdfQueue(() => argumentsLater(item, pagesPlace)); }
-    else if (now) loadLater(item, pagesPlace); else pdfQueue(() => loadLater(item, pagesPlace));
+    // its package is loaded whether or not a list opens (`argumentsLater` loads it too)
+    const rest = unknown(item) && !opensArgument(item) && !pdfCaret?.made ? argumentsLater : loadLater;
+    if (now) rest(item, pagesPlace); else pdfQueue(() => rest(item, pagesPlace));
     // a macro's call renamed: its text is the new command's, the caret has no word left to stand in
     const c = pdfCaret;
     if (c?.made) pdfQueue(() => { if (pdfCaret === c) { pdfCaretOff(); pdfTypeIn.blur(); } if (c.view === 'pdf') pdfRebuild(true); });

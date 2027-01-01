@@ -138,10 +138,30 @@ test('\\end{: the open environment first', () => {
   assert.deepEqual(self.satexViews.complete.rank(common(text, text.length), '').map((i) => i.label), ['enumerate', 'document', 'align']);
 });
 
+test('a name taken on the pages asks for its package, whatever else opens', () => {
+  const names = ['pdfServed', 'mathWrap', 'inMath', 'editor', 'bare', 'pdfWritten', 'pdfEdit', 'PE', 'pdfCaret', 'pdfRebuild', 'pdfSent', 'pdfLive', 'pdfQueue', 'pdfLoads',
+    'opensArgument', 'unknown', 'pdfMenuShow', 'argumentsLater', 'loadLater', 'pagesPlace'];
+  const make = new Function(...names, `${body('function pdfMenuApply(item, from, now = false)')}}; return pdfMenuApply;`);
+  for (const now of [true, false]) {
+    for (const opens of [true, false]) {
+      for (const unknown of [true, false]) {
+        const asked = [];
+        const given = {
+          pdfServed: (i) => i, mathWrap: () => null, inMath: () => false, editor: { text: () => '' }, bare: (i) => i.label, pdfWritten: () => {}, pdfEdit: () => {}, PE: {}, pdfCaret: {},
+          pdfRebuild: () => {}, pdfSent: '', pdfLive: () => false, pdfQueue: (f) => f(), pdfLoads: () => {}, opensArgument: () => opens, unknown: () => unknown, pdfMenuShow: () => {},
+          argumentsLater: () => asked.push('arguments'), loadLater: () => asked.push('load'), pagesPlace: {},
+        };
+        make(...names.map((n) => given[n]))({ label: 'includegraphics' }, 0, now);
+        // (`argumentsLater` asks for the load as well)
+        assert.deepEqual(asked, [unknown && !opens ? 'arguments' : 'load'], `now ${now}, a list opens ${opens}, arguments unknown ${unknown}`);
+      }
+    }
+  }
+});
+
 test('the arguments said late are written by one function, in the editor and on the pages', async () => {
   assert.equal(src.split(/\bargumentsLate\(/).length - 1, 1, 'one place decides the change');
   assert.match(body('const commandApply = (item) =>'), /argumentsLater\(i, editorPlace\(v\)\)/);
-  assert.match(body('function pdfMenuApply(item, from, now = false)'), /argumentsLater\(item, pagesPlace\)/);
   assert.match(body('function pdfMenuDraw()'), /askAhead\(/);
   const { argumentsLate, itemWriting } = self.satexViews.complete;
   const make = new Function('uri', 'insertionOf', 'argumentsLate', 'itemWriting', 'listDue', 'setTimeout', 'loadLater', `${body('function argumentsLater(i, place')}}; return argumentsLater;`);
