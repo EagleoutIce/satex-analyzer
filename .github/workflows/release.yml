@@ -520,7 +520,7 @@ jobs:
         id: published
         run: |
           CRATE=satex-analyzer # the last of the crates to go out
-          if curl -sf -A "$GITHUB_REPOSITORY release" "https://crates.io/api/v1/crates/$CRATE/${TAG#v}" > /dev/null; then
+          if curl -sf --retry 5 -A "$GITHUB_REPOSITORY release" "https://crates.io/api/v1/crates/$CRATE/${TAG#v}" > /dev/null; then
             echo "yes=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master

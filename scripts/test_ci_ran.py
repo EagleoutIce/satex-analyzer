@@ -90,6 +90,26 @@ class Tree(unittest.TestCase):
                 if parts := [(int(k), int(n)) for k, n in re.findall(r"(\d+)/(\d+)", found)]:
                     self.assertEqual(parts, [(k, parts[0][1]) for k in range(1, parts[0][1] + 1)], flow.name)
 
+    def test_every_download_is_tried_again(self):
+        # a mirror that is down for a minute cost a release two hours: each download has its own retries
+        kept = {
+            "apt-get": r"Acquire::Retries=",
+            "curl": r"--retry\b|127\.0\.0\.1",
+            "npm install": None,  # npm's own: fetch-retries
+            "tlmgr": r"for \w+ in 1 2 3",
+            "git clone": r"for \w+ in 1 2 3|--shared",
+        }
+        commands = re.compile(r"(?<![\w./-])(apt-get|curl|npm install|tlmgr|git clone)(?= (?!-- |ca-certificates|python3|poppler|ffmpeg))")
+        flows = [*(ROOT / ".github").rglob("*.yml"), *(ROOT / "scripts").glob("*-ci.sh"), *(ROOT / "scripts").glob("ci-*.sh")]
+        left = []
+        for p in flows:
+            for line in p.read_text().replace("\\\n", " ").splitlines():
+                code = re.sub(r"(^|\s)#.*", "", line)
+                for found in commands.finditer(code):
+                    if (again := kept[found[1]]) and not re.search(again, code):
+                        left.append(f"{p.relative_to(ROOT)}: {line.strip()[:120]}")
+        self.assertEqual(left, [])
+
     def test_every_rust_test_target_is_run(self):
         script = (ROOT / "scripts/ci-test.sh").read_text()
         for top in [ROOT, *ROOT.glob("crates/*")]:

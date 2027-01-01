@@ -24,9 +24,9 @@ if [ -n "$asked" ]; then [ -e "$passed/$content" ]; exit; fi
 image=$(sed -n '/^  quick-linux:/,/^  [a-z]/s/^ *container: *//p' .github/workflows/ci.yml)
 docker build --quiet --network host --tag satex-ci-local - >/dev/null <<EOF
 FROM $image
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential poppler-utils jq curl ca-certificates python3 && rm -rf /var/lib/apt/lists
+RUN apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends build-essential poppler-utils jq curl ca-certificates python3 && rm -rf /var/lib/apt/lists
 ENV RUSTUP_HOME=/rust/rustup PATH=/rust/cargo/bin:\$PATH
-RUN curl -sSf https://sh.rustup.rs | CARGO_HOME=/rust/cargo sh -s -- -y --profile minimal --default-toolchain $toolchain
+RUN curl -sSf --retry 5 https://sh.rustup.rs | CARGO_HOME=/rust/cargo sh -s -- -y --profile minimal --default-toolchain $toolchain
 EOF
 
 # a checkout of its own: no untracked file and no edit of the working tree takes part

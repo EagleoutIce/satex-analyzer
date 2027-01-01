@@ -64,8 +64,9 @@ news)
   echo "newest=$NEWEST" >> "$GITHUB_OUTPUT"
   ;;
 newest)
-  update='tlmgr update --self --all || echo "::warning::the release stays as its image has it"'
-  sudo apt-get install -y -qq poppler-utils
+  # (mirror.ctan.org names another mirror each time)
+  update='for n in 1 2 3; do tlmgr update --self --all && break; [ $n != 3 ] || echo "::warning::the release stays as its image has it"; done'
+  sudo apt-get -o Acquire::Retries=5 install -y -qq poppler-utils
   mkdir -p out/lists tree
   last_records
   tree "$NEWEST" bridge "$update" "texmf-dist/doc texmf-dist/source" | tar -xf - -C tree
