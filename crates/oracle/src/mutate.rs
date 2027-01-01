@@ -1246,8 +1246,10 @@ pub struct Fresh {
 }
 
 impl Fresh {
-    pub fn new(doc: &Doc, dir: &Path, cfg: Config) -> std::io::Result<Fresh> {
+    pub fn new(doc: &Doc, dir: &Path, mut cfg: Config) -> std::io::Result<Fresh> {
         write(dir, &doc.files)?;
+        // the engine the truth was made with
+        cfg.engine = cfg.engine.or_else(|| crate::project::config::Engine::from_program(&doc.engine));
         let (cfg, files) = (Rc::new(cfg), doc.files.clone());
         let analysis = Rc::new(analyze(dir, &doc.main, &files, &files, &cfg));
         let base = step(&analysis);
