@@ -71,6 +71,7 @@ jobs:
     outputs:
       docs: ${{ steps.docs.outcome }}
       lacks: ${{ steps.lacks.outputs.text }}
+      site: ${{ steps.pages.outcome }}
     permissions:
       contents: read
       actions: read
@@ -120,9 +121,6 @@ jobs:
           npm install --ignore-scripts --no-save --prefix "$RUNNER_TEMP/esbuild" esbuild@0.25.12 typescript@5.9.3
           echo "ESBUILD=$RUNNER_TEMP/esbuild/node_modules/.bin/esbuild" >> "$GITHUB_ENV"
           echo "TSC=$RUNNER_TEMP/esbuild/node_modules/.bin/tsc" >> "$GITHUB_ENV"
-      - name: Type-check the site's scripts
-        run: ./scripts/typecheck-site.sh
-
       # What the build fetches: pinned files and the lists of packages, kept for when a host is down.
       - &fetched-before
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -234,9 +232,6 @@ jobs:
           retention-days: 1
           overwrite: true
 
-      # a link into the site that leads nowhere is never deployed
-      - run: python3 scripts/ci-live.py links site
-
       - name: Pack the pages of satex gui
         run: python3 scripts/pack-gui.py site
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -245,13 +240,28 @@ jobs:
           path: gui-pages.zip
           overwrite: true
 
-      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
+      - id: pages
+        uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5
         with:
           path: site
+      # after the upload, so that the scenarios run all the same
+      - run: python3 scripts/ci-live.py links site
       - name: Say what the site lacks
         id: lacks
         run: |
           { echo "text<<END-OF-LACKS"; cat site-work/left-out.txt; echo "END-OF-LACKS"; } >> "$GITHUB_OUTPUT"
+
+  # Beside `generate`, so that a type error holds the deployment back and hides no scenario.
+  types:
+    name: Type-check the site's scripts
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - *node
+      - *esbuild
+      - run: ./scripts/typecheck-site.sh
 
   # The longest part of the build, shared out: which files each package reads. `generate` lists itself what is missing here.
   listings:
@@ -393,6 +403,7 @@ jobs:
   e2e:
     name: Browser scenarios (${{ matrix.shard }})
     needs: generate
+    if: ${{ !cancelled() && needs.generate.outputs.site == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Chromium keeps a page's images in /dev/shm, 64 MB in a container by default: the tab dies on the thesis.
@@ -416,7 +427,9 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/built-site
+      # ends before the job does, so that what ran is still uploaded
       - name: Run the scenarios
+        timeout-minutes: 38
         run: scripts/e2e.sh gate --shard ${{ matrix.shard }} --out target/e2e/ci
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: ${{ !cancelled() }}
@@ -439,7 +452,7 @@ jobs:
   e2e-all:
     name: Speed scenarios
     needs: generate
-    if: github.event_name != 'push'
+    if: ${{ !cancelled() && needs.generate.outputs.site == 'success' && github.event_name != 'push' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     # Chromium keeps a page's images in /dev/shm, 64 MB in a container by default: the tab dies on the thesis.
@@ -474,6 +487,7 @@ jobs:
   packages:
     name: Packages on demand (${{ matrix.part }})
     needs: generate
+    if: ${{ !cancelled() && needs.generate.outputs.site == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 60
     strategy:
@@ -495,6 +509,7 @@ jobs:
   checks:
     name: Test and stress the playground
     needs: generate
+    if: ${{ !cancelled() && needs.generate.outputs.site == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 50
     outputs:
@@ -544,8 +559,8 @@ jobs:
   # dropped it, or a site that does not work at all, stops it. What else is red is deployed and turns job `green` red; a
   # part the build left out is named by `report`. One job, so that what it compares with is still what is live when it deploys.
   publish:
-    needs: [generate, e2e]
-    if: ${{ !cancelled() && needs.generate.result == 'success' }}
+    needs: [generate, types, e2e]
+    if: ${{ !cancelled() && needs.generate.result == 'success' && needs.types.result == 'success' }}
     concurrency:
       group: pages
       cancel-in-progress: false
@@ -638,7 +653,7 @@ jobs:
   # that does not answer after the deployment turns this run red.
   report:
     name: The deployed site is whole
-    needs: [generate, checks, packages, publish]
+    needs: [generate, types, checks, packages, publish]
     if: ${{ !cancelled() && needs.generate.result != 'skipped' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -682,7 +697,7 @@ jobs:
   # Every fault of the run in one list, on its summary page: also of the jobs that report without blocking.
   findings:
     name: What failed, in one list
-    needs: [wasm, generate, listings, early, early-e2e, e2e, e2e-all, packages, checks, publish, green, report]
+    needs: [wasm, generate, types, listings, early, early-e2e, e2e, e2e-all, packages, checks, publish, green, report]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
