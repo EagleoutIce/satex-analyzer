@@ -1617,7 +1617,7 @@ limits:  # what bounds the analysis: reaching one stops that part of the run, so
   provider_probes: 4  # packages a write may try, most loaded first, for a name it adds that the run lacks. 0 loads the most loaded untried
     #! affects: speed, precision
     #! example: `\includegraphics[width=5cm]` loads graphicx, whose definition takes the key, not graphics
-  provider_steps: 30000000  # tokens one such run may read. Past them the package does not take the call. The same on every machine
+  provider_steps: 30000000  # tokens one such run may read besides those of the document's class. Past them the package does not take the call. The same on every machine
     #! affects: speed, precision
   format_steps: 9000000000  # the same for reading the LaTeX format, which is cached after the first time
     #! affects: speed

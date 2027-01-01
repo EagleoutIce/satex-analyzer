@@ -6179,7 +6179,7 @@
         },
         "provider_steps": {
           "default": 30000000,
-          "description": "tokens one such run may read. Past them the package does not take the call. The same on every machine",
+          "description": "tokens one such run may read besides those of the document's class. Past them the package does not take the call. The same on every machine",
           "minimum": 0,
           "type": "integer",
           "x-affects": [

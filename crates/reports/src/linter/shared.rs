@@ -1088,22 +1088,44 @@ fn made_by<'a>(probes: impl IntoIterator<Item = (&'a str, Probed)>, name: &str) 
     if untried { Err(missing) } else { Ok(false) }
 }
 
-/// The settings of a trial under the document's class, whose own steps come on top of `limits.provider_steps`.
-fn trial_settings(analysis: &Analysis) -> crate::project::config::Config {
-    use crate::caches::document::{known, once, probing};
-    let mut settings = probing(&analysis.settings);
-    let alone = trial(class_of(analysis), &[], "", "");
-    let roots = &analysis.distribution.roots;
-    let whole = crate::project::config::Config { limits: analysis.settings.limits.clone(), ..settings.clone() };
-    let own = if crate::analysis::probe::leaves_trials() {
-        known(&alone, roots, &whole)
-    } else {
-        let run = || crate::util::progress::trial(|| crate::analyze(&alone, None, &whole));
-        let steps = |run: &Analysis| (run.steps, !run.stopped() && !crate::analysis::probe::unwanted());
-        Some(once(&alone, roots, &whole, run, steps))
-    };
-    settings.limits.steps = settings.limits.steps.saturating_add(own.unwrap_or(0));
+/// The document's class alone, and the settings it runs under.
+fn class_alone(analysis: &Analysis) -> (String, crate::project::config::Config) {
+    let mut settings = crate::caches::document::probing(&analysis.settings);
+    settings.limits = analysis.settings.limits.clone();
+    (trial(class_of(analysis), &[], "", ""), settings)
+}
+
+/// The settings of a trial under the document's class, whose `steps` come on top of `limits.provider_steps`.
+fn beside_class(analysis: &Analysis, steps: u64) -> crate::project::config::Config {
+    let mut settings = crate::caches::document::probing(&analysis.settings);
+    settings.limits.steps = settings.limits.steps.saturating_add(steps);
     settings
+}
+
+/// What an earlier trial found. Without the steps of the class there was none.
+fn known_trial(analysis: &Analysis, text: &str) -> Option<Probed> {
+    let roots = &analysis.distribution.roots;
+    let (alone, settings) = class_alone(analysis);
+    let steps = crate::caches::document::known(&alone, roots, &settings)?;
+    crate::caches::document::known(text, roots, &beside_class(analysis, steps))
+}
+
+/// Runs the class alone if its steps are not known. One that stops adds none.
+fn trial_settings(analysis: &Analysis) -> crate::project::config::Config {
+    use crate::caches::document::{once, remember};
+    let roots = &analysis.distribution.roots;
+    let (alone, settings) = class_alone(analysis);
+    let mut timed = false;
+    let run = || crate::util::progress::trial(|| crate::analyze(&alone, None, &settings));
+    let steps = once(&alone, roots, &settings, run, |run: &Analysis| {
+        timed = run.limits.iter().any(|l| l.key == "seconds");
+        let steps = if run.stopped() { 0 } else { run.steps };
+        (steps, !timed && !crate::analysis::probe::unwanted())
+    });
+    if timed && !crate::analysis::probe::unwanted() {
+        remember(&alone, roots, &settings, &steps);
+    }
+    beside_class(analysis, steps)
 }
 
 /// One stopped by the clock is not cached.
@@ -1114,17 +1136,16 @@ fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Pro
 fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, call: &str) -> Probed {
     let loads = loads(with, package);
     let text = trial(class_of(analysis), &loads, own, call);
-    let settings = trial_settings(analysis);
     let roots = &analysis.distribution.roots;
     match OPEN.with_borrow(Clone::clone) {
         Plan::Off if crate::analysis::probe::leaves_trials() => {
-            return crate::caches::document::known(&text, roots, &settings).unwrap_or_else(|| {
+            return known_trial(analysis, &text).unwrap_or_else(|| {
                 LEFT.set(LEFT.get() + 1);
                 Probed::open()
             });
         }
         Plan::Off if crate::analysis::probe::trials_over(analysis.settings.limits.probe_seconds) => {
-            return crate::caches::document::known(&text, roots, &settings).unwrap_or_else(|| {
+            return known_trial(analysis, &text).unwrap_or_else(|| {
                 let why = format!("limits.probe_seconds = {} for all trials", analysis.settings.limits.probe_seconds);
                 unchecked_trial(package, own, call, why, true);
                 Probed::open()
@@ -1133,7 +1154,7 @@ fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, 
         Plan::Off => {}
         Plan::Open(_) => return Probed::open(),
         Plan::Ahead => {
-            return crate::caches::document::known(&text, roots, &settings).unwrap_or_else(|| {
+            return known_trial(analysis, &text).unwrap_or_else(|| {
                 if own.is_empty() {
                     OPEN.set(Plan::Open(Trial { loads, call: call.into() }));
                 }
@@ -1141,11 +1162,13 @@ fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, 
             });
         }
     }
-    let run = || crate::util::progress::trial(|| crate::analyze(&text, None, &settings));
     let seconds = analysis.settings.limits.probe_seconds;
     let end = crate::analysis::probe::trials_end(seconds);
-    let (probed, over) =
-        crate::analysis::probe::until(end, || trial_once(&text, roots, &settings, run, |run| judge(run, &loads)));
+    let (probed, over) = crate::analysis::probe::until(end, || {
+        let settings = trial_settings(analysis);
+        let run = || crate::util::progress::trial(|| crate::analyze(&text, None, &settings));
+        trial_once(&text, roots, &settings, run, |run| judge(run, &loads))
+    });
     if over {
         unchecked_trial(package, own, call, format!("limits.probe_seconds = {seconds} for all trials"), true);
         return Probed::open();
@@ -1373,7 +1396,7 @@ pub fn ahead<A>(analysis: &Analysis, asks: &[A], ask: impl Fn(&A), call: impl Fn
     if crate::analysis::probe::leaves_trials() {
         return;
     }
-    let settings = trial_settings(analysis);
+    let settings = crate::caches::document::probing(&analysis.settings);
     let (class, roots) = (class_of(analysis), &analysis.distribution.roots);
     let alone = crate::analysis::probe::held_here() || crate::caches::format::enabled_cache_dir(&settings).is_none();
     let workers = if alone { 1 } else { analysis.settings.limits.workers(SIDE_BY_SIDE) };
@@ -1403,6 +1426,10 @@ pub fn ahead<A>(analysis: &Analysis, asks: &[A], ask: impl Fn(&A), call: impl Fn
         loads += round.len();
         let round: Vec<_> = round.into_iter().collect();
         let end = crate::analysis::probe::trials_end(analysis.settings.limits.probe_seconds);
+        let (settings, over) = crate::analysis::probe::until(end, || trial_settings(analysis));
+        if over {
+            break;
+        }
         let files = overlay::files();
         crate::util::parallel(workers, &round, |(packages, calls)| {
             overlay::with_files(files.clone(), || {
@@ -2176,8 +2203,14 @@ mod probe_tests {
         let call = "\\tikz\\node{x};";
         let analysis = crate::analyze(doc, None, &cfg);
         assert!(super::probe(&analysis, &[], "tikz", call).clean, "tikz takes `\\tikz` within the default steps");
-        cfg.limits.provider_steps = 1;
+        let (alone, settings) = super::class_alone(&analysis);
+        let roots = &analysis.distribution.roots;
+        let class: u64 = crate::caches::document::known(&alone, roots, &settings).expect("its class was run");
+        cfg.limits.provider_steps = class / 2;
         let analysis = crate::analyze(doc, None, &cfg);
+        assert!(super::probe(&analysis, &[], "xspace", "\\xspace").clean, "the class takes none of xspace's steps");
+        cfg.limits.provider_steps = 1;
+        let mut analysis = crate::analyze(doc, None, &cfg);
         let cut = super::probe(&analysis, &[], "tikz", call);
         assert!(!cut.clean && cut.absent && !cut.timed, "cut by steps: untried, not refused");
         let text = super::trial("article", &["tikz".into()], "", call);
@@ -2189,6 +2222,12 @@ mod probe_tests {
             "the cut names its limit: {:?}",
             cut.cut
         );
+        analysis.settings.limits.steps = class / 2;
+        let settings = super::trial_settings(&analysis);
+        assert_eq!(settings.limits.steps, 1, "a class that stops lends its trials no steps");
+        let (alone, settings) = super::class_alone(&analysis);
+        let kept = crate::caches::document::known(&alone, &analysis.distribution.roots, &settings);
+        assert_eq!(kept, Some(0_u64), "and is not run again");
     }
 }
 

@@ -119,10 +119,15 @@ pub fn cancellable<T>(cancelled: Box<dyn Fn() -> bool>, f: impl FnOnce() -> T) -
 
 pub(crate) fn outlasting<T>(grace: std::time::Duration, f: impl FnOnce() -> T) -> T {
     let began = std::time::Instant::now();
-    let later = |cancel: Rc<dyn Fn() -> bool>| -> Rc<dyn Fn() -> bool> {
-        Rc::new(move || began.elapsed() >= grace && cancel())
-    };
-    within(|c| c.cancel = c.cancel.take().map(later), f)
+    let later =
+        |ends: Rc<dyn Fn() -> bool>| -> Rc<dyn Fn() -> bool> { Rc::new(move || began.elapsed() >= grace && ends()) };
+    within(
+        |c| {
+            c.cancel = c.cancel.take().map(later);
+            c.abandon = c.abandon.take().map(later);
+        },
+        f,
+    )
 }
 
 pub fn leaving_trials<T>(f: impl FnOnce() -> T) -> T {
