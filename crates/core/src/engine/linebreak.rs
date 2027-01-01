@@ -141,6 +141,11 @@ impl Machine<'_> {
 
     pub(crate) fn kp_push(&mut self, items: &mut Option<u32>, item: Kp) {
         let Some(prev) = *items else { return };
+        // whatsits after whatsits are still "whatsits, if anything"
+        let zero = |k: &Kp| matches!(k, Kp::Loose { of: Loose::Zero, .. });
+        if zero(&item) && self.kp_last(*items).is_some_and(|(last, _)| zero(&last)) {
+            return;
+        }
         let chars = self.out.facts.text.at.len() as u32;
         let a = &mut self.kp;
         let Some(len) = (prev == 0).then_some(0).or_else(|| a.nodes.get(prev as usize - 1).map(|n| n.2)) else {

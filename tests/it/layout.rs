@@ -266,3 +266,23 @@ fn a_formula_breaks_around_its_braced_parts() {
         assert!(got.len() == 1 && got[0].starts_with("overfull-line"), "{math}: {got:?}");
     }
 }
+
+/// The kernel of LaTeX 2026-11-01 reserves thousands of PDF objects as a LuaLaTeX run starts, before any paragraph.
+#[test]
+fn whatsits_in_a_row_fill_no_paragraph() {
+    let run = |body: &str| {
+        let mut cfg = Config {
+            engine: Some(satex::engine::engines::Engine::PdfTeX),
+            kernel: Some(satex::engine::Kernel::None),
+            ..crate::support::config()
+        };
+        cfg.limits.paragraph_items = 50;
+        let source = format!(
+            "\\catcode`\\{{=1 \\catcode`\\}}=2 \\catcode`\\#=6 \\pdfoutput=1\n\\count1=0 \\def\\x{{{body}\\advance\\count1 1 \\ifnum\\count1<60 \\expandafter\\x\\fi}}\n\\setbox0=\\vbox{{\\x}}\n\\end"
+        );
+        let analysis = Machine::analyze(&source, None, &cfg);
+        analysis.facts.diagnostics.iter().any(|d| d.code == satex::analysis::facts::Code::LimitReached)
+    };
+    assert!(run("\\kern1pt"), "the limit counts kerns");
+    assert!(!run("\\pdfobj reserveobjnum "), "whatsits in a row stand for one");
+}
