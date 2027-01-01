@@ -218,7 +218,7 @@ SaTeX loads the package alone, without options, in the class `load.alone`, sets 
 
 | Field | What it says |
 | --- | --- |
-| `type`, `initial` | `flag`, `bool`, `choice`, `value` or `style`, and whether the package sets it itself |
+| `type`, `initial` | `flag`, `bool`, `choice`, `value` or `style`, and whether the package sets it itself (`unknown` where the run does not show it) |
 | `implies`, `applies` | the features it switches on and the values it gives them |
 | `sets`, `loads`, `passes` | the switches it sets, the packages it loads, the options it passes on |
 | `governs` | the commands that are defined differently when it is set |
@@ -345,6 +345,8 @@ code  kind    key  detail
 ### occurrences
 
 When did something happen? It lists events with their place: a package identifying itself, an option passed to it, a heading, an environment that opens.
+
+An error is marked `possible: true` where SaTeX did not know a value it depends on. TeX may not raise it then.
 
 ```text
 $ satex query occurrences -f samples/paper.tex --filter 'kind=identification'
