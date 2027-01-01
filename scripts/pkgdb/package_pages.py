@@ -169,6 +169,9 @@ def described_as(name, entry, documented):
     return text if audience == "user" and len(re.findall(r"[^\W\d_]{2,}", text)) > 1 else None
 
 
+CREATED = 12  # names that a command creates, of all that it does, shown on its row
+
+
 def command(name, entry, documented):
     """A command as a page shows it. A field that is not known is left out."""
     creates = entry.get("creates", [])
@@ -183,7 +186,7 @@ def command(name, entry, documented):
         "doc": described_as(name, entry, documented) or None,
         "man": 1 if documented.get(name[1:], ("",))[0] == "user" else None,
         "maybe": None if entry.get("certain", True) else 1,
-        "fx": [x if isinstance(x, str) else json.dumps(x) for x in creates][:12],
+        "fx": [x if isinstance(x, str) else json.dumps(x) for x in creates][:CREATED],
         "fam": entry.get("fam"),  # the families of `keys` its argument reads
         # for [`nature`], no page shows it
         "h": entry.get("h"),

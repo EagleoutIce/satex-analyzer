@@ -2344,10 +2344,37 @@ class Verdicts(unittest.TestCase):
 
     def test_the_end_of_an_environment_is_no_command_that_can_go(self):
         now = {"cmds": [{"n": "\\x", "k": "environment"}, {"n": "\\y", "k": "macro"}]}
-        self.assertTrue(gone.closes(("cmds", "\\endx"), now))
+        self.assertTrue(gone.closes(("cmds", "\\endx"), {}, now))
         for none in "\\endy", "\\endz", "\\x":
-            self.assertFalse(gone.closes(("cmds", none), now))
-        self.assertFalse(gone.closes(("cmds", "\\endx", "keys"), now), "a part of it that is lost")
+            self.assertFalse(gone.closes(("cmds", none), {}, now))
+        self.assertFalse(gone.closes(("cmds", "\\endx", "keys"), {}, now), "a part of it that is lost")
+        row = lambda name, line: {"n": name, "f": 0, "l": line}
+        self.assertTrue(gone.closes(("cmds", "\\endy"), {"cmds": [row("\\y", 3), row("\\endy", 3)]}, now))
+        self.assertFalse(gone.closes(("cmds", "\\endy"), {"cmds": [row("\\y", 3), row("\\endy", 4)]}, now))
+
+    def test_a_name_past_those_a_row_shows_is_not_gone(self):
+        row = lambda n: {"cmds": [{"n": "\\x", "fx": [f"\\{i}" for i in range(n)]}]}
+        path = ("cmds", "\\x", "fx", "\\last")
+        self.assertTrue(gone.crowded(path, row(package_pages.CREATED)))
+        self.assertFalse(gone.crowded(path, row(package_pages.CREATED - 1)))
+
+    def test_what_a_load_that_stopped_told_is_not_gone_with_one_that_loads(self):
+        failed, loads = {"engines": {"pdflatex": "error: no font"}}, {"engines": {"lualatex": "ok"}}
+        path = ("effects", "catcode of _")
+        self.assertTrue(gone.loads_first(path, failed, loads))
+        self.assertTrue(gone.loads_first(("own", "a.sty", *path), {"own": {"a.sty": failed}}, {"own": {"a.sty": loads}}))
+        for was, now in (loads, loads), (failed, failed), ({}, loads):
+            self.assertFalse(gone.loads_first(path, was, now))
+        self.assertFalse(gone.loads_first(("engines", "pdflatex"), failed, loads))
+
+    def test_a_load_that_fails_with_a_shell_too_says_what_the_shell_run_did(self):
+        stops = lambda why: {"occurrences": [{"kind": "error", "detail": why}]}
+        runner = mock.Mock()
+        runner.ask.side_effect = [(stops("needs a shell"), "", 1), (None, "stopped after 90 s", 90)]
+        with mock.patch.object(one_run, "raised", lambda got: [(got["occurrences"][0]["detail"], "a", 1)]):
+            with mock.patch.object(one_run, "doubt", lambda got: ""):
+                _, _, settings, said = one_run.tried(runner, None, "a.sty", "plain", [], 90)
+        self.assertEqual((settings, said["pdftex"]["shell"]["error"]), ({}, "stopped after 90 s"))
 
     def test_text_satex_could_not_tell_never_was_a_name(self):
         self.assertTrue(gone.unread(("loads", "package \\\x02unknown name\x0412")))

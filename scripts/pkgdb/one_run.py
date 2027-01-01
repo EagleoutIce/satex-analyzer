@@ -370,10 +370,14 @@ def tried(runner, tree, full, form, queries, limit):
     got, why, _ = ask("pdftex", {})
     if got is None:
         return why, "pdftex", {}, {}
-    settings = {}
-    if raised(got) and (with_shell := ask("pdftex", SHELL)[0]) and not raised(with_shell):
-        got, settings = with_shell, SHELL
-    said = {"pdftex": answer(got)}
+    settings, shelled = {}, {}
+    if raised(got):
+        with_shell, why, _ = ask("pdftex", SHELL)
+        if with_shell is not None and not raised(with_shell):
+            got, settings = with_shell, SHELL
+        else:  # kept: the error without a shell may ask for one, which tells nothing of what stops the load with it
+            shelled = {"shell": answer(with_shell, why)}
+    said = {"pdftex": answer(got) | shelled}
     if form == "latex2e":
         brief = lambda engine: ask(engine, settings, ERRORS)
         said = elsewhere(brief, engines_of(tree), said["pdftex"], tree.year == runner.newest)

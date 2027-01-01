@@ -4,6 +4,7 @@ own keys and what a list's entry is called, so that a new field is compared unas
 import json
 
 from .one_run import JAPANESE
+from .package_pages import CREATED
 
 CALLED = ("n", "name", "feature", "id")  # what an entry of a list is called
 NAMED = ("cmds", "keys", "changed")  # fields whose entries are one of a kind over all pages
@@ -81,12 +82,31 @@ def unread(path):
     return any("\x02" in part for part in path)
 
 
-def closes(path, now):
-    """Whether `path` is the `\\end…` command of an environment the page has."""
+def closes(path, was, now):
+    """Whether `path` is the `\\end…` command of an environment the page has: its other command is one, or was
+    written with it, at the same line, as `\\newenvironment` does."""
     if path[0] != "cmds" or len(path) != 2 or not path[1].startswith("\\end"):
         return False
     begin = "\\" + path[1].removeprefix("\\end")
-    return any(c["n"] == begin and c.get("k") == "environment" for c in now.get("cmds", ()))
+    at = {c["n"]: (c.get("f"), c["l"]) for c in was.get("cmds", ()) if "l" in c}
+    written = begin in at and at[begin] == at.get(path[1])
+    return any(c["n"] == begin and (written or c.get("k") == "environment") for c in now.get("cmds", ()))
+
+
+def crowded(path, now):
+    """Whether `path` is a name a command creates, of which the page shows only the first, and shows as many now."""
+    if path[0] not in ("cmds", "changed") or len(path) != 4 or path[2] != "fx":
+        return False
+    return any(c["n"] == path[1] and len(c.get("fx", ())) == CREATED for c in now.get(path[0], ()))
+
+
+def loads_first(path, was, now):
+    """Whether no engine loaded the file of `path` and one does now: what a load says that stops at an error is no
+    fact of the package, such as the catcodes of expl3 that it leaves on."""
+    if path[0] == "own" and len(path) > 2:
+        was, now, path = was["own"][path[1]], now.get("own", {}).get(path[1], {}), path[2:]
+    loads = lambda page: "ok" in page.get("engines", {}).values()
+    return path[0] not in ("engines", "works") and "engines" in was and not loads(was) and loads(now)
 
 
 def explained(path, was, now):
@@ -177,8 +197,9 @@ def compared(old, new):
             if kind in ("pages", "ctan", "git"):
                 for path in lost(was, now):
                     of_source = explained(path, was, now) or narrowed(path, was, now)
-                    no_name = unasked(path, now) or unread(path) or closes(path, now)
-                    if path not in stands and not of_source and not no_name:
+                    no_name = unasked(path, now) or unread(path) or closes(path, was, now)
+                    no_loss = no_name or crowded(path, now) or loads_first(path, was, now)
+                    if path not in stands and not of_source and not no_loss:
                         said(f"{kind}: {path[0]}", f"{name} {'/'.join(path[1:])}".strip())
             elif kind == "manuals":
                 if was.get("rev") == now.get("rev"):
