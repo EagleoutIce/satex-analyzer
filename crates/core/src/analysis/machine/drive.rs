@@ -909,6 +909,14 @@ impl<'a> Machine<'a> {
         self.cut_taint.is_some_and(|floor| !self.input.iter().skip(floor).any(file))
     }
 
+    pub(crate) fn error_is_sure(&self, text: &str, exact: bool) -> bool {
+        let followed = self.scratch.approximations == self.scratch.approximations_at_command
+            && !self.approximated
+            && !self.read_outside
+            && !self.behind_cut();
+        (exact || followed) && !text.contains('\u{2}')
+    }
+
     pub(crate) fn certain_error(&mut self, text: &str, exact: bool, span: Span) {
         if let Some(watch) = &mut self.probe {
             let certain =
@@ -921,12 +929,7 @@ impl<'a> Machine<'a> {
             && self.dropping.is_none()
             && self.may_refute(span)
         {
-            let certain = exact
-                || (self.scratch.approximations == self.scratch.approximations_at_command
-                    && !self.approximated
-                    && !self.read_outside
-                    && !self.behind_cut());
-            let certain = certain && !text.contains('\u{2}');
+            let certain = self.error_is_sure(text, exact);
             // Only library code is assumed to compile, so errors from the document's text are kept.
             if certain && !self.reading_library() {
                 return;

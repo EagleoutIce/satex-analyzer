@@ -264,3 +264,20 @@ fn a_single_run_says_whether_it_settles_the_build() {
     }
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// The package database and scripts read from this list which errors TeX raises.
+#[test]
+fn an_error_of_an_unknown_value_is_marked_possible() {
+    if !installed() {
+        return;
+    }
+    let path = project("possible").join("a.tex");
+    let source = "\\documentclass{article}\\errmessage{Sure}\\errmessage{Got \\the\\pdfelapsedtime}\
+        \\begin{document}x\\end{document}\n";
+    let rows = satex::queries::query::occurrences_of(&run(&path, source, &config()), |_| true);
+    let of = |said: &str| {
+        let is = |r: &&Record| r["kind"] == "message" && r["key"].as_str().is_some_and(|key| key.starts_with(said));
+        rows.iter().find(is).unwrap_or_else(|| panic!("no {said}: {rows:?}")).get("possible").cloned()
+    };
+    assert_eq!((of("Sure"), of("Got")), (None, Some(true.into())));
+}

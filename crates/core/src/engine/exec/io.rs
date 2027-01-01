@@ -609,10 +609,12 @@ impl Machine<'_> {
         if self.probe.is_none() {
             self.note_missing_file_error(&text, at);
         }
+        let possible = error && !self.error_is_sure(&text, false);
         let text = crate::analysis::machine::without_serials(&text).into_owned();
         let typed = self.typed_runs(&expanded, &text);
         if let Some(node) = self.occurrence_written(OccKind::Message, text, Some(name), at, written.into(), typed) {
             self.reads_value(node, &raw);
+            self.note_possible(node, possible);
         }
     }
 

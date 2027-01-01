@@ -2976,6 +2976,9 @@ fn occurrences_among(analysis: &Analysis, keep: impl Fn(&crate::analysis::facts:
             record.insert("section".into(), json!(occ.section));
             record.insert("package".into(), symbol(analysis, occ.package));
             record.insert("node".into(), json!(occ.node));
+            if occ.possible {
+                record.insert("possible".into(), json!(true));
+            }
             record
         })
         .collect()

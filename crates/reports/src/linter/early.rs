@@ -62,6 +62,7 @@ fn occurrence(kind: OccKind, key: &str, detail: Option<&str>, span: Span) -> Occ
         arg: None,
         draws: false,
         number: None,
+        possible: false,
     }
 }
 

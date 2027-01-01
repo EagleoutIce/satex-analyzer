@@ -440,6 +440,8 @@ struct CachedOccurrence {
     draws: bool,
     #[serde(default)]
     number: Option<String>,
+    #[serde(default)]
+    possible: bool,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -3931,6 +3933,7 @@ impl Machine<'_> {
                 node: node_id,
                 section: o.section.as_deref().map(Rc::from),
                 certain,
+                possible: o.possible,
             });
         }
         for c in &st.colors {
@@ -5228,6 +5231,7 @@ impl Machine<'_> {
                 arg: o.arg.map(|(a, b)| (span_out(a, site), span_out(b, site))),
                 draws: o.draws,
                 number: o.number.clone(),
+                possible: o.possible,
             })
             .collect();
         let colors: Vec<CachedColorDef> = self

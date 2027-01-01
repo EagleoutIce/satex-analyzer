@@ -267,6 +267,9 @@ pub struct Occurrence {
     /// What `\the<level>` gave where a heading or caption starts its contents line with it.
     #[serde(default)]
     pub number: Option<String>,
+    /// An error that may come of an approximation alone.
+    #[serde(default)]
+    pub possible: bool,
 }
 
 #[derive(PartialEq, Clone, serde::Serialize, serde::Deserialize)]

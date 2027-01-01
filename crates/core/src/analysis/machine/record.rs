@@ -633,8 +633,17 @@ impl<'a> Machine<'a> {
             certain: context.certain,
             written: context.written.clone(),
             typed: context.typed.clone(),
+            possible: false,
         });
         node
+    }
+
+    /// One record may stand for the same error of several paths: it is possible only if all are.
+    pub(crate) fn note_possible(&mut self, node: NodeId, possible: bool) {
+        let fresh = self.out.facts.occurrences.len().checked_sub(1);
+        let Some(at) = self.out.facts.occurrences.iter().rposition(|o| o.node == node) else { return };
+        let o = &mut self.out.facts.occurrences[at];
+        o.possible = possible && (o.possible || fresh == Some(at));
     }
 
     pub(crate) fn exact(&self) -> bool {
