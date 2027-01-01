@@ -14271,13 +14271,15 @@
     const b = pdfCaret?.view === 'pdf' && (pdfImg(pdfCaret.page)?.__build ?? pdf);
     if (!b || !texReady || running > 0 || !typesetRows || tsText[0] !== state.file || tsText[1] !== g.text || pdfBuiltText(b) !== g.text) return;
     const ways = pdfWays(g), of = pdfWaysOf, many = PE.textRows(pdfParaWords(b, g.at).filter((t) => t.w)).length > 1, other = many ? 'one' : 'many';
-    if (ways[other] || of.asked === typesetRows || !PE.callAround(g.text, g.at)) return;
+    // (the page alone shows that one line is centred, not that a box centres it)
+    const known = ways[other] && (!many || ways.box !== undefined);
+    if (known || of.asked === typesetRows || !PE.callAround(g.text, g.at)) return;
     of.asked = typesetRows;
     lsp('satex/otherForm', { textDocument: { uri: uri(state.root ?? state.file) }, path: uri(state.file), position: pdfPos(g.text, g.at), many }).then((r) => {
-      if (!r?.shape || of !== pdfWaysOf || ways[other]) return;
+      if (!r?.shape || of !== pdfWaysOf) return;
       const form = PE.formOf(r);
-      ways[other] = form.shape;
-      if (many) ways.box = form.box;
+      ways[other] ??= form.shape;
+      if (many) ways.box ??= form.box;
       if (pdfSeen().text !== g.text) pdfCaretDrawNow();
     }).catch(() => {});
   }
@@ -14297,12 +14299,13 @@
   }
   /** The line box of a row (its words `ws` in order) among SyncTeX boxes `bs`: the innermost `(` around it on its
    * baseline that is more than the row's own width (a centered caption's text box is not), else the widest; null if none.
-   * A row whose first words hang out of its box on the left (an item's label) has the box of the words after them. */
-  function pdfLineBox(bs, ws) {
+   * A row whose first words hang out of its box on the left (an item's label) has the box of the words after them.
+   * `wide`: the line width a run told (bp), whose box a full line fills as a centred caption's text box does. */
+  function pdfLineBox(bs, ws, wide) {
     if (!ws.length) return null;
     const l = ws[0][1], r = ws.at(-1)[3], t = Math.min(...ws.map((v) => v[2])), d = Math.max(...ws.map((v) => v[4]));
     const around = pdfBy(bs, 'page', (x) => x.page).get(ws[0][0])?.filter((y) => y.kind === '(' && y.y >= t && y.y <= d + 0.5 && y.x - 1 <= l && r <= y.x + y.w + 1).sort((p, q) => p.w - q.w) ?? [];
-    return around.find((y) => l - y.x > 1 || y.x + y.w - r > 1) ?? around.at(-1) ?? pdfLineBox(bs, ws.slice(1));
+    return around.find((y) => Math.abs(y.w - wide) < 0.5) ?? around.find((y) => l - y.x > 1 || y.x + y.w - r > 1) ?? around.at(-1) ?? pdfLineBox(bs, ws.slice(1), wide);
   }
   /** How far below the baseline text `t` in font `f` reaches (bp). */
   function pdfDepth(f, t) {
@@ -14833,7 +14836,7 @@
       // 1.2 em), from the paragraph's left edge, painted over what the page set there
       // the edges: the line box of A's row (its left the margin an indent starts from, its right as wide as the line
       // may get), else the paragraph's widest row
-      const hb = face ? face.box : pdfLineBox(b.boxes, pdfImgWords(img).filter((v) => Math.abs(v[4] - w[4]) < 1).sort((x, y) => x[1] - y[1]));
+      const hb = face ? face.box : pdfLineBox(b.boxes, pdfImgWords(img).filter((v) => Math.abs(v[4] - w[4]) < 1).sort((x, y) => x[1] - y[1]), pdfWays(g).many?.width * 72 / 72.27);
       const onPage = para.filter((t) => t.w[0] === w[0]), right = Math.max(hb ? hb.x + hb.w : 0, ...onPage.map((t) => t.w[3])), left = Math.min(hb ? hb.x : Infinity, ...onPage.map((t) => t.w[1]));
       const bases = [...new Set(onPage.filter((t) => !shown || t.s < shown.s || t.s >= shown.e).map((t) => Math.round(t.w[4] * 4) / 4))].sort((p, q) => p - q), steps = bases.slice(1).map((v, i) => v - bases[i]).filter((d) => d > f.size * 0.8 && d < f.size * 2.5).sort((p, q) => p - q);
       const skip = steps.length ? steps[steps.length >> 1] : f.size * 1.2;
@@ -14928,7 +14931,7 @@
       // (a row that fills its line tells neither: as seen before)
       if (oneRow && line.length && (mid || !ways.one || right - line.at(-1)[3] > 4)) ways.one = mid ? PDF_MID : ran?.shape;
       // (the run of this very text set it as a box, not a paragraph, with glue that fills its line: centred by it)
-      else if (form?.box && tsText[1] === g.text) ways.one = PDF_MID;
+      else if (form?.box && tsText[1] === g.text) Object.assign(ways, { one: PDF_MID, box: true });
       const one = whole && !up.length && stop - line[0][1] + later.reduce((n, r) => n + r.pieces.reduce((m, q) => m + q.gap + q.n, 0), 0) <= right - left;
       // (several lines: as the run set this text, or one it broke)
       if (ran && (ran.linebreaks?.length > 1 || !one && tsText[1] === g.text)) ways.many = ran.shape;
