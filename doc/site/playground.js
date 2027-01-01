@@ -571,6 +571,9 @@
   let hang = HANG_MS;
   // a server starting (an instance over every file) is given the start's own limit, restart() says when that passes
   const hangLimit = () => self.satexHangMs ?? (act.phase === 'Starting' ? START_MS + 5000 : hang);
+  /** Called before an answer becomes owed: silence counts from there, as an idle worker had nothing to say. */
+  const owing = () => running > 0 || pending.size || calls.owes().length;
+  const owe = () => { if (!owing()) lastHeard = performance.now(); };
   /** The bytes of the analyzer's memory, as its last answer said. */
   let analyzerHeap = 0;
   let lastHeard = performance.now(), recovering = false, maxGap = 0, recoveries = 0, recent = [];
@@ -663,11 +666,11 @@
     if (act.phase === 'Analyzing' && !running && !analysisQueued && !pending.size && performance.now() - act.changed > 10000) { if (heldFindings) publish(heldFindings); phase(); }
     // a step that says nothing new for a while (a kernel cache built) shows its time, so the line is seen to live
     else if (act.phase && performance.now() - act.changed > 5000 && status.textContent === act.shown) busy(act.phase, act.text, act.args);
-    if (!recovering && !halted && performance.now() - lastHeard > hangLimit() && (running > 0 || pending.size || calls.owes().length))
+    if (!recovering && !halted && performance.now() - lastHeard > hangLimit() && owing())
       recoverWorker(`no answer for ${Math.round(hangLimit() / 1000)} s`);
   }, 2000);
   const ask = (msg, transfer = []) => {
-    const asked = line_.then(() => calls.ask((req) => post({ ...msg, req }, transfer), msg.type));
+    const asked = line_.then(() => { owe(); return calls.ask((req) => post({ ...msg, req }, transfer), msg.type); });
     line_ = asked.catch(() => {});
     return asked;
   };
@@ -732,6 +735,7 @@
   const order = new Map();
   let running = 0, lspLast = 0;
   function lspSend(message, runs) {
+    owe();
     order.set(++lspLast, runs);
     running += +runs;
     if (textsSent) Atomics.add(textsSent, 1, 1);
@@ -801,6 +805,7 @@
     // (the echo's questions are asked key by key: by mail also while nothing runs, the answer comes between two keys)
     const echoed = /^satex\/(hyphenate|break|mathwidths|commandText|fontAt)$/.test(method);
     if (!notify && mailbox && (echoed || running > 0 && (read && soon || placed && read || offers || method === 'completionItem/resolve' || method === 'satex/holds')) && mailFits(message)) {
+      owe();
       const reply = new Promise((resolve, reject) => pending.set(message.id, { resolve, reject, label: questionOf(method, params), at: performance.now(), mail: message }));
       mails.push(message);
       mailNext();
