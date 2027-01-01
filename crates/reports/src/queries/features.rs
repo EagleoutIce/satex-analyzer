@@ -290,6 +290,7 @@ fn read_off(analysis: &Analysis, package: &str, tried: &Tried, mut steps: u64, a
         let of = |&j: &usize| if shown.contains(&j) { keys[j].id.clone() } else { keys[j].parent.clone() };
         json!(set.iter().map(of).collect::<BTreeSet<_>>())
     };
+    let whole = crate::queries::verdict::incomplete(analysis, 0).is_none();
     let mut features = Vec::new();
     for (i, key) in keys.iter().enumerate().filter(|(i, _)| shown.contains(i)) {
         let mut record = place(analysis, key.span);
@@ -317,8 +318,17 @@ fn read_off(analysis: &Analysis, package: &str, tried: &Tried, mut steps: u64, a
         let others: BTreeSet<usize> =
             groups.flat_map(|(_, members)| members.iter().copied()).filter(|&j| j != i).collect();
         record.insert("alternatives".into(), names(&others));
-        let holds = key.kind == Kind::Option && effects.initial[i] && effects.loads[i].is_empty();
-        record.insert("initial".into(), json!(key.initial || holds));
+        // Giving it changes nothing: that shows it is on, unless it also loads. A load that did not run to its
+        // end shows neither that nor that it is off.
+        let option = key.kind == Kind::Option;
+        let holds = option && effects.initial[i] && effects.loads[i].is_empty();
+        let unknown = option && (key.initial == Some(false) || effects.initial[i] || !whole);
+        let initial = match key.initial == Some(true) || (whole && holds) {
+            true => json!(true),
+            false if unknown => json!("unknown"),
+            false => json!(false),
+        };
+        record.insert("initial".into(), initial);
         record.insert("usage".into(), effects.usage[i].map_or(Json::Null, |u| json!(u)));
         record.insert("sets".into(), json!(effects.sets[i]));
         record.insert("changes".into(), json!(effects.changes[i]));

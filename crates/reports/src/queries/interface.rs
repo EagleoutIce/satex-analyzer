@@ -85,8 +85,9 @@ pub struct Key {
     pub guessed: bool,
     pub may: bool,
     pub applied: Vec<Span>,
-    /// The package's own `\ExecuteOptions` ran it before the document's options (clsguide § 4.4).
-    pub initial: bool,
+    /// The load without options ran its code from the package's own text (clsguide § 4.4), by whatever
+    /// command: `Some(false)` where only on an undecided arm.
+    pub initial: Option<bool>,
     first: Option<Rc<MacroDef>>,
     /// The family and name an option's key has there. A declared option has none.
     pub stored: Option<(String, String)>,
@@ -117,7 +118,7 @@ fn node(id: String, parent: String) -> Key {
         guessed: false,
         may: false,
         applied: Vec::new(),
-        initial: false,
+        initial: None,
         first: None,
         stored: None,
     }
@@ -420,22 +421,18 @@ pub(crate) fn interface(analysis: &Analysis, package: &str, tried: &Tried) -> Ve
     for e in analysis.facts.expansions.iter() {
         applied.entry(e.name).or_default().push(e.span);
     }
-    // What the package's `\ExecuteOptions` ran: its options before the document's (clsguide § 4.4).
-    let execute = sym("ExecuteOptions");
-    let initial: BTreeSet<String> = (analysis.facts.expansions.iter())
-        .filter(|e| Some(e.name) == execute && e.package.is_some_and(|p| stem(analysis.interner.name(p)) == root))
-        .filter_map(|e| e.arguments.first())
-        .flat_map(|list| {
-            let list = analysis.spelled(list);
-            list.split(',').filter_map(|o| Some(o.split('=').next()?.trim().to_string())).collect::<Vec<_>>()
-        })
-        .collect();
+    // Without options, only the package itself runs an option's code: whatever ran it is on by default.
+    let mut initial: BTreeMap<Sym, bool> = BTreeMap::new();
+    for e in analysis.facts.expansions.iter() {
+        if e.package.is_some_and(|p| stem(analysis.interner.name(p)) == root) {
+            *initial.entry(e.name).or_default() |= e.cds.is_empty();
+        }
+    }
     for k in out.values_mut() {
         let Some(code) = k.code else { continue };
         k.applied = applied.remove(&code).unwrap_or_default();
         k.may = analysis.facts.defs.iter().filter(|d| d.name == code).all(|d| !d.certain);
-        k.initial =
-            k.kind == Kind::Option && k.id.strip_prefix(&format!("{root}/")).is_some_and(|o| initial.contains(o));
+        k.initial = initial.get(&code).copied().filter(|_| k.kind == Kind::Option);
         let mut made = analysis.facts.defs.iter().filter(|d| d.name == code && owned(analysis, d, package));
         if k.recorded.is_none()
             && let (Some(first), Some(last)) = (made.next(), made.last())

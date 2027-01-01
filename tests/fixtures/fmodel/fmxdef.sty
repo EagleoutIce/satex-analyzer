@@ -1,0 +1,8 @@
+\ProvidesPackage{fmxdef}[2026/01/01 v1 feature model fixture: a default that a later load reads]
+\RequirePackage{xkeyval}
+\newcommand*\fmxd@size{}
+\DeclareOptionX{10pt}{\renewcommand*\fmxd@size{0}}
+\DeclareOptionX{11pt}{\renewcommand*\fmxd@size{1}}
+\ExecuteOptionsX{10pt}
+\ProcessOptionsX
+\input{size1\fmxd@size.clo}

@@ -426,6 +426,14 @@ fn a_required_value_is_said_not_given_as_a_default() {
 }
 
 #[test]
+fn an_option_the_package_executes_is_initial_by_any_command() {
+    let rows = model("fmxdef");
+    // `\ExecuteOptionsX`, and what it set is read by a load after `\ProcessOptionsX`
+    assert_eq!(row(&rows, "fmxdef/10pt")["initial"], true, "{rows:#?}");
+    assert_eq!(row(&rows, "fmxdef/11pt")["initial"], false, "{rows:#?}");
+}
+
+#[test]
 fn an_option_that_changes_nothing_is_initial() {
     let rows = hooked();
     assert_eq!(row(&rows, "fmhook/kept")["initial"], true, "{rows:#?}");

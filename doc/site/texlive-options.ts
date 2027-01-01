@@ -85,7 +85,7 @@ function shapeOf(row: Row): string {
 
 function line(row: Row, shown: Shown): string {
   const marks = [
-    row.initial ? 'default' : '',
+    row.initial === true ? 'default' : '',
     row.default && !SWITCHES.has(row.type ?? '') ? `${row.default} if you give no value` : '',
     row.usage === 'load' ? 'only while loading' : '',
     row.may ? 'not always there' : '',
@@ -101,7 +101,7 @@ const MANY = 24;
 function chips(rows: Row[], shown: Shown): string {
   const chip = (row: Row) => {
     const error = row.errors?.length ? `<small class="tl-error" tabindex="0">raises an error<span role="tooltip">${esc(row.errors[0])}</span></small>` : '';
-    return `${entry(row, shown)}${button(row, '', row.initial ? 'default' : '')}${error}</li>`;
+    return `${entry(row, shown)}${button(row, '', row.initial === true ? 'default' : '')}${error}</li>`;
   };
   const list = (of: Row[]) => `<ul class="tl-members">${of.map(chip).join('')}</ul>`;
   const about_ = '<div class="tl-about"></div>';
@@ -139,7 +139,7 @@ function outcome(rows: Row[], given: Given[], link: Link): Outcome {
   for (const row of on) states.set(row.feature, 'given');
   for (const set of new Set(on.flatMap((row) => row.group ?? []))) {
     const inSet = (row: Row) => row.group?.includes(set), members = on.filter(inSet).map((row) => row.feature);
-    for (const row of rows.filter((r) => r.initial && inSet(r) && !states.has(r.feature))) states.set(row.feature, 'replaced');
+    for (const row of rows.filter((r) => r.initial === true && inSet(r) && !states.has(r.feature))) states.set(row.feature, 'replaced');
     if (members.length < 2) continue;
     members.forEach((feature) => states.set(feature, 'either'));
     say(false, `Only one of ${members.map(name).join(', ')} counts.`);
