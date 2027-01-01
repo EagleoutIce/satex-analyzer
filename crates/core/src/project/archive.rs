@@ -211,12 +211,32 @@ fn unpack(bytes: &[u8], cfg: &Config) -> Result<PathBuf, String> {
         return Err(format!("unpacking: {e}"));
     }
     if std::fs::rename(&part, &dir).is_err() {
+        let filled = fill(&part, &dir, &found);
         _ = std::fs::remove_dir_all(&part);
-        if !marker.exists() {
-            return Err(format!("{}: cannot be created", dir.display()));
-        }
+        filled.map_err(|e| format!("{}: cannot be created: {e}", dir.display()))?;
     }
     Ok(single(&dir))
+}
+
+/// Adds to `dir` what it lacks, the marker last. Its own files stay, since another run may read them.
+fn fill(part: &Path, dir: &Path, found: &Files) -> std::io::Result<()> {
+    let marker = dir.join(MARKER);
+    if marker.exists() {
+        return Ok(());
+    }
+    for (path, data) in &found.files {
+        let at = dir.join(path);
+        let there = || crate::util::read_whole(&at).is_ok_and(|held| held == *data);
+        if there() {
+            continue;
+        }
+        if let Some(parent) = at.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        // another run may have moved it in meanwhile
+        std::fs::rename(part.join(path), &at).or_else(|e| if there() { Ok(()) } else { Err(e) })?;
+    }
+    std::fs::rename(part.join(MARKER), &marker).or_else(|e| if marker.exists() { Ok(()) } else { Err(e) })
 }
 
 fn single(dir: &Path) -> PathBuf {

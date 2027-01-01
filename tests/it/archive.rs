@@ -160,6 +160,38 @@ fn the_package_of_an_archive_is_loaded_by_name() {
     assert_eq!(package.loadable(), ["demo"]);
 }
 
+/// Several runs unpack one archive at once, into nothing and into a folder that lost its marker and a file.
+#[test]
+fn runs_that_unpack_at_once_all_succeed() {
+    let dir = scratch("at-once");
+    let cfg = config(&dir);
+    let file = dir.join("demo.tar.gz");
+    std::fs::write(&file, gzip(&tar(&files()))).unwrap();
+    let all = || {
+        let roots: Vec<PathBuf> = std::thread::scope(|scope| {
+            let runs: Vec<_> =
+                (0..8).map(|_| scope.spawn(|| archive::open(&file, &cfg).unwrap().unwrap().root)).collect();
+            runs.into_iter().map(|run| run.join().unwrap()).collect()
+        });
+        for (name, data) in files() {
+            assert_eq!(std::fs::read(roots[0].join(name.trim_start_matches("demo/"))).unwrap(), data);
+        }
+        assert!(roots.iter().all(|root| *root == roots[0]));
+        roots[0].clone()
+    };
+    let root = all();
+    let store = root.parent().unwrap();
+    std::fs::remove_file(store.join(".satex-unpacked")).unwrap();
+    // Windows removes no read-only file
+    let lost = root.join("README");
+    let mut mode = std::fs::metadata(&lost).unwrap().permissions();
+    mode.set_readonly(false);
+    std::fs::set_permissions(&lost, mode).unwrap();
+    std::fs::remove_file(&lost).unwrap();
+    assert_eq!(all(), root);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn an_archive_that_leaves_its_folder_is_refused() {
     let dir = scratch("evil");
