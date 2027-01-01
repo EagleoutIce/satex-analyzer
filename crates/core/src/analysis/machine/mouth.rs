@@ -971,8 +971,9 @@ impl<'a> Machine<'a> {
     }
 
     /// What a recorded call puts back stays its own, or the call would end with its list while its text still waits.
+    /// Not on split paths: they meet by the levels of their input, which must not tell which calls each has recorded.
     pub(super) fn push_returned(&mut self, tokens: &[Token]) {
-        if !self.call_rec_ends()
+        if !(self.call_rec_ends() && self.exact())
             && matches!(self.input.last(), Some(Frame::Returned(_)))
             && let Some(Frame::Returned(top)) = self.input.last_mut()
         {
