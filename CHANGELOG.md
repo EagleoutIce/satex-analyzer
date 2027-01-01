@@ -6,6 +6,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 ## Unreleased
 
 ### Fixed
+- `fix` **Slanted symbols.** The drawn symbol search also reads a drawing leaned either way, so a slanted `+` is not taken for `\ne`.
 - `fix` **Registers of stored packages.** A package loaded inside a stored one no longer keeps the register numbers of another document.
 - `fix` **Section signatures.** `\section` keeps its arguments with cleveref.
 - `fix` **Signatures in packages.** `\caption` keeps its arguments with hyperref, as commands are tried inside environments in the document body.

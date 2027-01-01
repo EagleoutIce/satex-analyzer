@@ -118,7 +118,7 @@ self.satexDraw = Object.assign((
   // drawn in the font that sets it. The drawing and each glyph are cut to their ink, scaled into one
   // square with their aspect kept. Two shapes are as far apart as their direction fields (which way the centre
   // lines run, where), plus a little for the gaps between their outlines and the numbers of their holes. The
-  // drawing is also tried turned a little either way, for a hand tilts what it writes. The weights are fitted
+  // drawing is also tried turned or slanted a little either way, for a hand tilts what it writes. The weights are fitted
   // on the tune set of draw-bench.mjs.
   const FLASH_MS = 1200; // how long "copied" or a check mark stays
   const PAD_SIDE = 256; // the pad's canvas in draw.html
@@ -142,6 +142,8 @@ self.satexDraw = Object.assign((
     turn: 15,
     shrink: 0.75,
     turned: 2,
+    // and slanted either way, as that much sideways per height, at the same cost: a hand also leans what it writes
+    lean: 0.2,
     // no cap on time: more packages may only add matches, never crowd one out
     refine: 1e9,
     off: ['emoji', 'twemojis'],
@@ -602,7 +604,7 @@ self.satexDraw = Object.assign((
       }, [idx.buffer, score.buffer, head.buffer]);
       spent = now() - t;
     }
-    /** How far glyph `g` is from the drawing: as drawn, or turned a little at DRAW.turned more. */
+    /** How far glyph `g` is from the drawing: as drawn, or turned or slanted a little at DRAW.turned more. */
     function closest(g: Feat) {
       let best = apart(req!.f, g);
       for (const f of req!.turned ?? []) best = Math.min(best, apart(f, g) + DRAW.turned);
@@ -925,7 +927,7 @@ self.satexDraw = Object.assign((
   async function drawMatch(fresh = true) {
     // in a formula, the list is for the symbol chosen in it
     const from = formulaSign?.() ?? pad, mine = fresh ? ++matching : matching, list = $('draw-list'), f = features(from);
-    const tilted = f ? [turned(from, -DRAW.turn), turned(from, DRAW.turn)] : [];
+    const tilted = f ? [turned(from, -DRAW.turn), turned(from, DRAW.turn), turned(from, 0, -DRAW.lean), turned(from, 0, DRAW.lean)] : [];
     // the list shown is another drawing's until its match renders (the first one waits for the symbols to load)
     if (f && fresh) list.classList.add('refining');
     const { words, tests } = searchParse($<HTMLInputElement>('draw-search').value);
@@ -1000,12 +1002,13 @@ self.satexDraw = Object.assign((
       add: Float32Array.from(first, cost),
     });
   }
-  /** The features of `canvas` turned by `degrees` about its centre. */
-  function turned(canvas: Canvas, degrees: number) {
+  /** The features of `canvas` turned by `degrees` and slanted by `lean` about its centre. */
+  function turned(canvas: Canvas, degrees: number, lean = 0) {
     const m = mkDoc(canvas.width, canvas.height), g = m.getContext('2d', { willReadFrequently: true })!;
     g.translate(canvas.width / 2, canvas.height / 2);
     g.scale(DRAW.shrink, DRAW.shrink);
     g.rotate(degrees * Math.PI / 180);
+    g.transform(1, 0, lean, 1, 0, 0);
     g.drawImage(canvas, -canvas.width / 2, -canvas.height / 2);
     return features(m);
   }
