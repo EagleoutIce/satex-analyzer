@@ -2333,6 +2333,33 @@ class Verdicts(unittest.TestCase):
         now["own"]["a.sty"]["tls"]["2023"] = step(2024)
         self.assertFalse(gone.narrowed(path, was, now))
 
+    def test_an_engine_that_is_no_longer_asked_is_not_gone(self):
+        refused = {"engines": {"xelatex": "error: no font", "pdflatex": "error: no font"}}
+        of_a_file = ("own", "a.sty", "engines", "platex"), {"own": {"a.sty": refused}}
+        for path, now in (("engines", "platex"), refused), of_a_file:
+            self.assertTrue(gone.unasked(path, now))
+        self.assertFalse(gone.unasked(("engines", "platex"), {"engines": {"xelatex": "ok"}}))
+        self.assertFalse(gone.unasked(("engines", "xelatex"), refused))
+        self.assertFalse(gone.unasked(("engines", "platex"), {}))
+
+    def test_the_end_of_an_environment_is_no_command_that_can_go(self):
+        now = {"cmds": [{"n": "\\x", "k": "environment"}, {"n": "\\y", "k": "macro"}]}
+        self.assertTrue(gone.closes(("cmds", "\\endx"), now))
+        for none in "\\endy", "\\endz", "\\x":
+            self.assertFalse(gone.closes(("cmds", none), now))
+
+    def test_text_satex_could_not_tell_never_was_a_name(self):
+        self.assertTrue(gone.unread(("loads", "package \\\x02unknown name\x0412")))
+        self.assertFalse(gone.unread(("effects", "catcode of \t")))
+
+    def test_a_place_that_sets_only_known_names_asks_no_explain(self):
+        walk, asked = inside.Inside.__new__(inside.Inside), []
+        walk.found = {"docs": {}}
+        walk.ask = lambda lines, queries, probe: asked.extend(q["type"] for q in queries) or (
+            {"occurrences": [], "docs": []}, "", "d.tex")
+        self.assertEqual(walk.standing([], 3, set(), False), ({}, ""))
+        self.assertEqual(asked, ["occurrences", "docs"])
+
     def test_a_step_reaches_as_far_as_the_file_with_a_release_not_run(self):
         step = lambda to, *new: (2022, {"to": to, "gone": [], "sig": [], "new": list(new)})
         of = {"a": [step(2023)], "b": [step(2024, "\\x")]}

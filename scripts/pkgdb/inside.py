@@ -210,8 +210,9 @@ class Inside:
         """`{name: record}` of those of `names` that have a meaning at `line` of the document of `lines`, the errors
         of the run, None where it did not end."""
         asked = sorted({*names, *("\\end" + n[1:] for n in names)})
-        queries = [{"type": "explain", "names": asked, "at": f"{line}:1"}, {"type": "occurrences"}]
-        queries.append({"type": "docs"})
+        # satex refuses `explain` without a name
+        explain = [{"type": "explain", "names": asked, "at": f"{line}:1"}] if asked else []
+        queries = [*explain, {"type": "occurrences"}, {"type": "docs"}]
         if probe:  # what each takes is asked of them, and with it the key families its argument reads
             queries = with_families(queries, sorted(names))
         got, why, file = self.ask(lines, queries, probe)
@@ -219,7 +220,7 @@ class Inside:
             return None, why
         errors = [e for e in raised(got) if Path(e[1]).name == file]
         # a primitive has a record without a `tag`
-        there = {r["name"]: r for r in explained(got) if r.get("tag") != "undefined"}
+        there = {r["name"]: r for r in explained({"explain": [], **got}) if r.get("tag") != "undefined"}
         for r in got["docs"]:  # what the manuals say of the names, as [`described`] keeps it
             # a name may have words for its users and for its writers
             if "\\" + r["name"] in there and self.found["docs"].get(r["name"], ("",))[0] != "user":

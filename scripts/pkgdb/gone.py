@@ -3,6 +3,8 @@ own keys and what a list's entry is called, so that a new field is compared unas
 
 import json
 
+from .one_run import JAPANESE
+
 CALLED = ("n", "name", "feature", "id")  # what an entry of a list is called
 NAMED = ("cmds", "keys", "changed")  # fields whose entries are one of a kind over all pages
 # what says what is not done or wrong, or what one run cost: less of it is no loss
@@ -62,6 +64,29 @@ def narrowed(path, was, now):
     gone = [(kind, n) for kind in ("gone", "sig", "new") for n in step.get(kind, ()) if (kind, n)[: len(rest)] == rest]
     # at least one change has to be named and found: a path that names none is not explained by steps being there
     return bool(gone) and all(any(n in s.get(kind, ()) for s in inside) for kind, n in gone)
+
+
+def unasked(path, now):
+    """Whether `path` is an engine for Japanese, which is asked only where another engine loads the file."""
+    if path[0] == "own" and len(path) > 2:
+        now, path = now.get("own", {}).get(path[1], {}), path[2:]
+    said = now.get("engines", {})
+    if path[0] != "engines" or path[-1] not in JAPANESE.values() or not said:
+        return False
+    return not any(of.startswith("ok") for of in said.values())
+
+
+def unread(path):
+    """Whether `path` holds satex's mark of a text it could not tell, so no name."""
+    return any("\x02" in part for part in path)
+
+
+def closes(path, now):
+    """Whether `path` is the `\\end…` command of an environment the page has."""
+    if path[0] != "cmds" or not path[1].startswith("\\end"):
+        return False
+    begin = "\\" + path[1].removeprefix("\\end")
+    return any(c["n"] == begin and c.get("k") == "environment" for c in now.get("cmds", ()))
 
 
 def explained(path, was, now):
@@ -151,7 +176,9 @@ def compared(old, new):
                 continue
             if kind in ("pages", "ctan", "git"):
                 for path in lost(was, now):
-                    if path not in stands and not explained(path, was, now) and not narrowed(path, was, now):
+                    of_source = explained(path, was, now) or narrowed(path, was, now)
+                    no_name = unasked(path, now) or unread(path) or closes(path, now)
+                    if path not in stands and not of_source and not no_name:
                         said(f"{kind}: {path[0]}", f"{name} {'/'.join(path[1:])}".strip())
             elif kind == "manuals":
                 if was.get("rev") == now.get("rev"):
