@@ -210,7 +210,7 @@ fn a_probe_out_of_time_is_left() {
     let late = || satex::util::progress::due(std::time::Instant::now(), ask);
     assert_eq!(satex::util::work::during("probe", late), (None, 0));
     let whole = format!("{:?}", probe::takes(&run.clone(), caption));
-    satex::queries::query::probe_left(&run);
+    satex::queries::query::probe_left(&run, &|| false);
     assert_eq!(satex::util::work::during("probe", ask), (Some(whole), 0), "the idle work ended it");
 }
 

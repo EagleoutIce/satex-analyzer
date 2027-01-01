@@ -2545,11 +2545,16 @@ impl Engine {
     }
 
     fn probe_idle(&mut self, analysis: &Rc<Analysis>) -> bool {
+        // One answer never takes long: the page calls again for what is left, and hears from the server between.
+        let started = std::time::Instant::now();
+        let look = self.cfg.lsp.files_check_ms;
+        let look = (look > 0).then(|| started + Duration::from_millis(look.max(1000)));
+        let due = || look.is_some_and(|at| std::time::Instant::now() >= at);
         // names an answer had no time for were asked for, so they count towards no budget
         if !crate::util::lock(&analysis.sandboxes.left).is_empty() {
             let waits = self.interrupts();
-            let ask = || self.serving(|_| crate::queries::query::probe_left(analysis));
-            let done = crate::analysis::probe::abandonable(waits, ask).is_some();
+            let ask = || self.serving(|_| crate::queries::query::probe_left(analysis, &due));
+            let done = crate::analysis::probe::abandonable(waits, ask).is_some_and(|done| done);
             crate::analysis::answers::save(analysis, true);
             if !done {
                 return false;
@@ -2557,8 +2562,8 @@ impl Engine {
         }
         if !crate::util::lock(&analysis.sandboxes.packages).is_empty() {
             let waits = self.interrupts();
-            let ask = || self.serving(|_| crate::queries::file_options::work(analysis));
-            if crate::analysis::probe::abandonable(waits, ask).is_none() {
+            let ask = || self.serving(|_| crate::queries::file_options::work(analysis, &due));
+            if !crate::analysis::probe::abandonable(waits, ask).is_some_and(|done| done) {
                 return false;
             }
         }
@@ -2568,8 +2573,6 @@ impl Engine {
         }
         let started = std::time::Instant::now();
         let until = started + time;
-        let look = self.cfg.lsp.files_check_ms;
-        let look = (look > 0).then(|| started + Duration::from_millis(look.max(1000)));
         let message = Rc::new(self.interrupts());
         let waits = {
             let message = message.clone();

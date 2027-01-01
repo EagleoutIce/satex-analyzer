@@ -179,16 +179,18 @@ pub fn known(analysis: &Analysis, package: &str) -> FileOptions {
     found
 }
 
-/// Tries what [`known`] left. Abandoned at any point, it goes on from there when called again.
-pub fn work(analysis: &Analysis) {
+/// Tries what [`known`] left, until `due` after a trial: false if some are left. Abandoned at any point, it goes on from
+/// there when called again.
+pub fn work(analysis: &Analysis, due: &dyn Fn() -> bool) -> bool {
     let next = || crate::util::lock(&analysis.sandboxes.packages).last().cloned();
     while let Some(package) = next() {
-        if let Some(asked) = Asked::of(analysis, &package) {
-            try_files(&asked);
+        if Asked::of(analysis, &package).is_some_and(|asked| !try_files(&asked, due)) {
+            return false;
         }
         crate::util::lock(&analysis.sandboxes.packages).retain(|p| *p != package);
     }
     PLAIN.set(None);
+    true
 }
 
 struct Trial {
@@ -213,10 +215,10 @@ impl Trial {
     }
 }
 
-fn try_files(asked: &Asked) {
+fn try_files(asked: &Asked, due: &dyn Fn() -> bool) -> bool {
     let plain = asked.plain();
     let cfg = crate::caches::document::probing(&asked.cfg);
-    let Some(mut base) = Machine::sandbox(&cfg, &plain, State::Preamble) else { return };
+    let Some(mut base) = Machine::sandbox(&cfg, &plain, State::Preamble) else { return true };
     base.out.distribution = plain.distribution.clone();
     let trial = |option: &str, refusal: &BTreeSet<String>| {
         crate::util::progress::pause();
@@ -294,9 +296,13 @@ fn try_files(asked: &Asked) {
         if new % SAVED_EVERY == 0 {
             asked.save();
         }
+        if due() {
+            return false;
+        }
     }
     asked.known(|store| store.done = Some(plain.distribution.installation.clone()));
     asked.save();
+    true
 }
 
 /// `text` with [`INVENTED`] for each `option` that stands in it as a word, in any case, where there is one.

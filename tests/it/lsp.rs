@@ -3783,6 +3783,31 @@ fn an_option_that_names_a_file_is_offered_once_a_trial_loads_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// Babel has a file per language. In the page one answer that tried them all took longer than a hung server is given.
+#[test]
+fn trials_of_options_stop_between_two_when_due() {
+    use satex::queries::file_options::{known, work};
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-options-due-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let package = "\\ProvidesPackage{sxmany}\n\\DeclareOption*{\\InputIfFileExists{\\CurrentOption.sxd}{}{\\PackageError{sxmany}{No \\CurrentOption}{}}}\n\\ProcessOptions\n";
+    std::fs::write(dir.join("sxmany.sty"), package).unwrap();
+    let names = ["ada", "bob", "cleo", "dan"];
+    names.iter().for_each(|name| std::fs::write(dir.join(format!("{name}.sxd")), "\n").unwrap());
+    let source = "\\documentclass{article}\n\\usepackage{sxmany}\n\\begin{document}\nx\n\\end{document}\n";
+    let cfg = crate::support::config();
+    let analysis = satex::analysis::machine::Machine::analyze(source, Some(&dir.join("main.tex")), &cfg);
+    assert!(!known(&analysis, "sxmany").complete);
+    let mut found = Vec::new();
+    while !work(&analysis, &|| true) {
+        found.push(known(&analysis, "sxmany").options.len());
+        assert!(found.len() <= names.len(), "{found:?}");
+    }
+    assert_eq!(found, [1, 2, 3, 4]);
+    let all = known(&analysis, "sxmany");
+    assert!(all.complete && all.options.keys().eq(names), "{:?}", all.options.keys());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// `\csname if⟨value⟩\endcsname` finds TeX's own tests (`\ifcat`) as well, which are no switch.
 #[test]
 fn a_switch_offers_no_test_of_tex() {

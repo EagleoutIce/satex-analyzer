@@ -6133,12 +6133,17 @@ pub fn probe_used(analysis: &Analysis, near: Option<(FileId, u32)>, left: &mut u
     }
 }
 
-pub fn probe_left(analysis: &Analysis) {
+/// Until `due` after a name: false if some are left.
+pub fn probe_left(analysis: &Analysis, due: &dyn Fn() -> bool) -> bool {
     let next = || crate::util::lock(&analysis.sandboxes.left).last().copied();
     while let Some(sym) = next() {
         crate::analysis::probe::work_out(analysis, [sym]);
         crate::util::lock(&analysis.sandboxes.left).retain(|s| *s != sym);
+        if due() {
+            return next().is_none();
+        }
     }
+    true
 }
 
 pub fn arg_letters(analysis: &Analysis, sym: Sym) -> Option<String> {
