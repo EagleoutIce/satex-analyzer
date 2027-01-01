@@ -910,7 +910,7 @@ function lookup(data: Store): (q: string) => Promise<Lookup> {
     if (word) await Promise.all([names, inside].map((l) => l.read([word, `\\${word}`], true)));
     const commands = groups(named(d, q, names.values)).slice(0, 8)
       .map((g) => {
-      const by = [...new Set(g.by)], { each } = placed_(inside.values, g.name, by);
+      const by = [...new Set(g.by)], each = placed_(inside.values, g.name, by);
       return { name: g.name, by: by.map((p, i) => each[i] ? `${p.name} (${each[i]})` : p.name) };
     });
     const packages = search(d, q, [], { names: names.values }).slice(0, 8).map((h) => ({ name: h.p.name, short: h.p.short }));
@@ -1624,8 +1624,8 @@ function commandList(list: Cmd[], s: Sat, p: Pkg, on: string): string {
 }
 /** Where alone each of `by` has the name, `''` for everywhere. */
 const placed_ = (inside: Extra['inside'], name: string, by: Pkg[]) => {
-  const at = by.map((p) => inside?.[name]?.[p.at]), all = at.length > 0 && at.every(Boolean);
-  return { each: at.map((l) => l ? within_(l) : ''), all: all ? within_([...new Set(at.flatMap((l) => l!))]) : '' };
+  const at = by.map((p) => inside?.[name]?.[p.at]);
+  return at.map((l) => l ? within_(l) : '');
 };
 /** Whose a name is that several packages define. `users` load another of them and have it as that one does, or
  * without a usage of their own: they take it over. The first of `own` is its home: the most loaded, of those loaded as
@@ -1666,7 +1666,13 @@ function onlyIn(places: string[] = []): string {
 }
 /** One row for each way to call a name. `tell`: the description of its only package was not said by the row above. */
 function line(g: Group, x: Extra, all = false, asked = '', one = false, tell = true): string {
-  const seen = (p: Pkg) => x.sigs?.get(p.name)?.get(g.name), { own, users } = homes(g, x), found = [...Map.groupBy(own, (p) => { const c = seen(p); return c ? call(c, asked, x.year, brief) ?? '' : ''; })];
+  const seen = (p: Pkg) => x.sigs?.get(p.name)?.get(g.name);
+  const usage = (p: Pkg, cut?: typeof brief) => {
+    const c = seen(p);
+    return c ? call(c, asked, x.year, cut) ?? '' : '';
+  };
+  const { own, users } = homes(g, x);
+  const found = [...Map.groupBy(own, (p) => usage(p))];
   // the home's way first, and those without a usage of their own told as others that have the name
   const ways = found.filter(([sig], i) => !i || sig), other = found.filter(([sig], i) => i && !sig).flatMap((w) => w[1]);
   const of = (p: Pkg) => {
@@ -1683,9 +1689,9 @@ function line(g: Group, x: Extra, all = false, asked = '', one = false, tell = t
     return `${l.slice(0, most).map(of).join(' ')}${rest > 0 && !one ? ` <button type="button" data-by="${esc(g.name)}" aria-label="show ${num(rest)} more packages">+${num(rest)}</button>` : ''}`;
   };
   const also = (l: Pkg[], more = '') => l.length && !one ? `<span class="tl-by${more}"><span class="muted">also in</span> ${by(l)}</span>` : '';
-  return ways.map(([sig, l], i) => {
+  return ways.map(([, l], i) => {
     const c = seen(l[0]);
-    const name = sig || `<b>${marked(shownName(g.name), asked)}</b>`;
+    const name = usage(l[0], brief) || `<b>${marked(shownName(g.name), asked)}</b>`;
     const href = esc(link({ p: l[0].name, c: g.name }));
     const how = `<a class="tl-sig" href="${href}">${name}</a>${c ? scope(c) : ''}`;
     const told = [`<span class="tl-by">${by(l)}</span>`];
@@ -3047,7 +3053,13 @@ function engine(base: string, say: (s: Say) => void): Engine {
     // Only the last of the queries asked while one was being answered is run.
     ask(a) { if (!next) setTimeout(() => { const b = next!; next = null; was = now; now = { a: b }; run(b); }, 0); next = a; },
     async more(id, from) { const d = await ready; if (now?.a.id !== id || !now.f) return; const f = now.f; say({ id, rows: rows(d, f, x, from, ROWS), end: from + ROWS >= f.hits.length }); },
-    async cmds(id, from) { await ready; if (now?.a.id !== id || !now.f) return; const l = now.f.cmds; say({ id, cmds: lines(l, x, now.f.name, now.f.one, from, from + GROUPS_ * 5), cmdsEnd: from + GROUPS_ * 5 >= l.length }); },
+    async cmds(id, from) {
+      await ready;
+      if (now?.a.id !== id || !now.f) return;
+      const { cmds, name, one } = now.f;
+      const to = from + GROUPS_ * 5;
+      say({ id, cmds: lines(cmds, x, name, one, from, to), cmdsEnd: to >= cmds.length });
+    },
     async sigs(id, names, all) {
       const d = (await ready)!;
       const l = now?.a.id === id ? [...now.f?.cmds ?? [], ...now.f?.near ?? []].filter((g) => names.includes(g.name)) : [];

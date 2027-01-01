@@ -1047,6 +1047,9 @@ test('texlive: a row is one short line, each package with where it has the name'
   assert.ok(!html.includes('what it does'), 'no description for several packages');
   assert.match(T.line({ name: '\\y', by: [a] }, {}), /tl-what1">what it does</);
   assert.doesNotMatch(T.line({ name: '\\y', by: [a] }, {}, false, '', false, false), /what it does/, 'said by a row above');
+  const longer = new Map([['\\x', { n: '\\x', use: `${use}{⟨arg13⟩}` }]]);
+  const two = T.line({ name: '\\x', by: [a, b] }, { sigs: new Map([...sigs, ['b', longer]]) });
+  assert.equal(two.split('class="tl-row"').length - 1, 2, 'two ways to call it that differ only behind the cut');
 });
 
 test('texlive: kinds, formats and what replaces what', () => {
