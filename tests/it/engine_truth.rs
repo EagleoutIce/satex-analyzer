@@ -209,7 +209,9 @@ fn xetex_makes_a_font_from_metafont_source() {
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("satexmade.mf"), "end").unwrap();
     let main = dir.join("main.tex");
-    for (font, missing) in [("satexmade", false), ("satexgone", true)] {
+    // Where nothing lists the system's fonts (no fc-list), XeTeX may have it there.
+    let listed = satex::engine::tfm::installed_font("satexgone").is_some();
+    for (font, missing) in [("satexmade", false), ("satexgone", listed)] {
         let source = format!("{PRELUDE}\\font\\x={font}\n");
         std::fs::write(&main, &source).unwrap();
         let analysis = run(&source, Some(&main), Some(Engine::XeTeX));
