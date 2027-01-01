@@ -44,6 +44,7 @@ from pkgdb import (
     pack,
     package_pages,
     programs,
+    records,
     remote,
     running,
     schema,
@@ -110,6 +111,12 @@ class Runs(unittest.TestCase):
                 Path(tmp, f"sat/kernel-{year}.json").write_text(json.dumps(["\\par"]))
             files = tlpdb_site.write(SATEX, tmp, Path(tmp, "out"), sat=Path(tmp, "sat"))
         return {n: json.loads(d) for n, d in files.items()}
+
+    def test_a_package_newer_than_the_lists_has_its_version(self):
+        page = {"years": {"2020": [True, 3]}, "versions": {"2020": "1.5"}, "dates": {}}
+        detail = {"key": "b", "kind": "CTAN"}
+        export.by_release(page, [2019, 2020], detail)
+        self.assertEqual((detail["v"], detail["c"]), ([None, "1.5"], [None, 3]))
 
     def test_broken_commands(self):
         files = self.export(
@@ -950,6 +957,34 @@ class Sources(unittest.TestCase):
         x, y = (package_pages.command(n, made["defs"][n], {}) for n in ("\\x", "\\y"))
         self.assertEqual((x["fam"], "fam" in y), (["/a", "a"], False))
 
+    def test_a_run_that_ends_sooner_forgets_no_command(self):
+        """What the last run told of a command stays where the time ends first, unless its definition changed."""
+        asked = []
+
+        def ask(_tree, _file, queries, *_, **__):
+            asked.extend(queries[0]["names"])
+            rows = [{"name": n, "tag": "macro", "path": "/d/a.sty", "line": 3, "effective": "new"} for n in asked]
+            return {"explain": rows}, "", 90
+
+        names = ["\\" + "x" * (i + 1) for i in range(one_run.AT_ONCE + 2)]
+        before = {"defs": {n: {"f": 0, "l": 1, "h": "1", "tag": "macro", "effective": "old"} for n in names[1:]}}
+        defs = {n: {"f": 0, "l": 3, "h": "2" if n == names[-1] else "1"} for n in names}
+        made = {"defs": defs, "files": ["a.sty"], "redefines": []}
+        one_run.explain(mock.Mock(ask=ask), None, None, {"a.sty"}, made, 90, "/d", before=before)
+        self.assertEqual(asked[:2], [names[0], names[-1]], "what no run told comes first")
+        said = {n: d["effective"] for n, d in defs.items()}
+        self.assertEqual(said, {n: "new" if n in asked else "old" for n in names})
+        self.assertNotIn("unexplained", made)
+
+    def test_a_slow_machine_takes_no_record_away(self):
+        good = {"key": "k", "format": 1, "said": {"luatex": {"answer": "ok"}}}
+        cut = good | {"said": {"luatex": {"answer": "open", "error": "stopped after 60 s"}}}
+        self.assertEqual(records.whole(cut, good), good | {"again": "stopped after 60 s"})
+        self.assertEqual(records.whole(good | {"failed": "stopped after 9 s"}, good)["again"], "stopped after 9 s")
+        other, failed = good | {"key": "other"}, good | {"failed": ""}
+        for new, old in ((good, cut), (cut, None), (cut, cut), (cut, other), (cut, failed)):
+            self.assertIs(records.whole(new, old), new)
+
     def test_the_watch_sees_a_source_and_a_program(self):
         found = []
         with tempfile.TemporaryDirectory() as tmp:
@@ -1392,6 +1427,15 @@ class Jobs(unittest.TestCase):
                 (kept / "tlpdb-2019.xz").write_bytes(lzma.compress(whole))
                 self.assertEqual(tlpdb.fetch_lists(to, "https://r", kept, [2019, 2020]), [])
             self.assertEqual(sorted(tlpdb.releases_in(to)), [2019, 2020])
+
+    def test_the_list_says_its_release_not_the_calendar(self):
+        """In January the mirrors still serve last year's release, and its packages still change."""
+        for release, text in ((2026, b"name 00texlive.config\ndepend release/2026\n"), (2027, b"name a\n")):
+            live = mock.Mock(side_effect=lambda *_, **__: io.BytesIO(lzma.compress(text)))
+            with mock.patch.object(tlpdb, "datetime") as today, mock.patch.object(tlpdb.urllib.request, "urlopen", live):
+                today.date.today.return_value = datetime.date(2027, 1, 1)
+                self.assertEqual(tlpdb.newest_release(), release)
+        self.assertEqual([url for url, _ in tlpdb.list_sources("https://r", 2026, False)][1], tlpdb.LIVE)
 
     def test_records_asked_before_the_time_runs_out_are_kept(self):
         state = news.FIRST | {"through": "2026-12-26", "modified": {}}

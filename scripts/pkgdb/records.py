@@ -16,6 +16,20 @@ def settled(old, key, limit):
     return not failed.startswith((NOT_RUN, KILLED)) and ("stopped after" not in failed or old["limit"] >= limit)
 
 
+def cut_off(record):
+    """Why an engine a load was tried in did not come to its end in the time it had, "" where all did."""
+    errors = (said.get("error", "") for said in record.get("said", {}).values())
+    return next((error for error in errors if "stopped after" in error), "")
+
+
+def whole(record, old):
+    """`record`, or the `old` one of the same files where time cut this one and not that: a slow machine takes nothing
+    away. The next run tries again."""
+    cut = record.get("failed", "") if "stopped after" in record.get("failed", "") else cut_off(record)
+    same = old and all(old.get(k) == record.get(k) for k in ("key", "format"))
+    return old | {"again": cut} if cut and same and "failed" not in old and not cut_off(old) else record
+
+
 def finished(runner, tree, record, root, key, limit, spent):
     """A record as it is kept: without places of this machine, with what made it. `root` holds the package's files,
     `spent` is what the thread had computed before. One that goes on from a kept record stays of its day and satex."""

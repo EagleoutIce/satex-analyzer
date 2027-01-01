@@ -177,15 +177,24 @@ def definition(record, name):
     return name, record["files"][record["defs"][name]["f"]]
 
 
-def explain(runner, tree, full, own, record, limit, root, dirs=(), batches=(), engine="pdftex", known=()):
+def told_before(record, before):
+    """`{name: what it is}` of the commands `before` explained and `record` has with the same definition."""
+    old = (before or {}).get("defs", {})
+    same = [n for n, d in record["defs"].items() if "tag" in old.get(n, ()) and d.get("h") == old[n].get("h")]
+    return {n: {k: v for k, v in old[n].items() if k in EXPLAINED} for n in same}
+
+
+def explain(runner, tree, full, own, record, limit, root, dirs=(), batches=(), engine="pdftex", known=(), before=None):
     """Adds what each command for users is, documented ones first, then those of the first files, for `limit` seconds
     of computing. The number left out is `unexplained`. What another file's run explained is `known`,
-    as [`definition`]s."""
+    as [`definition`]s. What the record `before` of the same files tells of a command is asked last, and stays where the
+    time ends first: how far a run gets is no fact of the package."""
     manual, defs = record.get("docs", {}), record["defs"]
     said = {n for n in defs if definition(record, n) in known}
+    told = told_before(record, before)
     todo = sorted(
         (n for n in defs if public(n) and "tag" not in defs[n] and n not in said),
-        key=lambda n: (n[1:] not in manual, n in record["redefines"], defs[n]["f"], n),
+        key=lambda n: (n in told, n[1:] not in manual, n in record["redefines"], defs[n]["f"], n),
     )
     # small parts, and little time at first: one command can take longer than all the others of its package
     parts, dear, used = [todo[i : i + AT_ONCE] for i in range(0, len(todo), AT_ONCE)], [], 0
@@ -221,6 +230,9 @@ def explain(runner, tree, full, own, record, limit, root, dirs=(), batches=(), e
         for n in names:  # one the file may define on another path, or that another file has taken over since
             if "tag" not in defs[n]:
                 del defs[n]
+    for n in told.keys() & defs.keys():
+        if "tag" not in defs[n]:
+            defs[n] |= told[n]
     left(record, sum(public(n) and "tag" not in d for n, d in defs.items() if n not in said))
 
 

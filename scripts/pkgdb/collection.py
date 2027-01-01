@@ -35,7 +35,7 @@ from .one_run import (
 from .pack import unpack
 from .package_pages import loads_of, users_of
 from .progress import Progress
-from .records import finished, settled
+from .records import cut_off, finished, settled, whole
 from .schema import FORMAT, KERNEL, NOT_RUN, Depth
 from .tlpdb import package_list, read, releases_in
 from .tree import STYLE, digest, main_file, opening, own_tex, starts, sums
@@ -147,11 +147,6 @@ def asked_less(record):
     return bool(record.get("errors")) and record.get("asked") != ASKED
 
 
-def cut_off(record):
-    """Whether an engine a load was tried in did not come to its end in the time it had."""
-    return any("stopped after" in said.get("error", "") for said in record.get("said", {}).values())
-
-
 class Collection:
     """Makes the runs of [`tasks`] that OUT does not have, several at once, and keeps their records there."""
 
@@ -259,7 +254,7 @@ class Collection:
             record["model"] = models.better(before, model) | {"satex": runner.version}
         # another satex's record is replaced by one that goes as far
         if max(task.depth, old["depth"] if old and "defs" in old else Depth.LOADED) == Depth.EXPLAINED:
-            self.explain(task, record)
+            self.explain(task, record, old if old and old["key"] == key else None)
         return record
 
     def inside(self, task, loaded, limit):
@@ -319,12 +314,14 @@ class Collection:
                 }
             return self.known[task.year, task.package]
 
-    def explain(self, task, record):
+    def explain(self, task, record, before=None):
         """Adds what the package's commands take and what its manual says."""
         runner, tree = self.runner, self.trees[task.year]
         described(runner, tree, task.package, task.path, record, self.limit // 3)
         known = self.explained(task)
-        explain(runner, tree, runner.start(tree, task.path), task.own, record, 3 * self.limit, tree.dist, known=known)
+        limit = 3 * self.limit
+        more = {"known": known, "before": before}
+        explain(runner, tree, runner.start(tree, task.path), task.own, record, limit, tree.dist, **more)
         known |= {definition(record, name) for name, entry in record["defs"].items() if "tag" in entry}
         record["depth"] = Depth.EXPLAINED
 
@@ -356,6 +353,7 @@ class Collection:
         if "failed" in record and old and old.get("format") == FORMAT and "failed" not in old:
             # the last good record stays, and the next collection tries again: its files are others
             record = old | {"again": record["failed"]}
+        record = whole(record, old)
         keep(task.kept_at(self.out), record)
         runner.tidy()
         name, took = f"{task.package}/{Path(task.path).name}", time.monotonic() - began

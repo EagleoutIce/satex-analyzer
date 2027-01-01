@@ -24,7 +24,7 @@ from .models import feature_model
 from .news import asked
 from .one_run import ERRORS, LOAD, answer, cost, elsewhere, engines_of, explain, reduced
 from .remote import MOST_FETCHED, TooLarge, at_commit, extra_list, extra_name, fetch, fetched, unpacked
-from .records import finished, settled
+from .records import finished, settled, whole
 from .schema import FORMAT, NOT_RUN, ONLY, Depth
 from .tlpdb import place, releases_of
 from .work import work_off
@@ -75,8 +75,8 @@ def generated(runner, tree, batch, dirs, limit):
     return [r["key"] for r in got["occurrences"] if r["kind"] == "generate"] if got else []
 
 
-def load(runner, tree, source, path, limit):
-    """The kept record of a load, with what the commands take."""
+def load(runner, tree, source, path, limit, before=None):
+    """The kept record of a load, with what the commands take, `before` the last one of the same files."""
     file = source.start(path, runner.cache)
     names, _ = runner.kernel(tree, "pdftex")
     queries = [{"type": q} for q in (*LOAD, "definitions", "catcodes", "keys", "tagging")]
@@ -87,7 +87,7 @@ def load(runner, tree, source, path, limit):
     ask = lambda engine: runner.ask(tree, file, ERRORS, engine, limit, **source.settings)
     record["said"] = elsewhere(ask, engines_of(tree), answer(got))
     record |= reduced(got, source.own, names, source.root)
-    explain(runner, tree, file, source.own, record, limit, source.root, **source.settings)
+    explain(runner, tree, file, source.own, record, limit, source.root, before=before, **source.settings)
     settings = source.found | {"engine": "pdftex"}
     record["model"] = feature_model(runner, tree, file, Path(path).name, limit, settings)
     return record
@@ -119,12 +119,12 @@ def outside(runner, tree, root, kept, label, newest, limit, release, digest):
             if settled(old, key, limit) and old["satex"] == runner.version:
                 continue
             spent = runner.spent[threading.get_ident()]
-            loaded = (read_kept(kept_as("load")) or {},) if stage == "inside" else ()
-            record = run(runner, tree, source, path, limit, *loaded)
+            needs = {"load": old if old and old["key"] == key else None, "inside": read_kept(kept_as("load")) or {}}
+            record = run(runner, tree, source, path, limit, *([needs[stage]] if stage in needs else []))
             if path not in source.styles:
                 record.setdefault("own", sorted(Path(f).name for f in source.own if f.endswith(".dtx")))
             record |= {"kernel": runner.kernel(tree, "pdftex")[1], "at": [path, release, stage]}
-            keep(at, finished(runner, tree, record, source.root, key, limit, spent))
+            keep(at, whole(finished(runner, tree, record, source.root, key, limit, spent), old))
             runner.tidy()
             yield path, stage
 
