@@ -2,7 +2,7 @@
 # Runs one shard of the integration suite (`tests/it`, one binary).
 #   scripts/ci-test.sh K/N      shard K of N (1-based)
 #   scripts/ci-test.sh compliance [K/N]   part K of N of the engines' cases (default: all)
-#   scripts/ci-test.sh lib
+#   scripts/ci-test.sh lib      the unit tests; SATEX_PAGES=0 leaves out that the generated pages are up to date
 #   scripts/ci-test.sh reds     the known-red tests, at most ${REDS_SECONDS:-1200} s
 #   scripts/ci-test.sh quick <filters>   the given modules, without the doc feature
 # Shards and `quick` leave out tests/slow.txt, which the nightly and release tier run with SATEX_ALL_TESTS=1.
@@ -38,8 +38,10 @@ export RUST_MIN_STACK="${RUST_MIN_STACK:-$(sed -n 's/^RUST_MIN_STACK = "\(.*\)"/
 if [[ -n "${IT_BIN-}" ]]; then IT=("$IT_BIN"); else IT=(cargo test --locked --workspace --profile "$profile" --no-fail-fast --test it --); fi
 it() { "${IT[@]}" "$@"; }
 lib() {
+    local pages='--test pages'
+    [[ "${SATEX_PAGES-}" != 0 ]] || pages=
     if [[ -z "${LIB_BINS-}" ]]; then
-        cargo test --locked --workspace --profile "$profile" --no-fail-fast --lib --bins --test library --test apart --test pages -- "$@"
+        cargo test --locked --workspace --profile "$profile" --no-fail-fast --lib --bins --test library --test apart $pages -- "$@"
         return
     fi
     local bin failed=0

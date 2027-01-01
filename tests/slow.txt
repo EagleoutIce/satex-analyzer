@@ -45,6 +45,10 @@ compliance_matrix::the_stored_answers_are_the_engines::part_4
 compliance_matrix::the_stored_answers_are_the_engines::part_5
 compliance_matrix::the_stored_answers_are_the_engines::part_6
 compliance_matrix::the_stored_answers_are_the_engines::part_7
+compliance_matrix::the_stored_answers_are_the_engines::part_8
+compliance_matrix::the_stored_answers_are_the_engines::part_9
+compliance_matrix::the_stored_answers_are_the_engines::part_10
+compliance_matrix::the_stored_answers_are_the_engines::part_11
 corpus::latex_classes_and_packages::part_5
 cost::a_written_line_after_the_last_one_asked_for_is_not_run
 crash::hostile_shapes_end_in_order

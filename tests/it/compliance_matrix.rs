@@ -848,9 +848,9 @@ fn report(engine: Engine, cases: &[Case], wrong: Vec<(usize, String)>, checked: 
     by.iter().map(|group| format!("{}: {}", binary(engine), examples(group))).collect()
 }
 
-fn batches(cases: &[Case], k: usize) -> Vec<Range<usize>> {
+fn batches(cases: &[Case], k: usize, of: usize) -> Vec<Range<usize>> {
     let ranges = (0..cases.len()).step_by(BATCH).map(|at| at..(at + BATCH).min(cases.len()));
-    crate::part(ranges, k).collect()
+    ranges.skip(k).step_by(of).collect()
 }
 
 fn answers_match(k: usize) {
@@ -860,7 +860,7 @@ fn answers_match(k: usize) {
         let recorded = read_answers(engine, &cases);
         let stored = text(&format!("answers/{}.txt", binary(engine)));
         let other = banner(engine).is_some_and(|b| stored.lines().next() != Some(&format!("% {b}")));
-        let batches = batches(&cases, k);
+        let batches = batches(&cases, k, crate::PARTS);
         let wrong = parallel(batches.len(), (cores() / crate::PARTS).max(1), |n| {
             let range = batches[n].clone();
             let at = range.start;
@@ -905,7 +905,7 @@ fn engines_answer(k: usize) {
         assert!(of_stored || !required, "{}: {found}, not the release the answers are stored for", binary(engine));
         let Some(banner) = banner else { continue };
         let cases = cases(engine);
-        let batches = batches(&cases, k);
+        let batches = batches(&cases, k, ANSWER_PARTS);
         let recorded = parallel(batches.len(), cores(), |n| {
             let tag = format!("record-{}-{}", binary(engine), batches[n].start);
             in_turn(|| record_batch(engine, &tag, &cases[batches[n].clone()]))
@@ -936,8 +936,13 @@ fn engines_answer(k: usize) {
     }
 }
 
+/// CI asks for each in a job of its own, which the part fills.
+const ANSWER_PARTS: usize = 12;
+
 parts! {
-    the_stored_answers_are_the_engines => engines_answer
+    the_stored_answers_are_the_engines => engines_answer:
+        part_0 0, part_1 1, part_2 2, part_3 3, part_4 4, part_5 5, part_6 6, part_7 7, part_8 8, part_9 9, part_10 10,
+        part_11 11
 }
 
 #[test]

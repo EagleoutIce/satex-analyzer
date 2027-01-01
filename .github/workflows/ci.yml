@@ -185,8 +185,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 14, the longest about 260 s of tests by tests/times.txt: with the build the run ends within 20 minutes
-        shard: ['1/14', '2/14', '3/14', '4/14', '5/14', '6/14', '7/14', '8/14', '9/14', '10/14', '11/14', '12/14', '13/14', '14/14', compliance]
+        # 20, each about 6 minutes of tests: with the 10 of the build the run ends within 20 minutes
+        shard: ['1/20', '2/20', '3/20', '4/20', '5/20', '6/20', '7/20', '8/20', '9/20', '10/20', '11/20', '12/20', '13/20', '14/20', '15/20', '16/20', '17/20', '18/20', '19/20', '20/20', compliance]
     env:
       SATEX_REQUIRE_TEX: '1'
       IT_BIN: ${{ github.workspace }}/target/ci/it-bin
@@ -321,7 +321,10 @@ jobs:
         with:
           shared-key: unit-linux
           cache-on-failure: true
+      # the generated pages are job `quick-linux`'s `satex-doc --check`, which takes 5 minutes here again
       - run: bash scripts/ci-test.sh lib
+        env:
+          SATEX_PAGES: '0'
 
 
   # Where TeX Live is the release the answers in tests/compliance were stored for: elsewhere there is nothing to
@@ -335,11 +338,11 @@ jobs:
       ((github.event_name == 'push' || github.event_name == 'pull_request') && needs.changes.outputs.compliance == 'true'))
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    # the parts of one job run past its limit on a runner's cores
+    # one part a job, which fills a runner's cores for some 6 minutes
     strategy:
       fail-fast: false
       matrix:
-        part: ['1/4', '2/4', '3/4', '4/4']
+        part: ['1/12', '2/12', '3/12', '4/12', '5/12', '6/12', '7/12', '8/12', '9/12', '10/12', '11/12', '12/12']
     container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
@@ -458,7 +461,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [scripts, from a clone to an open page]
+        part: [scripts, from a clone to an open page, the environment leaves no trace]
     container:
       image: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
       options: --shm-size=2g
@@ -502,9 +505,11 @@ jobs:
       - if: ${{ !cancelled() && matrix.part == 'scripts' }}
         run: node doc/site/views.test.mjs texlive
       - if: matrix.part != 'scripts'
-        run: python3 scripts/test_texdb_e2e.py --satex "$TEXDB_SATEX"
+        run: python3 scripts/test_texdb_e2e.py --satex "$TEXDB_SATEX" -k "test_${PART// /_}"
+        shell: bash
         env:
           CHROME: /usr/bin/chromium
+          PART: ${{ matrix.part }}
 
   # Every tier runs it. The non-blocking reports at its end take half as long as the tests, so only the release tier has them.
   # In two halves, as each half's build alone takes most of the 20 minutes there.
@@ -589,6 +594,8 @@ jobs:
         shell: bash
         env:
           SATEX_REQUIRE_TEX: '1'
+          # per change Linux's `satex-doc --check` stands for the generated pages: 9 minutes here
+          SATEX_PAGES: ${{ (github.event_name == 'push' || github.event_name == 'pull_request') && '0' || '1' }}
         run: bash scripts/ci-test.sh lib
 
       - name: Test

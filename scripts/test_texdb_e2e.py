@@ -1,6 +1,6 @@
 """The package database from a clone to an open page, with the real satex, a browser and the packages of tests/texdb.
 
-    python3 scripts/test_texdb_e2e.py [--satex PROGRAM] [--keep FOLDER]
+    python3 scripts/test_texdb_e2e.py [--satex PROGRAM] [--keep FOLDER] [-k TEST]
 
 Needs an installed TeX Live, node and Chromium."""
 
@@ -185,6 +185,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--satex", type=Path, default=ROOT / "target/release/satex")
     parser.add_argument("--keep", help="an empty folder to work in, which stays")
+    parser.add_argument("-k", action="append", default=[], help="run the tests of this name only")
     args = parser.parse_args()
     SATEX, KEEP = args.satex.resolve(), args.keep
-    unittest.main(argv=sys.argv[:1])
+    unittest.main(argv=sys.argv[:1] + [word for name in args.k for word in ("-k", name)])

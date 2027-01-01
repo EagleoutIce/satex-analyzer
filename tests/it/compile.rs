@@ -188,8 +188,9 @@ fn arara_directives_pick_arara_and_unknown_systems_are_named() {
     assert!(!out.status.success() && stderr.contains("latexmk, arara, tectonic"), "{stderr}");
 }
 
+/// With the suite's kernels linked in: no test here is about building one.
 fn own_cache(dir: &std::path::Path) -> std::path::PathBuf {
-    dir.join(".satex-cache")
+    crate::support::own_cache(dir.join(".satex-cache"))
 }
 
 fn satex_build(dir: &std::path::Path, main: &str) -> (Vec<serde_json::Value>, String) {

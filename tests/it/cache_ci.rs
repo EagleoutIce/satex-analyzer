@@ -388,6 +388,8 @@ fn an_error_in_a_file_a_package_computes_stands_at_the_documents_request() {
         ("quiet", kernel, "\\bool_if:nT { \\c_false_bool } { \\errmessage{Deep~fault} }"),
     ];
     let env = [("TEXMFHOME", tree.as_path())];
+    // one cache for the rows: each reads a package of its own cold, and the tree's kernel is built once
+    let cache = crate::support::own_cache(root.join("cache"));
     for (name, input, fault) in rows {
         let package = format!(
             "\\ProvidesExplPackage{{deep{name}}}{{2024-01-01}}{{1.0}}{{}}\n\
@@ -409,7 +411,6 @@ fn an_error_in_a_file_a_package_computes_stands_at_the_documents_request() {
             let stops = String::from_utf8_lossy(&log).lines().any(|l| l.starts_with('!'));
             assert_eq!(stops, name != "quiet", "{name}: pdfLaTeX");
         }
-        let cache = crate::support::own_cache(root.join(format!("cache-{name}")));
         for read in ["cold", "cached"] {
             let (json, _) = lint(&dir, &cache, &env);
             let rows: Vec<satex::queries::query::Record> = serde_json::from_str(&json).unwrap();
