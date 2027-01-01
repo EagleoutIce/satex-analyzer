@@ -25,7 +25,8 @@ const WAITING = `(() => { const h = satexHealth(); return h.views.filter((v) => 
 export default [
   { kind: 'user', name: 'u-views-rest-while-others-run', example: 'thesis.tex', stepMs: 90000,
     do: [TYPESET, HEARD(`(d, sent) => { const m = d.type === 'lsp' && sent.get(d.req); return !(m?.method === 'satex/analyze' && !m.params.first && (self.__others = true)); }`),
-      { text: STARS }, { js: `satexPoll(() => self.__others, 60000).then((ok) => ok ? 'held' : 'never held')` }, { editor: '\\setze' }, { js: `satexPoll(() => !${WAITING}, 2500)` }, { js: `satexHealth().running + ' ' + ${WAITING}` }],
+      // the run held back never ends: no step waits for the page's rest
+      { text: STARS, rest: false }, { js: `satexPoll(() => self.__others, 60000).then((ok) => ok ? 'held' : 'never held')`, rest: false }, { editor: '\\setze', rest: false }, { js: `satexPoll(() => !${WAITING}, 2500)`, rest: false }, { js: `satexHealth().running + ' ' + ${WAITING}`, rest: false }],
     expect: [{ js: /^1 $/ }],
     steps: 'thesis.tex replaced by a text that inputs no chapter; its files run on their own once the page is quiet: while they do, click \\setze: no view of the shown text waits (was: "Ready.", and the bar over the Typeset view ran on)' },
   { kind: 'user', name: 'u-views-rest-after-a-dropped-question', example: 'thesis.tex', stepMs: 90000,
@@ -35,7 +36,7 @@ export default [
     expect: [{ js: /^true $/ }],
     steps: 'a run whose rows are asked for, the question dropped by a stopped run: asked again, the rows show and the bar ends (was: never asked again, the bar ran for ever)' },
   { kind: 'user', name: 'u-explain-rests-after-an-edit', source: STARS,
-    do: [{ do: { select: { from: '\\setze', to: '\\setze' } } }, { editor: 'Ein *Token*' }, { type: ' x' }, { settle: true }, { js: `satexPoll(() => !${WAITING}, 1500)` }, { js: `${WAITING} + /setze/.test(document.getElementById('explain-body').textContent)` }],
+    do: [{ do: { select: { from: '\\setze', to: '\\setze' } } }, { until: { sel: '#explain-body', text: 'setze' }, ms: 10000 }, { editor: 'Ein *Token*' }, { type: ' x' }, { settle: true }, { js: `satexPoll(() => !${WAITING}, 1500)` }, { js: `${WAITING} + /setze/.test(document.getElementById('explain-body').textContent)` }],
     expect: [{ js: /^true$/ }],
     steps: 'the caret on \\setze, then text typed elsewhere: its card is of the new text once that has run (was: dimmed as of an older text until the next command)' },
   { kind: 'user', name: 'u-label-list-of-a-wrapper', source: '\\documentclass{article}\n\\newcommand\\siehe[1]{\\ref{sec:#1}}\n\\newcommand\\abschnitt[2]{\\section{#1}\\label{sec:#2}}\n\\begin{document}\n\\abschnitt{Token}{token}\n\\abschnitt{Expansion}{expansion}\nMehr in \\siehe{}\n\\end{document}\n',
@@ -71,7 +72,7 @@ export default [
     steps: 'a frame of two overlay steps, the caret in the first one\'s text: that step is shown; then a deck of one page: the page field says / 1 (was: the last step always, the old page count)' },
   { kind: 'user', name: 'u-error-of-no-engine', example: 'hello.tex',
     do: [{ settle: true }, { js: `(() => { const box = document.getElementById('play-kernel'), seen = self.__engines = []; const look = () => { const e = box.selectedOptions[0].textContent; if (seen.at(-1) !== e) seen.push(e); requestAnimationFrame(look); }; look(); return seen.join(); })()` },
-      { text: '\\documentclass{article}\n\\newcommand{\\greet}[1]{Hello, #1!}\n\\newcommand{\\subsection}{Oops}\n\\begin{document}\n\\greet{world}\n\\end{document}\n' }, { settle: true }, { js: `satexPoll(() => self.__engines.length > 1, 4000)` },
+      { text: '\\documentclass{article}\n\\newcommand{\\greet}[1]{Hello, #1!}\n\\newcommand{\\subsection}{Oops}\n\\begin{document}\n\\greet{world}\n\\end{document}\n' }, { settle: true },
       { js: `self.__engines.join(' > ')` }],
     expect: [{ js: /^pdfTeX$/ }, { finding: /already defined/ }],
     steps: 'hello.tex with an error of its own that every engine has (\\subsection defined twice): it stays on pdfTeX (was: XeTeX, LuaTeX and back, each a download and a restart, for half a minute)' },

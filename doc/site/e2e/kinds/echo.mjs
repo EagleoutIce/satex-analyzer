@@ -110,7 +110,8 @@ const KEEP = ['Hello, world!', 'What do you thing', 'about', 'such a thing this 
 // px a row may reach over the picture unseen: layout rounds its two edges apart (a real cut here is 2 px and more)
 const UNSEEN = 1;
 
-async function paraPicture(name, ms) {
+/** `slow`: each key's build lands before the next key. */
+async function paraPicture(name, slow) {
   const p = await open(DEMO, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
   if (!await compiled(p, 'data')) { fails.push(name + ': no build'); return p.close(); }
@@ -141,8 +142,7 @@ async function paraPicture(name, ms) {
   };
   if (process.env.DBG) log('clicked');
   for (const ch of ' It drops by $x_42$ per step.') { await key(p, ch, 100); await check(ch); }
-  await key(p, 'Enter', ms); await check('Enter');
-  for (const ch of 'It converges.') { await key(p, ch, ms); await check(ch); }
+  for (const k of ['Enter', ...'It converges.']) { await key(p, k, 100); await check(k); if (slow) { await rest(p); await check(`${k}, built`); } }
   for (let i = 0; i < 30; i++) { await pace(100); await check('rest'); }
   { const a = await wordBox(p, 'With'); if (a) await p.shot(name + '.png', { x: a[0] - 20, y: a[1] - 30, width: 360, height: 220 }, 2); }
   log(name, 'builds seen', builds.size, bad.length ? J(bad.slice(0, 3)) : 'no overlap', J((await p.eval('satexHealth().text')).split('\n').slice(11, 14)));
@@ -342,8 +342,8 @@ async function listClear(name) {
 
 export const CASES = {
 
-  'pdf-para-picture': () => paraPicture('pdf-para-picture', 100),
-  'pdf-para-picture-slow': () => paraPicture('pdf-para-picture-slow', 450),
+  'pdf-para-picture': () => paraPicture('pdf-para-picture', false),
+  'pdf-para-picture-slow': () => paraPicture('pdf-para-picture-slow', true),
 
   async 'ts-show'() {
     const p = await tsOpen(TS1);
