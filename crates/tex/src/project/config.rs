@@ -3769,11 +3769,44 @@ impl Config {
         if migrated != path {
             warn(format!("{FILE_NAME}: --set {path}: this is now --set {migrated}"));
         }
-        let parsed: Value = serde_yaml_ng::from_str(value).map_err(|e| format!("{migrated}: {e}"))?;
         let mut tree = serde_yaml_ng::to_value(&*self).map_err(|e| e.to_string())?;
-        let mut slot = &mut tree;
+        Self::place(&mut tree, &migrated, value)?;
+        if let Value::Mapping(map) = &mut tree {
+            spell_options(map, &format!("--set {path}"));
+        }
+        self.replace(read_checked(tree).map_err(|e| format!("{migrated}: {e}"))?);
+        Ok(())
+    }
+
+    /// Several [`Config::set`], read once. False, and nothing is set, where they must go one by one: one of them fails,
+    /// is a whole block or is spelled the old way, or two name the same setting or one a part of the other's.
+    pub fn set_all(&mut self, sets: &[(String, String)]) -> bool {
+        let keys: Vec<Vec<&str>> = sets.iter().map(|(p, _)| p.trim_end_matches('+').split('.').collect()).collect();
+        let meets = |(i, a): (usize, &Vec<&str>)| keys[..i].iter().any(|b| a.iter().zip(b).all(|(x, y)| x == y));
+        let block = |v: &str| serde_yaml_ng::from_str::<serde_yaml_ng::Value>(v).map_or(true, |v| v.is_mapping());
+        if sets.iter().any(|(p, v)| migrate_set_path(p) != *p || block(v)) || keys.iter().enumerate().any(meets) {
+            return false;
+        }
+        let read = |cfg: &Config| {
+            let mut tree = serde_yaml_ng::to_value(cfg).ok()?;
+            sets.iter().try_for_each(|(path, value)| Self::place(&mut tree, path, value)).ok()?;
+            read_checked(tree).ok()
+        };
+        let Some(new) = read(self) else { return false };
+        let Some(user) = self.user.as_deref().map(read).map_or(Some(None), |new| new.map(Some)) else { return false };
+        if let (Some(held), Some(new)) = (self.user.as_mut(), user) {
+            std::sync::Arc::make_mut(held).replace(new);
+        }
+        self.replace(new);
+        true
+    }
+
+    fn place(tree: &mut serde_yaml_ng::Value, migrated: &str, value: &str) -> Result<(), String> {
+        use serde_yaml_ng::Value;
+        let parsed: Value = serde_yaml_ng::from_str(value).map_err(|e| format!("{migrated}: {e}"))?;
+        let mut slot = tree;
         // `key+` appends to a list, as in a satex.yaml (`merge_value`)
-        let (keys, append) = migrated.strip_suffix('+').map_or((migrated.as_str(), false), |k| (k, true));
+        let (keys, append) = migrated.strip_suffix('+').map_or((migrated, false), |k| (k, true));
         for key in keys.split('.') {
             // the options where the path stops
             let known: Vec<String> = slot
@@ -3803,10 +3836,6 @@ impl Config {
             (true, ..) => return Err(format!("{migrated}: only a list takes `+`")),
             (false, slot, parsed) => *slot = parsed,
         }
-        if let Value::Mapping(map) = &mut tree {
-            spell_options(map, &format!("--set {path}"));
-        }
-        self.replace(read_checked(tree).map_err(|e| format!("{migrated}: {e}"))?);
         Ok(())
     }
 
@@ -5229,6 +5258,33 @@ mod tests {
 #[cfg(test)]
 mod broken_input {
     use super::*;
+
+    #[test]
+    fn several_sets_read_as_one_by_one() {
+        let of = |sets: &[(&str, &str)]| sets.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<Vec<_>>();
+        let tree =
+            |cfg: &Config| (serde_yaml_ng::to_value(cfg).unwrap(), serde_yaml_ng::to_value(cfg.users()).unwrap());
+        let start = || Config { user: Some(Default::default()), ..Config::default() };
+        for sets in [
+            &[("limits.seconds", "0"), ("clock", "2026-01-01T12:00:00Z"), ("cache.document", "false")][..],
+            &[("lint_off+", "missing-nonbreaking-space"), ("limits.threads", "2")],
+        ] {
+            let (mut whole, mut single) = (start(), start());
+            assert!(whole.set_all(&of(sets)), "{sets:?}");
+            sets.iter().for_each(|(k, v)| single.set(k, v).unwrap());
+            assert!(tree(&whole) == tree(&single) && tree(&whole) != tree(&start()), "{sets:?}");
+        }
+        for sets in [
+            &[("limits.seconds", "x"), ("limits.seconds", "0")][..],
+            &[("limits.seconds", "0"), ("limits.nothing", "0")],
+            &[("limits.seconds", "0"), ("limits.threads", "many")],
+            &[("cache", "{document: false}"), ("limits.seconds", "0")],
+            &[("lint_off", "[]"), ("lint_off+", "a")],
+        ] {
+            let mut cfg = start();
+            assert!(!cfg.set_all(&of(sets)) && tree(&cfg) == tree(&start()), "{sets:?}");
+        }
+    }
 
     #[test]
     fn no_setting_is_too_broken() {

@@ -199,6 +199,11 @@ pub fn keep_freed(on: bool) {
     if on && std::env::var_os("MIMALLOC_PURGE_DELAY").is_none() {
         // SAFETY: sets one option to a plain value, which mimalloc reads atomically.
         unsafe { libmimalloc_sys::mi_option_set(PURGE_DELAY, -1) };
+        // The end of the process takes the memory back whole; mimalloc would first visit every page.
+        if std::env::var_os("MIMALLOC_SHOW_STATS").is_none() {
+            // SAFETY: as above
+            unsafe { libmimalloc_sys::mi_option_set(DESTROY_ON_EXIT, 2) };
+        }
     }
 }
 
@@ -218,6 +223,10 @@ pub(crate) fn give_back(free: impl FnOnce()) {
 
 #[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
 const PURGE_DELAY: libmimalloc_sys::mi_option_t = 15;
+
+/// 1 frees all memory at exit, 2 leaves the exit to the system.
+#[cfg(all(feature = "mimalloc", not(target_os = "emscripten")))]
+const DESTROY_ON_EXIT: libmimalloc_sys::mi_option_t = 22;
 
 pub fn set_limit(bytes: u64) {
     LIMIT.store(usize::try_from(bytes).unwrap_or(usize::MAX), Ordering::Relaxed);
@@ -470,5 +479,8 @@ mod tests {
         keep_freed(true);
         // SAFETY: as above
         assert_eq!(unsafe { libmimalloc_sys::mi_option_get(PURGE_DELAY) }, -1);
+        let shows = std::env::var_os("MIMALLOC_SHOW_STATS").is_some();
+        // SAFETY: as above
+        assert_eq!(unsafe { libmimalloc_sys::mi_option_get(DESTROY_ON_EXIT) } == 2, !shows);
     }
 }

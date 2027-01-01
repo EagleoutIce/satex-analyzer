@@ -219,18 +219,29 @@ fn main() {
     #[cfg(not(target_os = "emscripten"))]
     let run = || {
         let stack = Config::default().limits.stack.as_u64() as usize;
-        let run = std::thread::Builder::new().stack_size(stack).spawn(|| satex::util::guard::caught(run));
-        match run.map_err(|e| e.to_string())?.join() {
-            Ok(Ok(done)) => done,
-            Ok(Err(bug)) => {
+        // The process ends on this thread: ending the thread first would hand back its memory page by page.
+        let whole = || match satex::util::guard::caught(run) {
+            Ok(done) => {
+                concluded(done);
+                satex::cli::exit::Exit::Ok.exit()
+            }
+            Err(bug) => {
                 satex::util::progress::finish();
                 eprintln!("satex: {}", bug.message("in this command"));
                 std::process::exit(101);
             }
+        };
+        match std::thread::Builder::new().stack_size(stack).spawn(whole).map_err(|e| e.to_string())?.join() {
+            Ok(never) => never,
             Err(panic) => std::panic::resume_unwind(panic),
         }
     };
-    if let Err(message) = run().and_then(|()| satex::cli::out::written()) {
+    concluded(run());
+}
+
+/// Says why the command failed, if it did, and ends with its code.
+fn concluded(done: Result<(), String>) {
+    if let Err(message) = done.and_then(|()| satex::cli::out::written()) {
         satex::util::progress::finish();
         let _ = satex::cli::out::stdout().flush();
         let message = satex::util::message_text(&without_os_code(&message));
@@ -1653,15 +1664,21 @@ fn layered(
         cfg.merge(path)?;
         layers.push(path.clone());
     }
-    for assignment in &cli.set {
-        let (path, value) =
-            assignment.split_once('=').ok_or_else(|| format!("--set {assignment}: expected PATH=VALUE"))?;
-        let path = path.trim();
-        cfg.set(path, value)?;
-        // the profile in force was merged before: what is set in its block applies to the run too
-        let block = active.map(|p| format!("profiles.{}.", p.as_str()));
-        if let Some(key) = block.and_then(|block| path.strip_prefix(&block)) {
-            cfg.set(key, value)?;
+    let parts = |given: &String| {
+        given.split_once('=').map(|(path, value)| (path.trim().to_string(), value.to_string())).ok_or(given.clone())
+    };
+    let sets: Vec<Result<(String, String), String>> = cli.set.iter().map(parts).collect();
+    let apart = sets.iter().flatten().all(|(path, _)| !path.starts_with("profiles"));
+    let all: Option<Vec<_>> = sets.iter().cloned().map(Result::ok).collect();
+    if !all.is_some_and(|all| apart && cfg.set_all(&all)) {
+        for given in sets {
+            let (path, value) = given.map_err(|given| format!("--set {given}: expected PATH=VALUE"))?;
+            cfg.set(&path, &value)?;
+            // the profile in force was merged before: what is set in its block applies to the run too
+            let block = active.map(|p| format!("profiles.{}.", p.as_str()));
+            if let Some(key) = block.and_then(|block| path.strip_prefix(&block)) {
+                cfg.set(key, &value)?;
+            }
         }
     }
     let given =

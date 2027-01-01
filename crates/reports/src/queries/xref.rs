@@ -149,7 +149,8 @@ impl Kin {
     }
 
     pub fn has(&self, analysis: &Analysis, sym: Sym) -> bool {
-        self.names.contains(&sym) || self.means.contains(&analysis.env.meaning(sym))
+        // A meaning is read where it stands, not copied: this is asked of every command that is called.
+        self.names.contains(&sym) || analysis.env.read_meaning(sym).is_some_and(|b| self.means.contains(&b.meaning))
     }
 }
 
