@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { setText, still, rest, quietFor, pace } from '../engine.mjs';
 import { pickExample } from '../page.mjs';
-import { HOLD_ANALYZER } from '../lib.mjs';
+import { slow, HOLD_ANALYZER } from '../lib.mjs';
 
 const J = JSON.stringify;
 async function open(p, example) {
@@ -57,7 +57,7 @@ const text = (p) => p.drv.text();
 // A write waits behind a running analysis: until the text changes, or the page rests for 8 s without a change.
 async function written(p, t0, ms = 180000) {
   await p.eval('self.__calm = null');
-  const changed = await p.until(`(() => { if (satexHealth().text !== ${J(t0)}) return 'changed'; if (satexStill()) self.__calm = null; else self.__calm ??= performance.now(); return self.__calm != null && performance.now() - self.__calm > 8000 && 'idle'; })()`, ms);
+  const changed = await p.until(`(() => { if (satexHealth().text !== ${J(t0)}) return 'changed'; if (satexStill()) self.__calm = null; else self.__calm ??= performance.now(); return self.__calm != null && performance.now() - self.__calm > ${8000 * slow()} && 'idle'; })()`, ms);
   if (changed !== 'changed') return null;
   const t1 = (await p.drv.health()).text;
   await p.drv.until({ shownCurrent: true }, ms);
@@ -194,7 +194,7 @@ export async function tikz(p, sc) {
         const got = await p.eval(`(async () => {
           const at = (x, y) => document.elementFromPoint(x, y), fire = (x, y) => at(x, y).dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
           fire(${x - 8}, ${y}); fire(${x + 8}, ${y});
-          await satexPoll(() => document.querySelector('.pdf-tikz-add')?.getBoundingClientRect().width, 2000);
+          await satexPoll(() => document.querySelector('.pdf-tikz-add')?.getBoundingClientRect().width, ${2000 * slow()});
           await satexFrames();
           const e = document.querySelector('.pdf-tikz-add'), q = e?.getBoundingClientRect();
           return q && { dx: q.x + q.width / 2 - ${x + 8}, dy: q.y + q.height / 2 - ${y} };

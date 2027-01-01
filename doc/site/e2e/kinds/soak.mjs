@@ -1,3 +1,4 @@
+import { slow } from '../lib.mjs';
 import { rest, setText, still, pace } from '../engine.mjs';
 
 const settled = async (p, ms) => !await still(p, 300, ms) && p.eval(`((h) => h.sent === h.shown)(satexHealth())`);
@@ -34,6 +35,6 @@ export async function soak(p, sc) {
   for (let i = 0; i < 3; i++) { late.push(await edit(p, 'q')); await nav(p, 'Backspace'); await settled(p); }
   const med = (xs) => [...xs].sort((a, b) => a - b)[1];
   res.info = { freshMs: fresh, lateMs: late, heapMB: Math.round((await p.eval('performance.memory?.usedJSHeapSize ?? 0')) / 1e6) };
-  if (med(late) > med(fresh) * sc.ratio + 200) res.fails.push(`after ${sc.n} edits an edit takes ${med(late)} ms to its findings, ${med(fresh)} ms in the fresh session (bound ${sc.ratio}x + 200 ms)`);
+  if (med(late) > med(fresh) * sc.ratio + 200 * slow()) res.fails.push(`after ${sc.n} edits an edit takes ${med(late)} ms to its findings, ${med(fresh)} ms in the fresh session (bound ${sc.ratio}x + 200 ms)`);
   return res;
 }

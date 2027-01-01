@@ -22,10 +22,18 @@ const LAYOUT = `(() => {
 })()`;
 // The longest task the page's main thread may run, in such layouts.
 const LONG_TASK_LAYOUTS = 50;
+const middle = (xs) => [...xs].sort((a, b) => a - b)[xs.length >> 1];
+/** What is too long of a visit's `tasks` ([phase, its longest task, a layout's time after it], in ms). The layout is the
+ * middle one of the whole visit: one alone is off by three times on a shared machine. */
+export function tooLong(tasks) {
+  const layout = middle(tasks.map(([, , took]) => took));
+  return tasks.filter(([, most]) => most / layout > LONG_TASK_LAYOUTS)
+    .map(([phase, most]) => `${phase}: as long as ${(most / layout).toFixed(1)} layouts, want at most ${LONG_TASK_LAYOUTS}`);
+}
 async function layoutMs(p) {
   const took = [];
   for (let i = 0; i < 5; i++) took.push(await p.eval(LAYOUT));
-  return took.sort((a, b) => a - b)[2];
+  return middle(took);
 }
 const OBSERVE = `self.__long = []; self.__shift = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) self.__shift += e.value; }).observe({ type: 'layout-shift', buffered: true }); } catch {} try { new PerformanceObserver((l) => { for (const e of l.getEntries()) self.__long.push(Math.round(e.duration)); }).observe({ type: 'longtask', buffered: true }); } catch {}`;
 
@@ -57,9 +65,7 @@ async function visitor(p, sc) {
     if (!long.length) return;
     const layout = await layoutMs(p).catch(() => null);
     if (layout === null) return;
-    const most = Math.max(...long) / layout;
     (res.info.tasks ??= []).push([phase, Math.round(Math.max(...long)), Math.round(layout * 10) / 10]);
-    if (most > LONG_TASK_LAYOUTS) res.info.long.push(`${phase}: as long as ${most.toFixed(1)} layouts, want at most ${LONG_TASK_LAYOUTS}`);
   };
   // One step: `act`, then `until` (a page expression) holds within `limit` ms, `limit` stretched by the machine's load.
   const step = async (name, limit, act, until, { from } = {}) => {
@@ -98,6 +104,7 @@ async function visitor(p, sc) {
   const end = async () => {
     await tasks();
     for (const b of [...new Set(bad)].slice(0, 6)) fail(b);
+    res.info.long = tooLong(res.info.tasks ?? []);
     for (const t of res.info.long.slice(0, 6)) fail(`long task, ${t}`);
   };
   return { res, fail, step, go, click, look, end };
@@ -330,7 +337,7 @@ export const firstPdf = (p, sc) => journey(p, sc, async (v) => {
   if (await p.eval(`self.__counts.includes('0')`)) v.fail('reload: the findings read 0 before the first run');
   // (the longest task has its own bound above)
   await p.eval(`(self.__long ?? []).length = 0`);
-  v.res.info.long = [];
+  v.res.info.tasks = [];
 });
 
 // The command of a TikZ picture: the database lists what each package defines.

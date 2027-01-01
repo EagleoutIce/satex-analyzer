@@ -1,3 +1,4 @@
+import { slow } from '../lib.mjs';
 import { ctx, rest, pace } from '../engine.mjs';
 
 const J = JSON.stringify;
@@ -149,9 +150,9 @@ export async function texlive(p, sc) {
     await rest(p);
     const all = await spent(), slowest = Math.max(...keys);
     res.info.speed = `key ${keys.map(Math.round).join(', ')} ms, click to name ${Math.round(head)} ms (${Math.round(wall)} ms on the clock), whole page ${Math.round(all)} ms`;
-    if (slowest > sc.speed.key) fail(`a key costs ${Math.round(slowest)} ms`);
-    if (head > sc.speed.click / 2) fail(`the name costs ${Math.round(head)} ms after the click`);
-    if (all > sc.speed.click) fail(`the package page costs ${Math.round(all)} ms`);
+    if (slowest > sc.speed.key * slow()) fail(`a key costs ${Math.round(slowest)} ms`);
+    if (head > sc.speed.click / 2 * slow()) fail(`the name costs ${Math.round(head)} ms after the click`);
+    if (all > sc.speed.click * slow()) fail(`the package page costs ${Math.round(all)} ms`);
     return res;
   }
 

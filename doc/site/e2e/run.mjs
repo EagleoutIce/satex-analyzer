@@ -2,7 +2,7 @@ import { fork } from 'node:child_process';
 import { appendFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browser, page, poll, thrown } from './lib.mjs';
+import { browser, page, poll, slow, thrown } from './lib.mjs';
 import { ctx, KINDS, reseed } from './engine.mjs';
 import { browserTeX, cookie } from './token.mjs';
 import { guarded, keep, soon } from './guard.mjs';
@@ -45,6 +45,9 @@ import { pages } from './kinds/pages.mjs';
 import { firstLanding, firstPlay, firstDb, firstDbDraw, firstPdf } from './kinds/first-visit.mjs';
 import { alive } from './kinds/alive.mjs';
 import { SCENARIOS, TIERS } from './scenarios/index.mjs';
+import { machine } from './kinds/frames.mjs';
+
+machine.slow = slow;
 
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1]; };

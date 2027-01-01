@@ -1,4 +1,4 @@
-import { rests } from '../lib.mjs';
+import { rests, slow } from '../lib.mjs';
 import { load, rest, setText, pace } from '../engine.mjs';
 
 const J = JSON.stringify;
@@ -130,7 +130,7 @@ export async function user(p, sc) {
       else if (a.js) (res.info.js ??= []).push(await p.eval(a.js));
       else if (a.watch) {
         const seen = res.info.watched = [];
-        for (const t1 = Date.now(); Date.now() - t1 < (a.ms ?? 2000);) {
+        for (const t1 = Date.now(); Date.now() - t1 < (a.ms ?? 2000) * slow();) {
           const v = (await d.run({ texts: a.watch }))[0] ?? null;
           if (v !== (seen.at(-1)?.[1] ?? null)) seen.push([Date.now() - t1, v]);
           await pause(16);
@@ -173,7 +173,7 @@ export async function user(p, sc) {
       const why = await d.still();
       if (why) { fail(`step ${i + 1} ${J(a).slice(0, 80)}: not at rest after it: ${why}`); return res; }
     }
-    if (!a.build && !a.settle && !a.wait && !a.quiet && !a.watch && !a.findings && a.type == null && !a.until && !a.reload && !a.hold && ms > (sc.stepMs ?? 2000)) fail(`step ${i + 1} ${J(a).slice(0, 60)} took ${ms} ms`);
+    if (!a.build && !a.settle && !a.wait && !a.quiet && !a.watch && !a.findings && a.type == null && !a.until && !a.reload && !a.hold && ms > (sc.stepMs ?? 2000) * slow()) fail(`step ${i + 1} ${J(a).slice(0, 60)} took ${ms} ms`);
     if (p.errors.length > errs0) fail(`step ${i + 1} ${J(a).slice(0, 60)}: page error ${J(p.errors.slice(errs0)[0])}`);
   }
   const t = await d.text();

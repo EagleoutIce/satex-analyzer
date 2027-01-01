@@ -26,16 +26,19 @@ export const PROBE = `(() => { if (self.__frame) return;
   self.__frame = { page, echoes, overlaps };
 })()`;
 
+/** How much slower than usual the machine draws the recorded frames: the runner says it, a recording given is judged as it is. */
+export const machine = { slow: () => 1 };
 /** How long the eye rests on one spot while reading: a small fault gone sooner is not noticed. */
 const GLANCE_MS = 250;
 
-/** The frames with a small fault that stays for a glance, or to the recording's end. Blinking counts as staying. */
-export function noticed(frames, broken) {
+/** The frames with a small fault that stays for a glance (`glance` ms, longer where the machine draws slower), or to the
+ * recording's end. Blinking counts as staying. */
+export function noticed(frames, broken, glance = GLANCE_MS * machine.slow()) {
   const spells = [];
   frames.forEach((f, i) => {
     if (!broken(f)) return;
     const end = frames[i + 1]?.t ?? f.t, last = spells.at(-1);
-    if (last && f.t - last.end < GLANCE_MS) {
+    if (last && f.t - last.end < glance) {
       last.end = end;
       last.frames.push(f);
     } else {
@@ -43,7 +46,7 @@ export function noticed(frames, broken) {
     }
   });
   const left = (s) => s.frames.at(-1) === frames.at(-1);
-  return spells.filter((s) => s.end - s.start >= GLANCE_MS || left(s)).flatMap((s) => s.frames);
+  return spells.filter((s) => s.end - s.start >= glance || left(s)).flatMap((s) => s.frames);
 }
 
 export function judgeFrames(frames) {
