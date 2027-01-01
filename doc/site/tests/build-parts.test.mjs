@@ -16,16 +16,18 @@ function rig() {
   const fetch = async (url, o) => o?.method ? Response.json({ base: '', synctex: 's', words: 'w' }) : new Response(files[url.split('/').pop()]);
   new Function('self', 'fetch', `(${cut('function compileWorkerMain() {')})()`)(self, fetch);
   const page = new Function(`let pdf = null; const pdfParts = new Map(), pdfBody = { querySelector: () => null }, pdfSettle = () => {};
+    let told = 0;
+    const pdfWordsTold = () => { told++; };
     ${cut('let pdfSheets = ')}
-    return (m, shown) => { if (m.part) pdfPart(m); else if (!m.parts) pdf = m; else { pdf = { ...m }; if (shown) pdfParts.set(m.parts, { built: pdf }); } return pdf; };`)();
+    return (m, shown) => { if (m.part) pdfPart(m); else if (!m.parts) pdf = m; else { pdf = { ...m }; if (shown) pdfParts.set(m.parts, { built: pdf }); } return { pdf, told }; };`)();
   return async (synctex, words, shown = true) => {
     posted.length = 0;
     files = { s: gzipSync(synctex), w: words };
     await self.onmessage({ data: { url: 'http://x', request: {}, timeout: 10000 } });
-    let pdf;
-    for (const m of posted) pdf = page(m, shown);
+    let pdf, told = 0;
+    for (const m of posted) ({ pdf, told } = page(m, shown));
     assert.equal(pdf.error, undefined);
-    return { boxes: pdf.boxes, words: pdf.wordList, sent: posted.flatMap((m) => m.pages ?? []).length };
+    return { boxes: pdf.boxes, words: pdf.wordList, told, sent: posted.flatMap((m) => m.pages ?? []).length };
   };
 }
 const book = (n, m, edit = () => [1, 'w'], dir = 'a') => {
@@ -58,6 +60,7 @@ test('build parts: only the changed pages come, the lists stay whole', async () 
     if (!shown) continue;
     const fresh = await rig()(s, w);
     assert.ok(fresh.boxes.length > 0 && fresh.words.length > 0, what);
+    assert.ok(fresh.told > 0, `${what}: a click that waits for the words is told`);
     assert.deepEqual(got.boxes, fresh.boxes, `${what}: records`);
     assert.deepEqual(got.words, fresh.words, `${what}: words`);
   }
