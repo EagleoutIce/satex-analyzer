@@ -3386,6 +3386,7 @@ function page(o: PageOptions): void {
       const next = view.querySelector('.tl-more');
       more.disconnect();
       if (s.end) next?.remove(); else if (next) more.observe(next);
+      unquoted();
     }
     if (s.cmds !== undefined) {
       const rest = view.querySelector<HTMLElement>('.tl-most'), at = document.activeElement === rest ? listed() : -1;

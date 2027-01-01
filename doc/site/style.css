@@ -2853,7 +2853,7 @@ html:not(.tl-deep) #tl-legend:empty { min-height: 3.8rem; }
 .tl-tag.tl-q { color: var(--k); background: color-mix(in srgb, var(--k) 7%, var(--panel)); border-color: color-mix(in srgb, var(--k) 45%, var(--panel)); } .tl-facts .tl-tag { white-space: normal; border-radius: 9px; }
 .tl-whole .tl-q { background: var(--k); } .tl-whole .tl-k-grey { background: var(--tl-same); }
 .tl-page mark { padding: 0 .1em; border-radius: 3px; font-weight: 600; color: var(--fg); background: var(--tl-found); }
-.tl-quote { display: block; max-width: 60rem; margin-top: .15rem; padding-left: .6rem; border-left: 2px solid var(--border); font-size: .88rem; color: var(--muted); overflow-wrap: anywhere; } .tl-quote:empty { display: none; } .tl-quote b { color: var(--info); font-weight: 600; } .tl-quote mark { color: var(--fg); }
+.tl-quote { display: block; max-width: 60rem; margin-top: .15rem; padding-left: .6rem; border-left: 2px solid var(--border); font-size: .88rem; color: var(--muted); overflow-wrap: anywhere; } .tl-quote:empty { height: 0; margin: 0; border: 0; /* shown: its text is asked for once it is in view */ } .tl-quote b { color: var(--info); font-weight: 600; } .tl-quote mark { color: var(--fg); }
 .tl-tag.tl-ok { color: var(--success); } .tl-tag.tl-info { color: var(--info); } .tl-tag.tl-warn { color: var(--warning); } .tl-tag.tl-error { color: var(--error); }
 .tl-tag.tl-fx { color: var(--fg); background: var(--sunk); border-color: var(--border); border-radius: 5px; font-weight: 400; white-space: normal; overflow-wrap: anywhere; }
 a.tl-tag:hover { background: color-mix(in srgb, currentColor 12%, transparent); }

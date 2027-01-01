@@ -218,7 +218,16 @@ export async function texlive(p, sc) {
   if (!await until('the search of a link', `/table/.test(${box}) && /license:lppl1.3c/.test(${box}) && ${count} > 0`)) return res;
 
   await p.s('Page.navigate', { url: `${url}?q=draw+tres` });
-  if (!await until('a search in the text', `${count} > 5 && [...document.querySelectorAll('.tl-results tbody tr')].slice(0, 5).every((e) => e.querySelector('mark'))`)) return res;
+  if (!await until('a search in the text', `${count} > 5 && !!document.querySelector('.tl-results tbody tr mark')`)) return res;
+  // a match only the manual or the longer description tells of is quoted once its row is in view, in rows added later too
+  await p.eval(`document.querySelector('.tl-more')?.scrollIntoView()`);
+  if (!await until('more rows', `${count} > 24`)) return res;
+  const untold = `[...document.querySelectorAll('.tl-results tbody tr')].filter((e) => !e.querySelector('mark'))`;
+  for (const name of await p.eval(`${untold}.map((e) => e.querySelector('a').textContent)`)) {
+    const row = `[...document.querySelectorAll('.tl-results tbody tr')].find((e) => e.querySelector('a').textContent === ${JSON.stringify(name)})`;
+    await p.eval(`${row}.scrollIntoView({ block: 'center' })`);
+    if (!await until(`why ${name} is found`, `!!${row}.querySelector('mark')`)) return res;
+  }
 
   // the browser's own search leads here
   const add = await p.eval(`fetch(document.querySelector('link[rel=search]').href).then((r) => r.ok ? r.text() : '').then((t) => { const x = new DOMParser().parseFromString(t, 'text/xml'); return x.querySelector('parsererror') ? '' : x.querySelector('Url[type="text/html"]')?.getAttribute('template') ?? ''; })`);

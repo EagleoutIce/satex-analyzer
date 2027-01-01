@@ -183,6 +183,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Cache cleanup.** `satex cache` also counts, prunes and clears the caches of other TeX Live releases. [`2deebe831`](https://github.com/EagleoutIce/satex-analyzer/commit/2deebe831)
 
 ### Playground
+- `fix` **Package search.** Every package found says where the words stand, also when only its manual or description has them.
 - `fix` **Place kept.** The PDF page in view stays where it is when a build changes the paper size, and a click counts where it was pressed.
 - `fix` **Typing and dialogs.** Typing and clicking in the PDF, dialogs and menus could lose or garble text. [`4760676`](https://github.com/EagleoutIce/satex-analyzer/commit/4760676) [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884) [`dce0af6`](https://github.com/EagleoutIce/satex-analyzer/commit/dce0af6)
 - `fix` **Typed rows.** Text typed at the foot of a page or above a picture keeps its line and covers nothing. [`19082b5f`](https://github.com/EagleoutIce/satex-analyzer/commit/19082b5f)
