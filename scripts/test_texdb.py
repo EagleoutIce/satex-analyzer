@@ -2322,6 +2322,30 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(gone.explained(("tls", "2025"), was, {"revs": {"2025": 1, "2026": 3}}))
         self.assertFalse(gone.explained(("tls", "2025"), was, {"revs": {"2025": 1, "2026": 2}}))
 
+    def test_a_change_told_of_releases_in_between_is_not_gone(self):
+        step = lambda to, *new: {"to": to, "gone": [], "sig": [], "new": list(new)}
+        was = {"revs": {}, "own": {"a.sty": {"tls": {"2022": step(2024, "\\x")}}}}
+        now = {"own": {"a.sty": {"tls": {"2022": step(2023), "2023": step(2024, "\\x")}}}}
+        path = ("own", "a.sty", "tls", "2022", "new", "\\x")
+        self.assertTrue(gone.narrowed(path, was, now))
+        for none in (path[:4] + ("to",), path[:4] + ("gone",)):  # no change named, none found again
+            self.assertFalse(gone.narrowed(none, was, now))
+        now["own"]["a.sty"]["tls"]["2023"] = step(2024)
+        self.assertFalse(gone.narrowed(path, was, now))
+
+    def test_a_step_reaches_as_far_as_the_file_with_a_release_not_run(self):
+        step = lambda to, *new: (2022, {"to": to, "gone": [], "sig": [], "new": list(new)})
+        of = {"a": [step(2023)], "b": [step(2024, "\\x")]}
+        with mock.patch.object(package_pages, "changes_of", lambda _, __, f: of[f]):
+            found = package_pages.changes(mock.Mock(loaded=of, main="a"), {})
+        self.assertEqual(found["2022"]["to"], 2024)
+
+    def test_a_shared_model_goes_with_any_revision_it_stands_for(self):
+        was = {"revs": {"2024": 1, "2026": 1}}
+        path = ("models", "a.sty", "in", "2024")
+        self.assertTrue(gone.explained(path, was, {"revs": {"2024": 1, "2026": 2}}))
+        self.assertFalse(gone.explained(path, was, {"revs": {"2024": 1, "2026": 1}}))
+
     def test_the_package_s_own_style_and_a_class_are_no_parts(self):
         files = [f"tex/latex/p/{f}" for f in ("p.sty", "c.cls", "q.cbx")]
         rec = lambda files, *errors: {"files": files, "errors": list(errors)}
@@ -2333,6 +2357,22 @@ class Verdicts(unittest.TestCase):
         of = lambda *files: tree.starts({"run": [f"texmf-dist/tex/{f}" for f in files]})
         self.assertEqual(of("latex/p/p.fd", "plain/p/p.tex"), ["tex/latex/p/p.fd", "tex/plain/p/p.tex"])
         self.assertEqual(of("latex/p/p.fd", "latex/p/q.tex"), ["tex/latex/p/q.tex"])
+
+    def test_a_load_made_anew_keeps_the_whole_model_of_the_same_files(self):
+        task = collection.Task(2026, "a", "tex/latex/a/a.sty", "load", frozenset(), depth=collection.Depth.LOADED)
+        old = {"key": "k", "satex": "0", "defs": {}, "depth": 1, "errors": [], "model": {"rows": [1]}}
+        c = collection.Collection(Path("o"), mock.Mock(version="1", setup={}), {2026: None}, 9, collection.Part.ALL)
+        c.digest = lambda *_: "k"
+        with (
+            mock.patch.object(collection, "read_kept", return_value=old),
+            mock.patch.object(collection, "load_run", return_value={"defs": {}, "depth": 1, "engine": "pdftex"}),
+            mock.patch.object(collection, "set_up"),
+            mock.patch.object(collection, "confirm"),
+            mock.patch.object(collection.models, "asked", return_value=("a.sty", "a")),
+            mock.patch.object(collection.models, "feature_model", return_value={"open": "stopped after 9 s"}),
+        ):
+            model = c.record(task, 9)["model"]
+        self.assertEqual((model["rows"], model["again"]), ([1], "stopped after 9 s"))
 
     def test_the_main_file_is_the_one_the_others_load_then_the_most_like_name(self):
         files = ["a/p-lib-x-debug.sty", "a/p-lib-x.sty", "a/p-lib-utils.sty"]

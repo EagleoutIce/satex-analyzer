@@ -369,12 +369,16 @@ def history_of(runs):
         for y in runs.years
         if ran[y]
     }
-    said = {f: releases_of(runs, f) for f in {runs.main, *mains.values()}}
+    # where the main file of a release says no version or date, the file of the package's name may
+    named = {y: f for y, of in ran.items() for f in of if Path(f).stem.lower() == runs.package.lower()}
+    said = {f: releases_of(runs, f) for f in {runs.main, *mains.values(), *named.values()}}
     out = {k: {} for k in said[runs.main] if k != "ran"}
     for y, f in mains.items():
         for k, of in out.items():
-            if str(y) in said[f][k]:
-                of[str(y)] = said[f][k][str(y)]
+            for g in (f, named.get(y) if k in ("versions", "dates") else None):
+                if g and str(y) in said[g][k]:
+                    of[str(y)] = said[g][k][str(y)]
+                    break
     return out | {"ran": list(mains)}
 
 
@@ -414,6 +418,8 @@ def changes(runs, kernels):
                     unknown.add(str(year))
                 continue
             all_files = found.setdefault(str(year), {"to": change["to"]} | {kind: [] for kind in CHANGES})
+            # a file without a run in between spans more releases: the step reaches as far as its longest
+            all_files["to"] = max(all_files["to"], change["to"])
             for kind in CHANGES:
                 all_files[kind] += [n for n in change[kind] if n not in all_files[kind]]
     return {a: t for a, t in found.items() if a not in unknown}

@@ -7,7 +7,7 @@ CALLED = ("n", "name", "feature", "id")  # what an entry of a list is called
 NAMED = ("cmds", "keys", "changed")  # fields whose entries are one of a kind over all pages
 # what says what is not done or wrong, or what one run cost: less of it is no loss
 FAULTS = {"analyzed", "issues", "lint", "lintAll", "open", "run", "stopped", "unchecked", "unexplained", "unsure",
-          "untried", "why", "missing", "failed", "still", "events"}
+          "untried", "why", "missing", "failed", "still", "events", "note", "errors"}
 
 
 def names(value, at=()):
@@ -40,14 +40,40 @@ def lost(old, new):
     return sorted(p for p in gone if not any(p[:i] in gone for i in range(1, len(p))))
 
 
+def step_of(path, page):
+    """`(release, step, rest of the path, its tls's place)` of a path into a page's `tls`, also of one of its own files,
+    else None."""
+    at = ()
+    if path[0] == "own" and len(path) > 2:
+        at, page, path = path[:2], page["own"][path[1]], path[2:]
+    if path[0] != "tls" or len(path) < 2:
+        return None
+    return path[1], page["tls"][path[1]], path[2:], at
+
+
+def narrowed(path, was, now):
+    """Whether a change up to a later release is now told of releases in between: one more of them has a run."""
+    if not (found := step_of(path, was)):
+        return False
+    year, step, rest, at = found
+    for key in at:
+        now = now.get(key, {})
+    inside = [s for y, s in now.get("tls", {}).items() if int(year) <= int(y) and s["to"] <= step["to"]]
+    gone = [(kind, n) for kind in ("gone", "sig", "new") for n in step.get(kind, ()) if (kind, n)[: len(rest)] == rest]
+    # at least one change has to be named and found: a path that names none is not explained by steps being there
+    return bool(gone) and all(any(n in s.get(kind, ()) for s in inside) for kind, n in gone)
+
+
 def explained(path, was, now):
     """Whether what a page's source is says why `path` is gone: a release's entry goes with that release's revision,
     everything else with the newest one, the archive or the commit."""
     revs, new = was.get("revs", {}), now.get("revs", {})
     year = next((k for k in path if k in revs or k in new), max(revs, default=None))
-    read = [year]
-    if path[0] == "tls" and len(path) > 1:  # what changed up to the next release is read from that one too
-        read.append(str(was["tls"].get(path[1], {}).get("to")))
+    read = {year}
+    if found := step_of(path, was):  # what changed up to the next release is read from that one too
+        read = {found[0], str(found[1]["to"])}
+    elif path[0] == "models" and "in" in path:  # releases of one revision share a model, made from any of them
+        read |= {y for y, rev in revs.items() if rev == revs.get(year)}
     return any(revs.get(y) != new.get(y) for y in read) or any(was.get(k) != now.get(k) for k in ("archive", "commit"))
 
 
@@ -124,7 +150,7 @@ def compared(old, new):
                 continue
             if kind in ("pages", "ctan", "git"):
                 for path in lost(was, now):
-                    if path not in stands and not explained(path, was, now):
+                    if path not in stands and not explained(path, was, now) and not narrowed(path, was, now):
                         said(f"{kind}: {path[0]}", f"{name} {'/'.join(path[1:])}".strip())
             elif kind == "manuals":
                 if was.get("rev") == now.get("rev"):

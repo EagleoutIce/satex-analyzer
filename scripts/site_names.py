@@ -119,7 +119,7 @@ def names(out):
             continue
         if path.suffix == ".json":
             value = json.loads(path.read_bytes())
-            if isinstance(value, dict) and value.keys() == {"one", "many"}:
+            if isinstance(value, dict) and {"one", "many"} <= value.keys():
                 stored(path, found)
             else:
                 searched(HASH.sub("", rel), value, found)

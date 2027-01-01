@@ -466,7 +466,7 @@ jobs:
       TEXDB_SATEX: ${{ github.workspace }}/target/ci/satex
     steps:
       - name: Install Chromium
-        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends chromium git ca-certificates poppler-utils
+        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends chromium git ca-certificates poppler-utils zstd
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false

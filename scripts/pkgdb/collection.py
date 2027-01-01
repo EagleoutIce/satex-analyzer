@@ -248,7 +248,9 @@ class Collection:
             settings = runner.setup.get(str(runner.start(tree, task.path)), {}) | {"engine": record["engine"]}
             file, name = models.asked(runner, tree, task.path)
             model = models.feature_model(runner, tree, file, name, limit, settings)
-            record["model"] = models.better(record.get("model"), model) | {"satex": runner.version}
+            # also where the load is made anew: a run cut for time takes no whole model of the same files away
+            before = record.get("model") or (old.get("model") if old and old["key"] == key else None)
+            record["model"] = models.better(before, model) | {"satex": runner.version}
         # another satex's record is replaced by one that goes as far
         if max(task.depth, old["depth"] if old and "defs" in old else Depth.LOADED) == Depth.EXPLAINED:
             self.explain(task, record)
