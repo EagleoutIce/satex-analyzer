@@ -1,3 +1,4 @@
+import { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync, readdirSync } from 'node:fs';
 import { test, load } from './harness.mjs';
@@ -81,12 +82,16 @@ test("the property editor's key lists (dialogs.js `keyval`)", async () => {
 
 test("the Apply lifecycle (dialogs.js `applier`)", async () => {
   const { applier } = self.satexDialogs;
-  const tick = (ms = 5) => new Promise((r) => setTimeout(r, ms));
+  // the test moves the clock itself, a millisecond at a time with all that waits for it: no load makes it late
+  mock.timers.enable({ apis: ['setTimeout'] });
+  const turn = () => new Promise((r) => setImmediate(r)), wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const tick = async (ms = 5) => { for (await turn(); ms > 0; ms--) { mock.timers.tick(1); await turn(); } };
+  try {
   let state = { w: 1 }, slow = 20;
   const written = [], asked = [];
   const life = applier({
     get: () => state, set: (s) => { state = s; }, delay: 50, commit: (edits) => written.push(edits[0].newText),
-    ask: async (op) => { const at = JSON.stringify(state); asked.push(at); await tick(slow); return { edits: [{ newText: at + (op ?? '') }] }; },
+    ask: async (op) => { const at = JSON.stringify(state); asked.push(at); await wait(slow); return { edits: [{ newText: at + (op ?? '') }] }; },
   });
   life.change();
   life.apply();
@@ -110,7 +115,7 @@ test("the Apply lifecycle (dialogs.js `applier`)", async () => {
   failing.apply(); await tick(10);
   assert.equal(failing.error, 'no table here'); assert.equal(failing.wanted, false, 'an error drops the wanted Apply');
   let bad = 'width: no unit';
-  const n = written.length, checked = applier({ get: () => state, set() {}, wrong: () => bad, commit: () => written.push('y'), ask: async () => { await tick(10); return { edits: [] }; } });
+  const n = written.length, checked = applier({ get: () => state, set() {}, wrong: () => bad, commit: () => written.push('y'), ask: async () => { await wait(10); return { edits: [] }; } });
   checked.apply(); await tick(30);
   assert.deepEqual([written.length, checked.wanted], [n, false]);
   bad = ''; state = { w: 6 }; checked.apply(); bad = 'again'; await tick(30);
@@ -120,6 +125,7 @@ test("the Apply lifecycle (dialogs.js `applier`)", async () => {
   const op = applier({ get: () => state, set: (s) => { state = s; }, commit: (e) => written.push(e[0].newText), ask: async (o) => ({ edits: [{ newText: o }], state: { w: 'S' } }) });
   op.change('siunitx'); op.apply(); await tick(10);
   assert.deepEqual([written.at(-1), state], ['siunitx', { w: 'S' }]);
+  } finally { mock.timers.reset(); }
 });
 
 test("the bibliography manager's model (bib.js)", async () => {
