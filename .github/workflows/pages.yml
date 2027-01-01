@@ -693,7 +693,7 @@ jobs:
   green:
     name: Every browser scenario is green
     needs: publish
-    if: always()
+    if: ${{ !cancelled() }} # a run a newer push ended is cancelled, which no tag takes: not red
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}

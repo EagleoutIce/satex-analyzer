@@ -839,7 +839,7 @@ jobs:
   findings:
     name: CI is green
     needs: [changes, build-linux, quick-linux, ran, unit, answers, times, speed, newest-texlive, packages, other, passed, full, lint, audit, site-check, link-check, citation-drift]
-    if: always()
+    if: ${{ !cancelled() }} # a run a newer push ended is cancelled, which no tag takes: not red
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
