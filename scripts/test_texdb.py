@@ -452,6 +452,18 @@ class Runs(unittest.TestCase):
         error = {"kind": "message", "detail": "errmessage", "key": message, "file": "a.sty", "line": line}
         return {"occurrences": [error] * bool(message), "diagnostics": list(unknown)}
 
+    def test_an_error_of_a_dropped_path_is_not_raised(self):
+        def dropped(error, line=7, end=""):
+            message = f"a path raising {error}{end} was dropped: the document is assumed to compile"
+            return {"code": "assumed-compiles", "message": message, "file": "a.sty", "line": line}
+
+        counted = [["Missing number", "a.sty", 7]]
+        for note in (dropped("Missing number"), dropped("Missing number", end=" (approximated: may be spurious)")):
+            self.assertEqual(one_run.raised(self.said("Missing number", 7, [note])), [])
+        for note in (dropped("Missing number", 8), dropped("Missing number inserted"), dropped("Missing")):
+            self.assertEqual(one_run.raised(self.said("Missing number", 7, [note])), counted)
+        self.assertEqual(one_run.raised(self.said("Missing number", 7)), counted)
+
     def test_an_error_that_may_come_of_an_undecided_number_is_open(self):
         unknown = {"code": "undecided-number", "message": "not known", "file": "a.sty", "line": 7}
         self.assertEqual(

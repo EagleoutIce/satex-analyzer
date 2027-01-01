@@ -20,8 +20,20 @@ AT_ONCE, FIRST, LAST = (
 )  # commands of one question, its seconds at first, and those of a single command at the end
 
 
+# the ends of the sentence by which satex says that it dropped a path, after the error that path raised
+DROPPED = tuple(
+    f"{how} was dropped: the document is assumed to compile" for how in ("", " (approximated: may be spurious)")
+)
+
+
 def raised(got):
-    """The errors of a run, as `[message, file, line]`."""
+    """The errors of a run, as `[message, file, line]`, without those of a path satex dropped, the document assumed to
+    compile: what it met there stays among the occurrences."""
+    dropped = {
+        (r.get("file"), r.get("line"), r["message"])
+        for r in got.get("diagnostics", ())
+        if r.get("code") == "assumed-compiles"
+    }
     out = []
     for r in got["occurrences"]:
         if r["kind"] != "message":
@@ -32,6 +44,8 @@ def raised(got):
             if not message.lstrip().startswith(PROMPTED):
                 continue
             message = message.strip().removeprefix("! ").split("\n")[0]
+        if any((r["file"], r.get("line"), f"a path raising {r['key']}{end}") in dropped for end in DROPPED):
+            continue
         out.append([message[:300], r["file"], r.get("line") or 0])
     return out
 
