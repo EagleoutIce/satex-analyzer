@@ -8,10 +8,25 @@ import { pickExample } from '../page.mjs';
 import { cookie } from '../token.mjs';
 
 const J = JSON.stringify;
-// The longest task the page's main thread may run.
-const LONG_TASK_MS = 200;
-// Tasks allowed to be longer, by the step they fall in: [step regex, limit in ms, why]. None so far.
-const LONG_TASKS = [];
+// Lays out a fixed text in the page and says how long that took: the measure of a long task on any machine.
+// Short enough to be no long task itself.
+const LAYOUT = `(() => {
+  const box = document.createElement('div');
+  box.style.cssText = 'position:absolute;visibility:hidden;width:600px';
+  const t0 = performance.now();
+  box.innerHTML = '<p>The harbour <b>lights</b> flicker over cobalt water.</p>'.repeat(250);
+  document.body.append(box);
+  box.getBoundingClientRect();
+  box.remove();
+  return performance.now() - t0;
+})()`;
+// The longest task the page's main thread may run, in such layouts.
+const LONG_TASK_LAYOUTS = 50;
+async function layoutMs(p) {
+  const took = [];
+  for (let i = 0; i < 5; i++) took.push(await p.eval(LAYOUT));
+  return took.sort((a, b) => a - b)[2];
+}
 const OBSERVE = `self.__long = []; self.__shift = 0; try { new PerformanceObserver((l) => { for (const e of l.getEntries()) if (!e.hadRecentInput) self.__shift += e.value; }).observe({ type: 'layout-shift', buffered: true }); } catch {} try { new PerformanceObserver((l) => { for (const e of l.getEntries()) self.__long.push(Math.round(e.duration)); }).observe({ type: 'longtask', buffered: true }); } catch {}`;
 
 async function visitor(p, sc) {
@@ -38,10 +53,13 @@ async function visitor(p, sc) {
 
   let phase = 'open';
   const tasks = async () => {
-    for (const ms of await p.eval('(self.__long ?? []).splice(0)').catch(() => [])) {
-      const allowed = LONG_TASKS.find(([re]) => re.test(phase))?.[1] ?? LONG_TASK_MS * slow();
-      if (ms > allowed) res.info.long.push(`${phase}: ${ms} ms`);
-    }
+    const long = await p.eval('(self.__long ?? []).splice(0)').catch(() => []);
+    if (!long.length) return;
+    const layout = await layoutMs(p).catch(() => null);
+    if (layout === null) return;
+    const most = Math.max(...long) / layout;
+    (res.info.tasks ??= []).push([phase, Math.round(Math.max(...long)), Math.round(layout * 10) / 10]);
+    if (most > LONG_TASK_LAYOUTS) res.info.long.push(`${phase}: as long as ${most.toFixed(1)} layouts, want at most ${LONG_TASK_LAYOUTS}`);
   };
   // One step: `act`, then `until` (a page expression) holds within `limit` ms, `limit` stretched by the machine's load.
   const step = async (name, limit, act, until, { from } = {}) => {
