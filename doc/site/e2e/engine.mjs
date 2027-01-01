@@ -451,7 +451,7 @@ async function bareScenario(p, sc) {
   if (tries.length > BARE_BUILDS) res.fails.push(`${tries.length} builds opened (want at most ${BARE_BUILDS}: the page drawn again and again)`);
   res.shot = await p.shot(`${sc.name}.png`);
   const seen = await p.eval(`new Promise((ok) => { const E = self.__e2e, n0 = E.bareFrames, st = document.createElement('style'); st.textContent = '.pdf .pdf-page > :not(img) { visibility: visible !important; }'; document.head.append(st);
-    satexPoll(() => E.bareFrames > n0, ${300 * slow()}).then(() => { const n = E.bareFrames - n0; st.remove(); requestAnimationFrame(() => requestAnimationFrame(() => { E.bareFrames = n0; E.bare.length = 0; ok(n); })); }); })`);
+    satexWait(() => E.bareFrames > n0, 300).then(() => { const n = E.bareFrames - n0; st.remove(); requestAnimationFrame(() => requestAnimationFrame(() => { E.bareFrames = n0; E.bare.length = 0; ok(n); })); }); })`);
   res.info.checkSees = seen;
   if (!seen) res.fails.push('the frame check missed tints shown over a blank page');
   return res;

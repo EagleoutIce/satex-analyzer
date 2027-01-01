@@ -50,7 +50,7 @@ export function driver(send, { scale = () => 1, deadline = () => Infinity, rests
       if (!not) throw new Error(`quiet for ${ms} ms without a condition (${what}): that is a sleep`);
       let held;
       if (typeof not === 'string' && !/^\w+$/.test(not)) {
-        const r = await send('Runtime.evaluate', { expression: `satexPoll(() => (${not}), ${ms}).then(Boolean)`, awaitPromise: true, returnByValue: true });
+        const r = await send('Runtime.evaluate', { expression: `satexWait(() => (${not}), ${ms}).then(Boolean)`, awaitPromise: true, returnByValue: true });
         if (r.exceptionDetails) throw new Error(`quietFor(${what}): ${r.exceptionDetails.exception?.description}`);
         held = r.result.value;
       } else {

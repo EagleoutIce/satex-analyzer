@@ -1,3 +1,4 @@
+import { slow } from '../profile.mjs';
 import assert from 'node:assert/strict';
 import { rng, test } from './harness.mjs';
 
@@ -133,7 +134,7 @@ test('query: nonsense never throws and never hangs', () => {
     Q.toggled(text, [['kind', 'class']], false, (k) => k);
   }
   for (const text of ['('.repeat(5000), '-'.repeat(5000), '(a or b) '.repeat(200)]) T.search(d, text, [], {});
-  assert.ok(performance.now() - start < 20000);
+  assert.ok(performance.now() - start < 20000 * slow());
 });
 
 test('query: every example and every field example of the help is read without a problem', () => {

@@ -90,7 +90,7 @@ export async function big(p, sc) {
       let answered = false;
       ask('long.tex', '\\\\documentclass{article}\\\\begin{document}\\\\count255=0 \\\\loop\\\\ifnum\\\\count255<2000000000 \\\\advance\\\\count255 1 \\\\repeat x' + id + '\\\\end{document}', stop.signal).then(() => { answered = true; }, () => {});
       // dropped while still under way
-      if (await satexPoll(() => answered, 1500)) return { ms: 0, pdf: false, error: 'the long build ended before it was dropped' };
+      if (await satexWait(() => answered, 1500)) return { ms: 0, pdf: false, error: 'the long build ended before it was dropped' };
       stop.abort();
       const t = performance.now();
       const a = await (await ask('small.tex', '\\\\documentclass{article}\\\\begin{document}small ' + id + '\\\\end{document}')).json();
@@ -160,7 +160,7 @@ export async function offers(p, sc) {
     else if (p90 > sc.norm) res.perf.push(`${label}: offers for "${sc.type}" at the 90th percentile after ${p90} ms > ${sc.norm} ms`);
     await p.key('Escape');
   };
-  await p.eval(`(async () => { document.querySelector('#play-examples [data-example="${sc.example}"]').click(); await satexPoll(() => document.querySelector('#play-replace[open]') || satexHealth().example === ${JSON.stringify(sc.example)}, 2000); document.querySelector('#play-replace[open] button[value=replace]')?.click(); })()`);
+  await p.eval(`(async () => { document.querySelector('#play-examples [data-example="${sc.example}"]').click(); await satexWait(() => document.querySelector('#play-replace[open]') || satexHealth().example === ${JSON.stringify(sc.example)}, 2000); document.querySelector('#play-replace[open] button[value=replace]')?.click(); })()`);
   await p.until(`satexHealth().example === ${JSON.stringify(sc.example)} && satexHealth().text?.includes(${JSON.stringify(sc.at)})`, 30000);
   await state('opening', true);
   if (!await d.until('quiet', 240000, 500)) { res.fails.push('the first run did not end'); return res; }

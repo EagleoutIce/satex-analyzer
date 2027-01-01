@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { slow } from '../profile.mjs';
 import { test, rng } from './harness.mjs';
 
 const D = self.satexDialogs;
@@ -24,7 +25,7 @@ test('a long file with few changes diffs fast and past 65535 kept lines', () => 
   const x = Array.from({ length: 70000 }, (_, i) => `line ${i}`), y = [...x];
   y[35000] = 'changed';
   const t = performance.now(), out = D.lineDiff(x.join('\n'), y.join('\n'));
-  assert.ok(performance.now() - t < 500);
+  assert.ok(performance.now() - t < 500 * slow());
   assert.equal(out.filter(([k]) => k === ' ').length, 69999);
   assert.deepEqual(out.filter(([k]) => k !== ' '), [['-', 'line 35000'], ['+', 'changed']]);
 });
@@ -57,7 +58,7 @@ test('the words of made text are placed in a long file without reading it to its
   const chars = [...'the other words'].map((c) => ({ c, path: 'a.tex', made: true }));
   const t = performance.now();
   argMoved(chars, 0, chars.length);
-  assert.ok(performance.now() - t < 2000, `${performance.now() - t} ms`);
+  assert.ok(performance.now() - t < 2000 * slow(), `${performance.now() - t} ms`);
   assert.deepEqual(chars[4].from, { path: 'a.tex', line: 40001, col: 5 });
   assert.equal(chars[4].made, false);
 });

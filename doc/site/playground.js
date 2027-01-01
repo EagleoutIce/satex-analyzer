@@ -569,8 +569,9 @@
    * progress every few seconds (chaos.mjs measures the longest silence). Each restart for silence doubles it until a run finishes. */
   const HANG_MS = 30000;
   let hang = HANG_MS;
-  // a server starting (an instance over every file) is given the start's own limit, restart() says when that passes
-  const hangLimit = () => self.satexHangMs ?? (act.phase === 'Starting' ? START_MS + 5000 : hang);
+  // a server starting (an instance over every file) is given the start's own limit, restart() says when that passes;
+  // `satexSlow`: what the browser tests found the machine to be slower than usual by
+  const hangLimit = () => (act.phase === 'Starting' ? START_MS + 5000 : hang) * (self.satexSlow ?? 1);
   /** Called before an answer becomes owed: silence counts from there, as an idle worker had nothing to say. */
   const owing = () => running > 0 || pending.size || calls.owes().length;
   const owe = () => { if (!owing()) lastHeard = performance.now(); };

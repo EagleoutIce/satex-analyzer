@@ -1,5 +1,5 @@
 import { launch } from './e2e/lib.mjs';
-import { chromium } from './profile.mjs';
+import { chromium, slow } from './profile.mjs';
 
 const base = process.argv[2] ?? 'http://localhost:8000/';
 const TRIES = Number(process.env.TRIES ?? 5);
@@ -42,7 +42,7 @@ try {
       document.querySelector('[data-example="' + name + '"]').click();
     });` });
   await send('Page.navigate', { url: base + 'play/index.html' });
-  if (!await until(`return document.getElementById('play-status').dataset.done === 'ready'`, 120000)) { console.log('the playground did not get ready'); process.exit(1); }
+  if (!await until(`return document.getElementById('play-status').dataset.done === 'ready'`, 120000 * slow())) { console.log('the playground did not get ready'); process.exit(1); }
 
   console.log('playground ready');
   const median = (xs) => xs.length ? [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] : NaN;

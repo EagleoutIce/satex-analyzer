@@ -63,7 +63,7 @@ if [ -n "$parts" ]; then
 fi
 [ "$tier" != perf ] || { jobs=1; parts=; }
 mkdir -p target/e2e
-pids= ports= made=
+pids= ports= made= servers=
 trap 'kill $pids 2>/dev/null || true; wait $pids 2>/dev/null || true; for d in $made; do rm -rf "$d" "$d-compile"; done' EXIT
 trap 'exit 130' INT TERM
 
@@ -86,13 +86,14 @@ start() {
         at=$copy
     fi
     "$server" --dev --as-is --port "$port" --out "$at" >"target/e2e/server-$port.log" 2>&1 &
-    pids="$pids $!"; ports="${ports:+$ports,}$port"
+    pids="$pids $!"; ports="${ports:+$ports,}$port"; servers="$servers $port:$!"
 }
 i=0; while [ "$i" -lt "$jobs" ]; do start; i=$((i + 1)); done
 
-for port in $(echo "$ports" | tr , ' '); do
-    up= log=target/e2e/server-$port.log
-    for _ in $(seq 1 600); do
+# waited for as long as it runs, however slow the machine is
+for server in $servers; do
+    port=${server%:*} up=; log=target/e2e/server-$port.log
+    while kill -0 "${server#*:}" 2>/dev/null; do
         if curl -sf -o /dev/null "http://127.0.0.1:$port/play/"; then up=1; break; fi
         sleep 0.1
     done

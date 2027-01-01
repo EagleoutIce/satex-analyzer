@@ -319,11 +319,27 @@ pub fn warm_kernel(text: &str, sets: &[&str]) {
     let _ = satex().args(["lint", "-f", "main.tex"]).args(sets).current_dir(&dir).output();
 }
 
+/// What [`spin`] takes on the machine the limits of the tests were found on.
+const SPIN: std::time::Duration = std::time::Duration::from_micros(2200);
+
+fn spin() -> std::time::Duration {
+    let began = std::time::Instant::now();
+    let mut x = 1_u32;
+    for i in 0..3_000_000 {
+        x = std::hint::black_box((x ^ i).wrapping_mul(16_777_619));
+    }
+    began.elapsed()
+}
+
+/// How much longer than there anything takes now, at least 1: an idle machine can be slow too.
 fn load() -> f64 {
+    let mut spins = [spin(), spin(), spin()];
+    spins.sort_unstable();
+    let speed = (spins[1].as_secs_f64() / SPIN.as_secs_f64()).max(1.0);
     let load = std::fs::read_to_string("/proc/loadavg").ok().and_then(|l| l.split(' ').next()?.parse::<f64>().ok());
     let cores = std::thread::available_parallelism().map_or(1, usize::from) as f64;
     // no load to read (macOS, Windows): a busy machine is assumed
-    load.map_or(3.0, |l| (l / cores).max(1.0))
+    speed * load.map_or(3.0, |l| (l / cores).max(1.0))
 }
 
 /// How long to wait for something that comes within `bound` on an idle machine: five times that, and

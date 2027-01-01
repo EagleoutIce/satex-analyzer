@@ -782,7 +782,8 @@ fn a_settings_file_nested_without_end_is_not_read() {
         assert!(read("deep-yaml", &yaml).is_none());
     }
     // minutes, were they parsed
-    assert!(started.elapsed().as_secs() < 20, "{:?}", started.elapsed());
+    let took = started.elapsed();
+    assert!(took < crate::support::under_load(std::time::Duration::from_secs(20)), "{took:?}");
     let broad = |brackets: usize| format!("engine: pdftex\n# {}\n", "[".repeat(brackets));
     assert!(read("broad-yaml", &broad(4096)).is_some() && read("broad-yaml", &broad(4097)).is_none());
 }

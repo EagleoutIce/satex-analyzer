@@ -194,7 +194,7 @@ export async function tikz(p, sc) {
         const got = await p.eval(`(async () => {
           const at = (x, y) => document.elementFromPoint(x, y), fire = (x, y) => at(x, y).dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: x, clientY: y, pointerId: 1 }));
           fire(${x - 8}, ${y}); fire(${x + 8}, ${y});
-          await satexPoll(() => document.querySelector('.pdf-tikz-add')?.getBoundingClientRect().width, ${2000 * slow()});
+          await satexWait(() => document.querySelector('.pdf-tikz-add')?.getBoundingClientRect().width, 2000);
           await satexFrames();
           const e = document.querySelector('.pdf-tikz-add'), q = e?.getBoundingClientRect();
           return q && { dx: q.x + q.width / 2 - ${x + 8}, dy: q.y + q.height / 2 - ${y} };

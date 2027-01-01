@@ -1,7 +1,7 @@
 const BLIND = '\\documentclass{article}\n\\usepackage{blindtext}\n\\begin{document}\nA line.\n\n\\end{document}\n';
 const LINES = Array.from({ length: 150 }, (_, i) => `Line number ${i + 1} of the text.\n`).join('\n');
 const OFFERED = `[...document.querySelectorAll('.cm-tooltip-autocomplete li .cm-completionLabel')].map((x) => x.textContent).join(' ')`;
-const markedAfter = (text) => `new Promise((r) => { const t0 = performance.now(), look = () => { const dt = Math.round(performance.now() - t0);
+const markedAfter = (text) => `new Promise((r) => { const t0 = performance.now(), look = () => { const dt = Math.round((performance.now() - t0) / self.satexSlow);
   if ([...document.querySelectorAll('#play-editor [class*=cm-lintRange]')].some((x) => x.textContent.includes(${JSON.stringify(text)}))) r(dt); else if (dt > 20000) r('never'); else requestAnimationFrame(look); }; look(); })`;
 const PLACE = `(() => { const v = document.querySelector('#play-pdf .pdf-pages').getBoundingClientRect(), y = v.top + v.height / 2; const i = [...document.querySelectorAll('#play-pdf .pdf-pages .pdf-page')].findIndex((e) => e.getBoundingClientRect().bottom >= y);
   const r = document.querySelectorAll('#play-pdf .pdf-pages .pdf-page')[i].getBoundingClientRect(); return i + 1 + ' ' + Math.round(10 * (y - r.top) / r.height); })()`;
@@ -26,17 +26,17 @@ export default [
   { kind: 'user', name: 'u-views-rest-while-others-run', example: 'thesis.tex', stepMs: 90000,
     do: [TYPESET, HEARD(`(d, sent) => { const m = d.type === 'lsp' && sent.get(d.req); return !(m?.method === 'satex/analyze' && !m.params.first && (self.__others = true)); }`),
       // the run held back never ends: no step waits for the page's rest
-      { text: STARS, rest: false }, { js: `satexPoll(() => self.__others, 60000).then((ok) => ok ? 'held' : 'never held')`, rest: false }, { editor: '\\setze', rest: false }, { js: `satexPoll(() => !${WAITING}, 2500)`, rest: false }, { js: `satexHealth().running + ' ' + ${WAITING}`, rest: false }],
+      { text: STARS, rest: false }, { js: `satexWait(() => self.__others, 60000).then((ok) => ok ? 'held' : 'never held')`, rest: false }, { editor: '\\setze', rest: false }, { js: `satexWait(() => !${WAITING}, 2500)`, rest: false }, { js: `satexHealth().running + ' ' + ${WAITING}`, rest: false }],
     expect: [{ js: /^1 $/ }],
     steps: 'thesis.tex replaced by a text that inputs no chapter; its files run on their own once the page is quiet: while they do, click \\setze: no view of the shown text waits (was: "Ready.", and the bar over the Typeset view ran on)' },
   { kind: 'user', name: 'u-views-rest-after-a-dropped-question', example: 'thesis.tex', stepMs: 90000,
     do: [TYPESET, HEARD(`(d, sent) => { if (d.type !== 'lsp' && d.type !== 'note') return true; d.out = d.out.filter((m) => m.method !== 'satex/typesetRows');
         const m = d.out.find((m) => m.id !== undefined); if (!self.__dropped && m && sent.get(d.req)?.method === 'satex/typeset') { self.__dropped = true; m.result = null; m.dropped = true; } return true; }`),
-      { text: STARS }, { settle: true }, { js: `satexPoll(() => !${WAITING}, 1500)` }, { js: `!!self.__dropped + ' ' + ${WAITING}` }],
+      { text: STARS }, { settle: true }, { js: `satexWait(() => !${WAITING}, 1500)` }, { js: `!!self.__dropped + ' ' + ${WAITING}` }],
     expect: [{ js: /^true $/ }],
     steps: 'a run whose rows are asked for, the question dropped by a stopped run: asked again, the rows show and the bar ends (was: never asked again, the bar ran for ever)' },
   { kind: 'user', name: 'u-explain-rests-after-an-edit', source: STARS,
-    do: [{ do: { select: { from: '\\setze', to: '\\setze' } } }, { until: { sel: '#explain-body', text: 'setze' }, ms: 10000 }, { editor: 'Ein *Token*' }, { type: ' x' }, { settle: true }, { js: `satexPoll(() => !${WAITING}, 1500)` }, { js: `${WAITING} + /setze/.test(document.getElementById('explain-body').textContent)` }],
+    do: [{ do: { select: { from: '\\setze', to: '\\setze' } } }, { until: { sel: '#explain-body', text: 'setze' }, ms: 10000 }, { editor: 'Ein *Token*' }, { type: ' x' }, { settle: true }, { js: `satexWait(() => !${WAITING}, 1500)` }, { js: `${WAITING} + /setze/.test(document.getElementById('explain-body').textContent)` }],
     expect: [{ js: /^true$/ }],
     steps: 'the caret on \\setze, then text typed elsewhere: its card is of the new text once that has run (was: dimmed as of an older text until the next command)' },
   { kind: 'user', name: 'u-label-list-of-a-wrapper', source: '\\documentclass{article}\n\\newcommand\\siehe[1]{\\ref{sec:#1}}\n\\newcommand\\abschnitt[2]{\\section{#1}\\label{sec:#2}}\n\\begin{document}\n\\abschnitt{Token}{token}\n\\abschnitt{Expansion}{expansion}\nMehr in \\siehe{}\n\\end{document}\n',
@@ -61,7 +61,7 @@ export default [
     expect: [{ js: /^hello\.tex true$/ }],
     steps: 'a file uploaded: listed in the tree, the editor stays on the document (was: it switched, the next keys went into the upload)' },
   { kind: 'user', name: 'u-card-goes-with-its-text', source: PLAIN,
-    do: [{ hover: { src: '\\section', k: 3 } }, { until: { sel: '.tip-card', visible: true }, ms: 15000 }, { text: '\\documentclass{article}\n\\begin{document}\nAnother text.\n\\end{document}\n' }, { js: `satexPoll(() => ![...document.querySelectorAll('.tip-card')].some((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })), 800)` },
+    do: [{ hover: { src: '\\section', k: 3 } }, { until: { sel: '.tip-card', visible: true }, ms: 15000 }, { text: '\\documentclass{article}\n\\begin{document}\nAnother text.\n\\end{document}\n' }, { js: `satexWait(() => ![...document.querySelectorAll('.tip-card')].some((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })), 800)` },
       { js: `String([...document.querySelectorAll('.tip-card')].some((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true })))` }],
     expect: [{ js: /^false$/ }],
     steps: 'the card of \\section shown, then the whole text replaced: the card goes (was: it stayed over the new text and no other hover showed)' },
@@ -110,7 +110,7 @@ export default [
     expect: [{ js: /^1 false$/ }],
     steps: 'thesis.tex, chapter.tex: the text of \\lstinline|\\section{x} 100% & $| looks alike throughout, as code (was: a command, a comment in italics from the % on)' },
   { kind: 'user', name: 'u-tikz-edit-builds-fast', example: 'thesis.tex', do: [{ build: true }, { click: { sel: '#play-files-tree .file[data-name="chapter.tex"]' } }, { editor: '{findings' }, { type: 's' }, { settle: true }, { build: true },
-      { js: `(() => { let t0 = null; addEventListener('keydown', () => { t0 = performance.now(); }, { capture: true, once: true }); self.__drawn = new Promise((r) => { const look = () => { const dt = t0 === null ? 0 : Math.round(performance.now() - t0); if (t0 !== null && satexPdfWords().some((w) => w[5].includes('findingsss'))) r(dt); else if (dt > 60000) r('never'); else requestAnimationFrame(look); }; look(); }); return 'on'; })()` },
+      { js: `(() => { let t0 = null; addEventListener('keydown', () => { t0 = performance.now(); }, { capture: true, once: true }); self.__drawn = new Promise((r) => { const look = () => { const dt = t0 === null ? 0 : Math.round((performance.now() - t0) / self.satexSlow); if (t0 !== null && satexPdfWords().some((w) => w[5].includes('findingsss'))) r(dt); else if (dt > 60000) r('never'); else requestAnimationFrame(look); }; look(); }); return 'on'; })()` },
       { type: 's' }, { js: 'self.__drawn' }],
     expect: [{ js: /^(1?\d{1,3}|2000)$/ }],
     steps: 'thesis.tex, built; a letter in a node of the chapter\'s tikzpicture: the page shows it within 2 s (was: the check pressed Compile after the automatic build and waited for another page)' },

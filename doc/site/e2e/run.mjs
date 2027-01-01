@@ -159,7 +159,7 @@ async function runner(url) {
     r.ms = Date.now() - t0; r.area = sc.area; r.round = round;
     return r;
   };
-  return { run, warm: async () => { await guarded(load, { limit: 150000 }); await soon(p.close()); p = null; }, close: b.close };
+  return { run, warm: async () => { await guarded(load, { limit: 150000 * slow() }); await soon(p.close()); p = null; }, close: b.close };
 }
 
 if (process.argv.includes('--worker')) {

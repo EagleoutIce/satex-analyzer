@@ -24,7 +24,7 @@ const DATA = {
 export async function missing(wanted, root, headers = {}) {
   const get = async (path) => {
     // (a query of its own: no cache answers for the file as it was before a deployment)
-    const r = await fetch(new URL(`${path}?at=${Date.now()}`, root), { headers, signal: AbortSignal.timeout(30000) });
+    const r = await fetch(new URL(`${path}?at=${Date.now()}`, root), { headers, signal: AbortSignal.timeout(300000) });
     if (!r.ok) throw new Error(`${path}: HTTP ${r.status}`);
     const b = Buffer.from(await r.arrayBuffer());
     return String(b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b) : b);

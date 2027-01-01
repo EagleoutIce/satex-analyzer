@@ -7,7 +7,7 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 // Each is three times the median of five runs (2026-12-30, 32 threads at a load of 45: no idle machine was
-// to be had), rounded up; `support::limit` stretches them by the load of the run.
+// to be had), rounded up; `support::limit` stretches them by the load and the speed of the machine.
 const COLD_LINT: Duration = Duration::from_secs(120);
 const LINT: Duration = Duration::from_secs(10);
 /// beamer reads hundreds of files.

@@ -1,4 +1,5 @@
 import { pace } from '../engine.mjs';
+import { slow } from '../lib.mjs';
 
 export async function cold(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} };
@@ -15,7 +16,7 @@ export async function cold(p, sc) {
     await p.eval(`(document.querySelector('#play-source') ?? document.querySelector('.cm-content')).focus()`);
     await p.drv.type(sc.early, () => 0);
   } else view = await when(`document.querySelector('#lsp-diagnostics li') && document.querySelector('#typeset-body p.ts')`);
-  for (const end = Date.now() + (sc.limit ?? 600000); Date.now() < end; await pace(200)) {
+  for (const end = Date.now() + (sc.limit ?? 600000) * slow(); Date.now() < end; await pace(200)) {
     h = await p.eval('self.satexHealth?.() ?? null').catch(() => null);
     if (!h) continue;
     if (h.step) seen.add(h.step);
@@ -35,7 +36,7 @@ export async function cold(p, sc) {
   if (view > sc.view) res.perf.push(`the stored findings and typeset text show after ${view} ms > ${sc.view} ms`);
   if (h?.shown == null) res.fails.push(`no findings within ${(sc.limit ?? 600000) / 1000} s (${h?.status})`);
   if (seen.has('kernel cache')) res.fails.push(`the kernel cache was built in the browser (${[...seen].join(', ')}): the site's own did not load`);
-  if (still > sc.still) res.fails.push(`the kernel build's share stood still for ${(still / 1000).toFixed(1)} s (${shares.join(' → ')} %)`);
+  if (still > sc.still * slow()) res.fails.push(`the kernel build's share stood still for ${(still / 1000).toFixed(1)} s (${shares.join(' → ')} %)`);
   if (ms > sc.ms) res.perf.push(`the run's findings after ${(ms / 1000).toFixed(1)} s > ${sc.ms / 1000} s`);
   return res;
 }

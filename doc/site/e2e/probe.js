@@ -26,6 +26,8 @@
     };
     tick();
   });
+  /** The same for a limit found on a machine of the usual speed: longer where this one is slower. */
+  self.satexWait = (test, ms) => self.satexPoll(test, ms * (self.satexSlow ?? 1));
   /** Two frames: what was changed is laid out. */
   self.satexFrames = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
   // the rhythm of a `pace`d insert

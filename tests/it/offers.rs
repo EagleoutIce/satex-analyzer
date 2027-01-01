@@ -748,11 +748,11 @@ fn the_text_brings_its_names_before_a_run() {
     let (after, path, text) = run("thesis");
     let blank = satex::analysis::machine::Machine::analyze("", None, &support::config());
     let names = |analysis: &Analysis, unread| {
-        let started = std::time::Instant::now();
+        let until = std::time::Instant::now() + support::under_load(std::time::Duration::from_secs(60));
         loop {
             indexed(analysis);
             let rows = satex::lsp::names_offered(analysis, unread, true);
-            if rows.iter().any(|r| r.get("load") == Some(&true.into())) || started.elapsed().as_secs() > 60 {
+            if rows.iter().any(|r| r.get("load") == Some(&true.into())) || std::time::Instant::now() > until {
                 return rows;
             }
             std::thread::sleep(std::time::Duration::from_millis(200));

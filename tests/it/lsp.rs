@@ -7548,17 +7548,15 @@ fn a_file_the_document_stops_reading_loses_its_findings_there() {
 fn publishes(server: &mut Server, uri: &str, version: i64) -> Vec<Vec<(String, String, String)>> {
     const QUIET: Duration = Duration::from_secs(2);
     let mut sequence = Vec::new();
-    let (mut ran, mut reached) = (false, false);
+    let mut reached = false;
     let mut since = std::time::Instant::now();
     loop {
-        let quiet = if ran { QUIET } else { crate::support::under_load(QUIET) };
-        let wait = if reached { quiet.saturating_sub(since.elapsed()) } else { SILENCE };
+        let wait = if reached { crate::support::under_load(QUIET).saturating_sub(since.elapsed()) } else { SILENCE };
         let msg = match server.messages.recv_timeout(wait) {
             Ok(Some(msg)) => msg,
             Err(mpsc::RecvTimeoutError::Timeout) if reached => return sequence,
             other => panic!("the server ended or went silent: {other:?}"),
         };
-        ran |= msg["method"] == "satex/runInfo" && msg["params"]["version"] == version;
         if msg["method"] != "textDocument/publishDiagnostics" || msg["params"]["uri"] != uri || provisional(&msg) {
             continue;
         }

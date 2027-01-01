@@ -699,7 +699,7 @@ async function browser() {
       await shot('w11-trace-begin');
       const q0 = await js(`return window.__q`), n0 = steps[0];
       await js(`document.getElementById('trace-internal').click()`);
-      await sleep(1500);
+      await until(`return document.getElementById('trace-total').textContent !== ${JSON.stringify(n0)}`, 10000);
       const n1 = await js(`return document.getElementById('trace-total').textContent`);
       check('library switch re-renders without a new query', await js(`return window.__q`) === q0 && n1 !== n0, `${n0} -> ${n1}, ${q0} queries`);
       await js(`document.getElementById('trace-internal').click()`);

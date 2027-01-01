@@ -342,7 +342,7 @@ export async function page(cdp, url, outDir) {
   await s('Network.enable');
   await s('Network.setBlockedURLs', { urls: blocked });
   await s('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
-  await s('Page.addScriptToEvaluateOnNewDocument', { source: PRELUDE + MIXED + PROBE });
+  await s('Page.addScriptToEvaluateOnNewDocument', { source: `self.satexSlow = ${slow()};${PRELUDE}${MIXED}${PROBE}` });
   if (process.env.E2E_SITE_SRC) await siteFrom(cdp, s, sessionId, process.env.E2E_SITE_SRC);
   await s('Network.setCookie', cookie(url));
   await s('Page.navigate', { url });
@@ -372,11 +372,15 @@ export async function page(cdp, url, outDir) {
     },
     // Wait for the new document: asked sooner, the question may hang with the old script.
     reload: async () => {
-      const again = new Promise((ok, bad) => { loaded = () => ok(null); setTimeout(() => bad(new Error('the page did not load again within 60 s')), 60000).unref(); });
+      const limit = 60000 * slow();
+      const again = new Promise((ok, bad) => {
+        loaded = () => ok(null);
+        setTimeout(() => bad(new Error(`the page did not load again within ${Math.round(limit / 1000)} s`)), limit).unref();
+      });
       await s('Page.reload', {});
       await Promise.race([again, crashed]);
     },
-    until: (expression, ms = 60000) => api.eval(`satexPoll(() => (${expression}), ${ms * slow()}).then((v) => v || null)`),
+    until: (expression, ms = 60000) => api.eval(`(self.satexSlow = ${slow()}, satexWait(() => (${expression}), ${ms})).then((v) => v || null)`),
     /** `until` across navigations: one that takes the question's document away is waited for, then asked anew. */
     across: async (expression, ms = 60000) => {
       for (const end = Date.now() + ms * slow();;) {

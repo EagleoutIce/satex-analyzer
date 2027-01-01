@@ -1,7 +1,7 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch } from './e2e/lib.mjs';
-import { chromium } from './profile.mjs';
+import { chromium, slow } from './profile.mjs';
 import { QUIET } from './quiet.mjs';
 
 const base = process.argv[2] ?? 'http://127.0.0.1:8013/';
@@ -34,12 +34,12 @@ async function tab(first) {
     return r.result?.result?.value;
   };
   const health = async () => {
-    const r = await Promise.race([js('return self.satexHealth?.() ?? null').catch(() => null), sleep(10000).then(() => 'stuck')]);
+    const r = await Promise.race([js('return self.satexHealth?.() ?? null').catch(() => null), sleep(10000 * slow()).then(() => 'stuck')]);
     if (r !== 'stuck') return r;
     await send('Debugger.enable');
     const paused = new Promise((done) => events.push((m) => { if (m.sessionId === session && m.method === 'Debugger.paused') done(m.params.callFrames); }));
     await send('Debugger.pause');
-    const frames = await Promise.race([paused, sleep(5000).then(() => [])]);
+    const frames = await Promise.race([paused, sleep(5000 * slow()).then(() => [])]);
     check('main thread answers', false, frames.slice(0, 8).map((f) => `${f.functionName || '?'}:${f.location.lineNumber + 1}`).join(' < '));
     await send('Debugger.resume'); await send('Debugger.disable');
     throw new Error('the page is stuck');
@@ -57,7 +57,7 @@ async function tab(first) {
 }
 
 async function settle(t, what, done = () => true, ms = SETTLE) {
-  const end = Date.now() + ms;
+  const end = Date.now() + ms * slow();
   let h;
   let traced = 0;
   while (Date.now() < end) {
@@ -68,7 +68,7 @@ async function settle(t, what, done = () => true, ms = SETTLE) {
       const again = await t.health();
       if (again && done(again) && await t.js(`return ${QUIET}`)) return again;
     }
-    if (h?.busy && h.quiet > SILENT && h.heard > SILENT) { check(`${what}: no hang`, false, `'${h.status}' unchanged for ${Math.round(h.quiet / 1000)} s: ${JSON.stringify({ ...h, text: undefined })}`); await t.shot(`hang-${what}`); return null; }
+    if (h?.busy && Math.min(h.quiet, h.heard) > SILENT * slow()) { check(`${what}: no hang`, false, `'${h.status}' unchanged for ${Math.round(h.quiet / 1000)} s: ${JSON.stringify({ ...h, text: undefined })}`); await t.shot(`hang-${what}`); return null; }
     await sleep(250);
   }
   check(`${what}: settles within ${ms / 1000} s`, false, JSON.stringify(h && { ...h, text: undefined })?.slice(0, 600));
@@ -92,10 +92,10 @@ function consistent(what, h, { example, file = example } = {}) {
 }
 async function answered(t, what, act) {
   const before = (await t.health())?.status;
-  const t0 = Date.now();
+  const t0 = Date.now(), limit = ANSWER * slow();
   await act();
-  for (; Date.now() - t0 < ANSWER; await sleep(50)) { const h = await t.health(); if (h && (h.busy || h.status !== before)) return check(`${what}: answered`, true, `${Date.now() - t0} ms`); }
-  check(`${what}: answered within ${ANSWER} ms`, false, `status stays '${before}'`);
+  for (; Date.now() - t0 < limit; await sleep(50)) { const h = await t.health(); if (h && (h.busy || h.status !== before)) return check(`${what}: answered`, true, `${Date.now() - t0} ms`); }
+  check(`${what}: answered within ${Math.round(limit)} ms`, false, `status stays '${before}'`);
 }
 const exampleClick = (t, ex) => t.js(`document.querySelector('#play-examples [data-example="${ex}"]').click(); await new Promise((r) => setTimeout(r, 200)); document.querySelector('#play-replace[open] button[value=replace]')?.click();`);
 const focusEnd = (t) => t.js(`const c = document.querySelector('.cm-content'); c.focus(); const v = c.cmView?.view; return 1;`).then(() => t.key('End', 2, 'End'));
@@ -279,7 +279,7 @@ await run('kill', async () => {
   consistent('kill-hang', h, { example: 'thesis.tex' });
   for (let i = 0; i < 3; i++) {
     await A.js(`self.satexKill?.('crash'); return 1`);
-    for (let k = 0; k < 120 && (await A.health())?.recovering !== false; k++) await sleep(500);
+    for (let k = 0; k < 120 * slow() && (await A.health())?.recovering !== false; k++) await sleep(500);
     await sleep(500);
   }
   h = await settle(A, 'kill-loop');

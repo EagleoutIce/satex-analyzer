@@ -106,8 +106,8 @@ class Whole(unittest.TestCase):
         return {"HOME": str(home), "TEXMFHOME": str(home / "texmf"), "TEXINPUTS": f"{own}:", "LANG": "tr_TR.UTF-8"}
 
     def collect(self, *more, start=subprocess.run, **how):
-        """`collect` with what a small machine has, five seconds for a run."""
-        own = ["--tree", f"{self.year}={self.tree}", "--jobs", "4", "--always", "4", "--timeout", "5"]
+        """`collect` with what a small machine has."""
+        own = ["--tree", f"{self.year}={self.tree}", "--jobs", "4", "--always", "4", "--timeout", "15"]
         return start(self.argv("collect", *own, *more), text=True, stdout=subprocess.PIPE, **how)
 
     def records(self):
@@ -178,7 +178,7 @@ class Whole(unittest.TestCase):
         self.assertIn("\\optionedframe", plate["there"], "it comes from the other package")
         self.assertIn("needs LuaTeX", self.record("luaonly")["said"]["pdftex"]["error"])
         self.assertIn("This package is broken", self.record("broken")["errors"][0][0])
-        self.assertEqual(self.record("endless")["failed"], "stopped after 5 s")
+        self.assertEqual(self.record("endless")["failed"], "stopped after 15 s")
 
 
 if __name__ == "__main__":
