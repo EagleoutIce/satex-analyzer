@@ -506,7 +506,8 @@ pub fn took_lines(path: &Path, lines: &[String]) {
 
 pub fn lines_taken(reads: &[Read], path: &Path) -> Option<u32> {
     let mut taken = None;
-    for r in reads.iter().filter(|r| r.path.components().eq(path.components())) {
+    let text = reads.iter().filter(|r| matches!(r.asked, Asked::Text | Asked::Lines(_)));
+    for r in text.filter(|r| r.path.components().eq(path.components())) {
         match r.asked {
             Asked::Text => return None,
             Asked::Lines(k) => taken = taken.max(Some(k)),

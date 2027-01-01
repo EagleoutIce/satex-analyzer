@@ -1059,7 +1059,7 @@ pub fn manual(name: &str, engine: Engine) -> Option<&'static Manual> {
 }
 
 pub fn pdf_only(engine: Engine, p: Primitive, name: &str) -> bool {
-    engine.entry(name).is_some_and(|entry| entry.pdf && entry.means == p)
+    engine.pdf_means(p) && engine.entry(name).is_some_and(|entry| entry.pdf && entry.means == p)
 }
 
 pub fn luatex_set(name: &str) -> &'static str {

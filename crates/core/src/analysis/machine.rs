@@ -146,8 +146,11 @@ pub(crate) fn named(dir: &Path, name: &str, path: &Path) -> bool {
     if Path::new(name).file_name() != path.file_name() {
         return false;
     }
-    let norm = |p: &Path| p.components().filter(|c| *c != std::path::Component::CurDir).collect::<PathBuf>();
-    norm(&dir.join(name)) == norm(path)
+    plain(&dir.join(name)) == plain(path)
+}
+
+fn plain(path: &Path) -> PathBuf {
+    path.components().filter(|c| *c != std::path::Component::CurDir).collect()
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -839,6 +842,17 @@ impl Analysis {
     pub fn build_file(&self, path: &Path) -> bool {
         let dir = self.main_dir();
         self.built_path(&dir, path) || self.files.iter().any(|f| f.built && Path::new(&f.path) == path)
+    }
+
+    /// [`Analysis::build_file`] of every file at once. The disk is asked last.
+    pub fn build_files_read(&self) -> Vec<bool> {
+        let dir = self.main_dir();
+        let built: HashSet<&Path> = self.files.iter().filter(|f| f.built).map(|f| Path::new(&f.path)).collect();
+        let written: HashSet<PathBuf> = self.written.iter().map(|(name, _)| plain(&dir.join(name))).collect();
+        let of = |path: &Path| {
+            built.contains(path) || written.contains(&plain(path)) || self.settings.load.is_build_file(path)
+        };
+        self.files.iter().map(|f| of(Path::new(&f.path))).collect()
     }
 
     fn built_path(&self, dir: &Path, path: &Path) -> bool {

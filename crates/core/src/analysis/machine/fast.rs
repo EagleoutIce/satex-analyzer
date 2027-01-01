@@ -117,6 +117,8 @@ enum Event {
     Ended(End),
     Reference(crate::engine::tex::Sym, Span),
     Tested(crate::engine::tex::Sym),
+    /// A test is decided: outside every call it is a vertex that reads its names.
+    Decided(Token, [Option<crate::engine::tex::Sym>; 2]),
     Scans(Token, &'static str),
     Formed(Box<Formed>),
 }
@@ -1098,6 +1100,15 @@ impl Machine<'_> {
                     self.note_tested(sym);
                     continue;
                 }
+                Event::Decided(t, names) => {
+                    if let Some(by) = self.fast_sym(t).filter(|_| self.at_top_level()) {
+                        let node = self.force_reference(by, t.span);
+                        std::iter::once(by)
+                            .chain(names.into_iter().flatten())
+                            .for_each(|sym| self.reads_definition_of(node, sym));
+                    }
+                    continue;
+                }
                 Event::Scans(t, what) => {
                     self.probe_scans(t, what);
                     continue;
@@ -1292,8 +1303,13 @@ impl Machine<'_> {
             P::If(Cond::Case) => self.fast_case(lists, t, cur, pre, steps),
             P::If(cond) => {
                 let (holds, after, kind, read) = match cond {
-                    Cond::True => (true, cur, 15, 0),
-                    Cond::False => (false, cur, 16, 0),
+                    Cond::True | Cond::False => {
+                        if lists.record {
+                            lists.events.push(Event::Decided(t, [None, None]));
+                        }
+                        let holds = cond == Cond::True;
+                        (holds, cur, if holds { 15 } else { 16 }, 0)
+                    }
                     Cond::Num | Cond::Odd | Cond::Chars | Cond::Catcodes | Cond::Defined | Cond::Csname => {
                         let Some(holds) = self.fast_operand_test(lists, cond, t, cur, steps) else { return false };
                         let top = lists.stack.len() - 1;
@@ -1338,6 +1354,10 @@ impl Machine<'_> {
                             if lists.record {
                                 lists.events.extend([a, b].iter().filter_map(|x| x.cs()).map(Event::Tested));
                             }
+                        }
+                        if lists.record {
+                            let named = |x: Token| self.fast_sym(x).filter(|_| a.tok != b.tok);
+                            lists.events.push(Event::Decided(t, [named(a), named(b)]));
                         }
                         lists.align += brace(&a) + brace(&b);
                         (same, c2, 13, 2)
@@ -1879,7 +1899,10 @@ impl Machine<'_> {
             Some(_) => {
                 *steps -= 1;
                 lists.recycle(taken.toks);
-                lists.events.extend(tested.filter(|_| lists.record).map(Event::Tested));
+                if lists.record {
+                    lists.events.extend(tested.map(Event::Tested));
+                    lists.events.push(Event::Decided(t, [tested, None]));
+                }
             }
         }
         holds
@@ -2351,6 +2374,9 @@ impl Machine<'_> {
             None => None,
         };
         let Some((found, end, passed, _, align)) = skipped else { return self.fast_give_back(lists, t, taken, steps) };
+        if lists.record {
+            lists.events.push(Event::Decided(t, [None, None]));
+        }
         *steps += passed;
         self.note_numbers(t.span, n.unwrap_or_default(), 0);
         lists.align += align;

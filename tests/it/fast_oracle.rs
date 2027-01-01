@@ -609,6 +609,21 @@ fn calls_that_end_in_front_of_a_command_agree() {
     );
 }
 
+/// `\futurelet` gives the call and the token behind it back in one list, and `\expandafter` in the call then gives back
+/// its last `\fi` in front of that token.
+#[test]
+fn calls_given_back_with_what_follows_agree() {
+    agree(
+        "given-back",
+        &doc(
+            r"\newcount\n\def\long{\n=0 \loop\advance\n by 1 \ifnum\n<40 \repeat}
+\def\yes{\long\futurelet\next\done}\def\no{\long\def\next{n}}\def\done{\relax}
+\def\look{\ifx\next x\expandafter\yes\else\expandafter\no\fi}\def\peek{\futurelet\next\look}",
+            r"\peek y\peek x\peek y\peek x\peek y\peek x",
+        ),
+    );
+}
+
 #[test]
 fn names_formed_at_a_commands_head_agree() {
     agree(

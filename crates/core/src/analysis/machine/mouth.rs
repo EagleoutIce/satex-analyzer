@@ -970,8 +970,10 @@ impl<'a> Machine<'a> {
         self.push_frame(Frame::Tokens { toks, pos: 0, expanding: None, held, upper: false, at });
     }
 
+    /// What a recorded call puts back stays its own, or the call would end with its list while its text still waits.
     pub(super) fn push_returned(&mut self, tokens: &[Token]) {
-        if matches!(self.input.last(), Some(Frame::Returned(_)))
+        if !self.call_rec_ends()
+            && matches!(self.input.last(), Some(Frame::Returned(_)))
             && let Some(Frame::Returned(top)) = self.input.last_mut()
         {
             return top.extend(tokens.iter().rev().copied());

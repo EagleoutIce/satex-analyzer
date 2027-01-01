@@ -408,6 +408,13 @@ impl Engine {
         TABLES[self as usize].get_or_init(|| self.def().table())
     }
 
+    /// Asked of every command, so the names are not looked up first.
+    pub fn pdf_means(self, p: Primitive) -> bool {
+        static MEANS: [OnceLock<HashSet<Primitive>>; DEFS.len()] = [const { OnceLock::new() }; DEFS.len()];
+        let all = || self.table().values().filter(|r| r.entry.pdf).map(|r| r.entry.means).collect();
+        MEANS[self as usize].get_or_init(all).contains(&p)
+    }
+
     pub fn entry(self, name: &str) -> Option<&'static Entry> {
         self.table().get(name).map(|r| &r.entry)
     }

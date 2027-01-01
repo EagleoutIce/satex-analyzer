@@ -52,7 +52,8 @@ impl Uses {
     fn then(&self, later: &Uses) -> Uses {
         let merge = |a: &[(u32, u64)], b: &[(u32, u64)]| {
             let mut v: Vec<(u32, u64)> = a.iter().chain(b).copied().collect();
-            v.sort_unstable();
+            // two sorted runs, which the stable sort merges
+            v.sort();
             v.reverse();
             v.dedup_by_key(|u| u.0);
             v.reverse();
@@ -427,7 +428,9 @@ impl<'a> Machine<'a> {
         };
         let top = || {
             let sooner = if self.pages_passed() > taking.paged { 4 } else { 1 };
-            since >= taking.every / self.cfg.limits.checkpoint_body_share.max(1) / sooner && level()
+            // A run goes on only from a state between paragraphs ([`Machine::state_after`]), so one in a paragraph waits.
+            let wait = if self.mode == crate::engine::mode::Modes::VERTICAL { 1 } else { 2 };
+            since >= wait * taking.every / self.cfg.limits.checkpoint_body_share.max(1) / sooner && level()
         };
         let shipped = || taking.after.is_some_and(|(pages, _)| self.pages_passed() > pages) && level();
         // A build's rerun meets this run at the body's first line, so it runs only what lies between two reads of a name the build files bind differently.
@@ -611,8 +614,8 @@ impl<'a> Machine<'a> {
         let grown = now.wrapping_sub(std::mem::replace(&mut taking.copied, now));
         taking.list.last_mut().into_iter().for_each(|c| c.after += grown);
         let mut used = (self.cfg.cache.rejoin && self.env.touched.on()).then(|| {
-            let (tested, tests) = (self.env.tested.since(since), self.env.tested.tests(since));
-            let (all, kind) = (self.env.touched.since(since), self.env.kind_touched.since(since));
+            let (tested, tests) = (self.env.tested.since(since, clock), self.env.tested.tests(since));
+            let (all, kind) = (self.env.touched.since(since, clock), self.env.kind_touched.since(since, clock));
             Rc::new(Uses { since, all, kind, tested, tests })
         });
         taking.log.extend(crate::project::overlay::log(true));
@@ -1247,9 +1250,8 @@ impl<'a> Machine<'a> {
         let was = &old.machine.out.graph;
         let shared = self.out.graph.holds(was);
         let apart = !shared && self.out.graph.len() != was.len();
-        let loose = |f: crate::engine::tex::FileId| {
-            self.out.files.get(usize::from(f)).is_some_and(|f| self.out.build_file(Path::new(&f.path)))
-        };
+        let of_build = std::cell::OnceCell::new();
+        let loose = |f: FileId| of_build.get_or_init(|| built(self))(f);
         let edited = match &taking.prior.end {
             None => {
                 let edits = |m: &Machine| windows(&taking.prior.runs, old.run, &m.out.files);
@@ -3191,7 +3193,7 @@ fn reread(
 }
 
 fn built(end: &Machine) -> impl Fn(FileId) -> bool + use<> {
-    let built: Vec<bool> = end.out.files.iter().map(|f| end.out.build_file(Path::new(&f.path))).collect();
+    let built = end.out.build_files_read();
     move |f| built.get(usize::from(f)).is_some_and(|b| *b)
 }
 

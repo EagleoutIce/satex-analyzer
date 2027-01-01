@@ -284,6 +284,8 @@ pub struct Env {
     #[serde(skip)]
     rows: Rows,
     #[serde(skip)]
+    special: Special,
+    #[serde(skip)]
     read_spans: std::cell::RefCell<Vec<(u64, usize, usize)>>,
     #[serde(skip)]
     read_asked: std::cell::Cell<usize>,
@@ -319,6 +321,19 @@ struct Row {
     /// That entry if the value is an assignment made since. A record begun before it then knows it
     /// wrote the value itself. Other writes (group restore, refinement) clear it.
     mark: u32,
+}
+
+/// What [`Env::special_kinds`] last found, and when.
+#[derive(Default)]
+struct Special {
+    at: std::cell::Cell<(Moment, usize)>,
+    names: std::cell::RefCell<Vec<(Sym, bool, bool)>>,
+}
+
+impl Clone for Special {
+    fn clone(&self) -> Self {
+        Special::default()
+    }
 }
 
 struct Rows {
@@ -511,6 +526,9 @@ pub struct LastUse {
     now: std::cell::Cell<u64>,
     shift: std::cell::Cell<u64>,
     last: std::cell::RefCell<Vec<u64>>,
+    /// The slots first used at `from` or later, so that [`LastUse::since`] need not look at all. 0: not kept.
+    fresh: std::cell::RefCell<Vec<u32>>,
+    from: std::cell::Cell<u64>,
     tests: std::cell::RefCell<Vec<Test>>,
 }
 
@@ -551,15 +569,19 @@ impl LastUse {
     pub fn note(&self, i: usize) {
         if self.on.get() {
             let mut last = self.last.borrow_mut();
-            match last.get_mut(i) {
-                Some(t) => *t = self.now.get(),
+            let was = match last.get_mut(i) {
+                Some(t) => std::mem::replace(t, self.now.get()),
                 None => grow(&mut last, i, self.now.get()),
+            };
+            if was < self.from.get() {
+                self.fresh.borrow_mut().push(i as u32);
             }
         }
         #[cold]
-        fn grow(last: &mut Vec<u64>, i: usize, now: u64) {
+        fn grow(last: &mut Vec<u64>, i: usize, now: u64) -> u64 {
             last.resize(i + 1, 0);
             last[i] = now;
+            0
         }
     }
 
@@ -568,7 +590,14 @@ impl LastUse {
         if last.len() <= i {
             last.resize(i + 1, 0);
         }
-        last[i] = at;
+        if std::mem::replace(&mut last[i], at) < self.from.get() {
+            self.fresh.borrow_mut().push(i as u32);
+        }
+    }
+
+    fn forget_fresh(&self) {
+        self.from.set(0);
+        self.fresh.borrow_mut().clear();
     }
 
     pub fn tests(&self, from: u64) -> Vec<Test> {
@@ -578,6 +607,7 @@ impl LastUse {
     }
 
     pub fn carry(&self, last: Vec<u64>, tests: Vec<Test>) {
+        self.forget_fresh();
         (*self.last.borrow_mut(), *self.tests.borrow_mut()) = (last, tests);
     }
 
@@ -602,6 +632,7 @@ impl LastUse {
         last.iter_mut().for_each(|t| *t = (*t).min(now));
         self.on.set(true);
         self.set_clock(now, steps);
+        self.forget_fresh();
         *self.last.borrow_mut() = last;
     }
 
@@ -618,9 +649,23 @@ impl LastUse {
         self.last.borrow().clone()
     }
 
-    pub fn since(&self, from: u64) -> Vec<(u32, u64)> {
-        let last = self.last.borrow();
-        (last.iter().enumerate()).filter(|&(_, &t)| t >= from).map(|(i, &t)| (i as u32, t)).collect()
+    /// The slots used at `from` or later. The next call asks from `next` on.
+    pub fn since(&self, from: u64, next: u64) -> Vec<(u32, u64)> {
+        let (last, mut fresh) = (self.last.borrow(), self.fresh.borrow_mut());
+        let all = || last.iter().enumerate().filter(|&(_, &t)| t >= from).map(|(i, &t)| (i as u32, t));
+        let used: Vec<(u32, u64)> = match from > 0 && self.from.get() == from {
+            true => {
+                fresh.sort_unstable();
+                fresh.dedup();
+                fresh.iter().map(|&i| (i, last[i as usize])).filter(|&(_, t)| t >= from).collect()
+            }
+            false => all().collect(),
+        };
+        debug_assert!(used.iter().copied().eq(all()), "a use was not kept");
+        fresh.clear();
+        fresh.extend(used.iter().filter(|u| u.1 >= next).map(|u| u.0));
+        self.from.set(if next < from { 0 } else { next });
+        used
     }
 
     pub fn joined(mut mine: Vec<u64>, rest: impl IntoIterator<Item = (usize, u64)>, was: u64, now: u64) -> Vec<u64> {
@@ -771,9 +816,15 @@ impl Touched {
 
     pub fn add(&mut self, more: &Touched) {
         let merged = |a: &[(Sym, u8)], b: &[(Sym, u8)]| {
-            let mut all: std::collections::BTreeMap<Sym, u8> = a.iter().copied().collect();
-            b.iter().for_each(|(sym, bits)| *all.entry(*sym).or_insert(0) |= bits);
-            all.into_iter().collect::<Vec<_>>()
+            // mostly two sorted runs, which the stable sort merges
+            let mut all = [a, b].concat();
+            all.sort_by_key(|u| u.0);
+            all.dedup_by(|next, kept| {
+                let same = next.0 == kept.0;
+                kept.1 |= if same { next.1 } else { 0 };
+                same
+            });
+            all
         };
         if !more.reads.is_empty() {
             self.reads = merged(&self.reads, &more.reads);
@@ -807,7 +858,9 @@ impl Watch {
         if self.quiet {
             return;
         }
-        self.moot.remove(&sym);
+        if !self.moot.is_empty() {
+            self.moot.remove(&sym);
+        }
         let kept = self.kept.get(&sym).copied().unwrap_or(0);
         let own = if kept & ReadKind::Meaning.bit() != 0 { MEANING_PARTS } else { 0 } | kept & ReadKind::Value.bit();
         if bits & !own != 0 {
@@ -1271,7 +1324,9 @@ impl Env {
         if reads.paused {
             return;
         }
-        reads.moot.remove(&sym.0);
+        if !reads.moot.is_empty() {
+            reads.moot.remove(&sym.0);
+        }
         reads.shared |= kind == ReadKind::Value && reads.pending.contains(&sym.0);
         if !reads.quiet && !reads.ambient.is_empty() {
             let looked = match reads.ambient.get(&sym.0) {
@@ -2174,7 +2229,21 @@ impl Env {
             let (outer, param) = (binding.any(outer_macro), binding.any(param_char));
             (outer || param).then_some((Sym(s), outer, param))
         };
-        (0..names as u32).filter_map(kinds).collect()
+        let (mut kept, (at, of), now) = (self.special.names.borrow_mut(), self.special.at.get(), self.moment());
+        if at.0 == now.0 {
+            let (rows, had) = (self.rows.rows.borrow(), kept.iter().map(|k| k.0.0));
+            let wrote = (0..).zip(rows.iter()).filter(|(_, r)| r.wrote > at.1).map(|(s, _)| s);
+            let mut ask: Vec<u32> =
+                had.chain(wrote).chain(of as u32..names as u32).filter(|&s| (s as usize) < names).collect();
+            ask.sort_unstable();
+            ask.dedup();
+            *kept = ask.into_iter().filter_map(kinds).collect();
+        } else {
+            *kept = (0..names as u32).filter_map(kinds).collect();
+        }
+        self.special.at.set((now, names));
+        debug_assert!(kept.iter().copied().eq((0..names as u32).filter_map(kinds)), "a write was not seen");
+        kept.clone()
     }
 
     pub fn skip_prim(&self, sym: Sym) -> Option<crate::engine::builtins::Primitive> {
@@ -5812,7 +5881,12 @@ mod tests {
         last.note(3);
         let times = last.times();
         assert_eq!((times.len(), times[3], times[1000], times[4]), (1001, 20, 20, 0));
-        assert_eq!(last.since(1), [(3, 20), (1000, 20)]);
+        assert_eq!(last.since(1, 20), [(3, 20), (1000, 20)]);
+        last.tick(30);
+        last.note(3);
+        last.note(4);
+        assert_eq!(last.since(20, 30), [(3, 30), (4, 30), (1000, 20)]);
+        assert_eq!(last.since(30, 31), [(3, 30), (4, 30)]);
     }
 
     #[test]
