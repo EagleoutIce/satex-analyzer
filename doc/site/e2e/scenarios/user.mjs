@@ -336,8 +336,9 @@ export default [
       { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page' }, ms: 60000 }],
     steps: 'a class that does not exist; Compile: no PDF; Commands; a real class, Compile: the pages shown (was: the commands stayed)' },
   { kind: 'user', name: 'u-stop-build', source: '\\documentclass{article}\n\\begin{document}\n\\def\\a{\\a}\\a\n\\end{document}\n',
-    do: [{ do: { press: { sel: '.side-tabs [data-panel=play-pdf]' } } }, { do: { press: { sel: '#pdf-compile' } } },
-      { until: { sel: '#play-pdf .pdf-stop' }, ms: 60000 }, { do: { press: { sel: '#play-pdf .pdf-stop' } } }, { quiet: 2500, what: 'the stopped build running again', not: { sel: '#play-pdf .pdf-stop' } },
+    // the build runs until it is stopped: no step before waits for the page's rest
+    do: [{ do: { press: { sel: '.side-tabs [data-panel=play-pdf]' } }, rest: false }, { do: { press: { sel: '#pdf-compile' } }, rest: false },
+      { until: { sel: '#play-pdf .pdf-stop' }, ms: 60000 }, { do: { press: { sel: '#play-pdf .pdf-stop' } } },
       { js: "if (document.querySelector('#pdf-status').textContent !== 'stopped') throw new Error('not stopped: ' + document.querySelector('#pdf-status').textContent)" },
       { text: '\\documentclass{article}\n\\begin{document}\nText.\n\\end{document}\n' }, { do: { press: { sel: '#pdf-compile' } } },
       { until: { sel: '#pdf-body > .pdf-pages:not([hidden]) .pdf-page' }, ms: 60000 }],

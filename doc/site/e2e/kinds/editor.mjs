@@ -436,6 +436,8 @@ export async function hoversteady(p, sc) {
   // there while the run ends (the card answered from the last run, then asked again)
   for (let i = 0; i < (sc.runs ?? 3); i++) {
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 5, y: 5 });
+    // the last round's card goes a moment after the pointer: what hides from here on is this round's
+    if (!await p.until(`!${card}`, 8000)) { fail(`round ${i}: the card stays without the pointer`); return res; }
     await rest(p);
     await p.drv.act({ insert: { at: '\\end{document}', k: 14, text: '\n%' } });
     const at = await p.eval(word);

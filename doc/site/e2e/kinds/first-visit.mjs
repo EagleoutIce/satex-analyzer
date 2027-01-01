@@ -319,5 +319,5 @@ export const firstPdf = (p, sc) => journey(p, sc, async (v) => {
 export const firstDbDraw = (p, sc) => journey(p, sc, async (v) => {
   const { search } = await database(p, v);
   await search('draw', DB.search, '\\draw',
-    `[...document.querySelectorAll('.tl-which li')].slice(0, 5).some((r) => /^\\\\draw(?![a-zA-Z])/.test(r.querySelector('.tl-sig').textContent) && /^(pgf|tikz)$/.test(r.querySelector('.tl-by').textContent))`);
+    `[...document.querySelectorAll('.tl-which li')].slice(0, 5).some((r) => /^\\\\draw(?![a-zA-Z])/.test(r.querySelector('.tl-sig').textContent) && /^(pgf|tikz)$/.test(r.querySelector('.tl-by a').textContent))`);
 });

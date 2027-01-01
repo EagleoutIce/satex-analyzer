@@ -38,7 +38,13 @@ export async function season(p, sc) {
   const winter = await p.eval(COVERED);
   if (winter.hidden) fail(`${winter.hidden} decorations have no size`);
   for (const h of winter.hits) fail(h);
-  if (!await p.eval(MOVING)) fail('no snow falls');
+  // it stands while a search field is typed in, which the search page starts with
+  const typing = `!!document.activeElement?.matches('input[role=combobox], input[type=search]')`;
+  if (await p.eval(typing)) {
+    if (await p.eval(`document.querySelector('.snow') && !document.querySelector('.snow.paused')`)) fail('snow falls while the search is typed in');
+    await p.eval('document.activeElement.blur()');
+  }
+  if (!await p.until(MOVING, 5000)) fail('no snow falls');
   if (await p.eval(`document.getAnimations().some((a) => a.effect.target?.closest('.guest, .pingu'))`)) fail('a penguin moves');
   res.shot = await p.shot(`${sc.name}.png`);
 

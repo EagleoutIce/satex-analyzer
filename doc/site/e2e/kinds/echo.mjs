@@ -510,14 +510,14 @@ export const CASES = {
   'pdf-hyphen-tail': () => hyphenTail('pdf-hyphen-tail'),
   'pdf-land-mid-word': () => replayed('pdf-land-mid-word', LAND_MID_WORD),
   'math-close-word-replace': () => mathCloseAndWordReplace('math-close-word-replace'),
- 'pdf-math-caret': () => mathCaret('pdf-math-caret', 60),
-  'pdf-math-caret-slow': () => mathCaret('pdf-math-caret-slow', 400),
+ 'pdf-math-caret': () => mathCaret('pdf-math-caret', false),
+  'pdf-math-caret-slow': () => mathCaret('pdf-math-caret-slow', true),
   'pdf-macro-comma': () => macroComma('pdf-macro-comma', ['x', 'y']),
   'pdf-macro-comma-space': () => macroComma('pdf-macro-comma-space', [' ', 'x']),
   'pdf-macro-edges': () => macroEdges('pdf-macro-edges'),
   'pdf-updown-columns': () => upDownColumns('pdf-updown-columns'),
   'pdf-tt-echo': () => ttEcho('pdf-tt-echo'),
-  'pdf-math-caret-below': () => mathCaret('pdf-math-caret-below', 60, true),
+  'pdf-math-caret-below': () => mathCaret('pdf-math-caret-below', false, true),
   'pdf-naming-quiet': () => namingQuiet('pdf-naming-quiet'),
   'pdf-naming-pick': () => namingPick('pdf-naming-pick'),
   'pdf-land-blink': () => landBlink('pdf-land-blink'),
@@ -532,7 +532,7 @@ export const CASES = {
   'pdf-table-par-x': () => tableRows('pdf-table-par-x', 'two', ' more words to wrap', PAR_DOC('X'), ['one', 'more', 'words', 'to', 'wrap']),
   'pdf-table-span-under': () => tableRows('pdf-table-span-under', 'apple', 'sauce', SPAN_DOC),
   'pdf-table-span-typed': () => tableRows('pdf-table-span-typed', 'Heading', 'sverylong', SPAN_DOC),
-  'pdf-math-caret-below-slow': () => mathCaret('pdf-math-caret-below-slow', 400, true),
+  'pdf-math-caret-below-slow': () => mathCaret('pdf-math-caret-below-slow', true, true),
   async 'pdf-editor-para'() {
     const p = await open(T0, 'play-pdf');
     await p.eval(`document.getElementById('pdf-compile').click()`);
@@ -570,7 +570,9 @@ function caretCheck(name, st, what) {
   if (st.editor != null && st.editor !== st.at) fails.push(`${name}: ${what}: editor cursor ${st.editor}, PDF caret ${st.at}`);
   if (st.built && !st.pending && st.rows.length && !st.onRow) fails.push(`${name}: ${what}: caret on y ${st.y} bp, line ${st.line} is set on ${J(st.rows)}`);
 }
-async function mathCaret(name, ms, below = false) {
+/** `slow`: each key's build lands before the next key. */
+async function mathCaret(name, slow, below = false) {
+  const press = async (p, k) => { await key(p, k); if (slow) await rest(p); };
   const T = '\\documentclass{article}\n\\begin{document}\nHello, world! This is an amazing concept\n\nWhat do you say?\n\nI think it is nice to consider a \\textbf{world}\n\\end{document}\n';
   const p = await open(T, 'play-pdf');
   await p.eval(`document.getElementById('pdf-compile').click()`);
@@ -584,17 +586,17 @@ async function mathCaret(name, ms, below = false) {
   await rest(p);
   // The editor's cursor follows only once the keys rest (150 ms, pdfCaretDraw).
   const sample = async (what) => { await pace(200); const st = await caretState(p); log(what, J(st)); caretCheck(name, st, what); };
-  if (!below) await key(p, 'Enter', ms);
-  for (const k of ['\\', '(', '\\', 's', 'u', 'm']) { await key(p, k, ms); await sample(`key ${k}`); }
-  await key(p, 'Escape', ms);
-  await key(p, ' ', ms);
+  if (!below) await press(p, 'Enter');
+  for (const k of ['\\', '(', '\\', 's', 'u', 'm']) { await press(p, k); await sample(`key ${k}`); }
+  await press(p, 'Escape');
+  await press(p, ' ');
   await sample('space');
   await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build?.text === satexHealth().text && !document.querySelector('#play-pdf.pdf-running'); })()`, 20000);
   await rest(p);
   await sample('landed');
   log('text', J((await p.eval('satexHealth().text')).slice(-60)));
   await p.shot(name + '.png', await p.eval(`(() => { const r = document.querySelector('#play-pdf .pdf-page').getBoundingClientRect(); return { x: r.left, y: r.top, width: r.width, height: Math.min(r.height, 300) }; })()`));
-  for (const k of ['a', 'n', 'd']) { await key(p, k, ms); await sample(`after ${k}`); }
+  for (const k of ['a', 'n', 'd']) { await press(p, k); await sample(`after ${k}`); }
   await p.until(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build?.text === satexHealth().text && !document.querySelector('#play-pdf.pdf-running'); })()`, 20000);
   await rest(p);
   await sample('landed 2');
