@@ -809,21 +809,25 @@ impl<'a> Machine<'a> {
         cfg: &'a Config,
         keep: bool,
     ) -> Analysis {
-        Machine::without_what_crashed(|| {
-            if checkpoints.kept_any() {
-                package_cache::SERVED.set(true);
-            }
-            let analysis = Machine::under_its_engine(source, Some(path), cfg, |anew| {
-                if anew {
+        let run = || {
+            Machine::without_what_crashed(|| {
+                if checkpoints.kept_any() {
+                    package_cache::SERVED.set(true);
+                }
+                let analysis = Machine::under_its_engine(source, Some(path), cfg, |anew| {
+                    if anew {
+                        checkpoints.forget();
+                    }
+                    Machine::build_from(checkpoints, source, path, cfg, keep)
+                });
+                if analysis.crashed() {
                     checkpoints.forget();
                 }
-                Machine::build_from(checkpoints, source, path, cfg, keep)
-            });
-            if analysis.crashed() {
-                checkpoints.forget();
-            }
-            analysis
-        })
+                analysis
+            })
+        };
+        // All runs of a build have one date, or a minute that passes between two undoes what the second took from the first.
+        crate::util::slot::within(&crate::project::config::NOW, crate::project::config::Clock::Now.resolve(), run).0
     }
 
     /// The overlay holds the build's files only while the build runs, else another run would read them as project

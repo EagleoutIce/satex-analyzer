@@ -1139,7 +1139,7 @@ pub enum Clock {
 }
 
 thread_local! {
-    /// For tests: what `now` is on this thread.
+    /// What `now` is on this thread: set for the length of a build, and by tests.
     pub static NOW: std::cell::Cell<Option<time::OffsetDateTime>> = const { std::cell::Cell::new(None) };
 }
 

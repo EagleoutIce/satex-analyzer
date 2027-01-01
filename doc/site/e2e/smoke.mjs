@@ -38,6 +38,15 @@ try {
       if (crashed(run)) throw Object.assign(new Error('the analyzer stopped on a five-line document'), { lines: tail(run) });
       if (!findings(run).some((f) => f.code === 'undefined-control-sequence')) throw Object.assign(new Error(`the undefined command was not found (exit ${run.status})`), { lines: tail(run) });
     }],
+    ['a minute that passes during a build undoes none of it', async () => {
+      const name = 'chapter.tex', clock = Date.now, from = clock();
+      inProject({ [name]: example(name), 'thesis.tex': example('thesis.tex'), 'refs.bib': example('refs.bib') });
+      Date.now = () => from + (clock() - from) * 600;
+      const run = await lint(name).finally(() => { Date.now = clock; });
+      const again = run.lines.map((l) => /build run 2 took .*?\((\d+) of (\d+)/.exec(l[1])).find(Boolean);
+      if (!again) throw Object.assign(new Error('no second run'), { lines: tail(run) });
+      if (+again[1] > +again[2] / 2) throw new Error(`the second run took ${again[1]} of ${again[2]} steps again`);
+    }],
     ['every example lints, bounded, with no kernel built inline', async () => {
       for (const name of examples) {
         inProject({ [name]: example(name), 'refs.bib': example('refs.bib') });
