@@ -153,7 +153,11 @@ class Whole(unittest.TestCase):
         subprocess.run([sys.executable, self.clone / "scripts/texdb.py", "check", pack], check=True)
         more = [str(word) for word in self.argv("collect", "--tree", f"{self.year}={self.tree}", "--packages", LATER)]
         with self.served() as address:
-            subprocess.run(["node", self.clone / "doc/site/e2e/database.mjs", address, LATER, *more], check=True)
+            subprocess.run(
+                ["node", self.clone / "doc/site/e2e/database.mjs", address, LATER, *more],
+                check=True,
+                env=os.environ | {"E2E_TEX": "browser"},
+            )
 
     def test_the_environment_leaves_no_trace(self):
         asked = ["--packages", "optioned", "--timeout", "60"]  # no run is cut off, which the machine would decide
