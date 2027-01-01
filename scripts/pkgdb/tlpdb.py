@@ -94,31 +94,55 @@ def whole_list(data):
     return data.startswith(b"name ") and data.count(b"\ncatalogue-license ") > 1000
 
 
+def with_catalogue(data, last):
+    """The list `data` with what the whole list `last` has of the catalogue and it leaves out. The version is that of
+    the same revision only."""
+    told = lambda line: line.startswith((b"shortdesc ", b"longdesc ", b"catalogue"))
+    key = lambda line: line.split(b" ", 1)[0]
+    entries = lambda of: [entry.splitlines() for entry in of.strip().split(b"\n\n")]
+    revision = lambda lines: next((line for line in lines if line.startswith(b"revision ")), b"")
+    old = {lines[0]: lines for lines in entries(last)}
+    out = []
+    for lines in entries(data):
+        was, have = old.get(lines[0], []), {key(line) for line in lines if told(line)}
+        if revision(was) != revision(lines):
+            have.add(b"catalogue-version")
+        out.append(lines + [line for line in was if told(line) and key(line) not in have])
+    return b"\n\n".join(b"\n".join(lines) for lines in out) + b"\n"
+
+
 def fetch_lists(lists, repo, kept, years=None):
     """Puts `YEAR.gz` of each of `years`, all since [`FIRST_RELEASE`] unless given, into the folder `lists`, from
-    [`list_sources`], else from `kept/tlpdb-YEAR.xz`, the last whole list beside the packed facts. Gives the years
-    there is no list of: each stands alone."""
+    [`list_sources`]. What a list lacks of the catalogue is from the last whole one: the folder's or
+    `kept/tlpdb-YEAR.xz`, which also stands where there is no other. Gives the years there is no list of: each stands
+    alone."""
     newest = newest_release()
     years = list(years or range(FIRST_RELEASE, newest + 1))
     lists.mkdir(parents=True, exist_ok=True)
     for year in years:
-        path = lists / f"{year}.gz"
+        path, pack = lists / f"{year}.gz", kept / f"tlpdb-{year}.xz"
         if path.exists() and year < newest:  # a past release is frozen
             continue
+        last = gzip.decompress(path.read_bytes()) if path.exists() else b""
+        if not whole_list(last) and pack.exists():
+            last = lzma.decompress(pack.read_bytes())
         for url, unpack in list_sources(repo, year, year < newest):
             try:
                 with urllib.request.urlopen(url, timeout=60) as r:
                     data = unpack(r.read())
                 if not whole_list(data):
+                    data = with_catalogue(data, last)
+                if not whole_list(data):
                     raise ValueError("no package list with the catalogue")
-                path.write_bytes(gzip.compress(data, 9, mtime=0))
                 break
             except (OSError, EOFError, ValueError, zlib.error, lzma.LZMAError) as e:
                 print(f"texlive: {year} not from {url}: {e}", file=sys.stderr)
-        last = kept / f"tlpdb-{year}.xz"
-        if last.exists() and not (path.exists() and whole_list(gzip.decompress(path.read_bytes()))):
-            print(f"::warning::texlive: the package list of {year} is the one of the last pack", file=sys.stderr)
-            path.write_bytes(gzip.compress(lzma.decompress(last.read_bytes()), 9, mtime=0))
+        else:
+            data = last
+            if data:
+                print(f"::warning::texlive: the package list of {year} is the last one kept", file=sys.stderr)
+        if data:
+            path.write_bytes(gzip.compress(data, 9, mtime=0))
     return [year for year in years if not (lists / f"{year}.gz").exists()]
 
 

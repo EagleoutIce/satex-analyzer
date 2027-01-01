@@ -391,6 +391,15 @@ class Lists(unittest.TestCase):
         site.last_versions(index, shards, {"dated": {"version": {"date": "2025-08-29"}}})
         self.assertEqual({r[0]: (r + [0] * 13)[12] for r in index["packages"]}, {n: y for n, (_, _, y) in rows.items()})
 
+    def test_the_newest_version_a_list_leaves_out_is_ctans(self):
+        rows = {"a": ["1", ""], "b": ["1", "2"], "gone": ["1", None], "c": ["", ""]}
+        index, shards = {"years": [2025, 2026], "packages": [[n] for n in rows]}, [{} for _ in range(schema.SHARDS)]
+        for n, v in rows.items():
+            shards[schema.shard_of(n)][n] = {"v": v, "key": n}
+        site.last_versions(index, shards, {n: {"version": {"number": "3"}} for n in ("a", "b", "gone")})
+        newest = {n: shards[schema.shard_of(n)][n]["v"][-1] for n in rows}
+        self.assertEqual(newest, {"a": "3", "b": "2", "gone": None, "c": ""})
+
     def test_the_day_of_the_last_change_is_one_the_data_names(self):
         self.assertEqual(site.day_of(2025, ["2024-01-02", "2025/03/04", "2025-02-01 v2", "2025-13-01", "", None]), 20151)
         self.assertEqual(site.day_of(2023, ["2024-01-02", "2023", "2023-1-1"]), 0, "a year alone names no day")

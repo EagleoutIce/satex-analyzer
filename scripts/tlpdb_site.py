@@ -606,7 +606,7 @@ def day_of(year, dates):
 
 def last_versions(index, shards, entries):
     """Fills each row's year of the last version: the newest date its files give themselves, or CTAN's date of it. 0:
-    unknown."""
+    unknown. Where the newest release names no version, it is CTAN's."""
     for row in index["packages"]:
         d = shards[shard_of(row[0])].get(row[0], {})
         entry = entries.get(d.get("key")) or entries.get(row[0]) or {}
@@ -618,6 +618,8 @@ def last_versions(index, shards, entries):
         # a file may keep its date while the package goes on: a new version is at least of the year before its release
         moved = lambda of: [y for y, was, now in zip(index["years"][1:], of, of[1:]) if was and now and was != now]
         versions, revisions = d.get("v") or [], d.get("r") or []
+        if versions and versions[-1] == "":
+            versions[-1] = version.get("number") or ""
         if year and (new := max(moved(versions), default=0)) > year + 1:
             year = new
         # without a version a revision says so too, but the newest release has a new one for most packages

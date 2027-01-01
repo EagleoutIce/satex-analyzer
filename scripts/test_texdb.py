@@ -1428,6 +1428,27 @@ class Jobs(unittest.TestCase):
                 self.assertEqual(tlpdb.fetch_lists(to, "https://r", kept, [2019, 2020]), [])
             self.assertEqual(sorted(tlpdb.releases_in(to)), [2019, 2020])
 
+    def test_a_list_without_the_catalogue_takes_it_from_the_last_whole_one(self):
+        entry = lambda n, rev, more=b"": b"name %s\nrevision %d%s\n" % (n, rev, more)
+        said = b"\nshortdesc S\ncatalogue-license lppl\ncatalogue-version %d"
+        filler = [entry(b"f%d" % i, 1, said % 1) for i in range(1001)]
+        last = b"\n".join([entry(b"a", 1, said % 1), entry(b"b", 1, said % 1), entry(b"gone", 1, said % 1), *filler])
+        others = [entry(b"f%d" % i, 1) for i in range(1001)]
+        bare = b"\n".join([entry(b"a", 1), entry(b"b", 2), entry(b"new", 1), *others])
+        with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
+            to, kept = Path(tmp, "lists"), Path(tmp, "kept")
+            kept.mkdir()
+            (kept / "tlpdb-2026.xz").write_bytes(lzma.compress(last))
+            live = lambda url, **_: io.BytesIO((gzip if "releases/download" in url else lzma).compress(bare))
+            with mock.patch.object(tlpdb, "newest_release", lambda: 2026):
+                with mock.patch.object(tlpdb.urllib.request, "urlopen", live):
+                    self.assertEqual(tlpdb.fetch_lists(to, "https://r", kept, [2026]), [])
+            got = gzip.decompress((to / "2026.gz").read_bytes()).split(b"\n\n")
+        self.assertEqual(got[0], entry(b"a", 1, said % 1).strip())
+        self.assertEqual(got[1], b"name b\nrevision 2\nshortdesc S\ncatalogue-license lppl", "its version is another")
+        self.assertEqual(got[2], b"name new\nrevision 1")
+        self.assertEqual(len(got), 1004)
+
     def test_the_list_says_its_release_not_the_calendar(self):
         """In January the mirrors still serve last year's release, and its packages still change."""
         for release, text in ((2026, b"name 00texlive.config\ndepend release/2026\n"), (2027, b"name a\n")):
