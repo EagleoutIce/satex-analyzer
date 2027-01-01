@@ -1,8 +1,8 @@
 import { fork } from 'node:child_process';
-import { mkdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { browser, page, poll } from './lib.mjs';
+import { browser, page, poll, thrown } from './lib.mjs';
 import { ctx, KINDS, reseed } from './engine.mjs';
 import { cookie } from './token.mjs';
 import { guarded, keep, soon } from './guard.mjs';
@@ -48,6 +48,8 @@ import { SCENARIOS, TIERS } from './scenarios/index.mjs';
 const ROOT = fileURLToPath(new URL('../../../', import.meta.url));
 const arg = (n, d) => { const i = process.argv.indexOf(`--${n}`); return i < 0 ? d : process.argv[i + 1]; };
 const list = (n) => (arg(n, '') ?? '').split(',').filter(Boolean);
+// --parts N (e2e.sh starts N servers): every kind runs side by side, a red one runs once more alone to say which it is
+const flag = (n) => process.argv.includes(`--${n}`), parts = !!arg('parts');
 const tier = arg('tier', 'quick'), only = list('only'), areas = list('area'), repeat = +arg('repeat', '1');
 if (tier !== 'full' && !(tier in TIERS)) throw new Error(`--tier ${tier}: full, ${Object.keys(TIERS).join(' or ')}`);
 const URLS = arg('url') ? [arg('url')] : arg('port', '8472').split(',').map((p) => `http://127.0.0.1:${p}/play/`);
@@ -104,6 +106,7 @@ async function runner(url) {
     const t0 = Date.now();
     let r;
     reseed();
+    thrown.length = 0;
     try {
       r = await guarded(async (watch) => { await load(watch, sc.kind); return RUN[sc.kind ?? 'type'](p, sc); }, { limit: LIMIT, stops: sc.kind === 'crash' });
     } catch (e) {
@@ -120,7 +123,9 @@ async function runner(url) {
     }
     const bare = r.hung || r.dead ? null : await soon(p?.eval(`({ n: self.__e2e.bareFrames, at: self.__e2e.bare.slice(0, 3) })`));
     if (bare?.n) r.fails.push(`overlay over a page with no drawn image in ${bare.n} frames: ${JSON.stringify(bare.at)}`);
-    r.pageErrors = (p?.errors ?? []).slice(0, 5);
+    r.pageErrors = thrown.slice(0, 5);
+    // the error and its place (the stack's first two frames)
+    for (const e of new Set(thrown.map((e) => String(e).split('\n').slice(0, 3).join(' ')))) if (!r.fails.some((f) => f.includes(e.slice(0, 200)))) r.fails.push(`page error: ${e.slice(0, 300)}`);
     // CodeMirror catches what a key's handler throws and only logs it
     r.console = (p?.consoleLog ?? []).slice(0, 5);
     if (!r.hung) await soon(p?.close());
@@ -142,7 +147,9 @@ if (process.argv.includes('--worker')) {
 
 await Promise.all(URLS.map(ready));
 const started = Date.now(), runs = new Map();
-let hung = null;
+// A scenario that hangs fails, and the next one gets a new browser. This many in a row, and the site itself hangs: the run ends.
+const HANGS = 3;
+let hung = null, hangs = 0;
 
 function report(sc, r) {
   // perf bounds are failures in the perf tier only: elsewhere a loaded machine would fail correct code
@@ -153,19 +160,44 @@ function report(sc, r) {
   (runs.get(sc.name) ?? runs.set(sc.name, []).get(sc.name)).push(r);
   const note = r.status === 'known-red' ? ` (known red, ${known.kind}, ${known.owner}: ${known.why})` : r.status === 'green-known' ? ' (listed in known-red.json: remove it)' : '';
   console.log(`${r.status.padEnd(11)} ${sc.name} ${(r.ms / 1000).toFixed(1)} s${note}${fails.map((f) => '\n    ' + f.slice(0, 400)).join('')}${(r.notes ?? []).map((n) => `\n    (note: ${n})`).join('')}${tier !== 'perf' && r.perf.length ? `\n    (perf: ${r.perf.join('; ').slice(0, 200)})` : ''}`);
-  if (r.hung) hung = sc.name;
+  hangs = r.hung ? hangs + 1 : 0;
+  if (hangs >= HANGS) hung = sc.name;
+  record({ name: sc.name, round: r.round, r });
 }
+
+// What has run, one line each, written as it ends: --resume takes it over and runs only the rest. A red one stays red.
+const DONE = join(OUT, 'done.jsonl');
+const record = (line) => appendFileSync(DONE, JSON.stringify(line) + '\n');
+const had = new Set(), verdicts = new Map();
+if (flag('resume')) {
+  let lines = [];
+  try { lines = readFileSync(DONE, 'utf8').split('\n'); } catch {}
+  for (const line of lines) {
+    let l;
+    try { l = JSON.parse(line); } catch { continue; } // empty, or cut off by the stop
+    if (l.alone) verdicts.set(l.name, l.alone);
+    else if (picked.some((s) => s.name === l.name) && l.round <= repeat && !had.has(`${l.name} ${l.round}`)) {
+      had.add(`${l.name} ${l.round}`);
+      (runs.get(l.name) ?? runs.set(l.name, []).get(l.name)).push(l.r);
+    }
+  }
+  console.log(`${had.size} already run (${DONE}); delete it to run them again`);
+} else rmSync(DONE, { force: true });
 
 const TIMES = join(ROOT, 'target/e2e/times.json');
 let times = {};
 try { times = JSON.parse(readFileSync(TIMES, 'utf8')); } catch {}
 
-const jobs = Array.from({ length: repeat }, (_, i) => picked.map((sc) => ({ sc, round: i + 1 }))).flat();
-if (URLS.length === 1) {
-  const w = await runner(URLS[0]);
+const jobs = Array.from({ length: repeat }, (_, i) => picked.map((sc) => ({ sc, round: i + 1 }))).flat().filter((j) => !had.has(`${j.sc.name} ${j.round}`));
+if (URLS.length === 1 && !parts) {
+  let w = await runner(URLS[0]);
   for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { w.close(); process.exit(130); });
-  const all = async (of) => { for (const { sc, round } of of) { report(sc, await w.run(sc, round)); if (hung) break; } };
-  await all(jobs);
+  for (const { sc, round } of jobs) {
+    const r = await w.run(sc, round);
+    report(sc, r);
+    if (hung) break;
+    if (r.hung || r.dead) { w.close(); w = await runner(URLS[0]); }
+  }
   w.close();
 } else {
   const kids = [];
@@ -174,27 +206,49 @@ if (URLS.length === 1) {
     const dead = (code) => bad(new Error(`the worker stopped (exit ${code})`));
     k.once('exit', dead); k.once('message', (m) => { k.off('exit', dead); ok(m); });
   });
+  const start = async (url) => {
+    const k = Object.assign(fork(fileURLToPath(import.meta.url), ['--worker', '--url', url, '--tier', tier, '--out', OUT]), { url });
+    kids.push(k);
+    const m = await heard(k).catch((e) => ({ why: e.message }));
+    if (!m.up) console.error(`e2e: the browser for ${url} did not start: ${m.why}`);
+    return m.up ? k : null;
+  };
+  const again = async (k) => { k.kill(); return start(k.url); };
   const work = async (k, queue) => {
-    for (let job; !hung && (job = queue.shift());) {
+    for (let job; !hung && (k = k.gone ? await again(k) : k) && (job = queue.shift());) {
       const said = heard(k), t0 = Date.now();
       k.send({ name: job.sc.name, round: job.round });
-      report(job.sc, await said.then((m) => m.r, (e) => ({ name: job.sc.name, area: job.sc.area, round: job.round, fails: [`error: ${e.message}`], perf: [], info: {}, hung: true, ms: Date.now() - t0 })));
+      const r = await said.then((m) => m.r, (e) => ({ name: job.sc.name, area: job.sc.area, round: job.round, fails: [`error: ${e.message}`], perf: [], info: {}, hung: true, ms: Date.now() - t0 }));
+      k.gone = r.hung || r.dead;
+      report(job.sc, r);
     }
   };
   // Longest first, so that no long scenario starts last. Kinds that cannot share the machine run alone afterwards.
   jobs.sort((x, y) => (times[y.sc.name] ?? 1e9) - (times[x.sc.name] ?? 1e9));
-  const shared = jobs.filter((j) => SIDE_BY_SIDE.has(j.sc.kind ?? 'type')), alone = jobs.filter((j) => !shared.includes(j));
+  const shared = jobs.filter((j) => parts || SIDE_BY_SIDE.has(j.sc.kind ?? 'type')), alone = jobs.filter((j) => !shared.includes(j));
   // Start the browsers one after another: loading a page is the peak of its memory.
   const lanes = [];
   for (const url of URLS) {
-    const k = fork(fileURLToPath(import.meta.url), ['--worker', '--url', url, '--tier', tier, '--out', OUT]);
-    kids.push(k);
-    const m = await heard(k).catch((e) => ({ why: e.message }));
-    if (!m.up) { console.error(`e2e: the browser for ${url} did not start: ${m.why}`); kids.forEach((x) => x.kill()); process.exit(1); }
+    const k = await start(url);
+    if (!k) { kids.forEach((x) => x.kill()); process.exit(1); }
     lanes.push(work(k, shared));
   }
   await Promise.all(lanes);
-  await work(kids[0], alone);
+  await work(kids.find((k) => !k.gone && k.connected) ?? kids[0], alone);
+  if (parts) {
+    for (const sc of picked.filter((s) => !verdicts.has(s.name) && runs.get(s.name)?.some((r) => r.status === 'FAIL'))) {
+      const k = kids.find((x) => !x.gone && x.connected) ?? await again(kids[0]);
+      if (!k) break;
+      const said = heard(k);
+      k.send({ name: sc.name, round: 0 });
+      const r = await said.then((m) => m.r, (e) => ({ fails: [`error: ${e.message}`], hung: true }));
+      k.gone = r.hung || r.dead;
+      const why = r.fails.length ? `red alone too: ${r.fails[0]}` : 'red only side by side: passed when run again alone (still red)';
+      console.log(`alone       ${sc.name}: ${why}`);
+      verdicts.set(sc.name, why);
+      record({ name: sc.name, alone: why });
+    }
+  }
   kids.forEach((k) => k.kill());
 }
 keep(TIMES, JSON.stringify({ ...times, ...Object.fromEntries([...runs].map(([n, rs]) => [n, Math.max(...rs.map((r) => r.ms))])) }));
@@ -202,17 +256,21 @@ keep(TIMES, JSON.stringify({ ...times, ...Object.fromEntries([...runs].map(([n, 
 const rows = picked.filter((sc) => runs.has(sc.name)).map((sc) => [sc.name, runs.get(sc.name)]).map(([name, rs]) => {
   const st = new Set(rs.map((r) => r.status === 'green-known' ? 'pass' : r.status === 'known-red' ? 'FAIL' : r.status));
   const status = st.size > 1 ? 'FLAKY' : rs[0].status;
-  return { name, area: rs[0].area, status, ms: Math.round(rs.reduce((s, r) => s + r.ms, 0) / rs.length), fails: [...new Set(rs.flatMap((r) => r.fails))], perf: [...new Set(rs.flatMap((r) => r.perf))], notes: [...new Set(rs.flatMap((r) => r.notes ?? []))], shot: rs.find((r) => r.shot)?.shot, runs: rs };
+  return { name, area: rs[0].area, status, ms: Math.round(rs.reduce((s, r) => s + r.ms, 0) / rs.length), fails: [...new Set(rs.flatMap((r) => r.fails))], perf: [...new Set(rs.flatMap((r) => r.perf))], notes: [...new Set([...(verdicts.has(name) ? [verdicts.get(name)] : []), ...rs.flatMap((r) => r.notes ?? [])])], shot: rs.find((r) => r.shot)?.shot, runs: rs };
 });
 const count = (s) => rows.filter((r) => r.status === s).length;
+const unrun = picked.map((s) => s.name).filter((n) => !runs.has(n));
 const secs = Math.round((Date.now() - started) / 1000);
 const esc = (s) => String(s).replace(/\|/g, '\\|').replace(/\n/g, ' ');
 const md = [`# e2e ${tier} ${new Date().toISOString()} (${secs} s, ${repeat} round${repeat > 1 ? 's' : ''})`, '',
-  `${count('pass')} pass · ${count('FAIL')} FAIL · ${count('FLAKY')} flaky · ${count('known-red')} known red · ${count('green-known')} known red now green`, '',
+  `${count('pass')} pass · ${count('FAIL')} FAIL · ${count('FLAKY')} flaky · ${count('known-red')} known red · ${count('green-known')} known red now green · ${rows.length} of ${picked.length} run`, '',
+  ...(unrun.length ? [`Not run: ${unrun.join(', ')}`, ''] : []),
   '| scenario | area | result | s | failures | perf | shot |', '|---|---|---|---|---|---|---|',
   ...rows.map((r) => `| ${r.name} | ${r.area} | ${r.status} | ${(r.ms / 1000).toFixed(1)} | ${esc([...r.fails, ...r.notes.map((n) => `note: ${n}`)].join('<br>').slice(0, 600))} | ${esc(r.perf.join('<br>').slice(0, 200))} | ${r.shot ? relative(OUT, r.shot) : ''} |`)].join('\n');
 keep(join(OUT, 'results.md'), md + '\n');
 keep(join(OUT, 'results.json'), JSON.stringify(rows, null, 1));
 console.log(`\n${count('pass')}/${rows.length} pass, ${count('FAIL')} fail, ${count('FLAKY')} flaky, ${count('known-red')} known red${count('green-known') ? `, ${count('green-known')} known red now green (remove from known-red.json)` : ''} · ${secs} s · ${join(OUT, 'results.md')}`);
-if (hung) console.log(`the run ended at ${hung}, which hung. Not run: ${picked.map((s) => s.name).filter((n) => !runs.has(n)).join(', ') || 'further rounds'}`);
-process.exit(count('FAIL') || count('FLAKY') ? 1 : 0);
+const reds = rows.filter((r) => r.status === 'FAIL' || r.status === 'FLAKY');
+if (reds.length) console.log(`red (${reds.length}):\n${reds.map((r) => `  ${r.name}: ${verdicts.get(r.name) ?? r.fails[0]?.slice(0, 200) ?? r.status}`).join('\n')}`);
+if (unrun.length) console.log(`${hung ? `${hung} hung. ` : ''}Not run (${unrun.length}; --resume with --out ${OUT} runs them): ${unrun.join(', ')}`);
+process.exit(reds.length || unrun.length ? 1 : 0);

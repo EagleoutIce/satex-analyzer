@@ -289,6 +289,9 @@ async function siteFrom(cdp, s, sessionId, dir) {
   await s('Network.setBypassServiceWorker', { bypass: true });
 }
 
+/** Every uncaught error of every page opened, for the runner: one fails the scenario it happens in. */
+export const thrown = [];
+
 export async function page(cdp, url, outDir) {
   const { browserContextId } = await cdp.send('Target.createBrowserContext');
   const { targetId } = await cdp.send('Target.createTarget', { url: 'about:blank', browserContextId });
@@ -305,7 +308,18 @@ export async function page(cdp, url, outDir) {
   let loaded = () => {};
   cdp.on('Page.loadEventFired', (_p, sid) => { if (sid === sessionId) loaded(); });
   const errors = [];
-  cdp.on('Runtime.exceptionThrown', (p, sid) => { if (sid === sessionId) errors.push(p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text); });
+  // an uncaught error or rejection ends every wait at once: the scenario fails by it, not by a timeout later
+  let broke;
+  const failed = new Promise((_, bad) => { broke = (e) => bad(new Error(`page error: ${e.split('\n').slice(0, 3).join(' ')}`)); });
+  failed.catch(() => {});
+  const uncaught = ({ exceptionDetails: d }) => {
+    const e = d?.exception?.description ?? `${d?.exception?.value ?? d?.text}\n    at ${d?.url}:${d?.lineNumber + 1}`;
+    errors.push(e);
+    thrown.push(e);
+    broke(e);
+    return e;
+  };
+  cdp.on('Runtime.exceptionThrown', (p, sid) => { if (sid === sessionId) uncaught(p); });
   const consoleLog = [];
   cdp.on('Runtime.consoleAPICalled', (p, sid) => { if (sid === sessionId && /warn|error/.test(p.type)) consoleLog.push(p.args.map((x) => x.value ?? x.description ?? '').join(' ').slice(0, 2000)); });
   const workerLog = [], kids = new Set(), t0 = Date.now(), blocked = ['*/__dev/events*'];
@@ -318,7 +332,7 @@ export async function page(cdp, url, outDir) {
     cdp.send('Runtime.runIfWaitingForDebugger', {}, k).catch(() => {});
   });
   cdp.on('Runtime.consoleAPICalled', (p, sid) => { if (kids.has(sid)) workerLog.push(`${Date.now() - t0} ${p.type} ${p.args.map((x) => x.value ?? x.description ?? '').join(' ').slice(0, 400)}`); });
-  cdp.on('Runtime.exceptionThrown', (p, sid) => { if (kids.has(sid)) workerLog.push(`${Date.now() - t0} exception ${p.exceptionDetails?.exception?.description ?? p.exceptionDetails?.text}`.slice(0, 2000)); });
+  cdp.on('Runtime.exceptionThrown', (p, sid) => { if (kids.has(sid)) workerLog.push(`${Date.now() - t0} exception ${uncaught(p)}`.slice(0, 2000)); });
   await s('Page.enable');
   await s('Runtime.enable');
   await s('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
@@ -400,5 +414,8 @@ export async function page(cdp, url, outDir) {
     close: () => cdp.send('Target.closeTarget', { targetId }).then(() => cdp.send('Target.disposeBrowserContext', { browserContextId })).catch(() => {}),
   };
   await api.until(`document.readyState === 'complete'`, 30000);
+  for (const [o, names] of [[api, ['until', 'across']], [api.drv, ['until', 'still', 'quietFor', 'event']]]) {
+    for (const k of names) { const f = o[k]; if (f) o[k] = (...a) => Promise.race([failed, f(...a)]); }
+  }
   return api;
 }

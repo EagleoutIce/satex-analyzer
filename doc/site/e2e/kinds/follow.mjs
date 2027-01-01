@@ -70,6 +70,5 @@ export async function follow(p, sc) {
     const left = await p.eval(marks);
     ok(`file switch (${other}): line 7 gone`, left.every((m) => Math.abs(m.t - m1[0].t) > 2));
   }
-  if (p.errors.length) res.fails.push(`page errors: ${J(p.errors.slice(0, 5))}`);
   return res;
 }

@@ -79,7 +79,6 @@ async function visitor(p, sc) {
   };
   const end = async () => {
     await tasks();
-    for (const e of p.errors) fail(`page error: ${e.slice(0, 300)}`);
     for (const b of [...new Set(bad)].slice(0, 6)) fail(b);
     for (const t of res.info.long.slice(0, 6)) fail(`long task, ${t}`);
   };

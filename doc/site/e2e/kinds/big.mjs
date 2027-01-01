@@ -104,7 +104,6 @@ export async function big(p, sc) {
   if (!quiet) res.fails.push(`the analysis did not end within ${(sc.limit ?? 900000) / 1000} s`);
   res.info.ms = Date.now() - p.t0;
   res.info.long = await p.eval('({ n: self.__big.long.length, max: Math.round(Math.max(0, ...self.__big.long.map((x) => x[1]))) })');
-  if (p.errors.length) res.fails.push(`page errors: ${p.errors.slice(0, 3).join(' | ')}`);
   return res;
 }
 
@@ -127,7 +126,6 @@ export async function asked(p, sc) {
   else if (a.ms > sc.answer) res.fails.push(`the question asked during the run took ${a.ms} ms > ${sc.answer} ms`);
   else if (!a.rows) res.fails.push('the answer during the run holds no row of the last finished run');
   await d.until('quiet', 600000, 1000);
-  if (p.errors.length) res.fails.push(`page errors: ${p.errors.slice(0, 3).join(' | ')}`);
   return res;
 }
 
@@ -174,6 +172,5 @@ export async function offers(p, sc) {
   await rest(p);
   await state('rest', false);
   if (!(await d.text()).includes(sc.type)) res.fails.push('the keys typed are not in the editor');
-  if (p.errors.length) res.fails.push(`page errors: ${p.errors.slice(0, 3).join(' | ')}`);
   return res;
 }

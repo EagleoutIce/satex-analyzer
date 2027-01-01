@@ -280,6 +280,5 @@ export async function texlive(p, sc) {
   await p.shot(`${sc.name}-release.png`);
   await p.eval('history.back()');
   await until('overview after back', overview);
-  for (const e of p.errors) fail(`error: ${e}`);
   return res;
 }

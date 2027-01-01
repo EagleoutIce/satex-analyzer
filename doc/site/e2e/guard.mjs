@@ -14,7 +14,7 @@ export async function guarded(play, { limit, stops = false }) {
   const pages = [];
   let poll, end, over = false;
   const up = async () => { for (const p of pages) await analyzerUp(p); };
-  const late = new Promise((_, bad) => { end = setTimeout(() => bad(Object.assign(new Error(`no end after ${limit / 1000} s${pages.at(-1)?.at ? ` (${pages.at(-1).at})` : ''}: the page or the browser hangs, the run ends here`), { hung: true })), limit); });
+  const late = new Promise((_, bad) => { end = setTimeout(() => bad(Object.assign(new Error(`no end after ${limit / 1000} s${pages.at(-1)?.at ? ` (${pages.at(-1).at})` : ''}: the page or the browser hangs`), { hung: true })), limit); });
   const stopped = new Promise((_, bad) => {
     const ask = () => up().then(() => { if (!over) poll = setTimeout(ask, 1000); }, bad);
     if (!stops) poll = setTimeout(ask, 1000);

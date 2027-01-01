@@ -741,14 +741,14 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
       if (type === 'choice' || type === 'bool') {
         const cs = type === 'bool' ? ['true', 'false'] : byName.get(k)!.choices ?? [];
         const all = [...new Set([...(v == null ? [''] : []), ...cs, ...(v != null && !cs.includes(v) ? [v] : [])])];
-        const s = h('select', { class: 'tv-input', 'aria-label': `${k} value` }, all.map((c) => h('option', { value: c, selected: c === (v ?? '') }, c || (byName.get(k)?.default != null ? `default (${byName.get(k)!.default})` : 'choose…'))));
+        const s = h('select', { class: 'tv-input', 'aria-label': `${k} value` }, all.map((c) => h('option', { value: c, selected: c === (v ?? '') }, c || (byName.get(k)?.default != null ? `without a value: ${byName.get(k)!.default}` : 'choose…'))));
         s.addEventListener('change', () => { change(s.value || null); commit(); });
         return [s];
       }
       if (type === 'length') {
         if (v != null && v.trim() && self.satexLengths.check(v) && !/^[-+]?[\d.]+$/.test(v.trim())) return [text(v)];
         const d = byName.get(k)?.default;
-        return [self.satexLengths.field({ value: v ?? '', label: `${k} value`, bare: true, placeholder: d != null ? `default: ${d}` : 'a length: 2cm, 1.5in, 0.5\\linewidth', onvalue: (t: string) => change(t || null), oncommit: commit })];
+        return [self.satexLengths.field({ value: v ?? '', label: `${k} value`, bare: true, placeholder: d != null ? `without a value: ${d}` : 'a length: 2cm, 1.5in, 0.5\\linewidth', onvalue: (t: string) => change(t || null), oncommit: commit })];
       }
       if (type === 'color') {
         const t = text(v, { list: `${uid}-c`, placeholder: 'a color: red, blue!30' });
@@ -761,7 +761,7 @@ tr:hover > .sd-rh .sd-del, .sd-colh:hover .sd-del, .sd-del:focus-visible { opaci
         return [pick, t];
       }
       if (type === 'node') return [text(v, { list: `${uid}-n` })];
-      return [text(v, { placeholder: type === 'flag' ? 'no value' : byName.get(k)?.default != null ? `default: ${byName.get(k)!.default}` : 'value' })];
+      return [text(v, { placeholder: type === 'flag' ? 'no value' : byName.get(k)?.default != null ? `without a value: ${byName.get(k)!.default}` : 'value' })];
     }
     const btn = (label: string, title: string, f: () => void, disabled = false) => h('button', { type: 'button', title, 'aria-label': title, disabled, onclick: f }, label);
     function row({ o, i }: { o: string; i: number }, prev?: number, next?: number) {

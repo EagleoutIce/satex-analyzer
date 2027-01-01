@@ -65,7 +65,6 @@ export async function foot(p, sc) {
   else if (sc.name !== 'title-page-kept') for (const re of sc.pdf ?? []) if (!re.test(res.info.foot)) fail(`page footer ${J(res.info.foot)} lacks ${re}`);
   await p.shot(`${sc.name}-built.png`);
   res.info.errors = p.errors.slice();
-  if (p.errors.length) fail(`page errors: ${p.errors.join('; ')}`);
   return res;
 }
 

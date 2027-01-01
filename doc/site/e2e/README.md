@@ -8,13 +8,13 @@ Browser tests of the playground, each scenario in a fresh headless Chromium cont
 cargo playground                                   # once: the server and target/site
 scripts/e2e.sh quick|full|perf                     # push check, everything, timing bounds as failures
 scripts/e2e.sh full --only caption,bold --repeat 3 # also --area math, --shard K/N, --out DIR
-scripts/e2e.sh release                             # clean build, full run, stamp for scripts/release.sh
+scripts/e2e.sh release --parts 7                   # clean build, full run side by side, stamp for scripts/release.sh
 node doc/site/e2e/run.mjs --port 8472 --tier quick # with a server running
 ```
 
 Environment: `CHROME`, `E2E_SERVER`, `E2E_SITE` (built site), `E2E_SITE_SRC` (a work copy's `doc/site`), `E2E_JOBS` (servers side by side, 2 where 12 GiB are free; one page takes 3 to 4 GB), `E2E_LIMIT_S`, `E2E_WARM_MS`, `E2E_SETTLE=1`, `E2E_DUMPFRAMES=1`. Results (`results.md`, `results.json`, screenshots, crash repros) go to `target/e2e/<tier>-<time>/`.
 
-A scenario red once is red: nothing runs a second time, and `FLAKY` (`--repeat` rounds that differ) fails the run. `known-red.json` lists known reds (`owner`, `why`, `since`, `match`); the fix removes its entry. A deployment waits for the tier `gate` (`scripts/ci-gate.py`).
+An uncaught error of the page fails the scenario it happens in, whatever its kind. A scenario red once is red (with `--parts` it runs once more alone, only to say whether the others caused it), and `FLAKY` (`--repeat` rounds that differ) fails the run. `known-red.json` lists known reds (`owner`, `why`, `since`, `match`); the fix removes its entry. A deployment waits for the tier `gate` (`scripts/ci-gate.py`).
 
 ## Write a scenario
 

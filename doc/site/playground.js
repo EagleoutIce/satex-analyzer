@@ -14256,7 +14256,7 @@
   function pdfAskOtherForm(g) {
     const b = pdfCaret?.view === 'pdf' && (pdfImg(pdfCaret.page)?.__build ?? pdf);
     if (!b || !texReady || running > 0 || !typesetRows || tsText[0] !== state.file || tsText[1] !== g.text || pdfBuiltText(b) !== g.text) return;
-    const ways = pdfWays(g), of = pdfWaysOf, many = PE.textRows(pdfParaWords(b, g.at)).length > 1, other = many ? 'one' : 'many';
+    const ways = pdfWays(g), of = pdfWaysOf, many = PE.textRows(pdfParaWords(b, g.at).filter((t) => t.w)).length > 1, other = many ? 'one' : 'many';
     if (ways[other] || of.asked === typesetRows || !PE.callAround(g.text, g.at)) return;
     of.asked = typesetRows;
     lsp('satex/otherForm', { textDocument: { uri: uri(state.root ?? state.file) }, path: uri(state.file), position: pdfPos(g.text, g.at), many }).then((r) => {
