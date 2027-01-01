@@ -390,6 +390,7 @@ const KINDS: [&str; 13] = [
 
 /// Only files with these names are deleted, as the cache folder may hold the user's own.
 pub fn made(name: &str) -> bool {
+    let name = name.strip_prefix(PROBED).and_then(|name| name.strip_prefix('/')).unwrap_or(name);
     let (name, temporary) = crate::util::temporary_of(name).map_or((name, false), |name| (name, true));
     let kind = name.split_once('-').is_some_and(|(kind, _)| KINDS.contains(&kind));
     kind && (temporary || name.ends_with(".postcard") || name.ends_with(".lock"))
@@ -635,12 +636,18 @@ pub fn tally(entries: impl Iterator<Item = (String, PathBuf, std::fs::Metadata)>
     entries.fold((0, 0), |(n, bytes), (.., meta)| (n + 1, bytes + meta.len()))
 }
 
+/// The caches of the runs over another release's files, which no document's run reads.
+pub const PROBED: &str = "tlver/runs";
+
+/// The files of the cache folder `dir` by name, those of [`PROBED`] with that folder before it.
 pub fn cache_entries(dir: &Path) -> impl Iterator<Item = (String, PathBuf, std::fs::Metadata)> {
-    std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter_map(|e| Some((e.file_name().into_string().ok()?, e.path(), e.metadata().ok()?)))
+    let files = |dir: &Path| std::fs::read_dir(dir).into_iter().flatten().flatten();
+    let named = |folder: &str, e: std::fs::DirEntry| {
+        let name = e.file_name().into_string().ok()?;
+        Some((format!("{folder}{name}"), e.path(), e.metadata().ok()?))
+    };
+    let probed = files(&dir.join(PROBED)).filter_map(move |e| named(&format!("{PROBED}/"), e));
+    files(dir).filter_map(move |e| named("", e)).chain(probed)
 }
 
 pub fn kernel_caches(directory: &Path) -> Vec<(String, u64)> {
@@ -1361,6 +1368,28 @@ mod tests {
             let bound = names.lookup(name).and_then(|s| installed.get(s));
             assert!(bound.is_some_and(|b| !b.certain), "{name}");
         }
+    }
+
+    #[test]
+    fn the_caches_of_probed_releases_are_counted_pruned_and_cleared() {
+        let dir = scratch("probed");
+        let name = format!("format-pdftex-2026-{}-1.postcard", cache_key());
+        let (own, probed) = (dir.join(&name), dir.join(PROBED).join(&name));
+        std::fs::create_dir_all(dir.join(PROBED)).unwrap();
+        let make = || {
+            for path in [&own, &probed] {
+                std::fs::File::create(path).unwrap().set_len(100).unwrap();
+            }
+        };
+        make();
+        assert_eq!(tally(cache_entries(&dir).filter(|(name, ..)| made(name))), (2, 200));
+        assert_eq!(kernel_caches(&dir).len(), 1, "a document runs on its own kernel alone");
+        let pruned = prune_caches(&dir, keep(150));
+        assert_eq!((pruned.files, own.exists(), probed.exists()), (1, true, false));
+        make();
+        assert_eq!(clear(&dir).unwrap(), 2);
+        assert!(!own.exists() && !probed.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

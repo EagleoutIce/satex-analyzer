@@ -688,7 +688,8 @@ pub fn probe_in(dists: &[PathBuf], file: Option<&str>) -> Vec<(String, Blob)> {
     cfg.texmf.roots = dists.to_vec();
     (cfg.texmf.kpsewhich, cfg.texmf.fallback) = (false, false);
     // a kernel read from these trees alone is not the one documents use
-    cfg.cache.dir = crate::caches::format::enabled_cache_dir(&cfg).map(|cache| dir(&cache).join("runs"));
+    cfg.cache.dir =
+        crate::caches::format::enabled_cache_dir(&cfg).map(|cache| cache.join(crate::caches::format::PROBED));
     let plain = file.is_some_and(|f| f.ends_with(".tex") && !f.contains(COMPANION));
     if plain {
         cfg.kernel = Some(crate::plugins::Kernel::Plain);
