@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from './harness.mjs';
-import { caretJumped, landingStep } from '../e2e/caret.mjs';
+import { caretJumped, landingStep, wentAlong } from '../e2e/caret.mjs';
 
 test('e2e caret bound: a step nobody sees passes, a visible jump fails at any size', () => {
   for (const h of [8, 10.6, 21, 40]) {
@@ -19,6 +19,18 @@ test('e2e caret bound: only a small step off an undecided echo row is excused, a
   assert.ok(!landingStep(open, false, 4.3, 0, 10.6), 'no build landed');
   assert.ok(!landingStep(open, true, 14, 0, 10.6), 'more than a syllable');
   assert.ok(!landingStep(open, true, 0, 12, 10.6), 'a line down');
+});
+
+test('e2e caret bound: a caret that goes with its word is no jump, one that leaves it is', () => {
+  // the red of 2027-01-01: `lyrebird quol|`, then `lyre-` taken over to the line above
+  const row = (words, caret) => ({ caret: [caret, 453.5, 1.5, 9.4], echoes: [{ r: [867.9, 452.5, 367.4, 11.4], at: words }] });
+  const before = row([['lyrebird', 867.9], ['quol', 908.1], ['', 931.7]], 927.1);
+  const set = [['bird', 867.9], ['quol', 890.2], ['', 913.8]];
+  assert.ok(wentAlong(before, row(set, 909.2), 0));
+  assert.ok(!wentAlong(before, row(set, 927.1), 0), 'left behind by its word');
+  assert.ok(!wentAlong(before, row([['lyrebird', 867.9], ['quol', 908.1]], 909.2), 0), 'only the caret moved');
+  assert.ok(!wentAlong(before, row(set, 909.2), 12), 'a line down');
+  assert.ok(!wentAlong(before, { ...before, echoes: [] }, 0), 'no word to judge by');
 });
 
 test('echo: a line ending within the measuring error of full shrink is undecided, one well inside or past it is not', () => {

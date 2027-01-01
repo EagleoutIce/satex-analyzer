@@ -2,7 +2,7 @@ import { pickExample, pace, PACE_MAX } from './page.mjs';
 import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { poll, slow, HOLD_ANALYZER, HOLD_RUN } from './lib.mjs';
-import { caretJumped, landingStep } from './caret.mjs';
+import { caretJumped, landingStep, wentAlong } from './caret.mjs';
 import { noticed } from './kinds/frames.mjs';
 
 export const ctx = { out: 'target/e2e/out' };
@@ -102,7 +102,24 @@ export function analyse(frames, keyTimes, sc, ins, marker) {
         const dx = f.caret[0] - prev.caret[0], dy = f.caret[1] - prev.caret[1], dScroll = (f.scroll ?? 0) - (prev.scroll ?? 0);
         // Subtract scrolling. A caret whose source offset moved went with its text and is no jump.
         const mdy = dy + dScroll;
-        if (f.keys === prev.keys && f.at === prev.at && caretJumped(dx, mdy, f.caret[3])) if (excusedAt !== f.keys && landingStep(prev.echoes, !f.echoes.some((e) => e.undecided) || f.imgs.some((m, i) => m[1] !== keyed.imgs[i]?.[1]), dx, mdy, f.caret[3])) { excusedAt = f.keys; r.excused.push(`${dx.toFixed(1)},${mdy.toFixed(1)}px`); } else { r.jumps++; const m = Math.max(Math.abs(dx), Math.abs(mdy)); if (m > r.maxJump) { r.maxJump = Math.round(m); r.jumpFrame = { undecided: [prev.echoes, f.echoes].map((es) => es.map((e) => !!e.undecided)), from: prev.caret, to: f.caret, t: Math.round(f.t), keys: f.keys, echoes: prev.echoes.map((e) => [e.kind, e.text.slice(0, 50), e.r, e.at, e.fonts.map((f) => f.slice(0, 40))]) }; } }
+        if (f.keys === prev.keys && f.at === prev.at && caretJumped(dx, mdy, f.caret[3])) {
+          const landed = !f.echoes.some((e) => e.undecided) || f.imgs.some((m, i) => m[1] !== keyed.imgs[i]?.[1]);
+          if (excusedAt !== f.keys && (landingStep(prev.echoes, landed, dx, mdy, f.caret[3]) || wentAlong(prev, f, mdy))) {
+            excusedAt = f.keys;
+            r.excused.push(`${dx.toFixed(1)},${mdy.toFixed(1)}px`);
+          } else {
+            r.jumps++;
+            const m = Math.max(Math.abs(dx), Math.abs(mdy));
+            if (m > r.maxJump) {
+              const rows = (es) => es.map((e) => [e.kind, e.text.slice(0, 50), e.r, e.at, e.fonts.map((name) => name.slice(0, 40))]);
+              r.maxJump = Math.round(m);
+              r.jumpFrame = {
+                undecided: [prev.echoes, f.echoes].map((es) => es.map((e) => !!e.undecided)),
+                from: prev.caret, to: f.caret, t: Math.round(f.t), keys: f.keys, echoes: rows(prev.echoes), after: rows(f.echoes),
+              };
+            }
+          }
+        }
         // (a justified line set anew as TeX would, a word come up after a hyphen: the words before the caret move left with it)
         const reset = () => prev.echoes.some((e) => e.at?.some(([t, x]) => t && f.echoes.some((g) => g.at?.some(([u, y]) => u === t && x - y > 4))));
         if (f.keys > prev.keys && sc.forward && Math.abs(mdy) < 3 && dx < -4 && !reset()) r.back++;
@@ -316,7 +333,7 @@ async function typeScenario(p, sc) {
   if (!c1) res.fails.push('caret gone after typing');
   if (!comp.ok && !sc.noBuild) res.fails.push(`compile: ${J(comp)}`);
   if (a.dup) res.fails.push(`echo duplicated ${J(sc.marker)} ${a.dup}x: ${J(a.dupText)}`);
-  if (a.excused.length) (res.notes ??= []).push(`caret stepped ${a.excused.join(' ')} as a build landed over an undecided line break (forgiven)`);
+  if (a.excused.length) (res.notes ??= []).push(`caret stepped ${a.excused.join(' ')} with its text as a line was set anew (forgiven)`);
   if (a.jumps && !sc.moves) res.fails.push(`caret jumped ${a.jumps}x without a key (max ${a.maxJump}px, ${J(a.jumpFrame)})`);
   if (a.back) res.fails.push(`caret stepped back ${a.back}x while typing forward`);
   if (a.scrollJumps && !sc.moves) res.fails.push(`pages scrolled ${a.scrollJumps}x (max ${a.maxScroll}px) while typing`);

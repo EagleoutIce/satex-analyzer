@@ -12,3 +12,15 @@ export const UNDECIDED_STEP = 1.2;
  * more down than ever. The caller excuses one step a key at most. */
 export const landingStep = (before, landed, dx, dy, h) => landed && before.some((e) => e.undecided)
   && Math.abs(dx) <= UNDECIDED_STEP * h && Math.abs(dy) <= caretSlack(h)[1];
+/** The echoed word the caret of frame `f` stands behind: its text, and how far the caret is from its start. */
+function behind(f) {
+  const [x, y, , h] = f.caret, row = f.echoes.find((e) => e.at?.length && e.r[1] <= y + h / 2 && y + h / 2 <= e.r[1] + e.r[3]);
+  const word = row?.at.findLast(([text, from]) => text.trim() && from <= x);
+  return word && { text: word[0], by: x - word[1] };
+}
+/** Whether the caret went sideways with the word it stands behind: the line was set anew (TeX took a syllable over to the
+ * line above), the caret never left its text. The caller excuses one step a key at most, so a flash there and back is none. */
+export function wentAlong(prev, f, dy) {
+  const was = behind(prev), now = behind(f), [x, down] = caretSlack(f.caret[3]);
+  return !!was && !!now && was.text === now.text && Math.abs(now.by - was.by) <= x && Math.abs(dy) <= down;
+}
