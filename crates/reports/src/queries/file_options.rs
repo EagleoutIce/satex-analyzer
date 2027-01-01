@@ -88,6 +88,9 @@ struct Asked<'a> {
     package: &'a str,
     /// The folder of the package, not of the document: results serve every document.
     dir: PathBuf,
+    installed: bool,
+    /// The document its options are tried in.
+    main: PathBuf,
     cfg: Config,
     source: String,
     key: u64,
@@ -107,7 +110,11 @@ impl<'a> Asked<'a> {
         key.put(&(crate::util::program_id(), crate::caches::ambient(), cfg.analysis_key(), &source));
         key.put(&(&file, package));
         let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
-        Some(Asked { package, dir, cfg, source, key: key.0 })
+        let installed = analysis.distribution.roots.iter().any(|root| dir.starts_with(root));
+        // An installed package is tried from an empty folder: what lies beside it (babel's `hyphen.cfg`) is not beside a
+        // document, and would count as the document's own and replace the kernel's.
+        let from = if installed { dir.join("satex-options") } else { dir.clone() };
+        Some(Asked { package, dir, installed, main: from.join("main.tex"), cfg, source, key: key.0 })
     }
 
     fn file(&self) -> Option<PathBuf> {
@@ -132,8 +139,8 @@ impl<'a> Asked<'a> {
     }
 
     /// The files beside a package that is not installed.
-    fn beside(&self, plain: &Analysis) -> Vec<(String, PathBuf)> {
-        if plain.distribution.roots.iter().any(|root| self.dir.starts_with(root)) {
+    fn beside(&self) -> Vec<(String, PathBuf)> {
+        if self.installed {
             return Vec::new();
         }
         let named = |path: PathBuf| Some((path.file_name()?.to_str()?.to_string(), path));
@@ -142,11 +149,11 @@ impl<'a> Asked<'a> {
 
     fn plain(&self) -> Rc<Analysis> {
         let key = self.cfg.analysis_key();
-        let key = crate::util::digest::bytes_hash(format!("{key} {} {:?}", self.source, self.dir).as_bytes());
+        let key = crate::util::digest::bytes_hash(format!("{key} {} {:?}", self.source, self.main).as_bytes());
         if let Some(run) = PLAIN.with_borrow(|held| held.as_ref().filter(|h| h.0 == key).map(|h| h.1.clone())) {
             return run;
         }
-        let run = Rc::new(Machine::analyze(&self.source, Some(&self.dir.join("satex-options.tex")), &self.cfg));
+        let run = Rc::new(Machine::analyze(&self.source, Some(&self.main), &self.cfg));
         PLAIN.set(Some((key, run.clone())));
         run
     }
@@ -236,11 +243,11 @@ fn try_files(asked: &Asked) {
             Trial { clean, absent: machine.out.facts.absent.iter().cloned().collect(), names, said }
         })
     };
-    let beside = asked.beside(&plain);
+    let beside = asked.beside();
     let invented = asked.known(|store| store.invented.clone()).unwrap_or_else(|| {
         let (trial, mut reads) = trial(INVENTED, &BTreeSet::new());
         // a file that comes to a project's own package is another option of it
-        reads.extend(logged(|| asked.beside(&plain)).1);
+        reads.extend(logged(|| asked.beside()).1);
         let forms = trial.absent.iter().filter_map(|name| form(name)).collect();
         let invented = Tried { found: Invented { forms, said: trial.said }, reads };
         asked.known(|store| store.invented = Some(invented.clone()));
