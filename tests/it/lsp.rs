@@ -78,7 +78,9 @@ impl Server {
     fn start_with(cache: &std::path::Path, cwd: &std::path::Path, args: &[&str]) -> Server {
         let mut command = crate::support::satex();
         // `lsp.answer_ms` is raised so that a loaded machine does not get the shorter list.
-        command.args(["lsp", "--set", "lsp.answer_ms=0"]).args(args).current_dir(cwd).env("SATEX_CACHE", cache);
+        // a package trial is bounded by its steps alone, however busy the machine is
+        command.args(["lsp", "--set", "lsp.answer_ms=0", "--set", "limits.probe_seconds=0"]);
+        command.args(args).current_dir(cwd).env("SATEX_CACHE", cache);
         Server::spawn(command)
     }
 

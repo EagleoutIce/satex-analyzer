@@ -914,7 +914,8 @@ fn a_provider_probe_a_limit_stops_is_said_unchecked_in_every_format() {
     let dir = crate::support::scratch_dir(crate::support::tmp_root().join("cli-rules-cut-probe"));
     let doc = "\\documentclass{article}\n\\begin{document}\n\\textcolor{red}{x}\n\\end{document}\n";
     std::fs::write(dir.join("main.tex"), doc).unwrap();
-    let tiny = ["--set", "limits.provider_steps=1000"];
+    let untimed = ["--set", "limits.probe_seconds=0"];
+    let tiny = [&untimed[..], &["--set", "limits.provider_steps=1000"]].concat();
     let (json, stderr) = lint_in(&dir, "main.tex", &[&tiny[..], &["--format", "json"]].concat());
     let found = gaps(&json);
     let cut = found.iter().find(|r| r["message"].as_str().is_some_and(|m| m.contains("undefined-control-sequence")));
@@ -925,7 +926,7 @@ fn a_provider_probe_a_limit_stops_is_said_unchecked_in_every_format() {
     assert!(sarif.contains("unread-document") && sarif.contains("limits.provider_steps"), "{sarif}");
     let (text, _) = lint_in(&dir, "main.tex", &tiny);
     assert!(text.contains("incomplete") && text.contains("unchecked"), "{text}");
-    let (text, _) = lint_in(&dir, "main.tex", &[]);
+    let (text, _) = lint_in(&dir, "main.tex", &untimed);
     assert!(!text.contains("unchecked"), "{text}");
 }
 
@@ -1055,7 +1056,7 @@ fn a_provider_probe_stores_no_package_cache() {
     )
     .unwrap();
     let out = crate::support::satex()
-        .args(["lint", "-f", "main.tex", "--no-config", "--format", "json"])
+        .args(["lint", "-f", "main.tex", "--no-config", "--format", "json", "--set", "limits.probe_seconds=0"])
         .env("SATEX_CACHE", &cache)
         .current_dir(&dir)
         .stdin(Stdio::null())
@@ -1079,7 +1080,7 @@ fn a_provider_probe_is_kept_across_documents() {
         let text = "\\documentclass{article}\n\\begin{document}\n\\textcolor{red}{x}\n\\end{document}\n";
         std::fs::write(dir.join(file), format!("% {file}\n{text}")).unwrap();
         let out = crate::support::satex()
-            .args(["lint", "-f", file, "--no-config", "--format", "json"])
+            .args(["lint", "-f", file, "--no-config", "--format", "json", "--set", "limits.probe_seconds=0"])
             .env("SATEX_CACHE", &cache)
             .current_dir(&dir)
             .stdin(Stdio::null())
@@ -1117,7 +1118,7 @@ fn a_provider_probe_is_kept_across_sessions() {
             serde_json::json!({ "jsonrpc": "2.0", "method": "satex/analyze", "params": { "first": uri } }),
         ];
         let mut child = crate::support::satex()
-            .args(["--no-config", "lsp", "--lines"])
+            .args(["--no-config", "lsp", "--lines", "--set", "limits.probe_seconds=0"])
             .env("SATEX_CACHE", &cache)
             .current_dir(&dir)
             .stdin(Stdio::piped())
@@ -1170,7 +1171,10 @@ fn a_provider_probe_is_kept_across_folders() {
         std::fs::write(here.join("main.tex"), text).unwrap();
         let lint = |more: &[&str]| {
             let mut command = crate::support::satex();
-            command.args(["lint", "-f", "main.tex", "--format", "json"]).args(more).env("SATEX_CACHE", &cache);
+            command
+                .args(["lint", "-f", "main.tex", "--format", "json", "--set", "limits.probe_seconds=0"])
+                .args(more)
+                .env("SATEX_CACHE", &cache);
             let out = command.current_dir(&here).stdin(Stdio::null()).output().unwrap();
             String::from_utf8_lossy(&out.stdout).into_owned()
         };
@@ -1360,7 +1364,8 @@ fn looked_up(tag: &str, source: Option<&str>, args: &[&str]) -> (String, String)
         std::fs::write(dir.join("main.tex"), source).unwrap();
     }
     let mut satex = crate::support::satex();
-    let out = satex.arg("query").args(args).current_dir(&dir).stdin(Stdio::null()).output().unwrap();
+    satex.arg("query").args(args).args(["--set", "limits.probe_seconds=0"]);
+    let out = satex.current_dir(&dir).stdin(Stdio::null()).output().unwrap();
     (String::from_utf8_lossy(&out.stdout).into(), String::from_utf8_lossy(&out.stderr).into())
 }
 

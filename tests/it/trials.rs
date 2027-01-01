@@ -9,6 +9,7 @@ fn lint(dir: &std::path::Path, cache: &std::path::Path, body: &str, threads: usi
     let out = crate::support::satex()
         .args(["lint", "-f", "main.tex", "--format", "json", "-v", "--filter", "code=undefined-control-sequence"])
         .args(["--set", &format!("limits.threads={threads}"), "--set", "cache.document=false"])
+        .args(["--set", "limits.probe_seconds=0"])
         .env("SATEX_CACHE", cache)
         .current_dir(dir)
         .output()

@@ -281,7 +281,7 @@ fn findings_come_before_the_index_of_the_installation() {
     let uri = format!("file://{}", dir.join("a.tex").display());
     let mut command = support::satex();
     command.env("SATEX_CACHE", dir.join("cache"));
-    command.args(["lsp", "--set", "lsp.answer_ms=0"]).current_dir(&dir);
+    command.args(["lsp", "--set", "lsp.answer_ms=0", "--set", "limits.probe_seconds=0"]).current_dir(&dir);
     let mut server = Server::spawn(command);
     let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
     server.response(id);

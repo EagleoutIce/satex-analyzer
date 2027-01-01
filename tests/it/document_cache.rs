@@ -1383,7 +1383,7 @@ fn a_package_probe_is_kept_between_processes() {
     let lint = || {
         let out = crate::support::satex()
             .env("SATEX_TEST_RUN", &own)
-            .args(["-v", "-f", "doc.tex", "lint", "--format", "json"])
+            .args(["-v", "-f", "doc.tex", "lint", "--format", "json", "--set", "limits.probe_seconds=0"])
             .current_dir(&dir)
             .stdin(std::process::Stdio::null())
             .output()
