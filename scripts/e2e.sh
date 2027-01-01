@@ -7,7 +7,7 @@
 # recorded times; a red one then runs once more alone, which says whether it is red only side by side. It stays red.
 # --resume (release does it for the same tree): what OUT/done.jsonl has is not run again.
 #   CAP_MEM=30G CAP_CPU=2400% CAP_SECONDS=14400 target/scratch/lock2.sh scripts/e2e.sh release --parts 7
-# Starts target/playground/satex-playground --dev on the first free port of 8472-8479, waits until it answers,
+# Starts target/playground/satex-playground --dev on the first free port of 8472-8499, waits until it answers,
 # runs doc/site/e2e/run.mjs, and stops the server by its PID. Build the server first with `cargo playground`.
 # E2E_JOBS servers, each with a browser of its own, share the scenarios: on one server a page's build stops the one another
 # page waits for, and only the newest builds are kept. Default: 2 where 12 GiB are free for this job, else 1 (a page takes
@@ -72,12 +72,12 @@ trap 'exit 130' INT TERM
 next=8472
 start() {
     port=
-    while [ "$next" -le 8479 ]; do
+    while [ "$next" -le 8499 ]; do
         p=$next; next=$((next + 1))
         rc=0; curl -s -o /dev/null --max-time 2 "http://127.0.0.1:$p/" || rc=$?
         if [ "$rc" = 7 ]; then port=$p; break; fi
     done
-    [ -n "$port" ] || { echo "e2e: ports 8472-8479 all taken" >&2; exit 2; }
+    [ -n "$port" ] || { echo "e2e: ports 8472-8499 all taken" >&2; exit 2; }
     at=$site
     if [ -n "$ports" ]; then
         copy=$root/target/e2e/site-$port
