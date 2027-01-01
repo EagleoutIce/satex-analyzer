@@ -29,6 +29,13 @@ export async function crash(p, sc) {
     await p.eval(`self.satexChaos(${J(sc.how)})`);
     await pace(50); await type(p, ' x');
     want = ` ${sc.how} x`;
+  } else if (sc.how === 'hang') {
+    // a worker in an endless loop, asked something: the watchdog starts another
+    await p.eval(`self.satexKill('hang')`);
+    await focusEnd(p);
+    await type(p, ' hung');
+    if (!await p.until(`satexHealth().recoveries > ${recoveries0}`, 120000)) res.fails.push('the worker that hangs is never replaced');
+    want = ' hung';
   } else if (sc.how === 'backoff') {
     for (let i = 0; i < 3; i++) {
       await p.eval(`self.satexKill('crash')`);
