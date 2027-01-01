@@ -268,7 +268,7 @@ export default [
     do: [{ row: { sel: '.side-tabs [data-panel=play-explain]', starts: '' }, click: true }, { do: { caret: { src: 'textcolor', k: 3 } } },
       { until: { sel: '#explain-body', match: 'alternative syntax for' }, ms: 60000 }, { shot: 'explain' },
       { js: `JSON.stringify([document.querySelector('#explain-body .usage')?.textContent, /No documentation/.test(document.getElementById('explain-body').textContent)])` }],
-    expect: [{ js: /\["\\\\textcolor⟨[^{]*⟩\{⟨[^}]*⟩\}\{⟨[^}]*⟩\}",false\]/ }],
+    expect: [{ js: /\["\\\\textcolor\[⟨[^\]]*⟩\]\{⟨[^}]*⟩\}\{⟨[^}]*⟩\}",false\]/ }],
     steps: 'put the caret on \\textcolor: its card quotes the manual, also where that lands after the first run, and names each argument (was: No documentation found, \\textcolor1{2}{3})' },
   { kind: 'user', name: 'u-explain-stays', settle: true, source: '\\documentclass{article}\n\\begin{document}\nSome plain words stand here alone.\n\\end{document}\n',
     do: [{ do: { select: { from: 'documentclass', to: 'documentclass' } } }, { row: { sel: '#play-editor .cm-line', starts: 'Some' } },
