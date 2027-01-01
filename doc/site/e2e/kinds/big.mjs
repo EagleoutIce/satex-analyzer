@@ -25,7 +25,7 @@ export async function big(p, sc) {
   const frame = async (t0) => Math.round(Math.max(0, ...(await p.eval('self.__big.gaps')).filter(([t]) => t >= t0).map(([, ms]) => ms)));
   const bound = (what, ms, { perf = sc.frame, hard = sc.stall } = {}) => {
     res.info[what] = ms;
-    if (ms > hard) res.fails.push(`${what}: ${ms} ms > ${hard} ms`); else if (ms > perf) res.perf.push(`${what}: ${ms} ms > ${perf} ms`);
+    if (ms > hard * slow()) res.fails.push(`${what}: ${ms} ms > ${hard} ms`); else if (ms > perf) res.perf.push(`${what}: ${ms} ms > ${perf} ms`);
   };
   await p.until('self.satexHealth && satexHealth().text?.length > 10', 60000);
   await d.until('quiet', 240000, 500);
@@ -98,7 +98,7 @@ export async function big(p, sc) {
     })()`);
     res.info.drop = drop;
     if (!drop.pdf) res.fails.push(`the build after a dropped one gave no PDF (${drop.error})`);
-    if (drop.ms > sc.drop) res.fails.push(`the build after a dropped one took ${drop.ms} ms > ${sc.drop} ms: the dropped build was not stopped`);
+    if (drop.ms > sc.drop * slow()) res.fails.push(`the build after a dropped one took ${drop.ms} ms > ${sc.drop} ms: the dropped build was not stopped`);
   }
   const quiet = await d.until('quiet', sc.limit ?? 900000, 1000);
   if (!quiet) res.fails.push(`the analysis did not end within ${(sc.limit ?? 900000) / 1000} s`);

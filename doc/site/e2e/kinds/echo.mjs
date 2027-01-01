@@ -36,8 +36,15 @@ const echoes = (p) => p.eval(`[...document.querySelectorAll('#play-pdf .pdf-echo
 const drawn = (p) => p.eval('new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))');
 // while builds are held the page never rests: the analyzer has answered all it was asked
 const asked = async (p) => { await p.until('(() => { const h = satexHealth(); return !h.running && !h.due && !h.queued; })()', 30000); await drawn(p); };
-async function key(p, k, ms = 60) { await p.key(k); await pace(ms); }
-async function type(p, s, ms = 60) { for (const ch of s) await key(p, ch === '\n' ? 'Enter' : ch, ms); }
+// what a key does is read once it is drawn, however slow the machine is
+async function key(p, k, ms = 60) { await p.key(k); await pace(ms); await drawn(p); }
+async function type(p, s, ms = 60) {
+  for (const ch of s) {
+    await p.key(ch === '\n' ? 'Enter' : ch);
+    await pace(ms);
+  }
+  await drawn(p);
+}
 function checkEcho(name, ts, typed) {
   const words = new Set(typed.split(/\s+/).filter(Boolean));
   const allowed = (t) => !t.trim() || [...words].some((w) => w.includes(t.trim())) ;
