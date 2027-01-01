@@ -1,5 +1,8 @@
 use crate::support::{installed, own_cache, scratch_dir, tmp_root};
 
+/// The class of the document is run once by itself: its steps are not the packages'.
+const CLASS_ALONE: usize = 1;
+
 fn lint(dir: &std::path::Path, cache: &std::path::Path, body: &str, threads: usize) -> (Vec<String>, String) {
     let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\\end{{document}}\n");
     std::fs::write(dir.join("main.tex"), source).unwrap();
@@ -38,7 +41,7 @@ fn missing_commands_are_asked_of_each_package_once() {
     let made = notes.lines().find(|l| l.contains("trials of packages made ahead")).expect("a note").to_string();
     let numbers: Vec<usize> = made.split_whitespace().filter_map(|w| w.parse().ok()).collect();
     let [trials, loads] = numbers[..] else { panic!("{made}") };
-    assert_eq!(runs, loads, "no trial is left to the rule: {made}");
+    assert_eq!(runs, loads + CLASS_ALONE, "no trial is left to the rule: {made}");
     assert!(trials > loads, "calls with an option share their package's load: {made}");
     for (order, threads) in [([5, 4, 3, 2, 1, 0], 1), ([2, 0, 4, 1, 5, 3], 1), ([3, 5, 0, 2, 4, 1], 4)] {
         let body: String = order.iter().map(|&i| lines[i]).collect();
@@ -61,7 +64,7 @@ fn a_bare_use_shares_the_load_of_its_package() {
     assert_eq!(said.len(), 1, "{said:?}");
     let runs = notes.lines().filter(|l| l.ends_with("reading <input>")).count();
     assert!(notes.contains("2 trials of packages made ahead in 1 loads"), "{notes}");
-    assert_eq!(runs, 1, "no trial is left to the rule");
+    assert_eq!(runs, 1 + CLASS_ALONE, "no trial is left to the rule");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

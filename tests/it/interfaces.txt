@@ -144,6 +144,7 @@ core util::process
 core util::program_id
 core util::progress
 core util::read
+core util::read_whole
 core util::read_to_string
 core util::seen
 core util::slot
