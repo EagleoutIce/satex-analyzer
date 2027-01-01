@@ -336,6 +336,8 @@ export async function page(cdp, url, outDir) {
   await s('Page.enable');
   await s('Runtime.enable');
   await s('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
+  // A tab the page opens covers it here, where a person sees both: covered, it draws no frame and answers no click.
+  await s('Emulation.setFocusEmulationEnabled', { enabled: true });
   await s('Emulation.setDeviceMetricsOverride', { ...VIEW, deviceScaleFactor: 1, mobile: false });
   await s('Network.enable');
   await s('Network.setBlockedURLs', { urls: blocked });
