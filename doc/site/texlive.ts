@@ -1583,9 +1583,9 @@ function arguments_(use: string): string {
     return what === 'definition body' ? `⟨arg${n}⟩` : all;
   });
 }
-function call(c: Cmd, asked = '', year = 0): string | null {
+function call(c: Cmd, asked = '', year = 0, cut = (args: string, _name: string) => args): string | null {
   const name = shownName(idOf(c)), use = (year && c.was?.toSorted((a, b) => a[0] - b[0]).find((w) => w[0] >= year)?.[1]) || c.use;
-  return use?.startsWith(name) ? `<b>${marked(name, asked)}</b>${esc(arguments_(use.slice(name.length)))}` : null;
+  return use?.startsWith(name) ? `<b>${marked(name, asked)}</b>${esc(cut(arguments_(use.slice(name.length)), name))}` : null;
 }
 const scope = (c: Cmd) => `${c.k === 'function' ? tag('function', 'fx') : ''}${c.gives ? tag(`gives ${c.gives}`, 'ok') : ''}`;
 
@@ -1640,29 +1640,65 @@ function homes(g: Group, x: Extra): { own: Pkg[]; users: Pkg[] } {
   const tie = (a: Pkg, b: Pkg) => a.needed === b.needed ? Number(!!seen(b)?.man) - Number(!!seen(a)?.man) : 0;
   return { own: g.by.filter((p) => !users.includes(p)).sort(tie), users };
 }
-function line(g: Group, x: Extra, all = false, asked = '', one = false): string {
-  const seen = (p: Pkg) => x.sigs?.get(p.name)?.get(g.name), { own, users } = homes(g, x), found = [...Map.groupBy(own, (p) => { const c = seen(p); return c ? call(c, asked, x.year) ?? '' : ''; })];
+/** The arguments that fit a row after `name`, cut after a whole group. */
+function brief(use: string, name: string): string {
+  const most = Math.max(6, 38 - name.length);
+  const text = use.replace(/⟨arg\d+⟩/g, '…').replace(/…{2,}/g, '…');
+  if (text.length <= most) return text;
+  let depth = 0, end = 0;
+  for (let i = 0; i < most; i++) {
+    if ('[{(⟨<'.includes(text[i])) depth++;
+    else if (']})⟩>'.includes(text[i]) && depth && !--depth) end = i + 1;
+  }
+  return `${text.slice(0, end).replace(/…$/, '')}…`;
+}
+/** The places where alone a package has the name. Shows one, environments before commands, and all on focus. */
+function onlyIn(places: string[] = []): string {
+  if (!places.length) return '';
+  const isCommand = (place: string) => Number(place.startsWith('\\'));
+  const sorted = [...places].sort((a, b) => isCommand(a) - isCommand(b));
+  const full = esc(within_(sorted));
+  const more = sorted.length - 1;
+  if (!more) return `<span class="tl-where">${full}</span>`;
+  const first = esc(within_(sorted.slice(0, 1)));
+  const seen = `<span aria-hidden="true">${first} <small>+${num(more)}</small></span>`;
+  return `<span class="tl-where" tabindex="0" data-tip="${full}">${seen}<span class="sr">${full}</span></span>`;
+}
+/** One row for each way to call a name. `tell`: the description of its only package was not said by the row above. */
+function line(g: Group, x: Extra, all = false, asked = '', one = false, tell = true): string {
+  const seen = (p: Pkg) => x.sigs?.get(p.name)?.get(g.name), { own, users } = homes(g, x), found = [...Map.groupBy(own, (p) => { const c = seen(p); return c ? call(c, asked, x.year, brief) ?? '' : ''; })];
   // the home's way first, and those without a usage of their own told as others that have the name
   const ways = found.filter(([sig], i) => !i || sig), other = found.filter(([sig], i) => i && !sig).flatMap((w) => w[1]);
-  const of = (p: Pkg, said = false) => {
-    const note = [g.notes?.get(p), said ? '' : esc(placed_(x.inside, g.name, [p]).all)].filter(Boolean).join(', ');
-    return `<a href="${esc(link({ p: p.name, c: g.name }))}">${esc(p.name)}</a>${
-      note ? ` <span class="muted">(${note})</span>` : ''
-    }`;
+  const of = (p: Pkg) => {
+    const parts: string[] = [];
+    if (!one) parts.push(`<a href="${esc(link({ p: p.name, c: g.name }))}">${esc(p.name)}</a>`);
+    const note = g.notes?.get(p);
+    if (!one && note) parts.push(`<span class="muted">(${note})</span>`);
+    const at = onlyIn(x.inside?.[g.name]?.[p.at]);
+    if (at) parts.push(at);
+    return parts.length ? `<span class="tl-p">${parts.join(' ')}</span>` : '';
   };
-  const by = (l: Pkg[], said = false) => {
+  const by = (l: Pkg[]) => {
     const most = all ? l.length : 6, rest = l.length - most;
-    return `${l.slice(0, most).map((p) => of(p, said)).join(' ')}${rest > 0 ? ` <button type="button" data-by="${esc(g.name)}" aria-label="show ${num(rest)} more packages">+${num(rest)}</button>` : ''}`;
+    return `${l.slice(0, most).map(of).join(' ')}${rest > 0 && !one ? ` <button type="button" data-by="${esc(g.name)}" aria-label="show ${num(rest)} more packages">+${num(rest)}</button>` : ''}`;
   };
+  const also = (l: Pkg[], more = '') => l.length && !one ? `<span class="tl-by${more}"><span class="muted">also in</span> ${by(l)}</span>` : '';
   return ways.map(([sig, l], i) => {
-    const where = placed_(x.inside, g.name, l).all;
-    const c = seen(l[0]), also = i === ways.length - 1 && other.length ? ` <span class="muted">also in</span> ${by(other)}` : '';
-    const taken = !i && users.length ? `<span class="tl-by tl-users"><span class="muted">also in</span> ${by(users)}</span>` : '';
-    return `<div><span class="tl-how"><a class="tl-sig" href="${esc(link({ p: l[0].name, c: g.name }))}">${sig || `<b>${marked(shownName(g.name), asked)}</b>`}</a>${c ? scope(c) : ''}${where ? `<span class="tl-tag tl-fx">${esc(where)}</span>` : ''}</span>${one ? '' : `<span class="tl-by">${by(l, !!where)}${also}</span>${taken}${g.by.length === 1 ? `<span class="tl-what1">${esc(l[0].short)}</span>` : ''}`}</div>`;
+    const c = seen(l[0]);
+    const name = sig || `<b>${marked(shownName(g.name), asked)}</b>`;
+    const href = esc(link({ p: l[0].name, c: g.name }));
+    const how = `<a class="tl-sig" href="${href}">${name}</a>${c ? scope(c) : ''}`;
+    const told = [`<span class="tl-by">${by(l)}</span>`];
+    if (i === ways.length - 1) told.push(also(other));
+    if (i === 0) told.push(also(users, ' tl-users'));
+    if (tell && !one && g.by.length === 1) told.push(`<span class="tl-what1">${esc(l[0].short)}</span>`);
+    return `<div class="tl-row"><span class="tl-how">${how}</span><span class="tl-of">${told.join('')}</span></div>`;
   }).join('');
 }
+/** Whether row `i` is the first of its list to have its package alone: a description is said once. */
+const tells = (l: Group[], i: number) => l[i].by.length === 1 && l.findIndex((g) => g.by.length === 1 && g.by[0] === l[i].by[0]) === i;
 const unread = (g: Group, x: Extra, all = false) => g.by.filter((p) => p.cmds !== null).slice(0, all ? undefined : 12).filter((p) => !x.sigs?.has(p.name));
-const lines = (l: Group[], x: Extra, asked = '', one = false) => l.map((g) => `<li${unread(g, x).length ? ` data-sig="${esc(g.name)}"` : ''}>${line(g, x, false, asked, one)}</li>`).join('');
+const lines = (l: Group[], x: Extra, asked = '', one = false, from = 0, to = l.length) => l.slice(from, to).map((g, i) => `<li${unread(g, x).length ? ` data-sig="${esc(g.name)}"` : ''}>${line(g, x, false, asked, one, tells(l, from + i))}</li>`).join('');
 const sec = (id: string, title: string, n: number | string | null, body: string, open = true, mark = '') => `<details class="tl-sec" id="s-${id}"${open ? ' open' : ''}><summary><h3>${esc(title)}</h3>${mark}${n === null ? '' : ` <span class="tl-n">${typeof n === 'string' ? n : num(n)}</span>`}</summary>${body}</details>`;
 const WIP = 'Rules between options are not checked against TeX yet.';
 const copy = (text: string) => `<span class="tl-cp">${code(text)}<button type="button" class="tl-copy" data-copy="${esc(text)}" title="Copy" aria-label="copy ${esc(text)}"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 5.5V4A1.5 1.5 0 0 0 9 2.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5"/></svg></button></span>`;
@@ -3011,12 +3047,13 @@ function engine(base: string, say: (s: Say) => void): Engine {
     // Only the last of the queries asked while one was being answered is run.
     ask(a) { if (!next) setTimeout(() => { const b = next!; next = null; was = now; now = { a: b }; run(b); }, 0); next = a; },
     async more(id, from) { const d = await ready; if (now?.a.id !== id || !now.f) return; const f = now.f; say({ id, rows: rows(d, f, x, from, ROWS), end: from + ROWS >= f.hits.length }); },
-    async cmds(id, from) { await ready; if (now?.a.id !== id || !now.f) return; const l = now.f.cmds; say({ id, cmds: lines(l.slice(from, from + GROUPS_ * 5), x, now.f.name, now.f.one), cmdsEnd: from + GROUPS_ * 5 >= l.length }); },
+    async cmds(id, from) { await ready; if (now?.a.id !== id || !now.f) return; const l = now.f.cmds; say({ id, cmds: lines(l, x, now.f.name, now.f.one, from, from + GROUPS_ * 5), cmdsEnd: from + GROUPS_ * 5 >= l.length }); },
     async sigs(id, names, all) {
       const d = (await ready)!;
       const l = now?.a.id === id ? [...now.f?.cmds ?? [], ...now.f?.near ?? []].filter((g) => names.includes(g.name)) : [];
       await Promise.all([...new Set(l.flatMap((g) => unread(g, x, all)))].map((p) => maybe<Sat>(`p/${path(p.name)}.json`).then((t) => { x.sigs!.set(p.name, new Map((t?.cmds ?? []).map((c) => [idOf(c), c]))); x.loads!.set(p.name, new Set((t?.loads ?? []).flatMap((l) => l[4] === 'read' ? holder(d, l[1]!)?.p.name ?? [] : []))); })));
-      if (now?.a.id === id) say({ id, sigs: l.map((g) => [g.name, line(g, x, all, now?.f?.name, now?.f?.one)]) });
+      const told = (g: Group) => { const f = now!.f!, of = f.cmds.includes(g) ? f.cmds : f.near; return tells(of, of.indexOf(g)); };
+      if (now?.a.id === id) say({ id, sigs: l.map((g) => [g.name, line(g, x, all, now?.f?.name, now?.f?.one, told(g))]) });
     },
     async quotes(id, names) {
       const d = await ready;

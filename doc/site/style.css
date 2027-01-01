@@ -2836,7 +2836,6 @@ html:not(.tl-deep) #tl-legend:empty { min-height: 3.8rem; }
 .tl-group .tl-whole-format { min-width: 5.5rem; font-size: .81rem; font-weight: 600; } .tl-group .tl-whole-format:hover { color: var(--accent); } .tl-group .tl-whole-format[aria-pressed="true"] { color: var(--accent); text-decoration: underline; }
 .tl-seek { width: 11rem; padding: .1rem .5rem; font: inherit; font-size: .81rem; color: var(--fg); background: var(--panel); border: 1px solid var(--border); border-radius: var(--r-pill); }
 .tl-rest { color: var(--muted); }
-.tl-how { align-self: center; font-size: .78rem; color: var(--muted); }
 
 .tl-tag { display: inline-block; padding: 0 .5rem; font-size: .78rem; font-weight: 600; line-height: 1.6; white-space: nowrap; color: var(--muted); border: 1px solid currentColor; border-radius: var(--r-pill); }
 .tl-q { --k: var(--muted); }
@@ -2983,9 +2982,18 @@ ul.tl-dists { list-style: none; margin: .8rem 0; padding: 0; display: grid; grid
 .tl-which li { padding: .35rem .7rem; border-top: 1px solid var(--border); content-visibility: auto; contain-intrinsic-block-size: auto 2.2rem; } .tl-which li div { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 5fr); align-items: baseline; column-gap: 1.2rem; }
 .tl-to-near button { padding: 0 .3rem; border: 0; background: none; color: var(--link, var(--accent)); font: inherit; font-size: .9rem; cursor: pointer; } .tl-to-near button:hover { text-decoration: underline; }
 .tl-which ul { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; } .tl-which li:first-child { border-top: 0; }
+/* a command's row: how it is called, then each package with where it has it */
+.tl-which li div.tl-row { grid-template-columns: minmax(0, 22rem) minmax(0, 1fr); padding: .05rem 0; }
+@media (max-width: 48rem) { .tl-which li div.tl-row { grid-template-columns: minmax(0, 1fr); } .tl-of { padding-left: 1rem; } }
+.tl-how { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 .5rem; min-width: 0; } .tl-how > .tl-sig { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.tl-of { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .9rem; min-width: 0; font-size: .92rem; }
+.tl-p:has(.tl-where):not(:only-child), .tl-of > .tl-by ~ .tl-by { flex-basis: 100%; }
+.tl-users > .tl-p:has(.tl-where) { flex-basis: auto; }
+.tl-where { color: var(--muted); font-size: .85rem; } .tl-where small { white-space: nowrap; } .tl-where[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.tl-of > .tl-what1 { flex: 1 1 12rem; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @media (max-width: 48rem) { .tl-which li div { grid-template-columns: minmax(0, 1fr); } }
 .tl-sig { text-decoration: none; } .tl-sig:hover b { text-decoration: underline; } .tl-sig i { color: var(--muted); }
-.tl-by { display: inline-flex; flex-wrap: wrap; gap: 0 .6rem; font-size: .92rem; } .tl-by button { all: unset; cursor: pointer; color: var(--accent); } .tl-by button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .tl-by button:hover { text-decoration: underline; }
+.tl-by { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .9rem; min-width: 0; } .tl-by:empty { display: none; } .tl-by button { all: unset; cursor: pointer; color: var(--accent); } .tl-by button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; } .tl-by button:hover { text-decoration: underline; }
 .tl-instead :is(th, td) { padding: .3rem .6rem; } .tl-instead :is(th, td):last-child { text-align: right; font-variant-numeric: tabular-nums; } .tl-instead tbody th { font-weight: inherit; text-align: left; }
 .tl-whole-none { background: var(--border); }
 .tl-move { fill: color-mix(in srgb, var(--success) var(--s), var(--panel)); } .tl-move.tl-lost { fill: color-mix(in srgb, var(--warning) var(--s), var(--panel)); } .tl-still { stroke: var(--border); stroke-width: 2; } .tl-plot svg .tl-gap { opacity: .75; } .tl-key .tl-u-added { color: var(--success); } .tl-key .tl-u-removed { color: var(--warning); } .tl-col:is(:hover, :focus-visible) .tl-move { stroke: var(--accent); stroke-width: 2; } .tl-row-link:is(:hover, :focus-visible) text { text-decoration: underline; }

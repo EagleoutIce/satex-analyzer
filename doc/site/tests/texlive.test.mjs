@@ -375,9 +375,9 @@ test('texlive: the home of a name several packages define follows from who takes
   const [pgf, seq, upca] = ['pgf', 'spectralsequences', 'upca'].map((name, at) => ({ name, at, short: '', needed: 0 }));
   const g = { name: '\\draw', by: [pgf, seq, upca] }, sigs = new Map([['pgf', new Map([['\\draw', { n: '\\draw', man: 1 }]])], ['upca', new Map([['\\draw', { n: '\\draw', use: '\\draw[⟨x⟩]' }]])]]);
   const html = T.line(g, { sigs, loads: new Map([['spectralsequences', new Set(['pgf'])]]) });
-  const by = [...html.matchAll(/class="tl-by">(.*?)<\/span>(?=<span|<\/div>)/g)].map((m) => m[1].replace(/<[^>]*>/g, ''));
+  const by = [...html.matchAll(/class="tl-by"><span class="tl-p"><a [^>]*>([^<]*)</g)].map((m) => m[1]);
   assert.deepEqual(by, ['pgf', 'upca'], 'pgf alone first, though only upca has a usage');
-  assert.match(html, /tl-users"><span class="muted">also in<\/span> <a [^>]*>spectralsequences</);
+  assert.match(html, /tl-users"><span class="muted">also in<\/span> <span class="tl-p"><a [^>]*>spectralsequences</);
   const manual = T.line({ name: '\\x', by: [upca, pgf] }, { sigs: new Map([['upca', new Map([['\\x', { n: '\\x' }]])], ['pgf', new Map([['\\x', { n: '\\x', man: 1 }]])]]) });
   assert.ok(manual.indexOf('>pgf<') < manual.indexOf('>upca<'), 'of those loaded as often, the one with the manual');
 });
@@ -414,8 +414,8 @@ test('texlive: a name that means something else inside, environments, and what w
   assert.match(html, /2 commands with an argument were not tried/);
   assert.match(html, /id="s-environments"[\s\S]*\\begin\{tcolorbox\}/);
   const [a, b] = d.packages, row = T.line({ name: '\\fill', by: [a, b] }, { inside: { '\\fill': { [b.at]: ['tikzpicture'] } } });
-  assert.match(row, new RegExp(`>${b.name}</a> <span class="muted">\\(in tikzpicture\\)`));
-  assert.doesNotMatch(row, new RegExp(`>${a.name}</a> <span class="muted">`));
+  assert.match(row, new RegExp(`>${b.name}</a> <span class="tl-where">in tikzpicture<`));
+  assert.doesNotMatch(row, new RegExp(`>${a.name}</a> <span`));
 });
 
 test('texlive: tagged PDF in four words, unknown is not unsupported', () => {
@@ -1026,13 +1026,27 @@ test('texlive: a command once with all its packages, a line for each way to call
     [found[0].by[0].name, cmd('\\foo[⟨a⟩]{⟨b⟩}', { k: 'function' })],
     [found[0].by[1].name, cmd('\\foo{⟨b⟩}')],
   ]);
-  const all = T.line(found[0], { sigs }).split('<div>').slice(1);
+  const all = T.line(found[0], { sigs }).split('<div class="tl-row">').slice(1);
   assert.equal(all.length, 2, 'two ways to call it');
   assert.match(text(all[0]), /^\\foo\[⟨a⟩\]\{⟨b⟩\}function/);
   assert.match(text(all[1]), /^\\foo\{⟨b⟩\}/);
-  assert.match(all[1], new RegExp(`also in</span> <a [^>]*>${found[0].by[2].name}</a>`), 'nothing said of arguments not known');
+  assert.match(all[1], new RegExp(`also in</span> <span class="tl-p"><a [^>]*>${found[0].by[2].name}</a>`), 'nothing said of arguments not known');
   assert.ok(!text(all[0]).includes('also in'));
   assert.match(T.line({ name: '\\foo', by: d.packages.slice(0, 9) }, {}), /data-by="\\foo"[^>]*>\+3</, 'the rest a key away');
+});
+
+test('texlive: a row is one short line, each package with where it has the name', () => {
+  const [a, b] = ['a', 'b'].map((name, at) => ({ name, at, short: 'what it does', needed: 0 }));
+  const use = '\\x{⟨arg1⟩}](⟨arg2⟩)[⟨arg3⟩ = 0]{⟨arg4⟩}{⟨arg5⟩}{⟨arg6⟩}{⟨arg7⟩}{⟨arg8⟩}{⟨arg9⟩}{⟨arg10⟩}{⟨arg11⟩}{⟨arg12⟩}';
+  const sigs = new Map([['a', new Map([['\\x', { n: '\\x', use }]])]]), inside = { '\\x': { 0: ['\\cmd', 'env', 'other'], 1: ['pic'] } };
+  const html = T.line({ name: '\\x', by: [a, b] }, { sigs, inside }), text = html.replace(/<[^>]+>/g, '');
+  assert.match(text, /^\\x\{…\}\]\(…\)\[… = 0\](\{…\})+…/, 'no numbered arguments, cut after a group');
+  assert.match(html, />a<\/a> <span class="tl-where" tabindex="0" data-tip="in env, other, \\cmd\{…\}">/, 'environments first');
+  assert.match(html, /<span aria-hidden="true">in env <small>\+2<\/small><\/span><span class="sr">in env, other, /, 'all of them for a screen reader');
+  assert.match(html, />b<\/a> <span class="tl-where">in pic</, 'each package its own');
+  assert.ok(!html.includes('what it does'), 'no description for several packages');
+  assert.match(T.line({ name: '\\y', by: [a] }, {}), /tl-what1">what it does</);
+  assert.doesNotMatch(T.line({ name: '\\y', by: [a] }, {}, false, '', false, false), /what it does/, 'said by a row above');
 });
 
 test('texlive: kinds, formats and what replaces what', () => {
