@@ -1836,7 +1836,7 @@ fn an_edit_during_a_watched_build_is_built_next() {
     let watch = Watching::start(&dir, &[]);
     let at = watch.wait(0, "satex: watch: ");
     // the pass lasts, so that the edit falls into it, and it writes a new label
-    let slow = "\\newcount\\n\\loop\\ifnum\\n<2999999\\advance\\n1 \\repeat\\label{new}";
+    let slow = "\\newcount\\n\\loop\\ifnum\\n<29999999\\advance\\n1 \\repeat\\label{new}";
     chapters(&dir, ["", slow, ""], "The end.");
     let at = watch.wait(at, "satex: changed: ");
     std::thread::sleep(std::time::Duration::from_millis(400));
