@@ -63,12 +63,14 @@ export async function shown(p, sc) {
       // a preview left on the landed page: every frame of it is the build's page
       const left = got.over.map(of).find((q) => Math.hypot(q.page[1], q.page[2]) > (pl.max ?? sc.max ?? 1.5) || q.lost.length);
       if (left) res.fails.push(`${name}: a preview stays over the landed page, ${say(left.page)} bp off it${left.lost.length ? `, ${J(left.lost.slice(0, 5))} not in it` : ''}`);
-      const first = of(got.snaps[0]), last = of(got.snaps.at(-1)), max = Math.max(...[last.typed, last.page].map(([, x, y]) => Math.hypot(x, y)));
+      const first = of(got.snaps[0]), last = of(got.snaps.at(-1));
+      // (`atKey`: the preview at the last key is judged too, before a later build of the typing can put it right)
+      const judged = [last.typed, last.page, ...(pl.atKey ? [first.typed] : [])], max = Math.max(...judged.map(([, x, y]) => Math.hypot(x, y)));
       rows.push([name, say(first.typed), say(last.typed), say(last.page), last.lost.slice(0, 4).join(' ') + (last.lost.length || last.news.length ? ` / ${last.news.slice(0, 4).join(' ')}` : ''), got.drawn]);
       const red = max > (pl.max ?? sc.max ?? 1.5) || last.lost.length > 0;
       // What a red step drew is kept: a later round writes over the others.
       if (red || process.env.E2E_DUMPFRAMES) writeFileSync(join(ctx.out, `${sc.name}-${rows.length}${red ? '-red' : ''}.json`), J(got));
-      if (red) res.fails.push(`${name}: shown ${say(last.page)} bp off the build${last.lost.length ? `, ${J(last.lost.slice(0, 5))} not in it (it has ${J(last.news.slice(0, 5))})` : ''}`);
+      if (red) res.fails.push(`${name}: shown ${say(pl.atKey ? worst(judged) : last.page)} bp off the build${last.lost.length ? `, ${J(last.lost.slice(0, 5))} not in it (it has ${J(last.news.slice(0, 5))})` : ''}`);
     }
   }
   const table = ['| place | typed, after the key | typed, before the landing | page, before the landing | shown only / built only | layouts |', '|---|---|---|---|---|---|', ...rows.map((r) => `| ${r.join(' | ')} |`)].join('\n');

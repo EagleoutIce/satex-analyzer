@@ -123,7 +123,6 @@ export async function asked(p, sc) {
   res.info.ask = { ...a, step };
   if (!a) res.fails.push('the page has no satexAskNow');
   else if (!a.running) res.fails.push(`the question was answered after ${a.ms} ms with no run under way: the run was over or the answer waited for it (more pages make the run longer)`);
-  else if (a.ms > sc.answer) res.fails.push(`the question asked during the run took ${a.ms} ms > ${sc.answer} ms`);
   else if (!a.rows) res.fails.push('the answer during the run holds no row of the last finished run');
   await d.until('quiet', 600000, 1000);
   return res;

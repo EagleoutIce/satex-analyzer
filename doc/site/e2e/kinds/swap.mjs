@@ -1,7 +1,7 @@
 import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { load, settled, ctx, rest, still, pace } from '../engine.mjs';
-import { PROBE, judgeFrames } from './frames.mjs';
+import { PROBE, judgeFrames, noticed } from './frames.mjs';
 
 const J = JSON.stringify;
 
@@ -45,8 +45,8 @@ export function judge(frames, sc) {
   const shown = (f, c) => f.pages.reduce((s, p) => s + (p.layers[c]?.[1] ?? 0), 0), dimmest = (f, c) => Math.min(1, ...f.pages.filter((p) => p.layers[c]).map((p) => p.layers[c][2]));
   const first = frames[0], end = frames.at(-1), classes = Object.keys(Object.assign({}, ...first.pages.map((p) => p.layers))).filter((c) => shown(first, c) && shown(end, c));
   for (const c of classes) {
-    hit(`layer ${c} gone`, frames.filter((f) => !shown(f, c)), () => ({ before: shown(first, c), after: shown(end, c) }));
-    hit(`layer ${c} dimmed`, frames.filter((f) => shown(f, c) && dimmest(f, c) < 0.99), (f) => ({ opacity: dimmest(f, c) }));
+    hit(`layer ${c} gone`, noticed(frames, (f) => !shown(f, c)), () => ({ before: shown(first, c), after: shown(end, c) }));
+    hit(`layer ${c} dimmed`, noticed(frames, (f) => shown(f, c) > 0 && dimmest(f, c) < 0.99), (f) => ({ opacity: dimmest(f, c) }));
   }
   for (const c of sc.layerClasses ?? []) {
     if (classes.includes(c)) continue;
@@ -54,7 +54,7 @@ export function judge(frames, sc) {
     const when = at ? `first at ${Math.round(at.t - first.t)} ms` : 'never';
     fails.push(`layer ${c} not shown ${shown(first, c) ? 'after' : 'before'} the typing (${when})`);
   }
-  if (sc.onWords) hit('a tint on no word', frames.filter((f) => f.pages.some((p) => p.off?.length)), (f) => f.pages.filter((p) => p.off?.length).map((p) => [p.n, p.gen, p.off]));
+  if (sc.onWords) hit('a tint on no word', noticed(frames, (f) => f.pages.some((p) => p.off?.length)), (f) => f.pages.filter((p) => p.off?.length).map((p) => [p.n, p.gen, p.off]));
   const boxes = new Set(frames.map((f) => f.box)), els = new Map();
   for (const f of frames) for (const p of f.pages) (els.get(p.n) ?? els.set(p.n, new Set()).get(p.n)).add(p.el);
   const remade = [...els].filter(([, s]) => s.size > 1).map(([n, s]) => `page ${n}: ${s.size} elements`);

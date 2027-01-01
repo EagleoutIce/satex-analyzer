@@ -35,9 +35,10 @@ async function word(p, w, nth = 0) {
   return b && { l: b[0], t: b[1], r: b[2], b: b[3], k: b[6] };
 }
 const mid = (w) => w && [(w.l + w.r) / 2, (w.t + w.b) / 2];
-async function rclick(p, [x, y]) {
+async function rclick(p, [x, y], again) {
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
   await rest(p);
+  if (again) [x, y] = await again() ?? [x, y];
   for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: 'right', clickCount: 1 });
   return await p.drv.until({ sel: '.pa-root' }, 4000) ? p.drv.run({ labels: { sel: '.pa-root > button' } }) : null;
 }
@@ -75,7 +76,7 @@ async function act0(results, p, name, at, path, want, o = {}) {
   try {
     const t0 = await text(p), xy = await at();
     if (!xy) throw new Error(`no target on the page: ${J(missing)}`);
-    const rows = await rclick(p, xy);
+    const rows = await rclick(p, xy, at);
     if (!rows) throw new Error('no menu');
     r.info.rows = rows.join(' | ');
     if (o.shot) await p.shot(`${name}-menu.png`);
@@ -129,7 +130,7 @@ export async function tikz(p, sc) {
     {
       const r = { name: 'node-shape-previews', fails: [], info: {} };
       try {
-        if (!await rclick(p, await node('run')())) throw new Error('no menu');
+        if (!await rclick(p, await node('run')(), node('run'))) throw new Error('no menu');
         const at = await p.eval(`(() => { const b = [...document.querySelectorAll('.pa-menu')].at(-1).querySelectorAll(':scope > button'); const x = [...b].find((e) => e.querySelector('span').textContent === 'Shape'); if (!x) return null; const q = x.getBoundingClientRect(); return [q.left + 30, q.top + q.height / 2]; })()`);
         if (!at) throw new Error('no Shape');
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
@@ -166,7 +167,7 @@ export async function tikz(p, sc) {
     {
       const r = { name: 'edge-tip-previews', fails: [], info: {} };
       try {
-        if (!await rclick(p, await between('source', 'run')())) throw new Error('no menu');
+        if (!await rclick(p, await between('source', 'run')(), between('source', 'run'))) throw new Error('no menu');
         for (const l of ['Arrow tips', 'End']) {
           const at = await p.eval(`(() => { const b = [...document.querySelectorAll('.pa-menu')].at(-1).querySelectorAll(':scope > button'); const x = [...b].find((e) => e.querySelector('span').textContent === ${J(l)}); if (!x) return null; const q = x.getBoundingClientRect(); return [q.left + 30, q.top + q.height / 2]; })()`);
           if (!at) throw new Error(`no ${l}`);
@@ -225,9 +226,11 @@ export async function tikz(p, sc) {
     {
       const r = { name: 'bend-drag', fails: [], info: {} };
       try {
-        const t0 = await text(p), [x, y] = await between('source', 'run')();
+        const t0 = await text(p);
+        let [x, y] = await between('source', 'run')();
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
         if (!await p.until(`document.querySelector('#play-pdf svg.pdf-tikz-path polyline')`, 3000)) r.fails.push('no glow on hover');
+        [x, y] = await between('source', 'run')();
         await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
         for (let k = 1; k <= 6; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: y - 5 * k, button: 'left', buttons: 1 }); await pace(30); }
         await p.shot('bend-drag-ghost.png');
@@ -365,9 +368,12 @@ export async function tikz(p, sc) {
       const r = { name, fails: [], info: {} };
       try {
         await build(p);
-        const t0 = await text(p), b0 = await word(p, w), x = b0.l - 6, y = (b0.t + b0.b) / 2;
+        const t0 = await text(p);
+        let b0 = await word(p, w), x = b0.l - 6, y = (b0.t + b0.b) / 2;
         await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, modifiers: mods });
         await rest(p);
+        b0 = await word(p, w) ?? b0;
+        [x, y] = [b0.l - 6, (b0.t + b0.b) / 2];
         await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1, modifiers: mods });
         for (let k = 1; k <= 10; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + dx * k / 10, y: y + dy * k / 10, button: 'left', buttons: 1, modifiers: mods }); await pace(30); }
         await p.shot(`${name}-ghost.png`);

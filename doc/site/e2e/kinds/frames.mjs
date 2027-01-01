@@ -26,15 +26,35 @@ export const PROBE = `(() => { if (self.__frame) return;
   self.__frame = { page, echoes, overlaps };
 })()`;
 
+/** How long the eye rests on one spot while reading: a small fault gone sooner is not noticed. */
+const GLANCE_MS = 250;
+
+/** The frames with a small fault that stays for a glance, or to the recording's end. Blinking counts as staying. */
+export function noticed(frames, broken) {
+  const spells = [];
+  frames.forEach((f, i) => {
+    if (!broken(f)) return;
+    const end = frames[i + 1]?.t ?? f.t, last = spells.at(-1);
+    if (last && f.t - last.end < GLANCE_MS) {
+      last.end = end;
+      last.frames.push(f);
+    } else {
+      spells.push({ start: f.t, end, frames: [f] });
+    }
+  });
+  const left = (s) => s.frames.at(-1) === frames.at(-1);
+  return spells.filter((s) => s.end - s.start >= GLANCE_MS || left(s)).flatMap((s) => s.frames);
+}
+
 export function judgeFrames(frames) {
   const fails = [];
-  const hit = (what, broken) => {
-    const list = frames.filter((f) => broken(f).length);
+  const hit = (what, broken, pick = (list, bad) => list.filter(bad)) => {
+    const list = pick(frames, (f) => broken(f).length > 0);
     if (list.length) fails.push(`${what} in ${list.length} of ${frames.length} frames (first at ${Math.round(list[0].t - frames[0].t)} ms: ${JSON.stringify(broken(list[0])).slice(0, 220)})`);
   };
   hit('a page in view not drawn', (f) => f.pages.filter((p) => !p.drawn).map((p) => p.n));
   hit('a page in view dimmed', (f) => f.pages.filter((p) => p.drawn && p.op < 0.99).map((p) => [p.n, p.op]));
   hit('two builds drawn on one page', (f) => f.pages.filter((p) => p.imgs > 1).map((p) => p.n));
-  hit('typed text over other text', (f) => f.over ?? []);
+  hit('typed text over other text', (f) => f.over ?? [], noticed);
   return fails;
 }

@@ -28,8 +28,12 @@ async function build(p) {
 }
 const findings = async (p) => (await p.drv.run({ texts: { sel: '#play-findings li:not(:has(li))' } })).map((t) => t.replace(/\s+/g, ' ').trim())
   .filter((t) => /\d+:\d+/.test(t)).map((t) => [+/(\d+):\d+(?!.*\d+:\d+)/.exec(t)[1], t.slice(0, 140)]);
-async function drag(p, [x, y], [x1, y1], n = 10) {
-  await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y }); await atRest(p);
+/** Drags between the two ends `aim` measures, `n` moves long. The page may move until it rests, so they are measured again then. */
+async function drag(p, aim, n = 10) {
+  const [[x0, y0]] = await aim();
+  await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x0, y: y0 });
+  await atRest(p);
+  const [[x, y], [x1, y1]] = await aim();
   await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1 });
   for (let s = 1; s <= n; s++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (x1 - x) * s / n, y: y + (y1 - y) * s / n, buttons: 1 }); await pause(30); }
   await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x1, y: y1, button: 'left', clickCount: 1 });
@@ -55,7 +59,7 @@ export async function user(p, sc) {
   }
   let last = null;
   const carets = [];
-  const before = await d.text();
+  const before = await d.text(), ran0 = (await d.health())?.ran?.steps ?? 0;
   for (const [i, a] of (sc.do ?? []).entries()) {
     const t0 = Date.now(), r0 = rests() + waited, errs0 = p.errors.length;
     try {
@@ -71,9 +75,18 @@ export async function user(p, sc) {
       else if (a.paste != null) await p.s('Input.insertText', { text: a.paste });
       else if (a.clip != null) await p.eval(`(() => { const dt = new DataTransfer(); dt.setData('text/plain', ${J(a.clip)}); document.activeElement.dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true })); })()`);
       else if (a.pdf) {
-        const w = await d.word({ word: a.pdf, nth: a.nth ?? 0, ...(a.page && { page: a.page }), scroll: [120, 200] });
-        if (!w) throw new Error(`no page word ${J(a.pdf)}`);
-        const x = a.at === 'start' ? w[0] + 0.6 : a.at === 'mid' ? (w[0] + w[2]) / 2 : w[2] - 0.6 * w[6], y = (w[1] + w[3]) / 2;
+        const aim = async () => {
+          const w = await d.word({ word: a.pdf, nth: a.nth ?? 0, ...(a.page && { page: a.page }), scroll: [120, 200] });
+          if (!w) throw new Error(`no page word ${J(a.pdf)}`);
+          return [a.at === 'start' ? w[0] + 0.6 : a.at === 'mid' ? (w[0] + w[2]) / 2 : w[2] - 0.6 * w[6], (w[1] + w[3]) / 2];
+        };
+        let [x, y] = await aim();
+        // the pointer may bring something up that moves the page: measured again once it rests (a quick user does not wait)
+        if (!a.soon && a.pause !== 0) {
+          await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+          await atRest(p);
+          [x, y] = await aim();
+        }
         if (a.shift) for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: 1, modifiers: 8 });
         else for (let c = 1; c <= (a.clicks ?? 1); c++) await p.mouse(x, y, c);
         if (!a.soon) await atRest(p);
@@ -95,19 +108,23 @@ export async function user(p, sc) {
         const c = await d.target({ range: '#play-typeset', text: a.ts, dx: -1 });
         await p.mouse(c[0], c[1]); await atRest(p);
       } else if (a.select) {
-        const w = await d.word({ word: a.select, scroll: [120, 200] });
-        if (!w) throw new Error(`no page word ${J(a.select)}`);
-        const y = (w[1] + w[3]) / 2;
-        await drag(p, [w[0] + 0.5, y], [w[2] - 0.5, y], 6);
+        await drag(p, async () => {
+          const w = await d.word({ word: a.select, scroll: [120, 200] });
+          if (!w) throw new Error(`no page word ${J(a.select)}`);
+          const y = (w[1] + w[3]) / 2;
+          return [[w[0] + 0.5, y], [w[2] - 0.5, y]];
+        }, 6);
         await atRest(p);
       } else if (Array.isArray(a.drag)) await d.step({ ...a, rest: false });
       else if (a.wheel) { const [x, y] = await d.target(a.wheel); await p.s('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX: 0, deltaY: a.dy }); await atRest(p); }
       else if (a.reload) { await p.reload(); await d.until([{ sel: '#play-status[data-done=ready]' }, 'pdf', 'drawn'], 120000); }
       else if (a.drag) {
-        const w = await d.word({ word: a.drag, scroll: [120, 200] });
-        if (!w) throw new Error(`no page word ${J(a.drag)}`);
-        const x = (w[0] + w[2]) / 2, y = (w[1] + w[3]) / 2;
-        await drag(p, [x, y], [x + a.dx, y + a.dy]);
+        await drag(p, async () => {
+          const w = await d.word({ word: a.drag, scroll: [120, 200] });
+          if (!w) throw new Error(`no page word ${J(a.drag)}`);
+          const x = (w[0] + w[2]) / 2, y = (w[1] + w[3]) / 2;
+          return [[x, y], [x + a.dx, y + a.dy]];
+        });
         await atRest(p);
       } else if (a.build) last = await build(p);
       else if (a.js) (res.info.js ??= []).push(await p.eval(a.js));
@@ -119,15 +136,15 @@ export async function user(p, sc) {
           await pause(16);
         }
       }
-      else if (a.findingsWithin) {
-        const ok = await d.until({ findingsCurrent: true }, 120000), ms = Date.now() - t0;
-        res.info.findingsMs = ms;
+      else if (a.findings) {
+        // the work the edit's check took against a check of the whole document: the clock counts the machine's other jobs too
+        const ok = await d.until({ findingsCurrent: true }, 120000);
+        const { ran } = await d.health(), took = ran.steps - ran0;
+        Object.assign(res.info, { findingsMs: Date.now() - t0, findingsSteps: took, fullSteps: ran.full });
         // a check that read no LaTeX is over at once
-        if (!(await p.eval(`satexAskNow(['\\\\documentclass'])`)).rows) fail(`step ${i + 1}: the check did not read LaTeX, its time says nothing`);
-        if (!ok || ms > a.findingsWithin) {
-          const h = await d.health();
-          fail(`step ${i + 1}: the findings of the edit came after ${ok ? ms : '>120000'} ms, want <= ${a.findingsWithin} (${J({ list: h.list, version: h.version, listStale: h.listStale, running: h.running, due: h.due, status: h.status })})`);
-        }
+        if (!(await p.eval(`satexAskNow(['\\\\documentclass'])`)).rows) fail(`step ${i + 1}: the check did not read LaTeX, its work says nothing`);
+        if (!ok) fail(`step ${i + 1}: no findings of the edit within 2 minutes; the page: ${await d.state()}`);
+        else if (!took || took >= ran.full) fail(`step ${i + 1}: the check of the edit took ${took} steps, want fewer than the ${ran.full} of the whole document`);
       } else if (a.settle) { if (!await d.until('quiet', 120000, 1200)) fail(`step ${i + 1}: the checks never settled`); }
       else if (a.shot) await p.shot(`${sc.name}-${a.shot}.png`);
       else if (a.row) {
@@ -152,11 +169,11 @@ export async function user(p, sc) {
     // the action's effect ends before the next one, unless either is about what happens meanwhile (an echo lasts only
     // until the build lands: at rest there is none to see)
     const next = sc.do[i + 1];
-    if (!a.soon && !a.until && a.rest !== false && !['watch', 'findingsWithin', 'hold'].some((k) => next?.[k] != null) && next?.until?.echoed == null) {
+    if (!a.soon && !a.until && a.rest !== false && !['watch', 'findings', 'hold'].some((k) => next?.[k] != null) && next?.until?.echoed == null) {
       const why = await d.still();
       if (why) { fail(`step ${i + 1} ${J(a).slice(0, 80)}: not at rest after it: ${why}`); return res; }
     }
-    if (!a.build && !a.settle && !a.wait && !a.quiet && !a.watch && !a.findingsWithin && a.type == null && !a.until && !a.reload && !a.hold && ms > (sc.stepMs ?? 2000)) fail(`step ${i + 1} ${J(a).slice(0, 60)} took ${ms} ms`);
+    if (!a.build && !a.settle && !a.wait && !a.quiet && !a.watch && !a.findings && a.type == null && !a.until && !a.reload && !a.hold && ms > (sc.stepMs ?? 2000)) fail(`step ${i + 1} ${J(a).slice(0, 60)} took ${ms} ms`);
     if (p.errors.length > errs0) fail(`step ${i + 1} ${J(a).slice(0, 60)}: page error ${J(p.errors.slice(errs0)[0])}`);
   }
   const t = await d.text();

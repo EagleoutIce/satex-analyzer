@@ -1,7 +1,13 @@
 import { load, pace, quietFor, rest, settled } from '../engine.mjs';
-import { PROBE, judgeFrames } from './frames.mjs';
+import { PROBE, judgeFrames, noticed } from './frames.mjs';
 
 const J = JSON.stringify;
+
+/** The first place a typed text stays above `floor`, where it belongs below. */
+export function beside(frames, typed, floor) {
+  const high = ([t, r]) => t.includes(typed) && (r[1] + r[3]) / 2 < floor;
+  return noticed(frames, (f) => f.texts.some(high))[0]?.texts.find(high)[1];
+}
 const SAMPLER = `(() => { const M = self.__motion = { on: true, frames: [] };
   const tick = () => { if (!M.on) return;
     const sc = document.querySelector('#play-pdf .pdf-pages'), view = sc.getBoundingClientRect();
@@ -39,7 +45,8 @@ export async function motion(p, sc) {
   if (under) {
     const typed = frames.flatMap((f) => f.texts.filter(([t]) => t.includes(sc.row[0])));
     if (!typed.length) res.fails.push(`${J(sc.row[0])} never shown before the build landed`);
-    else if (typed.some(([, r]) => (r[1] + r[3]) / 2 < under[3])) res.fails.push(`${J(sc.row[0])} shown beside ${J(sc.row[1])}, not below it: ${J(typed[0][1].map(Math.round))} vs ${J(under.slice(0, 4).map(Math.round))}`);
+    const high = beside(frames, sc.row[0], under[3]);
+    if (high) res.fails.push(`${J(sc.row[0])} shown beside ${J(sc.row[1])}, not below it: ${J(high.map(Math.round))} vs ${J(under.slice(0, 4).map(Math.round))}`);
   }
   if (sc.still && frames.some((f) => f.scroll !== frames[0].scroll)) res.fails.push(`the pages scrolled from ${frames[0].scroll} to ${frames.find((f) => f.scroll !== frames[0].scroll).scroll}`);
   if (keeps) {

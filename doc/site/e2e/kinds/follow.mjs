@@ -49,8 +49,9 @@ export async function follow(p, sc) {
   ok('follow off: gone', (await p.eval(marks)).length === 0);
   await p.eval(`document.getElementById('pdf-follow').click()`); await rest(p);
   await cursor(7, 4); await rest(p);
-  const w = await p.eval(`(() => { const x = satexPdfWords().find((w) => w[5] === 'findings'); const img = document.querySelector('#play-pdf .pdf-page[data-page="' + x[0] + '"] img'), r = img.getBoundingClientRect(), k = r.width / (img.naturalWidth * 72 / satexPdfWords().dpi); return [r.left + (x[1] + x[3]) / 2 * k, r.top + (x[2] + x[4]) / 2 * k]; })()`);
   if (await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') await p.eval(`document.getElementById('pdf-type').click()`);
+  await rest(p);
+  const w = await p.eval(`(() => { const x = satexPdfWords().find((w) => w[5] === 'findings'); const img = document.querySelector('#play-pdf .pdf-page[data-page="' + x[0] + '"] img'), r = img.getBoundingClientRect(), k = r.width / (img.naturalWidth * 72 / satexPdfWords().dpi); return [r.left + (x[1] + x[3]) / 2 * k, r.top + (x[2] + x[4]) / 2 * k]; })()`);
   await p.mouse(...w); await rest(p);
   ok('Type caret: no stale mark on line 7', (await p.eval(marks)).every((m) => m.t > m1[0].d));
   await p.key('Escape'); await rest(p);

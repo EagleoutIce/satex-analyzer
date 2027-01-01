@@ -17,7 +17,8 @@ export async function gutter(p, sc) {
   if (!await p.until(`!!${mark}`, 120000)) { fail('no finding marker'); return res; }
   await rest(p);
   await p.until(`!!${mark}`, 30000);
-  const m = await p.eval(`(() => { const r = ${mark}.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; return { x, y, top: !!document.elementFromPoint(x, y)?.closest('.cm-lint-marker') }; })()`);
+  const find = () => p.eval(`(() => { const r = ${mark}.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2; return { x, y, top: !!document.elementFromPoint(x, y)?.closest('.cm-lint-marker') }; })()`);
+  const m = await find();
   if (!m.top) fail('the marker is covered');
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: m.x - 2, y: m.y });
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: m.x, y: m.y });
@@ -27,7 +28,8 @@ export async function gutter(p, sc) {
   await p.shot(`${sc.name}-hover.png`);
   await p.eval(`document.querySelector('[data-panel=play-typeset]').click()`);
   await rest(p);
-  await p.mouse(m.x, m.y);
+  const now = await find();
+  await p.mouse(now.x, now.y);
   await rest(p);
   res.info.after = await p.eval(`({ panel: document.querySelector('[data-panel=play-findings]').getAttribute('aria-selected'), open: document.querySelectorAll('#play-findings li.open').length })`);
   if (res.info.after.panel !== 'true' || !res.info.after.open) fail(`clicking the marker opens no finding: ${J(res.info.after)}`);

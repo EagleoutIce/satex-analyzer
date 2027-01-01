@@ -3,6 +3,7 @@ import { writeFileSync, mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { poll, HOLD_ANALYZER, HOLD_RUN } from './lib.mjs';
 import { caretJumped, landingStep } from './caret.mjs';
+import { noticed } from './kinds/frames.mjs';
 
 export const ctx = { out: 'target/e2e/out' };
 const EXAMPLES = new URL('../examples/', import.meta.url);
@@ -73,16 +74,22 @@ async function settle(p, ms = 25000) {
 
 const compileState = (p) => p.drv.run({ buildState: true });
 
-function analyse(frames, keyTimes, sc, ins, marker) {
+/** What a person sees of the column chips and stray drawings while a build lands: frames `{ t, chips, ovOp, stray }`. */
+export function overlayFaults(frames) {
+  const dim = noticed(frames, (x) => x.t > 50 && x.ovOp < 0.95);
+  return {
+    chips0: noticed(frames, (x) => x.t > 50 && x.chips === 0).length,
+    minOv: Math.min(1, ...dim.map((x) => x.ovOp)),
+    stray: Math.max(0, ...noticed(frames, (x) => x.stray > 0).map((x) => x.stray)),
+  };
+}
+
+export function analyse(frames, keyTimes, sc, ins, marker) {
   const r = { overlap: 0, past: 0, rows: 0, fits: new Map(), frames: frames.length, jumps: 0, maxJump: 0, excused: [], scrollJumps: 0, maxScroll: 0, dup: 0, dupText: '', maxLag: 0, flicker: 0, fontBad: 0, fonts: new Set(), blank: 0, swaps: 0, back: 0 };
   let prev = null, keyed = null, excusedAt = -1;
   for (const f of frames) {
     if (keyed?.keys !== f.keys) keyed = f;
     for (const e of f.echoes) e.fonts.forEach((x, i) => { r.fonts.add(x); if (e.fits?.[i]) r.fits.set(x, e.fits[i]); });
-    if (marker && f.visible != null) {
-      const n = f.visible.split(marker).length - 1;
-      if (n > 1 && n - 1 > r.dup) { r.dup = n - 1; r.dupText = f.visible.slice(0, 160); r.dupFrame = f; }
-    }
     if (f.visible != null && ins) {
       const vis = f.visible.replace(/\s+/g, '');
       let k = f.keys;
@@ -91,7 +98,6 @@ function analyse(frames, keyTimes, sc, ins, marker) {
       if (lag > r.maxLag) { r.maxLag = lag; r.lagFrame = f; }
     }
     if (prev) {
-      if (prev.caret && !f.caret && f.keys > 0) r.flicker++;
       if (prev.caret && f.caret) {
         const dx = f.caret[0] - prev.caret[0], dy = f.caret[1] - prev.caret[1], dScroll = (f.scroll ?? 0) - (prev.scroll ?? 0);
         // Subtract scrolling. A caret whose source offset moved went with its text and is no jump.
@@ -104,15 +110,33 @@ function analyse(frames, keyTimes, sc, ins, marker) {
       if (f.keys === prev.keys && f.scroll != null && prev.scroll != null && f.scroll !== prev.scroll) { r.scrollJumps++; r.maxScroll = Math.max(r.maxScroll, Math.abs(f.scroll - prev.scroll)); }
       for (let i = 0; i < f.imgs.length; i++) { if (prev.imgs[i] && prev.imgs[i][1] !== f.imgs[i][1]) r.swaps++; }
       if (f.caretPage && f.imgs.some((m) => String(m[0]) === f.caretPage && m[2] === 0)) r.blank++;
-      const rs = f.echoes.map((e) => e.r).filter(Boolean).sort((p, q) => p[1] - q[1]);
-      // (a canvas that draws no text, a table laid out again under the word's, is no row of text)
-      const rows = f.echoes.filter((e) => e.text.trim()).map((e) => e.r).filter(Boolean).sort((p, q) => p[1] - q[1]);
-      for (let i = 1; i < rows.length; i++) if (rows[i][1] > rows[i - 1][1] + 1) { const d = rows[i - 1][1] + rows[i - 1][3] - rows[i][1]; if (d > r.overlap) { r.overlap = d; r.overlapOf = [rows[i - 1], rows[i], f.echoes.map((e) => [e.text, e.r])]; } }
-      if (sc.right != null) for (const e of rs) r.past = Math.max(r.past, e[0] + e[2] - sc.right);
+      const rs = f.echoes.map((e) => e.r).filter(Boolean);
       r.rows = Math.max(r.rows, new Set(rs.map((e) => Math.round(e[1]))).size);
     }
     prev = f;
   }
+  // small faults of one frame: they count once they stay
+  const copies = (f) => (marker && f.visible != null ? f.visible.split(marker).length - 2 : 0);
+  for (const f of noticed(frames, (f) => copies(f) > 0)) if (copies(f) > r.dup) { r.dup = copies(f); r.dupText = f.visible.slice(0, 160); r.dupFrame = f; }
+  // (a canvas that draws no text, a table laid out again under the word's, is no row of text)
+  const overlap = (f) => {
+    const rows = f.echoes.filter((e) => e.text.trim()).map((e) => e.r).filter(Boolean).sort((p, q) => p[1] - q[1]);
+    let most = [0];
+    for (let i = 1; i < rows.length; i++) {
+      const d = rows[i - 1][1] + rows[i - 1][3] - rows[i][1];
+      if (rows[i][1] > rows[i - 1][1] + 1 && d > most[0]) most = [d, rows[i - 1], rows[i]];
+    }
+    return most;
+  };
+  for (const f of noticed(frames, (f) => overlap(f)[0] > 3)) {
+    const [d, a, b] = overlap(f);
+    if (d > r.overlap) { r.overlap = d; r.overlapOf = [a, b, f.echoes.map((e) => [e.text, e.r])]; }
+  }
+  const past = (f) => (sc.right == null ? 0 : Math.max(0, ...f.echoes.map((e) => (e.r ? e.r[0] + e.r[2] - sc.right : 0))));
+  for (const f of noticed(frames, (f) => past(f) > 4)) r.past = Math.max(r.past, past(f));
+  const first = frames.findIndex((f) => f.caret);
+  const gone = new Set(first < 0 ? [] : frames.slice(first).filter((f) => !f.caret && f.keys > 0));
+  r.flicker = noticed(frames, (f) => gone.has(f)).length;
   r.fonts = [...r.fonts];
   return r;
 }
@@ -132,6 +156,8 @@ async function typeScenario(p, sc) {
   if (!w) { if (sc.optional) { res.skip = true; res.info.note = 'no such word in this build'; return res; } res.fails.push(`setup: no page word for ${J(sc.word)}`); return res; }
   // a person clicks a word they see: its page is drawn, no blank placeholder (nothing can be echoed on one)
   if (!await p.until(`((i) => i?.complete && i.naturalWidth > 0 && !/^data:image\\/svg/.test(i.currentSrc || i.src))(document.querySelector('#play-pdf .pdf-page[data-page="${w[4]}"] > img'))`, 20000)) res.fails.push(`setup: page ${w[4]} never drawn`);
+  // the page may have moved while it was drawn
+  w = await wordAt(p, sc.word, sc.nth ?? 0, sc.page) ?? w;
   const builds0 = await p.drv.act({ mark: 'builds' });
   const x = sc.at === 'start' ? w[0] + 0.6 : sc.at === 'gap' ? w[2] + 1.4 * w[6] : w[2] - 0.6 * w[6];
   await p.eval(`document.getElementById('play-toast') && (document.getElementById('play-toast').textContent = '')`);
@@ -286,7 +312,7 @@ async function typeScenario(p, sc) {
     if (Math.abs(dx) > (sc.landPx ?? 4) || dy < -1 || dy > 0.35 * g.px + 1) res.fails.push(`landed: ${J(t)} moved by ${dx.toFixed(1)},${dy.toFixed(1)} px from the preview`);
   }
   if (res.mathClip) res.info.landShot = await p.shot(`${sc.name}-landed.png`, res.mathClip, 3);
-  for (const s of sc.contains ?? []) if (!(s instanceof RegExp ? s.test(text) : text.includes(s))) res.fails.push(`source lacks ${J(s)}: ${J(text.slice(at0 - 20, at0 + 40))}`);
+  for (const s of sc.contains ?? []) if (!(s instanceof RegExp ? s.test(text) : text.includes(s))) res.fails.push(`source lacks ${s}: ${J(text.slice(at0 - 20, at0 + 40))}`);
   if (!c1) res.fails.push('caret gone after typing');
   if (!comp.ok && !sc.noBuild) res.fails.push(`compile: ${J(comp)}`);
   if (a.dup) res.fails.push(`echo duplicated ${J(sc.marker)} ${a.dup}x: ${J(a.dupText)}`);
@@ -297,15 +323,22 @@ async function typeScenario(p, sc) {
   if (a.overlap > 3) res.fails.push(`echo rows overlap by ${a.overlap.toFixed(1)}px (${J(a.overlapOf)})`);
   if (a.past > 4) res.fails.push(`echo ${a.past.toFixed(1)}px past the text's right edge`);
   if (sc.rows && a.rows < sc.rows) res.fails.push(`echo wrapped into ${a.rows} rows, want ${sc.rows}`);
-  if (a.flicker && !sc.moves) res.fails.push(`caret vanished ${a.flicker}x mid-typing`);
+  if (a.flicker && !sc.moves) res.fails.push(`caret vanished mid-typing for ${a.flicker} frames`);
   if (a.blank) res.fails.push(`caret page blank in ${a.blank} frames`);
   for (const re of sc.ever ?? []) if (!frames.some((f) => f.echoes.some((e) => re.test(e.text)))) res.fails.push(`no frame shows ${re}`);
   for (const re of sc.never ?? []) { const bad = frames.filter((f) => f.echoes.some((e) => re.test(e.text))); if (bad.length) res.fails.push(`${bad.length} frames show ${re}: ${J(bad[0].echoes.map((e) => [e.kind, e.text.slice(0, 60)]))}`); }
   if (sc.maxLag != null && a.maxLag > sc.maxLag) res.fails.push(`echo lag ${a.maxLag} chars (allowed ${sc.maxLag})`);
   if (a.fonts.length && !sc.math) {
     const landed = await p.eval(`(() => { const ws = satexPdfWords(); return ws.map((w) => { const img = document.querySelector('#play-pdf .pdf-page[data-page="' + w[0] + '"] img'); return img ? [w[5], (w[3] - w[1]) * img.getBoundingClientRect().width / (img.naturalWidth * 72 / ws.dpi)] : null; }).filter(Boolean); })()`).catch(() => []);
-    // (never against a word the breaker cut, `cas-`: its hyphen is no letter of the echo's piece)
-    const own = (f) => { for (const e of frames.flatMap((x) => x.echoes).reverse()) for (const [t, font, n] of e.wide ?? []) { const b = font === f && /^\p{L}{3,}$/u.test(t) && landed.find((x) => x[0].replace(/^[^\p{L}]+|[^\p{L}]+$/gu, '') === t && x[0].length - t.length < 2 && !/[-\u2010]$/.test(x[0])); if (b) return n / b[1]; } return null; };
+    // (only the very same word on the page: `issue!` is as wide as its mark wider than `issue`)
+    const own = (f) => {
+      const drawn = frames.flatMap((x) => x.echoes).reverse().flatMap((e) => e.wide ?? []).filter(([t, font]) => font === f && /^\p{L}{3,}$/u.test(t));
+      for (const [t, , n] of drawn) {
+        const same = landed.find((x) => x[0] === t);
+        if (same) return n / same[1];
+      }
+      return null;
+    };
     const pageW = w[2] - w[0], ratios = new Map(a.fonts.map((f) => [f, own(f) ?? (a.fits.get(f) ?? 0) / pageW])), ratio = (f) => ratios.get(f);
     res.info.fontRatio = a.fonts.map((f) => [f.slice(0, 40), +ratio(f).toFixed(3)]);
     // (a page's own face that drew no word, only a formula's letters or digits, says nothing of the word's width; nor
@@ -531,7 +564,13 @@ async function selectScenario(p, sc) {
   await p.drv.act({ mark: 'builds' });
   const y = (w) => (w[1] + w[3]) / 2;
   const how = sc.how ?? 'drag', mx = (a[0] + a[2]) / 2;
-  if (sc.type && await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') { await p.eval(`document.getElementById('pdf-type').click()`); await rest(p); }
+  if (sc.type && await p.eval(`document.getElementById('pdf-type').getAttribute('aria-pressed')`) !== 'true') {
+    await p.eval(`document.getElementById('pdf-type').click()`);
+    await rest(p);
+    // the switch may have moved the page
+    a.splice(0, a.length, ...await wordAt(p, sc.from) ?? a);
+    b.splice(0, b.length, ...await wordAt(p, sc.to) ?? b);
+  }
   if (how === 'dbl' || how === 'triple') {
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: mx, y: y(a) });
     for (let n = 1; n <= (how === 'dbl' ? 2 : 3); n++) for (const type of ['mousePressed', 'mouseReleased']) { await p.s('Input.dispatchMouseEvent', { type, x: mx, y: y(a), button: 'left', buttons: type === 'mousePressed' ? 1 : 0, clickCount: n }); await pace(30); }
@@ -617,7 +656,7 @@ async function tableOpsScenario(p, sc) {
     await pace(150);
     if (!await shown(sel)) { res.fails.push(`${sel} vanished on the way to it`); await shot(p, res, 'vanished'); return false; }
     if (sc.shot) await shotAround('hover', c);
-    await p.mouse(c[0], c[1]);
+    await p.mouse(...await shown(sel) || c);
     return true;
   };
   if (sc.act.edge != null) {
@@ -626,6 +665,7 @@ async function tableOpsScenario(p, sc) {
     if (!g) { res.fails.push('no column edge to drag'); await shot(p, res, 'noedge'); return res; }
     await walk(g);
     await pace(150);
+    g.splice(0, 2, ...await centre(`#play-pdf .pdf-col-grip[data-k="${sc.act.edge}"]`) ?? g);
     await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: g[0], y: g[1], button: 'left', clickCount: 1 });
     const visible = `[...document.querySelectorAll('#play-pdf .pdf-tabbar, #play-pdf .pdf-tbar, #play-pdf .pdf-row-grip, #play-pdf .pdf-tab-op')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && getComputedStyle(e).visibility !== 'hidden'; }).length`;
     p.down = true;
@@ -642,11 +682,13 @@ async function tableOpsScenario(p, sc) {
     res.info.items = await p.until(`(() => { const m = document.querySelector('.pa-root'); return m && [...m.querySelectorAll(':scope > button')].map(${label}); })()`, 4000);
     if (!res.info.items) { res.fails.push('no cell menu'); await shot(p, res, 'nomenu'); return res; }
     for (const [k, l] of sc.act.menu.entries()) {
-      const row = await p.eval(`(() => { const b = [...[...document.querySelectorAll('.pa-menu')].at(-1).querySelectorAll(':scope > button')].find((b) => (${label})(b).trim().startsWith(${J(l)})); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + Math.min(40, r.width / 2), r.y + r.height / 2]; })()`);
+      const find = `(() => { const b = [...[...document.querySelectorAll('.pa-menu')].at(-1).querySelectorAll(':scope > button')].find((b) => (${label})(b).trim().startsWith(${J(l)})); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + Math.min(40, r.width / 2), r.y + r.height / 2]; })()`;
+      const row = await p.eval(find);
       if (!row) { res.fails.push(`no ${J(l)} in the menu (${J(res.info.items)})`); await shot(p, res, 'nomenu'); return res; }
       await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: row[0], y: row[1] });
       await pace(200);
       if (k === sc.act.menu.length - 1) {
+        row.splice(0, 2, ...await p.eval(find) ?? row);
         if (sc.shot) await p.shot(`${sc.name}-menu.png`, { x: Math.max(0, w[0] - 300), y: Math.max(0, w[1] - 120), width: 700, height: 420 });
         await p.mouse(row[0], row[1]);
       }
@@ -657,6 +699,7 @@ async function tableOpsScenario(p, sc) {
     if (!to || !from) { res.fails.push('no drag ends'); await shot(p, res, 'nodrag'); return res; }
     await walk(from);
     await pace(150);
+    from.splice(0, 2, ...(sc.act.what === 'col' ? await centre(`#play-pdf .pdf-col-name[data-k="${sc.act.k}"]`) : await shown(`.pdf-tab-ops[data-key$=":row:${sc.act.k}"] .pdf-row-grip`)) ?? from);
     await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', x: from[0], y: from[1], button: 'left', clickCount: 1 });
     p.down = true;
     await walk(to);
@@ -706,16 +749,19 @@ async function tsTableScenario(p, sc) {
   for (let k = 0; k < 10 && !res.info.items?.includes('Row'); k++) {
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
     await rest(p);
+    at.splice(0, 2, ...await p.eval(cellAt) ?? at);
     for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'right', clickCount: 1 });
     res.info.items = await p.until(`(() => { const m = document.querySelector('.pa-root'); return m && [...m.querySelectorAll(':scope > button')].map(${label}); })()`, 3000);
     if (!res.info.items?.includes('Row')) await p.key('Escape');
   }
   if (!res.info.items?.includes('Row')) { res.fails.push(`no Row submenu in ${J(res.info.items)}`); await shot(p, res, 'nomenu'); return res; }
   for (const [k, l] of sc.menu.entries()) {
-    const row = await p.eval(`(() => { const b = [...[...document.querySelectorAll('.pa-menu')].at(-1).querySelectorAll(':scope > button')].find((b) => (${label})(b).trim().startsWith(${J(l)})); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + Math.min(40, r.width / 2), r.y + r.height / 2]; })()`);
+    const find = `(() => { const b = [...[...document.querySelectorAll('.pa-menu')].at(-1).querySelectorAll(':scope > button')].find((b) => (${label})(b).trim().startsWith(${J(l)})); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + Math.min(40, r.width / 2), r.y + r.height / 2]; })()`;
+    const row = await p.eval(find);
     if (!row) { res.fails.push(`no ${J(l)}`); return res; }
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: row[0], y: row[1] });
     await pace(200);
+    row.splice(0, 2, ...await p.eval(find) ?? row);
     if (k === sc.menu.length - 1) { await p.shot(`${sc.name}-menu.png`, { x: Math.max(0, at[0] - 300), y: Math.max(0, at[1] - 120), width: 700, height: 420 }); await p.mouse(row[0], row[1]); }
   }
   if (!await p.until(`satexHealth().text !== ${J(text0)}`, 15000)) { res.fails.push('source unchanged'); return res; }
@@ -734,6 +780,8 @@ async function cellClickScenario(p, sc) {
   const at = [(l[2] + r[0]) / 2, (l[1] + l[3]) / 2];
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
   await rest(p);
+  [l, r] = [await wordAt(p, sc.left) ?? l, await wordAt(p, sc.right) ?? r];
+  at.splice(0, 2, (l[2] + r[0]) / 2, (l[1] + l[3]) / 2);
   await p.mouse(at[0], at[1]);
   if (!await p.until(`document.querySelector('#play-pdf .pdf-caret')`, 4000)) { res.fails.push(`no caret after the click (toast: ${await p.eval(`document.getElementById('play-toast')?.textContent ?? ''`)})`); await shot(p, res, 'nocaret'); return res; }
   res.shot = await p.shot(`${sc.name}-caret.png`, { x: Math.max(0, at[0] - 250), y: Math.max(0, at[1] - 100), width: 520, height: 200 });
@@ -787,12 +835,12 @@ async function colScenario(p, sc) {
   res.info.mutKinds = await p.eval(`self.__colKinds ?? null`);
   const text1 = await p.eval(`satexHealth().text`);
   if (!sc.spec.test(text1)) res.fails.push(`source: ${J(text1.match(/\\begin\{tabular\}\{[^}]*\}/)?.[0])}, want ${sc.spec}`);
-  const minOp = Math.min(...f.map((x) => x.op)), chips0 = f.filter((x) => x.chips === 0 && x.t > 50).length, swaps = f.filter((x, i) => i && x.b !== f[i - 1].b).length, blank = f.filter((x) => x.blank).length;
-  const minOv = Math.min(...f.filter((x) => x.t > 50).map((x) => x.ovOp)), stray = Math.max(...f.map((x) => x.stray)), landed = f.find((x) => /1/.test(x.b));
+  const minOp = Math.min(...f.map((x) => x.op)), { chips0, minOv: minSeen, stray } = overlayFaults(f), swaps = f.filter((x, i) => i && x.b !== f[i - 1].b).length, blank = f.filter((x) => x.blank).length;
+  const minOv = Math.min(...f.filter((x) => x.t > 50).map((x) => x.ovOp)), landed = f.find((x) => /1/.test(x.b));
   const dim = f.filter((x) => x.t > 50 && x.ovOp < 0.95); res.info = { ...res.info, dimMs: dim.length ? [Math.round(dim[0].t), Math.round(dim.at(-1).t), dim.length] : null, frames: f.length, minOpacity: minOp, minChipOpacity: minOv, framesNoChips: chips0, swaps, blank, ovMutations: mut, landedMs: landed && Math.round(landed.t) };
   if (!landed) res.fails.push('no new build shown within 35 s');
   if (minOp < 0.95) res.fails.push(`pages dimmed to ${minOp} while the build ran`);
-  if (minOv < 0.95) res.fails.push(`column chips dimmed to ${minOv.toFixed(2)}`);
+  if (minSeen < 0.95) res.fails.push(`column chips dimmed to ${minSeen.toFixed(2)}`);
   if (chips0) res.fails.push(`chips gone in ${chips0} frames`);
   if (stray) res.fails.push(`${stray} stray drawings (a drag label, an echo) over the page`);
   if (blank) res.fails.push(`blank page in ${blank} frames`);
@@ -814,12 +862,14 @@ async function forestScenario(p, sc) {
   const x = (w[0] + w[2]) / 2, y = (w[1] + w[3]) / 2;
   await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
   if (sc.plus) {
-    const b = await p.until(`(() => { const b = document.querySelector('#play-pdf .pdf-forest-add [data-add=${sc.plus}], .ts-forest-add [data-add=${sc.plus}]'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`, 4000);
+    const find = `(() => { const b = document.querySelector('#play-pdf .pdf-forest-add [data-add=${sc.plus}], .ts-forest-add [data-add=${sc.plus}]'); if (!b) return null; const r = b.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; })()`;
+    const b = await p.until(find, 4000);
     if (!b) { res.fails.push(`no + ${sc.plus} button on hover${sc.ts ? ` (sketch texts ${await p.eval(`JSON.stringify([...document.querySelectorAll('#typeset-body .ts-sketch text')].map((t) => t.textContent))`)}, under the pointer ${await p.eval(`(() => { const e = document.elementFromPoint(${x}, ${y}); return e ? e.tagName + '.' + e.getAttribute('class') + ' in ' + e.parentElement?.tagName + '.' + e.parentElement?.getAttribute('class') : null; })()`)}, errors ${await p.eval('JSON.stringify(self.__errs ?? [])')})` : ''}`); await shot(p, res, 'noplus'); return res; }
     const text0 = await p.eval(`satexHealth().text`);
     if (sc.glide) for (let k = 1; k <= 12; k++) { await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: x + (b[0] - x) * k / 12, y: y + (b[1] - y) * k / 12 }); await pace(20); }
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: b[0], y: b[1] });
     await pace(80);
+    b.splice(0, 2, ...await p.eval(find) ?? b);
     if (sc.plus === 'drag') {
       const t = await wordAt(p, sc.to);
       if (!t) { res.fails.push('setup: no drop word'); return res; }

@@ -31,11 +31,12 @@ async function editorMenu(p, a, b, path) {
     const row = `(() => { const boxes = [...document.querySelectorAll('#play-ctx, #play-ctx .ctx-nested')], box = ${i} ? boxes.at(-1) : boxes[0];
       const li = [...box.querySelectorAll(':scope > li:not(.ctx-head)')].find((l) => l.firstChild?.textContent?.trim() === ${J(want)} && (${i === path.length - 1} || l.classList.contains('ctx-sub')));
       if (!li) return null; const r = li.getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; })()`;
-    const at = await p.until(row, opt ? 3000 : 10000)
+    let at = await p.until(row, opt ? 3000 : 10000)
       ?? { no: await p.eval(`[...document.querySelectorAll('#play-ctx li')].map((l) => l.firstChild?.textContent)`) };
     if (!Array.isArray(at)) { if (opt) continue; throw new Error(`no ${J(want)} in ${J(at?.no)}`); }
     await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
     await pace(160);
+    at = await p.eval(row) ?? at;
     if (i === path.length - 1) for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
   }
 }

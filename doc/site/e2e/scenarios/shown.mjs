@@ -62,6 +62,16 @@ export default [
       { place: 'column, end', word: 'gate.', steps: [END] },
       { place: 'column caption, end', word: 'engine', steps: [END, LONG, back(7)] },
     ], steps: 'words typed in narrow columns and their caption' },
+  // (the caption ends in a space, as a build taken while typing has it: its box holds the space, the words stand left of the middle)
+  { kind: 'shown', name: 'shown-caption-space', source: doc('[twocolumn]{article}', '',
+    `${LOREM}\n\n\\begin{figure}[ht]\n\\centering ${RULE}\n\\caption{Runs of the engine quokka zephyr }\n\\end{figure}\n\nLast words here.`),
+    places: [{ place: 'column caption with a space, end', word: 'zephyr', steps: [LONG], atKey: true }], steps: 'a centred caption that ends in a space typed on until it wraps' },
+  // (`Motiva-` / `tion`: the second row holds the broken word's tail alone, where no source word starts)
+  { kind: 'shown', name: 'shown-title-tail', source: doc('{article}', '', '\\section*{Background and the Main Body for the Motivation}\nA short text.'),
+    places: [{ place: 'heading over a broken word', word: 'Main', steps: [' an', ' old'], atKey: true }], steps: 'words typed into a heading whose last word is broken' },
+  { kind: 'shown', name: 'shown-cell-regrown', source: doc('{article}', '\\usepackage{array}',
+    '\\begin{tabular}{|l|p{3cm}|}\n\\hline\nzed & one two three \\\\\n\\hline\n\\end{tabular}'),
+    places: [{ place: 'cell p, end', word: 'three', steps: [' quokka ze', 'phyr'], atKey: true }], steps: 'a word of a narrow cell typed on after a build showed half of it' },
   { kind: 'shown', name: 'shown-beamer', source: doc('{beamer}', '',
     `\\begin{frame}{The upper valley}\n${text(['someone', 'timber gate'])}\n\\begin{itemize}\n\\item A pebble in the stream\n\\end{itemize}\n\\end{frame}`),
     places: [

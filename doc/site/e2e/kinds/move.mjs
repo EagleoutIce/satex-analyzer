@@ -68,11 +68,13 @@ export async function move(p, sc) {
     for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: c[0], y: c[1], button: 'right', clickCount: 1 });
     if (!await p.until(`!document.getElementById('play-ctx').hidden`, 8000)) throw new Error('no editor menu');
     for (const label of ['Refactor', 'Inline chapter.tex']) {
-      const at = await p.eval(`(() => { const box = [...document.querySelectorAll('#play-ctx, #play-ctx .ctx-nested')].at(-1), li = [...box.querySelectorAll(':scope > li')].find((l) => l.firstChild?.textContent?.trim() === ${J(label)});
+      const find = () => p.eval(`(() => { const box = [...document.querySelectorAll('#play-ctx, #play-ctx .ctx-nested')].at(-1), li = [...box.querySelectorAll(':scope > li')].find((l) => l.firstChild?.textContent?.trim() === ${J(label)});
         if (!li) return [...box.querySelectorAll(':scope > li')].map((l) => l.firstChild?.textContent).join(' | '); const r = li.getBoundingClientRect(); return [r.left + 20, r.top + r.height / 2]; })()`);
+      let at = await find();
       if (!Array.isArray(at)) throw new Error(`no ${label} in ${at}`);
       await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: at[0], y: at[1] });
       await rest(p);
+      at = await find();
       if (label !== 'Refactor') for (const type of ['mousePressed', 'mouseReleased']) await p.s('Input.dispatchMouseEvent', { type, x: at[0], y: at[1], button: 'left', clickCount: 1 });
     }
     const t1 = await written(p, t0);
