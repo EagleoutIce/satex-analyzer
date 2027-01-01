@@ -548,6 +548,18 @@ jobs:
             xcolor
             translator
             etoolbox
+            forest
+            elocalloc
+            environ
+            inlinedef
+            pgfopts
+            mwe
+            babel-french
+            babel-german
+            babel-swedish
+            hyphen-french
+            hyphen-german
+            hyphen-swedish
           cache: true
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -600,6 +612,11 @@ jobs:
             termination:: \
             tex_compliance:: \
             trace_range::
+
+      # `differential::` compares with pdftotext, which Git brings on Windows
+      - name: Install poppler
+        if: runner.os == 'macOS' && matrix.part == 'suite' && github.event_name != 'push' && github.event_name != 'pull_request'
+        run: brew install poppler
 
       # What the typesetting sets depends on the package versions, and these runners install the latest
       # ones: nightly only, so no push waits for it; red, it turns the night red.
