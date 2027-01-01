@@ -69,6 +69,8 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Merged citations.** Merging two bibliography entries no longer leaves a citation that names one work twice. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
 - `fix` **Duplicate labels.** The fix renames the earlier label, so every reference prints as before. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
 - `fix` **Field findings.** A repeated field or a malformed DOI in a database is marked at its field, not at the entry. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
+- `fix` **KOMA classes.** Commands of packages you forgot to load are checked under `scrbook` too. [`c09204eb2`](https://github.com/EagleoutIce/satex-analyzer/commit/c09204eb2)
+- `fix` **Package trials.** A check that runs out of time is made again later, not kept as its answer. [`a767ecd43`](https://github.com/EagleoutIce/satex-analyzer/commit/a767ecd43)
 
 ### Analysis
 - `perf` **LuaLaTeX caches.** A second LuaLaTeX run takes its preamble from the caches, and an edit in the body goes on near the edit. [`625b249`](https://github.com/EagleoutIce/satex-analyzer/commit/625b249)
@@ -131,6 +133,10 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Old dates.** A stored result with `\today` or `\time` is no longer shown on another date. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
 - `fix` **Shipped boxes.** A `\write` in a box register that is shipped directly, copied or set on some paths only is no longer lost. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
 - `fix` **Values of keys.** Behind `key=` in square brackets only values are completed, never the keys again. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
+- `fix` **Captions.** The lines of a caption or a `\parbox` no longer count for the paragraph around it. [`17963272c`](https://github.com/EagleoutIce/satex-analyzer/commit/17963272c)
+- `fix` **Table cells.** A `p` column keeps its text in the LaTeX of 2026-11-01. [`3907f4a9d`](https://github.com/EagleoutIce/satex-analyzer/commit/3907f4a9d)
+- `fix` **Parallel runs.** Runs that unpack the same archive at once all succeed. [`bb3cd29cc`](https://github.com/EagleoutIce/satex-analyzer/commit/bb3cd29cc)
+- `fix` **Engine choice.** Errors before `\begin{document}` count in an input file too. [`c8c4e323a`](https://github.com/EagleoutIce/satex-analyzer/commit/c8c4e323a)
 
 ### Queries
 - `perf` **Scope listing.** `query scope --all` often takes less than half the CPU time.
@@ -144,6 +150,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Look-ahead arguments.** `query explain` shows the `(trim)` of `\cmidrule` and alike from installed packages. [`bcd0275`](https://github.com/EagleoutIce/satex-analyzer/commit/bcd0275)
 - `fix` **Outline pages.** `query outline` gives a float the page it is printed on, and `3+` where a heading may be on a later page. [`bcd0275`](https://github.com/EagleoutIce/satex-analyzer/commit/bcd0275)
 - `fix` **Columns and long tables.** A short document with `multicols`, a `longtable` or upLaTeX text counts as one page, and a kanji box that upLaTeX only measures is not shown. `query typeset` writes `maybe` at a page that depends on an assumed choice, and a full column of `twocolumn` is no longer a page of its own. A top float no longer adds a page to the count. A display before a float or a heading no longer makes the page unsure, and `3–?` is shown where floats still wait. [`516cbd0`](https://github.com/EagleoutIce/satex-analyzer/commit/516cbd0)
+- `fix` **Arguments.** `\pgfuseimage` and other commands that work only in an environment show the arguments they take. [`52108f9f4`](https://github.com/EagleoutIce/satex-analyzer/commit/52108f9f4)
 
 ### Compile
 - `fix` **Build tools.** `satex compile` runs the right tools and passes, finds a `.bib` from an output folder and loses no `\input` text (`load.tools`). [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
@@ -171,6 +178,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Slice contents.** A preamble macro no longer pulls later paragraphs into a slice, and two kept paragraphs stay two. [`b9b8721`](https://github.com/EagleoutIce/satex-analyzer/commit/b9b8721)
 - `fix` **Profile settings.** `--set profiles.document.…` of the profile in force now changes the run. [`bcd0275`](https://github.com/EagleoutIce/satex-analyzer/commit/bcd0275)
 - `fix` **Piped input.** `-f -` shows the text of a file without a preamble, and JSON findings of a piped document carry `edits` and `applicability`. [`4b443c9`](https://github.com/EagleoutIce/satex-analyzer/commit/4b443c9)
+- `fix` **Cache cleanup.** `satex cache` also counts, prunes and clears the caches of other TeX Live releases. [`2deebe831`](https://github.com/EagleoutIce/satex-analyzer/commit/2deebe831)
 
 ### Playground
 - `fix` **Typing and dialogs.** Typing and clicking in the PDF, dialogs and menus could lose or garble text. [`4760676`](https://github.com/EagleoutIce/satex-analyzer/commit/4760676) [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884) [`dce0af6`](https://github.com/EagleoutIce/satex-analyzer/commit/dce0af6)
@@ -191,6 +199,13 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Lint rules.** The menu opens the table of rules. [`88f1b8d`](https://github.com/EagleoutIce/satex-analyzer/commit/88f1b8d)
 - `fix` **File menu.** The `+` menu of the playground's file tree is no longer cut off. [`88f1b8d`](https://github.com/EagleoutIce/satex-analyzer/commit/88f1b8d)
 - `fix` **Playground header.** It is as wide as the window, like the editor below it. [`88f1b8d`](https://github.com/EagleoutIce/satex-analyzer/commit/88f1b8d)
+- `fix` **First findings.** Findings appear even when checking a package takes long. [`ef6091f2a`](https://github.com/EagleoutIce/satex-analyzer/commit/ef6091f2a)
+- `fix` **Macro tints.** They no longer vanish when two builds follow each other quickly. [`4eee231a2`](https://github.com/EagleoutIce/satex-analyzer/commit/4eee231a2)
+- `fix` **Restarts.** The analyzer no longer restarts for no reason after a pause. [`89003e498`](https://github.com/EagleoutIce/satex-analyzer/commit/89003e498)
+- `fix` **Typeset view.** A letter typed beside a space no longer shows twice. [`fc9ff06b3`](https://github.com/EagleoutIce/satex-analyzer/commit/fc9ff06b3)
+- `fix` **Typing preview.** Lines break as in the PDF in short documents and in captions too. [`634e5fbae`](https://github.com/EagleoutIce/satex-analyzer/commit/634e5fbae)
+- `fix` **Tab key.** Tab and the keys after it wait for a slow answer. [`b58baf917`](https://github.com/EagleoutIce/satex-analyzer/commit/b58baf917)
+- `fix` **Two windows.** Builds of two `satex gui` on one project no longer mix their files. [`6f0853dac`](https://github.com/EagleoutIce/satex-analyzer/commit/6f0853dac)
 
 ### Editors
 - `fix` **Own macros.** Under LuaTeX, `satex query explain` and completion now show the arguments of your own macros, such as `\logo{...}`. [`b599006`](https://github.com/EagleoutIce/satex-analyzer/commit/b599006)
@@ -227,6 +242,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `feat` **Package database.** It searches all CTAN and TeX Live packages, shows commands, their bracket arguments (also for `\draw[line w` in the search), options, programs and findings, and shows loading sizes, percent and any file that did not come. [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51) [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842) [`b9b8721`](https://github.com/EagleoutIce/satex-analyzer/commit/b9b8721) [`88f1b8d`](https://github.com/EagleoutIce/satex-analyzer/commit/88f1b8d)
 - `feat` **Docs and releases.** Plain-worded wiki, full-text docs search, benchmark graphs, build provenance and an SBOM. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842) [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f) [`e309716`](https://github.com/EagleoutIce/satex-analyzer/commit/e309716)
 - `fix` **Benchmark chart.** Releases that were not measured are only greyed out, and the long explanation is gone. [`88f1b8d`](https://github.com/EagleoutIce/satex-analyzer/commit/88f1b8d)
+- `fix` **Search results.** Each command has one short line with its packages and where it works. [`a961ec776`](https://github.com/EagleoutIce/satex-analyzer/commit/a961ec776)
 
 ### Security
 - `fix` **Security fixes.** Fixes for untrusted projects, archives, fonts and PDFs, so updating is recommended. [`88c5475`](https://github.com/EagleoutIce/satex-analyzer/commit/88c5475) [`95d3924`](https://github.com/EagleoutIce/satex-analyzer/commit/95d3924) [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f)
