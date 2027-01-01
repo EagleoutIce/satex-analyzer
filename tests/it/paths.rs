@@ -550,6 +550,7 @@ fn a_projects_search_path_ends_at_its_limit() {
 }
 
 /// What the document reads as text is its author's, wherever it lies; what a TeX tree holds is not.
+#[cfg(unix)]
 #[test]
 fn a_file_read_from_beside_the_project_is_the_authors() {
     let root = crate::support::scratch_dir(crate::support::tmp_root().join("satex-authored"));
