@@ -6980,6 +6980,7 @@
    * them: only of exactly the texts, root, kernel and settings they were made with (the build's own satex made them). */
   function shippedView(ex) {
     if (ex !== manifest.sample || state.root !== ex || state.kernel || configFlags().length || state.files.join('\n') !== shippedList(ex).join('\n') || state.files.some((n) => state.texts[n] !== manifest.texts[n])) return;
+    if (editor.text() !== state.texts[state.file]) return;
     for (const [n, found] of Object.entries(manifest.findings ?? {})) showProvisional({ uri: `file://${path(n)}`, version: null, ...structuredClone(found), stored: true });
     if (manifest.rows) typesetShow(uri(), null, structuredClone(manifest.rows));
   }
@@ -7005,6 +7006,9 @@
     redraw();
     // the text is there to read and type in: the start goes on in the status line
     bootClose();
+    // (the page is painted before the findings and rows are drawn: one task of both kept the first key waiting)
+    await new Promise((r) => setTimeout(r));
+    if (state.example !== ex) return;
     shippedView(ex);
     if (!await restart() || state.example !== ex) return; // another example was picked meanwhile: its own switch goes on
     args.value = command ?? commandOf(ex);
