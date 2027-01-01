@@ -184,9 +184,7 @@ fn runs_that_unpack_at_once_all_succeed() {
     std::fs::remove_file(store.join(".satex-unpacked")).unwrap();
     // Windows removes no read-only file
     let lost = root.join("README");
-    let mut mode = std::fs::metadata(&lost).unwrap().permissions();
-    mode.set_readonly(false);
-    std::fs::set_permissions(&lost, mode).unwrap();
+    std::fs::set_permissions(&lost, std::fs::metadata(&file).unwrap().permissions()).unwrap();
     std::fs::remove_file(&lost).unwrap();
     assert_eq!(all(), root);
     let _ = std::fs::remove_dir_all(&dir);
