@@ -2070,9 +2070,9 @@ impl Machine<'_> {
         if widen && self.cfg.trace {
             self.trace_widening(&fork, by, span, (&paths.heads[h].config.env, &here.env, &joined.env), &growth.slots);
         }
-        // Passes and exact joins are bounded themselves, so `limits.site_forks` counts anew after each. A scan around the
-        // loop collects what each pass leaves, which nothing bounds.
-        if (pass || !crowd) && !growth.parts.contains(&"scan") {
+        // `limits.site_forks` counts anew after a join that grew only the text left to read: such joins are bounded
+        // themselves. A join that also grew the state (a name, an arm, a scan) can be followed by any number of them.
+        if (pass || !crowd) && growth.slots.is_empty() && growth.parts == ["input"] {
             self.renew_forks((self.guard_key(self.position_span()), span));
         }
         let head = &mut paths.heads[h];

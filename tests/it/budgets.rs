@@ -774,3 +774,21 @@ fn a_loop_that_collects_in_an_open_scan_is_bounded() {
     let steps = analysis_steps(&analysis);
     assert!(steps < 2_000_000, "one conversion takes {steps} steps");
 }
+
+/// Paths meet at pgf's angle of two unknown lengths and each brings values of its own. Their choices must stay bounded by
+/// `limits.site_forks`, or the line runs into `limits.line_steps`.
+#[test]
+fn a_rounded_node_of_unknown_width_is_bounded() {
+    if !crate::support::installed_file_has("tikz.sty", "pgf") {
+        return;
+    }
+    const MOST: u64 = 30_000_000;
+    let mut cfg = crate::support::config();
+    cfg.limits.line_steps = MOST;
+    let node = "\\tikz{\\node[rounded corners=3pt,draw] {\\number\\pdfuniformdeviate 1000};}";
+    let source = format!(
+        "\\documentclass{{article}}\n\\usepackage{{tikz}}\n\\setbox0=\\hbox{{{node}}}\n\\begin{{document}}x\\end{{document}}\n"
+    );
+    let steps = analysis_steps(&Machine::analyze(&source, None, &cfg));
+    assert!(steps < MOST, "one rounded node takes {steps} steps");
+}
