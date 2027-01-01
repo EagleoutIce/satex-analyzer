@@ -2347,6 +2347,7 @@ class Verdicts(unittest.TestCase):
         self.assertTrue(gone.closes(("cmds", "\\endx"), now))
         for none in "\\endy", "\\endz", "\\x":
             self.assertFalse(gone.closes(("cmds", none), now))
+        self.assertFalse(gone.closes(("cmds", "\\endx", "keys"), now), "a part of it that is lost")
 
     def test_text_satex_could_not_tell_never_was_a_name(self):
         self.assertTrue(gone.unread(("loads", "package \\\x02unknown name\x0412")))

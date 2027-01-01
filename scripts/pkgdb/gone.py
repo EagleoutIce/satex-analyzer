@@ -83,7 +83,7 @@ def unread(path):
 
 def closes(path, now):
     """Whether `path` is the `\\end…` command of an environment the page has."""
-    if path[0] != "cmds" or not path[1].startswith("\\end"):
+    if path[0] != "cmds" or len(path) != 2 or not path[1].startswith("\\end"):
         return False
     begin = "\\" + path[1].removeprefix("\\end")
     return any(c["n"] == begin and c.get("k") == "environment" for c in now.get("cmds", ()))
