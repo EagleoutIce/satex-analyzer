@@ -1,7 +1,6 @@
 use satex::analysis::machine::{Analysis, Machine};
 use satex::project::config::{Cache, Config, Load};
 use std::path::Path;
-use std::time::Duration;
 
 const SEEDS: [&[u8]; 3] = [
     b"\\documentclass{article}\n\\begin{document}\nHello {\\bfseries world} and \\textbf{x}.\n\\end{document}\n",
@@ -15,7 +14,8 @@ const WRAPPERS: [&[u8]; 2] = [b"\\csname @@input\\endcsname body %", b"\\input{b
 
 const CUT: usize = 9;
 
-const SLOW: Duration = Duration::from_secs(20);
+/// No mutant takes more than 842,825 steps today.
+const STEPS: u64 = 1_200_000;
 
 fn latex(dir: &Path) -> Config {
     let cfg = Config {
@@ -76,8 +76,8 @@ fn any_bytes_give_the_same_located_findings_in_the_main_file_and_an_input() {
     crate::support::warm_suite_kernel();
     let mut wrong = Vec::new();
     for (bytes, errs) in mutants() {
-        let start = crate::support::worked();
-        let alone = findings(&run(&dir, &cfg, &bytes));
+        let analysis = run(&dir, &cfg, &bytes);
+        let (alone, steps) = (findings(&analysis), analysis.steps);
         std::fs::write(dir.join("body.tex"), &bytes).unwrap();
         let shown = String::from_utf8_lossy(&bytes).into_owned();
         if alone.is_empty() == errs {
@@ -91,9 +91,8 @@ fn any_bytes_give_the_same_located_findings_in_the_main_file_and_an_input() {
                 wrong.push(format!("{shown:?}\n  main:  {alone:?}\n  {wrapper}: {input:?}"));
             }
         }
-        let took = crate::support::worked() - start;
-        if took > SLOW {
-            wrong.push(format!("slow ({took:?}): {shown:?}"));
+        if steps > STEPS {
+            wrong.push(format!("{steps} steps: {shown:?}"));
         }
     }
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));

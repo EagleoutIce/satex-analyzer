@@ -2292,21 +2292,30 @@ struct Lacks {
 impl Lacks {
     fn of(run: &Analysis, source: &str) -> Lacks {
         let line_of = |at: usize| source[..at].bytes().filter(|b| *b == b'\n').count() as u32 + 1;
-        let body = crate::engine::tex::uncommented_text(source).find("\\begin{document}").map_or(u32::MAX, line_of);
-        let line = |mut at: Span| {
+        // a place from the main file down: a line in each file that reads the next
+        let path = |mut at: Span| {
             const NESTED: usize = 64;
-            for _ in 0..NESTED {
-                if at.file == run.main_file {
-                    return Some(at.line);
-                }
+            let mut path = vec![(at.file, at.line)];
+            while at.file != run.main_file && path.len() < NESTED {
                 at = run.facts.loads.iter().find(|l| l.file == Some(at.file))?.span;
+                path.insert(0, (at.file, at.line));
             }
-            None
+            (at.file == run.main_file).then_some(path)
+        };
+        // An input may begin the document, which the main file's text does not show.
+        let begins = |o: &&Occurrence| o.kind == OccKind::BeginEnvironment && o.key == "document";
+        let begun = run.facts.occurrences.iter().find(begins).and_then(|o| path(o.span)).or_else(|| {
+            let at = crate::engine::tex::uncommented_text(source).find("\\begin{document}")?;
+            Some(vec![(run.main_file, line_of(at))])
+        });
+        let in_body = |path: &[(FileId, u32)]| {
+            let apart = begun.iter().flatten().zip(path).find(|(begun, at)| begun != at);
+            apart.is_some_and(|(begun, at)| begun.0 == at.0 && begun.1 < at.1)
         };
         let stop = run.stopped.iter().find(|at| at.file == run.main_file).map(|at| at.line);
         let raised = run.facts.raised.iter().filter(|r| r.certain);
-        let mut errors: Vec<_> = raised.filter_map(|r| Some((line(r.span)?, r.text.clone()))).collect();
-        errors.retain(|(at, _)| *at <= body);
+        let raised = raised.filter_map(|r| Some((path(r.span)?, r))).filter(|(at, _)| !in_body(at));
+        let mut errors: Vec<_> = raised.map(|(at, r)| (at[0].1, r.text.clone())).collect();
         let undefined = run.facts.expansions.iter().filter(|e| e.meaning.undefined() && e.cds.is_empty());
         let own = undefined.filter(|e| run.project_file(e.span.file)).map(|e| run.interner.name(e.name));
         let mut names: Vec<String> =
