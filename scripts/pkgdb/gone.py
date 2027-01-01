@@ -115,7 +115,8 @@ def vanished(old, new):
     out = []
     for kind, of in parts(old):
         now = have.get(kind, {})
-        missing = fields(of) - fields(now)
+        # git's few pages are made as TeX Live's are: a field those still have was not lost by the step that gives it
+        missing = fields(of) - fields(now) - (fields(have["pages"]) if kind == "git" else set())
         if missing:  # none where each who had it is another source now
             missing &= {
                 (path[0], path[-1])

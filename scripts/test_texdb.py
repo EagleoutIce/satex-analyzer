@@ -2690,6 +2690,13 @@ class CheckPack(unittest.TestCase):
         self.assertEqual(gone.compared(held(), held(rev=2, man=False, keys=())), {})
         self.assertEqual(gone.vanished(held(), held(rev=2, man=False)), [])
         self.assertEqual(gone.vanished(held(), held(man=False)), [("pages", "cmds/doc")])
+        # git's two packages may lose a field by being right: the step that gives it still does where TeX Live has it
+        def with_git(pages, git):
+            return pages | {"git": [{"name": "o/r", "page": git["pages"]["p"]}]}
+
+        self.assertEqual(gone.vanished(with_git(held(), held()), with_git(held(), held(man=False))), [])
+        lost = gone.vanished(with_git(held(), held()), with_git(held(man=False), held(man=False)))
+        self.assertEqual(lost, [("pages", "cmds/doc"), ("git", "cmds/doc")])
 
     def test_a_cut_off_pack_names_its_file(self):
         with tempfile.TemporaryDirectory() as tmp:
