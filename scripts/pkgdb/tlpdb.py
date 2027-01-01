@@ -8,10 +8,10 @@ import lzma
 import re
 import subprocess
 import sys
-import urllib.request
 import zlib
 from pathlib import Path
 
+from . import web
 from .schema import IN_TL, ONLY, PART, WAS
 
 URL = re.compile(r"^https?://[^\s\"'<>\\]+$")
@@ -80,8 +80,7 @@ def newest_release(known):
     """The release TeX Live's mirrors serve, by what their list says: it comes in spring, not with the year. Without
     an answer it is the last `known` one, and this year's without any."""
     try:
-        with urllib.request.urlopen(LIVE, timeout=60) as r:
-            said = re.search(rb"^depend release/(\d{4})$", lzma.decompress(r.read()), re.M)
+        said = re.search(rb"^depend release/(\d{4})$", lzma.decompress(web.read(LIVE)[0]), re.M)
     except (OSError, EOFError, lzma.LZMAError) as e:
         print(f"texlive: no release from {LIVE}: {e}", file=sys.stderr)
         said = None
@@ -129,8 +128,7 @@ def fetch_lists(lists, repo, kept, years=None):
             last = lzma.decompress(pack.read_bytes())
         for url, unpack in list_sources(repo, year, year < newest):
             try:
-                with urllib.request.urlopen(url, timeout=60) as r:
-                    data = unpack(r.read())
+                data = unpack(web.read(url)[0])
                 if not whole_list(data):
                     data = with_catalogue(data, last)
                 if not whole_list(data):

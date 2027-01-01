@@ -108,6 +108,10 @@ class Tree(unittest.TestCase):
                 for found in commands.finditer(code):
                     if (again := kept[found[1]]) and not re.search(again, code):
                         left.append(f"{p.relative_to(ROOT)}: {line.strip()[:120]}")
+        # the database's and the site's own requests go through pkgdb/web.py, which asks again
+        for p in [*(ROOT / "scripts/pkgdb").glob("*.py"), ROOT / "doc/site/build.py"]:
+            asks = re.findall(r".*(?:urlopen|build_opener|urlretrieve)\(.*", p.read_text()) if p.name != "web.py" else []
+            left += [f"{p.relative_to(ROOT)}: {a.strip()}" for a in asks if "127.0.0.1" not in a]
         self.assertEqual(left, [])
 
     def test_every_rust_test_target_is_run(self):

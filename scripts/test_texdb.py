@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import datetime
 import gzip
+import http.client
 import io
 import json
 import lzma
@@ -19,6 +20,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.error
 import zipfile
 from pathlib import Path
 from unittest import mock
@@ -52,6 +54,7 @@ from pkgdb import (
     tlpdb,
     totals,
     tree,
+    web,
     work,
 )
 from test_tlpdb_site import SATEX, entry, lists, load
@@ -1464,7 +1467,7 @@ class Jobs(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, contextlib.redirect_stderr(io.StringIO()):
             to, kept = Path(tmp, "lists"), Path(tmp, "kept")
             kept.mkdir()
-            with mock.patch.object(tlpdb.urllib.request, "urlopen", answer):
+            with mock.patch.object(web.urllib.request, "urlopen", answer), mock.patch.object(web.time, "sleep"):
                 self.assertEqual(tlpdb.fetch_lists(to, "https://r", kept, [2019, 2020]), [2019])
                 (kept / "tlpdb-2019.xz").write_bytes(lzma.compress(whole))
                 self.assertEqual(tlpdb.fetch_lists(to, "https://r", kept, [2019, 2020]), [])
@@ -1483,7 +1486,7 @@ class Jobs(unittest.TestCase):
             (kept / "tlpdb-2026.xz").write_bytes(lzma.compress(last))
             live = lambda url, **_: io.BytesIO((gzip if "releases/download" in url else lzma).compress(bare))
             with mock.patch.object(tlpdb, "newest_release", lambda _known: 2026):
-                with mock.patch.object(tlpdb.urllib.request, "urlopen", live):
+                with mock.patch.object(web.urllib.request, "urlopen", live):
                     self.assertEqual(tlpdb.fetch_lists(to, "https://r", kept, [2026]), [])
             got = gzip.decompress((to / "2026.gz").read_bytes()).split(b"\n\n")
         self.assertEqual(got[0], entry(b"a", 1, said % 1).strip())
@@ -1502,11 +1505,31 @@ class Jobs(unittest.TestCase):
         self.assertEqual(said(maybe), {"answer": "open", "error": "may raise: LaTeX Error: A."})
         self.assertEqual(said(maybe, sure), {"answer": "error", "error": "B", "at": ["a.sty", 1]})
 
+    def test_a_request_that_fails_for_a_moment_is_asked_again(self):
+        no = lambda code: urllib.error.HTTPError("u", code, "", {}, None)
+        cut, page = http.client.IncompleteRead(b""), io.BytesIO(b"page")
+        for answers, tries in (
+            ([OSError("certificate"), cut, page], 3),
+            ([no(404), page], 1),
+            ([cut, cut, cut, page], 3),
+        ):
+            ask = mock.Mock(side_effect=answers)
+            with (
+                mock.patch.object(web.urllib.request, "urlopen", ask),
+                mock.patch.object(web.time, "sleep"),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                if answers[tries - 1] is page:
+                    self.assertEqual(web.read("https://a")[0], b"page")
+                else:
+                    self.assertRaises(OSError, web.read, "https://a")
+            self.assertEqual(ask.call_count, tries)
+
     def test_the_list_says_its_release_not_the_calendar(self):
         """In January the mirrors still serve last year's release, and its packages still change."""
         for release, text in ((2026, b"name 00texlive.config\ndepend release/2026\n"), (2027, b"name a\n")):
             live = mock.Mock(side_effect=lambda *_, **__: io.BytesIO(lzma.compress(text)))
-            with mock.patch.object(tlpdb, "datetime") as today, mock.patch.object(tlpdb.urllib.request, "urlopen", live):
+            with mock.patch.object(tlpdb, "datetime") as today, mock.patch.object(web.urllib.request, "urlopen", live):
                 today.date.today.return_value = datetime.date(2027, 1, 1)
                 self.assertEqual(tlpdb.newest_release([]), release)
                 self.assertEqual(tlpdb.newest_release([2025, 2026]), 2026)
@@ -1577,7 +1600,7 @@ class Jobs(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.object(remote, "asked", fails),
-            mock.patch.object(remote.time, "sleep", slept.append),
+            mock.patch.object(web.time, "sleep", slept.append),
             mock.patch("sys.stderr"),
         ):
             Path(tmp, "own").mkdir()
@@ -1597,10 +1620,10 @@ class Jobs(unittest.TestCase):
         archive = io.BytesIO()
         with (
             mock.patch.object(remote, "asked", lambda *_: answers.pop(0)),
-            mock.patch.object(remote.time, "sleep"),
+            mock.patch.object(web.time, "sleep"),
             mock.patch("sys.stderr"),
         ):
-            remote.patiently(lambda: remote.artifact_into("o/r", 7, archive))
+            web.patiently(lambda: remote.artifact_into("o/r", 7, archive))
         self.assertEqual(archive.getvalue(), b"right")
 
     def test_an_archive_of_a_repository_is_fetched_once(self):

@@ -10,6 +10,7 @@ import time
 import urllib.error
 import urllib.request
 
+from . import web
 from .begin import satex_of
 from .jobs import BY_HAND, NIGHT, jobs_of
 from .machine import keep, read_kept
@@ -97,8 +98,8 @@ def changed_since(url, since=""):
     """`(content, the time it is of)`, the content None where it is still the one of the time `since`."""
     headers = {"User-Agent": AGENT} | ({"If-Modified-Since": since} if since else {})
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=120) as answer:
-            return answer.read(), answer.headers.get("Last-Modified", "")
+        data, answer = web.read(urllib.request.Request(url, headers=headers), timeout=120)
+        return data, answer.headers.get("Last-Modified", "")
     except urllib.error.HTTPError as e:
         if e.code != 304:
             raise

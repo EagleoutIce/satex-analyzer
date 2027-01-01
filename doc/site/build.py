@@ -16,7 +16,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 import bench_releases
 import site_names
 import tlpdb_site
-from pkgdb import letters, shards, tagging
+from pkgdb import letters, shards, tagging, web
 from pkgdb.pack import first_with_results, results
 from pkgdb.package_pages import loads_of
 from pkgdb.schema import Column, shard_of
@@ -2060,8 +2060,7 @@ def bulk_list(work, name, url, unpack, valid):
     path = work / name
     if not FAST:
         try:
-            with urllib.request.urlopen(url, timeout=60) as r:
-                data = unpack(r.read())
+            data = unpack(web.read(url)[0])
             if not valid(data):
                 raise ValueError("not the list expected")
             path.write_bytes(data)

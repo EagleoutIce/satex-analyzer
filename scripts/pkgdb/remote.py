@@ -1,7 +1,6 @@
 """What comes from elsewhere: CTAN's catalogue, archives, repositories and the kept pack."""
 
 import hashlib
-import http.client
 import io
 import json
 import os
@@ -12,11 +11,11 @@ import sys
 import tarfile
 import tempfile
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
 
+from . import web
 from .machine import keep, read_kept
 from .pack import unpack
 from .tlpdb import fetch_lists
@@ -169,10 +168,9 @@ class TooLarge(ValueError):
 
 def fetch(url, most):
     """The bytes behind an https address, `most` at most."""
-    with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=60) as r:
-        if not r.url.startswith("https://"):
-            raise ValueError(f"{url} leads to {r.url}")
-        data = r.read(most + 1)
+    data, answer = web.read(urllib.request.Request(url, headers={"User-Agent": AGENT}), most=most + 1)
+    if not answer.url.startswith("https://"):
+        raise ValueError(f"{url} leads to {answer.url}")
     if len(data) > most:
         raise TooLarge(f"the archive is larger than {most >> 20} MiB")
     return data
@@ -218,12 +216,12 @@ def latest(args):
     it makes would take the place of all that was found."""
     shutil.rmtree(args.to, ignore_errors=True)
     try:
-        listing = json.loads(patiently(lambda: asked(args.repo, f"actions/artifacts?name={args.name}&per_page=30").read()))
+        listing = json.loads(web.patiently(lambda: asked(args.repo, f"actions/artifacts?name={args.name}&per_page=30").read()))
         found = next(filter(is_ours, listing["artifacts"]), None)
         if not found:
             raise LookupError("no run made one")
         with tempfile.TemporaryFile() as archive:
-            patiently(lambda: artifact_into(args.repo, found["id"], archive))
+            web.patiently(lambda: artifact_into(args.repo, found["id"], archive))
             zipfile.ZipFile(archive).extractall(args.to)
         if args.name == PACK:
             unpack(args.to)
@@ -233,17 +231,6 @@ def latest(args):
             shutil.copytree(args.fallback, args.to)
         return print(f"::warning::no {args.name} of texdb.yml ({type(why).__name__}: {why}), {args.fallback or 'nothing'} instead")
     print(f"the {args.name} of {found['created_at']}")
-
-
-def patiently(ask, waits=(5, 30, 120)):
-    """What `ask` gives, asked again after each of the `waits` where the network fails."""
-    for wait in waits:
-        try:
-            return ask()
-        except (OSError, http.client.HTTPException) as why:
-            print(f"{type(why).__name__}: {why}, again in {wait} s", file=sys.stderr)
-            time.sleep(wait)
-    return ask()
 
 
 def artifact_into(repo, number, archive):
@@ -259,14 +246,4 @@ def asked(repo, path):
     headers = {"Accept": "application/vnd.github+json", "Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}"}
     request = urllib.request.Request(f"https://api.github.com/repos/{repo}/{path}", headers=headers)
     request.add_header("User-Agent", AGENT)
-    try:
-        return urllib.request.build_opener(NoRedirect).open(request, timeout=60)
-    except urllib.error.HTTPError as moved:
-        if moved.code not in (301, 302, 307, 308):
-            raise
-        return urllib.request.urlopen(moved.headers["Location"], timeout=60)
-
-
-class NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, *_):
-        return None
+    return web.opened(request)
