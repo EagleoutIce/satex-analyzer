@@ -1307,6 +1307,75 @@ class Jobs(unittest.TestCase):
         got = pack.not_lost(now, last)
         self.assertEqual((got["pages"]["a"], sorted(got["meta"]["releases"])), (old, ["2025", "2026"]))
 
+    def test_effects_left_out_of_a_row_say_that_they_are_exact(self):
+        page = lambda *rows: {"models": {"a.sty": {"models": [list(rows)]}}}
+        path = ("models", "a.sty", "models", "a/x", "effects")
+        self.assertTrue(gone.exact(path, page({"feature": "a/x"})))
+        self.assertFalse(gone.exact(path, page({"feature": "a/y"})), "the feature is gone with it")
+        self.assertFalse(gone.exact((*path[:4], "governs"), page({"feature": "a/x"})))
+
+    def test_an_empty_model_has_no_name(self):
+        empty = {"models": {"a.cls": {"models": [[], [{"feature": "a/x"}]]}}}
+        full = {"models": {"a.cls": {"models": [[{"feature": "a/x"}]]}}}
+        self.assertEqual(gone.lost(empty, full), [])
+        self.assertTrue(gone.lost(empty, {"models": {"a.cls": {"models": [[]]}}}), "the feature of the other one")
+
+    def test_a_cut_off_model_is_the_last_one_of_the_same_files(self):
+        model = lambda found: {"x.sty": {"models": [[{"feature": "x/a"}]], "in": {"2025": 0}, "open": {}} | found}
+        was = {"revs": {"2025": 1, "2026": 2}, "models": model({"in": {"2025": 0, "2026": 0}})}
+        cut = {"models": [], "in": {}, "open": {"2025": "stopped after 90 s", "2026": "stopped after 90 s"}}
+        page = {"revs": {"2025": 1, "2026": 3}, "models": model(cut | {"cut": {"2025": "v1"}})}
+        pack.kept_models(page, was, "old")
+        of = page["models"]["x.sty"]
+        self.assertEqual((of["in"], of["kept"], [*of["open"]]), ({"2025": 0}, {"2025": {"satex": "old", "cut": "v1"}},
+                                                                ["2026"]))
+        broken = {"revs": {"2025": 1}, "models": model({"in": {}, "open": {"2025": "exit code 1: satex: broke"}})}
+        pack.kept_models(broken, was, "old")
+        self.assertNotIn("kept", broken["models"]["x.sty"], "a run that ended says of its package what it says")
+
+    def test_a_kept_model_ends_with_the_next_satex_that_is_cut_off_too(self):
+        row = [{"feature": "x/a"}]
+        kept = {"models": [row], "in": {"2025": 0}, "open": {}, "kept": {"2025": {"satex": "old", "cut": "v1"}}}
+        was = {"revs": {"2025": 1}, "models": {"x.sty": kept}}
+        for satex, held in ("v1", True), ("v2", False):
+            of = {"models": [], "in": {}, "open": {"2025": "stopped after 90 s"}, "cut": {"2025": satex}}
+            pack.kept_models({"revs": {"2025": 1}, "models": {"x.sty": of}}, was, "newer")
+            self.assertEqual("2025" in of["in"], held, satex)
+        self.assertEqual(gone.lost({"kept": kept["kept"]}, {}), [], "the mark itself may go")
+
+    def test_keys_stay_only_while_their_writer_waits(self):
+        keys = lambda *names: {"keys": [{"n": n} for n in names]}
+        of = lambda **pages: {"pages": pages, "ctan": {}}
+        last = of(user=keys("user/own", "/pgf/starpoints", "/tikz/visible on"))
+        written = {"lib/w.tex": {"/tikz/visible on"}}
+        for loads, held in (
+            ({"lib/w.tex": False, "u.sty": True}, True),
+            ({"lib/w.tex": True, "u.sty": False}, False),
+            ({}, False),
+        ):
+            got = of(user=keys("user/own"), writer=keys("/pgf/star points"))
+            pack.kept_keys(got, last, pack.waiting_keys(loads, written), "old")
+            added = [{"kept": "old", "n": "/tikz/visible on"}] if held else []
+            self.assertEqual(got["pages"]["user"]["keys"], [{"n": "user/own"}, *added], loads)
+        self.assertEqual(pack.waiting_keys({"lib/w.tex": False}, {}), [], "no writer is known")
+
+    def test_a_record_with_the_script_s_own_error_counts_as_not_run(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            c = collection.Collection(Path(tmp), mock.Mock(), {}, 9, collection.Part.ALL)
+            c.digest = lambda *_: "k"
+            task = collection.Task(2026, "a", "tex/latex/a/a.sty", "inside", frozenset(), modeled=False)
+            for why, again in (f"no answer to explain: {collection.UNNAMED}, such as", True), ("Undefined", False):
+                old = {"key": "k", "recipe": inside.RECIPE, "places": {"x": why}, "skipped": []}
+                self.assertEqual(c.missing(task, old, 9), again, why)
+
+    def test_what_is_derived_from_the_commands_is_no_fact(self):
+        self.assertTrue(gone.derived(("files", "b.sty")) and gone.derived(("cmds", "\\x", "h")))
+        self.assertFalse(gone.derived(("cmds", "\\x")) or gone.derived(("cmds", "\\x", "args")))
+        was = {"files": ["a.sty", "b.sty"], "cmds": [{"n": "\\x", "f": 1, "args": "o"}]}
+        now = {"files": ["a.sty"], "cmds": [{"n": "\\x", "f": 0}]}
+        self.assertTrue(gone.redefined(("cmds", "\\x", "args"), was, now))
+        self.assertFalse(gone.redefined(("cmds", "\\x", "args"), was, was), "the same definition lost it")
+
     def test_a_year_without_a_list_leaves_the_others(self):
         whole = b"name a\n" + b"catalogue-license lppl\n" * 1001
 
@@ -2329,6 +2398,16 @@ class Verdicts(unittest.TestCase):
             own, _, _ = package_pages.commands(runs, {})
         self.assertEqual(own["\\x"]["sig"], "m")
 
+    def test_the_command_newenvironment_writes_with_its_end_is_an_environment(self):
+        entry = lambda **told: {"f": 0, "l": 1} | told
+        ends = lambda **told: {"\\y": entry(), "\\endy": entry(tag="environment", **told)}
+        for told, kind in ({"by": "\\newenvironment"}, "environment"), ({"by": "\\def"}, None):
+            record = {"files": ["a.tex"], "defs": ends(**told), "errors": []}
+            runs = mock.Mock(loaded={"a": record}, sets_anew=lambda *_: False)
+            with mock.patch.object(package_pages, "only_inside", return_value={}):
+                own, _, _ = package_pages.commands(runs, {})
+            self.assertEqual(own["\\y"].get("k"), kind)
+
     def test_changes_up_to_a_release_go_with_that_release_s_source(self):
         was = {"revs": {"2025": 1, "2026": 2}, "tls": {"2025": {"to": 2026}}}
         self.assertTrue(gone.explained(("tls", "2025"), was, {"revs": {"2025": 1, "2026": 3}}))
@@ -2356,19 +2435,22 @@ class Verdicts(unittest.TestCase):
 
     def test_the_end_of_an_environment_is_no_command_that_can_go(self):
         now = {"cmds": [{"n": "\\x", "k": "environment"}, {"n": "\\y", "k": "macro"}]}
-        self.assertTrue(gone.closes(("cmds", "\\endx"), {}, now))
+        self.assertTrue(gone.closes(("cmds", "\\endx"), now))
         for none in "\\endy", "\\endz", "\\x":
-            self.assertFalse(gone.closes(("cmds", none), {}, now))
-        self.assertFalse(gone.closes(("cmds", "\\endx", "keys"), {}, now), "a part of it that is lost")
-        row = lambda name, line: {"n": name, "f": 0, "l": line}
-        self.assertTrue(gone.closes(("cmds", "\\endy"), {"cmds": [row("\\y", 3), row("\\endy", 3)]}, now))
-        self.assertFalse(gone.closes(("cmds", "\\endy"), {"cmds": [row("\\y", 3), row("\\endy", 4)]}, now))
+            self.assertFalse(gone.closes(("cmds", none), now))
+        self.assertFalse(gone.closes(("cmds", "\\endx", "keys"), now), "a part of it that is lost")
+        two = {"cmds": [{"n": "\\foo", "f": 0, "l": 10}, {"n": "\\endfoo", "f": 0, "l": 10}]}
+        after = {"cmds": two["cmds"][:1]}
+        self.assertEqual(gone.lost(two, after), [("cmds", "\\endfoo")])
+        self.assertFalse(gone.closes(("cmds", "\\endfoo"), after), "two definitions on a line are no environment")
 
     def test_a_name_past_those_a_row_shows_is_not_gone(self):
-        row = lambda n: {"cmds": [{"n": "\\x", "fx": [f"\\{i}" for i in range(n)]}]}
-        path = ("cmds", "\\x", "fx", "\\last")
-        self.assertTrue(gone.crowded(path, row(package_pages.CREATED)))
-        self.assertFalse(gone.crowded(path, row(package_pages.CREATED - 1)))
+        names = [f"\\m{i:02}" for i in range(package_pages.CREATED)]
+        row = lambda fx: {"cmds": [{"n": "\\x", "fx": fx}]}
+        path = lambda name: ("cmds", "\\x", "fx", name)
+        self.assertTrue(gone.crowded(path("\\z"), row(names)))
+        self.assertFalse(gone.crowded(path("\\a"), row(names)), "it would be shown, so it is not created")
+        self.assertFalse(gone.crowded(path("\\z"), row(names[1:])), "all are shown")
 
     def test_what_a_load_that_stopped_told_is_not_gone_with_one_that_loads(self):
         failed, loads = {"engines": {"pdflatex": "error: no font"}}, {"engines": {"lualatex": "ok"}}
@@ -2378,6 +2460,15 @@ class Verdicts(unittest.TestCase):
         for was, now in (loads, loads), (failed, failed), ({}, loads):
             self.assertFalse(gone.loads_first(path, was, now))
         self.assertFalse(gone.loads_first(("engines", "pdflatex"), failed, loads))
+        # an error that a run of pdfTeX no longer raises takes no command with it
+        was = {"engines": {"pdflatex": "error: x"}, "cmds": [{"n": "\\a"}, {"n": "\\b"}]}
+        now = {"engines": {"pdflatex": "ok"}, "cmds": []}
+        for lost in gone.lost(was, now):
+            self.assertFalse(gone.loads_first(lost, was, now), lost)
+        self.assertTrue(gone.loads_first(("loads", "package CJK"), failed, loads | {"runsin": ["lualatex"]}))
+        own = ("own", "a.sty", "loads", "package CJK")
+        now = {"own": {"a.sty": loads}, "runsin": ["lualatex"]}
+        self.assertTrue(gone.loads_first(own, {"own": {"a.sty": failed}}, now))
 
     def test_a_load_that_fails_with_a_shell_too_says_what_the_shell_run_did(self):
         stops = lambda why: {"occurrences": [{"kind": "error", "detail": why}]}

@@ -1,5 +1,6 @@
 """What one run says of one file of a package, reduced to the kept record."""
 
+import collections
 import json
 from pathlib import Path
 
@@ -82,6 +83,12 @@ def reduced(got, own, kernel, dist):
     rel = lambda r: (r.get("path") or "").removeprefix(f"{dist}/")
     mine = lambda r: rel(r) in own
     files, others, defs, redefined = [], set(), {}, set()
+    # the keys that a load made and another file of the tree writes, by that file: its package's page shows them
+    elsewhere = collections.defaultdict(set)
+    for r in got.get("keys", []):
+        writer = r.get("defined") or {}
+        if writer and not mine(writer) and not r.get("internal") and rel(writer) != (writer.get("path") or ""):
+            elsewhere[rel(writer)].add(r["key"])
     for r in got["side-effects"]:
         name = r["name"]
         if r["tag"] == "variable-definition":
@@ -123,6 +130,7 @@ def reduced(got, own, kernel, dist):
             # `defined` is where it is written, `path` may be the load that made it
             if mine(r.get("defined") or r) and not r.get("internal")
         ],
+        "elsewhere": {file: sorted(keys) for file, keys in sorted(elsewhere.items())},
         "tagging": {r["name"]: r["detail"] for r in got.get("tagging", []) if r["kind"] == "status"},
     }
 

@@ -125,6 +125,9 @@ def range_of(text):
         raise argparse.ArgumentTypeError(str(why)) from None
 
 
+UNNAMED = "`explain` needs a name"  # satex's refusal of a query that [`inside`] no longer sends
+
+
 class Part(enum.StrEnum):
     """What is made again of a record that another satex made."""
 
@@ -180,6 +183,9 @@ class Collection:
     def missing(self, task, old, limit):
         """Whether the kept record `old` of a run does not answer it."""
         if not settled(old, self.digest(task.year, task.own), limit) or self.changed(task.year, old):
+            return True
+        # an error of the script's own query is no answer
+        if task.stage == "inside" and any(UNNAMED in why for why in old.get("places", {}).values()):
             return True
         if task.stage == "inside" and "failed" not in old and (
             old.get("recipe") != inside.RECIPE or self.skipped_in_vain(task, old)

@@ -13,12 +13,12 @@ from pathlib import Path
 import texwords
 
 from .begin import satex_of
-from .gone import compared, vanished
+from .gone import compared, unspaced, vanished
 from .jobs import parts_after, parts_of
 from .machine import read_kept
 from .one_run import lost
 from .package_pages import ENGINE, NAMED, package_page, unsettled
-from .running import STEPS
+from .running import KILLED, STEPS
 from .schema import NOT_RUN, ONLY, PACK_PARTS, SCHEMA, shard_of
 from .tlpdb import place, releases_of
 from .tree import starts
@@ -79,9 +79,17 @@ class Seen:
     def __init__(self):
         self.programs, self.clocks, self.kernels = set(), {}, {}
         self.seconds, self.open = {}, {}
+        self.loads = {}  # release: {file: whether its record says what others write}
+        self.elsewhere = {}  # release: {writing file: keys}
 
-    def add(self, name, year, record):
+    def add(self, name, year, record, file=None):
+        """`file`: that of a load."""
         year = str(year)
+        if file:  # one kept after a later try failed has had its run
+            self.loads.setdefault(year, {})[file] = "elsewhere" in record or "again" in record
+            written = self.elsewhere.setdefault(year, {})
+            for writer, keys in record.get("elsewhere", {}).items():
+                written.setdefault(writer, set()).update(keys)
         self.programs.add(record.get("program", ""))
         self.clocks[year] = max(self.clocks.get(year, ""), record.get("clock", ""))
         kernel = record.get("kernel", "")
@@ -126,8 +134,8 @@ def tree_pages(kept, releases, kernels):
         # a record of a file that no run begins with any more is an old one: it is not read
         files = {y: set(starts(releases[y][name])) for y in have}
         runs = {k: r for k, r in records(kept.out / "raw" / name, key).items() if k[0] in files.get(k[1], ())}
-        for (_, year, _), record in runs.items():
-            seen.add(name, year, record)
+        for (file, year, stage), record in runs.items():
+            seen.add(name, year, record, file if stage == "load" else None)
         with_older(runs, kernels)
         for y in have:
             if why := open_runs(runs, y, ("load", "lint") if y == years[-1] else ("load",)):
@@ -243,6 +251,7 @@ def gathered(out, releases):
         "meta": {
             "schema": SCHEMA,
             "satex": sorted(seen.programs),
+            "waiting": waiting_keys(seen.loads.get(str(newest), {}), seen.elsewhere.get(str(newest), {})),
             "steps": STEPS,
             "releases": {str(y): about(y) for y in years},
         },
@@ -250,6 +259,53 @@ def gathered(out, releases):
         "manuals": texwords.shared(kept.packed(f"manuals-{newest}.json.gz", {})),
         "containers": containers(newest, releases[newest]),
     }
+
+
+def waiting_keys(loads, elsewhere):
+    """The keys whose writing file has a run that does not yet show them as its package's. `loads` are `{file: whether
+    its record says what others write}` of a release, `elsewhere` `{writing file: keys}` of what records say."""
+    return sorted(set().union(*(keys for file, keys in elsewhere.items() if not loads.get(file, True))))
+
+
+def cut_off(why):
+    """Whether a run ended before it could tell anything of its package."""
+    return why.startswith((NOT_RUN, KILLED, "stopped after")) or "satex: stopped:" in why
+
+
+def kept_models(page, was, satex):
+    """Gives each release of `page` whose feature model was cut off the one `was` has of the same files, and says in
+    `kept` which satex made it and which was first cut off. Once another one is cut off too, it is kept no more."""
+    same = all(page.get(k) == was.get(k) for k in ("archive", "commit"))
+    for name, of in page.get("models", {}).items():
+        last = was.get("models", {}).get(name)
+        for year, why in list(of["open"].items()):
+            if not (same and last and year in last["in"] and cut_off(why)):
+                continue
+            if page.get("revs", {}).get(year) != was.get("revs", {}).get(year):
+                continue
+            mark = last.get("kept", {}).get(year) or {"satex": satex, "cut": None}
+            cut = of.get("cut", {}).get(year)
+            if cut and mark["cut"] and cut != mark["cut"]:
+                continue
+            rows = last["models"][last["in"][year]]
+            if rows not in of["models"]:
+                of["models"].append(rows)
+            of["in"][year] = of["models"].index(rows)
+            of.setdefault("kept", {})[year] = mark | {"cut": mark["cut"] or cut}
+            del of["open"][year]
+
+
+def kept_keys(got, last, waiting, satex):
+    """Puts back the keys of `waiting` that stand on no page now: the runs that would show them are yet to be made."""
+    pages = [page for kind in ("pages", "ctan") for page in got[kind].values()]
+    stands = {unspaced(key["n"]) for page in pages for key in page.get("keys") or ()}
+    waiting = {unspaced(key) for key in waiting} - stands
+    for kind in ("pages", "ctan"):
+        for name, page in got[kind].items():
+            rows = last[kind].get(name, {}).get("keys") or ()
+            if gone := [{"kept": satex} | row for row in rows if unspaced(row["n"]) in waiting]:
+                have = {row["n"] for row in page.get("keys") or ()}
+                page["keys"] = [*(page.get("keys") or ()), *(row for row in gone if row["n"] not in have)]
 
 
 def containers(year, packages):
@@ -349,6 +405,12 @@ def not_lost(got, last):
         if not got[k] and last[k]:
             got[k] = last[k]
             got["meta"].setdefault("stale", []).append(k)
+    satex = ", ".join(last["meta"]["satex"])
+    for kind in ("pages", "ctan"):
+        for name, page in got[kind].items():
+            if name in last[kind]:
+                kept_models(page, last[kind][name], satex)
+    kept_keys(got, last, got["meta"].get("waiting", ()), satex)
     got["dates"] = {y: d for y, d in last["dates"].items() if DATE.match(d)} | got["dates"]
     got["meta"]["releases"] = last["meta"]["releases"] | got["meta"]["releases"]
     got["meta"]["satex"] = sorted({*got["meta"]["satex"], *last["meta"]["satex"]})

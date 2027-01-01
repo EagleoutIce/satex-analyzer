@@ -219,7 +219,7 @@ def only_inside(runs, documented, known, files):
 
 def commands(runs, documented):
     """The commands the package defines, those it sets anew, and the files both are in."""
-    own, changed, files = {}, {}, []
+    own, changed, files, ended = {}, {}, [], set()
     # what the run of the file itself says of a command's arguments goes before what another file leaves open
     explained = lambda name, entry: "tag" in entry or not any(
         "tag" in r["defs"].get(name, ()) for r in runs.loaded.values()
@@ -230,6 +230,8 @@ def commands(runs, documented):
             if anew and r.get("checked") != CHECKED:
                 continue  # whether its meaning is another one is not known yet
             ends = entry.get("tag") == "environment" and name.startswith("\\end") and "\\" + name[4:] in r["defs"]
+            if ends and entry.get("by") == "\\newenvironment":
+                ended.add("\\" + name[4:])  # it wrote both
             if ends or not public(name) or not explained(name, entry):
                 continue
             path = r["files"][entry["f"]]
@@ -242,6 +244,9 @@ def commands(runs, documented):
                 files.append(path)
             (changed if anew else own)[name] = command(name, entry, documented) | {"f": files.index(path)}
     own |= only_inside(runs, documented, own | changed, files)
+    for row in (*own.values(), *changed.values()):
+        if row["n"] in ended:
+            row.setdefault("k", "environment")
     return own, changed, files
 
 

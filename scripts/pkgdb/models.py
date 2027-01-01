@@ -91,6 +91,8 @@ def history(runs, revisions):
             model = best[revisions.get(year) or year]
             if "open" in model:
                 of["open"][str(year)] = model["open"]
+                if "satex" in model:
+                    of.setdefault("cut", {})[str(year)] = model["satex"]
                 continue
             if model["rows"] not in of["models"]:
                 of["models"].append(model["rows"])

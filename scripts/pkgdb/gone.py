@@ -10,7 +10,7 @@ CALLED = ("n", "name", "feature", "id")  # what an entry of a list is called
 NAMED = ("cmds", "keys", "changed")  # fields whose entries are one of a kind over all pages
 # what says what is not done or wrong, or what one run cost: less of it is no loss
 FAULTS = {"analyzed", "issues", "lint", "lintAll", "open", "run", "stopped", "unchecked", "unexplained", "unsure",
-          "untried", "why", "missing", "failed", "still", "events", "note", "errors"}
+          "untried", "why", "missing", "failed", "still", "events", "note", "errors", "kept", "cut"}
 
 
 def names(value, at=()):
@@ -25,7 +25,7 @@ def names(value, at=()):
             if isinstance(v, dict):
                 called = next((str(v[k]) for k in CALLED if k in v), "")
                 yield from names(v, (*at, called) if called else at)
-            elif isinstance(v, list) and all(isinstance(x, str) for x in v):
+            elif isinstance(v, list) and v and all(isinstance(x, str) for x in v):  # an empty one names nothing
                 yield (*at, " ".join(v[:2]))  # a row without field names: its first two cells say which
             elif isinstance(v, str):
                 yield (*at, v)
@@ -82,31 +82,70 @@ def unread(path):
     return any("\x02" in part for part in path)
 
 
-def closes(path, was, now):
-    """Whether `path` is the `\\end…` command of an environment the page has: its other command is one, or was
-    written with it, at the same line, as `\\newenvironment` does."""
+def closes(path, now):
+    """Whether `path` is the `\\end…` command of an environment the page has."""
     if path[0] != "cmds" or len(path) != 2 or not path[1].startswith("\\end"):
         return False
     begin = "\\" + path[1].removeprefix("\\end")
-    at = {c["n"]: (c.get("f"), c["l"]) for c in was.get("cmds", ()) if "l" in c}
-    written = begin in at and at[begin] == at.get(path[1])
-    return any(c["n"] == begin and (written or c.get("k") == "environment") for c in now.get("cmds", ()))
+    return any(c["n"] == begin and c.get("k") == "environment" for c in now.get("cmds", ()))
 
 
 def crowded(path, now):
-    """Whether `path` is a name a command creates, of which the page shows only the first, and shows as many now."""
+    """Whether `path` is a name a command creates that sorts after the last one its row has room to show."""
     if path[0] not in ("cmds", "changed") or len(path) != 4 or path[2] != "fx":
         return False
-    return any(c["n"] == path[1] and len(c.get("fx", ())) == CREATED for c in now.get(path[0], ()))
+    rows = (c.get("fx", []) for c in now.get(path[0], ()) if c["n"] == path[1])
+    return any(len(fx) == CREATED and fx == sorted(fx) and path[3] > fx[-1] for fx in rows)
 
 
 def loads_first(path, was, now):
-    """Whether no engine loaded the file of `path` and one does now: what a load says that stops at an error is no
-    fact of the package, such as the catcodes of expl3 that it leaves on."""
+    """Whether no engine loaded the file of `path` and one does now, and `path` is of the run that stopped: the
+    catcodes it left on, as of expl3, or a fact of the engine it was read with, where the page is read with another."""
+    read = was.get("runsin"), now.get("runsin")  # the engines of the package's facts, also of its own files'
     if path[0] == "own" and len(path) > 2:
         was, now, path = was["own"][path[1]], now.get("own", {}).get(path[1], {}), path[2:]
     loads = lambda page: "ok" in page.get("engines", {}).values()
-    return path[0] not in ("engines", "works") and "engines" in was and not loads(was) and loads(now)
+    if path[0] in ("engines", "works") or "engines" not in was or loads(was) or not loads(now):
+        return False
+    catcodes = path[0] == "effects" and path[-1].startswith(("catcode of ", "was "))
+    return catcodes or bool(read[1]) and read[0] != read[1]
+
+
+def unspaced(name):
+    """A key as it is read where spaces are none, as between `\\ExplSyntaxOn` and `\\ExplSyntaxOff`."""
+    return name.replace(" ", "")
+
+
+def derived(path):
+    """Whether `path` is made of what is compared by itself, or is shown by no page: the list of the files that the
+    commands are told from, and the hash of a command's definition."""
+    if path[0] == "files":
+        return len(path) == 2
+    return path[0] in ("cmds", "changed") and len(path) == 3 and path[2] == "h"
+
+
+def redefined(path, was, now):
+    """Whether `path` is what a command takes, and the page tells the command from another file's definition now,
+    of which that says nothing."""
+    if path[0] not in ("cmds", "changed") or len(path) != 3 or path[2] not in ("args", "sig", "use"):
+        return False
+
+    def files(page):
+        rows = [c for field in ("cmds", "changed") for c in page.get(field, ()) if c["n"] == path[1] and "f" in c]
+        return {page["files"][c["f"]] for c in rows}
+
+    before, after = files(was), files(now)
+    return bool(before and after) and not before & after
+
+
+def exact(path, now):
+    """Whether `path` says how sure a feature's effects are, and the page has the feature without that in every model
+    of the file: [`models.row_of`] leaves it out of an exact row."""
+    if path[0] != "models" or len(path) != 5 or path[4] != "effects":
+        return False
+    models = now.get("models", {}).get(path[1], {}).get("models", ())
+    rows = [row for rows in models for row in rows if row["feature"] == path[3]]
+    return bool(rows) and not any("effects" in row for row in rows)
 
 
 def explained(path, was, now):
@@ -187,6 +226,7 @@ def compared(old, new):
         for path in names(page)
         if len(path) == 2 and path[0] in NAMED
     }
+    stands |= {("keys", unspaced(name)) for field, name in stands if field == "keys"}
     for kind, of in parts(old):
         for name, was in of.items():
             now = have.get(kind, {}).get(name)
@@ -197,8 +237,9 @@ def compared(old, new):
             if kind in ("pages", "ctan", "git"):
                 for path in lost(was, now):
                     of_source = explained(path, was, now) or narrowed(path, was, now)
-                    no_name = unasked(path, now) or unread(path) or closes(path, was, now)
+                    no_name = unasked(path, now) or unread(path) or closes(path, now)
                     no_loss = no_name or crowded(path, now) or loads_first(path, was, now)
+                    no_loss = no_loss or kind != "git" and (derived(path) or redefined(path, was, now) or exact(path, now))
                     if path not in stands and not of_source and not no_loss:
                         said(f"{kind}: {path[0]}", f"{name} {'/'.join(path[1:])}".strip())
             elif kind == "manuals":
