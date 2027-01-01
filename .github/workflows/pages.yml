@@ -399,11 +399,52 @@ jobs:
           retention-days: 7
           overwrite: true
 
+  # The TeX caches the playground's server warms up with (kernels, packages), built once and handed to every part of
+  # `e2e`. They are keyed by satex's sources and the files' contents, so another container takes them. Failing, each part
+  # builds its own.
+  tex-caches:
+    name: TeX caches for the browser scenarios
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    continue-on-error: true
+    permissions:
+      contents: read
+      actions: read
+    container: texlive/texlive:latest@sha256:24face11dc1c64a6e650356a90ea8624d28ebabd83c2d5d7e4f611816d204b68
+    steps:
+      - *tools
+      - *checkout
+      - *trusted
+      - name: Build each example once
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 scripts/ci-await-artifact.py satex-listing generate target/ci satex.ready
+          chmod +x target/ci/satex
+          export SATEX_CACHE="$GITHUB_WORKSPACE/target/tex-caches"
+          satex="$GITHUB_WORKSPACE/target/ci/satex"
+          warm=$(mktemp -d)
+          cp -r doc/site/examples/. "$warm" && cd "$warm"
+          for main in $(grep -l '\\documentclass' ./*.tex); do
+            "$satex" --format json --set compile.wait=true compile -f "$main" > /dev/null || true
+          done
+          # what is keyed by this program's file helps no other job
+          rm -f "$SATEX_CACHE"/document-* "$SATEX_CACHE"/checkpoints-* "$SATEX_CACHE"/background.*
+          tar -C "$SATEX_CACHE" -cf - . | gzip -1 > "$GITHUB_WORKSPACE/target/tex-caches.tar.gz"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: tex-caches
+          path: target/tex-caches.tar.gz
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
   # Every browser scenario (doc/site/e2e) that shows a feature working, on the very site that deploys next (`publish`
   # judges the results). Only the measures of speed are left to `e2e-all`.
   e2e:
     name: Browser scenarios (${{ matrix.shard }})
-    needs: generate
+    needs: [generate, tex-caches]
     if: ${{ !cancelled() && needs.generate.outputs.site == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -430,6 +471,16 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
       - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: ./.github/actions/built-site
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        continue-on-error: true
+        with:
+          name: tex-caches
+          path: target
+      - name: Take the TeX caches
+        run: |
+          echo "SATEX_CACHE=$GITHUB_WORKSPACE/target/tex-caches" >> "$GITHUB_ENV"
+          mkdir -p target/tex-caches
+          [ ! -f target/tex-caches.tar.gz ] || tar -xzf target/tex-caches.tar.gz -C target/tex-caches
       # ends before the job does, so that what ran is still uploaded
       - name: Run the scenarios
         timeout-minutes: 38
@@ -700,7 +751,7 @@ jobs:
   # Every fault of the run in one list, on its summary page: also of the jobs that report without blocking.
   findings:
     name: What failed, in one list
-    needs: [wasm, generate, types, listings, early, early-e2e, e2e, e2e-all, packages, checks, publish, green, report]
+    needs: [wasm, generate, types, listings, early, early-e2e, tex-caches, e2e, e2e-all, packages, checks, publish, green, report]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
