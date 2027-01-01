@@ -10,10 +10,16 @@ from .tree import places, sums
 
 def settled(old, key, limit):
     """Whether the kept record `old` answers a run of files with this `key` and `limit` seconds."""
-    if not old or old["key"] != key:
+    if not old or old["key"] != key or "again" in old:
         return False
     failed = old.get("failed", "")
     return not failed.startswith((NOT_RUN, KILLED)) and ("stopped after" not in failed or old["limit"] >= limit)
+
+
+def unfinished(record, limit):
+    """Whether another run of `limit` seconds may explain more commands: time ended the last one, which still found
+    some."""
+    return bool(record.get("unexplained")) and (not record.get("ended") or record["limit"] < limit)
 
 
 def cut_off(record):

@@ -24,7 +24,7 @@ from .models import feature_model
 from .news import asked
 from .one_run import ERRORS, LOAD, answer, cost, elsewhere, engines_of, explain, reduced
 from .remote import MOST_FETCHED, TooLarge, at_commit, extra_list, extra_name, fetch, fetched, unpacked
-from .records import finished, settled, whole
+from .records import finished, settled, unfinished, whole
 from .schema import FORMAT, NOT_RUN, ONLY, Depth
 from .tlpdb import place, releases_of
 from .work import work_off
@@ -116,7 +116,7 @@ def outside(runner, tree, root, kept, label, newest, limit, release, digest):
         for stage, run in stages:
             at = kept_as(stage)
             old = read_kept(at)
-            if settled(old, key, limit) and old["satex"] == runner.version:
+            if settled(old, key, limit) and old["satex"] == runner.version and not unfinished(old, limit):
                 continue
             spent = runner.spent[threading.get_ident()]
             needs = {"load": old if old and old["key"] == key else None, "inside": read_kept(kept_as("load")) or {}}
@@ -211,7 +211,8 @@ def ctan(args):
             """Whether the package has no record for the marks `by`."""
             old, mark = read_kept(runner.out / key / "done.json.gz") or {}, mark_of(runner, entries[key])
             known = re.fullmatch(r"/[\w./+@~-]+", path_of(key)) and ".." not in path_of(key)
-            return known and (key in fresh or not {k: mark[k] for k in by}.items() <= old.items())
+            marked = {k: mark[k] for k in by}.items() <= old.items()
+            return known and (key in fresh or not marked or open_ended(runner.out / key, tree.year, args.timeout))
 
         marks = [k for k in mark_of(runner, {}) if k != "satex"]
         keys = sorted(only, key=macros_first)
@@ -225,9 +226,17 @@ def ctan(args):
         left = len(todo) - len(made)
         print(f"{len(made)} packages run, {left} left", flush=True)
         shard = f"ctan-{args.shard[0]}-{args.shard[-1]}" if args.shard else "ctan-a-z"
-        keep_left(out, tree.year, shard, *(len({*of} - made) for of in (missing, stale)))
+        # the next run goes on where time ended one of this
+        ended = {key for key in made if not open_ended(runner.out / key, tree.year, args.timeout)}
+        keep_left(out, tree.year, shard, *(len({*of} - ended) for of in (missing, stale)))
         if todo and not made:
             sys.exit(f"{left} packages are due and none was run")
+
+
+def open_ended(folder, year, limit):
+    """Whether time ended a load kept in `folder` before all that another run would find."""
+    loads = [read_kept(at) or {} for at in folder.glob(f"*.{year}.load.json.gz")]
+    return any("again" in load or unfinished(load, limit) for load in loads)
 
 
 def mark_of(runner, entry):

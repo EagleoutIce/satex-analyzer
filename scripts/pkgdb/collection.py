@@ -35,7 +35,7 @@ from .one_run import (
 from .pack import unpack
 from .package_pages import loads_of, users_of
 from .progress import Progress
-from .records import cut_off, finished, settled, whole
+from .records import cut_off, finished, settled, unfinished, whole
 from .schema import FORMAT, KERNEL, NOT_RUN, Depth
 from .tlpdb import package_list, read, releases_in
 from .tree import STYLE, digest, main_file, opening, own_tex, starts, sums
@@ -200,6 +200,8 @@ class Collection:
             return True
         unconfirmed = task.package != KERNEL and old.get("checked") != CHECKED
         if unconfirmed or task.modeled and models.due(task.path, old, old.get("limit", 0) < limit):
+            return True
+        if old["depth"] == Depth.EXPLAINED and unfinished(old, limit):
             return True
         return old["depth"] < task.depth or cut_off(old) and old.get("limit", 0) < limit
 

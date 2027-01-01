@@ -230,6 +230,8 @@ def explain(runner, tree, full, own, record, limit, root, dirs=(), batches=(), e
         for n in names:  # one the file may define on another path, or that another file has taken over since
             if "tag" not in defs[n]:
                 del defs[n]
+    found = any("tag" in defs.get(n, ()) for n in todo if n not in told)
+    record["ended"] = not (parts or dear) or not found
     for n in told.keys() & defs.keys():
         if "tag" not in defs[n]:
             defs[n] |= told[n]

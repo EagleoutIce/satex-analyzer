@@ -976,11 +976,43 @@ class Sources(unittest.TestCase):
         self.assertEqual(said, {n: "new" if n in asked else "old" for n in names})
         self.assertNotIn("unexplained", made)
 
+    def test_a_run_goes_on_until_it_finds_nothing_more(self):
+        names, asked = ["\\" + "x" * (i + 1) for i in range(2 * one_run.AT_ONCE)], []
+
+        def ask(_tree, _file, queries, *_, **__):
+            asked.append(queries[0]["names"])
+            rows = [{"name": n, "tag": "macro", "path": "/d/a.sty", "line": 3} for n in asked[-1]]
+            return {"explain": rows}, "", 90
+
+        before, due = None, []
+        for _ in range(2):
+            made = {"defs": {n: {"f": 0, "l": 3} for n in names}, "files": ["a.sty"], "redefines": [], "limit": 90}
+            one_run.explain(mock.Mock(ask=ask), None, None, {"a.sty"}, made, 90, "/d", before=before)
+            due.append((made.get("unexplained"), records.unfinished(made, 90)))
+            before = made
+        self.assertEqual(due, [(one_run.AT_ONCE, True), (None, False)])
+        self.assertEqual(sorted(asked[0] + asked[1]), sorted(names))
+        cut = {"unexplained": 1, "limit": 90}
+        self.assertTrue(records.unfinished(cut, 90), "a record of before this was told")
+        self.assertEqual([records.unfinished(cut | {"ended": True}, limit) for limit in (90, 91)], [False, True])
+
+    def test_a_package_of_ctan_is_due_while_a_load_of_it_goes_on(self):
+        full, more = {"key": "k", "limit": 60}, {"key": "k", "limit": 60, "unexplained": 3}
+        for loads, due in (((full,), False), ((full, more), True), ((more | {"ended": True},), False),
+                           ((full | {"again": "stopped after 60 s"},), True)):
+            with tempfile.TemporaryDirectory() as tmp:
+                for i, load_ in enumerate(loads):
+                    machine.keep(Path(tmp, f"{i}.sty.2026.load.json.gz"), load_)
+                machine.keep(Path(tmp, "0.sty.2026.lint.json.gz"), more)
+                self.assertEqual(outside.open_ended(Path(tmp), 2026, 60), due, loads)
+
     def test_a_slow_machine_takes_no_record_away(self):
         good = {"key": "k", "format": 1, "said": {"luatex": {"answer": "ok"}}}
         cut = good | {"said": {"luatex": {"answer": "open", "error": "stopped after 60 s"}}}
         self.assertEqual(records.whole(cut, good), good | {"again": "stopped after 60 s"})
         self.assertEqual(records.whole(good | {"failed": "stopped after 9 s"}, good)["again"], "stopped after 9 s")
+        kept = records.whole(cut, good) | {"limit": 60}
+        self.assertEqual([records.settled(of, "k", 60) for of in (kept, good)], [False, True])
         other, failed = good | {"key": "other"}, good | {"failed": ""}
         for new, old in ((good, cut), (cut, None), (cut, cut), (cut, other), (cut, failed)):
             self.assertIs(records.whole(new, old), new)
