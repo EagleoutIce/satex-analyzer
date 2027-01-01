@@ -31,7 +31,7 @@ done
 tree=
 if [ "$tier" = release ]; then
     [ $# = 0 ] || { echo "e2e: release takes no options" >&2; exit 2; }
-    unset E2E_SERVER E2E_SITE E2E_SITE_SRC
+    unset E2E_SERVER E2E_SITE E2E_SITE_SRC E2E_SMOKED
     tree=$(scripts/e2e-stamp.sh tree)
     cargo playground --build-only
     set -- --out "target/e2e/release-$tree" --resume
@@ -42,7 +42,7 @@ server=${E2E_SERVER:-target/playground/satex-playground}
 
 # A dead analyzer fails here in a second, not in every scenario.
 site=${E2E_SITE:-target/site}
-node doc/site/e2e/smoke.mjs "$site" || { echo "e2e: the built wasm does not analyze: no scenario run (rebuild with cargo playground)" >&2; exit 1; }
+[ -n "${E2E_SMOKED:-}" ] || node doc/site/e2e/smoke.mjs "$site" || { echo "e2e: the built wasm does not analyze: no scenario run (rebuild with cargo playground)" >&2; exit 1; }
 
 # The GiB this job can still take: the machine's, and what each memory cap above it leaves.
 room() {

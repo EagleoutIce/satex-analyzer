@@ -145,9 +145,10 @@ jobs:
             site-work/satex-cache-*
           # Each entry names what it was made from, so what is left of other sources' runs is right to go on from. The
           # second name: a cache cannot be replaced, and the first held one of a cancelled run.
-          key: &memory site-memo-2-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}-whole
+          key: &memory site-memo-4-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}-whole
           restore-keys: &memories |
-            site-memo-2-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}-
+            site-memo-4-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}-
+            site-memo-4-
             site-memo-2-
             site-memo-3b2ef9b9
 
@@ -212,7 +213,7 @@ jobs:
         if: failure() && steps.site.outcome == 'failure'
         with:
           path: *remembered
-          key: site-memo-2-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          key: site-memo-4-${{ hashFiles('Cargo.lock', 'crates/**', 'src/**') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # No `continue-on-error`: a wasm that stops on a small document must never deploy.
       - name: Check that the analyzer runs in the browser build
@@ -419,6 +420,8 @@ jobs:
       E2E_JOBS: '1'
       E2E_SITE: site
       E2E_SERVER: target/ci/satex-playground
+      # job `generate` ran the smoke test on this site
+      E2E_SMOKED: '1'
     steps:
       - name: Install Chromium
         run: |

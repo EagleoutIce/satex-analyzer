@@ -182,6 +182,8 @@ def save_listings(after=0):
 
 BINARY, KEY, VIEW, FRESH, FAST, SATEX = "", "", "", False, False, None
 MEMO_USED = set()
+# What this build computed anew, for its last lines: the rest was remembered.
+MADE, LISTED_ANEW = [], []
 SKIPPED = []
 LISTING_SECONDS = 240
 FAULTS = []
@@ -227,6 +229,7 @@ def memo(work, label, parts, make, key="", later=None, reuse=True, stale=False):
         SKIPPED.append(label)
         return pickle.loads(last.read_bytes()) if last else later
     skipped, lacking = len(SKIPPED), len(LEFT_OUT)
+    MADE.append(label)
     value = make()
     # nor one that lacks something: the next build tries again, and says so again
     if value is not None and len(LEFT_OUT) == lacking and (len(SKIPPED) == skipped or stale):
@@ -286,8 +289,13 @@ def tree_digest(root):
 
 
 def installation_stamp():
-    lsr = run("kpsewhich", "--all", "ls-R").split()
-    return ";".join(f"{p}:{os.stat(p).st_mtime_ns}" for p in sorted(lsr))
+    """What TeX files are installed. Where TeX Live has its package database, its revisions and the file lists name it:
+    alike in every container of one image after the same installs, while the times of the `ls-R` files differ."""
+    lsr = sorted(run("kpsewhich", "--all", "ls-R").split())
+    database = Path(run("kpsewhich", "-var-value", "TEXMFROOT").strip()) / "tlpkg/texlive.tlpdb"
+    if not database.is_file():
+        return ";".join(f"{p}:{os.stat(p).st_mtime_ns}" for p in lsr)
+    return digest(b"\0".join([database.read_bytes(), *(p.encode() + b"\0" + Path(p).read_bytes() for p in lsr)]))
 
 
 STUCK = set()
@@ -304,6 +312,7 @@ def files_read(satex, flags, doc, cwd, env, config=b"", absent=False):
         if (job, inputs) in STUCK:
             return []
         engine = " ".join(flags[1::2])
+        LISTED_ANEW.append(job)
         try:
             done = proc([str(satex), *flags, "query", "files", "-f", str(doc), "--format", "json"],
                         cwd=cwd, env=env, capture_output=True, text=True, timeout=LISTING_SECONDS)
@@ -2733,11 +2742,13 @@ def main():
         sem.load_primitives(SATEX, work / "primitives.json")
     listings = LISTINGS_FILE = work / "listings.json"
     STAMP = installation_stamp() + ("" if args.keep_listings else ";" + KEY)
+    print(f"playground: listings hold for {digest(STAMP.encode())}", file=sys.stderr)
     if listings.exists() and not args.fresh:
         # a listing with a name no file has is an older satex's fault: listed again
         LISTINGS.update((k, v) for k, v in json.loads(listings.read_text()).items() if isinstance(v, dict) and all(map(str.isprintable, v["paths"])))
     if args.listings_only:
         bundle(SATEX, work, listings_only=True, share=args.share)
+        print(f"playground: {len(LISTED_ANEW)} files listed anew", file=sys.stderr)
         sys.exit("\n".join(["satex is at fault:", *sorted(FAULTS)]) if FAULTS else None)
 
     cargo = (lambda m: m["package"] | m["workspace"]["package"])(tomllib.loads((ROOT / "Cargo.toml").read_text()))
@@ -2957,6 +2968,7 @@ def main():
         sem.check_links(out, refs.used)
         check_chrome(out, TEXLIVE, {lost_page[0]: lost_page[-1]})
         check_published(out)
+    print(f"playground: {len(LISTED_ANEW)} files listed anew; computed anew: {', '.join(sorted(set(MADE))) or 'nothing'}", file=sys.stderr)
     if SKIPPED:
         print(f"fast build: left to the next build: {', '.join(sorted(set(SKIPPED)))}", file=sys.stderr)
     else:
