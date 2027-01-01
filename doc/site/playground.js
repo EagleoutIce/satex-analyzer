@@ -14597,6 +14597,18 @@
   }
   /** One centred line: the glue at its ends (a run's `shape`). */
   const PDF_MID = PE.MID;
+  /** Where `at` of the built text stands among page words of no source word (`a§and` of `a\\S and`) between the paired
+   * ones around it on a row, as their letters spell it: `[word, x]`, null where they do not. */
+  function pdfUnpairedAt(text, at, prev, next, page) {
+    if (!prev || !next || !/\S/.test(text.slice(at, next.s)) || !pdfOnRow(next.w, prev.w)) return null;
+    const bare = (t) => t.normalize('NFKC').replace(/\s+/g, ''), plain = (a, z) => bare(pdfPlainOf(text.slice(a, z).replace(/\\([A-Za-z@]+)/g, (m, n) => pdfSymbol(n) || (pdfCommandBox(n)?.t ?? m)), false)), img = page(prev.w[0]);
+    const words = pdfImgWords(img).filter((v) => pdfOnRow(v, prev.w) && v[1] >= prev.w[3] - 0.5 && v[3] <= next.w[1] + 0.5).sort((x, y) => x[1] - y[1]);
+    if (!words.length || words.map((v) => bare(v[5])).join('') !== plain(prev.e, next.s)) return null;
+    let n = plain(prev.e, at).length;
+    // (a blank before the caret: at the next word's start, if the page parts them there)
+    const ends = /\s$/.test(text.slice(0, at)) ? (len) => n < len : (len) => n <= len;
+    for (const v of words) { const len = bare(v[5]).length; if (ends(len) || v === words.at(-1)) return [v, pdfBounds(img, v)[Math.min(n, len)]]; n -= len; }
+  }
   function pdfTypeDraw(c, g) {
     // a TikZ picture is no paragraph: its node's text goes to the word echo (pdfEcho), which keeps the node's row
     const pic = pdfPictureAt(g);
@@ -14665,6 +14677,7 @@
       // line, never a word the display's glyphs paired with (`y=2]` with the row above's word)
       const shut = PE.displayEnd(g.text, g.at), inMath = shut || PE.scan(g.text, Math.max(0, g.text.lastIndexOf('\n\n', g.at - 1)), g.at, PE.start()).math;
       const closed = !inMath && PE.inlineEnd(g.text, g.at);
+      let at;
       // at the end of the box SyncTeX gives the caret's line: after its last glyph's ink (the box's right edge is a
       // point's guess, 4 bp past it), as tall as the caret was where it stays on its row (a formula's box is taller:
       // each build of a formula typed so far made the caret grow and jump up)
@@ -14693,6 +14706,7 @@
       // in a formula the page sets apart (a display: its glyphs pair with no source word), the end of the box SyncTeX
       // gives its line, never the word before the display
       else if (inMath && (mathBox = pdfRects(state.file, pdfPos(g.text, g.at).line + 1, true).at(-1))) [w, cx] = boxEnd(mathBox);
+      else if (!inMath && (at = pdfUnpairedAt(B, g.at, prev, next, page))) [w, cx] = at;
       else if (next) { w = pdfCallLead(b, B, g.at, next, prev) ?? next.w; cx = w[1]; }
       else if (prev) { w = prev.w; cx = w[3] + 3; }
       else return false;
@@ -18266,10 +18280,10 @@
   /** The page widget's section of the open file's current run (pageSection): what the KOMA tests read. Read-only. */
   self.satexPageSection = () => pageSection();
   /** What doc/site/chaos.mjs reads of the page: what it shows and for which text. Read-only. */
-  /** What the PDF pane still has coming: nothing at rest. */
-  const pdfDue = () => [pdfBusy && 'a build running', pdfQueued && 'a build queued', pdfAuto?.timer && pdfWatched() && 'a build due',
+  /** What the PDF pane still has coming: nothing at rest. A build held while a name is chosen from an open list waits for the user. */
+  const pdfDue = () => [pdfBusy && 'a build running', pdfQueued && 'a build queued', pdfAuto?.timer && pdfWatched() && !(pdfNaming() && pdfListing()) && 'a build due',
     $('play-pdf').classList.contains('pdf-running') && 'a build announced', (pdfLanding || pdfParts.size) && 'a build landing',
-    pdfViewer && (pdfDrawing || [...pdfWant].some((e) => e.isConnected && e.dataset.shown !== String(pdf?.gen))) && 'pages to draw',
+    pdfViewer && (pdfDrawing === pdfViewer || [...pdfWant].some((e) => e.isConnected && e.dataset.shown !== String(pdf?.gen))) && 'pages to draw',
     [...pdfPageReads].some((r) => r.view === pdfViewer) && 'pages to read'].filter(Boolean);
   self.satexHealth = () => ({
     pdfDue: pdfDue(), pdfBegun, pdfGen: pdf?.gen ?? 0,
