@@ -1088,6 +1088,24 @@ fn made_by<'a>(probes: impl IntoIterator<Item = (&'a str, Probed)>, name: &str) 
     if untried { Err(missing) } else { Ok(false) }
 }
 
+/// The settings of a trial under the document's class, whose own steps come on top of `limits.provider_steps`.
+fn trial_settings(analysis: &Analysis) -> crate::project::config::Config {
+    use crate::caches::document::{known, once, probing};
+    let mut settings = probing(&analysis.settings);
+    let alone = trial(class_of(analysis), &[], "", "");
+    let roots = &analysis.distribution.roots;
+    let whole = crate::project::config::Config { limits: analysis.settings.limits.clone(), ..settings.clone() };
+    let own = if crate::analysis::probe::leaves_trials() {
+        known(&alone, roots, &whole)
+    } else {
+        let run = || crate::util::progress::trial(|| crate::analyze(&alone, None, &whole));
+        let steps = |run: &Analysis| (run.steps, !run.stopped() && !crate::analysis::probe::unwanted());
+        Some(once(&alone, roots, &whole, run, steps))
+    };
+    settings.limits.steps = settings.limits.steps.saturating_add(own.unwrap_or(0));
+    settings
+}
+
 /// One stopped by the clock is not cached.
 fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Probed {
     probe_beside(analysis, with, package, "", call)
@@ -1096,7 +1114,7 @@ fn probe(analysis: &Analysis, with: &[String], package: &str, call: &str) -> Pro
 fn probe_beside(analysis: &Analysis, with: &[String], package: &str, own: &str, call: &str) -> Probed {
     let loads = loads(with, package);
     let text = trial(class_of(analysis), &loads, own, call);
-    let settings = crate::caches::document::probing(&analysis.settings);
+    let settings = trial_settings(analysis);
     let roots = &analysis.distribution.roots;
     match OPEN.with_borrow(Clone::clone) {
         Plan::Off if crate::analysis::probe::leaves_trials() => {
@@ -1283,8 +1301,12 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
         "steps" => "provider_steps".to_string(),
         key => key.to_string(),
     };
+    let shown = |l: &crate::analysis::machine::LimitHit| match l.key {
+        "steps" => run.settings.limits.provider_steps.to_string(),
+        _ => l.shown(),
+    };
     let cut =
-        run.stopped().then(|| hit.map_or("a limit".into(), |l| format!("limits.{} = {}", named(l.key), l.shown())));
+        run.stopped().then(|| hit.map_or("a limit".into(), |l| format!("limits.{} = {}", named(l.key), shown(l))));
     let timed = run.limits.iter().any(|l| l.key == "seconds");
     let probed = Probed {
         clean: clean && cut.is_none(),
@@ -1351,7 +1373,7 @@ pub fn ahead<A>(analysis: &Analysis, asks: &[A], ask: impl Fn(&A), call: impl Fn
     if crate::analysis::probe::leaves_trials() {
         return;
     }
-    let settings = crate::caches::document::probing(&analysis.settings);
+    let settings = trial_settings(analysis);
     let (class, roots) = (class_of(analysis), &analysis.distribution.roots);
     let alone = crate::analysis::probe::held_here() || crate::caches::format::enabled_cache_dir(&settings).is_none();
     let workers = if alone { 1 } else { analysis.settings.limits.workers(SIDE_BY_SIDE) };
@@ -1703,8 +1725,8 @@ pub fn loading(analysis: &Analysis, package: &str) -> Option<Analysis> {
         true => trial(package, &[], "", ""),
         false => trial(class_of(analysis), &[package.to_string()], "", ""),
     };
-    let probing = crate::caches::document::probing(&analysis.settings);
-    let run = crate::util::progress::trial(|| crate::analyze(&text, None, &probing));
+    let settings = if class { crate::caches::document::probing(&analysis.settings) } else { trial_settings(analysis) };
+    let run = crate::util::progress::trial(|| crate::analyze(&text, None, &settings));
     (!run.stopped()).then_some(run)
 }
 
@@ -2159,7 +2181,7 @@ mod probe_tests {
         let cut = super::probe(&analysis, &[], "tikz", call);
         assert!(!cut.clean && cut.absent && !cut.timed, "cut by steps: untried, not refused");
         let text = super::trial("article", &["tikz".into()], "", call);
-        let settings = crate::caches::document::probing(&analysis.settings);
+        let settings = super::trial_settings(&analysis);
         let kept = crate::caches::document::known::<super::Probed>(&text, &analysis.distribution.roots, &settings);
         assert!(kept.is_some_and(|k| !k.clean), "a stopped trial is remembered, so no run pays it again");
         assert!(

@@ -93,7 +93,8 @@ pub struct Limits {
         /// Packages a quick fix may try, most loaded first, to find one that defines a missing command. 0 suggests
         /// the most loaded one without trying it.
     pub provider_probes: u32 = 4,
-        /// Steps one such trial may take. A package that needs more counts as not defining the command.
+        /// Steps one such trial may take besides loading the document's class. A package that needs more counts as
+        /// not defining the command.
     pub provider_steps: u64 = 30_000_000,
     /// Steps reading the kernel may take.
     pub format_steps: u64 = 9_000_000_000,
