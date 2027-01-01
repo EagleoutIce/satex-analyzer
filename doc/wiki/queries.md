@@ -488,10 +488,10 @@ What is the plan of a long document? Headings and captions in reading order, wit
 ```text
 $ satex query outline -f samples/paper.tex
 title                                     kind     number  page  label           file       
-Introduction                              section  1       1+    sec:intro       paper.tex  @ paper.tex:33:1
-Methodology                               section  2       1+    sec:method      paper.tex  @ paper.tex:41:1
+Introduction                              section  1       1     sec:intro       paper.tex  @ paper.tex:33:1
+Methodology                               section  2       1     sec:method      paper.tex  @ paper.tex:41:1
 Placeholder figure for the satex sample.  figure   1       1     fig:main        paper.tex  @ paper.tex:54:3
-Results                                   section  3       1+    sec:results     paper.tex  @ paper.tex:58:1
+Results                                   section  3       1     sec:results     paper.tex  @ paper.tex:58:1
 Summary of results.                       table    1       1     tab:results     paper.tex  @ paper.tex:66:3
 Conclusion                                section  4       1+    sec:conclusion  paper.tex  @ paper.tex:75:1
 ```

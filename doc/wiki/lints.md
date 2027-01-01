@@ -1125,7 +1125,7 @@ See [biblatex §3.1.2.1](https://ctan.org/pkg/biblatex), [btxdoc § The entries]
 
 In the languages of `lints.sentence-capital.languages` (by `\languagename`), a sentence starts with a capital. A finding needs `.`, `!` or `?`, a space, then a lowercase word. No sentence ends after a number, an ellipsis or an abbreviation: three letters or less (`etc.`), a period inside (`e.g.`), or listed in `conventions.ties.abbreviations` or `lints.sentence-capital.exceptions` (those go to `sentence-spacing`). A listed word (`iPhone`) or one with a capital inside may start a sentence.
 
-A capitalized word before the period (`Univ.`, `Sept.`) is an abbreviation when a lowercase word follows, unless the document also writes it without a period.
+A capitalized word before the period (`Univ.`, `Sept.`) is an abbreviation when a lowercase word follows, unless the document also writes it without a period or the period stands outside the word's group (`\textbf{Note}.`).
 
 Fix by writing the capital, or `\Cref` for a `\cref`.
 

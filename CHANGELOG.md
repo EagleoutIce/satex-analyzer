@@ -8,6 +8,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 ### Fixed
 - `fix` **Slanted symbols.** The drawn symbol search also reads a drawing leaned either way, so a slanted `+` is not taken for `\ne`.
 - `fix` **Registers of stored packages.** A package loaded inside a stored one no longer keeps the register numbers of another document.
+- `fix` **Options of stored packages.** What a package option stands for is found at the line of this document, not of the one that stored the package.
 - `fix` **Section signatures.** `\section` keeps its arguments with cleveref.
 - `fix` **Signatures in packages.** `\caption` keeps its arguments with hyperref, as commands are tried inside environments in the document body.
 - `fix` **Empty braces.** Completion in `\setcounter{}`, `\setlength{}`, `\pagestyle{}` and a preamble `\geometry{}` works before the first letter is typed.
