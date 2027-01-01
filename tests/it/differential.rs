@@ -1305,6 +1305,38 @@ fn the_lines_of_languages_with_accents_are_pdflatexs() {
     }
 }
 
+/// latex.ltx `\@makecaption` sets a short caption in an `\hbox`: the paragraph around its float ends where the caption
+/// does, and lends it no lines.
+#[test]
+fn a_line_in_a_box_is_not_broken_by_the_paragraph_around_it() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("caption-box");
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let float = |text: &str| format!("\\begin{{figure}}[ht]\\centering x\\caption{{{text}}}\\end{{figure}}");
+    let long = "Words of a caption that is broken. ".repeat(6);
+    for (name, body, word, want) in [
+        ("above", format!("Above.\n{}", float("Quokka")), "Quokka", false),
+        ("between", format!("Above.\n{}\n\nBelow.", float("Quokka")), "Quokka", false),
+        ("long", format!("Above.\n{}", float(&long)), "caption", true),
+        ("after", format!("Above.\n{}\nBelow.", float("Quokka")), "Below", true),
+        ("parbox", "Above \\parbox{3cm}{Quokka runs}".into(), "Quokka", true),
+        ("item", "\\begin{itemize}\\item Quokka\\end{itemize}".into(), "Quokka", true),
+        ("mbox", "Above \\mbox{Quokka}".into(), "Quokka", true),
+    ] {
+        let file = format!("{name}.tex");
+        std::fs::write(
+            dir.join(&file),
+            format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"),
+        )
+        .unwrap();
+        let args = ["query", "typeset", "-f", &file, "--format", "json"];
+        let out = crate::support::satex().current_dir(&dir).args(args).output().expect("it runs").stdout;
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out).expect("json");
+        let row = rows.iter().find(|r| r["detail"].as_str().is_some_and(|d| d.contains(word))).expect(name);
+        assert_eq!(row["shape"]["broken"], want, "{name}: {row}");
+    }
+}
+
 #[test]
 fn the_arms_of_a_conditional_are_hyphenated_apart() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("hyphenation-arms");

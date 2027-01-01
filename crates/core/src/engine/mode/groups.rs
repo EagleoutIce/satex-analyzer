@@ -285,6 +285,7 @@ impl Machine<'_> {
         if self.mode.meets(Modes::HORIZONTAL) {
             self.end_graf();
         }
+        let vertical = self.mode.meets(Modes::ANY_VERTICAL);
         self.open_spaces = spaces;
         self.mode = nest.mode;
         self.list = nest.list;
@@ -293,6 +294,11 @@ impl Machine<'_> {
         let natural = std::mem::replace(&mut *self.natural, nest.natural);
         if nest.target.is_some() {
             self.box_set_aside(nest.looks);
+            if (nest.from as usize) < self.out.facts.text.at.len()
+                && let Some(n) = &mut *self.natural
+            {
+                n.para.aside = vertical || natural.is_some_and(|inner| inner.para.aside);
+            }
         }
         // tex.web § 1100
         if nest.code == Some(group::OUTPUT) {

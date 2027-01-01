@@ -379,7 +379,9 @@ impl Machine<'_> {
             return None;
         }
         let first = p.lines == (0, 0);
-        self.record_hang();
+        if !p.aside {
+            self.record_hang();
+        }
         let even = self.line_width().known();
         let width = even.or_else(|| self.first_line_width().known().filter(|_| first))?;
         let emergency = self.dimen_parameter("emergencystretch").known();
@@ -391,7 +393,7 @@ impl Machine<'_> {
         });
         let at = self.out.facts.text.at.len() as u32;
         let breaks = &mut self.out.facts.text.breaks;
-        if even.is_some() && breaks.last() != Some(&(at, params)) {
+        if even.is_some() && !p.aside && breaks.last() != Some(&(at, params)) {
             breaks.push((at, params));
         }
         p.items?;

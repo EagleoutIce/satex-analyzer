@@ -418,6 +418,9 @@ pub struct Para {
     pub spoken: Option<crate::engine::hyph::Language>,
     #[serde(default)]
     pub since: (u32, u32),
+    /// Its text ends in that of a vertical list within (a float, a `\parbox`), whose lines are not this paragraph's.
+    #[serde(default)]
+    pub aside: bool,
 }
 
 impl Para {
@@ -455,6 +458,7 @@ impl Para {
             language: self.language.filter(|_| self.language == other.language && self.spoken == other.spoken),
             spoken: self.spoken.filter(|_| self.spoken == other.spoken),
             since: if self.since == other.since { self.since } else { (u32::MAX, 0) },
+            aside: self.aside && other.aside,
             fit: if self.fit == other.fit { self.fit } else { crate::engine::linebreak::UNFIT },
             top: match (self.top, other.top) {
                 (None, None) => None,

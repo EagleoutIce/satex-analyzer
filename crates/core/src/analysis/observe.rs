@@ -2834,6 +2834,11 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
     text.chars.push(c);
     text.at.push(crate::analysis::facts::Spot { span, font_state, modes: m.mode, broken, apart, certain });
     text.site.push(site);
+    if let Some(n) = &mut *m.natural
+        && n.para.aside
+    {
+        n.para.aside = false;
+    }
     if m.script_pending.take().is_some() && m.mode.within(crate::engine::mode::Modes::ANY_MATH) {
         align(m, crate::analysis::facts::Align::ScriptEnd);
     }
