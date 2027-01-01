@@ -571,9 +571,6 @@
   let hang = HANG_MS;
   // a server starting (an instance over every file) is given the start's own limit, restart() says when that passes
   const hangLimit = () => self.satexHangMs ?? (act.phase === 'Starting' ? START_MS + 5000 : hang);
-  /** Called before an answer becomes owed: silence counts from there, as an idle worker had nothing to say. */
-  const owing = () => running > 0 || pending.size || calls.owes().length;
-  const owe = () => { if (!owing()) lastHeard = performance.now(); };
   /** The bytes of the analyzer's memory, as its last answer said. */
   let analyzerHeap = 0;
   let lastHeard = performance.now(), recovering = false, maxGap = 0, recoveries = 0, recent = [];
@@ -666,11 +663,11 @@
     if (act.phase === 'Analyzing' && !running && !analysisQueued && !pending.size && performance.now() - act.changed > 10000) { if (heldFindings) publish(heldFindings); phase(); }
     // a step that says nothing new for a while (a kernel cache built) shows its time, so the line is seen to live
     else if (act.phase && performance.now() - act.changed > 5000 && status.textContent === act.shown) busy(act.phase, act.text, act.args);
-    if (!recovering && !halted && performance.now() - lastHeard > hangLimit() && owing())
+    if (!recovering && !halted && performance.now() - lastHeard > hangLimit() && (running > 0 || pending.size || calls.owes().length))
       recoverWorker(`no answer for ${Math.round(hangLimit() / 1000)} s`);
   }, 2000);
   const ask = (msg, transfer = []) => {
-    const asked = line_.then(() => { owe(); return calls.ask((req) => post({ ...msg, req }, transfer), msg.type); });
+    const asked = line_.then(() => calls.ask((req) => post({ ...msg, req }, transfer), msg.type));
     line_ = asked.catch(() => {});
     return asked;
   };
@@ -735,7 +732,6 @@
   const order = new Map();
   let running = 0, lspLast = 0;
   function lspSend(message, runs) {
-    owe();
     order.set(++lspLast, runs);
     running += +runs;
     if (textsSent) Atomics.add(textsSent, 1, 1);
@@ -805,7 +801,6 @@
     // (the echo's questions are asked key by key: by mail also while nothing runs, the answer comes between two keys)
     const echoed = /^satex\/(hyphenate|break|mathwidths|commandText|fontAt)$/.test(method);
     if (!notify && mailbox && (echoed || running > 0 && (read && soon || placed && read || offers || method === 'completionItem/resolve' || method === 'satex/holds')) && mailFits(message)) {
-      owe();
       const reply = new Promise((resolve, reject) => pending.set(message.id, { resolve, reject, label: questionOf(method, params), at: performance.now(), mail: message }));
       mails.push(message);
       mailNext();
@@ -3158,8 +3153,8 @@
       const [k, before, all] = hits[0], p = typesetBody.querySelector(`p.ts[data-k="${k}"]`), box = p?.querySelector('.ts-text');
       // all in one paragraph (the one kept to restore)
       if (!box || p.querySelector('.ts-switch') || marks.length && marks[0].p !== p) return;
-      // a row the caret's echo wrote in (tsSplice) is not the run's: the edit is in it, a second time would double it
-      if (p.tsWrote || !tsPlain(box).includes(all)) return;
+      // a row the caret's echo already wrote in is not the run's: the edit is in it, a second time would double it
+      if (!tsPlain(box).includes(all)) return;
       // the same occurrence of the old text in the view as in the row, where the view shows the row's text as it is
       const count = (t) => t.split(old).length - 1, j = count(before), text = box.textContent;
       if (count(text) !== count(all)) return;
@@ -3584,9 +3579,7 @@
     const [file, run] = tsText, after = g.text.slice(g.at);
     if (run == null || file !== state.file || !run.endsWith(after) || !run.startsWith(g.text.slice(0, from))) return 0;
     const set = PE.asRead(run.slice(from, Math.max(from, run.length - after.length)));
-    // TeX sets no space at a paragraph's end
-    const shown = box.textContent.startsWith(set, i) ? set : set.trimEnd();
-    return box.textContent.startsWith(shown, i) ? shown.length : 0;
+    return box.textContent.startsWith(set, i) ? set.length : 0;
   }
   /** The place in the Typeset view of offset `at` of `text`, the open file's as now written: `[box, i, row]` (the caret at
    * character `i` of `box`'s text), after the last character the run set from `lo..hi` before `at`, else before the first after
@@ -3664,9 +3657,6 @@
     const n = len && tsNodeAt(box, at + 1), spot = n ? /** @type {[Text, number]} */ ([n[0], n[1] - 1]) : tsNodeAt(box, at);
     if (!spot || spot[1] + len > spot[0].length) return false;
     spot[0].replaceData(spot[1], len, text);
-    // the row and what holds it are no longer as computed: the next run's draw replaces them, even by the same HTML
-    box.closest('p.ts').tsWrote = true;
-    for (let e = box; e && e !== typesetBody; e = e.parentElement) if (e.tsSrc != null) e.tsSrc = '';
     return true;
   }
 
@@ -16241,18 +16231,19 @@
   }
   /** The caret's edits in turn: each sees the text the one before left. One runs at once while none waits. */
   // a step that never settles (a server that does not answer) holds the keys after it 5 s at most, never for good
+  // (`held`: it waits on the server alone, whose questions the watchdog settles: the keys wait for its answer)
   let pdfTypeChain = Promise.resolve(), pdfQueued_ = 0;
   const pdfBounded = (r) => Promise.race([r, new Promise((ok) => setTimeout(ok, 5000))]);
-  const pdfQueue = (f) => {
-    const warn = (e) => console.warn('pdf typing', e), done = () => { pdfQueued_--; };
+  const pdfQueue = (f, held = false) => {
+    const warn = (e) => console.warn('pdf typing', e), done = () => { pdfQueued_--; }, bounded = held ? (r) => r : pdfBounded;
     if (!pdfQueued_) {
       let r;
       try { r = f(); } catch (e) { warn(e); }
-      if (r?.then) { pdfQueued_++; pdfTypeChain = pdfBounded(r.catch(warn)).finally(done); }
+      if (r?.then) { pdfQueued_++; pdfTypeChain = bounded(r.catch(warn)).finally(done); }
       return;
     }
     pdfQueued_++;
-    pdfTypeChain = pdfTypeChain.then(() => pdfBounded(f())).catch(warn).finally(done);
+    pdfTypeChain = pdfTypeChain.then(() => bounded(f())).catch(warn).finally(done);
   };
   /** An edit at the caret: `plan(text, at, fresh)` gives `[from, to, body, caret]` (PE.key's) or why it makes none.
    * PE.checked passes it on the text drawn and again on the text written: it never changes the source's structure
@@ -16381,7 +16372,8 @@
         if (e.key === 'Enter' && n && pdfWhole(item, n[1])) pdfEnter(false);
         else if (item) pdfMenuApply(item, from, true);
         else if (n && all.length) pdfMenuShow();
-      });
+        else if (!n) toast('Tab not taken: the text or the caret changed meanwhile');
+      }, true);
       return;
     }
     // Tab before the list was asked for the text as it lands (keys typed faster than their edits): once they land, the
@@ -16406,16 +16398,16 @@
           const before = t.slice(Math.max(0, c.at - 200), c.at), word = /[\w@*:./-]*$/.exec(before)[0], place = placeAt(before.slice(0, before.length - word.length));
           if (!place || !word) return;
           const all = await pdfArgItems(pdfPos(t, c.at), word, place), item = rank(all, word).find((i) => prefixed(i, word));
-          // (keys let past a wait over the queue's bound: the pick would replace them)
-          if (editor.text() !== t || pdfCaretNow()?.at !== c.at) return;
+          // (a click or an edit elsewhere meanwhile: the pick would replace what stands there)
+          if (editor.text() !== t || pdfCaretNow()?.at !== c.at) return toast('Tab not taken: the text or the caret changed meanwhile');
           pdfMenuOff();
           if (item) pdfArgApply(item, c.at - word.length, true); else if (all.length) pdfArgShow();
           return;
         }
         if (!m) return;
         const from = c.at - m[0].length, p = pdfPos(t, from + 1);
-        // a pick waited for (`weak`) lands only where it was taken: the queue lets later keys pass a wait over its bound,
-        // and the pick would replace them
+        // the keys after the Tab wait for the pick; it lands only where it was taken, and says so when a click or an edit
+        // elsewhere moved that place
         const here = () => editor.text() === t && pdfCaretNow()?.at === c.at;
         const got = await (guess ? completions(p, p.character, '\\', uri(), true) : pdfWithin(completions(p, p.character, '\\', uri(), weak)));
         // (a server that says nothing in time leaves what the list showed, the keys waiting no longer than the queue holds them)
@@ -16425,8 +16417,9 @@
         pdfMenuOff();
         if (named && pdfWhole(item, m[1])) pdfEnter(false);
         else if (item && here()) pdfMenuApply(item, from, true);
-        else if (!item && all.length) pdfMenuShow();
-      });
+        else if (item) toast(`\\${item.label} not taken: the text or the caret changed meanwhile`);
+        else if (all.length) pdfMenuShow();
+      }, true);
       return;
     }
     if (pdfMenu && /^(ArrowUp|ArrowDown|Enter|Tab|Escape)$/.test(e.key)) {
