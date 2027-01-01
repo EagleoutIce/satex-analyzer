@@ -241,9 +241,10 @@ fn a_pass_cut_off_is_not_stored_as_done() {
     let (bin, dir, flag) = (root.join("bin"), root.join("doc"), root.join("cut"));
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::create_dir_all(&dir).unwrap();
-    // the second pass of a build dies as the flag says, after it cut the PDF and the `.aux`
+    // The second pass of a build dies as the flag says, after it cut the PDF and the `.aux`. The format made in the
+    // background tries itself in a folder of its own, at any time: that is no pass of the build.
     let wrapper = format!(
-        "#!/bin/sh\ncase \"$*\" in *-ini*) exec {real} \"$@\";; esac\n[ -e {flag} ] || exec {real} \"$@\"\n\
+        "#!/bin/sh\ncase \"$*\" in *-output-directory=*) exec {real} \"$@\";; esac\n[ -e {flag} ] || exec {real} \"$@\"\n\
          [ -e {flag}.second ] || {{ : > {flag}.second; exec {real} \"$@\"; }}\n\
          how=$(cat {flag}); rm {flag} {flag}.second\n: > u.pdf; printf '\\\\relax \\\\newlabel{{' > u.aux\n\
          [ $how = kill ] && kill -9 $$\necho cut > u.log; exit 1\n",
@@ -292,7 +293,7 @@ fn an_edit_during_a_build_is_built_next() {
     std::fs::create_dir_all(&dir).unwrap();
     // saves the next text once the pass has read the old one
     let wrapper = format!(
-        "#!/bin/sh\n{real} \"$@\"\ns=$?\ncase \"$*\" in *-ini*) ;; *) [ -e {next} ] && mv {next} u.tex;; esac\nexit $s\n",
+        "#!/bin/sh\n{real} \"$@\"\ns=$?\ncase \"$*\" in *-output-directory=*) ;; *) [ -e {next} ] && mv {next} u.tex;; esac\nexit $s\n",
         real = real.display(),
         next = next.display()
     );

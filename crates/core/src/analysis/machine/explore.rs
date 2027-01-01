@@ -358,6 +358,7 @@ impl Machine<'_> {
         self.scratch.assumed_arm = false;
         if !needed
             && !self.replaying()
+            && !self.arms_only_space(by)
             && let Some(arm) = self.page_arm(by, span, arms)
         {
             self.scratch.assumed_arm = true;
@@ -405,6 +406,52 @@ impl Machine<'_> {
         }
         let building = self.output_active() || self.clearing_page();
         ((building || self.placing(span)) && self.out.output_forks >= self.limits.output_forks).then_some(building)
+    }
+
+    /// Whether both arms of the conditional `by` of the output routine at most add or drop space, as LaTeX's
+    /// `\addpenalty` does. They place no box, so both run and join at the `\fi`, and none is assumed.
+    fn arms_only_space(&self, by: Sym) -> bool {
+        use crate::engine::{
+            builtins::{Material, ModeCmd},
+            tex::RegKind,
+        };
+        let test = |m: &Meaning| matches!(m, Meaning::Primitive(Primitive::If(_)));
+        if !self.output_active() || !self.certain_meaning(by).is_some_and(test) {
+            return false;
+        }
+        let mut depth = CondDepth::default();
+        for (list, back) in self.lists_ahead() {
+            for i in 0..list.len() {
+                let t = list[if back { list.len() - 1 - i } else { i }];
+                let space = match t.tok {
+                    Tok::Chr(_, cat) => matches!(cat, Catcode::Other | Catcode::Space),
+                    Tok::Cs(s) => match self.certain_meaning(s) {
+                        Some(Meaning::Register(kind, _)) => !matches!(kind, RegKind::Toks | RegKind::Box),
+                        Some(Meaning::Primitive(p)) => matches!(
+                            p,
+                            Primitive::If(_)
+                                | Primitive::Else
+                                | Primitive::Fi
+                                | Primitive::Arith(_)
+                                | Primitive::IntegerParameter
+                                | Primitive::DimenParameter
+                                | Primitive::GlueParameter { .. }
+                                | Primitive::Relax
+                                | Primitive::Mode(ModeCmd::Vertical(Material::Glue | Material::Discards(_)))
+                        ),
+                        _ => false,
+                    },
+                    Tok::Param(_) => false,
+                };
+                if !space {
+                    return false;
+                }
+                if depth.feed(self.cond_prim(t)) == Some(Primitive::Fi) {
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Under `analysis.assume_page_one_arm`, after `limits.output_forks` page choices no further

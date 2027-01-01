@@ -440,6 +440,9 @@ pub struct Text {
     pub pages: Vec<(u32, Span, bool)>,
     pub fills: Vec<(u32, bool, u32)>,
     pub open_pages: Vec<u32>,
+    /// The pages of which the output routine kept a part to ship later, such as a first column.
+    #[serde(default)]
+    pub parts: Vec<u32>,
     pub frames: Vec<(u32, u32)>,
     #[serde(default)]
     pub poses: Vec<(u32, u32, [i32; 4])>,
@@ -573,7 +576,9 @@ impl Text {
 
     pub fn filled(&self) -> Vec<(u32, bool, u32)> {
         let mut out: Vec<(u32, bool, u32)> = Vec::new();
-        for &fill in &self.fills {
+        for &(at, sure, page) in &self.fills {
+            // What fills there may be a part only.
+            let fill = (at, sure && !self.parts.contains(&page), page);
             if let Some(k) = out.iter().position(|f| fill.1 && !f.1 && f.2 == fill.2) {
                 out.remove(k);
             }
@@ -624,6 +629,7 @@ impl Text {
             + self.pages.len()
             + self.fills.len()
             + self.open_pages.len()
+            + self.parts.len()
             + self.frames.len()
             + self.poses.len()
             + self.breaks.len()

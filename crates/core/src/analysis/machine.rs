@@ -21,7 +21,7 @@ use crate::engine::tex::{
 use crate::fixed::{HashMap, HashSet, LookupMap};
 use crate::plugins::Plugins;
 use crate::project::build_files::Project;
-use crate::project::config::{Config, stack_here};
+use crate::project::config::{Clock, Config, stack_here};
 pub use crate::project::overlay::NO_FILE;
 use crate::util::seen::{self, Seen};
 use crate::util::timing::{Phase, Timings};
@@ -47,6 +47,10 @@ pub(crate) mod classes;
 mod calls;
 
 mod checkpoint;
+
+mod clock;
+pub use clock::ClockUse;
+pub(crate) use install::clock_said;
 
 pub mod directive;
 
@@ -583,6 +587,11 @@ pub struct Analysis {
     #[serde(skip)]
     pub build_files: Vec<(PathBuf, String)>,
     pub class_caches: std::collections::BTreeSet<String>,
+    #[serde(default)]
+    pub clock: ClockUse,
+    /// A test compared text the files of an earlier run gave, such as the page of a label.
+    #[serde(default)]
+    pub labels_tested: bool,
     pub cached_files: crate::fixed::HashSet<FileId>,
     pub preamble: Option<Box<(Env, CatcodeTable)>>,
     pub kernel: Option<Box<Env>>,
@@ -834,6 +843,13 @@ impl Analysis {
 
     fn built_path(&self, dir: &Path, path: &Path) -> bool {
         self.settings.load.is_build_file(path) || self.written.iter().any(|(name, _)| named(dir, name, path))
+    }
+
+    /// Whether the next build starts without `build_files`: a document that tests a value of theirs can settle on what
+    /// only they say. One that ends on a join swings between its values: the join is all of them, no old one.
+    pub fn starts_anew(&self) -> bool {
+        let joined = |t: &str| t.chars().any(crate::engine::tex::written_join);
+        self.labels_tested && !self.build_files.iter().any(|(_, text)| joined(text))
     }
 
     pub fn shown_line(&self, file: FileId, line: u32) -> u32 {
@@ -2142,6 +2158,8 @@ pub(crate) enum Whatsit {
         text: Rc<[Token]>,
         span: Span,
         at: WriteAt,
+        /// Of a box used once more: its facts are not taken yet.
+        copy: bool,
     },
     Close(Option<i64>),
     Lost(Vec<Whatsit>),
@@ -2162,8 +2180,10 @@ impl Whatsit {
         if self == other {
             return Some(self.clone());
         }
-        let (Whatsit::Write { stream, text, span, at }, Whatsit::Write { stream: s, text: t, at: to, .. }) =
-            (self, other)
+        let (
+            Whatsit::Write { stream, text, span, at, copy },
+            Whatsit::Write { stream: s, text: t, at: to, copy: c, .. },
+        ) = (self, other)
         else {
             return None;
         };
@@ -2176,7 +2196,13 @@ impl Whatsit {
             (Box(_), Box(_)) => Box(None),
             _ => return None,
         };
-        (stream == s && text == t).then(|| Whatsit::Write { stream: *stream, text: text.clone(), span: *span, at })
+        (stream == s && text == t && copy == c).then(|| Whatsit::Write {
+            stream: *stream,
+            text: text.clone(),
+            span: *span,
+            at,
+            copy: *copy,
+        })
     }
 }
 
@@ -2394,6 +2420,8 @@ pub struct Scratch {
     pub(crate) box_ends: [crate::engine::linebreak::End; 2],
     /// How many `\write`s were held before the box fetched last gave its own.
     pub(crate) box_writes_from: Option<u32>,
+    /// The box used next is shipped at once.
+    pub(crate) box_ships: bool,
     /// The `\write` run now may be on a later page than its text says.
     pub(crate) ships_later: bool,
     #[serde(skip)]
@@ -2800,6 +2828,14 @@ pub struct Machine<'a> {
     pub(crate) name_token: Option<Token>,
     pub(crate) def_command: Option<(Span, Span)>,
     own_files: Vec<u8>,
+    /// Per file: 0 not asked, 1 no build file, 2 one.
+    build_ids: Vec<u8>,
+    /// The conditional that reads its test now.
+    pub(crate) test_at: Option<Span>,
+    /// The document's last own command was expanded in a text, name, number or test, so its value goes on to what asked.
+    asked: bool,
+    /// The name last built from characters that start in the document (`\csname r@key\endcsname`).
+    named: Option<Sym>,
     #[serde(skip)]
     looked: std::cell::Cell<Option<crate::engine::tex::Looked>>,
     hash_files: std::cell::RefCell<(Vec<Rc<str>>, Vec<bool>)>,
@@ -2839,6 +2875,7 @@ pub struct Machine<'a> {
     #[serde(with = "crate::fixed::datetime")]
     pub(crate) clock: Option<time::OffsetDateTime>,
     clock_read_at: Option<Span>,
+    clock_uses: std::cell::RefCell<clock::ClockUses>,
     stubs: Option<Rc<HashMap<Sym, crate::project::config::Stub>>>,
     stub_said: HashSet<Sym>,
     pub(crate) mode: crate::engine::mode::Modes,
@@ -3009,9 +3046,11 @@ mod project_files {
             let file = run.files.iter().position(|f| f.path.ends_with(name)).expect(name);
             run.project_file(file as FileId)
         };
-        assert!(is(&run, "inner.tex") && !is(&run, "out.tex"));
+        // both are read by the document itself, wherever they lie
+        assert!(is(&run, "inner.tex") && is(&run, "out.tex"));
         run.main_file = run.files.iter().position(|f| f.path.ends_with("inner.tex")).unwrap() as FileId;
-        assert!(!is(&run, "out.tex") && !is(&run, "main.tex") && is(&run, "inner.tex"));
+        // a file nothing reads is the project's by its place alone
+        assert!(!is(&run, "main.tex") && is(&run, "inner.tex"));
     }
 }
 

@@ -480,6 +480,66 @@ pub fn recite(analysis: &Analysis, sources: &Sources, from: &str, to: &str) -> V
     out
 }
 
+/// The renamed citations `cited` of `from`, with no list left naming `to` twice.
+fn once(sources: &Sources, cited: Vec<Edit>, from: &str, to: &str) -> Vec<Edit> {
+    let mut out: Vec<Edit> = Vec::new();
+    for edit in cited {
+        let listed = sources.get(&edit.path).and_then(|text| {
+            let dropped = unlisted(text.body(), text.offset(edit.start)?, from, to)?;
+            Some(dropped.map(|(a, b, new)| (text.pos(a), text.pos(b), new)))
+        });
+        let edit = match listed {
+            Some(Some((start, end, replacement))) => Edit { start, end, replacement, ..edit },
+            _ => edit,
+        };
+        if !out.iter().any(|x| x.path == edit.path && x.start == edit.start) {
+            out.push(edit);
+        }
+    }
+    out
+}
+
+/// What replaces the key list around byte `at` of `body` where renaming `from` to `to` would name `to` twice: the list
+/// without the repeats, or nothing for a further group of a `\…cites` that names only `to`.
+/// `None`: the plain rename does.
+fn unlisted(body: &str, at: usize, from: &str, to: &str) -> Option<Option<(usize, usize, String)>> {
+    let open = body[..at].rfind('{')?;
+    let close = at + body[at..].find('}')?;
+    let inner = &body[open + 1..close];
+    if inner.contains(['%', '{']) {
+        return None;
+    }
+    let items: Vec<&str> = inner.split(',').collect();
+    let named = |i: &&str| i.trim() == from || i.trim() == to;
+    let head = body[..open].trim_end();
+    if items.iter().all(named) && head.ends_with('}') {
+        let before = head.rfind('{')?;
+        let earlier = head[before + 1..head.len() - 1].split(',').any(|i| named(&i));
+        let mut command = head[..before].trim_end();
+        while command.ends_with(['}', ']']) {
+            command = command[..command.rfind(['{', '['])?].trim_end();
+        }
+        if earlier && command.ends_with("cites") {
+            return Some(Some((head.len(), close + 1, String::new())));
+        }
+    }
+    if items.iter().filter(|i| named(i)).count() < 2 {
+        return None;
+    }
+    let mut kept: Vec<String> = Vec::new();
+    let mut seen = false;
+    for item in items {
+        if !named(&item) {
+            kept.push(item.to_string());
+        } else if !std::mem::replace(&mut seen, true) {
+            kept.push(item.replace(item.trim(), to));
+        }
+    }
+    let list = kept.join(",");
+    let list = if inner.starts_with(char::is_whitespace) { list } else { list.trim_start().to_string() };
+    Some(Some((open + 1, close, list)))
+}
+
 pub fn merge(analysis: &Analysis, sources: &Sources, dbs: &[Db], keep: &Entry, drop: &Entry) -> Option<Vec<Edit>> {
     let db = |e: &Entry| dbs.iter().find(|d| d.path == e.file);
     let (kt, dt) = (db(keep)?, db(drop)?);
@@ -506,7 +566,8 @@ pub fn merge(analysis: &Analysis, sources: &Sources, dbs: &[Db], keep: &Entry, d
     }
     let (from, to) = entry_lines(&dt.text, drop)?;
     edits.push(Edit { was: None, path: dt.path.clone(), start: from, end: to, replacement: String::new() });
-    edits.extend(recite(analysis, sources, &drop.key, &keep.key));
+    let cited = recite(analysis, sources, &drop.key, &keep.key);
+    edits.extend(once(sources, cited, &drop.key, &keep.key));
     Some(edits)
 }
 

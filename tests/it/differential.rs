@@ -905,6 +905,96 @@ fn a_box_unpackaged_onto_the_page_keeps_the_count() {
     assert_ne!(float_pages("unvbox-to", squeezed), ["page 1"]);
 }
 
+/// Page counts of pdflatex (TeX Live 2026). A top float takes room from its own page only.
+#[test]
+fn a_top_float_lowers_one_page() {
+    let lines = |sentences: usize| format!("{}\n\n", "Some text that fills the page with words. ".repeat(sentences));
+    let table = "\\begin{table}[t]\\centering x\\rule{1pt}{9cm}\\caption{A}\\end{table}";
+    let figure = "\\begin{figure}[h]\\centering x\\caption{B}\\end{figure}";
+    let heads = format!("\\subsection{{A}}\n{table}\n\\subsection{{B}}\n\\subsubsection{{C}}\n{figure}\n");
+    for (tag, option, text, real) in [
+        ("top-float-a", "12pt,a4paper", [23, 3, 30, 23].map(lines).concat(), 2),
+        ("top-float-b", "12pt,a4paper", lines(27).repeat(4), 3),
+        ("top-float-c", "", lines(9).repeat(8), 2),
+        ("top-float-d", "", lines(9).repeat(20), 3),
+    ] {
+        let source =
+            format!("\\documentclass[{option}]{{article}}\n\\begin{{document}}\n{heads}{text}\\end{{document}}\n");
+        let rows = typeset_doc(tag, &source, &[]);
+        let last = rows.iter().rfind(|r| r["kind"] == "page").and_then(|r| r["detail"].as_str()).unwrap_or_default();
+        let pages: Vec<usize> = last.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+        assert!(pages[0] <= real && real <= pages[pages.len() - 1], "{tag}: {last}");
+    }
+}
+
+/// `\section` takes the skip below a display back (`\addvspace`), which moves no line up, and which of the two skips
+/// it is places no float elsewhere. Pages of pdflatex.
+#[test]
+fn a_display_leaves_the_page_sure() {
+    let float = |at: &str| format!("\\begin{{figure}}[{at}]X\\caption{{c}}\\end{{figure}}");
+    let prose =
+        "Some words in a paragraph that is long enough to go over a line or two of the page, so that it is prose.";
+    let between =
+        [String::new(), format!("text {}", float("htb")), float("t"), float("h"), format!("\n{}", float("ht"))];
+    let docs = between.map(|float| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\section{{A}}\\label{{a}} {prose}\n\n\\[ x = y \\]\n{float}\n\\section{{B}} {prose}\n\\end{{document}}\n"
+        )
+    });
+    let paper = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/project");
+    for (k, source) in docs.into_iter().chain([std::fs::read_to_string(paper.join("paper.tex")).unwrap()]).enumerate() {
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("display-page-{k}"));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::copy(paper.join("mypackage.sty"), dir.join("mypackage.sty")).unwrap();
+        std::fs::write(dir.join("a.tex"), source).unwrap();
+        let args = ["query", "outline", "-f", "a.tex", "--format", "json", "--set", "limits.seconds=0"];
+        let out = crate::support::satex().current_dir(&dir).args(args).output().expect("satex runs");
+        let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
+        let mut sections = rows.iter().filter(|r| r["kind"] == "section").peekable();
+        assert!(sections.peek().is_some() && sections.all(|r| r["page"] == "1"), "{k}: {rows:?}");
+    }
+}
+
+/// Four pages of pdflatex: how many floats wait for a page of their own depends on what fit before.
+#[test]
+fn pages_of_waiting_floats_have_no_sure_end() {
+    let rows = typeset_doc("waiting-floats", include_str!("../fixtures/deferred-floats.tex"), &[]);
+    let last = rows.iter().rfind(|r| r["kind"] == "page").and_then(|r| r["detail"].as_str()).unwrap_or_default();
+    let pages: Vec<usize> = last.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+    assert!(pages[0] <= 4 && (last.contains("–?") || 4 <= pages[pages.len() - 1]), "{last}");
+}
+
+/// Page counts of pdflatex (TeX Live 2026). `\\@outputdblcol` ships only with the second column.
+#[test]
+fn a_full_column_is_not_a_page() {
+    let lines = |n: usize| format!("{}\n\n", "Some text that fills the page with words. ".repeat(9)).repeat(n);
+    let figure = "\\begin{figure}x\\caption{y}\\end{figure}";
+    let docs = [
+        ("twocolumn", lines(12), 2, false),
+        ("twocolumn", lines(30), 3, false),
+        ("twocolumn", "A\\newpage B".into(), 1, true),
+        ("twocolumn", "A\\newpage B\\newpage C".into(), 2, true),
+        ("twocolumn", "A\\clearpage B\\cleardoublepage C".into(), 3, true),
+        ("twocolumn", format!("{}{figure}{}", lines(3), lines(3)), 1, false),
+        ("twocolumn", format!("{}\\onecolumn {}", lines(12), lines(20)), 4, false),
+        ("", "A\\twocolumn[Top] B\\newpage C\\onecolumn D".into(), 3, true),
+        ("", format!("{}\\twocolumn[\\section{{X}}]{}\\onecolumn {}", lines(3), lines(12), lines(3)), 4, false),
+        ("", format!("{}\\twocolumn {}", lines(20), lines(4)), 4, true),
+        ("", lines(20), 3, true),
+        ("", format!("{}{figure}{}", lines(20), lines(20)), 5, false),
+    ];
+    for (k, (option, body, real, sure)) in docs.into_iter().enumerate() {
+        let source = format!("\\documentclass[{option}]{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let rows = typeset_doc(&format!("column-{k}"), &source, &[]);
+        let last = rows.iter().rfind(|r| r["kind"] == "page").and_then(|r| r["detail"].as_str()).unwrap_or_default();
+        let pages: Vec<usize> = last.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+        // The page a `maybe` row ends may not come.
+        let least = pages[0] - usize::from(last.ends_with("maybe"));
+        assert!(least <= real && (last.contains('?') || real <= pages[pages.len() - 1]), "{k}: {last}");
+        assert!(!sure || last == format!("page {real}"), "{k}: {last}");
+    }
+}
+
 /// Checked with pdflatex, uplatex and euptex (TeX Live 2026).
 #[test]
 fn columns_and_long_tables_keep_the_count() {
@@ -916,6 +1006,8 @@ fn columns_and_long_tables_keep_the_count() {
     let (columns, table) = ("\\usepackage{multicol}", "\\usepackage{longtable}");
     let one = [
         ("mc", columns, "\\begin{multicols}{2}Eins Zwei\\end{multicols}", &[][..]),
+        ("mc-text", columns, "Vor\n\n\\begin{multicols}{3}Eins\n\nZwei\\end{multicols}\nNach", &[]),
+        ("mc-three", columns, "\\begin{multicols}{3}Eins\n\nZwei\n\nDrei\n\nVier\\end{multicols}", &[]),
         ("lt", table, "\\begin{longtable}{ll}a&b\\\\\\end{longtable}", &[]),
         ("lt-lines", table, "\\begin{longtable}{l|p{3cm}}\\hline a&b\\\\\\hline c&d e\\\\\\end{longtable}\nNach", &[]),
         ("uptex", "", "Hallo", &["engine=uplatex"]),
@@ -923,6 +1015,10 @@ fn columns_and_long_tables_keep_the_count() {
     for (tag, preamble, body, sets) in one {
         assert_eq!(pages(tag, preamble, body, sets), ["page 1"], "{tag}");
     }
+    let list = "\\begin{multicols}{2}Eins\n\\begin{itemize}\\item a\\item b\\end{itemize}\nZwei\\end{multicols}";
+    let rows = pages("mc-list", columns, list, &[]);
+    // A split of lines not followed is assumed to fit, which the row may only say with "maybe".
+    assert!(["page 1", "page 1 maybe"].contains(&rows.join(";").as_str()), "{rows:?}");
     let source = "\\documentclass{article}\n\\begin{document}\nHallo\n\\end{document}\n";
     let rows = typeset_doc("uptex-text", source, &["engine=uplatex"]);
     let text: Vec<&str> =
@@ -936,6 +1032,34 @@ fn columns_and_long_tables_keep_the_count() {
     for (tag, preamble, body) in more {
         assert_ne!(pages(tag, preamble, &body, &[]), ["page 1"], "{tag}");
     }
+}
+
+/// Checked with pdflatex (TeX Live 2026). The depth of a page's last box and a frame that may go on fill no page.
+#[test]
+fn the_page_count_of_a_frame_is_no_more_than_pdflatex_makes_at_least() {
+    let items = "\\item x\\footnote{f}\n".repeat(30);
+    let frames = [
+        ("foot", "", "x\\footnote{f}", 1),
+        ("foot-breaks", "[allowframebreaks]", "x\\footnote{f}", 1),
+        ("foot-items", "[allowframebreaks]", &format!("\\begin{{itemize}}{items}\\end{{itemize}}"), 2),
+        ("display", "[allowframebreaks]", "t\\[a\\]", 1),
+        ("display-item", "[allowframebreaks]", "\\begin{itemize}\\item t\\[a\\]\\end{itemize}", 1),
+        ("rule", "[allowframebreaks]", "x\\par\\rule{1pt}{\\pdfuniformdeviate 100pt}\\par y", 1),
+    ];
+    let mut wrong = Vec::new();
+    for (tag, option, body, real) in frames {
+        let source = format!(
+            "\\documentclass{{beamer}}\n\\begin{{document}}\n\\begin{{frame}}{option}{{L}}\n{body}\n\\end{{frame}}\n\\end{{document}}\n"
+        );
+        let rows = typeset_doc(&format!("frame-count-{tag}"), &source, &[]);
+        let last = rows.iter().rfind(|r| r["kind"] == "page").and_then(|r| r["detail"].as_str()).unwrap_or("none");
+        let ends: Vec<usize> = last.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect();
+        let least = ends.first().is_some_and(|&n| n <= real);
+        if !least || !last.contains('?') && ends.last().is_none_or(|&n| n < real) {
+            wrong.push(format!("{tag}: {last}, not {real}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 #[test]

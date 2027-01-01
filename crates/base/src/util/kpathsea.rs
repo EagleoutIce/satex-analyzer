@@ -8,10 +8,12 @@ pub enum Format {
     DevTex,
     Ist,
     Web2c,
+    Cmap,
 }
 
 /// kpathsea's name of the format, also for `kpse.find_file`.
 pub const HEADER: &str = "PostScript header";
+pub const CMAP: &str = "cmap files";
 
 impl Format {
     pub const fn folder(self) -> &'static str {
@@ -22,6 +24,7 @@ impl Format {
             Format::DevTex => "tex/latex-dev",
             Format::Ist => "makeindex",
             Format::Web2c => "web2c",
+            Format::Cmap => "fonts/cmap",
         }
     }
 
@@ -33,6 +36,7 @@ impl Format {
             Format::DevTex => None,
             Format::Ist => Some("ist"),
             Format::Web2c => Some("web2c files"),
+            Format::Cmap => Some(CMAP),
         }
     }
 }

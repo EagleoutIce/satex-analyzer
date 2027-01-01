@@ -572,6 +572,7 @@ fn malformed_doi(report: &mut Report) {
             let (Some(message), bare) = doi_fault(&f.link, verbatim && f.name == "doi") else { continue };
             let mut v =
                 verdict(Severity::Warning, format!("has the `{}` `{}`, {message}", f.name, f.link), "correct the DOI");
+            v.5 = Some(e.at[f.at].0);
             if let Some(bare) = bare.filter(|_| f.name == "doi" && (verbatim || !f.link.contains('\\'))) {
                 (v.2, v.3) = (format!("write `{bare}`"), vec![bibdb::set_value(db, e, f.at, &bare)]);
             }

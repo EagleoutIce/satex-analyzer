@@ -17,6 +17,11 @@ pub fn numbered(file: &Path, text: &str) -> Vec<(String, usize)> {
     let mut join = false;
     let (marks, mut example) = (short_verbs(text), false);
     for (n, raw) in text.lines().enumerate() {
+        // a commented-out line ends no paragraph, as to TeX; a bare `%` is a manual's spacer
+        let shown = if dtx { raw.strip_prefix('%').filter(|l| !l.starts_with('%')) } else { Some(raw) };
+        if shown.and_then(|l| l.trim_start().strip_prefix('%')).is_some_and(|c| !c.trim().is_empty()) {
+            continue;
+        }
         let line = match dtx {
             // a `%` in the documentation ends its line, as in any TeX source
             true => {
@@ -209,6 +214,8 @@ fn command<'a>(rest: &'a str, code: bool, out: &mut String) -> &'a str {
             after
         }
         _ if dropped(name) => arguments(rest).1,
+        // a margin note's text is none of the sentence's; a mere mention of the command stays
+        "marginpar" if rest.starts_with(['{', '[']) => arguments(rest).1,
         "LaTeXe" => {
             out.push_str("LaTeX2e");
             rest
@@ -312,25 +319,46 @@ pub fn with_stars(code: &str, doc: &str) -> String {
 
 /// The first sentence of `text`, at most about three lines long.
 pub fn sentence(text: &str) -> Option<String> {
-    const MAX: usize = 300;
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     let end = chars
         .windows(3)
-        .find(|w| ".!?".contains(w[0].1) && w[1].1 == ' ' && (w[2].1.is_uppercase() || "`‘".contains(w[2].1)))
+        .find(|w| {
+            // or a parenthesis that is a sentence of its own: `. (Remember …`
+            let next = w[2].1.is_uppercase()
+                || "`‘".contains(w[2].1)
+                || w[2].1 == '(' && text[w[2].0 + 1..].starts_with(char::is_uppercase);
+            ".!?".contains(w[0].1) && w[1].1 == ' ' && next
+        })
         .map_or(text.len(), |w| w[1].0);
-    let mut s = text[..end].trim().to_string();
+    let s = shortened(text[..end].trim().to_string());
+    (!s.is_empty()).then_some(s)
+}
+
+/// `s`, cut after a word if it is longer than about three lines.
+fn shortened(mut s: String) -> String {
+    const MAX: usize = 300;
     if s.len() > MAX {
         let cut = s.char_indices().take_while(|(i, _)| *i < MAX).filter(|(_, c)| *c == ' ').last();
         s.truncate(cut.map_or(s.len(), |(i, _)| i));
         s.push('…');
     }
-    (!s.is_empty()).then_some(s)
+    s
 }
 
 /// The description that follows an anchor (`\begin{macro}{\x}`,
 /// `\DescribeMacro{\x}`): its first sentence, past stacked anchors and,
 /// for `usage_of`, the usage lines of that name.
 pub fn description(after: &str, usage_of: Option<&str>) -> Option<String> {
+    let (said, rest) = opening(after, usage_of)?;
+    // a colon announces what follows, and says too little alone
+    match said.ends_with(':').then(|| announced(rest)).flatten() {
+        Some(more) => Some(shortened(format!("{said} {more}"))),
+        None => Some(said),
+    }
+}
+
+/// [`description`]'s own sentence, and what follows its paragraph.
+fn opening<'a>(after: &'a str, usage_of: Option<&str>) -> Option<(String, &'a str)> {
     // `\end{definition}` closes the environment an anchor stood in (datetime2's `\begin{definition}[\DescribeMacro\x]`)
     const META: [&str; 7] = ["\\changes", "\\begin{macro}", "\\Special", "\\Describe", "\\label", "\\index", "\\end{"];
     const LEAD: usize = 6;
@@ -360,24 +388,37 @@ pub fn description(after: &str, usage_of: Option<&str>) -> Option<String> {
             }
             rest = tail;
         } else if !line.is_empty()
-            && (usage_of.is_some_and(|name| usage(&render(line, true), name).is_some_and(|u| !described(line, &u)))
-                || placeholders_only(&render(line, true)))
+            && (usage_of.is_some_and(|name| {
+                usage(&render(line, true), name).is_some_and(|u| !described(line, &u) && !mid_sentence(line))
+            }) || placeholders_only(&render(line, true)))
         {
-            rest = &start[line.len()..];
+            // one that shows a group open goes on over the line ends a `%` takes, to its `\\` in the paragraph
+            let shown = render(line, true);
+            let open = shown.matches('{').count() > shown.matches('}').count();
+            let paragraph = start.split("\n\n").next().unwrap_or_default();
+            let ended = paragraph.find("\\\\\n").filter(|&i| open && !start[..i].contains("\n\\begin{"));
+            rest = &start[ended.map_or(line.len(), |i| i + 2)..];
         } else {
             rest = start;
             break;
         }
     }
     let mut para: Vec<&str> = Vec::new();
-    for line in rest.split('\n') {
+    // Whether an empty line or `\par` ends it, and where what follows it begins.
+    let (mut closed, mut end) = (false, 0);
+    for line in rest.split_inclusive('\n') {
+        let whole = line.ends_with('\n');
+        let line = line.trim_end_matches('\n');
         let ends = ["\\begin{", "\\end{", "\\section"].iter().any(|m| line.starts_with(m));
+        closed = line.is_empty() && whole;
         if line.is_empty() || meta(line) || ends {
             break;
         }
+        end += line.len() + usize::from(whole);
         // `\par` ends a paragraph as an empty line does
         if let Some(last) = line.trim_end().strip_suffix("\\par") {
             para.push(last);
+            closed = true;
             break;
         }
         para.push(line);
@@ -386,7 +427,44 @@ pub fn description(after: &str, usage_of: Option<&str>) -> Option<String> {
     // A paragraph of prose is balanced: an unbalanced one is the tail of some argument.
     let names = |s: &String, n: &str| s.contains(&format!("`\\{n}`"));
     let theirs = |s: &String| stacked.iter().any(|n| names(s, n)) && usage_of.is_none_or(|own| !names(s, own));
-    balanced(&para).then(|| sentence(&render(&para, false))).flatten().filter(|s| is_sentence(s) && !theirs(s))
+    // Prose that its paragraph's end closes needs no period: a capital at its start, not a command or
+    // a table's row, and more words than a title or a label has.
+    // Nor one that leads into a display or code.
+    let leads = || ["\\begin{", "\\[", "$$"].iter().any(|m| rest[end..].trim_start().starts_with(m));
+    let open = |s: &str| {
+        closed
+            && !leads()
+            && para.starts_with(char::is_uppercase)
+            && !para.contains('&')
+            && !para.contains("\\\\")
+            && s.ends_with(|c: char| c.is_alphanumeric() || ")’”".contains(c))
+            && s.split_whitespace().count() >= 8
+    };
+    let said = balanced(&para).then(|| sentence(&render(&para, false))).flatten();
+    Some((said.filter(|s| (is_sentence(s) || open(s)) && !theirs(s))?, &rest[end..]))
+}
+
+/// The items of the list right after a sentence that ends in a colon. A display, table or code it
+/// announces is not shown, and other prose is another thought.
+fn announced(rest: &str) -> Option<String> {
+    let rest = rest.trim_start_matches([' ', '\n']).strip_prefix("\\begin")?;
+    let (env, inside) = group(rest, '{', '}')?;
+    let (body, _) = inside.split_once(&format!("\\end{{{env}}}"))?;
+    let items: Vec<&str> =
+        body.split("\\item").skip(1).filter(|i| !i.starts_with(|c: char| c.is_ascii_alphabetic())).collect();
+    // one whose braces or bars do not pair was not read right (`|%|` cut off as a comment): better none of them
+    if !items.iter().all(|i| balanced(i) && i.matches('|').count() % 2 == 0) {
+        return None;
+    }
+    let items: Vec<String> = items
+        .into_iter()
+        .map(|i| {
+            let (label, text) = group(i, '[', ']').unwrap_or(("", i));
+            render(&format!("{label} {text}"), false)
+        })
+        .filter(|i| !i.is_empty())
+        .collect();
+    (!items.is_empty()).then(|| items.join(" • "))
 }
 
 /// Whether `s` reads as a sentence: it starts as one (a capital, code, a
@@ -404,6 +482,13 @@ fn described(line: &str, usage: &str) -> bool {
     let word = |w: &str| w.trim_end_matches(['.', ',', ':', ';']).chars().all(char::is_alphabetic);
     let mut words = after.split_whitespace();
     after.starts_with(' ') && words.by_ref().take(2).filter(|w| word(w)).count() == 2
+}
+
+/// Whether `line` is a sentence that goes on: it starts with a word and leaves a group of its syntax open
+/// (ltsect's `The |\@startsection{|\meta{name}|}{|%`).
+fn mid_sentence(line: &str) -> bool {
+    let line = render(line, true);
+    line.trim_start().starts_with(char::is_uppercase) && line.matches('{').count() > line.matches('}').count()
 }
 
 /// A usage line without the name: `{⟨color⟩}[⟨model⟩]`, groups of placeholders only.
@@ -473,6 +558,12 @@ pub fn anchors<'a>(doc: &'a str, env: &str) -> impl Iterator<Item = (usize, &'a 
         let (list, after) = group(rest, '{', '}')?;
         Some((i, opts, list, after))
     })
+}
+
+/// Where the implementation part of a documented source begins, after doc's `\MaybeStop` or
+/// `\StopEventually`: its end if it has none.
+pub fn implementation(doc: &str) -> usize {
+    ["\\MaybeStop", "\\StopEventually"].iter().flat_map(|stop| unquoted(doc, stop)).min().unwrap_or(doc.len())
 }
 
 /// Where `needle` stands in `doc` outside verbatim text.
@@ -595,24 +686,74 @@ fn loaded(code: &str, cmd: &str) -> Option<String> {
     Some(group(rest.trim_start(), '{', '}')?.0.trim().to_string())
 }
 
-/// The commands `code` defines whose definition reaches `\@startsection` or `\secdef`.
-fn starts_sections(code: &str) -> Vec<String> {
+/// Each command `code` defines: its name and the code from its definition up to the next one.
+fn definitions(code: &str) -> Vec<(String, &str)> {
     const DEFINE: [&str; 5] = ["\\newcommand", "\\renewcommand", "\\providecommand", "\\DeclareRobustCommand", "\\def"];
     let mut starts: Vec<(usize, &str)> = DEFINE.iter().flat_map(|d| code.match_indices(d)).collect();
     starts.sort();
-    let mut names = Vec::new();
+    let mut defined = Vec::new();
     for (i, &(at, define)) in starts.iter().enumerate() {
         let end = starts.get(i + 1).map_or(code.len(), |n| n.0);
         let rest = code[at + define.len()..end].trim_start_matches(['*', ' ', '{']);
         let Some(name) = rest.strip_prefix('\\') else { continue };
         let name: String = name.chars().take_while(|c| c.is_ascii_alphabetic() || *c == '@').collect();
-        let body = &code[at..end];
-        if !name.is_empty() && (body.contains("\\@startsection") || body.contains("\\secdef")) && !names.contains(&name)
-        {
+        if !name.is_empty() {
+            defined.push((name, &code[at..end]));
+        }
+    }
+    defined
+}
+
+/// The commands `code` defines whose definition reaches `\@startsection` or `\secdef`.
+fn starts_sections(code: &str) -> Vec<String> {
+    let mut names = Vec::new();
+    for (name, body) in definitions(code) {
+        if (body.contains("\\@startsection") || body.contains("\\secdef")) && !names.contains(&name) {
             names.push(name);
         }
     }
     names
+}
+
+/// The commands `code` defines that only set a margin note (footmisc's
+/// `\newcommand\NEW[1]{\marginpar{New: #1}}`): their arguments are no part of the text around them.
+fn margin_notes(code: &str) -> Vec<String> {
+    let only_a_note = |(name, definition): (String, &str)| {
+        // past the name and its parameters, the body
+        let after = &definition[definition.find(&format!("\\{name}"))? + name.len() + 1..];
+        let mut after = after.trim_start_matches('}');
+        while let Some((_, rest)) = group(after, '[', ']') {
+            after = rest;
+        }
+        let (body, _) = group(&after[after.find('{')?..], '{', '}')?;
+        let note = body.contains("\\marginpar") && body.contains('#');
+        (note && render(&without(body.to_string(), &["marginpar".into()]), true).is_empty()).then_some(name)
+    };
+    // the manual's own definitions: what the package's code defines is what the manual documents
+    let manual =
+        code.split("\\begin{macrocode}").enumerate().map(|(i, part)| match part.split_once("\\end{macrocode}") {
+            Some((_, after)) if i > 0 => after,
+            _ if i > 0 => "",
+            _ => part,
+        });
+    manual.flat_map(definitions).filter_map(only_a_note).collect()
+}
+
+/// `line` without the calls of `commands`, arguments and all.
+fn without(line: String, commands: &[String]) -> String {
+    commands.iter().fold(line, |line, name| {
+        let call = format!("\\{name}");
+        let mut parts = line.split(&call);
+        let mut out = parts.next().unwrap_or_default().to_string();
+        for part in parts {
+            if !part.starts_with(['{', '[']) {
+                out = format!("{out}\\{name}{part}");
+            } else {
+                out.push_str(arguments(part).1);
+            }
+        }
+        out
+    })
 }
 
 /// The places in `file` of its [`numbered`] lines joined as `doc`: an
@@ -629,7 +770,9 @@ impl Places {
     /// The [`lines`] of `file` joined, with their places.
     pub fn of(file: &Path, text: &str) -> (String, Places) {
         let sections = sectioning(file, text);
-        let (lines, numbers): (Vec<String>, Vec<usize>) = numbered(file, text).into_iter().unzip();
+        let notes = margin_notes(text);
+        let (lines, numbers): (Vec<String>, Vec<usize>) =
+            numbered(file, text).into_iter().map(|(l, n)| (without(l, &notes), n)).unzip();
         let doc = lines.join("\n");
         let starts = std::iter::once(0).chain(doc.match_indices('\n').map(|(i, _)| i + 1)).collect();
         let mut headings: Vec<(usize, String)> = sections
@@ -725,10 +868,69 @@ mod tests {
         assert_eq!(render("|''|", false), "`''`");
     }
 
+    /// footmisc's `norule` ends without a period, its `splitrule` opens a sentence in parentheses.
+    #[test]
+    fn a_paragraphs_end_closes_prose() {
+        let said = |t: &str| description(t, None);
+        let norule = "This option suppresses the rule, and advances the skip a bit to compensate\n\n";
+        assert_eq!(said(norule).as_deref(), Some(norule.trim()));
+        let split = "It puts a rule above a split footnote.  (Remember that they are rare.)\n\n";
+        assert_eq!(said(split).as_deref(), Some("It puts a rule above a split footnote."));
+        for none in [
+            "New macro\n\n",
+            "This sentence goes on and on over lines and then\n\\begin{verbatim}",
+            "This sentence goes on and on over lines and then\n\n\\begin{verbatim}",
+            "\\subsection{All the things that are new in this version}\n\n",
+            "Name & what the option of this name does here\n\n",
+            "This option suppresses the rule, and then it goes on with,\n\n",
+        ] {
+            assert_eq!(said(none), None, "{none}");
+        }
+    }
+
+    #[test]
+    fn a_colon_takes_what_it_announces() {
+        let said = |t: &str| description(t, None).unwrap_or_default();
+        let list =
+            "It has two forms:\n\\begin{itemize}\n\\item The short one.\n\\item[long] With more.\n\\end{itemize}\n";
+        assert_eq!(said(list), "It has two forms: The short one. • long With more.");
+        assert_eq!(said("It works so:\n\nEach note is set apart.\n"), "It works so:");
+        let table = "It gives three commands:\n\\begin{center}\n\\begin{tabular}{l}\nx\n\\end{tabular}\n\\end{center}\nBy default, they are rules.\n";
+        assert_eq!(said(table), "It gives three commands:");
+        for alone in
+            ["Use it so:\n\\begin{verbatim}\nx\n\\end{verbatim}\n", "Use it so:\n\n\\subsection{Next}\nMore.\n"]
+        {
+            assert_eq!(said(alone), "Use it so:", "{alone}");
+        }
+    }
+
+    /// ltsect.dtx's `\secdef`: its syntax line goes over a line end, and an item of its list is cut at `|%|`.
+    #[test]
+    fn a_syntax_line_and_a_cut_item_are_no_text() {
+        let doc = "|\\f{|\\meta{a}|}{|\n\\meta{b}|}|\\\\\nUse it as follows:\n\\begin{enumerate}\n\\item |\\def| and\n|\n\\end{enumerate}\n";
+        assert_eq!(description(doc, Some("f")).as_deref(), Some("Use it as follows:"));
+    }
+
+    /// ltsect.dtx's `\@startsection`: the sentence begins with its syntax, which goes over lines.
+    #[test]
+    fn a_sentence_that_starts_with_syntax_is_whole() {
+        let doc = "The |\\f{|\\meta{a}|}{|\n\\meta{b}|}| command is the mother.\n";
+        assert_eq!(description(doc, Some("f")).as_deref(), Some("The `\\f{`⟨a⟩`}{` ⟨b⟩`}` command is the mother."));
+    }
+
+    #[test]
+    fn a_margin_note_is_no_part_of_the_text() {
+        let dtx = "% \\newcommand\\NEW[1]{\\marginpar{\\mbox{}\\fbox{New: #1}}}\n% \\newcommand\\pkg[1]{\\texttt{#1}\\marginpar{#1}}\n% These\\NEW{2022-02}\n% two of \\pkg{x} and \\NEWS{y}.\n";
+        let (doc, _) = Places::of(Path::new("a.dtx"), dtx);
+        assert!(doc.ends_with("These\ntwo of \\pkg{x} and \\NEWS{y}."), "{doc}");
+    }
+
     #[test]
     fn a_line_comment_joins_the_next_line() {
         let lines = lines(Path::new("a.dtx"), "% |\\x{|^^A\n%  \\meta{y}|}|\n\\code\n%% meta\n");
         assert_eq!(lines, vec!["|\\x{|\\meta{y}|}|", "", ""]);
+        let commented = super::lines(Path::new("a.dtx"), "% from\n% % \\pkg{x}\n% them.\n");
+        assert_eq!(commented, ["from", "them."]);
     }
 }
 

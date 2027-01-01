@@ -283,8 +283,7 @@ impl Machine<'_> {
         let clock = cfg.clock != self.cfg.clock;
         self.cfg = Cow::Owned(cfg);
         if clock {
-            self.install_clock();
-            self.install_ambient();
+            self.reset_clock();
         }
     }
 

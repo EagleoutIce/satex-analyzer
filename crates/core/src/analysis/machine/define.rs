@@ -27,6 +27,7 @@ impl<'a> Machine<'a> {
         let spelled = self.out.interner.name(name).to_string();
         crate::analysis::observe::version_record(self, &spelled, &meaning);
         crate::analysis::observe::color_def(self, &spelled, &meaning, by, span);
+        crate::analysis::observe::options_kept(self, &spelled, &meaning);
         crate::analysis::observe::numbered(self, &spelled, &meaning);
         if let Some(line) = self.source_extent(span) {
             self.out.graph.note_extent(span, line);

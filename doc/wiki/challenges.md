@@ -250,7 +250,6 @@ l.4 \ifx\x\empty ⇒ undecided
 $ satex query typeset -f r5-token-domain.tex --set limits.seconds=60
 4:14  paragraph  {empty|nonempty}
 5:1  page  page 1
-assumption  page-one-arm
 assumption  clock-assumed
 ```
 
@@ -301,7 +300,6 @@ l.5 \ifdim\pagegoal=\maxdimen ⇒ undecided
 $ satex query typeset -f 04-typesetting.tex --set limits.seconds=60
 3:15  paragraph  ⟦f⟧wide, {empty page|page started}
 6:1  page  page 1
-assumption  page-one-arm
 assumption  clock-assumed
 ```
 
@@ -345,7 +343,6 @@ l.5 \node ⇒ \tikz@path@overlay {node}
 $ satex query typeset -f s2-rounded-paragraph.tex --set limits.seconds=60
 5:63  paragraph  files, depen-dencies, more
 7:1  page  page 1
-assumption  page-one-arm
 assumption  clock-assumed
 ```
 
@@ -388,7 +385,6 @@ l.5 \draw ⇒ \path [draw]
 $ satex query typeset -f 05-packages.tex --set limits.seconds=60
 4:27  paragraph  4.99994▢ tikz
 6:1  page  page 1
-assumption  page-one-arm
 assumption  clock-assumed
 ```
 
@@ -463,7 +459,6 @@ $ satex query typeset -f 06-unknown.tex --set limits.seconds=60
 14:78  paragraph  X1XHehe
 16:1  paragraph  1 Later
 17:1  page  page 1
-assumption  page-one-arm
 assumption  clock-assumed
 ```
 
@@ -561,7 +556,6 @@ $ satex query typeset -f s1-tikz-ref.tex --set limits.seconds=60
 8:3  paragraph  2. second
 11:15  paragraph  B1B2B??
 16:1  page  page 1
-assumption  page-one-arm
 assumption  clock-assumed
 ```
 
@@ -610,8 +604,7 @@ l.6 \down ⇒ \ifnum \n >0 .\advance \n -1 \expandafte…
 l.4 \down ⇒ \ifnum \n >0 .\advance \n -1 \expandafte…
 $ satex query typeset -f 07-termination.tex --set limits.seconds=60
 6:1  paragraph  {.…|}
-7:1  page  page 1 maybe
-assumption  page-one-arm
+7:1  page  page 1
 assumption  clock-assumed
 ```
 
@@ -657,7 +650,6 @@ l.5 \nest ⇒ \ifnum \pdfuniformdeviate 4>0 (\nest {\n…
 $ satex query typeset -f r1-input-stack.tex --set limits.seconds=60
 4:1  paragraph  ((())) {(…)…|}
 6:1  page  page 1
-assumption  page-one-arm
 assumption  clock-assumed
 ```
 
@@ -915,7 +907,7 @@ $ satex query typeset -f 11-fixpoint.tex --set limits.seconds=60
 5:30  page  page 1 → 2 maybe
 6:10  paragraph  Here.
 7:1  page  page 1–2 → next maybe
-7:1  page  page 1–3 maybe
+7:1  page  page 1–3
 assumption  page-one-arm
 assumption  clock-assumed
 ```

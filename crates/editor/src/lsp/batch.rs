@@ -39,7 +39,7 @@ impl Batch {
                 "initialize" => Response::new_ok(req.id, serde_json::json!({"capabilities": server_capabilities()})),
                 "shutdown" => Response::new_ok(req.id, ()),
                 "textDocument/linkedEditingRange" => {
-                    let found = super::linked(&req, |uri| engine.docs.get(uri).map(|d| &d.text));
+                    let found = super::linked(&req, |uri| engine.docs.get(uri).map(|d| &d.text), &engine.hovers);
                     Response::new_ok(req.id, found.unwrap_or(serde_json::Value::Null))
                 }
                 _ if read_only(&req) => {

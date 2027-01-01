@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use crate::support::installed;
 use satex::analysis::machine::{Analysis, Machine};
-use satex::project::config::{Cache, Config};
+use satex::project::config::{Cache, Clock, Config};
 
 fn project(name: &str) -> PathBuf {
     let dir = crate::support::tmp_root().join(format!("satex-document-cache-{name}-{}", std::process::id()));
@@ -1673,4 +1673,216 @@ fn a_stored_run_is_served_from_every_folder() {
     assert!(kept(lint(&dir, &full)), "the full name, after a run of the other");
     assert!(!kept(lint(&sub, "../main.tex")), "this run's names start with `../`");
     let _ = std::fs::remove_dir_all(dir);
+}
+
+/// `f` at a fixed noon and `later` seconds.
+fn at<R>(later: i64, f: impl FnOnce() -> R) -> R {
+    let noon = "2026-09-29T12:00:00".parse::<Clock>().expect("a date").resolve().expect("a date");
+    let now = noon.checked_add(time::Duration::seconds(later));
+    satex::util::slot::within(&satex::project::config::NOW, now, f).0
+}
+
+/// Runs `source` at noon and `later` seconds after it on one cache: whether the second was served, and both its answers,
+/// from this cache and from nothing.
+fn later(name: &str, source: &str, later: i64) -> (bool, Analysis, Analysis) {
+    let dir = project(name);
+    let now = |dir: &Path| Config { clock: Clock::Now, ..config(dir) };
+    let (path, cfg, fresh) = (dir.join("main.tex"), now(&dir), now(&dir.join("fresh")));
+    at(0, || analyze(&path, source, &cfg));
+    at(later, || {
+        let again = analyze(&path, source, &cfg);
+        (served(&again), again, analyze(&path, source, &fresh))
+    })
+}
+
+const DAY: i64 = 24 * 3600;
+
+/// What the document prints of days and dates.
+fn said_in(a: &Analysis) -> Vec<String> {
+    let messages = a.facts.occurrences.iter().filter(|o| o.kind == satex::engine::builtins::OccKind::Message);
+    messages.map(|o| o.key.clone()).filter(|k| k.starts_with("Day")).collect()
+}
+
+#[test]
+fn a_run_that_printed_or_tested_the_date_is_not_served_on_another() {
+    for (i, body) in [
+        "Am \\today.\\typeout{Day \\today}",
+        "\\ifnum\\day=\\number\\day\\relax\\fi \\newcount\\n \\n=\\day \\ifnum\\n>40 a\\else b\\fi",
+        "\\edef\\x{\\the\\year-\\the\\day}\\x",
+        "\\title{T}\\maketitle",
+        "\\ExplSyntaxOn \\int_use:N \\c_sys_day_int \\ExplSyntaxOff",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        let (served, again, fresh) = later(&format!("date-{i}"), &source, DAY);
+        assert!(!served, "{body}: served on another day");
+        assert_eq!(said_in(&again), said_in(&fresh), "{body}");
+    }
+}
+
+#[test]
+fn a_run_that_shows_the_minute_is_not_served_in_the_next() {
+    let source = "\\documentclass{article}\n\\begin{document}\n\\the\\time\n\\end{document}\n";
+    assert!(!later("minute", source, 60).0);
+}
+
+/// The kernel and pgf copy the time at every start, and nothing later reads what they keep.
+#[test]
+fn a_run_that_only_passes_the_time_on_is_served_later() {
+    for (i, (packages, body, after)) in [
+        ("", "Text \\ref{a}\\label{a}", DAY),
+        ("", "Am \\today.", 1),
+        ("\\usepackage{tikz}", "\\tikz\\draw (0,0) -- (1,1);", 60),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let source =
+            format!("\\documentclass{{article}}\n{packages}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+        assert!(later(&format!("passed-{i}"), &source, *after).0, "{packages}{body}: read again");
+    }
+}
+
+#[test]
+fn a_seed_drawn_from_the_time_makes_the_minute_count() {
+    let source = "\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\n\\pgfmathparse{rnd}\\pgfmathresult\n\\end{document}\n";
+    assert!(!later("seed", source, 60).0);
+}
+
+#[test]
+fn an_edited_run_resumed_on_another_day_reads_its_date() {
+    let dir = project("resumed-date");
+    let (path, cfg) = (dir.join("main.tex"), Config { clock: Clock::Now, ..config(&dir) });
+    let source = |end: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\begin{{document}}\n\\typeout{{Day \\the\\day}}\n\n{end}\n\\end{{document}}\n"
+        )
+    };
+    let first = at(0, || analyze(&path, &source("one"), &cfg));
+    let edited = at(DAY, || analyze(&path, &source("two"), &cfg));
+    assert_eq!((first.clock.values()[2], edited.clock.values()[2]), (29, 30));
+    assert_eq!((said_in(&first), said_in(&edited)), (vec!["Day 29".to_string()], vec!["Day 30".to_string()]));
+}
+
+/// Both texts settle on what the build before left. From nothing the label is never set.
+#[test]
+fn an_edited_build_settles_where_one_from_nothing_does() {
+    let doc = |body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{refcount}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
+    };
+    let before = doc("\\newpage a\\label{z}");
+    for (i, (body, undefined)) in [
+        ("\\makeatletter\\@ifundefined{r@z}{}{\\newpage y\\label{z}}\\makeatother \\pageref{z}", true),
+        ("\\ifcsname r@z\\endcsname \\newpage y\\label{z}\\fi \\pageref{z}", true),
+        ("\\ifnum0\\getpagerefnumber{z}>1 \\newpage y\\label{z}\\fi \\pageref{z}", true),
+        ("\\newpage b\\label{z} \\pageref{z}", false),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let dir = project(&format!("bistable-{i}"));
+        let (path, cfg) = (dir.join("main.tex"), config(&dir));
+        std::fs::write(&path, &before).expect("the document");
+        Machine::analyze_build(&before, Some(&path), &cfg);
+        let after = doc(body);
+        std::fs::write(&path, &after).expect("the document");
+        let edited = Machine::analyze_build(&after, Some(&path), &cfg);
+        let labels =
+            edited.facts.occurrences.iter().filter(|o| o.kind == satex::engine::builtins::OccKind::Label).count();
+        assert_eq!(labels == 0, *undefined, "{body}: {labels} labels");
+    }
+}
+
+/// Builds `before`, then `after` in its place.
+fn edited_build(name: &str, before: &str, after: &str) -> Analysis {
+    let dir = project(name);
+    let (path, cfg) = (dir.join("main.tex"), config(&dir));
+    std::fs::write(&path, before).expect("the document");
+    Machine::analyze_build(before, Some(&path), &cfg);
+    std::fs::write(&path, after).expect("the document");
+    Machine::analyze_build(after, Some(&path), &cfg)
+}
+
+fn labelled(preamble: &str, body: &str) -> String {
+    format!(
+        "\\documentclass{{article}}\n\\usepackage{{ifthen,refcount}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+    )
+}
+
+/// The page of `z` is 2 only where the old build said so. From nothing it is 1.
+#[test]
+fn an_edited_build_that_tests_a_page_number_settles_where_one_from_nothing_does() {
+    if !installed() {
+        return;
+    }
+    let before = labelled("", "a\\newpage b\\label{z}");
+    for (i, (preamble, test)) in [
+        ("", "\\ifthenelse{\\equal{\\pageref{z}}{2}}{\\newpage}{}"),
+        ("", "\\ifthenelse{\\pageref{z}>1}{\\newpage}{}"),
+        ("\\newcommand\\on[2]{\\ifthenelse{\\equal{\\pageref{#1}}{#2}}{\\newpage}{}}", "\\on{z}{2}"),
+        ("", "\\edef\\x{\\getpagerefnumber{z}}\\def\\y{2}\\ifx\\x\\y\\newpage\\fi"),
+        ("", "\\edef\\x{\\getpagerefnumber{z}}\\ifthenelse{\\equal{\\x}{2}}{\\newpage}{}"),
+        ("\\newcounter{c}", "\\setcounter{c}{\\getpagerefnumber{z}}\\ifnum\\value{c}>1 \\newpage\\fi"),
+        ("", "\\if\\getpagerefnumber{z}2\\newpage\\fi"),
+        ("", "\\ifnum\\pdfstrcmp{\\getpagerefnumber{z}}{2}=0 \\newpage\\fi"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let after = labelled(preamble, &format!("a{test} b\\label{{z}}\\typeout{{Day \\getpagerefnumber{{z}}}}"));
+        let edited = edited_build(&format!("tested-{i}"), &before, &after);
+        assert_eq!(said_in(&edited), ["Day 1"], "{test}");
+    }
+}
+
+/// The next edit starts from the files of this build.
+#[test]
+fn a_document_that_only_prints_its_references_keeps_its_build_files() {
+    if !installed() {
+        return;
+    }
+    for (i, (preamble, body)) in [
+        ("", "\\tableofcontents\\section{A}\\label{z}\\ref{z} \\textbf{\\pageref{z}}"),
+        ("\\usepackage{hyperref,cleveref}", "\\section{A}\\label{z}\\cref{z} \\textbf{\\cref{z}} \\autoref{z}"),
+        ("\\usepackage{hyperref,cleveref}\\newcommand\\see[1]{see \\cref{#1}}", "\\section{A}\\label{z}\\see{z}"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let edited =
+            edited_build(&format!("printed-{i}"), &labelled(preamble, body), &labelled(preamble, &format!("{body} b")));
+        assert!(!edited.labels_tested, "{body}: built from nothing next time");
+    }
+}
+
+/// An editor keeps the states of its runs. The build from nothing goes on from none of the build before it.
+#[test]
+fn a_session_that_builds_from_nothing_says_what_a_fresh_one_does() {
+    use satex_oracle::session::{first_difference, said};
+    if !installed() {
+        return;
+    }
+    let dir = project("session");
+    let (path, mut cfg) = (dir.join("main.tex"), config(&dir));
+    cfg.cache.dir = None;
+    let words = "Some words in a paragraph.\n\n".repeat(12);
+    let test = "\\ifthenelse{\\equal{\\pageref{z}}{2}}{\\newpage}{}";
+    let text =
+        |a: &str| labelled("", &format!("a{words}{a} b\\label{{z}}\\typeout{{Day \\getpagerefnumber{{z}}}}{words}"));
+    let mut session = satex::analysis::machine::Checkpoints::new(&cfg);
+    for body in ["\\newpage ".to_string(), test.to_string(), format!("{test}c"), format!("{test}c\\relax ")] {
+        std::fs::write(&path, text(&body)).expect("the document");
+        let edited = Machine::build(&mut session, &text(&body), &path, &cfg, true);
+        let changed = text(&body).lines().position(|l| l.contains("Day")).expect("the test") + 1;
+        let entered = session.entered.as_ref().map(|(_, line)| *line as usize);
+        assert!(entered.is_none_or(|line| line <= changed), "{body}: went on at {entered:?}, changed at {changed}");
+        let mut none = satex::analysis::machine::Checkpoints::new(&cfg);
+        let fresh = Machine::build(&mut none, &text(&body), &path, &cfg, true);
+        assert_eq!(said_in(&edited), said_in(&fresh), "{body}");
+        assert_eq!(first_difference(&said(&edited), &said(&fresh)), None, "{body}");
+    }
 }

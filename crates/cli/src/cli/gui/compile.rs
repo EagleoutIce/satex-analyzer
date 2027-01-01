@@ -35,25 +35,32 @@ pub fn warm(root: &Path, examples: &Path) {
                 .flatten()
                 .all(|e| crate::util::copy(e.path(), dir.join(e.file_name())).is_ok());
         let satex = std::env::current_exe().map(|e| e.with_file_name("satex"));
-        if let (true, Ok(satex)) = (copied, satex) {
-            let mut todo: std::collections::VecDeque<String> = mains(&dir).into();
-            while let Some(main) = todo.pop_front() {
-                while WANTED.load(Relaxed) > 0 {
-                    std::thread::sleep(std::time::Duration::from_millis(50));
-                }
-                let _one = lock(&ONE);
-                let mut command = Command::new(&satex);
-                command
-                    .args(["--format", "json", "--set", "compile.wait=true", "compile", "-f", &main])
-                    .current_dir(&dir);
-                let wanted = || (WANTED.load(Relaxed) > 0).then(|| "a build of the page comes first".to_string());
-                if output_unless(&mut command, wanted).is_err() {
-                    todo.push_back(main);
-                }
-            }
+        if let (true, Ok(satex)) = (copied, satex)
+            && let Err(e) = warm_builds(&satex, &dir)
+        {
+            eprintln!("playground: no warm-up: {}: {e}", satex.display());
         }
         WARMING.store(false, std::sync::atomic::Ordering::Relaxed);
     });
+}
+
+/// Builds each main of `dir`; one a page's build cut off is done again. A `satex` that does not start ends it.
+fn warm_builds(satex: &Path, dir: &Path) -> std::io::Result<()> {
+    let mut todo: std::collections::VecDeque<String> = mains(dir).into();
+    while let Some(main) = todo.pop_front() {
+        while WANTED.load(Relaxed) > 0 {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+        }
+        let _one = lock(&ONE);
+        let mut command = Command::new(satex);
+        command.args(["--format", "json", "--set", "compile.wait=true", "compile", "-f", &main]).current_dir(dir);
+        let wanted = || (WANTED.load(Relaxed) > 0).then(|| "a build of the page comes first".to_string());
+        match output_unless(&mut command, wanted) {
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => todo.push_back(main),
+            r => drop(r?),
+        }
+    }
+    Ok(())
 }
 
 fn mains(dir: &Path) -> Vec<String> {
@@ -858,6 +865,14 @@ mod tests {
         assert_eq!(passes_ahead(&at, now - std::time::Duration::from_secs(9)), 500);
         assert_eq!(passes_ahead(&at, now + std::time::Duration::from_secs(9)), 0);
         assert_eq!(passes_ahead(&dir.join("none"), now), 0);
+    }
+
+    #[test]
+    fn a_missing_satex_ends_the_warm_up() {
+        let root = crate::util::TestDir::new("warm-missing");
+        std::fs::write(root.join("a.tex"), "\\documentclass{article}").unwrap();
+        let e = warm_builds(&root.join("satex"), &root).unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]

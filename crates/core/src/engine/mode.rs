@@ -247,6 +247,16 @@ const SHIPPED: u8 = 3;
 /// tex.web § 774
 const ENTRY: u8 = 0x80;
 
+/// How a box register is read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Fetch {
+    /// It is void then, without a save-stack entry (tex.web § 1079).
+    Take,
+    Copy,
+    /// `\vsplit`
+    Split,
+}
+
 /// tex.web § 1071
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum BoxContext {
@@ -425,12 +435,12 @@ impl Machine<'_> {
         self.env.weaken_each(bound, &Value::Unknown, Value::Unknown, global);
     }
 
-    /// `take` leaves the register void without a save-stack entry (tex.web § 1079).
-    pub(crate) fn fetch_box(&mut self, n: Option<i64>, take: bool) -> BoxState {
+    pub(crate) fn fetch_box(&mut self, n: Option<i64>, how: Fetch) -> BoxState {
+        let take = how == Fetch::Take;
         self.side_effects += 1;
         self.scratch.box_writes_from = Some(self.pending_count());
         let Some(n) = n else {
-            self.box_writes_used(&Value::Unknown);
+            self.box_writes_used(&Value::Unknown, how == Fetch::Copy);
             if take {
                 self.weaken_boxes(true);
             }
@@ -441,7 +451,7 @@ impl Machine<'_> {
         if state != BoxState::Void {
             crate::analysis::observe::used(self, n, take);
             let writes = self.box_fact(n, "wr");
-            self.box_writes_used(&writes);
+            self.box_writes_used(&writes, how == Fetch::Copy);
         }
         self.scratch.box_ends = match state {
             BoxState::HBox => match self.box_fact_slot(n, "ends") {
@@ -615,6 +625,11 @@ impl Machine<'_> {
         global: bool,
         within: Option<[(i64, i64); 2]>,
     ) {
+        if global && state != BoxState::Void && register != Some(OUTPUT_BOX) && self.output_active() {
+            let (one, last) = (register.map_or(-1, |n| n + 1), self.fixed_engine_int("output.box"));
+            let held = if last == Some(0) || last == Some(one) { one } else { -1 };
+            self.set_engine("output.box", Value::Int(held), true);
+        }
         let Some(n) = register else {
             return match within {
                 Some(range) => self.weaken_boxes_within(range, global),

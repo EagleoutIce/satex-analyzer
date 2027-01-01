@@ -17,7 +17,7 @@ impl Analysis {
             held_tokens_left: _, loop_heads: _, peak_paths: _, peak_output_paths: _, forks: _, output_forks: _, call_memo: _,
             call_memo_carried: _, hot: _, lua: _, joined_slots: _, memory_reported: _, untyped: _, package_caches: _, class_caches: _,
             build_runs: _, timings: _, started: _, caching: _, build_pending: _, build_files: _, stored: _, run: _, since: _, sandboxes: _,
-            defined: _,
+            defined: _, clock: _, labels_tested: _,
             probes: _, faults: _, context_probes: _, role_sources: _, tagging: _, probed_roles: _, bib: _,
             scope_rows: _, explained: _, said: _ } = prior;
         let Facts { defs, touched, job_ended, written_files, absent, later_lines, found, unread, raw_read, shapes, types, length_fonts, vars,

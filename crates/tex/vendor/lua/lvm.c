@@ -424,7 +424,8 @@ static int satex_differs (const TValue *u, const TValue *o) {
   if (kind < 3)
     return !ttisnumber(o) || (kind == 2 && ttisinteger(o) && ivalue(o) < 0);
   return !ttisstring(o) ||
-         (kind == 6 && strncmp(svalue(o), "luaotfload", 10) != 0);
+         (kind == 6 && strncmp(svalue(o), "luaotfload", 10) != 0) ||
+         (kind == 7 && vslen(o) == 0);
 }
 
 

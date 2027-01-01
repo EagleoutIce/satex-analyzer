@@ -446,11 +446,14 @@ fn text_command_group_keeps_no_path_apart() {
     assert!(twelve - base <= 5 * (three - base), "{base} base, {three} for 3 calls, {twelve} for 12");
 }
 
+/// The file read here lies in a TeX tree: one the document reads from anywhere else is its author's, and an error of
+/// the author's is kept.
 #[test]
 fn certain_error_drops_its_path() {
     let arm = r"\ifnum\pdfuniformdeviate2=0 \def\m{a}\undefinedcs\else\def\m{b}\fi ";
-    let lib =
-        crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-join-lib-{}", std::process::id())));
+    let lib = crate::support::scratch_dir(
+        crate::support::tmp_root().join(format!("texmf/satex-join-lib-{}", std::process::id())),
+    );
     std::fs::write(lib.join("arm.tex"), arm).unwrap();
     let source = format!(r"\input {}/arm.tex \edef\z{{\m}}", crate::support::tex_path(&lib));
     let mut cfg = satex::project::config::Config { arm_joins: true, ..crate::support::bare() };
@@ -473,7 +476,7 @@ fn certain_error_drops_its_path() {
 #[test]
 fn a_crossing_skip_is_refuted_only_while_the_document_may_compile() {
     let lib = crate::support::scratch_dir(
-        crate::support::tmp_root().join(format!("satex-join-cross-{}", std::process::id())),
+        crate::support::tmp_root().join(format!("texmf/satex-join-cross-{}", std::process::id())),
     );
     std::fs::write(lib.join("opener.tex"), r"\def\opener{\iftrue}").unwrap();
     let bad = r"\ifnum\pdfuniformdeviate2=0 \undefinedcs\else\undefinedtoo\fi ";
@@ -503,7 +506,7 @@ fn raised_on_arm(analysis: &Analysis) -> Vec<String> {
 #[test]
 fn a_refuted_path_retracts_what_it_raised() {
     let lib = crate::support::scratch_dir(
-        crate::support::tmp_root().join(format!("satex-join-retract-{}", std::process::id())),
+        crate::support::tmp_root().join(format!("texmf/satex-join-retract-{}", std::process::id())),
     );
     let run = |arm: &str, compiles: bool| {
         std::fs::write(lib.join("arm.tex"), arm).unwrap();

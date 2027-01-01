@@ -178,6 +178,8 @@ impl<'a> Machine<'a> {
                 build_runs: 1,
                 build_pending: None,
                 build_files: Vec::new(),
+                clock: Default::default(),
+                labels_tested: false,
                 class_caches: Default::default(),
                 cached_files: Default::default(),
                 preamble: None,
@@ -434,6 +436,10 @@ impl<'a> Machine<'a> {
             name_token: None,
             def_command: None,
             own_files: Vec::new(),
+            build_ids: Vec::new(),
+            test_at: None,
+            asked: false,
+            named: None,
             looked: Default::default(),
             hash_files: Default::default(),
             file_ids: HashMap::default(),
@@ -470,6 +476,7 @@ impl<'a> Machine<'a> {
             skip_log: None,
             clock: None,
             clock_read_at: None,
+            clock_uses: Default::default(),
             stubs: None,
             stub_said: HashSet::default(),
             mode: crate::engine::mode::Modes::VERTICAL,
@@ -1107,7 +1114,11 @@ impl<'a> Machine<'a> {
             // what these take turns on, so the build starts from nothing.
             if left_join && run == first && changed.iter().any(|c| c.2) {
                 drop((files, in_build));
-                return Machine::build_from(checkpoints, source, path, cfg, keep);
+                // The step began where its first run did, not where the build starts over.
+                let entered = checkpoints.entered.take();
+                let analysis = Machine::build_from(checkpoints, source, path, cfg, keep);
+                checkpoints.entered = entered.or(checkpoints.entered.take());
+                return analysis;
             }
             if cfg.verbose >= 1 {
                 let names: Vec<_> = (changed.iter().filter(|c| c.2).filter_map(|(at, ..)| at.file_name()))
@@ -1234,13 +1245,22 @@ impl<'a> Machine<'a> {
             checkpoints.meet = false;
         };
         drop(in_build);
+        if !analysis.stopped() {
+            analysis.build_files = Machine::build_files(&mut files.placed);
+        }
+        let decides = !analysis.stopped() && analysis.starts_anew();
+        if decides && leftovers {
+            if cfg.verbose >= 1 {
+                crate::util::progress::note!("satex: the document tests its labels: built again from nothing");
+            }
+            drop(files);
+            checkpoints.forget();
+            return Machine::build_from(checkpoints, source, path, cfg, keep);
+        }
         checkpoints.number(&mut analysis);
         checkpoints.meet = true;
         checkpoints.memo_carry = None;
         crate::util::progress::set_run(1, 1);
-        if !analysis.stopped() {
-            analysis.build_files = Machine::build_files(&mut files.placed);
-        }
         let found = |name: &String, text: &String| before.files.iter().any(|(at, t)| at.ends_with(name) && t == text);
         let same =
             |run: &Vec<(String, Option<String>)>| run.iter().all(|(n, t)| t.as_ref().is_some_and(|t| found(n, t)));
@@ -1248,7 +1268,7 @@ impl<'a> Machine<'a> {
             history = before.runs;
         }
         if keep {
-            let kept = Machine::build_files(&mut files.placed);
+            let kept = if decides { Vec::new() } else { Machine::build_files(&mut files.placed) };
             let made = (None, BuildPending { files: kept, runs: history.clone(), ..Default::default() });
             checkpoints.pending = Some(match analysis.exhausted && crate::analysis::probe::unwanted() {
                 true => last.unwrap_or(made),
@@ -1786,8 +1806,10 @@ impl<'a> Machine<'a> {
         if let crate::engine::value::Value::Toks(toks) = m.env.value(job)
             && !toks.is_empty()
         {
+            let began = m.env.moment();
             m.run_tokens(toks);
             m.rebase_steps(0);
+            m.pass_job_clock(began);
         }
         let cfg = m.base_cfg;
         if !cfg.pretex.is_empty() {
@@ -1796,11 +1818,13 @@ impl<'a> Machine<'a> {
         }
         // `--steps` counts the document's tokens only.
         m.read = 0;
+        m.start_clock();
         (m, id)
     }
 
     pub(super) fn conclude(self, id: FileId, source: &str) -> Analysis {
         let mut m = self;
+        m.out.clock = m.clock_use();
         let mut laps = crate::util::progress::Laps::new(m.cfg.verbose >= 2, "conclude");
         m.out.run = RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
         let now = std::time::Instant::now();

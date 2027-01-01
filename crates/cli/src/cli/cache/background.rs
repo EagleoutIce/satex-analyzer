@@ -124,8 +124,7 @@ pub fn run(
         true => "full",
     };
     set_state(&dir, end);
-    // unlocked first: a child forked meanwhile shares the open file until it execs and would keep the lock held
-    let _ = (lock.unlock(), machine.map(|m| m.unlock()));
+    drop((lock, machine));
     let _ = writeln!(out, "{end}: {built} built of {}", crate::util::plural(prepared.len(), "item"));
     Ok(())
 }

@@ -346,10 +346,11 @@ struct Found {
 }
 
 /// A check that knows its fix keeps the page says so.
-pub(crate) type Verdict = (Severity, String, String, Vec<Edit>, Applicability);
+/// The last part is the byte of the field the finding stands at, `None` for the entry.
+pub(crate) type Verdict = (Severity, String, String, Vec<Edit>, Applicability, Option<usize>);
 
 pub(crate) fn verdict(severity: Severity, message: String, advice: impl Into<String>) -> Verdict {
-    (severity, message, advice.into(), Vec::new(), Applicability::Unsafe)
+    (severity, message, advice.into(), Vec::new(), Applicability::Unsafe, None)
 }
 
 pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &Entry) -> Vec<Verdict>) {
@@ -371,13 +372,13 @@ pub(crate) fn judge(report: &mut Report, all: bool, check: impl Fn(&Bib, &Db, &E
         let (at, note) = used.map_or((db.at, "loaded here"), |o| (report.site(o).0, "cited here"));
         let related = vec![report.at(at).noted(note)];
         let from = e.fault.map_or(e.span.0, |(at, _)| at.min(db.text.body()[..db.part.end].trim_end().len()));
-        let pos = db.text.pos(from);
-        let at = Place::new(&db.path, pos.line, pos.col);
         let editable = report.edits().sources.editable(report.analysis, &db.path);
-        for (severity, message, advice, edits, applicability) in verdicts {
+        for (severity, message, advice, edits, applicability, field) in verdicts {
+            let pos = db.text.pos(field.unwrap_or(from));
+            let at = Place::new(&db.path, pos.line, pos.col);
             let message = format!("`{}` {message}", e.key);
             let edits = if editable { edits } else { Vec::new() };
-            let (at, related) = (at.clone(), related.clone());
+            let related = related.clone();
             found.push(Found { at, related, key: e.key.clone(), severity, message, advice, edits, applicability });
         }
     }
@@ -800,7 +801,7 @@ fn duplicate_field(report: &mut Report) {
             let message = format!("gives `{}` twice. {} reads the {read}", f.0, reader(&bib.model));
             let mut v = verdict(Severity::Warning, message, format!("delete the `{}` that is not read", f.0));
             v.3.push(drop_field(db, e, unread));
-            v.4 = Applicability::Safe;
+            (v.4, v.5) = (Applicability::Safe, Some(e.at[unread].0));
             out.push(v);
         }
         out

@@ -128,16 +128,19 @@ impl DocPlugin for Ltxdoc {
                 }
             }
         }
-        // fancyqr's table `Option & Type & Default & Explanation`: one option or key per row, its prose last
-        for (start, _) in doc.match_indices("\\begin{tabular}") {
-            let Some(table) = doc[start..].split("\\end{tabular}").next() else { continue };
+        // fancyqr's table `Option & Type & Default & Explanation`: one option or key per row, its prose last.
+        // Without that head, one set in typewriter under a heading of options (hyperref's manual).
+        for (env, start) in ["tabular", "longtable"]
+            .iter()
+            .flat_map(|e| doc.match_indices(&format!("\\begin{{{e}}}")).map(move |(i, _)| (*e, i)).collect::<Vec<_>>())
+        {
+            let Some(table) = doc[start..].split(&format!("\\end{{{env}}}")).next() else { continue };
             let rows: Vec<&str> = table.split("\\\\").collect();
             let cells = |row: &str| -> Vec<String> {
-                let row = row
-                    .lines()
-                    .filter(|l| !l.trim_start().starts_with("\\begin{tabular}"))
-                    .collect::<Vec<_>>()
-                    .join(" ");
+                // no line that only sets something up (`\rowcolor{x}`)
+                let setup =
+                    |l: &str| l.starts_with("\\begin{") || l.starts_with('\\') && l.ends_with('}') && !l.contains('&');
+                let row = row.lines().filter(|l| !setup(l.trim())).collect::<Vec<_>>().join(" ");
                 let row =
                     ["\\toprule", "\\midrule", "\\bottomrule", "\\hline"].iter().fold(row, |r, m| r.replace(m, ""));
                 row.split('&')
@@ -153,21 +156,48 @@ impl DocPlugin for Ltxdoc {
                     })
                     .collect()
             };
-            let Some(head) =
-                rows.iter().position(|r| cells(r).first().is_some_and(|c| config.option_tables.contains(c)))
-            else {
-                continue;
+            let head = rows.iter().position(|r| cells(r).first().is_some_and(|c| config.option_tables.contains(c)));
+            let listed = || {
+                let typed = table.lines().next().is_some_and(|l| l.contains(">{\\ttfamily}"));
+                let above = config.labels.iter().filter(|l| *l != "item").filter_map(|l| {
+                    let heading = format!("\\{l}{{");
+                    doc[..start].rfind(&heading).map(|i| (i, &doc[i + heading.len() - 1..]))
+                });
+                let title = above.max_by_key(|a| a.0).and_then(|(_, t)| group(t, '{', '}'));
+                typed && title.is_some_and(|(t, _)| t.to_lowercase().contains("option"))
             };
-            for row in &rows[head + 1..] {
+            let Some(from) = head.map(|h| h + 1).or_else(|| listed().then_some(0)) else { continue };
+            for row in &rows[from..] {
                 let cells = cells(row);
                 let (Some(name), Some(text)) = (cells.first(), cells.last()) else { continue };
-                let plain = !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || " -".contains(c));
+                // one cell may name several (`dvipsnames, dvipsnames*`)
+                let names: Vec<&str> = name.split(',').map(str::trim).collect();
+                let plain = names.iter().all(|n| {
+                    let n = n.strip_suffix('*').unwrap_or(n);
+                    !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || " -".contains(c))
+                });
+                // a manual's own table may say more than a description's first sentence
+                let text = match head {
+                    Some(_) => text.clone(),
+                    None => super::markup::sentence(text).filter(|s| super::markup::is_sentence(s)).unwrap_or_default(),
+                };
                 // a description is a sentence: a cell of one word (`String`, `PS`) is a type column
                 let sentence =
                     text.split_whitespace().count() > 1 && text.trim_end().ends_with(['.', '!', '?', ':', '…']);
                 if plain && cells.len() > 1 && sentence {
-                    out.push(entry(format!("option:{name}"), None, Some(text.clone()), Audience::User, start));
+                    for name in names {
+                        out.push(entry(format!("option:{name}"), None, Some(text.clone()), Audience::User, start));
+                    }
                 }
+            }
+        }
+        // beamer's `\begin{classoption}{aspectratio=169}`: an environment that says it documents an option
+        for at in unquoted(&doc, "\\begin{") {
+            let Some((env, rest)) = group(&doc[at + "\\begin".len()..], '{', '}') else { continue };
+            let Some((head, prose)) = group(rest, '{', '}').filter(|_| env.ends_with("option")) else { continue };
+            let name = render(head.split('=').next().unwrap_or_default(), true);
+            if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+                out.push(entry(format!("option:{name}"), None, description(prose, None), Audience::User, at));
             }
         }
         // classes.dtx: `\DeclareOption{a4paper}` in a code block, documented by the comment paragraph above the block
@@ -177,20 +207,32 @@ impl DocPlugin for Ltxdoc {
             for (at, _) in text.match_indices(&open) {
                 let Some((name, _)) = group(&text[at + open.len() - 1..], '{', '}') else { continue };
                 let Some(block) = text[..at].rfind("\\begin{macrocode}") else { continue };
-                // the comment lines above it up to a blank one (`%` alone in a .dtx), unmarked
+                // the block's paragraph is an option's own if the block declares no other, or if it names it
+                let inside = text[block..].split("\\end{macrocode}").next().unwrap_or_default();
+                let declared: usize =
+                    config.option_declarers.iter().map(|d| inside.matches(&format!("\\{d}{{")).count()).sum();
+                // the comment lines above it up to a blank one (`%` alone in a .dtx), unmarked, no heading
                 let lines: Vec<&str> = text[..text[..block].rfind('\n').unwrap_or(0)].lines().rev().collect();
                 let mut paragraph: Vec<&str> = lines
                     .iter()
                     .map(|l| l.trim_start().trim_start_matches('%').trim())
                     .skip_while(|l| l.is_empty())
                     .take_while(|l| !l.is_empty())
+                    .filter(|l| !config.labels.iter().any(|h| h != "item" && l.starts_with(&format!("\\{h}{{"))))
                     .collect();
                 paragraph.reverse();
+                // as a word of its own: `\if@twoside` names no option
+                let word = |c: char| c.is_alphanumeric() || "-@\\".contains(c);
+                let names = || paragraph.iter().any(|l| l.split(|c| !word(c)).any(|w| w == name));
+                if declared > 1 && !names() {
+                    continue;
+                }
                 let said = description(&paragraph.join("\n"), None);
                 // its place: where the paragraph stands in the documentation view
                 let place = paragraph.first().and_then(|first| doc.find(first)).unwrap_or(0);
                 if said.is_some() && !name.is_empty() && !name.contains('\\') {
-                    out.push(entry(format!("option:{name}"), None, said, Audience::User, place));
+                    // a comment on the code: it speaks only where no manual does
+                    out.push(entry(format!("option:{name}"), None, said, Audience::Code, place));
                 }
             }
         }
@@ -248,7 +290,21 @@ impl DocPlugin for Ltxdoc {
                         false => usage(&format!("\\{name}{}", begun()), &name),
                     };
                     let usage = own.filter(|u| u.contains('⟨')).or_else(|| around.iter().find_map(|l| usage(l, &name)));
+                    // `\DescribeOption{x}` says what it describes
+                    if anchor.ends_with("Option") {
+                        let text = description(&rest, Some(&name));
+                        out.push(entry(format!("option:{name}"), None, text, Audience::User, at));
+                        continue;
+                    }
                     let text = description(&rest, Some(&name));
+                    // a name its own prose calls an option (cleveref's `\DescribeMacro{capitalise}`)
+                    let said = render(rest.trim_start().split("\n\n").next().unwrap_or_default(), false);
+                    if bare
+                        && text.is_some()
+                        && format!(" {}", said.replace('`', "")).contains(&format!(" {name} option"))
+                    {
+                        out.push(entry(format!("option:{name}"), None, text.clone(), Audience::User, at));
+                    }
                     out.push(entry(name, usage, text, Audience::User, at));
                 }
             }
@@ -420,6 +476,55 @@ mod tests {
     /// Options are documented three ways: KOMA-Script declares them in a `Declaration`, fancyqr in a
     /// table row, classes.dtx in the comment above the `\DeclareOption` code. Pins option hovers that
     /// showed no documentation for these (2026-12-17).
+    /// hyperref-doc.tex lists its options in tables without a head, under a heading of options.
+    #[test]
+    fn a_typewriter_table_under_options_lists_them() {
+        let mine = |tex: &str| {
+            let mut out = Vec::new();
+            Ltxdoc.mine(&DocsConfig::default(), Path::new("a.tex"), tex, &mut out);
+            out.into_iter().map(|e| (e.name, e.text.unwrap_or_default())).collect::<Vec<_>>()
+        };
+        let table =
+            "\\begin{longtable}{@{}>{\\ttfamily}ll}\ncolorlinks & Colors the links. More.\\\\\n\\end{longtable}\n";
+        assert_eq!(mine(table), []);
+        let under = format!("\\subsection{{Extension options}}\n{table}");
+        assert_eq!(mine(&under), [("option:colorlinks".into(), "Colors the links.".into())]);
+        let said = "\\DescribeMacro{capitalise}\nPass the \\option{capitalise} option to capitalise.\n";
+        assert!(mine(said).iter().any(|(n, _)| n == "option:capitalise"));
+    }
+
+    /// beamer's guide, microtype's `\DescribeOption` and xcolor's table of options.
+    #[test]
+    fn environments_anchors_and_cells_that_name_options_are_read() {
+        let said = |tex: &str| {
+            let mut out = Vec::new();
+            Ltxdoc.mine(&DocsConfig::default(), Path::new("a.tex"), tex, &mut out);
+            out.into_iter().filter(|e| e.text.is_some()).map(|e| e.name).collect::<Vec<_>>()
+        };
+        let beamer = "\\begin{classoption}{aspectratio=169}\nSets the ratio.\n\\end{classoption}\n";
+        assert_eq!(said(beamer), ["option:aspectratio"]);
+        assert_eq!(said("\\DescribeOption{expansion}\nThese are the main options.\n"), ["option:expansion"]);
+        let table = "\\begin{tabular}{ll}\n\\rowcolor{head}\n\\em Option & Description\\\\\n\\Option{a}, \\Option{a*}& Loads colors.\\\\\n\\end{tabular}\n";
+        assert_eq!(said(table), ["option:a", "option:a*"]);
+    }
+
+    /// natbib declares many options in one block under a paragraph about `openbib` alone.
+    #[test]
+    fn a_blocks_paragraph_documents_the_options_it_names() {
+        let said = |dtx: &str| {
+            let mut out = Vec::new();
+            Ltxdoc.mine(&DocsConfig::default(), Path::new("a.dtx"), dtx, &mut out);
+            out.into_iter().map(|e| e.name).collect::<Vec<_>>()
+        };
+        let block = |declared: &str| {
+            format!(
+                "% \\subsection{{The openbib option}}\n% The openbib option is defined here.\n\\begin{{macrocode}}\n{declared}\\end{{macrocode}}\n"
+            )
+        };
+        assert_eq!(said(&block("\\DeclareOption{sort}{}\n\\DeclareOption{openbib}{}\n")), ["option:openbib"]);
+        assert_eq!(said(&block("\\DeclareOption{sort}{}\n")), ["option:sort"]);
+    }
+
     #[test]
     fn options_are_documented_by_declarations_tables_and_code() {
         let tex = "\\begin{Declaration}\n  \\OptionVName{fontsize}{size}\n\\end{Declaration}\nSets the main font size.\n\n\\begin{tabular}{llcp{5cm}}\n\\toprule\n\\multicolumn{1}{l}{Option} & Type & Default & Explanation \\\\\n\\midrule\ngradient angle & angle & 135 & Change the gradient angle. \\\\\n\\bottomrule\n\\end{tabular}\n\nSets the paper size to A4.\n\\begin{macrocode}\n\\DeclareOption{a4paper}{}\n\\end{macrocode}\n";

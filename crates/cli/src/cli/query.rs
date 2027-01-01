@@ -114,7 +114,7 @@ pub fn known(name: &str, text: bool, prefix: bool, for_: Option<&str>, args: &[S
 
 /// Refuses an option only other queries take, rather than answer as if it were not there.
 pub fn foreign(query: Query, given: &[(&str, bool)]) -> Result<(), String> {
-    let clones = ("clones", query == Query::Clones);
+    let clones = (Query::Clones.name(), query == Query::Clones);
     for &(flag, _) in given.iter().filter(|g| g.1) {
         let (owner, takes_it) = match flag {
             "--at" => ("explain, scope and dependency-graph", takes(query.name()).contains(&"at")),

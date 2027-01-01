@@ -81,7 +81,7 @@ fn scan(analysis: &Analysis, doc: &Text, path: &str, on: Option<u32>) -> Vec<Tar
         if !mine(begin.file) || on.is_some_and(|line| line != begin.line) {
             continue;
         }
-        if cfg.float.enabled && super::handlers::material(analysis, &name) == Some(FLOAT) {
+        if cfg.float.enabled && super::handlers::floats(analysis, &name) {
             if let Some(start) = at(begin.line, begin.col).and_then(|o| tabular::extent(text, o, &name)).map(|(s, _)| s)
             {
                 let head = start + format!("\\begin{{{name}}}").len();

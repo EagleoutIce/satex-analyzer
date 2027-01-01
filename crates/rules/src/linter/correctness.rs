@@ -516,8 +516,9 @@ text that writes the label: the `\\begin` inside a `\\sbox` argument, not the
 `\\sbox`. Only the kernel's `\\newlabel` (and zref's) warn: a name another
 package writes to the `.aux` file twice, such as a tikzmark, is not checked.
 
-Fix by renaming one of them. The fix renames the later one and no reference:
-those that resolved to it then resolve to the first, so it needs a check.",
+Fix by renaming one of them. The fix renames the earlier one and no reference:
+every reference still resolves to the later label and prints the same. It needs
+a check, since a reference may have meant the earlier one.",
         references: &[Ref { source: Source::Source2e, at: "ltxref.dtx" }],
         fixes: &[Applicability::Unsafe],
         engines: &[],
@@ -2216,14 +2217,19 @@ fn reference_past_one_arm(report: &mut Report) {
     }
 }
 
+/// A label defined again: its key, where first, and where just before.
+type Repeat = (String, Span, Span);
+
 fn duplicate_label(report: &mut Report) {
     let first = report.index().labels();
     let analysis = report.analysis();
     let mut before: crate::fixed::HashMap<&str, Vec<&Occurrence>> = Default::default();
-    let mut repeats: Vec<(Span, String, Span)> = Vec::new();
+    let mut repeats: Vec<(Span, String, Span, Span)> = Vec::new();
     for o in analysis.facts.occurrences.iter().filter(|o| o.kind == OccKind::Label) {
         let earlier = before.entry(o.key.as_str()).or_default();
-        let f = earlier.iter().find(|f| ControlDep::meet(arms(analysis, f), arms(analysis, o))).copied();
+        let meets = |f: &&&Occurrence| ControlDep::meet(arms(analysis, f), arms(analysis, o));
+        let f = earlier.iter().find(meets).copied();
+        let previous = earlier.iter().rfind(meets).copied();
         earlier.push(o);
         let Some(f) = f.filter(|_| crate::linter::shared::referable(o)) else { continue };
         let at = report.site(f).0;
@@ -2232,30 +2238,35 @@ fn duplicate_label(report: &mut Report) {
             span => span,
         };
         if at != span {
-            repeats.push((span, o.key.clone(), at));
+            repeats.push((span, o.key.clone(), at, previous.map_or(at, |p| report.site(p).0)));
         }
     }
-    let mut sites: Vec<(Span, Vec<(String, Span)>)> = Vec::new();
-    for (span, key, at) in repeats {
+    let mut sites: Vec<(Span, Vec<Repeat>)> = Vec::new();
+    for (span, key, at, previous) in repeats {
         match sites.iter_mut().find(|s| s.0 == span) {
-            Some(site) if !site.1.iter().any(|(k, _)| *k == key) => site.1.push((key, at)),
+            Some(site) if !site.1.iter().any(|(k, ..)| *k == key) => site.1.push((key, at, previous)),
             Some(_) => {}
-            None => sites.push((span, vec![(key, at)])),
+            None => sites.push((span, vec![(key, at, previous)])),
         }
     }
+    let mut taken: crate::fixed::HashSet<String> = Default::default();
     for (span, labels) in sites {
         let each: Vec<String> =
-            labels.iter().map(|(key, at)| format!("`{key}` is already defined at {}", report.place(*at))).collect();
+            labels.iter().map(|(key, at, _)| format!("`{key}` is already defined at {}", report.place(*at))).collect();
         let message = format!("label {}", each.join(", and "));
         let renamed = match labels.as_slice() {
-            [(key, at)] => {
-                (2..).map(|n| format!("{key}-{n}")).find(|k| !first.contains_key(k.as_str())).and_then(|fresh| {
-                    let edits = report.edits().replace_item(span, key, &fresh)?;
-                    let how =
-                        format!("rename it `{fresh}`: references to `{key}` then resolve to {}", report.place(*at));
+            [(key, _, previous)] => (2..)
+                .map(|n| format!("{key}-{n}"))
+                .find(|k| !first.contains_key(k.as_str()) && !taken.contains(k))
+                .and_then(|fresh| {
+                    let edits = report.edits().replace_item(*previous, key, &fresh)?;
+                    let how = format!(
+                        "rename the one at {} to `{fresh}`: references to `{key}` still resolve to this one",
+                        report.place(*previous)
+                    );
+                    taken.insert(fresh);
                     Some(Fix::new(how, Applicability::Unsafe, Some(edits)))
-                })
-            }
+                }),
             _ => None,
         };
         match renamed {

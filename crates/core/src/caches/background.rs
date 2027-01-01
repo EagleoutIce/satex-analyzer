@@ -64,10 +64,10 @@ pub fn file(dir: &Path, ext: &str) -> PathBuf {
     dir.join("background").with_extension(ext)
 }
 
-pub fn try_lock(path: &Path) -> std::io::Result<Option<std::fs::File>> {
+pub fn try_lock(path: &Path) -> std::io::Result<Option<crate::util::Locked>> {
     let file = crate::util::open_rw(path, true)?;
     match file.try_lock() {
-        Ok(()) => Ok(Some(file)),
+        Ok(()) => Ok(Some(crate::util::Locked::held(file))),
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(e)) => Err(e),
     }
@@ -87,10 +87,10 @@ pub fn machine_lock() -> Option<PathBuf> {
     Some(dir.join("satex-background.run"))
 }
 
-pub fn aside_turn() -> Option<std::fs::File> {
+pub fn aside_turn() -> Option<crate::util::Locked> {
     let path = machine_lock()?.with_extension("aside");
     let file = crate::util::open_rw(&path, true).ok()?;
-    file.lock().ok().map(|()| file)
+    file.lock().ok().map(|()| crate::util::Locked::held(file))
 }
 
 pub fn default_dir(cfg: &Config) -> bool {

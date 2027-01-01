@@ -23,6 +23,8 @@ pub(crate) struct Server {
     stderr: Option<std::thread::JoinHandle<String>>,
     next_id: i64,
     early: std::collections::HashMap<i64, Value>,
+    /// The findings of each file, as the client was last told them.
+    held: std::collections::HashMap<String, Value>,
 }
 
 impl Drop for Server {
@@ -105,7 +107,15 @@ impl Server {
             let _ = pipe.read_to_string(&mut text);
             text
         }));
-        Server { child, stdin: Some(stdin), messages, stderr, next_id: 1, early: Default::default() }
+        Server {
+            child,
+            stdin: Some(stdin),
+            messages,
+            stderr,
+            next_id: 1,
+            early: Default::default(),
+            held: Default::default(),
+        }
     }
 
     fn said(&mut self) -> String {
@@ -178,6 +188,18 @@ impl Server {
         loop {
             let msg = self.notification("textDocument/publishDiagnostics");
             if !provisional(&msg) {
+                let uri = msg["params"]["uri"].as_str().unwrap().to_string();
+                self.held.insert(uri, msg["params"]["diagnostics"].clone());
+                return msg;
+            }
+        }
+    }
+
+    /// The next findings of `uri`.
+    fn published_of(&mut self, uri: &str) -> Value {
+        loop {
+            let msg = self.published();
+            if msg["params"]["uri"] == uri {
                 return msg;
             }
         }
@@ -338,12 +360,22 @@ fn stdio_session_drives_the_feature_set() {
 }
 
 fn open_unsaved(tag: &str, text: &str) -> (Server, String, Value, std::path::PathBuf) {
+    open_over(tag, "% the saved text differs\n", text, Server::start)
+}
+
+/// `text` open in `start`'s server over a file holding `saved`, which decides the profile.
+fn open_over(
+    tag: &str,
+    saved: &str,
+    text: &str,
+    start: impl FnOnce(&std::path::Path) -> Server,
+) -> (Server, String, Value, std::path::PathBuf) {
     let dir = crate::support::tmp_root().join(format!("satex-lsp-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("main.tex");
-    std::fs::write(&file, "% the saved text differs\n").unwrap();
+    std::fs::write(&file, saved).unwrap();
     let uri = fixture_uri(&file);
-    let mut server = Server::start(&dir);
+    let mut server = start(&dir);
     let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
     server.response(id);
     server.notify("initialized", json!({}));
@@ -754,6 +786,138 @@ const COMPLETE_OPTIONS: &str = "\\documentclass{article}
 \\end{document}
 ";
 
+/// Pins that an empty argument offered nothing that a typed letter did, and that a box with a `float` option of its
+/// own was offered a float's placement (2026-12-31).
+#[test]
+fn completion_asks_the_command_about_an_empty_argument() {
+    let text = "\\documentclass{article}\n\\usepackage{tcolorbox,geometry}\n\\geometry{}\n\\begin{document}\n\
+        \\setcounter{}{1}\n\\pagestyle{}\n\\setlength{}{1pt}\n\\begin{tcolorbox}[]\nx\n\\end{tcolorbox}\n\
+        \\begin{figure}[]\nx\n\\end{figure}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("empty-arguments", text);
+    let wanted = [(2, 10, "margin"), (4, 12, "section"), (5, 11, "plain"), (6, 11, "\\parindent"), (10, 15, "h")];
+    for (line, character, wanted) in wanted {
+        let items = complete(&mut server, &uri, line, character);
+        assert!(labels(&items).contains(&wanted), "{line}: {:?}", labels(&items));
+    }
+    let boxed = complete(&mut server, &uri, 7, 18);
+    assert!(!labels(&boxed).contains(&"h"), "{:?}", labels(&boxed));
+    drop(server);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// An option says the same wherever it stands. Pins that a list over several lines had no completion, a list
+/// of two packages said nothing of the second, and an offered option had no documentation (2026-12-31).
+#[test]
+fn a_package_option_is_shown_alike_wherever_it_stands() {
+    let text = "\\documentclass[\n  fleqn\n]{article}\n\\usepackage[\n  bottom,\n  si\n]{footmisc}\n\
+        \\usepackage[final]{graphics,showkeys}\n\\begin{document}\nx\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("option-docs", text);
+    let mut hover = |line: u32, character: u32| {
+        let at = json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } });
+        let id = server.request("textDocument/hover", at);
+        server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string()
+    };
+    let class = hover(1, 3);
+    assert!(class.contains("### Option `fleqn` of `article`"), "{class}");
+    let both = hover(7, 14);
+    assert!(
+        both.contains("### Option `final` of `graphics`") && both.contains("### Option `final` of `showkeys`"),
+        "{both}"
+    );
+    let offers = complete(&mut server, &uri, 5, 4);
+    let side = offers.iter().find(|i| i["label"] == "side").expect("side is offered").clone();
+    let id = server.request("completionItem/resolve", side);
+    let resolved = server.response(id);
+    let doc = resolved["result"]["documentation"]["value"].as_str().unwrap_or_default();
+    assert!(doc.contains("### Option `side` of `footmisc`"), "{resolved}");
+    drop(server);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// Pins `\PassOptionsToPackage{si}{footmisc}`, which had neither hover nor completion (2026-12-31).
+#[test]
+fn an_option_passed_on_is_offered_and_shown() {
+    let text = "\\documentclass{article}\n\\PassOptionsToPackage{side}{footmisc}\n\\usepackage{footmisc}\n\
+        \\begin{document}\nx\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("option-passed", text);
+    let at = json!({ "textDocument": { "uri": uri }, "position": { "line": 1, "character": 24 } });
+    let id = server.request("textDocument/hover", at);
+    let hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(hover.contains("### Option `side` of `footmisc`"), "{hover}");
+    let offers = complete(&mut server, &uri, 1, 24);
+    assert!(labels(&offers).contains(&"side"), "{:?}", labels(&offers));
+    drop(server);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// A key's manual is its package's, not that of the code that defines it for the package (keyval's
+/// `\define@key`, where the package calls it anew at the document's start). Pins `\hypersetup`, which looked in
+/// keyval's sources (2026-12-31).
+#[test]
+fn a_key_is_shown_with_its_own_package_s_manual() {
+    if !crate::support::installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-key-manual-{}", std::process::id()));
+    let (code, source) = (dir.join("tex/latex/keyed"), dir.join("source/latex/keyed"));
+    std::fs::create_dir_all(&code).unwrap();
+    std::fs::create_dir_all(&source).unwrap();
+    std::fs::write(
+        code.join("keyed.sty"),
+        "\\RequirePackage{keyval}\n\\define@key{keyed}{shade}{\\def\\keyed@shade{#1}}\n\
+         \\def\\keyed@off#1{\\define@key{keyed}{#1}{\\PackageWarning{keyed}{off}}}\n\
+         \\AtBeginDocument{\\keyed@off{shade}}\n\
+         \\newcommand\\keyedsetup[1]{\\setkeys{keyed}{#1}}\n",
+    )
+    .unwrap();
+    std::fs::write(
+        source.join("keyed.dtx"),
+        "% \\begin{description}\n% \\item[shade] Sets how dark the frame is.\n% \\end{description}\n",
+    )
+    .unwrap();
+    let text = "\\documentclass{article}\n\\usepackage{tex/latex/keyed/keyed}\n\\keyedsetup{shade=2}\n\
+        \\begin{document}\nx\n\\end{document}\n";
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let mut server = serve(&dir, true);
+    let (uri, _) = open_file(&mut server, &dir, "main.tex");
+    let mut hover = String::new();
+    // the manual is mined beside the answers
+    let shown = crate::support::poll(std::time::Duration::from_secs(60), || {
+        let at = json!({ "textDocument": { "uri": uri }, "position": { "line": 2, "character": 14 } });
+        let id = server.request("textDocument/hover", at);
+        hover = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
+        hover.contains("how dark the frame is")
+    });
+    assert!(shown, "{hover}");
+    drop(server);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// The keys offered are those of the family the command sets with its argument. Pins that `\captionsetup`
+/// offered values (`bf`, `Large`) and `\microtypesetup` the load's options, which TeX calls undefined, and that
+/// a key of two families came twice (2026-12-31).
+#[test]
+fn a_key_list_offers_the_keys_its_command_sets() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage{caption,microtype,enumitem}\n\\captionsetup{}\n\
+        \\microtypesetup{}\n\\begin{document}\n\\begin{itemize}[]\n\\item x\n\\end{itemize}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("set-keys", text);
+    let caption = complete(&mut server, &uri, 2, 14);
+    let names = labels(&caption);
+    assert!(names.contains(&"labelfont") && !names.contains(&"bf") && !names.contains(&"Large"), "{names:?}");
+    let micro = complete(&mut server, &uri, 3, 16);
+    let names = labels(&micro);
+    assert!(names.contains(&"protrusion") && !names.contains(&"babel") && !names.contains(&"draft"), "{names:?}");
+    let item = complete(&mut server, &uri, 5, 16);
+    let names = labels(&item);
+    let once: std::collections::BTreeSet<&&str> = names.iter().collect();
+    assert!(names.contains(&"ref") && once.len() == names.len(), "{names:?}");
+    drop(server);
+    std::fs::remove_dir_all(dir).ok();
+}
+
 #[test]
 fn completion_offers_what_an_optional_argument_takes() {
     let (mut server, uri, _, dir) = open_loaded("options", COMPLETE_OPTIONS);
@@ -1144,7 +1308,7 @@ fn open_file(server: &mut Server, dir: &std::path::Path, name: &str) -> (String,
         "textDocument/didOpen",
         json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
     );
-    let published = server.published();
+    let published = server.published_of(&uri);
     (uri, published)
 }
 
@@ -2870,6 +3034,8 @@ fn key_value_options_offer_keys_and_values() {
     assert!(labels(&class_keys).iter().any(|l| l.starts_with("fontsize")), "{:?}", labels(&class_keys));
     let paper = complete(&mut server, &uri, 0, at(lines[0]) + 1);
     assert!(labels(&paper).contains(&"a4"), "{:?}", labels(&paper));
+    let a4 = paper.iter().find(|i| i["label"] == "a4").unwrap();
+    assert!(a4["detail"].as_str().unwrap().ends_with("others possible"), "{a4}");
     let package_keys = complete(&mut server, &uri, 1, "\\usepackage[".len() as u32);
     assert!(labels(&package_keys).iter().any(|l| l.starts_with("margin")), "{:?}", labels(&package_keys));
     let geometry = complete(&mut server, &uri, 1, at(lines[1]) + 1);
@@ -3521,6 +3687,177 @@ fn a_color_argument_completes_colors_with_their_values() {
     assert!(environments.iter().all(|i| i["kind"] != 16), "{:?}", labels(&environments));
     server.shutdown();
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Every wanted value compiles with pdflatex, and an invented one is an error or a warning of the package.
+#[track_caller]
+fn option_offers(package: &str, key: &str, wanted: &[&str], refused: &[&str]) {
+    let line = format!("\\usepackage[{key}=]{{{package}}}");
+    let text = format!("\\documentclass{{article}}\n{line}\n\\begin{{document}}\nText\n\\end{{document}}\n");
+    let (mut server, uri, _, dir) = open_loaded(&format!("values-{package}-{key}"), &text);
+    let items = complete(&mut server, &uri, 1, 13 + key.len() as u32);
+    let offered = labels(&items);
+    let missing: Vec<_> = wanted.iter().filter(|w| !offered.contains(w)).collect();
+    assert!(missing.is_empty(), "missing {missing:?} in {offered:?}");
+    for value in refused.iter().chain(&[key, "invented", "satexprobevalue"]) {
+        assert!(!offered.contains(value), "{value} in {offered:?}");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_option_offers_the_separators_declared_for_it() {
+    let declared = ["none", "colon", "period", "space", "quad", "newline", "endash", "default"];
+    option_offers("caption", "labelsep", &declared, &["bf"]);
+}
+
+#[test]
+fn an_option_offers_the_fonts_declared_for_it() {
+    let fonts = ["bf", "it", "sl", "sc", "md", "rm", "sf", "tt", "small", "large", "default"];
+    option_offers("caption", "labelfont", &fonts, &["colon"]);
+    option_offers("caption", "font", &fonts, &["colon"]);
+}
+
+#[test]
+fn an_option_offers_the_justifications_declared_for_it() {
+    let declared = ["justified", "centering", "centerfirst", "centerlast", "raggedleft", "raggedright"];
+    option_offers("caption", "justification", &declared, &["bf"]);
+}
+
+/// KOMA-Script replaces the code of `version` by an error once the class is loaded.
+#[test]
+fn an_option_only_read_while_loading_offers_its_values() {
+    let text = "\\documentclass[version=]{scrartcl}\n\\begin{document}\nx\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("early-option", text);
+    let items = complete(&mut server, &uri, 0, 23);
+    let offered = labels(&items);
+    assert!(["first", "last"].iter().all(|v| offered.contains(v)), "{offered:?}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A package names no list of the files it reads for its options, so those of that form are tried while the server idles.
+#[test]
+fn an_option_that_names_a_file_is_offered_once_a_trial_loads_it() {
+    let text = "\\documentclass{article}\n\\usepackage[]{sxscheme}\n\\begin{document}\nx\n\\end{document}\n";
+    let files = [
+        (
+            "sxscheme.sty",
+            "\\ProvidesPackage{sxscheme}\n\\DeclareOption*{\\let\\sx@done\\relax\n\
+             \\edef\\sx@f{\\lowercase{\\def\\noexpand\\sx@f{\\CurrentOption sxs.def}}}\\sx@f\n\
+             \\InputIfFileExists\\sx@f{}{\\PackageError{sxscheme}{No file \\sx@f}{}}%\n\
+             \\@ifundefined{sx@scheme@\\CurrentOption}{\\PackageError{sxscheme}{Scheme `\\CurrentOption' unknown}{}}{}%\n\
+             \\ifx\\sx@done\\relax\\PackageWarning{sxscheme}{Nothing set by `\\CurrentOption'}\\fi}\n\\ProcessOptions\n",
+        ),
+        ("t1sxs.def", "\\@namedef{sx@scheme@T1}{}\\let\\sx@done\\@empty\n"),
+        (
+            "old7sxs.def",
+            "\\@namedef{sx@scheme@old7}{}\\let\\sx@done\\@empty\\PackageWarning{sxscheme}{`old7' is\\MessageBreak old}\n",
+        ),
+        ("idlesxs.def", "\\@namedef{sx@scheme@idle}{}\n"),
+        ("brokensxs.def", "\\@namedef{sx@scheme@broken}{}\\let\\sx@done\\@empty\\sxundefined\n"),
+        ("t2other.def", "\n"),
+    ];
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-file-options-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    files.iter().for_each(|(name, body)| std::fs::write(dir.join(name), body).unwrap());
+    let (mut server, uri, _, dir) = open_loaded("file-options", text);
+    let mut items = Vec::new();
+    for _ in 0..200 {
+        let id = server.request(
+            "textDocument/completion",
+            json!({ "textDocument": { "uri": uri }, "position": { "line": 1, "character": 12 } }),
+        );
+        let list = &server.response(id)["result"];
+        items = list["items"].as_array().cloned().unwrap_or_default();
+        if list["isIncomplete"] != json!(true) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    items.sort_by_key(|i| i["sortText"].as_str().map(str::to_string));
+    assert_eq!(labels(&items), ["T1", "old7"]);
+    assert_eq!(items[1]["detail"], "warns: `old7' is old  (sxscheme)");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `\csname if⟨value⟩\endcsname` finds TeX's own tests (`\ifcat`) as well, which are no switch.
+#[test]
+fn a_switch_offers_no_test_of_tex() {
+    let text = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\includegraphics[hiresbb=]{example-image}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("switch-values", text);
+    let items = complete(&mut server, &uri, 3, 25);
+    assert_eq!(labels(&items), ["false", "true"]);
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_option_offers_its_l3keys_choices() {
+    option_offers("siunitx", "mode", &["match", "math", "text"], &["unknown"]);
+}
+
+#[test]
+fn an_option_offers_the_quote_styles_defined() {
+    option_offers("csquotes", "style", &["german", "english", "french"], &["true"]);
+}
+
+#[test]
+fn an_option_offers_the_values_it_compares_with() {
+    let modes = ["UseNone", "UseOutlines", "UseThumbs", "FullScreen", "UseOC", "UseAttachments"];
+    option_offers("hyperref", "pdfpagemode", &modes, &["true"]);
+}
+
+/// listings reads `frame` by its characters, so its code alone names the words.
+#[test]
+fn a_key_read_by_characters_offers_the_words_its_code_names() {
+    let text =
+        "\\documentclass{article}\n\\usepackage{listings}\n\\lstset{frame=}\n\\begin{document}\nx\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("key-words", text);
+    let items = complete(&mut server, &uri, 2, 14);
+    for word in ["bottomline", "leftline", "lines", "none", "shadowbox", "single", "topline"] {
+        let item = items.iter().find(|i| i["label"] == word).unwrap_or_else(|| panic!("{word}: {:?}", labels(&items)));
+        assert!(item["detail"].as_str().unwrap().ends_with("others possible"), "{item}");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// The code of a command's key, and the values pdflatex takes without an error.
+#[test]
+fn a_key_offers_the_values_its_code_accepts() {
+    let keys = [
+        (r"\IfStrEqCase{#1}{{north}{\relax}{south}{\relax}}[\PackageError{k}{bad}{}]", vec!["north", "south"]),
+        (r"\ifcsname k@v@#1\endcsname\else\PackageError{k}{bad}{}\fi", vec!["blue", "red"]),
+        (r"\def\k@t{#1}\ifdefstring{\k@t}{left}{}{\PackageError{k}{bad}{}}", vec!["left"]),
+        (r"\@nameuse{k@v@#1}", vec!["blue", "red"]),
+        (r"\def\k@a{#1}\def\k@b{up}\ifx\k@a\k@b\else\PackageError{k}{Bad #1}{}\fi", vec!["up"]),
+        (r"\def\k@shade{\textcolor{#1}{Warning}}", vec![]),
+    ];
+    let mut text =
+        String::from("\\documentclass{article}\n\\usepackage{keyval,xstring,etoolbox,xcolor}\n\\makeatletter\n");
+    text += "\\def\\k@v@red{}\\def\\k@v@blue{}\n\\newcommand\\kset[1]{\\setkeys{k}{#1}}\n";
+    for (i, (code, _)) in keys.iter().enumerate() {
+        text += &format!("\\define@key{{k}}{{k{i}}}{{{code}}}\n");
+    }
+    text += "\\makeatother\n\\begin{document}\n";
+    let first = text.lines().count() as u32;
+    (0..keys.len()).for_each(|i| text += &format!("\\kset{{k{i}=}}\n"));
+    text += "\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("key-values", &text);
+    for (i, (code, wanted)) in keys.iter().enumerate() {
+        let items = complete(&mut server, &uri, first + i as u32, 9);
+        assert_eq!(labels(&items), *wanted, "{code}");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_option_that_sets_keys_offers_those_without_a_value() {
+    option_offers("geometry", "paper", &["a4paper", "letterpaper"], &["left", "margin"]);
 }
 
 #[test]
@@ -4973,7 +5310,7 @@ fn graphics_key_items_explain_themselves() {
     let alt = find("alt");
     assert!(alt["detail"].as_str().is_some_and(|d| d.starts_with("needs a value") && d.ends_with("Gin")), "{alt}");
     let clip = find("clip");
-    assert!(clip["detail"].as_str().is_some_and(|d| d.starts_with("default true")), "{clip}");
+    assert!(clip["detail"].as_str().is_some_and(|d| d.starts_with("without a value: true")), "{clip}");
     let docs = |item: Value, server: &mut Server| {
         let id = server.request("completionItem/resolve", item);
         server.response(id)["result"]["documentation"]["value"].as_str().unwrap_or_default().to_string()
@@ -7162,16 +7499,11 @@ fn a_file_the_document_stops_reading_loses_its_findings_there() {
     let (mut server, uri, dir) = open_with("leftfile", &main("\\input{ch}"), &[("ch.tex", chapter)], &[]);
     let found = |p: &Value| p["params"]["diagnostics"].as_array().is_some_and(|f| !f.is_empty());
     // shown before it is opened
-    let beside = server.published();
-    assert!(found(&beside), "{beside}");
+    let beside = &server.held[&fixture_uri(&dir.join("ch.tex"))];
+    assert!(beside.as_array().is_some_and(|f| !f.is_empty()), "{beside}");
     let (ch, read) = open_file(&mut server, &dir, "ch.tex");
     assert!(found(&read), "{read}");
-    let next = |server: &mut Server| loop {
-        let msg = server.published();
-        if msg["params"]["uri"] == ch.as_str() {
-            break msg;
-        }
-    };
+    let next = |server: &mut Server| server.published_of(&ch);
     let change = |server: &mut Server, uri: &str, text: String| {
         let params = json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": text }] });
         server.notify("textDocument/didChange", params);
@@ -8779,8 +9111,20 @@ fn a_command_read_in_part_still_writes_its_braces() {
 fn a_command_of_a_package_not_loaded_asks_for_its_braces() {
     let text = "\\documentclass{article}\n\\begin{document}\n\\hre\n\\end{document}\n";
     let (mut server, uri, _, dir) = open_loaded("unloaded-braces", text);
-    let items = complete(&mut server, &uri, 2, 4);
-    let href = items.iter().find(|i| i["label"] == "href").unwrap_or_else(|| panic!("{:?}", labels(&items)));
+    // the first list may come before the packages are indexed: it says that it is not whole, and an editor asks again
+    let began = std::time::Instant::now();
+    let href = loop {
+        let list = asked(&mut server, &uri, "textDocument/completion", (2, 4));
+        let found = completion_items(&list).into_iter().find(|i| i["label"] == "href");
+        if let Some(found) = found {
+            break found;
+        }
+        assert!(
+            list["isIncomplete"] == true && began.elapsed() < crate::support::under_load(Duration::from_secs(20)),
+            "{list}"
+        );
+        std::thread::sleep(Duration::from_millis(200));
+    };
     assert_eq!(href["data"]["known"], false, "{href}");
     let data = json!({ "fill": true, "uri": uri, "package": href["data"]["package"] });
     let id = server.request("completionItem/resolve", json!({ "label": "href", "kind": 3, "data": data }));
@@ -10460,6 +10804,37 @@ fn only_a_list_the_author_fills_comes_with_an_item() {
 }
 
 #[test]
+fn a_value_place_offers_no_keys() {
+    if !crate::support::installed() {
+        return;
+    }
+    let lines = [
+        "\\includegraphics[draft=]{x}",
+        "\\begin{itemize}[topsep=]\\item a\\end{itemize}",
+        "\\tikz\\node[anchor=]{a};",
+        "\\begin{itemize}[align=]\\item a\\end{itemize}",
+    ];
+    let text = format!(
+        "\\documentclass{{article}}\n\\usepackage{{graphicx,enumitem,tikz}}\n\\begin{{document}}\n{}\n\\end{{document}}\n",
+        lines.join("\n")
+    );
+    let (mut server, uri, _, dir) = open_loaded("value-place", &text);
+    for (at, line) in (3..).zip(lines) {
+        let (value, key) = (line.find('=').unwrap() + 1, line.find('[').unwrap() + 1);
+        let keys = complete(&mut server, &uri, at, key as u32);
+        let here = complete(&mut server, &uri, at, value as u32);
+        assert!(keys.len() > 5, "{line}: {:?}", labels(&keys));
+        let keys = labels(&keys);
+        let again: Vec<_> = labels(&here).into_iter().filter(|v| keys.contains(v)).collect();
+        // `left` is a key of enumitem and a value of its `align`
+        let both: &[&str] = if line.contains("align=") { &["left"] } else { &[] };
+        assert_eq!(again, both, "{line}");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn a_value_behind_a_color_model_completes_no_names() {
     let text = "\\documentclass{article}\n\\usepackage{xcolor}\n\\definecolor{mine}{rgb}{0,0,1}\n\\begin{document}\n\\textcolor[HTML]{}{a}\n\\textcolor[named]{}{b}\n\\textcolor{}{c}\n\\end{document}\n";
     let (mut server, uri, _, dir) = open_loaded("color-model", text);
@@ -10526,24 +10901,6 @@ fn a_hover_is_short_and_in_order() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// What the client holds per file once the next findings of `main` and all sent with them have come.
-fn shown(server: &mut Server, main: &str, held: &mut std::collections::HashMap<String, Value>) {
-    let mut asked = None;
-    loop {
-        let msg = server.read();
-        if msg["method"] == "textDocument/publishDiagnostics" && !provisional(&msg) {
-            let uri = msg["params"]["uri"].as_str().unwrap().to_string();
-            held.insert(uri.clone(), msg["params"]["diagnostics"].clone());
-            // answered after everything sent with the findings
-            if uri == main && asked.is_none() {
-                asked = Some(server.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } })));
-            }
-        } else if asked.is_some() && msg.get("method").is_none() && msg["id"].as_i64() == asked {
-            return;
-        }
-    }
-}
-
 /// A chapter that is not open shows its findings once, at the columns of its text on disk, as long as a root reads it.
 #[test]
 fn a_chapter_that_is_not_open_has_its_findings() {
@@ -10571,19 +10928,19 @@ fn a_chapter_that_is_not_open_has_its_findings() {
     let close = |server: &mut Server, uri: &str| {
         server.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri } }));
     };
-    let count = |held: &std::collections::HashMap<String, Value>| {
-        let of = held.get(&chap_uri).and_then(Value::as_array);
+    // the chapter's findings come before those of the open file, which end a run
+    let count = |server: &Server| {
+        let of = server.held.get(&chap_uri).and_then(Value::as_array);
         of.map_or(0, |all| all.iter().filter(|d| d["code"] == "C015").count())
     };
-    let mut held = Default::default();
     open(&mut server, &main_uri, main);
-    shown(&mut server, &main_uri, &mut held);
-    assert_eq!(count(&held), 1, "{held:?}");
-    assert_eq!(held[&chap_uri][0]["range"]["start"], json!({ "line": 0, "character": 3 }));
+    server.published_of(&main_uri);
+    assert_eq!(count(&server), 1, "{:?}", server.held);
+    assert_eq!(server.held[&chap_uri][0]["range"]["start"], json!({ "line": 0, "character": 3 }));
     // read by two roots: still once
     open(&mut server, &other_uri, main);
-    shown(&mut server, &other_uri, &mut held);
-    assert_eq!(count(&held), 1, "{held:?}");
+    server.published_of(&other_uri);
+    assert_eq!(count(&server), 1, "{:?}", server.held);
     close(&mut server, &other_uri);
     open(&mut server, &chap_uri, broken);
     close(&mut server, &chap_uri);
@@ -10594,20 +10951,20 @@ fn a_chapter_that_is_not_open_has_its_findings() {
         );
     };
     change(&mut server, &format!("{main}% x\n"), 2);
-    shown(&mut server, &main_uri, &mut held);
-    assert_eq!(count(&held), 1, "after it was open: {held:?}");
+    server.published_of(&main_uri);
+    assert_eq!(count(&server), 1, "after it was open: {:?}", server.held);
     change(&mut server, &main.replace("\\input{chap}\n", ""), 3);
-    shown(&mut server, &main_uri, &mut held);
-    assert_eq!(count(&held), 0, "no longer read: {held:?}");
+    server.published_of(&main_uri);
+    assert_eq!(count(&server), 0, "no longer read: {:?}", server.held);
     change(&mut server, main, 4);
-    shown(&mut server, &main_uri, &mut held);
-    assert_eq!(count(&held), 1, "read again: {held:?}");
+    server.published_of(&main_uri);
+    assert_eq!(count(&server), 1, "read again: {:?}", server.held);
     // fixed on disk
     std::fs::write(dir.join("chap.tex"), "fine\n").unwrap();
     server.notify("workspace/didChangeWatchedFiles", json!({ "changes": [{ "uri": chap_uri, "type": 2 }] }));
     change(&mut server, &format!("{main}% y\n"), 5);
-    shown(&mut server, &main_uri, &mut held);
-    assert_eq!(count(&held), 0, "fixed on disk: {held:?}");
+    server.published_of(&main_uri);
+    assert_eq!(count(&server), 0, "fixed on disk: {:?}", server.held);
 }
 
 /// After any edits the answers are those of a fresh server given the same texts, also about a file the root no
@@ -10687,5 +11044,375 @@ fn edits_answer_as_a_fresh_server_does() {
         let mut fresh = start(&main);
         ran(&mut fresh, 1);
         assert_eq!(got, answers(&mut fresh, &main), "step {step}:\n{main}");
+    }
+}
+
+/// A manual's `Option x` heading may be a key of a command (tkz-euclide's `nagel`): the hover on a
+/// `\usepackage` option shows the manual only where the package takes that option.
+#[test]
+fn a_manual_describes_only_options_the_package_takes() {
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-own-options-{}", std::process::id()));
+    for (file, text) in [
+        ("tex/latex/pkg/pkg.sty", "\\DeclareOption{known}{}\n\\ProcessOptions\\relax\n"),
+        (
+            "doc/latex/pkg/pkg.satex-docs",
+            r#"[{"name":"option:known","text":"Sets it."},{"name":"option:nagel","text":"Draws it."}]"#,
+        ),
+        (
+            "main.tex",
+            "\\documentclass{article}\n\\usepackage[known,nagel]{tex/latex/pkg/pkg}\n\\begin{document}\n\\end{document}\n",
+        ),
+    ] {
+        let path = dir.join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let mut server = serve(&dir, true);
+    let (uri, _) = open_file(&mut server, &dir, "main.tex");
+    let mut hover = |character: u32| {
+        let at = json!({ "textDocument": { "uri": uri }, "position": { "line": 1, "character": character } });
+        let id = server.request("textDocument/hover", at);
+        server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string()
+    };
+    // the manual is read in the background: asked again until it is
+    let known = (0..500).map(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        hover(14)
+    });
+    assert!(known.into_iter().any(|md| md.contains("Sets it.")));
+    let nagel = hover(20);
+    assert!(nagel.contains("### Option") && !nagel.contains("Draws it."), "{nagel}");
+}
+
+#[test]
+fn hover_on_a_theorem_shows_no_inferred_default() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\newtheorem{satz}{Satz}\n\\begin{document}\n\\begin{satz}x\\end{satz}\n\\end{document}\n";
+    let dir =
+        crate::support::scratch_dir(crate::support::tmp_root().join(format!("lsp-theorem-{}", std::process::id())));
+    std::fs::write(dir.join("main.tex"), text).unwrap();
+    let uri = fixture_uri(&dir.join("main.tex"));
+    let mut server = Server::start_with(&crate::support::test_cache(), &dir, &[]);
+    let id = server.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+    server.response(id);
+    server.notify("initialized", json!({}));
+    server.notify(
+        "textDocument/didOpen",
+        json!({ "textDocument": { "uri": uri, "languageId": "tex", "version": 1, "text": text } }),
+    );
+    server.published();
+    let id = server.request(
+        "textDocument/hover",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 3, "character": 8 } }),
+    );
+    let value = server.response(id)["result"]["contents"]["value"].as_str().unwrap_or_default().to_string();
+    assert!(value.contains("[⟨arg1⟩]") && !value.contains("MakeLinkTarget") && !value.contains("left out"), "{value}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn signature_help_of_a_float_command_ends_where_the_call_does() {
+    if !crate::support::installed_file_has("caption.sty", "") {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage{caption}\n\\begin{document}\n\\caption{}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("float-signature", text);
+    let help = ask_at(&mut server, "textDocument/signatureHelp", &uri, 3, 9);
+    let label = help["signatures"][0]["label"].as_str().unwrap_or_default();
+    assert!(!label.contains("⟨arg3⟩"), "{help}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn biblatex_citations_answer_hover_and_definition() {
+    if !crate::support::installed_file_has("biblatex.sty", "") {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage{biblatex}\n\\begin{document}\n\\parencite{a} \\textcite{a}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("parencite", text);
+    for character in [3, 17] {
+        let hover = ask_at(&mut server, "textDocument/hover", &uri, 3, character);
+        assert!(hover["contents"]["value"].as_str().is_some_and(|h| h.contains("cite")), "{hover}");
+        let def = ask_at(&mut server, "textDocument/definition", &uri, 3, character);
+        assert!(def.as_array().is_some_and(|d| !d.is_empty()), "{def}");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn definition_on_a_key_of_a_ref_wrapper_is_its_label() {
+    let text = "\\documentclass{article}\n\\newcommand\\myref[1]{\\ref{sec:#1}}\n\\begin{document}\n\\section{A}\\label{sec:intro}\n\\myref{intro}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("wrapper-definition", text);
+    let def = ask_at(&mut server, "textDocument/definition", &uri, 4, 9);
+    assert_eq!(def[0]["range"]["start"]["line"], 3, "{def}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn completion_writes_the_arguments_of_every_command_of_the_document() {
+    let text = "\\documentclass{article}\n\\usepackage{xparse}\n\\NewDocumentCommand{\\zzfirst}{o m O{x} m}{#2}\n\\NewDocumentCommand{\\zzsecond}{m e{^_}}{#1}\n\\NewDocumentCommand{\\zzthird}{r<> m}{#1}\n\\DeclareRobustCommand{\\zzfourth}[1]{#1}\n\\NewDocumentCommand{\\zzfifth}{o m O{x} m}{#2}\n\\NewDocumentCommand{\\zzsixth}{d() m}{#2}\n\\begin{document}\n\\zz\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("own-signatures", text);
+    let items = complete(&mut server, &uri, 9, 3);
+    for name in ["zzfirst", "zzsecond", "zzthird", "zzfourth", "zzfifth", "zzsixth"] {
+        let item = items.iter().find(|i| i["label"] == name).unwrap_or_else(|| panic!("{:?}", labels(&items)));
+        let written = item["textEdit"]["newText"].as_str().or(item["insertText"].as_str()).unwrap_or_default();
+        assert!(written.contains("${1"), "{item}");
+    }
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// An option's stored default is what it takes when given without a value, not its initial setting; the
+/// marker of a void option is no value (2026-12-31).
+#[test]
+fn an_offered_option_says_what_it_takes_without_a_value() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage[]{geometry}\n\\usepackage[]{lineno}\n\\begin{document}\nx\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("option-without-value", text);
+    let detail = |offers: &[Value], label: &str| {
+        let item = offers.iter().find(|i| i["label"] == label).unwrap_or_else(|| panic!("{label} is offered"));
+        item["detail"].as_str().unwrap_or_default().to_string()
+    };
+    let geometry = complete(&mut server, &uri, 1, "\\usepackage[".len() as u32);
+    assert_eq!(detail(&geometry, "a4paper"), "without a value: true  (geometry)");
+    let lineno = complete(&mut server, &uri, 2, "\\usepackage[".len() as u32);
+    assert_eq!(detail(&lineno, "columnwise"), "lineno");
+    drop(server);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// An option whose code only warns is offered as deprecated and last, one whose code raises an error not at
+/// all: siunitx warns of its removed version 2 options (2026-12-31).
+#[test]
+fn an_option_that_only_complains_is_not_offered_as_usable() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\begin{filecontents}[overwrite]{satexgone.sty}\n\\RequirePackage{keyval}\n\
+        \\define@key{satexgone}{works}{\\def\\satexworks{#1}}\n\
+        \\define@key{satexgone}{old}[]{\\PackageWarning{satexgone}{old is gone}}\n\
+        \\define@key{satexgone}{gone}[]{\\PackageError{satexgone}{gone is gone}{}}\n\
+        \\DeclareOption*{\\setkeys{satexgone}{\\CurrentOption}}\n\\ProcessOptions*\n\\end{filecontents}\n\
+        \\documentclass{article}\n\\usepackage[]{satexgone}\n\\usepackage[]{siunitx}\n\\begin{document}\nx\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("option-complains", text);
+    let line = |l: &str| text.lines().position(|x| x == l).expect("line") as u32;
+    let offers = complete(&mut server, &uri, line("\\usepackage[]{satexgone}"), "\\usepackage[".len() as u32);
+    let names = labels(&offers);
+    assert!(names.contains(&"works") && names.contains(&"old") && !names.contains(&"gone"), "{names:?}");
+    let old = offers.iter().find(|i| i["label"] == "old").expect("old is offered");
+    assert_eq!(old["deprecated"], true, "{old}");
+    let offers = complete(&mut server, &uri, line("\\usepackage[]{siunitx}"), "\\usepackage[".len() as u32);
+    let find = |label: &str| offers.iter().find(|i| i["label"] == label).unwrap_or_else(|| panic!("{label}")).clone();
+    let (removed, kept) = (find("abbreviations"), find("per-mode"));
+    assert_eq!(removed["deprecated"], true, "{removed}");
+    assert_ne!(kept["deprecated"], true, "{kept}");
+    assert!(removed["sortText"].as_str() > kept["sortText"].as_str(), "{removed} {kept}");
+    drop(server);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+/// graphicx's `\includegraphics` keys are no package options: `\ProcessOptions` reads only declared ones
+/// (2026-12-31, pdflatex: "Unknown option").
+#[test]
+fn keys_of_a_command_are_no_package_options() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\usepackage[]{graphicx}\n\\begin{document}\nx\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("command-keys", text);
+    let offers = complete(&mut server, &uri, 1, "\\usepackage[".len() as u32);
+    let names = labels(&offers);
+    assert!(names.contains(&"draft") && names.contains(&"hiresbb"), "{names:?}");
+    for key in ["decodearray", "interpolate", "page", "pagebox", "pdf-attr", "type"] {
+        assert!(!names.contains(&key), "{key}: {names:?}");
+    }
+    drop(server);
+    std::fs::remove_dir_all(dir).ok();
+}
+
+fn open_with_package(tag: &str, name: &str, package: &str, text: &str) -> (Server, String, std::path::PathBuf) {
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join(name), package).unwrap();
+    let (server, uri, _, dir) = open_loaded(tag, text);
+    (server, uri, dir)
+}
+
+#[test]
+fn options_passed_on_through_expandafter_are_offered() {
+    if !crate::support::installed() {
+        return;
+    }
+    let package = "\\ProvidesPackage{fwd}\n\
+        \\DeclareOption*{\\expandafter\\PassOptionsToPackage\\expandafter{\\CurrentOption}{own}}\n\
+        \\ProcessOptions\\relax\n\\RequirePackage{own}\n";
+    let dir = crate::support::tmp_root().join(format!("satex-lsp-fwdopt-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let own = "\\ProvidesPackage{own}\n\\DeclareOption{alpha}{}\n\\DeclareOption{beta}{}\n\\ProcessOptions\\relax\n";
+    std::fs::write(dir.join("own.sty"), own).unwrap();
+    let text = "\\documentclass{article}\n\\usepackage[]{fwd}\n\\begin{document}\nx\n\\end{document}\n";
+    let (mut server, uri, dir) = open_with_package("fwdopt", "fwd.sty", package, text);
+    let offered = complete(&mut server, &uri, 1, "\\usepackage[".len() as u32);
+    let offered = labels(&offered);
+    assert!(offered.contains(&"alpha") && offered.contains(&"beta"), "{offered:?}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn keys_of_a_family_held_in_a_macro_are_offered() {
+    if !crate::support::installed() {
+        return;
+    }
+    let package = "\\ProvidesPackage{kvlit}\n\\RequirePackage{keyval}\n\
+        \\define@key{kvlit}{width}{\\def\\kvw{#1}}\n\\def\\kvfam{kvlit}\n\
+        \\newcommand\\kvlitset[1]{\\setkeys{\\kvfam}{#1}}\n";
+    let text = "\\documentclass{article}\n\\usepackage{kvlit}\n\\begin{document}\n\\kvlitset{}\n\\end{document}\n";
+    let (mut server, uri, dir) = open_with_package("famkeys", "kvlit.sty", package, text);
+    let offered = complete(&mut server, &uri, 3, "\\kvlitset{".len() as u32);
+    let offered = labels(&offered);
+    assert!(offered.contains(&"width"), "{offered:?}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn linked_names_skip_what_is_read_verbatim() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\begin{document}\n\\begin{itemize}\n\
+        \\item \\verb|\\end{itemize}|\n\\end{itemize}\n\\end{document}\n";
+    let (mut server, uri, _, dir) = open_loaded("linkedverb", text);
+    let id = server.request(
+        "textDocument/linkedEditingRange",
+        json!({ "textDocument": { "uri": uri }, "position": { "line": 2, "character": 10 } }),
+    );
+    let linked = server.response(id);
+    assert_eq!(linked["result"]["ranges"][1]["start"], json!({ "line": 4, "character": 5 }), "{linked:?}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `text` saved and open in a server that loads LaTeX and the packages, as an editor starts one.
+fn open_latex(tag: &str, text: &str) -> (Server, String, std::path::PathBuf) {
+    let full = |dir: &std::path::Path| Server::start_with(&crate::support::test_cache(), dir, &[]);
+    let (server, uri, _, dir) = open_over(tag, text, text, full);
+    (server, uri, dir)
+}
+
+/// The answer to `method` at `line`, `character`.
+fn asked(server: &mut Server, uri: &str, method: &str, (line, character): (u32, u32)) -> Value {
+    let mut params = json!({ "textDocument": { "uri": uri }, "position": { "line": line, "character": character } });
+    if method == "textDocument/references" {
+        params["context"] = json!({ "includeDeclaration": true });
+    }
+    let id = server.request(method, params);
+    server.response(id)["result"].clone()
+}
+
+/// What completing the command at `at` writes for `label`.
+fn completed(server: &mut Server, uri: &str, at: (u32, u32), label: &str) -> String {
+    let found = asked(server, uri, "textDocument/completion", at);
+    let items = found["items"].as_array().or(found.as_array()).cloned().unwrap_or_default();
+    let item = items.iter().find(|i| i["label"] == label).unwrap_or_else(|| panic!("no {label}: {found}"));
+    let text = item["textEdit"]["newText"].as_str().or(item["insertText"].as_str());
+    text.unwrap_or(label).to_string()
+}
+
+#[test]
+fn a_snippet_of_a_delimited_macro_is_not_glued_to_its_name() {
+    let text = "\\documentclass{article}\n\\def\\delim#1,#2.{[#1/#2]}\n\\def\\until#1\\stop{#1}\n\\begin{document}\n\\deli\n\n\\unti\n\\end{document}\n";
+    let (mut server, uri, dir) = open_latex("glued", text);
+    assert_eq!(completed(&mut server, &uri, (4, 5), "delim"), "delim{${1:arg}},${2:arg}.$0");
+    assert_eq!(completed(&mut server, &uri, (6, 5), "until"), "until{${1:arg}}\\stop $0");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_snippet_before_empty_braces_keeps_their_field() {
+    let text = "\\documentclass{article}\n\\newlength\\len\n\\begin{document}\n\\setlength{}\n\\end{document}\n";
+    let (mut server, uri, dir) = open_latex("empty-braces", text);
+    let written = completed(&mut server, &uri, (3, 10), "setlength");
+    assert!(written.starts_with("setlength{${1:"), "{written}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn references_of_a_length_hold_its_reads_and_no_place_twice() {
+    let text = "\\documentclass{article}\n\\newlength{\\mylen}\n\\setlength{\\mylen}{3pt}\n\\newtheorem{theo}{Theorem}\n\\begin{document}\n\\the\\mylen\\hspace{\\mylen}\\hspace{2\\mylen}\n% \\mylen\n\\begin{theo}x\\end{theo}\n\\end{document}\n";
+    let (mut server, uri, dir) = open_latex("reads", text);
+    let mut places = |at| {
+        let found = asked(&mut server, &uri, "textDocument/references", at);
+        let mut places: Vec<(u64, u64)> = (found.as_array().into_iter().flatten())
+            .map(|l| {
+                (l["range"]["start"]["line"].as_u64().unwrap(), l["range"]["start"]["character"].as_u64().unwrap())
+            })
+            .collect();
+        places.sort_unstable();
+        places
+    };
+    for at in [(5, 6), (1, 13)] {
+        assert_eq!(places(at), [(1, 12), (2, 12), (5, 5), (5, 19), (5, 35)], "from {at:?}");
+    }
+    let theorem = places((7, 9));
+    assert!(theorem.windows(2).all(|p| p[0] != p[1]), "{theorem:?}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_hover_on_a_counter_is_headed_by_its_name() {
+    let text = "\\documentclass{article}\n\\newcounter{mycnt}\n\\begin{document}\n\\arabic{mycnt}\n\\end{document}\n";
+    let (mut server, uri, dir) = open_latex("counter", text);
+    let found = asked(&mut server, &uri, "textDocument/hover", (3, 10));
+    let shown = found["contents"]["value"].as_str().unwrap_or_default();
+    assert!(shown.starts_with("### Counter `mycnt`\n") && !shown.contains("c@"), "{shown}");
+    server.shutdown();
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn signature_help_writes_the_everyday_commands_as_they_are_called() {
+    if !crate::support::installed_file_has("xcolor.sty", "") || !crate::support::installed_file_has("cleveref.sty", "")
+    {
+        return;
+    }
+    let documents = [
+        ("", "\\caption[⟨]{⟨}", "\\label{⟨}"),
+        ("\\usepackage{caption}\n", "\\caption*[⟨]{⟨}", "\\label{⟨}"),
+        ("\\usepackage{hyperref}\n", "\\caption[⟨]{⟨}", "\\label{⟨}"),
+        ("\\usepackage{hyperref}\n\\usepackage{cleveref}\n", "\\caption[⟨]{⟨}", "\\label[⟨]{⟨}"),
+    ];
+    for (n, (packages, caption, label)) in documents.into_iter().enumerate() {
+        let text = format!(
+            "\\documentclass{{article}}\n\\usepackage{{xcolor}}\n{packages}\\begin{{document}}\n\\caption{{}}\n\\textcolor{{}}\n\\label{{}}\n\\section{{}}\n\\end{{document}}\n"
+        );
+        let (mut server, uri, _, dir) = open_loaded(&format!("everyday-signatures-{n}"), &text);
+        let first = 3 + packages.lines().count() as u32;
+        let calls = [(9, caption), (11, "\\textcolor[⟨]{⟨}{⟨}"), (7, label), (9, "\\section*[⟨]{⟨}")];
+        for (line, (character, shape)) in (first..).zip(calls) {
+            let help = ask_at(&mut server, "textDocument/signatureHelp", &uri, line, character);
+            // without the names of the arguments
+            let bare: String = (help["signatures"][0]["label"].as_str().unwrap_or_default().split('⟨').enumerate())
+                .map(|(i, part)| match i {
+                    0 => part.to_string(),
+                    _ => format!("⟨{}", part.split_once('⟩').map_or(part, |(_, rest)| rest)),
+                })
+                .collect();
+            assert_eq!(bare, shape, "{packages}{help}");
+        }
+        server.shutdown();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -28,7 +28,7 @@ fn rows_in(analysis: &Analysis) -> Vec<String> {
         timings: _, lines: _, steps: _, step_epoch: _, load_steps: _, served_steps: _, started: _, caching: _, journal_size: _,
         held_tokens_left: _, loop_heads: _, peak_paths: _, peak_output_paths: _, forks: _, output_forks: _,
         call_memo: _, call_memo_carried: _, hot: _, memory_reported: _, package_caches: _, class_caches: _,
-        cached_files: _, build_runs: _, build_pending: _, build_files: _, written_runs: _, run: _, since: _, stored: _,
+        cached_files: _, clock: _, labels_tested: _, build_runs: _, build_pending: _, build_files: _, written_runs: _, run: _, since: _, stored: _,
         preamble: _,
         probes: _, faults: _, sandboxes: _, context_probes: _, role_sources: _, tagging: _, probed_roles: _,
         bib: _, defined: _, scope_rows: _, explained: _, said: _,

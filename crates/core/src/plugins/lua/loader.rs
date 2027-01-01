@@ -18,6 +18,7 @@ pub(super) struct Loader {
     names: HashSet<String>,
     set: HashMap<String, String>,
     pub(super) callbacks: Vec<(String, String)>,
+    added: Vec<(String, String)>,
 }
 
 impl Loader {
@@ -29,12 +30,19 @@ impl Loader {
         }
     }
 
+    /// The description the loader adds its function to a callback with, if the files name one alone.
+    pub(super) fn description(&self, callback: &str) -> Option<&str> {
+        let mut added = self.added.iter().filter(|(name, _)| name == callback).map(|(_, text)| text.as_str());
+        added.next().filter(|&text| text != UNREAD && added.next().is_none())
+    }
+
     fn of(lines: &[String]) -> Self {
         let mut loader = Self::default();
         for line in lines {
             match line.split(' ').collect::<Vec<_>>()[..] {
                 ["=", name] => _ = loader.names.insert(name.into()),
                 ["callback", name, kind] => loader.callbacks.push((name.into(), kind.into())),
+                ["added", name, text] => loader.added.push((name.into(), text.into())),
                 [field, kind] => _ = loader.set.insert(field.into(), kind.into()),
                 _ => {}
             }
@@ -54,7 +62,7 @@ impl Loader {
         files.sort();
         let mut key = crate::util::digest::Digest::new();
         key.put(&(dir, &files));
-        let topic = format!("luaotfload-{:08x}", key.0);
+        let topic = format!("luaotfload-added-{:08x}", key.0);
         let ask = || {
             let texts = files.iter().filter_map(|f| {
                 let text = String::from_utf8_lossy(&crate::util::read(f).ok()?).into_owned();
@@ -68,6 +76,9 @@ impl Loader {
         loader
     }
 }
+
+/// A description no literal gives.
+const UNREAD: &str = "?";
 
 fn is_name(token: &str) -> bool {
     token.starts_with(|c: char| c.is_alphabetic() || c == '_') && token.chars().all(|c| c.is_alphanumeric() || c == '_')
@@ -95,6 +106,13 @@ fn lines(files: &[(String, String)]) -> Vec<String> {
                 "create_callback" if loaded && at(k + 1) == "(" && at(k + 3) == "," => {
                     if let (Some(name), Some(kind)) = (at(k + 2).strip_prefix('"'), at(k + 4).strip_prefix('"')) {
                         out.insert(format!("callback {name} {kind}"));
+                    }
+                }
+                "add_to_callback" if loaded && at(k + 1) == "(" => {
+                    if let Some(name) = at(k + 2).strip_prefix('"') {
+                        let text = (is_name(at(k + 4)) && at(k + 5) == ",").then(|| at(k + 6));
+                        let text = text.and_then(|t| t.strip_prefix('"')).filter(|t| !t.contains(' '));
+                        out.insert(format!("added {name} {}", text.unwrap_or(UNREAD)));
                     }
                 }
                 _ => {}
@@ -173,7 +191,8 @@ mod tests {
             (
                 "luaotfload-colors",
                 "function luaotfload.stack(s) s.inner = 1 end\ncreate_callback('luaotfload.color', 'exclusive', f)\n\
-                 if old then luaotfload.legacy = {} end\nfonts['computed'] = 1\nfonts.names = fonts.names or { deep = 1 }",
+                 if old then luaotfload.legacy = {} end\nfonts['computed'] = 1\nfonts.names = fonts.names or { deep = 1 }\n\
+                 add_to_callback('one', f, 'luaotfload.one')\nadd_to_callback('two', f, 'a')\nadd_to_callback('two', g, 'b')",
             ),
             (
                 "luaotfload-space",
@@ -199,6 +218,7 @@ mod tests {
             assert_eq!(loader.field(table, name), field, "{table}.{name}");
         }
         assert_eq!(Loader::default().field("nuts", "pool"), Field::Maybe, "no file was read");
+        assert_eq!((loader.description("one"), loader.description("two")), (Some("luaotfload.one"), None));
         assert_eq!(loader.callbacks, [("luaotfload.color".to_string(), "exclusive".to_string())]);
     }
 }

@@ -191,6 +191,16 @@ pub fn color_def(m: &mut Machine, name: &str, meaning: &crate::engine::tex::Mean
     });
 }
 
+/// The options handed to a package or class are kept in `\opt@⟨file⟩` (ltclass.dtx `\@pass@ptions`): what the
+/// document wrote there is an option list's, whatever command took it.
+pub fn options_kept(m: &mut Machine, name: &str, meaning: &crate::engine::tex::Meaning) {
+    if let Some(mac) = meaning.as_macro().filter(|_| name.starts_with("opt@")) {
+        for t in mac.replacement_text.iter() {
+            arg_type(m, t.span, Ty::Options);
+        }
+    }
+}
+
 /// `\@currentlabel` was defined by `\refstepcounter`: it numbers the environment while its `\begin`, `\end` or display
 /// runs, a list under a document `\item` (source2e, ltlists.dtx `\@item`), else a command in the body.
 pub fn numbered(m: &mut Machine, name: &str, meaning: &Meaning) {
@@ -807,17 +817,20 @@ fn with_blanks((key, prefix, suffix): (String, String, String)) -> (String, Stri
 
 pub fn read_name(m: &mut Machine, name: &str) {
     let name = m.intern(name);
-    read_sym(m, name);
+    read_sym(m, name, None);
 }
 
-pub fn read_sym(m: &mut Machine, name: crate::engine::tex::Sym) {
+/// `again`: the call replayed, if one is.
+pub fn read_sym(m: &mut Machine, name: crate::engine::tex::Sym, again: Option<crate::engine::env::NodeId>) {
     if m.line_defined.is_some() || m.package().is_some() || m.reading_format() {
         return;
     }
     let Some((call, span)) = m.file_call else { return };
     let recent = m.name_reads.list.iter().rev().take(8).any(|r| r.name == name && r.span == span);
     if !recent {
-        let context = call_context(m, span);
+        // The document's call, not the inner one: a replay has only the call it replays.
+        let within = m.document_call().or(again);
+        let context = OccContext { within, ..call_context(m, span) };
         let site = m.own_site(span);
         let read = NameRead { name, call, span, site, context };
         m.name_reads.push(read);
@@ -2397,7 +2410,10 @@ pub fn page_fill(m: &mut Machine) {
                 _ => None,
             })
             .sum();
-    let sure = past(length.lo.saturating_sub(hung), goal.hi);
+    // Only the first page has this goal: each one after it may be as tall as any was.
+    let least = length.lo.saturating_sub(hung).saturating_sub(m.depth_counted());
+    let tallest = m.tallest_page();
+    let sure = if least > goal.hi { 1 + past(least - goal.hi, tallest) } else { 0 };
     let open = goal.lo <= 0 || length.is_any() || length.hi >= crate::engine::value::MAX_DIMEN;
     let may = if open { sure + 1 } else { past(length.hi, goal.lo) };
     if may > 0 && !m.out.facts.diagnostics.iter().any(|d| d.code == Code::ForcedPageBreaks) {
@@ -2502,7 +2518,7 @@ pub fn page(m: &mut Machine, span: Span) {
         return;
     }
     let site = on_line(m, span);
-    let sure = m.exact();
+    let sure = m.exact() && !(m.output_active() && m.may_not_ship());
     let text = &mut *m.out.facts.text;
     if text.pages.len() < m.cfg.limits.facts {
         text.pages.push((text.at.len() as u32, site, sure));

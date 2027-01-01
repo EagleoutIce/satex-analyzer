@@ -11,7 +11,7 @@ use crate::engine::tex::{Catcode, LineState, Meaning, RegKind, Span, Tok, Token}
 use crate::engine::value::{Value, parse_dimen};
 use crate::project::config::ShellEscape;
 use crate::util::digest::Digest;
-use crate::util::kpathsea::{Format, HEADER};
+use crate::util::kpathsea::{CMAP, Format, HEADER};
 use mlua::chunk::ChunkMode;
 use mlua::{
     AnyUserData, IntoLua, IntoLuaMulti, Lua as State, MetaMethod, MultiValue, StdLib, Table, UserData, UserDataMethods,
@@ -45,10 +45,20 @@ pub(super) enum Lacks {
     NaturalText,
     /// A string that starts with `luaotfload`.
     LoaderText,
+    /// A path, or a list of them as in `PATH`: not empty.
+    PathText,
 }
 
-const LACKS: [Lacks; 7] =
-    [Lacks::Any, Lacks::Whole, Lacks::Natural, Lacks::Text, Lacks::WholeText, Lacks::NaturalText, Lacks::LoaderText];
+const LACKS: [Lacks; 8] = [
+    Lacks::Any,
+    Lacks::Whole,
+    Lacks::Natural,
+    Lacks::Text,
+    Lacks::WholeText,
+    Lacks::NaturalText,
+    Lacks::LoaderText,
+    Lacks::PathText,
+];
 
 impl Lacks {
     /// Whether it prints as a number, and if so whether one not negative.
@@ -56,7 +66,7 @@ impl Lacks {
         match self {
             Lacks::Whole | Lacks::WholeText => Some(false),
             Lacks::Natural | Lacks::NaturalText => Some(true),
-            Lacks::Any | Lacks::Text | Lacks::LoaderText => None,
+            Lacks::Any | Lacks::Text | Lacks::LoaderText | Lacks::PathText => None,
         }
     }
 }
@@ -102,6 +112,7 @@ unsafe extern "C-unwind" {
     fn satex_mark(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_fields(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_upvalues(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
+    fn satex_closures(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_userdata(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_pure(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
     fn satex_held(state: *mut mlua::ffi::lua_State) -> std::ffi::c_int;
@@ -128,6 +139,7 @@ const STAMP: &str = "satex.stamp";
 const FIELDS_OF: &str = "satex.fields";
 
 const UPVALUES: &str = "satex.upvalues";
+const CLOSURES: &str = "satex.closures";
 
 const WHOLE: &str = "satex.whole";
 
@@ -736,8 +748,11 @@ const OPS: &[(&str, Op)] = &[
     ("tex.enableprimitives", enable_primitives),
     ("tex.extraprimitives", extra_primitives),
     ("kpse.find_file", find_file),
+    ("kpse.var_value", var_value),
+    ("satex.unheard", unheard),
     ("satex.loader_field", loader_field),
     ("satex.loader_callbacks", loader_callbacks),
+    ("satex.loader_added", loader_added),
     ("os.date", os_date),
     ("pdf.getcreationdate", creation_date),
     ("status.luatex_engine", luatex_engine),
@@ -883,6 +898,8 @@ fn new_state(memory: u64, steps: u64, jit: bool, record: Rc<Record>) -> R<State>
     // SAFETY: as above.
     lua.set_named_registry_value(UPVALUES, unsafe { lua.create_c_function(satex_upvalues) }?)?;
     // SAFETY: as above.
+    lua.set_named_registry_value(CLOSURES, unsafe { lua.create_c_function(satex_closures) }?)?;
+    // SAFETY: as above.
     lua.set_named_registry_value(WHOLE, unsafe { lua.create_c_function(satex_whole) }?)?;
     // SAFETY: as above.
     lua.set_named_registry_value(NTH, unsafe { lua.create_c_function(satex_nth) }?)?;
@@ -935,7 +952,37 @@ fn fresh_state(m: &Machine, dumped: &Rc<Vec<(i64, Vec<u8>)>>) -> Option<State> {
     let os: Table = lua.globals().raw_get("os").ok()?;
     os.raw_set("type", kind).ok()?;
     if m.assumes("assume_environment", |a| a.assume_environment) {
+        let (name, system, arm) = match m.out.plugins.platform {
+            super::super::Platform::Linux => ("linux", "Linux", "aarch64"),
+            super::super::Platform::Macos => ("macosx", "Darwin", "arm64"),
+            super::super::Platform::Windows => ("windows", "Windows", "arm64"),
+        };
+        os.raw_set("name", name).ok()?;
+        let program = m.out.distribution.program(m.out.plugins.engine.as_str());
+        let own = program.and_then(|path| path.canonicalize().ok()).and_then(|path| Some(path.parent()?.to_owned()));
+        let trees = m.out.distribution.roots.iter().filter_map(|root| root.parent()?.canonicalize().ok());
+        if let Some(dir) = own.filter(|dir| trees.into_iter().any(|tree| dir.starts_with(tree))) {
+            os.raw_set("selfdir", dir.display().to_string()).ok()?;
+        }
+        let machine = if cfg!(target_arch = "aarch64") { arm } else { "x86_64" };
+        let uname = lua.create_function(move |lua, ()| {
+            let parts = lua.create_table()?;
+            parts.raw_set("sysname", system)?;
+            parts.raw_set("machine", machine)?;
+            for name in ["nodename", "release", "version"] {
+                parts.raw_set(name, unknown_of(Lacks::Text))?;
+            }
+            Ok(parts)
+        });
+        os.raw_set("uname", uname.ok()?).ok()?;
         let getenv = lua.create_function(|lua, args| dispatch(lua, op("satex.getenv"), args)).ok()?;
+        let (shown, reader) = (lua.create_table().ok()?, lua.create_table().ok()?);
+        let read = getenv.clone();
+        let field = lua.create_function(move |_, (_, name): (LV, LV)| read.call::<LV>(name)).ok()?;
+        reader.raw_set("__index", field).ok()?;
+        reader.raw_set("__pairs", lua.create_function(|lua, _: MultiValue| unknown::<LV>(lua)).ok()?).ok()?;
+        shown.set_metatable(Some(reader)).ok()?;
+        os.raw_set("env", shown).ok()?;
         os.raw_set("getenv", getenv).ok()?;
     }
     if let Ok(undump) = lua.named_registry_value::<mlua::Function>(UNDUMP) {
@@ -1053,7 +1100,7 @@ pub(crate) fn hand_over(m: &mut Machine, of: &Machine) {
 fn taint(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
     let g = lua.globals();
     let fields: mlua::Function = lua.named_registry_value(FIELDS_OF)?;
-    let upvalues: mlua::Function = lua.named_registry_value(UPVALUES)?;
+    let mut upvalues = Upvalues::of(lua)?;
     let source = |name: &str| match name.strip_prefix(CHUNK) {
         Some(code) => chunk_name(lua, code),
         None => name.to_string(),
@@ -1062,11 +1109,12 @@ fn taint(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
     let mut tables: Vec<(Vec<Table>, &Option<LuaKey>, bool)> = Vec::new();
     for write in &here {
         if let Write::Field { places: Some(places), key, kept } = write {
-            let found = places.iter().map(|p| tables_at(lua, &upvalues, p)).collect::<R<Vec<_>>>()?;
+            let found = places.iter().map(|p| tables_at(lua, &mut upvalues, p)).collect::<R<Vec<_>>>()?;
             tables.push((found.concat(), key, *kept));
         }
     }
     let set = |v: &LV| !matches!(v, LV::Nil | LV::Boolean(false)) && !is_unknown(v);
+    let anywhere = lua.create_table()?;
     for (found, key, kept) in tables {
         for table in found {
             if let Some(key) = key.as_ref().filter(|_| kept)
@@ -1085,51 +1133,91 @@ fn taint(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
                 }
             }
             Write::Globals => shared.all.set(true),
-            Write::Upvalue { source, name } => _ = upvalues.call::<LV>((source.as_str(), name.as_str(), true))?,
-            Write::Field { places: None, key: Some(key), .. } => fields.call::<()>((LV::Nil, key))?,
+            Write::Upvalue { source, name } => upvalues.mark(source, name, true)?,
+            Write::Field { places: None, key: Some(key), .. } => anywhere.raw_set(key, true)?,
             Write::Field { .. } => {}
         }
     }
+    fields.call::<()>((LV::Nil, anywhere))?;
     shared.tainted.borrow_mut().extend(writes.iter().cloned());
     Ok(())
 }
 
 fn stamp(lua: &State, shared: &Shared, writes: &Taint) -> R<()> {
-    let upvalues: mlua::Function = lua.named_registry_value(UPVALUES)?;
+    let mut upvalues = Upvalues::of(lua)?;
     let field: mlua::Function = lua.named_registry_value(STAMP)?;
     let source = |name: &str| match name.strip_prefix(CHUNK) {
         Some(code) => chunk_name(lua, code),
         None => name.to_string(),
     };
     step(lua, shared, (shared.chain.borrow().len(), None), false)?;
+    let anywhere = lua.create_table()?;
     for write in writes.iter().map(|w| renamed(w, &source)) {
         match &write {
             Write::Global { name, .. } => field.call::<()>((lua.globals(), name.as_str()))?,
             Write::Globals => field.call::<()>(lua.globals())?,
-            Write::Upvalue { source, name } => {
-                upvalues.call::<LV>((source.as_str(), name.as_str(), false, true)).map(drop)?;
-            }
-            Write::Field { places: None, key, .. } => field.call::<()>((LV::Nil, key.as_ref()))?,
+            Write::Upvalue { source, name } => upvalues.mark(source, name, false)?,
+            Write::Field { places: None, key: Some(key), .. } => anywhere.raw_set(key, true)?,
+            Write::Field { places: None, key: None, .. } => {}
             Write::Field { places: Some(places), key, kept } => {
                 for place in places {
-                    for table in tables_at(lua, &upvalues, place)? {
+                    for table in tables_at(lua, &mut upvalues, place)? {
                         field.call::<()>((table, key.as_ref(), *kept))?;
                     }
                 }
             }
         }
     }
-    Ok(())
+    field.call::<()>((LV::Nil, anywhere))
 }
 
-fn tables_at(lua: &State, upvalues: &mlua::Function, place: &Place) -> R<Vec<Table>> {
+/// The upvalues of a source's functions, found by one walk of the heap a source: no function is made while it is used.
+struct Upvalues {
+    ask: mlua::Function,
+    closures: mlua::Function,
+    of: crate::fixed::HashMap<String, Table>,
+    held: crate::fixed::HashMap<(String, String), Vec<LV>>,
+}
+
+impl Upvalues {
+    fn of(lua: &State) -> R<Self> {
+        let (ask, closures) = (lua.named_registry_value(UPVALUES)?, lua.named_registry_value(CLOSURES)?);
+        Ok(Self { ask, closures, of: Default::default(), held: Default::default() })
+    }
+
+    fn of_source(&mut self, source: &str) -> R<Table> {
+        if let Some(found) = self.of.get(source) {
+            return Ok(found.clone());
+        }
+        let found: Table = self.closures.call(source)?;
+        self.of.insert(source.to_string(), found.clone());
+        Ok(found)
+    }
+
+    fn held(&mut self, source: &str, name: &str) -> R<Vec<LV>> {
+        let key = (source.to_string(), name.to_string());
+        if let Some(held) = self.held.get(&key) {
+            return Ok(held.clone());
+        }
+        let of = self.of_source(source)?;
+        let held: Table = self.ask.call((of, name))?;
+        let held = held.sequence_values().collect::<R<Vec<LV>>>()?;
+        self.held.insert(key, held.clone());
+        Ok(held)
+    }
+
+    /// Any value from here on, or on the path that runs.
+    fn mark(&mut self, source: &str, name: &str, spoil: bool) -> R<()> {
+        let of = self.of_source(source)?;
+        self.ask.call((of, name, spoil, !spoil))
+    }
+}
+
+fn tables_at(lua: &State, upvalues: &mut Upvalues, place: &Place) -> R<Vec<Table>> {
     let mut found: Vec<LV> = match &place.root {
         Root::Global(name) => vec![lua.globals().raw_get(name.as_str())?],
         Root::Functions => vec![LV::Table(functions(lua, false)?)],
-        Root::Upvalue(source, name) => {
-            let held: Table = upvalues.call((source.as_str(), name.as_str(), false))?;
-            held.sequence_values().collect::<R<_>>()?
-        }
+        Root::Upvalue(source, name) => upvalues.held(source, name)?,
     };
     let tables = |found: Vec<LV>| found.into_iter().filter_map(|v| if let LV::Table(t) = v { Some(t) } else { None });
     for step in &place.path {
@@ -2175,7 +2263,7 @@ fn scan_argument<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiVal
 }
 
 /// The names a chunk reads the unknown values by ([`Lacks`]).
-const HOLES: [&str; 7] = [
+const HOLES: [&str; 8] = [
     "satex_unknown",
     "satex_unknown_whole",
     "satex_unknown_natural",
@@ -2183,6 +2271,7 @@ const HOLES: [&str; 7] = [
     "satex_unknown_whole_text",
     "satex_unknown_natural_text",
     "satex_unknown_loader_text",
+    "satex_unknown_path_text",
 ];
 
 /// The Lua code of `text`: a number not known stands as the unknown number, and a string it stands in as an unknown
@@ -2634,6 +2723,20 @@ fn tex_index<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
         "inputlineno" => ret(lua, known(lua, run.m.input_line())?),
         "luatexversion" => ret(lua, run.m.release(crate::project::config::Engine::LuaTeX).version),
         _ => {
+            use crate::engine::builtins::{Convert as C, Primitive};
+            // LuaTeX looks a string up by the primitive's own name, whatever the control sequence means now.
+            let named = crate::engine::builtins::primitive_names(run.m.out.plugins.engine).get(&key).copied();
+            if let Some(Primitive::Convert(
+                c @ (C::EtexRevision | C::EtexFullVersion | C::LuatexRevision | C::LuatexBanner),
+            )) = named
+            {
+                let span = run.span;
+                let text = run.m.convert(c, span);
+                return match text.iter().all(|t| matches!(t.tok, Tok::Chr(..))) {
+                    true => ret(lua, crate::engine::tex::lua_string(&text, &run.m.out.interner)),
+                    false => ret(lua, marker(lua)?),
+                };
+            }
             let sym = run.m.intern_named(&key);
             match run.m.env.meaning(sym) {
                 Meaning::Primitive(crate::engine::builtins::Primitive::IntegerParameter) => {
@@ -2688,6 +2791,7 @@ fn kind_of(lua: &State, name: &LV) -> R<RegKind> {
         "count" => Ok(RegKind::Count),
         "dimen" => Ok(RegKind::Dimen),
         "toks" => Ok(RegKind::Toks),
+        "attribute" => Ok(RegKind::Attribute),
         _ => unknown(lua),
     }
 }
@@ -2698,8 +2802,8 @@ fn register_get<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
     let sym = register(&mut run, lua, kind, &arg(&args, 1))?;
     let value = run.m.register_contents(sym, kind);
     let n = match kind {
-        RegKind::Count => value.as_int(),
-        _ => value.as_dimen(),
+        RegKind::Dimen => value.as_dimen(),
+        _ => value.as_int(),
     };
     number(lua, n, value.num().map(|(_, num)| num))
 }
@@ -2711,10 +2815,8 @@ fn register_set<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
     let span = run.span;
     let value = match (kind, arg(&args, 3)) {
         (RegKind::Toks, v @ LV::String(_)) => Value::Toks(super::string_tokens(&text(lua, &v)?, span).into()),
-        (RegKind::Count | RegKind::Dimen, v @ (LV::Integer(_) | LV::Number(_))) => match kind {
-            RegKind::Count => Value::Int(int(lua, &v)?),
-            _ => Value::Dimen(int(lua, &v)?),
-        },
+        (RegKind::Dimen, v @ (LV::Integer(_) | LV::Number(_))) => Value::Dimen(int(lua, &v)?),
+        (RegKind::Count | RegKind::Attribute, v @ (LV::Integer(_) | LV::Number(_))) => Value::Int(int(lua, &v)?),
         _ => return unknown(lua),
     };
     let sym = register(&mut run, lua, kind, &arg(&args, 2))?;
@@ -2921,9 +3023,56 @@ fn release<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<
     ret(lua, (known(lua, release.banner.clone())?, release.version, release.revision.clone(), release.development))
 }
 
+/// `at` as C's `strftime` writes it, for the conversions no locale changes; UTC behind a `!`.
+fn dated(format: &str, at: time::OffsetDateTime) -> Option<String> {
+    let (format, at) = match format.strip_prefix('!') {
+        Some(rest) => (rest, at.to_offset(time::UtcOffset::UTC)),
+        None => (format, at),
+    };
+    let format = format.replace("%F", "%Y-%m-%d").replace("%T", "%H:%M:%S").replace("%R", "%H:%M");
+    let zone = at.offset().whole_minutes();
+    let mut parts = format.split('%');
+    let mut out = parts.next()?.to_string();
+    for part in parts {
+        out += &match part.chars().next()? {
+            'Y' => at.year().to_string(),
+            'y' => format!("{:02}", at.year().rem_euclid(100)),
+            'm' => format!("{:02}", u8::from(at.month())),
+            'd' => format!("{:02}", at.day()),
+            'j' => format!("{:03}", at.ordinal()),
+            'H' => format!("{:02}", at.hour()),
+            'M' => format!("{:02}", at.minute()),
+            'S' => format!("{:02}", at.second()),
+            'z' => format!("{}{:02}{:02}", if zone < 0 { '-' } else { '+' }, zone.abs() / 60, zone.abs() % 60),
+            _ => return None,
+        };
+        out += &part[1..];
+    }
+    Some(out)
+}
+
 fn os_date<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
-    if args.len() != 1 || text(lua, &arg(&args, 0))? != "%z" {
-        return unknown(lua);
+    let format = args.front().map(|v| text(lua, v)).transpose()?.unwrap_or_default();
+    if format.trim_start_matches('!').starts_with("*t") {
+        let parts = lua.create_table()?;
+        for name in ["year", "month", "day", "hour", "min", "sec", "wday", "yday"] {
+            parts.raw_set(name, unknown_of(Lacks::Natural))?;
+        }
+        parts.raw_set("isdst", unknown_of(Lacks::Any))?;
+        return ret(lua, parts);
+    }
+    if args.len() == 1 && format != "%z" {
+        let mut run = run.borrow_mut();
+        let span = run.span;
+        let Some(date) = run.m.clock.and_then(|at| dated(&format, at)) else {
+            return ret(lua, unknown_of(Lacks::Text));
+        };
+        run.m.clock_read(span);
+        run.m.spoil_recording("its Lua reads the clock");
+        return ret(lua, date);
+    }
+    if args.len() != 1 {
+        return ret(lua, unknown_of(Lacks::Text));
     }
     run.borrow_mut().m.spoil_recording("its Lua reads the time zone");
     let Some(offset) = crate::project::overlay::zone() else { return unknown(lua) };
@@ -2947,8 +3096,11 @@ fn random<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<M
 
 fn getenv<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
+    if let Some(value) = run.borrow().m.cfg.lua.given(&name) {
+        return ret(lua, (!value.is_empty()).then(|| value.to_string()));
+    }
     if !run.borrow().m.cfg.lua.shows(&name) {
-        return ret(lua, marker(lua)?);
+        return ret(lua, unknown_of(if name == "PATH" { Lacks::PathText } else { Lacks::Any }));
     }
     run.borrow_mut().m.spoil_recording("its Lua reads the environment");
     ret(lua, crate::project::overlay::variable(&name))
@@ -3015,6 +3167,17 @@ fn typesets<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -
     let mut run = run.borrow_mut();
     let (span, by) = (run.span, run.m.intern("callback.register"));
     super::may_have_run(run.m, by, &Code::Function(&origin), span);
+    ret(lua, ())
+}
+
+/// A callback satex does not run and goes on without.
+fn unheard<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let name = text(lua, &arg(&args, 0))?;
+    let changed = if name == "define_font" { "a font loaded" } else { "a line read" };
+    let message = format!("the callback `{name}` is not run: {changed} from here on may be another one");
+    let mut run = run.borrow_mut();
+    let (span, by) = (run.span, run.m.intern("callback.register"));
+    run.m.note_gap_with(crate::analysis::facts::Code::LuaOutput, by, span, message);
     ret(lua, ())
 }
 
@@ -3130,7 +3293,10 @@ fn file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<
     let hidden = path.file_name().is_none_or(|f| f.to_string_lossy().starts_with('.'));
     let up = path.is_absolute() || path.components().any(|c| c == std::path::Component::ParentDir);
     #[allow(clippy::disallowed_methods)] // a folder is no read of a file
-    let there = crate::project::paths::dir_of(&run.m.base().join(path)).is_dir();
+    let there = {
+        let home = run.m.resolver_mut().distribution().at_home(&name);
+        crate::project::paths::dir_of(&home.unwrap_or_else(|| run.m.base().join(path))).is_dir()
+    };
     ret(lua, !hidden && !up && there)
 }
 
@@ -3160,7 +3326,7 @@ pub(super) fn late(m: &mut Machine, code: &str, span: Span) {
 
 fn installed_loader(m: &mut Machine) -> std::sync::Arc<super::loader::Loader> {
     let base = m.base().to_path_buf();
-    let path = m.resolver_mut().resolve("luaotfload", LoadKind::Lua, &base);
+    let path = m.resolver_mut().resolve("luaotfload-main", LoadKind::Lua, &base);
     let cache = crate::caches::format::enabled_cache_dir(&m.cfg);
     path.as_deref()
         .and_then(std::path::Path::parent)
@@ -3179,6 +3345,11 @@ fn loader_field<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValu
             kind => ret(lua, kind),
         },
     }
+}
+
+fn loader_added<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let name = text(lua, &arg(&args, 0))?;
+    ret(lua, installed_loader(run.borrow_mut().m).description(&name).map(String::from))
 }
 
 fn loader_callbacks<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, _: MultiValue) -> R<MultiValue> {
@@ -3219,6 +3390,7 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
             let made = run.m.resolver_mut().distribution().find(Format::Header, &name);
             made.or_else(|| run.m.resolver_mut().resolve(&name, LoadKind::Font, &base))
         }
+        None if format == CMAP => run.m.resolver_mut().distribution().find(Format::Cmap, &name),
         // Another format has folders of its own.
         None if kind == LoadKind::Input && format != "tex" => return ret(lua, marker(lua)?),
         path => path,
@@ -3226,8 +3398,30 @@ fn find_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) 
     ret(lua, path.map(|p| p.strip_prefix(&base).unwrap_or(&p).display().to_string()))
 }
 
-fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+/// The settings of the installation, not the environment: any other name is unknown.
+fn var_value<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
     let name = text(lua, &arg(&args, 0))?;
+    let m = &mut *run.borrow_mut().m;
+    if !m.assumes("assume_environment", |a| a.assume_environment) {
+        return ret(lua, marker(lua)?);
+    }
+    m.spoil_recording("its Lua reads kpathsea's settings");
+    let program = m.out.plugins.engine.program();
+    match m.resolver_mut().distribution().variable(&name, program) {
+        Some(value) => ret(lua, value),
+        None => ret(lua, marker(lua)?),
+    }
+}
+
+/// `name`, with the home folder of a tree's path that `kpse.var_value` gave.
+fn named(run: &RefCell<Run>, lua: &State, v: &LV) -> R<String> {
+    let name = text(lua, v)?;
+    let home = run.borrow_mut().m.resolver_mut().distribution().at_home(&name);
+    Ok(home.map_or(name, |path| path.display().to_string()))
+}
+
+fn attributes<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
+    let name = named(run, lua, &arg(&args, 0))?;
     let written = run.borrow().m.written_entry(&name);
     let (size, mode, time) = match written {
         Some((whole, text)) if whole == name.strip_prefix("./").unwrap_or(&name) => {
@@ -3275,7 +3469,7 @@ fn md5_sum<'r, 'a>(_: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R
 }
 
 fn read_file<'r, 'a>(run: &RefCell<Run<'r, 'a>>, lua: &State, args: MultiValue) -> R<MultiValue> {
-    let name = text(lua, &arg(&args, 0))?;
+    let name = named(run, lua, &arg(&args, 0))?;
     let mut run = run.borrow_mut();
     match run.m.written_named(&name) {
         Some(Some(text)) => {

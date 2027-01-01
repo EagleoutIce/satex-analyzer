@@ -6,7 +6,53 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 ## Unreleased
 
 ### Fixed
+- `fix` **Registers of stored packages.** A package loaded inside a stored one no longer keeps the register numbers of another document.
+- `fix` **Section signatures.** `\section` keeps its arguments with cleveref.
+- `fix` **Signatures in packages.** `\caption` keeps its arguments with hyperref, as commands are tried inside environments in the document body.
+- `fix` **Empty braces.** Completion in `\setcounter{}`, `\setlength{}`, `\pagestyle{}` and a preamble `\geometry{}` works before the first letter is typed.
+- `fix` **Float letters.** Completion offers `htbp` only where a float reads it, not after `\begin{tcolorbox}[`.
+- `fix` **Everyday signatures.** `\caption` and `\textcolor` show their optional argument and text, not the recovery from an error or a bare brace.
+- `fix` **Keys a command sets.** `\captionsetup` and `\microtypesetup` no longer offer keys that TeX calls undefined.
+- `fix` **Keys offered once.** A key that two families declare is completed only once.
+- `fix` **Endless signatures.** A command whose trial calls never stop reading is shown with unknown arguments, not eleven optional ones.
+- `fix` **Cold definitions.** Go to definition on a command answers at once, also for biblatex citation commands.
+- `fix` **Wrapper keys.** Go to definition works on the key of a command around `\ref`, such as `\myref{intro}`.
+- `fix` **Own snippets.** Completion writes the arguments of all commands of the document, not only of the first four names.
+- `fix` **Option help.** A comment above a block of options is no longer shown for options it does not describe.
+- `fix` **Option help.** Tables, `classoption` environments and `\DescribeOption` of manuals now describe options.
+- `fix` **Delimited macro snippets.** Completing a macro whose first argument is delimited no longer glues the argument to its name.
+- `fix` **Snippet before empty braces.** Completion fills an empty pair of braces instead of skipping its field.
+- `fix` **References of lengths.** References and highlights find reads such as `\the\mylen`.
+- `fix` **Duplicate references.** Each place is listed once.
+- `fix` **Counter hover.** A counter is headed by its name, not by its register.
+- `fix` **Abbreviations.** A capitalized abbreviation such as `Univ.` no longer counts as the end of a sentence.
+- `fix` **Merged citations.** Merging two bibliography entries no longer leaves a citation that names one work twice.
+- `fix` **Field findings.** A repeated field or a malformed DOI in a database is marked at its field, not at the entry.
+- `fix` **Duplicate labels.** The fix renames the earlier label, so every reference prints as before.
+- `fix` **Passed options.** `\PassOptionsToPackage` offers and explains options like `\usepackage` does.
+- `fix` **Key manuals.** Hovering a key looks in its package's manual, not in that of the key-value package it uses.
+- `fix` **Rename.** Commands made by `\NewDocumentCommand` and its relatives can be renamed.
+- `fix` **Theorem arguments.** Hover, signature help and `explain` no longer show what a theorem typesets as the default of its optional argument.
+- `fix` **Pages of slides.** The page count of a frame with a footnote, a display or a box of unknown height no longer starts too high.
+- `fix` **Option list.** Completion says what an option takes without a value instead of calling it the default.
+- `fix` **Option list.** Options that only warn are marked deprecated, and options that raise an error are not offered.
+- `fix` **Option list.** `graphicx` and `mathtools` no longer offer keys of their commands as package options.
+- `fix` **Passed options.** Options a package passes on behind `\expandafter` are offered.
+- `fix` **Keys behind macros.** Keys are offered in empty braces when a macro holds the family name.
+- `fix` **Linked environments.** Editing an environment name ignores `\end` in verbatim text.
+- `fix` **Option documentation.** Hover on a package option shows what the manual says of it, not a comment on its code or the text of a command's key.
+- `fix` **Option and command help.** The text from a package manual is no longer cut off at a colon, skipped for a missing period or mixed with margin notes.
+- `fix` **Option values.** Completion behind `key=` of a package option offers the values its code accepts and says if others are possible.
+- `fix` **Options naming a file.** Completion offers the encodings of `fontenc` and `inputenc` and the languages of `babel` that load without an error. Until all are tried, the list grows.
+- `fix` **Options offered.** Completion shows each package option's documentation and also works in lists over several lines.
+- `fix` **Options of lists.** Hovering an option given to several packages says what each of them does with it.
+- `fix` **Fonts under XeTeX.** A font that only METAFONT source gives is no longer reported as missing.
+- `fix` **Stopped Lua.** What stopped Lua may have written is told in half the time or less with `luatexja`.
+- `fix` `TL ≤ 2019` **LuaLaTeX 2019.** `expl3` and `hyperref` load under LuaTeX of TeX Live 2019, also with a font loader or `pdftexcmds` in its older place.
+- `fix` **lualibs.** ConTeXt's Lua libraries, which `ctex` and others load under LuaTeX, run to their end.
 - `fix` **Exit code of queries.** `satex query` ends with `1` if it finds nothing of a name you asked for.
+- `fix` **Old dates.** A stored result with `\today` or `\time` is no longer shown on another date.
+- `fix` **Old labels.** After an edit, a document that tests a label no longer relies on the label of its last build.
 - `fix` **Slices end.** `satex slice` no longer hangs on a file that writes a file and reads it back.
 - `fix` **All TeX errors.** Errors before an argument left open on the same line are reported too.
 - `fix` **Umlauts and other letters.** Rename, fixes and findings no longer land at the wrong place behind a letter such as `ö` or in a file with a byte order mark.
@@ -19,6 +65,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Renamed images.** A JPEG or PDF named `.png` is read by its content, as pdfTeX and LuaTeX do.
 - `fix` **Guessed names.** An automatic fix writes a similar name only for a clear typo, and otherwise only suggests it.
 - `fix` **Unused csquotes.** Fixing quotes no longer adds a package that nothing uses.
+- `fix` **Shipped boxes.** A `\write` in a box register that is shipped directly, copied or set on some paths only is no longer lost.
 - `fix` **Spaced dots.** Fixes keep the space before `...`.
 - `fix` **Vertical skips.** Fixing `\vskip` within a paragraph keeps the paragraph break.
 - `fix` **Used packages.** A package whose length or command the sources still name is not deleted.
@@ -50,12 +97,13 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Open displays.** A display that a missing `$` closes also reports "Display math should end with $$", as TeX does.
 - `fix` **No PDF.** When TeX finds no legal `\end`, the last line of `satex lint` says that no PDF is written.
 - `fix` **Look-ahead arguments.** `query explain` shows the `(trim)` of `\cmidrule` and alike from installed packages.
+- `fix` **Values of keys.** Behind `key=` in square brackets only values are completed, never the keys again.
 - `fix` **Package options.** `query feature-model` calls an option impossible only if a document with it fails.
 - `fix` **Argument types.** A key list such as `[width=2cm]` is typed `options`, no longer `dimen`.
 - `fix` **Slices.** A preamble macro no longer pulls later paragraphs into a slice, and two kept paragraphs stay two.
 - `fix` **Unpacked boxes.** A short document with `\unvbox` on the page, or `\lastbox` in a vertical box, no longer counts extra pages.
 - `fix` **Outline pages.** `query outline` gives a float the page it is printed on, and `3+` where a heading may be on a later page.
-- `fix` **Columns and long tables.** A short document with `multicols`, a `longtable` or upLaTeX text counts as one page, and a kanji box that upLaTeX only measures is not shown.
+- `fix` **Columns and long tables.** A short document with `multicols`, a `longtable` or upLaTeX text counts as one page, and a kanji box that upLaTeX only measures is not shown. `query typeset` writes `maybe` at a page that depends on an assumed choice, and a full column of `twocolumn` is no longer a page of its own. A top float no longer adds a page to the count. A display before a float or a heading no longer makes the page unsure, and `3–?` is shown where floats still wait.
 - `fix` **Page range.** Text with an accent such as `\"u`, and any LuaLaTeX document, no longer count far too many possible pages.
 - `fix` **Untrusted settings.** A project's `compile.snapshots` could run commands under latexmk, since v0.2.8. It now takes only `day`, `minute` or `off`.
 - `fix` **Security updates.** The Docker image, the editor extensions and the GitHub Action use current versions of what they build on.

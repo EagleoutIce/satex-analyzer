@@ -31,7 +31,7 @@ pub struct Built {
     #[cfg_attr(not(unix), allow(dead_code))]
     head: String,
     stored: Option<Vec<Record>>,
-    explaining: Option<std::fs::File>,
+    explaining: Option<crate::util::Locked>,
 }
 
 pub const ASIDE: &str = "SATEX_COMPILE_ASIDE";
@@ -2320,7 +2320,7 @@ impl Dump {
             && self.lock().is_some()
     }
 
-    fn lock(&self) -> Option<std::fs::File> {
+    fn lock(&self) -> Option<crate::util::Locked> {
         std::fs::create_dir_all(self.fmt.parent()?).ok()?;
         super::cache::background::try_lock(&self.at("dumping")).ok().flatten()
     }
@@ -2375,7 +2375,9 @@ impl Dump {
         held.retain(|(o, ..)| *o != of);
         let file = std::fs::create_dir_all(self.fmt.parent().unwrap_or(&self.root))
             .and_then(|()| crate::util::open_rw(&path, true));
-        held.extend(file.ok().filter(|f| f.try_lock_shared().is_ok()).map(|f| (of, path, f)));
+        held.extend(
+            file.ok().filter(|f| f.try_lock_shared().is_ok()).map(|f| (of, path, crate::util::Locked::held(f))),
+        );
     }
 
     fn state(&self) -> String {
@@ -2743,7 +2745,7 @@ pub(super) fn changed_input(dir: &Path, lines: &str) -> Option<String> {
 
 const HOLD: &str = "held";
 /// Per document the format this process holds.
-static HELD: std::sync::Mutex<Vec<(PathBuf, PathBuf, std::fs::File)>> = std::sync::Mutex::new(Vec::new());
+static HELD: std::sync::Mutex<Vec<(PathBuf, PathBuf, crate::util::Locked)>> = std::sync::Mutex::new(Vec::new());
 /// The format last said to be on its way, and when it was looked at.
 static PENDING: std::sync::Mutex<Option<(Dump, std::time::Instant)>> = std::sync::Mutex::new(None);
 
@@ -3075,7 +3077,7 @@ fn open_viewer(viewer: &str, pdf: &Path) {
 }
 
 /// two engines writing one `.aux` would break each other. The lock dies with the process
-fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
+fn exclusive(keep: &Path, job: &str) -> Result<crate::util::Locked, String> {
     std::fs::create_dir_all(keep).map_err(|e| format!("cannot create {}: {e}", keep.display()))?;
     let path = keep.join(format!("{job}.lock"));
     let file = crate::util::open_rw(&path, true).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -3083,7 +3085,7 @@ fn exclusive(keep: &Path, job: &str) -> Result<std::fs::File, String> {
         Board::new().say("wait", "another build of this document runs");
         file.lock().map_err(|e| format!("{}: {e}", path.display()))?;
     }
-    Ok(file)
+    Ok(crate::util::Locked::held(file))
 }
 
 fn sign(mut held: &std::fs::File, text: &str) {
@@ -3697,6 +3699,20 @@ mod tests {
         assert_eq!(build, bytes_hash([CARRY, SKIP, STATE, &engine].concat().as_bytes()));
     }
 
+    /// `dir` opened so that its times can be set. Windows opens a folder only when asked for one.
+    fn folder(dir: &Path) -> std::fs::File {
+        let mut open = std::fs::File::options();
+        #[cfg(not(windows))]
+        open.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
+            open.write(true).custom_flags(FILE_FLAG_BACKUP_SEMANTICS);
+        }
+        open.open(dir).unwrap()
+    }
+
     #[test]
     fn formats_worked_on_outlive_those_built_once() {
         let dir = crate::util::TestDir::new("prune");
@@ -3708,13 +3724,14 @@ mod tests {
                 std::fs::write(at.join(f), [0; 1000]).unwrap();
                 std::fs::File::options().write(true).open(at.join(f)).unwrap().set_modified(old).unwrap();
             }
-            std::fs::File::open(&at).unwrap().set_modified(old).unwrap();
+            folder(&at).set_modified(old).unwrap();
             at
         };
         let worked = make(1, 1, &["a.fmt", "a.key", "a.used"]);
         let held = make(2, 1, &["a.fmt", "a.key", HOLD]);
         let hold = std::fs::File::open(held.join(HOLD)).unwrap();
         hold.try_lock_shared().unwrap();
+        let hold = crate::util::Locked::held(hold);
         let once: Vec<PathBuf> = (3..33).map(|p| make(p, 1, &["a.fmt", "a.key"])).collect();
         let empty = make(40, 1, &["a.dumping"]);
         prune(&dir, 9000, 30);

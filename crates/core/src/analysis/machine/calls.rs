@@ -58,20 +58,20 @@ struct Stand {
     conds: (usize, Option<Span>),
     #[serde(with = "crate::fixed::shared")]
     catcodes: Rc<crate::engine::tex::CatcodeTable>,
-    pending: (Option<crate::engine::tex::Tok>, [bool; 5], i64),
+    pending: (Option<crate::engine::tex::Tok>, [bool; 5]),
     certain: (bool, bool),
-    cell: Option<i64>,
+    /// Braces open in the cell, the one thing `align_state` tells (tex.web § 309).
+    braces: Option<i64>,
 }
 
 impl Stand {
     /// Open conditionals are not compared, since a run that reads `\currentiflevel` records that as
     /// a side effect.
     fn fits(&self, now: &Stand, closes: bool, end: bool) -> bool {
-        let braces = |s: &Stand| s.cell.map(|base| s.pending.2.wrapping_sub(base));
         (self.mode == now.mode && self.page == now.page && self.tail == now.tail)
             && (self.word == now.word && (self.natural.is_none() || self.same_list(now, end)))
             && (self.catcodes == now.catcodes && self.certain == now.certain)
-            && (self.pending.0 == now.pending.0 && self.pending.1 == now.pending.1 && braces(self) == braces(now))
+            && (self.pending == now.pending && self.braces == now.braces)
             && (!closes || self.after == now.after)
     }
 
@@ -2844,12 +2844,8 @@ impl Machine<'_> {
             conds: (self.conds.len(), self.conds.last().map(|c| c.at)),
             catcodes: shared_catcodes(&self.catcodes),
             certain: (self.exact(), self.cds.is_empty()),
-            cell: self.cell_base,
-            pending: (
-                self.after_assignment.map(|t| t.tok),
-                [p.global, p.long, p.outer, p.protected, p.immediate],
-                self.align_state,
-            ),
+            braces: self.cell_base.map(|base| self.align_state.wrapping_sub(base)),
+            pending: (self.after_assignment.map(|t| t.tok), [p.global, p.long, p.outer, p.protected, p.immediate]),
         }
     }
 
@@ -3863,7 +3859,7 @@ impl Machine<'_> {
         let defs = |name: Sym| (env.peek(name.0).map_or(&[][..], |b| &b.defs[..]), env.stamp_of(name));
         self.out.graph.charge_again(&memo.edges, call.1, &self.cds, arrived, defs);
         for &name in memo.names.iter() {
-            crate::analysis::observe::read_sym(self, name);
+            crate::analysis::observe::read_sym(self, name, Some(call.1));
         }
         let held = memo.writes.iter().filter(|w| w.1.defs.contains(&Made::HELD));
         let held: Vec<(Sym, Defs)> = held.map(|w| (w.0, self.env.link_defs(w.0))).collect();

@@ -138,7 +138,8 @@ parts!(findings_and_fixes_cover_the_same_text => what_stands_before_moves_nothin
 
 /// The sites a rename of the name at the `nth` place of `key` changes.
 fn renamed(source: &str, key: &str, nth: usize, command: bool) -> Result<String, String> {
-    let path = crate::support::tmp_root().join("columns-rename").join("doc.tex");
+    let test = std::thread::current().name().unwrap_or_default().replace("::", "-");
+    let path = crate::support::tmp_root().join(format!("columns-rename-{test}")).join("doc.tex");
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, source).unwrap();
     let analysis = Machine::analyze(source, Some(&path), &config("pdftex"));
@@ -282,4 +283,52 @@ fn a_byte_order_mark_and_an_8_bit_file_are_fixed_without_damage() {
     let fixed: String = fixed.iter().map(|&b| char::from(b)).collect();
     assert!(fixed.contains("üüüüüü {") && fixed.contains("fett}") && fixed.contains("Ende."), "{fixed}");
     assert!(!fixed.contains("\"Zitat\"") && !fixed.contains("$$"), "refused, not fixed: {fixed}");
+}
+
+#[test]
+fn a_rename_finds_the_name_of_every_declaring_command() {
+    if !crate::support::installed() {
+        return;
+    }
+    let article = |preamble: &str, body: &str| {
+        format!(
+            "\\documentclass{{article}}\n\\usepackage{{amsmath,amsthm,array}}\n{preamble}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        )
+    };
+    let command = [
+        "\\NewDocumentCommand\\foo{m}{x#1}",
+        "\\NewDocumentCommand{\\foo}{m}{x#1}",
+        "\\NewDocumentCommand { \\foo } {m} {x#1}",
+        "\\NewDocumentCommand\n  \\foo{m}{x#1}",
+        "\\NewDocumentCommand{%\n  \\foo}{m}{x#1}",
+        "\\ProvideDocumentCommand\\foo{m}{x#1}",
+        "\\DeclareDocumentCommand{\\foo}{m}{x#1}",
+        "\\newcommand\\foo{}\\RenewDocumentCommand\\foo{m}{x#1}",
+        "\\newcommand\\foo[1]{x#1}",
+        "\\newcommand*{\\foo}[1]{x#1}",
+        "\\def\\foo#1{x#1}",
+        "\\newcommand\\baz[1]{x#1}\\let\\foo\\baz",
+    ];
+    for command in command {
+        let source = article(command, "\\foo{a} \\foo{b}");
+        assert_eq!(renamed(&source, "foo", 0, true).as_deref(), Ok(&*source.replace("foo", "zzz")), "{source}");
+    }
+    let math = article("\\DeclareMathOperator*{\\foo}{arg}", "$\\foo x$");
+    assert_eq!(renamed(&math, "foo", 0, true).as_deref(), Ok(&*math.replace("foo", "zzz")), "{math}");
+    let environment = [
+        "\\NewDocumentEnvironment{foo}{m}{x#1}{y}",
+        "\\NewDocumentEnvironment\n  { foo }{m}{x#1}{y}",
+        "\\ProvideDocumentEnvironment{foo}{m}{x#1}{y}",
+        "\\DeclareDocumentEnvironment{foo}{m}{x#1}{y}",
+        "\\newenvironment{foo}[1]{x#1}{y}",
+        "\\newenvironment*{foo}[1]{x#1}{y}",
+        "\\newtheorem{foo}{Satz}",
+        "\\newtheorem*{foo}{Satz}",
+    ];
+    for environment in environment {
+        let source = article(environment, "\\begin{foo}{a}\\end{foo}");
+        assert_eq!(renamed(&source, "foo", 0, false).as_deref(), Ok(&*source.replace("foo", "zzz")), "{source}");
+    }
+    let built = article("\\expandafter\\def\\csname f\\string o\\string o\\endcsname{x}", "\\foo");
+    assert!(renamed(&built, "foo", 0, true).is_err(), "{built}");
 }

@@ -7,6 +7,7 @@ use crate::code::Code;
 use crate::engine::builtins::CodeTable;
 use crate::engine::commands::Key;
 use crate::engine::mode::Natural;
+use crate::engine::tex::Token;
 use crate::engine::tfm::LigKern;
 use crate::engine::value::{Glue, MAX_DIMEN, Scaled, Value};
 pub use satex_tex::engine::linebreak::*;
@@ -20,9 +21,64 @@ pub(crate) struct Arena {
     index: crate::fixed::SharedMap<(Kp, u32), u32>,
     next: crate::fixed::Chunked<u32>,
     pub(crate) texts: crate::fixed::Chunked<std::rc::Rc<[crate::engine::tex::Token]>>,
+    /// The texts by what they hold and where they stand. Behind `texts` after a load.
+    #[serde(skip)]
+    told: crate::fixed::SharedMap<u64, u32>,
+    #[serde(skip)]
+    told_to: usize,
+}
+
+fn placed_alike(a: &Rc<[Token]>, b: &Rc<[Token]>) -> bool {
+    Rc::ptr_eq(a, b) || a.iter().map(|t| t.span).eq(b.iter().map(|t| t.span))
 }
 
 impl Arena {
+    /// The number of `text`: the one it had where a run before recorded it on this line, so the lists number alike.
+    /// Its columns are those of the last record.
+    pub(crate) fn text(&mut self, text: Rc<[Token]>) -> u32 {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let parts = |text: &[Token]| -> Vec<_> { text.iter().map(|t| (t.tok, t.span.file, t.span.line)).collect() };
+        let key = |text: &[Token]| {
+            let mut h = DefaultHasher::new();
+            parts(text).hash(&mut h);
+            h.finish()
+        };
+        for (i, text) in self.texts.iter_from(self.told_to).enumerate() {
+            self.told.insert_mut(key(text), (self.told_to + i) as u32);
+        }
+        self.told_to = self.texts.len();
+        let key = key(&text);
+        let same = |t: &u32| parts(&self.texts[*t as usize]) == parts(&text);
+        if let Some(t) = self.told.get(&key).copied().filter(same) {
+            if !placed_alike(&self.texts[t as usize], &text) {
+                self.texts[t as usize] = text;
+            }
+            return t;
+        }
+        let t = self.texts.len() as u32;
+        self.texts.push(text);
+        self.told.insert_mut(key, t);
+        self.told_to += 1;
+        t
+    }
+
+    /// The classes of the marks both hold, at other places here than in `other`.
+    pub(crate) fn marks_moved(&self, other: &Arena) -> Vec<i64> {
+        let both = self.texts.iter().zip(other.texts.iter()).enumerate();
+        let moved: Vec<u32> = both.filter(|(_, (a, b))| !placed_alike(a, b)).map(|(i, _)| i as u32).collect();
+        if moved.is_empty() {
+            return Vec::new();
+        }
+        let class = |(k, ..): &(Kp, u32, u32)| match k {
+            Kp::Mark(c, t) if moved.contains(t) => Some(*c),
+            _ => None,
+        };
+        let mut all: Vec<i64> = self.nodes.iter().filter_map(class).collect();
+        all.sort_unstable();
+        all.dedup();
+        all
+    }
+
     /// `self` plus the lists `other` adds, or `None` where `other` holds over half of `most` (`limits.list_items`) or
     /// is not `self` grown. The counts of shared lists stay `self`'s.
     pub(crate) fn grown(&self, other: &Arena, most: usize) -> Option<Arena> {

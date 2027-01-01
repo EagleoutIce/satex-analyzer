@@ -1233,6 +1233,32 @@ fn a_register_the_package_allocates_is_allocated_again_after_other_allocations()
     same_facts(&cold, &warm);
 }
 
+#[test]
+fn a_package_served_while_another_is_stored_keeps_its_registers_movable() {
+    if !installed() {
+        return;
+    }
+    let dir = project("registers-nested");
+    let inner =
+        "\\ProvidesPackage{inner}\n\\newdimen\\innerdim\n\\newcount\\innercount\n\\typeout{\\the\\allocationnumber}\n";
+    std::fs::write(dir.join("inner.sty"), inner).expect("inner.sty");
+    let document = |before: &str, package: &str| {
+        format!("\\documentclass{{article}}\n{before}\\usepackage{{{package}}}\n\\begin{{document}}\\end{{document}}\n")
+    };
+    run_latex(&dir, &document("", "inner"), true);
+    let within = run_latex(&dir, &document("\\newdimen\\x\\newdimen\\y\\newcount\\z\n", "outer"), true);
+    let states = (served(&within, "inner"), served(&within, "outer"));
+    assert_eq!(states, (Some(true), Some(false)), "{:?}", within.package_caches);
+    let plain = document("", "outer");
+    let warm = run_latex(&dir, &plain, true);
+    assert_eq!(served(&warm, "outer"), Some(true), "{:?}", warm.package_caches);
+    let cold = run_cold(&dir, &plain);
+    for name in ["innerdim", "innercount", "outercount"] {
+        assert_eq!(register_of(&warm, name), register_of(&cold, name), "{name}");
+    }
+    same_facts(&cold, &warm);
+}
+
 fn run_cold(dir: &Path, source: &str) -> Analysis {
     let mut cfg = latex(dir);
     cfg.cache.index.auto = false;

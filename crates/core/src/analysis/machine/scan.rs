@@ -341,7 +341,7 @@ impl<'a> Machine<'a> {
             return;
         }
         for t in tokens {
-            if t.is_cat(Catcode::Param) {
+            if t.is_cat(Catcode::Param) || t.cs().is_some_and(|sym| self.means_param(sym)) {
                 out.push(t);
             }
             out.push(t);

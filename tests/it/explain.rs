@@ -1484,8 +1484,9 @@ fn colors_read_as_color_names() {
     // xcolor.dtx: `\DescribeMacro\color\marg{color}`
     let color = if crate::lsp::documented_sources_installed() { "{⟨color⟩}" } else { "{⟨color name⟩}" };
     assert!(line("usage", "color").ends_with(color), "{text}");
-    // xcolor.sty: `\def\textcolor#1#{\@textcolor{#1}}`, so the text up to the brace is an argument, and the name the next
-    assert!(line("usage", "textcolor").starts_with(&format!(r"\textcolor⟨arg1⟩{color}")), "{text}");
+    // xcolor.sty: `\def\textcolor#1#{\@textcolor{#1}}` hands the text up to the brace to a command that looks for a `[`:
+    // xcolor.dtx documents `\textcolor[⟨model⟩]{⟨color⟩}{⟨text⟩}`
+    assert!(line("usage", "textcolor").starts_with(&format!(r"\textcolor[⟨arg1⟩]{color}{{")), "{text}");
     assert_eq!(line("types", "textcolor"), "#2 color name", "{text}");
     assert!(["colorlet", "color", "textcolor"].iter().all(|n| !line("types", n).contains("key")), "{text}");
 }
@@ -1950,7 +1951,13 @@ fn takes_as_recorded(packages: &str) {
     let group = recorded.filter_map(|g| g.split_once('\n')).find(|(of, _)| *of == packages);
     let group = group.unwrap_or_else(|| panic!("nothing recorded for {packages}")).1;
     let mut wrong = Vec::new();
-    for (name, spec) in group.lines().filter_map(|l| l.split_once(' ')) {
+    // an older release of a package has fewer commands: one that no file read here names is not in it yet
+    let read: Vec<String> = (analysis.files.iter()).filter_map(|f| std::fs::read_to_string(&f.path).ok()).collect();
+    let there = |name: &str| {
+        let named = format!("\\{name}");
+        read.iter().any(|t| t.split(&named).skip(1).any(|rest| !rest.starts_with(|c: char| c.is_ascii_alphabetic())))
+    };
+    for (name, spec) in group.lines().filter_map(|l| l.split_once(' ')).filter(|(name, _)| there(name)) {
         let found = str_field(&explain_one(&analysis, name), "signature").map(found_kinds);
         if !found.as_ref().is_some_and(|f| f.starts_with(&kinds(spec))) {
             wrong.push(format!("\\{name} {spec}: {found:?}"));
@@ -1986,4 +1993,15 @@ fn a_look_ahead_of_an_installed_package_is_an_optional_argument() {
     let analysis = analyze_latex("\\documentclass{article}\\usepackage{booktabs}\\begin{document}x\\end{document}");
     let found = str_field(&explain_one(&analysis, "cmidrule"), "signature").map(found_kinds);
     assert!(found.as_ref().is_some_and(|f| f.starts_with("od()m")), "{found:?}");
+}
+
+#[test]
+fn a_theorems_typeset_head_is_no_default() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\newtheorem{satz}{Satz}\n\\begin{document}\n\\end{document}";
+    let analysis = Machine::analyze(source, None, &crate::support::config());
+    let record = explain_one(&analysis, "satz");
+    assert_eq!(str_field(&record, "signature"), Some("o"), "{record:?}");
 }

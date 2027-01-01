@@ -789,6 +789,7 @@ impl Machine<'_> {
         }
         let sym = self.intern(&name);
         self.last_named_cs = (!name.is_empty()).then_some(sym);
+        self.note_built(sym, &files);
         crate::analysis::observe::csname(self, &name, span, next);
         crate::analysis::observe::slots(self, &name);
         let before = self.env.read_parts(sym);

@@ -2649,7 +2649,7 @@
 5.282 literate::a_product_is_read_as_extracted_and_the_dtx_as_written
 45.015 literate::a_product_nothing_reads_is_named_as_unchecked
 2.884 literate::a_product_of_two_sources_is_not_judged_by_its_first
-6.921 literate::a_profile_that_does_not_apply_is_said
+6.921 literate::a_setting_a_profile_cannot_use_is_said_and_the_product_still_linted
 0.069 literate::a_self_extracting_source_of_tex_live_makes_its_package
 10.797 literate::a_source_no_batch_file_unpacks_is_read_under_a_named_assumption
 1.458 literate::a_source_that_unpacks_itself_is_checked_as_its_package

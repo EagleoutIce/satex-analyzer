@@ -113,8 +113,31 @@ pub(super) fn type_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
         if let Some(prefix) = analysis.facts.slot(span) {
             let ty = read.filter(|t| matches!(t, Ty::Key(_) | Ty::File(_))).unwrap_or(Ty::Name);
             at.hits.push(Hit { prefix: prefix.to_string(), ..Hit::of(ty) });
-        } else if let Some(ty) = read.filter(|t| *t != Ty::Bottom) {
+        } else if let Some(ty) = read.filter(|t| *t != Ty::Bottom)
+            // an option the run read as a key is still one of the load's options, offered as those
+            && !at.hits.iter().any(|h| h.ty == Ty::Options)
+        {
             at.hits.push(Hit::of(ty));
+        }
+    }
+    // nothing is written there yet for the run to say what it names, so the command is asked
+    let lists = |h: &Hit| {
+        !h.prefix.is_empty() || matches!(h.ty, Ty::Key(_) | Ty::File(_) | Ty::Named(_) | Ty::Reg(_) | Ty::Register)
+    };
+    if !at.hits.iter().any(lists)
+        && let Some(p) = at.place.as_ref().filter(|p| p.open == '{' && p.environment().is_none())
+        && let Some(sym) = analysis.interner.lookup(&p.cmd)
+    {
+        if at.item.typed.is_empty()
+            && p.inside.trim().is_empty()
+            && let Some(prefix) = crate::analysis::probe::name_prefix(analysis, sym, &p.groups)
+        {
+            at.hits.push(Hit { prefix, ..Hit::of(Ty::Name) });
+        } else if in_preamble(doc, p.at) {
+            // a command the body refuses is asked where it stands: its keys are the names of the store it looks them
+            // up in, as for a key that is half typed
+            let stores = crate::analysis::probe::preamble_stores(analysis, sym, &p.groups, p.open);
+            at.hits.extend(stores.into_iter().map(|prefix| Hit { prefix, ..Hit::of(Ty::Name) }));
         }
     }
     at.hits.extend(super::handlers::node_hits(analysis, doc, pos));
@@ -129,6 +152,12 @@ pub(super) fn type_at(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> 
     let tys: Vec<Ty> = at.hits.iter().map(|h| h.ty).collect();
     at.hits.retain(|h| !tys.iter().any(|t| *t != h.ty && t.leq(h.ty)));
     at
+}
+
+/// Whether `at` stands before the `\begin{document}` of its file.
+fn in_preamble(doc: &Text, at: Pos) -> bool {
+    let begins = |n: u32| uncommented(doc.line(n)).contains("\\begin{document}");
+    !(1..=at.line).any(begins) && (at.line + 1..at.line + LINES * 8).any(begins)
 }
 
 fn overlay(analysis: &Analysis, doc: &Text, path: &str, pos: Pos, item: &Item) -> Option<usize> {
@@ -244,7 +273,7 @@ fn argument_roles(analysis: &Analysis, p: &Place) -> Vec<Hit> {
     });
     let path = p.inside.split(',').any(|k| k.trim_start().starts_with('/'));
     let named = out.iter().any(Hit::names_key);
-    if keyed && (path || (!named && super::handlers::reads_keys(analysis, &p.arg()))) {
+    if keyed && (path || (!named && super::handlers::reads_keys(analysis, &p.arg(), ""))) {
         out.insert(0, hit(Ty::Key(KeyKind::Option), "", "", false));
     }
     out

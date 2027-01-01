@@ -112,6 +112,10 @@ listed in `conventions.ties.abbreviations` or `lints.sentence-capital.exceptions
 (those go to `sentence-spacing`).  A listed word (`iPhone`) or one with a
 capital inside may start a sentence.
 
+A capitalized word before the period (`Univ.`, `Sept.`) is an abbreviation when
+a lowercase word follows, unless the document also writes it without a period or
+the period stands outside the word's group (`\\textbf{Note}.`).
+
 Fix by writing the capital, or `\\Cref` for a `\\cref`.",
         references: &[],
         fixes: &[Applicability::Unsafe],
@@ -708,6 +712,8 @@ const CLOSERS: &str = ")]'\"’”»›";
 
 /// Whether the period at `index` ends a sentence although a lowercase word follows (`sentence-capital`):
 /// not an abbreviation, in a capitalizing language, after a word of four or more letters with no period and in no list.
+/// A capitalized word counts where the period stands outside its group (`\textbf{Note}.`) or the text also has it without
+/// a period: else it may abbreviate.
 fn ends_sentence(report: &Report, index: usize) -> bool {
     let (analysis, view) = (report.analysis, report.text());
     let spelled = view.slice(abbreviation(view, index)).to_string();
@@ -717,8 +723,21 @@ fn ends_sentence(report: &Report, index: usize) -> bool {
         && !spelled[..spelled.len() - 1].contains('.')
         && !spelled.chars().any(|c| c.is_numeric())
         && !listed(&analysis.settings.conventions.ties.abbreviations)
-        && !listed(&analysis.settings.lints.sentence_capital.exceptions);
+        && !listed(&analysis.settings.lints.sentence_capital.exceptions)
+        && (!spelled.starts_with(char::is_uppercase)
+            || !view.joined(index)
+            || stands_alone(view.chars(), spelled.trim_end_matches('.')));
     capitalizes(report, index) && view.char_at(index) == Some('.') && (closed || word)
+}
+
+/// Whether `text` has `word` as a whole word with no period behind it.
+fn stands_alone(text: &str, word: &str) -> bool {
+    let letter = |c: Option<char>| c.is_some_and(char::is_alphanumeric);
+    text.match_indices(word).any(|(at, _)| {
+        let mut after = text[at + word.len()..].chars();
+        let next = after.next();
+        !letter(text[..at].chars().next_back()) && !letter(next) && next != Some('.')
+    })
 }
 
 fn capitalizes(report: &Report, index: usize) -> bool {

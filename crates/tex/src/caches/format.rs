@@ -62,7 +62,7 @@ pub struct Keep {
     pub versions: usize,
 }
 
-pub static IN_USE: std::sync::Mutex<std::collections::VecDeque<(PathBuf, std::fs::File)>> =
+pub static IN_USE: std::sync::Mutex<std::collections::VecDeque<(PathBuf, crate::util::Locked)>> =
     std::sync::Mutex::new(std::collections::VecDeque::new());
 
 /// The caches [`IN_USE`] holds at most: a session of a day uses thousands, a process may open 256 files on macOS.
@@ -76,7 +76,7 @@ pub fn touch(path: &Path) {
     let _ = file.try_lock_shared();
     let mut used = crate::util::lock(&IN_USE);
     used.retain(|(p, _)| p != path);
-    used.push_back((path.to_path_buf(), file));
+    used.push_back((path.to_path_buf(), crate::util::Locked::held(file)));
     let over = used.len().saturating_sub(MARKED);
     used.drain(..over);
 }

@@ -888,14 +888,12 @@ impl Value {
     }
 
     fn join_part(&self, other: &Value) -> Option<Value> {
-        let run = |v: &Value| matches!(v, Value::Facts(f) if f.first() != Some(&Value::Int(0)));
         match (self, other) {
             (Value::Breaks(a), Value::Breaks(b)) => Some(Value::Breaks(Rc::new(a.join(**b)))),
             (Value::Breaks(a), _) | (_, Value::Breaks(a)) => Some(Value::Breaks(Rc::new(a.or_none()))),
             (Value::Facts(a), Value::Facts(b)) if a == b => Some(self.clone()),
-            (Value::Facts(_), _) | (_, Value::Facts(_)) => {
-                Some(Value::Facts(Rc::from([Value::Int((run(self) || run(other)).into()), Value::Unknown])))
-            }
+            // The held `\write`s of a box on one path only, or others.
+            (Value::Facts(_), _) | (_, Value::Facts(_)) => Some(Value::Unknown),
             _ => None,
         }
     }

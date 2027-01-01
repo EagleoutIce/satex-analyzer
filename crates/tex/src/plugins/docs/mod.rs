@@ -175,9 +175,13 @@ pub fn mine(plugins: &[&dyn DocPlugin], config: &DocsConfig, dirs: &Dirs) -> Has
         }
     }
     // A file implements a name where its code documents it (`\begin{macro}`):
-    // its own manual speaks for it, not another that only mentions it.
-    let implements: std::collections::HashSet<(String, String)> =
-        entries.iter().filter(|e| e.audience == Audience::Code).map(|e| (e.name.clone(), e.from.clone())).collect();
+    // its own manual speaks for it, not another that only mentions it. An option's
+    // manual is often a file of its own (amsldoc for amsmath): any of the package counts.
+    let implements: std::collections::HashSet<(String, String)> = entries
+        .iter()
+        .filter(|e| e.audience == Audience::Code && !e.name.starts_with("option:"))
+        .map(|e| (e.name.clone(), e.from.clone()))
+        .collect();
     let rank = |e: &Entry| {
         let own = implements.contains(&(e.name.clone(), e.from.clone()));
         (own || !implements.iter().any(|(n, _)| *n == e.name), e.audience == Audience::User)

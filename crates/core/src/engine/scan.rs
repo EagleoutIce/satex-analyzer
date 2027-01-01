@@ -868,6 +868,9 @@ impl Machine<'_> {
                 self.unread(token);
                 break Some(true);
             };
+            if !any {
+                self.note_label_test([&token]);
+            }
             any = true;
             last = Some(d);
             spell = spell.filter(|(_, typed)| typed.is_none()).map(|(lead, _)| (cap(lead * 10 + d), None));

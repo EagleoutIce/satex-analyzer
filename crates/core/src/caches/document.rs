@@ -3,7 +3,7 @@
 //! edited document's build starts from them.
 
 use crate::analysis::facts::Code;
-use crate::analysis::machine::{Analysis, BuildPending, Machine, Unfinished};
+use crate::analysis::machine::{Analysis, BuildPending, ClockUse, Machine, Unfinished};
 use crate::caches::distribution::Installation;
 use crate::caches::format::{self, Digest};
 use crate::project::config::{Clock, Config};
@@ -13,7 +13,7 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// The encoding of the files, apart from [`format::cache_key`].
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 const TEXTS_MAX: usize = 8 << 20;
 
@@ -109,6 +109,9 @@ struct Head {
     files: Vec<(PathBuf, String)>,
     runs: Vec<Vec<(String, Option<String>)>>,
     phases: Vec<(crate::util::timing::Phase, std::time::Duration)>,
+    clock: ClockUse,
+    /// [`Analysis::starts_anew`].
+    anew: bool,
 }
 
 pub(crate) struct Recording {
@@ -124,6 +127,7 @@ type Refused = Box<(String, BuildPending)>;
 fn left(head: Head) -> BuildPending {
     match head.pending {
         Some(p) => BuildPending { files: p.files, ..Default::default() },
+        None if head.anew => BuildPending { runs: head.runs, ..Default::default() },
         None => BuildPending { files: head.files, runs: head.runs, ..Default::default() },
     }
 }
@@ -218,11 +222,11 @@ impl Kept {
         key.put(&(crate::util::program_id(), source));
         let file = dir.join(format!("kept-{:016x}.postcard", key.0));
         let served = || {
-            let (installation, mut reads, value): (Installation, Vec<Read>, T) = super::kept(&file)?;
+            let (installation, mut reads, clock, value): (Installation, Vec<Read>, ClockUse, T) = super::kept(&file)?;
             if let Some(here) = &here {
                 reads = reads.into_iter().map(|r| r.asked_from(here)).collect();
             }
-            let holds = installation.stands() && reads.iter().all(Read::holds);
+            let holds = installation.stands() && clock.holds(cfg) && reads.iter().all(Read::holds);
             holds.then(|| crate::project::overlay::served(&reads)).map(|()| (value, reads))
         };
         if !cfg.cache.rebuild
@@ -241,8 +245,10 @@ impl Kept {
         crate::project::overlay::served(&reads);
         let from_here = |here: &PathBuf| reads.iter().cloned().map(|r| r.relative_to(here)).collect::<Vec<_>>();
         let kept = self.here.as_ref().map(from_here);
-        if super::keep(&self.file, &(&run.distribution.installation, kept.as_ref().unwrap_or(&reads), value))
-            && let Some(dir) = self.file.parent()
+        if super::keep(
+            &self.file,
+            &(&run.distribution.installation, kept.as_ref().unwrap_or(&reads), &run.clock, value),
+        ) && let Some(dir) = self.file.parent()
         {
             format::prune_caches(dir, self.keep);
         }
@@ -424,18 +430,20 @@ fn serve(
         read => read.map_err(none)?,
     };
     let installed = head.installation.stands();
+    let dated = head.clock.holds(cfg);
     let stale: Vec<&Read> = head.reads.iter().filter(|r| !r.holds()).collect();
     let changed = head.text != text || !stale.is_empty();
     let why = match () {
         _ if head.version != VERSION || head.key != key => Some("the settings changed".to_string()),
         _ if !installed => Some("the installation changed".into()),
+        _ if !dated => Some("the date changed".into()),
         _ if changed => Some(match stale.first() {
             Some(read) => format!("{} changed", read.path.display()),
             None => "the text changed".to_string(),
         }),
         _ => None,
     };
-    let same = head.version == VERSION && head.key == key && installed;
+    let same = head.version == VERSION && head.key == key && installed && dated;
     let by_comments = same && changed && named && head.pending.is_none();
     let edited = by_comments.then(|| comment_edits(&head, &stale)).flatten();
     if let Some(why) = why.filter(|_| edited.is_none()) {
@@ -478,8 +486,9 @@ fn serve(
     analysis.package_caches = vec![("document".into(), file.display().to_string(), "cached".into())];
     if cfg.clock == Clock::Now
         && let Some(d) = analysis.facts.diagnostics.iter_mut().find(|d| d.code == Code::ClockAssumed)
+        && let Some(said) = crate::analysis::machine::clock_said(cfg.clock.resolve())
     {
-        d.message.push_str(". the document cache keeps the date of the run that cached it");
+        d.message = said;
     }
     Ok((analysis, pending))
 }
@@ -613,9 +622,11 @@ impl Recording {
             installation: analysis.distribution.installation.clone(),
             reads,
             pending: pending.clone(),
+            anew: analysis.starts_anew(),
             files: std::mem::take(&mut analysis.build_files),
             runs: (*analysis.written_runs).clone(),
             phases: analysis.timings.phases(),
+            clock: analysis.clock.clone(),
         };
         let label = Label { version: VERSION, document: self.document.clone() };
         crate::util::progress::phase("storing the run");
@@ -739,6 +750,8 @@ mod tests {
             files: Vec::new(),
             runs: Vec::new(),
             phases: Vec::new(),
+            clock: ClockUse::default(),
+            anew: false,
         };
         std::fs::write(&part, judged).expect("part");
         let stale: Vec<&Read> = head.reads.iter().filter(|r| !r.holds()).collect();

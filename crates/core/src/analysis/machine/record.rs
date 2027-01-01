@@ -660,6 +660,11 @@ impl<'a> Machine<'a> {
         self.within.get(self.file_base().saturating_sub(1)..).unwrap_or_default()
     }
 
+    /// The outermost open call that the innermost file made.
+    pub(crate) fn document_call(&self) -> Option<crate::engine::env::NodeId> {
+        self.within.get(self.file_base()).map(|(_, node)| *node)
+    }
+
     fn file_base(&self) -> usize {
         self.input
             .iter()

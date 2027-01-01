@@ -285,7 +285,7 @@ impl Machine<'_> {
             .collect()
     }
 
-    pub(super) fn write_facts(&mut self, number: Option<i64>, text: &[Token], immediate: bool, span: Span) {
+    pub(crate) fn write_facts(&mut self, number: Option<i64>, text: &[Token], immediate: bool, span: Span) {
         crate::analysis::observe::write(self, text, number.unwrap_or(-1));
         let (tokens, text) = (text, self.text_of(text));
         // An unpinned stream may be the shell or an open file: both are recorded.

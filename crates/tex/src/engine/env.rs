@@ -610,6 +610,10 @@ impl LastUse {
         self.shift.set(now.wrapping_sub(steps));
     }
 
+    fn at(&self, sym: u32) -> u64 {
+        self.last.borrow().get(sym as usize).copied().unwrap_or(0)
+    }
+
     pub fn times(&self) -> Vec<u64> {
         self.last.borrow().clone()
     }
@@ -2188,6 +2192,10 @@ impl Env {
     pub fn apart<K: PartialEq>(&self, sym: Sym, kind: impl Fn(&Meaning) -> K) -> bool {
         let may = self.peek(sym.0).and_then(|b| b.may.as_deref());
         may.is_some_and(|may| may.iter().any(|m| kind(m) != kind(&may[0])))
+    }
+
+    pub fn last_use(&self, sym: Sym) -> u64 {
+        self.touched.at(sym.0).max(self.tested.at(sym.0))
     }
 
     pub fn use_times(&self) -> Vec<u64> {

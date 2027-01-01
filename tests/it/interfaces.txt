@@ -65,6 +65,7 @@ cli queries::verdict
 cli text::Pos
 cli text::Text
 cli tlver::*
+cli util::Locked
 cli util::TestDir
 cli util::copy
 cli util::cores
@@ -120,6 +121,7 @@ core fixed::leaked_first
 core fixed::leaked_map
 core fixed::shared
 core util::BEAT
+core util::Locked
 core util::TestDir
 core util::append
 core util::beat
@@ -220,6 +222,7 @@ editor project::paths
 editor project::trust
 editor queries::*
 editor queries::compat
+editor queries::file_options
 editor queries::knowledge
 editor queries::languages
 editor queries::other_form
@@ -371,6 +374,7 @@ reports analysis::observe
 reports analysis::probe
 reports analysis::roles
 reports analysis::tagging
+reports caches::ambient
 reports caches::distribution
 reports caches::document
 reports caches::exports
@@ -538,6 +542,7 @@ tex fixed::leaked
 tex fixed::leaked_pairs
 tex fixed::seq
 tex fixed::shared
+tex util::Locked
 tex util::TestDir
 tex util::append
 tex util::color

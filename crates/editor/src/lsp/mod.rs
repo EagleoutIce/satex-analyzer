@@ -88,6 +88,7 @@ struct Kept {
     /// Counted on arrival and when the engine takes them: a run started before the last arrival is stale.
     edits: std::sync::atomic::AtomicU64,
     offers: std::sync::Mutex<offers::Offers>,
+    verbatim: std::sync::Mutex<handlers::VerbatimNames>,
 }
 
 impl std::ops::Deref for Kept {
@@ -352,7 +353,7 @@ fn main_loop(
                             _ => {}
                         }
                         let cards = rule_cards(&req, &findings);
-                        if let Some(hover) = kept_hover(&req, &texts, hovers).or_else(|| linked(&req, |uri| texts.get(uri))) {
+                        if let Some(hover) = kept_hover(&req, &texts, hovers).or_else(|| linked(&req, |uri| texts.get(uri), hovers)) {
                             say(Message::Response(with_cards(Response::new_ok(req.id, hover), cards)));
                             continue;
                         }
@@ -631,13 +632,15 @@ fn hover_known(uri: Uri, at: Position, text: &str, hovers: &Hovers) -> Option<Js
     Some(serde_json::to_value(kept.map(handlers::markdown_hover)).unwrap_or(Json::Null))
 }
 
-fn linked<'a>(req: &Request, text: impl FnOnce(&Uri) -> Option<&'a String>) -> Option<Json> {
+fn linked<'a>(req: &Request, text: impl FnOnce(&Uri) -> Option<&'a String>, kept: &Hovers) -> Option<Json> {
     if req.method != "textDocument/linkedEditingRange" {
         return None;
     }
     let p: lsp_types::LinkedEditingRangeParams = serde_json::from_value(req.params.clone()).ok()?;
     let at = p.text_document_position_params;
-    let ranges = text(&at.text_document.uri).and_then(|text| handlers::linked_environment(text, at.position));
+    let verbatim = crate::util::lock(&kept.verbatim);
+    let ranges =
+        text(&at.text_document.uri).and_then(|text| handlers::linked_environment(text, at.position, &verbatim));
     Some(serde_json::to_value(ranges).unwrap_or(Json::Null))
 }
 
@@ -1564,6 +1567,10 @@ impl Engine {
         }
         doc.analysis = Some(analysis.clone());
         (doc.analyzed, doc.shift) = (Some(text.to_string()), None);
+        let read = crate::linter::verbatim::called(analysis);
+        let owned = |names: &std::collections::BTreeSet<&str>| names.iter().map(ToString::to_string).collect();
+        *crate::util::lock(&self.hovers.verbatim) =
+            handlers::VerbatimNames { envs: owned(&read.envs), commands: owned(&read.commands) };
         self.runs.retain(|_, run| Rc::strong_count(&run.analysis) > 1);
         self.past.retain(|root, _| self.runs.contains_key(root));
         if changed {
@@ -1870,8 +1877,9 @@ impl Engine {
             let last = self.published.insert(p.uri.clone(), (Rc::downgrade(analysis), p.clone()));
             !last.is_some_and(|(run, last)| last == *p && run.upgrade().is_some_and(|r| Rc::ptr_eq(&r, analysis)))
         });
-        self.send_diagnostics(published);
+        // The open files come last, so a client that has them has all of the run.
         self.tell_beside(touched, &open);
+        self.send_diagnostics(published);
         if !analysis.stopped() {
             self.tell_missing(analysis);
         }
@@ -2547,6 +2555,13 @@ impl Engine {
                 return false;
             }
         }
+        if !crate::util::lock(&analysis.sandboxes.packages).is_empty() {
+            let waits = self.interrupts();
+            let ask = || self.serving(|_| crate::queries::file_options::work(analysis));
+            if crate::analysis::probe::abandonable(waits, ask).is_none() {
+                return false;
+            }
+        }
         let (mut names, time) = self.probes_left;
         if names == 0 || time.is_zero() {
             return true;
@@ -2956,7 +2971,10 @@ impl Engine {
                     }
                 }
                 answer(&self.docs, &self.hovers, self.blank.as_deref(), msg);
-                let left = |a: &&Rc<Analysis>| !crate::util::lock(&a.sandboxes.left).is_empty();
+                let left = |a: &&Rc<Analysis>| {
+                    !crate::util::lock(&a.sandboxes.left).is_empty()
+                        || !crate::util::lock(&a.sandboxes.packages).is_empty()
+                };
                 let next = || self.docs.values().filter_map(|d| d.analysis.as_ref()).find(left).cloned();
                 self.settle = self.settle.take().or_else(next);
             }
@@ -3265,6 +3283,15 @@ fn answer(docs: &HashMap<Uri, Doc>, hovers: &Hovers, blank: Option<&Analysis>, m
                     return with_doc(docs, &uri, |analysis, _| {
                         let record = crate::queries::query::resolve_key(analysis, owner, key)?;
                         Some(handlers::key_markdown(analysis, owner, key.rsplit('/').next().unwrap_or(key), record))
+                    });
+                }
+                if let Some(option) = field("option") {
+                    let of = item.data.as_ref().and_then(|d| d["of"].as_array()).cloned().unwrap_or_default();
+                    return with_doc(docs, &uri, |analysis, _| {
+                        let of = of.iter().filter_map(Json::as_str);
+                        let said = of.map(|p| handlers::option_markdown(analysis, p, &option));
+                        let said: Vec<String> = said.filter(|(_, known)| *known).map(|(md, _)| md).collect();
+                        (!said.is_empty()).then(|| said.join("\n"))
                     });
                 }
                 if !command {

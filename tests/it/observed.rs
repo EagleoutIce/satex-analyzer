@@ -305,7 +305,8 @@ fn the_databases_are_checked_against_the_style() {
     assert!(
         merge.contains("merge `twin` into `knuth84`")
             && merge.contains("more.bib")
-            && merge.contains("\"replacement\":\"knuth84\""),
+            // the list names the kept entry already, so the merged one leaves it
+            && merge.contains("\"replacement\":\"knuth84,lamport78\""),
         "{merge}"
     );
     cleanup("bibdb");

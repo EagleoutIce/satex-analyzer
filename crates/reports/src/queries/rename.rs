@@ -470,8 +470,12 @@ fn bodies(
     out
 }
 
-fn written(analysis: &Analysis, sources: &Sources, members: &[&Definition], key: &str) -> Vec<Site> {
-    let names: BTreeSet<&str> = members.iter().map(|d| analysis.interner.name(d.name)).collect();
+/// Where the project's own files spell the command `name` in code, neither in a comment nor in verbatim text.
+pub fn spellings(analysis: &Analysis, sources: &Sources, name: &str) -> Vec<Site> {
+    written(analysis, sources, &BTreeSet::from([name]), name)
+}
+
+fn written(analysis: &Analysis, sources: &Sources, names: &BTreeSet<&str>, key: &str) -> Vec<Site> {
     let files = verbatim::files(analysis, sources);
     let verbatim = verbatim::Bodies::of(&verbatim::verbatims(analysis, &files));
     let mut out = Vec::new();
@@ -570,8 +574,15 @@ fn sites_of(
     let mut sites = Vec::new();
     let spans: HashSet<Span> = members.iter().map(|d| d.span).collect();
     for span in &spans {
-        let named = members.iter().find(|d| d.span == *span).map(|d| analysis.interner.name(d.name)).unwrap_or(&key);
-        match declaration(sources, analysis, *span, named, &key, keyed) {
+        // A declaration may record helpers of its own before the name it spells, as `\foo code` before `\foo`.
+        let mut found = Err(format!("`{key}` is declared nowhere"));
+        for member in members.iter().filter(|d| d.span == *span) {
+            found = declaration(sources, analysis, *span, analysis.interner.name(member.name), &key, keyed);
+            if found.is_ok() {
+                break;
+            }
+        }
+        match found {
             Ok(site) => sites.push(site),
             // the proof tells whether a later one the source does not spell moved with the rest
             Err(why) if spans.len() == 1 => return Err(why),
@@ -586,7 +597,8 @@ fn sites_of(
     }
     sites.extend(bodies(analysis, sources, members, &key, keyed, &readers, &mut unspelled));
     if !members.is_empty() && (keyed || only_binding(analysis, members, &spans)) {
-        sites.extend(written(analysis, sources, members, &key));
+        let names = members.iter().map(|d| analysis.interner.name(d.name)).collect();
+        sites.extend(written(analysis, sources, &names, &key));
     }
     // the place asked for tells the namespace only where nothing else does
     let known = if sites.is_empty() { vec![asked] } else { sites.clone() };

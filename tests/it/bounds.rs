@@ -204,7 +204,9 @@ fn a_pipe_in_the_folder_holds_nothing_up() {
         let fed = pipe == "fed";
         if fed {
             let to = dir.join(pipe);
-            std::thread::spawn(move || std::fs::write(to, "\\undefinedhere\n"));
+            // a whole document: of a part, a command its unknown preamble may define is only counted, not named
+            let text = "\\documentclass{article}\n\\begin{document}\n\\undefinedhere\n\\end{document}\n";
+            std::thread::spawn(move || std::fs::write(to, text));
         }
         let mut command = crate::support::satex();
         command.args(args).args(["-f", if fed { "fed" } else { "t.tex" }]).current_dir(&dir);
@@ -268,14 +270,18 @@ fn lua_sees_the_environment_only_where_named() {
         }
         cfg
     };
-    let seen = |cfg| {
-        let source = "\\catcode`\\{=1 \\catcode`\\}=2 \\edef\\R{\\directlua{tex.sprint(os.getenv('PATH') and 'seen' or 'none')}}\n";
-        let analysis = satex::analysis::machine::Machine::analyze(source, None, &cfg);
+    let said = |cfg, code: &str| {
+        let source = format!("\\catcode`\\{{=1 \\catcode`\\}}=2 \\edef\\R{{\\directlua{{tex.sprint({code})}}}}\n");
+        let analysis = satex::analysis::machine::Machine::analyze(&source, None, &cfg);
         let body = crate::support::last_body(&analysis, "R");
         [body.contains("seen"), body.contains("none")]
     };
-    assert_eq!(seen(cfg(None)), [false, false], "unknown");
-    assert_eq!(seen(cfg(Some("PATH"))), [true, false]);
+    let set = |name: &str| format!("os.getenv('{name}') and 'seen' or 'none'");
+    assert_eq!(said(cfg(None), &set("HOME")), [false, false], "unknown whether it is set");
+    // every process has a `PATH`, so that says nothing of the machine: what it holds does
+    let holds = "string.find(os.getenv('PATH'), '/', 1, true) and 'seen' or 'none'";
+    assert_eq!(said(cfg(None), holds), [false, false], "unknown what it holds");
+    assert_eq!(said(cfg(Some("PATH")), holds), [true, false]);
     let shown = satex::plugins::lua::run::LuaConfig::default();
     assert!(shown.shows("TEXINPUTS") && shown.shows("LUAOTFLOAD_TRACE_SUBMODULES"));
     assert!(!["HOME", "GITHUB_TOKEN", "TE"].iter().any(|n| shown.shows(n)));

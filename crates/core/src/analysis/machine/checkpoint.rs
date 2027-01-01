@@ -1713,6 +1713,8 @@ impl<'a> Machine<'a> {
         let after = now + target.clock.saturating_sub(was);
         end.env.touched.track(joined(self.env.touched.times(), &u.all), after, end.out.steps);
         end.env.kind_touched.track(joined(self.env.kind_touched.times(), &u.kind), after, end.out.steps);
+        end.clock_uses.get_mut().join(&self.clock_uses.borrow());
+        end.out.labels_tested |= self.out.labels_tested;
         let mut tests = self.env.tested.tests(0);
         tests.extend(u.tests.iter().filter(|t| t.5 >= was).map(|&t| (t.0, t.1, t.2, t.3, t.4, t.5 - was + now)));
         end.env.tested.carry(joined(self.env.tested.times(), &u.tested), tests);
@@ -1861,6 +1863,17 @@ impl<'a> Machine<'a> {
         self.differences(old, lax).first().copied()
     }
 
+    /// Whether the last run reads marks of a class of which one stands at another column now.
+    fn marks_read_moved(&self) -> bool {
+        let Some(prior) = self.checkpoints.on.as_ref().map(|t| &t.prior) else { return false };
+        let moved = prior.end.as_ref().map(|end| self.kp.marks_moved(&end.kp)).unwrap_or_default();
+        let read = |class| {
+            let sym = self.out.interner.lookup(&crate::engine::commands::marks_read(class));
+            sym.is_some_and(|s| prior.used.get(s.0 as usize).is_some_and(|&used| used > 0))
+        };
+        !moved.is_empty() && (read(None) || moved.into_iter().any(|c| read(Some(c))))
+    }
+
     fn differences(&self, old: &Machine, lax: bool) -> Vec<&'static str> {
         let since = self.checkpoints.on.as_ref().map_or((0, 0, 0), |t| t.since);
         let (f, g) = (&self.out.facts, &old.out.facts);
@@ -1876,6 +1889,7 @@ impl<'a> Machine<'a> {
             ((self.mode, self.list) != (old.mode, old.list), "mode"),
             (!lax && self.pages != old.pages, "pages"),
             (!lax && self.natural.peek() != old.natural.peek(), "page so far"),
+            (self.marks_read_moved(), "marks the last run reads"),
             (self.out.graph.len() != old.out.graph.len() && !self.out.graph.holds(&old.out.graph), "graph"),
             (!self.out.files.iter().map(|f| &f.path).eq(old.out.files.iter().map(|f| &f.path)), "files read"),
             (counts(f) != counts(g), "facts"),
@@ -2140,6 +2154,9 @@ pub struct Checkpoints<'a> {
     pub entered: Option<(String, u32)>,
     pub converged: Option<(String, u32, u64)>,
     steps: u64,
+    /// What the last run's answer owes to the date.
+    clock: super::ClockUse,
+    labels_tested: bool,
     used: Vec<u64>,
     texts: HashMap<PathBuf, Rc<str>>,
     pub ran: (u64, u64),
@@ -2312,6 +2329,8 @@ impl<'a> Checkpoints<'a> {
             entered: None,
             converged: None,
             steps: 0,
+            clock: super::ClockUse::default(),
+            labels_tested: false,
             used: Default::default(),
             texts: HashMap::default(),
             ran: (0, 0),
@@ -2375,9 +2394,25 @@ impl<'a> Checkpoints<'a> {
     fn analyze_at(&mut self, source: &str, path: Option<&Path>) -> Analysis {
         let (_run, _entered) = crate::analysis::budget::Run::start();
         let (setup, found) = self.setup_of(source, path);
-        let mut analysis = self.analyze_in(source, path, setup);
+        // A resumed run keeps the date of the run it goes on from.
+        if !self.clock.holds(self.cfg) {
+            self.drop_states();
+        }
+        let mut analysis = self.analyze_in(source, path, setup.clone());
+        if !analysis.exhausted && !analysis.clock.holds(self.cfg) && self.resumed.is_some() {
+            self.drop_states();
+            analysis = self.analyze_in(source, path, setup);
+        }
+        self.clock = analysis.clock.clone();
+        // A call served from an earlier run does not test again.
+        self.labels_tested |= analysis.labels_tested;
+        analysis.labels_tested = self.labels_tested;
         analysis.plugins.discovery = found;
         analysis
+    }
+
+    fn drop_states(&mut self) {
+        (self.list, self.log, self.end, self.passed) = (Vec::new(), Vec::new(), None, None);
     }
 
     fn setup_of(&self, source: &str, path: Option<&Path>) -> ((PathBuf, u64), crate::plugins::Discovery) {

@@ -150,6 +150,12 @@ pub struct Trees {
 
 impl Trees {
     pub fn get(&self, file: &str) -> Option<PathBuf> {
+        let script = |path: &Path| self.distribution.roots.iter().any(|root| path.starts_with(root.join(SCRIPTS)));
+        self.index.tex.get(file).find(|path| !(file.ends_with(".lua") && script(path)) && path.is_file())
+    }
+
+    /// As [`Trees::get`], for `require`, which also looks below `scripts`.
+    pub fn get_lua(&self, file: &str) -> Option<PathBuf> {
         self.index.tex.get(file).find(|path| path.is_file())
     }
 
@@ -197,6 +203,41 @@ impl Distribution {
         // kpathsea looks in the working directory first, and knows no tree that satex adds
         let ours = said.filter(|path| self.roots.iter().any(|root| path.starts_with(root)) && path.is_file());
         ours.or_else(|| file_under(&self.roots, format, name))
+    }
+}
+
+impl Distribution {
+    /// The value kpathsea gives `name` for `program`, if a `texmf.cnf` of the installation sets it. The home folder
+    /// stays `~`, which [`Distribution::at_home`] reads. A value with a path outside the installation is not given.
+    pub fn variable(&self, name: &str, program: &str) -> Option<String> {
+        let plain = |text: &str| text.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+        let request = &self.installation.request;
+        let provider = request.provider.filter(|_| self.discovery == Discovery::Kpsewhich);
+        let locator = provider.and_then(Provider::kpsewhich).filter(|_| plain(name) && !name.is_empty())?;
+        let sets = |line: &str| {
+            let rest = line.trim_start().strip_prefix(name);
+            rest.is_some_and(|rest| rest.starts_with([' ', '\t', '=', '.']))
+        };
+        let files = cnf_files(locator);
+        let texts = files.iter().filter_map(|file| crate::project::overlay::read_to_string(file).ok());
+        texts.into_iter().find(|text| text.lines().any(sets))?;
+        let value = request.asked(locator, &[format!("--progname={program}"), format!("--var-value={name}")], files);
+        let value = match crate::project::paths::home_dir().and_then(|home| Some(home.to_str()?.to_string())) {
+            Some(home) if home.len() > 1 => value.replace(&format!("{home}/"), "~/"),
+            _ => value,
+        };
+        let whole = |path: &str| {
+            let trees = self.roots.iter().filter_map(|root| root.parent());
+            !Path::new(path).is_absolute() || trees.into_iter().any(|tree| Path::new(path).starts_with(tree))
+        };
+        let parts = value.split([';', ':', ',', '{', '}']).map(|part| part.trim_start_matches('!'));
+        parts.into_iter().all(whole).then_some(value)
+    }
+
+    /// The path of a tree's file that [`Distribution::variable`] writes with `~`.
+    pub fn at_home(&self, name: &str) -> Option<PathBuf> {
+        let path = crate::project::paths::home_dir()?.join(name.strip_prefix("~/")?);
+        self.roots.iter().any(|root| path.starts_with(root)).then_some(path)
     }
 }
 
@@ -539,7 +580,7 @@ struct CachedIndex {
     files: Files,
 }
 
-const INDEX_VERSION: u32 = 6;
+const INDEX_VERSION: u32 = 7;
 
 fn index_cache_file(dir: &Path, roots: &[PathBuf]) -> PathBuf {
     let joined: Vec<u8> = roots.iter().flat_map(|r| r.as_os_str().as_encoded_bytes().to_vec()).collect();
@@ -600,6 +641,7 @@ fn index_for(roots: &[PathBuf], cache: Option<&Path>) -> (Index, bool) {
             Err(_) => {
                 let mut mark = |path: &Path| stamp.directories.push((path.display().to_string(), Mark::of(path)));
                 walk(&root.join("tex"), &mut tree, &mut mark);
+                walk(&root.join(SCRIPTS), &mut tree, &mut mark);
                 for directory in crate::engine::tfm::FONT_DIRECTORIES {
                     let named = |path: PathBuf| Some((path.file_name()?.to_str()?.to_string(), path));
                     listed.extend(
@@ -672,7 +714,14 @@ fn remember(cache: &Mutex<Cached>, roots: &[PathBuf], index: &Index) {
     }
 }
 
+/// Where `LUAINPUTS` looks beside `tex`: a package's Lua modules, for LuaTeX alone (texmf.cnf).
+const SCRIPTS: &str = "scripts";
+const SCRIPT_RANK: u8 = 3;
+
 fn rank(relative: &str) -> Option<u8> {
+    if relative.strip_prefix(SCRIPTS).is_some_and(|rest| rest.is_empty() || rest.starts_with('/')) {
+        return Some(SCRIPT_RANK);
+    }
     let rest = relative.strip_prefix("tex")?;
     let rest = rest.strip_prefix('/').unwrap_or(rest);
     Some(format_rank(rest.split('/').next().unwrap_or_default()))
@@ -688,6 +737,7 @@ fn format_rank(directory: &str) -> u8 {
 
 fn offer(index: &mut HashMap<String, (u8, PathBuf)>, name: &str, rank: u8, path: PathBuf) {
     match index.get(name) {
+        _ if rank == SCRIPT_RANK && !name.ends_with(".lua") => {}
         Some((known, _)) if *known <= rank => {}
         _ => {
             index.insert(name.to_string(), (rank, path));
@@ -725,10 +775,14 @@ fn read_ls_r(
 }
 
 fn walk(directory: &Path, index: &mut HashMap<String, (u8, PathBuf)>, listed: impl FnMut(&Path)) {
+    let scripts = directory.ends_with(SCRIPTS);
     for path in crate::project::paths::below(directory, listed) {
         let Some(name) = path.file_name().and_then(|n| n.to_str()) else { continue };
         let top = path.strip_prefix(directory).ok().and_then(|relative| relative.components().next());
-        let rank = top.and_then(|c| c.as_os_str().to_str()).map_or(2, format_rank);
+        let rank = match scripts {
+            true => SCRIPT_RANK,
+            false => top.and_then(|c| c.as_os_str().to_str()).map_or(2, format_rank),
+        };
         let name = name.to_string();
         offer(index, &name, rank, path);
     }
@@ -933,6 +987,26 @@ mod tests {
         assert!(!stamps[1].stands(), "a file that came does not");
         let gone = TreeStamp { root: dir.join("never").display().to_string(), ..stamps[0].clone() };
         assert!(!gone.stands(), "a tree that is gone does not");
+    }
+
+    #[test]
+    fn a_lua_module_is_found_among_the_scripts() {
+        let dir = crate::util::TestDir::new("scripts");
+        let (listed, walked) = (dir.join("listed"), dir.join("walked"));
+        for root in [&listed, &walked] {
+            for file in ["scripts/m/m.lua", "scripts/m/both.lua", "scripts/m/m.tex", "tex/luatex/m/both.lua"] {
+                std::fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
+                std::fs::write(root.join(file), "").unwrap();
+            }
+        }
+        let text = "./scripts/m:\nm.lua\nboth.lua\nm.tex\n\n./tex/luatex/m:\nboth.lua\n";
+        std::fs::write(listed.join("ls-R"), text).unwrap();
+        for root in [listed, walked] {
+            let trees = discover(&Request { roots: vec![root.clone()], ..Request::default() });
+            assert_eq!(trees.get_lua("m.lua"), Some(root.join("scripts/m/m.lua")));
+            assert_eq!(trees.get_lua("both.lua"), Some(root.join("tex/luatex/m/both.lua")));
+            assert_eq!((trees.get("m.lua"), trees.get_lua("m.tex")), (None, None), "TeX looks in tex alone");
+        }
     }
 
     #[test]

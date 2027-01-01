@@ -233,8 +233,6 @@ imprecision  undecided-loop      1      \ifnum decides a loop and could not b…
 imprecision  undecided-loop      1      \ifnum decides a loop and could not b…  grow.tex        @ grow.tex:3:34
 imprecision  undecided-loop      2      \ifnum decides a loop and could not b…  grow.tex        @ grow.tex:3:34
 assumption   forced-page-breaks  1      the page fills or may fill here, and …  grow.tex        @ grow.tex:8:15
-assumption   page-one-arm        1      an undecided choice while a page is m…  latex.ltx       @ latex.ltx:20715:3
-assumption   page-one-arm        1      an undecided choice while a page is m…  latex.ltx       @ latex.ltx:20717:7
 assumption   clock-assumed       1      the document is assumed to be compile…  expl3-code.tex  @ expl3-code.tex:8203:38
 ```
 
@@ -409,7 +407,7 @@ Two things do not wait for the run or go beyond it:
 
 ## 12. Caches and edits
 
-Running the LaTeX kernel and your packages takes time, and an editor asks again after every key. So SaTeX stores results in a **cache** on disk and runs again only what an edit can change. A cached result is meant to equal the result of a full run. Tests check this, but it is not proven. One exception: with the default setting `clock: now` (the document sees the current date and time), a stored result keeps the date of the run that stored it, and the `clock-assumed` row names that date.
+Running the LaTeX kernel and your packages takes time, and an editor asks again after every key. So SaTeX stores results in a **cache** on disk and runs again only what an edit can change. A cached result is meant to equal the result of a full run. Tests check this, but it is not proven. With the default setting `clock: now` (the document sees the current date and time), a stored result that used the date is shown only while that part of the date is the same: one with `\today` until midnight, one with `\time` for a minute. A package that only stores the time, as TikZ does for its random numbers, does not count.
 
 SaTeX stores, with the result of a piece of code, everything that code looked at and what it found there. It reuses the result only where all of that is still the same. For example, this line of a package does one thing with `xcolor` loaded and another without:
 

@@ -260,7 +260,7 @@ Every key with its default. `load.packages` means `packages:` under `load:`. Lin
 | `docs.declaration_environments` | `["Declaration"]` | the environments that declare what the prose after them documents |
 | `docs.declare_environments` | `["declcs"]` | the environments that declare a command by its name without the backslash, its arguments inside |
 | `docs.depth` | `3` | how deep those reads are followed |
-| `docs.describe` | `["DescribeMacro", "DescribeEnv", "cmditem"]` | the commands that announce the documentation of a command or environment, without the backslash |
+| `docs.describe` | `["DescribeMacro", "DescribeEnv", "DescribeOptio…` | the commands that announce the documentation of a command or environment, without the backslash |
 | `docs.doc_root` | `"doc"` | the folder of a TDS tree that holds the manuals |
 | `docs.engine_manuals` | `["doc/pdftex/manual", "doc/etex/base", "doc/pla…` | the folders of the TeX installation that document its primitives, searched in this order |
 | `docs.example_environments` | `[]` | more environments of a manual whose body is an example of use, besides those defined to show their body as it is |
@@ -429,7 +429,7 @@ Every key with its default. `load.packages` means `packages:` under `load:`. Lin
 | Setting | Default | What it does |
 | --- | --- | --- |
 | `lua.depth` | `16` | how deep runs nest, as when Lua scans TeX that runs Lua again |
-| `lua.environment` | `["TEX*", "LUAOTFLOAD_*", "SOURCE_DATE_EPOCH", "…` | the environment variables `os.getenv` answers in a document's Lua, `*` at the end for any rest. Another one is unknown, since what the code prints ends in reports. Only your own config sets them |
+| `lua.environment` | `["TEX*", "LUAOTFLOAD_*", "SOURCE_DATE_EPOCH", "…` | the environment variables `os.getenv` answers in a document's Lua, `*` at the end for any rest, `NAME=value` answers that value, `NAME=` none. Another one is unknown, since what the code prints ends in reports. Only your own config sets them |
 | `lua.memory` | `"256.0 MiB"` | memory of the Lua state, at most a quarter of limits.memory. A file Lua reads is at most a quarter of it |
 | `lua.modules` | `8` | how deep modules may require each other |
 | `lua.outcomes` | `8` | runs one piece of Lua code gets at most when it tests unknown values: one per outcome of its tests |

@@ -651,7 +651,7 @@ l_noret luaG_errormsg (lua_State *L) {
 }
 
 
-char satex_unknown_tag[7] = {0, 0, 0, 0, 0, 0, 0};
+char satex_unknown_tag[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 
 /* Its address for the host: a data symbol may link to another copy. */
 void *satex_unknown_address (void) {

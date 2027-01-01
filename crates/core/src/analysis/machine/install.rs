@@ -139,7 +139,8 @@ impl<'a> Machine<'a> {
             && self.env.symbolic()
             && self.env.peek(shape.0).is_some_and(|b| b.value.as_int().is_some())
         {
-            let text = self.env.peek(sym.0)?.meaning.as_macro()?.replacement_text.rc();
+            // Noted for [`Machine::settle_clock`], not as a read of the load.
+            let text = self.env.slot(sym)?.meaning.as_macro()?.replacement_text.rc();
             let tag = |i: usize| Span::TAG | (source * AMBIENT_SPAN + i) as u32;
             return Some(
                 text.iter().enumerate().map(|(i, t)| Token::new(t.tok, Span { col: tag(i), ..span })).collect(),
@@ -236,18 +237,9 @@ impl<'a> Machine<'a> {
     /// Not during a kernel or package build, whose diagnostics are replayed.
     pub(super) fn say_clock(&mut self) {
         let Some(span) = self.clock_read_at.take() else { return };
-        let at = match self.cfg.clock {
-            crate::project::config::Clock::At(at) => crate::project::config::Clock::At(at).to_string(),
-            _ => self.clock.map(|at| crate::project::config::Clock::At(at).to_string()).unwrap_or_default(),
-        };
-        if at.is_empty() {
-            return;
+        if let Some(message) = clock_said(self.clock) {
+            self.diagnose(Code::ClockAssumed, span, message);
         }
-        self.diagnose(
-            Code::ClockAssumed,
-            span,
-            format!("the document is assumed to be compiled at {at} (`clock:` in satex.yaml sets or unsets the date)"),
-        );
     }
 
     /// pdfTeX manual: assignments to `\year` and the like do not move it.
@@ -972,6 +964,7 @@ will look undefined",
         (self.source_progress, self.lines_read) = (0, 0);
         (self.digits_made, self.line_seq) = Default::default();
         self.own_files.clear();
+        self.build_ids.clear();
         *self.hash_files.get_mut() = Default::default();
         self.last_file = None;
         self.join_commands.clear();
@@ -1065,7 +1058,12 @@ will look undefined",
     }
 }
 
-fn pdf_date(at: time::OffsetDateTime) -> String {
+pub(crate) fn clock_said(at: Option<time::OffsetDateTime>) -> Option<String> {
+    let at = crate::project::config::Clock::At(at?);
+    Some(format!("the document is assumed to be compiled at {at} (`clock:` in satex.yaml sets or unsets the date)"))
+}
+
+pub(super) fn pdf_date(at: time::OffsetDateTime) -> String {
     let (h, m, _) = at.offset().as_hms();
     let zone = match (h, m) {
         (0, 0) => "Z".to_string(),

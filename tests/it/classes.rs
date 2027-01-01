@@ -99,14 +99,20 @@ fn a_library_scan_past_the_end_says_the_analysis_ended_early() {
     let (lib, doc) = (root.join("lib"), root.join("doc"));
     std::fs::create_dir_all(&lib).unwrap();
     std::fs::create_dir_all(&doc).unwrap();
-    std::fs::write(lib.join("hide.tex"), "\\def\\hide{\\iffalse}\n").unwrap();
-    let source = "\\documentclass{article}\n\\input{../lib/hide}\n\\begin{document}\nA\\hide B\n\\end{document}\n";
+    std::fs::write(lib.join("hide.sty"), "\\def\\hide{\\iffalse}\n").unwrap();
+    let source = "\\documentclass{article}\n\\usepackage{../lib/hide}\n\\begin{document}\nA\\hide B\n\\end{document}\n";
     let main = doc.join("main.tex");
     std::fs::write(&main, source).unwrap();
     let a = Machine::analyze(source, Some(&main), &crate::support::config());
     let early: Vec<_> = a.facts.diagnostics.iter().filter(|d| d.code == Code::AnalysisEndedEarly).collect();
-    assert!(early.iter().any(|d| d.message.contains("hide.tex")), "{:?}", codes(&a));
+    assert!(early.iter().any(|d| d.message.contains("hide.sty")), "{:?}", codes(&a));
     assert!(!codes(&a).contains(&"missing-end".to_string()), "{:?}", codes(&a));
+    // what the document reads with `\\input` is its author's own, wherever it lies: said as TeX says it
+    std::fs::write(lib.join("hide.tex"), "\\def\\hide{\\iffalse}\n").unwrap();
+    let source = source.replace("\\usepackage", "\\input");
+    std::fs::write(&main, &source).unwrap();
+    let a = Machine::analyze(&source, Some(&main), &crate::support::config());
+    assert!(codes(&a).contains(&"missing-end".to_string()), "{:?}", codes(&a));
 }
 
 #[test]

@@ -1061,7 +1061,7 @@ pub struct DocsConfig {
     pub named_environments: BTreeMap<String, String>,
     /// The environments whose body is a verbatim usage line, `|\titleformat{<command>}|` or `|label=<commands>|` (enumitem, titlesec), the prose after them.
     pub usage_blocks: Vec<String>,
-    /// The headings and list items (without their backslash) whose label is one command they document, `\subsection{\cs{x}}`.
+    /// The headings, outermost first, and list items (without their backslash) whose label is one command they document, `\subsection{\cs{x}}`.
     pub labels: Vec<String>,
     /// The commands (without their backslash) that document a key, with the group that names it: `\showkeyexplain{hat}` 1,
     /// `\subkeyexplain{hat}{hat ribbon}` 2. An optional argument before the groups is the key's path.
@@ -1094,7 +1094,7 @@ impl Default for DocsConfig {
             usage_lines: 12,
             example_environments: Vec::new(),
             example_lines: 20,
-            describe: strs(&["DescribeMacro", "DescribeEnv", "cmditem"]),
+            describe: strs(&["DescribeMacro", "DescribeEnv", "DescribeOption", "cmditem"]),
             usage_environments: strs(&["command", "environment", "key", "stylekey"]),
             ltxdoc_environments: strs(&["macro"]),
             l3doc_environments: strs(&["function", "variable"]),
@@ -1138,10 +1138,16 @@ pub enum Clock {
     At(time::OffsetDateTime),
 }
 
+thread_local! {
+    /// For tests: what `now` is on this thread.
+    pub static NOW: std::cell::Cell<Option<time::OffsetDateTime>> = const { std::cell::Cell::new(None) };
+}
+
 impl Clock {
     pub fn resolve(self) -> Option<time::OffsetDateTime> {
+        let now = || time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
         match self {
-            Clock::Now => Some(time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc())),
+            Clock::Now => Some(NOW.get().unwrap_or_else(now)),
             Clock::Unknown => None,
             Clock::At(at) => Some(at),
         }

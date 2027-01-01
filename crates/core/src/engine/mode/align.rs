@@ -71,7 +71,7 @@ impl Machine<'_> {
                     .and_then(|k| Row::of(&self.box_fact(k, "row")))
                     .filter(|_| self.natural.is_some_and(|n| n.tail[0] == Last::Empty));
                 let (forced, shrinks) = (self.box_breaks(n), self.box_shrinks(n));
-                let state = self.fetch_box(n, take);
+                let state = self.fetch_box(n, if take { Fetch::Take } else { Fetch::Copy });
                 self.unpackage_shrinks(state, shrinks, list.as_ref());
                 if state != BoxState::Void && !calm && self.list_kind() != Some(true) {
                     *self.material |= BREAKS;
@@ -1249,7 +1249,8 @@ impl Machine<'_> {
                     let n = self.scan_box_number();
                     let dims = self.fetched_dims(n, context);
                     let last = self.box_kept(n);
-                    let fetched = self.fetch_box(n, true);
+                    self.scratch.box_ships = context == BoxContext::Ship;
+                    let fetched = self.fetch_box(n, Fetch::Take);
                     self.box_end(context, fetched, dims);
                     return self.carry_last(context, last);
                 }
@@ -1285,7 +1286,8 @@ impl Machine<'_> {
                 let n = self.scan_box_number();
                 let dims = self.fetched_dims(n, context);
                 let last = self.box_kept(n);
-                let state = self.fetch_box(n, false);
+                self.scratch.box_ships = context == BoxContext::Ship;
+                let state = self.fetch_box(n, Fetch::Copy);
                 self.box_end(context, state, dims);
                 return self.carry_last(context, last);
             }
@@ -1465,7 +1467,7 @@ impl Machine<'_> {
                 let dims = self.box_dims(n);
                 let real = n.map(|k| self.box_state(k));
                 let [shrinks, _] = self.box_shrinks(n);
-                let state = match self.fetch_box(n, false) {
+                let state = match self.fetch_box(n, Fetch::Split) {
                     // tex.web § 977
                     s @ (BoxState::Void | BoxState::HBox) => {
                         if s == BoxState::HBox {

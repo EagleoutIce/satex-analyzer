@@ -16,6 +16,7 @@ impl Machine<'_> {
             *gaps = crate::analysis::machine::UNSURE;
         }
         self.command_level = false;
+        let outer = self.test_at.replace(span);
         let opaque = self.opened(by, cond, span);
         let kind = self.if_type(cond, by, negate);
         let cond = if opaque { Cond::Opaque } else { cond };
@@ -35,6 +36,7 @@ impl Machine<'_> {
             self.abs_exact = None;
             self.testing_kind.pop();
             self.testing.pop();
+            self.test_at = outer;
             if self.probe_tested(by) {
                 return;
             }
@@ -64,6 +66,7 @@ impl Machine<'_> {
         let relating = self.relating.take();
         self.testing_kind.pop();
         self.testing.pop();
+        self.test_at = outer;
         if self.probe_tested(by) {
             return;
         }

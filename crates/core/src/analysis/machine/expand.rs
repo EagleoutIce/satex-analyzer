@@ -179,13 +179,16 @@ impl<'a> Machine<'a> {
         let kind = self.undefined_kind();
         self.count_expansion(sym, span, kind, node, Vec::new());
         self.record(Step::Undefined, sym, span);
+        let text = match self.name(sym).strip_prefix(crate::engine::tex::ACTIVE) {
+            Some(active) => format!("Undefined control sequence {active}"),
+            None => format!("Undefined control sequence \\{}", self.name(sym)),
+        };
         match kind == MeaningKind::Undefined {
             true if self.project_file(span.file) => self.count_error(self.raised_at(span)),
-            true => self.tex_error(&format!("Undefined control sequence \\{}", self.name(sym)), span),
+            true => self.tex_error(&text, span),
             false => {}
         }
         if raise {
-            let text = format!("Undefined control sequence \\{}", self.name(sym));
             self.certain_error(&text, true, span);
         }
     }

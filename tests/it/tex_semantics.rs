@@ -1364,6 +1364,40 @@ fn a_joined_box_keeps_the_breaks_of_either() {
     assert!(analysis.facts.diagnostics.iter().any(|d| d.code == Code::PageBreaksCut));
 }
 
+/// tex.web § 638: `\shipout\box` ships that box alone, with its `\write`s. Those of the current page wait. Files from
+/// pdfTeX.
+#[test]
+fn a_box_register_shipped_writes_at_once() {
+    let one = r"\setbox0\hbox{\write3{i}}";
+    let either = r"\ifnum\n=0 \setbox0\hbox{\write3{i}}\else\setbox0\hbox{}\fi";
+    let file = |body: String| {
+        format!(
+            r"\immediate\openout3=shipped.tex \relax {body}\immediate\closeout3 \openin4=shipped.tex \relax\endlinechar=-1 \def\R{{}}\def\z{{\ifeof4 \else\read4 to\A \edef\R{{\R\A}}\expandafter\z\fi}}\z"
+        )
+    };
+    let sure: [(&str, String, &str, &str); 4] = [
+        ("the box", format!(r"{one}\shipout\box0 "), "i", ""),
+        ("its copy and the box", format!(r"{one}\shipout\copy0 \shipout\box0 "), "ii", "i"),
+        ("a write on the page waits", format!(r"\write3{{p}}{one}\shipout\box0 "), "i", "pi"),
+        ("a void box before", format!(r"\shipout\box1 {one}\box0 \shipout\hbox{{}}"), "", "i"),
+    ];
+    crate::support::table(
+        &sure,
+        |r| r.0,
+        |(_, body, is, not)| {
+            let body = file(body.clone());
+            let wrong = [!may_be("", &body, is), may_be("", &body, not)];
+            wrong.contains(&true).then(|| format!("lost or made up: {wrong:?}"))
+        },
+    );
+    let rows: [(&str, String, &[&str]); 3] = [
+        ("one of two", file(format!(r"{either}\shipout\box0 ")), &["", "i"]),
+        ("and its copy", file(format!(r"{either}\shipout\copy0 \shipout\box0 ")), &["", "ii"]),
+        ("and two copies", file(format!(r"{either}\shipout\copy0 \shipout\copy0 \shipout\box0 ")), &["", "iii"]),
+    ];
+    texts_stay_possible(ZERO_OR_ONE, &rows);
+}
+
 #[test]
 fn an_unknown_penalty_may_end_the_page() {
     let rows = [

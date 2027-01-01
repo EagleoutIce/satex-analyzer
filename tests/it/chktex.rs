@@ -2398,6 +2398,22 @@ fn a_sentence_that_starts_in_lowercase_is_reported() {
 }
 
 #[test]
+fn a_capitalized_word_no_text_writes_alone_is_an_abbreviation() {
+    if !crate::support::installed() {
+        return;
+    }
+    let lint = |name: &str, body: &str| {
+        let found = records(name, &math_document(body), "sentence-capital");
+        found.iter().flat_map(replacements).collect::<Vec<_>>()
+    };
+    assert!(lint("capital-abbr", "See Univ. of Ulm, Dept. of CS.").is_empty());
+    assert!(lint("capital-once", "We saw Berlin. then we left. Berlin. ends.").is_empty());
+    assert_eq!(lint("capital-word", "Berlin is big. We saw Berlin. then we left."), ["T"]);
+    assert_eq!(lint("capital-lower", "We stop here. then we go."), ["T"]);
+    assert!(lint("capital-group", "See \\textbf{Univ.} of Ulm.").is_empty());
+}
+
+#[test]
 fn a_cref_that_starts_a_sentence_wants_cref_capitalized() {
     if !crate::support::installed() {
         return;

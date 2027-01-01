@@ -954,11 +954,11 @@ fn first_defining(mut runs: impl Iterator<Item = ((bool, bool), String)>) -> Opt
 pub fn packages_for(analysis: &Analysis, name: &str, call: Option<&str>, uses: &[String]) -> Vec<String> {
     let Some(index) = exports(analysis) else { return Vec::new() };
     let mut providing = providing_package(analysis, name);
-    // A package that loads the proven one and runs clean brings the name too (graphicx for graphics).
+    // A package whose clean run loads the proven one brings the name too (graphicx for graphics).
     let base = providing.as_deref().map(package_file);
     let makes = |p: &String| {
-        defines(analysis, p, name).0
-            || base.as_ref().is_some_and(|b| index.reaches(&package_file(p), b)) && probe(analysis, &[], p, "").clean
+        let run = probe(analysis, &[], p, "");
+        run.clean && (run.own.contains(name) || base.as_ref().is_some_and(|b| run.loaded.contains(b)))
     };
     // A name made only where the use stands (`axis` in a picture) is made if the use runs clean.
     let proven = |p: &String| match uses {
@@ -1051,6 +1051,8 @@ struct Probed {
     missing: bool,
     own: std::sync::Arc<HashSet<String>>,
     made: std::sync::Arc<HashSet<String>>,
+    /// The packages the run loaded, by file.
+    loaded: std::sync::Arc<HashSet<String>>,
     cut: Option<String>,
 }
 
@@ -1265,6 +1267,10 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
     let absent = run.facts.loads.iter().any(|l| {
         loads.contains(&l.name) && l.kind.is_package() && l.status == crate::analysis::facts::LoadStatus::NotFound
     });
+    let found = |l: &&crate::analysis::facts::Load| {
+        l.kind.is_package() && l.status != crate::analysis::facts::LoadStatus::NotFound
+    };
+    let loaded = run.facts.loads.iter().filter(found).map(|l| package_file(&l.name)).collect::<HashSet<_>>();
     let hit = run.limits.iter().rfind(|l| matches!(l.key, "seconds" | "memory")).or(run.limits.last());
     let named = |key: &str| match key {
         "seconds" => "probe_seconds".to_string(),
@@ -1280,6 +1286,7 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
         missing: absent,
         own,
         made: all,
+        loaded: std::sync::Arc::new(loaded),
         cut,
         timed,
     };
@@ -1290,8 +1297,8 @@ fn judge(run: &Analysis, loads: &[String]) -> (Probed, bool) {
 impl Probed {
     fn open() -> Probed {
         crate::util::seen::note(crate::util::seen::OPEN);
-        let (own, made) = Default::default();
-        Probed { clean: false, absent: true, timed: true, missing: false, own, made, cut: None }
+        let (own, made, loaded) = Default::default();
+        Probed { clean: false, absent: true, timed: true, missing: false, own, made, loaded, cut: None }
     }
 }
 
@@ -2057,6 +2064,7 @@ mod probe_tests {
             missing: false,
             own: Default::default(),
             made: Default::default(),
+            loaded: Default::default(),
             cut: timed.then(|| "limits.probe_seconds = 20".into()),
         };
         let packages: Vec<String> = ["amsfonts", "amssymb", "amstex"].map(String::from).into();
@@ -2081,6 +2089,7 @@ mod probe_tests {
             missing: absent,
             own: Default::default(),
             made: std::sync::Arc::new(made.iter().map(|m| m.to_string()).collect()),
+            loaded: Default::default(),
             cut: None,
         };
         assert_eq!(super::made_by([("tikz", probed(false, &["node"]))], "node"), Ok(true));

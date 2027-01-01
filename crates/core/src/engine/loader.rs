@@ -260,6 +260,7 @@ impl Resolver {
             _ if kind == LoadKind::Font => self.trees().font(file),
             false if let Some(found) = self.dev_file(file) => Some(found),
             true => self.trees().get_under(file),
+            false if kind == LoadKind::Lua => self.trees().get_lua(file),
             false => self.trees().get(file),
         })
     }

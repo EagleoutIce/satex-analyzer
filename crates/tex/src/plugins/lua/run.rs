@@ -39,15 +39,26 @@ pub struct LuaConfig {
     #[serde(serialize_with = "crate::project::config::bound")]
     pub outcomes: usize,
     /// The environment variables `os.getenv` answers, `*` at the end for any rest. Another one's value is unknown:
-    /// what the code prints ends in reports others may read.
+    /// what the code prints ends in reports others may read. `NAME=value` answers that value without a look at the
+    /// environment, `NAME=` that it is not set.
     #[serde(serialize_with = "crate::project::config::user_only")]
     pub environment: Vec<String>,
 }
 
 impl LuaConfig {
     pub fn shows(&self, name: &str) -> bool {
-        self.environment.iter().any(|n| n.strip_suffix('*').map_or(n == name, |head| name.starts_with(head)))
+        self.environment.iter().any(|entry| matches(entry, name))
     }
+
+    /// The value an entry `NAME=value` gives instead of the environment's.
+    pub fn given(&self, name: &str) -> Option<&str> {
+        let entries = self.environment.iter().filter_map(|entry| entry.split_once('='));
+        entries.into_iter().find(|(entry, _)| matches(entry, name)).map(|(_, value)| value)
+    }
+}
+
+fn matches(entry: &str, name: &str) -> bool {
+    entry.strip_suffix('*').map_or(entry == name, |head| name.starts_with(head))
 }
 
 impl Default for LuaConfig {
@@ -67,6 +78,7 @@ impl Default for LuaConfig {
                 "OSFONTDIR",
                 "LANG",
                 "LC_*",
+                "MTX_*=",
             ]
             .map(String::from)
             .into(),

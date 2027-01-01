@@ -486,7 +486,7 @@ pub fn command(args: &[String]) -> i32 {
                 };
                 let mut swept = super::mutate::sweep(doc, &base, &corpus, &wanted, &mut runner);
                 if !places.is_empty() {
-                    swept.failures.retain(|f| f.chain.iter().any(wanted));
+                    swept.failures.retain(|f| f.chain.is_empty() || f.chain.iter().any(wanted));
                     for m in corpus
                         .ops
                         .iter()
@@ -542,6 +542,10 @@ pub fn command(args: &[String]) -> i32 {
         corpus.known.len(),
         total.mutants as f64 / seconds.max(f64::MIN_POSITIVE)
     );
+    if args.first().is_some_and(|a| a == "run") && total.mutants < places.len() {
+        eprintln!("satex-oracle: {} of {} named mutants run: {}", total.mutants, places.len(), places.join(", "));
+        return 2;
+    }
     if args[0] == "run" && share.0 <= 1 && places.is_empty() && !named && ops.is_empty() {
         for (k, _) in corpus.known.iter().zip(&covered).filter(|(_, n)| **n == 0) {
             bad += 1;

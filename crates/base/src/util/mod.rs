@@ -434,6 +434,31 @@ pub fn open_rw(path: &std::path::Path, create: bool) -> std::io::Result<std::fs:
     options.open(path)
 }
 
+/// A locked file, unlocked when dropped. Closing it is not enough: a child that another thread forks meanwhile
+/// shares the open file until it runs its program, and would keep the lock held.
+#[derive(Debug)]
+pub struct Locked(std::fs::File);
+
+impl Locked {
+    /// `file`, which holds its lock already.
+    pub fn held(file: std::fs::File) -> Locked {
+        Locked(file)
+    }
+}
+
+impl std::ops::Deref for Locked {
+    type Target = std::fs::File;
+    fn deref(&self) -> &std::fs::File {
+        &self.0
+    }
+}
+
+impl Drop for Locked {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// Created for this user alone, as caches hold document contents. Existing folders keep their permissions.
 pub fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     private().recursive(true).create(dir)
@@ -571,6 +596,20 @@ pub fn program_id() -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    /// A clone shares the open file, as a child that another thread forks does until it runs its program.
+    #[test]
+    fn a_dropped_lock_is_free_while_a_child_shares_its_file() {
+        let dir = super::TestDir::new("locked");
+        let path = dir.join("lock");
+        let held = super::Locked::held(super::open_rw(&path, true).unwrap());
+        held.try_lock().unwrap();
+        let child = held.try_clone().unwrap();
+        assert!(super::open_rw(&path, true).unwrap().try_lock().is_err());
+        drop(held);
+        super::open_rw(&path, true).unwrap().try_lock().unwrap();
+        drop(child);
+    }
+
     #[test]
     fn a_pool_starts_no_more_threads_than_the_limit() {
         let items: Vec<u32> = (0..64).collect();

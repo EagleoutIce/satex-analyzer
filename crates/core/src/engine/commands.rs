@@ -44,6 +44,11 @@ pub(crate) const ENGINE: char = '\u{4}';
 /// How far any character protrudes at the left and at the right.
 const MARGINS: [&str; 2] = ["margin.left", "margin.right"];
 
+/// Looked up with each mark of `class` read, so its last use tells whether a run reads one. `None`: of a class not known.
+pub(crate) fn marks_read(class: Option<i64>) -> String {
+    format!("\u{4}marks.read.{}", class.unwrap_or(-1))
+}
+
 const FONT_SLOT: &str = "\u{4}font";
 
 pub const UNKNOWN_FONT: u16 = u16::MAX;
@@ -553,8 +558,7 @@ impl Machine<'_> {
     /// tex.web §§ 1101, 1012-1014
     fn note_mark(&mut self, class: Option<i64>, text: Vec<Token>, span: Span) {
         // tex.web § 1101
-        let t = self.kp.texts.len() as u32;
-        self.kp.texts.push(Rc::from(text.as_slice()));
+        let t = self.kp.text(Rc::from(text.as_slice()));
         self.append_item(crate::engine::mode::Item::Mark(class.map(|c| crate::engine::linebreak::Kp::Mark(c, t))));
         let sym = self.marks_sym(class);
         let token = match self.mark_texts(sym) {
@@ -571,6 +575,8 @@ impl Machine<'_> {
 
     /// tex.web §§ 1012-1014, 979, etex.ch § 382
     fn mark_text(&mut self, code: u8, class: Option<i64>, span: Span) -> Vec<Token> {
+        let read = self.intern(&marks_read(class));
+        self.env.slot(read);
         let [split, hist, page] = ["marks.split", "marks.hist", "marks.page"].map(|k| self.list_slot(k));
         let find = |list: &Option<crate::engine::linebreak::VList>, first: bool| {
             let (items, texts) = list.as_ref()?;
@@ -2032,25 +2038,27 @@ impl Machine<'_> {
         match fonts {
             Fonts::System if !quoted => match self.native_font_exists(name) {
                 Some(true) => FontSource::Native,
-                Some(false) => FontSource::Missing,
+                Some(false) => self.metafont(name),
                 None => FontSource::Unknown,
             },
-            Fonts::System => FontSource::Missing,
+            Fonts::System => self.metafont(name),
             Fonts::Luaotfload if self.luaotfload_lacks(name) => FontSource::Missing,
             Fonts::Luaotfload => FontSource::Unknown,
-            // mktextfm may make it from METAFONT source. The playground holds only fetched files, so a font it lacks
-            // may still be installed where TeX runs.
-            Fonts::Tfm => {
-                let base = self.base().to_path_buf();
-                let resolver = self.resolver_mut();
-                let installed = resolver.distribution();
-                let partial = installed.bundle.is_some() || installed.roots.is_empty() || cfg!(target_arch = "wasm32");
-                match metafont_sources(name).iter().find_map(|source| resolver.font(source, "mf", &base)) {
-                    Some(_) => FontSource::Unknown,
-                    None if partial => FontSource::Unknown,
-                    None => FontSource::Missing,
-                }
-            }
+            Fonts::Tfm => self.metafont(name),
+        }
+    }
+
+    /// mktextfm may make it from METAFONT source. The playground holds only fetched files, so a font it lacks may still
+    /// be installed where TeX runs.
+    fn metafont(&mut self, name: &str) -> FontSource {
+        let base = self.base().to_path_buf();
+        let resolver = self.resolver_mut();
+        let installed = resolver.distribution();
+        let partial = installed.bundle.is_some() || installed.roots.is_empty() || cfg!(target_arch = "wasm32");
+        match metafont_sources(name).iter().find_map(|source| resolver.font(source, "mf", &base)) {
+            Some(_) => FontSource::Unknown,
+            None if partial => FontSource::Unknown,
+            None => FontSource::Missing,
         }
     }
 
@@ -2670,7 +2678,7 @@ impl Machine<'_> {
                 let mut toks = self.read_toks_value();
                 let by = self.env.identity(by);
                 // tex.web § 1226
-                if self.name(by) == "output" {
+                if self.name(by) == "output" && !toks.is_empty() {
                     let at = toks.first().map_or(span, |t| t.span);
                     toks.insert(0, Token::new(Tok::Chr('{', Catcode::Begin), at));
                     toks.push(Token::new(Tok::Chr('}', Catcode::End), toks.last().map_or(span, |t| t.span)));
@@ -3295,7 +3303,7 @@ impl Machine<'_> {
                 }
                 let n = self.scan_box_number();
                 let dims = self.box_dims(n).map(|d| d.known());
-                self.fetch_box(n, true);
+                self.fetch_box(n, crate::engine::mode::Fetch::Take);
                 if self.out.plugins.engine.has_luatex() {
                     self.save_resource("box", dims);
                 }
@@ -3598,7 +3606,7 @@ impl Machine<'_> {
         self.define(name, meaning, by, DefMode::Declare, span);
     }
 
-    fn convert(&mut self, convert: Convert, span: Span) -> Vec<Token> {
+    pub(crate) fn convert(&mut self, convert: Convert, span: Span) -> Vec<Token> {
         use Convert as C;
         let text: Option<String> = match convert {
             C::EtexRevision if self.out.plugins.engine.has_luatex() => Some(".2".into()),
@@ -3682,6 +3690,10 @@ impl Machine<'_> {
             C::StrCmp => {
                 let a = self.expanded_general_text();
                 let b = self.expanded_general_text();
+                if let Some(watch) = &mut self.probe {
+                    watch.compared_texts([&a, &b]);
+                }
+                self.note_label_test(a.iter().chain(&b));
                 let ((pa, ka), (pb, kb)) = (self.known_prefix(&a), self.known_prefix(&b));
                 let order = match ka && kb {
                     true => Some(pa.cmp(&pb)),

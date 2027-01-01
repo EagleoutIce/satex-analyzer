@@ -123,6 +123,127 @@ luacmd('size', function()\n  local size = filesize(scan_string())\n  if size the
 }
 
 #[test]
+fn a_name_for_the_hash_stands_in_text_no_parameter_is_read_of() {
+    // luatex -ini, TeX Live 2026.
+    let source = format!(
+        "{PRELUDE}\\toks0{{\\alignmark\\foo#}}\\xdef\\a{{\\unexpanded{{\\alignmark\\foo#x\\relax}}}}\\xdef\\b{{\\the\\toks0}}\n"
+    );
+    let analysis = run(&source, None, Some(Engine::LuaTeX));
+    assert_eq!(body(&analysis, "a"), "\\alignmark \\foo ##x\\relax ");
+    assert_eq!(body(&analysis, "b"), "\\alignmark \\foo ##");
+    assert!(!analysis.facts.diagnostics.iter().any(|d| d.code == Code::IllegalParameterNumber));
+}
+
+/// What `lualibs` and l3kernel's Lua ask of LuaTeX, each answer that of `luatex -ini`, TeX Live 2026.
+#[test]
+fn lua_answers_what_lualibs_asks() {
+    let asked = [
+        // The value of `PATH` stays hidden, not which character parts its paths.
+        ("tostring((string.find(os.getenv(\"PATH\") or \"\",\";\",1,true) ~= nil) == (os.type==\"windows\"))", "true"),
+        (
+            "type(os.env)..type(os.name)..type(os.uname().machine)..tostring(os.selfdir == \"\")",
+            "tablestringstringfalse",
+        ),
+        ("tostring(tonumber(os.date(string.char(37)..\"H\")-os.date(\"!\"..string.char(37)..\"H\")) < 24)", "true"),
+        ("load(string.dump(load(\"return 6*7\"),true),\"x\",\"b\")()", "42"),
+        ("tostring(load(string.dump(load(\"return 1\")),\"x\",\"t\"))", "nil"),
+        ("type(tex.get)..type(tex.finish)..tex.get(\"tolerance\")", "functionfunction10000"),
+        ("(tex.set(\"tolerance\",7) or \"\")..tex.tolerance", "7"),
+        ("type(tex.luatexrevision)..tex.eTeXrevision", "string.2"),
+    ];
+    for (lua, answer) in asked {
+        let source = format!("{PRELUDE}\\edef\\a{{\\directlua{{tex.write({lua})}}}}\n");
+        assert_eq!(body(&run(&source, None, Some(Engine::LuaTeX)), "a"), answer, "{lua}");
+    }
+}
+
+#[test]
+fn lua_answers_what_luatexja_asks() {
+    // luatex 2026. `satex-*` names no file there is.
+    let node =
+        "local d=node.direct local n=d.new(node.id(\"glue\")) d.setfield(n,\"width\",65536) d.set_attribute(n,5,3)";
+    let mut asked = vec![
+        (
+            "",
+            "tostring((os.rename(\"satex-nosuch\",\"satex-new\")))..type(select(2,os.remove(\"satex-nosuch\")))",
+            "nilstring",
+        ),
+        ("tex.setattribute(5,7)", "tex.getattribute(5)..tex.attribute[5]..tex.getattribute(6)", "77-2147483647"),
+        (node, "\"on\"", "on"),
+        (
+            "lfs.mkdir(\"satex-made\") local f=io.open(\"satex-made/x\",\"w\") f:write(\"q\") f:close()",
+            "tostring(lfs.isdir(\"satex-made\"))",
+            "true",
+        ),
+    ];
+    if satex::project::paths::which("kpsewhich").is_ok() {
+        asked.extend([
+            ("", "kpse.var_value(\"max_print_line\")..type(kpse.var_value(\"TEXMFDIST\"))", "79string"),
+            ("", "tostring(kpse.find_file(\"satex-nosuch\",\"cmap files\"))", "nil"),
+        ]);
+    }
+    for (first, lua, answer) in asked {
+        let source = format!("{PRELUDE}\\edef\\a{{\\directlua{{{first} tex.write({lua})}}}}\n");
+        assert_eq!(body(&run(&source, None, Some(Engine::LuaTeX)), "a"), answer, "{first} {lua}");
+    }
+    assert!(!std::path::Path::new("satex-made").exists(), "nothing is written");
+}
+
+#[test]
+fn lua_learns_nothing_of_the_machine() {
+    // The value itself never comes out: a name no texmf.cnf sets, or a path below the home folder, is unknown text.
+    let home = std::env::var("HOME").unwrap_or_default();
+    for lua in
+        ["kpse.var_value(\"HOME\")", "kpse.var_value(\"USER\")", "kpse.var_value(\"TEXMFHOME\")", "os.getenv(\"PATH\")"]
+    {
+        let source = format!("{PRELUDE}\\edef\\a{{\\directlua{{tex.write(tostring({lua}))}}}}\n");
+        let text = body(&run(&source, None, Some(Engine::LuaTeX)), "a");
+        assert!(text != "nil" && (home.len() < 2 || !text.contains(&home)), "{lua}: {text}");
+    }
+}
+
+#[test]
+fn xetex_makes_a_font_from_metafont_source() {
+    // xelatex 2019 and `\usepackage{xq}`: mktextfm makes xqwestnormal.tfm, no error.
+    let dir = crate::support::tmp_root().join(format!("satex-metafont-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("satexmade.mf"), "end").unwrap();
+    let main = dir.join("main.tex");
+    for (font, missing) in [("satexmade", false), ("satexgone", true)] {
+        let source = format!("{PRELUDE}\\font\\x={font}\n");
+        std::fs::write(&main, &source).unwrap();
+        let analysis = run(&source, Some(&main), Some(Engine::XeTeX));
+        assert_eq!(analysis.facts.diagnostics.iter().any(|d| d.message.contains(font)), missing, "{font}");
+    }
+}
+
+#[test]
+fn a_callback_that_is_not_run_is_a_gap() {
+    let lua = "callback.register(\"process_input_buffer\",function(l) return l end) tex.write(\"on\")";
+    let analysis = run(&format!("{PRELUDE}\\edef\\a{{\\directlua{{{lua}}}}}\n"), None, Some(Engine::LuaTeX));
+    assert_eq!(body(&analysis, "a"), "on");
+    assert!(
+        analysis.facts.diagnostics.iter().any(|d| d.message.contains("process_input_buffer")),
+        "the Lua goes on, not in silence"
+    );
+}
+
+#[test]
+fn the_font_loader_is_taken_from_whichever_file_sets_it() {
+    // luaotfload 2019 sets `luaotfload.main` in luaotfload-main.lua, later releases in luaotfload.lua.
+    let dir = crate::support::tmp_root().join(format!("satex-loader-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let module = "luatexbase = setmetatable({ callbacktypes = {} }, { __index = function() return function() end end })\n\
+        luaotfload = { main = function() error('the file`s own') end }\n";
+    std::fs::write(dir.join("anyname.lua"), module).unwrap();
+    let main = dir.join("main.tex");
+    let source =
+        format!("{PRELUDE}\\edef\\a{{\\directlua{{require(\"anyname\") luaotfload.main() tex.write(\"ran\")}}}}\n");
+    std::fs::write(&main, &source).unwrap();
+    assert_eq!(body(&run(&source, Some(&main), Some(Engine::LuaTeX)), "a"), "ran");
+}
+
+#[test]
 fn an_installed_font_answers_its_opentype_scripts() {
     // xetex: `3:1145457748:0` (`DFLT` first. Past the list, 0).
     if satex::project::paths::which("kpsewhich").is_err() {

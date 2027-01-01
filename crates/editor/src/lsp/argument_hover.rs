@@ -1,4 +1,4 @@
-use super::handlers::{cite_hover, command_hover, load_hover};
+use super::handlers::{cite_hover, command_hover, hover_of, load_hover};
 use crate::analysis::facts::Occurrence;
 use crate::analysis::machine::Analysis;
 use crate::analysis::roles::{FileKind, KeyKind, Ty};
@@ -27,7 +27,7 @@ pub(super) fn typed_hover(
             Ty::Key(KeyKind::Environment) => environment_hover(analysis, path, pos, key),
             Ty::File(FileKind::Cls | FileKind::Sty | FileKind::Theme) => load_hover(analysis, path, pos, key),
             Ty::File(kind) => file_hover(analysis, path, pos, key, kind),
-            Ty::Named(RegKind::Count) => command_hover(analysis, &format!("c@{key}"), None),
+            Ty::Named(RegKind::Count) => hover_of(analysis, &format!("c@{key}"), None, Some(key)),
             _ => None,
         }
     });

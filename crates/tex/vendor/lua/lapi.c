@@ -1363,7 +1363,7 @@ LUA_API int satex_userdata (lua_State *L) {
 }
 
 
-/* satex: 'f(...)' of 'pure(f, n)' */
+/* satex: 'f(...)' of 'pure(f, n, paths)' */
 static int satex_calls (lua_State *L) {
   int i, unknown = 0, n = lua_gettop(L);
   for (i = 1; i <= n; i++) {
@@ -1372,6 +1372,13 @@ static int satex_calls (lua_State *L) {
     unknown |= satex_isunknown(o);
   }
   if (unknown) {
+    const TValue *o = index2addr(L, 1);
+    if (satex_isunknown(o) && satex_kind(pvalue(o)) == 7 && lua_isfunction(L, lua_upvalueindex(3))) {
+      lua_pushvalue(L, lua_upvalueindex(3));
+      lua_insert(L, 1);
+      lua_call(L, n, LUA_MULTRET);
+      return lua_gettop(L);
+    }
     n = L->ci->nresults;
     if (n == LUA_MULTRET) n = (int)lua_tointeger(L, lua_upvalueindex(2));
     if (n < 0) luaG_runerror(L, "satex: unknown");
@@ -1383,15 +1390,16 @@ static int satex_calls (lua_State *L) {
 }
 
 
-/* satex: 'pure(f, n)', a lua_CFunction: 'f', a C function without upvalues,
+/* satex: 'pure(f, n [, paths])', a lua_CFunction: 'f', a C function without upvalues,
 ** which only gives 'n' values made of its arguments, so of an unknown one it
 ** gives unknown values, as many as the caller takes.  If that is all there are
-** and 'n' is -1, it stops.  It may read a table and call a function, so with
+** and 'n' is -1, it stops.  'paths' answers where the first is a path's text
+** ('satex_differs').  It may read a table and call a function, so with
 ** one it runs. */
 LUA_API int satex_pure (lua_State *L) {
-  lua_settop(L, 2);
+  lua_settop(L, 3);
   if (!lua_iscfunction(L, 1)) luaG_runerror(L, "no C function");
-  lua_pushcclosure(L, satex_calls, 2);
+  lua_pushcclosure(L, satex_calls, 3);
   return 1;
 }
 
@@ -1421,10 +1429,49 @@ LUA_API int satex_step (lua_State *L) {
 }
 
 
+/* satex: 'f' for each field there is in any table but satex's own whose name is
+** a key of 'names': one walk of the heap for all of them. */
+static void satex_everywhere (lua_State *L, Table *names,
+                              void (*f) (lua_State *L, Table *t, const TValue *slot)) {
+  global_State *g = G(L);
+  GCObject *o = g->allgc;
+  unsigned int all = cast(unsigned int, sizenode(names)) + names->sizearray;
+  int last = 0;
+  for (;; o = o->next) {
+    Table *t, *from, *in;
+    unsigned int i;
+    if (o == NULL && !last) { last = 1; o = g->finobj; }
+    if (o == NULL) break;
+    if (o->tt != LUA_TTABLE || isdead(g, o)) continue;
+    t = gco2t(o);
+    if (t == names || (t->satex_open & (SATEX_FIXED | SATEX_ENGINE))) continue;
+    /* over the smaller of the two */
+    from = (cast(unsigned int, sizenode(t)) + t->sizearray < all) ? t : names;
+    in = (from == t) ? names : t;
+    for (i = 0; i < from->sizearray; i++) {
+      const TValue *own = &from->array[i], *other;
+      if (ttisnil(own) || ttisnil(other = luaH_getint(in, i + 1))) continue;
+      f(L, t, (from == t) ? own : other);
+    }
+    for (i = 0; i < cast(unsigned int, sizenode(from)); i++) {
+      Node *n = gnode(from, i);
+      const TValue *other;
+      if (ttisnil(gval(n)) || ttisnil(other = luaH_get(in, gkey(n)))) continue;
+      f(L, t, (from == t) ? gval(n) : other);
+    }
+  }
+}
+
+
+static void satex_stampslot (lua_State *L, Table *t, const TValue *slot) {
+  luaH_satexstamp(t, slot, G(L)->satex_stamp);
+}
+
+
 /* satex: 'stamp(table [, key [, kept]])', a lua_CFunction: a run on a path that
 ** lacks the state's last ones may have written field 'key', any without one, a
-** new one only if 'kept'; without a table, field 'key' of any table that has
-** it.  The values are the others'. */
+** new one only if 'kept'; without a table, the fields whose names are the keys
+** of 'key', a table, of any table that has them.  The values are the others'. */
 LUA_API int satex_stampfield (lua_State *L) {
   global_State *g = G(L);
   unsigned int stamp = g->satex_stamp;
@@ -1437,19 +1484,8 @@ LUA_API int satex_stampfield (lua_State *L) {
     else if (slot == NULL || slot == luaO_nilobject) t->satex_gone = stamp;
     else luaH_satexstamp(t, slot, stamp);
   }
-  else if (key != NULL) {
-    GCObject *o = g->allgc;
-    int last = 0;
-    for (;; o = o->next) {
-      const TValue *slot;
-      if (o == NULL && !last) { last = 1; o = g->finobj; }
-      if (o == NULL) break;
-      if (o->tt == LUA_TTABLE && !isdead(g, o) &&
-          !(gco2t(o)->satex_open & (SATEX_FIXED | SATEX_ENGINE)) &&
-          (slot = luaH_get(gco2t(o), key)) != luaO_nilobject)
-        luaH_satexstamp(gco2t(o), slot, stamp);
-    }
-  }
+  else if (key != NULL && ttistable(key))
+    satex_everywhere(L, hvalue(key), satex_stampslot);
   return 0;
 }
 
@@ -1510,41 +1546,38 @@ LUA_API int satex_mark (lua_State *L) {
 
 /* satex: field 'key' of 't' may hold any value or none.  False if there is no
 ** such field.  Needs no memory, so no collection runs. */
-static int satex_spoil (Table *t, const TValue *key) {
-  const TValue *slot = luaH_get(t, key);
-  if (ttisnil(slot)) return 0;
+static void satex_spoilslot (lua_State *L, Table *t, const TValue *slot) {
+  UNUSED(L);
   setpvalue(cast(TValue *, slot), (void *)&satex_unknown_tag);
   t->satex_open |= SATEX_LISTED;
   invalidateTMcache(t);
+}
+
+
+static int satex_spoil (lua_State *L, Table *t, const TValue *key) {
+  const TValue *slot = luaH_get(t, key);
+  if (ttisnil(slot)) return 0;
+  satex_spoilslot(L, t, slot);
   return 1;
 }
 
 
 /* satex: 'fields(table [, key [, kept]])', a lua_CFunction: a run that stopped
 ** may have written field 'key', a string or an integer, of 'table', any field
-** without a 'key', a new one only if 'kept'; without a table, field 'key' of
-** any table that has it but satex's own. */
+** without a 'key', a new one only if 'kept'; without a table, the fields whose
+** names are the keys of 'key', a table, of any table that has them. */
 LUA_API int satex_fields (lua_State *L) {
-  global_State *g = G(L);
   lua_settop(L, 3);
   satex_wrote(L);
   if (!lua_istable(L, 1)) {
-    const TValue *key = index2addr(L, 2);
-    GCObject *o = g->allgc;
-    int last = 0;
-    for (;; o = o->next) {
-      if (o == NULL && !last) { last = 1; o = g->finobj; }
-      if (o == NULL) break;
-      if (o->tt == LUA_TTABLE && !isdead(g, o) &&
-          !(gco2t(o)->satex_open & (SATEX_FIXED | SATEX_ENGINE)))
-        satex_spoil(gco2t(o), key);
-    }
+    if (lua_istable(L, 2))
+      satex_everywhere(L, hvalue(index2addr(L, 2)), satex_spoilslot);
   }
   else {
     Table *t = hvalue(index2addr(L, 1));
     if (t->satex_open & SATEX_ENGINE) return 0;
     if (!lua_isnoneornil(L, 2)) {
-      if (!satex_spoil(t, index2addr(L, 2))) {
+      if (!satex_spoil(L, t, index2addr(L, 2))) {
         lua_pushvalue(L, 2);
         lua_pushlightuserdata(L, (void *)&satex_unknown_tag);
         lua_rawset(L, 1);
@@ -1567,31 +1600,62 @@ LUA_API int satex_fields (lua_State *L) {
 }
 
 
-/* satex: 'upvalues(source, name, spoil, stamp)', a lua_CFunction: the values
-** of the upvalues 'name' of the functions whose chunk's name ends in 'source',
-** as a list.  With 'spoil' each may hold any value from here on, with 'stamp'
-** on the path that runs ('satex_stampfield'). */
-LUA_API int satex_upvalues (lua_State *L) {
-  size_t ls = 0, ln = 0;
+/* satex: 'closures(source)', a lua_CFunction: the Lua functions whose chunk's
+** name ends in 'source', as a list for 'upvalues'. */
+LUA_API int satex_closures (lua_State *L) {
+  size_t ls = 0;
   const char *source = lua_tolstring(L, 1, &ls);
-  const char *name = lua_tolstring(L, 2, &ln);
-  int spoil = lua_toboolean(L, 3), stamp = lua_toboolean(L, 4), pass, n = 0;
-  lua_settop(L, 3);
-  if (source == NULL || name == NULL) return 0;
+  int pass, n = 0;
+  lua_settop(L, 1);
+  if (source == NULL) return 0;
   /* The first pass counts, so the second one needs no memory. */
   for (pass = 0; pass < 2; pass++) {
     GCObject *o;
     int k = 0;
+    if (pass == 1) lua_createtable(L, n, 0);
     for (o = G(L)->allgc; o != NULL; o = o->next) {
       Proto *p;
-      int i;
       if (o->tt != LUA_TLCL || isdead(G(L), o)) continue;
       p = gco2lcl(o)->p;
       if (p == NULL || p->source == NULL || tsslen(p->source) < ls ||
           memcmp(getstr(p->source) + (tsslen(p->source) - ls), source, ls) != 0)
         continue;
-      for (i = 0; i < gco2lcl(o)->nupvalues && i < p->sizeupvalues; i++) {
-        UpVal *u = gco2lcl(o)->upvals[i];
+      if (pass == 0) { n++; continue; }
+      if (k >= n) break;
+      setclLvalue(L, L->top, gco2lcl(o));
+      api_incr_top(L);
+      lua_rawseti(L, 2, ++k);
+    }
+  }
+  return 1;
+}
+
+
+/* satex: 'upvalues(closures, name, spoil, stamp)', a lua_CFunction: the values
+** of the upvalues 'name' of those functions, as a list.  With 'spoil' each may hold any value from here on, with 'stamp'
+** on the path that runs ('satex_stampfield'). */
+LUA_API int satex_upvalues (lua_State *L) {
+  size_t ln = 0;
+  const char *name = lua_tolstring(L, 2, &ln);
+  int spoil = lua_toboolean(L, 3), stamp = lua_toboolean(L, 4), pass, n = 0;
+  Table *all;
+  lua_settop(L, 4);
+  if (name == NULL || !lua_istable(L, 1)) return 0;
+  all = hvalue(index2addr(L, 1));
+  /* The first pass counts, so the second one needs no memory. */
+  for (pass = 0; pass < 2; pass++) {
+    int k = 0;
+    unsigned int at;
+    for (at = 1; at <= all->sizearray; at++) {
+      const TValue *f = luaH_getint(all, at);
+      LClosure *o;
+      Proto *p;
+      int i;
+      if (!ttisLclosure(f)) continue;
+      o = clLvalue(f);
+      p = o->p;
+      for (i = 0; i < o->nupvalues && i < p->sizeupvalues; i++) {
+        UpVal *u = o->upvals[i];
         TString *s = p->upvalues[i].name;
         if (u == NULL || s == NULL || tsslen(s) != ln || memcmp(getstr(s), name, ln) != 0)
           continue;
@@ -1599,7 +1663,7 @@ LUA_API int satex_upvalues (lua_State *L) {
         if (k < n) {
           setobj2s(L, L->top, u->v);
           api_incr_top(L);
-          lua_rawseti(L, 4, ++k);
+          lua_rawseti(L, 5, ++k);
         }
         if (stamp) u->satex_stamp = G(L)->satex_stamp;
         else if (spoil) {

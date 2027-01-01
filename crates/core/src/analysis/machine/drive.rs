@@ -688,6 +688,65 @@ impl<'a> Machine<'a> {
         !self.outputs.keys().any(|name| named(&dir, name.trim_start_matches(MAY_OUTPUT), path))
     }
 
+    fn build_id(&mut self, file: FileId) -> bool {
+        let i = usize::from(file);
+        if self.build_ids.len() <= i {
+            self.build_ids.resize(i + 1, 0);
+        }
+        if self.build_ids[i] == 0 {
+            let built = self.out.file_path(file).is_some_and(|p| self.out.build_file(p));
+            self.build_ids[i] = 1 + u8::from(built);
+        }
+        self.build_ids[i] == 2
+    }
+
+    /// A test compares `text`, or a register takes it. Characters keep their place through definitions and expansions, so
+    /// one from a build file is a value an earlier run gave. It counts where the document tests it, or had the command
+    /// that reads it expanded for its value. What a command such as `\cref` tests to print its own reference does not.
+    pub(crate) fn note_label_test<'t>(&mut self, text: impl IntoIterator<Item = &'t Token>) {
+        if self.out.labels_tested || self.building_kernel || !(self.asked || self.test_typed()) {
+            return;
+        }
+        let mut last = None;
+        for t in text.into_iter().filter(|t| matches!(t.tok, Tok::Chr(..))) {
+            if last.replace(t.span.file) != Some(t.span.file) && self.build_id(t.span.file) {
+                self.out.labels_tested = true;
+                return;
+            }
+        }
+    }
+
+    /// Whether the document typed the conditional that reads its test. What a \write decides (tex.web § 1370) is in the
+    /// file, which each run compares.
+    fn test_typed(&mut self) -> bool {
+        let at = self.test_at.filter(|_| self.mode != crate::engine::mode::Modes::NONE);
+        at.is_some_and(|at| self.own_file(at.file))
+    }
+
+    /// A test asks for the meaning of `sym`. The kernel asks so before it prints a reference. It counts where the
+    /// document tests it or spells the name.
+    pub(crate) fn note_name_test(&mut self, sym: Sym) {
+        if self.out.labels_tested || !(self.named == Some(sym) || self.test_typed()) {
+            return;
+        }
+        if let Some(m) = self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()).cloned() {
+            let asked = std::mem::replace(&mut self.asked, true);
+            self.note_label_test(m.replacement_text.iter());
+            self.asked = asked;
+        }
+    }
+
+    /// Whether a build file gave `sym` its value, as `\newlabel` does for `\r@key`.
+    pub(super) fn given_by_build(&mut self, sym: Sym) -> bool {
+        let first = self.env.peek(sym.0).and_then(|b| b.meaning.as_macro()?.replacement_text.first().copied());
+        first.is_some_and(|t| self.build_id(t.span.file))
+    }
+
+    /// `files`: those of the characters of `sym`, in order.
+    pub(crate) fn note_built(&mut self, sym: Sym, files: &[FileId]) {
+        self.named = files.first().is_some_and(|&f| self.own_file(f) && !self.build_id(f)).then_some(sym);
+    }
+
     pub(crate) fn note_pending_lines(&mut self) {
         for i in 0..self.input.len() {
             if matches!(self.input.get(i), Some(Frame::File { mouth, .. }) if !mouth.lines.is_empty())

@@ -60,9 +60,7 @@ fn every_command_survives_with_no_installation() {
     for args in [
         &["lint", "--fail-on", "never"][..],
         &["query", "summary"],
-        &["query", "explain", "highlight"],
         &["query", "definitions"],
-        &["slice", "highlight"],
         &["query", "controls"],
         &["trace"],
         &["query", "tokens"],
@@ -83,6 +81,19 @@ fn every_command_survives_with_no_installation() {
                 out.stderr
             );
         }
+    }
+}
+
+/// `\newcommand` is unknown without a format, and so is what it defines: nothing is found, and the reason is said.
+#[test]
+fn a_name_asked_for_with_no_installation_is_unknown() {
+    for args in [&["query", "explain", "highlight"][..], &["slice", "highlight"]] {
+        let full: Vec<&str> = args.iter().chain(FILE.iter()).copied().collect();
+        let out = run(&full);
+        assert_clean(&out, &full);
+        assert_eq!(out.status.code(), Some(1), "{}", out.stderr);
+        assert!([&out.stdout, &out.stderr].iter().any(|s| s.contains("no-format")), "{}{}", out.stdout, out.stderr);
+        assert!(!out.stderr.contains("no installed package defines"), "{}", out.stderr);
     }
 }
 

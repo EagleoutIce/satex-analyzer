@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, OnceLock};
 
 use lsp_types::{
-    CompletionItem, CompletionItemKind, CompletionResponse, DocumentHighlight, DocumentHighlightKind,
-    GotoDefinitionResponse, Hover, HoverContents, InsertTextFormat, Location, MarkupContent, MarkupKind, Position,
-    PrepareRenameResponse, Range, SymbolInformation, SymbolKind, TextEdit, Uri, WorkspaceEdit,
+    CompletionItem, CompletionItemKind, CompletionItemTag, CompletionResponse, DocumentHighlight,
+    DocumentHighlightKind, GotoDefinitionResponse, Hover, HoverContents, InsertTextFormat, Location, MarkupContent,
+    MarkupKind, Position, PrepareRenameResponse, Range, SymbolInformation, SymbolKind, TextEdit, Uri, WorkspaceEdit,
 };
 use regex::Regex;
 use serde_json::Value as Json;
@@ -303,9 +303,12 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
             )),
         }
     }
-    let mined = defined_path.clone().filter(|_| analysis.settings.plugins.docs).and_then(|p| {
+    // The manual is the owning package's: a key is often defined by a helper's code (keyval's `\define@key`).
+    let owner = text(&record, "package").and_then(|p| package_file(analysis, &p));
+    let manual_of = owner.or_else(|| defined_path.as_ref().map(PathBuf::from));
+    let mined = manual_of.filter(|_| analysis.settings.plugins.docs).and_then(|path| {
         let index = crate::plugins::docs::index(&analysis.settings.docs);
-        let path = std::path::Path::new(&p);
+        let path = path.as_path();
         let full = family.as_deref().map(|f| format!("{}/{key}", f.trim_end_matches('/')));
         (full.and_then(|f| index.lookup(path, &f)))
             .or_else(|| index.lookup(path, key))
@@ -351,7 +354,7 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
             .iter()
             .filter_map(|r| text(r, "key")?.strip_prefix(&format!("{full}/")).map(str::to_string))
             .filter(|c| !c.starts_with('.') && !c.contains('/'))
-            .chain(query::key_values(analysis, target, key))
+            .chain(query::key_values(analysis, target, key).accepted)
             .collect();
         if !choices.is_empty() {
             markdown
@@ -372,8 +375,9 @@ pub(super) fn key_markdown(analysis: &Analysis, target: &str, key: &str, record:
 fn key_default(r: &Record) -> Option<String> {
     match r.get("default").and_then(Json::as_str) {
         Some(d) if d.contains("pgfkeysvaluerequired") => Some("needs a value".into()),
-        Some("") => Some("default empty".into()),
-        Some(d) => Some(format!("default {}", code(d))),
+        Some(d) if query::is_marker(d) => None,
+        Some("") => Some("without a value: empty".into()),
+        Some(d) => Some(format!("without a value: {}", code(d))),
         None => r.contains_key("store").then(|| "needs a value".into()),
     }
 }
@@ -609,6 +613,17 @@ fn chain_line(chain: &Json) -> String {
 }
 
 pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Record>) -> Option<String> {
+    hover_of(analysis, name, active, None)
+}
+
+/// [`command_hover`] of `name`. Where it is the register keeping `counter`, the hover is headed by the counter and says
+/// nothing of how the register is written.
+pub(super) fn hover_of(
+    analysis: &Analysis,
+    name: &str,
+    active: Option<Record>,
+    counter: Option<&str>,
+) -> Option<String> {
     let (mut records, mut left) = query::explain_first(analysis, name, MEANINGS).ok()?;
     let place = |r: &Record| (r.get("path").cloned(), r.get("line").cloned());
     if let Some(mut active) = active {
@@ -628,6 +643,11 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             .and_then(|s| query::environment_name(analysis, s))
             .map_or_else(|| format!("\\{name}"), |e| format!("\\begin{{{e}}}")),
     );
+    let heading = counter.map_or_else(|| title.clone(), |c| format!("Counter {}", code(c)));
+    let about_topics = |records: &[Record]| match counter {
+        Some(_) => String::new(),
+        None => about(&topics(analysis, name, records)),
+    };
     let mut markdown = String::new();
     if records.is_empty() {
         let path = analysis.file_name(analysis.main_file).to_string();
@@ -635,23 +655,23 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         if sites.is_empty() {
             if analysis.plugins.kernel.is_experimental() {
                 let kernel = "Unknown: ConTeXt's kernel is not interpreted.";
-                return Some(format!("### {title}\n\n{kernel}\n\n"));
+                return Some(format!("### {heading}\n\n{kernel}\n\n"));
             }
             let does = query::describe(name)?;
-            return Some(format!("### {title}\n\n{does}\n\n"));
+            return Some(format!("### {heading}\n\n{does}\n\n"));
         }
-        markdown.push_str(&format!("### {title}: not reached by the analysis\n\n"));
+        markdown.push_str(&format!("### {heading}: not reached by the analysis\n\n"));
         for site in &sites {
             let file = site.path.rsplit(['/', '\\']).next().unwrap_or(&site.path);
             let short = code(&format!("{file}:{}", site.pos.line));
             let link = format!("[{short}]({}#L{})", uri_text(&site.path), site.pos.line);
             markdown.push_str(&format!("{link} (source scan)\n\n"));
         }
-        markdown.push_str(&about(&topics(analysis, name, &records)));
+        markdown.push_str(&about_topics(&records));
     }
     for (n, record) in records.iter().enumerate() {
         if n == 1 {
-            markdown.push_str(&about(&topics(analysis, name, &records)));
+            markdown.push_str(&about_topics(&records));
             markdown.push_str(&format!("{MORE_DEFINITIONS}\n\n"));
         }
         let text = |key: &str| record.get(key).and_then(Json::as_str);
@@ -659,7 +679,7 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         if n > 0 && record.get("one_of").is_none() {
             let from = from_line(analysis, record, None);
             match text("when") {
-                Some(w) => markdown.push_str(&format!("### {title}: {}\n\n{from}", prose(w))),
+                Some(w) => markdown.push_str(&format!("### {heading}: {}\n\n{from}", prose(w))),
                 None => markdown.push_str(&format!("- {}\n", from.trim().replace("\n\n", " "))),
             }
             if let Some(chain) = record.get("chain").filter(|c| owners_differ(c)) {
@@ -670,8 +690,8 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         let at = text("path").zip(record.get("line").and_then(Json::as_u64)).map(|(p, l)| (p, l as usize));
         let found = crate::queries::said::said(analysis, name, at, false);
         match text("when") {
-            Some(w) => markdown.push_str(&format!("### {title}: {}\n\n", prose(w))),
-            None => markdown.push_str(&format!("### {title}\n\n")),
+            Some(w) => markdown.push_str(&format!("### {heading}: {}\n\n", prose(w))),
+            None => markdown.push_str(&format!("### {heading}\n\n")),
         }
         let internal = found.via.as_ref().is_some_and(|v| v.contains('@') && !name.contains('@'));
         let via = found.via.as_ref().map(|v| format!(" (as {})", code(v))).unwrap_or_default();
@@ -696,7 +716,7 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
             .clone()
             .or_else(|| text("usage").filter(|u| u.contains('⟨')).map(str::to_string))
             .or_else(|| text("signature").filter(|s| !s.is_empty()).map(|sig| format!("\\{name}{}", usage(sig))));
-        let signature = signature.map(|sig| if own { sig } else { optional_named(&sig) });
+        let signature = signature.filter(|_| counter.is_none()).map(|sig| if own { sig } else { optional_named(&sig) });
         if let Some(sig) = &signature {
             markdown.push_str(&format!("{}\n\n", code(sig)));
         }
@@ -805,7 +825,7 @@ pub(super) fn command_hover(analysis: &Analysis, name: &str, active: Option<Reco
         }
     }
     if records.len() == 1 {
-        markdown.push_str(&about(&topics(analysis, name, &records)));
+        markdown.push_str(&about_topics(&records));
     }
     if left > 0 {
         let all = code(&format!("satex query explain {name}"));
@@ -1349,43 +1369,99 @@ fn loads_on_line<'a>(
 }
 
 fn option_hover(analysis: &Analysis, doc: &Text, path: &str, pos: Pos) -> Option<String> {
-    let line = doc.line(pos.line);
-    let before = split_col(line, pos.col).0;
-    let arg = argument_at(before).filter(|a| a.open == '[')?;
+    let found = super::plugins::hover_types(analysis, doc, path, pos);
+    let place = found.place.filter(|_| found.hits.iter().any(|h| h.ty == crate::analysis::roles::Ty::Options))?;
+    let arg = place.arg();
     if arg.item().contains('=') {
         return None;
     }
-    let option = arg.whole_item(&line[before.len()..], &[',', '=', ']']);
+    // the place reaches the end of the word under the cursor: the option may go on (`gradient angle`)
+    let after = rest_of(doc, pos);
+    let tail = after.trim_start_matches(|c| !super::type_at::ENDS.contains(c));
+    let option = arg.whole_item(tail, &[',', '=', ']', '}']);
     let option = option.trim();
-    let load = loads_on_line(analysis, path, pos.line).find(|l| l.kind.is_package())?;
-    let mut md = format!("### Option {} of {}\n\n", code(option), code(&load.name));
-    let mined = load.path.as_deref().filter(|_| analysis.settings.plugins.docs).and_then(|p| {
-        crate::plugins::docs::index(&analysis.settings.docs)
-            .lookup(std::path::Path::new(p), &format!("option:{option}"))
+    // LaTeX hands each option to every package of the list: each that knows it says what it does.
+    let packages = loaded_with(&arg, &after);
+    let mut said: Vec<(String, bool)> = packages.iter().map(|p| option_markdown(analysis, p, option)).collect();
+    if said.iter().any(|(_, known)| *known) {
+        said.retain(|(_, known)| *known);
+    } else {
+        said.truncate(1);
+    }
+    let said: Vec<String> = said.into_iter().map(|(md, _)| md).collect();
+    (!option.is_empty() && !said.is_empty()).then(|| said.join("\n"))
+}
+
+/// The code from `pos` on, as far as an argument list reaches.
+fn rest_of(doc: &Text, pos: Pos) -> String {
+    let mut out = split_col(doc.line(pos.line), pos.col).1.to_string();
+    for n in pos.line + 1..=(pos.line + super::type_at::LINES).min(doc.line_count() as u32) {
+        out.push('\n');
+        out.push_str(doc.line(n));
+    }
+    out.split('\n').map(uncommented).collect::<Vec<_>>().join("\n")
+}
+
+/// The packages or classes the option list `arg` goes to: the names after it (`[side]{footmisc}`,
+/// `\PassOptionsToPackage{side}{footmisc}`).
+fn loaded_with(arg: &Arg, after: &str) -> Vec<String> {
+    let close = if arg.open == '[' { ']' } else { '}' };
+    let after = after.find(close).map_or("", |i| &after[i + 1..]);
+    let named = crate::analysis::roles::braced_groups(after);
+    let names = named.first().into_iter().flat_map(|g| g.trim_matches(['{', '}']).split(','));
+    // LaTeX names a package given with its folder (`{lib/pkg}`) by the file alone (`\filename@parse`)
+    let own = |n: &str| Some(Path::new(n.trim()).file_name()?.to_str()?.to_string());
+    names.filter_map(own).collect()
+}
+
+/// The file of the package or class `name`: the one the run loaded, else the one a load would find.
+fn package_file(analysis: &Analysis, name: &str) -> Option<PathBuf> {
+    // a package given with its folder (`{lib/pkg}`) goes by the file's name
+    let own = |l: &str| Path::new(l).file_name().is_some_and(|f| f == name);
+    let load = analysis.facts.loads.iter().find(|l| own(&l.name) && l.kind.is_package());
+    load.and_then(|l| l.path.clone().map(PathBuf::from))
+        .or_else(|| ["sty", "cls"].iter().find_map(|ext| analysis.distribution.tex_file(&format!("{name}.{ext}"))))
+}
+
+/// What `option` of the package or class `name` does, and whether it declares or documents it:
+/// the one text hover and completion show.
+pub(super) fn option_markdown(analysis: &Analysis, name: &str, option: &str) -> (String, bool) {
+    let load = analysis.facts.loads.iter().find(|l| l.name == name && l.kind.is_package());
+    let path = package_file(analysis, name);
+    let mut md = format!("### Option {} of {}\n\n", code(option), code(name));
+    let key = |of: &str| of.strip_suffix(option).is_some_and(|head| head.ends_with(['@', '/']));
+    let declared = load.and_then(|l| l.file).and_then(|file| {
+        let mut own = analysis.facts.defs.iter().filter(|d| d.span.file == file);
+        own.find(|d| {
+            (d.tag == "option" && d.subject.is_some_and(|s| analysis.interner.name(s) == option))
+                || key(analysis.interner.name(d.name))
+        })
     });
+    // the manual's option of this name may be a key of one of its commands: only the package's own is meant
+    let own =
+        load.is_none_or(|l| l.file.is_none()) || declared.is_some() || query::accepts_option(analysis, name, option);
+    let mined = path
+        .filter(|_| own && analysis.settings.plugins.docs)
+        .and_then(|p| crate::plugins::docs::index(&analysis.settings.docs).lookup(&p, &format!("option:{option}")));
     if let Some((m, does)) = mined.as_ref().and_then(|m| Some((m, m.text.as_deref()?))) {
         md.push_str(&format!("{} {}\n\n", prose(does), extracted_from_manual(m)));
     }
-    let key = |name: &str| name.strip_suffix(option).is_some_and(|head| head.ends_with(['@', '/']));
-    let declared = load.file.and_then(|file| {
-        let own = analysis.facts.defs.iter().filter(|d| d.span.file == file);
-        let mut own = own.filter(|d| {
-            (d.tag == "option" && d.subject.is_some_and(|s| analysis.interner.name(s) == option))
-                || key(analysis.interner.name(d.name))
-        });
-        own.next()
-    });
+    let known = declared.is_some() || mined.is_some();
     match declared {
         Some(d) => md.push_str(&format!(
             "declared at {}\n",
             code(&format!("{}:{}", analysis.short_name(d.span.file), d.span.line))
         )),
-        None if mined.is_some() => {}
-        None => {
-            md.push_str(&format!("not declared by {}: passed to its handler for other options\n", code(&load.name)))
-        }
+        None if mined.is_some() || load.is_none() => {}
+        None => md.push_str(&match crate::queries::file_options::known(analysis, name).options.get(option) {
+            Some(of) => {
+                let warns = of.warns.as_ref().map(|text| format!("warns: {}\n\n", prose(text))).unwrap_or_default();
+                format!("{warns}{} reads the file {} for it.\n", code(name), code(&of.file))
+            }
+            None => format!("not declared by {}: passed to its handler for other options\n", code(name)),
+        }),
     }
-    Some(md)
+    (md, known)
 }
 
 pub(super) fn load_hover(analysis: &Analysis, path: &str, pos: Pos, word: &str) -> Option<String> {
@@ -1551,8 +1627,25 @@ pub fn definition(analysis: &Analysis, doc: &Text, path: &str, position: Positio
             return Some(GotoDefinitionResponse::Array(vec![at]));
         }
     }
+    // a command around `\ref{sec:#1}` names the key `sec:` and the word
+    let name = match is_command {
+        false => (super::plugins::hover_types(analysis, doc, path, pos).hits.iter())
+            .find(|h| matches!(h.ty, crate::analysis::roles::Ty::Key(_)))
+            .map_or_else(|| name.clone(), |h| format!("{}{name}{}", h.prefix, h.suffix)),
+        true => name,
+    };
+    // where a command is defined is known, while its records try its arguments, which takes long
+    let places = || {
+        let sym = analysis.interner.lookup(&name)?;
+        let places: Vec<Record> =
+            analysis.defs_of(sym).iter().map(|&i| query::place(analysis, analysis.facts.defs[i].span)).collect();
+        (!places.is_empty()).then_some(places)
+    };
     let mut records = if is_command {
-        query::explain(analysis, std::slice::from_ref(&name), true).ok()?.0
+        match places() {
+            Some(places) => places,
+            None => query::explain(analysis, std::slice::from_ref(&name), true).ok()?.0,
+        }
     } else {
         let keys: Vec<Record> = query::occurrences_with(analysis, &name)
             .into_iter()
@@ -1619,9 +1712,9 @@ fn bound_sites(
     name: &str,
     is_command: bool,
     declarations: bool,
-) -> Vec<Record> {
+) -> (Vec<Record>, bool) {
     if !is_command {
-        return query::occurrences_with(analysis, name);
+        return (query::occurrences_with(analysis, name), true);
     }
     let (calls, defs) = query::calls_and_definitions_of(analysis, &format!("\\{name}"));
     let binding = |r: &Record| r.get("definition").or_else(|| r.get("node")).and_then(Json::as_u64);
@@ -1632,8 +1725,45 @@ fn bound_sites(
         let inside = (range.start.line, range.start.character) <= here && here <= (range.end.line, range.end.character);
         (p == path && inside).then(|| binding(r)).flatten()
     });
+    // a use that expands nothing has no binding of its own: only definitions tell meanings apart
+    let one = at_cursor.is_none_or(|id| defs.iter().all(|r| binding(r) == Some(id)));
     let all = calls.into_iter().chain(defs.into_iter().filter(|_| declarations));
-    all.filter(|r| at_cursor.is_none_or(|id| binding(r) == Some(id))).collect()
+    (all.filter(|r| at_cursor.is_none_or(|id| binding(r) == Some(id))).collect(), one)
+}
+
+/// Every place of the name under the cursor, each once. A register read by `\the` runs nothing the run records, so a
+/// command of one meaning is also found where rename finds it spelled.
+fn places(
+    analysis: &Analysis,
+    path: &str,
+    position: Position,
+    name: &str,
+    is_command: bool,
+    declarations: bool,
+) -> Vec<Location> {
+    let sources = Sources::default();
+    let (mut sites, one) = bound_sites(analysis, path, position, name, is_command, declarations);
+    if !is_command {
+        sites.extend(alias_sites(analysis, path, position, name, &sites, &sources));
+    }
+    let word = |r: &Record| r.get("key").and_then(Json::as_str).filter(|_| !is_command).unwrap_or(name).to_string();
+    let mut out: Vec<Location> =
+        sites.iter().filter_map(|r| record_location(r, &sources, Some((&word(r), is_command)))).collect();
+    if is_command && one {
+        let defs = query::calls_and_definitions_of(analysis, &format!("\\{name}")).1;
+        let declared: Vec<(String, Range)> =
+            (defs.iter().filter(|_| !declarations)).filter_map(|r| site_range(r, &sources, name, true)).collect();
+        for site in crate::queries::rename::spellings(analysis, &sources, name) {
+            let Some(text) = sources.get(&site.path) else { continue };
+            let range = Range { start: to_lsp(&text, site.start), end: to_lsp(&text, site.end) };
+            if !declared.iter().any(|(p, r)| *p == site.path && r.start == range.start) {
+                out.push(Location { uri: path_uri(&site.path), range });
+            }
+        }
+    }
+    let mut seen = crate::fixed::HashSet::default();
+    out.retain(|l| seen.insert((l.uri.as_str().to_string(), l.range.start.line, l.range.start.character)));
+    out
 }
 
 fn alias_sites(
@@ -1667,14 +1797,7 @@ pub fn references(
 ) -> Option<Vec<Location>> {
     let pos = to_pos(doc, position);
     let (name, is_command) = code_word(analysis, doc, path, pos)?;
-    let sources = Sources::default();
-    let mut sites = bound_sites(analysis, path, position, &name, is_command, declarations);
-    if !is_command {
-        sites.extend(alias_sites(analysis, path, position, &name, &sites, &sources));
-    }
-    let word = |r: &Record| r.get("key").and_then(Json::as_str).filter(|_| !is_command).unwrap_or(&name).to_string();
-    let locations: Vec<Location> =
-        sites.iter().filter_map(|r| record_location(r, &sources, Some((&word(r), is_command)))).collect();
+    let locations = places(analysis, path, position, &name, is_command, declarations);
     (!locations.is_empty()).then_some(locations)
 }
 
@@ -1706,12 +1829,11 @@ fn site_range(record: &Record, sources: &Sources, name: &str, is_command: bool) 
 pub fn highlights(analysis: &Analysis, doc: &Text, path: &str, position: Position) -> Option<Vec<DocumentHighlight>> {
     let pos = to_pos(doc, position);
     let (name, is_command) = code_word(analysis, doc, path, pos)?;
-    let sources = Sources::default();
-    let out: Vec<DocumentHighlight> = bound_sites(analysis, path, position, &name, is_command, true)
-        .iter()
-        .filter_map(|r| site_range(r, &sources, &name, is_command))
-        .filter(|(p, _)| p == path)
-        .map(|(_, range)| DocumentHighlight { range, kind: Some(DocumentHighlightKind::TEXT) })
+    let here = path_uri(path);
+    let out: Vec<DocumentHighlight> = places(analysis, path, position, &name, is_command, true)
+        .into_iter()
+        .filter(|l| l.uri == here)
+        .map(|l| DocumentHighlight { range: l.range, kind: Some(DocumentHighlightKind::TEXT) })
         .collect();
     (!out.is_empty()).then_some(out)
 }
@@ -1957,17 +2079,16 @@ fn completion_at(analysis: &Analysis, doc: &Text, path: &str, position: Position
 }
 
 fn keep_arguments(doc: &Text, pos: Pos, typed: &str, after: &str, items: &mut [CompletionItem]) {
-    let (mut end, mut braced) = (0, 0);
+    let mut end = 0;
     while after[end..].starts_with(['{', '['])
         && let Some(next) = super::tabular::group_end(after, end)
     {
-        braced += usize::from(after[end..].starts_with('{'));
         end = next;
     }
     if end == 0 {
         return;
     }
-    let there = after[..end].replace('\\', "\\\\").replace('$', "\\$").replace('}', "\\}");
+    let escaped = |given: &str| given.replace('\\', "\\\\").replace('$', "\\$").replace('}', "\\}");
     let column = |c: u32| to_lsp(doc, Pos::new(pos.line, c));
     let start = column(pos.col.saturating_sub(crate::engine::source::columns(typed) as u32));
     for it in items.iter_mut() {
@@ -1980,15 +2101,26 @@ fn keep_arguments(doc: &Text, pos: Pos, typed: &str, after: &str, items: &mut [C
         let Some(snippet) = it.insert_text.take() else { continue };
         let name = snippet.find(['{', '[', '(', '$']).unwrap_or(snippet.len());
         let (name, mut fields) = snippet.split_at(name);
-        for _ in 0..braced {
-            let Some(next) = fields.starts_with('{').then(|| super::tabular::group_end(fields, 0)).flatten() else {
-                break;
-            };
-            fields = &fields[next..];
+        // what stands there stays, and an empty group takes the field of its place
+        let (mut kept, mut at, mut empty) = (String::new(), 0, false);
+        while at < end {
+            let Some(next) = super::tabular::group_end(after, at) else { break };
+            let given = &after[at..next];
+            let brace = given.starts_with('{') && fields.starts_with('{');
+            let field = brace.then(|| super::tabular::group_end(fields, 0)).flatten();
+            let (this, rest) = fields.split_at(field.unwrap_or(0));
+            fields = rest;
+            if field.is_some() && given[1..given.len() - 1].trim().is_empty() {
+                kept.push_str(this);
+                empty = true;
+            } else {
+                kept.push_str(&escaped(given));
+            }
+            at = next;
         }
-        let missing = fields.starts_with('{') && fields.contains('$');
+        let missing = empty || fields.starts_with('{') && fields.contains('$');
         let (new_text, upto) = match missing {
-            true => (format!("{name}{there}{fields}"), pos.col + crate::engine::source::columns(&after[..end]) as u32),
+            true => (format!("{name}{kept}{fields}"), pos.col + crate::engine::source::columns(&after[..end]) as u32),
             false => (name.to_string(), pos.col),
         };
         let range = Range { start, end: column(upto) };
@@ -2112,6 +2244,8 @@ fn typed_items(
             if (keyed && valued) || hit.value {
                 return (items, false);
             }
+            // options not tried yet: the editor asks again
+            searched |= hit.ty == Ty::Options && !crate::util::lock(&analysis.sandboxes.packages).is_empty();
             extend_new(&mut out, items);
             continue;
         }
@@ -2170,6 +2304,9 @@ fn typed_items(
                 searched = true;
                 files(analysis, file_exts(analysis, ty).into_iter(), typed.trim())
             }
+            (ty @ (Ty::Reg(_) | Ty::Register), Some(arg)) if arg.open == '{' && typed.is_empty() => {
+                register_items(analysis, ty)
+            }
             _ if !hit.prefix.is_empty() => (defined_with(analysis, &hit.prefix, typed).into_iter())
                 .map(|n| {
                     let what = made_at(analysis, &format!("{}{n}", hit.prefix), &n);
@@ -2188,29 +2325,56 @@ fn described(it: &CompletionItem) -> String {
     [it.detail.as_deref(), about].into_iter().flatten().collect::<Vec<_>>().join(" ")
 }
 
-pub(super) fn package_options(analysis: &Analysis, arg: &Arg, after: &str) -> Vec<CompletionItem> {
-    let close = after.find(']').map_or(after.len(), |i| i + 1);
-    let named = crate::analysis::roles::braced_groups(&after[close..]);
-    let Some(package) =
-        named.first().map(|g| g.trim_matches(['{', '}']).split(',').next().unwrap_or_default().trim().to_string())
-    else {
-        return Vec::new();
-    };
+/// Said of offered values that may not be all.
+const OTHERS: &str = ", others possible";
+
+pub(super) fn package_options(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) -> Vec<CompletionItem> {
+    let packages = loaded_with(arg, &rest_of(doc, pos));
     if let Some((key, typed)) = arg.item().split_once('=') {
-        let mut items: Vec<CompletionItem> = query::option_values(analysis, &package, key.trim())
-            .into_iter()
+        let Some(package) = packages.first() else { return Vec::new() };
+        let values = query::option_values(analysis, package, key.trim());
+        let others = if values.complete { "" } else { OTHERS };
+        let mut items: Vec<CompletionItem> = (values.accepted.into_iter())
             .filter(|v| v.starts_with(typed.trim()))
-            .map(|v| item(v, CompletionItemKind::VALUE, Some(format!("{} of {package}", key.trim())), 0))
+            .map(|v| item(v, CompletionItemKind::VALUE, Some(format!("{} of {package}{others}", key.trim())), 0))
             .collect();
-        items.extend(files(analysis, option_files(analysis, &package, key.trim()).into_iter(), typed.trim()));
+        items.extend(files(analysis, option_files(analysis, package, key.trim()).into_iter(), typed.trim()));
         return items;
     }
-    let detail = |d: Option<String>| d.map_or(package.clone(), |d| format!("default: {d}  ({package})"));
-    let options = query::package_options(analysis, &package).into_iter();
-    options.map(|(key, d)| item(key, CompletionItemKind::PROPERTY, Some(detail(d)), 0)).collect()
+    let mut out = Vec::new();
+    for package in &packages {
+        let detail = |d: Option<String>| {
+            d.filter(|d| !d.is_empty()).map_or(package.clone(), |d| format!("without a value: {d}  ({package})"))
+        };
+        let complaining = query::complaining_options(analysis, package);
+        let mut options = query::package_options(analysis, package);
+        let named = crate::queries::file_options::known(analysis, package).options.into_iter();
+        let named: Vec<_> = named.filter(|(n, _)| options.iter().all(|(o, _)| o != n)).collect();
+        let warned = named.iter().filter_map(|(n, of)| Some((n.clone(), of.warns.clone()?)));
+        let warned: std::collections::BTreeMap<String, String> = warned.collect();
+        options.extend(named.into_iter().map(|(n, _)| (n, None)));
+        let options = options.into_iter().filter(|(key, _)| complaining.get(key) != Some(&true));
+        extend_new(
+            &mut out,
+            options.map(|(key, d)| {
+                let data = serde_json::json!({ "option": key, "of": packages });
+                let warns = complaining.contains_key(&key);
+                let warning = warned.get(&key).map(|text| format!("warns: {text}  ({package})"));
+                let rank = warns || warning.is_some();
+                let detail = warning.unwrap_or_else(|| detail(d));
+                let mut it = item(key, CompletionItemKind::PROPERTY, Some(detail), rank.into());
+                it.data = Some(data);
+                if warns {
+                    (it.tags, it.deprecated) = (Some(vec![CompletionItemTag::DEPRECATED]), Some(true));
+                }
+                it
+            }),
+        );
+    }
+    out
 }
 
-pub(super) fn reads_keys(analysis: &Analysis, arg: &Arg) -> bool {
+pub(super) fn reads_keys(analysis: &Analysis, arg: &Arg, behind: &str) -> bool {
     let owner = key_list_owner(arg).unwrap_or_default();
     // an environment's arguments stand after its name
     let groups = match arg.cmd {
@@ -2219,25 +2383,34 @@ pub(super) fn reads_keys(analysis: &Analysis, arg: &Arg) -> bool {
     };
     !query::options(analysis, &owner).is_empty()
         && (analysis.interner.lookup(&owner))
-            .is_none_or(|sym| crate::analysis::probe::reads_keys(analysis, sym, groups, arg.open))
+            .is_none_or(|sym| crate::analysis::probe::reads_keys(analysis, sym, groups, arg.open, behind))
 }
 
-pub(super) fn bracket_keys(analysis: &Analysis, arg: &Arg) -> Vec<CompletionItem> {
+/// The arguments that follow `arg`, from the text `after` the cursor in it.
+fn arguments_behind<'a>(arg: &Arg, after: &'a str) -> &'a str {
+    let close = if arg.open == '[' { ']' } else { '}' };
+    let behind = after.find(close).map_or("", |i| &after[i + 1..]);
+    let mut end = 0;
+    while behind[end..].starts_with(['{', '['])
+        && let Some(next) = super::tabular::group_end(behind, end)
+    {
+        end = next;
+    }
+    &behind[..end]
+}
+
+pub(super) fn bracket_keys(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) -> Vec<CompletionItem> {
     let target = key_list_owner(arg).unwrap_or_else(|| arg.cmd.to_string());
-    let keys = reads_keys(analysis, arg);
+    let keys = reads_keys(analysis, arg, arguments_behind(arg, &rest_of(doc, pos)));
     if let Some((key, _)) = arg.item().split_once('=').filter(|_| keys) {
-        let options = query::options(analysis, &target);
-        let family = options.iter().find_map(|r| r.get("family")?.as_str().filter(|f| f.starts_with('/')));
-        if let Some(family) = family {
-            let path = format!("{}/{}", family.trim_end_matches('/'), key.trim());
-            let drawn = drawn_items(analysis, &path, &DRAWN);
-            if !drawn.is_empty() {
-                return drawn;
-            }
-        }
+        let families = query::options(analysis, &target);
+        let mut dirs: Vec<String> =
+            families.iter().filter_map(|r| r.get("family")?.as_str()).map(str::to_string).collect();
+        dirs.dedup();
+        return value_items(analysis, &target, &dirs, key.trim());
     }
     let mut items = if keys { option_items(&KeyPictures::new(analysis), &target) } else { Vec::new() };
-    if items.is_empty() && material(analysis, &target) == Some(super::dialogs::FLOAT) {
+    if items.is_empty() && floats(analysis, &target) {
         let typed = arg.inside;
         let letters = super::dialogs::letters(analysis).into_iter().filter(|(c, _)| !typed.contains(*c));
         return letters
@@ -2609,6 +2782,25 @@ fn made_at(analysis: &Analysis, full: &str, name: &str) -> Option<String> {
     Some(format!("{what} · line {}", def.span.line))
 }
 
+/// The registers an argument of type `want` may name, lengths first.
+fn register_items(analysis: &Analysis, want: crate::analysis::roles::Ty) -> Vec<CompletionItem> {
+    use crate::analysis::roles::Ty;
+    let lengths = [Ty::Reg(crate::engine::tex::RegKind::Dimen), Ty::Reg(crate::engine::tex::RegKind::Skip)];
+    (0..analysis.interner.len() as u32)
+        .map(crate::engine::tex::Sym)
+        .filter_map(|s| {
+            let ty = Ty::of_meaning(&analysis.env.meaning(s))?;
+            let fits = matches!(ty, Ty::Reg(_)) && (want == Ty::Register || ty.leq(want));
+            let name = analysis.interner.name(s);
+            let typable = !name.is_empty() && name.chars().all(char::is_alphabetic);
+            (fits && typable && !analysis.settings.conventions.is_internal(name)).then(|| {
+                let rank = usize::from(!lengths.contains(&ty));
+                item(format!("\\{name}"), CompletionItemKind::VARIABLE, None, rank)
+            })
+        })
+        .collect()
+}
+
 fn defined_with(analysis: &Analysis, prefix: &str, typed: &str) -> BTreeSet<String> {
     (0..analysis.interner.len() as u32)
         .map(crate::engine::tex::Sym)
@@ -2624,6 +2816,42 @@ fn node_names<'a>(analysis: &'a Analysis, typed: &str) -> BTreeSet<&'a str> {
         .filter_map(|d| analysis.interner.name(d.name).strip_prefix("pgf@sh@ns@"))
         .filter(|n| n.starts_with(typed) && !n.is_empty() && !analysis.settings.conventions.is_internal(n))
         .collect()
+}
+
+fn keys_below(analysis: &Analysis, dir: &str, depth: usize) -> Vec<(String, Record)> {
+    let named = (query::stored_keys(analysis, Some(dir)).into_iter())
+        .map(|r| (r.get("key").and_then(Json::as_str).unwrap_or_default()[dir.len()..].to_string(), r));
+    let mut out: Vec<_> = named
+        .filter(|(n, _)| {
+            n.split('/').count() <= depth
+                && n.split('/').all(|p| !(p.is_empty() || p.starts_with('.') || p == "unknown"))
+        })
+        .collect();
+    out.sort_by_key(|(n, _)| n.matches('/').count());
+    out
+}
+
+/// What may follow `key=` in the key list of `owner`, whose keys lie in `dirs`. Never its keys again.
+fn value_items(analysis: &Analysis, owner: &str, dirs: &[String], key: &str) -> Vec<CompletionItem> {
+    let value = |v: String, of: &str| item(v, CompletionItemKind::ENUM_MEMBER, Some(of.into()), 0);
+    let paths = match key.starts_with('/') {
+        true => vec![key.to_string()],
+        false => dirs.iter().map(|d| format!("{}/{key}", d.trim_end_matches('/'))).collect(),
+    };
+    let mut out = Vec::new();
+    for path in &paths {
+        let is = |r: &Record, field: &str, what: &str| r.get(field).and_then(Json::as_str) == Some(what);
+        let switch = |r: &Record| is(r, "key", path) && is(r, "kind", "is if");
+        if query::stored_keys(analysis, Some(path)).iter().any(switch) {
+            out.extend(["true", "false"].map(|v| item(v.into(), CompletionItemKind::ENUM_MEMBER, None, 0)));
+        }
+        out.extend(keys_below(analysis, &format!("{path}/"), 1).into_iter().map(|(n, _)| value(n, path)));
+        out.extend(drawn_items(analysis, path, &DRAWN));
+    }
+    let values = query::key_values(analysis, owner, key);
+    let of = format!("{key}{}", if values.complete { "" } else { OTHERS });
+    out.extend(values.accepted.into_iter().map(|v| value(v, &of)));
+    out
 }
 
 pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) -> Vec<CompletionItem> {
@@ -2657,45 +2885,15 @@ pub(super) fn key_items(analysis: &Analysis, doc: &Text, arg: &Arg, pos: Pos) ->
         None => query::options(analysis, arg.cmd).iter().map(|r| field(r, "family")).collect(),
     };
     dirs.dedup();
-    let below = |dir: &str, depth: usize| -> Vec<(String, Record)> {
-        let named = stored(dir).into_iter().map(|r| (field(&r, "key")[dir.len()..].to_string(), r));
-        let mut out: Vec<_> = named
-            .filter(|(n, _)| {
-                n.split('/').count() <= depth
-                    && n.split('/').all(|p| !(p.is_empty() || p.starts_with('.') || p == "unknown"))
-            })
-            .collect();
-        out.sort_by_key(|(n, _)| n.matches('/').count());
-        out
-    };
-    let children = |dir: &str| below(dir, 1);
+    let below = |dir: &str, depth: usize| keys_below(analysis, dir, depth);
     let owner = key_list_owner(arg).unwrap_or_default();
     let pictures = KeyPictures::new(analysis);
     let entry = |key: &str, r: &Record, rank: usize| {
         let it = item(key.to_string(), CompletionItemKind::PROPERTY, Some(key_detail(r)), rank);
         key_item(&pictures, it, &owner, key, r)
     };
-    let under = |key: &str| -> Vec<String> {
-        match key.starts_with('/') {
-            true => vec![format!("{key}/")],
-            false => dirs.iter().map(|d| format!("{}/{key}/", d.trim_end_matches('/'))).collect(),
-        }
-    };
     if let Some((key, _)) = typed.split_once('=') {
-        let mut out = Vec::new();
-        for dir in under(key.trim()) {
-            let path = dir.trim_end_matches('/');
-            if stored(path).iter().any(|r| field(r, "key") == path && field(r, "kind") == "is if") {
-                out.extend(["true", "false"].map(|v| item(v.into(), CompletionItemKind::ENUM_MEMBER, None, 0)));
-            }
-            out.extend(
-                children(&dir).into_iter().map(|(n, _)| item(n, CompletionItemKind::ENUM_MEMBER, Some(path.into()), 0)),
-            );
-            out.extend(drawn_items(analysis, path, &DRAWN));
-        }
-        let values = query::key_values(analysis, arg.cmd, key.trim());
-        out.extend(values.into_iter().map(|v| item(v, CompletionItemKind::ENUM_MEMBER, Some(key.trim().into()), 0)));
-        return out;
+        return value_items(analysis, &owner, &dirs, key.trim());
     }
     if typed.starts_with('/') {
         let dir = &typed[..typed.rfind('/').map_or(0, |i| i + 1)];
@@ -2781,6 +2979,8 @@ fn option_items(pictures: &KeyPictures, name: &str) -> Vec<CompletionItem> {
             drawn_items(analysis, &format!("{}/.unknown", f.trim_end_matches('/')), &[Stroke::Arrows, Stroke::Color])
         })
         .collect();
+    // a key of two families is offered once
+    let mut offered = BTreeSet::new();
     options
         .iter()
         .enumerate()
@@ -2788,6 +2988,9 @@ fn option_items(pictures: &KeyPictures, name: &str) -> Vec<CompletionItem> {
             let family = r.get("family").and_then(Json::as_str).unwrap_or_default();
             let key = r.get("key")?.as_str()?;
             let key = key.strip_prefix(family).map_or(key, |k| k.trim_start_matches('/'));
+            if !offered.insert(key) {
+                return None;
+            }
             let rank = r.get("rank").and_then(Json::as_u64).unwrap_or(0) as usize * 10_000 + i.min(9_999);
             Some(key_item(
                 pictures,
@@ -3094,13 +3297,19 @@ fn open_environments(analysis: &Analysis, at: (u32, u32)) -> Vec<String> {
 }
 
 /// LSP linked editing. Pairs by nesting, so the link holds while a name is retyped, and reads the current text, as a run
-/// would lag behind the typing.
-pub fn linked_environment(text: &str, position: Position) -> Option<lsp_types::LinkedEditingRanges> {
+/// would lag behind the typing. What the last run read verbatim is left out.
+pub fn linked_environment(
+    text: &str,
+    position: Position,
+    verbatim: &VerbatimNames,
+) -> Option<lsp_types::LinkedEditingRanges> {
     static ENV: OnceLock<Regex> = OnceLock::new();
     let env = ENV.get_or_init(|| Regex::new(r"\\(begin|end)\s*\{([^{}%]*)\}").unwrap());
     let mut open: Vec<Range> = Vec::new();
+    let mut inside = None;
     for (line, body) in text.lines().enumerate() {
-        let code = uncommented(body);
+        let shown = verbatim.blank(body, &mut inside);
+        let code = uncommented(&shown);
         for c in env.captures_iter(code) {
             let name = c.get(2)?;
             let at = |b: usize| Position { line: line as u32, character: code[..b].encode_utf16().count() as u32 };
@@ -3115,6 +3324,71 @@ pub fn linked_environment(text: &str, position: Position) -> Option<lsp_types::L
         }
     }
     None
+}
+
+/// The environments and commands the last run read verbatim.
+#[derive(Default)]
+pub struct VerbatimNames {
+    pub envs: BTreeSet<String>,
+    pub commands: BTreeSet<String>,
+}
+
+impl VerbatimNames {
+    /// `line` with blanks, as many UTF-16 units, for what is read verbatim. `inside` is the environment still open.
+    fn blank(&self, line: &str, inside: &mut Option<String>) -> String {
+        let mut out = String::with_capacity(line.len());
+        let hide = |out: &mut String, s: &str| out.extend(std::iter::repeat_n(' ', s.encode_utf16().count()));
+        let mut rest = line;
+        loop {
+            if let Some(name) = inside {
+                let Some(at) = rest.find(&format!("\\end{{{name}}}")) else {
+                    hide(&mut out, rest);
+                    return out;
+                };
+                hide(&mut out, &rest[..at]);
+                rest = &rest[at..];
+                *inside = None;
+            }
+            let Some(at) = rest.find(['\\', '%']) else { break };
+            if rest[at..].starts_with('%') {
+                break;
+            }
+            let after = &rest[at + 1..];
+            let letters = after.find(|c: char| !c.is_ascii_alphabetic() && c != '@').unwrap_or(after.len());
+            let length = if letters == 0 { after.chars().next().map_or(0, char::len_utf8) } else { letters };
+            let (call, mut tail) = rest.split_at(at + 1 + length);
+            let name = &call[at + 1..];
+            out.push_str(call);
+            if name == "begin" {
+                let env = tail.strip_prefix('{').and_then(|t| t.split_once('}')).map(|(env, _)| env);
+                if let Some(env) = env.filter(|e| self.envs.contains(*e)) {
+                    out.push_str(&tail[..env.len() + 2]);
+                    tail = &tail[env.len() + 2..];
+                    *inside = Some(env.to_string());
+                }
+            } else if self.commands.contains(name) {
+                let mut start = tail.len() - tail.trim_start_matches(['*', ' ']).len();
+                if tail[start..].starts_with('[') {
+                    start += tail[start..].find(']').map_or(0, |i| i + 1);
+                }
+                if let Some(open) = tail[start..].chars().next() {
+                    let close = if open == '{' { '}' } else { open };
+                    let from = start + open.len_utf8();
+                    let end = tail[from..].find(close).map_or(tail.len(), |i| from + i);
+                    out.push_str(&tail[..from]);
+                    hide(&mut out, &tail[from..end]);
+                    tail = &tail[end..];
+                    if let Some(c) = tail.chars().next() {
+                        out.push(c);
+                        tail = &tail[c.len_utf8()..];
+                    }
+                }
+            }
+            rest = tail;
+        }
+        out.push_str(rest);
+        out
+    }
 }
 
 pub(super) use crate::engine::tex::uncommented;
@@ -3239,6 +3513,12 @@ pub(super) fn material(analysis: &Analysis, name: &str) -> Option<usize> {
     BUILDERS
         .iter()
         .position(|names| names.iter().any(|n| analysis.interner.lookup(n).is_some_and(|s| reach.contains(&s))))
+}
+
+/// Whether `name` is a float environment: its optional argument is a placement.
+pub(super) fn floats(analysis: &Analysis, name: &str) -> bool {
+    material(analysis, name) == Some(super::dialogs::FLOAT)
+        && (analysis.interner.lookup(name)).is_some_and(|s| crate::analysis::probe::places_float(analysis, s))
 }
 
 pub fn warm(analysis: &Analysis, caret: Option<(&str, u32)>) {
@@ -3450,12 +3730,17 @@ fn command_items(
     // names this answer has no time to probe, the likeliest first: asked while the editor waits for no answer
     let mut unread = Vec::new();
     let mut out: Vec<CompletionItem> = Vec::new();
-    for (i, (mut item, row)) in items.enumerate() {
+    let mut others = 0;
+    for (mut item, row) in items {
+        // the document's own commands are few, and none counts against the budget
+        let own = row.lean().get("package").and_then(Json::as_str) == Some("document");
+        let probed = own || others < probes;
+        others += usize::from(!own);
         crate::util::progress::pause();
         left = left || crate::util::progress::late();
         if left {
             item.detail = item.detail.take().map(|package| format!("  ({package})"));
-            if let Some(sym) = analysis.interner.lookup(&item.label).filter(|_| i < probes) {
+            if let Some(sym) = analysis.interner.lookup(&item.label).filter(|_| probed) {
                 if let Some(read) = query::call_items_before(analysis, sym) {
                     let roles = crate::analysis::roles::roles(analysis, &item.label);
                     with_signature(&mut item, &read, &roles);
@@ -3481,11 +3766,11 @@ fn command_items(
         let Some(sym) = analysis.interner.lookup(&item.label) else { continue };
         // a probe the answer has no time for is left where it is, as nobody else is answered meanwhile
         let ask = || {
-            let math = if i < probes { crate::analysis::probe::needs_math(analysis, sym) } else { None };
-            (query::call_items_least(analysis, sym, i < probes), math)
+            let math = if probed { crate::analysis::probe::needs_math(analysis, sym) } else { None };
+            (query::call_items_least(analysis, sym, probed), math)
         };
         let Some((read, math)) =
-            (if i < probes { crate::analysis::probe::in_time(analysis, sym, ask) } else { Some(ask()) })
+            (if probed { crate::analysis::probe::in_time(analysis, sym, ask) } else { Some(ask()) })
         else {
             left = true;
             unread.push(sym);
@@ -3499,7 +3784,7 @@ fn command_items(
             data["math"] = serde_json::json!(math);
         }
         // past the probes nobody asked, and that is no answer
-        if read.is_none() && i >= probes {
+        if read.is_none() && !probed {
             item.detail = Some(format!("  ({by})"));
             continue;
         }
@@ -3901,6 +4186,12 @@ fn signature_items(analysis: &Analysis, typed: &str) -> Vec<CompletionItem> {
         .collect()
 }
 
+/// Whether letters typed behind `snippet` would join a control word: the command `label` itself, or one of its text.
+fn ends_in_word(snippet: &str, label: &str) -> bool {
+    let word = snippet.trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '@');
+    snippet == label || word.len() < snippet.len() && word.ends_with('\\')
+}
+
 fn signature_snippet(
     label: &str,
     read: &[ArgType],
@@ -3941,12 +4232,20 @@ fn signature_snippet(
             ArgType::Until(d) if d == "{" => {
                 signature.push_str("⟨arg⟩");
                 if !read[i + 1..].iter().any(|a| matches!(a, ArgType::Mandatory)) {
+                    if ends_in_word(&snippet, label) {
+                        snippet.push(' ');
+                    }
                     snippet.push_str(&field("arg"));
                 }
             }
             ArgType::Until(d) => {
                 signature.push_str(&format!("⟨arg⟩{d}"));
-                snippet.push_str(&format!("{}{d}", field("arg")));
+                let glued = ends_in_word(&snippet, label);
+                let field = field("arg");
+                match glued {
+                    true => snippet.push_str(&format!("{{{field}}}{d}")),
+                    false => snippet.push_str(&format!("{field}{d}")),
+                }
             }
             ArgType::Keyword { .. } | ArgType::Quantity(_) => return None,
         }
@@ -4302,7 +4601,7 @@ mod broken_input {
                 references(&analysis, &doc, path, p, true);
                 highlights(&analysis, &doc, path, p);
                 let _ = prepare_rename(&analysis, &doc, p);
-                linked_environment(&text, p);
+                linked_environment(&text, p, &Default::default());
                 super::super::dialogs::hover_link(&analysis, &doc, path, uri, p);
                 super::super::dialogs::dialog(&analysis, &doc, path, p);
                 for end in [at(0, 0), p, at(u32::MAX, u32::MAX)] {

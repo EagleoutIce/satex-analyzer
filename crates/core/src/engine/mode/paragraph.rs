@@ -1010,7 +1010,9 @@ impl Machine<'_> {
         // tex.web § 1005: past the page goal TeX broke at a place not followed, so the record is dropped.
         let past = |m: &mut Self| after.along.lo > m.page_goal().hi;
         if only && to == Modes::VERTICAL && n.forced.is_empty() && !moved && !past(self) {
-            after.para.items = self.line_record(&before, &n).and_then(|id| self.kp_folded(id));
+            let list = self.line_record(&before, &n);
+            // A routine set in a group, such as that of `multicols`, splits its page again, so it needs each line.
+            after.para.items = if self.local_output() { list } else { list.and_then(|id| self.kp_folded(id)) };
         }
         *self.natural = Some(if only { after } else { after.join(n) });
         // tex.web § 669
@@ -1147,8 +1149,11 @@ impl Machine<'_> {
             _ => return None,
         };
         let pens = self.line_penalties(lines.len())?;
+        // Only `\lastbox` asks for a line's natural width, and it takes nothing from the page (tex.web § 1080).
+        let page = self.on_main_list();
         let mut prev = before.above();
         for (k, &(h, d, line, disc, end)) in lines.iter().enumerate() {
+            let line = line.filter(|_| !page);
             if let Some(pd) = prev {
                 let g = self.interline_spec(pd, Dim::exact(h))?;
                 self.kp_push(&mut items, Kp::glue(g));

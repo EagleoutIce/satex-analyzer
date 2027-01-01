@@ -876,7 +876,7 @@ pub fn lint_end(analysis: &crate::analysis::machine::Analysis, records: &[Record
         verdict::Weight::Imprecision => IMPRECISION,
     };
     let outside = |r: &&Record| field(r, crate::linter::SUPPRESSED) == crate::linter::OUTSIDE;
-    let dropped = records.iter().find(outside).map(|r| format!("; {}", field(r, "message"))).unwrap_or_default();
+    let dropped = records.iter().find(outside).map(|r| format!(" · {}", field(r, "message"))).unwrap_or_default();
     match on_terminal() {
         true => format!("{}{style}{verdict}{dropped}{style:#}\n", label(" · ")),
         false => format!("{style}{verdict}{dropped}{style:#}\n"),

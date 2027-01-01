@@ -245,7 +245,52 @@ fn a_duplicate_label_is_renamed() {
     }
     let source = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{a}\n\\section{B}\\label{a}\n\\label{a-2}See \\ref{a}.\n\\end{document}\n";
     let fixed = fix("qf-duplicate-label", source, "duplicate-label", true);
-    check(&fixed, &source.replace("\\section{B}\\label{a}", "\\section{B}\\label{a-3}"));
+    check(&fixed, &source.replace("\\section{A}\\label{a}", "\\section{A}\\label{a-3}"));
+}
+
+#[test]
+fn of_three_labels_the_last_keeps_the_name() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\begin{document}\n\\section{A}\\label{a}\n\\section{B}\\label{a}\n\\section{C}\\label{a}\nSee \\ref{a}.\n\\end{document}\n";
+    let fixed = fix("qf-three-labels", source, "duplicate-label", true);
+    assert!(fixed.text.contains("\\section{C}\\label{a}\n"), "{}", fixed.text);
+    assert!(fixed.text.contains("\\label{a-2}") && fixed.text.contains("\\label{a-3}"), "{}", fixed.text);
+    assert!(fixed.remaining.is_empty(), "{:?}", fixed.remaining);
+}
+
+#[test]
+fn a_merged_citation_names_its_work_once() {
+    if !installed() {
+        return;
+    }
+    let work = |key: &str| {
+        format!(
+            "@article{{{key},\n  author = {{A B}},\n  title = {{Same Title}},\n  journal = {{J}},\n  year = 2001,\n  doi = {{10.1000/x}}\n}}\n"
+        )
+    };
+    let bib = format!(
+        "{}{}@book{{b,\n  author = {{B}},\n  title = {{Bees}},\n  publisher = {{P}},\n  year = 2002\n}}\n",
+        work("a"),
+        work("c")
+    );
+    let document = |package: &str, body: &str, end: &str| {
+        format!("\\documentclass{{article}}\n{package}\\begin{{document}}\n{body}\n{end}\n\\end{{document}}\n")
+    };
+    let merged = |package: &str, body: &str, end: &str| {
+        let source = document(package, body, end);
+        let files = [("doc.tex", &*source), ("refs.bib", &*bib)];
+        fix_files("qf-merge", &files, "duplicate-bibliography-work", true, false).text.clone()
+    };
+    let (old, new) = ("\\bibliographystyle{plain}\n\\bibliography{refs}", "\\nocite{c}\\nocite{a,c}\\cite{a,c}");
+    let body = format!("{new} \\cite[p.~1]{{c, b, a}} \\cite{{b,c,a}} \\cite{{ a , c }} \\cite{{c,b}}");
+    let want = "\\nocite{a}\\nocite{a}\\cite{a} \\cite[p.~1]{a, b} \\cite{b,a} \\cite{ a } \\cite{a,b}";
+    assert_eq!(merged("", &body, old), document("", want, old));
+    let (package, end) = ("\\usepackage{biblatex}\n\\addbibresource{refs.bib}\n", "\\printbibliography");
+    let body = "\\cites{a}{c} \\cites[1]{a}{c}{b} \\parencites{c}{b}";
+    let want = "\\cites{a} \\cites[1]{a}{b} \\parencites{a}{b}";
+    assert_eq!(merged(package, body, end), document(package, want, end));
 }
 
 #[test]

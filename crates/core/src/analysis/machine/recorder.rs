@@ -16,6 +16,10 @@ impl Machine<'_> {
         let written = self.built_name != Some((sym, span));
         if self.own_file(span.file) && written {
             self.project_site = Some(span);
+            if !self.given_by_build(sym) {
+                let asked = self.scanning > 0 || !self.scans.is_empty() || !self.testing.is_empty();
+                self.asked = asked && self.mode != crate::engine::mode::Modes::NONE;
+            }
         }
         if self.last_file == Some(span.file) {
             self.text_site = None;

@@ -292,11 +292,12 @@ impl Machine<'_> {
                         _ => Some(true),
                     });
                 }
+                self.note_name_test(sym?);
                 self.decide_defined(sym?, t.span)
             }
             Cond::Csname => {
                 let at = self.peek().map(|t| t.span).unwrap_or_default();
-                let (name, _, _, spelled) = self.scan_csname_at(at, true);
+                let (name, _, files, spelled) = self.scan_csname_at(at, true);
                 if let Some(names) = spelled {
                     names.iter().for_each(|n| crate::analysis::observe::tested(self, n, at));
                     operands.extend(names.iter().map(|n| self.intern(n)));
@@ -306,6 +307,8 @@ impl Machine<'_> {
                 crate::analysis::observe::tested(self, &name, at);
                 let sym = self.intern(&name);
                 operands.push(sym);
+                self.note_built(sym, &files);
+                self.note_name_test(sym);
                 let defined = self.decide_defined(sym, at);
                 self.note_named(sym);
                 defined
@@ -313,6 +316,7 @@ impl Machine<'_> {
             Cond::Chars | Cond::Catcodes => {
                 let (a, ta) = self.if_operand()?;
                 let (b, tb) = self.if_operand()?;
+                self.note_label_test(ta.iter().chain(&tb));
                 let by_code = cond == Cond::Chars;
                 let flat = |x: &[super::Pairs]| x.iter().flatten().copied().collect::<super::Pairs>();
                 let (fa, fb) = (flat(&a), flat(&b));
@@ -383,6 +387,15 @@ impl Machine<'_> {
         use crate::engine::env::ReadKind;
         let one_macro = meanings[0].as_macro().is_some() != meanings[1].as_macro().is_some();
         let kind = if one_macro { ReadKind::Shape } else { ReadKind::Meaning };
+        // Two macros differ by their text, a macro and anything else by what they are.
+        if let [Some(a), Some(b)] = meanings.map(Meaning::as_macro) {
+            if let Some(watch) = &mut self.probe {
+                watch.compared_texts([&a.replacement_text, &b.replacement_text]);
+            }
+            self.note_label_test(a.replacement_text.iter().chain(b.replacement_text.iter()));
+        } else if one_macro {
+            tokens.iter().filter_map(|t| t.cs()).for_each(|sym| self.note_name_test(sym));
+        }
         for t in tokens {
             if let Some(sym) = t.cs().or_else(|| self.active_cs(t)) {
                 self.env.note_read(sym, kind);

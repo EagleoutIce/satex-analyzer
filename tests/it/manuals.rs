@@ -87,7 +87,7 @@ fn descriptions_are_sentences_of_the_prose() {
     };
     for file in ["latex.ltx", "graphicx.sty", "xcolor.sty", "array.sty", "hyperref.sty", "expl3.sty"] {
         let Some(entries) = mined(file) else { continue };
-        let mut notes: HashMap<String, (Vec<Vec<String>>, Vec<String>)> = HashMap::new();
+        let mut notes: HashMap<String, (Vec<Vec<String>>, Vec<String>, Vec<Vec<String>>)> = HashMap::new();
         for entry in entries.values() {
             let Some(text) = &entry.text else { continue };
             let first = text.chars().next().unwrap_or(' ');
@@ -96,18 +96,31 @@ fn descriptions_are_sentences_of_the_prose() {
                 "{file}: \\{} starts mid-sentence: {text:?}",
                 entry.name
             );
-            assert!(text.ends_with(['.', '!', '?', ':', '…']), "{file}: \\{} is no sentence: {text:?}", entry.name);
+            let ended = text.ends_with(['.', '!', '?', ':', '…']);
+            assert!(ended || entry.at.is_some(), "{file}: \\{} is no sentence: {text:?}", entry.name);
             let Some(at) = &entry.at else { continue };
-            let (notes, prose) = notes.entry(at.path.clone()).or_insert_with(|| {
+            let (notes, prose, ends) = notes.entry(at.path.clone()).or_insert_with(|| {
                 let source = std::fs::read_to_string(&at.path).unwrap_or_default();
+                let plain = |s: &str| {
+                    let parts = s.split('\\').map(|p| p.trim_start_matches(|c: char| c.is_ascii_alphabetic()));
+                    words(&parts.collect::<Vec<_>>().join(" "))
+                };
                 let prose: String = source.lines().filter(|l| !l.contains("\\changes")).collect::<Vec<_>>().join(" ");
-                let prose = prose
-                    .split('\\')
-                    .map(|p| p.trim_start_matches(|c: char| c.is_ascii_alphabetic()))
-                    .collect::<Vec<_>>();
-                (change_notes(&source).iter().map(|n| words(n)).collect(), words(&prose.join(" ")))
+                // what stands before each empty line or `\par`
+                let mut lines = source.lines().map(|l| l.trim_start_matches('%').trim()).peekable();
+                let (mut ends, mut last) = (Vec::new(), String::new());
+                while let Some(line) = lines.next() {
+                    last = format!("{last} {line}");
+                    if lines.peek().is_none_or(|next| next.is_empty() || next.starts_with("\\par")) {
+                        ends.push(plain(&std::mem::take(&mut last)));
+                    }
+                }
+                (change_notes(&source).iter().map(|n| words(n)).collect(), plain(&prose), ends)
             });
             let said = words(text);
+            // prose without a period is whole only where its paragraph ends
+            let tail = &said[said.len().saturating_sub(2)..];
+            assert!(ended || ends.iter().any(|e| e.ends_with(tail)), "{file}: \\{} is cut off: {text:?}", entry.name);
             let in_prose = prose.windows(said.len().max(1)).any(|w| w == said.as_slice());
             assert!(
                 said.len() < 3

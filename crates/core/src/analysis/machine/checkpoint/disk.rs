@@ -8,13 +8,14 @@
 //! `limits.checkpoint_disk`: the least recently used go first.
 
 use super::{Checkpoint, Checkpoints, Machine};
+use crate::analysis::machine::ClockUse;
 use crate::caches::format::{self, Digest};
 use crate::project::config::Config;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 /// The encoding, apart from the interpreter's [`format::cache_key`] in the file name.
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// The reach of zstd's matches, as a power of two: a whole [`BLOCK`].
 const WINDOW_LOG: u32 = BLOCK.trailing_zeros();
@@ -362,6 +363,7 @@ type Stored<'a> = (
     Vec<crate::project::overlay::Read>,
     Vec<Checkpoint<'a>>,
     Option<Rc<Machine<'a>>>,
+    ClockUse,
 );
 
 /// `checkpoints-⟨file name⟩-⟨hash⟩.postcard`: by the document's whole path, the settings and the interpreter.
@@ -425,7 +427,7 @@ impl<'a> Checkpoints<'a> {
                 return checkpoints;
             }
         };
-        let (setup, source, every, steps, used, texts, log, mut list, mut end) = stored;
+        let (setup, source, every, steps, used, texts, log, mut list, mut end, dated) = stored;
         let counted = |m: &Machine| m.out.hot.is_some();
         if super::super::counted() && !list.iter().map(|c| &*c.machine).chain(end.as_deref()).all(counted) {
             return checkpoints;
@@ -445,7 +447,8 @@ impl<'a> Checkpoints<'a> {
         }
         (checkpoints.setup, checkpoints.source, checkpoints.every, checkpoints.steps) = (setup, source, every, steps);
         (checkpoints.used, checkpoints.texts, checkpoints.log) = (used, texts, log);
-        (checkpoints.list, checkpoints.end) = (list, end);
+        checkpoints.labels_tested = end.as_ref().is_some_and(|m| m.out.labels_tested);
+        (checkpoints.list, checkpoints.end, checkpoints.clock) = (list, end, dated);
         if !checkpoints.installation_stands() {
             checkpoints.outside_changed();
         }
@@ -475,8 +478,18 @@ impl<'a> Checkpoints<'a> {
         }
         let file = file_for(&dir, path, self.cfg);
         let clock = std::time::Instant::now();
-        let stored =
-            (&self.setup, &self.source, self.every, self.steps, &self.used, &self.texts, &self.log, &list, &end);
+        let stored = (
+            &self.setup,
+            &self.source,
+            self.every,
+            self.steps,
+            &self.used,
+            &self.texts,
+            &self.log,
+            &list,
+            &end,
+            &self.clock,
+        );
         let label = Label { version: VERSION, document: std::path::absolute(path).unwrap_or_default() };
         let written = crate::caches::store(&file, |out| {
             postcard::to_io(&label, &mut *out)?;

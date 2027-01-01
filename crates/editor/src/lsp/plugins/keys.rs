@@ -35,13 +35,9 @@ impl TypePlugin for Keys {
             return None;
         }
         let arg = cx.at.place.as_ref()?.arg();
-        let after = {
-            let line = cx.doc.line(cx.pos.line);
-            &line[crate::engine::source::byte_of_col(line, cx.pos.col)..]
-        };
         let mut items = match hit.ty {
-            Ty::Options => handlers::package_options(cx.analysis, &arg, after),
-            _ if arg.open == '[' => handlers::bracket_keys(cx.analysis, &arg),
+            Ty::Options => handlers::package_options(cx.analysis, cx.doc, &arg, cx.pos),
+            _ if arg.open == '[' => handlers::bracket_keys(cx.analysis, cx.doc, &arg, cx.pos),
             _ => handlers::key_items(cx.analysis, cx.doc, &arg, cx.pos),
         };
         if cx.cfg().keys.family_continue {

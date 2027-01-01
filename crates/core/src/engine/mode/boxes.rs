@@ -52,6 +52,7 @@ impl Machine<'_> {
                 }
             }
             BoxContext::Ship => {
+                self.scratch.box_ships = false;
                 let ranges = std::mem::take(&mut self.fetched);
                 self.place_chars(ranges, false);
                 if state != BoxState::Void {
@@ -272,6 +273,22 @@ impl Machine<'_> {
             Some(v) => Dim::of(&v),
         };
         goal.reduced_by(self.page_lowered())
+    }
+
+    /// The room of the tallest page yet. After a break LaTeX gives the room of a top float back to `\vsize`.
+    pub(crate) fn tallest_page(&mut self) -> Scaled {
+        let sym = self.engine_sym("page.tallest");
+        let before = match self.slot_value(sym) {
+            None | Some(Value::Int(_)) => 0,
+            Some(v) => Dim::of(&v).hi,
+        };
+        let tallest = before.max(self.page_frozen("vsize", "page.vsize").hi).max(self.page_goal().hi);
+        // `multicols` sets a taller `\vsize` in its group only.
+        let vsize = self.intern("vsize");
+        if tallest != before && self.env.level_of(vsize.0) == 0 {
+            self.set_engine("page.tallest", Dim::exact(tallest).value(), true);
+        }
+        tallest
     }
 
     fn page_lowered(&mut self) -> Dim {
@@ -718,6 +735,9 @@ impl Machine<'_> {
             Some(n) if self.mode == Modes::VERTICAL => std::mem::replace(&mut n.wide, Dim::exact(0)),
             _ => Dim::ANY,
         };
+        let held = penalty <= EJECT_PENALTY && wide.hi <= 0 && !self.keeps_part();
+        self.set_engine("output.box", Value::Int(0), true);
+        self.set_engine("page.held", Value::Int(held.into()), true);
         let width = if penalty <= EJECT_PENALTY { wide } else { Dim::exact(0).join(wide) };
         // tex.web § 1000, tex.web § 1001
         let main = self.natural.filter(|_| self.mode == Modes::VERTICAL);
@@ -918,16 +938,34 @@ impl Machine<'_> {
     pub(crate) fn height_so_far(&mut self) -> Option<(Scaled, bool)> {
         let n = self.natural.filter(|_| self.mode == Modes::VERTICAL)?;
         let after = n.tail.iter().position(|l| !matches!(l, Last::Glue(..) | Last::Kern(_) | Last::Penalty(_)))?;
+        // A skip taken back (`\addvspace`) moves no box.
         let hung: Scaled = (n.tail[..after].iter())
             .map(|l| match l {
-                Last::Glue(w, ..) => w.lo.max(0),
-                Last::Kern(k) => (*k).max(0),
+                Last::Glue(w, ..) => w.lo,
+                Last::Kern(k) => *k,
                 _ => 0,
             })
             .sum();
         let legal = Self::breaks_after(&n.tail[..after]);
         let end = n.along.hi.saturating_sub(hung).max(0);
         (!n.along.is_any() && end < crate::engine::value::MAX_DIMEN).then(|| (end.saturating_add(legal.into()), legal))
+    }
+
+    /// tex.web §§ 1002, 1004: the most of the last box's depth that the page counts, as glue or a kern follows. A page
+    /// that ends right after the box leaves it out.
+    pub(crate) fn depth_counted(&mut self) -> Scaled {
+        use crate::engine::linebreak::Kp;
+        let max = self.page_frozen("maxdepth", "page.maxdepth").hi.max(0);
+        let n = self.natural.filter(|_| self.mode == Modes::VERTICAL);
+        let after = |l: &&Last| matches!(l, Last::Glue(..) | Last::Kern(_) | Last::Penalty(_));
+        if n.is_some_and(|n| n.tail.iter().take_while(after).all(|l| matches!(l, Last::Penalty(_)))) {
+            return 0;
+        }
+        let list = n.and_then(|n| n.para.items).map(|id| self.kp_list(id));
+        match list.as_ref().and_then(|l| l.iter().rfind(|k| matches!(k, Kp::Box { .. }))) {
+            Some(Kp::Box { d, .. }) => (*d).clamp(0, max),
+            _ => max,
+        }
     }
 
     fn breaks_after(after: &[Last]) -> bool {
@@ -1047,8 +1085,7 @@ impl Machine<'_> {
     ) -> crate::engine::linebreak::Kp {
         use crate::engine::linebreak::Kp;
         let Kp::Mark(c, t) = k else { return k };
-        self.kp.texts.push(texts[t as usize].clone());
-        Kp::Mark(c, self.kp.texts.len() as u32 - 1)
+        Kp::Mark(c, self.kp.text(texts[t as usize].clone()))
     }
 
     pub(super) fn page_recorded(&mut self) -> bool {

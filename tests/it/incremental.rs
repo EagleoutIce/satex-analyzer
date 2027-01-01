@@ -2155,6 +2155,36 @@ fn letters_typed_into_a_paragraph_of_unknown_lines_meet_the_last_run_on_its_page
 }
 
 #[test]
+fn an_output_routine_that_takes_lines_and_marks_apart_reads_the_edited_ones() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::tmp_root().join("incremental-output-apart");
+    std::fs::create_dir_all(&dir).unwrap();
+    let main = dir.join("main.tex");
+    let text = |typed: &str| {
+        let body = (0..9)
+            .map(|i| format!("Paragraph {i} {} of words.\\mark{{m:{i}\\gone}}\n\n", if i == 6 { typed } else { "" }));
+        format!(
+            "\\documentclass{{article}}\n\\vsize=90pt\n\\output{{\\setbox0\\vbox{{\\unvbox255 \\unskip\\unpenalty\\setbox2\\lastbox\n\
+             \\setbox4\\hbox{{\\unhbox2}}\\typeout{{width \\the\\wd4}}}}\\typeout{{\\botmark}}\\shipout\\box0 }}\n\
+             \\begin{{document}}\n{}\\end{{document}}\n",
+            body.collect::<String>()
+        )
+    };
+    let cfg = crate::support::config();
+    std::fs::write(&main, text("one")).unwrap();
+    let mut checkpoints = Checkpoints::new(&cfg);
+    checkpoints.analyze(&text("one"), &main);
+    for typed in ["two", "two more", "two more words", "x"] {
+        std::fs::write(&main, text(typed)).unwrap();
+        let incremental = checkpoints.analyze(&text(typed), &main);
+        let full = Machine::analyze_once(&text(typed), Some(&main), &cfg);
+        assert_eq!(first_difference(&said(&incremental), &said(&full)), None, "typed {typed}");
+    }
+}
+
+#[test]
 fn a_word_typed_before_a_macro_call_that_reads_a_label_meets_the_last_run() {
     if !installed() {
         return;

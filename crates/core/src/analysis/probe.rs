@@ -171,6 +171,8 @@ pub fn carry_left(old: &Analysis, new: &Analysis) {
     let left = std::mem::take(&mut *crate::util::lock(&old.sandboxes.left));
     let names = left.into_iter().filter_map(|sym| new.interner.lookup(old.interner.name(sym)));
     crate::util::lock(&new.sandboxes.left).extend(names);
+    let packages = std::mem::take(&mut *crate::util::lock(&old.sandboxes.packages));
+    crate::util::lock(&new.sandboxes.packages).extend(packages);
     let alike = new.interner.alike(&old.interner) as u32;
     let mut before = std::mem::take(&mut *crate::util::lock(&old.sandboxes.before));
     let asked: Vec<Sym> = crate::util::lock(&old.probes).keys().map(|(sym, _)| *sym).collect();
@@ -282,6 +284,8 @@ pub struct Probed {
     pub error: Option<String>,
     pub forms: Vec<ArgSpec>,
     pub body: bool,
+    /// A trial was stopped while it still read, so what follows is not known.
+    pub stopped: bool,
     /// Items a primitive reads straight from the call, which no braces may enclose (`\let`).
     pub bare: Vec<usize>,
 }
@@ -353,6 +357,8 @@ pub struct Watch {
     raw: Vec<(Sym, usize, usize, Vec<Token>)>,
     calls: usize,
     pub bound: Vec<Bound>,
+    /// Texts compared with one that holds [`VALUE`].
+    pub(crate) compared_with: Vec<String>,
 }
 
 impl Watch {
@@ -383,7 +389,23 @@ impl Watch {
             raw: Vec::new(),
             calls: 0,
             bound: Vec::new(),
+            compared_with: Vec::new(),
         }
+    }
+
+    pub(crate) fn compared_texts(&mut self, texts: [&[Token]; 2]) {
+        if texts.iter().all(|t| t.len() < VALUE.len()) {
+            return;
+        }
+        let plain = |t: &[Token]| -> Option<String> {
+            t.iter().map(|t| if let crate::engine::tex::Tok::Chr(c, _) = t.tok { Some(c) } else { None }).collect()
+        };
+        let [Some(a), Some(b)] = texts.map(plain) else { return };
+        let other = |held: &str, other: &str| {
+            let (before, after) = held.split_once(VALUE)?;
+            Some(other.strip_prefix(before)?.strip_suffix(after)?.to_string())
+        };
+        self.compared_with.extend(other(&a, &b).or_else(|| other(&b, &a)).filter(|v| !v.contains(VALUE)));
     }
 
     pub(crate) fn peek(&mut self, name: Sym, source: Token) {
@@ -571,11 +593,14 @@ pub struct Sandboxes {
     pub(crate) asks: super::answers::Asks,
     pub count: std::sync::Mutex<u32>,
     pub left: std::sync::Mutex<Vec<Sym>>,
+    /// Packages whose options are still to be tried while nobody waits.
+    pub packages: std::sync::Mutex<Vec<String>>,
     before: std::sync::Mutex<crate::fixed::HashMap<Sym, Probed>>,
     bare: BareCalls,
     cfg: std::sync::OnceLock<&'static Config>,
     math: std::sync::Mutex<crate::fixed::HashMap<Sym, Kept<Option<bool>>>>,
-    bodies: [std::sync::OnceLock<Option<Body>>; 2],
+    values: std::sync::Mutex<crate::fixed::HashMap<String, Values>>,
+    bodies: [std::sync::OnceLock<Option<Body>>; 3],
     made: [std::sync::OnceLock<Made>; 3],
 }
 
@@ -609,6 +634,22 @@ impl<'b> Base<'b> {
         made.get().into_iter().for_each(|(_, reads)| crate::project::overlay::logged_again(reads));
         let make = || logged(|| Machine::sandbox(self.cfg, self.analysis, self.at).map(Box::new));
         Some(crate::util::progress::built(made, make).0.as_ref()?.beside())
+    }
+
+    /// A copy to try `sym` on. Inside an environment it starts in the document's body, where `sym` means the same there:
+    /// after `\end{document}` the end hooks have changed how LaTeX writes, and calls break that work in the body.
+    fn trial(&self, sym: Sym) -> Option<Machine<'static>> {
+        if matches!(self.at, State::Within(_)) && self.analysis.preamble.is_some() {
+            let start = Base { at: State::Preamble, ..*self };
+            let body = &self.analysis.sandboxes.bodies[2];
+            if let Some((body, _, files)) = crate::util::progress::built(body, || start.body("")).as_ref()
+                && body.env.meaning(sym) == self.analysis.env.meaning(sym)
+            {
+                crate::project::overlay::logged_again(files);
+                return Some(body.beside());
+            }
+        }
+        self.copy()
     }
 
     fn body(&self, text: &str) -> Option<Body> {
@@ -800,11 +841,26 @@ pub fn takes(analysis: &Analysis, sym: Sym) -> Option<Probed> {
     if let Some(found) = known(analysis, sym, State::Inside) {
         return found;
     }
+    takes_where(analysis, sym, |_| true)
+}
+
+/// [`takes`] of the meaning `sym` has: an earlier state that binds it otherwise says nothing of this one.
+pub fn takes_meant(analysis: &Analysis, sym: Sym) -> Option<Probed> {
+    if let Some(found) = known(analysis, sym, State::Inside) {
+        return found;
+    }
+    let meaning = analysis.env.meaning(sym);
+    takes_where(analysis, sym, |at| at.bindings(analysis).is_some_and(|(env, _)| env.meaning(sym) == meaning))
+}
+
+fn takes_where(analysis: &Analysis, sym: Sym, asked: impl Fn(State) -> bool) -> Option<Probed> {
     let bare = probe(analysis, sym, State::End);
-    if !bare.as_ref().is_some_and(Probed::refused) {
+    let refused = bare.as_ref().is_some_and(Probed::refused);
+    let stopped = bare.as_ref().is_some_and(|p| p.stopped && !p.complete);
+    if !refused && !stopped {
         return bare;
     }
-    if let Some(before) = earlier(|at| probe(analysis, sym, at)) {
+    if refused && let Some(before) = earlier(|at| asked(at).then(|| probe(analysis, sym, at)).flatten()) {
         return Some(before);
     }
     let base = Base::of(analysis, State::Inside);
@@ -815,6 +871,21 @@ pub fn takes(analysis: &Analysis, sym: Sym) -> Option<Probed> {
         crate::project::overlay::logged_again(&files.unwrap_or_default());
         found
     };
+    // a call stopped after `\end{document}` may end in the body, which then says more, never less
+    if !refused {
+        let read = bare.as_ref().map_or(&[][..], |p| &p.spec.items);
+        let kind = std::mem::discriminant::<ArgType>;
+        let holds = |found: &Probed| {
+            let mut more = found.spec.items.iter();
+            read.iter().all(|item| more.any(|m| kind(m) == kind(item)))
+        };
+        let found = analysis.interner.lookup("document").and_then(inside).filter(holds);
+        if found.is_some() {
+            let kept = Kept { found: found.clone(), reads: None, files: Vec::new(), steps: 0 };
+            remember(&analysis.probes, base.cfg, (sym, State::Inside), kept);
+        }
+        return found.or(bare);
+    }
     let tried = || called_in(analysis, sym).into_iter().chain(rare_environments(analysis, sym));
     // An environment where the call raises the same error does not help, so one run rules it out before a whole trial.
     let refusal = bare.as_ref().and_then(|b| b.error.clone());
@@ -1076,14 +1147,196 @@ pub fn argument_roles(analysis: &Analysis, sym: Sym) -> Vec<crate::analysis::rol
 
 /// Whether a probe call with a marker forms a key store's name of it ([`key_stored`]). Keys are offered only on that
 /// evidence. True where there is no macro to call (`\fill`).
-pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bool {
+pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char, behind: &str) -> bool {
+    analysis.env.meaning(sym).as_macro().is_none() || !set_stores(analysis, sym, groups, open, behind).is_empty()
+}
+
+/// The key stores (`KV@⟨family⟩@`, `pgfk@⟨path⟩/`) that `sym` looks a key of its argument up in: the argument opened
+/// by `open` behind `groups`. `behind` holds the arguments after it: `\gls` reads its keys only for an entry there is.
+pub fn set_stores(analysis: &Analysis, sym: Sym, groups: &str, open: char, behind: &str) -> Vec<String> {
+    stores_at(analysis, sym, groups, open, behind, State::End)
+}
+
+/// [`set_stores`] for a call in the preamble, where the body no longer lets it run.
+pub fn preamble_stores(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> Vec<String> {
+    stores_at(analysis, sym, groups, open, "", State::Preamble)
+}
+
+fn stores_at(analysis: &Analysis, sym: Sym, groups: &str, open: char, behind: &str, state: State) -> Vec<String> {
     use crate::analysis::roles::{KeyKind, Role, RoleKind, Ty};
     const MARKER: &str = "satexprobekey";
-    if analysis.env.meaning(sym).as_macro().is_none() {
-        return true;
+    let env = state.bindings(analysis).map(|(env, _)| env);
+    if env.is_none_or(|env| env.meaning(sym).as_macro().is_none()) {
+        return Vec::new();
     }
     let close = if open == '[' { ']' } else { '}' };
-    let text = format!("{groups}{open}{MARKER}{close}{}", "{x}".repeat(TAIL));
+    let text = format!("{groups}{open}{MARKER}{close}{behind}{}", "{x}".repeat(TAIL));
+    let name = format!("{}{text}{}", analysis.interner.name(sym), state.starts());
+    let stores = |found: &[Role]| found.iter().map(|r| r.prefix.clone()).collect();
+    if let Some(found) = crate::util::lock(&analysis.probed_roles).get(&name) {
+        return stores(found);
+    }
+    let base = Base::of(analysis, state);
+    let Some(mut machine) = base.copy() else { return Vec::new() };
+    let watch = machine.run_probe(sym, &text);
+    let names = &machine.out.interner;
+    let kind = RoleKind::Type(Ty::Key(KeyKind::Option));
+    let mut found: Vec<Role> = Vec::new();
+    for i in analysis.interner.len() as u32..names.len() as u32 {
+        let Some((prefix, suffix)) = names.name(Sym(i)).split_once(MARKER) else { continue };
+        let role = Role { arg: 0, kind, prefix: prefix.to_string(), suffix: suffix.to_string() };
+        if !found.iter().any(|r| r.prefix == role.prefix) && key_stored(analysis, prefix) {
+            found.push(role);
+        }
+    }
+    let out = stores(&found);
+    if !(found.is_empty() && watch.exhausted) {
+        remember(&analysis.probed_roles, base.cfg, name, found);
+    }
+    out
+}
+
+/// The value a trial hands a key's code.
+const VALUE: &str = "satexprobevalue";
+const MAX_VALUES: usize = 512;
+
+/// The values a key's code accepts.
+#[derive(Clone, Debug, Default)]
+pub struct Values {
+    pub accepted: std::collections::BTreeSet<String>,
+    /// The code refuses an invented value with a message of its own, and every value it tests was tried.
+    pub complete: bool,
+}
+
+/// What `sym`, called on `before`⟨value⟩`after`, accepts. A trial with an invented value shows the names its code forms
+/// from it and the texts it compares it with. Each defined name of that form, and each such text, is then tried itself:
+/// a value is accepted if its call raises no error and none of the messages the invented one raised. So is each of
+/// `given`, for code that reads a value by its characters. One of `named`, words of the code, may be no value at all, so
+/// the code must also treat it unlike an invented one as long. `early` is a macro and what it was while the package
+/// loaded.
+pub fn accepted_values(
+    analysis: &Analysis,
+    sym: Sym,
+    (before, after): (&str, &str),
+    given: &[String],
+    named: &std::collections::BTreeSet<String>,
+    early: Option<(Sym, &Rc<crate::engine::tex::MacroDef>)>,
+) -> Values {
+    let asked = format!("{}\0{before}\0{after}\0{}", sym.0, early.is_some());
+    if let Some(found) = crate::util::lock(&analysis.sandboxes.values).get(&asked) {
+        return found.clone();
+    }
+    let state = if analysis.preamble.is_some() { State::Preamble } else { State::End };
+    let base = Base::of(analysis, state);
+    // What goes to the log alone (stream -1) informs and refuses nothing.
+    let call = |value: &str| {
+        let mut machine = base.copy()?;
+        if let Some((code, mac)) = early {
+            let meaning = crate::engine::tex::Meaning::Macro(mac.clone());
+            let binding = crate::engine::env::Binding { global: true, ..crate::engine::env::Binding::builtin(meaning) };
+            machine.env.set(code, binding, true);
+        }
+        let watch = machine.run_probe(sym, &format!("{before}{value}{after}"));
+        let said: Vec<String> = (machine.out.facts.occurrences.iter())
+            .filter(|o| o.kind == crate::engine::builtins::OccKind::Message)
+            .filter(|o| o.detail.as_deref() != Some("stream -1"))
+            .map(|o| o.key.to_string())
+            .collect();
+        Some((machine, watch, said))
+    };
+    let Some((machine, watch, mut refusal)) = call(VALUE) else { return Values::default() };
+    refusal.retain(|text| text.contains(VALUE));
+    let names = &machine.out.interner;
+    let forms: std::collections::BTreeSet<(&str, &str)> = (analysis.interner.len() as u32..names.len() as u32)
+        .filter_map(|i| names.name(Sym(i)).split_once(VALUE))
+        .filter(|(prefix, suffix)| !(prefix.is_empty() && suffix.is_empty()))
+        .collect();
+    let typable = |v: &&str| {
+        !v.is_empty() && v.trim() == *v && !v.contains(|c: char| c.is_control() || "@,:=[]{}\\#%".contains(c))
+    };
+    let mut tried: std::collections::BTreeSet<&str> =
+        watch.compared_with.iter().map(String::as_str).filter(typable).collect();
+    // `\csname if⟨value⟩\endcsname` selects a switch, and TeX's own tests are none
+    let tests = |m: &crate::engine::tex::Meaning| {
+        use crate::engine::builtins::{Cond, Primitive};
+        let crate::engine::tex::Meaning::Primitive(Primitive::If(cond)) = m else { return false };
+        !matches!(cond, Cond::True | Cond::False)
+    };
+    let defined = (analysis.facts.defs.iter().map(|d| d.name))
+        .chain((0..analysis.interner.len() as u32).map(Sym).filter(|s| machine.env.is_defined(*s)))
+        .filter(|s| !tests(&machine.env.meaning(*s)));
+    for name in defined.map(|sym| analysis.interner.name(sym)) {
+        let values = forms.iter().filter_map(|(prefix, suffix)| name.strip_prefix(prefix)?.strip_suffix(suffix));
+        tried.extend(values.filter(typable));
+    }
+    let tested = tried.clone();
+    tried.extend(given.iter().map(String::as_str).filter(typable));
+    let sure = tried.clone();
+    tried.extend(named.iter().map(String::as_str).filter(typable));
+    let mut plain: crate::fixed::HashMap<usize, Option<u64>> = Default::default();
+    // An error of TeX itself says how the value is read (a number), not which ones there are.
+    let refuses = watch.raised.is_empty() && (watch.error.is_some() || !refusal.is_empty());
+    let mut complete = refuses && !watch.exhausted && !tested.is_empty() && tried.len() <= MAX_VALUES;
+    let accepted: std::collections::BTreeSet<String> = (tried.iter().take(MAX_VALUES))
+        .filter(|value| {
+            let Some((_, watch, said)) = call(value) else { return false };
+            complete &= !watch.exhausted;
+            if !sure.contains(**value) {
+                let length = value.chars().count();
+                let invented = || VALUE.chars().cycle().take(length).collect::<String>();
+                let steps = *plain.entry(length).or_insert_with(|| Some(call(&invented())?.1.steps));
+                if steps == Some(watch.steps) {
+                    return false;
+                }
+            }
+            let refused = |text: &String| said.contains(&text.replace(VALUE, value));
+            !watch.exhausted && watch.error.is_none() && watch.raised.is_empty() && !refusal.iter().any(refused)
+        })
+        .map(|value| value.to_string())
+        .collect();
+    complete &= accepted.iter().all(|value| tested.contains(value.as_str()));
+    let found = Values { accepted, complete };
+    remember(&analysis.sandboxes.values, base.cfg, asked, found.clone());
+    found
+}
+
+const NAME_MARKER: &str = "satexprobename";
+
+/// What a call of `sym` puts before its argument to form a name (`ps@` a page style, `th@` a theorem style): the first such name
+/// a probe call with a marker there forms. It answers for an argument nothing is written in yet, which the run of the
+/// document says nothing about.
+pub fn name_prefix(analysis: &Analysis, sym: Sym, groups: &str) -> Option<String> {
+    use crate::analysis::roles::{Role, RoleKind, Ty};
+    analysis.env.meaning(sym).as_macro()?;
+    let text = format!("{groups}{{{NAME_MARKER}}}{}", "{x}".repeat(TAIL));
+    let name = format!("{}{text}\u{3}", analysis.interner.name(sym));
+    if let Some(found) = crate::util::lock(&analysis.probed_roles).get(&name).cloned() {
+        return found.into_iter().next().map(|r| r.prefix);
+    }
+    let base = Base::of(analysis, State::End);
+    let mut machine = base.copy()?;
+    let watch = machine.run_probe(sym, &text);
+    let names = &machine.out.interner;
+    let prefix = (analysis.interner.len() as u32..names.len() as u32).find_map(|i| {
+        // one character before the marker is no namespace (`\@arabic`)
+        names.name(Sym(i)).strip_suffix(NAME_MARKER).filter(|p| p.chars().count() > 1).map(str::to_string)
+    });
+    let found: Vec<Role> = (prefix.iter())
+        .map(|p| Role { arg: 0, kind: RoleKind::Type(Ty::Name), prefix: p.clone(), suffix: String::new() })
+        .collect();
+    if !(found.is_empty() && watch.exhausted) {
+        remember(&analysis.probed_roles, base.cfg, name, found);
+    }
+    prefix
+}
+
+/// Whether the optional argument of the environment `sym` begins reaches a float's placement: LaTeX's `\@xfloat` keeps
+/// it in `\@fps` (latex.ltx). A body that only reaches `\@float` through an option of its own does not. True where there
+/// is no run to probe.
+pub fn places_float(analysis: &Analysis, sym: Sym) -> bool {
+    use crate::analysis::roles::{Role, RoleKind, Ty};
+    const MARKER: &str = "satexfps";
+    let text = format!("[{MARKER}]{}", "{x}".repeat(TAIL));
     let name = format!("{}{text}", analysis.interner.name(sym));
     if let Some(found) = crate::util::lock(&analysis.probed_roles).get(&name).cloned() {
         return !found.is_empty();
@@ -1091,17 +1344,21 @@ pub fn reads_keys(analysis: &Analysis, sym: Sym, groups: &str, open: char) -> bo
     let base = Base::of(analysis, State::End);
     let Some(mut machine) = base.copy() else { return true };
     let watch = machine.run_probe(sym, &text);
-    let names = &machine.out.interner;
-    let store = (analysis.interner.len() as u32..names.len() as u32).find_map(|i| {
-        let (prefix, suffix) = names.name(Sym(i)).split_once(MARKER)?;
-        key_stored(analysis, prefix).then(|| (prefix.to_string(), suffix.to_string()))
+    let Some(fps) = machine.out.interner.lookup("@fps") else { return true };
+    let kept = machine.env.meaning(fps).as_macro().is_some_and(|m| {
+        let chars = m.replacement_text.iter().filter_map(|t| match t.tok {
+            crate::engine::tex::Tok::Chr(c, _) => Some(c),
+            _ => None,
+        });
+        chars.collect::<String>().contains(MARKER)
     });
-    let kind = RoleKind::Type(Ty::Key(KeyKind::Option));
-    let found: Vec<Role> = store.map(|(prefix, suffix)| Role { arg: 0, kind, prefix, suffix }).into_iter().collect();
+    let kind = RoleKind::Type(Ty::Name);
+    let found: Vec<Role> =
+        kept.then(|| Role { arg: 0, kind, prefix: String::new(), suffix: String::new() }).into_iter().collect();
     if !(found.is_empty() && watch.exhausted) {
-        remember(&analysis.probed_roles, base.cfg, name, found.clone());
+        remember(&analysis.probed_roles, base.cfg, name, found);
     }
-    !found.is_empty()
+    kept
 }
 
 fn past_run_deadline(cfg: &Config) -> bool {
@@ -1190,7 +1447,8 @@ fn probe_bare_error(base: &Base, sym: Sym, context: Option<Sym>, spent: &Spent) 
     let (watch, files) = logged(|| {
         spent.run(|| {
             crate::util::work::did("probe");
-            let mut machine = base.copy()?;
+            let base = context.map_or(*base, |env| Base { at: State::Within(env), ..*base });
+            let mut machine = base.trial(sym)?;
             let watch = run_in(&mut machine, context, sym, ".");
             reads.add(base.analysis, &machine);
             Some(watch)
@@ -1493,6 +1751,7 @@ struct Prober<'b> {
     seen: std::cell::RefCell<crate::fixed::HashMap<String, Option<Rc<Watch>>>>,
     spent: Spent,
     body: std::cell::Cell<bool>,
+    stopped: std::cell::Cell<bool>,
     early: std::cell::Cell<bool>,
     bare: std::cell::RefCell<Vec<usize>>,
     reads: std::cell::RefCell<Reads>,
@@ -1500,10 +1759,12 @@ struct Prober<'b> {
 
 impl<'b> Prober<'b> {
     fn new(base: Base<'b>, sym: Sym) -> Self {
-        let context = if let State::Within(env) = base.at { Some(env) } else { None };
+        let body_env = base.analysis.interner.lookup("document");
+        let context = if let State::Within(env) = base.at { Some(env).filter(|e| Some(*e) != body_env) } else { None };
         let (seen, body, early, bare, reads) = Default::default();
+        let stopped = Default::default();
         let spent = Spent::of(base.cfg);
-        Prober { base, analysis: base.analysis, sym, context, seen, spent, body, early, bare, reads }
+        Prober { base, analysis: base.analysis, sym, context, seen, spent, body, stopped, early, bare, reads }
     }
 
     fn answer(self) -> Kept<Option<Probed>> {
@@ -1537,7 +1798,7 @@ impl<'b> Prober<'b> {
                     .spent
                     .run(|| {
                         crate::util::work::did("probe");
-                        let mut machine = self.base.copy()?;
+                        let mut machine = self.base.trial(self.sym)?;
                         machine.probe_cap = self.spent.cap();
                         let watch = run_in(&mut machine, self.context, self.sym, &text);
                         self.reads.borrow_mut().add(self.analysis, &machine);
@@ -1549,6 +1810,7 @@ impl<'b> Prober<'b> {
             }
         };
         if watch.exhausted {
+            self.stopped.set(true);
             return None;
         }
         let consumed = watch.reached.unwrap_or(text.len());
@@ -1580,13 +1842,21 @@ impl<'b> Prober<'b> {
             items = bounded(declared, items, error.is_none());
             complete = true;
         }
-        if items.is_empty() && !complete {
+        if items.is_empty() && !complete && error.is_none() {
             return None;
         }
         let error = kept;
         let raw = raw_of(&items);
         let bare = self.bare.take();
-        Some(Probed { spec: ArgSpec { items, raw }, complete, error, forms, body: self.body.get(), bare })
+        Some(Probed {
+            spec: ArgSpec { items, raw },
+            complete,
+            error,
+            forms,
+            body: self.body.get(),
+            stopped: self.stopped.get(),
+            bare,
+        })
     }
 
     /// The arguments an ltcmd command declares, read off its meaning.
@@ -1648,22 +1918,39 @@ impl<'b> Prober<'b> {
             let key = before.trim_end_matches('{').strip_suffix('=')?;
             (!key.is_empty() && after.chars().all(|c| c == '}')).then(|| key.to_string())
         });
+        // What the slot holds around the argument is typeset by the branch that got it. A default stands alone, or in
+        // the same surroundings: anything else is that other branch's own text.
         let left_out = match (&held.positions[..], &held.text) {
             _ if held.no_value => LeftOut::NoValue,
             ([], Some(text)) => {
-                let own = around.filter(|_| key.is_some()).and_then(|(b, a)| text.strip_prefix(b)?.strip_suffix(a));
-                LeftOut::Default(own.unwrap_or(text).trim_end().to_string())
+                let own = match around {
+                    Some((b, a)) => text.strip_prefix(b).and_then(|t| t.strip_suffix(a)),
+                    None => Some(text.as_str()),
+                };
+                own.map_or(LeftOut::Unknown, |own| LeftOut::Default(own.trim_end().to_string()))
             }
             ([p], Some(text)) if *p == at || *p + 1 == at => {
                 let whole = text.split_once('\0').unwrap_or_default();
-                let inner = around.filter(|_| key.is_some());
-                let inner = inner.and_then(|(b, a)| Some((whole.0.strip_prefix(b)?, whole.1.strip_suffix(a)?)));
-                let (before, after) = inner.unwrap_or(whole);
-                LeftOut::Default(format!("{before}#{}{after}", numbered(items) + 2))
+                let inner = match around {
+                    Some((b, a)) => whole.0.strip_prefix(b).zip(whole.1.strip_suffix(a)),
+                    None => Some(whole),
+                };
+                inner.map_or(LeftOut::Unknown, |(before, after)| {
+                    LeftOut::Default(format!("{before}#{}{after}", numbered(items) + 2))
+                })
             }
             _ => LeftOut::Unknown,
         };
         Optional { left_out, key, tight: false }
+    }
+
+    /// The text up to a brace (`\def\a#1#{`) may be handed on to a command that looks for a `[` there.
+    fn before_brace(&self, prefix: &str) -> ArgType {
+        let at = prefix.len();
+        match self.run(prefix, "[P]").is_some_and(|(_, w)| w.looked_for.contains(&(at, '['))) {
+            true => ArgType::Optional(Optional::default()),
+            false => ArgType::Until("{".to_string()),
+        }
     }
 
     fn derive_from(
@@ -1781,7 +2068,7 @@ impl<'b> Prober<'b> {
                 && !plain.looked_for.iter().any(|(p, _)| *p == at)
                 && adds("P").is_some();
             if any && base == ARG.len() {
-                items.push(ArgType::Until("{".to_string()));
+                items.push(self.before_brace(&prefix));
                 group_next = true;
                 continue;
             }
@@ -1832,7 +2119,10 @@ impl<'b> Prober<'b> {
                 }
                 let open = c.to_string();
                 let close = self.run(&prefix, &open).and_then(|(_, w)| {
-                    let wanted = w.demand.as_ref().or(w.lacked.as_ref());
+                    // A lack makes the form once: a command that reads it any number of times (`\node (a) (b)`)
+                    // would else take every place and hide what stands behind.
+                    let had = items.iter().any(|i| matches!(i, ArgType::Delimited { open, .. } if *open == c));
+                    let wanted = w.demand.as_ref().or(w.lacked.as_ref().filter(|_| !had));
                     wanted.filter(|d| d.at == at + 1 && d.want == Want::Until).map(|d| d.text.clone())
                 });
                 if close.is_none() && adds(&open).is_some() {
@@ -1980,7 +2270,8 @@ impl<'b> Prober<'b> {
                                 prefix.push('X');
                                 prefix.push_str(&d.text);
                             }
-                            items.push(ArgType::Until(d.text));
+                            let brace = d.text == "{";
+                            items.push(if brace { self.before_brace(&prefix) } else { ArgType::Until(d.text) });
                         }
                         Want::Group => group_next = true,
                     }
@@ -2020,6 +2311,10 @@ impl<'b> Prober<'b> {
             }
             items.push(ArgType::Mandatory);
             star_seen = false;
+        }
+        // calls that never stop reading say nothing of the arguments
+        if items.len() >= MAX_ITEMS {
+            return (Vec::new(), false, error, forms);
         }
         (items, complete, error, forms)
     }

@@ -1332,7 +1332,9 @@ impl Machine<'_> {
                             return false;
                         };
                         if a.tok != b.tok {
+                            let outer = self.test_at.replace(t.span);
                             self.note_compared([a, b], [&ma, &mb]);
+                            self.test_at = outer;
                             if lists.record {
                                 lists.events.extend([a, b].iter().filter_map(|x| x.cs()).map(Event::Tested));
                             }
@@ -1775,6 +1777,7 @@ impl Machine<'_> {
     ) -> Option<bool> {
         lists.cut(cur);
         *steps += 1;
+        let outer = self.test_at.replace(t.span);
         let mut taken = lists.taken();
         lists.testing += 1;
         let mut tested = None;
@@ -1792,24 +1795,29 @@ impl Machine<'_> {
                     *steps += 1;
                     taken.toks.push(x);
                     tested = Some(sym);
+                    self.note_name_test(sym);
                     return self.defined_unsplit(sym);
                 }
                 Cond::Csname => {
-                    let (name, ..) = self.fast_name(lists, steps, &mut taken)?;
+                    let (name, _, files, _) = self.fast_name(lists, steps, &mut taken)?;
                     crate::analysis::observe::tested(self, &name, Span::default());
                     let sym = self.intern(&name);
                     self.note_named(sym);
+                    self.note_built(sym, &files);
+                    self.note_name_test(sym);
                     tested = Some(sym);
                     return self.defined_unsplit(sym);
                 }
                 _ => {}
             }
             if matches!(cond, Cond::Chars | Cond::Catcodes) {
-                let mut operand = || -> Option<(u32, u8)> {
+                let mut read = [None, None];
+                let mut operand = |i: usize| -> Option<(u32, u8)> {
                     let x = match self.fast_read(lists, steps, &mut taken) {
                         Some(x) => x,
                         None => self.fast_bare(lists, steps, &mut taken)?,
                     };
+                    read[i] = Some(x);
                     match x.tok {
                         Tok::Chr(c, cat) if cat != Catcode::Active => Some((u32::from(c), cat as u8)),
                         Tok::Cs(_) => match self.fast_meaning(x)? {
@@ -1820,7 +1828,8 @@ impl Machine<'_> {
                         _ => None,
                     }
                 };
-                let (a, b) = (operand()?, operand()?);
+                let (a, b) = (operand(0)?, operand(1)?);
+                self.note_label_test(read.iter().flatten());
                 return Some(if cond == Cond::Chars { a.0 == b.0 } else { a.1 == b.1 });
             }
             let left = (cond == Cond::Num).then(|| self.fast_named_side(lists, false)).flatten();
@@ -1856,6 +1865,7 @@ impl Machine<'_> {
             };
             Some(holds)
         })();
+        self.test_at = outer;
         lists.testing -= 1;
         let top = lists.stack.len() - 1;
         let holds = holds.filter(|&h| {
@@ -2057,6 +2067,7 @@ impl Machine<'_> {
         }
         let n = match t.tok {
             Tok::Chr(d @ '0'..='9', Catcode::Other) => {
+                self.note_label_test([&t]);
                 let mut n = i64::from(d as u8 - b'0');
                 loop {
                     match self.fast_read(lists, steps, taken)? {
@@ -2328,7 +2339,9 @@ impl Machine<'_> {
         *steps += 1;
         let mut taken = lists.taken();
         lists.testing += 1;
+        let outer = self.test_at.replace(t.span);
         let n = self.fast_int(lists, steps, &mut taken);
+        self.test_at = outer;
         lists.testing -= 1;
         let top = lists.stack.len() - 1;
         let after = Cur { f: top, i: lists.stack[top].pos };

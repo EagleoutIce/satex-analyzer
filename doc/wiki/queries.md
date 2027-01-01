@@ -488,12 +488,12 @@ What is the plan of a long document? Headings and captions in reading order, wit
 ```text
 $ satex query outline -f samples/paper.tex
 title                                     kind     number  page  label           file       
-Introduction                              section  1       1     sec:intro       paper.tex  @ paper.tex:33:1
-Methodology                               section  2       1     sec:method      paper.tex  @ paper.tex:41:1
+Introduction                              section  1       1+    sec:intro       paper.tex  @ paper.tex:33:1
+Methodology                               section  2       1+    sec:method      paper.tex  @ paper.tex:41:1
 Placeholder figure for the satex sample.  figure   1       1     fig:main        paper.tex  @ paper.tex:54:3
-Results                                   section  3       1     sec:results     paper.tex  @ paper.tex:58:1
+Results                                   section  3       1+    sec:results     paper.tex  @ paper.tex:58:1
 Summary of results.                       table    1       1     tab:results     paper.tex  @ paper.tex:66:3
-Conclusion                                section  4       1     sec:conclusion  paper.tex  @ paper.tex:75:1
+Conclusion                                section  4       1+    sec:conclusion  paper.tex  @ paper.tex:75:1
 ```
 
 ### typeset
@@ -504,11 +504,11 @@ What does my document say, without compiling it? One row per paragraph:
 $ satex query typeset -f doc/src/wiki/challenges/04-typesetting.tex
 3:15  paragraph  ⟦f⟧wide, {empty page|page started}
 6:1  page  page 1
-assumption  page-one-arm
 assumption  clock-assumed
 ```
 
 - `⟦f⟧wide`: an italic f was put into a box to measure it, then `wide` was typeset. Boxed text reaches the page only if the box is used.
+- `(covered)` or `(partly covered)`: the text takes its space but nobody sees it, such as a later `\item` of a beamer frame (`covered` in JSON).
 - `{empty page|page started}`: a conditional SaTeX could not decide.
 - `│` is a table line, `―` an `\hline` or `\hrule`, `▬` a `\rule` bar, `⟨?⟩` an unknown character.
 - Rows of kind `assumption` name what SaTeX assumed. `page-one-arm` means that SaTeX followed only one arm of a conditional while building the page, `clock-assumed` that it assumed a date.
@@ -554,9 +554,6 @@ Where did the run guess or meet an error? These are not [lint rules](lints.md).
 ```text
 $ satex query diagnostics -f samples/paper.tex
 severity    code                count  message                                  file            
-assumption  page-one-arm        1      an undecided choice while a page is ma…  latex.ltx       @ latex.ltx:9350:12
-assumption  page-one-arm        1      an undecided choice while a page is ma…  latex.ltx       @ latex.ltx:20715:3
-assumption  page-one-arm        1      an undecided choice while a page is ma…  latex.ltx       @ latex.ltx:20717:7
 assumption  forced-page-breaks  1      the page fills or may fill here, and p…  paper.tex       @ paper.tex:82:15
 assumption  clock-assumed       1      the document is assumed to be compiled…  expl3-code.tex  @ expl3-code.tex:8203:38
 ```

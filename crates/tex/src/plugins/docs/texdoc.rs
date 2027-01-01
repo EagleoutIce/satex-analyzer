@@ -17,8 +17,10 @@ pub fn url(name: &str) -> String {
     format!("https://texdoc.org/serve/{name}/0")
 }
 
-/// A manual: its name and whether it shows the code, which l3doc turns on
-/// with `\EnableImplementation`.
+/// What makes a manual show the code: l3doc's command and doc's.
+const CODE: &[&str] = &["\\EnableImplementation", "\\AlsoImplementation"];
+
+/// A manual: its name and whether it shows the code ([`CODE`]).
 struct Manual {
     name: String,
     code: bool,
@@ -36,7 +38,7 @@ impl super::DocPlugin for Texdoc {
             .filter(|(s, _)| pdfs.contains(*s))
             .map(|(s, p)| {
                 let text = super::read(p).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-                let code = lines(p, &text).iter().any(|l| l.contains("\\EnableImplementation"));
+                let code = lines(p, &text).iter().any(|l| CODE.iter().any(|c| l.contains(c)));
                 Manual { name: s.clone(), code, reads: reads(config, s, &sources) }
             })
             .collect();

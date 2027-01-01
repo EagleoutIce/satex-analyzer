@@ -181,6 +181,7 @@ fn doi_fields_hold_the_bare_doi() {
     }
     let r = found.iter().find(|r| r["code"] == "malformed-doi").unwrap_or_else(|| panic!("{found:#?}"));
     assert_eq!(r["edits"][0]["replacement"], "{10.1000/XYZ}");
+    assert_eq!((r["line"].as_u64(), r["col"].as_u64()), (Some(2), Some(3)), "{r:?}");
     let broken = linked.replace("https://dx.doi.org/10.1000/XYZ", "10.10/XYZ");
     let found = lint("doi-bad", &biblatex(""), cite, &broken, |_| {});
     assert!(messages(&found, "malformed-doi").iter().any(|m| m.contains("no DOI")), "{found:#?}");

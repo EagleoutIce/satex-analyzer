@@ -737,7 +737,7 @@ fn a_self_extracting_source_of_tex_live_makes_its_package() {
 }
 
 #[test]
-fn a_profile_that_does_not_apply_is_said() {
+fn a_setting_a_profile_cannot_use_is_said_and_the_product_still_linted() {
     if !installed() {
         return;
     }
@@ -745,5 +745,7 @@ fn a_profile_that_does_not_apply_is_said() {
     let directory = project("bad-profile", &[("two.ins", TWO_INS), ("two.dtx", TWO_GUARDS), ("satex.yaml", yaml)]);
     let out = crate::support::satex().args(["lint", "-f", "two.dtx"]).current_dir(&directory).output().unwrap();
     let said = String::from_utf8_lossy(&out.stderr);
-    assert!(said.contains("two.sty not linted: profiles.package"), "{said}");
+    assert!(said.contains("`profiles.package.limits.seconds` ignored"), "{said}");
+    let found = String::from_utf8_lossy(&out.stdout);
+    assert!(found.contains("\\fromthepackage is never used"), "{found}");
 }

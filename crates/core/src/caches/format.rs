@@ -522,7 +522,7 @@ pub fn prune_caches(dir: &Path, keep: Keep) -> Pruned {
     pruned
 }
 
-pub(crate) struct StoreLock(#[allow(dead_code)] std::fs::File);
+pub(crate) struct StoreLock(#[allow(dead_code)] crate::util::Locked);
 
 impl StoreLock {
     pub(crate) fn try_take(target: &Path) -> Option<StoreLock> {
@@ -537,11 +537,11 @@ impl StoreLock {
                 if cfg!(target_os = "emscripten") && e.kind() == std::io::ErrorKind::Unsupported => {}
             Err(_) => return None,
         }
-        Some(StoreLock(file))
+        Some(StoreLock(crate::util::Locked::held(file)))
     }
 }
 
-pub(crate) struct BuildLock(#[allow(dead_code)] std::fs::File, PathBuf);
+pub(crate) struct BuildLock(#[allow(dead_code)] crate::util::Locked, PathBuf);
 
 impl Drop for BuildLock {
     fn drop(&mut self) {
@@ -560,7 +560,7 @@ pub(crate) fn build_lock(target: &Path, wait: std::time::Duration) -> Option<Bui
         crate::util::lock(&crate::util::building::HELD).remove(&path);
         return None;
     };
-    let lock = BuildLock(file, path);
+    let lock = BuildLock(crate::util::Locked::held(file), path);
     let began = std::time::Instant::now();
     loop {
         let quiet = lock.0.metadata().and_then(|m| m.modified()).map(|at| at.elapsed().unwrap_or_default());

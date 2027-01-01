@@ -4895,6 +4895,7 @@
           "default": [
             "DescribeMacro",
             "DescribeEnv",
+            "DescribeOption",
             "cmditem"
           ],
           "description": "the commands that announce the documentation of a command or environment, without the backslash",
@@ -6147,7 +6148,7 @@
         },
         "probe_seconds": {
           "default": 20,
-          "description": "most seconds one probe document may take (a package tried for a command the run lacks). One it stops counts as untried. 0 = no limit",
+          "description": "most seconds the packages tried in one lint run for names it lacks may take together. One stopped or not begun counts as untried. 0 = no limit",
           "minimum": 0,
           "type": "integer",
           "x-affects": [
@@ -6177,7 +6178,7 @@
           "x-example": "`\\includegraphics[width=5cm]` loads graphicx, whose definition takes the key, not graphics"
         },
         "provider_steps": {
-          "default": 100000000,
+          "default": 30000000,
           "description": "tokens one such run may read. Past them the package does not take the call. The same on every machine",
           "minimum": 0,
           "type": "integer",
@@ -8583,9 +8584,10 @@
             "FORCE_SOURCE_DATE",
             "OSFONTDIR",
             "LANG",
-            "LC_*"
+            "LC_*",
+            "MTX_*="
           ],
-          "description": "the environment variables `os.getenv` answers in a document's Lua, `*` at the end for any rest. Another one is unknown, since what the code prints ends in reports. Only your own config sets them",
+          "description": "the environment variables `os.getenv` answers in a document's Lua, `*` at the end for any rest, `NAME=value` answers that value, `NAME=` none. Another one is unknown, since what the code prints ends in reports. Only your own config sets them",
           "items": {
             "type": "string"
           },

@@ -34,8 +34,10 @@ impl TypePlugin for Class {
         let node = snapshot::read(cx.doc, at, &[0], true)?;
         let given: Vec<String> = snapshot::list(&node).iter().map(|k| k.key.clone()).collect();
         let hint = hints(&name);
+        let complaining = crate::queries::query::complaining_options(a, &name);
         let mut offered: Vec<Json> = crate::queries::query::package_options(a, &name)
             .into_iter()
+            .filter(|(o, _)| complaining.get(o) != Some(&true))
             .map(|(o, default)| json!({ "name": o, "default": default, "hint": hint.contains(&o) }))
             .collect();
         let missing: Vec<Json> = hint

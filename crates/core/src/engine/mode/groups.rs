@@ -306,6 +306,13 @@ impl Machine<'_> {
                 None => Breaks::default(),
             };
             self.writes_land(0);
+            let back = material & BOXED != 0 || natural.is_some_and(|left| left.boxes > 0);
+            // `page.held` is set where the routine ships.
+            if back {
+                self.page_part_back();
+            } else if self.fixed_engine_int("page.held") != Some(1) && !self.local_output() {
+                self.page_part_kept();
+            }
             let sure = self.page_touched || natural.is_some_and(|left| left.boxes > 0);
             self.page_touched |= list.is_none() && breaks.is_empty() && material & BOXED != 0;
             if self.page_touched {

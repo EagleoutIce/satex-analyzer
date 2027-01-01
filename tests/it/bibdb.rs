@@ -270,6 +270,8 @@ fn a_field_given_twice_keeps_the_one_its_reader_reads() {
     }
     assert_eq!(said(&bst, code), [("dup".to_string(), "gives `title` twice. BibTeX reads the first".to_string())]);
     assert_eq!(said(&bl, code), [("dup".to_string(), "gives `title` twice. biber reads the last".to_string())]);
+    let at = bst.iter().find(|r| r["code"] == code).map(|r| (r["line"].as_u64(), r["col"].as_u64()));
+    assert_eq!(at, Some((Some(6), Some(3))), "{bst:?}");
     let kept_first = "@article{dup,\n  author = {A. Uthor},\n  title = {First},\n  journal = {J},\n  year = 2001\n}\n";
     let kept_last = "@article{dup,\n  author = {A. Uthor},\n  journal = {J},\n  year = 2001,\n  title = {Second}\n}\n";
     assert_eq!(fixed(&bst, code, bib), (kept_first.to_string(), vec!["safe".to_string()]));

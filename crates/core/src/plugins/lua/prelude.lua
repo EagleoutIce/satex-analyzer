@@ -79,8 +79,16 @@ math.random = function(...) satex.random() if lost then return marker end return
 -- What follows an unknown seed is unknown.
 math.randomseed = function(x) lost = not rawpcall(type, x) if not lost then seed(x) end end
 math.ldexp = function(m, e) return m * 2.0 ^ e end
--- No precompiled chunks.
-load = function(chunk, name, _, ...) return textload(chunk, name, "t", ...) end
+-- Lua checks no bytecode, so none is run: what stands for a dump holds the text of its function.
+local DUMP = "\27satex\n"
+string.dump = function(f) return sources[f] and DUMP .. sources[f] or satex_unknown_text end
+load = function(chunk, name, mode, ...)
+  if type(chunk) == "string" and string.byte(chunk) == 27 and (mode == nil or find(mode, "b", 1, true)) then
+    if string.sub(chunk, 1, #DUMP) ~= DUMP then unknown() end
+    chunk = string.sub(chunk, #DUMP + 1)
+  end
+  return textload(chunk, name, "t", ...)
+end
 _G.loadstring = satex.jit and function(...) return load(...) end or load
 -- The terminal is not the document.
 print = function() end
@@ -119,7 +127,7 @@ package.searchers = {
   end,
 }
 setmetatable(package.loaded, { __index = function(_, name) if harfbuzz[name] then return _G[name] end end })
-local starts = {}
+local take_loader
 function require(name)
   local loaded = package.loaded
   if loaded[name] ~= nil then return loaded[name] end
@@ -133,7 +141,7 @@ function require(name)
       if not ok and is_unknown(r) then loaded[name] = marker end
       if not ok then error(r, 0) end
       if r ~= nil then loaded[name] = r elseif loaded[name] == nil then loaded[name] = true end
-      if starts[name] then starts[name]() end
+      take_loader()
       return loaded[name]
     end
   end
@@ -196,7 +204,8 @@ local function setter(kind)
   end
 end
 local t = libs.tex
-t.count, t.dimen = registers("count"), registers("dimen")
+t.count, t.dimen, t.attribute = registers("count"), registers("dimen"), registers("attribute")
+t.getattribute, t.setattribute = function(k) return satex.register_get("attribute", k) end, setter("attribute")
 t.getcount = function(k) return satex.register_get("count", k) end
 t.getdimen = function(k) return satex.register_get("dimen", k) end
 t.setcount, t.setdimen, t.settoks = setter("count"), setter("dimen"), setter("toks")
@@ -231,11 +240,24 @@ local top = setmetatable({}, {
   end,
   __newindex = function() unknown() end,
 })
+-- `ptr`, whose number is unknown, names the top. A sum with it is an unknown number.
+local function sum() return satex_unknown_whole end
+local ptr = setmetatable({}, { __add = sum, __sub = sum, __unm = sum, __eq = unknown, __lt = unknown, __le = unknown,
+  __concat = function() return satex_unknown_text end, __tostring = unknown, __index = unknown })
 t.nest = setmetatable({}, {
-  __index = function(_, k) if k == "top" then return top end return marker end,
+  __index = function(_, k)
+    if k == "ptr" then return ptr end
+    if k == "top" or rawequal(k, ptr) then return top end
+    return marker
+  end,
   __newindex = function() unknown() end,
   __len = function() unknown() end,
 })
+-- `tex.get` reads what the field of that name does, `tex.set` writes it.
+t.get = function(k, whole) if whole ~= nil then return marker end return satex.tex_index(k) end
+t.set = function(...)
+  if select("#", ...) ~= 2 or not satex.parameter_set(...) then unknown() end
+end
 t.forcehmode = function(indented) satex.forcehmode(indented == true) end
 t.runtoks = function(f)
   if type(f) ~= "function" then unknown() end
@@ -245,7 +267,10 @@ t.runtoks = function(f)
   if not r[1] then error(r[2], 0) end
 end
 tex = setmetatable(t, {
-  __index = function(_, k) return satex.tex_index(k) end,
+  __index = function(_, k)
+    if fields.tex[k] == "function" then return unknown_function end
+    return satex.tex_index(k)
+  end,
   __newindex = function(self, k, v) if not satex.parameter_set(k, v) then rawset(self, k, v) end end,
 })
 
@@ -263,11 +288,21 @@ font = partly({
   define = function() return satex.new_font() end,
 }, "font")
 -- `kpse.new`: another program's search, which finds what satex does not know.
-kpse = partly({ find_file = libs.kpse.find_file, new = function() return marker end }, "kpse")
+kpse = partly({ find_file = libs.kpse.find_file, var_value = libs.kpse.var_value, new = function() return marker end }, "kpse")
+-- The folders the run made.
+local made = {}
+local function plain(file) return (string.gsub(string.gsub(file, "/+", "/"), "^%./", "")) end
+local function in_made(file) return made[string.match(plain(file), "^(.*)/[^/]*$")] end
+local function attributes(file, field)
+  if type(file) ~= "string" or not made[plain(file)] then return libs.lfs.attributes(file, field) end
+  if field == nil then return { mode = "directory", size = marker, modification = marker } end
+  return field == "mode" and "directory" or marker
+end
+local function file_mode(file) return attributes(file, "mode") end
 lfs = partly({
-  attributes = libs.lfs.attributes,
-  isfile = function(p) return libs.lfs.attributes(p, "mode") == "file" end,
-  isdir = function(p) return libs.lfs.attributes(p, "mode") == "directory" end,
+  attributes = attributes,
+  isfile = function(p) return file_mode(p) == "file" end,
+  isdir = function(p) return file_mode(p) == "directory" end,
 }, "lfs")
 local backend = { getcreationdate = libs.pdf.getcreationdate }
 -- LuaTeX manual, "The PDF backend": these texts have no interaction with TeX's token lists of the same names.
@@ -331,7 +366,11 @@ callback = partly({
     end
     -- Whether `f` names the job as satex's `\jobname` does, as lualatexquotejobname.lua's quotes do.
     local names = name == "process_jobname" and ty == "function" and libs.callback.names_job(f)
-    if not harmless[name] and not names then unknown() end
+    if name == "process_input_buffer" or name == "define_font" then
+      if f then satex.unheard(name) end
+    elseif not harmless[name] and not names then
+      unknown()
+    end
     return number
   end,
   find = function(name) return registered[name] end,
@@ -341,8 +380,12 @@ lpeg = libs.lpeg
 
 -- What Lua hands to a program or does to a file is noted, and its result unknown.
 local function runs(name) return function(command) satex.program(name, command) return marker end end
+-- What is not there is neither moved nor removed.
 local function changes(name)
   return function(file, to)
+    if (name == "os.rename" or name == "os.remove") and file_mode(file) == nil then
+      return nil, file .. ": No such file or directory", 2
+    end
     satex.file(name, file)
     if to ~= nil then satex.file(name, to) end
     return marker
@@ -350,7 +393,7 @@ local function changes(name)
 end
 -- A file opened for writing: what it holds is unknown to a later read.
 local function written(name, mode)
-  if not satex.file("io.open", name) or find(mode, "+", 1, true) then return marker end
+  if not (satex.file("io.open", name) or in_made(name)) or find(mode, "+", 1, true) then return marker end
   local f = {}
   function f:write() return self end
   function f:flush() return self end
@@ -401,6 +444,16 @@ do
   for name, n in pairs { byte = -1, char = 1, find = -1, format = 1, gsub = 2, len = 1, lower = 1, match = -1, rep = 1,
     reverse = 1, sub = 1, upper = 1 } do
     string[name] = satex.pure(string[name], n)
+  end
+  -- `;` parts the paths of a list on Windows, elsewhere `:`: how ConTeXt's libraries tell the systems apart.
+  string.find = satex.pure(find, -1, function(_, what, _, plain)
+    if what ~= ";" or not plain then unknown() end
+    if os.type == "windows" then return satex_unknown_natural end
+  end)
+  for name, f in pairs(math) do
+    if type(f) == "function" and name ~= "random" and name ~= "randomseed" and satex.debug.getinfo(f, "S").what == "C" then
+      math[name] = satex.pure(f, name == "modf" and 2 or 1)
+    end
   end
   tonumber = satex.pure(tonumber, 1)
   string.bytes = walking(function(s, i) return byte(s, i), nil, 1 end)
@@ -474,8 +527,9 @@ local function on_own(n)
   if of ~= own and of ~= whatsit then unknown() end
   return of
 end
-local node_field = getmetatable(node).__index
-getmetatable(node).__index = function(t, name)
+for _, library in ipairs { node, node.direct } do
+local node_field = getmetatable(library).__index
+getmetatable(library).__index = function(t, name)
   local known = node_field(t, name)
   if known ~= unknown_function then return known end
   if name == "new" then return a_node end
@@ -484,13 +538,17 @@ getmetatable(node).__index = function(t, name)
     return function(...) for _, n in ipairs { ... } do satex.append(on_own(n) == whatsit) end end
   end
   if find(name, "^set") or name == "unset_attribute" or name == "free" then return on_own end
+  if find(name, "^get") or name == "has_attribute" then return function(n) on_own(n) return marker end end
+  if name == "todirect" or name == "tonode" then return function(n) on_own(n) return n end end
   return known
 end
+end
 
--- The clock is unknown.
+-- The clock is unknown but for the assumed date.
 local env
-env = partly({ date = libs.os.date, gettimeofday = function() return marker end,
+env = partly({ selfdir = satex_unknown_path_text, date = libs.os.date, gettimeofday = function() return marker end,
   clock = function() return marker end, time = function() return marker end,
+  difftime = function() return marker end,
   execute = function(command) if command ~= nil then satex.program("os.execute", command) end return marker end,
   spawn = runs("os.spawn"), exec = runs("os.exec"), kpsepopen = runs("os.kpsepopen"),
   remove = changes("os.remove"), rename = changes("os.rename"),
@@ -503,7 +561,15 @@ env = partly({ date = libs.os.date, gettimeofday = function() return marker end,
   end }, "os")
 os = env
 lfs.chdir = function(dir) if dir ~= "." then satex.chdir() end return marker end
-for _, n in ipairs { "mkdir", "mkdirp", "rmdir", "touch", "link" } do lfs[n] = changes("lfs." .. n) end
+lfs.mkdir = function(dir)
+  local old = file_mode(dir)
+  local there = satex.file("lfs.mkdir", dir)
+  if old ~= nil then return nil, "File exists", 17 end
+  if not (there or in_made(dir)) then return marker end
+  made[plain(dir)] = true
+  return true
+end
+for _, n in ipairs { "mkdirp", "rmdir", "touch", "link" } do lfs[n] = changes("lfs." .. n) end
 
 arg = setmetatable({}, { __index = function(_, i) return satex.argument(i) end, __pairs = function() unknown() end,
   __len = function() unknown() end })
@@ -535,10 +601,14 @@ local function loader_table(t, name)
     return kind
   end })
 end
-function starts.luaotfload()
+-- Which of its files sets it differs between releases: `luaotfload-main.lua` in 2019, later `luaotfload.lua`.
+local taken
+function take_loader()
   local loader = rawget(_G, "luaotfload")
   if type(loader) ~= "table" then return end
-  loader.main = function()
+  local main = rawget(loader, "main")
+  if main == nil or rawequal(main, taken) then return end
+  taken = function()
     if rawget(loader, "aux") then return end
     for _, name in ipairs { "luaotfload@noligature", "luaotfload_color_attribute", "luaotfload.letterspace_done" } do
       luatexbase.new_attribute(name)
@@ -551,7 +621,10 @@ function starts.luaotfload()
     end
     -- Each of the loader's own descriptions starts with its name.
     local text = satex_unknown_loader_text
-    local entry = setmetatable({}, { __index = function(_, k) return k == "func" and marker or text end })
+    local function entry(name)
+      local text = satex.loader_added(name) or text
+      return setmetatable({}, { __index = function(_, k) if k == "func" then return unknown_function end return text end })
+    end
     for _, name in ipairs {
       "define_font", "find_opentype_file", "find_truetype_file", "finish_pdffile", "glyph_info", "glyph_stream_provider",
       "hpack_filter", "post_linebreak_filter", "pre_linebreak_filter", "wrapup_run",
@@ -562,7 +635,7 @@ function starts.luaotfload()
       -- not hold, under whatever field (`description`, since 2026-11 `identifier`). The other table `in_callback` reads has
       -- the name.
       for _, lists in ipairs(satex.held(luatexbase.in_callback)) do
-        if lists[name] == nil then lists[name] = { entry } end
+        if lists[name] == nil then lists[name] = { entry(name) } end
       end
     end
     if rawget(_G, "fonts") == nil then rawset(_G, "fonts", loader_table({}, "fonts")) end
@@ -582,6 +655,7 @@ function starts.luaotfload()
     }, "aux")
     loader_table(loader, "luaotfload")
   end
+  loader.main = taken
 end
 
 -- What LuajitTeX's globals are beside LuaTeX's (`luajittex --luaonly`).

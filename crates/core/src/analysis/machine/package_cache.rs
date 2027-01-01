@@ -763,6 +763,9 @@ fn encode_effect(e: &Effect) -> Result<Vec<u8>, postcard::Error> {
 
 type Relocated = std::sync::Arc<HashMap<Span, Span>>;
 
+/// What a fitting segment read, for [`Machine::tell_clock`].
+type Told = (Vec<(Sym, u8)>, Vec<crate::engine::env::Guard>);
+
 fn decoded<T>(syms: &[Sym], files: &[FileId], moved: &Relocated, read: impl FnOnce() -> Option<T>) -> Option<T> {
     codec::with(Mode::Decode { syms: syms.to_vec(), files: files.to_vec(), moved: moved.clone() }, read).0
 }
@@ -2126,6 +2129,7 @@ impl Machine<'_> {
             minted: _,
             clock: _,
             clock_read_at: _,
+            clock_uses: _,
             stubs: _,
             stub_said: _,
             out: _,
@@ -2179,6 +2183,10 @@ impl Machine<'_> {
             name_token: _,
             def_command: _,
             own_files: _,
+            build_ids: _,
+            test_at: _,
+            asked: _,
+            named: _,
             looked: _,
             hash_files: _,
             file_ids: _,
@@ -2740,7 +2748,9 @@ impl Machine<'_> {
         self.watch_flush();
         let quiet = self.env.watch_quiet(true);
         let (cache, clock) = (load.cache.clone(), std::time::Instant::now());
+        self.settle_clock();
         let end = self.replay_chain(load, resume, lines);
+        self.clock_told();
         self.out.timings.served(&cache, clock.elapsed());
         self.env.watch_quiet(quiet);
         end
@@ -3048,10 +3058,13 @@ impl Machine<'_> {
     }
 
     fn try_segment(&mut self, node: &Node, base: &Path) -> Result<Relocated, String> {
-        self.unnoted(|m| crate::project::overlay::tried(|| m.segment_fits(node, base)))
+        let (moved, (read, guards)) =
+            self.unnoted(|m| crate::project::overlay::tried(|| m.segment_fits(node, base)))?;
+        self.tell_clock(read.into_iter(), &guards);
+        Ok(moved)
     }
 
-    fn segment_fits(&self, node: &Node, base: &Path) -> Result<Relocated, String> {
+    fn segment_fits(&self, node: &Node, base: &Path) -> Result<(Relocated, Told), String> {
         let roots = self.cache_roots();
         for (path, hash) in &node.stamps {
             let path = roots.decode(path);
@@ -3117,6 +3130,10 @@ impl Machine<'_> {
                 return Err("a test on a value it passes on comes out differently".into());
             }
         }
+        let renamed = |e: &Expr| e.renamed(&here);
+        let guards = reads.guards.iter().filter_map(|(a, r, b, out)| Some((renamed(a)?, *r, renamed(b)?, *out)));
+        let read = reads.bindings.iter().filter_map(|(sym, bits, _)| Some((here(*sym)?, *bits))).collect();
+        let told: Told = (read, guards.collect());
         if reads.flows.iter().any(|e| e.eval(&leaf).is_none()) {
             return Err("a value it passes on is unknown here".into());
         }
@@ -3129,7 +3146,7 @@ impl Machine<'_> {
                 return Err(format!("{} is too long to copy", self.out.interner.cs(sym)));
             }
         }
-        Ok(Relocated::new(moved))
+        Ok((Relocated::new(moved), told))
     }
 
     fn adopt_keys(
@@ -3423,6 +3440,9 @@ impl Machine<'_> {
         let mut values: HashMap<Sym, i64> = HashMap::default();
         let mut texts: HashMap<Sym, (Rc<[Token]>, Vec<Hole>)> = HashMap::default();
         for (sym, b, _) in &st.bindings {
+            if let Some(amb) = b.as_ref().and_then(|b| b.amb.as_ref()) {
+                self.pass_clock(*sym, amb);
+            }
             match b.as_ref().and_then(|b| Some((b, b.amb.as_ref()?))) {
                 Some((_, Amb::Int(expr))) => _ = values.insert(*sym, expr.eval(&leaf).ok_or(unknown)?),
                 Some((b, Amb::Text(holes))) => {
@@ -3451,7 +3471,12 @@ impl Machine<'_> {
         }
         origins.extend(st.origins.iter().copied());
         if let Some(rec) = self.package_capture.as_mut() {
-            rec.log.origins.extend(st.origins.iter().copied());
+            // By the numbers this load gave: what it says of them moves again where the recording is served.
+            let given = |&((kind, index), counter): &((RegKind, u16), u8)| {
+                let index = i64::from(index) + shift.get(&counter).copied().unwrap_or(0);
+                Some(((kind, u16::try_from(index).ok()?), counter))
+            };
+            rec.log.origins.extend(st.origins.iter().filter_map(given));
         }
         for (path, _, entry) in &st.files {
             let path = roots.decode(path);
@@ -4204,6 +4229,7 @@ const SEGMENT_TOKENS: u64 = 20_000;
 
 impl Machine<'_> {
     fn start_segment(&mut self) {
+        self.settle_clock();
         let Some(rec) = self.package_capture.as_ref() else { return };
         let log = self.out.graph.log();
         let marks = Marks {
@@ -4648,6 +4674,9 @@ impl Machine<'_> {
         let noting = self.env.touched.noting(false);
         let node = self.encode_segment(mark);
         self.env.touched.noting(noting);
+        if node.is_some() {
+            self.clock_told();
+        }
         let Some(mut node) = node else {
             return self.spoil_recording("a segment could not be written");
         };
@@ -5438,6 +5467,8 @@ impl Machine<'_> {
         }
         let (guards, kept) = self.env.take_guards();
         flows.extend(kept);
+        let ambs: Vec<_> =
+            (effect.bindings.iter()).filter_map(|(s, b, _)| Some((*s, b.as_ref()?.amb.clone()?))).collect();
         let mut leaves: Vec<Sym> =
             flows.iter().filter_map(|e| if let Expr::Leaf(sym) = **e { Some(sym) } else { None }).collect();
         leaves.sort();
@@ -5445,6 +5476,8 @@ impl Machine<'_> {
         flows.retain(|e| !matches!(**e, Expr::Leaf(_)));
         flows.extend(leaves.into_iter().map(|sym| Rc::new(Expr::Leaf(sym))));
         let Mode::Hash { seen: places, .. } = hashed else { unreachable!("the hash mode comes back") };
+        self.tell_clock(read_bindings.iter().map(|(sym, bits, _)| (*sym, *bits)), &guards);
+        ambs.iter().for_each(|(sym, amb)| self.pass_clock(*sym, amb));
         let reads = Reads { copies, bindings: read_bindings, places, gaps, guards, flows };
 
         let mut stamps = Vec::new();

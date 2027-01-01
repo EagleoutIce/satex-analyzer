@@ -48,7 +48,7 @@ fn scope_at_a_position_in_a_subfile() {
 /// siunitx binds its units in a group while it loads, and for the body at `\begin{document}`.
 #[test]
 fn a_name_bound_in_a_group_and_again_outside_is_in_scope() {
-    if !crate::support::installed() {
+    if !crate::support::installed_file_has("siunitx.sty", "") {
         return;
     }
     let text = "\\documentclass{article}\n\\usepackage{siunitx}\n\\begin{document}\nx\n\\end{document}\n";

@@ -199,7 +199,8 @@ pub fn reading(analysis: &Analysis, found: Vec<Record>) -> Reading {
     }
     page.truncate(page.trim_end().len());
     let ends = analysis.coverage().ended() && !analysis.facts.diagnostics.iter().any(|d| d.code == Code::MissingEnd);
-    let (files, runs) = (analysis.build_files.clone(), (*analysis.written_runs).clone());
+    let files = if analysis.starts_anew() { Vec::new() } else { analysis.build_files.clone() };
+    let runs = (*analysis.written_runs).clone();
     Reading { found, page, ends, left: BuildPending { files, runs, ..Default::default() } }
 }
 
