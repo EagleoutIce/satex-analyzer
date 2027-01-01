@@ -157,7 +157,7 @@ export default [
     expect: [{ firstSeen: /^\\textbf\{/ }],
     steps: 'hello.tex, built, PDF Type mode; click after "world!", Enter, `\\t` at a hand\'s pace: \\textbf first from the list\'s first draw' },
   { kind: 'user', name: 'u-pdf-hover-stays', pdf: true, source: '\\documentclass{article}\n\\newcommand{\\greet}[1]{Hello, #1!}\n\\begin{document}\nSo \\greet{world} and more words here.\n\\end{document}\n', word: { word: 'world!' },
-    do: [{ hover: { sel: '#play-pdf .pdf-orig-macro' } }, { until: { sel: '.tip-note', visible: true }, ms: 5000 },
+    do: [{ until: { sel: '#play-pdf .pdf-orig-macro', visible: true } }, { hover: { sel: '#play-pdf .pdf-orig-macro' } }, { until: { sel: '.tip-note', visible: true }, ms: 5000 },
       { js: `(() => { const el = document.querySelector('#play-pdf .pdf-orig-macro'), r = el.getBoundingClientRect(), n = self.satexTip.note.el;
         self.__hov = { x: r.left + r.width * 0.6, y: r.top + r.height / 2, flips: [], title: el.dataset.title ?? el.title };
         new MutationObserver(() => self.__hov.flips.push(n.hidden)).observe(n, { attributes: true, attributeFilter: ['hidden'] }); return !n.hidden; })()` },

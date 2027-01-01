@@ -54,6 +54,7 @@ export async function user(p, sc) {
     await d.until('quiet', 300000, 1200);
   }
   let last = null;
+  const carets = [];
   const before = await d.text();
   for (const [i, a] of (sc.do ?? []).entries()) {
     const t0 = Date.now(), r0 = rests() + waited, errs0 = p.errors.length;
@@ -146,6 +147,7 @@ export async function user(p, sc) {
       else await d.step({ ...a, rest: false });
     } catch (e) { fail(`step ${i + 1} ${J(a).slice(0, 80)}: ${String(e?.message ?? e).slice(0, 200)}`); await p.shot(`${sc.name}-step${i + 1}.png`).catch(() => {}); return res; }
     await pause(a.pause ?? 150);
+    if (sc.pdf) carets.push(await p.eval('self.satexPdfCaret?.()?.at ?? null').catch(() => null));
     const ms = Math.round(Date.now() - t0 - (rests() + waited - r0));
     // the action's effect ends before the next one, unless either is about what happens meanwhile (an echo lasts only
     // until the build lands: at rest there is none to see)
@@ -159,6 +161,7 @@ export async function user(p, sc) {
   }
   const t = await d.text();
   res.info.text = t;
+  res.info.carets = carets;
   for (const e of sc.expect ?? []) {
     if (e.has && !e.has.test(t)) fail(`the text lacks ${e.has}: ${J(t.slice(0, 300))}`);
     if (e.not && e.not.test(t)) fail(`the text has ${e.not}: ${J(t.match(e.not)[0])}`);
@@ -190,5 +193,6 @@ export async function user(p, sc) {
     }
   }
   if (res.fails.length) await p.shot(`${sc.name}-end.png`).catch(() => {});
+  if (res.fails.length && carets.length) fail(`the caret after each step: ${J(carets)}`);
   return res;
 }

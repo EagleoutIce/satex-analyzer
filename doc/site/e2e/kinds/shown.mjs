@@ -65,8 +65,10 @@ export async function shown(p, sc) {
       if (left) res.fails.push(`${name}: a preview stays over the landed page, ${say(left.page)} bp off it${left.lost.length ? `, ${J(left.lost.slice(0, 5))} not in it` : ''}`);
       const first = of(got.snaps[0]), last = of(got.snaps.at(-1)), max = Math.max(...[last.typed, last.page].map(([, x, y]) => Math.hypot(x, y)));
       rows.push([name, say(first.typed), say(last.typed), say(last.page), last.lost.slice(0, 4).join(' ') + (last.lost.length || last.news.length ? ` / ${last.news.slice(0, 4).join(' ')}` : ''), got.drawn]);
-      if (process.env.E2E_DUMPFRAMES) writeFileSync(join(ctx.out, `${sc.name}-${rows.length}.json`), J(got));
-      if (max > (pl.max ?? sc.max ?? 1.5) || last.lost.length) res.fails.push(`${name}: shown ${say(last.page)} bp off the build${last.lost.length ? `, ${J(last.lost.slice(0, 5))} not in it (it has ${J(last.news.slice(0, 5))})` : ''}`);
+      const red = max > (pl.max ?? sc.max ?? 1.5) || last.lost.length > 0;
+      // What a red step drew is kept: a later round writes over the others.
+      if (red || process.env.E2E_DUMPFRAMES) writeFileSync(join(ctx.out, `${sc.name}-${rows.length}${red ? '-red' : ''}.json`), J(got));
+      if (red) res.fails.push(`${name}: shown ${say(last.page)} bp off the build${last.lost.length ? `, ${J(last.lost.slice(0, 5))} not in it (it has ${J(last.news.slice(0, 5))})` : ''}`);
     }
   }
   const table = ['| place | typed, after the key | typed, before the landing | page, before the landing | shown only / built only | layouts |', '|---|---|---|---|---|---|', ...rows.map((r) => `| ${r.join(' | ')} |`)].join('\n');
