@@ -466,7 +466,7 @@ jobs:
       TEXDB_SATEX: ${{ github.workspace }}/target/ci/satex
     steps:
       - name: Install Chromium
-        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends chromium git ca-certificates poppler-utils zstd
+        run: apt-get -o Acquire::Retries=5 update && apt-get -o Acquire::Retries=5 install -y --no-install-recommends chromium git ca-certificates poppler-utils
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
@@ -481,6 +481,9 @@ jobs:
             target/ci/times.txt
           key: ${{ needs.build-linux.outputs.binaries }}
           fail-on-cache-miss: true
+      # only now: where zstd is, the cache action looks for an entry packed with it, and the build's image packs without
+      - if: matrix.part == 'scripts'
+        run: apt-get -o Acquire::Retries=5 install -y --no-install-recommends zstd
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
