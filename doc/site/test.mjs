@@ -343,7 +343,17 @@ async function browser() {
       for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, modifiers, windowsVirtualKeyCode: { Enter: 13, Escape: 27, F2: 113, Tab: 9, Backspace: 8, ArrowLeft: 37, z: 90 }[key] ?? 0, ...(key === 'Enter' ? { text: '\r' } : {}) });
     };
     const mouse = async (x, y, opts = {}) => { for (const t of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type: t, x, y, button: 'left', clickCount: 1, ...opts }); };
-    const spot = async (needle, at = 1) => (await settled(needle, at)) ?? (await shot('spot-miss'), check(`find ${needle}`, false, `no ${needle} in the editor of ${await js(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent`)}: ${await js(`return document.querySelectorAll('.cm-line').length + ' lines: ' + [...document.querySelectorAll('.cm-line')].map((l) => l.textContent).join(' | ').slice(0, 200) + ' / content: ' + (document.querySelector('.cm-content')?.textContent ?? '').slice(0, 100)`)}`), [0, 0]);
+    const shownText = () => js(`
+      const tab = document.querySelector('#play-tabs [aria-selected=true]')?.textContent;
+      const lines = [...document.querySelectorAll('.cm-line')].map((l) => l.textContent);
+      return tab + ': ' + lines.length + ' lines: ' + lines.join(' | ').slice(0, 200);`);
+    const spot = async (needle, at = 1) => {
+      const found = await settled(needle, at);
+      if (found) return found;
+      await shot('spot-miss');
+      check(`find ${needle}`, false, `not in the editor of ${await shownText()}`);
+      return [0, 0];
+    };
     // The editor renders a file's lines only a moment after its tab is chosen.
     const settled = async (needle, at) => { for (let i = 0; i < 25; i++, await sleep(200)) { const p = await place(needle, at); if (p) return p; } return null; };
     const place = (needle, at = 1) => js(`for (const l of document.querySelectorAll('.cm-line')) { const i = l.textContent.indexOf(${JSON.stringify(needle)}); if (i < 0) continue;

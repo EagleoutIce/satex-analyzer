@@ -892,7 +892,6 @@ async function shiftScenario(p, sc) {
       saw ||= run;
       said.push([Math.round(performance.now() - t0), run, line.textContent.slice(0, 90)]);
     };
-    say();
     new MutationObserver(say).observe(pane, { attributes: true, attributeFilter: ['class'] });
     new MutationObserver(say).observe(line, { childList: true, characterData: true, subtree: true });
     document.getElementById('pdf-compile').click();
@@ -900,7 +899,8 @@ async function shiftScenario(p, sc) {
       const run = !!document.querySelector('#play-pdf.pdf-running'), r = rect();
       frames++;
       if (r && r0) { const d = Math.max(...r.map((v, i) => Math.abs(v - r0[i]))); if (d > max) { max = d; worst = { r0, r, status: document.getElementById('pdf-status').textContent.slice(0, 60) }; } }
-      if ((saw && !run) || performance.now() - t0 > 60000) ok({ max, frames, saw, worst, said: said.slice(0, 12) }); else requestAnimationFrame(tick);
+      if ((saw && !run) || performance.now() - t0 > 60000) ok({ max, frames, saw, worst, said: said.slice(0, 12) });
+      else requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   })`);

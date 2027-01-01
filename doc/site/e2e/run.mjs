@@ -197,7 +197,6 @@ async function siteHangs(name) {
 
 // Written after every scenario, so a stopped run still says what was red.
 function write() {
-
   const rows = picked.filter((sc) => runs.has(sc.name)).map((sc) => [sc.name, runs.get(sc.name)]).map(([name, rs]) => {
     const st = new Set(rs.map((r) => r.status === 'green-known' ? 'pass' : r.status === 'known-red' ? 'FAIL' : r.status));
     const status = st.size > 1 ? 'FLAKY' : rs[0].status;
@@ -247,7 +246,12 @@ if (URLS.length === 1 && !parts) {
   for (const { sc, round } of jobs) {
     const r = await w.run(sc, round);
     report(sc, r);
-    if (r.hung || r.dead) { w.close(); await siteHangs(sc.name); if (hung) break; w = await runner(URLS[0]); }
+    if (r.hung || r.dead) {
+      w.close();
+      await siteHangs(sc.name);
+      if (hung) break;
+      w = await runner(URLS[0]);
+    }
   }
   w.close();
 } else {

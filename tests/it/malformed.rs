@@ -14,7 +14,7 @@ const WRAPPERS: [&[u8]; 2] = [b"\\csname @@input\\endcsname body %", b"\\input{b
 
 const CUT: usize = 9;
 
-/// No mutant takes more than 842,825 steps today.
+/// Far above what any mutant takes, far below a loop that only `limits.steps` ends.
 const STEPS: u64 = 1_200_000;
 
 fn latex(dir: &Path) -> Config {
