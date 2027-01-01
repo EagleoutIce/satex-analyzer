@@ -32,12 +32,15 @@ export async function shown(p, sc) {
   const res = { name: sc.name, fails: [], perf: [], info: {} }, rows = [];
   await load(p, { ...sc, settle: true });
   for (const pl of sc.places) {
+    // the word's place is read once nothing moves any more: the click is meant for it
+    await p.key('Escape');
+    await p.drv.rest();
     const w = await wordAt(p, typeof pl.word === 'string' ? { word: pl.word } : pl.word);
     if (!w) { res.fails.push(`setup: ${pl.place}: no page word ${J(pl.word)}`); continue; }
-    await p.key('Escape');
     await p.mouse(w[2] - 0.6 * w[6], (w[1] + w[3]) / 2);
     if (!await p.until('satexPdfCaret()', 4000)) { res.fails.push(`setup: ${pl.place}: no caret`); continue; }
     await p.drv.rest();
+    (res.info.clicks ??= []).push([w, await wordAt(p, typeof pl.word === 'string' ? { word: pl.word } : pl.word), await p.eval('satexPdfCaret()')]);
     for (const [n, keys] of pl.steps.entries()) {
       const name = `${pl.place}${n ? ` / ${n + 1}` : ''}`, typed = keysOf([keys].flat());
       await p.drv.act({ mark: 'builds' });
