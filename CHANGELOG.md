@@ -139,6 +139,8 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Engine choice.** Errors before `\begin{document}` count in an input file too. [`c8c4e323a`](https://github.com/EagleoutIce/satex-analyzer/commit/c8c4e323a)
 
 ### Queries
+- `fix` **Default options.** `query feature-model` finds the defaults a package executes by any command.
+- `feat` **Possible errors.** `query occurrences` marks an error that depends on a value SaTeX does not know.
 - `perf` **Scope listing.** `query scope --all` often takes less than half the CPU time.
 - `fix` **Typeset places.** `query typeset` gives the line and column where a row begins, from 1. [`0cdd592`](https://github.com/EagleoutIce/satex-analyzer/commit/0cdd592)
 - `fix` **Query answers.** Fixed wrong results and crashes of `query controls`, `outline`, `typeset`, `files`, `dependencies` and `explain`. [`9cf700e`](https://github.com/EagleoutIce/satex-analyzer/commit/9cf700e) [`1aa49a8`](https://github.com/EagleoutIce/satex-analyzer/commit/1aa49a8) [`4790c53`](https://github.com/EagleoutIce/satex-analyzer/commit/4790c53)
@@ -181,6 +183,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Cache cleanup.** `satex cache` also counts, prunes and clears the caches of other TeX Live releases. [`2deebe831`](https://github.com/EagleoutIce/satex-analyzer/commit/2deebe831)
 
 ### Playground
+- `fix` **Place kept.** The PDF page in view stays where it is when a build changes the paper size, and a click counts where it was pressed.
 - `fix` **Typing and dialogs.** Typing and clicking in the PDF, dialogs and menus could lose or garble text. [`4760676`](https://github.com/EagleoutIce/satex-analyzer/commit/4760676) [`5373884`](https://github.com/EagleoutIce/satex-analyzer/commit/5373884) [`dce0af6`](https://github.com/EagleoutIce/satex-analyzer/commit/dce0af6)
 - `fix` **Typed rows.** Text typed at the foot of a page or above a picture keeps its line and covers nothing. [`19082b5f`](https://github.com/EagleoutIce/satex-analyzer/commit/19082b5f)
 - `fix` **Browser builds.** Fixed lost drafts, crashes, babel, plain TeX and XeLaTeX builds, text symbols and the phone layout. [`f057246`](https://github.com/EagleoutIce/satex-analyzer/commit/f057246) [`1e1e20b`](https://github.com/EagleoutIce/satex-analyzer/commit/1e1e20b) [`263787d`](https://github.com/EagleoutIce/satex-analyzer/commit/263787d)

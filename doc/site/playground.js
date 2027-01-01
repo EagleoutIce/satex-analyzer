@@ -8197,6 +8197,7 @@
     if (pdf?.parts !== token) return;
     const pages = pdfBody.querySelector('.pdf-pages');
     if (pages && pdf.wordList) pages.dataset.words = '';
+    pdfWordsTold();
     pdfSettle();
   }
   /** Drops the build under way: its worker goes, the server stops once the page's request is gone (the worker's). */
@@ -8550,6 +8551,18 @@
   /** The longest stretch of script pdfPrepare takes at once (ms), how far from the caret's row it reads the words (bp),
    * and the characters a key may type. */
   const PDF_STRETCH = 4, PDF_NEAR = 80, PDF_TYPED = Array.from({ length: 94 }, (_, i) => String.fromCharCode(33 + i));
+  /** The page in the middle of the view of `list`, or the last one above it, and where its top stands in the window. */
+  function pdfLookedAt(list) {
+    const view = list.getBoundingClientRect(), mid = view.top + view.height / 2;
+    let found = null;
+    for (const el of list.querySelectorAll('.pdf-page')) {
+      const box = el.getBoundingClientRect();
+      if (!box.height) continue;
+      if (found && box.top > mid) break;
+      found = { page: el.dataset.page, top: box.top };
+    }
+    return found;
+  }
   /** A drawn page (pdfPageDraw) shown in place of its old image. */
   function pdfPageSwap({ el, img, old }, gen) {
     if (!el.isConnected) { URL.revokeObjectURL(img.__url); return; }
@@ -8717,7 +8730,7 @@
     // table, they do not follow the editor's cursor
     const was = (pdfCaret || pdfDrag || pdfHeld()) && pdfBody.querySelector('.pdf-pages');
     // the page list shown so far and its pages, by number
-    const list = keep && pdfViewer ? pdfBody.querySelector('.pdf-pages') : null, scroll = list && [list.scrollLeft, list.scrollTop];
+    const list = keep && pdfViewer ? pdfBody.querySelector('.pdf-pages') : null, scroll = list && [list.scrollLeft, list.scrollTop], looked = list && pdfLookedAt(list);
     const old = new Map([...list?.querySelectorAll('.pdf-page') ?? []].map((el) => [el.dataset.page, el]));
     // pages made anew are put back where they stood once they load (pdfSettle); a restore still pending keeps its
     // place: it is where the viewer looked. A list that stays never leaves its place: a scroll of the viewer's
@@ -8776,6 +8789,9 @@
       list.before(...around.slice(0, at));
       list.after(...around.slice(at + 1));
       [list.scrollLeft, list.scrollTop] = scroll;
+      // the pages above may have another shape now (another paper): the page looked at stays where it is
+      const el = looked && list.querySelector(`.pdf-page[data-page="${looked.page}"]`);
+      if (el) list.scrollTop += el.getBoundingClientRect().top - looked.top;
     } else pdfBody.replaceChildren(content);
     pdfGeoList(JSON.stringify([pages, !!pdf.slice, pdfFrames(pages), !!pdfViewer]));
     pdfTagsPut();
@@ -9300,17 +9316,50 @@
     if (span) editor.select(span);
     pdfTypeIn.focus({ preventScroll: true });
   }
-  // a page image replaced between press and release (a late page drawn as it scrolls in, a build landing) takes the
-  // browser's click with it: the click goes to what stands there now
-  let pdfPress = null;
-  pdfBody.addEventListener('mousedown', (e) => { pdfPress = e.button === 0 && e.target.closest('.pdf-page') ? { el: e.target, x: e.clientX, y: e.clientY } : null; }, true);
+  // A click means the place that was pressed. A build landing or a late page drawn before the release moves the page under
+  // the resting mouse, or replaces it or takes it out and back in, and the browser then sends no click: the page sends it, to
+  // the pressed place where it stands now.
+  let pdfPress = null, pdfClick = '';
+  const pdfPageBox = (page) => pdfImg(page)?.getBoundingClientRect();
+  pdfBody.addEventListener('mousedown', (e) => {
+    pdfPress = null;
+    pdfClick = '';
+    const page = e.button === 0 && e.target.closest('.pdf-page')?.dataset.page, box = page && pdfPageBox(page);
+    if (!box?.width) return;
+    pdfPress = { x: e.clientX, y: e.clientY, page, fx: (e.clientX - box.left) / box.width, fy: (e.clientY - box.top) / box.height };
+  }, true);
+  /** Sends the click of the release `e` to the pressed place `at`, its page drawn where it is now. */
+  function pdfPressSend(at, e) {
+    const box = pdfPageBox(at.page);
+    if (!box?.width) return;
+    const clientX = box.left + at.fx * box.width, clientY = box.top + at.fy * box.height, { detail, shiftKey, altKey, ctrlKey, metaKey } = e;
+    const how = { bubbles: true, cancelable: true, view: window, clientX, clientY, detail, shiftKey, altKey, ctrlKey, metaKey };
+    // (a place scrolled out of the window has no element there: its page's image)
+    const on = document.elementFromPoint(clientX, clientY), target = on?.closest('#pdf-body .pdf-page') ? on : pdfImg(at.page);
+    target.dispatchEvent(new MouseEvent('click', how));
+    if (detail === 2) target.dispatchEvent(new MouseEvent('dblclick', how));
+  }
+  // (on the window: the browser's click may go to an element around the pages)
+  addEventListener('click', (e) => {
+    if (!e.isTrusted) return;
+    if (pdfClick === 'sent') {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    }
+    pdfClick = 'came';
+  }, true);
   addEventListener('mouseup', (e) => {
     const at = pdfPress;
     pdfPress = null;
-    if (!at || e.button !== 0 || at.el.isConnected || Math.hypot(e.clientX - at.x, e.clientY - at.y) >= 5 || !(e.target instanceof Element) || !e.target.closest('#pdf-body .pdf-page')) return;
-    const { clientX, clientY, detail, shiftKey, altKey, ctrlKey, metaKey } = e, o = { bubbles: true, cancelable: true, view: window, clientX, clientY, detail, shiftKey, altKey, ctrlKey, metaKey };
-    e.target.dispatchEvent(new MouseEvent('click', o));
-    if (detail === 2) e.target.dispatchEvent(new MouseEvent('dblclick', o));
+    if (!at || e.button !== 0 || Math.hypot(e.clientX - at.x, e.clientY - at.y) >= 5) return;
+    const box = pdfPageBox(at.page);
+    if (box && Math.hypot(box.left + at.fx * box.width - at.x, box.top + at.fy * box.height - at.y) >= 2) {
+      pdfClick = 'sent';
+      return pdfPressSend(at, e);
+    }
+    // the browser's click comes with the release, before anything else runs
+    pdfClick = 'due';
+    setTimeout(() => { if (pdfClick === 'due') pdfPressSend(at, e); });
   }, true);
   pdfBody.addEventListener('click', (e) => {
     // a third click on a word the double click selected: its paragraph (its row where the build is of another text)
@@ -18342,6 +18391,11 @@
     if (!ix) { ix = new Map(); for (const w of ws) (ix.get(w[5]) ?? ix.set(w[5], []).get(w[5])).push(w); wordIndexes.set(ws, ix); }
     return { words: ix, dpi: pdf.dpi };
   };
+  /** Whether page word `w` is to be seen: its page's image is drawn, and of the build that set the word. Read-only. */
+  self.satexPdfWordSeen = (w) => {
+    const img = pdfImg(w[0]);
+    return !!img?.classList.contains('pdf-drawn') && (!img.__build || pdfWordsOn(w[0], img.__build).includes(w));
+  };
   /** The last check's occurrences (labels, references, citations): what the keys layer shows. Read-only. */
   self.satexOccurrences = () => occurrences.map((o) => ({ ...o }));
   /** The last typeset's rows with each character's origin kind (rowOrigins): what the tint tests read. Read-only. */
@@ -18362,7 +18416,7 @@
   self.satexPageSection = () => pageSection();
   /** What doc/site/chaos.mjs reads of the page: what it shows and for which text. Read-only. */
   /** What the PDF pane still has coming: nothing at rest. A build held while a name is chosen from an open list waits for the user. */
-  const pdfDue = () => [pdfBusy && 'a build running', pdfQueued && 'a build queued', pdfAuto?.timer && pdfWatched() && !(pdfNaming() && pdfListing()) && 'a build due',
+  const pdfDue = () => [pdfBusy && 'a build running', keysHeld && 'a click waiting for its place', pdfQueued && 'a build queued', pdfAuto?.timer && pdfWatched() && !(pdfNaming() && pdfListing()) && 'a build due',
     $('play-pdf').classList.contains('pdf-running') && 'a build announced', (pdfLanding || pdfParts.size) && 'a build landing',
     pdfViewer && (pdfDrawing === pdfViewer || [...pdfWant].some((e) => e.isConnected && e.dataset.shown !== String(pdf?.gen))) && 'pages to draw',
     [...pdfPageReads].some((r) => r.view === pdfViewer) && 'pages to read'].filter(Boolean);

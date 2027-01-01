@@ -56,6 +56,8 @@ const ENDS = '\\documentclass{article}\n\\title{Ttone Tttwo}\n\\author{Aaone Aat
 const AUTHOR = '\\documentclass{article}\n\\title{Reading Words}\n\\author{A.\\textbf{} Student}\n\\date{}\n\\begin{document}\n\\maketitle\nSome words here.\n\\end{document}\n';
 const PAGE = { kind: 'user', pdf: true, settle: true, word: { word: 'words' } };
 const LONG = `\\documentclass{article}\n\\begin{document}\n${Array.from({ length: 30 }, (_, i) => `This opens part ${i + 1} of the text.\n\nHere stands zebra${i + 1} among words.\n\\newpage`).join('\n')}\n\\end{document}\n`;
+/** How far page 25's top stands from the top of the pages' view, in px. */
+const TOP_25 = `Math.abs(Math.round(document.querySelector('#play-pdf .pdf-page[data-page="25"]').getBoundingClientRect().top - document.querySelector('#play-pdf .pdf-pages').getBoundingClientRect().top))`;
 export default [
   { kind: 'user', name: 'u-root-from-scratch', do: [{ editor: '' , before: true }, { chord: 'a' }, { key: 'Backspace' }, { settle: true }, { paste: TINY }, { settle: true }],
     expect: [{ noFinding: /unreachable-file/ }],
@@ -148,10 +150,22 @@ export default [
     do: [{ pdf: 'zebra28', page: 28 }, { type: ' quokka' }, { pdf: 'zebra14', page: 14 }, { type: ' wombat' }],
     expect: [{ has: /zebra28 quokka/ }, { has: /zebra14 wombat/ }],
     steps: 'a 30-page document, built, PDF Type mode; click a word on page 28, type, the same on page 14: each lands there' },
-  { kind: 'user', name: 'u-pdf-long-click-swap', pdf: true, source: LONG, settle: true, word: { word: 'zebra1' },
-    do: [{ editor: 'opens part 25' }, { type: ' dingo', delay: 20 }, { hold: 'zebra25', page: 25 }, { type: ' quokka' }],
-    expect: [{ has: /zebra25 quokka/ }],
-    steps: 'the same; a word typed on page 25 in the editor, the mouse held on that page while the build replaces its image, then released: the caret comes as for any click' },
+  // the build is kept back and let go, so each moment of its landing is pressed or released at, whatever the machine's speed
+  ...[['held', 'landed'], ['held', 'swapped'], ['landed', 'held'], ['landed', 'swapped'], ['swapped', 'held']].map(([press, release]) => ({
+    kind: 'user', name: `u-pdf-long-click-swap-${press}-${release}`, pdf: true, source: LONG, settle: true, word: { word: 'zebra1' },
+    do: [{ editor: 'opens part 25' }, { hold: 'zebra25', page: 25, edit: ' dingo', press, release }, { type: ' quokka' }],
+    expect: [{ has: /part 25 dingo of/ }, { has: /zebra25 quokka/ }, { caretSync: true }],
+    steps: `the same; a word typed on page 25 in the editor, the mouse pressed on that page (the build ${press}) and released (${release}, \`held\`: at once): the caret comes as for any click` })),
+  { kind: 'user', name: 'u-pdf-other-paper-stays', pdf: true, settle: true, word: { word: 'zebra1' },
+    source: LONG.replace('\n', '\n\\usepackage[margin=3cm,letterpaper]{geometry}\n'),
+    do: [{ editor: 'letterpaper' }, { js: `(async () => { document.querySelector('#play-pdf .pdf-page[data-page="25"]').scrollIntoView({ block: 'start' }); await satexFrames(); return ${TOP_25}; })()` },
+      { type: ',a4paper' }, { settle: true }, { js: TOP_25 }],
+    expect: [{ js: /^[0-9]$/ }],
+    steps: 'a 30-page document on Letter paper, page 25 in view; the paper made A4 in the preamble: page 25 stays in view at its place (was: every page above grew and pushed it out)' },
+  ...[30, -30].map((push) => ({ kind: 'user', name: `u-pdf-click-page-moves-${push > 0 ? 'up' : 'down'}`, pdf: true, source: LONG, settle: true, word: { word: 'zebra1' },
+    do: [{ hold: 'zebra25', page: 25, push }, { type: ' quokka' }],
+    expect: [{ has: /zebra25 quokka/ }, { caretSync: true }],
+    steps: `the same; the mouse held on a word while the page scrolls ${push} px under it, then released: the caret stands at the pressed word (was: at what had moved there)` })),
   { kind: 'user', name: 'u-pdf-par-textb-first', pdf: true, word: { word: 'world!' },
     do: [{ pdf: 'world!' }, { key: 'Enter' }, { type: '\\t', delay: 120 }, { watch: { sel: '.type-complete li code' }, ms: 4000 }],
     expect: [{ firstSeen: /^\\textbf\{/ }],

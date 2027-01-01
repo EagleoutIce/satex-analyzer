@@ -1,4 +1,4 @@
-import { rests, slow } from '../lib.mjs';
+import { HOLD_BUILDS, rests, slow } from '../lib.mjs';
 import { load, rest, setText, pace } from '../engine.mjs';
 
 const J = JSON.stringify;
@@ -92,15 +92,27 @@ export async function user(p, sc) {
         if (!a.soon) await atRest(p);
       } else if (a.hold) {
         // the mouse pressed on a page word and released once the page's image was replaced under it (a build landing)
-        const w = await d.word({ word: a.hold, ...(a.page && { page: a.page }), scroll: [120, 200] });
-        if (!w) throw new Error(`no page word ${J(a.hold)}`);
-        const x = w[2] - 0.6 * w[6], y = (w[1] + w[3]) / 2, at = { x, y, button: 'left', clickCount: 1 };
-        await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-        await p.eval(`self.__held = document.elementFromPoint(${x}, ${y})`);
-        await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', ...at, buttons: 1 });
-        const swapped = await p.until('!self.__held.isConnected', 20000);
-        await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', ...at, buttons: 0 });
-        if (!swapped) throw new Error('the page image was never replaced while held');
+        // `edit`: typed first, its build kept back until `press` and let go then; `push`: the page moves that far under the
+        // resting mouse; `press`, `release`: when, `held` before the build lands, `landed`, or `swapped` with its page drawn
+        const at = async () => {
+          const w = await d.word({ word: a.hold, ...(a.page && { page: a.page }), scroll: [120, 200] });
+          if (!w) throw new Error(`no page word ${J(a.hold)}`);
+          return { x: w[2] - 0.6 * w[6], y: (w[1] + w[3]) / 2, button: 'left', clickCount: 1 };
+        };
+        await at();
+        if (a.edit) { await p.eval(HOLD_BUILDS); await d.type(a.edit, () => 20); await p.until('self.__releaseBuilds(true, 0) > 0', 30000); }
+        const to = await at();
+        await p.s('Input.dispatchMouseEvent', { type: 'mouseMoved', x: to.x, y: to.y });
+        await p.eval(`self.__held = document.elementFromPoint(${to.x}, ${to.y}); self.__gen = satexHealth().pdfGen`);
+        const moment = { held: () => true, landed: () => p.until('satexHealth().pdfGen > self.__gen', 60000), swapped: () => p.until('!self.__held.isConnected', 60000) };
+        const go = () => a.edit && p.eval('self.__releaseBuilds()');
+        if (a.press && a.press !== 'held') await go();
+        if (!await moment[a.press ?? 'held']()) throw new Error(`no build ${a.press}`);
+        await p.s('Input.dispatchMouseEvent', { type: 'mousePressed', ...to, buttons: 1 });
+        if (!a.press || a.press === 'held') await go();
+        if (a.push) await p.eval(`document.querySelector('#play-pdf .pdf-pages').scrollTop += ${a.push}`);
+        if (!await moment[a.release ?? 'held']()) throw new Error(`no build ${a.release} while the mouse was held`);
+        await p.s('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, buttons: 0 });
         await atRest(p);
       } else if (a.ts) {
         await d.act({ press: { sel: '.side-tabs [data-panel=play-typeset]' } }); await atRest(p);

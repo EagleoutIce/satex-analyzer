@@ -70,20 +70,31 @@
     const w = keep.at(t.nth ?? 0);
     return w && { w, dpi: ix.dpi };
   }
+  const SEEN_MS = 10000;
   /** A page word's box in client px: [left, top, right, bottom, scale]; with `scroll` ([top, bottom] margins, default
-   * [120, 200]) its page scrolled to bring it into view first. */
+   * [120, 200]) its page scrolled to bring it into view first. A hand aims at what it sees: a page still to be drawn, that
+   * shows the build before or moves is waited for. */
   async function wordBox(t) {
     // (a word of a hidden page, a slide's earlier step, has no box: a click on it went to the window's corner)
     const hit = wordOf({ ...t, laid: true });
     if (!hit) return null;
-    const { w, dpi } = hit, img = () => document.querySelector(`#play-pdf .pdf-page[data-page="${w[0]}"] img`);
+    let { w } = hit;
+    const { dpi } = hit, img = () => document.querySelector(`#play-pdf .pdf-page[data-page="${w[0]}"] img`);
     const box = () => { const i = img(), r = i.getBoundingClientRect(), k = r.width / (i.naturalWidth * 72 / dpi); return [r.left + w[1] * k, r.top + w[2] * k, r.left + w[3] * k, r.top + w[4] * k, k, w[0], w[5]]; };
     if (!img()) return null;
     if (t.scroll) {
       const [top, bottom] = Array.isArray(t.scroll) ? t.scroll : [120, 200], sc = document.querySelector('#play-pdf .pdf-pages').getBoundingClientRect(), b = box();
       if (b[1] < sc.top + top || b[1] > sc.bottom - bottom) { document.querySelector('#play-pdf .pdf-pages').scrollTop += b[1] - (sc.top + sc.height * 0.4); await self.satexFrames(); }
     }
-    return box();
+    let at = null;
+    for (const end = performance.now() + SEEN_MS; performance.now() < end;) {
+      const was = at;
+      at = img() && box();
+      if (self.satexPdfWordSeen?.(w) !== false && was && at && at.slice(0, 4).every((v, i) => Math.abs(v - was[i]) < 0.5)) break;
+      await self.satexFrames();
+      w = wordOf({ ...t, laid: true })?.w ?? w;
+    }
+    return at;
   }
   async function point(t) {
     if (t == null) return null;
