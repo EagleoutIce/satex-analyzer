@@ -80,6 +80,33 @@ pub fn root(site: &Path) -> PathBuf {
     site.with_file_name(format!("{}-compile", site.file_name().and_then(|n| n.to_str()).unwrap_or("site")))
 }
 
+/// The folder below `root` that no other running server builds in, and the lock that keeps it so. Two that shared one
+/// overwrote each other's texts between writing and compiling them, and removed pages the other showed.
+fn claim(root: &Path) -> std::io::Result<(PathBuf, crate::util::Locked)> {
+    let folders = std::iter::once(root.to_path_buf()).chain((1..).map(|n: u32| root.join(format!("s{n}"))));
+    for folder in folders {
+        crate::util::private_dir(&folder)?;
+        if let Some(held) = crate::cli::cache::background::try_lock(&folder.join("server.lock"))? {
+            return Ok((folder, held));
+        }
+    }
+    unreachable!("the folders do not end")
+}
+
+/// This server's folder below `root`, held as long as it runs.
+fn own(root: &Path) -> std::io::Result<PathBuf> {
+    static OWN: std::sync::Mutex<std::collections::BTreeMap<PathBuf, (PathBuf, crate::util::Locked)>> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let mut own = lock(&OWN);
+    if let Some((folder, _)) = own.get(root) {
+        return Ok(folder.clone());
+    }
+    let claimed = claim(root)?;
+    let folder = claimed.0.clone();
+    own.insert(root.to_path_buf(), claimed);
+    Ok(folder)
+}
+
 pub fn respond(
     stream: &mut std::net::TcpStream,
     method: &str,
@@ -88,7 +115,7 @@ pub fn respond(
     root: &Path,
     base: Option<&Path>,
 ) -> std::io::Result<()> {
-    let root = root.to_path_buf();
+    let root = own(root)?;
     if method == "POST" && rest == "/render" {
         return match render(&root, body) {
             Some(png) => send_fresh(stream, method, "page.png", png),
@@ -887,6 +914,16 @@ mod tests {
         std::thread::sleep(std::time::Duration::from_millis(200));
         assert!(root.join("warm/a.tex").exists(), "the first one's folder is untouched");
         drop(first);
+    }
+
+    #[test]
+    fn two_servers_of_a_site_build_in_folders_of_their_own() {
+        let root = crate::util::TestDir::new("servers");
+        let first = claim(&root).unwrap();
+        let second = claim(&root).unwrap();
+        assert_eq!((first.0.as_path(), second.0), (root.as_ref(), root.join("s1")));
+        drop(first);
+        assert_eq!(claim(&root).unwrap().0.as_path(), root.as_ref() as &Path, "a server that ended leaves its folder");
     }
 
     #[test]
