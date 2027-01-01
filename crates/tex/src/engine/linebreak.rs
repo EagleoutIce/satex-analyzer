@@ -208,8 +208,11 @@ pub fn vpack(items: &[Kp], max: Scaled) -> [Dim; 3] {
             _ => {}
         }
     }
-    let over = Dim::range((d.lo - max).max(0), (d.hi - max).max(0));
-    if d.hi > max { [w, x.extended_by(over), Dim::range(d.lo.min(max), max)] } else { [w, x, d] }
+    if d.hi <= max {
+        return [w, x, d];
+    }
+    let over = d.reduced_by(Dim::exact(max)).at_least_zero();
+    [w, x.extended_by(over), Dim::range(d.lo.min(max), max)]
 }
 
 /// The list of a page after a paragraph: what lies between its first and last box is one item of that size, with the
