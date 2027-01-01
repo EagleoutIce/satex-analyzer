@@ -44,13 +44,17 @@ server=${E2E_SERVER:-target/playground/satex-playground}
 site=${E2E_SITE:-target/site}
 [ -n "${E2E_SMOKED:-}" ] || node doc/site/e2e/smoke.mjs "$site" || { echo "e2e: the built wasm does not analyze: no scenario run (rebuild with cargo playground)" >&2; exit 1; }
 
-# The GiB this job can still take: the machine's, and what each memory cap above it leaves.
+# The GiB this job can still take: the machine's, and what each memory cap above it leaves (files kept in memory make way).
 room() {
     r=$(awk '/MemAvailable/ { print int($2 / 1048576) }' /proc/meminfo)
     g=$(sed -n 's/^0:://p' /proc/self/cgroup 2>/dev/null)
     while [ -n "$g" ] && [ "$g" != / ]; do
         m=$(cat "/sys/fs/cgroup$g/memory.max" 2>/dev/null || echo max)
-        if [ "$m" != max ]; then m=$(((m - $(cat "/sys/fs/cgroup$g/memory.current")) >> 30)); [ "$m" -ge "$r" ] || r=$m; fi
+        if [ "$m" != max ]; then
+            used=$(($(cat "/sys/fs/cgroup$g/memory.current") - $(sed -n 's/^inactive_file //p' "/sys/fs/cgroup$g/memory.stat")))
+            m=$(((m - used) >> 30))
+            [ "$m" -ge "$r" ] || r=$m
+        fi
         g=${g%/*}
     done
     echo "${r:-0}"
