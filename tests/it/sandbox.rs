@@ -273,3 +273,55 @@ fn tex_reads(most: usize) {
     assert!(checked > 0, "no trial reached its marker");
     assert!(wrong.is_empty(), "{} of {checked} differ from TeX:\n{}", wrong.len(), wrong.join("\n"));
 }
+
+fn items_taken(analysis: &satex::analysis::machine::Analysis, name: &str, meant: bool) -> usize {
+    use satex::analysis::probe;
+    let sym = analysis.interner.lookup(name).expect("a name");
+    let found = if meant { probe::takes_meant(analysis, sym) } else { probe::takes(analysis, sym) };
+    found.and_then(|p| p.whole()).expect("a whole answer").len()
+}
+
+/// The environment reads its argument before the command in it does.
+#[test]
+fn a_trial_gives_an_environment_its_own_arguments() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\def\\one#1{}\\def\\two#1#2{}\\def\\relaxed{\\relax}\n\
+        \\newenvironment{sized}[1]{\\def\\size{#1}}{}\n\
+        \\def\\sizing{\\ifx\\size\\undefined\\errmessage{no size}\\else\\ifx\\size\\relaxed\\let\\next\\two\\else\\let\\next\\one\\fi\\expandafter\\next\\fi}\n\
+        \\begin{document}\n\\begin{sized}{3}\\sizing{a}\\end{sized}\n\\end{document}\n";
+    let analysis = satex::analysis::machine::Machine::analyze(text, None, &crate::support::config());
+    assert_eq!(items_taken(&analysis, "sizing", false), 1);
+}
+
+#[test]
+fn what_a_command_takes_does_not_depend_on_what_was_asked_before() {
+    if !crate::support::installed() {
+        return;
+    }
+    let text = "\\documentclass{article}\n\\newcommand\\odd[1]{#1}\\def\\two#1#2{}\n\
+        \\newenvironment{place}{\\def\\inplace{}}{}\n\\begin{document}\n\
+        \\gdef\\odd{\\ifx\\inplace\\undefined\\errmessage{only in place}\\else\\expandafter\\two\\fi}\n\
+        \\begin{place}\\odd{a}{b}\\end{place}\n\\end{document}\n";
+    let asked = |order: [bool; 3]| {
+        let analysis = satex::analysis::machine::Machine::analyze(text, None, &crate::support::config());
+        let said = order.map(|meant| items_taken(&analysis, "odd", meant));
+        let sym = analysis.interner.lookup("odd").unwrap();
+        let taken = satex::analysis::probe::taken(&analysis, sym).flatten().and_then(|p| p.whole());
+        (said, taken.map(|items| items.len()))
+    };
+    assert_eq!(asked([false, true, false]), ([1, 2, 1], Some(1)));
+    assert_eq!(asked([true, false, true]), ([2, 1, 2], Some(1)));
+}
+
+#[test]
+fn arguments_read_behind_the_declared_ones_are_counted() {
+    let run = run(&document(
+        "\\NewExpandableDocumentCommand\\pair{O{page}mm}{\\three{#1#2}{#3}}\\newcommand\\three[3]{#1#2#3}\\pair{a}{b}{c}",
+    ));
+    for (name, raw) in [("pair", "O{page}mmm"), ("IfMarksEqualT", "O{page}mmmm"), ("IfMarksEqualTF", "O{page}mmmmm")] {
+        let sym = run.interner.lookup(name).unwrap();
+        assert_eq!(probe::takes(&run, sym).unwrap().spec.raw, raw, "{name}");
+    }
+}

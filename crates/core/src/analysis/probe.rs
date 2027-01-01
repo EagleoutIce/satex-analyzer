@@ -838,17 +838,11 @@ pub(crate) fn earlier(ask: impl FnMut(State) -> Option<Probed>) -> Option<Probed
 /// What a call of `sym` reads. A command that errs before reading is asked at an earlier state ([`EARLIER`]), else
 /// (`\caption` outside a float) inside environments sharing its code.
 pub fn takes(analysis: &Analysis, sym: Sym) -> Option<Probed> {
-    if let Some(found) = known(analysis, sym, State::Inside) {
-        return found;
-    }
     takes_where(analysis, sym, |_| true)
 }
 
 /// [`takes`] of the meaning `sym` has: an earlier state that binds it otherwise says nothing of this one.
 pub fn takes_meant(analysis: &Analysis, sym: Sym) -> Option<Probed> {
-    if let Some(found) = known(analysis, sym, State::Inside) {
-        return found;
-    }
     let meaning = analysis.env.meaning(sym);
     takes_where(analysis, sym, |at| at.bindings(analysis).is_some_and(|(env, _)| env.meaning(sym) == meaning))
 }
@@ -862,6 +856,10 @@ fn takes_where(analysis: &Analysis, sym: Sym, asked: impl Fn(State) -> bool) -> 
     }
     if refused && let Some(before) = earlier(|at| asked(at).then(|| probe(analysis, sym, at)).flatten()) {
         return Some(before);
+    }
+    // Only now: [`takes_meant`] gets here where an earlier state answers [`takes`].
+    if let Some(found) = known(analysis, sym, State::Inside) {
+        return found;
     }
     let base = Base::of(analysis, State::Inside);
     let inside = |env| {
@@ -1011,15 +1009,13 @@ pub fn taken(analysis: &Analysis, sym: Sym) -> Option<Option<Probed>> {
     if !shown(sym) {
         return None;
     }
-    if let Some(found) = known(analysis, sym, State::Inside) {
-        return Some(found);
-    }
+    let inside = || known(analysis, sym, State::Inside);
     let bare = known(analysis, sym, State::End)?;
     if !bare.as_ref().is_some_and(Probed::refused) {
-        return Some(bare);
+        return inside().or(Some(bare));
     }
-    let before: Option<Vec<_>> = EARLIER.into_iter().map(|at| known(analysis, sym, at)).collect();
-    earlier(|at| before.as_ref()?[EARLIER.iter().position(|e| *e == at)?].clone()).map(Some)
+    let before: Vec<_> = EARLIER.into_iter().map(|at| known(analysis, sym, at)).collect::<Option<_>>()?;
+    earlier(|at| before[EARLIER.iter().position(|e| *e == at)?].clone()).map(Some).or_else(inside)
 }
 
 pub fn work_out(analysis: &Analysis, syms: impl IntoIterator<Item = Sym>) {
@@ -1720,7 +1716,9 @@ fn run_in(machine: &mut Machine, context: Option<Sym>, sym: Sym, text: &str) -> 
 fn enter_environment(machine: &mut Machine, env: Sym) -> u64 {
     let Some(begin) = machine.out.interner.lookup("begin") else { return 0 };
     let name = machine.out.interner.name(env).to_string();
-    machine.run_probe(begin, &format!("{{{name}}}\\relax ")).steps
+    // without arguments of its own it would take the call for one
+    let own = machine.env.meaning(env).as_macro().and_then(|mac| mac.undelimited()).unwrap_or(0);
+    machine.run_probe(begin, &format!("{{{name}}}{}\\relax ", ARG.repeat(own.into()))).steps
 }
 
 pub fn sandbox_config(base: &Config) -> Config {
@@ -2434,10 +2432,16 @@ fn xparse_items(mut spec: &[Token], interner: &Interner) -> Option<Vec<ArgType>>
 /// The declared arguments are the command's. A run fills in defaults, and adds what the code reads after them only if
 /// it raised no error: what follows one is recovery (siunitx's "Invalid number").
 fn bounded(declared: Vec<ArgType>, seen: Vec<ArgType>, reads_on: bool) -> Vec<ArgType> {
-    let mut seen = seen.into_iter();
+    use ArgType::*;
+    // A run that did not see a declared optional argument read the next mandatory one in its place.
+    let unseen = |d: &ArgType, s: &ArgType| {
+        matches!(d, Optional(_) | Star | TokenFlag(_) | Embellishment(_) | Delimited { required: false, .. })
+            && matches!(s, Mandatory)
+    };
+    let mut seen = seen.into_iter().peekable();
     let mut items: Vec<ArgType> = declared
         .into_iter()
-        .map(|d| match seen.next() {
+        .map(|d| match seen.next_if(|s| !unseen(&d, s)) {
             Some(s) if std::mem::discriminant(&s) == std::mem::discriminant(&d) => s,
             _ => d,
         })
