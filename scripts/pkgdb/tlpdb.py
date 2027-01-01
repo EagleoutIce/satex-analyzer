@@ -76,16 +76,16 @@ def list_sources(repo, year, frozen):
     yield old if frozen else LIVE, lzma.decompress
 
 
-def newest_release():
+def newest_release(known):
     """The release TeX Live's mirrors serve, by what their list says: it comes in spring, not with the year. Without
-    an answer it is this year's."""
+    an answer it is the last `known` one, and this year's without any."""
     try:
         with urllib.request.urlopen(LIVE, timeout=60) as r:
             said = re.search(rb"^depend release/(\d{4})$", lzma.decompress(r.read()), re.M)
     except (OSError, EOFError, lzma.LZMAError) as e:
         print(f"texlive: no release from {LIVE}: {e}", file=sys.stderr)
         said = None
-    return int(said[1]) if said else datetime.date.today().year
+    return int(said[1]) if said else max(known, default=datetime.date.today().year)
 
 
 def whole_list(data):
@@ -99,7 +99,7 @@ def with_catalogue(data, last):
     the same revision only."""
     told = lambda line: line.startswith((b"shortdesc ", b"longdesc ", b"catalogue"))
     key = lambda line: line.split(b" ", 1)[0]
-    entries = lambda of: [entry.splitlines() for entry in of.strip().split(b"\n\n")]
+    entries = lambda of: [entry.splitlines() for entry in of.strip().split(b"\n\n") if entry]
     revision = lambda lines: next((line for line in lines if line.startswith(b"revision ")), b"")
     old = {lines[0]: lines for lines in entries(last)}
     out = []
@@ -116,7 +116,8 @@ def fetch_lists(lists, repo, kept, years=None):
     [`list_sources`]. What a list lacks of the catalogue is from the last whole one: the folder's or
     `kept/tlpdb-YEAR.xz`, which also stands where there is no other. Gives the years there is no list of: each stands
     alone."""
-    newest = newest_release()
+    packed = [int(m[1]) for at in kept.glob("tlpdb-*.xz") if (m := re.fullmatch(r"tlpdb-(\d{4})\.xz", at.name))]
+    newest = newest_release([*releases_in(lists), *packed])
     years = list(years or range(FIRST_RELEASE, newest + 1))
     lists.mkdir(parents=True, exist_ok=True)
     for year in years:

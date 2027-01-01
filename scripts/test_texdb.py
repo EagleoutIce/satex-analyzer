@@ -997,22 +997,32 @@ class Sources(unittest.TestCase):
         self.assertEqual([records.unfinished(cut | {"ended": True}, limit) for limit in (90, 91)], [False, True])
 
     def test_a_package_of_ctan_is_due_while_a_load_of_it_goes_on(self):
-        full, more = {"key": "k", "limit": 60}, {"key": "k", "limit": 60, "unexplained": 3}
+        full = {"key": f"{schema.FORMAT} now", "limit": 60}
+        more = full | {"unexplained": 3}
+        cut = full | {"again": "stopped after 60 s", "tries": 1}
         for loads, due in (((full,), False), ((full, more), True), ((more | {"ended": True},), False),
-                           ((full | {"again": "stopped after 60 s"},), True)):
+                           ((cut,), True), ((cut | {"tries": records.TRIES},), False),
+                           # of a file that the archive has no more
+                           ((full, more | {"key": f"{schema.FORMAT} before"}), False)):
             with tempfile.TemporaryDirectory() as tmp:
                 for i, load_ in enumerate(loads):
                     machine.keep(Path(tmp, f"{i}.sty.2026.load.json.gz"), load_)
                 machine.keep(Path(tmp, "0.sty.2026.lint.json.gz"), more)
+                machine.keep(Path(tmp, "done.json.gz"), {"archive": "now"})
                 self.assertEqual(outside.open_ended(Path(tmp), 2026, 60), due, loads)
 
     def test_a_slow_machine_takes_no_record_away(self):
         good = {"key": "k", "format": 1, "said": {"luatex": {"answer": "ok"}}}
         cut = good | {"said": {"luatex": {"answer": "open", "error": "stopped after 60 s"}}}
-        self.assertEqual(records.whole(cut, good), good | {"again": "stopped after 60 s"})
+        self.assertEqual(records.whole(cut, good), good | {"again": "stopped after 60 s", "tries": 1})
         self.assertEqual(records.whole(good | {"failed": "stopped after 9 s"}, good)["again"], "stopped after 9 s")
         kept = records.whole(cut, good) | {"limit": 60}
         self.assertEqual([records.settled(of, "k", 60) for of in (kept, good)], [False, True])
+        for _ in range(records.TRIES - 1):
+            kept = records.whole(cut, kept)
+        self.assertTrue(records.settled(kept, "k", 60), "one that is always cut is not tried for ever")
+        other_satex = records.whole(cut | {"satex": "2", "limit": 60}, kept)
+        self.assertEqual((other_satex["tries"], records.settled(other_satex, "k", 60)), (1, False))
         other, failed = good | {"key": "other"}, good | {"failed": ""}
         for new, old in ((good, cut), (cut, None), (cut, cut), (cut, other), (cut, failed)):
             self.assertIs(records.whole(new, old), new)
@@ -1472,7 +1482,7 @@ class Jobs(unittest.TestCase):
             kept.mkdir()
             (kept / "tlpdb-2026.xz").write_bytes(lzma.compress(last))
             live = lambda url, **_: io.BytesIO((gzip if "releases/download" in url else lzma).compress(bare))
-            with mock.patch.object(tlpdb, "newest_release", lambda: 2026):
+            with mock.patch.object(tlpdb, "newest_release", lambda _known: 2026):
                 with mock.patch.object(tlpdb.urllib.request, "urlopen", live):
                     self.assertEqual(tlpdb.fetch_lists(to, "https://r", kept, [2026]), [])
             got = gzip.decompress((to / "2026.gz").read_bytes()).split(b"\n\n")
@@ -1481,13 +1491,25 @@ class Jobs(unittest.TestCase):
         self.assertEqual(got[2], b"name new\nrevision 1")
         self.assertEqual(len(got), 1004)
 
+    def test_a_list_without_the_catalogue_and_without_a_last_one_is_no_list(self):
+        self.assertEqual(tlpdb.with_catalogue(b"name a\nrevision 1\n", b""), b"name a\nrevision 1\n")
+
+    def test_an_error_that_may_come_of_an_approximation_is_none_the_engine_says(self):
+        row = {"kind": "message", "detail": "errmessage", "file": "a.sty", "line": 1}
+        error = lambda key, **more: row | {"key": key} | more
+        said = lambda *rows: one_run.answer({"occurrences": rows, "diagnostics": []})
+        maybe, sure = error("LaTeX Error: A.\nmore", possible=True), error("B")
+        self.assertEqual(said(maybe), {"answer": "open", "error": "may raise: LaTeX Error: A."})
+        self.assertEqual(said(maybe, sure), {"answer": "error", "error": "B", "at": ["a.sty", 1]})
+
     def test_the_list_says_its_release_not_the_calendar(self):
         """In January the mirrors still serve last year's release, and its packages still change."""
         for release, text in ((2026, b"name 00texlive.config\ndepend release/2026\n"), (2027, b"name a\n")):
             live = mock.Mock(side_effect=lambda *_, **__: io.BytesIO(lzma.compress(text)))
             with mock.patch.object(tlpdb, "datetime") as today, mock.patch.object(tlpdb.urllib.request, "urlopen", live):
                 today.date.today.return_value = datetime.date(2027, 1, 1)
-                self.assertEqual(tlpdb.newest_release(), release)
+                self.assertEqual(tlpdb.newest_release([]), release)
+                self.assertEqual(tlpdb.newest_release([2025, 2026]), 2026)
         self.assertEqual([url for url, _ in tlpdb.list_sources("https://r", 2026, False)][1], tlpdb.LIVE)
 
     def test_records_asked_before_the_time_runs_out_are_kept(self):
@@ -2571,7 +2593,7 @@ class Verdicts(unittest.TestCase):
         stops = lambda why: {"occurrences": [{"kind": "error", "detail": why}]}
         runner = mock.Mock()
         runner.ask.side_effect = [(stops("needs a shell"), "", 1), (None, "stopped after 90 s", 90)]
-        with mock.patch.object(one_run, "raised", lambda got: [(got["occurrences"][0]["detail"], "a", 1)]):
+        with mock.patch.object(one_run, "raised", lambda got, sure=False: [(got["occurrences"][0]["detail"], "a", 1)]):
             with mock.patch.object(one_run, "doubt", lambda got: ""):
                 _, _, settings, said = one_run.tried(runner, None, "a.sty", "plain", [], 90)
         self.assertEqual((settings, said["pdftex"]["shell"]["error"]), ({}, "stopped after 90 s"))

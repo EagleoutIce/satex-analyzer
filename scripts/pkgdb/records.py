@@ -10,7 +10,7 @@ from .tree import places, sums
 
 def settled(old, key, limit):
     """Whether the kept record `old` answers a run of files with this `key` and `limit` seconds."""
-    if not old or old["key"] != key or "again" in old:
+    if not old or old["key"] != key or retried(old):
         return False
     failed = old.get("failed", "")
     return not failed.startswith((NOT_RUN, KILLED)) and ("stopped after" not in failed or old["limit"] >= limit)
@@ -22,6 +22,14 @@ def unfinished(record, limit):
     return bool(record.get("unexplained")) and (not record.get("ended") or record["limit"] < limit)
 
 
+TRIES = 3  # runs that time may cut before a kept record stands for its files
+
+
+def retried(record):
+    """Whether the kept `record` stands for a run that time cut, which is tried again."""
+    return "again" in record and record.get("tries", TRIES) < TRIES
+
+
 def cut_off(record):
     """Why an engine a load was tried in did not come to its end in the time it had, "" where all did."""
     errors = (said.get("error", "") for said in record.get("said", {}).values())
@@ -30,10 +38,14 @@ def cut_off(record):
 
 def whole(record, old):
     """`record`, or the `old` one of the same files where time cut this one and not that: a slow machine takes nothing
-    away. The next run tries again."""
+    away. The next runs try again, [`TRIES`] times with the same satex."""
     cut = record.get("failed", "") if "stopped after" in record.get("failed", "") else cut_off(record)
     same = old and all(old.get(k) == record.get(k) for k in ("key", "format"))
-    return old | {"again": cut} if cut and same and "failed" not in old and not cut_off(old) else record
+    if not (cut and same) or "failed" in old or cut_off(old):
+        return record
+    tries = old.get("tries", 0) + 1 if old.get("satex") == record.get("satex") else 1
+    of = {k: record[k] for k in ("satex", "limit") if k in record}
+    return old | of | {"again": cut, "tries": tries}
 
 
 def finished(runner, tree, record, root, key, limit, spent):

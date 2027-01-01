@@ -27,8 +27,8 @@ DROPPED = tuple(
 )
 
 
-def raised(got):
-    """The errors of a run, as `[message, file, line]`, without those of a path satex dropped, the document assumed to
+def raised(got, sure=False):
+    """The errors of a run, as `[message, file, line]`, `sure` those alone that come of no approximation, without those of a path satex dropped, the document assumed to
     compile: what it met there stays among the occurrences."""
     dropped = {
         (r.get("file"), r.get("line"), r["message"])
@@ -37,7 +37,7 @@ def raised(got):
     }
     out = []
     for r in got["occurrences"]:
-        if r["kind"] != "message":
+        if r["kind"] != "message" or sure and r.get("possible"):
             continue
         message = r["key"]
         if r.get("detail") not in RAISED:
@@ -63,7 +63,9 @@ def doubt(got):
         near = r.get("code", "").startswith("undecided-") and (r.get("file"), r.get("line")) in lines
         if near or r.get("code") in LUA:
             return r["message"]
-    return "a value in the message is not known" if any(UNKNOWN in message for message, *_ in errors) else None
+    if any(UNKNOWN in message for message, *_ in errors):
+        return "a value in the message is not known"
+    return None if raised(got, sure=True) else f"may raise: {errors[0][0].splitlines()[0]}"
 
 
 def answer(got, why=""):
@@ -74,7 +76,7 @@ def answer(got, why=""):
         return {"answer": Answer.LOADS}
     if unknown := doubt(got):
         return {"answer": Answer.OPEN, "error": unknown}
-    message, file, line = errors[0]
+    message, file, line = raised(got, sure=True)[0]
     return {"answer": Answer.ERROR, "error": message, "at": [file, line]}
 
 

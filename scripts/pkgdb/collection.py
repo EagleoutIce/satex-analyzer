@@ -237,7 +237,7 @@ class Collection:
             if task.stage == "shell":
                 return programs.launched(runner, tree, task.path, loaded["engine"], limit)
             return lint_run(runner, tree, task.path, task.own, limit)
-        if usable and not cut_off(old) and not asked_less(old):
+        if usable and not cut_off(old) and not asked_less(old) and "again" not in old:
             record = old
         else:
             record = load_run(runner, tree, task.package, task.path, task.own, limit)

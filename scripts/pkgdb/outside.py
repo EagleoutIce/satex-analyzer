@@ -24,7 +24,7 @@ from .models import feature_model
 from .news import asked
 from .one_run import ERRORS, LOAD, answer, cost, elsewhere, engines_of, explain, reduced
 from .remote import MOST_FETCHED, TooLarge, at_commit, extra_list, extra_name, fetch, fetched, unpacked
-from .records import finished, settled, unfinished, whole
+from .records import finished, retried, settled, unfinished, whole
 from .schema import FORMAT, NOT_RUN, ONLY, Depth
 from .tlpdb import place, releases_of
 from .work import work_off
@@ -234,9 +234,10 @@ def ctan(args):
 
 
 def open_ended(folder, year, limit):
-    """Whether time ended a load kept in `folder` before all that another run would find."""
+    """Whether time ended a load kept in `folder` of its last archive before all that another run would find."""
+    key = f"{FORMAT} {(read_kept(folder / 'done.json.gz') or {}).get('archive')}"
     loads = [read_kept(at) or {} for at in folder.glob(f"*.{year}.load.json.gz")]
-    return any("again" in load or unfinished(load, limit) for load in loads)
+    return any(retried(load) or unfinished(load, limit) for load in loads if load.get("key") == key)
 
 
 def mark_of(runner, entry):
