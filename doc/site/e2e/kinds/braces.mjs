@@ -87,7 +87,18 @@ export async function tabWaits(p, sc) {
   await p.eval(HOLD_ANALYZER);
   await open(p, sc);
   await emptyLine(p);
-  await p.drv.type('\\usepack', () => KEY_MS);
+  if (sc.listed) await p.eval(`(() => { const race = Promise.race; Promise.race = function (l) { self.__asked = true; return race.call(this, l); }; })()`);
+  await p.drv.type('\\', () => KEY_MS);
+  // the list is asked for a moment after the `\\`, and answered once the name stands there
+  if (sc.listed) await p.until(`!!self.__asked`, 5000);
+  await p.drv.type('usepack', () => sc.listed ? 10 : KEY_MS);
+  if (sc.listed) {
+    const first = `document.querySelector('#play-editor .cm-tooltip-autocomplete li .cm-completionLabel')?.textContent`;
+    if (!await p.until(`!!${first}`, 10000)) throw new Error('no list of the names in the text');
+    const offered = await p.eval(first);
+    if (offered !== 'usepackage') res.fails.push(`the list offers ${J(offered)} first`);
+    await pace(100); // the editor takes no key for a list in its first 75 ms
+  }
   await p.key('Tab');
   if (!await p.until(`satexHealth().text.includes('\\\\usepackage\\n')`, 5000)) res.fails.push('the name the text writes waited for the analyzer');
   await quietFor(p, sc.held, 'braces written though the analyzer answers nothing', { src: '\\usepackage{}' });

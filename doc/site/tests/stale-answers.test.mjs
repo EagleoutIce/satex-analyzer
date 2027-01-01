@@ -347,8 +347,10 @@ test('a name shown is taken while its list is asked again, whatever named it', (
 });
 
 test('before anything said the names, a Tab completes those the texts write', () => {
-  const names = new Function('state', `${body('function writtenNames(text)')}}; return writtenNames;`)({ file: 'a.tex', texts: { 'a.tex': 'old \\gone', 'b.tex': '\\section{B} \\section{C} % \\hidden\n' } });
-  assert.deepEqual(names('\\usepackage{x} a\\\\nl \\% \\item \n').map((i) => i.label), ['section', 'usepackage', 'item']);
+  const names = new Function('state', `${body('function writtenNames(text, from)')}}; return writtenNames;`)({ file: 'a.tex', texts: { 'a.tex': 'old \\gone', 'b.tex': '\\section{B} \\section{C} % \\hidden\n' } });
+  const text = '\\usepackage{x} a\\\\nl \\% \\item \n', typed = (name) => names(`${text}\\${name}\n`, text.length + 1).map((i) => i.label);
+  // the name being typed is none of them, however much of it stands there once they are asked for
+  for (const name of ['', 'usep', 'itemize']) assert.deepEqual(typed(name), ['section', 'usepackage', 'item']);
 });
 
 test('a view waits for a run of its own text, never for the other files\' run', () => {

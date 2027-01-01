@@ -1379,10 +1379,11 @@
     return [...items, ...(keptFor('end', file) ?? []).filter((i) => !names.includes(i.label))];
   }
   /** The command names the project's texts write, the most written first: what a Tab completes before anything has said
-   * the names. `text` is the open file's, without the name being typed. */
-  function writtenNames(text) {
-    const count = new Map();
-    for (const t of Object.values({ ...state.texts, [state.file]: text })) {
+   * the names. `text` is the open file's, the name being typed starts at `from`: it is none of them, however far it is
+   * typed by now (taken from the list, it changed nothing). */
+  function writtenNames(text, from) {
+    const count = new Map(), others = text.slice(0, from) + text.slice(from).replace(/^[A-Za-z@]+/, '');
+    for (const t of Object.values({ ...state.texts, [state.file]: others })) {
       // (`\\\\` and `\\%` taken whole, so that neither starts a name or a comment)
       const code = t.replace(/(^|[^\\])%.*$/gm, '$1');
       for (const [, name] of code.matchAll(/\\(?:([A-Za-z@]+)|[^])/g)) if (name) count.set(name, (count.get(name) ?? 0) + 1);
@@ -1476,8 +1477,8 @@
         if (r == null) answer.then((r) => { if (!r.length || !stayed(at)) return; if (document.querySelector('.cm-tooltip-autocomplete')) editor.refresh?.(); else if (retryCompletion) editor.complete?.(); });
         if (now.length || place !== '\\' || file !== uri()) return now;
         // nothing kept either (a project just opened, its first run under way): the names its own texts write, as a Tab
-        const text = editor.text(), head = offsetIn(text, position), from = offsetIn(text, { line: position.line, character: start });
-        return writtenNames(text.slice(0, from) + text.slice(head));
+        const text = editor.text();
+        return writtenNames(text, offsetIn(text, { line: position.line, character: start }));
       });
     };
     // nothing sent of this root yet: the page has the kernel's names only, not the class's nor the packages'
@@ -1577,7 +1578,7 @@
       // list's first item that starts so (`prefixed`) replaces it at once, the worker never waited for (a run may hold it)
       // a command's name ends where the letters there end (`\\sum_` in the body: none typed)
       const L = lettersAt(letterTables.get(state.file), line.number, head - line.from + 1), name = nameBefore(before, L), cmd = name ? [null, name] : null, word = cmd?.[1] ?? /[\w@*:./-]*$/.exec(before)[0];
-      const written = () => writtenNames(v.state.sliceDoc(0, head - word.length) + v.state.sliceDoc(head));
+      const written = () => writtenNames(v.state.doc.toString(), head - word.length);
       const names = cmd ? knownNames() ? keptFor('\\') ?? [] : written() : null;
       const kept = names && typeableItems(names, L).filter((i) => !scattered(i, word));
       const place = cmd ? '\\' : placeAt(before.slice(0, before.length - word.length)), fits = place && word ? rank(kept ?? (place === 'end' ? endItems(v.state.doc.toString(), head - word.length) : keptFor(place)) ?? [], word, !!cmd && inMath(v.state.sliceDoc(Math.max(0, head - MATH_LOOKBACK), head), Math.min(head, MATH_LOOKBACK) - word.length - 1)) : [], item = fits.find((i) => prefixed(i, word));
