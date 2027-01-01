@@ -1112,19 +1112,15 @@ fn known_trial(analysis: &Analysis, text: &str) -> Option<Probed> {
 
 /// Runs the class alone if its steps are not known. One that stops adds none.
 fn trial_settings(analysis: &Analysis) -> crate::project::config::Config {
-    use crate::caches::document::{once, remember};
+    use crate::caches::document::once;
     let roots = &analysis.distribution.roots;
     let (alone, settings) = class_alone(analysis);
-    let mut timed = false;
     let run = || crate::util::progress::trial(|| crate::analyze(&alone, None, &settings));
     let steps = once(&alone, roots, &settings, run, |run: &Analysis| {
-        timed = run.limits.iter().any(|l| l.key == "seconds");
+        let timed = run.limits.iter().any(|l| l.key == "seconds");
         let steps = if run.stopped() { 0 } else { run.steps };
         (steps, !timed && !crate::analysis::probe::unwanted())
     });
-    if timed && !crate::analysis::probe::unwanted() {
-        remember(&alone, roots, &settings, &steps);
-    }
     beside_class(analysis, steps)
 }
 
