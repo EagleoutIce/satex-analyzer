@@ -147,9 +147,10 @@ export async function user(p, sc) {
     } catch (e) { fail(`step ${i + 1} ${J(a).slice(0, 80)}: ${String(e?.message ?? e).slice(0, 200)}`); await p.shot(`${sc.name}-step${i + 1}.png`).catch(() => {}); return res; }
     await pause(a.pause ?? 150);
     const ms = Math.round(Date.now() - t0 - (rests() + waited - r0));
-    // the action's effect ends before the next one, unless either is about what happens meanwhile
+    // the action's effect ends before the next one, unless either is about what happens meanwhile (an echo lasts only
+    // until the build lands: at rest there is none to see)
     const next = sc.do[i + 1];
-    if (!a.soon && !a.until && a.rest !== false && !['watch', 'findingsWithin', 'hold'].some((k) => next?.[k] != null)) {
+    if (!a.soon && !a.until && a.rest !== false && !['watch', 'findingsWithin', 'hold'].some((k) => next?.[k] != null) && next?.until?.echoed == null) {
       const why = await d.still();
       if (why) { fail(`step ${i + 1} ${J(a).slice(0, 80)}: not at rest after it: ${why}`); return res; }
     }
