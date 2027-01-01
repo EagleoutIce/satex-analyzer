@@ -19,7 +19,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT / "doc/site"), str(ROOT / "scripts")]
 
-MIRRORS = "https://mirror.ctan.org/systems/texlive/tlnet"  # sends each request to a mirror: one that fails is left by the next try
+MIRRORS = "https://mirror.ctan.org/systems/texlive/tlnet"  # sends each request to some mirror
+LIST = "tlpkg/texlive.tlpdb.xz"
 READ = (".tex", ".dtx")
 TRIES = 5
 
@@ -86,22 +87,49 @@ def incomplete(installed, newest, names, lost, count):
     return None if count else f"no manual file of {len(names)} packages"
 
 
-def fetch(path):
+def fetch(url, *more):
     # a stalled mirror is left after 20 s, not waited for
     limits = ["--connect-timeout", "15", "--speed-limit", "10000", "--speed-time", "20", "--max-time", "300"]
-    return subprocess.run(["curl", "-fsSL", "--proto", "=https", *limits, f"{MIRRORS}/{path}"], capture_output=True, check=True).stdout
+    return subprocess.run(["curl", "-fsSL", "--proto", "=https", *limits, *more, url], capture_output=True, check=True).stdout
 
 
-def checked(name, want, get=fetch):
-    """The container `name`, None if no mirror has the one of the checksum `want`."""
+def mirror():
+    """The mirror a request is sent to now."""
+    at = fetch(f"{MIRRORS}/{LIST}", "--head", "--output", "/dev/null", "--write-out", "%{url_effective}")
+    return at.decode().removesuffix(f"/{LIST}")
+
+
+def complete(names, mirror=mirror, get=fetch):
+    """The package list, the texts of `names` by container, and the containers missing. All are of one mirror, as
+    mirrors are updated hours apart: where one fails or lacks a container, the next is asked for its own list."""
+    newest, kept, lost = None, {}, []
     for _ in range(TRIES):
         try:
-            data = get(f"archive/{name}")
-        except subprocess.CalledProcessError:
+            at = mirror()
+            newest = packages(lzma.decompress(get(f"{at}/{LIST}")).decode(errors="replace"))
+        except (subprocess.CalledProcessError, lzma.LZMAError):
             continue
-        if hashlib.sha512(data).hexdigest() == want:
-            return data
-    return None
+
+        def one(container):
+            name, want = container
+            if want in kept:
+                return kept[want]
+            try:
+                data = get(f"{at}/archive/{name}")
+            except subprocess.CalledProcessError:
+                return None
+            return texts(data) if hashlib.sha512(data).hexdigest() == want else None
+
+        wanted = containers(newest, names)
+        with concurrent.futures.ThreadPoolExecutor(8) as pool:
+            got = list(zip(wanted, pool.map(one, wanted)))
+        kept |= {want: found for (_, want), found in got if found is not None}
+        lost = [name for (name, _), found in got if found is None]
+        if not lost:
+            break
+    if newest is None:
+        sys.exit("texlive-docs: no mirror gave its package list")
+    return newest, {name: kept[want] for name, want in containers(newest, names) if want in kept}, lost
 
 
 def main():
@@ -111,23 +139,13 @@ def main():
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST")).resolve()
     listed = packages((dist.parent / "tlpkg/texlive.tlpdb").read_text(errors="replace"))
     names = needed(listed, {build.file_of(n) for n in build.package_names()})
-    for left in reversed(range(TRIES)):
-        try:
-            newest = packages(lzma.decompress(fetch("tlpkg/texlive.tlpdb.xz")).decode(errors="replace"))
-            break
-        except (subprocess.CalledProcessError, lzma.LZMAError):
-            if not left:
-                raise
-    wanted, lost, count = containers(newest, names), [], 0
-    with concurrent.futures.ThreadPoolExecutor(8) as pool:
-        for (name, _), data in zip(wanted, pool.map(lambda c: checked(*c), wanted)):
-            if data is None:
-                lost.append(name)
-                continue
-            for path, text in texts(data).items():
-                (dist / path).parent.mkdir(parents=True, exist_ok=True)
-                (dist / path).write_bytes(text)
-                count += 1
+    newest, found, lost = complete(names)
+    count = 0
+    for files in found.values():
+        for path, text in files.items():
+            (dist / path).parent.mkdir(parents=True, exist_ok=True)
+            (dist / path).write_bytes(text)
+            count += 1
     print(f"{count} manual files of {len(names)} packages in {dist}")
     if fault := incomplete(listed, newest, names, lost, count):
         sys.exit(f"texlive-docs: {fault}")

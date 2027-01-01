@@ -4,6 +4,7 @@
 import hashlib
 import importlib.util
 import io
+import lzma
 import subprocess
 import tarfile
 import unittest
@@ -69,22 +70,30 @@ class Docs(unittest.TestCase):
         self.assertEqual(got, {"source/latex/a/a.dtx": b"1", "doc/latex/b/b.tex": b"2"})
         self.assertEqual(docs.texts(packed({"doc/latex/b/link.tex": b""}, tarfile.SYMTYPE)), {})
 
-    def test_a_container_of_another_checksum_is_never_used(self):
-        want, asked = hashlib.sha512(b"right").hexdigest(), []
+    def test_the_list_and_its_containers_are_of_one_mirror(self):
+        old, new = (packed({"doc/latex/a/a.tex": text}) for text in (b"old", b"new"))
+        row = "name a\ncategory Package\ndoccontainerchecksum {}\n"
+        listing = lambda data: lzma.compress(row.format(hashlib.sha512(data).hexdigest()).encode())
+        mirrors = {
+            "down": {},
+            "half": {docs.LIST: listing(new), "archive/a.doc.tar.xz": old},
+            "bare": {docs.LIST: listing(new)},
+            "late": {docs.LIST: listing(old), "archive/a.doc.tar.xz": old},
+        }
 
-        def mirror(*said):
-            answers = iter(said)
+        def run(*order):
+            sent = iter(order)
 
-            def get(path):
-                asked.append(path)
-                got = next(answers)
-                if got is None:
-                    raise subprocess.CalledProcessError(28, "curl")
-                return got
-            return get
-        self.assertEqual(docs.checked("a.doc.tar.xz", want, mirror(None, b"old", b"right")), b"right")
-        self.assertEqual(asked, ["archive/a.doc.tar.xz"] * 3)
-        self.assertIsNone(docs.checked("a.doc.tar.xz", want, mirror(*[b"old"] * docs.TRIES)))
+            def get(url):
+                at, _, path = url.partition("/")
+                if path not in mirrors[at]:
+                    raise subprocess.CalledProcessError(22, "curl")
+                return mirrors[at][path]
+            return docs.complete(["a"], lambda: next(sent), get)[1:]
+        self.assertEqual(run("down", "half", "bare", "late"), ({"a.doc.tar.xz": {"doc/latex/a/a.tex": b"old"}}, []))
+        self.assertEqual(run(*["half"] * docs.TRIES), ({}, ["a.doc.tar.xz"]), "another checksum is never used")
+        with self.assertRaises(SystemExit):
+            run(*["down"] * docs.TRIES)
 
     def test_a_manual_that_is_missing_is_named(self):
         listed = docs.packages(LIST)
