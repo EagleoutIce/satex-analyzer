@@ -65,6 +65,10 @@ struct Feature {
 }
 
 fn offered(document: &Analysis, package: &str, steps: u64) -> Result<Offered, String> {
+    crate::caches::document::at_noon(|| offered_then(document, package, steps))
+}
+
+fn offered_then(document: &Analysis, package: &str, steps: u64) -> Result<Offered, String> {
     let asked = Alone::of(document, package).ok_or_else(|| format!("no package or class `{package}` is found"))?;
     let source = format!(
         "feature-model {package} {steps} {:?}",

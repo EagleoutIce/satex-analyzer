@@ -926,6 +926,9 @@ pub fn own_runaway(analysis: &Analysis, d: &crate::analysis::facts::Diagnostic) 
 
 /// A proposal for the user to accept, never applied alone.
 pub fn providing_package(analysis: &Analysis, name: &str) -> Option<String> {
+    if nowhere(analysis, name) {
+        return None;
+    }
     let index = exports(analysis)?;
     let pick = index.package_for(name);
     let tries = analysis.settings.limits.provider_probes as usize;
@@ -952,6 +955,9 @@ fn first_defining(mut runs: impl Iterator<Item = ((bool, bool), String)>) -> Opt
 /// The packages a user loads for `name`, best first. With `uses`, each is one the document's use of the name runs
 /// clean under, in one of these texts.
 pub fn packages_for(analysis: &Analysis, name: &str, call: Option<&str>, uses: &[String]) -> Vec<String> {
+    if nowhere(analysis, name) {
+        return Vec::new();
+    }
     let Some(index) = exports(analysis) else { return Vec::new() };
     let mut providing = providing_package(analysis, name);
     // A package whose clean run loads the proven one brings the name too (graphicx for graphics).
@@ -1885,6 +1891,42 @@ fn builder(analysis: &Analysis) -> impl FnOnce() -> crate::caches::exports::Expo
     let cache = crate::caches::format::enabled_cache_dir(&analysis.settings);
     let limits = analysis.settings.limits.clone();
     move || crate::caches::exports::Exports::of(&roots, cache.as_deref(), &definers, &limits)
+}
+
+/// Whether no installed file holds `name`, known without the index: a misspelt name waits for none. After a few such
+/// names the index is the cheaper answer.
+fn nowhere(analysis: &Analysis, name: &str) -> bool {
+    const SEARCHES: usize = 4;
+    static ABSENT: std::sync::Mutex<(u64, Vec<String>)> = std::sync::Mutex::new((0, Vec::new()));
+    if crate::analysis::probe::leaves_trials() || analysis.distribution.bundle.is_some() {
+        return false;
+    }
+    let (index, definers) = index(analysis);
+    if index.get().is_some() {
+        return false;
+    }
+    let roots = &analysis.distribution.roots;
+    let id = crate::caches::distribution::index_id(roots);
+    let mut absent = crate::util::lock(&ABSENT);
+    if absent.0 != id {
+        *absent = (id, Vec::new());
+    }
+    if absent.1.iter().any(|n| n == name) {
+        return true;
+    }
+    let cache = crate::caches::format::enabled_cache_dir(&analysis.settings);
+    let nowhere = absent.1.len() < SEARCHES
+        && crate::caches::exports::Exports::nowhere(
+            roots,
+            cache.as_deref(),
+            &definers,
+            &analysis.settings.limits,
+            name,
+        );
+    if nowhere {
+        absent.1.push(name.to_string());
+    }
+    nowhere
 }
 
 pub fn exports_ready(analysis: &Analysis) -> bool {

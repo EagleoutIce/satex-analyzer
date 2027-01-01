@@ -49,3 +49,38 @@ fn missing_commands_are_asked_of_each_package_once() {
     assert_eq!(alone, together);
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_bare_use_shares_the_load_of_its_package() {
+    if !crate::support::installed_file_has("yquantlanguage-qasm.sty", "{zz}") {
+        return;
+    }
+    let dir = scratch_dir(tmp_root().join("trials-bare"));
+    let cache = own_cache(dir.join("cache"));
+    let (said, notes) = lint(&dir, &cache, "Text \\zz\n", 1);
+    assert_eq!(said.len(), 1, "{said:?}");
+    let runs = notes.lines().filter(|l| l.ends_with("reading <input>")).count();
+    assert!(notes.contains("2 trials of packages made ahead in 1 loads"), "{notes}");
+    assert_eq!(runs, 1, "no trial is left to the rule");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_misspelt_command_reads_no_index_of_the_installation() {
+    if !installed() {
+        return;
+    }
+    let dir = scratch_dir(tmp_root().join("trials-misspelt"));
+    let cache = own_cache(dir.join("cache"));
+    let body = "\\newcommand\\greetqvx{Hello}\\greetqvx \\gretqvx\n";
+    let (said, _) = lint(&dir, &cache, body, 1);
+    assert!(said.len() == 1 && said[0].contains("did you mean `\\\\greetqvx`"), "{said:?}");
+    let index = || {
+        let names = std::fs::read_dir(&cache).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned());
+        names.filter(|n| n.starts_with("exports-")).count()
+    };
+    assert_eq!(index(), 0, "no installed file holds the name");
+    lint(&dir, &cache, "\\toprule\n", 1);
+    assert_eq!(index(), 1, "an index is kept here");
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -897,7 +897,9 @@ const LOAD_FIX: Applicability = Applicability::Unsafe;
 
 fn load_fixes_of(report: &Report, names: Vec<(&str, Span)>) -> Vec<Option<Vec<Fix>>> {
     let ask = |&(name, at): &(&str, Span)| _ = load_fixes(report, name, at);
-    super::shared::ahead(report.analysis, &names, ask, |&(name, at)| call_at(report, name, at));
+    // A package that loads is asked for the use next, which one load answers too.
+    let call = |&(name, at): &_| call_at(report, name, at).or_else(|| uses(report, name, at).into_iter().next());
+    super::shared::ahead(report.analysis, &names, ask, call);
     let fixes = |(name, at)| {
         let left = super::shared::left();
         let fixes = load_fixes(report, name, at);

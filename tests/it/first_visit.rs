@@ -355,6 +355,7 @@ fn a_short_answer_says_what_is_true() {
     if !support::installed() {
         return;
     }
+    warm();
     let brace = "\\documentclass{article}\n\\begin{document}\n{brace\n\\end{document}\n";
     let files = [("a.tex", ARTICLE), ("brace.tex", brace), ("refs.bib", "@book{a, title={T}}\n")];
     let dir = folder("short", &files);

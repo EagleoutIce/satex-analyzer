@@ -166,15 +166,40 @@ pub fn definers(analysis: &crate::analysis::machine::Analysis, extra: &[String])
 }
 
 impl Exports {
+    fn stored(roots: &[PathBuf], dir: &Path, definers: &[String]) -> PathBuf {
+        // What a build reads out of a package is its own: an older one's answer is not taken.
+        let mut joined = crate::caches::format::cache_key().to_string();
+        roots.iter().for_each(|r| _ = write!(joined, "\0{}", r.display()));
+        definers.iter().for_each(|d| _ = write!(joined, "\0{d}"));
+        dir.join(format!("exports-v{VERSION}-{:08x}.postcard", crate::caches::format::digest(joined.as_bytes())))
+    }
+
+    /// Whether no index is stored and no file it would read holds `name`, which then is in no index. A search of the
+    /// bytes costs a small part of what the index does.
+    pub fn nowhere(roots: &[PathBuf], cache: Option<&Path>, definers: &[String], limits: &Limits, name: &str) -> bool {
+        if name.is_empty() || cache.is_some_and(|dir| Self::stored(roots, dir, definers).is_file()) {
+            return false;
+        }
+        // `\newenvironment{x}` defines `\endx`, which no file need hold.
+        let prefixes = definers.iter().filter_map(|d| d.split_once(' ')).filter_map(|(_, p)| name.strip_prefix(p));
+        let words: Vec<String> = prefixes.chain([name]).map(regex::escape).collect();
+        let Ok(words) = regex::bytes::Regex::new(&words.join("|")) else { return false };
+        let ends = [package_file(""), class_file(""), ".code.tex".into()];
+        let files: Vec<(String, PathBuf)> =
+            ends.iter().flat_map(|end| crate::caches::distribution::files_with(roots, end)).collect();
+        let found = std::sync::atomic::AtomicBool::new(false);
+        crate::util::parallel(limits.workers(READERS), &files, |(_, path)| {
+            use std::sync::atomic::Ordering::Relaxed;
+            if !found.load(Relaxed) && crate::util::read(path).is_ok_and(|bytes| words.is_match(&bytes)) {
+                found.store(true, Relaxed);
+            }
+        });
+        !found.into_inner()
+    }
+
     pub fn of(roots: &[PathBuf], cache: Option<&Path>, definers: &[String], limits: &Limits) -> Exports {
         let stamps = crate::caches::distribution::stamps_for(roots, cache);
-        let file = cache.map(|dir| {
-            // What a build reads out of a package is its own: an older one's answer is not taken.
-            let mut joined = crate::caches::format::cache_key().to_string();
-            roots.iter().for_each(|r| _ = write!(joined, "\0{}", r.display()));
-            definers.iter().for_each(|d| _ = write!(joined, "\0{d}"));
-            dir.join(format!("exports-v{VERSION}-{:08x}.postcard", crate::caches::format::digest(joined.as_bytes())))
-        });
+        let file = cache.map(|dir| Self::stored(roots, dir, definers));
         if let Some(cached) = file
             .as_ref()
             .and_then(|f| super::kept::<Exports>(f))
@@ -1130,6 +1155,26 @@ mod tests {
         let definers = ["def"].into_iter().collect();
         let (defined, _, _) = names(super::scan("\\def\\\t{}\\def\\\u{fffd}{}\\def\\ok{}", &definers));
         assert_eq!(defined, ["ok"]);
+    }
+
+    #[test]
+    fn a_name_no_file_holds_needs_no_index() {
+        let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../.."))
+            .join(format!("target/scratch/exports-nowhere-{}", std::process::id()));
+        let (roots, cache) = ([dir.join("texmf")], dir.join("cache"));
+        std::fs::create_dir_all(roots[0].join("tex")).unwrap();
+        let text = "\\newcommand\\greet{}\\newenvironment{hall}{}{}\\odd{said}";
+        std::fs::write(roots[0].join("tex/p.sty"), text).unwrap();
+        let definers = ["newcommand", "newenvironment", "newenvironment end"].map(String::from);
+        let limits = Default::default();
+        let nowhere = |name: &str| super::Exports::nowhere(&roots, Some(&cache), &definers, &limits, name);
+        let names = ["grete", "greet", "endhall", "endhal_", "said", "a.c"];
+        assert_eq!(names.map(nowhere), [true, false, false, true, false, true]);
+        assert!(!cache.exists(), "a search stores nothing");
+        let index = super::Exports::of(&roots, Some(&cache), &definers, &limits);
+        assert!(names.iter().all(|n| !index.defined(n) || ["greet", "endhall"].contains(n)));
+        assert!(!nowhere("grete"), "a stored index answers");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -272,6 +272,14 @@ pub fn probing(cfg: &Config) -> Config {
     settings
 }
 
+/// A package defines the same names at any minute, so its trials run at noon: an answer that owes something to the
+/// time (pgf's seed) stands for longer than that minute.
+pub fn at_noon<T>(f: impl FnOnce() -> T) -> T {
+    use crate::project::config::{Clock, NOW};
+    let noon = time::Time::from_hms(12, 0, 0).expect("a time of day");
+    crate::util::slot::within(&NOW, Clock::Now.resolve().map(|now| now.replace_time(noon)), f).0
+}
+
 type Asked = (u64, Vec<PathBuf>, String);
 
 type Answers = crate::fixed::HashMap<Asked, (Box<dyn std::any::Any + Send>, Vec<Read>)>;
@@ -306,7 +314,7 @@ where
         crate::project::overlay::served(&reads);
         return Ok(value);
     }
-    match Kept::find::<T>(source, cfg, folder_free(cfg, roots)) {
+    match at_noon(|| Kept::find::<T>(source, cfg, folder_free(cfg, roots))) {
         Ok((value, reads)) => {
             answer(asked, &value, reads);
             Ok(value)
@@ -332,7 +340,7 @@ where
     let log = kept.is_none().then(crate::project::overlay::Recorder::with_open);
     // Restores the encoding afterwards, since a XeTeX run left the columns of the surrounding pdfTeX run in bytes.
     let (run, (value, keep)) = crate::engine::source::with(crate::engine::source::encoding(), || {
-        let run = run();
+        let run = at_noon(run);
         let made = make(&run);
         (run, made)
     });
@@ -731,6 +739,26 @@ mod tests {
         overlay::set(&part, "\\relax\\relax\n".into());
         assert_eq!((ask(), ask()), (2, 2), "a text it read, unsaved");
         [d.join("open.tex"), part].iter().for_each(|p| overlay::remove(p));
+    }
+
+    #[test]
+    fn a_trial_that_reads_the_time_is_kept_past_the_minute() {
+        use crate::project::config::{Clock, NOW};
+        let mut cfg = Config::default();
+        (cfg.load.format, cfg.cache.dir) = (false, Some(dir("minute").join("cache")));
+        let source = "a\\par b\\par\\count1=\\time \\ifnum\\count1=0 \\count1=1 \\fi\\edef\\seed{\\the\\count1}\\bye\n";
+        let runs = std::cell::Cell::new(0);
+        let ask = |at: &str| {
+            *crate::util::lock(&ANSWERS) = None;
+            let run = || {
+                runs.set(runs.get() + 1);
+                crate::analyze(source, None, &cfg)
+            };
+            let now = at.parse::<Clock>().expect("a date").resolve();
+            crate::util::slot::within(&NOW, now, || once(source, &[], &cfg, run, |run| (run.steps, true)));
+            runs.get()
+        };
+        assert_eq!([ask("2026-09-29T09:58:00"), ask("2026-09-29T09:59:00"), ask("2026-09-30T23:01:00")], [1, 1, 1]);
     }
 
     #[test]
