@@ -562,7 +562,8 @@ fn a_kernel_cache_serves_every_document_setting_and_only_where_its_files_are_fou
         return;
     }
     const DOC: &str = "\\documentclass{article}\n\\begin{document}\n\\shadowed x\n\\end{document}\n";
-    let (stock, shadow, suite) = (project("kernel-stock"), project("kernel-shadow"), seeded("kernel-suite"));
+    // none is seeded: a kernel's bytes name the trees of the run that built it
+    let [stock, shadow, suite] = ["kernel-stock", "kernel-shadow", "kernel-suite"].map(project);
     let on = |cache: &Path| Config {
         cache: Cache { dir: Some(cache.join("cache")), document: false, ..Default::default() },
         ..crate::support::config()
