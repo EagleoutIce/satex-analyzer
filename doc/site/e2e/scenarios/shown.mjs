@@ -7,6 +7,10 @@ const LONG = ' walrus badger falcon marmot gazelle ocelot';
 const text = (words) => LOREM.replace('nobody', words[0]).replace('wooden bridge', words[1]);
 
 export default [
+  // (a build after each word: TeX stretches some of these lines, and the next preview reads its spaces off them)
+  { kind: 'shown', name: 'shown-stretched', source: doc('{article}', '\\title{A Study of Rivers}\\author{An Author}\\date{}',
+    `\\maketitle\n\\section{The upper valley}\n${text(['someone', 'timber gate'])}`),
+    places: [{ place: 'word by word', word: 'someone', steps: [MID, ...LONG.trim().split(' ').map((w) => ` ${w}`)] }] },
   { kind: 'shown', name: 'shown-text', source: doc('{article}', '\\newtheorem{claim}{Claim}\n\\title{A Study of Rivers}\\author{An Author}\\date{}',
     `\\maketitle\n\\section{The upper valley}\n${text(['someone', 'timber gate'])}\n\n{\\raggedright ${text(['anyone', 'marble arch'])}\\par}\n\n\\begin{center}\nA centred sentence about lanterns\n\\end{center}\n\\begin{itemize}\n\\item A pebble in the stream\n\\item ${text(['everyone', 'granite pier'])}\n\\end{itemize}\n\\begin{quote}\n${text(['noone', 'copper dome'])}\n\\end{quote}\n\\begin{claim}\nEvery harbour has a beacon\n\\end{claim}`),
     places: [

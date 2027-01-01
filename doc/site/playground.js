@@ -14235,15 +14235,18 @@
     }
     return { breaks };
   }
-  /** The font's natural interword space on page image `img`, in bp: the common gap of the rows that end short of the
-   * right edge `right` (a paragraph's last row: TeX sets its spaces unstretched), punctuation's wider ones aside;
-   * else a third of `em`. */
-  function pdfSpace(img, right, em) {
-    const gaps = [];
+  /** The natural interword space of word `w`'s font on page image `img`, in bp: the common gap between words as tall in
+   * the rows that end short of the right edge `right` (a paragraph's last row: TeX sets its spaces unstretched),
+   * punctuation's wider ones aside; else a third of `em`. */
+  function pdfSpace(img, w, right, em) {
+    const gaps = [], tall = w[4] - w[2], alike = (v) => Math.abs(v[4] - v[2] - tall) < 0.05 * tall;
     for (const ws of Map.groupBy(pdfImgWords(img), (v) => Math.round(v[4])).values()) {
       const r = ws.sort((a, b) => a[1] - b[1]);
       if (r.length < 3 || r.at(-1)[3] > right - 2 * em) continue;
-      r.slice(1).forEach((v, i) => { const g = v[1] - r[i][3]; if (!/[.,:;!?)]$/.test(r[i][5]) && g > 0.2 * em && g < 0.6 * em) gaps.push(g); });
+      r.slice(1).forEach((v, i) => {
+        const g = v[1] - r[i][3];
+        if (alike(v) && alike(r[i]) && !/[.,:;!?)]$/.test(r[i][5]) && g > 0.2 * em && g < 0.6 * em) gaps.push(g);
+      });
     }
     return gaps.length ? gaps.sort((a, b) => a - b)[gaps.length >> 1] : em / 3;
   }
@@ -14899,7 +14902,7 @@
       const mid = !!hb && pdfCentered(hb, line), stop = pieces.reduce((n, q) => n + q.gap + q.n, w[3]), over = mid ? stop - line[0][1] > right - left + 0.5 : stop > right;
       // TeX breaks the paragraph as a whole: the rows above A's may break anew too
       const up = D || pre || verb || !line.length ? [] : pdfRowsAbove(para, A, w, left, forced);
-      const fits = !D && (later.length > 0 || over), sp = pdfSpace(img, right, f.size), wide = 2.5 * sp, seq = fits ? [...pieces, ...later.flatMap((r) => r.pieces)] : [];
+      const fits = !D && (later.length > 0 || over), sp = pdfSpace(img, w, right, f.size), wide = 2.5 * sp, seq = fits ? [...pieces, ...later.flatMap((r) => r.pieces)] : [];
       // (a page word's space as its row shows it, the row's stretch taken out: PE.rowGlue)
       const spaces = new Map();
       for (const ws of [line, ...up, ...later.map((r) => r.row.map((t) => t.w))]) PE.rowGlue(ws.map((v) => [v[1], v[3], v[5]]), sp).forEach((q, j) => { if (j) spaces.set(ws[j], { ...q, at: ws[j][1] - ws[j - 1][3] }); });
