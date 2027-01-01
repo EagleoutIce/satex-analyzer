@@ -10926,13 +10926,15 @@
           }
         }
       }
-      // a page that still shows the build the last tints were found on (a newer one landed under the keys, its pages
-      // not drawn yet) keeps those: the new build's places lie where its typed rows already moved them, and the echo
-      // pushes the shown page's rows again (FINDINGS 34: the node's tint a row below the node)
-      const hold = !kept && !same && pdfTintsOf?.pdf !== pdf ? pdfTintsOf : null, held = (q) => !!hold && pdfImg(q.page)?.__build === hold.pdf;
+      // A page that still shows the last build keeps that build's tints.
+      const hold = !kept && !same && pdfTintsOf?.pdf !== pdf ? pdfTintsOf : null;
+      const held = (q) => !!hold && pdfImg(q.page)?.__build === hold.pdf;
+      const behind = [...tints, ...hold?.tints ?? []].some(held);
       if (hold) tints = [...tints.filter((q) => !held(q)), ...hold.tints.filter(held)];
-      // (those found while the pages lag too, for this build alone: with none to hold, a newer build's went on its pages)
-      if (!kept && !same && !tints.some(held)) pdfTintsOf = { pdf, tints: [...tints], rows: lag ? null : finalRows, of, lag, words: pdf.wordList };
+      // Such a page lacks the new build's tints. They are found again once it is drawn.
+      if (!kept && !same && !behind) {
+        pdfTintsOf = { pdf, tints: [...tints], rows: lag ? null : finalRows, of, lag, words: pdf.wordList };
+      }
       // one tint per spot: a word set inside a wider run (an argument in its macro's text) keeps its own
       pdfOriginKinds = tints.map(originKey);
       if (pdfOverlayOn.origins) for (const q of PE.apart(tints)) if (pdfShown('origins', 'kind', originKey(q))) box(q.page, `pdf-orig pdf-orig-${q.kind}${q.key === 'generated' ? ' pdf-orig-generated' : q.made ? ` pdf-orig-made pdf-orig-${q.key}` : ''}`, q.l, q.t, q.r, q.d, q.title);
