@@ -4561,18 +4561,23 @@
    * says of it in the current text, run in the worker and kept per name and text version.
    * The language server's hover fills in until the run is back. */
   const explainBody = $('explain-body'), explainOff = $('explain-off');
-  var explainTimer = 0, explained = '', explainedAs = [];
+  var explainTimer = 0, explainHover = 0, explainTurn = 0, explained = '', explainedAs = [];
   const explanations = new Map(); // `name|file|version|kernel` -> records
   /** `hover`: `at` is under the mouse, which off a command leaves the card as it is (the way to the panel crosses text). */
   function explainSoon(at, hover = false) {
     if (!at) { typesetFollow(); pdfFollow(); }
+    clearTimeout(explainHover);
+    // what the caret is on is still due when the mouse then crosses plain text
+    if (hover) { explainHover = setTimeout(() => explainAt(at, true), 200); return; }
     clearTimeout(explainTimer);
-    explainTimer = setTimeout(() => explainAt(at ?? editor?.position(), hover), 200);
+    explainTimer = setTimeout(() => explainAt(at ?? editor?.position()), 200);
   }
   async function explainAt(at, hover = false) {
     if (!editor || !at) return;
     const line = editor.text().split('\n')[at.line] ?? '', w = wordAt(line, at.character);
     if (hover && !w?.[3]) return;
+    // the caret may move on while the server answers: only its latest place says whether the card is dimmed
+    const turn = ++explainTurn;
     const off = () => { explainOff.hidden = !!w?.[3] || !explained; explainBody.classList.toggle('off', !w?.[3] && !!explained); };
     off();
     if (w?.[3]) return explainName(`\\${w[2]}`, at);
@@ -4580,9 +4585,9 @@
     const [target, of] = shownOf.get(explainBody) ?? [];
     if (!target || viewsDue() || typedSincePush || target === uri() && of === (sentVersions.get(uri()) ?? null)) return;
     const [name, was] = explainedAs, before = explained, rs = await explainRecords(name);
-    if (explained !== before) return;
+    if (turn !== explainTurn || explained !== before) return;
     await explainName(name, was, rs);
-    off();
+    if (turn === explainTurn) off();
   }
   /** `satex query explain name`, answered by the language server from the analysis it holds,
    *  unless the same text was explained already. */
