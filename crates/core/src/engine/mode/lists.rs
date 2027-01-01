@@ -54,8 +54,9 @@ impl Machine<'_> {
 
     /// tex.web §§ 1001, 1091
     pub(super) fn page_takes_glue(&mut self, name: &str) {
-        let by = Shrinks::of(self.glue_parameter(name));
-        self.shrinks_wait("page.shrink", by);
+        let glue = self.glue_parameter(name);
+        self.page_gives(glue.map(|g| GlueHull::exact(&g)));
+        self.shrinks_wait("page.shrink", Shrinks::of(glue));
     }
 
     /// tex.web § 826
@@ -141,6 +142,13 @@ impl Machine<'_> {
         }
         *self.material |=
             if matches!(item, Item::Box(_) | Item::Rule { .. } | Item::Unknown) { MATERIAL | BOXED } else { MATERIAL };
+        // tex.web § 1000: an empty page drops its glue. The output routine may put its list back on the page.
+        if let Item::Glue(_, spec) = item
+            && (self.mode.meets(Modes::VERTICAL) && !fresh
+                || self.mode.meets(Modes::INTERNAL_VERTICAL) && self.output_active())
+        {
+            self.page_gives(spec);
+        }
         if self.mode.meets(Modes::VERTICAL) {
             self.page_so_far_moved(false);
             self.page_may_break(&item);
@@ -193,6 +201,9 @@ impl Machine<'_> {
         // tex.web § 730
         if matches!(item, Item::Zero | Item::Mark(_) | Item::Node(_)) && self.mode.within(Modes::ANY_MATH) {
             // tex.web § 1105
+            if matches!(item, Item::Mark(_) | Item::Node(ADJUST)) {
+                n.para.moved = Last::moved(n.para.moved, Some(Last::Other));
+            }
             match item {
                 Item::Node(t) => n.pushed(Last::Node(t)),
                 _ => n.perhaps(Last::Other),
@@ -249,6 +260,7 @@ impl Machine<'_> {
             };
             let italic = self.prev_italic(n.math_prev);
             n.along = n.along.extended_by(italic);
+            n.para.led |= matches!(item, Item::Glue(..)) && n.along.lo <= 0;
             // tex.web § 866
             let mut items = self.math_penalty(&mut n, None);
             match (&item, w.known()) {
@@ -313,15 +325,27 @@ impl Machine<'_> {
         };
         let skips = self.interline();
         if n.para.items.is_some() {
-            use crate::engine::linebreak::Kp;
+            use crate::engine::linebreak::{Kp, Loose};
             // tex.web § 679
             if let (false, Item::Box([_, h, _]), Some(d)) = (horizontal, &item, n.above()) {
                 match self.interline_spec(d, *h) {
                     Some(g) => self.kp_push(&mut n.para.items, Kp::glue(g)),
-                    None => n.para.items = None,
+                    None => {
+                        let of = if d.lo > crate::engine::builtins::IGNORE_DEPTH { Loose::Glue } else { Loose::Any };
+                        let (w, h) = (Dim::exact(0), n.interline_glue(*h, skips));
+                        self.kp_push(&mut n.para.items, Kp::Loose { w, h, d: w, of });
+                    }
                 }
             }
-            let k = self.kp_of(&item, horizontal);
+            let k = match item {
+                // tex.web § 889: it leaves the line for the vertical list, where it takes no room.
+                Item::Node(INS) if horizontal => {
+                    let mut list = Some(0);
+                    self.kp_push(&mut list, Kp::Whatsit);
+                    Some(Some(Kp::Moved(list)))
+                }
+                _ => self.kp_of(&item, horizontal),
+            };
             match k {
                 Some(Some(k)) => self.kp_push(&mut n.para.items, k),
                 Some(None) => n.para.items = None,
@@ -486,7 +510,6 @@ impl Machine<'_> {
         shrinks: [Shrinks; 2],
         list: Option<&crate::engine::linebreak::VList>,
     ) {
-        use crate::engine::linebreak::Kp;
         match state {
             BoxState::HBox if self.list_kind() == Some(true) => {
                 self.count_shrink(shrinks[1]);
@@ -498,7 +521,7 @@ impl Machine<'_> {
                 let kept = match list.filter(|_| shrinks[0] != Shrinks::default()) {
                     _ if self.mode != Modes::VERTICAL || !self.page_empty() => shrinks[0],
                     Some((items, _)) => {
-                        let first = items.iter().position(|k| matches!(k, Kp::Box { .. })).unwrap_or(items.len());
+                        let first = items.iter().position(|k| k.boxed_item()).unwrap_or(items.len());
                         Shrinks::on(&items[first..])
                     }
                     None => shrinks[0].perhaps(),

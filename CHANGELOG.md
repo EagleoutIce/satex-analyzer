@@ -93,6 +93,12 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Editor references.** A file the document stopped reading no longer answers from the older run.
 - `fix` **Bibliography errors.** A raw `_`, `&` or `%` in a `.bib` field is reported at that field, as biber hands it to TeX unchanged.
 - `fix` **Running heads.** An error in the head of a page, such as a raw `&` in `\markright`, is reported on pages with text before the mark too.
+- `fix` **Heads after displays.** An error in the head of a page is also reported if the page holds a display or a footnote.
+- `fix` **Space around displays.** SaTeX tells `\abovedisplayshortskip` from `\abovedisplayskip` as TeX does, and the rows of `align` and `eqnarray` count for the height of a box and for `\pagetotal`. A beamer frame with displays and `allowframebreaks` has the pages pdfLaTeX makes, and takes less time.
+- `fix` **Beamer bibliographies.** A `thebibliography` in a frame has the pages pdfLaTeX makes with `allowframebreaks`, and its keys are no longer called undefined labels.
+- `fix` **Overfull `\verb`.** A line with `\verb` that sticks out is reported by its excess.
+- `fix` **Image sizes.** An image declared with a width or height, as by `\pgfimage`, has that size.
+- `fix` **Roman numbers.** `\Roman` of an unknown counter no longer cuts the run.
 - `fix` **Wide displays.** A formula in `\[…\]`, `$$…$$` or `equation` that is wider than its line is reported with its excess.
 - `fix` **Missing listings.** `\lstinputlisting` of a missing file names the file.
 - `fix` **Open displays.** A display that a missing `$` closes also reports "Display math should end with $$", as TeX does.
@@ -104,7 +110,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 - `fix` **Slices.** A preamble macro no longer pulls later paragraphs into a slice, and two kept paragraphs stay two.
 - `fix` **Unpacked boxes.** A short document with `\unvbox` on the page, or `\lastbox` in a vertical box, no longer counts extra pages.
 - `fix` **Outline pages.** `query outline` gives a float the page it is printed on, and `3+` where a heading may be on a later page.
-- `fix` **Columns and long tables.** A short document with `multicols`, a `longtable` or upLaTeX text counts as one page, and a kanji box that upLaTeX only measures is not shown. `query typeset` writes `maybe` at a page that depends on an assumed choice, and a full column of `twocolumn` is no longer a page of its own. A top float no longer adds a page to the count. A display before a float or a heading no longer makes the page unsure, and `3–?` is shown where floats still wait.
+- `fix` **Columns and long tables.** A short document with `multicols`, a `longtable` or upLaTeX text counts as one page, and a kanji box that upLaTeX only measures is not shown. `query typeset` writes `maybe` at a page that depends on an assumed choice, and a full column of `twocolumn` is no longer a page of its own. A top float no longer adds a page to the count. A display before a float or a heading no longer makes the page unsure, and `3–?` is shown where floats still wait. All rows of `align` and `eqnarray` count for the page length, and no page range starts above the real page after footnotes or `multicols`.
 - `fix` **Page range.** Text with an accent such as `\"u`, and any LuaLaTeX document, no longer count far too many possible pages.
 - `fix` **Untrusted settings.** A project's `compile.snapshots` could run commands under latexmk, since v0.2.8. It now takes only `day`, `minute` or `off`.
 - `fix` **Security updates.** The Docker image, the editor extensions and the GitHub Action use current versions of what they build on.

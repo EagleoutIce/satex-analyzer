@@ -85,10 +85,23 @@ impl Machine<'_> {
     /// tex.web § 1034, tex.web § 1376
     pub(crate) fn word_language(&mut self) {
         let (lang, all) = (self.hyph_language(), self.out.plugins.engine.has_luatex().then(|| self.hyph_state()));
-        let Some(was) = self.natural.peek().as_ref().and_then(|n| n.para.language) else { return };
+        let Some((first, was)) =
+            (self.natural.peek().as_ref()).and_then(|n| n.para.language.map(|l| (l, n.para.spoken)))
+        else {
+            return;
+        };
+        let was = was.unwrap_or(first);
         let same = all.map_or(lang == Some(i64::from(was.0[0])), |all| all == Some(was));
-        if let (false, Some(n)) = (same, self.natural.as_mut()) {
-            n.para.language = None;
+        if same {
+            return;
+        }
+        // LuaTeX keeps the language in each character.
+        let now = self.hyph_state().filter(|_| all.is_none());
+        if let Some(n) = self.natural.as_mut() {
+            (n.para.language, n.para.spoken) = (now.and(n.para.language), now);
+        }
+        if let Some(now) = now {
+            self.record_item(Some(crate::engine::linebreak::Kp::Lang(now)));
         }
     }
 

@@ -446,6 +446,9 @@ struct CachedOccurrence {
 struct Reads {
     bindings: Vec<(Sym, u8, u64)>,
     places: Vec<Span>,
+    /// The places the effect names that only a segment before it in the load read: `\CurrentOption` is set by one, with
+    /// the option's own place.
+    earlier: Vec<Place>,
     gaps: Vec<(Code, Sym)>,
     copies: Vec<(Sym, u32, i64)>,
     guards: Vec<Guard>,
@@ -763,6 +766,9 @@ fn encode_effect(e: &Effect) -> Result<Vec<u8>, postcard::Error> {
 
 type Relocated = std::sync::Arc<HashMap<Span, Span>>;
 
+/// A place in the project's text by the name that held it, its rank there, and which of the texts it held that was.
+pub(crate) type Place = ((Sym, u32, u32), Span);
+
 /// What a fitting segment read, for [`Machine::tell_clock`].
 type Told = (Vec<(Sym, u8)>, Vec<crate::engine::env::Guard>);
 
@@ -934,7 +940,7 @@ struct FactMaps {
     absent: std::collections::BTreeSet<String>,
     found: std::collections::BTreeSet<String>,
     raw_read: std::collections::BTreeSet<String>,
-    later_lines: std::collections::BTreeSet<String>,
+    later_lines: std::collections::BTreeSet<(String, u32)>,
     written_files: std::collections::BTreeSet<String>,
     types: crate::fixed::LookupMap<Span, crate::analysis::roles::Ty>,
     slots: HashMap<Span, crate::analysis::facts::Slots>,
@@ -1361,6 +1367,54 @@ const SHAPE: u8 = 128;
 
 const KINDS: [&str; 8] =
     ["meaning", "value", "kept part", "definedness", "conditional role", "definition sites", "copied text", "shape"];
+
+fn plain() -> Mode {
+    Mode::Encode { syms: HashMap::default(), sym_order: Vec::new(), files: HashMap::default(), file_order: Vec::new() }
+}
+
+/// A name, the rank of a place in what it holds, and the place.
+type Ranked = (Sym, u32, Span);
+
+/// Adds the places the hash mode met since the last call, all held by `sym`.
+fn ranked(mode: &Mode, sym: Sym, places: &mut Vec<Ranked>) {
+    let Mode::Hash { seen, .. } = mode else { unreachable!("the hash mode comes back") };
+    places.extend(seen[places.len()..].iter().zip(0..).map(|(at, rank)| (sym, rank, *at)));
+}
+
+fn hold(known: &mut Vec<Place>, places: Vec<Ranked>) {
+    for (sym, rank, at) in places {
+        let same = known.iter().filter(|((s, r, _), _)| (*s, *r) == (sym, rank));
+        let (nth, held) = same.fold((0, false), |(n, held), (_, is)| (n + 1, held || *is == at));
+        if !held {
+            known.push(((sym, rank, nth), at));
+        }
+    }
+}
+
+/// Those of `places` that `effect` names: read back with each in a file of its own, its files tell.
+fn named_of(effect: &Effect, mut places: Vec<Place>) -> Option<Vec<Place>> {
+    if places.is_empty() {
+        return Some(places);
+    }
+    let (bytes, Mode::Encode { sym_order, file_order, .. }) = codec::with(plain(), || encode_effect(effect)) else {
+        return None;
+    };
+    places.retain(|(_, at)| file_order.contains(&at.file));
+    let mut spots: Vec<Span> = places.iter().map(|(_, at)| *at).collect();
+    spots.sort_unstable();
+    spots.dedup();
+    let syms: Vec<Sym> = sym_order.into_iter().map(Sym).collect();
+    let mut named: HashSet<Span> = HashSet::default();
+    for spots in spots.chunks(64) {
+        let apart = |i: usize| LOAD_SITE - 1 - i as FileId;
+        let moved = spots.iter().enumerate().map(|(i, at)| (*at, Span::new(apart(i), 1, 1))).collect();
+        let read = decode_effect(bytes.as_ref().ok()?, &syms, &file_order, &Relocated::new(moved), 1)?;
+        let (_, Mode::Encode { file_order, .. }) = codec::with(plain(), || encode_effect(&read)) else { return None };
+        named.extend(spots.iter().enumerate().filter(|(i, _)| file_order.contains(&apart(*i))).map(|(_, at)| *at));
+    }
+    places.retain(|(_, at)| named.contains(at));
+    Some(places)
+}
 
 fn hash_mode(m: &Machine, placeless: bool) -> Mode {
     let (names, own) = &*hash_names(m);
@@ -2777,6 +2831,9 @@ impl Machine<'_> {
         let name = name.as_str();
         let started = std::time::Instant::now();
         let mut before = self.unnoted(|m| m.before_state());
+        if parent.is_none() && resume.is_none() {
+            self.scratch.load_places.remove(&id);
+        }
         let base = self.base.clone();
         let mut at: Option<u32> = parent;
         let mut parent_id: Option<u64> = start_id;
@@ -2857,9 +2914,9 @@ impl Machine<'_> {
                                 resumed = Some(self.unnoted(|m| m.before_state()));
                             }
                             let from = if restart { resumed.as_ref().unwrap_or(&before) } else { &before };
-                            let fits = self.try_segment(node, &base);
-                            let moved = match fits {
-                                Ok(moved) => moved,
+                            let fits = self.try_segment(node, &base, id);
+                            let (moved, places) = match fits {
+                                Ok(fits) => fits,
                                 Err(why) => {
                                     reason.get_or_insert(why);
                                     continue;
@@ -2883,7 +2940,7 @@ impl Machine<'_> {
                                 let other = &tree.nodes[*j as usize];
                                 children.contains_key(&Some(*j))
                                     && (other.end, restarts(other)) == (node.end, restart)
-                                    && self.try_segment(other, &base).is_ok()
+                                    && self.try_segment(other, &base, id).is_ok()
                             };
                             let beside: Vec<u32> = candidates[i + 1..].iter().copied().filter(same).collect();
                             let files = self.out.files.len();
@@ -2896,6 +2953,7 @@ impl Machine<'_> {
                                         written.clear();
                                     }
                                     written.extend(marks);
+                                    hold(self.scratch.load_places.entry(id).or_default(), places);
                                     alike = std::iter::once(k).chain(beside).map(Some).collect();
                                     chosen = Some(k);
                                     break;
@@ -3057,14 +3115,14 @@ impl Machine<'_> {
         end
     }
 
-    fn try_segment(&mut self, node: &Node, base: &Path) -> Result<Relocated, String> {
-        let (moved, (read, guards)) =
-            self.unnoted(|m| crate::project::overlay::tried(|| m.segment_fits(node, base)))?;
+    fn try_segment(&mut self, node: &Node, base: &Path, load: FileId) -> Result<(Relocated, Vec<Ranked>), String> {
+        let (moved, places, (read, guards)) =
+            self.unnoted(|m| crate::project::overlay::tried(|| m.segment_fits(node, base, load)))?;
         self.tell_clock(read.into_iter(), &guards);
-        Ok(moved)
+        Ok((moved, places))
     }
 
-    fn segment_fits(&self, node: &Node, base: &Path) -> Result<(Relocated, Told), String> {
+    fn segment_fits(&self, node: &Node, base: &Path, load: FileId) -> Result<(Relocated, Vec<Ranked>, Told), String> {
         let roots = self.cache_roots();
         for (path, hash) in &node.stamps {
             let path = roots.decode(path);
@@ -3099,25 +3157,31 @@ impl Machine<'_> {
                 return Err("a gap it relied on being reported is not".into());
             }
         }
-        let (mismatch, hashed) = codec::with(hash_mode(self, true), || {
-            for (sym, kinds, digest) in &reads.bindings {
-                let sym = here(*sym);
-                let binding = sym.and_then(|sym| self.env.get(sym));
-                let alias = sym.and_then(|sym| self.env.aliases.get(&sym)).map(|a| self.out.interner.name(*a));
-                if binding_digest(binding, alias, *kinds) != *digest {
-                    let name = sym.map_or_else(|| "a name".to_string(), |sym| self.out.interner.cs(sym));
-                    let read: Vec<&str> =
-                        KINDS.iter().enumerate().filter(|(bit, _)| kinds >> bit & 1 != 0).map(|(_, k)| *k).collect();
-                    return Some(format!("digest changed: {name} (its {} was read)", read.join(", ")));
-                }
+        let (mut mode, mut seen) = (hash_mode(self, true), Vec::new());
+        for (sym, kinds, digest) in &reads.bindings {
+            let sym = here(*sym);
+            let binding = sym.and_then(|sym| self.env.get(sym));
+            let alias = sym.and_then(|sym| self.env.aliases.get(&sym)).map(|a| self.out.interner.name(*a));
+            let now;
+            (now, mode) = codec::with(mode, || binding_digest(binding, alias, *kinds));
+            if now != *digest {
+                let name = sym.map_or_else(|| "a name".to_string(), |sym| self.out.interner.cs(sym));
+                let read: Vec<&str> =
+                    KINDS.iter().enumerate().filter(|(bit, _)| kinds >> bit & 1 != 0).map(|(_, k)| *k).collect();
+                return Err(format!("digest changed: {name} (its {} was read)", read.join(", ")));
             }
-            None
-        });
-        if let Some(reason) = mismatch {
-            return Err(reason);
+            sym.into_iter().for_each(|sym| ranked(&mode, sym, &mut seen));
         }
-        let Mode::Hash { seen, .. } = hashed else { unreachable!("the hash mode comes back") };
-        let moved: HashMap<Span, Span> = reads.places.iter().copied().zip(seen).filter(|(was, is)| was != is).collect();
+        let mut moved: HashMap<Span, Span> = reads.places.iter().copied().zip(seen.iter().map(|p| p.2)).collect();
+        let known = self.scratch.load_places.get(&load).map_or(&[][..], |known| known);
+        for &((sym, rank, nth), was) in &reads.earlier {
+            let held = known.iter().find(|((s, r, n), _)| Some(*s) == here(sym) && (*r, *n) == (rank, nth));
+            let Some((_, is)) = held else {
+                return Err("it names a place read before it, which is not known here".into());
+            };
+            moved.insert(was, *is);
+        }
+        moved.retain(|was, is| was != is);
         // Tests on values the segment did not key on must come out the same here.
         let leaf = |sym: Sym| here(sym).and_then(|sym| self.env.slot(sym)).and_then(|b| b.value.as_int());
         for (a, relation, b, out) in &reads.guards {
@@ -3146,7 +3210,7 @@ impl Machine<'_> {
                 return Err(format!("{} is too long to copy", self.out.interner.cs(sym)));
             }
         }
-        Ok((Relocated::new(moved), told))
+        Ok((Relocated::new(moved), seen, told))
     }
 
     fn adopt_keys(
@@ -5433,25 +5497,24 @@ impl Machine<'_> {
         let mut copies: Vec<(Sym, u32, i64)> =
             rec.seg_copies.iter().map(|(sym, (len, room))| (*sym, *len as u32, *room)).collect();
         copies.sort_by_key(|(sym, ..)| *sym);
-        let hash = hash_mode(self, true);
-        let (read_bindings, hashed) = codec::with(hash, || {
-            reads
-                .iter()
-                .map(|(sym, bits)| {
-                    let before_binding = seg_binding(*sym);
-                    let alias = before.aliases.get(sym).map(|a| self.out.interner.name(*a).to_string());
-                    // A name absent at the start would key on this run alone, so names the analysis makes are written where made.
-                    debug_assert!(
-                        before_binding.is_some()
-                            || !self.out.interner.name(*sym).starts_with('\u{2}')
-                            || self.out.interner.is_register(*sym),
-                        "key on a name this load made unwritten: {}",
-                        self.out.interner.cs(*sym)
-                    );
-                    (*sym, *bits, binding_digest(before_binding, alias.as_deref(), *bits))
-                })
-                .collect::<Vec<(Sym, u8, u64)>>()
-        });
+        let (mut mode, mut ranks) = (hash_mode(self, true), Vec::new());
+        let mut read_bindings: Vec<(Sym, u8, u64)> = Vec::with_capacity(reads.len());
+        for (sym, bits) in &reads {
+            let before_binding = seg_binding(*sym);
+            let alias = before.aliases.get(sym).map(|a| self.out.interner.name(*a).to_string());
+            // A name absent at the start would key on this run alone, so names the analysis makes are written where made.
+            debug_assert!(
+                before_binding.is_some()
+                    || !self.out.interner.name(*sym).starts_with('\u{2}')
+                    || self.out.interner.is_register(*sym),
+                "key on a name this load made unwritten: {}",
+                self.out.interner.cs(*sym)
+            );
+            let digest;
+            (digest, mode) = codec::with(mode, || binding_digest(before_binding, alias.as_deref(), *bits));
+            read_bindings.push((*sym, *bits, digest));
+            ranked(&mode, *sym, &mut ranks);
+        }
         let gaps = rec.log.gaps_seen[m.gaps_seen..]
             .iter()
             .filter(|g| rec.seg_gaps.contains(g))
@@ -5475,10 +5538,13 @@ impl Machine<'_> {
         leaves.dedup();
         flows.retain(|e| !matches!(**e, Expr::Leaf(_)));
         flows.extend(leaves.into_iter().map(|sym| Rc::new(Expr::Leaf(sym))));
-        let Mode::Hash { seen: places, .. } = hashed else { unreachable!("the hash mode comes back") };
+        let places: Vec<Span> = ranks.iter().map(|p| p.2).collect();
         self.tell_clock(read_bindings.iter().map(|(sym, bits, _)| (*sym, *bits)), &guards);
         ambs.iter().for_each(|(sym, amb)| self.pass_clock(*sym, amb));
-        let reads = Reads { copies, bindings: read_bindings, places, gaps, guards, flows };
+        let mut earlier = self.scratch.load_places.get(&rec.file).cloned().unwrap_or_default();
+        earlier.retain(|(_, at)| !places.contains(at));
+        let earlier = named_of(&effect, earlier)?;
+        let reads = Reads { copies, bindings: read_bindings, places, earlier, gaps, guards, flows };
 
         let mut stamps = Vec::new();
         let mut seen = HashSet::default();
@@ -5513,14 +5579,8 @@ impl Machine<'_> {
         };
         let steps = self.out.steps - m.steps;
 
-        let encode = || Mode::Encode {
-            syms: HashMap::default(),
-            sym_order: Vec::new(),
-            files: HashMap::default(),
-            file_order: Vec::new(),
-        };
         let encoded = |effect: &Effect| {
-            let (bytes, mode) = codec::with(encode(), || (postcard::to_allocvec(&reads), encode_effect(effect)));
+            let (bytes, mode) = codec::with(plain(), || (postcard::to_allocvec(&reads), encode_effect(effect)));
             let Mode::Encode { sym_order, file_order, .. } = mode else { return None };
             Some((bytes, sym_order, file_order))
         };
@@ -5566,6 +5626,7 @@ impl Machine<'_> {
         if lists.is_some() {
             rec.lists = lists;
         }
+        hold(self.scratch.load_places.entry(rec.file).or_default(), ranks);
         Some(node)
     }
 }

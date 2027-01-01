@@ -165,12 +165,12 @@ impl Machine<'_> {
             None => (skip, first, outer.depth, outer.prev_depth),
         };
         // tex.web § 1091
+        use crate::engine::linebreak::{Kp, Loose};
         let mut vlist = outer.para.items;
         match (below, parskip) {
             // tex.web § 1000
             _ if top.is_some() => {
                 let kept = vlist.map(|id| self.kp_list(id)).map(|list| {
-                    use crate::engine::linebreak::Kp;
                     list.into_iter().filter(|k| !matches!(k, Kp::Glue { .. } | Kp::Kern { .. } | Kp::Penalty(_)))
                 });
                 vlist = kept.and_then(|kept| {
@@ -180,8 +180,11 @@ impl Machine<'_> {
                 });
             }
             (Last::Empty, _) => {}
-            (Last::Glue(..), Some(g)) => self.kp_push(&mut vlist, crate::engine::linebreak::Kp::glue(g)),
-            _ => vlist = None,
+            (Last::Glue(..), Some(g)) => self.kp_push(&mut vlist, Kp::glue(g)),
+            _ => {
+                let of = if below == Last::UNKNOWN { Loose::Any } else { Loose::Glue };
+                self.kp_push(&mut vlist, Kp::Loose { w: Dim::exact(0), h: skip, d: Dim::exact(0), of });
+            }
         }
         // tex.web § 1091
         let indent = if indented { self.dimen_parameter("parindent") } else { Dim::exact(0) };
@@ -223,6 +226,7 @@ impl Machine<'_> {
             style: 0,
             display: false,
             eqno: None,
+            rows: false,
             scripted: None,
             math_breaks: 0,
             math_seg: None,
@@ -243,7 +247,7 @@ impl Machine<'_> {
             n.para.led = n.forced != outer.forced;
         }
         if indented {
-            use crate::engine::linebreak::{End, Kind, Kp};
+            use crate::engine::linebreak::{End, Kind};
             let empty = Kind::H([End::Empty; 2]);
             self.record_item(indent.known().map(|w| Kp::Box {
                 w,
@@ -336,28 +340,33 @@ impl Machine<'_> {
 
     /// tex.web §§ 658-667, 672-678
     pub(super) fn pack_badness_of(&self, n: &Natural, w: Dim) -> Option<i64> {
-        Some(self.pack_badness(&self.kp_list(n.para.items?), n.along.known()?, w.known()?))
+        self.pack_badness(&self.kp_list(n.para.items?), n.along.known()?, w.known()?)
     }
 
     /// tex.web § 664
     pub(super) fn hpack_excess(&self, n: &Natural, w: Dim) -> Option<Scaled> {
         let items = self.kp_list(n.para.items?);
-        let [_, shrink] = Self::kp_glue(&items);
+        let [_, shrink] = Self::kp_glue(&items)?;
         let x = n.along.known()? - w.known()? - shrink[0];
         Some(if items.is_empty() || shrink[1..].iter().any(|&s| s != 0) { 0 } else { x })
     }
 
     /// tex.web §§ 658-667, 672-678
-    pub(super) fn pack_badness(&self, items: &[crate::engine::linebreak::Kp], natural: Scaled, to: Scaled) -> i64 {
+    pub(super) fn pack_badness(
+        &self,
+        items: &[crate::engine::linebreak::Kp],
+        natural: Scaled,
+        to: Scaled,
+    ) -> Option<i64> {
         let x = to - natural;
-        let [stretch, shrink] = Self::kp_glue(items);
+        let [stretch, shrink] = Self::kp_glue(items)?;
         let total = if x > 0 { stretch } else { shrink };
         // tex.web §§ 659, 665
         if x == 0 || items.is_empty() || total[1..].iter().any(|&t| t != 0) {
-            return 0;
+            return Some(0);
         }
         // tex.web § 664
-        if x < 0 && total[0] < -x { 1_000_000 } else { crate::engine::linebreak::badness(x.abs(), total[0]) }
+        Some(if x < 0 && total[0] < -x { 1_000_000 } else { crate::engine::linebreak::badness(x.abs(), total[0]) })
     }
 
     /// tex.web § 1244
@@ -954,7 +963,7 @@ impl Machine<'_> {
             *self.material |= BREAKS;
         }
         // tex.web § 902
-        self.mark_hyphens(n.para.lines.1 <= 1 && !n.para.lost, n.para.language);
+        self.mark_hyphens(n.para.lines.1 <= 1 && !n.para.lost, n.para.language.filter(|_| n.para.spoken.is_none()));
         if n.para.lost {
             (n.para.along, n.para.depth, n.prev_depth) = (Dim::ANY, Dim::ANY, Some(Dim::ANY));
             n.first.take(Dim::ANY);
@@ -999,7 +1008,7 @@ impl Machine<'_> {
         let moved = before.para.moved.is_some() && !self.moves_marks(&before);
         if only && to == Modes::INTERNAL_VERTICAL {
             self.lone_line(&before, &n, &mut after);
-            after.para.items = self.line_record(&before, &n).filter(|_| n.forced.is_empty() && !moved);
+            after.para.items = self.line_record(&before, &n).filter(|_| n.forced == before.forced && !moved);
             after.forced = n.forced;
             let boxed = n.forced.end_boxed();
             if !n.forced.is_empty() && boxed != Some(true) {
@@ -1047,12 +1056,14 @@ impl Machine<'_> {
             return false;
         }
         let adjusts =
-            self.kp_list(before.para.items.expect("a recorded paragraph")).into_iter().fold(0, |sum, k| match k {
-                Kp::Moved(Some(list)) => {
-                    let [_, x, d] = size(&self.kp_list(list));
-                    sum + x + d.max(0)
+            self.kp_list(before.para.items.expect("a recorded paragraph")).into_iter().fold(Dim::exact(0), |sum, k| {
+                match k {
+                    Kp::Moved(Some(list)) => {
+                        let [_, x, d] = size(&self.kp_list(list));
+                        x.extended_by(d.at_least_zero()).extended_by(sum)
+                    }
+                    _ => sum,
                 }
-                _ => sum,
             });
         let Some(mut n) = *self.natural else { return false };
         let [_, x, d] = size(&items[..at]);
@@ -1062,10 +1073,10 @@ impl Machine<'_> {
             (Some(top), Some(h)) => top.reduced_by(Dim::exact(h)).at_least_zero(),
             _ => Dim::exact(0),
         };
-        n.along = before.para.along.extended_by(before.para.depth).reduced_by(Dim::exact(adjusts));
-        n.along = n.along.extended_by(top).extended_by(Dim::exact(x));
-        n.depth = Dim::exact(d);
-        let mut base = Natural { along: n.along.reduced_by(Dim::exact(x)), depth: Dim::exact(0), ..n };
+        n.along = before.para.along.extended_by(before.para.depth).reduced_by(adjusts);
+        let above = n.along.extended_by(top);
+        (n.along, n.depth) = (above.extended_by(x), d);
+        let mut base = Natural { along: above, depth: Dim::exact(0), ..n };
         (base.tail, base.undo) = ([Last::UNKNOWN; TAIL], [None; TAIL]);
         base.tail[0] = before.para.below;
         (n.tail, n.below) = ([Last::UNKNOWN; TAIL], None);
@@ -1088,7 +1099,7 @@ impl Machine<'_> {
         use crate::engine::linebreak::{Kp, vpack};
         let Some((list, id)) = list.and_then(|m| Some((m, m.para.items?))) else { return };
         let [_, x, d] = vpack(&self.kp_list(id), crate::engine::value::MAX_DIMEN);
-        if (list.along, list.depth) != (Dim::exact(x), Dim::exact(d)) {
+        if !list.along.agrees(x) || !list.depth.agrees(d) {
             return;
         }
         if let Some(mut n) = *self.natural
@@ -1100,21 +1111,77 @@ impl Machine<'_> {
         }
     }
 
-    /// Marks alone move out of its lines, which take no room.
+    /// Only marks and inserts move out of its lines, which take no room.
     fn moves_marks(&self, n: &Natural) -> bool {
         use crate::engine::linebreak::Kp;
-        n.para.items.is_some_and(|id| self.kp_list(id).iter().all(|k| !k.moves_out() || matches!(k, Kp::Mark(..))))
+        n.para.items.is_some_and(|id| {
+            self.kp_list(id).iter().all(|k| match *k {
+                Kp::Moved(Some(list)) => self.kp_list(list).iter().all(|k| matches!(k, Kp::Mark(..) | Kp::Whatsit)),
+                k => !k.moves_out() || matches!(k, Kp::Mark(..)),
+            })
+        })
     }
 
-    /// tex.web §§ 889-890, tex.web § 890
+    /// tex.web §§ 889-890: the vertical list with the lines of the paragraph, each alone or all as one loose item.
     pub(super) fn line_record(&mut self, before: &Natural, n: &Natural) -> Option<u32> {
+        let lines = std::mem::take(&mut self.scratch.lines);
+        if before.tail[0] == Last::Empty {
+            return before.para.vlist;
+        }
+        self.lines_recorded(before, n, lines).or_else(|| self.lines_loose(before, n))
+    }
+
+    /// The lines as one item, behind the marks and inserts that move out of them.
+    fn lines_loose(&mut self, before: &Natural, n: &Natural) -> Option<u32> {
+        use crate::engine::linebreak::{Kp, Loose};
+        let mut items = before.para.vlist;
+        if n.forced != before.forced || n.para.lines.1 > 1 && self.line_penalty_may_force() {
+            return None;
+        }
+        for k in self.kp_list(before.para.items?) {
+            match k {
+                Kp::Moved(None) => return None,
+                Kp::Moved(Some(list)) => (self.kp_list(list).into_iter())
+                    .filter(|k| matches!(k, Kp::Mark(..) | Kp::Whatsit))
+                    .for_each(|k| self.kp_push(&mut items, k)),
+                Kp::Mark(..) => self.kp_push(&mut items, k),
+                _ => {}
+            }
+        }
+        let of = if before.prior { Loose::Any } else { Loose::Box };
+        let wide = self.line_shape()[1];
+        self.kp_push(&mut items, Self::loose_lines(&before.para, n, wide, of));
+        items
+    }
+
+    /// What the paragraph so far added to the vertical list since `before`. `\topskip` is not of that list.
+    pub(super) fn loose_lines(
+        before: &Para,
+        n: &Natural,
+        w: Dim,
+        of: crate::engine::linebreak::Loose,
+    ) -> crate::engine::linebreak::Kp {
+        use crate::engine::linebreak::Kp;
+        let mut h = n.para.along.reduced_by(before.along.extended_by(before.depth));
+        if let Some(top) = before.top.filter(|_| n.para.top.is_none() && !h.is_any()) {
+            h = Dim::range(h.lo - top.hi.max(0), h.hi);
+        }
+        match n.para.lost {
+            true => Kp::Loose { w, h: Dim::ANY, d: Dim::ANY, of },
+            false => Kp::Loose { w, h, d: n.para.depth, of },
+        }
+    }
+
+    fn lines_recorded(
+        &mut self,
+        before: &Natural,
+        n: &Natural,
+        lines: Vec<(Scaled, Scaled, Option<Scaled>, bool, usize)>,
+    ) -> Option<u32> {
         use crate::engine::linebreak::{Kind, Kp};
         let mut items = before.para.vlist;
-        if before.tail[0] == Last::Empty {
-            return items;
-        }
         let hlist = self.kp_list(before.para.items?);
-        if before.prior || before.para.lines != before.para.since || n.para.lost {
+        if before.prior || before.para.lines != before.para.since || n.para.lost || hlist.iter().any(|k| k.loose()) {
             return None;
         }
         let since = before.para.since;
@@ -1129,7 +1196,7 @@ impl Machine<'_> {
             }
         }
         let mut adjusts = adjusts.into_iter().peekable();
-        let lines = match std::mem::take(&mut self.scratch.lines) {
+        let lines = match lines {
             lines if !lines.is_empty() && added == (lines.len() as u32, lines.len() as u32) => lines,
             _ if added == (1, 1) => {
                 let (h, d) = (before.height.at_least_zero().known()?, before.depth.at_least_zero().known()?);
@@ -1141,14 +1208,15 @@ impl Machine<'_> {
         let [width, reach] = self.line_shape();
         let (w, kind) = match (width.known(), reach.known()) {
             (Some(w), Some(reach)) if w == reach => (w, Kind::H(Default::default())),
-            (Some(_), Some(reach)) => (reach, Kind::Lines),
+            (Some(_), Some(reach)) => (reach, Kind::Indented),
             // a lone line before any hanging one stands as in a plain paragraph
             _ if lines.len() == 1 && self.int_parameter("hangafter").is_some_and(|k| k > 0) && self.no_par_shape() => {
                 (self.first_line_width().known()?, Kind::H(Default::default()))
             }
             _ => return None,
         };
-        let pens = self.line_penalties(lines.len())?;
+        let display = self.mode.within(Modes::ANY_HORIZONTAL);
+        let pens = self.line_penalties(lines.len(), display)?;
         // Only `\lastbox` asks for a line's natural width, and it takes nothing from the page (tex.web § 1080).
         let page = self.on_main_list();
         let mut prev = before.above();
@@ -1175,13 +1243,17 @@ impl Machine<'_> {
     }
 
     /// tex.web § 890
-    fn line_penalties(&mut self, count: usize) -> Option<Vec<i64>> {
-        for array in ["interlinepenalties", "clubpenalties", "widowpenalties"] {
+    fn line_penalties(&mut self, count: usize, display: bool) -> Option<Vec<i64>> {
+        let [widow, widows] = match display {
+            true => ["displaywidowpenalty", "displaywidowpenalties"],
+            false => ["widowpenalty", "widowpenalties"],
+        };
+        for array in ["interlinepenalties", "clubpenalties", widows] {
             if self.penalty_array_count(array) != Some(0) {
                 return None;
             }
         }
-        let [inter, club, widow] = ["interlinepenalty", "clubpenalty", "widowpenalty"].map(|p| self.int_parameter(p));
+        let [inter, club, widow] = ["interlinepenalty", "clubpenalty", widow].map(|p| self.int_parameter(p));
         let (inter, club, widow) = (inter?, club?, widow?);
         Some(
             (1..count)

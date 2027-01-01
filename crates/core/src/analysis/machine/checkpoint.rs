@@ -944,7 +944,10 @@ impl<'a> Machine<'a> {
             return;
         }
         let (state, clock) = (old, std::time::Instant::now());
-        let (reads, at, old) = (state.reads, state.clock, state.machine.clone());
+        let (reads, at, mut old) = (state.reads, state.clock, state.machine.clone());
+        if let Some(page) = self.page_numbered_as_here(&old) {
+            *Rc::make_mut(&mut old).natural = Some(page);
+        }
         let all = self.differences(&old, false);
         let differs = all.first().copied();
         let compared = clock.elapsed();
@@ -1861,6 +1864,31 @@ impl<'a> Machine<'a> {
     /// A necessary condition only. Facts are compared by count.
     pub(super) fn differs_from(&self, old: &Machine, lax: bool) -> Option<&'static str> {
         self.differences(old, lax).first().copied()
+    }
+
+    /// The last run's page so far with the list numbers of this run, where the lists hold the same: each run notes a
+    /// mark's text anew.
+    fn page_numbered_as_here(&self, old: &Machine) -> Option<crate::engine::mode::Natural> {
+        let (mine, mut theirs) = ((*self.natural.peek())?, (*old.natural.peek())?);
+        let had = theirs;
+        for (a, b) in [(mine.para.items, &mut theirs.para.items), (mine.para.vlist, &mut theirs.para.vlist)] {
+            if a != *b && a.zip(*b).is_some_and(|(x, y)| self.holds_alike(old, x, y)) {
+                *b = a;
+            }
+        }
+        (mine == theirs && theirs != had).then_some(theirs)
+    }
+
+    /// Whether two lists of two runs hold the same, and so does what they move out.
+    fn holds_alike(&self, old: &Machine, x: u32, y: u32) -> bool {
+        use crate::engine::linebreak::Kp;
+        let (x, y) = (self.kp_list(x), old.kp_list(y));
+        x.len() == y.len()
+            && x.iter().zip(&y).all(|pair| match pair {
+                (Kp::Mark(a, s), Kp::Mark(b, t)) => a == b && self.kp.texts[*s as usize] == old.kp.texts[*t as usize],
+                (Kp::Moved(Some(a)), Kp::Moved(Some(b))) => self.holds_alike(old, *a, *b),
+                (a, b) => a == b,
+            })
     }
 
     /// Whether the last run reads marks of a class of which one stands at another column now.

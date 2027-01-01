@@ -1,18 +1,58 @@
 //! TeX's line breaker (tex.web §§ 813-890, Knuth-Plass) for a paragraph with all items,
 //! metrics and parameters known. Anything else keeps the line-count interval of [`crate::engine::mode`].
 
+use crate::engine::mode::Dim;
 use crate::engine::value::{Glue, Scaled};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum Kp {
-    Box { w: Scaled, h: Scaled, d: Scaled, chr: Option<(u32, u32)>, lig: u32, line: Option<Scaled>, kind: Kind },
-    Glue { w: Scaled, st: Scaled, sto: u8, sh: Scaled, sho: u8 },
-    Kern { w: Scaled, explicit: bool },
+    Box {
+        w: Scaled,
+        h: Scaled,
+        d: Scaled,
+        chr: Option<(u32, u32)>,
+        lig: u32,
+        line: Option<Scaled>,
+        kind: Kind,
+    },
+    Glue {
+        w: Scaled,
+        st: Scaled,
+        sto: u8,
+        sh: Scaled,
+        sho: u8,
+    },
+    Kern {
+        w: Scaled,
+        explicit: bool,
+    },
     Penalty(i64),
     Whatsit,
     Moved(Option<u32>),
     Disc(Option<Dims>, u8, Option<Dims>),
     Mark(i64, u32),
+    /// Material whose size, or whose breaks, are not known: it holds no mark, and no break that ends a page. On a
+    /// vertical list `h` reaches to its last baseline and `d` is what is left below.
+    Loose {
+        w: Dim,
+        h: Dim,
+        d: Dim,
+        of: Loose,
+    },
+    /// tex.web § 1377: a whatsit, after which words are in another language.
+    Lang(crate::engine::hyph::Language),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Loose {
+    /// Whatsits, if anything.
+    Zero,
+    /// One glue or kern.
+    Glue,
+    /// It ends with a box.
+    Box,
+    /// Anything or nothing.
+    Any,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -24,8 +64,11 @@ pub enum Kind {
     V,
     /// tex.web § 1125: an accent and its two kerns, before the character it stands over.
     Accent,
+    /// Several lines with the glue between them ([`fold_page`]).
     Lines,
     Rule,
+    /// An indented line, as wide as its reach.
+    Indented,
 }
 
 /// What a margin meets at one end of a horizontal list.
@@ -58,12 +101,14 @@ impl End {
                 | Kp::Whatsit
                 | Kp::Moved(_)
                 | Kp::Mark(..)
+                | Kp::Lang(_)
+                | Kp::Loose { of: Loose::Zero, .. }
                 | Kp::Disc(None, 0, None)
                 | Kp::Kern { w: 0, .. }
                 | Kp::Kern { explicit: false, .. } => return None,
                 Kp::Box { kind: Kind::H([End::Empty, _]), .. } => End::Bare,
                 Kp::Box { kind: Kind::H(ends), .. } => ends[side],
-                Kp::Glue { w: 0, st: 0, sto: 0, sh: 0, .. } => End::Any,
+                Kp::Glue { w: 0, st: 0, sto: 0, sh: 0, .. } | Kp::Loose { .. } => End::Any,
                 Kp::Box { kind: Kind::Any | Kind::Accent, h, d, .. } if h + d > 0 => End::Any,
                 _ => End::Bare,
             })
@@ -95,12 +140,31 @@ impl Kp {
     pub fn boxed(w: Scaled, h: Scaled, d: Scaled) -> Kp {
         Kp::Box { w, h, d, chr: None, lig: 0, line: None, kind: Kind::Any }
     }
+    /// tex.web § 653: width, height and depth of a horizontal list.
+    pub fn size(items: &[Kp]) -> [Dim; 3] {
+        items.iter().fold([Dim::exact(0); 3], |[w, h, d], k| match *k {
+            Kp::Box { h: bh, d: bd, .. } => [w.extended_by(k.across()), h.max(Dim::exact(bh)), d.max(Dim::exact(bd))],
+            Kp::Loose { h: bh, d: bd, .. } => [w.extended_by(k.across()), h.max(bh), d.max(bd)],
+            k => [w.extended_by(k.across()), h, d],
+        })
+    }
+    /// The same of a list without loose items.
     pub fn extent(items: &[Kp]) -> (Scaled, Scaled, Scaled) {
         items.iter().fold((0, 0, 0), |(w, h, d), k| match *k {
             Kp::Box { w: bw, h: bh, d: bd, .. } => (w + bw, h.max(bh), d.max(bd)),
             k => (w + k.width(), h, d),
         })
     }
+    pub fn loose(self) -> bool {
+        matches!(self, Kp::Loose { .. })
+    }
+    pub fn boxed_item(self) -> bool {
+        matches!(self, Kp::Box { .. } | Kp::Loose { of: Loose::Box | Loose::Any, .. })
+    }
+    pub fn across(self) -> Dim {
+        if let Kp::Loose { w, .. } = self { w } else { Dim::exact(self.width()) }
+    }
+    /// The width of what is not loose.
     pub fn width(self) -> Scaled {
         match self {
             Kp::Box { w, .. } | Kp::Glue { w, .. } | Kp::Kern { w, .. } => w,
@@ -108,11 +172,44 @@ impl Kp {
         }
     }
     pub fn non_discardable(self) -> bool {
-        matches!(self, Kp::Box { .. } | Kp::Whatsit | Kp::Moved(_) | Kp::Disc(..) | Kp::Mark(..))
+        matches!(
+            self,
+            Kp::Box { .. }
+                | Kp::Whatsit
+                | Kp::Lang(_)
+                | Kp::Moved(_)
+                | Kp::Disc(..)
+                | Kp::Mark(..)
+                | Kp::Loose { of: Loose::Zero | Loose::Box, .. }
+        )
     }
     pub fn moves_out(self) -> bool {
         matches!(self, Kp::Moved(_) | Kp::Mark(..))
     }
+}
+
+/// tex.web § 668: width, height and depth of a vertical list.
+pub fn vpack(items: &[Kp], max: Scaled) -> [Dim; 3] {
+    let zero = Dim::exact(0);
+    let [mut w, mut x, mut d] = [zero; 3];
+    for k in items {
+        let below = x.extended_by(d);
+        match *k {
+            Kp::Box { w: bw, h, d: bd, .. } => {
+                (w, x, d) = (w.max(Dim::exact(bw)), below.extended_by(Dim::exact(h)), Dim::exact(bd));
+            }
+            Kp::Glue { w: g, .. } | Kp::Kern { w: g, .. } => (x, d) = (below.extended_by(Dim::exact(g)), zero),
+            Kp::Loose { of: Loose::Zero, .. } => {}
+            Kp::Loose { h, of: Loose::Glue, .. } => (x, d) = (below.extended_by(h), zero),
+            Kp::Loose { w: bw, h, d: bd, of: Loose::Box } => (w, x, d) = (w.max(bw), below.extended_by(h), bd),
+            Kp::Loose { w: bw, h, d: bd, of: Loose::Any } => {
+                (w, x, d) = (w.max(bw.at_least_zero()).join(w), below.extended_by(h).join(x), bd.join(d));
+            }
+            _ => {}
+        }
+    }
+    let over = Dim::range((d.lo - max).max(0), (d.hi - max).max(0));
+    if d.hi > max { [w, x.extended_by(over), Dim::range(d.lo.min(max), max)] } else { [w, x, d] }
 }
 
 /// The list of a page after a paragraph: what lies between its first and last box is one item of that size, with the
@@ -120,7 +217,7 @@ impl Kp {
 /// glue next to it, not what they add up to, so a run after an edit meets the last one a paragraph on. A list with an
 /// insert or adjust, or a break that ends the page, stays as it is.
 pub fn fold_page(items: &[Kp]) -> Vec<Kp> {
-    let boxed = |k: &Kp| matches!(k, Kp::Box { .. });
+    let boxed = |k: &Kp| k.boxed_item();
     let ends = items.iter().position(boxed).zip(items.iter().rposition(boxed));
     let Some((first, last)) = ends.filter(|(a, b)| a + 1 < *b) else { return items.to_vec() };
     let middle = &items[first + 1..last];
@@ -141,21 +238,22 @@ pub fn fold_page(items: &[Kp]) -> Vec<Kp> {
             .filter(|f| (f.1, f.2) != (0, 0))
             .map(|(o, st, sh)| Kp::Glue { w: 0, st, sto: o, sh, sho: o }),
     );
-    let mut part = None;
-    let lines = |(w, h): (Scaled, Scaled)| Kp::Box { w, h, d: 0, chr: None, lig: 0, line: None, kind: Kind::Lines };
-    for k in middle {
-        let (w, h): (Scaled, Scaled) = part.unwrap_or_default();
-        match *k {
-            Kp::Box { w: bw, h: bh, d, .. } => part = Some((w.max(bw), h + bh + d)),
-            Kp::Glue { w: g, .. } | Kp::Kern { w: g, .. } => part = Some((w, h + g)),
-            Kp::Mark(..) => {
-                out.extend(part.take().map(lines));
-                out.push(*k);
-            }
+    let lines = |items: &[Kp]| {
+        let [w, x, d] = vpack(items, Scaled::MAX);
+        let h = x.extended_by(d);
+        match (w.known(), h.known()) {
+            (Some(w), Some(h)) => Kp::Box { w, h, d: 0, chr: None, lig: 0, line: None, kind: Kind::Lines },
+            _ => Kp::Loose { w, h, d: Dim::exact(0), of: Loose::Box },
+        }
+    };
+    let sized = |k: &Kp| matches!(k, Kp::Box { .. } | Kp::Glue { .. } | Kp::Kern { .. } | Kp::Loose { .. });
+    for part in middle.chunk_by(|a, b| !matches!(a, Kp::Mark(..)) && !matches!(b, Kp::Mark(..))) {
+        match part {
+            [k @ Kp::Mark(..)] => out.push(*k),
+            _ if part.iter().any(sized) => out.push(lines(part)),
             _ => {}
         }
     }
-    out.extend(part.map(lines));
     out.extend_from_slice(&items[last..]);
     out
 }

@@ -1879,9 +1879,9 @@ pub fn relate(m: &mut Machine) {
             (!key.is_empty() && told).then(|| (key.to_string(), first(key, shape), *run))
         });
         let Some((key, declared, run)) = key else { continue };
-        // The declaring call's own read is no use (`\newcounter` reads `\c@x`). A key a written line declares may be
-        // used by the same call (`\label{sec:#1} \ref{sec:#1}`).
-        if declared.is_some_and(|f| f.1 && f.0 == read.span) {
+        // The declaring call's own read is no use (`\newcounter` reads `\c@x`, beamer's `\bibitem` `\beamerbib@k@1`).
+        // A key a written line declares may be used by the same call (`\label{sec:#1} \ref{sec:#1}`).
+        if declared.is_some_and(|f| (f.1 || run) && f.0 == read.span) {
             continue;
         }
         let kind = if declared.map_or(run, |f| f.1) { OccKind::KeyUse } else { OccKind::Ref };
@@ -2412,10 +2412,18 @@ pub fn page_fill(m: &mut Machine) {
             .sum();
     // Only the first page has this goal: each one after it may be as tall as any was.
     let least = length.lo.saturating_sub(hung).saturating_sub(m.depth_counted());
+    let least = least.saturating_sub(m.page_give()[0]);
     let tallest = m.tallest_page();
     let sure = if least > goal.hi { 1 + past(least - goal.hi, tallest) } else { 0 };
-    let open = goal.lo <= 0 || length.is_any() || length.hi >= crate::engine::value::MAX_DIMEN;
-    let may = if open { sure + 1 } else { past(length.hi, goal.lo) };
+    let shortest = goal.lo.saturating_sub(m.most_unbroken());
+    let over = length.hi.saturating_sub(goal.lo);
+    let open =
+        goal.lo <= 0 || over > 0 && shortest <= 0 || length.is_any() || length.hi >= crate::engine::value::MAX_DIMEN;
+    let may = match over > 0 {
+        _ if open => sure + 1,
+        true => 1 + past(over, shortest),
+        false => 0,
+    };
     if may > 0 && !m.out.facts.diagnostics.iter().any(|d| d.code == Code::ForcedPageBreaks) {
         let span = m.call_site(Span::default());
         m.diagnose(Code::ForcedPageBreaks,
@@ -2439,10 +2447,10 @@ pub fn page_fill(m: &mut Machine) {
     let mut have = sure_have + maybe;
     // A break that may have come is certain by here, so it moves here ([`crate::analysis::facts::Text::filled`]).
     for _ in sure_have..sure.min(have) {
-        text.fills.push((last_break(text), true, shipped));
+        text.fills.push((last_break(text, true), true, shipped));
     }
     while have < may && text.fills.len() < m.cfg.limits.facts {
-        text.fills.push((last_break(text), have < sure, shipped));
+        text.fills.push((last_break(text, have < sure), have < sure, shipped));
         have += 1;
     }
 }
@@ -2497,15 +2505,25 @@ pub(crate) fn paragraph_head(m: &mut Machine, span: Span) -> Span {
     }
 }
 
-/// tex.web § 1005
-fn last_break(text: &crate::analysis::facts::Text) -> u32 {
+/// tex.web § 1005. A `sure` break takes the place of one that may have come.
+fn last_break(text: &crate::analysis::facts::Text, sure: bool) -> u32 {
     use crate::analysis::facts::LineEnd;
-    let floor = text.fills.last().map(|f| f.0).max(text.pages.last().map(|p| p.0));
+    let floor = text.fills.iter().rfind(|f| f.1 || !sure).map(|f| f.0).max(text.pages.last().map(|p| p.0));
     let mut at = text.at.len() as u32;
+    // `\clubpenalty` and `\widowpenalty` keep the two lines after a heading whole (latex.ltx, `\@afterheading`).
+    if let Some(start) = text.par_starts.iter().rev().map(|s| s.0).find(|&s| s < at)
+        && text.kept.binary_search(&start).is_ok()
+        && floor.is_none_or(|f| start > f)
+        && matches!(text.lines[text.lines.partition_point(|l| l.0 <= start)..], [_] | [_, _])
+    {
+        at = start;
+    }
     while text.kept.binary_search(&at).is_ok() {
         let Some(start) = text.par_starts.iter().rev().map(|s| s.0).find(|&s| s < at) else { break };
         let k = text.lines.partition_point(|l| l.0 <= start);
-        if text.lines[k..] != [(at, LineEnd::Line)] || floor.is_some_and(|f| start <= f) {
+        if text.lines[k..text.lines.partition_point(|l| l.0 <= at)] != [(at, LineEnd::Line)]
+            || floor.is_some_and(|f| start <= f)
+        {
             break;
         }
         at = start;

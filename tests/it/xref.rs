@@ -670,9 +670,10 @@ fn a_label_in_a_float_is_defined_once() {
 
 #[test]
 fn an_undefined_label_is_not_claimed_where_the_run_widened() {
+    // The loop collects its text in `\all`. One that only sets letters is joined to an end, and nothing is widened.
     let body = "\\makeatletter\n\\begin{document}\n\\newbox\\b \\setbox\\b\\hbox{\\input{|x}}\\count0=\\wd\\b\n\
-                \\def\\up#1{\\ifx @#1\\else x\\expandafter\\up\\fi}\\expandafter\\up\\romannumeral\\count0 @\n\
-                See \\ref{nowhere}.\n\\end{document}\n";
+                \\def\\all{}\\def\\up#1{\\ifx @#1\\else \\edef\\all{\\all#1}\\expandafter\\up\\fi}\n\
+                \\expandafter\\up\\romannumeral\\count0 @\nSee \\ref{nowhere}.\n\\end{document}\n";
     for found in records("widened", body, "", "undefined-reference") {
         let said = found["message"].as_str().unwrap_or_default();
         assert!(said.contains("it may be defined later") && found["severity"] == "info", "{found:?}");

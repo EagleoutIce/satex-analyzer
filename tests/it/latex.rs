@@ -5557,6 +5557,119 @@ fn a_split_to_maxdimen_takes_a_list_without_forced_breaks() {
     assert_ne!(body(&a, "F"), "v");
 }
 
+/// tex.web §§ 970-979: what of a list is not known matters only to a break that may stand there.
+#[test]
+fn a_split_of_a_list_with_a_display_or_a_footnote_leaves_what_pdflatex_leaves() {
+    if !installed() {
+        return;
+    }
+    // pdflatex: `V` where register 0 is void after the split.
+    let cases = [
+        ("300pt", r"\hsize200pt a $\frac{a}{b}$ b\par c", "V"),
+        ("300pt", r"\hsize200pt a \[x\] b", "V"),
+        ("300pt", r"\hsize200pt a\footnote{F} b\par c", "V"),
+        (r"\maxdimen", r"\hsize200pt a \[x\] b", "V"),
+        ("300pt", r"\hsize200pt a \[x\] b\par\penalty-10000 c", "R"),
+        ("5pt", r"\hbox to 0pt{\vrule height 5pt}\vskip 0pt \hbox{\vrule height 50pt}\[x\]", "R"),
+        ("300pt", r"\begin{itemize}\item $\bullet$ A.\end{itemize}", "V"),
+        ("300pt", r"\begin{equation}x\end{equation}", "V"),
+        ("300pt", r"\leavevmode\hbox{$\frac{a}{b}$}\setbox5\hbox{$\frac{a}{b}$}\unhbox5 x", "V"),
+        ("300pt", r"\pdfobj{x}\hbox{x}", "V"),
+        ("10pt", r"\hsize200pt a \[x\] b \[x\] c", "R"),
+    ];
+    let split = |(i, (to, list, _)): (usize, &(&str, &str, &str))| {
+        let name = char::from(b'A' + i as u8);
+        format!("\\setbox0\\vbox{{{list}}}\\setbox1\\vsplit0 to {to} \\xdef\\Z{name}{{\\ifvoid0 V\\else R\\fi}}\n")
+    };
+    let splits: String = cases.iter().enumerate().map(split).collect();
+    let a = analyze(&format!("\\documentclass{{article}}\\begin{{document}}\n{splits}\\end{{document}}"));
+    for (i, (_, list, want)) in cases.iter().enumerate() {
+        let got = body(&a, &format!("Z{}", char::from(b'A' + i as u8)));
+        // The last break stands inside a display: which one is not known.
+        assert!(got == *want || i + 1 == cases.len() && got != "V", "{list}: {got}");
+    }
+}
+
+/// tex.web §§ 1145-1149, 1199-1206: `\predisplaysize` tells the long glue around a display from the short one, and the
+/// rows of an alignment stand on the list as they are.
+#[test]
+fn a_list_with_a_display_is_as_tall_as_pdflatex_makes_it() {
+    if !installed() || !crate::support::installed_file_has("amsmath.sty", "amsmath") {
+        return;
+    }
+    let cases = [
+        (r"t$$a$$", "24.15079pt"),
+        (r"\L$$a$$", "36.94444pt"),
+        (r"\L{} and more words that reach the middle $$a$$", "50.94444pt"),
+        (r"\L{} and more words that reach the $$a$$", "50.94444pt"),
+        (r"$$a$$", "18.0pt"),
+        (r"t$$a$$$$b$$", "42.15079pt"),
+        (r"t$$a$$ u$$b$$", "54.15079pt"),
+        (r"t$$\frac{a}{b}$$", "31.0103pt"),
+        (r"t$$a\eqno(1)$$", "26.65079pt"),
+        (r"\L{} and more words that reach the middle $$a\eqno(1)$$", "53.44444pt"),
+        (r"t$$a\leqno(1)$$", "40.65079pt"),
+        (r"\centering t$$a$$", "38.15079pt"),
+        (r"\hsize100pt\parindent0pt Some word here now$$aaaaaaaaaaaaaaa$$", "38.94444pt"),
+        (r"\hsize100pt\parindent0pt Some$$aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa$$", "38.83331pt"),
+        (r"\hsize100pt\parindent0pt S$$aaaaaaaa$$", "24.83331pt"),
+        (r"\parshape 1 50pt 200pt t$$a$$", "24.15079pt"),
+        (r"\parshape 1 50pt 200pt Some words that reach $$a$$", "38.94444pt"),
+        (r"t$$\left(\sum_{i=0}^n i\right)$$", "43.44957pt"),
+        (r"t$$\displaystyle a+b$$", "24.98412pt"),
+        (r"\L{} \emph{emphasis} and $x+y$ that is $$a$$ u", "62.94444pt"),
+        (r"t$$\predisplaysize200pt a$$", "38.15079pt"),
+        (r"\hbox to0pt{}$$a$$", "30.0pt"),
+        (r"t\[a\]", "24.15079pt"),
+        (r"\begin{equation}a\end{equation}", "20.5pt"),
+        (r"\begin{eqnarray}a&=&b\\c&=&d\end{eqnarray}", "49.5pt"),
+        (r"t$$\vcenter{\hbox{a}}$$", "24.15079pt"),
+        (r"t\hfill x$$a$$", "38.15079pt"),
+        (r"\begin{displaymath}\begin{array}{c}a\\b\end{array}\end{displaymath}", "31.0pt"),
+        (r"t$$\mbox{\L\L}$$", "40.09523pt"),
+        (r"\hsize100pt\parindent0pt Some word $$\hskip0pt aaaaaaaa$$", "38.94444pt"),
+        (r"t\begin{align}a&=1\\b&=2\\c&=3\end{align}", "71.75082pt"),
+        (r"$$\halign{#\cr a\cr\noalign{\vskip3pt}b\cr}$$", "47.0pt"),
+    ];
+    let name = |i: usize| format!("H{}{}", char::from(b'A' + (i / 26) as u8), char::from(b'A' + (i % 26) as u8));
+    let boxes = |(i, (list, _)): (usize, &(&str, &str))| {
+        format!("\\setbox8\\vbox{{{list}}}\\xdef\\{}{{\\the\\ht8}}\n", name(i))
+    };
+    let boxes: String = cases.iter().enumerate().map(boxes).collect();
+    let line = "Some words that fill the line up to its very end and then go on a little bit further";
+    let a = analyze(&format!(
+        "\\documentclass{{article}}\\usepackage{{amsmath}}\\def\\L{{{line} }}\\begin{{document}}\n{boxes}\\end{{document}}"
+    ));
+    for (i, (list, want)) in cases.iter().enumerate() {
+        assert_eq!(body(&a, &name(i)), *want, "{list}");
+    }
+}
+
+/// pdftex `scale_image`: an image keeps its proportions where one side is given.
+#[test]
+fn an_image_with_a_given_side_is_as_large_as_pdftex_makes_it() {
+    if !installed() || !crate::support::installed_file_has("beamer.cls", "beamer") {
+        return;
+    }
+    let cases = [
+        ("width 11pt height 14pt", "11.0pt/14.0pt/0.0pt"),
+        ("width 31pt", "31.0pt/39.45508pt/0.0pt"),
+        ("height 31pt", "24.35681pt/31.0pt/0.0pt"),
+        ("depth 3pt", "11.00009pt/11.0003pt/3.0pt"),
+        ("width 31pt depth 3pt", "31.0pt/36.45508pt/3.0pt"),
+        ("height 31pt depth 3pt", "26.71393pt/31.0pt/3.0pt"),
+        ("width 7pt height 31pt depth 3pt", "7.0pt/31.0pt/3.0pt"),
+        ("", "11.00009pt/14.0003pt/0.0pt"),
+    ];
+    for (spec, size) in cases {
+        let a = analyze(&format!(
+            "\\documentclass{{article}}\\begin{{document}}\\pdfximage {spec} {{beamericonarticle.pdf}}\
+             \\setbox0\\hbox{{\\pdfrefximage\\pdflastximage}}\\xdef\\S{{\\the\\wd0/\\the\\ht0/\\the\\dp0}}\\end{{document}}"
+        ));
+        assert_eq!(body(&a, "S"), size, "{spec}");
+    }
+}
+
 /// tex.web §§ 890, 970-979.
 #[test]
 fn a_split_of_unknown_text_to_maxdimen_leaves_a_void_rest() {

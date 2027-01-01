@@ -20,13 +20,19 @@ struct Line {
     number: Option<String>,
     page: Option<String>,
     /// The page may be a later one.
-    later: bool,
+    later: Option<u32>,
 }
 
 impl Line {
     /// `3`, or `3+` where satex does not place the page's end: the page is 3 or a later one.
     fn shown_page(&self) -> Option<String> {
-        self.page.as_ref().map(|p| format!("{p}{}", if self.later { "+" } else { "" }))
+        let page = self.page.as_ref()?;
+        match self.later {
+            None => Some(page.clone()),
+            Some(0) => Some(format!("{page}+")),
+            // That many pages before it may not come.
+            Some(n) => Some(format!("{}+", page.parse::<u32>().ok()?.saturating_sub(n).max(1))),
+        }
     }
 }
 
@@ -66,7 +72,7 @@ impl Aux {
         &mut self,
         text: &'a str,
         file: &impl Fn(&str) -> Option<&'a str>,
-        later: &BTreeSet<String>,
+        later: &BTreeSet<(String, u32)>,
         seen: &mut HashSet<&'a str>,
     ) {
         for line in text.lines() {
@@ -95,7 +101,7 @@ impl Aux {
                     key: letters(title),
                     number: number.and_then(sure),
                     page: more.first().copied().and_then(sure),
-                    later: later.contains(line.trim()),
+                    later: later.iter().filter(|l| l.0 == line.trim()).map(|l| l.1).max(),
                 });
             }
         }

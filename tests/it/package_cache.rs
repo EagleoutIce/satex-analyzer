@@ -560,6 +560,29 @@ fn a_document_of_another_name_is_served_what_the_first_one_stored() {
 }
 
 #[test]
+fn names_an_option_forms_are_noted_where_another_document_stored_the_package() {
+    if !installed() {
+        return;
+    }
+    let dir = project("options-elsewhere");
+    let cfg = latex(&dir);
+    let run = |name: &str, before: &str| {
+        let source = format!(
+            "\\documentclass{{article}}\n{before}\\usepackage[T1]{{fontenc}}\n\\begin{{document}}x\\end{{document}}\n"
+        );
+        let path = dir.join(name);
+        std::fs::write(&path, &source).expect("a document");
+        Machine::analyze(&source, Some(&path), &cfg)
+    };
+    run("first.tex", "\n");
+    let warm = run("other.tex", "");
+    std::fs::remove_dir_all(dir.join("cache")).expect("the cache");
+    crate::support::seed_kernel(&cfg);
+    let cold = run("other.tex", "");
+    assert_eq!(differing_facts(&cold, &warm), Vec::<String>::new(), "{:?}", warm.package_caches);
+}
+
+#[test]
 fn request_lines_are_stored_again_for_another_document() {
     if !installed() {
         return;

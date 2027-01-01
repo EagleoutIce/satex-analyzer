@@ -593,8 +593,9 @@ fn a_dropped_error_path_does_not_weigh_on_later_joins() {
         )
     };
     let logo = concat!(env!("CARGO_MANIFEST_DIR"), "/doc/logo/logo.pdf");
+    // A random number is no unknown width here: one drawn by a package is assumed (`analysis.assume_package_random`).
     let error = format!(
-        "\\pdfximage width \\pdfuniformdeviate 100sp {{{logo}}}\\setbox0\\hbox{{\\pdfrefximage\\pdflastximage}}\\ifdim\\wd0=0pt \\errmessage{{zero}}\\fi"
+        "\\pdfximage width \\pdfelapsedtime sp {{{logo}}}\\setbox0\\hbox{{\\pdfrefximage\\pdflastximage}}\\ifdim\\wd0=0pt \\errmessage{{zero}}\\fi"
     );
     let sty = fresh("dropped-package").join("zerocheck");
     std::fs::write(sty.with_extension("sty"), error).expect("write package");
@@ -759,4 +760,17 @@ fn main_heat_counts_tokens_per_line_read_last() {
     t.at_main_line(3);
     t.count_main_token();
     assert_eq!(t.main_heat().collect::<Vec<_>>(), [(3, 3), (5, 1)]);
+}
+
+/// A conversion collects what each pass of a loop leaves, so no pass joins the one before. The choices of such a loop
+/// must stay bounded by `limits.site_forks`.
+#[test]
+fn a_loop_that_collects_in_an_open_scan_is_bounded() {
+    let source = "\\documentclass{article}\n\\ExplSyntaxOn\n\
+        \\str_const:Ne \\c_x_str { \\int_to_Roman:n { \\int_rand:n {3000} } }\n\
+        \\exp_args:NNe \\str_set_convert:Nnnn \\l_tmpa_str {\\c_x_str}{default}{utf8/string}\n\
+        \\ExplSyntaxOff\n\\begin{document}x\\end{document}\n";
+    let analysis = Machine::analyze(source, None, &crate::support::config());
+    let steps = analysis_steps(&analysis);
+    assert!(steps < 2_000_000, "one conversion takes {steps} steps");
 }

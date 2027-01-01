@@ -2070,6 +2070,11 @@ impl Machine<'_> {
         if widen && self.cfg.trace {
             self.trace_widening(&fork, by, span, (&paths.heads[h].config.env, &here.env, &joined.env), &growth.slots);
         }
+        // Passes and exact joins are bounded themselves, so `limits.site_forks` counts anew after each. A scan around the
+        // loop collects what each pass leaves, which nothing bounds.
+        if (pass || !crowd) && !growth.parts.contains(&"scan") {
+            self.renew_forks((self.guard_key(self.position_span()), span));
+        }
         let head = &mut paths.heads[h];
         head.passes += u32::from(pass);
         if pass {

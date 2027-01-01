@@ -118,9 +118,11 @@ impl Machine<'_> {
         let sym = self.intern(name);
         match self.env.value(sym) {
             Value::Dimen(d) => Dim::exact(d),
-            Value::Num { quantity: crate::engine::value::Quantity::Dimen, num, .. } => Dim::range(num.lo, num.hi),
             Value::Unknown if self.env.get(sym).is_none() => Dim::exact(0),
-            _ => Dim::ANY,
+            _ => match self.env.num(sym) {
+                Some((crate::engine::value::Quantity::Dimen, n)) => Dim::range(n.lo, n.hi),
+                _ => Dim::ANY,
+            },
         }
     }
 
@@ -355,10 +357,10 @@ impl Machine<'_> {
     }
 
     /// What [`Natural::measured`] takes, for the followed vertical list `items`.
-    pub(super) fn vlist_size(&self, items: Option<u32>) -> Option<([Scaled; 3], bool)> {
-        use crate::engine::linebreak::{Kp, vpack};
+    pub(super) fn vlist_size(&self, items: Option<u32>) -> Option<([Dim; 3], bool)> {
+        use crate::engine::linebreak::vpack;
         let list = self.kp_list(items?);
-        Some((vpack(&list, crate::engine::value::MAX_DIMEN), list.iter().any(|k| matches!(k, Kp::Box { .. }))))
+        Some((vpack(&list, crate::engine::value::MAX_DIMEN), list.iter().any(|k| k.boxed_item())))
     }
 
     pub(crate) fn remove_item(&mut self, removed: Removed) {

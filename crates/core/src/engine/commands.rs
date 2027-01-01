@@ -3352,25 +3352,17 @@ impl Machine<'_> {
                 }
                 let pdf = kind == "pdf";
                 let size = match pdf {
-                    _ if produced.is_some() => {
-                        produced.flatten().filter(|_| page == Some(1) && spec == [None; 3] && which.is_some())
-                    }
-                    true => data
-                        .filter(|_| spec == [None; 3])
-                        .zip(which)
-                        .zip(page)
-                        .and_then(|((d, w), n)| crate::engine::pdfbox::page_box(&d, w, n)),
+                    _ if produced.is_some() => produced.flatten().filter(|_| page == Some(1) && which.is_some()),
+                    true => data.zip(which).zip(page).and_then(|((d, w), n)| crate::engine::pdfbox::page_box(&d, w, n)),
                     false => {
                         let param = self.intern("pdfimageresolution");
                         let dpi = self.env.value(param).as_int();
-                        data.filter(|_| spec == [None; 3])
-                            .zip(dpi)
-                            .and_then(|(d, dpi)| crate::engine::pdfbox::raster_size(&d, dpi))
+                        data.zip(dpi).and_then(|(d, dpi)| crate::engine::pdfbox::raster_size(&d, dpi))
                     }
                 };
                 let pages = if pdf { Value::Unknown } else { Value::Int(1) };
                 self.set_engine("resource.pages", pages, true);
-                let n = self.save_resource("image", [size.map(|s| s.0), size.map(|s| s.1), Some(0)]);
+                let n = self.save_resource("image", image_size(spec, size));
                 if let Some(n) = n {
                     self.set_engine(&format!("ximage.{n}.name"), Value::Toks(file.into()), true);
                 }
@@ -4325,4 +4317,20 @@ fn last_item_range(item: LastItem) -> Option<Value> {
         _ => return None,
     };
     Some(Value::int_range(lo, hi))
+}
+
+/// pdftex `scale_image`: width, height and depth of an image of `size` where `spec` gives some of them. The others
+/// keep its proportions.
+fn image_size(spec: [Option<Option<i64>>; 3], size: Option<(i64, i64)>) -> [Option<i64>; 3] {
+    let scaled = |x: Option<i64>, by: fn((i64, i64)) -> (i64, i64)| {
+        let ((n, d), x) = (by(size?), x?);
+        (d > 0 && x >= 0).then(|| (2 * x * n + d) / (2 * d))
+    };
+    let d = spec[2].unwrap_or(Some(0));
+    match spec {
+        [Some(w), Some(h), _] => [w, h, d],
+        [Some(w), None, _] => [w, scaled(w, |(x, y)| (y, x)).zip(d).map(|(h, d)| h - d), d],
+        [None, Some(h), _] => [scaled(h.zip(d).map(|(h, d)| h + d), |size| size), h, d],
+        [None, None, _] => [size.map(|s| s.0), size.map(|s| s.1).zip(d).map(|(h, d)| h - d), d],
+    }
 }

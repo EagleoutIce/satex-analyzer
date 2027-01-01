@@ -21,11 +21,14 @@ fn digest(a: &Analysis) -> Vec<String> {
     let mut types: Vec<String> = a.facts.types.iter().map(|(at, ty)| format!("type|{at:?}|{ty:?}")).collect();
     types.sort();
     rows.extend(types);
+    // By place, as the order inside a hash map tells in which order its rows came.
+    let mut names: Vec<String> = a.facts.csnames.iter().map(|(at, role)| format!("csname|{at:?}|{role:?}")).collect();
+    names.extend(a.facts.slots.iter().map(|(at, slots)| format!("slots|{at:?}|{slots:?}")));
+    names.sort();
+    rows.extend(names);
     rows.push(bytes("shapes", postcard::to_allocvec(&a.facts.shapes)));
     rows.push(bytes("vars", postcard::to_allocvec(&a.facts.vars)));
     rows.push(bytes("literals", postcard::to_allocvec(&a.facts.literals)));
-    rows.push(bytes("csnames", postcard::to_allocvec(&a.facts.csnames)));
-    rows.push(bytes("slots", postcard::to_allocvec(&a.facts.slots)));
     rows.push(bytes("groups", postcard::to_allocvec(&a.facts.groups)));
     rows.push(bytes("spaces", postcard::to_allocvec(&a.facts.spaces)));
     rows.push(format!("steps|{}", a.steps));

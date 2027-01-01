@@ -2,7 +2,8 @@
 
 use super::*;
 use crate::code::Code;
-use crate::engine::linebreak::End;
+use crate::engine::linebreak::{End, Kp, Loose};
+use std::rc::Rc;
 
 /// tex.web § 108: in percent, how far glue stretches before its badness is infinite.
 const MOST_STRETCHED: i64 = 435;
@@ -194,7 +195,7 @@ impl Machine<'_> {
 
     /// tex.web § 1026
     pub(super) fn record_kind(&mut self, state: BoxState, ends: [End; 2]) {
-        use crate::engine::linebreak::{Kind, Kp};
+        use crate::engine::linebreak::Kind;
         let as_kind = match state {
             BoxState::HBox => Kind::H(ends),
             BoxState::VBox => Kind::V,
@@ -291,6 +292,90 @@ impl Machine<'_> {
         tallest
     }
 
+    /// A block of this height has no break inside, so a page may end that much early (tex.web § 1005).
+    pub(super) fn unbroken(&mut self, size: Scaled) {
+        if self.package().is_none() && size > self.most_unbroken() {
+            self.set_engine("page.unbroken", Dim::exact(size).value(), true);
+        }
+    }
+
+    pub(crate) fn most_unbroken(&mut self) -> Scaled {
+        let sym = self.engine_sym("page.unbroken");
+        match self.slot_value(sym) {
+            None | Some(Value::Int(_)) => 0,
+            Some(v) => Dim::of(&v).hi,
+        }
+    }
+
+    /// tex.web § 1004: the glue on the page may shrink and stretch by this much more. `None`: by any amount.
+    pub(super) fn page_gives(&mut self, glue: Option<crate::engine::value::GlueHull>) {
+        let far = crate::engine::value::MAX_DIMEN;
+        if self.package().is_some() {
+            return;
+        }
+        // A skip taken back (`\addvspace`) counts only where every path does so.
+        let least = if self.exact() { -far } else { 0 };
+        let most = |by: Scaled, order: i64| match order > 0 {
+            true if by > 0 => far,
+            true => 0,
+            false => by.max(least),
+        };
+        let by =
+            glue.map_or([far; 2], |g| [most(g.shrink.hi, g.shrink_order.hi), most(g.stretch.hi, g.stretch_order.hi)]);
+        if by != [0; 2] {
+            let [a, b] = self.page_given();
+            let sum =
+                [(a, by[0]), (b, by[1])].map(|(a, by)| if a == far { far } else { a.saturating_add(by).clamp(0, far) });
+            self.scratch.page_give = (self.sure_page(), sum);
+        }
+    }
+
+    pub(super) fn page_gives_list(&mut self, list: Option<&crate::engine::linebreak::VList>) {
+        for k in list.iter().flat_map(|l| l.0.iter()) {
+            match *k {
+                crate::engine::linebreak::Kp::Glue { st, sto, sh, sho, .. } => {
+                    let part = |amount, order| crate::engine::value::Stretch { amount, order };
+                    let g = crate::engine::value::Glue { width: 0, stretch: part(st, sto), shrink: part(sh, sho) };
+                    self.page_gives(Some(crate::engine::value::GlueHull::exact(&g)));
+                }
+                k if k.loose() => self.page_gives(None),
+                _ => {}
+            }
+        }
+        if list.is_none() {
+            self.page_gives(None);
+        }
+    }
+
+    /// An `\unvbox` in the output routine: what it takes from the page, or from a box made here, is counted, unless
+    /// the page shipped since.
+    pub(super) fn output_gives_list(&mut self, n: Option<i64>, list: Option<&crate::engine::linebreak::VList>) {
+        let shipped = self.scratch.output_from != self.pages_made();
+        let counted = n.is_some_and(|n| n == OUTPUT_BOX || self.scratch.output_boxes.contains(&(self.sure_page(), n)));
+        if shipped || !counted {
+            self.page_gives_list(list);
+        }
+    }
+
+    fn page_given(&self) -> [Scaled; 2] {
+        let (shipped, sum) = self.scratch.page_give;
+        if shipped == self.sure_page() { sum } else { [0; 2] }
+    }
+
+    /// How far the page's glue may shrink and stretch at most.
+    pub(crate) fn page_give(&mut self) -> [Scaled; 2] {
+        let far = crate::engine::value::MAX_DIMEN;
+        let rigid = |g: crate::engine::value::Glue| g.stretch.amount == 0 && g.shrink.amount == 0;
+        let lines = ["baselineskip", "lineskip"].map(|g| self.glue_parameter(g).is_some_and(rigid));
+        let top = self.glue_parameter("topskip").is_some_and(rigid);
+        if lines == [true; 2] && top { self.page_given() } else { [far; 2] }
+    }
+
+    /// Pages up to the last that surely shipped. One of some paths does not end the page of the others.
+    pub(super) fn sure_page(&self) -> u32 {
+        self.out.facts.text.pages.iter().rposition(|p| p.2).map_or(0, |i| i as u32 + 1)
+    }
+
     fn page_lowered(&mut self) -> Dim {
         let sym = self.engine_sym("page.lowered");
         match self.slot_value(sym) {
@@ -355,6 +440,11 @@ impl Machine<'_> {
     pub(super) fn insert_ends(&mut self, natural: Option<Natural>) {
         let size = natural.map_or(Dim::ANY, |n| n.along.extended_by(n.depth.at_least_zero()));
         let whole = matches!(self.fixed_engine_int("page.insert.scale"), Some(0..=1000));
+        // A mark in it is read once its box is set.
+        let list = natural.and_then(|n| n.para.items).map(|id| self.kp_list(id));
+        if list.as_ref().is_none_or(|l| l.iter().any(|k| k.moves_out() || matches!(k, Kp::Penalty(..=EJECT_PENALTY)))) {
+            self.set_engine("page.insert.marks", Value::Int(1), true);
+        }
         let (sum, room) = (self.engine_sym("page.insert.size"), self.engine_sym("page.insert.room"));
         let room = self.slot_value(room).map_or(Dim::ANY, |v| Dim::of(&v));
         self.lower_goal(if whole { size } else { Dim::ANY });
@@ -367,9 +457,8 @@ impl Machine<'_> {
         if splits && natural.is_none_or(|n| n.tail[1] != Last::Empty) {
             self.set_engine("page.insert.splits", Value::Int(1), true);
             // tex.web § 1010
-            let list = natural.and_then(|n| n.para.items).map(|id| self.kp_list(id));
             let parts = (list.zip(room.known()).zip(self.dimen_parameter("splitmaxdepth").known()))
-                .map(|((l, h), d)| crate::engine::linebreak::vsplit_list(&l, h, d, Default::default()));
+                .and_then(|((l, h), d)| crate::engine::linebreak::vsplit_list(&l, h, d, Default::default()));
             // tex.web § 976
             let met = match &parts {
                 Some((_, met)) => Shrinks::count(*met),
@@ -416,9 +505,16 @@ impl Machine<'_> {
             if held != Some(true) {
                 let reaches = here && held.is_some() && matches!(made, Some(1 | 3));
                 let filled = reaches || self.box_state(n) == BoxState::VBox;
+                let plain =
+                    self.box_state(n) == BoxState::Void && self.fixed_engine_int("page.insert.marks") == Some(0);
                 self.set_box(Some(n), if filled { BoxState::VBox } else { BoxState::Unknown }, true, None);
                 // Its `\write`s are held as the page's.
                 self.set_box_slot(Some(n), "wr", Value::Int(0));
+                if plain {
+                    let (size, d) = (Dim::ANY, Dim::range(0, crate::engine::value::MAX_DIMEN));
+                    let held: Rc<[Kp]> = [Kp::Loose { w: size, h: size, d, of: Loose::Any }].into();
+                    self.set_box_slot(Some(n), "vl", crate::engine::linebreak::list_value(Some((held, [].into()))));
+                }
             }
             let rest = here && made == Some(3);
             rests |= rest;
@@ -439,6 +535,7 @@ impl Machine<'_> {
             self.clear_engine("page.insert.any");
             self.clear_engine("page.insert.size");
             self.clear_engine("page.insert.stretch");
+            self.clear_engine("page.insert.marks");
             if self.engine_value_set("page.lowered") {
                 self.set_engine("page.lowered", Dim::exact(0).value(), true);
             }
@@ -737,6 +834,9 @@ impl Machine<'_> {
         };
         let held = penalty <= EJECT_PENALTY && wide.hi <= 0 && !self.keeps_part();
         self.set_engine("output.box", Value::Int(0), true);
+        self.scratch.output_from = self.pages_made();
+        let page = self.sure_page();
+        self.scratch.output_boxes.retain(|b| b.0 == page);
         self.set_engine("page.held", Value::Int(held.into()), true);
         let width = if penalty <= EJECT_PENALTY { wide } else { Dim::exact(0).join(wide) };
         // tex.web § 1000, tex.web § 1001
@@ -877,12 +977,12 @@ impl Machine<'_> {
 
     /// tex.web § 1026, tex.web §§ 1000, 1005
     pub(super) fn page_resumes(&mut self, (items, texts): crate::engine::linebreak::VList, span: Span) {
-        use crate::engine::linebreak::{Kp, vpack};
+        use crate::engine::linebreak::vpack;
         let holds = |m: &mut Self, part: &mut Vec<Kp>| {
             let [w, x, d] = vpack(part, crate::engine::value::MAX_DIMEN);
-            m.set_page_length(m.page_length().extended_by(Dim::range(x.min(x + d), x.max(x + d))));
+            m.set_page_length(m.page_length().extended_by(x.join(x.extended_by(d))));
             if let Some(n) = m.natural.as_mut().filter(|_| m.mode == Modes::VERTICAL) {
-                n.wide = n.wide.max(Dim::exact(w));
+                n.wide = n.wide.max(w);
             }
             part.clear();
         };
@@ -908,9 +1008,12 @@ impl Machine<'_> {
                     }
                 }
                 k => {
-                    if let Kp::Box { h, .. } = k {
+                    if k.boxed_item() {
                         if !self.page_touched {
-                            let top = self.topskip().reduced_by(Dim::exact(h)).max(Dim::exact(0));
+                            let top = match k {
+                                Kp::Box { h, .. } => self.topskip().reduced_by(Dim::exact(h)).max(Dim::exact(0)),
+                                _ => self.topskip().join(Dim::exact(0)),
+                            };
                             self.set_page_length(self.page_length().extended_by(top));
                         }
                         self.page_touched = true;
@@ -954,7 +1057,6 @@ impl Machine<'_> {
     /// tex.web §§ 1002, 1004: the most of the last box's depth that the page counts, as glue or a kern follows. A page
     /// that ends right after the box leaves it out.
     pub(crate) fn depth_counted(&mut self) -> Scaled {
-        use crate::engine::linebreak::Kp;
         let max = self.page_frozen("maxdepth", "page.maxdepth").hi.max(0);
         let n = self.natural.filter(|_| self.mode == Modes::VERTICAL);
         let after = |l: &&Last| matches!(l, Last::Glue(..) | Last::Kern(_) | Last::Penalty(_));
@@ -962,8 +1064,9 @@ impl Machine<'_> {
             return 0;
         }
         let list = n.and_then(|n| n.para.items).map(|id| self.kp_list(id));
-        match list.as_ref().and_then(|l| l.iter().rfind(|k| matches!(k, Kp::Box { .. }))) {
+        match list.as_ref().and_then(|l| l.iter().rfind(|k| k.boxed_item())) {
             Some(Kp::Box { d, .. }) => (*d).clamp(0, max),
+            Some(Kp::Loose { d, .. }) => d.hi.clamp(0, max),
             _ => max,
         }
     }
@@ -1025,13 +1128,16 @@ impl Machine<'_> {
         let Some((h, legal)) = here else { return };
         let end = h - i64::from(legal);
         if self.fixed_engine_int("page.early") == Some(0) {
-            let stretch = self.natural.and_then(|n| n.para.items).map(|id| Self::kp_glue(&self.kp_list(id))[0]);
-            let reached = match stretch.zip(self.fixed_engine_int("page.insert.stretch")) {
-                Some(([s, 0, 0, 0], more)) => goal.lo - end <= (s + more) * MOST_STRETCHED / 100,
-                _ => true,
+            let stretch = self.natural.and_then(|n| n.para.items).and_then(|id| Self::kp_glue(&self.kp_list(id)));
+            let most = match stretch {
+                Some([[s, 0, 0, 0], _]) => s,
+                _ => self.page_give()[1],
             };
-            if reached {
-                self.set_engine("page.early", Value::Int(met + 1), true);
+            let most = self.fixed_engine_int("page.insert.stretch").map(|more| most + more);
+            // tex.web § 108: no break before this height, as the glue cannot fill the rest.
+            let from = most.map_or(0, |s| goal.lo - s * MOST_STRETCHED / 100);
+            if from <= end {
+                self.set_engine("page.early", Value::Int(met.max(from - 1) + 1), true);
             }
         }
         self.set_engine("page.met", Value::Int(end), true);
@@ -1089,7 +1195,7 @@ impl Machine<'_> {
     }
 
     pub(super) fn page_recorded(&mut self) -> bool {
-        self.page_from_record().is_some_and(|(_, size)| self.page_length() == Dim::exact(size[1]))
+        self.page_from_record().is_some_and(|(_, size)| self.page_length().agrees(size[1]))
     }
 
     /// tex.web § 1026
@@ -1106,7 +1212,7 @@ impl Machine<'_> {
     }
 
     /// tex.web § 1001
-    fn page_from_record(&mut self) -> Option<(Vec<crate::engine::linebreak::Kp>, [Scaled; 3])> {
+    fn page_from_record(&mut self) -> Option<(Vec<crate::engine::linebreak::Kp>, [Dim; 3])> {
         let id = self.natural.filter(|_| self.mode == Modes::VERTICAL)?.para.items?;
         let list = self.below_topskip(self.kp_list(id))?;
         let size = crate::engine::linebreak::vpack(&list, crate::engine::value::MAX_DIMEN);
@@ -1115,12 +1221,12 @@ impl Machine<'_> {
 
     fn page_measured(&mut self) -> bool {
         let Some((list, [_, x, d])) = self.page_from_record() else { return false };
-        *self.main_depth = Dim::exact(d);
+        *self.main_depth = d;
         if let Some(n) = &mut *self.natural {
             n.first = First::of(Dim::exact(0));
             let mut base = Natural { along: Dim::exact(0), depth: Dim::exact(0), undo: [None; TAIL], ..*n };
             base.tail = [Last::Empty; TAIL];
-            (n.along, n.depth) = (Dim::exact(x), Dim::exact(d));
+            (n.along, n.depth) = (x, d);
             (n.tail, n.below) = ([Last::UNKNOWN; TAIL], None);
             n.unpacked(&base, &list);
             *self.main_tail = n.tail[0];
@@ -1133,18 +1239,19 @@ impl Machine<'_> {
         &mut self,
         mut list: Vec<crate::engine::linebreak::Kp>,
     ) -> Option<Vec<crate::engine::linebreak::Kp>> {
-        use crate::engine::linebreak::Kp;
         let top = match self.engine_value("page.top") {
             Value::Glue(g) => g,
             Value::Int(0) => self.glue_parameter("topskip")?,
             _ if !self.engine_value_set("page.top") => self.glue_parameter("topskip")?,
             _ => return None,
         };
-        if let Some((at, h)) = list.iter().enumerate().find_map(|(i, k)| match k {
-            Kp::Box { h, .. } => Some((i, *h)),
-            _ => None,
-        }) {
-            list.insert(at, Kp::glue(crate::engine::value::Glue { width: (top.width - h).max(0), ..top }));
+        if let Some(at) = list.iter().position(|k| k.boxed_item()) {
+            let zero = Dim::exact(0);
+            let glue = match list[at] {
+                Kp::Box { h, .. } => Kp::glue(crate::engine::value::Glue { width: (top.width - h).max(0), ..top }),
+                _ => Kp::Loose { w: zero, h: Dim::exact(top.width).join(zero), d: zero, of: Loose::Glue },
+            };
+            list.insert(at, glue);
         }
         Some(list)
     }
@@ -1156,11 +1263,11 @@ impl Machine<'_> {
         penalty: i64,
         size: [Dim; 2],
     ) -> Option<crate::engine::linebreak::VList> {
-        use crate::engine::linebreak::{Kp, vpack};
+        use crate::engine::linebreak::vpack;
         let (&Kp::Penalty(p), items) = items.split_last()? else { return None };
         let list = self.below_topskip(items.to_vec())?;
         let [_, x, d] = vpack(&list, crate::engine::value::MAX_DIMEN);
-        (p == penalty && size.map(|v| v.known()) == [Some(x), Some(d)]).then(|| (list.into(), texts))
+        (p == penalty && size[0].agrees(x) && size[1].agrees(d)).then(|| (list.into(), texts))
     }
 
     /// tex.web § 994, tex.web § 1005
@@ -1258,21 +1365,30 @@ impl Machine<'_> {
     }
 
     pub(super) fn kp_of(&self, item: &Item, horizontal: bool) -> Option<Option<crate::engine::linebreak::Kp>> {
-        use crate::engine::linebreak::{Kind, Kp};
+        use crate::engine::linebreak::Kind;
+        let zero = Dim::exact(0);
+        let loose = |[w, h, d]: [Dim; 3], of| Some(Some(Kp::Loose { w, h, d, of }));
+        let glue = |w: Dim| loose(if horizontal { [w, zero, zero] } else { [zero, w, zero] }, Loose::Glue);
         let known = |d: Option<Option<Scaled>>| d.flatten();
         match *item {
             Item::Penalty(Some(..=EJECT_PENALTY)) if self.mode == Modes::HORIZONTAL => None,
             Item::Penalty(Some(p)) => Some(Some(Kp::Penalty(p))),
-            Item::Glue(_, Some(g)) => Some(g.glue().map(Kp::glue)),
+            Item::Glue(w, g) => match g.and_then(|g| g.glue()) {
+                Some(g) => Some(Some(Kp::glue(g))),
+                None => glue(w),
+            },
             Item::Kern(Some(w)) => Some(Some(Kp::Kern { w, explicit: true })),
+            Item::Kern(None) => glue(Dim::ANY),
+            Item::Zero => loose([zero; 3], Loose::Zero),
             // tex.web § 866
             Item::Node(MATH_NODE) => Some(Some(Kp::Kern { w: 0, explicit: true })),
             Item::Node(INS | ADJUST) => Some(Some(Kp::Moved(None))),
             Item::Node(_) => Some(Some(Kp::Whatsit)),
             Item::Mark(k) => Some(k),
-            Item::Box(b) => Some(
-                b.map(|x| x.known()).iter().copied().collect::<Option<Vec<_>>>().map(|b| Kp::boxed(b[0], b[1], b[2])),
-            ),
+            Item::Box(b) => match b.map(|x| x.known()) {
+                [Some(w), Some(h), Some(d)] => Some(Some(Kp::boxed(w, h, d))),
+                _ => loose(b, Loose::Box),
+            },
             // tex.web § 651, tex.web § 668
             Item::Rule { width, height, depth } => {
                 let across =
@@ -1280,7 +1396,10 @@ impl Machine<'_> {
                 let (width, height, depth) =
                     (across(width, !horizontal), across(height, horizontal), across(depth, horizontal));
                 let rule = |((w, h), d)| Kp::Box { w, h, d, chr: None, lig: 0, line: None, kind: Kind::Rule };
-                Some(width.zip(height).zip(depth).map(rule))
+                match width.zip(height).zip(depth) {
+                    Some(size) => Some(Some(rule(size))),
+                    None => loose([width, height, depth].map(|x| x.map_or(Dim::ANY, Dim::exact)), Loose::Box),
+                }
             }
             _ => Some(None),
         }

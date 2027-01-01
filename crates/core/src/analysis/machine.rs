@@ -2397,6 +2397,9 @@ impl Numbered {
 
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Scratch {
+    /// Per package file: the places in the project's text that each name it read from outside holds.
+    #[serde(skip)]
+    pub(crate) load_places: HashMap<FileId, Vec<package_cache::Place>>,
     #[serde(skip)]
     pub(crate) fil_order: u8,
     #[serde(skip)]
@@ -2405,6 +2408,8 @@ pub struct Scratch {
     pub(crate) sites_met: Vec<u32>,
     #[serde(skip)]
     pub(crate) box_stage: Option<Box<crate::engine::mode::BoxStage>>,
+    #[serde(skip)]
+    pub(crate) predisplay: crate::engine::mode::Dim,
     #[serde(skip)]
     pub(crate) lines: Vec<(
         crate::engine::value::Scaled,
@@ -2422,6 +2427,12 @@ pub struct Scratch {
     pub(crate) box_writes_from: Option<u32>,
     /// The box used next is shipped at once.
     pub(crate) box_ships: bool,
+    /// Pages shipped when the output routine began.
+    pub(crate) output_from: u32,
+    /// The boxes its rounds for one page surely set (`\@holdpg`), with the pages surely shipped before.
+    pub(crate) output_boxes: Vec<(u32, i64)>,
+    /// Pages surely shipped, and how far the glue seen since may shrink and stretch, on any path: a state of its own would part the paths.
+    pub(crate) page_give: (u32, [crate::engine::value::Scaled; 2]),
     /// The `\write` run now may be on a later page than its text says.
     pub(crate) ships_later: bool,
     #[serde(skip)]

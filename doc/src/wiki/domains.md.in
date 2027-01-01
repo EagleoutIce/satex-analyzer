@@ -212,6 +212,8 @@ Some things are read but not measured: several kanji in a row (pTeX and upTeX), 
 
 ### Paragraphs and line breaking
 
+SaTeX keeps what a vertical list holds, item by item, for `\vsplit`, for marks and for the page. An item of unknown size, such as a formula of unknown height or a box around a picture that is not there, stays in the list with a range for its size, and an exact item next to it stays exact. A split is decided if every value in the ranges gives the same break (tex.web §§ 970–979): with `\vsplit0 to 300pt`, a list that is at most 200pt tall leaves box 0 void. A running head gets the marks of its page either way. The glue around a display is the long or the short one by `\predisplaysize`, the reach of the line before it (tex.web §§ 1146–1149 and tex.web § 1203). If that line is not known, both are joined.
+
 The number of lines decides `\prevgraf` and page breaks. If everything in a paragraph in a vertical box is known, SaTeX breaks it as TeX does (tex.web §§ 813–890). Under pdfTeX and LuaTeX that includes protruding margins and font expansion as in `try_break` (pdftex.web), also of OpenType fonts, whose own kerns and ligatures set the parts of a hyphenated word. A character under `\accent` is known too (tex.web § 1125), except in LuaTeX and with margins or expansion that move breaks. Every box remembers what stands at its two ends, since a margin looks into it. Where that is not known, or a formula may use a font that stretches, a line's cost is a range, and the breaks are known only if that range decides none of them. Otherwise it keeps a range from one line to one per breakpoint, rounded up to a power of two, so that one more word usually gives the same range and later work can be [reused](#reanalyzing-after-an-edit). A paragraph that needs hyphenation also has an unknown number of lines. With `\parshape` or `\hangindent` the line width is unknown, unless all lines are the same (`limits.parshape_lines`).
 
 ## Unknown text
@@ -385,7 +387,7 @@ An `Overfull \hbox` is reported at the command that finished the line. It is ski
 
 ### Loops
 
-A loop joins each pass into the state at its head until a pass adds nothing. After `limits.widen_after` passes it widens, as for [numbers](#loops-that-count) and [definitions](#widening-definitions-in-loops), and reports `undecided-loop`. A loop still growing after twice as many passes is summarized: everything it writes may hold anything (`recursion-widened`).
+A loop joins each pass into the state at its head until a pass adds nothing. `limits.site_forks` counts anew after each joined pass, unless a scan around the loop collects what the passes leave. After `limits.widen_after` passes it widens, as for [numbers](#loops-that-count) and [definitions](#widening-definitions-in-loops), and reports `undecided-loop`. A loop still growing after twice as many passes is summarized: everything it writes may hold anything (`recursion-widened`).
 
 ### Values that belong together after a join
 

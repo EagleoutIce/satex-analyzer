@@ -6,7 +6,7 @@ use crate::analysis::machine::Machine;
 use crate::code::Code;
 use crate::engine::builtins::CodeTable;
 use crate::engine::commands::Key;
-use crate::engine::mode::Natural;
+use crate::engine::mode::{Dim, Natural};
 use crate::engine::tex::Token;
 use crate::engine::tfm::LigKern;
 use crate::engine::value::{Glue, MAX_DIMEN, Scaled, Value};
@@ -183,7 +183,10 @@ impl Machine<'_> {
     }
 
     /// tex.web §§ 656-657
-    pub(crate) fn kp_glue(items: &[Kp]) -> [[Scaled; 4]; 2] {
+    pub(crate) fn kp_glue(items: &[Kp]) -> Option<[[Scaled; 4]; 2]> {
+        if items.iter().any(|k| k.loose()) {
+            return None;
+        }
         let mut total = [[0; 4]; 2];
         for k in items {
             if let Kp::Glue { st, sto, sh, sho, .. } = *k {
@@ -191,7 +194,7 @@ impl Machine<'_> {
                 total[1][usize::from(sho.min(3))] += sh;
             }
         }
-        total.map(|t| t.map(|s| Scaled::from(s as i32)))
+        Some(total.map(|t| t.map(|s| Scaled::from(s as i32))))
     }
 
     pub(crate) fn kp_pop(
@@ -268,9 +271,9 @@ impl Machine<'_> {
     fn segment(&self, n: &Natural) -> Option<(Vec<Kp>, usize)> {
         let items = self.kp_list(n.para.items?);
         let start = if n.para.lines == (0, 0) { 0 } else { skip_discardable(&items, 0) };
-        let (w, h, d) = Kp::extent(&items[start..]);
-        let summary = [n.along, n.height.at_least_zero(), n.depth.at_least_zero()].map(|x| x.known());
-        (summary == [Some(w), Some(h), Some(d)]).then_some((items, start))
+        let size = Kp::size(&items[start..]);
+        let exact = size.iter().all(|x| x.known().is_some()) && !items.iter().any(|k| k.loose());
+        (exact && size == [n.along, n.height.at_least_zero(), n.depth.at_least_zero()]).then_some((items, start))
     }
 
     /// tex.web § 866
@@ -308,7 +311,7 @@ impl Machine<'_> {
                     false
                 }
                 Kp::Box { w: 0.., h: 0, d: 0, chr: None, .. } if i == 0 && p.lines == (0, 0) => false,
-                Kp::Kern { explicit: false, .. } | Kp::Whatsit | Kp::Moved(_) | Kp::Mark(..) => false,
+                Kp::Kern { explicit: false, .. } | Kp::Whatsit | Kp::Lang(_) | Kp::Moved(_) | Kp::Mark(..) => false,
                 Kp::Kern { w: 0.., .. } | Kp::Penalty(_) => true,
                 Kp::Glue { w, sh, sho, .. } => {
                     least(w, sh, sho)?;
@@ -569,7 +572,9 @@ impl Machine<'_> {
         // Only the second pass has tried every hyphen.
         if one && b.second && params.fill.width == 0 && params.fill.shrink.amount == 0 {
             let boxed = |k: &Kp| matches!(k, Kp::Box { .. });
-            let held = |k: &Kp| boxed(k) || matches!(k, Kp::Whatsit | Kp::Mark(..) | Kp::Kern { explicit: false, .. });
+            let held = |k: &Kp| {
+                boxed(k) || matches!(k, Kp::Whatsit | Kp::Lang(_) | Kp::Mark(..) | Kp::Kern { explicit: false, .. })
+            };
             let body = &b.items[start..];
             let end = body.iter().rposition(boxed).map_or(0, |i| i + 1);
             let empty = |k: &Kp| !matches!(k, Kp::Disc(Some(pre), ..) if pre.0 != 0);
@@ -703,6 +708,7 @@ pub(crate) trait Tables {
     fn patterns(&mut self) -> Option<crate::engine::hyph::HyphTables>;
     /// tex.web § 1091
     fn mins(&mut self) -> Option<(usize, usize)>;
+    fn speak(&mut self, _: crate::engine::hyph::Language) {}
 }
 
 struct Set<'a, 'm>(&'a mut Machine<'m>, Option<crate::engine::hyph::Language>);
@@ -724,6 +730,9 @@ impl Tables for Set<'_, '_> {
         let ([_, left, right], capitals) = self.1?;
         let luatex = self.0.out.plugins.engine.has_luatex();
         (!luatex || capitals == (self.0.int_parameter("uchyph")? > 0)).then_some((left.into(), right.into()))
+    }
+    fn speak(&mut self, language: crate::engine::hyph::Language) {
+        self.1 = Some(language);
     }
 }
 
@@ -811,8 +820,13 @@ type Hyphenated = (Vec<Kp>, Vec<Placed>, Discs);
 
 /// tex.web §§ 894-918
 fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option<Hyphenated> {
-    let (left, right) = t.mins()?;
-    let tables = t.patterns();
+    for k in &items[..start] {
+        if let Kp::Lang(l) = *k {
+            t.speak(l);
+        }
+    }
+    let (mut left, mut right) = t.mins()?;
+    let mut tables = t.patterns();
     let mut out: Vec<Kp> = items[..start].to_vec();
     let mut points: HashMap<usize, (Dims, (usize, usize))> = HashMap::new();
     let mut passed: HashMap<usize, (Passed, (usize, usize))> = HashMap::new();
@@ -824,6 +838,11 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
         _ => None,
     };
     for i in start..items.len() {
+        // tex.web § 1363
+        if let Kp::Lang(l) = items[i] {
+            t.speak(l);
+            ((left, right), tables) = (t.mins()?, t.patterns());
+        }
         if !matches!(items[i], Kp::Glue { .. }) {
             continue;
         }
@@ -841,6 +860,11 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                     break (f, c);
                 }
                 Some(Kp::Kern { explicit: false, .. } | Kp::Whatsit) => s += 1,
+                Some(&Kp::Lang(l)) => {
+                    t.speak(l);
+                    ((left, right), tables) = (t.mins()?, t.patterns());
+                    s += 1;
+                }
                 _ => break (0, u32::MAX),
             }
         };
@@ -886,7 +910,13 @@ fn hyphenate(t: &mut impl Tables, items: &[Kp], start: usize, uc: i64) -> Option
                 Some(Kp::Box { chr: Some(_), .. } | Kp::Kern { explicit: false, .. }) => e += 1,
                 None
                 | Some(
-                    Kp::Whatsit | Kp::Moved(_) | Kp::Mark(..) | Kp::Glue { .. } | Kp::Penalty(_) | Kp::Kern { .. },
+                    Kp::Whatsit
+                    | Kp::Lang(_)
+                    | Kp::Moved(_)
+                    | Kp::Mark(..)
+                    | Kp::Glue { .. }
+                    | Kp::Penalty(_)
+                    | Kp::Kern { .. },
                 )
                 | Some(Kp::Box { kind: Kind::Accent, .. }) => break true,
                 _ => break false,
@@ -1067,19 +1097,6 @@ fn skip_discardable(items: &[Kp], mut s: usize) -> usize {
     s
 }
 
-/// tex.web § 668
-pub(crate) fn vpack(items: &[Kp], max: Scaled) -> [Scaled; 3] {
-    let [mut w, mut x, mut d] = [0; 3];
-    for k in items {
-        match *k {
-            Kp::Box { w: bw, h, d: bd, .. } => (w, x, d) = (w.max(bw), x + d + h, bd),
-            Kp::Glue { w: g, .. } | Kp::Kern { w: g, .. } => (x, d) = (x + d + g, 0),
-            _ => {}
-        }
-    }
-    if d > max { [w, x + d - max, max] } else { [w, x, d] }
-}
-
 /// tex.web §§ 826, 976
 fn finite_shrink(k: &mut Kp) -> bool {
     match k {
@@ -1088,11 +1105,22 @@ fn finite_shrink(k: &mut Kp) -> bool {
     }
 }
 
-/// tex.web §§ 970-974
-fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> (usize, usize) {
+/// tex.web §§ 970-974. `None` where the break depends on what is not known of a loose item.
+fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> Option<(usize, usize)> {
     let mut infinite = 0;
     let (mut cur, mut prev_dp, mut st, mut sh, mut best, mut least) = (0, 0, [0; 4], 0, 0, AWFUL);
     for i in 0..=items.len() {
+        let open = |k: &Kp| match k {
+            // Only a glue after it asks whether it is there.
+            Kp::Loose { of: Loose::Zero, .. } => {
+                let next = items[i..].iter().find(|k| !matches!(k, Kp::Loose { of: Loose::Zero, .. }));
+                matches!(next, Some(Kp::Glue { .. })) && (i == 0 || !items[i - 1].non_discardable())
+            }
+            k => k.loose() || matches!(k, Kp::Box { kind: Kind::Lines, .. }),
+        };
+        if items.get(i).is_some_and(open) {
+            return all_fits(items, i, (cur, prev_dp), h, dmax).map(|at| (at, infinite));
+        }
         let pi = match items.get(i) {
             None => Some(EJECT_PENALTY),
             Some(Kp::Glue { .. }) => (i > 0 && items[i - 1].non_discardable()).then_some(0),
@@ -1136,7 +1164,31 @@ fn vert_break(items: &mut [Kp], h: Scaled, dmax: Scaled) -> (usize, usize) {
             (cur, prev_dp) = (cur + prev_dp - dmax, dmax);
         }
     }
-    (best, infinite)
+    Some((best, infinite))
+}
+
+/// The first forced break or the end from `from` on, if all before it surely fits: each break there then costs more.
+fn all_fits(
+    items: &[Kp],
+    from: usize,
+    (mut cur, mut prev_dp): (Scaled, Scaled),
+    h: Scaled,
+    dmax: Scaled,
+) -> Option<usize> {
+    // Nothing is taller than `\maxdimen`.
+    let fits = |cur: Scaled| cur <= h || h >= crate::engine::value::MAX_DIMEN;
+    for (i, k) in items.iter().enumerate().skip(from) {
+        if matches!(k, Kp::Penalty(..=EJECT_PENALTY)) {
+            return fits(cur).then_some(i);
+        }
+        if !fits(cur) {
+            return None;
+        }
+        let held = [Kp::Box { w: 0, h: cur, d: prev_dp, chr: None, lig: 0, line: None, kind: Kind::Any }, *k];
+        let [_, x, d] = vpack(&held, dmax);
+        (cur, prev_dp) = (x.hi, d.hi);
+    }
+    fits(cur).then_some(items.len())
 }
 
 pub(crate) type VList = (Rc<[Kp]>, Rc<[Rc<[crate::engine::tex::Token]>]>);
@@ -1175,10 +1227,6 @@ pub(crate) fn marks((items, texts): VList, first: bool) -> VList {
     (kept.into(), said.into())
 }
 
-pub(crate) fn folded(items: &[Kp]) -> bool {
-    items.iter().any(|k| matches!(k, Kp::Box { kind: Kind::Lines, .. }))
-}
-
 pub(crate) fn ends_of(k: Option<&Kp>) -> [End; 2] {
     match k {
         Some(&Kp::Box { kind: Kind::H(ends), .. }) => ends,
@@ -1191,9 +1239,9 @@ pub(crate) fn list_value(list: Option<VList>) -> Value {
 }
 
 /// tex.web §§ 977-979, tex.web § 968
-pub(crate) fn vsplit_list(items: &[Kp], h: Scaled, dmax: Scaled, mut top: Glue) -> ([Vec<Kp>; 3], usize) {
+pub(crate) fn vsplit_list(items: &[Kp], h: Scaled, dmax: Scaled, mut top: Glue) -> Option<([Vec<Kp>; 3], usize)> {
     let mut items = items.to_vec();
-    let (at, infinite) = vert_break(&mut items, h, dmax);
+    let (at, infinite) = vert_break(&mut items, h, dmax)?;
     let (mut kept, mut disc) = (Vec::new(), Vec::new());
     for (i, &k) in items[at..].iter().enumerate() {
         match k {
@@ -1204,11 +1252,22 @@ pub(crate) fn vsplit_list(items: &[Kp], h: Scaled, dmax: Scaled, mut top: Glue) 
                 kept.extend_from_slice(&items[at + i..]);
                 break;
             }
+            // What of it goes, and the glue above it, are not known.
+            Kp::Loose { w, d, of: Loose::Glue | Loose::Box | Loose::Any, .. } => {
+                kept.push(Kp::Loose {
+                    w: w.join(Dim::exact(0)),
+                    h: Dim::ANY,
+                    d: d.join(Dim::exact(0)),
+                    of: Loose::Any,
+                });
+                kept.extend_from_slice(&items[at + i + 1..]);
+                break;
+            }
             _ => kept.push(k),
         }
     }
     items.truncate(at);
-    ([items, kept, disc], infinite)
+    Some(([items, kept, disc], infinite))
 }
 
 /// tex.web § 108
@@ -1708,6 +1767,17 @@ impl Machine<'_> {
         *self.natural = Some(n);
     }
 
+    /// tex.web § 655: what moves out of a horizontal box follows it.
+    pub(crate) fn record_moved(&mut self, moved: Option<Vec<Kp>>) {
+        for k in moved.unwrap_or(vec![Kp::Moved(None)]) {
+            match k {
+                Kp::Moved(None) => self.record_item(None),
+                Kp::Moved(Some(list)) => self.kp_list(list).into_iter().for_each(|k| self.record_item(Some(k))),
+                k => self.record_item(Some(k)),
+            }
+        }
+    }
+
     pub(crate) fn vlist_of(&self, id: u32) -> VList {
         self.vlist(self.kp_list(id))
     }
@@ -1749,6 +1819,7 @@ pub(crate) fn line_ends(items: &[Kp], chars: &[u32], b: &Breaking, base: u32, no
                 | Kp::Kern { explicit: true, .. }
                 | Kp::Penalty(_)
                 | Kp::Whatsit
+                | Kp::Lang(_)
                 | Kp::Moved(_)
                 | Kp::Mark(..)
         )

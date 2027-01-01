@@ -773,9 +773,10 @@ pub struct Facts {
     pub job_ended: bool,
     pub written_files: std::collections::BTreeSet<String>,
     pub absent: std::collections::BTreeSet<String>,
-    /// The lines written at a shipout that may stand on a later page than they say.
+    /// The lines written at a shipout that may stand on another page than they say: how many of the pages shipped
+    /// before may not come. It may be a later one too.
     #[serde(default)]
-    pub later_lines: std::collections::BTreeSet<String>,
+    pub later_lines: std::collections::BTreeSet<(String, u32)>,
     /// The project's files the document names that a run missing the end never read.
     /// A run reaching the end leaves out what the document says (`\iffalse`, `comment`).
     #[serde(default)]

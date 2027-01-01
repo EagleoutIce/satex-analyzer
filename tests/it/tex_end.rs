@@ -384,6 +384,11 @@ fn a_running_head_errs_with_the_marks_of_its_page() {
         ("optional", "\\pagestyle{headings}\\section[b & c]{A}x"),
         ("list", "x\\begin{itemize}\\item a\\item b\\end{itemize}\\markright{b & c}y"),
         ("pages", "x\n\ny\n\n\\newpage z\n\n\\markright{b & c}\n\nw"),
+        ("display", "x \\[x\\] y\\par\\markright{b & c}z"),
+        ("behind", "\\markright{b & c}x \\[x\\]"),
+        ("number", "x\\markright{b & c}\n\\begin{equation}x\\end{equation}\ny"),
+        ("footnote", "y\\footnote{x}\\par\\markright{b & c}z"),
+        ("inline", "\\markright{b & c}\\parbox{2cm}{$\\frac{a}{b}$ x}"),
     ] {
         let found = errors(&format!("mark-{tag}"), &doc(body));
         assert!(found.iter().any(|f| f.contains("Misplaced alignment tab character &")), "{body}: {found:?}");

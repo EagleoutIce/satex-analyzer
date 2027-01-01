@@ -198,8 +198,11 @@ impl Machine<'_> {
     }
 
     fn write_line(&mut self, number: Option<i64>, line: &str) {
-        if self.scratch.ships_later {
-            self.out.facts.later_lines.insert(line.trim().to_string());
+        // The page shipped now is noted already.
+        let pages = self.out.facts.text.pages.split_last().map_or(&[][..], |(_, before)| before);
+        let unsure = pages.iter().filter(|p| !p.2).count() as u32;
+        if self.scratch.ships_later || unsure > 0 {
+            self.out.facts.later_lines.insert((line.trim().to_string(), unsure));
         }
         self.write_output(number, line);
         if number == Some(SHELL_ESCAPE_STREAM) {

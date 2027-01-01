@@ -3,7 +3,7 @@
 use super::*;
 use crate::code::Code;
 use crate::engine::commands::Key;
-use crate::engine::linebreak::{End, Kind, Kp};
+use crate::engine::linebreak::{End, Kind, Kp, Loose};
 use crate::engine::umath::{MathParam, size_style, style_number};
 
 const CHAIN: usize = 256;
@@ -217,6 +217,10 @@ impl Machine<'_> {
                 n.para.lines.0 = before.para.lines.0;
             }
         }
+        // tex.web § 889
+        let size = self.predisplay_size(&before, &n);
+        self.scratch.predisplay = size;
+        let vlist = self.line_record(&before, &n).filter(|_| n.forced == before.forced);
         self.note_line_ends(None);
         self.set_prevgraf(Value::Unknown);
         let para = Para {
@@ -228,7 +232,7 @@ impl Machine<'_> {
             rough: false,
             items: Some(0),
             fit: 2,
-            vlist: None,
+            vlist,
             ..n.para
         };
         Natural {
@@ -245,12 +249,100 @@ impl Machine<'_> {
         }
     }
 
+    /// tex.web §§ 1146-1148: how far the line before the display reaches, with two quads.
+    fn predisplay_size(&mut self, before: &Natural, n: &Natural) -> Dim {
+        let none = Dim::exact(-crate::engine::value::MAX_DIMEN);
+        if before.tail[0] == Last::Empty {
+            return none;
+        }
+        let size = self.last_line_reach(before, n).unwrap_or(Dim::ANY);
+        if before.prior { size.join(none) } else { size }
+    }
+
+    fn last_line_reach(&mut self, before: &Natural, n: &Natural) -> Option<Dim> {
+        let most = crate::engine::value::MAX_DIMEN;
+        let lines = n.para.lines.0.checked_sub(before.para.lines.0)?;
+        if n.para.lines.1.checked_sub(before.para.lines.1)? != lines || n.para.lost {
+            return None;
+        }
+        let items = self.kp_list(before.para.items?);
+        let ends = &self.scratch.lines;
+        let from = match lines {
+            1 => 0,
+            _ if ends.len() == lines as usize => ends[ends.len() - 2].4,
+            _ => return None,
+        };
+        let mut line = items.get(from..)?;
+        if from > 0 {
+            if matches!(line.first(), Some(Kp::Disc(..))) {
+                return None;
+            }
+            let first = line.iter().position(|k| !matches!(k, Kp::Glue { .. } | Kp::Kern { .. } | Kp::Penalty(_)))?;
+            line = &line[first..];
+        }
+        if line.iter().any(|k| k.loose()) {
+            return None;
+        }
+        // tex.web § 816: the glue a paragraph ends with is taken off.
+        if let [rest @ .., Kp::Glue { .. }] = line {
+            line = rest;
+        }
+        let [width, reach] = self.line_shape().map(|d| d.known());
+        let (width, reach) = (width?, reach?);
+        let quad = self.current_font().and_then(|f| self.font_dimen(f, 6))?.as_dimen()?;
+        let mut all = vec![Kp::glue(self.glue_parameter("leftskip")?)];
+        all.extend_from_slice(line);
+        all.extend([self.glue_parameter("parfillskip")?, self.glue_parameter("rightskip")?].map(Kp::glue));
+        let (natural, [st, sh]) = (all.iter().map(|k| k.width()).sum::<Scaled>(), Self::kp_glue(&all)?);
+        // tex.web §§ 658, 664
+        let order = |sum: [Scaled; 4]| (0..4u8).rev().find(|&o| sum[usize::from(o)] != 0);
+        let set = match natural.cmp(&width) {
+            std::cmp::Ordering::Less => order(st).map(|o| (true, o)),
+            std::cmp::Ordering::Equal => None,
+            std::cmp::Ordering::Greater => order(sh).map(|o| (false, o)),
+        };
+        let (mut at, mut size) = (reach - width + 2 * quad, -most);
+        for k in all {
+            if let Kp::Glue { st, sto, sh, sho, .. } = k
+                && (set == Some((true, sto)) && st != 0 || set == Some((false, sho)) && sh != 0)
+            {
+                at = most;
+            }
+            if at < most {
+                at += k.width();
+            }
+            if matches!(k, Kp::Box { .. }) {
+                size = at;
+                if at == most {
+                    break;
+                }
+            }
+        }
+        // Protrusion and expansion move the end of the line by less than this.
+        let near = if self.breaks_plainly() || size.abs() == most { 0 } else { quad + width / 20 };
+        Some(Dim::range(size - near, size + near))
+    }
+
+    /// tex.web § 1203: whether the glue around the display is the long one.
+    fn long_skips(&mut self, math: Option<Natural>, w: Dim) -> Option<bool> {
+        let [size, z, s] = ["predisplaysize", "displaywidth", "displayindent"].map(|p| self.dimen_parameter(p));
+        let m = math?;
+        let centred = z.reduced_by(w).at_least_zero();
+        let beside = m.eqno.map_or(0, |(_, [e, ..])| e.hi);
+        let least = if m.para.led { 0 } else { centred.lo.saturating_sub(beside).max(0) / 2 };
+        let from = Dim::range(least, centred.hi / 2 + 1).extended_by(s);
+        if from.hi <= size.lo {
+            return Some(true);
+        }
+        (from.lo > size.hi).then_some(false)
+    }
+
     /// tex.web §§ 1201-1202: a formula too wide for the line is packed to it, and shrinks no further than its glue.
     fn display_fits(&mut self, math: Option<Natural>, w: Dim, span: Span) {
         let shrink = |m: &Self, n: Natural| match n.math_breaks {
             0 => Some([0; 4]),
             _ if n.math_seg.is_none() || n.fraction || n.numerator.is_some() => None,
-            _ => Some(Self::kp_glue(&m.kp_list(n.para.items?))[1]),
+            _ => Self::kp_glue(&m.kp_list(n.para.items?)).map(|g| g[1]),
         };
         let z = self.dimen_parameter("displaywidth").known();
         let excess = math.and_then(|n| shrink(self, n)).zip(w.known()).zip(z).map(|((shrink, w), z)| {
@@ -265,28 +357,97 @@ impl Machine<'_> {
     /// tex.web §§ 1199-1205
     pub(super) fn close_display(&mut self, mut n: Natural, math: Option<Natural>, span: Span) -> Natural {
         let eqno = math.and_then(|m| m.eqno);
-        let [w, h, d] = self.formula_box(math);
-        self.display_fits(math, w, span);
+        let rows = math.filter(|m| m.rows);
+        let [w, h, d] = match rows {
+            Some(m) => [m.wide, m.along, m.depth],
+            None => self.formula_box(math),
+        };
+        if rows.is_none() {
+            self.display_fits(math, w, span);
+        }
         let skips = self.interline();
-        let [above, short_above, below, short_below] =
-            ["abovedisplayskip", "abovedisplayshortskip", "belowdisplayskip", "belowdisplayshortskip"]
-                .map(|g| self.glue_natural(g));
+        let left = rows.is_some() || matches!(eqno, Some((true, _)));
+        let long = if left { Some(true) } else { self.long_skips(math, w) };
+        const LONG: [&str; 2] = ["abovedisplayskip", "belowdisplayskip"];
+        const SHORT: [&str; 2] = ["abovedisplayshortskip", "belowdisplayshortskip"];
+        // The glue above and below, in the one or two ways it may be.
+        let [one, two] = match long {
+            Some(true) => [LONG, LONG],
+            Some(false) => [SHORT, SHORT],
+            None => [LONG, SHORT],
+        };
+        let [g1, g2] = [0, 1].map(|k| self.glue_natural(one[k]).join(self.glue_natural(two[k])));
         let penalties = ["predisplaypenalty", "postdisplaypenalty"].map(|p| self.int_parameter(p));
         if penalties.iter().any(|p| p.is_none_or(|p| p <= EJECT_PENALTY)) {
             *self.material |= BREAKS;
         }
+        // tex.web §§ 1203-1206: the display with its glue and penalties is one item, as it may stand in several ways.
+        let before = n.para;
+        let still = penalties.iter().all(|p| p.is_some_and(|p| p > EJECT_PENALTY))
+            && math.is_some_and(|m| m.para.moved.is_none());
+        let list = n.para.vlist.take().filter(|_| still);
+        // tex.web §§ 1203-1206: each item, where it is known how the display stands.
         let (z, s) = (self.dimen_parameter("displaywidth"), self.dimen_parameter("displayindent"));
         // tex.web § 1199
         let quad = self.math_param(MathParam::Quad, style_number(0, false));
+        // tex.web §§ 1201-1202
+        let fits = eqno
+            .zip(quad)
+            .is_some_and(|((_, [ew, ..]), q)| ew.lo > 0 && w.hi.saturating_add(ew.hi).saturating_add(q) <= z.lo);
+        let known = long.zip(s.known()).and_then(|(_, s)| match rows {
+            Some(m) => {
+                let mut rows = self.kp_list(m.para.items?);
+                for k in &mut rows {
+                    if let Kp::Box { w, .. } = k {
+                        *w += s;
+                    }
+                }
+                Some(rows)
+            }
+            None if math.is_none_or(|m| m.para.led) || eqno.is_some_and(|(left, _)| left || !fits) => None,
+            None => {
+                let (h, d) = eqno.map_or((h, d), |(_, [_, eh, ed])| (h.max(eh), d.max(ed)));
+                let (h, d, z) = (h.known()?, d.known()?, z.known()?);
+                let w = if fits { z } else { w.known()?.min(z) };
+                let mut list = Vec::new();
+                if let Some(above) = n.above() {
+                    list.push(Kp::glue(self.interline_spec(above, Dim::exact(h))?));
+                }
+                list.push(Kp::boxed(s + (z - w + 1) / 2 + w, h, d));
+                Some(list)
+            }
+        });
+        let glued = one.map(|g| self.glue_parameter(g));
+        let laid = known.zip(list).and_then(|(rows, mut list)| {
+            let ([Some(above), Some(below)], [Some(before), Some(after)]) = (glued, penalties) else { return None };
+            let ends = [vec![Kp::Penalty(before), Kp::glue(above)], vec![Kp::Penalty(after), Kp::glue(below)]];
+            let [start, end] = ends;
+            for k in start.into_iter().chain(rows).chain(end) {
+                let mut at = Some(list);
+                self.kp_push(&mut at, k);
+                list = at?;
+            }
+            Some(list)
+        });
+        let list = list.filter(|_| laid.is_some() || rows.is_none_or(|m| m.forced.is_empty()));
+        let record = |m: &mut Self, mut n: Natural, wide: Dim| {
+            if laid.is_some() {
+                n.para.vlist = laid;
+                return n;
+            }
+            n.para.vlist = list;
+            let item = Self::loose_lines(&before, &n, wide, Loose::Box);
+            if list.is_some() {
+                m.kp_push(&mut n.para.vlist, item);
+            }
+            n
+        };
         let mut ways: Vec<Vec<Option<[Dim; 2]>>> = Vec::new();
-        let (g1, g2) = (above.join(short_above), below.join(short_below));
         match eqno {
             None => ways.push(vec![None, Some([h, d]), None]),
-            Some((left, [ew, eh, ed])) => {
+            Some((left, [_, eh, ed])) => {
                 let beside = [h.max(eh), d.max(ed)];
                 ways.push(vec![None, Some(beside), None]);
-                // tex.web §§ 1201-1202
-                let fits = quad.is_some_and(|q| ew.lo > 0 && w.hi.saturating_add(ew.hi).saturating_add(q) <= z.lo);
                 if !fits {
                     ways.push(if left {
                         vec![Some([eh, ed]), Some([h, d]), None]
@@ -296,31 +457,36 @@ impl Machine<'_> {
                 }
             }
         }
-        let left = matches!(eqno, Some((true, _)));
-        let (g1, g2) = if left { (above, below) } else { (g1, g2) };
-        let hull = |m: &mut Self, name: &str| m.glue_parameter(name).map(|g| GlueHull::exact(&g));
-        let hull = match (hull(self, "belowdisplayskip"), hull(self, "belowdisplayshortskip")) {
-            (Some(a), _) if left => Some(a),
-            (Some(a), Some(b)) => Some(a.join(&b)),
-            _ => None,
-        };
+        let gives = [0, 1].map(|k| {
+            let [a, b] = [one[k], two[k]].map(|g| self.glue_parameter(g).map(|g| GlueHull::exact(&g)));
+            a.zip(b).map(|(a, b)| a.join(&b))
+        });
+        gives.into_iter().for_each(|g| self.page_gives(g));
+        let hull = [one, two].map(|g| self.glue_parameter(g[1]).map(|g| GlueHull::exact(&g)));
+        let hull = hull[0].zip(hull[1]).map(|(a, b)| a.join(&b));
         let Some(skips) = skips.filter(|_| n.first.is_held() || n.para.top.is_none()) else {
             // tex.web § 1000
             n.para.lost = true;
-            return n;
+            return record(self, n, Dim::ANY);
         };
         n.first.take(Dim::exact(0));
         // tex.web § 1203
-        let [long, short, long_below, short_below] =
-            ["abovedisplayskip", "abovedisplayshortskip", "belowdisplayskip", "belowdisplayshortskip"]
-                .map(|g| Shrinks::of(self.glue_parameter(g)));
-        let shrinks = if left { [long, long_below] } else { [long.join(short), long_below.join(short_below)] };
+        let [one, two] = [one, two].map(|g| g.map(|g| Shrinks::of(self.glue_parameter(g))));
+        let shrinks = [one[0].join(two[0]), one[1].join(two[1])];
         let mut joined: Option<Natural> = None;
         for way in ways {
             let mut m = n;
             let last = way.len() - 1;
             for (k, item) in way.into_iter().enumerate() {
                 match item {
+                    Some([h, d]) if rows.is_some() => {
+                        m.shrinks[0] = m.shrinks[0].and(rows.map_or(Shrinks::default(), |r| r.shrinks[0]));
+                        let top = m.topped(h);
+                        m.para.along = m.para.along.extended_by(m.para.depth).extended_by(top);
+                        m.para.depth = d;
+                        m.first.take(h);
+                        m.prev_depth = rows.and_then(|r| r.prev_depth);
+                    }
                     Some([h, d]) => {
                         m.shrinks[0] = m.shrinks[0].and(self.interline_shrinks(m.above(), h));
                         m.stack_lines((0, 0), h, d, skips)
@@ -343,15 +509,22 @@ impl Machine<'_> {
             }
             joined = Some(joined.map_or(m, |j| j.join(m)));
         }
+        let start = n.para.along.extended_by(n.para.depth);
         let mut n = joined.unwrap_or(n);
-        n.forced.box_follows();
+        // `\predisplaypenalty` keeps the line above with the display.
+        let line = self.glue_natural("baselineskip");
+        self.unbroken(n.para.along.extended_by(n.para.depth).extended_by(line).hi.saturating_sub(start.hi));
+        match rows.map(|m| m.list_breaks(false)).filter(|b| !b.is_empty()) {
+            Some(breaks) => n.forced.append(&breaks, Some(true)),
+            None => n.forced.box_follows(),
+        }
         n.para.led = false;
         // tex.web § 1200
         n.para.lines = (n.para.lines.0.saturating_add(3), n.para.lines.1.saturating_add(3));
         n.para.since = n.para.lines;
         // tex.web §§ 1202-1205
         n.wide = Dim::range(n.wide.lo, n.wide.hi.max(s.extended_by(z).hi));
-        n
+        record(self, n, s.extended_by(z))
     }
 
     /// tex.web §§ 1199-1200: the display's parameters are read before `unsave`, so this runs while its group is open.
@@ -410,6 +583,14 @@ impl Machine<'_> {
                     *self.natural = Some(Natural { para: Para { items, ..n.para }, ..n });
                 }
                 self.math_off(surround, m.math_breaks, odd, pieces.is_some());
+                // Its breaks are not known.
+                if let (true, Some(n)) = (items.is_some() && m.para.moved.is_none(), &mut *self.natural)
+                    && n.para.items.is_none()
+                {
+                    n.para.items = items;
+                    let of = Loose::Box;
+                    self.record_item(Some(Kp::Loose { w: width, h: m.height, d: m.depth, of }));
+                }
                 if let Some(n) = self.natural.as_mut() {
                     n.pushed(Last::Node(MATH_NODE));
                     n.space_factor = Some(1000);
@@ -640,6 +821,7 @@ impl Machine<'_> {
         let style = style_number(n.style, n.display);
         let glue = self.atom_muglue(left, t, style);
         let space = self.muglue_width(&glue, style);
+        n.para.led |= glue.is_some() && n.along.lo <= 0;
         if let Some(glue) = &glue {
             let spec = match glue {
                 Value::MuGlue(g) => Some((g.stretch.amount, g.shrink.amount)),
@@ -720,7 +902,10 @@ impl Machine<'_> {
             self.kp_push(&mut n.para.items, k);
         }
         (seg.height, seg.depth) = (seg.height.max(h), seg.depth.max(d));
-        seg.start = along + items.iter().map(|k| k.width()).sum::<Scaled>();
+        let Some(added) = items.iter().map(|k| k.across().known()).sum::<Option<Scaled>>() else {
+            return Self::math_lost(n);
+        };
+        seg.start = along + added;
         n.math_seg = Some(seg);
         (n.height, n.depth) = (Dim::exact(0), Dim::exact(0));
     }

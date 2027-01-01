@@ -630,6 +630,9 @@ impl Machine<'_> {
             let held = if last == Some(0) || last == Some(one) { one } else { -1 };
             self.set_engine("output.box", Value::Int(held), true);
         }
+        if let Some(n) = register.filter(|_| state != BoxState::Void && self.output_active() && self.exact()) {
+            self.scratch.output_boxes.push((self.sure_page(), n));
+        }
         let Some(n) = register else {
             return match within {
                 Some(range) => self.weaken_boxes_within(range, global),
@@ -768,7 +771,7 @@ impl Machine<'_> {
             self.set_box_calm(register);
         }
         self.set_box_breaks(register, &breaks);
-        let boxes = items.iter().filter(|k| matches!(k, crate::engine::linebreak::Kp::Box { .. })).count();
+        let boxes = items.iter().filter(|k| k.boxed_item()).count();
         self.set_box_held(register, [0, boxes.min(u8::MAX.into()) as u8]);
         self.set_box_shrinks(register, [Shrinks::on(items), Shrinks::default()]);
     }

@@ -229,6 +229,16 @@ const TYPESET_CASES: &[(&str, &str)] = &[
             r"\setbox0=\vbox{a$$x^2$$\par\xdef\p{\the\prevgraf}}\xdef\r{\the\wd0,\the\ht0,\the\dp0,\p}"
         ),
     ),
+    // tex.web § 1146: `\predisplaysize` tells the short skips from the long ones.
+    (
+        "display-short-skips",
+        concat!(
+            math_fonts!(),
+            r"\textfont1=\mi \scriptfont1=\ms \catcode`\$=3 \catcode`\^=7 \hsize=100pt \parfillskip=0pt plus 1fil \baselineskip=12pt ",
+            r"\abovedisplayskip=10pt \abovedisplayshortskip=10pt \belowdisplayskip=4pt \belowdisplayshortskip=4pt ",
+            r"\setbox0=\vbox{a$$x$$\par}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"
+        ),
+    ),
     // § 1204: a number that fits goes beside the formula, in the same box.
     (
         "display-eqno",
@@ -554,17 +564,6 @@ const TYPESET_APPROXIMATE: &[(&str, &str)] = &[
     // tex.web § 1119: a `\discretionary`'s third list goes on the enclosing
     // one, which satex does not follow.
     ("hbox-discretionary", r"\setbox0=\hbox{a\discretionary{-}{}{}b}\xdef\r{\the\wd0}"),
-    // tex.web § 1146: `\predisplaysize` is not followed, so the display's skips are the normal
-    // or the short ones.
-    (
-        "display-short-skips",
-        concat!(
-            math_fonts!(),
-            r"\textfont1=\mi \scriptfont1=\ms \catcode`\$=3 \catcode`\^=7 \hsize=100pt \parfillskip=0pt plus 1fil \baselineskip=12pt ",
-            r"\abovedisplayskip=10pt \abovedisplayshortskip=10pt \belowdisplayskip=4pt \belowdisplayshortskip=4pt ",
-            r"\setbox0=\vbox{a$$x$$\par}\xdef\r{\the\wd0,\the\ht0,\the\dp0}"
-        ),
-    ),
     // tex.web § 1123 `\accent`.
     ("hbox-accent", r"\setbox0=\hbox{\accent23 a}\xdef\r{\the\wd0}"),
 ];
@@ -964,6 +963,59 @@ fn pages_of_waiting_floats_have_no_sure_end() {
     assert!(pages[0] <= 4 && (last.contains("–?") || 4 <= pages[pages.len() - 1]), "{last}");
 }
 
+/// The bounds of every page row hold for the pages of pdflatex (TeX Live 2026): the rows of an `\halign` in a display
+/// all count (tex.web § 1206), a block without a break may leave a page short, and a break that may not come is none.
+#[test]
+fn page_bounds_hold_for_rows_and_footnotes() {
+    let lorem = "Lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. ";
+    let align = r"\begin{align} a&=1\\ b&=2\\ c&=3 \end{align}";
+    let array = r"\begin{eqnarray} a&=&1\\ b&=&2\\ c&=&3 \end{eqnarray}";
+    let docs = [
+        ("rows", format!("{lorem}{align}\n").repeat(8), 2),
+        ("rows-plain", format!("{lorem}{array}\n").repeat(8), 2),
+        (
+            "rows-items",
+            format!("\\begin{{itemize}}\n{}\\end{{itemize}}", format!("\\item {lorem}{align}\n").repeat(20)),
+            4,
+        ),
+        ("notes", format!("{lorem}\\footnote{{{lorem}{lorem}}}\n\n").repeat(60), 6),
+    ];
+    for (tag, body, real) in docs {
+        let source = format!(
+            "\\documentclass{{article}}\n\\usepackage{{amsmath}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n"
+        );
+        let rows = typeset_doc(tag, &source, &[]);
+        let pages: Vec<&str> =
+            rows.iter().filter(|r| r["kind"] == "page").filter_map(|r| r["detail"].as_str()).collect();
+        let numbers = |row: &str| -> Vec<usize> {
+            row.split(" → ")
+                .next()
+                .unwrap()
+                .split(|c: char| !c.is_ascii_digit())
+                .filter_map(|n| n.parse().ok())
+                .collect()
+        };
+        assert!(pages.iter().all(|row| numbers(row)[0] <= real), "{tag}: {pages:?}");
+        let last = rows.iter().rfind(|r| r["kind"] == "page" && r["filled"].is_null()).unwrap();
+        let last = last["detail"].as_str().unwrap();
+        assert!(last.contains("–?") || real <= *numbers(last).last().unwrap(), "{tag}: {last}");
+    }
+}
+
+/// `\balance@columns@out` ships no page here, so the `\thepage` after it is no lower bound.
+#[test]
+fn a_page_after_balanced_columns_is_not_stated_too_late() {
+    let source = "\\documentclass{article}\n\\usepackage{multicol}\n\\begin{document}\n\\begin{multicols}{2}\n\\begin{itemize}\n\\item word\n\\end{itemize}\n\\end{multicols}\n\\section{B}\\label{b}x\n\\end{document}\n";
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("balanced-columns");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("a.tex"), source).unwrap();
+    let args = ["query", "outline", "-f", "a.tex", "--format", "json", "--set", "limits.seconds=0"];
+    let out = crate::support::satex().current_dir(&dir).args(args).output().expect("satex runs");
+    let rows: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).expect("json");
+    let page = rows.iter().find(|r| r["kind"] == "section").and_then(|r| r["page"].as_str());
+    assert!(matches!(page, Some("1" | "1+")), "{rows:?}");
+}
+
 /// Page counts of pdflatex (TeX Live 2026). `\\@outputdblcol` ships only with the second column.
 #[test]
 fn a_full_column_is_not_a_page() {
@@ -1088,6 +1140,41 @@ fn a_loop_of_unknown_length_names_the_forced_breaks_assumption() {
     assert!(assumed, "{rows:?}");
     let pages: Vec<&str> = rows.iter().filter(|r| r["kind"] == "page").filter_map(|r| r["detail"].as_str()).collect();
     assert!(!pages.contains(&"page 1 → 2"), "{pages:?}");
+}
+
+/// A frame with `allowframebreaks` is split by `\vsplit` until nothing is left (`\beamer@autobreakframebox`).
+#[test]
+fn a_bibliography_in_a_beamer_frame_has_the_pages_pdflatex_makes() {
+    if !crate::support::installed_file_has("beamer.cls", "beamer") {
+        return;
+    }
+    let entry = |i| format!("\\bibitem{{k{i}}} Author {i}. \\newblock Title {i}. \\newblock Journal, 2000.\n");
+    let books = |n: usize| {
+        format!("\\begin{{thebibliography}}{{99}}\n{}\\end{{thebibliography}}", (0..n).map(entry).collect::<String>())
+    };
+    // The page count of pdflatex, and whether satex knows it too.
+    for (tag, body, want, exact) in [
+        ("three", books(3), 1, true),
+        ("thirty", books(30), 6, true),
+        ("items", "\\begin{itemize}\\item $\\bullet$ A.\\end{itemize}".into(), 1, true),
+        ("displays", format!("\\begin{{itemize}}{}\\end{{itemize}}", "\\item t\\[a\\]\n".repeat(20)), 3, true),
+        ("unknown", "x\\par\\rule{1pt}{\\pdfuniformdeviate 400pt}\\par y\\par z".into(), 2, false),
+    ] {
+        let source = format!(
+            "\\documentclass{{beamer}}\n\\begin{{document}}\n\\begin{{frame}}[allowframebreaks]{{L}}{body}\n\\end{{frame}}\n\\end{{document}}\n"
+        );
+        let rows = typeset_doc(&format!("frame-{tag}"), &source, &[]);
+        let pages: Vec<&str> =
+            rows.iter().filter(|r| r["kind"] == "page").filter_map(|r| r["detail"].as_str()).collect();
+        let last = pages.last().copied().unwrap_or_default().trim_start_matches("page ");
+        let ends: Vec<Option<u32>> = last.split(' ').next().unwrap().split('–').map(|n| n.parse().ok()).collect();
+        let holds = ends[0].is_some_and(|lo| lo <= want) && ends.last().unwrap().is_none_or(|hi| want <= hi);
+        assert!(holds && (!exact || ends == [Some(want)]), "{tag}: {pages:?}");
+        let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("typeset-frame-{tag}"));
+        let out = crate::support::satex().current_dir(&dir).args(["lint", "-f", "t.tex"]).output().expect("satex runs");
+        let said = String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
+        assert!(said.contains("complete: the run reached the end") && !said.contains("C037"), "{tag}: {said}");
+    }
 }
 
 #[test]

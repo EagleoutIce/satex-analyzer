@@ -99,9 +99,13 @@ impl Machine<'_> {
                     match list {
                         Some(list) => {
                             self.set_page_length(length);
+                            self.page_gives_list(Some(&list));
                             self.page_resumes(list, span);
                         }
-                        None => self.replay_forced(&forced, false),
+                        None => {
+                            self.page_gives(None);
+                            self.replay_forced(&forced, false)
+                        }
                     }
                 } else if self.mode == Modes::VERTICAL
                     && state == BoxState::VBox
@@ -111,6 +115,7 @@ impl Machine<'_> {
                     let length = self.page_length();
                     self.moved_onto_page();
                     self.set_page_length(length);
+                    self.page_gives_list(Some(&list));
                     self.page_resumes(list, span);
                 } else if let (BoxState::VBox, true, Some(line)) = (state, empty, line)
                     && dims[0] == Dim::exact(line.map_or(0, |(w, ..)| w.max(0)))
@@ -134,6 +139,11 @@ impl Machine<'_> {
                     let breaks = *self.material & BREAKS;
                     let base = *self.natural;
                     let boxed = base.and_then(|n| n.boxed_since_break());
+                    if self.mode == Modes::VERTICAL {
+                        self.page_gives_list(list.as_ref());
+                    } else if state == BoxState::VBox && self.output_active() {
+                        self.output_gives_list(n, list.as_ref());
+                    }
                     self.unpackage(state, dims, first, solid, list.clone());
                     if calm {
                         *self.material = *self.material & !BREAKS | breaks;
@@ -257,8 +267,14 @@ impl Machine<'_> {
                 let rest = self.list_slot("par.back");
                 self.set_list_slot("par.back", Some(Default::default()));
                 match rest {
-                    Some(rest) => self.page_resumes(rest, span),
-                    None => self.moved_onto_page(),
+                    Some(rest) => {
+                        self.page_gives_list(Some(&rest));
+                        self.page_resumes(rest, span)
+                    }
+                    None => {
+                        self.page_gives(None);
+                        self.moved_onto_page()
+                    }
                 }
             }
             Material::Rows { boxed: false, .. } => {
@@ -409,10 +425,21 @@ impl Machine<'_> {
             self.mode_error(span, "Improper \\halign inside $$'s".into());
         }
         let to = self.scan_spec();
+        let outer = self.env.nest().filter(|n| n.part == DISPLAY).and_then(|n| n.natural);
+        let above = outer.map_or(Some(Dim::ANY), |n| n.prev_depth);
         let cells = if vertical { Modes::INTERNAL_VERTICAL } else { Modes::RESTRICTED_HORIZONTAL };
         self.open_list(Some(group::ALIGN), cells, 0, span);
         let mut nest = self.env.nest().expect("the alignment's group is open");
         nest.to = to;
+        // tex.web § 775
+        if nest.list == Modes::DISPLAY_MATH {
+            nest.natural = nest.natural.map(|_| Natural {
+                rows: true,
+                prev_depth: above,
+                para: Para { items: Some(0), ..Para::default() },
+                ..Natural::started()
+            });
+        }
         nest.align = Some(Align { tabskip: self.glue_natural("tabskip"), vertical, ..Align::default() });
         self.env.set_nest(nest);
         if !self.capture_templates(span) {
@@ -1363,11 +1390,12 @@ impl Machine<'_> {
                             }
                             _ => None,
                         });
+                        use crate::engine::linebreak::Kind;
                         let (kept, line) = match self.natural.map(|n| (n.tail[0], self.kp_last(n.para.items))) {
                             Some((
                                 Last::HBox(_) | Last::VBox,
                                 Some((crate::engine::linebreak::Kp::Box { chr: None, w, h, d, line, kind, .. }, prev)),
-                            )) if taken.is_some() && kind != crate::engine::linebreak::Kind::Lines => {
+                            )) if taken.is_some() && !matches!(kind, Kind::Lines | Kind::Indented) => {
                                 (Some(prev), line.map(|sum| (w, Dim::exact(h), Dim::exact(d), None, Some(sum))))
                             }
                             _ => (None, None),
@@ -1384,7 +1412,7 @@ impl Machine<'_> {
                         // The record may lack an item, which the sums of the whole list show.
                         let whole = self.natural.and_then(|n| {
                             let ([_, x, d], _) = self.vlist_size(n.para.items)?;
-                            Some((n.along, n.depth) == (Dim::exact(x), Dim::exact(d)))
+                            Some(n.along.agrees(x) && n.depth.agrees(d))
                         });
                         let rest = self.vlist_size(rest).filter(|_| whole == Some(true));
                         match (self.list_kind(), &mut *self.natural) {
@@ -1492,17 +1520,17 @@ impl Machine<'_> {
                 let (top, saving) = (self.glue_parameter("splittopskip"), self.int_parameter("savingvdiscards"));
                 let parts = match (&list, to, max, top, saving) {
                     (Some((items, _)), Some(h), Some(m), Some(top), Some(_))
-                        if real == Some(BoxState::VBox)
-                            && line.is_none()
-                            && !crate::engine::linebreak::folded(items) =>
+                        if real == Some(BoxState::VBox) && line.is_none() =>
                     {
                         let reach = if self.page_holds_several() { crate::engine::value::MAX_DIMEN } else { h };
-                        let (parts, infinite) = crate::engine::linebreak::vsplit_list(items, reach, m, top);
-                        if infinite > 0 && self.int_parameter("ignoreprimitiveerror").is_none_or(|v| v & 1 == 0) {
+                        let split = crate::engine::linebreak::vsplit_list(items, reach, m, top);
+                        if split.as_ref().is_some_and(|s| s.1 > 0)
+                            && self.int_parameter("ignoreprimitiveerror").is_none_or(|v| v & 1 == 0)
+                        {
                             let message = "Infinite glue shrinkage found in box being split";
                             self.diagnose(Code::InfiniteShrinkage, span, message.into());
                         }
-                        Some((parts, h, m))
+                        split.map(|(parts, _)| (parts, h, m))
                     }
                     _ => None,
                 };
@@ -1513,32 +1541,33 @@ impl Machine<'_> {
                     self.box_changed(n, BoxState::Void);
                     // tex.web § 1110
                     let first = |l: &[crate::engine::linebreak::Kp]| {
-                        let h = l.iter().find_map(|k| {
-                            if let crate::engine::linebreak::Kp::Box { h, .. } = k { Some(*h) } else { None }
-                        });
-                        Dim::exact(h.unwrap_or(0))
+                        let first = l.iter().find(|k| k.boxed_item());
+                        first.map_or(Dim::exact(0), |k| match k {
+                            crate::engine::linebreak::Kp::Box { h, .. } => Dim::exact(*h),
+                            _ => Dim::ANY,
+                        })
                     };
                     if !rest.is_empty() {
                         self.box_changed(n, BoxState::VBox);
                         // All its `\write`s went with the part split off.
                         self.set_box_slot(n, "wr", Value::Int(0));
                         let dims = crate::engine::linebreak::vpack(&rest, crate::engine::value::MAX_DIMEN);
-                        self.set_box_dims(n, dims.map(Dim::exact));
-                        self.set_box_natural(n, first(&rest), [dims[1], dims[2]].map(Dim::exact));
+                        self.set_box_dims(n, dims);
+                        self.set_box_natural(n, first(&rest), [dims[1], dims[2]]);
                         self.set_box_slot(n, "vl", crate::engine::linebreak::list_value(value(&rest)));
                         self.set_box_list(n, &rest);
                     }
                     self.fetched.clear();
                     let [w, x, d] = crate::engine::linebreak::vpack(&head, m);
-                    self.set_badness(Some(self.pack_badness(&head, x, h)));
-                    self.box_end(context, BoxState::VBox, [w, h, d].map(Dim::exact));
+                    self.set_badness(x.known().and_then(|x| self.pack_badness(&head, x, h)));
+                    self.box_end(context, BoxState::VBox, [w, Dim::exact(h), d]);
                     self.carry_last(
                         context,
                         ([Last::UNKNOWN; TAIL], true, [0; 2], Breaks::default(), Default::default(), Vec::new()),
                     );
                     if let BoxContext::Set { register, .. } = context {
                         let [_, x, d] = crate::engine::linebreak::vpack(&head, crate::engine::value::MAX_DIMEN);
-                        self.set_box_natural(register, first(&head), [x, d].map(Dim::exact));
+                        self.set_box_natural(register, first(&head), [x, d]);
                         self.set_box_slot(register, "vl", crate::engine::linebreak::list_value(value(&head)));
                         self.set_box_list(register, &head);
                         // tex.web § 970
@@ -1551,15 +1580,7 @@ impl Machine<'_> {
                 // tex.web §§ 972-974: with no forced break and both limits `\maxdimen`, the end of the list wins, so
                 // all splits off.
                 let max_dimen = crate::engine::value::MAX_DIMEN;
-                // A folded list keeps its marks and forced breaks.
-                let marks = match (list, to.zip(max), top) {
-                    (Some((items, texts)), Some((h, m)), Some(top)) if h.min(m) >= max_dimen && line.is_none() => {
-                        let ([head, ..], _) = crate::engine::linebreak::vsplit_list(&items, h, m, top);
-                        (head.len() == items.len()).then(|| crate::engine::linebreak::marks((items, texts), true))
-                    }
-                    _ => None,
-                };
-                self.set_list_slot("marks.split", marks);
+                self.set_list_slot("marks.split", None);
                 self.set_list_slot("disc.split", None);
                 if calm && real == Some(BoxState::VBox) && to.zip(max).is_some_and(|(h, m)| h.min(m) >= max_dimen) {
                     let mut last = self.box_kept(n);

@@ -319,6 +319,11 @@ impl Dim {
         Dim::bounded(self.lo.saturating_add(other.lo), self.hi.saturating_add(other.hi))
     }
 
+    /// Whether the length `of` a recorded list may be this one, which was followed apart from it.
+    pub fn agrees(self, of: Dim) -> bool {
+        if of.known().is_some() { self == of } else { self.lo <= of.hi && of.lo <= self.hi }
+    }
+
     pub fn reduced_by(self, other: Dim) -> Dim {
         Dim::bounded(self.lo.saturating_sub(other.hi), self.hi.saturating_sub(other.lo))
     }
@@ -397,6 +402,7 @@ pub struct Para {
     pub top: Option<Dim>,
     #[serde(default)]
     pub vlist: Option<u32>,
+    /// A forced break leads the paragraph; on a math list, that glue may be its first item.
     #[serde(default)]
     pub led: bool,
     #[serde(default)]
@@ -407,6 +413,9 @@ pub struct Para {
     /// where that is not known or a word was set in another language: then each may break anywhere.
     #[serde(default)]
     pub language: Option<crate::engine::hyph::Language>,
+    /// The language of its last word, where that is another one (tex.web § 1376, `clang`).
+    #[serde(default)]
+    pub spoken: Option<crate::engine::hyph::Language>,
     #[serde(default)]
     pub since: (u32, u32),
 }
@@ -443,7 +452,8 @@ impl Para {
             led: self.led || other.led,
             wide: self.wide || other.wide,
             moved: Last::moved(self.moved, other.moved),
-            language: self.language.filter(|_| self.language == other.language),
+            language: self.language.filter(|_| self.language == other.language && self.spoken == other.spoken),
+            spoken: self.spoken.filter(|_| self.spoken == other.spoken),
             since: if self.since == other.since { self.since } else { (u32::MAX, 0) },
             fit: if self.fit == other.fit { self.fit } else { crate::engine::linebreak::UNFIT },
             top: match (self.top, other.top) {
@@ -565,6 +575,9 @@ pub struct Natural {
     pub display: bool,
     #[serde(default)]
     pub eqno: Option<(bool, [Dim; 3])>,
+    /// tex.web § 1206: a display that is the rows of an alignment, a vertical list.
+    #[serde(default)]
+    pub rows: bool,
     pub scripted: Option<Scripted>,
     /// In inline math: the formula is no rigid box to the line breaker if
     /// this is not zero. A binary or relation atom came, after which it may
@@ -821,8 +834,8 @@ impl Natural {
     }
 
     /// The size of a vertical list whose followed items are all that is left (tex.web § 668), and whether a box is.
-    pub fn measured(&mut self, [w, x, d]: [Scaled; 3], boxed: bool) {
-        (self.along, self.depth, self.wide) = (Dim::exact(x), Dim::exact(d), Dim::exact(w));
+    pub fn measured(&mut self, [w, x, d]: [Dim; 3], boxed: bool) {
+        (self.along, self.depth, self.wide) = (x, d, w);
         if !boxed {
             self.first = First::default();
         }
@@ -844,12 +857,17 @@ impl Natural {
             states.push(match *k {
                 Kp::Box { h, d, .. } => (on(h), Dim::exact(d), first),
                 Kp::Glue { w, .. } | Kp::Kern { w, .. } => (on(w), Dim::exact(0), first),
+                Kp::Loose { .. } => {
+                    let [_, x, d] = crate::engine::linebreak::vpack(&[*k], Scaled::MAX);
+                    (along.extended_by(depth).extended_by(x), d, first)
+                }
                 _ => (along, depth, first),
             });
         }
         let sums = states[items.len()] == (self.along, self.depth, self.first);
         let own = self.tail;
-        let folded = |k: &Kp| matches!(k, Kp::Box { kind: crate::engine::linebreak::Kind::Lines, .. });
+        use crate::engine::linebreak::Kind;
+        let folded = |k: &Kp| k.loose() || matches!(k, Kp::Box { kind: Kind::Lines | Kind::Indented, .. });
         let shown = items.iter().rev().take_while(|k| !folded(k)).count();
         for (k, &mine) in own.iter().enumerate() {
             if k >= shown && shown < items.len() {
@@ -1069,6 +1087,7 @@ impl Natural {
             atoms: if self.atoms == other.atoms { self.atoms } else { Atoms { len: u8::MAX, ..self.atoms } },
             style: self.style.max(other.style),
             display: self.display || other.display,
+            rows: self.rows || other.rows,
             eqno: match (self.eqno, other.eqno) {
                 (a, b) if a == b => a,
                 (Some((l, a)), Some((r, b))) if l == r => Some((l, std::array::from_fn(|k| a[k].join(b[k])))),
@@ -1100,6 +1119,7 @@ impl Natural {
             || self.word != other.word
             || self.style != other.style
             || self.display != other.display
+            || self.rows != other.rows
         {
             joined.pending = None;
             joined.along = Dim::ANY;
@@ -1546,6 +1566,7 @@ impl Breaks {
         for k in items {
             match *k {
                 Kp::Box { .. } => boxed = true,
+                Kp::Loose { .. } => boxed |= k.boxed_item(),
                 Kp::Penalty(p @ ..=EJECT_PENALTY) => {
                     breaks.force(i32::try_from(p).ok(), Some(std::mem::take(&mut boxed)))
                 }

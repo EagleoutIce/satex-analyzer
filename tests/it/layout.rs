@@ -135,6 +135,29 @@ fn a_word_tex_hyphenates_is_quiet() {
     assert_eq!(found("hyphen", body), Vec::<String>::new());
 }
 
+/// tex.web §§ 1376-1377: `\verb` sets another language, which its words alone are hyphenated by.
+#[test]
+fn a_line_with_words_of_two_languages_is_overfull_by_what_tex_says() {
+    if !installed() {
+        return;
+    }
+    let long = "Donaudampfschifffahrtsgesellschaftskapitansmutzenabzeichenverordnungsuberwachungsbeamtenanwarter";
+    let more = "a".repeat(25);
+    for (k, (tail, excess)) in [
+        (format!("\\verb|{}|", "a".repeat(16)), "195.8613"),
+        ("\\verb|a|".into(), "117.11198"),
+        (format!("\\hbox{{}}{{\\ttfamily\\language\\csname l@nohyphenation\\endcsname {more}}}"), "243.11089"),
+        (format!("{{\\language\\csname l@nohyphenation\\endcsname {more}}}"), "236.86241"),
+        (format!(" \\verb|{}| b", "a".repeat(24)), "111.86203"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        let said = found(&format!("language-{k}"), &format!("\\noindent {long}{tail}\n"));
+        assert!(said.len() == 1 && said[0].contains(&format!("is {excess}pt too wide")), "{tail}: {said:?}");
+    }
+}
+
 /// tex.web § 664
 #[test]
 fn a_negative_hfuzz_reports_no_box_that_fits() {

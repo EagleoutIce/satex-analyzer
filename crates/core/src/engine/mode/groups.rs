@@ -454,7 +454,9 @@ impl Machine<'_> {
                     }
                     None => {
                         n.perhaps(Last::Node(RULE));
-                        n.para.items = None;
+                        use crate::engine::linebreak::{Kp, Loose};
+                        let zero = Dim::exact(0);
+                        self.kp_push(&mut n.para.items, Kp::Loose { w: rule, h: zero, d: zero, of: Loose::Any });
                     }
                 }
             }
@@ -493,7 +495,8 @@ impl Machine<'_> {
             if kind == BoxState::VBox
                 && let Some(id) = n.para.items
                 && let [_, x, d] = crate::engine::linebreak::vpack(&self.kp_list(id), crate::engine::value::MAX_DIMEN)
-                && [n.along, n.depth].map(|v| v.known()) == [Some(x), Some(d)]
+                && n.along.agrees(x)
+                && n.depth.agrees(d)
             {
                 let v = crate::engine::linebreak::list_value(Some(self.vlist_of(id)));
                 self.set_box_slot(register, "vl", v);
@@ -501,7 +504,7 @@ impl Machine<'_> {
             // tex.web § 1110
             if kind == BoxState::HBox
                 && let Some(id) = n.para.items
-                && n.along.known() == Some(self.kp_list(id).iter().map(|k| k.width()).sum())
+                && n.along.agrees(crate::engine::linebreak::Kp::size(&self.kp_list(id))[0])
             {
                 let v = crate::engine::linebreak::list_value(Some(self.vlist_of(id)));
                 self.set_box_slot(register, "vl", v);
@@ -572,9 +575,10 @@ impl Machine<'_> {
             }
             // tex.web § 655
             if nest.code == Some(group::ADJUSTED_HBOX)
-                && n.para.items.is_none_or(|id| self.kp_list(id).iter().any(|k| k.moves_out()))
+                && let moved = n.para.items.map(|id| self.kp_list(id).into_iter().filter(|k| k.moves_out()).collect())
+                && moved != Some(Vec::new())
             {
-                self.record_item(None);
+                self.record_moved(moved);
             }
             let adjusted = if nest.code == Some(group::ADJUSTED_HBOX) { n.forced } else { Breaks::default() };
             if self.mode == Modes::VERTICAL && !adjusted.is_empty() {
@@ -833,7 +837,7 @@ impl Machine<'_> {
                 self.set_badness(None);
                 let language = self.hyph_state();
                 if let Some(n) = self.natural.as_mut() {
-                    n.para.language = language;
+                    (n.para.language, n.para.spoken) = (language, None);
                 }
                 self.scan_optional_x_space();
             }
@@ -861,6 +865,7 @@ impl Machine<'_> {
         // tex.web § 1145
         if display {
             self.set_badness(None);
+            self.scratch.predisplay = Dim::ANY;
         }
         let outer = if self.list_kind() != Some(true) {
             None
@@ -893,7 +898,7 @@ impl Machine<'_> {
             // tex.web §§ 1146-1149
             let [z, reach] = self.line_shape();
             let s = if z.is_any() || reach.is_any() { Dim::ANY } else { reach.reduced_by(z) };
-            for (name, v) in [("predisplaysize", Dim::ANY), ("displaywidth", z), ("displayindent", s)] {
+            for (name, v) in [("predisplaysize", self.scratch.predisplay), ("displaywidth", z), ("displayindent", s)] {
                 let sym = self.intern(name);
                 self.env.set_value(sym, v.value(), false);
             }
