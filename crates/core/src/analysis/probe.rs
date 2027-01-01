@@ -27,7 +27,8 @@ struct Context {
     background: bool,
     started: Option<std::time::Instant>,
     cancel: Option<Rc<dyn Fn() -> bool>>,
-    abandon: bool,
+    /// Says that nobody waits for the answer any more. The end of the trials' time sets only `cancel`.
+    abandon: Option<Rc<dyn Fn() -> bool>>,
     leave: bool,
     /// When the trials of packages of this lint run end, from its first one on.
     trials: Option<Rc<Cell<Option<std::time::Instant>>>>,
@@ -45,7 +46,12 @@ fn within<T>(set: impl FnOnce(&mut Context), f: impl FnOnce() -> T) -> T {
             CONTEXT.set(self.0.take().unwrap_or_default());
         }
     }
-    let mut inner = CONTEXT.with_borrow(|c| Context { cancel: c.cancel.clone(), trials: c.trials.clone(), ..*c });
+    let mut inner = CONTEXT.with_borrow(|c| Context {
+        cancel: c.cancel.clone(),
+        abandon: c.abandon.clone(),
+        trials: c.trials.clone(),
+        ..*c
+    });
     set(&mut inner);
     let _restore = Restore(Some(CONTEXT.replace(inner)));
     f()
@@ -135,7 +141,8 @@ pub fn abandonable<T>(cancelled: Box<dyn Fn() -> bool>, f: impl FnOnce() -> T) -
     if cancelled() {
         return None;
     }
-    let set = |c: &mut Context| (c.cancel, c.abandon) = (Some(cancelled.into()), true);
+    let cancelled: Rc<dyn Fn() -> bool> = cancelled.into();
+    let set = |c: &mut Context| (c.cancel, c.abandon) = (Some(cancelled.clone()), Some(cancelled));
     let pause: crate::util::progress::Pause = Box::new(abandon_if_stale);
     let run = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         within(set, || crate::util::progress::pausing(pause, f))
@@ -189,7 +196,7 @@ pub fn taken_before(analysis: &Analysis, sym: Sym) -> Option<Probed> {
 }
 
 pub fn abandon_if_stale() {
-    if CONTEXT.with_borrow(|c| c.abandon) && stale() {
+    if CONTEXT.with_borrow(|c| c.abandon.clone()).is_some_and(|gone| gone()) {
         std::panic::resume_unwind(Box::new(Abandoned));
     }
 }
@@ -2547,7 +2554,20 @@ mod tests {
         assert!(asked.is_none());
         assert!(cell.get().is_none(), "a half answer was kept");
         assert_eq!(abandonable(Box::new(|| false), || 7), Some(7));
-        assert!(!CONTEXT.with_borrow(|c| c.abandon));
+        assert!(!CONTEXT.with_borrow(|c| c.abandon.is_some()));
+    }
+
+    #[test]
+    fn the_end_of_the_trials_time_leaves_the_answer() {
+        let asked = abandonable(Box::new(|| false), || {
+            let (stopped, over) = until(Some(std::time::Instant::now()), || {
+                crate::util::progress::pause();
+                abandon_if_stale();
+                unwanted()
+            });
+            (stopped, over, unwanted())
+        });
+        assert_eq!(asked, Some((true, true, false)));
     }
 
     #[test]
