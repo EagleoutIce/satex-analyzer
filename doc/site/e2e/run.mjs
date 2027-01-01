@@ -113,6 +113,10 @@ async function runner(url) {
       r = { name: sc.name, fails: [`error: ${String(e?.message ?? e).slice(0, 300)}`], perf: [], info: {} };
       r.hung = !!e?.hung;
       r.dead = !!e?.dead;
+      if (r.hung) {
+        const at = await soon(p?.eval(`(({ example, running }) => ({ status: document.querySelector('#play-status')?.textContent.slice(0, 120), example, running }))(self.satexHealth?.() ?? {})`), 5000);
+        r.fails.push(at ? `the page then: ${JSON.stringify(at)}` : 'the page answers nothing then');
+      }
       if (!r.hung && !r.dead) r.shot = await soon(p?.shot(`${sc.name}-error.png`));
     }
     r.perf ??= [];
