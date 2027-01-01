@@ -10,8 +10,18 @@ export async function main(args = []) {
   const at = args.indexOf('--except'), except = at < 0 ? [] : args.slice(at + 1), only = at < 0 ? args : args.slice(0, at);
   if (except.length) console.log(`left out: ${except.join(', ')}`);
   const files = readdirSync(dir).filter((f) => f.endsWith('.test.mjs') && (!only.length || only.some((o) => f.includes(o))) && !except.some((o) => f.includes(o))).sort();
-  const silent = [];
-  for (const f of files) { from(f); const n = tests.length; await import(new URL(f, dir).href); if (tests.length === n) silent.push(f); }
+  const silent = [], broken = [];
+  for (const f of files) {
+    from(f);
+    const n = tests.length;
+    try {
+      await import(new URL(f, dir).href);
+      if (tests.length === n) silent.push(f);
+    } catch (e) {
+      broken.push(f);
+      console.error(`FAIL ${f}: does not load\n${e?.stack ?? e}\n`);
+    }
+  }
   run.started = true;
   loadSite();
   const t0 = performance.now(), per = new Map();
@@ -27,7 +37,7 @@ export async function main(args = []) {
   console.log(`${tests.length - failed}/${tests.length} passed in ${((performance.now() - t0) / 1000).toFixed(2)} s`);
   for (const f of silent) console.error(`FAIL ${f}: no test ran`);
   if (!files.length) console.error(`FAIL no test file for ${args.join(' ')}`);
-  return failed + silent.length + (files.length ? 0 : 1);
+  return failed + silent.length + broken.length + (files.length ? 0 : 1);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) process.exitCode = (await main(process.argv.slice(2))) ? 1 : 0;

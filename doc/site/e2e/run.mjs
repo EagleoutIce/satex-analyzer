@@ -4,7 +4,7 @@ import { join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { browser, page, poll, thrown } from './lib.mjs';
 import { ctx, KINDS, reseed } from './engine.mjs';
-import { cookie } from './token.mjs';
+import { browserTeX, cookie } from './token.mjs';
 import { guarded, keep, soon } from './guard.mjs';
 import { missing } from './data.mjs';
 import { foot } from './kinds/foot.mjs';
@@ -79,8 +79,20 @@ for (const n of only) if (!SCENARIOS.some((s) => s.name === n)) throw new Error(
 async function ready(url) {
   try { const r = await fetch(url); if (!r.ok) throw new Error(`HTTP ${r.status}`); }
   catch (e) { console.error(`no playground at ${url} (${e.message}): start one with scripts/e2e.sh or satex-playground --dev --port N`); process.exit(2); }
-  const { name, value } = cookie(url), headers = { cookie: `${name}=${value}` };
+  let token;
+  try {
+    token = cookie(url);
+  } catch (e) {
+    console.error(e.message);
+    process.exit(2);
+  }
+  const headers = { cookie: `${token.name}=${token.value}` };
   const t0 = Date.now(), status = () => fetch(new URL('/__satex/compile', url), { headers }).then((r) => r.json()).catch(() => ({}));
+  if (!browserTeX && (await status()).compile !== true) {
+    console.error(`${url}: the server refuses to compile. Is the token its own? E2E_TEX=browser takes the browser's TeX.`);
+    process.exit(2);
+  }
+  console.log(`${url}: builds with ${browserTeX ? "the browser's TeX" : "the server's TeX Live"}`);
   let said = false;
   const warm = await poll(async () => {
     if (!(await status()).warming) return true;
@@ -151,7 +163,7 @@ if (process.argv.includes('--worker')) {
 
 await Promise.all(URLS.map(ready));
 const started = Date.now(), runs = new Map();
-// A scenario that hangs fails, and the next one gets a new browser. This many in a row, and the site itself hangs: the run ends.
+// After so many hangs in a row, the run ends if the site itself no longer starts.
 const HANGS = 3;
 let hung = null, hangs = 0;
 
@@ -165,8 +177,44 @@ function report(sc, r) {
   const note = r.status === 'known-red' ? ` (known red, ${known.kind}, ${known.owner}: ${known.why})` : r.status === 'green-known' ? ' (listed in known-red.json: remove it)' : '';
   console.log(`${r.status.padEnd(11)} ${sc.name} ${(r.ms / 1000).toFixed(1)} s${note}${fails.map((f) => '\n    ' + f.slice(0, 400)).join('')}${(r.notes ?? []).map((n) => `\n    (note: ${n})`).join('')}${tier !== 'perf' && r.perf.length ? `\n    (perf: ${r.perf.join('; ').slice(0, 200)})` : ''}`);
   hangs = r.hung ? hangs + 1 : 0;
-  if (hangs >= HANGS) hung = sc.name;
   record({ name: sc.name, round: r.round, r });
+  write();
+}
+async function siteHangs(name) {
+  if (hangs < HANGS) return;
+  hangs = 0;
+  let w;
+  try {
+    w = await runner(URLS[0]);
+    await w.warm();
+  } catch (e) {
+    hung = name;
+    console.log(`the site does not start after ${HANGS} hangs in a row: ${e.message}`);
+  } finally {
+    w?.close();
+  }
+}
+
+// Written after every scenario, so a stopped run still says what was red.
+function write() {
+
+  const rows = picked.filter((sc) => runs.has(sc.name)).map((sc) => [sc.name, runs.get(sc.name)]).map(([name, rs]) => {
+    const st = new Set(rs.map((r) => r.status === 'green-known' ? 'pass' : r.status === 'known-red' ? 'FAIL' : r.status));
+    const status = st.size > 1 ? 'FLAKY' : rs[0].status;
+    return { name, area: rs[0].area, status, ms: Math.round(rs.reduce((s, r) => s + r.ms, 0) / rs.length), fails: [...new Set(rs.flatMap((r) => r.fails))], perf: [...new Set(rs.flatMap((r) => r.perf))], notes: [...new Set([...(verdicts.has(name) ? [verdicts.get(name)] : []), ...rs.flatMap((r) => r.notes ?? [])])], shot: rs.find((r) => r.shot)?.shot, runs: rs };
+  });
+  const count = (s) => rows.filter((r) => r.status === s).length;
+  const unrun = picked.map((s) => s.name).filter((n) => !runs.has(n));
+  const secs = Math.round((Date.now() - started) / 1000);
+  const esc = (s) => String(s).replace(/\|/g, '\\|').replace(/\n/g, ' ');
+  const md = [`# e2e ${tier} ${new Date().toISOString()} (${secs} s, ${repeat} round${repeat > 1 ? 's' : ''})`, '',
+    `${count('pass')} pass · ${count('FAIL')} FAIL · ${count('FLAKY')} flaky · ${count('known-red')} known red · ${count('green-known')} known red now green · ${rows.length} of ${picked.length} run`, '',
+    ...(unrun.length ? [`Not run: ${unrun.join(', ')}`, ''] : []),
+    '| scenario | area | result | s | failures | perf | shot |', '|---|---|---|---|---|---|---|',
+    ...rows.map((r) => `| ${r.name} | ${r.area} | ${r.status} | ${(r.ms / 1000).toFixed(1)} | ${esc([...r.fails, ...r.notes.map((n) => `note: ${n}`)].join('<br>').slice(0, 600))} | ${esc(r.perf.join('<br>').slice(0, 200))} | ${r.shot ? relative(OUT, r.shot) : ''} |`)].join('\n');
+  keep(join(OUT, 'results.md'), md + '\n');
+  keep(join(OUT, 'results.json'), JSON.stringify(rows, null, 1));
+  return { rows, count, unrun, secs };
 }
 
 // What has run, one line each, written as it ends: --resume takes it over and runs only the rest. A red one stays red.
@@ -199,8 +247,7 @@ if (URLS.length === 1 && !parts) {
   for (const { sc, round } of jobs) {
     const r = await w.run(sc, round);
     report(sc, r);
-    if (hung) break;
-    if (r.hung || r.dead) { w.close(); w = await runner(URLS[0]); }
+    if (r.hung || r.dead) { w.close(); await siteHangs(sc.name); if (hung) break; w = await runner(URLS[0]); }
   }
   w.close();
 } else {
@@ -225,6 +272,7 @@ if (URLS.length === 1 && !parts) {
       const r = await said.then((m) => m.r, (e) => ({ name: job.sc.name, area: job.sc.area, round: job.round, fails: [`error: ${e.message}`], perf: [], info: {}, hung: true, ms: Date.now() - t0 }));
       k.gone = r.hung || r.dead;
       report(job.sc, r);
+      await siteHangs(job.sc.name);
     }
   };
   // Longest first, so that no long scenario starts last. Kinds that cannot share the machine run alone afterwards.
@@ -238,7 +286,8 @@ if (URLS.length === 1 && !parts) {
     lanes.push(work(k, shared));
   }
   await Promise.all(lanes);
-  await work(kids.find((k) => !k.gone && k.connected) ?? kids[0], alone);
+  // one at a time, the shortest first
+  await work(kids.find((k) => !k.gone && k.connected) ?? kids[0], alone.reverse());
   if (parts) {
     for (const sc of picked.filter((s) => !verdicts.has(s.name) && runs.get(s.name)?.some((r) => r.status === 'FAIL'))) {
       const k = kids.find((x) => !x.gone && x.connected) ?? await again(kids[0]);
@@ -257,22 +306,7 @@ if (URLS.length === 1 && !parts) {
 }
 keep(TIMES, JSON.stringify({ ...times, ...Object.fromEntries([...runs].map(([n, rs]) => [n, Math.max(...rs.map((r) => r.ms))])) }));
 
-const rows = picked.filter((sc) => runs.has(sc.name)).map((sc) => [sc.name, runs.get(sc.name)]).map(([name, rs]) => {
-  const st = new Set(rs.map((r) => r.status === 'green-known' ? 'pass' : r.status === 'known-red' ? 'FAIL' : r.status));
-  const status = st.size > 1 ? 'FLAKY' : rs[0].status;
-  return { name, area: rs[0].area, status, ms: Math.round(rs.reduce((s, r) => s + r.ms, 0) / rs.length), fails: [...new Set(rs.flatMap((r) => r.fails))], perf: [...new Set(rs.flatMap((r) => r.perf))], notes: [...new Set([...(verdicts.has(name) ? [verdicts.get(name)] : []), ...rs.flatMap((r) => r.notes ?? [])])], shot: rs.find((r) => r.shot)?.shot, runs: rs };
-});
-const count = (s) => rows.filter((r) => r.status === s).length;
-const unrun = picked.map((s) => s.name).filter((n) => !runs.has(n));
-const secs = Math.round((Date.now() - started) / 1000);
-const esc = (s) => String(s).replace(/\|/g, '\\|').replace(/\n/g, ' ');
-const md = [`# e2e ${tier} ${new Date().toISOString()} (${secs} s, ${repeat} round${repeat > 1 ? 's' : ''})`, '',
-  `${count('pass')} pass · ${count('FAIL')} FAIL · ${count('FLAKY')} flaky · ${count('known-red')} known red · ${count('green-known')} known red now green · ${rows.length} of ${picked.length} run`, '',
-  ...(unrun.length ? [`Not run: ${unrun.join(', ')}`, ''] : []),
-  '| scenario | area | result | s | failures | perf | shot |', '|---|---|---|---|---|---|---|',
-  ...rows.map((r) => `| ${r.name} | ${r.area} | ${r.status} | ${(r.ms / 1000).toFixed(1)} | ${esc([...r.fails, ...r.notes.map((n) => `note: ${n}`)].join('<br>').slice(0, 600))} | ${esc(r.perf.join('<br>').slice(0, 200))} | ${r.shot ? relative(OUT, r.shot) : ''} |`)].join('\n');
-keep(join(OUT, 'results.md'), md + '\n');
-keep(join(OUT, 'results.json'), JSON.stringify(rows, null, 1));
+const { rows, count, unrun, secs } = write();
 console.log(`\n${count('pass')}/${rows.length} pass, ${count('FAIL')} fail, ${count('FLAKY')} flaky, ${count('known-red')} known red${count('green-known') ? `, ${count('green-known')} known red now green (remove from known-red.json)` : ''} · ${secs} s · ${join(OUT, 'results.md')}`);
 const reds = rows.filter((r) => r.status === 'FAIL' || r.status === 'FLAKY');
 if (reds.length) console.log(`red (${reds.length}):\n${reds.map((r) => `  ${r.name}: ${verdicts.get(r.name) ?? r.fails[0]?.slice(0, 200) ?? r.status}`).join('\n')}`);

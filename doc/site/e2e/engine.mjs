@@ -883,17 +883,29 @@ async function shiftScenario(p, sc) {
   const r = await p.eval(`new Promise((ok) => {
     const rect = () => { const e = document.querySelector('#play-pdf .pdf-pages'); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left, r.top, r.width]; };
     const r0 = rect(); let max = 0, frames = 0, saw = false, worst = null; const t0 = performance.now();
+    const pane = document.getElementById('play-pdf');
+    const line = document.getElementById('pdf-status');
+    const said = [];
+    // a build the server kept can end within one frame
+    const say = () => {
+      const run = pane.classList.contains('pdf-running');
+      saw ||= run;
+      said.push([Math.round(performance.now() - t0), run, line.textContent.slice(0, 90)]);
+    };
+    say();
+    new MutationObserver(say).observe(pane, { attributes: true, attributeFilter: ['class'] });
+    new MutationObserver(say).observe(line, { childList: true, characterData: true, subtree: true });
     document.getElementById('pdf-compile').click();
     const tick = () => {
       const run = !!document.querySelector('#play-pdf.pdf-running'), r = rect();
-      saw ||= run; frames++;
+      frames++;
       if (r && r0) { const d = Math.max(...r.map((v, i) => Math.abs(v - r0[i]))); if (d > max) { max = d; worst = { r0, r, status: document.getElementById('pdf-status').textContent.slice(0, 60) }; } }
-      if ((saw && !run) || performance.now() - t0 > 60000) ok({ max, frames, saw, worst }); else requestAnimationFrame(tick);
+      if ((saw && !run) || performance.now() - t0 > 60000) ok({ max, frames, saw, worst, said: said.slice(0, 12) }); else requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
   })`);
   res.info = { ...res.info, maxShift: Math.round(r.max * 10) / 10, frames: r.frames };
-  if (!r.saw) res.fails.push('no build ran');
+  if (!r.saw) res.fails.push(`no build ran (running, status: ${J(r.said)})`);
   if (r.max > 0.5) res.fails.push(`the pages moved ${r.max.toFixed(1)}px during a build: ${J(r.worst)}`);
   return res;
 }

@@ -30,6 +30,13 @@ const skip = (why) => { if (process.env.CI) check(why, false, 'not run'); else c
 const page = await text('play/index.html');
 const manifest = JSON.parse(page.match(/<script id="satex-play" type="application\/json">(.*?)<\/script>/s)[1]);
 const SatexEngine = await load(null, manifest.worker), createSatex = await load(manifest.js);
+// A check of the engine that throws must not hide the browser's.
+let browsed = false;
+process.once('uncaughtException', async (e) => {
+  check('the run ends without an error', false, e.stack ?? e.message);
+  if (!browsed) await browser().catch((x) => check('browser checks', false, x.stack ?? x.message));
+  process.exit(1);
+});
 if (process.env.BROWSER_ONLY) { await browser(); process.exit(failed ? 1 : 0); }
 const memory = new Map();
 const store = {
@@ -307,6 +314,7 @@ process.exit(failed ? 1 : 0);
 
 
 async function browser() {
+  browsed = true;
   const chrome = chromium();
   if (!chrome) return skip('no Chromium for the browser checks (set CHROME)');
   const scratch = scratchDir();
@@ -335,7 +343,7 @@ async function browser() {
       for (const type of ['keyDown', 'keyUp']) await send('Input.dispatchKeyEvent', { type, key, code, modifiers, windowsVirtualKeyCode: { Enter: 13, Escape: 27, F2: 113, Tab: 9, Backspace: 8, ArrowLeft: 37, z: 90 }[key] ?? 0, ...(key === 'Enter' ? { text: '\r' } : {}) });
     };
     const mouse = async (x, y, opts = {}) => { for (const t of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type: t, x, y, button: 'left', clickCount: 1, ...opts }); };
-    const spot = async (needle, at = 1) => (await settled(needle, at)) ?? (await shot('spot-miss'), Promise.reject(new Error(`no ${needle} in the editor of ${await js(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent`)}: ${await js(`return document.querySelectorAll('.cm-line').length + ' lines: ' + [...document.querySelectorAll('.cm-line')].map((l) => l.textContent).join(' | ').slice(0, 200) + ' / content: ' + (document.querySelector('.cm-content')?.textContent ?? '').slice(0, 100)`)}`)));
+    const spot = async (needle, at = 1) => (await settled(needle, at)) ?? (await shot('spot-miss'), check(`find ${needle}`, false, `no ${needle} in the editor of ${await js(`return document.querySelector('#play-tabs [aria-selected=true]')?.textContent`)}: ${await js(`return document.querySelectorAll('.cm-line').length + ' lines: ' + [...document.querySelectorAll('.cm-line')].map((l) => l.textContent).join(' | ').slice(0, 200) + ' / content: ' + (document.querySelector('.cm-content')?.textContent ?? '').slice(0, 100)`)}`), [0, 0]);
     // The editor renders a file's lines only a moment after its tab is chosen.
     const settled = async (needle, at) => { for (let i = 0; i < 25; i++, await sleep(200)) { const p = await place(needle, at); if (p) return p; } return null; };
     const place = (needle, at = 1) => js(`for (const l of document.querySelectorAll('.cm-line')) { const i = l.textContent.indexOf(${JSON.stringify(needle)}); if (i < 0) continue;

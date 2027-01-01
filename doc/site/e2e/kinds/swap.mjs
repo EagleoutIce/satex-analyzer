@@ -48,7 +48,12 @@ export function judge(frames, sc) {
     hit(`layer ${c} gone`, frames.filter((f) => !shown(f, c)), () => ({ before: shown(first, c), after: shown(end, c) }));
     hit(`layer ${c} dimmed`, frames.filter((f) => shown(f, c) && dimmest(f, c) < 0.99), (f) => ({ opacity: dimmest(f, c) }));
   }
-  for (const c of sc.layerClasses ?? []) if (!classes.includes(c)) fails.push(`layer ${c} not shown ${shown(first, c) ? 'after' : 'before'} the typing (before ${shown(first, c)}, after ${shown(end, c)})`);
+  for (const c of sc.layerClasses ?? []) {
+    if (classes.includes(c)) continue;
+    const at = frames.find((f) => shown(f, c));
+    const when = at ? `first at ${Math.round(at.t - first.t)} ms` : 'never';
+    fails.push(`layer ${c} not shown ${shown(first, c) ? 'after' : 'before'} the typing (${when})`);
+  }
   if (sc.onWords) hit('a tint on no word', frames.filter((f) => f.pages.some((p) => p.off?.length)), (f) => f.pages.filter((p) => p.off?.length).map((p) => [p.n, p.gen, p.off]));
   const boxes = new Set(frames.map((f) => f.box)), els = new Map();
   for (const f of frames) for (const p of f.pages) (els.get(p.n) ?? els.set(p.n, new Set()).get(p.n)).add(p.el);
