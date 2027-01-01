@@ -857,9 +857,11 @@ impl Machine<'_> {
         }
     }
 
+    /// A register set here loses its box where the group around ends (tex.web § 283), so the box can only be used in
+    /// the list that group makes. A global one may be used anywhere.
     pub(crate) fn in_inner_list(&self) -> bool {
-        let mut outer = self.env.nests().rev().flatten().take_while(|n| n.target.is_none());
-        outer.any(|n| n.mode.meets(Modes::HORIZONTAL))
+        let mut outer = self.env.nests().rev().flatten().take_while(|n| !matches!(n.target, Some((_, true, _))));
+        outer.any(|n| n.target.is_none() && n.mode.meets(Modes::HORIZONTAL))
     }
 
     fn in_cell(&self) -> bool {

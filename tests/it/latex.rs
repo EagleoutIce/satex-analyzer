@@ -5976,6 +5976,32 @@ fn typeset_names_kernel_environments_and_alignment() {
 }
 
 #[test]
+fn a_box_set_and_used_in_a_cell_keeps_the_row_whole() {
+    if !installed() {
+        return;
+    }
+    let rows = |cell: &str, before: &str| {
+        let analysis = analyze(&format!(
+            "\\documentclass{{article}}\n\\makeatletter\n\\protected\\def\\middled{{\\afterassignment\\middledin\\setbox0\\vbox}}\n\\protected\\def\\middledin{{\\aftergroup\\middledout}}\n\\protected\\def\\middledout{{\\begingroup\\dimen0\\dimexpr\\ht0+\\dp0\\relax\\ht0\\dimexpr\\dimen0/2\\relax\\box0 \\endgroup}}\n\\def\\@@startpbox#1{{{cell}\\bgroup\\setlength\\hsize{{#1}}\\@arrayparboxrestore}}\n\\makeatother\n\\begin{{document}}\n{before}\n\\begin{{tabular}}{{l|p{{3cm}}|l}}\nleft & cell text & right\n\\end{{tabular}}\n\\end{{document}}\n"
+        ));
+        let all = satex::queries::query::run(
+            &analysis,
+            satex::queries::query::Query::Typeset,
+            &satex::queries::query::Filter::Always,
+        );
+        let holds = |r: &&satex::queries::query::Record| r["detail"].as_str().is_some_and(|d| d.contains("cell text"));
+        let row = all.iter().find(holds).expect("the table");
+        let marks = row["align"].as_array().unwrap().iter().filter_map(|a| a["mark"].as_str().map(str::to_string));
+        (row["detail"].clone(), marks.filter(|m| !m.starts_with("parskip")).collect::<Vec<_>>())
+    };
+    for before in ["", "\\setbox0\\hbox{Fig}", "\\setbox0\\hbox{Fig}\\box0"] {
+        let direct = rows("\\vbox", before);
+        assert!(direct.1.iter().any(|m| m == "par 85.36"), "{direct:?}");
+        assert_eq!(rows("\\middled", before), direct, "{before}");
+    }
+}
+
+#[test]
 fn typeset_reports_line_shapes_and_column_widths() {
     if !installed() {
         return;
