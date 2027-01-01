@@ -8370,6 +8370,9 @@
    * keeps its own as `gen`: an answer that lands after a newer one is dropped, a page shows the image of the build
    * `data-shown` names and is drawn again only for a newer one), the pages wanted drawn (in or near view). */
   var pdfViewer = null, pdfGen = 0, pdfIO = null, pdfDrawing = null, pdfTexted = 0;
+  /** What is read from the pages shown after they are drawn (words, tags): the layers wait for it. */
+  const pdfPageReads = new Set();
+  const pdfRead = (view, what) => { const one = { view }; pdfPageReads.add(one); return what.finally(() => pdfPageReads.delete(one)); };
   /** The last key typed into the pages, and how long a page typed on waits after it before a build swaps in. */
   var pdfKeyAt = -Infinity, pdfHoldTimer = 0, pdfHeldSince = 0;
   const PDF_HOLD = 400;
@@ -8420,7 +8423,7 @@
     const el = due.filter((e) => !held.has(e)).sort((a, b) => typed(a) - typed(b) || away(a) - away(b))[0];
     if (!el) {
       // words and links of a browser build come from pdf.js, after the pages in view
-      if (pdf?.browser && pdfTexted !== gen) { pdfTexted = gen; view.text().then((t) => { if (shown()) { Object.assign(pdf, t); pdfLinksDraw(); pdfOverlay(); pages.dataset.words = ''; pdfWordsTold(); } }).catch(() => {}); }
+      if (pdf?.browser && pdfTexted !== gen) { pdfTexted = gen; pdfRead(view, view.text()).then((t) => { if (shown()) { Object.assign(pdf, t); pdfLinksDraw(); pdfOverlay(); pages.dataset.words = ''; pdfWordsTold(); } }).catch(() => {}); }
       return;
     }
     pdfDrawing = view;
@@ -8962,7 +8965,7 @@
     for (const n of near ?? view.sizes.map((_, i) => i + 1)) {
       if (have.has(n)) { if (have.get(n)) out.push([n, have.get(n)]); continue; }
       have.set(n, null);
-      view.tags(n).then((tags) => { if (!tags) return; have.set(n, tags); if (pdfViewer === view) pdfOverlay(); }, () => have.delete(n));
+      pdfRead(view, view.tags(n)).then((tags) => { if (!tags) return; have.set(n, tags); if (pdfViewer === view) pdfOverlay(); }, () => have.delete(n));
     }
     return out;
   }
@@ -18266,7 +18269,8 @@
   /** What the PDF pane still has coming: nothing at rest. */
   const pdfDue = () => [pdfBusy && 'a build running', pdfQueued && 'a build queued', pdfAuto?.timer && pdfWatched() && 'a build due',
     $('play-pdf').classList.contains('pdf-running') && 'a build announced', (pdfLanding || pdfParts.size) && 'a build landing',
-    pdfViewer && (pdfDrawing || [...pdfWant].some((e) => e.isConnected && e.dataset.shown !== String(pdf?.gen))) && 'pages to draw'].filter(Boolean);
+    pdfViewer && (pdfDrawing || [...pdfWant].some((e) => e.isConnected && e.dataset.shown !== String(pdf?.gen))) && 'pages to draw',
+    [...pdfPageReads].some((r) => r.view === pdfViewer) && 'pages to read'].filter(Boolean);
   self.satexHealth = () => ({
     pdfDue: pdfDue(), pdfBegun, pdfGen: pdf?.gen ?? 0,
     heap: { analyzer: analyzerHeap, tex: self.satexTex?.heap() ?? 0 },
