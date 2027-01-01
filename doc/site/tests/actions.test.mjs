@@ -633,7 +633,7 @@ test('load: one printer, comment-aware, nothing written without a preamble', () 
   const lib = PA.load(doc, doc, 'shapes.geometric', true), begin = doc.indexOf('\\begin{document}\nx');
   assert.deepEqual(lib, { edit: { from: begin, to: begin, now: '\\usetikzlibrary{shapes.geometric}\n' } });
   const pkg = PA.load(doc, doc, 'forest', false);
-  assert.deepEqual(pkg, { edit: { from: begin, to: begin, now: '\\usepackage{forest}\n' } }, 'after the last \\usepackage line');
+  assert.deepEqual(pkg, { edit: { from: begin, to: begin, now: '\\usepackage{forest}\n', loads: 'forest' } }, 'after the last \\usepackage line');
   const plain = '\\input tikz\nHello.\n\\bye\n';
   assert.deepEqual(PA.load(plain, plain, 'xcolor', false), { line: '\\usepackage{xcolor}' });
   assert.deepEqual(PA.load(doc, `${doc}% \\usepackage{forest}`, 'forest', false).edit.from, begin, 'a commented load is none');

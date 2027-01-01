@@ -571,6 +571,9 @@
   let hang = HANG_MS;
   // a server starting (an instance over every file) is given the start's own limit, restart() says when that passes
   const hangLimit = () => self.satexHangMs ?? (act.phase === 'Starting' ? START_MS + 5000 : hang);
+  /** Called before an answer becomes owed: silence counts from there, as an idle worker had nothing to say. */
+  const owing = () => running > 0 || pending.size || calls.owes().length;
+  const owe = () => { if (!owing()) lastHeard = performance.now(); };
   /** The bytes of the analyzer's memory, as its last answer said. */
   let analyzerHeap = 0;
   let lastHeard = performance.now(), recovering = false, maxGap = 0, recoveries = 0, recent = [];
@@ -663,11 +666,11 @@
     if (act.phase === 'Analyzing' && !running && !analysisQueued && !pending.size && performance.now() - act.changed > 10000) { if (heldFindings) publish(heldFindings); phase(); }
     // a step that says nothing new for a while (a kernel cache built) shows its time, so the line is seen to live
     else if (act.phase && performance.now() - act.changed > 5000 && status.textContent === act.shown) busy(act.phase, act.text, act.args);
-    if (!recovering && !halted && performance.now() - lastHeard > hangLimit() && (running > 0 || pending.size || calls.owes().length))
+    if (!recovering && !halted && performance.now() - lastHeard > hangLimit() && owing())
       recoverWorker(`no answer for ${Math.round(hangLimit() / 1000)} s`);
   }, 2000);
   const ask = (msg, transfer = []) => {
-    const asked = line_.then(() => calls.ask((req) => post({ ...msg, req }, transfer), msg.type));
+    const asked = line_.then(() => { owe(); return calls.ask((req) => post({ ...msg, req }, transfer), msg.type); });
     line_ = asked.catch(() => {});
     return asked;
   };
@@ -732,6 +735,7 @@
   const order = new Map();
   let running = 0, lspLast = 0;
   function lspSend(message, runs) {
+    owe();
     order.set(++lspLast, runs);
     running += +runs;
     if (textsSent) Atomics.add(textsSent, 1, 1);
@@ -801,6 +805,7 @@
     // (the echo's questions are asked key by key: by mail also while nothing runs, the answer comes between two keys)
     const echoed = /^satex\/(hyphenate|break|mathwidths|commandText|fontAt)$/.test(method);
     if (!notify && mailbox && (echoed || running > 0 && (read && soon || placed && read || offers || method === 'completionItem/resolve' || method === 'satex/holds')) && mailFits(message)) {
+      owe();
       const reply = new Promise((resolve, reject) => pending.set(message.id, { resolve, reject, label: questionOf(method, params), at: performance.now(), mail: message }));
       mails.push(message);
       mailNext();
@@ -1275,7 +1280,11 @@
     lsp('completionItem/resolve', { label: i.label, kind: i.kind, data: { fill: true, uri: file, package: i.data.package } }).catch(() => null).then((r) => place.turn(() => {
       const now = place.seen(), text = r?.data?.insert;
       if (!now || uri() !== file) return;
-      if (text == null) { if (tries > 0) setTimeout(() => bracesLater(i, place, tries - 1), 250); return; }
+      if (text == null) {
+        const due = listDue();
+        if (due || tries > 0) setTimeout(() => bracesLater(i, place, due ? tries : tries - 1), 250);
+        return;
+      }
       const late = bracesLate(text, i.label, now.text, now.at);
       if (late) place.write(late, { label: '', insertText: text, insertTextFormat: 2 });
     }));
@@ -1287,8 +1296,13 @@
     const file = uri();
     lsp('completionItem/resolve', { label: i.label, data: { fill: true, uri: file, package: i.data.package, load: true } }).catch(() => null).then((r) => place.turn(() => {
       if (uri() !== file) return;
-      // no answer, or the preamble moved under it: asked again
-      if (r == null || !self.satexMade.fits(r.additionalTextEdits, file, editor.text())) { if (tries > 0) setTimeout(() => loadLater(i, place, moved, tries - 1), 250); return; }
+      // no answer, or the preamble moved under it: asked again. So is an answer without a load while a run is due: what
+      // that run does not say yet, its end does
+      const due = listDue();
+      if (r == null || !self.satexMade.fits(r.additionalTextEdits, file, editor.text()) || due && !r.additionalTextEdits?.length) {
+        if (due || tries > 0) setTimeout(() => loadLater(i, place, moved, due ? tries : tries - 1), 250);
+        return;
+      }
       const was = editor.text().length;
       pdfLoads(r);
       moved(editor.text().length - was);
@@ -2421,6 +2435,10 @@
         // inside what was written: `\\(|\\)`), else after the last written text
         const typed = /^input\.(type|paste)$/.test(how.userEvent) && changes.length && !ev.hasFocus;
         const at = typed ? how.caret ?? ev.state.changes(changes).mapPos(changes[changes.length - 1].to, 1) : null;
+        // the cursor follows the pages a moment late: at its place before the first key, as undo brings it back there
+        if (typed && how.at != null && ev.state.selection.main.head !== how.at) {
+          ev.dispatch({ selection: { anchor: how.at } });
+        }
         ev.dispatch({ changes, ...(typed ? { selection: { anchor: at }, scrollIntoView: true } : {}), ...(how.history === false || how.held ? { annotations: [st.Transaction.addToHistory.of(false), ...(how.held ? [mine.of(how.held)] : [])] } : {}), ...(how.userEvent ? { userEvent: how.userEvent } : {}) });
       },
       /** A write in steps (`apply` with `held`: the handle): off the history until `release`, which makes them one undo
@@ -3153,8 +3171,8 @@
       const [k, before, all] = hits[0], p = typesetBody.querySelector(`p.ts[data-k="${k}"]`), box = p?.querySelector('.ts-text');
       // all in one paragraph (the one kept to restore)
       if (!box || p.querySelector('.ts-switch') || marks.length && marks[0].p !== p) return;
-      // a row the caret's echo already wrote in is not the run's: the edit is in it, a second time would double it
-      if (!tsPlain(box).includes(all)) return;
+      // a row the caret's echo wrote in (tsSplice) is not the run's: the edit is in it, a second time would double it
+      if (p.tsWrote || !tsPlain(box).includes(all)) return;
       // the same occurrence of the old text in the view as in the row, where the view shows the row's text as it is
       const count = (t) => t.split(old).length - 1, j = count(before), text = box.textContent;
       if (count(text) !== count(all)) return;
@@ -3579,7 +3597,9 @@
     const [file, run] = tsText, after = g.text.slice(g.at);
     if (run == null || file !== state.file || !run.endsWith(after) || !run.startsWith(g.text.slice(0, from))) return 0;
     const set = PE.asRead(run.slice(from, Math.max(from, run.length - after.length)));
-    return box.textContent.startsWith(set, i) ? set.length : 0;
+    // TeX sets no space at a paragraph's end
+    const shown = box.textContent.startsWith(set, i) ? set : set.trimEnd();
+    return box.textContent.startsWith(shown, i) ? shown.length : 0;
   }
   /** The place in the Typeset view of offset `at` of `text`, the open file's as now written: `[box, i, row]` (the caret at
    * character `i` of `box`'s text), after the last character the run set from `lo..hi` before `at`, else before the first after
@@ -3657,6 +3677,9 @@
     const n = len && tsNodeAt(box, at + 1), spot = n ? /** @type {[Text, number]} */ ([n[0], n[1] - 1]) : tsNodeAt(box, at);
     if (!spot || spot[1] + len > spot[0].length) return false;
     spot[0].replaceData(spot[1], len, text);
+    // the row and what holds it are no longer as computed: the next run's draw replaces them, even by the same HTML
+    box.closest('p.ts').tsWrote = true;
+    for (let e = box; e && e !== typesetBody; e = e.parentElement) if (e.tsSrc != null) e.tsSrc = '';
     return true;
   }
 
@@ -8310,9 +8333,9 @@
     pdfCaretDraw();
     return pdfCaret;
   }
-  /** Rebuild per editor key while builds are fast; half-typed `\\name` waits. */
+  /** Rebuild per editor key while builds are fast, with automatic builds on; half-typed `\\name` waits. */
   function pdfLiveEdit() {
-    if (!play.live_editor || !pdf || pdf.slice || pdf.dir !== state.dir || !pdfLive() || !pdfWatched() || state.file in state.ro) return false;
+    if (!pdfAuto.on || !play.live_editor || !pdf || pdf.slice || pdf.dir !== state.dir || !pdfLive() || !pdfWatched() || state.file in state.ro) return false;
     if (!document.activeElement?.closest?.('.cm-editor')) return false;
     pdfTimerOff();
     pdfAuto.want = false;
@@ -11979,7 +12002,9 @@
   const PA = self.satexPageActions, FOREST = self.satexViews.forest;
   /** Edits `{from, to, now}` of `base` (the text the menu opened on) as one span through the snapshot printer. */
   async function paWrite(base, edits) {
-    const text = editor.text(), list = edits.filter(Boolean).sort((a, b) => a.from - b.from);
+    const text = editor.text(), given = edits.filter(Boolean).sort((a, b) => a.from - b.from), loads = given.filter((e) => e.loads);
+    // the printer loads the package: one it only finds in the text it does not count, and \textcolor brought color beside xcolor
+    const named = loads.length === 1 && given.length > 1 ? loads[0] : null, list = given.filter((e) => e !== named);
     if (text !== base) { toast('The text changed meanwhile: nothing was written'); return false; }
     if (!list.length) return false;
     const a = list[0].from, b = Math.max(...list.map((e) => e.to));
@@ -11989,7 +12014,9 @@
     if (body === text.slice(a, b)) return false;
     // a caret typing elsewhere holds an offset in the text before this write: it ends, never echoes the wrong span
     if (pdfCaret) pdfCaretOff();
-    const send = () => pdfWrite(uri(), self.satexSnapshot.span({ start: tikzPos(text, a), end: tikzPos(text, b) }, text.slice(a, b), body), body, { say: true });
+    const span = self.satexSnapshot.span({ start: tikzPos(text, a), end: tikzPos(text, b) }, text.slice(a, b), body);
+    const node = named ? { ...span, package: { name: named.loads, options: '' } } : span;
+    const send = () => pdfWrite(uri(), node, body, { say: true });
     let ok = await send();
     // the text moved during the round trip (null) yet is the same again: printed once more
     if (ok === null && editor.text() === text) ok = await send();
@@ -14308,6 +14335,26 @@
       Object.assign(q, { gap: 0, st: 0, sh: 0, ...(set && { of: { word, at } }) });
     });
   }
+  /** The rest of word `v`, broken at its row's end, where it starts the row under it (`tion` under `Motiva-`): no source
+   * word starts there. Null where the page or the source (`spelled`) has none. */
+  function pdfTailOf(img, v, spelled) {
+    const head = v[5].normalize('NFKC');
+    if (!/.[-\u2010]$/.test(head)) return null;
+    const under = pdfImgWords(img).filter((u) => u[0] === v[0] && pdfBelow(u, v) && u[1] < v[3]), top = Math.min(...under.map((u) => u[4]));
+    const u = under.filter((q) => q[4] - top < 1).sort((p, q) => p[1] - q[1])[0];
+    return u && spelled(head.slice(0, -1) + u[5].normalize('NFKC').replace(/[^\p{L}\p{N}]+$/u, '')) ? u : null;
+  }
+  /** Whether `l..r`, words `h` tall, stands evenly inside box `box`, clear of its edges. */
+  const pdfEven = (box, l, r, h) => l - box.x > 4 && Math.abs(l - box.x - (box.x + box.w - r)) < Math.max(2, 0.2 * h);
+  /** The box of a centred row's own text inside line box `box`: it starts at the row's first word and stands evenly in it.
+   * A space the source ends the text with is kept in it (`\caption{a }`), so it can be that much wider than the words,
+   * which then stand left of the middle; null if none. */
+  function pdfTextBox(bs, ws, box) {
+    const l = ws[0][1], r = ws.at(-1)[3], h = ws[0][4] - ws[0][2];
+    const t = Math.min(...ws.map((v) => v[2])), d = Math.max(...ws.map((v) => v[4]));
+    return pdfBy(bs, 'page', (x) => x.page).get(ws[0][0])?.find((y) => y.kind === '(' && y.y >= t && y.y <= d + 0.5 && y.w < box.w
+      && Math.abs(l - y.x) <= 1 && y.x + y.w - r >= -1 && y.x + y.w - r <= h / 2 && pdfEven(box, y.x, y.x + y.w, h)) ?? null;
+  }
   /** The line box of a row (its words `ws` in order) among SyncTeX boxes `bs`: the innermost `(` around it on its
    * baseline that is more than the row's own width (a centered caption's text box is not), else the widest; null if none.
    * A row whose first words hang out of its box on the left (an item's label) has the box of the words after them.
@@ -14316,7 +14363,8 @@
     if (!ws.length) return null;
     const l = ws[0][1], r = ws.at(-1)[3], t = Math.min(...ws.map((v) => v[2])), d = Math.max(...ws.map((v) => v[4]));
     const around = pdfBy(bs, 'page', (x) => x.page).get(ws[0][0])?.filter((y) => y.kind === '(' && y.y >= t && y.y <= d + 0.5 && y.x - 1 <= l && r <= y.x + y.w + 1).sort((p, q) => p.w - q.w) ?? [];
-    return around.find((y) => Math.abs(y.w - wide) < 0.5) ?? around.find((y) => l - y.x > 1 || y.x + y.w - r > 1) ?? around.at(-1) ?? pdfLineBox(bs, ws.slice(1), wide);
+    const text = around.length ? pdfTextBox(bs, ws, around.at(-1)) : null;
+    return around.find((y) => Math.abs(y.w - wide) < 0.5) ?? around.find((y) => y !== text && (l - y.x > 1 || y.x + y.w - r > 1)) ?? around.at(-1) ?? pdfLineBox(bs, ws.slice(1), wide);
   }
   /** How far below the baseline text `t` in font `f` reaches (bp). */
   function pdfDepth(f, t) {
@@ -14357,12 +14405,13 @@
     return last.d < had - slack || Math.abs(sag) <= slack ? 0 : sag;
   }
   /** Whether row `ws` stands centered in line box `box`, also without the raised marks at its end: a \\thanks or footnote
-   * mark is often set with `\\rlap` (article's \\maketitle), sticking out of the box it is centered in. */
-  const pdfCentered = (box, ws) => {
-    const even = (q) => !!box && q.length > 0 && q[0][1] - box.x > 4 && Math.abs(q[0][1] - box.x - (box.x + box.w - q.at(-1)[3])) < Math.max(2, 0.2 * (q[0][4] - q[0][2]));
+   * mark is often set with `\\rlap` (article's \\maketitle), sticking out of the box it is centered in.
+   * `bs`: the build's boxes, for the row's own text box (pdfTextBox). */
+  const pdfCentered = (box, ws, bs) => {
+    const even = (q) => !!box && q.length > 0 && pdfEven(box, q[0][1], q.at(-1)[3], q[0][4] - q[0][2]);
     const base = Math.max(...ws.map((w) => w[4])), body = [...ws];
     while (body.length > 1 && body.at(-1)[4] < base - 1) body.pop();
-    return even(ws) || body.length < ws.length && even(body);
+    return even(ws) || body.length < ws.length && even(body) || !!box && ws.length > 0 && !!pdfTextBox(bs, ws, box);
   };
   /** The font page image `img` sets word `w` in: pdf.js's embedded font of the text run under the word's glyphs (by
    * position: the run on its baseline overlapping it most, never by spelling), its size and baseline in bp. A run
@@ -14860,13 +14909,20 @@
       const indent = inList ? inList[0] * f.size + (hb ? Math.max(0, hb.x - left) : 0) : med(lines.map(([, x]) => x - left).filter((d) => d > 1 && d < 3 * f.size)) ?? 1.5 * f.size;
       // the gap only between a paragraph's short last row and an indented first row after it (a heading's is no parskip)
       const parskip = inList ? inList[1] * f.size : Math.max(med(lines.slice(1).filter(([, x], i) => Math.abs(x - left - indent) < 1 && lines[i][2] < right - 2 * f.size).map(([y], i, all) => y - lines[lines.indexOf(all[i]) - 1][0] - skip).filter((d) => d > -0.5 && d < 2 * skip)) ?? 0, 0);
+      const spelled = (t) => B.slice(para[0].s, para.at(-1).e).includes(t);
       // the paragraph's rows after A's as the page set them, each its words (the first after a word space)
       const later = [];
       // (up to a break the source forces, PE.breaksRow)
       const forced = (a, b) => PE.breaksRow(B.slice(a, b));
       // (none after a display laid out in its place: the rows below it, its own glyphs' too, stand as they are)
       // (words the change took away stand on them as the page set them: painted over, no pieces of the new lines)
-      for (let t = D ? null : para.find((u) => u.s >= A.e && (u.w[0] !== w[0] || pdfBelow(u.w, w))), prev = row.at(-1) ?? A; t && !forced(prev.s, t.s);) {
+      const tailUnder = (v, at) => {
+        const u = !D && v && pdfTailOf(img, v, spelled);
+        return u && !(second && u[1] === second[1] && u[4] === second[4]) ? { w: u, s: at.s, e: at.e } : null;
+      };
+      let prev = row.at(-1) ?? A, t = D ? null : para.find((u) => u.s >= A.e && (u.w[0] !== w[0] || pdfBelow(u.w, w)));
+      t ??= tailUnder(line.at(-1), prev);
+      while (t && !forced(prev.s, t.s)) {
         const n = t.w, s0 = t.s, nrow = para.filter((u) => u.w[0] === n[0] && Math.abs(u.w[4] - n[4]) < 1 && u.s >= s0), last = nrow.at(-1);
         // the row's page words from its first source word on (`TeXbook [2]`, `1.1`: macro output kept)
         // the words before it on its row too (a hyphenated word's tail, a reference's number: `tion 1 says`)
@@ -14876,12 +14932,11 @@
         const stay = ws.slice(gone.size ? ws.findLastIndex((v) => gone.has(v)) + 1 : 0);
         later.push({ x: ws[0][1], n, row: ws.map((v) => ({ w: v })), pieces: stay.map((v, j) => ({ gap: j ? v[1] - stay[j - 1][3] : gap, n: v[3] - v[1], w: v, ride: n[4] })) });
         prev = last ?? prev;
-        t = last && para.find((u) => u.s > last.s && (u.w[0] !== n[0] || pdfBelow(u.w, n)));
+        t = last && (para.find((u) => u.s > last.s && (u.w[0] !== n[0] || pdfBelow(u.w, n))) ?? tailUnder(ws.at(-1), last));
         if (t && forced(prev.s, t.s)) break;
       }
       // a word the build broke at a row's end (`Sec-` / `tion`) is one word again with a hyphenation point in it, no space:
       // read as two words, the line was set with a space and a hyphen too many, the caret moved as the build landed
-      const spelled = (t) => B.slice(para[0].s, para.at(-1).e).includes(t);
       if (later.length) pdfRejoin([pieces, ...later.map((r) => r.pieces)], spelled);
       // TeX's lines without hyphenation (PE.reflow): overflow runs on into the rows below, a deletion takes words up
       // TeX's total fit (PE.fit) with the font's interword glue: the natural space from the page's ragged rows (a
@@ -14889,7 +14944,7 @@
       // page gap wider than spaces get (a logo the word list lacks) kept as it is. Greedy where no fit is in tolerance.
       // (a paragraph of one row that stays one, a heading's, a cell's, a caption's, keeps the page's own spaces)
       // (a centred row's words leave room at both its sides)
-      const mid = !!hb && pdfCentered(hb, line), stop = pieces.reduce((n, q) => n + q.gap + q.n, w[3]), over = mid ? stop - line[0][1] > right - left + 0.5 : stop > right;
+      const mid = !!hb && pdfCentered(hb, line, b.boxes), stop = pieces.reduce((n, q) => n + q.gap + q.n, w[3]), over = mid ? stop - line[0][1] > right - left + 0.5 : stop > right;
       // TeX breaks the paragraph as a whole: the rows above A's may break anew too
       const up = D || pre || verb || !line.length ? [] : pdfRowsAbove(para, A, w, left, forced);
       const fits = !D && (later.length > 0 || over), sp = pdfSpace(img, w, right, f.size), wide = 2.5 * sp, seq = fits ? [...pieces, ...later.flatMap((r) => r.pieces)] : [];
@@ -15080,7 +15135,7 @@
       const r0 = rows[0];
       if (D) r0.x = Math.min(r0.x, D.l);
       else if (rows.length === 1 && !fits && !all && hb && line.length && !verb) {
-        const end0 = Math.max(w[3], ...row.map((t) => t.w[3])), ink = r0.out.filter((q) => q.n > 0 || q.held).map((q) => q.x + q.n), c = pdfCentered(hb, line) ? ((ink.length ? Math.max(...ink) : w[3]) - end0) / 2 : 0;
+        const end0 = Math.max(w[3], ...row.map((t) => t.w[3])), ink = r0.out.filter((q) => q.n > 0 || q.held).map((q) => q.x + q.n), c = pdfCentered(hb, line, b.boxes) ? ((ink.length ? Math.max(...ink) : w[3]) - end0) / 2 : 0;
         if (c) {
           for (const q of r0.out) q.x -= c;
           r0.out.unshift(...line.filter((v) => v[3] <= w[3] + 0.5).map((v) => ({ w: v, x: v[1] - c, n: v[3] - v[1] })));
@@ -15116,6 +15171,8 @@
     c.page = w[0];
     // never the stand-in before a paragraph's first word: the word itself
     c.word = w[5] || !para[0]?.w ? w : set?.word ?? para[0].w;
+    // and where it starts in the text: what is typed from there on stands in its place
+    c.anchor = para.find((t) => t.s <= P && t.w?.[1] === c.word[1] && t.w[4] === c.word[4])?.s ?? c.anchor;
     const [top, foot] = span ?? [w[2], w[4]];
     img.parentElement.insertAdjacentHTML('beforeend', `<span class="pdf-caret" style="left:${cx / pw * 100}%;top:${top / ph * 100}%;height:${(foot - top) / ph * 100}%"></span>`);
     return true;
@@ -16157,7 +16214,7 @@
     const margin = () => Math.min(...pdfImgWords(img).map((x) => x[1]));
     // a cell moves to where its column now aligns it: the whole cell redrawn
     const S = T0 && shiftOf(laid.at(-1)[1] - (before[0]?.[1] ?? laid[0][0])), x0 = before[0]?.[1] ?? w[1];
-    const c = S ? x0 - S.left : node || pdfCentered(pdfLineBox((img.__build ?? pdf)?.boxes, all), all) || centered && all[0][1] - margin() > 4 ? (laid.at(-1)[1] - row.at(-1)[3]) / 2 : 0;
+    const c = S ? x0 - S.left : node || pdfCentered(pdfLineBox((img.__build ?? pdf)?.boxes, all), all, (img.__build ?? pdf)?.boxes) || centered && all[0][1] - margin() > 4 ? (laid.at(-1)[1] - row.at(-1)[3]) / 2 : 0;
     const whole = !!(c || S), set = (whole ? [...before.map((x) => [x[1], x[3], x[5]]), ...laid] : laid.slice(k)).map(([a, b, t]) => [a - c, b - c, t]);
     // (a cell's old place is the table's paper already: its patch covers the cell as now laid)
     const [l, r] = S ? [set[0][0], set.at(-1)[1]] : [Math.min(c ? all[0][1] : w[1], set[0][0]), Math.max(row.at(-1)[3], set.at(-1)[1])];
@@ -16292,7 +16349,7 @@
     if (typeof e === 'string') return toast(`Not typed here: ${e}`);
     const [a, b, body, step] = e;
     if (a !== b || body) {
-      editor.apply([{ range: { start: pdfPos(text, a), end: pdfPos(text, b) }, newText: body }], { userEvent: how.event ?? 'input.type', caret: a + step });
+      editor.apply([{ range: { start: pdfPos(text, a), end: pdfPos(text, b) }, newText: body }], { userEvent: how.event ?? 'input.type', at: c.at, caret: a + step });
       pdfLastType = { file: c.file, before: pdfLastType?.file === c.file ? pdfLastType.before : text, after: editor.text() };
     }
     Object.assign(c, { at: a + step, v: version, fresh: PE.grow(c.fresh, a, b, body.length) });
@@ -18311,7 +18368,7 @@
     boot: !!boot.open, example: state.example, file: state.file, root: state.root, dir: state.dir, version, text: editor?.text() ?? null, cursor: editor?.cursor?.() ?? null,
     views: [...shownOf].map(([el, [t, of, cls]]) => [el.id || el.className, t === uri(), of, el.classList.contains(cls)]), typed: typedSincePush, list: shownOf.get(list)?.slice(0, 2) ?? null, listStale: list.classList.contains('stale'), sent: sentVersions.get(uri()) ?? null,
     shown: diagnosticVersions[uri()] ?? null, due: timer !== null || dirty, running, pending: pending.size, waiting: calls.owes(), queued: analysisQueued, recovering,
-    texBreaks: { ...texBreakStats, ready: texReady }, pdf: pdf ? { dir: pdf.dir, root: pdf.root } : null, pdfOther: $('play-pdf').classList.contains('pdf-other'), pdfBusy, gap: maxGap, undimmed: [...shownOf].filter(([el, [t, , cls]]) => t !== uri() && !el.classList.contains(cls)).map(([el]) => el.id || el.className), loading: [...inFlight], held: held.length, recoveries, runs: act.run, ran: { ...ran }, step: act.steps.at(-1)?.label ?? '', since: Math.round(performance.now() - act.started),
+    texBreaks: { ...texBreakStats, ready: texReady }, pdf: pdf ? { dir: pdf.dir, root: pdf.root } : null, pdfOther: $('play-pdf').classList.contains('pdf-other'), pdfBusy, gap: maxGap, undimmed: [...shownOf].filter(([el, [t, , cls]]) => t !== uri() && !el.classList.contains(cls)).map(([el]) => el.id || el.className), loading: [...inFlight], held: held.length, recoveries, runs: act.run, ran: { ...ran, full: (rootRun ?? runInfo)?.steps ?? null }, step: act.steps.at(-1)?.label ?? '', since: Math.round(performance.now() - act.started),
   });
   /** chaos.mjs: the worker crashes (an error event) or hangs (goes silent). */
   self.satexKill = (how) => { worker.terminate(); if (how === 'crash') onWorkerError({ message: 'the worker crashed' }); };

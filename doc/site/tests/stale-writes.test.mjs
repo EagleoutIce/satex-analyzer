@@ -53,8 +53,8 @@ test('a package load answered for an older preamble is asked again', async () =>
   let open = '\\documentclass{article}\n\\begin{document}\n', again = 0, loaded = 0;
   const then = open;
   const answer = () => Promise.resolve(self.satexMade.stamp({ additionalTextEdits: [edit(1, 0, 0, '\\usepackage{x}\n')] }, new Map([['u', then]])));
-  const loadLater = new Function('uri', 'lsp', 'editor', 'pdfLoads', 'setTimeout', `${body('function loadLater(i, place')}; return loadLater;`)(
-    () => 'u', answer, { text: () => open }, () => loaded++, () => again++);
+  const loadLater = new Function('uri', 'lsp', 'editor', 'pdfLoads', 'setTimeout', 'listDue', `${body('function loadLater(i, place')}; return loadLater;`)(
+    () => 'u', answer, { text: () => open }, () => loaded++, () => again++, () => false);
   const item = { label: 'x', data: { load: true } }, place = { turn: (f) => f() };
   open = `% typed\n${then}`;
   loadLater(item, place);

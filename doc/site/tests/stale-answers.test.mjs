@@ -192,8 +192,8 @@ test('names the text loads are offered before a run, and are no names in force',
 
 test('a name taken from the kept names brings its load', async () => {
   const make = (answers, seen) => {
-    const s = { text: 'top\n\\textcolor', asked: [], at: 14 };
-    const later = new Function('s', 'answers', `const uri = () => 'u', running = 0, pendingRun = () => false, setTimeout = (f) => f(), editor = { text: () => s.text };
+    const s = { text: 'top\n\\textcolor', asked: [], at: 14, due: 0 };
+    const later = new Function('s', 'answers', `const uri = () => 'u', running = 0, listDue = () => s.due > 0 && s.due-- > 0, setTimeout = (f) => f(), editor = { text: () => s.text };
       const lsp = async (m, p) => { s.asked.push(p.data); return answers.shift() ?? null; }, pdfLoads = (r) => { for (const e of r.additionalTextEdits ?? []) { s.text = e.newText + s.text; s.at += e.newText.length; } };
       const insertionOf = async () => s.snip, argumentsLate = self.satexViews.complete.argumentsLate, itemWriting = (i) => i;
       ${body('function argumentsLater(i, place')}}
@@ -217,6 +217,17 @@ test('a name taken from the kept names brings its load', async () => {
   later.loadLater({ ...item, additionalTextEdits: [{}] }, place);
   await wait();
   assert.equal(s.asked.length, 0, 'loaded by the text, or written with the item');
+  // the run under way does not know the load yet: asked until its end says it, however often that is
+  const during = make([...Array(60).fill({}), load], true);
+  during.s.due = 60;
+  during.later.loadLater(item, during.place);
+  for (let k = 0; k < 20; k++) await wait();
+  assert.equal(during.s.text, 'LOAD\ntop\n\\textcolor');
+  // no run is due: the answer without a load stands
+  const loaded = make([{}, load], true);
+  loaded.later.loadLater(item, loaded.place);
+  await wait();
+  assert.deepEqual([loaded.s.text, loaded.s.asked.length], ['top\n\\textcolor', 1]);
 });
 
 test('a Tab at once takes no item that does not start with what was typed', async () => {

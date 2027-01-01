@@ -4,7 +4,8 @@ declare global {
   type PaSample = { text: string; font: string } | { svg: string };
   type PaBar = { color?: { css: string | null; title: string; run: () => void }; toggles: { label: string; title: string; on: boolean; run: () => void }[]; selects: { title: string; value: string; options: [string, string, PaSample?][]; pick: (v: string) => void }[] };
   type PaGroup = { title: string; items: PaItem[]; inline?: boolean };
-  type PaEdit = { from: number; to: number; now: string };
+  /** `loads`: the package the edit loads and nothing else. */
+  type PaEdit = { from: number; to: number; now: string; loads?: string };
   interface PaCtx {
     text: string; all: string; x: number; y: number; facts: Rec | null;
     preamble?: boolean;
@@ -301,7 +302,9 @@ declare global {
       return put(end, `${line}\n`);
     }
     const last = [...pre.matchAll(/^[^\n]*\\(?:usepackage|RequirePackage|documentclass)\b[^\n]*\n/gm)].at(-1);
-    return last ? put(last.index! + last[0].length, `${line}\n`) : { line };
+    if (!last) return { line };
+    const at = last.index! + last[0].length;
+    return { edit: { from: at, to: at, now: `${line}\n`, loads: name } };
   }
   const libEdit = (text: string, all: string, loaded: string[], lib: string) => loadEdit(text, all, lib, true, loaded);
   const SIZES = ['\\tiny', '\\scriptsize', '\\footnotesize', '\\small', '\\normalsize', '\\large', '\\Large', '\\LARGE', '\\huge', '\\Huge'];

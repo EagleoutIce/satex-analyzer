@@ -85,7 +85,7 @@ test('math: rows into align at the relation, and back', () => {
 
 test('math: amsmath loaded with the change', () => {
   const doc = '\\documentclass{article}\n\\usepackage{tikz}\n\\begin{document}\nx\n\\end{document}';
-  assert.deepEqual(R.pkgEdit(doc, doc, 'amsmath'), { edit: { from: 42, to: 42, now: '\\usepackage{amsmath}\n' } });
+  assert.deepEqual(R.pkgEdit(doc, doc, 'amsmath'), { edit: { from: 42, to: 42, now: '\\usepackage{amsmath}\n', loads: 'amsmath' } });
   assert.equal(doc.slice(0, 42), '\\documentclass{article}\n\\usepackage{tikz}\n');
   self.satexRun = () => ({ loaded: ['mathtools', 'amsmath'] });
   try { assert.deepEqual(R.pkgEdit(doc, `${doc}\n\\usepackage[fleqn]{mathtools}`, 'amsmath'), { have: true }); } finally { delete self.satexRun; }
