@@ -65,15 +65,27 @@ def read(satex, path):
 FIRST_RELEASE = 2019
 
 
-def list_sources(repo, year, this_year):
-    """Where a year's package list is, best first: the repository's own copy, then TeX Live's archive (its mirrors for
-    this year)."""
+LIVE = "https://mirror.ctan.org/systems/texlive/tlnet/tlpkg/texlive.tlpdb.xz"
+
+
+def list_sources(repo, year, frozen):
+    """Where a year's package list is, best first: the repository's own copy, then TeX Live's archive, or its mirrors
+    while packages still change."""
     yield f"{repo}/releases/download/tlpdb/tlpdb-{year}.gz", gzip.decompress
-    yield (
-        f"https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/{year}/tlnet-final/tlpkg/texlive.tlpdb.xz"
-        if year < this_year
-        else "https://mirror.ctan.org/systems/texlive/tlnet/tlpkg/texlive.tlpdb.xz"
-    ), lzma.decompress
+    old = f"https://ftp.math.utah.edu/pub/tex/historic/systems/texlive/{year}/tlnet-final/tlpkg/texlive.tlpdb.xz"
+    yield old if frozen else LIVE, lzma.decompress
+
+
+def newest_release():
+    """The release TeX Live's mirrors serve, by what their list says: it comes in spring, not with the year. Without
+    an answer it is this year's."""
+    try:
+        with urllib.request.urlopen(LIVE, timeout=60) as r:
+            said = re.search(rb"^depend release/(\d{4})$", lzma.decompress(r.read()), re.M)
+    except (OSError, EOFError, lzma.LZMAError) as e:
+        print(f"texlive: no release from {LIVE}: {e}", file=sys.stderr)
+        said = None
+    return int(said[1]) if said else datetime.date.today().year
 
 
 def whole_list(data):
@@ -86,14 +98,14 @@ def fetch_lists(lists, repo, kept, years=None):
     """Puts `YEAR.gz` of each of `years`, all since [`FIRST_RELEASE`] unless given, into the folder `lists`, from
     [`list_sources`], else from `kept/tlpdb-YEAR.xz`, the last whole list beside the packed facts. Gives the years
     there is no list of: each stands alone."""
-    this_year = datetime.date.today().year
-    years = list(years or range(FIRST_RELEASE, this_year + 1))
+    newest = newest_release()
+    years = list(years or range(FIRST_RELEASE, newest + 1))
     lists.mkdir(parents=True, exist_ok=True)
     for year in years:
         path = lists / f"{year}.gz"
-        if path.exists() and year < this_year:  # a past release is frozen
+        if path.exists() and year < newest:  # a past release is frozen
             continue
-        for url, unpack in list_sources(repo, year, this_year):
+        for url, unpack in list_sources(repo, year, year < newest):
             try:
                 with urllib.request.urlopen(url, timeout=60) as r:
                     data = unpack(r.read())

@@ -2051,8 +2051,7 @@ def texlive_lists(work, repo):
     lists = work / "tlpdb"
     lists.mkdir(exist_ok=True)
     for year in [] if FAST else fetch_lists(lists, repo, SITE / "texdb"):
-        if year < datetime.date.today().year:
-            left_out(f"TeX Live {year} on the TeX Live page: no package list")
+        left_out(f"TeX Live {year} on the TeX Live page: no package list")
     return lists
 
 

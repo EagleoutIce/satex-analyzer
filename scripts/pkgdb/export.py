@@ -192,8 +192,10 @@ def by_release(page, years, detail):
     count = {y: c for y, (_, c) in page.pop("years").items()}
     versions, dates = page.pop("versions"), page.pop("dates")
     detail["c"] = [count.get(str(y)) for y in years]
-    # the catalogue names no version of many packages: what the files say of themselves
-    detail["v"] = [v or versions.get(str(y), v) for y, v in zip(years, detail["v"])]
+    # the catalogue names no version of many packages, and a package newer than the lists is in none of them: what the
+    # files say of themselves
+    listed = detail.get("v") or [None] * len(years)
+    detail["v"] = [v or versions.get(str(y), v) for y, v in zip(years, listed)]
     if dates:
         detail["d"] = [dates.get(str(y), "") for y in years]
 
