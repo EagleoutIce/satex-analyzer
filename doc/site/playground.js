@@ -3158,8 +3158,8 @@
       const [k, before, all] = hits[0], p = typesetBody.querySelector(`p.ts[data-k="${k}"]`), box = p?.querySelector('.ts-text');
       // all in one paragraph (the one kept to restore)
       if (!box || p.querySelector('.ts-switch') || marks.length && marks[0].p !== p) return;
-      // a row the caret's echo already wrote in is not the run's: the edit is in it, a second time would double it
-      if (!tsPlain(box).includes(all)) return;
+      // a row the caret's echo wrote in (tsSplice) is not the run's: the edit is in it, a second time would double it
+      if (p.tsWrote || !tsPlain(box).includes(all)) return;
       // the same occurrence of the old text in the view as in the row, where the view shows the row's text as it is
       const count = (t) => t.split(old).length - 1, j = count(before), text = box.textContent;
       if (count(text) !== count(all)) return;
@@ -3566,7 +3566,7 @@
     // a word typed after the clicked one's punctuation goes in at the click, where the view spells the source as it is
     const d = c.clicked - c.s0;
     if (!near && !old && m && c.s0 != null && lo >= c.clicked && d >= 0 && box.textContent.slice(c.idx, c.idx + d) === g.text.slice(c.s0, c.clicked)) {
-      c.typed = { box, s0: c.clicked, at: c.idx + d, len: 0, seen: box.textContent, e: c.clicked, src: null };
+      c.typed = { box, s0: c.clicked, at: c.idx + d, len: tsSetSince(box, c.idx + d, c.clicked, g), seen: box.textContent, e: c.clicked, src: null };
       if (typed()) return;
     }
     if (near) {
@@ -3577,6 +3577,16 @@
     const left = !near && tsPlaceOf(g.text, g.at, t0, q1);
     if (left) return tsCaretPut(left[0], left[1], false, m ? m[0] : '');
     tsCaretPut(box, c.idx + (near && m ? Math.min(PE.asRead(g.text.slice(lo, g.at)).length, m[0].length) : 0), !!near, !near && m ? m[0] : '');
+  }
+  /** How many characters from `i` of `box`'s text the run already set of what was typed from `from` to the caret: a run that
+   * lands under the keys holds the first of them. */
+  function tsSetSince(box, i, from, g) {
+    const [file, run] = tsText, after = g.text.slice(g.at);
+    if (run == null || file !== state.file || !run.endsWith(after) || !run.startsWith(g.text.slice(0, from))) return 0;
+    const set = PE.asRead(run.slice(from, Math.max(from, run.length - after.length)));
+    // TeX sets no space at a paragraph's end
+    const shown = box.textContent.startsWith(set, i) ? set : set.trimEnd();
+    return box.textContent.startsWith(shown, i) ? shown.length : 0;
   }
   /** The place in the Typeset view of offset `at` of `text`, the open file's as now written: `[box, i, row]` (the caret at
    * character `i` of `box`'s text), after the last character the run set from `lo..hi` before `at`, else before the first after
@@ -3654,6 +3664,9 @@
     const n = len && tsNodeAt(box, at + 1), spot = n ? /** @type {[Text, number]} */ ([n[0], n[1] - 1]) : tsNodeAt(box, at);
     if (!spot || spot[1] + len > spot[0].length) return false;
     spot[0].replaceData(spot[1], len, text);
+    // the row and what holds it are no longer as computed: the next run's draw replaces them, even by the same HTML
+    box.closest('p.ts').tsWrote = true;
+    for (let e = box; e && e !== typesetBody; e = e.parentElement) if (e.tsSrc != null) e.tsSrc = '';
     return true;
   }
 
