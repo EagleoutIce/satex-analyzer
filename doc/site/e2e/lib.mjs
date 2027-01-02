@@ -302,7 +302,16 @@ export async function page(cdp, url, outDir) {
   cdp.on('Inspector.targetCrashed', (_p, sid) => { if (sid === sessionId) gone(); });
   cdp.on('Target.targetCrashed', (p) => { if (p.targetId === targetId) gone(); });
   crashed.catch(() => {});
-  const s = (method, params) => Promise.race([cdp.send(method, params, sessionId), crashed]);
+  // what the tab was asked and has not answered, for a hang
+  const asked = new Map();
+  let turn = 0;
+  const s = (method, params) => {
+    const k = turn++, sent = cdp.send(method, params, sessionId);
+    asked.set(k, `${method} ${JSON.stringify(params ?? {}).slice(0, 160)}`);
+    const answered = () => asked.delete(k);
+    sent.then(answered, answered);
+    return Promise.race([sent, crashed]);
+  };
   await s('Inspector.enable');
   await cdp.send('Target.setDiscoverTargets', { discover: true });
   let loaded = () => {};
@@ -335,6 +344,31 @@ export async function page(cdp, url, outDir) {
   cdp.on('Runtime.exceptionThrown', (p, sid) => { if (kids.has(sid)) workerLog.push(`${Date.now() - t0} exception ${uncaught(p)}`.slice(0, 2000)); });
   await s('Page.enable');
   await s('Runtime.enable');
+  // Where a page that answers nothing is stuck. V8 takes a pause in the middle of a script only if asked to debug before.
+  let paused = () => {};
+  cdp.on('Debugger.paused', (p, sid) => { if (sid === sessionId) paused(p.callFrames); });
+  if (process.env.E2E_STACKS) await s('Debugger.enable');
+  const stuck = {
+    unanswered: () => [...asked.values()].slice(0, 12),
+    /** Whether the tab answers a second session: then only the first one is lost. */
+    again: async () => {
+      const two = (await cdp.send('Target.attachToTarget', { targetId, flatten: true })).sessionId;
+      return (await cdp.send('Runtime.evaluate', { expression: '1 + 1', returnByValue: true }, two)).result.value;
+    },
+    /** The state of each thread of the browser, and what its system call waits for. */
+    threads: async () => {
+      const { processInfo } = await cdp.send('SystemInfo.getProcessInfo');
+      const ps = (pid) => execFileSync('ps', ['-L', '-o', 'lwp,stat,time,wchan:28,comm', '-p', String(pid)]).toString().split('\n').slice(0, 45);
+      return Object.fromEntries(processInfo.map((of) => [`${of.type} ${of.id} ${of.cpuTime}`, ps(of.id)]));
+    },
+    stack: async () => {
+      if (!process.env.E2E_STACKS) return 'not asked for: E2E_STACKS=1';
+      const frames = new Promise((ok) => { paused = ok; });
+      await cdp.send('Debugger.pause', {}, sessionId);
+      const at = (f) => `${f.functionName || '(no name)'} ${f.url.split('/').at(-1)}:${f.location.lineNumber + 1}:${f.location.columnNumber + 1}`;
+      return (await frames).slice(0, 25).map(at);
+    },
+  };
   await s('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
   // A tab the page opens covers it here, where a person sees both: covered, it draws no frame and answers no click.
   await s('Emulation.setFocusEmulationEnabled', { enabled: true });
@@ -347,7 +381,7 @@ export async function page(cdp, url, outDir) {
   await s('Network.setCookie', cookie(url));
   await s('Page.navigate', { url });
   const api = {
-    s, errors, consoleLog, workerLog, t0, crashed,
+    s, errors, consoleLog, workerLog, t0, crashed, stuck,
     sids: () => [sessionId, ...kids],
     heaps: async () => (await Promise.all([sessionId, ...kids].map((k) => cdp.send('HeapProfiler.collectGarbage', {}, k)
       .then(() => cdp.send('Runtime.getHeapUsage', {}, k)).catch(() => null)))).filter(Boolean)
