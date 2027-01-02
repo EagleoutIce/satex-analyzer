@@ -334,7 +334,10 @@ async function typeScenario(p, sc) {
   if (!comp.ok && !sc.noBuild) res.fails.push(`compile: ${J(comp)}`);
   if (a.dup) res.fails.push(`echo duplicated ${J(sc.marker)} ${a.dup}x: ${J(a.dupText)}`);
   if (a.excused.length) (res.notes ??= []).push(`caret stepped ${a.excused.join(' ')} with its text as a line was set anew (forgiven)`);
-  if (a.jumps && !sc.moves) res.fails.push(`caret jumped ${a.jumps}x without a key (max ${a.maxJump}px, ${J(a.jumpFrame)})`);
+  if (a.jumps && !sc.moves) {
+    res.fails.push(`caret jumped ${a.jumps}x without a key (max ${a.maxJump}px, ${J(a.jumpFrame)})`);
+    writeFileSync(join(ctx.out, `${sc.name}-frames-red.json`), J(frames));
+  }
   if (a.back) res.fails.push(`caret stepped back ${a.back}x while typing forward`);
   if (a.scrollJumps && !sc.moves) res.fails.push(`pages scrolled ${a.scrollJumps}x (max ${a.maxScroll}px) while typing`);
   if (a.overlap > 3) res.fails.push(`echo rows overlap by ${a.overlap.toFixed(1)}px (${J(a.overlapOf)})`);

@@ -411,14 +411,16 @@ export const CASES = {
     const w = await wordBox(p, 'What');
     await p.mouse(w[2] - 0.5, (w[1] + w[3]) / 2);
     await p.until(`satexPdfCaret()`, 3000);
+    // (no build lands meanwhile: the preview is judged alone)
+    await p.eval(HOLD_BUILDS);
     await type(p, ' now', 40);
-    const shown = async () => (await p.eval(`(() => { const i = document.querySelector('#play-pdf .pdf-page img'); return i?.__build?.text === satexHealth().text; })()`)) ? 'BUILT' : (await echoes(p)).map((q) => q.t).join('·');
+    const shown = async () => (await echoes(p)).map((q) => q.t).join('·');
     const before = await shown();
-    if (!before || before === 'BUILT') fails.push('pdf-arrows: no echo after typing (a build landed: type faster)');
+    if (!before) fails.push('pdf-arrows: no echo after typing');
     for (const k of ['ArrowRight', 'ArrowRight', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowLeft', 'ArrowRight']) {
       await key(p, k, 40);
       const now = await shown();
-      if (now !== before && now !== 'BUILT') { fails.push(`pdf-arrows: ${k} changed the echo ${J(before)} -> ${J(now)}`); break; }
+      if (now !== before) { fails.push(`pdf-arrows: ${k} changed the echo ${J(before)} -> ${J(now)}`); break; }
     }
     log('pdf-arrows', J(before));
     await p.close();

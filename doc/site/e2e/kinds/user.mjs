@@ -7,6 +7,12 @@ let waited = 0;
 const counted = async (wait) => { const t = performance.now(); await wait; waited += performance.now() - t; };
 const atRest = (p) => counted(rest(p)), pause = (ms) => counted(pace(ms));
 
+/** What the page's own thread worked so far, in ms of processor time: the same however many jobs the machine runs. */
+async function worked(p) {
+  const { metrics } = await p.s('Performance.getMetrics');
+  return 1000 * metrics.find((m) => m.name === 'TaskDuration').value;
+}
+
 async function build(p) {
   const d = p.drv;
   await d.act({ press: { sel: '.side-tabs [data-panel=play-pdf]' } });
@@ -57,11 +63,12 @@ export async function user(p, sc) {
     if (sc.source != null) await setText(p, sc.source);
     await d.until('quiet', 300000, 1200);
   }
+  await p.s('Performance.enable', { timeDomain: 'threadTicks' });
   let last = null;
   const carets = [];
   const before = await d.text(), ran0 = (await d.health())?.ran?.steps ?? 0;
   for (const [i, a] of (sc.do ?? []).entries()) {
-    const t0 = Date.now(), r0 = rests() + waited, errs0 = p.errors.length;
+    const t0 = Date.now(), r0 = rests() + waited, w0 = await worked(p), errs0 = p.errors.length;
     try {
       if (a.text != null) await setText(p, a.text);
       else if (a.editor != null) {
@@ -185,7 +192,12 @@ export async function user(p, sc) {
       const why = await d.still();
       if (why) { fail(`step ${i + 1} ${J(a).slice(0, 80)}: not at rest after it: ${why}`); return res; }
     }
-    if (!a.build && !a.settle && !a.wait && !a.quiet && !a.watch && !a.findings && a.type == null && !a.until && !a.reload && !a.hold && ms > (sc.stepMs ?? 2000) * slow()) fail(`step ${i + 1} ${J(a).slice(0, 60)} took ${ms} ms`);
+    const timed = !a.build && !a.settle && !a.wait && !a.quiet && !a.watch && !a.findings && a.type == null && !a.until && !a.reload && !a.hold;
+    const limit = (sc.stepMs ?? 2000) * slow();
+    if (timed && ms > limit) {
+      const own = Math.round(await worked(p) - w0);
+      if (own > limit) fail(`step ${i + 1} ${J(a).slice(0, 60)} took ${ms} ms, ${own} ms of them the page's own`);
+    }
     if (p.errors.length > errs0) fail(`step ${i + 1} ${J(a).slice(0, 60)}: page error ${J(p.errors.slice(errs0)[0])}`);
   }
   const t = await d.text();

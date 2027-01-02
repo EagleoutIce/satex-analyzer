@@ -161,6 +161,12 @@ self.__fzSnap = (view) => {
   }
   return out;
 };
+/** The end of 'tok' on the caret's row and the caret's own x, read at one moment: a run that lands moves both. */
+self.__fzEndNow = (view, tok, was) => {
+  const r = document.querySelector((view === 'pdf' ? '#play-pdf' : '#play-typeset') + ' .pdf-caret')?.getBoundingClientRect();
+  const [left, top, h] = r ? [r.left, r.top, r.height] : was;
+  return [self.__fzEnd(view, tok, top + h / 2, h), left];
+};
 /** The client x of the end of the last occurrence of 'tok' on the caret's row, and whether any is on that row. */
 self.__fzEnd = (view, tok, mid, h) => {
   const root = document.getElementById(view === 'pdf' ? 'play-pdf' : 'play-typeset');
@@ -303,9 +309,10 @@ export async function run(p, { doc, view, steps }) {
       const tok = st.slice(2), mid = s.caret[1] + s.caret[2] / 2;
       if (!src.includes(tok)) fail(i, 'lost-key', `${J(tok)} typed, not in the source at ${s.at}`);
       else {
-        const x = await p.eval(`__fzEnd(${J(s.view)}, ${J(tok)}, ${mid}, ${s.caret[2]})`) ?? (s.view === 'pdf' ? s.words.filter((w) => !w.covered && w.t.includes(tok) && Math.abs((w.b[1] + w.b[3]) / 2 - mid) < s.caret[2]).map((w) => w.t.endsWith(tok) ? w.b[2] : s.caret[0]).at(-1) : null) ?? null;
+        const [end, left] = await p.eval(`__fzEndNow(${J(s.view)}, ${J(tok)}, ${J(s.caret)})`);
+        const x = end ?? (s.view === 'pdf' ? s.words.filter((w) => !w.covered && w.t.includes(tok) && Math.abs((w.b[1] + w.b[3]) / 2 - mid) < s.caret[2]).map((w) => w.t.endsWith(tok) ? w.b[2] : s.caret[0]).at(-1) : null) ?? null;
         if (x == null && !(s.view === 'pdf' && before.build !== s.build)) fail(i, 'wrong-row', `${J(tok)} not drawn on the caret's row (caret ${J(s.caret.map(Math.round))}): ${J(text.slice(0, 200))}${s.view === 'pdf' ? ` echoes ${J(s.boxes.map((b) => b.map(Math.round)))} draws ${J(s.draws.map((d) => [d.t, Math.round(d.y)]))}` : ''}`);
-        else if (x != null && Math.abs(x - s.caret[0]) > 3) fail(i, 'caret-glyph', `caret at x ${Math.round(s.caret[0])}, ${J(tok)} ends at ${Math.round(x)}`);
+        else if (x != null && Math.abs(x - (end == null ? s.caret[0] : left)) > 3) fail(i, 'caret-glyph', `caret at x ${Math.round(end == null ? s.caret[0] : left)}, ${J(tok)} ends at ${Math.round(x)}`);
       }
     }
     if ((kind === 'type' || kind === 'edit') && !s.caret && placed) fail(i, 'caret-lost', 'no caret after an editing key');

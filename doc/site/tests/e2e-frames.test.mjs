@@ -65,7 +65,10 @@ test("a click on a page word goes where the word rests, a quick user's where it 
     const drv = { act: async () => {}, until: async () => true, rest: async () => {}, still: async () => null, text: async () => 't', health: async () => null, word: async () => [left, 0, left + 20, 10, 1, 'w', 1] };
     const p = {
       drv, errors: [], eval: async () => null, shot: async () => {},
-      s: async (_, e) => { if (e.type === 'mouseMoved') left = 108; },
+      s: async (method, e) => {
+        if (method === 'Performance.getMetrics') return { metrics: [{ name: 'TaskDuration', value: 0 }] };
+        if (e.type === 'mouseMoved') left = 108;
+      },
       mouse: async (x) => { pressed.push(x); },
     };
     const res = await user(p, { name: 'x', do: [{ pdf: 'w', at: 'mid', pause: 1, ...step }] });
