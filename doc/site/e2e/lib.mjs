@@ -9,9 +9,11 @@ import { scratchDir, slow } from '../profile.mjs';
 export const HOLD_BUILDS = `(() => {
   const post = Worker.prototype.postMessage, held = [];
   Worker.prototype.postMessage = function (message, ...rest) {
-    if (message?.request || message?.req && message.tex) held.push(() => post.call(this, message, ...rest));
+    if (message?.request || message?.req && message.tex) held.push(Object.assign(() => post.call(this, message, ...rest), { of: JSON.stringify(message) }));
     else post.call(this, message, ...rest);
   };
+  // whether the build held first is of a text with this part
+  self.__heldOf = (part) => !!held[0]?.of.includes(JSON.stringify(part).slice(1, -1));
   self.__releaseBuilds = (keep, count = Infinity) => {
     if (!keep) Worker.prototype.postMessage = post;
     for (const send of held.splice(0, count)) send();

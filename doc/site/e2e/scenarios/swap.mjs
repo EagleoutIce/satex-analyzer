@@ -18,4 +18,6 @@ export default [
     steps: 'a package name typed into the preamble: the builds of the half name stop before any page (no PDF), the last good pages and their layers stay shown under the failure\'s line, then the build of the whole name replaces them' },
   { kind: 'swap', name: 'swap-lost-pdf', source: PAGES, example: 'hello.tex', layers: LAYERS, layerClasses: CLASSES, at: 'Paragraph 12 of the text', keys: ['Lost', ' quokka zebu', 'Found', ' wombat emu', 'Build', ' koala'], minBuilds: 1,
     steps: 'the PDF of a build is gone when the page fetches it: the last good pages, their scroll and layers stay shown, and the next build replaces them (was: no pages, the scroll at the top and the caret gone until then)' },
+  { kind: 'swap', name: 'swap-half-formula', source: PAGES, example: 'hello.tex', layers: LAYERS, layerClasses: CLASSES, via: 'pdf', word: { word: 'rows,', nth: 1 }, keys: [' at a cost of ', 'Landed', 'Hold', '$\\frac', 'Half', '{a}{b}$ each', 'Landing', 'Free'], half: '\\frac', minBuilds: 1,
+    steps: 'Type mode, a formula: the build of its first half fails, the next one takes long: the good page and the echo stay until it lands (was: after a second the page lacked the paragraph, its rows and the caret jumped)' },
 ];

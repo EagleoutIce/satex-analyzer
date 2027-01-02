@@ -184,6 +184,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Endless slices.** `satex slice` no longer hangs on a file that writes a file and reads it back. [`951965b`](https://github.com/EagleoutIce/satex-analyzer/commit/951965b)
 - `fix` **Written commands.** A slice keeps the definition of a protected command that `\typeout` or `\write` only names.
 - `fix` **Kept pages.** The playground's PDF no longer vanishes for a moment while you type.
+- `fix` **Half formulas.** A formula you are still typing no longer breaks the page for a moment.
 - `fix` **Stopped builds.** A build stopped from outside is built again, not remembered as a failure.
 - `fix` **Slice contents.** A preamble macro no longer pulls later paragraphs into a slice, and two kept paragraphs stay two. [`b9b8721`](https://github.com/EagleoutIce/satex-analyzer/commit/b9b8721)
 - `fix` **Profile settings.** `--set profiles.document.…` of the profile in force now changes the run. [`bcd0275`](https://github.com/EagleoutIce/satex-analyzer/commit/bcd0275)

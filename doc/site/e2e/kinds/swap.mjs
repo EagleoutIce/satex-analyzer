@@ -2,8 +2,11 @@ import { writeFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { load, settled, ctx, rest, still, pace } from '../engine.mjs';
 import { PROBE, judgeFrames, noticed } from './frames.mjs';
+import { HOLD_BUILDS } from '../lib.mjs';
 
 const J = JSON.stringify;
+/** Whether the page typed on shows a build that ended with an error. */
+const FAILED = `(document.querySelector('#play-pdf .pdf-page[data-page="' + satexPdfCaret()?.page + '"] img')?.__build?.records ?? []).some((r) => r.severity === 'error')`;
 const LOST = ['*/__satex/compile/*.pdf'];
 
 const SAMPLER = `(() => { if (self.__swap) return; const S = self.__swap = { on: false, frames: [], ids: new WeakMap(), n: 0 };
@@ -109,6 +112,23 @@ export async function swap(p, sc) {
       if ((k === 'Landed' || waited) && !await p.until(`${GEN} > ${mark}`, 60000)) res.fails.push('setup: no build shown between the bursts');
       if (k === 'Build') await p.until(`!!document.querySelector('#play-pdf.pdf-running')`, waited ? 3000 : 20000);
       [mark, waited] = [await p.eval(GEN), true];
+      continue;
+    }
+    // `Hold`: builds are asked for and none runs. `Half`: one of the text so far does, and lands with an error while the
+    // next one, of what is typed after it, is held: no page may show it. `Free`: they run again
+    if (k === 'Hold') { await p.eval(HOLD_BUILDS); continue; }
+    if (k === 'Free') { await p.eval('self.__releaseBuilds()'); continue; }
+    if (k === 'Half') {
+      // one asked for after the first of its keys runs, and the next is of them all (`sc.half`)
+      if (!await p.until(`self.__heldOf(${J(sc.half)}) || (self.__releaseBuilds(true, 1), false)`, 60000)) res.fails.push('setup: no build of the text so far');
+      continue;
+    }
+    if (k === 'Landing') {
+      await p.eval('self.__releaseBuilds(true, 1)');
+      if (!await p.until('self.__releaseBuilds(true, 0) > 0', 60000)) res.fails.push('setup: no next build was asked for');
+      if (!await p.until('satexHealth().pdf?.failed', 60000)) res.fails.push('setup: the build of the half-typed text ended without an error');
+      await still(p, 0, 2500);
+      if (await p.eval(FAILED)) res.fails.push('the page typed on shows the failed build of the half-typed text');
       continue;
     }
     // `Lost`: no build's PDF can be fetched. `Found`: one landed so, and from here on they can again

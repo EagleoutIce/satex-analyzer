@@ -8085,7 +8085,7 @@
           pdfShow(same);
           pdfLanding = 0;
           pdfOwner();
-          pdfLoaded(!data.error && !(data.records ?? []).some((r) => r.severity === 'error'));
+          pdfLoaded(!pdfErred(data));
           // a failed request may be the server gone: say so plainly
           if (data.error && !TEX) probeServer().then((up) => { if (!up) { pdfStatus.innerHTML = `needs ${GUI}`; toast('Compiling needs satex gui'); } });
         };
@@ -8129,7 +8129,7 @@
    * texts but one, edited where no read of the analysis tokenized it. `{plugin, name, text}`, else null. */
   async function pdfHolds(root) {
     // a build with errors never holds: its log's lines are its own text's (an align at a line that is a tabular now)
-    if (!pdf?.texts || pdf.error || (pdf.records ?? []).some((r) => r.severity === 'error') || pdf.slice || pdf.root !== root || pdf.dir !== state.dir || pdf.sets !== pdfSets().join('\n')) return null;
+    if (!pdf?.texts || pdfErred(pdf) || pdf.slice || pdf.root !== root || pdf.dir !== state.dir || pdf.sets !== pdfSets().join('\n')) return null;
     // the editor's text of this moment: asked as the keys come, before `push` took it
     const now = { ...pdfFiles((d) => d), ...(state.file in state.texts && !(state.file in state.ro) ? { [state.file]: editor.text() } : {}) };
     const was = pdf.texts, text = (v) => typeof v === 'string';
@@ -8431,6 +8431,8 @@
   const pdfClose = (view) => { if (pdfOpening?.v === view) pdfOpening = null; view?.close()?.then(pdfFacesKeep, () => {}); };
   /** A blank page of `w`×`h` pixels: the place of a page not drawn yet. */
   const pdfBlank = ([w, h]) => `data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='${w}' height='${h}'/%3E`;
+  /** Whether build `b` ended with an error. */
+  const pdfErred = (b) => !!b?.error || (b?.records ?? []).some((r) => r.severity === 'error');
   /** Draws the wanted page nearest the middle of the view, one at a time, newest build only; then the text of a browser build. */
   async function pdfDrawNext() {
     // (the shown build's number: `pdfGen` is ahead of it while a newer answer opens its PDF or waits for its parts,
@@ -8448,8 +8450,16 @@
     const now = performance.now(), idle = now - pdfKeyAt;
     let hold = due.some((e) => typed(e) < 0) && (idle < PDF_HOLD || coming && pdfBuiltText(pdf) !== editor.text());
     const heldFor = hold ? now - (pdfHeldSince ||= now) : (pdfHeldSince = 0);
-    if (heldFor >= PDF_HELD_MAX) hold = false;
-    else if (hold) { clearTimeout(pdfHoldTimer); pdfHoldTimer = setTimeout(pdfDrawNext, Math.min(PDF_HELD_MAX - heldFor, idle < PDF_HOLD ? PDF_HOLD - idle : Infinity) + 10); }
+    // TeX drops the paragraph of a half-typed formula (`$\frac{`): such a failed build never replaces a good page while
+    // the next one is coming, however long that one takes
+    const shownBuild = (e) => e.querySelector(':scope > img')?.__build;
+    const broken = hold && pdfErred(pdf) && due.some((e) => typed(e) < 0 && !pdfErred(shownBuild(e)));
+    if (heldFor >= PDF_HELD_MAX && !broken) hold = false;
+    else if (hold) {
+      const most = broken ? PDF_HELD_MAX : PDF_HELD_MAX - heldFor;
+      clearTimeout(pdfHoldTimer);
+      pdfHoldTimer = setTimeout(pdfDrawNext, Math.min(most, idle < PDF_HOLD ? PDF_HOLD - idle : Infinity) + 10);
+    }
     // the pages an echo stands on (its rows went on to the next page, a push moved its text) swap in one frame, held
     // together: one by one, the first swapped (the build now holds the text) ends the echo while the others still show
     // the old build, and the rows on them blink out until they are drawn
@@ -18456,7 +18466,7 @@
     boot: !!boot.open, example: state.example, file: state.file, root: state.root, dir: state.dir, version, text: editor?.text() ?? null, cursor: editor?.cursor?.() ?? null,
     views: [...shownOf].map(([el, [t, of, cls]]) => [el.id || el.className, t === uri(), of, el.classList.contains(cls)]), typed: typedSincePush, list: shownOf.get(list)?.slice(0, 2) ?? null, listStale: list.classList.contains('stale'), sent: sentVersions.get(uri()) ?? null,
     shown: diagnosticVersions[uri()] ?? null, due: timer !== null || dirty, running, pending: pending.size, waiting: calls.owes(), queued: analysisQueued, recovering,
-    texBreaks: { ...texBreakStats, ready: texReady }, pdf: pdf ? { dir: pdf.dir, root: pdf.root } : null, pdfOther: $('play-pdf').classList.contains('pdf-other'), pdfBusy, gap: maxGap, undimmed: [...shownOf].filter(([el, [t, , cls]]) => t !== uri() && !el.classList.contains(cls)).map(([el]) => el.id || el.className), loading: [...inFlight], held: held.length, recoveries, runs: act.run, ran: { ...ran, full: (rootRun ?? runInfo)?.steps ?? null }, step: act.steps.at(-1)?.label ?? '', since: Math.round(performance.now() - act.started),
+    texBreaks: { ...texBreakStats, ready: texReady }, pdf: pdf ? { dir: pdf.dir, root: pdf.root, failed: pdfErred(pdf) } : null, pdfOther: $('play-pdf').classList.contains('pdf-other'), pdfBusy, gap: maxGap, undimmed: [...shownOf].filter(([el, [t, , cls]]) => t !== uri() && !el.classList.contains(cls)).map(([el]) => el.id || el.className), loading: [...inFlight], held: held.length, recoveries, runs: act.run, ran: { ...ran, full: (rootRun ?? runInfo)?.steps ?? null }, step: act.steps.at(-1)?.label ?? '', since: Math.round(performance.now() - act.started),
   });
   /** chaos.mjs: the worker crashes (an error event) or hangs (goes silent). */
   self.satexKill = (how) => { worker.terminate(); if (how === 'crash') onWorkerError({ message: 'the worker crashed' }); };
