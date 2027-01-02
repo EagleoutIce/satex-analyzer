@@ -16,15 +16,9 @@ on:
         description: "Extract every TeX Live again, whatever is published"
         type: boolean
         default: false
-  workflow_call:
-    inputs:
       ref:
-        description: "What to build satex from"
+        description: "What to build satex from (release.yml: its tag), the run's own commit when empty"
         type: string
-        required: true
-      publish:
-        type: boolean
-        default: true
       minutes:
         description: "How long each part runs packages; the next run goes on"
         type: number
@@ -95,6 +89,7 @@ jobs:
     timeout-minutes: 350
     strategy:
       fail-fast: false
+      max-parallel: 8
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.stale) }}
     env:

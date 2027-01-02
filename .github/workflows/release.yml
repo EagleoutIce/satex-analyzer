@@ -407,20 +407,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh workflow run pages.yml --repo "$GITHUB_REPOSITORY" --ref main
 
-  # The TeX Live version database: only what changed since the published one. The release does not wait for it.
-  database:
-    name: Version database
-    needs: [check, release]
-    if: ${{ !cancelled() && needs.release.result == 'success' }}
-    permissions:
-      contents: write
-      actions: read
-    uses: ./.github/workflows/tlver.yml
-    with:
-      # a dry run shows that it works, and the next run goes on from what it found
-      minutes: ${{ (github.event_name == 'push' || inputs.publish) && 320 || 15 }}
-      ref: ${{ inputs.tag || github.ref_name }}
-      publish: ${{ github.event_name == 'push' || inputs.publish }}
+      # runs on its own, the release does not wait for it
+      - name: Update the TeX Live version database
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          minutes=15
+          [ "$PUBLISH" != true ] || minutes=320
+          gh workflow run tlver.yml --repo "$GITHUB_REPOSITORY" --ref main -f ref="$TAG" -f publish="$PUBLISH" -f minutes="$minutes"
 
   docker:
     name: Publish the container image
