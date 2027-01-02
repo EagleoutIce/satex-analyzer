@@ -50,7 +50,9 @@ impl Machine<'_> {
         if n.tail[0] == Last::Char(None) && (lo, hi) == (0, 0) {
             n.tail[0] = Last::Char(Some((font, c)));
         } else if (lo, hi) != (0, 0) {
-            n.tail = [Last::UNKNOWN; TAIL];
+            // A kern may follow the letter, and no other item.
+            n.pushed(Last::Char(None).merge(Last::Kern(lo)).merge(Last::Kern(hi)));
+            n.tail[1..].fill(Last::UNKNOWN);
         }
         n
     }
@@ -401,6 +403,12 @@ impl Machine<'_> {
         }
         self.kp_pop(&mut n.para.items, removed, n.tail[0]);
         let taken = match (removed, n.tail[0]) {
+            (_, Last::Unknown(reads)) if reads.nothing_of(removed) => {
+                n.tail = [Last::UNKNOWN; TAIL];
+                n.held = n.held.saturating_sub(1);
+                *self.natural = Some(n);
+                return;
+            }
             (_, Last::Unknown(_)) => {
                 match horizontal {
                     // tex.web § 1105

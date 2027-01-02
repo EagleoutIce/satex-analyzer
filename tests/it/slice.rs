@@ -602,17 +602,24 @@ fn a_preamble_macros_text_pulls_in_no_paragraph_after_the_one_asked_for() {
 
 #[test]
 fn two_kept_paragraphs_stay_two() {
-    let source = "\\documentclass{article}\n\\begin{document}\nVorher.\n\nHier steht.\n\\end{document}\n";
+    let source =
+        "\\documentclass{article}\n\\begin{document}\nVorher.\\def\\x{A}\n\nHier steht \\x.\n\\end{document}\n";
     let analysis = analyze_kernel(source);
-    let text = reconstruction(&analysis, source, &[], Some(At { line: 5, col: 2, end: None, file: None }));
-    assert!(text.contains("Vorher.\n\nHier steht."), "{text}");
+    let text = reconstruction(&analysis, source, &[], Some(At { line: 5, col: 12, end: None, file: None }));
+    assert!(text.contains("Vorher.\\def\\x{A}\n\nHier steht \\x."), "{text}");
 }
 
 #[test]
 fn a_call_that_writes_a_paragraphs_first_line_stays_in_it() {
     let source = "\\documentclass{article}\n\\newcommand\\eins{A}\n\\begin{document}\n\
                   \\eins\ndann der Rest.\n\\end{document}\n";
-    let analysis = analyze_kernel(source);
+    if !installed() {
+        return;
+    }
+    let directory = scratch("first-line-of-a-paragraph");
+    let main = directory.join("main.tex");
+    std::fs::write(&main, source).unwrap();
+    let analysis = Machine::analyze(source, Some(&main), &crate::support::discover(&directory));
     let text = reconstruction(&analysis, source, &[], Some(At { line: 5, col: 1, end: None, file: None }));
     assert!(text.contains("\\eins\ndann der Rest."), "{text}");
 }
@@ -634,4 +641,53 @@ fn a_slice_ends_where_a_read_file_writes_what_it_reads() {
     let text = reconstruction(&analysis, source, &[], Some(At { line: 3, col: 1, end: None, file: None }));
     assert!(text.contains("\\input{b}") || text.contains("\\openout3"), "{text}");
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn sliced_document(body: &str, name: &str) -> Option<String> {
+    if !installed() {
+        return None;
+    }
+    let source = format!(
+        "\\documentclass{{article}}\n\\newcommand\\eins{{A}}\n\\newcommand\\zwei{{B}}\n{body}\n\\end{{document}}\n"
+    );
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(&source, None, &cfg);
+    Some(reconstruction(&analysis, &source, &[name], None))
+}
+
+#[test]
+fn a_slice_of_a_document_leaves_out_what_the_name_does_not_need() {
+    let Some(text) = sliced_document("\\begin{document}\nNur Text.\n\n\\zwei\n\n\\eins", "\\eins") else { return };
+    let wanted = "\\documentclass{article}\n\\newcommand\\eins{A}\n\\begin{document}\n\\eins\n\\end{document}\n";
+    assert_eq!(text, wanted);
+}
+
+#[test]
+fn a_slice_of_a_document_keeps_the_call_that_set_what_the_name_reads() {
+    let body = "\\newcommand\\drei{A\\x}\n\\newcommand\\setze[1]{\\gdef\\x{#1}}\n\\begin{document}\n\\zwei\n\n\
+                \\setze{neu}\n\n\\drei";
+    let Some(text) = sliced_document(body, "\\drei") else { return };
+    assert!(text.contains("\\setze{neu}") && text.contains("\\gdef\\x"), "{text}");
+    assert!(!text.contains("zwei"), "{text}");
+}
+
+#[test]
+fn a_slice_of_a_document_keeps_who_set_the_text_before_each_paragraph() {
+    let body = "\\newcommand\\merke[1]{\\everypar{#1}}\n\\begin{document}\n\\zwei\n\n\\merke{z}\n\n\\eins b";
+    let Some(text) = sliced_document(body, "\\eins") else { return };
+    assert!(text.contains("\\merke{z}"), "{text}");
+}
+
+/// What `\begin{document}` and the `.aux` file read is no use of a macro.
+#[test]
+fn a_forward_slice_from_a_macro_of_the_document_names_its_uses_only() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\newcommand\\eins{A}\n\\newcommand\\zwei{B}\n\\begin{document}\n\
+                  \\eins\n\n\\zwei\n\\end{document}\n";
+    let cfg = Config { load: Load { classes: true, ..Default::default() }, ..crate::support::config() };
+    let analysis = Machine::analyze(source, None, &cfg);
+    let found = marks(&slice_at(&analysis, &["\\eins"], None, Direction::Forward));
+    assert_eq!(found, ["\\eins@2", "\\eins@5", "\\newcommand@2"]);
 }

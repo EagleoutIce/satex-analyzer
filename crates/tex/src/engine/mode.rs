@@ -1243,6 +1243,18 @@ pub struct Reads {
     pub boxed: Option<bool>,
 }
 
+impl Reads {
+    /// Whether the list keeps its size when `removed` takes its last item: there is no such item, or it is 0.
+    pub fn nothing_of(&self, removed: Removed) -> bool {
+        let none = Last::Empty.reads();
+        match removed {
+            Removed::Glue => self.skip == none.skip,
+            Removed::Kern => self.kern == none.kern,
+            Removed::Penalty => false,
+        }
+    }
+}
+
 impl Row {
     pub fn value(self) -> Value {
         match (self.shape, char::from_u32(self.cols.into())) {

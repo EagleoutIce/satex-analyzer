@@ -826,7 +826,8 @@ impl Analysis {
     /// Whether the text of `file` is the author's: what is found in it is shown. Whether a fix may change it is
     /// asked separately.
     pub fn project_file(&self, file: FileId) -> bool {
-        if file == self.main_file {
+        // a text of satex's own (U+0002) stands for what an author types, from whatever folder satex is started
+        if file == self.main_file || self.files.get(usize::from(file)).is_some_and(|f| f.path.starts_with('\u{2}')) {
             return true;
         }
         self.files.get(usize::from(file)).is_some_and(|f| {
@@ -2541,6 +2542,23 @@ fn empty_shape_memo() -> std::cell::RefCell<Vec<ShapeSlot>> {
     std::cell::RefCell::new(vec![None; SHAPE_MEMO])
 }
 
+/// The last token list TeX put in itself (`\everypar`), and the calls that had set it.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+struct Inserted {
+    sym: Sym,
+    toks: Rc<[Token]>,
+    node: NodeId,
+    path: u64,
+    makers: smallvec::SmallVec<[NodeId; 2]>,
+}
+
+impl Inserted {
+    /// Whether each of `makers` read this very list while it ran, so that what it set is what it found.
+    fn leaves(&self, sym: Sym, toks: &[Token], path: u64, makers: &[NodeId]) -> bool {
+        self.sym == sym && self.path == path && makers.iter().all(|&maker| maker < self.node) && *self.toks == *toks
+    }
+}
+
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Machine<'a> {
     #[serde(with = "checkpoint::disk::own_cfg")]
@@ -2768,6 +2786,7 @@ pub struct Machine<'a> {
     pub(crate) par_kept: bool,
     pub(crate) open_spaces: Vec<Span>,
     pub(crate) taken_space: Option<Span>,
+    inserted: Option<Box<Inserted>>,
     pub(crate) unknown_digits: Sym,
     pub(crate) unknown_more: Sym,
     pub(crate) cut_texts: Sym,

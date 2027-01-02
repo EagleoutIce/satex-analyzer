@@ -974,7 +974,13 @@ pub fn typeset_each(analysis: &Analysis, sink: &mut dyn FnMut(Record)) {
             flush(i, &mut line, &mut keys, Some(here));
         }
         // A line of marks alone (a `\label` before a list's `\par`) waits for the paragraph's text.
-        if (end.is_some() || here != env) && line.chars().any(|c| c != KEY && !c.is_whitespace()) {
+        let written = |s: &String| s.chars().any(|c| c != KEY && !c.is_whitespace());
+        // The arms of one choice stand side by side, so it ends where its last one does.
+        let chosen = || {
+            let past = choice.as_ref().filter(|(on, ..)| arm.is_none_or(|(_, next, _)| next != *on));
+            past.is_some_and(|(.., arms)| arms.values().any(written))
+        };
+        if (end.is_some() || here != env) && (written(&line) || chosen()) {
             let inside = |e: &(Span, Span, String), s: Span| {
                 s.file == e.0.file && (e.0.line, e.0.col) <= (s.line, s.col) && (s.line, s.col) <= (e.1.line, e.1.col)
             };
@@ -3581,10 +3587,9 @@ fn frame_construct(analysis: &Analysis, frame: &Frame) -> crate::fixed::HashSet<
         .map(NodeId::at)
         .filter(|&id| {
             let v = &analysis.graph.vertices[id.index()];
-            straight(analysis, v)
-                && spans.iter().any(|(s, w)| {
-                    s.file == v.span.file && s.line == v.span.line && (s.col..s.col + w).contains(&v.span.col)
-                })
+            spans.iter().any(|(s, w)| {
+                s.file == v.span.file && s.line == v.span.line && (s.col..s.col + w).contains(&v.span.col)
+            })
         })
         .collect()
 }
@@ -3720,6 +3725,13 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
     let loads = slice_bound(analysis, NodeId(u32::MAX), false).opaque;
     let from: Vec<NodeId> =
         frame.nodes.iter().copied().filter(|n| !trim || !construct.contains(n) && !loads.contains(n)).collect();
+    // Its lines are kept below, and what it runs reads everything before it.
+    let mut held: BTreeSet<u32> = BTreeSet::new();
+    if trim {
+        let line = |id: &NodeId| analysis.graph.vertex(*id).filter(|v| v.span.file == analysis.main_file);
+        held.extend(frame.nodes.iter().filter_map(line).map(|v| v.span.line));
+        nodes.retain(|n| !construct.contains(n));
+    }
     let limit = reach(&mut nodes.iter().chain(&from).copied());
     nodes.extend(backward(analysis, &from, limit));
     let mut framing: BTreeMap<FileId, BTreeSet<u32>> = BTreeMap::new();
@@ -3734,11 +3746,17 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
         }
     }
     framing.entry(analysis.main_file).or_default().extend(frame.lines.iter().copied());
+    framing.entry(analysis.main_file).or_default().extend(held);
     framing.entry(analysis.main_file).or_default().extend(option_lines(analysis));
     let magic = crate::plugins::magic::scan_with(source, &analysis.settings.magic);
     framing.entry(analysis.main_file).or_default().extend(magic.iter().map(|m| m.line as u32));
     let peeks = peeks(analysis);
     let written = Written::of(analysis);
+    // `\end{document}` too reads all that the run did
+    let closing = |id: &NodeId| {
+        let v = analysis.graph.vertex(*id);
+        v.is_some_and(|v| v.span.file == analysis.main_file && frame.ends.contains(&v.span.line))
+    };
     let lines = loop {
         let lines = kept_lines(analysis, &nodes, &peeks, &framing, &mut texts);
         let extra: Vec<NodeId> = on_kept_lines(analysis, &lines, &frame.ends, &loads)
@@ -3746,7 +3764,7 @@ pub fn reconstruct_mapped(analysis: &Analysis, slice: &[Record], source: &str) -
             .chain(enclosing_environments(analysis, &lines))
             .chain(written_back(analysis, &written, &nodes))
             .filter(|node| !nodes.contains(node))
-            .filter(|node| !trim || !construct.contains(node))
+            .filter(|node| !trim || !construct.contains(node) && !closing(node))
             .collect();
         let groups = enclosing_groups(analysis, &lines);
         let conditionals = enclosing_conditionals(analysis, &lines);
@@ -4097,8 +4115,16 @@ fn on_kept_lines(
 ) -> Vec<NodeId> {
     let main = analysis.main_file;
     let mut kept: Vec<bool> = Vec::with_capacity(analysis.graph.vertices.len());
+    // The file is read forwards, so what runs above the last call's line comes out of a body. The call that ran it is
+    // charged with what it read.
+    let mut at = 0;
     for (id, v) in analysis.graph.vertices.iter().enumerate() {
-        let own = !(v.span.file == main && ends.contains(&v.span.line))
+        let ran_later = v.span.file == main && v.span.line < at;
+        if v.span.file == main && v.within.is_none() && v.tag == crate::analysis::graph::VertexTag::MacroCall {
+            at = at.max(v.span.line);
+        }
+        let own = !ran_later
+            && !(v.span.file == main && ends.contains(&v.span.line))
             && lines.get(&v.span.file).is_some_and(|kept| kept.contains(&v.span.line));
         let beyond = |w: NodeId| {
             let call = analysis.graph.vertices[w.index()].span;

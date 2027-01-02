@@ -153,6 +153,10 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Outline pages.** `query outline` gives a float the page it is printed on, and `3+` where a heading may be on a later page. [`bcd0275`](https://github.com/EagleoutIce/satex-analyzer/commit/bcd0275)
 - `fix` **Columns and long tables.** A short document with `multicols`, a `longtable` or upLaTeX text counts as one page, and a kanji box that upLaTeX only measures is not shown. `query typeset` writes `maybe` at a page that depends on an assumed choice, and a full column of `twocolumn` is no longer a page of its own. A top float no longer adds a page to the count. A display before a float or a heading no longer makes the page unsure, and `3–?` is shown where floats still wait. [`516cbd0`](https://github.com/EagleoutIce/satex-analyzer/commit/516cbd0)
 - `fix` **Arguments.** `\pgfuseimage` and other commands that work only in an environment show the arguments they take. [`52108f9f4`](https://github.com/EagleoutIce/satex-analyzer/commit/52108f9f4)
+- `fix` **Smaller slices.** `satex slice` drops definitions and calls that only `\begin{document}` or the `.aux` file reads, forwards too.
+- `fix` **Unknown dates.** `query typeset` with `clock=unknown` splits paragraphs, counts pages and sets spaces as on a known day.
+- `fix` **Argument types.** `query explain '\includegraphics'` names the type of its argument from every folder.
+- `fix` **Option order.** `query feature-model` says which option wins whatever order they come in.
 
 ### Compile
 - `fix` **Build tools.** `satex compile` runs the right tools and passes, finds a `.bib` from an output folder and loses no `\input` text (`load.tools`). [`9098c26`](https://github.com/EagleoutIce/satex-analyzer/commit/9098c26) [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842) [`e4e5b51`](https://github.com/EagleoutIce/satex-analyzer/commit/e4e5b51)
@@ -255,6 +259,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `feat` **Docs and releases.** Plain-worded wiki, full-text docs search, benchmark graphs, build provenance and an SBOM. [`6a61842`](https://github.com/EagleoutIce/satex-analyzer/commit/6a61842) [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f) [`e309716`](https://github.com/EagleoutIce/satex-analyzer/commit/e309716)
 - `fix` **Benchmark chart.** Releases that were not measured are only greyed out, and the long explanation is gone. [`88f1b8d`](https://github.com/EagleoutIce/satex-analyzer/commit/88f1b8d)
 - `fix` **Search results.** Each command has one short line with its packages and where it works. [`a961ec776`](https://github.com/EagleoutIce/satex-analyzer/commit/a961ec776)
+- `feat` **Database pages.** Related commands are grouped, long lists fold, each command has its own page, and all of it works on phones.
 
 ### Security
 - `fix` **Security fixes.** Fixes for untrusted projects, archives, fonts and PDFs, so updating is recommended. [`88c5475`](https://github.com/EagleoutIce/satex-analyzer/commit/88c5475) [`95d3924`](https://github.com/EagleoutIce/satex-analyzer/commit/95d3924) [`00c341f`](https://github.com/EagleoutIce/satex-analyzer/commit/00c341f)

@@ -2744,6 +2744,10 @@ fn set(m: &mut Machine, c: char, code: Option<i64>, span: Span) {
         (false, Some(&open)) => vec![open],
         (false, None) => m.parted_by.iter().flat_map(|by| by.deps()).collect(),
     };
+    // On one path alone a space taken off stays in the text (`unskip`), so one that is put back is no second one.
+    if !certain && c == ' ' && m.taken_space.is_some() && m.out.facts.text.chars.ends_with(' ') {
+        return;
+    }
     let site = m.call_site(span);
     let text = &mut *m.out.facts.text;
     // Both paths of an undecided conditional set what follows, so one character arrives once per path.

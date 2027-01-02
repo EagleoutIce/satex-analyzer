@@ -2005,3 +2005,43 @@ fn a_theorems_typeset_head_is_no_default() {
     let record = explain_one(&analysis, "satz");
     assert_eq!(str_field(&record, "signature"), Some("o"), "{record:?}");
 }
+
+#[test]
+fn an_argument_used_twice_has_the_type_both_uses_accept() {
+    if !installed() {
+        return;
+    }
+    let source = "\\documentclass{article}\n\\newcommand\\two[1]{\\label{#1}\\vspace{#1}}\n\
+                  \\newcommand\\keys[1]{\\label{#1}\\cite{#1}}\n\\begin{document}\n\\two{1pt}\\keys{a}\n\\end{document}\n";
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-two-uses"));
+    std::fs::write(dir.join("doc.tex"), source).unwrap();
+    let types = |name: &str| {
+        let args = ["query", "explain", name, "-f", "doc.tex"];
+        let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        text.lines().find(|l| l.trim_start().starts_with("types ")).unwrap_or_default().to_string()
+    };
+    assert!(types("two").contains("glue"), "a name can be any text, so the glue decides: {}", types("two"));
+    assert!(types("keys").contains("key"), "{}", types("keys"));
+}
+
+/// What satex runs by itself is no text of a package, wherever the document stands.
+#[test]
+fn a_signature_is_the_same_from_every_folder() {
+    if !installed() {
+        return;
+    }
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join("satex-signature-folder"));
+    let sub = dir.join("sub");
+    std::fs::create_dir_all(&sub).unwrap();
+    let source = "\\documentclass{article}\n\\usepackage{graphicx}\n\\begin{document}\n\\end{document}\n";
+    std::fs::write(sub.join("doc.tex"), source).unwrap();
+    let signature = |at: &std::path::Path, file: &str| {
+        let args = ["query", "explain", r"\includegraphics", "-f", file, "--format", "json"];
+        let out = crate::support::satex().args(args).current_dir(at).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout).into_owned();
+        let found = text.split("\"signature\"").nth(1).and_then(|rest| rest.split('"').nth(1));
+        found.unwrap_or_else(|| panic!("no signature in {text}")).to_string()
+    };
+    assert_eq!((signature(&sub, "doc.tex"), signature(&dir, "sub/doc.tex")), ("soom".into(), "soom".into()));
+}

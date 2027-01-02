@@ -133,7 +133,7 @@ fn options_writing_one_name_form_a_group() {
     assert_eq!(row(&rows, "fmgrp/reqno")["initial"], true);
     assert_eq!(row(&rows, "fmgrp/11pt")["initial"], false);
     let uvl = satex::queries::features::render(&rows, false);
-    assert!(uvl.contains("\"fmgrp/10pt\" | \"fmgrp/11pt\" | \"fmgrp/12pt\""), "{uvl}");
+    assert!(uvl.contains("\"fmgrp/12pt\" over \"fmgrp/11pt\" over \"fmgrp/10pt\""), "{uvl}");
 }
 
 #[test]
@@ -500,4 +500,16 @@ fn a_load_only_key_excludes_no_key_that_reads_what_it_wrote() {
             "{key:#?}"
         );
     }
+}
+
+/// `\ProcessOptions` runs the options as the package declares them, its star and a key list as they are given.
+#[test]
+fn the_written_model_says_which_option_wins() {
+    let uvl = |package: &str| satex::queries::features::render(&model(package), false);
+    let text = uvl("fmrel");
+    let line = text.lines().find(|l| l.contains("one holds") && l.contains("draft")).unwrap_or_default();
+    let order = ["in whatever order given", "fmrel/final", " over ", "fmrel/draft"].map(|part| line.find(part));
+    assert!(order.iter().all(Option::is_some) && order.is_sorted(), "{text}");
+    let text = uvl("fmpgf");
+    assert!(!text.contains("in whatever order given"), "{text}");
 }

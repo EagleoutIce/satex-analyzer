@@ -1181,12 +1181,19 @@ impl<'a> Machine<'a> {
         let node = self.force_reference(sym, span);
         // The list is read here, so this place depends on the call that set it, however often the
         // name is rewritten.
-        for def in self.env.link_defs(sym) {
-            self.out.graph.add_raw_edge(node, def.site, EdgeKind::READS);
-            if let Some(maker) = def.by() {
-                self.out.graph.add_raw_edge(node, maker, EdgeKind::SIDE_EFFECT_ON_CALL);
-            }
+        let defs = self.env.link_defs(sym);
+        let mut makers: smallvec::SmallVec<[NodeId; 2]> = defs.iter().filter_map(|def| def.by()).collect();
+        // A call that read the same list and left it behind did not change it: who set it before is still its maker.
+        if let Some(last) = self.inserted.take().filter(|last| last.leaves(sym, &toks, self.path_id, &makers)) {
+            makers = last.makers;
         }
+        for def in defs.iter() {
+            self.out.graph.add_raw_edge(node, def.site, EdgeKind::READS);
+        }
+        for &maker in &makers {
+            self.out.graph.add_raw_edge(node, maker, EdgeKind::SIDE_EFFECT_ON_CALL);
+        }
+        self.inserted = Some(Box::new(Inserted { sym, toks: toks.clone(), node, path: self.path_id, makers }));
         self.end_used_up_lists();
         self.bump_expanding(sym, 1);
         crate::push_shared(&mut self.within, (sym, node));

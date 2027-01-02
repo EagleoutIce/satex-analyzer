@@ -1235,7 +1235,9 @@ impl DependencyGraph {
                 None => self.outgoing(node),
             };
             for (other, kind) in next.iter() {
-                let kind = &match !forward && bound.opaque.contains(other) {
+                // (an edge leads from what depends to what it depends on, so forwards `node` is the one that acts)
+                let acting = if forward { node } else { *other };
+                let kind = &match bound.opaque.contains(&acting) {
                     true => EdgeKind(kind.0 & !EdgeKind::SIDE_EFFECT_ON_CALL.0),
                     false => *kind,
                 };

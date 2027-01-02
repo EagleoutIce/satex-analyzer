@@ -196,7 +196,7 @@ Here the lower end has to go too. `\advance` does not check for overflow, so one
 
 `undecided-loop` means that SaTeX could not tell how often this loop runs. Its result covers every count, so it says less than the result of one compile. The `assumption` rows list what SaTeX took for granted, and you need to act only if one of them is wrong for your document:
 
-- `forced-page-breaks`: a page breaks only where the document forces it, although the text here may fill one.
+- `forced-page-breaks`: for page numbers and floats a page breaks only where the document forces it, although the text here may fill one. `satex query typeset` shows where pdfTeX would break it.
 - `page-one-arm`: at a test it could not decide while LaTeX was building a page, it took one arm, so that floats fit.
 - `clock-assumed`: the compile happens at a certain date and time.
 
@@ -255,7 +255,7 @@ So `\wd\word` lies between {{text: Help: ([^,]*), :: satex query typeset -f doc/
 Boxes side by side add their widths and take the larger height and depth, both for the lower and for the upper end. Lines and pages are built from such boxes ([`mode.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/mode.rs), [`linebreak.rs`](https://github.com/EagleoutIce/satex-analyzer/blob/main/crates/core/src/engine/linebreak.rs)):
 
 - **Paragraphs.** SaTeX breaks lines the way TeX does, with the hyphenation patterns of the format. If part of the paragraph is unknown, it gives a range for the number of lines.
-- **Pages.** SaTeX collects the lines into a page and, when it is complete, runs the output routine, the code of LaTeX that adds header and footer. By default it breaks a page only where the document forces it, for example with `\newpage`, and reports `forced-page-breaks` where a page may be full. Page numbers after that place may be larger in the PDF, and floats that did not fit wait until `\clearpage`.
+- **Pages.** SaTeX collects the lines into a page and, when it is complete, runs the output routine, the code of LaTeX that adds header and footer. By default it breaks a page only where the document forces it, for example with `\newpage`, and reports `forced-page-breaks` where a page may be full. `satex query typeset` shows that place as `page 1 → 2 by here`. Page numbers after it may be larger in the PDF, and floats that did not fit wait until `\clearpage`.
 
 SaTeX does not work out where on a page things land. A float (a figure or table that LaTeX moves to a free spot) is assumed to fit where LaTeX first tries it (`page-one-arm`). Code that asks for a position with `\pdfsavepos` always gets the middle of the page (`position-assumed`). See [where floats and marks land](domains.md#where-floats-and-marks-land).
 

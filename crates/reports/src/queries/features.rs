@@ -582,9 +582,26 @@ pub fn render(records: &[Record], dot: bool) -> String {
             groups.entry(format!("{}/{g}", text(r, "package"))).or_default().insert(text(r, "feature"));
         }
     }
+    // `\ProcessOptions` runs the options as declared, so one of them wins however they are given; its star and a
+    // key list run them as given
+    let declared = |m: &String| records.iter().any(|r| text(r, "feature") == *m && text(r, "wins") == "declared later");
+    let beaten =
+        |m: &String| records.iter().filter(|r| text(r, "feature") == *m).flat_map(|r| list(r, "beats")).collect();
     for (g, members) in &groups {
-        let members: Vec<&str> = members.iter().map(|m| names[m].as_str()).collect();
-        lines.push(format!("// one holds, the last set ({g}): {}", members.join(" | ")));
+        let said: Vec<&str> = members.iter().map(|m| names[m].as_str()).collect();
+        let order = match members.iter().all(declared) {
+            true => {
+                let mut ranked: Vec<&String> = members.iter().collect();
+                ranked.sort_by_cached_key(|m| {
+                    let under: BTreeSet<String> = beaten(m);
+                    std::cmp::Reverse(under.intersection(members).count())
+                });
+                let order: Vec<&str> = ranked.iter().map(|m| names[*m].as_str()).collect();
+                format!("// one holds, in whatever order given ({g}): {}", order.join(" over "))
+            }
+            false => format!("// one holds, the last set ({g}): {}", said.join(" | ")),
+        };
+        lines.push(order);
     }
     for r in records {
         let wrong = list(r, "errors");

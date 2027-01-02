@@ -32,7 +32,9 @@ In the pictures' examples, the text in ⟨…⟩ is the argument with the type. 
 
 A `dimen` is a length such as `2pt`, `glue` one that may stretch, such as `2pt plus 1pt`. An argument used in two ways gets the closest type that covers both, written $`\sqcup`$:
 
-$`\texttt{dimen} \sqcup \texttt{glue} = \texttt{glue} \qquad \texttt{label} \sqcup \texttt{citation key} = \texttt{key} \qquad \texttt{dimen} \sqcup \texttt{label} = \texttt{any}`$
+$`\texttt{dimen} \sqcup \texttt{glue} = \texttt{glue} \qquad \texttt{label} \sqcup \texttt{citation key} = \texttt{key} \qquad \texttt{glue} \sqcup \texttt{number} = \texttt{quantity}`$
+
+A name can be any text. So if one use takes a name and the other reads a number, a length or a file, that other use decides: with `\label{#1}\vspace{#1}` the argument is a `glue`.
 
 `nothing` means that no command has read the argument yet. For `nothing` and `any` the editor offers no help ([how types are found](domains.md#argument-types)).
 

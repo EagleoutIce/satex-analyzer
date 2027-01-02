@@ -1485,6 +1485,16 @@ impl Machine<'_> {
         let param = matches!(field, Key::Param(_)) || matches!(field, Key::Text(f) if f.starts_with('p'));
         let sym = self.font_key(font, field);
         let own = self.env.value(sym);
+        if let (Value::Unknown, Key::Static(f @ ("name" | "size" | "native" | "exists"))) = (&own, field)
+            && let Some((size, name)) = self.font_request(font)
+        {
+            return match f {
+                "name" => Value::Toks(Rc::from(self.text_tokens(&name, Span::default()))),
+                "size" => Value::Dimen(size),
+                "native" => Value::Int(0),
+                _ => Value::Int(1),
+            };
+        }
         match param && self.font_unpinned_written(font, Key::Param(0)) {
             true => self.array_value(font, own),
             false => own,
@@ -1939,6 +1949,15 @@ impl Machine<'_> {
         font == 0 || self.env.get(sym).is_some()
     }
 
+    /// The size and file each path that holds `font` loaded it for. On a path that does not hold it nothing uses the
+    /// number, so the two agree on it.
+    fn font_request(&mut self, font: u32) -> Option<(Scaled, String)> {
+        let prefix = format!("{ENGINE}font{font}.tfm.");
+        let &[one] = &self.bound_shaped(&prefix, "")[..] else { return None };
+        let (size, name) = self.name(one).strip_prefix(&prefix)?.split_once('.')?;
+        Some((size.parse().ok()?, name.to_string()))
+    }
+
     /// A font is numbered by a hash of `key`, not by load order, so that runs loading the same fonts in another order
     /// agree. A taken number moves to the next, and the numbers passed are read so that caches depend on them. `None`
     /// when all are taken.
@@ -2267,6 +2286,9 @@ impl Machine<'_> {
             }
         };
         self.font_added(font);
+        if let (Some(size), Value::Int(0)) = (size, &native) {
+            self.set_font_field(font, Key::Text(&format!("tfm.{size}.{name}")), Value::Int(1));
+        }
         self.set_font_field(font, "name", Value::Toks(Rc::from(self.text_tokens(name, Span::default()))));
         self.set_font_field(font, "size", size.map_or(Value::Unknown, Value::Dimen));
         self.set_font_field(font, "dsize", design.map_or(Value::Unknown, Value::Dimen));

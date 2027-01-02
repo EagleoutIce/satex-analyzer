@@ -210,7 +210,7 @@ features
             "mypackage/draft"
             "mypackage/final" {initial true}
             "mypackage/wide"
-    // one holds, the last set (mypackage/\ifmy@draft): "mypackage/draft" | "mypackage/final"
+    // one holds, in whatever order given (mypackage/\ifmy@draft): "mypackage/final" over "mypackage/draft"
     // overrides: "mypackage/draft" "mypackage/final"
 ```
 
@@ -223,7 +223,7 @@ SaTeX loads the package alone, without options, in the class `load.alone`, sets 
 | `sets`, `loads`, `passes` | the switches it sets, the packages it loads, the options it passes on |
 | `governs` | the commands that are defined differently when it is set |
 | `errors` | errors it always raises |
-| `overrides`, `group` | features that replace each other. The one LaTeX runs last wins: `\ProcessOptions` runs options in the order the package declared them, `\ProcessOptions*` and key setters in yours |
+| `overrides`, `group` | features that replace each other. The one LaTeX runs last wins: `\ProcessOptions` runs options in the order the package declared them (the model says `in whatever order given`), `\ProcessOptions*` and key setters in yours (`the last set`) |
 | `excludes`, `may_exclude` | features that raise an error together. `may_exclude` depends on a value SaTeX does not know |
 | `usage`, `may` | `load`: may only be set while loading. `may`: exists only on some paths |
 | `effects`, `note` | how sure the row is (`exact`, `may`, `unknown`, `none`), and what was not tried |
@@ -686,7 +686,7 @@ $ satex slice -f samples/paper.tex '\ifdraft'
 
 \RequirePackage{xcolor}
 
-… 59 more lines omitted
+… 57 more lines omitted
 ```
 
 SaTeX keeps every line it cannot show to be unnecessary, so that the target comes out the same, numbers included. That keeps the definitions, packages and `.aux` writers it needs, the surrounding environment and paragraph, and commands that advanced counters.

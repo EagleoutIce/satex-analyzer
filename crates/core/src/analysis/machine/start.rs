@@ -397,6 +397,7 @@ impl<'a> Machine<'a> {
             par_kept: false,
             open_spaces: Vec::new(),
             taken_space: None,
+            inserted: None,
             gaps: HashSet::default(),
             pdf_string: false,
             last_file: None,

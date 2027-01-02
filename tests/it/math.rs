@@ -120,3 +120,55 @@ fn lua_arithmetic() {
         ],
     );
 }
+
+/// The rows of a document whose date is unknown, each as `kind detail`.
+fn undated(tag: &str, body: &str) -> Option<Vec<String>> {
+    if !installed() {
+        return None;
+    }
+    let source = format!("\\documentclass{{article}}\n\\begin{{document}}\n{body}\n\\end{{document}}\n");
+    let dir = crate::support::scratch_dir(crate::support::tmp_root().join(tag));
+    std::fs::write(dir.join("main.tex"), source).unwrap();
+    let args = ["query", "typeset", "--format", "json", "-f", "main.tex", "--set", "clock=unknown"];
+    let out = crate::support::satex().args(args).current_dir(&dir).output().unwrap();
+    let found: Vec<serde_json::Value> = serde_json::from_slice(&out.stdout).unwrap();
+    let text = |r: &serde_json::Value, field: &str| r[field].as_str().unwrap_or_default().to_string();
+    Some(found.iter().map(|r| format!("{} {}", text(r, "kind"), text(r, "detail"))).collect())
+}
+
+#[test]
+fn a_choice_of_short_texts_fills_no_page() {
+    let Some(rows) = undated("undated-short", "\\ifnum\\month=12 a\\else c\\fi") else { return };
+    assert_eq!(rows, ["paragraph {a|c}", "page page 1"]);
+}
+
+#[test]
+fn a_paragraph_of_a_choice_alone_ends_at_its_blank_line() {
+    let Some(rows) = undated("undated-alone", "\\ifnum\\month=12 a\\else c\\fi\n\nEnde.") else { return };
+    assert_eq!(rows, ["paragraph {a|c}", "paragraph Ende.", "page page 1"]);
+}
+
+/// The two arms are one text, set on different pages.
+#[test]
+fn a_text_after_a_page_break_of_one_arm_is_one_paragraph() {
+    let body = "Vor.\n\\ifnum\\month=12 \\newpage\\fi\nHier.";
+    let Some(rows) = undated("undated-page", body) else { return };
+    assert_eq!(rows.iter().filter(|r| r.contains("Hier")).collect::<Vec<_>>(), ["paragraph Hier."], "{rows:?}");
+}
+
+/// A font one arm loads is the same font when the next paragraph asks for it again.
+#[test]
+fn a_font_one_arm_loaded_has_its_sizes_in_the_next_paragraph() {
+    let body = "Ein \\ifnum\\month=12 \\emph{Token}.\\else Token.\\fi\n\n\
+                Ein \\ifnum\\month=12 \\emph{Token} \\else\\fi Token.";
+    let Some(rows) = undated("undated-font", body) else { return };
+    assert_eq!(rows, ["paragraph Ein Token.", "paragraph Ein {Token |}Token.", "page page 1"]);
+}
+
+/// `\textbf` takes the space before it off and puts it back (`\unskip`, `\hskip`): the line holds it once.
+#[test]
+fn a_space_an_arm_takes_off_and_puts_back_stands_once() {
+    let body = "Ein \\ifnum\\month=12 \\textbf{a} \\else\\fi b";
+    let Some(rows) = undated("undated-space", body) else { return };
+    assert_eq!(rows, ["paragraph Ein {a |}b", "page page 1"]);
+}
