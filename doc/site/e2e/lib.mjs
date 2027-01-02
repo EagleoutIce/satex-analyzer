@@ -82,9 +82,15 @@ const browserPath = () => {
   for (const n of ['chromium', 'chromium-browser', 'google-chrome', 'google-chrome-stable']) {
     try { return execFileSync('which', [n], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch {}
   }
-  const rod = join(homedir(), '.cache/rod/browser');
-  const dir = existsSync(rod) && readdirSync(rod).find((d) => existsSync(join(rod, d, 'chrome')));
-  if (dir) return join(rod, dir, 'chrome');
+  // Downloads of other tools may be years old, with faults of a browser nobody uses any more (Chromium 128 waits for its
+  // own font service for ever): the newest.
+  const downloads = [['rod/browser', 'chrome'], ['ms-playwright', 'chrome-linux64/chrome']].flatMap(([folder, chrome]) => {
+    const dir = join(homedir(), '.cache', folder);
+    return existsSync(dir) ? readdirSync(dir).map((d) => join(dir, d, chrome)).filter((at) => existsSync(at)) : [];
+  });
+  const version = (at) => execFileSync(at, ['--version'], { encoding: 'utf8' }).match(/\d+/g).map(Number);
+  const newest = downloads.map((at) => [version(at), at]).sort(([a], [b]) => a.map((n, k) => b[k] - n).find(Boolean) ?? 0)[0];
+  if (newest) return newest[1];
   throw new Error('no Chromium found: set CHROME');
 };
 

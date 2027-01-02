@@ -136,7 +136,7 @@ async function runner(url) {
       r.hung = !!e?.hung;
       r.dead = !!e?.dead;
       if (r.hung) {
-        const at = await soon(p?.eval(`(({ example, running }) => ({ status: document.querySelector('#play-status')?.textContent.slice(0, 120), example, running }))(self.satexHealth?.() ?? {})`), 5000);
+        const at = await soon(p?.eval(`(({ example, running }) => ({ status: document.querySelector('#play-status')?.textContent.slice(0, 120), example, running, waits: self.satexStill?.() }))(self.satexHealth?.() ?? {})`), 5000);
         r.fails.push(at ? `the page then: ${JSON.stringify(at)}` : p ? 'the page answers nothing then' : 'its tab never opened');
         const { unanswered, again, threads, stack } = p?.stuck ?? {};
         r.stuck = { unanswered: unanswered?.(), again: await soon(again?.(), 2000), threads: await soon(threads?.(), 5000), stack: await soon(stack?.(), 5000), log: p?.workerLog.slice(-20) };
