@@ -30,10 +30,10 @@ class Pack(unittest.TestCase):
         self.assertEqual(calls[:2], ["cache tlver build", "cache tlver pack tlver-base.tlp"])
 
     def test_a_part_cut_off_counts_for_what_it_left(self):
-        whole = {f"layers/layer-2020-{n}/{f}": "2020 new\n" for n in "123" for f in ("id", "blobs.tlb", "2020.shard")}
-        ids, packed, _ = self.pack({**whole, "layers/layer-2021-1/blobs.tlb": "", "layers/layer-2022-1/tlpdb-2022.gz": ""})
+        whole = {f"layers/layer-2020-{n}/{f}": "2020 new\n" for n in "123" for f in ("id", "blobs.2020-10-01.tlb", "2020.shard")}
+        ids, packed, _ = self.pack({**whole, "layers/layer-2021-1/blobs.2021-11-15.tlb": "", "layers/layer-2022-1/tlpdb-2022.gz": ""})
         self.assertEqual(ids, ["2019 old", "2020 new"])
-        self.assertEqual(packed, ["2020.shard", *(f"layer-2020-{n}.tlb" for n in "123"), "layer-2021-1.tlb"])
+        self.assertEqual(packed, ["2020.shard", *(f"layer-2020-{n}.2020-10-01.tlb" for n in "123"), "layer-2021-1.2021-11-15.tlb"])
 
 
 if __name__ == "__main__":

@@ -88,8 +88,9 @@ pack)
   mkdir -p layers
   find layers -name 'tlpdb-*.gz' -exec cp {} . \;
   find layers -name '*.shard' -exec cp {} cache/tlver/local/ \;
-  find layers -name blobs.tlb | while read -r blobs; do
-    cp "$blobs" "cache/tlver/local/$(basename "$(dirname "$blobs")").tlb"
+  # `blobs.KERNEL.tlb` of each part: what its runs under that kernel found
+  find layers -name 'blobs.*.tlb' | while read -r blobs; do
+    cp "$blobs" "cache/tlver/local/$(basename "$(dirname "$blobs")").$(basename "$blobs" | cut -d. -f2-)"
   done
   # a release is done when each of its parts ran to its end
   for year in $(cat layers/layer-*/id 2>/dev/null | cut -d' ' -f1 | sort | uniq -c | awk -v n=$PARTS '$1 == n { print $2 }'); do

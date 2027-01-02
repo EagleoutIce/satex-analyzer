@@ -1,4 +1,4 @@
-use super::extract::{Blob, Blobs, FileRow, Shard, Status, build};
+use super::extract::{Blob, Blobs, FileRow, Shard, Status};
 use super::testdb::Mem;
 use super::*;
 
@@ -18,6 +18,13 @@ fn blob(status: Status, names: &[&str]) -> Blob {
 
 /// The soundness core: a release whose extraction did not settle a name is
 /// unknown, never absent; only a settled release without it is "no".
+/// [`extract::build`] of blobs in memory.
+fn build(shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store, DbError> {
+    let of =
+        |kernel: &str| blobs.iter().filter(|((_, k), _)| k == kernel).map(|(k, b)| (k.clone(), b.clone())).collect();
+    extract::build(shards, |kernel| Ok(of(kernel)), force)
+}
+
 #[test]
 fn presence_is_three_valued() {
     let db = Mem::new()
@@ -222,8 +229,8 @@ fn a_layer_of_another_layout_is_stale_and_dropped() {
     let old = OldShard("tlver-1".into(), VersionInfo::default(), vec![OldRow("a.sty".into(), "a".into(), 1, None)]);
     let raw = postcard::to_allocvec(&old).unwrap();
     std::fs::write(dir.join("2019-0.shard"), zstd::bulk::compress(&raw, 3).unwrap()).unwrap();
-    assert!(matches!(Layer(dir.to_path_buf()).load(), Err(DbError::Stale(_))));
-    assert!(Layer(dir.to_path_buf()).load_current().unwrap().0.is_empty());
+    assert!(matches!(Layer(dir.to_path_buf()).shards(), Err(DbError::Stale(_))));
+    assert!(Layer(dir.to_path_buf()).shards_current().unwrap().is_empty());
     assert!(!dir.exists());
 }
 
@@ -309,6 +316,83 @@ fn a_pack_of_unchanged_facts_is_the_same_bytes() {
     std::fs::remove_file(path).unwrap();
     local.save_shard(&shard(2026, "k26", &[("tex/latex/x/x.sty", 9)])).unwrap();
     assert!(packed("3.tlp") != first, "a changed file is published");
+}
+
+/// Reading a release unpacked the blobs of every release: gigabytes, which ended the machines that extract them. Here the
+/// other kernel's part is damaged, and nobody notices who does not ask for it.
+#[test]
+fn a_release_is_read_without_the_blobs_of_the_others() {
+    use super::extract::{Layer, check, pack};
+    let root = crate::util::TestDir::new("tlver-parts");
+    let base = Layer(root.join("base"));
+    base.save_shard(&shard(2025, "k25", &[("tex/latex/x/x.sty", 1)])).unwrap();
+    base.save_shard(&shard(2026, "k26", &[("tex/latex/x/x.sty", 2)])).unwrap();
+    base.save_blobs(&[((1, "k25".into()), blob(Status::Ok, &["old"]))].into()).unwrap();
+    base.save_blobs(&[((2, "k26".into()), blob(Status::Ok, &["new"]))].into()).unwrap();
+    let damaged = |layer: &Layer| {
+        let names = |k: &str| layer.blobs(k).map(|b| b.into_values().flat_map(|b| b.names).count());
+        assert_eq!(layer.shards().unwrap().len(), 2);
+        assert_eq!(names("k25").unwrap(), 1);
+        assert!(matches!(names("k26"), Err(DbError::Corrupt(_))));
+    };
+    pack(&root, &root.join("p.tlp")).unwrap();
+    std::fs::write(root.join("base/blobs.k26.tlb"), b"damaged").unwrap();
+    damaged(&base);
+    let good = std::fs::read(root.join("p.tlp")).unwrap();
+    let at = |bytes: &[u8]| check(&root.join("p.tlp"), bytes);
+    at(&good).unwrap();
+    // one bit of each place on the way, and every kind of short file
+    for i in (0..good.len()).step_by(7) {
+        let mut bad = good.clone();
+        bad[i] ^= 1;
+        assert!(at(&bad).is_err(), "byte {i} of {}", good.len());
+        assert!(at(&good[..i]).is_err(), "cut at {i}");
+    }
+    let mut bytes = good;
+    // the last part is the newest kernel's
+    let end = bytes.len();
+    bytes[end - 20..].fill(0);
+    let fetched = Layer(root.join("fetched"));
+    std::fs::create_dir_all(&fetched.0).unwrap();
+    std::fs::write(fetched.0.join("p.tlp"), bytes).unwrap();
+    damaged(&fetched);
+}
+
+/// A pack of before the parts, one compressed list of everything, still says all it knew.
+#[test]
+fn a_pack_without_parts_is_still_read() {
+    use super::extract::{Layer, pack};
+    let root = crate::util::TestDir::new("tlver-whole");
+    let old = Layer(root.join("base"));
+    std::fs::create_dir_all(&old.0).unwrap();
+    let shards = vec![shard(2025, "k25", &[("tex/a.sty", 1)]), shard(2026, "k26", &[("tex/a.sty", 2)])];
+    let blobs = [((1u64, "k25"), blob(Status::Ok, &["a"])), ((2, "k26"), blob(Status::Ok, &["a", "b"]))].to_vec();
+    let raw = postcard::to_allocvec(&(shards, EXTRACTOR, blobs)).unwrap();
+    std::fs::write(old.0.join("base.tlp"), zstd::bulk::compress(&raw, 3).unwrap()).unwrap();
+    pack(&root, &root.join("new.tlp")).unwrap();
+    let new = Layer(root.join("new"));
+    std::fs::create_dir_all(&new.0).unwrap();
+    std::fs::rename(root.join("new.tlp"), new.0.join("base.tlp")).unwrap();
+    for layer in [old, new] {
+        let names = |k: &str| layer.blobs(k).unwrap().into_values().flat_map(|b| b.names).count();
+        assert_eq!((layer.shards().unwrap().len(), names("k25"), names("k26"), names("k27")), (2, 1, 2, 0));
+    }
+}
+
+/// What one extraction found is added to what the others did: a run cut short never hides one that ended.
+#[test]
+fn layers_join_run_by_run() {
+    use super::extract::{Layer, build_layers};
+    let root = crate::util::TestDir::new("tlver-join");
+    let (base, local) = (Layer(root.join("base")), Layer(root.join("local")));
+    base.save_shard(&shard(2026, "k", &[("tex/latex/x/x.sty", 1)])).unwrap();
+    base.save_blobs(&[((1, "k".into()), blob(Status::Ok, &["a"]))].into()).unwrap();
+    let cut: Blobs = [((1, "k".into()), blob(Status::Partial("budget".into()), &["b"]))].into();
+    local.merge("k", &cut, &Default::default()).unwrap();
+    let store = build_layers(&root, true).unwrap();
+    assert_eq!((store.runs[0].settled, store.runs[0].partial.len()), (1, 0));
+    let db = Db::open(store.encode()).unwrap();
+    assert!(["a", "b"].iter().all(|n| db.name(n)[0].presence.at(0) == Avail::Yes));
 }
 
 /// The speed budget: a document asks a few hundred names of every release at
@@ -441,12 +525,13 @@ fn first_format_is_refused() {
     let blobs_v1: Vec<((u64, String), BlobV1)> =
         vec![((1, "k".into()), (Status::Ok, vec![("x".into(), NameKind::Macro)]))];
     std::fs::write(dir.join("blobs.tlb"), zst(postcard::to_allocvec(&blobs_v1).unwrap())).unwrap();
-    assert!(matches!(Layer(dir.to_path_buf()).load(), Err(DbError::Stale(_))));
+    assert!(matches!(Layer(dir.to_path_buf()).blobs("k"), Err(DbError::Stale(_))));
     std::fs::remove_file(dir.join("blobs.tlb")).unwrap();
     let mut old = shard(2025, "k", &[]);
     old.extractor = "tlver-1".into();
     std::fs::write(dir.join("p.tlp"), zst(postcard::to_allocvec(&(vec![old], blobs_v1)).unwrap())).unwrap();
-    assert!(matches!(Layer(dir.to_path_buf()).load(), Err(DbError::Stale(e)) if e == "tlver-1"));
+    assert!(matches!(Layer(dir.to_path_buf()).shards(), Err(DbError::Stale(e)) if e == "tlver-1"));
+    assert!(matches!(Layer(dir.to_path_buf()).blobs("k"), Err(DbError::Stale(e)) if e == "tlver-1"));
 }
 
 /// Two builds of the same layers give the same bytes and the same row order: `tlver query` listed a

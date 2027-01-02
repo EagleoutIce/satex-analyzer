@@ -133,19 +133,19 @@ fn writers_of_one_file_share_no_temporary() {
         crate::support::scratch_dir(crate::support::tmp_root().join(format!("satex-atomic-{}", std::process::id())));
     let layer = &Layer(dir.clone());
     let blobs: &Blobs =
-        &(0..ENTRIES).map(|n| ((n, n.to_string()), Blob { status: Status::Ok, ..Blob::default() })).collect();
+        &(0..ENTRIES).map(|n| ((n, "k".to_string()), Blob { status: Status::Ok, ..Blob::default() })).collect();
     std::thread::scope(|scope| {
         for _ in 0..WRITERS {
             scope.spawn(move || {
                 for _ in 0..ROUNDS {
                     layer.save_blobs(blobs).expect("every write lands");
-                    assert_eq!(layer.load().expect("a reader sees a whole file").1.len(), blobs.len());
+                    assert_eq!(layer.blobs("k").expect("a reader sees a whole file").len(), blobs.len());
                 }
             });
         }
     });
     let left: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
-    assert_eq!(left, ["blobs.tlb"], "no temporary stays");
+    assert_eq!(left, ["blobs.k.tlb"], "no temporary stays");
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -164,11 +164,11 @@ fn extractions_keep_each_others_runs() {
                     let blob = Blob { status: Status::Ok, ..Blob::default() };
                     let own: Blobs = [((writer * ROUNDS + round, "k".to_string()), blob)].into_iter().collect();
                     let asked = [(writer.to_string(), round.to_string())].into_iter().collect();
-                    layer.merge(&own, &asked).expect("every merge lands");
+                    layer.merge("k", &own, &asked).expect("every merge lands");
                 }
             });
         }
     });
-    assert_eq!(layer.load().unwrap().1.len() as u64, WRITERS * ROUNDS);
+    assert_eq!(layer.blobs("k").unwrap().len() as u64, WRITERS * ROUNDS);
     let _ = std::fs::remove_dir_all(&dir);
 }

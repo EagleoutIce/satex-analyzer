@@ -58,7 +58,7 @@ The folder holds `texmf-dist` and `tlpkg`. `--only` limits the work to some pack
 
 ## Where the database lives
 
-It is in `<cache>/tlver/` (`SATEX_CACHE=DIR` uses `DIR/tlver`). Copy that folder to use it on a machine without network access. `base/` is the download, `local/` what you extracted, which wins for the same release, and `db.tlv` both joined.
+It is in `<cache>/tlver/` (`SATEX_CACHE=DIR` uses `DIR/tlver`). Copy that folder to use it on a machine without network access. `base/` is the download, `local/` what you extracted, which wins for the same release, and `db.tlv` both joined. What the runs found is kept apart for each release, so working on one release reads only that one.
 
 `fetch` downloads from SaTeX's GitHub releases and checks the SHA-256. `--url` takes another address or a local file, with `--sha256` for an `https://` one. The playground on the website downloads the database itself when you open a package or set a release.
 

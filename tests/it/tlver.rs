@@ -43,7 +43,7 @@ fn options_survive_process_options() {
     let version = VersionInfo { year: 2026, id: "t".into(), kernel_date: "k".into(), release: "k".into() };
     let shard = Shard { extractor: EXTRACTOR.into(), version, files };
     let blobs: Blobs = (0..).zip(blobs).map(|(digest, (_, b))| ((digest, "k".to_string()), b)).collect();
-    let db = Db::open(build(vec![shard], &blobs, true).unwrap().encode()).unwrap();
+    let db = Db::open(build(vec![shard], |_| Ok(blobs.clone()), true).unwrap().encode()).unwrap();
     assert_eq!(db.option("tlvopt.sty", "alpha").at(0), Avail::Yes);
     assert_eq!(db.option("tlvopt.sty", "gamma").at(0), Avail::Unknown);
     assert!(db.loads("tlvopt.sty").iter().any(|l| l.provider.file.ends_with("/keyval.sty")));

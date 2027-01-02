@@ -14,6 +14,7 @@ pub use satex_tex::tlver::extract::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 /// A file of one release's tree.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,26 +95,36 @@ impl Blob {
 /// may define other names (`\IfFormatAtLeast`), so they are run again.
 pub type Blobs = HashMap<(u64, String), Blob>;
 
-/// Blobs as a file holds them: after the extractor's name, so another extractor's are refused unread.
-type BlobFile = (String, BlobList);
-
-/// Blobs in key order.
-type BlobList = Vec<((u64, String), Blob)>;
-
 fn save<T: Serialize>(path: &Path, value: &T) -> Result<(), DbError> {
     let raw = postcard::to_allocvec(value).map_err(|e| DbError::Corrupt(e.to_string()))?;
     Ok(crate::util::write_atomic(path, &zstd::bulk::compress(&raw, ZSTD_LEVEL)?)?)
 }
 
-/// The shards and blobs of the `base` then the `local` layer of `dir`.
-fn load_layers(dir: &Path) -> Result<(Vec<Shard>, Blobs), DbError> {
-    let (mut shards, mut blobs) = (Vec::new(), Blobs::new());
-    for layer in ["base", "local"].map(|l| Layer(dir.join(l))) {
-        let (s, b) = layer.load_current()?;
-        shards.extend(s);
-        blobs.extend(b);
+fn layers(dir: &Path) -> [Layer; 2] {
+    ["base", "local"].map(|l| Layer(dir.join(l)))
+}
+
+/// The shards of the `base` then the `local` layer of `dir`.
+fn load_shards(dir: &Path) -> Result<Vec<Shard>, DbError> {
+    let found: Result<Vec<_>, _> = layers(dir).iter().map(Layer::shards_current).collect();
+    Ok(found?.concat())
+}
+
+/// What both layers of `dir` know of the runs under `kernel`.
+fn load_blobs(dir: &Path, kernel: &str) -> Result<Blobs, DbError> {
+    let [base, local] = layers(dir);
+    let mut all = base.blobs_current(kernel)?;
+    join_all(&mut all, local.blobs_current(kernel)?);
+    Ok(all)
+}
+
+fn join_all(all: &mut Blobs, more: impl IntoIterator<Item = ((u64, String), Blob)>) {
+    for (key, blob) in more {
+        match all.get_mut(&key) {
+            Some(old) => join(old, blob),
+            None => drop(all.insert(key, blob)),
+        }
     }
-    Ok((shards, blobs))
 }
 
 fn raw(path: &Path) -> Result<Vec<u8>, DbError> {
@@ -141,54 +152,136 @@ fn current(shards: &[Shard]) -> Result<(), DbError> {
     }
 }
 
-/// A layer of the database: `base` (fetched) or `local` (extracted here).
+/// A database to download (`*.tlp`): the extractor, then the shards as part [`RELEASES`] and the blobs of each kernel as
+/// the part of its date. Each part is compressed on its own, so a reader unpacks the kernels it asks for.
+type Pack<'a> = (&'a str, Vec<Part<'a>>);
+
+/// Its name, the SHA-256 of its bytes, and those.
+type Part<'a> = (&'a str, String, &'a [u8]);
+
+const RELEASES: &str = "releases";
+
+/// The bytes of the part `name`, if the pack has it. A part that is not the one that was packed is refused.
+fn part(path: &Path, parts: &[Part], name: &str) -> Result<Option<Vec<u8>>, DbError> {
+    let Some((_, sum, bytes)) = parts.iter().find(|(of, ..)| *of == name) else { return Ok(None) };
+    if crate::util::digest::sha256(bytes) != *sum {
+        let hint = "`satex cache tlver fetch` downloads it again";
+        return Err(DbError::Corrupt(format!("{}: {name} is damaged, {hint}", path.display())));
+    }
+    unpacked(bytes).map(Some)
+}
+
+fn packed_shards(path: &Path, parts: &[Part]) -> Result<Vec<Shard>, DbError> {
+    let raw = part(path, parts, RELEASES)?;
+    let raw = raw.ok_or_else(|| DbError::Corrupt(format!("{}: names no releases", path.display())))?;
+    decode(path, &raw)
+}
+
+/// Whether the downloaded pack `bytes` is whole: each part is the one that was packed and can be read, and each release
+/// has its runs. Its first fault otherwise.
+pub fn check(path: &Path, bytes: &[u8]) -> Result<(), DbError> {
+    let Some(pack) = parts(path, bytes)? else {
+        let raw = unpacked(bytes)?;
+        return read_blobs(path, whole(path, &raw)?.1, "").map(drop);
+    };
+    let shards = packed_shards(path, &pack)?;
+    current(&shards)?;
+    for kernel in shards.iter().map(|s| s.version.kernel_date.as_str()).collect::<BTreeSet<_>>() {
+        let raw = part(path, &pack, kernel)?;
+        let raw = raw.ok_or_else(|| DbError::Corrupt(format!("{}: lacks the runs of {kernel}", path.display())))?;
+        read_blobs(path, &raw, "")?;
+    }
+    Ok(())
+}
+
+fn packed<T: Serialize>(value: &T) -> Result<Vec<u8>, DbError> {
+    let raw = postcard::to_allocvec(value).map_err(|e| DbError::Corrupt(e.to_string()))?;
+    Ok(zstd::bulk::compress(&raw, ZSTD_LEVEL)?)
+}
+
+fn unpacked(bytes: &[u8]) -> Result<Vec<u8>, DbError> {
+    zstd::stream::decode_all(bytes).map_err(|e| DbError::Corrupt(e.to_string()))
+}
+
+/// The parts of a pack. None for one of before the parts, which is compressed as a whole.
+fn parts<'a>(path: &Path, bytes: &'a [u8]) -> Result<Option<Vec<Part<'a>>>, DbError> {
+    const ZSTD: [u8; 4] = [0x28, 0xb5, 0x2f, 0xfd];
+    if bytes.starts_with(&ZSTD) {
+        return Ok(None);
+    }
+    let named = postcard::take_from_bytes::<&str>(bytes).map_err(|e| unread(path, bytes, e))?.0;
+    if named != EXTRACTOR {
+        return Err(DbError::Stale(named.into()));
+    }
+    postcard::from_bytes::<Pack>(bytes).map(|pack| Some(pack.1)).map_err(|e| unread(path, bytes, e))
+}
+
+/// A layer of the database: `base` (fetched) or `local` (extracted here). It holds one `*.shard` for each release, the
+/// blobs of each kernel's runs in `NAME.KERNEL.tlb`, and packs.
 pub struct Layer(pub PathBuf);
 
 impl Layer {
-    /// Its shards (`*.shard`, and those of packs `*.tlp`) and blobs (`*.tlb`, packs').
-    pub fn load(&self) -> Result<(Vec<Shard>, Blobs), DbError> {
-        let (mut shards, mut blobs) = (Vec::new(), Blobs::new());
-        let Ok(dir) = std::fs::read_dir(&self.0) else { return Ok((shards, blobs)) };
-        let mut paths: Vec<PathBuf> = dir.flatten().map(|e| e.path()).collect();
+    fn files(&self, ending: &str) -> Vec<PathBuf> {
+        let dir = std::fs::read_dir(&self.0).into_iter().flatten().flatten().map(|e| e.path());
+        let mut paths: Vec<PathBuf> = dir.filter(|p| p.extension().is_some_and(|e| e == ending)).collect();
         paths.sort();
-        for path in paths {
-            match path.extension().and_then(|e| e.to_str()) {
-                Some("shard") => {
-                    shards.push(decode(&path, &raw(&path)?)?);
-                    current(&shards)?;
-                }
-                // a pack: its shards, then the blob file
-                Some("tlp") => {
-                    let raw = raw(&path)?;
-                    let (s, rest): (Vec<Shard>, _) =
-                        postcard::take_from_bytes(&raw).map_err(|e| unread(&path, &raw, e))?;
-                    current(&s)?;
-                    shards.extend(s);
-                    blobs.extend(Self::blobs(&path, rest)?);
-                }
-                Some("tlb") => blobs.extend(Self::blobs(&path, &raw(&path)?)?),
-                _ => {}
+        paths
+    }
+    pub fn shards(&self) -> Result<Vec<Shard>, DbError> {
+        let mut shards: Vec<Shard> = Vec::new();
+        for path in self.files("shard") {
+            shards.push(decode(&path, &raw(&path)?)?);
+        }
+        for path in self.files("tlp") {
+            let bytes = std::fs::read(&path)?;
+            match parts(&path, &bytes)? {
+                Some(pack) => shards.extend(packed_shards(&path, &pack)?),
+                None => shards.extend(whole(&path, &unpacked(&bytes)?)?.0),
             }
         }
-        Ok((shards, blobs))
+        current(&shards)?;
+        Ok(shards)
     }
-    fn blobs(path: &Path, raw: &[u8]) -> Result<BlobList, DbError> {
-        let extractor = extractor_of(raw);
-        if extractor != EXTRACTOR {
-            return Err(DbError::Stale(format!("{extractor} ({})", path.display())));
+    /// What it knows of the runs under `kernel`. The other kernels' blobs are not unpacked: those of all releases are
+    /// gigabytes.
+    pub fn blobs(&self, kernel: &str) -> Result<Blobs, DbError> {
+        let mut all = Blobs::new();
+        for path in self.files("tlp") {
+            let bytes = std::fs::read(&path)?;
+            match parts(&path, &bytes)? {
+                Some(pack) => {
+                    if let Some(raw) = part(&path, &pack, kernel)? {
+                        join_all(&mut all, read_blobs(&path, &raw, kernel)?);
+                    }
+                }
+                None => join_all(&mut all, read_blobs(&path, whole(&path, &unpacked(&bytes)?)?.1, kernel)?),
+            }
         }
-        Ok(decode::<BlobFile>(path, raw)?.1)
+        for path in self.files("tlb") {
+            let of = path.file_stem().and_then(|s| s.to_str()?.split_once('.'));
+            if of.is_none_or(|(_, of)| of == kernel) {
+                join_all(&mut all, read_blobs(&path, &raw(&path)?, kernel)?);
+            }
+        }
+        Ok(all)
     }
-    /// [`Layer::load`], with a layer another extractor wrote dropped: its runs are redone, never misread.
-    pub fn load_current(&self) -> Result<(Vec<Shard>, Blobs), DbError> {
-        match self.load() {
-            Err(DbError::Stale(found)) => {
-                eprintln!("satex: {} was written by {found}: removed, its runs are made again", self.0.display());
+    /// `found`, or nothing where another extractor wrote this layer. It is dropped then: its runs are made again, never
+    /// misread.
+    fn or_fresh<T: Default>(&self, found: Result<T, DbError>) -> Result<T, DbError> {
+        match found {
+            Err(DbError::Stale(by)) => {
+                eprintln!("satex: {} was written by {by}: removed, its runs are made again", self.0.display());
                 std::fs::remove_dir_all(&self.0)?;
-                Ok((Vec::new(), Blobs::new()))
+                Ok(T::default())
             }
             other => other,
         }
+    }
+    pub fn shards_current(&self) -> Result<Vec<Shard>, DbError> {
+        self.or_fresh(self.shards())
+    }
+    pub fn blobs_current(&self, kernel: &str) -> Result<Blobs, DbError> {
+        self.or_fresh(self.blobs(kernel))
     }
     pub fn save_shard(&self, shard: &Shard) -> Result<PathBuf, DbError> {
         std::fs::create_dir_all(&self.0)?;
@@ -210,27 +303,28 @@ impl Layer {
     fn save_answered(&self, answered: &BTreeSet<(String, String)>) -> Result<(), DbError> {
         save(&self.0.join("answered.list"), &(EXTRACTOR, answered))
     }
+    fn blob_file(&self, kernel: &str) -> PathBuf {
+        self.0.join(format!("blobs.{kernel}.tlb"))
+    }
     pub fn save_blobs(&self, blobs: &Blobs) -> Result<(), DbError> {
         std::fs::create_dir_all(&self.0)?;
-        save(&self.0.join("blobs.tlb"), &(EXTRACTOR, sorted(blobs)))
-    }
-    /// Adds `blobs` and `answered` to what is there: other processes write the same files while this one
-    /// runs, so what was read at its start is stale by now.
-    pub fn merge(&self, blobs: &Blobs, answered: &BTreeSet<(String, String)>) -> Result<(), DbError> {
-        let _lock = lock(self.0.parent().unwrap_or(&self.0))?;
-        std::fs::create_dir_all(&self.0)?;
-        let path = self.0.join("blobs.tlb");
-        let mut all: Blobs = match path.exists() {
-            true => Self::blobs(&path, &raw(&path)?).map(|b| b.into_iter().collect::<Blobs>()).unwrap_or_default(),
-            false => Blobs::new(),
-        };
-        for (key, blob) in blobs {
-            match all.get_mut(key) {
-                Some(old) => join(old, blob.clone()),
-                None => drop(all.insert(key.clone(), blob.clone())),
-            }
+        let kernels: BTreeSet<&str> = blobs.keys().map(|(_, kernel)| kernel.as_str()).collect();
+        for kernel in kernels {
+            save(&self.blob_file(kernel), &(EXTRACTOR, sorted(blobs, kernel)))?;
         }
-        save(&path, &(EXTRACTOR, sorted(&all)))?;
+        Ok(())
+    }
+    /// Adds `blobs`, all of runs under `kernel`, and `answered` to what is there: other processes write the same files
+    /// while this one runs, so what was read at its start is stale by now.
+    pub fn merge(&self, kernel: &str, blobs: &Blobs, answered: &BTreeSet<(String, String)>) -> Result<(), DbError> {
+        let _lock = lock(self.0.parent().unwrap_or(&self.0))?;
+        let path = self.blob_file(kernel);
+        let mut all = Blobs::new();
+        if path.exists() {
+            all.extend(raw(&path).and_then(|raw| read_blobs(&path, &raw, kernel)).unwrap_or_default());
+        }
+        join_all(&mut all, blobs.iter().map(|(key, blob)| (key.clone(), blob.clone())));
+        self.save_blobs(&all)?;
         let mut list = self.answered();
         let known = list.len();
         list.extend(answered.iter().cloned());
@@ -239,6 +333,34 @@ impl Layer {
         }
         Ok(())
     }
+}
+
+/// The blobs of `kernel` in a list with its extractor's name. Each is decoded on its own and the others are dropped at
+/// once: a list of all releases takes gigabytes.
+fn read_blobs(path: &Path, raw: &[u8], kernel: &str) -> Result<Blobs, DbError> {
+    let extractor = extractor_of(raw);
+    if extractor != EXTRACTOR {
+        return Err(DbError::Stale(format!("{extractor} ({})", path.display())));
+    }
+    let damaged = |e: postcard::Error| unread(path, raw, e);
+    let ((_, count), mut rest) = postcard::take_from_bytes::<(&str, usize)>(raw).map_err(damaged)?;
+    let mut found = Blobs::new();
+    for _ in 0..count {
+        let (row, next): (((u64, &str), Blob), _) = postcard::take_from_bytes(rest).map_err(damaged)?;
+        rest = next;
+        let ((digest, of), blob) = row;
+        if of == kernel {
+            found.insert((digest, of.into()), blob);
+        }
+    }
+    Ok(found)
+}
+
+/// A pack of before the parts: its shards, then the list of all blobs.
+fn whole<'a>(path: &Path, raw: &'a [u8]) -> Result<(Vec<Shard>, &'a [u8]), DbError> {
+    let (shards, blobs): (Vec<Shard>, _) = postcard::take_from_bytes(raw).map_err(|e| unread(path, raw, e))?;
+    current(&shards)?;
+    Ok((shards, blobs))
 }
 
 /// The write lock of the database directory `dir`, held until the file is dropped.
@@ -252,7 +374,7 @@ fn lock(dir: &Path) -> std::io::Result<std::fs::File> {
 /// Writes base and local layers of `dir` as one pack to `out`: one shard a year, and only the runs these ask for.
 /// A year whose files did not change keeps the earlier shard, so unchanged facts are the same bytes.
 pub fn pack(dir: &Path, out: &Path) -> Result<(), DbError> {
-    let (shards, mut blobs) = load_layers(dir)?;
+    let shards = load_shards(dir)?;
     let mut years: BTreeMap<super::Year, Shard> = BTreeMap::new();
     for s in shards {
         if years.get(&s.version.year).is_none_or(|old| !old.same_facts(&s)) {
@@ -260,14 +382,25 @@ pub fn pack(dir: &Path, out: &Path) -> Result<(), DbError> {
         }
     }
     let shards: Vec<Shard> = years.into_values().collect();
-    let asked: std::collections::HashSet<(u64, &str)> =
-        shards.iter().flat_map(|s| s.files.iter().map(|f| (f.digest, s.version.kernel_date.as_str()))).collect();
-    blobs.retain(|(digest, kernel), _| asked.contains(&(*digest, kernel.as_str())));
-    save(out, &(&shards, EXTRACTOR, sorted(&blobs)))
+    let mut asked: BTreeMap<&str, std::collections::HashSet<u64>> = BTreeMap::new();
+    for s in &shards {
+        asked.entry(&s.version.kernel_date).or_default().extend(s.files.iter().map(|f| f.digest));
+    }
+    let mut found = vec![(RELEASES, packed(&shards)?)];
+    for (kernel, files) in asked {
+        let mut blobs = load_blobs(dir, kernel)?;
+        blobs.retain(|(digest, _), _| files.contains(digest));
+        found.push((kernel, packed(&(EXTRACTOR, sorted(&blobs, kernel)))?));
+    }
+    let listed = found.iter().map(|(name, bytes)| (*name, crate::util::digest::sha256(bytes), bytes.as_slice()));
+    let pack: Pack = (EXTRACTOR, listed.collect());
+    let bytes = postcard::to_allocvec(&pack).map_err(|e| DbError::Corrupt(e.to_string()))?;
+    Ok(crate::util::write_atomic(out, &bytes)?)
 }
 
-fn sorted(blobs: &Blobs) -> Vec<(&(u64, String), &Blob)> {
-    let mut list: Vec<_> = blobs.iter().collect();
+/// The blobs of `kernel`, in key order.
+fn sorted<'b>(blobs: &'b Blobs, kernel: &str) -> Vec<(&'b (u64, String), &'b Blob)> {
+    let mut list: Vec<_> = blobs.iter().filter(|((_, of), _)| of == kernel).collect();
     list.sort_by(|a, b| a.0.cmp(b.0));
     list
 }
@@ -290,14 +423,18 @@ pub fn build_dir(dir: &Path, force: bool) -> Result<(Store, PathBuf), DbError> {
 
 /// The database of the layers under `dir`, not written.
 pub fn build_layers(dir: &Path, force: bool) -> Result<Store, DbError> {
-    let (shards, blobs) = load_layers(dir)?;
-    build(shards, &blobs, force)
+    build(load_shards(dir)?, |kernel| load_blobs(dir, kernel), force)
 }
 
 /// The interval-encoded database of `shards`. Per release index `i`, a present file sets bit `i` of its package,
 /// and a file run to its end under the release's kernel settles its names, reads and loads at `i`. A file the
-/// release lacks settles them as absent.
-pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store, DbError> {
+/// release lacks settles them as absent. `blobs` gives those of one kernel, asked for when its release is joined: never
+/// two releases' at once.
+pub fn build(
+    mut shards: Vec<Shard>,
+    mut blobs: impl FnMut(&str) -> Result<Blobs, DbError>,
+    force: bool,
+) -> Result<Store, DbError> {
     // one shard a year, the last given
     shards.reverse();
     shards.sort_by_key(|s| s.version.year);
@@ -314,13 +451,23 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
     // per path: releases shipping it, releases whose run settled it, its newest package
     let mut paths: HashMap<&str, (VerSet, VerSet, &str)> = HashMap::new();
     // what each file did, with the releases it did it in; ordered, so a database is the same bytes every build
-    let mut names: BTreeMap<(&str, &str, NameKind, Flags), VerSet> = BTreeMap::new();
-    let mut reads: BTreeMap<(&str, &str, u8), VerSet> = BTreeMap::new();
-    let mut loads: BTreeMap<(&str, &str), VerSet> = BTreeMap::new();
+    let mut words: std::collections::HashSet<Arc<str>> = Default::default();
+    let mut word = |said: &str| match words.get(said) {
+        Some(known) => known.clone(),
+        None => {
+            let new: Arc<str> = said.into();
+            words.insert(new.clone());
+            new
+        }
+    };
+    let mut names: BTreeMap<(Arc<str>, &str, NameKind, Flags), VerSet> = BTreeMap::new();
+    let mut reads: BTreeMap<(Arc<str>, &str, u8), VerSet> = BTreeMap::new();
+    let mut loads: BTreeMap<(&str, Arc<str>), VerSet> = BTreeMap::new();
     let mut runs = Vec::new();
     for (i, shard) in shards.iter().enumerate() {
         store.versions.push(shard.version.clone());
         let mut r = Runs::default();
+        let blobs = blobs(&shard.version.kernel_date)?;
         for f in &shard.files {
             let base = f.path.rsplit('/').next().unwrap_or(&f.path);
             let p = packages.entry(base.to_string()).or_default();
@@ -353,15 +500,15 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
             }
             let path = f.path.as_str();
             for (name, kind, flags) in &blob.names {
-                let set = names.entry((name.as_str(), path, *kind, *flags)).or_default();
+                let set = names.entry((word(name), path, *kind, *flags)).or_default();
                 *set = set.with(i);
             }
             for (name, bits) in &blob.reads {
-                let set = reads.entry((name.as_str(), path, *bits)).or_default();
+                let set = reads.entry((word(name), path, *bits)).or_default();
                 *set = set.with(i);
             }
             for loaded in &blob.loads {
-                let set = loads.entry((path, loaded.as_str())).or_default();
+                let set = loads.entry((path, word(loaded))).or_default();
                 *set = set.with(i);
             }
         }
@@ -392,13 +539,13 @@ pub fn build(mut shards: Vec<Shard>, blobs: &Blobs, force: bool) -> Result<Store
         Provider { file: path.into(), package: package.into() }
     };
     for ((name, path, kind, flags), present) in names {
-        store.add(name, provider(path), kind, flags, presence(path, present, kind == NameKind::Inner));
+        store.add(&name, provider(path), kind, flags, presence(path, present, kind == NameKind::Inner));
     }
     for ((name, path, bits), present) in reads {
-        store.add_read(name, provider(path), bits, presence(path, present, false));
+        store.add_read(&name, provider(path), bits, presence(path, present, false));
     }
     for ((by, loaded), present) in loads {
-        store.add_load(by, provider(loaded), presence(by, present, false));
+        store.add_load(by, provider(&loaded), presence(by, present, false));
     }
     for p in packages.values_mut() {
         p.presence.known = all;
@@ -950,8 +1097,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
     let start = std::time::Instant::now();
     let local = Layer(e.out.join("local"));
     let lock_held = lock(&e.out)?;
-    let (shards, mut blobs) = local.load_current()?;
-    blobs.extend(Layer(e.out.join("base")).load_current()?.1);
+    let shards = local.shards_current()?;
     drop(lock_held);
     // a release already walked under this id is not walked again: on demand runs only the files asked
     let (shard, walked) = match shards.into_iter().find(|s| s.version.id == e.id) {
@@ -966,9 +1112,18 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
     let asked = |file: Option<&str>| (e.id.clone(), file.unwrap_or_default().to_string());
     let kernel = shard.version.kernel_date.clone();
     let digest: HashMap<&str, u64> = shard.files.iter().map(|f| (f.path.as_str(), f.digest)).collect();
-    let settled = |path: &str, blobs: &Blobs| {
-        digest.get(path).and_then(|d| blobs.get(&(*d, kernel.clone()))).is_some_and(|b| b.status == Status::Ok)
+    let lock_held = lock(&e.out)?;
+    let earlier: HashMap<u64, Status> =
+        load_blobs(&e.out, &kernel)?.into_iter().map(|((digest, _), blob)| (digest, blob.status)).collect();
+    drop(lock_held);
+    // only what the runs of this extraction find: each save adds it to the layer
+    let mut blobs = Blobs::new();
+    let status = |path: &str, blobs: &Blobs| {
+        let key = (*digest.get(path)?, kernel.clone());
+        let before = earlier.get(&key.0);
+        before.filter(|s| **s == Status::Ok).or(blobs.get(&key).map(|b| &b.status)).or(before).cloned()
     };
+    let settled = |path: &str, blobs: &Blobs| status(path, blobs) == Some(Status::Ok);
     let in_part = |base: &str| part_of(base, e.part.1) == e.part.0;
     let mut todo: Vec<(Option<String>, String)> = vec![(None, KERNEL.into())];
     if digest.contains_key(PLAIN) {
@@ -991,12 +1146,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
     }
     let mut report = Report { year: shard.version.year, files: shard.files.len(), ..Report::default() };
     let before = todo.len();
-    let seen = |path: &str, blobs: &Blobs| {
-        digest
-            .get(path)
-            .and_then(|d| blobs.get(&(*d, kernel.clone())))
-            .is_some_and(|b| !matches!(b.status, Status::Failed(_)))
-    };
+    let seen = |path: &str, blobs: &Blobs| status(path, blobs).is_some_and(|s| !matches!(s, Status::Failed(_)));
     let open = |file: Option<&str>, path: &str, blobs: &Blobs, answered: &BTreeSet<_>| match e.unseen {
         true => !seen(path, blobs),
         false => !settled(path, blobs) && (e.again || !answered.contains(&asked(file))),
@@ -1005,12 +1155,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
     report.reused = before - todo.len();
     let add = |blobs: &mut Blobs, (path, blob): (String, Blob)| {
         if let Some(d) = digest.get(path.as_str()) {
-            match blobs.entry((*d, kernel.clone())) {
-                std::collections::hash_map::Entry::Occupied(mut o) => join(o.get_mut(), blob),
-                std::collections::hash_map::Entry::Vacant(v) => {
-                    v.insert(blob);
-                }
-            }
+            join_all(blobs, [((*d, kernel.clone()), blob)]);
         }
     };
     let room = Room::new(SPARE_MEMORY);
@@ -1057,7 +1202,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
                         }
                     }
                     if (n + 1).is_multiple_of(CHECKPOINT_EVERY) {
-                        local.merge(blobs, answered).ok();
+                        local.merge(&kernel, blobs, answered).ok();
                         eprintln!("tlver {}: {} of {total} run", shard.version.year, n + 1);
                     }
                 }
@@ -1078,7 +1223,7 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
     }
     report.wrote = walked || engines || report.ran > 0;
     if report.wrote {
-        local.merge(&blobs, &answered)?;
+        local.merge(&kernel, &blobs, &answered)?;
         local.save_shard(&shard)?;
     }
     report.seconds = start.elapsed().as_secs_f64();
