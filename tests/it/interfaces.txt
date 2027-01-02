@@ -146,6 +146,7 @@ core util::progress
 core util::read
 core util::read_whole
 core util::read_to_string
+core util::room
 core util::seen
 core util::slot
 core util::spread

@@ -158,6 +158,10 @@ codegen-units = 16
 # Local reruns rebuild in seconds; CI sets CARGO_INCREMENTAL=0.
 incremental = true
 
+# It wraps where a font gives the sizes of a device table the wrong way round, and then finds no table.
+[profile.ci.package.ttf-parser]
+overflow-checks = false
+
 # `cargo playground` on a developer machine: the CI optimizations, kept
 # apart from the test builds, which may use another rustc.
 [profile.playground]
