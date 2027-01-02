@@ -826,11 +826,8 @@ fn expand_all(mut todo: Vec<&str>) -> HashMap<&str, Result<String, String>> {
     let mut seen = HashSet::new();
     todo.retain(|d| seen.insert(*d));
     let jobs = std::env::var("SATEX_DOC_JOBS").ok().and_then(|j| j.parse().ok()).unwrap_or_else(|| {
-        let free = fs::read_to_string("/proc/meminfo").ok().and_then(|m| {
-            m.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.trim().strip_suffix(" kB")?.parse::<usize>().ok())
-        });
-        let cores = satex::util::cores();
-        free.map_or(cores, |kb| cores.min(kb >> 21).max(1))
+        let fit = satex::util::room::spare_memory() >> 31;
+        satex::util::cores().min(usize::try_from(fit).unwrap_or(usize::MAX)).max(1)
     });
     let (total, start, done) = (todo.len(), Instant::now(), AtomicUsize::new(0));
     let (last, first): (Vec<&str>, Vec<&str>) = todo.into_iter().partition(|d| d.contains("satex cache"));

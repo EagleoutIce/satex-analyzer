@@ -12,6 +12,7 @@ pub mod markdown;
 pub mod nearest;
 pub mod process;
 pub mod progress;
+pub mod room;
 pub mod seen;
 pub mod slot;
 pub mod stamp;

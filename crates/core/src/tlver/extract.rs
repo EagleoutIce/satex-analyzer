@@ -9,6 +9,7 @@ use super::{
 };
 use crate::plugins::provider::packages::PackageList;
 use crate::util::ends::{CLS, Ends as _, package_file};
+use crate::util::room::Room;
 pub use satex_tex::tlver::extract::*;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -895,17 +896,36 @@ fn built(dir: &Path) -> bool {
         && std::fs::read(&db).is_ok_and(|bytes| super::Db::open(bytes).is_ok())
 }
 
+/// Bytes that are free when one more probe starts beside others.
+const SPARE_MEMORY: u64 = 4 << 30;
+
 /// Runs one probe as a child process (`satex cache tlver probe`): a run that
-/// crashes or overruns costs only its own file.
-fn child(root: &Path, file: Option<&str>, timeout: std::time::Duration) -> Result<Vec<(String, Blob)>, String> {
+/// crashes or overruns costs only its own file. One that `room` ends is made again.
+fn child(
+    root: &Path,
+    file: Option<&str>,
+    timeout: std::time::Duration,
+    room: &Room,
+) -> Result<Vec<(String, Blob)>, String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let mut cmd = std::process::Command::new(exe);
     cmd.args(["cache", "tlver", "probe", "--root"])
         .arg(root)
         .args(file.map(|f| ["--package", f]).into_iter().flatten());
-    let end = std::time::Instant::now() + timeout;
-    let late = || (std::time::Instant::now() > end).then(|| format!("over {} s", timeout.as_secs()));
-    let out = crate::util::process::output_unless(&mut cmd, late).map_err(|e| e.to_string())?;
+    let out = loop {
+        let turn = room.start();
+        let end = std::time::Instant::now() + timeout;
+        let crowded = std::cell::Cell::new(false);
+        let stop = || {
+            crowded.set(turn.gives_way());
+            let late = crowded.get() || std::time::Instant::now() > end;
+            late.then(|| format!("over {} s", timeout.as_secs()))
+        };
+        let out = crate::util::process::output_unless(&mut cmd, stop);
+        if !crowded.get() {
+            break out.map_err(|e| e.to_string())?;
+        }
+    };
     if !out.status.success() {
         return Err(format!("exit {:?}", out.status.code()));
     }
@@ -993,8 +1013,9 @@ pub fn extract(e: &Extract) -> Result<Report, DbError> {
             }
         }
     };
+    let room = Room::new(SPARE_MEMORY);
     let run = |(file, path): (Option<String>, String)| {
-        let found = child(&e.root, file.as_deref(), e.timeout);
+        let found = child(&e.root, file.as_deref(), e.timeout, &room);
         (file, path, found)
     };
     let run_all =

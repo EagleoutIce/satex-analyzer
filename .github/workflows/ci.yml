@@ -500,7 +500,7 @@ jobs:
         run: |
           root=$(kpsewhich -var-value SELFAUTOPARENT)
           cd scripts
-          TEXDB_TREE="${root##*/}=$root" python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texlive_docs test_texwords test_site_build test_site_names test_likely test_same_times 2>&1 | tee ../python.log
+          TEXDB_TREE="${root##*/}=$root" python3 -m unittest test_texdb test_superseded test_tlpdb_site test_texlive_docs test_texwords test_site_build test_site_names test_likely test_same_times test_tlver_ci 2>&1 | tee ../python.log
           ! grep -q 'skipped=' ../python.log
       - if: ${{ !cancelled() && matrix.part == 'scripts' }}
         run: node doc/site/views.test.mjs texlive

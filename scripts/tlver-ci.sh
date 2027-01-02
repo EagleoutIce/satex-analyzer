@@ -84,10 +84,12 @@ extract)
   ;;
 pack)
   ids=$(cat last/tlver-base.ids 2>/dev/null || cat published/tlver-base.ids 2>/dev/null || true)
-  for layer in layers/layer-*/; do
-    cp "$layer"/tlpdb-*.gz . 2>/dev/null || true
-    cp "$layer"/*.shard cache/tlver/local/
-    cp "$layer"/blobs.tlb "cache/tlver/local/$(basename "$layer").tlb"
+  # a part whose machine was lost left no layer, or one without the files of its end: what `base` took stays
+  mkdir -p layers
+  find layers -name 'tlpdb-*.gz' -exec cp {} . \;
+  find layers -name '*.shard' -exec cp {} cache/tlver/local/ \;
+  find layers -name blobs.tlb | while read -r blobs; do
+    cp "$blobs" "cache/tlver/local/$(basename "$(dirname "$blobs")").tlb"
   done
   # a release is done when each of its parts ran to its end
   for year in $(cat layers/layer-*/id 2>/dev/null | cut -d' ' -f1 | sort | uniq -c | awk -v n=$PARTS '$1 == n { print $2 }'); do
