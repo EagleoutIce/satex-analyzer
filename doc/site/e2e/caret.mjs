@@ -18,9 +18,22 @@ function behind(f) {
   const word = row?.at.findLast(([text, from]) => text.trim() && from <= x);
   return word && { text: word[0], by: x - word[1] };
 }
+/** How wide the start of `word` is that `f` sets with a hyphen at the end of a row, where `rest` stands behind it. */
+function brokenOff(f, word, rest) {
+  if (!word.endsWith(rest)) return null;
+  const start = word.slice(0, -rest.length);
+  for (const { at } of f.echoes) {
+    const [last, hyphen] = at?.slice(-2) ?? [];
+    if (hyphen?.[0] === '-' && last[0] === start) return hyphen[1] - last[1];
+  }
+  return null;
+}
 /** Whether the caret went sideways with the word it stands behind: the line was set anew (TeX took a syllable over to the
- * line above), the caret never left its text. The caller excuses one step a key at most, so a flash there and back is none. */
+ * line above, maybe of this very word), the caret never left its text. The caller excuses one step a key at most, so a
+ * flash there and back is none. */
 export function wentAlong(prev, f, dy) {
   const was = behind(prev), now = behind(f), [x, down] = caretSlack(f.caret[3]);
-  return !!was && !!now && was.text === now.text && Math.abs(now.by - was.by) <= x && Math.abs(dy) <= down;
+  if (!was || !now || Math.abs(dy) > down) return false;
+  const off = was.text === now.text ? 0 : brokenOff(f, was.text, now.text);
+  return off != null && Math.abs(now.by + off - was.by) <= x;
 }

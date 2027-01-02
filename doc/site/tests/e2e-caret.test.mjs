@@ -33,6 +33,21 @@ test('e2e caret bound: a caret that goes with its word is no jump, one that leav
   assert.ok(!wentAlong(before, { ...before, echoes: [] }, 0), 'no word to judge by');
 });
 
+test('e2e caret bound: a caret that goes with the rest of its broken word is no jump', () => {
+  // the red of 2027-01-02: `lyrebird |`, then `lyre-` at the end of the line above and `bird |`
+  const rows = (caret, ...lines) => ({
+    caret: [caret, 452.5, 1.5, 9.4],
+    echoes: lines.map((at, i) => ({ r: [867.9, 438.7 + 12.8 * i, 367.4, 12], at })),
+  });
+  const before = rows(907.3, [['', 1174.8], ['kookaburra', 1181.5]], [['lyrebird', 867.9], ['', 908]]);
+  const above = [['kook', 1157.3], ['aburra', 1179.1], ['lyre', 1213], ['-', 1230.4]];
+  const rest = [['bird', 867.9], ['', 890.4]];
+  assert.ok(wentAlong(before, rows(889.6, above, rest), 0));
+  assert.ok(!wentAlong(before, rows(876, above, rest), 0), 'off the end of the word');
+  assert.ok(!wentAlong(before, rows(889.6, above.slice(0, 2), rest), 0), 'the start of the word is gone');
+  assert.ok(!wentAlong(before, rows(889.6, above, [['quoll', 867.9], ['', 890.4]]), 0), 'another word');
+});
+
 test('echo: a line ending within the measuring error of full shrink is undecided, one well inside or past it is not', () => {
   const p = (n, gap = 3) => ({ n, gap, sh: 1, st: 1.5 });
   const row = (w) => self.satexPdfEdit.reflow([p(40, 0), p(w), p(30)], 0, { left: 0, right: 100, indent: 0, skip: 12, parskip: 0, rows: [], fit: true }).rows[0];
