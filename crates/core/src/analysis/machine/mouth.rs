@@ -2,6 +2,10 @@
 
 use super::*;
 use crate::analysis::facts::Code;
+use crate::engine::commands::ENGINE;
+use crate::engine::env::{Binding, Defs, Made};
+use crate::engine::tex::Meaning;
+use crate::engine::value::Value;
 
 /// Put-back text of this many tokens is shared, not copied.
 const LONG_RETURNED: usize = 256;
@@ -1182,18 +1186,13 @@ impl<'a> Machine<'a> {
         // The list is read here, so this place depends on the call that set it, however often the
         // name is rewritten.
         let defs = self.env.link_defs(sym);
-        let mut makers: smallvec::SmallVec<[NodeId; 2]> = defs.iter().filter_map(|def| def.by()).collect();
-        // A call that read the same list and left it behind did not change it: who set it before is still its maker.
-        if let Some(last) = self.inserted.take().filter(|last| last.leaves(sym, &toks, self.path_id, &makers)) {
-            makers = last.makers;
-        }
         for def in defs.iter() {
             self.out.graph.add_raw_edge(node, def.site, EdgeKind::READS);
+            if let Some(maker) = def.by() {
+                self.out.graph.add_raw_edge(node, maker, EdgeKind::SIDE_EFFECT_ON_CALL);
+            }
         }
-        for &maker in &makers {
-            self.out.graph.add_raw_edge(node, maker, EdgeKind::SIDE_EFFECT_ON_CALL);
-        }
-        self.inserted = Some(Box::new(Inserted { sym, toks: toks.clone(), node, path: self.path_id, makers }));
+        self.note_list(sym, &toks, &defs, node);
         self.end_used_up_lists();
         self.bump_expanding(sym, 1);
         crate::push_shared(&mut self.within, (sym, node));
@@ -1203,6 +1202,34 @@ impl<'a> Machine<'a> {
         if self.input.len() == before {
             Rc::make_mut(&mut self.within).pop();
         }
+    }
+
+    /// Notes that `node` reads the list `toks` of `sym`, which `defs` set, for [`Machine::set_back`].
+    fn note_list(&mut self, sym: Sym, toks: &Rc<[Token]>, defs: &Defs, node: NodeId) {
+        let found = self.engine_sym(&format!("{}.read", self.name(sym)));
+        let value = Value::Toks(toks.clone());
+        let defs = std::iter::once(Made::new(node, None)).chain(defs.iter().copied()).collect();
+        self.env.set(found, Binding { value, defs, ..Binding::builtin(Meaning::Unknown) }, true);
+    }
+
+    /// The definitions of the list `name`, if `value` is what it held when TeX read it and it is set from within that
+    /// very run. Such a list, as LaTeX's `\\everypar` at each paragraph, is as it was before.
+    pub(super) fn set_back(&mut self, name: Sym, value: &Value) -> Option<Defs> {
+        let Value::Toks(toks) = value else { return None };
+        let mut around = self.within.last().map(|(_, node)| *node);
+        if around.is_none() || !self.cds.is_empty() {
+            return None;
+        }
+        let found = self.out.interner.lookup(&format!("{ENGINE}{}.read", self.name(name)))?;
+        if !matches!(self.env.value(found), Value::Toks(had) if had[..] == toks[..]) {
+            return None;
+        }
+        let defs = self.env.defs(found);
+        let (read, before) = defs.split_first()?;
+        while around != Some(read.site) {
+            around = self.out.graph.vertex(around?)?.within.filter(|&at| at >= read.site);
+        }
+        Some(Defs::from_slice(before))
     }
 
     pub(super) fn push_parts(&mut self, mut parts: super::Parts, sym: Sym) {

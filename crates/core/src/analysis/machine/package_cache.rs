@@ -2407,7 +2407,6 @@ impl Machine<'_> {
             par_kept: _,
             open_spaces: _,
             taken_space: _,
-            inserted: _,
             par_inserted: _,
             diag_seen: _,
             diag_raised: _,

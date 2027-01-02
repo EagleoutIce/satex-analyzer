@@ -83,8 +83,8 @@ impl<'a> Machine<'a> {
             true => format!("{} → {}", binding.value.render(), value.render()),
             false => value.render(),
         });
+        binding.defs = self.set_back(name, &value).unwrap_or_else(|| self.def_sites(name, node));
         binding.value = value;
-        binding.defs = self.def_sites(name, node);
         binding.certain = self.cds.is_empty();
         self.env.set(name, binding, global);
         self.record_with(Step::Assign, name, span, || shown);

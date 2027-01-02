@@ -55,8 +55,11 @@ fn named(x: &Analysis, t: &impl serde::Serialize) -> Vec<u8> {
     codec::with(mode, || postcard::to_allocvec(t).expect("encodable")).0
 }
 
-fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
-    let mut env = serde_json::to_value(&x.env).expect("encodable");
+/// Each name with its binding, in the order of the bytes: two runs number their names, and share their values, each in
+/// its own way.
+fn env_named(x: &Analysis, env: &satex::engine::env::Env) -> (Vec<Vec<u8>>, String) {
+    let bindings = env;
+    let mut env = serde_json::to_value(env).expect("encodable");
     let mut row = |field: &str| {
         fn flat(v: &serde_json::Value, out: &mut Vec<serde_json::Value>) {
             match v {
@@ -78,11 +81,15 @@ fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
         .map(satex::engine::tex::Sym)
         .filter_map(|s| {
             let i = s.0 as usize;
-            Some(named(x, &(s, x.env.slot(s)?, at(&level, i), at(&stamp, i), at(&trailed, i))))
+            Some(named(x, &(s, bindings.slot(s)?, at(&level, i), at(&stamp, i), at(&trailed, i))))
         })
         .collect();
     bound.sort_unstable();
-    let env = env.to_string();
+    (bound, env.to_string())
+}
+
+fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
+    let preamble = x.preamble.as_ref().map(|start| (env_named(x, &start.0), &start.1));
     vec![
         ("facts", named(x, &x.facts)),
         ("graph", named(x, &x.graph)),
@@ -101,7 +108,7 @@ fn facts_named(x: &Analysis) -> Vec<(&'static str, Vec<u8>)> {
             ),
         ),
         ("files", named(x, &x.files)),
-        ("env", named(x, &(bound, &env, &x.catcodes, &x.preamble))),
+        ("env", named(x, &(env_named(x, &x.env), &x.catcodes, preamble))),
         ("rest", named(x, &(&x.fonts, &x.font_states, &x.metadata, &x.written, x.steps))),
     ]
 }
