@@ -1864,6 +1864,44 @@ fn a_document_command_takes_no_more_than_it_declares_when_the_call_errs() {
     }
 }
 
+/// `\cbox` of `physics-patch`: `{}` as its arguments and `\autocolorbox` as its code, which takes two and then calls
+/// `\colorbox`, where the colour a trial gives is not defined.
+#[test]
+fn a_document_command_passes_on_what_is_read_before_an_error() {
+    if !crate::support::kernel_has("\\NewDocumentCommand") {
+        return;
+    }
+    let analysis = analyze_kernel(
+        r"\NewDocumentCommand\pair{m m}{\errmessage{no}#1#2}
+          \NewDocumentCommand\short{}{\pair}
+          \NewDocumentCommand\late{m}{\errmessage{no}\pair{#1}}
+          \NewDocumentCommand\starred{s m m}{\errmessage{no}#2#3}
+          \NewDocumentCommand\passed{}{\starred}",
+    );
+    let rows = [("pair", "mm"), ("short", "mm"), ("late", "m"), ("starred", "smm"), ("passed", "smm")];
+    for (name, signature) in rows {
+        let record = explain_one(&analysis, name);
+        assert_eq!(str_field(&record, "signature"), Some(signature), "{name}");
+    }
+}
+
+/// `\forallglossaries`: the trial's `X` is no command to assign to, so `\@for` never meets its end and looks for a
+/// further `,`.
+#[test]
+fn what_a_loop_looks_for_behind_an_error_is_no_argument() {
+    let analysis = analyze_kernel(
+        r"\makeatletter\def\names{,main}
+          \newcommand*\each[3][\names]{\@for#2:=#1\do{\ifx#2\@empty\else#3\fi}}\makeatother",
+    );
+    assert_eq!(str_field(&explain_one(&analysis, "each"), "signature"), Some(r"O{\names}⟨cs⟩m"));
+    if !installed() {
+        return;
+    }
+    let analysis = analyze_latex("\\documentclass{article}\\usepackage{glossaries}\\begin{document}x\\end{document}");
+    let found = str_field(&explain_one(&analysis, "forallglossaries"), "signature").map(str::to_string);
+    assert_eq!(found.as_deref(), Some(r"O{\@glo@types}⟨cs⟩m"));
+}
+
 /// The kinds of an argument specification, a letter for each: no `+`, `!`, processor or default.
 fn kinds(spec: &str) -> String {
     let mut out = String::new();

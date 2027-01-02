@@ -346,6 +346,8 @@ pub struct Watch {
     /// What a scan begun in library code lacked at the end. Its text was given back, so it is a demand on what stands
     /// there only if the scan began with it: it may read an earlier argument again (`\includegraphics[a][b]`).
     pub lacked: Option<Demand>,
+    /// An error came before it: a loop that missed its end looks for what no call has to give.
+    pub(crate) lacked_astray: bool,
     peeked: crate::fixed::HashMap<Sym, usize>,
     ahead: bool,
     pub looked_for: Vec<(usize, char)>,
@@ -364,6 +366,8 @@ pub struct Watch {
     pub(crate) tested: bool,
     pub steps: u64,
     pub error: Option<String>,
+    /// [`Watch::taken`] at that error.
+    pub(crate) taken_then: usize,
     pub raised: Vec<(String, bool)>,
     pub switch: bool,
     raw: Vec<(Sym, usize, usize, Vec<Token>)>,
@@ -380,6 +384,7 @@ impl Watch {
             sym,
             demand: None,
             lacked: None,
+            lacked_astray: false,
             peeked: Default::default(),
             ahead: false,
             looked_for: Vec::new(),
@@ -396,6 +401,7 @@ impl Watch {
             tested: false,
             steps: 0,
             error: None,
+            taken_then: 0,
             raised: Vec::new(),
             switch: false,
             raw: Vec::new(),
@@ -1763,6 +1769,8 @@ struct Prober<'b> {
     body: std::cell::Cell<bool>,
     stopped: std::cell::Cell<bool>,
     early: std::cell::Cell<bool>,
+    /// The groups a call had read at its first error, if it raised one.
+    groups: std::cell::Cell<Option<usize>>,
     bare: std::cell::RefCell<Vec<usize>>,
     reads: std::cell::RefCell<Reads>,
 }
@@ -1771,10 +1779,10 @@ impl<'b> Prober<'b> {
     fn new(base: Base<'b>, sym: Sym) -> Self {
         let body_env = base.analysis.interner.lookup("document");
         let context = if let State::Within(env) = base.at { Some(env).filter(|e| Some(*e) != body_env) } else { None };
-        let (seen, body, early, bare, reads) = Default::default();
+        let (seen, body, early, groups, bare, reads) = Default::default();
         let stopped = Default::default();
         let spent = Spent::of(base.cfg);
-        Prober { base, analysis: base.analysis, sym, context, seen, spent, body, stopped, early, bare, reads }
+        Prober { base, analysis: base.analysis, sym, context, seen, spent, body, stopped, early, groups, bare, reads }
     }
 
     fn answer(self) -> Kept<Option<Probed>> {
@@ -1849,7 +1857,7 @@ impl<'b> Prober<'b> {
         let (mut items, mut complete, error, forms) = self.derive_from(String::new(), Vec::new(), None, true);
         let kept = error.clone().filter(|_| items.is_empty() || self.early.get());
         if let Some(declared) = self.declared() {
-            items = bounded(declared, items, error.is_none());
+            items = bounded(declared, items, self.groups.get());
             complete = true;
         }
         if items.is_empty() && !complete && error.is_none() {
@@ -2016,8 +2024,10 @@ impl<'b> Prober<'b> {
             };
             if prefix.is_empty() {
                 error = plain.error.as_deref().and_then(|e| e.lines().next()).map(|e| e.trim().to_string());
+                self.groups.set(error.is_some().then(|| plain.taken_then.div_ceil(ARG.len())));
             }
             if plain.demand.is_none()
+                && !plain.lacked_astray
                 && let Some(lacked) = plain.lacked.clone().filter(|d| d.at >= prefix.len())
             {
                 Rc::make_mut(&mut plain).demand = Some(lacked);
@@ -2097,7 +2107,8 @@ impl<'b> Prober<'b> {
                         && (looked || w.demand.as_ref().is_some_and(|d| d.at == at + 1 && d.want == Want::Until))
                 });
             let star = star_same || star_own;
-            let optional = if bare == Some(at) || cs_here || any { None } else { adds("[P]") };
+            let named = cs_here && !plain.looked_for.contains(&(at, '['));
+            let optional = if bare == Some(at) || named || any { None } else { adds("[P]") };
             let optional_first = star && optional.is_some() && adds("[P]*").is_some() && adds("*[P]").is_none();
             if star && !optional_first {
                 items.push(ArgType::Star);
@@ -2441,9 +2452,10 @@ fn xparse_items(mut spec: &[Token], interner: &Interner) -> Option<Vec<ArgType>>
     Some(items)
 }
 
-/// The declared arguments are the command's. A run fills in defaults, and adds what the code reads after them only if
-/// it raised no error: what follows one is recovery (siunitx's "Invalid number").
-fn bounded(declared: Vec<ArgType>, seen: Vec<ArgType>, reads_on: bool) -> Vec<ArgType> {
+/// The declared arguments are the command's. A run fills in defaults, and adds what the code reads after them: all of it
+/// if it raised no error, else up to the `groups` it had read by then, since what follows an error is recovery (siunitx's
+/// "Invalid number").
+fn bounded(declared: Vec<ArgType>, seen: Vec<ArgType>, groups: Option<usize>) -> Vec<ArgType> {
     use ArgType::*;
     // A run that did not see a declared optional argument read the next mandatory one in its place.
     let unseen = |d: &ArgType, s: &ArgType| {
@@ -2458,8 +2470,14 @@ fn bounded(declared: Vec<ArgType>, seen: Vec<ArgType>, reads_on: bool) -> Vec<Ar
             _ => d,
         })
         .collect();
-    if reads_on {
-        items.extend(seen);
+    let group = |item: &ArgType| matches!(item, Mandatory);
+    let read = items.iter().filter(|item| group(item)).count();
+    let mut left = groups.map_or(usize::MAX, |n| n.saturating_sub(read));
+    while left > 0
+        && let Some(item) = seen.next()
+    {
+        left -= usize::from(group(&item));
+        items.push(item);
     }
     items
 }

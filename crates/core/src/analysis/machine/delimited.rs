@@ -129,6 +129,12 @@ impl<'a> Machine<'a> {
                     {
                         break;
                     }
+                    if let Some(lacked) = self.probe_demand(&out, delimiter, crate::analysis::probe::Want::Until)
+                        && let Some(watch) = self.probe.as_mut().filter(|w| w.lacked.is_none())
+                    {
+                        watch.lacked = Some(lacked);
+                        watch.lacked_astray = watch.error.is_some() || !watch.raised.is_empty();
+                    }
                     // tex.web § 338. Not behind a cut, whose lists hold text no run has there.
                     if k == 0 && !behind_cut {
                         self.tex_error("File ended while scanning use of an argument begun here", span);
@@ -138,11 +144,6 @@ impl<'a> Machine<'a> {
                     if !self.input.iter().any(|f| matches!(f, Frame::File { .. })) {
                         let opener = self.scan_starts.last().map_or(span, |s| s.2);
                         self.ran_off.get_or_insert(opener);
-                    }
-                    if let Some(lacked) = self.probe_demand(&out, delimiter, crate::analysis::probe::Want::Until)
-                        && let Some(watch) = &mut self.probe
-                    {
-                        watch.lacked.get_or_insert(lacked);
                     }
                     return gives_back(self, &mut out, k, span, "the end of the file", &mark, fuzzy);
                 }

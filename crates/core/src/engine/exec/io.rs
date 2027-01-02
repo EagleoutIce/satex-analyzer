@@ -597,7 +597,9 @@ impl Machine<'_> {
         let unread = error && self.probe_read() == Some(0);
         if let Some(watch) = self.probe.as_mut().filter(|_| error) {
             watch.early |= watch.error.is_none() && unread && watch.taken == 0;
-            watch.error.get_or_insert_with(|| text.clone());
+            if watch.error.is_none() {
+                (watch.error, watch.taken_then) = (Some(text.clone()), watch.taken);
+            }
             watch.errors += 1;
         }
         if self.probe.is_none() && error {
