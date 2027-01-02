@@ -993,7 +993,10 @@ impl<'a> Machine<'a> {
                     }
                 }
             }
-            Meaning::Macro(m) if m.protected && !self.pdf_string => out.push(token),
+            Meaning::Macro(m) if m.protected && !self.pdf_string => {
+                self.note_met(sym, token.span);
+                out.push(token)
+            }
             // A one-of token is stored as `\expandafter` would leave it, not widened to unknown
             // text.
             Meaning::Unknown

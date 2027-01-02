@@ -705,8 +705,12 @@ impl<'a> Machine<'a> {
         Some(self.site_vertex(VertexTag::Use, sym, span, &defs))
     }
 
-    /// Only of a definition the document's files hold, as no rule asks about a package's.
     pub(crate) fn note_tested(&mut self, sym: Sym) {
+        self.note_met(sym, self.file_call.map_or(Span::default(), |c| c.1));
+    }
+
+    /// A use that runs nothing: a test, or an expansion that leaves a protected command as it is. Only of a definition the document's files hold, as no rule asks about a package's.
+    pub(crate) fn note_met(&mut self, sym: Sym, span: Span) {
         if self.unrecorded {
             return;
         }
@@ -714,7 +718,7 @@ impl<'a> Machine<'a> {
         let files: smallvec::SmallVec<[FileId; 2]> =
             self.env.link_defs(sym).iter().filter_map(|d| made(d.site)).collect();
         if files.into_iter().any(|f| self.own_file(f)) {
-            self.reference(sym, self.file_call.map_or(Span::default(), |c| c.1));
+            self.reference(sym, span);
         }
     }
 

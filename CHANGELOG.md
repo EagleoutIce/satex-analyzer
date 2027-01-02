@@ -5,7 +5,7 @@ An entry that matters only on some TeX Live versions has a second badge naming t
 
 ## Unreleased
 
-## v0.2.11 (2027-01-01)
+## v0.2.11 (2027-01-02)
 
 SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and TeX Live packages in a package database, runs the real docstrip on `.dtx` sources, ships a GitHub Action and reads hand-drawn figures and formulas in the playground. It fixes security problems, so updating is recommended.
 
@@ -111,6 +111,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Everyday signatures.** `\caption` and `\textcolor` show their optional argument and text, not the recovery from an error or a bare brace. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
 - `fix` **Keys a command sets.** `\captionsetup` and `\microtypesetup` no longer offer keys that TeX calls undefined. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
 - `fix` **Keys offered once.** A key that two families declare is completed only once. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
+- `fix` **Loop signatures.** `\forallglossaries` shows its optional argument and the command it assigns to.
 - `fix` **Endless signatures.** A command whose trial calls never stop reading is shown with unknown arguments, not eleven optional ones. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
 - `fix` **Cold definitions.** Go to definition on a command answers at once, also for biblatex citation commands. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
 - `fix` **Wrapper keys.** Go to definition works on the key of a command around `\ref`, such as `\myref{intro}`. [`7b058cd`](https://github.com/EagleoutIce/satex-analyzer/commit/7b058cd)
@@ -181,6 +182,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Long stalls.** `--threads 5000`, a huge `\romannumeral` number or a config file full of wrong values no longer stalls a run, and no more threads start than the machine has cores. [`88f1b8d`](https://github.com/EagleoutIce/satex-analyzer/commit/88f1b8d)
 - `fix` **Deep search paths.** A project's `//` search path keeps one folder for 25 of `limits.search_entries`, so a huge tree no longer stalls the run. [`88f1b8d`](https://github.com/EagleoutIce/satex-analyzer/commit/88f1b8d)
 - `fix` **Endless slices.** `satex slice` no longer hangs on a file that writes a file and reads it back. [`951965b`](https://github.com/EagleoutIce/satex-analyzer/commit/951965b)
+- `fix` **Written commands.** A slice keeps the definition of a protected command that `\typeout` or `\write` only names.
 - `fix` **Slice contents.** A preamble macro no longer pulls later paragraphs into a slice, and two kept paragraphs stay two. [`b9b8721`](https://github.com/EagleoutIce/satex-analyzer/commit/b9b8721)
 - `fix` **Profile settings.** `--set profiles.document.…` of the profile in force now changes the run. [`bcd0275`](https://github.com/EagleoutIce/satex-analyzer/commit/bcd0275)
 - `fix` **Piped input.** `-f -` shows the text of a file without a preamble, and JSON findings of a piped document carry `edits` and `applicability`. [`4b443c9`](https://github.com/EagleoutIce/satex-analyzer/commit/4b443c9)

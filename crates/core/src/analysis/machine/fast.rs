@@ -925,6 +925,9 @@ impl Machine<'_> {
                             }
                             self.env.read_meaning(sym);
                         }
+                        if matches!(kind, Kind::Macro(_)) {
+                            self.note_met(sym, t.span);
+                        }
                     }
                 }
                 lists.align += brace(&t);
