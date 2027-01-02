@@ -117,6 +117,7 @@ enum Event {
     Ended(End),
     Reference(crate::engine::tex::Sym, Span),
     Tested(crate::engine::tex::Sym),
+    Met(crate::engine::tex::Sym, Span),
     /// A test is decided: outside every call it is a vertex that reads its names.
     Decided(Token, [Option<crate::engine::tex::Sym>; 2]),
     Scans(Token, &'static str),
@@ -924,9 +925,9 @@ impl Machine<'_> {
                                 self.env.is_outer(sym);
                             }
                             self.env.read_meaning(sym);
-                        }
-                        if matches!(kind, Kind::Macro(_)) {
-                            self.note_met(sym, t.span);
+                            if matches!(kind, Kind::Macro(_)) {
+                                lists.events.push(Event::Met(sym, t.span));
+                            }
                         }
                     }
                 }
@@ -1101,6 +1102,10 @@ impl Machine<'_> {
                 }
                 Event::Tested(sym) => {
                     self.note_tested(sym);
+                    continue;
+                }
+                Event::Met(sym, span) => {
+                    self.note_met(sym, span);
                     continue;
                 }
                 Event::Decided(t, names) => {
