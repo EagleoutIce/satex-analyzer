@@ -1,6 +1,7 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ctx, load, wordAt, keysOf, pace } from '../engine.mjs';
+import { HOLD_BUILDS } from '../lib.mjs';
 
 const J = JSON.stringify;
 /** Pieces of one word (a hyphenation part, letters typed into it) as one: they touch on one row. */
@@ -52,16 +53,30 @@ export async function shown(p, sc) {
           const ws = satexPdfShown(), key = landed + JSON.stringify(ws);
           if (S.snaps.at(-1)?.key !== key) S.snaps.push({ key, ws, text, landed, ms: performance.now() - S.keys }); else S.snaps.at(-1).text = text; };
         requestAnimationFrame(tick); })()`);
+      // (`half`: the build of the text without the last keys lands after them, whatever the machine's speed: what comes
+      // before them is one edit, so the one build asked for meanwhile is of exactly that text)
+      if (pl.half) {
+        await p.eval(`self.__before = satexHealth().text; ${HOLD_BUILDS}`);
+        await p.s('Input.insertText', { text: typed.splice(0, typed.length - pl.half).join('') });
+        if (!await p.until('self.__releaseBuilds(true, 0) > 0', 30000)) throw new Error('no build of the text so far');
+      }
       for (const k of typed) { await p.key(k); await pace(12); }
       // (`bare`: the page as it stands at the last key, what a person sees where no preview is drawn)
       await p.eval(`(() => { const S = self.__shown; S.keys = performance.now(); S.bare = { ws: satexPdfShown(), ms: 0 }; return 0; })()`);
+      if (pl.half) {
+        await p.eval('self.__releaseBuilds(true, 1)');
+        if (!await p.until(`[...document.querySelectorAll('#play-pdf .pdf-page img')].some((i) => i.__build && i.__build.text !== self.__before)`, 20000)) throw new Error('the build of the text so far did not land');
+        // (not at rest: the build of the whole text is still kept back)
+        await pace(200);
+        await p.eval('self.__releaseBuilds()');
+      }
       // (of this text: the step before's build may land after its first key)
       const ok = await p.until(`((t) => [...document.querySelectorAll('#play-pdf .pdf-page img')].some((i) => i.__build?.text === t))(satexHealth().text)`, 40000)
         && await p.drv.until(['newBuild', 'built', { not: 'echo' }, { health: { due: false } }], 40000, 500);
       const got = await p.eval(`(() => { const S = self.__shown; S.on = false; const t = satexHealth().text; const of = (landed) => S.snaps.filter((q) => q.text === t && q.landed === landed).map(({ ws, ms }) => ({ ws, ms })), seen = of(false); return { snaps: seen.length ? seen : [S.bare], drawn: seen.length, over: of(true), built: satexPdfWords() }; })()`);
       if (!ok) { res.fails.push(`${name}: the build did not land`); rows.push([name, 'no build', '', '', '']); continue; }
       if (!got.snaps.at(-1).ws.length || !got.built.length) { res.fails.push(`${name}: no word shown or built to compare`); continue; }
-      const mine = typed.filter((k) => k.length === 1).join('').split(/\s+/).filter((t) => t.length > 2);
+      const mine = keysOf([keys].flat()).filter((k) => k.length === 1).join('').split(/\s+/).filter((t) => t.length > 2);
       const of = (q) => { const d = distances(q.ws, got.built); return { typed: worst(d.at.filter(([t]) => mine.some((m) => t.includes(m)))), page: worst(d.at), lost: d.lost, news: d.new }; };
       // a preview left on the landed page: every frame of it is the build's page
       const left = got.over.map(of).find((q) => Math.hypot(q.page[1], q.page[2]) > (pl.max ?? sc.max ?? 1.5) || q.lost.length);

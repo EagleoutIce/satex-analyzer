@@ -6,6 +6,11 @@ const back = (n) => Array(n).fill('Ctrl+Backspace');
 const LONG = ' walrus badger falcon marmot gazelle ocelot';
 const text = (words) => LOREM.replace('nobody', words[0]).replace('wooden bridge', words[1]);
 
+const TABLE = doc('{article}', '\\usepackage{array,tabularx}',
+    'Above the table.\n\\begin{center}\n\\begin{tabular}{|l|c|r|p{3cm}|}\n\\hline\napple & mid & zed & one two three \\\\\napricot & lamp & zinc & a cell of several words that wraps twice \\\\\n\\hline\n\\end{tabular}\n\\end{center}\n\\noindent\\begin{tabularx}{9cm}{|l|X|}\n\\hline\nleft & a stretching cell of words that goes on and on \\\\\n\\hline\n\\end{tabularx}\n\nBelow the tables.');
+/** At each word, two words typed whose last letters come after the build of the others (`half`, kinds/shown.mjs). */
+const halfWords = (...words) => words.map((word) => ({ place: word, word, steps: [END], half: 4 }));
+
 export default [
   // (a build after each word: TeX stretches some of these lines, and the next preview reads its spaces off them)
   { kind: 'shown', name: 'shown-stretched', source: doc('{article}', '\\title{A Study of Rivers}\\author{An Author}\\date{}',
@@ -45,8 +50,7 @@ export default [
       { place: 'ragged caption, middle', word: 'someone', steps: [MID] },
       { place: 'ragged caption, end', word: 'gate.', steps: [END] },
     ], steps: 'captions as the caption package sets them: a margin, a bold label, ragged lines' },
-  { kind: 'shown', name: 'shown-table', source: doc('{article}', '\\usepackage{array,tabularx}',
-    'Above the table.\n\\begin{center}\n\\begin{tabular}{|l|c|r|p{3cm}|}\n\\hline\napple & mid & zed & one two three \\\\\napricot & lamp & zinc & a cell of several words that wraps twice \\\\\n\\hline\n\\end{tabular}\n\\end{center}\n\\noindent\\begin{tabularx}{9cm}{|l|X|}\n\\hline\nleft & a stretching cell of words that goes on and on \\\\\n\\hline\n\\end{tabularx}\n\nBelow the tables.'),
+  { kind: 'shown', name: 'shown-table', source: TABLE,
     places: [
       { place: 'cell l', word: 'apple', steps: [MID] },
       { place: 'cell c', word: 'lamp', steps: [MID] },
@@ -55,6 +59,12 @@ export default [
       { place: 'cell p, middle', word: 'several', steps: [MID] },
       { place: 'cell X, middle', word: 'stretching', steps: [MID] },
     ], steps: 'a word typed into a cell of each column type' },
+  { kind: 'shown', name: 'shown-table-half', source: TABLE, places: halfWords('apple', 'lamp', 'zinc', 'three', 'several', 'stretching'),
+    steps: 'the last letters of a word typed into a cell of each column type as the build of its first ones lands: the whole word stays in its cell (was: the first letters beside it, or the word where the table stood before)' },
+  { kind: 'shown', name: 'shown-rows-half', source: doc('{article}', '',
+    `\\title{A short title}\\author{Nobody}\\maketitle\n\\section{Heading of the part}\nText above.\n\\begin{figure}[ht]\n\\centering ${RULE}\n\\caption{Measured runs of the engine}\n\\end{figure}\n\\begin{center}\nA centred line of text.\n\\end{center}\nA word\\footnote{A remark about lanterns.} below them.`),
+    places: halfWords('short', 'Heading', 'engine', 'centred', 'lanterns.', 'above.'),
+    steps: 'the same in a title, a heading, a caption, a centred line, a footnote and plain text' },
   { kind: 'shown', name: 'shown-columns', source: doc('[twocolumn]{article}', '',
     `${text(['someone', 'timber gate'])}\n\n${LOREM}\n\n\\begin{figure}[ht]\n\\centering ${RULE}\n\\caption{Runs of the engine}\n\\end{figure}\n\nLast words here.`),
     places: [

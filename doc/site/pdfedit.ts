@@ -109,7 +109,7 @@ declare global {
       verbatimAt(text: string, at: number): Verb | null;
       columns(boxes: Box[], file: string, table: Table, tables: Table[], words?: Word[]): (Placed & { approx?: boolean; measured?: boolean })[];
       measure(words: Word[], box: Box, n: number, aligns?: string): ([number, number] | null)[];
-      tableShift(words: Word[], box: Box, cols: Placed[], aligns: string, at: Word, nw: number, centered?: boolean): { k: number; a: number; delta: number; s: number; g: number; kl: number; x: (v: number) => number; left: number; own: Word[]; col: Word[]; dx: Map<Word, number>; rows: [number, number][] } | null;
+      tableShift(words: Word[], box: Box, cols: Placed[], aligns: string, at: Word, nw: number, centered?: boolean, edge?: number): { k: number; a: number; delta: number; s: number; g: number; kl: number; x: (v: number) => number; left: number; own: Word[]; col: Word[]; dx: Map<Word, number>; rows: [number, number][] } | null;
       snapWidth(text: string | null, was: number, now: number, line: number, fine: boolean, conv?: { unit: string; dec: number }): string | null;
       widthBp(text: string, line: number): number | null;
       respec(align: string, width: string | null, spec?: string, h?: string): Respec | null;
@@ -244,8 +244,9 @@ declare global {
   }
   /** The table after the ink of word `at`'s cell becomes `nw` bp wide. A column is as wide as its widest cell, and a
       `\multicolumn` wider than its columns widens the last one (tex.web § 801). Returns how far each word, column line
-      and row moves. Null for `p` and `X` columns, whose width is not their cells', and for a word outside the table. */
-  function tableShift(words: Word[], box: Box, cols: Placed[], aligns: string, at: Word, nw: number, centered = false) {
+      and row moves. Null for `p` and `X` columns, whose width is not their cells', and for a word outside the table.
+      A centred table grows both ways up to the line's left `edge`, then to the right alone. */
+  function tableShift(words: Word[], box: Box, cols: Placed[], aligns: string, at: Word, nw: number, centered = false, edge = -Infinity) {
     const inside = words.filter((w) => w[0] === box.page && w[1] >= box.x - 1 && w[3] <= box.x + box.w + 1 && w[4] >= box.y - box.h - 1 && w[4] <= box.y + box.d + 1);
     at = inside.find((w) => w[1] === at[1] && w[4] === at[4] && w[5] === at[5]) ?? at;
     if (!inside.includes(at) || /X/.test(aligns) || !cols.length) return null;
@@ -270,7 +271,7 @@ declare global {
     const all = [...ink.flat(), ...(sp ? [] : own)], L = all.length ? Math.min(...all.map((w) => w[1])) : place.x, R = all.length ? Math.max(...all.map((w) => w[3])) : place.x + place.w;
     const before = sp ? L - (cols.find((c) => c.k === sp.i)?.x ?? L) : 0, need = (n: number) => sp ? n - before : n;
     const cells = Math.max(0, ...ink.map(width)), oldW = Math.max(R - L, need(sp ? sp.r - sp.l : 0)), newW = Math.max(cells, need(nw)), delta = newW - oldW;
-    const s = centered ? -delta / 2 : 0;
+    const s = centered ? Math.max(-delta / 2, Math.min(0, edge - box.x)) : 0;
     const next = Math.min(box.x + box.w, ...inside.filter((w) => of.get(w)! > k).map((w) => w[1])), prev = Math.max(box.x, ...inside.filter((w) => of.get(w)! < k && of.get(w)! >= 0).map((w) => w[3]));
     const g = R + Math.min(1, Math.max(0, (next - R) / 4)), kl = L - Math.min(1, Math.max(0, (L - prev) / 4)), x = (v: number) => v + s + (v > (kl + g) / 2 ? delta : 0);
     const lo = (q: { i: number; l: number }) => cols.find((c) => c.k === q.i)?.x ?? q.l;

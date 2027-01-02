@@ -535,6 +535,9 @@ test("Table laid out again around a typed cell (pdfedit.ts tableShift)", async (
   assert.deepEqual([R.delta, R.dx.get(words[5]), R.left], [6, 6, 222], '`r`: all of it, the cell right-aligned');
   const M = E.tableShift(words, box, cols, 'lcr', words[0], 40, true);
   assert.deepEqual([M.s, M.dx.get(words[3]), M.dx.get(words[2])], [-8, -8, 8], 'a centered table: half back');
+  const W = E.tableShift(words, box, cols, 'lcr', words[0], 40, true, 97);
+  assert.deepEqual([W.s, W.dx.get(words[2])], [-3, 13], 'no further left than its line starts');
+  assert.equal(E.tableShift(words, box, cols, 'lcr', words[0], 40, true, 100).s, 0, 'at the edge: to the right alone');
   assert.equal(E.tableShift(words, box, cols, 'lcr', words[0], 18, null).delta, 0, 'shorter than `abc`: the column keeps its width');
   assert.equal(E.tableShift(words, box, cols, 'pcr', words[0], 40, null), null, 'a `p` column keeps its width');
 });

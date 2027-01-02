@@ -16011,6 +16011,8 @@
     let found = set || !!math;
     if (set || c.anchor == null || g.at < c.anchor) c.anchor = m ? m[0] : g.at;
     if (set) c.word = near;
+    // (a build of the first letters moved it: a wider column, a centred row)
+    else if (!math && !verb) c.word = pdfTypedSet(built)[0] ?? c.word;
     // verbatim is set as written, one fixed-width column a character: nothing to strip, the caret at its column
     const w = c.word, shown = w[5].normalize('NFKC'), plain = (t) => verb ? t : PE.asRead(t).replace(PDF_ENV_MARK, '').replace(/\\([A-Za-z@]+)\s*/g, (_, n) => pdfSymbol(n) || (pdfCommandBox(n)?.t ?? '')).replace(/\\[()[\]]|[{}$\\^_~]/g, '').replace(/\s+/g, ' ');
     const typed = g.text.slice(c.anchor, Math.max(g.at, m?.[2] ?? g.at)), into = m ? (verb ? pre : PE.asRead(g.text.slice(m[0], g.at))).length : 0, col = math ? math[1] : Math.min(shown.length, (m ? Math.max(0, glued ? shown.lastIndexOf(cased(now)) : shown.indexOf(cased(now))) : 0) + into);
@@ -16168,6 +16170,15 @@
       el.classList.add('pdf-relay-hid');
     }
   }
+  /** What build `b` set of the text typed since the caret's word began: the word itself and, of a build that landed while
+   * the keys went on, the words after it. Empty where the build's text differs elsewhere. */
+  function pdfTypedSet(b) {
+    const g = pdfSeen(), from = pdfCaret?.anchor, B = pdfBuiltText(b);
+    if (from == null || B == null) return [];
+    const end = Math.max(g.at, PE.wordAt(g.text, g.at)?.[2] ?? g.at), to = B.length - (g.text.length - end);
+    if (to <= from || B.slice(0, from) !== g.text.slice(0, from) || B.slice(to) !== g.text.slice(end)) return [];
+    return pdfParaWords(b, from).filter((t) => t.w?.[0] === pdfCaret.page && t.e > from && t.s < to).map((t) => t.w);
+  }
   /** A paragraph cell (`p`, `m`, `b`) typed in: its words, `now` in `w`'s place, broken again into lines as wide as the
    * cell's box (SyncTeX's vbox; an `X` column's too), from its first line on. Lines it gains push what is below it down (pdfEchoPush, the
    * table's rules stretched over the gap), the row's other cells by the column's share (`p` 0, `m` ½, `b` all: their
@@ -16188,7 +16199,11 @@
     // the cell's words, the typed one as its words now, in lines of the cell's width: TeX's total fit (PE.fit), else (no
     // line within \tolerance, TeX's last pass) as many words a line as fit with spaces shrunk by a third (Computer Modern's)
     const typed = now.split(/\s+/).filter(Boolean), last = now.lastIndexOf(typed.at(-1) ?? '');
-    const toks = own.flatMap((x) => x[1] === w[1] && x[4] === w[4] ? typed.map((t, i) => ({ t, n: width(t), caret: i === typed.length - 1 })) : [{ w: x, n: x[3] - x[1] }]);
+    const gone = new Set(pdfTypedSet(b).slice(1));
+    const toks = own.filter((x) => !gone.has(x)).flatMap((x) => {
+      if (x[1] !== w[1] || x[4] !== w[4]) return [{ w: x, n: x[3] - x[1] }];
+      return typed.map((t, i) => ({ t, n: width(t), caret: i === typed.length - 1 }));
+    });
     // the width as written (`p{2cm}`; SyncTeX's box of a cell may hold the padding), else the box's (`X`)
     const len = T.t.cols[k]?.width && self.satexLayers.length(T.t.cols[k].width), cw = len ? len.pt * 72 / 72.27 : cell.w;
     const rows = toks.reduce((o, q) => (q.w && o.at(-1)?.at(-1)?.w && q.w[4] > o.at(-1).at(-1).w[4] + 1 ? o.push([q]) : o.at(-1).push(q), o), [[]]), hw = width('-');
@@ -16234,13 +16249,24 @@
     // (`drawn`: the word stands in a picture, which has no rows: with the node not known, the word is its own row)
     const node = tikzPlaced().find((q) => q.page === w[0] && q.l - 1 <= w[1] && w[3] <= q.r + 1 && q.t - 1 <= w[2] && w[4] <= q.d + 1);
     // a table's cell: its row is the cell's words, the table laid out again around it (pdfTableDraw)
-    const T = !node && !verb && pdfTableOf(img, w), shiftOf = (nw) => T && PE.tableShift(pdfImgWords(img), T.box, T.cols, T.aligns, w, nw, centered);
+    const rest = verb ? [] : pdfTypedSet(img.__build ?? pdf).slice(1).filter((x) => x[0] === w[0] && Math.abs(x[4] - w[4]) < 1 && x[1] > w[1]);
+    const seen = pdfImgWords(img).filter((x) => !rest.includes(x));
+    if (rest.length) {
+      const one = [w[0], w[1], w[2], rest.at(-1)[3], w[4], [w, ...rest].map((x) => x[5]).join(' ')];
+      seen[seen.findIndex((x) => x[1] === w[1] && x[4] === w[4])] = one;
+      w = one;
+    }
+    const T = !node && !verb && pdfTableOf(img, w);
+    // the line a table stands on: the narrowest box around it, or the widest beside it where the table runs out of its line
+    const onLine = T ? (img.__build ?? pdf).boxes.filter((q) => q.page === w[0] && q.kind === '(' && q.x <= T.box.x + 1 && Math.abs(q.y - T.box.y) < 1 && Math.abs(q.w - T.box.w) > 1).sort((p, q) => p.w - q.w) : [];
+    const lineAt = T && (onLine.find((q) => q.w > T.box.w) ?? onLine.at(-1));
+    const shiftOf = (nw) => T && PE.tableShift(seen, T.box, T.cols, T.aligns, w, nw, centered, lineAt?.x);
     const T0 = shiftOf(0);
     if (T && !T0) { const x = pdfCellWrap(img, T, w, now, into); if (x != null) return x; }
     // the row: words on w's baseline, and words half of whose height (or of w's) w's box spans: a logo with a lowered
     // letter (`sa\\TeX`), a formula's sub- and superscripts (`∑_i`, moved with it, never painted over)
     const rowMate = (x) => Math.abs(x[4] - w[4]) < 1 || Math.min(x[4], w[4]) - Math.max(x[2], w[2]) > 0.5 * Math.min(x[4] - x[2], w[4] - w[2]);
-    const line = (T0 ? T0.own : pdfImgWords(img).filter((x) => rowMate(x) && (node ? node.l - 1 <= x[1] && x[3] <= node.r + 1 : !drawn || x[1] === w[1] && x[5] === w[5] && x[2] === w[2]))).sort((a, b) => a[1] - b[1]);
+    const line = (T0 ? T0.own : seen.filter((x) => rowMate(x) && (node ? node.l - 1 <= x[1] && x[3] <= node.r + 1 : !drawn || x[1] === w[1] && x[5] === w[5] && x[2] === w[2]))).sort((a, b) => a[1] - b[1]);
     const row = line.filter((x) => x[1] >= w[1] - 0.5);
     const k = row.findIndex((x) => x[1] === w[1] && x[5] === w[5]);
     if (k < 0) return null;
