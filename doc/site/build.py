@@ -21,7 +21,7 @@ from pkgdb.export import commands_of
 from pkgdb.pack import first_with_results, results
 from pkgdb.package_pages import loads_of
 from pkgdb.schema import Column, shard_of
-from pkgdb.tlpdb import FIRST_RELEASE, fetch_lists, manifests, read, releases_in, releases_of
+from pkgdb.tlpdb import FIRST_RELEASE, fetch_lists, manifests, parse, read, releases_in, releases_of, whole_list, with_catalogue
 
 MOVED = """<!doctype html>
 <html lang="en"><meta charset="utf-8"><title>Database \u00b7 SaTeX</title><link rel="canonical" href="../db/index.html">
@@ -186,7 +186,6 @@ MEMO_USED = set()
 # What this build computed anew, for its last lines: the rest was remembered.
 MADE, LISTED_ANEW = [], []
 SKIPPED = []
-LISTING_SECONDS = 240
 FAULTS = []
 
 
@@ -299,9 +298,6 @@ def installation_stamp():
     return digest(b"\0".join([database.read_bytes(), *(p.encode() + b"\0" + Path(p).read_bytes() for p in lsr)]))
 
 
-STUCK = set()
-
-
 def files_read(satex, flags, doc, cwd, env, config=b"", absent=False):
     """The files `satex query files` lists for `doc`, cached. With `absent`, the names looked for and not found."""
     # the paths it lists are absolute: another checkout's listing names another checkout's files
@@ -310,19 +306,11 @@ def files_read(satex, flags, doc, cwd, env, config=b"", absent=False):
     if job in LISTINGS and LISTINGS[job]["inputs"] != inputs and FAST:
         SKIPPED.append("listings")
     elif LISTINGS.get(job, {}).get("inputs") != inputs:
-        if (job, inputs) in STUCK:
-            return []
         engine = " ".join(flags[1::2])
         LISTED_ANEW.append(job)
-        try:
-            done = proc([str(satex), *flags, "query", "files", "-f", str(doc), "--format", "json"],
-                        cwd=cwd, env=env, capture_output=True, text=True, timeout=LISTING_SECONDS)
-        # One document that never ends must not hold up the build.
-        except subprocess.TimeoutExpired:
-            STUCK.add((job, inputs))
-            FAULTS.append(f"{Path(doc).name} ({engine}) listed no files within {LISTING_SECONDS} s")
-            print(f"playground: {FAULTS[-1]}", file=sys.stderr)
-            return []
+        # satex ends every run by its own limits, which count steps: a slower machine lists the same files
+        done = proc([str(satex), *flags, "query", "files", "-f", str(doc), "--format", "json"],
+                    cwd=cwd, env=env, capture_output=True, text=True)
         if not done.stdout.strip():
             FAULTS.append(f"{Path(doc).name} ({engine}) listed no files (exit {done.returncode})")
             print(f"playground: {FAULTS[-1]}", file=sys.stderr)
@@ -1167,7 +1155,7 @@ def bundle(satex, work, listings_only=False, share=None):
         listing.setdefault(d, []).append(f)
     tables[0]["/texmf.bundle/ls-R"] = "".join(f"./{d}:\n" + "".join(f"{f}\n" for f in fs) + "\n" for d, fs in sorted(listing.items())).encode()
     dist = Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()).resolve()
-    tables[0]["/texmf.bundle/tlpkg/texlive.tlpdb"] = catalogue(satex, dist, {p.removeprefix("/texmf.bundle/") for p in held if p.endswith((".sty", ".cls"))})
+    tables[0]["/texmf.bundle/tlpkg/texlive.tlpdb"] = catalogue(satex, dist, {p.removeprefix("/texmf.bundle/") for p in held if p.endswith((".sty", ".cls"))}, tlpdb_folder(work))
     if (tree / "release-texlive.txt").is_file():
         tables[0]["/texmf.bundle/release-texlive.txt"] = (tree / "release-texlive.txt").read_bytes()
     tables[0]["/work/satex.yaml"] = config.replace(str(tree), "/texmf.bundle").encode()
@@ -1455,17 +1443,22 @@ def manuals(satex, work, tables, packages, offered, records):
     return {n.removesuffix(".cls") for n, d in folders(sorted({n for _, n, _, _ in packages} | set(offered))).items() if d in documented}
 
 
-def catalogue(satex, dist, held):
+def catalogue(satex, dist, held, lists):
     """A package list for the bundle's tree: of the TeX Live whose tree is `dist` the packages with a file of `held`
-    (paths in that tree), each with its description and those files. satex's completion reads it."""
+    (paths in that tree), each with its description and those files. satex's completion reads it. What the tree's list
+    lacks of the catalogue is from the newest one in the folder `lists`."""
     tlpdb, out = dist.parent / "tlpkg/texlive.tlpdb", []
     if not tlpdb.is_file():
         left_out(f"the playground's package descriptions: no {tlpdb}")
-    for name, p in (read(satex, tlpdb) if tlpdb.is_file() else {}).items():
+        return b""
+    data, newest = tlpdb.read_bytes(), [*releases_in(lists).values()][-1:]
+    if newest and not whole_list(data):
+        data = with_catalogue(data, gzip.decompress(newest[0].read_bytes()))
+    for name, p in parse(satex, data).items():
         files = [f for path in p["run"] if (f := path.removeprefix(f"{dist.name}/")) in held]
         if p["short"] and files:
             out.append("\n".join([f"name {name}", f"shortdesc {p['short']}", "runfiles", *(f" {f}" for f in files)]))
-    if tlpdb.is_file() and not out:
+    if not out:
         left_out(f"the playground's package descriptions: none in {tlpdb}")
     return "\n\n".join(out).encode()
 
@@ -2044,12 +2037,16 @@ def left_out(what):
     print(f"::warning::site: left out: {LEFT_OUT[-1]}", file=sys.stderr)
 
 
+def tlpdb_folder(work):
+    return Path(os.environ.get("SATEX_TLPDB") or work / "tlpdb")
+
+
 def texlive_lists(work, repo):
     """The folder of one tlpdb per release the TeX Live page is made from: `SATEX_TLPDB`, else WORK/tlpdb,
     filled by [`fetch_lists`]."""
+    lists = tlpdb_folder(work)
     if os.environ.get("SATEX_TLPDB"):
-        return Path(os.environ["SATEX_TLPDB"])
-    lists = work / "tlpdb"
+        return lists
     lists.mkdir(exist_ok=True)
     for year in [] if FAST else fetch_lists(lists, repo, SITE / "texdb"):
         left_out(f"TeX Live {year} on the TeX Live page: no package list")

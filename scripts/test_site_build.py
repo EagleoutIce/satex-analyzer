@@ -2,8 +2,11 @@
 """Tests of doc/site/build.py's readers: a run or a file that gives nothing is named, never taken as empty."""
 
 import contextlib
+import gzip
 import importlib.util
 import io
+import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -61,6 +64,52 @@ class Mined(unittest.TestCase):
     def test_another_shape_of_answer_is_named(self):
         _, lacking, _ = self.mine("""echo '[{"rows": []}]'""")
         self.assertEqual(len(lacking), 1)
+
+
+class Descriptions(unittest.TestCase):
+    """`catalogue`, the package list of the playground's bundle."""
+
+    def described(self, tree_list, newest):
+        build = site_build()
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        for folder in ("texmf-dist", "tlpkg", "lists"):
+            (root / folder).mkdir()
+        (root / "tlpkg/texlive.tlpdb").write_bytes(tree_list)
+        if newest:
+            (root / "lists/2026.gz").write_bytes(gzip.compress(newest))
+        short = lambda data: (re.findall(rb"^shortdesc (.*)$", data, re.M) or [b""])[0].decode()
+        parsed = lambda _, data: {"a": {"short": short(data), "run": ["texmf-dist/tex/latex/a/a.sty"]}}
+        with mock.patch.object(build, "parse", parsed), contextlib.redirect_stderr(io.StringIO()):
+            return build.catalogue("satex", root / "texmf-dist", {"tex/latex/a/a.sty"}, root / "lists"), build.LEFT_OUT
+
+    def test_a_list_without_the_catalogue_takes_the_newest_ones(self):
+        """TeX Live's list of 2026-12-20, in the image the site is built in, has not one description."""
+        bare, whole = b"name a\nrevision 1\n", b"name a\nrevision 1\nshortdesc A thing\n"
+        out, lacking = self.described(bare, whole)
+        self.assertEqual((b"shortdesc A thing" in out, lacking), (True, []))
+
+    def test_no_description_anywhere_is_named(self):
+        out, lacking = self.described(b"name a\nrevision 1\n", None)
+        self.assertEqual((out, len(lacking)), (b"", 1))
+
+
+class Listings(unittest.TestCase):
+    def test_a_listing_has_no_clock(self):
+        """ctexart's files were missing from the site wherever the machine needed more than 240 s for them."""
+        build = site_build()
+        asked = {}
+
+        def proc(cmd, **kw):
+            asked.update(kw)
+            return subprocess.CompletedProcess(cmd, 0, '[{"path": "a.sty"}]', "")
+
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build, "proc", proc):
+            doc = Path(tmp, "probe-a.tex")
+            doc.write_text("x")
+            self.assertEqual(build.files_read("satex", [], doc, tmp, {}), ["a.sty"])
+        self.assertNotIn("timeout", asked)
 
 
 if __name__ == "__main__":
