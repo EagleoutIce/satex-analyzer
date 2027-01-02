@@ -8065,17 +8065,18 @@
           // (from the cache) is handed it too
           if (gen !== pdfGen) { if (view !== pdfViewer && pdfOpening?.v !== view) pdfClose(view); for (const url of Object.values(built.blobs ?? {})) URL.revokeObjectURL(/** @type {string} */ (url)); return; }
           const same = pdf && pdf.root === root && pdf.dir === dir;
-          // a build that gave no PDF (TeX stopped before a page, the server did not answer) leaves the pages shown:
-          // they stay the last build's that gave one (`kept`), with what places things on them (PDF_PAGES) and its
+          // a build that gave no PDF (TeX stopped before a page, the server did not answer), or one pdf.js cannot open,
+          // leaves the pages shown: they stay the last build's that gave one (`kept`), with what places things on them (PDF_PAGES) and its
           // open view, under this build's failure, messages, log and commands
-          const kept = same && !built.pdf && pdfViewer && !pdf.slice ? pdf : null;
+          const unopened = !view && built.pdf && TEX;
+          const kept = same && (!built.pdf || unopened) && pdfViewer && !pdf.slice ? pdf : null;
           if (!kept) {
             for (const url of Object.values(pdf?.blobs ?? {})) URL.revokeObjectURL(/** @type {string} */ (url));
             // the same PDF again (a kept build) opens once: its view is the one shown
             if (pdfViewer !== view) pdfClose(pdfViewer);
             pdfViewer = view;
           }
-          if (!view && built.pdf && TEX) built.note = `The PDF <code>${escape(built.pdf)}</code> was built but did not open: ${escape(pdfOpening?.error || 'no answer')}.`;
+          if (unopened) built.note = `The PDF <code>${escape(built.pdf)}</code> was built but did not open: ${escape(pdfOpening?.error || 'no answer')}.`;
           pdf = kept ? { ...built, ...Object.fromEntries(PDF_PAGES.filter((k) => k in kept).map((k) => [k, kept[k]])), blobs: { ...kept.blobs, ...built.blobs }, kept: true, of: built.texts }
             // (a server without qpdf reads no page labels: the open PDF's own)
             : view ? { ...built, pagelabels: built.pagelabels?.length ? built.pagelabels : view.pagelabels } : built;

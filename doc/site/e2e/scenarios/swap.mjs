@@ -16,4 +16,6 @@ export default [
     steps: 'items added line by line: builds of a text with one more row each land, the pages in view keep their place and layers' },
   { kind: 'swap', name: 'swap-failed-build', source: PAGES, example: 'hello.tex', layers: LAYERS, layerClasses: CLASSES, at: '\\newcommand{\\model}', k: 0, keys: ['\\usepackage{', 'Pause', 'graphic', 'Pause', 'x'], pauseMs: 2500, minBuilds: 1,
     steps: 'a package name typed into the preamble: the builds of the half name stop before any page (no PDF), the last good pages and their layers stay shown under the failure\'s line, then the build of the whole name replaces them' },
+  { kind: 'swap', name: 'swap-lost-pdf', source: PAGES, example: 'hello.tex', layers: LAYERS, layerClasses: CLASSES, at: 'Paragraph 12 of the text', keys: ['Lost', ' quokka zebu', 'Found', ' wombat emu', 'Build', ' koala'], minBuilds: 1,
+    steps: 'the PDF of a build is gone when the page fetches it: the last good pages, their scroll and layers stay shown, and the next build replaces them (was: no pages, the scroll at the top and the caret gone until then)' },
 ];

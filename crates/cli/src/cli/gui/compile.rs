@@ -195,11 +195,12 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
     // The program is part of the key: another satex may read the same build otherwise.
     request["base"] = json!([crate::util::program_id(), stamps]);
     let key = request_key(&request);
-    if let Some(kept) = kept(root, &key) {
-        return Ok(kept);
-    }
-    if request["cached"].as_bool() == Some(true) {
-        return Ok(json!({ "none": true }));
+    let only_kept = request["cached"].as_bool() == Some(true);
+    match kept(root, &key) {
+        // What gave no PDF may have been stopped from outside, so it is built again where a build is asked for.
+        Some(kept) if only_kept || !kept["pdf"].is_null() => return Ok(kept),
+        None if only_kept => return Ok(json!({ "none": true })),
+        _ => {}
     }
     let id = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -391,7 +392,7 @@ fn build(root: &Path, body: &[u8], base: Option<&Path>, runs: &mut Vec<Value>, s
         "outputs": outputs,
         "logs": logs,
     });
-    crate::util::write_atomic(&dir.join("answer.json"), answer.to_string().as_bytes()).map_err(|e| e.to_string())?;
+    crate::util::write_atomic(&dir.join(ANSWER), answer.to_string().as_bytes()).map_err(|e| e.to_string())?;
     Ok(answer)
 }
 
@@ -558,11 +559,18 @@ fn request_key(request: &Value) -> String {
     format!("{:016x}", hasher.finish())
 }
 
+const ANSWER: &str = "answer.json";
+
+/// The newest build of `key`. It counts as used now ([`prune`]): the page still has to fetch its files.
 fn kept(root: &Path, key: &str) -> Option<Value> {
-    std::fs::read_dir(root).ok()?.find_map(|d| {
-        let mut answer: Value =
-            serde_json::from_slice(&crate::util::read_whole(d.ok()?.path().join("answer.json")).ok()?).ok()?;
+    let mut builds = builds(root);
+    builds.sort();
+    builds.iter().rev().find_map(|build| {
+        let file = build.join(ANSWER);
+        let mut answer: Value = serde_json::from_slice(&crate::util::read_whole(&file).ok()?).ok()?;
         (answer["key"] == key && answer["error"].is_null()).then(|| {
+            let held = std::fs::File::options().append(true).open(&file);
+            let _ = held.and_then(|f| f.set_modified(std::time::SystemTime::now()));
             answer["cached"] = json!(true);
             answer
         })
@@ -769,12 +777,16 @@ fn walkdir(dir: &Path) -> Vec<PathBuf> {
     out
 }
 
-fn prune(root: &Path) {
+fn builds(root: &Path) -> Vec<PathBuf> {
     let build =
         |p: &PathBuf| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit()));
-    let mut builds: Vec<PathBuf> =
-        std::fs::read_dir(root).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).filter(build).collect();
-    builds.sort();
+    std::fs::read_dir(root).into_iter().flatten().filter_map(|e| Some(e.ok()?.path())).filter(build).collect()
+}
+
+/// Makes room for one more of the [`KEEP`] builds. Those used last stay.
+fn prune(root: &Path) {
+    let mut builds = builds(root);
+    builds.sort_by_cached_key(|b| (b.join(ANSWER).metadata().and_then(|m| m.modified()).ok(), b.clone()));
     for old in builds.iter().rev().skip(KEEP - 1) {
         let _ = std::fs::remove_dir_all(old);
     }
@@ -924,6 +936,54 @@ mod tests {
         assert_eq!((first.0.as_path(), second.0), (root.as_ref(), root.join("s1")));
         drop(first);
         assert_eq!(claim(&root).unwrap().0.as_path(), root.as_ref() as &Path, "a server that ended leaves its folder");
+    }
+
+    /// A build `id` in `root` of the key `key`, used last `age` seconds ago.
+    fn built(root: &Path, id: &str, key: &str, pdf: Option<&str>, age: u64) {
+        std::fs::create_dir_all(root.join(id)).unwrap();
+        let file = root.join(id).join(ANSWER);
+        std::fs::write(&file, json!({ "key": key, "error": null, "pdf": pdf }).to_string()).unwrap();
+        let at = std::time::SystemTime::now() - std::time::Duration::from_secs(age);
+        std::fs::File::options().append(true).open(&file).unwrap().set_modified(at).unwrap();
+    }
+
+    /// The page undid an edit and got the oldest build. The next one removed it before its PDF was fetched.
+    #[test]
+    fn a_build_handed_out_again_outlives_the_next_ones() {
+        let root = crate::util::TestDir::new("handed-out");
+        for id in 1..=KEEP {
+            built(&root, &id.to_string(), &format!("k{id}"), Some("a.pdf"), 100 - id as u64);
+        }
+        assert_eq!(kept(&root, "k1").unwrap()["cached"], true);
+        prune(&root);
+        let mut left = builds(&root);
+        left.sort();
+        assert_eq!(left.len(), KEEP - 1);
+        assert!(root.join("1").exists() && !root.join("2").exists(), "{left:?}");
+    }
+
+    /// An engine killed from outside gave no PDF, and every later build of the text was that answer.
+    #[test]
+    fn a_build_without_a_pdf_is_shown_again_but_built_anew_when_asked() {
+        let root = crate::util::TestDir::new("no-pdf");
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let asker = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let mut request = json!({ "main": "a.tex", "files": { "a.tex": "x" } });
+        let mut keyed = request.clone();
+        keyed["base"] = json!([crate::util::program_id(), Vec::<String>::new()]);
+        let key = request_key(&keyed);
+        built(&root, "1", &key, None, 9);
+        let ask = |request: &Value| {
+            let body = request.to_string().into_bytes();
+            let _ = build(&root, &body, None, &mut Vec::new(), &Stop::new(&asker, &body));
+            builds(&root).len()
+        };
+        request["cached"] = json!(true);
+        assert_eq!(ask(&request), 1);
+        request["cached"] = json!(false);
+        assert_eq!(ask(&request), 2, "a build of its own");
+        built(&root, "1", &key, Some("a.pdf"), 9);
+        assert_eq!(ask(&request), 2, "one with a PDF is kept");
     }
 
     #[test]

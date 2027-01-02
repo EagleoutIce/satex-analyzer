@@ -4,6 +4,7 @@ import { load, settled, ctx, rest, still, pace } from '../engine.mjs';
 import { PROBE, judgeFrames, noticed } from './frames.mjs';
 
 const J = JSON.stringify;
+const LOST = ['*/__satex/compile/*.pdf'];
 
 const SAMPLER = `(() => { if (self.__swap) return; const S = self.__swap = { on: false, frames: [], ids: new WeakMap(), n: 0 };
   const id = (o) => { if (!o) return 0; if (!S.ids.has(o)) S.ids.set(o, ++S.n); return S.ids.get(o); };
@@ -108,6 +109,13 @@ export async function swap(p, sc) {
       if ((k === 'Landed' || waited) && !await p.until(`${GEN} > ${mark}`, 60000)) res.fails.push('setup: no build shown between the bursts');
       if (k === 'Build') await p.until(`!!document.querySelector('#play-pdf.pdf-running')`, waited ? 3000 : 20000);
       [mark, waited] = [await p.eval(GEN), true];
+      continue;
+    }
+    // `Lost`: no build's PDF can be fetched. `Found`: one landed so, and from here on they can again
+    if (k === 'Lost') { await p.block(LOST); continue; }
+    if (k === 'Found') {
+      if (!await p.until(`document.querySelector('#play-pdf').textContent.includes('did not open')`, 60000)) res.fails.push('setup: no build landed without its PDF');
+      await p.unblock(LOST);
       continue;
     }
     for (const ch of /^(Enter|Backspace)$/.test(k) ? [k] : [...k]) { await p.key(ch); await pace(lo + rand() * (hi - lo)); }
