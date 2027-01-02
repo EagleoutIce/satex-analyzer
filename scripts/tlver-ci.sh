@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The steps of .github/workflows/tlver.yml. The release $TAG (`tlver-<extractor>`) holds:
 #   tlver-base.tlp, tlver-base.tlp.sha256   what `satex cache tlver fetch` downloads
-#   tlver-base.ids                          `YEAR DIGEST` of each image the pack was made from
+#   tlver-base.ids                          a heading and `YEAR DIGEST` of each image the pack was made from
 # The release `tlpdb` holds `tlpdb-YEAR.gz`, each year's package list, which the site build reads.
 # Each release is run in $PARTS parts side by side. What a run found is kept as its artifact `tlver-base` and the next run
 # goes on from there, also where it published nothing.
@@ -99,7 +99,8 @@ pack)
   for year in $(cat layers/layer-*/id 2>/dev/null | cut -d' ' -f1 | sort | uniq -c | awk -v n=$PARTS '$1 == n { print $2 }'); do
     ids=$(grep -v "^$year " <<< "$ids" || true; cat layers/layer-"$year"-*/id | sort -u)
   done
-  sort <<< "$ids" | sed '/^$/d' > tlver-base.ids
+  # the heading stands also before the first image is done: GitHub takes no empty file
+  { echo "# year and image of each finished release"; sort <<< "$ids" | sed '/^$/d; /^#/d'; } > tlver-base.ids
   ./satex cache tlver build
   ./satex cache tlver pack tlver-base.tlp
   echo "${TAG:-}" > tlver-base.tag
