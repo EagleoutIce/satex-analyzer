@@ -2955,6 +2955,35 @@ class CheckPack(unittest.TestCase):
         self.assertIn("::error::b, release 2019: no finished run", said)
         self.assertIn("| a | 2019 | no finished run", summary)
 
+    def lost_2020(self, was, said, *events, ran=18_260):
+        """`(reasons, notes)` of a package whose page `was` had a result of 2020 and now has the error `said`. Its last run was
+        on the day `ran` after 1970, and `events` are `(package, date)` of what TeX Live changed."""
+        news = {"events": [{"at": "texlive", "name": name, "date": date} for name, date in events]}
+        got = {"meta": {"releases": {"2019": {}, "2020": {}}}, "news": news, "open": {}}
+        now = {"revs": {"2020": 1}, "ran": [2020], "why": {"2020": [said, "", "error"]}}
+        faults, notes = pack.lost_releases(got, "a", now, ["2020"], was, pack.changed_since(got, ran))
+        return [f.reason for f in faults], notes
+
+    def test_an_error_that_is_as_it_was_is_no_lost_release(self):
+        said = "Class a Error: a mode is asked for"
+        reasons, notes = self.lost_2020({"works": {"2020": f"{said}, one of: x"}}, said)
+        self.assertEqual(reasons, [])
+        self.assertIn("a: 2020 ends with the error it had", notes[0])
+        for before in ("ok", "Class a Error: another one"):
+            reasons, _ = self.lost_2020({"works": {"2020": before}}, said)
+            self.assertEqual(reasons, [f"its error is not settled: {said}"])
+
+    def test_a_loaded_package_that_changed_since_says_why_a_release_is_lost(self):
+        """`langsci` loads `authorindex`, whose style file TeX Live lost on 2026-12-31."""
+        was = {"works": {"2020": "ok"}, "loads": [["package", "b", "a", "", "read"]]}
+        said = "LaTeX Error: File `b.sty' not found."
+        reasons, notes = self.lost_2020(was, said, ("b", "2020-01-01"))  # day 18262
+        self.assertEqual(reasons, [])
+        self.assertIn("since b changed", notes[0])
+        for other in (("b", "2019-12-01"), ("c", "2020-01-01")):
+            reasons, _ = self.lost_2020(was, said, other)
+            self.assertEqual(len(reasons), 1, other)
+
     def test_what_was_not_settled_before_is_a_warning_with_counts(self):
         of = {"a": (("2020",), ("2020",))}
         errors = {

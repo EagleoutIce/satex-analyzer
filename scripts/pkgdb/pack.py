@@ -2,6 +2,7 @@
 
 import collections
 import dataclasses
+import datetime
 import hashlib
 import json
 import lzma
@@ -480,17 +481,31 @@ def gone_names(got, old):
         yield Fault("-", "all", f"{what} gone: {some}", "see what changed, the source did not")
 
 
-def lost_releases(got, name, now, years):
-    """`(faults, notes)` of a package that had results of `years` which its page `now` has not. A release in which it
-    has no file that a run begins with is no loss."""
+def changed_since(got, day):
+    """The packages TeX Live changed on `day` or later, counted from 1970 as the timing of a pack does."""
+    first = (datetime.date(1970, 1, 1) + datetime.timedelta(days=day)).isoformat()
+    events = (got["news"] or {}).get("events", ())
+    return {e["name"] for e in events if e["at"] == "texlive" and e["date"] >= first}
+
+
+def lost_releases(got, name, now, years, was, changed):
+    """`(faults, notes)` of a package that had results of `years` on its page `was` which its page `now` has not. None
+    is lost where it has no file that a run begins with, where the result was the error it still has, and in the newest
+    release if it loads a package that `changed`."""
     there = now.get("revs", dict.fromkeys(years))  # only TeX Live's pages say in which releases they have a file
     none = [y for y in years if y not in there]
     notes = [f"{name}: nothing to run in {', '.join(none)}, no file of it there"] if none else []
     by_reason = collections.defaultdict(list)
+    newest = max(got["meta"]["releases"], default=None)
+    loads = sorted(changed & {loaded for _, loaded, *_ in was.get("loads", ())})
     for y in years:
         if y in there:
-            if int(y) in now.get("ran", ()):
-                said = now.get("why", {}).get(y, [""])[0]
+            said = now.get("why", {}).get(y, [""])[0]
+            if said and was["works"][y].startswith(said):
+                notes.append(f"{name}: {y} ends with the error it had, which is not settled now: {said}")
+            elif said and y == newest and loads:
+                notes.append(f"{name}: {y} ends with an error since {', '.join(loads)} changed: {said}")
+            elif int(y) in now.get("ran", ()):
                 by_reason[f"its error is not settled: {said}" if said else "its error is not settled"].append(y)
             else:
                 run = got["open"].get(y, {}).get(name, {}).get("load", "no run of it was kept")
@@ -606,7 +621,9 @@ def check(args):
                     name in waits or faults.append(Fault(name, ", ".join(sorted(years)), "had a page, has none", todo))
                 elif name not in waits:
                     if gone := sorted(years - set(now.get("works", ()))):
-                        lost_, said = lost_releases(got, name, now, gone)
+                        day, _ = old["timing"].get("days", {}).get(kind, {}).get(name, (None, 0))
+                        changed = changed_since(got, day) if day else set()
+                        lost_, said = lost_releases(got, name, now, gone, page, changed)
                         faults += lost_
                         notes += said
     elif args.was:  # nothing to compare with: what is there at all
