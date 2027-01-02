@@ -56,7 +56,10 @@ base)
   # the newest run of this repository's main, never one of a fork: it began from what was published, so it holds more
   run=$(gh api "repos/$GH_REPO/actions/artifacts?name=tlver-base&per_page=30" --jq '[.artifacts[] | select(.expired | not)
     | .workflow_run | select(.head_branch == "main" and .head_repository_id == .repository_id)][0].id // empty')
-  if [ -n "$run" ] && gh run download "$run" --name tlver-base --dir last; then from=last; fi
+  if [ -n "$run" ] && gh run download "$run" --name tlver-base --dir last; then
+    # the runs of another extractor are made again
+    if [ "$(cat last/tlver-base.tag 2>/dev/null || echo tlver-5)" = "$TAG" ]; then from=last; else rm -r last; fi
+  fi
   [ -n "$from" ] || exit 0
   ./satex cache tlver fetch --url "$from/tlver-base.tlp" --sha256 "$(cut -d' ' -f1 "$from/tlver-base.tlp.sha256")"
   ;;
@@ -99,6 +102,7 @@ pack)
   sort <<< "$ids" | sed '/^$/d' > tlver-base.ids
   ./satex cache tlver build
   ./satex cache tlver pack tlver-base.tlp
+  echo "${TAG:-}" > tlver-base.tag
   sha256sum tlver-base.tlp | cut -d' ' -f1 > tlver-base.tlp.sha256
   ./satex cache tlver report
   ;;

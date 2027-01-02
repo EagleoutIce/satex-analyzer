@@ -82,6 +82,38 @@ jobs:
           path: target/release/satex
           retention-days: 3
 
+  # a new database has the runs of earlier workflows from the start, not after hours
+  first:
+    name: Publish what is known
+    needs: [plan, binary]
+    if: needs.plan.outputs.published != 'true' && !inputs.again && (github.event_name == 'schedule' || inputs.publish)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      actions: read
+    outputs:
+      published: ${{ steps.publish.outcome == 'success' }}
+    env:
+      SATEX_CACHE: ${{ github.workspace }}/cache
+      TAG: ${{ needs.plan.outputs.tag }}
+      PUBLISHED: 'false'
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.ref || github.sha }}
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: tlver-satex
+      - run: scripts/tlver-ci.sh base
+      - id: known
+        run: if [ -d last ]; then echo "some=true" >> "$GITHUB_OUTPUT"; fi
+      - if: steps.known.outputs.some == 'true'
+        run: scripts/tlver-ci.sh pack | tee -a "$GITHUB_STEP_SUMMARY"
+      - id: publish
+        if: steps.known.outputs.some == 'true'
+        run: scripts/tlver-ci.sh publish
+
   extract:
     name: TeX Live ${{ matrix.year }}, ${{ matrix.part }}
     needs: [plan, binary]
@@ -121,7 +153,7 @@ jobs:
 
   pack:
     name: Pack and publish
-    needs: [plan, binary, extract]
+    needs: [plan, binary, first, extract]
     # one release that failed keeps its published facts, the others are published
     if: ${{ !cancelled() && needs.binary.result == 'success' }}
     runs-on: ubuntu-latest
@@ -132,7 +164,7 @@ jobs:
     env:
       SATEX_CACHE: ${{ github.workspace }}/cache
       TAG: ${{ needs.plan.outputs.tag }}
-      PUBLISHED: ${{ needs.plan.outputs.published }}
+      PUBLISHED: ${{ needs.plan.outputs.published == 'true' || needs.first.outputs.published == 'true' }}
       # on the monthly run there are no inputs
       PUBLISH: ${{ github.event_name == 'schedule' || inputs.publish }}
     steps:
