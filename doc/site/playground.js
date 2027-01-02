@@ -16496,15 +16496,16 @@
     }
     if (!pdfCaret && !(pdfSel && move) || e.isComposing) return;
     // the completion list: Up and Down choose, Enter or Tab takes, Escape closes
-    // Tab or Enter right after `\\name` while its list is on the way: the pick takes its first item, the keys after it wait
-    // for that only (a run under way answers from the kept items at once, a free worker within 2 s)
+    // Tab or Enter right after `\\name` while its list is on the way: the pick takes the first item of the server's own
+    // list, and the keys after it wait for that. However slow the machine, a kept name is never written in its place
+    // (`\\textcolonmonetary` for `\\textco`, whose `\\textcolor` no run had loaded yet)
     const g0 = pdfSeen();
     if (!pdfMenu && pdfMenuAsk && /^(Enter|Tab)$/.test(e.key) && !e.shiftKey && !e.ctrlKey && !e.metaKey && /^\\[A-Za-z@]*$/.test(g0.text.slice(pdfMenuAsk.from, g0.at))) {
       e.preventDefault();
-      const { from, ask, p } = pdfMenuAsk;
+      const { from, p } = pdfMenuAsk;
       pdfQueue(async () => {
-        const got = pdfOrKept(await pdfWithin(ask)), c = pdfCaretNow(), n = c && /^\\([A-Za-z@]*)$/.exec(editor.text().slice(from, c.at));
-        const all = n ? await pdfFull(got, from, n[1], false, true) : got, item = n && all.length && pdfMenuItems(all, n[1]).find((i) => prefixed(i, n[1]));
+        const got = pdfOrKept(await pdfOwnList(p)), c = pdfCaretNow(), n = c && /^\\([A-Za-z@]*)$/.exec(editor.text().slice(from, c.at));
+        const all = n ? await pdfFull(got, from, n[1], true, true) : got, item = n && all.length && pdfMenuItems(all, n[1]).find((i) => prefixed(i, n[1]));
         pdfMenuOff();
         if (e.key === 'Enter' && n && pdfWhole(item, n[1])) pdfEnter(false);
         else if (item) pdfMenuApply(item, from, true);
@@ -16546,9 +16547,7 @@
         // the keys after the Tab wait for the pick; it lands only where it was taken, and says so when a click or an edit
         // elsewhere moved that place
         const here = () => editor.text() === t && pdfCaretNow()?.at === c.at;
-        const got = await (guess ? completions(p, p.character, '\\', uri(), true) : pdfWithin(completions(p, p.character, '\\', uri(), weak)));
-        // (a server that says nothing in time leaves what the list showed, the keys waiting no longer than the queue holds them)
-        const all = weak && !guess && !got?.length ? [] : await pdfFull(pdfOrKept(got), from, m[1], weak, true);
+        const got = await pdfOwnList(p), all = weak && !guess && !got.length ? [] : await pdfFull(pdfOrKept(got), from, m[1], true, true);
         // (no name starts so anywhere: what the list showed is all there is, but never a kept guess)
         const item = all.length && pdfMenuItems(all, m[1]).find((i) => prefixed(i, m[1])) || (weak && !(guess && sel.kept) ? sel : null);
         pdfMenuOff();
@@ -16633,8 +16632,10 @@
   /** The list asked at the last `\\` while it is on the way: `{ from, ask, p }`. */
   let pdfMenuAsk = null;
   /** `pr`, or null after `ms`: a completion the busy server does not answer never holds the keys queued after it. */
-  const pdfWithin = (pr, ms = 2000) => Promise.race([pr, new Promise((ok) => setTimeout(() => ok(null), ms))]);
-  /** The items an answer gave, else the kept ones: a Tab takes the list's first item without the worker. */
+  const pdfWithin = (pr, ms = 2000) => Promise.race([pr, new Promise((ok) => setTimeout(() => ok(null), ms * (self.satexSlow ?? 1)))]);
+  /** The server's own list at the `\\` at `p`, after the run under way if that leaves no pause. Empty if the server ended. */
+  const pdfOwnList = (p) => completions(p, p.character, '\\', uri(), true);
+  /** The items an answer gave, else the kept ones. */
   const pdfOrKept = (got) => got?.length ? got : keptFor('\\') ?? [];
   /** The list for `\\name` typed from `from`: `all`, asked at the `\\`, holds the server's best few hundred only (`incomplete`),
    * so a name typed on is asked again where it ends: `\\sum` found no `\\sum` among the best names for `\\`. For a Tab
@@ -16725,7 +16726,7 @@
    * that starts so, asked again as the server gets free, 4 s at most: a Tab there took nothing and the keys after it
    * went into the name. */
   async function pdfArgItems(p, word, place) {
-    for (const until = performance.now() + 4000; ;) {
+    for (const until = performance.now() + 4000 * (self.satexSlow ?? 1); ;) {
       const got = (await pdfWithin(completions(p, p.character - word.length, place, uri(), true))) ?? [], cut = !got.length || got.incomplete, had = new Set(got.map((i) => i.label));
       const all = cut ? [...got, ...(keptFor(place) ?? []).filter((i) => !had.has(i.label))] : got;
       if (!cut || !word || all.some((i) => prefixed(i, word)) || performance.now() > until) return all;

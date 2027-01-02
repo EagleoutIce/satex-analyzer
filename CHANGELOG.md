@@ -187,6 +187,7 @@ SaTeX now checks a document against TeX Live 2019 to 2026, searches all CTAN and
 - `fix` **Cache cleanup.** `satex cache` also counts, prunes and clears the caches of other TeX Live releases. [`2deebe831`](https://github.com/EagleoutIce/satex-analyzer/commit/2deebe831)
 
 ### Playground
+- `fix` **Tab.** Tab right after a command name takes the command of the finished list, also while satex is busy.
 - `fix` **Table cells.** Text typed into a table cell stays whole and in its place while a build of its first letters lands.
 - `fix` **Completion.** The list of a project just opened no longer offers the half-typed command itself.
 - `fix` **Package search.** Every package found says where the words stand, also when only its manual or description has them.
