@@ -361,8 +361,8 @@ test("texlive: a command's detail shows the options of the key families it reads
   assert.match(shown, /line width<\/b>[\s\S]*⟨length⟩[\s\S]*default: 0\.4pt[\s\S]*Width of a line\./);
   assert.equal(shown.match(/class="tl-key"/g).length, 6, 'the first few, the documented one before them');
   assert.match(html, /All 32 options<\/summary><input [^>]*aria-label="filter the options of \\draw"/);
-  assert.doesNotMatch(html.slice(html.indexOf('tl-taken'), html.indexOf('id="c-%5Cfill"')), />other</, 'another family');
-  assert.match(html, /id="c-%5Cfill"[\s\S]*?>32 options<\/a>/, 'the others link to theirs');
+  assert.doesNotMatch(html.slice(html.indexOf('tl-taken')), />other</, 'another family');
+  assert.match(T.pkg(d, p, { v: [], r: [] }, sat).html, /id="c-%5Cfill"[\s\S]*?>32 options<\/a>/, 'a row links to its options');
   assert.deepEqual([T.askedOption('\\draw['), T.askedOption('\\draw[red, line w'), T.askedOption('draw'), T.askedOption('\\draw[a]b')], [{ name: '\\draw', typed: '' }, { name: '\\draw', typed: 'line w' }, null, null]);
   const asked = T.optionsView(p, sat.cmds[0], T.optionsOf(sat, sat.cmds[0]), 'line w').html;
   assert.match(asked, /class="tl-n">1<[\s\S]*class="tl-sig"[\s\S]*line width/);
@@ -387,7 +387,7 @@ test('texlive: how a file is loaded, what it asks for and what it launches', () 
   const sat = { analyzed: {}, main: 'hyperref.sty', via: { 'hyperref.sty': '\\usepackage{a}\n\\usepackage{hyperref}', 'x.utils.sty': '\\useforestlibrary{x}' }, programs: { run: ['inkscape'], asks: true, allowed: false } };
   const said = (s) => T.pkg(d, p, x, s).html;
   assert.match(said(sat), /\\usepackage\{a\}/);
-  assert.match(said(sat), /Load <code>x\.utils\.sty<\/code> with/);
+  assert.match(said(sat), /Loaded with \\useforestlibrary<\/h3>[\s\S]*?c=file%3Ax\.utils\.sty">x</);
   assert.match(said(sat), /runs programs: inkscape/);
   assert.match(said(sat), /has=beyond/);
   assert.match(said({ ...sat, via: {}, demands: 'Needs X' }), /asks for something first/);
@@ -1326,4 +1326,174 @@ test('texlive: the bar says sizes and percent, never 100 before the page is ther
   assert.equal(T.arrival('lists', { got: 150000, total: 150000 }).done, 0.99);
   assert.deepEqual(T.arrival('lists', { got: 3000, total: null }), { text: 'Lists, 3 kB', done: null });
   assert.deepEqual(T.arrival('lists', { got: 9, total: 9, unpacking: true }), { text: 'Unpacking the lists…', done: null });
+});
+
+const idsOf = (html) => [...html.matchAll(/<details class="tl-sec tl-cluster[^"]*" id="s-([^"]*)"/g)].map((m) => m[1]);
+const titlesOf = (html) => [...html.matchAll(/<summary><h4>(.*?)<\/h4> <span class="tl-n">([\d,]+)</g)].map((m) => [m[1], Number(m[2])]);
+const many = (n, more) => Array.from({ length: n }, (_, i) => ({ n: `\\${more.n ?? 'm'}${'abcdefghij'[i % 10]}${'x'.repeat(i)}`, ...more, ...{ n: `\\${more.n ?? 'm'}${'x'.repeat(i)}` } }));
+
+test('texlive: a long list is grouped by the file that defines it, and where a command alone works', () => {
+  const { d } = real(), p = d.byName.get('hyperref');
+  const sat = { analyzed: {}, files: ['tex/latex/a/main.sty', 'tex/latex/a/lib.tex', 'tex/latex/a/one.tex', 'tex/latex/a/two.tex'], own: { 'main.sty': { ident: '2020/01/01 v1 The main file', users: [] } },
+    cmds: [...many(30, { n: 'm', f: 0 }), ...many(20, { n: 'l', f: 1 }), { n: '\\solo', f: 2 }, { n: '\\lone', f: 3 }, ...many(4, { n: 'i', f: 0, in: ['tikzpicture', '\\tikz'] }), { n: '\\odd', f: 0, in: ['itemize'] }] };
+  const html = T.pkg(d, p, { v: [], r: [] }, sat).html;
+  assert.deepEqual(titlesOf(html), [['main.sty', 30], ['lib.tex', 20], ['Other files', 2], ['Only in tikzpicture, \\tikz{…}', 4], ['Only in itemize', 1]]);
+  assert.match(html, /<span class="tl-said">The main file<\/span>/);
+  assert.match(html, /id="s-commands" open/, 'the groups fold, not the section around them');
+  assert.doesNotMatch(html, /tl-cluster[^>]* open/);
+  const [first] = idsOf(html);
+  assert.equal(first, 'commands~hyperref~main.sty');
+  assert.ok(html.includes(`href="#${String(new URLSearchParams({ p: 'hyperref', s: first })).replace('&', '&amp;')}" aria-label="link to the group main.sty"`), 'each group has its address');
+  assert.match(T.pkg(d, p, { v: [], r: [] }, sat, '', '\\solo').html, /s=commands%7Ehyperref%7Eother">hyperref</, "a command's page leads back to its group");
+  assert.match(html, /<nav class="tl-jump"[^>]*><a href="#p=hyperref&amp;s=commands">57 commands<\/a>/);
+});
+
+test('texlive: commands of one file are grouped by what they are, a short list not at all', () => {
+  const { d } = real(), p = d.byName.get('hyperref'), sat = (n) => ({ analyzed: {}, files: ['a.cls'], cmds: [...many(n, { n: 'm', f: 0 }), ...many(5, { n: 'l', f: 0, k: 'length' })] });
+  assert.deepEqual(titlesOf(T.pkg(d, p, { v: [], r: [] }, sat(40)).html), [['Macros', 40], ['Lengths', 5]]);
+  assert.deepEqual(idsOf(T.pkg(d, p, { v: [], r: [] }, sat(30)).html), []);
+  const big = T.pkg(d, p, { v: [], r: [] }, sat(250)).html;
+  assert.equal(big.match(/id="c-/g).length, 205, 'a group shows its first two hundred');
+  assert.match(big, />Show all 250</);
+});
+
+test("texlive: a command has a page of its own, with all the data says of it", () => {
+  const { d } = real(), p = d.byName.get('hyperref');
+  const sat = { analyzed: {}, files: ['tex/a.sty'], own: { 'a.sty': { users: [] }, 'b.sty': { users: [] } }, issues: [{ k: 'clash', n: '\\a', other: 'other-pkg', how: 'differs' }], tls: { 2025: { to: 2026, new: ['\\a'] } },
+    cmds: [{ n: '\\a', sig: 'sO{1pt}d()m', o: [1], man: 1, f: 0, l: 7, fx: Array.from({ length: 9 }, (_, i) => `\\chg${i}`) }, { n: '\\a', in: ['tikzpicture'], again: 1 }, { n: '\\b' }] };
+  const view = T.pkg(d, p, { v: [], r: [] }, sat, '', '\\a'), said = words(view.html);
+  assert.equal(view.title, 'hyperref › \\a');
+  assert.match(view.html, /<h2 tabindex="-1">\\a<\/h2>/);
+  assert.doesNotMatch(view.html, /id="s-commands"|class="tl-dists"/, 'the command alone, not its package');
+  assert.match(said, /Arguments \* optional star \[…\] optional, 1pt if left out \(…\) optional \{…\} required /);
+  assert.match(said, /Changes \\chg0, .*\\chg8 .*Releases new in 2026, not in 2025 .*Defined by loading b .*Also defined by other-pkg other text .*names it/);
+  assert.match(said, /Works only in tikzpicture .*Arguments not known/, 'both meanings of the name');
+  const row = T.pkg(d, p, { v: [], r: [] }, sat).html;
+  assert.equal(row.match(/class="tl-tag tl-fx">\\chg/g).length, 6, 'a row says the first changes only');
+  assert.match(words(row), /\+3 more changes/);
+});
+
+test("texlive: a command's page lists its group, and an address with nothing known says so", () => {
+  const { d } = real(), p = d.byName.get('hyperref');
+  const sat = { analyzed: {}, cmds: [...many(40, { n: 'm' }), { n: '\\x', k: 'length' }, { n: '\\y', k: 'length' }, { n: '\\z', k: 'length' }] };
+  assert.match(words(T.pkg(d, p, { v: [], r: [] }, sat, '', '\\y').html), /In the same group \\x \\z $/, 'its group, not the list');
+  const none = T.pkg(d, p, { v: [], r: [] }, sat, '', '\\nowhere').html;
+  assert.match(none, /Nothing is known of <code>\\nowhere<\/code> in hyperref\./);
+  assert.doesNotMatch(/<nav class="tl-crumbs".*?<\/nav>/s.exec(none)[0], /nowhere/, 'no breadcrumb for what is not shown');
+});
+
+test('texlive: a file shows what works only inside an environment it gives', () => {
+  const { d } = real(), pgf = d.byName.get('pgf');
+  const sat = { analyzed: {}, own: { 'pgf.sty': { users: [] }, 'tikz.sty': { users: [] } }, cmds: [
+    { n: 'env:tikzpicture', k: 'environment', o: [1] }, { n: '\\draw', in: ['tikzpicture', '\\tikz'] }, { n: '\\pic', in: ['elsewhere'] }] };
+  const html = T.pkg(d, pgf, { v: [], r: [] }, sat, '', '', false, 'tikz.sty').html;
+  assert.match(html, /\\draw<\/b>/);
+  assert.doesNotMatch(html, /\\pic<\/b>/);
+  assert.match(T.pkg(d, pgf, { v: [], r: [] }, sat, '', '\\draw', false, 'tikz.sty').html, /<h2 tabindex="-1">\\draw<\/h2>/);
+});
+
+test('texlive: what is loaded by a command of its own has a section, a group a command and a page a file', () => {
+  const { d } = real(), p = d.byName.get('hyperref');
+  const names = ['calc', 'positioning', 'arrows.meta', ...Array.from({ length: 30 }, (_, i) => `lib${i}`)];
+  const via = Object.fromEntries(names.map((n) => [`tikzlibrary${n}.code.tex`, `\\usepackage{tikz}\n\\usetikzlibrary{${n}}`]));
+  via['other.tex'] = '\\usepackage{hyperref}\n\\usetheme{Boxes}';
+  via['german.ldf'] = '\\usepackage[german]{hyperref}';
+  via['apa.bbx'] = '\\usepackage[bibstyle=apa]{hyperref}';
+  const sat = { analyzed: {}, main: 'hyperref.sty', via, files: ['tex/tikzlibrarycalc.code.tex'], cmds: [{ n: '\\calcthing', f: 0 }] };
+  const html = T.pkg(d, p, { v: [], r: [] }, sat).html, head = html.slice(0, html.indexOf('id="s-'));
+  assert.doesNotMatch(head, /usetikzlibrary|usetheme/, 'nothing of them at the top');
+  assert.match(head, /s=libraries">36 files</);
+  assert.match(html, /<h4>Loaded with <code>\\usetikzlibrary<\/code> <span class="tl-n">33</);
+  assert.match(html, /Loaded with <code>\\usepackage\[…\]\{hyperref\}<\/code>[\s\S]*?>german</);
+  assert.match(html, /Loaded with <code>\\usepackage\[bibstyle=…\]\{hyperref\}<\/code>[\s\S]*?>apa</);
+  assert.match(html, />calc<\/a> <small class="muted">1 command</);
+  assert.match(html, /Filter 33 libraries[\s\S]*<summary>9 more</);
+  const file = T.pkg(d, p, { v: [], r: [] }, sat, '', 'file:tikzlibrarycalc.code.tex');
+  assert.equal(file.title, 'hyperref › calc');
+  const tikz = T.pkg(d, d.byName.get('pgf'), { v: [], r: [] }, { analyzed: {}, own: { 'tikz.sty': { users: [] } }, cmds: [], via }, '', '', false, 'tikz.sty').html;
+  assert.match(tikz, /Loaded with \\usetikzlibrary<\/h3>/, 'a file lists what is loaded after it');
+  assert.doesNotMatch(tikz, /usetheme/);
+  assert.match(file.html, /data-copy="\\usepackage\{tikz\}\n\\usetikzlibrary\{calc\}"/);
+  assert.match(file.html, /\\calcthing/);
+});
+
+test('texlive: files that say nothing of themselves stand side by side, and a version is no purpose', () => {
+  const { d } = real(), p = d.byName.get('hyperref');
+  const own = Object.fromEntries([['pages.sty', { ident: '2011/01/05 ver 0.02', users: [] }], ['main.sty', { ident: '2020/01/01 v1 Links', users: [] }], ...Array.from({ length: 40 }, (_, i) => [`f${i}.sty`, { ident: '', users: [] }])]);
+  const html = T.pkg(d, p, { v: [], r: [] }, { analyzed: {}, main: 'main.sty', own }).html, parts = html.slice(html.indexOf('id="s-parts"'));
+  assert.doesNotMatch(parts, /ver 0\.02/);
+  assert.match(parts, /<ul class="tl-told"><li><a [^>]*><code>\\usepackage\{main\}<\/code><\/a><span>Links<\/span><\/li><\/ul>/);
+  assert.match(parts, /Filter 41 files[\s\S]*<ul class="tl-grid">[\s\S]*<summary>17 more</);
+});
+
+test('texlive: a release says its numbers, links its years and lists, and says what is new', () => {
+  const { d } = real(), year = d.years.at(-1), html = T.release(d, year, '').html;
+  for (const y of d.years) assert.ok(html.includes(`<a href="#y=${y}"${y === year ? ' aria-current="page"' : ''}>${y}</a>`), `${y} is a way`);
+  assert.match(html, new RegExp(`<dt>Packages</dt><dd><a href="#in=${year}"`));
+  assert.match(html, new RegExp(`<dt>New</dt><dd><a href="#y=${year}&amp;c=added"|<dt>New</dt><dd>0<`));
+  const told = { ...d, packages: d.packages.map((p) => ({ ...p, short: `about ${p.name}` })) };
+  const sections = T.release(told, year, '').html.split('<details ').slice(1), of = (c) => sections.find((s) => s.includes(`data-c="${c}"`));
+  assert.ok(!of('added').includes('<li>') || /<li><a [^>]*>([^<]+)<\/a> <small>about \1<\/small>/.test(of('added')), 'a new package says what it is');
+  assert.ok(!of('updated').includes('<small>'), 'the updated ones are too many for that');
+});
+
+test('texlive: the card of a package holds only what the data knows', () => {
+  const { d } = real(), p = { ...d.byName.get('hyperref'), short: 'Links in LaTeX', cmds: 12, needed: 3, changed: 20000 };
+  const html = T.card(d, p, {});
+  assert.match(html, /<b>hyperref<\/b>/);
+  assert.match(html, /Links in LaTeX/);
+  assert.match(html, /<dt>Engines<\/dt>/);
+  assert.match(html, /<dt>Last change<\/dt><dd>4 Oct 2024/);
+  assert.match(html, /<dt>Commands<\/dt><dd>12<\/dd>/);
+  assert.match(html, /<dt>Used by<\/dt><dd>3 packages<\/dd>/);
+  const bare = T.card(d, { ...p, cmds: null, needed: 0, changed: null, year: 0 }, {});
+  assert.doesNotMatch(bare, /Last change|Commands|Used by/);
+});
+
+test('texlive: the overview says what changed last, and its bar, numbers and groups lead on', () => {
+  const { d } = real(), dated = { ...d, packages: d.packages.map((p, i) => ({ ...p, changed: p.name === 'hyperref' ? 30000 : 10000 + i })) };
+  const v = T.overview(dated), head = v.html.split('</section>')[0];
+  assert.match(head, /Changed last<\/h3><ul><li><a href="#p=hyperref">hyperref<\/a>/);
+  assert.match(head, /<a href="#sort=-changed">All by date<\/a>/);
+  const bar = /<div class="tl-whole" aria-hidden="true">(.*?)<\/div>/.exec(head)[1];
+  assert.match(bar, /^<a [^>]*href="#[^"]+" tabindex="-1" data-tip="[\d,]+ [^"]+"/);
+  const svg = T.drawn(v.plots.releases, 900), year = d.releases.at(-1);
+  assert.ok(!year.added || svg.includes(`<a class="tl-under-go" href="#y=${year.year}&amp;c=added" aria-label="${year.year}: ${year.added.toLocaleString('en-US')} new">`), 'a number leads to its list');
+});
+
+test('texlive: the engine answers a release with what its new packages are, and a name with its card', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tl-')), real_ = globalThis.fetch;
+  process.on('exit', () => rmSync(dir, { recursive: true, force: true }));
+  // as the Pages build lays them out: the lists, then the shards the store reads them from
+  const code = `import json, pathlib; import test_tlpdb_site as t, tlpdb_site as s; from pkgdb import shards; out = pathlib.Path(sys.argv[1], "out"); t.lists(sys.argv[1]); s.write(t.SATEX, sys.argv[1], str(out)); print(shards.written({str(f.relative_to(out)): f.read_bytes() for f in out.rglob("*.json")}, pathlib.Path(sys.argv[1], "data")))`;
+  const manifest = String(python(code, dir)).trim().split('\n').at(-1);
+  globalThis.fetch = async (url) => {
+    const at = fileURLToPath(url);
+    return existsSync(at) ? new Response(readFileSync(at)) : new Response('', { status: 404 });
+  };
+  try {
+    const said = [];
+    let heard = () => {};
+    const engine = T.engine(new URL(`data/${manifest}`, pathToFileURL(`${dir}/`)).href, (s) => { said.push(s); heard(); });
+    const until = (f) => new Promise((ok, bad) => {
+      const slow = setTimeout(() => bad(new Error('the engine said nothing')), 10000);
+      heard = () => { const s = said.find(f); if (s) { clearTimeout(slow); ok(s); } };
+      heard();
+    });
+    const read = (name) => JSON.parse(readFileSync(join(dir, 'out', name), 'utf8'));
+    const short = read('short.json'), { years } = read('index.json'), year = years.at(-1);
+    engine.ask({ id: 1, hash: `#y=${year}`, n: 24, all: false });
+    const { view } = await until((s) => s.view && s.done);
+    assert.match(view.html, /<nav class="tl-years"/);
+    assert.ok(view.html.split('<dt>').length > 2, 'its numbers');
+    const told = /<li><a href="#p=[^"]+">[^<]+<\/a> <small>([^<]+)<\/small>/.exec(view.html);
+    assert.ok(!view.html.includes('data-c="added" open') || told, 'a new package says what it is');
+    const at = short.findIndex((s) => s), name = T.decode(read('index.json')).packages[at].name;
+    engine.card(name);
+    const { card } = await until((s) => s.card);
+    assert.equal(card[0], name);
+    assert.ok(card[1].includes(`<b>${name}</b>`) && card[1].includes('<dt>Engines</dt>'));
+  } finally {
+    globalThis.fetch = real_;
+  }
 });

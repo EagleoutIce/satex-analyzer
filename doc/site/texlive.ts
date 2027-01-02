@@ -244,6 +244,8 @@ interface Lookup { commands: { name: string; by: string[] }[]; packages: { name:
 interface Api {
   find_(base: string): (q: string) => Promise<Lookup>;
   decode(i: Index, files?: string[], short?: string[]): Data; search(d: Data, q: string, chips?: Chip[], x?: Extra): Hit[]; named(d: Data, q: string, names: Names): NameHit[]; offers(d: Data, q: string, chips: Chip[], x?: Extra): Chip[]; arguments(use: string): string; mirrors(text: string): string; differing(text: string, at: string, date: string): string; groups(l: NameHit[]): Group[]; find(d: Data, q: string, c: Chip[], x: Extra, sort: string): Found; read(d: Data, q: string, x?: Extra): Query; marked(t: string, q: string): string; line(g: Group, x: Extra, all?: boolean): string; askedOption(q: string): { name: string; typed: string } | null; optionsOf(s: Sat, c: Cmd): Key[]; optionsView(p: Pkg, c: Cmd, l: Key[], typed: string, known?: boolean): View;
+  card(d: Data, p: Pkg, lists?: Lists | null): string;
+  engine(base: string, say: (s: Say) => void): Engine;
   history(d: Data, p: Pkg, x: Detail): Step[];
   stem(word: string): string;
   passage(d: Data, q: string, x: Extra, text: string): string | undefined;
@@ -1245,14 +1247,22 @@ const PARTS: [string, string][] = [['same', 'unchanged'], ['updated', 'updated']
 interface Col { up: [string, number][]; tip: string; top?: string; href?: string }
 const column = (x: number, w: number, k: string, top: number, tall: number) => `<rect class="tl-b-${k}" x="${(x - w / 2).toFixed(1)}" y="${top.toFixed(1)}" width="${w.toFixed(1)}" height="${tall.toFixed(1)}"/>`;
 const shot = (tip: string, href: string | undefined, body: string) => { const said = `aria-label="${esc(tip.replaceAll('\n', ', '))}" data-tip="${esc(tip)}"`; return href ? `<a class="tl-col" href="${esc(href)}" ${said}>${body}</a>` : `<g class="tl-col" tabindex="0" role="img" ${said}>${body}</g>`; };
-function columns(w: number, years: (number | string)[], label: string, unit: string, cols: (Col | null)[], under: [string, string, (string | null)[]][] = [], h = TALL): string {
+/** A row of numbers under the bars: its colour, name, a text per column and where that leads. */
+type Under = [kind: string, name: string, texts: (string | null)[], hrefs?: (string | null)[]];
+function columns(w: number, years: (number | string)[], label: string, unit: string, cols: (Col | null)[], under: Under[] = [], h = TALL): string {
   const sum = (c: Col | null) => c?.up.reduce((s, [, n]) => s + n, 0) ?? 0, low = under.length ? under.length * 17 - 14 : 0, [axes, x, at_, band] = frame(w, h - low, ticks(Math.max(...cols.map(sum)) * 1.08), years, unit, num, under.length ? '' : undefined), bw = Math.min(72, band - 4), base = at_(0);
-  const rows = under.map(([k, name, l], n) => `<text class="tl-under tl-u-${k}" x="0" y="${h - under.length * 17 + 12 + n * 17}">${esc(name)}</text>${l.map((t, i) => t ? `<text class="tl-under tl-u-${k}" x="${x(i).toFixed(1)}" y="${h - under.length * 17 + 12 + n * 17}" text-anchor="middle">${esc(band < 34 && /^[+−]/.test(t) ? t.slice(1) : t)}</text>` : '').join('')}`).join('');
+  const rows = under.map(([k, name, l, hrefs], n) => {
+    const y = h - under.length * 17 + 12 + n * 17, text = (t: string, i: number) => {
+      const href = hrefs?.[i], said = esc(band < 34 && /^[+−]/.test(t) ? t.slice(1) : t), drawn = `<text class="tl-under tl-u-${k}" x="${x(i).toFixed(1)}" y="${y}" text-anchor="middle"${href ? '' : ' aria-hidden="true"'}>${said}</text>`;
+      return href ? `<a class="tl-under-go" href="${esc(href)}" aria-label="${esc(`${years[i]}: ${t.slice(1)} ${name}`)}">${drawn}</a>` : drawn;
+    };
+    return `<text aria-hidden="true" class="tl-under tl-u-${k}" x="0" y="${y}">${esc(name)}</text>${l.map((t, i) => t ? text(t, i) : '').join('')}`;
+  }).join('');
   return svg(w, h, label, axes + cols.map((c, i) => {
     let at = 0;
     const y = at_, up = (c?.up ?? []).map(([k, n]) => { if (!n) return ''; const low = y(at), high = y(at += n); return column(x(i), bw, k, high, Math.max(1, low - high - (at < sum(c) ? 1 : 0))); }).join('');
     return shot(c?.tip ?? `${years[i]}: unknown`, c?.href, `<rect class="tl-hit" x="${x(i) - band / 2}" y="${PAD.t}" width="${band}" height="${base - PAD.t}"/>${up}${c && band >= 34 ? `<text class="tl-sum-of" x="${x(i).toFixed(1)}" y="${(y(sum(c)) - 5).toFixed(1)}" text-anchor="middle">${c.top ?? num(sum(c))}</text>` : ''}`);
-  }).join('') + `<g aria-hidden="true">${rows}</g>`);
+  }).join('') + rows);
 }
 interface Life { href: string; years: number[]; at: ({ version: string; date: string; first: boolean; changed: boolean; tip: string } | null)[]; came: (number | null)[]; went: (number | null)[]; from: number[]; tips: string[]; works: (string | null)[] }
 const outcome = (v: string | null, ok = 'ok') => v === null ? '' : v === '' ? 'cannot be decided' : v === 'ok' ? ok : `error: ${v}`;
@@ -1332,8 +1342,12 @@ function moves(w: number, s: { years: number[]; pairs: [number, number][]; rows:
   const beside = Math.min(longest, w * .34), shown = s.rows.filter((m) => list.includes(m[0])), digits = Math.max(...shown.flatMap((m) => [m[3] + m[4], m[5]]).map((n) => num(n).length)) + 1, across = (name: number) => Math.min(...pairs.map(([a, b]) => step(name) * (years.indexOf(b) - years.indexOf(a)))) - 3;
   const above = across(beside) < digits * 7.4, name = above ? 0 : beside, cell = step(name), high = across(name) < 2 * digits * 7.4 + 8, title = above ? 18 : 0, tall = high ? 38 : 30, row = tall + title;
   const x = (y: number) => name + 17 + cell * Math.max(0, years.indexOf(y)), known = new Set(pairs.flat()), cut = (t: string) => { const n = Math.floor((name || w) / 7.4) - 1; return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-  const axis = years.map((y) => `<text class="${known.has(y) ? 'tl-side' : 'tl-gap'}" x="${x(y).toFixed(1)}" y="13" text-anchor="middle">${cell < 34 ? `’${String(y).slice(2)}` : y}</text>${known.has(y) ? `<line class="tl-grid" x1="${x(y).toFixed(1)}" x2="${x(y).toFixed(1)}" y1="${top - 4}" y2="${top + list.length * row}"/>` : ''}`).join('');
-  return svg(w, top + list.length * row + 2, `commands gone, changed and new per package, ${years[0]} to ${years[years.length - 1]}`, `<g aria-hidden="true">${axis}</g>${list.map((n, i) => {
+  const year = (y: number) => {
+    const t = `<text class="${known.has(y) ? 'tl-side' : 'tl-gap'}" x="${x(y).toFixed(1)}" y="13" text-anchor="middle">${cell < 34 ? `’${String(y).slice(2)}` : y}</text>`;
+    return `<a class="tl-year-go" href="${esc(link({ y }))}" aria-label="TeX Live ${y}">${t}</a>`;
+  };
+  const axis = years.map((y) => `${year(y)}${known.has(y) ? `<line class="tl-grid" x1="${x(y).toFixed(1)}" x2="${x(y).toFixed(1)}" y1="${top - 4}" y2="${top + list.length * row}"/>` : ''}`).join('');
+  return svg(w, top + list.length * row + 2, `commands gone, changed and new per package, ${years[0]} to ${years[years.length - 1]}`, `${axis}${list.map((n, i) => {
     const y = top + i * row + title, of = s.rows.filter((m) => m[0] === n);
     return `<a class="tl-row-link" href="${esc(link({ p: n, s: 'history' }))}"><text class="tl-row-of" x="0" y="${above ? y - 4 : y + tall / 2 + 4}">${esc(cut(n))}</text></a>${pairs.map(([from, to]) => {
       const m = of.find((o) => o[1] === from && o[2] === to), x0 = x(from) + 1.5, wide = x(to) - x(from) - 3, mid = x0 + wide / 2;
@@ -1346,7 +1360,7 @@ function moves(w: number, s: { years: number[]; pairs: [number, number][]; rows:
 }
 
 type Spec =
-  | { t: 'columns'; years: (number | string)[]; label: string; unit: string; cols: (Col | null)[]; parts: [string, string][]; under?: [string, string, (string | null)[]][]; h?: number }
+  | { t: 'columns'; years: (number | string)[]; label: string; unit: string; cols: (Col | null)[]; parts: [string, string][]; under?: Under[]; h?: number }
   | { t: 'life' } & Life
   | { t: 'map' } & Map_ & { look: string[] }
   | { t: 'moves'; years: number[]; pairs: [number, number][]; rows: Moved[] }
@@ -1397,10 +1411,11 @@ interface Item { label: string; href: string; note?: string; n?: number; more?: 
 const LINES = 10;
 function answer(title: string, all: string, count: number | null, items: Item[]): string {
   const max = Math.max(1, ...items.map((i) => i.n ?? 0));
-  const li = items.slice(0, items[0]?.n === undefined ? 2 * LINES : LINES).map((i) => `<li${i.look ? ` class="${i.look}"` : ''}><a href="${esc(i.href)}"${i.title ? ` title="${esc(i.title)}"` : ''}><span class="tl-name">${i.mono ? code(i.label) : esc(i.label)}</span>${i.n === undefined ? `<span class="tl-note1">${esc(i.note ?? '')}</span>` : `<i><b style="width:${(100 * i.n / max).toFixed(1)}%"></b></i><em>${num(i.n)}</em>`}</a>${i.more ? `<a class="tl-more-of" href="${esc(i.more[1])}">${esc(i.more[0])}</a>` : ''}</li>`).join('');
+  const li = items.slice(0, items[0]?.n === undefined ? 2 * LINES : LINES).map((i) => `<li${i.look ? ` class="${i.look}"` : ''}><a href="${esc(i.href)}"${i.title ? ` aria-description="${esc(i.title)}"` : ''}><span class="tl-name">${i.mono ? code(i.label) : esc(i.label)}</span>${i.n === undefined ? `<span class="tl-note1">${esc(i.note ?? '')}</span>` : `<i><b style="width:${(100 * i.n / max).toFixed(1)}%"></b></i><em>${num(i.n)}</em>`}</a>${i.more ? `<a class="tl-more-of" href="${esc(i.more[1])}">${esc(i.more[0])}</a>` : ''}</li>`).join('');
   return `<section class="tl-card${items[0]?.n === undefined ? ' tl-words' : ''}"><h3>${all ? `<a href="${esc(all)}">${esc(title)}</a>` : esc(title)}${count === null ? '' : ` <span class="tl-n">${num(count)}</span>`}</h3><ol>${li}</ol></section>`;
 }
-const parts = (list: [string, number, string, string, string?][]) => `<div class="tl-whole" aria-hidden="true">${list.filter((p) => p[1]).map(([, n, kind]) => `<span class="${kind}" style="flex-grow:${n}"></span>`).join('')}</div>`;
+/** One bar for the parts of a whole. A part is pressed with a pointer only: the words below say and link the same. */
+const parts = (list: [string, number, string, string, string?][]) => `<div class="tl-whole" aria-hidden="true">${list.filter((p) => p[1]).map(([label, n, kind, href]) => `<a class="${kind}" href="${esc(href)}" tabindex="-1" data-tip="${esc(`${num(n)} ${label}`)}" style="flex-grow:${n}"></a>`).join('')}</div>`;
 
 const stillUse = (name: string, n: number): [string, string] =>
   [`${num(n)} still ${n === 1 ? 'uses' : 'use'} it`, search_('', [['loads', name]], '-needed')];
@@ -1436,6 +1451,14 @@ function details(d: Data, others: Tally[], run: number, open: number): string {
   const text = lines.filter(Boolean).map((l) => `<p>${l}</p>`).join('');
   return text && `<details class="tl-sum-more"><summary>Details</summary>${text}</details>`;
 }
+const LATELY = 6;
+/** The packages whose last version is the newest, where its day is known. */
+function lately(d: Data): string {
+  const l = d.packages.filter((p) => p.changed !== null).sort((a, b) => b.changed! - a.changed! || (a.low < b.low ? -1 : 1)).slice(0, LATELY);
+  if (l.length < 2) return '';
+  const item = (p: Pkg) => `<li>${to('p', p.name, esc(p.name))} <small>${dateText(iso(p.changed!))}</small></li>`;
+  return `<div class="tl-lately"><h3>Changed last</h3><ul>${l.map(item).join('')}</ul><a href="${esc(search_('', [], '-changed'))}">All by date</a></div>`;
+}
 /** The packages that do not load in the newest release, by what that says about them. Without TeX's own word on the
  * same document nothing is said. */
 function failures(d: Data): string {
@@ -1468,12 +1491,12 @@ function overview(d: Data): View {
   const others = (d.dists ?? []).slice(1).map((x): Tally => [`in ${x.name}`, count(['ships', x.key]), '', one('ships', x.key)]);
   const head = `<section class="tl-sum" aria-label="packages"><h2 class="tl-total"><a href="#sort=-needed">${num(d.packages.length)} packages</a></h2>${
     parts(whole)
-  }<p class="tl-sum-key">${whole.filter((c) => c[1]).map((c) => `<span class="${c[2]}">${tally(c)}</span>`).join('')}</p>${details(d, others, run, open)}</section>`;
+  }<p class="tl-sum-key">${whole.filter((c) => c[1]).map((c) => `<span class="${c[2]}">${tally(c)}</span>`).join('')}</p>${lately(d)}${details(d, others, run, open)}</section>`;
 
   // TeX Live alone tells a package's history: CTAN and MiKTeX show that of the packages they have
   const ways: [name: string, label: string, title: string, key: string][] = [];
   const history = (name: string, label: string, title: string, rows: Release[], unknown = 0, lead = (y: number) => link({ y })) => {
-    const under = (k: string, of: string, f: (r: Release) => number, sign: string): [string, string, (string | null)[]] => [k, of, rows.map((r, i) => i ? `${sign}${num(f(r))}` : null)];
+    const under = (k: string, of: string, f: (r: Release) => number, sign: string): Under => [k, of, rows.map((r, i) => i ? `${sign}${num(f(r))}` : null), name === 'releases' ? rows.map((r, i) => i && f(r) ? link({ y: r.year, c: k }) : null) : undefined];
     plots[name] = { t: 'columns', years: d.years, label: `${title} per release`, unit: 'packages', parts: PARTS, h: 290, under: [under('added', 'new', (r) => r.added, '+'), under('removed', 'removed', (r) => r.removed, '−')], cols: rows.map((r, i) => ({ up: i ? [['same', r.total - r.added - r.updated], ['updated', r.updated], ['added', r.added]] : [['same', r.total]], href: lead(r.year), tip: [`${r.year}: ${num(r.total)} packages`, ...(i ? [`${num(r.updated)} updated`, `${num(r.added)} new`, `${num(r.removed)} removed`] : [])].join('\n') })) };
     ways.push([name, label, title, legend(PARTS) + (unknown ? `<span class="tl-key" title="never in TeX Live, whose releases this chart counts">+ ${num(unknown)} without a release</span>` : '')]);
   };
@@ -1490,7 +1513,7 @@ function overview(d: Data): View {
   if (known && m?.nodes.length) {
     const group = (n: string) => { const p = d.byName.get(n), t = p?.topics.map((t) => d.topics[t]).filter((t) => !/^tagged-pdf/.test(t)).map(groupOf).find((g) => g[1] !== 'grey'); return t ?? groupOf(''); }, groups = m.nodes.map(group);
     plots.map = { t: 'map', ...m, look: groups.map((g) => g[1]) };
-    wide.push(figure('map', 'Core packages and their relations', plots.map, 0, `<span class="tl-key">${[...new Map(groups.map((g) => [g[0], g])).values()].sort((a, b) => Number(a[1] === 'grey') - Number(b[1] === 'grey')).map((g) => `<span class="${mark(shapeOf('topic'), g[1])}">${esc(g[0])}</span>`).join('')}</span>`));
+    wide.push(figure('map', 'Core packages and their relations', plots.map, 0, `<span class="tl-key">${[...new Map(groups.map((g) => [g[0], g])).values()].sort((a, b) => Number(a[1] === 'grey') - Number(b[1] === 'grey')).map((g) => `<button type="button" class="${mark(shapeOf('topic'), g[1])}" data-group="${g[1]}" aria-pressed="false">${esc(g[0])}</button>`).join('')}</span>`));
   }
   const figs: string[] = [];
   const moved = sat?.common?.changes;
@@ -1556,6 +1579,14 @@ const prose = (t: string) => {
 };
 const crumbs = (...l: [string, string?][]) => `<nav class="tl-crumbs" aria-label="breadcrumbs"><a href="#">Database</a>${l.map(([t, h]) => ` <span aria-hidden="true">›</span> ${h ? `<a href="${esc(h)}">${esc(t)}</a>` : `<span aria-current="page">${esc(t)}</span>`}`).join('')}</nav>`;
 
+/** A release's list of changes: new and removed packages say what they are, the updated ones are too many for that. */
+function changeList(c: ChangeKind, l: Pkg[], open: boolean): string {
+  const body = c === 'updated' ? names(l.map((p) => p.name))
+    : `<ul class="tl-names tl-told">${l.map((p) => `<li>${to('p', p.name, esc(p.name))}${p.short ? ` <small>${esc(p.short)}</small>` : ''}</li>`).join('')}</ul>`;
+  return `<details class="tl-sec" data-c="${c}"${open ? ' open' : ''}><summary><h3>${c}</h3> <span class="tl-n">${num(l.length)}</span></summary>${body}</details>`;
+}
+/** A number of the release that is also the way to what it counts. */
+const stat = (label: string, value: string, href = '') => `<div><dt>${esc(label)}</dt><dd>${href ? `<a href="${esc(href)}">${esc(value)}</a>` : esc(value)}</dd></div>`;
 function release(d: Data, year: number, open: string): View {
   const i = d.years.indexOf(year);
   if (i < 0) return { html: `${crumbs(['No such release'])}<p>No release ${esc(year)}.</p>` };
@@ -1563,11 +1594,30 @@ function release(d: Data, year: number, open: string): View {
   const unrun = d.stats.sat?.years?.[year] === 'list'
     ? `<p class="muted">SaTeX has not analyzed this release yet.</p>\n`
     : '';
-  const nav = [i > 0 ? `<a href="${link({ y: d.years[i - 1] })}">← ${d.years[i - 1]}</a>` : '', i < d.years.length - 1 ? `<a href="${link({ y: d.years[i + 1] })}">${d.years[i + 1]} →</a>` : ''].join(' ');
-  const lists = i ? CHANGES.map((c) => { const l = changed(d, i, c); return `<details class="tl-sec" data-c="${c}"${open === c || (!open && c === 'added') ? ' open' : ''}><summary><h3>${c}</h3> <span class="tl-n">${num(l.length)}</span></summary>${names(l.map((p) => p.name))}</details>`; }).join('') : `<p class="muted">The oldest release here, nothing to compare with.</p>`;
-  return { title: `TeX Live ${r.year}`, html: `${crumbs([`TeX Live ${r.year}`])}<div class="tl-head"><h2>TeX Live ${r.year}</h2><span class="tl-step">${nav}</span></div>
-${unrun}
-<p class="tl-lead"><a href="${esc(search_('', [['in', String(year)]]))}">${num(r.total)} packages</a>${r.size ? `, ${esc(bytes(r.size))} to download` : ''}${r.kernel ? `, LaTeX kernel of ${esc(r.kernel)}${r.patch ? `, patch level ${r.patch}` : ''}` : ''}.${b ? ` <a href="${esc(search_('', [['broken', String(year)]]))}">${some(b.gone, 'command')} gone and ${num(b.sig)} changed</a> since ${b.from}.` : ''}</p>${lists}` };
+  const years = `<nav class="tl-years" aria-label="releases">${d.years.map((y) => `<a href="${link({ y })}"${y === year ? ' aria-current="page"' : ''}>${y}</a>`).join('')}</nav>`;
+  const found = i ? CHANGES.map((c): [ChangeKind, Pkg[]] => [c, changed(d, i, c)]) : [];
+  const stats = [
+    stat('Packages', num(r.total), search_('', [['in', String(year)]])),
+    ...found.map(([c, l]) => stat(c === 'added' ? 'New' : c === 'removed' ? 'Removed' : 'Updated', num(l.length), l.length ? link({ y: year, c }) : '')),
+    ...(r.size ? [stat('Download', bytes(r.size))] : []),
+    ...(r.kernel ? [stat('LaTeX kernel', `${r.kernel}${r.patch ? `, patch level ${r.patch}` : ''}`)] : []),
+  ].join('');
+  const lists = i ? found.map(([c, l]) => changeList(c, l, open === c || (!open && c === 'added'))).join('') : `<p class="muted">The oldest release here, nothing to compare with.</p>`;
+  const gone = b ? `<p class="tl-lead"><a href="${esc(search_('', [['broken', String(year)]]))}">${some(b.gone, 'command')} gone and ${num(b.sig)} changed</a> since ${b.from}.</p>` : '';
+  return { title: `TeX Live ${r.year}`, html: `${crumbs([`TeX Live ${r.year}`])}<div class="tl-head"><h2>TeX Live ${r.year}</h2>${years}</div>
+${unrun}<dl class="tl-stats">${stats}</dl>${gone}${lists}` };
+}
+
+/** What the page says of a package in the card beside its name: only what the data holds. */
+function card(d: Data, p: Pkg, lists?: Lists | null): string {
+  const facts: [string, string][] = [
+    ['Engines', engines(d, p, lists)],
+    ...(changedText(p) ? [['Last change', esc(changedText(p))] as [string, string]] : []),
+    ...(p.cmds !== null ? [['Commands', num(p.cmds)] as [string, string]] : []),
+    ...(p.needed ? [['Used by', some(p.needed, 'package')] as [string, string]] : []),
+  ];
+  const gone = placed(d, p);
+  return `<div class="tl-hover"><p><b>${esc(p.name)}</b> <span>${esc(p.what)}${gone ? `, ${esc(gone)}` : ''}</span></p>${p.short ? `<p>${esc(p.short)}</p>` : ''}<dl>${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join('')}</dl></div>`;
 }
 
 const DOC = (name: string) => `https://texdoc.org/serve/${encodeURIComponent(name)}/0`;
@@ -1591,8 +1641,46 @@ const scope = (c: Cmd) => `${c.k === 'function' ? tag('function', 'fx') : ''}${c
 
 /** `in tikzpicture, \\tikz{…}`: a name with a backslash works inside what it is given. */
 const within_ = (l: string[]) => `in ${l.map((n) => n.startsWith('\\') ? `${n}{…}` : n).join(', ')}`;
-function command(c: Cmd, s: Sat, p: Pkg, on: string): string {
-  const id = idOf(c), name = shownName(id), chips: string[] = [];
+/** What each part of an xparse-like signature asks the writer for, `null` where a part is not one of these. */
+function argumentsOf(sig = ''): [shape: string, says: string][] | null {
+  const group = String.raw`\{((?:[^{}]|\{[^{}]*\})*)\}`;
+  const forms: [RegExp, (m: string[]) => [string, string]][] = [
+    [/^m/, () => ['{…}', 'required']],
+    [/^o/, () => ['[…]', 'optional']],
+    [RegExp(`^O${group}`), (m) => ['[…]', m[1] ? `optional, ${m[1]} if left out` : 'optional, empty if left out']],
+    [/^s/, () => ['*', 'optional star']],
+    [/^t(\\[A-Za-z@]+|\S)/, (m) => [m[1], `optional ${m[1]}`]],
+    [/^d(\S)(\S)/, (m) => [`${m[1]}…${m[2]}`, 'optional']],
+    [RegExp(`^D(\\S)(\\S)${group}`), (m) => [`${m[1]}…${m[2]}`, m[3] ? `optional, ${m[3]} if left out` : 'optional, empty if left out']],
+    [/^r(\S)(\S)/, (m) => [`${m[1]}…${m[2]}`, 'required']],
+    [/^g/, () => ['{…}', 'optional']],
+    [/^v/, () => ['|…|', 'required, read as typed']],
+    [/^l/, () => ['…{', 'all text up to the next group']],
+    [RegExp(`^u${group}`), (m) => [`…${m[1]}`, `all text up to ${m[1]}`]],
+    [RegExp(`^e${group}`), (m) => [m[1], `optional, after ${[...m[1]].join(' or ')}`]],
+    [/^⟨cs⟩/, () => ['⟨command⟩', 'a command name']],
+    [/^\[=\]/, () => ['=', 'optional equals sign']],
+    [/^⟨number⟩/, () => ['⟨number⟩', 'a number']],
+    [/^⟨dimen⟩/, () => ['⟨length⟩', 'a length']],
+    [/^‹(.)›/u, (m) => [m[1], `the character ${m[1]}`]],
+    [/^…/, () => ['…', 'and more, not told']],
+  ];
+  const found: [string, string][] = [];
+  let rest = sig.trim();
+  while (rest) {
+    let match: RegExpExecArray | null = null;
+    const form = forms.find(([like]) => (match = like.exec(rest)));
+    if (!form) return null;
+    found.push(form[1](match!));
+    rest = rest.slice(match![0].length).trimStart();
+  }
+  return found;
+}
+
+const FX_SHOWN = 6, MATES = 40;
+/** What a row and a command's page say of it in short. */
+function commandTags(c: Cmd, s: Sat): string[] {
+  const chips: string[] = [];
   for (const [year, t] of Object.entries(s.tls ?? {}).sort((a, b) => Number(b[0]) - Number(a[0]))) {
     if (t.new?.includes(c.n)) chips.push(tag(`new in ${t.to ?? s.tl ?? ''}`, 'ok', `not in ${year}`));
     const sig = t.sig?.find((x) => x[0] === c.n);
@@ -1601,27 +1689,124 @@ function command(c: Cmd, s: Sat, p: Pkg, on: string): string {
   if (c.k && c.k !== 'macro' && c.k !== 'environment' && c.k !== 'function') chips.push(tag(KIND[c.k] ?? c.k, 'fx'));
   for (const [until, use] of c.was ?? []) if (use !== c.use) chips.push(tag(`until ${until}: ${use}`, 'muted'));
   if (scope(c)) chips.push(scope(c));
-  if (c.in?.length) chips.push(tag(within_(c.in), 'fx', c.again ? 'there it means this, outside something else' : 'it works only there'));
+  if (c.in?.length) chips.push(tag(within_(c.in), 'tl-fx tl-in', c.again ? 'there it means this, outside something else' : 'it works only there'));
   if (c.also?.length) chips.push(tag(`means something else ${within_(c.also)}`, 'muted'));
   if (c.maybe) chips.push(tag('not always defined', 'muted', 'defined on some paths only'));
-  for (const f of c.fx ?? []) { const [t, ...more] = Array.isArray(f) ? f : [f]; chips.push(tag(String(t), 'fx', more.join(' '))); }
-  const sig = `<a class="tl-sig" href="${esc(link({ p: p.page ?? p.name, c: id }))}">${call(c) ?? `<b>${esc(name)}</b>`}</a>`;
-  const options = optionsOf(s, c), here = id === on;
-  if (options.length && !here) chips.push(`<a class="tl-tag tl-fx" href="${esc(link({ p: p.page ?? p.name, c: id }))}">${some(options.length, 'option')}</a>`);
-  const path = c.f === undefined ? undefined : s.files?.[c.f];
-  return `<div id="${esc(cmdId(id))}${c.again ? '-in' : ''}">${sig}${path ? ` <small class="tl-at">${self.satexPlace(path, c.l)}</small>` : ''}${
-    chips.length ? `<div class="tl-chips">${chips.join('')}</div>` : ''
-  }${options.length && here ? taken(options, name) : ''}</div>`;
+  for (const f of (c.fx ?? []).slice(0, FX_SHOWN)) { const [t, ...more] = Array.isArray(f) ? f : [f]; chips.push(tag(String(t), 'fx', more.join(' '))); }
+  const unshown = (c.fx?.length ?? 0) - FX_SHOWN;
+  if (unshown > 0) chips.push(tag(`+${num(unshown)} more changes`, 'muted'));
+  return chips;
 }
-function commandList(list: Cmd[], s: Sat, p: Pkg, on: string): string {
+const placeOf = (c: Cmd, s: Sat) => {
+  const path = c.f === undefined ? undefined : s.files?.[c.f];
+  return path ? self.satexPlace(path, c.l) : '';
+};
+
+/** A row of a command list. `data-of` says whose data the panel reads. */
+function command(c: Cmd, s: Sat, p: Pkg): string {
+  const id = idOf(c), name = shownName(id), chips = commandTags(c, s), to_ = esc(link({ p: p.page ?? p.name, c: id }));
+  const sig = `<a class="tl-sig" href="${to_}">${call(c) ?? `<b>${esc(name)}</b>`}</a>`;
+  const options = optionsOf(s, c);
+  if (options.length) chips.push(`<a class="tl-tag tl-fx" href="${to_}">${some(options.length, 'option')}</a>`);
+  const place = placeOf(c, s);
+  return `<div id="${esc(cmdId(id))}${c.again ? '-in' : ''}" data-of="${esc(p.name)}"${p.page ? ` data-in="${esc(p.files[0])}"` : ''}>${sig}${place ? ` <small class="tl-at">${place}</small>` : ''}${
+    chips.length ? `<div class="tl-chips">${chips.join('')}</div>` : ''
+  }</div>`;
+}
+
+const meanings = (s: Sat, id: string) => [...s.cmds ?? [], ...(Array.isArray(s.changed) ? s.changed : [])].filter((c) => idOf(c) === id);
+
+/** All the data says of the command or environment `id`, each of its meanings: its page, and the panel beside a list.
+ * `mates` are the others of its group, `manual` the address of the package's manual. */
+function commandBody(id: string, s: Sat, p: Pick<Pkg, 'name' | 'page'>, mates: string[], manual = ''): string {
+  const found = meanings(s, id), page = p.page ?? p.name, name = shownName(id);
+  if (!found.length) return '';
+  const own = Object.keys(s.own ?? {});
+  const others = (s.issues ?? []).filter((i) => i.k === 'clash' && i.n === found[0].n);
+  const meaning = (c: Cmd) => {
+    const facts: string[] = [];
+    const fact = (title: string, body: string) => { if (body) facts.push(`<dt>${title}</dt><dd>${body}</dd>`); };
+    const taken_ = argumentsOf(c.sig), options = optionsOf(s, c), givers = (c.o ?? []).flatMap((at) => own[at] ?? []);
+    fact('Works only in', (c.in ?? []).map((place) => code(place.startsWith('\\') ? `${place}{…}` : place)).join(' '));
+    fact('Arguments', taken_?.length ? `<ol class="tl-args">${taken_.map(([shape, says]) => `<li>${code(shape)} ${esc(says)}</li>`).join('')}</ol>` : c.use ? '' : '<span class="muted">not known</span>');
+    fact('Changes', (c.fx ?? []).map((f) => esc(Array.isArray(f) ? f.join(' ') : f)).join(', '));
+    fact('Defined in', placeOf(c, s));
+    const releases = Object.entries(s.tls ?? {}).flatMap(([year, t]) => {
+      const to_ = esc(t.to ?? s.tl ?? ''), sig = t.sig?.find((x) => x[0] === c.n);
+      return [t.new?.includes(c.n) ? `new in ${to_}, not in ${esc(year)}` : '', sig ? `changed in ${to_}: ${code(sig[1] || 'no arguments')} before, ${code(sig[2] || 'no arguments')} now` : ''].filter(Boolean);
+    });
+    fact('Releases', releases.join('<br>'));
+    if (own.length > 1 && givers.length && givers.length < own.length) fact('Defined by loading', givers.map((file) => code(self.satexQuery.stem(file))).join(' '));
+    fact('Also defined by', [...new Map(others.map((i) => [i.other!, i.how ?? '']))].map(([other, how]) => `${to('p', other, esc(other))} <span class="muted">${esc(HOW[how]?.[0] ?? how)}</span>`).join(', '));
+    if (c.man) fact('Manual', manual ? `<a href="${esc(manual)}" rel="noopener">the manual names it</a>` : 'names it');
+    const doc = sound(c.doc), chips = commandTags({ ...c, in: undefined, fx: undefined }, s);
+    return `<section class="tl-meaning"><p class="tl-call">${call(c) ?? `<b>${esc(name)}</b>`}</p>${chips.length ? `<div class="tl-chips">${chips.join('')}</div>` : ''}${doc ? `<p>${prose(doc)}</p>` : ''}<dl class="tl-about">${facts.join('')}</dl>${
+      options.length ? `<h3>Options</h3>${taken(options, name)}` : s.modeled ? `<p><a href="${esc(link({ p: page, s: 'options' }))}">Options of the package</a></p>` : ''
+    }</section>`;
+  };
+  const near = mates.filter((m) => m !== id).slice(0, MATES);
+  const mate = (m: string) => `<li><a class="tl-sig" href="${esc(link({ p: page, c: m }))}">${esc(shownName(m))}</a></li>`;
+  const related = near.length ? `<div class="tl-near"><h3>In the same group</h3><ul class="tl-grid">${near.map(mate).join('')}</ul></div>` : '';
+  return `${found.map(meaning).join('')}${related}`;
+}
+function commandList(list: Cmd[], s: Sat, p: Pkg): string {
   const entry = (l: Cmd[]) => {
-    const doc = sound(l[0].doc), here = l.some((c) => idOf(c) === on);
-    return `<li class="tl-cmd${here ? ' tl-on' : ''}">${l.map((c) => command(c, s, p, on)).join('')}${
+    const doc = sound(l[0].doc);
+    return `<li class="tl-cmd">${l.map((c) => command(c, s, p)).join('')}${
       doc ? `<p>${prose(doc)}</p>` : ''
     }</li>`;
   };
   return [...Map.groupBy(list, (c) => sound(c.doc) || idOf(c)).values()].map(entry).join('');
 }
+/** A list this long is shown in groups. A group smaller than `SMALL` joins a common one. */
+const GROUP_FROM = 40, SMALL = 3, ONE_FILE = 0.9, PLACES = 3;
+const KINDS_OF: Record<string, string> = { macro: 'Macros', alias: 'Aliases', register: 'Registers', length: 'Lengths', switch: 'Switches', function: 'Functions', environment: 'Environments' };
+interface Cluster { key: string; title: string; said?: string; in?: boolean; cmds: Cmd[] }
+
+/** The clusters of `list` by `key`, the small ones gathered in one called `rest`, which stands last. */
+function gathered(list: Cmd[], key: (c: Cmd) => string, title: (key: string) => string, rest: string): Cluster[] {
+  const all = [...Map.groupBy(list, key)];
+  const small = all.filter(([, l]) => l.length < SMALL);
+  const pool = small.length > 1 ? small.flatMap(([, l]) => l) : [];
+  const kept = all.filter(([, l]) => !pool.length || l.length >= SMALL).map(([k, cmds]) => ({ key: k, title: title(k), cmds }));
+  return pool.length ? [...kept, { key: 'other', title: rest, cmds: pool }] : kept;
+}
+
+/** A group's heading for commands that work only in `places`: the first few of many. */
+const onlyTitle = (places: string[]) => `Only ${within_(places.slice(0, PLACES))}${places.length > PLACES ? ` and ${num(places.length - PLACES)} more` : ''}`;
+
+/** Groups of `list` by what the data says of each command: where alone it works, else the file that defines it, and
+ * where nearly all are in one file, what it is. None where that makes one group, or the list is short. The list's order
+ * is kept, so the group of the most used command comes first. */
+function clusters(list: Cmd[], s: Sat): Cluster[] {
+  if (list.length <= GROUP_FROM) return [];
+  const inside = list.filter((c) => c.in?.length), free = list.filter((c) => !c.in?.length);
+  const fileOf = (c: Cmd) => s.files?.[c.f ?? -1]?.split('/').at(-1) ?? '';
+  const byFile = [...Map.groupBy(free, fileOf).values()].map((l) => l.length);
+  const files = byFile.filter((n) => n >= SMALL).length > 1 && Math.max(...byFile) < ONE_FILE * free.length;
+  const found = files
+    ? gathered(free, fileOf, (file) => file || 'File not known', 'Other files')
+        .map((g) => ({ ...g, said: purpose(s.own?.[g.key]?.ident) }))
+    : gathered(free, (c) => c.k ?? 'macro', (kind) => KINDS_OF[kind] ?? kind, 'Other kinds');
+  const places = gathered(inside, (c) => c.in!.join(' '), () => '', 'Only inside something else')
+    .map((g) => g.key === 'other' ? g : { ...g, in: true, title: onlyTitle(g.cmds[0].in!) });
+  const all = [...found, ...places];
+  return all.length > 1 ? all : [];
+}
+
+/** The folds of a list's groups, side by side while folded, each with an address of its own. */
+function grouped(id: string, groups: Cluster[], s: Sat, p: Pkg, all: boolean): string {
+  const page = p.page ?? p.name;
+  const folds = groups.map((g) => {
+    const at = `${id}~${page}~${g.key}`;
+    const part = all ? g.cmds : g.cmds.slice(0, CMDS);
+    const said = g.said ? ` <span class="tl-said">${esc(g.said)}</span>` : '';
+    const more = g.cmds.length > part.length ? `<button type="button" class="button ghost small tl-all">Show all ${num(g.cmds.length)}</button>` : '';
+    return `<details class="tl-sec tl-cluster${g.in ? ' tl-cluster-in' : ''}" id="s-${esc(at)}"><summary><h4>${esc(g.title)}</h4> <span class="tl-n">${num(g.cmds.length)}</span>${said} <a class="tl-anchor" href="${esc(link({ p: page, s: at }))}" aria-label="link to the group ${esc(g.title)}">#</a></summary><ul class="tl-cmds">${commandList(part, s, p)}</ul>${more}</details>`;
+  });
+  return `<div class="tl-clusters">${folds.join('')}</div>`;
+}
+
 /** Where alone each of `by` has the name, `''` for everywhere. */
 const placed_ = (inside: Extra['inside'], name: string, by: Pkg[]) => {
   const at = by.map((p) => inside?.[name]?.[p.at]);
@@ -1761,7 +1946,9 @@ function holder(d: Data, name: string): Part | null {
 function narrowed(d: Data, { p, file }: Part, x: Detail | null, s: Sat | null | undefined): [Pkg, Detail | null, Sat | null | undefined] {
   const own = s?.own?.[file], place = Object.keys(s?.own ?? {}).indexOf(file), users = own?.users ?? [];
   const lint = s?.lint?.filter((finding) => finding[2] === file);
-  const mine = (cmds?: Cmd[]) => cmds?.filter((c) => c.o?.includes(place));
+  // what works only inside a command or environment has no place of its own: it is the file's that gives that one
+  const given = new Set(s?.cmds?.filter((c) => c.o?.includes(place)).map((c) => idOf(c).replace(/^env:/, '')));
+  const mine = (cmds?: Cmd[]) => cmds?.filter((c) => c.o ? c.o.includes(place) : c.in?.some((where_) => given.has(where_)));
   const page = addressOf(d, { p, file });
   const part: Pkg = { ...p, page, files: [file], topics: [], needed: users.length, finds: lint?.length ?? null };
   const detail: Detail | null = x && {
@@ -1792,6 +1979,8 @@ function narrowed(d: Data, { p, file }: Part, x: Detail | null, s: Sat | null | 
     analyzed: s.analyzed,
     unchecked: s.unchecked,
     lint,
+    // what is loaded after this file, as its preamble says
+    via: Object.fromEntries(Object.entries(s.via ?? {}).filter(([, how]) => how.split('\n').includes(`\\usepackage{${self.satexQuery.stem(file)}}`))),
   };
   return [part, detail, sat];
 }
@@ -2065,10 +2254,65 @@ const taggedWords = (status: string) =>
 
 /** What `\ProvidesPackage` says of a file, without the date and version before it. */
 const purpose = (ident = '') => ident.replace(/^\s*\d{4}[-/]\d\d?[-/]\d\d?\s*/, '').replace(/^(?:v|V|version )?\.?\d[\w.-]*\s*/, '')
-  .replace(/^\([^)]*\)\s*/, '');
+  .replace(/^\([^)]*\)\s*/, '').replace(/^(?:v|ver|version)?\.?\s*\d[\w.-]*(?:\s*\([^)]*\))?$/i, '');
 
-/** One row for each file of `p` that documents load by name. A file that only other files of the package load is
- * internal. */
+/** A list this long shows so many and folds the others, with a filter. */
+const SHOWN_NAMES = 24;
+/** Names side by side in as many columns as fit. */
+function wrapped(items: string[], what: string): string {
+  const list = (l: string[]) => `<ul class="tl-grid">${l.join('')}</ul>`;
+  const rest = items.slice(SHOWN_NAMES);
+  if (!rest.length) return list(items);
+  const find = `<input type="search" class="tl-find-name" placeholder="Filter ${num(items.length)} ${what}" aria-label="filter the ${what}" autocomplete="off" spellcheck="false">`;
+  return `<div class="tl-many-names">${find}${list(items.slice(0, SHOWN_NAMES))}<details><summary>${num(rest.length)} more</summary>${list(rest)}</details></div>`;
+}
+
+const PLAIN = ['\\usepackage', '\\documentclass'];
+interface Loading { file: string; how: string; command: string; name: string }
+/** The files not loaded by their own name, each with the command of its last line and the name it gives that. A file
+ * with a row of its own among the classes and packages is told there. */
+function loadedBy_(s: Sat | null | undefined, p: Pkg): Loading[] {
+  const own = Object.keys(s?.own ?? {}), main = s?.main ?? mainFile(p);
+  return Object.entries(s?.via ?? {}).flatMap(([file, how]) => {
+    if (file === main) return [];
+    const last = how.trim().split('\n').at(-1)!.trim();
+    const [, command, options, named] = /^(\\[A-Za-z@]+\*?)\s*(?:\[([^\]]*)\])?\s*\{([^{}]*)\}$/.exec(last) ?? [];
+    if (PLAIN.includes(command) && own.length > 1 && own.includes(file)) return [];
+    // `\usepackage[german]{babel}` and `[bibstyle=apa]{biblatex}`: the option is what is loaded, the package the command's
+    const [, key = '', value = options] = /^(?:([^=,]+=))?([^=,]+)$/.exec(options ?? '') ?? [];
+    const asOption = value && named && self.satexQuery.stem(main ?? '') === named;
+    return [{ file, how, command: asOption ? `${command}[${key}…]{${named}}` : command ?? '', name: asOption ? value : named ?? self.satexQuery.stem(file) }];
+  });
+}
+/** What such files are called: a command that ends in `library` loads libraries. */
+const calledAll = (l: Loading[]) => l.every((f) => /library$/.test(f.command)) ? 'libraries' : 'files';
+const definedIn = (s: Sat, file: string) => (s.cmds ?? []).filter((c) => !c.int && s.files?.[c.f ?? -1]?.split('/').at(-1) === file);
+
+/** One file loaded by a command of its own: its preamble and what it defines. Its page, and the panel. */
+function fileBody(file: string, s: Sat, p: Pick<Pkg, 'name' | 'page'>): string {
+  const how = s.via?.[file] ?? '', cmds = definedIn(s, file);
+  const list = cmds.length ? `<h3>Commands <span class="tl-n">${num(cmds.length)}</span></h3><ul class="tl-grid">${cmds.map((c) => `<li><a class="tl-sig" href="${esc(link({ p: p.page ?? p.name, c: idOf(c) }))}">${esc(shownName(idOf(c)))}</a></li>`).join('')}</ul>` : '<p class="muted">No command of its own is known.</p>';
+  return `<p class="muted">Put this before <code>\\begin{document}</code>:</p><p class="tl-preamble">${copy(how)}</p><p class="muted">File ${code(file)}</p>${list}`;
+}
+
+/** The section of what is loaded by commands of their own, one group a command. */
+function librariesShown(s: Sat, p: Pkg, loaded: Loading[]): string {
+  const page = p.page ?? p.name;
+  const byCommand = [...Map.groupBy(loaded, (f) => f.command)];
+  const item = (f: Loading) => {
+    const n = definedIn(s, f.file).length;
+    return `<li class="tl-lib" data-of="${esc(p.name)}"><a class="tl-sig" href="${esc(link({ p: page, c: `file:${f.file}` }))}">${esc(f.name)}</a>${n ? ` <small class="muted">${some(n, 'command')}</small>` : ''}</li>`;
+  };
+  const group = ([command, l]: [string, Loading[]]) => {
+    const list = wrapped(l.sort((a, b) => a.name.localeCompare(b.name)).map(item), calledAll(l));
+    return byCommand.length > 1 ? `<h4>${command ? `Loaded with ${code(command)}` : 'Loaded another way'} <span class="tl-n">${num(l.length)}</span></h4>${list}` : list;
+  };
+  const one = byCommand.length === 1 && byCommand[0][0];
+  return sec('libraries', one ? `Loaded with ${one}` : 'Loaded by other commands', loaded.length, byCommand.map(group).join(''));
+}
+
+/** The files of `p` that documents load by name: those with something to say first, then the names alone. A file that
+ * only other files of the package load is internal. */
 function partsShown(d: Data, p: Pkg, s: Sat | null | undefined): string {
   const own = s?.own ?? {}, files = Object.keys(own);
   if (files.length < 2) return '';
@@ -2076,27 +2320,38 @@ function partsShown(d: Data, p: Pkg, s: Sat | null | undefined): string {
   const commands = Map.groupBy(s?.cmds ?? [], (c) => s?.files?.[c.f!]?.split('/').at(-1) ?? '');
   const users = (file: string) => own[file].users.length;
   const internal = (file: string) => file !== main && !users(file) && loaded.has(self.satexQuery.stem(file));
-  const rows = (of: string[]) => of.map((file) => {
-    const to_ = link({ p: addressOf(d, { p, file }) }), name = `${file.endsWith('.cls') ? '\\documentclass' : '\\usepackage'}{${self.satexQuery.stem(file)}}`;
-    const n = commands.get(file)?.length ?? 0, said = purpose(own[file].ident);
-    return `<li><a href="${esc(to_)}">${code(name)}</a>${said ? ` <span>${esc(said)}</span>` : ''}${
-      n ? ` <a href="${esc(to_)}">${some(n, 'command')}</a>` : ''
-    }</li>`;
-  }).join('');
-  const shown = files.filter((f) => !internal(f)).sort((a, b) => Number(b === main) - Number(a === main) || users(b) - users(a) || a.localeCompare(b));
-  const hidden = files.filter(internal);
-  return `<section class="tl-parts" id="s-parts"><h3>Classes and packages</h3><ul>${rows(shown)}</ul>${
-    hidden.length ? `<details><summary>${some(hidden.length, 'internal file')}</summary><ul>${rows(hidden)}</ul></details>` : ''
+  const loadOf = (file: string) => `${file.endsWith('.cls') ? '\\documentclass' : '\\usepackage'}{${self.satexQuery.stem(file)}}`;
+  /** What the file needs besides its own name. */
+  const needs = (file: string) => {
+    const how = file === main ? '' : s?.via?.[file]?.trim() ?? '';
+    const lines = how.split('\n'), last = lines.at(-1)!;
+    const plain = lines.slice(0, -1).every((line) => line.startsWith('\\documentclass'));
+    return how && PLAIN.some((c) => last.startsWith(c)) && !(plain && last === loadOf(file)) ? how : '';
+  };
+  const byLibrary = new Set(loadedBy_(s, p).map((f) => f.file));
+  const says = (file: string) => !!(purpose(own[file].ident) || commands.get(file)?.length || users(file) || needs(file));
+  const href = (file: string) => esc(link({ p: addressOf(d, { p, file }) }));
+  const row = (file: string) => {
+    const n = commands.get(file)?.length ?? 0, said = purpose(own[file].ident), by = users(file), how = needs(file);
+    const facts = [n ? `<a href="${href(file)}">${some(n, 'command')}</a>` : '', by ? `used by ${some(by, 'package')}` : ''].filter(Boolean);
+    return `<li><a href="${href(file)}">${code(loadOf(file))}</a>${said ? `<span>${esc(said)}</span>` : ''}${facts.length ? `<small>${facts.join(' · ')}</small>` : ''}${how ? `<span class="tl-via">needs ${copy(how)}</span>` : ''}</li>`;
+  };
+  const bare = (file: string) => `<li><a href="${href(file)}" title="${esc(loadOf(file))}">${code(file.endsWith('.sty') ? self.satexQuery.stem(file) : file)}</a></li>`;
+  const listed = (of: string[]) => {
+    const told = of.filter(says), rest = of.filter((f) => !says(f));
+    const rows = told.length ? `<ul class="tl-told">${told.map(row).join('')}</ul>` : '';
+    return `${rows}${rest.length ? wrapped(rest.map(bare), 'files') : ''}`;
+  };
+  const order = (a: string, b: string) => Number(b === main) - Number(a === main) || users(b) - users(a) || a.localeCompare(b);
+  const mine = files.filter((f) => !byLibrary.has(f));
+  const shown = mine.filter((f) => !internal(f)).sort(order), hidden = mine.filter(internal);
+  return `<section class="tl-parts" id="s-parts"><h3>Classes and packages <span class="tl-n">${num(shown.length)}</span></h3>${listed(shown)}${
+    hidden.length ? `<details><summary>${some(hidden.length, 'internal file')}</summary>${listed(hidden)}</details>` : ''
   }</section>`;
 }
 
-/** The other files loaded in a way of their own, and what the main one says it needs. */
-function asksFor(s: Sat | null | undefined, main: string): string {
-  const other = Object.entries(s?.via ?? {}).filter(([file]) => file !== main);
-  return `${other.map(([file, how]) => `<p class="tl-via">Load ${code(file)} with ${copy(how)}</p>`).join('')}${
-    s?.demands ? `<p class="tl-open">It says how it wants to be loaded: <q>${esc(s.demands)}</q></p>` : ''
-  }`;
-}
+/** What the main file says it needs. */
+const asksFor = (s: Sat | null | undefined) => s?.demands ? `<p class="tl-open">It says how it wants to be loaded: <q>${esc(s.demands)}</q></p>` : '';
 /** What the files launch with shell escape, and whether TeX Live's restricted shell lets them. */
 function launched(of: Sat['programs']): string {
   if (!of?.run.length) return '';
@@ -2109,6 +2364,7 @@ function launched(of: Sat['programs']): string {
 }
 function pkg(d: Data, p: Pkg, x: Detail | null, told: Sat | null | typeof COMING = null, long = '', on = '', all = false, file = ''): View {
   let s: Sat | null | undefined = told === COMING ? null : told;
+  const holding = s;
   if (file) [p, x, s] = narrowed(d, { p, file }, x, s);
   const last = d.years.length - 1, newest = d.years[last], plots: Plots = {}, sections: string[] = [];
   const as = file ? self.satexQuery.stem(file) : '', main = file || (s?.main ?? mainFile(p));
@@ -2127,8 +2383,8 @@ function pkg(d: Data, p: Pkg, x: Detail | null, told: Sat | null | typeof COMING
       ? ''
       : ` <a href="${esc(search_('', [['kind', p.what]]))}">${esc(WHATS[p.what]?.[0] ?? p.what)}</a>`
   }`;
-  const top = `${crumbs(...(on || as ? [[p.name, link({ p: p.name })], [on ? shownName(on) : as]] : [[p.name]]) as [string, string?][])}
-<div class="tl-head"><h2 tabindex="-1">${esc(as || p.name)}</h2>${badge}</div><p class="tl-short">${esc(x?.short ?? p.short)}</p>${load ? `<p class="tl-load">${copy(load)}</p>` : ''}${asksFor(s, main ?? '')}${launched(s?.programs)}`;
+  const top = `${crumbs(...(as ? [[p.name, link({ p: p.name })], [as]] : [[p.name]]) as [string, string?][])}
+<div class="tl-head"><h2 tabindex="-1">${esc(as || p.name)}</h2>${badge}</div><p class="tl-short">${esc(x?.short ?? p.short)}</p>${load ? `<p class="tl-load">${copy(load)}</p>` : ''}${asksFor(s)}${launched(s?.programs)}`;
   if (!x) return { title: as ? `${as}, in ${p.name}` : p.name, html: `${top}${dists(d, p, null)}${told === COMING ? waiting(shardOf(d, p), `details of ${p.name}`) : ''}` };
 
   const version = [...x.v ?? []].reverse().find((v) => v) ?? x.at?.version ?? '', goes: [string, string][] = [], at = x.ctan ? `https://ctan.org/tex-archive${encodeURI(x.ctan)}` : '', go = (url: string, label: string) => { if (/^https?:/.test(url)) goes.push([url, label]); };
@@ -2167,29 +2423,59 @@ function pkg(d: Data, p: Pkg, x: Detail | null, told: Sat | null | typeof COMING
     plots.life = { t: 'life', href: p.name, years: d.years, at, came: between.map((b) => b ? n(b[1].new) : null), went: between.map((b) => b ? n(b[1].gone) : null), from: between.map((b, i) => b ? Math.max(0, d.years.indexOf(Number(b[0]))) : i - 1), tips: between.map((b, i) => b ? `${b[0]} to ${d.years[i]}: ${some(n(b[1].new), 'new command')}, ${num(n(b[1].gone))} gone, ${num(n(b[1].sig))} changed` : ''), works: d.years.map((y) => s?.works?.[y] ?? (s?.ran?.some((r) => Number(r) === y) ? '' : null)) };
     story = figure('life', `${as || p.name} in TeX Live`, plots.life, 0);
   }
-  if (!file) sections.push(partsShown(d, p, s));
-  sections.push(dependencies(d, p, x, s));
+  /** What the page has, each told at the top with a link to it. */
+  const jumps: string[] = [], jump = (id: string, label: string) => jumps.push(`<a href="${esc(link({ p: p.page ?? p.name, s: id }))}">${esc(label)}</a>`);
+  /** The sections before `split` are what a reader needs first, the others follow the history chart. */
+  let split = Infinity;
 
   let found = '';
   if (told === COMING) sections.push(waiting(`p/${path(p.name)}.json`, `commands of ${p.name}`));
   if (s) {
     const told = byTold(x);
     const sign = (c: Cmd) => /^\\[^\p{L}@]/u.test(c.n), cmds = [...s.cmds ?? []].sort((a, b) => Number(sign(a)) - Number(sign(b)) || (told.get(b.n) ?? 0) - (told.get(a.n) ?? 0) || (b.u ?? 0) - (a.u ?? 0));
-    const open = cmds.filter((c) => !c.int), inner = cmds.filter((c) => c.int), env = open.filter((c) => c.k === 'environment'), rest = open.filter((c) => c.k !== 'environment'), seen = (c: Cmd) => idOf(c) === on;
+    const open = cmds.filter((c) => !c.int), inner = cmds.filter((c) => c.int), env = open.filter((c) => c.k === 'environment'), rest = open.filter((c) => c.k !== 'environment');
+    // the address of a command, or of a file loaded by its own command, shows that alone
+    const alone = (name: string, kind: string, back: string, body: string): View => {
+      const page = p.page ?? p.name, steps: [string, string?][] = [...(as ? [[p.name, link({ p: p.name })] as [string, string]] : []), [as || p.name, link({ p: page, s: back })], [name]];
+      return {
+        title: `${as || p.name} › ${name}`,
+        html: `${crumbs(...steps)}<div class="tl-head"><h2 tabindex="-1">${esc(name)}</h2>${tag(kind)}<span class="tl-tag">of ${to('p', page, esc(as || p.name))}</span></div><div class="tl-command">${body}</div>`,
+      };
+    };
+    const file_ = on.startsWith('file:') ? on.slice(5) : '';
+    const loading = file_ ? loadedBy_(s, p).find((l) => l.file === file_) : undefined;
+    if (loading) return alone(loading.name, called(file_), 'libraries', fileBody(file_, s, p));
+    if (on && meanings(s, on).length) {
+      const moved_ = Array.isArray(s.changed) ? s.changed : [];
+      const lists = [['commands', rest], ['environments', env], ['changed', moved_], ['internal', inner]] as const;
+      const [id, l] = lists.find(([, l]) => l.some((c) => idOf(c) === on)) ?? ['commands', rest];
+      const group = id === 'internal' ? undefined : clusters(l, s).find((g) => g.cmds.some((c) => idOf(c) === on));
+      const back = group ? `${id}~${p.page ?? p.name}~${group.key}` : id;
+      const kind = meanings(s, on)[0].k === 'environment' ? 'environment' : 'command';
+      const load_ = load ? `<p class="tl-load">${copy(load)}</p>` : '';
+      return alone(shownName(on), kind, back, `${load_}${commandBody(on, s, p, (group?.cmds ?? l).map(idOf), manual ? DOC(manual[0]) : '')}`);
+    }
     const list = (id: string, title: string, l: Cmd[], show = true) => {
       if (!l.length) return;
-      const part = all ? l : [...l.filter(seen).filter((c) => l.indexOf(c) >= CMDS), ...l.slice(0, CMDS)];
+      if (id === 'commands' || id === 'environments') jump(id, some(l.length, id.slice(0, -1)));
+      // internal commands stay one folded list: their groups' addresses would lie in a closed section
+      const groups = id === 'internal' ? [] : clusters(l, s);
+      if (groups.length) {
+        sections.push(sec(id, title, l.length, grouped(id, groups, s, p, all)));
+        return;
+      }
+      const part = all ? l : l.slice(0, CMDS);
       sections.push(
         sec(
           id,
           title,
           l.length,
-          `<ul class="tl-cmds">${commandList(part, s, p, on)}</ul>${
+          `<ul class="tl-cmds">${commandList(part, s, p)}</ul>${
             l.length > part.length
               ? `<button type="button" class="button ghost small tl-all">Show all ${num(l.length)}</button>`
               : ''
           }`,
-          show || l.some(seen),
+          show,
         ),
       );
     };
@@ -2201,11 +2487,13 @@ function pkg(d: Data, p: Pkg, x: Detail | null, told: Sat | null | typeof COMING
     const moved = Array.isArray(s.changed) ? s.changed : [];
     list('changed', 'Commands it changes', moved, !fold && moved.length <= 40);
     const tree = keyTree(s, [...new Set([p.name, ...p.files.map(self.satexQuery.stem)])].sort((a, b) => b.length - a.length), all ? Infinity : CMDS);
+    if (s.modeled || tree.n) jump('options', s.modeled ? 'options' : some(tree.n, 'option'));
     if (s.modeled) sections.push(sec('options', 'Options and keys', null, `<p>${WIP}</p><div data-models="${esc(p.name)}" data-page="${esc(p.page ?? p.name)}" data-main="${esc(s.main)}"${file ? ' data-alone' : ''}>${waiting(`m/${path(p.name)}.json`, `options of ${p.name}`)}</div>`, true));
-    else if (tree.n) sections.push(sec('options', 'Options and keys', tree.n, `${tree.html}${tree.more ? `<button type="button" class="button ghost small tl-all">Show all ${num(tree.n)}</button>` : ''}`, !fold && tree.n <= 40));
+    else if (tree.n) sections.push(sec('options', 'Options and keys', tree.n, `<div class="tl-clusters">${tree.html}</div>${tree.more ? `<button type="button" class="button ghost small tl-all">Show all ${num(tree.n)}</button>` : ''}`, !fold && tree.n <= 40));
+    split = sections.length;
     list('internal', 'Internal commands', inner, false);
     const gone = Object.entries(s.tls ?? {}).flatMap(([y, t]) => (t.gone ?? []).map((n) => ({ n, y })));
-    if (gone.length) sections.push(sec('gone', 'Commands that are gone', gone.length, `<ul class="tl-cmds">${gone.map(({ n, y }) => `<li class="tl-cmd" id="${esc(cmdId(n))}"><code><b>${esc(shownName(n))}</b></code> <span class="muted">last in ${esc(y)}</span></li>`).join('')}</ul>`, gone.length <= 60));
+    if (gone.length) sections.push(sec('gone', 'Commands that are gone', gone.length, `<ul class="tl-grid">${gone.map(({ n, y }) => `<li class="tl-cmd" id="${esc(cmdId(n))}"><code><b>${esc(shownName(n))}</b></code> <span class="muted">last in ${esc(y)}</span></li>`).join('')}</ul>`, gone.length <= 60));
     const fx = s.effects ?? [], again = s.changed ? [] : s.redefines ?? [];
     if (fx.length || again.length) sections.push(sec('effects', 'Loading it also changes', fx.length + again.length, `${fx.length ? `<ul class="tl-plain">${fx.map(([t, w, n]) => `<li>${tag(seen_(t), 'fx')} ${esc(w)}${n > 1 ? ` <span class="muted">${num(n)} times</span>` : ''}</li>`).join('')}</ul>` : ''}${again.length ? `<p>Redefines ${again.slice(0, 80).map((n) => code(shownName(n))).join(' ')}${again.length > 80 ? ` and ${num(again.length - 80)} more` : ''}</p>` : ''}`, fx.length + again.length <= 60));
     const clash = (s.issues ?? []).filter((i) => i.k === 'clash'), real = clash.filter((i) => i.how === 'differs');
@@ -2219,6 +2507,17 @@ function pkg(d: Data, p: Pkg, x: Detail | null, told: Sat | null | typeof COMING
     const run = s.run?.ms === undefined ? '' : `<p${d.stats.sat?.machine ? ` title="${esc(d.stats.sat.machine)}"` : ''}>SaTeX read the package in ${secs(s.run.ms)}${s.run.lintMs !== undefined ? ` and linted it in ${secs(s.run.lintMs)}` : ''}.${s.run.stopped ? ` Not all of it: ${esc(s.run.stopped)}.` : ''}</p>`;
     if (issues.length || p.finds !== null || s.run || s.lint || s.lintAll !== undefined || bare) found = sec('findings', "SaTeX's findings", found_, run + (n + issues.length ? `<ul class="tl-plain">${issues.join('')}${lint.join('')}</ul>${n > lint.length ? `<p class="muted">The first ${num(lint.length)} of ${num(n)}.</p>` : ''}` : '<p class="muted">None.</p>'), n + issues.length > 0 && n + issues.length <= 30);
   }
+  // an address of a command this page has nothing of says so, and leads where it is
+  if (on && told !== COMING) {
+    const whole = file && holding && meanings(holding, on).length;
+    sections.unshift(`<p class="tl-open" role="status">Nothing is known of ${code(shownName(on))} in ${esc(as || p.name)}.${whole ? ` ${to('p', p.name, `It is in ${esc(p.name)}`)}` : ''}</p>`);
+    split += 1;
+  }
+  split = Math.min(split, sections.length);
+  const loaded = s ? loadedBy_(s, p) : [];
+  if (loaded.length) jump('libraries', `${num(loaded.length)} ${loaded.length === 1 ? calledAll(loaded).replace(/ies$/, 'y').replace(/s$/, '') : calledAll(loaded)}`);
+  sections.splice(split, 0, loaded.length ? librariesShown(s!, p, loaded) : '', file ? '' : partsShown(d, p, s), dependencies(d, p, x, s));
+  if (found) jump('findings', 'findings');
   sections.push(found);
 
   if (p.present) {
@@ -2235,14 +2534,16 @@ function pkg(d: Data, p: Pkg, x: Detail | null, told: Sat | null | typeof COMING
     const t = Object.values(s?.tls ?? {}).find((c) => String(c.to) === r.tag);
     return `<li class="tl-updated"><span>${esc(r.date)}</span><div><b>${esc(r.tag)}</b> <span class="muted">${esc(r.commit.slice(0, 9))}</span>${t ? `<small>${[...(t.new ?? []).map((n) => `+${shownName(n)}`), ...(t.gone ?? []).map((n) => `−${shownName(n)}`)].slice(0, 12).map(code).join(' ')}</small>` : ''}</div></li>`;
   }).join('')}</ol>`));
-  sections.push(files(p, x));
+  const tree = files(p, x);
+  if (tree) jump('files', some(x.treeAll ?? x.tree?.length ?? p.files.length, 'file'));
+  sections.push(tree);
   const near = p.topics.length ? related(d, p) : [];
   if (near.length) sections.push(sec('related', 'Related by topic', null, names(near.map((r) => r.name))));
 
   return {
     plots,
     title: as ? `${as}, in ${p.name}` : p.name,
-    html: `${top}${guide(p, x, s, long, at, manual)}${x.why ? `<p class="tl-open">${esc(x.why)}</p>` : ''}${
+    html: `${top}${jumps.length > 1 ? `<nav class="tl-jump" aria-label="on this page">${jumps.join('')}</nav>` : ''}${guide(p, x, s, long, at, manual)}${x.why ? `<p class="tl-open">${esc(x.why)}</p>` : ''}${
       p.where === 1 && x.in && !s
         ? `<p class="tl-open">Its versions, commands and findings are those of ${to('p', x.in, esc(x.in))}.</p>`
         : ''
@@ -2258,8 +2559,127 @@ function pkg(d: Data, p: Pkg, x: Detail | null, told: Sat | null | typeof COMING
         : ''
     }${engineRow(d, p, x, !!s?.demands && !s.via?.[s.main ?? ''])}${origin(d, p, x, s)}${dists(d, p, x)}${
       links.length ? `<p class="tl-gos">${links.join('')}</p>` : ''
-    }${story}<dl class="tl-facts">${facts.join('')}</dl>${sections.join('')}`,
+    }<dl class="tl-facts">${facts.join('')}</dl>${sections.slice(0, split).join('')}${story}${sections.slice(split).join('')}`,
   };
+}
+
+/** A command of a list, or a file loaded by a command of its own, opens in a panel beside the list, a sheet on a narrow
+ * screen. Its address is its page, so a reload or a shared link shows that. Escape, Back and the button close it, the
+ * arrows walk the list. */
+function commandPanel(): void {
+  let panel: HTMLElement | null = null, from: HTMLAnchorElement | null = null, list = '', turn_ = 0;
+  let read: { base: string; store: Store } | null = null;
+  const ITEM = ':is(.tl-cmd [data-of], .tl-lib) > a.tl-sig';
+  const data = async (name: string): Promise<Sat | null> => {
+    const now: Now = await fetch('now.json').then((r) => r.json());
+    const base = new URL(now.data, location.href).href;
+    if (read?.base !== base) read = { base, store: store(base, () => {}) };
+    return read.store.get<Sat>(`p/${path(name)}.json`);
+  };
+  const asked = (a: Element) => new URLSearchParams(a.getAttribute('href')!.slice(1));
+  const rows = (a: Element) => [...a.closest('.tl-sec:not(.tl-cluster)')?.querySelectorAll<HTMLAnchorElement>(ITEM) ?? []].filter((r) => !r.closest('.tl-cmd[hidden], .tl-lib[hidden]'));
+  const marked_ = (a: Element | null) => a?.closest('.tl-cmd, .tl-lib');
+  const shut = () => {
+    if (!panel) return;
+    panel.remove();
+    panel = null;
+    turn_++;
+    marked_(from)?.classList.remove('tl-on');
+    from?.focus({ preventScroll: true });
+  };
+  const show = async (a: HTMLAnchorElement) => {
+    const row = a.closest<HTMLElement>('[data-of]')!, href = a.getAttribute('href')!, id = asked(a).get('c')!, page = asked(a).get('p')!;
+    const file = id.startsWith('file:') ? id.slice(5) : '', name = file ? a.textContent! : shownName(id);
+    marked_(from)?.classList.remove('tl-on');
+    from = a;
+    marked_(a)!.classList.add('tl-on');
+    // the folds around the row are opened, and the row stays in sight
+    for (let fold = a.closest('details'); fold; fold = fold.parentElement!.closest('details')) fold.open = true;
+    a.scrollIntoView({ block: 'nearest' });
+    if (!panel) {
+      panel = document.createElement('aside');
+      panel.setAttribute('role', 'dialog');
+      document.getElementById('tl')!.append(panel);
+    }
+    // the side the row is not on
+    panel.className = `tl-panel${a.getBoundingClientRect().left > document.documentElement.clientWidth / 2 ? ' tl-left' : ''}`;
+    panel.setAttribute('aria-label', name);
+    const head = `<div class="tl-panel-head"><h2 tabindex="-1">${esc(name)}</h2><a href="${esc(href)}" data-page>Its page</a><button type="button" data-shut aria-label="close" title="Close (Esc)">×</button></div>`;
+    panel.innerHTML = `${head}<p class="muted" role="status">Loading…</p>`;
+    panel.querySelector('h2')!.focus({ preventScroll: true });
+    const mine = ++turn_, raw = await data(row.dataset.of!).catch(() => null);
+    if (mine !== turn_ || !panel) return;
+    const s = raw && row.dataset.in ? { ...raw, tls: raw.own?.[row.dataset.in]?.tls } : raw;
+    const of = { name: row.dataset.of!, page };
+    const mates = [...a.closest('ul')?.querySelectorAll(ITEM) ?? []].map((m) => asked(m).get('c')!);
+    const body = s && (file ? fileBody(file, s, of) : commandBody(id, s, of, mates, document.querySelector('.tl-manual')?.getAttribute('href') ?? ''));
+    panel.innerHTML = `${head}${body || `<p role="alert">Could not be loaded. ${AGAIN}</p>`}`;
+    panel.querySelector('h2')!.focus({ preventScroll: true });
+  };
+  const open = (a: HTMLAnchorElement) => {
+    if (!panel) list = location.hash;
+    history[panel ? 'replaceState' : 'pushState']({ panel: list }, '', a.getAttribute('href'));
+    show(a);
+  };
+  const taken_ = (e: Event) => {
+    e.preventDefault();
+    e.stopPropagation();
+  };
+  addEventListener('click', (e) => {
+    if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    const t = e.target as Element, a = t.closest<HTMLAnchorElement>('a[href^="#"]');
+    if (panel?.contains(t)) {
+      if (t.closest('[data-shut]')) history.back();
+      // its own page: the address is there already, the page has only to show it
+      else if (a?.dataset.page !== undefined) {
+        taken_(e);
+        shut();
+        dispatchEvent(new PopStateEvent('popstate'));
+      } else if (a) {
+        const next = from && rows(from).find((r) => r.getAttribute('href') === a.getAttribute('href'));
+        if (next) { taken_(e); open(next); } else shut();
+      }
+      return;
+    }
+    const item = a?.closest('#tl-view :is(.tl-cmd [data-of], .tl-lib)');
+    if (!item || !asked(a!).get('c')) return;
+    taken_(e);
+    open(item.querySelector<HTMLAnchorElement>(':scope > a.tl-sig')!);
+  }, true);
+  addEventListener('keydown', (e) => {
+    if (!panel || /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as Element).tagName) || e.ctrlKey || e.metaKey || e.altKey) return;
+    const by = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 0;
+    if (e.key === 'Escape') history.back();
+    else if (by && from) {
+      const all = rows(from), next = all[all.indexOf(from) + by];
+      if (next) open(next);
+    } else return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+  }, true);
+  // the list under the panel stays as it is: the page is not asked to show it again
+  addEventListener('popstate', (e) => {
+    const of = (e as PopStateEvent).state?.panel;
+    if (panel && location.hash === list) { shut(); e.stopImmediatePropagation(); }
+    else if (!panel && of !== undefined && of === list && from?.isConnected) { show(from); e.stopImmediatePropagation(); }
+    else shut();
+  }, true);
+  // typing a search leaves the list the panel belongs to
+  addEventListener('input', (e) => { if ((e.target as Element).id === 'tl-search') shut(); }, true);
+}
+/** Hides the names that do not have the filter's text, and unfolds the others while it has one. */
+function filterNames(box: HTMLInputElement): void {
+  const want = box.value.trim().toLowerCase(), all = box.closest('.tl-many-names')!;
+  for (const li of all.querySelectorAll('li')) li.hidden = !li.textContent!.toLowerCase().includes(want);
+  all.querySelector('details')!.open = want !== '';
+}
+if (typeof window !== 'undefined' && typeof document !== 'undefined') {
+  commandPanel();
+  addEventListener('input', (e) => {
+    const t = e.target as HTMLInputElement;
+    if (t.classList?.contains('tl-find-name')) filterNames(t);
+    else if (t.classList?.contains('tl-find-key') && t.closest('.tl-panel')) filterOptions(t);
+  });
 }
 
 type Sort = 'name' | 'engines' | 'changed' | 'state' | 'needed' | 'cmds' | 'finds' | 'ms' | 'day' | 'size' | 'license' | 'topics' | 'miktex' | 'first';
@@ -2705,6 +3125,7 @@ interface Say {
   id: number;
   completion?: { of: number; found: satexQueryTypes.Completion_ };
   counts?: [query: string, hits: string][];
+  card?: [name: string, html: string];
   wrong?: satexQueryTypes.Problem_[];
   view?: View;
   legend?: Shown[];
@@ -2721,7 +3142,7 @@ interface Say {
   load?: Arriving;
   broke?: string;
 }
-interface Engine { ask(a: Ask): void; more(id: number, from: number): void; cmds(id: number, from: number): void; sigs(id: number, names: string[], all: boolean): void; quotes(id: number, names: string[]): void; warm(name?: string): void; complete(text: string, caret: number, of: number, hash: string): void; count(queries: string[]): void; stop(): void }
+interface Engine { ask(a: Ask): void; more(id: number, from: number): void; cmds(id: number, from: number): void; sigs(id: number, names: string[], all: boolean): void; quotes(id: number, names: string[]): void; warm(name?: string): void; card(name: string): void; complete(text: string, caret: number, of: number, hash: string): void; count(queries: string[]): void; stop(): void }
 
 interface Manifest {
   one: Record<string, string>;
@@ -3032,7 +3453,10 @@ function engine(base: string, say: (s: Say) => void): Engine {
         if (!mine()) return;
       }
       tell(pkg(d, p, f, sat ?? null, long, s.c, a.all, file));
-    } else if (s.y) tell(release(d, Number(s.y), s.c ?? ''));
+    } else if (s.y) {
+      await describe(d);
+      if (mine()) tell(release(d, Number(s.y), s.c ?? ''));
+    }
     else if (s.v === 'superseded') tell(superseded(d));
     else if (s.v === 'issues') { const list = await maybe<[number, string, string][]>('issues.json'); tell(inconsistencies(d, list, s.k ?? '', a.n)); }
     else if (askedOption(s.q) && await optionsAsked(d, askedOption(s.q)!, mine, tell)) return;
@@ -3074,6 +3498,13 @@ function engine(base: string, say: (s: Say) => void): Engine {
       const found = await Promise.all(names.map((name) => quote(d, name, asked)));
       if (now?.a.id === id) say({ id, quotes: found.filter((q) => q[1]) });
     },
+    async card(name) {
+      const d = await ready.catch(() => null);
+      if (!d) return;
+      await Promise.all([describe(d), listed()]);
+      const p = d.byName.get(name) ?? holder(d, name)?.p;
+      if (p) say({ id: 0, card: [name, card(d, p, x.lists)] });
+    },
     async warm(name) {
       const d = await ready.catch(() => null);
       if (!d) return;
@@ -3105,7 +3536,7 @@ function engine(base: string, say: (s: Say) => void): Engine {
     stop() {},
   };
 }
-type Call = { m: 'start'; base: string; needs: string[] } | { m: 'ask'; a: Ask } | { m: 'more'; id: number; from: number } | { m: 'cmds'; id: number; from: number } | { m: 'sigs'; id: number; names: string[]; all: boolean } | { m: 'quotes'; id: number; names: string[] } | { m: 'warm'; name?: string } | { m: 'complete'; text: string; caret: number; of: number; hash: string } | { m: 'count'; queries: string[] };
+type Call = { m: 'start'; base: string; needs: string[] } | { m: 'ask'; a: Ask } | { m: 'more'; id: number; from: number } | { m: 'cmds'; id: number; from: number } | { m: 'sigs'; id: number; names: string[]; all: boolean } | { m: 'quotes'; id: number; names: string[] } | { m: 'warm'; name?: string } | { m: 'card'; name: string } | { m: 'complete'; text: string; caret: number; of: number; hash: string } | { m: 'count'; queries: string[] };
 function hire(base: string, src: string, needs: string[], say: (s: Say) => void): Engine {
   const here = () => engine(base, say);
   if (!src || needs.includes('') || typeof Worker === 'undefined') return here();
@@ -3115,7 +3546,7 @@ function hire(base: string, src: string, needs: string[], say: (s: Say) => void)
   w.onerror = () => { if (!heard && !plain) { w.terminate(); plain = here(); if (last) plain.ask(last); } };
   const post = (c: Call) => w.postMessage(c);
   post({ m: 'start', base, needs });
-  return { ask(a) { last = a; if (plain) plain.ask(a); else post({ m: 'ask', a }); }, more(id, from) { if (plain) plain.more(id, from); else post({ m: 'more', id, from }); }, cmds(id, from) { if (plain) plain.cmds(id, from); else post({ m: 'cmds', id, from }); }, sigs(id, names, all) { if (plain) plain.sigs(id, names, all); else post({ m: 'sigs', id, names, all }); }, quotes(id, names) { if (plain) plain.quotes(id, names); else post({ m: 'quotes', id, names }); }, warm(name) { if (plain) plain.warm(name); else post({ m: 'warm', name }); }, complete(text, caret, of, hash) { if (plain) plain.complete(text, caret, of, hash); else post({ m: 'complete', text, caret, of, hash }); }, count(queries) { if (plain) plain.count(queries); else post({ m: 'count', queries }); }, stop() { w.terminate(); } };
+  return { ask(a) { last = a; if (plain) plain.ask(a); else post({ m: 'ask', a }); }, more(id, from) { if (plain) plain.more(id, from); else post({ m: 'more', id, from }); }, cmds(id, from) { if (plain) plain.cmds(id, from); else post({ m: 'cmds', id, from }); }, sigs(id, names, all) { if (plain) plain.sigs(id, names, all); else post({ m: 'sigs', id, names, all }); }, quotes(id, names) { if (plain) plain.quotes(id, names); else post({ m: 'quotes', id, names }); }, warm(name) { if (plain) plain.warm(name); else post({ m: 'warm', name }); }, card(name) { if (plain) plain.card(name); else post({ m: 'card', name }); }, complete(text, caret, of, hash) { if (plain) plain.complete(text, caret, of, hash); else post({ m: 'complete', text, caret, of, hash }); }, count(queries) { if (plain) plain.count(queries); else post({ m: 'count', queries }); }, stop() { w.terminate(); } };
 }
 
 interface Now { data: string; scripts: string[] }
@@ -3299,6 +3730,7 @@ function page(o: PageOptions): void {
     const had = view.contains(document.activeElement) ? document.activeElement! : null, on = had?.tagName === 'H2' ? 'h2' : had?.hasAttribute('href') ? `a[href="${CSS.escape(had.getAttribute('href')!)}"]` : '';
     const open = way === 'stay' ? opened() : [];
     tip.hidden = true;
+    uncard();
     more.disconnect(); sigs.disconnect(); most.disconnect();
     grows = false;
     quotes.disconnect(); options.disconnect();
@@ -3352,7 +3784,40 @@ function page(o: PageOptions): void {
     typing.close();
     go(input.value, kept, true, s.sort, true);
   };
+  // The card of a package beside the name under the pointer or the keyboard. Touch has none: a tap opens the page.
+  const DWELL = 400, cardable = (a: Element | null): [HTMLAnchorElement, string] | null => {
+    const name = a && !a.matches('[data-tip], .tl-col, .tl-spot') && /^#p=([^&]+)$/.exec(a.getAttribute('href') ?? '')?.[1];
+    return name ? [a as HTMLAnchorElement, decodeURIComponent(name.replaceAll('+', ' '))] : null;
+  };
+  let carded: [HTMLAnchorElement, string] | null = null;
+  const uncard = (ms = 0) => {
+    if (!carded) return;
+    carded[0].removeAttribute('aria-describedby');
+    carded = null;
+    self.satexTip?.card.hide(ms);
+  };
+  const recard = (a: Element | null) => {
+    const next = cardable(a);
+    if (next?.[0] === carded?.[0]) return;
+    uncard(120);
+    if (!next || !self.satexTip) return;
+    self.satexTip.card.el.hidden = true;
+    carded = next;
+    self.satexTip.card.later(() => hand.card(next[1]), DWELL);
+  };
+  view.addEventListener('pointerover', (e) => { if (e.pointerType === 'mouse') recard((e.target as Element).closest('a')); });
+  view.addEventListener('pointerleave', () => uncard(120));
+  view.addEventListener('focusin', (e) => { const t = e.target as Element; recard(t.matches(':focus-visible') ? t.closest('a') : null); });
+  view.addEventListener('focusout', () => uncard(120));
+  addEventListener('scroll', () => { if (carded && self.satexTip?.card.el.hidden === false && !carded[0].matches(':focus-visible')) uncard(); }, { passive: true });
+
   const say = (s: Say) => {
+    if (s.card && carded?.[1] === s.card[0] && carded[0].isConnected && self.satexTip) {
+      const { card } = self.satexTip;
+      card.el.id = 'tl-hovercard';
+      carded[0].setAttribute('aria-describedby', card.el.id);
+      card.show(carded[0], s.card[1]);
+    }
     if (s.gone) renew();
     if (s.completion) typing.show(s.completion.found, s.completion.of);
     if (s.counts) typing.counted(s.counts);
@@ -3513,7 +3978,7 @@ function page(o: PageOptions): void {
     }
     const sort = t.closest('[data-sort]'),
       chip = t.closest<HTMLElement>('.tl-chip'),
-      all = t.closest<HTMLElement>('.tl-all'),
+      all = t.closest<HTMLElement>('.tl-all[data-all]'),
       fold = t.closest<HTMLElement>('.tl-fold'),
       tool = t.closest<HTMLElement>('[data-tool]'),
       s = state();
@@ -3571,6 +4036,7 @@ function page(o: PageOptions): void {
     else if (t.closest('.tl-more') && shown) further();
     else if (t.closest('.tl-more, .tl-all')) { const k = seen.get(here); seen.set(here, { n: (k?.n ?? ROWS) + 200, y: scrollY, all: true }); way = 'step'; show(); }
     else if (box.contains(t) && !t.closest('button')) input.focus();
+    else if (!t.closest('a, button, input, label, summary, [title]') && !String(getSelection())) t.closest('.tl-results tbody tr')?.querySelector<HTMLAnchorElement>('th > a')?.click();
   });
   input.addEventListener('input', () => { const s = state(); go(input.value, s.chips, false, s.sort, true); });
   input.addEventListener('focus', () => hand.warm());
@@ -3608,9 +4074,27 @@ function page(o: PageOptions): void {
     map.querySelectorAll('path').forEach((l) => { const hit = !!a && (l.dataset.a === k || l.dataset.b === k); l.classList.toggle('tl-near', hit); if (hit) on.add(l.dataset.a).add(l.dataset.b); });
     map.querySelectorAll('.tl-spot').forEach((n) => n.classList.toggle('tl-near', !!a && on.has(n.getAttribute('data-k'))));
   };
+  /** Picks out the packages of one group of the map: while its name is pointed at or focused, and after a press. */
+  const grouped = (e: Event) => {
+    const t = (e.target as Element).closest?.('[data-fig=map]'), map = t?.querySelector('[data-plot=map] svg'), name = (e.target as Element).closest?.<HTMLElement>('[data-group]');
+    if (!map || !name) return;
+    const press = e.type === 'click';
+    if (press) {
+      const on = name.ariaPressed !== 'true';
+      t!.querySelectorAll<HTMLElement>('[data-group]').forEach((b) => { b.ariaPressed = String(on && b === name); });
+    }
+    // a press that takes the choice back clears the map, though the pointer is still on the name
+    const pointed = e.type === 'pointerover' || e.type === 'focusin' || (press && name.ariaPressed === 'true') ? name : null;
+    const look = (pointed ?? t!.querySelector('[data-group][aria-pressed="true"]'))?.getAttribute('data-group');
+    const spots = [...map.querySelectorAll('.tl-spot')], on = new Set(spots.filter((n) => n.classList.contains(`tl-k-${look}`)).map((n) => n.getAttribute('data-k')));
+    map.classList.toggle('tl-lit', !!look);
+    map.querySelectorAll('path').forEach((l) => l.classList.toggle('tl-near', on.has(l.dataset.a!) && on.has(l.dataset.b!)));
+    spots.forEach((n) => n.classList.toggle('tl-near', on.has(n.getAttribute('data-k'))));
+  };
   view.addEventListener('pointerover', near_);
   view.addEventListener('focusin', near_);
   view.addEventListener('focusout', near_);
+  for (const type of ['pointerover', 'pointerout', 'focusin', 'focusout', 'click']) view.addEventListener(type, grouped);
   o.root.addEventListener('keydown', (e) => {
     const spot = (e.target as Element).closest?.('.tl-spot');
     if (spot && /^Arrow/.test((e as KeyboardEvent).key)) {
@@ -3630,12 +4114,19 @@ function page(o: PageOptions): void {
       else return;
     } else if (row >= 0 && key === 'ArrowDown') hits[Math.min(row + 1, hits.length - 1)].focus();
     else if (row >= 0 && key === 'ArrowUp') (row ? hits[row - 1] : input).focus();
-    else return;
+    else if (row >= 0 && (key === 'Home' || key === 'End')) hits[key === 'Home' ? 0 : hits.length - 1].focus();
+    else {
+      // the names of a release and the lists of the overview are walked the same way
+      const t = e.target as Element, list = t.closest('.tl-names, .tl-card ol, .tl-lately ul');
+      if (!list || !/^(ArrowDown|ArrowUp|Home|End)$/.test(key) || k.ctrlKey || k.metaKey) return;
+      const all = [...list.querySelectorAll<HTMLAnchorElement>('a')], at = all.indexOf(t as HTMLAnchorElement);
+      all[key === 'Home' ? 0 : key === 'End' ? all.length - 1 : Math.max(0, Math.min(all.length - 1, at + (key === 'ArrowDown' ? 1 : -1)))]?.focus();
+    }
     e.preventDefault();
   });
   addEventListener('keydown', (e) => {
     if (e.key === '/' && !/^(INPUT|SELECT|TEXTAREA)$/.test((e.target as Element).tagName) && !e.ctrlKey && !e.metaKey) { e.preventDefault(); e.stopImmediatePropagation(); input.focus(); input.select(); }
-    else if (e.key === 'Escape') tip.hidden = true;
+    else if (e.key === 'Escape') { tip.hidden = true; uncard(); }
   }, true);
   const point = (e: Event) => {
     const t = (e.target as Element).closest?.('[data-tip]');
@@ -3695,6 +4186,8 @@ self.satexTexlive = {
   size: size_,
   filterGroups,
   filterRows,
+  card,
+  engine,
   addressOf,
   holder,
   nearest,
@@ -3715,6 +4208,6 @@ if (typeof document === 'undefined' && 'importScripts' in self) {
   addEventListener('message', (e: MessageEvent<Call>) => {
     const c = e.data;
     if (c.m === 'start') { (self as unknown as { importScripts(...urls: string[]): void }).importScripts(...c.needs); mine = engine(c.base, (s) => (self as unknown as { postMessage(s: Say): void }).postMessage(s)); }
-    else if (c.m === 'ask') mine.ask(c.a); else if (c.m === 'more') mine.more(c.id, c.from); else if (c.m === 'cmds') mine.cmds(c.id, c.from); else if (c.m === 'sigs') mine.sigs(c.id, c.names, c.all); else if (c.m === 'quotes') mine.quotes(c.id, c.names); else if (c.m === 'complete') mine.complete(c.text, c.caret, c.of, c.hash); else if (c.m === 'count') mine.count(c.queries); else mine.warm(c.name);
+    else if (c.m === 'ask') mine.ask(c.a); else if (c.m === 'more') mine.more(c.id, c.from); else if (c.m === 'cmds') mine.cmds(c.id, c.from); else if (c.m === 'sigs') mine.sigs(c.id, c.names, c.all); else if (c.m === 'quotes') mine.quotes(c.id, c.names); else if (c.m === 'complete') mine.complete(c.text, c.caret, c.of, c.hash); else if (c.m === 'count') mine.count(c.queries); else if (c.m === 'card') mine.card(c.name); else mine.warm(c.name);
   });
 }
