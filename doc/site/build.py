@@ -17,6 +17,7 @@ import bench_releases
 import site_names
 import tlpdb_site
 from pkgdb import letters, shards, tagging, web
+from pkgdb.export import commands_of
 from pkgdb.pack import first_with_results, results
 from pkgdb.package_pages import loads_of
 from pkgdb.schema import Column, shard_of
@@ -2596,11 +2597,16 @@ def database_facts(work):
     return DATABASE or first_with_results(work / "texdb", work / "texdb-pack", SITE / "texdb")
 
 
+def packed_results(work):
+    """What satex's runs of the packages found (`database_facts`), or None."""
+    known = database_facts(work)
+    return results(known, releases_of(SATEX, work / "tlpdb")) if known else None
+
+
 def established(work, styles):
     """How much each of `styles` is relied on, 0 to 1: the log of how many packages load it, as the database counts
     them ([`loads_of`]), against the most loaded one. 0 for all where no run is there."""
-    known = database_facts(work)
-    pages = results(known, releases_of(SATEX, work / "tlpdb"))["pages"] if known else {}
+    pages = packed["pages"] if (packed := packed_results(work)) else {}
     found = loads_of(pages)
     loads = {name: len(found.get(f"{name}.sty", ())) for name in styles}
     top = math.log1p(max(loads.values(), default=0)) or 1
@@ -2976,7 +2982,9 @@ def main():
     if not FAST and recapture(out):
         home()
     with stage("names of what it ships"):
-        site_names.write(out, site_names.sources(Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()), SYMBOL_LIST))
+        listed = site_names.sources(Path(run("kpsewhich", "-var-value", "TEXMFDIST").strip()), SYMBOL_LIST)
+        packed = packed_results(work) if TEXLIVE else None
+        site_names.write(out, listed, packed and commands_of(packed))
     if args.precompress:
         with stage("gzip of the site"):
             precompress(out)

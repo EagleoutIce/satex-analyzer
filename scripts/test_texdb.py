@@ -98,8 +98,8 @@ class Tagging(unittest.TestCase):
 
 
 class Runs(unittest.TestCase):
-    def export(self, runs, packages=("a",), index=None, years=(2019, 2020)):
-        """The pages of kept `{(package, year, stage): record}`."""
+    def export(self, runs, packages=("a",), index=None, years=(2019, 2020), ctan={}):
+        """The pages of kept `{(package, year, stage): record}`, and of `{package: record}` of CTAN's archives."""
         with tempfile.TemporaryDirectory() as tmp:
             old = [entry(n) for n in packages]
             lists(tmp, [(str(y), old) for y in years])
@@ -108,6 +108,11 @@ class Runs(unittest.TestCase):
                 at = collection.kept_at(Path(tmp, "sat"), year, package, f"tex/latex/{package}/{package}.sty", stage)
                 at.parent.mkdir(parents=True, exist_ok=True)
                 at.write_bytes(gzip.compress(json.dumps(record).encode()))
+            for package, record in ctan.items():
+                at = Path(tmp, "sat/ctan", package, f"{package}.sty.2020.load.json.gz")
+                at.parent.mkdir(parents=True)
+                own = {"files": [f"{package}.sty"], "at": [f"{package}.sty", "2020", "load"], "key": "k", "satex": "s"}
+                at.write_bytes(gzip.compress(json.dumps(record | own).encode()))
             if index:
                 Path(tmp, "sat/exports-2020.json.gz").write_bytes(gzip.compress(json.dumps(index).encode()))
             for year in years:
@@ -175,6 +180,12 @@ class Runs(unittest.TestCase):
         self.assertEqual(
             package_pages.compared(load({"\\x": "\\x{1}…"}), load({"\\x": "\\x[1]"}), set())["sig"], []
         )  # … is not known
+
+    def test_every_library_says_how_it_is_loaded(self):
+        calc, needed = "tex/generic/pgf/tikzlibrarycalc.code.tex", "\\usepackage{b}\n\\usepackage{a}"
+        self.assertEqual(package_pages.loaded_with(calc, {}), "\\usepackage{tikz}\n\\usetikzlibrary{calc}")
+        self.assertEqual(package_pages.loaded_with("tex/latex/a/a.sty", {"via": needed}), needed)
+        self.assertFalse(package_pages.loaded_with("tex/latex/a/a.sty", {}))
 
     def test_findings_and_times(self):
         findings = [
@@ -312,6 +323,13 @@ class Runs(unittest.TestCase):
                 (detail["instead"], detail["readme"], detail["ctan"]),
                 ("newer", "README.md", "/macros/latex/contrib/only"),
             )
+
+    def test_a_package_new_in_tex_live_keeps_its_page_of_ctan(self):
+        files = self.export({("a", 2020, "load"): load({})}, ("a", "new"), ctan={"new": load({"\\n": "\\n"})})
+        self.assertEqual([c["n"] for c in files["p/new.json"]["cmds"]], ["\\n"])
+        runs = {("new", 2020, "load"): load({"\\m": "\\m"})}
+        files = self.export(runs, ("a", "new"), ctan={"new": load({"\\n": "\\n"})})
+        self.assertEqual([c["n"] for c in files["p/new.json"]["cmds"]], ["\\m"], "a run of TeX Live's takes its place")
 
     def test_a_repository_names_its_place(self):
         shards = [{} for _ in range(schema.SHARDS)]

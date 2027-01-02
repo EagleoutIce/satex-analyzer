@@ -6,7 +6,7 @@ a bundled file, or an entry of a manual. Findings, effects, counts and texts are
 `name\tcontext` where the context only serves to find the source that explains a loss. build.py writes `names.json.gz`
 (`write`), under `sources` what the sources name; scripts/ci-gate.py compares it with the live site's."""
 
-import collections, gzip, json, re, subprocess
+import collections, gzip, json, re, subprocess, sys
 from pathlib import Path
 
 from pkgdb.schema import Column
@@ -16,6 +16,9 @@ HASH = re.compile(r"-[0-9a-f]{12}(?=\.)")
 # a hash within a name (a cache's) says which build made it, not what it is
 DIGEST = re.compile(r"[0-9a-f]{12,}")
 SOURCES = "sources"
+# What the database's pack decides: it must be on the site (`unshown`), and what a new pack lost is asked where it is
+# packed (pkgdb/gone.py). A corrected fact there takes names off the site.
+PACKED = "database commands", "database package commands"
 # data embedded in a page: the tag's attributes and its text
 SCRIPT = re.compile(r'<script\b([^>]*\btype="?application/json\b[^>]*)>(.*?)</script>', re.S)
 
@@ -75,7 +78,8 @@ def stored(manifest, found):
         kind, _, of = name.partition("/")
         if kind == "p":
             gone = [n for change in value.get("tls", {}).values() for n in change.get("gone", ())]
-            found["database package commands"].update(f"{of[:-5]} {n}" for n in [*(c["n"] for c in value.get("cmds", ())), *gone])
+            of = of[:-5].replace("~", "/")  # a repository's
+            found["database package commands"].update(f"{of} {n}" for n in [*(c["n"] for c in value.get("cmds", ())), *gone])
         else:
             for command, at in value.items():
                 commands[command].update(packages[a[0] if isinstance(a, list) else a] for a in at)
@@ -158,9 +162,22 @@ def sources(tree, symbol_list, repo=Path(__file__).resolve().parent.parent):
             "documentation": documentation(repo), "settings": sorted(settings(json.loads((repo / "satex.schema.json").read_text())))}
 
 
-def write(out, listed):
-    """`listed`: what `sources` gave."""
-    (Path(out) / NAME).write_bytes(gzip.compress(json.dumps({**names(out), SOURCES: listed}).encode(), 9, mtime=0))
+def unshown(found, commands, indexed):
+    """What the names `found` of a site lack of `commands`, `{package: its commands}` of the database: on the page of
+    the package, and for the packages `indexed` in the search by command."""
+    by_name, on_page = ({n.split("\t")[0] for n in found.get(part, ())} for part in PACKED)
+    there = commands.keys() & set(found.get("database packages", ()))
+    lacks = {f"{of} {n}" for of in there for n in commands[of]} - on_page
+    return sorted(lacks | {n for of in there & indexed for n in commands[of]} - by_name)
+
+
+def write(out, listed, commands=None):
+    """`listed`: what `sources` gave. `commands`: those of the database the site shows ([`pkgdb.export.commands_of`]),
+    all of which it must have."""
+    found = names(out)
+    if commands and (lacks := unshown(found, *commands)):
+        sys.exit(f"{len(lacks)} names of the database are not on the site: {', '.join(lacks[:20])}")
+    (Path(out) / NAME).write_bytes(gzip.compress(json.dumps({**found, SOURCES: listed}).encode(), 9, mtime=0))
 
 
 def words(name):
@@ -173,13 +190,13 @@ def words(name):
 def gone(new, old):
     """`{part: the entries of `old` whose name `new` lacks}`, less those a source of which stopped naming them: a package
     that left TeX Live's list, a heading that left the documentation. A source that names nothing any more explains
-    nothing."""
+    nothing. The commands of the database have a check of their own (`PACKED`)."""
     was, now = old.get(SOURCES, {}), new.get(SOURCES, {})
     left = set().union(*(set(names) - set(now[source]) for source, names in was.items() if now.get(source)))
     named = lambda names: {n.split("\t")[0] for n in names}
     lost = {}
     for part, names in old.items():
-        if part != SOURCES:
+        if part not in (SOURCES, *PACKED):
             have = named(new.get(part, ()))
             if found := sorted(n for n in names if n.split("\t")[0] not in have and left.isdisjoint(words(n))):
                 lost[part] = found

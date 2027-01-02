@@ -70,10 +70,18 @@ class Names(unittest.TestCase):
 
     def test_a_lost_package_command_symbol_or_manual_is_listed(self):
         self.assertEqual(self.lost(packages=("booktabs",))["database packages"], ["tikz"])
-        self.assertEqual(self.lost(commands={"\\toprule": ["booktabs"]}),
-                         {"database commands": ["\\draw"], "database package commands": ["tikz \\draw"]})
         self.assertEqual(self.lost(symbols=("\\alpha",)), {"draw symbols": ["kernel \\beta"]})
         self.assertEqual(self.lost(manual=()), {"manual entries": ["/a/a.satex-docs: \\toprule"]})
+
+    def test_a_name_the_database_corrected_is_no_loss(self):
+        self.assertEqual(self.lost(commands={"\\toprule": ["booktabs"], "env:draw": ["tikz"]}), {})
+
+    def test_the_site_shows_every_command_of_the_database(self):
+        held = {"booktabs": {"\\toprule"}, "tikz": {"\\draw"}, "withdrawn": {"\\old"}}
+        self.assertEqual(site_names.unshown(self.online, held, {"booktabs", "tikz"}), [])
+        held["tikz"] |= {"env:scope"}
+        self.assertEqual(site_names.unshown(self.online, held, {"booktabs"}), ["tikz env:scope"])
+        self.assertEqual(site_names.unshown(self.online, held, {"tikz"}), ["env:scope", "tikz env:scope"])
 
     def test_a_source_that_dropped_it_explains_the_loss(self):
         now = lambda **changed: LISTED | changed

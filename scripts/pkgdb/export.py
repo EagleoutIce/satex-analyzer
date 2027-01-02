@@ -211,6 +211,16 @@ def issues(pages, rows, year):
     return out
 
 
+def commands_of(got):
+    """`({package: the names of its commands}, which of the packages the search by command reads)` of a pack."""
+    from_git = {e["name"]: e["page"] for e in got["git"] if e["page"]}
+    found = {}
+    for name, page in (from_git | got["ctan"] | got["pages"]).items():
+        with_environments(page)
+        found[name] = {c["n"] for c in page["cmds"]}
+    return found, set(got["pages"])
+
+
 def export(got, releases, index, shards, lists_):
     """The files and numbers satex's runs ([`gathered`]) add to the page: fills `index`, `shards` and `lists_`, gives
     `{file name: value}`. Only what a run showed is there. A package without a finished run stays without a page."""
@@ -281,7 +291,8 @@ def export(got, releases, index, shards, lists_):
         }
         files["issues.json"] = issues(pages, rows, years[-1])
     files |= {f"p/{name}.json": shown(page) for name, page in pages.items()}
-    files |= ctan_pages(got["ctan"], index, rows, median) | git_pages(got["git"], index, shards, median)
+    from_ctan = {name: page for name, page in got["ctan"].items() if name not in pages}
+    files |= ctan_pages(from_ctan, index, rows, median) | git_pages(got["git"], index, shards, median)
     engines = with_engines(got, index, shards)
     lists_["engines"] = by_engine(engines, {row[Column.NAME]: i for i, row in enumerate(index["packages"])})
     lists_["redefines"] = redefining(pages | got["ctan"], {row[Column.NAME]: i for i, row in enumerate(index["packages"])})
@@ -351,10 +362,11 @@ def with_models(pages, rows, files, at):
 
 
 def ctan_pages(pages, index, rows, median):
-    """The pages of the packages only CTAN has: one release each, the archive of the day of the run."""
+    """The pages of the packages only CTAN has, and of those new in TeX Live until a run of it has them: one release
+    each, the archive of the day of the run."""
     files = {}
     for name, page in pages.items():
-        if name not in rows or field(index["packages"][rows[name]], Column.WHERE) != ONLY:
+        if name not in rows:
             continue
         for k in ("dates", "years", "works", "ran", "versions"):
             page.pop(k)

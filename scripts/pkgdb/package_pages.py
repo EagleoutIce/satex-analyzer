@@ -11,7 +11,7 @@ from .models import history
 from .one_run import CHECKED
 from .programs import merged
 from .schema import KERNEL, LATEX_OF, Answer, Depth, day, loading, public, takes, usage_of, usage_shape, version_of
-from .tree import STYLE, main_file, own_files
+from .tree import STYLE, extension, main_file, own_files
 
 
 def settled(record):
@@ -276,6 +276,12 @@ def with_owners(cmds, runs):
         command["o"] = sorted({order[Path(f).name] for f in first})
 
 
+def loaded_with(path, record):
+    """The preamble that loads a file not loaded by its own name: the one its run needed, else that of what it extends."""
+    extended = extension(path)
+    return record.get("via") or (extended and extended[0])
+
+
 AGAIN = "already-loaded", "reconfigured"  # asked for a file that is not read for it
 
 
@@ -530,7 +536,7 @@ def package_page(package, records, years, kernels, revisions={}):
     # how each file is loaded that is not loaded by its name, and what a file says it needs
     of_stage = lambda stage: [r for (_, y, s), r in records.items() if y == runs.newest and s == stage]
     page["programs"] = merged(of_stage("shell"), of_stage("inside"))
-    page["via"] = {Path(f).name: r["via"] for f, r in runs.loaded.items() if r.get("via")}
+    page["via"] = {Path(f).name: how for f, r in runs.loaded.items() if (how := loaded_with(f, r))}
     page["demands"] = first.get("demanded") or (demand(first["errors"]) if not unsettled(first) else "") or None
     if first["engine"] != "pdftex":
         page["runsin"] = [LATEX_OF[engine] for engine in loading(first)]
